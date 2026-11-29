@@ -223,6 +223,19 @@ def test_delete_managed_model_and_engine_removes_receipted_directory_for_reinsta
     server = bin_dir / "llama-server"
     server.write_text("#!/bin/sh\n")
     (managed_engine_dir / "engine-prepare.json").write_text("{}")
+    if os.name != "nt":
+        real_lib = bin_dir / "libllama.so.0"
+        real_lib.write_bytes(b"ELF")
+        (bin_dir / "libllama.so").symlink_to("libllama.so.0")
+        outside = tmp_path / "outside.so"
+        outside.write_bytes(b"OUT")
+        escape_link = bin_dir / "escape.so"
+        escape_link.symlink_to(outside)
+        with pytest.raises(RPCError) as caught:
+            asyncio.run(rpc.call("node.asset_delete", {"target": str(server), "kind": "engine"}))
+        assert caught.value.code == "invalid_params"
+        assert outside.is_file()
+        escape_link.unlink()
 
     removed_eng = asyncio.run(rpc.call("node.asset_delete", {"target": str(server), "kind": "engine"}))
     assert removed_eng == {"deleted": True, "removed": str(managed_engine_dir.resolve())}
