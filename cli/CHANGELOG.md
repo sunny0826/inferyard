@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.0.26
+
+- feat(studio,node): unify local and remote UX across library, services, benchmarks, and reports (#306)
+- fix(studio,cli): await node sync on shutdown and isolate local vllm startup (#307)
+- docs(skills): add multi-platform real-machine E2E playbook for macOS, Windows, and Linux (#305)
+- fix(cli,node): unblock remote Windows llama-cpp E2E flow and TUN-safe LAN discovery (#304)
+- feat(studio,node): unify target machine management and remote model library (#303)
+- chore(test): prune implementation-only tests and redundant lint steps (#302)
+- test(studio,cli): add real-machine LAN broadcast & 5-min pairing expiry E2E tests and fix Windows UDP discovery (#301)
+- feat(studio): unify status, notifications, and settings into sidebar footer icon bar (#300)
+
 ## 0.0.25
 
 - fix(studio,ci): fix nightly macOS UI E2E regressions and switch nightly to manual dispatch (#298)
