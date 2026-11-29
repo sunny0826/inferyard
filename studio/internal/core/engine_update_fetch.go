@@ -122,9 +122,9 @@ func (m *engineUpdateManager) fetchUpstreamRelease(ctx context.Context, client *
 			repo = "PrismML-Eng/llama.cpp"
 			dist = "PrismML"
 		}
-		return m.fetchGitHubRelease(ctx, client, target.key, target.family, dist, repo, false)
+		return m.fetchGitHubRelease(ctx, client, target.key, target.family, dist, repo, false, target.platform, target.pyMinor)
 	case "polystrata":
-		rel, err := m.fetchGitHubRelease(ctx, client, target.key, target.family, "simplexai-labs", "simplexai-labs/PolyStrata", true)
+		rel, err := m.fetchGitHubRelease(ctx, client, target.key, target.family, "simplexai-labs", "simplexai-labs/PolyStrata", true, target.platform, target.pyMinor)
 		if err != nil {
 			return remoteEngineRelease{}, err
 		}
@@ -134,12 +134,15 @@ func (m *engineUpdateManager) fetchUpstreamRelease(ctx context.Context, client *
 		}
 		return rel, nil
 	case "vllm":
-		platform := m.opts.Platform
-		if strings.TrimSpace(platform) == "" {
+		platform := strings.TrimSpace(target.platform)
+		if platform == "" {
+			platform = strings.TrimSpace(m.opts.Platform)
+		}
+		if platform == "" {
 			platform = CurrentPlatform()
 		}
 		if platform == "darwin/arm64" {
-			return m.fetchDarwinVLLMRelease(ctx, client, target.key)
+			return m.fetchDarwinVLLMRelease(ctx, client, target.key, target.pyMinor)
 		}
 		return m.fetchPyPIRelease(ctx, client, target.key, target.family, venvPackageInstallName(target.family))
 	case "mlx-lm":
@@ -149,7 +152,7 @@ func (m *engineUpdateManager) fetchUpstreamRelease(ctx context.Context, client *
 	}
 }
 
-func (m *engineUpdateManager) fetchGitHubRelease(ctx context.Context, client *http.Client, key, family, dist, repo string, allowPrereleaseFallback bool) (remoteEngineRelease, error) {
+func (m *engineUpdateManager) fetchGitHubRelease(ctx context.Context, client *http.Client, key, family, dist, repo string, allowPrereleaseFallback bool, platform, pyMinor string) (remoteEngineRelease, error) {
 	base := strings.TrimRight(m.opts.GitHubAPIBase, "/")
 	latestURL := base + "/repos/" + repo + "/releases/latest"
 	payload, status, err := m.getGitHubReleasePayload(ctx, client, latestURL)
@@ -158,7 +161,7 @@ func (m *engineUpdateManager) fetchGitHubRelease(ctx context.Context, client *ht
 		payload, err = m.getFirstNonDraftGitHubRelease(ctx, client, listURL, false)
 	}
 	if err != nil && isGitHubRateLimitStatus(status) && m.isDefaultGitHubAPI() {
-		return m.fallbackGitHubReleaseViaWeb(ctx, client, key, family, dist, repo)
+		return m.fallbackGitHubReleaseViaWeb(ctx, client, key, family, dist, repo, platform, pyMinor)
 	}
 	if err != nil {
 		return remoteEngineRelease{}, err
@@ -370,12 +373,22 @@ func matchLlamaReleaseAsset(assets []remoteReleaseAsset, platform string, wantCU
 			func(n string) bool { return strings.Contains(n, "win-vulkan-x64") },
 		)
 	case "linux/amd64":
+		if wantCUDA {
+			return pick(
+				func(n string) bool { return (strings.Contains(n, "ubuntu-x64") || strings.Contains(n, "linux-x64")) && strings.Contains(n, "cuda-12.4") },
+				func(n string) bool { return (strings.Contains(n, "ubuntu-x64") || strings.Contains(n, "linux-x64")) && strings.Contains(n, "cuda-12") },
+				func(n string) bool { return (strings.Contains(n, "ubuntu-x64") || strings.Contains(n, "linux-x64")) && strings.Contains(n, "cuda") },
+			)
+		}
 		return pick(
 			func(n string) bool {
 				return (strings.Contains(n, "ubuntu-x64") || strings.Contains(n, "linux-x64")) &&
 					!strings.Contains(n, "rocm") && !strings.Contains(n, "sycl") && !strings.Contains(n, "vulkan") && !strings.Contains(n, "cuda")
 			},
-			func(n string) bool { return strings.Contains(n, "ubuntu-x64") || strings.Contains(n, "linux-x64") },
+			func(n string) bool {
+				return (strings.Contains(n, "ubuntu-x64") || strings.Contains(n, "linux-x64")) &&
+					!strings.Contains(n, "cuda") && !strings.Contains(n, "rocm") && !strings.Contains(n, "sycl")
+			},
 		)
 	case "linux/arm64":
 		return pick(func(n string) bool { return strings.Contains(n, "ubuntu-arm64") || strings.Contains(n, "linux-arm64") })

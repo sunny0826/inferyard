@@ -13,28 +13,41 @@ import (
 
 func (s *viewState) servicesView(c *ui.Context) {
 	t := tokens(c)
-	needsSetup := s.environmentMissing()
+	isRemote := s.remoteView()
+	node := s.activeNode()
+	needsSetup := !isRemote && s.environmentMissing()
 	ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(t.Density.Hairline).Children(func() {
-			s.header(c, tr(c, "services.page.title"))
+			ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+				s.header(c, tr(c, "services.page.title"))
+				if isRemote {
+					statusText, statusKind := s.nodeStatusBadge(c, node)
+					inlineBadge(c, s.nodeName(c, node), stateNeutral, badgeOptions{Size: sizeSM})
+					inlineBadge(c, statusText, statusKind, badgeOptions{Size: sizeSM, Style: badgeDot})
+				}
+			})
 			ui.Text(c, s.servicesSummaryLine(c)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
 		})
 		if needsSetup {
 			return
 		}
-		canOpenLauncher := s.serveSupported || s.preview != nil
+		canOpenLauncher, blockedTipKey := s.activeLauncherStatus()
 		blockedTip := ""
-		if !canOpenLauncher && !s.serveProbing {
-			blockedTip = tr(c, "models.serve.blocked.cli_outdated")
+		if blockedTipKey != "" {
+			blockedTip = tr(c, blockedTipKey)
 		}
 		startModelBtn := withDisabledTooltip(c, blockedTip, func() ui.Element {
 			return primaryActionButton(c, tr(c, "services.page.action.start_model"), false).
-				Disabled(!canOpenLauncher || s.serveProbing || s.busy)
+				Disabled(!canOpenLauncher || (!isRemote && s.serveProbing) || s.busy)
 		})
 		if startModelBtn.Clicked() {
 			s.openServiceParamsDrawerForNew()
 		}
 	})
+
+	if isRemote && !node.Online {
+		s.libraryRemoteOfflineStrip(c, node)
+	}
 
 	if needsSetup {
 		s.setupGuide(c)
@@ -53,17 +66,20 @@ func (s *viewState) servicesView(c *ui.Context) {
 		})
 	}
 
-	ui.Column(c).FillWidth().Gap(t.Density.CardGap).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-			heading(c, tr(c, "services.section.discovered"), 3).Grow(1).MinWidth(0)
-			refreshIconButton(c, tr(c, "engine.discovery.refresh"), s.discovering).Disabled(s.discovering || s.busy).OnClick(s.refreshDiscovery)
+	if !isRemote {
+		ui.Column(c).FillWidth().Gap(t.Density.CardGap).Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+				heading(c, tr(c, "services.section.discovered"), 3).Grow(1).MinWidth(0)
+				refreshIconButton(c, tr(c, "engine.discovery.refresh"), s.discovering).Disabled(s.discovering || s.busy).OnClick(s.refreshDiscovery)
+			})
+			s.discoveredServicesSection(c)
 		})
-		s.discoveredServicesSection(c)
-	})
+	}
 }
 
 func (s *viewState) servicesSummaryLine(c *ui.Context) string {
 	var parts []string
+	isRemote := s.remoteView()
 	active := s.activeManagedServices()
 	preparing := s.pendingStandalonePreparations()
 	switch {
@@ -73,9 +89,9 @@ func (s *viewState) servicesSummaryLine(c *ui.Context) string {
 		parts = append(parts, tr(c, "services.page.summary_running"))
 	case len(preparing) > 0:
 		parts = append(parts, tr(c, "sidebar.status.service_starting"))
-	case s.hasOrphanService("") || s.engineState.State == "orphaned":
+	case !isRemote && (s.hasOrphanService("") || s.engineState.State == "orphaned"):
 		parts = append(parts, tr(c, "services.page.summary_orphaned"))
-	case s.engineState.State == "failed":
+	case !isRemote && s.engineState.State == "failed":
 		parts = append(parts, tr(c, "services.page.summary_failed"))
 	default:
 		parts = append(parts, tr(c, "services.page.summary_idle"))
@@ -85,7 +101,7 @@ func (s *viewState) servicesSummaryLine(c *ui.Context) string {
 			"used", fmt.Sprintf("%.1f", mem.UsedGB),
 			"remaining", fmt.Sprintf("%.1f", mem.RemainingGB),
 		))
-	} else if snapshot, err := parseDeviceSnapshot(s.device.Snapshot); snapshot != nil && err == nil {
+	} else if snapshot, err := parseDeviceSnapshot(s.activeDevice().Snapshot); snapshot != nil && err == nil {
 		hw := snapshot.object("hardware")
 		total := deviceBytesFor(c, hw["memory_total_bytes"])
 		avail := deviceBytesFor(c, hw["memory_available_bytes"])
@@ -114,7 +130,7 @@ func (s *viewState) managedServiceSection(c *ui.Context) {
 		}
 		return
 	}
-	if s.engineState.State == "failed" {
+	if !s.remoteView() && s.engineState.State == "failed" {
 		s.renderFailedManagedCard(c)
 		return
 	}
@@ -123,7 +139,6 @@ func (s *viewState) managedServiceSection(c *ui.Context) {
 
 func (s *viewState) renderRunningServiceCard(c *ui.Context, state core.EngineState, idx int, multi bool) {
 	t := tokens(c)
-	q := s.queueActivity()
 	outerR := t.Radius.Surface
 	pad := t.Card.Padding
 	innerR := concentricRadius(outerR, pad)
@@ -133,12 +148,10 @@ func (s *viewState) renderRunningServiceCard(c *ui.Context, state core.EngineSta
 	modelName := s.serviceModelTitle(c, state)
 	engineTitle := serviceEngineTitle(state)
 	ctxStr := formatContextTokens(state.ContextSize)
-	if ctxStr == "" && !multi && s.startup.ContextSize > 0 {
+	if ctxStr == "" && !multi && !s.remoteView() && s.startup.ContextSize > 0 {
 		ctxStr = formatContextTokens(s.startup.ContextSize)
 	}
 
-	uiURL, canOpen, _ := serviceWebUIInfo(state)
-	localURL, hasLocal := serviceLocalURL(state)
 	displayURL, hasEndpoint := serviceEndpointDisplay(state)
 
 	applyMaterial(c, ui.Column(c.Key("managed-service-card-"+svcKey)).FillWidth().Padding(pad).Gap(t.Density.Row), materialCard).Radius(outerR).Children(func() {
@@ -215,7 +228,9 @@ func (s *viewState) renderRunningServiceCard(c *ui.Context, state core.EngineSta
 			pidSub = fmt.Sprintf("PID %d", state.Pid)
 		}
 		sourceSub := tr(c, "services.card.source.managed")
-		if state.Adopted {
+		if s.remoteView() {
+			sourceSub = s.nodeName(c, s.activeNode())
+		} else if state.Adopted {
 			sourceSub = tr(c, "services.card.source.adopted")
 		}
 		ui.Grid(c).Columns(cols).Gap(t.Density.Row).Children(func() {
@@ -234,81 +249,7 @@ func (s *viewState) renderRunningServiceCard(c *ui.Context, state core.EngineSta
 			progressBar(c, -1, tr(c, "engine.status.transitioning"))
 		}
 
-		studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
-			if primaryIconButton(c, reicon.Gauge, tr(c, "services.card.action.benchmark")).Clicked() {
-				s.startBenchmarkForManagedService(state)
-			}
-			if canOpen {
-				if outlineIconButton(c, reicon.ExternalLink, tr(c, "services.card.action.open_web")).Clicked() {
-					s.openEngineWebUI(c, uiURL)
-				}
-			}
-			if hasLocal {
-				usageLabel := tr(c, "services.card.action.usage")
-				usageBtn := outlineIconButton(c, reicon.Code, usageLabel)
-				if multi {
-					usageBtn.Label(usageLabel + " · " + modelName)
-				}
-				if usageBtn.Clicked() {
-					apiModel := strings.TrimSpace(state.ServedModel)
-					if apiModel == "" {
-						apiModel = modelName
-					}
-					s.openServiceUsageDrawer(localURL, apiModel, engineTitle)
-				}
-			}
-			if state.Origin == core.EngineOriginStandalone || s.serveSupported || s.preview != nil {
-				paramsLabel := tr(c, "services.card.action.params")
-				paramsBtn := outlineIconButton(c, reicon.SlidersHorizontal, paramsLabel)
-				if multi {
-					paramsBtn.Label(paramsLabel + " · " + modelName)
-				}
-				if paramsBtn.Clicked() {
-					s.openServiceParamsDrawerForService(state)
-				}
-			}
-			if state.LogPath != "" {
-				logLabel := tr(c, "services.card.action.log")
-				logBtn := outlineIconButton(c, reicon.FileText, logLabel)
-				if multi {
-					logBtn.Label(logLabel + " · " + modelName)
-				}
-				if logBtn.Clicked() {
-					s.openServiceLog(state)
-				}
-			}
-			ui.Box(c).Grow(1)
-			stopDisabled := !s.serviceStopEnabled(state, q.active())
-			stopLabel := tr(c, "services.card.action.stop")
-			stopReason := ""
-			if stopDisabled && q.active() {
-				stopReason = tr(c, "engine.tooltip.stop_busy_run")
-			}
-			renderStop := func() ui.Element {
-				tooltipLabel := stopLabel
-				if stopReason != "" {
-					tooltipLabel = ""
-				}
-				btn := dangerIconButton(c, reicon.Square, tooltipLabel).Label(stopLabel).Disabled(stopDisabled)
-				if multi {
-					btn.Label(stopLabel + " · " + modelName)
-				}
-				return btn
-			}
-			var stopBtn ui.Element
-			if stopReason != "" {
-				stopBtn = iconButtonWithTooltip(c, stopReason, renderStop)
-			} else {
-				stopBtn = renderStop()
-			}
-			if stopBtn.Clicked() {
-				if state.ServiceID != "" {
-					s.pendingDestructive = s.destructiveRequestFor(destructiveOption{kind: destructiveStopService, id: state.ServiceID})
-				} else {
-					s.pendingDestructive = s.destructiveRequestFor(destructiveOption{kind: destructiveStopEngine, id: "header"})
-				}
-			}
-		})
+		s.renderServiceCardActionsAndTunnel(c, state, modelName, engineTitle, multi)
 	})
 }
 
@@ -393,7 +334,12 @@ func (s *viewState) renderIdleManagedCard(c *ui.Context) {
 		Surface:     emptySunken,
 		Action: func() {
 			ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-				if s.canStartManagedEngine() {
+				if s.remoteView() {
+					if primaryActionButton(c, tr(c, "services.page.action.start_model"), false).
+						Disabled(!s.activeNodeOnline() || s.busy).Clicked() {
+						s.openServiceParamsDrawerForNew()
+					}
+				} else if s.canStartManagedEngine() {
 					if primaryActionButton(c, tr(c, "services.card.action.start"), s.actionBusy("start-engine")).Disabled(s.busy).Clicked() {
 						s.startManagedEngine()
 					}

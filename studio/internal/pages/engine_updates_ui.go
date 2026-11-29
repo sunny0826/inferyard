@@ -182,8 +182,9 @@ func (s *viewState) startOneClickEngineUpdate(eng core.EngineAsset, upd core.Eng
 }
 
 func (s *viewState) renderEngineUpdateCheckButton(c *ui.Context) {
-	checking := s.engineUpdateChecking()
+	checking := s.activeEngineUpdateChecking()
+	disabled := s.busy || checking || !s.activeNodeOnline()
 	refreshIconButton(c, tr(c, "models.engine.action.check_updates"), checking).
-		Disabled(s.busy || checking).
-		OnClick(s.checkEngineUpdatesAction)
+		Disabled(disabled).
+		OnClick(s.checkActiveEngineUpdates)
 }

@@ -171,10 +171,11 @@ func parseUIHardwareMemory(raw []byte) (hostInfo, discreteInfo uiHardwareMemoryI
 }
 
 func (s *viewState) localHardwareMemoryBudget(forceHostMemory bool) uiHardwareMemoryInfo {
-	rawLen := len(s.device.Snapshot)
-	hash := sha256.Sum256(s.device.Snapshot)
+	snap := s.activeDevice().Snapshot
+	rawLen := len(snap)
+	hash := sha256.Sum256(snap)
 	if !s.hwMemoryCache.valid || s.hwMemoryCache.rawLen != rawLen || s.hwMemoryCache.hash != hash {
-		hostInfo, discreteInfo := parseUIHardwareMemory(s.device.Snapshot)
+		hostInfo, discreteInfo := parseUIHardwareMemory(snap)
 		s.hwMemoryCache = uiHardwareMemoryCache{
 			valid:      true,
 			hash:       hash,
@@ -231,6 +232,8 @@ func (s *viewState) activeLocalServicesMemoryForPool(hw uiHardwareMemoryInfo, ex
 		var usage float64
 		if st.EstimatedMemoryGB > 0 {
 			usage = st.EstimatedMemoryGB
+		} else if st.RuntimeMemoryGB != nil && *st.RuntimeMemoryGB > 0 {
+			usage = *st.RuntimeMemoryGB
 		} else {
 			modelKey := strings.TrimSpace(st.ModelName)
 			if modelKey == "" {
@@ -247,7 +250,7 @@ func (s *viewState) activeLocalServicesMemoryForPool(hw uiHardwareMemoryInfo, ex
 		if usage <= 0 {
 			continue
 		}
-		reflected := uiServiceReflectedInSnapshot(st.StartedAt, s.device.CapturedAt)
+		reflected := uiServiceReflectedInSnapshot(st.StartedAt, s.activeDevice().CapturedAt)
 		if excludeServiceID != "" && (st.ServiceID == excludeServiceID || serviceKey(st) == excludeServiceID) {
 			if reflected {
 				excludedReflectedGB += usage
@@ -276,7 +279,7 @@ func (s *viewState) estimateLocalMemoryBudget(model, engine string, contextSize 
 		totalGB = hw.TotalGB
 		availGB = uiEffectiveAvailableMemoryGB(hw, reflectedUsed, excludedReflected)
 		hwKnown = true
-	} else if !forceHost && s.memorySummary.Known {
+	} else if !s.remoteView() && !forceHost && s.memorySummary.Known {
 		totalGB, availGB, hwKnown = s.memorySummary.TotalGB, s.memorySummary.AvailableGB, true
 	}
 	var est float64
@@ -314,7 +317,7 @@ func (s *viewState) checkMemoryBudget(model, engine string, contextSize int64, g
 }
 
 func (s *viewState) currentMemorySummary() core.ServiceMemoryBudget {
-	if s.memorySummary.Known {
+	if !s.remoteView() && s.memorySummary.Known {
 		return s.memorySummary
 	}
 	hw := s.localHardwareMemoryBudget(false)

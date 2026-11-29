@@ -76,15 +76,38 @@ func seedPreviewNodes(s *viewState) {
 	}
 	setPreviewNodeAssets(&local, "/Users/demo/.inferyard/workspace/models", 0, nil, nil, nil)
 	setPreviewNodeAssets(&win, `D:\InferYard\workspace\models`, 442918502400, nil, []inferyard.ScannedModel{
-		{Name: "Qwen3-32B-Q4_K_M.gguf", Format: "gguf", Available: true, SizeBytes: previewValue(int64(19864223744)), Path: `D:\InferYard\workspace\models\Qwen3-32B-Q4_K_M.gguf`},
+		{Name: "Qwen3-32B-Q4_K_M.gguf", Format: "gguf", Available: true, SizeBytes: previewValue(int64(19864223744)), ContextLength: previewValue(int64(131072)), Path: `D:\InferYard\workspace\models\Qwen3-32B-Q4_K_M.gguf`},
 	}, []inferyard.ScannedEngine{
-		{Path: `D:\InferYard\workspace\engines\polystrata\polystrata.exe`},
-		{Path: `D:\InferYard\workspace\engines\llama-cpp\llama-server.exe`},
+		{Path: `D:\InferYard\workspace\engines\polystrata\polystrata.exe`, Family: "polystrata", Version: "0.4.0", InstallMode: "binary", Managed: previewValue(true), Deletable: previewValue(true)},
+		{Path: `D:\InferYard\workspace\engines\llama-cpp-b8500\llama-server.exe`, Family: "llama-cpp", Version: "b8500", Distribution: "b8500-cuda", InstallMode: "binary", Managed: previewValue(true), Deletable: previewValue(true)},
 	})
 	setPreviewNodeAssets(&linuxNode, "/data/inferyard/models", 1979120929996, []string{"/mnt/nvme0/llm-weights"}, []inferyard.ScannedModel{
-		{Name: "Qwen3-32B-Q8_0.gguf", Format: "gguf", Available: true, SizeBytes: previewValue(int64(34896609280)), Path: "/data/inferyard/models/Qwen3-32B-Q8_0.gguf"},
-	}, []inferyard.ScannedEngine{{Path: "/data/inferyard/engines/vllm/vllm"}})
+		{Name: "Qwen3-32B-Q8_0.gguf", Format: "gguf", Available: true, SizeBytes: previewValue(int64(34896609280)), ContextLength: previewValue(int64(131072)), Path: "/data/inferyard/models/Qwen3-32B-Q8_0.gguf"},
+	}, []inferyard.ScannedEngine{{Path: "/data/inferyard/engines/vllm/installation.json", Family: "vllm", Version: "0.8.5", InstallMode: "managed_venv", Managed: previewValue(true), Deletable: previewValue(true)}})
 	s.nodes.snapshots = []core.NodeSnapshot{local, win, linuxNode}
+	s.benchFlowOpen = false
+	s.nodes.engineUpdates = map[string]core.EngineUpdatesStatus{
+		previewWinNodeID: {
+			State:          core.EngineUpdateCheckReady,
+			UpdatableCount: 1,
+			Updates: map[string]core.EngineUpdateInfo{
+				"llama-cpp · b8500": {
+					Engine:           "llama-cpp · b8500",
+					Family:           "llama-cpp",
+					InstalledVersion: "b8500",
+					LatestVersion:    "b9000",
+					ReleaseID:        "b9000",
+					ReleaseVersion:   "b9000",
+					DownloadURL:      "https://github.com/ggml-org/llama.cpp/releases/download/b9000/llama-b9000-bin-win-cuda-12.4-x64.zip",
+					Distribution:     "b9000-cuda",
+					Variant:          "CUDA 12",
+					Source:           "github",
+					Action:           core.EngineUpdateActionDownload,
+					HasUpdate:        true,
+				},
+			},
+		},
+	}
 	s.nodes.activeID = previewWinNodeID
 	s.nodes.setActiveNodeFn = func(nodeID string) *core.ApiError { return nil }
 	s.nodes.openTunnelFn = func(_ context.Context, req remote.OpenTunnelRequest) (remote.TunnelInfo, *core.ApiError) {

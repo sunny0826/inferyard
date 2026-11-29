@@ -62,6 +62,13 @@ func parseSemverVersion(raw string) (parsedSemver, bool) {
 	return parsedSemver{major: major, minor: minor, patch: patch, pre: m[4], post: post}, true
 }
 
+// CompareEngineVersions compares two engine version strings.
+// Returns (-1, true) if installed < latest, (0, true) if equal, (1, true) if installed > latest,
+// and (0, false) if either version cannot be parsed or the two versions use incompatible schemes.
+func CompareEngineVersions(installed, latest string) (int, bool) {
+	return compareEngineVersions(installed, latest)
+}
+
 // compareEngineVersions compares two engine version strings.
 // Returns (-1, true) if installed < latest, (0, true) if equal, (1, true) if installed > latest,
 // and (0, false) if either version cannot be parsed or the two versions use incompatible schemes.

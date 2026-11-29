@@ -11,12 +11,15 @@ import stat
 from collections.abc import Iterator
 from pathlib import Path
 
+from inferyard.platforms.engine_scan_meta import (
+    ENGINE_BINARY_NAMES,
+    ENGINE_SCAN_DEPTH,
+    scan_engine_root,
+)
 from inferyard.platforms.gguf_metadata import read_metadata
 
 MODEL_SCAN_DEPTH = 4
-ENGINE_SCAN_DEPTH = 4
 SKIP_DIRECTORIES = frozenset({"venv", "env", "node_modules", "site-packages", "__pycache__"})
-ENGINE_BINARY_NAMES = frozenset({"llama-server", "llama-server.exe"})
 GGUF_SHARD_PATTERN = re.compile(
     r"^(?P<prefix>.+)-(?P<index>\d{5})-of-(?P<total>\d{5})\.gguf$", re.IGNORECASE
 )
@@ -429,61 +432,9 @@ def _scan_models_root(
     return usage
 
 
-def _find_receipt(entry_path: Path, target_path: Path, root_real: Path) -> str | None:
-    candidates = [entry_path.parent, entry_path.parent.parent]
-    if target_path != entry_path:
-        candidates.extend([target_path.parent, target_path.parent.parent])
-    seen: set[Path] = set()
-    for parent in candidates:
-        if parent in seen:
-            continue
-        seen.add(parent)
-        receipt = parent / "runtime-receipt.json"
-        resolved = _resolve_controlled_file(receipt, (root_real,))
-        if resolved is not None:
-            return _safe_resolve_text(resolved)
-    return None
-
-
-def _scan_engine_root(
-    root: Path, seen_paths: set[str], engines: list[dict], engine_sizes: dict[str, int]
-) -> int:
-    usage = 0
-    counted: set[str] = set()
-    for root_real, current_dir, entries in _walk_bounded(root, ENGINE_SCAN_DEPTH):
-        for entry in entries:
-            if entry.name.lower() not in ENGINE_BINARY_NAMES:
-                continue
-            entry_path = current_dir / entry.name
-            resolved = _resolve_controlled_file(entry_path, (root_real,))
-            if resolved is None:
-                continue
-            try:
-                file_stat = resolved.stat()
-            except OSError:
-                continue
-            if not stat.S_ISREG(file_stat.st_mode):
-                continue
-            if os.name != "nt" and (file_stat.st_mode & 0o111) == 0:
-                continue
-            binary_path = _safe_resolve_text(resolved)
-            if binary_path not in seen_paths:
-                seen_paths.add(binary_path)
-                engine_sizes[binary_path] = int(file_stat.st_size)
-                engines.append(
-                    {
-                        "path": binary_path,
-                        "receipt": _find_receipt(entry_path, resolved, root_real),
-                        "modified_ns": int(file_stat.st_mtime_ns),
-                    }
-                )
-            if binary_path not in counted:
-                counted.add(binary_path)
-                usage += engine_sizes.get(binary_path, 0)
-    return usage
-
-
-def scan_assets(models_roots, engine_roots=()):
+def scan_assets(
+    models_roots, engine_roots=(), *, include_engine_meta: bool = False, deletable_roots=None
+):
     """Scan model and engine roots read-only and return an asset-scan.v1 document."""
     hub_roots = _hf_hub_cache_roots()
     models: list[dict] = []
@@ -504,7 +455,17 @@ def scan_assets(models_roots, engine_roots=()):
     seen_engines: set[str] = set()
     engine_sizes: dict[str, int] = {}
     for root_path, root_text in _unique_roots(engine_roots):
-        usage = _scan_engine_root(root_path, seen_engines, engines, engine_sizes)
+        usage = scan_engine_root(
+            root_path,
+            seen_engines,
+            engines,
+            engine_sizes,
+            walk_bounded=_walk_bounded,
+            resolve_controlled_file=_resolve_controlled_file,
+            safe_resolve_text=_safe_resolve_text,
+            include_engine_meta=include_engine_meta,
+            deletable_roots=deletable_roots,
+        )
         roots.append(
             {
                 "path": root_text,

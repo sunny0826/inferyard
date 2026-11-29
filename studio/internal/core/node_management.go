@@ -243,13 +243,13 @@ func (s *Service) StartNodeDownload(ctx context.Context, nodeID string, req Node
 	if s.nodes == nil {
 		return RemoteDownloadTask{}, Err("not_found")
 	}
-	if req.Kind == "engine" && (req.Family != "" || req.ReleaseID != "" || req.BuildID != "") {
+	if req.Kind == "engine" && (!req.Upgrade || req.BuildID != "") && (req.Family != "" || req.ReleaseID != "" || req.BuildID != "") {
 		if err := s.nodes.fillNodeEngineDownload(nodeID, &req); err != nil {
 			return RemoteDownloadTask{}, err
 		}
 	}
 	settings := s.Settings().Effective
-	if strings.TrimSpace(req.Source) == "" {
+	if strings.TrimSpace(req.Source) == "" && !(req.Kind == "engine" && req.InstallMode == "managed_venv") {
 		req.Source = settings.DownloadSource
 	}
 	params := struct {

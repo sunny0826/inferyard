@@ -43,8 +43,8 @@ func (p *previewSession) seedNodeActions() {
 	}
 	s.nodes.startServiceFn = func(_ context.Context, nodeID string, req core.NodeServiceStartRequest) (core.EngineState, *core.ApiError) {
 		service := core.EngineState{
-			ServiceID: "preview-started", State: "running", ModelName: req.Model, EngineName: req.Engine,
-			ServedModel: req.Model, ContextSize: req.ContextSize, Port: req.Port,
+			ServiceID: "preview-started", State: "running", Origin: core.EngineOriginStandalone,
+			ModelName: req.Model, EngineName: req.Engine, ServedModel: req.Model, ContextSize: req.ContextSize, Port: req.Port,
 		}
 		for i := range s.nodes.snapshots {
 			if s.nodes.snapshots[i].Record.NodeID == nodeID {
@@ -53,9 +53,49 @@ func (p *previewSession) seedNodeActions() {
 		}
 		return service, nil
 	}
+	s.nodes.startTargetServiceFn = func(_ context.Context, nodeID string, req core.StandaloneStartRequest) (core.EngineState, *core.ApiError) {
+		port := req.Port
+		if port == 0 {
+			port = 48859
+		}
+		service := core.EngineState{
+			ServiceID: core.ServiceIDFor(req.Model, req.Engine), State: "running", Origin: core.EngineOriginStandalone,
+			ModelName: req.Model, EngineName: req.Engine, ServedModel: req.Model,
+			ContextSize: req.ContextSize, Port: port, RequestedPort: req.Port, LANAccess: req.LANAccess,
+			Endpoint: "http://127.0.0.1:48859", GPULayers: cloneIntPtrUI(req.GPULayers), Threads: cloneIntPtrUI(req.Threads),
+			ExtraArgs: append([]string(nil), req.ExtraArgs...),
+		}
+		for i := range s.nodes.snapshots {
+			if s.nodes.snapshots[i].Record.NodeID == nodeID {
+				s.nodes.snapshots[i].Services = append(s.nodes.snapshots[i].Services, service)
+			}
+		}
+		return service, nil
+	}
+	s.nodes.stopTargetServiceFn = func(_ context.Context, nodeID, serviceID string) (core.EngineState, *core.ApiError) {
+		for i := range s.nodes.snapshots {
+			if s.nodes.snapshots[i].Record.NodeID != nodeID {
+				continue
+			}
+			s.nodes.snapshots[i].Services = slices.DeleteFunc(s.nodes.snapshots[i].Services, func(svc core.EngineState) bool {
+				return svc.ServiceID == serviceID || serviceKey(svc) == serviceID
+			})
+		}
+		return core.EngineState{ServiceID: serviceID, State: "stopped"}, nil
+	}
 	s.nodes.startBenchmarkFn = func(_ context.Context, _ string, req core.NodeBenchmarkStartRequest) ([]core.RunTask, *core.ApiError) {
 		return []core.RunTask{{TaskId: "preview-remote-benchmark", State: "running"}}, nil
 	}
+	s.nodes.checkEngineUpdatesFn = func(_ context.Context, nodeID string) (core.EngineUpdatesStatus, *core.ApiError) {
+		if st, ok := s.nodes.engineUpdates[nodeID]; ok {
+			return st, nil
+		}
+		return core.EngineUpdatesStatus{State: core.EngineUpdateCheckReady, Updates: map[string]core.EngineUpdateInfo{}}, nil
+	}
+	s.nodes.updateEngineFn = p.updateNodeEngine
+	s.nodes.startCandidateBenchmarkFn = p.startNodeCandidateBenchmark
+	s.nodes.startContextSpeedFn = p.startNodeContextSpeed
+	s.nodes.readContextSpeedFn = p.readNodeContextSpeed
 	s.nodes.installEngineFn = func(_ context.Context, _ string, _ core.ManagedEngineInstallRequest) (core.NodeOperation, *core.ApiError) {
 		return core.NodeOperation{OperationID: "preview-engine-install", State: "submitted"}, nil
 	}
@@ -263,9 +303,36 @@ func (p *previewSession) completeNodeDownload(node *core.NodeSnapshot, task *cor
 		if nodeUsesWindowsPaths(*node) {
 			root = strings.ReplaceAll(root, "/", `\`)
 		}
-		build := p.state.nodes.downloadRequests[node.Record.NodeID][task.TaskID].BuildID
-		task.OutPath = previewRemoteAssetPath(node, previewRemoteAssetPath(node, root, "engines"), build)
-		scan.Engines = append(scan.Engines, inferyard.ScannedEngine{Path: task.OutPath})
+		req := p.state.nodes.downloadRequests[node.Record.NodeID][task.TaskID]
+		dirName := req.OutName
+		if dirName == "" {
+			dirName = req.BuildID
+		}
+		if dirName == "" {
+			dirName = sanitizeRemoteOutName(task.Title)
+		}
+		exeName := "llama-server"
+		if nodeUsesWindowsPaths(*node) {
+			exeName = "llama-server.exe"
+		}
+		engineDir := previewRemoteAssetPath(node, previewRemoteAssetPath(node, root, "engines"), dirName)
+		task.OutPath = previewRemoteAssetPath(node, engineDir, exeName)
+		if req.Upgrade && req.ReplacePath != "" {
+			scan.Engines = slices.DeleteFunc(scan.Engines, func(e inferyard.ScannedEngine) bool { return e.Path == req.ReplacePath })
+		}
+		scan.Engines = append(scan.Engines, inferyard.ScannedEngine{
+			Path: task.OutPath, Family: req.Family, Version: req.ReleaseID, Distribution: req.BuildID,
+			InstallMode: "binary", Managed: previewValue(true), Deletable: previewValue(true),
+		})
+		if st, ok := p.state.nodes.engineUpdates[node.Record.NodeID]; ok {
+			for k, u := range st.Updates {
+				if strings.EqualFold(u.Family, req.Family) && u.LatestVersion == req.ReleaseID {
+					delete(st.Updates, k)
+					st.UpdatableCount = max(0, st.UpdatableCount-1)
+				}
+			}
+			p.state.nodes.engineUpdates[node.Record.NodeID] = st
+		}
 	} else {
 		format := "directory"
 		name := task.Title
@@ -323,4 +390,103 @@ func (p *previewSession) deleteNodeAsset(_ context.Context, nodeID, target, kind
 	}
 	updatePreviewAssetSnapshot(node, scan)
 	return nil
+}
+
+func (p *previewSession) updateNodeEngine(ctx context.Context, nodeID, engName string) (core.RemoteDownloadTask, *core.ApiError) {
+	node, err := p.previewOnlineNode(nodeID)
+	if err != nil {
+		return core.RemoteDownloadTask{}, err
+	}
+	upd, ok := p.state.nodes.engineUpdates[nodeID].Updates[engName]
+	if !ok || !upd.HasUpdate {
+		return core.RemoteDownloadTask{}, core.Err("not_found")
+	}
+	var replacePath string
+	for _, eng := range core.ProjectNodeRegistry(*node).Engines {
+		if eng.Name == engName {
+			replacePath = eng.Path
+			break
+		}
+	}
+	req := core.NodeDownloadStartRequest{
+		Kind: "engine", Title: upd.Family + " " + upd.LatestVersion, Source: upd.Source, SourceURL: upd.DownloadURL,
+		Family: upd.Family, ReleaseID: upd.LatestVersion, BuildID: upd.Distribution,
+		OutName: upd.Family + "-" + upd.Distribution, TotalBytes: 128 << 20, Upgrade: true, ReplacePath: replacePath,
+	}
+	task, err := p.startNodeDownload(ctx, nodeID, req)
+	if err == nil {
+		if p.state.nodes.downloadRequests == nil {
+			p.state.nodes.downloadRequests = map[string]map[string]core.NodeDownloadStartRequest{}
+		}
+		if p.state.nodes.downloadRequests[nodeID] == nil {
+			p.state.nodes.downloadRequests[nodeID] = map[string]core.NodeDownloadStartRequest{}
+		}
+		p.state.nodes.downloadRequests[nodeID][task.TaskID] = req
+	}
+	return task, err
+}
+
+func (p *previewSession) startNodeCandidateBenchmark(_ context.Context, nodeID string, req core.RemoteCandidateBenchmarkRequest) (core.RunTask, *core.ApiError) {
+	node, err := p.previewOnlineNode(nodeID)
+	if err != nil {
+		return core.RunTask{}, err
+	}
+	bundle := inferyard.DefaultBundleCore
+	if len(req.Bundles) > 0 && req.Bundles[0] != "" {
+		bundle = req.Bundles[0]
+	}
+	total, rss := int64(8), 16.5*float64(1<<30)
+	task := core.RunTask{
+		TaskId: p.nextID("preview-rem-run"), Kind: "run", State: "running",
+		Bundle: &bundle, CreatedAt: p.timestamp(), StartedAt: previewValue(p.timestamp()),
+	}
+	node.Jobs = append([]core.RemoteNodeJob{{
+		Task:      task,
+		Progress:  &core.RunProgress{Done: 3, Total: &total},
+		Resources: []core.ResourceSample{{Source: core.ResourceSource{Metric: "service_rss", Unit: "bytes"}, Seq: 1, ReadStartedNs: 10, ReadFinishedNs: 11, Value: &rss}},
+	}}, node.Jobs...)
+	return task, nil
+}
+
+func (p *previewSession) startNodeContextSpeed(_ context.Context, nodeID string, req core.StartContextSpeedRequest) (core.RunTask, *core.ApiError) {
+	node, err := p.previewOnlineNode(nodeID)
+	if err != nil {
+		return core.RunTask{}, err
+	}
+	taskID := p.nextID("preview-rem-speed")
+	task := core.RunTask{
+		TaskId: taskID, Kind: "context_speed", State: "running", CreatedAt: p.timestamp(), StartedAt: previewValue(p.timestamp()),
+		ContextSpeed: &core.ContextSpeedTask{
+			DisplayModel: req.Model, DisplayEngine: req.Engine,
+			Model: req.Model, Engine: req.Engine, Context: req.Context, Stage: "measuring", Completed: 2,
+		},
+	}
+	node.Jobs = append([]core.RemoteNodeJob{{Task: task}}, node.Jobs...)
+	p.after("node-speed-"+taskID, time.Second, func() {
+		n := p.state.previewNodeSnapshot(nodeID)
+		if n == nil {
+			return
+		}
+		for i := range n.Jobs {
+			if n.Jobs[i].Task.TaskId == taskID && n.Jobs[i].Task.ContextSpeed != nil {
+				n.Jobs[i].Task.State = "done"
+				n.Jobs[i].Task.FinishedAt = previewValue(p.timestamp())
+				n.Jobs[i].Task.ContextSpeed.Stage, n.Jobs[i].Task.ContextSpeed.Completed = "done", 5
+				p.state.syncRemoteSpeedHistory()
+			}
+		}
+	})
+	return task, nil
+}
+
+func (p *previewSession) readNodeContextSpeed(_ context.Context, nodeID, taskID string) (inferyard.ContextSpeedResult, *core.ApiError) {
+	if node := p.state.previewNodeSnapshot(nodeID); node != nil {
+		for _, job := range node.Jobs {
+			if job.Task.TaskId == taskID && job.Task.ContextSpeed != nil {
+				cs := job.Task.ContextSpeed
+				return previewSpeedResult(&speedTask{id: taskID, model: cs.DisplayModel, engine: cs.DisplayEngine, context: cs.Context}, cs.Completed, false), nil
+			}
+		}
+	}
+	return inferyard.ContextSpeedResult{}, core.Err("not_found")
 }

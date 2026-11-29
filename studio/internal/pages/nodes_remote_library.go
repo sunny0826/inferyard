@@ -2,7 +2,6 @@ package pages
 
 import (
 	"encoding/json"
-	"fmt"
 	"strconv"
 	"strings"
 
@@ -12,121 +11,6 @@ import (
 	"inferyard/studio/internal/icons/reicon"
 	"inferyard/studio/internal/inferyard"
 )
-
-func (s *viewState) remoteLibraryView(c *ui.Context) {
-	t := tokens(c)
-	node := s.activeNode()
-	nodeID := node.Record.NodeID
-	name := s.nodeName(c, node)
-	assets := nodeAssetScan(node)
-	checking := s.nodeChecking(nodeID)
-	statusText, statusKind := s.nodeStatusBadge(c, node)
-	rec, _ := core.ParseStarterRecommendation(node.DeviceSnapshot.Snapshot)
-	recOpts := starterOptions(rec)
-	if s.nodes.remoteModelSource == "" {
-		s.nodes.remoteModelSource = s.effectiveDownloadSource()
-	}
-	if !s.nodes.remoteTabSelected {
-		s.nodes.remoteTab = libraryTabRecommended
-		if len(recOpts) == 0 && nodeTargetPlatform(node) != "" {
-			s.nodes.remoteTab = libraryTabEngines
-		}
-	}
-
-	ui.Column(c.Key("remote-library-" + nodeID)).FillWidth().Gap(t.Density.Section).Children(func() {
-		studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
-			s.header(c, tr(c, "library.page.title"))
-			inlineBadge(c, name, stateNeutral, badgeOptions{Size: sizeSM})
-			inlineBadge(c, statusText, statusKind, badgeOptions{Size: sizeSM, Style: badgeDot})
-			ui.Box(c).Grow(1)
-			refreshIconButton(c, tr(c, "nodes.lib.rescan"), checking).
-				Disabled(checking || s.busy).
-				OnClick(func() { s.probeNodes(nodeID, true) })
-			outlineIconButton(c, reicon.Eye, tr(c, "nodes.action.config")).
-				OnClick(func() { s.openNodeConfig(nodeID) })
-		})
-
-		if !node.Online {
-			scale := stateScale(c, stateWarning)
-			applyNeutralNoticeStrip(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row), scale, false).Children(func() {
-				components.Icon(c, reicon.Clock).Size(15, 15).Shrink(0).TextColor(semanticAccentColor(c, scale)).Role(ui.RoleNone)
-				ui.Text(c, tr(c, "nodes.lib.offline_strip")).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(200)
-				refreshIconButton(c, tr(c, "nodes.action.check"), checking).
-					Disabled(checking || s.busy).OnClick(func() { s.checkNode(nodeID) })
-			})
-		}
-
-		s.renderRemoteHardwareCard(c, node, assets)
-
-		if downloads := visibleRemoteDownloads(node.Downloads); len(downloads) > 0 {
-			s.renderRemoteDownloadsCard(c, node, downloads)
-		}
-
-		s.renderRemoteLibraryTabs(c, len(recOpts), len(assets.Models), len(assets.Engines))
-
-		switch s.nodes.remoteTab {
-		case libraryTabModels:
-			s.renderRemoteModelsTab(c, node, assets)
-		case libraryTabEngines:
-			s.renderRemoteEnginesTab(c, node, assets)
-		default:
-			s.renderRemoteRecommendedTab(c, node, assets, recOpts)
-		}
-	})
-
-	s.remoteModelDrawer(c, node, assets)
-	s.remoteEngineDrawer(c, node)
-}
-
-func (s *viewState) renderRemoteHardwareCard(c *ui.Context, node core.NodeSnapshot, assets inferyard.AssetScan) {
-	t := tokens(c)
-	snapshot, parseErr := parseDeviceSnapshot(node.DeviceSnapshot.Snapshot)
-	hw := nodeHardware(snapshot)
-	var parts []string
-	if summary := s.nodeHardwareLabel(c, node); summary != "" {
-		parts = append(parts, summary)
-	}
-	if free := nodeDiskFree(node, assets, hw); free != nil {
-		parts = append(parts, trf(c, "nodes.lib.hw_disk_free", "disk", formatDownloadBytes(*free)))
-	}
-	headerLine := strings.Join(parts, " · ")
-	if headerLine == "" {
-		headerLine = s.nodeName(c, node)
-	}
-
-	readyBadgeText := tr(c, "library.hw.ready")
-	readyBadgeKind := stateSuccess
-	if !node.Online {
-		readyBadgeText = tr(c, "nodes.lib.hw_cached")
-		readyBadgeKind = stateNeutral
-	} else if len(assets.Models) == 0 || len(assets.Engines) == 0 {
-		readyBadgeText = tr(c, "library.hw.missing")
-		readyBadgeKind = stateWarning
-	}
-
-	applyMaterial(c, ui.Column(c.Key("remote-hw-card")).FillWidth().Padding(t.Card.Padding).Gap(t.Density.Row), materialCard).Radius(t.Radius.Surface).Children(func() {
-		studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
-			components.Icon(c, reicon.Cpu).Size(16, 16).Shrink(0).TextColor(stateColor(c, stateActive)).Role(ui.RoleNone)
-			ui.Text(c, headerLine).Bold().FontSize(t.Type.Body).FontFeatures("tnum").MinWidth(0).SingleLine()
-			inlineBadge(c, readyBadgeText, readyBadgeKind, badgeOptions{Size: sizeSM})
-			ui.Box(c).Grow(1)
-			btnLabel := tr(c, "nodes.lib.hw_expand")
-			btnIcon := reicon.ChevronDown
-			if s.nodes.hwExpanded {
-				btnLabel = tr(c, "nodes.lib.hw_collapse")
-				btnIcon = reicon.ChevronUp
-			}
-			if outlineIconButton(c, btnIcon, btnLabel).Clicked() {
-				s.nodes.hwExpanded = !s.nodes.hwExpanded
-			}
-		})
-		if s.nodes.hwExpanded && len(hw) > 0 && parseErr == nil {
-			applyMaterial(c, ui.Column(c).FillWidth().Gap(t.Density.Tight).Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
-				deviceHardwareRows(c, hw)
-			})
-		}
-	})
-}
 
 func (s *viewState) renderRemoteDownloadsCard(c *ui.Context, node core.NodeSnapshot, downloads []core.RemoteDownloadTask) {
 	t := tokens(c)
@@ -162,89 +46,44 @@ func (s *viewState) renderRemoteDownloadsCard(c *ui.Context, node core.NodeSnaps
 						ui.Text(c, progressText).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
 						studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Tight), func() {
 							if dl.State == "failed" {
+								updEng := ""
+								if targets := s.nodes.engineUpdateTargets[node.Record.NodeID]; targets != nil {
+									updEng = targets[dl.TaskID]
+								}
 								req, canRetry := s.nodeDownloadRetryRequest(node, dl)
 								if outlineIconButton(c, reicon.RefreshCw, tr(c, "nodes.lib.dl_retry")).
-									Disabled(!canRetry || !node.Online || s.busy).Clicked() {
-									s.requestNodeDownload(node, req, nil)
+									Disabled((updEng == "" && !canRetry) || !node.Online || s.busy).Clicked() {
+									if canRetry {
+										s.requestNodeDownloadWithTarget(node, req, updEng, nil)
+									} else if updEng != "" {
+										s.startRemoteEngineUpdateByName(node, updEng)
+									}
 								}
-							} else if dangerIconButton(c, reicon.X, tr(c, "nodes.lib.dl_cancel")).Disabled(!node.Online || s.busy).Clicked() {
+							} else if s.destructiveAction(c, destructiveOption{
+								kind:         destructiveCancelDownload,
+								id:           node.Record.NodeID + ":" + dl.TaskID,
+								label:        tr(c, "downloads.action.cancel"),
+								confirmLabel: tr(c, "downloads.action.cancel_confirm"),
+								prompt:       tr(c, "downloads.action.cancel_prompt"),
+								disabled:     !node.Online || s.busy,
+							}) {
 								s.cancelRemoteDownload(node, dl.TaskID)
 							}
 						})
 					})
+					if dl.State == "failed" && dl.Error != nil {
+						errMsg := strings.TrimSpace(dl.Error.Message)
+						if errMsg == "" {
+							errMsg = strings.TrimSpace(dl.Error.Code)
+						}
+						if errMsg != "" {
+							ui.Text(c, errMsg).FontSize(t.Type.Caption).TextColor(stateColor(c, stateDanger))
+						}
+					}
 					progressBar(c, ratio, dl.Title)
 				})
 			}
 		})
-	})
-}
-
-func (s *viewState) renderRemoteLibraryTabs(c *ui.Context, recCount, modelCount, engineCount int) {
-	t := tokens(c)
-	tabs := []struct {
-		idx   int
-		label string
-		count int
-		icon  func() *ui.SVG
-	}{
-		{libraryTabRecommended, tr(c, "library.tab.recommended"), recCount, reicon.Star},
-		{libraryTabModels, tr(c, "library.tab.models"), modelCount, reicon.Box},
-		{libraryTabEngines, tr(c, "library.tab.engines"), engineCount, reicon.Cpu},
-	}
-	tabPos := 0
-	for i, tab := range tabs {
-		if tab.idx == s.nodes.remoteTab {
-			tabPos = i
-			break
-		}
-	}
-	ui.Column(c.Key("remote-library-tabbar")).FillWidth().Children(func() {
-		bar := ui.TabsBase(c, &tabPos, len(tabs))
-		bar.List.FillWidth().AlignItems(ui.End).Gap(t.Density.Section).
-			BorderWidth(0, 0, 1, 0).BorderColor(t.Color.BorderDefault).Children(func() {
-			for i, tab := range tabs {
-				active := s.nodes.remoteTab == tab.idx
-				item := bar.Tab(i).Column().AlignItems(ui.Center).Label(tab.label)
-				fg := t.Color.FgSecondary
-				if active {
-					fg = t.Color.FgPrimary
-				} else if item.Hovered() {
-					fg = t.Color.FgPrimary.Alpha(.82)
-				}
-				item.Children(func() {
-					row := ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).
-						Padding(t.Density.Row, t.Density.Tight, t.Density.Row, t.Density.Tight).
-						Radius(t.Radius.Control)
-					if !active && item.Hovered() {
-						row.Background(t.Color.SurfaceHover)
-					}
-					row.Children(func() {
-						components.Icon(c, tab.icon).Size(15, 15).TextColor(fg)
-						txt := ui.Text(c, tab.label).FontSize(t.Type.Body).TextColor(fg).SingleLine()
-						if active {
-							txt.Bold()
-						}
-						cntBg, cntFg := t.Color.Sunken, t.Color.FgSecondary
-						if active {
-							cntBg, cntFg = t.Color.AccentSubtleBg, t.Color.FgPrimary
-						}
-						ui.Box(c).AlignSelf(ui.Center).Padding(1, 7).Radius(t.Radius.Full).Background(cntBg).Children(func() {
-							ui.Text(c, fmt.Sprintf("%d", tab.count)).FontSize(c.Theme().Rem(.86)).FontFeatures("tnum").TextColor(cntFg).SingleLine()
-						})
-					})
-					barColor := ui.RGBA(0, 0, 0, 0)
-					if active {
-						barColor = t.Color.Accent
-					}
-					ui.Box(c).FillWidth().Height(2).Radius(t.Radius.Full).Background(barColor)
-				})
-			}
-			ui.Box(c).Grow(1)
-		})
-		if tabPos >= 0 && tabPos < len(tabs) && tabs[tabPos].idx != s.nodes.remoteTab {
-			s.nodes.remoteTab = tabs[tabPos].idx
-			s.nodes.remoteTabSelected = true
-		}
 	})
 }
 
@@ -289,7 +128,7 @@ func (s *viewState) renderRemoteRecommendedTab(c *ui.Context, node core.NodeSnap
 				ui.Box(c).Grow(1)
 			}
 			ctaLabel := trf(c, "nodes.lib.rec_cta", "node", name)
-			if remoteDownloadInFlight(node, req.Title) {
+			if remoteDownloadInFlight(node, req.Title, req.SourceURL) {
 				button(c, tr(c, "downloads.action.downloading")).Disabled(true)
 			} else if primaryButton(c, ctaLabel).Disabled(!node.Online || s.busy || req.SourceURL == "" || remoteModelInstalled(assets, req.Title) || remoteModelInstalled(assets, remoteModelURLTitle(req.SourceURL))).Clicked() {
 				s.requestNodeDownload(node, req, nil)
@@ -429,10 +268,18 @@ func activeNodeDownloadCount(node core.NodeSnapshot) int {
 	return count
 }
 
-func visibleRemoteDownloads(tasks []core.RemoteDownloadTask) []core.RemoteDownloadTask {
+func remoteDownloadDedupKey(task core.RemoteDownloadTask, targets map[string]string) string {
+	owner := ""
+	if targets != nil {
+		owner = targets[task.TaskID]
+	}
+	return task.Kind + "\x00" + task.Title + "\x00" + task.SourceURL + "\x00" + owner
+}
+
+func visibleRemoteDownloads(tasks []core.RemoteDownloadTask, targets map[string]string) []core.RemoteDownloadTask {
 	latest := map[string]core.RemoteDownloadTask{}
 	for _, task := range tasks {
-		key := task.Kind + "\x00" + task.Title
+		key := remoteDownloadDedupKey(task, targets)
 		previous, ok := latest[key]
 		if !ok || previous.StartedAt <= task.StartedAt {
 			latest[key] = task
@@ -440,7 +287,7 @@ func visibleRemoteDownloads(tasks []core.RemoteDownloadTask) []core.RemoteDownlo
 	}
 	var visible []core.RemoteDownloadTask
 	for _, task := range tasks {
-		key := task.Kind + "\x00" + task.Title
+		key := remoteDownloadDedupKey(task, targets)
 		if !terminal(task.State) || (task.State == "failed" && latest[key].TaskID == task.TaskID) {
 			visible = append(visible, task)
 		}

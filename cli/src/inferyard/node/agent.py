@@ -30,7 +30,13 @@ class NodeAgent:
             event_sink=self.queue_event,
         )
         self.jobs = JobRunner(state_dir, self.supervisor, event_sink=self.queue_event)
-        self.downloads = NodeDownloadManager(state_dir, state_dir / "workspace", self.queue_event)
+        self.downloads = NodeDownloadManager(
+            state_dir,
+            state_dir / "workspace",
+            self.queue_event,
+            supervisor=self.supervisor,
+            jobs=self.jobs,
+        )
         self.rpc = NodeRPC(state_dir, self.supervisor, self.jobs, downloads=self.downloads)
         self.tasks: set[asyncio.Task] = set()
         self.tunnels: set[asyncio.Task] = set()

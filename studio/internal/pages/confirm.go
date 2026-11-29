@@ -1,6 +1,8 @@
 package pages
 
 import (
+	"strings"
+
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
@@ -227,6 +229,16 @@ func (s *viewState) destructiveTargetValid(request destructiveRequest) bool {
 	case destructiveStopOrphan, destructiveDiscardOrphan:
 		return (s.engineState.State == "orphaned" || s.hasOrphanService(request.id)) && s.idleForEngineStop()
 	case destructiveCancelDownload:
+		if nodeID, taskID, ok := strings.Cut(request.id, ":"); ok && nodeID != "" && taskID != "" {
+			if node, found := s.findNode(nodeID); found && node.Online && !s.busy {
+				for _, dl := range node.Downloads {
+					if dl.TaskID == taskID && !terminal(dl.State) {
+						return true
+					}
+				}
+			}
+			return false
+		}
 		return s.downloadDownloading(request.id) && !s.busy
 	}
 	return true

@@ -76,7 +76,7 @@ func (s *viewState) findEngineAsset(name string) (core.EngineAsset, bool) {
 	if s == nil || name == "" {
 		return core.EngineAsset{}, false
 	}
-	for _, eng := range s.registry.Engines {
+	for _, eng := range s.activeRegistry().Engines {
 		if eng.Name == name {
 			return eng, true
 		}
@@ -87,6 +87,10 @@ func (s *viewState) findEngineAsset(name string) (core.EngineAsset, bool) {
 func (s *viewState) isBenchmarkEngineUsable(engName string) bool {
 	if s == nil || engName == "" {
 		return false
+	}
+	if s.remoteView() {
+		_, ok := s.findEngineAsset(engName)
+		return ok
 	}
 	el := s.eligibility(engName)
 	if s.checks.Supported {
@@ -99,7 +103,7 @@ func (s *viewState) hasCompatibleUsableBenchmarkEngine(model core.ModelAsset) bo
 	if s == nil {
 		return false
 	}
-	for _, eng := range s.registry.Engines {
+	for _, eng := range s.activeRegistry().Engines {
 		if s.isBenchmarkEngineUsable(eng.Name) && compatibleBenchmarkEngine(model, eng) {
 			return true
 		}
@@ -121,8 +125,9 @@ func (s *viewState) compatibleModelsForSelectedEngine() []core.ModelAsset {
 	if !s.hasSelectedUsableEngine() {
 		return nil
 	}
-	models := make([]core.ModelAsset, 0, len(s.registry.Models))
-	for _, m := range s.registry.Models {
+	reg := s.activeRegistry()
+	models := make([]core.ModelAsset, 0, len(reg.Models))
+	for _, m := range reg.Models {
 		if m.Available && s.compatibleModel(m) {
 			models = append(models, m)
 		}
@@ -145,7 +150,7 @@ func (s *viewState) resolveCompatibleEngineForModel(modelName string) string {
 			return currentEng.Name
 		}
 	}
-	for _, eng := range s.registry.Engines {
+	for _, eng := range s.activeRegistry().Engines {
 		if s.isBenchmarkEngineUsable(eng.Name) && compatibleBenchmarkEngine(model, eng) {
 			return eng.Name
 		}

@@ -18,6 +18,7 @@ from urllib.parse import parse_qs, quote, urlsplit
 from uuid import uuid4
 
 from inferyard.contracts import node_protocol as protocol
+from inferyard.node.engine_ops import cleanup_replaced_engine, plan_engine_download
 from inferyard.node.rpc import NodeRPC, RPCError, _engine_destination, _uses_managed_venv
 from inferyard.provisioning.http_client import validate_proxy_origin
 from inferyard.provisioning.model_resolve import (
@@ -162,6 +163,9 @@ class _Download:
     record: dict
     destination: Path
     keep_partial: bool
+    preserve_destination: bool = False
+    cleanup_only: bool = False
+    replace_unit: Path | None = None
     stop: asyncio.Event = field(default_factory=asyncio.Event)
     runner: asyncio.Task | None = None
 
@@ -172,10 +176,15 @@ class NodeDownloadManager:
         state_dir: Path,
         workspace: Path,
         event_sink: Callable[[str, dict], Awaitable[None]] | None = None,
+        *,
+        supervisor=None,
+        jobs=None,
     ) -> None:
         self.state_dir = state_dir.absolute()
         self.workspace = workspace.absolute()
         self.event_sink = event_sink
+        self.supervisor = supervisor
+        self.jobs = jobs
         self.downloads: dict[str, _Download] = {}
         self.closed = False
 
@@ -223,14 +232,41 @@ class NodeDownloadManager:
         total = params.get("total_bytes", 0)
         if type(total) is not int or not 0 <= total < 2**63:
             raise ValueError("total_bytes must be a non-negative integer")
-        destination = self._destination(kind, params, source_url)
+        if kind != "engine":
+            if params.get("upgrade") not in (None, False) or params.get("replace_path") is not None:
+                raise ValueError("upgrade and replace_path are only supported for engines")
+            destination = self._destination(kind, params, source_url)
+            preserve_dest, cleanup_only, replace_unit = False, False, None
+        else:
+            default_dest = (
+                self.workspace / "engines"
+                if params.get("upgrade") is True and managed and params.get("replace_path")
+                else self._destination(kind, params, source_url)
+            )
+            plan = plan_engine_download(
+                params,
+                managed=managed,
+                workspace=self.workspace,
+                default_dest=default_dest,
+                supervisor=self.supervisor,
+                jobs=self.jobs,
+            )
+            destination = plan.destination
+            preserve_dest = plan.in_place_upgrade or plan.cleanup_only
+            cleanup_only = plan.cleanup_only
+            replace_unit = plan.replace_unit
+
         keep_partial = params.get("resume") is True and not managed
         if task_id in self.downloads:
             raise RPCError("conflict", "download task_id already exists")
         for download in self.downloads.values():
             if download.destination == destination and download.record["finished_at"] is None:
                 raise RPCError("conflict", "download output is already in use")
-        if destination.exists() and (not keep_partial or not destination.is_dir()):
+        if (
+            not preserve_dest
+            and destination.exists()
+            and (not keep_partial or not destination.is_dir())
+        ):
             raise RPCError("conflict", "download output already exists")
         record = {
             "task_id": task_id,
@@ -250,7 +286,14 @@ class NodeDownloadManager:
             "started_at": _timestamp(),
             "finished_at": None,
         }
-        download = _Download(record, destination, keep_partial)
+        download = _Download(
+            record,
+            destination,
+            keep_partial,
+            preserve_destination=preserve_dest,
+            cleanup_only=cleanup_only,
+            replace_unit=replace_unit,
+        )
         self.downloads[task_id] = download
         download.runner = asyncio.create_task(self._run(download, params.copy()))
         return record.copy()
@@ -291,28 +334,51 @@ class NodeDownloadManager:
         started = False
         try:
             if not download.stop.is_set():
-                download.destination.parent.mkdir(parents=True, exist_ok=True)
-                started = True
-                completed = await self._run_worker(download, params)
-                if completed is not None:
-                    error = completed.get("error")
+                if download.cleanup_only:
+                    completed = {"result": {"bytes": 0}}
+                else:
+                    download.destination.parent.mkdir(parents=True, exist_ok=True)
+                    started = True
+                    completed = await self._run_worker(download, params)
+                    if completed is not None:
+                        error = completed.get("error")
         except Exception as exc:
             error = {"code": "download_failed", "message": type(exc).__name__}
 
         if completed is not None and "result" in completed:
             result_bytes = completed["result"].get("bytes") or 0
             received = max(record["downloaded_bytes"], result_bytes)
-            record.update(
-                state="done",
-                percent=100.0,
-                downloaded_bytes=received,
-                total_bytes=received or record["total_bytes"],
-                out_path=str(download.destination),
-            )
+            cleanup_err = None
+            if download.replace_unit is not None:
+                cleanup_err = await asyncio.to_thread(
+                    cleanup_replaced_engine,
+                    download.replace_unit,
+                    download.destination,
+                    self.workspace,
+                    self.supervisor,
+                    self.jobs,
+                )
+            if cleanup_err is not None:
+                record.update(
+                    state="failed",
+                    downloaded_bytes=received,
+                    total_bytes=received or record["total_bytes"],
+                    out_path=str(download.destination),
+                    error=cleanup_err,
+                )
+            else:
+                record.update(
+                    state="done",
+                    percent=100.0,
+                    downloaded_bytes=received,
+                    total_bytes=received or record["total_bytes"],
+                    out_path=str(download.destination),
+                )
         else:
             checksum_failed = bool(error and error.get("code") == "checksum_mismatch")
             if (
                 started
+                and not download.preserve_destination
                 and (not download.keep_partial or checksum_failed)
                 and (not error or error["message"] != "output_exists")
                 and download.destination.is_dir()

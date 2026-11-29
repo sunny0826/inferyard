@@ -96,7 +96,7 @@ func (s *viewState) renderSingleExitedNoticeCard(c *ui.Context, notice core.Serv
 			})
 		}
 
-		canLaunch := !s.busy && !s.standalone.isPreparing(notice.Model) && (s.serveSupported || s.preview != nil)
+		canLaunch := !s.standalone.isPreparing(notice.Model) && s.activeCanLaunchService()
 		studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
 			restartLabel := tr(c, "services.exited.action.restart_same")
 			restartBtn := primaryIconButton(c, reicon.RotateCw, restartLabel).
@@ -115,13 +115,15 @@ func (s *viewState) renderSingleExitedNoticeCard(c *ui.Context, notice core.Serv
 			if adjustBtn.Clicked() {
 				s.openServiceParamsDrawerFromExitNotice(notice)
 			}
-			logLabel := tr(c, "services.exited.action.view_log")
-			logBtn := outlineIconButton(c, reicon.FileText, logLabel).Disabled(strings.TrimSpace(notice.LogPath) == "")
-			if multi {
-				logBtn.Label(logLabel + " · " + modelName)
-			}
-			if logBtn.Clicked() {
-				s.openEngineCardLog(notice.LogPath)
+			if !s.remoteView() {
+				logLabel := tr(c, "services.exited.action.view_log")
+				logBtn := outlineIconButton(c, reicon.FileText, logLabel).Disabled(strings.TrimSpace(notice.LogPath) == "")
+				if multi {
+					logBtn.Label(logLabel + " · " + modelName)
+				}
+				if logBtn.Clicked() {
+					s.openEngineCardLog(notice.LogPath)
+				}
 			}
 			ui.Box(c).Grow(1)
 			dismissLabel := tr(c, "services.exited.action.dismiss")
@@ -167,6 +169,10 @@ func (s *viewState) restartFromExitNotice(notice core.ServiceExitNotice) {
 }
 
 func (s *viewState) dismissExitedServiceNoticeByID(id string) {
+	if s.remoteView() {
+		s.dismissRemoteExitNotice(s.activeNodeID(), id)
+		return
+	}
 	if id != "" {
 		if s.dismissingNoticeIDs == nil {
 			s.dismissingNoticeIDs = map[string]bool{}
@@ -254,6 +260,10 @@ func (s *viewState) launchOrRestartService(req core.StandaloneStartRequest, rest
 }
 
 func (s *viewState) launchStandaloneRequest(req core.StandaloneStartRequest) {
+	if s.remoteView() {
+		s.launchRemoteStandaloneRequest(s.activeNodeID(), req)
+		return
+	}
 	s.markStandalonePreparing(req)
 	if s.simulate(previewStandaloneStart{
 		model:       req.Model,
@@ -310,7 +320,7 @@ func formatTimestampShort(raw string) string {
 }
 
 func (s *viewState) hasVisibleRecentServices() bool {
-	for _, preset := range s.recentServices {
+	for _, preset := range s.activeRecentServices() {
 		if !s.isPresetRunning(preset) {
 			return true
 		}
@@ -320,8 +330,8 @@ func (s *viewState) hasVisibleRecentServices() bool {
 
 func (s *viewState) recentServicesSection(c *ui.Context) {
 	t := tokens(c)
-	canLaunchBase := !s.busy && (s.serveSupported || s.preview != nil)
-	for _, preset := range s.recentServices {
+	canLaunchBase := s.activeCanLaunchService()
+	for _, preset := range s.activeRecentServices() {
 		if s.isPresetRunning(preset) {
 			continue
 		}

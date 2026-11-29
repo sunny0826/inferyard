@@ -32,6 +32,7 @@ type ModelAsset struct {
 	Available     bool
 	Reason        string
 	Path          string
+	DeletePath    string `json:"delete_path,omitempty"`
 	Deletable     bool
 	CoveredPaths  []string `json:"-"`
 }
@@ -42,10 +43,12 @@ type EngineAsset struct {
 	Source         string
 	Managed        bool
 	InstallMode    string
+	Python         string
 	Version        string
 	Distribution   string
 	LatestDownload bool
 	Path           string
+	DeletePath     string `json:"delete_path,omitempty"`
 	Deletable      bool
 }
 type registryEntry struct {

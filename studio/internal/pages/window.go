@@ -404,6 +404,10 @@ func (s *viewState) syncViewedDetailTask(id string) {
 }
 
 func (s *viewState) selectTask(id string) {
+	if s.remoteView() {
+		s.selectRemoteTask(id)
+		return
+	}
 	s.syncViewedDetailTask(id)
 	if active := s.running(); active != nil && active.TaskId == id {
 		s.selected = "benchmarks"

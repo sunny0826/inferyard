@@ -85,11 +85,12 @@ func engineOriginLabel(origin string) string {
 
 func (s *viewState) standaloneEngineOptions(model core.ModelAsset) []components.NativeSelectOption[string] {
 	options := []components.NativeSelectOption[string]{}
-	for _, eng := range s.registry.Engines {
+	isRemote := s.remoteView()
+	for _, eng := range s.activeRegistry().Engines {
 		if !compatibleStandaloneEngine(model, eng) {
 			continue
 		}
-		if s.eligibility(eng.Name).State != core.EngineCheckEligible {
+		if !isRemote && s.eligibility(eng.Name).State != core.EngineCheckEligible {
 			continue
 		}
 		options = append(options, components.NativeSelectOption[string]{Value: eng.Name, Label: eng.Name})
@@ -131,7 +132,7 @@ func snapshotInt64(raw any) (int64, bool) {
 func (s *viewState) recommendedStandaloneContext(model core.ModelAsset) int64 {
 	var rec int64
 	if model.Path != "" {
-		if snap, err := parseDeviceSnapshot(s.device.Snapshot); err == nil && snap != nil {
+		if snap, err := parseDeviceSnapshot(s.activeDevice().Snapshot); err == nil && snap != nil {
 			if r := snap.object("recommendation"); r != nil {
 				if sel, ok := r["selected"].(map[string]any); ok {
 					selPath, _ := sel["model_path"].(string)
@@ -176,7 +177,7 @@ func (s *viewState) standaloneMemoryShortfall(model core.ModelAsset) string {
 	if memBytes == nil || *memBytes <= 0 {
 		return ""
 	}
-	snap, err := parseDeviceSnapshot(s.device.Snapshot)
+	snap, err := parseDeviceSnapshot(s.activeDevice().Snapshot)
 	if err != nil || snap == nil {
 		return ""
 	}
@@ -199,7 +200,7 @@ func (s *viewState) standaloneMemoryShortfall(model core.ModelAsset) string {
 }
 
 func (s *viewState) findModelAsset(name string) (core.ModelAsset, bool) {
-	for _, m := range s.registry.Models {
+	for _, m := range s.activeRegistry().Models {
 		if m.Name == name {
 			return m, true
 		}

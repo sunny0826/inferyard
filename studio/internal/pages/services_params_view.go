@@ -49,14 +49,16 @@ func (s *viewState) serviceParamsDrawer(c *ui.Context) {
 						Message: tr(c, "services.params.model_missing"),
 					})
 				}
-				s.verifyTaskEngines()
+				if !s.remoteView() {
+					s.verifyTaskEngines()
+				}
 				engineOpts := s.serviceParamsEngineOptions(modelAsset, hasModel)
 				if len(engineOpts) == 0 {
 					st.engine = ""
 					if hasModel {
-						if s.checks.Checking > 0 {
+						if !s.remoteView() && s.checks.Checking > 0 {
 							ui.Text(c, trf(c, "dashboard.candidate.verifying_engines", "count", s.checks.Checking)).TextColor(c.Theme().TextMuted)
-						} else if !s.engineVerifyPending {
+						} else if s.remoteView() || !s.engineVerifyPending {
 							noticeBanner(c, noticeBannerOptions{
 								Kind:    stateWarning,
 								Size:    bannerCompact,
@@ -134,7 +136,7 @@ func (s *viewState) serviceParamsDrawer(c *ui.Context) {
 
 				memEnough := !budget.Known || budget.Enough
 				valid := validationErr == "" && hasModel && st.model != "" && st.engine != "" && len(engineOpts) > 0 && hasSelectOption(engineOpts, st.engine)
-				canStart := valid && memEnough && memErr == "" && !s.busy && !s.standalone.isPreparing(st.model) && (s.serveSupported || s.preview != nil)
+				canStart := valid && memEnough && memErr == "" && !s.standalone.isPreparing(st.model) && s.activeCanLaunchService()
 				startLabel := tr(c, "services.params.action.start")
 				if st.mode == serviceParamsModeRunning {
 					startLabel = tr(c, "services.params.action.save_restart")

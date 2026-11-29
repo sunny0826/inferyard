@@ -253,9 +253,9 @@ func previewNodeRemoteLibraryScene(s *viewState) {
 	seedPreviewNodeFleet(s)
 	s.nodes.activeID = previewWinNodeID
 	s.selected = "library"
-	s.nodes.remoteTab, s.nodes.remoteTabSelected = libraryTabRecommended, true
+	s.libraryTab = libraryTabRecommended
 	if os.Getenv("INFERYARD_DEBUG_REMOTE_TAB") == "models" {
-		s.nodes.remoteTab = libraryTabModels
+		s.libraryTab = libraryTabModels
 	}
 	s.nodes.switcherOpen = os.Getenv("INFERYARD_DEBUG_SWITCHER_OPEN") == "1"
 	if p, ok := s.preview.(*previewSession); ok {
