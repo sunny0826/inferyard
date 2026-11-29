@@ -1,8 +1,5 @@
 name: Nightly CI
 on:
-  schedule:
-    # 16:37 UTC = 00:37 BJT (next day); off-peak UTC window + prime minute
-    - cron: "37 16 * * *"
   workflow_dispatch:
     inputs:
       force_all:
@@ -30,17 +27,16 @@ jobs:
         id: check
         shell: bash
         env:
-          EVENT_NAME: ${{ github.event_name }}
           FORCE_ALL: ${{ inputs.force_all }}
         run: |
-          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$FORCE_ALL" = "true" ]; then
+          if [ "$FORCE_ALL" = "true" ]; then
             echo "Manual dispatch (force_all=true): running full Nightly suite."
             echo "should_run=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          # Force weekly full run on Sunday 00:37 BJT (Saturday 16:37 UTC, day 6)
+          # Force weekly full run on Sunday BJT (Saturday UTC, day 6)
           if [ "$(date -u +%u)" = "6" ]; then
-            echo "Weekly scheduled sweep: running full Nightly suite."
+            echo "Weekly full sweep: running full Nightly suite."
             echo "should_run=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
