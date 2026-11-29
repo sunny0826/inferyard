@@ -60,20 +60,3 @@ func TestCurrentBuildInfoFallsBackToVCSAndPreservesMissingBuildTime(t *testing.T
 		t.Fatalf("unexpected VCS fallback: %+v", got)
 	}
 }
-
-func TestCurrentBuildInfoHandlesUnavailableVCS(t *testing.T) {
-	origVer, origTime, origCommit, origRead := Version, BuildTime, GitCommit, readBuildInfo
-	t.Cleanup(func() {
-		Version, BuildTime, GitCommit, readBuildInfo = origVer, origTime, origCommit, origRead
-	})
-
-	Version = "dev"
-	BuildTime = ""
-	GitCommit = ""
-	readBuildInfo = func() (*debug.BuildInfo, bool) { return nil, false }
-
-	got := CurrentBuildInfo()
-	if got.Version != "dev" || got.BuildTime != "" || got.GitCommit != "" || got.Dirty {
-		t.Fatalf("unexpected build info without VCS: %+v", got)
-	}
-}

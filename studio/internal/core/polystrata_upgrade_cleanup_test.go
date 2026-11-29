@@ -15,6 +15,34 @@ import (
 	"time"
 )
 
+func setupPolystrataV0220InstallFixture(t *testing.T, dir, dataDir, buildVersion, sourceURL, archiveSHA string) string {
+	t.Helper()
+	mustWriteFile(t, filepath.Join(dir, "terminal", "setup.py"), []byte("print('ok')\n"), 0o644)
+	mustWriteFile(t, filepath.Join(dir, "terminal", "serve", "server.py"), []byte("print('srv')\n"), 0o644)
+	mustWriteFile(t, filepath.Join(dir, "engine", "CMakeLists.txt"), []byte("cmake_minimum_required(VERSION 3.20)\n"), 0o644)
+	mustWriteFile(t, filepath.Join(dir, "engine", "build-metal", "BUILD-poly.json"), []byte(`{"version":"`+buildVersion+`","backend":"metal"}`), 0o644)
+	mustWriteFile(t, filepath.Join(dir, "runtime-payload.bin"), bytes.Repeat([]byte("r"), 2048), 0o644)
+	if sourceURL != "" {
+		receipt, _ := json.Marshal(map[string]any{
+			"schema_version": 1,
+			"definition":     "polystrata-runtime.v1",
+			"source":         sourceURL,
+			"archive_sha256": archiveSHA,
+		})
+		mustWriteFile(t, filepath.Join(dir, ".inferyard-runtime.json"), receipt, 0o600)
+	}
+	instPath := filepath.Join(dir, "installation.json")
+	instPayload, _ := json.Marshal(map[string]any{
+		"schema_version":    3,
+		"definition":        "local-engine-installation.v1",
+		"family":            "polystrata",
+		"working_directory": dir,
+		"data_dir":          dataDir,
+	})
+	mustWriteFile(t, instPath, instPayload, 0o600)
+	return instPath
+}
+
 func TestPolystrataManagedCoexistingVersionsDeletableAndUpgradeAutoCleansOld(t *testing.T) {
 	_, base := isolatedHomeAndBase(t)
 	ws := filepath.Join(base, "ws")

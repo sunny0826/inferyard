@@ -68,14 +68,9 @@ jobs:
         working-directory: studio
         run: |
           mise exec -- go vet ./...
+          mise exec -- go vet -tags ui_debug . ./internal/pages
           mise exec -- go test ./internal/l10n -count=1
           mise exec -- go test -tags ui_debug,release . -count=1
-      - name: Compile test suites and ui_debug preview (no execution)
-        working-directory: studio
-        run: |
-          mise exec -- go test -run '^$' . ./internal/...
-          mise exec -- go test -tags ui_debug -run '^$' . ./internal/pages
-          mise exec -- go test -c ./tests/e2e -o /dev/null
       - name: Cross-compile all release targets
         working-directory: studio
         shell: bash

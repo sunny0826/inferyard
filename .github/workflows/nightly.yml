@@ -196,7 +196,7 @@ jobs:
           key: go-${{ runner.os }}-${{ hashFiles('studio/go.sum') }}
           restore-keys: |
             go-${{ runner.os }}-
-      - name: Run full 8-workflow macOS native UI suite
+      - name: Run full 7-workflow macOS native UI suite
         run: mise run test:studio-ui:full
       - name: Upload native UI test results
         if: always()

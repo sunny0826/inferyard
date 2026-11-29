@@ -7,8 +7,14 @@ import threading
 
 import pytest
 
-from tests.unit.test_engine_fit_mlx_server import SyntheticBackend, request, response, until
-from tests.unit.test_local_mlx_server import payload, server
+from tests.unit.test_local_mlx_server import (
+    SyntheticBackend,
+    payload,
+    request,
+    response,
+    server,
+    until,
+)
 
 
 @pytest.mark.parametrize("stream", [False, True])
