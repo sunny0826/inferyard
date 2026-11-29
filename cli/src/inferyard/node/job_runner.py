@@ -12,7 +12,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from inferyard.application.types import CommandRequest
-from inferyard.contracts.node_protocol import CANCEL_MARKER_FILENAME, EVENT_JOB_UPDATED
+from inferyard.contracts.node_protocol import (
+    CANCEL_MARKER_FILENAME,
+    EVENT_JOB_UPDATED,
+    JOB_ACTION_CANDIDATE_RUN,
+)
 from inferyard.contracts.validation import Document
 from inferyard.node.job_binding import (
     prepare_rerun_binding,
@@ -38,6 +42,7 @@ def _set_state(record: dict, state: str) -> None:
 
 class JobRunner:
     def __init__(self, state_dir: Path, supervisor, *, event_sink=None, executor=None):
+        self.state_dir = state_dir
         self.root = state_dir / "jobs"
         self.root.mkdir(parents=True, exist_ok=True)
         self.supervisor = supervisor
@@ -106,6 +111,22 @@ class JobRunner:
     async def _event(self, record: dict) -> None:
         if self.event_sink is not None:
             await self.event_sink(EVENT_JOB_UPDATED, dict(record))
+
+    async def _emit_event(self, name: str, payload: dict) -> None:
+        if self.event_sink is not None:
+            await self.event_sink(name, dict(payload))
+
+    def _allocate_job_dir(self, params: dict, *, reserved: set[str] | None = None) -> tuple[str, Path]:
+        job_id = params.get("job_id") or uuid.uuid4().hex
+        taken = reserved or set()
+        if not isinstance(job_id, str) or not job_id or job_id in self.jobs or job_id in taken:
+            raise ValueError("invalid or duplicate job_id")
+        allowed = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-"
+        if any(character not in allowed for character in job_id):
+            raise ValueError("invalid job_id")
+        job_dir = self.root / job_id
+        job_dir.mkdir(parents=True, exist_ok=False)
+        return job_id, job_dir
 
     def _endpoint_override(self, params: dict) -> dict | None:
         service_id = params.get("service_id")
@@ -196,6 +217,8 @@ class JobRunner:
 
     async def start_request(self, params: dict) -> dict:
         action = str(params.get("action") or "start").strip().lower()
+        if action == JOB_ACTION_CANDIDATE_RUN:
+            return await self._start_candidate_run(params)
         if action in ("resume", "rerun") and isinstance(params.get("remote_run_paths"), list):
             paths = params["remote_run_paths"]
             if not paths:
@@ -227,21 +250,76 @@ class JobRunner:
     ) -> tuple[str, Path, CommandRequest]:
         import shutil
 
-        job_id = params.get("job_id") or uuid.uuid4().hex
-        taken = reserved or set()
-        if not isinstance(job_id, str) or not job_id or job_id in self.jobs or job_id in taken:
-            raise ValueError("invalid or duplicate job_id")
-        allowed = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-"
-        if any(character not in allowed for character in job_id):
-            raise ValueError("invalid job_id")
-        job_dir = self.root / job_id
-        job_dir.mkdir(parents=True, exist_ok=False)
+        job_id, job_dir = self._allocate_job_dir(params, reserved=reserved)
         try:
             request = self._request(job_id, params)
         except BaseException:
             shutil.rmtree(job_dir, ignore_errors=True)
             raise
         return job_id, job_dir, request
+
+    async def _start_candidate_run(self, params: dict) -> dict:
+        import shutil
+
+        from inferyard.node.job_orchestrator import (
+            run_candidate_job,
+            validate_candidate_run_params,
+        )
+
+        spec = validate_candidate_run_params(params)
+        job_id, job_dir = self._allocate_job_dir(params)
+        try:
+            executor = self.executor
+            if executor is None:
+                from inferyard.application.execution import execute_async
+
+                executor = execute_async
+            record = {
+                "job_id": job_id,
+                "task_id": job_id,
+                "kind": "run",
+                "status": "starting",
+                "state": "starting",
+                "queued": self._exec_lock.locked(),
+                "preparation_stage": "preparing",
+                "bundle": spec["bundles"][0],
+                "bundles": list(spec["bundles"]),
+                "model_name": spec["model_name"],
+                "engine_name": spec["engine_name"],
+                "engine_family": spec["engine_family"],
+                "reasoning_effort": spec["reasoning_effort"] or "",
+                "reasoning_mode": spec["reasoning_mode"] or "",
+                "exclusivity": spec["initial_exclusivity"],
+                "code": None,
+                "created_at": _timestamp(),
+                "started_at": None,
+                "finished_at": None,
+                "evidence_dir": None,
+                "run_path": None,
+                "run_id": None,
+                "remote_report_id": None,
+            }
+            self.jobs[job_id] = record
+            self._save(record)
+            self.tasks[job_id] = asyncio.create_task(
+                run_candidate_job(
+                    state_dir=self.state_dir,
+                    job_dir=job_dir,
+                    spec=spec,
+                    record=record,
+                    supervisor=self.supervisor,
+                    executor=executor,
+                    exec_lock=self._exec_lock,
+                    save_fn=self._save,
+                    event_fn=self._emit_event,
+                )
+            )
+            await self._event(record)
+            return dict(record)
+        except BaseException:
+            self.jobs.pop(job_id, None)
+            shutil.rmtree(job_dir, ignore_errors=True)
+            raise
 
     async def _launch(self, job_id: str, request: CommandRequest) -> dict:
         record = {

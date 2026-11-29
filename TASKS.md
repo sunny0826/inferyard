@@ -67,7 +67,7 @@
 
 ## Stage 3：一键测评 + Context Speed + 自动报告统一
 
-- [ ] **T08：CLI 远端标准测评一键编排与实时进度流（`job_orchestrator.py`）**
+- [x] **T08：CLI 远端标准测评一键编排与实时进度流（`job_orchestrator.py`）**
   - 新增 `cli/src/inferyard/node/job_orchestrator.py`：实现 `action = "candidate_run"` 编排（`preparing` → `starting_engine` 校验 `reuse_service_id` 或启停临时受管服务 → `binding` → 串行 `execute_async` 期间 250ms 增量 tail `events.jsonl`/`memory.jsonl` 推送 `job.progress`，其中 `resources` 对齐 `core.ResourceSample` 指标格式 → 完成后自动 `export_report` 并在最终 `job.updated (state="done")` 附带 `remote_report_id`）。
   - 修改 `cli/src/inferyard/node/job_runner.py` 路由 `candidate_run`，保留原 `config_paths`/`resume`/`rerun` 兼容与取消/互斥保护。
   - 补齐 CLI 单测并跑通。

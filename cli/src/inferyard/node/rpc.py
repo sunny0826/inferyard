@@ -195,7 +195,7 @@ class NodeRPC:
                         run_paths = resolved
                     else:
                         report_path = str(candidate_report)
-            return await asyncio.to_thread(
+            exported = await asyncio.to_thread(
                 export_report,
                 state_dir=self.state_dir,
                 run_path=run_path,
@@ -203,6 +203,22 @@ class NodeRPC:
                 report_path=report_path,
                 out=params.get("out"),
             )
+            if report_path and params.get("out") is None:
+                prov_file = Path(report_path) / "provenance.json"
+                if prov_file.is_file():
+                    try:
+                        import json
+
+                        prov = json.loads(prov_file.read_text(encoding="utf-8"))
+                        src_paths = exported.get("remote_run_paths") or []
+                        if prov.get("verified_from_raw") and src_paths and all(
+                            Path(p).is_dir() for p in src_paths
+                        ):
+                            exported["verified_from_raw"] = True
+                            exported["verification"] = "raw_evidence"
+                    except (OSError, ValueError):
+                        pass
+            return exported
         if method == protocol.METHOD_WORKSPACE_CLEAN:
             return await asyncio.to_thread(self._clean, params)
         raise RPCError("method_not_found", method)
