@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/remote"
 )
 
@@ -96,8 +97,13 @@ type nodeViewState struct {
 	decidePairingFn        func(remote.PairingDecision) (core.NodeRecord, *core.ApiError)
 	startPairingFn         func(context.Context, remote.PairingSessionOptions) (remote.PairingSession, *core.ApiError)
 	startServiceFn         func(context.Context, string, core.NodeServiceStartRequest) (core.EngineState, *core.ApiError)
-	startTargetServiceFn   func(context.Context, string, core.StandaloneStartRequest) (core.EngineState, *core.ApiError)
-	stopTargetServiceFn    func(context.Context, string, string) (core.EngineState, *core.ApiError)
+	startTargetServiceFn      func(context.Context, string, core.StandaloneStartRequest) (core.EngineState, *core.ApiError)
+	stopTargetServiceFn       func(context.Context, string, string) (core.EngineState, *core.ApiError)
+	startCandidateBenchmarkFn func(context.Context, string, core.RemoteCandidateBenchmarkRequest) (core.RunTask, *core.ApiError)
+	startContextSpeedFn       func(context.Context, string, core.StartContextSpeedRequest) (core.RunTask, *core.ApiError)
+	cancelBenchmarkFn         func(context.Context, string, string) (core.RunTask, *core.ApiError)
+	nodeRunDetailFn           func(string, string) (core.RunTaskDetail, *core.ApiError)
+	readContextSpeedFn        func(context.Context, string, string) (inferyard.ContextSpeedResult, *core.ApiError)
 	startBenchmarkFn       func(context.Context, string, core.NodeBenchmarkStartRequest) ([]core.RunTask, *core.ApiError)
 	installEngineFn        func(context.Context, string, core.ManagedEngineInstallRequest) (core.NodeOperation, *core.ApiError)
 	syncReportFn           func(context.Context, string, string) (core.UnifiedReportSummary, *core.ApiError)

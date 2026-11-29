@@ -83,13 +83,13 @@
   - 修改 `studio/internal/core/node_runtime.go` 与 `node_sync.go`：处理 `EventJobProgress` 累积资源点；`EventJobUpdated` 刚进入 `"done"` 且含 `remote_report_id` 时后台自动 `SyncNodeReport` 并发出 `remote_report.imported`；`syncPeerRuntime` 按 `TaskId` 合并保留已有 `Progress`/`Resources`/`RemoteReportID`，对活跃任务补拉 `job.progress`，对已完成且本地缺缓存的 `remote_report_id` 补触发 `SyncNodeReport`。
   - 补齐 Go 单测，跑通 `mise run test:studio`。
 
-- [ ] **T11a：Studio Pages 统一测评列表与新建测评向导（`benchmarks_list*` & `dashboard*`）**
+- [x] **T11a：Studio Pages 统一测评列表与新建测评向导（`benchmarks_list*` & `dashboard*`）**
   - 扩展 `target_adapter.go` 接入 `activeTasks()`、`activeTaskDetail(id)` 等测评投影与动作分发。
   - 改造 `window_helpers.go`（`case "benchmarks"` 移除 `remoteBenchmarksView` 分流）、`benchmarks_list.go`、`dashboard*.go`：共用新建测评向导（标准能力测评 / 上下文测速切换，下拉选当前节点模型/引擎/题集或上下文长度，`local_installation` 置灰不支持 Context Speed）；任务列表合并运行中/排队中/最近记录（含测评任务、Context Speed 与关联报告）。
   - 删除 `nodes_remote_forms.go`，精简 `nodes_remote_pages.go`（保留 `sidebarRemoteServiceRow` 与 `sidebarRemoteQueueRow`）。
   - 同步更新 `preview_nodes.go`、受影响单测及 `l10n`，跑通 `mise run test:studio` 与 `mise run test:studio:preview`。
 
-- [ ] **T11b：Studio Pages 统一实时详情页、Context Speed 页与远端报告页细节**
+- [x] **T11b：Studio Pages 统一实时详情页、Context Speed 页与远端报告页细节**
   - 改造 `detail*.go` 与 `context_speed*.go`：点开远端标准任务进统一 `detailView` 查看实时进度、阶段、RSS/VRAM 资源曲线与取消按钮；点开远端 Context Speed 任务进统一测速进度/结果图表页（离线可读缓存）。
   - 改造 `reports_remote.go`：源节点离线时隐藏 `Resume`/`Rerun` 按钮，移除旧手动输入 `report_id` 同步弹窗（`reports_sync.go`）。
   - 同步 `l10n`，跑通 `mise run test:studio` 与 `mise run test:studio:preview`。

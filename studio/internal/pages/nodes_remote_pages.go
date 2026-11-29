@@ -17,55 +17,12 @@ func (s *viewState) remoteNodePage(c *ui.Context, page string) {
 	case "library":
 		s.libraryView(c)
 	case "benchmarks":
-		s.remoteBenchmarksView(c)
-	}
-}
-
-func (s *viewState) remoteBenchmarksView(c *ui.Context) {
-	t := tokens(c)
-	node := s.activeNode()
-	s.header(c, tr(c, "benchmarks.page.title"))
-	s.remoteBenchmarkStartCard(c, node)
-	if len(node.Jobs) == 0 {
-		emptyGuideCard(c, emptyGuideOptions{Icon: reicon.Play, Title: tr(c, "nodes.remote.jobs_empty"), Surface: emptyCard})
-		return
-	}
-	for _, job := range node.Jobs {
-		task := job.Task
-		applyMaterial(c, ui.Row(c.Key("remote-job-"+task.TaskId)).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
-			Padding(t.Card.Padding), materialCard).Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).Gap(t.Density.Tight).Children(func() {
-				ui.Text(c, task.TaskId).Bold().FontFeatures("tnum").SingleLine()
-				ui.Text(c, taskLabelFor(contextLocale(c), task)).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-			})
-			if job.Progress != nil {
-				ui.Text(c, fmt.Sprintf("%d / %d", job.Progress.Done, valueOrZero(job.Progress.Total))).FontFeatures("tnum").Shrink(0)
-			}
-			if !terminal(task.State) && node.Online {
-				if dangerIconButton(c, reicon.Square, tr(c, "nodes.remote.cancel_job")).Clicked() {
-					s.cancelRemoteBenchmark(node.Record.NodeID, task.TaskId)
-				}
-			}
-		})
-	}
-}
-
-func valueOrZero(value *int64) int64 {
-	if value == nil {
-		return 0
-	}
-	return *value
-}
-
-func (s *viewState) cancelRemoteBenchmark(nodeID, jobID string) {
-	s.workAs("cancel-remote-job", func() (string, *core.ApiError) {
-		_, err := s.service.CancelNodeBenchmark(s.nodeContext(), nodeID, jobID)
-		if err != nil {
-			return "", err
+		if s.detailID != "" {
+			s.detailView(c)
+		} else {
+			s.benchmarksView(c)
 		}
-		s.updateView(s.syncNodeState)
-		return "", nil
-	})
+	}
 }
 
 func (s *viewState) sidebarRemoteServiceRow(c *ui.Context) {

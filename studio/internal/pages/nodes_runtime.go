@@ -16,6 +16,7 @@ func (s *viewState) syncNodeState() {
 	}
 	s.nodes.snapshots = s.service.Nodes()
 	s.syncCachedRemoteReportStates()
+	s.syncRemoteSpeedHistory()
 	s.nodes.activeID = s.service.ActiveViewNodeID()
 	s.nodes.tunnels = s.service.Tunnels()
 	s.nodes.pairingRequests = s.service.PendingPairingRequests()

@@ -56,6 +56,9 @@ func runTaskIcon(kind stateKind) func() *ui.SVG {
 
 func (s *viewState) detailView(c *ui.Context) {
 	tok := tokens(c)
+	if s.remoteView() {
+		s.refreshRemoteViewedDetail()
+	}
 	s.subpageHeader(c, tr(c, "detail.title"))
 	if s.detailError != nil {
 		errorRecoveryBanner(c, s.detailError, func() {
@@ -110,11 +113,11 @@ func (s *viewState) detailView(c *ui.Context) {
 				})
 				ui.Text(c, t.TaskId).FontSize(tok.Type.Caption).FontFeatures("tnum").TextColor(tok.Color.FgSecondary).SingleLine().Selectable()
 			})
-			wholeRound := s.task.stage != ""
+			wholeRound := !s.remoteView() && s.task.stage != ""
 			cancelOption := destructiveOption{
 				kind: destructiveCancelRun, id: t.TaskId, label: tr(c, "detail.cancel.label"), confirmLabel: tr(c, "detail.cancel.confirm"),
 				prompt:   cancelRunPrompt(wholeRound),
-				disabled: (s.busy && s.task.stage == "") || terminal(t.State) || t.State == "cancelling",
+				disabled: (s.remoteView() && !s.activeNodeOnline()) || (s.busy && s.task.stage == "") || terminal(t.State) || t.State == "cancelling",
 			}
 			if wholeRound {
 				cancelConfirmed = s.dangerIconDestructiveDialog(c, reicon.Square, cancelOption)
@@ -136,6 +139,10 @@ func (s *viewState) detailView(c *ui.Context) {
 		errorView(c, t.Error)
 	})
 	if cancelConfirmed {
+		if s.remoteView() {
+			s.cancelRemoteTaskByID(t.TaskId)
+			return
+		}
 		if s.task.stage != "" {
 			s.newBenchmarkWithSelection(s.engine, s.model)
 			return

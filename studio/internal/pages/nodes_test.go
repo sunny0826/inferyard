@@ -344,3 +344,96 @@ func TestRemoteServicesUsesUnifiedParamsDrawerAndTunnelBar(t *testing.T) {
 	}
 }
 
+func TestRemoteBenchmarksWizardDetailContextSpeedAndOfflineReports(t *testing.T) {
+	s := remoteFormTestState("benchmarks", true)
+	node := &s.nodes.snapshots[0]
+	node.AssetsSnapshot.Snapshot = json.RawMessage(`{"definition":"asset-scan.v1","models":[{"path":"/srv/models/Qwen3-8B.gguf","name":"Qwen3-8B","format":"gguf","size_bytes":5368709120,"context_length":131072,"available":true},{"path":"/srv/models/Qwen3-8B-HF","name":"Qwen3-8B-HF","format":"directory","context_length":131072,"available":true}],"engines":[{"path":"/srv/engines/llama-cpp-b8500/llama-server","family":"llama-cpp","version":"b8500","install_mode":"binary","managed":true,"deletable":true,"modified_ns":2},{"path":"/srv/engines/vllm-env/installation.json","family":"vllm","version":"0.8.0","install_mode":"managed_venv","managed":true,"deletable":true,"modified_ns":1}],"roots":[{"path":"/srv/models","kind":"models","disk_usage_bytes":5368709120,"disk_free_bytes":999999999}],"model_requests_sent":0}`)
+	updates := make(chan func(), 4)
+	s.updateWindow = func(update func()) { updates <- update }
+
+	var gotCandNode string
+	var gotCandReq core.RemoteCandidateBenchmarkRequest
+	bundleName := inferyard.DefaultBundleCore
+	total := int64(4)
+	rss := 4294967296.0
+	s.nodes.startCandidateBenchmarkFn = func(_ context.Context, nodeID string, req core.RemoteCandidateBenchmarkRequest) (core.RunTask, *core.ApiError) {
+		gotCandNode, gotCandReq = nodeID, req
+		task := core.RunTask{TaskId: "job-rem-1", Kind: "run", State: "running", Bundle: &bundleName}
+		s.nodes.snapshots[0].Jobs = []core.RemoteNodeJob{{
+			Task:     task,
+			Progress: &core.RunProgress{Done: 2, Total: &total},
+			Resources: []core.ResourceSample{{
+				Source: core.ResourceSource{Metric: "service_rss", Unit: "bytes"},
+				Seq:    1, ReadStartedNs: 10, ReadFinishedNs: 11, Value: &rss,
+			}},
+		}}
+		return task, nil
+	}
+	var gotSpeedReq core.StartContextSpeedRequest
+	s.nodes.startContextSpeedFn = func(_ context.Context, _ string, req core.StartContextSpeedRequest) (core.RunTask, *core.ApiError) {
+		gotSpeedReq = req
+		return core.RunTask{
+			TaskId: "job-spd-1", Kind: "context_speed", State: "running",
+			ContextSpeed: &core.ContextSpeedTask{
+				DisplayModel: req.Model, DisplayEngine: req.Engine,
+				Model: req.Model, Engine: req.Engine, Context: req.Context,
+				Stage: "measuring", Completed: 3,
+			},
+		}, nil
+	}
+
+	tt := ui.NewTester(s.view, 1280, 1500)
+	tt.Frame()
+
+	// 1. Open unified New Benchmark wizard on remote node and launch candidate_run -> enters unified detailView.
+	click(t, tt, l10n.TR("benchmarks.action.new"))
+	tt.Frame()
+	if !s.benchFlowOpen || !tt.HasText(inferyard.DefaultBundleCore) {
+		t.Fatalf("unified remote benchmark wizard did not open: %v", tt.Texts())
+	}
+	click(t, tt, l10n.TR("dashboard.action.start_benchmark"))
+	waitNodeViewUpdates(t, updates)
+	tt.Frame()
+	if gotCandNode != "node-a" || gotCandReq.ModelName != "Qwen3-8B" || s.detailID != "job-rem-1" || !tt.HasText("job-rem-1") {
+		t.Fatalf("remote candidate_run did not enter unified detailView: node=%q req=%+v detailID=%q", gotCandNode, gotCandReq, s.detailID)
+	}
+
+	// 2. Context Speed: managed_venv (vllm) is blocked; binary llama-cpp launches and renders 5-step progress.
+	s.nodes.snapshots[0].Jobs = nil
+	s.openRemoteNewBenchmark()
+	s.speed.selected = true
+	s.speed.typeTab, s.speed.typeTabSeen = 1, 1
+	s.model = "Qwen3-8B-HF"
+	s.engine = "vllm · 0.8.0"
+	tt.Frame()
+	if !tt.HasText(l10n.TR("speed.block.local_engine")) {
+		t.Fatalf("expected managed_venv engine to be blocked for Context Speed: %v", tt.Texts())
+	}
+	s.model = "Qwen3-8B"
+	s.engine = "llama-cpp · b8500"
+	tt.Frame()
+	click(t, tt, l10n.TR("speed.action.start"))
+	waitNodeViewUpdates(t, updates)
+	tt.Frame()
+	if gotSpeedReq.Context != inferyard.ContextSpeed64K || s.speed.current == nil || s.speed.current.completed != 3 {
+		t.Fatalf("remote Context Speed did not enter speedTaskView with completed=3: req=%+v cur=%+v", gotSpeedReq, s.speed.current)
+	}
+
+	// 3. Offline remote report hides Resume/Rerun buttons, and manual sync button is gone.
+	s.selected = "reports"
+	s.nodes.unifiedReports = []core.UnifiedReportSummary{{
+		ReportSummary: core.ReportSummary{ReportId: "rep-off"},
+		ReportRef:     "remote://node-a/rep-off",
+		NodeID:        "node-a", NodeName: "Linux GPU",
+		IsRemote: true, SourceOnline: false, CanResume: true, CanRerun: true,
+	}}
+	tt.Frame()
+	if _, hasSync := tt.AccessByRole(ui.RoleButton, l10n.TR("nodes.reports.sync")); hasSync {
+		t.Fatal("manual report sync button must be removed")
+	}
+	if _, hasRerun := tt.AccessByRole(ui.RoleButton, l10n.TR("nodes.reports.rerun")); hasRerun {
+		t.Fatal("offline remote report must hide rerun button")
+	}
+}
+
+

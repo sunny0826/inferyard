@@ -33,6 +33,10 @@ func (s *viewState) cancelSpeed() {
 	if s.speed == nil || s.speed.current == nil {
 		return
 	}
+	if s.speed.current.nodeID != "" {
+		s.cancelRemoteSpeed(s.speed.current.nodeID, s.speed.current.id)
+		return
+	}
 	if s.simulate(previewSpeedCancel{}) {
 		return
 	}
@@ -79,7 +83,7 @@ func speedFromTask(t core.RunTask) *speedTask {
 	if v.Plan != nil {
 		r.budget = v.Plan.MaxWallSeconds
 	}
-	if v.Batch != nil {
+	if v.Completed > 0 || v.Batch != nil {
 		r.completed = v.Completed
 	}
 	r.startedAt = emptyText(t.StartedAt)
@@ -100,17 +104,24 @@ func (s *viewState) syncSpeedTasks(tasks []core.RunTask) {
 		s.speed = &speedWorkspace{context: inferyard.ContextSpeed64K}
 	}
 	w := s.speed
+	var remoteHistory []*speedTask
+	for _, existing := range w.history {
+		if existing != nil && existing.nodeID != "" {
+			remoteHistory = append(remoteHistory, existing)
+		}
+	}
 	w.history = nil
 	for _, task := range tasks {
 		if task.ContextSpeed == nil {
 			continue
 		}
 		r := speedFromTask(task)
-		if w.current != nil && w.current.id == r.id {
+		if w.current != nil && w.current.nodeID == "" && w.current.id == r.id {
 			w.current = r
 		}
 		w.history = append(w.history, r)
 	}
+	w.history = append(w.history, remoteHistory...)
 }
 
 func applySpeedResult(task *speedTask, result inferyard.ContextSpeedResult) {

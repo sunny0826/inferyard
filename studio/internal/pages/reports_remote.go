@@ -50,7 +50,7 @@ func (s *viewState) unifiedReportCard(c *ui.Context, report core.UnifiedReportSu
 			}
 		},
 		func() {
-			if !report.IsRemote {
+			if !report.IsRemote || !report.SourceOnline {
 				return
 			}
 			if outlineIconButton(c, reicon.Play, tr(c, "nodes.reports.resume")).Disabled(s.busy || !report.CanResume).Clicked() {
@@ -183,4 +183,13 @@ func (s *viewState) comparisonReportNameFor(c *ui.Context, reference string) str
 		}
 	}
 	return reference
+}
+
+func (s *viewState) remoteNodeDisplayName(nodeID string) string {
+	for _, node := range s.nodes.snapshots {
+		if node.Record.NodeID == nodeID {
+			return nodeDisplayName(node)
+		}
+	}
+	return nodeID
 }

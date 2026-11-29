@@ -134,9 +134,7 @@ func (s *viewState) contentView(c *ui.Context) {
 				case "library":
 					s.libraryView(c)
 				case "benchmarks":
-					if s.remoteView() {
-						s.remoteBenchmarksView(c)
-					} else if s.detailID != "" {
+					if s.detailID != "" {
 						s.detailView(c)
 					} else {
 						s.benchmarksView(c)

@@ -32,7 +32,7 @@ func (s *viewState) flowHeader(c *ui.Context, title string) {
 
 func (s *viewState) modelArchFor(name string) string {
 	trimmed := strings.TrimSpace(name)
-	for _, m := range s.registry.Models {
+	for _, m := range s.activeRegistry().Models {
 		if m.Name == trimmed || modelLabel(m) == trimmed {
 			return m.Architecture
 		}
@@ -41,6 +41,14 @@ func (s *viewState) modelArchFor(name string) string {
 }
 
 func (s *viewState) benchmarksView(c *ui.Context) {
+	if s.remoteView() {
+		if s.benchFlowOpen {
+			s.remoteBenchmarkFlowView(c)
+			return
+		}
+		s.benchmarksListView(c)
+		return
+	}
 	if s.newTaskPending {
 		s.dashboardView(c)
 		return
@@ -60,11 +68,18 @@ func (s *viewState) benchmarksView(c *ui.Context) {
 
 func (s *viewState) benchmarksListView(c *ui.Context) {
 	t := tokens(c)
-	if s.benchmarksTab < benchmarksTabTasks || s.benchmarksTab > benchmarksTabHistory {
+	isRemote := s.remoteView()
+	node := s.activeNode()
+	if isRemote || s.benchmarksTab < benchmarksTabTasks || s.benchmarksTab > benchmarksTabHistory {
 		s.benchmarksTab = benchmarksTabTasks
 	}
 	studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
 		s.header(c, tr(c, "benchmarks.page.title"))
+		if isRemote {
+			statusText, statusKind := s.nodeStatusBadge(c, node)
+			inlineBadge(c, s.nodeName(c, node), stateNeutral, badgeOptions{Size: sizeSM})
+			inlineBadge(c, statusText, statusKind, badgeOptions{Size: sizeSM, Style: badgeDot})
+		}
 		ui.Box(c).Grow(1)
 		if s.hasActiveBenchmarkFlow() {
 			if outlineIconButton(c, reicon.Play, tr(c, "benchmarks.action.open_flow")).Clicked() {
@@ -72,8 +87,24 @@ func (s *viewState) benchmarksListView(c *ui.Context) {
 				s.benchmarksTab = benchmarksTabTasks
 			}
 		}
-		hint := s.newTaskEntryHintFor(contextLocale(c))
 		label := tr(c, "benchmarks.action.new")
+		if isRemote {
+			if node.Online && !s.busy {
+				if primaryIconButton(c, reicon.Plus, label).Clicked() {
+					s.openRemoteNewBenchmark()
+				}
+			} else {
+				tip := tr(c, "nodes.remote.offline")
+				if node.Online {
+					tip = tr(c, "models.action.blocked.busy")
+				}
+				iconButtonWithTooltip(c, tip, func() ui.Element {
+					return primaryIconButton(c, reicon.Plus, "").Label(label).Disabled(true)
+				})
+			}
+			return
+		}
+		hint := s.newTaskEntryHintFor(contextLocale(c))
 		if hint == "" {
 			if primaryIconButton(c, reicon.Plus, label).Clicked() {
 				s.newBenchmark()
@@ -84,6 +115,14 @@ func (s *viewState) benchmarksListView(c *ui.Context) {
 			})
 		}
 	})
+
+	if isRemote && !node.Online {
+		s.libraryRemoteOfflineStrip(c, node)
+	}
+	if isRemote {
+		s.benchmarksTasksTabView(c)
+		return
+	}
 
 	ui.Column(c.Key("benchmarks-tabs")).FillWidth().Gap(t.Density.Section).Children(func() {
 		studioUnderlineTabs(c, &s.benchmarksTab, tr(c, "benchmarks.tab.tasks"), tr(c, "reports.tab.history"))
@@ -103,11 +142,17 @@ func (s *viewState) benchmarksListView(c *ui.Context) {
 
 func (s *viewState) benchmarksTasksTabView(c *ui.Context) {
 	t := tokens(c)
-	extraSpeed, hasExtraSpeed := s.unlistedCurrentSpeedTask()
+	isRemote := s.remoteView()
+	tasks := s.activeBenchmarkTasks()
+	var extraSpeed core.RunTask
+	var hasExtraSpeed bool
+	if !isRemote {
+		extraSpeed, hasExtraSpeed = s.unlistedCurrentSpeedTask()
+	}
 
 	section(c, tr(c, "benchmarks.group.running"), func() {
 		found := false
-		for _, task := range s.tasks {
+		for _, task := range tasks {
 			if terminal(task.State) || task.Queued || task.State == "queued" {
 				continue
 			}
@@ -118,7 +163,7 @@ func (s *viewState) benchmarksTasksTabView(c *ui.Context) {
 			found = true
 			s.renderBenchmarkTaskRow(c, extraSpeed)
 		}
-		if !found && s.shouldRenderActiveFlowRow() {
+		if !found && !isRemote && s.shouldRenderActiveFlowRow() {
 			found = true
 			s.renderActiveFlowRow(c)
 		}
@@ -133,7 +178,7 @@ func (s *viewState) benchmarksTasksTabView(c *ui.Context) {
 
 	section(c, tr(c, "benchmarks.group.queued"), func() {
 		found := false
-		for _, task := range s.tasks {
+		for _, task := range tasks {
 			if terminal(task.State) || (!task.Queued && task.State != "queued") {
 				continue
 			}
@@ -153,95 +198,7 @@ func (s *viewState) benchmarksTasksTabView(c *ui.Context) {
 		}
 	})
 
-	historyRuns := s.historyRuns()
-	ui.Column(c).FillWidth().Gap(t.Density.CardGap).Children(func() {
-		studioTooltipGroup(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row), func() {
-			heading(c, tr(c, "benchmarks.group.recent"), 3).Grow(1)
-			if len(historyRuns) > 0 {
-				if outlineIconButton(c, reicon.History, tr(c, "benchmarks.recent.view_all_history")).Clicked() {
-					s.historyFromFlow = false
-					s.benchmarksTab = benchmarksTabHistory
-				}
-			}
-		})
-		found := false
-		seenRuns := map[string]bool{}
-		for _, task := range s.tasks {
-			if !terminal(task.State) {
-				continue
-			}
-			found = true
-			if p := cleanMatchPath(emptyText(task.RunPath)); p != "" {
-				seenRuns[p] = true
-			}
-			if task.TaskId != "" {
-				seenRuns[task.TaskId] = true
-			}
-			if rid := emptyText(task.RunId); rid != "" {
-				seenRuns[rid] = true
-			}
-			s.renderBenchmarkTaskRow(c, task)
-		}
-		if s.speed != nil {
-			speedCount := 0
-			for _, r := range s.speed.history {
-				if speedCount >= 5 {
-					break
-				}
-				if r == nil || r.active() || seenRuns[r.id] {
-					continue
-				}
-				found = true
-				speedCount++
-				seenRuns[r.id] = true
-				s.renderBenchmarkTaskRow(c, r.toRunTask())
-			}
-		}
-		reportCount := 0
-		for _, rep := range s.reports {
-			if reportCount >= 5 {
-				break
-			}
-			if reportAlreadyListed(rep, seenRuns) {
-				continue
-			}
-			found = true
-			reportCount++
-			for _, rid := range rep.RunIds {
-				if rid != "" {
-					seenRuns[rid] = true
-				}
-			}
-			for _, rp := range rep.RunPaths {
-				if p := cleanMatchPath(emptyText(rp)); p != "" {
-					seenRuns[p] = true
-				}
-			}
-			s.renderRecentReportRow(c, rep)
-		}
-		historyCount := 0
-		for _, r := range historyRuns {
-			if historyCount >= 5 {
-				break
-			}
-			p := cleanMatchPath(r.Path)
-			if (p != "" && seenRuns[p]) || (r.RunId != "" && seenRuns[r.RunId]) {
-				continue
-			}
-			found = true
-			historyCount++
-			if p != "" {
-				seenRuns[p] = true
-			}
-			if r.RunId != "" {
-				seenRuns[r.RunId] = true
-			}
-			s.renderRecentHistoryRunRow(c, r)
-		}
-		if !found {
-			ui.Text(c, tr(c, "benchmarks.group.recent_empty")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-		}
-	})
+	s.renderBenchmarkRecentSection(c, isRemote, tasks)
 }
 
 func (s *viewState) renderRecentHistoryRunRow(c *ui.Context, r core.RunSummary) {
@@ -311,6 +268,9 @@ func (s *viewState) shouldRenderActiveFlowRow() bool {
 }
 
 func (s *viewState) hasActiveBenchmarkFlow() bool {
+	if s.remoteView() {
+		return s.speed != nil && s.speed.current != nil && s.speed.current.nodeID == s.activeNodeID()
+	}
 	if s.speed != nil && s.speed.current != nil {
 		return true
 	}
@@ -374,9 +334,9 @@ func (s *viewState) renderBenchmarkTaskRow(c *ui.Context, task core.RunTask) {
 	if isLive {
 		if task.ContextSpeed != nil && task.ContextSpeed.Stage == "measuring" {
 			liveProgress = float64(task.ContextSpeed.Completed) / 5
-		} else if active := s.running(); active != nil && active.TaskId == task.TaskId && s.runProgress != nil && s.runProgress.Total != nil && *s.runProgress.Total > 0 {
-			if s.runProgress.Done > 0 || s.runProgress.CurrentCaseId != nil {
-				liveProgress = progressValue(s.runProgress.Done, s.runProgress.Total)
+		} else if prog := s.activeTaskProgress(task); prog != nil && prog.Total != nil && *prog.Total > 0 {
+			if prog.Done > 0 || prog.CurrentCaseId != nil {
+				liveProgress = progressValue(prog.Done, prog.Total)
 			}
 		}
 	}
@@ -400,10 +360,19 @@ func (s *viewState) renderBenchmarkTaskRow(c *ui.Context, task core.RunTask) {
 			OnClick: func() {
 				if task.Kind == "context_speed" {
 					if terminal(task.State) {
-						s.openSpeed(task.TaskId)
+						if s.remoteView() {
+							s.openRemoteSpeed(s.activeNodeID(), task)
+						} else {
+							s.openSpeed(task.TaskId)
+						}
 					} else {
-						if s.speed != nil && (s.speed.current == nil || s.speed.current.id != task.TaskId) {
-							s.speed.current = speedFromTask(task)
+						w := s.ensureSpeedWorkspace()
+						if w.current == nil || w.current.id != task.TaskId {
+							cur := speedFromTask(task)
+							if s.remoteView() {
+								cur.nodeID = s.activeNodeID()
+							}
+							w.current = cur
 						}
 						s.benchFlowOpen = true
 					}
@@ -466,8 +435,8 @@ func (s *viewState) benchmarkTaskSubtitle(c *ui.Context, task core.RunTask) stri
 	}
 	if task.ContextSpeed != nil && task.ContextSpeed.Stage == "measuring" {
 		sub += " · " + trf(c, "speed.task.completed_count", "completed", task.ContextSpeed.Completed)
-	} else if active := s.running(); active != nil && active.TaskId == task.TaskId && s.runProgress != nil && s.runProgress.Total != nil && *s.runProgress.Total > 0 {
-		sub += " · " + trf(c, "dashboard.run.cases_progress", "done", s.runProgress.Done, "total", *s.runProgress.Total)
+	} else if prog := s.activeTaskProgress(task); prog != nil && prog.Total != nil && *prog.Total > 0 {
+		sub += " · " + trf(c, "dashboard.run.cases_progress", "done", prog.Done, "total", *prog.Total)
 	}
 	if task.State != "cancelling" && !task.AwaitingService {
 		if elapsed := s.formatTaskElapsed(c, emptyText(task.StartedAt)); elapsed != "" {

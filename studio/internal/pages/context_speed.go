@@ -37,6 +37,7 @@ type speedSample struct {
 }
 
 type speedTask struct {
+	nodeID                          string
 	selectionModel, selectionEngine string
 	result                          *inferyard.ContextSpeedResult
 	completed                       int
@@ -431,6 +432,18 @@ func (s *viewState) newSpeedTask(r *speedTask) {
 }
 
 func (s *viewState) openSpeed(id string) {
+	if s.speed != nil {
+		for _, r := range s.speed.history {
+			if r != nil && r.id == id && r.nodeID != "" {
+				s.openRemoteSpeedTask(r)
+				return
+			}
+		}
+		if s.speed.current != nil && s.speed.current.id == id && s.speed.current.nodeID != "" {
+			s.openRemoteSpeedTask(s.speed.current)
+			return
+		}
+	}
 	s.closeOpenedReport()
 	s.selected = "reports"
 	if s.simulate(previewSpeedRead{id: id}) {
