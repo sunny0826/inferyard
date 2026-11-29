@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.0.25
+
+- fix(studio,ci): fix nightly macOS UI E2E regressions and switch nightly to manual dispatch (#298)
+- feat(studio,cli): add zero-IP LAN pairing and streamline remote onboarding (#297)
+- fix(studio,cli): fix Windows node join scripts, verification fallback, and autostart flags (#296)
+- style(studio): polish UI design system, multi-node views, tables, and dialogs (#295)
+- fix(studio): sync CLI readiness immediately on upgrade completion (#294)
+- feat: add configurable thinking mode and display across benchmark engines (#293)
+
 ## 0.0.24
 
 - feat(studio,cli): add multi-node remote benchmarking, one-line join pairing, and mTLS tunnels (#291)
