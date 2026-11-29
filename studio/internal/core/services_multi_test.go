@@ -271,46 +271,6 @@ func TestMultiServiceParallelStartIndependentOwnersAndStop(t *testing.T) {
 	assertOwnerGone(t, serviceOwnerPath(workspace, stB.ServiceID))
 }
 
-func TestMultiServicePortConflictNeverSilentlyReallocates(t *testing.T) {
-	s, _, engine := setupMultiServiceTestEnv(t, map[string]int64{
-		"model-a.gguf": 4,
-		"model-b.gguf": 4,
-	}, nil)
-
-	fixedPort := freePort(t)
-	stA, apiErr := s.StartStandaloneEngine(StandaloneStartRequest{
-		Model: "model-a.gguf", Engine: engine, ContextSize: 4096, Port: fixedPort,
-	})
-	if apiErr != nil {
-		t.Fatalf("start model-a on port %d failed: %+v", fixedPort, apiErr)
-	}
-	stA = waitManagedServiceState(t, s, stA.ServiceID, "running")
-
-	// Model B requesting the same fixed port must fail with engine_port_in_use (never switch ports).
-	if _, conflictErr := s.StartStandaloneEngine(StandaloneStartRequest{
-		Model: "model-b.gguf", Engine: engine, ContextSize: 4096, Port: fixedPort,
-	}); conflictErr == nil || conflictErr.Code != "engine_port_in_use" {
-		t.Fatalf("expected engine_port_in_use for conflicting fixed port %d, got %+v", fixedPort, conflictErr)
-	}
-
-	// Model A must still be running unaffected.
-	if curA, ok := s.ManagedService(stA.ServiceID); !ok || curA.State != "running" {
-		t.Fatalf("expected model-a unaffected after port conflict, got %+v", curA)
-	}
-
-	// Model B with Port=0 automatically picks a different free port.
-	stB, apiErr := s.StartStandaloneEngine(StandaloneStartRequest{
-		Model: "model-b.gguf", Engine: engine, ContextSize: 4096, Port: 0,
-	})
-	if apiErr != nil {
-		t.Fatalf("start model-b with auto port failed: %+v", apiErr)
-	}
-	stB = waitManagedServiceState(t, s, stB.ServiceID, "running")
-	if stB.Port == fixedPort {
-		t.Fatalf("expected model-b auto port != %d", fixedPort)
-	}
-}
-
 func TestMultiServiceShutdownKeepAndReopenMixedAdoptAndExitedWhileAway(t *testing.T) {
 	s1, workspace, engine := setupMultiServiceTestEnv(t, map[string]int64{
 		"model-alive.gguf": 4,

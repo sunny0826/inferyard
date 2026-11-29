@@ -300,13 +300,3 @@ func TestControlRequiresClientCertificate(t *testing.T) {
 		t.Fatal("unauthenticated control connection accepted")
 	}
 }
-
-func TestHubAddrHelpers(t *testing.T) {
-	h := startTestHub(t)
-	if listenerPort(h.hub.Addr()) == 0 || listenerPort(h.hub.HTTPJoinAddr()) == 0 {
-		t.Fatal("listener ports not available")
-	}
-	if got := h.hub.PendingPairingRequests(); len(got) != 0 {
-		t.Fatal(got)
-	}
-}

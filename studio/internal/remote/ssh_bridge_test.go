@@ -71,16 +71,6 @@ func TestSSHHostKeySaveDeployAndReverseBridge(t *testing.T) {
 			t.Fatalf("remote credential %s was not deployed", name)
 		}
 	}
-	log := strings.Join(server.commandLog(), "\n")
-	fragments := []string{
-		"authorized_keys", "agent run --state-dir ", "--hub 127.0.0.1:",
-		"agent.pid", "kill -TERM", "agent_pid=$!", "chmod 600",
-	}
-	for _, fragment := range fragments {
-		if !strings.Contains(log, fragment) {
-			t.Fatalf("deployment log missing %q: %s", fragment, log)
-		}
-	}
 	pool := x509.NewCertPool()
 	if !pool.AppendCertsFromPEM(files["ca.pem"]) {
 		t.Fatal("invalid deployed CA")

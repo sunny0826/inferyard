@@ -59,34 +59,3 @@ func readyState(selected string) *viewState {
 		},
 	}
 }
-
-func sidebarHeaderState(s *viewState) *ui.Tester {
-	return ui.NewTester(func(c *ui.Context) {
-		ui.Row(c).Fill().AlignItems(ui.Stretch).Children(func() {
-			ui.Column(c).Width(205).Shrink(0).Children(func() { s.leftNav(c) })
-		})
-	}, 1120, 700)
-}
-
-func settingsState() *viewState {
-	s := testState()
-	s.selected = "settings"
-	s.settings = core.SettingsResponse{
-		Settings: core.UserSettings{
-			WorkspaceRoot: ptr("/saved/workspace"),
-		},
-		Effective: core.EffectiveSettings{
-			WorkspaceRoot: ptr("/saved/workspace"),
-			ResultsRoot:   ptr("/saved/workspace/results"),
-			ModelsRoot:    ptr("/saved/workspace/models"),
-			ReportsRoot:   ptr("/saved/workspace/reports"),
-		},
-	}
-	s.loadSettings(s.settings)
-	s.settingsLoaded = true
-	return &s
-}
-
-func settingsTester(s *viewState) *ui.Tester {
-	return ui.NewTester(s.settingsView, 1120, 1800)
-}

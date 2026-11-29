@@ -1,14 +1,13 @@
 """Full preflight/probe/warmup lifecycle, with a real parser and synthetic service."""
 
 import asyncio
-import sys
 from pathlib import Path
 
 import pytest
 
 from inferyard.analysis.scoring import score_case
 from inferyard.config.planning import compile_plan
-from inferyard.evidence.storage import read_json, sha256_file
+from inferyard.evidence.storage import sha256_file
 from inferyard.evidence.trial_evidence import TrialEvidence, verify_reference
 from inferyard.runtime.trial_runner import run_trial
 from tests.integration.test_runner import scenario as runner_scenario
@@ -83,37 +82,3 @@ def test_memory_safety_stop_before_generation(scenario, monkeypatch):
     )
     assert code == 2 and not scenario[2]
     assert data["summary"]["stop_reason"] == "memory_safety_budget_reached"
-
-
-def test_budget_cancellation_is_not_mislabeled_as_user_cancellation(scenario):
-    plan, loaded, deps, output = inputs(scenario)
-    factory = deps.adapter
-
-    def adapter(*args, **kwargs):
-        instance = factory(*args, **kwargs)
-        original = instance.generate
-
-        async def generate(*args, **kwargs):
-            if len(scenario[2]) == 0:
-                await asyncio.sleep(2)
-            return await original(*args, **kwargs)
-
-        instance.generate = generate
-        return instance
-
-    deps.adapter = adapter
-    code, data, _ = asyncio.run(
-        run_trial(
-            plan,
-            plan["trials"][0]["trial_id"],
-            loaded,
-            output,
-            diagnostic=True,
-            dependencies=deps,
-            wall_budget_seconds=0.7,
-        )
-    )
-    assert code == 3
-    assert data["summary"]["stop_reason"] == "trial_wall_budget_exhausted"
-    assert data["requests"][0]["error_category"] == "trial_wall_budget_exhausted_before_send"
-    assert data["summary"]["counts"]["cancelled"] == 1

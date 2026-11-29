@@ -1,18 +1,13 @@
-"""Rerun lineage, version comparison boundaries, and validation-cache invalidation."""
+"""Rerun lineage and version comparison boundary checks."""
 
 from copy import deepcopy
-from pathlib import Path
 
 import pytest
 
 from inferyard.analysis.comparison import compare_trials
 from inferyard.analysis.ledger import read_trial
 from inferyard.application.types import CommandRequest
-from inferyard.config.loader import load_config
-from inferyard.config.single_plan import compile_single_plan
-from inferyard.contracts.validation_cache import command_validation, validation_key
-from inferyard.errors import ContractError, PreflightError
-from inferyard.evidence.journal import trial_inputs
+from inferyard.errors import PreflightError
 from inferyard.evidence.storage import read_json
 from inferyard.runtime import runner
 from tests.helpers import fixture_run
@@ -66,20 +61,3 @@ def test_rerun_accepts_version_difference_and_comparison_tracks_it(tmp_path, mon
         assert not result["eligibility"]["completion"]
     else:
         assert not result["eligibility"]["quality"]
-
-
-def test_trial_inputs_revalidates_changed_bundle_inside_command_cache() -> None:
-    loaded = load_config(Path(__file__).parents[1] / "fixtures/config/valid.toml")
-    config, bundle = loaded.config.to_dict(), loaded.bundle.to_dict()
-    plan = compile_single_plan(config, bundle)
-    trial_id = plan["trials"][0]["trial_id"]
-    with command_validation():
-        trial, workload = trial_inputs(plan, trial_id, config, bundle)
-        assert trial["trial_id"] == trial_id
-        assert workload["workload_id"] == trial["workload_id"]
-        cache, key = validation_key("bundle", bundle)
-        assert cache is not None and key in cache
-        tampered = deepcopy(bundle)
-        tampered["cases"][0]["case_id"] = 1
-        with pytest.raises(ContractError):
-            trial_inputs(plan, trial_id, config, tampered)

@@ -3,11 +3,7 @@
 *.ps1 text eol=crlf
 # Preserve model outputs and sealed validation files byte for byte.
 validation/** -text -whitespace
-# Sealed migration packets and protocol captures must survive Windows checkout unchanged.
-cli/tests/fixtures/legacy/** -text -whitespace
-cli/tests/fixtures/prism/** -text -whitespace
-cli/src/inferyard/data/community/bundles/zh-context-speed.json linguist-generated=true
-cli/bundles/zh-context-speed.json linguist-generated=true
+benchmarks/bundles/zh-context-speed.json linguist-generated=true
 # Exported from runtime definitions by cli/scripts/export_schemas.py.
 cli/schemas/*.schema.json linguist-generated=true
 # Exported from method and metric definitions by cli/scripts/export_catalogue.py.

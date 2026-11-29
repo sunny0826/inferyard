@@ -76,14 +76,14 @@ Preferred root-level `mise` tasks (run from the repository root):
 
 ```sh
 mise run check:fast                  # Fast PR gate: CLI/Studio lint, compile, schemas, 500-line cap
-mise run lint:studio                 # Studio Go vet, i18n/release gates, and test compilation check
+mise run lint:studio                 # Studio Go vet (default + ui_debug) and i18n/release gates
 mise run test:studio                 # Studio Go unit tests (macOS)
 mise run test:studio:preview         # UI debug preview Go tests (macOS)
 mise run test:studio:e2e             # Boundary E2E with synced CLI (cross-platform)
 mise run test:studio:e2e:polystrata  # Real-machine PolyStrata lifecycle E2E (opt-in, uses local assets)
 mise run test:studio:e2e:bonsai      # Real-machine Bonsai 2.5 27B lifecycle E2E (opt-in, uses local assets)
-mise run test:studio-ui              # macOS native UI E2E: daily 4 workflows
-mise run test:studio-ui:full         # macOS native UI E2E: all 8 workflows
+mise run test:studio-ui              # macOS native UI E2E: daily 3 workflows
+mise run test:studio-ui:full         # macOS native UI E2E: all 7 workflows
 mise run test:studio-ui:polystrata   # Local-only real-window PolyStrata UI E2E (not run in CI)
 mise run test:studio-ui:bonsai       # Local-only real-window Bonsai 2.5 27B UI E2E (not run in CI)
 mise run test:studio-ui:engines      # Local real-window 4-engine one-click upgrade & run UI E2E

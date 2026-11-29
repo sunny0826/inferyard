@@ -16,6 +16,15 @@ import (
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
+func fakeCLIFile(t *testing.T) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), cliBinaryName())
+	if err := os.WriteFile(p, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
 func (f roundTripFunc) Do(req *http.Request) (*http.Response, error) { return f(req) }
 
 func httpBody(status int, body string) *http.Response {

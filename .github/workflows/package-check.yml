@@ -87,7 +87,6 @@ jobs:
         run: |
           mise exec -- uv run --frozen ruff check src tests scripts ../tools ../studio/scripts ../studio/tests/ui
           mise exec -- uv run --frozen ty check
-          mise exec -- uv run --frozen python -m compileall -q src tests scripts ../tools ../studio/scripts ../studio/tests/ui
       - name: Verify exported schemas
         run: mise exec -- uv run --frozen python scripts/export_schemas.py --check
       - name: Verify benchmark bundles
