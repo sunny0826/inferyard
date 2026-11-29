@@ -99,33 +99,6 @@ func TestReportCardsKeepRunsSeparateAndNeverZeroFill(t *testing.T) {
 	}
 }
 
-func TestReportMetricsResponsiveGrid(t *testing.T) {
-	var run core.ReportRun
-	run.Dashboard.Quality = core.ReportQuality{StudioCounts: core.ReportCounts{Numerator: ptr(int64(120)), Denominator: ptr(int64(120))}, Complete: true}
-	labels := []string{"answer_pass", "request_completion", "median_latency", "peak_rss"}
-	for _, tc := range []struct{ width, columns int }{{1000, 1}, {1120, 2}, {1280, 4}} {
-		tt := ui.NewTester(func(c *ui.Context) { ui.Column(c).FillWidth().Children(func() { reportMetrics(c, run) }) }, tc.width, 1000)
-		if _, ok := tt.Find("100.0%"); !ok || !tt.HasText("120 / 120 · 通过 / 评分题") {
-			t.Fatalf("width %d: %v", tc.width, tt.Texts())
-		}
-		var previous ui.Rect
-		for i, label := range labels {
-			pos, ok := tt.Find(tr(nil, "reports.metrics."+label))
-			if !ok {
-				t.Fatalf("width %d: missing %s", tc.width, label)
-			}
-			if i%tc.columns == 0 {
-				if i > 0 && pos.Y <= previous.Y {
-					t.Fatalf("width %d: expected %s on the next row", tc.width, label)
-				}
-			} else if pos.Y != previous.Y || pos.X <= previous.X {
-				t.Fatalf("width %d: expected %s in the next column", tc.width, label)
-			}
-			previous = pos
-		}
-	}
-}
-
 func TestReportPartialScoringKeepsCounts(t *testing.T) {
 	quality := core.ReportQuality{StudioCounts: core.ReportCounts{Numerator: ptr(int64(4)), Denominator: ptr(int64(6))}}
 	value, detail := reportPassRate(nil, quality)

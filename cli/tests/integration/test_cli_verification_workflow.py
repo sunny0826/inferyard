@@ -12,7 +12,42 @@ from inferyard.config.loader import load_config
 from inferyard.contracts.validation import Document
 from inferyard.evidence.storage import sha256_file
 from tests.helpers import fixture_run
-from tests.unit.test_closed_concurrency import rows, spec
+
+
+def spec():
+    return {
+        "schema_version": 3,
+        "definition": "closed_concurrency.v1",
+        "case_ids": ["a", "b", "c", "d"],
+        "concurrency": 2,
+        "server_slots": 4,
+        "timeout_seconds": 1,
+        "drain_timeout_seconds": 0.1,
+        "max_wall_seconds": 3,
+        "latency_limit_ms": 100,
+        "require_quality": True,
+        "max_dispatch_delay_ns": 1_000_000_000,
+        "max_client_cpu_fraction": 0.5,
+    }
+
+
+def rows():
+    return [
+        dict(
+            case_id=c,
+            request_id=c,
+            slot_id=i % 2,
+            send_ns=1 + i // 2 * 100,
+            end_ns=101 + i // 2 * 100,
+            drain_end_ns=101 + i // 2 * 100,
+            state="completed",
+            protocol_complete=True,
+            quality_pass=i != 3,
+            idle_confirmed=True,
+            dispatch_delay_ns=1,
+        )
+        for i, c in enumerate(spec()["case_ids"])
+    ]
 
 
 def files(root):

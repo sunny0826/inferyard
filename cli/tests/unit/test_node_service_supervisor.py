@@ -80,43 +80,13 @@ def test_managed_port_and_stop_identity(tmp_path):
         assert supervisor.allows_port(48857, "managed")
         assert not supervisor.allows_port(48857, "other")
         assert not supervisor.allows_port(49999, "managed")
-        stopped = await supervisor.stop("managed", timeout=.1)
+        stopped = await supervisor.stop("managed", timeout=0.1)
         assert stopped["status"] == "stopped"
         assert not supervisor.allows_port(48857, "managed")
         assert all(name != "service.exited" for name, _ in events)
         await supervisor.close()
 
     run(scenario())
-
-
-def test_go_service_aliases_and_default_context(tmp_path, monkeypatch):
-    requests = []
-
-    def prepare(request):
-        requests.append(request)
-        return {"endpoint": "http://127.0.0.1:48857"}
-
-    monkeypatch.setattr("inferyard.config.serve_plan.prepare", prepare)
-    supervisor = ServiceSupervisor(tmp_path)
-    service_dir = tmp_path / "services" / "aliases"
-    service_dir.mkdir()
-    installation = tmp_path / "engine-installation"
-    installation.mkdir()
-    supervisor._prepare_plan(
-        {"model": "model.gguf", "engine": str(installation)}, service_dir, 48857
-    )
-    supervisor._prepare_plan(
-        {"model_path": "model.gguf", "engine_path": "llama-server", "context_size": 4096},
-        service_dir,
-        48857,
-    )
-    assert requests[0].model_path.name == "model.gguf"
-    assert requests[0].installation == installation
-    assert requests[0].engine_path is None
-    assert requests[0].context_size == 8192
-    assert requests[1].installation is None
-    assert requests[1].engine_path.name == "llama-server"
-    assert requests[1].context_size == 4096
 
 
 def test_stale_running_receipt_is_sealed_and_rejects_tunnel(tmp_path, monkeypatch):

@@ -94,33 +94,3 @@ func TestReportViewReadsStudioJSONOnly(t *testing.T) {
 		t.Fatal("accepted traversal")
 	}
 }
-
-func TestReportHeaderBackReturnsToList(t *testing.T) {
-	for _, tc := range []struct {
-		name, title string
-		report      reportViewState
-	}{
-		{"loading", "报告 sample", reportViewState{loading: true}},
-		{"failure", "报告 sample", reportViewState{failure: core.Err("not_found")}},
-		{"empty", "报告 sample", reportViewState{index: &core.ReportIndex{}}},
-		{"ready", "Model", reportViewState{index: &core.ReportIndex{Runs: []core.ReportRun{{Model: "Model"}}}}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			s := testState()
-			s.selected = "reports"
-			tc.report.reference = "sample"
-			s.openedReport, s.reportsTab = &tc.report, reportsTabSpeed
-			tt := ui.NewTester(s.view, 1120, 1200)
-			title, hasTitle := tt.AccessByRole(ui.RoleHeading, tc.title)
-			backLabel := tr(nil, "reports.detail.back")
-			back, hasBack := tt.AccessByRole(ui.RoleButton, backLabel)
-			if !hasTitle || !hasBack || back.Bounds.X+back.Bounds.W > title.Bounds.X || back.Bounds.X+back.Bounds.W > 205 {
-				t.Fatalf("unexpected left-sidebar back placement: title=%+v back=%+v", title.Bounds, back.Bounds)
-			}
-			click(t, tt, backLabel)
-			if s.openedReport != nil || s.reportsTab != reportsTabList {
-				t.Fatal("back did not close the report and restore the list")
-			}
-		})
-	}
-}

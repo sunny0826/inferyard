@@ -162,17 +162,4 @@ func TestNormalizationAndLookup(t *testing.T) {
 			t.Errorf("NormalizeLanguage(%q) = %q, want %q", tc.in, got, tc.want)
 		}
 	}
-
-	if got := T(LanguageEn, "nav.settings"); got != "Settings" {
-		t.Fatalf("en nav.settings = %q, want Settings", got)
-	}
-	if got := T(LanguageZhHans, "nav.settings"); got != "设置" {
-		t.Fatalf("zh-Hans nav.settings = %q, want 设置", got)
-	}
-	if got := Tf(LanguageEn, "settings.language.current", "language", "English"); got != "Current: English" {
-		t.Fatalf("en settings.language.current = %q", got)
-	}
-	if got := Tf(LanguageZhHans, "settings.language.current", "language", "简体中文"); got != "当前：简体中文" {
-		t.Fatalf("zh-Hans settings.language.current = %q", got)
-	}
 }

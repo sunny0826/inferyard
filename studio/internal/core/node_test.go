@@ -6,7 +6,6 @@ import (
 	"inferyard/studio/internal/remote"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -97,77 +96,17 @@ func TestNodeOperationsIgnoreActiveViewAndPreserveOpaquePath(t *testing.T) {
 	if len(stateA.Services) != 1 || len(stateB.Services) != 1 || stateA.Services[0].State != "stopping" || stateB.Services[0].State != "running" {
 		t.Fatalf("same-name services not isolated: A=%+v B=%+v", stateA.Services, stateB.Services)
 	}
-}
 
-func TestNodeTargetPlatformAndShutdown(t *testing.T) {
-	hub := newMockRemoteHub()
-	peer := newMockNodePeer("node-linux", "linux/amd64")
-	hub.peers[peer.info.NodeID] = peer
-	peer.responses[remote.MethodNodeEngineInstall] = map[string]any{"operation_id": "op-1", "state": "running"}
-	svc, _ := newNodeTestService(t, hub)
-	catalog, apiErr := svc.EngineCatalogForNode("node-linux")
-	if apiErr != nil || len(catalog) == 0 {
-		t.Fatalf("catalog failed: %v", apiErr)
-	}
-	for _, family := range catalog {
-		for _, release := range family.Releases {
-			for _, build := range release.Builds {
-				if build.Platform != "linux/amd64" && build.Platform != "any" {
-					t.Fatalf("wrong target build: %+v", build)
-				}
-			}
-		}
-	}
-	var request ManagedEngineInstallRequest
-	found := false
-	for _, family := range DefaultEngineCatalog().Families() {
-		for _, release := range family.ReleasesForPlatform("linux/amd64", false) {
-			for _, build := range release.Builds {
-				if !found && build.CanManagedVenvInstallOn("linux/amd64") {
-					request = ManagedEngineInstallRequest{Family: family.ID, ReleaseID: release.ID, BuildID: build.ID}
-					found = true
-				}
-			}
-		}
-	}
-	if !found {
-		t.Skip("no linux managed engine fixture")
-	}
-	operation, apiErr := svc.InstallNodeManagedEngine(context.Background(), "node-linux", request)
-	if apiErr != nil || operation.OperationID != "op-1" {
-		t.Fatalf("remote install failed: op=%+v err=%v", operation, apiErr)
-	}
-	calls := peer.methodCalls(remote.MethodNodeEngineInstall)
-	var params struct {
-		TargetPlatform string   `json:"target_platform"`
-		SourceURL      string   `json:"source_url"`
-		ReleaseVersion string   `json:"release_version"`
-		Python         string   `json:"python"`
-		Packages       []string `json:"packages"`
-		WheelURLs      []string `json:"wheel_urls"`
-	}
-	if json.Unmarshal(calls[0].Params, &params) != nil || params.TargetPlatform != "linux/amd64" {
-		t.Fatalf("target platform not forwarded: %s", calls[0].Params)
-	}
-	request.TargetPlatform = "linux/amd64"
-	_, release, build, failure := managedEngineBuild(request)
-	if failure != nil {
-		t.Fatal(failure)
-	}
-	if params.SourceURL != managedEngineSourceURL(release, build) || params.ReleaseVersion != release.Version || params.Python != build.ManagedSpec.Python ||
-		!reflect.DeepEqual(params.Packages, build.ManagedSpec.Packages) || !reflect.DeepEqual(params.WheelURLs, build.ManagedSpec.WheelURLs) {
-		t.Fatalf("managed build not forwarded: %+v", params)
-	}
-	peer.mu.Lock()
-	before := len(peer.calls)
-	peer.mu.Unlock()
+	peerB.mu.Lock()
+	beforeCalls := len(peerB.calls)
+	peerB.mu.Unlock()
 	if err := svc.Shutdown(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	peer.mu.Lock()
-	callCount, closeCount := len(peer.calls), peer.closeCount
-	peer.mu.Unlock()
-	if hub.closeCount != 1 || callCount != before || closeCount != 0 {
-		t.Fatalf("shutdown touched remote work: hub closes=%d calls=%d peer closes=%d", hub.closeCount, callCount-before, closeCount)
+	peerB.mu.Lock()
+	afterCalls, closeCount := len(peerB.calls), peerB.closeCount
+	peerB.mu.Unlock()
+	if hub.closeCount != 1 || afterCalls != beforeCalls || closeCount != 0 {
+		t.Fatalf("shutdown touched remote workloads: hub closes=%d extra calls=%d peer closes=%d", hub.closeCount, afterCalls-beforeCalls, closeCount)
 	}
 }

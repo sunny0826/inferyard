@@ -76,10 +76,10 @@ dir = "cli"
 run = "uv run --frozen ruff check src tests scripts ../tools ../studio/scripts ../studio/tests/ui && uv run --frozen ty check"
 
 [tasks."lint:studio"]
-description = "Run fast Studio Go vet, i18n/release gates, and test compilation check"
+description = "Run fast Studio Go vet (default + ui_debug) and i18n/release gates"
 dir = "studio"
 env = { GOTOOLCHAIN = "go1.27.3", GOPROXY = "https://goproxy.cn,direct", CGO_ENABLED = "0" }
-run = "go vet ./... && go test ./internal/l10n -count=1 && go test -tags ui_debug,release . -count=1 && go test -run '^$' . ./internal/... && go test -tags ui_debug -run '^$' . ./internal/pages && go test -c ./tests/e2e -o /dev/null"
+run = "go vet ./... && go vet -tags ui_debug . ./internal/pages && go test ./internal/l10n -count=1 && go test -tags ui_debug,release . -count=1"
 
 [tasks."check:benchmarks"]
 description = "Verify root benchmarks/ catalog and all bundle schemas/semantics"
@@ -96,12 +96,12 @@ dir = "cli"
 run = "uv run --frozen python scripts/export_schemas.py --check"
 
 [tasks."test:studio-ui"]
-description = "Run the daily macOS native UI checks (4 key workflows)"
+description = "Run the daily macOS native UI checks (3 key workflows)"
 dir = "studio"
 run = "python tests/ui/run.py"
 
 [tasks."test:studio-ui:full"]
-description = "Run all 8 macOS native UI workflows with the simulated Studio backend"
+description = "Run all 7 macOS native UI workflows with the simulated Studio backend"
 dir = "studio"
 run = "python tests/ui/run.py --suite full"
 

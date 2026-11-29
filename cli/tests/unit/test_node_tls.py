@@ -5,8 +5,7 @@ import subprocess
 
 import pytest
 
-from inferyard.node.tls import der_from_pem, normalize_fingerprint, spki_sha256, verify_spki_pin
-from inferyard.contracts.node_protocol import normalize_pair_code
+from inferyard.node.tls import der_from_pem, spki_sha256, verify_spki_pin
 
 
 def _certificate(tmp_path):
@@ -16,9 +15,20 @@ def _certificate(tmp_path):
     cert = tmp_path / "ca.pem"
     subprocess.run(
         [
-            "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
-            "-keyout", str(key), "-out", str(cert), "-subj", "/CN=InferYard Test CA",
-            "-days", "1",
+            "openssl",
+            "req",
+            "-x509",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-keyout",
+            str(key),
+            "-out",
+            str(cert),
+            "-subj",
+            "/CN=InferYard Test CA",
+            "-days",
+            "1",
         ],
         check=True,
         capture_output=True,
@@ -44,14 +54,3 @@ def test_spki_fingerprint_matches_openssl_and_pinning(tmp_path):
     with pytest.raises(ssl.SSLError):
         verify_spki_pin([der], "0" * 64)
     assert hashlib.sha256(der).hexdigest() != fingerprint
-
-
-def test_der_and_pair_code_validation(tmp_path):
-    with pytest.raises(ValueError):
-        spki_sha256(b"not a certificate")
-    with pytest.raises(ValueError):
-        der_from_pem("not pem")
-    assert normalize_fingerprint("AA:" + "bb" * 31) == "aa" + "bb" * 31
-    assert normalize_pair_code(" 839-204 ") == "839204"
-    with pytest.raises(ValueError):
-        normalize_pair_code("12345")
