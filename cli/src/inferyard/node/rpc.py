@@ -204,12 +204,22 @@ class NodeRPC:
         from inferyard.platforms.asset_scan import scan_assets
 
         engine_roots = [Path(item) for item in params.get("engine_roots", [self.workspace / "engines"])]
+        include_meta = params.get("include_engine_meta") is True
+        deletable_roots = [self.workspace / "engines"]
         result = await asyncio.to_thread(
             scan_assets,
             self._model_scan_roots(params),
             engine_roots,
+            include_engine_meta=include_meta,
+            deletable_roots=deletable_roots,
         )
-        return await asyncio.to_thread(merge_managed_engine_installations, result, engine_roots)
+        return await asyncio.to_thread(
+            merge_managed_engine_installations,
+            result,
+            engine_roots,
+            include_engine_meta=include_meta,
+            deletable_roots=deletable_roots,
+        )
 
     def _model_scan_roots(self, params: dict) -> list[Path]:
         if "models_roots" in params:

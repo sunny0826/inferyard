@@ -46,6 +46,10 @@ METHOD_JOB_LIST = "job.list"
 METHOD_JOB_START = "job.start"
 METHOD_JOB_CANCEL = "job.cancel"
 METHOD_JOB_PROGRESS = "job.progress"
+METHOD_JOB_SPEED_RESULT = "job.speed_result"
+
+JOB_ACTION_CANDIDATE_RUN = "candidate_run"
+JOB_ACTION_CONTEXT_SPEED = "context_speed"
 
 METHOD_REPORT_LIST = "report.list"
 METHOD_REPORT_EXPORT = "report.export"

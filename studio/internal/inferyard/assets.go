@@ -24,9 +24,15 @@ type ScannedModel struct {
 }
 
 type ScannedEngine struct {
-	Path       string  `json:"path"`
-	Receipt    *string `json:"receipt"`
-	ModifiedNs int64   `json:"modified_ns"`
+	Path         string  `json:"path"`
+	Receipt      *string `json:"receipt"`
+	ModifiedNs   int64   `json:"modified_ns"`
+	Family       string  `json:"family,omitempty"`
+	Version      string  `json:"version,omitempty"`
+	Distribution string  `json:"distribution,omitempty"`
+	InstallMode  string  `json:"install_mode,omitempty"`
+	Managed      *bool   `json:"managed,omitempty"`
+	Deletable    *bool   `json:"deletable,omitempty"`
 }
 
 type ScannedRoot struct {
@@ -47,7 +53,7 @@ type AssetScan struct {
 
 var (
 	assetScanModelKeys  = []string{"path", "name", "format", "size_bytes", "architecture", "context_length", "available", "reason"}
-	assetScanEngineKeys = []string{"path", "receipt", "modified_ns"}
+	assetScanEngineKeys = []string{"path", "receipt", "modified_ns", "family", "version", "distribution", "install_mode", "managed", "deletable"}
 	assetScanRootKeys   = []string{"path", "kind", "disk_usage_bytes", "disk_free_bytes"}
 )
 

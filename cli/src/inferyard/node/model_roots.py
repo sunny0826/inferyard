@@ -63,19 +63,22 @@ class ModelRoots:
         return {"primary_root": str(self.primary), "extra_roots": [str(path) for path in extra]}
 
 
-def merge_managed_engine_installations(scan: dict, engine_roots: list[Path]) -> dict:
+def merge_managed_engine_installations(
+    scan: dict,
+    engine_roots: list[Path],
+    *,
+    include_engine_meta: bool = False,
+    deletable_roots: list[Path] | None = None,
+) -> dict:
     """Include managed installation.json engines (e.g. mlx-lm, vLLM) in asset-scan.v1."""
     import os
     import stat
 
     engines = list(scan.get("engines") or [])
     seen_paths = {item["path"] for item in engines if isinstance(item, dict) and item.get("path")}
-    covered_dirs: set[Path] = set()
-    for item in engines:
-        raw = item.get("path") if isinstance(item, dict) else None
-        if isinstance(raw, str) and raw:
-            p = Path(raw)
-            covered_dirs.update((p.parent, p.parent.parent))
+    existing_by_path: dict[str, dict] = {
+        item["path"]: item for item in engines if isinstance(item, dict) and item.get("path")
+    }
 
     for root in engine_roots:
         try:
@@ -94,8 +97,6 @@ def merge_managed_engine_installations(scan: dict, engine_roots: list[Path]) -> 
                     continue
                 resolved = inst.resolve(strict=True)
                 if not resolved.is_relative_to(root_real):
-                    continue
-                if child.resolve() in covered_dirs:
                     continue
                 meta = json.loads(resolved.read_text(encoding="utf-8"))
                 if not isinstance(meta, dict) or not isinstance(meta.get("family"), str):
@@ -118,15 +119,64 @@ def merge_managed_engine_installations(scan: dict, engine_roots: list[Path]) -> 
             except (OSError, ValueError, RuntimeError):
                 continue
             inst_text = str(resolved)
+            exe_key = str(exe_resolved)
+            if exe_key in existing_by_path:
+                if include_engine_meta:
+                    from inferyard.platforms.engine_scan_meta import (
+                        compose_distribution,
+                        extract_installation_engine_meta,
+                        extract_variant_from_text,
+                        is_path_within_roots,
+                        read_venv_package_version,
+                    )
+
+                    existing = existing_by_path[exe_key]
+                    inst_meta = extract_installation_engine_meta(resolved, meta, deletable_roots)
+                    if existing.get("receipt") is None:
+                        existing["receipt"] = inst_text
+                    explicit_family = str(meta.get("family") or "").strip()
+                    if explicit_family:
+                        existing["family"] = explicit_family
+                    elif not existing.get("family") and inst_meta.get("family"):
+                        existing["family"] = inst_meta["family"]
+                    explicit_ver = str(meta.get("version") or "").strip()
+                    venv_ver = read_venv_package_version(
+                        child_real / "venv", explicit_family or str(existing.get("family") or "")
+                    )
+                    strong_ver = venv_ver or explicit_ver
+                    if strong_ver:
+                        existing["version"] = strong_ver
+                        variant = extract_variant_from_text(
+                            existing.get("distribution")
+                        ) or extract_variant_from_text(inst_meta.get("distribution"))
+                        dist = compose_distribution(strong_ver, variant)
+                        if dist:
+                            existing["distribution"] = dist
+                    else:
+                        if not existing.get("version") and inst_meta.get("version"):
+                            existing["version"] = inst_meta["version"]
+                        if not existing.get("distribution") and inst_meta.get("distribution"):
+                            existing["distribution"] = inst_meta["distribution"]
+                    if inst_meta.get("managed"):
+                        existing["managed"] = True
+                    existing["deletable"] = bool(
+                        existing.get("managed") and is_path_within_roots(exe_resolved, deletable_roots)
+                    )
+                continue
             if inst_text not in seen_paths:
                 seen_paths.add(inst_text)
-                engines.append(
-                    {
-                        "path": inst_text,
-                        "receipt": inst_text,
-                        "modified_ns": int(lstat.st_mtime_ns),
-                    }
-                )
+                entry = {
+                    "path": inst_text,
+                    "receipt": inst_text,
+                    "modified_ns": int(lstat.st_mtime_ns),
+                }
+                if include_engine_meta:
+                    from inferyard.platforms.engine_scan_meta import (
+                        extract_installation_engine_meta,
+                    )
+
+                    entry.update(extract_installation_engine_meta(resolved, meta, deletable_roots))
+                engines.append(entry)
     engines.sort(key=lambda item: (-item["modified_ns"], item["path"]))
     scan["engines"] = engines
     return scan

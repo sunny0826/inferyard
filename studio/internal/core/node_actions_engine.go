@@ -84,7 +84,7 @@ func (m *NodeManager) refreshNodeAssets(ctx context.Context, nodeID string, manu
 	startedAt := time.Now().UTC()
 	var raw, snapshot json.RawMessage
 	var parsed inferyard.AssetScan
-	failure := m.call(ctx, nodeID, remote.MethodNodeAssetsScan, struct{}{}, &raw)
+	failure := m.call(ctx, nodeID, remote.MethodNodeAssetsScan, map[string]any{"include_engine_meta": true}, &raw)
 	if failure == nil {
 		err := decodeNodePayload(raw, []string{"snapshot", "assets"}, &snapshot)
 		if err == nil {
