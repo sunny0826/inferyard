@@ -49,7 +49,7 @@
 
 ## Stage 2：运行模型（服务）统一
 
-- [ ] **T05：CLI 服务监管增强（完整启动参数 + HTTP 就绪探测 + 进程树内存采样）**
+- [x] **T05：CLI 服务监管增强（完整启动参数 + HTTP 就绪探测 + 进程树内存采样）**
   - 新增 `cli/src/inferyard/node/service_probe.py`：封装 HTTP `/health` & `/v1/models` 就绪轮询（250ms 间隔、默认 180s 超时、提取 `served_model`）与进程树 RSS（及可用 GPU 显存）3s 采样（变化 >= 16 MiB 推送）。
   - 修改 `cli/src/inferyard/node/service_supervisor.py`：对齐 `StandaloneStartRequest` 参数（`model_name`、`engine_name`、`lan_access`、`context_size`、`gpu_layers`、`threads`、`extra_args`），在 Python 侧校验并改写 `argv`（`lan_access` 控制 `0.0.0.0` vs `127.0.0.1`，健康探测恒走 `127.0.0.1`）；实现 `starting -> HTTP 就绪 -> running` 状态机，提前退出走 `_mark_exited` 推送 `service.exited`（附 `log_tail`）；`_load_receipts` 将 `"starting"` 纳入进程身份核验；绝不自动重启。
   - 补齐 CLI 单测并跑通。
