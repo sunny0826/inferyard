@@ -1,5 +1,6 @@
 """Lightweight remote node command registration; no live backend imports."""
 
+import argparse
 from pathlib import Path
 
 
@@ -21,9 +22,11 @@ def _state(parser) -> None:
 def add_commands(commands) -> None:
     join = commands.add_parser("join", help="pair this machine with an InferYard Studio hub")
     join.set_defaults(command="join")
-    join.add_argument("--hub", dest="hubs", action="append", required=True)
-    join.add_argument("--code", required=True, help="six-digit one-time pairing code")
-    join.add_argument("--ca-sha256", required=True, help="pinned root CA SPKI SHA-256 fingerprint")
+    join.add_argument("pair_code", nargs="?", metavar="CODE", help="six-digit one-time pairing code")
+    join.add_argument("--code", dest="code", help="six-digit one-time pairing code")
+    join.add_argument("--hub", dest="hubs", action="append", help="optional Studio hub host:port")
+    join.add_argument("--ca-sha256", help="optional pinned root CA SPKI SHA-256 fingerprint")
+    join.add_argument("--discover-port", type=int, help=argparse.SUPPRESS)
     _state(join)
     join.add_argument("--no-autostart", action="store_true")
     join.add_argument("--source-hint", choices=("Tailscale", "LAN", "SSH"))

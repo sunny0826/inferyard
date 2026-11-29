@@ -52,7 +52,7 @@ func TestSelectViewNodeKeepsOtherNodeState(t *testing.T) {
 	}
 }
 
-func TestPairingAndHostKeyUseExplicitOptions(t *testing.T) {
+func TestPairingUsesExplicitOptionsAndCustomDisplayName(t *testing.T) {
 	s := &viewState{}
 	s.nodes.setActiveNodeFn = func(string) *core.ApiError { return nil }
 	request := previewPairingRequestForTest()
@@ -62,8 +62,10 @@ func TestPairingAndHostKeyUseExplicitOptions(t *testing.T) {
 		return core.NodeRecord{NodeID: "node-a"}, nil
 	}
 	s.nodes.addOpen = true
+	s.nodes.approveRequestID = request.RequestID
+	s.nodes.approveDisplayName = "Office-4090"
 	s.submitPairingDecision(request, remote.PairingApprove)
-	if pairing.RequestID != request.RequestID || pairing.Option != remote.PairingApprove {
+	if pairing.RequestID != request.RequestID || pairing.Option != remote.PairingApprove || pairing.DisplayName != "Office-4090" {
 		t.Fatalf("unexpected pairing decision: %+v", pairing)
 	}
 	s.nodes.addOpen = true
@@ -71,28 +73,31 @@ func TestPairingAndHostKeyUseExplicitOptions(t *testing.T) {
 	if pairing.Option != remote.PairingReject || s.nodes.addOpen {
 		t.Fatalf("unexpected rejection: %+v open=%v", pairing, s.nodes.addOpen)
 	}
-
-	hostKey := remote.HostKeyRequest{RequestID: "hostkey-1", Host: "example.com", Port: 22}
-	for _, option := range []remote.HostKeyOption{remote.HostKeyTrustOnce, remote.HostKeyTrustAndSave, remote.HostKeyReject} {
-		var decision remote.HostKeyDecision
-		s.nodes.decideHostKeyFn = func(got remote.HostKeyDecision) *core.ApiError { decision = got; return nil }
-		s.nodes.hostKeyRequests = []remote.HostKeyRequest{hostKey}
-		s.submitHostKeyDecision(hostKey, option)
-		if decision.RequestID != hostKey.RequestID || decision.Option != option {
-			t.Fatalf("option %q became %+v", option, decision)
-		}
-	}
 }
 
 func previewPairingRequestForTest() remote.PairingRequest {
 	return remote.PairingRequest{RequestID: "pair-1", Hostname: "Win-RTX4090", Options: []remote.PairingOption{remote.PairingApprove, remote.PairingReject}}
 }
 
-func TestTunnelActionsPreserveEndpointAndPasswordClears(t *testing.T) {
-	s := &viewState{}
-	node := core.NodeSnapshot{Record: core.NodeRecord{NodeID: "node-a", DisplayName: "Node A"}, Online: true}
+func TestTunnelActionsPreserveEndpointAndDialogOmitsSSH(t *testing.T) {
+	s := readyState("services")
+	node := core.NodeSnapshot{
+		Record: core.NodeRecord{
+			NodeID:          "node-a",
+			DisplayName:     "Node A",
+			HardwareSummary: `{"cpu_model":"AMD EPYC","memory_total_bytes":68719476736,"gpu":{"devices":[{"name":"NVIDIA RTX 4090","memory_total_mib":24564}]}}`,
+		},
+		Online: true,
+	}
 	node.Services = []core.EngineState{{ServiceID: "svc", ModelName: "Qwen", State: "running", Port: 48857}}
-	s.nodes.snapshots = []core.NodeSnapshot{node}
+	s.nodes.snapshots = []core.NodeSnapshot{
+		{Record: core.NodeRecord{NodeID: core.LocalNodeID, DisplayName: "local"}, Online: true},
+		node,
+	}
+	if got := nodePlatformLabel(node); got != "NVIDIA RTX 4090 24GB · 64GB RAM" {
+		t.Fatalf("raw JSON hardware summary was not formatted: got %q", got)
+	}
+
 	var opened remote.OpenTunnelRequest
 	s.nodes.openTunnelFn = func(_ context.Context, req remote.OpenTunnelRequest) (remote.TunnelInfo, *core.ApiError) {
 		opened = req
@@ -109,27 +114,39 @@ func TestTunnelActionsPreserveEndpointAndPasswordClears(t *testing.T) {
 		t.Fatalf("closed tunnel %q", closed)
 	}
 
-	s.nodes.sshCommand = "ssh -p 22 root@example.com"
-	s.nodes.sshParsedRaw = s.nodes.sshCommand
-	s.nodes.sshPassword = "one-time-secret"
-	s.nodes.sshParsed = &remote.ParsedSSHCommand{User: "root", Host: "example.com", Port: 22}
-	password := ""
-	s.nodes.connectSSHFn = func(_ context.Context, req remote.SSHConnectRequest) (core.NodeRecord, *core.ApiError) {
-		password = req.Password
-		return core.NodeRecord{NodeID: "node-a"}, nil
+	// Clicking sidebar quick-add button opens pure pairing dialog with zero SSH tabs and refreshes expired session.
+	refreshed := 0
+	s.nodes.startPairingFn = func(context.Context, remote.PairingSessionOptions) (remote.PairingSession, *core.ApiError) {
+		refreshed++
+		return remote.PairingSession{
+			Code: "654321", FormattedCode: "654-321",
+			CLICommand:  "inferyard join 654-321",
+			ExpiresAt:   time.Now().Add(5 * time.Minute),
+			UnixCommand: "curl -fsSL http://192.168.1.25:48860/654321 | sh",
+		}, nil
 	}
-	s.nodes.setActiveNodeFn = func(string) *core.ApiError { return nil }
-	s.updateWindow = func(fn func()) { fn() }
-	s.connectSSHNode()
-	deadline := time.Now().Add(time.Second)
-	for s.busy && time.Now().Before(deadline) {
-		time.Sleep(time.Millisecond)
+	tt := ui.NewTester(s.view, 1120, 800)
+	tt.Frame()
+	click(t, tt, l10n.TR("nodes.dialog.title"))
+	tt.Frame()
+	if !s.nodes.addOpen || refreshed != 1 || !tt.HasText("inferyard join 654-321") {
+		t.Fatalf("expected quick-add button to open zero-IP pairing dialog, open=%v refreshed=%d texts=%v", s.nodes.addOpen, refreshed, tt.Texts())
 	}
-	if password != "one-time-secret" {
-		t.Fatalf("one-time password was not passed to the request")
+	for _, item := range tt.AccessAll() {
+		if item.Role == ui.RoleTab {
+			t.Fatalf("expected zero tabs (SSH removed) in add-node dialog, found tab %q", item.Name)
+		}
 	}
-	if s.nodes.sshPassword != "" {
-		t.Fatal("one-time password remained in UI state")
+	// Simulate expiry and click refresh button.
+	s.nodes.pairing.ExpiresAt = time.Now().Add(-time.Second)
+	tt.Frame()
+	if !tt.HasText(l10n.TR("nodes.pairing.expired")) {
+		t.Fatalf("expected expired status strip, texts=%v", tt.Texts())
+	}
+	click(t, tt, l10n.TR("nodes.pairing.refresh"))
+	tt.Frame()
+	if refreshed != 2 || !tt.HasText("inferyard join 654-321") {
+		t.Fatalf("expected refresh button to mint new session, refreshed=%d", refreshed)
 	}
 }
 
@@ -293,12 +310,46 @@ func TestRealPairingApprovalRendersAllRemotePages(t *testing.T) {
 				t.Fatal("missing pending pairing request")
 			}
 
+			// Verify pre-approval peer disconnect emits node.pairing_resolved and clears stale confirmation card.
+			if startPage == "services" {
+				_, _, cursor := svc.Bus.Subscribe()
+				_ = conn.Close()
+				discDeadline := time.Now().Add(3 * time.Second)
+				for len(s.nodes.pairingRequests) > 0 && time.Now().Before(discDeadline) {
+					events, _, next := svc.Bus.After(cursor)
+					cursor = next
+					if len(events) > 0 {
+						s.ingestNodeEvents(events)
+					} else {
+						time.Sleep(10 * time.Millisecond)
+					}
+				}
+				if len(s.nodes.pairingRequests) != 0 {
+					t.Fatalf("peer disconnect did not clear stale pairing confirmation card: %+v", s.nodes.pairingRequests)
+				}
+				// Re-dial to complete the approval flow.
+				conn, err = tls.Dial("tcp", hub.Addr(), &tls.Config{
+					MinVersion:         tls.VersionTLS13,
+					InsecureSkipVerify: true,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer conn.Close()
+				_, _ = io.WriteString(conn, remote.HandshakePairPrefix+"\n")
+				_, _ = conn.Write(append(hello, '\n'))
+				reDeadline := time.Now().Add(3 * time.Second)
+				for len(svc.PendingPairingRequests()) == 0 && time.Now().Before(reDeadline) {
+					time.Sleep(10 * time.Millisecond)
+				}
+				s.syncNodeState()
+			}
+
 			tt := ui.NewTester(s.view, 1280, 900)
 			tt.Frame()
-			click(t, tt, l10n.TR("nodes.dialog.ssh_tab"))
-			tt.Frame()
-			click(t, tt, l10n.TR("nodes.dialog.pair_tab"))
-			tt.Frame()
+			if !tt.HasText("12th Gen Intel(R) Core(TM) i9-12900HX") {
+				t.Fatalf("expected formatted hardware summary on confirmation card, texts=%v", tt.Texts())
+			}
 			click(t, tt, l10n.TR("nodes.pairing.approve"))
 			if s.nodes.addOpen || s.nodes.activeID == core.LocalNodeID {
 				t.Fatalf("pairing approval did not close dialog and switch active node: open=%v active=%q", s.nodes.addOpen, s.nodes.activeID)

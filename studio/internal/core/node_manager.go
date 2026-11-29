@@ -29,7 +29,7 @@ type NodeManager struct {
 func defaultNodeHubConfig(s *Service, configDir string) remote.HubConfig {
 	u := s.userSettings()
 	return remote.HubConfig{
-		DataDir: configDir, ListenAddr: "", HTTPJoinAddr: ":0",
+		DataDir: configDir, ListenAddr: "", HTTPJoinAddr: "",
 		TunnelPortMin: remote.DefaultTunnelMin, TunnelPortMax: remote.DefaultTunnelMax,
 		CLIVersion: Version, DownloadSource: NormalizeDownloadSource(u.DownloadSource),
 		DownloadProxy: str(u.DownloadProxy), KnownHostsPath: filepath.Join(configDir, "known_hosts"),

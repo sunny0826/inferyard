@@ -52,19 +52,10 @@ func TestNodeOnboardingPassesEffectiveDownloadSettings(t *testing.T) {
 		t.Fatalf("pairing download options = %+v", pairingOptions)
 	}
 
-	s.nodes.sshCommand = "ssh root@example.com"
-	s.nodes.sshParsedRaw = s.nodes.sshCommand
-	s.nodes.sshParsed = &remote.ParsedSSHCommand{User: "root", Host: "example.com", Port: 22}
-	var connectRequest remote.SSHConnectRequest
-	s.nodes.connectSSHFn = func(_ context.Context, req remote.SSHConnectRequest) (core.NodeRecord, *core.ApiError) {
-		connectRequest = req
-		return core.NodeRecord{NodeID: "node-a"}, nil
-	}
-	s.nodes.setActiveNodeFn = func(string) *core.ApiError { return nil }
-	s.connectSSHNode()
-	waitForNodeAction(t, s)
-	if connectRequest.DownloadSource != core.DownloadSourceHuggingFace || connectRequest.DownloadProxy != proxy {
-		t.Fatalf("SSH download options = %+v", connectRequest)
+	pairingOptions = remote.PairingSessionOptions{}
+	s.refreshNodePairing()
+	if pairingOptions.DownloadSource != core.DownloadSourceHuggingFace || pairingOptions.DownloadProxy != proxy {
+		t.Fatalf("refresh pairing download options = %+v", pairingOptions)
 	}
 }
 

@@ -13,7 +13,7 @@ import (
 
 const (
 	previewWinNodeID   = "node-win-4090"
-	previewCloudNodeID = "node-autodl-h100"
+	previewCloudNodeID = "node-linux-h100"
 	previewRemoteRef   = "remote://node-win-4090/report-win"
 )
 
@@ -30,11 +30,11 @@ func seedPreviewNodes(s *viewState) {
 			Port: 48857, Endpoint: "http://127.0.0.1:48857", ServedModel: "Qwen3-32B-Q4_K_M", RuntimeMemoryGB: previewValue(19.4),
 		}},
 	}
-	cloud := core.NodeSnapshot{
-		Record: core.NodeRecord{NodeID: previewCloudNodeID, DisplayName: "AutoDL-H100", OS: "linux", Arch: "amd64", Platform: "linux/amd64", HardwareSummary: "Ubuntu 24.04 · H100 80GB", Transport: core.NodeTransportSSH},
+	linuxNode := core.NodeSnapshot{
+		Record: core.NodeRecord{NodeID: previewCloudNodeID, DisplayName: "Lab-H100", OS: "linux", Arch: "amd64", Platform: "linux/amd64", HardwareSummary: "Ubuntu 24.04 · H100 80GB", Transport: core.NodeTransportMTLS},
 		Online: false,
 	}
-	s.nodes.snapshots = []core.NodeSnapshot{local, win, cloud}
+	s.nodes.snapshots = []core.NodeSnapshot{local, win, linuxNode}
 	s.nodes.activeID = previewWinNodeID
 	s.nodes.setActiveNodeFn = func(nodeID string) *core.ApiError { return nil }
 	s.nodes.openTunnelFn = func(_ context.Context, req remote.OpenTunnelRequest) (remote.TunnelInfo, *core.ApiError) {
@@ -52,18 +52,20 @@ func seedPreviewNodes(s *viewState) {
 		s.nodes.tunnels = kept
 		return nil
 	}
+	s.nodes.startPairingFn = func(context.Context, remote.PairingSessionOptions) (remote.PairingSession, *core.ApiError) {
+		return *previewPairingSession(), nil
+	}
 	s.nodes.decidePairingFn = func(decision remote.PairingDecision) (core.NodeRecord, *core.ApiError) {
-		return win.Record, nil
-	}
-	s.nodes.decideHostKeyFn = func(decision remote.HostKeyDecision) *core.ApiError { return nil }
-	s.nodes.parseSSHFn = func(raw string) (remote.ParsedSSHCommand, *core.ApiError) {
-		if strings.ContainsAny(raw, ";|&`") {
-			return remote.ParsedSSHCommand{}, core.Err("invalid_request")
+		rec := win.Record
+		if name := strings.TrimSpace(decision.DisplayName); name != "" {
+			rec.DisplayName = name
+			for i := range s.nodes.snapshots {
+				if s.nodes.snapshots[i].Record.NodeID == rec.NodeID {
+					s.nodes.snapshots[i].Record.DisplayName = name
+				}
+			}
 		}
-		return remote.ParsedSSHCommand{User: "root", Host: "connect.westb.seetacloud.com", Port: 38291}, nil
-	}
-	s.nodes.connectSSHFn = func(context.Context, remote.SSHConnectRequest) (core.NodeRecord, *core.ApiError) {
-		return cloud.Record, nil
+		return rec, nil
 	}
 	s.nodes.compareReportsFn = func(left, right string) (*core.ReportComparison, *core.ApiError) {
 		return previewNodeComparison(left, right), nil
@@ -85,10 +87,30 @@ func seedPreviewNodes(s *viewState) {
 }
 
 func previewPairingSession() *remote.PairingSession {
+	now := time.Now()
+	candidates := []remote.PairingCandidate{
+		{
+			Host:           "192.168.1.25",
+			Network:        "LAN",
+			UnixCommand:    "curl -fsSL http://192.168.1.25:48860/839204 | sh",
+			WindowsCommand: "irm http://192.168.1.25:48860/839204 | iex",
+		},
+		{
+			Host:           "100.84.1.2",
+			Network:        "Tailscale",
+			UnixCommand:    "curl -fsSL http://100.84.1.2:48860/839204 | sh",
+			WindowsCommand: "irm http://100.84.1.2:48860/839204 | iex",
+		},
+	}
 	return &remote.PairingSession{
-		Code: "839204", FormattedCode: "839-204",
-		WindowsCommand: "irm http://100.84.1.2:48860/join/839204.ps1 | iex",
-		UnixCommand:    "curl -fsSL http://100.84.1.2:48860/join/839204 | sh",
+		Code:           "839204",
+		FormattedCode:  "839-204",
+		CLICommand:     "inferyard join 839-204",
+		Candidates:     candidates,
+		UnixCommand:    candidates[0].UnixCommand,
+		WindowsCommand: candidates[0].WindowsCommand,
+		CreatedAt:      now,
+		ExpiresAt:      now.Add(5 * time.Minute),
 	}
 }
 
@@ -96,22 +118,20 @@ func previewPairingRequest() remote.PairingRequest {
 	return remote.PairingRequest{
 		RequestID: "pair-preview", Code: "839204", FormattedCode: "839-204", Hostname: "Win-RTX4090",
 		OS: "windows", Arch: "amd64", Platform: "windows/amd64", HardwareSummary: "RTX 4090 24GB · 64GB RAM",
-		SourceIP: "100.84.12.9", SourceHint: "Tailscale", Options: []remote.PairingOption{remote.PairingApprove, remote.PairingReject},
-	}
-}
-
-func previewHostKeyRequest() remote.HostKeyRequest {
-	return remote.HostKeyRequest{
-		RequestID: "hostkey-preview", Host: "connect.westb.seetacloud.com", Port: 38291,
-		KeyType: "ssh-ed25519", FingerprintSHA256: "SHA256:7m2K9previewFingerprint",
-		Options: []remote.HostKeyOption{remote.HostKeyTrustOnce, remote.HostKeyTrustAndSave, remote.HostKeyReject},
+		SourceIP: "192.168.1.42", SourceHint: "LAN", Options: []remote.PairingOption{remote.PairingApprove, remote.PairingReject},
 	}
 }
 
 func previewNodePairingScene(s *viewState) {
 	seedPreviewNodes(s)
 	s.nodes.activeID = core.LocalNodeID
-	s.nodes.addOpen, s.nodes.addMode, s.nodes.pairing = true, 0, previewPairingSession()
+	s.nodes.addOpen, s.nodes.pairMode, s.nodes.pairing = true, 0, previewPairingSession()
+	s.nodes.pairingRequests = nil
+}
+
+func previewNodePairingInstallScene(s *viewState) {
+	previewNodePairingScene(s)
+	s.nodes.pairMode = 1
 }
 
 func previewNodePairingConfirmScene(s *viewState) {
@@ -119,20 +139,12 @@ func previewNodePairingConfirmScene(s *viewState) {
 	s.nodes.pairingRequests = []remote.PairingRequest{previewPairingRequest()}
 }
 
-func previewNodeSSHScene(s *viewState) {
-	seedPreviewNodes(s)
-	s.nodes.activeID = core.LocalNodeID
-	s.nodes.addOpen, s.nodes.addMode = true, 1
-	s.nodes.sshCommand = "ssh -p 38291 root@connect.westb.seetacloud.com"
-	s.nodes.hostKeyRequests = []remote.HostKeyRequest{previewHostKeyRequest()}
-}
-
 func previewNodeRemoteServicesScene(s *viewState) {
 	seedPreviewNodes(s)
 	s.selected = "services"
 	s.nodes.tunnels = []remote.TunnelInfo{
 		{TunnelID: "tunnel-win", NodeID: previewWinNodeID, NodeName: "Win-RTX4090", ServiceID: "qwen-win", ModelName: "Qwen3-32B-Q4_K_M", LocalPort: 18001, LocalURL: "http://127.0.0.1:18001/v1", RemotePort: 48857},
-		{TunnelID: "tunnel-cloud", NodeID: previewCloudNodeID, NodeName: "AutoDL-H100", ServiceID: "qwen-cloud", ModelName: "Qwen3-32B-Q4_K_M", LocalPort: 18002, LocalURL: "http://127.0.0.1:18002/v1", RemotePort: 48858},
+		{TunnelID: "tunnel-cloud", NodeID: previewCloudNodeID, NodeName: "Lab-H100", ServiceID: "qwen-cloud", ModelName: "Qwen3-32B-Q4_K_M", LocalPort: 18002, LocalURL: "http://127.0.0.1:18002/v1", RemotePort: 48858},
 	}
 }
 

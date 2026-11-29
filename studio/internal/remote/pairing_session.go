@@ -7,49 +7,82 @@ import (
 	"math/big"
 	"net"
 	"slices"
-	"strings"
 	"time"
 )
 
-func joinHTTPURLs(addrs []string, httpPort int, code string) []string {
-	var urls []string
+func isSafeBareURL(raw string) bool {
+	if raw == "" {
+		return false
+	}
+	for _, r := range raw {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		case r == ':', r == '/', r == '.', r == '-', r == '_', r == '[', r == ']':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func formatSingleUnixCommand(shortURL string) string {
+	arg := shortURL
+	if !isSafeBareURL(shortURL) {
+		arg = shellQuote(shortURL)
+	}
+	return "curl -fsSL " + arg + " | sh"
+}
+
+func formatSingleWindowsCommand(shortURL string) string {
+	arg := shortURL
+	if !isSafeBareURL(shortURL) {
+		arg = powerShellQuote(shortURL)
+	}
+	return "irm " + arg + " | iex"
+}
+
+func formatCandidateCLICommand(formattedCode, hubAddr string, zeroIPReady bool) string {
+	if zeroIPReady {
+		return "inferyard join " + formattedCode
+	}
+	arg := hubAddr
+	if !isSafeBareURL(hubAddr) {
+		arg = shellQuote(hubAddr)
+	}
+	return "inferyard join " + formattedCode + " --hub " + arg
+}
+
+func buildPairingCandidates(addrs []string, hubPort int, httpPort int, code, formattedCode string, zeroIPReady bool) []PairingCandidate {
+	var candidates []PairingCandidate
 	seen := make(map[string]bool)
 	for _, addr := range addrs {
 		host, _, err := net.SplitHostPort(addr)
-		if err != nil || host == "" {
+		if err != nil || host == "" || seen[host] {
 			continue
 		}
-		if !seen[host] {
-			seen[host] = true
-			urls = append(urls, fmt.Sprintf("http://%s/join/%s", net.JoinHostPort(host, fmt.Sprint(httpPort)), code))
-		}
+		seen[host] = true
+		hubAddr := net.JoinHostPort(host, fmt.Sprint(hubPort))
+		shortURL := fmt.Sprintf("http://%s/%s", net.JoinHostPort(host, fmt.Sprint(httpPort)), code)
+		candidates = append(candidates, PairingCandidate{
+			Host:           host,
+			Network:        candidateNetworkKind(host),
+			CLICommand:     formatCandidateCLICommand(formattedCode, hubAddr, zeroIPReady),
+			UnixCommand:    formatSingleUnixCommand(shortURL),
+			WindowsCommand: formatSingleWindowsCommand(shortURL),
+		})
 	}
-	if len(urls) == 0 {
-		urls = append(urls, fmt.Sprintf("http://%s/join/%s", net.JoinHostPort("127.0.0.1", fmt.Sprint(httpPort)), code))
+	if len(candidates) == 0 {
+		hubAddr := net.JoinHostPort("127.0.0.1", fmt.Sprint(hubPort))
+		shortURL := fmt.Sprintf("http://%s/%s", net.JoinHostPort("127.0.0.1", fmt.Sprint(httpPort)), code)
+		candidates = append(candidates, PairingCandidate{
+			Host:           "127.0.0.1",
+			Network:        "LAN",
+			CLICommand:     formatCandidateCLICommand(formattedCode, hubAddr, zeroIPReady),
+			UnixCommand:    formatSingleUnixCommand(shortURL),
+			WindowsCommand: formatSingleWindowsCommand(shortURL),
+		})
 	}
-	return urls
-}
-
-func formatUnixBootstrapCommand(urls []string) string {
-	if len(urls) == 1 {
-		return "curl --fail --silent --show-error " + shellQuote(urls[0]) + " | sh"
-	}
-	attempts := make([]string, 0, len(urls))
-	for _, url := range urls {
-		attempts = append(attempts, "curl --fail --silent --show-error --connect-timeout 3 "+shellQuote(url))
-	}
-	return "(" + strings.Join(attempts, " || ") + ") | sh"
-}
-
-func formatWindowsBootstrapCommand(urls []string) string {
-	if len(urls) == 1 {
-		return "irm " + powerShellQuote(urls[0]+".ps1") + " | iex"
-	}
-	quoted := make([]string, 0, len(urls))
-	for _, url := range urls {
-		quoted = append(quoted, powerShellQuote(url+".ps1"))
-	}
-	return "$s = foreach ($u in @(" + strings.Join(quoted, ", ") + ")) { try { irm -TimeoutSec 3 $u; break } catch {} }; if (-not $s) { throw 'Unable to reach InferYard Studio' }; iex $s"
+	return candidates
 }
 
 func (h *hub) StartPairingSession(ctx context.Context, opts PairingSessionOptions) (PairingSession, error) {
@@ -72,13 +105,18 @@ func (h *hub) StartPairingSession(ctx context.Context, opts PairingSessionOption
 		return PairingSession{}, err
 	}
 	code := fmt.Sprintf("%06d", value.Int64())
+	formatted := code[:3] + "-" + code[3:]
 	version := firstNonEmpty(opts.CLIVersion, h.cfg.CLIVersion, "latest")
 	source := firstNonEmpty(opts.DownloadSource, h.cfg.DownloadSource)
 	proxy := firstNonEmpty(opts.DownloadProxy, h.cfg.DownloadProxy)
 	now := time.Now()
 	session := PairingSession{
-		Code: code, FormattedCode: code[:3] + "-" + code[3:], CASha256: h.ca.sha256(),
-		CandidateAddrs: h.candidateAddresses(port), CreatedAt: now, ExpiresAt: now.Add(ttl),
+		Code:           code,
+		FormattedCode:  formatted,
+		CASha256:       h.ca.sha256(),
+		CandidateAddrs: h.candidateAddresses(port),
+		CreatedAt:      now,
+		ExpiresAt:      now.Add(ttl),
 	}
 	session.JoinScriptUnix, err = unixJoinScript(session, version, source, proxy)
 	if err != nil {
@@ -89,9 +127,14 @@ func (h *hub) StartPairingSession(ctx context.Context, opts PairingSessionOption
 		return PairingSession{}, err
 	}
 	httpPort := listenerPort(h.HTTPJoinAddr())
-	urls := joinHTTPURLs(session.CandidateAddrs, httpPort, code)
-	session.UnixCommand = formatUnixBootstrapCommand(urls)
-	session.WindowsCommand = formatWindowsBootstrapCommand(urls)
+	if httpPort == 0 {
+		httpPort = port
+	}
+	zeroIPReady := listenerPort(h.UDPAddr()) == DefaultHubPort
+	session.Candidates = buildPairingCandidates(session.CandidateAddrs, port, httpPort, code, formatted, zeroIPReady)
+	session.CLICommand = session.Candidates[0].CLICommand
+	session.UnixCommand = session.Candidates[0].UnixCommand
+	session.WindowsCommand = session.Candidates[0].WindowsCommand
 
 	h.mu.Lock()
 	oldRequests := make([]*pendingPairing, 0)
@@ -162,5 +205,6 @@ func (h *hub) PendingPairingRequests() []PairingRequest {
 
 func clonePairingSession(session PairingSession) PairingSession {
 	session.CandidateAddrs = slices.Clone(session.CandidateAddrs)
+	session.Candidates = slices.Clone(session.Candidates)
 	return session
 }

@@ -11,6 +11,7 @@ from pathlib import Path
 
 from inferyard import __version__
 from inferyard.contracts.node_protocol import (
+    DEFAULT_HUB_PORT,
     EVENT_HELLO,
     EVENT_PING,
     EVENT_PONG,
@@ -23,6 +24,7 @@ from inferyard.contracts.node_protocol import (
 )
 from inferyard.node.autostart import AutostartManager, installation_marker
 from inferyard.node.credentials import load_config, remove_credentials, save_pairing
+from inferyard.node.discovery import discover_hub_lan, fetch_pair_info
 from inferyard.node.tls import control_context, pair_context, peer_certificates, pinned_ca_pem
 
 
@@ -192,23 +194,52 @@ def verify_paired_hub(
 
 def join(
     *,
-    hubs: list[str] | str,
+    hubs: list[str] | tuple[str, ...] | str | None = None,
     code: str,
-    ca_sha256: str,
+    ca_sha256: str | None = None,
     state_dir: Path,
     no_autostart: bool = False,
     source_hint: str | None = None,
     timeout: float = 120,
+    discover_port: int | None = None,
     autostart_manager=None,
 ) -> dict:
-    candidates = normalize_hubs(hubs)
-    hello = pair_hello(code, autostart=not no_autostart, source_hint=source_hint)
+    normalized_code = normalize_pair_code(code)
+    has_explicit_hubs = bool(
+        hubs.strip() if isinstance(hubs, str) else hubs
+    )
+    if not has_explicit_hubs:
+        discovered = discover_hub_lan(
+            normalized_code, port=discover_port or DEFAULT_HUB_PORT
+        )
+        if discovered is None:
+            raise PairingError(
+                "hub_discovery_timeout",
+                "no active InferYard Studio pairing session found on LAN",
+            )
+        candidates = normalize_hubs(discovered[0])
+        pinned_ca = ca_sha256 or discovered[1]
+        source_hint = source_hint or "LAN"
+    else:
+        assert hubs is not None
+        candidates = normalize_hubs(hubs)
+        pinned_ca = (ca_sha256 or "").strip()
+        if not pinned_ca:
+            negotiated = fetch_pair_info(candidates, normalized_code)
+            if negotiated is None:
+                raise PairingError(
+                    "pairing_connection_failed",
+                    "unable to negotiate pairing session with hub",
+                )
+            candidates = normalize_hubs(negotiated[0])
+            pinned_ca = negotiated[1]
+    hello = pair_hello(normalized_code, autostart=not no_autostart, source_hint=source_hint)
     errors = []
     response = None
     paired_hub = None
     for hub in candidates:
         try:
-            response = _pair_at(hub, hello, ca_sha256, timeout=timeout)
+            response = _pair_at(hub, hello, pinned_ca, timeout=timeout)
             paired_hub = hub
             break
         except PairingError as exc:
@@ -222,7 +253,7 @@ def join(
     config = save_pairing(
         state_dir,
         response,
-        ca_sha256=ca_sha256,
+        ca_sha256=pinned_ca,
         autostart_mode=hello["autostart_mode"],
     )
     verify_targets = [paired_hub] if paired_hub else []

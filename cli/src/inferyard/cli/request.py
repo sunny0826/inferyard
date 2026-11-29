@@ -53,10 +53,24 @@ def build_request(
     if args.command == "join":
         from inferyard.contracts.node_protocol import normalize_pair_code
 
+        positional_code = values.pop("pair_code", None)
+        flag_code = values.get("code")
+        if positional_code and flag_code:
+            try:
+                if normalize_pair_code(positional_code) != normalize_pair_code(flag_code):
+                    raise ArgumentError("conflicting pairing codes")
+            except ValueError as exc:
+                raise ArgumentError(str(exc)) from exc
+        raw_code = flag_code or positional_code
+        if not raw_code:
+            raise ArgumentError("pairing code is required")
         try:
-            values["code"] = normalize_pair_code(values["code"])
+            values["code"] = normalize_pair_code(raw_code)
         except ValueError as exc:
             raise ArgumentError(str(exc)) from exc
+        discover_port = values.get("discover_port")
+        if discover_port is not None and not 1 <= discover_port <= 65535:
+            raise ArgumentError("invalid discovery port")
     if args.command == "plan" and bool(values.get("preset")) != bool(values.get("config")):
         raise ArgumentError("--config requires --preset and vice versa")
     if args.command == "compare-plan":

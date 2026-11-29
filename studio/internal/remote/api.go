@@ -16,6 +16,9 @@ const (
 	HandshakeControlPrefix = "INFERYARD_CONTROL 1"
 	HandshakeTunnelPrefix  = "INFERYARD_TUNNEL 1 "
 
+	DiscoveryMagic         = "INFERYARD_DISCOVER_V1"
+	DiscoveryMulticastAddr = "239.255.48.86"
+
 	DefaultHubPort      = 48860
 	DefaultTunnelMin    = 18001
 	DefaultTunnelMax    = 18099
@@ -92,7 +95,8 @@ var (
 type HubConfig struct {
 	DataDir          string
 	ListenAddr       string // e.g. ":0" or ":48860"
-	HTTPJoinAddr     string // e.g. ":0" or ":48861"
+	HTTPJoinAddr     string // Empty = multiplex HTTP onto ListenAddr; non-empty opens dedicated listener
+	UDPJoinAddr      string // Empty = bind UDP discovery on Hub port; non-empty overrides for tests
 	TunnelPortMin    int
 	TunnelPortMax    int
 	CLIVersion       string
@@ -111,18 +115,29 @@ type PairingSessionOptions struct {
 	DownloadProxy  string
 }
 
+// PairingCandidate describes one single-host bootstrap command option for first-time setup or cross-subnet join.
+type PairingCandidate struct {
+	Host           string `json:"host"`
+	Network        string `json:"network,omitempty"` // "Tailscale", "LAN", "mDNS", "Public", "DNS"
+	CLICommand     string `json:"cli_command"`
+	UnixCommand    string `json:"unix_command"`
+	WindowsCommand string `json:"windows_command"`
+}
+
 // PairingSession represents an active, single-use pairing code and join commands.
 type PairingSession struct {
-	Code            string    `json:"code"`
-	FormattedCode   string    `json:"formatted_code"` // e.g. "839-204"
-	CASha256        string    `json:"ca_sha256"`
-	CandidateAddrs  []string  `json:"candidate_addrs"`
-	UnixCommand     string    `json:"unix_command"`
-	WindowsCommand  string    `json:"windows_command"`
-	JoinScriptUnix  string    `json:"join_script_unix"`
-	JoinScriptWin   string    `json:"join_script_win"`
-	CreatedAt       time.Time `json:"created_at"`
-	ExpiresAt       time.Time `json:"expires_at"`
+	Code           string             `json:"code"`
+	FormattedCode  string             `json:"formatted_code"` // e.g. "839-204"
+	CASha256       string             `json:"ca_sha256"`
+	CandidateAddrs []string           `json:"candidate_addrs"`
+	CLICommand     string             `json:"cli_command"`
+	Candidates     []PairingCandidate `json:"candidates,omitempty"`
+	UnixCommand    string             `json:"unix_command"`
+	WindowsCommand string             `json:"windows_command"`
+	JoinScriptUnix string             `json:"join_script_unix"`
+	JoinScriptWin  string             `json:"join_script_win"`
+	CreatedAt      time.Time          `json:"created_at"`
+	ExpiresAt      time.Time          `json:"expires_at"`
 }
 
 // PairingRequest is emitted when a remote machine dials in with a valid pairing code.
