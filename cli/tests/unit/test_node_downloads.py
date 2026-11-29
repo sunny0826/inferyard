@@ -349,3 +349,30 @@ def test_download_rejects_unsafe_paths_and_unknown_cancel(tmp_path):
         assert await rpc.call("node.download_list", {}) == {"downloads": []}
 
     asyncio.run(run())
+
+
+def test_model_worker_enforces_expected_sha256(tmp_path, monkeypatch):
+    import io
+    from types import SimpleNamespace
+
+    out_dir = tmp_path / "models" / "tiny"
+    out_dir.mkdir(parents=True)
+    monkeypatch.setattr(
+        download_manager,
+        "_download_model",
+        lambda url, dest, params: {"bytes": 42, "sha256": "a" * 64},
+    )
+
+    def run_worker(expected: str) -> dict:
+        payload = json.dumps({
+            "params": {**MODEL, "expected_sha256": expected},
+            "destination": str(out_dir),
+        }).encode("utf-8")
+        monkeypatch.setattr(download_manager.sys, "stdin", SimpleNamespace(buffer=io.BytesIO(payload)))
+        buf = io.StringIO()
+        monkeypatch.setattr(download_manager.sys, "stdout", buf)
+        download_manager._worker()
+        return json.loads(buf.getvalue().strip())
+
+    assert run_worker("b" * 64) == {"error": {"code": "checksum_mismatch", "message": "checksum_mismatch"}}
+    assert run_worker("A" * 64) == {"result": {"bytes": 42}}

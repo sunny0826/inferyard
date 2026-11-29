@@ -92,6 +92,12 @@ func (s *Service) ProbeNode(ctx context.Context, nodeID string) (NodeProbeResult
 	pingErr := m.call(ctx, nodeID, remote.MethodNodePing, struct{}{}, &ping)
 	latencyMS := max(1, int(time.Since(start).Milliseconds()))
 	checkedAt := time.Now().UTC()
+	if pingErr != nil && pingErr.Code == "method_not_found" {
+		if _, peerErr := m.peer(nodeID); peerErr == nil {
+			// Legacy pre-node.ping agent answered on the active mTLS control stream.
+			pingErr = nil
+		}
+	}
 	if pingErr == nil && ping.OK != nil && !*ping.OK {
 		pingErr = Err("remote_rpc_failed")
 	}

@@ -2,6 +2,7 @@ package pages
 
 import (
 	"context"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
@@ -45,7 +46,7 @@ func (s *viewState) unifiedReportCard(c *ui.Context, report core.UnifiedReportSu
 				}
 				inlineBadge(c, verifiedLabel, verifiedKind, badgeOptions{Size: sizeSM})
 			} else {
-				inlineBadge(c, tr(c, "nodes.reports.local"), stateNeutral, badgeOptions{Size: sizeSM})
+				inlineBadge(c, unifiedReportNodeName(c, report), stateNeutral, badgeOptions{Size: sizeSM})
 			}
 		},
 		func() {
@@ -167,14 +168,18 @@ func (s *viewState) comparisonReportName(reference string) string {
 	return s.comparisonReportNameFor(nil, reference)
 }
 
+func unifiedReportNodeName(c *ui.Context, report core.UnifiedReportSummary) string {
+	nodeName := strings.TrimSpace(report.NodeName)
+	if !report.IsRemote && (nodeName == "" || nodeName == core.LocalNodeID) {
+		return tr(c, "nodes.reports.local")
+	}
+	return nodeName
+}
+
 func (s *viewState) comparisonReportNameFor(c *ui.Context, reference string) string {
 	for _, report := range s.reportSummaries() {
 		if report.ReportRef == reference {
-			nodeName := report.NodeName
-			if !report.IsRemote && nodeName == core.LocalNodeID {
-				nodeName = tr(c, "nodes.reports.local")
-			}
-			return nodeName + " · " + reportHeadingFor(c, report.ReportSummary)
+			return unifiedReportNodeName(c, report) + " · " + reportHeadingFor(c, report.ReportSummary)
 		}
 	}
 	return reference

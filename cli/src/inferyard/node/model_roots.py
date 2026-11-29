@@ -61,3 +61,68 @@ class ModelRoots:
 
     def _response(self, extra: list[Path]) -> dict:
         return {"primary_root": str(self.primary), "extra_roots": [str(path) for path in extra]}
+
+
+def merge_managed_engine_installations(scan: dict, engine_roots: list[Path]) -> dict:
+    """Include managed installation.json engines (e.g. mlx-lm, vLLM) in asset-scan.v1."""
+    import os
+    import stat
+
+    engines = list(scan.get("engines") or [])
+    seen_paths = {item["path"] for item in engines if isinstance(item, dict) and item.get("path")}
+    covered_dirs: set[Path] = set()
+    for item in engines:
+        raw = item.get("path") if isinstance(item, dict) else None
+        if isinstance(raw, str) and raw:
+            p = Path(raw)
+            covered_dirs.update((p.parent, p.parent.parent))
+
+    for root in engine_roots:
+        try:
+            root_real = root.resolve(strict=True)
+        except OSError:
+            continue
+        if not root_real.is_dir():
+            continue
+        for child in sorted(root_real.iterdir(), key=lambda entry: entry.name):
+            try:
+                if child.is_symlink() or not child.is_dir():
+                    continue
+                inst = child / "installation.json"
+                lstat = inst.lstat()
+                if not stat.S_ISREG(lstat.st_mode):
+                    continue
+                resolved = inst.resolve(strict=True)
+                if not resolved.is_relative_to(root_real):
+                    continue
+                if child.resolve() in covered_dirs:
+                    continue
+                meta = json.loads(resolved.read_text(encoding="utf-8"))
+                if not isinstance(meta, dict) or not isinstance(meta.get("family"), str):
+                    continue
+                exe = meta.get("executable")
+                if not isinstance(exe, str) or not exe.strip():
+                    continue
+                exe_path = Path(exe)
+                if not exe_path.is_absolute():
+                    continue
+                exe_resolved = exe_path.resolve(strict=True)
+                if not exe_resolved.is_file() or not exe_resolved.is_relative_to(child.resolve()):
+                    continue
+                if os.name != "nt" and (exe_resolved.stat().st_mode & 0o111) == 0:
+                    continue
+            except (OSError, ValueError, RuntimeError):
+                continue
+            inst_text = str(resolved)
+            if inst_text not in seen_paths:
+                seen_paths.add(inst_text)
+                engines.append(
+                    {
+                        "path": inst_text,
+                        "receipt": inst_text,
+                        "modified_ns": int(lstat.st_mtime_ns),
+                    }
+                )
+    engines.sort(key=lambda item: (-item["modified_ns"], item["path"]))
+    scan["engines"] = engines
+    return scan

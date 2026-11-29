@@ -311,9 +311,6 @@ func (s *viewState) probeNodes(nodeID string, rescan bool) {
 		if probeAll == nil {
 			probeAll = s.service.ProbeAllNodes
 		}
-		if refreshAssets == nil {
-			refreshAssets = s.service.RefreshNodeAssets
-		}
 	}
 	if (nodeID == "" && probeAll == nil) || (nodeID != "" && probe == nil) {
 		return
@@ -364,9 +361,15 @@ func (s *viewState) probeNodes(nodeID string, rescan bool) {
 		if !result.Online {
 			return l10n.TRf("nodes.toast.offline", "node", name), nil
 		}
-		if rescan && refreshAssets != nil {
-			if _, err := refreshAssets(s.nodeContext(), nodeID); err != nil {
-				return "", err
+		if rescan {
+			if refreshAssets != nil {
+				if _, err := refreshAssets(s.nodeContext(), nodeID); err != nil {
+					return "", err
+				}
+			} else if s.service != nil {
+				if refreshed, nodeErr := s.service.Node(nodeID); nodeErr == nil && refreshed.AssetsSnapshot.AssetsError != nil {
+					return "", refreshed.AssetsSnapshot.AssetsError
+				}
 			}
 			return l10n.TRf("nodes.lib.toast.rescanned", "node", name), nil
 		}

@@ -112,6 +112,11 @@ def _worker() -> None:
         with redirect_stderr(sys.stdout):
             if params["kind"] == "model":
                 details = _download_model(params["source_url"], destination, params)
+                expected_sha = str(params.get("expected_sha256") or "").strip().lower()
+                if expected_sha:
+                    actual_sha = str(details.get("sha256") or "").strip().lower()
+                    if actual_sha != expected_sha:
+                        raise PreparationError("checksum_mismatch")
             else:
                 details = NodeRPC._install_engine(destination, params, progress_stream=True)
                 details = details.get("details") or {}

@@ -78,3 +78,49 @@ func waitForRemoteNodeState(t *testing.T, svc *Service, nodeID string, ready fun
 	t.Fatalf("remote state was not synchronized: %+v", snapshot)
 	return NodeSnapshot{}
 }
+
+func TestReconnectSyncClearsOrphanedInFlightDownloads(t *testing.T) {
+	hub := newMockRemoteHub()
+	svc, _ := newNodeTestService(t, hub)
+	peer := newMockNodePeer("node-a", "linux/amd64")
+	hub.mu.Lock()
+	hub.peers[peer.NodeID()] = peer
+	hub.mu.Unlock()
+	if _, err := svc.nodes.registerCredentials(remote.PairedNodeCredentials{NodeID: peer.NodeID()}); err != nil {
+		t.Fatal(err)
+	}
+	svc.nodes.updateNodeDownload(peer.NodeID(), RemoteDownloadTask{TaskID: "stale-dl", Title: "Model", State: "downloading"})
+	svc.nodes.updateNodeDownload(peer.NodeID(), RemoteDownloadTask{TaskID: "done-dl", Title: "Done", State: "done"})
+
+	setNodeResponse(peer, remote.MethodNodeDownloadList, map[string]any{"downloads": []any{}})
+	svc.nodes.syncNodeDownloads(context.Background(), peer.NodeID())
+
+	snap, apiErr := svc.Node(peer.NodeID())
+	if apiErr != nil {
+		t.Fatal(apiErr)
+	}
+	if len(snap.Downloads) != 1 || snap.Downloads[0].TaskID != "done-dl" {
+		t.Fatalf("expected orphaned in-flight download cleared while keeping terminal task, got %+v", snap.Downloads)
+	}
+}
+
+func TestProbeNodeKeepsLegacyAgentOnlineOnMethodNotFound(t *testing.T) {
+	hub := newMockRemoteHub()
+	svc, _ := newNodeTestService(t, hub)
+	peer := newMockNodePeer("node-legacy", "linux/amd64")
+	peer.errors[remote.MethodNodePing] = &remote.RPCError{Code: "method_not_found", Message: "node.ping"}
+	hub.mu.Lock()
+	hub.peers[peer.NodeID()] = peer
+	hub.mu.Unlock()
+	if _, err := svc.nodes.registerCredentials(remote.PairedNodeCredentials{NodeID: peer.NodeID()}); err != nil {
+		t.Fatal(err)
+	}
+	result, apiErr := svc.ProbeNode(context.Background(), peer.NodeID())
+	if apiErr != nil || !result.Online || result.LatencyMS == nil {
+		t.Fatalf("legacy agent returning method_not_found on node.ping should remain online: res=%+v err=%v", result, apiErr)
+	}
+	snap, _ := svc.Node(peer.NodeID())
+	if !snap.Online {
+		t.Fatalf("node snapshot marked legacy online peer as offline: %+v", snap)
+	}
+}

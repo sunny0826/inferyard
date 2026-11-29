@@ -203,3 +203,49 @@ def test_delete_assets_rejects_links_outside_paths_and_evidence(tmp_path):
     result = asyncio.run(rpc.call("node.asset_delete", {"target": str(model), "kind": "model"}))
     assert result == {"deleted": True, "removed": str(model.resolve())}
     assert not model.exists()
+
+
+def test_delete_managed_model_and_engine_removes_receipted_directory_for_reinstall(tmp_path):
+    rpc = NodeRPC(tmp_path / "state", None, None)
+    managed_model_dir = rpc.workspace / "models" / "qwen-4b"
+    managed_model_dir.mkdir(parents=True)
+    gguf_file = managed_model_dir / "qwen-4b.gguf"
+    gguf_file.write_bytes(b"GGUF")
+    (managed_model_dir / "source.json").write_text('{"definition":"model-source.v3"}')
+
+    removed = asyncio.run(rpc.call("node.asset_delete", {"target": str(gguf_file), "kind": "model"}))
+    assert removed == {"deleted": True, "removed": str(managed_model_dir.resolve())}
+    assert not managed_model_dir.exists()
+
+    managed_engine_dir = rpc.workspace / "engines" / "llama-cpp-b1"
+    bin_dir = managed_engine_dir / "bin"
+    bin_dir.mkdir(parents=True)
+    server = bin_dir / "llama-server"
+    server.write_text("#!/bin/sh\n")
+    (managed_engine_dir / "runtime-receipt.json").write_text("{}")
+
+    removed_eng = asyncio.run(rpc.call("node.asset_delete", {"target": str(server), "kind": "engine"}))
+    assert removed_eng == {"deleted": True, "removed": str(managed_engine_dir.resolve())}
+    assert not managed_engine_dir.exists()
+
+
+def test_assets_scan_includes_managed_venv_installation_json_and_delete_removes_dir(tmp_path):
+    rpc = NodeRPC(tmp_path / "state", None, None)
+    mlx_dir = rpc.workspace / "engines" / "mlx-lm-0.25.0"
+    venv_bin = mlx_dir / "venv" / ("Scripts" if os.name == "nt" else "bin")
+    venv_bin.mkdir(parents=True)
+    exe = venv_bin / ("python.exe" if os.name == "nt" else "python3")
+    exe.write_text("#!/bin/sh\n")
+    if os.name != "nt":
+        exe.chmod(0o755)
+    inst = mlx_dir / "installation.json"
+    inst.write_text(json.dumps({"family": "mlx-lm", "executable": str(exe)}))
+
+    assets = asyncio.run(rpc.call("node.assets_scan", {}))
+    assert assets["definition"] == "asset-scan.v1"
+    assert [item["path"] for item in assets["engines"]] == [str(inst.resolve())]
+    assert assets["engines"][0]["receipt"] == str(inst.resolve())
+
+    removed = asyncio.run(rpc.call("node.asset_delete", {"target": str(inst), "kind": "engine"}))
+    assert removed == {"deleted": True, "removed": str(mlx_dir.resolve())}
+    assert not mlx_dir.exists()

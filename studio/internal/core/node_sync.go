@@ -220,6 +220,12 @@ func (m *NodeManager) syncNodeDownloads(ctx context.Context, nodeID string) {
 	if decodeNodePayload(raw, []string{"downloads"}, &tasks) != nil {
 		return
 	}
+	seen := make(map[string]bool, len(tasks))
+	for _, task := range tasks {
+		if task.TaskID != "" {
+			seen[task.TaskID] = true
+		}
+	}
 	if runtime := m.runtime(nodeID); runtime != nil {
 		runtime.mu.Lock()
 		for _, task := range tasks {
@@ -227,9 +233,20 @@ func (m *NodeManager) syncNodeDownloads(ctx context.Context, nodeID string) {
 				upsertNodeDownload(runtime, task)
 			}
 		}
+		kept := runtime.Downloads[:0]
+		for _, existing := range runtime.Downloads {
+			if seen[existing.TaskID] || isTerminalRemoteDownload(existing.State) {
+				kept = append(kept, existing)
+			}
+		}
+		runtime.Downloads = kept
 		runtime.mu.Unlock()
 		m.service.Bus.Publish("node.updated", map[string]any{"node_id": nodeID})
 	}
+}
+
+func isTerminalRemoteDownload(state string) bool {
+	return state == "done" || state == "failed" || state == "cancelled"
 }
 
 func (m *NodeManager) updateNodeDownload(nodeID string, task RemoteDownloadTask) {

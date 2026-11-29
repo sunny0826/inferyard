@@ -200,18 +200,46 @@ class NodeRPC:
         )
 
     async def _assets_scan(self, params: dict) -> dict:
+        from inferyard.node.model_roots import merge_managed_engine_installations
         from inferyard.platforms.asset_scan import scan_assets
 
-        return await asyncio.to_thread(
+        engine_roots = [Path(item) for item in params.get("engine_roots", [self.workspace / "engines"])]
+        result = await asyncio.to_thread(
             scan_assets,
             self._model_scan_roots(params),
-            [Path(item) for item in params.get("engine_roots", [self.workspace / "engines"])],
+            engine_roots,
         )
+        return await asyncio.to_thread(merge_managed_engine_installations, result, engine_roots)
 
     def _model_scan_roots(self, params: dict) -> list[Path]:
         if "models_roots" in params:
             return [Path(item) for item in params["models_roots"]]
         return self.model_roots.paths()
+
+    @staticmethod
+    def _managed_delete_unit(target: Path, workspace: Path) -> Path:
+        """Promote a file inside a managed download/install dir to its receipted unit root."""
+        models_root = workspace / "models"
+        if target.is_relative_to(models_root) and target != models_root:
+            parent = target.parent
+            if (
+                parent != models_root
+                and parent.is_relative_to(models_root)
+                and (parent / "source.json").is_file()
+                and not (parent / "source.json").is_symlink()
+            ):
+                return parent
+        engines_root = workspace / "engines"
+        if target.is_relative_to(engines_root) and target != engines_root:
+            for candidate in (target, *target.parents):
+                if candidate == engines_root or not candidate.is_relative_to(engines_root):
+                    break
+                if candidate.is_dir() and any(
+                    (candidate / receipt).is_file() and not (candidate / receipt).is_symlink()
+                    for receipt in ("runtime-receipt.json", "installation.json")
+                ):
+                    return candidate
+        return target
 
     def _asset_delete(self, params: dict) -> dict:
         from inferyard.platforms.asset_cleanup import delete_asset_safely
@@ -237,6 +265,7 @@ class NodeRPC:
                 raise ValueError("asset_delete_symlink_refused")
         if os.path.lexists(target) and linked(target):
             raise ValueError("asset_delete_symlink_refused")
+        target = self._managed_delete_unit(target, workspace)
         result = delete_asset_safely(
             target,
             allowed_roots=[self.workspace.absolute()],

@@ -8,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 	"inferyard/studio/internal/remote"
 )
@@ -147,5 +148,19 @@ func TestRemoteLibraryReadsSnapshotsAcrossThreeTabs(t *testing.T) {
 	tt.Frame()
 	if s.nodes.remoteTab != libraryTabEngines || !tt.HasText("/srv/engines/llama-server") || !tt.HasText(core.PlatformLabel("linux/amd64")) {
 		t.Fatal("engine tab did not render installed engines and the target platform")
+	}
+}
+
+func TestUnifiedReportSourceBadgeReflectsRenamedLocalMachine(t *testing.T) {
+	renamed := core.UnifiedReportSummary{NodeID: core.LocalNodeID, NodeName: "Office Mac", IsRemote: false}
+	if got := unifiedReportNodeName(nil, renamed); got != "Office Mac" {
+		t.Fatalf("renamed local report source label = %q, want Office Mac", got)
+	}
+	defaultLocal := core.UnifiedReportSummary{NodeID: core.LocalNodeID, NodeName: core.LocalNodeID, IsRemote: false}
+	if got := unifiedReportNodeName(nil, defaultLocal); got != l10n.TR("nodes.reports.local") {
+		t.Fatalf("default local report source label = %q, want %q", got, l10n.TR("nodes.reports.local"))
+	}
+	if got := remoteEngineName(inferyard.ScannedEngine{Path: "/srv/engines/mlx-lm-0.25.0/installation.json"}); got != "mlx-lm-0.25.0" {
+		t.Fatalf("managed venv installation engine name = %q, want mlx-lm-0.25.0", got)
 	}
 }

@@ -379,7 +379,11 @@ func (s *viewState) remoteEngineFamilies(node core.NodeSnapshot) []core.EngineFa
 
 func remoteEngineName(engine inferyard.ScannedEngine) string {
 	name := remotePathBase(engine.Path)
-	if parent := path.Base(path.Dir(strings.ReplaceAll(engine.Path, `\`, "/"))); parent != "." && parent != "bin" && parent != "engines" {
+	parent := path.Base(path.Dir(strings.ReplaceAll(engine.Path, `\`, "/")))
+	if strings.EqualFold(name, "installation.json") && parent != "." && parent != "/" && parent != "engines" {
+		return parent
+	}
+	if parent != "." && parent != "bin" && parent != "engines" {
 		return parent + " · " + name
 	}
 	return name

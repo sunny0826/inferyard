@@ -176,13 +176,13 @@ class NodeAgent:
 
     async def close(self, *, stop_services: bool = False) -> None:
         self.stopping = True
+        await self.downloads.close()
         if self.writer is not None:
             self.writer.close()
             self.writer = None
         for task in (*tuple(self.tasks), *tuple(self.tunnels)):
             task.cancel()
         await asyncio.gather(*self.tasks, *self.tunnels, return_exceptions=True)
-        await self.downloads.close()
         await self.jobs.close()
         if stop_services:
             for record in self.supervisor.list():
