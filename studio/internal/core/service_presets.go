@@ -11,8 +11,10 @@ import (
 	"strings"
 )
 
-// ServicePreset remembers launch parameters for a (Model, Engine) combination.
+// ServicePreset remembers launch parameters for a (NodeID, Model, Engine) combination.
+// Local presets keep NodeID empty on disk for backward compatibility.
 type ServicePreset struct {
+	NodeID        string   `json:"node_id,omitempty"`
 	Model         string   `json:"model"`
 	Engine        string   `json:"engine"`
 	Port          int      `json:"port,omitempty"`
@@ -22,6 +24,14 @@ type ServicePreset struct {
 	Threads       *int     `json:"threads,omitempty"`
 	ExtraArgs     []string `json:"extra_args,omitempty"`
 	LastStartedAt string   `json:"last_started_at,omitempty"`
+}
+
+func normalizePresetNodeID(nodeID string) string {
+	trimmed := strings.TrimSpace(nodeID)
+	if trimmed == "" || trimmed == LocalNodeID {
+		return ""
+	}
+	return trimmed
 }
 
 // RecentServiceRecord aliases ServicePreset for callers referencing recent launches.
@@ -246,29 +256,18 @@ func writeServicePresetsFile(path string, presets []ServicePreset) error {
 	return os.Rename(name, path)
 }
 
-// RecentServices returns all remembered (Model, Engine) service presets sorted by most recent first.
+// RecentServices returns all remembered local (Model, Engine) service presets sorted by most recent first.
 func (s *Service) RecentServices() []ServicePreset {
-	s.presetsMu.Lock()
-	defer s.presetsMu.Unlock()
-	return readServicePresetsFile(s.presetsPath())
+	return s.RecentNodeServices(LocalNodeID)
 }
 
-// ServicePresetFor looks up the remembered launch preset for a (model, engine) pair.
+// ServicePresetFor looks up the remembered local launch preset for a (model, engine) pair.
 func (s *Service) ServicePresetFor(model, engine string) (ServicePreset, bool) {
-	model = strings.TrimSpace(model)
-	engine = strings.TrimSpace(engine)
-	if model == "" || engine == "" {
-		return ServicePreset{}, false
-	}
-	for _, p := range s.RecentServices() {
-		if p.Model == model && p.Engine == engine {
-			return p, true
-		}
-	}
-	return ServicePreset{}, false
+	return s.NodeServicePresetFor(LocalNodeID, model, engine)
 }
 
 func normalizeServicePreset(preset ServicePreset) (ServicePreset, error) {
+	preset.NodeID = normalizePresetNodeID(preset.NodeID)
 	preset.Model = strings.TrimSpace(preset.Model)
 	preset.Engine = strings.TrimSpace(preset.Engine)
 	if preset.Model == "" || preset.Engine == "" {
@@ -299,7 +298,7 @@ func normalizeServicePreset(preset ServicePreset) (ServicePreset, error) {
 	return preset, nil
 }
 
-// SaveServicePreset persists or updates launch parameters for a (Model, Engine) combination.
+// SaveServicePreset persists or updates launch parameters for a (NodeID, Model, Engine) combination.
 func (s *Service) SaveServicePreset(preset ServicePreset) error {
 	normalized, err := normalizeServicePreset(preset)
 	if err != nil {
@@ -314,7 +313,7 @@ func (s *Service) SaveServicePreset(preset ServicePreset) error {
 	updated := make([]ServicePreset, 0, len(existing)+1)
 	replaced := false
 	for _, item := range existing {
-		if item.Model == preset.Model && item.Engine == preset.Engine {
+		if normalizePresetNodeID(item.NodeID) == preset.NodeID && item.Model == preset.Model && item.Engine == preset.Engine {
 			updated = append(updated, preset)
 			replaced = true
 		} else {

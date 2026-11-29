@@ -1,10 +1,12 @@
 package core
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"inferyard/studio/internal/remote"
+	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -13,7 +15,9 @@ import (
 
 func decodeRemoteRecord(raw json.RawMessage, keys []string) (map[string]any, error) {
 	var record map[string]any
-	if err := json.Unmarshal(raw, &record); err != nil {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&record); err != nil {
 		return nil, err
 	}
 	for _, key := range keys {
@@ -22,13 +26,53 @@ func decodeRemoteRecord(raw json.RawMessage, keys []string) (map[string]any, err
 			if err != nil {
 				return nil, err
 			}
-			if err := json.Unmarshal(encoded, &record); err != nil {
+			var inner map[string]any
+			innerDec := json.NewDecoder(bytes.NewReader(encoded))
+			innerDec.UseNumber()
+			if err := innerDec.Decode(&inner); err != nil {
 				return nil, err
 			}
+			record = inner
 			break
 		}
 	}
 	return record, nil
+}
+
+func remoteNumberFloat64(raw any) (float64, bool) {
+	switch v := raw.(type) {
+	case json.Number:
+		f, err := v.Float64()
+		return f, err == nil
+	case float64:
+		return v, true
+	case int64:
+		return float64(v), true
+	case int:
+		return float64(v), true
+	default:
+		return 0, false
+	}
+}
+
+func normalizeRemoteErrorField(record map[string]any) {
+	errStr, ok := record["error"].(string)
+	if !ok {
+		return
+	}
+	errStr = strings.TrimSpace(errStr)
+	if errStr == "" {
+		delete(record, "error")
+		return
+	}
+	apiErr := Err(errStr)
+	record["error"] = map[string]any{"code": apiErr.Code, "message": apiErr.Message}
+}
+
+func normalizeRemoteTimestampField(record map[string]any, key string) {
+	if ts, ok := remoteNumberFloat64(record[key]); ok && ts > 0 {
+		record[key] = time.Unix(int64(ts), 0).UTC().Format(time.RFC3339)
+	}
 }
 
 func decodeRemoteService(raw json.RawMessage) (EngineState, error) {
@@ -39,16 +83,36 @@ func decodeRemoteService(raw json.RawMessage) (EngineState, error) {
 	if record["state"] == nil || record["state"] == "" {
 		record["state"] = record["status"]
 	}
-	if startedAt, ok := record["started_at"].(float64); ok {
-		record["started_at"] = time.Unix(int64(startedAt), 0).UTC().Format(time.RFC3339)
+	if record["endpoint"] == nil || record["endpoint"] == "" {
+		record["endpoint"] = record["endpoint_url"]
 	}
+	if record["executable"] == nil || record["executable"] == "" {
+		if ep, ok := record["engine_path"].(string); ok && strings.TrimSpace(ep) != "" {
+			record["executable"] = strings.TrimSpace(ep)
+		}
+	}
+	normalizeRemoteTimestampField(record, "started_at")
+	normalizeRemoteErrorField(record)
+	memBytes, hasMemBytes := remoteNumberFloat64(record["memory_bytes"])
 	encoded, err := json.Marshal(record)
 	if err != nil {
 		return EngineState{}, err
 	}
 	var service EngineState
-	err = json.Unmarshal(encoded, &service)
-	return service, err
+	if err := json.Unmarshal(encoded, &service); err != nil {
+		return EngineState{}, err
+	}
+	if service.Origin == "" {
+		service.Origin = EngineOriginStandalone
+	}
+	if service.RuntimeMemoryGB == nil && hasMemBytes && memBytes > 0 {
+		gb := math.Round((memBytes/(1024.0*1024.0*1024.0))*100) / 100
+		if gb <= 0 {
+			gb = 0.01
+		}
+		service.RuntimeMemoryGB = &gb
+	}
+	return service, nil
 }
 
 func decodeRemoteTask(raw json.RawMessage) (RunTask, error) {
@@ -68,6 +132,10 @@ func decodeRemoteTask(raw json.RawMessage) (RunTask, error) {
 	case "error", "blocked", "interrupted":
 		record["state"] = "failed"
 	}
+	normalizeRemoteTimestampField(record, "created_at")
+	normalizeRemoteTimestampField(record, "started_at")
+	normalizeRemoteTimestampField(record, "finished_at")
+	normalizeRemoteErrorField(record)
 	encoded, err := json.Marshal(record)
 	if err != nil {
 		return RunTask{}, err
@@ -82,6 +150,20 @@ func decodeRemoteExitNotice(raw json.RawMessage) (ServiceExitNotice, error) {
 	if err != nil {
 		return ServiceExitNotice{}, err
 	}
+	if modelName, ok := record["model_name"].(string); ok && strings.TrimSpace(modelName) != "" {
+		record["model"] = strings.TrimSpace(modelName)
+	}
+	if engineName, ok := record["engine_name"].(string); ok && strings.TrimSpace(engineName) != "" {
+		record["engine"] = strings.TrimSpace(engineName)
+	}
+	if record["exited_at"] == nil || record["exited_at"] == "" {
+		normalizeRemoteTimestampField(record, "finished_at")
+		if finishedAt, ok := record["finished_at"].(string); ok && strings.TrimSpace(finishedAt) != "" {
+			record["exited_at"] = strings.TrimSpace(finishedAt)
+		}
+	} else {
+		normalizeRemoteTimestampField(record, "exited_at")
+	}
 	if logTail, ok := record["log_tail"].(string); ok {
 		record["log_tail"] = strings.Split(logTail, "\n")
 	}
@@ -90,8 +172,13 @@ func decodeRemoteExitNotice(raw json.RawMessage) (ServiceExitNotice, error) {
 		return ServiceExitNotice{}, err
 	}
 	var notice ServiceExitNotice
-	err = json.Unmarshal(encoded, &notice)
-	return notice, err
+	if err := json.Unmarshal(encoded, &notice); err != nil {
+		return ServiceExitNotice{}, err
+	}
+	if notice.Hint == "" && len(notice.LogTail) > 0 {
+		notice.Hint = detectServiceExitHint(notice.LogTail)
+	}
+	return notice, nil
 }
 
 func decodeRemoteServices(raw json.RawMessage) ([]EngineState, error) {

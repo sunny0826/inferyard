@@ -54,7 +54,7 @@
   - 修改 `cli/src/inferyard/node/service_supervisor.py`：对齐 `StandaloneStartRequest` 参数（`model_name`、`engine_name`、`lan_access`、`context_size`、`gpu_layers`、`threads`、`extra_args`），在 Python 侧校验并改写 `argv`（`lan_access` 控制 `0.0.0.0` vs `127.0.0.1`，健康探测恒走 `127.0.0.1`）；实现 `starting -> HTTP 就绪 -> running` 状态机，提前退出走 `_mark_exited` 推送 `service.exited`（附 `log_tail`）；`_load_receipts` 将 `"starting"` 纳入进程身份核验；绝不自动重启。
   - 补齐 CLI 单测并跑通。
 
-- [ ] **T06：Studio Core 统一服务与预设管理（`node_services.go`）**
+- [x] **T06：Studio Core 统一服务与预设管理（`node_services.go`）**
   - 新增 `studio/internal/core/node_services.go`：`ServicePresets` 支持按 `(nodeID, model, engine)` 记忆最近启动参数（本机保持原 key 兼容）；提供 `StartTargetService`、`StopTargetService`、`TargetServiceLogs` 统一路由；在 `decodeRemoteService` 中将 `memory_bytes` 转换写入 `EngineState.RuntimeMemoryGB`，并解码 `served_model`、`model_name`、`engine_name`、`state`。
   - 补齐 Go 单测，跑通 `mise run test:studio`。
 
