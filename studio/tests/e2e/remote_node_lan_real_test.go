@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -154,8 +153,6 @@ func TestRemoteNodeHostInterfacesAndHyperVFilter(t *testing.T) {
 // Optional environment variables:
 //   - INFERYARD_LAN_HUB_PORT: override hub/UDP port (default 48860 for zero-IP)
 //   - INFERYARD_LAN_READY_FILE: write pairing session JSON here once Hub is listening
-//   - INFERYARD_LAN_PEER_CMD: shell command to invoke remote peer automatically;
-//     supports {code}, {formatted_code}, {hub_ip}, {hub_port}, {udp_port}
 //   - INFERYARD_LAN_WAIT_TIMEOUT: wait timeout for remote join request (default 3m)
 //   - INFERYARD_LAN_AGENT_TIMEOUT: wait timeout for mTLS agent online (default 60s)
 //   - INFERYARD_LAN_SKIP_AGENT=1: stop after pairing approval without waiting for `inferyard agent run`
@@ -256,50 +253,29 @@ func TestRemoteNodeLANRealBroadcast(t *testing.T) {
 		}
 	}
 
+	joinStep := fmt.Sprintf("inferyard join %s --state-dir <tmp-dir> --no-autostart", session.FormattedCode)
+	if udpPort != fmt.Sprint(remote.DefaultHubPort) {
+		joinStep = fmt.Sprintf("inferyard join %s --discover-port %s --state-dir <tmp-dir> --no-autostart", session.FormattedCode, udpPort)
+	}
+	agentStep := "  2) inferyard agent run --state-dir <tmp-dir>\n"
+	if strings.TrimSpace(os.Getenv("INFERYARD_LAN_SKIP_AGENT")) == "1" {
+		agentStep = ""
+	}
 	t.Logf("\n=== LAN REAL E2E HUB READY ===\n"+
-		"Code:         %s\n"+
-		"Hub Addr:     %s (UDP: %s)\n"+
-		"LAN Hosts:    %v\n"+
-		"Zero-IP Cmd:  %s\n"+
-		"Unix Install: %s\n"+
-		"Win Install:  %s\n"+
-		"Run on another physical/LAN machine:\n"+
-		"  inferyard join %s --state-dir <tmp-dir> --no-autostart\n"+
+		"Code:       %s\n"+
+		"Hub Addr:   %s (UDP: %s)\n"+
+		"LAN Hosts:  %v\n"+
+		"Run on another physical/LAN machine (zero-IP UDP broadcast):\n"+
+		"  1) %s\n"+
+		"%s"+
 		"===============================",
 		session.FormattedCode,
 		hub.Addr(),
 		udpProvider.UDPAddr(),
 		lanHosts,
-		session.CLICommand,
-		session.UnixCommand,
-		session.WindowsCommand,
-		session.FormattedCode,
+		joinStep,
+		agentStep,
 	)
-
-	peerErrCh := make(chan error, 1)
-	var peerOut []byte
-	if peerCmdTemplate := strings.TrimSpace(os.Getenv("INFERYARD_LAN_PEER_CMD")); peerCmdTemplate != "" {
-		replacer := strings.NewReplacer(
-			"{code}", session.Code,
-			"{formatted_code}", session.FormattedCode,
-			"{hub_ip}", primaryLAN,
-			"{hub_port}", hubPort,
-			"{udp_port}", udpPort,
-		)
-		expanded := replacer.Replace(peerCmdTemplate)
-		t.Logf("Launching INFERYARD_LAN_PEER_CMD: %s", expanded)
-		go func() {
-			var cmd *exec.Cmd
-			if runtime.GOOS == "windows" {
-				cmd = exec.Command("powershell.exe", "-NoProfile", "-Command", expanded)
-			} else {
-				cmd = exec.Command("sh", "-c", expanded)
-			}
-			var runErr error
-			peerOut, runErr = cmd.CombinedOutput()
-			peerErrCh <- runErr
-		}()
-	}
 
 	waitTimeout := parseEnvDuration("INFERYARD_LAN_WAIT_TIMEOUT", 3*time.Minute)
 	deadline := time.Now().Add(waitTimeout)
@@ -359,16 +335,5 @@ func TestRemoteNodeLANRealBroadcast(t *testing.T) {
 			t.Fatalf("cross-host RefreshNodeDevice failed: resp=%+v err=%#v", devResp, apiErr)
 		}
 		t.Logf("Cross-host mTLS RPC succeeded: platform=%s snapshot_keys=%d", snap.Record.Platform, len(devResp.Snapshot))
-	}
-
-	if strings.TrimSpace(os.Getenv("INFERYARD_LAN_PEER_CMD")) != "" {
-		select {
-		case peerErr := <-peerErrCh:
-			if peerErr != nil {
-				t.Fatalf("INFERYARD_LAN_PEER_CMD failed: %v\noutput:\n%s", peerErr, string(peerOut))
-			}
-		case <-time.After(15 * time.Second):
-			t.Logf("INFERYARD_LAN_PEER_CMD still exiting after verification completed")
-		}
 	}
 }

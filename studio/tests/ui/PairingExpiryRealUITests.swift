@@ -39,12 +39,13 @@ final class PairingExpiryRealUITests: XCTestCase {
     func testRealPairingDialogIdleAcrossFiveMinuteExpiry() {
         let env = ProcessInfo.processInfo.environment
         let expiryTimeout = TimeInterval(env["INFERYARD_PAIRING_EXPIRY_TIMEOUT"] ?? "") ?? 340
-        let minElapsedSeconds = TimeInterval(env["INFERYARD_PAIRING_MIN_ELAPSED"] ?? "") ?? 240
+        let minElapsedSeconds = TimeInterval(env["INFERYARD_PAIRING_MIN_ELAPSED"] ?? "") ?? 285
 
         // 1. Open Add Remote Node dialog from sidebar `+` button.
         let addButton = app.buttons["添加远端机器"].firstMatch
         expectExists(addButton, timeout: 15)
         wait("Add remote node button enabled", timeout: 10) { addButton.isEnabled }
+        let dialogOpenStart = ProcessInfo.processInfo.systemUptime
         addButton.click()
 
         let waitingElem = app.staticTexts.matching(
@@ -70,7 +71,6 @@ final class PairingExpiryRealUITests: XCTestCase {
         keepScreenshot("01-pairing-active")
 
         // 2. Verify countdown ticks down on an idle window without any mouse/keyboard input.
-        let tickStart = ProcessInfo.processInfo.systemUptime
         wait("Pairing countdown must tick down autonomously on idle window", timeout: 10) {
             countdownElem.exists && countdownElem.label != initialCountdown
         }
@@ -87,7 +87,7 @@ final class PairingExpiryRealUITests: XCTestCase {
         ) {
             expiredText.exists
         }
-        let elapsedSeconds = ProcessInfo.processInfo.systemUptime - tickStart
+        let elapsedSeconds = ProcessInfo.processInfo.systemUptime - dialogOpenStart
         XCTAssertGreaterThanOrEqual(
             elapsedSeconds,
             minElapsedSeconds,
