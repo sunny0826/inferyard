@@ -34,7 +34,6 @@ type nodeViewState struct {
 	copiedUntil            time.Time
 	approveRequestID       string
 	approveDisplayName     string
-	manageReturnPage       string
 	configOpen             bool
 	configNodeID           string
 	configNameDraft        string

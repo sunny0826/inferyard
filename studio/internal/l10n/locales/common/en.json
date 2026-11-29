@@ -8,6 +8,7 @@
   "nav.library": "Library",
   "nav.dashboard": "Tasks",
   "nav.reports": "Reports",
+  "nav.nodes": "Machines",
   "nav.models": "Models",
   "nav.downloads": "Downloads",
   "nav.device": "Device",

@@ -321,11 +321,12 @@ func (s *viewState) checkNodeStatus(nodeID string) {
 	s.setNodeChecking(nodeID, true)
 	go func() {
 		start := time.Now()
-		snap, err := s.service.Node(nodeID)
+		_, err := s.service.RefreshNodeDevice(s.nodeContext(), nodeID)
 		elapsed := max(1, int(time.Since(start).Milliseconds()))
 		s.updateView(func() {
 			s.setNodeChecking(nodeID, false)
 			s.syncNodeState()
+			snap, _ := s.findManagedNode(nodeID)
 			meta := nodeProbeMeta{CheckedAt: time.Now()}
 			if err != nil {
 				meta.LastError = err
@@ -368,9 +369,26 @@ func (s *viewState) checkAllNodesStatus() {
 		return
 	}
 	s.nodes.checkAllBusy = true
+	remoteIDs := make([]string, 0)
+	for _, n := range s.allManagedNodes() {
+		if n.Record.NodeID != core.LocalNodeID {
+			remoteIDs = append(remoteIDs, n.Record.NodeID)
+		}
+	}
 	go func() {
+		latencies := map[string]int{}
+		errs := map[string]*core.ApiError{}
 		if s.service != nil {
 			_ = s.service.RefreshDevice()
+			for _, id := range remoteIDs {
+				t0 := time.Now()
+				_, err := s.service.RefreshNodeDevice(s.nodeContext(), id)
+				if err != nil {
+					errs[id] = err
+				} else {
+					latencies[id] = max(1, int(time.Since(t0).Milliseconds()))
+				}
+			}
 		}
 		s.updateView(func() {
 			s.nodes.checkAllBusy = false
@@ -379,11 +397,20 @@ func (s *viewState) checkAllNodesStatus() {
 			online := 0
 			now := time.Now()
 			for _, n := range nodes {
-				if n.Online {
+				id := n.Record.NodeID
+				if n.Online && errs[id] == nil {
 					online++
-					s.recordNodeProbe(n.Record.NodeID, nodeProbeMeta{CheckedAt: now})
+					meta := nodeProbeMeta{CheckedAt: now}
+					if ms, ok := latencies[id]; ok {
+						meta.LatencyMS = &ms
+					}
+					s.recordNodeProbe(id, meta)
 				} else {
-					s.recordNodeProbe(n.Record.NodeID, nodeProbeMeta{CheckedAt: now, LastError: core.Err("node_offline")})
+					probeErr := errs[id]
+					if probeErr == nil {
+						probeErr = core.Err("node_offline")
+					}
+					s.recordNodeProbe(id, nodeProbeMeta{CheckedAt: now, LastError: probeErr})
 				}
 			}
 			s.enqueueStatusToast(l10n.TRf("nodes.manage.checked_all", "online", online, "total", len(nodes)))

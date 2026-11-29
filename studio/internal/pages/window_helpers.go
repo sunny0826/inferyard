@@ -87,9 +87,7 @@ func (s *viewState) pageScroll() *ui.ScrollState {
 	} else if key == "reports" && s.openedReport != nil {
 		key = "report/" + s.openedReport.reference
 	}
-	if key == "settings" && s.settingsTab == settingsTabNodes {
-		key = "settings/nodes"
-	} else if key == "settings" && s.settingsTab == settingsTabAbout {
+	if key == "settings" && s.settingsTab == settingsTabAbout {
 		key = "settings/about"
 	}
 	if s.scrolls[key] == nil {
@@ -153,6 +151,8 @@ func (s *viewState) contentView(c *ui.Context) {
 					}
 				case "reports":
 					s.reportsView(c)
+				case "nodes":
+					s.nodesPageView(c)
 				case "settings":
 					s.settingsView(c)
 				default:

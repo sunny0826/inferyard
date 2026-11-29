@@ -56,11 +56,6 @@ func (s *viewState) nodeSwitcher(c *ui.Context) {
 	ui.Column(c).FillWidth().MinWidth(0).Gap(t.Density.Hairline).Children(func() {
 		studioTooltipGroup(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Padding(0, t.Density.Tight).Gap(t.Density.Tight), func() {
 			ui.Text(c, tr(c, "nodes.switcher.label")).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).Grow(1).MinWidth(0).SingleLine()
-			manageBtn := iconButton(c, reicon.SlidersHorizontal, tr(c, "nodes.manage.open"), components.IconButtonCompact).Size(22, 22).Padding(0)
-			studioTooltip(c, manageBtn, tr(c, "nodes.manage.open"))
-			if manageBtn.Clicked() {
-				s.openNodesManagement()
-			}
 			addBtn := iconButton(c, reicon.Plus, tr(c, "nodes.dialog.title"), components.IconButtonCompact).Size(22, 22).Padding(0)
 			studioTooltip(c, addBtn, tr(c, "nodes.dialog.title"))
 			if addBtn.Clicked() {

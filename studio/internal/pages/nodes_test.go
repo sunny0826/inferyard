@@ -356,9 +356,19 @@ func TestRealPairingApprovalRendersAllRemotePages(t *testing.T) {
 			}
 			tt.Frame()
 			tt.Frame()
-			for _, page := range []string{"services", "library", "benchmarks", "reports", "settings"} {
+			for _, page := range []string{"services", "library", "benchmarks", "reports", "nodes", "settings"} {
 				s.selected = page
 				tt.Frame()
+			}
+			if startPage == "services" {
+				nodeID := s.nodes.activeID
+				if _, err := svc.RenameNode(nodeID, "Lab-Win-Renamed"); err != nil {
+					t.Fatalf("RenameNode failed: %+v", err)
+				}
+				snap, err := svc.Node(nodeID)
+				if err != nil || snap.Record.DisplayName != "Lab-Win-Renamed" {
+					t.Fatalf("unexpected renamed snapshot: snap=%+v err=%v", snap, err)
+				}
 			}
 		})
 	}

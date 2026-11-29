@@ -34,7 +34,7 @@ func TestPreviewSidebarNavStaysPinnedInCompactWindow(t *testing.T) {
 		p.loadScene(previewSceneIndex(t, sceneName))
 		tt.Frame()
 
-		for _, label := range []string{"测评", "服务", "模型库", "报告", "设置", "重置场景"} {
+		for _, label := range []string{"测评", "服务", "模型库", "报告", "机器", "设置", "重置场景"} {
 			btn, ok := tt.AccessByRole(ui.RoleButton, label)
 			if !ok {
 				t.Fatalf("scene %q missing sidebar button %q", sceneName, label)

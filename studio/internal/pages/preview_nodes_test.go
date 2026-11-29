@@ -94,18 +94,18 @@ func TestPreviewNodeManagementCheckConfigRenameAndRemove(t *testing.T) {
 	p := newPreviewSession(context.Background())
 	tt := previewTester(p, 1280, 1000)
 
-	// Jump from Services via sidebar "管理目标机器" button and verify LeftHeader back navigation.
+	// Navigate via primary sidebar "机器" item from Services.
 	p.loadScene(previewSceneIndex(t, "节点 · 远端服务与本地映射"))
 	tt.Frame()
-	click(t, tt, "管理目标机器")
+	click(t, tt, "机器")
 	tt.Frame()
-	if p.state.selected != "settings" || p.state.settingsTab != settingsTabNodes {
-		t.Fatalf("expected settings/nodes tab, got selected=%q tab=%d", p.state.selected, p.state.settingsTab)
+	if p.state.selected != "nodes" {
+		t.Fatalf("expected primary nodes page, got selected=%q", p.state.selected)
 	}
-	click(t, tt, "返回上一页")
+	click(t, tt, "服务")
 	tt.Frame()
 	if p.state.selected != "services" {
-		t.Fatalf("expected back navigation to return to services, got %q", p.state.selected)
+		t.Fatalf("expected navigation back to services, got %q", p.state.selected)
 	}
 
 	// Load dedicated Target Machine Management prototype scene (4 multi-platform nodes).

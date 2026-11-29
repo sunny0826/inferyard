@@ -282,8 +282,7 @@ func seedPreviewNodeManageFleet(s *viewState) {
 	}
 	s.nodes.unifiedReports = []core.UnifiedReportSummary{localRep, winRep, h100Rep}
 	s.nodes.reportsLoaded = true
-	s.selected = "settings"
-	s.settingsTab = settingsTabNodes
+	s.selected = "nodes"
 }
 
 func previewNodeManageScene(s *viewState) {

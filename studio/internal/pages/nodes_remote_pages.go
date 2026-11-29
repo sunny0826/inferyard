@@ -31,8 +31,6 @@ func (s *viewState) remoteLibraryView(c *ui.Context) {
 			Disabled(s.busy || checking).OnClick(func() { s.checkNodeStatus(node.Record.NodeID) })
 		outlineIconButton(c, reicon.Eye, tr(c, "nodes.manage.action.config")).
 			OnClick(func() { s.openNodeConfig(node.Record.NodeID) })
-		outlineIconButton(c, reicon.SlidersHorizontal, tr(c, "nodes.manage.open")).
-			OnClick(s.openNodesManagement)
 	})
 	s.remoteLibraryHardwareCard(c, node)
 	platform := nodeTargetPlatform(node)

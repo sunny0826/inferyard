@@ -32,6 +32,12 @@ func (s *viewState) saveNodeDisplayName(nodeID string) {
 			s.failure, s.failurePage = err, s.selected
 			return
 		}
+	} else if s.service != nil {
+		if _, err := s.service.RenameNode(nodeID, next); err != nil {
+			s.failure, s.failurePage = err, s.selected
+			return
+		}
+		s.syncNodeState()
 	} else {
 		for i := range s.nodes.snapshots {
 			if s.nodes.snapshots[i].Record.NodeID == nodeID {
@@ -248,6 +254,9 @@ func (s *viewState) nodeConnectionMetadataCard(c *ui.Context, node core.NodeSnap
 		deviceRow(c, tr(c, "nodes.config.field.platform"), valOrMissing(nodeTargetPlatform(node)))
 		deviceRow(c, tr(c, "nodes.config.field.transport"), s.nodeTransportBadge(c, node))
 		addr := meta.SourceAddr
+		if addr == "" {
+			addr = node.RemoteAddr
+		}
 		if addr == "" && node.Record.SSHCommandSafe != "" {
 			addr = node.Record.SSHCommandSafe
 		}
@@ -259,9 +268,13 @@ func (s *viewState) nodeConnectionMetadataCard(c *ui.Context, node core.NodeSnap
 			cliVer = "v" + cliVer
 		}
 		deviceRow(c, tr(c, "nodes.config.field.cli"), valOrMissing(cliVer))
-		if node.Record.NodeID != core.LocalNodeID && meta.Autostart != nil {
+		autostart := meta.Autostart
+		if autostart == nil {
+			autostart = node.AutostartInstalled
+		}
+		if node.Record.NodeID != core.LocalNodeID && autostart != nil {
 			autoLabel := tr(c, "nodes.config.autostart.disabled")
-			if *meta.Autostart {
+			if *autostart {
 				autoLabel = tr(c, "nodes.config.autostart.enabled")
 			}
 			deviceRow(c, tr(c, "nodes.config.field.autostart"), autoLabel)

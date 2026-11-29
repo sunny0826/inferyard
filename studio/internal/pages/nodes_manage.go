@@ -9,7 +9,7 @@ import (
 	"inferyard/studio/internal/icons/reicon"
 )
 
-func (s *viewState) nodesSettingsView(c *ui.Context) {
+func (s *viewState) nodesPageView(c *ui.Context) {
 	t := tokens(c)
 	nodes := s.allManagedNodes()
 	onlineCount := 0
@@ -26,12 +26,12 @@ func (s *viewState) nodesSettingsView(c *ui.Context) {
 
 	ui.Column(c.Key("nodes-manage-view")).FillWidth().Gap(t.Density.Section).Children(func() {
 		studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
-			heading(c, tr(c, "nodes.manage.title"), 2)
+			s.header(c, tr(c, "nav.nodes"))
 			ui.Text(c, summary).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).MinWidth(0)
 			ui.Box(c).Grow(1)
 			refreshIconButton(c, tr(c, "nodes.manage.check_all"), s.nodes.checkAllBusy).
 				Disabled(s.busy || s.nodes.checkAllBusy).OnClick(s.checkAllNodesStatus)
-			outlineIconButton(c, reicon.Plus, tr(c, "nodes.dialog.title")).
+			outlineIconButton(c, reicon.Plus, tr(c, "nodes.manage.add")).
 				Disabled(s.busy).OnClick(s.openAddNodeDialog)
 		})
 

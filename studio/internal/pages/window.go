@@ -22,6 +22,7 @@ var navigation = []struct {
 	{"services", "nav.services", reicon.Server},
 	{"library", "nav.library", reicon.Layers},
 	{"reports", "nav.reports", reicon.FileText},
+	{"nodes", "nav.nodes", reicon.Monitor},
 }
 
 type WindowHooks struct {
@@ -168,8 +169,10 @@ func firstOpen(page string, first bool) string {
 func canonicalPageID(page string) string {
 	page = strings.TrimPrefix(strings.TrimSpace(page), "/")
 	switch page {
-	case "benchmarks", "services", "library", "reports", "settings":
+	case "benchmarks", "services", "library", "reports", "nodes", "settings":
 		return page
+	case "machines":
+		return "nodes"
 	case "dashboard":
 		return "benchmarks"
 	case "models", "downloads", "device":
