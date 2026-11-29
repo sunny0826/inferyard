@@ -75,7 +75,7 @@ func (p *previewSession) designSystemView(c *ui.Context) {
 	pal := paletteFor(c.Theme().Dark)
 
 	ui.Column(c).Grow(1).MinWidth(0).Fill().Padding(sidebar.HeaderHeight(c), 0, 0, 0).Children(func() {
-		ui.Scroll(c.Key("design-system")).Grow(1).Padding(t.Density.Page).Children(func() {
+		ui.Scroll(c.Key("design-system")).Grow(1).Padding(0, t.Density.Page, t.Density.Page, t.Density.Page).Children(func() {
 			ui.Column(c).FillWidth().Gap(t.Density.Section).Children(func() {
 				p.dsHeaderCard(c, spec)
 				p.dsButtonsCard(c, pal)
