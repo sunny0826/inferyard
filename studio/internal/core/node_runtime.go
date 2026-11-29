@@ -11,6 +11,8 @@ import (
 func (m *NodeManager) listen(events <-chan remote.HubEvent) {
 	for {
 		select {
+		case <-m.done:
+			return
 		case <-m.service.ctx.Done():
 			return
 		case event, ok := <-events:
@@ -91,7 +93,7 @@ func (m *NodeManager) peerConnected(info remote.NodePeerInfo) {
 	if err == nil {
 		m.service.Bus.Publish("node.updated", map[string]any{"node_id": info.NodeID, "record": record})
 	}
-	go m.syncPeerRuntime(info.NodeID)
+	m.goBackground(func() { m.syncPeerRuntime(info.NodeID) })
 }
 
 var tailscaleNodeNetwork = netip.MustParsePrefix("100.64.0.0/10")

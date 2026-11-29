@@ -8,6 +8,43 @@ from inferyard.platforms.local_engines.startup import normalize_legacy_startup_a
 from inferyard.provisioning.preparation_io import PreparationError
 
 
+def _vllm_confirmed_no_accelerator() -> bool:
+    import platform
+
+    if platform.system() != "Darwin":
+        return False
+    from inferyard.contracts.validation import strict_json_loads
+    from inferyard.platforms.device_macos import displays, query
+
+    arm64, arm_reason = query(["/usr/sbin/sysctl", "-n", "hw.optional.arm64"])
+    if arm_reason is not None or arm64 not in ("0", "1"):
+        return False
+    if arm64 == "0":
+        return True
+    raw, reason = query(
+        [
+            "/usr/sbin/system_profiler",
+            "-json",
+            "-detailLevel",
+            "mini",
+            "-timeout",
+            "5",
+            "SPDisplaysDataType",
+        ],
+        timeout=6,
+    )
+    if reason is not None or not raw:
+        return False
+    try:
+        data = strict_json_loads(raw)
+    except (TypeError, ValueError):
+        return False
+    if not isinstance(data, dict) or not isinstance(data.get("SPDisplaysDataType"), list):
+        return False
+    gpu = displays(raw, unified_memory=True)
+    return not any(d.get("metal_supported") is True for d in gpu.get("devices", ()))
+
+
 def startup(
     installation,
     model,
@@ -85,6 +122,9 @@ def startup(
         prefix = [entry]
         args = ["--model", str(model), "--max-model-len", str(context)]
     elif family == "vllm":
+        use_eager = backend == "cpu" or (
+            standalone and backend is None and _vllm_confirmed_no_accelerator()
+        )
         prefix = ["-m", "vllm.entrypoints.openai.api_server"]
         args = [
             "--model",
@@ -92,6 +132,7 @@ def startup(
             "--max-model-len",
             str(context),
             *([] if standalone else ["--max-num-seqs", "1"]),
+            *(["--enforce-eager"] if use_eager else []),
             "--gpu-memory-utilization",
             "0.20",
         ]

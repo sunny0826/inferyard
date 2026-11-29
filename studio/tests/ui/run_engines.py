@@ -297,6 +297,9 @@ def main() -> int:
             lines = log_text.splitlines()
             failures = [line for line in lines[:-200] if ": error:" in line]
             print("\n".join([*failures, *lines[-200:]]))
+            for eng_log in sorted((staged.workspace / "logs").glob("*.log"))[-4:]:
+                tail = eng_log.read_text(encoding="utf-8", errors="replace").splitlines()[-80:]
+                print(f"=== {eng_log.name} (tail) ===\n" + "\n".join(tail), flush=True)
     finally:
         terminate_workspace_processes(staged.workspace)
         if not args.keep_workspace:

@@ -74,3 +74,88 @@ def test_unknown_cli_flags_allowed_and_credential_flags_blocked(tmp_path: Path) 
     }
     with pytest.raises(PreflightError, match="engine_credentials_forbidden"):
         validate_arguments(cfg_cred)
+
+
+def test_vllm_startup_enforces_eager_only_when_cpu_is_confirmed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import json
+    import platform
+
+    from inferyard.config.local_engines import launch
+    from inferyard.platforms import device_macos
+
+    inst = {"family": "vllm", "working_directory": "/tmp"}
+    cpu_args, _ = launch.startup(inst, "/tmp/model", "m", 8192, 48857, backend="cpu")
+    assert "--enforce-eager" in cpu_args
+
+    metal_args, _ = launch.startup(inst, "/tmp/model", "m", 8192, 48857, backend="metal")
+    assert "--enforce-eager" not in metal_args
+
+    def fail_probe(*_args: object, **_kwargs: object) -> tuple[str | None, str | None]:
+        raise AssertionError("unexpected native probe")
+
+    monkeypatch.setattr(device_macos, "query", fail_probe)
+    default_args, _ = launch.startup(inst, "/tmp/model", "m", 8192, 48857)
+    assert "--enforce-eager" not in default_args
+
+    # Linux CUDA host without nvidia-smi in PATH must preserve vLLM default compilation.
+    monkeypatch.setattr(platform, "system", lambda: "Linux")
+    monkeypatch.setenv("PATH", "")
+    linux_standalone, _ = launch.startup(
+        inst, "/tmp/model", "m", 8192, 48857, standalone=True
+    )
+    assert "--enforce-eager" not in linux_standalone
+
+    # Darwin probe failure / timeout must preserve vLLM default compilation.
+    monkeypatch.setattr(platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(
+        device_macos,
+        "query",
+        lambda args, **_kw: ("1", None)
+        if "hw.optional.arm64" in args
+        else (None, "probe_timeout"),
+    )
+    timeout_standalone, _ = launch.startup(
+        inst, "/tmp/model", "m", 8192, 48857, standalone=True
+    )
+    assert "--enforce-eager" not in timeout_standalone
+
+    # Darwin with real Apple Silicon Metal GPU keeps compilation enabled.
+    metal_profiler = json.dumps(
+        {
+            "SPDisplaysDataType": [
+                {
+                    "sppci_model": "Apple M3 Max",
+                    "spdisplays_mtlgpufamilysupport": "spdisplays_metal3",
+                }
+            ]
+        }
+    )
+    monkeypatch.setattr(
+        device_macos,
+        "query",
+        lambda args, **_kw: ("1", None)
+        if "hw.optional.arm64" in args
+        else (metal_profiler, None),
+    )
+    darwin_metal, _ = launch.startup(
+        inst, "/tmp/model", "m", 8192, 48857, standalone=True
+    )
+    assert "--enforce-eager" not in darwin_metal
+
+    # Darwin virtualized VM confirmed without Metal GPU enables --enforce-eager.
+    vm_profiler = json.dumps(
+        {"SPDisplaysDataType": [{"sppci_model": "Apple Paravirtual device"}]}
+    )
+    monkeypatch.setattr(
+        device_macos,
+        "query",
+        lambda args, **_kw: ("1", None)
+        if "hw.optional.arm64" in args
+        else (vm_profiler, None),
+    )
+    darwin_vm, _ = launch.startup(
+        inst, "/tmp/model", "m", 8192, 48857, standalone=True
+    )
+    assert "--enforce-eager" in darwin_vm

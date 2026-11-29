@@ -104,6 +104,62 @@ func TestReconnectSyncClearsOrphanedInFlightDownloads(t *testing.T) {
 	}
 }
 
+func TestShutdownWaitsForPostDownloadAssetRefresh(t *testing.T) {
+	hub := newMockRemoteHub()
+	svc, _ := newNodeTestService(t, hub)
+	peer := newMockNodePeer("node-dl-shutdown", "linux/amd64")
+	entered, release := make(chan struct{}), make(chan struct{})
+	var scanFinished atomic.Bool
+	var scans atomic.Int32
+	peer.beforeCall = func(_ context.Context, method string) error {
+		if method != remote.MethodNodeAssetsScan || scans.Add(1) != 1 {
+			return nil
+		}
+		close(entered)
+		<-release
+		scanFinished.Store(true)
+		return nil
+	}
+	hub.mu.Lock()
+	hub.peers[peer.NodeID()] = peer
+	hub.mu.Unlock()
+	if _, err := svc.nodes.registerCredentials(remote.PairedNodeCredentials{NodeID: peer.NodeID()}); err != nil {
+		t.Fatal(err)
+	}
+	setNodeResponse(peer, remote.MethodNodeAssetsScan, json.RawMessage(`{"models":[],"engines":[]}`))
+	svc.nodes.updateNodeDownload(peer.NodeID(), RemoteDownloadTask{TaskID: "dl-1", Title: "Model", State: "done"})
+
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("post-download asset refresh did not start")
+	}
+
+	shutdownReturned := make(chan error, 1)
+	go func() {
+		shutdownReturned <- svc.Shutdown(context.Background())
+	}()
+
+	select {
+	case err := <-shutdownReturned:
+		t.Fatalf("Shutdown returned before in-flight node asset refresh finished: %v", err)
+	case <-time.After(40 * time.Millisecond):
+	}
+
+	close(release)
+	select {
+	case err := <-shutdownReturned:
+		if err != nil {
+			t.Fatalf("Shutdown returned error: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Shutdown did not complete after releasing refresh")
+	}
+	if !scanFinished.Load() {
+		t.Fatal("expected post-download scan to finish before Shutdown returned")
+	}
+}
+
 func TestProbeNodeKeepsLegacyAgentOnlineOnMethodNotFound(t *testing.T) {
 	hub := newMockRemoteHub()
 	svc, _ := newNodeTestService(t, hub)
