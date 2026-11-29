@@ -89,110 +89,95 @@ func TestPreviewNodeDecisionHooksReceiveExplicitOptions(t *testing.T) {
 	}
 }
 
-func TestPreviewNodeManagementCheckConfigRenameAndRemove(t *testing.T) {
+func TestPreviewSwitcherPopoverManagementAndRemoteLibrary(t *testing.T) {
 	home := isolatePreviewHome(t)
 	p := newPreviewSession(context.Background())
-	tt := previewTester(p, 1280, 1000)
+	tt := previewTester(p, 1280, 1400)
 
-	// Navigate via primary sidebar "机器" item from Services.
-	p.loadScene(previewSceneIndex(t, "节点 · 远端服务与本地映射"))
+	p.loadScene(previewSceneIndex(t, "节点 · 远端模型库（推荐与下载）"))
 	tt.Frame()
-	click(t, tt, "机器")
-	tt.Frame()
-	if p.state.selected != "nodes" {
-		t.Fatalf("expected primary nodes page, got selected=%q", p.state.selected)
-	}
-	click(t, tt, "服务")
-	tt.Frame()
-	if p.state.selected != "services" {
-		t.Fatalf("expected navigation back to services, got %q", p.state.selected)
+
+	// Primary navigation must NOT contain duplicate "机器" button.
+	if _, dupNav := tt.AccessByRole(ui.RoleButton, "机器"); dupNav {
+		t.Fatal("primary navigation must not duplicate machine switcher")
 	}
 
-	// Load dedicated Target Machine Management prototype scene (4 multi-platform nodes).
-	p.loadScene(previewSceneIndex(t, "节点 · 目标机器管理"))
-	tt.Frame()
-	if len(p.state.nodes.snapshots) != 4 || !tt.HasText("Mac M3 Max") || !tt.HasText("Win-RTX4090") || !tt.HasText("Lab-H100") || !tt.HasText("DevBox-ROCm") {
-		t.Fatalf("expected 4 multi-platform machines in management scene: texts=%v", tt.Texts())
+	// Verify remote library renders hardware-aware recommendation and active remote download on Win-RTX4090.
+	if !tt.HasText("Qwen3.8-Flash-Next Coder (IQ1_M)") || !tt.HasText("Qwen3-14B-Q4_K_M.gguf") {
+		t.Fatalf("expected remote recommendation and active download on Win-RTX4090: %v", tt.Texts())
 	}
-	// Local machine must never expose a delete button.
+
+	// Advance virtual clock so seeded remote download completes and lands in installed models.
+	p.advance(5 * time.Second)
+	tt.Frame()
+	winAssets := p.nodeUX.assets[previewWinNodeID]
+	if len(winAssets.Downloads) != 0 || len(winAssets.Models) != 2 {
+		t.Fatalf("expected seeded remote download to complete into installed models: dl=%d models=%d",
+			len(winAssets.Downloads), len(winAssets.Models))
+	}
+
+	// Switch to remote Models tab, add a remote model directory, and verify VRAM fit badges.
+	click(t, tt, "模型")
+	tt.Frame()
+	if !tt.HasText("纯显存直跑") {
+		t.Fatalf("expected VRAM fit badge in remote model catalog: %v", tt.Texts())
+	}
+	click(t, tt, "添加远端模型目录")
+	tt.Frame()
+	click(t, tt, "添加目录")
+	tt.Frame()
+	if len(winAssets.ExtraRoots) != 1 || !tt.HasText(`E:\LLM-Models`) {
+		t.Fatalf("expected added remote model root: %+v", winAssets.ExtraRoots)
+	}
+
+	// Open top-left machine switcher popover -> inspect, probe, and remove machines directly inside popover.
+	click(t, tt, "可用机器")
+	tt.Frame()
+	if !p.nodeUX.switcherOpen || !tt.HasText("已接入机器") || !tt.HasText("3/4 在线") {
+		t.Fatalf("expected rich switcher popover open with 4 machines: open=%v texts=%v", p.nodeUX.switcherOpen, tt.Texts())
+	}
 	if _, hasLocalDelete := tt.AccessByRole(ui.RoleButton, "删除机器 · Mac M3 Max"); hasLocalDelete {
-		t.Fatal("local machine must not expose delete button")
+		t.Fatal("local machine must not expose delete button in switcher popover")
 	}
 
-	// Open offline Lab-H100 configuration drawer and verify cached dual-H100 hardware specs + reconnect command.
+	// Open offline Lab-H100 configuration drawer from popover -> verify cached 2x H100 snapshot + rename.
 	click(t, tt, "查看机器配置 · Lab-H100")
 	tt.Frame()
-	if !p.state.nodes.configOpen || !tt.HasText("2× NVIDIA H100 PCIe") || !tt.HasText("inferyard agent run") {
-		t.Fatalf("expected offline cached dual-H100 config drawer, open=%v texts=%v", p.state.nodes.configOpen, tt.Texts())
+	if !p.nodeUX.configOpen || !tt.HasText("2× NVIDIA H100 PCIe") || !tt.HasText("inferyard agent run") {
+		t.Fatalf("expected offline cached dual-H100 config drawer: %v", tt.Texts())
 	}
-	// Rename Lab-H100 inside configuration drawer.
-	p.state.nodes.configNameDraft = "Cluster-H100"
+	p.nodeUX.configNameDraft = "Cluster-H100"
 	tt.Frame()
 	click(t, tt, "保存名称")
 	tt.Frame()
 	if !tt.HasText("Cluster-H100 · 机器配置") {
-		t.Fatalf("expected drawer title to reflect renamed machine: %v", tt.Texts())
+		t.Fatalf("expected renamed machine title in config drawer: %v", tt.Texts())
 	}
-	p.state.nodes.configOpen = false
+	p.nodeUX.configOpen = false
 	tt.Frame()
 
-	// Probe offline Cluster-H100 -> recovers online after virtual clock advance.
+	// Re-open switcher popover -> probe offline Cluster-H100 -> recovers online (4/4 online).
+	click(t, tt, "可用机器")
+	tt.Frame()
 	click(t, tt, "检查在线状态 · Cluster-H100")
 	p.advance(500 * time.Millisecond)
 	tt.Frame()
-	nodeAfterProbe, ok := p.state.findManagedNode(previewCloudNodeID)
-	if !ok || !nodeAfterProbe.Online || !tt.HasText("在线 · 18 ms") {
-		t.Fatalf("expected offline machine probe to recover online with latency, node=%+v texts=%v", nodeAfterProbe, tt.Texts())
+	h100, ok := p.findPreviewNode(previewCloudNodeID)
+	if !ok || !h100.Online || !tt.HasText("4/4 在线") {
+		t.Fatalf("expected Cluster-H100 to recover online inside popover: node=%+v texts=%v", h100, tt.Texts())
 	}
 
-	// Simulate probe failure via failNext -> transitions online machine to offline.
-	p.failNext = true
-	click(t, tt, "检查在线状态 · DevBox-ROCm")
-	p.advance(500 * time.Millisecond)
-	tt.Frame()
-	rocmAfterFail, ok := p.state.findManagedNode(previewROCmNodeID)
-	if !ok || rocmAfterFail.Online {
-		t.Fatalf("expected failNext probe to mark node offline: %+v", rocmAfterFail)
-	}
-
-	// Remove active view machine (Win-RTX4090) without deleting cached reports -> disconnects tunnel and falls back to Local.
+	// Remove active machine (Win-RTX4090) from popover -> warns about active tunnel and falls back to Local.
 	click(t, tt, "删除机器 · Win-RTX4090")
 	tt.Frame()
-	if !p.state.nodes.removeOpen || !tt.HasText("将立即断开 1 个活跃的本地映射端口。") {
-		t.Fatalf("expected remove confirmation with active tunnel impact: %v", tt.Texts())
+	if !p.nodeUX.removeOpen || !tt.HasText("将立即断开 1 个活跃的本地映射端口。") {
+		t.Fatalf("expected remove dialog with tunnel impact: %v", tt.Texts())
 	}
 	click(t, tt, "确认删除")
 	tt.Frame()
 	if p.state.nodes.activeID != core.LocalNodeID || len(p.state.nodes.tunnels) != 0 || len(p.state.nodes.snapshots) != 3 {
-		t.Fatalf("removing active node did not clean tunnel and fall back to local: active=%q tunnels=%d nodes=%d",
+		t.Fatalf("expected removing active node to close tunnel and fall back to local: active=%q tunnels=%d nodes=%d",
 			p.state.nodes.activeID, len(p.state.nodes.tunnels), len(p.state.nodes.snapshots))
-	}
-	if got := p.state.cachedReportCountForNode(previewWinNodeID); got != 1 {
-		t.Fatalf("expected cached remote report preserved when checkbox unchecked, got %d", got)
-	}
-
-	// Remove Cluster-H100 WITH cached report cleanup checked -> removes cached report copy too.
-	click(t, tt, "删除机器 · Cluster-H100")
-	tt.Frame()
-	p.state.nodes.removeCleanCache = true
-	tt.Frame()
-	click(t, tt, "确认删除")
-	tt.Frame()
-	if got := p.state.cachedReportCountForNode(previewCloudNodeID); got != 0 {
-		t.Fatalf("expected cached remote report deleted when checkbox checked, got %d", got)
-	}
-
-	// Remote Library page renders unified collapsible hardware card consistent with Local Library.
-	p.state.selectViewNode(previewROCmNodeID)
-	p.state.selected = "library"
-	tt.Frame()
-	if !tt.HasText("Ubuntu 24.04 · RX 7900 XTX 24GB") {
-		t.Fatalf("expected unified hardware card on remote library view: %v", tt.Texts())
-	}
-	click(t, tt, "展开硬件明细")
-	tt.Frame()
-	if !tt.HasText("AMD Ryzen 7 7800X3D") {
-		t.Fatalf("expected expanded hardware rows on remote library view: %v", tt.Texts())
 	}
 
 	assertPreviewHomeClean(t, home)

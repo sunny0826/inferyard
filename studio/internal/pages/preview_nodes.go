@@ -20,7 +20,10 @@ const (
 
 func seedPreviewNodes(s *viewState) {
 	pairedBase := time.Date(2026, 11, 18, 9, 20, 0, 0, time.UTC)
-	now := s.currentClockTime()
+	now := time.Now()
+	if p, ok := s.preview.(*previewSession); ok {
+		now = p.now()
+	}
 	winSeen := now.Add(-20 * time.Second)
 	h100Seen := now.Add(-2 * time.Hour)
 	macCaptured := "2026-11-29 01:58 UTC"
@@ -120,7 +123,6 @@ func seedPreviewNodes(s *viewState) {
 		return core.WorkspaceCleanupResult{}, nil
 	}
 	seedPreviewNodeActions(s)
-	seedPreviewNodeManageHooks(s)
 }
 
 func previewPairingSession() *remote.PairingSession {

@@ -72,11 +72,8 @@ func (m *NodeManager) peerConnected(info remote.NodePeerInfo) {
 	}
 	err := m.persistLocked()
 	m.mu.Unlock()
-	auto := info.AutostartInstalled
 	runtime.mu.Lock()
 	runtime.Online = true
-	runtime.RemoteAddr = info.RemoteAddr
-	runtime.AutostartInstalled = &auto
 	runtime.DeviceSnapshot.Snapshot = append([]byte(nil), info.DeviceSnapshot...)
 	runtime.DeviceSnapshot.CapturedAt = nil
 	runtime.DeviceSnapshot.LastError = nil

@@ -151,8 +151,6 @@ func (s *viewState) contentView(c *ui.Context) {
 					}
 				case "reports":
 					s.reportsView(c)
-				case "nodes":
-					s.nodesPageView(c)
 				case "settings":
 					s.settingsView(c)
 				default:

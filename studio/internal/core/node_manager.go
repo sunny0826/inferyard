@@ -174,28 +174,6 @@ func (s *Service) SetActiveViewNodeID(nodeID string) *ApiError {
 	return nil
 }
 
-func (s *Service) RenameNode(nodeID, displayName string) (NodeRecord, *ApiError) {
-	trimmed := strings.TrimSpace(displayName)
-	if s.nodes == nil || !validNodeID(nodeID) || trimmed == "" {
-		return NodeRecord{}, Err("invalid_request")
-	}
-	s.nodes.mu.Lock()
-	record, ok := s.nodes.records[nodeID]
-	if !ok || record.Revoked {
-		s.nodes.mu.Unlock()
-		return NodeRecord{}, Err("not_found")
-	}
-	record.DisplayName = trimmed
-	s.nodes.records[nodeID] = record
-	err := s.nodes.persistLocked()
-	s.nodes.mu.Unlock()
-	if err != nil {
-		return NodeRecord{}, Err("internal_error")
-	}
-	s.Bus.Publish("node.updated", map[string]any{"node_id": nodeID, "record": record})
-	return record, nil
-}
-
 func (s *Service) RemoveNode(nodeID string) *ApiError {
 	if s.nodes == nil || !validNodeID(nodeID) {
 		return Err("invalid_request")

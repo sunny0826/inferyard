@@ -66,10 +66,6 @@ func (s *viewState) openGeneralSettings() {
 	s.navigateTo("settings", "")
 }
 
-func (s *viewState) openNodesManagement() {
-	s.selectPage("nodes")
-}
-
 func (s *viewState) selectPageNow(id string) {
 	resolved := s.resolvePageRedirect(id)
 	detail := s.detailID

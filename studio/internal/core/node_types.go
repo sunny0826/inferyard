@@ -37,34 +37,30 @@ type RemoteNodeJob struct {
 }
 
 type RemoteNodeRuntime struct {
-	mu                 sync.RWMutex
-	NodeID             string              `json:"node_id"`
-	Online             bool                `json:"online"`
-	Refreshing         bool                `json:"refreshing"`
-	RemoteAddr         string              `json:"remote_addr,omitempty"`
-	AutostartInstalled *bool               `json:"autostart_installed,omitempty"`
-	DeviceSnapshot     DeviceResponse      `json:"device_snapshot"`
-	AssetsSnapshot     AssetsState         `json:"assets_snapshot"`
-	Services           []EngineState       `json:"services"`
-	ExitNotices        []ServiceExitNotice `json:"exit_notices"`
-	Jobs               []RemoteNodeJob     `json:"jobs"`
-	Tunnels            []remote.TunnelInfo `json:"tunnels"`
-	CLIUpgrade         CLIUpgradeState     `json:"cli_upgrade"`
+	mu             sync.RWMutex
+	NodeID         string              `json:"node_id"`
+	Online         bool                `json:"online"`
+	Refreshing     bool                `json:"refreshing"`
+	DeviceSnapshot DeviceResponse      `json:"device_snapshot"`
+	AssetsSnapshot AssetsState         `json:"assets_snapshot"`
+	Services       []EngineState       `json:"services"`
+	ExitNotices    []ServiceExitNotice `json:"exit_notices"`
+	Jobs           []RemoteNodeJob     `json:"jobs"`
+	Tunnels        []remote.TunnelInfo `json:"tunnels"`
+	CLIUpgrade     CLIUpgradeState     `json:"cli_upgrade"`
 }
 
 type NodeSnapshot struct {
-	Record             NodeRecord          `json:"record"`
-	Online             bool                `json:"online"`
-	Refreshing         bool                `json:"refreshing"`
-	RemoteAddr         string              `json:"remote_addr,omitempty"`
-	AutostartInstalled *bool               `json:"autostart_installed,omitempty"`
-	DeviceSnapshot     DeviceResponse      `json:"device_snapshot"`
-	AssetsSnapshot     AssetsState         `json:"assets_snapshot"`
-	Services           []EngineState       `json:"services"`
-	ExitNotices        []ServiceExitNotice `json:"exit_notices"`
-	Jobs               []RemoteNodeJob     `json:"jobs"`
-	Tunnels            []remote.TunnelInfo `json:"tunnels"`
-	CLIUpgrade         CLIUpgradeState     `json:"cli_upgrade"`
+	Record         NodeRecord          `json:"record"`
+	Online         bool                `json:"online"`
+	Refreshing     bool                `json:"refreshing"`
+	DeviceSnapshot DeviceResponse      `json:"device_snapshot"`
+	AssetsSnapshot AssetsState         `json:"assets_snapshot"`
+	Services       []EngineState       `json:"services"`
+	ExitNotices    []ServiceExitNotice `json:"exit_notices"`
+	Jobs           []RemoteNodeJob     `json:"jobs"`
+	Tunnels        []remote.TunnelInfo `json:"tunnels"`
+	CLIUpgrade     CLIUpgradeState     `json:"cli_upgrade"`
 }
 
 type NodeServiceStartRequest = StandaloneStartRequest
@@ -109,17 +105,10 @@ func snapshotRemoteRuntime(runtime *RemoteNodeRuntime) NodeSnapshot {
 	for i, job := range runtime.Jobs {
 		jobs[i] = cloneRemoteJob(job)
 	}
-	var autostart *bool
-	if runtime.AutostartInstalled != nil {
-		val := *runtime.AutostartInstalled
-		autostart = &val
-	}
 	return NodeSnapshot{
-		Online:             runtime.Online,
-		Refreshing:         runtime.Refreshing,
-		RemoteAddr:         runtime.RemoteAddr,
-		AutostartInstalled: autostart,
-		DeviceSnapshot:     clone(runtime.DeviceSnapshot),
+		Online:         runtime.Online,
+		Refreshing:     runtime.Refreshing,
+		DeviceSnapshot: clone(runtime.DeviceSnapshot),
 		AssetsSnapshot: cloneAssetsState(runtime.AssetsSnapshot),
 		Services:       clone(runtime.Services),
 		ExitNotices:    clone(runtime.ExitNotices),

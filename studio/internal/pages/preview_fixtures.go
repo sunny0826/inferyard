@@ -90,7 +90,7 @@ var previewScenes = []struct {
 	{"preview.scene.nodes_pairing_install", previewNodePairingInstallScene},
 	{"preview.scene.nodes_pairing_confirm", previewNodePairingConfirmScene},
 	{"preview.scene.nodes_remote_services", previewNodeRemoteServicesScene},
-	{"preview.scene.nodes_manage", previewNodeManageScene},
+	{"preview.scene.nodes_remote_library", previewNodeRemoteLibraryScene},
 	{"preview.scene.nodes_config_drawer", previewNodeConfigDrawerScene},
 	{"preview.scene.nodes_report_compare", previewNodeReportsScene},
 }
@@ -203,7 +203,6 @@ func previewBase(ctx context.Context) *viewState {
 		StandaloneRuns: []core.RunSummary{seeded},
 	}
 	s.device.Snapshot = json.RawMessage(previewSnapshotMac48)
-	seedPreviewNodeManageHooks(s)
 	return s
 }
 

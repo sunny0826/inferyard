@@ -15,8 +15,9 @@ import (
 
 func (s *viewState) nodesDialogs(c *ui.Context) {
 	s.addNodeDialog(c)
-	s.nodeConfigDrawer(c)
-	s.removeNodeDialog(c)
+	if ux, ok := s.preview.(previewNodeUXMode); ok {
+		ux.renderNodesOverlays(c)
+	}
 	s.remoteLogDialog(c)
 	s.nodeCleanupDialogs(c)
 }
