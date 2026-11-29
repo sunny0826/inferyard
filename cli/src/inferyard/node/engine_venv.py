@@ -1,0 +1,103 @@
+"""Managed Python venv engine installation and in-place upgrade helpers."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+from pathlib import Path
+
+from inferyard.node.engine_ops import find_uv, validate_managed_venv_target
+from inferyard.platforms.engine_scan_meta import read_venv_package_version
+
+
+def _refresh_installation_version(destination: Path, family: str) -> str | None:
+    inst_path = destination / "installation.json"
+    if not inst_path.is_file() or inst_path.is_symlink():
+        return None
+    version = read_venv_package_version(destination / "venv", family)
+    if not version:
+        return None
+    try:
+        doc = json.loads(inst_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return version
+    if isinstance(doc, dict):
+        doc["version"] = version
+        tmp = inst_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+        os.replace(tmp, inst_path)
+    return version
+
+
+def install_managed_venv(
+    destination: Path,
+    params: dict,
+    *,
+    progress_stream: bool,
+    upgrade: bool = False,
+    uv_finder=None,
+) -> dict:
+    from inferyard.application.engine_detect import execute as init_execute
+    from inferyard.application.types import CommandRequest
+    from inferyard.node.rpc import RPCError
+    from inferyard.provisioning.transfer_progress import ProgressEmitter
+
+    uv = (uv_finder or find_uv)()
+    if not uv:
+        raise RPCError("engine_install_failed", "uv_not_found")
+    venv_dir = destination / "venv"
+    venv_py = venv_dir / ("Scripts/python.exe" if os.name == "nt" else "bin/python3")
+    env = os.environ.copy()
+    proxy = params.get("proxy_origin")
+    if isinstance(proxy, str) and proxy:
+        env["HTTPS_PROXY"] = env["HTTP_PROXY"] = proxy
+    emitter = ProgressEmitter(enabled=progress_stream)
+    run_options = (
+        {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL} if progress_stream else {}
+    )
+    wheels = [str(w) for w in (params.get("wheel_urls") or []) if w]
+    pkgs = [str(p) for p in (params.get("packages") or []) if p]
+    if not wheels and not pkgs:
+        raise ValueError("managed_venv requires wheel_urls or packages")
+
+    emitter.update("preparing", 0)
+    family = str(params.get("family") or "").strip()
+    if upgrade:
+        validate_managed_venv_target(destination, family)
+    else:
+        destination.mkdir(parents=True, exist_ok=True)
+        py_ver = str(params.get("python") or "3.12")
+        subprocess.run(
+            [uv, "venv", "--python", py_ver, str(venv_dir)], check=True, env=env, **run_options
+        )
+
+    emitter.update("downloading", 0)
+    cmd = [uv, "pip", "install"]
+    if upgrade:
+        cmd.append("--upgrade")
+    cmd.extend(["--python", str(venv_py), *wheels, *pkgs])
+    subprocess.run(cmd, check=True, env=env, **run_options)
+
+    emitter.update("preparing", 0)
+    inst_path = destination / "installation.json"
+    if not upgrade or not inst_path.is_file():
+        code, result = init_execute(
+            CommandRequest(
+                "engine init-installation",
+                family=family,
+                executable=venv_py,
+                working_directory=destination,
+                runtime_roots=[venv_dir],
+                out=inst_path,
+            )
+        )
+        if code != 0:
+            raise RPCError("engine_install_failed", ",".join(result.limitations))
+    version = _refresh_installation_version(destination, family)
+    return {
+        "installation_path": str(inst_path),
+        "install_mode": "managed_venv",
+        "version": version,
+        "status": "done",
+    }

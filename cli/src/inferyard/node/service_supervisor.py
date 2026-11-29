@@ -306,6 +306,13 @@ class ServiceSupervisor:
             start_ticks = None
         endpoint_url = plan.get("endpoint") or f"http://127.0.0.1:{port}"
         engine = plan.get("family") or params.get("engine") or params.get("engine_path") or ""
+        engine_path = (
+            params.get("installation")
+            or params.get("runtime_receipt")
+            or params.get("engine_path")
+            or params.get("engine")
+            or (argv[0] if argv else "")
+        )
         record = {
             "service_id": service_id,
             "pid": process.pid,
@@ -318,6 +325,7 @@ class ServiceSupervisor:
             "endpoint": endpoint_url,
             "model": plan.get("model_path") or params.get("model_path") or params.get("model") or "",
             "engine": engine,
+            "engine_path": str(engine_path) if engine_path else "",
             "family": plan.get("family") or engine,
             "adapter": plan.get("adapter"),
             "context_size": plan.get("context_size"),

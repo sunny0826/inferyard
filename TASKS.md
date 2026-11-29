@@ -25,7 +25,7 @@
   - 修改 `cli/src/inferyard/platforms/asset_scan.py`（压至 ≤ 500 行）与 `cli/src/inferyard/node/model_roots.py` 注入引擎元数据；同步扩展 `studio/internal/inferyard/assets.go` 的 `ScannedEngine` 可选字段与 `assetScanEngineKeys` 白名单；同步更新边界 schema（如受影响）。
   - 补齐 CLI 与 Go `internal/inferyard` 单测，跑通 `pytest tests/unit -q`、`ruff check`、`export_schemas.py --check`、`go test ./internal/inferyard/...`。
 
-- [ ] **T02：CLI 引擎一键更新（`node.download_start` 扩展 `upgrade` / `replace_path`）与删除互斥**
+- [x] **T02：CLI 引擎一键更新（`node.download_start` 扩展 `upgrade` / `replace_path`）与删除互斥**
   - 修改 `cli/src/inferyard/node/download_manager.py`、`agent.py`、`rpc.py`（均保持 ≤ 500 行）：
     - `node.download_start` 支持 `upgrade: bool`、`replace_path: str | null`；
     - `managed_venv`（`mlx-lm` / `vllm`）：原地 `uv pip install --upgrade --python <venv_py> ...`，升级后刷新 `installation.json` 版本记录并推送 `download.updated`；

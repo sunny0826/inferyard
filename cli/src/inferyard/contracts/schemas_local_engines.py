@@ -43,6 +43,7 @@ INSTALLATION = obj(
 INSTALLATION["properties"]["models_root"] = LABEL
 INSTALLATION["properties"]["data_dir"] = LABEL
 INSTALLATION["properties"]["worker_environment"] = WORKER_ENVIRONMENT
+INSTALLATION["properties"]["version"] = LABEL
 
 LOCAL_CONFIG_SCHEMA = deepcopy(CONFIG)
 LOCAL_CONFIG_SCHEMA["properties"]["definition"] = enum(LOCAL_CONFIG)

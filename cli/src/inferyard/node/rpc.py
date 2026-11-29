@@ -12,6 +12,13 @@ from typing import TYPE_CHECKING
 
 from inferyard import __version__
 from inferyard.contracts import node_protocol as protocol
+from inferyard.node.engine_ops import (
+    delete_managed_engine_dir,
+    find_uv,
+    is_engine_dir_in_use,
+    managed_delete_unit,
+)
+from inferyard.node.engine_venv import install_managed_venv
 from inferyard.node.model_roots import ModelRoots
 from inferyard.node.report_export import export_report, list_reports
 
@@ -89,7 +96,12 @@ class NodeRPC:
         if self.downloads is None:
             from inferyard.node.download_manager import NodeDownloadManager
 
-            self.downloads = NodeDownloadManager(self.state_dir, self.workspace)
+            self.downloads = NodeDownloadManager(
+                self.state_dir,
+                self.workspace,
+                supervisor=self.supervisor,
+                jobs=self.jobs,
+            )
         return self.downloads
 
     async def call(self, method: str, params: dict):
@@ -121,6 +133,8 @@ class NodeRPC:
         if method == protocol.METHOD_NODE_DOWNLOAD_CANCEL:
             return await self._download_manager().cancel(params["task_id"])
         if method == protocol.METHOD_NODE_ASSET_DELETE:
+            if getattr(self.jobs, "has_active_jobs", lambda: False)():
+                raise RPCError("run_active", "benchmark run is active on this node")
             return await asyncio.to_thread(self._asset_delete, params)
         if method == protocol.METHOD_NODE_DEVICE_CHECK:
             return await self._device_check(params)
@@ -226,69 +240,6 @@ class NodeRPC:
             return [Path(item) for item in params["models_roots"]]
         return self.model_roots.paths()
 
-    @staticmethod
-    def _managed_delete_unit(target: Path, workspace: Path) -> Path:
-        """Promote a file inside a managed download/install dir to its receipted unit root."""
-        models_root = workspace / "models"
-        if target.is_relative_to(models_root) and target != models_root:
-            parent = target.parent
-            if (
-                parent != models_root
-                and parent.is_relative_to(models_root)
-                and (parent / "source.json").is_file()
-                and not (parent / "source.json").is_symlink()
-            ):
-                return parent
-        engines_root = workspace / "engines"
-        if target.is_relative_to(engines_root) and target != engines_root:
-            for candidate in (target, *target.parents):
-                if candidate == engines_root or not candidate.is_relative_to(engines_root):
-                    break
-                if candidate.is_dir() and any(
-                    (candidate / receipt).is_file() and not (candidate / receipt).is_symlink()
-                    for receipt in ("engine-prepare.json", "runtime-receipt.json", "installation.json")
-                ):
-                    return candidate
-        return target
-
-    def _delete_managed_engine_dir(self, target: Path, workspace: Path) -> dict | None:
-        """Delete a receipted engine dir while allowing venv or intra-dir shared-lib symlinks."""
-        from inferyard.platforms.asset_cleanup import SEALED_EVIDENCE_MARKERS
-
-        engines_root = (workspace / "engines").resolve()
-        try:
-            resolved = target.resolve(strict=True)
-        except OSError:
-            return None
-        if resolved.parent != engines_root or not resolved.is_dir():
-            return None
-        def has_receipt(name: str) -> bool:
-            p = resolved / name
-            return p.is_file() and not p.is_symlink()
-        venv_root = resolved / "venv"
-        is_venv = has_receipt("installation.json") and venv_root.is_dir() and not venv_root.is_symlink()
-        is_prepared = has_receipt("engine-prepare.json") or has_receipt("runtime-receipt.json")
-        if not is_venv and not is_prepared:
-            return None
-        for root, directories, files in os.walk(resolved, followlinks=False):
-            root_path = Path(root)
-            in_venv = is_venv and (root_path == venv_root or root_path.is_relative_to(venv_root))
-            for name in (*directories, *files):
-                if name in SEALED_EVIDENCE_MARKERS:
-                    raise ValueError("asset_delete_protected_evidence")
-                entry = root_path / name
-                if not entry.is_symlink():
-                    continue
-                if in_venv:
-                    continue
-                if is_prepared:
-                    link_target = (entry.parent / os.readlink(entry)).resolve(strict=False)
-                    if link_target.is_relative_to(resolved):
-                        continue
-                raise ValueError("asset_delete_symlink_refused")
-        shutil.rmtree(resolved)
-        return {"deleted": True, "removed": str(resolved)}
-
     def _asset_delete(self, params: dict) -> dict:
         from inferyard.platforms.asset_cleanup import delete_asset_safely
         from inferyard.provisioning.preparation_io import linked
@@ -313,8 +264,10 @@ class NodeRPC:
                 raise ValueError("asset_delete_symlink_refused")
         if os.path.lexists(target) and linked(target):
             raise ValueError("asset_delete_symlink_refused")
-        target = self._managed_delete_unit(target, workspace)
-        if (managed_result := self._delete_managed_engine_dir(target, workspace)) is not None:
+        target = managed_delete_unit(target, workspace)
+        if target.exists() and is_engine_dir_in_use(target, self.supervisor):
+            raise RPCError("service_active", "asset is in use by an active service")
+        if (managed_result := delete_managed_engine_dir(target, workspace)) is not None:
             return managed_result
         result = delete_asset_safely(
             target,
@@ -348,75 +301,23 @@ class NodeRPC:
 
     @staticmethod
     def _find_uv() -> str | None:
-        exe = "uv.exe" if os.name == "nt" else "uv"
-        uv_dir = os.environ.get("INFERYARD_UV_DIR")
-        candidates = [
-            Path(uv_dir) / exe if uv_dir else None,
-            Path.home() / ".local" / "share" / "inferyard" / "bin" / exe,
-            Path.home() / ".local" / "bin" / exe,
-        ]
-        for candidate in candidates:
-            if candidate is not None and candidate.is_file() and os.access(candidate, os.X_OK):
-                return str(candidate)
-        return shutil.which("uv")
+        return find_uv()
 
     @classmethod
     def _install_managed_venv(
         cls, destination: Path, params: dict, *, progress_stream: bool
     ) -> dict:
-        import subprocess
-        from inferyard.application.engine_detect import execute as init_execute
-        from inferyard.application.types import CommandRequest
-        from inferyard.provisioning.transfer_progress import ProgressEmitter
-
-        uv = cls._find_uv()
-        if not uv:
-            raise RPCError("engine_install_failed", "uv_not_found")
-        destination.mkdir(parents=True, exist_ok=True)
-        venv_dir = destination / "venv"
-        py_ver = str(params.get("python") or "3.12")
-        env = os.environ.copy()
-        proxy = params.get("proxy_origin")
-        if isinstance(proxy, str) and proxy:
-            env["HTTPS_PROXY"] = env["HTTP_PROXY"] = proxy
-        emitter = ProgressEmitter(enabled=progress_stream)
-        run_options = (
-            {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
-            if progress_stream else {}
+        return install_managed_venv(
+            destination,
+            params,
+            progress_stream=progress_stream,
+            upgrade=params.get("upgrade") is True,
+            uv_finder=cls._find_uv,
         )
-        emitter.update("preparing", 0)
-        subprocess.run(
-            [uv, "venv", "--python", py_ver, str(venv_dir)], check=True, env=env, **run_options
-        )
-        venv_py = venv_dir / ("Scripts/python.exe" if os.name == "nt" else "bin/python3")
-        wheels = [str(w) for w in (params.get("wheel_urls") or []) if w]
-        pkgs = [str(p) for p in (params.get("packages") or []) if p]
-        if not wheels and not pkgs:
-            raise ValueError("managed_venv requires wheel_urls or packages")
-        emitter.update("downloading", 0)
-        subprocess.run(
-            [uv, "pip", "install", "--python", str(venv_py), *wheels, *pkgs],
-            check=True,
-            env=env,
-            **run_options,
-        )
-        emitter.update("preparing", 0)
-        inst_path = destination / "installation.json"
-        code, result = init_execute(
-            CommandRequest(
-                "engine init-installation",
-                family=str(params.get("family") or ""),
-                executable=venv_py,
-                working_directory=destination,
-                runtime_roots=[venv_dir],
-                out=inst_path,
-            )
-        )
-        if code != 0:
-            raise RPCError("engine_install_failed", ",".join(result.limitations))
-        return {"installation_path": str(inst_path), "install_mode": "managed_venv", "status": "done"}
 
     async def _engine_install(self, params: dict) -> dict:
+        if params.get("upgrade") is True or params.get("replace_path") is not None:
+            raise ValueError("use node.download_start for engine upgrades")
         out = params.get("out")
         destination = Path(out) if out else _engine_destination(self.workspace, params)
         return await asyncio.to_thread(self._install_engine, destination, params)
