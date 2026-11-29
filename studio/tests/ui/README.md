@@ -60,3 +60,13 @@ mise run test:studio-ui:engines:ci  # Lightweight CI tier: llama-cpp, mlx-lm, vl
 | `polystrata` | Local install downgraded to `v0.2.20-poly.4` | Managed 4-stage `prepare-polystrata` reusing CoW `polystrata-data` | Smallest existing local Strata Pack (`strata-*.json`) | **Services** (`/v1/chat/completions` HTTP 200) |
 
 Non-managed catalog entries (`LM Studio` external desktop app) are verified in the **Library -> Engines** catalog view. `test:studio-ui:engines:ci` runs daily in [nightly.yml](../../../.github/workflows/nightly.yml) on `macos-15`, while full `test:studio-ui:engines` (`polystrata` included) stays local-only due to unified memory requirements. `EnginesRealUITests` skips automatically during `test:studio-ui` and `test:studio-ui:full`.
+
+## Local real-machine 5-minute idle pairing expiry UI E2E (not in CI)
+
+To verify that a real production `InferYard Studio.app` window (without `--debug-ui`) ticks the pairing countdown and automatically transitions across the real 5-minute pairing TTL boundary while completely idle (no mouse/keyboard input), then recovers via **Refresh pairing code**, run from the repository root on an unlocked macOS desktop:
+
+```sh
+mise run test:studio-ui:pairing-expiry
+```
+
+`tests/ui/run_pairing_expiry.py` (`PairingExpiryRealUITests`) builds a local production `InferYard Studio.app` (or accepts `--app`), prepares an isolated `HOME` and workspace, opens **Add Remote Machine**, verifies autonomous countdown ticking, waits passively across the real 5-minute expiry boundary until the expired state appears and **Copy** disables, clicks **Refresh pairing code** to verify a new code and install-mode commands, and saves `run.json`, `xcodebuild.log`, and `Results.xcresult` screenshots under `studio/build/pairing-expiry-ui-e2e/run-*`. `PairingExpiryRealUITests` skips automatically during `test:studio-ui` and `test:studio-ui:full`.

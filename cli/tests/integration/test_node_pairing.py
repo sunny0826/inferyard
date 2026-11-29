@@ -383,3 +383,59 @@ def test_zero_ip_udp_discovery_joins_with_code_only(tmp_path, monkeypatch):
     tls_thread.join(timeout=5)
     assert result["node_id"] == "node-test"
     assert result["hub_addrs"] == [f"127.0.0.1:{hub_port}"]
+
+
+def test_discover_hub_lan_ignores_windows_udp_connreset(monkeypatch):
+    from inferyard.node import discovery
+
+    ca_fp = "a" * 64
+    hub_addrs = ["192.168.1.115:48860"]
+    sent_nonces: list[str] = []
+
+    class FakeUDPSocket:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def setsockopt(self, *args) -> None:
+            pass
+
+        def bind(self, addr) -> None:
+            pass
+
+        def settimeout(self, timeout) -> None:
+            pass
+
+        def sendto(self, data: bytes, addr) -> int:
+            payload = json.loads(data.decode("utf-8"))
+            sent_nonces.append(payload["nonce"])
+            return len(data)
+
+        def recvfrom(self, bufsize: int):
+            self.calls += 1
+            if self.calls == 1:
+                raise ConnectionResetError(10054, "ICMP Port Unreachable from 127.0.0.1")
+            nonce = sent_nonces[-1]
+            offer = {
+                "magic": DISCOVERY_MAGIC,
+                "nonce": nonce,
+                "hub_port": 48860,
+                "hub_addrs": hub_addrs,
+                "ca_sha256": ca_fp,
+                "mac": discovery_offer_mac("839204", nonce, ca_fp, hub_addrs),
+            }
+            return json.dumps(offer).encode("utf-8"), ("192.168.1.115", 48860)
+
+    monkeypatch.setattr(discovery.socket, "socket", lambda *a, **kw: FakeUDPSocket())
+    found = discovery.discover_hub_lan(
+        "839-204",
+        timeout=1.0,
+        targets=[("192.168.1.255", 48860), ("127.0.0.1", 48860)],
+    )
+    assert found == (hub_addrs, ca_fp)
+

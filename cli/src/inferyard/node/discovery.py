@@ -173,6 +173,15 @@ def discover_hub_lan(
 
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        # On Windows, ICMP Port Unreachable from an unlistening target (e.g. 127.0.0.1
+        # during cross-host LAN broadcast) makes the next recvfrom() raise WSAECONNRESET
+        # (10054). Disable SIO_UDP_CONNRESET and ignore transient ConnectionResetError.
+        sio_udp_connreset = getattr(socket, "SIO_UDP_CONNRESET", None)
+        if sio_udp_connreset is not None and hasattr(sock, "ioctl"):
+            try:
+                sock.ioctl(sio_udp_connreset, False)
+            except OSError:
+                pass
         sock.bind(("0.0.0.0", 0))
         overall_deadline = time.monotonic() + max(0.2, timeout)
         for _ in range(rounds):
@@ -193,6 +202,8 @@ def discover_hub_lan(
                     data, addr = sock.recvfrom(4096)
                 except TimeoutError:
                     break
+                except ConnectionResetError:
+                    continue
                 except OSError:
                     break
                 sender_ip = addr[0] if isinstance(addr, tuple) and addr else None
