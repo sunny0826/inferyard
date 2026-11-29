@@ -261,7 +261,7 @@ func (m *NodeManager) updateNodeDownload(nodeID string, task RemoteDownloadTask)
 		m.service.Bus.Publish("node.download.updated", map[string]any{"node_id": nodeID, "download": task})
 	}
 	if completed {
-		go m.refreshNodeLibraryAssets(m.service.ctx, nodeID)
+		m.goBackground(func() { m.refreshNodeLibraryAssets(m.service.ctx, nodeID) })
 	}
 }
 

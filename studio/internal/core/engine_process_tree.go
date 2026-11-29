@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"inferyard/studio/internal/l10n"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -86,6 +87,19 @@ func configureEngineProcess(cmd *exec.Cmd, startup Startup) error {
 			continue
 		}
 		environment[key] = value
+	}
+	if startup.Family == "vllm" && !startup.LANAccess {
+		if strings.TrimSpace(environment["VLLM_HOST_IP"]) == "" {
+			environment["VLLM_HOST_IP"] = "127.0.0.1"
+		}
+		if strings.TrimSpace(environment["GLOO_SOCKET_IFNAME"]) == "" {
+			for _, name := range []string{"lo0", "lo"} {
+				if iface, err := net.InterfaceByName(name); err == nil && iface.Flags&net.FlagLoopback != 0 {
+					environment["GLOO_SOCKET_IFNAME"] = name
+					break
+				}
+			}
+		}
 	}
 	keys := make([]string, 0, len(environment))
 	for key := range environment {
@@ -441,11 +455,10 @@ func (s *Service) terminateOwnedTreeMode(owner *engineOwner, path string, liveSe
 
 func buildOwnerPIDSnapshot(statePID int64, owner engineOwner) []int {
 	raw := make([]int, 0, 2+len(owner.Workers))
-	if statePID > 0 {
-		raw = append(raw, int(statePID))
-	}
-	if owner.PID > 0 {
-		raw = append(raw, int(owner.PID))
+	for _, pid := range []int64{statePID, owner.PID} {
+		if pid > 0 {
+			raw = append(raw, int(pid))
+		}
 	}
 	for _, w := range owner.Workers {
 		if w.PID > 0 {

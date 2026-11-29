@@ -74,3 +74,36 @@ def test_unknown_cli_flags_allowed_and_credential_flags_blocked(tmp_path: Path) 
     }
     with pytest.raises(PreflightError, match="engine_credentials_forbidden"):
         validate_arguments(cfg_cred)
+
+
+def test_vllm_startup_enforces_eager_on_cpu_or_unaccelerated_standalone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from inferyard.config.local_engines import launch
+
+    inst = {"family": "vllm", "working_directory": "/tmp"}
+    cpu_args, _ = launch.startup(inst, "/tmp/model", "m", 8192, 48857, backend="cpu")
+    assert "--enforce-eager" in cpu_args
+
+    metal_args, _ = launch.startup(inst, "/tmp/model", "m", 8192, 48857, backend="metal")
+    assert "--enforce-eager" not in metal_args
+
+    monkeypatch.setattr(
+        launch,
+        "_vllm_has_accelerator",
+        lambda: (_ for _ in ()).throw(AssertionError("unexpected probe")),
+    )
+    default_args, _ = launch.startup(inst, "/tmp/model", "m", 8192, 48857)
+    assert "--enforce-eager" not in default_args
+
+    monkeypatch.setattr(launch, "_vllm_has_accelerator", lambda: False)
+    vm_standalone, _ = launch.startup(
+        inst, "/tmp/model", "m", 8192, 48857, standalone=True
+    )
+    assert "--enforce-eager" in vm_standalone
+
+    monkeypatch.setattr(launch, "_vllm_has_accelerator", lambda: True)
+    gpu_standalone, _ = launch.startup(
+        inst, "/tmp/model", "m", 8192, 48857, standalone=True
+    )
+    assert "--enforce-eager" not in gpu_standalone

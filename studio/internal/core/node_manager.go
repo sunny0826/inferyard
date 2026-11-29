@@ -24,6 +24,9 @@ type NodeManager struct {
 	localDisplayName string
 	activeViewNode   string
 	unsubscribe      func()
+	done             chan struct{}
+	closed           bool
+	bg               sync.WaitGroup
 	closeOnce        sync.Once
 }
 
@@ -56,6 +59,7 @@ func newNodeManager(s *Service, hub remote.Hub) (*NodeManager, error) {
 	m := &NodeManager{
 		service: s, hub: hub, storePath: storePath, localDisplayName: localDisplayName,
 		records: records, runtimes: map[string]*RemoteNodeRuntime{}, activeViewNode: LocalNodeID,
+		done: make(chan struct{}),
 	}
 	for nodeID, record := range m.records {
 		if !record.Revoked {
@@ -76,7 +80,7 @@ func newNodeManager(s *Service, hub remote.Hub) (*NodeManager, error) {
 	}
 	events, unsubscribe := m.hub.SubscribeEvents()
 	m.unsubscribe = unsubscribe
-	go m.listen(events)
+	m.goBackground(func() { m.listen(events) })
 	for _, peer := range m.hub.Peers() {
 		if peer != nil && peer.Connected() {
 			m.peerConnected(peer.Info())
@@ -240,11 +244,30 @@ func (s *Service) closeNodesOnShutdown() {
 	}
 }
 
+func (m *NodeManager) goBackground(fn func()) {
+	m.mu.RLock()
+	if m.closed {
+		m.mu.RUnlock()
+		return
+	}
+	m.bg.Add(1)
+	m.mu.RUnlock()
+	go func() {
+		defer m.bg.Done()
+		fn()
+	}()
+}
+
 func (m *NodeManager) close() {
 	m.closeOnce.Do(func() {
+		m.mu.Lock()
+		m.closed = true
+		close(m.done)
+		m.mu.Unlock()
 		if m.unsubscribe != nil {
 			m.unsubscribe()
 		}
 		_ = m.hub.Close()
+		m.bg.Wait()
 	})
 }

@@ -8,6 +8,37 @@ from inferyard.platforms.local_engines.startup import normalize_legacy_startup_a
 from inferyard.provisioning.preparation_io import PreparationError
 
 
+def _vllm_has_accelerator() -> bool:
+    import platform
+
+    system = platform.system()
+    if system == "Darwin":
+        from inferyard.platforms.device_macos import displays, query
+
+        arm64, _ = query(["/usr/sbin/sysctl", "-n", "hw.optional.arm64"])
+        if arm64 != "1":
+            return False
+        raw, reason = query(
+            [
+                "/usr/sbin/system_profiler",
+                "-json",
+                "-detailLevel",
+                "mini",
+                "-timeout",
+                "5",
+                "SPDisplaysDataType",
+            ],
+            timeout=6,
+        )
+        if reason or not raw:
+            return False
+        gpu = displays(raw, unified_memory=True)
+        return any(d.get("metal_supported") is True for d in gpu.get("devices", ()))
+    from inferyard.platforms.device_gpu import detect_gpus
+
+    return detect_gpus(system).get("status") == "observed"
+
+
 def startup(
     installation,
     model,
@@ -85,6 +116,9 @@ def startup(
         prefix = [entry]
         args = ["--model", str(model), "--max-model-len", str(context)]
     elif family == "vllm":
+        use_eager = backend == "cpu" or (
+            standalone and backend is None and not _vllm_has_accelerator()
+        )
         prefix = ["-m", "vllm.entrypoints.openai.api_server"]
         args = [
             "--model",
@@ -92,6 +126,7 @@ def startup(
             "--max-model-len",
             str(context),
             *([] if standalone else ["--max-num-seqs", "1"]),
+            *(["--enforce-eager"] if use_eager else []),
             "--gpu-memory-utilization",
             "0.20",
         ]

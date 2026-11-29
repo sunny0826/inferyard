@@ -182,3 +182,58 @@ func TestConfigureEngineProcessInheritsHostEnvAndStripsLoaderInjection(t *testin
 		}
 	}
 }
+
+func TestConfigureEngineProcessIsolatesLocalVLLMLoopbackIPC(t *testing.T) {
+	workingDir := t.TempDir()
+	t.Setenv("VLLM_HOST_IP", "")
+	t.Setenv("GLOO_SOCKET_IFNAME", "")
+
+	localVLLM := exec.Command("/bin/echo")
+	if err := configureEngineProcess(localVLLM, Startup{
+		Local:            true,
+		Family:           "vllm",
+		LANAccess:        false,
+		WorkingDirectory: workingDir,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(localVLLM.Env, "VLLM_HOST_IP=127.0.0.1") {
+		t.Fatalf("expected VLLM_HOST_IP=127.0.0.1 for loopback vLLM, got %v", localVLLM.Env)
+	}
+	if runtime.GOOS == "darwin" && !slices.Contains(localVLLM.Env, "GLOO_SOCKET_IFNAME=lo0") {
+		t.Fatalf("expected GLOO_SOCKET_IFNAME=lo0 on darwin, got %v", localVLLM.Env)
+	}
+	if runtime.GOOS == "linux" && !slices.Contains(localVLLM.Env, "GLOO_SOCKET_IFNAME=lo") {
+		t.Fatalf("expected GLOO_SOCKET_IFNAME=lo on linux, got %v", localVLLM.Env)
+	}
+
+	customVLLM := exec.Command("/bin/echo")
+	if err := configureEngineProcess(customVLLM, Startup{
+		Local:            true,
+		Family:           "vllm",
+		LANAccess:        false,
+		WorkingDirectory: workingDir,
+		Environment: map[string]string{
+			"VLLM_HOST_IP":       "127.0.0.2",
+			"GLOO_SOCKET_IFNAME": "custom0",
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(customVLLM.Env, "VLLM_HOST_IP=127.0.0.2") || !slices.Contains(customVLLM.Env, "GLOO_SOCKET_IFNAME=custom0") {
+		t.Fatalf("expected explicit vLLM IPC env preserved, got %v", customVLLM.Env)
+	}
+
+	lanVLLM := exec.Command("/bin/echo")
+	if err := configureEngineProcess(lanVLLM, Startup{
+		Local:            true,
+		Family:           "vllm",
+		LANAccess:        true,
+		WorkingDirectory: workingDir,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(lanVLLM.Env, "VLLM_HOST_IP=127.0.0.1") {
+		t.Fatalf("did not expect loopback VLLM_HOST_IP forced when LANAccess=true, got %v", lanVLLM.Env)
+	}
+}
