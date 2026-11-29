@@ -205,12 +205,22 @@ func listenDiscoveryUDP(explicitAddr, tcpAddr string) net.PacketConn {
 	if err != nil || port == "" {
 		return nil
 	}
-	bindHost := ""
 	if ip := net.ParseIP(strings.Trim(host, "[]")); ip != nil && ip.IsLoopback() {
-		bindHost = "127.0.0.1"
+		if conn, err := net.ListenPacket("udp4", net.JoinHostPort("127.0.0.1", port)); err == nil {
+			return conn
+		}
+		return nil
 	}
-	if conn, err := net.ListenPacket("udp4", net.JoinHostPort(bindHost, port)); err == nil {
+	// Prefer DefaultHubPort on UDP even when TCP fell back to another port so zero-IP
+	// `inferyard join <CODE>` still discovers the actual Hub TCP port in the signed offer.
+	defaultUDP := net.JoinHostPort("", fmt.Sprint(DefaultHubPort))
+	if conn, err := net.ListenPacket("udp4", defaultUDP); err == nil {
 		return conn
+	}
+	if port != fmt.Sprint(DefaultHubPort) {
+		if conn, err := net.ListenPacket("udp4", net.JoinHostPort("", port)); err == nil {
+			return conn
+		}
 	}
 	return nil
 }

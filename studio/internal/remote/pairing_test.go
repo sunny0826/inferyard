@@ -124,6 +124,9 @@ func TestCandidateHostsFiltersTUNVirtualBridgeLinkLocalDownAndNormalizesMDNS(t *
 		{name: "en1", flags: 0, addrs: []string{"192.168.50.9/24"}},
 		{name: "docker0", flags: net.FlagUp, addrs: []string{"172.17.0.1/16"}},
 		{name: "bridge100", flags: net.FlagUp, addrs: []string{"192.168.64.1/24"}},
+		{name: "vEthernet (WSL (Hyper-V firewall))", flags: net.FlagUp, addrs: []string{"172.24.0.1/20"}},
+		{name: "vEthernet (Default Switch)", flags: net.FlagUp, addrs: []string{"172.28.16.1/20"}},
+		{name: "vEthernet (External Switch)", flags: net.FlagUp, addrs: []string{"192.168.1.105/24"}},
 		{name: "en0", flags: net.FlagUp, addrs: []string{
 			"198.18.0.1/30",
 			"198.19.10.2/24",
@@ -191,8 +194,12 @@ func TestSingleLineBootstrapCommandsMuxAndUDPDiscovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if session.CLICommand != "inferyard join "+session.FormattedCode {
-		t.Fatalf("unexpected CLICommand = %q", session.CLICommand)
+	wantFallbackCLI := fmt.Sprintf("inferyard join %s --hub 100.84.1.2:%d", session.FormattedCode, listenerPort(h.Addr()))
+	if session.CLICommand != wantFallbackCLI {
+		t.Fatalf("expected non-default UDP port fallback CLICommand %q, got %q", wantFallbackCLI, session.CLICommand)
+	}
+	if gotZeroIP := formatCandidateCLICommand("839-204", "192.168.1.105:48860", true); gotZeroIP != "inferyard join 839-204" {
+		t.Fatalf("expected default UDP port zero-IP CLICommand, got %q", gotZeroIP)
 	}
 	if len(session.Candidates) != 3 {
 		t.Fatalf("expected 3 single-host candidates, got %+v", session.Candidates)

@@ -41,7 +41,18 @@ func formatSingleWindowsCommand(shortURL string) string {
 	return "irm " + arg + " | iex"
 }
 
-func buildPairingCandidates(addrs []string, httpPort int, code string) []PairingCandidate {
+func formatCandidateCLICommand(formattedCode, hubAddr string, zeroIPReady bool) string {
+	if zeroIPReady {
+		return "inferyard join " + formattedCode
+	}
+	arg := hubAddr
+	if !isSafeBareURL(hubAddr) {
+		arg = shellQuote(hubAddr)
+	}
+	return "inferyard join " + formattedCode + " --hub " + arg
+}
+
+func buildPairingCandidates(addrs []string, hubPort int, httpPort int, code, formattedCode string, zeroIPReady bool) []PairingCandidate {
 	var candidates []PairingCandidate
 	seen := make(map[string]bool)
 	for _, addr := range addrs {
@@ -50,28 +61,28 @@ func buildPairingCandidates(addrs []string, httpPort int, code string) []Pairing
 			continue
 		}
 		seen[host] = true
+		hubAddr := net.JoinHostPort(host, fmt.Sprint(hubPort))
 		shortURL := fmt.Sprintf("http://%s/%s", net.JoinHostPort(host, fmt.Sprint(httpPort)), code)
 		candidates = append(candidates, PairingCandidate{
 			Host:           host,
 			Network:        candidateNetworkKind(host),
+			CLICommand:     formatCandidateCLICommand(formattedCode, hubAddr, zeroIPReady),
 			UnixCommand:    formatSingleUnixCommand(shortURL),
 			WindowsCommand: formatSingleWindowsCommand(shortURL),
 		})
 	}
 	if len(candidates) == 0 {
+		hubAddr := net.JoinHostPort("127.0.0.1", fmt.Sprint(hubPort))
 		shortURL := fmt.Sprintf("http://%s/%s", net.JoinHostPort("127.0.0.1", fmt.Sprint(httpPort)), code)
 		candidates = append(candidates, PairingCandidate{
 			Host:           "127.0.0.1",
 			Network:        "LAN",
+			CLICommand:     formatCandidateCLICommand(formattedCode, hubAddr, zeroIPReady),
 			UnixCommand:    formatSingleUnixCommand(shortURL),
 			WindowsCommand: formatSingleWindowsCommand(shortURL),
 		})
 	}
 	return candidates
-}
-
-func formatCLICommand(formattedCode string) string {
-	return "inferyard join " + formattedCode
 }
 
 func (h *hub) StartPairingSession(ctx context.Context, opts PairingSessionOptions) (PairingSession, error) {
@@ -104,7 +115,6 @@ func (h *hub) StartPairingSession(ctx context.Context, opts PairingSessionOption
 		FormattedCode:  formatted,
 		CASha256:       h.ca.sha256(),
 		CandidateAddrs: h.candidateAddresses(port),
-		CLICommand:     formatCLICommand(formatted),
 		CreatedAt:      now,
 		ExpiresAt:      now.Add(ttl),
 	}
@@ -120,7 +130,9 @@ func (h *hub) StartPairingSession(ctx context.Context, opts PairingSessionOption
 	if httpPort == 0 {
 		httpPort = port
 	}
-	session.Candidates = buildPairingCandidates(session.CandidateAddrs, httpPort, code)
+	zeroIPReady := listenerPort(h.UDPAddr()) == DefaultHubPort
+	session.Candidates = buildPairingCandidates(session.CandidateAddrs, port, httpPort, code, formatted, zeroIPReady)
+	session.CLICommand = session.Candidates[0].CLICommand
 	session.UnixCommand = session.Candidates[0].UnixCommand
 	session.WindowsCommand = session.Candidates[0].WindowsCommand
 

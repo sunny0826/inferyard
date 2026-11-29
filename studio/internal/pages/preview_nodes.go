@@ -59,6 +59,11 @@ func seedPreviewNodes(s *viewState) {
 		rec := win.Record
 		if name := strings.TrimSpace(decision.DisplayName); name != "" {
 			rec.DisplayName = name
+			for i := range s.nodes.snapshots {
+				if s.nodes.snapshots[i].Record.NodeID == rec.NodeID {
+					s.nodes.snapshots[i].Record.DisplayName = name
+				}
+			}
 		}
 		return rec, nil
 	}

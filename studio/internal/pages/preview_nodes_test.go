@@ -23,7 +23,7 @@ func TestPreviewNodeScenesStayInMemory(t *testing.T) {
 
 	p.loadScene(previewSceneIndex(t, "节点 · 首次安装与跨网段配对"))
 	tt.Frame()
-	if !tt.HasText("curl -fsSL http://192.168.1.25:48860/839204 | sh") || !tt.HasText("LAN · 192.168.1.25") {
+	if !tt.HasText("curl -fsSL http://192.168.1.25:48860/839204 | sh") || !tt.HasText("局域网 · 192.168.1.25") {
 		t.Fatalf("install pairing scene missing short command or network selector: %v", tt.Texts())
 	}
 

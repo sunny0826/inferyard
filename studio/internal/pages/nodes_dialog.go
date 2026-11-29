@@ -26,16 +26,43 @@ func pairingSessionActive(session *remote.PairingSession) bool {
 	return session.ExpiresAt.IsZero() || time.Now().Before(session.ExpiresAt)
 }
 
-func pairingCandidateLabel(cand remote.PairingCandidate) string {
-	if cand.Network != "" {
-		return cand.Network + " · " + cand.Host
+func pairingNetworkLabel(c *ui.Context, kind string) string {
+	switch kind {
+	case "LAN":
+		return tr(c, "nodes.pairing.net.lan")
+	case "Tailscale":
+		return tr(c, "nodes.pairing.net.tailscale")
+	case "mDNS":
+		return tr(c, "nodes.pairing.net.mdns")
+	case "Public":
+		return tr(c, "nodes.pairing.net.public")
+	case "DNS":
+		return tr(c, "nodes.pairing.net.dns")
+	default:
+		return kind
+	}
+}
+
+func pairingCandidateLabel(c *ui.Context, cand remote.PairingCandidate) string {
+	if label := pairingNetworkLabel(c, cand.Network); label != "" {
+		return label + " · " + cand.Host
 	}
 	return cand.Host
 }
 
-func resolvedCLICommand(session *remote.PairingSession) string {
+func cliCommandNeedsHubPicker(session *remote.PairingSession) bool {
+	return session != nil && len(session.Candidates) > 1 && strings.Contains(session.Candidates[0].CLICommand, "--hub ")
+}
+
+func resolvedCLICommand(session *remote.PairingSession, candidateIdx int) string {
 	if session == nil {
 		return ""
+	}
+	if len(session.Candidates) > 0 {
+		idx := max(0, min(candidateIdx, len(session.Candidates)-1))
+		if cmd := strings.TrimSpace(session.Candidates[idx].CLICommand); cmd != "" {
+			return cmd
+		}
 	}
 	if cmd := strings.TrimSpace(session.CLICommand); cmd != "" {
 		return cmd
@@ -107,9 +134,14 @@ func (s *viewState) pairingNodeForm(c *ui.Context) {
 
 	command := ""
 	if s.nodes.pairMode == 0 {
-		ui.Text(c, tr(c, "nodes.pairing.cli_instructions")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+			ui.Text(c, tr(c, "nodes.pairing.cli_instructions")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Grow(1).MinWidth(180)
+			if cliCommandNeedsHubPicker(session) {
+				s.pairingNetworkPicker(c, session.Candidates)
+			}
+		})
 		if active {
-			command = resolvedCLICommand(session)
+			command = resolvedCLICommand(session, s.nodes.pairCandidateIdx)
 		}
 	} else {
 		ui.Text(c, tr(c, "nodes.pairing.install_instructions")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
@@ -144,7 +176,7 @@ func (s *viewState) pairingNetworkPicker(c *ui.Context, candidates []remote.Pair
 	t := tokens(c)
 	idx := max(0, min(s.nodes.pairCandidateIdx, len(candidates)-1))
 	sel := studioSelect(c.Key("pairing-network-select"), &idx)
-	current := pairingCandidateLabel(candidates[idx])
+	current := pairingCandidateLabel(c, candidates[idx])
 	sel.Trigger.Label(tr(c, "nodes.pairing.network_label")).Value(current).Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
 			components.Icon(c, reicon.Globe).Size(13, 13).TextColor(t.Color.FgSecondary)
@@ -153,7 +185,7 @@ func (s *viewState) pairingNetworkPicker(c *ui.Context, candidates []remote.Pair
 	})
 	sel.Popup(func(ui.Element) {
 		for i, cand := range candidates {
-			label := pairingCandidateLabel(cand)
+			label := pairingCandidateLabel(c, cand)
 			sel.Item(i).Label(label).Children(func() {
 				ui.Text(c, label).FontSize(t.Type.Caption).FontFeatures("tnum").SingleLine()
 			})
@@ -166,7 +198,11 @@ func (s *viewState) pairingNetworkPicker(c *ui.Context, candidates []remote.Pair
 
 func (s *viewState) pairingCommandBar(c *ui.Context, command string) {
 	t := tokens(c)
-	copied := command != "" && s.nodes.copiedCommand == command && time.Now().Before(s.nodes.copiedUntil)
+	remCopy := time.Until(s.nodes.copiedUntil)
+	copied := command != "" && s.nodes.copiedCommand == command && remCopy > 0
+	if copied {
+		c.After(remCopy + 10*time.Millisecond)
+	}
 	copyIcon := reicon.Copy
 	if copied {
 		copyIcon = reicon.Check
@@ -193,6 +229,15 @@ func (s *viewState) pairingCommandBar(c *ui.Context, command string) {
 func (s *viewState) pairingStatusStrip(c *ui.Context, session *remote.PairingSession, active bool) {
 	t := tokens(c)
 	if active && session != nil {
+		if !session.ExpiresAt.IsZero() {
+			if rem := time.Until(session.ExpiresAt); rem > 0 {
+				wait := rem % time.Second
+				if wait <= 0 {
+					wait = time.Second
+				}
+				c.After(min(rem+10*time.Millisecond, wait))
+			}
+		}
 		applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
 			Padding(t.Density.Tight, t.Density.Stack).Radius(t.Radius.Control), materialSunken).Children(func() {
 			components.Icon(c, reicon.Activity).Size(15, 15).Shrink(0).TextColor(stateColor(c, stateActive))

@@ -24,6 +24,8 @@ func (m *NodeManager) handleEvent(event remote.HubEvent) {
 	switch event.Type {
 	case remote.HubEventPairingRequested:
 		m.service.Bus.Publish("node.pairing_requested", map[string]any{"node_id": event.NodeID, "request": event.Pairing})
+	case remote.HubEventPairingResolved:
+		m.service.Bus.Publish("node.pairing_resolved", map[string]any{"node_id": event.NodeID, "request": event.Pairing, "reason": event.Reason})
 	case remote.HubEventHostKeyRequested:
 		m.service.Bus.Publish("node.hostkey_requested", map[string]any{"node_id": event.NodeID, "request": event.HostKey})
 	case remote.HubEventPeerConnected:

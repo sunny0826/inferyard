@@ -310,6 +310,41 @@ func TestRealPairingApprovalRendersAllRemotePages(t *testing.T) {
 				t.Fatal("missing pending pairing request")
 			}
 
+			// Verify pre-approval peer disconnect emits node.pairing_resolved and clears stale confirmation card.
+			if startPage == "services" {
+				_, _, cursor := svc.Bus.Subscribe()
+				_ = conn.Close()
+				discDeadline := time.Now().Add(3 * time.Second)
+				for len(s.nodes.pairingRequests) > 0 && time.Now().Before(discDeadline) {
+					events, _, next := svc.Bus.After(cursor)
+					cursor = next
+					if len(events) > 0 {
+						s.ingestNodeEvents(events)
+					} else {
+						time.Sleep(10 * time.Millisecond)
+					}
+				}
+				if len(s.nodes.pairingRequests) != 0 {
+					t.Fatalf("peer disconnect did not clear stale pairing confirmation card: %+v", s.nodes.pairingRequests)
+				}
+				// Re-dial to complete the approval flow.
+				conn, err = tls.Dial("tcp", hub.Addr(), &tls.Config{
+					MinVersion:         tls.VersionTLS13,
+					InsecureSkipVerify: true,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer conn.Close()
+				_, _ = io.WriteString(conn, remote.HandshakePairPrefix+"\n")
+				_, _ = conn.Write(append(hello, '\n'))
+				reDeadline := time.Now().Add(3 * time.Second)
+				for len(svc.PendingPairingRequests()) == 0 && time.Now().Before(reDeadline) {
+					time.Sleep(10 * time.Millisecond)
+				}
+				s.syncNodeState()
+			}
+
 			tt := ui.NewTester(s.view, 1280, 900)
 			tt.Frame()
 			if !tt.HasText("12th Gen Intel(R) Core(TM) i9-12900HX") {

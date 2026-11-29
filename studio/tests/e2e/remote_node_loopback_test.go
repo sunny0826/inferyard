@@ -190,6 +190,64 @@ func TestRemoteNodeGoHubPythonAgentLoopback(t *testing.T) {
 	if got := strings.Join(lines, "|"); got != "data: hello|data: world" {
 		t.Fatalf("unexpected tunneled SSE payload: %q", got)
 	}
+
+	// 7. Verify fallback `inferyard join <CODE> --hub <addr>` (no --ca-sha256, UDP blocked) negotiates over HTTP /pair-info.
+	fallbackHub, err := remote.NewHub(remote.HubConfig{
+		DataDir:        filepath.Join(t.TempDir(), "hub-no-udp"),
+		ListenAddr:     "127.0.0.1:0",
+		HTTPJoinAddr:   "",
+		UDPJoinAddr:    "127.0.0.1:99999", // Invalid port forces UDP bind nil, exercising HTTP /pair-info fallback
+		CandidateHosts: []string{"127.0.0.1"},
+		CLIVersion:     "0.0.24",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fallbackHub.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = fallbackHub.Close() }()
+	fbSession, err := fallbackHub.StartPairingSession(context.Background(), remote.PairingSessionOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(fbSession.CLICommand, "--hub "+fallbackHub.Addr()) {
+		t.Fatalf("expected fallback CLICommand to include --hub %s, got %q", fallbackHub.Addr(), fbSession.CLICommand)
+	}
+	fbStateDir := filepath.Join(t.TempDir(), "fb-agent-state")
+	fbDone := make(chan error, 1)
+	var fbOut []byte
+	go func() {
+		cmd := exec.Command(cliPath, "join",
+			fbSession.FormattedCode,
+			"--hub", fallbackHub.Addr(),
+			"--state-dir", fbStateDir,
+			"--no-autostart",
+		)
+		var runErr error
+		fbOut, runErr = cmd.CombinedOutput()
+		fbDone <- runErr
+	}()
+	var fbReq remote.PairingRequest
+	fbDeadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(fbDeadline) {
+		if pending := fallbackHub.PendingPairingRequests(); len(pending) > 0 {
+			fbReq = pending[0]
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if fbReq.RequestID == "" {
+		t.Fatalf("HTTP /pair-info fallback join did not reach Hub; out=%s", string(fbOut))
+	}
+	if _, err := fallbackHub.DecidePairing(remote.PairingDecision{
+		RequestID: fbReq.RequestID, Option: remote.PairingApprove, DisplayName: "Fallback-Node",
+	}); err != nil {
+		t.Fatalf("fallback DecidePairing: %v", err)
+	}
+	if fbErr := <-fbDone; fbErr != nil {
+		t.Fatalf("fallback inferyard join --hub failed: %v\noutput: %s", fbErr, string(fbOut))
+	}
 }
 
 func verifyJoinScripts(t *testing.T, httpJoinAddr, code string) {

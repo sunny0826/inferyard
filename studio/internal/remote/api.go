@@ -118,7 +118,8 @@ type PairingSessionOptions struct {
 // PairingCandidate describes one single-host bootstrap command option for first-time setup or cross-subnet join.
 type PairingCandidate struct {
 	Host           string `json:"host"`
-	Network        string `json:"network,omitempty"` // "Tailscale", "LAN", "mDNS", "Public"
+	Network        string `json:"network,omitempty"` // "Tailscale", "LAN", "mDNS", "Public", "DNS"
+	CLICommand     string `json:"cli_command"`
 	UnixCommand    string `json:"unix_command"`
 	WindowsCommand string `json:"windows_command"`
 }

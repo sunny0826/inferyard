@@ -124,11 +124,21 @@ type candidateInterface struct {
 
 var ignoredBridgePrefixes = []string{
 	"docker", "br-", "veth", "virbr", "cni", "flannel", "cali", "podman",
-	"bridge", "vmenet", "vmnet", "vboxnet", "awdl", "llw", "vethernet",
+	"bridge", "vmenet", "vmnet", "vboxnet", "awdl", "llw",
 }
+
+var ignoredVEthernetTokens = []string{"wsl", "default switch", "dockernat", "nat"}
 
 func isVirtualBridgeInterface(name string) bool {
 	lower := strings.ToLower(strings.TrimSpace(name))
+	if strings.HasPrefix(lower, "vethernet") {
+		for _, token := range ignoredVEthernetTokens {
+			if strings.Contains(lower, token) {
+				return true
+			}
+		}
+		return false
+	}
 	for _, prefix := range ignoredBridgePrefixes {
 		if strings.HasPrefix(lower, prefix) {
 			return true

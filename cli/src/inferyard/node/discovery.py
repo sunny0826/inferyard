@@ -40,12 +40,14 @@ _IGNORED_IFACE_PREFIXES = (
     "vboxnet",
     "awdl",
     "llw",
-    "vethernet",
 )
+_IGNORED_VETHERNET_TOKENS = ("wsl", "default switch", "dockernat", "nat")
 
 
 def _is_virtual_bridge(name: str) -> bool:
     lowered = name.strip().lower()
+    if lowered.startswith("vethernet"):
+        return any(token in lowered for token in _IGNORED_VETHERNET_TOKENS)
     return any(lowered.startswith(prefix) for prefix in _IGNORED_IFACE_PREFIXES)
 
 
@@ -213,12 +215,12 @@ def fetch_pair_info(
 
     normalized = normalize_pair_code(code)
     parsed_hubs = [parse_hub(item) for item in hubs]
-    udp_Found = discover_hub_lan(
+    udp_found = discover_hub_lan(
         normalized, timeout=min(0.45, timeout), targets=parsed_hubs
     )
-    if udp_Found is not None:
-        merged = list(hubs) + [a for a in udp_Found[0] if a not in hubs]
-        return merged, udp_Found[1]
+    if udp_found is not None:
+        merged = list(hubs) + [a for a in udp_found[0] if a not in hubs]
+        return merged, udp_found[1]
 
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     for raw_hub, (host, port) in zip(hubs, parsed_hubs, strict=False):
