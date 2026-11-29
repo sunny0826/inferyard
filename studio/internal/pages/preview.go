@@ -43,7 +43,6 @@ type previewSession struct {
 	speedMissingTiming  bool
 	local               *previewLocalTask
 	polystrataReqs      map[string]core.PolystrataSetupRequest
-	nodeUX              *previewNodeUXState
 	dsInput             string
 	dsSwitch            bool
 	dsCheck             bool
@@ -92,8 +91,8 @@ func newPreviewSession(ctx context.Context) *previewSession {
 		accentMode:   core.AccentCobalt,
 		fontSizeMode: core.FontSizeDefault,
 		dsInput:      "http://127.0.0.1:48857",
-		dsSwitch:   true,
-		dsCheck:    true,
+		dsSwitch:     true,
+		dsCheck:      true,
 	}
 	if want := os.Getenv("INFERYARD_DEBUG_SCENE"); want != "" {
 		wantKey := "preview.scene." + want
@@ -257,12 +256,11 @@ func (p *previewSession) loadScene(index int) {
 	p.speedFailureStage, p.speedFailure = "", nil
 	p.details, p.indexes = map[string]*core.RunTaskDetail{}, map[string]*core.ReportIndex{}
 	p.local = nil
-	p.nodeUX = newPreviewNodeUXState()
 	s := previewBase(p.ctx)
 	s.preview, s.shell, s.win = p, p.shell, p.win
 	p.state = s
-	p.initPreviewNodeUXDefault()
 	previewScenes[index].apply(s)
+	p.seedNodeActions()
 	p.syncStateAccent()
 	p.syncStateFontSize()
 	p.syncStateTheme()

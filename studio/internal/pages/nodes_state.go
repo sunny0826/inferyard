@@ -10,6 +10,41 @@ import (
 )
 
 type nodeViewState struct {
+	switcherOpen          bool
+	checking              map[string]bool
+	checkAllBusy          bool
+	configOpen            bool
+	configNodeID          string
+	configNameDraft       string
+	configCleanConfirm    bool
+	removeOpen            bool
+	removeTargetID        string
+	removeCleanCache      bool
+	addDirOpen            bool
+	addDirNodeID          string
+	addDirDraft           string
+	hwExpanded            bool
+	remoteTab             int
+	remoteTabSelected     bool
+	remoteModelSource     string
+	remoteCustomURL       string
+	remoteModelDetails    string
+	remoteEngineDetails   string
+	remoteEngineSelection downloadsUIState
+	remoteStarterSelected map[string]int
+	downloadRequests      map[string]map[string]core.NodeDownloadStartRequest
+	renameNodeFn          func(string, string) (core.NodeRecord, *core.ApiError)
+	probeNodeFn           func(context.Context, string) (core.NodeProbeResult, *core.ApiError)
+	probeAllNodesFn       func(context.Context) ([]core.NodeProbeResult, *core.ApiError)
+	removeNodeFn          func(string, core.NodeRemoveOptions) *core.ApiError
+	addModelRootFn        func(context.Context, string, string) (core.NodeModelRoots, *core.ApiError)
+	removeModelRootFn     func(context.Context, string, string) (core.NodeModelRoots, *core.ApiError)
+	startDownloadFn       func(context.Context, string, core.NodeDownloadStartRequest) (core.RemoteDownloadTask, *core.ApiError)
+	cancelDownloadFn      func(context.Context, string, string) (core.RemoteDownloadTask, *core.ApiError)
+	deleteAssetFn         func(context.Context, string, string, string) *core.ApiError
+	refreshNodeAssetsFn   func(context.Context, string) (core.AssetsState, *core.ApiError)
+	scheduleNodeProbeFn   func(func())
+
 	snapshots              []core.NodeSnapshot
 	activeID               string
 	tunnels                []remote.TunnelInfo
@@ -104,19 +139,28 @@ func (s *viewState) reportSummaries() []core.UnifiedReportSummary {
 }
 
 func (s *viewState) activeNode() core.NodeSnapshot {
-	activeID := s.nodes.activeID
-	if activeID == "" {
-		activeID = core.LocalNodeID
-	}
-	for _, snapshot := range s.nodes.snapshots {
-		if snapshot.Record.NodeID == activeID {
-			return snapshot
+	if s.nodes.activeID != "" {
+		if node, ok := s.findNode(s.nodes.activeID); ok {
+			return node
 		}
 	}
-	return core.NodeSnapshot{
-		Record: core.NodeRecord{NodeID: core.LocalNodeID, DisplayName: core.LocalNodeID, Transport: core.NodeTransportLocal},
-		Online: true,
+	node, _ := s.findNode(core.LocalNodeID)
+	return node
+}
+
+func (s *viewState) findNode(nodeID string) (core.NodeSnapshot, bool) {
+	for _, node := range s.nodes.snapshots {
+		if node.Record.NodeID == nodeID {
+			return node, true
+		}
 	}
+	if nodeID == core.LocalNodeID {
+		return core.NodeSnapshot{
+			Record: core.NodeRecord{NodeID: core.LocalNodeID, DisplayName: core.LocalNodeID, Transport: core.NodeTransportLocal},
+			Online: true, DeviceSnapshot: s.device, Services: s.managedServices,
+		}, true
+	}
+	return core.NodeSnapshot{}, false
 }
 
 func (s *viewState) remoteView() bool {

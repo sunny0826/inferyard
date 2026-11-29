@@ -110,10 +110,10 @@ func TestPreviewSwitcherPopoverManagementAndRemoteLibrary(t *testing.T) {
 	// Advance virtual clock so seeded remote download completes and lands in installed models.
 	p.advance(5 * time.Second)
 	tt.Frame()
-	winAssets := p.nodeUX.assets[previewWinNodeID]
-	if len(winAssets.Downloads) != 0 || len(winAssets.Models) != 2 {
-		t.Fatalf("expected seeded remote download to complete into installed models: dl=%d models=%d",
-			len(winAssets.Downloads), len(winAssets.Models))
+	win, _ := p.state.findNode(previewWinNodeID)
+	winAssets := nodeAssetScan(win)
+	if activeNodeDownloadCount(win) != 0 || len(winAssets.Models) != 2 {
+		t.Fatalf("expected seeded remote download to complete: tasks=%+v models=%+v", win.Downloads, winAssets.Models)
 	}
 
 	// Switch to remote Models tab, add a remote model directory, and verify VRAM fit badges.
@@ -124,17 +124,20 @@ func TestPreviewSwitcherPopoverManagementAndRemoteLibrary(t *testing.T) {
 	}
 	click(t, tt, "添加远端模型目录")
 	tt.Frame()
+	p.state.nodes.addDirDraft = `E:\LLM-Models`
+	tt.Frame()
 	click(t, tt, "添加目录")
 	tt.Frame()
-	if len(winAssets.ExtraRoots) != 1 || !tt.HasText(`E:\LLM-Models`) {
-		t.Fatalf("expected added remote model root: %+v", winAssets.ExtraRoots)
+	win, _ = p.state.findNode(previewWinNodeID)
+	if len(win.Record.ExtraModelsRoots) != 1 || !tt.HasText(`E:\LLM-Models`) {
+		t.Fatalf("expected added remote model root: %+v", win.Record.ExtraModelsRoots)
 	}
 
 	// Open top-left machine switcher popover -> inspect, probe, and remove machines directly inside popover.
 	click(t, tt, "可用机器")
 	tt.Frame()
-	if !p.nodeUX.switcherOpen || !tt.HasText("已接入机器") || !tt.HasText("3/4 在线") {
-		t.Fatalf("expected rich switcher popover open with 4 machines: open=%v texts=%v", p.nodeUX.switcherOpen, tt.Texts())
+	if !p.state.nodes.switcherOpen || !tt.HasText("已接入机器") || !tt.HasText("3/4 在线") {
+		t.Fatalf("expected rich switcher popover open with 4 machines: open=%v texts=%v", p.state.nodes.switcherOpen, tt.Texts())
 	}
 	if _, hasLocalDelete := tt.AccessByRole(ui.RoleButton, "删除机器 · Mac M3 Max"); hasLocalDelete {
 		t.Fatal("local machine must not expose delete button in switcher popover")
@@ -143,17 +146,17 @@ func TestPreviewSwitcherPopoverManagementAndRemoteLibrary(t *testing.T) {
 	// Open offline Lab-H100 configuration drawer from popover -> verify cached 2x H100 snapshot + rename.
 	click(t, tt, "查看机器配置 · Lab-H100")
 	tt.Frame()
-	if !p.nodeUX.configOpen || !tt.HasText("2× NVIDIA H100 PCIe") || !tt.HasText("inferyard agent run") {
+	if !p.state.nodes.configOpen || !tt.HasText("2× NVIDIA H100 PCIe") || !tt.HasText("inferyard agent run") {
 		t.Fatalf("expected offline cached dual-H100 config drawer: %v", tt.Texts())
 	}
-	p.nodeUX.configNameDraft = "Cluster-H100"
+	p.state.nodes.configNameDraft = "Cluster-H100"
 	tt.Frame()
 	click(t, tt, "保存名称")
 	tt.Frame()
 	if !tt.HasText("Cluster-H100 · 机器配置") {
 		t.Fatalf("expected renamed machine title in config drawer: %v", tt.Texts())
 	}
-	p.nodeUX.configOpen = false
+	p.state.nodes.configOpen = false
 	tt.Frame()
 
 	// Re-open switcher popover -> probe offline Cluster-H100 -> recovers online (4/4 online).
@@ -162,7 +165,7 @@ func TestPreviewSwitcherPopoverManagementAndRemoteLibrary(t *testing.T) {
 	click(t, tt, "检查在线状态 · Cluster-H100")
 	p.advance(500 * time.Millisecond)
 	tt.Frame()
-	h100, ok := p.findPreviewNode(previewCloudNodeID)
+	h100, ok := p.state.findNode(previewCloudNodeID)
 	if !ok || !h100.Online || !tt.HasText("4/4 在线") {
 		t.Fatalf("expected Cluster-H100 to recover online inside popover: node=%+v texts=%v", h100, tt.Texts())
 	}
@@ -170,7 +173,7 @@ func TestPreviewSwitcherPopoverManagementAndRemoteLibrary(t *testing.T) {
 	// Remove active machine (Win-RTX4090) from popover -> warns about active tunnel and falls back to Local.
 	click(t, tt, "删除机器 · Win-RTX4090")
 	tt.Frame()
-	if !p.nodeUX.removeOpen || !tt.HasText("将立即断开 1 个活跃的本地映射端口。") {
+	if !p.state.nodes.removeOpen || !tt.HasText("将立即断开 1 个活跃的本地映射端口。") {
 		t.Fatalf("expected remove dialog with tunnel impact: %v", tt.Texts())
 	}
 	click(t, tt, "确认删除")
@@ -183,10 +186,10 @@ func TestPreviewSwitcherPopoverManagementAndRemoteLibrary(t *testing.T) {
 	// Local machine also supports renaming in configuration drawer and updates sidebar switcher immediately.
 	click(t, tt, "当前机器配置")
 	tt.Frame()
-	if !p.nodeUX.configOpen || !tt.HasText("Mac M3 Max · 机器配置") {
+	if !p.state.nodes.configOpen || !tt.HasText("Mac M3 Max · 机器配置") {
 		t.Fatalf("expected local machine config drawer open: %v", tt.Texts())
 	}
-	p.nodeUX.configNameDraft = "Office-Mac"
+	p.state.nodes.configNameDraft = "Office-Mac"
 	tt.Frame()
 	click(t, tt, "保存名称")
 	tt.Frame()
@@ -194,5 +197,44 @@ func TestPreviewSwitcherPopoverManagementAndRemoteLibrary(t *testing.T) {
 		t.Fatalf("expected renamed local machine across drawer and switcher: %v", tt.Texts())
 	}
 
+	assertPreviewHomeClean(t, home)
+}
+
+func TestPreviewRemoteDownloadCanRetryAndCancelInMemory(t *testing.T) {
+	home := isolatePreviewHome(t)
+	p := newPreviewSession(context.Background())
+	p.loadScene(previewSceneIndex(t, "节点 · 远端模型库（推荐与下载）"))
+	s := p.state
+	node := s.activeNode()
+	req, ok := remoteCustomModelRequest("https://huggingface.co/Qwen/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q8_0.gguf", core.DownloadSourceModelScope)
+	if !ok || req.Source != core.DownloadSourceHuggingFace {
+		t.Fatalf("remote source did not follow the URL: %+v", req)
+	}
+	req.TotalBytes = 3 << 30
+	p.failNext = true
+	s.requestNodeDownload(node, req, nil)
+	node = s.activeNode()
+	failed := node.Downloads[len(node.Downloads)-1]
+	retry, ok := s.nodeDownloadRetryRequest(node, failed)
+	if failed.State != "failed" || !ok || !retry.Resume || retry.SourceURL != req.SourceURL {
+		t.Fatalf("failed transfer cannot be retried with the same source: task=%+v request=%+v", failed, retry)
+	}
+	s.requestNodeDownload(node, retry, nil)
+	p.advance(700 * time.Millisecond)
+	node = s.activeNode()
+	active := node.Downloads[len(node.Downloads)-1]
+	if active.State != "downloading" || active.DownloadedBytes == 0 {
+		t.Fatalf("retry did not advance on the virtual clock: %+v", active)
+	}
+	s.cancelRemoteDownload(node, active.TaskID)
+	p.advance(5 * time.Second)
+	node = s.activeNode()
+	cancelled := node.Downloads[len(node.Downloads)-1]
+	if cancelled.State != "cancelled" || cancelled.DownloadedBytes != active.DownloadedBytes {
+		t.Fatalf("cancelled transfer kept progressing: %+v", cancelled)
+	}
+	if remoteModelInstalled(nodeAssetScan(node), req.Title) {
+		t.Fatal("cancelled download appeared in installed model assets")
+	}
 	assertPreviewHomeClean(t, home)
 }

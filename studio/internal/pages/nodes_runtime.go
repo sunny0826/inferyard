@@ -3,8 +3,10 @@ package pages
 import (
 	"context"
 	"strings"
+	"time"
 
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/l10n"
 	"inferyard/studio/internal/remote"
 )
 
@@ -41,6 +43,8 @@ func (s *viewState) ingestNodeEvents(events []core.Event) {
 		switch event.Type {
 		case "node.pairing_requested":
 			s.nodes.addOpen = true
+			sync = true
+		case "node.download.updated":
 			sync = true
 		case "remote_report.imported":
 			sync, syncReports = true, true
@@ -85,7 +89,9 @@ func (s *viewState) selectViewNode(nodeID string) {
 		return
 	}
 	s.nodes.activeID = nodeID
-	s.nodes.catalogNodeID = ""
+	s.nodes.catalog, s.nodes.catalogNodeID = nil, ""
+	s.nodes.remoteCustomURL = ""
+	s.nodes.remoteModelDetails, s.nodes.remoteEngineDetails = "", ""
 	s.nodes.serviceFormOpen = false
 	s.nodes.serviceModel, s.nodes.serviceEngine, s.nodes.serviceContext, s.nodes.servicePort = "", "", "", ""
 	s.nodes.benchmarkFormOpen = false
@@ -223,4 +229,198 @@ func (s *viewState) nodeContext() context.Context {
 		return s.ctx
 	}
 	return context.Background()
+}
+
+func (s *viewState) currentTime() time.Time {
+	if clock, ok := s.preview.(previewClockMode); ok {
+		return clock.now()
+	}
+	return time.Now()
+}
+
+const nodeReconnectCommand = "inferyard agent run"
+
+func (s *viewState) nodeCopyTime(command string) time.Time {
+	if command == nodeReconnectCommand {
+		return s.currentTime()
+	}
+	return time.Now()
+}
+
+func (s *viewState) saveNodeName(nodeID string) {
+	name := strings.TrimSpace(s.nodes.configNameDraft)
+	if name == "" || s.busy {
+		return
+	}
+	rename := s.nodes.renameNodeFn
+	if rename == nil && s.service != nil {
+		rename = s.service.RenameNode
+	}
+	if rename == nil {
+		return
+	}
+	s.performRemoteAction("rename-node", func() (string, *core.ApiError) {
+		record, err := rename(nodeID, name)
+		if err != nil {
+			return "", err
+		}
+		s.updateView(func() {
+			s.syncNodeState()
+			s.refreshUnifiedReports()
+			for i := range s.nodes.snapshots {
+				if s.nodes.snapshots[i].Record.NodeID == nodeID {
+					s.nodes.snapshots[i].Record.DisplayName = record.DisplayName
+				}
+			}
+			for i := range s.nodes.tunnels {
+				if s.nodes.tunnels[i].NodeID == nodeID {
+					s.nodes.tunnels[i].NodeName = record.DisplayName
+				}
+			}
+			for i := range s.nodes.unifiedReports {
+				if s.nodes.unifiedReports[i].NodeID == nodeID {
+					s.nodes.unifiedReports[i].NodeName = record.DisplayName
+				}
+			}
+			if s.nodes.configNodeID == nodeID {
+				s.nodes.configNameDraft = record.DisplayName
+			}
+		})
+		return l10n.TRf("nodes.toast.renamed", "name", record.DisplayName), nil
+	})
+}
+
+func (s *viewState) checkNode(nodeID string) {
+	s.probeNodes(nodeID, false)
+}
+
+func (s *viewState) checkAllNodes() {
+	s.probeNodes("", false)
+}
+
+func (s *viewState) probeNodes(nodeID string, rescan bool) {
+	if s.busy || s.nodes.checkAllBusy || (nodeID == "" && len(s.nodes.checking) != 0) || s.nodeChecking(nodeID) {
+		return
+	}
+	probe, probeAll := s.nodes.probeNodeFn, s.nodes.probeAllNodesFn
+	refreshAssets := s.nodes.refreshNodeAssetsFn
+	if s.service != nil {
+		if probe == nil {
+			probe = s.service.ProbeNode
+		}
+		if probeAll == nil {
+			probeAll = s.service.ProbeAllNodes
+		}
+		if refreshAssets == nil {
+			refreshAssets = s.service.RefreshNodeAssets
+		}
+	}
+	if (nodeID == "" && probeAll == nil) || (nodeID != "" && probe == nil) {
+		return
+	}
+	if nodeID == "" {
+		s.nodes.checkAllBusy = true
+	} else {
+		if s.nodes.checking == nil {
+			s.nodes.checking = make(map[string]bool)
+		}
+		s.nodes.checking[nodeID] = true
+	}
+	node, _ := s.findNode(nodeID)
+	run := func() (string, *core.ApiError) {
+		defer s.updateView(func() {
+			s.nodes.checkAllBusy = false
+			delete(s.nodes.checking, nodeID)
+			s.syncNodeState()
+			s.syncCachedRemoteReportStates()
+		})
+		if nodeID == "" {
+			results, err := probeAll(s.nodeContext())
+			if err != nil {
+				return "", err
+			}
+			online, localChecked := 0, false
+			for _, result := range results {
+				localChecked = localChecked || result.NodeID == core.LocalNodeID
+				if result.Online {
+					online++
+				}
+			}
+			total := len(results)
+			if !localChecked {
+				total++
+				if probe != nil {
+					_, _ = probe(s.nodeContext(), core.LocalNodeID)
+				}
+				online++
+			}
+			return l10n.TRf("nodes.popover.checked_all", "online", online, "total", total), nil
+		}
+		result, err := probe(s.nodeContext(), nodeID)
+		if err != nil {
+			return "", err
+		}
+		name := nodeDisplayName(node)
+		if !result.Online {
+			return l10n.TRf("nodes.toast.offline", "node", name), nil
+		}
+		if rescan && refreshAssets != nil {
+			if _, err := refreshAssets(s.nodeContext(), nodeID); err != nil {
+				return "", err
+			}
+			return l10n.TRf("nodes.lib.toast.rescanned", "node", name), nil
+		}
+		if result.LatencyMS != nil {
+			return l10n.TRf("nodes.toast.online_ms", "node", name, "ms", *result.LatencyMS), nil
+		}
+		return l10n.TRf("nodes.toast.online", "node", name), nil
+	}
+	if s.nodes.scheduleNodeProbeFn != nil {
+		s.nodes.scheduleNodeProbeFn(func() {
+			message, err := run()
+			if err != nil {
+				s.failure, s.failurePage = err, s.selected
+			} else {
+				s.enqueueStatusToast(message)
+			}
+		})
+		return
+	}
+	s.performRemoteAction("probe-nodes", run)
+}
+
+func (s *viewState) confirmRemoveNode(nodeID string, cleanCache bool) {
+	node, ok := s.findNode(nodeID)
+	if !ok || nodeID == core.LocalNodeID || s.busy {
+		return
+	}
+	remove := s.nodes.removeNodeFn
+	if remove == nil && s.service != nil {
+		remove = s.service.RemoveNodeWithOptions
+	}
+	if remove == nil {
+		return
+	}
+	opts := core.NodeRemoveOptions{CleanCachedReports: cleanCache}
+	s.performRemoteAction("remove-node", func() (string, *core.ApiError) {
+		if err := remove(nodeID, opts); err != nil {
+			return "", err
+		}
+		s.updateView(func() {
+			s.nodes.removeOpen = false
+			s.nodes.removeTargetID = ""
+			if s.nodes.configNodeID == nodeID {
+				s.nodes.configOpen = false
+				s.nodes.configNodeID = ""
+			}
+			delete(s.nodes.downloadRequests, nodeID)
+			delete(s.nodes.remoteStarterSelected, nodeID)
+			if s.nodes.activeID == nodeID {
+				s.selectViewNode(core.LocalNodeID)
+			}
+			s.syncNodeState()
+			s.refreshUnifiedReports()
+		})
+		return l10n.TRf("nodes.toast.removed", "node", nodeDisplayName(node)), nil
+	})
 }

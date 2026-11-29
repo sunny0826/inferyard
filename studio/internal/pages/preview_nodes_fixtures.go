@@ -9,76 +9,11 @@ import (
 	"time"
 
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/l10n"
+	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/remote"
 )
 
 const previewROCmNodeID = "node-linux-rocm"
-
-type previewNodeProbeMeta struct {
-	LatencyMS   *int
-	CheckedAt   time.Time
-	LastError   *core.ApiError
-	Autostart   *bool
-	NetworkHint string
-	SourceAddr  string
-}
-
-type previewRemoteDownloadTask struct {
-	ID              string
-	Title           string
-	Kind            string // "model" | "engine"
-	Format          string
-	Source          string // "modelscope" | "huggingface" | "github"
-	State           string // "downloading" | "failed"
-	DownloadedBytes int64
-	TotalBytes      int64
-	RateBytesPerSec float64
-}
-
-type previewRemoteNodeAssets struct {
-	RootPath        string
-	ExtraRoots      []string
-	DiskFreeBytes   int64
-	VRAMBytes       int64
-	RAMBytes        int64
-	Models          []core.ModelAsset
-	Engines         []core.EngineAsset
-	Downloads       []previewRemoteDownloadTask
-	StarterSelected int
-}
-
-type previewNodeUXState struct {
-	switcherOpen     bool
-	localCustomName  string
-	checking         map[string]bool
-	checkAllBusy     bool
-	probeMeta        map[string]previewNodeProbeMeta
-	configOpen       bool
-	configNodeID     string
-	configNameDraft  string
-	removeOpen       bool
-	removeTargetID   string
-	removeCleanCache bool
-	addDirOpen       bool
-	addDirNodeID     string
-	addDirDraft      string
-	hwExpanded       bool
-	remoteTab        int
-	modelSource      string
-	customURL        string
-	nextTaskSeq      int
-	assets           map[string]*previewRemoteNodeAssets
-}
-
-func newPreviewNodeUXState() *previewNodeUXState {
-	return &previewNodeUXState{
-		checking:    map[string]bool{},
-		probeMeta:   map[string]previewNodeProbeMeta{},
-		modelSource: core.DownloadSourceModelScope,
-		assets:      map[string]*previewRemoteNodeAssets{},
-	}
-}
 
 const previewSnapshotWin4090 = `{
 	"hardware": {
@@ -281,78 +216,9 @@ const previewSnapshotLinuxROCm = `{
 	}
 }`
 
-func (p *previewSession) initPreviewNodeUXDefault() {
-	if p == nil || p.nodeUX == nil {
-		return
-	}
-	autoTrue, autoFalse := true, false
-	latWin, latROCm := 6, 24
-	p.nodeUX.probeMeta[previewWinNodeID] = previewNodeProbeMeta{
-		LatencyMS: &latWin, Autostart: &autoTrue, NetworkHint: "LAN", SourceAddr: "192.168.1.42:48860",
-	}
-	p.nodeUX.probeMeta[previewCloudNodeID] = previewNodeProbeMeta{
-		Autostart: &autoTrue, NetworkHint: "Tailscale", SourceAddr: "100.84.1.18:48860",
-	}
-	p.nodeUX.probeMeta[previewROCmNodeID] = previewNodeProbeMeta{
-		LatencyMS: &latROCm, Autostart: &autoFalse, SourceAddr: "ssh ubuntu@10.0.4.12",
-	}
-	p.nodeUX.assets[previewWinNodeID] = &previewRemoteNodeAssets{
-		RootPath:      `D:\InferYard\workspace\models`,
-		DiskFreeBytes: 442918502400,
-		VRAMBytes:     24 << 30,
-		RAMBytes:      64 << 30,
-		Models: []core.ModelAsset{
-			{Name: "Qwen3-32B-Q4_K_M.gguf", Format: "gguf", Available: true, SizeBytes: previewValue(int64(19864223744)), Path: `D:\InferYard\workspace\models\Qwen3-32B-Q4_K_M.gguf`, Deletable: true},
-		},
-		Engines: []core.EngineAsset{
-			{Name: "PolyStrata (CUDA) · v0.2.21", Family: "polystrata", Path: `D:\InferYard\workspace\engines\polystrata`, Deletable: true},
-			{Name: "llama.cpp (CUDA 12) · b12232", Family: "llama-cpp", Path: `D:\InferYard\workspace\engines\llama-cpp`, Deletable: true},
-		},
-	}
-	p.nodeUX.assets[previewCloudNodeID] = &previewRemoteNodeAssets{
-		RootPath:      "/data/inferyard/models",
-		ExtraRoots:    []string{"/mnt/nvme0/llm-weights"},
-		DiskFreeBytes: 1979120929996,
-		VRAMBytes:     160 << 30,
-		RAMBytes:      512 << 30,
-		Models: []core.ModelAsset{
-			{Name: "Qwen3-32B-Q8_0.gguf", Format: "gguf", Available: true, SizeBytes: previewValue(int64(34896609280)), Path: "/data/inferyard/models/Qwen3-32B-Q8_0.gguf", Deletable: true},
-		},
-		Engines: []core.EngineAsset{
-			{Name: "vLLM (CUDA) · 0.31.0", Family: "vllm", Path: "/data/inferyard/engines/vllm", Deletable: true},
-		},
-	}
-	p.nodeUX.assets[previewROCmNodeID] = &previewRemoteNodeAssets{
-		RootPath:      "/home/ubuntu/.inferyard/workspace/models",
-		DiskFreeBytes: 312459264000,
-		VRAMBytes:     24 << 30,
-		RAMBytes:      64 << 30,
-		Models:        []core.ModelAsset{},
-		Engines: []core.EngineAsset{
-			{Name: "llama.cpp (ROCm) · b12232", Family: "llama-cpp", Path: "/home/ubuntu/.inferyard/workspace/engines/llama-cpp", Deletable: true},
-		},
-	}
-}
-
-func (p *previewSession) ensureRemoteAssets(node core.NodeSnapshot) *previewRemoteNodeAssets {
-	if p.nodeUX.assets[node.Record.NodeID] != nil {
-		return p.nodeUX.assets[node.Record.NodeID]
-	}
-	root := "/var/lib/inferyard/models"
-	if strings.EqualFold(node.Record.OS, "windows") {
-		root = `C:\InferYard\workspace\models`
-	}
-	created := &previewRemoteNodeAssets{RootPath: root, DiskFreeBytes: 200 << 30, VRAMBytes: 16 << 30, RAMBytes: 32 << 30}
-	p.nodeUX.assets[node.Record.NodeID] = created
-	return created
-}
-
 func seedPreviewNodeFleet(s *viewState) {
 	seedPreviewNodes(s)
-	now := time.Now()
-	if p, ok := s.preview.(*previewSession); ok {
-		now = p.now()
-	}
+	now := s.currentTime()
 	pairedROCm := time.Date(2026, 11, 20, 14, 30, 0, 0, time.UTC)
 	seenROCm := now.Add(-2 * time.Minute)
 	capturedROCm := "2026-11-29 01:55 UTC"
@@ -362,10 +228,14 @@ func seedPreviewNodeFleet(s *viewState) {
 			OS: "linux", Arch: "amd64", Platform: "linux/amd64", CLIVersion: "0.0.19",
 			HardwareSummary: "Ubuntu 24.04 · RX 7900 XTX 24GB", Transport: core.NodeTransportSSH,
 			SSHCommandSafe: "ssh ubuntu@10.0.4.12", PairedAt: pairedROCm, LastSeenAt: &seenROCm,
+			AutostartInstalled: previewValue(false),
 		},
 		Online:         true,
+		LatencyMS:      previewValue(24),
 		DeviceSnapshot: core.DeviceResponse{Snapshot: json.RawMessage(previewSnapshotLinuxROCm), CapturedAt: &capturedROCm},
 	}
+	setPreviewNodeAssets(&rocmNode, "/home/ubuntu/.inferyard/workspace/models", 312459264000, nil, nil,
+		[]inferyard.ScannedEngine{{Path: "/home/ubuntu/.inferyard/workspace/engines/llama-cpp/llama-server"}})
 	s.nodes.snapshots = append(s.nodes.snapshots, rocmNode)
 	s.nodes.tunnels = []remote.TunnelInfo{{
 		TunnelID: "tunnel-win", NodeID: previewWinNodeID, NodeName: "Win-RTX4090",
@@ -383,19 +253,17 @@ func previewNodeRemoteLibraryScene(s *viewState) {
 	seedPreviewNodeFleet(s)
 	s.nodes.activeID = previewWinNodeID
 	s.selected = "library"
-	if p, ok := s.preview.(*previewSession); ok && p.nodeUX != nil {
-		p.nodeUX.remoteTab = libraryTabRecommended
-		if os.Getenv("INFERYARD_DEBUG_REMOTE_TAB") == "models" {
-			p.nodeUX.remoteTab = libraryTabModels
-		}
-		if os.Getenv("INFERYARD_DEBUG_SWITCHER_OPEN") == "1" {
-			p.nodeUX.switcherOpen = true
-		}
-		winAssets := p.ensureRemoteAssets(s.activeNode())
-		winAssets.Downloads = []previewRemoteDownloadTask{{
-			ID: "remote-dl-seed", Title: "Qwen3-14B-Q4_K_M.gguf", Kind: "model", Format: "gguf",
-			Source: core.DownloadSourceModelScope, State: "downloading",
-			DownloadedBytes: 3428843520, TotalBytes: 9019431321, RateBytesPerSec: 68.4 * 1048576,
+	s.nodes.remoteTab, s.nodes.remoteTabSelected = libraryTabRecommended, true
+	if os.Getenv("INFERYARD_DEBUG_REMOTE_TAB") == "models" {
+		s.nodes.remoteTab = libraryTabModels
+	}
+	s.nodes.switcherOpen = os.Getenv("INFERYARD_DEBUG_SWITCHER_OPEN") == "1"
+	if p, ok := s.preview.(*previewSession); ok {
+		win := s.previewNodeSnapshot(previewWinNodeID)
+		win.Downloads = []core.RemoteDownloadTask{{
+			TaskID: "remote-dl-seed", Title: "Qwen3-14B-Q4_K_M.gguf", Kind: "model", Format: "gguf",
+			Source: core.DownloadSourceModelScope, State: "downloading", StartedAt: p.timestamp(),
+			DownloadedBytes: 3428843520, TotalBytes: 9019431321, BytesPerSecond: 68.4 * 1048576,
 		}}
 		p.scheduleRemoteDownloadTick(previewWinNodeID, "remote-dl-seed")
 	}
@@ -405,63 +273,60 @@ func previewNodeConfigDrawerScene(s *viewState) {
 	seedPreviewNodeFleet(s)
 	s.nodes.activeID = previewWinNodeID
 	s.selected = "library"
-	if p, ok := s.preview.(*previewSession); ok && p.nodeUX != nil {
-		p.openPreviewNodeConfig(previewCloudNodeID)
-	}
+	s.openNodeConfig(previewCloudNodeID)
 }
 
-func (p *previewSession) scheduleRemoteDownloadTick(nodeID, taskID string) {
-	if p == nil || p.nodeUX == nil {
-		return
+func setPreviewNodeAssets(node *core.NodeSnapshot, root string, free int64, extra []string, models []inferyard.ScannedModel, engines []inferyard.ScannedEngine) {
+	node.Record.ModelsRoot, node.Record.ExtraModelsRoots = root, extra
+	if models == nil {
+		models = []inferyard.ScannedModel{}
 	}
-	p.after("remote-dl-"+nodeID+"-"+taskID, 700*time.Millisecond, func() {
-		assets := p.nodeUX.assets[nodeID]
-		if assets == nil {
-			return
+	if engines == nil {
+		engines = []inferyard.ScannedEngine{}
+	}
+	var total int64
+	for _, model := range models {
+		if model.SizeBytes != nil {
+			total += *model.SizeBytes
 		}
-		for i := range assets.Downloads {
-			dl := &assets.Downloads[i]
-			if dl.ID != taskID || dl.State != "downloading" {
-				continue
-			}
-			step := max(int64(512<<20), dl.TotalBytes/5)
-			dl.DownloadedBytes += step
-			if dl.DownloadedBytes < dl.TotalBytes {
-				p.scheduleRemoteDownloadTick(nodeID, taskID)
-				return
-			}
-			finished := *dl
-			assets.Downloads = append(assets.Downloads[:i], assets.Downloads[i+1:]...)
-			p.completeRemoteDownload(nodeID, finished)
-			return
-		}
-	})
+	}
+	scan := inferyard.AssetScan{
+		Definition: inferyard.AssetScanDefinition, Models: models, Engines: engines, TotalModelBytes: &total,
+		Roots: []inferyard.ScannedRoot{{Path: root, Kind: "models", DiskUsageBytes: total, DiskFreeBytes: &free}},
+	}
+	for _, dir := range extra {
+		scan.Roots = append(scan.Roots, inferyard.ScannedRoot{Path: dir, Kind: "models"})
+	}
+	updatePreviewAssetSnapshot(node, scan)
+	node.AssetsSnapshot.CapturedAt = node.DeviceSnapshot.CapturedAt
 }
 
-func (p *previewSession) completeRemoteDownload(nodeID string, task previewRemoteDownloadTask) {
-	assets := p.nodeUX.assets[nodeID]
-	if assets == nil {
-		return
+func updatePreviewAssetSnapshot(node *core.NodeSnapshot, scan inferyard.AssetScan) {
+	raw, err := json.Marshal(scan)
+	if err != nil {
+		panic(err)
 	}
+	parsed, err := inferyard.ParseAssetScan(raw)
+	if err != nil {
+		panic(err)
+	}
+	node.AssetsSnapshot.Snapshot = raw
+	node.AssetsSnapshot.Parsed = &parsed
+}
+
+func (s *viewState) previewNodeSnapshot(nodeID string) *core.NodeSnapshot {
+	for i := range s.nodes.snapshots {
+		if s.nodes.snapshots[i].Record.NodeID == nodeID {
+			return &s.nodes.snapshots[i]
+		}
+	}
+	return nil
+}
+
+func previewRemoteAssetPath(node *core.NodeSnapshot, root, name string) string {
 	sep := "/"
-	if strings.Contains(assets.RootPath, `\`) {
+	if nodeUsesWindowsPaths(*node) {
 		sep = `\`
 	}
-	if task.Kind == "engine" {
-		assets.Engines = append(assets.Engines, core.EngineAsset{
-			Name: task.Title, Family: task.Format, Path: assets.RootPath + sep + task.Title, Deletable: true,
-		})
-	} else {
-		size := task.TotalBytes
-		assets.Models = append(assets.Models, core.ModelAsset{
-			Name: task.Title, Format: task.Format, Available: true, SizeBytes: &size,
-			Path: assets.RootPath + sep + task.Title, Deletable: true,
-		})
-		if assets.DiskFreeBytes > size {
-			assets.DiskFreeBytes -= size
-		}
-	}
-	if node, ok := p.findPreviewNode(nodeID); ok {
-		p.state.enqueueStatusToast(l10n.TRf("preview.nodes.lib.toast.dl_done", "node", nodeDisplayName(node), "name", task.Title))
-	}
+	return strings.TrimRight(root, `/\`) + sep + name
 }
