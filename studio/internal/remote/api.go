@@ -28,9 +28,16 @@ const (
 
 // Control-plane RPC method names (Studio -> Agent).
 const (
-	MethodNodeDeviceCheck   = "node.device_check"
-	MethodNodeAssetsScan    = "node.assets_scan"
-	MethodNodeEngineInstall = "node.engine_install"
+	MethodNodePing           = "node.ping"
+	MethodNodeDeviceCheck    = "node.device_check"
+	MethodNodeAssetsScan     = "node.assets_scan"
+	MethodNodeEngineInstall  = "node.engine_install"
+	MethodNodeModelRootsGet  = "node.model_roots_get"
+	MethodNodeModelRootsSet  = "node.model_roots_set"
+	MethodNodeDownloadStart  = "node.download_start"
+	MethodNodeDownloadList   = "node.download_list"
+	MethodNodeDownloadCancel = "node.download_cancel"
+	MethodNodeAssetDelete    = "node.asset_delete"
 
 	MethodServiceList  = "service.list"
 	MethodServiceStart = "service.start"
@@ -50,15 +57,16 @@ const (
 
 // Control-plane one-way event names.
 const (
-	EventHello          = "hello"
-	EventPing           = "ping"
-	EventPong           = "pong"
-	EventOpenTunnel     = "open_tunnel"
-	EventServiceUpdated = "service.updated"
-	EventServiceExited  = "service.exited"
-	EventJobUpdated     = "job.updated"
-	EventJobProgress    = "job.progress"
-	EventDeviceUpdated  = "device.updated"
+	EventHello           = "hello"
+	EventPing            = "ping"
+	EventPong            = "pong"
+	EventOpenTunnel      = "open_tunnel"
+	EventServiceUpdated  = "service.updated"
+	EventServiceExited   = "service.exited"
+	EventJobUpdated      = "job.updated"
+	EventJobProgress     = "job.progress"
+	EventDeviceUpdated   = "device.updated"
+	EventDownloadUpdated = "download.updated"
 )
 
 // Explicit option-based pairing decisions (must not degrade into bool).

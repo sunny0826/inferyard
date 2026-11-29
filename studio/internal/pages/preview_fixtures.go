@@ -90,6 +90,8 @@ var previewScenes = []struct {
 	{"preview.scene.nodes_pairing_install", previewNodePairingInstallScene},
 	{"preview.scene.nodes_pairing_confirm", previewNodePairingConfirmScene},
 	{"preview.scene.nodes_remote_services", previewNodeRemoteServicesScene},
+	{"preview.scene.nodes_remote_library", previewNodeRemoteLibraryScene},
+	{"preview.scene.nodes_config_drawer", previewNodeConfigDrawerScene},
 	{"preview.scene.nodes_report_compare", previewNodeReportsScene},
 }
 

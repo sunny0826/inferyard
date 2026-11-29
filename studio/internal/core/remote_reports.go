@@ -118,11 +118,19 @@ func (s *Service) remoteSummary(meta RemoteReportImportMeta, report ReportIndex,
 		})
 	}
 	online := false
+	nodeName := meta.NodeName
 	if s.nodes != nil {
 		s.nodes.mu.RLock()
 		runtime := s.nodes.runtimes[meta.NodeID]
+		if name := s.nodes.records[meta.NodeID].DisplayName; name != "" {
+			nodeName = name
+		}
 		s.nodes.mu.RUnlock()
-		online = runtime != nil && snapshotRemoteRuntime(runtime).Online
+		if runtime != nil {
+			runtime.mu.RLock()
+			online = runtime.Online
+			runtime.mu.RUnlock()
+		}
 	}
 	canResume := online && meta.ResumableRunPaths != nil && len(*meta.ResumableRunPaths) == 1 && validRemoteRunPaths(*meta.ResumableRunPaths)
 	rerunPaths := meta.RemoteRunPaths
@@ -132,7 +140,7 @@ func (s *Service) remoteSummary(meta RemoteReportImportMeta, report ReportIndex,
 	canRerun := online && validRemoteRunPaths(rerunPaths)
 	return UnifiedReportSummary{
 		ReportSummary: summary, ReportRef: RemoteReportReference(meta.NodeID, meta.RemoteReportID),
-		NodeID: meta.NodeID, NodeName: meta.NodeName, IsRemote: true,
+		NodeID: meta.NodeID, NodeName: nodeName, IsRemote: true,
 		RemoteReportID: meta.RemoteReportID, VerifiedFromRaw: meta.VerifiedFromRaw,
 		SourceOnline: online, CanResume: canResume, CanRerun: canRerun,
 		RemoteRunPaths: append([]string(nil), meta.RemoteRunPaths...),
@@ -145,6 +153,7 @@ func (s *Service) AllReports() ([]UnifiedReportSummary, *ApiError) {
 		return nil, apiErr
 	}
 	out := make([]UnifiedReportSummary, 0, len(local))
+	localName := s.localNodeName()
 	for _, summary := range local {
 		canResume := false
 		for _, path := range summary.RunPaths {
@@ -152,7 +161,7 @@ func (s *Service) AllReports() ([]UnifiedReportSummary, *ApiError) {
 		}
 		out = append(out, UnifiedReportSummary{
 			ReportSummary: summary, ReportRef: summary.ReportId, NodeID: LocalNodeID,
-			NodeName: LocalNodeID, SourceOnline: true, CanResume: canResume, CanRerun: len(summary.RunIds) > 0,
+			NodeName: localName, SourceOnline: true, CanResume: canResume, CanRerun: len(summary.RunIds) > 0,
 		})
 	}
 	remoteSummaries, remoteErr := s.remoteReportSummaries("")

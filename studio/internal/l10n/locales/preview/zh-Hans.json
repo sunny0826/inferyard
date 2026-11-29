@@ -162,5 +162,7 @@
   "preview.update.error.checksum_mismatch": "安装包 SHA-256 校验未通过，已删除损坏文件。",
   "preview.update.error.install_dir_unwritable": "当前安装目录没有写入权限，可打开安装包手动安装或前往发布页下载。",
   "preview.update.error.network": "无法连接更新服务，请检查网络或代理设置。",
-  "preview.update.toast.completed": "模拟更新已完成并重启到 v{version}"
+  "preview.update.toast.completed": "模拟更新已完成并重启到 v{version}",
+  "preview.scene.nodes_remote_library": "节点 · 远端模型库（推荐与下载）",
+  "preview.scene.nodes_config_drawer": "节点 · 机器配置与离线快照"
 }

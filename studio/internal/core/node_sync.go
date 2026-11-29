@@ -1,10 +1,13 @@
 package core
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"inferyard/studio/internal/remote"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -150,4 +153,132 @@ func (m *NodeManager) syncPeerRuntime(nodeID string) {
 			}
 		}
 	}
+	m.syncNodeLibrary(m.service.ctx, nodeID)
+}
+
+func (m *NodeManager) refreshNodeLibraryAssets(ctx context.Context, nodeID string) {
+	var wg sync.WaitGroup
+	wg.Go(func() { _, _ = m.refreshNodeAssets(ctx, nodeID, false) })
+	_, _ = m.refreshNodeDevice(ctx, nodeID, false)
+	wg.Wait()
+}
+
+func (m *NodeManager) syncNodeLibrary(ctx context.Context, nodeID string) {
+	var wg sync.WaitGroup
+	wg.Go(func() { _, _ = m.getNodeModelRoots(ctx, nodeID) })
+	wg.Go(func() { m.syncNodeDownloads(ctx, nodeID) })
+	m.refreshNodeLibraryAssets(ctx, nodeID)
+	wg.Wait()
+}
+
+func (m *NodeManager) getNodeModelRoots(ctx context.Context, nodeID string) (NodeModelRoots, *ApiError) {
+	var roots NodeModelRoots
+	if err := m.call(ctx, nodeID, remote.MethodNodeModelRootsGet, struct{}{}, &roots); err != nil {
+		return NodeModelRoots{}, err
+	}
+	return roots, m.cacheNodeModelRoots(nodeID, roots)
+}
+
+func (m *NodeManager) cacheNodeModelRoots(nodeID string, roots NodeModelRoots) *ApiError {
+	if !validOpaqueRemotePath(roots.PrimaryRoot) {
+		return Err("remote_rpc_failed")
+	}
+	m.mu.Lock()
+	record, ok := m.records[nodeID]
+	if !ok || record.Revoked {
+		m.mu.Unlock()
+		return Err("not_found")
+	}
+	record.ModelsRoot, record.ExtraModelsRoots = roots.PrimaryRoot, slices.Clone(roots.ExtraRoots)
+	m.records[nodeID] = record
+	err := m.persistLocked()
+	m.mu.Unlock()
+	if err != nil {
+		return Err("internal_error")
+	}
+	m.service.Bus.Publish("node.updated", map[string]any{"node_id": nodeID, "record": record})
+	return nil
+}
+
+func decodeNodeDownload(raw json.RawMessage) (RemoteDownloadTask, error) {
+	var task RemoteDownloadTask
+	if err := decodeNodePayload(raw, []string{"download"}, &task); err != nil {
+		return RemoteDownloadTask{}, err
+	}
+	if task.TaskID == "" {
+		return RemoteDownloadTask{}, errors.New("missing remote download task ID")
+	}
+	return task, nil
+}
+
+func (m *NodeManager) syncNodeDownloads(ctx context.Context, nodeID string) {
+	var raw json.RawMessage
+	if err := m.call(ctx, nodeID, remote.MethodNodeDownloadList, struct{}{}, &raw); err != nil {
+		return
+	}
+	var tasks []RemoteDownloadTask
+	if decodeNodePayload(raw, []string{"downloads"}, &tasks) != nil {
+		return
+	}
+	seen := make(map[string]bool, len(tasks))
+	for _, task := range tasks {
+		if task.TaskID != "" {
+			seen[task.TaskID] = true
+		}
+	}
+	if runtime := m.runtime(nodeID); runtime != nil {
+		runtime.mu.Lock()
+		for _, task := range tasks {
+			if task.TaskID != "" {
+				upsertNodeDownload(runtime, task)
+			}
+		}
+		kept := runtime.Downloads[:0]
+		for _, existing := range runtime.Downloads {
+			if seen[existing.TaskID] || isTerminalRemoteDownload(existing.State) {
+				kept = append(kept, existing)
+			}
+		}
+		runtime.Downloads = kept
+		runtime.mu.Unlock()
+		m.service.Bus.Publish("node.updated", map[string]any{"node_id": nodeID})
+	}
+}
+
+func isTerminalRemoteDownload(state string) bool {
+	return state == "done" || state == "failed" || state == "cancelled"
+}
+
+func (m *NodeManager) updateNodeDownload(nodeID string, task RemoteDownloadTask) {
+	runtime := m.runtime(nodeID)
+	if runtime == nil {
+		return
+	}
+	runtime.mu.Lock()
+	updated, completed := upsertNodeDownload(runtime, task)
+	runtime.mu.Unlock()
+	if updated {
+		m.service.Bus.Publish("node.download.updated", map[string]any{"node_id": nodeID, "download": task})
+	}
+	if completed {
+		go m.refreshNodeLibraryAssets(m.service.ctx, nodeID)
+	}
+}
+
+// An RPC reply may arrive after its progress event. Keep completed tasks and
+// avoid replacing progress with a queued task from the start reply.
+func upsertNodeDownload(runtime *RemoteNodeRuntime, task RemoteDownloadTask) (updated, completed bool) {
+	for i, previous := range runtime.Downloads {
+		if previous.TaskID != task.TaskID {
+			continue
+		}
+		if previous.State != task.State &&
+			(previous.State == "done" || previous.State == "failed" || previous.State == "cancelled" || task.State == "queued") {
+			return false, false
+		}
+		runtime.Downloads[i] = task
+		return true, task.State == "done" && previous.State != "done"
+	}
+	runtime.Downloads = append(runtime.Downloads, task)
+	return true, task.State == "done"
 }

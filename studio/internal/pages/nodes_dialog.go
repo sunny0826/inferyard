@@ -15,6 +15,10 @@ import (
 
 func (s *viewState) nodesDialogs(c *ui.Context) {
 	s.addNodeDialog(c)
+	s.renderNodeConfigDrawer(c)
+	s.renderRemoveNodeDialog(c)
+	s.renderAddRemoteDirDialog(c)
+	s.renderNodeConfigCleanupDialog(c)
 	s.remoteLogDialog(c)
 	s.nodeCleanupDialogs(c)
 }
@@ -337,7 +341,7 @@ func (s *viewState) copyNodeText(c *ui.Context, value string) {
 		return
 	}
 	s.nodes.copiedCommand = value
-	s.nodes.copiedUntil = time.Now().Add(1500 * time.Millisecond)
+	s.nodes.copiedUntil = s.nodeCopyTime(value).Add(1500 * time.Millisecond)
 	if s.preview != nil {
 		s.enqueueStatusToast(tr(c, "nodes.copy_preview"))
 		return

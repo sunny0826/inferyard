@@ -49,14 +49,14 @@ func TestNodeStoreHasNoSecretsAndFiltersCorruption(t *testing.T) {
 	if err := os.WriteFile(path, []byte(`{"version":1,"nodes":[{"node_id":"../bad","transport":"mtls"},{"node_id":"node-ok","transport":"mtls"}]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	records, err := loadNodeStore(path)
-	if err != nil || len(records) != 1 || records["node-ok"].NodeID != "node-ok" {
+	records, name, err := loadNodeStore(path)
+	if err != nil || name != "" || len(records) != 1 || records["node-ok"].NodeID != "node-ok" {
 		t.Fatalf("corrupt records were not filtered: records=%+v err=%v", records, err)
 	}
 	if err := os.WriteFile(path, []byte(`not-json`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if records, err := loadNodeStore(path); err != nil || len(records) != 0 {
+	if records, _, err := loadNodeStore(path); err != nil || len(records) != 0 {
 		t.Fatalf("malformed store must not fail startup: records=%+v err=%v", records, err)
 	}
 }

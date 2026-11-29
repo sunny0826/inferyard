@@ -1,8 +1,13 @@
 import asyncio
+import json
+import os
+import stat
+import time
 from types import SimpleNamespace
 
 import pytest
 
+from inferyard import __version__
 from inferyard.node.rpc import NodeRPC, RPCError
 from tests.helpers import fixture_run
 
@@ -74,3 +79,191 @@ def test_service_stop_is_blocked_while_benchmark_job_is_active(tmp_path):
         asyncio.run(rpc.call("service.stop", {"service_id": "svc-1"}))
     assert caught.value.code == "run_active"
     assert stopped == []
+
+
+def test_node_ping_reflects_autostart_receipt(tmp_path):
+    rpc = NodeRPC(tmp_path, None, None)
+    before = time.time()
+    ping = asyncio.run(rpc.call("node.ping", {}))
+    assert before <= ping.pop("ts") <= time.time()
+    assert ping == {"ok": True, "cli_version": __version__, "autostart_installed": False}
+    (tmp_path / "autostart.json").touch()
+    assert asyncio.run(rpc.call("node.ping", {}))["autostart_installed"] is True
+
+
+def test_model_roots_are_normalized_persisted_and_removable(tmp_path):
+    state = tmp_path / "state"
+    rpc = NodeRPC(state, None, None)
+    primary = rpc.workspace / "models"
+    primary.mkdir()
+    extra = tmp_path / "extra"
+    extra.mkdir()
+    other = tmp_path / "other"
+    other.mkdir()
+
+    assert asyncio.run(rpc.call("node.model_roots_get", {})) == {
+        "primary_root": str(primary), "extra_roots": [],
+    }
+    updated = asyncio.run(rpc.call("node.model_roots_set", {
+        "action": "set",
+        "extra_roots": [str(primary), str(extra), str(other / ".." / extra.name)],
+    }))
+    assert updated == {"primary_root": str(primary), "extra_roots": [str(extra.resolve())]}
+    config = state / "model_roots.json"
+    assert json.loads(config.read_text()) == [str(extra.resolve())]
+    if os.name != "nt":
+        assert stat.S_IMODE(config.stat().st_mode) == 0o600
+
+    reopened = NodeRPC(state, None, None)
+    assert asyncio.run(reopened.call("node.model_roots_get", {})) == updated
+    added = asyncio.run(reopened.call("node.model_roots_set", {
+        "action": "add", "path": str(other),
+    }))
+    assert added["extra_roots"] == [str(extra.resolve()), str(other.resolve())]
+    extra.rmdir()
+    removed = asyncio.run(reopened.call("node.model_roots_set", {
+        "action": "remove", "path": str(other / ".." / extra.name),
+    }))
+    assert removed["extra_roots"] == [str(other.resolve())]
+
+
+def test_model_roots_reject_invalid_edits_without_replacing_config(tmp_path):
+    rpc = NodeRPC(tmp_path / "state", None, None)
+    existing = tmp_path / "existing"
+    existing.mkdir()
+    file = tmp_path / "file"
+    file.touch()
+    asyncio.run(rpc.call("node.model_roots_set", {"action": "add", "path": str(existing)}))
+    for path in ("", "relative", str(tmp_path / "missing"), str(file), str(existing) + "\x00"):
+        for params in (
+            {"action": "add", "path": path},
+            {"action": "set", "extra_roots": [str(existing), path]},
+        ):
+            with pytest.raises(RPCError) as caught:
+                asyncio.run(rpc.call("node.model_roots_set", params))
+            assert caught.value.code == "invalid_params"
+    assert asyncio.run(rpc.call("node.model_roots_get", {}))["extra_roots"] == [
+        str(existing.resolve())
+    ]
+
+
+def test_node_scans_use_model_config_and_honor_explicit_empty_roots(tmp_path, monkeypatch):
+    rpc = NodeRPC(tmp_path / "state", None, None)
+    extra = tmp_path / "extra"
+    extra.mkdir()
+    (extra / "test.gguf").write_bytes(b"GGUF")
+    asyncio.run(rpc.call("node.model_roots_set", {"action": "add", "path": str(extra)}))
+
+    assets = asyncio.run(rpc.call("node.assets_scan", {}))
+    assert assets["definition"] == "asset-scan.v1"
+    assert {root["path"]: root["kind"] for root in assets["roots"]} == {
+        str((rpc.workspace / "models").resolve()): "models",
+        str(extra.resolve()): "models",
+        str((rpc.workspace / "engines").resolve()): "engines",
+    }
+    assert [item["path"] for item in assets["models"]] == [str((extra / "test.gguf").resolve())]
+    empty = asyncio.run(rpc.call("node.assets_scan", {"models_roots": [], "engine_roots": []}))
+    assert empty["roots"] == []
+    assert assets.keys() == empty.keys()
+
+    def inspect(roots, *, model_path, disk_path):
+        return {"roots": roots, "model_path": model_path, "disk_path": disk_path}
+
+    monkeypatch.setattr("inferyard.platforms.device_preflight.inspect_device", inspect)
+    device = asyncio.run(rpc.call("node.device_check", {}))
+    assert device["roots"] == [rpc.workspace / "models", extra.resolve()]
+    assert asyncio.run(rpc.call("node.device_check", {"models_roots": []}))["roots"] == []
+
+
+def test_delete_assets_rejects_links_outside_paths_and_evidence(tmp_path):
+    rpc = NodeRPC(tmp_path / "state", None, None)
+    models = rpc.workspace / "models"
+    models.mkdir()
+    outside = tmp_path / "outside.gguf"
+    outside.touch()
+    evidence = rpc.workspace / "results" / "run"
+    evidence.mkdir(parents=True)
+    (evidence / "manifest.json").touch()
+    model = models / "model.gguf"
+    model.touch()
+    alias = rpc.workspace / "alias"
+    targets = [outside, evidence, rpc.workspace, models / ".." / "models" / model.name]
+    if os.name != "nt":
+        alias.symlink_to(models, target_is_directory=True)
+        link = models / "link.gguf"
+        link.symlink_to(outside)
+        targets += [alias / model.name, link]
+
+    for target in targets:
+        with pytest.raises(RPCError) as caught:
+            asyncio.run(rpc.call("node.asset_delete", {"target": str(target)}))
+        assert caught.value.code == "invalid_params"
+    assert outside.is_file()
+    assert (evidence / "manifest.json").is_file()
+    result = asyncio.run(rpc.call("node.asset_delete", {"target": str(model), "kind": "model"}))
+    assert result == {"deleted": True, "removed": str(model.resolve())}
+    assert not model.exists()
+
+
+def test_delete_managed_model_and_engine_removes_receipted_directory_for_reinstall(tmp_path):
+    rpc = NodeRPC(tmp_path / "state", None, None)
+    managed_model_dir = rpc.workspace / "models" / "qwen-4b"
+    managed_model_dir.mkdir(parents=True)
+    gguf_file = managed_model_dir / "qwen-4b.gguf"
+    gguf_file.write_bytes(b"GGUF")
+    (managed_model_dir / "source.json").write_text('{"definition":"model-source.v3"}')
+
+    removed = asyncio.run(rpc.call("node.asset_delete", {"target": str(gguf_file), "kind": "model"}))
+    assert removed == {"deleted": True, "removed": str(managed_model_dir.resolve())}
+    assert not managed_model_dir.exists()
+
+    managed_engine_dir = rpc.workspace / "engines" / "llama-cpp-b1"
+    bin_dir = managed_engine_dir / "bin"
+    bin_dir.mkdir(parents=True)
+    server = bin_dir / "llama-server"
+    server.write_text("#!/bin/sh\n")
+    (managed_engine_dir / "engine-prepare.json").write_text("{}")
+    if os.name != "nt":
+        real_lib = bin_dir / "libllama.so.0"
+        real_lib.write_bytes(b"ELF")
+        (bin_dir / "libllama.so").symlink_to("libllama.so.0")
+        outside = tmp_path / "outside.so"
+        outside.write_bytes(b"OUT")
+        escape_link = bin_dir / "escape.so"
+        escape_link.symlink_to(outside)
+        with pytest.raises(RPCError) as caught:
+            asyncio.run(rpc.call("node.asset_delete", {"target": str(server), "kind": "engine"}))
+        assert caught.value.code == "invalid_params"
+        assert outside.is_file()
+        escape_link.unlink()
+
+    removed_eng = asyncio.run(rpc.call("node.asset_delete", {"target": str(server), "kind": "engine"}))
+    assert removed_eng == {"deleted": True, "removed": str(managed_engine_dir.resolve())}
+    assert not managed_engine_dir.exists()
+
+
+def test_assets_scan_includes_managed_venv_installation_json_and_delete_removes_dir(tmp_path):
+    rpc = NodeRPC(tmp_path / "state", None, None)
+    mlx_dir = rpc.workspace / "engines" / "mlx-lm-0.25.0"
+    venv_bin = mlx_dir / "venv" / ("Scripts" if os.name == "nt" else "bin")
+    venv_bin.mkdir(parents=True)
+    exe = venv_bin / ("python.exe" if os.name == "nt" else "python3")
+    base_python = tmp_path / "base-python"
+    base_python.write_text("#!/bin/sh\n")
+    if os.name != "nt":
+        base_python.chmod(0o755)
+        exe.symlink_to(base_python)
+    else:
+        exe.write_text("#!/bin/sh\n")
+    inst = mlx_dir / "installation.json"
+    inst.write_text(json.dumps({"family": "mlx-lm", "executable": str(exe)}))
+
+    assets = asyncio.run(rpc.call("node.assets_scan", {}))
+    assert assets["definition"] == "asset-scan.v1"
+    assert [item["path"] for item in assets["engines"]] == [str(inst.resolve())]
+    assert assets["engines"][0]["receipt"] == str(inst.resolve())
+
+    removed = asyncio.run(rpc.call("node.asset_delete", {"target": str(inst), "kind": "engine"}))
+    assert removed == {"deleted": True, "removed": str(mlx_dir.resolve())}
+    assert not mlx_dir.exists()
+    assert base_python.is_file()

@@ -4,10 +4,12 @@ package pages
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"time"
 
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/remote"
 )
 
@@ -18,27 +20,75 @@ const (
 )
 
 func seedPreviewNodes(s *viewState) {
+	pairedBase := time.Date(2026, 11, 18, 9, 20, 0, 0, time.UTC)
+	now := s.currentTime()
+	winSeen := now.Add(-20 * time.Second)
+	h100Seen := now.Add(-2 * time.Hour)
+	macCaptured := "2026-11-29 01:58 UTC"
+	winCaptured := "2026-11-29 01:58 UTC"
+	h100Captured := "2026-11-28 23:50 UTC"
+
 	local := core.NodeSnapshot{
-		Record: core.NodeRecord{NodeID: core.LocalNodeID, DisplayName: "Mac M3 Max", OS: "darwin", Arch: "arm64", Platform: "darwin/arm64", HardwareSummary: "macOS · M3 Max 48GB", Transport: core.NodeTransportLocal},
-		Online: true, Services: s.managedServices,
+		Record: core.NodeRecord{
+			NodeID: core.LocalNodeID, DisplayName: "Mac M3 Max", Hostname: "macbook-pro-m3max",
+			OS: "darwin", Arch: "arm64", Platform: "darwin/arm64", CLIVersion: core.Version,
+			HardwareSummary: "macOS · M3 Max 48GB", Transport: core.NodeTransportLocal,
+		},
+		Online:   true,
+		Services: s.managedServices,
+		DeviceSnapshot: core.DeviceResponse{
+			Snapshot:   json.RawMessage(previewSnapshotMac48),
+			CapturedAt: &macCaptured,
+		},
 	}
 	win := core.NodeSnapshot{
-		Record: core.NodeRecord{NodeID: previewWinNodeID, DisplayName: "Win-RTX4090", OS: "windows", Arch: "amd64", Platform: "windows/amd64", HardwareSummary: "Windows 11 · RTX 4090 24GB", Transport: core.NodeTransportMTLS},
-		Online: true,
+		Record: core.NodeRecord{
+			NodeID: previewWinNodeID, DisplayName: "Win-RTX4090", Hostname: "DESKTOP-RTX4090",
+			OS: "windows", Arch: "amd64", Platform: "windows/amd64", CLIVersion: core.Version,
+			HardwareSummary: "Windows 11 · RTX 4090 24GB", Transport: core.NodeTransportMTLS,
+			PairedAt: pairedBase, LastSeenAt: &winSeen,
+			NetworkHint: "LAN", LastRemoteAddr: "192.168.1.42:48860", AutostartInstalled: previewValue(true),
+		},
+		Online:    true,
+		LatencyMS: previewValue(6),
+		DeviceSnapshot: core.DeviceResponse{
+			Snapshot:   json.RawMessage(previewSnapshotWin4090),
+			CapturedAt: &winCaptured,
+		},
 		Services: []core.EngineState{{
 			ServiceID: "qwen-win", State: "running", ModelName: "Qwen3-32B-Q4_K_M", EngineName: "PolyStrata (CUDA)",
 			Port: 48857, Endpoint: "http://127.0.0.1:48857", ServedModel: "Qwen3-32B-Q4_K_M", RuntimeMemoryGB: previewValue(19.4),
 		}},
 	}
 	linuxNode := core.NodeSnapshot{
-		Record: core.NodeRecord{NodeID: previewCloudNodeID, DisplayName: "Lab-H100", OS: "linux", Arch: "amd64", Platform: "linux/amd64", HardwareSummary: "Ubuntu 24.04 · H100 80GB", Transport: core.NodeTransportMTLS},
+		Record: core.NodeRecord{
+			NodeID: previewCloudNodeID, DisplayName: "Lab-H100", Hostname: "gpu-node-h100",
+			OS: "linux", Arch: "amd64", Platform: "linux/amd64", CLIVersion: core.Version,
+			HardwareSummary: "Ubuntu 24.04 · 2× H100 80GB", Transport: core.NodeTransportMTLS,
+			PairedAt: pairedBase.Add(48 * time.Hour), LastSeenAt: &h100Seen,
+			NetworkHint: "Tailscale", LastRemoteAddr: "100.84.1.18:48860", AutostartInstalled: previewValue(true),
+		},
 		Online: false,
+		DeviceSnapshot: core.DeviceResponse{
+			Snapshot:   json.RawMessage(previewSnapshotLinuxH100),
+			CapturedAt: &h100Captured,
+		},
 	}
+	setPreviewNodeAssets(&local, "/Users/demo/.inferyard/workspace/models", 0, nil, nil, nil)
+	setPreviewNodeAssets(&win, `D:\InferYard\workspace\models`, 442918502400, nil, []inferyard.ScannedModel{
+		{Name: "Qwen3-32B-Q4_K_M.gguf", Format: "gguf", Available: true, SizeBytes: previewValue(int64(19864223744)), Path: `D:\InferYard\workspace\models\Qwen3-32B-Q4_K_M.gguf`},
+	}, []inferyard.ScannedEngine{
+		{Path: `D:\InferYard\workspace\engines\polystrata\polystrata.exe`},
+		{Path: `D:\InferYard\workspace\engines\llama-cpp\llama-server.exe`},
+	})
+	setPreviewNodeAssets(&linuxNode, "/data/inferyard/models", 1979120929996, []string{"/mnt/nvme0/llm-weights"}, []inferyard.ScannedModel{
+		{Name: "Qwen3-32B-Q8_0.gguf", Format: "gguf", Available: true, SizeBytes: previewValue(int64(34896609280)), Path: "/data/inferyard/models/Qwen3-32B-Q8_0.gguf"},
+	}, []inferyard.ScannedEngine{{Path: "/data/inferyard/engines/vllm/vllm"}})
 	s.nodes.snapshots = []core.NodeSnapshot{local, win, linuxNode}
 	s.nodes.activeID = previewWinNodeID
 	s.nodes.setActiveNodeFn = func(nodeID string) *core.ApiError { return nil }
 	s.nodes.openTunnelFn = func(_ context.Context, req remote.OpenTunnelRequest) (remote.TunnelInfo, *core.ApiError) {
-		tunnel := remote.TunnelInfo{TunnelID: "tunnel-preview-new", NodeID: req.NodeID, NodeName: req.NodeName, ServiceID: req.ServiceID, ModelName: req.ModelName, LocalPort: 18003, LocalURL: "http://127.0.0.1:18003/v1", RemotePort: req.RemotePort, CreatedAt: time.Now()}
+		tunnel := remote.TunnelInfo{TunnelID: "tunnel-preview-new", NodeID: req.NodeID, NodeName: req.NodeName, ServiceID: req.ServiceID, ModelName: req.ModelName, LocalPort: 18003, LocalURL: "http://127.0.0.1:18003/v1", RemotePort: req.RemotePort, CreatedAt: s.currentTime()}
 		s.nodes.tunnels = append(s.nodes.tunnels, tunnel)
 		return tunnel, nil
 	}
@@ -83,7 +133,6 @@ func seedPreviewNodes(s *viewState) {
 		s.nodes.unifiedReports = kept
 		return core.WorkspaceCleanupResult{}, nil
 	}
-	seedPreviewNodeActions(s)
 }
 
 func previewPairingSession() *remote.PairingSession {

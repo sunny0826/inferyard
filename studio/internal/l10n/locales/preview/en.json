@@ -162,5 +162,7 @@
   "preview.update.error.checksum_mismatch": "Installer SHA-256 verification failed. The corrupted file has been removed.",
   "preview.update.error.install_dir_unwritable": "No write permission for the installation directory. Open the installer manually or download from the release page.",
   "preview.update.error.network": "Unable to reach the update service. Check your network or proxy settings.",
-  "preview.update.toast.completed": "Simulated update completed and restarted to v{version}"
+  "preview.update.toast.completed": "Simulated update completed and restarted to v{version}",
+  "preview.scene.nodes_remote_library": "Nodes · Remote Library (Recommendations & Downloads)",
+  "preview.scene.nodes_config_drawer": "Nodes · Machine Specs & Offline Snapshot"
 }
