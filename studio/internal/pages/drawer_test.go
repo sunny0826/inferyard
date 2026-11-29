@@ -38,3 +38,27 @@ func TestDrawerTitleHasNoHeaderHeightTopGap(t *testing.T) {
 		t.Fatalf("drawer title Y = %.1f, expected <= %.1f", rect.Y, maxExpectedY)
 	}
 }
+
+func TestContentViewTitleAlignsDirectlyBelowHeader(t *testing.T) {
+	s := readyState("services")
+	var headerHeight float32
+	var pagePad float32
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		c.SetTheme(studioTheme(c))
+		headerHeight = sidebar.HeaderHeight(c)
+		pagePad = tokens(c).Density.Page
+		s.contentView(c)
+	}, 1120, 800)
+
+	rect, ok := tt.Find("服务")
+	if !ok {
+		t.Fatal("services page title not found")
+	}
+	if rect.Y < headerHeight {
+		t.Fatalf("page title Y = %.1f, expected >= header height %.1f so top controls stay clickable", rect.Y, headerHeight)
+	}
+	if rect.Y >= headerHeight+pagePad {
+		t.Fatalf("page title Y = %.1f, expected < %.1f (no extra Density.Page top gap below header)", rect.Y, headerHeight+pagePad)
+	}
+}

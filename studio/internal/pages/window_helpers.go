@@ -120,9 +120,10 @@ func (s *viewState) contentView(c *ui.Context) {
 	s.consumeFeedback(c)
 	s.dropStaleStopPrompt()
 	s.clearPromptOnNavigation()
+	t := tokens(c)
 	ui.Column(c).Grow(1).MinWidth(0).Fill().Padding(sidebar.HeaderHeight(c), 0, 0, 0).Children(func() {
-		ui.Scroll(c.Key(page)).Grow(1).TrackScroll(s.pageScroll()).Padding(tokens(c).Density.Page).Children(func() {
-			ui.Column(c).Gap(tokens(c).Density.Section).Children(func() {
+		ui.Scroll(c.Key(page)).Grow(1).TrackScroll(s.pageScroll()).Padding(0, t.Density.Page, t.Density.Page, t.Density.Page).Children(func() {
+			ui.Column(c).Gap(t.Density.Section).Children(func() {
 				s.feedback(c)
 				if !s.loaded || (s.hydrating && (page == "benchmarks" || page == "reports")) {
 					s.loadingView(c)
