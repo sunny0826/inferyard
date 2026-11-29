@@ -1,6 +1,9 @@
 package pages
 
 import (
+	"os"
+	"strings"
+
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/l10n"
@@ -25,4 +28,17 @@ func trf(c *ui.Context, key string, kv ...any) string {
 
 func syncNativeLocale(setting string) {
 	mygo.App.SetLocale(l10n.LocaleForSetting(setting))
+}
+
+func syncStartupNativeLocale(setting string) {
+	syncStartupNativeLocaleWith(setting, os.Getenv, syncNativeLocale)
+}
+
+func syncStartupNativeLocaleWith(setting string, getenv func(string) string, apply func(string)) {
+	if getenv != nil && strings.TrimSpace(getenv("MYGO_LOCALE")) != "" {
+		return
+	}
+	if apply != nil {
+		apply(setting)
+	}
 }

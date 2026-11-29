@@ -7,9 +7,52 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/l10n"
 )
+
+func TestPreviewSidebarNavStaysPinnedInCompactWindow(t *testing.T) {
+	restore := l10n.SetTestLocale(l10n.LanguageZhHans)
+	defer restore()
+
+	const (
+		winW = 1024
+		winH = 681
+	)
+	p := newPreviewSession(context.Background())
+	tt := previewTester(p, winW, winH)
+	tt.SetLocale(l10n.LanguageZhHans)
+
+	for _, sceneName := range []string{
+		"测评 · 环境未就绪",
+		"测评 · 待运行",
+		"首次使用 · 无资源",
+		"资源 · 密集采样与缺测",
+		"测评 · LM Studio 手动绑定",
+	} {
+		p.loadScene(previewSceneIndex(t, sceneName))
+		tt.Frame()
+
+		for _, label := range []string{"测评", "服务", "模型库", "报告", "设置", "重置场景"} {
+			btn, ok := tt.AccessByRole(ui.RoleButton, label)
+			if !ok {
+				t.Fatalf("scene %q missing sidebar button %q", sceneName, label)
+			}
+			if btn.Bounds.Y < 36 || btn.Bounds.Y+btn.Bounds.H > winH {
+				t.Fatalf("scene %q button %q out of compact viewport [36, %d]: %+v", sceneName, label, winH, btn.Bounds)
+			}
+		}
+		sceneRect, ok := tt.Find("模拟场景")
+		if !ok || sceneRect.Y < 36 || sceneRect.Y+sceneRect.H > winH {
+			t.Fatalf("scene %q selector out of compact viewport: ok=%v rect=%+v", sceneName, ok, sceneRect)
+		}
+		failToggle, ok := tt.AccessByRole(ui.RoleCheckBox, "下次操作模拟失败")
+		if !ok || failToggle.Bounds.Y < 36 || failToggle.Bounds.Y+failToggle.Bounds.H > winH {
+			t.Fatalf("scene %q fail toggle out of compact viewport: ok=%v bounds=%+v", sceneName, ok, failToggle.Bounds)
+		}
+	}
+}
 
 func TestPreviewLanguageSwitcherAndAllScenesEnglish(t *testing.T) {
 	restore := l10n.SetTestLocale(l10n.LanguageEn)

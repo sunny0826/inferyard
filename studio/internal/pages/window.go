@@ -48,7 +48,7 @@ func New(ctx context.Context, service *core.Service, page string, hooks ...Windo
 	syncNativeTheme(initialTheme)
 	setActiveAccent(initialAccent)
 	setActiveFontSize(initialFontSize)
-	syncNativeLocale(initialLanguage)
+	syncStartupNativeLocale(initialLanguage)
 	s := &viewState{
 		ctx:         ctx,
 		service:     service,

@@ -268,29 +268,41 @@ func (p *previewSession) loadScene(index int) {
 }
 
 func (p *previewSession) left(c *ui.Context) {
-	ui.Scroll(c).Fill().Children(func() {
-		ui.Column(c).FillWidth().Children(func() {
-			ui.Column(c.Key(p.generation)).Children(func() { p.state.leftNav(c) })
-			ui.Column(c).Padding(tokens(c).Density.Stack).Gap(tokens(c).Density.Row).Children(func() {
-				heading(c, tr(c, "preview.sidebar.heading"), 2)
-				sceneFieldLabel := tr(c, "preview.scene.label")
-				ui.Field(c, sceneFieldLabel, func() {
-					choice := studioSelect(c, &p.scene)
-					currentSceneLabel := tr(c, previewScenes[p.scene].labelKey)
-					choice.Trigger.FillWidth().MinWidth(0).Label(sceneFieldLabel).Value(currentSceneLabel).Children(func() { ui.Text(c, currentSceneLabel).SingleLine() })
-					choice.Popup(func(ui.Element) {
-						components.ScrollView(c, components.ScrollViewOptions{}).Label(tr(c, "preview.scene.list_aria")).MaxHeight(280).Children(func() {
-							for i, scene := range previewScenes {
-								label := tr(c, scene.labelKey)
-								choice.Item(i).Label(label).Children(func() { ui.Text(c, label).SingleLine() })
-							}
-						})
+	t := tokens(c)
+	ui.Column(c.Key(p.generation)).Fill().MinWidth(0).Children(func() {
+		ui.Column(c).FillWidth().Shrink(0).Children(func() {
+			p.state.renderLeftNav(c, false)
+		})
+		ui.Box(c).FillWidth().Height(1).Shrink(0).Background(t.Color.BorderSubtle)
+		ui.Column(c).FillWidth().Shrink(0).Padding(t.Density.Row, t.Density.Stack, t.Density.Tight, t.Density.Stack).Gap(t.Density.Tight).Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+				heading(c, tr(c, "preview.sidebar.heading"), 2).Grow(1)
+				inlineButton(c, components.ButtonSecondary, tr(c, "preview.scene.reset")).OnClick(func() { p.loadScene(p.scene) })
+			})
+			sceneFieldLabel := tr(c, "preview.scene.label")
+			ui.Field(c, sceneFieldLabel, func() {
+				choice := studioSelect(c, &p.scene)
+				currentSceneLabel := tr(c, previewScenes[p.scene].labelKey)
+				choice.Trigger.FillWidth().MinWidth(0).Label(sceneFieldLabel).Value(currentSceneLabel).Children(func() { ui.Text(c, currentSceneLabel).SingleLine() })
+				choice.Popup(func(ui.Element) {
+					components.ScrollView(c, components.ScrollViewOptions{}).Label(tr(c, "preview.scene.list_aria")).MaxHeight(280).Children(func() {
+						for i, scene := range previewScenes {
+							label := tr(c, scene.labelKey)
+							choice.Item(i).Label(label).Children(func() { ui.Text(c, label).SingleLine() })
+						}
 					})
-					if choice.Trigger.Changed() {
-						p.loadScene(p.scene)
-					}
 				})
-				button(c, tr(c, "preview.scene.reset")).OnClick(func() { p.loadScene(p.scene) })
+				if choice.Trigger.Changed() {
+					p.loadScene(p.scene)
+				}
+			})
+		})
+		ui.Scroll(c).Grow(1).MinHeight(0).FillWidth().Children(func() {
+			ui.Column(c).FillWidth().Padding(t.Density.Tight, t.Density.Stack, t.Density.Stack, t.Density.Stack).Gap(t.Density.Row).Children(func() {
+				components.Checkbox(c, &p.failNext, tr(c, "preview.toggle.fail_next"))
+				if p.state.speed != nil && (p.state.speed.selected || p.state.speed.current != nil) {
+					components.Checkbox(c, &p.speedMissingTiming, tr(c, "preview.toggle.speed_missing_timing"))
+				}
 				paletteFieldLabel := tr(c, "preview.palette.label")
 				accentIdx := 0
 				for i, spec := range studioAccentSpecs {
@@ -358,10 +370,6 @@ func (p *previewSession) left(c *ui.Context) {
 					p.syncStateLanguage()
 					p.syncNativeLanguage()
 					p.reapplyPreviewLocale(l10n.LocaleForSetting(previewLanguageModeString(p.languageMode)))
-				}
-				components.Checkbox(c, &p.failNext, tr(c, "preview.toggle.fail_next"))
-				if p.state.speed != nil && (p.state.speed.selected || p.state.speed.current != nil) {
-					components.Checkbox(c, &p.speedMissingTiming, tr(c, "preview.toggle.speed_missing_timing"))
 				}
 				ui.Text(c, tr(c, "preview.mode_caption")).TextColor(c.Theme().TextMuted)
 				if p.noticeKey != "" {

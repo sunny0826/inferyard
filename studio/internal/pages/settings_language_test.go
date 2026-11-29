@@ -65,6 +65,36 @@ func TestLanguageSettingsViewSwitchAndPersist(t *testing.T) {
 	}
 }
 
+func TestStartupNativeLocaleRespectsMygoLocaleEnv(t *testing.T) {
+	var applied []string
+	apply := func(setting string) {
+		applied = append(applied, setting)
+	}
+
+	syncStartupNativeLocaleWith(core.LanguageSystem, func(string) string { return "" }, apply)
+	syncStartupNativeLocaleWith(core.LanguageEn, func(string) string { return "   " }, apply)
+	if len(applied) != 2 || applied[0] != core.LanguageSystem || applied[1] != core.LanguageEn {
+		t.Fatalf("expected startup locale sync when MYGO_LOCALE is empty, got %v", applied)
+	}
+
+	applied = nil
+	syncStartupNativeLocaleWith(core.LanguageSystem, func(key string) string {
+		if key == "MYGO_LOCALE" {
+			return l10n.LanguageZhHans
+		}
+		return ""
+	}, apply)
+	syncStartupNativeLocaleWith(core.LanguageEn, func(key string) string {
+		if key == "MYGO_LOCALE" {
+			return l10n.LanguageZhHans
+		}
+		return ""
+	}, apply)
+	if len(applied) != 0 {
+		t.Fatalf("expected MYGO_LOCALE override to suppress startup SetLocale, got %v", applied)
+	}
+}
+
 func TestAllMainPagesRenderEnglishWithoutChineseLeakage(t *testing.T) {
 	restore := l10n.SetTestLocale(l10n.LanguageEn)
 	defer restore()
