@@ -224,3 +224,75 @@ def test_unrelated_leaf_cannot_send_pair_code_with_public_ca(tmp_path):
         listener.close()
         thread.join(timeout=5)
     assert observed == []
+
+
+def test_join_verifies_fallback_hub_when_primary_control_dial_fails(tmp_path, monkeypatch):
+    paths = certificates(tmp_path)
+    pair_listener = socket.socket()
+    pair_listener.bind(("127.0.0.1", 0))
+    pair_listener.listen(2)
+    pair_port = pair_listener.getsockname()[1]
+
+    control_listener = socket.socket()
+    control_listener.bind(("127.0.0.1", 0))
+    control_listener.listen(1)
+    control_port = control_listener.getsockname()[1]
+
+    def serve_pair():
+        for index in range(2):
+            raw, _ = pair_listener.accept()
+            with raw:
+                try:
+                    with server_context(paths).wrap_socket(raw, server_side=True) as tls:
+                        stream = tls.makefile("rb")
+                        if optional_line(stream) == b"INFERYARD_PAIR 1\n":
+                            stream.readline()
+                            response = response_for(paths, "approve_pair")
+                            response["hub_addrs"] = [
+                                f"127.0.0.1:{pair_port}",
+                                f"127.0.0.1:{control_port}",
+                            ]
+                            tls.sendall((json.dumps(response) + "\n").encode())
+                        try:
+                            tls.unwrap()
+                        except (OSError, ssl.SSLError):
+                            pass
+                except (ConnectionError, ssl.SSLError, OSError):
+                    pass
+        pair_listener.close()
+
+    def serve_control():
+        raw, _ = control_listener.accept()
+        with raw:
+            context = server_context(paths)
+            context.verify_mode = ssl.CERT_REQUIRED
+            context.load_verify_locations(cafile=str(paths["ca"]))
+            with context.wrap_socket(raw, server_side=True) as tls:
+                stream = tls.makefile("rb")
+                assert optional_line(stream) == b"INFERYARD_CONTROL 1\n"
+                assert json.loads(stream.readline())["event"] == "hello"
+                assert json.loads(stream.readline())["event"] == "ping"
+                tls.sendall(b'{"event":"pong","data":{}}\n')
+                try:
+                    tls.unwrap()
+                except (OSError, ssl.SSLError):
+                    pass
+        control_listener.close()
+
+    t1 = threading.Thread(target=serve_pair, daemon=True)
+    t2 = threading.Thread(target=serve_control, daemon=True)
+    t1.start()
+    t2.start()
+    monkeypatch.setattr("inferyard.node.join.device_snapshot", lambda: {"cpu_model": "test"})
+    state = tmp_path / "fallback-state"
+    result = join(
+        hubs=[f"127.0.0.1:{pair_port}", f"127.0.0.1:{control_port}"],
+        code="839204",
+        ca_sha256=paths["fingerprint"],
+        state_dir=state,
+        no_autostart=True,
+    )
+    t1.join(timeout=5)
+    t2.join(timeout=5)
+    assert result["node_id"] == "node-test"
+    assert (state / "agent_config.json").is_file()

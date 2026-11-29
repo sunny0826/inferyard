@@ -110,16 +110,24 @@ func startRemoteAgent(client *ssh.Client, nodeID string, reversePort int, versio
 	pidFile := remoteHomeQuote(directory + "/agent.pid")
 	uv := "\"$HOME/.local/share/inferyard/bin/uv\""
 	command := "umask 077; UV=" + uv + "; [ -x \"$UV\" ] || UV=$(command -v uv); " +
+		"TOOL_BIN=$(\"$UV\" tool dir --bin 2>/dev/null || printf '%s/.local/bin' \"$HOME\"); INFERYARD=\"$TOOL_BIN/inferyard\"; " +
 		"if [ -f " + pidFile + " ]; then " +
 		"old_pid=$(cat " + pidFile + " 2>/dev/null || true); " +
 		"case \"$old_pid\" in ''|*[!0-9]*) ;; *) " +
 		"old_command=$(ps -p \"$old_pid\" -o command= 2>/dev/null || true); " +
 		"case \"$old_command\" in *\"inferyard agent run\"*\"" + directory + "\"*) " +
 		"kill -TERM \"$old_pid\" 2>/dev/null || true ;; esac ;; esac; fi; " +
+		"if [ -x \"$INFERYARD\" ]; then " +
+		"nohup \"$INFERYARD\" agent run " +
+		"--state-dir " + remoteHomeQuote(directory) + " " +
+		fmt.Sprintf("--hub 127.0.0.1:%d ", reversePort) +
+		"> " + remoteHomeQuote(directory+"/agent.log") + " 2>&1 < /dev/null & " +
+		"else " +
 		"nohup \"$UV\" tool run --from " + shellQuote(packageSpec(version)) + " inferyard agent run " +
 		"--state-dir " + remoteHomeQuote(directory) + " " +
 		fmt.Sprintf("--hub 127.0.0.1:%d ", reversePort) +
 		"> " + remoteHomeQuote(directory+"/agent.log") + " 2>&1 < /dev/null & " +
+		"fi; " +
 		"agent_pid=$!; printf '%s\\n' \"$agent_pid\" > " + pidFile + "; chmod 600 " + pidFile
 	_, err := runRemoteCommand(client, command, nil)
 	if err != nil {

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -172,5 +173,40 @@ func TestBootstrapCommandsFallbackAcrossCandidateURLs(t *testing.T) {
 	win := formatWindowsBootstrapCommand(urls)
 	if win == "" || win[:2] != "$s" {
 		t.Fatalf("expected multi-URL windows fallback command, got %q", win)
+	}
+}
+
+func TestJoinScriptsUseUVVersionFlagAndSingleJoinInvocation(t *testing.T) {
+	session := PairingSession{
+		Code:           "537234",
+		CASha256:       strings.Repeat("a", 64),
+		CandidateAddrs: []string{"192.168.1.105:48860", "192.168.1.125:48860", "mac.local:48860"},
+	}
+	unix, err := unixJoinScript(session, "0.0.24", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	win, err := windowsJoinScript(session, "0.0.24", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(unix, `"$1" version`) || !strings.Contains(unix, `"$1" --version`) {
+		t.Fatalf("unix script must probe uv with --version:\n%s", unix)
+	}
+	if strings.Contains(win, `& $Path version`) || !strings.Contains(win, `& $Path --version`) {
+		t.Fatalf("windows script must probe uv with --version:\n%s", win)
+	}
+	if strings.Contains(unix, "for HUB in") || strings.Contains(win, "foreach ($Hub in $Hubs) {\n  &") ||
+		strings.Contains(unix, "Unable to reach an InferYard Hub address") ||
+		strings.Contains(win, "Unable to reach an InferYard Hub address") {
+		t.Fatalf("join scripts must pass all candidate hubs to one join invocation:\nunix:\n%s\nwin:\n%s", unix, win)
+	}
+	if !strings.Contains(unix, "tool dir --bin") || !strings.Contains(win, "tool dir --bin") {
+		t.Fatalf("join scripts must prefer persistent uv tool binary:\nunix:\n%s\nwin:\n%s", unix, win)
+	}
+	for _, addr := range session.CandidateAddrs {
+		if !strings.Contains(unix, "--hub '"+addr+"'") || !strings.Contains(win, "'"+addr+"'") {
+			t.Fatalf("candidate hub %q missing from join scripts", addr)
+		}
 	}
 }

@@ -142,22 +142,25 @@ def _pair_at(
     ca_sha256: str,
     *,
     timeout: float,
+    connect_timeout: float | None = None,
 ) -> dict:
     host, port = parse_hub(hub)
+    dial_timeout = min(timeout, 5.0 if connect_timeout is None else connect_timeout)
     try:
-        with socket.create_connection((host, port), timeout=timeout) as raw:
-            raw.settimeout(timeout)
+        with socket.create_connection((host, port), timeout=dial_timeout) as raw:
+            raw.settimeout(dial_timeout)
             with pair_context().wrap_socket(raw, server_hostname=host) as tls:
                 ca_pem = pinned_ca_pem(peer_certificates(tls), ca_sha256)
                 try:
                     tls.unwrap()
                 except (OSError, ssl.SSLError):
                     pass
-        with socket.create_connection((host, port), timeout=timeout) as raw:
-            raw.settimeout(timeout)
+        with socket.create_connection((host, port), timeout=dial_timeout) as raw:
+            raw.settimeout(dial_timeout)
             with pair_context(ca_pem).wrap_socket(raw, server_hostname=host) as tls:
                 tls.sendall(HANDSHAKE_PAIR_LINE.encode("ascii"))
                 tls.sendall(encode_ndjson_frame(hello))
+                tls.settimeout(timeout)
                 with tls.makefile("rb") as stream:
                     return _receive_response(stream)
     except (OSError, ssl.SSLError, ValueError) as exc:
@@ -168,13 +171,13 @@ def verify_paired_hub(
     state_dir: Path, hub: str, *, timeout: float = 15, config: dict | None = None
 ) -> None:
     host, port = parse_hub(hub)
+    hello = node_hello(config or load_config(state_dir), state_dir)
     try:
         with socket.create_connection((host, port), timeout=timeout) as raw:
             raw.settimeout(timeout)
             context = control_context(state_dir)
             with context.wrap_socket(raw, server_hostname=host) as tls:
                 tls.sendall(HANDSHAKE_CONTROL_LINE.encode("ascii"))
-                hello = node_hello(config or load_config(state_dir), state_dir)
                 tls.sendall(encode_ndjson_frame({"event": EVENT_HELLO, "data": hello}))
                 tls.sendall(encode_ndjson_frame({"event": EVENT_PING, "data": {}}))
                 with tls.makefile("rb") as stream:
@@ -222,8 +225,21 @@ def join(
         ca_sha256=ca_sha256,
         autostart_mode=hello["autostart_mode"],
     )
+    verify_targets = [paired_hub] if paired_hub else []
+    for candidate in (*candidates, *config["hub_addrs"]):
+        if candidate not in verify_targets:
+            verify_targets.append(candidate)
     try:
-        verify_paired_hub(state_dir, paired_hub or candidates[0], config=config)
+        last_verify_error: PairingError | None = None
+        for target in verify_targets:
+            try:
+                verify_paired_hub(state_dir, target, config=config)
+                last_verify_error = None
+                break
+            except PairingError as exc:
+                last_verify_error = exc
+        if last_verify_error is not None:
+            raise last_verify_error
     except BaseException:
         remove_credentials(state_dir)
         raise

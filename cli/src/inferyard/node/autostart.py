@@ -61,6 +61,8 @@ def fallback_script(state_dir: Path) -> str:
 
 WINDOWS_RUN_KEY = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run"
 WINDOWS_RUN_VALUE = "InferYardAgent"
+# CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW (DETACHED_PROCESS + CREATE_NO_WINDOW is invalid in Win32 CreateProcessW).
+WINDOWS_BACKGROUND_FLAGS = 0x00000200 | 0x08000000
 
 
 def _uid() -> int:
@@ -88,8 +90,12 @@ def windows_run_command(state_dir: Path, *, registry_key: str | None = None) -> 
     ]
 
 
+def _is_windows() -> bool:
+    return os.name == "nt"
+
+
 def _start_windows_background(state_dir: Path) -> int | None:
-    if os.name != "nt" or os.environ.get("INFERYARD_AUTOSTART_NO_SPAWN") == "1":
+    if not _is_windows() or os.environ.get("INFERYARD_AUTOSTART_NO_SPAWN") == "1":
         return None
     from inferyard.errors import PreflightError
     from inferyard.platforms.identity import process_start_ticks
@@ -112,7 +118,7 @@ def _start_windows_background(state_dir: Path) -> int | None:
             stdout=output,
             stderr=subprocess.STDOUT,
             close_fds=True,
-            creationflags=0x00000008 | 0x08000000,
+            creationflags=WINDOWS_BACKGROUND_FLAGS,
         )
     try:
         ticks = process_start_ticks(process.pid)

@@ -251,7 +251,7 @@ class ServiceSupervisor:
                 stdout=output,
                 stderr=asyncio.subprocess.STDOUT,
                 start_new_session=os.name != "nt",
-                creationflags=(0x00000008 | 0x08000000) if os.name == "nt" else 0,
+                creationflags=(0x00000200 | 0x08000000) if os.name == "nt" else 0,
             )
         try:
             start_ticks = process_start_ticks(process.pid)

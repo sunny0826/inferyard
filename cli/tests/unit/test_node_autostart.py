@@ -3,8 +3,10 @@ import plistlib
 from pathlib import Path
 
 from inferyard.node.autostart import (
+    WINDOWS_BACKGROUND_FLAGS,
     WINDOWS_RUN_KEY,
     AutostartManager,
+    _start_windows_background,
     fallback_script,
     systemd_unit,
     windows_run_command,
@@ -76,6 +78,32 @@ def test_windows_run_and_acl_commands_are_user_scoped(tmp_path):
     assert "*S-1-5-21-100:(OI)(CI)F" not in file_acl
     dir_acl = windows_acl_command(tmp_path, "S-1-5-21-100")
     assert "*S-1-5-21-100:(OI)(CI)F" in dir_acl
+    # DETACHED_PROCESS (0x00000008) + CREATE_NO_WINDOW (0x08000000) is invalid in Win32 CreateProcessW.
+    assert WINDOWS_BACKGROUND_FLAGS & 0x00000008 == 0
+    assert WINDOWS_BACKGROUND_FLAGS == (0x00000200 | 0x08000000)
+
+
+def test_windows_background_spawn_uses_valid_win32_creationflags(tmp_path, monkeypatch):
+    captured = {}
+
+    class DummyProcess:
+        pid = 9876
+
+    def fake_popen(cmd, **kwargs):
+        captured["cmd"] = cmd
+        captured["kwargs"] = kwargs
+        return DummyProcess()
+
+    monkeypatch.setattr("inferyard.node.autostart._is_windows", lambda: True)
+    monkeypatch.delenv("INFERYARD_AUTOSTART_NO_SPAWN", raising=False)
+    monkeypatch.setattr("inferyard.node.autostart.subprocess.Popen", fake_popen)
+    monkeypatch.setattr("inferyard.platforms.identity.process_start_ticks", lambda _pid: 12345)
+
+    pid = _start_windows_background(tmp_path)
+    assert pid == 9876
+    flags = captured["kwargs"]["creationflags"]
+    assert flags & 0x00000008 == 0
+    assert flags == WINDOWS_BACKGROUND_FLAGS
 
 
 def test_windows_install_registers_hkcu_run_and_spawns_agent(tmp_path):
