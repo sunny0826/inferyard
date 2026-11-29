@@ -1,5 +1,6 @@
 {
   "settings.tab.general": "通用",
+  "settings.tab.nodes": "目标机器",
   "settings.tab.about": "关于",
   "settings.about.title": "关于 InferYard Studio",
   "settings.about.version": "版本",

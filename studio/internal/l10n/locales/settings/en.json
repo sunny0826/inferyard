@@ -1,5 +1,6 @@
 {
   "settings.tab.general": "General",
+  "settings.tab.nodes": "Machines",
   "settings.tab.about": "About",
   "settings.about.title": "About InferYard Studio",
   "settings.about.version": "Version",

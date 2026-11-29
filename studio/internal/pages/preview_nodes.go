@@ -4,6 +4,7 @@ package pages
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"time"
 
@@ -18,21 +19,56 @@ const (
 )
 
 func seedPreviewNodes(s *viewState) {
+	pairedBase := time.Date(2026, 11, 18, 9, 20, 0, 0, time.UTC)
+	now := s.currentClockTime()
+	winSeen := now.Add(-20 * time.Second)
+	h100Seen := now.Add(-2 * time.Hour)
+	macCaptured := "2026-11-29 01:58 UTC"
+	winCaptured := "2026-11-29 01:58 UTC"
+	h100Captured := "2026-11-28 23:50 UTC"
+
 	local := core.NodeSnapshot{
-		Record: core.NodeRecord{NodeID: core.LocalNodeID, DisplayName: "Mac M3 Max", OS: "darwin", Arch: "arm64", Platform: "darwin/arm64", HardwareSummary: "macOS · M3 Max 48GB", Transport: core.NodeTransportLocal},
-		Online: true, Services: s.managedServices,
+		Record: core.NodeRecord{
+			NodeID: core.LocalNodeID, DisplayName: "Mac M3 Max", Hostname: "macbook-pro-m3max",
+			OS: "darwin", Arch: "arm64", Platform: "darwin/arm64", CLIVersion: core.Version,
+			HardwareSummary: "macOS · M3 Max 48GB", Transport: core.NodeTransportLocal,
+		},
+		Online:   true,
+		Services: s.managedServices,
+		DeviceSnapshot: core.DeviceResponse{
+			Snapshot:   json.RawMessage(previewSnapshotMac48),
+			CapturedAt: &macCaptured,
+		},
 	}
 	win := core.NodeSnapshot{
-		Record: core.NodeRecord{NodeID: previewWinNodeID, DisplayName: "Win-RTX4090", OS: "windows", Arch: "amd64", Platform: "windows/amd64", HardwareSummary: "Windows 11 · RTX 4090 24GB", Transport: core.NodeTransportMTLS},
+		Record: core.NodeRecord{
+			NodeID: previewWinNodeID, DisplayName: "Win-RTX4090", Hostname: "DESKTOP-RTX4090",
+			OS: "windows", Arch: "amd64", Platform: "windows/amd64", CLIVersion: core.Version,
+			HardwareSummary: "Windows 11 · RTX 4090 24GB", Transport: core.NodeTransportMTLS,
+			PairedAt: pairedBase, LastSeenAt: &winSeen,
+		},
 		Online: true,
+		DeviceSnapshot: core.DeviceResponse{
+			Snapshot:   json.RawMessage(previewSnapshotWin4090),
+			CapturedAt: &winCaptured,
+		},
 		Services: []core.EngineState{{
 			ServiceID: "qwen-win", State: "running", ModelName: "Qwen3-32B-Q4_K_M", EngineName: "PolyStrata (CUDA)",
 			Port: 48857, Endpoint: "http://127.0.0.1:48857", ServedModel: "Qwen3-32B-Q4_K_M", RuntimeMemoryGB: previewValue(19.4),
 		}},
 	}
 	linuxNode := core.NodeSnapshot{
-		Record: core.NodeRecord{NodeID: previewCloudNodeID, DisplayName: "Lab-H100", OS: "linux", Arch: "amd64", Platform: "linux/amd64", HardwareSummary: "Ubuntu 24.04 · H100 80GB", Transport: core.NodeTransportMTLS},
+		Record: core.NodeRecord{
+			NodeID: previewCloudNodeID, DisplayName: "Lab-H100", Hostname: "gpu-node-h100",
+			OS: "linux", Arch: "amd64", Platform: "linux/amd64", CLIVersion: core.Version,
+			HardwareSummary: "Ubuntu 24.04 · 2× H100 80GB", Transport: core.NodeTransportMTLS,
+			PairedAt: pairedBase.Add(48 * time.Hour), LastSeenAt: &h100Seen,
+		},
 		Online: false,
+		DeviceSnapshot: core.DeviceResponse{
+			Snapshot:   json.RawMessage(previewSnapshotLinuxH100),
+			CapturedAt: &h100Captured,
+		},
 	}
 	s.nodes.snapshots = []core.NodeSnapshot{local, win, linuxNode}
 	s.nodes.activeID = previewWinNodeID
@@ -84,6 +120,7 @@ func seedPreviewNodes(s *viewState) {
 		return core.WorkspaceCleanupResult{}, nil
 	}
 	seedPreviewNodeActions(s)
+	seedPreviewNodeManageHooks(s)
 }
 
 func previewPairingSession() *remote.PairingSession {

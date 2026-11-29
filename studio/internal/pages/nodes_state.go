@@ -9,6 +9,15 @@ import (
 	"inferyard/studio/internal/remote"
 )
 
+type nodeProbeMeta struct {
+	LatencyMS   *int
+	CheckedAt   time.Time
+	LastError   *core.ApiError
+	Autostart   *bool
+	NetworkHint string
+	SourceAddr  string
+}
+
 type nodeViewState struct {
 	snapshots              []core.NodeSnapshot
 	activeID               string
@@ -25,6 +34,18 @@ type nodeViewState struct {
 	copiedUntil            time.Time
 	approveRequestID       string
 	approveDisplayName     string
+	manageReturnPage       string
+	configOpen             bool
+	configNodeID           string
+	configNameDraft        string
+	remoteHwExpanded       bool
+	checking               map[string]bool
+	checkAllBusy           bool
+	probeMeta              map[string]nodeProbeMeta
+	removeOpen             bool
+	removeTargetID         string
+	removeCleanCache       bool
+	cleanTargetNodeID      string
 	catalog                []core.EngineFamilyCatalog
 	catalogNodeID          string
 	unifiedReports         []core.UnifiedReportSummary
@@ -66,6 +87,9 @@ type nodeViewState struct {
 	rerunRemoteFn          func(context.Context, string, string) ([]core.RunTask, *core.ApiError)
 	cleanNodeFn            func(context.Context, string) (core.WorkspaceCleanupResult, *core.ApiError)
 	cleanReportCacheFn     func(...string) (core.WorkspaceCleanupResult, *core.ApiError)
+	checkNodeFn            func(context.Context, string) (nodeProbeMeta, *core.ApiError)
+	removeNodeFn           func(string, bool) *core.ApiError
+	renameNodeFn           func(string, string) *core.ApiError
 }
 
 func remoteReportReferenceParts(reference string) (string, string, bool) {

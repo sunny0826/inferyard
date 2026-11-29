@@ -22,6 +22,7 @@ func (s *viewState) nodeCleanupSettingsView(c *ui.Context) {
 				if node.Record.NodeID == core.LocalNodeID {
 					s.cleanArtifactsConfirm = true
 				} else {
+					s.nodes.cleanTargetNodeID = node.Record.NodeID
 					s.nodes.cleanNodeConfirm = true
 				}
 			}
@@ -37,8 +38,17 @@ func (s *viewState) nodeCleanupSettingsView(c *ui.Context) {
 	})
 }
 
+func (s *viewState) cleanTargetNode() core.NodeSnapshot {
+	if id := s.nodes.cleanTargetNodeID; id != "" {
+		if node, ok := s.findManagedNode(id); ok {
+			return node
+		}
+	}
+	return s.activeNode()
+}
+
 func (s *viewState) nodeCleanupDialogs(c *ui.Context) {
-	nodeName := nodeDisplayName(s.activeNode())
+	nodeName := nodeDisplayName(s.cleanTargetNode())
 	if studioDestructiveAlertDialog(c, &s.nodes.cleanNodeConfirm, components.AlertDialogOptions{
 		DialogOptions: components.DialogOptions{Label: tr(c, "nodes.settings.cleanup_title")},
 		Title:         trf(c, "nodes.settings.clean_node_title", "node", nodeName),
@@ -60,18 +70,24 @@ func (s *viewState) nodeCleanupDialogs(c *ui.Context) {
 }
 
 func (s *viewState) cleanCurrentRemoteNode() {
-	nodeID := s.activeNode().Record.NodeID
+	nodeID := s.cleanTargetNode().Record.NodeID
+	s.nodes.cleanTargetNodeID = ""
 	if nodeID == core.LocalNodeID {
 		return
 	}
+	clean := s.nodes.cleanNodeFn
+	if clean == nil && s.service != nil {
+		clean = s.service.CleanNodeWorkspace
+	}
+	if clean == nil {
+		return
+	}
+	if s.preview != nil {
+		_, _ = clean(s.nodeContext(), nodeID)
+		s.enqueueStatusToast(l10n.TR("nodes.settings.clean_done"))
+		return
+	}
 	s.workAs("clean-remote-node", func() (string, *core.ApiError) {
-		clean := s.nodes.cleanNodeFn
-		if clean == nil && s.service != nil {
-			clean = s.service.CleanNodeWorkspace
-		}
-		if clean == nil {
-			return "", core.Err("not_found")
-		}
 		_, err := clean(s.nodeContext(), nodeID)
 		if err == nil {
 			s.updateView(s.syncNodeState)

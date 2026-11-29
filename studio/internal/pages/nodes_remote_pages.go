@@ -21,14 +21,26 @@ func (s *viewState) remoteNodePage(c *ui.Context, page string) {
 }
 
 func (s *viewState) remoteLibraryView(c *ui.Context) {
+	t := tokens(c)
 	node := s.activeNode()
-	s.header(c, tr(c, "library.page.title"))
+	checking := s.nodeIsChecking(node.Record.NodeID)
+	studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
+		s.header(c, tr(c, "library.page.title"))
+		ui.Box(c).Grow(1)
+		refreshIconButton(c, tr(c, "nodes.manage.action.check"), checking).
+			Disabled(s.busy || checking).OnClick(func() { s.checkNodeStatus(node.Record.NodeID) })
+		outlineIconButton(c, reicon.Eye, tr(c, "nodes.manage.action.config")).
+			OnClick(func() { s.openNodeConfig(node.Record.NodeID) })
+		outlineIconButton(c, reicon.SlidersHorizontal, tr(c, "nodes.manage.open")).
+			OnClick(s.openNodesManagement)
+	})
+	s.remoteLibraryHardwareCard(c, node)
 	platform := nodeTargetPlatform(node)
 	if platform == "" {
 		infoBanner(c, tr(c, "nodes.remote.platform_unknown"))
 		return
 	}
-	heading(c, trf(c, "nodes.remote.library_title", "platform", nodePlatformLabel(node)), 2)
+	heading(c, trf(c, "nodes.remote.library_title", "platform", s.localizedNodePlatformLabel(c, node)), 2)
 	if len(s.nodes.catalog) == 0 {
 		emptyGuideCard(c, emptyGuideOptions{Icon: reicon.Layers, Title: tr(c, "nodes.remote.library_empty"), Surface: emptyCard})
 		return
@@ -51,6 +63,44 @@ func (s *viewState) remoteLibraryView(c *ui.Context) {
 			}
 		})
 	}
+}
+
+func (s *viewState) remoteLibraryHardwareCard(c *ui.Context, node core.NodeSnapshot) {
+	t := tokens(c)
+	snapshot, parseErr := parseDeviceSnapshot(node.DeviceSnapshot.Snapshot)
+	hw := extractNodeHardware(snapshot)
+	summary := s.localizedNodePlatformLabel(c, node)
+	if summary == "" {
+		summary = s.localizedNodeName(c, node)
+	}
+	statusText, statusKind := s.nodeStatusBadge(c, node)
+
+	applyMaterial(c, ui.Column(c.Key("remote-library-hw-card")).FillWidth().Padding(t.Card.Padding).Gap(t.Density.Row), materialCard).Radius(t.Radius.Surface).Children(func() {
+		studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
+			components.Icon(c, reicon.Cpu).Size(16, 16).Shrink(0).TextColor(stateColor(c, stateActive)).Role(ui.RoleNone)
+			ui.Text(c, summary).Bold().FontSize(t.Type.Body).FontFeatures("tnum").MinWidth(0).SingleLine()
+			inlineBadge(c, statusText, statusKind, badgeOptions{Size: sizeSM, Style: badgeDot})
+			ui.Box(c).Grow(1)
+			btnLabel := tr(c, "nodes.config.hw_card.expand")
+			btnIcon := reicon.ChevronDown
+			if s.nodes.remoteHwExpanded {
+				btnLabel = tr(c, "nodes.config.hw_card.collapse")
+				btnIcon = reicon.ChevronUp
+			}
+			if outlineIconButton(c, btnIcon, btnLabel).Clicked() {
+				s.nodes.remoteHwExpanded = !s.nodes.remoteHwExpanded
+			}
+		})
+		if s.nodes.remoteHwExpanded {
+			if len(hw) > 0 && parseErr == nil {
+				applyMaterial(c, ui.Column(c).FillWidth().Gap(t.Density.Tight).Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
+					deviceHardwareRows(c, hw)
+				})
+			} else {
+				ui.Text(c, tr(c, "nodes.config.offline_no_snapshot")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+			}
+		}
+	})
 }
 
 func (s *viewState) remoteEngineBuildRow(c *ui.Context, node core.NodeSnapshot, family core.EngineFamilyCatalog, release core.EngineRelease, build core.EnginePlatformBuild, platform string) {

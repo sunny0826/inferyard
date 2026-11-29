@@ -62,7 +62,17 @@ func (s *viewState) navigateTo(page, detail string) {
 }
 
 func (s *viewState) openGeneralSettings() {
+	s.nodes.manageReturnPage = ""
 	s.settingsTab = settingsTabGeneral
+	s.navigateTo("settings", "")
+}
+
+func (s *viewState) openNodesManagement() {
+	prev := canonicalPageID(s.selected)
+	if prev != "settings" {
+		s.nodes.manageReturnPage = prev
+	}
+	s.settingsTab = settingsTabNodes
 	s.navigateTo("settings", "")
 }
 
@@ -200,6 +210,7 @@ func (s *viewState) sidebarSettingsIcon(c *ui.Context) {
 	}
 	if btn.Clicked() {
 		s.pendingDestructive = destructiveRequest{}
+		s.nodes.manageReturnPage = ""
 		s.closeSidebarPopoversExcept(nil)
 		s.selectPage("settings")
 	}

@@ -15,6 +15,8 @@ import (
 
 func (s *viewState) nodesDialogs(c *ui.Context) {
 	s.addNodeDialog(c)
+	s.nodeConfigDrawer(c)
+	s.removeNodeDialog(c)
 	s.remoteLogDialog(c)
 	s.nodeCleanupDialogs(c)
 }

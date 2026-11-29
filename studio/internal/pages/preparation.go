@@ -85,6 +85,7 @@ func (s *viewState) persistSettings(patch map[string]json.RawMessage, submitted 
 
 const (
 	settingsTabGeneral = iota
+	settingsTabNodes
 	settingsTabAbout
 )
 
@@ -93,13 +94,20 @@ func (s *viewState) settingsView(c *ui.Context) {
 	if s.settingsTab < settingsTabGeneral || s.settingsTab > settingsTabAbout {
 		s.settingsTab = settingsTabGeneral
 	}
+	prevTab := s.settingsTab
 	ui.Column(c.Key("settings-tabs")).Gap(tokens(c).Density.Section).Children(func() {
-		studioUnderlineTabs(c, &s.settingsTab, tr(c, "settings.tab.general"), tr(c, "settings.tab.about"))
-		if s.settingsTab == settingsTabAbout {
-			s.aboutSettingsView(c)
-			return
+		studioUnderlineTabs(c, &s.settingsTab, tr(c, "settings.tab.general"), tr(c, "settings.tab.nodes"), tr(c, "settings.tab.about"))
+		if s.settingsTab != prevTab && s.settingsTab != settingsTabNodes {
+			s.nodes.manageReturnPage = ""
 		}
-		s.generalSettingsView(c)
+		switch s.settingsTab {
+		case settingsTabNodes:
+			s.nodesSettingsView(c)
+		case settingsTabAbout:
+			s.aboutSettingsView(c)
+		default:
+			s.generalSettingsView(c)
+		}
 	})
 }
 

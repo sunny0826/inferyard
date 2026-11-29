@@ -74,6 +74,14 @@ func (s *viewState) activeBackAction(c *ui.Context) (string, func()) {
 				s.reportsTab = reportsTabList
 			}
 		}
+	case "settings":
+		if s.settingsTab == settingsTabNodes && s.nodes.manageReturnPage != "" {
+			ret := s.nodes.manageReturnPage
+			return tr(c, "nodes.manage.back"), func() {
+				s.nodes.manageReturnPage = ""
+				s.navigateTo(ret, "")
+			}
+		}
 	}
 	return "", nil
 }
