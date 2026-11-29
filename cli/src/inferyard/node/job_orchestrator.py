@@ -33,6 +33,34 @@ def _now_iso() -> str:
     return datetime.now(UTC).isoformat()
 
 
+def build_initial_candidate_record(job_id: str, spec: dict, *, queued: bool) -> dict:
+    return {
+        "job_id": job_id,
+        "task_id": job_id,
+        "kind": "run",
+        "status": "starting",
+        "state": "starting",
+        "queued": queued,
+        "preparation_stage": "preparing",
+        "bundle": spec["bundles"][0],
+        "bundles": list(spec["bundles"]),
+        "model_name": spec["model_name"],
+        "engine_name": spec["engine_name"],
+        "engine_family": spec["engine_family"],
+        "reasoning_effort": spec["reasoning_effort"] or "",
+        "reasoning_mode": spec["reasoning_mode"] or "",
+        "exclusivity": spec["initial_exclusivity"],
+        "code": None,
+        "created_at": _now_iso(),
+        "started_at": None,
+        "finished_at": None,
+        "evidence_dir": None,
+        "run_path": None,
+        "run_id": None,
+        "remote_report_id": None,
+    }
+
+
 def validate_candidate_run_params(params: dict) -> dict:
     model_raw = params.get("model_path") or params.get("model")
     engine_raw = params.get("installation") or params.get("engine_path") or params.get("engine")

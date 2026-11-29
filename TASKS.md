@@ -72,7 +72,7 @@
   - 修改 `cli/src/inferyard/node/job_runner.py` 路由 `candidate_run`，保留原 `config_paths`/`resume`/`rerun` 兼容与取消/互斥保护。
   - 补齐 CLI 单测并跑通。
 
-- [ ] **T09：CLI 远端 Context Speed 编排与结果查询（`job_context_speed.py` + `job.speed_result`）**
+- [x] **T09：CLI 远端 Context Speed 编排与结果查询（`job_context_speed.py` + `job.speed_result`）**
   - 新增 `cli/src/inferyard/node/job_context_speed.py`：实现 `action = "context_speed"` 编排（`preparing` → `binding` → `planning` → `measuring` 5 轮更新 `completed = 1..5` → `reading` 校验落盘 `state_dir/jobs/<job_id>/context_speed_result.json` → `done` 回收临时服务）。
   - 修改 `cli/src/inferyard/node/job_runner.py` 与 `cli/src/inferyard/node/rpc.py` 接入 `context_speed` 与 `job.speed_result` RPC。
   - 补齐 CLI 单测并跑通。

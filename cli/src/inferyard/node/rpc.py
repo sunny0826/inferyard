@@ -176,6 +176,8 @@ class NodeRPC:
             )
         if method == protocol.METHOD_JOB_PROGRESS:
             return self.jobs.progress(params["job_id"])
+        if method == protocol.METHOD_JOB_SPEED_RESULT:
+            return self.jobs.speed_result(params["job_id"])
         if method == protocol.METHOD_REPORT_LIST:
             return {"reports": list_reports(self.state_dir / "reports")}
         if method == protocol.METHOD_REPORT_EXPORT:

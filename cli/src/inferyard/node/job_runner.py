@@ -16,6 +16,7 @@ from inferyard.contracts.node_protocol import (
     CANCEL_MARKER_FILENAME,
     EVENT_JOB_UPDATED,
     JOB_ACTION_CANDIDATE_RUN,
+    JOB_ACTION_CONTEXT_SPEED,
 )
 from inferyard.contracts.validation import Document
 from inferyard.node.job_binding import (
@@ -98,6 +99,13 @@ class JobRunner:
         marker = self.root / job_id / CANCEL_MARKER_FILENAME
         record["cancel_requested"] = marker.exists()
         return record
+
+    def speed_result(self, job_id: str) -> dict:
+        self._record(job_id)
+        result_file = self.root / job_id / "context_speed_result.json"
+        if not result_file.is_file():
+            raise ValueError("context_speed_result_not_ready")
+        return json.loads(result_file.read_text(encoding="utf-8"))
 
     def _record(self, job_id: str) -> dict:
         try:
@@ -219,6 +227,8 @@ class JobRunner:
         action = str(params.get("action") or "start").strip().lower()
         if action == JOB_ACTION_CANDIDATE_RUN:
             return await self._start_candidate_run(params)
+        if action == JOB_ACTION_CONTEXT_SPEED:
+            return await self._start_context_speed(params)
         if action in ("resume", "rerun") and isinstance(params.get("remote_run_paths"), list):
             paths = params["remote_run_paths"]
             if not paths:
@@ -258,68 +268,81 @@ class JobRunner:
             raise
         return job_id, job_dir, request
 
-    async def _start_candidate_run(self, params: dict) -> dict:
+    def _resolved_executor(self):
+        if self.executor is not None:
+            return self.executor
+        from inferyard.application.execution import execute_async
+
+        return execute_async
+
+    async def _launch_custom(self, job_id: str, job_dir: Path, record: dict, make_coro) -> dict:
         import shutil
 
-        from inferyard.node.job_orchestrator import (
-            run_candidate_job,
-            validate_candidate_run_params,
-        )
-
-        spec = validate_candidate_run_params(params)
-        job_id, job_dir = self._allocate_job_dir(params)
         try:
-            executor = self.executor
-            if executor is None:
-                from inferyard.application.execution import execute_async
-
-                executor = execute_async
-            record = {
-                "job_id": job_id,
-                "task_id": job_id,
-                "kind": "run",
-                "status": "starting",
-                "state": "starting",
-                "queued": self._exec_lock.locked(),
-                "preparation_stage": "preparing",
-                "bundle": spec["bundles"][0],
-                "bundles": list(spec["bundles"]),
-                "model_name": spec["model_name"],
-                "engine_name": spec["engine_name"],
-                "engine_family": spec["engine_family"],
-                "reasoning_effort": spec["reasoning_effort"] or "",
-                "reasoning_mode": spec["reasoning_mode"] or "",
-                "exclusivity": spec["initial_exclusivity"],
-                "code": None,
-                "created_at": _timestamp(),
-                "started_at": None,
-                "finished_at": None,
-                "evidence_dir": None,
-                "run_path": None,
-                "run_id": None,
-                "remote_report_id": None,
-            }
             self.jobs[job_id] = record
             self._save(record)
-            self.tasks[job_id] = asyncio.create_task(
-                run_candidate_job(
-                    state_dir=self.state_dir,
-                    job_dir=job_dir,
-                    spec=spec,
-                    record=record,
-                    supervisor=self.supervisor,
-                    executor=executor,
-                    exec_lock=self._exec_lock,
-                    save_fn=self._save,
-                    event_fn=self._emit_event,
-                )
-            )
+            self.tasks[job_id] = asyncio.create_task(make_coro())
             await self._event(record)
             return dict(record)
         except BaseException:
             self.jobs.pop(job_id, None)
             shutil.rmtree(job_dir, ignore_errors=True)
             raise
+
+    async def _start_candidate_run(self, params: dict) -> dict:
+        from inferyard.node.job_orchestrator import (
+            build_initial_candidate_record,
+            run_candidate_job,
+            validate_candidate_run_params,
+        )
+
+        spec = validate_candidate_run_params(params)
+        job_id, job_dir = self._allocate_job_dir(params)
+        record = build_initial_candidate_record(job_id, spec, queued=self._exec_lock.locked())
+        return await self._launch_custom(
+            job_id,
+            job_dir,
+            record,
+            lambda: run_candidate_job(
+                state_dir=self.state_dir,
+                job_dir=job_dir,
+                spec=spec,
+                record=record,
+                supervisor=self.supervisor,
+                executor=self._resolved_executor(),
+                exec_lock=self._exec_lock,
+                save_fn=self._save,
+                event_fn=self._emit_event,
+            ),
+        )
+
+    async def _start_context_speed(self, params: dict) -> dict:
+        from inferyard.node.job_context_speed import (
+            build_initial_speed_record,
+            run_context_speed_job,
+            validate_context_speed_params,
+        )
+
+        spec = validate_context_speed_params(params)
+        job_id, job_dir = self._allocate_job_dir(params)
+        record = build_initial_speed_record(
+            job_id, job_dir, spec, queued=self._exec_lock.locked()
+        )
+        return await self._launch_custom(
+            job_id,
+            job_dir,
+            record,
+            lambda: run_context_speed_job(
+                job_dir=job_dir,
+                spec=spec,
+                record=record,
+                supervisor=self.supervisor,
+                executor=self._resolved_executor(),
+                exec_lock=self._exec_lock,
+                save_fn=self._save,
+                event_fn=self._emit_event,
+            ),
+        )
 
     async def _launch(self, job_id: str, request: CommandRequest) -> dict:
         record = {
