@@ -222,12 +222,13 @@ final class EnginesRealUITests: XCTestCase {
         click("启动服务", timeout: 15)
 
         let runningSidebarStatus = buttonMatching("服务运行中")
+        let runningEngineStatus = buttonMatching("引擎 · 运行中")
         wait("Managed \(label) service reaches running state", timeout: startTimeout) {
             if self.textExists("托管服务启动失败") || self.textExists("服务意外退出") || self.textExists("服务异常退出") {
                 XCTFail("Managed \(label) service failed to start")
                 return true
             }
-            return (runningSidebarStatus.exists || self.anyTextContains("服务运行中"))
+            return (runningSidebarStatus.exists || runningEngineStatus.exists || self.anyTextContains("服务运行中"))
                 && !self.textExists("启动中")
                 && !self.anyTextContains("服务启动中")
         }
