@@ -124,31 +124,46 @@ func (s *viewState) selectPage(id string) {
 }
 
 func (s *viewState) leftNav(c *ui.Context) {
+	s.renderLeftNav(c, true)
+}
+
+func (s *viewState) renderLeftNav(c *ui.Context, fillHeight bool) {
 	t := tokens(c)
-	ui.Column(c).Fill().MinWidth(0).Padding(sidebar.HeaderHeight(c), 0, t.Density.Row, 0).Children(func() {
-		ui.Scroll(c).Grow(1).FillWidth().Children(func() {
-			ui.Column(c).FillWidth().Padding(t.Density.Tight, t.Density.Row).Gap(t.Density.Row).Children(func() {
-				s.nodeSwitcher(c)
-				if s.service != nil {
-					if paths := s.service.BoundPaths(); paths != nil {
-						ui.Column(c).FillWidth().Padding(0, t.Density.Row, t.Density.Tight, t.Density.Row).Gap(t.Density.Hairline).Children(func() {
-							components.Text(c, tr(c, "shell.nav.dev_env")).Bold().FontSize(t.Type.ShellLabel)
-							components.Text(c, paths.SourceLabel).FontSize(t.Type.ShellDetail).TextColor(t.Color.FgSecondary)
-						})
-					}
+	navBody := func() {
+		ui.Column(c).FillWidth().Padding(t.Density.Tight, t.Density.Row).Gap(t.Density.Row).Children(func() {
+			s.nodeSwitcher(c)
+			if s.service != nil {
+				if paths := s.service.BoundPaths(); paths != nil {
+					ui.Column(c).FillWidth().Padding(0, t.Density.Row, t.Density.Tight, t.Density.Row).Gap(t.Density.Hairline).Children(func() {
+						components.Text(c, tr(c, "shell.nav.dev_env")).Bold().FontSize(t.Type.ShellLabel)
+						components.Text(c, paths.SourceLabel).FontSize(t.Type.ShellDetail).TextColor(t.Color.FgSecondary)
+					})
 				}
-				ui.Column(c).FillWidth().Gap(t.Density.Hairline).Children(func() {
-					for _, n := range navigation {
-						n := n
-						var trailing func()
-						if n.id == "benchmarks" {
-							trailing = func() { s.newTaskPlusButton(c) }
-						}
-						s.sidebarNavRow(c, n.id, tr(c, n.labelKey), n.icon, trailing)
+			}
+			ui.Column(c).FillWidth().Gap(t.Density.Hairline).Children(func() {
+				for _, n := range navigation {
+					n := n
+					var trailing func()
+					if n.id == "benchmarks" {
+						trailing = func() { s.newTaskPlusButton(c) }
 					}
-				})
+					s.sidebarNavRow(c, n.id, tr(c, n.labelKey), n.icon, trailing)
+				}
 			})
 		})
+	}
+	root := ui.Column(c).FillWidth().MinWidth(0).Padding(sidebar.HeaderHeight(c), 0, t.Density.Row, 0)
+	if fillHeight {
+		root.FillHeight()
+	} else {
+		root.Shrink(0)
+	}
+	root.Children(func() {
+		if fillHeight {
+			ui.Scroll(c).Grow(1).FillWidth().Children(navBody)
+		} else {
+			navBody()
+		}
 		ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
 		ui.Column(c).FillWidth().Padding(t.Density.Tight, t.Density.Row, 0, t.Density.Row).Gap(2).Children(func() {
 			s.sidebarStatusArea(c)
