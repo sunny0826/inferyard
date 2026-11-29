@@ -1,48 +1,61 @@
 package core
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/remote"
 	goruntime "runtime"
 	"strings"
+	"time"
 )
 
 func (s *Service) RefreshNodeDevice(ctx context.Context, nodeID string) (DeviceResponse, *ApiError) {
 	if s.nodes == nil {
 		return DeviceResponse{}, Err("not_found")
 	}
-	runtime := s.nodes.runtime(nodeID)
+	return s.nodes.refreshNodeDevice(ctx, nodeID, true)
+}
+
+func (m *NodeManager) refreshNodeDevice(ctx context.Context, nodeID string, manual bool) (DeviceResponse, *ApiError) {
+	runtime := m.runtime(nodeID)
 	if runtime == nil {
 		return DeviceResponse{}, Err("not_found")
 	}
-	runtime.mu.Lock()
-	if runtime.Refreshing {
+	if manual {
+		runtime.mu.Lock()
+		if runtime.Refreshing {
+			runtime.mu.Unlock()
+			return DeviceResponse{}, Conflict("refresh_in_progress")
+		}
+		runtime.Refreshing = true
 		runtime.mu.Unlock()
-		return DeviceResponse{}, Conflict("refresh_in_progress")
 	}
-	runtime.Refreshing = true
-	runtime.mu.Unlock()
-	var raw json.RawMessage
-	err := s.nodes.call(ctx, nodeID, remote.MethodNodeDeviceCheck, map[string]any{}, &raw)
+
+	startedAt := time.Now().UTC()
+	var raw, snapshot json.RawMessage
+	failure := m.call(ctx, nodeID, remote.MethodNodeDeviceCheck, struct{}{}, &raw)
+	if failure == nil {
+		if decodeNodePayload(raw, []string{"snapshot", "device"}, &snapshot) != nil || !isDeviceSnapshot(snapshot) {
+			failure = Err("remote_rpc_failed")
+		} else {
+			failure = m.cacheNodeDevice(nodeID, snapshot, startedAt)
+		}
+	}
 	runtime.mu.Lock()
-	runtime.Refreshing = false
-	if err != nil {
-		runtime.DeviceSnapshot.LastError = err
-		runtime.mu.Unlock()
-		return DeviceResponse{}, err
+	if manual {
+		runtime.Refreshing = false
 	}
-	var snapshot json.RawMessage
-	if decodeNodePayload(raw, []string{"snapshot", "device"}, &snapshot) != nil {
-		snapshot = raw
+	if !newerNodeSnapshot(runtime.DeviceSnapshot.CapturedAt, startedAt) {
+		runtime.DeviceSnapshot.LastError = failure
 	}
-	runtime.DeviceSnapshot.Snapshot = append([]byte(nil), snapshot...)
-	captured := now()
-	runtime.DeviceSnapshot.CapturedAt = &captured
-	runtime.DeviceSnapshot.LastError = nil
 	response := clone(runtime.DeviceSnapshot)
 	runtime.mu.Unlock()
-	s.Bus.Publish("node.updated", map[string]any{"node_id": nodeID, "device": snapshot})
+	if failure != nil {
+		return DeviceResponse{}, failure
+	}
+	m.service.Bus.Publish("node.updated", map[string]any{"node_id": nodeID, "device": response.Snapshot})
 	return response, nil
 }
 
@@ -50,38 +63,79 @@ func (s *Service) RefreshNodeAssets(ctx context.Context, nodeID string) (AssetsS
 	if s.nodes == nil {
 		return AssetsState{}, Err("not_found")
 	}
-	runtime := s.nodes.runtime(nodeID)
+	return s.nodes.refreshNodeAssets(ctx, nodeID, true)
+}
+
+func (m *NodeManager) refreshNodeAssets(ctx context.Context, nodeID string, manual bool) (AssetsState, *ApiError) {
+	runtime := m.runtime(nodeID)
 	if runtime == nil {
 		return AssetsState{}, Err("not_found")
 	}
-	runtime.mu.Lock()
-	if runtime.AssetsSnapshot.AssetsRefreshing {
+	if manual {
+		runtime.mu.Lock()
+		if runtime.AssetsSnapshot.AssetsRefreshing {
+			runtime.mu.Unlock()
+			return AssetsState{}, Conflict("refresh_in_progress")
+		}
+		runtime.AssetsSnapshot.AssetsRefreshing = true
 		runtime.mu.Unlock()
-		return AssetsState{}, Conflict("refresh_in_progress")
 	}
-	runtime.AssetsSnapshot.AssetsRefreshing = true
-	runtime.mu.Unlock()
-	var raw json.RawMessage
-	err := s.nodes.call(ctx, nodeID, remote.MethodNodeAssetsScan, map[string]any{}, &raw)
+
+	startedAt := time.Now().UTC()
+	var raw, snapshot json.RawMessage
+	var parsed inferyard.AssetScan
+	failure := m.call(ctx, nodeID, remote.MethodNodeAssetsScan, struct{}{}, &raw)
+	if failure == nil {
+		err := decodeNodePayload(raw, []string{"snapshot", "assets"}, &snapshot)
+		if err == nil {
+			parsed, err = inferyard.ParseAssetScan(snapshot)
+		}
+		if err != nil {
+			failure = Err("remote_rpc_failed")
+		}
+	}
+
+	m.mu.Lock()
 	runtime.mu.Lock()
-	runtime.AssetsSnapshot.AssetsRefreshing = false
-	if err != nil {
-		runtime.AssetsSnapshot.AssetsError = err
-		runtime.mu.Unlock()
-		return AssetsState{}, err
+	if manual {
+		runtime.AssetsSnapshot.AssetsRefreshing = false
 	}
-	var snapshot json.RawMessage
-	if decodeNodePayload(raw, []string{"snapshot", "assets"}, &snapshot) != nil {
-		snapshot = raw
+	if !newerNodeSnapshot(runtime.AssetsSnapshot.CapturedAt, startedAt) {
+		if failure == nil {
+			if m.runtimes[nodeID] != runtime {
+				failure = Err("not_found")
+			} else {
+				captured := startedAt.Format(time.RFC3339Nano)
+				record := m.records[nodeID]
+				record.CachedAssetsSnapshot, record.CachedAssetsCapturedAt = snapshot, &captured
+				m.records[nodeID] = record
+				runtime.AssetsSnapshot.Snapshot = snapshot
+				runtime.AssetsSnapshot.CapturedAt = &captured
+				runtime.AssetsSnapshot.Parsed = &parsed
+				if m.persistLocked() != nil {
+					failure = Err("internal_error")
+				}
+			}
+		}
+		runtime.AssetsSnapshot.AssetsError = failure
 	}
-	runtime.AssetsSnapshot.Snapshot = append([]byte(nil), snapshot...)
-	captured := now()
-	runtime.AssetsSnapshot.CapturedAt = &captured
-	runtime.AssetsSnapshot.AssetsError = nil
 	response := cloneAssetsState(runtime.AssetsSnapshot)
 	runtime.mu.Unlock()
-	s.Bus.Publish("node.updated", map[string]any{"node_id": nodeID, "assets": snapshot})
+	m.mu.Unlock()
+	if failure != nil {
+		return AssetsState{}, failure
+	}
+	m.service.Bus.Publish("node.updated", map[string]any{"node_id": nodeID, "assets": response.Snapshot})
 	return response, nil
+}
+
+func isDeviceSnapshot(raw json.RawMessage) bool {
+	return bytes.HasPrefix(bytes.TrimSpace(raw), []byte("{")) && json.Valid(raw)
+}
+
+func newerNodeSnapshot(capturedAt *string, startedAt time.Time) bool {
+	t, err := time.Parse(time.RFC3339Nano, str(capturedAt))
+	return err == nil && t.After(startedAt)
 }
 
 func catalogForPlatform(platform string) []EngineFamilyCatalog {
@@ -109,14 +163,19 @@ func (s *Service) EngineCatalogForNode(nodeID string) ([]EngineFamilyCatalog, *A
 	if !ok || record.Revoked {
 		return nil, Err("not_found")
 	}
-	platform := strings.TrimSpace(record.Platform)
-	if platform == "" && record.OS != "" && record.Arch != "" {
-		platform = record.OS + "/" + record.Arch
-	}
+	platform := nodeRecordPlatform(record)
 	if platform == "" {
 		return nil, Err("node_platform_unknown")
 	}
 	return catalogForPlatform(platform), nil
+}
+
+func nodeRecordPlatform(record NodeRecord) string {
+	platform := strings.TrimSpace(record.Platform)
+	if platform == "" && record.OS != "" && record.Arch != "" {
+		return record.OS + "/" + record.Arch
+	}
+	return platform
 }
 
 func remoteEngineBuild(req ManagedEngineInstallRequest) (EngineFamilyCatalog, EngineRelease, EnginePlatformBuild, *ApiError) {
@@ -139,52 +198,91 @@ func remoteEngineBuild(req ManagedEngineInstallRequest) (EngineFamilyCatalog, En
 	return EngineFamilyCatalog{}, EngineRelease{}, EnginePlatformBuild{}, Err("invalid_request")
 }
 
+func (m *NodeManager) nodeEngineBuild(nodeID string, req ManagedEngineInstallRequest) (EngineRelease, EnginePlatformBuild, string, *ApiError) {
+	m.mu.RLock()
+	record, ok := m.records[nodeID]
+	m.mu.RUnlock()
+	if !ok || record.Revoked {
+		return EngineRelease{}, EnginePlatformBuild{}, "", Err("not_found")
+	}
+	platform := nodeRecordPlatform(record)
+	req.TargetPlatform = strings.TrimSpace(req.TargetPlatform)
+	if req.TargetPlatform == "" {
+		req.TargetPlatform = platform
+	}
+	if req.TargetPlatform == "" || platform != "" && req.TargetPlatform != platform {
+		return EngineRelease{}, EnginePlatformBuild{}, "", Err("invalid_request")
+	}
+	_, release, build, failure := remoteEngineBuild(req)
+	return release, build, req.TargetPlatform, failure
+}
+
+func (m *NodeManager) fillNodeEngineDownload(nodeID string, req *NodeDownloadStartRequest) *ApiError {
+	selection := ManagedEngineInstallRequest{
+		Family: req.Family, ReleaseID: req.ReleaseID, BuildID: req.BuildID, TargetPlatform: req.TargetPlatform,
+	}
+	release, build, platform, failure := m.nodeEngineBuild(nodeID, selection)
+	if failure != nil {
+		return failure
+	}
+	req.Family, req.ReleaseID, req.BuildID = strings.TrimSpace(req.Family), release.ID, build.ID
+	req.TargetPlatform = platform
+	applyNodeEngineBuild(req, release, build)
+	return nil
+}
+
+func applyNodeEngineBuild(req *NodeDownloadStartRequest, release EngineRelease, build EnginePlatformBuild) {
+	req.InstallMode = string(build.AcquireMode)
+	req.SourceURL = managedEngineSourceURL(release, build)
+	if build.Profile != "" {
+		req.RuntimeProfile = build.Profile
+	}
+	for _, artifact := range build.Artifacts {
+		if artifact.Role == "runtime" && artifact.URL != "" {
+			req.RuntimeSourceURL = artifact.URL
+			if artifact.SHA256 != "" {
+				req.RuntimeExpectedSHA256 = artifact.SHA256
+			}
+		} else if artifact.Role != "runtime" && artifact.SHA256 != "" {
+			req.ExpectedSHA256 = artifact.SHA256
+		}
+	}
+	if build.ManagedSpec != nil {
+		req.Python = build.ManagedSpec.Python
+		req.Packages = build.ManagedSpec.Packages
+		req.WheelURLs = build.ManagedSpec.WheelURLs
+	}
+}
+
 func (s *Service) InstallNodeManagedEngine(ctx context.Context, nodeID string, req ManagedEngineInstallRequest) (NodeOperation, *ApiError) {
 	if s.nodes == nil || !validNodeID(nodeID) {
 		return NodeOperation{}, Err("invalid_request")
 	}
-	s.nodes.mu.RLock()
-	record, ok := s.nodes.records[nodeID]
-	s.nodes.mu.RUnlock()
-	if !ok || record.Revoked {
-		return NodeOperation{}, Err("not_found")
-	}
-	req.TargetPlatform = strings.TrimSpace(req.TargetPlatform)
-	if req.TargetPlatform == "" {
-		req.TargetPlatform = strings.TrimSpace(record.Platform)
-		if req.TargetPlatform == "" && record.OS != "" && record.Arch != "" {
-			req.TargetPlatform = record.OS + "/" + record.Arch
-		}
-	}
-	if req.TargetPlatform == "" || record.Platform != "" && req.TargetPlatform != record.Platform {
-		return NodeOperation{}, Err("invalid_request")
-	}
-	_, release, build, failure := remoteEngineBuild(req)
+	release, build, platform, failure := s.nodes.nodeEngineBuild(nodeID, req)
 	if failure != nil {
 		return NodeOperation{}, failure
 	}
+	var spec NodeDownloadStartRequest
+	applyNodeEngineBuild(&spec, release, build)
 	params := map[string]any{
 		"family": req.Family, "release_id": req.ReleaseID, "build_id": req.BuildID,
-		"target_platform": req.TargetPlatform, "install_mode": string(build.AcquireMode),
-		"source_url": managedEngineSourceURL(release, build), "release_version": release.Version,
+		"target_platform": platform, "install_mode": spec.InstallMode,
+		"source_url": spec.SourceURL, "release_version": release.Version,
 	}
-	if build.Profile != "" {
-		params["runtime_profile"] = build.Profile
+	if spec.RuntimeProfile != "" {
+		params["runtime_profile"] = spec.RuntimeProfile
 	}
-	for _, artifact := range build.Artifacts {
-		if artifact.Role == "runtime" && artifact.URL != "" {
-			params["runtime_source_url"] = artifact.URL
-			if artifact.SHA256 != "" {
-				params["runtime_expected_sha256"] = artifact.SHA256
-			}
-		} else if artifact.Role != "runtime" && artifact.SHA256 != "" {
-			params["expected_sha256"] = artifact.SHA256
-		}
+	if spec.ExpectedSHA256 != "" {
+		params["expected_sha256"] = spec.ExpectedSHA256
+	}
+	if spec.RuntimeSourceURL != "" {
+		params["runtime_source_url"] = spec.RuntimeSourceURL
+	}
+	if spec.RuntimeExpectedSHA256 != "" {
+		params["runtime_expected_sha256"] = spec.RuntimeExpectedSHA256
 	}
 	if build.ManagedSpec != nil {
-		params["python"] = build.ManagedSpec.Python
-		params["packages"] = build.ManagedSpec.Packages
-		params["wheel_urls"] = build.ManagedSpec.WheelURLs
+		params["python"], params["packages"], params["wheel_urls"] = spec.Python, spec.Packages, spec.WheelURLs
 	}
 	var raw json.RawMessage
 	if err := s.nodes.call(ctx, nodeID, remote.MethodNodeEngineInstall, params, &raw); err != nil {

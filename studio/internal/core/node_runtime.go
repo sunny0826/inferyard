@@ -3,6 +3,8 @@ package core
 import (
 	"encoding/json"
 	"inferyard/studio/internal/remote"
+	"net"
+	"net/netip"
 	"time"
 )
 
@@ -48,6 +50,10 @@ func (m *NodeManager) peerConnected(info remote.NodePeerInfo) {
 	now := time.Now().UTC()
 	m.mu.Lock()
 	record := m.records[info.NodeID]
+	if record.Revoked {
+		m.mu.Unlock()
+		return
+	}
 	record.NodeID, record.Hostname = info.NodeID, info.Hostname
 	if record.DisplayName == "" {
 		record.DisplayName = info.Hostname
@@ -57,31 +63,86 @@ func (m *NodeManager) peerConnected(info remote.NodePeerInfo) {
 	if summary := FormatNodeHardwareSummary(info.HardwareSummary, info.DeviceSnapshot); summary != "" {
 		record.HardwareSummary = summary
 	}
-	record.Transport, record.LastSeenAt, record.Revoked = info.Transport, &now, false
+	record.Transport, record.LastSeenAt = info.Transport, &now
+	record.LastRemoteAddr = info.RemoteAddr
+	record.NetworkHint = nodeNetworkHint(info.RemoteAddr)
+	record.AutostartInstalled = &info.AutostartInstalled
 	if record.Transport == "" {
 		record.Transport = NodeTransportMTLS
 	}
 	if record.PairedAt.IsZero() {
 		record.PairedAt = now
 	}
-	m.records[info.NodeID] = record
 	runtime := m.runtimes[info.NodeID]
 	if runtime == nil {
-		runtime = &RemoteNodeRuntime{NodeID: info.NodeID, CLIUpgrade: CLIUpgradeState{State: CLIUpgradeIdle}}
+		runtime = restoreNodeRuntime(record)
 		m.runtimes[info.NodeID] = runtime
 	}
-	err := m.persistLocked()
-	m.mu.Unlock()
 	runtime.mu.Lock()
 	runtime.Online = true
-	runtime.DeviceSnapshot.Snapshot = append([]byte(nil), info.DeviceSnapshot...)
-	runtime.DeviceSnapshot.CapturedAt = nil
-	runtime.DeviceSnapshot.LastError = nil
+	runtime.LastProbeErr = nil
+	if isDeviceSnapshot(info.DeviceSnapshot) {
+		setNodeDeviceSnapshot(&record, runtime, info.DeviceSnapshot, now.Format(time.RFC3339Nano))
+	}
 	runtime.mu.Unlock()
+	m.records[info.NodeID] = record
+	err := m.persistLocked()
+	m.mu.Unlock()
 	if err == nil {
 		m.service.Bus.Publish("node.updated", map[string]any{"node_id": info.NodeID, "record": record})
 	}
 	go m.syncPeerRuntime(info.NodeID)
+}
+
+var tailscaleNodeNetwork = netip.MustParsePrefix("100.64.0.0/10")
+
+func nodeNetworkHint(remoteAddr string) string {
+	host, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil {
+		host = remoteAddr
+	}
+	ip, err := netip.ParseAddr(host)
+	if err != nil {
+		return ""
+	}
+	ip = ip.Unmap()
+	switch {
+	case tailscaleNodeNetwork.Contains(ip):
+		return "Tailscale"
+	case ip.IsPrivate() || ip.IsLoopback():
+		return "LAN"
+	default:
+		return ""
+	}
+}
+
+// The caller holds the runtime lock and saves the updated record.
+func setNodeDeviceSnapshot(record *NodeRecord, runtime *RemoteNodeRuntime, snapshot json.RawMessage, captured string) {
+	raw := append(json.RawMessage(nil), snapshot...)
+	record.CachedDeviceSnapshot, record.CachedDeviceCapturedAt = raw, &captured
+	runtime.DeviceSnapshot = DeviceResponse{Snapshot: raw, CapturedAt: &captured}
+}
+
+func (m *NodeManager) cacheNodeDevice(nodeID string, snapshot json.RawMessage, startedAt time.Time) *ApiError {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	runtime := m.runtimes[nodeID]
+	if runtime == nil {
+		return Err("not_found")
+	}
+	record := m.records[nodeID]
+	runtime.mu.Lock()
+	if newerNodeSnapshot(runtime.DeviceSnapshot.CapturedAt, startedAt) {
+		runtime.mu.Unlock()
+		return nil
+	}
+	setNodeDeviceSnapshot(&record, runtime, snapshot, startedAt.Format(time.RFC3339Nano))
+	runtime.mu.Unlock()
+	m.records[nodeID] = record
+	if m.persistLocked() != nil {
+		return Err("internal_error")
+	}
+	return nil
 }
 
 func (m *NodeManager) peerDisconnected(nodeID string) {
@@ -171,17 +232,17 @@ func (m *NodeManager) handlePeerEvent(event remote.HubEvent) {
 		m.updateRemoteJobProgress(runtime, event)
 	case remote.EventDeviceUpdated:
 		var snapshot json.RawMessage
-		if decodeNodePayload(event.Payload, []string{"snapshot", "device"}, &snapshot) != nil {
+		if decodeNodePayload(event.Payload, []string{"snapshot", "device"}, &snapshot) != nil || !isDeviceSnapshot(snapshot) {
 			return
 		}
-		captured := now()
-		runtime.mu.Lock()
-		runtime.DeviceSnapshot.Snapshot = append([]byte(nil), snapshot...)
-		runtime.DeviceSnapshot.CapturedAt = &captured
-		runtime.DeviceSnapshot.Refreshing = false
-		runtime.DeviceSnapshot.LastError = nil
-		runtime.mu.Unlock()
-		m.service.Bus.Publish("node.updated", map[string]any{"node_id": event.NodeID, "device": snapshot})
+		if m.cacheNodeDevice(event.NodeID, snapshot, time.Now().UTC()) == nil {
+			m.service.Bus.Publish("node.updated", map[string]any{"node_id": event.NodeID, "device": snapshot})
+		}
+	case remote.EventDownloadUpdated:
+		task, err := decodeNodeDownload(event.Payload)
+		if err == nil {
+			m.updateNodeDownload(event.NodeID, task)
+		}
 	}
 }
 

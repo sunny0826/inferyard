@@ -24,6 +24,7 @@ type mockNodePeer struct {
 	calls      []mockPeerCall
 	responses  map[string]any
 	errors     map[string]error
+	beforeCall func(context.Context, string) error
 	closeCount int
 }
 
@@ -46,13 +47,24 @@ func (p *mockNodePeer) Connected() bool {
 	defer p.mu.Unlock()
 	return p.connected
 }
-func (p *mockNodePeer) Call(_ context.Context, method string, params, result any) error {
+func (p *mockNodePeer) Call(ctx context.Context, method string, params, result any) error {
+	if p.beforeCall != nil {
+		if err := p.beforeCall(ctx, method); err != nil {
+			return err
+		}
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	rawParams, _ := json.Marshal(params)
 	p.calls = append(p.calls, mockPeerCall{Method: method, Params: rawParams})
 	if err := p.errors[method]; err != nil {
 		return err
+	}
+	if result == nil {
+		return nil
 	}
 	response, ok := p.responses[method]
 	if !ok {
@@ -145,14 +157,24 @@ func (h *mockRemoteHub) Peer(nodeID string) (remote.NodePeer, bool) {
 }
 func (h *mockRemoteHub) RevokeNode(nodeID string) error {
 	h.mu.Lock()
+	defer h.mu.Unlock()
+	if peer := h.peers[nodeID]; peer != nil {
+		_ = peer.Close()
+	}
 	delete(h.peers, nodeID)
-	h.mu.Unlock()
+	for i := len(h.tunnels) - 1; i >= 0; i-- {
+		if h.tunnels[i].NodeID == nodeID {
+			h.tunnels = append(h.tunnels[:i], h.tunnels[i+1:]...)
+		}
+	}
 	return nil
 }
 func (h *mockRemoteHub) OpenTunnel(_ context.Context, req remote.OpenTunnelRequest) (remote.TunnelInfo, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	tunnel := remote.TunnelInfo{TunnelID: "tunnel-1", NodeID: req.NodeID, ServiceID: req.ServiceID, LocalPort: 18001}
+	tunnel := remote.TunnelInfo{
+		TunnelID: "tunnel-" + req.NodeID, NodeID: req.NodeID, NodeName: req.NodeName, ServiceID: req.ServiceID, LocalPort: 18001,
+	}
 	h.tunnels = append(h.tunnels, tunnel)
 	return tunnel, nil
 }
@@ -202,5 +224,18 @@ func newNodeTestService(t *testing.T, hub *mockRemoteHub) (*Service, string) {
 	svc.settings.WorkspaceRoot = &workspace
 	svc.mu.Unlock()
 	t.Cleanup(func() { _ = svc.Shutdown(context.Background()) })
+	for _, p := range hub.Peers() {
+		peer := p.(*mockNodePeer)
+		waitForRemoteNodeState(t, svc, peer.NodeID(), func(NodeSnapshot) bool {
+			for _, method := range []string{
+				remote.MethodNodeDeviceCheck, remote.MethodNodeAssetsScan, remote.MethodNodeModelRootsGet, remote.MethodNodeDownloadList,
+			} {
+				if len(peer.methodCalls(method)) == 0 {
+					return false
+				}
+			}
+			return true
+		})
+	}
 	return svc, workspace
 }

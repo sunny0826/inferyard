@@ -15,15 +15,16 @@ import (
 )
 
 type NodeManager struct {
-	service        *Service
-	hub            remote.Hub
-	storePath      string
-	mu             sync.RWMutex
-	records        map[string]NodeRecord
-	runtimes       map[string]*RemoteNodeRuntime
-	activeViewNode string
-	unsubscribe    func()
-	closeOnce      sync.Once
+	service          *Service
+	hub              remote.Hub
+	storePath        string
+	mu               sync.RWMutex
+	records          map[string]NodeRecord
+	runtimes         map[string]*RemoteNodeRuntime
+	localDisplayName string
+	activeViewNode   string
+	unsubscribe      func()
+	closeOnce        sync.Once
 }
 
 func defaultNodeHubConfig(s *Service, configDir string) remote.HubConfig {
@@ -47,17 +48,18 @@ func newNodeManager(s *Service, hub remote.Hub) (*NodeManager, error) {
 			return nil, err
 		}
 	}
-	records, err := loadNodeStore(filepath.Join(configDir, "nodes.json"))
+	storePath := filepath.Join(configDir, "nodes.json")
+	records, localDisplayName, err := loadNodeStore(storePath)
 	if err != nil {
 		return nil, err
 	}
 	m := &NodeManager{
-		service: s, hub: hub, storePath: filepath.Join(configDir, "nodes.json"),
+		service: s, hub: hub, storePath: storePath, localDisplayName: localDisplayName,
 		records: records, runtimes: map[string]*RemoteNodeRuntime{}, activeViewNode: LocalNodeID,
 	}
-	for nodeID, record := range records {
+	for nodeID, record := range m.records {
 		if !record.Revoked {
-			m.runtimes[nodeID] = &RemoteNodeRuntime{NodeID: nodeID, CLIUpgrade: CLIUpgradeState{State: CLIUpgradeIdle}}
+			m.runtimes[nodeID] = restoreNodeRuntime(record)
 		}
 	}
 	err = m.hub.Start(s.ctx)
@@ -109,8 +111,29 @@ func (m *NodeManager) nodes() []NodeSnapshot {
 	return out
 }
 
-func (s *Service) localNodeSnapshot() NodeSnapshot {
+func (s *Service) localNodeName() string {
+	if s.nodes != nil {
+		s.nodes.mu.RLock()
+		name := s.nodes.localDisplayName
+		s.nodes.mu.RUnlock()
+		if name != "" {
+			return name
+		}
+	}
+	return LocalNodeID
+}
+
+func (s *Service) localNodeRecord() NodeRecord {
 	hostname, _ := os.Hostname()
+	return NodeRecord{
+		NodeID: LocalNodeID, DisplayName: s.localNodeName(), Hostname: hostname,
+		OS: goruntime.GOOS, Arch: goruntime.GOARCH,
+		Platform:   goruntime.GOOS + "/" + goruntime.GOARCH,
+		CLIVersion: Version, Transport: NodeTransportLocal, PairedAt: time.Now().UTC(),
+	}
+}
+
+func (s *Service) localNodeSnapshot() NodeSnapshot {
 	tasks := s.RunTasks()
 	jobs := make([]RemoteNodeJob, len(tasks))
 	for i, task := range tasks {
@@ -119,12 +142,7 @@ func (s *Service) localNodeSnapshot() NodeSnapshot {
 	device := s.Device()
 	assets := s.Assets()
 	return NodeSnapshot{
-		Record: NodeRecord{
-			NodeID: LocalNodeID, DisplayName: LocalNodeID, Hostname: hostname,
-			OS: goruntime.GOOS, Arch: goruntime.GOARCH,
-			Platform:   goruntime.GOOS + "/" + goruntime.GOARCH,
-			CLIVersion: Version, Transport: NodeTransportLocal, PairedAt: time.Now().UTC(),
-		},
+		Record: s.localNodeRecord(),
 		Online: true, Refreshing: device.Refreshing || assets.AssetsRefreshing,
 		DeviceSnapshot: device, AssetsSnapshot: assets, Services: s.ManagedServices(),
 		ExitNotices: s.ExitedServiceNotices(), Jobs: jobs, Tunnels: []remote.TunnelInfo{},
@@ -175,44 +193,22 @@ func (s *Service) SetActiveViewNodeID(nodeID string) *ApiError {
 }
 
 func (s *Service) RemoveNode(nodeID string) *ApiError {
-	if s.nodes == nil || !validNodeID(nodeID) {
-		return Err("invalid_request")
-	}
-	s.nodes.mu.RLock()
-	record, ok := s.nodes.records[nodeID]
-	s.nodes.mu.RUnlock()
-	if !ok || record.Revoked {
-		return Err("not_found")
-	}
-	if err := s.nodes.hub.RevokeNode(nodeID); err != nil {
-		return nodeEventError(err)
-	}
-	s.nodes.mu.Lock()
-	record, ok = s.nodes.records[nodeID]
-	if !ok {
-		s.nodes.mu.Unlock()
-		return Err("not_found")
-	}
-	record.Revoked = true
-	s.nodes.records[nodeID] = record
-	delete(s.nodes.runtimes, nodeID)
-	if s.nodes.activeViewNode == nodeID {
-		s.nodes.activeViewNode = LocalNodeID
-	}
-	err := s.nodes.persistLocked()
-	s.nodes.mu.Unlock()
-	if err != nil {
-		return Err("internal_error")
-	}
-	s.Bus.Publish("node.updated", map[string]any{"node_id": nodeID, "record": record})
-	return nil
+	return s.RemoveNodeWithOptions(nodeID, NodeRemoveOptions{})
 }
 
 func (s *Service) Tunnels() []remote.TunnelInfo {
 	if s.nodes == nil {
 		return nil
 	}
-	return s.nodes.hub.Tunnels()
+	tunnels := s.nodes.hub.Tunnels()
+	s.nodes.mu.RLock()
+	defer s.nodes.mu.RUnlock()
+	for i := range tunnels {
+		if name := s.nodes.records[tunnels[i].NodeID].DisplayName; name != "" {
+			tunnels[i].NodeName = name
+		}
+	}
+	return tunnels
 }
 
 func (s *Service) OpenNodeTunnel(ctx context.Context, req remote.OpenTunnelRequest) (remote.TunnelInfo, *ApiError) {
