@@ -108,3 +108,29 @@ def test_stale_running_receipt_is_sealed_and_rejects_tunnel(tmp_path, monkeypatc
     assert not supervisor.allows_port(48857, "stale")
     saved = json.loads((service_dir / "receipt.json").read_text())
     assert saved["status"] == "exited"
+
+
+def test_prepare_plan_resolves_engine_dir_without_installation_json(tmp_path, monkeypatch):
+    engine_dir = tmp_path / "llama-cpp-prism"
+    bin_path = engine_dir / "engine" / ("llama-server.exe" if __import__("os").name == "nt" else "llama-server")
+    bin_path.parent.mkdir(parents=True)
+    bin_path.write_text("#!/bin/sh\n", encoding="utf-8")
+    model = tmp_path / "model.gguf"
+    model.write_bytes(b"GGUF")
+
+    captured = {}
+
+    def fake_prepare(request):
+        captured["installation"] = request.installation
+        captured["engine_path"] = request.engine_path
+        return {"argv": [str(request.engine_path)], "endpoint": "http://127.0.0.1:48857"}
+
+    monkeypatch.setattr("inferyard.config.serve_plan.prepare", fake_prepare)
+    supervisor = ServiceSupervisor(tmp_path)
+    supervisor._prepare_plan(
+        {"engine_path": str(engine_dir), "model_path": str(model)},
+        tmp_path / "svc",
+        48857,
+    )
+    assert captured["installation"] is None
+    assert captured["engine_path"] == bin_path

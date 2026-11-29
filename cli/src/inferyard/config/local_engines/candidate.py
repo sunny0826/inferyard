@@ -221,7 +221,7 @@ def create(request):
             raise PreparationError("invalid_input")
         if family == "polystrata":
             raise PreparationError("reasoning_mode_unsupported")
-    if family == "polystrata":
+    if family in ("polystrata", "llama-cpp"):
         system, _ = require_platform(("Darwin", "arm64"), ("Linux", "x64"), ("Windows", "x64"))
     else:
         system, _ = require_platform(("Darwin", "arm64"))
@@ -277,7 +277,7 @@ def create(request):
     else:
         model = model_input
         context = request.context_size or 8192
-        backend = "metal"
+        backend = "metal" if system == "Darwin" else "cpu"
         served = request.served_model or "inferyard-local-model"
 
     reusing_managed = family != "lmstudio" and request.server_pid is not None

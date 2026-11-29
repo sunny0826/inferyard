@@ -189,16 +189,32 @@ class ServiceSupervisor:
         explicit_installation = params.get("installation")
         engine = explicit_installation or params.get("engine_path") or params.get("engine")
         engine_path = Path(engine) if engine else None
-        installation = (
-            engine_path
-            if engine_path is not None
-            and (
-                explicit_installation
-                or engine_path.is_dir()
-                or engine_path.name == "installation.json"
-            )
-            else None
-        )
+        installation = None
+        if engine_path is not None:
+            if explicit_installation or engine_path.name == "installation.json":
+                installation = engine_path
+            elif engine_path.is_dir():
+                if (engine_path / "installation.json").is_file():
+                    installation = engine_path
+                else:
+                    exe_names = (
+                        ("llama-server.exe", "llama-server")
+                        if os.name == "nt"
+                        else ("llama-server", "llama-server.exe")
+                    )
+                    resolved_bin = next(
+                        (
+                            cand
+                            for sub in ("engine", "")
+                            for name in exe_names
+                            if (cand := (engine_path / sub / name if sub else engine_path / name)).is_file()
+                        ),
+                        None,
+                    )
+                    if resolved_bin is not None:
+                        engine_path = resolved_bin
+                    else:
+                        installation = engine_path
         context_size = params.get("context_size")
         request = CommandRequest(
             "serve prepare",
