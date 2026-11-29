@@ -33,6 +33,9 @@ func (p *previewSession) allPreviewNodes() []core.NodeSnapshot {
 	out := make([]core.NodeSnapshot, len(raw))
 	for i, node := range raw {
 		if node.Record.NodeID == core.LocalNodeID {
+			if p.nodeUX != nil && p.nodeUX.localCustomName != "" {
+				node.Record.DisplayName = p.nodeUX.localCustomName
+			}
 			if len(node.DeviceSnapshot.Snapshot) == 0 && len(s.device.Snapshot) > 0 {
 				node.DeviceSnapshot = s.device
 			}

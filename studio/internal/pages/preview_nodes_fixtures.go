@@ -50,6 +50,7 @@ type previewRemoteNodeAssets struct {
 
 type previewNodeUXState struct {
 	switcherOpen     bool
+	localCustomName  string
 	checking         map[string]bool
 	checkAllBusy     bool
 	probeMeta        map[string]previewNodeProbeMeta

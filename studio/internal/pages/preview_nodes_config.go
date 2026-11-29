@@ -20,7 +20,11 @@ func (p *previewSession) openPreviewNodeConfig(nodeID string) {
 		return
 	}
 	p.nodeUX.configNodeID = nodeID
-	p.nodeUX.configNameDraft = nodeDisplayName(node)
+	name := strings.TrimSpace(node.Record.DisplayName)
+	if nodeID == core.LocalNodeID && (name == "" || name == core.LocalNodeID) {
+		name = l10n.TR("preview.nodes.role.local")
+	}
+	p.nodeUX.configNameDraft = name
 	p.nodeUX.configOpen = true
 }
 
@@ -32,10 +36,16 @@ func (p *previewSession) renderNodesOverlays(c *ui.Context) {
 
 func (p *previewSession) savePreviewNodeName(nodeID string) {
 	next := strings.TrimSpace(p.nodeUX.configNameDraft)
-	if next == "" || nodeID == core.LocalNodeID {
+	if next == "" {
 		return
 	}
 	s := p.state
+	if nodeID == core.LocalNodeID {
+		p.nodeUX.localCustomName = next
+	}
+	if len(s.nodes.snapshots) == 0 {
+		s.nodes.snapshots = p.allPreviewNodes()
+	}
 	for i := range s.nodes.snapshots {
 		if s.nodes.snapshots[i].Record.NodeID == nodeID {
 			s.nodes.snapshots[i].Record.DisplayName = next
@@ -101,21 +111,20 @@ func (p *previewSession) renderPreviewNodeConfigDrawer(c *ui.Context) {
 						Disabled(checking).OnClick(func() { p.checkPreviewNode(nodeID) })
 				})
 
-				if !isLocal {
-					trimmed := strings.TrimSpace(p.nodeUX.configNameDraft)
-					changed := trimmed != "" && trimmed != nodeDisplayName(node)
-					ui.Column(c).FillWidth().Gap(t.Density.Tight).Children(func() {
-						ui.Text(c, tr(c, "preview.nodes.config.rename_label")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-						ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-							studioTextBox(c, &p.nodeUX.configNameDraft).
-								Placeholder(tr(c, "nodes.pairing.display_name_placeholder")).
-								Grow(1).MinWidth(0).Label(tr(c, "preview.nodes.config.rename_label"))
-							if outlineButton(c, tr(c, "preview.nodes.config.rename_save")).Disabled(!changed).Clicked() {
-								p.savePreviewNodeName(nodeID)
-							}
-						})
+				currentName := p.previewNodeName(c, node)
+				trimmed := strings.TrimSpace(p.nodeUX.configNameDraft)
+				changed := trimmed != "" && trimmed != currentName
+				ui.Column(c).FillWidth().Gap(t.Density.Tight).Children(func() {
+					ui.Text(c, tr(c, "preview.nodes.config.rename_label")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+						studioTextBox(c, &p.nodeUX.configNameDraft).
+							Placeholder(tr(c, "nodes.pairing.display_name_placeholder")).
+							Grow(1).MinWidth(0).Label(tr(c, "preview.nodes.config.rename_label"))
+						if outlineButton(c, tr(c, "preview.nodes.config.rename_save")).Disabled(!changed).Clicked() {
+							p.savePreviewNodeName(nodeID)
+						}
 					})
-				}
+				})
 
 				if !node.Online {
 					p.renderOfflineReconnectNotice(c)

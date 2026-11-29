@@ -180,5 +180,19 @@ func TestPreviewSwitcherPopoverManagementAndRemoteLibrary(t *testing.T) {
 			p.state.nodes.activeID, len(p.state.nodes.tunnels), len(p.state.nodes.snapshots))
 	}
 
+	// Local machine also supports renaming in configuration drawer and updates sidebar switcher immediately.
+	click(t, tt, "当前机器配置")
+	tt.Frame()
+	if !p.nodeUX.configOpen || !tt.HasText("Mac M3 Max · 机器配置") {
+		t.Fatalf("expected local machine config drawer open: %v", tt.Texts())
+	}
+	p.nodeUX.configNameDraft = "Office-Mac"
+	tt.Frame()
+	click(t, tt, "保存名称")
+	tt.Frame()
+	if !tt.HasText("Office-Mac · 机器配置") || !tt.HasText("Office-Mac") {
+		t.Fatalf("expected renamed local machine across drawer and switcher: %v", tt.Texts())
+	}
+
 	assertPreviewHomeClean(t, home)
 }
