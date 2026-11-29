@@ -207,6 +207,11 @@ class ServiceSupervisor:
                         engine_path = resolved_bin
                     else:
                         installation = engine_path
+            elif runtime_receipt is None and engine_path.is_file():
+                found_receipt = self._find_binary_runtime_receipt(engine_path)
+                if found_receipt is not None:
+                    runtime_receipt = found_receipt
+                    engine_path = None
         context_size = params.get("context_size")
         request = CommandRequest(
             "serve prepare",
@@ -219,6 +224,13 @@ class ServiceSupervisor:
             out=service_dir,
         )
         return prepare(request)
+
+    @staticmethod
+    def _find_binary_runtime_receipt(engine_binary: Path) -> Path | None:
+        candidates = [engine_binary.parent / "runtime-receipt.json"]
+        if engine_binary.parent.name == "engine":
+            candidates.append(engine_binary.parent.parent / "runtime-receipt.json")
+        return next((cand for cand in candidates if cand.is_file()), None)
 
     @staticmethod
     def _resolve_engine_dir_binary(engine_dir: Path) -> Path | None:

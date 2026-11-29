@@ -207,12 +207,9 @@ def _model_kind(model: Path) -> str:
 def _infer_llama_cpp_backend(args: list[str], system: str) -> str:
     if system == "Darwin":
         return "metal"
-    ngl_value: str | None = None
-    for idx, arg in enumerate(args):
-        if arg in ("-ngl", "--n-gpu-layers") and idx + 1 < len(args):
-            ngl_value = args[idx + 1]
-        elif arg.startswith("--n-gpu-layers="):
-            ngl_value = arg.split("=", 1)[1]
+    from inferyard.contracts.engine_tuning import llama_arguments
+
+    ngl_value = llama_arguments(args).get("gpu_layers")
     if ngl_value is None or ngl_value.strip().lower() in ("0", "none"):
         return "cpu"
     from inferyard.platforms.device_gpu import amd_linux_snapshot, amd_windows_snapshot
