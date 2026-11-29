@@ -7,6 +7,7 @@ from pathlib import Path
 
 from inferyard.contracts import node_protocol as protocol
 from inferyard.node.credentials import load_config
+from inferyard.node.download_manager import NodeDownloadManager
 from inferyard.node.job_runner import JobRunner
 from inferyard.node.join import node_hello, normalize_hubs, parse_hub
 from inferyard.node.rpc import NodeRPC, RPCError
@@ -29,7 +30,8 @@ class NodeAgent:
             event_sink=self.queue_event,
         )
         self.jobs = JobRunner(state_dir, self.supervisor, event_sink=self.queue_event)
-        self.rpc = NodeRPC(state_dir, self.supervisor, self.jobs)
+        self.downloads = NodeDownloadManager(state_dir, state_dir / "workspace", self.queue_event)
+        self.rpc = NodeRPC(state_dir, self.supervisor, self.jobs, downloads=self.downloads)
         self.tasks: set[asyncio.Task] = set()
         self.tunnels: set[asyncio.Task] = set()
         self.stopping = False
@@ -54,11 +56,12 @@ class NodeAgent:
         self.pending_events.put_nowait(frame)
 
     async def _send(self, frame: dict) -> None:
-        if self.writer is None:
+        writer = self.writer
+        if writer is None:
             raise ConnectionError("control connection is not active")
         async with self.write_lock:
-            self.writer.write(protocol.encode_ndjson_frame(frame))
-            await self.writer.drain()
+            writer.write(protocol.encode_ndjson_frame(frame))
+            await writer.drain()
 
     def _hello(self) -> dict:
         return {
@@ -175,9 +178,11 @@ class NodeAgent:
         self.stopping = True
         if self.writer is not None:
             self.writer.close()
+            self.writer = None
         for task in (*tuple(self.tasks), *tuple(self.tunnels)):
             task.cancel()
         await asyncio.gather(*self.tasks, *self.tunnels, return_exceptions=True)
+        await self.downloads.close()
         await self.jobs.close()
         if stop_services:
             for record in self.supervisor.list():
