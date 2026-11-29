@@ -196,6 +196,12 @@ func TestJoinScriptsUseUVVersionFlagAndSingleJoinInvocation(t *testing.T) {
 	if strings.Contains(win, `& $Path version`) || !strings.Contains(win, `& $Path --version`) {
 		t.Fatalf("windows script must probe uv with --version:\n%s", win)
 	}
+	if strings.Contains(win, "Select-Object") {
+		t.Fatalf("windows script must not pipe native uv commands into Select-Object before reading $LASTEXITCODE:\n%s", win)
+	}
+	if strings.Contains(win, "exit ") || !strings.Contains(win, "if ($LASTEXITCODE -ne 0) { return }") {
+		t.Fatalf("windows iex script must use return instead of exit so interactive PowerShell stays open:\n%s", win)
+	}
 	if strings.Contains(unix, "for HUB in") || strings.Contains(win, "foreach ($Hub in $Hubs) {\n  &") ||
 		strings.Contains(unix, "Unable to reach an InferYard Hub address") ||
 		strings.Contains(win, "Unable to reach an InferYard Hub address") {

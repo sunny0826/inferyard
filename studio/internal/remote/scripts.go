@@ -63,7 +63,7 @@ func windowsJoinScript(session PairingSession, version, source, proxy string) (s
 	script.WriteString("$UvDir = if ($env:INFERYARD_UV_DIR) { $env:INFERYARD_UV_DIR } else { Join-Path $HOME '.local\\share\\inferyard\\bin' }\n")
 	script.WriteString("$Uv = Join-Path $UvDir 'uv.exe'\n")
 	script.WriteString("$MinUv = [version]'0.13.6'\n")
-	script.WriteString("function Test-Uv($Path) { try { if (-not (Test-Path $Path)) { return $false }; $Out = & $Path --version 2>$null | Select-Object -First 1; if ($LASTEXITCODE -ne 0 -or -not $Out) { return $false }; $Have = [version]($Out -replace '^uv\\s+','' -replace '\\s.*$',''); return $Have -ge $MinUv } catch { return $false } }\n")
+	script.WriteString("function Test-Uv($Path) { try { if (-not (Test-Path $Path)) { return $false }; $Out = @(& $Path --version 2>$null); if ($LASTEXITCODE -ne 0 -or $Out.Count -eq 0) { return $false }; $Have = [version](\"$($Out[0])\" -replace '^uv\\s+','' -replace '\\s.*$',''); return $Have -ge $MinUv } catch { return $false } }\n")
 	script.WriteString("if (-not (Test-Uv $Uv)) { $Cmd = Get-Command uv -ErrorAction SilentlyContinue; if ($Cmd -and (Test-Uv $Cmd.Source)) { $Uv = $Cmd.Source } else { $env:UV_INSTALL_DIR = $UvDir; irm https://astral.sh/uv/install.ps1 | iex; $Uv = Join-Path $UvDir 'uv.exe' } }\n")
 	if source != "" {
 		if strings.HasPrefix(source, "http://") || strings.HasPrefix(source, "https://") {
@@ -72,9 +72,9 @@ func windowsJoinScript(session PairingSession, version, source, proxy string) (s
 			fmt.Fprintf(&script, "$env:INFERYARD_MODEL_SOURCE = %s\n", powerShellQuote(source))
 		}
 	}
-	fmt.Fprintf(&script, "& $Uv tool install --python 3.15 --upgrade %s\nif ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }\n", powerShellQuote(packageSpec(version)))
-	script.WriteString("$ToolBin = (& $Uv tool dir --bin 2>$null | Select-Object -First 1)\n")
-	script.WriteString("$Inferyard = if ($ToolBin) { Join-Path $ToolBin.Trim() 'inferyard.exe' } else { $null }\n")
+	fmt.Fprintf(&script, "& $Uv tool install --python 3.15 --upgrade %s\nif ($LASTEXITCODE -ne 0) { return }\n", powerShellQuote(packageSpec(version)))
+	script.WriteString("$ToolBin = @(& $Uv tool dir --bin 2>$null)\n")
+	script.WriteString("$Inferyard = if ($LASTEXITCODE -eq 0 -and $ToolBin.Count -gt 0) { Join-Path \"$($ToolBin[0])\".Trim() 'inferyard.exe' } else { $null }\n")
 	script.WriteString("$Hubs = @(")
 	for index, addr := range session.CandidateAddrs {
 		if index > 0 {
@@ -83,7 +83,7 @@ func windowsJoinScript(session PairingSession, version, source, proxy string) (s
 		script.WriteString(powerShellQuote(addr))
 	}
 	script.WriteString(")\n$HubArgs = foreach ($Hub in $Hubs) { '--hub'; $Hub }\n")
-	fmt.Fprintf(&script, "if ($Inferyard -and (Test-Path $Inferyard)) {\n  & $Inferyard join @HubArgs --code %s --ca-sha256 %s\n} else {\n  & $Uv tool run --from %s inferyard join @HubArgs --code %s --ca-sha256 %s\n}\nif ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }\n",
+	fmt.Fprintf(&script, "if ($Inferyard -and (Test-Path $Inferyard)) {\n  & $Inferyard join @HubArgs --code %s --ca-sha256 %s\n} else {\n  & $Uv tool run --from %s inferyard join @HubArgs --code %s --ca-sha256 %s\n}\n",
 		powerShellQuote(session.Code), powerShellQuote(session.CASha256),
 		powerShellQuote(packageSpec(version)), powerShellQuote(session.Code), powerShellQuote(session.CASha256))
 	return script.String(), nil

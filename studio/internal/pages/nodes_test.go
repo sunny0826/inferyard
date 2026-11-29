@@ -300,6 +300,9 @@ func TestRealPairingApprovalRendersAllRemotePages(t *testing.T) {
 			click(t, tt, l10n.TR("nodes.dialog.pair_tab"))
 			tt.Frame()
 			click(t, tt, l10n.TR("nodes.pairing.approve"))
+			if s.nodes.addOpen || s.nodes.activeID == core.LocalNodeID {
+				t.Fatalf("pairing approval did not close dialog and switch active node: open=%v active=%q", s.nodes.addOpen, s.nodes.activeID)
+			}
 			tt.Frame()
 			tt.Frame()
 			for _, page := range []string{"services", "library", "benchmarks", "reports", "settings"} {

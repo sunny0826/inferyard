@@ -78,7 +78,7 @@ def test_windows_run_and_acl_commands_are_user_scoped(tmp_path):
     assert "*S-1-5-21-100:(OI)(CI)F" not in file_acl
     dir_acl = windows_acl_command(tmp_path, "S-1-5-21-100")
     assert "*S-1-5-21-100:(OI)(CI)F" in dir_acl
-    # DETACHED_PROCESS (0x00000008) + CREATE_NO_WINDOW (0x08000000) is invalid in Win32 CreateProcessW.
+    # CREATE_NEW_PROCESS_GROUP (0x00000200) | CREATE_NO_WINDOW (0x08000000), without DETACHED_PROCESS (0x00000008).
     assert WINDOWS_BACKGROUND_FLAGS & 0x00000008 == 0
     assert WINDOWS_BACKGROUND_FLAGS == (0x00000200 | 0x08000000)
 

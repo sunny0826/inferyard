@@ -61,7 +61,7 @@ def fallback_script(state_dir: Path) -> str:
 
 WINDOWS_RUN_KEY = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run"
 WINDOWS_RUN_VALUE = "InferYardAgent"
-# CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW (DETACHED_PROCESS + CREATE_NO_WINDOW is invalid in Win32 CreateProcessW).
+# CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW: run in an isolated process group without a console window.
 WINDOWS_BACKGROUND_FLAGS = 0x00000200 | 0x08000000
 
 
