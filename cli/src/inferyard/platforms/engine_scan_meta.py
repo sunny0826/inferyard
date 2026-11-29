@@ -119,6 +119,30 @@ def _is_within_roots(path: Path, allowed_roots: Sequence[Path] | None) -> bool:
     return False
 
 
+def _read_venv_python_minor(venv_dir: Path) -> str | None:
+    if not venv_dir.is_dir() or venv_dir.is_symlink():
+        return None
+    pyvenv_cfg = venv_dir / "pyvenv.cfg"
+    if pyvenv_cfg.is_file() and not pyvenv_cfg.is_symlink():
+        try:
+            for line in pyvenv_cfg.read_text(encoding="utf-8", errors="ignore").splitlines():
+                key, sep, val = line.partition("=")
+                if sep and key.strip().lower() == "version":
+                    parts = val.strip().split(".")
+                    if len(parts) >= 2 and parts[0] == "3" and parts[1].isdigit():
+                        return f"3.{parts[1]}"
+        except OSError:
+            pass
+    lib_dir = venv_dir / "lib"
+    if lib_dir.is_dir():
+        for py_dir in sorted(lib_dir.glob("python3.*")):
+            suffix = py_dir.name.removeprefix("python")
+            parts = suffix.split(".")
+            if len(parts) >= 2 and parts[0] == "3" and parts[1].isdigit():
+                return f"3.{parts[1]}"
+    return None
+
+
 def _read_venv_package_version(venv_dir: Path, family: str) -> str | None:
     package = _VENV_PACKAGE_BY_FAMILY.get(family.strip().lower())
     if not package or not venv_dir.is_dir() or venv_dir.is_symlink():
@@ -281,6 +305,8 @@ def extract_installation_engine_meta(
         meta["version"] = version
     if distribution:
         meta["distribution"] = distribution
+    if has_venv and (py_ver := _read_venv_python_minor(venv_dir)):
+        meta["python"] = py_ver
     return meta
 
 

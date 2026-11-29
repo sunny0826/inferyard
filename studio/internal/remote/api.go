@@ -44,10 +44,11 @@ const (
 	MethodServiceStop  = "service.stop"
 	MethodServiceLogs  = "service.logs"
 
-	MethodJobList     = "job.list"
-	MethodJobStart    = "job.start"
-	MethodJobCancel   = "job.cancel"
-	MethodJobProgress = "job.progress"
+	MethodJobList        = "job.list"
+	MethodJobStart       = "job.start"
+	MethodJobCancel      = "job.cancel"
+	MethodJobProgress    = "job.progress"
+	MethodJobSpeedResult = "job.speed_result"
 
 	MethodReportList   = "report.list"
 	MethodReportExport = "report.export"

@@ -211,12 +211,19 @@ type engineCheckUpstreamTarget struct {
 	key          string
 	family       string
 	distribution string
+	platform     string
+	pyMinor      string
 }
 
 func (s *Service) collectInstalledUpstreamTargets(ctx context.Context, probeBinaries bool) []engineCheckUpstreamTarget {
 	reg := s.registry()
 	checks := s.EngineChecks()
 	seen := map[string]engineCheckUpstreamTarget{}
+	platform := CurrentPlatform()
+	if s != nil && s.engineUpdater != nil && strings.TrimSpace(s.engineUpdater.opts.Platform) != "" {
+		platform = s.engineUpdater.opts.Platform
+	}
+	localVLLMPyMinor := s.detectInstalledVenvPythonMinor("vllm")
 
 	addTarget := func(family, dist string) {
 		switch family {
@@ -225,13 +232,14 @@ func (s *Service) collectInstalledUpstreamTargets(ctx context.Context, probeBina
 				dist = "ggml-org"
 			}
 			key := "llama-cpp:" + dist
-			seen[key] = engineCheckUpstreamTarget{key: key, family: family, distribution: dist}
+			seen[key] = engineCheckUpstreamTarget{key: key, family: family, distribution: dist, platform: platform}
 		case "polystrata":
-			seen["polystrata"] = engineCheckUpstreamTarget{key: "polystrata", family: "polystrata", distribution: "simplexai-labs"}
+			seen["polystrata"] = engineCheckUpstreamTarget{key: "polystrata", family: "polystrata", distribution: "simplexai-labs", platform: platform}
 		case "mlx-lm":
-			seen["mlx-lm"] = engineCheckUpstreamTarget{key: "mlx-lm", family: "mlx-lm", distribution: "PyPI"}
+			seen["mlx-lm"] = engineCheckUpstreamTarget{key: "mlx-lm", family: "mlx-lm", distribution: "PyPI", platform: platform}
 		case "vllm":
-			seen["vllm"] = engineCheckUpstreamTarget{key: "vllm", family: "vllm", distribution: "PyPI"}
+			key := vllmCacheKey(platform, localVLLMPyMinor)
+			seen[key] = engineCheckUpstreamTarget{key: key, family: "vllm", distribution: "PyPI", platform: platform, pyMinor: localVLLMPyMinor}
 		}
 	}
 
@@ -402,7 +410,8 @@ func (s *Service) checkEngineUpdatesInternal(ctx context.Context, manual bool) (
 		}
 		if strings.TrimSpace(res.release.Version) != "" {
 			res.release.FetchedAt = nowTime
-			m.remote[res.target.key] = res.release
+			prev, hasPrev := m.remote[res.target.key]
+			m.remote[res.target.key] = mergeRemoteEngineRelease(prev, hasPrev, res.release)
 			succeeded++
 		}
 	}

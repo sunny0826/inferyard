@@ -32,6 +32,7 @@ type EngineUpdateInfo struct {
 	AssetName        string             `json:"asset_name,omitempty"`
 	AssetBytes       int64              `json:"asset_bytes,omitempty"`
 	Distribution     string             `json:"distribution,omitempty"`
+	Variant          string             `json:"variant,omitempty"`
 	Source           string             `json:"source,omitempty"`
 	Action           EngineUpdateAction `json:"action,omitempty"`
 	HintCommand      string             `json:"hint_command,omitempty"`
@@ -168,7 +169,6 @@ func catalogDirectArtifactFor(family EngineFamilyCatalog, releaseID, platform st
 		if releaseID != "" && rel.ID != releaseID {
 			continue
 		}
-		var fallback *EnginePlatformBuild
 		for i := range rel.Builds {
 			b := &rel.Builds[i]
 			if !b.CanDirectDownloadOn(platform) && b.AcquireMode != EngineAcquireManagedSetup {
@@ -178,75 +178,28 @@ func catalogDirectArtifactFor(family EngineFamilyCatalog, releaseID, platform st
 				continue
 			}
 			isCUDA := strings.Contains(strings.ToLower(b.Variant), "cuda") || strings.Contains(strings.ToLower(b.Profile), "cuda")
-			if wantCUDA == isCUDA && len(b.Artifacts) > 0 {
+			if family.ID == "llama-cpp" && wantCUDA != isCUDA {
+				continue
+			}
+			if len(b.Artifacts) > 0 {
 				a := b.Artifacts[0]
 				return a.URL, a.Filename, b.TotalBytes(), rel.ReleaseURL
 			}
-			if fallback == nil && len(b.Artifacts) > 0 {
-				fallback = b
-			}
-		}
-		if fallback != nil {
-			a := fallback.Artifacts[0]
-			return a.URL, a.Filename, fallback.TotalBytes(), rel.ReleaseURL
 		}
 		return "", "", 0, rel.ReleaseURL
 	}
 	return "", "", 0, family.ReleasesURL
 }
 
-func countUpdatableEngineTargets(updates map[string]EngineUpdateInfo) int {
-	if len(updates) == 0 {
-		return 0
-	}
-	type groupState struct {
-		hasUpdate  bool
-		hasCurrent bool
-	}
-	groups := map[string]groupState{}
-	for _, info := range updates {
-		key := info.Family
-		if key == "" {
-			key = info.Engine
-		}
-		if info.Distribution != "" {
-			key += ":" + info.Distribution
-		}
-		st := groups[key]
-		if info.HasUpdate {
-			st.hasUpdate = true
-		} else if strings.TrimSpace(info.InstalledVersion) != "" && strings.TrimSpace(info.LatestVersion) != "" {
-			if cmp, ok := compareEngineVersions(info.InstalledVersion, info.LatestVersion); ok && cmp >= 0 {
-				st.hasCurrent = true
-			}
-		}
-		groups[key] = st
-	}
-	count := 0
-	for _, st := range groups {
-		if st.hasUpdate && !st.hasCurrent {
-			count++
-		}
-	}
-	return count
-}
-
 // EngineUpdates compares locally checked/registered engine versions against cached upstream
 // releases and the built-in engine catalog, reporting update availability and actionable modes.
 func (s *Service) EngineUpdates() map[string]EngineUpdateInfo {
-	out := map[string]EngineUpdateInfo{}
 	checks := s.EngineChecks()
 	reg := s.registry()
 
-	entryByName := make(map[string]registryEntry, len(reg.engines))
-	familyByName := make(map[string]string, len(reg.engines))
 	versionByName := make(map[string]string, len(reg.engines))
 	for _, entry := range reg.engines {
-		entryByName[entry.engine.Name] = entry
 		fam := normalizeCatalogFamilyID(entry.engine.Family, entry.family, entry.engine.Name, entry.path)
-		if fam != "" {
-			familyByName[entry.engine.Name] = fam
-		}
 		if ver := s.extractInstalledVersion(context.Background(), entry, fam, false); ver != "" {
 			versionByName[entry.engine.Name] = ver
 		}
@@ -260,34 +213,46 @@ func (s *Service) EngineUpdates() map[string]EngineUpdateInfo {
 			platform = s.engineUpdater.opts.Platform
 		}
 	}
+	return evaluateEngineUpdates(reg.engines, versionByName, checks, remote, platform, false, s.detectInstalledVenvPythonMinor("vllm"))
+}
 
+func evaluateEngineUpdates(
+	engines []registryEntry, versionByName map[string]string, checks EngineCheckOverview,
+	remote map[string]remoteEngineRelease, platform string, remoteNode bool, defaultVLLMPyMinor string,
+) map[string]EngineUpdateInfo {
+	out := map[string]EngineUpdateInfo{}
+	entryByName := make(map[string]registryEntry, len(engines))
+	familyByName := make(map[string]string, len(engines))
+	for _, entry := range engines {
+		entryByName[entry.engine.Name] = entry
+		if fam := normalizeCatalogFamilyID(entry.engine.Family, entry.family, entry.engine.Name, entry.path); fam != "" {
+			familyByName[entry.engine.Name] = fam
+		}
+	}
 	catalog := DefaultEngineCatalog()
 	evaluate := func(name string, elig EngineEligibility) {
 		familyID := normalizeCatalogFamilyID(elig.Family, familyByName[name], name)
-		if familyID == "" {
-			return
-		}
 		family, ok := catalog.FamilyByID(familyID)
-		if !ok {
+		if familyID == "" || !ok {
 			return
 		}
 		entry, hasEntry := entryByName[name]
-		// Only trust elig.Release as an installed release when verification succeeded;
-		// for ineligible checks, elig.Release holds the expected target rather than the binary's actual version.
 		verifiedRelease := ""
 		if elig.State == EngineCheckEligible {
 			verifiedRelease = strings.TrimSpace(elig.Release)
 		}
-		candidates := []string{
-			strings.TrimSpace(elig.Version),
-			strings.TrimSpace(versionByName[name]),
-			verifiedRelease,
-		}
-
-		dist := ""
-		remoteKey := familyID
+		candidates := []string{strings.TrimSpace(elig.Version), strings.TrimSpace(versionByName[name]), strings.TrimSpace(entry.engine.Version), verifiedRelease}
+		dist, remoteKey := "", familyID
 		if familyID == "llama-cpp" {
-			dist = detectLlamaDistribution(entry, versionByName[name], verifiedRelease)
+			instHint := strings.TrimSpace(versionByName[name])
+			if instHint == "" {
+				instHint = strings.TrimSpace(entry.engine.Version)
+			}
+			if remoteNode {
+				dist = remoteLlamaDistribution(entry, instHint)
+			} else {
+				dist = detectLlamaDistribution(entry, instHint, verifiedRelease)
+			}
 			remoteKey = "llama-cpp:" + dist
 		}
 
@@ -311,21 +276,57 @@ func (s *Service) EngineUpdates() map[string]EngineUpdateInfo {
 			latest, releaseID, hasUpdate, _ = latestComparableCatalogVersion(family, installed, dist, platform)
 		}
 
-		source := "catalog"
-		wantCUDA := hasEntry && isCUDAEngineEntry(entry)
+		source, wantCUDA, variant := "catalog", false, ""
+		if hasEntry {
+			if remoteNode {
+				wantCUDA = strings.Contains(strings.ToLower(entry.engine.Distribution), "cuda")
+			} else {
+				wantCUDA = isCUDAEngineEntry(entry)
+			}
+		}
+		if familyID == "llama-cpp" {
+			variant = "cpu"
+			if wantCUDA {
+				variant = "cuda"
+			}
+		}
+		pyMinor := parsePythonMinor(entry.engine.Python)
+		if pyMinor == "" {
+			pyMinor = strings.TrimSpace(defaultVLLMPyMinor)
+		}
+		if pyMinor == "" {
+			pyMinor = "12"
+		}
 		downloadURL, assetName, assetBytes, releaseURL := catalogDirectArtifactFor(family, releaseID, platform, wantCUDA)
 		var wheelURLs []string
-		if hasUpdate && familyID == "vllm" {
+		if hasUpdate && familyID == "vllm" && (platform != "darwin/arm64" || pyMinor == "12") {
 			wheelURLs = catalogManagedWheelURLs(family, releaseID, platform)
 		}
 
 		// 2. Overlay remote upstream release when available and comparable.
-		if rem, ok := remote[remoteKey]; ok && strings.TrimSpace(rem.Version) != "" && !(familyID == "vllm" && platform == "darwin/arm64" && len(rem.WheelURLs) == 0) {
+		rem, ok := remote[remoteKey]
+		if familyID == "vllm" {
+			canonKey := vllmCacheKey(platform, pyMinor)
+			canonRem, hasCanon := remote[canonKey]
+			legacyRem, hasLegacy := remote["vllm"]
+			legacyCompatible := hasLegacy && ((platform == "darwin/arm64" && len(legacyRem.WheelURLs) > 0 && wheelsMatchPythonMinor(legacyRem.WheelURLs, pyMinor)) || (platform != "darwin/arm64" && len(legacyRem.WheelURLs) == 0))
+			switch {
+			case hasCanon && legacyCompatible && legacyRem.FetchedAt.After(canonRem.FetchedAt):
+				rem, ok = legacyRem, true
+			case hasCanon:
+				rem, ok = canonRem, true
+			case legacyCompatible:
+				rem, ok = legacyRem, true
+			default:
+				rem, ok = remoteEngineRelease{}, false
+			}
+		}
+		if ok && strings.TrimSpace(rem.Version) != "" && !(familyID == "vllm" && platform == "darwin/arm64" && len(rem.WheelURLs) == 0) {
 			llamaAsset, hasLlamaAsset := remoteReleaseAsset{}, false
 			if familyID == "llama-cpp" {
 				llamaAsset, hasLlamaAsset = matchLlamaReleaseAsset(rem.Assets, platform, wantCUDA)
 			}
-			isHomebrew := familyID == "llama-cpp" && hasEntry && isHomebrewEnginePath(resolveEngineExecutablePath(entry))
+			isHomebrew := !remoteNode && familyID == "llama-cpp" && hasEntry && isHomebrewEnginePath(resolveEngineExecutablePath(entry))
 			if familyID != "llama-cpp" || hasLlamaAsset || isHomebrew {
 				remVer := strings.TrimSpace(rem.Version)
 				for _, cand := range candidates {
@@ -343,10 +344,7 @@ func (s *Service) EngineUpdates() map[string]EngineUpdateInfo {
 						}
 					}
 					if preferRemote {
-						installed = cand
-						latest = remVer
-						hasUpdate = cmp < 0
-						source = "remote"
+						installed, latest, hasUpdate, source = cand, remVer, cmp < 0, "remote"
 						releaseID = matchingCatalogReleaseID(family, remVer)
 						if strings.TrimSpace(rem.ReleaseURL) != "" {
 							releaseURL = strings.TrimSpace(rem.ReleaseURL)
@@ -354,7 +352,7 @@ func (s *Service) EngineUpdates() map[string]EngineUpdateInfo {
 						if strings.TrimSpace(rem.Distribution) != "" {
 							dist = strings.TrimSpace(rem.Distribution)
 						}
-						if len(rem.WheelURLs) > 0 {
+						if len(rem.WheelURLs) > 0 && platform == "darwin/arm64" {
 							wheelURLs = append([]string(nil), rem.WheelURLs...)
 						}
 						if familyID == "llama-cpp" {
@@ -364,9 +362,7 @@ func (s *Service) EngineUpdates() map[string]EngineUpdateInfo {
 								downloadURL, assetName, assetBytes = "", "", 0
 							}
 						} else if familyID == "polystrata" && releaseID == "" && strings.TrimSpace(rem.DownloadURL) != "" {
-							downloadURL = strings.TrimSpace(rem.DownloadURL)
-							assetName = filepath.Base(downloadURL)
-							assetBytes = 0
+							downloadURL, assetName, assetBytes = strings.TrimSpace(rem.DownloadURL), filepath.Base(strings.TrimSpace(rem.DownloadURL)), 0
 						}
 					}
 					break
@@ -375,37 +371,24 @@ func (s *Service) EngineUpdates() map[string]EngineUpdateInfo {
 		}
 
 		info := EngineUpdateInfo{
-			Engine:           name,
-			Family:           familyID,
-			InstalledVersion: installed,
-			LatestVersion:    latest,
-			ReleaseID:        releaseID,
-			ReleaseVersion:   latest,
-			ReleaseURL:       releaseURL,
-			DownloadURL:      downloadURL,
-			WheelURLs:        wheelURLs,
-			AssetName:        assetName,
-			AssetBytes:       assetBytes,
-			Distribution:     dist,
-			Source:           source,
-			HasUpdate:        hasUpdate,
+			Engine: name, Family: familyID, InstalledVersion: installed, LatestVersion: latest,
+			ReleaseID: releaseID, ReleaseVersion: latest, ReleaseURL: releaseURL,
+			DownloadURL: downloadURL, WheelURLs: wheelURLs, AssetName: assetName,
+			AssetBytes: assetBytes, Distribution: dist, Variant: variant, Source: source, HasUpdate: hasUpdate,
 		}
-		info.Action, info.HintCommand = resolveEngineUpdateAction(info, entry, hasEntry, platform)
+		info.Action, info.HintCommand = resolveEngineUpdateAction(info, entry, hasEntry, platform, remoteNode)
 		out[name] = info
 	}
 
 	for name, elig := range checks.Engines {
 		evaluate(name, elig)
 	}
-	for _, entry := range reg.engines {
-		name := entry.engine.Name
-		if name == "" {
-			continue
+	for _, entry := range engines {
+		if name := entry.engine.Name; name != "" {
+			if _, exists := out[name]; !exists {
+				evaluate(name, EngineEligibility{Family: entry.engine.Family})
+			}
 		}
-		if _, exists := out[name]; exists {
-			continue
-		}
-		evaluate(name, EngineEligibility{Family: entry.engine.Family})
 	}
 	markSideBySideLatestInstalled(out)
 	return out
@@ -424,51 +407,18 @@ func matchingCatalogReleaseID(family EngineFamilyCatalog, version string) string
 	return ""
 }
 
-func markSideBySideLatestInstalled(updates map[string]EngineUpdateInfo) {
-	covered := map[string]bool{}
-	groupKey := func(info EngineUpdateInfo) string {
-		k := info.Family
-		if k == "" {
-			k = info.Engine
-		}
-		if info.Distribution != "" {
-			k += ":" + info.Distribution
-		}
-		return k
-	}
-	for _, info := range updates {
-		if !info.HasUpdate && strings.TrimSpace(info.InstalledVersion) != "" && strings.TrimSpace(info.LatestVersion) != "" {
-			if cmp, ok := compareEngineVersions(info.InstalledVersion, info.LatestVersion); ok && cmp >= 0 {
-				covered[groupKey(info)] = true
-			}
-		}
-	}
-	for name, info := range updates {
-		// Only suppress side-by-side install actions when a newer copy already exists;
-		// independent Python venvs upgrade in-place and must keep their own update action.
-		if info.HasUpdate && info.Action != EngineUpdateActionVenv && covered[groupKey(info)] {
-			info.LatestInstalled = true
-			info.Action = EngineUpdateActionNone
-			updates[name] = info
-		}
-	}
-}
-
-func resolveEngineUpdateAction(info EngineUpdateInfo, entry registryEntry, hasEntry bool, platform string) (EngineUpdateAction, string) {
+func resolveEngineUpdateAction(info EngineUpdateInfo, entry registryEntry, hasEntry bool, platform string, remoteNode bool) (EngineUpdateAction, string) {
 	if !info.HasUpdate || info.LatestInstalled {
 		return EngineUpdateActionNone, ""
 	}
 	switch info.Family {
 	case "llama-cpp":
-		if hasEntry && isHomebrewEnginePath(resolveEngineExecutablePath(entry)) {
+		if !remoteNode && hasEntry && isHomebrewEnginePath(resolveEngineExecutablePath(entry)) {
 			return EngineUpdateActionDrawer, "brew upgrade llama.cpp"
 		}
 		if strings.TrimSpace(info.DownloadURL) != "" {
-			// On Windows, legacy llama-server requires a CLI-generated runtime-receipt.json
-			// produced only when the archive matches a known catalog runtime profile.
 			if platform == "windows/amd64" {
-				catEntry, ok := CatalogEntryByURL(info.DownloadURL)
-				if !ok || strings.TrimSpace(catEntry.Profile) == "" {
+				if catEntry, ok := CatalogEntryByURL(info.DownloadURL); !ok || strings.TrimSpace(catEntry.Profile) == "" {
 					return EngineUpdateActionDrawer, ""
 				}
 			}
@@ -476,15 +426,14 @@ func resolveEngineUpdateAction(info EngineUpdateInfo, entry registryEntry, hasEn
 		}
 		return EngineUpdateActionDrawer, ""
 	case "polystrata":
-		if strings.TrimSpace(info.DownloadURL) != "" {
+		if !remoteNode && strings.TrimSpace(info.DownloadURL) != "" {
 			return EngineUpdateActionManaged, ""
 		}
 		return EngineUpdateActionDrawer, ""
 	case "mlx-lm", "vllm":
-		if hasEntry && venvPythonPath(entry) != "" {
-			if venvUpgradeSupported(info.Family, platform) || (info.Family == "vllm" && platform == "darwin/arm64" && len(info.WheelURLs) > 0) {
-				return EngineUpdateActionVenv, ""
-			}
+		venvReady := hasEntry && ((!remoteNode && venvPythonPath(entry) != "") || (remoteNode && entry.engine.InstallMode == "managed_venv" && entry.engine.Deletable))
+		if venvReady && (venvUpgradeSupported(info.Family, platform) || (info.Family == "vllm" && platform == "darwin/arm64" && len(info.WheelURLs) > 0)) {
+			return EngineUpdateActionVenv, ""
 		}
 		return EngineUpdateActionDrawer, ""
 	case "lmstudio":

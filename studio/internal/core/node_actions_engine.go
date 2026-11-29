@@ -237,6 +237,10 @@ func applyNodeEngineBuild(req *NodeDownloadStartRequest, release EngineRelease, 
 	if build.Profile != "" {
 		req.RuntimeProfile = build.Profile
 	}
+	if strings.TrimSpace(req.OutName) == "" && strings.TrimSpace(req.Family) == "llama-cpp" &&
+		(strings.Contains(strings.ToLower(build.Variant), "cuda") || strings.Contains(strings.ToLower(build.Profile), "cuda")) {
+		req.OutName = sanitizeNodeReleaseID(req.Family + "-" + release.ID + "-cuda")
+	}
 	for _, artifact := range build.Artifacts {
 		if artifact.Role == "runtime" && artifact.URL != "" {
 			req.RuntimeSourceURL = artifact.URL
@@ -262,12 +266,15 @@ func (s *Service) InstallNodeManagedEngine(ctx context.Context, nodeID string, r
 	if failure != nil {
 		return NodeOperation{}, failure
 	}
-	var spec NodeDownloadStartRequest
+	spec := NodeDownloadStartRequest{Family: strings.TrimSpace(req.Family)}
 	applyNodeEngineBuild(&spec, release, build)
 	params := map[string]any{
 		"family": req.Family, "release_id": req.ReleaseID, "build_id": req.BuildID,
 		"target_platform": platform, "install_mode": spec.InstallMode,
 		"source_url": spec.SourceURL, "release_version": release.Version,
+	}
+	if spec.OutName != "" {
+		params["out_name"] = spec.OutName
 	}
 	if spec.RuntimeProfile != "" {
 		params["runtime_profile"] = spec.RuntimeProfile

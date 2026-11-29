@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -54,6 +55,10 @@ func matchMacOSVLLMWheel(assets []remoteReleaseAsset, wantMetal bool, pyMinor st
 		prefix = "vllm_metal-"
 	}
 	cpTag := "cp3" + pyMinor + "-"
+	targetMinor, err := strconv.Atoi(pyMinor)
+	if err != nil || targetMinor <= 0 {
+		targetMinor = 12
+	}
 	var exactCP, abi3 []remoteReleaseAsset
 	for _, a := range assets {
 		lower := strings.ToLower(strings.TrimSpace(a.Name))
@@ -63,7 +68,7 @@ func matchMacOSVLLMWheel(assets []remoteReleaseAsset, wantMetal bool, pyMinor st
 		switch {
 		case strings.Contains(lower, cpTag):
 			exactCP = append(exactCP, a)
-		case strings.Contains(lower, "-abi3-"):
+		case abi3WheelCompatible(lower, targetMinor):
 			abi3 = append(abi3, a)
 		}
 	}
@@ -76,16 +81,16 @@ func matchMacOSVLLMWheel(assets []remoteReleaseAsset, wantMetal bool, pyMinor st
 	return remoteReleaseAsset{}, false
 }
 
-func (m *engineUpdateManager) fetchDarwinVLLMRelease(ctx context.Context, client *http.Client, key string) (remoteEngineRelease, error) {
-	pyMinor := "12"
-	if m.service != nil {
-		pyMinor = m.service.detectInstalledVenvPythonMinor("vllm")
+func (m *engineUpdateManager) fetchDarwinVLLMRelease(ctx context.Context, client *http.Client, key, pyMinor string) (remoteEngineRelease, error) {
+	pyMinor = strings.TrimSpace(pyMinor)
+	if pyMinor == "" {
+		pyMinor = "12"
 	}
-	vllmRel, err := m.fetchGitHubRelease(ctx, client, key, "vllm", "GitHub", "vllm-project/vllm", false)
+	vllmRel, err := m.fetchGitHubRelease(ctx, client, key, "vllm", "GitHub", "vllm-project/vllm", false, "darwin/arm64", pyMinor)
 	if err != nil {
 		return remoteEngineRelease{}, err
 	}
-	metalRel, err := m.fetchGitHubRelease(ctx, client, key+":metal", "vllm", "GitHub", "vllm-project/vllm-metal", false)
+	metalRel, err := m.fetchGitHubRelease(ctx, client, key+":metal", "vllm", "GitHub", "vllm-project/vllm-metal", false, "darwin/arm64", pyMinor)
 	if err != nil {
 		return remoteEngineRelease{}, err
 	}

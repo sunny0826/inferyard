@@ -117,7 +117,10 @@ func candidateGitHubAssetNames(repo, tag, platform, pyMinor string) []string {
 				"llama-" + tag + "-bin-win-cuda-12.4-x64.zip",
 			}
 		case "linux/amd64":
-			return []string{"llama-" + tag + "-bin-ubuntu-x64.tar.gz"}
+			return []string{
+				"llama-" + tag + "-bin-ubuntu-x64.tar.gz",
+				"llama-" + tag + "-bin-ubuntu-x64-cuda.tar.gz",
+			}
 		case "linux/arm64":
 			return []string{"llama-" + tag + "-bin-ubuntu-arm64.tar.gz"}
 		}
@@ -139,17 +142,20 @@ func candidateGitHubAssetNames(repo, tag, platform, pyMinor string) []string {
 	return nil
 }
 
-func (m *engineUpdateManager) fallbackGitHubReleaseViaWeb(ctx context.Context, client *http.Client, key, family, dist, repo string) (remoteEngineRelease, error) {
+func (m *engineUpdateManager) fallbackGitHubReleaseViaWeb(ctx context.Context, client *http.Client, key, family, dist, repo, platform, pyMinor string) (remoteEngineRelease, error) {
 	tag, htmlURL, err := m.resolveGitHubLatestTagViaWeb(ctx, client, repo)
 	if err != nil {
 		return remoteEngineRelease{}, err
 	}
-	pyMinor := "12"
-	if family == "vllm" && m.service != nil {
-		pyMinor = m.service.detectInstalledVenvPythonMinor("vllm")
+	pyMinor = strings.TrimSpace(pyMinor)
+	if pyMinor == "" {
+		pyMinor = "12"
 	}
-	platform := m.opts.Platform
-	if strings.TrimSpace(platform) == "" {
+	platform = strings.TrimSpace(platform)
+	if platform == "" {
+		platform = strings.TrimSpace(m.opts.Platform)
+	}
+	if platform == "" {
 		platform = CurrentPlatform()
 	}
 	var assets []remoteReleaseAsset

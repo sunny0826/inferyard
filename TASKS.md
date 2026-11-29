@@ -33,10 +33,10 @@
     - `agent.py` 向 `NodeDownloadManager` 传入 `supervisor` 与 `jobs`；`node.asset_delete` 与 `replace_path` 清理均检查 `jobs.has_active_jobs()`（返回 `run_active`）与活跃服务占用。
   - 补齐 CLI 单测并跑通。
 
-- [ ] **T03：Studio Core 统一资产与引擎更新投影（`node_library.go` & `engine_updates.go`）**
+- [x] **T03：Studio Core 统一资产与引擎更新投影（`node_library.go` & `engine_updates.go`）**
   - `studio/internal/remote/api.go`：补充 `MethodJobSpeedResult = "job.speed_result"`。
   - `studio/internal/core/engine_updates.go`：抽离平台参数化纯函数 `evaluateEngineUpdates(engines, checks, remoteReleases, targetPlatform)`，供本机与远端复用。
-  - 新增 `studio/internal/core/node_library.go`：实现 `NodeRegistry(nodeID)`、`CheckNodeEngineUpdates(ctx, nodeID)`、`UpdateNodeEngine(ctx, nodeID, engineName)`；扩展 `NodeDownloadStartRequest`（`Upgrade`、`ReplacePath`）。
+  - 新增 `studio/internal/core/node_library.go` 与 `node_library_updates.go`：实现 `NodeRegistry(nodeID)`、`CheckNodeEngineUpdates(ctx, nodeID)`、`UpdateNodeEngine(ctx, nodeID, engineName)`；扩展 `NodeDownloadStartRequest`（`Upgrade`、`ReplacePath`）。
   - 补齐 Go 单测，跑通 `mise run test:studio`。
 
 - [ ] **T04：Studio Pages 统一模型库视图（`libraryView`）与 `target_adapter.go` 基础**

@@ -98,6 +98,8 @@ type NodeDownloadStartRequest struct {
 	Python                string   `json:"python,omitempty"`
 	Packages              []string `json:"packages,omitempty"`
 	WheelURLs             []string `json:"wheel_urls,omitempty"`
+	Upgrade               bool     `json:"upgrade,omitempty"`
+	ReplacePath           string   `json:"replace_path,omitempty"`
 }
 
 type RemoteNodeJob struct {
@@ -119,8 +121,11 @@ type RemoteNodeRuntime struct {
 	ExitNotices    []ServiceExitNotice  `json:"exit_notices"`
 	Jobs           []RemoteNodeJob      `json:"jobs"`
 	Downloads      []RemoteDownloadTask `json:"downloads"`
-	Tunnels        []remote.TunnelInfo  `json:"tunnels"`
-	CLIUpgrade     CLIUpgradeState      `json:"cli_upgrade"`
+	Tunnels               []remote.TunnelInfo  `json:"tunnels"`
+	CLIUpgrade            CLIUpgradeState      `json:"cli_upgrade"`
+	EngineUpdateState     string               `json:"-"`
+	EngineUpdateCheckedAt *string              `json:"-"`
+	EngineUpdateErr       *ApiError            `json:"-"`
 }
 
 type NodeSnapshot struct {
@@ -136,8 +141,11 @@ type NodeSnapshot struct {
 	ExitNotices    []ServiceExitNotice  `json:"exit_notices"`
 	Jobs           []RemoteNodeJob      `json:"jobs"`
 	Downloads      []RemoteDownloadTask `json:"downloads"`
-	Tunnels        []remote.TunnelInfo  `json:"tunnels"`
-	CLIUpgrade     CLIUpgradeState      `json:"cli_upgrade"`
+	Tunnels               []remote.TunnelInfo  `json:"tunnels"`
+	CLIUpgrade            CLIUpgradeState      `json:"cli_upgrade"`
+	EngineUpdateState     string               `json:"-"`
+	EngineUpdateCheckedAt *string              `json:"-"`
+	EngineUpdateErr       *ApiError            `json:"-"`
 }
 
 type NodeServiceStartRequest = StandaloneStartRequest
@@ -194,8 +202,11 @@ func snapshotRemoteRuntime(runtime *RemoteNodeRuntime) NodeSnapshot {
 		ExitNotices:    clone(runtime.ExitNotices),
 		Jobs:           jobs,
 		Downloads:      clone(runtime.Downloads),
-		Tunnels:        clone(runtime.Tunnels),
-		CLIUpgrade:     clone(runtime.CLIUpgrade),
+		Tunnels:               clone(runtime.Tunnels),
+		CLIUpgrade:            clone(runtime.CLIUpgrade),
+		EngineUpdateState:     runtime.EngineUpdateState,
+		EngineUpdateCheckedAt: clone(runtime.EngineUpdateCheckedAt),
+		EngineUpdateErr:       clone(runtime.EngineUpdateErr),
 	}
 }
 

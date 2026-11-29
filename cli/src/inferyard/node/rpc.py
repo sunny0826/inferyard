@@ -70,6 +70,12 @@ def _engine_destination(workspace: Path, params: dict) -> Path:
         for value in (family, release)
     ):
         raise ValueError("invalid engine family or release_id")
+    out_name = params.get("out_name")
+    if isinstance(out_name, str) and out_name.strip():
+        cleaned = out_name.strip()
+        if cleaned in (".", "..") or not (set(cleaned) <= set(allowed)):
+            raise ValueError("invalid engine out_name")
+        return workspace / "engines" / cleaned
     return workspace / "engines" / f"{family}-{release}"
 
 

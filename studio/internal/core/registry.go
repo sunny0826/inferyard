@@ -42,6 +42,7 @@ type EngineAsset struct {
 	Source         string
 	Managed        bool
 	InstallMode    string
+	Python         string
 	Version        string
 	Distribution   string
 	LatestDownload bool
