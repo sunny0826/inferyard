@@ -51,6 +51,9 @@ mise run test:studio-ui:full
 When adopting, configuring, or running pluvy, or triaging its findings,
 first read `.agents/skills/pluvy/SKILL.md` and follow it.
 
+<!-- multi-platform-e2e skill pointer -->
+执行跨平台真机多端联调或新增 Windows / macOS / Linux 多端 E2E 测试时，先读取并遵循 `.agents/skills/multi-platform-e2e/SKILL.md`。
+
 ## 发布流程
 
 执行发版或发版预演时，先读取并遵循 `.agents/skills/release/SKILL.md`：
