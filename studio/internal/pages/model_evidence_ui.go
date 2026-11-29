@@ -203,7 +203,7 @@ func (s *viewState) reportExclusivity(ref string) string {
 }
 
 func (s *viewState) renderEngineUpdateBadge(c *ui.Context, eng core.EngineAsset) {
-	upd, ok := s.engineUpdates[eng.Name]
+	upd, ok := s.activeEngineUpdateMap()[eng.Name]
 	if !ok || !upd.HasUpdate || upd.LatestInstalled || strings.TrimSpace(upd.LatestVersion) == "" {
 		return
 	}
@@ -211,11 +211,11 @@ func (s *viewState) renderEngineUpdateBadge(c *ui.Context, eng core.EngineAsset)
 }
 
 func (s *viewState) renderEngineUpdateAction(c *ui.Context, eng core.EngineAsset) {
-	upd, ok := s.engineUpdates[eng.Name]
+	upd, ok := s.activeEngineUpdateMap()[eng.Name]
 	if !ok || !upd.HasUpdate || upd.LatestInstalled || strings.TrimSpace(upd.LatestVersion) == "" {
 		return
 	}
-	if s.engineUpdateTaskActive(eng, upd) {
+	if s.activeEngineUpdateTaskActive(eng, upd) {
 		ui.Box(c).Label(tr(c, "models.engine.action.updating")).Children(func() {
 			outlineIconButton(c, reicon.CircleArrowUp, tr(c, "models.engine.action.updating")).
 				Label(trf(c, "models.engine.action.update_label", "name", eng.Name)).
@@ -227,9 +227,9 @@ func (s *viewState) renderEngineUpdateAction(c *ui.Context, eng core.EngineAsset
 		ui.Box(c).Label(tr(c, "models.engine.action.one_click_update")).Children(func() {
 			btn := primaryIconButton(c, reicon.CircleArrowUp, tr(c, "models.engine.action.one_click_update")).
 				Label(trf(c, "models.engine.action.update_label", "name", eng.Name)).
-				Disabled(s.busy)
+				Disabled(s.busy || !s.activeNodeOnline())
 			if btn.Clicked() {
-				s.startOneClickEngineUpdate(eng, upd)
+				s.updateActiveEngine(eng, upd)
 			}
 		})
 		return
@@ -237,7 +237,7 @@ func (s *viewState) renderEngineUpdateAction(c *ui.Context, eng core.EngineAsset
 	ui.Box(c).Label(tr(c, "models.engine.action.update")).Children(func() {
 		btn := outlineIconButton(c, reicon.ExternalLink, tr(c, "models.engine.action.update")).
 			Label(trf(c, "models.engine.action.update_label", "name", eng.Name)).
-			Disabled(s.busy)
+			Disabled(s.busy || !s.activeNodeOnline())
 		if btn.Clicked() {
 			if strings.TrimSpace(upd.HintCommand) != "" {
 				s.copyDownloadText(c, tr(c, "downloads.copy_subject.install_cmd"), upd.HintCommand)
@@ -245,6 +245,21 @@ func (s *viewState) renderEngineUpdateAction(c *ui.Context, eng core.EngineAsset
 			}
 			if (upd.Action == core.EngineUpdateActionExternal || (upd.Source == "remote" && strings.TrimSpace(upd.ReleaseID) == "")) && strings.TrimSpace(upd.ReleaseURL) != "" {
 				s.openDownloadURL(c, eng.Name, upd.ReleaseURL)
+				return
+			}
+			if s.remoteView() {
+				st := s.remoteEngineUI()
+				if strings.TrimSpace(upd.ReleaseID) != "" {
+					st.selectedRelease[upd.Family] = upd.ReleaseID
+				}
+				delete(st.selectedBuild, upd.Family)
+				s.nodes.remoteEngineUpgradeExplicit = true
+				if eng.Deletable {
+					s.nodes.remoteEngineUpgradePath = eng.Path
+				} else {
+					s.nodes.remoteEngineUpgradePath = ""
+				}
+				s.nodes.remoteEngineDetails = upd.Family
 				return
 			}
 			s.triggerEngineUpdate(eng, upd)

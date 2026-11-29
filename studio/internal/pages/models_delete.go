@@ -14,15 +14,35 @@ type pendingAssetDelete struct {
 	open              bool
 	seq               int
 	inspecting        bool
+	nodeID            string
 	kind              string
 	name              string
 	path              string
+	displayPath       string
 	fingerprint       string
 	scope             string
 	reclaimableBytes  *int64
 	preservedShared   bool
 	preservedExternal bool
 	keepsModelData    bool
+}
+
+func (s *viewState) openRemoteDeleteConfirm(pending *pendingAssetDelete, nodeID, kind, name, path, deletePath string, sizeBytes *int64) {
+	shown := strings.TrimSpace(deletePath)
+	if shown == "" {
+		shown = path
+	}
+	*pending = pendingAssetDelete{
+		open:             true,
+		seq:              pending.seq + 1,
+		nodeID:           nodeID,
+		kind:             kind,
+		name:             name,
+		path:             path,
+		displayPath:      shown,
+		scope:            "standard",
+		reclaimableBytes: cloneBytesPtr(sizeBytes),
+	}
 }
 
 func (s *viewState) deleteManagedAsset(kind, name string) {
@@ -200,8 +220,12 @@ func assetDeleteConfirmMessage(p pendingAssetDelete) string {
 		sizeClause = l10n.TRf("models.delete.clause.size", "size", compactAssetBytes(*p.reclaimableBytes))
 	}
 	pathClause := ""
-	if p.path != "" {
-		pathClause = l10n.TRf("models.delete.clause.path", "path", p.path)
+	shownPath := p.displayPath
+	if shownPath == "" {
+		shownPath = p.path
+	}
+	if shownPath != "" {
+		pathClause = l10n.TRf("models.delete.clause.path", "path", shownPath)
 	}
 	switch p.scope {
 	case "managed_venv_engine":
@@ -250,9 +274,15 @@ func (s *viewState) assetDeleteDialog(c *ui.Context, pending *pendingAssetDelete
 	})
 	switch result {
 	case components.DialogConfirmed:
-		kind, name, seq := pending.kind, pending.name, pending.seq
+		nodeID, kind, name, seq := pending.nodeID, pending.kind, pending.name, pending.seq
 		expectedPath, expectedFP := pending.path, pending.fingerprint
 		*pending = pendingAssetDelete{seq: seq}
+		if nodeID != "" && nodeID != core.LocalNodeID {
+			if node, ok := s.findNode(nodeID); ok {
+				s.deleteRemoteAsset(node, expectedPath, kind, name)
+			}
+			return
+		}
 		s.deleteManagedAssetVerified(kind, name, expectedPath, expectedFP)
 	case components.DialogCancelled:
 		*pending = pendingAssetDelete{seq: pending.seq}

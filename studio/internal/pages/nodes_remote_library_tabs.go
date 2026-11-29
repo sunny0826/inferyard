@@ -28,9 +28,19 @@ func remoteModelInstalled(assets inferyard.AssetScan, title string) bool {
 	return false
 }
 
-func remoteDownloadInFlight(node core.NodeSnapshot, title string) bool {
+func remoteDownloadInFlight(node core.NodeSnapshot, title, sourceURL string) bool {
+	wantURL := strings.TrimSpace(sourceURL)
 	for _, task := range node.Downloads {
-		if !terminal(task.State) && strings.EqualFold(task.Title, title) {
+		if terminal(task.State) {
+			continue
+		}
+		if wantURL != "" && strings.TrimSpace(task.SourceURL) != "" {
+			if strings.EqualFold(strings.TrimSpace(task.SourceURL), wantURL) {
+				return true
+			}
+			continue
+		}
+		if strings.EqualFold(task.Title, title) {
 			return true
 		}
 	}
@@ -41,12 +51,8 @@ func remotePathBase(value string) string {
 	return path.Base(strings.ReplaceAll(value, `\`, "/"))
 }
 
-func (s *viewState) renderRemoteModelsTab(c *ui.Context, node core.NodeSnapshot, assets inferyard.AssetScan) {
+func (s *viewState) renderRemoteStorageSummary(c *ui.Context, node core.NodeSnapshot, assets inferyard.AssetScan) {
 	t := tokens(c)
-	nodeID := node.Record.NodeID
-	name := s.nodeName(c, node)
-	platform := nodeTargetPlatform(node)
-
 	hwSnapshot, _ := parseDeviceSnapshot(node.DeviceSnapshot.Snapshot)
 	hw := nodeHardware(hwSnapshot)
 	missing := tr(c, "device.missing")
@@ -73,47 +79,31 @@ func (s *viewState) renderRemoteModelsTab(c *ui.Context, node core.NodeSnapshot,
 	if capacity := nodeDiskFree(node, assets, hw); capacity != nil {
 		free = formatDownloadBytes(*capacity)
 	}
-
-	applyMaterial(c, ui.Column(c.Key("remote-installed-models")).FillWidth().Gap(t.Density.CardGap).Padding(t.Card.Padding), materialCard).Children(func() {
-		studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
-			heading(c, tr(c, "models.section.installed_models"), 2)
-			ui.Box(c).Grow(1)
-			outlineIconButton(c, reicon.FolderPlus, tr(c, "nodes.lib.add_model_dir")).
-				Disabled(!node.Online).
-				OnClick(func() { s.openAddRemoteModelDir(nodeID) })
-		})
-
-		applyMaterial(c, ui.Column(c).FillWidth().Gap(t.Density.Hairline).Padding(t.Density.Row, t.Density.Stack), materialSunken).Radius(t.Radius.Control).Children(func() {
-			ui.Text(c, trf(c, "nodes.lib.storage_line", "root", root, "used", used, "free", free)).
-				FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
-			if len(node.Record.ExtraModelsRoots) > 0 {
-				ui.Text(c, tr(c, "nodes.lib.extra_roots_label")).
-					FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary)
-			}
-			for _, extra := range node.Record.ExtraModelsRoots {
-				studioTooltipGroup(c, ui.Row(c.Key("extra-root-"+extra)).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row), func() {
-					ui.Text(c, extra).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0).SingleLine()
-					label := tr(c, "nodes.lib.remove_dir")
-					outlineIconButton(c, reicon.X, label).Label(label + " · " + extra).
-						Disabled(!node.Online || s.busy).OnClick(func() { s.changeNodeModelRoot(node, extra, true) })
-				})
-			}
-		})
-
-		if len(assets.Models) == 0 {
-			emptyGuideCard(c, emptyGuideOptions{Icon: reicon.Layers, Title: tr(c, "models.empty.no_models"), Surface: emptySunken})
-			return
+	applyMaterial(c, ui.Column(c).FillWidth().Gap(t.Density.Hairline).Padding(t.Density.Row, t.Density.Stack), materialSunken).Radius(t.Radius.Control).Children(func() {
+		ui.Text(c, trf(c, "nodes.lib.storage_line", "root", root, "used", used, "free", free)).
+			FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
+		if len(node.Record.ExtraModelsRoots) > 0 {
+			ui.Text(c, tr(c, "nodes.lib.extra_roots_label")).
+				FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary)
 		}
-		ui.Column(c).FillWidth().Children(func() {
-			ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
-			for i, m := range assets.Models {
-				if i > 0 {
-					ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
-				}
-				s.renderRemoteInstalledModelRow(c, node, assets, m)
-			}
-		})
+		for _, extra := range node.Record.ExtraModelsRoots {
+			studioTooltipGroup(c, ui.Row(c.Key("extra-root-"+extra)).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row), func() {
+				ui.Text(c, extra).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0).SingleLine()
+				label := tr(c, "nodes.lib.remove_dir")
+				outlineIconButton(c, reicon.X, label).Label(label + " · " + extra).
+					Disabled(!node.Online || s.busy).OnClick(func() { s.changeNodeModelRoot(node, extra, true) })
+			})
+		}
 	})
+}
+
+func (s *viewState) renderRemoteModelsCatalog(c *ui.Context, node core.NodeSnapshot, assets inferyard.AssetScan) {
+	t := tokens(c)
+	nodeID := node.Record.NodeID
+	name := s.nodeName(c, node)
+	platform := nodeTargetPlatform(node)
+	hwSnapshot, _ := parseDeviceSnapshot(node.DeviceSnapshot.Snapshot)
+	hw := nodeHardware(hwSnapshot)
 
 	var supported []core.CatalogEntry
 	for _, entry := range core.CatalogForPlatform(platform) {
@@ -149,7 +139,7 @@ func (s *viewState) renderRemoteModelsTab(c *ui.Context, node core.NodeSnapshot,
 			field(c, tr(c, "nodes.lib.custom_url_label"), &s.nodes.remoteCustomURL).Error(validation)
 			ui.Row(c).FillWidth().Justify(ui.End).Children(func() {
 				if primaryButton(c, trf(c, "nodes.lib.custom_url_submit", "node", name)).
-					Disabled(!node.Online || s.busy || !valid || remoteDownloadInFlight(node, req.Title)).Clicked() {
+					Disabled(!node.Online || s.busy || !valid || remoteDownloadInFlight(node, req.Title, req.SourceURL)).Clicked() {
 					s.requestNodeDownload(node, req, func() {
 						if s.nodes.remoteCustomURL == trimmed {
 							s.nodes.remoteCustomURL = ""
@@ -161,7 +151,7 @@ func (s *viewState) renderRemoteModelsTab(c *ui.Context, node core.NodeSnapshot,
 	})
 }
 
-func (s *viewState) renderRemoteInstalledModelRow(c *ui.Context, node core.NodeSnapshot, assets inferyard.AssetScan, model inferyard.ScannedModel) {
+func (s *viewState) renderRemoteInstalledModelRow(c *ui.Context, node core.NodeSnapshot, assets inferyard.AssetScan, model core.ModelAsset, pending *pendingAssetDelete) {
 	t := tokens(c)
 	name := model.Name
 	if name == "" {
@@ -204,10 +194,12 @@ func (s *viewState) renderRemoteInstalledModelRow(c *ui.Context, node core.NodeS
 				s.nodes.serviceFormOpen = true
 				s.navigateTo("services", "")
 			}
-			if dangerIconButton(c, reicon.Trash, tr(c, "nodes.lib.delete_remote_asset")).
-				Label(tr(c, "nodes.lib.delete_remote_asset") + " · " + name).
-				Disabled(!node.Online || s.busy).Clicked() {
-				s.deleteRemoteAsset(node, model.Path, "model", name)
+			if model.Deletable {
+				if dangerIconButton(c, reicon.Trash, tr(c, "nodes.lib.delete_remote_asset")).
+					Label(tr(c, "nodes.lib.delete_remote_asset") + " · " + name).
+					Disabled(!node.Online || s.busy).Clicked() {
+					s.openRemoteDeleteConfirm(pending, node.Record.NodeID, "model", name, model.Path, model.DeletePath, model.SizeBytes)
+				}
 			}
 		})
 	})
@@ -215,10 +207,10 @@ func (s *viewState) renderRemoteInstalledModelRow(c *ui.Context, node core.NodeS
 
 func (s *viewState) renderRemoteCatalogModelRow(c *ui.Context, node core.NodeSnapshot, assets inferyard.AssetScan, hw deviceObject, entry core.CatalogEntry) {
 	t := tokens(c)
-	_, activeSourceLabel := modelCatalogSource(entry, s.nodes.remoteModelSource)
+	activeURL, activeSourceLabel := modelCatalogSource(entry, s.nodes.remoteModelSource)
 	title := modelCatalogTitle(entry)
 	installed := remoteCatalogModelInstalled(assets, entry)
-	downloading := remoteDownloadInFlight(node, title)
+	downloading := remoteDownloadInFlight(node, title, activeURL)
 	sizeText := tr(c, "downloads.models.dir_weights")
 	if entry.Bytes > 0 {
 		sizeText = catalogHumanSize(entry.Bytes)
@@ -259,43 +251,9 @@ func (s *viewState) renderRemoteCatalogModelRow(c *ui.Context, node core.NodeSna
 	})
 }
 
-func (s *viewState) renderRemoteEnginesTab(c *ui.Context, node core.NodeSnapshot, assets inferyard.AssetScan) {
+func (s *viewState) renderRemoteEnginesCatalog(c *ui.Context, node core.NodeSnapshot, assets inferyard.AssetScan) {
 	t := tokens(c)
-	name := s.nodeName(c, node)
-	checking := s.nodeChecking(node.Record.NodeID)
 	platform := nodeTargetPlatform(node)
-
-	applyMaterial(c, ui.Column(c.Key("remote-installed-engines")).FillWidth().Gap(t.Density.CardGap).Padding(t.Card.Padding), materialCard).Children(func() {
-		studioTooltipGroup(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row), func() {
-			heading(c, trf(c, "nodes.lib.installed_engines_title", "node", name), 2).Grow(1)
-			refreshIconButton(c, tr(c, "nodes.lib.rescan"), checking).
-				Disabled(!node.Online || s.busy || checking).OnClick(func() { s.probeNodes(node.Record.NodeID, true) })
-		})
-		if len(assets.Engines) == 0 {
-			emptyGuideCard(c, emptyGuideOptions{Icon: reicon.Cpu, Title: tr(c, "models.empty.no_engines"), Surface: emptySunken})
-			return
-		}
-		ui.Column(c).FillWidth().Children(func() {
-			for _, engine := range assets.Engines {
-				ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
-				name := remoteEngineName(engine)
-				ui.Row(c.Key("remote-inst-eng-"+engine.Path)).FillWidth().AlignItems(ui.Center).Gap(t.Density.Stack).
-					Padding(t.Density.Stack, t.Density.Tight).Children(func() {
-					engineIconBox(c, name+" "+engine.Path, 36, t.Radius.Control)
-					ui.Column(c).Grow(1).MinWidth(0).Gap(t.Density.Tight).Children(func() {
-						ui.Text(c, name).Bold().FontSize(t.Type.Body).SingleLine()
-						ui.Text(c, engine.Path).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine().TruncateMiddle()
-					})
-					if dangerIconButton(c, reicon.Trash, tr(c, "nodes.lib.delete_remote_asset")).
-						Label(tr(c, "nodes.lib.delete_remote_asset") + " · " + name).
-						Disabled(!node.Online || s.busy).Clicked() {
-						s.deleteRemoteAsset(node, engine.Path, "engine", name)
-					}
-				})
-			}
-		})
-	})
-
 	families := s.remoteEngineFamilies(node)
 	applyMaterial(c, ui.Column(c.Key("remote-catalog-engines")).FillWidth().Gap(t.Density.CardGap).Padding(t.Card.Padding), materialCard).Children(func() {
 		heading(c, trf(c, "nodes.lib.catalog_engines_title", "platform", core.PlatformLabel(platform)), 2)
@@ -318,9 +276,10 @@ func (s *viewState) renderRemoteCatalogEngineRow(c *ui.Context, node core.NodeSn
 	platform := nodeTargetPlatform(node)
 	release := resolveEngineReleaseForInstall(st.selectedRelease[family.ID], family.Releases, platform)
 	build := pickEngineBuildForPlatform(st, family.ID, release, platform)
-	req := remoteEngineRequest(node, family, release, build)
+	req, targetName, isUpgrade := remoteEngineRequestForTarget(node, family, release, build, false, "")
 	installed := remoteEngineInstalled(assets, family.ID)
-	downloading := remoteDownloadInFlight(node, req.Title)
+	exactInstalled := remoteEngineExactBuildInstalled(node, family, release, build)
+	downloading := remoteDownloadInFlight(node, req.Title, req.SourceURL)
 
 	ui.Row(c.Key("remote-cat-eng-"+family.ID)).FillWidth().AlignItems(ui.Center).Gap(t.Density.Stack).
 		Padding(t.Density.Stack, t.Density.Tight).Children(func() {
@@ -345,12 +304,14 @@ func (s *viewState) renderRemoteCatalogEngineRow(c *ui.Context, node core.NodeSn
 			outlineIconButton(c, reicon.Info, trf(c, "downloads.engines.versions_urls_label", "id", family.ID)).
 				OnClick(func() {
 					s.nodes.remoteEngineDetails = family.ID
+					s.nodes.remoteEngineUpgradeExplicit = false
+					s.nodes.remoteEngineUpgradePath = ""
 					st.selectedRelease[family.ID], st.selectedBuild[family.ID] = release.ID, build.ID
 				})
-			label := remoteEngineActionLabel(c, installed)
+			label := remoteEngineActionLabel(c, isUpgrade)
 			primaryIconButton(c, reicon.Download, label).Label(label + " · " + family.Name).
-				Disabled(!node.Online || s.busy || downloading || !remoteEngineBuildInstallable(build, platform)).
-				OnClick(func() { s.requestNodeDownload(node, req, nil) })
+				Disabled(!node.Online || s.busy || downloading || exactInstalled || !remoteEngineBuildInstallable(build, platform)).
+				OnClick(func() { s.requestNodeDownloadWithTarget(node, req, targetName, nil) })
 		})
 	})
 }

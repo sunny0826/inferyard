@@ -136,11 +136,7 @@ func (s *viewState) contentView(c *ui.Context) {
 						s.servicesView(c)
 					}
 				case "library":
-					if s.remoteView() {
-						s.remoteLibraryView(c)
-					} else {
-						s.libraryView(c)
-					}
+					s.libraryView(c)
 				case "benchmarks":
 					if s.remoteView() {
 						s.remoteBenchmarksView(c)

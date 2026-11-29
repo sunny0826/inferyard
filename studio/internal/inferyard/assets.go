@@ -14,6 +14,7 @@ const AssetScanDefinition = "asset-scan.v1"
 
 type ScannedModel struct {
 	Path          string  `json:"path"`
+	DeletePath    string  `json:"delete_path,omitempty"`
 	Name          string  `json:"name"`
 	Format        string  `json:"format"`
 	SizeBytes     *int64  `json:"size_bytes"`
@@ -25,6 +26,7 @@ type ScannedModel struct {
 
 type ScannedEngine struct {
 	Path         string  `json:"path"`
+	DeletePath   string  `json:"delete_path,omitempty"`
 	Receipt      *string `json:"receipt"`
 	ModifiedNs   int64   `json:"modified_ns"`
 	Family       string  `json:"family,omitempty"`
@@ -53,8 +55,8 @@ type AssetScan struct {
 }
 
 var (
-	assetScanModelKeys  = []string{"path", "name", "format", "size_bytes", "architecture", "context_length", "available", "reason"}
-	assetScanEngineKeys = []string{"path", "receipt", "modified_ns", "family", "version", "distribution", "install_mode", "python", "managed", "deletable"}
+	assetScanModelKeys  = []string{"path", "delete_path", "name", "format", "size_bytes", "architecture", "context_length", "available", "reason"}
+	assetScanEngineKeys = []string{"path", "delete_path", "receipt", "modified_ns", "family", "version", "distribution", "install_mode", "python", "managed", "deletable"}
 	assetScanRootKeys   = []string{"path", "kind", "disk_usage_bytes", "disk_free_bytes"}
 )
 

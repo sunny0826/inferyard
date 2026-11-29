@@ -124,6 +124,7 @@ func projectNodeRegistry(snap NodeSnapshot) (Registry, []registryEntry, map[stri
 			Available:     m.Available,
 			Reason:        str(m.Reason),
 			Path:          m.Path,
+			DeletePath:    strings.TrimSpace(m.DeletePath),
 			Deletable:     remotePathInsideRoot(m.Path, primaryRoot),
 		})
 	}
@@ -166,6 +167,7 @@ func projectNodeRegistry(snap NodeSnapshot) (Registry, []registryEntry, map[stri
 			Version:      strings.TrimSpace(e.Version),
 			Distribution: strings.TrimSpace(e.Distribution),
 			Path:         e.Path,
+			DeletePath:   strings.TrimSpace(e.DeletePath),
 			Deletable:    deletable,
 		}
 		reg.Engines = append(reg.Engines, asset)
@@ -189,6 +191,12 @@ func projectNodeRegistry(snap NodeSnapshot) (Registry, []registryEntry, map[stri
 		reg.DefaultEngine = reg.Engines[0].Name
 	}
 	return reg, entries, versionByName
+}
+
+// ProjectNodeRegistry projects a NodeSnapshot into a Registry without requiring a live Service.
+func ProjectNodeRegistry(snap NodeSnapshot) Registry {
+	reg, _, _ := projectNodeRegistry(snap)
+	return reg
 }
 
 // NodeRegistry returns a unified Registry view for local or a paired remote node.

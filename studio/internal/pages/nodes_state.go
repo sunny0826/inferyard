@@ -24,15 +24,20 @@ type nodeViewState struct {
 	addDirNodeID          string
 	addDirDraft           string
 	hwExpanded            bool
-	remoteTab             int
-	remoteTabSelected     bool
 	remoteModelSource     string
 	remoteCustomURL       string
-	remoteModelDetails    string
-	remoteEngineDetails   string
-	remoteEngineSelection downloadsUIState
+	remoteModelDetails          string
+	remoteEngineDetails         string
+	remoteEngineUpgradeExplicit bool
+	remoteEngineUpgradePath     string
+	remoteEngineSelection       downloadsUIState
 	remoteStarterSelected map[string]int
 	downloadRequests      map[string]map[string]core.NodeDownloadStartRequest
+	engineUpdateTargets   map[string]map[string]string
+	engineUpdates         map[string]core.EngineUpdatesStatus
+	engineUpdatesChecking map[string]bool
+	checkEngineUpdatesFn  func(context.Context, string) (core.EngineUpdatesStatus, *core.ApiError)
+	updateEngineFn        func(context.Context, string, string) (core.RemoteDownloadTask, *core.ApiError)
 	renameNodeFn          func(string, string) (core.NodeRecord, *core.ApiError)
 	probeNodeFn           func(context.Context, string) (core.NodeProbeResult, *core.ApiError)
 	probeAllNodesFn       func(context.Context) ([]core.NodeProbeResult, *core.ApiError)

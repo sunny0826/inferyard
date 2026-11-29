@@ -89,15 +89,7 @@ func (s *viewState) selectViewNode(nodeID string) {
 		return
 	}
 	s.nodes.activeID = nodeID
-	s.nodes.catalog, s.nodes.catalogNodeID = nil, ""
-	s.nodes.remoteCustomURL = ""
-	s.nodes.remoteModelDetails, s.nodes.remoteEngineDetails = "", ""
-	s.nodes.serviceFormOpen = false
-	s.nodes.serviceModel, s.nodes.serviceEngine, s.nodes.serviceContext, s.nodes.servicePort = "", "", "", ""
-	s.nodes.benchmarkFormOpen = false
-	s.nodes.benchmarkConfigs = ""
-	s.closeOpenedReport()
-	s.nodes.compareOpen = false
+	s.resetTargetTransientSelections()
 	if s.preview == nil {
 		s.syncNodeState()
 	}

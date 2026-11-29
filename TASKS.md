@@ -39,7 +39,7 @@
   - 新增 `studio/internal/core/node_library.go` 与 `node_library_updates.go`：实现 `NodeRegistry(nodeID)`、`CheckNodeEngineUpdates(ctx, nodeID)`、`UpdateNodeEngine(ctx, nodeID, engineName)`；扩展 `NodeDownloadStartRequest`（`Upgrade`、`ReplacePath`）。
   - 补齐 Go 单测，跑通 `mise run test:studio`。
 
-- [ ] **T04：Studio Pages 统一模型库视图（`libraryView`）与 `target_adapter.go` 基础**
+- [!] **T04：Studio Pages 统一模型库视图（`libraryView`）与 `target_adapter.go` 基础**（第 5 轮复审后留痕：已修复 r5 指出的 `confirm.go` 远端取消下载校验、`rpc.py` 相对工作区 `delete_path` 解析与 `remoteEngineExactBuildInstalled` Prism 发行版区分；剩余观察项为下载队列与详情抽屉进一步合并为单一渲染组件而非在 `target_adapter.go` 内分流）
   - 新增 `studio/internal/pages/target_adapter.go`：封装当前激活节点（`local`/`remote`）的统一读取投影（`activeRegistry()`、`activeDevice()`、`activeDownloads()`、`activeEngineUpdates()` 等）与节点切换瞬态重置。
   - 改造 `studio/internal/pages/window_helpers.go`（`case "library"` 移除 `remoteLibraryView` 分流）与 `library*.go`：共用「推荐 / 模型 / 引擎」Tab、硬件折叠卡、下载队列与详情抽屉；远端离线顶部紧凑提示条；添加模型目录按节点分流（本机目录选择器 / 远端路径输入弹窗）；已装引擎统一展示版本与一键更新，本机保留注册向导与 Homebrew 提示。
   - 删除/精简 `nodes_remote_library.go` 与 `nodes_remote_library_tabs.go`，同步更新 `preview_nodes.go`、`nodes_test.go`、`preview_nodes_test.go` 及 `l10n` 中英文词条。

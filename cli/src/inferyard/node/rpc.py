@@ -233,13 +233,29 @@ class NodeRPC:
             include_engine_meta=include_meta,
             deletable_roots=deletable_roots,
         )
-        return await asyncio.to_thread(
+        merged = await asyncio.to_thread(
             merge_managed_engine_installations,
             result,
             engine_roots,
             include_engine_meta=include_meta,
             deletable_roots=deletable_roots,
         )
+        if include_meta:
+            ws_real = self.workspace.resolve()
+            for bucket in ("models", "engines"):
+                for item in merged.get(bucket) or ():
+                    raw_path = item.get("path") if isinstance(item, dict) else None
+                    if not isinstance(raw_path, str) or not raw_path.strip():
+                        continue
+                    target = Path(raw_path)
+                    try:
+                        resolved = target.resolve()
+                    except OSError:
+                        resolved = target
+                    unit = managed_delete_unit(resolved, ws_real)
+                    if unit != resolved:
+                        item["delete_path"] = str(unit)
+        return merged
 
     def _model_scan_roots(self, params: dict) -> list[Path]:
         if "models_roots" in params:

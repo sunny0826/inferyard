@@ -219,14 +219,14 @@ func matchCatalogBuildForUpdate(familyID, releaseID, platform, downloadURL strin
 	return "", ""
 }
 
-// UpdateNodeEngine starts a one-click engine upgrade download on a remote node.
-func (s *Service) UpdateNodeEngine(ctx context.Context, nodeID, engineName string) (RemoteDownloadTask, *ApiError) {
+// BuildNodeEngineUpdateRequest builds a one-click engine upgrade download request for a remote node.
+func (s *Service) BuildNodeEngineUpdateRequest(nodeID, engineName string) (NodeDownloadStartRequest, *ApiError) {
 	if !validNodeID(nodeID) || strings.TrimSpace(engineName) == "" {
-		return RemoteDownloadTask{}, Err("invalid_request")
+		return NodeDownloadStartRequest{}, Err("invalid_request")
 	}
 	snap, apiErr := s.Node(nodeID)
 	if apiErr != nil {
-		return RemoteDownloadTask{}, apiErr
+		return NodeDownloadStartRequest{}, apiErr
 	}
 	reg, _, _ := projectNodeRegistry(snap)
 	var target *EngineAsset
@@ -237,12 +237,12 @@ func (s *Service) UpdateNodeEngine(ctx context.Context, nodeID, engineName strin
 		}
 	}
 	if target == nil {
-		return RemoteDownloadTask{}, Err("not_found")
+		return NodeDownloadStartRequest{}, Err("not_found")
 	}
 	updates := s.NodeEngineUpdates(nodeID)
 	info, ok := updates.Updates[engineName]
 	if !ok || !info.CanOneClickUpdate() {
-		return RemoteDownloadTask{}, Conflict("engine_update_not_available")
+		return NodeDownloadStartRequest{}, Conflict("engine_update_not_available")
 	}
 	platform := nodeRecordPlatform(snap.Record)
 	title := strings.TrimSpace(info.Family + " " + info.LatestVersion)
@@ -260,7 +260,7 @@ func (s *Service) UpdateNodeEngine(ctx context.Context, nodeID, engineName strin
 	switch info.Action {
 	case EngineUpdateActionVenv:
 		if !target.Deletable {
-			return RemoteDownloadTask{}, Conflict("engine_update_not_available")
+			return NodeDownloadStartRequest{}, Conflict("engine_update_not_available")
 		}
 		req.InstallMode = "managed_venv"
 		req.ReleaseID = sanitizeNodeReleaseID(info.LatestVersion)
@@ -289,7 +289,16 @@ func (s *Service) UpdateNodeEngine(ctx context.Context, nodeID, engineName strin
 			}
 		}
 	default:
-		return RemoteDownloadTask{}, Conflict("engine_update_not_available")
+		return NodeDownloadStartRequest{}, Conflict("engine_update_not_available")
+	}
+	return req, nil
+}
+
+// UpdateNodeEngine starts a one-click engine upgrade download on a remote node.
+func (s *Service) UpdateNodeEngine(ctx context.Context, nodeID, engineName string) (RemoteDownloadTask, *ApiError) {
+	req, apiErr := s.BuildNodeEngineUpdateRequest(nodeID, engineName)
+	if apiErr != nil {
+		return RemoteDownloadTask{}, apiErr
 	}
 	return s.StartNodeDownload(ctx, nodeID, req)
 }

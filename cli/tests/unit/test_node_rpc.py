@@ -213,6 +213,16 @@ def test_delete_managed_model_and_engine_removes_receipted_directory_for_reinsta
     gguf_file.write_bytes(b"GGUF")
     (managed_model_dir / "source.json").write_text('{"definition":"model-source.v3"}')
 
+    manual_model_dir = rpc.workspace / "models" / "manual"
+    manual_model_dir.mkdir(parents=True)
+    manual_gguf = manual_model_dir / "manual.gguf"
+    manual_gguf.write_bytes(b"GGUF")
+
+    scan_meta = asyncio.run(rpc.call("node.assets_scan", {"include_engine_meta": True}))
+    by_path = {item["path"]: item for item in scan_meta["models"]}
+    assert by_path[str(gguf_file.resolve())].get("delete_path") == str(managed_model_dir.resolve())
+    assert "delete_path" not in by_path[str(manual_gguf.resolve())]
+
     removed = asyncio.run(rpc.call("node.asset_delete", {"target": str(gguf_file), "kind": "model"}))
     assert removed == {"deleted": True, "removed": str(managed_model_dir.resolve())}
     assert not managed_model_dir.exists()

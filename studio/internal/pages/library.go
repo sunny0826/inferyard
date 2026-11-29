@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
+	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/icons/reicon"
 )
 
@@ -17,75 +18,144 @@ const (
 
 func (s *viewState) libraryView(c *ui.Context) {
 	t := tokens(c)
-	host := ui.Column(c.Key("library-page-host")).FillWidth().Gap(t.Density.Section)
+	isRemote := s.remoteView()
+	node := s.activeNode()
+	nodeID := s.activeNodeID()
+	reg := s.activeRegistry()
+	if isRemote && s.nodes.remoteModelSource == "" {
+		s.nodes.remoteModelSource = s.effectiveDownloadSource()
+	}
+
+	host := ui.Column(c.Key("library-page-host-" + nodeID)).FillWidth().Gap(t.Density.Section)
 	pending := ui.Local(host, "pending-delete", func() pendingAssetDelete { return pendingAssetDelete{} })
 	wizardOpen := ui.Local(host, "local-engine-wizard-open", func() bool { return false })
-	if s.wizardOpenRequested {
+	if !isRemote && s.wizardOpenRequested {
 		*wizardOpen = true
-		s.libraryTab = 1
+		s.libraryTab = libraryTabEngines
 		s.wizardOpenRequested = false
 	}
 
 	host.Children(func() {
-		studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
-			s.header(c, tr(c, "library.page.title"))
-			ui.Box(c).Grow(1)
-			refreshIconButton(c, tr(c, "models.action.rescan"), s.registry.Refreshing).
-				Disabled(s.busy || s.registry.Refreshing).OnClick(s.refreshAssetsAction)
-			outlineIconButton(c, reicon.Settings, tr(c, "downloads.page.settings")).OnClick(func() { s.openGeneralSettings() })
-		})
-
-		s.downloadTaskGuide(c)
-		s.libraryHardwareCard(c)
-
-		if len(s.downloads) > 0 {
-			card(c, tr(c, "downloads.section.tasks"), func() { s.downloadsView(c) })
+		s.libraryHeaderRow(c, isRemote, node, reg)
+		if isRemote && !node.Online {
+			s.libraryRemoteOfflineStrip(c, node)
 		}
-
-		s.libraryTabBar(c)
+		if !isRemote {
+			s.downloadTaskGuide(c)
+		}
+		s.libraryHardwareCard(c, isRemote, node, reg)
+		s.renderActiveDownloadsCard(c)
+		s.libraryTabBar(c, reg)
 
 		switch s.libraryTab {
 		case libraryTabRecommended:
-			s.renderStarterRecommendationPanel(c, "library")
+			if isRemote {
+				assets := nodeAssetScan(node)
+				rec := s.activeStarterRecommendation()
+				s.renderRemoteRecommendedTab(c, node, assets, starterOptions(rec))
+			} else {
+				s.renderStarterRecommendationPanel(c, "library")
+			}
 		case libraryTabEngines:
-			s.libraryEnginesTab(c, pending, wizardOpen)
+			s.libraryEnginesTab(c, isRemote, node, reg, pending, wizardOpen)
 		default:
-			s.libraryModelsTab(c, pending)
+			s.libraryModelsTab(c, isRemote, node, reg, pending)
 		}
 	})
 
-	s.standaloneDrawer(c)
-	s.standaloneStopDialog(c)
 	s.assetDeleteDialog(c, pending)
-	s.downloadsEngineDrawer(c)
-	s.downloadsModelDrawer(c)
+	s.renderActiveLibraryDrawers(c)
 }
 
-func (s *viewState) libraryHardwareCard(c *ui.Context) {
+func (s *viewState) libraryHeaderRow(c *ui.Context, isRemote bool, node core.NodeSnapshot, reg core.Registry) {
 	t := tokens(c)
-	assets := s.availableTaskAssets()
-	missingAssets := !assets.model || !assets.engine
-	snapshot, parseError := parseDeviceSnapshot(s.device.Snapshot)
+	studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
+		s.header(c, tr(c, "library.page.title"))
+		if isRemote {
+			statusText, statusKind := s.nodeStatusBadge(c, node)
+			inlineBadge(c, s.nodeName(c, node), stateNeutral, badgeOptions{Size: sizeSM})
+			inlineBadge(c, statusText, statusKind, badgeOptions{Size: sizeSM, Style: badgeDot})
+		}
+		ui.Box(c).Grow(1)
+		if isRemote {
+			checking := s.nodeChecking(node.Record.NodeID)
+			refreshIconButton(c, tr(c, "nodes.lib.rescan"), checking).
+				Disabled(checking || s.busy).
+				OnClick(func() { s.probeNodes(node.Record.NodeID, true) })
+			outlineIconButton(c, reicon.Eye, tr(c, "nodes.action.config")).
+				OnClick(func() { s.openNodeConfig(node.Record.NodeID) })
+		} else {
+			refreshIconButton(c, tr(c, "models.action.rescan"), reg.Refreshing).
+				Disabled(s.busy || reg.Refreshing).OnClick(s.refreshAssetsAction)
+			outlineIconButton(c, reicon.Settings, tr(c, "downloads.page.settings")).OnClick(func() { s.openGeneralSettings() })
+		}
+	})
+}
+
+func (s *viewState) libraryRemoteOfflineStrip(c *ui.Context, node core.NodeSnapshot) {
+	t := tokens(c)
+	nodeID := node.Record.NodeID
+	checking := s.nodeChecking(nodeID)
+	scale := stateScale(c, stateWarning)
+	applyNeutralNoticeStrip(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row), scale, false).Children(func() {
+		components.Icon(c, reicon.Clock).Size(15, 15).Shrink(0).TextColor(semanticAccentColor(c, scale)).Role(ui.RoleNone)
+		ui.Text(c, tr(c, "nodes.lib.offline_strip")).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(200)
+		refreshIconButton(c, tr(c, "nodes.action.check"), checking).
+			Disabled(checking || s.busy).OnClick(func() { s.checkNode(nodeID) })
+	})
+}
+
+func (s *viewState) libraryHardwareCard(c *ui.Context, isRemote bool, node core.NodeSnapshot, reg core.Registry) {
+	t := tokens(c)
+	dev := s.activeDevice()
+	snapshot, parseError := parseDeviceSnapshot(dev.Snapshot)
 	summary := s.hardwareCompactSummary(c, snapshot, parseError)
+	if isRemote {
+		if label := s.nodeHardwareLabel(c, node); label != "" {
+			summary = label
+		}
+		if reg.DiskFreeBytes != nil {
+			summary += " · " + trf(c, "nodes.lib.hw_disk_free", "disk", formatDownloadBytes(*reg.DiskFreeBytes))
+		}
+	}
+
+	badgeText := tr(c, "library.hw.ready")
+	badgeKind := stateSuccess
+	if isRemote && !node.Online {
+		badgeText = tr(c, "nodes.lib.hw_cached")
+		badgeKind = stateNeutral
+	} else if !isRemote {
+		assets := s.availableTaskAssets()
+		if !assets.model || !assets.engine {
+			badgeText = tr(c, "library.hw.missing")
+			badgeKind = stateWarning
+		}
+	} else {
+		hasModel := false
+		for _, m := range reg.Models {
+			if m.Available {
+				hasModel = true
+				break
+			}
+		}
+		if !hasModel || len(reg.Engines) == 0 {
+			badgeText = tr(c, "library.hw.missing")
+			badgeKind = stateWarning
+		}
+	}
 
 	applyMaterial(c, ui.Column(c.Key("library-hw-card")).FillWidth().Padding(t.Card.Padding).Gap(t.Density.Row), materialCard).Radius(t.Radius.Surface).Children(func() {
 		studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
 			components.Icon(c, reicon.Cpu).Size(16, 16).Shrink(0).TextColor(stateColor(c, stateActive))
 			ui.Text(c, summary).Bold().FontSize(t.Type.Body).FontFeatures("tnum").MinWidth(0).SingleLine()
-			if missingAssets {
-				inlineBadge(c, tr(c, "library.hw.missing"), stateWarning, badgeOptions{Size: sizeSM})
-			} else {
-				inlineBadge(c, tr(c, "library.hw.ready"), stateSuccess, badgeOptions{Size: sizeSM})
-			}
+			inlineBadge(c, badgeText, badgeKind, badgeOptions{Size: sizeSM})
 			ui.Box(c).Grow(1)
-			if s.libraryHwExpanded {
+			if s.libraryHwExpanded && !isRemote {
 				s.libraryDeviceRefreshButton(c, tr(c, "device.action.refresh"))
 			}
-			btnLabel := tr(c, "library.hw.expand")
-			btnIcon := reicon.ChevronDown
+			btnLabel, btnIcon := tr(c, "library.hw.expand"), reicon.ChevronDown
 			if s.libraryHwExpanded {
-				btnLabel = tr(c, "library.hw.collapse")
-				btnIcon = reicon.ChevronUp
+				btnLabel, btnIcon = tr(c, "library.hw.collapse"), reicon.ChevronUp
 			}
 			if outlineIconButton(c, btnIcon, btnLabel).Clicked() {
 				s.libraryHwExpanded = !s.libraryHwExpanded
@@ -93,7 +163,15 @@ func (s *viewState) libraryHardwareCard(c *ui.Context) {
 		})
 
 		if s.libraryHwExpanded {
-			s.libraryHardwareDetails(c, snapshot, parseError)
+			if isRemote {
+				if hw := nodeHardware(snapshot); len(hw) > 0 && parseError == nil {
+					applyMaterial(c, ui.Column(c).FillWidth().Gap(t.Density.Tight).Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
+						deviceHardwareRows(c, hw)
+					})
+				}
+			} else {
+				s.libraryHardwareDetails(c, snapshot, parseError)
+			}
 		}
 	})
 }
@@ -155,9 +233,9 @@ func (s *viewState) libraryDeviceRefreshButton(c *ui.Context, label string) {
 	refreshIconButton(c, label, s.device.Refreshing || s.actionBusy("refresh-device")).Disabled(s.deviceCollectionBlocked()).OnClick(s.refreshDevice)
 }
 
-func (s *viewState) libraryTabBar(c *ui.Context) {
+func (s *viewState) libraryTabBar(c *ui.Context, reg core.Registry) {
 	t := tokens(c)
-	recCount := len(starterOptions(s.starterRecommendation()))
+	recCount := len(starterOptions(s.activeStarterRecommendation()))
 	tabs := []struct {
 		idx   int
 		label string
@@ -165,8 +243,8 @@ func (s *viewState) libraryTabBar(c *ui.Context) {
 		icon  func() *ui.SVG
 	}{
 		{libraryTabRecommended, tr(c, "library.tab.recommended"), recCount, reicon.Star},
-		{libraryTabModels, tr(c, "library.tab.models"), len(s.registry.Models), reicon.Box},
-		{libraryTabEngines, tr(c, "library.tab.engines"), len(s.registry.Engines), reicon.Cpu},
+		{libraryTabModels, tr(c, "library.tab.models"), len(reg.Models), reicon.Box},
+		{libraryTabEngines, tr(c, "library.tab.engines"), len(reg.Engines), reicon.Cpu},
 	}
 
 	tabPos := 1
@@ -206,11 +284,9 @@ func (s *viewState) libraryTabBar(c *ui.Context) {
 						if active {
 							txt.Bold()
 						}
-						cntBg := t.Color.Sunken
-						cntFg := t.Color.FgSecondary
+						cntBg, cntFg := t.Color.Sunken, t.Color.FgSecondary
 						if active {
-							cntBg = t.Color.AccentSubtleBg
-							cntFg = t.Color.FgPrimary
+							cntBg, cntFg = t.Color.AccentSubtleBg, t.Color.FgPrimary
 						}
 						ui.Box(c).AlignSelf(ui.Center).Padding(1, 7).Radius(t.Radius.Full).Background(cntBg).Children(func() {
 							ui.Text(c, fmt.Sprintf("%d", tab.count)).FontSize(c.Theme().Rem(.86)).FontFeatures("tnum").TextColor(cntFg).SingleLine()
@@ -231,23 +307,33 @@ func (s *viewState) libraryTabBar(c *ui.Context) {
 	})
 }
 
-func (s *viewState) libraryModelsTab(c *ui.Context, pending *pendingAssetDelete) {
+func (s *viewState) libraryModelsTab(c *ui.Context, isRemote bool, node core.NodeSnapshot, reg core.Registry, pending *pendingAssetDelete) {
 	t := tokens(c)
 	applyMaterial(c, ui.Column(c.Key("library-installed-models")).MinWidth(0).FillWidth().Gap(t.Density.CardGap).Padding(t.Card.Padding), materialCard).Children(func() {
-		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+		studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
 			heading(c, tr(c, "models.section.installed_models"), 2)
 			ui.Box(c).Grow(1)
-			outlineIconButton(c, reicon.FolderPlus, tr(c, "models.action.add_model_dir")).Disabled(s.busy || !s.canBrowse()).OnClick(func() {
-				s.pickExtraModelsRoot(emptyText(s.settings.Effective.ModelsRoot))
-			})
+			if isRemote {
+				outlineIconButton(c, reicon.FolderPlus, tr(c, "nodes.lib.add_model_dir")).
+					Disabled(!node.Online || s.busy).
+					OnClick(func() { s.openAddRemoteModelDir(node.Record.NodeID) })
+			} else {
+				outlineIconButton(c, reicon.FolderPlus, tr(c, "models.action.add_model_dir")).
+					Disabled(s.busy || !s.canBrowse()).
+					OnClick(func() { s.pickExtraModelsRoot(emptyText(s.settings.Effective.ModelsRoot)) })
+			}
 		})
-		modelErr := s.registry.ModelError
+		modelErr := reg.ModelError
 		if s.suppressOutdatedCLIError(modelErr) {
 			modelErr = nil
 		}
 		errorView(c, modelErr)
-		s.modelStorageAndRootsView(c)
-		if len(s.registry.Models) == 0 {
+		if isRemote {
+			s.renderRemoteStorageSummary(c, node, nodeAssetScan(node))
+		} else {
+			s.modelStorageAndRootsView(c)
+		}
+		if len(reg.Models) == 0 {
 			emptyGuideCard(c, emptyGuideOptions{
 				Icon:    reicon.Layers,
 				Title:   tr(c, "models.empty.no_models"),
@@ -257,7 +343,17 @@ func (s *viewState) libraryModelsTab(c *ui.Context, pending *pendingAssetDelete)
 		}
 		ui.Column(c).FillWidth().Children(func() {
 			ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
-			for i, model := range s.registry.Models {
+			if isRemote {
+				assets := nodeAssetScan(node)
+				for i, m := range reg.Models {
+					if i > 0 {
+						ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
+					}
+					s.renderRemoteInstalledModelRow(c, node, assets, m, pending)
+				}
+				return
+			}
+			for i, model := range reg.Models {
 				if i > 0 {
 					ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
 				}
@@ -268,28 +364,32 @@ func (s *viewState) libraryModelsTab(c *ui.Context, pending *pendingAssetDelete)
 		})
 	})
 
-	s.downloadsModelsTab(c)
+	if isRemote {
+		s.renderRemoteModelsCatalog(c, node, nodeAssetScan(node))
+	} else {
+		s.downloadsModelsTab(c)
+	}
 }
 
-func (s *viewState) libraryEnginesTab(c *ui.Context, pending *pendingAssetDelete, wizardOpen *bool) {
+func (s *viewState) libraryEnginesTab(c *ui.Context, isRemote bool, node core.NodeSnapshot, reg core.Registry, pending *pendingAssetDelete, wizardOpen *bool) {
 	t := tokens(c)
 	applyMaterial(c, ui.Column(c.Key("library-installed-engines")).MinWidth(0).FillWidth().Gap(t.Density.CardGap).Padding(t.Card.Padding), materialCard).Children(func() {
 		studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
 			heading(c, tr(c, "models.section.installed_engines"), 2)
-			if len(s.registry.Engines) > 0 {
+			if !isRemote && len(reg.Engines) > 0 {
 				ui.Text(c, s.engineFit()).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
 			}
 			ui.Box(c).Grow(1)
 			s.renderEngineUpdateCheckButton(c)
-			btnLabel := tr(c, "models.action.register_local_engine")
-			btnIcon := reicon.Link
-			if *wizardOpen {
-				btnLabel = tr(c, "models.action.collapse_local_engine")
-				btnIcon = reicon.ChevronUp
+			if !isRemote {
+				btnLabel, btnIcon := tr(c, "models.action.register_local_engine"), reicon.Link
+				if *wizardOpen {
+					btnLabel, btnIcon = tr(c, "models.action.collapse_local_engine"), reicon.ChevronUp
+				}
+				outlineIconButton(c, btnIcon, btnLabel).OnClick(func() { *wizardOpen = !*wizardOpen })
 			}
-			outlineIconButton(c, btnIcon, btnLabel).OnClick(func() { *wizardOpen = !*wizardOpen })
 		})
-		if *wizardOpen {
+		if !isRemote && *wizardOpen {
 			applyMaterial(c, ui.Column(c).FillWidth().Gap(t.Density.CardGap).Padding(t.Card.Padding), materialInset).Children(func() {
 				studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
 					ui.Row(c).Grow(1).MinWidth(0).Children(func() {
@@ -302,29 +402,74 @@ func (s *viewState) libraryEnginesTab(c *ui.Context, pending *pendingAssetDelete
 				s.localEngineRegistrationView(c)
 			})
 		}
-		if len(s.registry.Engines) == 0 {
+		if len(reg.Engines) == 0 {
+			var action func()
+			if !isRemote {
+				action = func() {
+					button(c, tr(c, "models.action.configure_local_engine")).OnClick(func() { *wizardOpen = true })
+				}
+			}
 			emptyGuideCard(c, emptyGuideOptions{
 				Icon:    reicon.Cpu,
 				Title:   tr(c, "models.empty.no_engines"),
 				Surface: emptySunken,
-				Action: func() {
-					button(c, tr(c, "models.action.configure_local_engine")).OnClick(func() { *wizardOpen = true })
-				},
+				Action:  action,
 			})
 			return
 		}
 		ui.Column(c).FillWidth().Children(func() {
 			ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
-			for i, engine := range s.registry.Engines {
+			for i, engine := range reg.Engines {
 				if i > 0 {
 					ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
 				}
 				eng := engine
 				c.Key(eng.Name)
-				s.installedEngineRow(c, eng, pending)
+				if isRemote {
+					s.installedRemoteEngineRow(c, node, eng, pending)
+				} else {
+					s.installedEngineRow(c, eng, pending)
+				}
 			}
 		})
 	})
 
-	s.downloadsEnginesTab(c)
+	if isRemote {
+		s.renderRemoteEnginesCatalog(c, node, nodeAssetScan(node))
+	} else {
+		s.downloadsEnginesTab(c)
+	}
+}
+
+func (s *viewState) installedRemoteEngineRow(c *ui.Context, node core.NodeSnapshot, eng core.EngineAsset, pending *pendingAssetDelete) {
+	t := tokens(c)
+	ui.Row(c.Key("remote-inst-eng-"+eng.Path)).FillWidth().AlignItems(ui.Center).Gap(t.Density.Stack).
+		Padding(t.Density.Stack, t.Density.Tight).Children(func() {
+		engineIconBox(c, engineFamilyTitle(eng.Family, eng.Name)+" "+eng.Family, 36, t.Radius.Control)
+		ui.Column(c).Grow(1).MinWidth(0).Gap(t.Density.Tight).Children(func() {
+			ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+				ui.Text(c, eng.Name).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).SingleLine()
+				if eng.Managed {
+					inlineBadge(c, tr(c, "models.engine.badge.managed"), stateSuccess, badgeOptions{Style: badgeOutline, Size: sizeSM})
+				} else {
+					inlineBadge(c, tr(c, "models.engine.badge.linked"), stateNeutral, badgeOptions{Style: badgeOutline, Size: sizeSM})
+				}
+				if eng.Version != "" {
+					inlineBadge(c, eng.Version, stateNeutral, badgeOptions{Style: badgeSoft, Size: sizeSM})
+				}
+				s.renderEngineUpdateBadge(c, eng)
+			})
+			ui.Text(c, eng.Path).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine().TruncateMiddle()
+		})
+		studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row), func() {
+			s.renderEngineUpdateAction(c, eng)
+			if eng.Deletable {
+				if dangerIconButton(c, reicon.Trash, tr(c, "nodes.lib.delete_remote_asset")).
+					Label(tr(c, "nodes.lib.delete_remote_asset") + " · " + eng.Name).
+					Disabled(!node.Online || s.busy).Clicked() {
+					s.openRemoteDeleteConfirm(pending, node.Record.NodeID, "engine", eng.Name, eng.Path, eng.DeletePath, nil)
+				}
+			}
+		})
+	})
 }

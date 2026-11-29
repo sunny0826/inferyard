@@ -198,6 +198,10 @@ func (s *viewState) changeNodeModelRoot(node core.NodeSnapshot, dir string, remo
 }
 
 func (s *viewState) requestNodeDownload(node core.NodeSnapshot, req core.NodeDownloadStartRequest, done func()) {
+	s.requestNodeDownloadWithTarget(node, req, "", done)
+}
+
+func (s *viewState) requestNodeDownloadWithTarget(node core.NodeSnapshot, req core.NodeDownloadStartRequest, updateEngineName string, done func()) {
 	if !node.Online || s.busy {
 		return
 	}
@@ -215,13 +219,24 @@ func (s *viewState) requestNodeDownload(node core.NodeSnapshot, req core.NodeDow
 			return "", err
 		}
 		s.updateView(func() {
-			if s.nodes.downloadRequests == nil {
-				s.nodes.downloadRequests = make(map[string]map[string]core.NodeDownloadStartRequest)
+			if task.TaskID != "" {
+				if s.nodes.downloadRequests == nil {
+					s.nodes.downloadRequests = make(map[string]map[string]core.NodeDownloadStartRequest)
+				}
+				if s.nodes.downloadRequests[nodeID] == nil {
+					s.nodes.downloadRequests[nodeID] = make(map[string]core.NodeDownloadStartRequest)
+				}
+				s.nodes.downloadRequests[nodeID][task.TaskID] = req
+				if strings.TrimSpace(updateEngineName) != "" {
+					if s.nodes.engineUpdateTargets == nil {
+						s.nodes.engineUpdateTargets = map[string]map[string]string{}
+					}
+					if s.nodes.engineUpdateTargets[nodeID] == nil {
+						s.nodes.engineUpdateTargets[nodeID] = map[string]string{}
+					}
+					s.nodes.engineUpdateTargets[nodeID][task.TaskID] = updateEngineName
+				}
 			}
-			if s.nodes.downloadRequests[nodeID] == nil {
-				s.nodes.downloadRequests[nodeID] = make(map[string]core.NodeDownloadStartRequest)
-			}
-			s.nodes.downloadRequests[nodeID][task.TaskID] = req
 			if done != nil && task.State != "failed" {
 				done()
 			}
@@ -230,13 +245,16 @@ func (s *viewState) requestNodeDownload(node core.NodeSnapshot, req core.NodeDow
 		if task.State == "failed" {
 			return "", nil
 		}
+		if strings.TrimSpace(updateEngineName) != "" {
+			return l10n.TRf("models.engine.toast.update_started", "name", updateEngineName), nil
+		}
 		return l10n.TRf("nodes.lib.toast.dl_started", "node", nodeDisplayName(node), "name", req.Title), nil
 	})
 }
 
 func (s *viewState) nodeDownloadRetryRequest(node core.NodeSnapshot, task core.RemoteDownloadTask) (core.NodeDownloadStartRequest, bool) {
 	if req, ok := s.nodes.downloadRequests[node.Record.NodeID][task.TaskID]; ok {
-		req.Resume = true
+		req.Resume = req.InstallMode != "managed_venv"
 		return req, true
 	}
 	if task.Kind == "model" && task.SourceURL != "" {
@@ -416,10 +434,20 @@ func remoteStarterRequest(opt starterOption, source, platform string) core.NodeD
 }
 
 func remoteEngineRequest(node core.NodeSnapshot, family core.EngineFamilyCatalog, release core.EngineRelease, build core.EnginePlatformBuild) core.NodeDownloadStartRequest {
-	return core.NodeDownloadStartRequest{
+	platform := nodeTargetPlatform(node)
+	req := core.NodeDownloadStartRequest{
 		Kind: "engine", Title: family.Name + " · " + release.Version, Format: family.ModelFormat,
 		Source: "github", SourceURL: build.PrimaryURL(), TotalBytes: build.TotalBytes(),
-		Family: family.ID, ReleaseID: release.ID, BuildID: build.ID, TargetPlatform: nodeTargetPlatform(node),
+		Family: family.ID, ReleaseID: release.ID, BuildID: build.ID, TargetPlatform: platform,
 		InstallMode: string(build.AcquireMode),
 	}
+	if family.ID == "llama-cpp" && release.ID != "" {
+		wantCUDA := strings.Contains(strings.ToLower(build.Variant), "cuda") || strings.Contains(strings.ToLower(build.Profile), "cuda")
+		if wantCUDA {
+			req.OutName = sanitizeRemoteOutName(family.ID + "-" + release.ID + "-cuda")
+		} else if platform == "windows/amd64" || platform == "linux/amd64" {
+			req.OutName = sanitizeRemoteOutName(family.ID + "-" + release.ID + "-cpu")
+		}
+	}
+	return req
 }

@@ -15,7 +15,7 @@ func (s *viewState) remoteNodePage(c *ui.Context, page string) {
 	case "services":
 		s.remoteServicesView(c)
 	case "library":
-		s.remoteLibraryView(c)
+		s.libraryView(c)
 	case "benchmarks":
 		s.remoteBenchmarksView(c)
 	}
@@ -193,16 +193,42 @@ func (s *viewState) remoteModelDrawer(c *ui.Context, node core.NodeSnapshot, ass
 						ui.Text(c, trf(c, "downloads.engine_drawer.sha256_value", "sha256", entry.SHA256)).
 							Selectable().FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 					}
-					outlineIconButton(c, reicon.Copy, tr(c, "downloads.action.copy_url")).OnClick(func() {
-						s.copyNodeText(c, activeURL)
+					studioTooltipGroup(c, ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight), func() {
+						outlineIconButton(c, reicon.Copy, tr(c, "downloads.action.copy_url")).
+							Label(trf(c, "downloads.model_drawer.copy_url_label", "id", entry.ID)).OnClick(func() {
+							s.copyNodeText(c, activeURL)
+						})
+						if activeURL == entry.URL && entry.SHA256 != "" {
+							outlineIconButton(c, reicon.Copy, tr(c, "downloads.action.copy_sha256")).
+								Label(trf(c, "downloads.model_drawer.copy_sha256_label", "id", entry.ID)).OnClick(func() {
+								s.copyNodeText(c, entry.SHA256)
+							})
+						}
+						outlineIconButton(c, reicon.ExternalLink, tr(c, "downloads.action.open_link")).
+							Label(trf(c, "downloads.model_drawer.open_link_label", "id", entry.ID)).OnClick(func() {
+							s.openDownloadURL(c, title, activeURL)
+						})
 					})
 				})
 			})
 		})
-		remoteLibraryDrawerFooter(c, &open, tr(c, "nodes.lib.download_to_node"),
-			!node.Online || s.busy || remoteCatalogModelInstalled(assets, entry) || remoteDownloadInFlight(node, title), func() {
+		activeURL, _ := modelCatalogSource(entry, s.nodes.remoteModelSource)
+		ui.Box(c).FillWidth().Height(1).Shrink(0).Background(t.Color.BorderSubtle)
+		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+			if repoURL := modelCatalogRepoURL(activeURL); repoURL != "" && repoURL != activeURL {
+				outlineButton(c, tr(c, "downloads.model_drawer.open_repo")).OnClick(func() {
+					s.openDownloadURL(c, title, repoURL)
+				})
+			}
+			if button(c, tr(c, "common.close")).Clicked() {
+				open = false
+			}
+			ui.Box(c).Grow(1)
+			if primaryButton(c, tr(c, "nodes.lib.download_to_node")).
+				Disabled(!node.Online || s.busy || remoteCatalogModelInstalled(assets, entry) || remoteDownloadInFlight(node, title, activeURL)).Clicked() {
 				s.requestNodeDownload(node, remoteCatalogModelRequest(entry, s.nodes.remoteModelSource), nil)
-			})
+			}
+		})
 	})
 	if !open {
 		s.nodes.remoteModelDetails = ""
@@ -239,14 +265,17 @@ func (s *viewState) remoteEngineDrawer(c *ui.Context, node core.NodeSnapshot) {
 				s.engineDrawerArtifactsSection(c, build)
 			})
 		})
-		req := remoteEngineRequest(node, family, release, build)
-		action := remoteEngineActionLabel(c, remoteEngineInstalled(nodeAssetScan(node), family.ID))
+		req, targetName, isUpgrade := remoteEngineRequestForTarget(node, family, release, build, s.nodes.remoteEngineUpgradeExplicit, s.nodes.remoteEngineUpgradePath)
+		exactInstalled := remoteEngineExactBuildInstalled(node, family, release, build)
+		action := remoteEngineActionLabel(c, isUpgrade)
 		remoteLibraryDrawerFooter(c, &open, action,
-			!node.Online || s.busy || !remoteEngineBuildInstallable(build, platform) || remoteDownloadInFlight(node, req.Title),
-			func() { s.requestNodeDownload(node, req, nil) })
+			!node.Online || s.busy || exactInstalled || !remoteEngineBuildInstallable(build, platform) || remoteDownloadInFlight(node, req.Title, req.SourceURL),
+			func() { s.requestNodeDownloadWithTarget(node, req, targetName, nil) })
 	})
 	if !open {
 		s.nodes.remoteEngineDetails = ""
+		s.nodes.remoteEngineUpgradeExplicit = false
+		s.nodes.remoteEngineUpgradePath = ""
 	}
 }
 
