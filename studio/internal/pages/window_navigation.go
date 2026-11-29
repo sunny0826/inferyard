@@ -165,14 +165,48 @@ func (s *viewState) renderLeftNav(c *ui.Context, fillHeight bool) {
 			navBody()
 		}
 		ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
-		ui.Column(c).FillWidth().Padding(t.Density.Tight, t.Density.Row, 0, t.Density.Row).Gap(2).Children(func() {
-			s.sidebarStatusArea(c)
-			ui.Box(c).FillWidth().Padding(t.Density.Tight, 0).Children(func() {
-				ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
-			})
-			s.sidebarNavRow(c, "settings", tr(c, "nav.settings"), reicon.Settings, nil)
-		})
+		s.sidebarFooterBar(c)
 	})
+}
+
+func (s *viewState) sidebarFooterBar(c *ui.Context) {
+	t := tokens(c)
+	bar := ui.Row(c.Key("sidebar-footer-bar")).FillWidth().AlignItems(ui.Center).
+		Padding(t.Density.Tight, t.Density.Row, 0, t.Density.Row).Gap(t.Density.Tight)
+	studioTooltipGroup(c, bar, func() {
+		s.sidebarStatusArea(c)
+		ui.Spacer(c)
+		s.notificationBell(c, 0)
+		s.sidebarSettingsIcon(c)
+	})
+}
+
+func (s *viewState) sidebarSettingsIcon(c *ui.Context) {
+	t := tokens(c)
+	label := tr(c, "nav.settings")
+	active := canonicalPageID(s.selected) == "settings"
+	fg := t.Color.FgSecondary
+	if active {
+		fg = t.Color.FgPrimary
+	}
+	btn := ui.Box(c.Key("nav-settings")).Size(sidebarFooterIconSize, sidebarFooterIconSize).
+		Radius(t.Radius.Control).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).
+		Role(ui.RoleButton).Focusable().Label(label)
+	if active {
+		btn.Background(t.Color.AccentSelection)
+	} else if btn.Hovered() {
+		btn.Background(t.Color.SurfaceHover)
+		fg = t.Color.FgPrimary
+	}
+	if btn.Clicked() {
+		s.pendingDestructive = destructiveRequest{}
+		s.closeSidebarPopoversExcept(nil)
+		s.selectPage("settings")
+	}
+	btn.Children(func() {
+		components.Icon(c, reicon.Settings).Size(15, 15).TextColor(fg).Role(ui.RoleNone)
+	})
+	studioTooltip(c, btn, label)
 }
 
 func (s *viewState) sidebarNavRow(c *ui.Context, id, label string, icon func() *ui.SVG, trailing func()) {

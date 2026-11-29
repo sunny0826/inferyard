@@ -121,14 +121,21 @@ func (s *viewState) sidebarRemoteServiceRow(c *ui.Context) {
 	}
 	label := tr(c, "sidebar.status.service_idle")
 	kind := stateNeutral
+	badgeText := ""
+	dot := false
 	if running > 0 {
 		label = trf(c, "sidebar.status.services_running_count", "count", running)
 		kind = stateSuccess
+		dot = running == 1
+		if running > 1 {
+			badgeText = fmt.Sprintf("%d", running)
+		}
 	}
 	s.sidebarStatusRow(c, sidebarStatusSpec{
-		key: "sidebar-remote-engine-status", label: label, ariaLabel: label, kind: kind, progress: -1,
+		key: "sidebar-remote-engine-status", label: label, ariaLabel: label,
+		badgeText: badgeText, dot: dot, kind: kind, progress: -1,
 		onClick: func() { s.navigateTo("services", "") },
-		leading: func() { components.Icon(c, reicon.Server).Size(14, 14).TextColor(stateColor(c, kind)) },
+		leading: func() { components.Icon(c, reicon.Server).Size(15, 15).TextColor(stateColor(c, kind)).Role(ui.RoleNone) },
 	})
 }
 
@@ -159,8 +166,9 @@ func (s *viewState) sidebarRemoteQueueRow(c *ui.Context) {
 		}
 	}
 	s.sidebarStatusRow(c, sidebarStatusSpec{
-		key: "sidebar-remote-queue-status", label: label, ariaLabel: label, kind: stateActive, progress: -1,
-		leading: func() { components.Icon(c, reicon.Activity).Size(14, 14).TextColor(stateColor(c, stateActive)) },
+		key: "sidebar-remote-queue-status", label: label, ariaLabel: label,
+		badgeText: fmt.Sprintf("%d", len(activeJobs)), kind: stateActive, progress: -1,
+		leading: func() { components.Icon(c, reicon.Activity).Size(15, 15).TextColor(stateColor(c, stateActive)).Role(ui.RoleNone) },
 		open:    &s.sidebarQueueOpen,
 		pop: func(close func()) {
 			t := tokens(c)

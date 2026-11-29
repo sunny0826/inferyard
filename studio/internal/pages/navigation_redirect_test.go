@@ -136,11 +136,32 @@ func TestSidebarAndLibraryAccessibilityRoles(t *testing.T) {
 
 	tt := sidebarHeaderState(s)
 	tt.Frame()
-	for _, label := range []string{"测评", "新任务", "服务", "模型库", "报告", "设置", "引擎 · 运行中", "测评 1 · 等待 1"} {
+	for _, label := range []string{"测评", "新任务", "服务", "模型库", "报告", "设置", "通知", "引擎 · 运行中", "测评 1 · 等待 1"} {
 		info, ok := tt.AccessByRole(ui.RoleButton, label)
 		if !ok || info.Bounds.W <= 0 || info.Bounds.H <= 0 {
 			t.Fatalf("expected RoleButton %q with visible bounds, got ok=%v info=%+v", label, ok, info)
 		}
+	}
+	// Footer icons (status, notifications, settings) sit on one horizontal row at the bottom-left.
+	statusBtn, _ := tt.AccessByRole(ui.RoleButton, "引擎 · 运行中")
+	notifBtn, _ := tt.AccessByRole(ui.RoleButton, "通知")
+	settingsBtn, _ := tt.AccessByRole(ui.RoleButton, "设置")
+	if statusBtn.Bounds.Y != notifBtn.Bounds.Y || notifBtn.Bounds.Y != settingsBtn.Bounds.Y {
+		t.Fatalf("expected footer icons aligned on one row: status=%+v notif=%+v settings=%+v", statusBtn.Bounds, notifBtn.Bounds, settingsBtn.Bounds)
+	}
+	if !(statusBtn.Bounds.X < notifBtn.Bounds.X && notifBtn.Bounds.X < settingsBtn.Bounds.X) {
+		t.Fatalf("expected footer icon order status < notif < settings: status=%+v notif=%+v settings=%+v", statusBtn.Bounds, notifBtn.Bounds, settingsBtn.Bounds)
+	}
+	// Clicking notification bell opens inbox; clicking status closes inbox and opens service popover.
+	tt.ClickAt(notifBtn.Bounds.X+notifBtn.Bounds.W/2, notifBtn.Bounds.Y+notifBtn.Bounds.H/2)
+	tt.Frame()
+	if !s.notifications().bellOpen {
+		t.Fatal("expected notification popover open after clicking footer bell icon")
+	}
+	tt.ClickAt(statusBtn.Bounds.X+statusBtn.Bounds.W/2, statusBtn.Bounds.Y+statusBtn.Bounds.H/2)
+	tt.Frame()
+	if s.notifications().bellOpen || !s.sidebarServiceOpen {
+		t.Fatalf("expected footer popovers mutually exclusive: bellOpen=%v serviceOpen=%v", s.notifications().bellOpen, s.sidebarServiceOpen)
 	}
 
 	lib := readyState("library")

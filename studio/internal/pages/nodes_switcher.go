@@ -120,7 +120,7 @@ func (s *viewState) sidebarTunnelRow(c *ui.Context) {
 	s.sidebarStatusRow(c, sidebarStatusSpec{
 		key: "sidebar-tunnel-status", label: label, ariaLabel: label,
 		badgeText: fmt.Sprintf("%d", len(tunnels)), kind: stateActive, highlight: true, progress: -1,
-		leading: func() { components.Icon(c, reicon.Link).Size(14, 14).TextColor(stateColor(c, stateActive)) },
+		leading: func() { components.Icon(c, reicon.Link).Size(15, 15).TextColor(stateColor(c, stateActive)).Role(ui.RoleNone) },
 		open:    &s.nodes.tunnelsOpen,
 		pop: func(close func()) {
 			ui.Column(c).FillWidth().Gap(tokens(c).Density.Row).Children(func() {

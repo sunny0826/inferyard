@@ -76,7 +76,7 @@ final class PolystrataRealUITests: XCTestCase {
         )
         click("启动服务", timeout: 10)
         let runningSidebarStatus = app.buttons.matching(
-            NSPredicate(format: "title == %@ OR label == %@", "服务运行中", "服务运行中")
+            NSPredicate(format: "title == %@ OR label == %@ OR label == %@", "服务运行中", "服务运行中", "引擎 · 运行中")
         ).firstMatch
         wait("Managed PolyStrata service finishes loading and reaches running state", timeout: 300) {
             if self.textExists("托管服务启动失败") || self.textExists("服务意外退出") || self.textExists("服务异常退出") {

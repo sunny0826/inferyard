@@ -257,7 +257,7 @@ func TestTopRightNotificationEvictedCardResumesRemainingTime(t *testing.T) {
 	}
 }
 
-func TestNotificationBellTopRightPlacementAndPopoverGeometry(t *testing.T) {
+func TestNotificationBellSidebarFooterPlacementAndPopoverGeometry(t *testing.T) {
 	cases := []struct {
 		name         string
 		winW, winH   int
@@ -292,8 +292,8 @@ func TestNotificationBellTopRightPlacementAndPopoverGeometry(t *testing.T) {
 				t.Fatalf("expected notification bell button, texts=%v", tt.Texts())
 			}
 			bellRect := bellInfo.Bounds
-			if bellRect.X < tc.sidebarWidth || bellRect.Y > 48 {
-				t.Fatalf("expected bell button in top-right header area beyond sidebar %.0f, got %+v", tc.sidebarWidth, bellRect)
+			if bellRect.X+bellRect.W > tc.sidebarWidth || bellRect.Y < float32(tc.winH)-60 {
+				t.Fatalf("expected bell button in bottom-left sidebar footer (<= %.0f, Y >= %d), got %+v", tc.sidebarWidth, tc.winH-60, bellRect)
 			}
 
 			click(t, tt, "通知")
@@ -304,14 +304,14 @@ func TestNotificationBellTopRightPlacementAndPopoverGeometry(t *testing.T) {
 				t.Fatalf("expected notification inbox popover open after clicking bell, texts=%v", tt.Texts())
 			}
 			popRect := popInfo.Bounds
-			if popRect.X < tc.sidebarWidth {
-				t.Fatalf("expected notification popover completely inside main canvas (>= %.0f), got %+v", tc.sidebarWidth, popRect)
+			if popRect.X < 0 || popRect.Y < 0 {
+				t.Fatalf("expected notification popover within window top-left edge, got %+v", popRect)
 			}
-			if popRect.Y < bellRect.Y+bellRect.H {
-				t.Fatalf("expected notification popover below bell button: pop=%+v bell=%+v", popRect, bellRect)
+			if popRect.Y >= bellRect.Y {
+				t.Fatalf("expected notification popover anchored above footer bell button: pop=%+v bell=%+v", popRect, bellRect)
 			}
-			if popRect.X+popRect.W > float32(tc.winW) {
-				t.Fatalf("expected notification popover within window right edge %d, got %+v", tc.winW, popRect)
+			if popRect.X+popRect.W > float32(tc.winW) || popRect.Y+popRect.H > float32(tc.winH) {
+				t.Fatalf("expected notification popover within window bounds %dx%d, got %+v", tc.winW, tc.winH, popRect)
 			}
 			if !tt.HasText("暂无未处理通知。") {
 				t.Fatalf("expected empty state copy inside inbox popover, texts=%v", tt.Texts())

@@ -21,13 +21,8 @@ func (s *viewState) notificationBell(c *ui.Context, maxCanvasWidth float32) {
 	}
 	c.Key("notification-bell")
 	ui.Column(c).Shrink(0).Children(func() {
-		size := max(float32(32), theme.Rem(2))
-		anchor := ui.ButtonBase(c).Height(size).Radius(t.Radius.Control).Label(label)
-		if unread == 0 {
-			anchor.Width(size).AlignItems(ui.Center).Justify(ui.Center)
-		} else {
-			anchor.MinWidth(size).Padding(0, t.Density.Row).AlignItems(ui.Center).Justify(ui.Center)
-		}
+		anchor := ui.ButtonBase(c).Size(sidebarFooterIconSize, sidebarFooterIconSize).
+			Radius(t.Radius.Control).AlignItems(ui.Center).Justify(ui.Center).Label(label)
 		var face ui.Color
 		resolved := false
 		anchor.Draw(func(p *ui.Painter, r ui.Rect) {
@@ -47,30 +42,30 @@ func (s *viewState) notificationBell(c *ui.Context, maxCanvasWidth float32) {
 			}
 		})
 		anchor.Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Justify(ui.Center).Gap(t.Density.Tight).Children(func() {
-				iconColor := t.Color.FgSecondary
-				if unread > 0 || nc.bellOpen || anchor.Hovered() {
-					iconColor = t.Color.FgPrimary
+			iconColor := t.Color.FgSecondary
+			if unread > 0 || nc.bellOpen || anchor.Hovered() {
+				iconColor = t.Color.FgPrimary
+			}
+			components.Icon(c, reicon.Bell).Size(15, 15).TextColor(iconColor).Role(ui.RoleNone)
+			if unread > 0 {
+				countText := fmt.Sprintf("%d", unread)
+				if unread > 99 {
+					countText = "99+"
 				}
-				components.Icon(c, reicon.Bell).Size(16, 16).TextColor(iconColor).Role(ui.RoleNone)
-				if unread > 0 {
-					countText := fmt.Sprintf("%d", unread)
-					if unread > 99 {
-						countText = "99+"
-					}
-					badgeBg := paletteFor(theme.Dark).buttons.dangerSolid
-					if badgeBg.A == 0 {
-						badgeBg = t.Color.Danger.Solid
-					}
-					ui.Box(c).MinWidth(18).Height(18).Padding(0, t.Density.Tight).Radius(t.Radius.Full).
-						Background(badgeBg).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-						ui.Text(c, countText).FontSize(theme.Rem(.86)).Bold().FontFeatures("tnum").TextColor(ui.Hex("#ffffff")).SingleLine()
-					})
+				badgeBg := paletteFor(theme.Dark).buttons.dangerSolid
+				if badgeBg.A == 0 {
+					badgeBg = t.Color.Danger.Solid
 				}
-			})
+				ui.Box(c).Absolute().Top(1).Right(1).MinWidth(14).Height(14).Padding(0, 3).Radius(t.Radius.Full).
+					Background(badgeBg).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+					ui.Text(c, countText).FontSize(theme.Rem(.68)).Bold().FontFeatures("tnum").TextColor(ui.Hex("#ffffff")).SingleLine()
+				})
+			}
 		})
 		if anchor.Clicked() {
-			nc.bellOpen = !nc.bellOpen
+			next := !nc.bellOpen
+			s.closeSidebarPopoversExcept(&nc.bellOpen)
+			nc.bellOpen = next
 		}
 		if !nc.bellOpen {
 			studioTooltip(c, anchor, label)
@@ -80,8 +75,8 @@ func (s *viewState) notificationBell(c *ui.Context, maxCanvasWidth float32) {
 			if maxCanvasWidth > 0 {
 				popWidth = min(popWidth, max(float32(200), maxCanvasWidth))
 			}
-			panel.AttachTo(anchor, ui.AnchorBottomRight, ui.AnchorTopRight).
-				Margin(t.Density.Row, 0, 0, 0).
+			panel.AttachTo(anchor, ui.AnchorTopRight, ui.AnchorBottomLeft).
+				Margin(0, 0, 0, t.Density.Stack).
 				Padding(0).Gap(0).
 				Width(popWidth).MaxWidthPercent(100).Label(tr(c, "notif.list_label"))
 			panel.Children(func() {

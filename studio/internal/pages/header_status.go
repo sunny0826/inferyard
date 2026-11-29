@@ -42,11 +42,15 @@ func (s *viewState) queueActivity() queueActivity {
 	return q
 }
 
+const sidebarFooterIconSize float32 = 30
+
 type sidebarStatusSpec struct {
 	key       string
 	label     string
 	ariaLabel string
 	badgeText string
+	dot       bool
+	dotPulse  bool
 	kind      stateKind
 	highlight bool
 	progress  float64 // < 0 hides mini bar
@@ -57,17 +61,30 @@ type sidebarStatusSpec struct {
 	pop       func(close func())
 }
 
+func (s *viewState) closeSidebarPopoversExcept(keep *bool) {
+	for _, flag := range []*bool{
+		&s.sidebarServiceOpen,
+		&s.sidebarQueueOpen,
+		&s.sidebarDownloadOpen,
+		&s.nodes.tunnelsOpen,
+		&s.notifications().bellOpen,
+	} {
+		if flag != keep {
+			*flag = false
+		}
+	}
+}
+
 func (s *viewState) sidebarStatusArea(c *ui.Context) {
-	s.sidebarTunnelRow(c)
 	s.sidebarServiceRow(c)
 	s.sidebarQueueRow(c)
 	s.sidebarDownloadRow(c)
+	s.sidebarTunnelRow(c)
 }
 
 func (s *viewState) shellContentTitle(c *ui.Context, leading func(*ui.Context)) {
 	t := tokens(c)
 	row := ui.Row(c.Key("content-title-bar")).Fill().AlignItems(ui.Center).Gap(t.Density.Row)
-	availWidth := row.LayoutBounds().W
 	studioTooltipGroup(c, row, func() {
 		if s.shell != nil && !s.shell.LeftExpanded() {
 			s.shellLeftHeader(c)
@@ -77,7 +94,6 @@ func (s *viewState) shellContentTitle(c *ui.Context, leading func(*ui.Context)) 
 		}
 		ui.Spacer(c)
 		s.updateHeaderBadge(c)
-		s.notificationBell(c, availWidth)
 	})
 }
 
@@ -137,30 +153,35 @@ func (s *viewState) sidebarServiceRow(c *ui.Context) {
 		aria = label
 	}
 	animated := !exitedAlert && (len(active) > 0 || state == "running" || state == "starting" || state == "stopping")
+	badgeText := ""
+	if exitedAlert && len(exited) > 1 {
+		badgeText = fmt.Sprintf("%d", len(exited))
+	} else if !exitedAlert && len(active) > 1 {
+		badgeText = fmt.Sprintf("%d", len(active))
+	}
+	showDot := !exitedAlert && badgeText == "" && (len(active) > 0 || state == "running" || state == "starting" || state == "stopping")
 	s.sidebarStatusRow(c, sidebarStatusSpec{
 		key:       "sidebar-engine-status",
 		label:     label,
 		ariaLabel: aria,
+		badgeText: badgeText,
+		dot:       showDot,
+		dotPulse:  animated,
 		kind:      kind,
 		highlight: highlight,
 		progress:  -1,
 		popWidth:  c.Theme().Space(92),
 		onClick:   onClick,
 		leading: func() {
-			cDot := stateColor(c, kind)
 			if exitedAlert || state == "failed" || state == "orphaned" {
-				components.Icon(c, reicon.CircleAlert).Size(14, 14).TextColor(cDot)
+				components.Icon(c, reicon.CircleAlert).Size(15, 15).TextColor(stateColor(c, kind)).Role(ui.RoleNone)
 				return
 			}
-			outer := ui.Box(c).Size(12, 12).Radius(t.Radius.Full).Background(cDot.Alpha(.20)).
-				AlignItems(ui.Center).Justify(ui.Center)
-			if animated && !c.Preferences().ReduceMotion {
-				phase := outer.Loop("sidebar-engine-pulse", 1400*time.Millisecond, ui.Linear)
-				outer.Opacity(.65 + .35*float32((math.Sin(float64(phase)*2*math.Pi)+1)/2))
+			iconColor := t.Color.FgSecondary
+			if len(active) > 0 || state == "running" || state == "starting" || state == "stopping" {
+				iconColor = t.Color.FgPrimary
 			}
-			outer.Children(func() {
-				ui.Box(c).Size(6, 6).Radius(t.Radius.Full).Background(cDot)
-			})
+			components.Icon(c, reicon.Server).Size(15, 15).TextColor(iconColor).Role(ui.RoleNone)
 		},
 		open: &s.sidebarServiceOpen,
 		pop: func(close func()) {
@@ -248,14 +269,21 @@ func (s *viewState) sidebarQueueRow(c *ui.Context) {
 			label = trf(c, "sidebar.status.queue_running", "running", q.running)
 		}
 	}
+	badgeText := ""
+	if total := q.running + q.waiting; total > 0 {
+		badgeText = fmt.Sprintf("%d", total)
+	}
 	s.sidebarStatusRow(c, sidebarStatusSpec{
 		key:       "sidebar-queue-status",
 		label:     label,
 		ariaLabel: label,
+		badgeText: badgeText,
+		dot:       badgeText == "",
+		dotPulse:  badgeText == "",
 		kind:      stateActive,
 		progress:  -1,
 		leading: func() {
-			components.Icon(c, reicon.Activity).Size(14, 14).TextColor(stateColor(c, stateActive))
+			components.Icon(c, reicon.Activity).Size(15, 15).TextColor(stateColor(c, stateActive)).Role(ui.RoleNone)
 		},
 		open: &s.sidebarQueueOpen,
 		pop: func(close func()) {
@@ -300,19 +328,19 @@ func (s *viewState) sidebarDownloadRow(c *ui.Context) {
 	}
 	label := trf(c, "sidebar.status.downloads_active", "count", n)
 	pct := s.activeDownloadProgress()
-	badgeText := ""
+	tip := label
 	if pct >= 0 {
-		badgeText = fmt.Sprintf("%d%%", int(pct*100))
+		tip = fmt.Sprintf("%s · %d%%", label, int(pct*100))
 	}
 	s.sidebarStatusRow(c, sidebarStatusSpec{
 		key:       "sidebar-download-status",
-		label:     label,
+		label:     tip,
 		ariaLabel: label,
-		badgeText: badgeText,
+		badgeText: fmt.Sprintf("%d", n),
 		kind:      stateActive,
 		progress:  pct,
 		leading: func() {
-			components.Icon(c, reicon.Download).Size(14, 14).TextColor(stateColor(c, stateActive))
+			components.Icon(c, reicon.Download).Size(15, 15).TextColor(stateColor(c, stateActive)).Role(ui.RoleNone)
 		},
 		open: &s.sidebarDownloadOpen,
 		pop: func(close func()) {
@@ -353,14 +381,19 @@ func (s *viewState) activeDownloadProgress() float64 {
 
 func (s *viewState) sidebarStatusRow(c *ui.Context, sp sidebarStatusSpec) {
 	t := tokens(c)
+	theme := c.Theme()
 	scale := stateScale(c, sp.kind)
 	aria := sp.ariaLabel
 	if aria == "" {
 		aria = sp.label
 	}
+	tip := sp.label
+	if tip == "" {
+		tip = aria
+	}
 	isOpen := sp.open != nil && *sp.open
-	anchor := ui.Column(c.Key(sp.key)).FillWidth().Gap(4).
-		Padding(t.Density.Tight+1, t.Density.Row).Radius(t.Radius.Control).
+	anchor := ui.Box(c.Key(sp.key)).Size(sidebarFooterIconSize, sidebarFooterIconSize).
+		Radius(t.Radius.Control).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).
 		Role(ui.RoleButton).Focusable().Label(aria)
 	if sp.highlight {
 		anchor.Background(scale.SubtleBg)
@@ -369,38 +402,42 @@ func (s *viewState) sidebarStatusRow(c *ui.Context, sp sidebarStatusSpec) {
 	}
 	if anchor.Clicked() {
 		if sp.onClick != nil {
+			s.closeSidebarPopoversExcept(nil)
 			sp.onClick()
 		} else if sp.open != nil && sp.pop != nil {
-			*sp.open = !*sp.open
+			next := !*sp.open
+			s.closeSidebarPopoversExcept(sp.open)
+			*sp.open = next
 		}
 	}
 	anchor.Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-			sidebarIconSlot(c, sp.leading)
-			txtColor := t.Color.FgSecondary
-			if sp.highlight {
-				txtColor = scale.Fg
-			} else if anchor.Hovered() || isOpen {
-				txtColor = t.Color.FgPrimary
+		sp.leading()
+		if sp.badgeText != "" {
+			badgeBg := stateScale(c, sp.kind).Solid
+			if badgeBg.A == 0 {
+				badgeBg = stateColor(c, sp.kind)
 			}
-			txt := ui.Text(c, sp.label).FontSize(t.Type.Caption).TextColor(txtColor).SingleLine().Grow(1).MinWidth(0)
-			if sp.highlight {
-				txt.Bold()
+			ui.Box(c).Absolute().Top(1).Right(1).MinWidth(14).Height(14).Padding(0, 3).Radius(t.Radius.Full).
+				Background(badgeBg).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+				ui.Text(c, sp.badgeText).FontSize(theme.Rem(.68)).Bold().FontFeatures("tnum").TextColor(ui.Hex("#ffffff")).SingleLine()
+			})
+		} else if sp.dot {
+			dotColor := stateColor(c, sp.kind)
+			dotBox := ui.Box(c).Absolute().Top(4).Right(4).Size(7, 7).Radius(t.Radius.Full).Background(dotColor)
+			if sp.dotPulse && !c.Preferences().ReduceMotion {
+				phase := dotBox.Loop(sp.key+"-pulse", 1400*time.Millisecond, ui.Linear)
+				dotBox.Opacity(.55 + .45*float32((math.Sin(float64(phase)*2*math.Pi)+1)/2))
 			}
-			if sp.badgeText != "" {
-				valColor := t.Color.FgSecondary
-				if sp.highlight {
-					valColor = scale.Fg
-				}
-				ui.Text(c, sp.badgeText).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(valColor).SingleLine().Shrink(0)
-			}
-		})
+		}
 		if sp.progress >= 0 {
-			ui.Box(c).FillWidth().Padding(0, 0, 0, 24).Children(func() {
+			ui.Box(c).Absolute().Left(4).Right(4).Bottom(2).Children(func() {
 				progressBar(c, sp.progress, sp.label).Height(2)
 			})
 		}
 	})
+	if !isOpen {
+		studioTooltip(c, anchor, tip)
+	}
 	if sp.open != nil && sp.pop != nil {
 		studioPopover(c, anchor, sp.open, func(panel ui.Element) {
 			width := sp.popWidth
