@@ -310,9 +310,10 @@ class NodeDownloadManager:
                 out_path=str(download.destination),
             )
         else:
+            checksum_failed = bool(error and error.get("code") == "checksum_mismatch")
             if (
                 started
-                and not download.keep_partial
+                and (not download.keep_partial or checksum_failed)
                 and (not error or error["message"] != "output_exists")
                 and download.destination.is_dir()
             ):

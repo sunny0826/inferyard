@@ -376,3 +376,25 @@ def test_model_worker_enforces_expected_sha256(tmp_path, monkeypatch):
 
     assert run_worker("b" * 64) == {"error": {"code": "checksum_mismatch", "message": "checksum_mismatch"}}
     assert run_worker("A" * 64) == {"result": {"bytes": 42}}
+
+
+def test_resume_download_removes_corrupted_output_on_checksum_mismatch(tmp_path, monkeypatch):
+    async def run():
+        mgr = download_manager.NodeDownloadManager(tmp_path / "state", tmp_path / "workspace")
+
+        async def fake_worker(download, params):
+            download.destination.mkdir(parents=True, exist_ok=True)
+            (download.destination / "tiny.gguf").write_bytes(b"bad")
+            (download.destination / "source.json").write_text("{}")
+            return {"error": {"code": "checksum_mismatch", "message": "checksum_mismatch"}}
+
+        monkeypatch.setattr(mgr, "_run_worker", fake_worker)
+        started = mgr.start({**MODEL, "resume": True, "expected_sha256": "b" * 64})
+        dl = mgr.downloads[started["task_id"]]
+        assert dl.runner is not None
+        await dl.runner
+        assert dl.record["state"] == "failed"
+        assert dl.record["error"]["code"] == "checksum_mismatch"
+        assert not dl.destination.exists()
+
+    asyncio.run(run())

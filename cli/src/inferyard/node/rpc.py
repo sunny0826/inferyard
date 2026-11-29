@@ -236,10 +236,41 @@ class NodeRPC:
                     break
                 if candidate.is_dir() and any(
                     (candidate / receipt).is_file() and not (candidate / receipt).is_symlink()
-                    for receipt in ("runtime-receipt.json", "installation.json")
+                    for receipt in ("engine-prepare.json", "runtime-receipt.json", "installation.json")
                 ):
                     return candidate
         return target
+
+    def _delete_managed_venv_dir(self, target: Path, workspace: Path) -> dict | None:
+        """Delete a managed installation.json venv engine dir while allowing venv symlinks."""
+        from inferyard.platforms.asset_cleanup import SEALED_EVIDENCE_MARKERS
+
+        engines_root = (workspace / "engines").resolve()
+        try:
+            resolved = target.resolve(strict=True)
+        except OSError:
+            return None
+        if (
+            resolved.parent != engines_root
+            or not resolved.is_dir()
+            or not (resolved / "installation.json").is_file()
+            or (resolved / "installation.json").is_symlink()
+        ):
+            return None
+        venv_root = resolved / "venv"
+        if not venv_root.is_dir() or venv_root.is_symlink():
+            return None
+        for root, directories, files in os.walk(resolved, followlinks=False):
+            root_path = Path(root)
+            in_venv = root_path == venv_root or root_path.is_relative_to(venv_root)
+            for name in (*directories, *files):
+                if name in SEALED_EVIDENCE_MARKERS:
+                    raise ValueError("asset_delete_protected_evidence")
+                entry = root_path / name
+                if entry.is_symlink() and not in_venv:
+                    raise ValueError("asset_delete_symlink_refused")
+        shutil.rmtree(resolved)
+        return {"deleted": True, "removed": str(resolved)}
 
     def _asset_delete(self, params: dict) -> dict:
         from inferyard.platforms.asset_cleanup import delete_asset_safely
@@ -266,6 +297,8 @@ class NodeRPC:
         if os.path.lexists(target) and linked(target):
             raise ValueError("asset_delete_symlink_refused")
         target = self._managed_delete_unit(target, workspace)
+        if (venv_result := self._delete_managed_venv_dir(target, workspace)) is not None:
+            return venv_result
         result = delete_asset_safely(
             target,
             allowed_roots=[self.workspace.absolute()],

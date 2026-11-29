@@ -77,11 +77,8 @@ func (s *Service) ProbeNode(ctx context.Context, nodeID string) (NodeProbeResult
 	if ctx == nil {
 		ctx = s.ctx
 	}
-	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, nodeProbeTimeout)
-		defer cancel()
-	}
+	pingCtx, cancel := context.WithTimeout(ctx, nodeProbeTimeout)
+	defer cancel()
 
 	var ping struct {
 		OK                 *bool  `json:"ok"`
@@ -89,7 +86,7 @@ func (s *Service) ProbeNode(ctx context.Context, nodeID string) (NodeProbeResult
 		AutostartInstalled *bool  `json:"autostart_installed"`
 	}
 	start := time.Now()
-	pingErr := m.call(ctx, nodeID, remote.MethodNodePing, struct{}{}, &ping)
+	pingErr := m.call(pingCtx, nodeID, remote.MethodNodePing, struct{}{}, &ping)
 	latencyMS := max(1, int(time.Since(start).Milliseconds()))
 	checkedAt := time.Now().UTC()
 	if pingErr != nil && pingErr.Code == "method_not_found" {

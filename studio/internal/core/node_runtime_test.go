@@ -124,3 +124,33 @@ func TestProbeNodeKeepsLegacyAgentOnlineOnMethodNotFound(t *testing.T) {
 		t.Fatalf("node snapshot marked legacy online peer as offline: %+v", snap)
 	}
 }
+
+func TestProbeNodeLimitsPingTimeoutWithoutBoundingAssetScan(t *testing.T) {
+	hub := newMockRemoteHub()
+	svc, _ := newNodeTestService(t, hub)
+	peer := newMockNodePeer("node-slow-scan", "linux/amd64")
+	var pingHasDeadline, scanHasDeadline bool
+	peer.beforeCall = func(ctx context.Context, method string) error {
+		_, hasDeadline := ctx.Deadline()
+		if method == remote.MethodNodePing {
+			pingHasDeadline = hasDeadline
+		}
+		if method == remote.MethodNodeAssetsScan {
+			scanHasDeadline = hasDeadline
+		}
+		return nil
+	}
+	hub.mu.Lock()
+	hub.peers[peer.NodeID()] = peer
+	hub.mu.Unlock()
+	if _, err := svc.nodes.registerCredentials(remote.PairedNodeCredentials{NodeID: peer.NodeID()}); err != nil {
+		t.Fatal(err)
+	}
+	res, apiErr := svc.ProbeNode(context.Background(), peer.NodeID())
+	if apiErr != nil || !res.Online {
+		t.Fatalf("probe failed: res=%+v err=%v", res, apiErr)
+	}
+	if !pingHasDeadline || scanHasDeadline {
+		t.Fatalf("expected 5s deadline only on ping, got pingHasDeadline=%v scanHasDeadline=%v", pingHasDeadline, scanHasDeadline)
+	}
+}

@@ -104,10 +104,14 @@ def merge_managed_engine_installations(scan: dict, engine_roots: list[Path]) -> 
                 if not isinstance(exe, str) or not exe.strip():
                     continue
                 exe_path = Path(exe)
-                if not exe_path.is_absolute():
+                if not exe_path.is_absolute() or ".." in exe_path.parts:
+                    continue
+                child_real = child.resolve(strict=True)
+                exe_parent = exe_path.parent.resolve(strict=True)
+                if not exe_parent.is_relative_to(child_real):
                     continue
                 exe_resolved = exe_path.resolve(strict=True)
-                if not exe_resolved.is_file() or not exe_resolved.is_relative_to(child.resolve()):
+                if not exe_resolved.is_file():
                     continue
                 if os.name != "nt" and (exe_resolved.stat().st_mode & 0o111) == 0:
                     continue

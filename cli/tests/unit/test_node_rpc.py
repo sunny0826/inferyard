@@ -222,7 +222,7 @@ def test_delete_managed_model_and_engine_removes_receipted_directory_for_reinsta
     bin_dir.mkdir(parents=True)
     server = bin_dir / "llama-server"
     server.write_text("#!/bin/sh\n")
-    (managed_engine_dir / "runtime-receipt.json").write_text("{}")
+    (managed_engine_dir / "engine-prepare.json").write_text("{}")
 
     removed_eng = asyncio.run(rpc.call("node.asset_delete", {"target": str(server), "kind": "engine"}))
     assert removed_eng == {"deleted": True, "removed": str(managed_engine_dir.resolve())}
@@ -235,9 +235,13 @@ def test_assets_scan_includes_managed_venv_installation_json_and_delete_removes_
     venv_bin = mlx_dir / "venv" / ("Scripts" if os.name == "nt" else "bin")
     venv_bin.mkdir(parents=True)
     exe = venv_bin / ("python.exe" if os.name == "nt" else "python3")
-    exe.write_text("#!/bin/sh\n")
+    base_python = tmp_path / "base-python"
+    base_python.write_text("#!/bin/sh\n")
     if os.name != "nt":
-        exe.chmod(0o755)
+        base_python.chmod(0o755)
+        exe.symlink_to(base_python)
+    else:
+        exe.write_text("#!/bin/sh\n")
     inst = mlx_dir / "installation.json"
     inst.write_text(json.dumps({"family": "mlx-lm", "executable": str(exe)}))
 
@@ -249,3 +253,4 @@ def test_assets_scan_includes_managed_venv_installation_json_and_delete_removes_
     removed = asyncio.run(rpc.call("node.asset_delete", {"target": str(inst), "kind": "engine"}))
     assert removed == {"deleted": True, "removed": str(mlx_dir.resolve())}
     assert not mlx_dir.exists()
+    assert base_python.is_file()
