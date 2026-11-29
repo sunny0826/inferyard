@@ -2,6 +2,10 @@ package pages
 
 import (
 	"context"
+	"crypto/tls"
+	"encoding/json"
+	"io"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -216,5 +220,95 @@ func TestRemoteServiceCardWithoutTunnelRendersSingleUsageButton(t *testing.T) {
 	}
 	if count != 1 {
 		t.Fatalf("usage button count = %d, want 1", count)
+	}
+}
+
+func TestRealPairingApprovalRendersAllRemotePages(t *testing.T) {
+	for _, startPage := range []string{"services", "library", "benchmarks", "reports", "settings"} {
+		t.Run(startPage, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			dir := t.TempDir()
+			hub, err := remote.NewHub(remote.HubConfig{
+				DataDir:        filepath.Join(dir, "hub"),
+				ListenAddr:     "127.0.0.1:0",
+				HTTPJoinAddr:   "127.0.0.1:0",
+				CandidateHosts: []string{"127.0.0.1"},
+				CLIVersion:     "0.0.24",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			svc, apiErr := core.New(ctx, core.Options{
+				SettingsPath: filepath.Join(dir, "settings.json"),
+				RemoteHub:    hub,
+			})
+			if apiErr != nil {
+				t.Fatal(apiErr)
+			}
+			defer func() { _ = svc.Shutdown(context.Background()) }()
+
+			s := &viewState{
+				ctx:      ctx,
+				service:  svc,
+				selected: startPage,
+				loaded:   true,
+				denied:   map[string]bool{},
+				speed:    &speedWorkspace{},
+			}
+			s.bootstrap()
+			s.openAddNodeDialog()
+			if s.nodes.pairing == nil {
+				t.Fatal("missing pairing session")
+			}
+
+			conn, err := tls.Dial("tcp", hub.Addr(), &tls.Config{
+				MinVersion:         tls.VersionTLS13,
+				InsecureSkipVerify: true,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			_, _ = io.WriteString(conn, remote.HandshakePairPrefix+"\n")
+			hello, _ := json.Marshal(map[string]any{
+				"code":             s.nodes.pairing.Code,
+				"hostname":         "San3an-win",
+				"os":               "windows",
+				"arch":             "amd64",
+				"platform":         "windows/amd64",
+				"cli_version":      "0.0.24",
+				"hardware_summary": `{"cpu_model":"12th Gen Intel(R) Core(TM) i9-12900HX","logical_cpus":24}`,
+				"autostart_mode":   "windows",
+				"device_snapshot":  map[string]any{"cpu_model": "12th Gen Intel"},
+			})
+			_, _ = conn.Write(append(hello, '\n'))
+
+			deadline := time.Now().Add(3 * time.Second)
+			for len(svc.PendingPairingRequests()) == 0 && time.Now().Before(deadline) {
+				time.Sleep(10 * time.Millisecond)
+			}
+			s.syncNodeState()
+			if len(s.nodes.pairingRequests) == 0 {
+				t.Fatal("missing pending pairing request")
+			}
+
+			tt := ui.NewTester(s.view, 1280, 900)
+			tt.Frame()
+			click(t, tt, l10n.TR("nodes.dialog.ssh_tab"))
+			tt.Frame()
+			click(t, tt, l10n.TR("nodes.dialog.pair_tab"))
+			tt.Frame()
+			click(t, tt, l10n.TR("nodes.pairing.approve"))
+			if s.nodes.addOpen || s.nodes.activeID == core.LocalNodeID {
+				t.Fatalf("pairing approval did not close dialog and switch active node: open=%v active=%q", s.nodes.addOpen, s.nodes.activeID)
+			}
+			tt.Frame()
+			tt.Frame()
+			for _, page := range []string{"services", "library", "benchmarks", "reports", "settings"} {
+				s.selected = page
+				tt.Frame()
+			}
+		})
 	}
 }

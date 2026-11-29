@@ -38,14 +38,16 @@ func unixJoinScript(session PairingSession, version, source, proxy string) (stri
 		}
 	}
 	fmt.Fprintf(&script, "\"$UV\" tool install --python 3.15 --upgrade %s\n", shellQuote(packageSpec(version)))
-	script.WriteString("for HUB in")
+	script.WriteString("TOOL_BIN=$(\"$UV\" tool dir --bin 2>/dev/null || printf '%s/.local/bin' \"$HOME\")\n")
+	script.WriteString("INFERYARD=\"$TOOL_BIN/inferyard\"\n")
+	var hubFlags strings.Builder
 	for _, addr := range session.CandidateAddrs {
-		fmt.Fprintf(&script, " %s", shellQuote(addr))
+		fmt.Fprintf(&hubFlags, " --hub %s", shellQuote(addr))
 	}
-	script.WriteString("; do\n")
-	fmt.Fprintf(&script, "  \"$UV\" tool run --from %s inferyard join --hub \"$HUB\" --code %s --ca-sha256 %s && exit 0\n",
-		shellQuote(packageSpec(version)), shellQuote(session.Code), shellQuote(session.CASha256))
-	script.WriteString("done\necho 'Unable to reach an InferYard Hub address' >&2\nexit 1\n")
+	fmt.Fprintf(&script, "if [ -x \"$INFERYARD\" ]; then\n  exec \"$INFERYARD\" join%s --code %s --ca-sha256 %s\nfi\n",
+		hubFlags.String(), shellQuote(session.Code), shellQuote(session.CASha256))
+	fmt.Fprintf(&script, "exec \"$UV\" tool run --from %s inferyard join%s --code %s --ca-sha256 %s\n",
+		shellQuote(packageSpec(version)), hubFlags.String(), shellQuote(session.Code), shellQuote(session.CASha256))
 	return script.String(), nil
 }
 
@@ -61,7 +63,7 @@ func windowsJoinScript(session PairingSession, version, source, proxy string) (s
 	script.WriteString("$UvDir = if ($env:INFERYARD_UV_DIR) { $env:INFERYARD_UV_DIR } else { Join-Path $HOME '.local\\share\\inferyard\\bin' }\n")
 	script.WriteString("$Uv = Join-Path $UvDir 'uv.exe'\n")
 	script.WriteString("$MinUv = [version]'0.13.6'\n")
-	script.WriteString("function Test-Uv($Path) { try { $Have = [version]((& $Path version | Select-Object -First 1) -replace '^uv\\s+','' -replace '\\s.*$',''); return $Have -ge $MinUv } catch { return $false } }\n")
+	script.WriteString("function Test-Uv($Path) { try { if (-not (Test-Path $Path)) { return $false }; $Out = @(& $Path --version 2>$null); if ($LASTEXITCODE -ne 0 -or $Out.Count -eq 0) { return $false }; $Have = [version](\"$($Out[0])\" -replace '^uv\\s+','' -replace '\\s.*$',''); return $Have -ge $MinUv } catch { return $false } }\n")
 	script.WriteString("if (-not (Test-Uv $Uv)) { $Cmd = Get-Command uv -ErrorAction SilentlyContinue; if ($Cmd -and (Test-Uv $Cmd.Source)) { $Uv = $Cmd.Source } else { $env:UV_INSTALL_DIR = $UvDir; irm https://astral.sh/uv/install.ps1 | iex; $Uv = Join-Path $UvDir 'uv.exe' } }\n")
 	if source != "" {
 		if strings.HasPrefix(source, "http://") || strings.HasPrefix(source, "https://") {
@@ -70,7 +72,9 @@ func windowsJoinScript(session PairingSession, version, source, proxy string) (s
 			fmt.Fprintf(&script, "$env:INFERYARD_MODEL_SOURCE = %s\n", powerShellQuote(source))
 		}
 	}
-	fmt.Fprintf(&script, "& $Uv tool install --python 3.15 --upgrade %s\n", powerShellQuote(packageSpec(version)))
+	fmt.Fprintf(&script, "& $Uv tool install --python 3.15 --upgrade %s\nif ($LASTEXITCODE -ne 0) { return }\n", powerShellQuote(packageSpec(version)))
+	script.WriteString("$ToolBin = @(& $Uv tool dir --bin 2>$null)\n")
+	script.WriteString("$Inferyard = if ($LASTEXITCODE -eq 0 -and $ToolBin.Count -gt 0) { Join-Path \"$($ToolBin[0])\".Trim() 'inferyard.exe' } else { $null }\n")
 	script.WriteString("$Hubs = @(")
 	for index, addr := range session.CandidateAddrs {
 		if index > 0 {
@@ -78,10 +82,10 @@ func windowsJoinScript(session PairingSession, version, source, proxy string) (s
 		}
 		script.WriteString(powerShellQuote(addr))
 	}
-	script.WriteString(")\nforeach ($Hub in $Hubs) {\n")
-	fmt.Fprintf(&script, "  & $Uv tool run --from %s inferyard join --hub $Hub --code %s --ca-sha256 %s\n  if ($LASTEXITCODE -eq 0) { exit 0 }\n",
+	script.WriteString(")\n$HubArgs = foreach ($Hub in $Hubs) { '--hub'; $Hub }\n")
+	fmt.Fprintf(&script, "if ($Inferyard -and (Test-Path $Inferyard)) {\n  & $Inferyard join @HubArgs --code %s --ca-sha256 %s\n} else {\n  & $Uv tool run --from %s inferyard join @HubArgs --code %s --ca-sha256 %s\n}\n",
+		powerShellQuote(session.Code), powerShellQuote(session.CASha256),
 		powerShellQuote(packageSpec(version)), powerShellQuote(session.Code), powerShellQuote(session.CASha256))
-	script.WriteString("}\nthrow 'Unable to reach an InferYard Hub address'\n")
 	return script.String(), nil
 }
 
@@ -89,7 +93,7 @@ func unixUVBootstrap() string {
 	return `UV_DIR="${INFERYARD_UV_DIR:-$HOME/.local/share/inferyard/bin}"
 uv_version_ok() {
   [ -n "$1" ] || return 1
-  HAVE=$("$1" version 2>/dev/null | awk 'NR == 1 { print $2 }') || return 1
+  HAVE=$("$1" --version 2>/dev/null | awk 'NR == 1 { print $2 }') || return 1
   awk -v have="$HAVE" -v want="0.13.6" 'BEGIN {
     split(have, a, "."); split(want, b, ".")
     for (i = 1; i <= 3; i++) {
