@@ -5,7 +5,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
-	"github.com/oneo-me/onevra/source/shells/sidebar"
 	"inferyard/studio/internal/icons/reicon"
 )
 
@@ -49,7 +48,6 @@ func drawer(c *ui.Context, open *bool, options drawerOptions, build func(panel u
 	if w > 0 {
 		panelWidth = min(panelWidth, max(320, w-48))
 	}
-	topPad := max(t.Card.Padding, sidebar.HeaderHeight(c)+t.Density.Row)
 	label := options.Label
 	if label == "" {
 		label = options.Title
@@ -78,7 +76,7 @@ func drawer(c *ui.Context, open *bool, options drawerOptions, build func(panel u
 			panel = applyShadow(
 				ui.Column(c).Role(ui.RoleDialog).Label(label).
 					Width(panelWidth).MaxWidthPercent(92).FillHeight().Shrink(0).
-					Padding(topPad, t.Card.Padding, t.Card.Padding, t.Card.Padding).
+					Padding(t.Card.Padding).
 					Gap(t.Density.CardGap).
 					Background(t.Color.Elevated).
 					Border(1, t.Color.BorderDefault).
