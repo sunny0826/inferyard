@@ -4,9 +4,12 @@ import (
 	"bufio"
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -115,11 +118,13 @@ func TestPairingDisconnectRemovesPendingRequest(t *testing.T) {
 	}
 }
 
-func TestCandidateHostsFiltersTUNLinkLocalDownAndNormalizesMDNS(t *testing.T) {
+func TestCandidateHostsFiltersTUNVirtualBridgeLinkLocalDownAndNormalizesMDNS(t *testing.T) {
 	ifaces := []candidateInterface{
-		{flags: net.FlagUp | net.FlagLoopback, addrs: []string{"127.0.0.1/8"}},
-		{flags: 0, addrs: []string{"192.168.50.9/24"}},
-		{flags: net.FlagUp, addrs: []string{
+		{name: "lo0", flags: net.FlagUp | net.FlagLoopback, addrs: []string{"127.0.0.1/8"}},
+		{name: "en1", flags: 0, addrs: []string{"192.168.50.9/24"}},
+		{name: "docker0", flags: net.FlagUp, addrs: []string{"172.17.0.1/16"}},
+		{name: "bridge100", flags: net.FlagUp, addrs: []string{"192.168.64.1/24"}},
+		{name: "en0", flags: net.FlagUp, addrs: []string{
 			"198.18.0.1/30",
 			"198.19.10.2/24",
 			"169.254.12.34/16",
@@ -161,18 +166,109 @@ func TestHubRefreshesServerCertificateWhenCandidateHostsChange(t *testing.T) {
 	_ = conn.Close()
 }
 
-func TestBootstrapCommandsFallbackAcrossCandidateURLs(t *testing.T) {
-	urls := joinHTTPURLs([]string{"100.84.1.2:48860", "192.168.1.105:48860", "mac.local:48860"}, 48861, "123456")
-	if len(urls) != 3 {
-		t.Fatalf("joinHTTPURLs = %v", urls)
+func TestSingleLineBootstrapCommandsMuxAndUDPDiscovery(t *testing.T) {
+	rawHub, err := NewHub(HubConfig{
+		DataDir:        t.TempDir(),
+		ListenAddr:     "127.0.0.1:0",
+		HTTPJoinAddr:   "", // Single-port HTTP + TLS multiplexing
+		UDPJoinAddr:    "127.0.0.1:0",
+		CandidateHosts: []string{"100.84.1.2", "192.168.1.105", "mac.local"},
+		CLIVersion:     "1.2.3",
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
-	unix := formatUnixBootstrapCommand(urls)
-	if unix == "" || unix[0] != '(' {
-		t.Fatalf("expected multi-URL unix fallback command, got %q", unix)
+	h := rawHub.(*hub)
+	if err := h.Start(context.Background()); err != nil {
+		t.Fatal(err)
 	}
-	win := formatWindowsBootstrapCommand(urls)
-	if win == "" || win[:2] != "$s" {
-		t.Fatalf("expected multi-URL windows fallback command, got %q", win)
+	t.Cleanup(func() { _ = h.Close() })
+	if h.HTTPJoinAddr() != h.Addr() {
+		t.Fatalf("expected single-port HTTPJoinAddr %q == Addr %q", h.HTTPJoinAddr(), h.Addr())
+	}
+
+	session, err := h.StartPairingSession(context.Background(), PairingSessionOptions{TTL: time.Minute})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if session.CLICommand != "inferyard join "+session.FormattedCode {
+		t.Fatalf("unexpected CLICommand = %q", session.CLICommand)
+	}
+	if len(session.Candidates) != 3 {
+		t.Fatalf("expected 3 single-host candidates, got %+v", session.Candidates)
+	}
+	if strings.Contains(session.UnixCommand, "||") || len(session.UnixCommand) > 64 {
+		t.Fatalf("expected concise single-line UnixCommand, got %q (%d chars)", session.UnixCommand, len(session.UnixCommand))
+	}
+	if strings.Contains(session.WindowsCommand, "foreach") || len(session.WindowsCommand) > 60 {
+		t.Fatalf("expected concise single-line WindowsCommand, got %q (%d chars)", session.WindowsCommand, len(session.WindowsCommand))
+	}
+
+	// Short path + User-Agent auto-detection over the same TCP port as TLS Hub.
+	shortURL := fmt.Sprintf("http://%s/%s", h.Addr(), session.Code)
+	unixResp, err := http.Get(shortURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unixBody, _ := io.ReadAll(unixResp.Body)
+	_ = unixResp.Body.Close()
+	if unixResp.StatusCode != http.StatusOK || !strings.HasPrefix(string(unixBody), "#!/bin/sh") {
+		t.Fatalf("unexpected short unix response: status=%d body=%q", unixResp.StatusCode, string(unixBody))
+	}
+
+	psReq, _ := http.NewRequest(http.MethodGet, shortURL, nil)
+	psReq.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; WindowsPowerShell/5.1)")
+	psResp, err := http.DefaultClient.Do(psReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	psBody, _ := io.ReadAll(psResp.Body)
+	_ = psResp.Body.Close()
+	if psResp.StatusCode != http.StatusOK || !strings.Contains(string(psBody), "$ErrorActionPreference") {
+		t.Fatalf("unexpected PowerShell auto-detected response: status=%d body=%q", psResp.StatusCode, string(psBody))
+	}
+
+	// TLS 1.3 handshake still works on the exact same port!
+	tlsConn, err := tls.Dial("tcp", h.Addr(), &tls.Config{
+		MinVersion: tls.VersionTLS13, RootCAs: h.ca.pool, ServerName: "mac.local",
+	})
+	if err != nil {
+		t.Fatalf("TLS dial on multiplexed port failed: %v", err)
+	}
+	_ = tlsConn.Close()
+
+	// UDP zero-IP discovery ignores wrong code and replies with HMAC offer for active code.
+	clientUDP, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clientUDP.Close()
+	udpTarget, err := net.ResolveUDPAddr("udp4", h.UDPAddr())
+	if err != nil {
+		t.Fatal(err)
+	}
+	nonce := "0123456789abcdef0123456789abcdef"
+	goodProbe, _ := json.Marshal(discoveryProbe{
+		Magic: DiscoveryMagic,
+		Nonce: nonce,
+		MAC:   discoveryProbeMAC(session.Code, nonce),
+	})
+	if _, err := clientUDP.WriteTo(goodProbe, udpTarget); err != nil {
+		t.Fatal(err)
+	}
+	_ = clientUDP.SetReadDeadline(time.Now().Add(2 * time.Second))
+	buf := make([]byte, 2048)
+	n, _, err := clientUDP.ReadFrom(buf)
+	if err != nil {
+		t.Fatalf("expected UDP discovery offer: %v", err)
+	}
+	var offer discoveryOffer
+	if err := json.Unmarshal(buf[:n], &offer); err != nil {
+		t.Fatal(err)
+	}
+	wantMAC := discoveryOfferMAC(session.Code, nonce, h.CASha256(), offer.HubAddrs)
+	if offer.CASha256 != h.CASha256() || offer.MAC != wantMAC || len(offer.HubAddrs) != 3 {
+		t.Fatalf("unexpected UDP discovery offer: %+v", offer)
 	}
 }
 

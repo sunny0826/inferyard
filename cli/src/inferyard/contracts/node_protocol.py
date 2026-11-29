@@ -6,11 +6,18 @@ stay byte-for-byte compatible across parallel implementation lanes.
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import re
+from collections.abc import Sequence
 from typing import Any
 
 PROTOCOL_VERSION = 1
+
+DEFAULT_HUB_PORT = 48860
+DISCOVERY_MAGIC = "INFERYARD_DISCOVER_V1"
+DISCOVERY_MULTICAST_ADDR = "239.255.48.86"
 
 HANDSHAKE_PAIR_LINE = "INFERYARD_PAIR 1\n"
 HANDSHAKE_CONTROL_LINE = "INFERYARD_CONTROL 1\n"
@@ -74,6 +81,23 @@ def normalize_pair_code(raw: str) -> str:
     if not _PAIR_CODE_RE.match(cleaned):
         raise ValueError("pairing code must be 6 digits")
     return cleaned
+
+
+def discovery_probe_mac(code: str, nonce: str) -> str:
+    """Compute HMAC-SHA256 authenticating a LAN discovery probe for ``code``."""
+    key = normalize_pair_code(code).encode("ascii")
+    msg = f"discover:{nonce}".encode("ascii")
+    return hmac.new(key, msg, hashlib.sha256).hexdigest()
+
+
+def discovery_offer_mac(
+    code: str, nonce: str, ca_sha256: str, hub_addrs: Sequence[str]
+) -> str:
+    """Compute HMAC-SHA256 authenticating a Studio Hub discovery offer."""
+    key = normalize_pair_code(code).encode("ascii")
+    joined = ",".join(hub_addrs)
+    msg = f"offer:{nonce}:{ca_sha256.strip().lower()}:{joined}".encode("ascii")
+    return hmac.new(key, msg, hashlib.sha256).hexdigest()
 
 
 def encode_ndjson_frame(payload: dict[str, Any]) -> bytes:

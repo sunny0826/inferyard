@@ -8,6 +8,11 @@ import threading
 
 import pytest
 
+from inferyard.contracts.node_protocol import (
+    DISCOVERY_MAGIC,
+    discovery_offer_mac,
+    discovery_probe_mac,
+)
 from inferyard.node.join import PairingError, _pair_at, join
 from inferyard.node.tls import der_from_pem, spki_sha256
 
@@ -239,7 +244,7 @@ def test_join_verifies_fallback_hub_when_primary_control_dial_fails(tmp_path, mo
     control_port = control_listener.getsockname()[1]
 
     def serve_pair():
-        for index in range(2):
+        for _ in range(2):
             raw, _ = pair_listener.accept()
             with raw:
                 try:
@@ -296,3 +301,85 @@ def test_join_verifies_fallback_hub_when_primary_control_dial_fails(tmp_path, mo
     t2.join(timeout=5)
     assert result["node_id"] == "node-test"
     assert (state / "agent_config.json").is_file()
+
+
+def test_zero_ip_udp_discovery_joins_with_code_only(tmp_path, monkeypatch):
+    paths = certificates(tmp_path)
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(3)
+    hub_port = listener.getsockname()[1]
+
+    udp_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    udp_sock.bind(("127.0.0.1", 0))
+    udp_port = udp_sock.getsockname()[1]
+
+    def serve_udp():
+        udp_sock.settimeout(5)
+        try:
+            data, client_addr = udp_sock.recvfrom(4096)
+            probe = json.loads(data.decode("utf-8"))
+            assert probe["magic"] == DISCOVERY_MAGIC
+            assert probe["mac"] == discovery_probe_mac("839204", probe["nonce"])
+            hub_addrs = [f"127.0.0.1:{hub_port}"]
+            offer = {
+                "magic": DISCOVERY_MAGIC,
+                "nonce": probe["nonce"],
+                "hub_port": hub_port,
+                "hub_addrs": hub_addrs,
+                "ca_sha256": paths["fingerprint"],
+                "mac": discovery_offer_mac(
+                    "839204", probe["nonce"], paths["fingerprint"], hub_addrs
+                ),
+            }
+            udp_sock.sendto(json.dumps(offer).encode("utf-8"), client_addr)
+        finally:
+            udp_sock.close()
+
+    def serve_tls():
+        for index in range(3):
+            raw, _ = listener.accept()
+            with raw:
+                context = server_context(paths)
+                if index == 2:
+                    context.verify_mode = ssl.CERT_REQUIRED
+                    context.load_verify_locations(cafile=str(paths["ca"]))
+                try:
+                    with context.wrap_socket(raw, server_side=True) as tls:
+                        stream = tls.makefile("rb")
+                        line = optional_line(stream)
+                        if line == b"INFERYARD_PAIR 1\n":
+                            hello = json.loads(stream.readline())
+                            assert hello["code"] == "839204"
+                            assert hello["source_hint"] == "LAN"
+                            response = response_for(paths, "approve_pair")
+                            response["hub_addrs"] = [f"127.0.0.1:{hub_port}"]
+                            tls.sendall((json.dumps(response) + "\n").encode())
+                        elif line == b"INFERYARD_CONTROL 1\n":
+                            json.loads(stream.readline())
+                            json.loads(stream.readline())
+                            tls.sendall(b'{"event":"pong","data":{}}\n')
+                        try:
+                            tls.unwrap()
+                        except (OSError, ssl.SSLError):
+                            pass
+                except (ConnectionError, ssl.SSLError, OSError):
+                    pass
+        listener.close()
+
+    udp_thread = threading.Thread(target=serve_udp, daemon=True)
+    tls_thread = threading.Thread(target=serve_tls, daemon=True)
+    udp_thread.start()
+    tls_thread.start()
+
+    monkeypatch.setattr(
+        "inferyard.node.discovery.broadcast_targets",
+        lambda port=udp_port: [("127.0.0.1", port)],
+    )
+    monkeypatch.setattr("inferyard.node.join.device_snapshot", lambda: {"cpu_model": "M3 Max"})
+    state = tmp_path / "lan-state"
+    result = join(code="839-204", state_dir=state, no_autostart=True, discover_port=udp_port)
+    udp_thread.join(timeout=5)
+    tls_thread.join(timeout=5)
+    assert result["node_id"] == "node-test"
+    assert result["hub_addrs"] == [f"127.0.0.1:{hub_port}"]

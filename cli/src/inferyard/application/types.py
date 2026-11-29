@@ -131,6 +131,7 @@ class CommandRequest:
     hubs: list[str] | None = None
     code: str | None = None
     ca_sha256: str | None = None
+    discover_port: int | None = None
     state_dir: Path | None = None
     no_autostart: bool = False
     source_hint: str | None = None

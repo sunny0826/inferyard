@@ -29,3 +29,30 @@ def test_join_rejects_malformed_code_without_loading_backend(capsys):
     result = json.loads(capsys.readouterr().out)
     assert code == 2
     assert result["limitations"] == ["invalid_input"]
+
+
+def test_join_accepts_positional_zero_ip_code(capsys, monkeypatch):
+    captured = {}
+
+    def paired(**kwargs):
+        captured.update(kwargs)
+        return {"node_id": "node-lan", "state_dir": "unused", "hub_addrs": ["192.168.1.25:48860"]}
+
+    monkeypatch.setattr("inferyard.node.join.join", paired)
+    code = main(["join", "839-204", "--no-autostart"])
+    result = json.loads(capsys.readouterr().out)
+    assert code == 0
+    assert result["status"] == "paired"
+    assert captured["code"] == "839204"
+    assert captured["hubs"] == ()
+    assert captured["ca_sha256"] == ""
+
+
+def test_join_requires_code_and_rejects_conflicting_codes(capsys):
+    missing = main(["join"])
+    assert missing == 2
+    assert json.loads(capsys.readouterr().out)["limitations"] == ["invalid_input"]
+
+    conflict = main(["join", "839-204", "--code", "111-222"])
+    assert conflict == 2
+    assert json.loads(capsys.readouterr().out)["limitations"] == ["invalid_input"]

@@ -2,11 +2,81 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"inferyard/studio/internal/remote"
+	"math"
 	"strings"
 	"time"
 )
+
+// FormatNodeHardwareSummary normalizes human-readable or legacy JSON hardware_summary strings.
+func FormatNodeHardwareSummary(raw string, snapshot json.RawMessage) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed != "" && !strings.HasPrefix(trimmed, "{") {
+		return trimmed
+	}
+	var parsed map[string]any
+	if strings.HasPrefix(trimmed, "{") {
+		_ = json.Unmarshal([]byte(trimmed), &parsed)
+	}
+	if len(parsed) == 0 && len(snapshot) > 0 {
+		_ = json.Unmarshal(snapshot, &parsed)
+	}
+	if len(parsed) == 0 {
+		return ""
+	}
+	var parts []string
+	if gpu, ok := parsed["gpu"].(map[string]any); ok {
+		if devices, ok := gpu["devices"].([]any); ok && len(devices) > 0 {
+			if first, ok := devices[0].(map[string]any); ok {
+				name := strings.TrimSpace(anyString(first["name"]))
+				if name == "" {
+					name = strings.TrimSpace(anyString(first["model"]))
+				}
+				if name != "" {
+					if mib, ok := anyFloat(first["memory_total_mib"]); ok && mib >= 1024 {
+						parts = append(parts, fmt.Sprintf("%s %.0fGB", name, math.Round(mib/1024)))
+					} else if b, ok := anyFloat(first["memory_total_bytes"]); ok && b >= float64(1<<30) {
+						parts = append(parts, fmt.Sprintf("%s %.0fGB", name, math.Round(b/float64(1<<30))))
+					} else {
+						parts = append(parts, name)
+					}
+				}
+			}
+		} else if model := strings.TrimSpace(anyString(gpu["model"])); model != "" {
+			parts = append(parts, model)
+		}
+	}
+	if len(parts) == 0 {
+		if cpu := strings.TrimSpace(anyString(parsed["cpu_model"])); cpu != "" {
+			parts = append(parts, cpu)
+		} else if cores, ok := anyFloat(parsed["logical_cpus"]); ok && cores > 0 {
+			parts = append(parts, fmt.Sprintf("%.0f CPU", cores))
+		}
+	}
+	if memBytes, ok := anyFloat(parsed["memory_total_bytes"]); ok && memBytes >= float64(1<<30) {
+		parts = append(parts, fmt.Sprintf("%.0fGB RAM", math.Round(memBytes/float64(1<<30))))
+	}
+	return strings.Join(parts, " · ")
+}
+
+func anyString(v any) string {
+	s, _ := v.(string)
+	return s
+}
+
+func anyFloat(v any) (float64, bool) {
+	switch n := v.(type) {
+	case float64:
+		return n, true
+	case json.Number:
+		f, err := n.Float64()
+		return f, err == nil
+	default:
+		return 0, false
+	}
+}
 
 func (s *Service) StartNodePairing(ctx context.Context, opts remote.PairingSessionOptions) (remote.PairingSession, *ApiError) {
 	if s.nodes == nil {
@@ -70,9 +140,10 @@ func (m *NodeManager) registerCredentials(c remote.PairedNodeCredentials) (NodeR
 		pairedAt = time.Now().UTC()
 	}
 	record := NodeRecord{
-		NodeID: c.NodeID, DisplayName: c.DisplayName, Hostname: c.Hostname,
+		NodeID: c.NodeID, DisplayName: strings.TrimSpace(c.DisplayName), Hostname: c.Hostname,
 		OS: c.OS, Arch: c.Arch, Platform: c.Platform, CLIVersion: c.CLIVersion,
-		HardwareSummary: c.HardwareSummary, Transport: NodeTransportMTLS, PairedAt: pairedAt,
+		HardwareSummary: FormatNodeHardwareSummary(c.HardwareSummary, c.DeviceSnapshot),
+		Transport:       NodeTransportMTLS, PairedAt: pairedAt,
 	}
 	if record.DisplayName == "" {
 		record.DisplayName = record.Hostname

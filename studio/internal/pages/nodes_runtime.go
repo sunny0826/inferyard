@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/l10n"
 	"inferyard/studio/internal/remote"
 )
 
@@ -18,9 +17,10 @@ func (s *viewState) syncNodeState() {
 	s.nodes.activeID = s.service.ActiveViewNodeID()
 	s.nodes.tunnels = s.service.Tunnels()
 	s.nodes.pairingRequests = s.service.PendingPairingRequests()
-	s.nodes.hostKeyRequests = s.service.PendingHostKeyRequests()
 	if session, ok := s.service.ActiveNodePairing(); ok {
 		s.nodes.pairing = &session
+	} else {
+		s.nodes.pairing = nil
 	}
 	node := s.activeNode()
 	if node.Record.NodeID != core.LocalNodeID && s.nodes.catalogNodeID != node.Record.NodeID {
@@ -40,10 +40,7 @@ func (s *viewState) ingestNodeEvents(events []core.Event) {
 	for _, event := range events {
 		switch event.Type {
 		case "node.pairing_requested":
-			s.nodes.addOpen, s.nodes.addMode = true, 0
-			sync = true
-		case "node.hostkey_requested":
-			s.nodes.addOpen, s.nodes.addMode = true, 1
+			s.nodes.addOpen = true
 			sync = true
 		case "remote_report.imported":
 			sync, syncReports = true, true
@@ -111,16 +108,32 @@ func (s *viewState) nodeDownloadOptions() (string, string) {
 func (s *viewState) openAddNodeDialog() {
 	s.nodes.addOpen = true
 	s.nodes.pairingErr = nil
-	if s.preview != nil || s.service == nil {
+	if s.preview != nil {
+		if s.nodes.pairing == nil && s.nodes.startPairingFn != nil {
+			s.refreshNodePairing()
+		}
 		return
 	}
-	if session, ok := s.service.ActiveNodePairing(); ok {
-		s.nodes.pairing = &session
+	if s.service == nil && s.nodes.startPairingFn == nil {
 		return
 	}
+	if s.service != nil {
+		if session, ok := s.service.ActiveNodePairing(); ok {
+			s.nodes.pairing = &session
+			return
+		}
+	}
+	s.refreshNodePairing()
+}
+
+func (s *viewState) refreshNodePairing() {
+	s.nodes.pairingErr = nil
 	start := s.nodes.startPairingFn
-	if start == nil {
+	if start == nil && s.service != nil {
 		start = s.service.StartNodePairing
+	}
+	if start == nil {
+		return
 	}
 	source, proxy := s.nodeDownloadOptions()
 	session, err := start(s.nodeContext(), remote.PairingSessionOptions{DownloadSource: source, DownloadProxy: proxy})
@@ -129,6 +142,7 @@ func (s *viewState) openAddNodeDialog() {
 		return
 	}
 	s.nodes.pairing = &session
+	s.nodes.pairCandidateIdx = 0
 }
 
 func (s *viewState) submitPairingDecision(request remote.PairingRequest, option remote.PairingOption) {
@@ -139,9 +153,16 @@ func (s *viewState) submitPairingDecision(request remote.PairingRequest, option 
 	if decide == nil {
 		return
 	}
-	record, err := decide(remote.PairingDecision{RequestID: request.RequestID, Option: option, DisplayName: request.Hostname})
+	displayName := request.Hostname
+	if s.nodes.approveRequestID == request.RequestID {
+		if custom := strings.TrimSpace(s.nodes.approveDisplayName); custom != "" {
+			displayName = custom
+		}
+	}
+	record, err := decide(remote.PairingDecision{RequestID: request.RequestID, Option: option, DisplayName: displayName})
 	if option == remote.PairingReject {
 		s.nodes.pairingRequests = nil
+		s.nodes.approveRequestID, s.nodes.approveDisplayName = "", ""
 		s.nodes.addOpen = false
 		return
 	}
@@ -150,93 +171,9 @@ func (s *viewState) submitPairingDecision(request remote.PairingRequest, option 
 		return
 	}
 	s.nodes.pairingRequests = nil
+	s.nodes.approveRequestID, s.nodes.approveDisplayName = "", ""
 	s.nodes.addOpen = false
 	s.selectViewNode(record.NodeID)
-}
-
-func (s *viewState) submitHostKeyDecision(request remote.HostKeyRequest, option remote.HostKeyOption) {
-	decide := s.nodes.decideHostKeyFn
-	if decide == nil && s.service != nil {
-		decide = s.service.DecideHostKey
-	}
-	if decide == nil {
-		return
-	}
-	err := decide(remote.HostKeyDecision{RequestID: request.RequestID, Option: option})
-	if option == remote.HostKeyReject {
-		s.nodes.hostKeyRequests = nil
-		return
-	}
-	if err != nil {
-		s.nodes.sshErr = err
-		return
-	}
-	s.nodes.hostKeyRequests = nil
-}
-
-func (s *viewState) parseSSHInput() {
-	raw := s.nodes.sshCommand
-	if raw == s.nodes.sshParsedRaw {
-		return
-	}
-	s.nodes.sshParsedRaw = raw
-	s.nodes.sshParsed, s.nodes.sshErr = nil, nil
-	parse := s.nodes.parseSSHFn
-	if parse == nil && s.service != nil {
-		parse = s.service.ParseSSHCommand
-	}
-	if parse == nil || strings.TrimSpace(raw) == "" {
-		return
-	}
-	parsed, err := parse(raw)
-	if err != nil {
-		s.nodes.sshErr = err
-		return
-	}
-	s.nodes.sshParsed = &parsed
-}
-
-func (s *viewState) connectSSHNode() {
-	s.parseSSHInput()
-	if s.nodes.sshParsed == nil || s.busy {
-		return
-	}
-	source, proxy := s.nodeDownloadOptions()
-	req := remote.SSHConnectRequest{
-		Command: s.nodes.sshCommand, Password: s.nodes.sshPassword,
-		DownloadSource: source, DownloadProxy: proxy,
-	}
-	s.nodes.sshPassword = ""
-	if s.preview != nil && s.nodes.connectSSHFn != nil {
-		record, err := s.nodes.connectSSHFn(s.nodeContext(), req)
-		if err != nil {
-			s.nodes.sshErr = err
-			return
-		}
-		s.nodes.addOpen = false
-		s.nodes.sshCommand, s.nodes.sshParsedRaw, s.nodes.sshParsed = "", "", nil
-		s.selectViewNode(record.NodeID)
-		return
-	}
-	s.workAs("connect-ssh-node", func() (string, *core.ApiError) {
-		connect := s.nodes.connectSSHFn
-		if connect == nil && s.service != nil {
-			connect = s.service.ConnectSSHNode
-		}
-		if connect == nil {
-			return "", core.Err("not_found")
-		}
-		record, err := connect(s.ctx, req)
-		if err != nil {
-			return "", err
-		}
-		s.updateView(func() {
-			s.nodes.addOpen = false
-			s.nodes.sshCommand, s.nodes.sshParsedRaw, s.nodes.sshParsed = "", "", nil
-			s.selectViewNode(record.NodeID)
-		})
-		return l10n.TR("nodes.ssh.connected"), nil
-	})
 }
 
 func (s *viewState) openServiceTunnel(node core.NodeSnapshot, service core.EngineState) {

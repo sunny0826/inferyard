@@ -19,8 +19,10 @@ type hub struct {
 
 	mu       sync.RWMutex
 	listener net.Listener
+	muxHTTP  *chanListener
 	httpLn   net.Listener
 	httpSrv  *http.Server
+	udpConn  net.PacketConn
 	started  bool
 	closed   bool
 	ctx      context.Context
@@ -92,23 +94,41 @@ func (h *hub) Start(ctx context.Context) error {
 		GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return h.currentServerCertificate() },
 		ClientAuth:     tls.RequestClientCert,
 	}
-	h.listener = tls.NewListener(baseListener, tlsConfig)
-	httpLn, err := net.Listen("tcp", h.cfg.HTTPJoinAddr)
-	if err != nil {
-		baseListener.Close()
-		h.cancel()
-		h.mu.Unlock()
-		return fmt.Errorf("listen for pairing HTTP: %w", err)
+	h.listener = baseListener
+	h.muxHTTP = newChanListener(baseListener.Addr())
+	if h.cfg.HTTPJoinAddr != "" {
+		httpLn, err := net.Listen("tcp", h.cfg.HTTPJoinAddr)
+		if err != nil {
+			_ = h.muxHTTP.Close()
+			_ = baseListener.Close()
+			h.cancel()
+			h.mu.Unlock()
+			return fmt.Errorf("listen for pairing HTTP: %w", err)
+		}
+		h.httpLn = httpLn
 	}
-	h.httpLn = httpLn
 	h.httpSrv = &http.Server{Handler: h.joinHTTPHandler(), ReadHeaderTimeout: 10 * time.Second}
+	h.udpConn = listenDiscoveryUDP(h.cfg.UDPJoinAddr, baseListener.Addr().String())
 	h.started = true
 	h.wg.Add(2)
-	go h.acceptLoop()
+	go h.acceptRawLoop(baseListener, tlsConfig, h.muxHTTP)
 	go func() {
 		defer h.wg.Done()
-		_ = h.httpSrv.Serve(httpLn)
+		_ = h.httpSrv.Serve(h.muxHTTP)
 	}()
+	if h.httpLn != nil {
+		httpLn := h.httpLn
+		h.wg.Add(1)
+		go func() {
+			defer h.wg.Done()
+			_ = h.httpSrv.Serve(httpLn)
+		}()
+	}
+	if h.udpConn != nil {
+		udpConn := h.udpConn
+		h.wg.Add(1)
+		go h.serveDiscoveryUDP(udpConn)
+	}
 	h.mu.Unlock()
 	return nil
 }
@@ -138,7 +158,7 @@ func (h *hub) Close() error {
 	if h.cancel != nil {
 		h.cancel()
 	}
-	listener, httpLn, httpSrv := h.listener, h.httpLn, h.httpSrv
+	listener, muxHTTP, httpLn, httpSrv, udpConn := h.listener, h.muxHTTP, h.httpLn, h.httpSrv, h.udpConn
 	peers := make([]*nodePeer, 0, len(h.peers))
 	for _, peer := range h.peers {
 		peers = append(peers, peer)
@@ -169,9 +189,16 @@ func (h *hub) Close() error {
 	if listener != nil {
 		_ = listener.Close()
 	}
+	if muxHTTP != nil {
+		_ = muxHTTP.Close()
+	}
+	if udpConn != nil {
+		_ = udpConn.Close()
+	}
 	if httpSrv != nil {
 		_ = httpSrv.Close()
-	} else if httpLn != nil {
+	}
+	if httpLn != nil {
 		_ = httpLn.Close()
 	}
 	for _, stream := range streams {
@@ -209,33 +236,27 @@ func (h *hub) Addr() string {
 func (h *hub) HTTPJoinAddr() string {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
-	if h.httpLn == nil {
+	if h.httpLn != nil {
+		return h.httpLn.Addr().String()
+	}
+	if h.listener == nil {
 		return ""
 	}
-	return h.httpLn.Addr().String()
+	return h.listener.Addr().String()
+}
+
+func (h *hub) UDPAddr() string {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	if h.udpConn == nil {
+		return ""
+	}
+	return h.udpConn.LocalAddr().String()
 }
 
 func (h *hub) CASha256() string { return h.ca.sha256() }
 
 func (h *hub) SubscribeEvents() (<-chan HubEvent, func()) { return h.events.subscribe() }
-
-func (h *hub) acceptLoop() {
-	defer h.wg.Done()
-	for {
-		conn, err := h.listener.Accept()
-		if err != nil {
-			if !h.isClosed() && !errors.Is(err, net.ErrClosed) {
-				continue
-			}
-			return
-		}
-		h.wg.Add(1)
-		go func() {
-			defer h.wg.Done()
-			h.handleConnection(conn)
-		}()
-	}
-}
 
 func (h *hub) handleConnection(conn net.Conn) {
 	tlsConn, ok := conn.(*tls.Conn)

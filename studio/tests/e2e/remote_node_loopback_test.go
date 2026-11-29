@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -31,9 +32,10 @@ func TestRemoteNodeGoHubPythonAgentLoopback(t *testing.T) {
 	hub, err := remote.NewHub(remote.HubConfig{
 		DataDir:        hubDir,
 		ListenAddr:     "127.0.0.1:0",
-		HTTPJoinAddr:   "127.0.0.1:0",
+		HTTPJoinAddr:   "",
+		UDPJoinAddr:    "127.0.0.1:0",
 		CandidateHosts: []string{"127.0.0.1"},
-		CLIVersion:     "0.0.23",
+		CLIVersion:     "0.0.24",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -52,24 +54,31 @@ func TestRemoteNodeGoHubPythonAgentLoopback(t *testing.T) {
 		_ = svc.Shutdown(ctx)
 	}()
 
-	// 1. Start pairing session and verify HTTP join script delivery + native shell/PowerShell syntax.
+	// 1. Start pairing session and verify multiplexed HTTP join script delivery + native syntax.
 	session, apiErr := svc.StartNodePairing(context.Background(), remote.PairingSessionOptions{})
 	if apiErr != nil {
 		t.Fatalf("StartNodePairing: %+v", apiErr)
 	}
 	verifyJoinScripts(t, hub.HTTPJoinAddr(), session.Code)
 
-	// 2. Run real Python `inferyard join` against Go Hub and approve via explicit option.
+	udpProvider, ok := hub.(interface{ UDPAddr() string })
+	if !ok || udpProvider.UDPAddr() == "" {
+		t.Fatalf("expected active UDP discovery listener on hub")
+	}
+	_, udpPort, err := net.SplitHostPort(udpProvider.UDPAddr())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. Run real Python zero-IP `inferyard join <CODE>` against Go Hub via UDP discovery and approve.
 	joinDone := make(chan error, 1)
 	var joinOut []byte
 	go func() {
 		cmd := exec.Command(cliPath, "join",
-			"--hub", hub.Addr(),
-			"--code", session.Code,
-			"--ca-sha256", session.CASha256,
+			session.FormattedCode,
+			"--discover-port", udpPort,
 			"--state-dir", stateDir,
 			"--no-autostart",
-			"--source-hint", "LAN",
 		)
 		var runErr error
 		joinOut, runErr = cmd.CombinedOutput()
@@ -185,9 +194,9 @@ func TestRemoteNodeGoHubPythonAgentLoopback(t *testing.T) {
 
 func verifyJoinScripts(t *testing.T, httpJoinAddr, code string) {
 	t.Helper()
-	unixResp, err := http.Get(fmt.Sprintf("http://%s/join/%s", httpJoinAddr, code))
+	unixResp, err := http.Get(fmt.Sprintf("http://%s/%s", httpJoinAddr, code))
 	if err != nil || unixResp.StatusCode != http.StatusOK {
-		t.Fatalf("GET /join/%s failed: resp=%v err=%v", code, unixResp, err)
+		t.Fatalf("GET /%s failed: resp=%v err=%v", code, unixResp, err)
 	}
 	unixScript, err := io.ReadAll(unixResp.Body)
 	_ = unixResp.Body.Close()
@@ -195,9 +204,11 @@ func verifyJoinScripts(t *testing.T, httpJoinAddr, code string) {
 		t.Fatalf("unexpected unix join script: err=%v body=%s", err, string(unixScript))
 	}
 
-	winResp, err := http.Get(fmt.Sprintf("http://%s/join/%s.ps1", httpJoinAddr, code))
+	psReq, _ := http.NewRequest(http.MethodGet, fmt.Sprintf("http://%s/%s", httpJoinAddr, code), nil)
+	psReq.Header.Set("User-Agent", "WindowsPowerShell/5.1")
+	winResp, err := http.DefaultClient.Do(psReq)
 	if err != nil || winResp.StatusCode != http.StatusOK {
-		t.Fatalf("GET /join/%s.ps1 failed: resp=%v err=%v", code, winResp, err)
+		t.Fatalf("GET /%s (PowerShell UA) failed: resp=%v err=%v", code, winResp, err)
 	}
 	winScript, err := io.ReadAll(winResp.Body)
 	_ = winResp.Body.Close()

@@ -52,8 +52,8 @@ func (m *NodeManager) peerConnected(info remote.NodePeerInfo) {
 	}
 	record.OS, record.Arch, record.Platform = info.OS, info.Arch, info.Platform
 	record.CLIVersion = info.CLIVersion
-	if info.HardwareSummary != "" {
-		record.HardwareSummary = info.HardwareSummary
+	if summary := FormatNodeHardwareSummary(info.HardwareSummary, info.DeviceSnapshot); summary != "" {
+		record.HardwareSummary = summary
 	}
 	record.Transport, record.LastSeenAt, record.Revoked = info.Transport, &now, false
 	if record.Transport == "" {

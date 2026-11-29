@@ -1,6 +1,7 @@
 package remote
 
 import (
+	"encoding/json"
 	"fmt"
 	"net"
 	"net/http"
@@ -51,6 +52,23 @@ func sourceHint(host string) string {
 	return ""
 }
 
+func candidateNetworkKind(host string) string {
+	trimmed := strings.Trim(strings.TrimSpace(host), "[]")
+	if ip := net.ParseIP(trimmed); ip != nil {
+		if isTailscaleIP(ip) {
+			return "Tailscale"
+		}
+		if ip.IsPrivate() || ip.IsLoopback() {
+			return "LAN"
+		}
+		return "Public"
+	}
+	if strings.HasSuffix(strings.ToLower(trimmed), ".local") {
+		return "mDNS"
+	}
+	return "DNS"
+}
+
 func isTailscaleIP(ip net.IP) bool {
 	ip4 := ip.To4()
 	return ip4 != nil && ip4[0] == 100 && ip4[1] >= 64 && ip4[1] <= 127
@@ -99,14 +117,30 @@ func candidateHostname(raw string) string {
 }
 
 type candidateInterface struct {
+	name  string
 	flags net.Flags
 	addrs []string
+}
+
+var ignoredBridgePrefixes = []string{
+	"docker", "br-", "veth", "virbr", "cni", "flannel", "cali", "podman",
+	"bridge", "vmenet", "vmnet", "vboxnet", "awdl", "llw", "vethernet",
+}
+
+func isVirtualBridgeInterface(name string) bool {
+	lower := strings.ToLower(strings.TrimSpace(name))
+	for _, prefix := range ignoredBridgePrefixes {
+		if strings.HasPrefix(lower, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 func collectCandidateHosts(interfaces []candidateInterface, hostname string) []string {
 	var tailscale, privateLAN, global []string
 	for _, iface := range interfaces {
-		if iface.flags&net.FlagUp == 0 || iface.flags&net.FlagLoopback != 0 {
+		if iface.flags&net.FlagUp == 0 || iface.flags&net.FlagLoopback != 0 || isVirtualBridgeInterface(iface.name) {
 			continue
 		}
 		for _, rawAddr := range iface.addrs {
@@ -179,7 +213,7 @@ func (h *hub) candidateHosts() []string {
 		for _, address := range addresses {
 			cidrs = append(cidrs, address.String())
 		}
-		ifaces = append(ifaces, candidateInterface{flags: iface.Flags, addrs: cidrs})
+		ifaces = append(ifaces, candidateInterface{name: iface.Name, flags: iface.Flags, addrs: cidrs})
 	}
 	hostname, _ := os.Hostname()
 	return collectCandidateHosts(ifaces, hostname)
@@ -194,19 +228,42 @@ func (h *hub) candidateAddresses(port int) []string {
 	return addresses
 }
 
+func isPowerShellRequest(request *http.Request, windowsSuffix bool) bool {
+	if windowsSuffix {
+		return true
+	}
+	ua := strings.ToLower(request.UserAgent())
+	return strings.Contains(ua, "powershell")
+}
+
 func (h *hub) joinHTTPHandler() http.Handler {
 	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		if request.Method != http.MethodGet {
 			writer.WriteHeader(http.StatusMethodNotAllowed)
 			return
 		}
-		path := strings.TrimPrefix(request.URL.Path, "/join/")
-		if path == request.URL.Path {
+		if request.URL.Path == "/pair-info" {
+			nonce := request.URL.Query().Get("nonce")
+			macHex := request.URL.Query().Get("mac")
+			offer, ok := h.verifyAndBuildDiscoveryOffer(nonce, macHex)
+			if !ok {
+				writer.WriteHeader(http.StatusNotFound)
+				return
+			}
+			writer.Header().Set("Content-Type", "application/json; charset=utf-8")
+			_ = json.NewEncoder(writer).Encode(offer)
+			return
+		}
+		rawPath := strings.TrimPrefix(request.URL.Path, "/")
+		if strings.HasPrefix(rawPath, "join/") {
+			rawPath = strings.TrimPrefix(rawPath, "join/")
+		}
+		if rawPath == "" || strings.Contains(rawPath, "/") {
 			writer.WriteHeader(http.StatusNotFound)
 			return
 		}
-		windows := strings.HasSuffix(path, ".ps1")
-		code := strings.TrimSuffix(path, ".ps1")
+		windowsSuffix := strings.HasSuffix(rawPath, ".ps1")
+		code := strings.TrimSuffix(rawPath, ".ps1")
 		normalized, err := normalizePairCode(code)
 		if err != nil {
 			writer.WriteHeader(http.StatusNotFound)
@@ -224,7 +281,7 @@ func (h *hub) joinHTTPHandler() http.Handler {
 			writer.WriteHeader(http.StatusNotFound)
 			return
 		}
-		if windows {
+		if isPowerShellRequest(request, windowsSuffix) {
 			writer.Header().Set("Content-Type", "text/plain; charset=utf-8")
 			_, _ = writer.Write([]byte(session.JoinScriptWin))
 		} else {

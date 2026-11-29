@@ -3,6 +3,7 @@ package pages
 import (
 	"context"
 	"strings"
+	"time"
 
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/remote"
@@ -14,17 +15,16 @@ type nodeViewState struct {
 	tunnels                []remote.TunnelInfo
 	tunnelsOpen            bool
 	addOpen                bool
-	addMode                int
+	pairMode               int
 	pairOS                 int
+	pairCandidateIdx       int
 	pairing                *remote.PairingSession
 	pairingRequests        []remote.PairingRequest
-	hostKeyRequests        []remote.HostKeyRequest
 	pairingErr             *core.ApiError
-	sshCommand             string
-	sshPassword            string
-	sshParsed              *remote.ParsedSSHCommand
-	sshParsedRaw           string
-	sshErr                 *core.ApiError
+	copiedCommand          string
+	copiedUntil            time.Time
+	approveRequestID       string
+	approveDisplayName     string
 	catalog                []core.EngineFamilyCatalog
 	catalogNodeID          string
 	unifiedReports         []core.UnifiedReportSummary
@@ -53,9 +53,6 @@ type nodeViewState struct {
 	reportSyncID           string
 	setActiveNodeFn        func(string) *core.ApiError
 	decidePairingFn        func(remote.PairingDecision) (core.NodeRecord, *core.ApiError)
-	decideHostKeyFn        func(remote.HostKeyDecision) *core.ApiError
-	parseSSHFn             func(string) (remote.ParsedSSHCommand, *core.ApiError)
-	connectSSHFn           func(context.Context, remote.SSHConnectRequest) (core.NodeRecord, *core.ApiError)
 	startPairingFn         func(context.Context, remote.PairingSessionOptions) (remote.PairingSession, *core.ApiError)
 	startServiceFn         func(context.Context, string, core.NodeServiceStartRequest) (core.EngineState, *core.ApiError)
 	startBenchmarkFn       func(context.Context, string, core.NodeBenchmarkStartRequest) ([]core.RunTask, *core.ApiError)
