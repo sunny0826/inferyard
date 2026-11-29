@@ -18,6 +18,7 @@ def startup(
     *,
     polystrata_config=None,
     standalone=False,
+    backend=None,
 ):
     family = installation["family"]
     network = ["--host", "127.0.0.1", "--port", str(port)]
@@ -48,12 +49,13 @@ def startup(
             raise PreparationError("service_identity_changed")
         return state[1], str(state[4])
     if family == "llama-cpp":
+        ngl = "0" if backend == "cpu" else "99"
         if standalone:
             return [
                 "-m",
                 str(model),
                 "-ngl",
-                "99",
+                ngl,
                 "-c",
                 str(context),
                 "--metrics",
@@ -65,7 +67,7 @@ def startup(
             "-m",
             str(model),
             "-ngl",
-            "99",
+            ngl,
             "-c",
             str(context),
             "-np",

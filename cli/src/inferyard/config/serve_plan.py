@@ -227,6 +227,7 @@ def _prepare_community(request, model: Path, out: Path, port: int) -> dict:
         ngl,
         "-c",
         str(request.context_size),
+        "--metrics",
         "--host",
         "127.0.0.1",
         "--port",

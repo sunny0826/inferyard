@@ -187,32 +187,77 @@ class ServiceSupervisor:
         from inferyard.config.serve_plan import prepare
 
         explicit_installation = params.get("installation")
+        explicit_receipt = params.get("runtime_receipt")
         engine = explicit_installation or params.get("engine_path") or params.get("engine")
         engine_path = Path(engine) if engine else None
-        installation = (
-            engine_path
-            if engine_path is not None
-            and (
-                explicit_installation
-                or engine_path.is_dir()
-                or engine_path.name == "installation.json"
-            )
-            else None
-        )
+        installation = None
+        runtime_receipt = Path(explicit_receipt) if explicit_receipt else None
+        if engine_path is not None:
+            if explicit_installation or engine_path.name == "installation.json":
+                installation = engine_path
+            elif engine_path.is_dir():
+                if (engine_path / "installation.json").is_file():
+                    installation = engine_path
+                elif runtime_receipt is None and (engine_path / "runtime-receipt.json").is_file():
+                    runtime_receipt = engine_path / "runtime-receipt.json"
+                    engine_path = None
+                else:
+                    resolved_bin = self._resolve_engine_dir_binary(engine_path)
+                    if resolved_bin is not None:
+                        engine_path = resolved_bin
+                    else:
+                        installation = engine_path
+            elif runtime_receipt is None and engine_path.is_file():
+                found_receipt = self._find_binary_runtime_receipt(engine_path)
+                if found_receipt is not None:
+                    runtime_receipt = found_receipt
+                    engine_path = None
         context_size = params.get("context_size")
         request = CommandRequest(
             "serve prepare",
             model_path=Path(params.get("model_path") or params["model"]),
             installation=installation,
             engine_path=None if installation is not None else engine_path,
-            runtime_receipt=(
-                Path(params["runtime_receipt"]) if params.get("runtime_receipt") else None
-            ),
+            runtime_receipt=runtime_receipt,
             context_size=8192 if context_size is None else context_size,
             port=port,
             out=service_dir,
         )
         return prepare(request)
+
+    @staticmethod
+    def _find_binary_runtime_receipt(engine_binary: Path) -> Path | None:
+        candidates = [engine_binary.parent / "runtime-receipt.json"]
+        if engine_binary.parent.name == "engine":
+            candidates.append(engine_binary.parent.parent / "runtime-receipt.json")
+        return next((cand for cand in candidates if cand.is_file()), None)
+
+    @staticmethod
+    def _resolve_engine_dir_binary(engine_dir: Path) -> Path | None:
+        prepare_record = engine_dir / "engine-prepare.json"
+        if prepare_record.is_file():
+            try:
+                recorded = json.loads(prepare_record.read_text(encoding="utf-8")).get("engine")
+                if isinstance(recorded, str) and recorded:
+                    candidate = Path(recorded)
+                    if candidate.is_file():
+                        return candidate
+            except (OSError, ValueError):
+                pass
+        exe_names = (
+            ("llama-server.exe", "llama-server")
+            if os.name == "nt"
+            else ("llama-server", "llama-server.exe")
+        )
+        return next(
+            (
+                cand
+                for sub in ("engine", "")
+                for name in exe_names
+                if (cand := (engine_dir / sub / name if sub else engine_dir / name)).is_file()
+            ),
+            None,
+        )
 
     async def start(self, params: dict) -> dict:
         service_id = params.get("service_id") or uuid.uuid4().hex

@@ -339,6 +339,12 @@ def test_discover_hub_lan_ignores_windows_udp_connreset(monkeypatch):
         def settimeout(self, timeout) -> None:
             pass
 
+        def setblocking(self, flag: bool) -> None:
+            pass
+
+        def close(self) -> None:
+            pass
+
         def sendto(self, data: bytes, addr) -> int:
             payload = json.loads(data.decode("utf-8"))
             sent_nonces.append(payload["nonce"])
@@ -360,6 +366,7 @@ def test_discover_hub_lan_ignores_windows_udp_connreset(monkeypatch):
             return json.dumps(offer).encode("utf-8"), ("192.168.1.115", 48860)
 
     monkeypatch.setattr(discovery.socket, "socket", lambda *a, **kw: FakeUDPSocket())
+    monkeypatch.setattr(discovery.select, "select", lambda r, w, x, t=None: (list(r), [], []))
     found = discovery.discover_hub_lan(
         "839-204",
         timeout=1.0,

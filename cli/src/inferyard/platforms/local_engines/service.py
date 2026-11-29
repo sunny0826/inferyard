@@ -159,7 +159,7 @@ def _direct(
 
 
 def _require_family_platform(family: str) -> None:
-    if family == "polystrata":
+    if family in ("polystrata", "llama-cpp"):
         check_family_platform(family)
     else:
         darwin()
@@ -300,7 +300,10 @@ def _bind(
     declaration, engine, endpoint = runtime["installation"], config["engine"], config["endpoint"]
     worker_environment = declaration.get("worker_environment", engine["environment"])
     psutil = native.psutil_module()
-    use_darwin_probe = platform.system() == "Darwin" or engine["family"] != "polystrata"
+    use_darwin_probe = platform.system() == "Darwin" or engine["family"] not in (
+        "polystrata",
+        "llama-cpp",
+    )
     try:
         if engine["family"] == "lmstudio":
             service = native.bind_service(

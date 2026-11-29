@@ -108,3 +108,87 @@ def test_stale_running_receipt_is_sealed_and_rejects_tunnel(tmp_path, monkeypatc
     assert not supervisor.allows_port(48857, "stale")
     saved = json.loads((service_dir / "receipt.json").read_text())
     assert saved["status"] == "exited"
+
+
+def test_prepare_plan_resolves_engine_dir_without_installation_json(tmp_path, monkeypatch):
+    engine_dir = tmp_path / "llama-cpp-prism"
+    bin_path = engine_dir / "engine" / ("llama-server.exe" if __import__("os").name == "nt" else "llama-server")
+    bin_path.parent.mkdir(parents=True)
+    bin_path.write_text("#!/bin/sh\n", encoding="utf-8")
+    model = tmp_path / "model.gguf"
+    model.write_bytes(b"GGUF")
+
+    captured = {}
+
+    def fake_prepare(request):
+        captured["installation"] = request.installation
+        captured["engine_path"] = request.engine_path
+        return {"argv": [str(request.engine_path)], "endpoint": "http://127.0.0.1:48857"}
+
+    monkeypatch.setattr("inferyard.config.serve_plan.prepare", fake_prepare)
+    supervisor = ServiceSupervisor(tmp_path)
+    supervisor._prepare_plan(
+        {"engine_path": str(engine_dir), "model_path": str(model)},
+        tmp_path / "svc",
+        48857,
+    )
+    assert captured["installation"] is None
+    assert captured["engine_path"] == bin_path
+
+
+def test_prepare_plan_prefers_runtime_receipt_and_engine_prepare_json(tmp_path, monkeypatch):
+    model = tmp_path / "model.gguf"
+    model.write_bytes(b"GGUF")
+
+    # 1. Directory with runtime-receipt.json passes runtime_receipt so CUDA -ngl 999 is preserved.
+    cuda_dir = tmp_path / "cuda-pkg"
+    (cuda_dir / "engine").mkdir(parents=True)
+    (cuda_dir / "engine" / "llama-server.exe").write_bytes(b"exe")
+    receipt = cuda_dir / "runtime-receipt.json"
+    receipt.write_text("{}", encoding="utf-8")
+
+    captured = {}
+
+    def fake_prepare(request):
+        captured["installation"] = request.installation
+        captured["engine_path"] = request.engine_path
+        captured["runtime_receipt"] = request.runtime_receipt
+        return {"argv": ["llama-server"], "endpoint": "http://127.0.0.1:48857"}
+
+    monkeypatch.setattr("inferyard.config.serve_plan.prepare", fake_prepare)
+    supervisor = ServiceSupervisor(tmp_path)
+    supervisor._prepare_plan(
+        {"engine_path": str(cuda_dir), "model_path": str(model)},
+        tmp_path / "svc1",
+        48857,
+    )
+    assert captured["installation"] is None
+    assert captured["engine_path"] is None
+    assert captured["runtime_receipt"] == receipt
+
+    # 1b. Passing the scanned binary path inside a CUDA package also preserves runtime-receipt.json.
+    supervisor._prepare_plan(
+        {"engine": str(cuda_dir / "engine" / "llama-server.exe"), "model_path": str(model)},
+        tmp_path / "svc1b",
+        48857,
+    )
+    assert captured["installation"] is None
+    assert captured["engine_path"] is None
+    assert captured["runtime_receipt"] == receipt
+
+    # 2. Directory with engine-prepare.json uses recorded nested binary path.
+    nested_dir = tmp_path / "nested-pkg"
+    nested_bin = nested_dir / "bin" / "llama-server"
+    nested_bin.parent.mkdir(parents=True)
+    nested_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+    (nested_dir / "engine-prepare.json").write_text(
+        json.dumps({"engine": str(nested_bin)}), encoding="utf-8"
+    )
+    supervisor._prepare_plan(
+        {"engine_path": str(nested_dir), "model_path": str(model)},
+        tmp_path / "svc2",
+        48857,
+    )
+    assert captured["installation"] is None
+    assert captured["runtime_receipt"] is None
+    assert captured["engine_path"] == nested_bin

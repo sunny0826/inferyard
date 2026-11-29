@@ -6,6 +6,7 @@ import hmac
 import ipaddress
 import json
 import os
+import select
 import socket
 import time
 import urllib.error
@@ -40,6 +41,11 @@ _IGNORED_IFACE_PREFIXES = (
     "vboxnet",
     "awdl",
     "llw",
+    "tun",
+    "utun",
+    "wintun",
+    "tailscale",
+    "wg",
 )
 _IGNORED_VETHERNET_TOKENS = ("wsl", "default switch", "dockernat", "nat")
 
@@ -60,45 +66,22 @@ def _is_filtered_ipv4(ip: ipaddress.IPv4Address) -> bool:
     return False
 
 
-def broadcast_targets(port: int = DEFAULT_HUB_PORT) -> list[tuple[str, int]]:
-    """Collect directed subnet broadcast, multicast, limited broadcast, and loopback targets."""
+def _broadcast_targets_from_pairs(
+    lan_pairs: Sequence[tuple[str, str]], port: int = DEFAULT_HUB_PORT
+) -> list[tuple[str, int]]:
     hosts: list[str] = []
-    try:
-        stats = psutil.net_if_stats()
-        addrs = psutil.net_if_addrs()
-    except OSError:
-        stats, addrs = {}, {}
-
-    for name, entries in addrs.items():
-        st = stats.get(name)
-        if st is not None and not st.isup:
-            continue
-        if _is_virtual_bridge(name):
-            continue
-        for entry in entries:
-            if entry.family != socket.AF_INET or not entry.address:
-                continue
-            try:
-                ip = ipaddress.IPv4Address(entry.address)
-            except ipaddress.AddressValueError:
-                continue
-            if _is_filtered_ipv4(ip):
-                continue
-            bcast = entry.broadcast
-            if not bcast and entry.netmask:
-                try:
-                    iface = ipaddress.IPv4Interface(f"{entry.address}/{entry.netmask}")
-                    if iface.network.prefixlen < 31:
-                        bcast = str(iface.network.broadcast_address)
-                except ValueError:
-                    bcast = None
-            if bcast and bcast not in hosts:
-                hosts.append(bcast)
-
+    for _, bcast in lan_pairs:
+        if bcast and bcast not in hosts:
+            hosts.append(bcast)
     for fallback in (DISCOVERY_MULTICAST_ADDR, "255.255.255.255", "127.0.0.1"):
         if fallback not in hosts:
             hosts.append(fallback)
     return [(host, port) for host in hosts]
+
+
+def broadcast_targets(port: int = DEFAULT_HUB_PORT) -> list[tuple[str, int]]:
+    """Collect directed subnet broadcast, multicast, limited broadcast, and loopback targets."""
+    return _broadcast_targets_from_pairs(_active_lan_ipv4_broadcasts(), port)
 
 
 def _build_probe(code: str) -> tuple[str, bytes]:
@@ -157,21 +140,45 @@ def _parse_verified_offer(
     return ordered, ca_sha256
 
 
-def discover_hub_lan(
-    code: str,
-    *,
-    port: int = DEFAULT_HUB_PORT,
-    timeout: float = 1.8,
-    targets: Sequence[tuple[str, int]] | None = None,
-) -> tuple[list[str], str] | None:
-    """Broadcast an HMAC-authenticated UDP probe and return ``(hub_addrs, ca_sha256)``."""
-    normalized = normalize_pair_code(code)
-    nonce, packet = _build_probe(normalized)
-    dests = list(targets) if targets is not None else broadcast_targets(port)
-    rounds = 3
-    round_budget = max(0.15, timeout / rounds)
+def _active_lan_ipv4_broadcasts() -> list[tuple[str, str]]:
+    """Return ``(local_ipv4, directed_broadcast)`` pairs for active non-TUN LAN interfaces."""
+    pairs: list[tuple[str, str]] = []
+    try:
+        stats = psutil.net_if_stats()
+        addrs = psutil.net_if_addrs()
+    except OSError:
+        return pairs
+    for name, entries in addrs.items():
+        st = stats.get(name)
+        if st is not None and not st.isup:
+            continue
+        if _is_virtual_bridge(name):
+            continue
+        for entry in entries:
+            if entry.family != socket.AF_INET or not entry.address:
+                continue
+            try:
+                ip = ipaddress.IPv4Address(entry.address)
+            except ipaddress.AddressValueError:
+                continue
+            if _is_filtered_ipv4(ip):
+                continue
+            bcast = entry.broadcast
+            if not bcast and entry.netmask:
+                try:
+                    iface = ipaddress.IPv4Interface(f"{entry.address}/{entry.netmask}")
+                    if iface.network.prefixlen < 31:
+                        bcast = str(iface.network.broadcast_address)
+                except ValueError:
+                    bcast = None
+            if bcast and (entry.address, bcast) not in pairs:
+                pairs.append((entry.address, bcast))
+    return pairs
 
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+
+def _open_discovery_socket(bind_ip: str) -> socket.socket | None:
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
         # On Windows, ICMP Port Unreachable from an unlistening target (e.g. 127.0.0.1
         # during cross-host LAN broadcast) makes the next recvfrom() raise WSAECONNRESET
@@ -182,36 +189,93 @@ def discover_hub_lan(
                 sock.ioctl(sio_udp_connreset, False)
             except OSError:
                 pass
-        sock.bind(("0.0.0.0", 0))
+        sock.bind((bind_ip, 0))
+        sock.setblocking(False)
+        return sock
+    except OSError:
+        sock.close()
+        return None
+
+
+def discover_hub_lan(
+    code: str,
+    *,
+    port: int = DEFAULT_HUB_PORT,
+    timeout: float = 1.8,
+    targets: Sequence[tuple[str, int]] | None = None,
+) -> tuple[list[str], str] | None:
+    """Broadcast an HMAC-authenticated UDP probe and return ``(hub_addrs, ca_sha256)``."""
+    normalized = normalize_pair_code(code)
+    nonce, packet = _build_probe(normalized)
+    lan_pairs = _active_lan_ipv4_broadcasts() if targets is None else []
+    dests = (
+        list(targets) if targets is not None else _broadcast_targets_from_pairs(lan_pairs, port)
+    )
+    rounds = 3
+    round_budget = max(0.15, timeout / rounds)
+
+    sockets: list[tuple[socket.socket, list[tuple[str, int]]]] = []
+    default_sock = _open_discovery_socket("0.0.0.0")
+    if default_sock is not None:
+        sockets.append((default_sock, dests))
+    for local_ip, bcast in lan_pairs:
+        iface_sock = _open_discovery_socket(local_ip)
+        if iface_sock is not None:
+            sockets.append(
+                (
+                    iface_sock,
+                    [
+                        (bcast, port),
+                        (DISCOVERY_MULTICAST_ADDR, port),
+                        ("255.255.255.255", port),
+                    ],
+                )
+            )
+    if not sockets:
+        return None
+
+    try:
         overall_deadline = time.monotonic() + max(0.2, timeout)
+        raw_sockets = [item[0] for item in sockets]
         for _ in range(rounds):
             if time.monotonic() >= overall_deadline:
                 break
-            for host, target_port in dests:
-                try:
-                    sock.sendto(packet, (host, target_port))
-                except OSError:
-                    continue
+            for sock, sock_dests in sockets:
+                for host, target_port in sock_dests:
+                    try:
+                        sock.sendto(packet, (host, target_port))
+                    except OSError:
+                        continue
             round_deadline = min(overall_deadline, time.monotonic() + round_budget)
             while True:
                 remaining = round_deadline - time.monotonic()
                 if remaining <= 0:
                     break
-                sock.settimeout(remaining)
                 try:
-                    data, addr = sock.recvfrom(4096)
-                except TimeoutError:
-                    break
-                except ConnectionResetError:
-                    continue
+                    readable, _, _ = select.select(raw_sockets, [], [], remaining)
                 except OSError:
                     break
-                sender_ip = addr[0] if isinstance(addr, tuple) and addr else None
-                verified = _parse_verified_offer(
-                    data, code=normalized, nonce=nonce, sender_host=sender_ip
-                )
-                if verified is not None:
-                    return verified
+                if not readable:
+                    break
+                for sock in readable:
+                    try:
+                        data, addr = sock.recvfrom(4096)
+                    except (BlockingIOError, ConnectionResetError):
+                        continue
+                    except OSError:
+                        continue
+                    sender_ip = addr[0] if isinstance(addr, tuple) and addr else None
+                    verified = _parse_verified_offer(
+                        data, code=normalized, nonce=nonce, sender_host=sender_ip
+                    )
+                    if verified is not None:
+                        return verified
+    finally:
+        for sock, _ in sockets:
+            try:
+                sock.close()
+            except OSError:
+                pass
     return None
 
 

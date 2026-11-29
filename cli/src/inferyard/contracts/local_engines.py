@@ -46,7 +46,7 @@ def validate_config(config):
             "absolute path required",
         )
     require(
-        family == "polystrata" or engine["backend"] == "metal",
+        family in ("polystrata", "llama-cpp") or engine["backend"] == "metal",
         "config.engine.backend",
         "non-polystrata local profiles require metal backend",
     )
