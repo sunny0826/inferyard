@@ -80,6 +80,30 @@ func ParseContextSpeed(raw []byte, exitCode int) (ContextSpeedResult, error) {
 	return value, nil
 }
 
+// ParseContextSpeedDocument validates a raw context_speed_result.v1 JSON document
+// returned directly over node RPC or loaded from Studio's local remote_speed cache.
+func ParseContextSpeedDocument(raw []byte) (ContextSpeedResult, error) {
+	fail := func() (ContextSpeedResult, error) { return ContextSpeedResult{}, errSpeedResult }
+	if !utf8.Valid(raw) {
+		return fail()
+	}
+	d := json.NewDecoder(bytes.NewReader(raw))
+	if uniqueJSON(d) != nil {
+		return fail()
+	}
+	if _, err := d.Token(); err != io.EOF {
+		return fail()
+	}
+	var value ContextSpeedResult
+	if !speedShape(raw, reflect.TypeOf(value)) || json.Unmarshal(raw, &value) != nil {
+		return fail()
+	}
+	if value.SchemaVersion != 3 || value.Kind != "context_speed_result.v1" || value.ReadState != "readable" || value.Profile != "context-speed.v1" || !validSpeedResult(value) {
+		return fail()
+	}
+	return value, nil
+}
+
 func speedShape(raw json.RawMessage, typ reflect.Type) bool {
 	if typ == reflect.TypeOf(json.RawMessage{}) {
 		return len(raw) != 0

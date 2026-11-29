@@ -220,14 +220,17 @@ func (m *NodeManager) handlePeerEvent(event remote.HubEvent) {
 		runtime.mu.Unlock()
 		m.service.Bus.Publish("node.service.exited", map[string]any{"node_id": event.NodeID, "notice": notice})
 	case remote.EventJobUpdated:
-		task, err := decodeRemoteTask(event.Payload)
-		if err != nil || task.TaskId == "" {
+		job, err := decodeRemoteJob(event.Payload)
+		if err != nil || job.Task.TaskId == "" {
 			return
 		}
 		runtime.mu.Lock()
-		upsertRemoteJob(runtime, RemoteNodeJob{Task: task})
+		prevState, reportID := upsertRemoteJob(runtime, job)
 		runtime.mu.Unlock()
-		m.service.Bus.Publish("node.job.updated", map[string]any{"node_id": event.NodeID, "job": task})
+		m.service.Bus.Publish("node.job.updated", map[string]any{"node_id": event.NodeID, "job": job.Task})
+		if job.Task.State == "done" && reportID != "" && prevState != "done" {
+			go m.autoSyncJobReport(event.NodeID, reportID)
+		}
 	case remote.EventJobProgress:
 		m.updateRemoteJobProgress(runtime, event)
 	case remote.EventDeviceUpdated:
@@ -256,26 +259,39 @@ func upsertRemoteService(runtime *RemoteNodeRuntime, service EngineState) {
 	runtime.Services = append(runtime.Services, service)
 }
 
-func upsertRemoteJob(runtime *RemoteNodeRuntime, job RemoteNodeJob) {
+func upsertRemoteJob(runtime *RemoteNodeRuntime, job RemoteNodeJob) (prevState string, reportID string) {
 	for i := range runtime.Jobs {
 		if runtime.Jobs[i].Task.TaskId == job.Task.TaskId {
+			prevState = runtime.Jobs[i].Task.State
 			if job.Progress != nil {
-				runtime.Jobs[i].Progress = job.Progress
+				runtime.Jobs[i].Progress = cloneRunProgress(job.Progress)
+			}
+			if len(job.Resources) > 0 {
+				runtime.Jobs[i].Resources = appendResources(nil, job.Resources)
+			}
+			if job.RemoteReportID != "" {
+				runtime.Jobs[i].RemoteReportID = job.RemoteReportID
 			}
 			runtime.Jobs[i].Task = job.Task
-			return
+			return prevState, runtime.Jobs[i].RemoteReportID
 		}
 	}
+	if len(job.Resources) > 0 {
+		job.Resources = appendResources(nil, job.Resources)
+	}
 	runtime.Jobs = append([]RemoteNodeJob{job}, runtime.Jobs...)
+	return "", job.RemoteReportID
 }
 
 func (m *NodeManager) updateRemoteJobProgress(runtime *RemoteNodeRuntime, event remote.HubEvent) {
 	var payload struct {
-		JobID    string       `json:"job_id"`
-		TaskID   string       `json:"task_id"`
-		Progress *RunProgress `json:"progress"`
+		JobID     string           `json:"job_id"`
+		TaskID    string           `json:"task_id"`
+		RunID     string           `json:"run_id"`
+		Progress  *RunProgress     `json:"progress"`
+		Resources []ResourceSample `json:"resources"`
 	}
-	if json.Unmarshal(event.Payload, &payload) != nil || payload.Progress == nil {
+	if json.Unmarshal(event.Payload, &payload) != nil || (payload.Progress == nil && len(payload.Resources) == 0) {
 		return
 	}
 	jobID := payload.JobID
@@ -285,11 +301,27 @@ func (m *NodeManager) updateRemoteJobProgress(runtime *RemoteNodeRuntime, event 
 	runtime.mu.Lock()
 	for i := range runtime.Jobs {
 		if runtime.Jobs[i].Task.TaskId == jobID {
-			runtime.Jobs[i].Progress = cloneRunProgress(payload.Progress)
+			if payload.Progress != nil {
+				runtime.Jobs[i].Progress = cloneRunProgress(payload.Progress)
+			}
+			if len(payload.Resources) > 0 {
+				runtime.Jobs[i].Resources = appendResources(runtime.Jobs[i].Resources, payload.Resources)
+			}
+			if payload.RunID != "" {
+				runID := payload.RunID
+				runtime.Jobs[i].Task.RunId = &runID
+			}
 		}
 	}
 	runtime.mu.Unlock()
 	m.service.Bus.Publish("node.job.updated", map[string]any{"node_id": event.NodeID, "job_id": jobID, "progress": payload.Progress})
+}
+
+func (m *NodeManager) autoSyncJobReport(nodeID, remoteReportID string) {
+	if m.service == nil || remoteReportID == "" {
+		return
+	}
+	_, _ = m.service.SyncNodeReport(m.service.ctx, nodeID, remoteReportID)
 }
 
 func (m *NodeManager) refreshTunnels(nodeID string, tunnel *remote.TunnelInfo) {

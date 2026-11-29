@@ -222,20 +222,55 @@ func (m *NodeManager) syncPeerRuntime(nodeID string) {
 	}
 	raw = nil
 	if err := m.call(m.service.ctx, nodeID, remote.MethodJobList, map[string]any{}, &raw); err == nil {
-		if tasks, decodeErr := decodeRemoteTasks(raw); decodeErr == nil {
+		if listed, decodeErr := decodeRemoteJobs(raw); decodeErr == nil {
 			if runtime := m.runtime(nodeID); runtime != nil {
-				jobs := make([]RemoteNodeJob, len(tasks))
-				for i, task := range tasks {
-					jobs[i] = RemoteNodeJob{Task: task}
-				}
+				var activeIDs []string
+				var reportsToSync []string
 				runtime.mu.Lock()
 				online := runtime.Online
 				if online {
-					runtime.Jobs = jobs
+					existingByID := make(map[string]RemoteNodeJob, len(runtime.Jobs))
+					for _, prev := range runtime.Jobs {
+						existingByID[prev.Task.TaskId] = prev
+					}
+					merged := make([]RemoteNodeJob, 0, len(listed))
+					for _, job := range listed {
+						if prev, ok := existingByID[job.Task.TaskId]; ok {
+							if job.Progress == nil {
+								job.Progress = prev.Progress
+							}
+							if len(job.Resources) == 0 {
+								job.Resources = prev.Resources
+							}
+							if job.RemoteReportID == "" {
+								job.RemoteReportID = prev.RemoteReportID
+							}
+						}
+						if !terminal(job.Task.State) {
+							activeIDs = append(activeIDs, job.Task.TaskId)
+						} else if job.Task.State == "done" && job.RemoteReportID != "" && !m.service.hasCachedRemoteReport(nodeID, job.RemoteReportID) {
+							reportsToSync = append(reportsToSync, job.RemoteReportID)
+						}
+						merged = append(merged, job)
+					}
+					runtime.Jobs = merged
 				}
 				runtime.mu.Unlock()
 				if online {
-					m.service.Bus.Publish("node.updated", map[string]any{"node_id": nodeID, "jobs": jobs})
+					for _, activeID := range activeIDs {
+						var progRaw json.RawMessage
+						if m.call(m.service.ctx, nodeID, remote.MethodJobProgress, map[string]any{"job_id": activeID}, &progRaw) == nil {
+							if fullJob, err := decodeRemoteJob(progRaw); err == nil && fullJob.Task.TaskId != "" {
+								runtime.mu.Lock()
+								upsertRemoteJob(runtime, fullJob)
+								runtime.mu.Unlock()
+							}
+						}
+					}
+					for _, repID := range reportsToSync {
+						go m.autoSyncJobReport(nodeID, repID)
+					}
+					m.service.Bus.Publish("node.updated", map[string]any{"node_id": nodeID, "jobs": listed})
 				}
 			}
 		}

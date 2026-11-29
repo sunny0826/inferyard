@@ -103,8 +103,10 @@ type NodeDownloadStartRequest struct {
 }
 
 type RemoteNodeJob struct {
-	Task     RunTask      `json:"task"`
-	Progress *RunProgress `json:"progress,omitempty"`
+	Task           RunTask          `json:"task"`
+	Progress       *RunProgress     `json:"progress,omitempty"`
+	Resources      []ResourceSample `json:"resources,omitempty"`
+	RemoteReportID string           `json:"remote_report_id,omitempty"`
 }
 
 type RemoteNodeRuntime struct {
@@ -180,7 +182,12 @@ func validOpaqueRemotePath(value string) bool {
 }
 
 func cloneRemoteJob(job RemoteNodeJob) RemoteNodeJob {
-	return RemoteNodeJob{Task: cloneRunTask(job.Task), Progress: cloneRunProgress(job.Progress)}
+	return RemoteNodeJob{
+		Task:           cloneRunTask(job.Task),
+		Progress:       cloneRunProgress(job.Progress),
+		Resources:      cloneResourceSamples(job.Resources),
+		RemoteReportID: job.RemoteReportID,
+	}
 }
 
 func snapshotRemoteRuntime(runtime *RemoteNodeRuntime) NodeSnapshot {

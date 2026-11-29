@@ -77,7 +77,7 @@
   - 修改 `cli/src/inferyard/node/job_runner.py` 与 `cli/src/inferyard/node/rpc.py` 接入 `context_speed` 与 `job.speed_result` RPC。
   - 补齐 CLI 单测并跑通。
 
-- [ ] **T10：Studio Core 统一测评、资源缓存、Context Speed 与自动报告同步（`node_benchmarks.go` & `node_runtime.go`）**
+- [x] **T10：Studio Core 统一测评、资源缓存、Context Speed 与自动报告同步（`node_benchmarks.go` & `node_runtime.go`）**
   - 在 `studio/internal/inferyard/context_speed.go` 提供针对 `ContextSpeedResult` 文档本体的校验解析入口（复用 `speedShape` 与 `validSpeedResult`）。
   - 新增 `studio/internal/core/node_benchmarks.go`：`RemoteNodeJob` 扩展保存 `Resources []ResourceSample` 与 `RemoteReportID string`；实现 `NodeRunDetail`、`StartNodeCandidateBenchmark`、`StartNodeContextSpeed`、`ReadNodeContextSpeed`（优先本地缓存 `<configDir>/remote_speed/<nodeID>/<taskID>.json`，未命中 RPC 拉取并缓存）。
   - 修改 `studio/internal/core/node_runtime.go` 与 `node_sync.go`：处理 `EventJobProgress` 累积资源点；`EventJobUpdated` 刚进入 `"done"` 且含 `remote_report_id` 时后台自动 `SyncNodeReport` 并发出 `remote_report.imported`；`syncPeerRuntime` 按 `TaskId` 合并保留已有 `Progress`/`Resources`/`RemoteReportID`，对活跃任务补拉 `job.progress`，对已完成且本地缺缓存的 `remote_report_id` 补触发 `SyncNodeReport`。
