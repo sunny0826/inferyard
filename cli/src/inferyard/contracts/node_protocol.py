@@ -26,9 +26,16 @@ HANDSHAKE_TUNNEL_PREFIX = "INFERYARD_TUNNEL 1 "
 MAX_CONTROL_LINE_BYTES = 16 * 1024 * 1024  # 16 MiB
 
 # Control-plane RPC methods (Studio -> Agent).
+METHOD_NODE_PING = "node.ping"
 METHOD_NODE_DEVICE_CHECK = "node.device_check"
 METHOD_NODE_ASSETS_SCAN = "node.assets_scan"
 METHOD_NODE_ENGINE_INSTALL = "node.engine_install"
+METHOD_NODE_MODEL_ROOTS_GET = "node.model_roots_get"
+METHOD_NODE_MODEL_ROOTS_SET = "node.model_roots_set"
+METHOD_NODE_DOWNLOAD_START = "node.download_start"
+METHOD_NODE_DOWNLOAD_LIST = "node.download_list"
+METHOD_NODE_DOWNLOAD_CANCEL = "node.download_cancel"
+METHOD_NODE_ASSET_DELETE = "node.asset_delete"
 
 METHOD_SERVICE_LIST = "service.list"
 METHOD_SERVICE_START = "service.start"
@@ -55,6 +62,7 @@ EVENT_SERVICE_EXITED = "service.exited"
 EVENT_JOB_UPDATED = "job.updated"
 EVENT_JOB_PROGRESS = "job.progress"
 EVENT_DEVICE_UPDATED = "device.updated"
+EVENT_DOWNLOAD_UPDATED = "download.updated"
 
 # Explicit option-based pairing decisions (never boolean).
 PAIRING_OPTION_APPROVE = "approve_pair"

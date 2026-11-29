@@ -16,19 +16,88 @@ const (
 )
 
 type NodeRecord struct {
-	NodeID          string     `json:"node_id"`
-	DisplayName     string     `json:"display_name"`
-	Hostname        string     `json:"hostname"`
-	OS              string     `json:"os"`
-	Arch            string     `json:"arch"`
-	Platform        string     `json:"platform"`
-	CLIVersion      string     `json:"cli_version"`
-	HardwareSummary string     `json:"hardware_summary"`
-	Transport       string     `json:"transport"`
-	SSHCommandSafe  string     `json:"ssh_command_safe,omitempty"`
-	PairedAt        time.Time  `json:"paired_at"`
-	LastSeenAt      *time.Time `json:"last_seen_at,omitempty"`
-	Revoked         bool       `json:"revoked"`
+	NodeID                 string          `json:"node_id"`
+	DisplayName            string          `json:"display_name"`
+	Hostname               string          `json:"hostname"`
+	OS                     string          `json:"os"`
+	Arch                   string          `json:"arch"`
+	Platform               string          `json:"platform"`
+	CLIVersion             string          `json:"cli_version"`
+	HardwareSummary        string          `json:"hardware_summary"`
+	Transport              string          `json:"transport"`
+	SSHCommandSafe         string          `json:"ssh_command_safe,omitempty"`
+	LastRemoteAddr         string          `json:"last_remote_addr,omitempty"`
+	NetworkHint            string          `json:"network_hint,omitempty"`
+	AutostartInstalled     *bool           `json:"autostart_installed,omitempty"`
+	PairedAt               time.Time       `json:"paired_at"`
+	LastSeenAt             *time.Time      `json:"last_seen_at,omitempty"`
+	Revoked                bool            `json:"revoked"`
+	CachedDeviceSnapshot   json.RawMessage `json:"cached_device_snapshot,omitempty"`
+	CachedDeviceCapturedAt *string         `json:"cached_device_captured_at,omitempty"`
+	CachedAssetsSnapshot   json.RawMessage `json:"cached_assets_snapshot,omitempty"`
+	CachedAssetsCapturedAt *string         `json:"cached_assets_captured_at,omitempty"`
+	ModelsRoot             string          `json:"models_root,omitempty"`
+	ExtraModelsRoots       []string        `json:"extra_models_roots,omitempty"`
+}
+
+type NodeProbeResult struct {
+	NodeID     string     `json:"node_id"`
+	Online     bool       `json:"online"`
+	LatencyMS  *int       `json:"latency_ms,omitempty"`
+	CheckedAt  time.Time  `json:"checked_at"`
+	LastSeenAt *time.Time `json:"last_seen_at,omitempty"`
+	Error      *ApiError  `json:"error,omitempty"`
+}
+
+type NodeRemoveOptions struct {
+	CleanCachedReports bool `json:"clean_cached_reports"`
+}
+
+type NodeModelRoots struct {
+	PrimaryRoot string   `json:"primary_root"`
+	ExtraRoots  []string `json:"extra_roots"`
+}
+
+type RemoteDownloadTask struct {
+	TaskID          string    `json:"task_id"`
+	Kind            string    `json:"kind"` // "model" | "engine"
+	Title           string    `json:"title"`
+	Format          string    `json:"format,omitempty"`
+	Source          string    `json:"source,omitempty"` // "huggingface" | "modelscope" | "github"
+	SourceURL       string    `json:"source_url,omitempty"`
+	State           string    `json:"state"` // "queued" | "downloading" | "preparing" | "done" | "failed" | "cancelled"
+	Stage           string    `json:"stage,omitempty"`
+	DownloadedBytes int64     `json:"downloaded_bytes"`
+	TotalBytes      int64     `json:"total_bytes"`
+	BytesPerSecond  float64   `json:"bytes_per_second"`
+	Percent         *float64  `json:"percent,omitempty"`
+	OutPath         string    `json:"out_path,omitempty"`
+	Error           *ApiError `json:"error,omitempty"`
+	StartedAt       string    `json:"started_at,omitempty"`
+	FinishedAt      *string   `json:"finished_at,omitempty"`
+}
+
+type NodeDownloadStartRequest struct {
+	Kind                  string   `json:"kind"` // "model" | "engine"
+	Title                 string   `json:"title"`
+	Format                string   `json:"format,omitempty"`
+	Source                string   `json:"source,omitempty"` // "huggingface" | "modelscope" | "github"
+	SourceURL             string   `json:"source_url,omitempty"`
+	OutName               string   `json:"out_name,omitempty"`
+	TotalBytes            int64    `json:"total_bytes,omitempty"`
+	Resume                bool     `json:"resume,omitempty"`
+	Family                string   `json:"family,omitempty"`
+	ReleaseID             string   `json:"release_id,omitempty"`
+	BuildID               string   `json:"build_id,omitempty"`
+	TargetPlatform        string   `json:"target_platform,omitempty"`
+	InstallMode           string   `json:"install_mode,omitempty"`
+	ExpectedSHA256        string   `json:"expected_sha256,omitempty"`
+	RuntimeProfile        string   `json:"runtime_profile,omitempty"`
+	RuntimeSourceURL      string   `json:"runtime_source_url,omitempty"`
+	RuntimeExpectedSHA256 string   `json:"runtime_expected_sha256,omitempty"`
+	Python                string   `json:"python,omitempty"`
+	Packages              []string `json:"packages,omitempty"`
+	WheelURLs             []string `json:"wheel_urls,omitempty"`
 }
 
 type RemoteNodeJob struct {
@@ -38,29 +107,37 @@ type RemoteNodeJob struct {
 
 type RemoteNodeRuntime struct {
 	mu             sync.RWMutex
-	NodeID         string              `json:"node_id"`
-	Online         bool                `json:"online"`
-	Refreshing     bool                `json:"refreshing"`
-	DeviceSnapshot DeviceResponse      `json:"device_snapshot"`
-	AssetsSnapshot AssetsState         `json:"assets_snapshot"`
-	Services       []EngineState       `json:"services"`
-	ExitNotices    []ServiceExitNotice `json:"exit_notices"`
-	Jobs           []RemoteNodeJob     `json:"jobs"`
-	Tunnels        []remote.TunnelInfo `json:"tunnels"`
-	CLIUpgrade     CLIUpgradeState     `json:"cli_upgrade"`
+	NodeID         string               `json:"node_id"`
+	Online         bool                 `json:"online"`
+	Refreshing     bool                 `json:"refreshing"`
+	LatencyMS      *int                 `json:"latency_ms,omitempty"`
+	LastChecked    *time.Time           `json:"last_checked,omitempty"`
+	LastProbeErr   *ApiError            `json:"last_probe_error,omitempty"`
+	DeviceSnapshot DeviceResponse       `json:"device_snapshot"`
+	AssetsSnapshot AssetsState          `json:"assets_snapshot"`
+	Services       []EngineState        `json:"services"`
+	ExitNotices    []ServiceExitNotice  `json:"exit_notices"`
+	Jobs           []RemoteNodeJob      `json:"jobs"`
+	Downloads      []RemoteDownloadTask `json:"downloads"`
+	Tunnels        []remote.TunnelInfo  `json:"tunnels"`
+	CLIUpgrade     CLIUpgradeState      `json:"cli_upgrade"`
 }
 
 type NodeSnapshot struct {
-	Record         NodeRecord          `json:"record"`
-	Online         bool                `json:"online"`
-	Refreshing     bool                `json:"refreshing"`
-	DeviceSnapshot DeviceResponse      `json:"device_snapshot"`
-	AssetsSnapshot AssetsState         `json:"assets_snapshot"`
-	Services       []EngineState       `json:"services"`
-	ExitNotices    []ServiceExitNotice `json:"exit_notices"`
-	Jobs           []RemoteNodeJob     `json:"jobs"`
-	Tunnels        []remote.TunnelInfo `json:"tunnels"`
-	CLIUpgrade     CLIUpgradeState     `json:"cli_upgrade"`
+	Record         NodeRecord           `json:"record"`
+	Online         bool                 `json:"online"`
+	Refreshing     bool                 `json:"refreshing"`
+	LatencyMS      *int                 `json:"latency_ms,omitempty"`
+	LastChecked    *time.Time           `json:"last_checked,omitempty"`
+	LastProbeErr   *ApiError            `json:"last_probe_error,omitempty"`
+	DeviceSnapshot DeviceResponse       `json:"device_snapshot"`
+	AssetsSnapshot AssetsState          `json:"assets_snapshot"`
+	Services       []EngineState        `json:"services"`
+	ExitNotices    []ServiceExitNotice  `json:"exit_notices"`
+	Jobs           []RemoteNodeJob      `json:"jobs"`
+	Downloads      []RemoteDownloadTask `json:"downloads"`
+	Tunnels        []remote.TunnelInfo  `json:"tunnels"`
+	CLIUpgrade     CLIUpgradeState      `json:"cli_upgrade"`
 }
 
 type NodeServiceStartRequest = StandaloneStartRequest
@@ -108,11 +185,15 @@ func snapshotRemoteRuntime(runtime *RemoteNodeRuntime) NodeSnapshot {
 	return NodeSnapshot{
 		Online:         runtime.Online,
 		Refreshing:     runtime.Refreshing,
+		LatencyMS:      clone(runtime.LatencyMS),
+		LastChecked:    clone(runtime.LastChecked),
+		LastProbeErr:   clone(runtime.LastProbeErr),
 		DeviceSnapshot: clone(runtime.DeviceSnapshot),
 		AssetsSnapshot: cloneAssetsState(runtime.AssetsSnapshot),
 		Services:       clone(runtime.Services),
 		ExitNotices:    clone(runtime.ExitNotices),
 		Jobs:           jobs,
+		Downloads:      clone(runtime.Downloads),
 		Tunnels:        clone(runtime.Tunnels),
 		CLIUpgrade:     clone(runtime.CLIUpgrade),
 	}
