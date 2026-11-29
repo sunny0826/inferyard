@@ -9,6 +9,10 @@ import (
 
 func TestMain(m *testing.M) {
 	args := os.Args[1:]
+	if os.Getenv("INFERYARD_E2E_NODE_FAKE") == "1" {
+		serveNodeFakeEngine(args)
+		return
+	}
 	if os.Getenv("INFERYARD_E2E_STANDALONE_FAKE") == "1" {
 		serveStandaloneFakeEngine(args)
 		return

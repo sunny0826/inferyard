@@ -77,13 +77,17 @@ func (s *viewState) openRemoteNewBenchmark() {
 	w.typeTab, w.typeTabSeen = 0, 0
 	s.ensureRemoteDefaultBundles()
 	reg := s.activeRegistry()
-	if s.model == "" {
-		for _, m := range reg.Models {
-			if m.Available {
-				s.model = m.Name
+	if m, ok := s.findModelAsset(s.model); !ok || !m.Available {
+		s.model = ""
+		for _, cand := range reg.Models {
+			if cand.Available {
+				s.model = cand.Name
 				break
 			}
 		}
+	}
+	if _, ok := s.findEngineAsset(s.engine); !ok {
+		s.engine = ""
 	}
 	if s.model != "" {
 		if eng := s.resolveCompatibleEngineForModel(s.model); eng != "" {

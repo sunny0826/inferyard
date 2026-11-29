@@ -160,14 +160,16 @@ def _resolve_installation_for_candidate(spec: dict, ops_dir: Path) -> tuple[Path
         raise RuntimeError("engine_binary_not_found")
 
     family = spec["engine_family"] or "llama-cpp"
-    inst_dir = ops_dir / "auto-installation"
+    inst_file = ops_dir / "auto-installation" / "installation.json"
     code, res = engine_detect.execute(
-        CommandRequest("engine init-installation", family=family, executable=exe_path, out=inst_dir)
+        CommandRequest(
+            "engine init-installation", family=family, executable=exe_path, out=inst_file
+        )
     )
     if code != 0:
         reason = res.limitations[0] if res.limitations else "engine_installation_init_failed"
         raise RuntimeError(reason)
-    return inst_dir / "installation.json", family
+    return inst_file, family
 
 
 def _prepare_candidates_sync(

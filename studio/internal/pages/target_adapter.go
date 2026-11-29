@@ -295,6 +295,7 @@ func (s *viewState) resetTargetTransientSelections() {
 	s.nodes.benchmarkConfigs = ""
 	s.closeOpenedReport()
 	s.nodes.compareOpen = false
+	s.benchFlowOpen = false
 	s.detailID = ""
 }
 

@@ -1,5 +1,6 @@
 import asyncio
 import json
+import socket
 import sys
 from datetime import datetime
 
@@ -10,7 +11,13 @@ from inferyard.node.service_probe import (
     apply_service_params,
     sanitize_extra_args,
 )
-from inferyard.node.service_supervisor import ServiceSupervisor, allocate_port
+from inferyard.node.service_supervisor import ServiceSupervisor
+
+
+def _ephemeral_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+        listener.bind(("127.0.0.1", 0))
+        return int(listener.getsockname()[1])
 
 
 _FAKE_SERVER_CODE = """
@@ -44,7 +51,7 @@ def test_crash_records_exit_and_never_restarts(tmp_path):
             events.append((name, data["status"]))
 
         supervisor = ServiceSupervisor(tmp_path, event_sink=event, probe_interval=0.05)
-        port = allocate_port()
+        port = _ephemeral_port()
         record = await supervisor.start(
             {
                 "service_id": "crash",
@@ -94,7 +101,7 @@ def test_managed_port_ready_probe_and_stop_identity(tmp_path):
         supervisor = ServiceSupervisor(
             tmp_path, event_sink=sink, probe_interval=0.05, memory_interval=0.1
         )
-        port = allocate_port()
+        port = _ephemeral_port()
         record = await supervisor.start(
             {
                 "service_id": "managed",
@@ -224,12 +231,16 @@ def test_startup_timeout_exits_and_cleans_process(tmp_path):
         supervisor = ServiceSupervisor(
             tmp_path, event_sink=sink, ready_timeout=0.25, probe_interval=0.05
         )
-        port = allocate_port()
+        port = _ephemeral_port()
+        hold_cmd = (
+            "import socket, sys, time; s = socket.socket(); "
+            "s.bind(('127.0.0.1', int(sys.argv[1]))); s.listen(1); time.sleep(30)"
+        )
         await supervisor.start(
             {
                 "service_id": "slow",
                 "plan": {
-                    "argv": [sys.executable, "-c", "import time; time.sleep(30)"],
+                    "argv": [sys.executable, "-c", hold_cmd, str(port)],
                     "environment": {},
                     "working_directory": str(tmp_path),
                     "endpoint": f"http://127.0.0.1:{port}",
@@ -277,7 +288,7 @@ def test_memory_sampling_updates_snapshot_and_pushes_on_16mib_delta(tmp_path, mo
         supervisor = ServiceSupervisor(
             tmp_path, event_sink=sink, probe_interval=0.05, memory_interval=0.05
         )
-        port = allocate_port()
+        port = _ephemeral_port()
         await supervisor.start(
             {
                 "service_id": "mem",
@@ -305,7 +316,7 @@ def test_memory_sampling_updates_snapshot_and_pushes_on_16mib_delta(tmp_path, mo
 
 def test_adopted_starting_service_resumes_readiness_probe(tmp_path):
     async def scenario():
-        port = allocate_port()
+        port = _ephemeral_port()
         proc = await asyncio.create_subprocess_exec(
             sys.executable, "-c", _FAKE_SERVER_CODE, str(port)
         )

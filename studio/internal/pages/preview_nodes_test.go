@@ -9,6 +9,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/l10n"
 	"inferyard/studio/internal/remote"
 )
 
@@ -236,5 +237,73 @@ func TestPreviewRemoteDownloadCanRetryAndCancelInMemory(t *testing.T) {
 	if remoteModelInstalled(nodeAssetScan(node), req.Title) {
 		t.Fatal("cancelled download appeared in installed model assets")
 	}
+	assertPreviewHomeClean(t, home)
+}
+
+func TestPreviewRemoteUnifiedEngineUpdateServicesAndBenchmarks(t *testing.T) {
+	home := isolatePreviewHome(t)
+	p := newPreviewSession(context.Background())
+	tt := previewTester(p, 1280, 1600)
+
+	// 1. Remote Library -> Engines tab shows update badge & performs one-click upgrade in memory.
+	p.loadScene(previewSceneIndex(t, "节点 · 远端模型库（推荐与下载）"))
+	tt.Frame()
+	click(t, tt, l10n.TR("library.tab.engines"))
+	tt.Frame()
+	if !tt.HasText("llama-cpp · b8500") || !tt.HasText(l10n.TRf("models.engine.update_available", "version", "b9000")) {
+		t.Fatalf("expected remote engine update badge on Win-RTX4090: %v", tt.Texts())
+	}
+	click(t, tt, l10n.TRf("models.engine.action.update_label", "name", "llama-cpp · b8500"))
+	p.advance(5 * time.Second)
+	tt.Frame()
+	if !tt.HasText("llama-cpp · b9000") || tt.HasText("llama-cpp · b8500") {
+		t.Fatalf("expected in-memory engine upgrade to replace b8500 with b9000: %v", tt.Texts())
+	}
+
+	// 2. Remote Services -> unified "运行模型" drawer launches service in memory.
+	p.state.selected = "services"
+	tt.Frame()
+	click(t, tt, l10n.TR("services.page.action.start_model"))
+	tt.Frame()
+	if !p.state.serviceParams.open || p.state.serviceParams.model == "" || p.state.serviceParams.engine == "" {
+		t.Fatalf("expected unified service params drawer populated on remote node: %+v", p.state.serviceParams)
+	}
+	p.state.serviceParams.model = "Qwen3-14B-Q4_K_M"
+	p.state.serviceParams.engine = "llama-cpp · b9000"
+	tt.Frame()
+	p.state.serviceParams.gpuLayersText = "0"
+	tt.Frame()
+	click(t, tt, l10n.TR("services.params.action.start"))
+	tt.Frame()
+	win, _ := p.state.findNode(previewWinNodeID)
+	if len(win.Services) < 2 {
+		t.Fatalf("expected newly started remote service in memory, got %+v", win.Services)
+	}
+
+	// 3. Remote Benchmarks -> unified wizard launches both standard candidate_run and Context Speed in memory.
+	p.state.selected = "benchmarks"
+	tt.Frame()
+	click(t, tt, l10n.TR("benchmarks.action.new"))
+	tt.Frame()
+	click(t, tt, l10n.TR("dashboard.action.start_benchmark"))
+	tt.Frame()
+	if p.state.detailID == "" || !tt.HasText(p.state.detailID) {
+		t.Fatalf("expected remote candidate benchmark to enter unified detailView: detailID=%q texts=%v", p.state.detailID, tt.Texts())
+	}
+
+	// Clear active job so Context Speed is unblocked, then run Context Speed to completion.
+	p.state.previewNodeSnapshot(previewWinNodeID).Jobs = nil
+	p.state.openRemoteNewBenchmark()
+	p.state.speed.selected = true
+	p.state.speed.typeTab, p.state.speed.typeTabSeen = 1, 1
+	p.state.engine = "llama-cpp · b9000"
+	tt.Frame()
+	click(t, tt, l10n.TR("speed.action.start"))
+	p.advance(2 * time.Second)
+	tt.Frame()
+	if p.state.speed.current == nil || p.state.speed.current.active() || p.state.speed.current.completed != 5 || p.state.service != nil {
+		t.Fatalf("expected remote Context Speed to finish cleanly in memory: cur=%+v", p.state.speed.current)
+	}
+
 	assertPreviewHomeClean(t, home)
 }
