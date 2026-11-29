@@ -34,7 +34,9 @@ type serviceParamsDrawerState struct {
 }
 
 func (s *viewState) openServiceParamsDrawerForNew() {
-	s.verifyTaskEngines()
+	if !s.remoteView() {
+		s.verifyTaskEngines()
+	}
 	modelName := s.defaultServiceModelName()
 	engineName := s.defaultServiceEngineForModel(modelName)
 	s.serviceParams = serviceParamsDrawerState{
@@ -124,7 +126,7 @@ func (s *viewState) defaultServiceModelName() string {
 			return m.Name
 		}
 	}
-	for _, m := range s.registry.Models {
+	for _, m := range s.activeRegistry().Models {
 		if m.Available {
 			return m.Name
 		}
@@ -139,22 +141,27 @@ func (s *viewState) defaultServiceEngineForModel(modelName string) string {
 			return s.defaultStandaloneEngine(m, opts)
 		}
 	}
+	reg := s.activeRegistry()
 	if s.engine != "" {
-		return s.engine
+		for _, eng := range reg.Engines {
+			if eng.Name == s.engine {
+				return s.engine
+			}
+		}
 	}
-	if len(s.registry.Engines) > 0 {
-		return s.registry.Engines[0].Name
+	if len(reg.Engines) > 0 {
+		return reg.Engines[0].Name
 	}
 	return ""
 }
 
 func (s *viewState) lookupServicePreset(model, engine string) (core.ServicePreset, bool) {
 	if s.service != nil && s.preview == nil {
-		if preset, ok := s.service.ServicePresetFor(model, engine); ok {
+		if preset, ok := s.service.NodeServicePresetFor(s.activeNodeID(), model, engine); ok {
 			return preset, true
 		}
 	}
-	for _, p := range s.recentServices {
+	for _, p := range s.activeRecentServices() {
 		if p.Model == model && p.Engine == engine {
 			return p, true
 		}
@@ -215,7 +222,7 @@ func (s *viewState) populateServiceParamsFromPreset(preset core.ServicePreset) {
 
 func (s *viewState) availableModelSelectOptions() []components.NativeSelectOption[string] {
 	opts := []components.NativeSelectOption[string]{}
-	for _, m := range s.registry.Models {
+	for _, m := range s.activeRegistry().Models {
 		if !m.Available {
 			continue
 		}
@@ -236,7 +243,7 @@ func (s *viewState) engineSupportsLlamaFlags(engineName string) bool {
 	if target == "" {
 		return true
 	}
-	for _, eng := range s.registry.Engines {
+	for _, eng := range s.activeRegistry().Engines {
 		if eng.Name == target {
 			fam := strings.TrimSpace(eng.Family)
 			return fam == "" || fam == "llama-cpp"
@@ -323,18 +330,18 @@ func (s *viewState) saveServicePresetFromRequest(req core.StandaloneStartRequest
 		Threads:     cloneIntPtrUI(req.Threads),
 		ExtraArgs:   append([]string(nil), req.ExtraArgs...),
 	}
-	if s.simulate(previewSaveServicePreset{preset: preset}) {
+	if !s.remoteView() && s.simulate(previewSaveServicePreset{preset: preset}) {
 		s.serviceParams.saveError = ""
 		s.enqueueStatusToast(l10n.TR("services.params.toast.saved"))
 		return true
 	}
-	if s.service == nil {
-		s.upsertRecentServiceLocal(preset)
+	if s.service == nil || s.preview != nil {
+		s.upsertActiveRecentServiceLocal(preset)
 		s.serviceParams.saveError = ""
 		s.enqueueStatusToast(l10n.TR("services.params.toast.saved"))
 		return true
 	}
-	if err := s.service.SaveServicePreset(preset); err != nil {
+	if err := s.service.SaveNodeServicePreset(s.activeNodeID(), preset); err != nil {
 		var apiErr *core.ApiError
 		if errors.As(err, &apiErr) && apiErr != nil {
 			if apiErr.Message != "" {
@@ -349,7 +356,9 @@ func (s *viewState) saveServicePresetFromRequest(req core.StandaloneStartRequest
 		return false
 	}
 	s.serviceParams.saveError = ""
-	s.recentServices = s.service.RecentServices()
+	if !s.remoteView() {
+		s.recentServices = s.service.RecentServices()
+	}
 	s.bumpServiceSnapshotSeq()
 	s.enqueueStatusToast(l10n.TR("services.params.toast.saved"))
 	return true

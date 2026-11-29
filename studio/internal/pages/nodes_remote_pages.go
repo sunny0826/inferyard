@@ -13,7 +13,7 @@ import (
 func (s *viewState) remoteNodePage(c *ui.Context, page string) {
 	switch page {
 	case "services":
-		s.remoteServicesView(c)
+		s.servicesView(c)
 	case "library":
 		s.libraryView(c)
 	case "benchmarks":

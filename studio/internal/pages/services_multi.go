@@ -54,6 +54,9 @@ func (s *viewState) bumpServiceSnapshotSeq() {
 }
 
 func (s *viewState) effectiveManagedServices() []core.EngineState {
+	if s.remoteView() {
+		return s.remoteEffectiveManagedServices()
+	}
 	if len(s.managedServices) > 0 {
 		return s.managedServices
 	}
@@ -94,6 +97,9 @@ func (s *viewState) activeStandaloneServices() []core.EngineState {
 }
 
 func (s *viewState) effectiveExitedNotices() []core.ServiceExitNotice {
+	if s.remoteView() {
+		return s.remoteEffectiveExitedNotices()
+	}
 	if len(s.exitedNotices) > 0 {
 		out := make([]core.ServiceExitNotice, 0, len(s.exitedNotices))
 		for _, n := range s.exitedNotices {
@@ -351,6 +357,9 @@ func (s *viewState) findRunningServiceByModelEngine(model, engine string) (core.
 }
 
 func (s *viewState) serviceStopEnabled(st core.EngineState, runActive bool) bool {
+	if s.remoteView() && !s.activeNodeOnline() {
+		return false
+	}
 	if runActive || s.busy || s.newTaskPending {
 		return false
 	}
@@ -358,6 +367,10 @@ func (s *viewState) serviceStopEnabled(st core.EngineState, runActive bool) bool
 }
 
 func (s *viewState) stopManagedServiceByID(serviceID string) {
+	if s.remoteView() {
+		s.stopRemoteManagedServiceByID(serviceID)
+		return
+	}
 	if s.simulate(previewStopManagedService{serviceID: serviceID}) {
 		return
 	}
@@ -379,6 +392,10 @@ func (s *viewState) stopManagedServiceByID(serviceID string) {
 }
 
 func (s *viewState) stopManagedServiceThen(serviceID string, after func()) {
+	if s.remoteView() {
+		s.stopRemoteManagedServiceThen(serviceID, after)
+		return
+	}
 	if s.preview != nil {
 		s.simulate(previewStopManagedService{serviceID: serviceID, after: after})
 		return
@@ -464,6 +481,10 @@ func (s *viewState) discardOrphanServiceByID(serviceID string) {
 }
 
 func (s *viewState) openServiceLog(svc core.EngineState) {
+	if s.remoteView() {
+		s.openRemoteServiceLog(s.activeNodeID(), svc)
+		return
+	}
 	s.serviceLogTargetID = svc.ServiceID
 	logPath := strings.TrimSpace(svc.LogPath)
 	if logPath == "" && s.service != nil && svc.ServiceID != "" {

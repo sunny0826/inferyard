@@ -41,7 +41,7 @@ func TestPreviewNodeScenesStayInMemory(t *testing.T) {
 	if !tt.HasText("http://127.0.0.1:18001/v1") || len(p.state.nodes.tunnels) != 2 {
 		t.Fatalf("remote tunnels missing: %v", tt.Texts())
 	}
-	click(t, tt, "远端服务日志")
+	click(t, tt, "日志")
 	tt.Frame()
 	if !tt.HasText("preview logs for qwen-win") || p.state.service != nil {
 		t.Fatalf("remote service logs did not use in-memory preview data: %v", tt.Texts())

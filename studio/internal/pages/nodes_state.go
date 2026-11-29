@@ -91,10 +91,13 @@ type nodeViewState struct {
 	reportSyncOpen         bool
 	reportSyncNodeID       string
 	reportSyncID           string
+	recentServices         map[string][]core.ServicePreset
 	setActiveNodeFn        func(string) *core.ApiError
 	decidePairingFn        func(remote.PairingDecision) (core.NodeRecord, *core.ApiError)
 	startPairingFn         func(context.Context, remote.PairingSessionOptions) (remote.PairingSession, *core.ApiError)
 	startServiceFn         func(context.Context, string, core.NodeServiceStartRequest) (core.EngineState, *core.ApiError)
+	startTargetServiceFn   func(context.Context, string, core.StandaloneStartRequest) (core.EngineState, *core.ApiError)
+	stopTargetServiceFn    func(context.Context, string, string) (core.EngineState, *core.ApiError)
 	startBenchmarkFn       func(context.Context, string, core.NodeBenchmarkStartRequest) ([]core.RunTask, *core.ApiError)
 	installEngineFn        func(context.Context, string, core.ManagedEngineInstallRequest) (core.NodeOperation, *core.ApiError)
 	syncReportFn           func(context.Context, string, string) (core.UnifiedReportSummary, *core.ApiError)

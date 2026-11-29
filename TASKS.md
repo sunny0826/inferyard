@@ -58,7 +58,7 @@
   - 新增 `studio/internal/core/node_services.go`：`ServicePresets` 支持按 `(nodeID, model, engine)` 记忆最近启动参数（本机保持原 key 兼容）；提供 `StartTargetService`、`StopTargetService`、`TargetServiceLogs` 统一路由；在 `decodeRemoteService` 中将 `memory_bytes` 转换写入 `EngineState.RuntimeMemoryGB`，并解码 `served_model`、`model_name`、`engine_name`、`state`。
   - 补齐 Go 单测，跑通 `mise run test:studio`。
 
-- [ ] **T07：Studio Pages 统一服务页与参数抽屉（`servicesView` + 内嵌远端隧道栏）**
+- [x] **T07：Studio Pages 统一服务页与参数抽屉（`servicesView` + 内嵌远端隧道栏）**
   - 扩展 `target_adapter.go` 接入 `activeManagedServices()` 等服务投影与动作分发。
   - 改造 `window_helpers.go`（`case "services"` 移除 `remoteServicesView` 分流）、`services.go`、`services_params_drawer.go`、`services_multi.go`：共用「启动模型」参数抽屉（下拉选模型/兼容引擎、上下文预设、显存预算、GPU 层数/线程/额外参数）；受管服务卡片统一展示 `starting -> running`、内存占用、日志、修改参数、「去测评」、停止确认；远端服务卡底部内嵌 `remoteTunnelBar`（未开隧道提示先开隧道，开启后使用 `127.0.0.1:1800x`）；本机保留外部服务发现与孤儿服务恢复。
   - 精简 `nodes_remote_services.go` 移除重复页面，保留隧道组件；同步更新 `preview_nodes.go`、受影响单测及 `l10n`，跑通 `mise run test:studio` 与 `mise run test:studio:preview`。

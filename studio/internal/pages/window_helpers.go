@@ -130,11 +130,7 @@ func (s *viewState) contentView(c *ui.Context) {
 				}
 				switch page {
 				case "services":
-					if s.remoteView() {
-						s.remoteServicesView(c)
-					} else {
-						s.servicesView(c)
-					}
+					s.servicesView(c)
 				case "library":
 					s.libraryView(c)
 				case "benchmarks":
@@ -156,6 +152,7 @@ func (s *viewState) contentView(c *ui.Context) {
 		})
 	})
 	q := s.queueActivity()
+	activeQ := s.activeQueueActivity()
 	if s.destructiveDialogModal(c, destructiveOption{
 		kind: destructiveStopEngine, id: "header", label: tr(c, "shell.header.stop_engine.label"), confirmLabel: tr(c, "shell.header.stop_engine.confirm"),
 		prompt:   tr(c, "common.confirm.stop_engine.prompt"),
@@ -172,7 +169,7 @@ func (s *viewState) contentView(c *ui.Context) {
 				label:        tr(c, "services.card.stop_confirm_title"),
 				confirmLabel: tr(c, "services.card.stop_confirm_action"),
 				prompt:       trf(c, "services.card.stop_confirm_prompt", "model", s.serviceModelTitle(c, svc)),
-				disabled:     !s.serviceStopEnabled(svc, q.active()),
+				disabled:     !s.serviceStopEnabled(svc, activeQ.active()),
 			}) {
 				s.stopManagedServiceByID(svc.ServiceID)
 			}

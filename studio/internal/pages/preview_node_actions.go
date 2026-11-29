@@ -43,8 +43,8 @@ func (p *previewSession) seedNodeActions() {
 	}
 	s.nodes.startServiceFn = func(_ context.Context, nodeID string, req core.NodeServiceStartRequest) (core.EngineState, *core.ApiError) {
 		service := core.EngineState{
-			ServiceID: "preview-started", State: "running", ModelName: req.Model, EngineName: req.Engine,
-			ServedModel: req.Model, ContextSize: req.ContextSize, Port: req.Port,
+			ServiceID: "preview-started", State: "running", Origin: core.EngineOriginStandalone,
+			ModelName: req.Model, EngineName: req.Engine, ServedModel: req.Model, ContextSize: req.ContextSize, Port: req.Port,
 		}
 		for i := range s.nodes.snapshots {
 			if s.nodes.snapshots[i].Record.NodeID == nodeID {
@@ -52,6 +52,36 @@ func (p *previewSession) seedNodeActions() {
 			}
 		}
 		return service, nil
+	}
+	s.nodes.startTargetServiceFn = func(_ context.Context, nodeID string, req core.StandaloneStartRequest) (core.EngineState, *core.ApiError) {
+		port := req.Port
+		if port == 0 {
+			port = 48859
+		}
+		service := core.EngineState{
+			ServiceID: core.ServiceIDFor(req.Model, req.Engine), State: "running", Origin: core.EngineOriginStandalone,
+			ModelName: req.Model, EngineName: req.Engine, ServedModel: req.Model,
+			ContextSize: req.ContextSize, Port: port, RequestedPort: req.Port, LANAccess: req.LANAccess,
+			Endpoint: "http://127.0.0.1:48859", GPULayers: cloneIntPtrUI(req.GPULayers), Threads: cloneIntPtrUI(req.Threads),
+			ExtraArgs: append([]string(nil), req.ExtraArgs...),
+		}
+		for i := range s.nodes.snapshots {
+			if s.nodes.snapshots[i].Record.NodeID == nodeID {
+				s.nodes.snapshots[i].Services = append(s.nodes.snapshots[i].Services, service)
+			}
+		}
+		return service, nil
+	}
+	s.nodes.stopTargetServiceFn = func(_ context.Context, nodeID, serviceID string) (core.EngineState, *core.ApiError) {
+		for i := range s.nodes.snapshots {
+			if s.nodes.snapshots[i].Record.NodeID != nodeID {
+				continue
+			}
+			s.nodes.snapshots[i].Services = slices.DeleteFunc(s.nodes.snapshots[i].Services, func(svc core.EngineState) bool {
+				return svc.ServiceID == serviceID || serviceKey(svc) == serviceID
+			})
+		}
+		return core.EngineState{ServiceID: serviceID, State: "stopped"}, nil
 	}
 	s.nodes.startBenchmarkFn = func(_ context.Context, _ string, req core.NodeBenchmarkStartRequest) ([]core.RunTask, *core.ApiError) {
 		return []core.RunTask{{TaskId: "preview-remote-benchmark", State: "running"}}, nil

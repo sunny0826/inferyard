@@ -3,7 +3,6 @@ package pages
 import (
 	"encoding/json"
 	"path"
-	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -179,19 +178,7 @@ func (s *viewState) renderRemoteInstalledModelRow(c *ui.Context, node core.NodeS
 			if outlineIconButton(c, reicon.Play, tr(c, "nodes.lib.serve_on_node")).
 				Label(tr(c, "nodes.lib.serve_on_node") + " · " + name).
 				Disabled(!node.Online || s.busy || !model.Available).Clicked() {
-				s.nodes.serviceModel = model.Path
-				s.nodes.serviceEngine = ""
-				if len(assets.Engines) > 0 {
-					s.nodes.serviceEngine = assets.Engines[0].Path
-				}
-				if s.nodes.serviceContext == "" {
-					size := int64(8192)
-					if model.ContextLength != nil {
-						size = min(size, *model.ContextLength)
-					}
-					s.nodes.serviceContext = strconv.FormatInt(size, 10)
-				}
-				s.nodes.serviceFormOpen = true
+				s.openServiceParamsDrawerForModel(model)
 				s.navigateTo("services", "")
 			}
 			if model.Deletable {

@@ -287,3 +287,60 @@ func TestRemoteLibraryUpgradeRetryDeleteAndDedup(t *testing.T) {
 		t.Fatal("expected CPU build b8500 NOT to match installed CUDA b8500")
 	}
 }
+
+func TestRemoteServicesUsesUnifiedParamsDrawerAndTunnelBar(t *testing.T) {
+	s := remoteFormTestState("services", true)
+	node := &s.nodes.snapshots[0]
+	node.DeviceSnapshot.Snapshot = json.RawMessage(`{"hardware":{"memory_total_bytes":68719476736,"memory_available_bytes":51539607552,"gpu":{"devices":[{"memory_kind":"discrete","memory_total_bytes":25769803776,"memory_free_bytes":21474836480}]}}}`)
+	node.AssetsSnapshot.Snapshot = json.RawMessage(`{"definition":"asset-scan.v1","models":[{"path":"/srv/models/Qwen3-8B.gguf","name":"Qwen3-8B","format":"gguf","size_bytes":5368709120,"context_length":32768,"available":true}],"engines":[{"path":"/srv/engines/llama-cpp-b8000/llama-server","family":"llama-cpp","version":"b8000","install_mode":"binary","managed":true,"deletable":true,"modified_ns":1}],"roots":[{"path":"/srv/models","kind":"models","disk_usage_bytes":5368709120,"disk_free_bytes":999999999}],"model_requests_sent":0}`)
+	memGB := 5.2
+	node.Services = []core.EngineState{{
+		ServiceID:       "svc-remote-1",
+		State:           "running",
+		Origin:          core.EngineOriginStandalone,
+		ModelName:       "Qwen3-8B",
+		EngineName:      "llama-cpp · b8000",
+		Family:          "llama-cpp",
+		ContextSize:     16384,
+		Port:            18090,
+		Endpoint:        "http://127.0.0.1:18090",
+		RuntimeMemoryGB: &memGB,
+	}}
+	updates := make(chan func(), 4)
+	s.updateWindow = func(update func()) { updates <- update }
+	var launchedNode string
+	var launchedReq core.StandaloneStartRequest
+	s.nodes.startTargetServiceFn = func(_ context.Context, nodeID string, req core.StandaloneStartRequest) (core.EngineState, *core.ApiError) {
+		launchedNode, launchedReq = nodeID, req
+		return core.EngineState{ServiceID: "svc-remote-2", State: "starting", ModelName: req.Model, EngineName: req.Engine}, nil
+	}
+
+	tt := ui.NewTester(s.view, 1280, 1400)
+	tt.Frame()
+	if !tt.HasText("Qwen3-8B") || !tt.HasText("5.2 GiB · 实测") || !tt.HasText(l10n.TR("nodes.tunnels.map_action")) {
+		t.Fatalf("unified remote service card missing model, runtime memory, or tunnel bar: %v", tt.Texts())
+	}
+	if tt.HasText(l10n.TR("services.section.discovered")) {
+		t.Fatal("remote services page must not render local discovered services section")
+	}
+
+	click(t, tt, l10n.TR("services.page.action.start_model"))
+	tt.Frame()
+	if !s.serviceParams.open || s.serviceParams.model != "Qwen3-8B" || s.serviceParams.engine != "llama-cpp · b8000" {
+		t.Fatalf("unified params drawer did not populate remote assets: %+v", s.serviceParams)
+	}
+	s.serviceParams.lanAccess = true
+	s.serviceParams.gpuLayersText = "24"
+	tt.Frame()
+	click(t, tt, l10n.TR("services.params.action.start"))
+	select {
+	case upd := <-updates:
+		upd()
+	case <-time.After(time.Second):
+		t.Fatal("remote service launch did not complete")
+	}
+	if launchedNode != "node-a" || launchedReq.Model != "Qwen3-8B" || launchedReq.Engine != "llama-cpp · b8000" || !launchedReq.LANAccess || launchedReq.GPULayers == nil || *launchedReq.GPULayers != 24 {
+		t.Fatalf("unexpected remote launch request: node=%q req=%+v", launchedNode, launchedReq)
+	}
+}
+

@@ -34,7 +34,7 @@ func (s *viewState) startBenchmarkForManagedService(svc core.EngineState) {
 	if engineName == "" && svc.Family != "" {
 		match := ""
 		count := 0
-		for _, eng := range s.registry.Engines {
+		for _, eng := range s.activeRegistry().Engines {
 			if eng.Family == svc.Family {
 				match = eng.Name
 				count++
@@ -51,6 +51,10 @@ func (s *viewState) startBenchmarkForManagedService(svc core.EngineState) {
 
 	finish := func(probe core.ExternalConnProbe) {
 		s.handleExtConnProbeResult(serviceID, modelName, engineName, endpoint, ctxSize, gpuLayers, probe)
+	}
+	if s.remoteView() {
+		finish(core.ExternalConnProbe{Status: core.ExclusivityUnknown, Port: svc.Port})
+		return
 	}
 	if s.probeServiceConnFunc != nil {
 		finish(s.probeServiceConnFunc(s.ctx, serviceID))
@@ -156,7 +160,7 @@ func (s *viewState) applyServiceBenchmarkTarget(modelName, engineName string) {
 	}
 	resolvedEngine := ""
 	if engineName != "" {
-		for _, eng := range s.registry.Engines {
+		for _, eng := range s.activeRegistry().Engines {
 			if eng.Name == engineName && s.isBenchmarkEngineUsable(eng.Name) {
 				resolvedEngine = eng.Name
 				break
