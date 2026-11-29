@@ -66,45 +66,22 @@ def _is_filtered_ipv4(ip: ipaddress.IPv4Address) -> bool:
     return False
 
 
-def broadcast_targets(port: int = DEFAULT_HUB_PORT) -> list[tuple[str, int]]:
-    """Collect directed subnet broadcast, multicast, limited broadcast, and loopback targets."""
+def _broadcast_targets_from_pairs(
+    lan_pairs: Sequence[tuple[str, str]], port: int = DEFAULT_HUB_PORT
+) -> list[tuple[str, int]]:
     hosts: list[str] = []
-    try:
-        stats = psutil.net_if_stats()
-        addrs = psutil.net_if_addrs()
-    except OSError:
-        stats, addrs = {}, {}
-
-    for name, entries in addrs.items():
-        st = stats.get(name)
-        if st is not None and not st.isup:
-            continue
-        if _is_virtual_bridge(name):
-            continue
-        for entry in entries:
-            if entry.family != socket.AF_INET or not entry.address:
-                continue
-            try:
-                ip = ipaddress.IPv4Address(entry.address)
-            except ipaddress.AddressValueError:
-                continue
-            if _is_filtered_ipv4(ip):
-                continue
-            bcast = entry.broadcast
-            if not bcast and entry.netmask:
-                try:
-                    iface = ipaddress.IPv4Interface(f"{entry.address}/{entry.netmask}")
-                    if iface.network.prefixlen < 31:
-                        bcast = str(iface.network.broadcast_address)
-                except ValueError:
-                    bcast = None
-            if bcast and bcast not in hosts:
-                hosts.append(bcast)
-
+    for _, bcast in lan_pairs:
+        if bcast and bcast not in hosts:
+            hosts.append(bcast)
     for fallback in (DISCOVERY_MULTICAST_ADDR, "255.255.255.255", "127.0.0.1"):
         if fallback not in hosts:
             hosts.append(fallback)
     return [(host, port) for host in hosts]
+
+
+def broadcast_targets(port: int = DEFAULT_HUB_PORT) -> list[tuple[str, int]]:
+    """Collect directed subnet broadcast, multicast, limited broadcast, and loopback targets."""
+    return _broadcast_targets_from_pairs(_active_lan_ipv4_broadcasts(), port)
 
 
 def _build_probe(code: str) -> tuple[str, bytes]:
@@ -230,7 +207,10 @@ def discover_hub_lan(
     """Broadcast an HMAC-authenticated UDP probe and return ``(hub_addrs, ca_sha256)``."""
     normalized = normalize_pair_code(code)
     nonce, packet = _build_probe(normalized)
-    dests = list(targets) if targets is not None else broadcast_targets(port)
+    lan_pairs = _active_lan_ipv4_broadcasts() if targets is None else []
+    dests = (
+        list(targets) if targets is not None else _broadcast_targets_from_pairs(lan_pairs, port)
+    )
     rounds = 3
     round_budget = max(0.15, timeout / rounds)
 
@@ -238,20 +218,19 @@ def discover_hub_lan(
     default_sock = _open_discovery_socket("0.0.0.0")
     if default_sock is not None:
         sockets.append((default_sock, dests))
-    if targets is None:
-        for local_ip, bcast in _active_lan_ipv4_broadcasts():
-            iface_sock = _open_discovery_socket(local_ip)
-            if iface_sock is not None:
-                sockets.append(
-                    (
-                        iface_sock,
-                        [
-                            (bcast, port),
-                            (DISCOVERY_MULTICAST_ADDR, port),
-                            ("255.255.255.255", port),
-                        ],
-                    )
+    for local_ip, bcast in lan_pairs:
+        iface_sock = _open_discovery_socket(local_ip)
+        if iface_sock is not None:
+            sockets.append(
+                (
+                    iface_sock,
+                    [
+                        (bcast, port),
+                        (DISCOVERY_MULTICAST_ADDR, port),
+                        ("255.255.255.255", port),
+                    ],
                 )
+            )
     if not sockets:
         return None
 

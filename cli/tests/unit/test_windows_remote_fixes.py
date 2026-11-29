@@ -117,3 +117,24 @@ def test_serve_plan_community_includes_metrics_flag(tmp_path, monkeypatch):
     )
     plan = serve_plan.prepare(req)
     assert "--metrics" in plan["argv"]
+
+
+def test_llama_cpp_backend_inference_and_cpu_launch_args(monkeypatch):
+    from inferyard.config.local_engines.candidate import _infer_llama_cpp_backend
+    from inferyard.config.local_engines.launch import startup
+
+    monkeypatch.setattr(
+        "inferyard.platforms.device_preflight.nvidia_snapshot",
+        lambda: {"status": "observed", "devices": [{"name": "RTX 4060"}]},
+    )
+    assert _infer_llama_cpp_backend(["-m", "m.gguf", "-ngl", "0"], "Windows") == "cpu"
+    assert _infer_llama_cpp_backend(["-m", "m.gguf", "-ngl", "999"], "Windows") == "cuda"
+    assert _infer_llama_cpp_backend(["-m", "m.gguf", "--n-gpu-layers=99"], "Linux") == "cuda"
+    assert _infer_llama_cpp_backend(["-m", "m.gguf", "-ngl", "0"], "Darwin") == "metal"
+
+    inst = {"family": "llama-cpp", "working_directory": "/tmp"}
+    cpu_args, _ = startup(inst, "/tmp/m.gguf", "m", 2048, 48857, backend="cpu")
+    assert cpu_args[cpu_args.index("-ngl") + 1] == "0"
+    cuda_args, _ = startup(inst, "/tmp/m.gguf", "m", 2048, 48857, backend="cuda")
+    assert cuda_args[cuda_args.index("-ngl") + 1] == "99"
+

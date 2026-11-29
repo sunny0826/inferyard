@@ -204,6 +204,28 @@ def _model_kind(model: Path) -> str:
     raise PreparationError("local_engine_model_unreadable")
 
 
+def _infer_llama_cpp_backend(args: list[str], system: str) -> str:
+    if system == "Darwin":
+        return "metal"
+    ngl_value: str | None = None
+    for idx, arg in enumerate(args):
+        if arg in ("-ngl", "--n-gpu-layers") and idx + 1 < len(args):
+            ngl_value = args[idx + 1]
+        elif arg.startswith("--n-gpu-layers="):
+            ngl_value = arg.split("=", 1)[1]
+    if ngl_value is None or ngl_value.strip().lower() in ("0", "none"):
+        return "cpu"
+    from inferyard.platforms.device_gpu import amd_linux_snapshot, amd_windows_snapshot
+    from inferyard.platforms.device_preflight import nvidia_snapshot
+
+    if nvidia_snapshot().get("status") == "observed":
+        return "cuda"
+    amd = amd_windows_snapshot() if system == "Windows" else amd_linux_snapshot()
+    if amd.get("status") == "observed":
+        return "hip"
+    return "cpu"
+
+
 def create(request):
     if request.model_path is None or request.output_root is None:
         raise PreparationError("local_engine_explicit_model_and_results_required")
@@ -305,6 +327,8 @@ def create(request):
             polystrata_config_path = adopted_ps_path
             polystrata_config_sha256 = adopted_ps_sha
             derived_polystrata_config = None
+        elif family == "llama-cpp" and system != "Darwin":
+            backend = _infer_llama_cpp_backend(args, system)
 
     model_kind = _model_kind(model)
     display_name, raw_template = template(model, fallback_tokenizer=fallback_tokenizer)
@@ -321,6 +345,7 @@ def create(request):
             port,
             request.server_pid,
             polystrata_config=polystrata_config_path,
+            backend=backend,
         )
     engine_section = {
         "adapter": "local_openai_v1",
