@@ -1,0 +1,140 @@
+import asyncio
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from inferyard.node import cli_upgrade
+from inferyard.node.agent import NodeAgent
+from inferyard.node.rpc import NodeRPC, RPCError
+
+
+class _Supervisor:
+    def __init__(self, status=None):
+        self.status = status
+
+    def list(self):
+        return [{"service_id": "s", "status": self.status}] if self.status else []
+
+
+class _Jobs:
+    def __init__(self, active=False):
+        self.active = active
+
+    def has_active_jobs(self):
+        return self.active
+
+
+def _runner(tool_dir: Path, calls: list, *, fail: str | None = None):
+    def run(cmd, **kwargs):
+        calls.append((cmd, kwargs["env"]))
+        if cmd[1:3] == ["tool", "dir"]:
+            return subprocess.CompletedProcess(cmd, 0, f"{tool_dir}\n", "")
+        if fail is not None:
+            raise subprocess.CalledProcessError(1, cmd, stderr=f"resolving\n{fail}\n")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    return run
+
+
+def test_upgrade_installs_target_version_with_hub_index_and_proxy(tmp_path, monkeypatch):
+    monkeypatch.setattr(sys, "prefix", str(tmp_path / "inferyard"))
+    calls = []
+    result = cli_upgrade.upgrade_cli(
+        {"version": "0.0.28", "index_url": "http://192.168.6.120:9000/simple", "proxy_origin": "http://127.0.0.1:7890"},
+        runner=_runner(tmp_path, calls),
+        uv_finder=lambda: "/usr/bin/uv",
+    )
+    assert result == {"state": "restarting", "version": "0.0.28"}
+    install, env = calls[-1]
+    assert install == ["/usr/bin/uv", "tool", "install", "--python", "3.15", "--upgrade", "inferyard==0.0.28"]
+    assert env["UV_DEFAULT_INDEX"] == "http://192.168.6.120:9000/simple"
+    assert env["HTTPS_PROXY"] == env["HTTP_PROXY"] == "http://127.0.0.1:7890"
+
+
+def test_upgrade_refuses_agents_outside_the_uv_tool_env(tmp_path, monkeypatch):
+    monkeypatch.setattr(sys, "prefix", str(tmp_path / "venv"))
+    calls = []
+    with pytest.raises(RPCError) as failure:
+        cli_upgrade.upgrade_cli({"version": "0.0.28"}, runner=_runner(tmp_path, calls), uv_finder=lambda: "uv")
+    assert failure.value.code == "cli_upgrade_unsupported"
+    assert all(cmd[1] != "install" for cmd, _ in calls)
+
+
+def test_upgrade_failure_reports_uv_error_and_rejects_bad_input(tmp_path, monkeypatch):
+    monkeypatch.setattr(sys, "prefix", str(tmp_path / "inferyard"))
+    with pytest.raises(RPCError) as failure:
+        cli_upgrade.upgrade_cli(
+            {"version": "9.9.9"},
+            runner=_runner(tmp_path, [], fail="No solution found for inferyard==9.9.9"),
+            uv_finder=lambda: "uv",
+        )
+    assert (failure.value.code, failure.value.message) == (
+        "cli_upgrade_failed",
+        "No solution found for inferyard==9.9.9",
+    )
+    with pytest.raises(RPCError) as missing:
+        cli_upgrade.upgrade_cli({"version": "0.0.28"}, uv_finder=lambda: None)
+    assert (missing.value.code, missing.value.message) == ("cli_upgrade_failed", "uv_not_found")
+    for bad in ({"version": "--index-url=x"}, {"version": "1.0", "index_url": "file:///tmp"}):
+        with pytest.raises(ValueError):
+            cli_upgrade.upgrade_cli(bad, uv_finder=lambda: "uv")
+
+
+@pytest.mark.parametrize(("supervisor", "jobs"), [(_Supervisor("running"), _Jobs()), (_Supervisor(), _Jobs(True))])
+def test_upgrade_rpc_rejects_busy_nodes(tmp_path, monkeypatch, supervisor, jobs):
+    monkeypatch.setattr(cli_upgrade, "upgrade_cli", lambda _params: pytest.fail("must not upgrade"))
+    rpc = NodeRPC(tmp_path, supervisor, jobs)
+    with pytest.raises(RPCError) as busy:
+        asyncio.run(rpc.call("node.cli_upgrade", {"version": "0.0.28"}))
+    assert busy.value.code == "run_active"
+    assert rpc.restart_requested is False
+
+
+def test_agent_stops_after_answering_a_successful_upgrade(tmp_path, monkeypatch):
+    monkeypatch.setattr("inferyard.node.agent.load_config", lambda _: {"hub_addrs": ["localhost:1"]})
+    monkeypatch.setattr(cli_upgrade, "upgrade_cli", lambda params: {"state": "restarting", "version": params["version"]})
+
+    class Writer:
+        def __init__(self):
+            self.frames, self.closed = [], False
+
+        def write(self, data):
+            self.frames.append(data)
+
+        async def drain(self):
+            return None
+
+        def close(self):
+            self.closed = True
+
+    async def run():
+        agent = NodeAgent(tmp_path)
+        writer = Writer()
+        agent.writer = writer
+        try:
+            await agent._answer({"id": "1", "method": "node.cli_upgrade", "params": {"version": "0.0.28"}})
+            assert b'"ok": true' in writer.frames[-1] or b'"ok":true' in writer.frames[-1]
+            assert agent.stopping and writer.closed and agent.rpc.restart_requested
+        finally:
+            await agent.close()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("restart", [False, True])
+def test_agent_run_reexecs_itself_only_after_upgrade(tmp_path, monkeypatch, restart):
+    from inferyard.application import dispatcher
+    from inferyard.application.types import CommandRequest
+
+    async def fake_run_agent(_state_dir, hubs=None):
+        return restart
+
+    execs = []
+    monkeypatch.setattr("inferyard.node.agent.run_agent", fake_run_agent)
+    monkeypatch.setattr(dispatcher.os, "execv", lambda path, argv: execs.append((path, argv)))
+    monkeypatch.setattr(sys, "orig_argv", [sys.executable, "-m", "inferyard", "agent", "run"])
+    request = CommandRequest("agent run", state_dir=tmp_path)
+    dispatcher.execute(request)
+    assert execs == ([(sys.executable, [sys.executable, "-m", "inferyard", "agent", "run"])] if restart else [])

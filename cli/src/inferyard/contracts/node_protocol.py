@@ -35,6 +35,7 @@ METHOD_NODE_DOWNLOAD_START = "node.download_start"
 METHOD_NODE_DOWNLOAD_LIST = "node.download_list"
 METHOD_NODE_DOWNLOAD_CANCEL = "node.download_cancel"
 METHOD_NODE_ASSET_DELETE = "node.asset_delete"
+METHOD_NODE_CLI_UPGRADE = "node.cli_upgrade"
 
 METHOD_SERVICE_LIST = "service.list"
 METHOD_SERVICE_START = "service.start"

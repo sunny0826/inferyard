@@ -37,6 +37,7 @@ const (
 	MethodNodeDownloadList   = "node.download_list"
 	MethodNodeDownloadCancel = "node.download_cancel"
 	MethodNodeAssetDelete    = "node.asset_delete"
+	MethodNodeCLIUpgrade     = "node.cli_upgrade"
 
 	MethodServiceList  = "service.list"
 	MethodServiceStart = "service.start"

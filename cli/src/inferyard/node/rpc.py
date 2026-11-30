@@ -97,6 +97,7 @@ class NodeRPC:
         self.workspace.mkdir(parents=True, exist_ok=True)
         self.model_roots = ModelRoots(state_dir, self.workspace)
         self.downloads = downloads
+        self.restart_requested = False
 
     def _download_manager(self) -> NodeDownloadManager:
         if self.downloads is None:
@@ -146,6 +147,13 @@ class NodeRPC:
             return await self._device_check(params)
         if method == protocol.METHOD_NODE_ASSETS_SCAN:
             return await self._assets_scan(params)
+        if method == protocol.METHOD_NODE_CLI_UPGRADE:
+            from inferyard.node.cli_upgrade import upgrade_cli
+
+            self._require_idle()
+            result = await asyncio.to_thread(upgrade_cli, params)
+            self.restart_requested = True
+            return result
         if method == protocol.METHOD_SERVICE_LIST:
             return {"services": self.supervisor.list()}
         if method == protocol.METHOD_SERVICE_START:
@@ -272,6 +280,14 @@ class NodeRPC:
                     if unit != resolved:
                         item["delete_path"] = str(unit)
         return merged
+
+    def _require_idle(self) -> None:
+        if getattr(self.jobs, "has_active_jobs", lambda: False)():
+            raise RPCError("run_active", "benchmark run is active on this node")
+        if any(r.get("status") in ("starting", "running") for r in self.supervisor.list()):
+            raise RPCError("run_active", "model service is running on this node")
+        if any(d.get("finished_at") is None for d in self._download_manager().list()):
+            raise RPCError("run_active", "download is active on this node")
 
     def _model_scan_roots(self, params: dict) -> list[Path]:
         if "models_roots" in params:

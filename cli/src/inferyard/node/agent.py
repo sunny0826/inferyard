@@ -130,6 +130,10 @@ class NodeAgent:
             }
         try:
             await self._send(response)
+            if self.rpc.restart_requested:
+                self.stopping = True
+                if self.writer is not None:
+                    self.writer.close()
         except ValueError as exc:
             fallback = {
                 "id": request_id,
@@ -197,9 +201,10 @@ class NodeAgent:
         await self.supervisor.close()
 
 
-async def run_agent(state_dir: Path, hubs=None) -> None:
+async def run_agent(state_dir: Path, hubs=None) -> bool:
     agent = NodeAgent(state_dir, hubs=hubs)
     try:
         await agent.run()
     finally:
         await agent.close()
+    return agent.rpc.restart_requested
