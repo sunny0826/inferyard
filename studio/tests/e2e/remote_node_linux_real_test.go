@@ -73,7 +73,7 @@ func TestRemoteNodeLinuxReal(t *testing.T) {
 		_ = svc.Shutdown(ctx)
 	})
 
-	run := &linuxRealRun{t: t, svc: svc, dir: dir, evidence: map[string]any{"hub_version": core.Version}}
+	run := &linuxRealRun{t: t, svc: svc, dir: dir, evidence: map[string]any{"hub_version": core.Version}, failures: []string{}}
 	defer run.writeEvidence()
 	run.pair(port)
 	run.device()
@@ -95,6 +95,11 @@ func (r *linuxRealRun) fail(format string, args ...any) {
 	r.t.Log("E2E_FAIL: " + msg)
 }
 
+func (r *linuxRealRun) fatal(format string, args ...any) {
+	r.fail(format, args...)
+	r.t.FailNow()
+}
+
 func (r *linuxRealRun) writeEvidence() {
 	r.evidence["failures"] = r.failures
 	raw, err := json.MarshalIndent(r.evidence, "", "  ")
@@ -110,7 +115,7 @@ func (r *linuxRealRun) pair(port string) {
 	t := r.t
 	session, apiErr := r.svc.StartNodePairing(context.Background(), remote.PairingSessionOptions{TTL: 30 * time.Minute})
 	if apiErr != nil {
-		t.Fatalf("StartNodePairing: %+v", apiErr)
+		r.fatal("StartNodePairing: %+v", apiErr)
 	}
 	var hubs []string
 	for _, cand := range session.Candidates {
@@ -121,7 +126,7 @@ func (r *linuxRealRun) pair(port string) {
 	ready := map[string]any{"code": session.Code, "ca_sha256": session.CASha256, "hubs": hubs, "expires_at": session.ExpiresAt}
 	raw, _ := json.MarshalIndent(ready, "", "  ")
 	if err := os.WriteFile(filepath.Join(r.dir, "ready.json"), append(raw, '\n'), 0o600); err != nil {
-		t.Fatal(err)
+		r.fatal("write ready.json: %v", err)
 	}
 	t.Logf("E2E_READY:%s", raw)
 
@@ -135,14 +140,17 @@ func (r *linuxRealRun) pair(port string) {
 		time.Sleep(200 * time.Millisecond)
 	}
 	if request.RequestID == "" {
-		t.Fatalf("no pairing request within %s", timeout)
+		r.fatal("no pairing request within %s", timeout)
 	}
 	r.record("pairing_request", request)
+	if !strings.HasPrefix(request.Platform, "linux/") {
+		r.fatal("pairing request from %s (%s), want a linux node", request.Hostname, request.Platform)
+	}
 	creds, apiErr := r.svc.DecideNodePairing(remote.PairingDecision{
 		RequestID: request.RequestID, Option: remote.PairingApprove, DisplayName: "Linux-Real-E2E",
 	})
 	if apiErr != nil {
-		t.Fatalf("DecideNodePairing: %+v", apiErr)
+		r.fatal("DecideNodePairing: %+v", apiErr)
 	}
 	r.nodeID = creds.NodeID
 	for time.Now().Before(deadline) {
@@ -152,7 +160,7 @@ func (r *linuxRealRun) pair(port string) {
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
-	t.Fatalf("node %s did not come online within %s", r.nodeID, timeout)
+	r.fatal("node %s did not come online within %s", r.nodeID, timeout)
 }
 
 func (r *linuxRealRun) device() {
@@ -218,8 +226,13 @@ func (r *linuxRealRun) installEngine(family core.EngineFamilyCatalog, release co
 		Family: family.ID, ReleaseID: release.ID, BuildID: build.ID, TargetPlatform: platform,
 		InstallMode: string(build.AcquireMode),
 	}
-	if family.ID == "llama-cpp" && strings.HasPrefix(platform, "linux/") {
-		req.OutName = family.ID + "-" + release.ID + "-cpu"
+	if family.ID == "llama-cpp" {
+		variant := strings.ToLower(build.Variant + " " + build.Profile)
+		if strings.Contains(variant, "cuda") {
+			req.OutName = family.ID + "-" + release.ID + "-cuda"
+		} else if platform == "linux/amd64" {
+			req.OutName = family.ID + "-" + release.ID + "-cpu"
+		}
 	}
 	started := time.Now()
 	task, apiErr := r.svc.StartNodeDownload(context.Background(), r.nodeID, req)
@@ -237,12 +250,31 @@ func (r *linuxRealRun) installEngine(family core.EngineFamilyCatalog, release co
 			if dl.TaskID != task.TaskID || (dl.State != "done" && dl.State != "failed" && dl.State != "cancelled") {
 				continue
 			}
+			result := map[string]any{"task": dl, "seconds": int(time.Since(started).Seconds())}
 			if dl.State != "done" {
 				r.fail("engine %s/%s ended %s: %+v", family.ID, build.ID, dl.State, dl.Error)
+				return result
 			}
-			return map[string]any{"task": dl, "seconds": int(time.Since(started).Seconds())}
+			result["registered"] = r.engineRegistered(dl.OutPath)
+			if result["registered"] == "" {
+				r.fail("engine %s/%s done but %q missing from node engines", family.ID, build.ID, dl.OutPath)
+			}
+			return result
 		}
 	}
 	r.fail("engine %s/%s install timed out after %s", family.ID, build.ID, timeout)
-	return map[string]any{"task_id": task.TaskID, "timeout": timeout.String()}
+	cancelled, apiErr := r.svc.CancelNodeDownload(context.Background(), r.nodeID, task.TaskID)
+	return map[string]any{"task_id": task.TaskID, "timeout": timeout.String(), "cancel": cancelled, "cancel_error": apiErr}
+}
+
+func (r *linuxRealRun) engineRegistered(outPath string) string {
+	if strings.TrimSpace(outPath) == "" {
+		return ""
+	}
+	for _, engine := range r.recordAssets("assets_after_" + filepath.Base(outPath)).Engines {
+		if strings.HasPrefix(engine.Path, outPath) || strings.HasPrefix(engine.DeletePath, outPath) {
+			return engine.Name
+		}
+	}
+	return ""
 }
