@@ -23,7 +23,8 @@ func (s *viewState) libraryHardwareCard(c *ui.Context, isRemote bool, node core.
 		}
 	}
 
-	badges := libraryHardwareBadges(isRemote && !node.Online, registryTaskAssets(reg))
+	scanned := !isRemote || node.AssetsSnapshot.Parsed != nil
+	badges := libraryHardwareBadges(isRemote && !node.Online, scanned, registryTaskAssets(reg))
 
 	applyMaterial(c, ui.Column(c.Key("library-hw-card")).FillWidth().Padding(t.Card.Padding).Gap(t.Density.Row), materialCard).Radius(t.Radius.Surface).Children(func() {
 		studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
@@ -126,16 +127,19 @@ type hardwareBadge struct {
 	tab         int
 }
 
-func libraryHardwareBadges(offline bool, assets taskAssets) []hardwareBadge {
+func libraryHardwareBadges(offline, scanned bool, assets taskAssets) []hardwareBadge {
 	if offline {
 		return []hardwareBadge{{key: "nodes.lib.hw_cached", kind: stateNeutral}}
+	}
+	if !scanned {
+		return nil
 	}
 	var badges []hardwareBadge
 	if !assets.engine {
 		badges = append(badges, hardwareBadge{key: "library.hw.missing_engine", action: "library.hw.go_engines", kind: stateWarning, tab: libraryTabEngines})
 	}
 	if !assets.model {
-		badges = append(badges, hardwareBadge{key: "library.hw.missing_model", action: "library.hw.go_models", kind: stateWarning, tab: libraryTabRecommended})
+		badges = append(badges, hardwareBadge{key: "library.hw.missing_model", action: "library.hw.go_models", kind: stateWarning, tab: libraryTabModels})
 	}
 	if len(badges) == 0 {
 		return []hardwareBadge{{key: "library.hw.ready", kind: stateSuccess}}

@@ -139,6 +139,7 @@ func deviceHardware(c *ui.Context, hw deviceObject) {
 
 func deviceHardwareRows(c *ui.Context, hw deviceObject) {
 	deviceRow(c, tr(c, "device.hardware.cpu"), trf(c, "device.hardware.cpu_value", "model", deviceMeasurementFor(c, hw, "cpu_model", false), "cores", deviceMeasurementFor(c, hw, "logical_cpus", false)))
+	deviceRow(c, tr(c, "device.hardware.physical_cores"), deviceMeasurementFor(c, hw, "physical_cpus", false))
 	memory := trf(c, "device.hardware.memory_value", "total", deviceMeasurementFor(c, hw, "memory_total_bytes", true), "available", deviceMeasurementFor(c, hw, "memory_available_bytes", true))
 	deviceRow(c, tr(c, "device.hardware.memory"), memory)
 	gpu := hw.object("gpu")
