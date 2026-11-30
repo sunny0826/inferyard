@@ -39,7 +39,7 @@ def _single_gguf_entry(target, *, expected_count=None, expected_index=None):
     if file_stamp(resolved.stat()) != before:
         raise PreflightError("engine_fit_model_changed_during_stat")
     entry_name = target.name if expected_count is not None else resolved.name
-    return resolved, {"path": entry_name, "size": size}, count, index
+    return resolved, {"path": entry_name, "size": size, "mtime_ns": st.st_mtime_ns}, count, index
 
 
 def _multi_shard_gguf_entries(root, total):

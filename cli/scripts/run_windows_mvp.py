@@ -20,6 +20,7 @@ from inferyard.platforms.identity import (
     memory_available,
     process_start_ticks,
     resolve_loopback_origin,
+    stat_file,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -125,8 +126,8 @@ def operate(config_path, out, *, formal=False, max_wall_seconds=1800):
         if match is None:
             raise ValueError("explicit_cuda_device_required")
         gpu_index = int(match[1])
+    stat_file(Path(config["model"]["local_path"]))
     for section, field, digest_field in (
-        ("model", "local_path", "sha256"),
         ("engine", "binary_path", "binary_sha256"),
         ("model", "template_path", "template_sha256"),
     ):

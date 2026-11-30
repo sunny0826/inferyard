@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -96,28 +97,28 @@ func (s *Service) StartContextSpeed(req StartContextSpeedRequest) (RunTask, *Api
 
 func terminalEngine(state string) bool { return state == "stopped" || state == "failed" }
 
-func (s *Service) speedCommand(ctx context.Context, t *runEntry, args ...string) *ApiError {
+func (s *Service) speedCommandResult(ctx context.Context, t *runEntry, args ...string) (inferyard.CommandResult, *ApiError) {
 	if ctx.Err() != nil {
-		return Err("cancelled")
+		return inferyard.CommandResult{}, Err("cancelled")
 	}
 	for i, arg := range args {
 		if arg == "--out" && i+1 < len(args) {
 			w := workspaceRoot(s.userSettings())
 			if w == nil {
-				return Err("settings_incomplete")
+				return inferyard.CommandResult{}, Err("settings_incomplete")
 			}
 			path, e := Resolve(*w, args[i+1])
 			if e != nil || path != filepath.Clean(args[i+1]) {
-				return Err("output_root_outside_workspace")
+				return inferyard.CommandResult{}, Err("output_root_outside_workspace")
 			}
 		}
 	}
 	out, err := s.exec(ctx, t.binary, args...)
 	if ctx.Err() != nil {
-		return Err("cancelled")
+		return inferyard.CommandResult{}, Err("cancelled")
 	}
 	if err != nil {
-		return Err("cli_error")
+		return inferyard.CommandResult{}, Err("cli_error")
 	}
 	if out.ExitCode != 0 {
 		failure := exitError(out, nil)
@@ -130,12 +131,18 @@ func (s *Service) speedCommand(ctx context.Context, t *runEntry, args ...string)
 				break
 			}
 		}
-		return failure
+		return inferyard.CommandResult{}, failure
 	}
-	if _, err := inferyard.Parse(out.Stdout); err != nil {
-		return Err("cli_error")
+	parsed, err := inferyard.Parse(out.Stdout)
+	if err != nil {
+		return inferyard.CommandResult{}, Err("cli_error")
 	}
-	return nil
+	return parsed, nil
+}
+
+func (s *Service) speedCommand(ctx context.Context, t *runEntry, args ...string) *ApiError {
+	_, err := s.speedCommandResult(ctx, t, args...)
+	return err
 }
 
 func (s *Service) speedStage(t *runEntry, stage string) {
@@ -155,19 +162,35 @@ func (s *Service) prepareContextSpeed(ctx context.Context, t *runEntry, req Star
 		return Conflict("output_exists")
 	}
 	candidate := filepath.Join(ops, "candidates", "selected")
-	if err := os.MkdirAll(filepath.Dir(candidate), 0700); err != nil {
-		return Err("internal_error")
+	bound := filepath.Join(ops, "bound", "selected")
+	for _, dir := range []string{filepath.Dir(candidate), filepath.Dir(bound)} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			return Err("internal_error")
+		}
 	}
 	args := []string{"config", "create", "--profile", "context-speed", "--context-size", strconv.Itoa(req.Context), "--model", model, "--bundle", inferyard.ContextSpeedBundleID, "--results", t.root, "--out", candidate}
 	args, e = s.candidateEngineArgs(args, req.Engine, runtime.GOOS)
 	if e != nil {
 		return e
 	}
-	if e := s.speedCommand(ctx, t, args...); e != nil {
+	created, e := s.speedCommandResult(ctx, t, args...)
+	if e != nil {
 		return e
 	}
 	s.speedStage(t, "binding")
-	engine, e := s.startCandidateEngine(candidate, EngineOriginContextSpeed)
+	var createDetails struct {
+		Description json.RawMessage `json:"description"`
+	}
+	var engine EngineState
+	if json.Unmarshal(created.Details, &createDetails) == nil && len(createDetails.Description) > 0 {
+		desc, descErr := inferyard.ParseCandidateDescriptionDetails(createDetails.Description)
+		if descErr != nil {
+			return Err("cli_error")
+		}
+		engine, e = s.startFromStartup(startupFromDescription(desc), EngineOriginContextSpeed, candidate)
+	} else {
+		engine, e = s.startCandidateEngine(candidate, EngineOriginContextSpeed)
+	}
 	if e != nil {
 		return e
 	}
@@ -185,7 +208,6 @@ func (s *Service) prepareContextSpeed(ctx context.Context, t *runEntry, req Star
 		}
 		return Err("engine_start_failed")
 	}
-	bound := filepath.Join(ops, "bound", "selected")
 	bind, e := BindArgs(filepath.Join(candidate, "candidate.toml"), bound, engine.Pid, engine.Endpoint)
 	if e != nil {
 		return e

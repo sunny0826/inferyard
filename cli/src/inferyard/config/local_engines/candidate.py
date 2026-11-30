@@ -254,7 +254,7 @@ def create(request):
     prepared_candidates: list[dict] = []
     first_details: dict | None = None
 
-    for bundle_resolved, bundle, out in targets:
+    for bundle_resolved, bundle, out, bundle_raw in targets:
         polystrata_config_path = None
         polystrata_config_sha256 = None
         derived_polystrata_config = None
@@ -443,7 +443,14 @@ def create(request):
             except PreflightError as exc:
                 raise PreparationError(str(exc)) from exc
         content = render(config)
-        output = NewDirectory(out, (engine_locator, model_input, bundle_resolved))
+        dir_inputs = (
+            (engine_locator, model_input)
+            if bundle_raw is not None
+            else (engine_locator, model_input, bundle_resolved)
+        )
+        output = NewDirectory(out, dir_inputs)
+        if bundle_raw is not None:
+            output.write(bundle_resolved.name, bundle_raw)
         output.write("installation.json", runtime_bytes)
         output.write("chat-template.jinja", raw_template)
         if derived_polystrata_config is not None:

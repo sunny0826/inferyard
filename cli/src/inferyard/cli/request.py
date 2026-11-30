@@ -22,6 +22,12 @@ def _comparison_experiment_id(values: dict[str, JSONValue]) -> None:
         raise ArgumentError("--experiment-id must be nonempty")
 
 
+def _normalize_bundle_arg(path: Path, preserve_links: bool) -> Path:
+    if not path.is_absolute() and path.parent == Path(".") and not path.exists():
+        return path
+    return path.absolute() if preserve_links else path.resolve()
+
+
 def _normalize_path_collections(
     options: dict[str, JSONValue], preserve_links: bool
 ) -> None:
@@ -35,11 +41,16 @@ def _normalize_path_collections(
         "right_runs",
         "left_configs",
         "right_configs",
+        "out_paths",
     ):
         if options.get(key):
             options[key] = [
                 path.absolute() if preserve_links else path.resolve() for path in options[key]
             ]
+    if options.get("bundle_paths"):
+        options["bundle_paths"] = [
+            _normalize_bundle_arg(path, preserve_links) for path in options["bundle_paths"]
+        ]
 
 
 def build_request(
@@ -230,13 +241,26 @@ def build_request(
         or args.command.startswith("engine-fit ")
     )
     if args.command == "config create" and options.get("workspace") is not None:
+        ws = options["workspace"]
         bundle = options["bundle_path"]
         if not bundle.is_absolute() and bundle.parent == Path("."):
-            candidate_bundle = options["workspace"] / "bundles" / (bundle.name + ".json")
+            candidate_bundle = ws / "bundles" / (bundle.name + ".json")
             if not bundle.suffix or candidate_bundle.is_file():
                 options["bundle_path"] = candidate_bundle
+        if options.get("bundle_paths"):
+            resolved_list = []
+            for item in options["bundle_paths"]:
+                if not item.is_absolute() and item.parent == Path("."):
+                    cand = ws / "bundles" / (item.name + ".json")
+                    if not item.suffix or cand.is_file():
+                        item = cand
+                resolved_list.append(item)
+            options["bundle_paths"] = resolved_list
     for key, value in options.items():
         if isinstance(value, Path):
-            options[key] = value.absolute() if preserve_links else value.resolve()
+            if key == "bundle_path" and args.command == "config create":
+                options[key] = _normalize_bundle_arg(value, preserve_links)
+            else:
+                options[key] = value.absolute() if preserve_links else value.resolve()
     _normalize_path_collections(options, preserve_links)
     return CommandRequest(args.command, config=config, **options)

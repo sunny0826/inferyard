@@ -35,7 +35,7 @@ CONFIG = obj(
         ),
         "engine": obj(
             {
-                "adapter": enum("prism_llama_server_v1", "llama_cpp_b11146_v1", "kvmem", "ninfer"),
+                "adapter": enum("prism_llama_server_v1", "llama_cpp_b11146_v1"),
                 "release": LABEL,
                 "binary_path": LABEL,
                 "binary_sha256": HASH,
@@ -156,7 +156,6 @@ CONFIG["properties"]["model"]["properties"].update(
     {
         "kind": enum("gguf", "ninfer"),
         "bytes": POS,
-        "sha256": HASH,
         "component_ledger_path": LABEL,
         "component_ledger_sha256": HASH,
     }
@@ -180,6 +179,13 @@ CONFIG["properties"]["engine"]["properties"].update(
     }
 )
 
+LAB_CONFIG = deepcopy(CONFIG)
+LAB_CONFIG["properties"]["engine"]["properties"]["adapter"] = enum("kvmem", "ninfer")
+LAB_CONFIG["properties"]["model"]["properties"]["sha256"] = HASH
+LAB_CONFIG["properties"]["model"]["required"] = list(
+    dict.fromkeys([*LAB_CONFIG["properties"]["model"]["required"], "kind", "bytes", "sha256"])
+)
+
 CONFIG_DEFAULTS = {
     "execution": {
         "concurrency": 1,
@@ -201,11 +207,19 @@ CONFIG_DEFAULTS = {
     "evidence": {"parameter_evidence": [], "service_evidence": []},
     "output": {"min_disk_bytes": 5 * 1024**3, "min_available_memory_bytes": 8 * 1024**3},
 }
-CONFIG_INPUT = deepcopy(CONFIG)
-for _section, _defaults in CONFIG_DEFAULTS.items():
-    _spec = CONFIG_INPUT["properties"][_section]
-    for _key, _value in _defaults.items():
-        _spec["required"].remove(_key)
-        _spec["properties"][_key]["default"] = deepcopy(_value)
-    if not _spec["required"]:
-        CONFIG_INPUT["required"].remove(_section)
+
+
+def _make_config_input(base_schema):
+    out_spec = deepcopy(base_schema)
+    for section, defaults in CONFIG_DEFAULTS.items():
+        spec = out_spec["properties"][section]
+        for key, value in defaults.items():
+            spec["required"].remove(key)
+            spec["properties"][key]["default"] = deepcopy(value)
+        if not spec["required"]:
+            out_spec["required"].remove(section)
+    return out_spec
+
+
+CONFIG_INPUT = _make_config_input(CONFIG)
+LAB_CONFIG_INPUT = _make_config_input(LAB_CONFIG)

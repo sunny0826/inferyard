@@ -262,6 +262,8 @@ def create(request):
     candidate = output.write("candidate.toml", content.encode())
     if load_config(candidate).config.to_dict() != config:
         raise PreparationError("serialization_mismatch", 4)
+    from inferyard.config.local_engines.description_legacy import describe as describe_legacy
+
     details = {
         **base_details(output.path),
         "candidate": str(candidate),
@@ -273,6 +275,7 @@ def create(request):
         "engine_sha256": engine.sha256,
         "mode": selected["mode"],
         "preparation": str(output.path / "preparation.json"),
+        "description": describe_legacy(config),
     }
     if request.preflight is not None:
         details["device_preflight"] = str(request.preflight.resolve())

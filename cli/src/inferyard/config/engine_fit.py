@@ -133,7 +133,7 @@ def validate_plan(plan):
     _require(isinstance(files, list) and files, "model.files")
     names = []
     for entry in files:
-        _keys(entry, "path size", "model.file")
+        _keys(entry, "path size mtime_ns", "model.file")
         name = entry["path"]
         _require(
             isinstance(name, str)
@@ -143,7 +143,10 @@ def validate_plan(plan):
             and all(p not in ("", ".", "..") for p in name.split("/")),
             "model.file.path",
         )
-        _require(_integer(entry["size"], 0, 2**63 - 1), "model.file")
+        _require(
+            _integer(entry["size"], 0, 2**63 - 1) and _integer(entry["mtime_ns"], 0, 2**63 - 1),
+            "model.file",
+        )
         names.append(name)
     _require(names == sorted(set(names)), "model.files")
     if modern and model["kind"] == "gguf":

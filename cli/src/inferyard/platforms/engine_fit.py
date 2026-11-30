@@ -122,7 +122,7 @@ def model_manifest(path: Path, *, definition=None) -> dict:
                 raise PreflightError("engine_fit_model_definition_unknown")
         before = inventory(root)
         files = [
-            {"path": relative, "size": target[3]}
+            {"path": relative, "size": target[3], "mtime_ns": target[4]}
             for relative, (_, target) in sorted(before.items())
             if stat.S_ISREG(target[2])
         ]

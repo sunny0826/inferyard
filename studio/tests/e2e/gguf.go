@@ -6,6 +6,10 @@ import (
 )
 
 func fakeGGUF() []byte {
+	return fakeGGUFWithContext(fakeNCtx)
+}
+
+func fakeGGUFWithContext(ctxLen uint32) []byte {
 	var buf bytes.Buffer
 	buf.WriteString("GGUF")
 	_ = binary.Write(&buf, binary.LittleEndian, uint32(3))
@@ -19,7 +23,7 @@ func fakeGGUF() []byte {
 		{"general.name", 8, DisplayName, 0},
 		{"general.architecture", 8, "llama", 0},
 		{"general.file_type", 4, "", 0},
-		{"llama.context_length", 4, "", fakeNCtx},
+		{"llama.context_length", 4, "", ctxLen},
 		{"tokenizer.chat_template", 8, "{{ messages }}", 0},
 	}
 	_ = binary.Write(&buf, binary.LittleEndian, uint64(len(kvs)))

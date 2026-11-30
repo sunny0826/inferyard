@@ -338,6 +338,7 @@ def static_preflight(
                 manifest = strict_json_loads(manifest_path.read_text())
                 if not isinstance(manifest, dict) or not manifest:
                     raise PreflightError("invalid_library_manifest")
+                engine_bin = Path(config["engine"]["binary_path"])
                 for filename, digest in manifest.items():
                     if (
                         Path(filename).name != filename
@@ -345,17 +346,12 @@ def static_preflight(
                         or len(digest) != 64
                     ):
                         raise PreflightError("invalid_library_manifest")
-                    lib_id = stat_file(Path(config["engine"]["binary_path"]).parent / filename)
-                    identities.append(
-                        FileIdentity(
-                            lib_id.path,
-                            digest,
-                            lib_id.size,
-                            lib_id.device,
-                            lib_id.inode,
-                            lib_id.mtime_ns,
-                        )
-                    )
+                    lib_path = engine_bin.parent / filename
+                    if lib_path.resolve() == Path(identities[1].path):
+                        if digest != identities[1].sha256:
+                            raise PreflightError("identity_hash_mismatch")
+                        continue
+                    identities.append(stat_file(lib_path))
             except (OSError, ContractError) as exc:
                 raise PreflightError("library_manifest_unreadable") from exc
     if not is_local(config):

@@ -93,7 +93,14 @@ def test_config_create_batches_multiple_bundles_without_model_sha256(
         "48899",
     ]
     for b in bundle_names:
-        args.extend(["--bundle", str(ws / "bundles" / f"{b}.json"), "--out", str(ws / "candidates" / b)])
+        args.extend(
+            [
+                "--bundle",
+                b if b != "zh-smoke" else str(ws / "bundles" / f"{b}.json"),
+                "--out",
+                str(ws / "candidates" / b),
+            ]
+        )
 
     code, res = invoke(capsys, args)
     assert code == 0, res
@@ -152,6 +159,7 @@ def test_bounded_model_discovery_and_engine_fit_skip_weight_hashing(tmp_path, ca
     saved_gguf = json.loads((plan_gguf / "plan.json").read_text(encoding="utf-8"))
     assert "sha256" not in saved_gguf["model"]
     assert "sha256" not in saved_gguf["model"]["files"][0]
+    assert isinstance(saved_gguf["model"]["files"][0]["mtime_ns"], int)
 
     dir_model = tmp_path / "dir-model"
     dir_model.mkdir()

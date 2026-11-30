@@ -358,7 +358,16 @@ def validate_document(kind: str, data: Any) -> None:
     if kind in ("config", "config_input"):
         from inferyard.contracts.engine_profiles import is_local
 
-        spec = spec["oneOf"][int(is_local(data))]
+        if is_local(data):
+            spec = spec["oneOf"][2]
+        elif (
+            isinstance(data, dict)
+            and isinstance(data.get("engine"), dict)
+            and data["engine"].get("adapter") in ("kvmem", "ninfer")
+        ):
+            spec = spec["oneOf"][1]
+        else:
+            spec = spec["oneOf"][0]
     validate_value(data, spec, kind)
     from inferyard.contracts.contracts_experiment import validate_semantics
 

@@ -68,7 +68,7 @@ def prepare(corpus, configs, out):
     if not configs:
         raise EvidenceError("position_scan_requires_model_configs")
     loaded = [load_config(path).config.to_dict() for path in configs]
-    if len({c["model"]["sha256"] for c in loaded}) != len(loaded):
+    if len({Path(c["model"]["local_path"]).resolve() for c in loaded}) != len(loaded):
         raise EvidenceError("position_scan_duplicate_model")
     if any(c["generation"] != loaded[0]["generation"] for c in loaded):
         raise EvidenceError("position_scan_generation_conditions_differ")

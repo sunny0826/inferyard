@@ -7,7 +7,7 @@ from pathlib import Path
 from inferyard.platforms.startup_arguments import model_argument
 from inferyard.contracts.validation import strict_json_loads
 from inferyard.errors import ContractError, PreflightError
-from inferyard.platforms.identity import FileIdentity, sanitized_arguments, stat_file
+from inferyard.platforms.identity import sanitized_arguments, stat_file
 from inferyard.platforms.macos_native import (
     boot_id,
     microseconds,
@@ -116,15 +116,7 @@ def _metal_binding(config, engine, pid, rows, bound_files=None):
                 Path(config["engine"]["runtime_library_manifest"]).read_text()
             )
             if isinstance(manifest, dict) and library.name in manifest and library.is_file():
-                lib_stat = stat_file(library)
-                identity = FileIdentity(
-                    lib_stat.path,
-                    manifest[library.name],
-                    lib_stat.size,
-                    lib_stat.device,
-                    lib_stat.inode,
-                    lib_stat.mtime_ns,
-                )
+                identity = stat_file(library)
         except (OSError, KeyError, ContractError):
             identity = None
     if identity is not None and mapped_file(pid, identity, rows):
@@ -133,7 +125,7 @@ def _metal_binding(config, engine, pid, rows, bound_files=None):
         return {
             "backend": "metal",
             "loaded_library": identity.path,
-            "library_sha256": identity.sha256,
+            "library_sha256": identity.sha256 or None,
             "source": "lsof:txt:file_identity",
             "startup_offload_configuration_verified": True,
             "gpu_residency": "not_observed",
