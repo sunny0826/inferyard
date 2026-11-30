@@ -8,12 +8,12 @@ import (
 	"inferyard/studio/internal/icons/reicon"
 )
 
-func errorRecoveryBanner(c *ui.Context, e *core.ApiError, actions func()) {
+func resolveErrorBannerCopy(e *core.ApiError) (string, []string) {
 	if e == nil {
-		return
+		return "", nil
 	}
 	message := e.Message
-	if message == "" {
+	if message == "" || message == e.Code {
 		message = human(e.Code)
 	}
 	if e.Code == "conflict" {
@@ -23,6 +23,25 @@ func errorRecoveryBanner(c *ui.Context, e *core.ApiError, actions func()) {
 			}
 		}
 	}
+	seen := map[string]bool{message: true}
+	var lines []string
+	for _, v := range e.Limitations {
+		if v == e.Code {
+			continue
+		}
+		if msg, ok := humanKnown(v); ok && !seen[msg] {
+			seen[msg] = true
+			lines = append(lines, msg)
+		}
+	}
+	return message, lines
+}
+
+func errorRecoveryBanner(c *ui.Context, e *core.ApiError, actions func()) {
+	if e == nil {
+		return
+	}
+	message, extraLines := resolveErrorBannerCopy(e)
 	noticeBanner(c, noticeBannerOptions{
 		Kind:    stateDanger,
 		Icon:    reicon.CircleAlert,
@@ -31,8 +50,8 @@ func errorRecoveryBanner(c *ui.Context, e *core.ApiError, actions func()) {
 		Details: func() {
 			t := tokens(c)
 			scale := stateScale(c, stateDanger)
-			for _, v := range e.Limitations {
-				ui.Text(c, human(v)).TextColor(scale.Fg)
+			for _, msg := range extraLines {
+				ui.Text(c, msg).TextColor(scale.Fg)
 			}
 			detailText, _ := e.Details["detail"].(string)
 			detailText = strings.TrimSpace(detailText)

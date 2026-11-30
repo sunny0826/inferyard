@@ -345,7 +345,7 @@ func evaluateEngineUpdates(
 					}
 					if preferRemote {
 						installed, latest, hasUpdate, source = cand, remVer, cmp < 0, "remote"
-						releaseID = matchingCatalogReleaseID(family, remVer)
+						releaseID = matchingCatalogReleaseID(family, remVer, platform)
 						if strings.TrimSpace(rem.ReleaseURL) != "" {
 							releaseURL = strings.TrimSpace(rem.ReleaseURL)
 						}
@@ -394,12 +394,16 @@ func evaluateEngineUpdates(
 	return out
 }
 
-func matchingCatalogReleaseID(family EngineFamilyCatalog, version string) string {
+func matchingCatalogReleaseID(family EngineFamilyCatalog, version, platform string) string {
 	want := strings.TrimSpace(version)
 	if want == "" {
 		return ""
 	}
-	for _, rel := range family.Releases {
+	releases := family.Releases
+	if strings.TrimSpace(platform) != "" {
+		releases = family.ReleasesForPlatform(platform, false)
+	}
+	for _, rel := range releases {
 		if strings.EqualFold(strings.TrimSpace(rel.Version), want) {
 			return rel.ID
 		}

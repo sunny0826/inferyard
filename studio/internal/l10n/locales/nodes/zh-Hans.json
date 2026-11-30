@@ -224,6 +224,7 @@
   "nodes.lib.custom_url_submit": "下载到 {node}",
   "nodes.lib.installed_engines_title": "已安装引擎（{node}）",
   "nodes.lib.catalog_engines_title": "可安装引擎 · 适配 {platform}",
+  "nodes.lib.cli_setup_badge": "命令行安装",
   "nodes.lib.toast.dl_started": "已向 {node} 发起远端下载：{name}",
   "nodes.lib.toast.dl_done": "{node} 已完成下载：{name}",
   "nodes.lib.toast.dl_cancelled": "已取消 {node} 上的下载任务",

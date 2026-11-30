@@ -307,3 +307,13 @@ def test_managed_venv_delete_allows_venv_manifest_but_protects_top_level_evidenc
     removed = asyncio.run(rpc.call("node.asset_delete", {"target": str(inst), "kind": "engine"}))
     assert removed == {"deleted": True, "removed": str(vllm_dir.resolve())}
     assert not vllm_dir.exists()
+
+
+def test_node_rpc_init_creates_engines_dir_for_first_cli_setup(tmp_path):
+    from inferyard.provisioning.preparation_io import new_path
+
+    rpc = NodeRPC(tmp_path / "fresh-state", None, None)
+    engines_dir = rpc.workspace / "engines"
+    assert engines_dir.is_dir()
+    assert new_path(engines_dir / "polystrata") == (engines_dir.resolve() / "polystrata")
+

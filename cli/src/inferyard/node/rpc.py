@@ -109,7 +109,7 @@ class NodeRPC:
         self.supervisor = supervisor
         self.jobs = jobs
         self.workspace = state_dir / "workspace"
-        self.workspace.mkdir(parents=True, exist_ok=True)
+        (self.workspace / "engines").mkdir(parents=True, exist_ok=True)
         self.model_roots = ModelRoots(state_dir, self.workspace)
         self.downloads = downloads
         self.restart_requested = False

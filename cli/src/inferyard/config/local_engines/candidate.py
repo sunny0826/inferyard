@@ -165,15 +165,17 @@ def _model_kind(model: Path) -> str:
     raise PreparationError("local_engine_model_unreadable")
 
 
-def _infer_llama_cpp_backend(args: list[str], system: str) -> str:
+def _infer_llama_cpp_backend(
+    args: list[str], system: str, exe_path: Path | None = None
+) -> str:
     if system == "Darwin":
-        return "metal"
+        return default_llama_cpp_backend(exe_path, system)
     from inferyard.contracts.engine_tuning import llama_arguments
 
     ngl_value = llama_arguments(args).get("gpu_layers")
     if ngl_value is None or ngl_value.strip().lower() in ("0", "none"):
         return "cpu"
-    return default_llama_cpp_backend(None, system)
+    return default_llama_cpp_backend(exe_path, system)
 
 
 def _resolve_bundle_max_tokens(
@@ -306,7 +308,9 @@ def create(request):
                 polystrata_config_sha256 = adopted_ps_sha
                 derived_polystrata_config = None
             elif family == "llama-cpp" and system != "Darwin":
-                backend = _infer_llama_cpp_backend(args, system)
+                backend = _infer_llama_cpp_backend(
+                    args, system, Path(installation["executable"])
+                )
 
         model_kind = _model_kind(model)
         if cached_template_raw is None:

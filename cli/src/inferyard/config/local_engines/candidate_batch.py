@@ -65,20 +65,42 @@ def read_model_template(model: Path, *, fallback_tokenizer: Path | None = None) 
     raise PreparationError("local_engine_chat_template_unavailable")
 
 
-def default_llama_cpp_backend(exe_path: Path | None, system: str) -> str:
+def _llama_cpp_bundled_backends(exe_path: Path | None, system: str) -> set[str] | None:
+    if exe_path is None:
+        return None
     if system == "Darwin":
-        if exe_path is not None:
-            dylibs = [p.name for p in exe_path.parent.glob("libggml*.dylib")]
-            if dylibs and "libggml-metal.dylib" not in dylibs:
-                return "cpu"
-        return "metal"
+        libs = [p.name.lower() for p in exe_path.parent.glob("libggml*.dylib")]
+        if not libs:
+            return None
+        return {"metal"} if "libggml-metal.dylib" in libs else set()
+    if system == "Windows":
+        libs = [p.name.lower() for p in exe_path.parent.glob("*ggml*.dll")]
+    else:
+        dirs = [exe_path.parent]
+        if exe_path.parent.name == "bin":
+            dirs.append(exe_path.parent.parent / "lib")
+        libs = [p.name.lower() for d in dirs if d.is_dir() for p in d.glob("libggml*.so*")]
+    if not libs:
+        return None
+    found: set[str] = set()
+    if any("cuda" in name for name in libs):
+        found.add("cuda")
+    if any("hip" in name or "rocm" in name for name in libs):
+        found.add("hip")
+    return found
+
+
+def default_llama_cpp_backend(exe_path: Path | None, system: str) -> str:
+    bundled = _llama_cpp_bundled_backends(exe_path, system)
+    if system == "Darwin":
+        return "cpu" if bundled is not None and "metal" not in bundled else "metal"
     from inferyard.platforms.device_gpu import amd_linux_snapshot, amd_windows_snapshot
     from inferyard.platforms.device_preflight import nvidia_snapshot
 
-    if nvidia_snapshot().get("status") == "observed":
+    if (bundled is None or "cuda" in bundled) and nvidia_snapshot().get("status") == "observed":
         return "cuda"
     amd = amd_windows_snapshot() if system == "Windows" else amd_linux_snapshot()
-    if amd.get("status") == "observed":
+    if (bundled is None or "hip" in bundled) and amd.get("status") == "observed":
         return "hip"
     return "cpu"
 
