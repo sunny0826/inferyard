@@ -17,12 +17,15 @@ import (
 )
 
 type linuxRealRun struct {
-	t        *testing.T
-	svc      *core.Service
-	nodeID   string
-	evidence map[string]any
-	dir      string
-	failures []string
+	t            *testing.T
+	svc          *core.Service
+	hub          remote.Hub
+	workspace    string
+	nodeID       string
+	hasNvidiaGPU bool
+	evidence     map[string]any
+	dir          string
+	failures     []string
 }
 
 func requireLinuxE2E(t *testing.T) {
@@ -54,7 +57,8 @@ func TestRemoteNodeLinuxReal(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	env := NewEnv(t, ResolveCLI(t))
+	cliPath := ResolveCLI(t)
+	env := NewEnv(t, cliPath)
 	hubDir := filepath.Join(t.TempDir(), "hub")
 	if root := strings.TrimSpace(os.Getenv("INFERYARD_E2E_ROOT")); root != "" {
 		hubDir = filepath.Join(root, "hub")
@@ -63,9 +67,6 @@ func TestRemoteNodeLinuxReal(t *testing.T) {
 		DataDir: hubDir, ListenAddr: ":" + port, UDPJoinAddr: ":" + port, CLIVersion: core.Version,
 	})
 	if err != nil {
-		t.Fatal(err)
-	}
-	if err := hub.Start(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	env.Options.RemoteHub = hub
@@ -78,8 +79,24 @@ func TestRemoteNodeLinuxReal(t *testing.T) {
 		defer cancel()
 		_ = svc.Shutdown(ctx)
 	})
+	mustJSON := func(v any) json.RawMessage {
+		raw, _ := json.Marshal(v)
+		return raw
+	}
+	if _, apiErr := svc.UpdateSettings(map[string]json.RawMessage{
+		"inferyard_path": mustJSON(cliPath),
+		"workspace_root": mustJSON(env.Workspace),
+	}); apiErr != nil {
+		t.Fatalf("UpdateSettings: %+v", apiErr)
+	}
+	if err := hub.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 
-	run := &linuxRealRun{t: t, svc: svc, dir: dir, evidence: map[string]any{"hub_version": core.Version}, failures: []string{}}
+	run := &linuxRealRun{
+		t: t, svc: svc, hub: hub, workspace: env.Workspace, dir: dir,
+		evidence: map[string]any{"hub_version": core.Version, "hub_workspace": env.Workspace}, failures: []string{},
+	}
 	defer run.writeEvidence()
 	run.pair(port)
 	run.device()
@@ -124,6 +141,9 @@ func (r *linuxRealRun) pair(port string) {
 	timeout := parseEnvDuration("INFERYARD_LINUX_JOIN_TIMEOUT", 20*time.Minute)
 	for _, node := range r.svc.Nodes() {
 		if node.Record.NodeID != core.LocalNodeID && !node.Record.Revoked && node.Record.Platform == "linux/amd64" {
+			if r.fullMode() && !r.isIsolatedPath(node.Record.ModelsRoot) {
+				continue
+			}
 			r.nodeID = node.Record.NodeID
 			r.waitOnline(time.Now().Add(timeout), timeout)
 			return
@@ -178,6 +198,9 @@ func (r *linuxRealRun) waitOnline(deadline time.Time, timeout time.Duration) {
 			if snap.Record.Platform != "linux/amd64" {
 				r.fatal("node platform %q, want linux/amd64", snap.Record.Platform)
 			}
+			if r.fullMode() && !r.isIsolatedPath(snap.Record.ModelsRoot) {
+				r.fatal("node %s models_root %q is outside isolated prefix %q", r.nodeID, snap.Record.ModelsRoot, r.isolatedPrefix())
+			}
 			return
 		}
 		time.Sleep(200 * time.Millisecond)
@@ -192,6 +215,22 @@ func (r *linuxRealRun) device() {
 		r.fail("RefreshNodeDevice: %+v", apiErr)
 	} else {
 		r.record("device_snapshot", json.RawMessage(device.Snapshot))
+		var parsed struct {
+			Hardware struct {
+				GPU struct {
+					Devices []struct {
+						Vendor string `json:"vendor"`
+					} `json:"devices"`
+				} `json:"gpu"`
+			} `json:"hardware"`
+		}
+		if json.Unmarshal(device.Snapshot, &parsed) == nil {
+			for _, dev := range parsed.Hardware.GPU.Devices {
+				if strings.EqualFold(strings.TrimSpace(dev.Vendor), "nvidia") {
+					r.hasNvidiaGPU = true
+				}
+			}
+		}
 	}
 	r.recordAssets("assets_initial")
 }
@@ -219,7 +258,7 @@ func (r *linuxRealRun) installEngines() {
 	snap, _ := r.svc.Node(r.nodeID)
 	platform := snap.Record.Platform
 	results := map[string]any{}
-	installable := 0
+	installable, cudaAttempted, venvAttempted := 0, false, false
 	for _, family := range catalog {
 		var builds []string
 		for _, release := range family.Releases {
@@ -229,6 +268,12 @@ func (r *linuxRealRun) installEngines() {
 					continue
 				}
 				installable++
+				if family.ID == "llama-cpp" && strings.Contains(strings.ToLower(build.Variant+" "+build.Profile), "cuda") {
+					cudaAttempted = true
+				}
+				if build.CanManagedVenvInstallOn(platform) {
+					venvAttempted = true
+				}
 				results[family.ID+"/"+release.ID+"/"+build.ID] = r.installEngine(family, release, build, platform)
 			}
 		}
@@ -238,7 +283,30 @@ func (r *linuxRealRun) installEngines() {
 	if installable == 0 {
 		r.fail("no installable engine build in catalog for %s", platform)
 	}
-	r.recordAssets("assets_after_engines")
+	reg := r.recordAssets("assets_after_engines")
+	if r.fullMode() {
+		var hasCPU, hasCUDA, hasVenv bool
+		for _, eng := range reg.Engines {
+			if eng.Family == "llama-cpp" && strings.HasSuffix(eng.Distribution, "-cpu") {
+				hasCPU = true
+			}
+			if eng.Family == "llama-cpp" && strings.HasSuffix(eng.Distribution, "-cuda") {
+				hasCUDA = true
+			}
+			if eng.InstallMode == "managed_venv" {
+				hasVenv = true
+			}
+		}
+		if !hasCPU {
+			r.fail("full mode requires a registered CPU llama-cpp engine")
+		}
+		if r.hasNvidiaGPU && (!cudaAttempted || !hasCUDA) {
+			r.fail("NVIDIA node requires a registered CUDA llama-cpp build (attempted=%t registered=%t)", cudaAttempted, hasCUDA)
+		}
+		if !venvAttempted || !hasVenv {
+			r.fail("full mode requires a managed_venv engine install (attempted=%t registered=%t)", venvAttempted, hasVenv)
+		}
+	}
 }
 
 func (r *linuxRealRun) installEngine(family core.EngineFamilyCatalog, release core.EngineRelease, build core.EnginePlatformBuild, platform string) map[string]any {
