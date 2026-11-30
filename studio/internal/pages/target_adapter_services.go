@@ -305,7 +305,7 @@ func (s *viewState) renderServiceCardActionsAndTunnel(c *ui.Context, state core.
 
 	studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
 		if primaryIconButton(c, reicon.Gauge, tr(c, "services.card.action.benchmark")).
-			Disabled(isRemote && !node.Online).Clicked() {
+			Disabled((isRemote && !node.Online) || s.probingReuse || s.busy).Clicked() {
 			s.startBenchmarkForManagedService(state)
 		}
 		if canOpen {

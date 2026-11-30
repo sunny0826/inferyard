@@ -287,7 +287,7 @@ func studioToastIcon(c *ui.Context, host ui.Element, data toastRenderData, pause
 		}
 	}
 
-	innerRadius := concentricRadius(t.Radius.LG, t.Density.Row)
+	innerRadius := concentricRadius(t.Radius.Floating, t.Density.Row)
 	ui.Box(c).Size(24, 24).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 		slot := ui.Box(c.Key(fmt.Sprintf("toast-icon-%d-%d", data.Kind, data.Phase))).
 			Size(24, 24).Radius(innerRadius).AlignItems(ui.Center).Justify(ui.Center).
@@ -350,7 +350,9 @@ func studioToastBody(c *ui.Context, parts ui.ToastParts, toast ui.Toast, data to
 					closeLabel := tr(c, "common.toast.dismiss")
 					closeBtn := parts.CloseButton().Size(t.Control.SM, t.Control.SM).Radius(innerRadius).
 						AlignItems(ui.Center).Justify(ui.Center).Label(closeLabel)
-					if closeBtn.Hovered() {
+					if closeBtn.Pressed() {
+						closeBtn.Background(t.Color.SurfacePressed)
+					} else if closeBtn.Hovered() {
 						closeBtn.Background(t.Color.SurfaceHover)
 					}
 					closeBtn.Children(func() {
@@ -392,7 +394,7 @@ func studioCountdownRing(c *ui.Context, host ui.Element, data toastRenderData, p
 		cd.lastFrame = now
 	} else {
 		if !paused && !cd.lastFrame.IsZero() {
-			if delta := now.Sub(cd.lastFrame); delta > 0 && delta < time.Second {
+			if delta := now.Sub(cd.lastFrame); delta > 0 && delta < 2*time.Second {
 				cd.elapsed += delta
 			}
 		}
@@ -407,6 +409,11 @@ func studioCountdownRing(c *ui.Context, host ui.Element, data toastRenderData, p
 	secs := int(math.Ceil(remaining.Seconds()))
 	if secs < 1 {
 		secs = 1
+	}
+	if reduced && !paused && remaining > 0 {
+		if wait := remaining - time.Duration(secs-1)*time.Second + 15*time.Millisecond; wait > 0 {
+			c.After(wait)
+		}
 	}
 
 	ui.Box(c).Size(24, 24).AlignItems(ui.Center).Justify(ui.Center).Draw(func(p *ui.Painter, r ui.Rect) {

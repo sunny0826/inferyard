@@ -298,7 +298,11 @@ func (s *viewState) pairingConfirmationCard(c *ui.Context, request remote.Pairin
 		}
 		ui.Text(c, sourceText).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
 	})
-	monoField(c, tr(c, "nodes.pairing.display_name"), "", tr(c, "nodes.pairing.display_name_placeholder"), "", &s.nodes.approveDisplayName)
+	monoFieldWithSubmit(c, tr(c, "nodes.pairing.display_name"), "", tr(c, "nodes.pairing.display_name_placeholder"), "", &s.nodes.approveDisplayName, func() {
+		if !s.busy {
+			s.submitPairingDecision(request, remote.PairingApprove)
+		}
+	})
 	errorView(c, s.nodes.pairingErr)
 	ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
 	ui.Row(c).FillWidth().Justify(ui.End).Gap(t.Density.Row).Children(func() {

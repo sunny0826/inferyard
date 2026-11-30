@@ -95,6 +95,7 @@ func (s *viewState) detailCaseDrawer(c *ui.Context, d *core.RunTaskDetail) {
 			open = false
 			s.detailCaseID = ""
 		} else {
+			s.casesTable.selectedKey = cases[idx].CaseId
 			item = detailCaseItem(c, cases[idx])
 			item.Index = idx
 			item.Total = len(cases)
@@ -103,6 +104,7 @@ func (s *viewState) detailCaseDrawer(c *ui.Context, d *core.RunTaskDetail) {
 				prevIdx := idx - 1
 				item.OnPrev = func() {
 					s.detailCaseID = cases[prevIdx].CaseId
+					s.casesTable.selectedKey = cases[prevIdx].CaseId
 					s.casesTablePage = prevIdx / pageSize
 				}
 			}
@@ -110,6 +112,7 @@ func (s *viewState) detailCaseDrawer(c *ui.Context, d *core.RunTaskDetail) {
 				nextIdx := idx + 1
 				item.OnNext = func() {
 					s.detailCaseID = cases[nextIdx].CaseId
+					s.casesTable.selectedKey = cases[nextIdx].CaseId
 					s.casesTablePage = nextIdx / pageSize
 				}
 			}
@@ -126,6 +129,7 @@ func (s *viewState) reportCaseDrawer(c *ui.Context, report *reportViewState, run
 	var item caseDetailItem
 	if open {
 		idx := report.detailCaseIndex
+		report.requests.selectedKey = idx
 		item = reportCaseItem(c, run.Source.RunID, idx, run.Requests[idx])
 		item.Index = idx
 		item.Total = len(run.Requests)
@@ -133,6 +137,7 @@ func (s *viewState) reportCaseDrawer(c *ui.Context, report *reportViewState, run
 			prevIdx := idx - 1
 			item.OnPrev = func() {
 				report.detailCaseIndex = prevIdx
+				report.requests.selectedKey = prevIdx
 				report.requestsPage = prevIdx / reportRequestPageSize
 			}
 		}
@@ -140,6 +145,7 @@ func (s *viewState) reportCaseDrawer(c *ui.Context, report *reportViewState, run
 			nextIdx := idx + 1
 			item.OnNext = func() {
 				report.detailCaseIndex = nextIdx
+				report.requests.selectedKey = nextIdx
 				report.requestsPage = nextIdx / reportRequestPageSize
 			}
 		}

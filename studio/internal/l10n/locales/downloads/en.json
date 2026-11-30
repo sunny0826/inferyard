@@ -126,7 +126,7 @@
   "downloads.model_drawer.title": "Model Details",
   "downloads.models.auth_fold": "Access Credentials (Optional for Private Repos)",
   "downloads.models.copy_pinned_url": "Copy Pinned URL",
-  "downloads.models.custom_url_desc": "Supports HuggingFace or ModelScope GGUF files or /tree directory URLs.",
+  "downloads.models.custom_url_desc": "Supports Hugging Face or ModelScope GGUF files or /tree directory URLs.",
   "downloads.models.custom_url_fold": "Custom Model URL",
   "downloads.models.custom_url_label": "Model URL",
   "downloads.models.details_label": "Model Details · {id}",
@@ -199,7 +199,7 @@
   "downloads.stage.extracting": "Extracting",
   "downloads.stage.creating_venv": "Creating Python environment",
   "downloads.stage.installing_packages": "Installing engine packages",
-  "downloads.stage.preparing_uv": "Preparing UV",
+  "downloads.stage.preparing_uv": "Preparing uv",
   "downloads.stage.registering_engine": "Registering engine",
   "downloads.stage.preflight": "Preflight check",
   "downloads.stage.preparing": "Preparing",
@@ -242,8 +242,8 @@
   "downloads.starter.more_config": "More Options…",
   "downloads.starter.more_polystrata_config_label": "More PolyStrata options",
   "downloads.starter.notes_line": "Note: {notes}",
-  "downloads.starter.options_count_badge": "{count} options",
-  "downloads.starter.options_total": "{count} presets",
+  "downloads.starter.options_count_badge": "{count, plural, one {# option} other {# options}}",
+  "downloads.starter.options_total": "{count, plural, one {# preset} other {# presets}}",
   "downloads.starter.polystrata_source_label": "PolyStrata model source",
   "downloads.starter.redetect": "Re-Detect",
   "downloads.starter.select_option_label": "Select Preset · {id}",
@@ -265,5 +265,5 @@
   "downloads.toast.resumed": "Resumed download task",
   "downloads.toast.starter_queued": "Added recommended engine and model to download queue",
   "downloads.validation.https_url": "Enter a complete HTTPS URL.",
-  "downloads.validation.model_url": "Enter a HuggingFace or ModelScope .gguf or /tree directory URL (supports /blob, /resolve, /tree)."
+  "downloads.validation.model_url": "Enter a Hugging Face or ModelScope .gguf or /tree directory URL (supports /blob, /resolve, /tree)."
 }

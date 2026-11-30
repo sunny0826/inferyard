@@ -93,6 +93,7 @@ type settingsViewState struct {
 	cliUpgrade                            core.CLIUpgradeState
 	cliUpgradeDismissedSeq                uint64
 	updateDialogOpen                      bool
+	updateRPCBusy                         bool
 	updateReadyPromptDismissedVersion     string
 	updateCheckFn                         func(context.Context) (core.UpdateState, error)
 	updateStartFn                         func()

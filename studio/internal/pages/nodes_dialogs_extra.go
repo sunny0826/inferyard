@@ -184,7 +184,11 @@ func (s *viewState) renderAddRemoteDirDialog(c *ui.Context) {
 				if trimmed != "" && !validPath {
 					validation = tr(c, "nodes.lib.path_absolute")
 				}
-				monoField(c, label, "", nodeModelDirPlaceholder(node), validation, &s.nodes.addDirDraft)
+				monoFieldWithSubmit(c, label, "", nodeModelDirPlaceholder(node), validation, &s.nodes.addDirDraft, func() {
+					if !s.busy && node.Online && validPath {
+						s.changeNodeModelRoot(node, trimmed, false)
+					}
+				})
 				ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
 				ui.Row(c).FillWidth().Justify(ui.End).Gap(t.Density.Row).Children(func() {
 					if button(c, tr(c, "common.cancel")).Disabled(s.busy).Clicked() {

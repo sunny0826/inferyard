@@ -18,7 +18,7 @@ func formatBytes(value *int64) string {
 	case v >= 1048576 || v <= -1048576:
 		return fmt.Sprintf("%.2f MiB", float64(v)/1048576)
 	default:
-		return fmt.Sprintf("%d bytes", v)
+		return fmt.Sprintf("%d B", v)
 	}
 }
 

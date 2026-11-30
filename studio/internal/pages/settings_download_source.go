@@ -16,7 +16,7 @@ type downloadSourceOption struct {
 
 var downloadSourceOptions = []downloadSourceOption{
 	{value: core.DownloadSourceModelScope, label: "ModelScope"},
-	{value: core.DownloadSourceHuggingFace, label: "HuggingFace"},
+	{value: core.DownloadSourceHuggingFace, label: "Hugging Face"},
 }
 
 func downloadSourceFromSettings(v core.SettingsResponse) string {

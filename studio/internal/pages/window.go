@@ -282,7 +282,7 @@ type viewState struct {
 	detail                                                                                                  *core.RunTaskDetail
 	historyError, reportsError, detailError                                                                 *core.ApiError
 	loaded, hydrating, busy, settingsLoaded                                                                 bool
-	probingReuse                                                                                            bool
+	probingReuse, stoppingForHandoff                                                                        bool
 	busyAction                                                                                              string
 	windowTitle                                                                                             string
 	pendingToast                                                                                            string

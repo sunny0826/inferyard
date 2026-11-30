@@ -90,11 +90,15 @@ func (s *viewState) downloadsEnginesTab(c *ui.Context) {
 
 		componentFoldKeyed(c, "downloads-custom-engine-url", tr(c, "downloads.engines.custom_url_fold"), func() {
 			ui.Column(c).FillWidth().Gap(t.Density.Row).Children(func() {
-				field(c, tr(c, "downloads.engines.custom_url_label"), &st.customEngineURL).
-					Error(downloadURLError(st.customEngineURL))
+				trimmed := strings.TrimSpace(st.customEngineURL)
+				canDownload := !s.busy && trimmed != "" && downloadURLError(trimmed) == ""
+				fieldWithSubmit(c, tr(c, "downloads.engines.custom_url_label"), &st.customEngineURL, func() {
+					if canDownload {
+						s.acquireEngine(trimmed, "")
+					}
+				}).Error(downloadURLError(st.customEngineURL))
 				ui.Row(c).FillWidth().Wrap().Justify(ui.End).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-					trimmed := strings.TrimSpace(st.customEngineURL)
-					primaryButton(c, tr(c, "downloads.engines.download_verify")).Disabled(s.busy || trimmed == "" || downloadURLError(trimmed) != "").OnClick(func() {
+					primaryButton(c, tr(c, "downloads.engines.download_verify")).Disabled(!canDownload).OnClick(func() {
 						s.acquireEngine(trimmed, "")
 					})
 				})
@@ -109,8 +113,12 @@ func (s *viewState) engineFamilyRow(c *ui.Context, fam core.EngineFamilyCatalog,
 	installed := s.isEngineFamilyInstalled(fam.ID)
 	installing := s.isEngineFamilyDownloading(fam)
 
-	ui.Row(c.Key("downloads-engine-"+fam.ID)).FillWidth().AlignItems(ui.Center).Gap(t.Density.Stack).
-		Padding(t.Density.Stack, t.Density.Tight).Children(func() {
+	row := ui.Row(c.Key("downloads-engine-"+fam.ID)).FillWidth().AlignItems(ui.Center).Gap(t.Density.Stack).
+		Padding(t.Density.Stack, t.Density.Tight).Radius(t.Radius.Control)
+	if st.engineDrawerOpen && st.engineDrawerFamilyID == fam.ID {
+		row.Background(t.Color.AccentSelection)
+	}
+	row.Children(func() {
 		engineIconBox(c, fam.Name+" "+fam.ID, 36, t.Radius.Control)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(t.Density.Tight).Children(func() {
 			ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
@@ -230,8 +238,12 @@ func (s *viewState) otherPlatformEngineRow(c *ui.Context, fam core.EngineFamilyC
 		firstBuild = builds[0]
 	}
 
-	ui.Row(c.Key("downloads-other-engine-"+fam.ID)).FillWidth().AlignItems(ui.Center).Gap(t.Density.Stack).
-		Padding(t.Density.Stack, t.Density.Tight).Children(func() {
+	row := ui.Row(c.Key("downloads-other-engine-"+fam.ID)).FillWidth().AlignItems(ui.Center).Gap(t.Density.Stack).
+		Padding(t.Density.Stack, t.Density.Tight).Radius(t.Radius.Control)
+	if st.engineDrawerOpen && st.engineDrawerFamilyID == fam.ID {
+		row.Background(t.Color.AccentSelection)
+	}
+	row.Children(func() {
 		engineIconBox(c, fam.Name+" "+fam.ID, 36, t.Radius.Control)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(t.Density.Tight).Children(func() {
 			ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {

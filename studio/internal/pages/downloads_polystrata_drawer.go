@@ -360,7 +360,7 @@ func (s *viewState) polystrataDrawerSetupSection(c *ui.Context, st *downloadsUIS
 		segmentedControl(c, tr(c, "downloads.polystrata.drawer.source_control_label"), &st.polystrataModelSource, []components.NativeSelectOption[string]{
 			{Value: "auto", Label: tr(c, "downloads.source.auto")},
 			{Value: "modelscope", Label: "ModelScope"},
-			{Value: "huggingface", Label: "HuggingFace"},
+			{Value: "huggingface", Label: "Hugging Face"},
 		})
 		if st.polystrataModelSource != prev {
 			st.setPolystrataModelSource(st.polystrataModelSource)

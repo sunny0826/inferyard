@@ -410,7 +410,7 @@ func svgItemHeader(c *ui.Context, run core.ReportRun, outputs []core.ReportSVGOu
 		ui.Text(c, item.CaseID).Bold().FontFeatures("tnum").SingleLine()
 		inlineBadge(c, svgStatusLabel(c, item.Status), svgStatusKind(item.Status), badgeOptions{Size: sizeSM, Style: badgeSoft})
 		ui.Box(c).Grow(1)
-		meta := trf(c, "reports.svg.meta_bytes", "bytes", groupedInt(item.Bytes))
+		meta := trf(c, "reports.svg.meta_bytes", "bytes", item.Bytes)
 		if latency := svgCaseLatencyMS(run, outputs, index); latency != nil {
 			meta += " · " + trf(c, "reports.svg.meta_latency", "latency", reportScaled(latency, 1000, "s"))
 		}

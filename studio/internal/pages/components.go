@@ -2,6 +2,7 @@ package pages
 
 import (
 	"fmt"
+	"math"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -246,8 +247,10 @@ func segmentedControl[T comparable](c *ui.Context, name string, selected *T, opt
 		Children(func() {
 			for i, option := range options {
 				active := i == idx
+				boldW, _ := c.MeasureText(0, ui.Span{Text: option.Label, Size: t.Type.Body, Weight: 700})
 				item := seg.Segment(i).
 					AlignItems(ui.Center).Justify(ui.Center).
+					MinWidth(float32(math.Ceil(float64(boldW)))+t.Density.Stack*2+2).
 					MinHeight(segHeight).
 					Padding(0, t.Density.Stack).
 					Radius(itemRadius).
@@ -259,7 +262,9 @@ func segmentedControl[T comparable](c *ui.Context, name string, selected *T, opt
 						border = stateColor(c, stateActive)
 					}
 					applyShadow(item.Background(t.Color.Surface).Border(1, border), t.Elevation.XS)
-				} else if item.Hovered() && !option.Disabled {
+				} else if !option.Disabled && item.Pressed() {
+					item.Background(t.Color.SurfacePressed)
+				} else if !option.Disabled && item.Hovered() {
 					item.Background(t.Color.Surface.Alpha(.6))
 				}
 				item.Children(func() {
@@ -434,6 +439,7 @@ func studioPopover(c *ui.Context, anchor ui.Element, open *bool, build func(pane
 		applyMaterial(c, panel.Column().Padding(t.Card.Padding).Gap(t.Density.Stack).
 			Margin(t.Density.Row, 0, 0, 0).TextColor(t.Color.FgPrimary).Clip().
 			AttachEdgeMargin(t.Density.Stack), materialFloating).
+			Radius(t.Radius.Surface).
 			Transition(tr)
 		if build != nil {
 			build(panel)

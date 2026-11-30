@@ -466,7 +466,7 @@ func withDisabledTooltip(c *ui.Context, tip string, render func() ui.Element) ui
 	})
 	if ctrl.Valid() && ctrl.IsDisabled() {
 		ctrl.Description(tip)
-		wrap.Role(ui.RoleNone).Focusable()
+		wrap.Role(ui.RoleGroup).Radius(tokens(c).Radius.Control).Label(tip).Focusable()
 		studioTooltip(c, wrap, tip)
 	} else {
 		studioTooltip(c, ctrl, tip)

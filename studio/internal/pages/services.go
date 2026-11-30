@@ -153,11 +153,32 @@ func (s *viewState) renderRunningServiceCard(c *ui.Context, state core.EngineSta
 	}
 
 	displayURL, hasEndpoint := serviceEndpointDisplay(state)
+	usageURL, hasUsageURL := serviceLocalURL(state)
+	if s.remoteView() {
+		if tunnel := s.tunnelForService(s.activeNodeID(), state.ServiceID); tunnel != nil {
+			usageURL, hasUsageURL = tunnel.LocalURL, true
+		} else {
+			hasUsageURL = false
+		}
+	}
+	drawerActive := (s.serviceParams.open && s.serviceParams.mode == serviceParamsModeRunning &&
+		(s.serviceParams.serviceID == state.ServiceID || (state.ServiceID == "" && s.serviceParams.model == modelName))) ||
+		(s.serviceUsage.open && hasUsageURL && normalizeOpenAIBaseURL(usageURL) == s.serviceUsage.baseURL)
 
-	applyMaterial(c, ui.Column(c.Key("managed-service-card-"+svcKey)).FillWidth().Padding(pad).Gap(t.Density.Row), materialCard).Radius(outerR).Children(func() {
+	cardBox := applyMaterial(c, ui.Column(c.Key("managed-service-card-"+svcKey)).FillWidth().Padding(pad).Gap(t.Density.Row), materialCard).Radius(outerR)
+	if drawerActive {
+		cardBox.Border(1.5, t.Color.Accent)
+	}
+	cardBox.Children(func() {
 		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-			toggleRow := ui.Row(c.Key("toggle-" + svcKey)).Grow(1).MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
+			toggleRow := ui.Row(c.Key("toggle-"+svcKey)).Grow(1).MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
+				Padding(2, 4).Radius(t.Radius.XS).
 				Role(ui.RoleButton).Focusable().Label(modelName)
+			if toggleRow.Pressed() {
+				toggleRow.Background(t.Color.SurfacePressed)
+			} else if toggleRow.Hovered() {
+				toggleRow.Background(t.Color.SurfaceHover)
+			}
 			if toggleRow.Clicked() {
 				s.toggleServiceExpanded(svcKey, idx)
 			}
@@ -185,10 +206,13 @@ func (s *viewState) renderRunningServiceCard(c *ui.Context, state core.EngineSta
 				if state.LANAccess {
 					pillLabel = trf(c, "services.card.lan_listen", "addr", shortAddr)
 				}
-				copyPill := ui.Row(c).AlignSelf(ui.Center).AlignItems(ui.Center).Gap(5).
+				copyPill := ui.Row(c).AlignSelf(ui.Center).AlignItems(ui.Center).MinHeight(24).Gap(5).
 					Padding(4, 9).Radius(innerR).Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).
 					Role(ui.RoleButton).Focusable().Label(tr(c, "services.card.copy_endpoint"))
-				if copyPill.Hovered() {
+				studioTooltip(c, copyPill, tr(c, "services.card.copy_endpoint"))
+				if copyPill.Pressed() {
+					copyPill.Background(t.Color.SurfacePressed).Border(1, t.Color.BorderStrong)
+				} else if copyPill.Hovered() {
 					copyPill.Background(t.Color.SurfaceHover).Border(1, t.Color.BorderDefault)
 				}
 				if copyPill.Clicked() {
@@ -382,7 +406,11 @@ func (s *viewState) discoveredServicesSection(c *ui.Context) {
 func (s *viewState) renderDiscoveredServiceCard(c *ui.Context, service inferyard.DiscoveredService, endpoint inferyard.DiscoveredEndpoint) {
 	t := tokens(c)
 	name := displayName(service.ProcessName)
+	validURL, hasValidURL := validLoopbackURL(endpoint.URL)
 	cardEl, innerR := compactCard(c, ui.Column(c.Key(fmt.Sprintf("disc-svc-%d-%s", service.PID, endpoint.URL))).FillWidth().Gap(t.Density.Row), t.Density.Stack)
+	if s.serviceUsage.open && hasValidURL && normalizeOpenAIBaseURL(validURL) == s.serviceUsage.baseURL {
+		cardEl.Border(1.5, t.Color.Accent)
+	}
 	cardEl.Children(func() {
 		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 			engineIconBox(c, name, 30, innerR)
@@ -396,7 +424,7 @@ func (s *viewState) renderDiscoveredServiceCard(c *ui.Context, service inferyard
 					FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
 			})
 			studioTooltipGroup(c, ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Row), func() {
-				if validURL, ok := validLoopbackURL(endpoint.URL); ok {
+				if hasValidURL {
 					if outlineIconButton(c, reicon.Copy, tr(c, "services.discovered.copy_url")).Clicked() {
 						s.copyEngineEndpoint(c, validURL)
 					}
@@ -408,7 +436,7 @@ func (s *viewState) renderDiscoveredServiceCard(c *ui.Context, service inferyard
 						s.openServiceUsageDrawer(validURL, targetModel, name)
 					}
 				}
-				if outlineIconButton(c, reicon.Gauge, tr(c, "services.discovered.benchmark")).Clicked() {
+				if outlineIconButton(c, reicon.Gauge, tr(c, "services.discovered.benchmark")).Disabled(s.probingReuse || s.busy).Clicked() {
 					s.startBenchmarkForDiscoveredService(service, endpoint)
 				}
 			})

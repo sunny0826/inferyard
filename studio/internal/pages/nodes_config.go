@@ -77,9 +77,12 @@ func (s *viewState) renderNodeConfigDrawer(c *ui.Context) {
 				ui.Column(c).FillWidth().Gap(t.Density.Tight).Children(func() {
 					ui.Text(c, tr(c, "nodes.config.rename_label")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-						studioTextBox(c, &s.nodes.configNameDraft).
+						nameBox := studioTextBox(c, &s.nodes.configNameDraft).
 							Placeholder(tr(c, "nodes.pairing.display_name_placeholder")).
 							Grow(1).MinWidth(0).Label(tr(c, "nodes.config.rename_label"))
+						if nameBox.Submitted() && changed && !s.busy {
+							s.saveNodeName(nodeID)
+						}
 						if outlineButton(c, tr(c, "nodes.config.rename_save")).Disabled(!changed || s.busy).Clicked() {
 							s.saveNodeName(nodeID)
 						}

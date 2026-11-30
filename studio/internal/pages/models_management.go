@@ -285,8 +285,12 @@ func (s *viewState) installedModelRow(c *ui.Context, m core.ModelAsset, pending 
 	t := tokens(c)
 	titleText := modelLabel(m)
 	detailsText := modelDetails(m)
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Stack).
-		Padding(t.Density.Stack, t.Density.Tight).Children(func() {
+	row := ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Stack).
+		Padding(t.Density.Stack, t.Density.Tight).Radius(t.Radius.Control)
+	if (s.standalone.drawerOpen && s.standalone.modelName == m.Name) || (s.serviceParams.open && s.serviceParams.model == m.Name) {
+		row.Background(t.Color.AccentSelection)
+	}
+	row.Children(func() {
 		modelIconBox(c, titleText+" "+s.modelIconHint(m.Name), 36, t.Radius.Control)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(t.Density.Tight).Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {

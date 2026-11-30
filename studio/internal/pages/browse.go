@@ -31,9 +31,16 @@ var (
 )
 
 func (s *viewState) pathField(c *ui.Context, label string, value *string, spec browseSpec) ui.Element {
+	return s.pathFieldWithSubmit(c, label, value, spec, nil)
+}
+
+func (s *viewState) pathFieldWithSubmit(c *ui.Context, label string, value *string, spec browseSpec, onSubmit func()) ui.Element {
 	return ui.Field(c, label, func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(tokens(c).Density.Row).Children(func() {
-			studioTextBox(c, value).Grow(1).MinWidth(0)
+			el := studioTextBox(c, value).Grow(1).MinWidth(0)
+			if onSubmit != nil && el.Submitted() {
+				onSubmit()
+			}
 			button(c, tr(c, "browse.button")).Shrink(0).Label(trf(c, "browse.button_label", "label", label)).Disabled(s.busy || !s.canBrowse()).OnClick(func() {
 				s.browsePath(value, spec)
 			})

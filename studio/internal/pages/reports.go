@@ -40,7 +40,7 @@ func (s *viewState) reportsView(c *ui.Context) {
 		}
 	})
 	ui.Column(c.Key("reports-tabs")).FillWidth().Gap(t.Density.Stack).Children(func() {
-		studioUnderlineTabs(c, &s.reportsTab, tr(c, "reports.tab.reports"), tr(c, "reports.tab.context_speed"))
+		s.pageUnderlineTabs(c, &s.reportsTab, tr(c, "reports.tab.reports"), tr(c, "reports.tab.context_speed"))
 		if s.reportsTab == reportsTabSpeed {
 			s.speedReportsTabView(c)
 		} else {

@@ -131,7 +131,7 @@ func (s *viewState) modelsIconPageActions(c *ui.Context, wizardOpen *bool) {
 		}
 		outlineIconButton(c, engineIcon, engineLabel).OnClick(func() { *wizardOpen = !*wizardOpen })
 		refreshIconButton(c, tr(c, "models.action.refresh"), s.registry.Refreshing || s.refreshing).
-			Disabled(s.registry.Refreshing || s.busy).
+			Disabled(s.registry.Refreshing || s.refreshing || s.busy).
 			OnClick(s.refreshAssetsAction)
 	})
 }
@@ -289,13 +289,12 @@ func (s *viewState) refreshAssetsAction() {
 	if s.simulate(previewReload) {
 		return
 	}
-	if s.busy {
+	if s.refreshing || s.busy || s.service == nil {
 		return
 	}
-	if s.service != nil {
-		_ = s.service.RefreshAssets()
-		_ = s.service.RefreshDevice()
-		go s.service.VerifyEngines()
-	}
+	s.refreshing = true
+	_ = s.service.RefreshAssets()
+	_ = s.service.RefreshDevice()
+	go s.service.VerifyEngines()
 	go s.refresh(true)
 }

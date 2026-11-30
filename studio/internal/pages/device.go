@@ -60,7 +60,7 @@ func deviceBytesWithMissing(value any, missing string) string {
 			return fmt.Sprintf("%.2f %s", float64(v)/float64(unit.size), unit.name)
 		}
 	}
-	return fmt.Sprintf("%d bytes", v)
+	return fmt.Sprintf("%d B", v)
 }
 func deviceMeasurement(v deviceObject, key string, capacity bool) string {
 	missing := l10n.TR("device.missing")
@@ -139,63 +139,63 @@ func deviceHardware(c *ui.Context, hw deviceObject) {
 
 func deviceHardwareRows(c *ui.Context, hw deviceObject) {
 	deviceRow(c, tr(c, "device.hardware.cpu"), trf(c, "device.hardware.cpu_value", "model", deviceMeasurementFor(c, hw, "cpu_model", false), "cores", deviceMeasurementFor(c, hw, "logical_cpus", false)))
-		memory := trf(c, "device.hardware.memory_value", "total", deviceMeasurementFor(c, hw, "memory_total_bytes", true), "available", deviceMeasurementFor(c, hw, "memory_available_bytes", true))
-		deviceRow(c, tr(c, "device.hardware.memory"), memory)
-		gpu := hw.object("gpu")
-		devices := gpu.list("devices")
-		for i, item := range devices {
-			v := deviceItem(item)
-			name := v.valueFor(c, "name")
-			if arch := strings.TrimSpace(fmt.Sprint(v["arch_family"])); v["arch_family"] != nil && arch != "" {
-				name += " · " + arch
-			}
-			if v["cores"] != nil {
-				name += " · " + trf(c, "device.hardware.gpu_cores", "cores", v.valueFor(c, "cores"))
-			}
-			if v.flag("metal_supported") {
-				name += " · " + tr(c, "device.hardware.metal_supported")
-			}
-			if drv := strings.TrimSpace(fmt.Sprint(v["driver_version"])); v["driver_version"] != nil && drv != "" {
-				name += " · " + trf(c, "device.hardware.driver_version", "version", drv)
-			}
-			label := "GPU"
-			if len(devices) > 1 {
-				label = fmt.Sprintf("GPU %d", i+1)
-			}
-			deviceRow(c, label, name)
-			deviceRow(c, trf(c, "device.hardware.gpu_vram", "label", label), deviceMeasurementFor(c, v, "memory_total_bytes", true))
+	memory := trf(c, "device.hardware.memory_value", "total", deviceMeasurementFor(c, hw, "memory_total_bytes", true), "available", deviceMeasurementFor(c, hw, "memory_available_bytes", true))
+	deviceRow(c, tr(c, "device.hardware.memory"), memory)
+	gpu := hw.object("gpu")
+	devices := gpu.list("devices")
+	for i, item := range devices {
+		v := deviceItem(item)
+		name := v.valueFor(c, "name")
+		if arch := strings.TrimSpace(fmt.Sprint(v["arch_family"])); v["arch_family"] != nil && arch != "" {
+			name += " · " + arch
 		}
-		if len(devices) == 0 {
-			value := tr(c, "device.missing")
-			if gpu["reason"] != nil {
-				value += " — " + gpu.labelFor(c, "reason")
-			}
-			deviceRow(c, "GPU", value)
+		if v["cores"] != nil {
+			name += " · " + trf(c, "device.hardware.gpu_cores", "cores", v.valueFor(c, "cores"))
 		}
-		if feats := hw.object("cpu_features"); len(feats) > 0 {
-			var flags []string
-			if feats.flag("avx2") {
-				flags = append(flags, "AVX2")
-			}
-			if feats.flag("avx512f") || feats.flag("avx512") {
-				flags = append(flags, "AVX-512")
-			}
-			if len(flags) > 0 {
-				deviceRow(c, tr(c, "device.hardware.instruction_set"), strings.Join(flags, " · "))
-			}
+		if v.flag("metal_supported") {
+			name += " · " + tr(c, "device.hardware.metal_supported")
 		}
-		deviceRow(c, tr(c, "device.hardware.disk_free"), deviceMeasurementFor(c, hw, "disk_free_bytes", true))
-		power := deviceMeasurementFor(c, hw, "ac_online", false)
-		if online, ok := hw["ac_online"].(bool); ok {
-			power = tr(c, "device.hardware.power_battery")
-			if online {
-				power = tr(c, "device.hardware.power_ac")
-			}
+		if drv := strings.TrimSpace(fmt.Sprint(v["driver_version"])); v["driver_version"] != nil && drv != "" {
+			name += " · " + trf(c, "device.hardware.driver_version", "version", drv)
 		}
-		deviceRow(c, tr(c, "device.hardware.power"), power)
-		architecture := hw.valueFor(c, "architecture")
-		if hw.flag("apple_silicon") {
-			architecture = trf(c, "device.hardware.architecture_apple_silicon", "arch", architecture)
+		label := "GPU"
+		if len(devices) > 1 {
+			label = fmt.Sprintf("GPU %d", i+1)
 		}
-		deviceRow(c, tr(c, "device.hardware.architecture"), architecture)
+		deviceRow(c, label, name)
+		deviceRow(c, trf(c, "device.hardware.gpu_vram", "label", label), deviceMeasurementFor(c, v, "memory_total_bytes", true))
+	}
+	if len(devices) == 0 {
+		value := tr(c, "device.missing")
+		if gpu["reason"] != nil {
+			value += " — " + gpu.labelFor(c, "reason")
+		}
+		deviceRow(c, "GPU", value)
+	}
+	if feats := hw.object("cpu_features"); len(feats) > 0 {
+		var flags []string
+		if feats.flag("avx2") {
+			flags = append(flags, "AVX2")
+		}
+		if feats.flag("avx512f") || feats.flag("avx512") {
+			flags = append(flags, "AVX-512")
+		}
+		if len(flags) > 0 {
+			deviceRow(c, tr(c, "device.hardware.instruction_set"), strings.Join(flags, " · "))
+		}
+	}
+	deviceRow(c, tr(c, "device.hardware.disk_free"), deviceMeasurementFor(c, hw, "disk_free_bytes", true))
+	power := deviceMeasurementFor(c, hw, "ac_online", false)
+	if online, ok := hw["ac_online"].(bool); ok {
+		power = tr(c, "device.hardware.power_battery")
+		if online {
+			power = tr(c, "device.hardware.power_ac")
+		}
+	}
+	deviceRow(c, tr(c, "device.hardware.power"), power)
+	architecture := hw.valueFor(c, "architecture")
+	if hw.flag("apple_silicon") {
+		architecture = trf(c, "device.hardware.architecture_apple_silicon", "arch", architecture)
+	}
+	deviceRow(c, tr(c, "device.hardware.architecture"), architecture)
 }

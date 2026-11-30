@@ -80,24 +80,38 @@ func renderReportCard(
 	t := tokens(c)
 	applyMaterial(c, ui.Column(c.Key(cardKey)).FillWidth().MinWidth(0).Gap(t.Density.CardGap).Padding(t.Card.Padding), materialCard).Children(func() {
 		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Stack).Children(func() {
-			if report.Unreadable {
-				scale := t.Color.Danger
-				ui.Box(c).Size(36, 36).Radius(t.Radius.Inset).Shrink(0).
-					Background(scale.SubtleBg).Border(1, scale.Border).
-					AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-					components.Icon(c, reicon.CircleAlert).Size(17, 17).TextColor(semanticAccentColor(c, scale))
-				})
-			} else {
-				modelIconBox(c, modelHint, 36, t.Radius.Inset)
+			headingText := reportHeadingFor(c, report)
+			headerBtn := ui.Row(c.Key("open-"+cardKey)).Grow(1).MinWidth(180).AlignItems(ui.Center).Gap(t.Density.Stack).
+				Padding(t.Density.Hairline, t.Density.Tight).Radius(t.Radius.Control)
+			if open != nil {
+				headerBtn.Role(ui.RoleButton).Focusable().Label(headingText)
+				if headerBtn.Pressed() {
+					headerBtn.Background(t.Color.SurfacePressed)
+				} else if headerBtn.Hovered() {
+					headerBtn.Background(t.Color.SurfaceHover)
+				}
+				headerBtn.OnClick(open)
 			}
-			ui.Column(c).Grow(1).MinWidth(180).Gap(2).Children(func() {
-				ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-					ui.Text(c, reportHeadingFor(c, report)).Bold().FontSize(t.Type.CardTitle).TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine()
-					if headerBadges != nil {
-						headerBadges()
-					}
+			headerBtn.Children(func() {
+				if report.Unreadable {
+					scale := t.Color.Danger
+					ui.Box(c).Size(36, 36).Radius(t.Radius.Inset).Shrink(0).
+						Background(scale.SubtleBg).Border(1, scale.Border).
+						AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+						components.Icon(c, reicon.CircleAlert).Size(17, 17).TextColor(semanticAccentColor(c, scale))
+					})
+				} else {
+					modelIconBox(c, modelHint, 36, t.Radius.Inset)
+				}
+				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+					ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+						ui.Text(c, headingText).Bold().FontSize(t.Type.CardTitle).TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine()
+						if headerBadges != nil {
+							headerBadges()
+						}
+					})
+					ui.Text(c, reportSubheadingFor(c, report)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
 				})
-				ui.Text(c, reportSubheadingFor(c, report)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
 			})
 			studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row), func() {
 				if !report.Unreadable {

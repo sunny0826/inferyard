@@ -2,7 +2,6 @@ package pages
 
 import (
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -50,7 +49,7 @@ func (s *viewState) downloadsCompactStarterBar(c *ui.Context, rec core.StarterRe
 					meta = append(meta, hwSummary)
 				}
 				if len(opts) > 1 {
-					meta = append(meta, trf(c, "downloads.starter.options_total", "count", strconv.Itoa(len(opts))))
+					meta = append(meta, trf(c, "downloads.starter.options_total", "count", len(opts)))
 				}
 				if len(meta) > 0 {
 					ui.Text(c, joinParts(meta)).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
@@ -128,7 +127,7 @@ func (s *viewState) renderStarterRecommendationPanel(c *ui.Context, contextMode 
 		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 			ui.Row(c).Grow(1).MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
 				heading(c, tr(c, "downloads.starter.heading"), 3)
-				badge(c, trf(c, "downloads.starter.options_count_badge", "count", strconv.Itoa(len(opts))), stateNeutral, badgeOptions{Style: badgeSoft, Size: sizeSM})
+				badge(c, trf(c, "downloads.starter.options_count_badge", "count", len(opts)), stateNeutral, badgeOptions{Style: badgeSoft, Size: sizeSM})
 			})
 			studioTooltipGroup(c, ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight), func() {
 				refreshIconButton(c, tr(c, "downloads.starter.redetect"), s.device.Refreshing || s.actionBusy("refresh-device")).Disabled(s.deviceCollectionBlocked()).OnClick(func() { s.refreshDevice() })
@@ -209,19 +208,19 @@ func (s *viewState) renderStarterRecommendationPanel(c *ui.Context, contextMode 
 						segmentedControl(c, tr(c, "downloads.starter.polystrata_source_label"), &st.polystrataModelSource, []components.NativeSelectOption[string]{
 							{Value: "auto", Label: tr(c, "downloads.source.auto")},
 							{Value: "modelscope", Label: "ModelScope"},
-							{Value: "huggingface", Label: "HuggingFace"},
+							{Value: "huggingface", Label: "Hugging Face"},
 						})
 						if st.polystrataModelSource != prev {
 							st.setPolystrataModelSource(st.polystrataModelSource)
 						}
 					})
 				} else if chosen.Engine == "mlx-lm" {
-					inlineBadge(c, "HuggingFace", stateNeutral, badgeOptions{Style: badgeOutline, Size: sizeSM})
+					inlineBadge(c, "Hugging Face", stateNeutral, badgeOptions{Style: badgeOutline, Size: sizeSM})
 				} else {
 					ui.Box(c.Key("starter-source-direct")).Children(func() {
 						prev := st.modelSource
 						segmentedControl(c, tr(c, "downloads.starter.direct_source_label"), &st.modelSource, []components.NativeSelectOption[string]{
-							{Value: "huggingface", Label: "HuggingFace"},
+							{Value: "huggingface", Label: "Hugging Face"},
 							{Value: "modelscope", Label: "ModelScope"},
 						})
 						if st.modelSource != prev {

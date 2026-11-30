@@ -78,7 +78,7 @@
   "core.local_engine.err.models_root_lmstudio_only": "Only LM Studio installation manifests accept a models directory.",
   "core.polystrata.setup.verifying_installation": "Registering and verifying engine installation",
   "core.registry.err.asset_snapshot_unreadable": "Unable to read the model asset snapshot. Click Refresh to try again.",
-  "core.registry.err.device_snapshot_unreadable": "Unable to read the device snapshot. Refresh on the Device page.",
+  "core.registry.err.device_snapshot_unreadable": "Unable to read the device snapshot. Refresh it in Library.",
   "core.registry.source.device_snapshot": "Device Snapshot",
   "core.registry.source.engine_download": "Engine Download · {dir}",
   "core.registry.source.local_installation": "Local Installation Manifest",

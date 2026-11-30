@@ -160,7 +160,7 @@ type filterableTableOptions struct {
 func filterableTable(c *ui.Context, opts filterableTableOptions) {
 	t := tokens(c)
 	ui.Column(c).FillWidth().Gap(t.Density.Stack).Children(func() {
-		hasQuery := opts.Query != nil && strings.TrimSpace(*opts.Query) != ""
+		hasQuery := opts.Query != nil && *opts.Query != ""
 		activeFilter := hasQuery || opts.HasActiveFilters
 		if opts.Query != nil || opts.Filters != nil || opts.Actions != nil {
 			ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
@@ -168,6 +168,9 @@ func filterableTable(c *ui.Context, opts filterableTableOptions) {
 					box := studioTextBox(c, opts.Query).Width(240).MaxWidthPercent(100)
 					if opts.SearchPlaceholder != "" {
 						box.Placeholder(opts.SearchPlaceholder).Label(opts.SearchPlaceholder)
+					}
+					if box.Focused() && *opts.Query != "" && box.Shortcut(0, ui.KeyEscape) {
+						*opts.Query = ""
 					}
 				}
 				if opts.Filters != nil {

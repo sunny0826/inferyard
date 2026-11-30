@@ -87,7 +87,8 @@ func (s *viewState) renderRemoteStorageSummary(c *ui.Context, node core.NodeSnap
 		}
 		for _, extra := range node.Record.ExtraModelsRoots {
 			studioTooltipGroup(c, ui.Row(c.Key("extra-root-"+extra)).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row), func() {
-				ui.Text(c, extra).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0).SingleLine()
+				extraEl := ui.Text(c, extra).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
+				studioTooltipIfTruncated(c, extraEl, extra, extra, t.Type.Caption, false)
 				label := tr(c, "nodes.lib.remove_dir")
 				outlineIconButton(c, reicon.X, label).Label(label + " · " + extra).
 					Disabled(!node.Online || s.busy).OnClick(func() { s.changeNodeModelRoot(node, extra, true) })
@@ -134,16 +135,23 @@ func (s *viewState) renderRemoteModelsCatalog(c *ui.Context, node core.NodeSnaps
 		if trimmed != "" && !valid {
 			validation = tr(c, "nodes.lib.model_url_invalid")
 		}
+		canSubmitCustom := node.Online && !s.busy && valid && !remoteDownloadInFlight(node, req.Title, req.SourceURL)
+		submitRemoteCustom := func() {
+			if !canSubmitCustom {
+				return
+			}
+			s.requestNodeDownload(node, req, func() {
+				if s.nodes.remoteCustomURL == trimmed {
+					s.nodes.remoteCustomURL = ""
+				}
+			})
+		}
 		ui.Column(c).FillWidth().Gap(t.Density.Row).Children(func() {
-			field(c, tr(c, "nodes.lib.custom_url_label"), &s.nodes.remoteCustomURL).Error(validation)
+			fieldWithSubmit(c, tr(c, "nodes.lib.custom_url_label"), &s.nodes.remoteCustomURL, submitRemoteCustom).Error(validation)
 			ui.Row(c).FillWidth().Justify(ui.End).Children(func() {
 				if primaryButton(c, trf(c, "nodes.lib.custom_url_submit", "node", name)).
-					Disabled(!node.Online || s.busy || !valid || remoteDownloadInFlight(node, req.Title, req.SourceURL)).Clicked() {
-					s.requestNodeDownload(node, req, func() {
-						if s.nodes.remoteCustomURL == trimmed {
-							s.nodes.remoteCustomURL = ""
-						}
-					})
+					Disabled(!canSubmitCustom).Clicked() {
+					submitRemoteCustom()
 				}
 			})
 		})
@@ -160,8 +168,12 @@ func (s *viewState) renderRemoteInstalledModelRow(c *ui.Context, node core.NodeS
 	if model.SizeBytes != nil && *model.SizeBytes > 0 {
 		sizeLabel = formatDownloadBytes(*model.SizeBytes)
 	}
-	ui.Row(c.Key("remote-inst-model-"+model.Path)).FillWidth().AlignItems(ui.Center).Gap(t.Density.Stack).
-		Padding(t.Density.Stack, t.Density.Tight).Children(func() {
+	row := ui.Row(c.Key("remote-inst-model-"+model.Path)).FillWidth().AlignItems(ui.Center).Gap(t.Density.Stack).
+		Padding(t.Density.Stack, t.Density.Tight).Radius(t.Radius.Control)
+	if s.serviceParams.open && s.serviceParams.model == name {
+		row.Background(t.Color.AccentSelection)
+	}
+	row.Children(func() {
 		modelIconBox(c, name, 36, t.Radius.Control)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(t.Density.Tight).Children(func() {
 			ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
@@ -172,7 +184,8 @@ func (s *viewState) renderRemoteInstalledModelRow(c *ui.Context, node core.NodeS
 			if sizeLabel != "" {
 				meta = sizeLabel + " · " + model.Path
 			}
-			ui.Text(c, meta).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine().TruncateMiddle()
+			metaEl := ui.Text(c, meta).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine().TruncateMiddle()
+			studioTooltipIfTruncated(c, metaEl, meta, meta, t.Type.Caption, false)
 		})
 		studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Tight), func() {
 			if outlineIconButton(c, reicon.Play, tr(c, "nodes.lib.serve_on_node")).
@@ -204,8 +217,12 @@ func (s *viewState) renderRemoteCatalogModelRow(c *ui.Context, node core.NodeSna
 	}
 	fitText, fitKind := remoteModelFitBadge(c, hw, entry.Bytes)
 
-	ui.Row(c.Key("remote-cat-model-"+entry.ID)).FillWidth().AlignItems(ui.Center).Gap(t.Density.Stack).
-		Padding(t.Density.Stack, t.Density.Tight).Children(func() {
+	row := ui.Row(c.Key("remote-cat-model-"+entry.ID)).FillWidth().AlignItems(ui.Center).Gap(t.Density.Stack).
+		Padding(t.Density.Stack, t.Density.Tight).Radius(t.Radius.Control)
+	if s.nodes.remoteModelDetails == entry.ID {
+		row.Background(t.Color.AccentSelection)
+	}
+	row.Children(func() {
 		modelIconBox(c, title+" "+entry.ID+" "+entry.URL, 36, t.Radius.Control)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(t.Density.Tight).Children(func() {
 			ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
@@ -230,7 +247,7 @@ func (s *viewState) renderRemoteCatalogModelRow(c *ui.Context, node core.NodeSna
 			dlLabel := tr(c, "nodes.lib.download_to_node")
 			primaryIconButton(c, reicon.Download, dlLabel).
 				Label(dlLabel + " · " + title).
-				Disabled(!node.Online || installed || downloading).
+				Disabled(!node.Online || s.busy || installed || downloading).
 				OnClick(func() {
 					s.requestNodeDownload(node, remoteCatalogModelRequest(entry, s.nodes.remoteModelSource), nil)
 				})
@@ -268,8 +285,12 @@ func (s *viewState) renderRemoteCatalogEngineRow(c *ui.Context, node core.NodeSn
 	exactInstalled := remoteEngineExactBuildInstalled(node, family, release, build)
 	downloading := remoteDownloadInFlight(node, req.Title, req.SourceURL)
 
-	ui.Row(c.Key("remote-cat-eng-"+family.ID)).FillWidth().AlignItems(ui.Center).Gap(t.Density.Stack).
-		Padding(t.Density.Stack, t.Density.Tight).Children(func() {
+	row := ui.Row(c.Key("remote-cat-eng-"+family.ID)).FillWidth().AlignItems(ui.Center).Gap(t.Density.Stack).
+		Padding(t.Density.Stack, t.Density.Tight).Radius(t.Radius.Control)
+	if s.nodes.remoteEngineDetails == family.ID {
+		row.Background(t.Color.AccentSelection)
+	}
+	row.Children(func() {
 		engineIconBox(c, family.Name+" "+family.ID, 36, t.Radius.Control)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(t.Density.Tight).Children(func() {
 			ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {

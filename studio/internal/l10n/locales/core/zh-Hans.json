@@ -78,7 +78,7 @@
   "core.local_engine.err.models_root_lmstudio_only": "仅 LM Studio 安装声明需要指定模型目录。",
   "core.polystrata.setup.verifying_installation": "注册并核验引擎安装",
   "core.registry.err.asset_snapshot_unreadable": "模型资产快照无法读取，请点击刷新重试。",
-  "core.registry.err.device_snapshot_unreadable": "设备快照无法读取，请到设备页刷新。",
+  "core.registry.err.device_snapshot_unreadable": "设备快照无法读取，请到模型库刷新。",
   "core.registry.source.device_snapshot": "设备快照",
   "core.registry.source.engine_download": "引擎下载 · {dir}",
   "core.registry.source.local_installation": "本地安装声明",

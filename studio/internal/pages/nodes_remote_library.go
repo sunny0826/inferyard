@@ -2,7 +2,6 @@ package pages
 
 import (
 	"encoding/json"
-	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -106,7 +105,7 @@ func (s *viewState) renderRemoteRecommendedTab(c *ui.Context, node core.NodeSnap
 		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 			ui.Row(c).Grow(1).MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
 				heading(c, tr(c, "downloads.starter.heading"), 3)
-				badge(c, trf(c, "downloads.starter.options_count_badge", "count", strconv.Itoa(len(opts))), stateNeutral, badgeOptions{Style: badgeSoft, Size: sizeSM})
+				badge(c, trf(c, "downloads.starter.options_count_badge", "count", len(opts)), stateNeutral, badgeOptions{Style: badgeSoft, Size: sizeSM})
 			})
 			remoteModelSourceControl(c, tr(c, "nodes.lib.rec_source_label"), &s.nodes.remoteModelSource)
 		})
@@ -150,6 +149,8 @@ func (s *viewState) renderRemoteStarterTile(c *ui.Context, nodeID string, assets
 			bg = t.Color.Elevated
 		}
 		border = t.Color.Accent
+	} else if tile.Pressed() {
+		bg, border = t.Color.SurfacePressed, t.Color.BorderStrong
 	} else if tile.Hovered() {
 		bg, border = t.Color.SurfaceHover, t.Color.BorderStrong
 	}

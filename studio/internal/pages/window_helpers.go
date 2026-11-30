@@ -55,7 +55,16 @@ func (s *viewState) header(c *ui.Context, title string) {
 }
 
 func field(c *ui.Context, label string, value *string) ui.Element {
-	return ui.Field(c, label, func() { studioTextBox(c, value) })
+	return fieldWithSubmit(c, label, value, nil)
+}
+
+func fieldWithSubmit(c *ui.Context, label string, value *string, onSubmit func()) ui.Element {
+	return ui.Field(c, label, func() {
+		el := studioTextBox(c, value)
+		if onSubmit != nil && el.Submitted() {
+			onSubmit()
+		}
+	})
 }
 
 func text(p *string) string {
@@ -79,16 +88,36 @@ func (s *viewState) pageScroll() *ui.ScrollState {
 		s.scrolls = map[string]*ui.ScrollState{}
 	}
 	key := canonicalPageID(s.selected)
-	if key == "benchmarks" && s.detailID != "" {
-		key = "detail"
-	}
-	if key == "reports" && s.nodes.compareOpen {
-		key = "reports/compare"
-	} else if key == "reports" && s.openedReport != nil {
-		key = "report/" + s.openedReport.reference
-	}
-	if key == "settings" && s.settingsTab == settingsTabAbout {
-		key = "settings/about"
+	switch key {
+	case "benchmarks":
+		if s.detailID != "" {
+			key = "detail"
+		} else if s.benchmarksTab == benchmarksTabHistory {
+			key = "benchmarks/history"
+		}
+	case "reports":
+		if s.nodes.compareOpen {
+			key = "reports/compare"
+		} else if s.openedReport != nil {
+			key = "report/" + s.openedReport.reference
+		} else if s.speed != nil && s.speed.opened != nil {
+			key = "reports/speed-detail"
+		} else if s.reportsTab == reportsTabSpeed {
+			key = "reports/speed"
+		}
+	case "library":
+		switch s.libraryTab {
+		case libraryTabEngines:
+			key = "library/engines"
+		case libraryTabRecommended:
+			key = "library/recommended"
+		default:
+			key = "library/models"
+		}
+	case "settings":
+		if s.settingsTab == settingsTabAbout {
+			key = "settings/about"
+		}
 	}
 	if s.scrolls[key] == nil {
 		s.scrolls[key] = &ui.ScrollState{}

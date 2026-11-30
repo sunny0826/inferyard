@@ -125,7 +125,7 @@ func (s *viewState) benchmarksListView(c *ui.Context) {
 	}
 
 	ui.Column(c.Key("benchmarks-tabs")).FillWidth().Gap(t.Density.Section).Children(func() {
-		studioUnderlineTabs(c, &s.benchmarksTab, tr(c, "benchmarks.tab.tasks"), tr(c, "reports.tab.history"))
+		s.pageUnderlineTabs(c, &s.benchmarksTab, tr(c, "benchmarks.tab.tasks"), tr(c, "reports.tab.history"))
 		if s.benchmarksTab != benchmarksTabHistory {
 			s.historyFromFlow = false
 		}
@@ -219,6 +219,7 @@ func (s *viewState) renderRecentHistoryRunRow(c *ui.Context, r core.RunSummary) 
 	cardEl.Children(func() {
 		listRow(c, listRowOptions{
 			Radius:    rowR,
+			Selected:  s.historyDetailPath != "" && s.historyDetailPath == runPath,
 			BoldTitle: true,
 			Leading:   func() { modelIconBox(c, s.modelIconHint(modelTitle), 32, iconR) },
 			Title:     title,

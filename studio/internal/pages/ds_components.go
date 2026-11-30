@@ -89,6 +89,9 @@ func ghostButton(c *ui.Context, label string) ui.Element {
 
 func iconButton(c *ui.Context, icon func() *ui.SVG, label string, style components.IconButtonStyle) ui.Element {
 	b := components.IconButton(c, icon(), "", style).Radius(tokens(c).Radius.Control)
+	if style == components.IconButtonCompact {
+		b.MinWidth(24).MinHeight(24)
+	}
 	if label != "" {
 		b.Label(label)
 		studioTooltip(c, b, label)

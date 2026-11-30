@@ -171,7 +171,7 @@ func formatRate(v float64) string {
 	case v >= 1024:
 		return fmt.Sprintf("%.1f KiB/s", v/1024)
 	default:
-		return fmt.Sprintf("%d bytes/s", int64(v))
+		return fmt.Sprintf("%d B/s", int64(v))
 	}
 }
 

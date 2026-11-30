@@ -1,8 +1,6 @@
 package pages
 
 import (
-	"context"
-	"errors"
 	"math"
 	"strings"
 	"time"
@@ -11,10 +9,7 @@ import (
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/icons/reicon"
-	"inferyard/studio/internal/l10n"
 )
-
-var openUpdatePathFunc = core.OpenPathInOS
 
 func (s *viewState) currentUpdateState() core.UpdateState {
 	st := s.updateState
@@ -80,7 +75,7 @@ func (s *viewState) updateSettingsView(c *ui.Context) {
 				ui.Text(c, statusText).FontSize(t.Type.Caption).TextColor(stateColor(c, statusKind))
 			})
 		}
-		checkingOrBusy := st.State == core.UpdateChecking || st.State == core.UpdateDownloading ||
+		checkingOrBusy := s.updateRPCBusy || st.State == core.UpdateChecking || st.State == core.UpdateDownloading ||
 			st.State == core.UpdateVerifying || st.State == core.UpdateApplying
 		ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 			if button(c, tr(c, "update.action.check")).Disabled(checkingOrBusy).Clicked() {
@@ -101,7 +96,7 @@ func (s *viewState) updateSettingsView(c *ui.Context) {
 
 func updateExternalButton(c *ui.Context, label string) ui.Element {
 	t := tokens(c)
-	b := outlineButton(c, "").Label(label)
+	b := outlineButton(c, "").Label(label).Cursor(ui.CursorPointer)
 	applyButtonOpticalPadding(b, t, sizeMD, buttonIconTrailing)
 	b.Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight + 2).Children(func() {
@@ -188,7 +183,7 @@ func (s *viewState) updateDialog(c *ui.Context) {
 							s.openUpdateURL(c, core.DefaultReleasesURL)
 						}
 					}, func() {
-						if primaryButton(c, tr(c, "update.action.check")).Clicked() {
+						if primaryButton(c, tr(c, "update.action.check")).Disabled(s.updateRPCBusy).Clicked() {
 							s.triggerUpdateCheck()
 						}
 					})
@@ -241,10 +236,10 @@ func (s *viewState) updateDialog(c *ui.Context) {
 						}
 					}, func() {
 						if workloads.Any() {
-							if dangerButton(c, tr(c, "update.action.stop_and_install")).Clicked() {
+							if dangerButton(c, tr(c, "update.action.stop_and_install")).Disabled(s.updateRPCBusy).Clicked() {
 								s.triggerUpdateApply(true)
 							}
-						} else if primaryButton(c, tr(c, "update.action.update_and_restart")).Clicked() {
+						} else if primaryButton(c, tr(c, "update.action.update_and_restart")).Disabled(s.updateRPCBusy).Clicked() {
 							s.triggerUpdateApply(false)
 						}
 					})
@@ -267,7 +262,7 @@ func (s *viewState) updateDialog(c *ui.Context) {
 							s.updateDialogOpen = false
 						}
 					}, func() {
-						if primaryButton(c, tr(c, "common.retry")).Clicked() {
+						if primaryButton(c, tr(c, "common.retry")).Disabled(s.updateRPCBusy).Clicked() {
 							s.triggerUpdateRetry()
 						}
 					})
@@ -313,6 +308,9 @@ func (s *viewState) updateReadyPrompt(c *ui.Context) {
 					Border(1, t.Color.BorderDefault),
 				t.Elevation.LG,
 			)
+			if card.OverlayShortcut(0, ui.KeyEscape) {
+				s.dismissUpdateReadyPrompt(st)
+			}
 			card.Children(func() {
 				ui.Text(c, tr(c, "update.badge.available")).Bold().FontSize(t.Type.CardTitle).TextColor(t.Color.FgPrimary)
 				ui.Text(c, trf(c, "update.prompt.ready_body", "version", ver)).
@@ -320,7 +318,8 @@ func (s *viewState) updateReadyPrompt(c *ui.Context) {
 				if releaseURL := updateReleaseURL(st.Release); releaseURL != "" {
 					notesLabel := tr(c, "update.prompt.view_changelog")
 					notesBtn := components.Button(c, "", components.ButtonGhost).
-						Padding(0).Radius(promptBtnRadius).AlignSelf(ui.Start).Label(notesLabel)
+						MinHeight(24).Padding(t.Density.Hairline, t.Density.Tight).
+						Radius(promptBtnRadius).AlignSelf(ui.Start).Cursor(ui.CursorPointer).Label(notesLabel)
 					notesBtn.Children(func() {
 						ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Hairline).Children(func() {
 							ui.Text(c, notesLabel).FontSize(t.Type.Body).
@@ -341,7 +340,8 @@ func (s *viewState) updateReadyPrompt(c *ui.Context) {
 					if laterBtn.Clicked() {
 						s.dismissUpdateReadyPrompt(st)
 					}
-					restartBtn := styleButtonSize(c, components.Button(c, tr(c, "update.action.update_and_restart"), components.ButtonPrimary), sizeMD).Radius(promptBtnRadius)
+					restartBtn := styleButtonSize(c, components.Button(c, tr(c, "update.action.update_and_restart"), components.ButtonPrimary), sizeMD).
+						Radius(promptBtnRadius).Disabled(s.updateRPCBusy)
 					if restartBtn.Clicked() {
 						if s.effectiveUpdateWorkloads().Any() {
 							s.updateDialogOpen = true
@@ -362,135 +362,4 @@ func (s *viewState) dismissUpdateReadyPrompt(st core.UpdateState) {
 		}
 	}
 	s.updateDialogOpen = false
-}
-
-func (s *viewState) applyUpdateState(next core.UpdateState) {
-	if next.State == "" {
-		return
-	}
-	if s.updateState.State == "" || next.Seq >= s.updateState.Seq {
-		s.updateState = next
-	}
-}
-
-func (s *viewState) triggerUpdateCheck() {
-	s.updateReadyPromptDismissedVersion = ""
-	if s.simulate(previewUpdateCheck{}) {
-		return
-	}
-	checkFn := s.updateCheckFn
-	if checkFn == nil && s.service != nil {
-		checkFn = s.service.CheckForUpdate
-	}
-	if checkFn == nil {
-		return
-	}
-	ctx := s.ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	go func() {
-		st, _ := checkFn(ctx)
-		s.runOnUI(func() {
-			s.applyUpdateState(st)
-		})
-	}()
-}
-
-func (s *viewState) triggerUpdateStart() {
-	s.updateReadyPromptDismissedVersion = ""
-	if s.simulate(previewUpdateStart{}) {
-		return
-	}
-	startFn := s.updateStartFn
-	if startFn == nil && s.service != nil {
-		startFn = s.service.StartOneClickUpdate
-	}
-	if startFn != nil {
-		startFn()
-	}
-}
-
-func (s *viewState) triggerUpdateCancel() {
-	if s.simulate(previewUpdateCancel{}) {
-		return
-	}
-	cancelFn := s.updateCancelFn
-	if cancelFn == nil && s.service != nil {
-		cancelFn = s.service.CancelUpdate
-	}
-	if cancelFn != nil {
-		s.applyUpdateState(cancelFn())
-	}
-}
-
-func (s *viewState) triggerUpdateApply(confirmStop bool) {
-	if s.simulate(previewUpdateApply{confirmStopWorkloads: confirmStop}) {
-		return
-	}
-	applyFn := s.updateApplyFn
-	if applyFn == nil && s.service != nil {
-		applyFn = s.service.ApplyUpdate
-	}
-	if applyFn == nil {
-		return
-	}
-	ctx := s.ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	go func() {
-		st, err := applyFn(ctx, confirmStop)
-		s.runOnUI(func() {
-			s.applyUpdateState(st)
-			if errors.Is(err, core.ErrUpdateWorkloadActive) || st.State == core.UpdateError {
-				s.updateDialogOpen = true
-			}
-		})
-	}()
-}
-
-func (s *viewState) triggerUpdateRetry() {
-	if s.simulate(previewUpdateRetry{}) {
-		return
-	}
-	st := s.currentUpdateState()
-	if st.Release != nil && st.Release.AssetURL != "" && st.Release.ChecksumsURL != "" && !isUpdateCheckError(st.ErrorCode) {
-		s.triggerUpdateStart()
-		return
-	}
-	s.triggerUpdateCheck()
-}
-
-func (s *viewState) openUpdateURL(c *ui.Context, rawURL string) {
-	rawURL = strings.TrimSpace(rawURL)
-	if !strings.HasPrefix(rawURL, "https://") {
-		return
-	}
-	if s.preview != nil {
-		s.enqueueStatusToast(tr(c, "update.toast.release_opened_preview"))
-		return
-	}
-	c.OpenURLThen(rawURL, func(err error) {
-		if err != nil {
-			s.enqueueStatusToast(l10n.TR("update.toast.release_open_failed"))
-			return
-		}
-		s.enqueueStatusToast(l10n.TR("update.toast.release_opened"))
-	})
-}
-
-func (s *viewState) openUpdatePath(path string) {
-	if strings.TrimSpace(path) == "" {
-		return
-	}
-	if s.preview != nil {
-		s.enqueueStatusToast(l10n.TR("update.toast.package_opened_preview"))
-		return
-	}
-	if err := openUpdatePathFunc(path); err != nil {
-		s.enqueueStatusToast(l10n.TR("update.toast.package_open_failed"))
-		return
-	}
-	s.enqueueStatusToast(l10n.TR("update.toast.package_opened"))
 }

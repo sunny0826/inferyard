@@ -23,6 +23,9 @@ func (s *viewState) starterOptionTile(c *ui.Context, st *downloadsUIState, idx i
 			bg = t.Color.Elevated
 		}
 		border = t.Color.Accent
+	} else if tile.Pressed() {
+		bg = t.Color.SurfacePressed
+		border = t.Color.BorderStrong
 	} else if tile.Hovered() {
 		bg = t.Color.SurfaceHover
 		border = t.Color.BorderStrong
