@@ -238,22 +238,54 @@ func StripTierManagedArgs(family, tier string, args []string) []string {
 	return dropFlags(args, names)
 }
 
-// DropShadowedFlags removes leftover ExtraArgs that would override a field set by the caller.
-func (p RunParams) DropShadowedFlags(family string) RunParams {
-	var names []string
-	for _, spec := range runParamSpecsForFamily(family) {
-		set := false
-		switch {
-		case spec.field != nil:
-			set = *spec.field(&p) != ""
-		case spec.key == cacheKSpec.key || spec.key == cacheVSpec.key:
-			set = p.KVCacheType != ""
-		case spec.key == gpuLayerSpec.key:
-			set = p.GPULayers != nil
-		case spec.key == threadSpec.key:
-			set = p.Threads != nil
+// RunParamField names one tunable launch field.
+type RunParamField string
+
+const (
+	RunParamGPULayers      RunParamField = "gpu_layers"
+	RunParamThreads        RunParamField = "threads"
+	RunParamFlashAttn      RunParamField = "flash_attn"
+	RunParamKVCacheType    RunParamField = "kv_cache_type"
+	RunParamParallelSlots  RunParamField = "parallel_slots"
+	RunParamGPUMemoryUtil  RunParamField = "gpu_memory_utilization"
+	RunParamTensorParallel RunParamField = "tensor_parallel_size"
+	RunParamKVCacheDtype   RunParamField = "kv_cache_dtype"
+	RunParamMaxNumSeqs     RunParamField = "max_num_seqs"
+	RunParamMaxTokens      RunParamField = "max_tokens"
+)
+
+func runParamFieldSpecs(family string, field RunParamField) []runParamSpec {
+	switch {
+	case isLlamaFamily(family):
+		switch field {
+		case RunParamGPULayers:
+			return []runParamSpec{gpuLayerSpec}
+		case RunParamThreads:
+			return []runParamSpec{threadSpec}
+		case RunParamFlashAttn:
+			return []runParamSpec{flashAttnSpec}
+		case RunParamKVCacheType:
+			return []runParamSpec{cacheKSpec, cacheVSpec}
+		case RunParamParallelSlots:
+			return []runParamSpec{parallelSpec}
 		}
-		if set {
+	case family == "vllm":
+		for _, spec := range vllmSpecs {
+			if spec.key == "--"+strings.ReplaceAll(string(field), "_", "-") {
+				return []runParamSpec{spec}
+			}
+		}
+	case family == "mlx-lm" && field == RunParamMaxTokens:
+		return mlxSpecs
+	}
+	return nil
+}
+
+// DropShadowedFlags removes ExtraArgs that would override the fields the caller just changed.
+func (p RunParams) DropShadowedFlags(family string, changed ...RunParamField) RunParams {
+	var names []string
+	for _, field := range changed {
+		for _, spec := range runParamFieldSpecs(family, field) {
 			names = append(names, spec.names...)
 		}
 	}

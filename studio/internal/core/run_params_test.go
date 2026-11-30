@@ -179,8 +179,8 @@ func TestDropShadowedFlagsLetsFieldsWin(t *testing.T) {
 		t.Fatalf("plain round trip must stay lossless: %+v", p)
 	}
 	p.KVCacheType, p.FlashAttn = "q8_0", "on"
-	out := p.DropShadowedFlags("llama-cpp").Apply("llama-cpp", req)
-	if got := strings.Join(out.ExtraArgs, " "); got != "-fa on -ctk q8_0 -ctv q8_0 --keep" {
+	out := p.DropShadowedFlags("llama-cpp", RunParamKVCacheType, RunParamFlashAttn).Apply("llama-cpp", req)
+	if got := strings.Join(out.ExtraArgs, " "); got != "-fa on -ctk q8_0 -ctv q8_0 -ngl= --keep" {
 		t.Fatalf("shadowed flags kept: %q", got)
 	}
 	if again := ParseRunParams("llama-cpp", out); again.KVCacheType != "q8_0" || again.FlashAttn != "on" || *again.GPULayers != 32 {
@@ -200,5 +200,24 @@ func TestWithTierStripsTierOwnedLeftovers(t *testing.T) {
 	}
 	if got := strings.Join(ParseRunParams("vllm", vreq).WithTier("vllm", RunParamsTierBalanced).Apply("vllm", vreq).ExtraArgs, " "); got != "" {
 		t.Fatalf("balanced tier vllm %q", got)
+	}
+}
+
+func TestDropShadowedFlagsKeepsUnchangedBaseFlags(t *testing.T) {
+	layers := 32
+	req := StandaloneStartRequest{ContextSize: 4096, GPULayers: &layers, ExtraArgs: strings.Fields("-ngl auto -ctk f16")}
+	base := applyStandaloneArgs(Startup{Family: "llama-cpp"}, req).Args
+	p := ParseRunParams("llama-cpp", req)
+	p.KVCacheType = "q8_0"
+	out := applyStandaloneArgs(Startup{Family: "llama-cpp"}, p.DropShadowedFlags("llama-cpp", RunParamKVCacheType).Apply("llama-cpp", req)).Args
+	if !slices.Contains(base, "auto") || !slices.Contains(out, "auto") {
+		t.Fatalf("gpu layers changed: base %v candidate %v", base, out)
+	}
+	if got := strings.Join(out, " "); !strings.Contains(got, "-ctk q8_0 -ctv q8_0") || strings.Contains(got, "f16") {
+		t.Fatalf("kv override lost: %q", got)
+	}
+	v := RunParams{GPUMemoryUtil: "0.8", ExtraArgs: strings.Fields("--gpu-memory-utilization=0.5 --max-num-seqs 8")}
+	if got := strings.Join(v.DropShadowedFlags("vllm", RunParamGPUMemoryUtil).ComposeExtraArgs("vllm"), " "); got != "--gpu-memory-utilization 0.8 --max-num-seqs 8" {
+		t.Fatalf("vllm drop %q", got)
 	}
 }
