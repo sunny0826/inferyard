@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.0.27
+
+- feat(studio): engine-first service parameter drawer with tuning profiles and command preview (#314)
+- feat(studio): redesign system tray icon and quick-control UX (#313)
+- refactor(cli,studio): unify thinking configuration to on/off toggle (#312)
+- perf: eliminate model weight hashing and batch benchmark setup into a single CLI call (#311)
+- style(studio): polish UI micro-details, focus geometry, and copy (#310)
+- style(studio): remove extra top spacing above content and drawer titles (#309)
+
 ## 0.0.26
 
 - feat(studio,node): unify local and remote UX across library, services, benchmarks, and reports (#306)
