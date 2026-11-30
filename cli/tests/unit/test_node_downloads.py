@@ -149,15 +149,34 @@ def test_cancelling_engine_install_leaves_no_partial_directory(tmp_path, monkeyp
     asyncio.run(run())
 
 
-def test_resumed_engine_install_refuses_a_completed_directory(tmp_path):
+@pytest.mark.parametrize("existing", ["engine-prepare.json", "llama-server"])
+def test_resumed_engine_install_refuses_a_directory_beyond_partials(tmp_path, existing):
     rpc = NodeRPC(tmp_path, None, None)
     done = rpc.workspace / "engines" / "llama-cpp-v1"
     done.mkdir(parents=True)
-    (done / "engine-prepare.json").write_text("{}", encoding="utf-8")
+    (done / existing).write_text("x", encoding="utf-8")
+    (done / "llama-server.part").write_text("x", encoding="utf-8")
     with pytest.raises(RPCError) as conflict:
         rpc._download_manager().start({**ENGINE, "resume": True})
     assert conflict.value.code == "conflict"
-    assert (done / "engine-prepare.json").is_file()
+    assert (done / existing).is_file()
+
+
+def test_resumed_engine_install_accepts_partial_only_directory(tmp_path):
+    rpc = NodeRPC(tmp_path, None, None)
+    partial = rpc.workspace / "engines" / "llama-cpp-v1"
+    partial.mkdir(parents=True)
+    (partial / "llama-server.part").write_text("x", encoding="utf-8")
+
+    async def run():
+        manager = rpc._download_manager()
+        try:
+            task = manager.start({**ENGINE, "resume": True})
+            assert task["state"] == "queued"
+        finally:
+            await manager.close()
+
+    asyncio.run(run())
 
 
 def test_agent_close_stops_download_and_queues_terminal_event(tmp_path, monkeypatch):
