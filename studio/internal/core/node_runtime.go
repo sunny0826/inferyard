@@ -213,12 +213,18 @@ func (m *NodeManager) handlePeerEvent(event remote.HubEvent) {
 			notice.ID = uuid()
 		}
 		runtime.mu.Lock()
-		runtime.ExitNotices = append([]ServiceExitNotice{notice}, runtime.ExitNotices...)
 		for i := range runtime.Services {
 			if runtime.Services[i].ServiceID == notice.ServiceID {
+				if notice.PresetName == "" {
+					notice.PresetName = runtime.Services[i].PresetName
+				}
+				if notice.RequestedPort == 0 && runtime.Services[i].RequestedPort > 0 {
+					notice.RequestedPort = runtime.Services[i].RequestedPort
+				}
 				runtime.Services[i].State = "exited"
 			}
 		}
+		runtime.ExitNotices = append([]ServiceExitNotice{notice}, runtime.ExitNotices...)
 		runtime.mu.Unlock()
 		m.service.Bus.Publish("node.service.exited", map[string]any{"node_id": event.NodeID, "notice": notice})
 	case remote.EventJobUpdated:
@@ -256,6 +262,9 @@ func upsertRemoteService(runtime *RemoteNodeRuntime, service EngineState) {
 		if runtime.Services[i].ServiceID == service.ServiceID {
 			if service.PresetName == "" && runtime.Services[i].PresetName != "" && runtime.Services[i].ContextSize == service.ContextSize {
 				service.PresetName = runtime.Services[i].PresetName
+			}
+			if service.RequestedPort == 0 && runtime.Services[i].RequestedPort > 0 && (service.Port == 0 || runtime.Services[i].RequestedPort == service.Port) {
+				service.RequestedPort = runtime.Services[i].RequestedPort
 			}
 			runtime.Services[i] = service
 			return

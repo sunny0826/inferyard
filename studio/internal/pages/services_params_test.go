@@ -95,13 +95,15 @@ func TestServiceParamsEngineFirstCascadeTiersRoundTripAndNamedPresets(t *testing
 		t.Fatalf("expected 0.80 preserved in extraArgsText without eating value, got %+v", s.serviceParams)
 	}
 	vllmModel, hasVLLMModel := s.findModelAsset("Qwen2.5-7B-Instruct")
-	vllmReq, vllmErr := s.parseServiceParamsRequest(vllmModel, hasVLLMModel)
+	winVLLMModel := vllmModel
+	winVLLMModel.Path = `C:\models\Qwen2.5-7B-Instruct`
+	vllmReq, vllmErr := s.parseServiceParamsRequest(winVLLMModel, hasVLLMModel)
 	if vllmErr != "" {
 		t.Fatalf("unexpected vLLM parse error: %q", vllmErr)
 	}
-	vllmCmd := s.buildServiceParamsCommandPreview(vllmModel, hasVLLMModel, vllmReq)
+	vllmCmd := s.buildServiceParamsCommandPreview(winVLLMModel, hasVLLMModel, vllmReq)
 	if !strings.Contains(vllmCmd, "--served-model-name Qwen2.5-7B-Instruct") || strings.Count(vllmCmd, "--gpu-memory-utilization") != 1 || !strings.Contains(vllmCmd, "--gpu-memory-utilization 0.80") {
-		t.Fatalf("expected dotted directory served-model-name and deduplicated --gpu-memory-utilization in preview, got %q", vllmCmd)
+		t.Fatalf("expected dotted Windows directory served-model-name and deduplicated --gpu-memory-utilization in preview, got %q", vllmCmd)
 	}
 	s.applyServiceParamsTier(serviceParamsTierBalanced)
 	if s.serviceParams.extraArgsText != "--enforce-eager" {
@@ -171,6 +173,15 @@ func TestServiceParamsEngineFirstCascadeTiersRoundTripAndNamedPresets(t *testing
 	})
 	if s.serviceParams.presetChoice != "64K Q8" {
 		t.Fatalf("expected running service opened from named preset to retain presetChoice '64K Q8', got %q", s.serviceParams.presetChoice)
+	}
+	s.openServiceParamsDrawerFromExitNotice(core.ServiceExitNotice{
+		Model:       "Qwen3-14B.gguf",
+		Engine:      "llama.cpp · Metal",
+		ContextSize: req2.ContextSize,
+		ExtraArgs:   req2.ExtraArgs,
+	})
+	if s.serviceParams.presetChoice != "64K Q8" {
+		t.Fatalf("expected exit notice matching named preset to retain presetChoice '64K Q8', got %q", s.serviceParams.presetChoice)
 	}
 
 	// 7. Preset mode blocks incompatible engine selection.

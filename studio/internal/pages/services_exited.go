@@ -149,12 +149,32 @@ func serviceExitHintText(c *ui.Context, hint string) string {
 	}
 }
 
+func (s *viewState) resolveExitNoticePresetName(notice core.ServiceExitNotice) string {
+	if name := strings.TrimSpace(notice.PresetName); name != "" {
+		return name
+	}
+	st := core.EngineState{
+		ContextSize: notice.ContextSize,
+		LANAccess:   notice.LANAccess,
+		GPULayers:   notice.GPULayers,
+		Threads:     notice.Threads,
+		ExtraArgs:   notice.ExtraArgs,
+	}
+	for _, p := range s.lookupServicePresets(notice.Model, notice.Engine) {
+		if presetMatchesServiceState(p, st, notice.RequestedPort) {
+			return p.PresetName
+		}
+	}
+	return ""
+}
+
 func (s *viewState) restartFromExitNotice(notice core.ServiceExitNotice) {
 	ctxSize := notice.ContextSize
 	if ctxSize <= 0 {
 		ctxSize = 8192
 	}
 	req := core.StandaloneStartRequest{
+		PresetName:  s.resolveExitNoticePresetName(notice),
 		Model:       notice.Model,
 		Engine:      notice.Engine,
 		ContextSize: ctxSize,

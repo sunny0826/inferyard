@@ -153,7 +153,7 @@
   "services.params.threads_desc": "留空使用引擎默认值",
   "services.params.extra_args_label": "额外命令行参数",
   "services.params.extra_args_desc": "按空格分隔，含空格的值请用引号包裹",
-  "services.params.cmd_preview_label": "实际启动命令预览",
+  "services.params.cmd_preview_label": "启动命令预览",
   "services.params.cmd_copy": "复制启动命令",
   "services.params.conflict_warning": "检测到参数重复：额外命令行参数中的设置将覆盖上方的「{fields}」。",
   "services.params.no_models": "暂无可用模型，请先在模型库下载或添加模型。",

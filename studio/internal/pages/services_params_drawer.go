@@ -137,7 +137,7 @@ func (s *viewState) openServiceParamsDrawerForService(st core.EngineState) {
 
 func (s *viewState) openServiceParamsDrawerFromExitNotice(notice core.ServiceExitNotice) {
 	preset := core.ServicePreset{
-		PresetName:  notice.PresetName,
+		PresetName:  s.resolveExitNoticePresetName(notice),
 		Model:       notice.Model,
 		Engine:      notice.Engine,
 		Port:        notice.RequestedPort,

@@ -127,13 +127,13 @@ func (s *viewState) resolvePreviewServedModelName(modelArg, family string) strin
 			return strings.TrimSpace(svc.ServedModel)
 		}
 	}
-	base := filepath.Base(modelArg)
+	base := remotePathBase(modelArg)
 	if family == "" || family == "llama-cpp" || strings.EqualFold(filepath.Ext(base), ".gguf") {
 		if strings.EqualFold(filepath.Ext(base), ".gguf") {
 			base = base[:len(base)-len(".gguf")]
 		}
 	}
-	if base == "" || base == "." || base == string(filepath.Separator) {
+	if base == "" || base == "." || base == "/" || base == string(filepath.Separator) {
 		return "model"
 	}
 	return base
