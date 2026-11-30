@@ -216,3 +216,74 @@ def test_agent_restarts_when_upgrade_finishes_after_disconnect(tmp_path, monkeyp
             await agent.close()
 
     asyncio.run(run())
+
+
+def test_successful_upgrade_keeps_node_exclusive_until_restart_and_failure_releases_it(tmp_path, monkeypatch):
+    outcomes = iter([RPCError("cli_upgrade_failed", "boom"), None])
+
+    def upgrade(params, **_k):
+        outcome = next(outcomes)
+        if outcome is not None:
+            raise outcome
+        return {"state": "restarting", "version": params["version"]}
+
+    monkeypatch.setattr(cli_upgrade, "upgrade_cli", upgrade)
+
+    async def run():
+        rpc = NodeRPC(tmp_path, _Supervisor(), _Jobs())
+        with pytest.raises(RPCError):
+            await rpc.call("node.cli_upgrade", {"version": "0.0.28"})
+        assert not rpc.restart_requested
+        await rpc.call("node.cli_upgrade", {"version": "0.0.28"})
+        with pytest.raises(RPCError) as blocked:
+            await rpc.call("job.start", {})
+        assert blocked.value.code == "upgrade_in_progress"
+
+    asyncio.run(run())
+
+
+def test_agent_restarts_when_the_upgrade_reply_cannot_be_sent(tmp_path, monkeypatch):
+    monkeypatch.setattr("inferyard.node.agent.load_config", lambda _: {"hub_addrs": ["localhost:1"]})
+    monkeypatch.setattr(cli_upgrade, "upgrade_cli", lambda params, **_k: {"state": "restarting"})
+
+    async def run():
+        agent = NodeAgent(tmp_path)
+
+        async def broken_send(_frame):
+            raise ConnectionError("gone")
+
+        agent._send = broken_send
+        try:
+            await agent._answer({"id": "1", "method": "node.cli_upgrade", "params": {"version": "0.0.28"}})
+            assert agent.stopping and agent.wake.is_set()
+        finally:
+            await agent.close()
+
+    asyncio.run(run())
+
+
+def test_agent_waits_for_a_pending_upgrade_before_reconnecting(tmp_path, monkeypatch):
+    monkeypatch.setattr("inferyard.node.agent.load_config", lambda _: {"hub_addrs": ["localhost:1"]})
+
+    async def run():
+        agent = NodeAgent(tmp_path)
+        connects = []
+
+        async def run_once(hub):
+            connects.append(hub)
+
+        agent.run_once = run_once
+        loop = asyncio.get_running_loop()
+        upgrade = loop.create_future()
+        agent.rpc.upgrade_task = upgrade
+        upgrade.add_done_callback(agent.rpc._upgrade_finished)
+        upgrade.add_done_callback(lambda _t: agent._restart_if_upgraded())
+        runner = asyncio.ensure_future(agent.run())
+        await asyncio.sleep(0.05)
+        assert connects == []
+        upgrade.set_result({"state": "restarting"})
+        await asyncio.wait_for(runner, 5)
+        assert connects == [] and agent.stopping
+        await agent.close()
+
+    asyncio.run(run())

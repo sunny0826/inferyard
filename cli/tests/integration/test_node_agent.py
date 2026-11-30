@@ -211,6 +211,7 @@ def test_interrupted_batch_report_export_marks_resumable_run(tmp_path, scenario)
 
 def test_pairing_records_the_uv_selected_by_the_join_script(tmp_path, monkeypatch):
     paths = certificates(tmp_path)
-    monkeypatch.setenv("INFERYARD_UV", "/opt/uv/bin/uv")
+    uv = str(tmp_path / "bin" / "uv")
+    monkeypatch.setenv("INFERYARD_UV", uv)
     state = make_state(tmp_path, paths, 1)
-    assert load_config(state)["uv_path"] == "/opt/uv/bin/uv"
+    assert load_config(state)["uv_path"] == uv

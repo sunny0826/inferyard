@@ -94,7 +94,7 @@ class NodeAgent:
             while not self.pending_events.empty():
                 await self._send(self.pending_events.get_nowait())
             while not self.stopping:
-                line = await reader.readline()
+                line = await self._read_line(reader)
                 if not line:
                     break
                 frame = protocol.decode_ndjson_frame(line)
@@ -110,9 +110,32 @@ class NodeAgent:
                 task.cancel()
             await asyncio.gather(*self.tasks, return_exceptions=True)
             writer.close()
-            await writer.wait_closed()
+            with suppress(OSError, TimeoutError):
+                await asyncio.wait_for(writer.wait_closed(), 2)
+
+    async def _read_line(self, reader: asyncio.StreamReader) -> bytes:
+        read = asyncio.ensure_future(reader.readline())
+        wake = asyncio.ensure_future(self.wake.wait())
+        await asyncio.wait({read, wake}, return_when=asyncio.FIRST_COMPLETED)
+        wake.cancel()
+        if read.done():
+            return read.result()
+        read.cancel()
+        await asyncio.gather(read, return_exceptions=True)
+        return b""
 
     async def _answer(self, frame: dict) -> None:
+        try:
+            await self._reply(frame)
+        finally:
+            if frame.get("method") == protocol.METHOD_NODE_CLI_UPGRADE:
+                upgrade = self.rpc.upgrade_task
+                if upgrade is not None and not upgrade.done():
+                    upgrade.add_done_callback(lambda _t: self._restart_if_upgraded())
+                else:
+                    self._restart_if_upgraded()
+
+    async def _reply(self, frame: dict) -> None:
         request_id = frame.get("id")
         try:
             if request_id is None or isinstance(request_id, (dict, list)):
@@ -120,13 +143,7 @@ class NodeAgent:
             params = frame.get("params", {})
             if not isinstance(params, dict):
                 raise RPCError("invalid_params", "RPC params must be an object")
-            try:
-                result = await self.rpc.call(frame["method"], params)
-            except asyncio.CancelledError:
-                upgrade = self.rpc.upgrade_task
-                if frame.get("method") == protocol.METHOD_NODE_CLI_UPGRADE and upgrade:
-                    upgrade.add_done_callback(lambda _t: self._restart_if_upgraded())
-                raise
+            result = await self.rpc.call(frame["method"], params)
             response = {"id": request_id, "ok": True, "result": result}
         except RPCError as exc:
             response = {"id": request_id, "ok": False, "error": exc.as_dict()}
@@ -138,8 +155,6 @@ class NodeAgent:
             }
         try:
             await self._send(response)
-            if frame.get("method") == protocol.METHOD_NODE_CLI_UPGRADE and response["ok"]:
-                self._restart_if_upgraded()
         except ValueError as exc:
             fallback = {
                 "id": request_id,
@@ -186,6 +201,9 @@ class NodeAgent:
         attempt = 0
         while not self.stopping:
             for hub in self.hubs:
+                upgrade = self.rpc.upgrade_task
+                if upgrade is not None and not upgrade.done():
+                    await asyncio.wait([upgrade])
                 if self.stopping:
                     break
                 try:

@@ -93,6 +93,8 @@ _BLOCKED_DURING_UPGRADE = frozenset(
         protocol.METHOD_NODE_DOWNLOAD_START,
         protocol.METHOD_JOB_START,
         protocol.METHOD_SERVICE_START,
+        protocol.METHOD_NODE_ASSET_DELETE,
+        protocol.METHOD_WORKSPACE_CLEAN,
     }
 )
 
@@ -134,7 +136,8 @@ class NodeRPC:
             raise RPCError("operation_failed", str(exc) or type(exc).__name__) from exc
 
     async def _call(self, method: str, params: dict):
-        if method in _BLOCKED_DURING_UPGRADE and self.upgrade_task and not self.upgrade_task.done():
+        upgrading = self.upgrade_task is not None and not self.upgrade_task.done()
+        if method in _BLOCKED_DURING_UPGRADE and (upgrading or self.restart_requested):
             raise RPCError("upgrade_in_progress", "CLI upgrade is in progress on this node")
         if method == protocol.METHOD_NODE_PING:
             return {
