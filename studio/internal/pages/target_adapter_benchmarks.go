@@ -320,6 +320,8 @@ func (s *viewState) renderRemoteStandardConfigBody(c *ui.Context, node core.Node
 		})
 	})
 
+	s.benchmarkReasoningView(c)
+
 	selectedBundles := s.remoteSelectedBundleIDs()
 	if len(selectedBundles) == 0 {
 		ui.Text(c, tr(c, "dashboard.candidate.select_bundle_required")).FontSize(t.Type.Caption).TextColor(stateColor(c, stateWarning))
@@ -405,6 +407,7 @@ func (s *viewState) startRemoteCandidateBenchmark() {
 		ModelName:          s.model,
 		EngineName:         s.engine,
 		Bundles:            bundles,
+		ReasoningMode:      s.effectiveReasoningMode(),
 		ReuseServiceID:     reuseID,
 		InitialExclusivity: s.pendingExclusivity,
 	}
