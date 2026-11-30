@@ -94,6 +94,10 @@ var previewScenes = []struct {
 	{"preview.scene.nodes_remote_library", previewNodeRemoteLibraryScene},
 	{"preview.scene.nodes_config_drawer", previewNodeConfigDrawerScene},
 	{"preview.scene.nodes_report_compare", previewNodeReportsScene},
+	{"preview.scene.sweep_config", previewSweepConfigScene},
+	{"preview.scene.sweep_running", previewSweepRunningScene},
+	{"preview.scene.sweep_partial_failed", previewSweepPartialFailedScene},
+	{"preview.scene.sweep_completed", previewSweepCompletedScene},
 }
 
 func previewDenseResources(s *viewState) {
