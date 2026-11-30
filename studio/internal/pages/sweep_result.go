@@ -48,10 +48,14 @@ func sweepItemStatusLabel(status string) string { return l10n.TR("sweep.item.sta
 func (s *viewState) sweepResultView(c *ui.Context) {
 	t := tokens(c)
 	r := s.sweepResultUI()
+	if r.loadError != nil {
+		errorView(c, r.loadError)
+		return
+	}
 	rec, ok := s.findSweepRecord(r.openedID)
 	if !ok {
-		if r.loadError != nil {
-			errorView(c, r.loadError)
+		if s.sweepsError != nil {
+			errorView(c, s.sweepsError)
 			return
 		}
 		ui.Text(c, tr(c, "sweep.result.not_found")).FontSize(t.Type.Body).TextColor(t.Color.FgSecondary)
@@ -65,7 +69,7 @@ func (s *viewState) sweepResultView(c *ui.Context) {
 		ui.Box(c).Grow(1)
 		switch rec.State {
 		case core.SweepStateRunning:
-			if outlineIconButton(c, reicon.Square, tr(c, "sweep.action.cancel")).Disabled(r.cancellingID == rec.ID || s.busy).Clicked() {
+			if outlineIconButton(c, reicon.Square, tr(c, "sweep.action.cancel")).Disabled(r.cancellingID == rec.ID).Clicked() {
 				s.cancelSweep(rec.ID)
 			}
 		case core.SweepStateInterrupted:
@@ -75,9 +79,6 @@ func (s *viewState) sweepResultView(c *ui.Context) {
 		}
 	})
 
-	if r.loadError != nil {
-		errorView(c, r.loadError)
-	}
 	if r.continueConfirmID == rec.ID && len(r.continueConfirmServices) > 0 {
 		noticeBanner(c, noticeBannerOptions{
 			Kind:    stateWarning,
@@ -88,7 +89,7 @@ func (s *viewState) sweepResultView(c *ui.Context) {
 					r.continueConfirmID = ""
 					r.continueConfirmServices = nil
 				}
-				if primaryButton(c, tr(c, "sweep.confirm.stop_and_continue")).Disabled(s.busy).Clicked() {
+				if primaryButton(c, tr(c, "sweep.confirm.stop_and_continue")).Disabled(s.busy || s.activeSweepID() != "" || s.environmentMissing()).Clicked() {
 					s.continueSweep(rec.ID, true)
 				}
 			},

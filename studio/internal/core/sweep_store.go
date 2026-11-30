@@ -217,7 +217,38 @@ func (s *Service) LoadSweep(id string) (SweepRecord, *ApiError) {
 	if rec.State == SweepStateRunning && s.ActiveSweepID() != id {
 		rec.State = SweepStateInterrupted
 	}
+	s.backfillSweepQualityComplete(&rec)
 	return rec, nil
+}
+
+func (s *Service) backfillSweepQualityComplete(rec *SweepRecord) {
+	for i := range rec.Items {
+		it := &rec.Items[i]
+		if it.Metrics == nil || it.Metrics.QualityComplete != nil || strings.TrimSpace(it.ReportPath) == "" {
+			continue
+		}
+		rep, apiErr := s.ReportIndex(it.ReportPath)
+		if apiErr != nil || rep == nil || len(rep.Runs) == 0 {
+			continue
+		}
+		run := rep.Runs[0]
+		if id := strings.TrimSpace(it.RunID); id != "" {
+			for _, candidate := range rep.Runs {
+				if candidate.Source.RunID == id {
+					run = candidate
+					break
+				}
+			}
+		}
+		complete := run.Dashboard.Quality.Complete
+		it.Metrics.QualityComplete = &complete
+		if !complete {
+			it.Metrics.Rate = nil
+		} else if it.Metrics.Rate == nil && it.Metrics.Passed != nil && it.Metrics.Valid != nil && *it.Metrics.Valid > 0 {
+			rate := float64(*it.Metrics.Passed) / float64(*it.Metrics.Valid)
+			it.Metrics.Rate = &rate
+		}
+	}
 }
 
 // ListSweeps returns readable batches newest first; unreadable directories are skipped.

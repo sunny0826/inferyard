@@ -178,15 +178,20 @@ func (s *viewState) buildServiceParamsCommandPreview(model core.ModelAsset, hasM
 	if len(effectiveExtra) > 0 && len(tokens) > 0 {
 		tokens = append([]string{tokens[0]}, core.MergeExtraFlags(family, tokens[1:], effectiveExtra)...)
 	}
-	return formatShellCommand(tokens, strings.HasPrefix(strings.ToLower(nodeTargetPlatform(s.activeNode())), "windows"))
+	return formatPreviewCommand(tokens, strings.HasPrefix(strings.ToLower(nodeTargetPlatform(s.activeNode())), "windows"))
+}
+
+func isPreviewPlaceholder(arg string) bool {
+	switch arg {
+	case "<auto-port>", "<model>", "<strata-serve-config.json>":
+		return true
+	}
+	return false
 }
 
 func isPOSIXShellSafeToken(arg string) bool {
 	if arg == "" {
 		return false
-	}
-	if len(arg) >= 3 && arg[0] == '<' && arg[len(arg)-1] == '>' {
-		arg = arg[1 : len(arg)-1]
 	}
 	for i := 0; i < len(arg); i++ {
 		ch := arg[i]
@@ -203,22 +208,69 @@ func isPOSIXShellSafeToken(arg string) bool {
 	return true
 }
 
-func formatShellCommand(args []string, isWindows bool) string {
-	if isWindows {
-		return joinExtraArgs(args)
+func quoteWindowsShellArg(arg string) string {
+	if arg != "" && !strings.ContainsAny(arg, " \t\n\r\"'&|<>()^%!;,") && !strings.HasSuffix(arg, `\`) {
+		return arg
 	}
+	var b strings.Builder
+	b.WriteByte('"')
+	runes := []rune(arg)
+	for i := 0; i < len(runes); {
+		if runes[i] == '\\' {
+			n := 0
+			for i+n < len(runes) && runes[i+n] == '\\' {
+				n++
+			}
+			if i+n == len(runes) || runes[i+n] == '"' {
+				for range 2 * n {
+					b.WriteByte('\\')
+				}
+			} else {
+				for range n {
+					b.WriteByte('\\')
+				}
+			}
+			i += n
+			continue
+		}
+		if runes[i] == '"' {
+			b.WriteString(`\"`)
+		} else {
+			b.WriteRune(runes[i])
+		}
+		i++
+	}
+	b.WriteByte('"')
+	return b.String()
+}
+
+func formatCommand(args []string, isWindows, allowPlaceholders bool) string {
 	if len(args) == 0 {
 		return ""
 	}
 	parts := make([]string, 0, len(args))
 	for _, arg := range args {
-		if !isPOSIXShellSafeToken(arg) {
+		if allowPlaceholders && isPreviewPlaceholder(arg) {
+			parts = append(parts, arg)
+			continue
+		}
+		if isWindows {
+			parts = append(parts, quoteWindowsShellArg(arg))
+		} else if !isPOSIXShellSafeToken(arg) {
 			parts = append(parts, "'"+strings.ReplaceAll(arg, "'", `'\''`)+"'")
 		} else {
 			parts = append(parts, arg)
 		}
 	}
 	return strings.Join(parts, " ")
+}
+
+func formatPreviewCommand(args []string, isWindows bool) string {
+	return formatCommand(args, isWindows, true)
+}
+
+func formatShellCommand(args []string, isWindows bool) string {
+	return formatCommand(args, isWindows, false)
 }
 
 func (s *viewState) detectServiceExtraArgsConflicts(rawExtra string) []string {

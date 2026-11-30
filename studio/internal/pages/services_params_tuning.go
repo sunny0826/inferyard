@@ -175,9 +175,6 @@ func drawerRunParams(st *serviceParamsDrawerState, userExtra []string) core.RunP
 func setDrawerTuning(st *serviceParamsDrawerState, p core.RunParams) {
 	st.flashAttn = p.FlashAttn == "on"
 	st.kvCacheType = p.KVCacheType
-	if st.kvCacheType == "f16" {
-		st.kvCacheType = ""
-	}
 	st.parallelSlots = p.ParallelSlots
 	st.vllmMemUtil = p.GPUMemoryUtil
 	st.vllmTP = p.TensorParallel
@@ -189,11 +186,7 @@ func setDrawerTuning(st *serviceParamsDrawerState, p core.RunParams) {
 func extractStructuredTuningFromExtraArgs(st *serviceParamsDrawerState, family string, extra []string) string {
 	p := core.ParseDrawerRunParams(family, core.StandaloneStartRequest{ExtraArgs: extra})
 	setDrawerTuning(st, p)
-	kept := p.ExtraArgs
-	if p.KVCacheType == "f16" {
-		kept = append([]string{"-ctk", "f16", "-ctv", "f16"}, kept...)
-	}
-	return joinExtraArgs(kept)
+	return joinExtraArgs(p.ExtraArgs)
 }
 
 func composeStructuredExtraArgs(st *serviceParamsDrawerState, family string, userExtra []string) []string {

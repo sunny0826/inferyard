@@ -75,6 +75,15 @@ func (s *viewState) storeReportExclusivity(reference, status string) {
 	}
 }
 
+func (s *viewState) retryOpenedReport() {
+	if s.openedReport == nil {
+		return
+	}
+	returnSweep := s.reportReturnSweepID
+	s.openReport(s.openedReport.reference)
+	s.reportReturnSweepID = returnSweep
+}
+
 func (s *viewState) openReport(reference string) {
 	if s.speed != nil {
 		s.speed.opened = nil
@@ -158,7 +167,9 @@ func (s *viewState) reportView(c *ui.Context) {
 	}
 	if report.failure != nil {
 		errorRecoveryBanner(c, report.failure, func() {
-			refreshIconButton(c, tr(c, "reports.detail.retry_read"), false).OnClick(func() { s.openReport(report.reference) })
+			refreshIconButton(c, tr(c, "reports.detail.retry_read"), false).OnClick(func() {
+				s.retryOpenedReport()
+			})
 		})
 		return
 	}

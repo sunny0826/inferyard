@@ -13,6 +13,7 @@ type sweepReport struct {
 
 // sweepTarget is the node a sweep runs on; tests inject a fake.
 type sweepTarget interface {
+	PreflightItem(req StandaloneStartRequest) *ApiError
 	StartService(ctx context.Context, sweepID string, req StandaloneStartRequest) (EngineState, []string, *ApiError)
 	WaitReady(ctx context.Context, serviceID string) (EngineState, *ApiError)
 	LogTail(serviceID string) []string
@@ -25,6 +26,26 @@ type sweepTarget interface {
 }
 
 type localSweepTarget struct{ s *Service }
+
+func (t localSweepTarget) PreflightItem(req StandaloneStartRequest) *ApiError {
+	if _, _, apiErr := t.s.sweepsRootDir(); apiErr != nil {
+		return apiErr
+	}
+	reg := t.s.registry()
+	if _, ok := findRegistryEntry(reg.engines, req.Engine); !ok {
+		return Err("not_found")
+	}
+	model, ok := findRegistryEntry(reg.models, req.Model)
+	if !ok || !model.model.Available {
+		return Err("not_found")
+	}
+	if model.model.Path != "" {
+		if _, err := os.Stat(model.model.Path); err != nil {
+			return Err("not_found")
+		}
+	}
+	return nil
+}
 
 func (t localSweepTarget) StartService(ctx context.Context, sweepID string, req StandaloneStartRequest) (EngineState, []string, *ApiError) {
 	state, startup, apiErr := t.s.startStandalone(ctx, req, sweepID)

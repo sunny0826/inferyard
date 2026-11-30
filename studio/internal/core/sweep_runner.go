@@ -301,6 +301,9 @@ func (s *Service) ContinueSweep(ctx context.Context, id string, stopRunning bool
 		if HasForbiddenStandaloneExtraArgs(it.Request.ExtraArgs) {
 			return SweepRecord{}, Err("invalid_input")
 		}
+		if apiErr := target.PreflightItem(it.Request); apiErr != nil {
+			return SweepRecord{}, apiErr
+		}
 	}
 	claim, apiErr := s.claimSweep(id, stopRunning, confirmedStop...)
 	if apiErr != nil {

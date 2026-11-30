@@ -3,6 +3,7 @@ package pages
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -102,10 +103,18 @@ func TestSweepResultHardwareMetricsAndFormatting(t *testing.T) {
 	if got := formatSweepPassRate(rec.Items[0].Metrics); got != "90.0% (108/120)" {
 		t.Fatalf("pass rate = %q", got)
 	}
-	// Partial scoring shows counts only without a final percentage.
+	// Partial scoring and legacy nil QualityComplete show counts only without a final percentage; 0/0 also renders counts.
 	p4, v6, partial := int64(4), int64(6), false
 	if got := formatSweepPassRate(&core.ReportCompareMetrics{Passed: &p4, Valid: &v6, QualityComplete: &partial}); got != "4 / 6" {
 		t.Fatalf("partial pass rate = %q, want 4 / 6", got)
+	}
+	legacyRate := 0.66
+	if got := formatSweepPassRate(&core.ReportCompareMetrics{Passed: &p4, Valid: &v6, Rate: &legacyRate}); got != "4 / 6" {
+		t.Fatalf("legacy nil QualityComplete = %q, want 4 / 6", got)
+	}
+	p0, v0, doneZero := int64(0), int64(0), true
+	if got := formatSweepPassRate(&core.ReportCompareMetrics{Passed: &p0, Valid: &v0, QualityComplete: &doneZero}); got != "0 / 0" {
+		t.Fatalf("0/0 pass rate = %q, want 0 / 0", got)
 	}
 	// Output throughput keeps two decimals like the report page.
 	tps1996 := 19.96
@@ -130,9 +139,18 @@ func TestSweepResultHardwareMetricsAndFormatting(t *testing.T) {
 	if got := sweepDefaultPresetName(rec.ID); got != "best-abcdef12" {
 		t.Fatalf("default preset name = %q, want best-abcdef12", got)
 	}
-	// POSIX shell quoting protects glob chars like qwen[8b].
+	// POSIX shell quoting protects glob chars and angle brackets; Windows quotes metacharacters; preview keeps placeholders.
 	if got := formatShellCommand(rec.Items[0].Command, false); !strings.Contains(got, `'qwen[8b]'`) {
 		t.Fatalf("glob arg not quoted in command copy: %q", got)
+	}
+	if got := formatShellCommand([]string{"llama-server", "--alias", "<draft>"}, false); got != `llama-server --alias '<draft>'` {
+		t.Fatalf("POSIX angle-bracket arg not quoted: %q", got)
+	}
+	if got := formatShellCommand([]string{"llama-server.exe", "--alias", "R&D"}, true); got != `llama-server.exe --alias "R&D"` {
+		t.Fatalf("Windows ampersand arg not quoted: %q", got)
+	}
+	if got := formatPreviewCommand([]string{"llama-server", "--port", "<auto-port>", "--alias", "<draft>"}, false); got != `llama-server --port <auto-port> --alias '<draft>'` {
+		t.Fatalf("preview placeholder quoting mismatch: %q", got)
 	}
 }
 
@@ -177,14 +195,16 @@ func TestSweepSaveAsPresetRulesExplicitF16AndLiveDuplicateCheck(t *testing.T) {
 	if errMsg != "" || drawerReq.ContextSize != f16Item.Request.ContextSize || !slices.Equal(drawerReq.ExtraArgs, f16Item.Request.ExtraArgs) {
 		t.Fatalf("explicit f16 lost in drawer round-trip: err=%q got=%+v want=%+v", errMsg, drawerReq.ExtraArgs, f16Item.Request.ExtraArgs)
 	}
+	// Switching KV cache dropdown from explicit f16 to q8_0 replaces it cleanly without trailing -ctk f16.
+	s.serviceParams.kvCacheType = "q8_0"
+	switchedReq, switchedErr := s.parseServiceParamsRequest(modelAsset, hasModel)
+	wantSwitched := []string{"-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0"}
+	if switchedErr != "" || !slices.Equal(switchedReq.ExtraArgs, wantSwitched) {
+		t.Fatalf("switching f16->q8_0 left stale flags: err=%q got=%+v want=%+v", switchedErr, switchedReq.ExtraArgs, wantSwitched)
+	}
 
 	// Live core.Service duplicate check catches presets saved outside the UI cache.
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	svc, newErr := core.New(ctx, core.Options{SettingsPath: filepath.Join(t.TempDir(), "settings.json")})
-	if newErr != nil {
-		t.Fatal(newErr)
-	}
+	svc, _ := newIsolatedSweepService(t)
 	s.service = svc
 	s.recentServices = nil
 	if err := svc.SaveNodeServicePreset(core.LocalNodeID, core.ServicePreset{
@@ -246,4 +266,75 @@ func TestSweepResultNavigationTableAndReadOnlyOfflineAccess(t *testing.T) {
 	// Read-only fallback under environmentMissing renders saved batches and errors cleanly.
 	s.sweepsError = core.Err("io_error")
 	ttOffline.Frame()
+}
+
+func newIsolatedSweepService(t *testing.T) (*core.Service, string) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	dir := t.TempDir()
+	settingsPath := filepath.Join(dir, "settings.json")
+	raw, err := json.Marshal(map[string]any{"workspace_root": dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(settingsPath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	svc, err := core.New(ctx, core.Options{SettingsPath: settingsPath})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return svc, dir
+}
+
+func TestSweepResultCancelDuringBusyErrorEvictionAndReportRetry(t *testing.T) {
+	svc, dir := newIsolatedSweepService(t)
+	s := sweepLauncherState()
+	s.service = svc
+	rec := sweepResultFixture()
+	s.sweeps = []core.SweepRecord{rec}
+
+	// Cancel bypasses s.busy so prepare-phase cancellation is never dropped.
+	s.busy = true
+	s.sweepResultUI().cancellingID = ""
+	s.cancelSweep(rec.ID)
+	deadline := time.Now().Add(2 * time.Second)
+	for s.sweepResultUI().cancellingID != "" && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if s.sweepResultUI().cancellingID != "" {
+		t.Fatal("cancelSweep did not run/finish while s.busy was true")
+	}
+
+	// Opening an unreadable/missing sweep evicts stale cache and surfaces loadError.
+	s.openSweep(rec.ID)
+	if s.sweepResult.loadError == nil {
+		t.Fatal("expected loadError for missing sweep on disk")
+	}
+	if len(s.sweeps) != 0 {
+		t.Fatalf("stale sweep remained cached after LoadSweep failure: %d", len(s.sweeps))
+	}
+	ttErr := ui.NewTester(func(c *ui.Context) { s.sweepResultView(c) }, 1280, 900)
+	ttErr.Frame()
+
+	// Corrupt presets file fails cleanly on save without touching disk contents.
+	presetPath := filepath.Join(dir, "service-presets.json")
+	if err := os.WriteFile(presetPath, []byte("{bad"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if saved, confirm, errMsg := s.saveSweepItemAsPreset(rec, rec.Items[0], "best-abcdef12", false); saved || confirm || errMsg == "" {
+		t.Fatalf("corrupt preset file should fail cleanly: saved=%v confirm=%v err=%q", saved, confirm, errMsg)
+	}
+
+	// Report retry preserves reportReturnSweepID.
+	s.sweeps = []core.SweepRecord{rec}
+	s.openSweepReport(rec.ID, rec.Items[0].ReportPath)
+	if s.reportReturnSweepID != rec.ID {
+		t.Fatalf("reportReturnSweepID = %q, want %q", s.reportReturnSweepID, rec.ID)
+	}
+	s.retryOpenedReport()
+	if s.reportReturnSweepID != rec.ID {
+		t.Fatalf("report retry dropped reportReturnSweepID: %q", s.reportReturnSweepID)
+	}
 }

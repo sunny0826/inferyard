@@ -322,17 +322,24 @@ func (s *Service) presetsPath() string {
 	return ""
 }
 
-func readServicePresetsFile(path string) []ServicePreset {
+func loadServicePresetsStrict(path string) ([]ServicePreset, error) {
 	if path == "" {
-		return []ServicePreset{}
+		return nil, Err("io_error")
+	}
+	info, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		return []ServicePreset{}, nil
+	}
+	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		return nil, Err("io_error")
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return []ServicePreset{}
+		return nil, Err("io_error")
 	}
 	var store servicePresetStore
-	if json.Unmarshal(raw, &store) != nil || len(store.Presets) == 0 {
-		return []ServicePreset{}
+	if err := json.Unmarshal(raw, &store); err != nil {
+		return nil, Err("io_error")
 	}
 	out := make([]ServicePreset, 0, len(store.Presets))
 	for _, p := range store.Presets {
@@ -346,6 +353,14 @@ func readServicePresetsFile(path string) []ServicePreset {
 	sort.SliceStable(out, func(i, j int) bool {
 		return out[i].LastStartedAt > out[j].LastStartedAt
 	})
+	return out, nil
+}
+
+func readServicePresetsFile(path string) []ServicePreset {
+	out, err := loadServicePresetsStrict(path)
+	if err != nil {
+		return []ServicePreset{}
+	}
 	return out
 }
 
@@ -431,6 +446,15 @@ func normalizeServicePreset(preset ServicePreset) (ServicePreset, error) {
 
 // SaveServicePreset persists or updates launch parameters for a (NodeID, Model, Engine, PresetName) combination.
 func (s *Service) SaveServicePreset(preset ServicePreset) error {
+	return s.saveServicePreset(preset, true)
+}
+
+// SaveServicePresetChecked saves a preset while refusing to overwrite an existing one unless allowOverwrite is true.
+func (s *Service) SaveServicePresetChecked(preset ServicePreset, allowOverwrite bool) error {
+	return s.saveServicePreset(preset, allowOverwrite)
+}
+
+func (s *Service) saveServicePreset(preset ServicePreset, allowOverwrite bool) error {
 	normalized, err := normalizeServicePreset(preset)
 	if err != nil {
 		return err
@@ -440,7 +464,10 @@ func (s *Service) SaveServicePreset(preset ServicePreset) error {
 	s.presetsMu.Lock()
 	defer s.presetsMu.Unlock()
 	path := s.presetsPath()
-	existing := readServicePresetsFile(path)
+	existing, err := loadServicePresetsStrict(path)
+	if err != nil {
+		return err
+	}
 	updated := make([]ServicePreset, 0, len(existing)+1)
 	replaced := false
 	for _, item := range existing {
@@ -448,6 +475,9 @@ func (s *Service) SaveServicePreset(preset ServicePreset) error {
 			item.Model == preset.Model &&
 			item.Engine == preset.Engine &&
 			strings.TrimSpace(item.PresetName) == preset.PresetName {
+			if !allowOverwrite {
+				return Conflict("preset_exists")
+			}
 			updated = append(updated, preset)
 			replaced = true
 		} else {

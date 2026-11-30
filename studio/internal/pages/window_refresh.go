@@ -366,6 +366,15 @@ func (s *viewState) applyRefreshBatch(b refreshBatch) bool {
 	s.sweepsError = b.sweepsError
 	if b.sweepsError == nil {
 		s.sweeps = b.sweeps
+		if oid := s.openedSweepID(); oid != "" && s.service != nil && s.preview == nil {
+			if _, found := s.findSweepRecord(oid); !found {
+				if _, loadErr := s.service.LoadSweep(oid); loadErr != nil {
+					s.sweepResultUI().loadError = loadErr
+				}
+			} else {
+				s.sweepResultUI().loadError = nil
+			}
+		}
 	} else {
 		s.sweeps = nil
 	}

@@ -41,6 +41,8 @@ func fakeContext(serviceID string) int64 {
 	return n
 }
 
+func (f *fakeSweepTarget) PreflightItem(StandaloneStartRequest) *ApiError { return nil }
+
 func (f *fakeSweepTarget) StartService(_ context.Context, _ string, req StandaloneStartRequest) (EngineState, []string, *ApiError) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

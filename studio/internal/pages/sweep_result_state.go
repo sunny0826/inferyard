@@ -82,8 +82,19 @@ func (s *viewState) openSweep(id string) {
 			s.upsertSweepRecord(rec)
 		} else {
 			r.loadError = apiErr
+			s.removeSweepRecord(id)
 		}
 	}
+}
+
+func (s *viewState) removeSweepRecord(id string) {
+	out := s.sweeps[:0]
+	for _, rec := range s.sweeps {
+		if rec.ID != id {
+			out = append(out, rec)
+		}
+	}
+	s.sweeps = out
 }
 
 func (s *viewState) openSweepReport(sweepID, reportPath string) {
@@ -193,9 +204,6 @@ func (s *viewState) saveSweepItemAsPreset(rec core.SweepRecord, it core.SweepIte
 		return false, false, l10n.TR("sweep.preset.err_forbidden_args")
 	}
 	nodeID := cmp.Or(strings.TrimSpace(rec.NodeID), core.LocalNodeID)
-	if s.sweepPresetExists(nodeID, it.Request.Model, it.Request.Engine, trimmed) && !overwriteConfirmed {
-		return false, true, ""
-	}
 	preset := core.ServicePreset{
 		NodeID:      nodeID,
 		PresetName:  trimmed,
@@ -207,6 +215,9 @@ func (s *viewState) saveSweepItemAsPreset(rec core.SweepRecord, it core.SweepIte
 		ExtraArgs:   append([]string(nil), cleanedExtra...),
 	}
 	if s.preview != nil {
+		if s.sweepPresetExists(nodeID, it.Request.Model, it.Request.Engine, trimmed) && !overwriteConfirmed {
+			return false, true, ""
+		}
 		if !s.simulate(previewSaveServicePreset{preset: preset}) {
 			s.upsertRecentServiceLocal(preset)
 		}
@@ -214,13 +225,19 @@ func (s *viewState) saveSweepItemAsPreset(rec core.SweepRecord, it core.SweepIte
 		return true, false, ""
 	}
 	if s.service == nil {
+		if s.sweepPresetExists(nodeID, it.Request.Model, it.Request.Engine, trimmed) && !overwriteConfirmed {
+			return false, true, ""
+		}
 		s.upsertRecentServiceLocal(preset)
 		s.enqueueStatusToast(l10n.TR("services.params.toast.saved"))
 		return true, false, ""
 	}
-	if err := s.service.SaveNodeServicePreset(nodeID, preset); err != nil {
+	if err := s.service.SaveNodeServicePresetChecked(nodeID, preset, overwriteConfirmed); err != nil {
 		var apiErr *core.ApiError
 		if errors.As(err, &apiErr) && apiErr != nil {
+			if apiErr.Code == "conflict" && apiErr.Details["reason"] == "preset_exists" {
+				return false, true, ""
+			}
 			return false, false, cmp.Or(apiErr.Message, human(apiErr.Code))
 		}
 		return false, false, l10n.TR("services.params.toast.save_failed")
@@ -233,13 +250,14 @@ func (s *viewState) saveSweepItemAsPreset(rec core.SweepRecord, it core.SweepIte
 	return true, false, ""
 }
 
+// cancelSweep invokes CancelSweep independently of s.work so it works even while StartSweep holds s.busy.
 func (s *viewState) cancelSweep(id string) {
 	if s.service == nil || id == "" {
 		return
 	}
 	r := s.sweepResultUI()
 	r.cancellingID = id
-	s.work(func() (string, *core.ApiError) {
+	run := func() {
 		e := s.service.CancelSweep(id)
 		var latest core.SweepRecord
 		var hasLatest bool
@@ -253,12 +271,21 @@ func (s *viewState) cancelSweep(id string) {
 			if hasLatest {
 				s.upsertSweepRecord(latest)
 			}
+			if e != nil {
+				s.failure = e
+			} else {
+				s.enqueueStatusToast(l10n.TR("sweep.toast.cancelling"))
+			}
 		})
-		if e != nil {
-			return "", e
-		}
-		return l10n.TR("sweep.toast.cancelling"), nil
-	})
+	}
+	if s.win == nil && s.updateWindow == nil {
+		run()
+		return
+	}
+	go func() {
+		run()
+		s.refresh(true)
+	}()
 }
 
 func (s *viewState) continueSweep(id string, stopRunning bool) {
@@ -401,13 +428,14 @@ func sweepElapsedText(rec core.SweepRecord, nowFn func() time.Time) string {
 }
 
 func formatSweepPassRate(m *core.ReportCompareMetrics) string {
-	if m == nil || m.Passed == nil || m.Valid == nil || *m.Valid <= 0 {
+	if m == nil || (m.Passed == nil && m.Valid == nil) {
 		return "—"
 	}
-	if (m.QualityComplete != nil && !*m.QualityComplete) || m.Rate == nil {
-		return fmt.Sprintf("%d / %d", *m.Passed, *m.Valid)
+	if m.QualityComplete != nil && *m.QualityComplete && m.Passed != nil && m.Valid != nil && *m.Valid > 0 {
+		rate := float64(*m.Passed) * 100 / float64(*m.Valid)
+		return fmt.Sprintf("%.1f%% (%d/%d)", rate, *m.Passed, *m.Valid)
 	}
-	return fmt.Sprintf("%.1f%% (%d/%d)", *m.Rate*100, *m.Passed, *m.Valid)
+	return reportNumber(m.Passed) + " / " + reportNumber(m.Valid)
 }
 
 func sweepOutputThroughput(m *core.ReportCompareMetrics) *float64 {
