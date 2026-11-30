@@ -202,14 +202,18 @@ func (s *viewState) startSweep(stopRunning bool) {
 	}
 	ctx := s.ctx
 	s.work(func() (string, *core.ApiError) {
-		_, e := s.service.StartSweep(ctx, req)
+		rec, e := s.service.StartSweep(ctx, req)
 		if e != nil && e.Code == "conflict" && e.Details["reason"] == "sweep_services_running" {
 			services, _ := e.Details["services"].([]string)
 			s.updateView(func() { l.confirmServices = slices.Clone(services) })
 			return "", nil
 		}
 		if e == nil {
-			s.updateView(func() { l.confirmServices = nil })
+			s.updateView(func() {
+				l.confirmServices = nil
+				s.upsertSweepRecord(rec)
+				s.openSweep(rec.ID)
+			})
 			return l10n.TR("sweep.toast.started"), nil
 		}
 		return "", e

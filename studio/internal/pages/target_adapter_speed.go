@@ -45,6 +45,20 @@ func (s *viewState) renderBenchmarkRecentSection(c *ui.Context, isRemote bool, t
 			}
 			s.renderBenchmarkTaskRow(c, task)
 		}
+		if !isRemote {
+			sweepCount := 0
+			for _, rec := range s.sweeps {
+				if sweepCount >= 5 {
+					break
+				}
+				if rec.State != core.SweepStateCompleted && rec.State != core.SweepStateCancelled {
+					continue
+				}
+				found = true
+				sweepCount++
+				s.renderSweepListRow(c, rec)
+			}
+		}
 		if !isRemote && s.speed != nil {
 			speedCount := 0
 			for _, r := range s.speed.history {
