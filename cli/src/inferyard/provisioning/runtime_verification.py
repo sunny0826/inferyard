@@ -41,8 +41,8 @@ def verify_files(root, profile, *, metadata=False):
     if not required <= actual:
         raise PreparationError("runtime_asset_mismatch")
     for relative, member in expected.items():
-        record = file_record(inside_file(root, relative))
-        if (record["sha256"], record["bytes"]) != (member["sha256"], member["bytes"]):
+        item = inside_file(root, relative)
+        if item.stat().st_size != member["bytes"]:
             raise PreparationError("runtime_asset_mismatch")
 
 

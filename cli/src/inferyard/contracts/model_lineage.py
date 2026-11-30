@@ -12,9 +12,10 @@ def validate_lineage(workload, config):
     lineage = workload.get("model_lineage")
     if lineage is None:
         return
-    for lineage_key, model_key in (("output_sha256", "sha256"), ("packing", "packing")):
-        if lineage[lineage_key] != config["model"][model_key]:
-            raise ContractError("experiment.workloads.model_lineage", "output differs from config")
+    if lineage["packing"] != config["model"]["packing"] or (
+        "sha256" in config["model"] and lineage["output_sha256"] != config["model"]["sha256"]
+    ):
+        raise ContractError("experiment.workloads.model_lineage", "output differs from config")
     names = [a["name"] for a in lineage["base_artifacts"]]
     if len(names) != len(set(names)):
         raise ContractError("experiment.workloads.model_lineage", "duplicate base artifact name")

@@ -105,7 +105,7 @@ READABLE = obj(
         ),
         "metadata": obj(
             {
-                "model": obj({"display_name": LABEL, "sha256": HASH, "template_sha256": HASH}),
+                "model": obj({"display_name": LABEL, "template_sha256": HASH}),
                 "engine": obj(
                     {
                         "adapter": enum("prism_llama_server_v1"),

@@ -11,7 +11,7 @@ func (w *viewState) step() int {
 	if w.task.stage != "" && !(w.task.stage == "done" && w.running() != nil) {
 		switch w.task.stage {
 		case "prepare_candidate":
-			if w.localEngine() == nil && !w.hasLocalEngine() && w.progress != nil && w.progress.DevicePreflight.Status == "missing" {
+			if w.localEngine() == nil && !w.skipsLegacyDevicePreflight() && w.progress != nil && w.progress.DevicePreflight.Status == "missing" {
 				return 1
 			}
 			return 2
@@ -39,7 +39,7 @@ func (w *viewState) step() int {
 	}
 	switch w.progress.NextAction {
 	case "device_check":
-		if w.hasLocalEngine() {
+		if w.skipsLegacyDevicePreflight() {
 			return 2
 		}
 		return 1
@@ -219,11 +219,11 @@ func (s *viewState) stageAction() string {
 	}
 	if s.task.stage != "" && !(s.task.stage == "done" && s.running() != nil) {
 		action = s.task.stage
-		if action == "prepare_candidate" && s.localEngine() == nil && s.progress != nil && s.progress.DevicePreflight.Status == "missing" {
+		if action == "prepare_candidate" && s.localEngine() == nil && !s.skipsLegacyDevicePreflight() && s.progress != nil && s.progress.DevicePreflight.Status == "missing" {
 			action = "device_check"
 		}
 	}
-	if action == "device_check" && s.hasLocalEngine() {
+	if action == "device_check" && s.skipsLegacyDevicePreflight() {
 		action = "prepare_candidate"
 	}
 	return action

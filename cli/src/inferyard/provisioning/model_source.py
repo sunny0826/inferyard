@@ -196,7 +196,9 @@ def source_declaration(record_path, model, *, repo=None, revision=None):
             raise ValueError
         if type(record["bytes"]) is not int or record["bytes"] != model.size:
             raise ValueError
-        if record["sha256"] != model.sha256 or not model.unchanged():
+        if not SHA256.fullmatch(record["sha256"]) or (
+            model.sha256 and record["sha256"] != model.sha256
+        ) or not model.unchanged():
             raise ValueError
         datetime.strptime(record["retrieved_at"], "%Y-%m-%dT%H:%M:%SZ")
         if (repo is not None and repo != source.repository) or (

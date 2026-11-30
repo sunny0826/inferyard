@@ -2,7 +2,8 @@ package pages
 
 import (
 	"context"
-
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -12,13 +13,11 @@ import (
 )
 
 type taskBackendFixture struct {
-	failBind     bool
-	failBindExit bool
-	failBundle   string
-	p            *inferyard.WorkspaceProgress
-	requests     []core.WizardRequest
-	runRequest   core.StartRunsRequest
-	tasks        []core.RunTask
+	p          *inferyard.WorkspaceProgress
+	requests   []core.WizardRequest
+	candReq    core.CandidateRunsRequest
+	prepared   []core.CandidateRun
+	tasks      []core.RunTask
 }
 
 func (f *taskBackendFixture) StartEngine(string) (core.EngineState, *core.ApiError) {
@@ -30,53 +29,77 @@ func (f *taskBackendFixture) Engine() core.EngineState {
 func (f *taskBackendFixture) Progress(context.Context) (core.ProgressResponse, *core.ApiError) {
 	return core.ProgressResponse{Progress: f.p}, nil
 }
+func (f *taskBackendFixture) PrepareLocalCandidates(_ context.Context, _ core.LocalCandidateRequest) ([]core.CandidateRun, *core.ApiError) {
+	return f.prepared, nil
+}
+func (f *taskBackendFixture) StartCandidateRuns(q core.CandidateRunsRequest) ([]core.RunTask, *core.ApiError) {
+	f.candReq = q
+	return f.tasks, nil
+}
 func (f *taskBackendFixture) WizardExecute(_ context.Context, q core.WizardRequest) (core.WizardResult, *core.ApiError) {
 	f.requests = append(f.requests, q)
-	if f.failBind && strings.Contains(q.Command, "zh-svg-pelican") {
-		f.failBind = false
-		return core.WizardResult{}, core.Err("cli_error")
-	}
-	if f.failBindExit && strings.Contains(q.Command, emptyText(&f.failBundle)) {
-		f.failBindExit = false
-		return core.WizardResult{ExitCode: 2, Status: "blocked"}, nil
-	}
 	return core.WizardResult{}, nil
 }
-func (f *taskBackendFixture) StartRuns(q core.StartRunsRequest) ([]core.RunTask, *core.ApiError) {
-	f.runRequest = q
+func (f *taskBackendFixture) StartRuns(core.StartRunsRequest) ([]core.RunTask, *core.ApiError) {
 	return f.tasks, nil
 }
 func (f *taskBackendFixture) RunTasks() []core.RunTask { return f.tasks }
 
 func TestDashboardSelectedRunReportIgnoresUnfinishedPelican(t *testing.T) {
 	root := t.TempDir()
-	run := root + "/results/new-run"
-	f := &taskBackendFixture{p: &inferyard.WorkspaceProgress{Workspace: root, NextAction: "prepare_candidate", Report: inferyard.ProgressReport{Status: "missing"}, Bundles: []inferyard.BundleProgress{
-		{Bundle: "zh-core", Phase: "run_complete", CandidatePath: ptr(root + "/candidate"), Runs: []inferyard.ProgressRun{{Path: run, Sealed: true}}},
-		{Bundle: "zh-svg-pelican", Phase: "candidate_missing"},
-	}}, tasks: []core.RunTask{{TaskId: "new", State: "done", RunPath: &run}}}
+	run := filepath.Join(root, "results", "new-run")
+	if err := os.MkdirAll(run, 0700); err != nil {
+		t.Fatal(err)
+	}
+	manifest := filepath.Join(run, "manifest.json")
+	if err := os.WriteFile(manifest, []byte("{}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	bundle := "zh-core"
+	exit := core.RunExit{ExitCode: 0, Completeness: ptr("complete")}
+	candPath := filepath.Join(root, "candidates", "zh-core-1", "candidate.toml")
+	f := &taskBackendFixture{
+		p: &inferyard.WorkspaceProgress{
+			Workspace:  root,
+			NextAction: "prepare_candidate",
+			Report:     inferyard.ProgressReport{Status: "missing"},
+			Bundles: []inferyard.BundleProgress{
+				{Bundle: "zh-core", Phase: "run_complete", CandidatePath: &candPath, Runs: []inferyard.ProgressRun{{Path: run, Sealed: true}}},
+				{Bundle: "zh-svg-pelican", Phase: "candidate_missing"},
+			},
+		},
+		tasks: []core.RunTask{{TaskId: "new", State: "done", Bundle: &bundle, RunPath: &run, Exit: &exit}},
+	}
 	s := testState()
 	s.task.stage = "bind"
-	e := runBenchmarkFlow(context.Background(), f, startChainResult{workspace: root, candidate: root + "/candidate"}, []string{"zh-core"}, nil, func(stage string) { s.task.stage = stage }, func([]string) {}, func(paths []string, out string) { s.task.runs = paths; s.task.report = out; s.task.stage = "done" })
-	if e != nil || len(f.requests) != 2 || len(f.runRequest.ConfigPaths) != 1 || f.runRequest.AllowSingleBundle == nil || !*f.runRequest.AllowSingleBundle {
-		t.Fatal(e, f.requests, f.runRequest)
+	bindings := &benchmarkBindings{}
+	res := startChainResult{
+		workspace:       root,
+		candidate:       candPath,
+		localCandidates: []core.CandidateRun{{CandidatePath: candPath, Bundle: "zh-core", Family: "llama-cpp"}},
 	}
-	report := f.requests[1]
+	e := runBenchmarkFlow(context.Background(), f, res, []string{"zh-core"}, bindings, func(stage string) { s.task.stage = stage }, func([]string) {}, func(paths []string, out string) { s.task.runs = paths; s.task.report = out; s.task.stage = "done" })
+	if e != nil || len(f.requests) != 1 || len(f.candReq.Candidates) != 1 || !f.candReq.AllowSingleBundle {
+		t.Fatal(e, f.requests, f.candReq)
+	}
+	report := f.requests[0]
 	args, err := inferyard.SplitCommand(report.Command)
 	if err != nil || args[0] != "report" || args[1] != "--runs" || args[2] != run {
 		t.Fatal(report)
 	}
-	if strings.Contains(report.Command, "pelican") || strings.Contains(f.requests[0].Command, "pelican") {
+	if strings.Contains(report.Command, "pelican") {
 		t.Fatal(f.requests)
 	}
 	tt := ui.NewTester(s.workflowView, 1120, 1000)
 	if !tt.HasText("查看报告") || tt.HasText(s.task.report) || tt.HasText("已核验") || tt.HasText("missing") {
 		t.Fatal(tt.Texts())
 	}
-	f.p.Bundles[0].Runs[0].Sealed = false
+	if err := os.Remove(manifest); err != nil {
+		t.Fatal(err)
+	}
 	f.requests = nil
-	e = runBenchmarkFlow(context.Background(), f, startChainResult{workspace: root}, []string{"zh-core"}, nil, func(string) {}, func([]string) {}, func([]string, string) { t.Fatal("unsealed report") })
-	if e == nil || e.Code != "run_incomplete" || len(f.requests) != 1 {
+	e = runBenchmarkFlow(context.Background(), f, res, []string{"zh-core"}, &benchmarkBindings{}, func(string) {}, func([]string) {}, func([]string, string) { t.Fatal("unsealed report") })
+	if e == nil || e.Code != "run_incomplete" || len(f.requests) != 0 {
 		t.Fatal(e, f.requests)
 	}
 }

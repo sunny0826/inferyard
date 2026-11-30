@@ -146,13 +146,6 @@ func (s *Service) speedStage(t *runEntry, stage string) {
 }
 
 func (s *Service) prepareContextSpeed(ctx context.Context, t *runEntry, req StartContextSpeedRequest) *ApiError {
-	out, err := s.exec(ctx, t.binary, "--schema", "context_speed_result")
-	if ctx.Err() != nil {
-		return Err("cancelled")
-	}
-	if err != nil || out.ExitCode != 0 || !inferyard.SupportsContextSpeedSchema(out.Stdout) {
-		return &ApiError{Code: "cli_outdated", Message: l10n.TR("core.context_speed.err.cli_unsupported")}
-	}
 	model, e := s.resourcePath(req.Model, false)
 	if e != nil {
 		return e
@@ -161,18 +154,11 @@ func (s *Service) prepareContextSpeed(ctx context.Context, t *runEntry, req Star
 	if _, err := os.Lstat(ops); !os.IsNotExist(err) {
 		return Conflict("output_exists")
 	}
-	if err := os.MkdirAll(filepath.Dir(ops), 0700); err != nil {
+	candidate := filepath.Join(ops, "candidates", "selected")
+	if err := os.MkdirAll(filepath.Dir(candidate), 0700); err != nil {
 		return Err("internal_error")
 	}
-	if e := s.speedCommand(ctx, t, "init", "--bundle", inferyard.ContextSpeedBundleID, "--out", ops); e != nil {
-		return e
-	}
-	preflight := filepath.Join(ops, "preflight", "selected")
-	if e := s.speedCommand(ctx, t, "device-check", "--json", "--model", model, "--out", preflight); e != nil {
-		return e
-	}
-	candidate := filepath.Join(ops, "candidates", "selected")
-	args := []string{"config", "create", "--workspace", ops, "--bundle", inferyard.ContextSpeedBundleID, "--profile", "context-speed", "--context-size", strconv.Itoa(req.Context), "--preflight", filepath.Join(preflight, "device-preflight.json"), "--results", t.root, "--out", candidate}
+	args := []string{"config", "create", "--profile", "context-speed", "--context-size", strconv.Itoa(req.Context), "--model", model, "--bundle", inferyard.ContextSpeedBundleID, "--results", t.root, "--out", candidate}
 	args, e = s.candidateEngineArgs(args, req.Engine, runtime.GOOS)
 	if e != nil {
 		return e

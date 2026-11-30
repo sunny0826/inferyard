@@ -27,7 +27,6 @@ def check_config(root, loaded):
             mismatches.append(label)
 
     for name, section, key in (
-        ("model_sha256", "model", "sha256"),
         ("template_sha256", "model", "template_sha256"),
         ("engine_sha256", "engine", "binary_sha256"),
     ):

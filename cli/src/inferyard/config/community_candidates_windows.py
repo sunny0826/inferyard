@@ -75,9 +75,8 @@ def build_config(
     config["model"].update(
         display_name=(metadata.get("general.name") or Path(model.path).stem) + " " + packing,
         repo=repo,
-        revision=revision or model.sha256,
+        revision=revision or "local",
         local_path=model.path,
-        sha256=model.sha256,
         packing=packing,
         template_path=str(template_path),
         template_sha256=hashlib.sha256(template.encode()).hexdigest(),

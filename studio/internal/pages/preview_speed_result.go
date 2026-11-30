@@ -14,7 +14,7 @@ func previewSpeedResult(r *speedTask, completed int, missing bool) inferyard.Con
 	ref := func(path string) inferyard.SpeedRef { return inferyard.SpeedRef{Path: path, SHA256: hash} }
 	result := inferyard.ContextSpeedResult{SchemaVersion: 3, Kind: "context_speed_result.v1", ReadState: "readable", Profile: "context-speed.v1"}
 	result.Source = inferyard.SpeedSource{BatchMetadata: ref("batch.json"), Plan: ref("frozen-plan/plan.json"), Config: ref("frozen-plan/config.json"), Bundle: ref("frozen-plan/bundle.json"), PlanSHA256: hash, ExperimentID: "preview", WorkloadID: "speed"}
-	result.Metadata.Model.DisplayName, result.Metadata.Model.SHA256, result.Metadata.Model.TemplateSHA256 = r.model, hash, hash
+	result.Metadata.Model.DisplayName, result.Metadata.Model.TemplateSHA256 = r.model, hash
 	result.Metadata.Engine.Adapter, result.Metadata.Engine.Release, result.Metadata.Engine.BinarySHA256 = inferyard.ContextSpeedAdapter, r.engine, hash
 	result.Metadata.Bundle.BundleID, result.Metadata.Bundle.Version = inferyard.ContextSpeedBundleID, inferyard.ContextSpeedBundleVersion
 	result.Metadata.SelectedContextTokens = r.context

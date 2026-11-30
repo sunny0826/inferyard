@@ -53,10 +53,6 @@
               "minLength": 1,
               "default": "请只用中文回答：中国的首都是哪里？只回答城市名。"
             },
-            "sha256": {
-              "type": "string",
-              "pattern": "^[a-f0-9]{64}$"
-            },
             "packing": {
               "type": "string",
               "minLength": 1,
@@ -83,6 +79,10 @@
               "minimum": 1,
               "default": 500
             },
+            "sha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
             "component_ledger_path": {
               "type": "string",
               "minLength": 1,
@@ -98,7 +98,6 @@
             "repo",
             "revision",
             "local_path",
-            "sha256",
             "packing",
             "template_path",
             "template_sha256"
@@ -758,18 +757,6 @@
               "minLength": 1
             },
             "template_sha256": {
-              "type": "string",
-              "pattern": "^[a-f0-9]{64}$"
-            },
-            "assets_path": {
-              "type": "string",
-              "minLength": 1
-            },
-            "assets_sha256": {
-              "type": "string",
-              "pattern": "^[a-f0-9]{64}$"
-            },
-            "content_sha256": {
               "type": "string",
               "pattern": "^[a-f0-9]{64}$"
             }

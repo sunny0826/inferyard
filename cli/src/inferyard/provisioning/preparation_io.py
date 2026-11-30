@@ -62,6 +62,22 @@ def linked(path):
     return stat.S_ISLNK(info.st_mode) or is_reparse(info)
 
 
+def stat_identity(path):
+    from inferyard.platforms.identity import stat_file
+
+    try:
+        return stat_file(Path(path))
+    except PreflightError as exc:
+        if isinstance(exc.__cause__, OSError):
+            raise exc.__cause__ from None
+        raise
+
+
+def stat_record(path):
+    identity = stat_identity(path)
+    return {"path": identity.path, "bytes": identity.size}
+
+
 def asset_identity(path):
     from inferyard.platforms.identity import hash_file
 

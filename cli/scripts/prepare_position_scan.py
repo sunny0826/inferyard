@@ -131,7 +131,7 @@ def prepare(corpus, configs, out):
             {
                 "path": f"model-{model_index + 1}/frozen/plan.json",
                 "sha256": sha256_file(root / "frozen/plan.json"),
-                "model_sha256": config["model"]["sha256"],
+                "model": config["model"]["local_path"],
                 "request_limit": plan["request_limit"],
                 "total_budget_seconds": plan["total_budget_seconds"],
             }

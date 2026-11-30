@@ -74,7 +74,7 @@ def performance_comparison(left, right, comparison, evidence, *, definition="pha
     same_tokenizer = all(
         left["config"]["model"].get(key) is not None
         and left["config"]["model"][key] == right["config"]["model"].get(key)
-        for key in ("sha256", "template_sha256")
+        for key in ("local_path", "template_sha256")
     )
     if not same_tokenizer:
         from inferyard.analysis.quantization_comparison import verified_tokenizer_equal

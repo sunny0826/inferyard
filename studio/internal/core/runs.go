@@ -30,7 +30,7 @@ type runEntry struct {
 func (s *Service) StartRuns(req StartRunsRequest) ([]RunTask, *ApiError) {
 	s.settingsMu.Lock()
 	defer s.settingsMu.Unlock()
-	if len(req.ConfigPaths) < 1 || len(req.ConfigPaths) > 2 || (len(req.ConfigPaths) == 1 && (req.AllowSingleBundle == nil || !*req.AllowSingleBundle)) {
+	if len(req.ConfigPaths) < 1 || (len(req.ConfigPaths) == 1 && (req.AllowSingleBundle == nil || !*req.AllowSingleBundle)) {
 		return nil, Err("invalid_request")
 	}
 	u := s.userSettings()

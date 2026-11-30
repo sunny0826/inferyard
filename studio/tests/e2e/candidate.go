@@ -83,7 +83,6 @@ local_path = ` + quote(assets.Model) + `
 packing = "Q4_K_M"
 repo = "fake/e2e"
 revision = "e2e"
-sha256 = "` + assets.ModelSHA256 + `"
 template_path = ` + quote(assets.Template) + `
 template_sha256 = "` + assets.TemplateSHA256 + `"
 

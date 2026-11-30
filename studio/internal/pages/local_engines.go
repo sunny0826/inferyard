@@ -23,12 +23,19 @@ var polystrataSupportedGGUFArchs = []string{
 	"clover_moe",
 }
 
-func (s *viewState) localEngine() *core.EngineAsset {
+func (s *viewState) selectedEngineAsset() *core.EngineAsset {
 	for i := range s.registry.Engines {
 		e := &s.registry.Engines[i]
-		if e.Name == s.engine && e.Kind == "local_installation" {
+		if e.Name == s.engine {
 			return e
 		}
+	}
+	return nil
+}
+
+func (s *viewState) localEngine() *core.EngineAsset {
+	if e := s.selectedEngineAsset(); e != nil && e.Kind == "local_installation" {
+		return e
 	}
 	return nil
 }
@@ -76,8 +83,12 @@ func (s *viewState) hasLocalEngine() bool {
 	return false
 }
 
+func (s *viewState) skipsLegacyDevicePreflight() bool {
+	return s.hasLocalEngine() || (s.preview == nil && len(s.registry.Engines) > 0)
+}
+
 func (s *viewState) localCandidateRequest(bundles []string, reused *core.EngineState) *core.LocalCandidateRequest {
-	e := s.localEngine()
+	e := s.selectedEngineAsset()
 	if e == nil {
 		return nil
 	}

@@ -189,7 +189,9 @@ def compare_trials(left, right, *, mode=None, performance_evidence=None, definit
             "config.model.local_path",
         ):
             check(path, _get(left, path), _get(right, path))
-    for key in ("repo", "revision", "sha256", "packing", "template_sha256"):
+    for key in ("repo", "revision", "local_path", "packing", "template_sha256"):
+        if local_profile and key == "local_path":
+            continue
         path = "config.model." + key
         check(
             path,
@@ -197,7 +199,7 @@ def compare_trials(left, right, *, mode=None, performance_evidence=None, definit
             _get(right, path),
             allowed=chosen == "model"
             or quantization
-            and key in ("repo", "revision", "sha256", "packing"),
+            and key in ("repo", "revision", "local_path", "packing"),
         )
     for section in ("generation", "execution", "conditions", "telemetry"):
         a, b = left["config"][section], right["config"][section]

@@ -51,9 +51,8 @@ def build_config(
         model={
             "display_name": metadata.get("general.name") or Path(model.path).stem,
             "repo": repo,
-            "revision": revision or model.sha256,
+            "revision": revision or "local",
             "local_path": model.path,
-            "sha256": model.sha256,
             "packing": next(
                 (name for name in ("PTQ1_0", "PQ2_0") if name in Path(model.path).name), "GGUF"
             ),

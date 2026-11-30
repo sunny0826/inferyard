@@ -38,9 +38,9 @@ def qualification(left, right):
                 continue
             validate_records(workload)
             if (
-                lineage["output_sha256"] != data["config"]["model"]["sha256"]
-                or lineage["packing"] != data["config"]["model"]["packing"]
-            ):
+                "sha256" in data["config"]["model"]
+                and lineage["output_sha256"] != data["config"]["model"]["sha256"]
+            ) or lineage["packing"] != data["config"]["model"]["packing"]:
                 reasons.append(label + ":output_binding_mismatch")
             binding = data["config"].get("quantization_artifact_binding")
             if not isinstance(binding, dict) or set(binding) != {"root", "files"}:

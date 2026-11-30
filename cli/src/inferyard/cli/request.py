@@ -83,11 +83,21 @@ def build_request(
         if port is not None and (type(port) is not int or not 1 <= port <= 65535):
             raise ArgumentError("invalid port")
     if args.command == "config create":
+        bundle_paths = values.get("bundle_paths") or []
+        out_paths = values.get("out_paths") or []
+        if not bundle_paths or len(bundle_paths) != len(out_paths):
+            raise ArgumentError("each --bundle requires a matching --out")
+        values["bundle_path"] = bundle_paths[0]
+        values["out"] = out_paths[0]
         if values.get("reasoning_effort") is not None and values.get("reasoning_mode") is not None:
             raise ArgumentError("--reasoning-effort and --reasoning-mode cannot be used together")
         if values.get("benchmark_profile") == "context-speed" and values.get("reasoning_mode") == "on":
             raise ArgumentError("context-speed profile requires reasoning off")
-        local = values.get("installation") is not None
+        is_speed = values.get("benchmark_profile") == "context-speed"
+        is_legacy_ws = values.get("preflight") is not None or values.get("workspace") is not None
+        local = values.get("installation") is not None or (
+            not is_speed and not is_legacy_ws and values.get("model_path") is not None
+        )
         if local:
             if values.get("model_path") is None or values.get("output_root") is None:
                 raise ArgumentError("--installation requires --model and --results")
@@ -109,24 +119,31 @@ def build_request(
             if values.get("server_pid") is not None and values["server_pid"] <= 0:
                 raise ArgumentError("--service-pid must be positive")
         else:
-            if any(
-                values.get(key) is not None
-                for key in (
-                    "model_path",
-                    "served_model",
-                    "max_tokens",
-                    "timeout_seconds",
-                    "server_pid",
-                    "reasoning_effort",
+            if len(bundle_paths) != 1:
+                raise ArgumentError("multiple --bundle targets require --model and --results")
+            if values.get("installation") is not None:
+                raise ArgumentError(
+                    "local installations do not accept --profile, --preflight or --model-source"
                 )
-            ):
+            disallowed = (
+                "served_model",
+                "max_tokens",
+                "timeout_seconds",
+                "server_pid",
+                "reasoning_effort",
+            )
+            if not is_speed:
+                disallowed = ("model_path", *disallowed)
+            if any(values.get(key) is not None for key in disallowed):
                 raise ArgumentError("local model options require --installation")
             if bool(values.get("benchmark_profile")) != bool(values.get("context_size")):
                 raise ArgumentError("--profile and --context-size must be provided together")
             if values.get("context_size") not in (None, 65536, 131072, 262144):
                 raise ArgumentError("unsupported context-speed context size")
             if values.get("workspace") is None:
-                if values.get("preflight") is None or values.get("output_root") is None:
+                has_preflight = values.get("preflight") is not None
+                has_direct_model = is_speed and values.get("model_path") is not None
+                if (not has_preflight and not has_direct_model) or values.get("output_root") is None:
                     raise ArgumentError(
                         "--preflight and --results are required without --workspace"
                     )

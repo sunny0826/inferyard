@@ -13,6 +13,7 @@ from inferyard.provisioning.preparation_io import (
     new_path,
     require_platform,
     sha256,
+    stat_record,
 )
 from inferyard.platforms.gguf_metadata import read_metadata
 
@@ -57,7 +58,7 @@ def libraries(engine, patterns):
 def prepare(request):
     require_platform(("Linux", "x64"))
     new_path(request.out, (request.model_path, request.engine_path))
-    model, engine = file_record(request.model_path), file_record(request.engine_path)
+    model, engine = stat_record(request.model_path), file_record(request.engine_path)
     _, template = model_template(model["path"])
     manifest = libraries(engine["path"], ("*.so", "*.so.*"))
     output = NewDirectory(request.out, (request.model_path, request.engine_path))

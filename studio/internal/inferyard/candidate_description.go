@@ -52,9 +52,8 @@ type CandidateInstallationAsset struct {
 }
 
 type CandidateModelAsset struct {
-	Path          string `json:"path"`
-	Kind          string `json:"kind"`
-	ContentSHA256 string `json:"content_sha256"`
+	Path string `json:"path"`
+	Kind string `json:"kind"`
 }
 
 type CandidateAssets struct {
@@ -136,7 +135,23 @@ func ParseCandidateDescription(raw []byte, exitCode int) (CandidateDescription, 
 		r.Command != "config describe" || r.Status != "prepared" || r.Completeness != "complete" || r.RunID != nil || r.EvidenceDir != nil || r.Limitations == nil || len(r.Limitations) != 0 {
 		return result, invalid
 	}
-	if json.Unmarshal(r.Details, &result) != nil {
+	return ParseCandidateDescriptionDetails(r.Details)
+}
+
+func ParseCandidateDescriptionDetails(rawDetails []byte) (CandidateDescription, error) {
+	var result CandidateDescription
+	invalid := errors.New("invalid candidate description")
+	if !utf8.Valid(rawDetails) {
+		return result, invalid
+	}
+	d := json.NewDecoder(bytes.NewReader(rawDetails))
+	if uniqueJSON(d) != nil {
+		return result, invalid
+	}
+	if _, err := d.Token(); err != io.EOF {
+		return result, invalid
+	}
+	if json.Unmarshal(rawDetails, &result) != nil {
 		return CandidateDescription{}, invalid
 	}
 	local := result.Definition == "local-engine-description.v2"
@@ -149,11 +164,11 @@ func ParseCandidateDescription(raw []byte, exitCode int) (CandidateDescription, 
 	} else {
 		keys = append(keys, "adapter")
 	}
-	if !discoveryFields(r.Details, keys...) {
+	if !discoveryFields(rawDetails, keys...) {
 		return CandidateDescription{}, invalid
 	}
 	var fields map[string]json.RawMessage
-	_ = json.Unmarshal(r.Details, &fields)
+	_ = json.Unmarshal(rawDetails, &fields)
 	var version, requests *int
 	if json.Unmarshal(fields["schema_version"], &version) != nil || version == nil || *version != 3 ||
 		json.Unmarshal(fields["model_requests_sent"], &requests) != nil || requests == nil || *requests != 0 {
@@ -255,16 +270,13 @@ func validCandidateAssets(raw []byte, assets CandidateAssets, local bool) bool {
 	if !ok || !discoveryFields(fields["template"], "path", "sha256") || !candidatePath(assets.Template.Path) || !candidateHash(assets.Template.SHA256) {
 		return false
 	}
+	if !discoveryFields(fields["model"], "path", "kind") || !candidatePath(assets.Model.Path) {
+		return false
+	}
 	if local {
-		if !discoveryFields(fields["model"], "path", "kind") || !candidatePath(assets.Model.Path) {
-			return false
-		}
 		a := assets.Installation
 		return a != nil && discoveryFields(fields["installation"], "path", "sha256", "declaration_sha256") && candidatePath(a.Path) && candidateHash(a.SHA256) && candidateHash(a.DeclarationSHA256) &&
 			slices.Contains([]string{"gguf", "directory"}, assets.Model.Kind)
-	}
-	if !discoveryFields(fields["model"], "path", "kind", "content_sha256") || !candidatePath(assets.Model.Path) || !candidateHash(assets.Model.ContentSHA256) {
-		return false
 	}
 	return assets.Engine != nil && discoveryFields(fields["engine"], "path", "sha256") && candidatePath(assets.Engine.Path) && candidateHash(assets.Engine.SHA256) && slices.Contains([]string{"gguf", "ninfer"}, assets.Model.Kind)
 }

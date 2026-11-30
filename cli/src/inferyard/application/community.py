@@ -24,7 +24,15 @@ def execute(request):
             from inferyard.config.local_engines.inspection import describe
 
             details = describe(request)
-        elif request.command == "config create" and request.installation is not None:
+        elif request.command == "config create" and (
+            request.installation is not None
+            or (
+                request.model_path is not None
+                and request.benchmark_profile is None
+                and request.preflight is None
+                and getattr(request, "workspace", None) is None
+            )
+        ):
             from inferyard.config.local_engines.candidate import create
 
             details = create(request)

@@ -94,7 +94,7 @@ def project(root, plan, loaded, runs):
             "workload_id": workload["workload_id"],
         },
         "metadata": {
-            "model": {k: config["model"][k] for k in ("display_name", "sha256", "template_sha256")},
+            "model": {k: config["model"][k] for k in ("display_name", "template_sha256")},
             "engine": {k: config["engine"][k] for k in ("adapter", "release", "binary_sha256")},
             "bundle": {k: bundle[k] for k in ("bundle_id", "version")},
             "selected_context_tokens": context,

@@ -162,7 +162,6 @@ def speed_service(scenario, tmp_path, monkeypatch):
     files = [
         FileIdentity(config[s][p], config[s][h], 1, 1, 1, 1)
         for s, p, h in (
-            ("model", "local_path", "sha256"),
             ("model", "template_path", "template_sha256"),
             ("engine", "binary_path", "binary_sha256"),
         )

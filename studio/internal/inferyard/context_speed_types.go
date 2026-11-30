@@ -41,7 +41,6 @@ type SpeedSource struct {
 type SpeedMetadata struct {
 	Model struct {
 		DisplayName    string `json:"display_name"`
-		SHA256         string `json:"sha256"`
 		TemplateSHA256 string `json:"template_sha256"`
 	} `json:"model"`
 	Engine struct {

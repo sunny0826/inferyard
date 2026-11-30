@@ -5,55 +5,10 @@ import (
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
+	"os"
 	"path/filepath"
 	"slices"
 )
-
-func prepareCombination(ctx context.Context, service *core.Service, model, engine string, selection ...[]string) (startChainResult, *core.ApiError) {
-	if model == "" {
-		current, e := service.Progress(ctx)
-		if e != nil {
-			return startChainResult{}, e
-		}
-		if current.ExitCode != 0 || current.Progress == nil || current.Progress.DevicePreflight.Path == nil {
-			return startChainResult{}, core.Err("preflight_missing")
-		}
-		preflight := *current.Progress.DevicePreflight.Path
-		for _, asset := range service.Registry().Models {
-			if !asset.Available {
-				continue
-			}
-			match, e := service.PreflightMatchesModel(preflight, asset.Name)
-			if e != nil {
-				return startChainResult{}, e
-			}
-			if match {
-				model = asset.Name
-				break
-			}
-		}
-		if model == "" {
-			return startChainResult{}, core.Err("device_preflight_blocked")
-		}
-	}
-	progress := service.Progress
-	if len(selection) > 0 {
-		progress = func(ctx context.Context) (core.ProgressResponse, *core.ApiError) {
-			r, e := service.Progress(ctx)
-			if e != nil {
-				return r, e
-			}
-			r.Progress = selectedProgress(r.Progress, selection[0])
-			return r, nil
-		}
-	}
-	result, e := runStartChain(ctx, model, engine, progress, service.WizardExecute,
-		service.PreflightMatchesModel, service.CandidateMatchesCombination, len(selection) > 0)
-	if e == nil {
-		result.reportsRoot = emptyText(service.Settings().Effective.ReportsRoot)
-	}
-	return result, e
-}
 
 func (s *viewState) probeReusableStandaloneBeforeStart(svc core.EngineState, names []string) bool {
 	modelName, engineName := s.model, s.engine
@@ -158,6 +113,10 @@ func (s *viewState) startBenchmark() {
 	if s.simulate(previewBenchmark{model: s.model, engine: s.engine, bundles: names, reusedService: reusedService}) {
 		return
 	}
+	localRequest := s.localCandidateRequest(names, reusedService)
+	if localRequest == nil {
+		return
+	}
 	ctx, cancel := context.WithCancel(s.ctx)
 	s.taskCancel = cancel
 	s.task = benchmarkTask{
@@ -169,18 +128,10 @@ func (s *viewState) startBenchmark() {
 			reuseMode:          reusedService != nil,
 		},
 	}
-	model, engine := s.model, s.engine
-	localRequest := s.localCandidateRequest(names, reusedService)
 	s.guideWorkAs("prepare-benchmark", func() (string, *core.ApiError) {
 		defer cancel()
 		announce := func(stage string) { s.runOnUI(func() { s.task.stage = stage }) }
-		var result startChainResult
-		var e *core.ApiError
-		if localRequest != nil {
-			result, e = prepareLocalCombination(ctx, s.service, *localRequest)
-		} else {
-			result, e = prepareCombination(ctx, s.service, model, engine, names)
-		}
+		result, e := prepareLocalCombination(ctx, s.service, *localRequest)
 		if e == nil {
 			s.runOnUI(func() { s.task.start = result })
 			e = s.runBenchmark(ctx, result, names, announce)
@@ -239,136 +190,29 @@ func runBenchmarkFlow(ctx context.Context, backend benchmarkBackend, result star
 	if bindings != nil {
 		bindings.failedBundle = ""
 	}
-	if len(result.localCandidates) > 0 {
-		return runLocalBenchmarkFlow(ctx, backend, result, names, bindings, announce, queued, report)
+	return runLocalBenchmarkFlow(ctx, backend, result, names, bindings, announce, queued, report)
+}
+
+func isSealedRunDir(runPath string) bool {
+	if runPath == "" {
+		return false
 	}
-	announce("bind")
-	state, e := backend.StartEngine(result.candidate)
-	if e != nil {
-		return e
-	}
-	for state.State == "starting" || state.State == "stopping" {
-		if !taskWait(ctx) {
-			return core.Err("cancelled")
-		}
-		state = backend.Engine()
-	}
-	if state.State != "running" {
-		if state.Error != nil {
-			return state.Error
-		}
-		return core.Err("engine_start_failed")
-	}
-	if ctx.Err() != nil {
-		return core.Err("cancelled")
-	}
-	current, e := backend.Progress(ctx)
-	if e != nil {
-		return e
-	}
-	if current.ExitCode != 0 {
-		return core.Err("cli_error")
-	}
-	p := selectedProgress(current.Progress, names)
-	if p == nil || len(p.Bundles) != len(names) {
-		return core.Err("binding_progress_changed")
-	}
-	if bindings == nil {
-		bindings = &benchmarkBindings{}
-	}
-	if bindings.pid != state.Pid || bindings.startTicks != state.StartTicks {
-		bindings.pid = state.Pid
-		bindings.startTicks = state.StartTicks
-		bindings.configs = map[string]string{}
-		bindings.candidates = map[string]string{}
-	}
-	var configs []string
-	for _, b := range p.Bundles {
-		if ctx.Err() != nil {
-			return core.Err("cancelled")
-		}
-		if config := bindings.configs[b.Bundle]; config != "" && bindings.candidates[b.Bundle] == emptyText(b.CandidatePath) {
-			configs = append(configs, config)
-			continue
-		}
-		command, out, e := benchmarkBindCommand(p.Workspace, b, state)
-		if e != nil {
-			bindings.failedBundle = b.Bundle
-			return e
-		}
-		r, e := backend.WizardExecute(ctx, core.WizardRequest{Command: command})
-		if e != nil {
-			bindings.failedBundle = b.Bundle
-			return e
-		}
-		if r.ExitCode != 0 {
-			bindings.failedBundle = b.Bundle
-			return wizardFailure(r)
-		}
-		bindings.configs[b.Bundle] = filepath.Join(out, "config.toml")
-		bindings.candidates[b.Bundle] = emptyText(b.CandidatePath)
-		configs = append(configs, bindings.configs[b.Bundle])
-	}
-	if ctx.Err() != nil {
-		return core.Err("cancelled")
-	}
-	announce("run")
-	tasks, e := backend.StartRuns(core.StartRunsRequest{
-		ConfigPaths:        configs,
-		AllowSingleBundle:  boolPointer(len(configs) == 1),
-		InitialExclusivity: bindings.initialExclusivity,
-	})
-	if e != nil {
-		return e
-	}
-	ids := make(map[string]bool)
-	var group []string
-	for _, task := range tasks {
-		ids[task.TaskId] = true
-		group = append(group, task.TaskId)
-	}
-	queued(group)
-	var paths []string
-	for {
-		paths = nil
-		remaining := len(ids)
-		for _, task := range backend.RunTasks() {
-			if !ids[task.TaskId] {
-				continue
-			}
-			if terminal(task.State) {
-				if task.Error != nil {
-					bindings.failedBundle = emptyText(task.Bundle)
-					return task.Error
-				}
-				if task.State != "done" || emptyText(task.RunPath) == "" {
-					bindings.failedBundle = emptyText(task.Bundle)
-					return core.Err("run_incomplete")
-				}
-				paths = append(paths, *task.RunPath)
-				remaining--
-			}
-		}
-		if remaining == 0 {
-			break
-		}
-		if !taskWait(ctx) {
-			return core.Err("cancelled")
-		}
-	}
-	return finishBenchmarkReport(ctx, backend, result.workspace, result.reportsRoot, names, paths, announce, report)
+	info, err := os.Stat(filepath.Join(runPath, "manifest.json"))
+	return err == nil && info.Mode().IsRegular()
 }
 
 func finishBenchmarkReport(ctx context.Context, backend benchmarkBackend, workspace, reportsRoot string, names, paths []string, announce func(string), report func([]string, string)) *core.ApiError {
-	current, e := backend.Progress(ctx)
-	if e != nil {
-		return e
-	}
-	if current.ExitCode != 0 || !selectedRunsSealed(current.Progress, names, paths) {
+	if len(paths) == 0 || len(paths) != len(names) {
 		return core.Err("run_incomplete")
+	}
+	for _, path := range paths {
+		if !isSealedRunDir(path) {
+			return core.Err("run_incomplete")
+		}
 	}
 	announce("report")
 	var out string
+	var e *core.ApiError
 	if reportsRoot != "" {
 		out, e = core.NextOutput(reportsRoot, "", "summary")
 	} else {
@@ -390,8 +234,6 @@ func finishBenchmarkReport(ctx context.Context, backend benchmarkBackend, worksp
 	return nil
 }
 
-func boolPointer(v bool) *bool { return &v }
-
 func selectedProgress(p *inferyard.WorkspaceProgress, names []string) *inferyard.WorkspaceProgress {
 	if p == nil {
 		return nil
@@ -404,27 +246,6 @@ func selectedProgress(p *inferyard.WorkspaceProgress, names []string) *inferyard
 		}
 	}
 	return &copy
-}
-
-func selectedRunsSealed(p *inferyard.WorkspaceProgress, names, paths []string) bool {
-	p = selectedProgress(p, names)
-	if p == nil || len(paths) == 0 {
-		return false
-	}
-	for _, path := range paths {
-		sealed := false
-		for _, b := range p.Bundles {
-			for _, r := range b.Runs {
-				if r.Path == path && r.Sealed {
-					sealed = true
-				}
-			}
-		}
-		if !sealed {
-			return false
-		}
-	}
-	return true
 }
 
 func benchmarkBindCommand(workspace string, b inferyard.BundleProgress, state core.EngineState) (string, string, *core.ApiError) {
@@ -456,7 +277,7 @@ func (s *viewState) retryBenchmark() {
 	}
 	skipGuard := s.task.bindings != nil && s.task.bindings.isolated
 	if !skipGuard && s.task.bindings != nil && s.task.bindings.reuseMode {
-		if e := s.localEngine(); e != nil && e.Family != "lmstudio" && s.task.start.localRequest != nil {
+		if e := s.selectedEngineAsset(); e != nil && e.Family != "lmstudio" && s.task.start.localRequest != nil {
 			if svc, ok := s.reusableStandaloneService(s.model, s.engine); ok {
 				skipGuard = true
 				s.task.start.localRequest.ServicePID = svc.Pid

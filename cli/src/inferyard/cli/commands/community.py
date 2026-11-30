@@ -46,7 +46,14 @@ def add_commands(commands):
     create.add_argument("--context-size", type=int)
     create.add_argument("--workspace", type=Path)
     create.add_argument("--preflight", type=Path)
-    create.add_argument("--bundle", dest="bundle_path", type=Path, required=True)
+    create.add_argument(
+        "--bundle",
+        dest="bundle_paths",
+        action="append",
+        type=Path,
+        required=True,
+        help="bundle JSON path or registered name (repeatable with matching --out)",
+    )
     create.add_argument("--results", dest="output_root", type=Path)
     engine = create.add_mutually_exclusive_group(required=True)
     engine.add_argument("--engine", dest="engine_path", type=Path)
@@ -72,7 +79,14 @@ def add_commands(commands):
         help="non-polystrata engines: freeze generation.reasoning_mode (off or on)",
     )
     create.add_argument("--service-pid", dest="server_pid", type=int)
-    create.add_argument("--out", type=Path, required=True)
+    create.add_argument(
+        "--out",
+        dest="out_paths",
+        action="append",
+        type=Path,
+        required=True,
+        help="candidate output directory (repeatable, one per --bundle)",
+    )
     create.add_argument("--port", type=int, default=48857)
     create.add_argument(
         "--model-repo", help="repository declaration (default: local, or source record)"

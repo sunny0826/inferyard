@@ -20,6 +20,7 @@ def lab_config(base, engine):
     model.update(
         kind=kind,
         bytes=100,
+        sha256="0" * 64,
         local_path=rf"D:\lab\model.{kind}",
         template_path=r"D:\lab\template.jinja",
     )

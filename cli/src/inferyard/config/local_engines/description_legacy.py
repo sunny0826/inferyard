@@ -19,7 +19,6 @@ def describe(config):
             "model": {
                 "path": model["local_path"],
                 "kind": model.get("kind", "gguf"),
-                "content_sha256": model["sha256"],
             },
             "template": {"path": model["template_path"], "sha256": model["template_sha256"]},
         },

@@ -294,7 +294,7 @@ def test_io_failure_mid_answer_stops_without_counting_model_failure(scenario, mo
     [
         ("output", "root", "other-output"),
         ("endpoint", "url", "http://127.0.0.1:9090"),
-        ("model", "sha256", "a" * 64),
+        ("model", "revision", "other-revision"),
         ("device", "id", "OTHER-DEVICE-LABEL"),
     ],
 )

@@ -12,7 +12,7 @@ func validSpeedResult(r ContextSpeedResult) bool {
 	m := r.Metadata
 	contextCase, known := ContextSpeedCaseID(m.SelectedContextTokens)
 	if !known || m.Engine.Adapter != ContextSpeedAdapter || m.Bundle.BundleID != ContextSpeedBundleID || m.Bundle.Version != ContextSpeedBundleVersion ||
-		!speedHash.MatchString(m.Model.SHA256) || !speedHash.MatchString(m.Model.TemplateSHA256) || !speedHash.MatchString(m.Engine.BinarySHA256) ||
+		!speedHash.MatchString(m.Model.TemplateSHA256) || !speedHash.MatchString(m.Engine.BinarySHA256) ||
 		!speedHash.MatchString(r.Source.PlanSHA256) || !speedID.MatchString(r.Source.ExperimentID) || !speedID.MatchString(r.Source.WorkloadID) || len(r.Samples) != ContextSpeedSamples {
 		return false
 	}

@@ -99,6 +99,8 @@ class CommandRequest:
     runtime_receipt: Path | None = None
     preflight: Path | None = None
     bundle_path: Path | None = None
+    bundle_paths: list[Path] | None = None
+    out_paths: list[Path] | None = None
     candidate: Path | None = None
     model_repo: str | None = None
     model_revision: str | None = None

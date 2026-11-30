@@ -301,7 +301,7 @@ func (s *viewState) benchmarkNeedsEngineVerify() bool {
 		return false
 	}
 	return s.progress.NextAction == "prepare_candidate" ||
-		(s.progress.NextAction == "device_check" && s.hasLocalEngine())
+		(s.progress.NextAction == "device_check" && s.skipsLegacyDevicePreflight())
 }
 
 type refreshBatch struct {

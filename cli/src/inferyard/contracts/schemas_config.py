@@ -28,7 +28,6 @@ CONFIG = obj(
                 "repo": LABEL,
                 "revision": LABEL,
                 "local_path": LABEL,
-                "sha256": HASH,
                 "packing": LABEL,
                 "template_path": LABEL,
                 "template_sha256": HASH,
@@ -157,6 +156,7 @@ CONFIG["properties"]["model"]["properties"].update(
     {
         "kind": enum("gguf", "ninfer"),
         "bytes": POS,
+        "sha256": HASH,
         "component_ledger_path": LABEL,
         "component_ledger_sha256": HASH,
     }
