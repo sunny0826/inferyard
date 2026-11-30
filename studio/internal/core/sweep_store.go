@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -40,8 +41,10 @@ type SweepHardware struct {
 type SweepItem struct {
 	SweepPlanItem
 	Command     []string              `json:"command,omitempty"`
+	Round       int                   `json:"round"`
 	ServiceID   string                `json:"service_id,omitempty"`
 	TaskID      string                `json:"task_id,omitempty"`
+	RunID       string                `json:"run_id,omitempty"`
 	RunPath     string                `json:"run_path,omitempty"`
 	ReportPath  string                `json:"report_path,omitempty"`
 	Metrics     *ReportCompareMetrics `json:"metrics,omitempty"`
@@ -69,27 +72,44 @@ type SweepRecord struct {
 	Items         []SweepItem            `json:"items"`
 }
 
-func (s *Service) sweepsRoot() (string, *ApiError) {
+func (s *Service) sweepsWorkspace() (string, *ApiError) {
 	root := workspaceRoot(s.userSettings())
 	if root == nil || *root == "" {
 		return "", Conflict("settings_incomplete")
 	}
-	return filepath.Join(*root, "sweeps"), nil
+	return *root, nil
 }
 
+func validSweepID(id string) bool {
+	return id != "" && strings.Trim(id, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") == ""
+}
+
+// sweepPath resolves against the workspace root so a symlinked sweeps directory cannot escape it.
 func (s *Service) sweepPath(id string) (string, *ApiError) {
-	root, apiErr := s.sweepsRoot()
+	ws, apiErr := s.sweepsWorkspace()
 	if apiErr != nil {
 		return "", apiErr
 	}
-	if id == "" || filepath.Base(id) != id {
+	if !validSweepID(id) {
 		return "", Err("invalid_input")
 	}
-	path, err := Resolve(root, filepath.Join(id, "sweep.json"))
+	path, err := Resolve(ws, filepath.Join("sweeps", id, "sweep.json"))
 	if err != nil {
 		return "", Err("invalid_input")
 	}
 	return path, nil
+}
+
+func validSweepRecord(rec SweepRecord, id string) bool {
+	switch rec.State {
+	case SweepStateRunning, SweepStateInterrupted, SweepStateCompleted, SweepStateCancelled:
+	default:
+		return false
+	}
+	_, createdErr := time.Parse(time.RFC3339Nano, rec.CreatedAt)
+	hw := bytes.TrimSpace(rec.Hardware.Hardware)
+	return rec.SchemaVersion == sweepSchemaVersion && rec.ID == id && createdErr == nil &&
+		rec.Base.Model != "" && rec.Base.Engine != "" && len(rec.Items) > 0 && len(hw) > 0 && hw[0] == '{'
 }
 
 func (s *Service) saveSweep(rec *SweepRecord) *ApiError {
@@ -127,7 +147,7 @@ func (s *Service) LoadSweep(id string) (SweepRecord, *ApiError) {
 		return SweepRecord{}, Err("io_error")
 	}
 	var rec SweepRecord
-	if json.Unmarshal(raw, &rec) != nil || rec.SchemaVersion != sweepSchemaVersion || rec.ID != id {
+	if json.Unmarshal(raw, &rec) != nil || !validSweepRecord(rec, id) {
 		return SweepRecord{}, Err("sweep_corrupt")
 	}
 	return rec, nil
@@ -135,9 +155,13 @@ func (s *Service) LoadSweep(id string) (SweepRecord, *ApiError) {
 
 // ListSweeps returns readable batches newest first; unreadable directories are skipped.
 func (s *Service) ListSweeps() ([]SweepRecord, *ApiError) {
-	root, apiErr := s.sweepsRoot()
+	ws, apiErr := s.sweepsWorkspace()
 	if apiErr != nil {
 		return nil, apiErr
+	}
+	root, err := Resolve(ws, "sweeps")
+	if err != nil {
+		return nil, Err("invalid_input")
 	}
 	entries, err := os.ReadDir(root)
 	if errors.Is(err, os.ErrNotExist) {
@@ -148,7 +172,7 @@ func (s *Service) ListSweeps() ([]SweepRecord, *ApiError) {
 	}
 	out := []SweepRecord{}
 	for _, e := range entries {
-		if !e.IsDir() {
+		if !e.IsDir() || !validSweepID(e.Name()) {
 			continue
 		}
 		rec, apiErr := s.LoadSweep(e.Name())
@@ -158,7 +182,8 @@ func (s *Service) ListSweeps() ([]SweepRecord, *ApiError) {
 		}
 		out = append(out, rec)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt > out[j].CreatedAt })
+	created := func(r SweepRecord) time.Time { t, _ := time.Parse(time.RFC3339Nano, r.CreatedAt); return t }
+	sort.SliceStable(out, func(i, j int) bool { return created(out[i]).After(created(out[j])) })
 	return out, nil
 }
 
@@ -172,9 +197,27 @@ func extractHardware(snapshot json.RawMessage) json.RawMessage {
 	return doc.Hardware
 }
 
+func sweepContextError(ctx context.Context) *ApiError {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return Err("device_check_timeout")
+	}
+	return Err("cancelled")
+}
+
+func isRefreshInProgress(apiErr *ApiError) bool {
+	return apiErr != nil && apiErr.Code == "conflict" && apiErr.Details["reason"] == "refresh_in_progress"
+}
+
 // captureSweepHardware runs a fresh device check and freezes its hardware section.
 func (s *Service) captureSweepHardware(ctx context.Context, engineName string) (SweepHardware, *ApiError) {
-	if apiErr := s.RefreshDevice(); apiErr != nil && apiErr.Code != "refresh_in_progress" {
+	engine, ok := findRegistryEntry(s.registry().engines, engineName)
+	if !ok {
+		return SweepHardware{}, Err("not_found")
+	}
+	if ctx.Err() != nil {
+		return SweepHardware{}, sweepContextError(ctx)
+	}
+	if apiErr := s.RefreshDevice(); apiErr != nil && !isRefreshInProgress(apiErr) {
 		return SweepHardware{}, apiErr
 	}
 	for {
@@ -187,15 +230,11 @@ func (s *Service) captureSweepHardware(ctx context.Context, engineName string) (
 			if hw == nil || device.CapturedAt == nil {
 				return SweepHardware{}, Err("device_check_unavailable")
 			}
-			out := SweepHardware{Hardware: hw, CapturedAt: *device.CapturedAt, OS: runtime.GOOS, Arch: runtime.GOARCH}
-			if engine, ok := findRegistryEntry(s.registry().engines, engineName); ok {
-				out.EngineVersion = engine.engine.Version
-			}
-			return out, nil
+			return SweepHardware{Hardware: hw, CapturedAt: *device.CapturedAt, OS: runtime.GOOS, Arch: runtime.GOARCH, EngineVersion: engine.engine.Version}, nil
 		}
 		select {
 		case <-ctx.Done():
-			return SweepHardware{}, stopContextError(ctx)
+			return SweepHardware{}, sweepContextError(ctx)
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
