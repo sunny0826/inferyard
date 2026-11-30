@@ -17,7 +17,6 @@ type RemoteCandidateBenchmarkRequest struct {
 	EngineName         string   `json:"engine_name"`
 	Bundles            []string `json:"bundles"`
 	ContextSize        int64    `json:"context_size,omitempty"`
-	ReasoningEffort    string   `json:"reasoning_effort,omitempty"`
 	ReasoningMode      string   `json:"reasoning_mode,omitempty"`
 	ReuseServiceID     string   `json:"reuse_service_id,omitempty"`
 	InitialExclusivity string   `json:"initial_exclusivity,omitempty"`
@@ -173,10 +172,6 @@ func (s *Service) StartNodeCandidateBenchmark(ctx context.Context, nodeID string
 	}
 
 	u := s.userSettings()
-	effort := strings.TrimSpace(req.ReasoningEffort)
-	if effort == "" {
-		effort = strings.TrimSpace(u.ReasoningEffort)
-	}
 	mode := strings.TrimSpace(req.ReasoningMode)
 	if mode == "" {
 		mode = strings.TrimSpace(u.ReasoningMode)
@@ -201,9 +196,6 @@ func (s *Service) StartNodeCandidateBenchmark(ctx context.Context, nodeID string
 	}
 	if receipt != "" {
 		params["runtime_receipt"] = receipt
-	}
-	if effort != "" {
-		params["reasoning_effort"] = effort
 	}
 	if mode != "" {
 		params["reasoning_mode"] = mode

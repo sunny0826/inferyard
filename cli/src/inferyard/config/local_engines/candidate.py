@@ -6,7 +6,7 @@ from pathlib import Path
 from inferyard.bundles.registry import effective_execution_hints
 from inferyard.config.loader import load_config
 from inferyard.config.toml_writer import render
-from inferyard.contracts.engine_profiles import REASONING_EFFORT_LEVELS, REASONING_MODES
+from inferyard.contracts.engine_profiles import REASONING_MODES
 from inferyard.contracts.schemas_config import CONFIG_DEFAULTS
 from inferyard.contracts.validation import json_bytes, validate_document
 from inferyard.errors import PreflightError
@@ -181,27 +181,14 @@ def _resolve_bundle_max_tokens(
     context: int,
     *,
     explicit_max_tokens: int | None,
-    resolved_effort: str | None,
     resolved_mode: str | None,
 ) -> int:
     if explicit_max_tokens is not None:
         return explicit_max_tokens
     hints = effective_execution_hints(bundle)
     has_svg = any(case.get("category") == "svg" for case in bundle.get("cases", ()))
-    if resolved_effort not in (None, "none"):
-        reasoning_hints = hints.get("reasoning_max_tokens") or {}
-        if resolved_effort in reasoning_hints:
-            target_tokens = reasoning_hints[resolved_effort]
-        else:
-            target_tokens = (
-                (4096 if resolved_effort == "low" else 8192)
-                if has_svg
-                else (2048 if resolved_effort == "low" else 4096)
-            )
-        return min(target_tokens, context, 8192)
     if resolved_mode == "on":
-        reasoning_hints = hints.get("reasoning_max_tokens") or {}
-        target_tokens = reasoning_hints.get("medium") or (8192 if has_svg else 4096)
+        target_tokens = hints.get("reasoning_max_tokens") or (8192 if has_svg else 4096)
         headroom = min(256, context // 2)
         return min(target_tokens, max(1, context - headroom), 8192)
     default_tokens = hints.get("default_max_tokens") or (4096 if has_svg else 512)
@@ -213,18 +200,9 @@ def create(request):
         raise PreparationError("local_engine_explicit_model_and_results_required")
     installation, runtime, inferred_mode, engine_locator = resolve_engine_source(request)
     family = installation["family"]
-    raw_effort = getattr(request, "reasoning_effort", None)
-    if raw_effort is not None:
-        if raw_effort not in REASONING_EFFORT_LEVELS:
-            raise PreparationError("invalid_input")
-        if family != "polystrata":
-            raise PreparationError("reasoning_effort_unsupported")
     raw_mode = getattr(request, "reasoning_mode", None)
-    if raw_mode is not None:
-        if raw_mode not in REASONING_MODES:
-            raise PreparationError("invalid_input")
-        if family == "polystrata":
-            raise PreparationError("reasoning_mode_unsupported")
+    if raw_mode is not None and raw_mode not in REASONING_MODES:
+        raise PreparationError("invalid_input")
     if family in ("polystrata", "llama-cpp"):
         system, _ = require_platform(("Darwin", "arm64"), ("Linux", "x64"), ("Windows", "x64"))
     else:
@@ -243,8 +221,7 @@ def create(request):
     reusing_managed = family != "lmstudio" and request.server_pid is not None
     environment = environment_snapshot()
     ac_state = environment.get("ac_online")
-    resolved_effort = (raw_effort or "none") if family == "polystrata" else None
-    resolved_mode = raw_mode if family != "polystrata" else None
+    resolved_mode = (raw_mode or "off") if family == "polystrata" else raw_mode
 
     cached_display_name: str | None = None
     cached_template_raw: bytes | None = None
@@ -374,15 +351,12 @@ def create(request):
             bundle,
             context,
             explicit_max_tokens=request.max_tokens,
-            resolved_effort=resolved_effort,
             resolved_mode=resolved_mode,
         )
         generation_section = {
             "temperature": 0,
             "max_tokens": max_tokens,
         }
-        if resolved_effort is not None:
-            generation_section["reasoning_effort"] = resolved_effort
         if resolved_mode is not None:
             generation_section["reasoning_mode"] = resolved_mode
 

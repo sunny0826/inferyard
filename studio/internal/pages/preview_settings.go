@@ -153,7 +153,6 @@ func (p *previewSession) saveSettings(patch map[string]json.RawMessage) {
 	value.Accent = core.NormalizeAccent(value.Accent)
 	value.FontSize = core.NormalizeFontSize(value.FontSize)
 	value.Language = core.NormalizeLanguage(value.Language)
-	value.ReasoningEffort = core.NormalizeReasoningEffort(value.ReasoningEffort)
 	value.ReasoningMode = core.NormalizeReasoningMode(value.ReasoningMode)
 	var resultsRoot, modelsRoot, reportsRoot *string
 	if ws := emptyText(value.WorkspaceRoot); ws != "" {
@@ -175,7 +174,6 @@ func (p *previewSession) saveSettings(patch map[string]json.RawMessage) {
 		Accent:             value.Accent,
 		FontSize:           value.FontSize,
 		Language:           value.Language,
-		ReasoningEffort:    value.ReasoningEffort,
 		ReasoningMode:      value.ReasoningMode,
 		MinimizeToTray:     value.MinimizeToTray,
 		KeepServicesOnQuit: core.EffectiveKeepServicesOnQuitValue(value),
@@ -186,9 +184,6 @@ func (p *previewSession) saveSettings(patch map[string]json.RawMessage) {
 		if s.downloadsUI != nil {
 			s.downloadsUI.applyDefaultModelSource(value.DownloadSource)
 		}
-	}
-	if _, hasReasoning := patch["reasoning_effort"]; hasReasoning {
-		s.reasoningEffort = value.ReasoningEffort
 	}
 	if _, hasReasoningMode := patch["reasoning_mode"]; hasReasoningMode {
 		s.reasoningMode = value.ReasoningMode

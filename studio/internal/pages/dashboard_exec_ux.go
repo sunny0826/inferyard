@@ -147,7 +147,7 @@ func launchSummaryLine(w *viewState) string {
 			return l10n.TRf(
 				"dashboard.exec.summary_polystrata_thinking",
 				"backend", polystrataBackendLabel(w),
-				"thinking", reasoningSummaryLabel(w.effectiveReasoningEffort()),
+				"thinking", reasoningModeSummaryLabel(w.effectiveReasoningMode()),
 			)
 		}
 		return l10n.TRf(

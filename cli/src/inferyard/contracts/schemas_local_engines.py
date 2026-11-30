@@ -7,7 +7,6 @@ from inferyard.contracts.engine_profiles import (
     LOCAL_CONFIG,
     LOCAL_FAMILIES,
     PROMPT_CACHE,
-    REASONING_EFFORT_LEVELS,
     REASONING_MODES,
     TUNING_KEYS,
 )
@@ -82,7 +81,6 @@ LOCAL_CONFIG_SCHEMA["properties"]["generation"] = obj(
     {
         "temperature": {"type": "number", "const": 0},
         "max_tokens": {"type": "integer", "minimum": 1, "maximum": 8192},
-        "reasoning_effort": enum(*REASONING_EFFORT_LEVELS),
         "reasoning_mode": enum(*REASONING_MODES),
     },
     required=["temperature", "max_tokens"],

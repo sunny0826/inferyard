@@ -47,7 +47,6 @@ def build_initial_candidate_record(job_id: str, spec: dict, *, queued: bool) -> 
         "model_name": spec["model_name"],
         "engine_name": spec["engine_name"],
         "engine_family": spec["engine_family"],
-        "reasoning_effort": spec["reasoning_effort"] or "",
         "reasoning_mode": spec["reasoning_mode"] or "",
         "exclusivity": spec["initial_exclusivity"],
         "code": None,
@@ -85,12 +84,6 @@ def validate_candidate_run_params(params: dict) -> dict:
     if ctx is not None and (type(ctx) is not int or ctx <= 0):
         raise ValueError("invalid context_size")
 
-    effort = params.get("reasoning_effort")
-    if effort is not None and (
-        not isinstance(effort, str) or effort.strip() not in ("", "none", "low", "medium", "high")
-    ):
-        raise ValueError("invalid reasoning_effort")
-
     mode = params.get("reasoning_mode")
     if mode is not None and (not isinstance(mode, str) or mode.strip() not in ("", "off", "on")):
         raise ValueError("invalid reasoning_mode")
@@ -113,7 +106,6 @@ def validate_candidate_run_params(params: dict) -> dict:
         ),
         "bundles": bundles,
         "context_size": ctx,
-        "reasoning_effort": effort.strip() if isinstance(effort, str) and effort.strip() else None,
         "reasoning_mode": mode.strip() if isinstance(mode, str) and mode.strip() else None,
         "reuse_service_id": reuse_sid.strip() if isinstance(reuse_sid, str) else None,
         "initial_exclusivity": str(params.get("initial_exclusivity") or ""),
@@ -187,8 +179,7 @@ def _prepare_candidates_sync(
         port = allocate_port()
         server_pid = None
 
-    effort = spec["reasoning_effort"] if family == "polystrata" else None
-    mode = spec["reasoning_mode"] if family != "polystrata" else None
+    mode = spec["reasoning_mode"]
     bundle_paths = [ops_dir / "bundles" / f"{bundle_id}.json" for bundle_id in spec["bundles"]]
     out_paths = [ops_dir / "candidates" / bundle_id for bundle_id in spec["bundles"]]
     req = CommandRequest(
@@ -200,7 +191,6 @@ def _prepare_candidates_sync(
         output_root=results_root,
         port=port,
         context_size=spec["context_size"],
-        reasoning_effort=effort,
         reasoning_mode=mode,
         server_pid=server_pid,
         out=out_paths[0],

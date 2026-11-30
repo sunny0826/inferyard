@@ -155,15 +155,14 @@ final class PolystrataRealUITests: XCTestCase {
         wait("Benchmark configuration stage is ready", timeout: 60) {
             startBtn.exists && startBtn.isEnabled
         }
-        let reasoningMenu = app.menuButtons["思考强度"].firstMatch
-        expectExists(reasoningMenu, timeout: 10)
-        revealIfNeeded(reasoningMenu)
-        reasoningMenu.click()
-        let lowOption = app.menuItems["低"].firstMatch
-        expectExists(lowOption, timeout: 5)
-        lowOption.click()
-        wait("Launch summary reflects selected thinking effort", timeout: 5) {
-            self.anyTextContains("思考强度：低")
+        let reasoningSwitch = app.checkBoxes["开启思考模式"].firstMatch
+        expectExists(reasoningSwitch, timeout: 10)
+        revealIfNeeded(reasoningSwitch)
+        if String(describing: reasoningSwitch.value ?? "") != "1" {
+            reasoningSwitch.click()
+        }
+        wait("Launch summary reflects enabled thinking mode", timeout: 5) {
+            self.anyTextContains("思考模式：开启")
         }
         let zhCore = app.checkBoxes["zh-core"].firstMatch
         let zhPelican = app.checkBoxes["zh-svg-pelican"].firstMatch

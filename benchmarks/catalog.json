@@ -16,11 +16,7 @@
       "tags": ["quality", "default"],
       "execution_hints": {
         "default_max_tokens": 512,
-        "reasoning_max_tokens": {
-          "low": 2048,
-          "medium": 4096,
-          "high": 4096
-        }
+        "reasoning_max_tokens": 4096
       }
     },
     {
@@ -38,11 +34,7 @@
       "tags": ["visual", "svg", "default"],
       "execution_hints": {
         "default_max_tokens": 4096,
-        "reasoning_max_tokens": {
-          "low": 4096,
-          "medium": 8192,
-          "high": 8192
-        }
+        "reasoning_max_tokens": 8192
       }
     },
     {
