@@ -131,4 +131,51 @@ func TestSweepResultCancelDuringBusyErrorEvictionAndReportRetry(t *testing.T) {
 	if !strings.Contains(previewCmd, `--alias '<model>'`) {
 		t.Fatalf("literal <model> arg left unquoted in POSIX preview: %q", previewCmd)
 	}
+
+	// Recovering an opened legacy sweep after a transient read error re-backfills QualityComplete from its report.
+	repDir := filepath.Join(dir, "reports", "rep-recover")
+	if err := os.MkdirAll(repDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rawRep, err := os.ReadFile("../inferyard/testdata/studio-report.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var repDoc map[string]any
+	if err := json.Unmarshal(rawRep, &repDoc); err != nil {
+		t.Fatal(err)
+	}
+	repRun := repDoc["runs"].([]any)[0].(map[string]any)
+	repRun["source"].(map[string]any)["run_id"] = "run-recover"
+	repQ := repRun["dashboard"].(map[string]any)["quality"].(map[string]any)
+	repQ["complete"] = true
+	repQ["reason"] = nil
+	repBytes, _ := json.Marshal(repDoc)
+	if err := os.WriteFile(filepath.Join(repDir, "studio.json"), repBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p9, v10 := int64(9), int64(10)
+	legacyRec := diskRec
+	legacyRec.ID = "legacyrecover1"
+	legacyRec.Items[0].RunID = "run-recover"
+	legacyRec.Items[0].ReportPath = repDir
+	legacyRec.Items[0].Metrics = &core.ReportCompareMetrics{Passed: &p9, Valid: &v10}
+	legacyDir := filepath.Join(dir, "sweeps", legacyRec.ID)
+	if err := os.MkdirAll(legacyDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	legacyBytes, _ := json.Marshal(legacyRec)
+	if err := os.WriteFile(filepath.Join(legacyDir, "sweep.json"), legacyBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.openSweep(legacyRec.ID)
+	// Simulate transient unreadable refresh wiping cache and setting loadError.
+	s.sweeps = nil
+	s.sweepResultUI().loadError = core.Err("io_error")
+	// Refresh recovers the un-backfilled list record; applyRefreshBatch must re-backfill QualityComplete.
+	s.applyRefreshBatch(refreshBatch{epoch: s.settingsSequence(), cliGen: s.appliedCLIGen, sweeps: []core.SweepRecord{legacyRec}})
+	recovered, ok := s.findSweepRecord(legacyRec.ID)
+	if !ok || recovered.Items[0].Metrics == nil || recovered.Items[0].Metrics.QualityComplete == nil || !*recovered.Items[0].Metrics.QualityComplete {
+		t.Fatalf("legacy sweep did not re-backfill QualityComplete after error recovery: ok=%v metrics=%+v", ok, recovered.Items[0].Metrics)
+	}
 }

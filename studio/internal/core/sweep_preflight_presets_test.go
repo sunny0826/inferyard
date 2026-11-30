@@ -246,6 +246,95 @@ func TestSweepRound3Regressions(t *testing.T) {
 	if errExact != nil || loadedExact.Items[0].Metrics.QualityComplete == nil || !*loadedExact.Items[0].Metrics.QualityComplete {
 		t.Fatalf("LoadSweep did not backfill exact match: err=%v metrics=%+v", errExact, loadedExact.Items[0].Metrics)
 	}
+
+	// 4. Local installation.json with missing executable fails PreflightItem before stopping services.
+	instDir := filepath.Join(env.ws, "engines", "local-llama")
+	missingExe := filepath.Join(instDir, "llama-server")
+	instFile := filepath.Join(instDir, "installation.json")
+	instRaw, _ := json.Marshal(map[string]any{"family": "llama-cpp", "executable": missingExe})
+	mustWriteFile(t, instFile, instRaw, 0o600)
+	env.s.mu.Lock()
+	env.s.settings.EngineInstallations = []string{instFile}
+	env.s.mu.Unlock()
+	regInst := env.s.Registry()
+	var instEngName string
+	for _, e := range regInst.Engines {
+		if e.Kind == "local_installation" {
+			instEngName = e.Name
+			break
+		}
+	}
+	if instEngName == "" {
+		t.Fatalf("local_installation engine missing from registry: %+v", regInst.Engines)
+	}
+	instRec := sweepRunnerRecord("missing-inst-exe", 4096)
+	instRec.State = SweepStateInterrupted
+	instRec.Base = StandaloneStartRequest{Model: modelName, Engine: instEngName, ContextSize: 4096}
+	instRec.Items[0].Request = instRec.Base
+	instRec.Items[0].Status = SweepItemPending
+	if err := env.s.saveSweep(&instRec); err != nil {
+		t.Fatal(err)
+	}
+	if _, apiErr := env.s.ContinueSweep(context.Background(), "missing-inst-exe", true, "live-svc"); apiErr == nil {
+		t.Fatal("ContinueSweep proceeded with missing installation.json executable")
+	}
+
+	// 5. Unknown key ("preset" instead of "presets") fails closed without overwriting.
+	typoPath := filepath.Join(env.ws, "typo-presets.json")
+	typoBody := `{"version":1,"preset":[{"preset_name":"keep","model":"m","engine":"llama.cpp","context_size":4096}]}`
+	if err := os.WriteFile(typoPath, []byte(typoBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Remove(presetPath)
+	if err := os.Symlink(typoPath, presetPath); err != nil {
+		t.Skipf("symlink unsupported: %v", err)
+	}
+	if err := env.s.SaveNodeServicePresetChecked(LocalNodeID, validPreset, false); err == nil {
+		t.Fatal("unknown-key presets file was overwritten")
+	}
+	if raw, err := os.ReadFile(typoPath); err != nil || string(raw) != typoBody {
+		t.Fatalf("unknown-key presets file modified: err=%v body=%q", err, string(raw))
+	}
+
+	// 6. Cancelled ctx during preflight returns cancelled instead of sweep_services_running;
+	// user cancel during stop wait persists cancelled + skipped items.
+	cancelledCtx, cancelNow := context.WithCancel(context.Background())
+	cancelNow()
+	if _, apiErr := env.s.ContinueSweep(cancelledCtx, "removed-model", false); apiErr == nil || apiErr.Code != "cancelled" {
+		t.Fatalf("expected cancelled on pre-cancelled ctx, got %v", apiErr)
+	}
+	waitEnv := newSweepStoreEnv(t, "", 1, 0)
+	waitEnv.s.sweepTarget = &fakeSweepTarget{}
+	waitRec := sweepRunnerRecord("cancel-stop-wait", 4096)
+	waitRec.State = SweepStateInterrupted
+	waitRec.Items[0].Status = SweepItemPending
+	if err := waitEnv.s.saveSweep(&waitRec); err != nil {
+		t.Fatal(err)
+	}
+	stopCh := make(chan struct{})
+	doneCh := make(chan struct{})
+	waitEnv.s.mu.Lock()
+	waitEnv.s.services["slow-svc"] = &engineEntry{state: EngineState{ServiceID: "slow-svc", State: "running"}, stop: stopCh, done: doneCh}
+	waitEnv.s.mu.Unlock()
+	t.Cleanup(func() {
+		close(doneCh)
+		waitEnv.s.mu.Lock()
+		delete(waitEnv.s.services, "slow-svc")
+		waitEnv.s.mu.Unlock()
+	})
+	stopCtx, cancelStop := context.WithCancel(context.Background())
+	go func() {
+		<-stopCh
+		_ = waitEnv.s.CancelSweep("cancel-stop-wait")
+		cancelStop()
+	}()
+	if _, apiErr := waitEnv.s.ContinueSweep(stopCtx, "cancel-stop-wait", true, "slow-svc"); apiErr == nil || apiErr.Code != "cancelled" {
+		t.Fatalf("expected cancelled during stop wait, got %v", apiErr)
+	}
+	afterCancel, errAfter := waitEnv.s.LoadSweep("cancel-stop-wait")
+	if errAfter != nil || afterCancel.State != SweepStateCancelled || afterCancel.Items[0].Status != SweepItemSkipped {
+		t.Fatalf("cancel during stop wait did not persist cancelled+skipped: err=%v rec=%+v", errAfter, afterCancel)
+	}
 }
 
 func writeSweepQualityReport(t *testing.T, dir, runID string, complete bool) {

@@ -1,8 +1,10 @@
 package core
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -61,7 +63,27 @@ func loadServicePresets(path string, strictEntries bool) (string, []ServicePrese
 		return "", nil, Err("io_error")
 	}
 	var store servicePresetStore
-	if err := json.Unmarshal(raw, &store); err != nil {
+	if strictEntries {
+		var rawObj map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &rawObj); err != nil || rawObj == nil {
+			return "", nil, Err("io_error")
+		}
+		if rawPresets, hasPresets := rawObj["presets"]; !hasPresets || string(bytes.TrimSpace(rawPresets)) == "null" {
+			return "", nil, Err("io_error")
+		}
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&store); err != nil {
+			return "", nil, Err("io_error")
+		}
+		var trailing any
+		if err := dec.Decode(&trailing); err != io.EOF {
+			return "", nil, Err("io_error")
+		}
+		if store.Version != 1 {
+			return "", nil, Err("io_error")
+		}
+	} else if err := json.Unmarshal(raw, &store); err != nil {
 		return "", nil, Err("io_error")
 	}
 	out := make([]ServicePreset, 0, len(store.Presets))

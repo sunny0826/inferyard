@@ -46,6 +46,13 @@ func (t localSweepTarget) PreflightItem(req StandaloneStartRequest) *ApiError {
 		if _, err := os.Stat(eng.installation); err != nil {
 			return Err("not_found")
 		}
+		exe, ok := expectedEngineExecutable(eng)
+		if !ok || exe == "" {
+			return Err("not_found")
+		}
+		if _, err := os.Stat(exe); err != nil {
+			return Err("not_found")
+		}
 	}
 	model, ok := findRegistryEntry(reg.models, req.Model)
 	if !ok || !model.model.Available {

@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -120,6 +121,15 @@ func (s *viewState) renderInterruptedSweepsSection(c *ui.Context) {
 			s.renderSweepListRow(c, rec)
 		}
 	})
+}
+
+func sweepNeedsQualityBackfill(rec core.SweepRecord) bool {
+	for _, it := range rec.Items {
+		if it.Metrics != nil && it.Metrics.QualityComplete == nil && strings.TrimSpace(it.ReportPath) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func preserveSweepQualityBackfill(next *core.SweepRecord, prev core.SweepRecord) {

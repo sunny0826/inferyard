@@ -221,36 +221,17 @@ func isPOSIXShellSafeToken(arg string) bool {
 	return true
 }
 
-func quoteWindowsShellArg(arg string) string {
-	if arg != "" && !strings.ContainsAny(arg, " \t\n\r\"'&|<>()^%!;,") && !strings.HasSuffix(arg, `\`) {
-		return arg
-	}
-	if arg == "" {
-		return `""`
-	}
+func quoteWindowsArgvToken(arg string) string {
 	var b strings.Builder
-	inQuotes := false
-	openQuotes := func() {
-		if !inQuotes {
-			b.WriteByte('"')
-			inQuotes = true
-		}
-	}
-	closeQuotes := func() {
-		if inQuotes {
-			b.WriteByte('"')
-			inQuotes = false
-		}
-	}
+	b.WriteByte('"')
 	runes := []rune(arg)
 	for i := 0; i < len(runes); {
 		if runes[i] == '\\' {
-			openQuotes()
 			n := 0
 			for i+n < len(runes) && runes[i+n] == '\\' {
 				n++
 			}
-			if i+n == len(runes) || runes[i+n] == '"' || runes[i+n] == '%' {
+			if i+n == len(runes) || runes[i+n] == '"' {
 				for range 2 * n {
 					b.WriteByte('\\')
 				}
@@ -262,22 +243,44 @@ func quoteWindowsShellArg(arg string) string {
 			i += n
 			continue
 		}
-		switch runes[i] {
-		case '"':
-			openQuotes()
+		if runes[i] == '"' {
 			b.WriteString(`\"`)
-		case '%':
-			// Close the quoted span so cmd.exe treats ^% as a literal % instead of expanding %VAR%.
-			closeQuotes()
-			b.WriteString(`^%`)
-		default:
-			openQuotes()
+		} else {
 			b.WriteRune(runes[i])
 		}
 		i++
 	}
-	closeQuotes()
+	b.WriteByte('"')
 	return b.String()
+}
+
+func escapeCmdMeta(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		switch r {
+		case '"', '&', '|', '<', '>', '(', ')', '^', '%', '!':
+			b.WriteByte('^')
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+func quoteWindowsShellArg(arg string) string {
+	if arg != "" && !strings.ContainsAny(arg, " \t\n\r\"'&|<>()^%!;,") && !strings.HasSuffix(arg, `\`) {
+		return arg
+	}
+	if arg == "" {
+		return `""`
+	}
+	argv := quoteWindowsArgvToken(arg)
+	// Quotes inside cmd.exe toggle quoting state even after '\', and '%' expands inside double quotes.
+	// Caret-escaping every cmd.exe metacharacter (including the outer quotes) keeps cmd.exe unquoted
+	// while forwarding the exact CommandLineToArgvW-encoded token to CreateProcess.
+	if strings.ContainsAny(arg, `"%`) {
+		return escapeCmdMeta(argv)
+	}
+	return argv
 }
 
 func formatCommand(args []string, isWindows, allowPlaceholders bool) string {

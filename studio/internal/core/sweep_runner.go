@@ -287,6 +287,9 @@ func (s *Service) ContinueSweep(ctx context.Context, id string, stopRunning bool
 	}
 	target := s.sweepTargetFor()
 	for _, it := range rec.Items {
+		if ctx.Err() != nil {
+			return SweepRecord{}, Err("cancelled")
+		}
 		if it.Status != SweepItemPending && it.Status != SweepItemRunning {
 			continue
 		}
@@ -305,6 +308,9 @@ func (s *Service) ContinueSweep(ctx context.Context, id string, stopRunning bool
 			return SweepRecord{}, apiErr
 		}
 	}
+	if ctx.Err() != nil {
+		return SweepRecord{}, Err("cancelled")
+	}
 	claim, apiErr := s.claimSweep(id, stopRunning, confirmedStop...)
 	if apiErr != nil {
 		return SweepRecord{}, apiErr
@@ -312,11 +318,15 @@ func (s *Service) ContinueSweep(ctx context.Context, id string, stopRunning bool
 	prepCtx, stopPrep := claim.prepareContext(ctx)
 	defer stopPrep()
 	if apiErr := s.clearNodeForSweep(prepCtx, id, stopRunning, confirmedStop); apiErr != nil {
+		if apiErr.Code == "cancelled" || prepCtx.Err() != nil {
+			s.cancelPreparedContinue(claim, &rec, ctx.Err() != nil, false)
+			return SweepRecord{}, Err("cancelled")
+		}
 		s.abortClaim(claim)
 		return SweepRecord{}, apiErr
 	}
 	if prepCtx.Err() != nil {
-		s.abortClaim(claim)
+		s.cancelPreparedContinue(claim, &rec, ctx.Err() != nil, false)
 		return SweepRecord{}, Err("cancelled")
 	}
 	rec.State = SweepStateRunning
@@ -325,12 +335,29 @@ func (s *Service) ContinueSweep(ctx context.Context, id string, stopRunning bool
 		return SweepRecord{}, apiErr
 	}
 	if prepCtx.Err() != nil {
-		s.dropPreparedSweep(claim, &rec, SweepStateInterrupted)
+		s.cancelPreparedContinue(claim, &rec, ctx.Err() != nil, true)
 		return SweepRecord{}, Err("cancelled")
 	}
 	out := clone(rec)
 	s.launchSweep(claim, rec)
 	return out, nil
+}
+
+func (s *Service) cancelPreparedContinue(claim *sweepClaim, rec *SweepRecord, callerCancelled, savedRunning bool) {
+	if s.sweepCancelledByUser() || (callerCancelled && s.ctx.Err() == nil) {
+		for i := range rec.Items {
+			if it := &rec.Items[i]; it.Status == SweepItemPending || it.Status == SweepItemRunning {
+				it.Status, it.FinishedAt = SweepItemSkipped, now()
+			}
+		}
+		s.dropPreparedSweep(claim, rec, SweepStateCancelled)
+		return
+	}
+	if savedRunning {
+		s.dropPreparedSweep(claim, rec, SweepStateInterrupted)
+		return
+	}
+	s.abortClaim(claim)
 }
 
 // CancelSweep stops the active batch, including one still preparing.

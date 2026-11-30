@@ -146,13 +146,16 @@ func TestSweepResultHardwareMetricsAndFormatting(t *testing.T) {
 	if got := formatShellCommand([]string{"llama-server.exe", "--alias", "R&D"}, true); got != `llama-server.exe --alias "R&D"` {
 		t.Fatalf("Windows ampersand arg not quoted: %q", got)
 	}
-	if got := formatShellCommand([]string{"llama-server.exe", "--alias", "%USERNAME%"}, true); got != `llama-server.exe --alias ^%"USERNAME"^%` {
+	if got := formatShellCommand([]string{"llama-server.exe", "--alias", "%USERNAME%"}, true); got != `llama-server.exe --alias ^"^%USERNAME^%^"` {
 		t.Fatalf("Windows percent arg not escaped: %q", got)
 	}
-	if got := formatShellCommand([]string{"llama-server.exe", "--alias", `a"%b`}, true); got != `llama-server.exe --alias "a\""^%"b"` {
+	if got := formatShellCommand([]string{"llama-server.exe", "--alias", `A"^B`}, true); got != `llama-server.exe --alias ^"A\^"^^B^"` {
+		t.Fatalf("Windows quote+caret arg not escaped: %q", got)
+	}
+	if got := formatShellCommand([]string{"llama-server.exe", "--alias", `a"%b`}, true); got != `llama-server.exe --alias ^"a\^"^%b^"` {
 		t.Fatalf("Windows quote+percent arg mangled: %q", got)
 	}
-	if got := formatShellCommand([]string{"llama-server.exe", "--alias", `a\%b`}, true); got != `llama-server.exe --alias "a\\"^%"b"` {
+	if got := formatShellCommand([]string{"llama-server.exe", "--alias", `a\%b`}, true); got != `llama-server.exe --alias ^"a\^%b^"` {
 		t.Fatalf("Windows backslash+percent arg mangled: %q", got)
 	}
 	if got := formatPreviewCommand([]string{"llama-server", "--port", previewAutoPortSentinel, "--alias", "<model>"}, false); got != `llama-server --port <auto-port> --alias '<model>'` {

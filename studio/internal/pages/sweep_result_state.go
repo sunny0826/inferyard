@@ -328,6 +328,9 @@ func (s *viewState) continueSweep(id string, stopRunning bool) {
 			})
 		}()
 		rec, e := s.service.ContinueSweep(continueCtx, id, stopRunning, confirmed...)
+		if continueCtx.Err() != nil {
+			return "", nil
+		}
 		if e != nil && e.Code == "conflict" && e.Details["reason"] == "sweep_services_running" {
 			services, _ := e.Details["services"].([]string)
 			s.updateView(func() {

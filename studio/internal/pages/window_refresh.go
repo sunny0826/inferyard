@@ -366,6 +366,7 @@ func (s *viewState) applyRefreshBatch(b refreshBatch) bool {
 	s.sweepsError = b.sweepsError
 	if b.sweepsError == nil {
 		prevOpened, hadPrevOpened := core.SweepRecord{}, false
+		prevLoadErr := s.sweepResult != nil && s.sweepResult.loadError != nil
 		if oid := s.openedSweepID(); oid != "" {
 			prevOpened, hadPrevOpened = s.findSweepRecord(oid)
 		}
@@ -383,6 +384,11 @@ func (s *viewState) applyRefreshBatch(b refreshBatch) bool {
 				if hadPrevOpened {
 					preserveSweepQualityBackfill(&rec, prevOpened)
 					s.upsertSweepRecord(rec)
+				}
+				if (prevLoadErr || !hadPrevOpened) && sweepNeedsQualityBackfill(rec) {
+					if loaded, loadErr := s.service.LoadSweep(oid); loadErr == nil {
+						s.upsertSweepRecord(loaded)
+					}
 				}
 			}
 		}
