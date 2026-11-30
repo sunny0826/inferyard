@@ -3,7 +3,6 @@ package core
 import (
 	"slices"
 	"strconv"
-	"strings"
 )
 
 const (
@@ -72,6 +71,24 @@ func sweepValueKey(field RunParamField, v string) string {
 
 func isFloatCacheType(v string) bool { return v == "f32" || v == "f16" || v == "bf16" }
 
+var vllmFP8CacheDtypes = []string{"fp8", "fp8_e4m3", "fp8_e5m2"}
+
+// syncLeftoverGPULayers mirrors the last valued -ngl left in ExtraArgs into GPULayers so budget and launch agree.
+func syncLeftoverGPULayers(p *RunParams) {
+	spans := collectRunParamSpans(p.ExtraArgs, []runParamSpec{gpuLayerSpec})[gpuLayerSpec.key]
+	for i := len(spans) - 1; i >= 0; i-- {
+		if !spans[i].valid {
+			continue
+		}
+		if n, err := strconv.Atoi(spans[i].val); err == nil && n >= -1 {
+			p.GPULayers = &n
+		} else {
+			p.GPULayers = nil
+		}
+		return
+	}
+}
+
 func lastFlagValue(args []string, spec runParamSpec) (string, bool) {
 	return effectiveRunParamValue(collectRunParamSpans(args, []runParamSpec{spec})[spec.key])
 }
@@ -95,7 +112,7 @@ func validSweepValue(field RunParamField, v string) bool {
 		f, err := strconv.ParseFloat(v, 64)
 		return err == nil && f > 0 && f <= 1
 	case RunParamKVCacheDtype:
-		return v != "" && strings.Trim(v, "abcdefghijklmnopqrstuvwxyz0123456789_") == ""
+		return v == "auto" || slices.Contains(vllmFP8CacheDtypes, v)
 	}
 	return false
 }
@@ -179,6 +196,9 @@ func BuildSweepItems(family string, base StandaloneStartRequest, axes []SweepAxi
 			setSweepValue(&p, axes[a].Field, v)
 		}
 		p = p.DropShadowedFlags(family, changed...)
+		if isLlamaFamily(family) {
+			syncLeftoverGPULayers(&p)
+		}
 		item := SweepPlanItem{Index: i, Values: values, Params: p, Request: p.Apply(family, base), Status: SweepItemPending}
 		if apiErr := validateStandaloneStartRequest(item.Request); apiErr != nil {
 			return nil, apiErr
@@ -212,9 +232,9 @@ func (s *Service) PlanSweep(req SweepPlanRequest) (SweepPlan, *ApiError) {
 	if apiErr != nil {
 		return SweepPlan{}, apiErr
 	}
-	asset := engine.engine
+	asset := engine.publicEngine()
 	asset.Family = family
-	compatible := CompatibleStandaloneEngine(model.model, asset)
+	compatible := CompatibleStandaloneEngine(model.publicModel(), asset)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for i := range items {
@@ -226,11 +246,7 @@ func (s *Service) PlanSweep(req SweepPlanRequest) (SweepPlan, *ApiError) {
 			continue
 		}
 		r := items[i].Request
-		gpuLayers := r.GPULayers
-		if len(collectRunParamSpans(r.ExtraArgs, []runParamSpec{gpuLayerSpec})[gpuLayerSpec.key]) > 0 {
-			gpuLayers = nil
-		}
-		budget := s.checkServiceMemoryBudgetWithArgsLocked(r.Model, r.Engine, r.ContextSize, gpuLayers, r.ExtraArgs, reg)
+		budget := s.checkServiceMemoryBudgetWithArgsLocked(r.Model, r.Engine, r.ContextSize, r.GPULayers, r.ExtraArgs, reg)
 		if !budget.Known {
 			continue
 		}

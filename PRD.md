@@ -77,8 +77,8 @@
 | 引擎 | 可调参数 |
 | --- | --- |
 | llama.cpp | 上下文长度、GPU 层数 `-ngl`、线程 `-t`、Flash Attention、KV 类型 `f16`/`q8_0`/`q4_0` |
-| vLLM | 上下文长度、`--gpu-memory-utilization`、`--kv-cache-dtype` |
-| MLX-LM | 上下文长度 |
+| vLLM | 上下文长度、`--gpu-memory-utilization`、`--kv-cache-dtype`（`auto` / `fp8` / `fp8_e4m3` / `fp8_e5m2`） |
+| MLX-LM | 上下文长度（片 1 不支持：standalone 启动不传上下文，且本 PRD 不改 CLI，延后处理） |
 
 - 不开放：并行槽位 `-np`、vLLM `--max-num-seqs`。测评为单路串行（并发 = 1），调大只增加内存、测不出收益；固定为基准值并显示为不可调。
 - 调优档（均衡 / 低内存 / 高吞吐）仅作为"一键填入基准配置"的快捷方式。

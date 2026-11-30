@@ -145,8 +145,65 @@ func TestPlanSweepBudgetsLeftoverGPULayersOnGPUPool(t *testing.T) {
 		t.Fatal(apiErr)
 	}
 	for _, it := range plan.Items {
+		if it.Request.GPULayers != nil || it.Params.GPULayers != nil {
+			t.Fatalf("leftover -ngl all must clear GPULayers so StartStandalone budgets the same pool: %+v", it.Request)
+		}
 		if it.Reason != SweepExcludeMemoryExceeded || *it.AvailableGB > 8 {
 			t.Fatalf("leftover -ngl all budgeted on host pool: %+v", it)
 		}
+	}
+}
+
+func TestBuildSweepItemsSyncsLeftoverGPULayers(t *testing.T) {
+	zero := 0
+	cases := []struct {
+		gpu   *int
+		extra string
+		want  *int
+	}{
+		{&zero, "-ngl", &zero},
+		{nil, "-ngl --keep -ngl 0", &zero},
+		{&zero, "--gpu-layers=all", nil},
+	}
+	for _, c := range cases {
+		base := StandaloneStartRequest{Model: "m", Engine: "e", ContextSize: 4096, GPULayers: c.gpu, ExtraArgs: strings.Fields(c.extra)}
+		items, apiErr := BuildSweepItems("llama-cpp", base, []SweepAxis{{Field: RunParamThreads, Values: []string{"4"}}}, nil)
+		if apiErr != nil {
+			t.Fatal(apiErr)
+		}
+		got := items[0].Request.GPULayers
+		if (got == nil) != (c.want == nil) || got != nil && *got != *c.want {
+			t.Errorf("%q: GPULayers %v want %v", c.extra, got, c.want)
+		}
+		before := applyStandaloneArgs(Startup{Family: "llama-cpp"}, base).Args
+		after := applyStandaloneArgs(Startup{Family: "llama-cpp"}, items[0].Request).Args
+		if strings.Join(before, " ") != strings.Join(strings.Fields(strings.Replace(strings.Join(after, " "), "--threads 4", "", 1)), " ") {
+			t.Errorf("%q: gpu launch args changed %v -> %v", c.extra, before, after)
+		}
+	}
+}
+
+func TestSweepVLLMCacheDtypeWhitelistAndFactor(t *testing.T) {
+	base := StandaloneStartRequest{Model: "m", Engine: "v", ContextSize: 4096}
+	if _, apiErr := BuildSweepItems("vllm", base, []SweepAxis{{Field: RunParamKVCacheDtype, Values: []string{"fp88"}}}, nil); apiErr == nil {
+		t.Fatal("fp88 accepted")
+	}
+	items, apiErr := BuildSweepItems("vllm", base, []SweepAxis{{Field: RunParamKVCacheDtype, Values: []string{"auto", "fp8_e5m2"}}}, nil)
+	if apiErr != nil || len(items) != 2 {
+		t.Fatalf("whitelist rejected: %v", apiErr)
+	}
+	if f := ExtraArgsKVFactor("vllm", items[1].Request.ExtraArgs); f != 0.55 {
+		t.Fatalf("fp8_e5m2 factor %v", f)
+	}
+}
+
+func TestRegistryEntryPublicAssetsCarryPath(t *testing.T) {
+	e := registryEntry{path: "/models/PQ2_0/model.gguf", model: ModelAsset{Name: "model.gguf", Format: "gguf"}}
+	if !IsPrismOnlyGGUF(e.publicModel()) {
+		t.Fatal("prism-only model path lost")
+	}
+	eng := registryEntry{path: "/engines/llama/llama-server", engine: EngineAsset{Name: "llama", Family: "llama-cpp"}}.publicEngine()
+	if eng.Path != "/engines/llama/llama-server" {
+		t.Fatalf("engine path %q", eng.Path)
 	}
 }
