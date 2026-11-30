@@ -34,6 +34,7 @@
   "tray.tooltip.multiple": "{app} · {state} · {count} active services",
   "tray.tooltip.state_only": "{app} · {state}",
   "tray.tooltip.exited": "{app} · {count, plural, one {# service exited unexpectedly} other {# services exited unexpectedly}}",
+  "tray.tooltip.exited_line": "{count, plural, one {# service exited unexpectedly} other {# services exited unexpectedly}}",
   "tray.tooltip.benchmarks": "Benchmarks: {summary}",
   "tray.tooltip.downloads": "Downloads: {count} active",
   "tray.tooltip.downloads_pct": "Downloads: {count} active ({pct}%)",

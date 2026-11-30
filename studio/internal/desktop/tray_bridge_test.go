@@ -2,11 +2,16 @@ package desktop
 
 import (
 	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/l10n"
 	"inferyard/studio/internal/remote"
 )
 
@@ -205,9 +210,31 @@ func TestProjectTrayTunnelsAndBridgeEvents(t *testing.T) {
 		t.Fatal("trayStatusEvents matched unrelated event")
 	}
 
+	tempDir := t.TempDir()
+	workspaceDir := filepath.Join(tempDir, "workspace")
+	if err := os.MkdirAll(workspaceDir, 0o755); err != nil {
+		t.Fatalf("mkdir workspace: %v", err)
+	}
+	settingsPath := filepath.Join(tempDir, "settings.json")
+	rawSettings, _ := json.Marshal(map[string]any{"workspace_root": workspaceDir})
+	if err := os.WriteFile(settingsPath, rawSettings, 0o600); err != nil {
+		t.Fatalf("write isolated settings: %v", err)
+	}
+	noticeData, _ := json.Marshal([]core.ServiceExitNotice{{
+		ID:        "exit-1",
+		ServiceID: "svc-crashed",
+		Model:     "Qwen3-32B",
+	}})
+	if err := os.WriteFile(filepath.Join(workspaceDir, "service-exit-notices.json"), noticeData, 0o600); err != nil {
+		t.Fatalf("write isolated exit notices: %v", err)
+	}
+
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	svc, err := core.New(ctx, core.Options{})
+	svc, err := core.New(ctx, core.Options{
+		SettingsPath:  settingsPath,
+		HostStatePath: filepath.Join(tempDir, "host-state.json"),
+	})
 	if err != nil {
 		t.Fatalf("core.New: %v", err)
 	}
@@ -215,24 +242,77 @@ func TestProjectTrayTunnelsAndBridgeEvents(t *testing.T) {
 
 	icon := &fakeTrayIcon{}
 	win := &fakeTrayWindow{visible: true}
-	updates := make(chan struct{}, 8)
+	statuses := make(chan TrayEngineStatus, 8)
 	controller := newTrayController(trayHooks{
 		win:        win,
 		createTray: func(func(), func()) (TrayIcon, error) { return icon, nil },
 		refreshMenu: func(target TrayIcon, status TrayEngineStatus, onShow, onQuit func()) {
 			target.SetMenu(buildTrayMenu(status, onShow, onQuit))
 			select {
-			case updates <- struct{}{}:
+			case statuses <- status:
 			default:
 			}
 		},
-	}, true)
+	}, false)
 	defer controller.Close()
 
-	StartTrayStatusBridgeWithOptions(ctx, svc, controller, TrayBridgeOptions{})
+	StartTrayStatusBridgeWithOptions(ctx, svc, controller, TrayBridgeOptions{
+		OnNavigate: func(string) {},
+	})
 	select {
-	case <-updates:
+	case got := <-statuses:
+		if got.ExitedCount != 1 || got.Downloads.ProgressPct != -1 || got.OnOpenServices == nil {
+			t.Fatalf("unexpected bridge initial snapshot: %+v", got)
+		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for initial tray bridge render")
+	}
+
+	if err := svc.DismissExitedServiceNoticeByID("exit-1"); err != nil {
+		t.Fatalf("dismiss notice: %v", err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		icon.mu.Lock()
+		destroyed := icon.destroyed
+		icon.mu.Unlock()
+		if destroyed == 1 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	icon.mu.Lock()
+	destroyed := icon.destroyed
+	icon.mu.Unlock()
+	if destroyed != 1 {
+		t.Fatalf("expected temporary tray cleanup after clearing sole exit notice, destroyed=%d", destroyed)
+	}
+}
+
+func TestConcurrentRunningServiceAndExitedAlertCoexist(t *testing.T) {
+	status := TrayEngineStatus{
+		State:       TrayEngineRunning,
+		ActiveCount: 1,
+		ExitedCount: 1,
+		Services: []TrayServiceSummary{{
+			ServiceID: "svc-b",
+			ModelName: "Qwen3-8B",
+			State:     TrayEngineRunning,
+			Port:      8080,
+		}},
+		Downloads:      TrayDownloadSummary{ProgressPct: -1},
+		OnOpenServices: func() {},
+	}
+	if badge := trayBadgeForStatus(status); badge != TrayBadgeDanger {
+		t.Fatalf("badge = %v, want TrayBadgeDanger when ExitedCount > 0 alongside running service", badge)
+	}
+	menu := buildTrayMenu(status, func() {}, func() {})
+	items := menu.Items()
+	if len(items) < 2 || items[0].Label != l10n.TR("tray.exited.alert") || items[1].Label != "Qwen3-8B" {
+		t.Fatalf("expected both exited alert and running service in menu, got %+v", items)
+	}
+	tip := trayToolTip(status)
+	if !strings.Contains(tip, "Qwen3-8B") || !strings.Contains(tip, l10n.TRf("tray.tooltip.exited_line", "count", 1)) {
+		t.Fatalf("expected tooltip to contain both running service and exited alert, got %q", tip)
 	}
 }

@@ -59,6 +59,9 @@ func newTrayIconSet() *trayIconSet {
 }
 
 func trayBadgeForStatus(status TrayEngineStatus) TrayBadge {
+	if status.ExitedCount > 0 {
+		return TrayBadgeDanger
+	}
 	switch status.State {
 	case TrayEngineFailed, TrayEngineOrphaned:
 		return TrayBadgeDanger
@@ -66,9 +69,6 @@ func trayBadgeForStatus(status TrayEngineStatus) TrayBadge {
 		return TrayBadgeWarning
 	case TrayEngineRunning:
 		return TrayBadgeSuccess
-	}
-	if status.ExitedCount > 0 {
-		return TrayBadgeDanger
 	}
 	if status.HasActive() {
 		return TrayBadgeActive

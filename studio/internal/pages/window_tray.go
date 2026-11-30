@@ -42,8 +42,20 @@ func (s *viewState) bindWindowHooks(w *mygo.Window, hooks []WindowHooks, initial
 
 func (s *viewState) navigateFromTray(page string) {
 	s.runOnUI(func() {
-		s.nodes.activeID = core.LocalNodeID
-		s.navigateTo(page, "")
+		openLocalPage := func() {
+			s.selectViewNode(core.LocalNodeID)
+			s.navigateToNow(page, "")
+		}
+		if s.guardLeaveSettings(page, openLocalPage) {
+			if s.win != nil {
+				s.win.Invalidate()
+			}
+			return
+		}
+		openLocalPage()
+		if s.win != nil {
+			s.win.Invalidate()
+		}
 	})
 }
 

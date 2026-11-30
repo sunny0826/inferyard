@@ -18,7 +18,7 @@ func buildTrayMenu(status TrayEngineStatus, onShow, onQuit func()) *mygo.Menu {
 			Disabled: true,
 		})
 	} else {
-		if status.ExitedCount > 0 && len(status.Services) == 0 {
+		if status.ExitedCount > 0 {
 			items = append(items, buildTrayExitedItem(status))
 		}
 		for _, service := range status.Services {
@@ -260,6 +260,9 @@ func trayToolTip(status TrayEngineStatus) string {
 		lines = append(lines, l10n.TRf("tray.tooltip.exited", "app", app, "count", status.ExitedCount))
 	default:
 		lines = append(lines, app)
+	}
+	if status.ExitedCount > 0 && len(status.Services) > 0 {
+		lines = append(lines, l10n.TRf("tray.tooltip.exited_line", "count", status.ExitedCount))
 	}
 	if status.Benchmarks.ActiveCount() > 0 {
 		lines = append(lines, l10n.TRf("tray.tooltip.benchmarks", "summary", trayBenchmarkSubtitle(status.Benchmarks)))

@@ -57,17 +57,15 @@ func ProjectTraySnapshot(svc *core.Service, opts TrayBridgeOptions) TrayEngineSt
 	status.Benchmarks = benchmarks
 	status.Downloads = downloads
 	status.Tunnels = projectTrayTunnelsWithClipboard(svc.Tunnels(), svc.CloseNodeTunnel, opts.clipboardWriter())
-	if status.ActiveCount == 0 {
-		exited := 0
-		for _, notice := range svc.ExitedServiceNotices() {
-			if !notice.Dismissed {
-				exited++
-			}
+	exited := 0
+	for _, notice := range svc.ExitedServiceNotices() {
+		if !notice.Dismissed {
+			exited++
 		}
-		if exited > 0 {
-			status.ExitedCount = exited
-			status.OnOpenServices = opts.navCallback("services")
-		}
+	}
+	if exited > 0 {
+		status.ExitedCount = exited
+		status.OnOpenServices = opts.navCallback("services")
 	}
 	return status
 }
@@ -147,17 +145,15 @@ func stopTrayServiceAsync(svc *core.Service, snapshot core.EngineState) {
 		id := strings.TrimSpace(snapshot.ServiceID)
 		if snapshot.State == "orphaned" {
 			if id != "" {
-				if _, err := svc.StopOrphanService(id); err == nil || err.Code != "not_found" {
-					return
-				}
+				_, _ = svc.StopOrphanService(id)
+				return
 			}
 			_, _ = svc.StopOrphanEngine()
 			return
 		}
 		if id != "" {
-			if _, err := svc.StopManagedService(id); err == nil || err.Code != "not_found" {
-				return
-			}
+			_, _ = svc.StopManagedService(id)
+			return
 		}
 		_, _ = svc.StopEngine()
 	}()

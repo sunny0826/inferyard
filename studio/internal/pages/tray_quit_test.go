@@ -99,3 +99,36 @@ func TestWindowCloseWithoutTrayUsesCloseWindowOnConfirm(t *testing.T) {
 		t.Fatalf("expected closeWindow=1 quitApp=0, got closeWindow=%d quitApp=%d", closeWindowCalls, quitAppCalls)
 	}
 }
+
+func TestNavigateFromTraySwitchesRemoteViewToLocalAndGuardsUnsavedSettings(t *testing.T) {
+	s := readyState("services")
+	s.nodes.activeID = "remote-node-1"
+	switchedNode := ""
+	s.nodes.setActiveNodeFn = func(id string) *core.ApiError {
+		switchedNode = id
+		return nil
+	}
+
+	s.navigateFromTray("library")
+	if switchedNode != core.LocalNodeID || s.nodes.activeID != core.LocalNodeID || s.selected != "library" {
+		t.Fatalf("expected switch to local node and library page, got switched=%q active=%q page=%q", switchedNode, s.nodes.activeID, s.selected)
+	}
+
+	// Unsaved settings edits must defer both node switch and page jump until user confirms leaving settings.
+	s.selected = "settings"
+	s.nodes.activeID = "remote-node-1"
+	switchedNode = ""
+	s.settingsLoaded = true
+	s.downloadProxy = "http://127.0.0.1:7890"
+	s.navigateFromTray("benchmarks")
+	if !s.settingsLeaveConfirm || switchedNode != "" || s.nodes.activeID != "remote-node-1" || s.selected != "settings" {
+		t.Fatalf("expected unsaved settings guard to defer switch, got confirm=%v switched=%q active=%q page=%q", s.settingsLeaveConfirm, switchedNode, s.nodes.activeID, s.selected)
+	}
+	if s.pendingNavAction == nil {
+		t.Fatal("expected pendingNavAction to be populated")
+	}
+	s.pendingNavAction()
+	if switchedNode != core.LocalNodeID || s.nodes.activeID != core.LocalNodeID || s.selected != "benchmarks" {
+		t.Fatalf("expected deferred action to switch to local benchmarks, got switched=%q active=%q page=%q", switchedNode, s.nodes.activeID, s.selected)
+	}
+}
