@@ -54,7 +54,7 @@ func (s *viewState) upgradeRemoteNode(node core.NodeSnapshot) {
 			return "", nodeUpgradeError(err)
 		}
 		s.updateView(s.syncNodeState)
-		return l10n.TRf("nodes.upgrade.done", "node", nodeDisplayName(node), "version", record.CLIVersion), nil
+		return l10n.TRf("nodes.upgrade.done", "node", nodeDisplayName(node), "version", strings.TrimPrefix(record.CLIVersion, "v")), nil
 	})
 }
 

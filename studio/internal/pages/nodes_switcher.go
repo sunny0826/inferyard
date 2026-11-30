@@ -309,8 +309,8 @@ func (s *viewState) renderNodeSwitcherRow(c *ui.Context, node core.NodeSnapshot,
 				}
 				if s.nodeCLIOutdated(node) && node.Record.CLIVersion != "" {
 					inlineBadge(c, "v"+strings.TrimPrefix(node.Record.CLIVersion, "v"), stateWarning, badgeOptions{Size: sizeSM})
-					s.nodeUpgradeButton(c, node)
 				}
+				s.nodeUpgradeButton(c, node)
 				if selected {
 					components.Icon(c, reicon.Check).Size(13, 13).Shrink(0).TextColor(t.Color.Accent).Role(ui.RoleNone)
 				}

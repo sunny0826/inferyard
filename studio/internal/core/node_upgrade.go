@@ -50,6 +50,7 @@ func (s *Service) UpgradeNode(ctx context.Context, nodeID string) (NodeRecord, *
 		}
 		return NodeRecord{}, failure
 	}
+	lastPinged := ""
 	deadline := time.Now().Add(nodeUpgradeReconnectTimeout)
 	for time.Now().Before(deadline) {
 		select {
@@ -57,14 +58,42 @@ func (s *Service) UpgradeNode(ctx context.Context, nodeID string) (NodeRecord, *
 			return NodeRecord{}, Err("cancelled")
 		case <-time.After(nodeUpgradePollInterval):
 		}
-		if snap, err := s.Node(nodeID); err == nil && snap.Online && s.pingNodeVersion(ctx, nodeID) == target {
-			return snap.Record, nil
+		lastPinged = ""
+		if snap, err := s.Node(nodeID); err != nil || !snap.Online {
+			continue
+		}
+		if lastPinged = s.pingNodeVersion(ctx, nodeID); lastPinged == target {
+			return s.nodes.recordCLIVersion(nodeID, lastPinged)
 		}
 	}
-	if snap, err := s.Node(nodeID); err == nil && snap.Online {
+	if ctx.Err() != nil {
+		return NodeRecord{}, Err("cancelled")
+	}
+	if lastPinged != "" {
+		if _, failure := s.nodes.recordCLIVersion(nodeID, lastPinged); failure != nil {
+			return NodeRecord{}, failure
+		}
 		return NodeRecord{}, Err("node_upgrade_version_mismatch")
 	}
 	return NodeRecord{}, Err("node_upgrade_timeout")
+}
+
+func (m *NodeManager) recordCLIVersion(nodeID, version string) (NodeRecord, *ApiError) {
+	m.mu.Lock()
+	record, ok := m.records[nodeID]
+	if !ok || record.Revoked {
+		m.mu.Unlock()
+		return NodeRecord{}, Err("not_found")
+	}
+	record.CLIVersion = version
+	m.records[nodeID] = record
+	persistErr := m.persistLocked()
+	m.mu.Unlock()
+	m.service.Bus.Publish("node.updated", map[string]any{"node_id": nodeID})
+	if persistErr != nil {
+		return NodeRecord{}, Err("internal_error")
+	}
+	return record, nil
 }
 
 func (s *Service) pingNodeVersion(ctx context.Context, nodeID string) string {
