@@ -22,7 +22,7 @@ func (s *viewState) eligibility(name string) core.EngineEligibility {
 
 func (s *viewState) preflightReady() bool {
 	p := s.progress
-	if s.localEngine() != nil {
+	if s.localEngine() != nil || (s.preview == nil && s.selectedEngineAsset() != nil) {
 		return p != nil && s.ready.Workspace.Initialized
 	}
 	if p == nil {
@@ -31,10 +31,7 @@ func (s *viewState) preflightReady() bool {
 	if p.DevicePreflight.Status == "ok" && p.DevicePreflight.Path != nil && p.NextAction != "device_check" {
 		return true
 	}
-	// When a local_installation engine coexists with binary engines, stageAction
-	// skips the standalone device_check stage; allow starting so runStartChain
-	// and context speed can execute device-check on demand.
-	return s.ready.Workspace.Initialized && s.hasLocalEngine() && p.DevicePreflight.Status == "missing"
+	return s.ready.Workspace.Initialized && s.skipsLegacyDevicePreflight() && p.DevicePreflight.Status == "missing"
 }
 
 func (s *viewState) stopEnabled(active, runActive bool) bool {

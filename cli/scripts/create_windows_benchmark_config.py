@@ -11,7 +11,7 @@ from inferyard.config.loader import load_config
 from inferyard.contracts.validation import validate_document
 from inferyard.evidence.storage import read_json
 from inferyard.platforms.gguf_metadata import read_metadata
-from inferyard.platforms.identity import hash_file
+from inferyard.platforms.identity import hash_file, stat_file
 
 
 def create(preflight, out):
@@ -31,7 +31,7 @@ def create(preflight, out):
     engine_path = receipt.get("binary_path", receipt.get("engine_binary"))
     engine_sha = receipt.get("binary_sha256", receipt.get("engine_sha256"))
     engine = hash_file(Path(engine_path), engine_sha)
-    model = hash_file(Path(selected["model_path"]))
+    model = stat_file(Path(selected["model_path"]))
     metadata = read_metadata(model.path)
     template = metadata.get("tokenizer.chat_template") or metadata.get(
         "tokenizer.chat_template.default"
@@ -66,7 +66,6 @@ def create(preflight, out):
         "mode": mode,
         "model": model.path,
         "device_preflight": str(preflight),
-        "model_sha256": model.sha256,
     }
 
 

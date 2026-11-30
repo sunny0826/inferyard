@@ -47,7 +47,6 @@ def read_preparation(directory):
         or any(
             recorded.get(config[section][path_key]) != config[section][hash_key]
             for section, path_key, hash_key in (
-                ("model", "local_path", "sha256"),
                 ("model", "template_path", "template_sha256"),
                 ("engine", "binary_path", "binary_sha256"),
             )

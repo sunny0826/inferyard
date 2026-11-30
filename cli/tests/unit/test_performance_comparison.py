@@ -43,7 +43,7 @@ def trial():
                 "startup_args": ["-t", "4", "--port", "1234"],
             },
             "model": dict.fromkeys(
-                ("repo", "revision", "sha256", "packing", "template_sha256"), "m"
+                ("repo", "revision", "local_path", "packing", "template_sha256"), "m"
             ),
         },
         "identity": {
@@ -158,7 +158,7 @@ def test_failed_prerequisite_cannot_produce_any_performance_delta(change):
 
 def test_different_model_tokenizer_blocks_rate_but_not_task_e2e():
     left, right, proofs = inputs()
-    right["config"]["model"]["sha256"] = "different-model"
+    right["config"]["model"]["local_path"] = "different-model"
     rows = {
         r["metric_id"]: r
         for r in compare_trials(left, right, performance_evidence=proofs)["performance_analysis"][

@@ -2,11 +2,13 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"inferyard/studio/internal/inferyard"
 	"net"
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 )
@@ -24,17 +26,73 @@ type CandidateRun struct {
 	CandidatePath string
 	Bundle        string
 	Family        string
+	Description   *inferyard.CandidateDescription
 }
 
 type localCandidateOrigin struct {
 	installationPath, installationKey, declarationHash string
 }
 
+type preparedBundleTarget struct {
+	bundle     string
+	bundlePath string
+	outputDir  string
+}
+
+type batchCreateCandidateItem struct {
+	Bundle      string          `json:"bundle"`
+	BundleID    string          `json:"bundle_id"`
+	Out         string          `json:"out"`
+	Candidate   string          `json:"candidate"`
+	Description json.RawMessage `json:"description"`
+}
+
+type batchCreateDetails struct {
+	Family            string                     `json:"family"`
+	DeclarationSHA256 string                     `json:"declaration_sha256"`
+	Candidates        []batchCreateCandidateItem `json:"candidates"`
+}
+
+func readInstallationFamilyFast(installationPath string) string {
+	raw, err := os.ReadFile(installationPath)
+	if err != nil {
+		return ""
+	}
+	var doc struct {
+		Family string `json:"family"`
+	}
+	if json.Unmarshal(raw, &doc) != nil {
+		return ""
+	}
+	return strings.TrimSpace(doc.Family)
+}
+
+func (s *Service) resolveEngineFamilyFast(selected *registryEntry) string {
+	if selected.installation == "" {
+		return "llama-cpp"
+	}
+	key := installationKey(selected.installation)
+	s.checkMu.Lock()
+	if cached, ok := s.checks[selected.path]; ok && cached.verified && cached.key == key && cached.result.Family != "" {
+		fam := cached.result.Family
+		s.checkMu.Unlock()
+		return fam
+	}
+	s.checkMu.Unlock()
+	if selected.family != "" {
+		return selected.family
+	}
+	if selected.engine.Family != "" {
+		return selected.engine.Family
+	}
+	return readInstallationFamilyFast(selected.installation)
+}
+
 func (s *Service) PrepareLocalCandidates(ctx context.Context, req LocalCandidateRequest) ([]CandidateRun, *ApiError) {
 	u := s.userSettings()
 	workspace := workspaceRoot(u)
 	results := s.resultsRoot(u)
-	if workspace == nil || results == nil || len(req.Bundles) < 1 || len(req.Bundles) > 2 {
+	if workspace == nil || results == nil || len(req.Bundles) < 1 {
 		return nil, Err("invalid_request")
 	}
 	rawEffort := strings.TrimSpace(req.ReasoningEffort)
@@ -63,8 +121,9 @@ func (s *Service) PrepareLocalCandidates(ctx context.Context, req LocalCandidate
 	}
 	var selected *registryEntry
 	for _, entry := range s.registry().engines {
-		if entry.engine.Name == req.EngineName && entry.installation != "" {
-			selected = &entry
+		if entry.engine.Name == req.EngineName {
+			copyEntry := entry
+			selected = &copyEntry
 			break
 		}
 	}
@@ -79,47 +138,36 @@ func (s *Service) PrepareLocalCandidates(ctx context.Context, req LocalCandidate
 	if probe.Status != "ok" {
 		return nil, cliProbeError(probe)
 	}
-	key := installationKey(selected.installation)
-	cliKey, generation := s.captureCheckGeneration(probe)
-	var family, declSHA256 string
-	s.checkMu.Lock()
-	if cached, ok := s.checks[selected.path]; ok && cached.verified && cached.key == key &&
-		cached.result.State == EngineCheckEligible && cached.result.Family != "" && cached.result.DeclarationSHA256 != nil {
-		family = cached.result.Family
-		declSHA256 = *cached.result.DeclarationSHA256
+
+	var instKey string
+	var expectedDeclSHA string
+	if selected.installation != "" {
+		instKey = installationKey(selected.installation)
+		s.checkMu.Lock()
+		if cached, ok := s.checks[selected.path]; ok && cached.verified && cached.key == instKey {
+			if cached.result.State == EngineCheckIneligible {
+				reason := cached.result.Reason
+				s.checkMu.Unlock()
+				return nil, &ApiError{Code: "local_engine_installation_rejected", Limitations: []string{reason}}
+			}
+			if cached.result.DeclarationSHA256 != nil {
+				expectedDeclSHA = *cached.result.DeclarationSHA256
+			}
+		}
+		s.checkMu.Unlock()
 	}
-	s.checkMu.Unlock()
-	if family == "" || declSHA256 == "" {
-		checked, err := s.exec(ctx, *probe.Path, "engine", "check", "--installation", selected.installation)
-		if failure := exitError(checked, err); failure != nil {
-			return nil, failure
-		}
-		check, err := inferyard.ParseEngineCheck(checked.Stdout, checked.ExitCode)
-		if err != nil || check.Family == nil || check.DeclarationSHA256 == nil {
-			return nil, Err("engine_check_invalid_response")
-		}
-		if !check.Eligible {
-			return nil, &ApiError{Code: "local_engine_installation_rejected", Limitations: []string{str(check.Reason)}}
-		}
-		if key != installationKey(selected.installation) {
-			return nil, Err("local_engine_installation_changed")
-		}
-		s.cacheInstallationCheck(cliKey, generation, selected.path, key, check)
-		family = *check.Family
-		declSHA256 = *check.DeclarationSHA256
-	}
+
+	family := s.resolveEngineFamilyFast(selected)
 	port := strconv.Itoa(DefaultBenchmarkPort)
 	if family == "lmstudio" {
 		if req.ServicePID <= 0 {
 			return nil, Err("local_engine_lmstudio_background_pid_required")
 		}
-		var failure *ApiError
 		port, failure = localEndpointPort(req.Endpoint)
 		if failure != nil {
 			return nil, failure
 		}
 	} else if req.ServicePID > 0 {
-		var failure *ApiError
 		port, failure = localEndpointPort(req.Endpoint)
 		if failure != nil {
 			return nil, failure
@@ -133,8 +181,9 @@ func (s *Service) PrepareLocalCandidates(ctx context.Context, req LocalCandidate
 		}
 		port = strconv.Itoa(allocated)
 	}
+
 	seen := map[string]bool{}
-	candidates := []CandidateRun{}
+	targets := make([]preparedBundleTarget, 0, len(req.Bundles))
 	for _, bundle := range req.Bundles {
 		if ctx.Err() != nil {
 			return nil, Err("cancelled")
@@ -154,46 +203,120 @@ func (s *Service) PrepareLocalCandidates(ctx context.Context, req LocalCandidate
 		if failure != nil {
 			return nil, failure
 		}
-		args := []string{"config", "create", "--installation", selected.installation, "--model", model,
-			"--bundle", bundlePath, "--results", *results, "--port", port, "--out", output}
-		if family == "polystrata" && normalizedEffort != "" && normalizedEffort != ReasoningEffortNone {
-			args = append(args, "--reasoning-effort", normalizedEffort)
-		} else if family != "polystrata" && normalizedMode != "" {
-			args = append(args, "--reasoning-mode", normalizedMode)
+		targets = append(targets, preparedBundleTarget{bundle: bundle, bundlePath: bundlePath, outputDir: output})
+	}
+
+	args := []string{"config", "create"}
+	if selected.installation != "" {
+		args = append(args, "--installation", selected.installation)
+	} else if runtime.GOOS == "windows" {
+		if selected.receipt == "" {
+			return nil, Err("runtime_receipt_missing")
 		}
-		if req.ServicePID > 0 {
-			args = append(args, "--service-pid", strconv.FormatInt(req.ServicePID, 10))
+		args = append(args, "--runtime-receipt", selected.receipt)
+	} else {
+		args = append(args, "--engine", selected.path)
+	}
+	args = append(args, "--model", model, "--results", *results, "--port", port)
+	for _, target := range targets {
+		args = append(args, "--bundle", target.bundlePath, "--out", target.outputDir)
+	}
+	if family == "polystrata" && normalizedEffort != "" && normalizedEffort != ReasoningEffortNone {
+		args = append(args, "--reasoning-effort", normalizedEffort)
+	} else if family != "polystrata" && normalizedMode != "" {
+		args = append(args, "--reasoning-mode", normalizedMode)
+	}
+	if req.ServicePID > 0 {
+		args = append(args, "--service-pid", strconv.FormatInt(req.ServicePID, 10))
+	}
+
+	cliKey, generation := s.captureCheckGeneration(probe)
+	out, err := s.exec(ctx, *probe.Path, args...)
+	if ctx.Err() != nil {
+		return nil, Err("cancelled")
+	}
+	if failure := exitError(out, err); failure != nil {
+		if selected.installation != "" && len(failure.Limitations) > 0 && strings.HasPrefix(failure.Limitations[0], "local_engine_") {
+			return nil, &ApiError{Code: "local_engine_installation_rejected", Limitations: failure.Limitations}
 		}
-		out, err := s.exec(ctx, *probe.Path, args...)
-		if ctx.Err() != nil {
-			return nil, Err("cancelled")
+		return nil, failure
+	}
+	if out.ExitCode != 0 {
+		return nil, Err("cli_error")
+	}
+	if selected.installation != "" && instKey != installationKey(selected.installation) {
+		return nil, Err("local_engine_installation_changed")
+	}
+
+	inlineByCandidate := map[string]inferyard.CandidateDescription{}
+	var parsed batchCreateDetails
+	if r, parseErr := inferyard.Parse(out.Stdout); parseErr == nil && len(r.Details) > 0 {
+		if json.Unmarshal(r.Details, &parsed) == nil && len(parsed.Candidates) == len(targets) {
+			for i, item := range parsed.Candidates {
+				desc, descErr := inferyard.ParseCandidateDescriptionDetails(item.Description)
+				if descErr != nil {
+					inlineByCandidate = map[string]inferyard.CandidateDescription{}
+					break
+				}
+				candPath := filepath.Join(targets[i].outputDir, "candidate.toml")
+				inlineByCandidate[candPath] = desc
+			}
 		}
-		if failure := exitError(out, err); failure != nil {
-			return nil, failure
+	}
+
+	candidates := make([]CandidateRun, 0, len(targets))
+	for _, target := range targets {
+		candidate := filepath.Join(target.outputDir, "candidate.toml")
+		description, ok := inlineByCandidate[candidate]
+		if ok {
+			s.cacheCandidateDescription(candidate, probe, u, description)
+		} else {
+			var failure *ApiError
+			description, failure = s.DescribeCandidate(ctx, candidate)
+			if failure != nil {
+				return nil, failure
+			}
 		}
-		if out.ExitCode != 0 {
-			return nil, Err("cli_error")
-		}
-		candidate := filepath.Join(output, "candidate.toml")
-		description, failure := s.DescribeCandidate(ctx, candidate)
-		if failure != nil {
-			return nil, failure
+		if family == "" {
+			family = description.Family
 		}
 		modelMatches := description.Assets.Model.Path == model ||
-			(family == "polystrata" && strings.HasSuffix(strings.ToLower(model), ".json") && filepath.IsAbs(description.Assets.Model.Path))
+			(description.Family == "polystrata" && strings.HasSuffix(strings.ToLower(model), ".json") && filepath.IsAbs(description.Assets.Model.Path))
 		if description.Family != family || !modelMatches || description.Assets.Installation == nil {
 			return nil, Err("candidate_mismatch")
 		}
-		if description.Assets.Installation.DeclarationSHA256 != declSHA256 {
+		declSHA := description.Assets.Installation.DeclarationSHA256
+		if expectedDeclSHA != "" && declSHA != expectedDeclSHA {
 			return nil, Err("candidate_mismatch")
+		}
+		expectedDeclSHA = declSHA
+		originPath := selected.installation
+		originKey := instKey
+		if originPath == "" {
+			originPath = description.Assets.Installation.Path
+			originKey = installationKey(originPath)
+		}
+		if selected.installation != "" {
+			s.cacheInstallationCheck(cliKey, generation, selected.path, instKey, inferyard.EngineCheck{
+				Eligible:          true,
+				Family:            &description.Family,
+				DeclarationSHA256: &declSHA,
+				VerificationScope: "installation_runtime_closure_only",
+			})
 		}
 		s.mu.Lock()
 		if s.candidateOrigins == nil {
 			s.candidateOrigins = map[string]localCandidateOrigin{}
 		}
-		s.candidateOrigins[candidate] = localCandidateOrigin{selected.installation, key, description.Assets.Installation.DeclarationSHA256}
+		s.candidateOrigins[candidate] = localCandidateOrigin{originPath, originKey, declSHA}
 		s.mu.Unlock()
-		candidates = append(candidates, CandidateRun{CandidatePath: candidate, Bundle: bundle, Family: family})
+		descCopy := description
+		candidates = append(candidates, CandidateRun{
+			CandidatePath: candidate,
+			Bundle:        target.bundle,
+			Family:        description.Family,
+			Description:   &descCopy,
+		})
 	}
 	return candidates, nil
 }

@@ -2,7 +2,6 @@
 
 from pathlib import Path
 
-from inferyard.contracts.json_digest import digest
 from inferyard.errors import PreflightError, UnsupportedFormat
 
 
@@ -17,14 +16,15 @@ def runtime_manifest(plan):
 
 
 def _single_gguf_entry(target, *, expected_count=None, expected_index=None):
-    from inferyard.platforms.engine_fit import file_stamp, stable_file_digest
+    from inferyard.platforms.engine_fit import file_stamp
     from inferyard.platforms.gguf_metadata import read_metadata
 
     resolved = target.resolve(strict=True)
     if not resolved.is_file() or resolved.suffix.lower() != ".gguf":
         raise PreflightError("engine_fit_single_gguf_required")
-    before = file_stamp(resolved.stat())
-    sha, size = stable_file_digest(resolved)
+    st = resolved.stat()
+    before = file_stamp(st)
+    size = st.st_size
     metadata = read_metadata(resolved, extra_keys=("split.count", "split.no"))
     count, index = metadata.get("split.count"), metadata.get("split.no")
     if expected_count is not None:
@@ -37,9 +37,9 @@ def _single_gguf_entry(target, *, expected_count=None, expected_index=None):
     ):
         raise PreflightError("engine_fit_split_gguf_unsupported")
     if file_stamp(resolved.stat()) != before:
-        raise PreflightError("engine_fit_model_changed_during_hash")
+        raise PreflightError("engine_fit_model_changed_during_stat")
     entry_name = target.name if expected_count is not None else resolved.name
-    return resolved, {"path": entry_name, "sha256": sha, "size": size}, count, index
+    return resolved, {"path": entry_name, "size": size, "mtime_ns": st.st_mtime_ns}, count, index
 
 
 def _multi_shard_gguf_entries(root, total):
@@ -85,7 +85,7 @@ def model_asset_manifest(path, *, definition="model-assets.v2"):
             entries = _multi_shard_gguf_entries(root, count)
         else:
             entries = [entry]
-        return {"kind": "gguf", "path": str(root), "sha256": digest(entries), "files": entries}
+        return {"kind": "gguf", "path": str(root), "files": entries}
     except PreflightError:
         raise
     except (OSError, ValueError) as exc:

@@ -6,7 +6,12 @@ from functools import cache
 from inferyard import SCHEMA_VERSION
 from inferyard.contracts.schemas_common import *  # noqa: F403
 from inferyard.contracts.schemas_common import VERSION, obj
-from inferyard.contracts.schemas_config import CONFIG, CONFIG_INPUT
+from inferyard.contracts.schemas_config import (
+    CONFIG,
+    CONFIG_INPUT,
+    LAB_CONFIG,
+    LAB_CONFIG_INPUT,
+)
 from inferyard.contracts.schemas_config import CONFIG_DEFAULTS as CONFIG_DEFAULTS
 from inferyard.contracts.schemas_tasks import BUNDLE, SCORE
 from inferyard.contracts.schemas_tasks import CASE as CASE
@@ -58,12 +63,12 @@ def schemas_for():
         "inputs": INPUTS,
         "observation_record": OBSERVATION_RECORD,
         "prepared_request": PREPARED_REQUEST,
-        "config": {"oneOf": [CONFIG, LOCAL_CONFIG_SCHEMA]},
+        "config": {"oneOf": [CONFIG, LAB_CONFIG, LOCAL_CONFIG_SCHEMA]},
         "local_engine_installation": INSTALLATION,
         "memory_check": MEMORY_CHECK,
         "service_discovery": SERVICE_DISCOVERY,
         "engine_check": ENGINE_CHECK,
-        "config_input": {"oneOf": [CONFIG_INPUT, LOCAL_CONFIG_INPUT]},
+        "config_input": {"oneOf": [CONFIG_INPUT, LAB_CONFIG_INPUT, LOCAL_CONFIG_INPUT]},
         "bundle": BUNDLE,
         "score": SCORE,
         "event": EVENT,

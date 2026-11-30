@@ -63,7 +63,6 @@ def sample(root, trial, data):
     identity_verified = identity.get("verification") == "verified" and all(
         files.get(config[section][path]) == config[section][digest]
         for section, path, digest in (
-            ("model", "local_path", "sha256"),
             ("model", "template_path", "template_sha256"),
             ("engine", "binary_path", "binary_sha256"),
         )

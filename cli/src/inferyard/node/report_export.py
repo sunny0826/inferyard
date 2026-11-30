@@ -11,6 +11,25 @@ from inferyard.contracts.validation import json_bytes, validate_document
 from inferyard.evidence.storage import atomic_bytes, new_output
 
 
+def iter_job_run_dirs(root: Path, *, markers: tuple[str, ...] = ("inputs.json",)) -> list[Path]:
+    found: list[Path] = []
+
+    def visit(cur: Path, depth: int) -> None:
+        if not cur.is_dir() or cur.is_symlink():
+            return
+        if any((cur / m).is_file() for m in markers):
+            found.append(cur)
+            return
+        if depth >= 3:
+            return
+        for child in sorted(cur.iterdir()):
+            if child.is_dir() and not child.is_symlink():
+                visit(child, depth + 1)
+
+    visit(root, 0)
+    return found
+
+
 def list_reports(reports_root: Path) -> list[dict]:
     from inferyard.reporting.studio_report import read_studio_report
 

@@ -14,7 +14,6 @@ LEGACY_ENGINE_FIELDS = (
     "config.engine.release",
     "config.engine.binary_sha256",
     "identity.runtime_library_hashes",
-    "config.model.sha256",
     "config.conditions.cache_policy",
 )
 ENGINE_DIFFERENCES = (
@@ -28,7 +27,6 @@ MODEL_FORMAT_DIFFERENCES = (
     "config.model.local_path",
     "config.model.repo",
     "config.model.revision",
-    "config.model.sha256",
     "config.model.packing",
     "config.model.template_sha256",
 )

@@ -179,9 +179,8 @@ def fill_linux_template(template, out_dir, *, bundle, assets, results):
     replacements = {
         "REPLACE_DEVICE_ID": "ci-linux-x64",
         "REPLACE_MODEL_NAME": "SmolLM2 135M Instruct",
-        "REPLACE_MODEL_REVISION": details["model"]["sha256"],
+        "REPLACE_MODEL_REVISION": "local",
         "REPLACE_MODEL_PATH": str(details["model"]["path"]),
-        "REPLACE_MODEL_SHA256": details["model"]["sha256"],
         "REPLACE_ASSET_DIR": assets.name,
         "REPLACE_TEMPLATE_SHA256": details["template"]["sha256"],
         "REPLACE_ENGINE_PATH": str(details["engine"]["path"]),

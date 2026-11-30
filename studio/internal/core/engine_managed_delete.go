@@ -1,7 +1,10 @@
 package core
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"inferyard/studio/internal/l10n"
 	"io/fs"
 	"os"
@@ -101,34 +104,99 @@ func managedVenvInstallDir(rawInstPath, canonInstPath, wsEnginesRoot string, res
 	return installDir, receipt, true
 }
 
-func verifyManagedVenvTreeSafe(root string) error {
-	return filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
+func inspectDirTree(root string) (int64, string, error) {
+	type inodeAcc struct {
+		size  int64
+		nlink uint64
+		count uint64
+	}
+	inodes := map[fileInodeKey]*inodeAcc{}
+	var total int64
+	h := sha256.New()
+	var safetyErr error
+	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
-			return walkErr
+			if safetyErr == nil {
+				safetyErr = walkErr
+			}
+			_, _ = fmt.Fprintf(h, "err|%s|%v\n", path, walkErr)
+			return nil
 		}
-		if !entry.IsDir() && isSealedEvidenceMarker(entry.Name()) {
-			return errUnsafeAssetTree
+		if !d.IsDir() && isSealedEvidenceMarker(d.Name()) && safetyErr == nil {
+			safetyErr = errUnsafeAssetTree
 		}
-		if entry.Type()&os.ModeSymlink != 0 && entry.IsDir() {
-			return filepath.SkipDir
+		if path == root {
+			return nil
+		}
+		rel, relErr := filepath.Rel(root, path)
+		if relErr != nil {
+			rel = path
+		}
+		rel = filepath.ToSlash(rel)
+		if d.Type()&os.ModeSymlink != 0 {
+			target, _ := os.Readlink(path)
+			_, _ = fmt.Fprintf(h, "sym|%s|%s\n", rel, target)
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.IsDir() {
+			_, _ = fmt.Fprintf(h, "dir|%s\n", rel)
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			_, _ = fmt.Fprintf(h, "stat|%s|%v\n", rel, err)
+			return nil
+		}
+		_, _ = fmt.Fprintf(h, "file|%s|%d|%d\n", rel, info.Size(), info.ModTime().UnixNano())
+		if info.Mode().IsRegular() {
+			if key, nlink, ok := fileInodeLinks(path, info); ok {
+				acc, exists := inodes[key]
+				if !exists {
+					acc = &inodeAcc{size: info.Size(), nlink: nlink}
+					inodes[key] = acc
+				}
+				acc.count++
+			} else {
+				total += info.Size()
+			}
 		}
 		return nil
 	})
+	for _, acc := range inodes {
+		if acc.count >= acc.nlink {
+			total += acc.size
+		}
+	}
+	return total, hex.EncodeToString(h.Sum(nil)), safetyErr
+}
+
+func verifyManagedVenvTreeSafe(root string) error {
+	_, _, err := inspectDirTree(root)
+	return err
 }
 
 func (s *Service) inspectManagedVenvEngineDelete(u UserSettings, paths *BoundPaths, eng EngineAsset) (AssetDeleteInfo, *ApiError) {
 	rawPath := s.findAssetRawPath("engine", eng.Name, eng.Path)
 	installDir, _, ok := managedVenvInstallDir(rawPath, eng.Path, workspaceEnginesRoot(u, paths), derivedResultsRoot(u, paths))
-	if !ok || verifyManagedVenvTreeSafe(installDir) != nil {
+	if !ok {
+		return AssetDeleteInfo{}, errAssetNotDeletable()
+	}
+	reclaimable, manifestHash, safeErr := inspectDirTree(installDir)
+	if safeErr != nil {
 		return AssetDeleteInfo{}, errAssetNotDeletable()
 	}
 	if managedVenvHasExternalDependents(installDir, eng.Path, s.registry().engines) {
 		return AssetDeleteInfo{}, errAssetNotDeletable()
 	}
+	raw := fmt.Sprintf("managed_venv_engine|%s|true|%d|%s", installDir, reclaimable, manifestHash)
+	sum := sha256.Sum256([]byte(raw))
 	return AssetDeleteInfo{
 		Kind: "engine", Name: eng.Name, TargetPath: installDir,
-		Fingerprint:      standardAssetDeleteFingerprint("managed_venv_engine", installDir),
-		ReclaimableBytes: ptr(reclaimableDiskBytes([]string{installDir}, nil)), Scope: "managed_venv_engine",
+		Fingerprint:      hex.EncodeToString(sum[:]),
+		ReclaimableBytes: ptr(reclaimable), Scope: "managed_venv_engine",
 	}, nil
 }
 

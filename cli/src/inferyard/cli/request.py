@@ -22,6 +22,12 @@ def _comparison_experiment_id(values: dict[str, JSONValue]) -> None:
         raise ArgumentError("--experiment-id must be nonempty")
 
 
+def _normalize_bundle_arg(path: Path, preserve_links: bool) -> Path:
+    if not path.is_absolute() and path.parent == Path(".") and not path.exists():
+        return path
+    return path.absolute() if preserve_links else path.resolve()
+
+
 def _normalize_path_collections(
     options: dict[str, JSONValue], preserve_links: bool
 ) -> None:
@@ -35,11 +41,16 @@ def _normalize_path_collections(
         "right_runs",
         "left_configs",
         "right_configs",
+        "out_paths",
     ):
         if options.get(key):
             options[key] = [
                 path.absolute() if preserve_links else path.resolve() for path in options[key]
             ]
+    if options.get("bundle_paths"):
+        options["bundle_paths"] = [
+            _normalize_bundle_arg(path, preserve_links) for path in options["bundle_paths"]
+        ]
 
 
 def build_request(
@@ -83,11 +94,21 @@ def build_request(
         if port is not None and (type(port) is not int or not 1 <= port <= 65535):
             raise ArgumentError("invalid port")
     if args.command == "config create":
+        bundle_paths = values.get("bundle_paths") or []
+        out_paths = values.get("out_paths") or []
+        if not bundle_paths or len(bundle_paths) != len(out_paths):
+            raise ArgumentError("each --bundle requires a matching --out")
+        values["bundle_path"] = bundle_paths[0]
+        values["out"] = out_paths[0]
         if values.get("reasoning_effort") is not None and values.get("reasoning_mode") is not None:
             raise ArgumentError("--reasoning-effort and --reasoning-mode cannot be used together")
         if values.get("benchmark_profile") == "context-speed" and values.get("reasoning_mode") == "on":
             raise ArgumentError("context-speed profile requires reasoning off")
-        local = values.get("installation") is not None
+        is_speed = values.get("benchmark_profile") == "context-speed"
+        is_legacy_ws = values.get("preflight") is not None or values.get("workspace") is not None
+        local = values.get("installation") is not None or (
+            not is_speed and not is_legacy_ws and values.get("model_path") is not None
+        )
         if local:
             if values.get("model_path") is None or values.get("output_root") is None:
                 raise ArgumentError("--installation requires --model and --results")
@@ -109,24 +130,31 @@ def build_request(
             if values.get("server_pid") is not None and values["server_pid"] <= 0:
                 raise ArgumentError("--service-pid must be positive")
         else:
-            if any(
-                values.get(key) is not None
-                for key in (
-                    "model_path",
-                    "served_model",
-                    "max_tokens",
-                    "timeout_seconds",
-                    "server_pid",
-                    "reasoning_effort",
+            if len(bundle_paths) != 1:
+                raise ArgumentError("multiple --bundle targets require --model and --results")
+            if values.get("installation") is not None:
+                raise ArgumentError(
+                    "local installations do not accept --profile, --preflight or --model-source"
                 )
-            ):
+            disallowed = (
+                "served_model",
+                "max_tokens",
+                "timeout_seconds",
+                "server_pid",
+                "reasoning_effort",
+            )
+            if not is_speed:
+                disallowed = ("model_path", *disallowed)
+            if any(values.get(key) is not None for key in disallowed):
                 raise ArgumentError("local model options require --installation")
             if bool(values.get("benchmark_profile")) != bool(values.get("context_size")):
                 raise ArgumentError("--profile and --context-size must be provided together")
             if values.get("context_size") not in (None, 65536, 131072, 262144):
                 raise ArgumentError("unsupported context-speed context size")
             if values.get("workspace") is None:
-                if values.get("preflight") is None or values.get("output_root") is None:
+                has_preflight = values.get("preflight") is not None
+                has_direct_model = is_speed and values.get("model_path") is not None
+                if (not has_preflight and not has_direct_model) or values.get("output_root") is None:
                     raise ArgumentError(
                         "--preflight and --results are required without --workspace"
                     )
@@ -213,13 +241,26 @@ def build_request(
         or args.command.startswith("engine-fit ")
     )
     if args.command == "config create" and options.get("workspace") is not None:
+        ws = options["workspace"]
         bundle = options["bundle_path"]
         if not bundle.is_absolute() and bundle.parent == Path("."):
-            candidate_bundle = options["workspace"] / "bundles" / (bundle.name + ".json")
+            candidate_bundle = ws / "bundles" / (bundle.name + ".json")
             if not bundle.suffix or candidate_bundle.is_file():
                 options["bundle_path"] = candidate_bundle
+        if options.get("bundle_paths"):
+            resolved_list = []
+            for item in options["bundle_paths"]:
+                if not item.is_absolute() and item.parent == Path("."):
+                    cand = ws / "bundles" / (item.name + ".json")
+                    if not item.suffix or cand.is_file():
+                        item = cand
+                resolved_list.append(item)
+            options["bundle_paths"] = resolved_list
     for key, value in options.items():
         if isinstance(value, Path):
-            options[key] = value.absolute() if preserve_links else value.resolve()
+            if key == "bundle_path" and args.command == "config create":
+                options[key] = _normalize_bundle_arg(value, preserve_links)
+            else:
+                options[key] = value.absolute() if preserve_links else value.resolve()
     _normalize_path_collections(options, preserve_links)
     return CommandRequest(args.command, config=config, **options)

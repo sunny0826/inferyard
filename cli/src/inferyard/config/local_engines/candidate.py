@@ -3,36 +3,36 @@
 from copy import deepcopy
 from pathlib import Path
 
-from inferyard.config.bundle import require_review
-from inferyard.config.community_assets import model_template
+from inferyard.bundles.registry import effective_execution_hints
 from inferyard.config.loader import load_config
-from inferyard.provisioning.preparation_io import (
-    NewDirectory,
-    PreparationError,
-    base_details,
-    finish,
-    new_path,
-    read_json,
-    require_platform,
-    sha256,
-)
 from inferyard.config.toml_writer import render
 from inferyard.contracts.engine_profiles import REASONING_EFFORT_LEVELS, REASONING_MODES
 from inferyard.contracts.schemas_config import CONFIG_DEFAULTS
-from inferyard.contracts.validation import validate_document, json_bytes
+from inferyard.contracts.validation import json_bytes, validate_document
 from inferyard.errors import PreflightError
 from inferyard.platforms.identity import environment_snapshot
-from inferyard.platforms.local_engines import (
-    freeze_installation,
-    read_installation,
-    verify_installation,
-)
 from inferyard.platforms.local_engines.startup import (
     _executable_matches,
     _optional_value,
     validate_arguments,
 )
+from inferyard.provisioning.preparation_io import (
+    NewDirectory,
+    PreparationError,
+    base_details,
+    finish,
+    read_json,
+    require_platform,
+    sha256,
+)
 
+from .candidate_batch import (
+    build_candidate_description,
+    default_llama_cpp_backend,
+    extract_bundle_targets,
+    read_model_template,
+    resolve_engine_source,
+)
 from .launch import startup
 from .polystrata import (
     UPSTREAM_DEFAULT_CONTEXT,
@@ -46,46 +46,7 @@ _DEVICE_IDS = {
     "Windows": "LAB-WINDOWS-001",
 }
 
-
-def _read_dir_template(directory: Path) -> bytes | None:
-    cfg = directory / "tokenizer_config.json"
-    if cfg.is_file():
-        tokenizer = read_json(cfg)
-        value = tokenizer.get("chat_template")
-        if isinstance(value, str) and value.strip():
-            return value.encode("utf-8")
-    jinja = directory / "chat_template.jinja"
-    if jinja.is_file():
-        raw = jinja.read_bytes()
-        if raw.strip():
-            return raw
-    return None
-
-
-def template(model, *, fallback_tokenizer=None):
-    if model.is_file():
-        metadata, raw = model_template(model)
-        return metadata.get("general.name") or model.stem, raw
-    search_dirs: list[Path] = [model, model / "tokenizer"]
-    if fallback_tokenizer is not None:
-        if fallback_tokenizer.is_file():
-            if fallback_tokenizer.suffix == ".json":
-                tokenizer = read_json(fallback_tokenizer)
-                value = tokenizer.get("chat_template")
-                if isinstance(value, str) and value.strip():
-                    return model.name, value.encode("utf-8")
-            else:
-                raw = fallback_tokenizer.read_bytes()
-                if raw.strip():
-                    return model.name, raw
-        else:
-            search_dirs.append(fallback_tokenizer)
-    for directory in search_dirs:
-        if directory.is_dir():
-            found = _read_dir_template(directory)
-            if found is not None:
-                return model.name, found
-    raise PreparationError("local_engine_chat_template_unavailable")
+template = read_model_template
 
 
 def _observe_managed_process(pid: int, system: str) -> tuple[list[str], Path, Path]:
@@ -212,21 +173,45 @@ def _infer_llama_cpp_backend(args: list[str], system: str) -> str:
     ngl_value = llama_arguments(args).get("gpu_layers")
     if ngl_value is None or ngl_value.strip().lower() in ("0", "none"):
         return "cpu"
-    from inferyard.platforms.device_gpu import amd_linux_snapshot, amd_windows_snapshot
-    from inferyard.platforms.device_preflight import nvidia_snapshot
+    return default_llama_cpp_backend(None, system)
 
-    if nvidia_snapshot().get("status") == "observed":
-        return "cuda"
-    amd = amd_windows_snapshot() if system == "Windows" else amd_linux_snapshot()
-    if amd.get("status") == "observed":
-        return "hip"
-    return "cpu"
+
+def _resolve_bundle_max_tokens(
+    bundle: dict,
+    context: int,
+    *,
+    explicit_max_tokens: int | None,
+    resolved_effort: str | None,
+    resolved_mode: str | None,
+) -> int:
+    if explicit_max_tokens is not None:
+        return explicit_max_tokens
+    hints = effective_execution_hints(bundle)
+    has_svg = any(case.get("category") == "svg" for case in bundle.get("cases", ()))
+    if resolved_effort not in (None, "none"):
+        reasoning_hints = hints.get("reasoning_max_tokens") or {}
+        if resolved_effort in reasoning_hints:
+            target_tokens = reasoning_hints[resolved_effort]
+        else:
+            target_tokens = (
+                (4096 if resolved_effort == "low" else 8192)
+                if has_svg
+                else (2048 if resolved_effort == "low" else 4096)
+            )
+        return min(target_tokens, context, 8192)
+    if resolved_mode == "on":
+        reasoning_hints = hints.get("reasoning_max_tokens") or {}
+        target_tokens = reasoning_hints.get("medium") or (8192 if has_svg else 4096)
+        headroom = min(256, context // 2)
+        return min(target_tokens, max(1, context - headroom), 8192)
+    default_tokens = hints.get("default_max_tokens") or (4096 if has_svg else 512)
+    return min(default_tokens, context, 8192)
 
 
 def create(request):
     if request.model_path is None or request.output_root is None:
         raise PreparationError("local_engine_explicit_model_and_results_required")
-    installation = read_installation(request.installation)
+    installation, runtime, inferred_mode, engine_locator = resolve_engine_source(request)
     family = installation["family"]
     raw_effort = getattr(request, "reasoning_effort", None)
     if raw_effort is not None:
@@ -244,236 +229,269 @@ def create(request):
         system, _ = require_platform(("Darwin", "arm64"), ("Linux", "x64"), ("Windows", "x64"))
     else:
         system, _ = require_platform(("Darwin", "arm64"))
-    inputs = (request.installation, request.model_path, request.bundle_path)
-    out = new_path(request.out, inputs)
+
     model_input = request.model_path.resolve(strict=True)
     results = request.output_root.resolve()
-    if results.is_relative_to(out) or (results.exists() and not results.is_dir()):
+    if results.exists() and not results.is_dir():
         raise PreparationError("invalid_input")
-    runtime = freeze_installation(installation)
-    verify_installation(runtime)
+    targets = extract_bundle_targets(request, engine_locator, model_input, results)
 
     port = 48857 if request.port is None else request.port
     if type(port) is not int or not 1 <= port <= 65535:
         raise PreparationError("invalid_input")
 
-    polystrata_config_path = None
-    polystrata_config_sha256 = None
-    derived_polystrata_config = None
-    polystrata_log_path: Path | None = None
-    fallback_tokenizer = None
-    if family == "polystrata":
-        cand_parent = out.resolve().parent
-        log_dir = (
-            cand_parent.parent / "logs"
-            if cand_parent.name == "candidates"
-            else cand_parent / "logs"
-        )
-        polystrata_log_path = log_dir / "polystrata-engine.log"
-        (
-            model,
-            polystrata_config_path,
-            derived_polystrata_config,
-            context,
-            fallback_tokenizer,
-            served,
-            backend,
-        ) = resolve_polystrata_model(
-            installation,
-            model_input,
-            out,
-            request.context_size,
-            system=system,
-            served_model=request.served_model,
-            port=port,
-            include_vision=False,
-            managed_log_path=polystrata_log_path,
-        )
-        if derived_polystrata_config is not None:
-            polystrata_config_sha256 = sha256(json_bytes(derived_polystrata_config))
-        else:
-            polystrata_config_sha256 = sha256(polystrata_config_path.read_bytes())
-    else:
-        model = model_input
-        context = request.context_size or 8192
-        backend = "metal" if system == "Darwin" else "cpu"
-        served = request.served_model or "inferyard-local-model"
-
     reusing_managed = family != "lmstudio" and request.server_pid is not None
-    if reusing_managed:
-        (
-            args,
-            cwd,
-            context,
-            served,
-            fallback_tokenizer,
-            adopted_ps_path,
-            adopted_ps_sha,
-        ) = _adopt_running_managed_service(
-            request.server_pid,
-            system,
-            family,
-            installation,
-            runtime,
-            model,
-            context,
-            served,
-            fallback_tokenizer,
-        )
-        if family == "polystrata":
-            polystrata_config_path = adopted_ps_path
-            polystrata_config_sha256 = adopted_ps_sha
-            derived_polystrata_config = None
-        elif family == "llama-cpp" and system != "Darwin":
-            backend = _infer_llama_cpp_backend(args, system)
-
-    model_kind = _model_kind(model)
-    display_name, raw_template = template(model, fallback_tokenizer=fallback_tokenizer)
-    bundle = read_json(request.bundle_path)
-    require_review(bundle)
     environment = environment_snapshot()
     ac_state = environment.get("ac_online")
-    if not reusing_managed:
-        args, cwd = startup(
-            installation,
-            model,
-            served,
-            context,
-            port,
-            request.server_pid,
-            polystrata_config=polystrata_config_path,
-            backend=backend,
-        )
-    engine_section = {
-        "adapter": "local_openai_v1",
-        "family": family,
-        "backend": backend,
-        "installation_path": str(out / "installation.json"),
-        "installation_sha256": sha256(json_bytes(runtime)),
-        "startup_args": args,
-        "working_directory": cwd,
-        "environment": installation["environment"],
-        "served_model": served,
-    }
-    if polystrata_config_path is not None:
-        engine_section["polystrata_config_path"] = str(polystrata_config_path)
-        engine_section["polystrata_config_sha256"] = polystrata_config_sha256
-    from inferyard.bundles.registry import effective_execution_hints
-
-    hints = effective_execution_hints(bundle)
-    has_svg = any(case.get("category") == "svg" for case in bundle.get("cases", ()))
     resolved_effort = (raw_effort or "none") if family == "polystrata" else None
     resolved_mode = raw_mode if family != "polystrata" else None
-    if request.max_tokens is not None:
-        max_tokens = request.max_tokens
-    elif resolved_effort not in (None, "none"):
-        reasoning_hints = hints.get("reasoning_max_tokens") or {}
-        if resolved_effort in reasoning_hints:
-            target_tokens = reasoning_hints[resolved_effort]
-        else:
-            target_tokens = (
-                (4096 if resolved_effort == "low" else 8192)
-                if has_svg
-                else (2048 if resolved_effort == "low" else 4096)
-            )
-        max_tokens = min(target_tokens, context, 8192)
-    elif resolved_mode == "on":
-        reasoning_hints = hints.get("reasoning_max_tokens") or {}
-        target_tokens = reasoning_hints.get("medium") or (8192 if has_svg else 4096)
-        headroom = min(256, context // 2)
-        max_tokens = min(target_tokens, max(1, context - headroom), 8192)
-    else:
-        default_tokens = hints.get("default_max_tokens") or (4096 if has_svg else 512)
-        max_tokens = min(default_tokens, context, 8192)
-    generation_section = {
-        "temperature": 0,
-        "max_tokens": max_tokens,
-    }
-    if resolved_effort is not None:
-        generation_section["reasoning_effort"] = resolved_effort
-    if resolved_mode is not None:
-        generation_section["reasoning_mode"] = resolved_mode
 
-    config = deepcopy(CONFIG_DEFAULTS)
-    config.update(
-        schema_version=3,
-        definition="local-engine-config.v1",
-        device={"id": _DEVICE_IDS.get(system, "LAB-MACOS-001"), "client_position": "same_host_native"},
-        bundle={"path": str(request.bundle_path.resolve()), "version": bundle["version"]},
-        model={
-            "display_name": display_name,
-            "repo": request.model_repo or "local",
-            "revision": request.model_revision or "local",
-            "kind": model_kind,
-            "local_path": str(model),
-            "packing": "GGUF" if model_kind == "gguf" else "directory",
-            "template_path": str(out / "chat-template.jinja"),
-            "template_sha256": sha256(raw_template),
-        },
-        engine=engine_section,
-        endpoint={
-            "url": f"http://127.0.0.1:{port}",
-            "server_pid": 1,
-            "process_start_ticks": 1,
-        },
-        generation=generation_section,
-        conditions={
-            "context_size": context,
-            "cache_policy": "unknown",
-            "ac_online": bool(ac_state) if ac_state is not None else True,
-            "profile": environment.get("profile") or "unknown",
-            "governor": environment.get("governor") or "unknown",
-            "epp": environment.get("epp") or "unknown",
-            "allow_unknown_environment": True,
-            "model_loaded": True,
-            "background_load": "operator declaration; verified before execution",
-        },
-        safety={
-            "interval_seconds": 1,
-            "check_environment": False,
-        },
-    )
-    if environment.get("macos_power_policy") is not None:
-        config["conditions"]["macos_power_policy"] = environment["macos_power_policy"]
-    if request.prompt_cache is not None:
-        config["engine"]["tuning"] = {"prompt_cache": request.prompt_cache}
-    config["output"].update(root=str(results), min_available_memory_bytes=1024**3)
-    config["execution"]["timeout_seconds"] = request.timeout_seconds or 600
-    config["execution"]["idle_wait_seconds"] = 30
-    config["telemetry"]["service_rss_required"] = True
-    validate_document("config", config)
-    if reusing_managed:
-        try:
-            validate_arguments(config)
-        except PreflightError as exc:
-            raise PreparationError(str(exc)) from exc
-    content = render(config)
-    if template(model, fallback_tokenizer=fallback_tokenizer)[1] != raw_template:
-        raise PreparationError("local_engine_model_assets_changed")
-    verify_installation(runtime)
-    output = NewDirectory(request.out, inputs)
-    output.write("installation.json", json_bytes(runtime))
-    output.write("chat-template.jinja", raw_template)
-    if derived_polystrata_config is not None:
-        if polystrata_log_path is not None:
-            polystrata_log_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        output.write("strata-candidate.json", json_bytes(derived_polystrata_config))
-    candidate = output.write("candidate.toml", content.encode())
-    if load_config(candidate).config.to_dict() != config:
-        raise PreparationError("serialization_mismatch", 4)
-    details = {
-        **base_details(output.path),
-        "candidate": str(candidate),
-        "installation": str(out / "installation.json"),
-        "family": family,
-        "model": str(model),
-        "bundle": str(request.bundle_path.resolve()),
-    }
-    if polystrata_config_path is not None:
-        details["polystrata_config"] = str(polystrata_config_path)
-    return finish(
-        output,
-        "preparation.json",
-        "local-engine-candidate.v1",
-        details,
-    )
+    cached_display_name: str | None = None
+    cached_template_raw: bytes | None = None
+    cached_template_sha: str | None = None
+    cached_adopted: tuple | None = None
+
+    prepared_candidates: list[dict] = []
+    first_details: dict | None = None
+
+    for bundle_resolved, bundle, out, bundle_raw in targets:
+        polystrata_config_path = None
+        polystrata_config_sha256 = None
+        derived_polystrata_config = None
+        polystrata_log_path: Path | None = None
+        fallback_tokenizer = None
+        if family == "polystrata":
+            cand_parent = out.resolve().parent
+            log_dir = (
+                cand_parent.parent / "logs"
+                if cand_parent.name == "candidates"
+                else cand_parent / "logs"
+            )
+            polystrata_log_path = log_dir / "polystrata-engine.log"
+            (
+                model,
+                polystrata_config_path,
+                derived_polystrata_config,
+                context,
+                fallback_tokenizer,
+                served,
+                backend,
+            ) = resolve_polystrata_model(
+                installation,
+                model_input,
+                out,
+                request.context_size,
+                system=system,
+                served_model=request.served_model,
+                port=port,
+                include_vision=False,
+                managed_log_path=polystrata_log_path,
+            )
+            if derived_polystrata_config is not None:
+                polystrata_config_sha256 = sha256(json_bytes(derived_polystrata_config))
+            else:
+                polystrata_config_sha256 = sha256(polystrata_config_path.read_bytes())
+        else:
+            model = model_input
+            context = request.context_size or 8192
+            if family == "llama-cpp":
+                backend = inferred_mode or default_llama_cpp_backend(
+                    Path(installation["executable"]), system
+                )
+            else:
+                backend = "metal" if system == "Darwin" else "cpu"
+            served = request.served_model or "inferyard-local-model"
+
+        if reusing_managed:
+            if cached_adopted is None:
+                cached_adopted = _adopt_running_managed_service(
+                    request.server_pid,
+                    system,
+                    family,
+                    installation,
+                    runtime,
+                    model,
+                    context,
+                    served,
+                    fallback_tokenizer,
+                )
+            (
+                args,
+                cwd,
+                context,
+                served,
+                fallback_tokenizer,
+                adopted_ps_path,
+                adopted_ps_sha,
+            ) = cached_adopted
+            if family == "polystrata":
+                polystrata_config_path = adopted_ps_path
+                polystrata_config_sha256 = adopted_ps_sha
+                derived_polystrata_config = None
+            elif family == "llama-cpp" and system != "Darwin":
+                backend = _infer_llama_cpp_backend(args, system)
+
+        model_kind = _model_kind(model)
+        if cached_template_raw is None:
+            cached_display_name, cached_template_raw = read_model_template(
+                model, fallback_tokenizer=fallback_tokenizer
+            )
+            cached_template_sha = sha256(cached_template_raw)
+        display_name = cached_display_name
+        raw_template = cached_template_raw
+        template_sha = cached_template_sha
+
+        if not reusing_managed:
+            args, cwd = startup(
+                installation,
+                model,
+                served,
+                context,
+                port,
+                request.server_pid,
+                polystrata_config=polystrata_config_path,
+                backend=backend,
+            )
+
+        runtime_bytes = json_bytes(runtime)
+        declaration_sha256 = sha256(json_bytes(runtime["installation"]))
+        engine_section = {
+            "adapter": "local_openai_v1",
+            "family": family,
+            "backend": backend,
+            "installation_path": str(out / "installation.json"),
+            "installation_sha256": sha256(runtime_bytes),
+            "startup_args": args,
+            "working_directory": cwd,
+            "environment": installation["environment"],
+            "served_model": served,
+        }
+        if polystrata_config_path is not None:
+            engine_section["polystrata_config_path"] = str(polystrata_config_path)
+            engine_section["polystrata_config_sha256"] = polystrata_config_sha256
+
+        max_tokens = _resolve_bundle_max_tokens(
+            bundle,
+            context,
+            explicit_max_tokens=request.max_tokens,
+            resolved_effort=resolved_effort,
+            resolved_mode=resolved_mode,
+        )
+        generation_section = {
+            "temperature": 0,
+            "max_tokens": max_tokens,
+        }
+        if resolved_effort is not None:
+            generation_section["reasoning_effort"] = resolved_effort
+        if resolved_mode is not None:
+            generation_section["reasoning_mode"] = resolved_mode
+
+        config = deepcopy(CONFIG_DEFAULTS)
+        config.update(
+            schema_version=3,
+            definition="local-engine-config.v1",
+            device={
+                "id": _DEVICE_IDS.get(system, "LAB-MACOS-001"),
+                "client_position": "same_host_native",
+            },
+            bundle={"path": str(bundle_resolved), "version": bundle["version"]},
+            model={
+                "display_name": display_name,
+                "repo": request.model_repo or "local",
+                "revision": request.model_revision or "local",
+                "kind": model_kind,
+                "local_path": str(model),
+                "packing": "GGUF" if model_kind == "gguf" else "directory",
+                "template_path": str(out / "chat-template.jinja"),
+                "template_sha256": template_sha,
+            },
+            engine=engine_section,
+            endpoint={
+                "url": f"http://127.0.0.1:{port}",
+                "server_pid": 1,
+                "process_start_ticks": 1,
+            },
+            generation=generation_section,
+            conditions={
+                "context_size": context,
+                "cache_policy": "unknown",
+                "ac_online": bool(ac_state) if ac_state is not None else True,
+                "profile": environment.get("profile") or "unknown",
+                "governor": environment.get("governor") or "unknown",
+                "epp": environment.get("epp") or "unknown",
+                "allow_unknown_environment": True,
+                "model_loaded": True,
+                "background_load": "operator declaration; verified before execution",
+            },
+            safety={
+                "interval_seconds": 1,
+                "check_environment": False,
+            },
+        )
+        if environment.get("macos_power_policy") is not None:
+            config["conditions"]["macos_power_policy"] = environment["macos_power_policy"]
+        if request.prompt_cache is not None:
+            config["engine"]["tuning"] = {"prompt_cache": request.prompt_cache}
+        config["output"].update(root=str(results), min_available_memory_bytes=1024**3)
+        config["execution"]["timeout_seconds"] = request.timeout_seconds or 600
+        config["execution"]["idle_wait_seconds"] = 30
+        config["telemetry"]["service_rss_required"] = True
+        validate_document("config", config)
+        if reusing_managed:
+            try:
+                validate_arguments(config)
+            except PreflightError as exc:
+                raise PreparationError(str(exc)) from exc
+        content = render(config)
+        dir_inputs = (
+            (engine_locator, model_input)
+            if bundle_raw is not None
+            else (engine_locator, model_input, bundle_resolved)
+        )
+        output = NewDirectory(out, dir_inputs)
+        if bundle_raw is not None:
+            output.write(bundle_resolved.name, bundle_raw)
+        output.write("installation.json", runtime_bytes)
+        output.write("chat-template.jinja", raw_template)
+        if derived_polystrata_config is not None:
+            if polystrata_log_path is not None:
+                polystrata_log_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            output.write("strata-candidate.json", json_bytes(derived_polystrata_config))
+        candidate = output.write("candidate.toml", content.encode())
+        if load_config(candidate).config.to_dict() != config:
+            raise PreparationError("serialization_mismatch", 4)
+
+        item_details = {
+            **base_details(output.path),
+            "candidate": str(candidate),
+            "installation": str(out / "installation.json"),
+            "declaration_sha256": declaration_sha256,
+            "family": family,
+            "model": str(model),
+            "bundle": str(bundle_resolved),
+        }
+        if polystrata_config_path is not None:
+            item_details["polystrata_config"] = str(polystrata_config_path)
+        saved_details = finish(
+            output,
+            "preparation.json",
+            "local-engine-candidate.v1",
+            item_details,
+        )
+        if first_details is None:
+            first_details = dict(saved_details)
+        prepared_candidates.append(
+            {
+                "bundle": str(bundle_resolved),
+                "bundle_id": str(bundle.get("bundle_id") or bundle_resolved.stem),
+                "out": str(output.path),
+                "candidate": str(candidate),
+                "description": build_candidate_description(
+                    config, runtime, declaration_sha256
+                ),
+            }
+        )
+
+    assert first_details is not None
+    first_details["candidates"] = prepared_candidates
+    return first_details

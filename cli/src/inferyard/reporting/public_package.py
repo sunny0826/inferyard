@@ -33,7 +33,7 @@ README = """# Public candidate summary
 This package is generated locally. No upload or publication is performed.
 Verify with: inferyard verify --path PACKAGE_DIRECTORY
 
-Match model, engine, template, bundle and scorer hashes in candidate.json before
+Match engine, template, bundle and scorer hashes in candidate.json before
 reproduction. Obtain those artifacts separately; the package contains no model,
 prompts, answers, credentials, endpoint, local paths or raw execution evidence.
 Use the numeric recipe with your own local paths, endpoint and bound service PID.
@@ -82,7 +82,6 @@ def projection(data, source, *, policy=POLICY):
         "policy": policy,
         "source_manifest_sha256": digest(source["manifest_sha256"]),
         "identities": {
-            "model_sha256": digest(config["model"]["sha256"]),
             "engine_sha256": digest(config["engine"]["binary_sha256"]),
             "template_sha256": digest(config["model"]["template_sha256"]),
             "bundle_sha256": digest(data["selection"]["bundle_sha256"]),

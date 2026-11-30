@@ -16,7 +16,7 @@ from inferyard.config.loader import load_config
 from inferyard.config.local_engines.inspection import describe as describe_candidate
 from inferyard.contracts.node_protocol import CANCEL_MARKER_FILENAME, EVENT_JOB_PROGRESS
 from inferyard.node.job_live_tail import LiveRunTailer, append_rolling_resources
-from inferyard.node.report_export import export_report
+from inferyard.node.report_export import export_report, iter_job_run_dirs
 from inferyard.node.service_probe import (
     allocate_port,
     find_binary_runtime_receipt,
@@ -70,8 +70,8 @@ def validate_candidate_run_params(params: dict) -> dict:
         raise ValueError("engine_path is required")
 
     bundles_raw = params.get("bundles")
-    if not isinstance(bundles_raw, list) or not (1 <= len(bundles_raw) <= 2):
-        raise ValueError("bundles must contain 1 or 2 bundle IDs")
+    if not isinstance(bundles_raw, list) or not bundles_raw:
+        raise ValueError("bundles must contain at least 1 bundle ID")
     bundles: list[str] = []
     for item in bundles_raw:
         if not isinstance(item, str) or not _SAFE_BUNDLE_RE.fullmatch(item.strip()):
@@ -120,40 +120,34 @@ def validate_candidate_run_params(params: dict) -> dict:
     }
 
 
-def _resolve_installation_for_candidate(spec: dict, ops_dir: Path) -> tuple[Path, str]:
-    explicit_inst = spec["installation"]
-    eng_path = Path(spec["engine_path"])
-    if explicit_inst:
-        inst = Path(explicit_inst)
-        inst_file = inst / "installation.json" if inst.is_dir() else inst
-        doc = json.loads(inst_file.read_text(encoding="utf-8"))
-        return inst_file, str(doc.get("family") or spec["engine_family"] or "")
-    if eng_path.name == "installation.json" and eng_path.is_file():
-        doc = json.loads(eng_path.read_text(encoding="utf-8"))
-        return eng_path, str(doc.get("family") or spec["engine_family"] or "")
-    if eng_path.is_dir() and (eng_path / "installation.json").is_file():
-        inst_file = eng_path / "installation.json"
-        doc = json.loads(inst_file.read_text(encoding="utf-8"))
-        return inst_file, str(doc.get("family") or spec["engine_family"] or "")
+def _exe_from_receipt(rec_file: Path) -> Path:
+    rec_doc = json.loads(rec_file.read_text(encoding="utf-8"))
+    profile, _ = load_profile(rec_doc["profile"])
+    return (rec_file.parent / profile["engine_binary"]).resolve(strict=True)
 
+
+def _resolve_installation_for_candidate(spec: dict, ops_dir: Path) -> tuple[Path, str]:
+    for candidate in (spec["installation"], spec["engine_path"]):
+        if not candidate:
+            continue
+        p = Path(candidate)
+        inst_file = p / "installation.json" if p.is_dir() else p
+        if inst_file.name == "installation.json" and inst_file.is_file():
+            doc = json.loads(inst_file.read_text(encoding="utf-8"))
+            return inst_file, str(doc.get("family") or spec["engine_family"] or "")
+
+    eng_path = Path(spec["engine_path"])
     receipt_raw = spec["runtime_receipt"]
     exe_path: Path | None = None
     if receipt_raw:
-        rec_file = Path(receipt_raw)
-        rec_doc = json.loads(rec_file.read_text(encoding="utf-8"))
-        profile, _ = load_profile(rec_doc["profile"])
-        exe_path = (rec_file.parent / profile["engine_binary"]).resolve(strict=True)
+        exe_path = _exe_from_receipt(Path(receipt_raw))
     elif eng_path.is_dir():
         exe_path = resolve_engine_dir_binary(eng_path)
     elif eng_path.is_file():
         if eng_path.name == "runtime-receipt.json":
-            rec_doc = json.loads(eng_path.read_text(encoding="utf-8"))
-            profile, _ = load_profile(rec_doc["profile"])
-            exe_path = (eng_path.parent / profile["engine_binary"]).resolve(strict=True)
+            exe_path = _exe_from_receipt(eng_path)
         elif (found_rec := find_binary_runtime_receipt(eng_path)) is not None:
-            rec_doc = json.loads(found_rec.read_text(encoding="utf-8"))
-            profile, _ = load_profile(rec_doc["profile"])
-            exe_path = (found_rec.parent / profile["engine_binary"]).resolve(strict=True)
+            exe_path = _exe_from_receipt(found_rec)
         else:
             exe_path = eng_path.resolve(strict=True)
     if exe_path is None or not exe_path.is_file():
@@ -167,8 +161,9 @@ def _resolve_installation_for_candidate(spec: dict, ops_dir: Path) -> tuple[Path
         )
     )
     if code != 0:
-        reason = res.limitations[0] if res.limitations else "engine_installation_init_failed"
-        raise RuntimeError(reason)
+        raise RuntimeError(
+            res.limitations[0] if res.limitations else "engine_installation_init_failed"
+        )
     return inst_file, family
 
 
@@ -194,28 +189,32 @@ def _prepare_candidates_sync(
 
     effort = spec["reasoning_effort"] if family == "polystrata" else None
     mode = spec["reasoning_mode"] if family != "polystrata" else None
-    prepared: list[tuple[str, Path]] = []
-    for bundle_id in spec["bundles"]:
-        cand_dir = ops_dir / "candidates" / bundle_id
-        req = CommandRequest(
-            "config create",
-            installation=installation_path,
-            model_path=Path(spec["model_path"]),
-            bundle_path=ops_dir / "bundles" / f"{bundle_id}.json",
-            output_root=results_root,
-            port=port,
-            context_size=spec["context_size"],
-            reasoning_effort=effort,
-            reasoning_mode=mode,
-            server_pid=server_pid,
-            out=cand_dir,
+    bundle_paths = [ops_dir / "bundles" / f"{bundle_id}.json" for bundle_id in spec["bundles"]]
+    out_paths = [ops_dir / "candidates" / bundle_id for bundle_id in spec["bundles"]]
+    req = CommandRequest(
+        "config create",
+        installation=installation_path,
+        model_path=Path(spec["model_path"]),
+        bundle_path=bundle_paths[0],
+        bundle_paths=bundle_paths,
+        output_root=results_root,
+        port=port,
+        context_size=spec["context_size"],
+        reasoning_effort=effort,
+        reasoning_mode=mode,
+        server_pid=server_pid,
+        out=out_paths[0],
+        out_paths=out_paths,
+    )
+    c_code, c_res = community.execute(req)
+    if c_code != 0:
+        raise RuntimeError(
+            c_res.limitations[0] if c_res.limitations else "candidate_create_failed"
         )
-        c_code, c_res = community.execute(req)
-        if c_code != 0:
-            raise RuntimeError(
-                c_res.limitations[0] if c_res.limitations else "candidate_create_failed"
-            )
-        prepared.append((bundle_id, cand_dir / "candidate.toml"))
+    prepared: list[tuple[str, Path]] = [
+        (bundle_id, out_dir / "candidate.toml")
+        for bundle_id, out_dir in zip(spec["bundles"], out_paths, strict=True)
+    ]
     return prepared, port, family
 
 
@@ -235,14 +234,11 @@ def _build_temp_service_plan(candidate_toml: Path) -> dict:
 
 
 def _discover_latest_run_dir(results_root: Path, known: set[Path]) -> Path | None:
-    if not results_root.is_dir():
-        return None
-    candidates = {
-        p.parent
-        for marker in ("inputs.json", "events.jsonl")
-        for p in results_root.rglob(marker)
-        if p.parent not in known
-    }
+    candidates = [
+        p
+        for p in iter_job_run_dirs(results_root, markers=("inputs.json", "events.jsonl"))
+        if p not in known
+    ]
     if not candidates:
         return None
     return max(candidates, key=lambda d: d.stat().st_mtime_ns)

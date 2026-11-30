@@ -10,6 +10,7 @@ import (
 
 func ContextSpeedBatchPaths(root string) ([]string, error) {
 	paths := []string{}
+	root = filepath.Clean(root)
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if os.IsNotExist(err) {
 			return nil
@@ -19,6 +20,18 @@ func ContextSpeedBatchPaths(root string) ([]string, error) {
 		}
 		if !d.IsDir() {
 			return nil
+		}
+		if path != root {
+			for _, runMarker := range []string{"inputs.json", "run.json", "events.jsonl"} {
+				if _, mErr := os.Lstat(filepath.Join(path, runMarker)); mErr == nil {
+					return filepath.SkipDir
+				}
+			}
+			if rel, rErr := filepath.Rel(root, path); rErr == nil && strings.Count(rel, string(filepath.Separator)) >= 2 {
+				if _, bErr := os.Lstat(filepath.Join(path, "batch.json")); bErr != nil {
+					return filepath.SkipDir
+				}
+			}
 		}
 		if _, err := os.Lstat(filepath.Join(path, "batch.json")); err != nil {
 			return nil

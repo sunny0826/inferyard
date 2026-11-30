@@ -142,7 +142,7 @@ func (s *Service) NodeRunDetail(nodeID, taskID string) (RunTaskDetail, *ApiError
 
 // StartNodeCandidateBenchmark launches 1–2 standard benchmark bundles on a paired remote node.
 func (s *Service) StartNodeCandidateBenchmark(ctx context.Context, nodeID string, req RemoteCandidateBenchmarkRequest) (RunTask, *ApiError) {
-	if s.nodes == nil || !validNodeID(nodeID) || len(req.Bundles) < 1 || len(req.Bundles) > 2 {
+	if s.nodes == nil || !validNodeID(nodeID) || len(req.Bundles) < 1 {
 		return RunTask{}, Err("invalid_request")
 	}
 	seen := map[string]bool{}

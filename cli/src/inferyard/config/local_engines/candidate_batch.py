@@ -1,0 +1,188 @@
+"""Shared engine resolution, hardware backend detection, and description projection for candidates."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from inferyard.config.bundle import require_review
+from inferyard.config.community_assets import model_template
+from inferyard.contracts.validation import json_bytes
+from inferyard.errors import PreflightError
+from inferyard.platforms.local_engines.detect import build_installation
+from inferyard.platforms.local_engines.installation import (
+    freeze_installation,
+    read_installation,
+)
+from inferyard.provisioning.preparation_io import (
+    PreparationError,
+    new_path,
+    read_json,
+    sha256,
+)
+from inferyard.provisioning.runtime_verification import verify_receipt
+
+from .launch import description as launch_description
+
+
+def _read_dir_template(directory: Path) -> bytes | None:
+    cfg = directory / "tokenizer_config.json"
+    if cfg.is_file():
+        tokenizer = read_json(cfg)
+        value = tokenizer.get("chat_template")
+        if isinstance(value, str) and value.strip():
+            return value.encode("utf-8")
+    jinja = directory / "chat_template.jinja"
+    if jinja.is_file():
+        raw = jinja.read_bytes()
+        if raw.strip():
+            return raw
+    return None
+
+
+def read_model_template(model: Path, *, fallback_tokenizer: Path | None = None) -> tuple[str, bytes]:
+    if model.is_file():
+        metadata, raw = model_template(model)
+        return metadata.get("general.name") or model.stem, raw
+    search_dirs: list[Path] = [model, model / "tokenizer"]
+    if fallback_tokenizer is not None:
+        if fallback_tokenizer.is_file():
+            if fallback_tokenizer.suffix == ".json":
+                tokenizer = read_json(fallback_tokenizer)
+                value = tokenizer.get("chat_template")
+                if isinstance(value, str) and value.strip():
+                    return model.name, value.encode("utf-8")
+            else:
+                raw = fallback_tokenizer.read_bytes()
+                if raw.strip():
+                    return model.name, raw
+        else:
+            search_dirs.append(fallback_tokenizer)
+    for directory in search_dirs:
+        if directory.is_dir():
+            found = _read_dir_template(directory)
+            if found is not None:
+                return model.name, found
+    raise PreparationError("local_engine_chat_template_unavailable")
+
+
+def default_llama_cpp_backend(exe_path: Path | None, system: str) -> str:
+    if system == "Darwin":
+        if exe_path is not None:
+            dylibs = [p.name for p in exe_path.parent.glob("libggml*.dylib")]
+            if dylibs and "libggml-metal.dylib" not in dylibs:
+                return "cpu"
+        return "metal"
+    from inferyard.platforms.device_gpu import amd_linux_snapshot, amd_windows_snapshot
+    from inferyard.platforms.device_preflight import nvidia_snapshot
+
+    if nvidia_snapshot().get("status") == "observed":
+        return "cuda"
+    amd = amd_windows_snapshot() if system == "Windows" else amd_linux_snapshot()
+    if amd.get("status") == "observed":
+        return "hip"
+    return "cpu"
+
+
+def resolve_engine_source(request) -> tuple[dict, dict, str | None, Path]:
+    """Resolve installation declaration and frozen runtime from --installation, --engine, or --runtime-receipt."""
+    inferred_mode: str | None = None
+    try:
+        if request.installation is not None:
+            locator = request.installation
+            inst_file = locator / "installation.json" if locator.is_dir() else locator
+            installation = read_installation(inst_file)
+            runtime = freeze_installation(installation)
+            return installation, runtime, None, inst_file
+        if request.runtime_receipt is not None:
+            profile, exe_path, _ = verify_receipt(request.runtime_receipt)
+            inferred_mode = profile["mode"]
+            installation = build_installation("llama-cpp", exe_path)
+            runtime = freeze_installation(installation)
+            return installation, runtime, inferred_mode, request.runtime_receipt
+        if request.engine_path is not None:
+            exe_path = request.engine_path.resolve(strict=True)
+            installation = build_installation("llama-cpp", exe_path)
+            runtime = freeze_installation(installation)
+            return installation, runtime, None, exe_path
+    except PreflightError as exc:
+        raise PreparationError(str(exc)) from exc
+    raise PreparationError("invalid_input")
+
+
+def extract_bundle_targets(
+    request, engine_locator: Path, model_path: Path, results: Path
+) -> list[tuple[Path, dict, Path, bytes | None]]:
+    raw_bundles = getattr(request, "bundle_paths", None)
+    raw_outs = getattr(request, "out_paths", None)
+    bundles = list(raw_bundles) if raw_bundles else ([request.bundle_path] if request.bundle_path else [])
+    outs = list(raw_outs) if raw_outs else ([request.out] if request.out else [])
+    if not bundles or len(bundles) != len(outs):
+        raise PreparationError("invalid_input")
+
+    resolved_outs: set[Path] = set()
+    seen_bundles: set[str] = set()
+    targets: list[tuple[Path, dict, Path, bytes | None]] = []
+    for bundle_path, raw_out in zip(bundles, outs, strict=True):
+        if bundle_path is None or raw_out is None:
+            raise PreparationError("invalid_input")
+        is_registered = not bundle_path.is_absolute() and not bundle_path.exists()
+        bundle_raw: bytes | None = None
+        if is_registered:
+            from inferyard.bundles.registry import resolve_bundle_spec
+
+            reg_name, bundle_raw, bundle_doc = resolve_bundle_spec(str(bundle_path))
+            bundle_key = f"registered:{reg_name}"
+            out = new_path(raw_out, (engine_locator, model_path))
+            resolved_bundle = out / f"{bundle_doc['bundle_id']}.json"
+        else:
+            out = new_path(raw_out, (engine_locator, model_path, bundle_path))
+            resolved_bundle = bundle_path.resolve()
+            bundle_key = str(resolved_bundle)
+            bundle_doc = read_json(bundle_path)
+        if out in resolved_outs:
+            raise PreparationError("output_exists")
+        if results.is_relative_to(out):
+            raise PreparationError("invalid_input")
+        if bundle_key in seen_bundles:
+            raise PreparationError("invalid_input")
+        require_review(bundle_doc)
+        resolved_outs.add(out)
+        seen_bundles.add(bundle_key)
+        targets.append((resolved_bundle, bundle_doc, out, bundle_raw))
+    return targets
+
+
+def build_candidate_description(
+    config: dict, runtime: dict, declaration_sha256: str
+) -> dict:
+    model, engine = config["model"], config["engine"]
+    return {
+        "schema_version": 3,
+        "definition": "local-engine-description.v2",
+        "family": engine["family"],
+        "launch": launch_description(config, runtime["installation"]),
+        "assets": {
+            "installation": {
+                "path": engine["installation_path"],
+                "sha256": engine["installation_sha256"],
+                "declaration_sha256": declaration_sha256,
+            },
+            "model": {
+                "path": model["local_path"],
+                "kind": model["kind"],
+            },
+            "template": {
+                "path": model["template_path"],
+                "sha256": model["template_sha256"],
+            },
+        },
+        "generation": config["generation"],
+        "conditions": config["conditions"],
+        "safety": config["safety"],
+        "endpoint": config["endpoint"],
+        "bound": "binding_path" in config["endpoint"],
+        "effective_parameters": None,
+        "effective_template": None,
+        "effective_unknown_reason": "requires_live_engine_observation",
+        "model_requests_sent": 0,
+    }

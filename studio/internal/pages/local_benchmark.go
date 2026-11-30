@@ -5,6 +5,13 @@ import (
 	"inferyard/studio/internal/core"
 )
 
+type startChainResult struct {
+	candidate, workspace, reportsRoot string
+	localCandidates                   []core.CandidateRun
+	existingService                   *core.EngineState
+	localRequest                      *core.LocalCandidateRequest
+}
+
 type localBenchmarkBackend interface {
 	PrepareLocalCandidates(context.Context, core.LocalCandidateRequest) ([]core.CandidateRun, *core.ApiError)
 	StartCandidateRuns(core.CandidateRunsRequest) ([]core.RunTask, *core.ApiError)

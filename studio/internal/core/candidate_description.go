@@ -118,39 +118,49 @@ func (s *Service) DescribeCandidate(ctx context.Context, candidate string) (infe
 		evict()
 		return result, Err("candidate_description_invalid")
 	}
-	if st, statErr := os.Stat(path); statErr == nil {
-		cliKey := *probe.Path + "|" + str(probe.Version)
-		instKey := installationsFingerprint(u.EngineInstallations)
-		engPath := ""
-		if result.Assets.Engine != nil {
-			engPath = result.Assets.Engine.Path
-		}
-		modPath := result.Assets.Model.Path
-		engSz, engMT, engOK := statPair(engPath)
-		modSz, modMT, modOK := statPair(modPath)
-		if engOK && modOK {
-			s.caches.mu.Lock()
-			if s.caches.candidates == nil {
-				s.caches.candidates = map[string]cachedCandidateDesc{}
-			}
-			if len(s.caches.candidates) >= 256 {
-				clear(s.caches.candidates)
-			}
-			s.caches.candidates[path] = cachedCandidateDesc{
-				size:        st.Size(),
-				modTime:     st.ModTime().UnixNano(),
-				cliKey:      cliKey,
-				installsKey: instKey,
-				enginePath:  engPath,
-				engineSize:  engSz,
-				engineMTime: engMT,
-				modelPath:   modPath,
-				modelSize:   modSz,
-				modelMTime:  modMT,
-				desc:        clone(result),
-			}
-			s.caches.mu.Unlock()
-		}
-	}
+	s.cacheCandidateDescription(path, probe, u, result)
 	return result, nil
+}
+
+func (s *Service) cacheCandidateDescription(path string, probe InferyardProbe, u UserSettings, result inferyard.CandidateDescription) {
+	if probe.Path == nil {
+		return
+	}
+	st, statErr := os.Stat(path)
+	if statErr != nil {
+		return
+	}
+	cliKey := *probe.Path + "|" + str(probe.Version)
+	instKey := installationsFingerprint(u.EngineInstallations)
+	engPath := ""
+	if result.Assets.Engine != nil {
+		engPath = result.Assets.Engine.Path
+	}
+	modPath := result.Assets.Model.Path
+	engSz, engMT, engOK := statPair(engPath)
+	modSz, modMT, modOK := statPair(modPath)
+	if !engOK || !modOK {
+		return
+	}
+	s.caches.mu.Lock()
+	if s.caches.candidates == nil {
+		s.caches.candidates = map[string]cachedCandidateDesc{}
+	}
+	if len(s.caches.candidates) >= 256 {
+		clear(s.caches.candidates)
+	}
+	s.caches.candidates[path] = cachedCandidateDesc{
+		size:        st.Size(),
+		modTime:     st.ModTime().UnixNano(),
+		cliKey:      cliKey,
+		installsKey: instKey,
+		enginePath:  engPath,
+		engineSize:  engSz,
+		engineMTime: engMT,
+		modelPath:   modPath,
+		modelSize:   modSz,
+		modelMTime:  modMT,
+		desc:        clone(result),
+	}
+	s.caches.mu.Unlock()
 }

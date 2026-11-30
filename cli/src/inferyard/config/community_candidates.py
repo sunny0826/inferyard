@@ -8,14 +8,15 @@ from inferyard.config.loader import load_config
 from inferyard.provisioning.preparation_io import (
     NewDirectory,
     PreparationError,
+    asset_identity as hash_file,
     base_details,
     finish,
     new_path,
     read_json,
     require_platform,
     sha256,
+    stat_identity,
 )
-from inferyard.provisioning.preparation_io import asset_identity as hash_file
 from inferyard.config.toml_writer import render
 from inferyard.contracts.validation import validate_document
 from inferyard.provisioning.runtime_profiles import (
@@ -94,20 +95,54 @@ def resolve_max_tokens(bundle: dict, context_size: int, reasoning_mode: str = "o
     return min(default_tokens, max(1, context_size - headroom), 8192)
 
 
+def _direct_model_selection(model_path: Path, results: Path, system: str) -> dict:
+    from inferyard.platforms.device_preflight import (
+        discover_models,
+        existing_ancestor,
+        hardware_snapshot,
+        recommend,
+    )
+
+    hardware = hardware_snapshot(existing_ancestor(results))
+    rec = recommend(hardware, discover_models([], model_path))
+    if rec["status"] != "recommended":
+        raise PreparationError(rec.get("reason") or "device_preflight_blocked")
+    selected = rec["selected"]
+    allowed = ("cpu", "metal") if system == "Darwin" else ("cpu", "cuda")
+    if selected.get("mode") not in allowed:
+        raise PreparationError("device_preflight_blocked")
+    return selected
+
+
 def create(request):
     from inferyard.config.workspace_inputs import resolve_candidate_inputs
 
-    request = resolve_candidate_inputs(request)
     system, _ = require_platform(("Darwin", "arm64"), ("Windows", "x64"))
+    direct_mode = (
+        request.workspace is None
+        and request.preflight is None
+        and request.model_path is not None
+        and request.output_root is not None
+    )
+    if not direct_mode:
+        request = resolve_candidate_inputs(request)
     if (
         system == "Darwin" and (request.engine_path is None or request.runtime_receipt is not None)
     ) or (
         system == "Windows" and (request.runtime_receipt is None or request.engine_path is not None)
     ):
         raise PreparationError("invalid_input")
+    bundle_file = request.bundle_path
+    bundle_raw = None
+    if not bundle_file.is_absolute() and not bundle_file.exists():
+        from inferyard.bundles.registry import resolve_bundle_spec
+
+        _, bundle_raw, bundle = resolve_bundle_spec(str(bundle_file))
+    else:
+        bundle = read_json(bundle_file)
     inputs = (
         request.preflight,
-        request.bundle_path,
+        bundle_file if bundle_raw is None else None,
         request.engine_path,
         request.runtime_receipt,
         request.model_source_record,
@@ -118,11 +153,14 @@ def create(request):
         raise PreparationError("invalid_input")
     if results.exists() and not results.is_dir():
         raise PreparationError("invalid_input")
-    selected = selected_preflight(request.preflight, system)
-    bundle = read_json(request.bundle_path)
+    if direct_mode:
+        selected = _direct_model_selection(request.model_path.resolve(strict=True), results, system)
+    else:
+        selected = selected_preflight(request.preflight, system)
     require_review(bundle)
     if system == "Darwin":
-        selected = fresh_macos(selected, results)
+        if not direct_mode:
+            selected = fresh_macos(selected, results)
         engine_path = request.engine_path.resolve(strict=True)
         library_map = libraries(engine_path, ("*.dylib",))
         if len(library_map) == 1 or (
@@ -139,12 +177,8 @@ def create(request):
         library_map = profile["libraries"]
         query_version(engine_path, VERSION_PATTERN)
         engine_release = RELEASE
-    if system == "Windows":
-        verify_receipt(request.runtime_receipt, mode=selected["mode"])
-    elif library_map != libraries(engine_path, ("*.dylib",)):
-        raise PreparationError("runtime_asset_mismatch")
     engine = hash_file(engine_path)
-    model = hash_file(Path(selected["model_path"]))
+    model = stat_identity(Path(selected["model_path"]))
     new_path(request.out, (*inputs, model.path))
     metadata, template_raw = model_template(model.path)
     template_path = out / "chat-template.jinja"
@@ -159,6 +193,9 @@ def create(request):
     if request.benchmark_profile == "context-speed" and reasoning_mode == "on":
         raise PreparationError("invalid_input")
     max_tokens = resolve_max_tokens(bundle, selected["context_size"], reasoning_mode=reasoning_mode)
+    resolved_bundle_path = (
+        (out / f"{bundle['bundle_id']}.json") if bundle_raw is not None else bundle_file.resolve()
+    )
     shared = dict(
         repo=repo,
         revision=revision,
@@ -179,7 +216,7 @@ def create(request):
             manifest_path,
             engine,
             engine_release,
-            request.bundle_path.resolve(),
+            resolved_bundle_path,
             bundle["version"],
             results,
             environment_snapshot(),
@@ -197,7 +234,7 @@ def create(request):
             template_path,
             engine,
             receipt,
-            request.bundle_path.resolve(),
+            resolved_bundle_path,
             bundle["version"],
             results,
             **shared,
@@ -215,6 +252,8 @@ def create(request):
     except ValueError:
         raise PreparationError("serialization_mismatch", 4) from None
     output = NewDirectory(request.out, (*inputs, model.path))
+    if bundle_raw is not None:
+        output.write(f"{bundle['bundle_id']}.json", bundle_raw)
     output.write("chat-template.jinja", template_raw)
     if hash_file(template_path).sha256 != sha256(template_raw):
         raise PreparationError("serialization_mismatch", 4)
@@ -223,18 +262,21 @@ def create(request):
     candidate = output.write("candidate.toml", content.encode())
     if load_config(candidate).config.to_dict() != config:
         raise PreparationError("serialization_mismatch", 4)
+    from inferyard.config.local_engines.description_legacy import describe as describe_legacy
+
     details = {
         **base_details(output.path),
         "candidate": str(candidate),
         "template": str(template_path),
         "runtime_library_manifest": str(manifest_path),
-        "device_preflight": str(request.preflight.resolve()),
-        "bundle": str(request.bundle_path.resolve()),
+        "bundle": str(resolved_bundle_path),
         "results": str(results),
         "model": model.path,
-        "model_sha256": model.sha256,
         "engine_sha256": engine.sha256,
         "mode": selected["mode"],
         "preparation": str(output.path / "preparation.json"),
+        "description": describe_legacy(config),
     }
+    if request.preflight is not None:
+        details["device_preflight"] = str(request.preflight.resolve())
     return finish(output, "preparation.json", "config_candidate.v1", details)

@@ -52,6 +52,10 @@ class S {
     return s.Replace("\\", "\\\\").Replace("\"", "\\\"");
   }
   static void Main(string[] a) {
+    if (Array.IndexOf(a, "--version") >= 0) {
+      Console.WriteLine("version: 10743 (adfffbe41)");
+      Environment.Exit(0);
+    }
     string host = "127.0.0.1", model = "", alias = "";
     int port = 0; long nctx = 0;
     for (int i = 0; i + 1 < a.Length; i++) {
@@ -61,7 +65,8 @@ class S {
       else if (a[i] == "--alias") { alias = a[++i]; }
       else if (a[i] == "-c" || a[i] == "--ctx-size") { long.TryParse(a[++i], out nctx); }
     }
-    if (port <= 0 || model == "" || alias == "" || nctx <= 0) Environment.Exit(2);
+    if (alias == "" && model != "") alias = Path.GetFileName(model);
+    if (port <= 0 || model == "" || nctx <= 0) Environment.Exit(2);
     var l = new TcpListener(IPAddress.Parse(host), port);
     l.Start();
     for (;;) {

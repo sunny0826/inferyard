@@ -37,6 +37,7 @@ from inferyard.provisioning.preparation_io import (
     finish,
     read_json,
     sha256,
+    stat_identity,
 )
 from inferyard.provisioning.runtime_profiles import (
     LLAMA_SERVER_VERSION_PATTERN,
@@ -163,7 +164,7 @@ def _create_fallback_prism_candidate(
     selected = selected_preflight(preflight_json, system)
     bundle = read_json(bundle_json)
     engine_id = asset_identity(engine_bin.resolve(strict=True))
-    model_id = asset_identity(Path(selected["model_path"]))
+    model_id = stat_identity(Path(selected["model_path"]))
     metadata, template_raw = model_template(model_id.path)
     patterns = ("*.dylib",) if system == "Darwin" else ("*.dll",) if system == "Windows" else ("*.so*",)
     lib_map = libraries(Path(engine_id.path), patterns)

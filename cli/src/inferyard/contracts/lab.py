@@ -31,10 +31,15 @@ def validate_config(config):
         )
     if identifier not in LAB_ENGINES:
         require(
+            "sha256" not in model,
+            "config.model.sha256",
+            "model weight sha256 is only supported for mock lab adapters",
+        )
+        require(
             model.get("kind", "gguf") == "gguf", "config.model.kind", "legacy adapter requires GGUF"
         )
         return
-    for key in ("kind", "bytes"):
+    for key in ("kind", "bytes", "sha256"):
         require(key in model, "config.model." + key, "required for a lab adapter")
     require(
         model["kind"] == LAB_ENGINES[identifier], "config.model.kind", "engine/asset kind mismatch"

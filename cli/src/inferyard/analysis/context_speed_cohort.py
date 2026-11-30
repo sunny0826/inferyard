@@ -46,7 +46,7 @@ def cohort(config, environment, token):
                 "definition": DEFINITION,
                 "hardware": hardware,
                 "device": config["device"],
-                "model": {k: config["model"][k] for k in ("sha256", "template_sha256")},
+                "model": {k: config["model"][k] for k in ("local_path", "template_sha256")},
                 "engine": {
                     k: config["engine"][k]
                     for k in ("adapter", "release", "binary_sha256", "backend", "startup_args")

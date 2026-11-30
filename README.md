@@ -15,6 +15,9 @@ English | [中文](README.zh-CN.md)
 **Benchmark local LLMs on your own hardware—with reproducible scores, real
 resource curves, and every piece of raw evidence preserved.**
 
+> [!WARNING]
+> This project is currently under rapid iteration, and every release may introduce breaking changes.
+
 Public leaderboards tell you how a model scored on someone else's cluster, not
 how it runs on your desk. InferYard brings deterministic evaluation into a
 native desktop app (**InferYard Studio**) powered by its **CLI** execution

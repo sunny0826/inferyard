@@ -30,7 +30,7 @@ type candidateRunState struct {
 func (s *Service) StartCandidateRuns(req CandidateRunsRequest) ([]RunTask, *ApiError) {
 	s.settingsMu.Lock()
 	defer s.settingsMu.Unlock()
-	if len(req.Candidates) < 1 || len(req.Candidates) > 2 || len(req.Candidates) == 1 && !req.AllowSingleBundle {
+	if len(req.Candidates) < 1 || len(req.Candidates) == 1 && !req.AllowSingleBundle {
 		return nil, Err("invalid_request")
 	}
 	u := s.userSettings()
@@ -55,9 +55,14 @@ func (s *Service) StartCandidateRuns(req CandidateRunsRequest) ([]RunTask, *ApiE
 		if st, err := os.Stat(path); err == nil {
 			size, modTime, fingerprinted = st.Size(), st.ModTime().UnixNano(), true
 		}
-		description, failure := s.describeCandidateCached(s.ctx, path)
-		if failure != nil {
-			return nil, failure
+		var description inferyard.CandidateDescription
+		if candidate.Description != nil {
+			description = *candidate.Description
+		} else {
+			description, failure = s.describeCandidateCached(s.ctx, path)
+			if failure != nil {
+				return nil, failure
+			}
 		}
 		if description.Definition != "local-engine-description.v2" || description.Family != candidate.Family {
 			return nil, Err("candidate_mismatch")

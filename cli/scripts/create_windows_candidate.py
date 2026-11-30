@@ -13,7 +13,7 @@ from inferyard.config.loader import load_config
 from inferyard.config.toml_writer import render
 from inferyard.evidence.storage import read_json
 from inferyard.platforms.gguf_metadata import read_metadata
-from inferyard.platforms.identity import hash_file
+from inferyard.platforms.identity import hash_file, stat_file
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -37,7 +37,6 @@ def model_declaration(model, receipt, template_path):
         raise ValueError("model_chat_template_required")
     return {
         "local_path": model.path,
-        "sha256": model.sha256,
         "revision": receipt["model_revision"],
         "template_path": str(template_path),
         "template_sha256": hashlib.sha256(template.encode("utf-8")).hexdigest(),
@@ -60,7 +59,7 @@ def create_candidate(out, *, minimum_memory_bytes=8 * 1024**3):
     receipt = read_json(ROOT / ".tools/downloads/windows-runtime.json")
     if receipt.get("model_verified") is not True:
         raise ValueError("verified_runtime_assets_required")
-    model = hash_file(Path(receipt["model_path"]), receipt["model_sha256"])
+    model = stat_file(Path(receipt["model_path"]))
     engine = hash_file(Path(receipt["engine_binary"]), receipt["engine_sha256"])
     for name, expected in receipt["libraries"].items():
         if Path(name).name != name:
@@ -97,7 +96,6 @@ def create_candidate(out, *, minimum_memory_bytes=8 * 1024**3):
     )
     return {
         "candidate": str(out),
-        "model_sha256": model.sha256,
         "engine_sha256": engine.sha256,
         "minimum_available_memory_bytes": minimum_memory_bytes,
         "model_requests_sent": 0,

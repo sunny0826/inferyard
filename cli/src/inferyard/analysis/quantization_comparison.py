@@ -1,5 +1,7 @@
 """Same-base quantization qualification requires replayed receipts and file bytes."""
 
+from pathlib import Path
+
 from inferyard.contracts.lineage_records import validate_records
 from inferyard.errors import ContractError
 from inferyard.evidence.lineage_files import verify_lineage_files
@@ -38,14 +40,25 @@ def qualification(left, right):
                 continue
             validate_records(workload)
             if (
-                lineage["output_sha256"] != data["config"]["model"]["sha256"]
-                or lineage["packing"] != data["config"]["model"]["packing"]
-            ):
+                "sha256" in data["config"]["model"]
+                and lineage["output_sha256"] != data["config"]["model"]["sha256"]
+            ) or lineage["packing"] != data["config"]["model"]["packing"]:
                 reasons.append(label + ":output_binding_mismatch")
             binding = data["config"].get("quantization_artifact_binding")
             if not isinstance(binding, dict) or set(binding) != {"root", "files"}:
                 reasons.append(label + ":artifact_file_bindings_missing")
             else:
+                output_ref = (
+                    binding["files"].get("output") if isinstance(binding["files"], dict) else None
+                )
+                try:
+                    matched_output = isinstance(output_ref, str) and (
+                        Path(binding["root"]).resolve() / output_ref
+                    ).resolve() == Path(data["config"]["model"]["local_path"]).resolve()
+                except OSError, RuntimeError:
+                    matched_output = False
+                if not matched_output:
+                    reasons.append(label + ":output_binding_mismatch")
                 verified = verify_lineage_files(workload, binding["files"], binding["root"])
                 files.append({"side": label, **verified})
                 if not verified["all_files_verified"]:

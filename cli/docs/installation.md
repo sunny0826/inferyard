@@ -110,15 +110,17 @@ inferyard engine init-installation \
 }
 ```
 
-可通过 `inferyard engine check --installation /abs/path/to/installation.json` 核验，并通过 `--installation` 配合 `--model` 与 `--results` 直接创建候选：
+可通过 `inferyard engine check --installation /abs/path/to/installation.json` 核验，并通过 `--installation`（或 `--engine` / `--runtime-receipt`）配合 `--model` 与 `--results` 直接创建候选（不计算模型权重哈希；支持重复传入成对的 `--bundle` 与 `--out` 一次批量生成多个题包候选）：
 
 ```bash
 inferyard config create \
   --installation bench-ops/engines/mlx-lm/installation.json \
   --model /abs/path/to/model \
-  --bundle bench-ops/bundles/zh-core.json \
   --results bench-ops/results \
-  --out bench-ops/candidates/zh-core-1
+  --bundle bench-ops/bundles/zh-core.json \
+  --out bench-ops/candidates/zh-core-1 \
+  --bundle bench-ops/bundles/zh-svg-pelican.json \
+  --out bench-ops/candidates/zh-svg-pelican-1
 ```
 
 对于 PolyStrata `installation.json`，还可通过 `--reasoning-effort {none,low,medium,high}` 冻结推理思考强度（开启思考时会自动上调默认输出 token 上限，并保留模型配置中的思考预算参数）；对于其他本地引擎（`llama-cpp`、`mlx-lm`、`vllm`、`lmstudio`）及 Prism，可通过 `--reasoning-mode {off,on}` 控制是否开启思考模式（开启时同样自动上调默认输出 token 上限）。
@@ -165,7 +167,7 @@ inferyard config create --workspace bench-ops --bundle zh-core --engine /path/to
 
 ### Linux x64
 
-除 `installation.json` 流程外，使用本地 `llama-server` 时可导出 GGUF 聊天模板与文件哈希清单，填入 `bench-ops/configs/linux.example.toml` 副本：
+除 `installation.json` 流程外，使用本地 `llama-server` 时可导出 GGUF 聊天模板与文件清单，填入 `bench-ops/configs/linux.example.toml` 副本：
 
 ```bash
 inferyard config assets --model /path/to/model.gguf --engine /path/to/llama-server --out bench-ops/assets/local-model
