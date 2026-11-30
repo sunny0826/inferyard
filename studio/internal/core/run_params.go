@@ -97,11 +97,19 @@ type runParamSpan struct {
 	valid, bare bool
 }
 
+func canonicalParamFlag(flagName string) string {
+	if strings.HasPrefix(flagName, "--") {
+		return strings.ReplaceAll(flagName, "_", "-")
+	}
+	return flagName
+}
+
 func collectRunParamSpans(extra []string, specs []runParamSpec) map[string][]runParamSpan {
 	out := map[string][]runParamSpan{}
 	for i := 0; i < len(extra); i++ {
 		tok := extra[i]
-		flagName, val, hasEq := strings.Cut(tok, "=")
+		rawFlag, val, hasEq := strings.Cut(tok, "=")
+		flagName := canonicalParamFlag(rawFlag)
 		for _, spec := range specs {
 			if !slices.Contains(spec.names, flagName) {
 				continue
@@ -206,12 +214,13 @@ func dropFlags(args, names []string) []string {
 	var out []string
 	for i := 0; i < len(args); i++ {
 		tok := args[i]
-		flagName, _, _ := strings.Cut(tok, "=")
+		rawFlag, _, _ := strings.Cut(tok, "=")
+		flagName := canonicalParamFlag(rawFlag)
 		if !slices.Contains(names, flagName) {
 			out = append(out, tok)
 			continue
 		}
-		if tok == flagName && i+1 < len(args) && isExtraValueToken(args[i+1]) {
+		if tok == rawFlag && i+1 < len(args) && isExtraValueToken(args[i+1]) {
 			i++
 		}
 	}

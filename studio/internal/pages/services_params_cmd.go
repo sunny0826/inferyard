@@ -226,9 +226,27 @@ func splitExtraArgs(raw string) ([]string, bool) {
 			continue
 		}
 		if quote == '"' {
-			if r == '\\' && i+1 < len(runes) && (runes[i+1] == '"' || runes[i+1] == '\\') {
-				i++
-				cur.WriteRune(runes[i])
+			if r == '\\' {
+				n := 0
+				for i+n < len(runes) && runes[i+n] == '\\' {
+					n++
+				}
+				if i+n < len(runes) && runes[i+n] == '"' {
+					for range n / 2 {
+						cur.WriteRune('\\')
+					}
+					if n%2 == 1 {
+						cur.WriteRune('"')
+					} else {
+						quote = 0
+					}
+					i += n
+				} else {
+					for range n {
+						cur.WriteRune('\\')
+					}
+					i += n - 1
+				}
 				continue
 			}
 			if r == '"' {
@@ -276,10 +294,38 @@ func joinExtraArgs(args []string) string {
 		return ""
 	}
 	parts := make([]string, 0, len(args))
-	replacer := strings.NewReplacer(`\`, `\\`, `"`, `\"`)
 	for _, arg := range args {
-		if arg == "" || strings.ContainsAny(arg, " \t\n\r\"'\\") {
-			parts = append(parts, `"`+replacer.Replace(arg)+`"`)
+		if arg == "" || strings.ContainsAny(arg, " \t\n\r\"'") || strings.HasSuffix(arg, `\`) {
+			var b strings.Builder
+			b.WriteByte('"')
+			runes := []rune(arg)
+			for i := 0; i < len(runes); {
+				if runes[i] == '\\' {
+					n := 0
+					for i+n < len(runes) && runes[i+n] == '\\' {
+						n++
+					}
+					if i+n == len(runes) || runes[i+n] == '"' {
+						for range 2 * n {
+							b.WriteByte('\\')
+						}
+					} else {
+						for range n {
+							b.WriteByte('\\')
+						}
+					}
+					i += n
+					continue
+				}
+				if runes[i] == '"' {
+					b.WriteString(`\"`)
+				} else {
+					b.WriteRune(runes[i])
+				}
+				i++
+			}
+			b.WriteByte('"')
+			parts = append(parts, b.String())
 		} else {
 			parts = append(parts, arg)
 		}

@@ -52,9 +52,8 @@ func (s *viewState) sweepSelection(c *ui.Context) bool {
 		{Value: serviceParamsTierMemory, Label: tr(c, "services.params.tier.memory")},
 		{Value: serviceParamsTierThroughput, Label: tr(c, "services.params.tier.throughput")},
 	})
-	if l.tier != prevTier && l.tier != "" {
-		l.baseContext = ""
-		l.baseExtraArgs = stripTierManagedExtraArgs(family, l.tier, l.baseExtraArgs)
+	if l.tier != prevTier {
+		s.applySweepTier(l.tier)
 	}
 	monoField(c, tr(c, "sweep.base.context_label"), "", tr(c, "sweep.base.context_placeholder"), "", &l.baseContext)
 	monoField(c, tr(c, "sweep.base.extra_args_label"), "", tr(c, "sweep.base.extra_args_placeholder"), "", &l.baseExtraArgs)

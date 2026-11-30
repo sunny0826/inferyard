@@ -142,7 +142,7 @@ func validSweepItem(it SweepItem) bool {
 	if r.LANAccess || r.Port != 0 || r.PresetName != "" {
 		return false
 	}
-	return validateStandaloneStartRequest(r) == nil && validateEngineArgsCredentials(it.Params.ExtraArgs) == nil &&
+	return validateStandaloneStartRequestWithPolicy(r, false) == nil && validateEngineArgsCredentials(it.Params.ExtraArgs) == nil &&
 		validateEngineArgsCredentials(it.Command) == nil
 }
 
@@ -155,7 +155,7 @@ func validSweepRecord(rec SweepRecord, id string) bool {
 	_, createdErr := time.Parse(time.RFC3339Nano, rec.CreatedAt)
 	hw := bytes.TrimSpace(rec.Hardware.Hardware)
 	if rec.SchemaVersion != sweepSchemaVersion || rec.ID != id || createdErr != nil || len(rec.Items) == 0 ||
-		validateStandaloneStartRequest(rec.Base) != nil ||
+		validateStandaloneStartRequestWithPolicy(rec.Base, false) != nil ||
 		len(hw) == 0 || hw[0] != '{' || !json.Valid(hw) {
 		return false
 	}

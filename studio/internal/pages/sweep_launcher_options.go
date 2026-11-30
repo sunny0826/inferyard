@@ -183,7 +183,12 @@ func (s *viewState) sweepEstimatedDuration(pending int) (time.Duration, bool) {
 			continue
 		}
 		runPath := cleanMatchPath(emptyText(run.ModelPath))
-		modelMatched := (modelPath != "" && runPath != "" && runPath == modelPath) || emptyText(run.ModelName) == s.model
+		var modelMatched bool
+		if modelPath != "" && runPath != "" {
+			modelMatched = runPath == modelPath
+		} else {
+			modelMatched = emptyText(run.ModelName) == s.model
+		}
 		if !modelMatched {
 			continue
 		}

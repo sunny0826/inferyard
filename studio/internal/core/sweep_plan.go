@@ -1,8 +1,10 @@
 package core
 
 import (
+	"math"
 	"slices"
 	"strconv"
+	"strings"
 )
 
 const (
@@ -95,6 +97,18 @@ func lastFlagValue(args []string, spec runParamSpec) (string, bool) {
 	return effectiveRunParamValue(collectRunParamSpans(args, []runParamSpec{spec})[spec.key])
 }
 
+func isDecimalFloatLiteral(v string) bool {
+	if v == "" || strings.TrimSpace(v) != v {
+		return false
+	}
+	for _, r := range v {
+		if !((r >= '0' && r <= '9') || r == '.' || r == '+' || r == '-' || r == 'e' || r == 'E') {
+			return false
+		}
+	}
+	return true
+}
+
 // ValidSweepValue reports whether v is a valid candidate value for the given sweep axis.
 func ValidSweepValue(field RunParamField, v string) bool {
 	switch field {
@@ -112,8 +126,11 @@ func ValidSweepValue(field RunParamField, v string) bool {
 	case RunParamKVCacheType:
 		return v == "f16" || v == "q8_0" || v == "q4_0"
 	case RunParamGPUMemoryUtil:
+		if !isDecimalFloatLiteral(v) {
+			return false
+		}
 		f, err := strconv.ParseFloat(v, 64)
-		return err == nil && f > 0 && f <= 1
+		return err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) && f > 0 && f <= 1
 	case RunParamKVCacheDtype:
 		return v == "auto" || slices.Contains(vllmFP8CacheDtypes, v)
 	}

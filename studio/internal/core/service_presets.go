@@ -78,21 +78,29 @@ func sanitizeExtraArgs(raw []string) ([]string, bool) { return SanitizeExtraArgs
 
 // HasForbiddenStandaloneExtraArgs reports whether args override managed model, host, port or context flags.
 func HasForbiddenStandaloneExtraArgs(args []string) bool {
-	return hasForbiddenExtraArgs(args, true)
+	return hasForbiddenExtraArgs(args, true, true)
 }
 
-func hasForbiddenExtraArgs(args []string, blockHost bool) bool {
+func normalizeLongFlagName(flagName string) string {
+	if strings.HasPrefix(flagName, "--") {
+		return strings.ReplaceAll(strings.ToLower(flagName), "_", "-")
+	}
+	return flagName
+}
+
+func hasForbiddenExtraArgs(args []string, blockHost, blockModel bool) bool {
 	for _, tok := range args {
-		flagName, _, _ := strings.Cut(strings.TrimSpace(tok), "=")
-		switch strings.ToLower(flagName) {
-		case "--port", "-p", "--model", "-m", "-c", "--ctx-size", "--context-length", "--max-model-len":
+		rawFlag, _, _ := strings.Cut(strings.TrimSpace(tok), "=")
+		flagName := normalizeLongFlagName(rawFlag)
+		switch flagName {
+		case "--port", "-p", "-c", "--ctx-size", "--context-length", "--max-model-len":
 			return true
-		case "--host":
-			if blockHost {
+		case "--model", "-m":
+			if blockModel {
 				return true
 			}
-		case "-h":
-			if blockHost && flagName == "-H" {
+		case "--host", "-H":
+			if blockHost {
 				return true
 			}
 		}
@@ -100,7 +108,7 @@ func hasForbiddenExtraArgs(args []string, blockHost bool) bool {
 	return false
 }
 
-func validateStandaloneStartRequest(req StandaloneStartRequest) *ApiError {
+func validateStandaloneStartRequestWithPolicy(req StandaloneStartRequest, blockModel bool) *ApiError {
 	if strings.TrimSpace(req.Model) == "" || strings.TrimSpace(req.Engine) == "" || req.ContextSize <= 0 {
 		return Err("invalid_input")
 	}
@@ -114,13 +122,17 @@ func validateStandaloneStartRequest(req StandaloneStartRequest) *ApiError {
 		return Err("invalid_input")
 	}
 	cleaned, ok := SanitizeExtraArgs(req.ExtraArgs)
-	if !ok || hasForbiddenExtraArgs(cleaned, false) {
+	if !ok || hasForbiddenExtraArgs(cleaned, false, blockModel) {
 		return Err("invalid_input")
 	}
 	if apiErr := validateEngineArgsCredentials(cleaned); apiErr != nil {
 		return apiErr
 	}
 	return nil
+}
+
+func validateStandaloneStartRequest(req StandaloneStartRequest) *ApiError {
+	return validateStandaloneStartRequestWithPolicy(req, true)
 }
 
 func isExtraValueToken(tok string) bool {

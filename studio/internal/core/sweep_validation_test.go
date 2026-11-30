@@ -1,0 +1,84 @@
+package core
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestSweepStartRejectsUnconfirmedRunningServices(t *testing.T) {
+	env := newSweepStoreEnv(t, "", 1, 0)
+	env.s.mu.Lock()
+	env.s.services["svc-a"] = &engineEntry{state: EngineState{ServiceID: "svc-a", State: "running"}, done: make(chan struct{})}
+	env.s.services["svc-b"] = &engineEntry{state: EngineState{ServiceID: "svc-b", State: "running"}, done: make(chan struct{})}
+	t.Cleanup(func() {
+		env.s.mu.Lock()
+		delete(env.s.services, "svc-a")
+		delete(env.s.services, "svc-b")
+		env.s.mu.Unlock()
+	})
+	env.s.mu.Unlock()
+	for _, confirmed := range [][]string{{"svc-a"}, {}, nil} {
+		_, apiErr := env.s.StartSweep(context.Background(), SweepStartRequest{
+			Base:                  StandaloneStartRequest{Model: "m", Engine: "e", ContextSize: 4096},
+			Axes:                  []SweepAxis{{Field: RunParamFlashAttn, Values: []string{"on"}}},
+			StopRunningServices:   true,
+			ConfirmedStopServices: confirmed,
+		})
+		if apiErr == nil || apiErr.Code != "conflict" || apiErr.Details["reason"] != "sweep_services_running" {
+			t.Fatalf("confirmed=%v: expected sweep_services_running conflict, got %v", confirmed, apiErr)
+		}
+		got, _ := apiErr.Details["services"].([]string)
+		if !slices.Equal(got, []string{"svc-a", "svc-b"}) {
+			t.Fatalf("confirmed=%v: expected [svc-a svc-b], got %v", confirmed, got)
+		}
+	}
+	env.s.mu.Lock()
+	stillA := env.s.services["svc-a"] != nil && env.s.services["svc-a"].state.State == "running"
+	stillB := env.s.services["svc-b"] != nil && env.s.services["svc-b"].state.State == "running"
+	env.s.mu.Unlock()
+	if !stillA || !stillB || env.s.ActiveSweepID() != "" {
+		t.Fatalf("services stopped or lock leaked: a=%v b=%v active=%q", stillA, stillB, env.s.ActiveSweepID())
+	}
+}
+
+func TestSweepFlagAliasesAndLegacyLoad(t *testing.T) {
+	items, apiErr := BuildSweepItems("vllm", StandaloneStartRequest{
+		Model: "qwen", Engine: "vllm", ContextSize: 4096, ExtraArgs: []string{"--gpu_memory_utilization", "0.85"},
+	}, []SweepAxis{{Field: RunParamGPUMemoryUtil, Values: []string{"0.75", "0.90"}}}, nil)
+	if apiErr != nil || len(items) != 2 {
+		t.Fatalf("vllm underscore plan: %v items=%+v", apiErr, items)
+	}
+	for i, want := range []string{"--gpu-memory-utilization 0.75", "--gpu-memory-utilization 0.90"} {
+		if got := strings.Join(items[i].Request.ExtraArgs, " "); got != want {
+			t.Fatalf("item %d extra args = %q, want %q", i, got, want)
+		}
+	}
+	if _, err := BuildSweepItems("vllm", StandaloneStartRequest{
+		Model: "qwen", Engine: "vllm", ContextSize: 4096, ExtraArgs: []string{"--max_model_len", "32768"},
+	}, []SweepAxis{{Field: RunParamGPUMemoryUtil, Values: []string{"0.85"}}}, nil); err == nil {
+		t.Fatal("--max_model_len was not rejected")
+	}
+	if _, err := BuildSweepItems("llama-cpp", StandaloneStartRequest{
+		Model: "tiny.gguf", Engine: "llama.cpp", ContextSize: 4096, ExtraArgs: []string{"-C", "0xff"},
+	}, []SweepAxis{{Field: RunParamThreads, Values: []string{"4"}}}, nil); err != nil {
+		t.Fatalf("-C 0xff was rejected: %v", err)
+	}
+	if ValidSweepValue(RunParamGPUMemoryUtil, "0x1p-1") {
+		t.Fatal("hex float 0x1p-1 accepted")
+	}
+	env := newSweepStoreEnv(t, "", 1, 0)
+	rec := sweepRunnerRecord("legacy-m", 4096)
+	rec.State = SweepStateCompleted
+	rec.Base.ExtraArgs = []string{"-m", "/models/A.gguf"}
+	rec.Items[0].Status = SweepItemDone
+	rec.Items[0].Request.ExtraArgs = []string{"-m", "/models/A.gguf"}
+	if err := env.s.saveSweep(&rec); err != nil {
+		t.Fatalf("save legacy -m sweep: %v", err)
+	}
+	loaded, err := env.s.LoadSweep("legacy-m")
+	if err != nil || loaded.ID != "legacy-m" {
+		t.Fatalf("load legacy -m sweep failed: %+v err=%v", loaded, err)
+	}
+}

@@ -60,6 +60,15 @@ func (s *viewState) syncSweepSelection() {
 	l.presetChoice = ""
 }
 
+func (s *viewState) applySweepTier(tier string) {
+	l := s.sweepState()
+	l.tier = tier
+	if tier != "" {
+		l.baseContext = ""
+		l.baseExtraArgs = stripTierManagedExtraArgs(s.serviceParamsEngineFamily(s.engine), tier, l.baseExtraArgs)
+	}
+}
+
 func (s *viewState) sweepBaseRequest() core.StandaloneStartRequest {
 	s.syncSweepSelection()
 	l := s.sweepState()
@@ -87,12 +96,6 @@ func (s *viewState) sweepBaseRequest() core.StandaloneStartRequest {
 			break
 		}
 	}
-	if extra, ok := splitExtraArgs(l.baseExtraArgs); ok && len(extra) > 0 {
-		req.ExtraArgs = append(append([]string(nil), req.ExtraArgs...), extra...)
-	}
-	if cleaned, ok := core.SanitizeExtraArgs(req.ExtraArgs); ok {
-		req.ExtraArgs = cleaned
-	}
 	family := s.serviceParamsEngineFamily(s.engine)
 	if l.tier != "" {
 		req.ExtraArgs = core.StripTierManagedArgs(family, l.tier, req.ExtraArgs)
@@ -100,12 +103,16 @@ func (s *viewState) sweepBaseRequest() core.StandaloneStartRequest {
 		params.ContextSize = s.clampTierContext(model, hasModel, max(rec, core.RunParamsTierMinContext(l.tier)))
 		req = params.Apply(family, req)
 	}
+	if extra, ok := splitExtraArgs(l.baseExtraArgs); ok && len(extra) > 0 {
+		req.ExtraArgs = append(append([]string(nil), req.ExtraArgs...), extra...)
+	}
 	if ctxVal, ok := parseSweepBaseContext(l.baseContext); ok && ctxVal > 0 {
 		req.ContextSize = ctxVal
 	}
 	if cleaned, ok := core.SanitizeExtraArgs(req.ExtraArgs); ok {
 		req.ExtraArgs = cleaned
 	}
+	req = core.ParseRunParams(family, req).Apply(family, req)
 	return req
 }
 
@@ -135,7 +142,7 @@ func (s *viewState) sweepAxesAndError() ([]core.SweepAxis, string) {
 					return nil, l10n.TRf("sweep.block.custom_axis", "axis", sweepAxisLabel(field))
 				}
 				for _, tok := range tokens {
-					add(tok)
+					add(core.SweepValueKey(field, tok))
 				}
 			}
 		}
