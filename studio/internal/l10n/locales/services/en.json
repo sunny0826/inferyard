@@ -162,7 +162,7 @@
   "services.params.err.gpu_layers": "GPU layers must be an integer >= -1.",
   "services.params.err.threads": "CPU threads must be a positive integer.",
   "services.params.err.extra_args": "Extra CLI arguments contain an unclosed quote.",
-  "services.params.err.extra_network_flags": "Configure port and network host using Fixed Port and Allow LAN access above instead of --port or --host in Extra CLI Arguments.",
+  "services.params.err.extra_network_flags": "Configure Context Length, Fixed Port, and Allow LAN access using the fields above instead of -c, --max-model-len, --port, or --host in Extra CLI Arguments.",
   "services.params.action.reset_defaults": "Reset to engine defaults",
   "services.params.action.cancel": "Cancel",
   "services.params.action.save_only": "Save Params Only",

@@ -413,6 +413,7 @@ func (s *viewState) applyServiceParamsTier(tier string) {
 	st := &s.serviceParams
 	st.tier = tier
 	family := s.serviceParamsEngineFamily(st.engine)
+	st.extraArgsText = stripTierManagedExtraArgs(family, tier, st.extraArgsText)
 	model, hasModel := s.findModelAsset(st.model)
 
 	rec := int64(8192)

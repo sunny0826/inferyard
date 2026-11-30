@@ -90,10 +90,21 @@ func validateStandaloneStartRequest(req StandaloneStartRequest) *ApiError {
 	if !ok {
 		return Err("invalid_input")
 	}
+	for _, tok := range cleaned {
+		flagName, _, _ := strings.Cut(strings.ToLower(tok), "=")
+		switch flagName {
+		case "--port", "-p", "-c", "--ctx-size", "--context-length", "--max-model-len":
+			return Err("invalid_input")
+		}
+	}
 	if apiErr := validateEngineArgsCredentials(cleaned); apiErr != nil {
 		return apiErr
 	}
 	return nil
+}
+
+func isExtraValueToken(tok string) bool {
+	return !strings.HasPrefix(tok, "-") || (len(tok) >= 2 && tok[1] >= '0' && tok[1] <= '9')
 }
 
 func replaceOrAppendFlag(args []string, names []string, flag string, value string) []string {
@@ -146,7 +157,8 @@ func startupSupportsLlamaFlags(family string) bool {
 	return f == "" || f == "llama-cpp"
 }
 
-func mergeExtraFlags(family string, args []string, extra []string) []string {
+// MergeExtraFlags merges extra CLI flags into args, replacing known single-value engine flags in place.
+func MergeExtraFlags(family string, args []string, extra []string) []string {
 	type replaceableSpec struct {
 		names     []string
 		canonical string
@@ -155,6 +167,8 @@ func mergeExtraFlags(family string, args []string, extra []string) []string {
 	switch strings.TrimSpace(family) {
 	case "", "llama-cpp":
 		specs = []replaceableSpec{
+			{names: []string{"--n-gpu-layers", "-ngl", "--gpu-layers"}, canonical: "--n-gpu-layers"},
+			{names: []string{"--threads", "-t"}, canonical: "--threads"},
 			{names: []string{"--flash-attn", "-fa"}, canonical: "-fa"},
 			{names: []string{"--cache-type-k", "-ctk"}, canonical: "-ctk"},
 			{names: []string{"--cache-type-v", "-ctv"}, canonical: "-ctv"},
@@ -178,7 +192,7 @@ func mergeExtraFlags(family string, args []string, extra []string) []string {
 		replaced := false
 		for _, sp := range specs {
 			for _, name := range sp.names {
-				if tok == name && i+1 < len(extra) {
+				if tok == name && i+1 < len(extra) && isExtraValueToken(extra[i+1]) {
 					args = replaceOrAppendFlag(args, sp.names, sp.canonical, extra[i+1])
 					i++
 					replaced = true
@@ -213,11 +227,12 @@ func applyStandaloneArgs(startup Startup, req StandaloneStartRequest) Startup {
 		}
 	}
 	if cleaned, ok := sanitizeExtraArgs(req.ExtraArgs); ok && len(cleaned) > 0 {
-		args = mergeExtraFlags(startup.Family, args, cleaned)
+		args = MergeExtraFlags(startup.Family, args, cleaned)
 	}
 	startup.Args = args
 	startup.EngineName = req.Engine
 	startup.ModelName = req.Model
+	startup.PresetName = strings.TrimSpace(req.PresetName)
 	startup.RequestedPort = req.Port
 	startup.GPULayers = cloneIntPtr(req.GPULayers)
 	startup.Threads = cloneIntPtr(req.Threads)

@@ -18,6 +18,7 @@ const (
 type ServiceExitNotice struct {
 	ID            string   `json:"id"`
 	ServiceID     string   `json:"service_id,omitempty"`
+	PresetName    string   `json:"preset_name,omitempty"`
 	Model         string   `json:"model"`
 	Engine        string   `json:"engine"`
 	Port          int      `json:"port,omitempty"`
@@ -282,6 +283,7 @@ func (s *Service) recordUnexpectedStandaloneExit(e *engineEntry, exitCode *int) 
 	notice := ServiceExitNotice{
 		ID:            uuid(),
 		ServiceID:     e.state.ServiceID,
+		PresetName:    e.state.PresetName,
 		Model:         model,
 		Engine:        engine,
 		Port:          port,

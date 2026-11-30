@@ -95,12 +95,22 @@ func (s *viewState) openServiceParamsDrawerForService(st core.EngineState) {
 		engineName = s.defaultServiceEngineForModel(modelName)
 	}
 	requestedPort := st.RequestedPort
-	if requestedPort == 0 {
+	if requestedPort == 0 && st.Origin != core.EngineOriginStandalone {
 		if saved, ok := s.lookupServicePreset(modelName, engineName); ok {
 			requestedPort = saved.Port
 		}
 	}
+	presetName := strings.TrimSpace(st.PresetName)
+	if presetName == "" {
+		for _, p := range s.lookupServicePresets(modelName, engineName) {
+			if presetMatchesServiceState(p, st, requestedPort) {
+				presetName = p.PresetName
+				break
+			}
+		}
+	}
 	preset := core.ServicePreset{
+		PresetName:  presetName,
 		Model:       modelName,
 		Engine:      engineName,
 		Port:        requestedPort,
@@ -114,11 +124,12 @@ func (s *viewState) openServiceParamsDrawerForService(st core.EngineState) {
 		preset.ContextSize = 8192
 	}
 	s.serviceParams = serviceParamsDrawerState{
-		open:      true,
-		mode:      serviceParamsModeRunning,
-		serviceID: st.ServiceID,
-		model:     modelName,
-		engine:    engineName,
+		open:         true,
+		mode:         serviceParamsModeRunning,
+		serviceID:    st.ServiceID,
+		model:        modelName,
+		engine:       engineName,
+		presetChoice: presetName,
 	}
 	s.populateServiceParamsFromPreset(preset)
 	s.serviceParams.lastLookupKey = engineName + "\x00" + modelName
@@ -126,6 +137,7 @@ func (s *viewState) openServiceParamsDrawerForService(st core.EngineState) {
 
 func (s *viewState) openServiceParamsDrawerFromExitNotice(notice core.ServiceExitNotice) {
 	preset := core.ServicePreset{
+		PresetName:  notice.PresetName,
 		Model:       notice.Model,
 		Engine:      notice.Engine,
 		Port:        notice.RequestedPort,
@@ -174,14 +186,8 @@ func (s *viewState) defaultServiceEngineForModel(modelName string) string {
 }
 
 func (s *viewState) lookupServicePresets(model, engine string) []core.ServicePreset {
-	var source []core.ServicePreset
-	if !s.remoteView() {
-		source = s.recentServices
-	} else {
-		source = s.activeRecentServices()
-	}
 	var out []core.ServicePreset
-	for _, p := range source {
+	for _, p := range s.activeRecentServices() {
 		if p.Model == model && p.Engine == engine {
 			out = append(out, p)
 		}
@@ -316,7 +322,7 @@ func (s *viewState) parseServiceParamsRequest(model core.ModelAsset, hasModel bo
 	if !ok {
 		return core.StandaloneStartRequest{}, l10n.TR("services.params.err.extra_args")
 	}
-	if hasForbiddenExtraNetworkFlags(st.extraArgsText) {
+	if hasForbiddenExtraPrimaryFlags(st.extraArgsText) {
 		return core.StandaloneStartRequest{}, l10n.TR("services.params.err.extra_network_flags")
 	}
 	family := s.serviceParamsEngineFamily(st.engine)

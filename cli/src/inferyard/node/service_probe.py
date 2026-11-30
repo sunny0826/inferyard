@@ -31,7 +31,7 @@ _FORBIDDEN_CREDENTIAL_FLAGS = {
     "--api-key", "--api_key", "--api-key-file", "-k", "--password",
     "--token", "--auth-token", "--bearer-token", "-hft", "--hf-token",
 }
-_FORBIDDEN_PORT_FLAGS = {"--port", "-p"}
+_FORBIDDEN_PORT_FLAGS = {"--port", "-p", "-c", "--ctx-size", "--context-length", "--max-model-len"}
 _NO_PROXY_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 

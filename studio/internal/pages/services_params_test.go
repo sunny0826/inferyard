@@ -26,7 +26,7 @@ func TestServiceParamsEngineFirstCascadeTiersRoundTripAndNamedPresets(t *testing
 			},
 			Models: []core.ModelAsset{
 				{Name: "Qwen3-14B.gguf", Format: "gguf", Available: true, Architecture: "unsupported_poly", SizeBytes: &size9G, ContextLength: &maxCtx, Path: "/models/Qwen3-14B.gguf"},
-				{Name: "Qwen3-14B-MLX", Format: "directory", Available: true, Architecture: "qwen3", SizeBytes: &size9G, ContextLength: &maxCtx, Path: "/models/Qwen3-14B-MLX"},
+				{Name: "Qwen2.5-7B-Instruct", Format: "directory", Available: true, Architecture: "qwen2", SizeBytes: &size9G, ContextLength: &maxCtx, Path: "/models/Qwen2.5-7B-Instruct"},
 			},
 		},
 		checks: core.EngineCheckOverview{
@@ -57,7 +57,7 @@ func TestServiceParamsEngineFirstCascadeTiersRoundTripAndNamedPresets(t *testing
 	// 2. Switching engine to MLX-LM automatically filters compatible models to directory format.
 	s.serviceParams.engine = "MLX-LM · 0.32"
 	tt.Frame()
-	if s.serviceParams.model != "Qwen3-14B-MLX" {
+	if s.serviceParams.model != "Qwen2.5-7B-Instruct" {
 		t.Fatalf("expected model to auto-switch to compatible directory model, got %q", s.serviceParams.model)
 	}
 
@@ -76,7 +76,7 @@ func TestServiceParamsEngineFirstCascadeTiersRoundTripAndNamedPresets(t *testing
 
 	// 4. Lossless round-trip of non-dropdown extra_args (-fa auto, single -ctk q8_0, --gpu-memory-utilization 0.80).
 	s.selected = "services"
-	s.populateServiceParamsFromPreset(core.ServicePreset{
+	s.openServiceParamsDrawerForPreset(core.ServicePreset{
 		Model:       "Qwen3-14B.gguf",
 		Engine:      "llama.cpp · Metal",
 		ContextSize: 16384,
@@ -85,14 +85,27 @@ func TestServiceParamsEngineFirstCascadeTiersRoundTripAndNamedPresets(t *testing
 	if s.serviceParams.flashAttn || s.serviceParams.kvCacheType != "" || s.serviceParams.extraArgsText != "-fa auto -ctk q8_0" {
 		t.Fatalf("expected non-dropdown llama flags preserved verbatim, got %+v", s.serviceParams)
 	}
-	s.populateServiceParamsFromPreset(core.ServicePreset{
-		Model:       "Qwen3-14B-MLX",
+	s.openServiceParamsDrawerForPreset(core.ServicePreset{
+		Model:       "Qwen2.5-7B-Instruct",
 		Engine:      "vLLM · 0.8",
 		ContextSize: 32768,
-		ExtraArgs:   []string{"--gpu-memory-utilization", "0.80", "--kv-cache-dtype", "fp8", "--max-num-seqs", "256"},
+		ExtraArgs:   []string{"--gpu-memory-utilization", "0.80", "--kv-cache-dtype", "fp8", "--max-num-seqs", "256", "--enforce-eager"},
 	})
-	if s.serviceParams.vllmMemUtil != "" || s.serviceParams.extraArgsText != "--gpu-memory-utilization 0.80" {
+	if s.serviceParams.vllmMemUtil != "" || s.serviceParams.extraArgsText != "--gpu-memory-utilization 0.80 --enforce-eager" {
 		t.Fatalf("expected 0.80 preserved in extraArgsText without eating value, got %+v", s.serviceParams)
+	}
+	vllmModel, hasVLLMModel := s.findModelAsset("Qwen2.5-7B-Instruct")
+	vllmReq, vllmErr := s.parseServiceParamsRequest(vllmModel, hasVLLMModel)
+	if vllmErr != "" {
+		t.Fatalf("unexpected vLLM parse error: %q", vllmErr)
+	}
+	vllmCmd := s.buildServiceParamsCommandPreview(vllmModel, hasVLLMModel, vllmReq)
+	if !strings.Contains(vllmCmd, "--served-model-name Qwen2.5-7B-Instruct") || strings.Count(vllmCmd, "--gpu-memory-utilization") != 1 || !strings.Contains(vllmCmd, "--gpu-memory-utilization 0.80") {
+		t.Fatalf("expected dotted directory served-model-name and deduplicated --gpu-memory-utilization in preview, got %q", vllmCmd)
+	}
+	s.applyServiceParamsTier(serviceParamsTierBalanced)
+	if s.serviceParams.extraArgsText != "--enforce-eager" {
+		t.Fatalf("expected switching to Balanced to strip --gpu-memory-utilization 0.80 while keeping --enforce-eager, got %q", s.serviceParams.extraArgsText)
 	}
 	s.serviceParams.vllmTP = "4"
 	s.resetServiceParamsToDefault()
@@ -100,7 +113,7 @@ func TestServiceParamsEngineFirstCascadeTiersRoundTripAndNamedPresets(t *testing
 		t.Fatalf("expected reset defaults to clear all vLLM overrides, got %+v", s.serviceParams)
 	}
 
-	// 5. Switch back to llama.cpp, apply Low-Memory tier, verify KV memory estimate, conflict warning, and network flag rejection.
+	// 5. Switch back to llama.cpp, verify Windows path round-trip, KV memory estimate, conflict warning, and primary flag rejection.
 	s.openServiceParamsDrawerForNew()
 	s.serviceParams.engine = "llama.cpp · Metal"
 	s.serviceParams.model = "Qwen3-14B.gguf"
@@ -113,32 +126,51 @@ func TestServiceParamsEngineFirstCascadeTiersRoundTripAndNamedPresets(t *testing
 	}
 
 	modelAsset, hasModel := s.findModelAsset(s.serviceParams.model)
-	s.serviceParams.extraArgsText = "--port 9000"
-	if _, errMsg := s.parseServiceParamsRequest(modelAsset, hasModel); errMsg == "" {
-		t.Fatal("expected --port in extraArgsText to be rejected by form validation")
+	for _, badPrimary := range []string{"--port 9000", "-c 4096", "--max-model-len 8192"} {
+		s.serviceParams.extraArgsText = badPrimary
+		if _, errMsg := s.parseServiceParamsRequest(modelAsset, hasModel); errMsg == "" {
+			t.Fatalf("expected %q in extraArgsText to be rejected by form validation", badPrimary)
+		}
 	}
 
-	s.serviceParams.extraArgsText = "-c 4096 --temp 0.7"
+	s.serviceParams.extraArgsText = `--chat-template-file 'C:\models\chat.jinja' -ngl 20`
 	if conflicts := s.detectServiceExtraArgsConflicts(s.serviceParams.extraArgsText); len(conflicts) != 1 {
-		t.Fatalf("expected 1 conflict for -c override, got %v", conflicts)
+		t.Fatalf("expected 1 conflict for -ngl override, got %v", conflicts)
 	}
 	req, errMsg := s.parseServiceParamsRequest(modelAsset, hasModel)
-	if errMsg != "" || !slices.Contains(req.ExtraArgs, "-ctk") || !slices.Contains(req.ExtraArgs, "q8_0") {
-		t.Fatalf("expected structured Q8_0 KV flags in ExtraArgs, err=%q req=%+v", errMsg, req)
+	if errMsg != "" || !slices.Contains(req.ExtraArgs, "-ctk") || !slices.Contains(req.ExtraArgs, `C:\models\chat.jinja`) {
+		t.Fatalf("expected structured Q8_0 KV flags and Windows path in ExtraArgs, err=%q req=%+v", errMsg, req)
 	}
-	cmd := s.buildServiceParamsCommandPreview(modelAsset, hasModel, req)
+	s.populateServiceParamsFromPreset(core.ServicePreset{Model: req.Model, Engine: req.Engine, ContextSize: req.ContextSize, ExtraArgs: req.ExtraArgs})
+	req2, errMsg2 := s.parseServiceParamsRequest(modelAsset, hasModel)
+	if errMsg2 != "" || !slices.Contains(req2.ExtraArgs, `C:\models\chat.jinja`) {
+		t.Fatalf("expected Windows backslash path to survive 2nd save round-trip, err=%q extra=%v", errMsg2, req2.ExtraArgs)
+	}
+	cmd := s.buildServiceParamsCommandPreview(modelAsset, hasModel, req2)
 	if !strings.Contains(cmd, "-ctk q8_0") || !strings.Contains(cmd, "<auto-port>") {
 		t.Fatalf("expected command preview with -ctk q8_0 and <auto-port>, got %q", cmd)
 	}
 
-	// 6. Named preset editing and launching preserves default preset without overwriting it.
+	// 6. Named preset editing, running-service drawer reopen, and launching preserve default preset without overwriting it.
 	s.upsertRecentServiceLocal(core.ServicePreset{Model: "Qwen3-14B.gguf", Engine: "llama.cpp · Metal", ContextSize: 8192})
-	if !s.saveServicePresetWithName(req, "64K Q8") {
+	if !s.saveServicePresetWithName(req2, "64K Q8") {
 		t.Fatal("expected named preset save to succeed")
 	}
 	s.applyServiceParamsTier(serviceParamsTierThroughput)
 	if s.serviceParams.presetChoice != "64K Q8" {
 		t.Fatalf("expected presetChoice preserved across tier switch, got %q", s.serviceParams.presetChoice)
+	}
+	s.openServiceParamsDrawerForService(core.EngineState{
+		ServiceID:   core.ServiceIDFor("Qwen3-14B.gguf", "llama.cpp · Metal"),
+		Origin:      core.EngineOriginStandalone,
+		ModelName:   "Qwen3-14B.gguf",
+		EngineName:  "llama.cpp · Metal",
+		PresetName:  "64K Q8",
+		ContextSize: req2.ContextSize,
+		ExtraArgs:   req2.ExtraArgs,
+	})
+	if s.serviceParams.presetChoice != "64K Q8" {
+		t.Fatalf("expected running service opened from named preset to retain presetChoice '64K Q8', got %q", s.serviceParams.presetChoice)
 	}
 
 	// 7. Preset mode blocks incompatible engine selection.

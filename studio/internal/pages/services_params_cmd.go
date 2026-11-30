@@ -3,6 +3,7 @@ package pages
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -25,7 +26,31 @@ func formatModelCompactMeta(m core.ModelAsset) string {
 	return strings.Join(parts, " · ")
 }
 
-func hasForbiddenExtraNetworkFlags(rawExtra string) bool {
+func intPtrEqualUI(a, b *int) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return *a == *b
+}
+
+func presetMatchesServiceState(p core.ServicePreset, st core.EngineState, requestedPort int) bool {
+	ctx := st.ContextSize
+	if ctx <= 0 {
+		ctx = 8192
+	}
+	pCtx := p.ContextSize
+	if pCtx <= 0 {
+		pCtx = 8192
+	}
+	return pCtx == ctx &&
+		p.Port == requestedPort &&
+		p.LANAccess == st.LANAccess &&
+		intPtrEqualUI(p.GPULayers, st.GPULayers) &&
+		intPtrEqualUI(p.Threads, st.Threads) &&
+		slices.Equal(p.ExtraArgs, st.ExtraArgs)
+}
+
+func hasForbiddenExtraPrimaryFlags(rawExtra string) bool {
 	tokens, ok := splitExtraArgs(rawExtra)
 	if !ok || len(tokens) == 0 {
 		return false
@@ -33,17 +58,50 @@ func hasForbiddenExtraNetworkFlags(rawExtra string) bool {
 	for _, tok := range tokens {
 		flagName, _, _ := strings.Cut(tok, "=")
 		switch strings.ToLower(flagName) {
-		case "--port", "-p", "--host", "-h":
-			if flagName == "-h" {
-				continue
+		case "--port", "-p", "--host", "-c", "--ctx-size", "--context-length", "--max-model-len":
+			return true
+		case "-h":
+			if flagName == "-H" {
+				return true
 			}
-			return true
-		}
-		if flagName == "-H" || strings.HasPrefix(tok, "-H=") {
-			return true
 		}
 	}
 	return false
+}
+
+func stripTierManagedExtraArgs(family, tier, rawExtra string) string {
+	tokens, ok := splitExtraArgs(rawExtra)
+	if !ok || len(tokens) == 0 {
+		return rawExtra
+	}
+	var managed []string
+	switch family {
+	case "", "llama-cpp":
+		managed = []string{"-fa", "--flash-attn", "-ctk", "--cache-type-k", "-ctv", "--cache-type-v", "-np", "--parallel"}
+	case "vllm":
+		managed = []string{"--gpu-memory-utilization", "--kv-cache-dtype", "--max-num-seqs"}
+		if tier == serviceParamsTierBalanced {
+			managed = append(managed, "--tensor-parallel-size", "-tp")
+		}
+	case "mlx-lm":
+		managed = []string{"--max-tokens"}
+	}
+	if len(managed) == 0 {
+		return rawExtra
+	}
+	var kept []string
+	for i := 0; i < len(tokens); i++ {
+		tok := tokens[i]
+		flagName, hasVal, _ := strings.Cut(tok, "=")
+		if slices.Contains(managed, flagName) {
+			if tok == flagName && hasVal == "" && i+1 < len(tokens) && (!strings.HasPrefix(tokens[i+1], "-") || (len(tokens[i+1]) >= 2 && tokens[i+1][1] >= '0' && tokens[i+1][1] <= '9')) {
+				i++
+			}
+			continue
+		}
+		kept = append(kept, tok)
+	}
+	return joinExtraArgs(kept)
 }
 
 func (s *viewState) resolvePreviewPortToken(req core.StandaloneStartRequest) string {
@@ -62,6 +120,25 @@ func (s *viewState) resolvePreviewPortToken(req core.StandaloneStartRequest) str
 	return "<auto-port>"
 }
 
+func (s *viewState) resolvePreviewServedModelName(modelArg, family string) string {
+	st := &s.serviceParams
+	if st.mode == serviceParamsModeRunning {
+		if svc, ok := s.findManagedServiceByID(st.serviceID); ok && svc.ModelName == st.model && strings.TrimSpace(svc.ServedModel) != "" {
+			return strings.TrimSpace(svc.ServedModel)
+		}
+	}
+	base := filepath.Base(modelArg)
+	if family == "" || family == "llama-cpp" || strings.EqualFold(filepath.Ext(base), ".gguf") {
+		if strings.EqualFold(filepath.Ext(base), ".gguf") {
+			base = base[:len(base)-len(".gguf")]
+		}
+	}
+	if base == "" || base == "." || base == string(filepath.Separator) {
+		return "model"
+	}
+	return base
+}
+
 func (s *viewState) buildServiceParamsCommandPreview(model core.ModelAsset, hasModel bool, req core.StandaloneStartRequest) string {
 	st := &s.serviceParams
 	family := s.serviceParamsEngineFamily(st.engine)
@@ -73,10 +150,7 @@ func (s *viewState) buildServiceParamsCommandPreview(model core.ModelAsset, hasM
 	if modelArg == "" {
 		modelArg = "<model>"
 	}
-	servedName := strings.TrimSuffix(filepath.Base(modelArg), filepath.Ext(modelArg))
-	if servedName == "" {
-		servedName = "model"
-	}
+	servedName := s.resolvePreviewServedModelName(modelArg, family)
 	host := "127.0.0.1"
 	if st.lanAccess {
 		host = "0.0.0.0"
@@ -90,26 +164,9 @@ func (s *viewState) buildServiceParamsCommandPreview(model core.ModelAsset, hasM
 	var tokens []string
 	switch family {
 	case "vllm":
-		memUtil := st.vllmMemUtil
-		if memUtil == "" {
-			memUtil = "0.20"
-		}
-		tokens = []string{"python", "-m", "vllm.entrypoints.openai.api_server", "--model", modelArg, "--max-model-len", strconv.FormatInt(ctxVal, 10), "--gpu-memory-utilization", memUtil}
-		if st.vllmTP != "" && st.vllmTP != "1" {
-			tokens = append(tokens, "--tensor-parallel-size", st.vllmTP)
-		}
-		if st.vllmKVDtype == "fp8" {
-			tokens = append(tokens, "--kv-cache-dtype", "fp8")
-		}
-		if st.vllmMaxSeqs != "" {
-			tokens = append(tokens, "--max-num-seqs", st.vllmMaxSeqs)
-		}
-		tokens = append(tokens, "--served-model-name", servedName, "--host", host, "--port", portStr)
+		tokens = []string{"python", "-m", "vllm.entrypoints.openai.api_server", "--model", modelArg, "--max-model-len", strconv.FormatInt(ctxVal, 10), "--gpu-memory-utilization", "0.20", "--served-model-name", servedName, "--host", host, "--port", portStr}
 	case "mlx-lm":
 		tokens = []string{"python", "-m", "mlx_lm.server", "--model", modelArg, "--host", host, "--port", portStr}
-		if st.mlxMaxTokens != "" {
-			tokens = append(tokens, "--max-tokens", st.mlxMaxTokens)
-		}
 	case "polystrata":
 		tokens = []string{"python", "serve/server.py", "--engine", "strata", "--config", "<strata-serve-config.json>", "--host", host, "--port", portStr}
 	default:
@@ -125,7 +182,7 @@ func (s *viewState) buildServiceParamsCommandPreview(model core.ModelAsset, hasM
 		if req.GPULayers != nil {
 			ngl = strconv.Itoa(*req.GPULayers)
 		}
-		tokens = []string{exe, "-m", modelArg, "-ngl", ngl, "-c", strconv.FormatInt(ctxVal, 10), "--metrics"}
+		tokens = []string{exe, "-m", modelArg, "--n-gpu-layers", ngl, "-c", strconv.FormatInt(ctxVal, 10), "--metrics"}
 		if !localInst {
 			tokens = append(tokens, "--jinja")
 		}
@@ -133,19 +190,12 @@ func (s *viewState) buildServiceParamsCommandPreview(model core.ModelAsset, hasM
 		if req.Threads != nil {
 			tokens = append(tokens, "--threads", strconv.Itoa(*req.Threads))
 		}
-		if st.flashAttn {
-			tokens = append(tokens, "-fa", "on")
-		}
-		if st.kvCacheType != "" {
-			tokens = append(tokens, "-ctk", st.kvCacheType, "-ctv", st.kvCacheType)
-		}
-		if st.parallelSlots != "" && st.parallelSlots != "1" {
-			tokens = append(tokens, "-np", st.parallelSlots)
-		}
 		tokens = append(tokens, "--host", host, "--port", portStr)
 	}
-	if userExtra, ok := splitExtraArgs(st.extraArgsText); ok && len(userExtra) > 0 {
-		tokens = append(tokens, userExtra...)
+	userExtra, _ := splitExtraArgs(st.extraArgsText)
+	effectiveExtra := composeStructuredExtraArgs(st, family, userExtra)
+	if len(effectiveExtra) > 0 && len(tokens) > 0 {
+		tokens = append([]string{tokens[0]}, core.MergeExtraFlags(family, tokens[1:], effectiveExtra)...)
 	}
 	return joinExtraArgs(tokens)
 }
@@ -160,7 +210,6 @@ func (s *viewState) detectServiceExtraArgsConflicts(rawExtra string) []string {
 		labelKey string
 	}
 	rules := []rule{
-		{flags: []string{"-c", "--ctx-size", "--max-model-len"}, labelKey: "services.params.context_label"},
 		{flags: []string{"-ngl", "--gpu-layers", "--n-gpu-layers"}, labelKey: "services.params.gpu_layers_label"},
 		{flags: []string{"-t", "--threads"}, labelKey: "services.params.threads_label"},
 		{flags: []string{"-fa", "--flash-attn"}, labelKey: "services.params.flash_attn_label"},
@@ -246,7 +295,7 @@ func joinExtraArgs(args []string) string {
 	}
 	parts := make([]string, 0, len(args))
 	for _, arg := range args {
-		if strings.ContainsAny(arg, " \t\"'") {
+		if arg == "" || strings.ContainsAny(arg, " \t\n\r\"'\\") {
 			parts = append(parts, strconv.Quote(arg))
 		} else {
 			parts = append(parts, arg)

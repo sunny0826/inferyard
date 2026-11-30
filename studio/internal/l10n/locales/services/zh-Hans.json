@@ -162,7 +162,7 @@
   "services.params.err.gpu_layers": "GPU 层数须为大于等于 -1 的整数。",
   "services.params.err.threads": "CPU 线程数须为正整数。",
   "services.params.err.extra_args": "额外命令行参数存在未闭合的引号。",
-  "services.params.err.extra_network_flags": "请通过上方的「固定端口」与「允许局域网访问」配置网络监听，勿在额外命令行参数中传入 --port 或 --host。",
+  "services.params.err.extra_network_flags": "请通过上方的「上下文长度」「固定端口」与「允许局域网访问」字段配置核心参数，勿在额外命令行参数中传入 -c、--max-model-len、--port 或 --host。",
   "services.params.action.reset_defaults": "恢复引擎默认参数",
   "services.params.action.cancel": "取消",
   "services.params.action.save_only": "仅保存参数",

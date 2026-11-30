@@ -25,3 +25,21 @@ def test_merge_extra_service_flags_replaces_vllm_defaults_in_place() -> None:
     assert merged.count("--max-num-seqs") == 1
     assert merged[merged.index("--max-num-seqs") + 1] == "64"
     assert "--kv-cache-dtype" in merged
+
+
+def test_merge_extra_service_flags_preserves_bare_boolean_flag_before_next_flag() -> None:
+    base = ["llama-server", "-m", "/models/m.gguf", "--n-gpu-layers", "99"]
+    merged = merge_extra_service_flags(
+        "llama-cpp",
+        base,
+        ["--flash-attn", "--ctx-shift", "-ngl", "-1"],
+    )
+    assert merged == [
+        "llama-server",
+        "-m",
+        "/models/m.gguf",
+        "--n-gpu-layers",
+        "-1",
+        "--flash-attn",
+        "--ctx-shift",
+    ]

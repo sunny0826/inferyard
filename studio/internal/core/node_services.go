@@ -181,6 +181,7 @@ func (s *Service) StartTargetService(ctx context.Context, nodeID string, req Sta
 	if service.EngineName == "" {
 		service.EngineName = engineName
 	}
+	service.PresetName = strings.TrimSpace(req.PresetName)
 	if service.RequestedPort == 0 && req.Port > 0 {
 		service.RequestedPort = req.Port
 	}

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 _REPLACEABLE_SPECS: dict[str, tuple[tuple[tuple[str, ...], str], ...]] = {
     "llama-cpp": (
+        (("--n-gpu-layers", "-ngl", "--gpu-layers"), "--n-gpu-layers"),
+        (("--threads", "-t"), "--threads"),
         (("--flash-attn", "-fa"), "-fa"),
         (("--cache-type-k", "-ctk"), "-ctk"),
         (("--cache-type-v", "-ctv"), "-ctv"),
@@ -54,6 +56,10 @@ def replace_or_append_flag(
     return [head, *out]
 
 
+def _is_value_token(tok: str) -> bool:
+    return not tok.startswith("-") or (len(tok) >= 2 and tok[1].isdigit())
+
+
 def merge_extra_service_flags(family: str, argv: list[str], extra_args: list[str]) -> list[str]:
     """Merge extra_args into argv, replacing known single-value engine flags in place."""
     fam = (family or "").strip().lower() or "llama-cpp"
@@ -65,7 +71,7 @@ def merge_extra_service_flags(family: str, argv: list[str], extra_args: list[str
         token = extra_args[i]
         replaced = False
         for names, canonical in specs:
-            if token in names and i + 1 < len(extra_args):
+            if token in names and i + 1 < len(extra_args) and _is_value_token(extra_args[i + 1]):
                 updated = replace_or_append_flag(updated, names, canonical, extra_args[i + 1])
                 i += 2
                 replaced = True

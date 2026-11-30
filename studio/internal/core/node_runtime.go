@@ -254,6 +254,9 @@ func (m *NodeManager) handlePeerEvent(event remote.HubEvent) {
 func upsertRemoteService(runtime *RemoteNodeRuntime, service EngineState) {
 	for i := range runtime.Services {
 		if runtime.Services[i].ServiceID == service.ServiceID {
+			if service.PresetName == "" && runtime.Services[i].PresetName != "" && runtime.Services[i].ContextSize == service.ContextSize {
+				service.PresetName = runtime.Services[i].PresetName
+			}
 			runtime.Services[i] = service
 			return
 		}

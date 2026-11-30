@@ -48,6 +48,7 @@ type EngineState struct {
 	EngineName        string    `json:"engine_name,omitempty"`
 	Model             string    `json:"model,omitempty"`
 	ModelName         string    `json:"model_name,omitempty"`
+	PresetName        string    `json:"preset_name,omitempty"`
 	ModelKind         string    `json:"model_kind,omitempty"`
 	ServedModel       string    `json:"served_model,omitempty"`
 	Port              int       `json:"port,omitempty"`

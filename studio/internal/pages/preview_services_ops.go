@@ -163,6 +163,7 @@ func (p *previewSession) startPreviewStandalone(op previewStandaloneStart) {
 			Executable:        executable,
 			EngineName:        op.engine,
 			ModelName:         op.model,
+			PresetName:        op.presetName,
 			Model:             modelPath,
 			ModelKind:         modelKind,
 			Port:              port,

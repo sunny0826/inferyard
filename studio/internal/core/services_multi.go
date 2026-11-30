@@ -452,6 +452,7 @@ func (s *Service) startManagedServiceLocked(startup Startup, slug, serviceID str
 			EngineName:        startup.EngineName,
 			Model:             startup.ModelPath,
 			ModelName:         startup.ModelName,
+			PresetName:        startup.PresetName,
 			ModelKind:         startup.ModelKind,
 			ServedModel:       startup.ServedModel,
 			Port:              port,
@@ -486,15 +487,4 @@ func (s *Service) startManagedServiceLocked(startup Startup, slug, serviceID str
 	s.publishEngineLocked(entry)
 	go s.monitorEngine(entry, endpoint)
 	return clone(entry.state), nil
-}
-
-func portInUseError(port int) *ApiError {
-	if port > 0 {
-		return &ApiError{
-			Code:    "engine_port_in_use",
-			Message: l10n.TRf("core.engine.err.port_in_use_numbered", "port", strconv.Itoa(port)),
-			Details: map[string]any{"port": port},
-		}
-	}
-	return &ApiError{Code: "engine_port_in_use", Message: l10n.TR("core.engine.err.port_in_use")}
 }
