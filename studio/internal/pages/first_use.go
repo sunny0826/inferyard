@@ -13,8 +13,12 @@ type taskAssets struct {
 }
 
 func (s *viewState) availableTaskAssets() taskAssets {
-	assets := taskAssets{engine: len(s.registry.Engines) > 0}
-	for _, model := range s.registry.Models {
+	return registryTaskAssets(s.registry)
+}
+
+func registryTaskAssets(reg core.Registry) taskAssets {
+	assets := taskAssets{engine: len(reg.Engines) > 0}
+	for _, model := range reg.Models {
 		assets.model = assets.model || model.Available
 	}
 	return assets

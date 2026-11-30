@@ -12,7 +12,7 @@ from inferyard.contracts.node_protocol import (
     encode_ndjson_frame,
 )
 from inferyard.node.agent import NodeAgent
-from inferyard.node.credentials import save_pairing
+from inferyard.node.credentials import load_config, save_pairing
 from inferyard.node.tunnel import TunnelRejected, open_tunnel
 from tests.integration.test_node_pairing import certificates, server_context
 from tests.integration.test_runner import scenario as runner_scenario
@@ -207,3 +207,11 @@ def test_interrupted_batch_report_export_marks_resumable_run(tmp_path, scenario)
     )
     assert exported["resumable_run_paths"] == [str(interrupted_run)]
     assert exported["rerunnable_run_paths"] == []
+
+
+def test_pairing_records_the_uv_selected_by_the_join_script(tmp_path, monkeypatch):
+    paths = certificates(tmp_path)
+    uv = str(tmp_path / "bin" / "uv")
+    monkeypatch.setenv("INFERYARD_UV", uv)
+    state = make_state(tmp_path, paths, 1)
+    assert load_config(state)["uv_path"] == uv

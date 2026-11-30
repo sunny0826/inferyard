@@ -8,6 +8,7 @@
   "err.engine_credentials_forbidden": "Launch arguments contain raw credentials. Only environment variable references are allowed. Recreate the configuration.",
   "err.engine_exited": "Model service exited after startup.",
   "err.engine_host_not_loopback": "Engine listen address must be 127.0.0.1, ::1, or localhost.",
+  "err.engine_install_failed": "Engine installation failed.",
   "err.engine_isolation_invalid": "Invalid engine working directory or process isolation settings. Startup aborted.",
   "err.engine_not_executable": "Engine binary does not exist or is not executable. Check the path and permissions.",
   "err.engine_orphaned": "Resolve the orphaned service or invalid record before starting the engine.",

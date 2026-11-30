@@ -127,7 +127,7 @@ def _worker() -> None:
     except RPCError as exc:
         response = {"error": {"code": exc.code, "message": exc.message}}
     except (OSError, RuntimeError, TypeError, ValueError, subprocess.SubprocessError) as exc:
-        response = {"error": {"code": "download_failed", "message": type(exc).__name__}}
+        response = {"error": {"code": "download_failed", "message": f"{type(exc).__name__}: {exc}"}}
     print(json.dumps(response), flush=True)
 
 
@@ -156,6 +156,25 @@ async def _stop_worker(process: asyncio.subprocess.Process) -> None:
         except TimeoutError:
             with suppress(ProcessLookupError):
                 os.killpg(process.pid, signal.SIGKILL)
+
+
+def _engine_part_names(params: dict) -> set[str]:
+    from inferyard.provisioning.engine_source import parse_engine_source
+
+    try:
+        name = parse_engine_source(params.get("source_url")).filename + ".part"
+        names = {name}
+        if params.get("runtime_source_url"):
+            runtime = parse_engine_source(params["runtime_source_url"]).filename + ".part"
+            names.add(name.removesuffix(".part") + ".runtime.part" if runtime == name else runtime)
+    except PreparationError:
+        return set()
+    return names
+
+
+def _resumable_engine_dir(path: Path, params: dict) -> bool:
+    allowed = _engine_part_names(params)
+    return all(entry.is_file() and entry.name in allowed for entry in path.iterdir())
 
 
 @dataclass(slots=True)
@@ -265,7 +284,11 @@ class NodeDownloadManager:
         if (
             not preserve_dest
             and destination.exists()
-            and (not keep_partial or not destination.is_dir())
+            and (
+                not keep_partial
+                or not destination.is_dir()
+                or (kind == "engine" and not _resumable_engine_dir(destination, params))
+            )
         ):
             raise RPCError("conflict", "download output already exists")
         record = {
@@ -343,7 +366,7 @@ class NodeDownloadManager:
                     if completed is not None:
                         error = completed.get("error")
         except Exception as exc:
-            error = {"code": "download_failed", "message": type(exc).__name__}
+            error = {"code": "download_failed", "message": f"{type(exc).__name__}: {exc}"}
 
         if completed is not None and "result" in completed:
             result_bytes = completed["result"].get("bytes") or 0
@@ -379,7 +402,11 @@ class NodeDownloadManager:
             if (
                 started
                 and not download.preserve_destination
-                and (not download.keep_partial or checksum_failed)
+                and (
+                    not download.keep_partial
+                    or checksum_failed
+                    or (download.stop.is_set() and download.record["kind"] == "engine")
+                )
                 and (not error or error["message"] != "output_exists")
                 and download.destination.is_dir()
             ):

@@ -15,6 +15,7 @@ import (
 type Registry struct {
 	ModelError      *ApiError
 	Refreshing      bool
+	ScanIncomplete  bool
 	Models          []ModelAsset
 	Engines         []EngineAsset
 	DefaultEngine   string
@@ -64,6 +65,7 @@ type registryData struct {
 	settings        UserSettings
 	modelError      *ApiError
 	refreshing      bool
+	scanIncomplete  bool
 	models, engines []registryEntry
 	modelRoots      []string
 	resultsRoot     *string
@@ -104,6 +106,7 @@ func (s *Service) registry() registryData {
 	}
 	if scanned != nil {
 		data.modelError = assets.AssetsError
+		data.scanIncomplete = assets.AssetsError != nil
 		for _, model := range scanned.Models {
 			path, err := canonical(model.Path)
 			if err != nil || !filepath.IsAbs(path) {
@@ -148,6 +151,7 @@ func (s *Service) registry() registryData {
 			}
 		}
 		parseErr := json.Unmarshal(device.Snapshot, &snapshot)
+		data.scanIncomplete = len(device.Snapshot) == 0 || parseErr != nil || device.LastError != nil || assets.AssetsError != nil
 		if len(device.Snapshot) > 0 && parseErr != nil {
 			data.modelError = &ApiError{Code: "cli_error", Message: l10n.TR("core.registry.err.device_snapshot_unreadable")}
 		}
@@ -358,6 +362,7 @@ func (s *Service) buildRegistryFromData(data registryData) Registry {
 		Engines:         []EngineAsset{},
 		ModelError:      data.modelError,
 		Refreshing:      data.refreshing,
+		ScanIncomplete:  data.scanIncomplete,
 		TotalModelBytes: data.totalModelBytes,
 		DiskFreeBytes:   data.diskFreeBytes,
 		ModelRoots:      data.modelRoots,

@@ -9,6 +9,7 @@ import (
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/icons/reicon"
 	"inferyard/studio/internal/inferyard"
+	"inferyard/studio/internal/l10n"
 )
 
 func (s *viewState) renderRemoteDownloadsCard(c *ui.Context, node core.NodeSnapshot, downloads []core.RemoteDownloadTask) {
@@ -42,6 +43,9 @@ func (s *viewState) renderRemoteDownloadsCard(c *ui.Context, node core.NodeSnaps
 						if dl.State == "downloading" && dl.BytesPerSecond > 0 {
 							progressText += " · " + formatRate(dl.BytesPerSecond)
 						}
+						if label := remoteDownloadStageText(dl); label != "" {
+							progressText = label
+						}
 						ui.Text(c, progressText).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
 						studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Tight), func() {
 							if dl.State == "failed" {
@@ -71,13 +75,7 @@ func (s *viewState) renderRemoteDownloadsCard(c *ui.Context, node core.NodeSnaps
 						})
 					})
 					if dl.State == "failed" && dl.Error != nil {
-						errMsg := strings.TrimSpace(dl.Error.Message)
-						if errMsg == "" {
-							errMsg = strings.TrimSpace(dl.Error.Code)
-						}
-						if errMsg != "" {
-							ui.Text(c, errMsg).FontSize(t.Type.Caption).TextColor(stateColor(c, stateDanger))
-						}
+						ui.Text(c, remoteDownloadErrorText(dl.Error)).FontSize(t.Type.Caption).TextColor(stateColor(c, stateDanger))
 					}
 					progressBar(c, ratio, dl.Title)
 				})
@@ -306,4 +304,23 @@ func remoteDownloadSourceLabel(source string) string {
 		return "GitHub"
 	}
 	return source
+}
+
+func remoteDownloadErrorText(e *core.ApiError) string {
+	detail := strings.TrimSpace(e.Message)
+	reason, known := humanKnown(e.Code)
+	if !known {
+		return errorAnnouncement(e)
+	}
+	if detail == "" || detail == e.Code {
+		return reason
+	}
+	return l10n.TRf("nodes.lib.dl_error_detail", "reason", reason, "detail", detail)
+}
+
+func remoteDownloadStageText(dl core.RemoteDownloadTask) string {
+	if dl.TotalBytes > 0 || dl.DownloadedBytes > 0 || dl.State == "done" || dl.State == "failed" || dl.State == "cancelled" {
+		return ""
+	}
+	return downloadStageLabel(dl.Stage)
 }

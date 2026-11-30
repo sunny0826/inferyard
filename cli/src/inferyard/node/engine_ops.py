@@ -248,8 +248,11 @@ def delete_managed_engine_dir(target: Path, workspace: Path) -> dict | None:
     for root, directories, files in os.walk(resolved, followlinks=False):
         root_path = Path(root)
         in_venv = is_venv and (root_path == venv_root or root_path.is_relative_to(venv_root))
+        in_venv_packages = in_venv and bool(
+            {"site-packages", "dist-packages"} & set(root_path.relative_to(venv_root).parts)
+        )
         for name in (*directories, *files):
-            if name in SEALED_EVIDENCE_MARKERS:
+            if name in SEALED_EVIDENCE_MARKERS and not (name == "manifest.json" and in_venv_packages):
                 raise ValueError("asset_delete_protected_evidence")
             entry = root_path / name
             if not entry.is_symlink():

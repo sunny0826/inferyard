@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import os
+import sys
 
 from inferyard.application.types import CommandRequest, CommandResult
 
@@ -35,7 +37,9 @@ def execute(request: CommandRequest) -> tuple[int, CommandResult]:
     if request.command == "agent run":
         from inferyard.node.agent import run_agent
 
-        asyncio.run(run_agent(_state_dir(request), hubs=request.hubs))
+        if asyncio.run(run_agent(_state_dir(request), hubs=request.hubs)):
+            print("inferyard agent: restarting after CLI upgrade", file=sys.stderr, flush=True)
+            os.execv(sys.executable, [sys.executable, *sys.orig_argv[1:]])
         return 0, CommandResult(request.command, "stopped", "complete")
     from inferyard.node.autostart import AutostartManager, installation_marker
 

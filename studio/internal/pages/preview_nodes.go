@@ -91,8 +91,8 @@ func seedPreviewNodes(s *viewState) {
 			State:          core.EngineUpdateCheckReady,
 			UpdatableCount: 1,
 			Updates: map[string]core.EngineUpdateInfo{
-				"llama-cpp · b8500": {
-					Engine:           "llama-cpp · b8500",
+				"llama-cpp · b8500-cuda": {
+					Engine:           "llama-cpp · b8500-cuda",
 					Family:           "llama-cpp",
 					InstalledVersion: "b8500",
 					LatestVersion:    "b9000",

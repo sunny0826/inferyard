@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import json
+from contextvars import ContextVar
 import os
 import shutil
 import time
@@ -86,6 +88,19 @@ def _uses_managed_venv(params: dict) -> bool:
     )
 
 
+OWNED_UPGRADE: ContextVar[asyncio.Future | None] = ContextVar("owned_upgrade", default=None)
+_BLOCKED_DURING_UPGRADE = frozenset(
+    {
+        protocol.METHOD_NODE_CLI_UPGRADE,
+        protocol.METHOD_NODE_DOWNLOAD_START,
+        protocol.METHOD_JOB_START,
+        protocol.METHOD_SERVICE_START,
+        protocol.METHOD_NODE_ASSET_DELETE,
+        protocol.METHOD_WORKSPACE_CLEAN,
+    }
+)
+
+
 class NodeRPC:
     def __init__(
         self, state_dir: Path, supervisor, jobs, downloads: NodeDownloadManager | None = None
@@ -97,6 +112,8 @@ class NodeRPC:
         self.workspace.mkdir(parents=True, exist_ok=True)
         self.model_roots = ModelRoots(state_dir, self.workspace)
         self.downloads = downloads
+        self.restart_requested = False
+        self.upgrade_task: asyncio.Future | None = None
 
     def _download_manager(self) -> NodeDownloadManager:
         if self.downloads is None:
@@ -121,6 +138,9 @@ class NodeRPC:
             raise RPCError("operation_failed", str(exc) or type(exc).__name__) from exc
 
     async def _call(self, method: str, params: dict):
+        upgrading = self.upgrade_task is not None and not self.upgrade_task.done()
+        if method in _BLOCKED_DURING_UPGRADE and (upgrading or self.restart_requested):
+            raise RPCError("upgrade_in_progress", "CLI upgrade is in progress on this node")
         if method == protocol.METHOD_NODE_PING:
             return {
                 "ok": True,
@@ -146,8 +166,17 @@ class NodeRPC:
             return await self._device_check(params)
         if method == protocol.METHOD_NODE_ASSETS_SCAN:
             return await self._assets_scan(params)
-        if method == protocol.METHOD_NODE_ENGINE_INSTALL:
-            return await self._engine_install(params)
+        if method == protocol.METHOD_NODE_CLI_UPGRADE:
+            from inferyard.node.cli_upgrade import upgrade_cli
+
+            self._require_idle()
+            task = asyncio.ensure_future(
+                asyncio.to_thread(upgrade_cli, params, uv_path=self._joined_uv())
+            )
+            task.add_done_callback(self._upgrade_finished)
+            self.upgrade_task = task
+            OWNED_UPGRADE.set(task)
+            return await asyncio.shield(task)
         if method == protocol.METHOD_SERVICE_LIST:
             return {"services": self.supervisor.list()}
         if method == protocol.METHOD_SERVICE_START:
@@ -275,6 +304,26 @@ class NodeRPC:
                         item["delete_path"] = str(unit)
         return merged
 
+    def _upgrade_finished(self, task: asyncio.Future) -> None:
+        if not task.cancelled() and task.exception() is None:
+            self.restart_requested = True
+
+    def _joined_uv(self) -> str | None:
+        try:
+            config = json.loads((self.state_dir / "agent_config.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        return config.get("uv_path") if isinstance(config, dict) else None
+
+    def _require_idle(self) -> None:
+        if getattr(self.jobs, "has_active_jobs", lambda: False)():
+            raise RPCError("run_active", "benchmark run is active on this node")
+        busy = ("starting", "running", "stopping")
+        if any(r.get("status") in busy for r in self.supervisor.list()):
+            raise RPCError("run_active", "model service is running on this node")
+        if any(d.get("finished_at") is None for d in self._download_manager().list()):
+            raise RPCError("run_active", "download is active on this node")
+
     def _model_scan_roots(self, params: dict) -> list[Path]:
         if "models_roots" in params:
             return [Path(item) for item in params["models_roots"]]
@@ -359,16 +408,9 @@ class NodeRPC:
             uv_finder=cls._find_uv,
         )
 
-    async def _engine_install(self, params: dict) -> dict:
-        if params.get("upgrade") is True or params.get("replace_path") is not None:
-            raise ValueError("use node.download_start for engine upgrades")
-        out = params.get("out")
-        destination = Path(out) if out else _engine_destination(self.workspace, params)
-        return await asyncio.to_thread(self._install_engine, destination, params)
-
     @classmethod
     def _install_engine(
-        cls, destination: Path, params: dict, *, progress_stream: bool = False
+        cls, destination: Path, params: dict, *, progress_stream: bool
     ) -> dict:
         from inferyard.application.engine_prepare import execute
         from inferyard.application.types import CommandRequest
@@ -394,7 +436,10 @@ class NodeRPC:
         )
         code, result = execute(request)
         if code != 0:
-            raise RPCError("engine_install_failed", ",".join(result.limitations))
+            reason = ",".join(result.limitations) or "engine_install_failed"
+            details = result.details if isinstance(result.details, dict) else {}
+            cause = details.get("failure_cause")
+            raise RPCError(cause, reason) if cause else RPCError("engine_install_failed", reason)
         return asdict(result)
 
     def _managed_clean(self) -> dict:

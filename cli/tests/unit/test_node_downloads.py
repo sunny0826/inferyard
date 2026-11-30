@@ -124,6 +124,61 @@ def test_cancelling_stops_blocked_transfer_and_respects_resume(tmp_path, monkeyp
     asyncio.run(run())
 
 
+@pytest.mark.parametrize("resume", [False, True])
+def test_cancelling_engine_install_leaves_no_partial_directory(tmp_path, monkeypatch, resume):
+    monkeypatch.setattr(download_manager, "_WORKER", BLOCKING_WORKER)
+
+    async def run():
+        streaming = asyncio.Event()
+
+        async def sink(_event, data):
+            if data["download"]["downloaded_bytes"] == 4:
+                streaming.set()
+
+        manager = download_manager.NodeDownloadManager(tmp_path, tmp_path / "workspace", sink)
+        rpc = NodeRPC(tmp_path, None, None, downloads=manager)
+        try:
+            task = await rpc.call("node.download_start", {**ENGINE, "resume": resume})
+            await asyncio.wait_for(streaming.wait(), timeout=10)
+            cancelled = await rpc.call("node.download_cancel", {"task_id": task["task_id"]})
+            assert cancelled["state"] == "cancelled"
+            assert list((rpc.workspace / "engines").iterdir()) == []
+        finally:
+            await manager.close()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("existing", ["engine-prepare.json", "llama-server", "old.tar.gz.part"])
+def test_resumed_engine_install_refuses_a_directory_beyond_partials(tmp_path, existing):
+    rpc = NodeRPC(tmp_path, None, None)
+    done = rpc.workspace / "engines" / "llama-cpp-v1"
+    done.mkdir(parents=True)
+    (done / existing).write_text("x", encoding="utf-8")
+    (done / "llama-server.part").write_text("x", encoding="utf-8")
+    with pytest.raises(RPCError) as conflict:
+        rpc._download_manager().start({**ENGINE, "resume": True})
+    assert conflict.value.code == "conflict"
+    assert (done / existing).is_file()
+
+
+def test_resumed_engine_install_accepts_partial_only_directory(tmp_path):
+    rpc = NodeRPC(tmp_path, None, None)
+    partial = rpc.workspace / "engines" / "llama-cpp-v1"
+    partial.mkdir(parents=True)
+    (partial / "llama-server.part").write_text("x", encoding="utf-8")
+
+    async def run():
+        manager = rpc._download_manager()
+        try:
+            task = manager.start({**ENGINE, "resume": True})
+            assert task["state"] == "queued"
+        finally:
+            await manager.close()
+
+    asyncio.run(run())
+
+
 def test_agent_close_stops_download_and_queues_terminal_event(tmp_path, monkeypatch):
     monkeypatch.setattr(download_manager, "_WORKER", BLOCKING_WORKER)
     monkeypatch.setattr(
@@ -267,7 +322,7 @@ downloads._worker()
             await manager.close()
         task = manager.list()[0]
         assert task["state"] == "done", task["error"]
-        assert states == ["downloading", "preparing", "downloading", "preparing", "done"]
+        assert states == ["downloading", "preparing", "preparing", "preparing", "done"]
         assert (Path(task["out_path"]) / "installation.json").is_file()
 
     asyncio.run(run())

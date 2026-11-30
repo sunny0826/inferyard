@@ -147,7 +147,8 @@ func TestPairingApproveControlRPCAndRevoke(t *testing.T) {
 	}
 	if len(session.CandidateAddrs) == 0 || !strings.Contains(session.JoinScriptUnix, "inferyard join") ||
 		!strings.Contains(session.JoinScriptUnix, "0.13.6") || !strings.Contains(session.JoinScriptWin, "$Hubs") ||
-		!strings.Contains(session.JoinScriptWin, "0.13.6") {
+		!strings.Contains(session.JoinScriptWin, "0.13.6") ||
+		!strings.Contains(session.JoinScriptUnix, `export INFERYARD_UV="$UV"`) || !strings.Contains(session.JoinScriptWin, "$env:INFERYARD_UV = $Uv") {
 		t.Fatalf("incomplete join scripts")
 	}
 	response, err := http.Get(fmt.Sprintf("http://%s/join/%s", h.hub.HTTPJoinAddr(), session.Code))

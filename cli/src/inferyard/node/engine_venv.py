@@ -53,33 +53,43 @@ def install_managed_venv(
     if isinstance(proxy, str) and proxy:
         env["HTTPS_PROXY"] = env["HTTP_PROXY"] = proxy
     emitter = ProgressEmitter(enabled=progress_stream)
-    run_options = (
-        {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL} if progress_stream else {}
-    )
+
+    def run(cmd: list[str]) -> None:
+        try:
+            subprocess.run(
+                cmd,
+                check=True,
+                env=env,
+                stdout=subprocess.DEVNULL if progress_stream else None,
+                stderr=subprocess.PIPE if progress_stream else None,
+                text=True,
+            )
+        except subprocess.CalledProcessError as exc:
+            lines = (exc.stderr or "").strip().splitlines()
+            raise RPCError("engine_install_failed", lines[-1] if lines else f"exit {exc.returncode}") from exc
+
     wheels = [str(w) for w in (params.get("wheel_urls") or []) if w]
     pkgs = [str(p) for p in (params.get("packages") or []) if p]
     if not wheels and not pkgs:
         raise ValueError("managed_venv requires wheel_urls or packages")
 
-    emitter.update("preparing", 0)
+    emitter.update("creating_venv", 0)
     family = str(params.get("family") or "").strip()
     if upgrade:
         validate_managed_venv_target(destination, family)
     else:
         destination.mkdir(parents=True, exist_ok=True)
         py_ver = str(params.get("python") or "3.12")
-        subprocess.run(
-            [uv, "venv", "--python", py_ver, str(venv_dir)], check=True, env=env, **run_options
-        )
+        run([uv, "venv", "--python", py_ver, str(venv_dir)])
 
-    emitter.update("downloading", 0)
+    emitter.update("installing_packages", 0)
     cmd = [uv, "pip", "install"]
     if upgrade:
         cmd.append("--upgrade")
     cmd.extend(["--python", str(venv_py), *wheels, *pkgs])
-    subprocess.run(cmd, check=True, env=env, **run_options)
+    run(cmd)
 
-    emitter.update("preparing", 0)
+    emitter.update("registering_engine", 0)
     inst_path = destination / "installation.json"
     if not upgrade or not inst_path.is_file():
         code, result = init_execute(

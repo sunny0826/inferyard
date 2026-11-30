@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import suppress
 from pathlib import Path
 
 from inferyard.contracts import node_protocol as protocol
@@ -10,10 +11,13 @@ from inferyard.node.credentials import load_config
 from inferyard.node.download_manager import NodeDownloadManager
 from inferyard.node.job_runner import JobRunner
 from inferyard.node.join import node_hello, normalize_hubs, parse_hub
-from inferyard.node.rpc import NodeRPC, RPCError
+from inferyard.node.rpc import OWNED_UPGRADE, NodeRPC, RPCError
 from inferyard.node.service_supervisor import ServiceSupervisor
 from inferyard.node.tls import control_context
 from inferyard.node.tunnel import open_tunnel
+
+
+UPGRADE_REPLY_TIMEOUT = 10.0
 
 
 class NodeAgent:
@@ -41,6 +45,7 @@ class NodeAgent:
         self.tasks: set[asyncio.Task] = set()
         self.tunnels: set[asyncio.Task] = set()
         self.stopping = False
+        self.wake = asyncio.Event()
 
     def _track(self, coroutine, *, tunnel: bool = False) -> asyncio.Task:
         task = asyncio.create_task(coroutine)
@@ -92,7 +97,7 @@ class NodeAgent:
             while not self.pending_events.empty():
                 await self._send(self.pending_events.get_nowait())
             while not self.stopping:
-                line = await reader.readline()
+                line = await self._read_line(reader)
                 if not line:
                     break
                 frame = protocol.decode_ndjson_frame(line)
@@ -108,9 +113,32 @@ class NodeAgent:
                 task.cancel()
             await asyncio.gather(*self.tasks, return_exceptions=True)
             writer.close()
-            await writer.wait_closed()
+            with suppress(OSError, TimeoutError):
+                await asyncio.wait_for(writer.wait_closed(), 2)
+
+    async def _read_line(self, reader: asyncio.StreamReader) -> bytes:
+        read = asyncio.ensure_future(reader.readline())
+        wake = asyncio.ensure_future(self.wake.wait())
+        await asyncio.wait({read, wake}, return_when=asyncio.FIRST_COMPLETED)
+        wake.cancel()
+        if read.done():
+            return read.result()
+        read.cancel()
+        await asyncio.gather(read, return_exceptions=True)
+        return b""
 
     async def _answer(self, frame: dict) -> None:
+        try:
+            await self._reply(frame)
+        finally:
+            upgrade = OWNED_UPGRADE.get()
+            if upgrade is not None:
+                if not upgrade.done():
+                    upgrade.add_done_callback(self._restart_if_upgraded)
+                else:
+                    self._restart_if_upgraded(upgrade)
+
+    async def _reply(self, frame: dict) -> None:
         request_id = frame.get("id")
         try:
             if request_id is None or isinstance(request_id, (dict, list)):
@@ -129,7 +157,12 @@ class NodeAgent:
                 "error": {"code": "internal_error", "message": type(exc).__name__},
             }
         try:
-            await self._send(response)
+            if frame.get("method") == protocol.METHOD_NODE_CLI_UPGRADE:
+                await asyncio.wait_for(self._send(response), UPGRADE_REPLY_TIMEOUT)
+            else:
+                await self._send(response)
+        except TimeoutError:
+            return
         except ValueError as exc:
             fallback = {
                 "id": request_id,
@@ -142,6 +175,14 @@ class NodeAgent:
                 return
         except (ConnectionError, OSError):
             return
+
+    def _restart_if_upgraded(self, upgrade: asyncio.Future) -> None:
+        if upgrade.cancelled() or upgrade.exception() is not None:
+            return
+        self.stopping = True
+        self.wake.set()
+        if self.writer is not None:
+            self.writer.close()
 
     def _open_tunnel(self, hub: str, data: dict) -> None:
         try:
@@ -168,6 +209,9 @@ class NodeAgent:
         attempt = 0
         while not self.stopping:
             for hub in self.hubs:
+                upgrade = self.rpc.upgrade_task
+                if upgrade is not None and not upgrade.done():
+                    await asyncio.wait([upgrade])
                 if self.stopping:
                     break
                 try:
@@ -178,7 +222,8 @@ class NodeAgent:
                 if self.stopping:
                     break
                 delay = min(60.0, 0.25 * (2 ** min(attempt, 8)))
-                await asyncio.sleep(delay)
+                with suppress(TimeoutError):
+                    await asyncio.wait_for(self.wake.wait(), delay)
 
     async def close(self, *, stop_services: bool = False) -> None:
         self.stopping = True
@@ -197,9 +242,10 @@ class NodeAgent:
         await self.supervisor.close()
 
 
-async def run_agent(state_dir: Path, hubs=None) -> None:
+async def run_agent(state_dir: Path, hubs=None) -> bool:
     agent = NodeAgent(state_dir, hubs=hubs)
     try:
         await agent.run()
     finally:
         await agent.close()
+    return agent.rpc.restart_requested

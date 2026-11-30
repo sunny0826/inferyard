@@ -106,9 +106,7 @@ func (s *viewState) nodeCLIOutdated(node core.NodeSnapshot) bool {
 	if node.Record.NodeID == core.LocalNodeID {
 		return s.ready.CLI.Status == "outdated"
 	}
-	ver := strings.TrimPrefix(strings.TrimSpace(node.Record.CLIVersion), "v")
-	hubVer := strings.TrimPrefix(strings.TrimSpace(core.Version), "v")
-	return ver != "" && hubVer != "" && hubVer != "dev" && ver != hubVer
+	return core.NodeCLIOutdated(strings.TrimPrefix(node.Record.CLIVersion, "v"), strings.TrimPrefix(core.Version, "v"))
 }
 
 func (s *viewState) formatNodeAgo(c *ui.Context, ts time.Time) string {
@@ -312,6 +310,7 @@ func (s *viewState) renderNodeSwitcherRow(c *ui.Context, node core.NodeSnapshot,
 				if s.nodeCLIOutdated(node) && node.Record.CLIVersion != "" {
 					inlineBadge(c, "v"+strings.TrimPrefix(node.Record.CLIVersion, "v"), stateWarning, badgeOptions{Size: sizeSM})
 				}
+				s.nodeUpgradeButton(c, node)
 				if selected {
 					components.Icon(c, reicon.Check).Size(13, 13).Shrink(0).TextColor(t.Color.Accent).Role(ui.RoleNone)
 				}
