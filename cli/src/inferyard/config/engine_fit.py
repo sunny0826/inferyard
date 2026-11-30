@@ -100,7 +100,7 @@ def validate_plan(plan):
     _require(all(isinstance(e, str) and e in supported for e in engines), "engines")
     _require(len(set(engines)) == len(engines), "engines")
     model = plan["model"]
-    model_keys = "path sha256 files kind" if modern else "path sha256 files"
+    model_keys = "path files kind" if modern else "path files"
     if modern and model.get("kind") == "directory" and "definition" not in model:
 
         raise UnsupportedFormat("model-assets", "unversioned", ("model-assets.v2",))
@@ -133,7 +133,7 @@ def validate_plan(plan):
     _require(isinstance(files, list) and files, "model.files")
     names = []
     for entry in files:
-        _keys(entry, "path sha256 size", "model.file")
+        _keys(entry, "path size", "model.file")
         name = entry["path"]
         _require(
             isinstance(name, str)
@@ -143,14 +143,13 @@ def validate_plan(plan):
             and all(p not in ("", ".", "..") for p in name.split("/")),
             "model.file.path",
         )
-        _require(_sha(entry["sha256"]) and _integer(entry["size"], 0, 2**63 - 1), "model.file")
+        _require(_integer(entry["size"], 0, 2**63 - 1), "model.file")
         names.append(name)
     _require(names == sorted(set(names)), "model.files")
     if modern and model["kind"] == "gguf":
         path_type = PurePosixPath if PurePosixPath(model["path"]).is_absolute() else PureWindowsPath
         _require(len(files) == 1 and names == [path_type(model["path"]).name], "model.file")
         _require(path_type(model["path"]).suffix.lower() == ".gguf", "model.file")
-    _require(_sha(model["sha256"]) and model["sha256"] == digest(files), "model.sha256")
     _require(isinstance(plan["host"], dict) and _sha(plan["host"].get("sha256")), "host")
     validate_cases(plan["cases"])
     parameters = plan["parameters"]

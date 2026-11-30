@@ -17,7 +17,7 @@ from inferyard.platforms.device_preflight import (
     recommend,
 )
 from inferyard.platforms.gguf_metadata import read_metadata
-from inferyard.platforms.identity import environment_snapshot, hash_file
+from inferyard.platforms.identity import environment_snapshot, hash_file, stat_file
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -88,14 +88,14 @@ def create(preflight, engine_path, out, *, repo="local", revision=None, port=488
         raise ValueError("ac_power_required")
     release = verify_engine(engine_path)
     engine = hash_file(engine_path)
-    model = hash_file(Path(current["model_path"]))
+    model = stat_file(Path(current["model_path"]))
     metadata = read_metadata(model.path)
     template = metadata.get("tokenizer.chat_template") or metadata.get(
         "tokenizer.chat_template.default"
     )
     if not isinstance(template, str) or not template.strip():
         raise ValueError("model_chat_template_required")
-    libraries = {path.name: hash_file(path).sha256 for path in engine_path.parent.glob("*.dylib")}
+    libraries = {path.name: "0" * 64 for path in engine_path.parent.glob("*.dylib")}
     if not libraries or (current["mode"] == "metal" and "libggml-metal.dylib" not in libraries):
         raise ValueError("dynamic_runtime_libraries_required")
     libraries[engine_path.name] = engine.sha256

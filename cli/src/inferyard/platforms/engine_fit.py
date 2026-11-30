@@ -108,7 +108,7 @@ def _inventory(root):
 
 
 def model_manifest(path: Path, *, definition=None) -> dict:
-    """Hash a stable directory snapshot, following directory and file symlinks safely."""
+    """Record a stable directory stat snapshot without reading or hashing weight files."""
     try:
         path = Path(path)
         root = path.resolve(strict=True)
@@ -121,20 +121,19 @@ def model_manifest(path: Path, *, definition=None) -> dict:
             if definition != DEFINITION:
                 raise PreflightError("engine_fit_model_definition_unknown")
         before = inventory(root)
-        files = []
-        for relative, (_, target) in sorted(before.items()):
-            if stat.S_ISREG(target[2]):
-                digest, size = stable_file_digest(root / relative)
-                files.append({"path": relative, "sha256": digest, "size": size})
+        files = [
+            {"path": relative, "size": target[3]}
+            for relative, (_, target) in sorted(before.items())
+            if stat.S_ISREG(target[2])
+        ]
         if not files:
             raise PreflightError("engine_fit_model_directory_empty")
         after = inventory(root, frozen_paths=before) if definition else inventory(root)
         if before != after:
-            raise PreflightError("engine_fit_model_changed_during_hash")
+            raise PreflightError("engine_fit_model_changed_during_stat")
         return {
             **({"definition": definition} if definition else {}),
             "path": str(root),
-            "sha256": hashlib.sha256(json_bytes(files)).hexdigest(),
             "files": files,
         }
     except (OSError, ValueError, RuntimeError) as exc:

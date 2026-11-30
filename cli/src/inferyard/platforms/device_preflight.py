@@ -241,6 +241,8 @@ def recommend(hardware, models, *, model_loaded=False):
 
 def discover_models(roots, model_path=None):
     from inferyard.platforms.asset_scan import (
+        MODEL_SCAN_DEPTH,
+        _walk_bounded,
         inspect_gguf_entries,
         is_polystrata_auxiliary_gguf,
         parse_gguf_shard_filename,
@@ -254,15 +256,19 @@ def discover_models(roots, model_path=None):
             paths = sorted(target.parent.glob(f"{prefix}-*-of-{total:05d}.gguf")) or [target]
             return inspect_gguf_entries(paths, metadata_reader=read_metadata)
         return inspect_gguf_entries([target], metadata_reader=read_metadata)
-    paths = sorted(
-        {
-            p
-            for root in roots
-            for p in Path(root).rglob("*.gguf")
-            if not is_polystrata_auxiliary_gguf(p)
-        }
-    )
-    return inspect_gguf_entries(paths, metadata_reader=read_metadata)
+    found: set[Path] = set()
+    for root in roots:
+        try:
+            for _root_real, current_dir, entries in _walk_bounded(Path(root), MODEL_SCAN_DEPTH):
+                for entry in entries:
+                    if not entry.name.lower().endswith(".gguf"):
+                        continue
+                    candidate = current_dir / entry.name
+                    if not is_polystrata_auxiliary_gguf(candidate):
+                        found.add(candidate)
+        except OSError:
+            continue
+    return inspect_gguf_entries(sorted(found), metadata_reader=read_metadata)
 
 
 def platform_capabilities(system):

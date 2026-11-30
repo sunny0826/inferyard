@@ -131,75 +131,60 @@ func fileStatToken(path string) string {
 }
 
 func dirTreeManifestHash(root string) string {
-	h := sha256.New()
-	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			_, _ = fmt.Fprintf(h, "err|%s|%v\n", path, walkErr)
-			return nil
-		}
-		if path == root {
-			return nil
-		}
-		rel, relErr := filepath.Rel(root, path)
-		if relErr != nil {
-			rel = path
-		}
-		rel = filepath.ToSlash(rel)
-		if d.Type()&os.ModeSymlink != 0 {
-			target, _ := os.Readlink(path)
-			_, _ = fmt.Fprintf(h, "sym|%s|%s\n", rel, target)
-			if d.IsDir() {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if d.IsDir() {
-			_, _ = fmt.Fprintf(h, "dir|%s\n", rel)
-			return nil
-		}
-		info, err := d.Info()
-		if err != nil {
-			_, _ = fmt.Fprintf(h, "stat|%s|%v\n", rel, err)
-			return nil
-		}
-		_, _ = fmt.Fprintf(h, "file|%s|%d|%d\n", rel, info.Size(), info.ModTime().UnixNano())
-		return nil
-	})
-	return hex.EncodeToString(h.Sum(nil))
+	_, manifestHash, _ := inspectDirTree(root)
+	return manifestHash
 }
 
-func standardAssetDeleteFingerprint(kind, canonTarget string) string {
+func standardAssetDeleteSummary(kind, canonTarget string) (string, *int64) {
 	info, err := os.Lstat(canonTarget)
 	if err != nil {
-		return ""
+		return "", nil
 	}
 	var contentSig string
+	var sizePtr *int64
 	if info.IsDir() {
-		contentSig = fmt.Sprintf("%d|%s", reclaimableDiskBytes([]string{canonTarget}, nil), dirTreeManifestHash(canonTarget))
+		reclaimable, manifestHash, _ := inspectDirTree(canonTarget)
+		contentSig = fmt.Sprintf("%d|%s", reclaimable, manifestHash)
+		sizePtr = ptr(reclaimable)
 	} else {
-		contentSig = fmt.Sprintf("%d|%d|%d", reclaimableDiskBytes(nil, []string{canonTarget}), info.Size(), info.ModTime().UnixNano())
+		reclaimable := reclaimableDiskBytes(nil, []string{canonTarget})
+		contentSig = fmt.Sprintf("%d|%d|%d", reclaimable, info.Size(), info.ModTime().UnixNano())
+		if info.Mode().IsRegular() {
+			sizePtr = ptr(reclaimable)
+		}
 	}
 	raw := fmt.Sprintf("%s|%s|%t|%s", kind, canonTarget, info.IsDir(), contentSig)
 	sum := sha256.Sum256([]byte(raw))
-	return hex.EncodeToString(sum[:])
+	return hex.EncodeToString(sum[:]), sizePtr
 }
 
-func polystrataEngineDeleteFingerprint(installDir, canonInstPath string, migPlans []migratedPolystrataConfig) string {
+func standardAssetDeleteFingerprint(kind, canonTarget string) string {
+	fp, _ := standardAssetDeleteSummary(kind, canonTarget)
+	return fp
+}
+
+func polystrataEngineDeleteSummary(installDir, canonInstPath string, migPlans []migratedPolystrataConfig) (string, int64) {
+	reclaimable, manifestHash, _ := inspectDirTree(installDir)
 	info, err := os.Lstat(canonInstPath)
 	if err != nil {
-		return ""
+		return "", reclaimable
 	}
 	raw := fmt.Sprintf(
 		"%s|%s|%d|%d|%s|%s",
 		installDir,
 		canonInstPath,
-		reclaimableDiskBytes([]string{installDir}, nil),
+		reclaimable,
 		info.ModTime().UnixNano(),
-		dirTreeManifestHash(installDir),
+		manifestHash,
 		polystrataMigPlansDigest(migPlans),
 	)
 	sum := sha256.Sum256([]byte(raw))
-	return hex.EncodeToString(sum[:])
+	return hex.EncodeToString(sum[:]), reclaimable
+}
+
+func polystrataEngineDeleteFingerprint(installDir, canonInstPath string, migPlans []migratedPolystrataConfig) string {
+	fp, _ := polystrataEngineDeleteSummary(installDir, canonInstPath, migPlans)
+	return fp
 }
 
 func polystrataModelDeleteFingerprint(plan polystrataModelDeletePlan) string {
@@ -378,12 +363,13 @@ func (s *Service) inspectDeleteEngineAsset(u UserSettings, paths *BoundPaths, re
 				apiErr.Message = l10n.TRf("core.asset.err.migration_config_read_failed", "err", migErr.Error())
 				return AssetDeleteInfo{}, apiErr
 			}
+			fp, reclaimable := polystrataEngineDeleteSummary(installDir, eng.Path, migPlans)
 			return AssetDeleteInfo{
 				Kind:             "engine",
 				Name:             name,
 				TargetPath:       installDir,
-				Fingerprint:      polystrataEngineDeleteFingerprint(installDir, eng.Path, migPlans),
-				ReclaimableBytes: ptr(reclaimableDiskBytes([]string{installDir}, nil)),
+				Fingerprint:      fp,
+				ReclaimableBytes: ptr(reclaimable),
 				Scope:            "polystrata_engine",
 				KeepsModelData:   polystrataInstallKeepsExternalData(u, paths, wsEngines, eng.Path, installDir),
 			}, nil
@@ -394,19 +380,12 @@ func (s *Service) inspectDeleteEngineAsset(u UserSettings, paths *BoundPaths, re
 				target = resolveEngineDeleteTarget(eng.Path, canonWS, name, reg.Engines)
 			}
 		}
-		var sizePtr *int64
-		if info, err := os.Lstat(target); err == nil {
-			if info.IsDir() {
-				sizePtr = ptr(reclaimableDiskBytes([]string{target}, nil))
-			} else if info.Mode().IsRegular() {
-				sizePtr = ptr(reclaimableDiskBytes(nil, []string{target}))
-			}
-		}
+		fp, sizePtr := standardAssetDeleteSummary("engine", target)
 		return AssetDeleteInfo{
 			Kind:             "engine",
 			Name:             name,
 			TargetPath:       target,
-			Fingerprint:      standardAssetDeleteFingerprint("engine", target),
+			Fingerprint:      fp,
 			ReclaimableBytes: sizePtr,
 			Scope:            "standard",
 		}, nil
@@ -456,21 +435,20 @@ func (s *Service) inspectDeleteModelAsset(u UserSettings, paths *BoundPaths, reg
 			}
 			if tInfo, tErr := os.Lstat(target); tErr == nil {
 				targetIsDir = tInfo.IsDir()
-				if targetIsDir {
-					sizePtr = ptr(reclaimableDiskBytes([]string{target}, nil))
-				} else if tInfo.Mode().IsRegular() {
-					sizePtr = ptr(reclaimableDiskBytes(nil, []string{target}))
-				}
 			}
 		}
 		if isStandardModelProtectedByPolystrata(m.Path, target, targetIsDir, protectedDataDirs, prot) {
 			return AssetDeleteInfo{}, errAssetNotDeletable()
 		}
+		fp, computedSize := standardAssetDeleteSummary("model", target)
+		if computedSize != nil {
+			sizePtr = computedSize
+		}
 		return AssetDeleteInfo{
 			Kind:             "model",
 			Name:             name,
 			TargetPath:       target,
-			Fingerprint:      standardAssetDeleteFingerprint("model", target),
+			Fingerprint:      fp,
 			ReclaimableBytes: sizePtr,
 			Scope:            "standard",
 		}, nil

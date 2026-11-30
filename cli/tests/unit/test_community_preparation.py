@@ -109,3 +109,80 @@ def test_config_create_batches_multiple_bundles_without_model_sha256(
         assert cands[idx]["description"]["family"] == "llama-cpp"
         assert "content_sha256" not in cands[idx]["description"]["assets"]["model"]
         assert Path(cands[idx]["candidate"]).is_file()
+
+
+def test_bounded_model_discovery_and_engine_fit_skip_weight_hashing(tmp_path, capsys, monkeypatch):
+    import struct
+
+    import inferyard.platforms.engine_fit as fit_mod
+    from inferyard.node.report_export import iter_job_run_dirs
+    from inferyard.platforms.device_preflight import discover_models
+
+    def make_gguf(target: Path) -> None:
+        meta = {"general.architecture": "qwen3", "tokenizer.chat_template": "{{ messages }}"}
+        parts = [struct.pack("<4sIQQ", b"GGUF", 3, 1, len(meta))]
+        for k, v in meta.items():
+            kb, vb = k.encode("utf-8"), v.encode("utf-8")
+            parts.append(struct.pack("<Q", len(kb)) + kb + struct.pack("<IQ", 8, len(vb)) + vb)
+        parts.append(b"0" * 1024)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"".join(parts))
+
+    root = tmp_path / "models"
+    valid_gguf = root / "sub" / "valid.gguf"
+    make_gguf(valid_gguf)
+    make_gguf(root / "venv" / "ignored.gguf")
+    make_gguf(root / ".hidden" / "ignored.gguf")
+    make_gguf(root / "a" / "b" / "c" / "d" / "e" / "too_deep.gguf")
+
+    discovered = discover_models([root])
+    assert [Path(m["path"]).resolve() for m in discovered] == [valid_gguf.resolve()]
+
+    monkeypatch.setattr(
+        fit_mod,
+        "stable_file_digest",
+        lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("unexpected weight hash")),
+    )
+    monkeypatch.setattr(fit_mod, "host_identity", lambda: {"sha256": "a" * 64})
+    plan_gguf = tmp_path / "plan-gguf"
+    code, _ = invoke(
+        capsys, ["engine-fit", "plan", "--model", str(valid_gguf), "--out", str(plan_gguf)]
+    )
+    assert code == 0
+    saved_gguf = json.loads((plan_gguf / "plan.json").read_text(encoding="utf-8"))
+    assert "sha256" not in saved_gguf["model"]
+    assert "sha256" not in saved_gguf["model"]["files"][0]
+
+    dir_model = tmp_path / "dir-model"
+    dir_model.mkdir()
+    (dir_model / "config.json").write_text('{"model_type":"qwen3"}', encoding="utf-8")
+    (dir_model / "model.safetensors").write_bytes(b"0" * 2048)
+    plan_dir = tmp_path / "plan-dir"
+    code, _ = invoke(
+        capsys,
+        [
+            "engine-fit",
+            "plan",
+            "--model",
+            str(dir_model),
+            "--engines",
+            "mlx-lm",
+            "--out",
+            str(plan_dir),
+        ],
+    )
+    assert code == 0
+    saved_dir = json.loads((plan_dir / "plan.json").read_text(encoding="utf-8"))
+    assert "sha256" not in saved_dir["model"]
+
+    res_root = tmp_path / "results"
+    (res_root / "run-1").mkdir(parents=True)
+    (res_root / "run-1" / "inputs.json").write_text("{}", encoding="utf-8")
+    (res_root / "batch-1" / "runs" / "run-2").mkdir(parents=True)
+    (res_root / "batch-1" / "runs" / "run-2" / "inputs.json").write_text("{}", encoding="utf-8")
+    (res_root / "deep" / "x" / "y" / "z").mkdir(parents=True)
+    (res_root / "deep" / "x" / "y" / "z" / "inputs.json").write_text("{}", encoding="utf-8")
+    assert iter_job_run_dirs(res_root) == [
+        res_root / "batch-1" / "runs" / "run-2",
+        res_root / "run-1",
+    ]

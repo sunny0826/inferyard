@@ -16,7 +16,8 @@ def preflight_files(workspace):
         return []
     if not root.is_dir():
         raise PreparationError("workspace_artifact_unreadable")
-    return list(root.rglob("device-preflight.json"))
+    direct = root / "device-preflight.json"
+    return [*( [direct] if direct.exists() else [] ), *sorted(root.glob("*/device-preflight.json"))]
 
 
 def latest_preflight(workspace):

@@ -16,7 +16,7 @@ from inferyard.config.loader import load_config
 from inferyard.config.local_engines.inspection import describe as describe_candidate
 from inferyard.contracts.node_protocol import CANCEL_MARKER_FILENAME, EVENT_JOB_PROGRESS
 from inferyard.node.job_live_tail import LiveRunTailer, append_rolling_resources
-from inferyard.node.report_export import export_report
+from inferyard.node.report_export import export_report, iter_job_run_dirs
 from inferyard.node.service_probe import (
     allocate_port,
     find_binary_runtime_receipt,
@@ -234,14 +234,11 @@ def _build_temp_service_plan(candidate_toml: Path) -> dict:
 
 
 def _discover_latest_run_dir(results_root: Path, known: set[Path]) -> Path | None:
-    if not results_root.is_dir():
-        return None
-    candidates = {
-        p.parent
-        for marker in ("inputs.json", "events.jsonl")
-        for p in results_root.rglob(marker)
-        if p.parent not in known
-    }
+    candidates = [
+        p
+        for p in iter_job_run_dirs(results_root, markers=("inputs.json", "events.jsonl"))
+        if p not in known
+    ]
     if not candidates:
         return None
     return max(candidates, key=lambda d: d.stat().st_mtime_ns)

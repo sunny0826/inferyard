@@ -331,12 +331,16 @@ class NodeRPC:
                 if (raw_dir / "inputs.json").is_file() or (raw_dir / "manifest.json").is_file():
                     return [str(raw_dir)]
                 if raw_dir.is_dir():
-                    nested = [str(m.parent) for m in sorted(raw_dir.rglob("inputs.json"))]
+                    from inferyard.node.report_export import iter_job_run_dirs
+
+                    nested = [str(p) for p in iter_job_run_dirs(raw_dir)]
                     if nested:
                         return nested
         results_dir = self.state_dir / "jobs" / report_id / "results"
         if results_dir.is_dir():
-            return [str(m.parent) for m in sorted(results_dir.rglob("inputs.json"))]
+            from inferyard.node.report_export import iter_job_run_dirs
+
+            return [str(p) for p in iter_job_run_dirs(results_dir)]
         return []
 
     @staticmethod
