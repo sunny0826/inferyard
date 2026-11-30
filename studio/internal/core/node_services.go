@@ -23,7 +23,7 @@ func (s *Service) RecentNodeServices(nodeID string) []ServicePreset {
 	return out
 }
 
-// NodeServicePresetFor looks up a remembered preset for (nodeID, model, engine).
+// NodeServicePresetFor looks up the most recent preset for (nodeID, model, engine).
 func (s *Service) NodeServicePresetFor(nodeID, model, engine string) (ServicePreset, bool) {
 	model = strings.TrimSpace(model)
 	engine = strings.TrimSpace(engine)
@@ -36,6 +36,22 @@ func (s *Service) NodeServicePresetFor(nodeID, model, engine string) (ServicePre
 		}
 	}
 	return ServicePreset{}, false
+}
+
+// NodeServicePresetsFor returns all remembered presets (default and named) for (nodeID, model, engine).
+func (s *Service) NodeServicePresetsFor(nodeID, model, engine string) []ServicePreset {
+	model = strings.TrimSpace(model)
+	engine = strings.TrimSpace(engine)
+	if model == "" || engine == "" {
+		return nil
+	}
+	var out []ServicePreset
+	for _, p := range s.RecentNodeServices(nodeID) {
+		if p.Model == model && p.Engine == engine {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // SaveNodeServicePreset persists launch parameters scoped to nodeID.

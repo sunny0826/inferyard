@@ -12,9 +12,11 @@ import (
 )
 
 // ServicePreset remembers launch parameters for a (NodeID, Model, Engine) combination.
+// An optional PresetName allows saving multiple named profiles per (NodeID, Model, Engine).
 // Local presets keep NodeID empty on disk for backward compatibility.
 type ServicePreset struct {
 	NodeID        string   `json:"node_id,omitempty"`
+	PresetName    string   `json:"preset_name,omitempty"`
 	Model         string   `json:"model"`
 	Engine        string   `json:"engine"`
 	Port          int      `json:"port,omitempty"`
@@ -144,6 +146,62 @@ func startupSupportsLlamaFlags(family string) bool {
 	return f == "" || f == "llama-cpp"
 }
 
+func mergeExtraFlags(family string, args []string, extra []string) []string {
+	type replaceableSpec struct {
+		names     []string
+		canonical string
+	}
+	var specs []replaceableSpec
+	switch strings.TrimSpace(family) {
+	case "", "llama-cpp":
+		specs = []replaceableSpec{
+			{names: []string{"--flash-attn", "-fa"}, canonical: "-fa"},
+			{names: []string{"--cache-type-k", "-ctk"}, canonical: "-ctk"},
+			{names: []string{"--cache-type-v", "-ctv"}, canonical: "-ctv"},
+			{names: []string{"--parallel", "-np"}, canonical: "-np"},
+		}
+	case "vllm":
+		specs = []replaceableSpec{
+			{names: []string{"--gpu-memory-utilization"}, canonical: "--gpu-memory-utilization"},
+			{names: []string{"--tensor-parallel-size", "-tp"}, canonical: "--tensor-parallel-size"},
+			{names: []string{"--kv-cache-dtype"}, canonical: "--kv-cache-dtype"},
+			{names: []string{"--max-num-seqs"}, canonical: "--max-num-seqs"},
+		}
+	case "mlx-lm":
+		specs = []replaceableSpec{
+			{names: []string{"--max-tokens"}, canonical: "--max-tokens"},
+		}
+	}
+	var passthrough []string
+	for i := 0; i < len(extra); i++ {
+		tok := extra[i]
+		replaced := false
+		for _, sp := range specs {
+			for _, name := range sp.names {
+				if tok == name && i+1 < len(extra) {
+					args = replaceOrAppendFlag(args, sp.names, sp.canonical, extra[i+1])
+					i++
+					replaced = true
+					break
+				}
+				if strings.HasPrefix(tok, name+"=") {
+					val := strings.TrimPrefix(tok, name+"=")
+					args = replaceOrAppendFlag(args, sp.names, sp.canonical, val)
+					replaced = true
+					break
+				}
+			}
+			if replaced {
+				break
+			}
+		}
+		if !replaced {
+			passthrough = append(passthrough, tok)
+		}
+	}
+	return append(args, passthrough...)
+}
+
 func applyStandaloneArgs(startup Startup, req StandaloneStartRequest) Startup {
 	args := append([]string(nil), startup.Args...)
 	if startupSupportsLlamaFlags(startup.Family) {
@@ -155,7 +213,7 @@ func applyStandaloneArgs(startup Startup, req StandaloneStartRequest) Startup {
 		}
 	}
 	if cleaned, ok := sanitizeExtraArgs(req.ExtraArgs); ok && len(cleaned) > 0 {
-		args = append(args, cleaned...)
+		args = mergeExtraFlags(startup.Family, args, cleaned)
 	}
 	startup.Args = args
 	startup.EngineName = req.Engine
@@ -268,6 +326,10 @@ func (s *Service) ServicePresetFor(model, engine string) (ServicePreset, bool) {
 
 func normalizeServicePreset(preset ServicePreset) (ServicePreset, error) {
 	preset.NodeID = normalizePresetNodeID(preset.NodeID)
+	preset.PresetName = strings.TrimSpace(preset.PresetName)
+	if len([]rune(preset.PresetName)) > 64 || strings.ContainsRune(preset.PresetName, 0) {
+		return ServicePreset{}, Err("invalid_input")
+	}
 	preset.Model = strings.TrimSpace(preset.Model)
 	preset.Engine = strings.TrimSpace(preset.Engine)
 	if preset.Model == "" || preset.Engine == "" {
@@ -298,7 +360,7 @@ func normalizeServicePreset(preset ServicePreset) (ServicePreset, error) {
 	return preset, nil
 }
 
-// SaveServicePreset persists or updates launch parameters for a (NodeID, Model, Engine) combination.
+// SaveServicePreset persists or updates launch parameters for a (NodeID, Model, Engine, PresetName) combination.
 func (s *Service) SaveServicePreset(preset ServicePreset) error {
 	normalized, err := normalizeServicePreset(preset)
 	if err != nil {
@@ -313,7 +375,10 @@ func (s *Service) SaveServicePreset(preset ServicePreset) error {
 	updated := make([]ServicePreset, 0, len(existing)+1)
 	replaced := false
 	for _, item := range existing {
-		if normalizePresetNodeID(item.NodeID) == preset.NodeID && item.Model == preset.Model && item.Engine == preset.Engine {
+		if normalizePresetNodeID(item.NodeID) == preset.NodeID &&
+			item.Model == preset.Model &&
+			item.Engine == preset.Engine &&
+			strings.TrimSpace(item.PresetName) == preset.PresetName {
 			updated = append(updated, preset)
 			replaced = true
 		} else {

@@ -42,3 +42,54 @@ func TestServicePresetRejectsPlaintextCredentials(t *testing.T) {
 		t.Fatalf("expected StartStandalone engine_credentials_forbidden, got %+v", apiErr)
 	}
 }
+
+func TestNamedServicePresetsCoexistAndMergeVLLMFlags(t *testing.T) {
+	var calls atomic.Int32
+	s, _, model, engine := setupStandaloneTestService(t, true, &calls, nil)
+
+	if err := s.SaveServicePreset(ServicePreset{
+		Model:         model,
+		Engine:        engine,
+		ContextSize:   16384,
+		LastStartedAt: "2026-11-30T01:00:00Z",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveServicePreset(ServicePreset{
+		PresetName:    "64K Low-Mem",
+		Model:         model,
+		Engine:        engine,
+		ContextSize:   65536,
+		ExtraArgs:     []string{"-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0"},
+		LastStartedAt: "2026-11-30T02:00:00Z",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	all := s.NodeServicePresetsFor(LocalNodeID, model, engine)
+	if len(all) != 2 {
+		t.Fatalf("expected 2 presets (default + named), got %+v", all)
+	}
+
+	merged := applyStandaloneArgs(Startup{
+		Family: "vllm",
+		Args:   []string{"-m", "vllm.entrypoints.openai.api_server", "--gpu-memory-utilization", "0.20"},
+	}, StandaloneStartRequest{
+		Model:       model,
+		Engine:      engine,
+		ContextSize: 32768,
+		ExtraArgs:   []string{"--gpu-memory-utilization", "0.90", "--kv-cache-dtype", "fp8"},
+	})
+	count := 0
+	found90 := false
+	for i, arg := range merged.Args {
+		if arg == "--gpu-memory-utilization" {
+			count++
+			if i+1 < len(merged.Args) && merged.Args[i+1] == "0.90" {
+				found90 = true
+			}
+		}
+	}
+	if count != 1 || !found90 {
+		t.Fatalf("expected single replaced --gpu-memory-utilization 0.90, got %v", merged.Args)
+	}
+}

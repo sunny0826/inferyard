@@ -72,6 +72,7 @@ func (s *viewState) upsertActiveRecentServiceLocal(preset core.ServicePreset) {
 	}
 	nodeID := s.activeNodeID()
 	preset.NodeID = nodeID
+	preset.PresetName = strings.TrimSpace(preset.PresetName)
 	if s.nodes.recentServices == nil {
 		s.nodes.recentServices = map[string][]core.ServicePreset{}
 	}
@@ -79,7 +80,7 @@ func (s *viewState) upsertActiveRecentServiceLocal(preset core.ServicePreset) {
 	out := make([]core.ServicePreset, 0, len(existing)+1)
 	out = append(out, preset)
 	for _, item := range existing {
-		if item.Model == preset.Model && item.Engine == preset.Engine {
+		if item.Model == preset.Model && item.Engine == preset.Engine && strings.TrimSpace(item.PresetName) == preset.PresetName {
 			continue
 		}
 		out = append(out, item)
@@ -99,8 +100,8 @@ func (s *viewState) openServiceParamsDrawerForModel(model core.ModelAsset) {
 	s.serviceParams = serviceParamsDrawerState{
 		open:   true,
 		mode:   serviceParamsModeNew,
-		model:  modelName,
 		engine: engineName,
+		model:  modelName,
 	}
 	s.applyPresetForSelection(modelName, engineName)
 }

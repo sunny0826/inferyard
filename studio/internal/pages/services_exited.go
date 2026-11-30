@@ -344,8 +344,8 @@ func (s *viewState) recentServicesSection(c *ui.Context) {
 		}
 		budget := s.checkMemoryBudget(preset.Model, preset.Engine, ctxSize, preset.GPULayers)
 		memBlocked := budget.Known && !budget.Enough
-		cardEl, innerR := compactCard(c, ui.Column(c.Key("recent-svc-"+preset.Model+"-"+preset.Engine)).FillWidth().Gap(t.Density.Tight), t.Density.Stack)
-		if s.serviceParams.open && s.serviceParams.mode == serviceParamsModePreset && s.serviceParams.model == preset.Model && s.serviceParams.engine == preset.Engine {
+		cardEl, innerR := compactCard(c, ui.Column(c.Key("recent-svc-"+preset.Model+"-"+preset.Engine+"-"+preset.PresetName)).FillWidth().Gap(t.Density.Tight), t.Density.Stack)
+		if s.serviceParams.open && s.serviceParams.mode == serviceParamsModePreset && s.serviceParams.model == preset.Model && s.serviceParams.engine == preset.Engine && s.serviceParams.presetChoice == preset.PresetName {
 			cardEl.Border(1.5, t.Color.Accent)
 		}
 		cardEl.Children(func() {
@@ -355,6 +355,9 @@ func (s *viewState) recentServicesSection(c *ui.Context) {
 					ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 						ui.Text(c, preset.Model).Bold().FontSize(t.Type.Section).MinWidth(0).SingleLine()
 						s.enginePill(c, preset.Engine)
+						if strings.TrimSpace(preset.PresetName) != "" {
+							inlineBadge(c, preset.PresetName, stateNeutral, badgeOptions{Size: sizeSM, Style: badgeOutline})
+						}
 						if preset.LANAccess {
 							inlineBadge(c, tr(c, "services.card.badge.lan"), stateWarning, badgeOptions{Size: sizeSM})
 						}
