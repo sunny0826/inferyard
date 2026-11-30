@@ -87,8 +87,7 @@ def resolve_max_tokens(bundle: dict, context_size: int, reasoning_mode: str = "o
     hints = effective_execution_hints(bundle)
     has_svg = any(case.get("category") == "svg" for case in bundle.get("cases", ()))
     if reasoning_mode == "on":
-        reasoning_hints = hints.get("reasoning_max_tokens") or {}
-        default_tokens = reasoning_hints.get("medium") or (8192 if has_svg else 4096)
+        default_tokens = hints.get("reasoning_max_tokens") or (8192 if has_svg else 4096)
     else:
         default_tokens = hints.get("default_max_tokens") or (4096 if has_svg else 512)
     headroom = min(256, context_size // 2)

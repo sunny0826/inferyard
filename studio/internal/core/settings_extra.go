@@ -134,7 +134,7 @@ func (s *Service) FontSize() string {
 
 func isAllowedSettingKey(k string, pathsBound bool) bool {
 	switch k {
-	case "download_source", "download_proxy", "theme", "accent", "font_size", "language", "reasoning_effort", "reasoning_mode", "minimize_to_tray", "keep_services_on_quit":
+	case "download_source", "download_proxy", "theme", "accent", "font_size", "language", "reasoning_mode", "minimize_to_tray", "keep_services_on_quit":
 		return true
 	case "inferyard_path", "workspace_root", "extra_models_roots":
 		return !pathsBound
@@ -150,33 +150,6 @@ func NormalizeLanguage(mode string) string {
 // Language returns the normalized persisted UI language preference without probing the CLI.
 func (s *Service) Language() string {
 	return NormalizeLanguage(s.userSettings().Language)
-}
-
-func ParseReasoningEffort(raw string) (string, bool) {
-	switch strings.TrimSpace(raw) {
-	case "", ReasoningEffortNone:
-		return ReasoningEffortNone, true
-	case ReasoningEffortLow:
-		return ReasoningEffortLow, true
-	case ReasoningEffortMedium:
-		return ReasoningEffortMedium, true
-	case ReasoningEffortHigh:
-		return ReasoningEffortHigh, true
-	default:
-		return "", false
-	}
-}
-
-func NormalizeReasoningEffort(raw string) string {
-	if normalized, ok := ParseReasoningEffort(raw); ok {
-		return normalized
-	}
-	return ReasoningEffortNone
-}
-
-// ReasoningEffort returns the normalized persisted benchmark reasoning effort without probing the CLI.
-func (s *Service) ReasoningEffort() string {
-	return NormalizeReasoningEffort(s.userSettings().ReasoningEffort)
 }
 
 func ParseReasoningMode(raw string) (string, bool) {
@@ -342,21 +315,6 @@ func (s *Service) applySettingsPatchExtra(u *UserSettings, key string, raw json.
 			return true, Err("invalid_request")
 		}
 		u.Language = normalized
-		return true, nil
-	case "reasoning_effort":
-		var effort *string
-		if json.Unmarshal(raw, &effort) != nil {
-			return true, Err("invalid_request")
-		}
-		if effort == nil {
-			u.ReasoningEffort = ReasoningEffortNone
-			return true, nil
-		}
-		normalized, ok := ParseReasoningEffort(*effort)
-		if !ok {
-			return true, Err("invalid_request")
-		}
-		u.ReasoningEffort = normalized
 		return true, nil
 	case "reasoning_mode":
 		var mode *string

@@ -128,7 +128,6 @@ class CommandRequest:
     results_root: Path | None = None
     reports_root: Path | None = None
     prompt_cache: str | None = None
-    reasoning_effort: str | None = None
     reasoning_mode: str | None = None
     hubs: list[str] | None = None
     code: str | None = None

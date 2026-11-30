@@ -77,10 +77,9 @@ type CandidateConditions struct {
 }
 
 type CandidateGeneration struct {
-	MaxTokens       int64   `json:"max_tokens"`
-	Temperature     float64 `json:"temperature"`
-	ReasoningEffort string  `json:"reasoning_effort,omitempty"`
-	ReasoningMode   string  `json:"reasoning_mode,omitempty"`
+	MaxTokens     int64   `json:"max_tokens"`
+	Temperature   float64 `json:"temperature"`
+	ReasoningMode string  `json:"reasoning_mode,omitempty"`
 }
 
 var candidateDigest = regexp.MustCompile(`^[a-f0-9]{64}$`)
@@ -329,27 +328,14 @@ func validCandidateParameters(fields map[string]json.RawMessage, local bool, fam
 		if *temperature != 0 || *maxTokens > 8192 || *contextSize > maxCtx {
 			return false
 		}
-		if family == PolystrataFamily {
-			genFields, ok := candidateObject(fields["generation"], []string{"temperature", "max_tokens"}, []string{"reasoning_effort"})
-			if !ok {
+		genFields, ok := candidateObject(fields["generation"], []string{"temperature", "max_tokens"}, []string{"reasoning_mode"})
+		if !ok {
+			return false
+		}
+		if rawMode, has := genFields["reasoning_mode"]; has {
+			var mode string
+			if json.Unmarshal(rawMode, &mode) != nil || !slices.Contains([]string{"off", "on"}, mode) {
 				return false
-			}
-			if rawEffort, has := genFields["reasoning_effort"]; has {
-				var effort string
-				if json.Unmarshal(rawEffort, &effort) != nil || !slices.Contains([]string{"none", "low", "medium", "high"}, effort) {
-					return false
-				}
-			}
-		} else {
-			genFields, ok := candidateObject(fields["generation"], []string{"temperature", "max_tokens"}, []string{"reasoning_mode"})
-			if !ok {
-				return false
-			}
-			if rawMode, has := genFields["reasoning_mode"]; has {
-				var mode string
-				if json.Unmarshal(rawMode, &mode) != nil || !slices.Contains([]string{"off", "on"}, mode) {
-					return false
-				}
 			}
 		}
 	}

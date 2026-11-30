@@ -92,12 +92,7 @@ func (s *viewState) localCandidateRequest(bundles []string, reused *core.EngineS
 	if e == nil {
 		return nil
 	}
-	request := &core.LocalCandidateRequest{ModelName: s.model, EngineName: s.engine, Bundles: bundles}
-	if e.Family == "polystrata" {
-		request.ReasoningEffort = s.effectiveReasoningEffort()
-	} else {
-		request.ReasoningMode = s.effectiveReasoningMode()
-	}
+	request := &core.LocalCandidateRequest{ModelName: s.model, EngineName: s.engine, Bundles: bundles, ReasoningMode: s.effectiveReasoningMode()}
 	if e.Family == "lmstudio" {
 		request.ServicePID, _ = strconv.ParseInt(s.localPID, 10, 64)
 		request.Endpoint = s.localEndpoint

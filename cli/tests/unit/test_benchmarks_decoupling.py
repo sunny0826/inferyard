@@ -33,7 +33,7 @@ def _custom_bundle(bundle_id: str = "en-custom-v1") -> dict:
         },
         "execution_hints": {
             "default_max_tokens": 1024,
-            "reasoning_max_tokens": {"low": 1536, "medium": 3072, "high": 4096},
+            "reasoning_max_tokens": 3072,
         },
         "answer_policy": {
             "instruction_newlines": "crlf_to_lf",

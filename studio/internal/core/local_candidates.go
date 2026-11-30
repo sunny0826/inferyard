@@ -18,7 +18,6 @@ type LocalCandidateRequest struct {
 	Bundles               []string
 	ServicePID            int64
 	Endpoint              string
-	ReasoningEffort       string
 	ReasoningMode         string
 }
 
@@ -94,18 +93,6 @@ func (s *Service) PrepareLocalCandidates(ctx context.Context, req LocalCandidate
 	results := s.resultsRoot(u)
 	if workspace == nil || results == nil || len(req.Bundles) < 1 {
 		return nil, Err("invalid_request")
-	}
-	rawEffort := strings.TrimSpace(req.ReasoningEffort)
-	if rawEffort == "" {
-		rawEffort = strings.TrimSpace(u.ReasoningEffort)
-	}
-	var normalizedEffort string
-	if rawEffort != "" {
-		var ok bool
-		normalizedEffort, ok = ParseReasoningEffort(rawEffort)
-		if !ok {
-			return nil, Err("invalid_request")
-		}
 	}
 	rawMode := strings.TrimSpace(req.ReasoningMode)
 	if rawMode == "" {
@@ -221,9 +208,7 @@ func (s *Service) PrepareLocalCandidates(ctx context.Context, req LocalCandidate
 	for _, target := range targets {
 		args = append(args, "--bundle", target.bundlePath, "--out", target.outputDir)
 	}
-	if family == "polystrata" && normalizedEffort != "" && normalizedEffort != ReasoningEffortNone {
-		args = append(args, "--reasoning-effort", normalizedEffort)
-	} else if family != "polystrata" && normalizedMode != "" {
+	if normalizedMode != "" {
 		args = append(args, "--reasoning-mode", normalizedMode)
 	}
 	if req.ServicePID > 0 {

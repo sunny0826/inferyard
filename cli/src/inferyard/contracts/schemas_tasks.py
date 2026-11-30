@@ -94,15 +94,11 @@ BUNDLE_METADATA = obj(
     required=[],
 )
 POSITIVE_INT = {"type": "integer", "minimum": 1}
-REASONING_MAX_TOKENS = obj(
-    {"low": POSITIVE_INT, "medium": POSITIVE_INT, "high": POSITIVE_INT},
-    required=[],
-)
 EXECUTION_HINTS = obj(
     {
         "profile": LABEL,
         "default_max_tokens": POSITIVE_INT,
-        "reasoning_max_tokens": REASONING_MAX_TOKENS,
+        "reasoning_max_tokens": POSITIVE_INT,
     },
     required=[],
 )

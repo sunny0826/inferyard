@@ -234,11 +234,11 @@ func TestPolystrataRealLifecycle(t *testing.T) {
 	}
 	waitManagedServiceStopped(t, service, started.ServiceID, 45*time.Second)
 
-	// Stage 3: Studio Local Benchmark flow (with reasoning_effort=low) -> CreateReport -> ReportIndex.
+	// Stage 3: Studio Local Benchmark flow (with reasoning_mode=on) -> CreateReport -> ReportIndex.
 	if _, apiErr := service.UpdateSettings(map[string]json.RawMessage{
-		"reasoning_effort": mustJSON(core.ReasoningEffortLow),
+		"reasoning_mode": mustJSON(core.ReasoningModeOn),
 	}); apiErr != nil {
-		t.Fatalf("UpdateSettings(reasoning_effort): %+v", apiErr)
+		t.Fatalf("UpdateSettings(reasoning_mode): %+v", apiErr)
 	}
 	candidates, apiErr := service.PrepareLocalCandidates(ctx, core.LocalCandidateRequest{
 		ModelName:  modelAsset.Name,

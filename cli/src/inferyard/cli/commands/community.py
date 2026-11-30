@@ -69,14 +69,9 @@ def add_commands(commands):
         help="llama-cpp only: freeze engine.tuning.prompt_cache and send cache_prompt=false",
     )
     create.add_argument(
-        "--reasoning-effort",
-        choices=("none", "low", "medium", "high"),
-        help="polystrata only: freeze generation.reasoning_effort",
-    )
-    create.add_argument(
         "--reasoning-mode",
         choices=("off", "on"),
-        help="non-polystrata engines: freeze generation.reasoning_mode (off or on)",
+        help="freeze generation.reasoning_mode (off or on)",
     )
     create.add_argument("--service-pid", dest="server_pid", type=int)
     create.add_argument(

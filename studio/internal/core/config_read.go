@@ -79,13 +79,13 @@ func readConfigWithEndpoint(path string) (string, string, string, int64, int64, 
 	return path, root, bundleName, pid, ticks, nil
 }
 
-func readConfigReasoning(configPath string) (string, string) {
+func readConfigReasoning(configPath string) string {
 	raw, err := os.ReadFile(configPath)
 	if err != nil {
-		return "", ""
+		return ""
 	}
 	section := ""
-	var effort, mode string
+	var mode string
 	for _, line := range strings.Split(string(raw), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {
@@ -106,39 +106,28 @@ func readConfigReasoning(configPath string) (string, string) {
 		if json.Unmarshal([]byte(strings.TrimSpace(v)), &val) != nil {
 			continue
 		}
-		switch strings.TrimSpace(k) {
-		case "reasoning_effort":
-			if parsed, ok := ParseReasoningEffort(val); ok {
-				effort = parsed
-			}
-		case "reasoning_mode":
+		if strings.TrimSpace(k) == "reasoning_mode" {
 			if parsed, ok := ParseReasoningMode(val); ok {
 				mode = parsed
 			}
 		}
 	}
-	return effort, mode
+	return mode
 }
 
-func readFrozenReasoning(runDir string) (string, string) {
+func readFrozenReasoning(runDir string) string {
 	raw, err := os.ReadFile(filepath.Join(runDir, "inputs.json"))
 	if err != nil {
-		return "", ""
+		return ""
 	}
 	gen := obj(payload(raw, "config")["generation"])
 	if gen == nil {
-		return "", ""
-	}
-	var effort, mode string
-	if rawEffort := str(text(gen["reasoning_effort"])); rawEffort != "" {
-		if parsed, ok := ParseReasoningEffort(rawEffort); ok {
-			effort = parsed
-		}
+		return ""
 	}
 	if rawMode := str(text(gen["reasoning_mode"])); rawMode != "" {
 		if parsed, ok := ParseReasoningMode(rawMode); ok {
-			mode = parsed
+			return parsed
 		}
 	}
-	return effort, mode
+	return ""
 }
