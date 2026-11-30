@@ -11,7 +11,7 @@ from inferyard.node.credentials import load_config
 from inferyard.node.download_manager import NodeDownloadManager
 from inferyard.node.job_runner import JobRunner
 from inferyard.node.join import node_hello, normalize_hubs, parse_hub
-from inferyard.node.rpc import NodeRPC, RPCError
+from inferyard.node.rpc import OWNED_UPGRADE, NodeRPC, RPCError
 from inferyard.node.service_supervisor import ServiceSupervisor
 from inferyard.node.tls import control_context
 from inferyard.node.tunnel import open_tunnel
@@ -128,16 +128,15 @@ class NodeAgent:
         return b""
 
     async def _answer(self, frame: dict) -> None:
-        before = self.rpc.upgrade_task
         try:
             await self._reply(frame)
         finally:
-            upgrade = self.rpc.upgrade_task
-            if frame.get("method") == protocol.METHOD_NODE_CLI_UPGRADE and upgrade is not before:
-                if upgrade is not None and not upgrade.done():
-                    upgrade.add_done_callback(lambda _t: self._restart_if_upgraded())
+            upgrade = OWNED_UPGRADE.get()
+            if upgrade is not None:
+                if not upgrade.done():
+                    upgrade.add_done_callback(self._restart_if_upgraded)
                 else:
-                    self._restart_if_upgraded()
+                    self._restart_if_upgraded(upgrade)
 
     async def _reply(self, frame: dict) -> None:
         request_id = frame.get("id")
@@ -177,8 +176,8 @@ class NodeAgent:
         except (ConnectionError, OSError):
             return
 
-    def _restart_if_upgraded(self) -> None:
-        if not self.rpc.restart_requested:
+    def _restart_if_upgraded(self, upgrade: asyncio.Future) -> None:
+        if upgrade.cancelled() or upgrade.exception() is not None:
             return
         self.stopping = True
         self.wake.set()

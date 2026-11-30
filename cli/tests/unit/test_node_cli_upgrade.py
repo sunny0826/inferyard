@@ -277,7 +277,7 @@ def test_agent_waits_for_a_pending_upgrade_before_reconnecting(tmp_path, monkeyp
         upgrade = loop.create_future()
         agent.rpc.upgrade_task = upgrade
         upgrade.add_done_callback(agent.rpc._upgrade_finished)
-        upgrade.add_done_callback(lambda _t: agent._restart_if_upgraded())
+        upgrade.add_done_callback(agent._restart_if_upgraded)
         runner = asyncio.ensure_future(agent.run())
         await asyncio.sleep(0.05)
         assert connects == []
@@ -340,6 +340,56 @@ def test_agent_restarts_when_the_upgrade_reply_stalls(tmp_path, monkeypatch):
                 agent._answer({"id": "1", "method": "node.cli_upgrade", "params": {"version": "0.0.28"}}), 5
             )
             assert agent.stopping and agent.wake.is_set()
+        finally:
+            await agent.close()
+
+    asyncio.run(run())
+
+
+def test_failed_request_does_not_restart_for_a_later_successful_retry(tmp_path, monkeypatch):
+    import threading
+
+    monkeypatch.setattr("inferyard.node.agent.load_config", lambda _: {"hub_addrs": ["localhost:1"]})
+    outcomes = iter(["fail", "ok"])
+    release_retry = threading.Event()
+
+    def upgrade(params, **_k):
+        if next(outcomes) == "fail":
+            raise RPCError("cli_upgrade_failed", "boom")
+        release_retry.wait(5)
+        return {"state": "restarting", "version": params["version"]}
+
+    monkeypatch.setattr(cli_upgrade, "upgrade_cli", upgrade)
+
+    async def run():
+        agent = NodeAgent(tmp_path)
+        sent = []
+        first_reply_blocked = asyncio.Event()
+        unblock_first = asyncio.Event()
+
+        async def send(frame):
+            if frame["id"] == "1":
+                first_reply_blocked.set()
+                await unblock_first.wait()
+            assert not agent.stopping, f"restarted before reply {frame['id']}"
+            sent.append(frame)
+
+        agent._send = send
+        try:
+            first = asyncio.ensure_future(
+                agent._answer({"id": "1", "method": "node.cli_upgrade", "params": {"version": "0.0.28"}})
+            )
+            await first_reply_blocked.wait()
+            retry = asyncio.ensure_future(
+                agent._answer({"id": "2", "method": "node.cli_upgrade", "params": {"version": "0.0.28"}})
+            )
+            await asyncio.sleep(0.05)
+            unblock_first.set()
+            await first
+            assert not agent.stopping
+            release_retry.set()
+            await retry
+            assert [f["id"] for f in sent] == ["1", "2"] and sent[1]["ok"] and agent.stopping
         finally:
             await agent.close()
 

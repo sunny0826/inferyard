@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from contextvars import ContextVar
 import os
 import shutil
 import time
@@ -87,6 +88,7 @@ def _uses_managed_venv(params: dict) -> bool:
     )
 
 
+OWNED_UPGRADE: ContextVar[asyncio.Future | None] = ContextVar("owned_upgrade", default=None)
 _BLOCKED_DURING_UPGRADE = frozenset(
     {
         protocol.METHOD_NODE_CLI_UPGRADE,
@@ -173,6 +175,7 @@ class NodeRPC:
             )
             task.add_done_callback(self._upgrade_finished)
             self.upgrade_task = task
+            OWNED_UPGRADE.set(task)
             return await asyncio.shield(task)
         if method == protocol.METHOD_SERVICE_LIST:
             return {"services": self.supervisor.list()}
