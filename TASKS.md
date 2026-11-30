@@ -14,6 +14,7 @@
 5. 启动命令取进程实际 `Startup.Path + Args`，不反向拼装。
 6. 内存剔除按单服务独占口径（批次开跑前会停掉其他服务）。
 7. 片 1 不做第一轮、推荐卡、远端节点、硬件变化检测；速度下限仅存储与展示。
+8. MLX-LM 的 standalone 启动不传上下文长度（`cli/src/inferyard/config/local_engines/launch.py`），上下文轴无实际效果；PRD 约束不改 CLI，片 1 sweep 只支持 llama.cpp 与 vLLM。
 
 ## 任务（每条附单测，完成门禁 `mise run test:studio`）
 

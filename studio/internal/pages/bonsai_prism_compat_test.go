@@ -15,16 +15,16 @@ func TestPrismOnlyGGUFRejectsUpstreamAndLMStudioAndReconcilesToPrism(t *testing.
 	prism := core.EngineAsset{Name: "llama-cpp-prism · llama-server", Family: "llama-cpp", Version: "prism-b12232-f702476", Distribution: "PrismML"}
 
 	for _, m := range []core.ModelAsset{ptq1, pq2} {
-		if compatibleStandaloneEngine(m, upstream) || compatibleBenchmarkEngine(m, upstream) {
+		if core.CompatibleStandaloneEngine(m, upstream) || compatibleBenchmarkEngine(m, upstream) {
 			t.Fatalf("expected upstream ggml-org llama.cpp to reject %s", m.Name)
 		}
-		if compatibleStandaloneEngine(m, lmstudio) || compatibleBenchmarkEngine(m, lmstudio) {
+		if core.CompatibleStandaloneEngine(m, lmstudio) || compatibleBenchmarkEngine(m, lmstudio) {
 			t.Fatalf("expected lmstudio to reject %s", m.Name)
 		}
-		if compatibleStandaloneEngine(m, polystrata) || compatibleBenchmarkEngine(m, polystrata) {
+		if core.CompatibleStandaloneEngine(m, polystrata) || compatibleBenchmarkEngine(m, polystrata) {
 			t.Fatalf("expected polystrata to reject %s even when Architecture=%q", m.Name, m.Architecture)
 		}
-		if !compatibleStandaloneEngine(m, prism) || !compatibleBenchmarkEngine(m, prism) {
+		if !core.CompatibleStandaloneEngine(m, prism) || !compatibleBenchmarkEngine(m, prism) {
 			t.Fatalf("expected PrismML llama.cpp to accept %s", m.Name)
 		}
 	}

@@ -15,6 +15,7 @@ const (
 	SweepItemExcluded = "excluded"
 
 	SweepExcludeInvalidCombo   = "invalid_combo"
+	SweepExcludeIncompatible   = "format_incompatible"
 	SweepExcludeContextLimit   = "context_exceeds_model"
 	SweepExcludeMemoryExceeded = "memory_exceeded"
 )
@@ -53,10 +54,26 @@ func SweepAxesForFamily(family string) []RunParamField {
 		return []RunParamField{SweepAxisContextSize, RunParamGPULayers, RunParamThreads, RunParamFlashAttn, RunParamKVCacheType}
 	case family == "vllm":
 		return []RunParamField{SweepAxisContextSize, RunParamGPUMemoryUtil, RunParamKVCacheDtype}
-	case family == "mlx-lm":
-		return []RunParamField{SweepAxisContextSize}
 	}
 	return nil
+}
+
+// sweepValueKey canonicalizes a valid candidate so "04" and "4" count as one value.
+func sweepValueKey(field RunParamField, v string) string {
+	if field == RunParamGPUMemoryUtil {
+		f, _ := strconv.ParseFloat(v, 64)
+		return strconv.FormatFloat(f, 'f', -1, 64)
+	}
+	if n, err := strconv.ParseInt(v, 10, 64); err == nil {
+		return strconv.FormatInt(n, 10)
+	}
+	return v
+}
+
+func isFloatCacheType(v string) bool { return v == "f32" || v == "f16" || v == "bf16" }
+
+func lastFlagValue(args []string, spec runParamSpec) (string, bool) {
+	return effectiveRunParamValue(collectRunParamSpans(args, []runParamSpec{spec})[spec.key])
 }
 
 func validSweepValue(field RunParamField, v string) bool {
@@ -78,7 +95,7 @@ func validSweepValue(field RunParamField, v string) bool {
 		f, err := strconv.ParseFloat(v, 64)
 		return err == nil && f > 0 && f <= 1
 	case RunParamKVCacheDtype:
-		return v != "" && !strings.ContainsAny(v, " \t=")
+		return v != "" && strings.Trim(v, "abcdefghijklmnopqrstuvwxyz0123456789_") == ""
 	}
 	return false
 }
@@ -109,6 +126,9 @@ func validateSweepAxes(family string, axes []SweepAxis) (int, *ApiError) {
 	if len(allowed) == 0 {
 		return 0, Err("sweep_engine_unsupported")
 	}
+	if len(axes) == 0 {
+		return 0, Err("invalid_input")
+	}
 	total, seen := 1, map[RunParamField]bool{}
 	for _, axis := range axes {
 		if !slices.Contains(allowed, axis.Field) || seen[axis.Field] || len(axis.Values) == 0 {
@@ -117,10 +137,10 @@ func validateSweepAxes(family string, axes []SweepAxis) (int, *ApiError) {
 		seen[axis.Field] = true
 		uniq := map[string]bool{}
 		for _, v := range axis.Values {
-			if !validSweepValue(axis.Field, v) || uniq[v] {
+			if !validSweepValue(axis.Field, v) || uniq[sweepValueKey(axis.Field, v)] {
 				return 0, Err("invalid_input")
 			}
-			uniq[v] = true
+			uniq[sweepValueKey(axis.Field, v)] = true
 		}
 		total *= len(axis.Values)
 		if total > SweepMaxItems {
@@ -160,8 +180,13 @@ func BuildSweepItems(family string, base StandaloneStartRequest, axes []SweepAxi
 		}
 		p = p.DropShadowedFlags(family, changed...)
 		item := SweepPlanItem{Index: i, Values: values, Params: p, Request: p.Apply(family, base), Status: SweepItemPending}
+		if apiErr := validateStandaloneStartRequest(item.Request); apiErr != nil {
+			return nil, apiErr
+		}
+		cacheV, _ := lastFlagValue(item.Request.ExtraArgs, cacheVSpec)
+		flash, _ := lastFlagValue(item.Request.ExtraArgs, flashAttnSpec)
 		switch {
-		case isLlamaFamily(family) && p.KVCacheType != "" && p.KVCacheType != "f16" && p.FlashAttn == "off":
+		case isLlamaFamily(family) && cacheV != "" && !isFloatCacheType(cacheV) && flash == "off":
 			item.Status, item.Reason = SweepItemExcluded, SweepExcludeInvalidCombo
 		case contextLimit != nil && *contextLimit > 0 && p.ContextSize > *contextLimit:
 			item.Status, item.Reason = SweepItemExcluded, SweepExcludeContextLimit
@@ -187,14 +212,25 @@ func (s *Service) PlanSweep(req SweepPlanRequest) (SweepPlan, *ApiError) {
 	if apiErr != nil {
 		return SweepPlan{}, apiErr
 	}
+	asset := engine.engine
+	asset.Family = family
+	compatible := CompatibleStandaloneEngine(model.model, asset)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for i := range items {
 		if items[i].Status != SweepItemPending {
 			continue
 		}
+		if !compatible {
+			items[i].Status, items[i].Reason = SweepItemExcluded, SweepExcludeIncompatible
+			continue
+		}
 		r := items[i].Request
-		budget := s.checkServiceMemoryBudgetWithArgsLocked(r.Model, r.Engine, r.ContextSize, r.GPULayers, r.ExtraArgs, reg)
+		gpuLayers := r.GPULayers
+		if len(collectRunParamSpans(r.ExtraArgs, []runParamSpec{gpuLayerSpec})[gpuLayerSpec.key]) > 0 {
+			gpuLayers = nil
+		}
+		budget := s.checkServiceMemoryBudgetWithArgsLocked(r.Model, r.Engine, r.ContextSize, gpuLayers, r.ExtraArgs, reg)
 		if !budget.Known {
 			continue
 		}

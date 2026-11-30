@@ -169,7 +169,7 @@ func (s *viewState) serviceParamsDrawer(c *ui.Context) {
 
 				memEnough := !budget.Known || budget.Enough
 				engAsset, hasEng := s.findEngineAsset(st.engine)
-				compatPair := !hasModel || !hasEng || compatibleStandaloneEngine(modelAsset, engAsset)
+				compatPair := !hasModel || !hasEng || core.CompatibleStandaloneEngine(modelAsset, engAsset)
 				valid = validationErr == "" && hasModel && compatPair && st.model != "" && st.engine != "" && len(engineOpts) > 0 && hasSelectOption(engineOpts, st.engine)
 				canStart = valid && memEnough && memErr == "" && !s.standalone.isPreparing(st.model) && s.activeCanLaunchService()
 			})

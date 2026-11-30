@@ -2,62 +2,15 @@ package pages
 
 import (
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"inferyard/studio/internal/core"
 )
 
-func isPrismOnlyGGUF(model core.ModelAsset) bool {
-	if model.Format == "directory" || model.Format == "strata_pack" {
-		return false
-	}
-	hay := strings.ToLower(model.Name + " " + model.Path)
-	return strings.Contains(hay, "ptq1_0") || strings.Contains(hay, "pq2_0")
-}
-
-func isNonPrismLlamaEngine(eng core.EngineAsset) bool {
-	if strings.EqualFold(eng.Distribution, "PrismML") {
-		return false
-	}
-	if strings.EqualFold(eng.Distribution, "ggml-org") {
-		return true
-	}
-	hay := strings.ToLower(eng.Name + " " + eng.Path + " " + eng.Version)
-	if strings.Contains(hay, "prism") {
-		return false
-	}
-	return eng.Kind == "local_installation" || strings.TrimSpace(eng.Version) != ""
-}
-
-func compatibleStandaloneEngine(model core.ModelAsset, eng core.EngineAsset) bool {
-	if isPrismOnlyGGUF(model) {
-		return model.Format == "gguf" && (eng.Family == "" || eng.Family == "llama-cpp") && !isNonPrismLlamaEngine(eng)
-	}
-	switch eng.Family {
-	case "lmstudio":
-		return false
-	case "", "llama-cpp":
-		return model.Format == "gguf"
-	case "polystrata":
-		if model.Format == "strata_pack" {
-			return true
-		}
-		if model.Format != "gguf" {
-			return false
-		}
-		return model.Architecture == "" || slices.Contains(polystrataSupportedGGUFArchs, model.Architecture)
-	case "mlx-lm", "vllm":
-		return model.Format == "directory"
-	default:
-		return false
-	}
-}
-
 func compatibleBenchmarkEngine(model core.ModelAsset, eng core.EngineAsset) bool {
-	if isPrismOnlyGGUF(model) {
+	if core.IsPrismOnlyGGUF(model) {
 		return model.Format != "directory" && model.Format != "strata_pack" &&
-			(eng.Family == "" || eng.Family == "llama-cpp") && !isNonPrismLlamaEngine(eng)
+			(eng.Family == "" || eng.Family == "llama-cpp") && !core.IsNonPrismLlamaEngine(eng)
 	}
 	if eng.Kind != "local_installation" && eng.Family == "" {
 		return model.Format != "directory" && model.Format != "strata_pack"
@@ -68,7 +21,7 @@ func compatibleBenchmarkEngine(model core.ModelAsset, eng core.EngineAsset) bool
 	case "", "llama-cpp":
 		return model.Format != "directory" && model.Format != "strata_pack"
 	default:
-		return compatibleStandaloneEngine(model, eng)
+		return core.CompatibleStandaloneEngine(model, eng)
 	}
 }
 

@@ -97,3 +97,56 @@ func TestPlanSweepExcludesOverBudgetCombos(t *testing.T) {
 		t.Fatalf("missing model: %v", apiErr)
 	}
 }
+
+func TestBuildSweepItemsReviewRegressions(t *testing.T) {
+	base := sweepBase()
+	base.ExtraArgs = strings.Fields("-ctv q8_0")
+	items, _ := BuildSweepItems("llama-cpp", base, []SweepAxis{{Field: RunParamFlashAttn, Values: []string{"off"}}}, nil)
+	if items[0].Reason != SweepExcludeInvalidCombo {
+		t.Fatalf("base -ctv q8_0 with FA off not excluded: %+v", items[0])
+	}
+	base.ExtraArgs = strings.Fields("-ctk f32 -ctv f32")
+	items, _ = BuildSweepItems("llama-cpp", base, []SweepAxis{{Field: RunParamFlashAttn, Values: []string{"off"}}}, nil)
+	if items[0].Status != SweepItemPending {
+		t.Fatalf("f32 cache wrongly excluded: %+v", items[0])
+	}
+	reject := []struct {
+		family string
+		axes   []SweepAxis
+	}{
+		{"llama-cpp", nil},
+		{"llama-cpp", []SweepAxis{{Field: RunParamThreads, Values: []string{"4", "04"}}}},
+		{"vllm", []SweepAxis{{Field: RunParamGPUMemoryUtil, Values: []string{"0.9", "0.90"}}}},
+		{"vllm", []SweepAxis{{Field: RunParamKVCacheDtype, Values: []string{"--ctx-size"}}}},
+	}
+	for _, c := range reject {
+		if _, apiErr := BuildSweepItems(c.family, sweepBase(), c.axes, nil); apiErr == nil || apiErr.Code != "invalid_input" {
+			t.Errorf("%s %+v accepted: %v", c.family, c.axes, apiErr)
+		}
+	}
+	if _, apiErr := BuildSweepItems("mlx-lm", sweepBase(), []SweepAxis{{Field: SweepAxisContextSize, Values: []string{"4096"}}}, nil); apiErr == nil || apiErr.Code != "sweep_engine_unsupported" {
+		t.Fatalf("mlx context axis has no launch effect but was accepted: %v", apiErr)
+	}
+}
+
+func TestPlanSweepBudgetsLeftoverGPULayersOnGPUPool(t *testing.T) {
+	gib := int64(1 << 30)
+	hw, _ := json.Marshal(map[string]any{"hardware": map[string]any{
+		"memory_total_bytes": 64 * gib, "memory_available_bytes": 60 * gib,
+		"gpu": map[string]any{"devices": []map[string]any{{"memory_kind": "dedicated", "memory_total_bytes": 8 * gib, "memory_free_bytes": 8 * gib}}},
+	}})
+	s, _, engine := setupMultiServiceTestEnv(t, map[string]int64{"big.gguf": 10 * gib}, hw)
+	zero := 0
+	plan, apiErr := s.PlanSweep(SweepPlanRequest{
+		Base: StandaloneStartRequest{Model: "big.gguf", Engine: engine, ContextSize: 4096, GPULayers: &zero, ExtraArgs: []string{"-ngl", "all"}},
+		Axes: []SweepAxis{{Field: RunParamThreads, Values: []string{"4", "8"}}},
+	})
+	if apiErr != nil {
+		t.Fatal(apiErr)
+	}
+	for _, it := range plan.Items {
+		if it.Reason != SweepExcludeMemoryExceeded || *it.AvailableGB > 8 {
+			t.Fatalf("leftover -ngl all budgeted on host pool: %+v", it)
+		}
+	}
+}

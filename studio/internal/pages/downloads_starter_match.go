@@ -73,7 +73,7 @@ func (s *viewState) isStarterEngineInstalled(opt starterOption) bool {
 		if !isLlama {
 			continue
 		}
-		if requiresPrism && isNonPrismLlamaEngine(eng) {
+		if requiresPrism && core.IsNonPrismLlamaEngine(eng) {
 			continue
 		}
 		check, checked := s.checks.Engines[eng.Name]
