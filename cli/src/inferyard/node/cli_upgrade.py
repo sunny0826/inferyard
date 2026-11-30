@@ -32,12 +32,19 @@ def upgrade_cli(
     if not uv:
         raise RPCError("cli_upgrade_failed", "uv_not_found")
     env = os.environ.copy()
+    env["NO_COLOR"] = "1"
+    env.pop("CLICOLOR_FORCE", None)
+    env.pop("FORCE_COLOR", None)
     if proxy:
         env["HTTPS_PROXY"] = env["HTTP_PROXY"] = proxy
-    tool_dir = Path(_run(runner, [uv, "tool", "dir"], env).strip())
+    tool_dir = Path(_run(runner, [uv, "tool", "dir", "--color", "never"], env).strip())
     if Path(sys.prefix).resolve() != (tool_dir / "inferyard").resolve():
         raise RPCError("cli_upgrade_unsupported", "agent is not running from a uv tool install")
-    _run(runner, [uv, "tool", "install", "--python", "3.15", "--upgrade", f"inferyard=={version}"], env)
+    _run(
+        runner,
+        [uv, "tool", "install", "--color", "never", "--python", "3.15", "--upgrade", f"inferyard=={version}"],
+        env,
+    )
     return {"state": "restarting", "version": version}
 
 

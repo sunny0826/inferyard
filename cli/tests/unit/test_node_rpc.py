@@ -277,3 +277,26 @@ def test_assets_scan_includes_managed_venv_installation_json_and_delete_removes_
     assert removed == {"deleted": True, "removed": str(mlx_dir.resolve())}
     assert not mlx_dir.exists()
     assert base_python.is_file()
+
+
+def test_managed_venv_delete_allows_venv_manifest_but_protects_top_level_evidence(tmp_path):
+    rpc = NodeRPC(tmp_path / "state", None, None)
+    vllm_dir = rpc.workspace / "engines" / "vllm-0.31.0"
+    pkg_dir = vllm_dir / "venv" / "lib" / "python3.12" / "site-packages" / "flashinfer"
+    pkg_dir.mkdir(parents=True)
+    (pkg_dir / "manifest.json").write_text("{}", encoding="utf-8")
+    inst = vllm_dir / "installation.json"
+    inst.write_text(json.dumps({"family": "vllm", "executable": str(vllm_dir / "venv" / "bin" / "python3")}))
+    top_evidence = vllm_dir / "manifest.json"
+    top_evidence.write_text("{}", encoding="utf-8")
+
+    with pytest.raises(RPCError) as blocked:
+        asyncio.run(rpc.call("node.asset_delete", {"target": str(inst), "kind": "engine"}))
+    assert blocked.value.code == "invalid_params"
+    assert "asset_delete_protected_evidence" in blocked.value.message
+    assert vllm_dir.exists()
+
+    top_evidence.unlink()
+    removed = asyncio.run(rpc.call("node.asset_delete", {"target": str(inst), "kind": "engine"}))
+    assert removed == {"deleted": True, "removed": str(vllm_dir.resolve())}
+    assert not vllm_dir.exists()

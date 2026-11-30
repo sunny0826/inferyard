@@ -249,7 +249,7 @@ def delete_managed_engine_dir(target: Path, workspace: Path) -> dict | None:
         root_path = Path(root)
         in_venv = is_venv and (root_path == venv_root or root_path.is_relative_to(venv_root))
         for name in (*directories, *files):
-            if name in SEALED_EVIDENCE_MARKERS:
+            if name in SEALED_EVIDENCE_MARKERS and not in_venv:
                 raise ValueError("asset_delete_protected_evidence")
             entry = root_path / name
             if not entry.is_symlink():

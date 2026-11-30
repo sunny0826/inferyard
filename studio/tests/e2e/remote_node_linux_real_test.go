@@ -83,7 +83,9 @@ func TestRemoteNodeLinuxReal(t *testing.T) {
 	defer run.writeEvidence()
 	run.pair(port)
 	run.device()
+	run.cancelEngineInstall()
 	run.installEngines()
+	run.lifecycle()
 	if len(run.failures) > 0 {
 		t.Fatalf("linux real lifecycle failures:\n%s", strings.Join(run.failures, "\n"))
 	}

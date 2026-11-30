@@ -40,6 +40,8 @@ def _runner(tool_dir: Path, calls: list, *, fail: str | None = None):
 
 def test_upgrade_installs_target_version_with_hub_proxy(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "prefix", str(tmp_path / "inferyard"))
+    monkeypatch.setenv("CLICOLOR_FORCE", "1")
+    monkeypatch.setenv("FORCE_COLOR", "1")
     calls = []
     result = cli_upgrade.upgrade_cli(
         {"version": "0.0.28", "proxy_origin": "http://127.0.0.1:7890"},
@@ -48,8 +50,20 @@ def test_upgrade_installs_target_version_with_hub_proxy(tmp_path, monkeypatch):
     )
     assert result == {"state": "restarting", "version": "0.0.28"}
     install, env = calls[-1]
-    assert install == ["/usr/bin/uv", "tool", "install", "--python", "3.15", "--upgrade", "inferyard==0.0.28"]
+    assert install == [
+        "/usr/bin/uv",
+        "tool",
+        "install",
+        "--color",
+        "never",
+        "--python",
+        "3.15",
+        "--upgrade",
+        "inferyard==0.0.28",
+    ]
     assert env["HTTPS_PROXY"] == env["HTTP_PROXY"] == "http://127.0.0.1:7890"
+    assert env["NO_COLOR"] == "1"
+    assert "CLICOLOR_FORCE" not in env and "FORCE_COLOR" not in env
 
 
 def test_upgrade_refuses_agents_outside_the_uv_tool_env(tmp_path, monkeypatch):
@@ -58,7 +72,7 @@ def test_upgrade_refuses_agents_outside_the_uv_tool_env(tmp_path, monkeypatch):
     with pytest.raises(RPCError) as failure:
         cli_upgrade.upgrade_cli({"version": "0.0.28"}, runner=_runner(tmp_path, calls), uv_finder=lambda: "uv")
     assert failure.value.code == "cli_upgrade_unsupported"
-    assert [cmd for cmd, _ in calls] == [["uv", "tool", "dir"]]
+    assert [cmd for cmd, _ in calls] == [["uv", "tool", "dir", "--color", "never"]]
 
 
 def test_upgrade_prefers_the_uv_selected_at_join(tmp_path, monkeypatch):
