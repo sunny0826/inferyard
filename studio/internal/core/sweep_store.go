@@ -138,7 +138,8 @@ func validSweepItem(it SweepItem) bool {
 	default:
 		return false
 	}
-	return validateStandaloneStartRequest(it.Request) == nil
+	return validateStandaloneStartRequest(it.Request) == nil && validateEngineArgsCredentials(it.Params.ExtraArgs) == nil &&
+		validateEngineArgsCredentials(it.Command) == nil
 }
 
 func validSweepRecord(rec SweepRecord, id string) bool {

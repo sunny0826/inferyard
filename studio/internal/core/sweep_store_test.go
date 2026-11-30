@@ -221,7 +221,11 @@ func TestSaveSweepValidatesBeforeWriting(t *testing.T) {
 	leakyBase.Base.ExtraArgs = secret
 	leakyItem := sweepFixture("a", rec.CreatedAt)
 	leakyItem.Items[0].Request.ExtraArgs = secret
-	for _, leaky := range []SweepRecord{leakyBase, leakyItem} {
+	leakyParams := sweepFixture("a", rec.CreatedAt)
+	leakyParams.Items[0].Params.ExtraArgs = secret
+	leakyCommand := sweepFixture("a", rec.CreatedAt)
+	leakyCommand.Items[0].Command = append([]string{"llama-server"}, secret...)
+	for _, leaky := range []SweepRecord{leakyBase, leakyItem, leakyParams, leakyCommand} {
 		if apiErr := env.s.saveSweep(&leaky); apiErr == nil {
 			t.Fatal("credential args saved")
 		}
