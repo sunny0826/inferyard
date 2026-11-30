@@ -1,0 +1,220 @@
+package core
+
+import (
+	"slices"
+	"strconv"
+	"strings"
+)
+
+const (
+	SweepMaxItems = 24
+
+	SweepAxisContextSize RunParamField = "context_size"
+
+	SweepItemPending  = "pending"
+	SweepItemExcluded = "excluded"
+
+	SweepExcludeInvalidCombo   = "invalid_combo"
+	SweepExcludeContextLimit   = "context_exceeds_model"
+	SweepExcludeMemoryExceeded = "memory_exceeded"
+)
+
+// SweepAxis is one tuned parameter and its candidate values, in user order.
+type SweepAxis struct {
+	Field  RunParamField `json:"field"`
+	Values []string      `json:"values"`
+}
+
+type SweepPlanRequest struct {
+	Base StandaloneStartRequest `json:"base"`
+	Axes []SweepAxis            `json:"axes"`
+}
+
+type SweepPlanItem struct {
+	Index       int                      `json:"index"`
+	Values      map[RunParamField]string `json:"values"`
+	Params      RunParams                `json:"params"`
+	Request     StandaloneStartRequest   `json:"request"`
+	Status      string                   `json:"status"`
+	Reason      string                   `json:"reason,omitempty"`
+	EstimatedGB *float64                 `json:"estimated_gb,omitempty"`
+	AvailableGB *float64                 `json:"available_gb,omitempty"`
+}
+
+type SweepPlan struct {
+	Family string          `json:"family"`
+	Items  []SweepPlanItem `json:"items"`
+}
+
+// SweepAxesForFamily lists the fields a sweep may tune for an engine family.
+func SweepAxesForFamily(family string) []RunParamField {
+	switch {
+	case isLlamaFamily(family):
+		return []RunParamField{SweepAxisContextSize, RunParamGPULayers, RunParamThreads, RunParamFlashAttn, RunParamKVCacheType}
+	case family == "vllm":
+		return []RunParamField{SweepAxisContextSize, RunParamGPUMemoryUtil, RunParamKVCacheDtype}
+	case family == "mlx-lm":
+		return []RunParamField{SweepAxisContextSize}
+	}
+	return nil
+}
+
+func validSweepValue(field RunParamField, v string) bool {
+	switch field {
+	case SweepAxisContextSize:
+		n, err := strconv.ParseInt(v, 10, 64)
+		return err == nil && n > 0
+	case RunParamGPULayers:
+		n, err := strconv.Atoi(v)
+		return err == nil && n >= -1
+	case RunParamThreads:
+		n, err := strconv.Atoi(v)
+		return err == nil && n > 0
+	case RunParamFlashAttn:
+		return v == "on" || v == "off"
+	case RunParamKVCacheType:
+		return v == "f16" || v == "q8_0" || v == "q4_0"
+	case RunParamGPUMemoryUtil:
+		f, err := strconv.ParseFloat(v, 64)
+		return err == nil && f > 0 && f <= 1
+	case RunParamKVCacheDtype:
+		return v != "" && !strings.ContainsAny(v, " \t=")
+	}
+	return false
+}
+
+func setSweepValue(p *RunParams, field RunParamField, v string) {
+	switch field {
+	case SweepAxisContextSize:
+		p.ContextSize, _ = strconv.ParseInt(v, 10, 64)
+	case RunParamGPULayers:
+		n, _ := strconv.Atoi(v)
+		p.GPULayers = &n
+	case RunParamThreads:
+		n, _ := strconv.Atoi(v)
+		p.Threads = &n
+	case RunParamFlashAttn:
+		p.FlashAttn = v
+	case RunParamKVCacheType:
+		p.KVCacheType = v
+	case RunParamGPUMemoryUtil:
+		p.GPUMemoryUtil = v
+	case RunParamKVCacheDtype:
+		p.KVCacheDtype = v
+	}
+}
+
+func validateSweepAxes(family string, axes []SweepAxis) (int, *ApiError) {
+	allowed := SweepAxesForFamily(family)
+	if len(allowed) == 0 {
+		return 0, Err("sweep_engine_unsupported")
+	}
+	total, seen := 1, map[RunParamField]bool{}
+	for _, axis := range axes {
+		if !slices.Contains(allowed, axis.Field) || seen[axis.Field] || len(axis.Values) == 0 {
+			return 0, Err("invalid_input")
+		}
+		seen[axis.Field] = true
+		uniq := map[string]bool{}
+		for _, v := range axis.Values {
+			if !validSweepValue(axis.Field, v) || uniq[v] {
+				return 0, Err("invalid_input")
+			}
+			uniq[v] = true
+		}
+		total *= len(axis.Values)
+		if total > SweepMaxItems {
+			return 0, Err("sweep_too_large")
+		}
+	}
+	return total, nil
+}
+
+// BuildSweepItems expands the axes over the base request without memory checks.
+func BuildSweepItems(family string, base StandaloneStartRequest, axes []SweepAxis, contextLimit *int64) ([]SweepPlanItem, *ApiError) {
+	if apiErr := validateStandaloneStartRequest(base); apiErr != nil {
+		return nil, apiErr
+	}
+	total, apiErr := validateSweepAxes(family, axes)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	base.PresetName, base.Port, base.LANAccess = "", 0, false
+	baseParams := ParseRunParams(family, base)
+	var changed []RunParamField
+	for _, axis := range axes {
+		if axis.Field != SweepAxisContextSize {
+			changed = append(changed, axis.Field)
+		}
+	}
+	items := make([]SweepPlanItem, 0, total)
+	for i := range total {
+		values := map[RunParamField]string{}
+		p := baseParams
+		rest := i
+		for a := len(axes) - 1; a >= 0; a-- {
+			v := axes[a].Values[rest%len(axes[a].Values)]
+			rest /= len(axes[a].Values)
+			values[axes[a].Field] = v
+			setSweepValue(&p, axes[a].Field, v)
+		}
+		p = p.DropShadowedFlags(family, changed...)
+		item := SweepPlanItem{Index: i, Values: values, Params: p, Request: p.Apply(family, base), Status: SweepItemPending}
+		switch {
+		case isLlamaFamily(family) && p.KVCacheType != "" && p.KVCacheType != "f16" && p.FlashAttn == "off":
+			item.Status, item.Reason = SweepItemExcluded, SweepExcludeInvalidCombo
+		case contextLimit != nil && *contextLimit > 0 && p.ContextSize > *contextLimit:
+			item.Status, item.Reason = SweepItemExcluded, SweepExcludeContextLimit
+		}
+		items = append(items, item)
+	}
+	return items, nil
+}
+
+// PlanSweep builds the grid and excludes combos that cannot fit when the sweep runs alone.
+func (s *Service) PlanSweep(req SweepPlanRequest) (SweepPlan, *ApiError) {
+	reg := s.registry()
+	engine, ok := findRegistryEntry(reg.engines, req.Base.Engine)
+	if !ok {
+		return SweepPlan{}, Err("not_found")
+	}
+	model, ok := findRegistryEntry(reg.models, req.Base.Model)
+	if !ok {
+		return SweepPlan{}, Err("not_found")
+	}
+	family := s.resolveEngineFamilyFast(&engine)
+	items, apiErr := BuildSweepItems(family, req.Base, req.Axes, model.model.ContextLength)
+	if apiErr != nil {
+		return SweepPlan{}, apiErr
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range items {
+		if items[i].Status != SweepItemPending {
+			continue
+		}
+		r := items[i].Request
+		budget := s.checkServiceMemoryBudgetWithArgsLocked(r.Model, r.Engine, r.ContextSize, r.GPULayers, r.ExtraArgs, reg)
+		if !budget.Known {
+			continue
+		}
+		est, avail := budget.EstimatedGB, budget.AvailableGB
+		items[i].EstimatedGB, items[i].AvailableGB = &est, &avail
+		if est > avail+1e-6 {
+			items[i].Status, items[i].Reason = SweepItemExcluded, SweepExcludeMemoryExceeded
+		}
+	}
+	return SweepPlan{Family: family, Items: items}, nil
+}
+
+func findRegistryEntry(entries []registryEntry, name string) (registryEntry, bool) {
+	if name == "" {
+		return registryEntry{}, false
+	}
+	for _, e := range entries {
+		if e.model.Name == name || e.engine.Name == name {
+			return e, true
+		}
+	}
+	return registryEntry{}, false
+}

@@ -1,0 +1,99 @@
+package core
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+func sweepBase() StandaloneStartRequest {
+	return StandaloneStartRequest{PresetName: "daily", Model: "m.gguf", Engine: "llama", ContextSize: 8192, Port: 9000, LANAccess: true, ExtraArgs: strings.Fields("-ctk f16 --keep")}
+}
+
+func TestBuildSweepItemsGridAndInvalidCombos(t *testing.T) {
+	items, apiErr := BuildSweepItems("llama-cpp", sweepBase(), []SweepAxis{
+		{Field: RunParamKVCacheType, Values: []string{"f16", "q8_0", "q4_0"}},
+		{Field: RunParamFlashAttn, Values: []string{"on", "off"}},
+	}, nil)
+	if apiErr != nil || len(items) != 6 {
+		t.Fatalf("items %d err %v", len(items), apiErr)
+	}
+	excluded := 0
+	for _, it := range items {
+		if it.Status == SweepItemExcluded {
+			excluded++
+			if it.Reason != SweepExcludeInvalidCombo || it.Values[RunParamFlashAttn] != "off" || it.Values[RunParamKVCacheType] == "f16" {
+				t.Errorf("unexpected exclusion %+v", it)
+			}
+		}
+		if it.Request.PresetName != "" || it.Request.Port != 0 || it.Request.LANAccess || it.Request.ContextSize != 8192 {
+			t.Errorf("base identity leaked %+v", it.Request)
+		}
+	}
+	if excluded != 2 {
+		t.Fatalf("excluded %d", excluded)
+	}
+	if got := strings.Join(items[2].Request.ExtraArgs, " "); items[2].Values[RunParamKVCacheType] != "q8_0" || items[2].Values[RunParamFlashAttn] != "on" || got != "-fa on -ctk q8_0 -ctv q8_0 --keep" {
+		t.Fatalf("item 2 %v %q", items[2].Values, got)
+	}
+	if got := strings.Join(items[1].Request.ExtraArgs, " "); got != "-fa off -ctk f16 -ctv f16 --keep" {
+		t.Fatalf("item 1 %q", got)
+	}
+}
+
+func TestBuildSweepItemsLimitsAndValidation(t *testing.T) {
+	five := []string{"1", "2", "3", "4", "5"}
+	if _, apiErr := BuildSweepItems("llama-cpp", sweepBase(), []SweepAxis{{Field: RunParamThreads, Values: five}, {Field: RunParamGPULayers, Values: five}}, nil); apiErr == nil || apiErr.Code != "sweep_too_large" {
+		t.Fatalf("25 items accepted: %v", apiErr)
+	}
+	bad := [][]SweepAxis{
+		{{Field: RunParamKVCacheType, Values: []string{"q8_0"}}, {Field: RunParamKVCacheType, Values: []string{"f16"}}},
+		{{Field: RunParamFlashAttn, Values: []string{"auto"}}},
+		{{Field: RunParamThreads, Values: []string{"4", "4"}}},
+		{{Field: RunParamParallelSlots, Values: []string{"2"}}},
+		{{Field: RunParamGPULayers, Values: nil}},
+	}
+	for _, axes := range bad {
+		if _, apiErr := BuildSweepItems("llama-cpp", sweepBase(), axes, nil); apiErr == nil || apiErr.Code != "invalid_input" {
+			t.Errorf("accepted %+v: %v", axes, apiErr)
+		}
+	}
+	if _, apiErr := BuildSweepItems("vllm", sweepBase(), []SweepAxis{{Field: RunParamKVCacheType, Values: []string{"q8_0"}}}, nil); apiErr == nil {
+		t.Fatal("llama axis accepted for vllm")
+	}
+	if _, apiErr := BuildSweepItems("polystrata", sweepBase(), nil, nil); apiErr == nil || apiErr.Code != "sweep_engine_unsupported" {
+		t.Fatalf("polystrata accepted: %v", apiErr)
+	}
+	limit := int64(16384)
+	items, _ := BuildSweepItems("llama-cpp", sweepBase(), []SweepAxis{{Field: SweepAxisContextSize, Values: []string{"8192", "32768"}}}, &limit)
+	if items[0].Status != SweepItemPending || items[1].Reason != SweepExcludeContextLimit {
+		t.Fatalf("context limit %+v", items)
+	}
+	vitems, _ := BuildSweepItems("vllm", StandaloneStartRequest{Model: "m", Engine: "v", ContextSize: 4096, ExtraArgs: strings.Fields("--gpu-memory-utilization 0.5")}, []SweepAxis{{Field: RunParamGPUMemoryUtil, Values: []string{"0.8"}}}, nil)
+	if got := strings.Join(vitems[0].Request.ExtraArgs, " "); got != "--gpu-memory-utilization 0.8" {
+		t.Fatalf("vllm override %q", got)
+	}
+}
+
+func TestPlanSweepExcludesOverBudgetCombos(t *testing.T) {
+	gib := int64(1 << 30)
+	hw, _ := json.Marshal(map[string]any{"hardware": map[string]any{"apple_silicon": true, "memory_total_bytes": 16 * gib, "memory_available_bytes": 15 * gib}})
+	s, _, engine := setupMultiServiceTestEnv(t, map[string]int64{"big.gguf": 10 * gib}, hw)
+	plan, apiErr := s.PlanSweep(SweepPlanRequest{
+		Base: StandaloneStartRequest{Model: "big.gguf", Engine: engine, ContextSize: 4096},
+		Axes: []SweepAxis{{Field: SweepAxisContextSize, Values: []string{"4096", "32768"}}},
+	})
+	if apiErr != nil || plan.Family != "llama-cpp" || len(plan.Items) != 2 {
+		t.Fatalf("plan %+v err %v", plan, apiErr)
+	}
+	small, large := plan.Items[0], plan.Items[1]
+	if small.Status != SweepItemPending || small.EstimatedGB == nil || *small.EstimatedGB > *small.AvailableGB {
+		t.Fatalf("small %+v", small)
+	}
+	if large.Status != SweepItemExcluded || large.Reason != SweepExcludeMemoryExceeded || *large.EstimatedGB <= *large.AvailableGB {
+		t.Fatalf("large %+v", large)
+	}
+	if _, apiErr := s.PlanSweep(SweepPlanRequest{Base: StandaloneStartRequest{Model: "missing", Engine: engine, ContextSize: 4096}}); apiErr == nil || apiErr.Code != "not_found" {
+		t.Fatalf("missing model: %v", apiErr)
+	}
+}
