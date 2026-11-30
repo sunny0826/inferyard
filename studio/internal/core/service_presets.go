@@ -78,7 +78,12 @@ func sanitizeExtraArgs(raw []string) ([]string, bool) { return SanitizeExtraArgs
 
 // HasForbiddenStandaloneExtraArgs reports whether args override managed model, host, port or context flags.
 func HasForbiddenStandaloneExtraArgs(args []string) bool {
-	return hasForbiddenExtraArgs(args, true, true)
+	return hasForbiddenExtraArgs(args, true, true, false)
+}
+
+// HasForbiddenRemoteExtraArgs matches remote node CLI validation where -C is lowercased to -c.
+func HasForbiddenRemoteExtraArgs(args []string) bool {
+	return hasForbiddenExtraArgs(args, true, true, true)
 }
 
 func normalizeLongFlagName(flagName string) string {
@@ -88,10 +93,13 @@ func normalizeLongFlagName(flagName string) string {
 	return flagName
 }
 
-func hasForbiddenExtraArgs(args []string, blockHost, blockModel bool) bool {
+func hasForbiddenExtraArgs(args []string, blockHost, blockModel, remoteCLI bool) bool {
 	for _, tok := range args {
 		rawFlag, _, _ := strings.Cut(strings.TrimSpace(tok), "=")
 		flagName := normalizeLongFlagName(rawFlag)
+		if remoteCLI && rawFlag == "-C" {
+			return true
+		}
 		switch flagName {
 		case "--port", "-p", "-c", "--ctx-size", "--context-length", "--max-model-len":
 			return true
@@ -108,7 +116,7 @@ func hasForbiddenExtraArgs(args []string, blockHost, blockModel bool) bool {
 	return false
 }
 
-func validateStandaloneStartRequestWithPolicy(req StandaloneStartRequest, blockModel bool) *ApiError {
+func validateStoredSweepRequest(req StandaloneStartRequest) *ApiError {
 	if strings.TrimSpace(req.Model) == "" || strings.TrimSpace(req.Engine) == "" || req.ContextSize <= 0 {
 		return Err("invalid_input")
 	}
@@ -122,7 +130,7 @@ func validateStandaloneStartRequestWithPolicy(req StandaloneStartRequest, blockM
 		return Err("invalid_input")
 	}
 	cleaned, ok := SanitizeExtraArgs(req.ExtraArgs)
-	if !ok || hasForbiddenExtraArgs(cleaned, false, blockModel) {
+	if !ok {
 		return Err("invalid_input")
 	}
 	if apiErr := validateEngineArgsCredentials(cleaned); apiErr != nil {
@@ -132,7 +140,14 @@ func validateStandaloneStartRequestWithPolicy(req StandaloneStartRequest, blockM
 }
 
 func validateStandaloneStartRequest(req StandaloneStartRequest) *ApiError {
-	return validateStandaloneStartRequestWithPolicy(req, true)
+	if apiErr := validateStoredSweepRequest(req); apiErr != nil {
+		return apiErr
+	}
+	cleaned, _ := SanitizeExtraArgs(req.ExtraArgs)
+	if hasForbiddenExtraArgs(cleaned, false, true, false) {
+		return Err("invalid_input")
+	}
+	return nil
 }
 
 func isExtraValueToken(tok string) bool {
@@ -141,16 +156,22 @@ func isExtraValueToken(tok string) bool {
 
 func replaceOrAppendFlag(args []string, names []string, flag string, value string) []string {
 	match := func(token string) bool {
+		norm := canonicalParamFlag(token)
 		for _, n := range names {
-			if token == n {
+			if norm == n {
 				return true
 			}
 		}
 		return false
 	}
 	matchPrefix := func(token string) bool {
+		rawFlag, _, hasEq := strings.Cut(token, "=")
+		if !hasEq {
+			return false
+		}
+		norm := canonicalParamFlag(rawFlag)
 		for _, n := range names {
-			if strings.HasPrefix(token, n+"=") {
+			if norm == n {
 				return true
 			}
 		}
@@ -208,7 +229,7 @@ func MergeExtraFlags(family string, args []string, extra []string) []string {
 		}
 	case "vllm":
 		specs = []replaceableSpec{
-			{names: []string{"--gpu-memory-utilization"}, canonical: "--gpu-memory-utilization"},
+			{names: []string{"--gpu-memory-utilization", "--device-memory-utilization"}, canonical: "--gpu-memory-utilization"},
 			{names: []string{"--tensor-parallel-size", "-tp"}, canonical: "--tensor-parallel-size"},
 			{names: []string{"--kv-cache-dtype"}, canonical: "--kv-cache-dtype"},
 			{names: []string{"--max-num-seqs"}, canonical: "--max-num-seqs"},
@@ -221,18 +242,19 @@ func MergeExtraFlags(family string, args []string, extra []string) []string {
 	var passthrough []string
 	for i := 0; i < len(extra); i++ {
 		tok := extra[i]
+		rawFlag, eqVal, hasEq := strings.Cut(tok, "=")
+		normFlag := canonicalParamFlag(rawFlag)
 		replaced := false
 		for _, sp := range specs {
 			for _, name := range sp.names {
-				if tok == name && i+1 < len(extra) && isExtraValueToken(extra[i+1]) {
+				if !hasEq && normFlag == name && i+1 < len(extra) && isExtraValueToken(extra[i+1]) {
 					args = replaceOrAppendFlag(args, sp.names, sp.canonical, extra[i+1])
 					i++
 					replaced = true
 					break
 				}
-				if strings.HasPrefix(tok, name+"=") {
-					val := strings.TrimPrefix(tok, name+"=")
-					args = replaceOrAppendFlag(args, sp.names, sp.canonical, val)
+				if hasEq && normFlag == name {
+					args = replaceOrAppendFlag(args, sp.names, sp.canonical, eqVal)
 					replaced = true
 					break
 				}

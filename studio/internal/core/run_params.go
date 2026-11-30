@@ -46,7 +46,7 @@ var (
 	gpuLayerSpec      = runParamSpec{"-ngl", gpuLayerFlagNames, false, nil}
 	threadSpec        = runParamSpec{"-t", threadFlagNames, false, nil}
 	vllmSpecs         = []runParamSpec{
-		{"--gpu-memory-utilization", []string{"--gpu-memory-utilization"}, false, func(p *RunParams) *string { return &p.GPUMemoryUtil }},
+		{"--gpu-memory-utilization", []string{"--gpu-memory-utilization", "--device-memory-utilization"}, false, func(p *RunParams) *string { return &p.GPUMemoryUtil }},
 		{"--tensor-parallel-size", []string{"--tensor-parallel-size", "-tp"}, false, func(p *RunParams) *string { return &p.TensorParallel }},
 		{"--kv-cache-dtype", []string{"--kv-cache-dtype"}, false, func(p *RunParams) *string { return &p.KVCacheDtype }},
 		{"--max-num-seqs", []string{"--max-num-seqs"}, false, func(p *RunParams) *string { return &p.MaxNumSeqs }},
@@ -105,11 +105,18 @@ func canonicalParamFlag(flagName string) string {
 }
 
 func collectRunParamSpans(extra []string, specs []runParamSpec) map[string][]runParamSpan {
+	return collectRunParamSpansMode(extra, specs, true)
+}
+
+func collectRunParamSpansMode(extra []string, specs []runParamSpec, normalizeLong bool) map[string][]runParamSpan {
 	out := map[string][]runParamSpan{}
 	for i := 0; i < len(extra); i++ {
-		tok := extra[i]
+		tok := strings.TrimSpace(extra[i])
 		rawFlag, val, hasEq := strings.Cut(tok, "=")
-		flagName := canonicalParamFlag(rawFlag)
+		flagName := rawFlag
+		if normalizeLong {
+			flagName = canonicalParamFlag(rawFlag)
+		}
 		for _, spec := range specs {
 			if !slices.Contains(spec.names, flagName) {
 				continue
@@ -157,7 +164,7 @@ func parseRunParams(family string, req StandaloneStartRequest, perOccurrence boo
 		}
 	}
 	specs := runParamSpecsForFamily(family)
-	spans := collectRunParamSpans(extra, specs)
+	spans := collectRunParamSpansMode(extra, specs, !perOccurrence)
 	liftInt := func(spec runParamSpec, minValue int, dst **int) {
 		v, ok := effectiveRunParamValue(spans[spec.key])
 		if n, err := strconv.Atoi(v); ok && err == nil && n >= minValue && allow(spec.key, v) {
@@ -213,14 +220,14 @@ func parseRunParams(family string, req StandaloneStartRequest, perOccurrence boo
 func dropFlags(args, names []string) []string {
 	var out []string
 	for i := 0; i < len(args); i++ {
-		tok := args[i]
+		tok := strings.TrimSpace(args[i])
 		rawFlag, _, _ := strings.Cut(tok, "=")
 		flagName := canonicalParamFlag(rawFlag)
 		if !slices.Contains(names, flagName) {
-			out = append(out, tok)
+			out = append(out, args[i])
 			continue
 		}
-		if tok == rawFlag && i+1 < len(args) && isExtraValueToken(args[i+1]) {
+		if tok == rawFlag && i+1 < len(args) && isExtraValueToken(strings.TrimSpace(args[i+1])) {
 			i++
 		}
 	}

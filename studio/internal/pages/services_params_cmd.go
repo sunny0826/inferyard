@@ -51,6 +51,10 @@ func presetMatchesServiceState(p core.ServicePreset, st core.EngineState, reques
 }
 
 func hasForbiddenExtraPrimaryFlags(rawExtra string) bool {
+	return hasForbiddenExtraPrimaryFlagsForTarget(rawExtra, false)
+}
+
+func hasForbiddenExtraPrimaryFlagsForTarget(rawExtra string, remote bool) bool {
 	tokens, ok := splitExtraArgs(rawExtra)
 	if !ok || len(tokens) == 0 {
 		return false
@@ -58,6 +62,9 @@ func hasForbiddenExtraPrimaryFlags(rawExtra string) bool {
 	cleaned, ok := core.SanitizeExtraArgs(tokens)
 	if !ok {
 		return true
+	}
+	if remote {
+		return core.HasForbiddenRemoteExtraArgs(cleaned)
 	}
 	return core.HasForbiddenStandaloneExtraArgs(cleaned)
 }
@@ -67,8 +74,12 @@ func stripTierManagedExtraArgs(family, tier, rawExtra string) string {
 	if !ok || len(tokens) == 0 {
 		return rawExtra
 	}
-	kept := core.StripTierManagedArgs(family, tier, tokens)
-	if slices.Equal(kept, tokens) {
+	cleaned, cleanOK := core.SanitizeExtraArgs(tokens)
+	if !cleanOK {
+		return rawExtra
+	}
+	kept := core.StripTierManagedArgs(family, tier, cleaned)
+	if slices.Equal(kept, cleaned) {
 		return rawExtra
 	}
 	return joinExtraArgs(kept)
@@ -167,7 +178,25 @@ func (s *viewState) buildServiceParamsCommandPreview(model core.ModelAsset, hasM
 	if len(effectiveExtra) > 0 && len(tokens) > 0 {
 		tokens = append([]string{tokens[0]}, core.MergeExtraFlags(family, tokens[1:], effectiveExtra)...)
 	}
-	return joinExtraArgs(tokens)
+	return formatShellCommand(tokens, strings.HasPrefix(strings.ToLower(nodeTargetPlatform(s.activeNode())), "windows"))
+}
+
+func formatShellCommand(args []string, isWindows bool) string {
+	if isWindows {
+		return joinExtraArgs(args)
+	}
+	if len(args) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(args))
+	for _, arg := range args {
+		if arg == "" || strings.ContainsAny(arg, " \t\n\r\"'\\$`") {
+			parts = append(parts, "'"+strings.ReplaceAll(arg, "'", `'\''`)+"'")
+		} else {
+			parts = append(parts, arg)
+		}
+	}
+	return strings.Join(parts, " ")
 }
 
 func (s *viewState) detectServiceExtraArgsConflicts(rawExtra string) []string {
@@ -255,15 +284,6 @@ func splitExtraArgs(raw string) ([]string, bool) {
 				cur.WriteRune(r)
 			}
 			continue
-		}
-		if r == '\\' && i+1 < len(runes) {
-			next := runes[i+1]
-			if next == ' ' || next == '\t' || next == '\n' || next == '\r' || next == '"' || next == '\'' {
-				i++
-				cur.WriteRune(next)
-				inToken = true
-				continue
-			}
 		}
 		switch r {
 		case '\'', '"':

@@ -77,7 +77,7 @@ func TestSweepLauncherValidationAndEdgeCases(t *testing.T) {
 	}
 	l.customValues = map[core.RunParamField]string{}
 
-	// Windows drive and UNC paths with spaces survive splitExtraArgs + joinExtraArgs round-trip.
+	// Windows drive, UNC, and unquoted trailing-backslash paths survive splitExtraArgs + joinExtraArgs.
 	for _, tc := range []struct {
 		raw  string
 		want []string
@@ -85,6 +85,7 @@ func TestSweepLauncherValidationAndEdgeCases(t *testing.T) {
 		{`--mmproj "C:\Models\Vision Kit\mmproj.gguf"`, []string{"--mmproj", `C:\Models\Vision Kit\mmproj.gguf`}},
 		{`--mmproj "\\nas\share\Vision Kit\mmproj.gguf"`, []string{"--mmproj", `\\nas\share\Vision Kit\mmproj.gguf`}},
 		{`--dir "C:\Models\\"`, []string{"--dir", `C:\Models\`}},
+		{`--models-dir \\nas\share\ --threads 4`, []string{"--models-dir", `\\nas\share\`, "--threads", "4"}},
 	} {
 		toks, ok := splitExtraArgs(tc.raw)
 		if !ok || !slices.Equal(toks, tc.want) {
@@ -94,6 +95,21 @@ func TestSweepLauncherValidationAndEdgeCases(t *testing.T) {
 		if !ok2 || !slices.Equal(toks2, tc.want) {
 			t.Fatalf("round-trip(%q): ok=%v toks=%#v want=%#v", tc.raw, ok2, toks2, tc.want)
 		}
+	}
+	// POSIX shell command preview quotes backslashes so bash/zsh preserves them verbatim.
+	if got := formatShellCommand([]string{"llama-server", "--alias", `A\B`}, false); got != `llama-server --alias 'A\B'` {
+		t.Fatalf("POSIX shell preview lost backslash quoting: %q", got)
+	}
+	// Switching to throughput tier strips whitespace-padded old "-np " 2.
+	l.baseExtraArgs = `"-np " 2`
+	s.applySweepTier(serviceParamsTierThroughput)
+	if _, fixed, ok := sweepFixedSlotInfo("llama-cpp", s.sweepBaseRequest()); !ok || fixed != "-np 4" {
+		t.Fatalf("padded -np 2 survived throughput tier switch: fixed=%q extra=%v", fixed, s.sweepBaseRequest().ExtraArgs)
+	}
+	l.tier, l.baseExtraArgs = "", ""
+	// Remote drawer rejects -C to match remote node CLI validation, while local drawer allows it.
+	if hasForbiddenExtraPrimaryFlagsForTarget("-C 0xff", false) || !hasForbiddenExtraPrimaryFlagsForTarget("-C 0xff", true) {
+		t.Fatal("remote/local -C extra flag validation mismatch")
 	}
 
 	// -C affinity mask allowed; 0x1p-1 hex float rejected; different ModelPath excluded from ETA.

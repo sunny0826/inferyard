@@ -285,6 +285,23 @@ func (s *Service) ContinueSweep(ctx context.Context, id string, stopRunning bool
 	if rec.State != SweepStateInterrupted {
 		return SweepRecord{}, Conflict("sweep_not_interrupted")
 	}
+	target := s.sweepTargetFor()
+	for _, it := range rec.Items {
+		if it.Status != SweepItemPending && it.Status != SweepItemRunning {
+			continue
+		}
+		if it.Status == SweepItemRunning && it.RunPath != "" {
+			if complete, err := target.RunComplete(it.RunPath); err == nil && complete {
+				continue
+			}
+		}
+		if apiErr := validateStandaloneStartRequest(it.Request); apiErr != nil {
+			return SweepRecord{}, apiErr
+		}
+		if HasForbiddenStandaloneExtraArgs(it.Request.ExtraArgs) {
+			return SweepRecord{}, Err("invalid_input")
+		}
+	}
 	claim, apiErr := s.claimSweep(id, stopRunning, confirmedStop...)
 	if apiErr != nil {
 		return SweepRecord{}, apiErr

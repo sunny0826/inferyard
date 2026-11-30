@@ -322,7 +322,7 @@ func (s *viewState) parseServiceParamsRequest(model core.ModelAsset, hasModel bo
 	if !ok {
 		return core.StandaloneStartRequest{}, l10n.TR("services.params.err.extra_args")
 	}
-	if hasForbiddenExtraPrimaryFlags(st.extraArgsText) {
+	if hasForbiddenExtraPrimaryFlagsForTarget(st.extraArgsText, s.remoteView()) {
 		return core.StandaloneStartRequest{}, l10n.TR("services.params.err.extra_network_flags")
 	}
 	family := s.serviceParamsEngineFamily(st.engine)
