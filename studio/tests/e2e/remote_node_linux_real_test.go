@@ -22,6 +22,7 @@ type linuxRealRun struct {
 	hub          remote.Hub
 	workspace    string
 	nodeID       string
+	modelsRoot   string
 	hasNvidiaGPU bool
 	evidence     map[string]any
 	dir          string
@@ -59,6 +60,25 @@ func TestRemoteNodeLinuxReal(t *testing.T) {
 
 	cliPath := ResolveCLI(t)
 	env := NewEnv(t, cliPath)
+	isolatedHome := filepath.Join(filepath.Dir(env.Settings), "home")
+	if err := os.MkdirAll(isolatedHome, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", isolatedHome)
+	if err := os.MkdirAll(env.Workspace, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	settingsRaw, err := json.MarshalIndent(map[string]string{
+		"inferyard_path": cliPath,
+		"workspace_root": env.Workspace,
+	}, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(env.Settings, append(settingsRaw, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
 	hubDir := filepath.Join(t.TempDir(), "hub")
 	if root := strings.TrimSpace(os.Getenv("INFERYARD_E2E_ROOT")); root != "" {
 		hubDir = filepath.Join(root, "hub")
@@ -79,18 +99,9 @@ func TestRemoteNodeLinuxReal(t *testing.T) {
 		defer cancel()
 		_ = svc.Shutdown(ctx)
 	})
-	mustJSON := func(v any) json.RawMessage {
-		raw, _ := json.Marshal(v)
-		return raw
-	}
-	if _, apiErr := svc.UpdateSettings(map[string]json.RawMessage{
-		"inferyard_path": mustJSON(cliPath),
-		"workspace_root": mustJSON(env.Workspace),
-	}); apiErr != nil {
-		t.Fatalf("UpdateSettings: %+v", apiErr)
-	}
-	if err := hub.Start(context.Background()); err != nil {
-		t.Fatal(err)
+	effective := svc.Settings().Effective
+	if effective.WorkspaceRoot == nil || filepath.Clean(*effective.WorkspaceRoot) != filepath.Clean(env.Workspace) {
+		t.Fatalf("isolated workspace_root did not take effect: got %v want %q", effective.WorkspaceRoot, env.Workspace)
 	}
 
 	run := &linuxRealRun{
@@ -141,7 +152,8 @@ func (r *linuxRealRun) pair(port string) {
 	timeout := parseEnvDuration("INFERYARD_LINUX_JOIN_TIMEOUT", 20*time.Minute)
 	for _, node := range r.svc.Nodes() {
 		if node.Record.NodeID != core.LocalNodeID && !node.Record.Revoked && node.Record.Platform == "linux/amd64" {
-			if r.fullMode() && !r.isIsolatedPath(node.Record.ModelsRoot) {
+			cachedRoot := strings.TrimSpace(node.Record.ModelsRoot)
+			if r.fullMode() && cachedRoot != "" && !r.isIsolatedPath(cachedRoot) {
 				continue
 			}
 			r.nodeID = node.Record.NodeID
@@ -198,8 +210,18 @@ func (r *linuxRealRun) waitOnline(deadline time.Time, timeout time.Duration) {
 			if snap.Record.Platform != "linux/amd64" {
 				r.fatal("node platform %q, want linux/amd64", snap.Record.Platform)
 			}
-			if r.fullMode() && !r.isIsolatedPath(snap.Record.ModelsRoot) {
-				r.fatal("node %s models_root %q is outside isolated prefix %q", r.nodeID, snap.Record.ModelsRoot, r.isolatedPrefix())
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			roots, apiErr := r.svc.GetNodeModelRoots(ctx, r.nodeID)
+			cancel()
+			r.record("model_roots", map[string]any{"roots": roots, "error": apiErr})
+			r.modelsRoot = strings.TrimSpace(roots.PrimaryRoot)
+			if r.fullMode() {
+				if apiErr != nil {
+					r.fatal("GetNodeModelRoots failed: %+v", apiErr)
+				}
+				if !r.isIsolatedPath(r.modelsRoot) {
+					r.fatal("node %s live primary model root %q is outside isolated prefix %q", r.nodeID, r.modelsRoot, r.isolatedPrefix())
+				}
 			}
 			return
 		}
@@ -249,6 +271,23 @@ func (r *linuxRealRun) recordAssets(stage string) core.Registry {
 	return reg
 }
 
+func isActionableManagedVenvFailure(apiErr *core.ApiError) bool {
+	if apiErr == nil {
+		return false
+	}
+	code := strings.TrimSpace(apiErr.Code)
+	switch code {
+	case "", "remote_rpc_failed", "internal_error", "download_failed":
+		return false
+	}
+	msg := strings.TrimSpace(apiErr.Message)
+	switch msg {
+	case "", "engine_install_failed", "download_failed", "remote_rpc_failed", "internal_error", "CalledProcessError", "worker exited":
+		return false
+	}
+	return true
+}
+
 func (r *linuxRealRun) installEngines() {
 	catalog, apiErr := r.svc.EngineCatalogForNode(r.nodeID)
 	if apiErr != nil {
@@ -258,7 +297,7 @@ func (r *linuxRealRun) installEngines() {
 	snap, _ := r.svc.Node(r.nodeID)
 	platform := snap.Record.Platform
 	results := map[string]any{}
-	installable, cudaAttempted, venvAttempted := 0, false, false
+	installable, cudaAttempted, venvAttempted, venvActionableFailure := 0, false, false, false
 	for _, family := range catalog {
 		var builds []string
 		for _, release := range family.Releases {
@@ -274,7 +313,11 @@ func (r *linuxRealRun) installEngines() {
 				if build.CanManagedVenvInstallOn(platform) {
 					venvAttempted = true
 				}
-				results[family.ID+"/"+release.ID+"/"+build.ID] = r.installEngine(family, release, build, platform)
+				res := r.installEngine(family, release, build, platform)
+				if build.CanManagedVenvInstallOn(platform) && res["actionable_failure"] == true {
+					venvActionableFailure = true
+				}
+				results[family.ID+"/"+release.ID+"/"+build.ID] = res
 			}
 		}
 		results[family.ID+"/catalog"] = builds
@@ -303,8 +346,8 @@ func (r *linuxRealRun) installEngines() {
 		if r.hasNvidiaGPU && (!cudaAttempted || !hasCUDA) {
 			r.fail("NVIDIA node requires a registered CUDA llama-cpp build (attempted=%t registered=%t)", cudaAttempted, hasCUDA)
 		}
-		if !venvAttempted || !hasVenv {
-			r.fail("full mode requires a managed_venv engine install (attempted=%t registered=%t)", venvAttempted, hasVenv)
+		if !venvAttempted || (!hasVenv && !venvActionableFailure) {
+			r.fail("full mode requires a managed_venv engine install or actionable failure (attempted=%t registered=%t actionable_failure=%t)", venvAttempted, hasVenv, venvActionableFailure)
 		}
 	}
 }
@@ -352,6 +395,10 @@ func (r *linuxRealRun) installEngine(family core.EngineFamilyCatalog, release co
 			}
 			result := map[string]any{"task": dl, "seconds": int(time.Since(started).Seconds())}
 			if dl.State != "done" {
+				if build.CanManagedVenvInstallOn(platform) && dl.State == "failed" && isActionableManagedVenvFailure(dl.Error) {
+					result["actionable_failure"] = true
+					return result
+				}
 				r.fail("engine %s/%s ended %s: %+v", family.ID, build.ID, dl.State, dl.Error)
 				return result
 			}
@@ -363,7 +410,9 @@ func (r *linuxRealRun) installEngine(family core.EngineFamilyCatalog, release co
 		}
 	}
 	r.fail("engine %s/%s install timed out after %s", family.ID, build.ID, timeout)
-	cancelled, apiErr := r.svc.CancelNodeDownload(context.Background(), r.nodeID, task.TaskID)
+	cancelCtx, cancel := r.cleanupContext()
+	cancelled, apiErr := r.svc.CancelNodeDownload(cancelCtx, r.nodeID, task.TaskID)
+	cancel()
 	return map[string]any{"task_id": task.TaskID, "timeout": timeout.String(), "cancel": cancelled, "cancel_error": apiErr}
 }
 

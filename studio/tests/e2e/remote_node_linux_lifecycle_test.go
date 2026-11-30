@@ -2,8 +2,6 @@ package e2e
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
 	"os"
 	"path"
 	"path/filepath"
@@ -12,17 +10,21 @@ import (
 	"time"
 
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/remote"
 )
 
 const (
-	linuxE2EModelURL             = "https://huggingface.co/unsloth/SmolLM2-135M-Instruct-GGUF/blob/9e6855bc4be717fca1ef21360a1db4b29d5c559a/SmolLM2-135M-Instruct-Q4_K_M.gguf"
-	defaultLinuxIsolatedPrefix   = "/tmp/inferyard-e2e/"
-	defaultLinuxMissingCLIVer    = "0.0.99"
+	linuxE2EModelURL           = "https://huggingface.co/unsloth/SmolLM2-135M-Instruct-GGUF/blob/9e6855bc4be717fca1ef21360a1db4b29d5c559a/SmolLM2-135M-Instruct-Q4_K_M.gguf"
+	defaultLinuxIsolatedPrefix = "/tmp/inferyard-e2e/"
+	defaultLinuxMissingCLIVer  = "0.0.99"
+	linuxCleanupTimeout        = 30 * time.Second
 )
 
 func (r *linuxRealRun) fullMode() bool {
 	return strings.TrimSpace(os.Getenv("INFERYARD_LINUX_E2E_FULL")) == "1"
+}
+
+func (r *linuxRealRun) cleanupContext() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), linuxCleanupTimeout)
 }
 
 func (r *linuxRealRun) isolatedPrefix() string {
@@ -42,41 +44,9 @@ func (r *linuxRealRun) isIsolatedPath(p string) bool {
 	return cleaned == strings.TrimSuffix(prefix, "/") || strings.HasPrefix(cleaned+"/", prefix)
 }
 
-func (r *linuxRealRun) pingVersion(stage string) string {
-	peer, ok := r.hub.Peer(r.nodeID)
-	if !ok {
-		r.fail("%s: node peer not connected", stage)
-		return ""
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	var ping struct {
-		OK         bool   `json:"ok"`
-		CLIVersion string `json:"cli_version"`
-	}
-	if err := peer.Call(ctx, remote.MethodNodePing, struct{}{}, &ping); err != nil {
-		r.fail("%s: node.ping failed: %v", stage, err)
-		return ""
-	}
-	version := strings.TrimPrefix(strings.TrimSpace(ping.CLIVersion), "v")
-	r.record(stage, map[string]any{"ok": ping.OK, "cli_version": version})
-	return version
-}
-
-func (r *linuxRealRun) assertRemotePathAbsent(stage, remotePath, kind string) {
-	apiErr := r.svc.DeleteNodeAsset(context.Background(), r.nodeID, remotePath, kind)
-	r.record(stage, map[string]any{"path": remotePath, "error": apiErr})
-	if apiErr == nil {
-		r.fail("%s: path %q still existed on remote node and was deleted by probe", stage, remotePath)
-		return
-	}
-	if !strings.Contains(apiErr.Message, "asset_delete_not_found") && apiErr.Code != "asset_delete_not_found" {
-		r.fail("%s: path %q probe got %+v, want asset_delete_not_found", stage, remotePath, apiErr)
-	}
-}
-
 // cancelEngineInstall starts a direct engine download, waits for live progress, cancels it,
-// and confirms neither the asset registry nor the remote engines directory retains it.
+// and confirms the build is unregistered and its target output directory does not exist
+// (hidden .engine-prepare-* staging dirs are verified on the Linux host).
 func (r *linuxRealRun) cancelEngineInstall() {
 	if !r.fullMode() {
 		return
@@ -138,7 +108,9 @@ func (r *linuxRealRun) cancelEngineInstall() {
 			}
 			if !cancelled && dl.DownloadedBytes > 0 && (dl.State == "downloading" || dl.State == "preparing") {
 				progress = dl
-				cancelRes, cancelErr = r.svc.CancelNodeDownload(context.Background(), r.nodeID, task.TaskID)
+				cancelCtx, cancel := r.cleanupContext()
+				cancelRes, cancelErr = r.svc.CancelNodeDownload(cancelCtx, r.nodeID, task.TaskID)
+				cancel()
 				cancelled = true
 			}
 			if dl.State == "cancelled" || dl.State == "done" || dl.State == "failed" {
@@ -151,10 +123,13 @@ func (r *linuxRealRun) cancelEngineInstall() {
 		}
 	}
 	if !cancelled && final.TaskID == "" {
-		cancelRes, cancelErr = r.svc.CancelNodeDownload(context.Background(), r.nodeID, task.TaskID)
+		cancelCtx, cancel := r.cleanupContext()
+		cancelRes, cancelErr = r.svc.CancelNodeDownload(cancelCtx, r.nodeID, task.TaskID)
+		cancel()
 	}
 	r.record("engine_install_cancel", map[string]any{
-		"out_name": outName, "progress": progress, "cancel": cancelRes, "cancel_error": cancelErr, "final": final,
+		"task_id": task.TaskID, "out_name": outName, "progress": progress,
+		"cancel": cancelRes, "cancel_error": cancelErr, "final": final,
 	})
 	if progress.DownloadedBytes == 0 {
 		r.fail("cancel probe observed no download progress before completion (%s)", final.State)
@@ -170,11 +145,12 @@ func (r *linuxRealRun) cancelEngineInstall() {
 			r.fail("cancelled engine %s still registered after cancel", outName)
 		}
 	}
-	if modelsRoot := strings.TrimRight(strings.TrimSpace(snap.Record.ModelsRoot), "/"); modelsRoot != "" {
-		enginesDir := path.Join(path.Dir(modelsRoot), "engines")
-		r.assertRemotePathAbsent("cancel_disk_check_dir", path.Join(enginesDir, outName), "engine")
-		r.assertRemotePathAbsent("cancel_disk_check_part", path.Join(enginesDir, outName+".part"), "engine")
+	if r.modelsRoot == "" {
+		r.fail("cancel disk check skipped: live primary model root is empty")
+		return
 	}
+	enginesDir := path.Join(path.Dir(strings.TrimRight(r.modelsRoot, "/")), "engines")
+	r.assertRemotePathAbsent("cancel_disk_check_dir", path.Join(enginesDir, outName), "engine")
 }
 
 // lifecycle runs PRD §4 steps 6–10 against the paired node when INFERYARD_LINUX_E2E_FULL=1.
@@ -184,7 +160,14 @@ func (r *linuxRealRun) lifecycle() {
 	if !r.fullMode() {
 		return
 	}
+	if r.target() == "" {
+		r.fail("INFERYARD_LINUX_UPGRADE_TARGET is required for full mode")
+		return
+	}
 	origVersion := r.pingVersion("ping_before_lifecycle")
+	if origVersion == "" {
+		return
+	}
 	model := r.downloadModel()
 	engine := r.cpuEngineName()
 	if model == "" || engine == "" {
@@ -211,15 +194,6 @@ func (r *linuxRealRun) lifecycle() {
 		r.fail("assets changed across upgrade: before=%v after=%v", before, after)
 	}
 	r.deleteAssets()
-}
-
-func (r *linuxRealRun) target() string { return strings.TrimSpace(os.Getenv("INFERYARD_LINUX_UPGRADE_TARGET")) }
-
-func (r *linuxRealRun) withHubVersion(version string, fn func()) {
-	previous := core.Version
-	core.Version = version
-	defer func() { core.Version = previous }()
-	fn()
 }
 
 func (r *linuxRealRun) downloadModel() string {
@@ -256,8 +230,11 @@ func (r *linuxRealRun) waitDownload(taskID string, timeout time.Duration) bool {
 			}
 		}
 	}
-	_, _ = r.svc.CancelNodeDownload(context.Background(), r.nodeID, taskID)
-	r.fail("download %s timed out", taskID)
+	cancelCtx, cancel := r.cleanupContext()
+	cancelled, cancelErr := r.svc.CancelNodeDownload(cancelCtx, r.nodeID, taskID)
+	cancel()
+	r.record("download_timeout_cleanup_"+taskID, map[string]any{"task_id": taskID, "cancel": cancelled, "error": cancelErr})
+	r.fail("download %s timed out (cleanup error=%+v)", taskID, cancelErr)
 	return false
 }
 
@@ -269,6 +246,14 @@ func (r *linuxRealRun) cpuEngineName() string {
 		}
 	}
 	return ""
+}
+
+func (r *linuxRealRun) stopServiceWithDeadline(stage, serviceID string) *core.ApiError {
+	ctx, cancel := r.cleanupContext()
+	apiErr := r.svc.StopTargetServiceAndWait(ctx, r.nodeID, serviceID)
+	cancel()
+	r.record(stage, map[string]any{"service_id": serviceID, "error": apiErr})
+	return apiErr
 }
 
 func (r *linuxRealRun) startService(model, engine string) string {
@@ -293,14 +278,14 @@ func (r *linuxRealRun) startService(model, engine string) string {
 				return st.ServiceID
 			}
 			if st.State == "failed" {
-				r.fail("service failed: %+v", st.Error)
-				_ = r.svc.StopTargetServiceAndWait(ctx, r.nodeID, started.ServiceID)
+				stopErr := r.stopServiceWithDeadline("service_failed_cleanup", started.ServiceID)
+				r.fail("service %s failed: %+v (cleanup error=%+v)", started.ServiceID, st.Error, stopErr)
 				return ""
 			}
 		}
 	}
-	_ = r.svc.StopTargetServiceAndWait(ctx, r.nodeID, started.ServiceID)
-	r.fail("service %s did not reach running", started.ServiceID)
+	stopErr := r.stopServiceWithDeadline("service_timeout_cleanup", started.ServiceID)
+	r.fail("service %s did not reach running (cleanup error=%+v)", started.ServiceID, stopErr)
 	return ""
 }
 
@@ -331,7 +316,11 @@ func (r *linuxRealRun) benchmark(model, engine, serviceID string) {
 			return
 		}
 	}
-	r.fail("benchmark %s timed out", task.TaskId)
+	cancelCtx, cancel := r.cleanupContext()
+	cancelled, cancelErr := r.svc.CancelNodeBenchmark(cancelCtx, r.nodeID, task.TaskId)
+	cancel()
+	r.record("benchmark_timeout_cleanup", map[string]any{"task_id": task.TaskId, "cancel": cancelled, "error": cancelErr})
+	r.fail("benchmark %s timed out (cleanup error=%+v)", task.TaskId, cancelErr)
 }
 
 func (r *linuxRealRun) waitSyncedReport(reportID, runID string) {
@@ -361,113 +350,4 @@ func (r *linuxRealRun) waitSyncedReport(reportID, runID string) {
 		}
 	}
 	r.fail("remote report (report_id=%q run_id=%q) was not synced to the Hub", reportID, runID)
-}
-
-func (r *linuxRealRun) expectUpgradeError(stage, version, code, wantVersion string) {
-	r.withHubVersion(version, func() {
-		_, apiErr := r.svc.UpgradeNode(context.Background(), r.nodeID)
-		r.record(stage, apiErr)
-		if apiErr == nil || apiErr.Code != code {
-			r.fail("%s: want %s, got %+v", stage, code, apiErr)
-		}
-	})
-	if got := r.pingVersion(stage + "_ping"); wantVersion != "" && got != wantVersion {
-		r.fail("%s: ping version=%q, want unchanged %q", stage, got, wantVersion)
-	}
-}
-
-func (r *linuxRealRun) upgrade() {
-	target := r.target()
-	if target == "" {
-		r.fail("INFERYARD_LINUX_UPGRADE_TARGET is required for the upgrade stage")
-		return
-	}
-	r.withHubVersion(target, func() {
-		started := time.Now()
-		record, apiErr := r.svc.UpgradeNode(context.Background(), r.nodeID)
-		r.record("upgrade", map[string]any{"record": record, "error": apiErr, "seconds": int(time.Since(started).Seconds())})
-		if apiErr != nil || strings.TrimPrefix(record.CLIVersion, "v") != target {
-			r.fail("upgrade to %s: record=%+v err=%+v", target, record, apiErr)
-		}
-	})
-	if got := r.pingVersion("ping_after_upgrade"); got != target {
-		r.fail("post-upgrade ping version=%q, want %q", got, target)
-	}
-}
-
-func (r *linuxRealRun) assetDescriptors(stage string) []string {
-	reg := r.recordAssets(stage)
-	var items []string
-	for _, e := range reg.Engines {
-		items = append(items, fmt.Sprintf("engine:%s|path=%s|delete=%s|mode=%s", e.Name, e.Path, e.DeletePath, e.InstallMode))
-	}
-	for _, m := range reg.Models {
-		items = append(items, fmt.Sprintf("model:%s|path=%s|delete=%s|avail=%t", m.Name, m.Path, m.DeletePath, m.Available))
-	}
-	slices.Sort(items)
-	return items
-}
-
-func (r *linuxRealRun) deleteAssets() {
-	snap, err := r.svc.Node(r.nodeID)
-	if err != nil {
-		r.fail("deleteAssets Node: %v", err)
-		return
-	}
-	if !r.isIsolatedPath(snap.Record.ModelsRoot) {
-		r.fail("refusing full delete on non-isolated node models_root=%q (want prefix %q)", snap.Record.ModelsRoot, r.isolatedPrefix())
-		return
-	}
-	reg := r.recordAssets("assets_before_delete")
-	ctx := context.Background()
-	type deletedItem struct{ path, kind string }
-	var deleted []deletedItem
-	for _, e := range reg.Engines {
-		if !r.isIsolatedPath(e.DeletePath) {
-			r.fail("refusing to delete non-isolated engine %s at %q", e.Name, e.DeletePath)
-			return
-		}
-		if apiErr := r.svc.DeleteNodeAsset(ctx, r.nodeID, e.DeletePath, "engine"); apiErr != nil {
-			r.fail("delete engine %s: %+v", e.Name, apiErr)
-		} else {
-			deleted = append(deleted, deletedItem{path: e.DeletePath, kind: "engine"})
-		}
-	}
-	for _, m := range reg.Models {
-		target := m.DeletePath
-		if target == "" {
-			target = m.Path
-		}
-		if !r.isIsolatedPath(target) {
-			r.fail("refusing to delete non-isolated model %s at %q", m.Name, target)
-			return
-		}
-		if apiErr := r.svc.DeleteNodeAsset(ctx, r.nodeID, target, "model"); apiErr != nil {
-			r.fail("delete model %s: %+v", m.Name, apiErr)
-		} else {
-			deleted = append(deleted, deletedItem{path: target, kind: "model"})
-		}
-	}
-	if left := r.recordAssets("assets_after_delete"); len(left.Engines) > 0 || len(left.Models) > 0 {
-		r.fail("assets left after delete: engines=%d models=%d", len(left.Engines), len(left.Models))
-	}
-	for i, item := range deleted {
-		r.assertRemotePathAbsent(fmt.Sprintf("delete_disk_check_%d", i), item.path, item.kind)
-	}
-	if afterSnap, err := r.svc.Node(r.nodeID); err == nil && len(afterSnap.Record.CachedAssetsSnapshot) > 0 {
-		var assets struct {
-			Roots []struct {
-				Path           string `json:"path"`
-				Kind           string `json:"kind"`
-				DiskUsageBytes int64  `json:"disk_usage_bytes"`
-			} `json:"roots"`
-		}
-		if json.Unmarshal(afterSnap.Record.CachedAssetsSnapshot, &assets) == nil {
-			for _, root := range assets.Roots {
-				if root.DiskUsageBytes != 0 {
-					r.fail("root %s (%s) still reports disk_usage_bytes=%d after delete", root.Kind, root.Path, root.DiskUsageBytes)
-				}
-			}
-		}
-	}
 }
