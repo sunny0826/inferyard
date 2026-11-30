@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"math"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -182,21 +183,85 @@ func parseHardwareMemoryBudget(snapshot json.RawMessage, forceHostMemory bool) h
 	return hardwareMemoryInfo{}
 }
 
-func estimateModelMemoryGB(sizeBytes int64, contextSize int64) (float64, bool) {
+// EstimateModelWeightsAndKVGB splits estimated inference footprint into resident weights + KV cache,
+// applying kvFactor for quantized KV caches and parallel slots.
+func EstimateModelWeightsAndKVGB(sizeBytes int64, contextSize int64, kvFactor float64) (weightsGB, kvGB, totalGB float64, ok bool) {
 	if sizeBytes <= 0 {
-		return 0, false
+		return 0, 0, 0, false
 	}
 	modelGB := float64(sizeBytes) / bytesPerGiB
 	if contextSize <= 0 {
 		contextSize = 4096
 	}
+	if kvFactor <= 0 {
+		kvFactor = 1.0
+	}
+	weights := roundMemoryGB(modelGB * 1.15)
 	kvBase := modelGB * 0.08
 	if kvBase < 0.25 {
 		kvBase = 0.25
 	}
-	kvGB := (float64(contextSize) / 8192.0) * kvBase
-	total := modelGB*1.15 + kvGB
-	return roundMemoryGB(total), true
+	kv := roundMemoryGB((float64(contextSize) / 8192.0) * kvBase * kvFactor)
+	total := roundMemoryGB(math.Max(0.1, weights+kv))
+	return weights, kv, total, true
+}
+
+// ExtraArgsKVFactor computes the KV cache memory multiplier from CLI extra_args so UI previews,
+// recent service cards, and StartStandalone share a single memory budget formula.
+func ExtraArgsKVFactor(family string, extraArgs []string) float64 {
+	fam := strings.TrimSpace(family)
+	readFlag := func(names ...string) string {
+		val := ""
+		for i := 0; i < len(extraArgs); i++ {
+			tok := extraArgs[i]
+			for _, n := range names {
+				if tok == n && i+1 < len(extraArgs) {
+					val = extraArgs[i+1]
+					i++
+					break
+				}
+				if strings.HasPrefix(tok, n+"=") {
+					val = strings.TrimPrefix(tok, n+"=")
+					break
+				}
+			}
+		}
+		return strings.TrimSpace(val)
+	}
+	switch fam {
+	case "", "llama-cpp":
+		ctk := readFlag("-ctk", "--cache-type-k")
+		ctv := readFlag("-ctv", "--cache-type-v")
+		factorFor := func(t string) float64 {
+			switch strings.ToLower(t) {
+			case "q8_0":
+				return 0.55
+			case "q4_0", "q4_1", "iq4_nl":
+				return 0.32
+			default:
+				return 1.0
+			}
+		}
+		kFactor := factorFor(ctk)
+		vFactor := factorFor(ctv)
+		factor := (kFactor + vFactor) / 2.0
+		if npStr := readFlag("-np", "--parallel"); npStr != "" {
+			if np, err := strconv.Atoi(npStr); err == nil && np > 1 {
+				factor *= 1.0 + math.Min(float64(np-1), 7.0)*0.22
+			}
+		}
+		return factor
+	case "vllm":
+		if strings.EqualFold(readFlag("--kv-cache-dtype"), "fp8") {
+			return 0.55
+		}
+	}
+	return 1.0
+}
+
+func estimateModelMemoryGB(sizeBytes int64, contextSize int64) (float64, bool) {
+	_, _, total, ok := EstimateModelWeightsAndKVGB(sizeBytes, contextSize, 1.0)
+	return total, ok
 }
 
 // EffectiveMemoryBytes returns the estimated resident weight footprint when present,
@@ -315,7 +380,9 @@ func (s *Service) CheckServiceMemoryBudget(model, engine string, contextSize int
 // routing CPU-only launches (gpuLayers == 0) against host memory instead of discrete GPU VRAM.
 func (s *Service) CheckServiceMemoryBudgetForRequest(req StandaloneStartRequest) ServiceMemoryBudget {
 	reg := s.registry()
-	return s.checkServiceMemoryBudgetWithRegistry(req.Model, req.Engine, req.ContextSize, req.GPULayers, reg)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.checkServiceMemoryBudgetWithArgsLocked(req.Model, req.Engine, req.ContextSize, req.GPULayers, req.ExtraArgs, reg)
 }
 
 func (s *Service) checkServiceMemoryBudgetWithRegistry(model, engine string, contextSize int64, gpuLayers *int, reg registryData) ServiceMemoryBudget {
@@ -325,6 +392,20 @@ func (s *Service) checkServiceMemoryBudgetWithRegistry(model, engine string, con
 }
 
 func (s *Service) checkServiceMemoryBudgetLocked(model, engine string, contextSize int64, gpuLayers *int, reg registryData) ServiceMemoryBudget {
+	return s.checkServiceMemoryBudgetWithArgsLocked(model, engine, contextSize, gpuLayers, nil, reg)
+}
+
+func engineFamilyFromRegistry(reg registryData, engine string) string {
+	target := strings.TrimSpace(engine)
+	for _, e := range reg.engines {
+		if e.engine.Name == target || e.path == target {
+			return e.family
+		}
+	}
+	return "llama-cpp"
+}
+
+func (s *Service) checkServiceMemoryBudgetWithArgsLocked(model, engine string, contextSize int64, gpuLayers *int, extraArgs []string, reg registryData) ServiceMemoryBudget {
 	model = strings.TrimSpace(model)
 	engine = strings.TrimSpace(engine)
 	excludeID := ""
@@ -339,7 +420,8 @@ func (s *Service) checkServiceMemoryBudgetLocked(model, engine string, contextSi
 	var est float64
 	var estKnown bool
 	if sizeBytes, ok := modelSizeBytesFromRegistry(reg, model); ok {
-		est, estKnown = estimateModelMemoryGB(sizeBytes, contextSize)
+		kvFactor := ExtraArgsKVFactor(engineFamilyFromRegistry(reg, engine), extraArgs)
+		_, _, est, estKnown = EstimateModelWeightsAndKVGB(sizeBytes, contextSize, kvFactor)
 	}
 
 	remaining := roundMemoryGB(math.Max(0, availGB-used))

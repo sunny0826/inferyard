@@ -79,6 +79,7 @@ var previewScenes = []struct {
 	{"preview.scene.rec_blocked_disk", previewRecBlockedDisk},
 	{"preview.scene.service_exited", previewServiceExitedScene},
 	{"preview.scene.services_multi", previewMultiServicesScene},
+	{"preview.scene.service_params_drawer", previewServiceParamsDrawerScene},
 	{"preview.scene.service_orphaned", previewOrphanedServiceScene},
 	{"preview.scene.notifications_center", previewNotificationsScene},
 	{"preview.scene.update_available", previewUpdateAvailable},

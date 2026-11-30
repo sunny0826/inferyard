@@ -3,7 +3,6 @@ package pages
 import (
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -150,12 +149,32 @@ func serviceExitHintText(c *ui.Context, hint string) string {
 	}
 }
 
+func (s *viewState) resolveExitNoticePresetName(notice core.ServiceExitNotice) string {
+	if name := strings.TrimSpace(notice.PresetName); name != "" {
+		return name
+	}
+	st := core.EngineState{
+		ContextSize: notice.ContextSize,
+		LANAccess:   notice.LANAccess,
+		GPULayers:   notice.GPULayers,
+		Threads:     notice.Threads,
+		ExtraArgs:   notice.ExtraArgs,
+	}
+	for _, p := range s.lookupServicePresets(notice.Model, notice.Engine) {
+		if presetMatchesServiceState(p, st, notice.RequestedPort) {
+			return p.PresetName
+		}
+	}
+	return ""
+}
+
 func (s *viewState) restartFromExitNotice(notice core.ServiceExitNotice) {
 	ctxSize := notice.ContextSize
 	if ctxSize <= 0 {
 		ctxSize = 8192
 	}
 	req := core.StandaloneStartRequest{
+		PresetName:  s.resolveExitNoticePresetName(notice),
 		Model:       notice.Model,
 		Engine:      notice.Engine,
 		ContextSize: ctxSize,
@@ -242,6 +261,21 @@ func (s *viewState) markStandalonePreparing(req core.StandaloneStartRequest) {
 }
 
 func (s *viewState) launchOrRestartService(req core.StandaloneStartRequest, restartServiceID string) {
+	if !s.remoteView() {
+		kvFactor := core.ExtraArgsKVFactor(s.serviceParamsEngineFamily(req.Engine), req.ExtraArgs)
+		budget, _, _ := s.estimateLocalMemoryBudgetWithFactor(req.Model, req.Engine, req.ContextSize, req.GPULayers, kvFactor)
+		if budget.Known && !budget.Enough {
+			s.failure = &core.ApiError{
+				Code: "insufficient_memory",
+				Message: l10n.TRf("core.engine.err.insufficient_memory",
+					"required", fmt.Sprintf("%.1f", budget.EstimatedGB),
+					"remaining", fmt.Sprintf("%.1f", budget.RemainingGB),
+				),
+			}
+			s.failurePage = s.selected
+			return
+		}
+	}
 	if restartServiceID != "" {
 		s.markStandalonePreparing(req)
 		s.stopManagedServiceThen(restartServiceID, func() {
@@ -266,6 +300,7 @@ func (s *viewState) launchStandaloneRequest(req core.StandaloneStartRequest) {
 	}
 	s.markStandalonePreparing(req)
 	if s.simulate(previewStandaloneStart{
+		presetName:  strings.TrimSpace(req.PresetName),
 		model:       req.Model,
 		engine:      req.Engine,
 		contextSize: req.ContextSize,
@@ -342,10 +377,11 @@ func (s *viewState) recentServicesSection(c *ui.Context) {
 		if ctxSize <= 0 {
 			ctxSize = 8192
 		}
-		budget := s.checkMemoryBudget(preset.Model, preset.Engine, ctxSize, preset.GPULayers)
+		kvFactor := core.ExtraArgsKVFactor(s.serviceParamsEngineFamily(preset.Engine), preset.ExtraArgs)
+		budget, _, _ := s.estimateLocalMemoryBudgetWithFactor(preset.Model, preset.Engine, ctxSize, preset.GPULayers, kvFactor)
 		memBlocked := budget.Known && !budget.Enough
-		cardEl, innerR := compactCard(c, ui.Column(c.Key("recent-svc-"+preset.Model+"-"+preset.Engine)).FillWidth().Gap(t.Density.Tight), t.Density.Stack)
-		if s.serviceParams.open && s.serviceParams.mode == serviceParamsModePreset && s.serviceParams.model == preset.Model && s.serviceParams.engine == preset.Engine {
+		cardEl, innerR := compactCard(c, ui.Column(c.Key("recent-svc-"+preset.Model+"-"+preset.Engine+"-"+preset.PresetName)).FillWidth().Gap(t.Density.Tight), t.Density.Stack)
+		if s.serviceParams.open && s.serviceParams.mode == serviceParamsModePreset && s.serviceParams.model == preset.Model && s.serviceParams.engine == preset.Engine && s.serviceParams.presetChoice == preset.PresetName {
 			cardEl.Border(1.5, t.Color.Accent)
 		}
 		cardEl.Children(func() {
@@ -355,6 +391,9 @@ func (s *viewState) recentServicesSection(c *ui.Context) {
 					ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 						ui.Text(c, preset.Model).Bold().FontSize(t.Type.Section).MinWidth(0).SingleLine()
 						s.enginePill(c, preset.Engine)
+						if strings.TrimSpace(preset.PresetName) != "" {
+							inlineBadge(c, preset.PresetName, stateNeutral, badgeOptions{Size: sizeSM, Style: badgeOutline})
+						}
 						if preset.LANAccess {
 							inlineBadge(c, tr(c, "services.card.badge.lan"), stateWarning, badgeOptions{Size: sizeSM})
 						}
@@ -404,6 +443,7 @@ func (s *viewState) startFromPreset(preset core.ServicePreset) {
 		ctxSize = 8192
 	}
 	s.launchOrRestartService(core.StandaloneStartRequest{
+		PresetName:  strings.TrimSpace(preset.PresetName),
 		Model:       preset.Model,
 		Engine:      preset.Engine,
 		ContextSize: ctxSize,
@@ -413,73 +453,4 @@ func (s *viewState) startFromPreset(preset core.ServicePreset) {
 		Threads:     cloneIntPtrUI(preset.Threads),
 		ExtraArgs:   append([]string(nil), preset.ExtraArgs...),
 	}, "")
-}
-
-func splitExtraArgs(raw string) ([]string, bool) {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return nil, true
-	}
-	var out []string
-	var cur strings.Builder
-	var quote rune
-	inToken := false
-	escaped := false
-	for _, r := range raw {
-		if escaped {
-			cur.WriteRune(r)
-			inToken = true
-			escaped = false
-			continue
-		}
-		if r == '\\' && quote != '\'' {
-			escaped = true
-			inToken = true
-			continue
-		}
-		if quote != 0 {
-			if r == quote {
-				quote = 0
-			} else {
-				cur.WriteRune(r)
-			}
-			continue
-		}
-		switch r {
-		case '\'', '"':
-			quote = r
-			inToken = true
-		case ' ', '\t', '\n', '\r':
-			if inToken {
-				out = append(out, cur.String())
-				cur.Reset()
-				inToken = false
-			}
-		default:
-			cur.WriteRune(r)
-			inToken = true
-		}
-	}
-	if quote != 0 || escaped {
-		return nil, false
-	}
-	if inToken {
-		out = append(out, cur.String())
-	}
-	return out, true
-}
-
-func joinExtraArgs(args []string) string {
-	if len(args) == 0 {
-		return ""
-	}
-	parts := make([]string, 0, len(args))
-	for _, arg := range args {
-		if strings.ContainsAny(arg, " \t\"'") {
-			parts = append(parts, strconv.Quote(arg))
-		} else {
-			parts = append(parts, arg)
-		}
-	}
-	return strings.Join(parts, " ")
 }

@@ -212,13 +212,13 @@ final class EnginesRealUITests: XCTestCase {
     ) {
         click("+ 启动模型", timeout: 20)
         expectText("启动模型服务", timeout: 10)
-        chooseMenuOption(menuLabel: "模型", exactItem: modelOption, timeout: 15)
         chooseMenuPrefixOption(
             menuLabel: "引擎",
             prefix: enginePrefix,
             excluding: excludedEngine,
             timeout: 20
         )
+        chooseMenuOption(menuLabel: "模型", exactItem: modelOption, timeout: 15)
         click("启动服务", timeout: 15)
 
         let runningSidebarStatus = buttonMatching("服务运行中")

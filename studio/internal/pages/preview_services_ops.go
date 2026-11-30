@@ -163,6 +163,7 @@ func (p *previewSession) startPreviewStandalone(op previewStandaloneStart) {
 			Executable:        executable,
 			EngineName:        op.engine,
 			ModelName:         op.model,
+			PresetName:        op.presetName,
 			Model:             modelPath,
 			ModelKind:         modelKind,
 			Port:              port,
@@ -183,6 +184,7 @@ func (p *previewSession) startPreviewStandalone(op previewStandaloneStart) {
 		s.markServiceExpanded(serviceID)
 		s.enqueueStatusToast(l10n.TR("models.serve.toast.started"))
 		p.savePreviewServicePreset(core.ServicePreset{
+			PresetName:  op.presetName,
 			Model:       op.model,
 			Engine:      op.engine,
 			Port:        op.port,

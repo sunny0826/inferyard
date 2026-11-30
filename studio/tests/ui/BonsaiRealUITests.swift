@@ -78,8 +78,8 @@ final class BonsaiRealUITests: XCTestCase {
         expectText("托管服务", timeout: 15)
         click("+ 启动模型", timeout: 20)
         expectText("启动模型服务", timeout: 10)
-        chooseMenuOption(menuLabel: "模型", exactItem: modelOption, timeout: 20)
         chooseMenuPrefixOption(menuLabel: "引擎", prefix: enginePrefix, timeout: 20)
+        chooseMenuOption(menuLabel: "模型", exactItem: modelOption, timeout: 20)
         expectText("内存余量预估", timeout: 10)
         XCTAssertFalse(
             anyTextContains("可用内存不足"),

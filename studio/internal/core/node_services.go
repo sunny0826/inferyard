@@ -23,7 +23,7 @@ func (s *Service) RecentNodeServices(nodeID string) []ServicePreset {
 	return out
 }
 
-// NodeServicePresetFor looks up a remembered preset for (nodeID, model, engine).
+// NodeServicePresetFor looks up the most recent preset for (nodeID, model, engine).
 func (s *Service) NodeServicePresetFor(nodeID, model, engine string) (ServicePreset, bool) {
 	model = strings.TrimSpace(model)
 	engine = strings.TrimSpace(engine)
@@ -36,6 +36,22 @@ func (s *Service) NodeServicePresetFor(nodeID, model, engine string) (ServicePre
 		}
 	}
 	return ServicePreset{}, false
+}
+
+// NodeServicePresetsFor returns all remembered presets (default and named) for (nodeID, model, engine).
+func (s *Service) NodeServicePresetsFor(nodeID, model, engine string) []ServicePreset {
+	model = strings.TrimSpace(model)
+	engine = strings.TrimSpace(engine)
+	if model == "" || engine == "" {
+		return nil
+	}
+	var out []ServicePreset
+	for _, p := range s.RecentNodeServices(nodeID) {
+		if p.Model == model && p.Engine == engine {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // SaveNodeServicePreset persists launch parameters scoped to nodeID.
@@ -165,6 +181,7 @@ func (s *Service) StartTargetService(ctx context.Context, nodeID string, req Sta
 	if service.EngineName == "" {
 		service.EngineName = engineName
 	}
+	service.PresetName = strings.TrimSpace(req.PresetName)
 	if service.RequestedPort == 0 && req.Port > 0 {
 		service.RequestedPort = req.Port
 	}
@@ -187,6 +204,7 @@ func (s *Service) StartTargetService(ctx context.Context, nodeID string, req Sta
 	s.Bus.Publish("node.service.updated", map[string]any{"node_id": nodeID, "service": service})
 
 	_ = s.SaveNodeServicePreset(nodeID, ServicePreset{
+		PresetName:    strings.TrimSpace(req.PresetName),
 		Model:         modelName,
 		Engine:        engineName,
 		Port:          req.Port,

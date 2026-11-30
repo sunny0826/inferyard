@@ -16,6 +16,7 @@ import (
 )
 
 type StandaloneStartRequest struct {
+	PresetName  string   `json:"preset_name,omitempty"`
 	Model       string   `json:"model"`
 	Engine      string   `json:"engine"`
 	ContextSize int64    `json:"context_size"`
@@ -259,7 +260,7 @@ func (s *Service) StartStandalone(ctx context.Context, req StandaloneStartReques
 		if _, busy := s.preparingServices[serviceID]; busy {
 			return EngineState{}, Err("engine_candidate_mismatch"), true
 		}
-		budget = s.checkServiceMemoryBudgetLocked(req.Model, req.Engine, req.ContextSize, req.GPULayers, reg)
+		budget = s.checkServiceMemoryBudgetWithArgsLocked(req.Model, req.Engine, req.ContextSize, req.GPULayers, req.ExtraArgs, reg)
 		if budget.Known && !budget.Enough {
 			return EngineState{}, &ApiError{
 				Code: "insufficient_memory",
@@ -417,6 +418,7 @@ func (s *Service) StartStandalone(ctx context.Context, req StandaloneStartReques
 	s.mu.Unlock()
 
 	_ = s.SaveServicePreset(ServicePreset{
+		PresetName:    strings.TrimSpace(req.PresetName),
 		Model:         req.Model,
 		Engine:        req.Engine,
 		Port:          req.Port,
@@ -428,4 +430,15 @@ func (s *Service) StartStandalone(ctx context.Context, req StandaloneStartReques
 		LastStartedAt: now(),
 	})
 	return state, nil
+}
+
+func portInUseError(port int) *ApiError {
+	if port > 0 {
+		return &ApiError{
+			Code:    "engine_port_in_use",
+			Message: l10n.TRf("core.engine.err.port_in_use_numbered", "port", strconv.Itoa(port)),
+			Details: map[string]any{"port": port},
+		}
+	}
+	return &ApiError{Code: "engine_port_in_use", Message: l10n.TR("core.engine.err.port_in_use")}
 }

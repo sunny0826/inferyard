@@ -28,6 +28,7 @@ type Startup struct {
 	WebUIDisabled    bool              `json:"webui_disabled,omitempty"`
 	EngineName        string            `json:"engine_name,omitempty"`
 	ModelName         string            `json:"model_name,omitempty"`
+	PresetName        string            `json:"preset_name,omitempty"`
 	ServedModel       string            `json:"served_model,omitempty"`
 	ServiceID         string            `json:"service_id,omitempty"`
 	RequestedPort     int               `json:"requested_port,omitempty"`

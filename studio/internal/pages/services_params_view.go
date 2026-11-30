@@ -2,9 +2,12 @@ package pages
 
 import (
 	"strconv"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/icons/reicon"
 )
 
 func (s *viewState) serviceParamsDrawer(c *ui.Context) {
@@ -17,7 +20,7 @@ func (s *viewState) serviceParamsDrawer(c *ui.Context) {
 	}
 	drawer(c, &s.serviceParams.open, drawerOptions{
 		Title: tr(c, titleKey),
-		Width: c.Theme().Space(136),
+		Width: c.Theme().Space(142),
 	}, func(_ ui.Element) {
 		t := tokens(c)
 		st := &s.serviceParams
@@ -27,64 +30,83 @@ func (s *viewState) serviceParamsDrawer(c *ui.Context) {
 		if st.mode == serviceParamsModeRunning {
 			startLabel = tr(c, "services.params.action.save_restart")
 		}
+
+		if !s.remoteView() {
+			s.verifyTaskEngines()
+		}
+		engineOpts := s.availableStandaloneEngineOptions()
+		if st.mode == serviceParamsModePreset {
+			if m, ok := s.findModelAsset(st.model); ok && m.Available {
+				engineOpts = s.standaloneEngineOptions(m)
+			}
+		}
+
 		ui.Scroll(c.Key("service-params-scroll")).Grow(1).MinHeight(0).FillWidth().Children(func() {
 			ui.Column(c).FillWidth().Gap(t.Density.CardGap).Children(func() {
-				modelOpts := s.availableModelSelectOptions()
-				if st.mode == serviceParamsModeNew {
-					if len(modelOpts) == 0 {
-						noticeBanner(c, noticeBannerOptions{
-							Kind:    stateWarning,
-							Size:    bannerCompact,
-							Message: tr(c, "services.params.no_models"),
-						})
-					} else {
-						if !hasSelectOption(modelOpts, st.model) {
-							st.model = modelOpts[0].Value
-						}
-						selectField(c, tr(c, "services.params.model_label"), "", &st.model, modelOpts)
-					}
-				} else {
-					keyValueRow(c, tr(c, "services.params.model_label"), st.model, false)
-				}
+				s.renderServiceParamsCascade(c, engineOpts)
 
 				modelAsset, foundModel := s.findModelAsset(st.model)
 				hasModel := foundModel && modelAsset.Available
-				if st.mode != serviceParamsModeNew && !hasModel {
+				if st.mode != serviceParamsModeNew && st.model != "" && !hasModel {
 					noticeBanner(c, noticeBannerOptions{
 						Kind:    stateWarning,
 						Size:    bannerCompact,
 						Message: tr(c, "services.params.model_missing"),
 					})
 				}
-				if !s.remoteView() {
-					s.verifyTaskEngines()
-				}
-				engineOpts := s.serviceParamsEngineOptions(modelAsset, hasModel)
-				if len(engineOpts) == 0 {
-					st.engine = ""
-					if hasModel {
-						if !s.remoteView() && s.checks.Checking > 0 {
-							ui.Text(c, trf(c, "dashboard.candidate.verifying_engines", "count", s.checks.Checking)).TextColor(c.Theme().TextMuted)
-						} else if s.remoteView() || !s.engineVerifyPending {
-							noticeBanner(c, noticeBannerOptions{
-								Kind:    stateWarning,
-								Size:    bannerCompact,
-								Message: tr(c, "models.serve.drawer.no_engine"),
-							})
-						}
-					}
-				} else {
-					if !hasSelectOption(engineOpts, st.engine) {
-						st.engine = s.defaultStandaloneEngine(modelAsset, engineOpts)
-					}
-					selectField(c, tr(c, "services.params.engine_label"), "", &st.engine, engineOpts)
-				}
 
-				if key := st.model + "\x00" + st.engine; st.model != "" && st.engine != "" && key != st.lastLookupKey {
+				if key := st.engine + "\x00" + st.model; st.engine != "" && st.model != "" && key != st.lastLookupKey {
 					s.applyPresetForSelection(st.model, st.engine)
 				}
 
-				field(c, tr(c, "services.params.port_label"), &st.portText).Description(tr(c, "services.params.port_desc"))
+				var validationErr string
+				req, validationErr = s.parseServiceParamsRequest(modelAsset, hasModel)
+
+				if hasModel && st.engine != "" {
+					s.renderServiceParamsPresetBar(c, req, validationErr == "")
+				}
+
+				prevTier := st.tier
+				tierVal := st.tier
+				tierOpts := []components.NativeSelectOption[string]{
+					{Value: serviceParamsTierBalanced, Label: tr(c, "services.params.tier.balanced")},
+					{Value: serviceParamsTierMemory, Label: tr(c, "services.params.tier.memory")},
+					{Value: serviceParamsTierThroughput, Label: tr(c, "services.params.tier.throughput")},
+				}
+				if st.tier == serviceParamsTierCustom {
+					tierOpts = append(tierOpts, components.NativeSelectOption[string]{
+						Value: serviceParamsTierCustom,
+						Label: tr(c, "services.params.tier.custom"),
+					})
+				}
+				segmentedField(c, tr(c, "services.params.tier.label"), "", &tierVal, tierOpts)
+				if tierVal != prevTier && tierVal != serviceParamsTierCustom {
+					s.applyServiceParamsTier(tierVal)
+					req, validationErr = s.parseServiceParamsRequest(modelAsset, hasModel)
+				}
+
+				cols := 2
+				if compactLayout(c) {
+					cols = 1
+				}
+				ctxOpts := standaloneContextOptions(modelAsset)
+				ctxHint := ""
+				if hasModel && modelAsset.ContextLength != nil && *modelAsset.ContextLength > 0 {
+					ctxHint = trf(c, "models.serve.drawer.context_limit", "limit", formatContextTokens(*modelAsset.ContextLength))
+				}
+				ui.Grid(c).Columns(cols).Gap(t.Density.Row).Children(func() {
+					prevCtx := st.contextPreset
+					selectField(c, tr(c, "services.params.context_label"), ctxHint, &st.contextPreset, ctxOpts)
+					if st.contextPreset != prevCtx {
+						st.tier = serviceParamsTierCustom
+					}
+					field(c, tr(c, "services.params.port_label"), &st.portText).
+						Placeholder(tr(c, "services.params.port_placeholder")).
+						Description(tr(c, "services.params.port_desc"))
+				})
+				if st.contextPreset == standaloneCustomContext {
+					field(c, tr(c, "models.serve.drawer.context_custom_label"), &st.customContext)
+				}
 
 				ui.Column(c).FillWidth().Gap(t.Density.Tight).Children(func() {
 					labeledSwitchRow(c, tr(c, "services.params.lan_label"), tr(c, "services.params.lan_desc"), tr(c, "services.params.lan_switch_label"), &st.lanAccess)
@@ -97,37 +119,40 @@ func (s *viewState) serviceParamsDrawer(c *ui.Context) {
 					}
 				})
 
-				ctxOpts := standaloneContextOptions(modelAsset)
-				ctxHint := ""
-				if hasModel && modelAsset.ContextLength != nil && *modelAsset.ContextLength > 0 {
-					ctxHint = trf(c, "models.serve.drawer.context_limit", "limit", strconv.FormatInt(*modelAsset.ContextLength, 10))
-				}
-				selectField(c, tr(c, "services.params.context_label"), ctxHint, &st.contextPreset, ctxOpts)
-				if st.contextPreset == standaloneCustomContext {
-					field(c, tr(c, "models.serve.drawer.context_custom_label"), &st.customContext)
-				}
-
-				var validationErr string
 				req, validationErr = s.parseServiceParamsRequest(modelAsset, hasModel)
 				budgetCtx := req.ContextSize
 				if budgetCtx <= 0 {
 					budgetCtx = 8192
 				}
-				budget := s.checkMemoryBudget(st.model, st.engine, budgetCtx, req.GPULayers)
+				budget, weightsGB, kvGB := s.estimateLocalMemoryBudgetWithFactor(st.model, st.engine, budgetCtx, req.GPULayers, s.serviceParamsKVFactor())
 				if hasModel {
-					s.serviceMemoryBudgetBar(c, budget)
+					s.serviceMemoryBreakdownBar(c, budget, weightsGB, kvGB)
 				}
+
+				s.renderServiceEngineTuningSection(c)
+				req, validationErr = s.parseServiceParamsRequest(modelAsset, hasModel)
 
 				componentFoldKeyed(c, "service-params-advanced", tr(c, "services.params.advanced_fold"), func() {
 					ui.Column(c).FillWidth().Gap(t.Density.CardGap).Children(func() {
 						if s.engineSupportsLlamaFlags(st.engine) {
-							field(c, tr(c, "services.params.gpu_layers_label"), &st.gpuLayersText).Description(tr(c, "services.params.gpu_layers_desc"))
 							field(c, tr(c, "services.params.threads_label"), &st.threadsText).Description(tr(c, "services.params.threads_desc"))
 						}
-						field(c, tr(c, "services.params.extra_args_label"), &st.extraArgsText).Description(tr(c, "services.params.extra_args_desc"))
+						field(c, tr(c, "services.params.extra_args_label"), &st.extraArgsText).
+							Placeholder("--temp 0.6").
+							Description(tr(c, "services.params.extra_args_desc"))
 					})
 				})
 
+				req, validationErr = s.parseServiceParamsRequest(modelAsset, hasModel)
+				s.renderServiceCommandPreviewBox(c, modelAsset, hasModel, req)
+
+				if conflicts := s.detectServiceExtraArgsConflicts(st.extraArgsText); len(conflicts) > 0 {
+					noticeBanner(c, noticeBannerOptions{
+						Kind:    stateWarning,
+						Size:    bannerCompact,
+						Message: trf(c, "services.params.conflict_warning", "fields", strings.Join(conflicts, " / ")),
+					})
+				}
 				if validationErr != "" {
 					noticeBanner(c, noticeBannerOptions{Kind: stateWarning, Size: bannerCompact, Message: validationErr})
 				}
@@ -143,12 +168,15 @@ func (s *viewState) serviceParamsDrawer(c *ui.Context) {
 				}
 
 				memEnough := !budget.Known || budget.Enough
-				valid = validationErr == "" && hasModel && st.model != "" && st.engine != "" && len(engineOpts) > 0 && hasSelectOption(engineOpts, st.engine)
+				engAsset, hasEng := s.findEngineAsset(st.engine)
+				compatPair := !hasModel || !hasEng || compatibleStandaloneEngine(modelAsset, engAsset)
+				valid = validationErr == "" && hasModel && compatPair && st.model != "" && st.engine != "" && len(engineOpts) > 0 && hasSelectOption(engineOpts, st.engine)
 				canStart = valid && memEnough && memErr == "" && !s.standalone.isPreparing(st.model) && s.activeCanLaunchService()
 			})
 		})
+
 		ui.Box(c).FillWidth().Height(1).Shrink(0).Background(t.Color.BorderSubtle)
-		ui.Row(c).FillWidth().Shrink(0).Wrap().Justify(ui.End).Gap(t.Density.Row).Children(func() {
+		ui.Row(c).FillWidth().Shrink(0).Wrap().Justify(ui.End).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 			if outlineButton(c, tr(c, "services.params.action.cancel")).Clicked() {
 				st.open = false
 			}
@@ -166,5 +194,174 @@ func (s *viewState) serviceParamsDrawer(c *ui.Context) {
 				s.launchOrRestartService(req, restartID)
 			}
 		})
+	})
+}
+
+func (s *viewState) renderServiceParamsCascade(c *ui.Context, engineOpts []components.NativeSelectOption[string]) {
+	t := tokens(c)
+	st := &s.serviceParams
+	outerR := t.Radius.Inset
+	pad := t.Density.Stack
+	family := s.serviceParamsEngineFamily(st.engine)
+	formatHint := tr(c, serviceParamsFormatKeyForFamily(family))
+
+	ui.Column(c.Key("service-params-cascade")).FillWidth().
+		Padding(pad).Radius(outerR).Gap(t.Density.Row).
+		Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).Children(func() {
+		if st.mode == serviceParamsModeRunning {
+			keyValueRow(c, tr(c, "services.params.engine_label"), st.engine, false)
+			keyValueRow(c, tr(c, "services.params.model_label"), st.model, false)
+			return
+		}
+
+		// Step 1: Engine first
+		if len(engineOpts) == 0 {
+			st.engine = ""
+			if !s.remoteView() && s.checks.Checking > 0 {
+				ui.Text(c, trf(c, "dashboard.candidate.verifying_engines", "count", s.checks.Checking)).TextColor(c.Theme().TextMuted)
+			} else if s.remoteView() || !s.engineVerifyPending {
+				noticeBanner(c, noticeBannerOptions{
+					Kind:    stateWarning,
+					Size:    bannerCompact,
+					Message: tr(c, "models.serve.drawer.no_engine"),
+					Actions: func() {
+						if sizedButton(c, components.ButtonOutline, sizeSM, tr(c, "services.empty.go_library")).Clicked() {
+							st.open = false
+							s.libraryTab = libraryTabEngines
+							s.navigateTo("library", "")
+						}
+					},
+				})
+			}
+			return
+		}
+
+		if !hasSelectOption(engineOpts, st.engine) {
+			st.engine = s.defaultServiceEngineChoice()
+			if st.engine == "" {
+				st.engine = engineOpts[0].Value
+			}
+		}
+		prevEngine := st.engine
+		selectField(c, tr(c, "services.params.engine_label"), formatHint, &st.engine, engineOpts)
+		if st.engine != prevEngine {
+			family = s.serviceParamsEngineFamily(st.engine)
+			formatHint = tr(c, serviceParamsFormatKeyForFamily(family))
+		}
+
+		// Step 2: Model filtered by selected Engine
+		if st.mode == serviceParamsModePreset {
+			keyValueRow(c, tr(c, "services.params.model_label"), st.model, false)
+			return
+		}
+
+		modelOpts := s.compatibleModelSelectOptions(st.engine)
+		if len(modelOpts) == 0 {
+			st.model = ""
+			noticeBanner(c, noticeBannerOptions{
+				Kind:    stateWarning,
+				Size:    bannerCompact,
+				Message: trf(c, "services.params.no_compat_models", "format", formatHint),
+				Actions: func() {
+					if sizedButton(c, components.ButtonOutline, sizeSM, tr(c, "services.empty.go_library")).Clicked() {
+						st.open = false
+						s.libraryTab = libraryTabModels
+						s.navigateTo("library", "")
+					}
+				},
+			})
+			return
+		}
+
+		if !hasSelectOption(modelOpts, st.model) {
+			st.model = s.defaultServiceModelForEngine(st.engine)
+		}
+		var modelHintParts []string
+		if len(modelOpts) == 1 {
+			modelHintParts = append(modelHintParts, tr(c, "services.params.compat_models_one"))
+		} else {
+			modelHintParts = append(modelHintParts, trf(c, "services.params.compat_models_many", "count", strconv.Itoa(len(modelOpts))))
+		}
+		if m, ok := s.findModelAsset(st.model); ok {
+			if meta := formatModelCompactMeta(m); meta != "" {
+				modelHintParts = append(modelHintParts, meta)
+			}
+		}
+		selectField(c, tr(c, "services.params.model_label"), joinParts(modelHintParts), &st.model, modelOpts)
+	})
+}
+
+func (s *viewState) renderServiceParamsPresetBar(c *ui.Context, req core.StandaloneStartRequest, valid bool) {
+	t := tokens(c)
+	st := &s.serviceParams
+	presets := s.lookupServicePresets(st.model, st.engine)
+
+	presetOpts := []components.NativeSelectOption[string]{
+		{Value: "", Label: tr(c, "services.params.preset.default")},
+	}
+	for _, p := range presets {
+		name := strings.TrimSpace(p.PresetName)
+		if name == "" {
+			continue
+		}
+		presetOpts = append(presetOpts, components.NativeSelectOption[string]{Value: name, Label: name})
+	}
+	if !hasSelectOption(presetOpts, st.presetChoice) {
+		st.presetChoice = ""
+	}
+
+	ui.Column(c.Key("service-params-presets")).FillWidth().Gap(t.Density.Tight).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.End).Gap(t.Density.Row).Children(func() {
+			prevChoice := st.presetChoice
+			ui.Column(c).Grow(1).MinWidth(0).Children(func() {
+				selectField(c, tr(c, "services.params.preset.label"), "", &st.presetChoice, presetOpts)
+			})
+			if st.presetChoice != prevChoice {
+				if st.presetChoice == "" {
+					if def, ok := s.lookupServicePreset(st.model, st.engine); ok && strings.TrimSpace(def.PresetName) == "" {
+						s.populateServiceParamsFromPreset(def)
+					} else {
+						s.resetServiceParamsToDefault()
+					}
+				} else {
+					for _, p := range presets {
+						if strings.TrimSpace(p.PresetName) == st.presetChoice {
+							s.populateServiceParamsFromPreset(p)
+							st.presetChoice = strings.TrimSpace(p.PresetName)
+							break
+						}
+					}
+				}
+			}
+			studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Tight), func() {
+				if outlineIconButton(c, reicon.Plus, tr(c, "services.params.preset.save_as")).Clicked() {
+					st.savingNamedPreset = !st.savingNamedPreset
+				}
+				if outlineIconButton(c, reicon.RotateCw, tr(c, "services.params.action.reset_defaults")).Clicked() {
+					s.resetServiceParamsToDefault()
+				}
+			})
+		})
+		if st.savingNamedPreset {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+				box := studioTextBox(c, &st.namedPresetDraft).Grow(1).MinWidth(0).
+					Label(tr(c, "services.params.preset.name_label")).
+					Placeholder(tr(c, "services.params.preset.name_placeholder"))
+				canSaveNamed := valid && strings.TrimSpace(st.namedPresetDraft) != ""
+				saveNamed := func() {
+					if s.saveServicePresetWithName(req, st.namedPresetDraft) {
+						st.savingNamedPreset = false
+						st.namedPresetDraft = ""
+					}
+				}
+				if box.Submitted() && canSaveNamed {
+					saveNamed()
+				}
+				if sizedButton(c, components.ButtonSecondary, sizeMD, tr(c, "services.params.preset.save_confirm")).
+					Disabled(!canSaveNamed).Clicked() {
+					saveNamed()
+				}
+			})
+		}
 	})
 }

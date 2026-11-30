@@ -264,9 +264,11 @@ class ServiceSupervisor:
             or (argv[0] if argv else "")
         )
         model_val = plan.get("model_path") or params.get("model_path") or params.get("model") or ""
+        req_port = params.get("port")
         record = {
             "service_id": service_id, "pid": process.pid, "start_ticks": start_ticks,
-            "port": port, "log_path": str(log_path), "started_at": _timestamp(),
+            "port": port, "requested_port": req_port if type(req_port) is int and req_port > 0 else 0,
+            "log_path": str(log_path), "started_at": _timestamp(),
             "finished_at": None, "endpoint_url": endpoint_url, "endpoint": endpoint_url,
             "model": model_val, "model_name": str(params.get("model_name") or ""),
             "engine": engine, "engine_name": str(params.get("engine_name") or ""),
