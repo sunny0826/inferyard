@@ -89,6 +89,9 @@ func (s *viewState) renderSweepRecommendation(c *ui.Context, rec core.SweepRecor
 			Title:   tr(c, "sweep.recommend.none_title"),
 			Message: trf(c, "sweep.recommend.none_message", "tps", reportDecimal(rec.SpeedFloorTPS)),
 			Details: func() {
+				if len(rc.Nearest) > 0 {
+					ui.Text(c, tr(c, "sweep.recommend.nearest")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+				}
 				for _, idx := range rc.Nearest {
 					it, ok := rec.ItemByIndex(idx)
 					if !ok {
