@@ -2,6 +2,7 @@ package pages
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
@@ -211,7 +212,8 @@ func (s *viewState) remoteEngineDrawer(c *ui.Context, node core.NodeSnapshot) {
 		st := s.remoteEngineUI()
 		platform := nodeTargetPlatform(node)
 		release := resolveEngineReleaseForInstall(st.selectedRelease[family.ID], family.Releases, platform)
-		build := pickEngineBuildForPlatform(st, family.ID, release, platform)
+		build := pickEngineBuildForPlatformPref(st, family.ID, release, platform, nodePrefersCUDA(node))
+		installable := remoteEngineBuildInstallable(build, platform)
 		ui.Scroll(c).FillWidth().Grow(1).MinHeight(0).Children(func() {
 			ui.Column(c).FillWidth().Gap(t.Density.CardGap).Children(func() {
 				if family.Description != "" {
@@ -220,14 +222,25 @@ func (s *viewState) remoteEngineDrawer(c *ui.Context, node core.NodeSnapshot) {
 				s.engineDrawerConfigSection(c, st, family, family.Releases, release, []string{platform},
 					platform, release.BuildsForPlatform(platform), build, platform, false)
 				s.engineDrawerArtifactsSection(c, build)
+				s.engineDrawerInstructionsBlock(c, strings.TrimSpace(build.Note), strings.TrimSpace(build.InstallCommand))
 			})
 		})
-		req, targetName, isUpgrade := remoteEngineRequestForTarget(node, family, release, build, s.nodes.remoteEngineUpgradeExplicit, s.nodes.remoteEngineUpgradePath)
-		exactInstalled := remoteEngineExactBuildInstalled(node, family, release, build)
-		action := remoteEngineActionLabel(c, isUpgrade)
-		remoteLibraryDrawerFooter(c, &open, action,
-			!node.Online || s.busy || exactInstalled || !remoteEngineBuildInstallable(build, platform) || remoteDownloadInFlight(node, req.Title, req.SourceURL),
-			func() { s.requestNodeDownloadWithTarget(node, req, targetName, nil) })
+		if installable {
+			req, targetName, isUpgrade := remoteEngineRequestForTarget(node, family, release, build, s.nodes.remoteEngineUpgradeExplicit, s.nodes.remoteEngineUpgradePath)
+			exactInstalled := remoteEngineExactBuildInstalled(node, family, release, build)
+			action := remoteEngineActionLabel(c, isUpgrade)
+			remoteLibraryDrawerFooter(c, &open, action,
+				!node.Online || s.busy || exactInstalled || remoteDownloadInFlight(node, req.Title, req.SourceURL),
+				func() { s.requestNodeDownloadWithTarget(node, req, targetName, nil) })
+		} else {
+			t := tokens(c)
+			ui.Box(c).FillWidth().Height(1).Shrink(0).Background(t.Color.BorderSubtle)
+			ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+				if button(c, tr(c, "common.close")).Clicked() {
+					open = false
+				}
+			})
+		}
 	})
 	if !open {
 		s.nodes.remoteEngineDetails = ""

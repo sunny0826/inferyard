@@ -52,7 +52,7 @@ func (s *viewState) downloadsEnginesTab(c *ui.Context) {
 					}
 					hostReleases := fam.ReleasesForPlatform(hostPlatform, false)
 					rel := resolveEngineReleaseForInstall(st.selectedRelease[fam.ID], hostReleases, hostPlatform)
-					build := pickEngineBuildForPlatform(st, fam.ID, rel, hostPlatform)
+					build := pickEngineBuildForPlatformPref(st, fam.ID, rel, hostPlatform, s.localPrefersCUDA())
 					s.engineFamilyRow(c, fam, rel, build, hostPlatform)
 				}
 			})
@@ -153,7 +153,7 @@ func (s *viewState) engineFamilyRow(c *ui.Context, fam core.EngineFamilyCatalog,
 				}
 				st.openEngineDrawer(fam.ID, rel.ID, build.Platform, build.ID)
 			})
-			releaseInstalled := s.isCatalogEngineReleaseInstalled(fam.ID, rel)
+			releaseInstalled := s.isCatalogEngineBuildInstalled(fam.ID, rel, build, hostPlatform)
 			switch {
 			case build.AcquireMode == core.EngineAcquireManagedSetup && (build.Platform == hostPlatform || build.Platform == "any"):
 				if s.downloadActive("polystrata") || releaseInstalled {

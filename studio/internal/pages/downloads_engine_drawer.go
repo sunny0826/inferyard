@@ -2,7 +2,6 @@ package pages
 
 import (
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -10,7 +9,6 @@ import (
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/icons/reicon"
-	"inferyard/studio/internal/l10n"
 )
 
 func (s *viewState) downloadsEngineDrawer(c *ui.Context) {
@@ -35,7 +33,7 @@ func (s *viewState) downloadsEngineDrawer(c *ui.Context) {
 	platforms := rel.Platforms()
 	activePlatform := resolveEnginePlatform(st.selectedPlatform[family.ID], hostPlatform, platforms)
 	builds := rel.BuildsForPlatform(activePlatform)
-	build := pickEngineBuildForID(st.selectedBuild[family.ID], builds)
+	build := pickEngineBuildForIDPref(st.selectedBuild[family.ID], builds, activePlatform == hostPlatform && s.localPrefersCUDA())
 
 	drawer(c, &st.engineDrawerOpen, drawerOptions{
 		Label: drawerTitle,
@@ -314,7 +312,7 @@ func (s *viewState) engineDrawerFooter(
 					})
 				}
 			})
-			releaseInstalled := s.isCatalogEngineReleaseInstalled(family.ID, rel)
+			releaseInstalled := s.isCatalogEngineBuildInstalled(family.ID, rel, build, hostPlatform)
 			ui.Box(c).Grow(1)
 			switch {
 			case build.AcquireMode == core.EngineAcquireManagedSetup && (build.Platform == hostPlatform || build.Platform == "any"):
@@ -400,59 +398,4 @@ func resolveEngineRelease(wantID string, releases []core.EngineRelease) core.Eng
 		}
 	}
 	return releases[0]
-}
-
-func resolveEnginePlatform(saved, host string, platforms []string) string {
-	for _, candidate := range []string{saved, host, "any"} {
-		if candidate != "" && slices.Contains(platforms, candidate) {
-			return candidate
-		}
-	}
-	return platforms[0]
-}
-
-func pickEngineBuildForPlatform(st *downloadsUIState, familyID string, rel core.EngineRelease, platform string) core.EnginePlatformBuild {
-	builds := rel.BuildsForPlatform(platform)
-	if len(builds) == 0 {
-		return rel.Builds[0]
-	}
-	return pickEngineBuildForID(st.selectedBuild[familyID], builds)
-}
-
-func pickEngineBuildForID(wantID string, builds []core.EnginePlatformBuild) core.EnginePlatformBuild {
-	for _, b := range builds {
-		if b.ID == wantID {
-			return b
-		}
-	}
-	return builds[0]
-}
-
-func engineReleaseOptionLabel(rel core.EngineRelease) string {
-	label := rel.Version + " · " + rel.Distribution + " · " + core.ChannelLabel(rel.Channel)
-	if rel.Recommended {
-		return l10n.TRf("downloads.engine_drawer.release_recommended", "label", label)
-	}
-	return label
-}
-
-func engineReleaseLink(family core.EngineFamilyCatalog, rel core.EngineRelease) string {
-	if rel.ReleaseURL != "" {
-		return rel.ReleaseURL
-	}
-	if family.ReleasesURL != "" {
-		return family.ReleasesURL
-	}
-	return family.HomepageURL
-}
-
-func engineChannelState(ch core.ReleaseChannel) stateKind {
-	switch ch {
-	case core.ReleaseStable, core.ReleaseLatest:
-		return stateSuccess
-	case core.ReleasePreRelease:
-		return stateWarning
-	default:
-		return stateNeutral
-	}
 }

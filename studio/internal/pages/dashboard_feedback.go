@@ -79,6 +79,8 @@ var knownErrorKeys = map[string]string{
 	"connection_error":                                     "err.connection_error",
 	"transfer_error":                                       "err.transfer_error",
 	"disk_full":                                            "err.disk_full",
+	"disk_safety_budget_reached":                           "err.disk_safety_budget_reached",
+	"memory_safety_budget_reached":                         "err.memory_safety_budget_reached",
 	"permission_denied":                                    "err.permission_denied",
 	"engine_unpack_failed":                                 "err.engine_unpack_failed",
 	"engine_binary_missing":                                "err.engine_binary_missing",
@@ -162,7 +164,7 @@ func (s *viewState) guideWorkAs(action string, fn func() (string, *core.ApiError
 		message, e := fn()
 		if e != nil {
 			mapped := *e
-			if mapped.Message == "" {
+			if mapped.Message == "" || mapped.Message == e.Code {
 				mapped.Message = human(e.Code)
 			}
 			return "", &mapped

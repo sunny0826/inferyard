@@ -224,6 +224,7 @@
   "nodes.lib.custom_url_submit": "Download to {node}",
   "nodes.lib.installed_engines_title": "Installed Engines ({node})",
   "nodes.lib.catalog_engines_title": "Engine Catalog · For {platform}",
+  "nodes.lib.cli_setup_badge": "CLI Setup",
   "nodes.lib.toast.dl_started": "Started remote download on {node}: {name}",
   "nodes.lib.toast.dl_done": "{node} finished downloading: {name}",
   "nodes.lib.toast.dl_cancelled": "Cancelled download on {node}.",

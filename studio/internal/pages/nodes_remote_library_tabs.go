@@ -279,10 +279,12 @@ func (s *viewState) renderRemoteCatalogEngineRow(c *ui.Context, node core.NodeSn
 	st := s.remoteEngineUI()
 	platform := nodeTargetPlatform(node)
 	release := resolveEngineReleaseForInstall(st.selectedRelease[family.ID], family.Releases, platform)
-	build := pickEngineBuildForPlatform(st, family.ID, release, platform)
+	build := pickEngineBuildForPlatformPref(st, family.ID, release, platform, nodePrefersCUDA(node))
 	req, targetName, isUpgrade := remoteEngineRequestForTarget(node, family, release, build, false, "")
 	installed := remoteEngineInstalled(assets, family.ID)
 	exactInstalled := remoteEngineExactBuildInstalled(node, family, release, build)
+	showInstalled := exactInstalled || (installed && !isUpgrade && len(release.BuildsForPlatform(platform)) <= 1)
+	installable := remoteEngineBuildInstallable(build, platform)
 	downloading := remoteDownloadInFlight(node, req.Title, req.SourceURL)
 
 	row := ui.Row(c.Key("remote-cat-eng-"+family.ID)).FillWidth().AlignItems(ui.Center).Gap(t.Density.Stack).
@@ -298,8 +300,10 @@ func (s *viewState) renderRemoteCatalogEngineRow(c *ui.Context, node core.NodeSn
 				inlineBadge(c, core.ModelFormatLabel(family.ModelFormat), stateNeutral, badgeOptions{Style: badgeOutline, Size: sizeSM})
 				if downloading {
 					inlineBadge(c, tr(c, "downloads.badge.installing"), stateActive, badgeOptions{Style: badgeSoft, Size: sizeSM})
-				} else if installed {
+				} else if showInstalled {
 					inlineBadge(c, tr(c, "downloads.badge.installed"), stateSuccess, badgeOptions{Style: badgeSoft, Size: sizeSM})
+				} else if !installable {
+					inlineBadge(c, tr(c, "nodes.lib.cli_setup_badge"), stateNeutral, badgeOptions{Style: badgeSoft, Size: sizeSM})
 				}
 			})
 			ui.Text(c, joinParts([]string{release.Distribution, release.Version, core.PlatformLabel(build.Platform), build.Variant})).
@@ -316,10 +320,12 @@ func (s *viewState) renderRemoteCatalogEngineRow(c *ui.Context, node core.NodeSn
 					s.nodes.remoteEngineUpgradePath = ""
 					st.selectedRelease[family.ID], st.selectedBuild[family.ID] = release.ID, build.ID
 				})
-			label := remoteEngineActionLabel(c, isUpgrade)
-			primaryIconButton(c, reicon.Download, label).Label(label + " · " + family.Name).
-				Disabled(!node.Online || s.busy || downloading || exactInstalled || !remoteEngineBuildInstallable(build, platform)).
-				OnClick(func() { s.requestNodeDownloadWithTarget(node, req, targetName, nil) })
+			if installable {
+				label := remoteEngineActionLabel(c, isUpgrade)
+				primaryIconButton(c, reicon.Download, label).Label(label + " · " + family.Name).
+					Disabled(!node.Online || s.busy || downloading || exactInstalled).
+					OnClick(func() { s.requestNodeDownloadWithTarget(node, req, targetName, nil) })
+			}
 		})
 	})
 }
