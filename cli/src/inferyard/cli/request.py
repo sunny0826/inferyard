@@ -100,8 +100,6 @@ def build_request(
             raise ArgumentError("each --bundle requires a matching --out")
         values["bundle_path"] = bundle_paths[0]
         values["out"] = out_paths[0]
-        if values.get("reasoning_effort") is not None and values.get("reasoning_mode") is not None:
-            raise ArgumentError("--reasoning-effort and --reasoning-mode cannot be used together")
         if values.get("benchmark_profile") == "context-speed" and values.get("reasoning_mode") == "on":
             raise ArgumentError("context-speed profile requires reasoning off")
         is_speed = values.get("benchmark_profile") == "context-speed"
@@ -141,7 +139,6 @@ def build_request(
                 "max_tokens",
                 "timeout_seconds",
                 "server_pid",
-                "reasoning_effort",
             )
             if not is_speed:
                 disallowed = ("model_path", *disallowed)

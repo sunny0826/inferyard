@@ -48,11 +48,6 @@ const (
 	LanguageEn     = "en"
 	LanguageZhHans = "zh-Hans"
 
-	ReasoningEffortNone   = "none"
-	ReasoningEffortLow    = "low"
-	ReasoningEffortMedium = "medium"
-	ReasoningEffortHigh   = "high"
-
 	ReasoningModeOff = "off"
 	ReasoningModeOn  = "on"
 
@@ -68,7 +63,6 @@ type UserSettings struct {
 	Accent              string   `json:"accent,omitempty"`
 	FontSize            string   `json:"font_size,omitempty"`
 	Language            string   `json:"language,omitempty"`
-	ReasoningEffort     string   `json:"reasoning_effort,omitempty"`
 	ReasoningMode       string   `json:"reasoning_mode,omitempty"`
 	MinimizeToTray      bool     `json:"minimize_to_tray,omitempty"`
 	KeepServicesOnQuit  *bool    `json:"keep_services_on_quit,omitempty"`
@@ -91,7 +85,6 @@ type EffectiveSettings struct {
 	Accent             string   `json:"accent"`
 	FontSize           string   `json:"font_size"`
 	Language           string   `json:"language"`
-	ReasoningEffort    string   `json:"reasoning_effort"`
 	ReasoningMode      string   `json:"reasoning_mode"`
 	MinimizeToTray     bool     `json:"minimize_to_tray"`
 	KeepServicesOnQuit bool     `json:"keep_services_on_quit"`
@@ -177,7 +170,6 @@ type RunExit struct {
 type RunTask struct {
 	CandidatePath    *string           `json:"candidate_path,omitempty"`
 	EngineFamily     string            `json:"engine_family,omitempty"`
-	ReasoningEffort  string            `json:"reasoning_effort,omitempty"`
 	ReasoningMode    string            `json:"reasoning_mode,omitempty"`
 	PreparationStage string            `json:"preparation_stage,omitempty"`
 	AwaitingService  bool              `json:"awaiting_service,omitempty"`

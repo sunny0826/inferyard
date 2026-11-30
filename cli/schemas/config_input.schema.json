@@ -1651,15 +1651,6 @@
               "minimum": 1,
               "maximum": 8192
             },
-            "reasoning_effort": {
-              "type": "string",
-              "enum": [
-                "none",
-                "low",
-                "medium",
-                "high"
-              ]
-            },
             "reasoning_mode": {
               "type": "string",
               "enum": [

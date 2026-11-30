@@ -59,7 +59,9 @@ class LocalEngineAdapter(LabAdapter):
             **({"cache_prompt": False} if prompt_cache_disabled(config) else {}),
         }
         if config["engine"]["family"] == "polystrata":
-            body["reasoning_effort"] = config["generation"].get("reasoning_effort", "none")
+            body["reasoning_effort"] = (
+                "medium" if config["generation"].get("reasoning_mode") == "on" else "none"
+            )
         elif "reasoning_mode" in config["generation"]:
             body["chat_template_kwargs"] = {
                 "enable_thinking": config["generation"]["reasoning_mode"] == "on"

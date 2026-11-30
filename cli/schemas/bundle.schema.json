@@ -83,23 +83,8 @@
           "minimum": 1
         },
         "reasoning_max_tokens": {
-          "type": "object",
-          "properties": {
-            "low": {
-              "type": "integer",
-              "minimum": 1
-            },
-            "medium": {
-              "type": "integer",
-              "minimum": 1
-            },
-            "high": {
-              "type": "integer",
-              "minimum": 1
-            }
-          },
-          "required": [],
-          "additionalProperties": false
+          "type": "integer",
+          "minimum": 1
         }
       },
       "required": [],

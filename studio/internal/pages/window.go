@@ -24,12 +24,6 @@ var navigation = []struct {
 	{"reports", "nav.reports", reicon.FileText},
 }
 
-type WindowHooks struct {
-	BindTray        func(win *mygo.Window) func(bool) error
-	MinimizeToTray  func() error
-	OnLocaleChanged func(locale string)
-}
-
 func New(ctx context.Context, service *core.Service, page string, hooks ...WindowHooks) func(core.Event) bool {
 	ctx, cancel := context.WithCancel(ctx)
 	title := "InferYard Studio"
@@ -40,7 +34,6 @@ func New(ctx context.Context, service *core.Service, page string, hooks ...Windo
 	initialAccent := service.Accent()
 	initialFontSize := service.FontSize()
 	initialLanguage := service.Language()
-	initialReasoning := service.ReasoningEffort()
 	initialReasoningMode := service.ReasoningMode()
 	initialDownloadSource := service.DownloadSource()
 	initialMinimizeToTray := service.MinimizeToTray()
@@ -64,40 +57,21 @@ func New(ctx context.Context, service *core.Service, page string, hooks ...Windo
 			fontSizeMode:          initialFontSize,
 			languageMode:          initialLanguage,
 			appliedLanguageMode:   initialLanguage,
-			reasoningEffort:       initialReasoning,
 			reasoningMode:         initialReasoningMode,
 			minimizeToTray:        initialMinimizeToTray,
 			appliedMinimizeToTray: false,
 		},
 		keepServicesOnQuit: initialKeepServices,
 		settings: core.SettingsResponse{
-			Settings:  core.UserSettings{DownloadSource: initialDownloadSource, Theme: initialTheme, Accent: initialAccent, FontSize: initialFontSize, Language: initialLanguage, ReasoningEffort: initialReasoning, ReasoningMode: initialReasoningMode, MinimizeToTray: initialMinimizeToTray},
-			Effective: core.EffectiveSettings{DownloadSource: initialDownloadSource, Theme: initialTheme, Accent: initialAccent, FontSize: initialFontSize, Language: initialLanguage, ReasoningEffort: initialReasoning, ReasoningMode: initialReasoningMode, MinimizeToTray: initialMinimizeToTray, KeepServicesOnQuit: initialKeepServices},
+			Settings:  core.UserSettings{DownloadSource: initialDownloadSource, Theme: initialTheme, Accent: initialAccent, FontSize: initialFontSize, Language: initialLanguage, ReasoningMode: initialReasoningMode, MinimizeToTray: initialMinimizeToTray},
+			Effective: core.EffectiveSettings{DownloadSource: initialDownloadSource, Theme: initialTheme, Accent: initialAccent, FontSize: initialFontSize, Language: initialLanguage, ReasoningMode: initialReasoningMode, MinimizeToTray: initialMinimizeToTray, KeepServicesOnQuit: initialKeepServices},
 		},
 	}
 	shell := sidebar.NewShell(s.shellOptions(title))
 	w := shell.Window()
 	s.shell = shell
 	s.win = w
-	if len(hooks) > 0 {
-		s.minimizeToTrayNow = hooks[0].MinimizeToTray
-	}
-	if len(hooks) > 0 && hooks[0].BindTray != nil {
-		s.applyMinimizeToTray = hooks[0].BindTray(w)
-		_ = s.syncMinimizeToTrayIfNeeded()
-	} else {
-		s.appliedMinimizeToTray = initialMinimizeToTray
-	}
-	var localeHook func(string)
-	if len(hooks) > 0 {
-		localeHook = hooks[0].OnLocaleChanged
-	}
-	offLocale := mygo.App.OnLocaleChanged(func(locale string) {
-		if localeHook != nil {
-			localeHook(locale)
-		}
-		go s.refresh(true)
-	})
+	offLocale := s.bindWindowHooks(w, hooks, initialMinimizeToTray)
 	offHide := w.OnHide(func() {
 		if s.openedReport != nil {
 			s.openedReport.releaseSVGStage()

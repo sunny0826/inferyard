@@ -59,12 +59,6 @@ type settingsViewState struct {
 	languageWorkerRunning                 bool
 	applyNativeLocale                     func(string)
 	persistLanguage                       func(map[string]json.RawMessage) (core.SettingsResponse, *core.ApiError)
-	reasoningEffort                       string
-	reasoningSaving                       bool
-	reasoningMu                           sync.Mutex
-	reasoningWanted                       string
-	reasoningWantedSeq                    uint64
-	reasoningWorkerRunning                bool
 	reasoningMode                         string
 	reasoningModeSaving                   bool
 	reasoningModeMu                       sync.Mutex
@@ -81,6 +75,7 @@ type settingsViewState struct {
 	minimizeToTrayWorkerDone              chan struct{}
 	applyMinimizeToTray                   func(bool) error
 	minimizeToTrayNow                     func() error
+	restoreFromTray                       func()
 	persistMinimizeToTray                 func(map[string]json.RawMessage) (core.SettingsResponse, *core.ApiError)
 	keepServicesSaving                    bool
 	keepServicesMu                        sync.Mutex

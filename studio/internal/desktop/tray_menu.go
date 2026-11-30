@@ -1,0 +1,281 @@
+package desktop
+
+import (
+	"fmt"
+	"image/color"
+	"strconv"
+	"strings"
+
+	"github.com/egoist/mygo"
+	"inferyard/studio/internal/l10n"
+)
+
+func buildTrayMenu(status TrayEngineStatus, onShow, onQuit func()) *mygo.Menu {
+	items := make([]*mygo.MenuItem, 0, 8)
+	if !status.HasActive() {
+		items = append(items, &mygo.MenuItem{
+			Label:    l10n.TRf("tray.tooltip.idle", "app", l10n.TR("app.name")),
+			Disabled: true,
+		})
+	} else {
+		if status.ExitedCount > 0 {
+			items = append(items, buildTrayExitedItem(status))
+		}
+		for _, service := range status.Services {
+			items = append(items, buildTrayServiceItem(service))
+		}
+		items = appendTrayBackgroundItems(items, status)
+		items = appendTrayTunnelItems(items, status.Tunnels)
+	}
+	items = append(items,
+		mygo.Separator(),
+		&mygo.MenuItem{
+			Label: l10n.TR("tray.show_window"),
+			Click: func(*mygo.MenuItem, *mygo.Window) {
+				if onShow != nil {
+					onShow()
+				}
+			},
+		},
+		&mygo.MenuItem{
+			Label: l10n.TR("tray.quit"),
+			Click: func(*mygo.MenuItem, *mygo.Window) {
+				if onQuit != nil {
+					onQuit()
+				}
+			},
+		},
+	)
+	return mygo.NewMenu(items)
+}
+
+func buildTrayExitedItem(status TrayEngineStatus) *mygo.MenuItem {
+	item := &mygo.MenuItem{
+		Icon:     trayMenuDotIcon(trayColorDanger),
+		Label:    l10n.TR("tray.exited.alert"),
+		Disabled: status.OnOpenServices == nil,
+	}
+	if status.ExitedCount > 1 {
+		item.Badge = strconv.Itoa(status.ExitedCount)
+		item.BadgeShape = mygo.BadgeShapePill
+	}
+	if status.OnOpenServices != nil {
+		openServices := status.OnOpenServices
+		item.Click = func(*mygo.MenuItem, *mygo.Window) { openServices() }
+	}
+	return item
+}
+
+func buildTrayServiceItem(service TrayServiceSummary) *mygo.MenuItem {
+	model := strings.TrimSpace(service.ModelName)
+	if model == "" {
+		model = l10n.TR("app.name")
+	}
+	item := &mygo.MenuItem{
+		Icon:     trayMenuDotIcon(trayServiceDotColor(service.State)),
+		Label:    model,
+		Subtitle: trayServiceSubtitle(service),
+	}
+	if port := trayServicePort(service); port != "" {
+		item.Badge = port
+		item.BadgeShape = mygo.BadgeShapePill
+	}
+	hasActions := service.OnCopyEndpoint != nil || service.OnOpenWebUI != nil || service.OnViewService != nil || service.OnStop != nil
+	if !hasActions {
+		item.Disabled = true
+		return item
+	}
+	sub := make([]*mygo.MenuItem, 0, 5)
+	if service.CopyEndpoint != "" && service.OnCopyEndpoint != nil {
+		copyFn := service.OnCopyEndpoint
+		sub = append(sub, &mygo.MenuItem{
+			Label: l10n.TR("tray.service.copy_endpoint"),
+			Click: func(*mygo.MenuItem, *mygo.Window) { copyFn() },
+		})
+	}
+	if service.WebUIURL != "" && service.OnOpenWebUI != nil {
+		openFn := service.OnOpenWebUI
+		sub = append(sub, &mygo.MenuItem{
+			Label: l10n.TR("tray.service.open_webui"),
+			Click: func(*mygo.MenuItem, *mygo.Window) { openFn() },
+		})
+	}
+	if service.OnViewService != nil {
+		viewFn := service.OnViewService
+		sub = append(sub, &mygo.MenuItem{
+			Label: l10n.TR("tray.service.view"),
+			Click: func(*mygo.MenuItem, *mygo.Window) { viewFn() },
+		})
+	}
+	if len(sub) > 0 {
+		sub = append(sub, mygo.Separator())
+	}
+	canStop := service.CanStop && service.OnStop != nil
+	stopItem := &mygo.MenuItem{
+		Label:    l10n.TR("tray.service.stop"),
+		Disabled: !canStop,
+	}
+	if canStop {
+		stopFn := service.OnStop
+		stopItem.Click = func(*mygo.MenuItem, *mygo.Window) { stopFn() }
+	}
+	sub = append(sub, stopItem)
+	item.Submenu = sub
+	return item
+}
+
+func appendTrayBackgroundItems(items []*mygo.MenuItem, status TrayEngineStatus) []*mygo.MenuItem {
+	hasBench := status.Benchmarks.ActiveCount() > 0
+	hasDownloads := status.Downloads.ActiveCount > 0
+	if !hasBench && !hasDownloads {
+		return items
+	}
+	if len(items) > 0 {
+		items = append(items, mygo.Separator())
+	}
+	if hasBench {
+		benchItem := &mygo.MenuItem{
+			Icon:       trayMenuDotIcon(trayColorActive),
+			Label:      l10n.TR("tray.benchmarks.label"),
+			Subtitle:   trayBenchmarkSubtitle(status.Benchmarks),
+			Badge:      strconv.Itoa(status.Benchmarks.ActiveCount()),
+			BadgeShape: mygo.BadgeShapePill,
+			Disabled:   status.Benchmarks.OnOpenBenchmarks == nil,
+		}
+		if status.Benchmarks.OnOpenBenchmarks != nil {
+			openBench := status.Benchmarks.OnOpenBenchmarks
+			benchItem.Click = func(*mygo.MenuItem, *mygo.Window) { openBench() }
+		}
+		items = append(items, benchItem)
+	}
+	if hasDownloads {
+		dlSub := l10n.TRf("tray.downloads.active_count", "count", status.Downloads.ActiveCount)
+		if status.Downloads.ActiveCount == 1 && strings.TrimSpace(status.Downloads.PrimaryName) != "" {
+			dlSub = strings.TrimSpace(status.Downloads.PrimaryName)
+		}
+		dlBadge := strconv.Itoa(status.Downloads.ActiveCount)
+		if status.Downloads.ProgressPct >= 0 {
+			dlBadge = fmt.Sprintf("%d%%", status.Downloads.ProgressPct)
+		}
+		dlItem := &mygo.MenuItem{
+			Icon:       trayMenuDotIcon(trayColorActive),
+			Label:      l10n.TR("tray.downloads.label"),
+			Subtitle:   dlSub,
+			Badge:      dlBadge,
+			BadgeShape: mygo.BadgeShapePill,
+			Disabled:   status.Downloads.OnOpenLibrary == nil,
+		}
+		if status.Downloads.OnOpenLibrary != nil {
+			openLib := status.Downloads.OnOpenLibrary
+			dlItem.Click = func(*mygo.MenuItem, *mygo.Window) { openLib() }
+		}
+		items = append(items, dlItem)
+	}
+	return items
+}
+
+func trayServiceDotColor(state TrayEngineState) color.RGBA {
+	switch state {
+	case TrayEngineRunning:
+		return trayColorSuccess
+	case TrayEngineStarting, TrayEngineStopping:
+		return trayColorWarning
+	case TrayEngineFailed, TrayEngineOrphaned:
+		return trayColorDanger
+	default:
+		return trayColorActive
+	}
+}
+
+func trayServiceSubtitle(service TrayServiceSummary) string {
+	parts := make([]string, 0, 3)
+	if engine := strings.TrimSpace(service.EngineName); engine != "" {
+		parts = append(parts, engine)
+	}
+	if state := trayStateLabel(service.State); state != "" {
+		parts = append(parts, state)
+	}
+	if service.LANAccess {
+		parts = append(parts, l10n.TR("tray.service.lan"))
+	}
+	return strings.Join(parts, " · ")
+}
+
+func trayServicePort(service TrayServiceSummary) string {
+	if service.Port > 0 {
+		return fmt.Sprintf(":%d", service.Port)
+	}
+	return ""
+}
+
+func trayBenchmarkSubtitle(b TrayBenchmarkSummary) string {
+	if b.QueuedCount > 0 {
+		return l10n.TRf("tray.benchmarks.running_queued", "running", b.RunningCount, "queued", b.QueuedCount)
+	}
+	return l10n.TRf("tray.benchmarks.running", "running", b.RunningCount)
+}
+
+func trayStateLabel(state TrayEngineState) string {
+	switch state {
+	case TrayEngineStarting:
+		return l10n.TR("common.state.starting")
+	case TrayEngineRunning:
+		return l10n.TR("common.state.running")
+	case TrayEngineStopping:
+		return l10n.TR("common.state.stopping")
+	case TrayEngineFailed:
+		return l10n.TR("common.state.failed")
+	case TrayEngineOrphaned:
+		return l10n.TR("common.state.orphaned")
+	default:
+		return l10n.TR("tray.state.idle")
+	}
+}
+
+func trayToolTip(status TrayEngineStatus) string {
+	app := l10n.TR("app.name")
+	if !status.HasActive() {
+		return l10n.TRf("tray.tooltip.idle", "app", app)
+	}
+	lines := make([]string, 0, 4)
+	switch {
+	case len(status.Services) == 1:
+		service := status.Services[0]
+		model := strings.TrimSpace(service.ModelName)
+		if model == "" {
+			model = app
+		}
+		if port := trayServicePort(service); port != "" {
+			lines = append(lines, l10n.TRf("tray.tooltip.single", "app", app, "state", trayStateLabel(service.State), "model", model, "port", port))
+		} else {
+			lines = append(lines, l10n.TRf("tray.tooltip.single_no_port", "app", app, "state", trayStateLabel(service.State), "model", model))
+		}
+	case len(status.Services) > 1 || (status.State != "" && status.State != TrayEngineIdle):
+		if status.ActiveCount > 0 {
+			lines = append(lines, l10n.TRf("tray.tooltip.multiple", "app", app, "state", trayStateLabel(status.State), "count", status.ActiveCount))
+		} else {
+			lines = append(lines, l10n.TRf("tray.tooltip.state_only", "app", app, "state", trayStateLabel(status.State)))
+		}
+	case status.ExitedCount > 0:
+		lines = append(lines, l10n.TRf("tray.tooltip.exited", "app", app, "count", status.ExitedCount))
+	default:
+		lines = append(lines, app)
+	}
+	if status.ExitedCount > 0 && len(status.Services) > 0 {
+		lines = append(lines, l10n.TRf("tray.tooltip.exited_line", "count", status.ExitedCount))
+	}
+	if status.Benchmarks.ActiveCount() > 0 {
+		lines = append(lines, l10n.TRf("tray.tooltip.benchmarks", "summary", trayBenchmarkSubtitle(status.Benchmarks)))
+	}
+	if status.Downloads.ActiveCount > 0 {
+		if status.Downloads.ProgressPct >= 0 {
+			lines = append(lines, l10n.TRf("tray.tooltip.downloads_pct", "count", status.Downloads.ActiveCount, "pct", status.Downloads.ProgressPct))
+		} else {
+			lines = append(lines, l10n.TRf("tray.tooltip.downloads", "count", status.Downloads.ActiveCount))
+		}
+	}
+	if tunnelTip := trayTunnelTooltip(status.Tunnels); tunnelTip != "" {
+		lines = append(lines, tunnelTip)
+	}
+	return strings.Join(lines, "\n")
+}
