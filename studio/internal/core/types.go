@@ -246,6 +246,7 @@ type ResumeRunRequest struct {
 	FromRun     string  `json:"from_run"`
 	EndpointUrl *string `json:"endpoint_url"`
 	ServerPid   *int64  `json:"server_pid"`
+	SweepID     string  `json:"-"`
 }
 
 type RunTaskDetail struct {

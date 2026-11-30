@@ -210,6 +210,9 @@ func (s *Service) LoadSweep(id string) (SweepRecord, *ApiError) {
 	if json.Unmarshal(raw, &rec) != nil || !validSweepRecord(rec, id) {
 		return SweepRecord{}, Err("sweep_corrupt")
 	}
+	if rec.State == SweepStateRunning && s.ActiveSweepID() != id {
+		rec.State = SweepStateInterrupted
+	}
 	return rec, nil
 }
 

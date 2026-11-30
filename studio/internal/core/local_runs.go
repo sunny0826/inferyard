@@ -12,6 +12,7 @@ type CandidateRunsRequest struct {
 	Candidates         []CandidateRun
 	AllowSingleBundle  bool
 	ExistingService    *EngineState
+	SweepID            string `json:"-"`
 	InitialExclusivity string `json:"initial_exclusivity,omitempty"`
 }
 
@@ -103,7 +104,7 @@ func (s *Service) StartCandidateRuns(req CandidateRunsRequest) ([]RunTask, *ApiE
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if failure := s.admitRunLocked(); failure != nil {
+	if failure := s.admitRunForLocked(req.SweepID); failure != nil {
 		return nil, failure
 	}
 	if s.runsActiveLocked() {

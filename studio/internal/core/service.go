@@ -51,6 +51,11 @@ type Service struct {
 	shutdownDone      chan struct{}
 	queueDone         chan struct{}
 	speedPreparing    sync.WaitGroup
+	activeSweep        string
+	sweepCancel        context.CancelFunc
+	sweepUserCancelled bool
+	sweepDone          chan struct{}
+	sweepTarget        sweepTarget
 	mu                     sync.Mutex
 	settingsMu             sync.Mutex
 	reportMu               sync.Mutex
