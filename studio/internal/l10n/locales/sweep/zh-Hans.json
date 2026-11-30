@@ -60,6 +60,7 @@
   "sweep.fixed.readonly_badge": "固定为基准值",
   "sweep.history.badge": "Sweep",
   "sweep.history.mode": "Sweep · {id}",
+  "sweep.history.mode_unknown": "未知（批次记录不可读）",
   "sweep.history.open_batch": "查看 Sweep 批次",
   "sweep.hw.apple_silicon": "Apple Silicon",
   "sweep.hw.engine_version": "引擎 {version}",

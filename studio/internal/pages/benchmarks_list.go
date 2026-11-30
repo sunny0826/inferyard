@@ -137,6 +137,7 @@ func (s *viewState) benchmarksListView(c *ui.Context) {
 		if s.benchmarksTab == benchmarksTabHistory {
 			ui.Column(c).FillWidth().Gap(t.Density.Row).Children(func() {
 				errorView(c, s.historyError)
+				errorView(c, s.sweepsError)
 				s.historyView(c)
 			})
 			return
@@ -211,54 +212,6 @@ func (s *viewState) benchmarksTasksTabView(c *ui.Context) {
 	})
 
 	s.renderBenchmarkRecentSection(c, isRemote, tasks)
-}
-
-func (s *viewState) renderRecentHistoryRunRow(c *ui.Context, r core.RunSummary) {
-	t := tokens(c)
-	loc := contextLocale(c)
-	modelTitle := historyModel(r)
-	title := modelTitle
-	if b := strings.TrimSpace(emptyText(r.Bundle)); b != "" {
-		title = modelTitle + " · " + b
-	}
-	subParts := []string{runScore(r)}
-	if started := historyStarted(r); started != "—" {
-		subParts = append(subParts, started)
-	}
-	runPath := r.Path
-	sweepID := s.findSweepIDForRun(r)
-	openedSweep := false
-	cardEl, rowR := compactCard(c, ui.Column(c.Key("bench-recent-run-"+runPath)).FillWidth(), t.Density.Tight)
-	iconR := concentricRadius(rowR, t.Density.Row)
-	cardEl.Children(func() {
-		listRow(c, listRowOptions{
-			Radius:    rowR,
-			Selected:  s.historyDetailPath != "" && s.historyDetailPath == runPath,
-			BoldTitle: true,
-			Leading:   func() { modelIconBox(c, s.modelIconHint(modelTitle), 32, iconR) },
-			Title:     title,
-			Subtitle:  strings.Join(subParts, " · "),
-			Trailing: func() {
-				ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-					if sweepID != "" {
-						if sweepHistoryBadgeClicked(c, "bench-recent-sweep-"+runPath) {
-							openedSweep = true
-							s.openSweepFromHistory(sweepID, false)
-						}
-					}
-					if s.canResumeHistoryRun(r) {
-						inlineBadge(c, tr(c, "dashboard.history.badge_resumable"), stateWarning, badgeOptions{Size: sizeSM})
-					}
-					inlineBadge(c, stateLabelFor(loc, r.Status), historyStatusKind(r.Status), badgeOptions{Size: sizeSM, Style: badgeDot})
-				})
-			},
-			OnClick: func() {
-				if !openedSweep && s.openedSweepID() == "" {
-					s.openHistoryRunDetail(runPath)
-				}
-			},
-		})
-	})
 }
 
 func (s *viewState) unlistedCurrentSpeedTask() (core.RunTask, bool) {
@@ -365,6 +318,8 @@ func (s *viewState) renderBenchmarkTaskRow(c *ui.Context, task core.RunTask) {
 			}
 		}
 	}
+	sweepID := s.findSweepIDForTask(task)
+	openedSweep := false
 	cardEl, rowR := compactCard(c, ui.Column(c.Key("bench-task-"+task.TaskId)).FillWidth(), t.Density.Tight)
 	iconR := concentricRadius(rowR, t.Density.Row)
 	cardEl.Children(func() {
@@ -376,6 +331,12 @@ func (s *viewState) renderBenchmarkTaskRow(c *ui.Context, task core.RunTask) {
 			Subtitle:  sub,
 			Trailing: func() {
 				ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+					if sweepID != "" {
+						if sweepHistoryBadgeClicked(c, "bench-task-sweep-"+task.TaskId) {
+							openedSweep = true
+							s.openSweepFromHistory(sweepID, false)
+						}
+					}
 					if task.Exclusivity != "" {
 						exclusivityBadge(c, task.Exclusivity)
 					}
@@ -383,6 +344,9 @@ func (s *viewState) renderBenchmarkTaskRow(c *ui.Context, task core.RunTask) {
 				})
 			},
 			OnClick: func() {
+				if openedSweep || s.openedSweepID() != "" {
+					return
+				}
 				if task.Kind == "context_speed" {
 					if terminal(task.State) {
 						if s.remoteView() {
@@ -411,37 +375,6 @@ func (s *viewState) renderBenchmarkTaskRow(c *ui.Context, task core.RunTask) {
 				progressBar(c, liveProgress, title).Height(4)
 			})
 		}
-	})
-}
-
-func (s *viewState) renderRecentReportRow(c *ui.Context, rep core.ReportSummary) {
-	t := tokens(c)
-	repCopy := rep
-	cardEl, rowR := compactCard(c, ui.Column(c.Key("bench-recent-rep-"+rep.ReportId)).FillWidth(), t.Density.Tight)
-	iconR := concentricRadius(rowR, t.Density.Row)
-	cardEl.Children(func() {
-		listRow(c, listRowOptions{
-			Radius:    rowR,
-			BoldTitle: true,
-			Leading: func() {
-				ui.Box(c).Size(32, 32).Radius(iconR).Shrink(0).AlignSelf(ui.Center).
-					Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).
-					AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-					components.Icon(c, reicon.FileText).Size(16, 16).TextColor(t.Color.FgSecondary)
-				})
-			},
-			Title:    reportHeadingFor(c, repCopy),
-			Subtitle: reportSubheadingFor(c, repCopy),
-			Trailing: func() {
-				ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-					if !repCopy.Unreadable {
-						exclusivityBadge(c, s.reportExclusivity(repCopy.ReportId))
-					}
-					inlineBadge(c, tr(c, "benchmarks.badge.report"), stateSuccess, badgeOptions{Size: sizeSM})
-				})
-			},
-			OnClick: func() { s.openReport(repCopy.ReportId) },
-		})
 	})
 }
 

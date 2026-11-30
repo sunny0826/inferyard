@@ -139,4 +139,14 @@ func TestSweepFlagAliasesAndLegacyLoad(t *testing.T) {
 	if !HasForbiddenRemoteExtraArgs([]string{"-C", "0xff"}) || HasForbiddenStandaloneExtraArgs([]string{"-C", "0xff"}) {
 		t.Fatal("-C policy mismatch between local and remote")
 	}
+
+	// resetSweepItemRun preserves prior RunID/RunPath/TaskID so restarted attempts keep Sweep attribution in Run History.
+	item := SweepItem{TaskID: "task-1", RunID: "run-1", RunPath: "/ws/results/run-1"}
+	resetSweepItemRun(&item)
+	if item.TaskID != "" || item.RunID != "" || item.RunPath != "" {
+		t.Fatalf("active run fields not cleared: %+v", item)
+	}
+	if !slices.Equal(item.PriorTaskIDs, []string{"task-1"}) || !slices.Equal(item.PriorRunIDs, []string{"run-1"}) || !slices.Equal(item.PriorRunPaths, []string{"/ws/results/run-1"}) {
+		t.Fatalf("prior run fields not preserved: %+v", item)
+	}
 }

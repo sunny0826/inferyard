@@ -387,6 +387,8 @@ func (s *viewState) historyRunDrawer(c *ui.Context) {
 						modeVal = trf(c, "dashboard.history.batch_header", "id", batch.BatchId, "status", aggregateStatus(batch.Runs))
 					} else if run.BatchId != nil && *run.BatchId != "" {
 						modeVal = *run.BatchId
+					} else if s.sweepsError != nil {
+						modeVal = tr(c, "sweep.history.mode_unknown")
 					}
 					keyValueRow(c, tr(c, "dashboard.history.mode_label"), modeVal, false)
 					reportKVDivider(c)

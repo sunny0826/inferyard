@@ -40,19 +40,22 @@ type SweepHardware struct {
 
 type SweepItem struct {
 	SweepPlanItem
-	Command     []string              `json:"command,omitempty"`
-	Round       int                   `json:"round"`
-	ServiceID   string                `json:"service_id,omitempty"`
-	TaskID      string                `json:"task_id,omitempty"`
-	RunID       string                `json:"run_id,omitempty"`
-	RunPath     string                `json:"run_path,omitempty"`
-	ReportPath  string                `json:"report_path,omitempty"`
-	Metrics     *ReportCompareMetrics `json:"metrics,omitempty"`
-	Exclusivity string                `json:"exclusivity,omitempty"`
-	Error       *ApiError             `json:"error,omitempty"`
-	LogTail     []string              `json:"log_tail,omitempty"`
-	StartedAt   string                `json:"started_at,omitempty"`
-	FinishedAt  string                `json:"finished_at,omitempty"`
+	Command       []string              `json:"command,omitempty"`
+	Round         int                   `json:"round"`
+	ServiceID     string                `json:"service_id,omitempty"`
+	TaskID        string                `json:"task_id,omitempty"`
+	RunID         string                `json:"run_id,omitempty"`
+	RunPath       string                `json:"run_path,omitempty"`
+	PriorTaskIDs  []string              `json:"prior_task_ids,omitempty"`
+	PriorRunIDs   []string              `json:"prior_run_ids,omitempty"`
+	PriorRunPaths []string              `json:"prior_run_paths,omitempty"`
+	ReportPath    string                `json:"report_path,omitempty"`
+	Metrics       *ReportCompareMetrics `json:"metrics,omitempty"`
+	Exclusivity   string                `json:"exclusivity,omitempty"`
+	Error         *ApiError             `json:"error,omitempty"`
+	LogTail       []string              `json:"log_tail,omitempty"`
+	StartedAt     string                `json:"started_at,omitempty"`
+	FinishedAt    string                `json:"finished_at,omitempty"`
 }
 
 type SweepRecord struct {

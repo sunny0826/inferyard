@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"log"
+	"slices"
 	"strings"
 	"time"
 )
@@ -142,8 +143,17 @@ func (s *Service) finishSweepReport(ctx context.Context, t sweepTarget, rec *Swe
 	return s.persistOutcome(rec, sweepItemNext)
 }
 
-// resetSweepItemRun clears a partial attempt; local candidate runs are not resumable, so the item restarts.
+// resetSweepItemRun clears a partial attempt while retaining prior run identifiers for history attribution.
 func resetSweepItemRun(it *SweepItem) {
+	if it.TaskID != "" && !slices.Contains(it.PriorTaskIDs, it.TaskID) {
+		it.PriorTaskIDs = append(it.PriorTaskIDs, it.TaskID)
+	}
+	if it.RunID != "" && !slices.Contains(it.PriorRunIDs, it.RunID) {
+		it.PriorRunIDs = append(it.PriorRunIDs, it.RunID)
+	}
+	if it.RunPath != "" && !slices.Contains(it.PriorRunPaths, it.RunPath) {
+		it.PriorRunPaths = append(it.PriorRunPaths, it.RunPath)
+	}
 	it.Error, it.LogTail, it.Round, it.Metrics = nil, nil, sweepParamRound, nil
 	it.Command, it.ServiceID, it.TaskID, it.RunID, it.RunPath, it.ReportPath, it.Exclusivity = nil, "", "", "", "", "", ""
 }

@@ -4,12 +4,49 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/icons/reicon"
 )
 
+type sweepUniqueIndex struct {
+	values    map[string]string
+	ambiguous map[string]bool
+}
+
+func (idx *sweepUniqueIndex) add(key, sweepID string) {
+	if key == "" || sweepID == "" {
+		return
+	}
+	if idx.values == nil {
+		idx.values = make(map[string]string)
+	}
+	if idx.ambiguous[key] {
+		return
+	}
+	if prev, ok := idx.values[key]; ok && prev != sweepID {
+		delete(idx.values, key)
+		if idx.ambiguous == nil {
+			idx.ambiguous = make(map[string]bool)
+		}
+		idx.ambiguous[key] = true
+		return
+	}
+	idx.values[key] = sweepID
+}
+
+func (idx sweepUniqueIndex) get(key string) string {
+	if key == "" || idx.ambiguous[key] {
+		return ""
+	}
+	return idx.values[key]
+}
+
 type sweepRunLookup struct {
-	byPath  map[string]string
-	byRunID map[string]string
+	byPath       sweepUniqueIndex
+	byRunID      sweepUniqueIndex
+	byTaskID     sweepUniqueIndex
+	byReportPath sweepUniqueIndex
 }
 
 func (s *viewState) buildSweepRunLookup() sweepRunLookup {
@@ -17,42 +54,88 @@ func (s *viewState) buildSweepRunLookup() sweepRunLookup {
 	if s.remoteView() || len(s.sweeps) == 0 {
 		return lookup
 	}
-	lookup.byPath = make(map[string]string)
-	lookup.byRunID = make(map[string]string)
 	for _, rec := range s.sweeps {
 		if rec.ID == "" {
 			continue
 		}
 		for _, it := range rec.Items {
-			if p := cleanMatchPath(it.RunPath); p != "" {
-				if _, exists := lookup.byPath[p]; !exists {
-					lookup.byPath[p] = rec.ID
-				}
+			lookup.byPath.add(cleanMatchPath(it.RunPath), rec.ID)
+			for _, p := range it.PriorRunPaths {
+				lookup.byPath.add(cleanMatchPath(p), rec.ID)
 			}
-			if id := strings.TrimSpace(it.RunID); id != "" {
-				if _, exists := lookup.byRunID[id]; !exists {
-					lookup.byRunID[id] = rec.ID
-				}
+			lookup.byRunID.add(strings.TrimSpace(it.RunID), rec.ID)
+			for _, rid := range it.PriorRunIDs {
+				lookup.byRunID.add(strings.TrimSpace(rid), rec.ID)
 			}
+			lookup.byTaskID.add(strings.TrimSpace(it.TaskID), rec.ID)
+			for _, tid := range it.PriorTaskIDs {
+				lookup.byTaskID.add(strings.TrimSpace(tid), rec.ID)
+			}
+			lookup.byReportPath.add(cleanMatchPath(it.ReportPath), rec.ID)
 		}
 	}
 	return lookup
 }
 
 func (l sweepRunLookup) sweepIDForRun(r core.RunSummary) string {
-	if p := cleanMatchPath(r.Path); p != "" {
-		if id := l.byPath[p]; id != "" {
-			return id
+	if id := l.byPath.get(cleanMatchPath(r.Path)); id != "" {
+		return id
+	}
+	return l.byRunID.get(strings.TrimSpace(r.RunId))
+}
+
+func (l sweepRunLookup) sweepIDForTask(task core.RunTask) string {
+	if id := l.byPath.get(cleanMatchPath(emptyText(task.RunPath))); id != "" {
+		return id
+	}
+	if id := l.byRunID.get(strings.TrimSpace(emptyText(task.RunId))); id != "" {
+		return id
+	}
+	return l.byTaskID.get(strings.TrimSpace(task.TaskId))
+}
+
+func (l sweepRunLookup) sweepIDForReport(rep core.ReportSummary) string {
+	if id := l.byReportPath.get(cleanMatchPath(rep.Path)); id != "" {
+		return id
+	}
+	matched := ""
+	addMatch := func(id string) bool {
+		if id == "" {
+			return true
+		}
+		if matched != "" && matched != id {
+			matched = ""
+			return false
+		}
+		matched = id
+		return true
+	}
+	for _, rp := range rep.RunPaths {
+		if !addMatch(l.byPath.get(cleanMatchPath(emptyText(rp)))) {
+			return ""
 		}
 	}
-	if id := strings.TrimSpace(r.RunId); id != "" {
-		return l.byRunID[id]
+	if matched != "" {
+		return matched
 	}
-	return ""
+	for _, rid := range rep.RunIds {
+		if !addMatch(l.byRunID.get(strings.TrimSpace(rid))) {
+			return ""
+		}
+	}
+	return matched
 }
 
 func (s *viewState) findSweepIDForRun(r core.RunSummary) string {
 	return s.buildSweepRunLookup().sweepIDForRun(r)
+}
+
+func (s *viewState) findSweepIDForTask(task core.RunTask) string {
+	return s.buildSweepRunLookup().sweepIDForTask(task)
+}
+
+func (s *viewState) findSweepIDForReport(rep core.ReportSummary) string {
+	return s.buildSweepRunLookup().sweepIDForReport(rep)
 }
 
 func (s *viewState) openSweepFromHistory(sweepID string, returnToHistory bool) {
@@ -65,11 +148,21 @@ func (s *viewState) openSweepFromHistory(sweepID string, returnToHistory bool) {
 }
 
 func sweepHistoryBadgeClicked(c *ui.Context, key string) bool {
-	c.Key(key)
+	t := tokens(c)
+	scale := stateScale(c, stateInfo)
 	label := tr(c, "sweep.history.badge")
-	btn := inlineBadge(c, label, stateInfo, badgeOptions{Size: sizeSM, Style: badgeOutline}).
-		Role(ui.RoleButton).Focusable().Label(label)
-	return btn.Clicked()
+	btn := ui.ButtonBase(c).Key(key).Label(label).Shrink(0).AlignSelf(ui.Center).
+		AlignItems(ui.Center).Justify(ui.Center).
+		Padding(t.Density.Tight, t.Density.Row).Radius(t.Radius.Full).
+		Background(t.Color.Surface).Border(1, scale.Border)
+	if btn.Hovered() {
+		btn.Background(t.Color.SurfaceHover)
+	}
+	btn.Children(func() {
+		ui.Text(c, label).FontSize(c.Theme().Rem(.86)).FontFeatures("tnum").TextColor(scale.Fg).SingleLine()
+	})
+	enter := btn.Shortcut(0, ui.KeyEnter)
+	return btn.Clicked() || enter
 }
 
 func (s *viewState) renderHistoryMetadataFooter(c *ui.Context) {
@@ -97,5 +190,96 @@ func (s *viewState) renderHistoryMetadataFooter(c *ui.Context) {
 			ui.Text(c, trf(c, "dashboard.history.meta_scanned", "time", scannedAt)).
 				FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgTertiary).SingleLine()
 		}
+	})
+}
+
+func (s *viewState) renderRecentHistoryRunRow(c *ui.Context, r core.RunSummary) {
+	t := tokens(c)
+	loc := contextLocale(c)
+	modelTitle := historyModel(r)
+	title := modelTitle
+	if b := strings.TrimSpace(emptyText(r.Bundle)); b != "" {
+		title = modelTitle + " · " + b
+	}
+	subParts := []string{runScore(r)}
+	if started := historyStarted(r); started != "—" {
+		subParts = append(subParts, started)
+	}
+	runPath := r.Path
+	sweepID := s.findSweepIDForRun(r)
+	openedSweep := false
+	cardEl, rowR := compactCard(c, ui.Column(c.Key("bench-recent-run-"+runPath)).FillWidth(), t.Density.Tight)
+	iconR := concentricRadius(rowR, t.Density.Row)
+	cardEl.Children(func() {
+		listRow(c, listRowOptions{
+			Radius:    rowR,
+			Selected:  s.historyDetailPath != "" && s.historyDetailPath == runPath,
+			BoldTitle: true,
+			Leading:   func() { modelIconBox(c, s.modelIconHint(modelTitle), 32, iconR) },
+			Title:     title,
+			Subtitle:  strings.Join(subParts, " · "),
+			Trailing: func() {
+				ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+					if sweepID != "" {
+						if sweepHistoryBadgeClicked(c, "bench-recent-sweep-"+runPath) {
+							openedSweep = true
+							s.openSweepFromHistory(sweepID, false)
+						}
+					}
+					if s.canResumeHistoryRun(r) {
+						inlineBadge(c, tr(c, "dashboard.history.badge_resumable"), stateWarning, badgeOptions{Size: sizeSM})
+					}
+					inlineBadge(c, stateLabelFor(loc, r.Status), historyStatusKind(r.Status), badgeOptions{Size: sizeSM, Style: badgeDot})
+				})
+			},
+			OnClick: func() {
+				if !openedSweep && s.openedSweepID() == "" {
+					s.openHistoryRunDetail(runPath)
+				}
+			},
+		})
+	})
+}
+
+func (s *viewState) renderRecentReportRow(c *ui.Context, rep core.ReportSummary) {
+	t := tokens(c)
+	repCopy := rep
+	sweepID := s.findSweepIDForReport(repCopy)
+	openedSweep := false
+	cardEl, rowR := compactCard(c, ui.Column(c.Key("bench-recent-rep-"+rep.ReportId)).FillWidth(), t.Density.Tight)
+	iconR := concentricRadius(rowR, t.Density.Row)
+	cardEl.Children(func() {
+		listRow(c, listRowOptions{
+			Radius:    rowR,
+			BoldTitle: true,
+			Leading: func() {
+				ui.Box(c).Size(32, 32).Radius(iconR).Shrink(0).AlignSelf(ui.Center).
+					Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).
+					AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+					components.Icon(c, reicon.FileText).Size(16, 16).TextColor(t.Color.FgSecondary)
+				})
+			},
+			Title:    reportHeadingFor(c, repCopy),
+			Subtitle: reportSubheadingFor(c, repCopy),
+			Trailing: func() {
+				ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+					if sweepID != "" {
+						if sweepHistoryBadgeClicked(c, "bench-recent-rep-sweep-"+repCopy.ReportId) {
+							openedSweep = true
+							s.openSweepFromHistory(sweepID, false)
+						}
+					}
+					if !repCopy.Unreadable {
+						exclusivityBadge(c, s.reportExclusivity(repCopy.ReportId))
+					}
+					inlineBadge(c, tr(c, "benchmarks.badge.report"), stateSuccess, badgeOptions{Size: sizeSM})
+				})
+			},
+			OnClick: func() {
+				if !openedSweep && s.openedSweepID() == "" {
+					s.openReport(repCopy.ReportId)
+				}
+			},
+		})
 	})
 }
