@@ -41,7 +41,14 @@
     6. POSIX 命令预览 `formatShellCommand` 未对 glob 字符（如 `[`、`]`）加引号，zsh 下 `--alias qwen[8b]` 触发 `no matches found`。
     7. 服务抽屉参数冲突检测未包含 `--device-memory-utilization` 别名。
     8. `pages/services_params_cmd.go` 遗留无调用方函数 `hasForbiddenExtraPrimaryFlags`。
-- [ ] T07 `pages/sweep_result.go`：进度与结果页（硬件摘要、速度下限、参数列 + 指标列、展开启动命令、查看报告、受干扰标签）；Benchmarks 列表展示进行中 / 已中断批次与「继续」；存为预设（默认 `best-<短id>`、不覆盖默认、重名确认）。验收 5、6、7。
+- [!] T07 `pages/sweep_result.go`：进度与结果页（硬件摘要、速度下限、参数列 + 指标列、展开启动命令、查看报告、受干扰标签）；Benchmarks 列表展示进行中 / 已中断批次与「继续」；存为预设（默认 `best-<短id>`、不覆盖默认、重名确认）。验收 5、6、7。
+  - 5 轮审查后未通过（最后提交 `5cf8df45`），结果页、离线只读、原子预设保存、命令安全复制、旧记录报告回填、继续停服预检与取消已实现并有测试。未解决：
+    1. 停服继续期间关闭 Studio 窗口：窗口先取消 `continueCtx` 且若早于 `Service.Shutdown`，`cancelPreparedContinue` 会误判为用户取消并把待跑项写成 `skipped`。
+    2. 磁盘预检阶段点击「取消批次」：`ContinueSweep` 在占锁前直接返回 `cancelled`，未将磁盘批次标为 `cancelled`/待跑项标为 `skipped`。
+    3. 取消状态写盘失败时（批次目录只读）：`persistSweep` 失败后仍释放锁并返回 `cancelled`，未向用户暴露写盘错误。
+    4. 非可执行权限（如 `0644`）的本地安装引擎二进制文件在 macOS/Linux 上仍能通过 `os.Stat` 预检。
+    5. 已打开的旧批次从不可读恢复后，若列表刚读到而按需 `LoadSweep` 复读瞬间断开磁盘，页面已清除 `loadError` 仍短暂展示列表缓存。
+    6. Windows `cmd /V:ON`（启用延迟变量展开）下，仅含 `!` 不含 `"`/`%` 的字面别名（如 `!USERNAME!`）未做 caret 转义。
 - [ ] T05 Run History「Sweep」标签：批次运行带标签，点击跳批次结果页。
 - [ ] T08 预览 fixture（`ui_debug && !release`）：配置 / 进行中 / 部分失败 / 完成；`test:studio:preview` 通过。
 - [ ] T09 文档同步（`studio/README.md`、`README*.md` 涉及处）与真机冒烟：≤2B GGUF + llama.cpp 做 2×2 网格。
