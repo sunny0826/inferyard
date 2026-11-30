@@ -37,6 +37,11 @@ func (s *viewState) activeBackAction(c *ui.Context) (string, func()) {
 				s.detailCaseID = ""
 			}
 		}
+		if !s.remoteView() && !s.benchFlowOpen && s.openedSweepID() != "" {
+			return tr(c, "benchmarks.action.back_list"), func() {
+				s.closeSweep()
+			}
+		}
 		if s.environmentMissing() || s.newTaskPending {
 			return "", nil
 		}
@@ -69,6 +74,13 @@ func (s *viewState) activeBackAction(c *ui.Context) (string, func()) {
 			}
 		}
 		if s.openedReport != nil {
+			if returnSweep := s.reportReturnSweepID; returnSweep != "" {
+				return tr(c, "sweep.action.back_result"), func() {
+					s.reportReturnSweepID = ""
+					s.closeOpenedReport()
+					s.openSweep(returnSweep)
+				}
+			}
 			return tr(c, "reports.detail.back"), func() {
 				s.closeOpenedReport()
 				s.reportsTab = reportsTabList

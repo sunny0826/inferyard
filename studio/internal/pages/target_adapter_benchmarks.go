@@ -73,7 +73,7 @@ func (s *viewState) remoteSelectedBundleIDs() []string {
 
 func (s *viewState) openRemoteNewBenchmark() {
 	w := s.ensureSpeedWorkspace()
-	w.selected = false
+	w.selected, w.sweep = false, false
 	w.typeTab, w.typeTabSeen = 0, 0
 	s.ensureRemoteDefaultBundles()
 	reg := s.activeRegistry()
@@ -108,6 +108,7 @@ func (s *viewState) remoteBenchmarkFlowView(c *ui.Context) {
 	node := s.activeNode()
 	nodeID := node.Record.NodeID
 	w := s.ensureSpeedWorkspace()
+	w.sweep = false
 	s.ensureRemoteDefaultBundles()
 
 	studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
@@ -468,4 +469,3 @@ func (s *viewState) startRemoteContextSpeed() {
 		return "", nil
 	})
 }
-

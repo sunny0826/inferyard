@@ -1,0 +1,343 @@
+package pages
+
+import (
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+
+	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/l10n"
+)
+
+// sweepLauncher holds the "best config" form; values[field] is the set of checked candidates.
+type sweepLauncher struct {
+	selectionKey                   string
+	presetChoice, tier, speedFloor string
+	baseContext, baseExtraArgs     string
+	values                         map[core.RunParamField]map[string]bool
+	customValues                   map[core.RunParamField]string
+	confirmServices                []string
+	plan                           *core.SweepPlan
+	planErr                        *core.ApiError
+	planKey                        string
+}
+
+func (s *viewState) sweepState() *sweepLauncher {
+	if s.sweep == nil {
+		s.sweep = &sweepLauncher{
+			values:       map[core.RunParamField]map[string]bool{},
+			customValues: map[core.RunParamField]string{},
+			speedFloor:   strconv.Itoa(core.SweepDefaultSpeedFloorTPS),
+		}
+	}
+	if s.sweep.values == nil {
+		s.sweep.values = map[core.RunParamField]map[string]bool{}
+	}
+	if s.sweep.customValues == nil {
+		s.sweep.customValues = map[core.RunParamField]string{}
+	}
+	return s.sweep
+}
+
+// syncSweepSelection clears stale confirmation and invalid preset choices after model/engine changes.
+func (s *viewState) syncSweepSelection() {
+	l := s.sweepState()
+	key := s.engine + "\x00" + s.model
+	if l.selectionKey != key {
+		l.selectionKey = key
+		l.confirmServices = nil
+	}
+	if l.presetChoice == "" {
+		return
+	}
+	for _, p := range s.lookupServicePresets(s.model, s.engine) {
+		if strings.TrimSpace(p.PresetName) == l.presetChoice {
+			return
+		}
+	}
+	l.presetChoice = ""
+}
+
+func (s *viewState) applySweepTier(tier string) {
+	l := s.sweepState()
+	l.tier = tier
+	if tier != "" {
+		l.baseContext = ""
+		l.baseExtraArgs = stripTierManagedExtraArgs(s.serviceParamsEngineFamily(s.engine), tier, l.baseExtraArgs)
+	}
+}
+
+func (s *viewState) sweepBaseRequest() core.StandaloneStartRequest {
+	s.syncSweepSelection()
+	l := s.sweepState()
+	rec := int64(8192)
+	model, hasModel := s.findModelAsset(s.model)
+	if hasModel {
+		rec = s.recommendedStandaloneContext(model)
+	}
+	req := core.StandaloneStartRequest{Model: s.model, Engine: s.engine, ContextSize: rec}
+	for _, p := range s.lookupServicePresets(s.model, s.engine) {
+		if strings.TrimSpace(p.PresetName) == l.presetChoice {
+			ctxSize := p.ContextSize
+			if ctxSize <= 0 {
+				ctxSize = rec
+			}
+			req = core.StandaloneStartRequest{
+				PresetName:  p.PresetName,
+				Model:       p.Model,
+				Engine:      p.Engine,
+				ContextSize: ctxSize,
+				GPULayers:   p.GPULayers,
+				Threads:     p.Threads,
+				ExtraArgs:   append([]string(nil), p.ExtraArgs...),
+			}
+			break
+		}
+	}
+	family := s.serviceParamsEngineFamily(s.engine)
+	if l.tier != "" {
+		req.ExtraArgs = core.StripTierManagedArgs(family, l.tier, req.ExtraArgs)
+		params := core.ParseRunParams(family, req).WithTier(family, l.tier)
+		params.ContextSize = s.clampTierContext(model, hasModel, max(rec, core.RunParamsTierMinContext(l.tier)))
+		req = params.Apply(family, req)
+	}
+	if extra, ok := splitExtraArgs(l.baseExtraArgs); ok && len(extra) > 0 {
+		req.ExtraArgs = append(append([]string(nil), req.ExtraArgs...), extra...)
+	}
+	if ctxVal, ok := parseSweepBaseContext(l.baseContext); ok && ctxVal > 0 {
+		req.ContextSize = ctxVal
+	}
+	if cleaned, ok := core.SanitizeExtraArgs(req.ExtraArgs); ok {
+		req.ExtraArgs = cleaned
+	}
+	req = core.ParseRunParams(family, req).Apply(family, req)
+	return req
+}
+
+func (s *viewState) sweepAxesAndError() ([]core.SweepAxis, string) {
+	l := s.sweepState()
+	var axes []core.SweepAxis
+	model, hasModel := s.findModelAsset(s.model)
+	for _, field := range core.SweepAxesForFamily(s.serviceParamsEngineFamily(s.engine)) {
+		seen := map[string]bool{}
+		var picked []string
+		add := func(v string) {
+			k := core.SweepValueKey(field, v)
+			if !seen[k] {
+				seen[k] = true
+				picked = append(picked, v)
+			}
+		}
+		for _, opt := range sweepAxisOptions(field, model, hasModel) {
+			if l.values[field][opt.value] {
+				add(opt.value)
+			}
+		}
+		if isNumericSweepAxis(field) {
+			if raw := strings.TrimSpace(l.customValues[field]); raw != "" {
+				tokens, ok := parseSweepCustomValues(field, raw)
+				if !ok {
+					return nil, l10n.TRf("sweep.block.custom_axis", "axis", sweepAxisLabel(field))
+				}
+				for _, tok := range tokens {
+					add(core.SweepValueKey(field, tok))
+				}
+			}
+		}
+		if len(picked) > 0 {
+			axes = append(axes, core.SweepAxis{Field: field, Values: picked})
+		}
+	}
+	return axes, ""
+}
+
+func (s *viewState) sweepAxes() []core.SweepAxis {
+	axes, _ := s.sweepAxesAndError()
+	return axes
+}
+
+func (s *viewState) sweepHasOrphanedService() bool {
+	if s.engineState.State == "orphaned" {
+		return true
+	}
+	for _, svc := range s.managedServices {
+		if svc.State == "orphaned" {
+			return true
+		}
+	}
+	if s.service != nil {
+		if s.service.Engine().State == "orphaned" {
+			return true
+		}
+		for _, svc := range s.service.ManagedServices() {
+			if svc.State == "orphaned" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (s *viewState) sweepPlanCacheKey(req core.SweepPlanRequest) string {
+	dev, eng, svcs := s.device, s.engineState, s.managedServices
+	if s.service != nil {
+		dev, eng, svcs = s.service.Device(), s.service.Engine(), s.service.ManagedServices()
+	}
+	model, hasModel := s.findModelAsset(s.model)
+	var ctxLimit, memBytes int64
+	if hasModel {
+		if model.ContextLength != nil {
+			ctxLimit = *model.ContextLength
+		}
+		if mb := model.EffectiveMemoryBytes(); mb != nil {
+			memBytes = *mb
+		}
+	}
+	svcStates := make([]string, 0, len(svcs)+1)
+	if eng.State != "" {
+		svcStates = append(svcStates, fmt.Sprintf("%s:%s:%s:%.2f", eng.ServiceID, eng.State, eng.StartedAt, eng.EstimatedMemoryGB))
+	}
+	for _, svc := range svcs {
+		svcStates = append(svcStates, fmt.Sprintf("%s:%s:%s:%.2f", svc.ServiceID, svc.State, svc.StartedAt, svc.EstimatedMemoryGB))
+	}
+	slices.Sort(svcStates)
+	raw, _ := json.Marshal(struct {
+		Req        core.SweepPlanRequest `json:"req"`
+		CapturedAt string                `json:"captured_at"`
+		Snapshot   string                `json:"snapshot"`
+		Services   []string              `json:"services"`
+		CtxLimit   int64                 `json:"ctx_limit"`
+		MemBytes   int64                 `json:"mem_bytes"`
+	}{
+		Req:        req,
+		CapturedAt: emptyText(dev.CapturedAt),
+		Snapshot:   string(dev.Snapshot),
+		Services:   svcStates,
+		CtxLimit:   ctxLimit,
+		MemBytes:   memBytes,
+	})
+	return string(raw)
+}
+
+// refreshSweepPlan recomputes the preview only when valid base, axes, hardware or service state changed.
+func (s *viewState) refreshSweepPlan() {
+	l := s.sweepState()
+	clearPlan := func() { l.planKey, l.plan, l.planErr = "", nil, nil }
+	if s.model == "" || s.engine == "" || len(core.SweepAxesForFamily(s.serviceParamsEngineFamily(s.engine))) == 0 {
+		clearPlan()
+		return
+	}
+	if _, ok := parseSweepBaseContext(l.baseContext); !ok {
+		clearPlan()
+		return
+	}
+	extra, extraOK := splitExtraArgs(l.baseExtraArgs)
+	if !extraOK {
+		clearPlan()
+		return
+	}
+	if _, cleanOK := core.SanitizeExtraArgs(extra); !cleanOK {
+		clearPlan()
+		return
+	}
+	base := s.sweepBaseRequest()
+	if core.HasForbiddenStandaloneExtraArgs(base.ExtraArgs) {
+		clearPlan()
+		return
+	}
+	axes, axisErr := s.sweepAxesAndError()
+	if axisErr != "" || len(axes) == 0 {
+		clearPlan()
+		return
+	}
+	req := core.SweepPlanRequest{Base: base, Axes: axes}
+	key := s.sweepPlanCacheKey(req)
+	if key == l.planKey {
+		return
+	}
+	l.planKey, l.plan, l.planErr = key, nil, nil
+	if s.service == nil {
+		family := s.serviceParamsEngineFamily(s.engine)
+		model, hasModel := s.findModelAsset(s.model)
+		var limit *int64
+		if hasModel {
+			limit = model.ContextLength
+		}
+		items, e := core.BuildSweepItems(family, req.Base, req.Axes, limit)
+		l.plan, l.planErr = &core.SweepPlan{Family: family, Items: items}, e
+		return
+	}
+	plan, e := s.service.PlanSweep(req)
+	l.plan, l.planErr = &plan, e
+}
+
+func sweepPendingCount(plan *core.SweepPlan) int {
+	n := 0
+	if plan != nil {
+		for _, it := range plan.Items {
+			if it.Status == core.SweepItemPending {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+func (s *viewState) sweepStartBlockReason() string {
+	l := s.sweepState()
+	switch {
+	case s.environmentMissing() || !s.preflightReady():
+		return l10n.TR("speed.block.preflight")
+	case s.busy:
+		return l10n.TR("speed.block.busy")
+	case s.sweepHasOrphanedService():
+		return l10n.TR("sweep.block.orphaned")
+	case s.engine == "":
+		return l10n.TR("sweep.block.select_model")
+	case !s.hasSelectedUsableEngine():
+		el := s.eligibility(s.engine)
+		switch el.State {
+		case core.EngineCheckChecking:
+			return l10n.TR("speed.block.checking")
+		case core.EngineCheckIneligible:
+			return human(el.Reason)
+		default:
+			return l10n.TR("sweep.block.select_model")
+		}
+	case len(core.SweepAxesForFamily(s.serviceParamsEngineFamily(s.engine))) == 0:
+		return l10n.TR("sweep.block.engine_unsupported")
+	case s.model == "":
+		return l10n.TR("sweep.block.select_model")
+	}
+	if model, ok := s.findModelAsset(s.model); !ok || !model.Available || !s.compatibleModel(model) {
+		return l10n.TR("sweep.block.select_model")
+	}
+	if _, ok := parseSweepBaseContext(l.baseContext); !ok {
+		return l10n.TR("sweep.block.base_context")
+	}
+	extra, ok := splitExtraArgs(l.baseExtraArgs)
+	if !ok {
+		return l10n.TR("sweep.block.extra_args")
+	}
+	if _, cleanOK := core.SanitizeExtraArgs(extra); !cleanOK || core.HasForbiddenStandaloneExtraArgs(s.sweepBaseRequest().ExtraArgs) {
+		return l10n.TR("sweep.block.forbidden_extra_args")
+	}
+	axes, axisErr := s.sweepAxesAndError()
+	if axisErr != "" {
+		return axisErr
+	}
+	switch {
+	case len(axes) == 0:
+		return l10n.TR("sweep.block.no_axis")
+	case l.planErr != nil:
+		return human(l.planErr.Code)
+	case sweepPendingCount(l.plan) == 0:
+		return l10n.TR("sweep.block.nothing_to_run")
+	}
+	if _, ok := parseSweepSpeedFloor(l.speedFloor); !ok {
+		return l10n.TR("sweep.block.speed_floor")
+	}
+	return ""
+}

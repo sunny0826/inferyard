@@ -1,12 +1,7 @@
 package core
 
 import (
-	"encoding/json"
-	"errors"
 	"net/url"
-	"os"
-	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 )
@@ -52,7 +47,8 @@ func cloneIntPtr(v *int) *int {
 	return &cp
 }
 
-func sanitizeExtraArgs(raw []string) ([]string, bool) {
+// SanitizeExtraArgs rejects NUL bytes, trims whitespace per token and drops blank tokens.
+func SanitizeExtraArgs(raw []string) ([]string, bool) {
 	if len(raw) == 0 {
 		return nil, true
 	}
@@ -73,7 +69,49 @@ func sanitizeExtraArgs(raw []string) ([]string, bool) {
 	return out, true
 }
 
-func validateStandaloneStartRequest(req StandaloneStartRequest) *ApiError {
+func sanitizeExtraArgs(raw []string) ([]string, bool) { return SanitizeExtraArgs(raw) }
+
+// HasForbiddenStandaloneExtraArgs reports whether args override managed model, host, port or context flags.
+func HasForbiddenStandaloneExtraArgs(args []string) bool {
+	return hasForbiddenExtraArgs(args, true, true, false)
+}
+
+// HasForbiddenRemoteExtraArgs matches remote node CLI validation where -C is lowercased to -c.
+func HasForbiddenRemoteExtraArgs(args []string) bool {
+	return hasForbiddenExtraArgs(args, true, true, true)
+}
+
+func normalizeLongFlagName(flagName string) string {
+	if strings.HasPrefix(flagName, "--") {
+		return strings.ReplaceAll(strings.ToLower(flagName), "_", "-")
+	}
+	return flagName
+}
+
+func hasForbiddenExtraArgs(args []string, blockHost, blockModel, remoteCLI bool) bool {
+	for _, tok := range args {
+		rawFlag, _, _ := strings.Cut(strings.TrimSpace(tok), "=")
+		flagName := normalizeLongFlagName(rawFlag)
+		if remoteCLI && rawFlag == "-C" {
+			return true
+		}
+		switch flagName {
+		case "--port", "-p", "-c", "--ctx-size", "--context-length", "--max-model-len":
+			return true
+		case "--model", "-m":
+			if blockModel {
+				return true
+			}
+		case "--host", "-H":
+			if blockHost {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func validateStoredSweepRequest(req StandaloneStartRequest) *ApiError {
 	if strings.TrimSpace(req.Model) == "" || strings.TrimSpace(req.Engine) == "" || req.ContextSize <= 0 {
 		return Err("invalid_input")
 	}
@@ -86,19 +124,23 @@ func validateStandaloneStartRequest(req StandaloneStartRequest) *ApiError {
 	if req.Threads != nil && *req.Threads <= 0 {
 		return Err("invalid_input")
 	}
-	cleaned, ok := sanitizeExtraArgs(req.ExtraArgs)
+	cleaned, ok := SanitizeExtraArgs(req.ExtraArgs)
 	if !ok {
 		return Err("invalid_input")
 	}
-	for _, tok := range cleaned {
-		flagName, _, _ := strings.Cut(strings.ToLower(tok), "=")
-		switch flagName {
-		case "--port", "-p", "-c", "--ctx-size", "--context-length", "--max-model-len":
-			return Err("invalid_input")
-		}
-	}
 	if apiErr := validateEngineArgsCredentials(cleaned); apiErr != nil {
 		return apiErr
+	}
+	return nil
+}
+
+func validateStandaloneStartRequest(req StandaloneStartRequest) *ApiError {
+	if apiErr := validateStoredSweepRequest(req); apiErr != nil {
+		return apiErr
+	}
+	cleaned, _ := SanitizeExtraArgs(req.ExtraArgs)
+	if hasForbiddenExtraArgs(cleaned, false, true, false) {
+		return Err("invalid_input")
 	}
 	return nil
 }
@@ -109,16 +151,22 @@ func isExtraValueToken(tok string) bool {
 
 func replaceOrAppendFlag(args []string, names []string, flag string, value string) []string {
 	match := func(token string) bool {
+		norm := canonicalParamFlag(token)
 		for _, n := range names {
-			if token == n {
+			if norm == n {
 				return true
 			}
 		}
 		return false
 	}
 	matchPrefix := func(token string) bool {
+		rawFlag, _, hasEq := strings.Cut(token, "=")
+		if !hasEq {
+			return false
+		}
+		norm := canonicalParamFlag(rawFlag)
 		for _, n := range names {
-			if strings.HasPrefix(token, n+"=") {
+			if norm == n {
 				return true
 			}
 		}
@@ -176,7 +224,7 @@ func MergeExtraFlags(family string, args []string, extra []string) []string {
 		}
 	case "vllm":
 		specs = []replaceableSpec{
-			{names: []string{"--gpu-memory-utilization"}, canonical: "--gpu-memory-utilization"},
+			{names: []string{"--gpu-memory-utilization", "--device-memory-utilization"}, canonical: "--gpu-memory-utilization"},
 			{names: []string{"--tensor-parallel-size", "-tp"}, canonical: "--tensor-parallel-size"},
 			{names: []string{"--kv-cache-dtype"}, canonical: "--kv-cache-dtype"},
 			{names: []string{"--max-num-seqs"}, canonical: "--max-num-seqs"},
@@ -189,18 +237,19 @@ func MergeExtraFlags(family string, args []string, extra []string) []string {
 	var passthrough []string
 	for i := 0; i < len(extra); i++ {
 		tok := extra[i]
+		rawFlag, eqVal, hasEq := strings.Cut(tok, "=")
+		normFlag := canonicalParamFlag(rawFlag)
 		replaced := false
 		for _, sp := range specs {
 			for _, name := range sp.names {
-				if tok == name && i+1 < len(extra) && isExtraValueToken(extra[i+1]) {
+				if !hasEq && normFlag == name && i+1 < len(extra) && isExtraValueToken(extra[i+1]) {
 					args = replaceOrAppendFlag(args, sp.names, sp.canonical, extra[i+1])
 					i++
 					replaced = true
 					break
 				}
-				if strings.HasPrefix(tok, name+"=") {
-					val := strings.TrimPrefix(tok, name+"=")
-					args = replaceOrAppendFlag(args, sp.names, sp.canonical, val)
+				if hasEq && normFlag == name {
+					args = replaceOrAppendFlag(args, sp.names, sp.canonical, eqVal)
 					replaced = true
 					break
 				}
@@ -255,153 +304,4 @@ func portFromEndpoint(endpoint string) int {
 		return 0
 	}
 	return port
-}
-
-func (s *Service) presetsPath() string {
-	u := s.userSettings()
-	if w := workspaceRoot(u); w != nil && *w != "" {
-		return filepath.Join(*w, "service-presets.json")
-	}
-	if s.settingsPath != "" {
-		return filepath.Join(filepath.Dir(s.settingsPath), "service-presets.json")
-	}
-	return ""
-}
-
-func readServicePresetsFile(path string) []ServicePreset {
-	if path == "" {
-		return []ServicePreset{}
-	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return []ServicePreset{}
-	}
-	var store servicePresetStore
-	if json.Unmarshal(raw, &store) != nil || len(store.Presets) == 0 {
-		return []ServicePreset{}
-	}
-	out := make([]ServicePreset, 0, len(store.Presets))
-	for _, p := range store.Presets {
-		p.Model = strings.TrimSpace(p.Model)
-		p.Engine = strings.TrimSpace(p.Engine)
-		if p.Model == "" || p.Engine == "" {
-			continue
-		}
-		out = append(out, p)
-	}
-	sort.SliceStable(out, func(i, j int) bool {
-		return out[i].LastStartedAt > out[j].LastStartedAt
-	})
-	return out
-}
-
-func writeServicePresetsFile(path string, presets []ServicePreset) error {
-	if path == "" {
-		return errors.New("presets path unavailable")
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	sort.SliceStable(presets, func(i, j int) bool {
-		return presets[i].LastStartedAt > presets[j].LastStartedAt
-	})
-	raw, err := json.MarshalIndent(servicePresetStore{Version: 1, Presets: presets}, "", "  ")
-	if err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(filepath.Dir(path), "service-presets-*.json")
-	if err != nil {
-		return err
-	}
-	name := f.Name()
-	defer os.Remove(name)
-	if _, err := f.Write(raw); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	return os.Rename(name, path)
-}
-
-// RecentServices returns all remembered local (Model, Engine) service presets sorted by most recent first.
-func (s *Service) RecentServices() []ServicePreset {
-	return s.RecentNodeServices(LocalNodeID)
-}
-
-// ServicePresetFor looks up the remembered local launch preset for a (model, engine) pair.
-func (s *Service) ServicePresetFor(model, engine string) (ServicePreset, bool) {
-	return s.NodeServicePresetFor(LocalNodeID, model, engine)
-}
-
-func normalizeServicePreset(preset ServicePreset) (ServicePreset, error) {
-	preset.NodeID = normalizePresetNodeID(preset.NodeID)
-	preset.PresetName = strings.TrimSpace(preset.PresetName)
-	if len([]rune(preset.PresetName)) > 64 || strings.ContainsRune(preset.PresetName, 0) {
-		return ServicePreset{}, Err("invalid_input")
-	}
-	preset.Model = strings.TrimSpace(preset.Model)
-	preset.Engine = strings.TrimSpace(preset.Engine)
-	if preset.Model == "" || preset.Engine == "" {
-		return ServicePreset{}, errors.New("model and engine are required")
-	}
-	if preset.Port < 0 || preset.Port > 65535 {
-		return ServicePreset{}, Err("invalid_input")
-	}
-	if preset.GPULayers != nil && *preset.GPULayers < -1 {
-		return ServicePreset{}, Err("invalid_input")
-	}
-	if preset.Threads != nil && *preset.Threads <= 0 {
-		return ServicePreset{}, Err("invalid_input")
-	}
-	cleaned, ok := sanitizeExtraArgs(preset.ExtraArgs)
-	if !ok {
-		return ServicePreset{}, errors.New("invalid extra_args")
-	}
-	if apiErr := validateEngineArgsCredentials(cleaned); apiErr != nil {
-		return ServicePreset{}, apiErr
-	}
-	if preset.LastStartedAt == "" {
-		preset.LastStartedAt = now()
-	}
-	preset.GPULayers = cloneIntPtr(preset.GPULayers)
-	preset.Threads = cloneIntPtr(preset.Threads)
-	preset.ExtraArgs = cleaned
-	return preset, nil
-}
-
-// SaveServicePreset persists or updates launch parameters for a (NodeID, Model, Engine, PresetName) combination.
-func (s *Service) SaveServicePreset(preset ServicePreset) error {
-	normalized, err := normalizeServicePreset(preset)
-	if err != nil {
-		return err
-	}
-	preset = normalized
-
-	s.presetsMu.Lock()
-	defer s.presetsMu.Unlock()
-	path := s.presetsPath()
-	existing := readServicePresetsFile(path)
-	updated := make([]ServicePreset, 0, len(existing)+1)
-	replaced := false
-	for _, item := range existing {
-		if normalizePresetNodeID(item.NodeID) == preset.NodeID &&
-			item.Model == preset.Model &&
-			item.Engine == preset.Engine &&
-			strings.TrimSpace(item.PresetName) == preset.PresetName {
-			updated = append(updated, preset)
-			replaced = true
-		} else {
-			updated = append(updated, item)
-		}
-	}
-	if !replaced {
-		updated = append(updated, preset)
-	}
-	return writeServicePresetsFile(path, updated)
 }

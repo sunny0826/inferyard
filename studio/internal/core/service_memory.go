@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -252,7 +253,7 @@ func ExtraArgsKVFactor(family string, extraArgs []string) float64 {
 		}
 		return factor
 	case "vllm":
-		if strings.EqualFold(readFlag("--kv-cache-dtype"), "fp8") {
+		if slices.Contains(vllmFP8CacheDtypes, strings.ToLower(readFlag("--kv-cache-dtype"))) {
 			return 0.55
 		}
 	}

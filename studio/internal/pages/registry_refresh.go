@@ -46,6 +46,8 @@ func refreshMaskFor(events []core.Event, reset bool) refreshMask {
 			}
 		case "report.created":
 			mask |= refreshCore | refreshReports | refreshProgress
+		case "sweep.updated":
+			mask |= refreshCore | refreshHistory | refreshReports
 		case "run.state":
 			mask |= refreshCore | refreshHistory | refreshProgress
 		default:

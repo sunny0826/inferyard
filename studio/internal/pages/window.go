@@ -161,6 +161,12 @@ type viewState struct {
 	settingsViewState
 	nodes                                                                                                   nodeViewState
 	speed                                                                                                   *speedWorkspace
+	sweep                                                                                                   *sweepLauncher
+	sweeps                                                                                                  []core.SweepRecord
+	sweepsError                                                                                             *core.ApiError
+	sweepsPartial                                                                                           bool
+	sweepResult                                                                                             *sweepResultState
+	reportReturnSweepID                                                                                     string
 	preview                                                                                                 previewMode
 	lastEngineVerification                                                                                  time.Time
 	engineVerifyPending, skipAutoModelAdopt                                                                 bool

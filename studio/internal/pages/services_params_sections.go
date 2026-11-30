@@ -81,8 +81,12 @@ func (s *viewState) renderServiceEngineTuningSection(c *ui.Context) {
 			offloadMode := prevOffload
 			ui.Grid(c).Columns(cols).Gap(t.Density.Row).Children(func() {
 				prevKV, prevPar := st.kvCacheType, st.parallelSlots
+				f16Value := ""
+				if st.kvCacheType == "f16" {
+					f16Value = "f16"
+				}
 				selectField(c, tr(c, "services.params.kv_cache_label"), "", &st.kvCacheType, []components.NativeSelectOption[string]{
-					{Value: "", Label: tr(c, "services.params.kv_f16")},
+					{Value: f16Value, Label: tr(c, "services.params.kv_f16")},
 					{Value: "q8_0", Label: tr(c, "services.params.kv_q8")},
 					{Value: "q4_0", Label: tr(c, "services.params.kv_q4")},
 				})

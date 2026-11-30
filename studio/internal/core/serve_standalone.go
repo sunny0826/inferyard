@@ -165,13 +165,40 @@ func isRegularNonSymlinkFile(path string) bool {
 }
 
 func (s *Service) StartStandalone(ctx context.Context, req StandaloneStartRequest) (EngineState, *ApiError) {
+	state, _, apiErr := s.startStandalone(ctx, req, "")
+	return state, apiErr
+}
+
+// startStandalone saves the preset only for fresh non-sweep launches; sweepID also passes the sweep lock.
+func (s *Service) startStandalone(ctx context.Context, req StandaloneStartRequest, sweepID string) (EngineState, Startup, *ApiError) {
+	req.Model, req.Engine = strings.TrimSpace(req.Model), strings.TrimSpace(req.Engine)
+	state, startup, apiErr := s.launchStandalone(ctx, req, sweepID)
+	if apiErr != nil || sweepID != "" || startup.Path == "" {
+		return state, startup, apiErr
+	}
+	_ = s.SaveServicePreset(ServicePreset{
+		PresetName:    strings.TrimSpace(req.PresetName),
+		Model:         req.Model,
+		Engine:        req.Engine,
+		Port:          req.Port,
+		LANAccess:     req.LANAccess,
+		ContextSize:   req.ContextSize,
+		GPULayers:     cloneIntPtr(req.GPULayers),
+		Threads:       cloneIntPtr(req.Threads),
+		ExtraArgs:     append([]string(nil), startup.ExtraArgs...),
+		LastStartedAt: now(),
+	})
+	return state, startup, nil
+}
+
+func (s *Service) launchStandalone(ctx context.Context, req StandaloneStartRequest, sweepID string) (EngineState, Startup, *ApiError) {
 	req.Model = strings.TrimSpace(req.Model)
 	req.Engine = strings.TrimSpace(req.Engine)
 	if apiErr := validateStandaloneStartRequest(req); apiErr != nil {
-		return EngineState{}, apiErr
+		return EngineState{}, Startup{}, apiErr
 	}
 	if ctx.Err() != nil {
-		return EngineState{}, Err("cancelled")
+		return EngineState{}, Startup{}, Err("cancelled")
 	}
 
 	slug := standaloneSlug(req.Model, req.Engine, req.ContextSize)
@@ -232,6 +259,9 @@ func (s *Service) StartStandalone(ctx context.Context, req StandaloneStartReques
 		if s.deletingAssets > 0 {
 			return EngineState{}, workspaceBusyError(), true
 		}
+		if s.activeSweep != "" && sweepID != s.activeSweep {
+			return EngineState{}, Conflict("sweep_active"), true
+		}
 		if s.runsActiveLocked() {
 			return EngineState{}, Err("run_active"), true
 		}
@@ -284,7 +314,7 @@ func (s *Service) StartStandalone(ctx context.Context, req StandaloneStartReques
 		return EngineState{}, nil, false
 	}()
 	if shouldReturn {
-		return earlyState, earlyErr
+		return earlyState, Startup{}, earlyErr
 	}
 	defer func() {
 		s.mu.Lock()
@@ -298,13 +328,13 @@ func (s *Service) StartStandalone(ctx context.Context, req StandaloneStartReques
 	}
 	if req.Port > 0 {
 		if occupied[req.Port] || checkBindPortAvailable(bindHost, req.Port) != nil {
-			return EngineState{}, portInUseError(req.Port)
+			return EngineState{}, Startup{}, portInUseError(req.Port)
 		}
 	}
 
 	serveDir, dirErr := safeServeDir(workspace, slug)
 	if dirErr != nil {
-		return EngineState{}, dirErr
+		return EngineState{}, Startup{}, dirErr
 	}
 	planPath := filepath.Join(serveDir, "serve-plan.json")
 	reservedPort := 0
@@ -326,7 +356,7 @@ func (s *Service) StartStandalone(ctx context.Context, req StandaloneStartReques
 		} else {
 			targetPort, portErr := s.reserveStandalonePort(bindHost, req.Port)
 			if portErr != nil {
-				return EngineState{}, portErr
+				return EngineState{}, Startup{}, portErr
 			}
 			reservedPort = targetPort
 			if rewritten, ok := rewriteStartupPort(cached, targetPort); ok {
@@ -338,17 +368,17 @@ func (s *Service) StartStandalone(ctx context.Context, req StandaloneStartReques
 	if !reused {
 		cliPath, cliErr := s.resolveServeCLI(ctx, u)
 		if cliErr != nil {
-			return EngineState{}, cliErr
+			return EngineState{}, Startup{}, cliErr
 		}
 		if ctx.Err() != nil {
-			return EngineState{}, Err("cancelled")
+			return EngineState{}, Startup{}, Err("cancelled")
 		}
 		port := reservedPort
 		if port == 0 {
 			var portErr *ApiError
 			port, portErr = s.reserveStandalonePort(bindHost, req.Port)
 			if portErr != nil {
-				return EngineState{}, portErr
+				return EngineState{}, Startup{}, portErr
 			}
 			reservedPort = port
 		}
@@ -364,7 +394,7 @@ func (s *Service) StartStandalone(ctx context.Context, req StandaloneStartReques
 			args = append(args, "--installation", engEntry.installation)
 		} else if runtime.GOOS == "windows" {
 			if engEntry.receipt == "" {
-				return EngineState{}, Err("runtime_receipt_missing")
+				return EngineState{}, Startup{}, Err("runtime_receipt_missing")
 			}
 			args = append(args, "--runtime-receipt", engEntry.receipt)
 		} else {
@@ -372,64 +402,52 @@ func (s *Service) StartStandalone(ctx context.Context, req StandaloneStartReques
 		}
 		out, execErr := s.exec(ctx, cliPath, args...)
 		if ctx.Err() != nil {
-			return EngineState{}, Err("cancelled")
+			return EngineState{}, Startup{}, Err("cancelled")
 		}
 		if execErr != nil || out.ExitCode != 0 {
 			if parsed, parseErr := inferyard.Parse(out.Stdout); parseErr == nil && len(parsed.Limitations) > 0 {
-				return EngineState{}, Err(parsed.Limitations[0])
+				return EngineState{}, Startup{}, Err(parsed.Limitations[0])
 			}
 			detail := summarizeStderr(out.Stderr)
 			if detail == "" && execErr != nil {
 				detail = sanitizeErrorDetail(execErr.Error())
 			}
-			return EngineState{}, apiErrorWithDetail("cli_error", detail)
+			return EngineState{}, Startup{}, apiErrorWithDetail("cli_error", detail)
 		}
 		if !isRegularNonSymlinkFile(planPath) {
-			return EngineState{}, Err("cli_error")
+			return EngineState{}, Startup{}, Err("cli_error")
 		}
 		raw, readErr := os.ReadFile(planPath)
 		if readErr != nil {
-			return EngineState{}, Err("cli_error")
+			return EngineState{}, Startup{}, Err("cli_error")
 		}
 		plan, parseErr := inferyard.ParseServePlan(raw)
 		if parseErr != nil {
-			return EngineState{}, Err("cli_error")
+			return EngineState{}, Startup{}, Err("cli_error")
 		}
 		startup = servePlanToStartup(plan)
 	}
 	if ctx.Err() != nil {
-		return EngineState{}, Err("cancelled")
+		return EngineState{}, Startup{}, Err("cancelled")
 	}
 
 	startup = applyStandaloneArgs(startup, req)
 	startup, lanErr := applyLANAccess(startup, serveDir, req.LANAccess)
 	if lanErr != nil {
-		return EngineState{}, lanErr
+		return EngineState{}, Startup{}, lanErr
 	}
 	startup.ServiceID = serviceID
 	startup.EstimatedMemoryGB = budget.EstimatedGB
 	state, apiErr := s.startManagedServiceLocked(startup, slug, serviceID, reservedPort, workspace)
 	if apiErr != nil {
-		return state, apiErr
+		return state, Startup{}, apiErr
 	}
 
 	s.mu.Lock()
 	s.clearExitNoticesForServiceLocked(serviceID, req.Model, req.Engine)
 	s.mu.Unlock()
 
-	_ = s.SaveServicePreset(ServicePreset{
-		PresetName:    strings.TrimSpace(req.PresetName),
-		Model:         req.Model,
-		Engine:        req.Engine,
-		Port:          req.Port,
-		LANAccess:     req.LANAccess,
-		ContextSize:   req.ContextSize,
-		GPULayers:     cloneIntPtr(req.GPULayers),
-		Threads:       cloneIntPtr(req.Threads),
-		ExtraArgs:     append([]string(nil), startup.ExtraArgs...),
-		LastStartedAt: now(),
-	})
-	return state, nil
+	return state, startup, nil
 }
 
 func portInUseError(port int) *ApiError {

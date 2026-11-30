@@ -11,18 +11,6 @@ import (
 	"inferyard/studio/internal/l10n"
 )
 
-var polystrataSupportedGGUFArchs = []string{
-	"qwen35moe",
-	"gemma4",
-	"lfm2moe",
-	"flint",
-	"glm5-next",
-	"glm5next",
-	"deepseek4",
-	"kolibri1",
-	"clover_moe",
-}
-
 func (s *viewState) selectedEngineAsset() *core.EngineAsset {
 	for i := range s.registry.Engines {
 		e := &s.registry.Engines[i]

@@ -184,7 +184,7 @@ func (s *viewState) applyServiceBenchmarkTarget(modelName, engineName string) {
 		resolvedEngine = s.resolveCompatibleEngineForModel(resolvedModel)
 	}
 	if s.speed != nil {
-		s.speed.selected = false
+		s.speed.selected, s.speed.sweep = false, false
 	}
 	if !s.roundWorkActive() && s.running() == nil {
 		s.clearBenchmark()

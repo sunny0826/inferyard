@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"fmt"
 	"inferyard/studio/internal/evidence"
 	"inferyard/studio/internal/inferyard"
@@ -101,6 +102,10 @@ func (s *Service) Reports() (*string, []ReportSummary, *ApiError) {
 	return root, out, nil
 }
 func (s *Service) CreateReport(req CreateReportRequest) (ReportSummary, *ApiError) {
+	return s.createReport(s.ctx, req)
+}
+
+func (s *Service) createReport(ctx context.Context, req CreateReportRequest) (ReportSummary, *ApiError) {
 	if len(req.RunPaths) < 1 || len(req.RunPaths) > 100 {
 		return ReportSummary{}, Err("invalid_request")
 	}
@@ -148,7 +153,9 @@ func (s *Service) CreateReport(req CreateReportRequest) (ReportSummary, *ApiErro
 	if p.Status != "ok" {
 		return ReportSummary{}, cliProbeError(p)
 	}
-	s.reportMu.Lock()
+	if apiErr := s.lockReports(ctx); apiErr != nil {
+		return ReportSummary{}, apiErr
+	}
 	defer s.reportMu.Unlock()
 	root := *s.reportsRoot(u)
 	if e := os.MkdirAll(root, 0700); e != nil {
@@ -168,7 +175,10 @@ func (s *Service) CreateReport(req CreateReportRequest) (ReportSummary, *ApiErro
 	}
 	args := append([]string{"report", "--runs"}, paths...)
 	args = append(args, "--out", path)
-	out, err := s.exec(s.ctx, *p.Path, args...)
+	out, err := s.exec(ctx, *p.Path, args...)
+	if ctx.Err() != nil {
+		return ReportSummary{}, Err("cancelled")
+	}
 	if e := exitError(out, err); e != nil {
 		return ReportSummary{}, e
 	}
@@ -185,6 +195,18 @@ func (s *Service) CreateReport(req CreateReportRequest) (ReportSummary, *ApiErro
 	s.recordReportExclusivity(r.ReportId, r.RunIds)
 	s.Bus.Publish("report.created", map[string]any{"report": r})
 	return r, nil
+}
+
+// lockReports waits for the report lock but gives up when ctx ends.
+func (s *Service) lockReports(ctx context.Context) *ApiError {
+	for !s.reportMu.TryLock() {
+		select {
+		case <-ctx.Done():
+			return Err("cancelled")
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+	return nil
 }
 
 func (s *Service) ReportFile(relative string) (string, *ApiError) {

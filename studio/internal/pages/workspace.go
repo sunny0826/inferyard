@@ -11,6 +11,7 @@ import (
 func (s *viewState) resetWorkspace() {
 	s.clearBenchmark()
 	s.speed = &speedWorkspace{context: inferyard.ContextSpeed64K}
+	s.sweeps, s.sweepResult = nil, nil
 	s.deviceChecked = ""
 	s.model, s.registry = "", core.Registry{}
 	s.initDir, s.engine, s.process, s.bindEndpoint, s.candidate = "", "", "", "", ""
@@ -96,10 +97,11 @@ func (s *viewState) newBenchmark() {
 
 func (s *viewState) newBenchmarkWithSelection(engine, model string) {
 	s.pendingDestructive = destructiveRequest{}
+	s.closeSweep()
 	s.benchmarksTab = benchmarksTabTasks
 	s.historyDetailPath = ""
 	if s.speed != nil {
-		s.speed.selected = false
+		s.speed.selected, s.speed.sweep = false, false
 	}
 	if s.preview != nil {
 		s.preview.resetTask(model, engine)

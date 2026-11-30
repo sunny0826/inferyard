@@ -50,6 +50,12 @@ func conflictReasonLabel(reason string) string {
 		return l10n.TR("common.conflict.polystrata_setup_active")
 	case "update_applying":
 		return l10n.TR("common.conflict.update_applying")
+	case "sweep_active":
+		return l10n.TR("sweep.conflict.active")
+	case "sweep_services_running":
+		return l10n.TR("sweep.conflict.services_running")
+	case "sweep_not_interrupted":
+		return l10n.TR("sweep.conflict.not_interrupted")
 	default:
 		return ""
 	}

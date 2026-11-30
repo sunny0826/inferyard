@@ -356,6 +356,21 @@ func (s *Service) Registry() Registry {
 	return s.buildRegistryFromData(s.registry())
 }
 
+func (e registryEntry) publicModel() ModelAsset {
+	m := e.model
+	m.Path = e.path
+	return m
+}
+
+func (e registryEntry) publicEngine() EngineAsset {
+	eng := e.engine
+	eng.Path = e.path
+	if eng.Family == "llama-cpp" || (eng.Family == "" && strings.Contains(strings.ToLower(eng.Name), "llama")) {
+		eng.Distribution = detectLlamaDistribution(e, eng.Version, "")
+	}
+	return eng
+}
+
 func (s *Service) buildRegistryFromData(data registryData) Registry {
 	result := Registry{
 		Models:          []ModelAsset{},
@@ -370,8 +385,7 @@ func (s *Service) buildRegistryFromData(data registryData) Registry {
 	protectedDataDirs := protectedPolystrataDataDirs(data.settings, s.paths, data.wsEngines)
 	prot := collectOtherPolystrataProtectedRefs(data.settings, s.paths, data.wsEngines, "")
 	for _, e := range data.models {
-		m := e.model
-		m.Path = e.path
+		m := e.publicModel()
 		if m.Format == "strata_pack" {
 			m.Deletable = isManagedPolystrataModelDeletable(e.rawPath, e.path, data.psScope, data.resultsRoot)
 		} else {
@@ -396,11 +410,7 @@ func (s *Service) buildRegistryFromData(data registryData) Registry {
 		result.Models = append(result.Models, m)
 	}
 	for _, e := range data.engines {
-		eng := e.engine
-		eng.Path = e.path
-		if eng.Family == "llama-cpp" || (eng.Family == "" && strings.Contains(strings.ToLower(eng.Name), "llama")) {
-			eng.Distribution = detectLlamaDistribution(e, eng.Version, "")
-		}
+		eng := e.publicEngine()
 		eng.Deletable = isEngineAssetDeletable(data.settings, s.paths, e.rawPath, e.path, eng.Kind, eng.Family, data.wsEngines, data.resultsRoot, data.engines)
 		result.Engines = append(result.Engines, eng)
 	}

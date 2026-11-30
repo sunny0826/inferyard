@@ -47,6 +47,7 @@ func (s *Service) beginShutdown() {
 		go func() {
 			s.speedPreparing.Wait()
 			<-s.queueDone
+			s.waitSweepDone()
 			s.mu.Lock()
 			keepStandalone := EffectiveKeepServicesOnQuitValue(s.settings)
 			if s.keepServicesOnShutdown != nil {
@@ -94,7 +95,21 @@ func (s *Service) beginShutdown() {
 	})
 }
 
-func (s *Service) admitRunLocked() *ApiError {
+func (s *Service) admitRunLocked() *ApiError { return s.admitRunForLocked("") }
+
+// sweepBlocksLocked rejects start/stop calls from anyone but the active sweep.
+func (s *Service) sweepBlocksLocked(sweepID string) *ApiError {
+	if s.activeSweep != "" && sweepID != s.activeSweep {
+		return Conflict("sweep_active")
+	}
+	return nil
+}
+
+// admitRunForLocked lets only the active sweep's own runs through while a sweep holds the queue.
+func (s *Service) admitRunForLocked(sweepID string) *ApiError {
+	if s.activeSweep != "" && sweepID != s.activeSweep {
+		return Conflict("sweep_active")
+	}
 	if s.closing {
 		return Err("service_closing")
 	}

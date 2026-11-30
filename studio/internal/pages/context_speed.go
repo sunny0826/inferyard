@@ -56,31 +56,15 @@ func (r *speedTask) active() bool {
 }
 
 var speedStageKeys = [...]string{
-	"speed.stage.preparing",
-	"speed.stage.binding",
-	"speed.stage.planning",
-	"speed.stage.measuring",
-	"speed.stage.reading",
-	"speed.stage.done",
-	"speed.stage.cancelling",
-	"speed.stage.cancelled",
-	"speed.stage.failed",
-	"speed.stage.partial",
-	"speed.stage.queued",
+	"speed.stage.preparing", "speed.stage.binding", "speed.stage.planning",
+	"speed.stage.measuring", "speed.stage.reading", "speed.stage.done",
+	"speed.stage.cancelling", "speed.stage.cancelled", "speed.stage.failed",
+	"speed.stage.partial", "speed.stage.queued",
 }
 
 var speedStageWireNames = [...]string{
-	"preparing",
-	"binding",
-	"planning",
-	"measuring",
-	"reading",
-	"done",
-	"cancelling",
-	"cancelled",
-	"failed",
-	"partial",
-	"queued",
+	"preparing", "binding", "planning", "measuring", "reading", "done",
+	"cancelling", "cancelled", "failed", "partial", "queued",
 }
 
 func (r *speedTask) toRunTask() core.RunTask {
@@ -143,7 +127,7 @@ func (r *speedTask) validCount() int {
 }
 
 type speedWorkspace struct {
-	selected                     bool
+	selected, sweep              bool
 	typeTab, typeTabSeen         int
 	context                      int
 	reading                      bool
@@ -159,21 +143,28 @@ func (s *viewState) speedTypeSwitch(c *ui.Context) bool {
 		return false
 	}
 	w := s.speed
-	if want := boolIndex(w.selected); w.typeTabSeen != want {
+	remote := s.remoteView()
+	if remote {
+		w.sweep = false
+	}
+	want := 0
+	if w.sweep {
+		want = 2
+	} else if w.selected {
+		want = 1
+	}
+	if w.typeTabSeen != want {
 		w.typeTab, w.typeTabSeen = want, want
 	}
-	tabs := studioUnderlineTabs(c, &w.typeTab, tr(c, "speed.tab.standard"), tr(c, "speed.tab.context_speed"))
+	labels := []string{tr(c, "speed.tab.standard"), tr(c, "speed.tab.context_speed")}
+	if !remote {
+		labels = append(labels, tr(c, "sweep.tab"))
+	}
+	tabs := studioUnderlineTabs(c, &w.typeTab, labels...)
 	if tabs.List.Changed() {
-		w.selected, w.typeTabSeen = w.typeTab == 1, w.typeTab
+		w.selected, w.sweep, w.typeTabSeen = w.typeTab == 1, !remote && w.typeTab == 2, w.typeTab
 	}
 	return w.selected
-}
-
-func boolIndex(on bool) int {
-	if on {
-		return 1
-	}
-	return 0
 }
 
 func (s *viewState) speedSelection(c *ui.Context) bool {
@@ -428,7 +419,7 @@ func (s *viewState) newSpeedTask(r *speedTask) {
 		return
 	}
 	s.newBenchmarkWithSelection(eng.Name, model.Name)
-	s.speed.selected, s.speed.context = true, r.context
+	s.speed.selected, s.speed.sweep, s.speed.context = true, false, r.context
 }
 
 func (s *viewState) openSpeed(id string) {

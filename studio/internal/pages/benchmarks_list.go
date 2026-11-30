@@ -53,9 +53,14 @@ func (s *viewState) benchmarksView(c *ui.Context) {
 		s.dashboardView(c)
 		return
 	}
+	if !s.benchFlowOpen && s.openedSweepID() != "" {
+		s.sweepResultView(c)
+		return
+	}
 	if s.environmentMissing() {
 		s.header(c, tr(c, "benchmarks.page.title"))
 		s.setupGuide(c)
+		s.renderReadOnlySweepsFallback(c)
 		return
 	}
 	defer s.historyOverlays(c)
@@ -132,6 +137,7 @@ func (s *viewState) benchmarksListView(c *ui.Context) {
 		if s.benchmarksTab == benchmarksTabHistory {
 			ui.Column(c).FillWidth().Gap(t.Density.Row).Children(func() {
 				errorView(c, s.historyError)
+				errorView(c, s.sweepsError)
 				s.historyView(c)
 			})
 			return
@@ -150,18 +156,22 @@ func (s *viewState) benchmarksTasksTabView(c *ui.Context) {
 		extraSpeed, hasExtraSpeed = s.unlistedCurrentSpeedTask()
 	}
 
+	if !isRemote && s.sweepsError != nil {
+		errorView(c, s.sweepsError)
+	}
+	lookup := s.buildSweepRunLookup()
 	section(c, tr(c, "benchmarks.group.running"), func() {
-		found := false
+		found := !isRemote && s.renderRunningSweeps(c)
 		for _, task := range tasks {
 			if terminal(task.State) || task.Queued || task.State == "queued" {
 				continue
 			}
 			found = true
-			s.renderBenchmarkTaskRow(c, task)
+			s.renderBenchmarkTaskRowWithLookup(c, task, lookup)
 		}
 		if hasExtraSpeed && !terminal(extraSpeed.State) && !extraSpeed.Queued {
 			found = true
-			s.renderBenchmarkTaskRow(c, extraSpeed)
+			s.renderBenchmarkTaskRowWithLookup(c, extraSpeed, lookup)
 		}
 		if !found && !isRemote && s.shouldRenderActiveFlowRow() {
 			found = true
@@ -176,6 +186,10 @@ func (s *viewState) benchmarksTasksTabView(c *ui.Context) {
 		}
 	})
 
+	if !isRemote {
+		s.renderInterruptedSweepsSection(c)
+	}
+
 	section(c, tr(c, "benchmarks.group.queued"), func() {
 		found := false
 		for _, task := range tasks {
@@ -183,11 +197,11 @@ func (s *viewState) benchmarksTasksTabView(c *ui.Context) {
 				continue
 			}
 			found = true
-			s.renderBenchmarkTaskRow(c, task)
+			s.renderBenchmarkTaskRowWithLookup(c, task, lookup)
 		}
 		if hasExtraSpeed && extraSpeed.Queued {
 			found = true
-			s.renderBenchmarkTaskRow(c, extraSpeed)
+			s.renderBenchmarkTaskRowWithLookup(c, extraSpeed, lookup)
 		}
 		if !found {
 			applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
@@ -198,43 +212,7 @@ func (s *viewState) benchmarksTasksTabView(c *ui.Context) {
 		}
 	})
 
-	s.renderBenchmarkRecentSection(c, isRemote, tasks)
-}
-
-func (s *viewState) renderRecentHistoryRunRow(c *ui.Context, r core.RunSummary) {
-	t := tokens(c)
-	loc := contextLocale(c)
-	modelTitle := historyModel(r)
-	title := modelTitle
-	if b := strings.TrimSpace(emptyText(r.Bundle)); b != "" {
-		title = modelTitle + " · " + b
-	}
-	subParts := []string{runScore(r)}
-	if started := historyStarted(r); started != "—" {
-		subParts = append(subParts, started)
-	}
-	runPath := r.Path
-	cardEl, rowR := compactCard(c, ui.Column(c.Key("bench-recent-run-"+runPath)).FillWidth(), t.Density.Tight)
-	iconR := concentricRadius(rowR, t.Density.Row)
-	cardEl.Children(func() {
-		listRow(c, listRowOptions{
-			Radius:    rowR,
-			Selected:  s.historyDetailPath != "" && s.historyDetailPath == runPath,
-			BoldTitle: true,
-			Leading:   func() { modelIconBox(c, s.modelIconHint(modelTitle), 32, iconR) },
-			Title:     title,
-			Subtitle:  strings.Join(subParts, " · "),
-			Trailing: func() {
-				ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-					if s.canResumeHistoryRun(r) {
-						inlineBadge(c, tr(c, "dashboard.history.badge_resumable"), stateWarning, badgeOptions{Size: sizeSM})
-					}
-					inlineBadge(c, stateLabelFor(loc, r.Status), historyStatusKind(r.Status), badgeOptions{Size: sizeSM, Style: badgeDot})
-				})
-			},
-			OnClick: func() { s.openHistoryRunDetail(runPath) },
-		})
-	})
+	s.renderBenchmarkRecentSection(c, isRemote, tasks, lookup)
 }
 
 func (s *viewState) unlistedCurrentSpeedTask() (core.RunTask, bool) {
@@ -312,6 +290,10 @@ func (s *viewState) renderActiveFlowRow(c *ui.Context) {
 }
 
 func (s *viewState) renderBenchmarkTaskRow(c *ui.Context, task core.RunTask) {
+	s.renderBenchmarkTaskRowWithLookup(c, task, s.buildSweepRunLookup())
+}
+
+func (s *viewState) renderBenchmarkTaskRowWithLookup(c *ui.Context, task core.RunTask, lookup sweepRunLookup) {
 	t := tokens(c)
 	title := benchmarkTaskTitle(c, task)
 	sub := s.benchmarkTaskSubtitle(c, task)
@@ -341,6 +323,8 @@ func (s *viewState) renderBenchmarkTaskRow(c *ui.Context, task core.RunTask) {
 			}
 		}
 	}
+	sweepID := lookup.sweepIDForTask(task)
+	openedSweep := false
 	cardEl, rowR := compactCard(c, ui.Column(c.Key("bench-task-"+task.TaskId)).FillWidth(), t.Density.Tight)
 	iconR := concentricRadius(rowR, t.Density.Row)
 	cardEl.Children(func() {
@@ -352,6 +336,12 @@ func (s *viewState) renderBenchmarkTaskRow(c *ui.Context, task core.RunTask) {
 			Subtitle:  sub,
 			Trailing: func() {
 				ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+					if sweepID != "" {
+						if sweepHistoryBadgeClicked(c, "bench-task-sweep-"+task.TaskId) {
+							openedSweep = true
+							s.openSweepFromHistory(sweepID, false)
+						}
+					}
 					if task.Exclusivity != "" {
 						exclusivityBadge(c, task.Exclusivity)
 					}
@@ -359,6 +349,9 @@ func (s *viewState) renderBenchmarkTaskRow(c *ui.Context, task core.RunTask) {
 				})
 			},
 			OnClick: func() {
+				if openedSweep || (!s.remoteView() && s.openedSweepID() != "") {
+					return
+				}
 				if task.Kind == "context_speed" {
 					if terminal(task.State) {
 						if s.remoteView() {
@@ -387,37 +380,6 @@ func (s *viewState) renderBenchmarkTaskRow(c *ui.Context, task core.RunTask) {
 				progressBar(c, liveProgress, title).Height(4)
 			})
 		}
-	})
-}
-
-func (s *viewState) renderRecentReportRow(c *ui.Context, rep core.ReportSummary) {
-	t := tokens(c)
-	repCopy := rep
-	cardEl, rowR := compactCard(c, ui.Column(c.Key("bench-recent-rep-"+rep.ReportId)).FillWidth(), t.Density.Tight)
-	iconR := concentricRadius(rowR, t.Density.Row)
-	cardEl.Children(func() {
-		listRow(c, listRowOptions{
-			Radius:    rowR,
-			BoldTitle: true,
-			Leading: func() {
-				ui.Box(c).Size(32, 32).Radius(iconR).Shrink(0).AlignSelf(ui.Center).
-					Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).
-					AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-					components.Icon(c, reicon.FileText).Size(16, 16).TextColor(t.Color.FgSecondary)
-				})
-			},
-			Title:    reportHeadingFor(c, repCopy),
-			Subtitle: reportSubheadingFor(c, repCopy),
-			Trailing: func() {
-				ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-					if !repCopy.Unreadable {
-						exclusivityBadge(c, s.reportExclusivity(repCopy.ReportId))
-					}
-					inlineBadge(c, tr(c, "benchmarks.badge.report"), stateSuccess, badgeOptions{Size: sizeSM})
-				})
-			},
-			OnClick: func() { s.openReport(repCopy.ReportId) },
-		})
 	})
 }
 

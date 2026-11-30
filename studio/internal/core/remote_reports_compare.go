@@ -8,6 +8,7 @@ type ReportCompareMetrics struct {
 	Passed                 *int64   `json:"passed"`
 	Valid                  *int64   `json:"valid"`
 	Rate                   *float64 `json:"rate"`
+	QualityComplete        *bool    `json:"quality_complete,omitempty"`
 	TTFTP50MS              *float64 `json:"ttft_p50_ms"`
 	TTFTP95MS              *float64 `json:"ttft_p95_ms"`
 	LatencyP50Ms           *float64 `json:"latency_p50_ms"`
@@ -49,12 +50,14 @@ type ReportComparison struct {
 }
 
 func metricsForReportRun(run ReportRun) ReportCompareMetrics {
+	complete := run.Dashboard.Quality.Complete
 	metrics := ReportCompareMetrics{
 		Passed: run.Dashboard.Quality.Numerator, Valid: run.Dashboard.Quality.Denominator,
-		LatencyP50Ms: run.Dashboard.Latency.P50, LatencyP95Ms: run.Dashboard.Latency.P95,
+		QualityComplete: &complete,
+		LatencyP50Ms:    run.Dashboard.Latency.P50, LatencyP95Ms: run.Dashboard.Latency.P95,
 		PeakMemoryBytes: run.Dashboard.SampledPeakRSSBytes,
 	}
-	if metrics.Passed != nil && metrics.Valid != nil && *metrics.Valid > 0 {
+	if complete && metrics.Passed != nil && metrics.Valid != nil && *metrics.Valid > 0 {
 		rate := float64(*metrics.Passed) / float64(*metrics.Valid)
 		metrics.Rate = &rate
 	}

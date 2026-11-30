@@ -60,6 +60,12 @@ func (s *Service) SaveNodeServicePreset(nodeID string, preset ServicePreset) err
 	return s.SaveServicePreset(preset)
 }
 
+// SaveNodeServicePresetChecked persists launch parameters scoped to nodeID, enforcing overwrite confirmation.
+func (s *Service) SaveNodeServicePresetChecked(nodeID string, preset ServicePreset, allowOverwrite bool) error {
+	preset.NodeID = normalizePresetNodeID(nodeID)
+	return s.SaveServicePresetChecked(preset, allowOverwrite)
+}
+
 func resolveRemoteServiceAssets(snap NodeSnapshot, req StandaloneStartRequest) (modelPath, modelName, enginePath, engineName, family, installation, receipt string, apiErr *ApiError) {
 	reg, entries, _ := projectNodeRegistry(snap)
 	wantModel := strings.TrimSpace(req.Model)

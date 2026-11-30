@@ -87,7 +87,7 @@ func (s *viewState) standaloneEngineOptions(model core.ModelAsset) []components.
 	options := []components.NativeSelectOption[string]{}
 	isRemote := s.remoteView()
 	for _, eng := range s.activeRegistry().Engines {
-		if !compatibleStandaloneEngine(model, eng) {
+		if !core.CompatibleStandaloneEngine(model, eng) {
 			continue
 		}
 		if !isRemote && s.eligibility(eng.Name).State != core.EngineCheckEligible {

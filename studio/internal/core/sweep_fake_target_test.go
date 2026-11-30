@@ -1,0 +1,145 @@
+package core
+
+import (
+	"context"
+	"fmt"
+	"strconv"
+	"sync"
+)
+
+type fakeSweepTarget struct {
+	mu                sync.Mutex
+	startErr          map[int64]*ApiError
+	readyErr          map[int64]*ApiError
+	runFail           map[int64]bool
+	stopErr           map[int64]*ApiError
+	completeErr       *ApiError
+	block             bool
+	active, maxActive int
+	started, stopped  []string
+	fresh             []string
+	tasks             map[string]*RunTask
+	runStarted        chan string
+	complete          map[string]bool
+	reports           []string
+	logLine           string
+	reportGate        chan struct{}
+	onStop            func()
+	onComplete        func()
+	reportEntered     chan struct{}
+}
+
+func newFakeSweepTarget() *fakeSweepTarget {
+	return &fakeSweepTarget{startErr: map[int64]*ApiError{}, readyErr: map[int64]*ApiError{}, runFail: map[int64]bool{},
+		stopErr: map[int64]*ApiError{}, tasks: map[string]*RunTask{}, runStarted: make(chan string, 16), complete: map[string]bool{}, logLine: "oom"}
+}
+
+func fakeServiceID(ctx int64) string { return fmt.Sprintf("svc-%d", ctx) }
+
+func fakeContext(serviceID string) int64 {
+	n, _ := strconv.ParseInt(serviceID[len("svc-"):], 10, 64)
+	return n
+}
+
+func (f *fakeSweepTarget) PreflightItem(StandaloneStartRequest) *ApiError { return nil }
+
+func (f *fakeSweepTarget) StartService(_ context.Context, _ string, req StandaloneStartRequest) (EngineState, []string, *ApiError) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.startErr[req.ContextSize]; err != nil {
+		return EngineState{ServiceID: "someone-else"}, nil, err
+	}
+	f.active++
+	f.maxActive = max(f.maxActive, f.active)
+	id := fakeServiceID(req.ContextSize)
+	f.started = append(f.started, id)
+	return EngineState{ServiceID: id, State: "starting", Pid: 100, Endpoint: "http://127.0.0.1:9"}, []string{"llama-server", "-c", strconv.FormatInt(req.ContextSize, 10)}, nil
+}
+
+func (f *fakeSweepTarget) WaitReady(_ context.Context, serviceID string) (EngineState, *ApiError) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.readyErr[fakeContext(serviceID)]; err != nil {
+		return EngineState{}, err
+	}
+	return EngineState{ServiceID: serviceID, State: "running", Pid: 100, Endpoint: "http://127.0.0.1:9"}, nil
+}
+
+func (f *fakeSweepTarget) LogTail(string) []string { return []string{f.logLine} }
+
+func (f *fakeSweepTarget) newTask(svc EngineState) string {
+	ctx := fakeContext(svc.ServiceID)
+	id := "task-" + svc.ServiceID
+	task := &RunTask{TaskId: id, State: "done", RunPath: ptr("/runs/" + svc.ServiceID), RunId: ptr("run-" + svc.ServiceID),
+		Exit: &RunExit{ExitCode: 0, Completeness: ptr("complete")}, Exclusivity: "exclusive"}
+	if f.block {
+		task.State = "running"
+	}
+	if f.runFail[ctx] {
+		task.State, task.Error = "failed", Err("cli_error")
+	}
+	f.tasks[id] = task
+	f.runStarted <- id
+	return id
+}
+
+func (f *fakeSweepTarget) StartRun(_ context.Context, _ string, svc EngineState, _ StandaloneStartRequest, _ string) (string, *ApiError) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.fresh = append(f.fresh, svc.ServiceID)
+	return f.newTask(svc), nil
+}
+
+func (f *fakeSweepTarget) RunTask(id string) (RunTask, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	task, ok := f.tasks[id]
+	if !ok {
+		return RunTask{}, false
+	}
+	return *task, true
+}
+
+func (f *fakeSweepTarget) CancelRun(id string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if task, ok := f.tasks[id]; ok {
+		task.State = "cancelled"
+	}
+}
+
+func (f *fakeSweepTarget) RunComplete(runPath string) (bool, *ApiError) {
+	if f.onComplete != nil {
+		f.onComplete()
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.complete[runPath], f.completeErr
+}
+
+func (f *fakeSweepTarget) Report(ctx context.Context, runPath string) (sweepReport, *ApiError) {
+	if f.reportGate != nil {
+		f.reportEntered <- struct{}{}
+		select {
+		case <-f.reportGate:
+		case <-ctx.Done():
+			return sweepReport{}, Err("cancelled")
+		}
+	}
+	f.mu.Lock()
+	f.reports = append(f.reports, runPath)
+	f.mu.Unlock()
+	return sweepReport{ReportPath: "/reports" + runPath, RunID: "report-run", Exclusivity: "exclusive",
+		Metrics: ReportCompareMetrics{Passed: ptr(int64(97)), DecodeTokensPerSecond: ptr(40.0)}}, nil
+}
+
+func (f *fakeSweepTarget) StopService(_ context.Context, _, serviceID string) *ApiError {
+	if f.onStop != nil {
+		f.onStop()
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.active--
+	f.stopped = append(f.stopped, serviceID)
+	return f.stopErr[fakeContext(serviceID)]
+}
