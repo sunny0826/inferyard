@@ -140,7 +140,7 @@ func (s *Service) Resume(req ResumeRunRequest) (RunTask, *ApiError) {
 	t := &runEntry{Task: RunTask{TaskId: uuid(), Kind: "resume", State: "starting", Queued: true, ResumeFrom: &path, Bundle: found.Bundle, ReasoningMode: mode, CreatedAt: now()}, root: filepath.Dir(path), binary: *p.Path, args: args, Resources: []ResourceSample{}, probeEndpoint: probeEndpoint, probePID: probePID}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if e := s.admitRunForLocked(req.SweepID); e != nil {
+	if e := s.admitRunLocked(); e != nil {
 		return RunTask{}, e
 	}
 	for _, old := range s.runs {

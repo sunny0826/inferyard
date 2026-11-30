@@ -25,6 +25,7 @@ type fakeSweepTarget struct {
 	logLine           string
 	reportGate        chan struct{}
 	onStop            func()
+	onComplete        func()
 	reportEntered     chan struct{}
 }
 
@@ -106,6 +107,9 @@ func (f *fakeSweepTarget) CancelRun(id string) {
 }
 
 func (f *fakeSweepTarget) RunComplete(runPath string) (bool, *ApiError) {
+	if f.onComplete != nil {
+		f.onComplete()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.complete[runPath], f.completeErr

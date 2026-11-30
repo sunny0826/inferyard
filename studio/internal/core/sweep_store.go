@@ -283,6 +283,9 @@ func (s *Service) captureSweepHardware(ctx context.Context, engineName string, a
 	if _, apiErr := s.awaitDeviceRefresh(ctx); apiErr != nil {
 		return SweepHardware{}, apiErr
 	}
+	if ctx.Err() != nil {
+		return SweepHardware{}, sweepContextError(ctx)
+	}
 	if apiErr := s.RefreshDevice(); apiErr != nil && !isRefreshInProgress(apiErr) {
 		return SweepHardware{}, apiErr
 	}
@@ -306,6 +309,9 @@ func (s *Service) captureSweepHardware(ctx context.Context, engineName string, a
 // awaitDeviceRefresh waits until no device check is running.
 func (s *Service) awaitDeviceRefresh(ctx context.Context) (DeviceResponse, *ApiError) {
 	for {
+		if ctx.Err() != nil {
+			return DeviceResponse{}, sweepContextError(ctx)
+		}
 		if device := s.Device(); !device.Refreshing {
 			return device, nil
 		}

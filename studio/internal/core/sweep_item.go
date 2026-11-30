@@ -46,6 +46,9 @@ func (s *Service) runSweepItem(ctx context.Context, t sweepTarget, rec *SweepRec
 	it := &rec.Items[i]
 	if it.Status == SweepItemRunning && it.RunPath != "" {
 		complete, apiErr := t.RunComplete(it.RunPath)
+		if ctx.Err() != nil {
+			return sweepItemCancelled
+		}
 		if apiErr != nil {
 			log.Printf("sweep %s: item %d completeness unknown: %s", rec.ID, it.Index, apiErr.Code)
 			return sweepItemAbort

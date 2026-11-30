@@ -130,10 +130,13 @@ func TestSweepHelpersFreezeAndRedact(t *testing.T) {
 	}
 	runDir := filepath.Join(env.ws, "results", "early-stop")
 	mustWriteFile(t, filepath.Join(runDir, "manifest.json"), []byte("{}"), 0o644)
-	if complete, _ := (localSweepTarget{s: env.s}).RunComplete(runDir); complete {
-		t.Fatal("manifest alone treated as a complete run")
+	if complete, apiErr := (localSweepTarget{s: env.s}).RunComplete(runDir); complete || apiErr == nil || apiErr.Code != "run_unreadable" {
+		t.Fatalf("unscanned existing run: complete=%v err=%v", complete, apiErr)
 	}
 	_ = os.RemoveAll(runDir)
+	if complete, apiErr := (localSweepTarget{s: env.s}).RunComplete(runDir); complete || apiErr != nil {
+		t.Fatalf("missing run dir: complete=%v err=%v", complete, apiErr)
+	}
 }
 
 func TestReportLockWaitHonorsCancel(t *testing.T) {
@@ -165,5 +168,49 @@ func TestStartSweepKeepsServicesWhenNothingFits(t *testing.T) {
 	}
 	if st, ok := s.ManagedService(svc.ServiceID); !ok || st.State != "running" {
 		t.Fatalf("service stopped for a sweep that could not run: %+v", st)
+	}
+}
+
+func TestStartSweepPlansOnFreshSnapshotNotStaleOne(t *testing.T) {
+	gib := int64(1 << 30)
+	hw, _ := json.Marshal(map[string]any{"hardware": map[string]any{"apple_silicon": true, "memory_total_bytes": 32 * gib, "memory_available_bytes": 30 * gib}})
+	s, _, engine := setupMultiServiceTestEnv(t, map[string]int64{"mid.gguf": 6 * gib}, hw)
+	stale, _ := json.Marshal(map[string]any{"hardware": map[string]any{"apple_silicon": true, "memory_total_bytes": 32 * gib, "memory_available_bytes": 2 * gib}})
+	s.mu.Lock()
+	s.device.Snapshot = stale
+	s.mu.Unlock()
+	f := newFakeSweepTarget()
+	s.sweepTarget = f
+	rec, apiErr := s.StartSweep(context.Background(), SweepStartRequest{
+		Base: StandaloneStartRequest{Model: "mid.gguf", Engine: engine, ContextSize: 4096},
+		Axes: []SweepAxis{{Field: RunParamThreads, Values: []string{"4"}}},
+	})
+	if apiErr != nil {
+		t.Fatalf("stale snapshot blocked a fitting sweep: %v", apiErr)
+	}
+	s.waitSweepDone()
+	if got, _ := s.LoadSweep(rec.ID); got.Items[0].Status != SweepItemDone {
+		t.Fatalf("item %+v", got.Items[0])
+	}
+}
+
+func TestSweepCancelDuringCompletenessCheckIsCancelled(t *testing.T) {
+	env := newSweepStoreEnv(t, "", 1, 0)
+	f := newFakeSweepTarget()
+	f.completeErr = Err("run_unreadable")
+	f.onComplete = func() { _ = env.s.CancelSweep("checking") }
+	rec := sweepRunnerRecord("checking", 1000, 2000)
+	rec.State, rec.Items[0].Status, rec.Items[0].RunPath = SweepStateInterrupted, SweepItemRunning, "/runs/sealed"
+	env.s.sweepTarget = f
+	if apiErr := env.s.saveSweep(&rec); apiErr != nil {
+		t.Fatal(apiErr)
+	}
+	if _, apiErr := env.s.ContinueSweep(context.Background(), "checking", false); apiErr != nil {
+		t.Fatal(apiErr)
+	}
+	waitSweepDone(t, env.s.sweepDone)
+	got, _ := env.s.LoadSweep("checking")
+	if got.State != SweepStateCancelled || got.Items[0].Status != SweepItemSkipped || got.Items[1].Status != SweepItemSkipped {
+		t.Fatalf("cancel during check %+v", got)
 	}
 }

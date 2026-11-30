@@ -151,6 +151,13 @@ func setupMultiServiceTestEnv(t *testing.T, modelSizes map[string]int64, hwSnaps
 				})
 				return inferyard.Execution{ExitCode: 0, Stdout: res}, nil
 			}
+			if len(args) > 0 && args[0] == "device-check" && len(hwSnapshot) > 0 {
+				var doc map[string]json.RawMessage
+				_ = json.Unmarshal(hwSnapshot, &doc)
+				details, _ := json.Marshal(map[string]any{"kind": "device_preflight.v1", "hardware": doc["hardware"], "models": []any{}, "recommendation": map[string]any{}, "platform_capabilities": map[string]any{}})
+				res, _ := json.Marshal(map[string]any{"command": "device-check", "status": "inspected", "completeness": "complete", "limitations": []string{}, "details": json.RawMessage(details)})
+				return inferyard.Execution{ExitCode: 0, Stdout: res}, nil
+			}
 			return inferyard.Execution{ExitCode: 1}, nil
 		},
 	})

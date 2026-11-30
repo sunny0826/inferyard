@@ -188,12 +188,36 @@ func (s *Service) StartSweep(ctx context.Context, req SweepStartRequest) (SweepR
 		s.abortClaim(claim)
 		return SweepRecord{}, apiErr
 	}
+	if prepCtx.Err() != nil {
+		for i := range rec.Items {
+			if rec.Items[i].Status == SweepItemPending {
+				rec.Items[i].Status = SweepItemSkipped
+			}
+		}
+		s.dropPreparedSweep(claim, &rec, SweepStateCancelled)
+		return SweepRecord{}, Err("cancelled")
+	}
 	s.launchSweep(claim, rec)
 	return out, nil
 }
 
+// dropPreparedSweep records the final state of a saved batch that will not launch and releases the lock.
+func (s *Service) dropPreparedSweep(claim *sweepClaim, rec *SweepRecord, state string) {
+	rec.State = state
+	s.persistSweep(rec)
+	s.abortClaim(claim)
+}
+
 // prepareSweep refuses before stopping anything when no combo fits, then replans on a post-stop snapshot.
 func (s *Service) prepareSweep(ctx context.Context, claim *sweepClaim, rec *SweepRecord, planReq SweepPlanRequest, stopRunning bool) (SweepRecord, *ApiError) {
+	if _, apiErr := s.PlanSweep(planReq); apiErr != nil {
+		return SweepRecord{}, apiErr
+	}
+	hwCtx, cancel := context.WithTimeout(ctx, 2*sweepHardwareTimeout)
+	defer cancel()
+	if _, apiErr := s.captureSweepHardware(hwCtx, planReq.Base.Engine, time.Now()); apiErr != nil {
+		return SweepRecord{}, apiErr
+	}
 	draft, apiErr := s.PlanSweep(planReq)
 	if apiErr != nil {
 		return SweepRecord{}, apiErr
@@ -205,8 +229,6 @@ func (s *Service) prepareSweep(ctx context.Context, claim *sweepClaim, rec *Swee
 	if apiErr := s.clearNodeForSweep(ctx, claim.id, stopRunning); apiErr != nil {
 		return SweepRecord{}, apiErr
 	}
-	hwCtx, cancel := context.WithTimeout(ctx, sweepHardwareTimeout)
-	defer cancel()
 	if rec.Hardware, apiErr = s.captureSweepHardware(hwCtx, planReq.Base.Engine, stoppedAt); apiErr != nil {
 		return SweepRecord{}, apiErr
 	}
@@ -257,6 +279,10 @@ func (s *Service) ContinueSweep(ctx context.Context, id string, stopRunning bool
 	if apiErr := s.saveSweep(&rec); apiErr != nil {
 		s.abortClaim(claim)
 		return SweepRecord{}, apiErr
+	}
+	if prepCtx.Err() != nil {
+		s.dropPreparedSweep(claim, &rec, SweepStateInterrupted)
+		return SweepRecord{}, Err("cancelled")
 	}
 	out := clone(rec)
 	s.launchSweep(claim, rec)

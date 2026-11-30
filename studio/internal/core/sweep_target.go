@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"os"
 	"time"
 )
 
@@ -107,6 +108,9 @@ func (t localSweepTarget) RunComplete(runPath string) (bool, *ApiError) {
 		if r.Path == runPath {
 			return r.Sealed && r.Status == "complete" && str(r.Completeness) == "complete", nil
 		}
+	}
+	if _, err := os.Lstat(runPath); !os.IsNotExist(err) {
+		return false, Err("run_unreadable")
 	}
 	return false, nil
 }
