@@ -126,7 +126,14 @@ func TestStartContextSpeed64KFreshWorkspace(t *testing.T) {
 		t.Fatalf("failed to discover fake speed assets: model=%q engine=%q", modelName, engineName)
 	}
 
-	// Ensure CLI probe is warm so we measure exact task CLI invocations.
+	// Wait for background RefreshDevice / RefreshAssets from UpdateSettings to settle,
+	// and ensure CLI probe is warm so we measure only StartContextSpeed's own CLI calls.
+	for time.Now().Before(deadline) {
+		if !service.Device().Refreshing && !service.Registry().Refreshing {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
 	_ = service.Settings()
 	beforeSeq := len(env.Recorder.Records())
 
