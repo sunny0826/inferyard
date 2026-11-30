@@ -189,7 +189,11 @@ func setDrawerTuning(st *serviceParamsDrawerState, p core.RunParams) {
 func extractStructuredTuningFromExtraArgs(st *serviceParamsDrawerState, family string, extra []string) string {
 	p := core.ParseDrawerRunParams(family, core.StandaloneStartRequest{ExtraArgs: extra})
 	setDrawerTuning(st, p)
-	return joinExtraArgs(p.ExtraArgs)
+	kept := p.ExtraArgs
+	if p.KVCacheType == "f16" {
+		kept = append([]string{"-ctk", "f16", "-ctv", "f16"}, kept...)
+	}
+	return joinExtraArgs(kept)
 }
 
 func composeStructuredExtraArgs(st *serviceParamsDrawerState, family string, userExtra []string) []string {

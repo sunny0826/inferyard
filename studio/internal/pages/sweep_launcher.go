@@ -140,7 +140,22 @@ func (s *viewState) sweepStartRow(c *ui.Context) {
 	l := s.sweepState()
 	t := tokens(c)
 	if active := s.activeSweepID(); active != "" {
-		noticeBanner(c, noticeBannerOptions{Kind: stateInfo, Size: bannerCompact, Message: tr(c, "sweep.active.running")})
+		r := s.sweepResultUI()
+		noticeBanner(c, noticeBannerOptions{
+			Kind:    stateInfo,
+			Size:    bannerCompact,
+			Message: tr(c, "sweep.active.running"),
+			Actions: func() {
+				if _, ok := s.findSweepRecord(active); ok {
+					if outlineButton(c, tr(c, "sweep.action.view_progress")).Clicked() {
+						s.openSweep(active)
+					}
+				}
+				if outlineButton(c, tr(c, "sweep.action.cancel")).Disabled(r.cancellingID == active).Clicked() {
+					s.cancelSweep(active)
+				}
+			},
+		})
 		return
 	}
 	reason := s.sweepStartBlockReason()

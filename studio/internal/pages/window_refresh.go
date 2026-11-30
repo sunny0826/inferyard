@@ -90,8 +90,11 @@ func (s *viewState) bootstrap() {
 		s.syncNodeState()
 		s.applySettings(settings)
 		s.device, s.tasks, s.downloads = device, tasks, downloads
+		s.sweepsError = sweepsErr
 		if sweepsErr == nil {
 			s.sweeps = sweeps
+		} else {
+			s.sweeps = nil
 		}
 		s.reconcileLocalPIDs(tasks)
 		s.registry = registry
@@ -273,7 +276,7 @@ func (s *viewState) refreshMask(mask refreshMask) {
 		s.refreshing = false
 		batch := refreshBatch{
 			epoch: settingsEpoch, cliGen: cliGen, mask: mask, device: device, tasks: tasks, downloads: downloads,
-			sweeps: sweeps, sweepsLoaded: sweepsErr == nil,
+			sweeps: sweeps, sweepsError: sweepsErr,
 			speedTasks: speedTasks, speedHistoryError: speedHistoryError, runProgress: runProgress, activeRunDetail: activeRunDetail,
 			id: id, detail: detail, detailError: de, settings: settings,
 			history: history, reports: reports, unifiedReports: unifiedReports, historyError: he, reportsError: re,
@@ -319,7 +322,7 @@ type refreshBatch struct {
 	tasks                      []core.RunTask
 	downloads                  []core.DownloadTask
 	sweeps                     []core.SweepRecord
-	sweepsLoaded               bool
+	sweepsError                *core.ApiError
 	speedTasks                 []core.RunTask
 	speedHistoryError          *core.ApiError
 	runProgress                *core.RunProgress
@@ -360,8 +363,11 @@ func (s *viewState) applyRefreshBatch(b refreshBatch) bool {
 		mask = refreshAll
 	}
 	s.device, s.tasks, s.downloads = b.device, b.tasks, b.downloads
-	if b.sweepsLoaded {
+	s.sweepsError = b.sweepsError
+	if b.sweepsError == nil {
 		s.sweeps = b.sweeps
+	} else {
+		s.sweeps = nil
 	}
 	s.reconcileLocalPIDs(b.tasks)
 	prevActiveID := ""

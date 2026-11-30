@@ -181,6 +181,28 @@ func (s *viewState) buildServiceParamsCommandPreview(model core.ModelAsset, hasM
 	return formatShellCommand(tokens, strings.HasPrefix(strings.ToLower(nodeTargetPlatform(s.activeNode())), "windows"))
 }
 
+func isPOSIXShellSafeToken(arg string) bool {
+	if arg == "" {
+		return false
+	}
+	if len(arg) >= 3 && arg[0] == '<' && arg[len(arg)-1] == '>' {
+		arg = arg[1 : len(arg)-1]
+	}
+	for i := 0; i < len(arg); i++ {
+		ch := arg[i]
+		if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') {
+			continue
+		}
+		switch ch {
+		case '_', '@', '%', '+', '=', ':', ',', '.', '/', '-':
+			continue
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 func formatShellCommand(args []string, isWindows bool) string {
 	if isWindows {
 		return joinExtraArgs(args)
@@ -190,7 +212,7 @@ func formatShellCommand(args []string, isWindows bool) string {
 	}
 	parts := make([]string, 0, len(args))
 	for _, arg := range args {
-		if arg == "" || strings.ContainsAny(arg, " \t\n\r\"'\\$`") {
+		if !isPOSIXShellSafeToken(arg) {
 			parts = append(parts, "'"+strings.ReplaceAll(arg, "'", `'\''`)+"'")
 		} else {
 			parts = append(parts, arg)

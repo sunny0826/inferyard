@@ -53,18 +53,19 @@ func (s *viewState) benchmarksView(c *ui.Context) {
 		s.dashboardView(c)
 		return
 	}
+	if !s.benchFlowOpen && s.openedSweepID() != "" {
+		s.sweepResultView(c)
+		return
+	}
 	if s.environmentMissing() {
 		s.header(c, tr(c, "benchmarks.page.title"))
 		s.setupGuide(c)
+		s.renderReadOnlySweepsFallback(c)
 		return
 	}
 	defer s.historyOverlays(c)
 	if s.benchFlowOpen {
 		s.dashboardView(c)
-		return
-	}
-	if s.openedSweepID() != "" {
-		s.sweepResultView(c)
 		return
 	}
 	s.benchmarksListView(c)
@@ -154,17 +155,11 @@ func (s *viewState) benchmarksTasksTabView(c *ui.Context) {
 		extraSpeed, hasExtraSpeed = s.unlistedCurrentSpeedTask()
 	}
 
+	if !isRemote && s.sweepsError != nil {
+		errorView(c, s.sweepsError)
+	}
 	section(c, tr(c, "benchmarks.group.running"), func() {
-		found := false
-		if !isRemote {
-			for _, rec := range s.sweeps {
-				if rec.State != core.SweepStateRunning {
-					continue
-				}
-				found = true
-				s.renderSweepListRow(c, rec)
-			}
-		}
+		found := !isRemote && s.renderRunningSweeps(c)
 		for _, task := range tasks {
 			if terminal(task.State) || task.Queued || task.State == "queued" {
 				continue

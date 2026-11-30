@@ -163,7 +163,9 @@ type viewState struct {
 	speed                                                                                                   *speedWorkspace
 	sweep                                                                                                   *sweepLauncher
 	sweeps                                                                                                  []core.SweepRecord
+	sweepsError                                                                                             *core.ApiError
 	sweepResult                                                                                             *sweepResultState
+	reportReturnSweepID                                                                                     string
 	preview                                                                                                 previewMode
 	lastEngineVerification                                                                                  time.Time
 	engineVerifyPending, skipAutoModelAdopt                                                                 bool

@@ -20,8 +20,6 @@ func sweepStateKind(state string) stateKind {
 		return stateSuccess
 	case core.SweepStateInterrupted:
 		return stateWarning
-	case core.SweepStateCancelled:
-		return stateNeutral
 	default:
 		return stateNeutral
 	}
@@ -42,13 +40,9 @@ func sweepItemStateKind(status string) stateKind {
 	}
 }
 
-func sweepStateLabel(state string) string {
-	return l10n.TR("sweep.state." + state)
-}
+func sweepStateLabel(state string) string { return l10n.TR("sweep.state." + state) }
 
-func sweepItemStatusLabel(status string) string {
-	return l10n.TR("sweep.item.status." + status)
-}
+func sweepItemStatusLabel(status string) string { return l10n.TR("sweep.item.status." + status) }
 
 // sweepResultView renders the live progress and final result page for an opened sweep batch.
 func (s *viewState) sweepResultView(c *ui.Context) {
@@ -56,36 +50,34 @@ func (s *viewState) sweepResultView(c *ui.Context) {
 	r := s.sweepResultUI()
 	rec, ok := s.findSweepRecord(r.openedID)
 	if !ok {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-			if outlineIconButton(c, reicon.ArrowLeft, tr(c, "benchmarks.tab.tasks")).Clicked() {
-				s.closeSweep()
-			}
-			ui.Text(c, tr(c, "sweep.result.not_found")).FontSize(t.Type.Body).TextColor(t.Color.FgSecondary)
-		})
+		if r.loadError != nil {
+			errorView(c, r.loadError)
+			return
+		}
+		ui.Text(c, tr(c, "sweep.result.not_found")).FontSize(t.Type.Body).TextColor(t.Color.FgSecondary)
 		return
 	}
 
 	studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
-		if outlineIconButton(c, reicon.ArrowLeft, tr(c, "benchmarks.tab.tasks")).Clicked() {
-			s.closeSweep()
-		}
 		s.header(c, rec.Base.Model+" · "+rec.Base.Engine)
 		inlineBadge(c, tr(c, "sweep.tab"), stateNeutral, badgeOptions{Size: sizeSM, Style: badgeOutline})
 		inlineBadge(c, sweepStateLabel(rec.State), sweepStateKind(rec.State), badgeOptions{Size: sizeSM, Style: badgeDot})
 		ui.Box(c).Grow(1)
 		switch rec.State {
 		case core.SweepStateRunning:
-			cancelling := r.cancellingID == rec.ID
-			if outlineIconButton(c, reicon.Square, tr(c, "sweep.action.cancel")).Disabled(cancelling || s.busy).Clicked() {
+			if outlineIconButton(c, reicon.Square, tr(c, "sweep.action.cancel")).Disabled(r.cancellingID == rec.ID || s.busy).Clicked() {
 				s.cancelSweep(rec.ID)
 			}
 		case core.SweepStateInterrupted:
-			if primaryIconButton(c, reicon.Play, tr(c, "sweep.action.continue")).Disabled(s.busy || s.activeSweepID() != "").Clicked() {
+			if primaryIconButton(c, reicon.Play, tr(c, "sweep.action.continue")).Disabled(s.busy || s.activeSweepID() != "" || s.environmentMissing()).Clicked() {
 				s.continueSweep(rec.ID, false)
 			}
 		}
 	})
 
+	if r.loadError != nil {
+		errorView(c, r.loadError)
+	}
 	if r.continueConfirmID == rec.ID && len(r.continueConfirmServices) > 0 {
 		noticeBanner(c, noticeBannerOptions{
 			Kind:    stateWarning,
@@ -104,7 +96,7 @@ func (s *viewState) sweepResultView(c *ui.Context) {
 	}
 
 	s.renderSweepSummaryCard(c, rec)
-	s.renderSweepItemsSection(c, rec)
+	s.renderSweepItemsTable(c, rec)
 }
 
 func (s *viewState) renderSweepSummaryCard(c *ui.Context, rec core.SweepRecord) {
@@ -119,7 +111,7 @@ func (s *viewState) renderSweepSummaryCard(c *ui.Context, rec core.SweepRecord) 
 			ui.Text(c, sweepHardwareSummary(rec.Hardware)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
 		})
 		meta := []string{
-			trf(c, "sweep.result.floor", "tps", fmt.Sprintf("%.1f", rec.SpeedFloorTPS)),
+			trf(c, "sweep.result.floor", "tps", reportDecimal(rec.SpeedFloorTPS)),
 			trf(c, "sweep.bundle.summary", "bundle", rec.Bundle),
 			trf(c, "sweep.result.counts", "done", done, "total", total, "failed", failed, "excluded", excluded),
 			trf(c, "sweep.result.elapsed", "duration", sweepElapsedText(rec, time.Now)),
@@ -129,81 +121,109 @@ func (s *viewState) renderSweepSummaryCard(c *ui.Context, rec core.SweepRecord) 
 		}
 		ui.Text(c, strings.Join(meta, " · ")).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
 		if rec.State == core.SweepStateRunning && total > 0 {
-			ratio := float64(finished) / float64(total)
-			progressBar(c, ratio, trf(c, "sweep.result.progress", "finished", finished, "total", total, "remaining", active))
+			progressBar(c, float64(finished)/float64(total), trf(c, "sweep.result.progress", "finished", finished, "total", total, "remaining", active))
 		}
 	})
 }
 
-func (s *viewState) renderSweepItemsSection(c *ui.Context, rec core.SweepRecord) {
+func sweepTableColumns(rec core.SweepRecord) []ui.TableColumn {
+	cols := make([]ui.TableColumn, 0, len(rec.Axes)+5)
+	cols = append(cols, ui.TableColumn{Title: "#", Width: 44})
+	for _, axis := range rec.Axes {
+		cols = append(cols, ui.TableColumn{Title: sweepAxisLabel(axis.Field), Width: 112})
+	}
+	cols = append(cols,
+		ui.TableColumn{Title: l10n.TR("sweep.table.col.status"), Width: 140},
+		ui.TableColumn{Title: l10n.TR("sweep.table.col.pass_rate"), Width: 120},
+		ui.TableColumn{Title: l10n.TR("sweep.table.col.throughput"), Width: 120},
+		ui.TableColumn{Title: l10n.TR("sweep.table.col.peak_memory"), Width: 112},
+	)
+	return cols
+}
+
+func (s *viewState) renderSweepItemsTable(c *ui.Context, rec core.SweepRecord) {
 	t := tokens(c)
 	r := s.sweepResultUI()
-	isWin := strings.EqualFold(rec.Hardware.OS, "windows")
+	cols := sweepTableColumns(rec)
+	axisCount := len(rec.Axes)
 
 	section(c, tr(c, "sweep.result.items_title"), func() {
-		for _, it := range rec.Items {
-			item := it
-			cardEl, _ := compactCard(c, ui.Column(c.Key(fmt.Sprintf("sweep-item-%s-%d", rec.ID, item.Index))).FillWidth().Gap(t.Density.Tight), t.Density.Row)
-			cardEl.Children(func() {
-				s.renderSweepItemHeader(c, rec, item)
-				s.renderSweepItemMetricsAndDetail(c, rec, item)
-				s.renderSweepItemActions(c, rec, item, r, isWin)
-				if r.saveItemIndex == item.Index {
-					s.renderSweepSavePresetForm(c, rec, item, r)
-				}
-			})
+		selectableTable(&r.table, func(i int) any { return rec.Items[i].Index }, func(i int) string { return fmt.Sprintf("#%d", rec.Items[i].Index+1) })
+		pageTable(c, &r.table, tr(c, "sweep.result.items_title"), cols, len(rec.Items), func(row, col int) {
+			it := rec.Items[row]
+			switch {
+			case col == 0:
+				ui.Text(c, fmt.Sprintf("#%d", it.Index+1)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
+			case col <= axisCount:
+				axis := rec.Axes[col-1]
+				ui.Text(c, sweepValueSummary(axis.Field, it.Values[axis.Field])).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary)
+			case col == axisCount+1:
+				ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+					inlineBadge(c, sweepItemStatusLabel(it.Status), sweepItemStateKind(it.Status), badgeOptions{Size: sizeSM, Style: badgeDot})
+					if it.Exclusivity == core.ExclusivityExternal {
+						inlineBadge(c, tr(c, "sweep.result.interfered"), stateWarning, badgeOptions{Size: sizeSM})
+					}
+				})
+			case col == axisCount+2:
+				ui.Text(c, formatSweepPassRate(it.Metrics)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary)
+			case col == axisCount+3:
+				ui.Text(c, formatSweepOutputThroughput(it.Metrics)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary)
+			case col == axisCount+4:
+				ui.Text(c, formatSweepPeakMemory(it.Metrics)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary)
+			}
+		})
+
+		if len(rec.Items) == 0 {
+			return
 		}
+		sel := 0
+		if r.table.Selected != nil && *r.table.Selected >= 0 && *r.table.Selected < len(rec.Items) {
+			sel = *r.table.Selected
+		}
+		s.renderSweepItemDetail(c, rec, rec.Items[sel], r)
 	})
 }
 
-func (s *viewState) renderSweepItemHeader(c *ui.Context, rec core.SweepRecord, item core.SweepItem) {
+func (s *viewState) renderSweepItemDetail(c *ui.Context, rec core.SweepRecord, item core.SweepItem, r *sweepResultState) {
 	t := tokens(c)
+	isWin := strings.EqualFold(rec.Hardware.OS, "windows")
 	var paramParts []string
 	for _, axis := range rec.Axes {
-		val := item.Values[axis.Field]
-		paramParts = append(paramParts, fmt.Sprintf("%s: %s", sweepAxisLabel(axis.Field), sweepValueSummary(axis.Field, val)))
+		paramParts = append(paramParts, fmt.Sprintf("%s: %s", sweepAxisLabel(axis.Field), sweepValueSummary(axis.Field, item.Values[axis.Field])))
 	}
-	title := fmt.Sprintf("#%d", item.Index+1)
+	headingText := fmt.Sprintf("#%d", item.Index+1)
 	if len(paramParts) > 0 {
-		title += " · " + strings.Join(paramParts, " · ")
+		headingText += " · " + strings.Join(paramParts, " · ")
 	}
-	ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-		ui.Text(c, title).Bold().FontSize(t.Type.Body).FontFeatures("tnum").TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
-		if item.Exclusivity == core.ExclusivityExternal {
-			inlineBadge(c, tr(c, "sweep.result.interfered"), stateWarning, badgeOptions{Size: sizeSM})
+	cardEl, _ := compactCard(c, ui.Column(c.Key(fmt.Sprintf("sweep-detail-%s-%d", rec.ID, item.Index))).FillWidth().Gap(t.Density.Tight), t.Density.Row)
+	cardEl.Children(func() {
+		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+			ui.Text(c, headingText).Bold().FontSize(t.Type.Body).FontFeatures("tnum").TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
+			if item.Exclusivity == core.ExclusivityExternal {
+				inlineBadge(c, tr(c, "sweep.result.interfered"), stateWarning, badgeOptions{Size: sizeSM})
+			}
+			inlineBadge(c, sweepItemStatusLabel(item.Status), sweepItemStateKind(item.Status), badgeOptions{Size: sizeSM, Style: badgeDot})
+		})
+		if item.Status == core.SweepItemExcluded && item.Reason != "" {
+			detail := sweepExcludeLabel(item.Reason)
+			if item.EstimatedGB != nil && item.AvailableGB != nil {
+				est, avail := formatSweepMemoryPair(*item.EstimatedGB, *item.AvailableGB)
+				detail += " · " + trf(c, "sweep.preview.memory", "estimated", est, "available", avail)
+			}
+			ui.Text(c, detail).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
 		}
-		if item.Status == core.SweepItemDone && item.Metrics != nil && item.Metrics.DecodeTokensPerSecond != nil && *item.Metrics.DecodeTokensPerSecond < rec.SpeedFloorTPS {
-			inlineBadge(c, tr(c, "sweep.result.below_floor"), stateWarning, badgeOptions{Size: sizeSM, Style: badgeOutline})
+		if item.Status == core.SweepItemFailed && item.Error != nil {
+			msg := item.Error.Message
+			if msg == "" {
+				msg = human(item.Error.Code)
+			}
+			ui.Text(c, msg).FontSize(t.Type.Caption).TextColor(stateColor(c, stateDanger))
 		}
-		inlineBadge(c, sweepItemStatusLabel(item.Status), sweepItemStateKind(item.Status), badgeOptions{Size: sizeSM, Style: badgeDot})
+		s.renderSweepItemActions(c, rec, item, r, isWin)
+		if r.saveItemIndex == item.Index {
+			s.renderSweepSavePresetForm(c, rec, item, r)
+		}
 	})
-}
-
-func (s *viewState) renderSweepItemMetricsAndDetail(c *ui.Context, rec core.SweepRecord, item core.SweepItem) {
-	t := tokens(c)
-	if item.Status == core.SweepItemDone || item.Metrics != nil {
-		metricsLine := strings.Join([]string{
-			trf(c, "sweep.metric.pass_rate", "value", formatSweepPassRate(item.Metrics)),
-			trf(c, "sweep.metric.decode_speed", "value", formatSweepDecodeSpeed(item.Metrics)),
-			trf(c, "sweep.metric.peak_memory", "value", formatSweepPeakMemory(item.Metrics)),
-		}, " · ")
-		ui.Text(c, metricsLine).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
-	}
-	if item.Status == core.SweepItemExcluded && item.Reason != "" {
-		detail := sweepExcludeLabel(item.Reason)
-		if item.EstimatedGB != nil && item.AvailableGB != nil {
-			est, avail := formatSweepMemoryPair(*item.EstimatedGB, *item.AvailableGB)
-			detail += " · " + trf(c, "sweep.preview.memory", "estimated", est, "available", avail)
-		}
-		ui.Text(c, detail).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
-	}
-	if item.Status == core.SweepItemFailed && item.Error != nil {
-		msg := item.Error.Message
-		if msg == "" {
-			msg = human(item.Error.Code)
-		}
-		ui.Text(c, msg).FontSize(t.Type.Caption).TextColor(stateColor(c, stateDanger))
-	}
 }
 
 func (s *viewState) renderSweepItemActions(c *ui.Context, rec core.SweepRecord, item core.SweepItem, r *sweepResultState, isWin bool) {
@@ -238,7 +258,7 @@ func (s *viewState) renderSweepItemActions(c *ui.Context, rec core.SweepRecord, 
 		}
 		if hasReport {
 			if outlineIconButton(c, reicon.Eye, tr(c, "sweep.action.view_report")).Clicked() {
-				s.openReport(item.ReportPath)
+				s.openSweepReport(rec.ID, item.ReportPath)
 			}
 		}
 		if canSave {
@@ -319,61 +339,5 @@ func (s *viewState) renderSweepSavePresetForm(c *ui.Context, rec core.SweepRecor
 				}
 			}
 		})
-	})
-}
-
-// renderSweepListRow renders one sweep batch row inside the Benchmarks list.
-func (s *viewState) renderSweepListRow(c *ui.Context, rec core.SweepRecord) {
-	t := tokens(c)
-	done, failed, excluded, skipped, _ := sweepProgressCounts(rec)
-	total := len(rec.Items)
-	finished := done + failed + excluded + skipped
-	recCopy := rec
-	title := rec.Base.Model + " · " + rec.Base.Engine
-	sub := trf(c, "sweep.list.subtitle", "done", done, "total", total, "elapsed", sweepElapsedText(rec, time.Now))
-	cardEl, rowR := compactCard(c, ui.Column(c.Key("bench-sweep-"+rec.ID)).FillWidth(), t.Density.Tight)
-	iconR := concentricRadius(rowR, t.Density.Row)
-	cardEl.Children(func() {
-		listRow(c, listRowOptions{
-			Radius:    rowR,
-			BoldTitle: true,
-			Leading:   func() { engineIconBox(c, s.engineIconHint(recCopy.Base.Engine), 32, iconR) },
-			Title:     title,
-			Subtitle:  sub,
-			Trailing: func() {
-				ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-					inlineBadge(c, tr(c, "sweep.tab"), stateNeutral, badgeOptions{Size: sizeSM, Style: badgeOutline})
-					inlineBadge(c, sweepStateLabel(recCopy.State), sweepStateKind(recCopy.State), badgeOptions{Size: sizeSM, Style: badgeDot})
-					if recCopy.State == core.SweepStateInterrupted {
-						if outlineIconButton(c, reicon.Play, tr(c, "sweep.action.continue")).Disabled(s.busy || s.activeSweepID() != "").Clicked() {
-							s.continueSweep(recCopy.ID, false)
-						}
-					}
-				})
-			},
-			OnClick: func() { s.openSweep(recCopy.ID) },
-		})
-		if recCopy.State == core.SweepStateRunning && total > 0 {
-			ui.Box(c).FillWidth().Padding(0, t.Density.Stack, t.Density.Tight, t.Density.Stack).Children(func() {
-				progressBar(c, float64(finished)/float64(total), title).Height(4)
-			})
-		}
-	})
-}
-
-func (s *viewState) renderInterruptedSweepsSection(c *ui.Context) {
-	var interrupted []core.SweepRecord
-	for _, rec := range s.sweeps {
-		if rec.State == core.SweepStateInterrupted {
-			interrupted = append(interrupted, rec)
-		}
-	}
-	if len(interrupted) == 0 {
-		return
-	}
-	section(c, tr(c, "sweep.list.interrupted_group"), func() {
-		for _, rec := range interrupted {
-			s.renderSweepListRow(c, rec)
-		}
 	})
 }

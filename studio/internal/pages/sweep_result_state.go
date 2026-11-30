@@ -15,6 +15,8 @@ import (
 
 type sweepResultState struct {
 	openedID                string
+	loadError               *core.ApiError
+	table                   pageTableState
 	expandedCmd             map[int]bool
 	expandedLog             map[int]bool
 	saveItemIndex           int
@@ -58,6 +60,8 @@ func (s *viewState) openSweep(id string) {
 	r := s.sweepResultUI()
 	if r.openedID != id {
 		r.openedID = id
+		r.loadError = nil
+		r.table = pageTableState{}
 		r.expandedCmd = map[int]bool{}
 		r.expandedLog = map[int]bool{}
 		r.saveItemIndex = -1
@@ -74,9 +78,20 @@ func (s *viewState) openSweep(id string) {
 	s.benchmarksTab = benchmarksTabTasks
 	if s.service != nil && s.preview == nil {
 		if rec, apiErr := s.service.LoadSweep(id); apiErr == nil {
+			r.loadError = nil
 			s.upsertSweepRecord(rec)
+		} else {
+			r.loadError = apiErr
 		}
 	}
+}
+
+func (s *viewState) openSweepReport(sweepID, reportPath string) {
+	if reportPath == "" {
+		return
+	}
+	s.openReport(reportPath)
+	s.reportReturnSweepID = sweepID
 }
 
 func (s *viewState) closeSweep() {
@@ -84,6 +99,7 @@ func (s *viewState) closeSweep() {
 		return
 	}
 	s.sweepResult.openedID = ""
+	s.sweepResult.loadError = nil
 	s.sweepResult.saveItemIndex = -1
 	s.sweepResult.saveConfirmOverwrite = false
 	s.sweepResult.saveError = ""
@@ -144,13 +160,19 @@ func sweepNodeEqual(a, b string) bool {
 	return na == nb
 }
 
+// sweepPresetExists checks live persisted presets when service is attached so external writes are never overwritten silently.
 func (s *viewState) sweepPresetExists(nodeID, model, engine, name string) bool {
 	target := strings.TrimSpace(name)
 	if target == "" {
 		return false
 	}
-	for _, p := range s.lookupServicePresets(model, engine) {
-		if strings.TrimSpace(p.PresetName) == target && sweepNodeEqual(p.NodeID, nodeID) {
+	presets := s.lookupServicePresets(model, engine)
+	if s.service != nil && s.preview == nil {
+		nid := cmp.Or(strings.TrimSpace(nodeID), core.LocalNodeID)
+		presets = s.service.RecentNodeServices(nid)
+	}
+	for _, p := range presets {
+		if p.Model == model && p.Engine == engine && strings.TrimSpace(p.PresetName) == target && sweepNodeEqual(p.NodeID, nodeID) {
 			return true
 		}
 	}
@@ -166,6 +188,10 @@ func (s *viewState) saveSweepItemAsPreset(rec core.SweepRecord, it core.SweepIte
 	if trimmed == "" {
 		return false, false, l10n.TR("sweep.preset.err_empty")
 	}
+	cleanedExtra, cleanOK := core.SanitizeExtraArgs(it.Request.ExtraArgs)
+	if !cleanOK || core.HasForbiddenStandaloneExtraArgs(cleanedExtra) {
+		return false, false, l10n.TR("sweep.preset.err_forbidden_args")
+	}
 	nodeID := cmp.Or(strings.TrimSpace(rec.NodeID), core.LocalNodeID)
 	if s.sweepPresetExists(nodeID, it.Request.Model, it.Request.Engine, trimmed) && !overwriteConfirmed {
 		return false, true, ""
@@ -178,7 +204,7 @@ func (s *viewState) saveSweepItemAsPreset(rec core.SweepRecord, it core.SweepIte
 		ContextSize: it.Request.ContextSize,
 		GPULayers:   cloneIntPtrUI(it.Request.GPULayers),
 		Threads:     cloneIntPtrUI(it.Request.Threads),
-		ExtraArgs:   append([]string(nil), it.Request.ExtraArgs...),
+		ExtraArgs:   append([]string(nil), cleanedExtra...),
 	}
 	if s.preview != nil {
 		if !s.simulate(previewSaveServicePreset{preset: preset}) {
@@ -278,15 +304,15 @@ func sweepHardwareSummary(hw core.SweepHardware) string {
 		if cpu := strings.TrimSpace(fmt.Sprint(obj["cpu_model"])); obj["cpu_model"] != nil && cpu != "" {
 			parts = append(parts, cpu)
 		}
-		if gpus := obj.object("gpu").list("devices"); len(gpus) > 0 {
-			g := deviceItem(gpus[0])
+		for _, item := range obj.object("gpu").list("devices") {
+			g := deviceItem(item)
 			name := ""
 			if g["name"] != nil {
 				name = strings.TrimSpace(fmt.Sprint(g["name"]))
 			}
 			vram := ""
 			if b, ok := sweepDeviceBytes(g["memory_total_bytes"]); ok && b > 0 {
-				vram = formatGiB(b) + " GB"
+				vram = formatGiB(b) + " GiB"
 			}
 			switch {
 			case name != "" && vram != "":
@@ -294,14 +320,14 @@ func sweepHardwareSummary(hw core.SweepHardware) string {
 			case name != "":
 				parts = append(parts, name)
 			case vram != "":
-				parts = append(parts, "VRAM "+vram)
+				parts = append(parts, l10n.TRf("sweep.hw.vram", "gib", vram))
 			}
 		}
 		if mem, ok := sweepDeviceBytes(obj["memory_total_bytes"]); ok && mem > 0 {
-			parts = append(parts, l10n.TRf("sweep.hw.ram", "gb", formatGiB(mem)))
+			parts = append(parts, l10n.TRf("sweep.hw.ram", "gib", formatGiB(mem)))
 		}
 		if obj.flag("apple_silicon") {
-			parts = append(parts, "Apple Silicon")
+			parts = append(parts, l10n.TR("sweep.hw.apple_silicon"))
 		}
 	}
 	if hw.OS != "" || hw.Arch != "" {
@@ -349,6 +375,7 @@ func sweepProgressCounts(rec core.SweepRecord) (done, failed, excluded, skipped,
 	return
 }
 
+// sweepElapsedText includes final service teardown by taking the latest of rec.UpdatedAt and item FinishedAt.
 func sweepElapsedText(rec core.SweepRecord, nowFn func() time.Time) string {
 	start, err := time.Parse(time.RFC3339Nano, rec.CreatedAt)
 	if err != nil {
@@ -358,13 +385,13 @@ func sweepElapsedText(rec core.SweepRecord, nowFn func() time.Time) string {
 	if rec.State == core.SweepStateRunning {
 		end = nowFn()
 	} else {
+		if t, err := time.Parse(time.RFC3339Nano, rec.UpdatedAt); err == nil {
+			end = t
+		}
 		for _, it := range rec.Items {
 			if t, err := time.Parse(time.RFC3339Nano, it.FinishedAt); err == nil && t.After(end) {
 				end = t
 			}
-		}
-		if end.IsZero() {
-			end, _ = time.Parse(time.RFC3339Nano, rec.UpdatedAt)
 		}
 	}
 	if end.Before(start) || end.IsZero() {
@@ -377,20 +404,33 @@ func formatSweepPassRate(m *core.ReportCompareMetrics) string {
 	if m == nil || m.Passed == nil || m.Valid == nil || *m.Valid <= 0 {
 		return "—"
 	}
-	rate := float64(*m.Passed) / float64(*m.Valid) * 100
-	return fmt.Sprintf("%d/%d (%.1f%%)", *m.Passed, *m.Valid, rate)
+	if (m.QualityComplete != nil && !*m.QualityComplete) || m.Rate == nil {
+		return fmt.Sprintf("%d / %d", *m.Passed, *m.Valid)
+	}
+	return fmt.Sprintf("%.1f%% (%d/%d)", *m.Rate*100, *m.Passed, *m.Valid)
 }
 
-func formatSweepDecodeSpeed(m *core.ReportCompareMetrics) string {
-	if m == nil || m.DecodeTokensPerSecond == nil {
+func sweepOutputThroughput(m *core.ReportCompareMetrics) *float64 {
+	if m == nil {
+		return nil
+	}
+	if m.OutputTokensPerSecond != nil {
+		return m.OutputTokensPerSecond
+	}
+	return m.DecodeTokensPerSecond
+}
+
+func formatSweepOutputThroughput(m *core.ReportCompareMetrics) string {
+	v := sweepOutputThroughput(m)
+	if v == nil {
 		return "—"
 	}
-	return fmt.Sprintf("%.1f tok/s", *m.DecodeTokensPerSecond)
+	return reportDecimal(*v) + " tok/s"
 }
 
 func formatSweepPeakMemory(m *core.ReportCompareMetrics) string {
-	if m == nil || m.PeakMemoryBytes == nil || *m.PeakMemoryBytes <= 0 {
+	if m == nil || m.PeakMemoryBytes == nil {
 		return "—"
 	}
-	return fmt.Sprintf("%.2f GB", *m.PeakMemoryBytes/(1<<30))
+	return fmt.Sprintf("%.2f GiB", *m.PeakMemoryBytes/(1<<30))
 }

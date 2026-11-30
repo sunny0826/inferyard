@@ -79,6 +79,9 @@ func (s *viewState) openReport(reference string) {
 	if s.speed != nil {
 		s.speed.opened = nil
 	}
+	s.nodes.compareOpen = false
+	s.nodes.comparePickerOpen = false
+	s.reportReturnSweepID = ""
 	s.historyDetailPath = ""
 	s.closeOpenedReport()
 	s.selected = "reports"
