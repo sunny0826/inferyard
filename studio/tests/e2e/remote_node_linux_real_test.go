@@ -289,7 +289,8 @@ func isActionableManagedVenvFailure(apiErr *core.ApiError) bool {
 	}
 	lower := strings.ToLower(msg)
 	switch lower {
-	case "engine_install_failed", "download_failed", "remote_rpc_failed", "internal_error", "calledprocesserror", "worker exited":
+	case "engine_install_failed", "download_failed", "remote_rpc_failed", "internal_error",
+		"calledprocesserror", "worker exited", "io_error", "invalid_input", "preflight_blocked":
 		return false
 	}
 	if strings.HasPrefix(lower, "exit ") {
@@ -309,6 +310,9 @@ func TestIsActionableManagedVenvFailure(t *testing.T) {
 	}{
 		{"nil", nil, false},
 		{"bare_exit_code", &core.ApiError{Code: "engine_install_failed", Message: "exit 1"}, false},
+		{"init_io_error", &core.ApiError{Code: "engine_install_failed", Message: "io_error"}, false},
+		{"init_invalid_input", &core.ApiError{Code: "engine_install_failed", Message: "invalid_input"}, false},
+		{"init_preflight_blocked", &core.ApiError{Code: "engine_install_failed", Message: "preflight_blocked"}, false},
 		{"uv_stderr_cause", &core.ApiError{Code: "engine_install_failed", Message: "No solution found for vllm==0.31.0"}, true},
 		{"uv_missing", &core.ApiError{Code: "engine_install_failed", Message: "uv_not_found"}, true},
 		{"download_failed_with_permission_detail", &core.ApiError{Code: "download_failed", Message: "PermissionError: [Errno 13] Permission denied"}, true},
