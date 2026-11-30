@@ -3,7 +3,7 @@
 - 来源：`PRD.md` v3 第 5 节「片 1」与第 8 节验收 1–9
 - 分支：`feat/config-sweep`（目录 `~/codes/local-ai/inferyard-config-sweep`，用户确认在此开发）
 - PRD-Advisor：[dddeec27](lody://session/dddeec27-9878-4c6f-a826-0969f0d00c68?workspace=jh731nqq74z6j0p3252qrjxryh8e707a)
-- PRD-Reviewer：待建
+- PRD-Reviewer：[8e806390](lody://session/8e806390-ce34-4b99-8bc1-b911a8e166bb?workspace=jh731nqq74z6j0p3252qrjxryh8e707a)
 
 ## 假设（经 Advisor 节点 (a) 修正）
 
