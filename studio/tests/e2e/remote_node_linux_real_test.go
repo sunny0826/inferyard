@@ -46,6 +46,9 @@ func requireLinuxE2E(t *testing.T) {
 //   - INFERYARD_E2E_ROOT: persist Hub CA and node records so later runs reuse the paired node
 func TestRemoteNodeLinuxReal(t *testing.T) {
 	requireLinuxE2E(t)
+	if strings.TrimSpace(os.Getenv("INFERYARD_LINUX_E2E_FULL")) == "1" && strings.TrimSpace(os.Getenv("INFERYARD_LINUX_UPGRADE_TARGET")) == "" {
+		t.Fatal("INFERYARD_LINUX_UPGRADE_TARGET is required when INFERYARD_LINUX_E2E_FULL=1")
+	}
 	port := strings.TrimSpace(os.Getenv("INFERYARD_LINUX_HUB_PORT"))
 	if port == "" {
 		port = "48870"
@@ -277,15 +280,48 @@ func isActionableManagedVenvFailure(apiErr *core.ApiError) bool {
 	}
 	code := strings.TrimSpace(apiErr.Code)
 	switch code {
-	case "", "remote_rpc_failed", "internal_error", "download_failed":
+	case "", "remote_rpc_failed", "internal_error":
 		return false
 	}
 	msg := strings.TrimSpace(apiErr.Message)
-	switch msg {
-	case "", "engine_install_failed", "download_failed", "remote_rpc_failed", "internal_error", "CalledProcessError", "worker exited":
+	if msg == "" {
+		return false
+	}
+	lower := strings.ToLower(msg)
+	switch lower {
+	case "engine_install_failed", "download_failed", "remote_rpc_failed", "internal_error", "calledprocesserror", "worker exited":
+		return false
+	}
+	if strings.HasPrefix(lower, "exit ") {
+		return false
+	}
+	if idx := strings.Index(msg, ":"); idx > 0 && strings.TrimSpace(msg[idx+1:]) == "" {
 		return false
 	}
 	return true
+}
+
+func TestIsActionableManagedVenvFailure(t *testing.T) {
+	cases := []struct {
+		name string
+		err  *core.ApiError
+		want bool
+	}{
+		{"nil", nil, false},
+		{"bare_exit_code", &core.ApiError{Code: "engine_install_failed", Message: "exit 1"}, false},
+		{"uv_stderr_cause", &core.ApiError{Code: "engine_install_failed", Message: "No solution found for vllm==0.31.0"}, true},
+		{"uv_missing", &core.ApiError{Code: "engine_install_failed", Message: "uv_not_found"}, true},
+		{"download_failed_with_permission_detail", &core.ApiError{Code: "download_failed", Message: "PermissionError: [Errno 13] Permission denied"}, true},
+		{"download_failed_generic", &core.ApiError{Code: "download_failed", Message: "download_failed"}, false},
+		{"download_failed_empty_detail", &core.ApiError{Code: "download_failed", Message: "RuntimeError: "}, false},
+		{"remote_rpc_failed", &core.ApiError{Code: "remote_rpc_failed", Message: "transport closed"}, false},
+		{"internal_error", &core.ApiError{Code: "internal_error", Message: "RuntimeError"}, false},
+	}
+	for _, tc := range cases {
+		if got := isActionableManagedVenvFailure(tc.err); got != tc.want {
+			t.Errorf("%s: got %t, want %t (err=%+v)", tc.name, got, tc.want, tc.err)
+		}
+	}
 }
 
 func (r *linuxRealRun) installEngines() {
