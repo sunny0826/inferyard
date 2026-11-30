@@ -80,3 +80,40 @@ func TestRunParamsTiers(t *testing.T) {
 		t.Error("tier context floors")
 	}
 }
+
+func TestRunParamsKeepsExplicitOneAndEmptyValues(t *testing.T) {
+	cases := []struct{ family, in string }{
+		{"llama-cpp", "-np 1"},
+		{"vllm", "--tensor-parallel-size 1"},
+		{"vllm", "--max-num-seqs="},
+		{"llama-cpp", "-ctk= -ctv="},
+	}
+	for _, c := range cases {
+		req := StandaloneStartRequest{ContextSize: 4096, ExtraArgs: strings.Fields(c.in)}
+		if got := strings.Join(ParseRunParams(c.family, req).Apply(c.family, req).ExtraArgs, " "); got != c.in {
+			t.Errorf("%s %q round trip gave %q", c.family, c.in, got)
+		}
+	}
+}
+
+func TestRunParamsFieldsOverrideLeftoverFlags(t *testing.T) {
+	base := StandaloneStartRequest{ContextSize: 4096, ExtraArgs: strings.Fields("-ctk f16 -ngl 20 --threads=6 -fa auto --keep 1")}
+	p := ParseRunParams("llama-cpp", base)
+	if p.GPULayers == nil || *p.GPULayers != 20 || p.Threads == nil || *p.Threads != 6 || p.FlashAttn != "auto" {
+		t.Fatalf("lift %+v", p)
+	}
+	zero := 0
+	p = p.WithTier("llama-cpp", RunParamsTierMemory)
+	p.GPULayers = &zero
+	out := p.Apply("llama-cpp", base)
+	if got := strings.Join(out.ExtraArgs, " "); got != "-fa on -ctk q8_0 -ctv q8_0 --keep 1" {
+		t.Fatalf("extra %q", got)
+	}
+	if *out.GPULayers != 0 || *out.Threads != 6 {
+		t.Fatalf("primary %+v", out)
+	}
+	merged := applyStandaloneArgs(Startup{Family: "llama-cpp", Args: []string{"-m", "x.gguf"}}, out).Args
+	if got := strings.Join(merged, " "); got != "-m x.gguf --n-gpu-layers 0 --threads 6 -fa on -ctk q8_0 -ctv q8_0 --keep 1" {
+		t.Fatalf("launch args %q", got)
+	}
+}

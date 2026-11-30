@@ -2,6 +2,7 @@ package core
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -33,6 +34,13 @@ type runParamFlag struct {
 	field func(*RunParams) *string
 }
 
+var (
+	gpuLayerFlagNames = []string{"--n-gpu-layers", "-ngl", "--gpu-layers"}
+	threadFlagNames   = []string{"--threads", "-t"}
+	cacheKFlagNames   = []string{"-ctk", "--cache-type-k"}
+	cacheVFlagNames   = []string{"-ctv", "--cache-type-v"}
+)
+
 var drawerRunParamValues = map[string][]string{
 	"-np":                      {"2", "4"},
 	"--gpu-memory-utilization": {"0.85", "0.90", "0.95"},
@@ -56,7 +64,10 @@ func runParamFlagsForFamily(family string) []runParamFlag {
 	case "mlx-lm":
 		return []runParamFlag{{[]string{"--max-tokens"}, func(p *RunParams) *string { return &p.MaxTokens }}}
 	case "", "llama-cpp":
-		return []runParamFlag{{[]string{"-np", "--parallel"}, func(p *RunParams) *string { return &p.ParallelSlots }}}
+		return []runParamFlag{
+			{[]string{"-fa", "--flash-attn"}, func(p *RunParams) *string { return &p.FlashAttn }},
+			{[]string{"-np", "--parallel"}, func(p *RunParams) *string { return &p.ParallelSlots }},
+		}
 	}
 	return nil
 }
@@ -82,7 +93,7 @@ func parseRunParams(family string, req StandaloneStartRequest, allow func(flag, 
 	valueAt := func(i int, names []string) (string, int, bool) {
 		tok := extra[i]
 		for _, n := range names {
-			if tok == n && i+1 < len(extra) {
+			if tok == n && i+1 < len(extra) && isExtraValueToken(extra[i+1]) {
 				return extra[i+1], i + 1, true
 			}
 			if v, ok := strings.CutPrefix(tok, n+"="); ok {
@@ -96,6 +107,17 @@ func parseRunParams(family string, req StandaloneStartRequest, allow func(flag, 
 			consumed[k] = true
 		}
 	}
+	liftInt := func(i int, names []string, minValue int, dst **int) (int, bool) {
+		v, next, ok := valueAt(i, names)
+		if !ok {
+			return i, false
+		}
+		if n, err := strconv.Atoi(v); err == nil && n >= minValue && allow(names[0], v) {
+			*dst = &n
+			mark(i, next)
+		}
+		return next, true
+	}
 	type span struct {
 		start, end int
 		val        string
@@ -105,37 +127,35 @@ func parseRunParams(family string, req StandaloneStartRequest, allow func(flag, 
 	for i := 0; i < len(extra); i++ {
 		tok := extra[i]
 		if isLlamaFamily(family) {
-			if tok == "-fa" || tok == "--flash-attn" {
-				if i+1 >= len(extra) || strings.HasPrefix(extra[i+1], "-") {
-					if allow("-fa", "on") {
-						p.FlashAttn = "on"
-						mark(i, i)
-					}
-					continue
+			if (tok == "-fa" || tok == "--flash-attn") && (i+1 >= len(extra) || !isExtraValueToken(extra[i+1])) {
+				if allow("-fa", "on") {
+					p.FlashAttn = "on"
+					mark(i, i)
 				}
-			}
-			if v, next, ok := valueAt(i, []string{"-fa", "--flash-attn"}); ok {
-				if allow("-fa", v) {
-					p.FlashAttn = v
-					mark(i, next)
-				}
-				i = next
 				continue
 			}
-			if v, next, ok := valueAt(i, []string{"-ctk", "--cache-type-k"}); ok {
+			if v, next, ok := valueAt(i, cacheKFlagNames); ok {
 				ctk = append(ctk, span{i, next, v})
 				i = next
 				continue
 			}
-			if v, next, ok := valueAt(i, []string{"-ctv", "--cache-type-v"}); ok {
+			if v, next, ok := valueAt(i, cacheVFlagNames); ok {
 				ctv = append(ctv, span{i, next, v})
+				i = next
+				continue
+			}
+			if next, ok := liftInt(i, gpuLayerFlagNames, -1, &p.GPULayers); ok {
+				i = next
+				continue
+			}
+			if next, ok := liftInt(i, threadFlagNames, 1, &p.Threads); ok {
 				i = next
 				continue
 			}
 		}
 		for _, f := range flags {
 			if v, next, ok := valueAt(i, f.names); ok {
-				if allow(f.names[0], v) {
+				if v != "" && allow(f.names[0], v) {
 					*f.field(&p) = v
 					mark(i, next)
 				}
@@ -144,7 +164,7 @@ func parseRunParams(family string, req StandaloneStartRequest, allow func(flag, 
 			}
 		}
 	}
-	if len(ctk) == 1 && len(ctv) == 1 && ctk[0].val == ctv[0].val && allow("-ctk", ctk[0].val) {
+	if len(ctk) == 1 && len(ctv) == 1 && ctk[0].val != "" && ctk[0].val == ctv[0].val && allow("-ctk", ctk[0].val) {
 		p.KVCacheType = ctk[0].val
 		mark(ctk[0].start, ctk[0].end)
 		mark(ctv[0].start, ctv[0].end)
@@ -157,39 +177,50 @@ func parseRunParams(family string, req StandaloneStartRequest, allow func(flag, 
 	return p
 }
 
-// ComposeExtraArgs renders structured flags first, then the unmanaged tokens.
-func (p RunParams) ComposeExtraArgs(family string) []string {
+func stripFlags(tokens, names []string) []string {
 	var out []string
-	switch {
-	case isLlamaFamily(family):
-		if p.FlashAttn != "" {
-			out = append(out, "-fa", p.FlashAttn)
+	for i := 0; i < len(tokens); i++ {
+		tok := tokens[i]
+		flagName, _, _ := strings.Cut(tok, "=")
+		if !slices.Contains(names, flagName) {
+			out = append(out, tok)
+			continue
 		}
-		if p.KVCacheType != "" {
-			out = append(out, "-ctk", p.KVCacheType, "-ctv", p.KVCacheType)
-		}
-		if p.ParallelSlots != "" && p.ParallelSlots != "1" {
-			out = append(out, "-np", p.ParallelSlots)
-		}
-	case family == "vllm":
-		if p.GPUMemoryUtil != "" {
-			out = append(out, "--gpu-memory-utilization", p.GPUMemoryUtil)
-		}
-		if p.TensorParallel != "" && p.TensorParallel != "1" {
-			out = append(out, "--tensor-parallel-size", p.TensorParallel)
-		}
-		if p.KVCacheDtype != "" {
-			out = append(out, "--kv-cache-dtype", p.KVCacheDtype)
-		}
-		if p.MaxNumSeqs != "" {
-			out = append(out, "--max-num-seqs", p.MaxNumSeqs)
-		}
-	case family == "mlx-lm":
-		if p.MaxTokens != "" {
-			out = append(out, "--max-tokens", p.MaxTokens)
+		if tok == flagName && i+1 < len(tokens) && isExtraValueToken(tokens[i+1]) {
+			i++
 		}
 	}
-	return append(out, p.ExtraArgs...)
+	return out
+}
+
+// ComposeExtraArgs renders set fields first, dropping same-name leftovers so the field wins.
+func (p RunParams) ComposeExtraArgs(family string) []string {
+	var out, managed []string
+	set := func(f runParamFlag) {
+		if v := *f.field(&p); v != "" {
+			out = append(out, f.names[0], v)
+			managed = append(managed, f.names...)
+		}
+	}
+	flags := runParamFlagsForFamily(family)
+	if isLlamaFamily(family) {
+		if p.GPULayers != nil {
+			managed = append(managed, gpuLayerFlagNames...)
+		}
+		if p.Threads != nil {
+			managed = append(managed, threadFlagNames...)
+		}
+		set(flags[0])
+		if p.KVCacheType != "" {
+			out = append(out, "-ctk", p.KVCacheType, "-ctv", p.KVCacheType)
+			managed = append(append(managed, cacheKFlagNames...), cacheVFlagNames...)
+		}
+		flags = flags[1:]
+	}
+	for _, f := range flags {
+		set(f)
+	}
+	return append(out, stripFlags(p.ExtraArgs, managed)...)
 }
 
 // Apply writes the params onto base, keeping its identity, port and LAN fields.
