@@ -31,7 +31,16 @@
     4. 首次 `PlanSweep` 已判定全部无效时仍先采集硬件，硬件超时会盖掉 `sweep_nothing_to_run`。
     5. 取消批次不会终止它触发的 `device-check` 子进程（`RefreshDevice` 使用 `s.ctx`）。
     6. 已封存但缺 `events.jsonl` 的运行被扫描为 `partial`，`RunComplete` 返回未完成，已跑完的套会被重跑。
-- [ ] T06 `pages/sweep_launcher.go`：入口 Benchmarks → New Benchmark →「最佳配置」；基准（命名预设 / 调优档快填）、参数轴、预览套数与剔除原因；已运行服务确认弹窗；文案 `l10n/locales/sweep`。
+- [!] T06 `pages/sweep_launcher.go`：入口 Benchmarks → New Benchmark →「最佳配置」；基准（命名预设 / 调优档快填）、参数轴、预览套数与剔除原因；已运行服务确认弹窗；文案 `l10n/locales/sweep`。
+  - 5 轮审查后未通过（最后提交 `227bf212`），启动器主流程（基准/现填、参数轴与自定义值、预览与耗时估算、停服确认清单、中英文文案）已实现并有测试。未解决：
+    1. `ContinueSweep` 遇到 `RunPath` 目录存在但扫描报 `run_unreadable` 时未先中断，仍停服后再中止。
+    2. 预设混用 `--gpu_memory_utilization 0.75 --gpu-memory-utilization 0.90` 重开服务抽屉后，`0.90` 提入控件而 `0.75` 排到末尾导致生效值变为 `0.75`。
+    3. 抽屉对 `--kv_cache_dtype fp8` 下划线写法未规范化导致内存估算与网格结论不一致。
+    4. 远端 vLLM 抽屉预览与远端节点 `service_args.py` 对下划线参数合并顺序不一致。
+    5. 引号外去除 `\` 转义后，POSIX 手填 `--mmproj /models/Vision\ Kit/mmproj.gguf` 被拆为两项。
+    6. POSIX 命令预览 `formatShellCommand` 未对 glob 字符（如 `[`、`]`）加引号，zsh 下 `--alias qwen[8b]` 触发 `no matches found`。
+    7. 服务抽屉参数冲突检测未包含 `--device-memory-utilization` 别名。
+    8. `pages/services_params_cmd.go` 遗留无调用方函数 `hasForbiddenExtraPrimaryFlags`。
 - [ ] T07 `pages/sweep_result.go`：进度与结果页（硬件摘要、速度下限、参数列 + 指标列、展开启动命令、查看报告、受干扰标签）；Benchmarks 列表展示进行中 / 已中断批次与「继续」；存为预设（默认 `best-<短id>`、不覆盖默认、重名确认）。验收 5、6、7。
 - [ ] T05 Run History「Sweep」标签：批次运行带标签，点击跳批次结果页。
 - [ ] T08 预览 fixture（`ui_debug && !release`）：配置 / 进行中 / 部分失败 / 完成；`test:studio:preview` 通过。
