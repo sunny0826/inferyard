@@ -21,7 +21,6 @@ func catalogEntries() []CatalogEntry {
 			Family: "llama-cpp", URL: catalogEngineBase + "llama-prism-b12232-f702476-bin-ubuntu-x64.tar.gz",
 			Bytes: 19834002, SHA256: "c768a086d35baebcd836c68d4eeecf12c5221b6c6123aeed3c8d9b15e9dedbea",
 			Revision: "prism-b12232-f702476", Platform: "linux/amd64",
-			Reason: l10n.TR("core.catalog.reason.linux_manual_engine"),
 		},
 		{
 			ID: "engine-linux-arm64", Kind: CatalogEngine, Title: "llama-server",

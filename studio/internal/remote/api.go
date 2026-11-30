@@ -31,7 +31,6 @@ const (
 	MethodNodePing           = "node.ping"
 	MethodNodeDeviceCheck    = "node.device_check"
 	MethodNodeAssetsScan     = "node.assets_scan"
-	MethodNodeEngineInstall  = "node.engine_install"
 	MethodNodeModelRootsGet  = "node.model_roots_get"
 	MethodNodeModelRootsSet  = "node.model_roots_set"
 	MethodNodeDownloadStart  = "node.download_start"

@@ -146,8 +146,6 @@ class NodeRPC:
             return await self._device_check(params)
         if method == protocol.METHOD_NODE_ASSETS_SCAN:
             return await self._assets_scan(params)
-        if method == protocol.METHOD_NODE_ENGINE_INSTALL:
-            return await self._engine_install(params)
         if method == protocol.METHOD_SERVICE_LIST:
             return {"services": self.supervisor.list()}
         if method == protocol.METHOD_SERVICE_START:
@@ -359,16 +357,9 @@ class NodeRPC:
             uv_finder=cls._find_uv,
         )
 
-    async def _engine_install(self, params: dict) -> dict:
-        if params.get("upgrade") is True or params.get("replace_path") is not None:
-            raise ValueError("use node.download_start for engine upgrades")
-        out = params.get("out")
-        destination = Path(out) if out else _engine_destination(self.workspace, params)
-        return await asyncio.to_thread(self._install_engine, destination, params)
-
     @classmethod
     def _install_engine(
-        cls, destination: Path, params: dict, *, progress_stream: bool = False
+        cls, destination: Path, params: dict, *, progress_stream: bool
     ) -> dict:
         from inferyard.application.engine_prepare import execute
         from inferyard.application.types import CommandRequest

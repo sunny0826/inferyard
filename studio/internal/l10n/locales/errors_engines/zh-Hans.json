@@ -8,6 +8,7 @@
   "err.engine_credentials_forbidden": "启动参数含凭据，只接受凭据环境变量引用，请重新创建测评配置。",
   "err.engine_exited": "模型服务启动后退出",
   "err.engine_host_not_loopback": "引擎监听地址必须是 127.0.0.1、::1 或 localhost。",
+  "err.engine_install_failed": "引擎安装失败。",
   "err.engine_isolation_invalid": "引擎工作目录或进程隔离设置无效，启动已停止。",
   "err.engine_not_executable": "引擎文件不存在或不可执行，请检查引擎路径和权限。",
   "err.engine_orphaned": "请先处理遗留服务或无效记录，再启动引擎。",

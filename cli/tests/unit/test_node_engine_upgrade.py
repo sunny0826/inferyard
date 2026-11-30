@@ -267,7 +267,25 @@ def test_managed_venv_upgrade_produces_schema_valid_installation_json(tmp_path: 
     assert read_installation(inst)["version"] == "0.25.0"
 
 
-def test_upgrade_guards_reject_legacy_rpc_family_mismatch_and_non_upgrade_replace(tmp_path: Path):
+def test_managed_venv_install_failure_reports_uv_stderr(tmp_path: Path, monkeypatch):
+    import subprocess
+
+    def fake_run(cmd, **kwargs):
+        assert kwargs["stderr"] == subprocess.PIPE
+        raise subprocess.CalledProcessError(2, cmd, stderr="resolving\nNo solution for vllm\n")
+
+    monkeypatch.setattr("inferyard.node.engine_venv.find_uv", lambda: "/usr/bin/uv")
+    monkeypatch.setattr("inferyard.node.engine_venv.subprocess.run", fake_run)
+    with pytest.raises(RPCError) as failure:
+        install_managed_venv(
+            tmp_path / "vllm-x",
+            {"family": "vllm", "packages": ["vllm"], "install_mode": "managed_venv"},
+            progress_stream=True,
+        )
+    assert (failure.value.code, failure.value.message) == ("engine_install_failed", "No solution for vllm")
+
+
+def test_upgrade_guards_reject_family_mismatch_and_non_upgrade_replace(tmp_path: Path):
     ws = tmp_path / "workspace"
     eng_dir = ws / "engines" / "mlx-lm-latest"
     venv_py = eng_dir / "venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python3")
@@ -280,14 +298,6 @@ def test_upgrade_guards_reject_legacy_rpc_family_mismatch_and_non_upgrade_replac
 
     async def run():
         rpc = NodeRPC(tmp_path, _FakeSupervisor(), _FakeJobs(False))
-        # Legacy node.engine_install must not perform upgrades.
-        with pytest.raises(RPCError) as legacy_err:
-            await rpc.call(
-                "node.engine_install",
-                {"family": "mlx-lm", "release_id": "latest", "upgrade": True, "packages": ["mlx-lm"]},
-            )
-        assert legacy_err.value.code == "invalid_params"
-
         # Non-upgrade install must reject replace_path.
         with pytest.raises(RPCError) as non_upg_err:
             await rpc.call(

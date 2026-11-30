@@ -59,6 +59,7 @@ var knownErrorKeys = map[string]string{
 	"cli_unavailable":                                      "err.cli_unavailable",
 	"install_unsupported":                                  "err.install_unsupported",
 	"download_failed":                                      "err.download_failed",
+	"engine_install_failed":                                "err.engine_install_failed",
 	"install_checksum_failed":                              "err.install_checksum_failed",
 	"install_unpack_failed":                                "err.install_unpack_failed",
 	"install_failed":                                       "err.install_failed",

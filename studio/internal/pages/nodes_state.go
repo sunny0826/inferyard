@@ -105,7 +105,6 @@ type nodeViewState struct {
 	nodeRunDetailFn           func(string, string) (core.RunTaskDetail, *core.ApiError)
 	readContextSpeedFn        func(context.Context, string, string) (inferyard.ContextSpeedResult, *core.ApiError)
 	startBenchmarkFn       func(context.Context, string, core.NodeBenchmarkStartRequest) ([]core.RunTask, *core.ApiError)
-	installEngineFn        func(context.Context, string, core.ManagedEngineInstallRequest) (core.NodeOperation, *core.ApiError)
 	syncReportFn           func(context.Context, string, string) (core.UnifiedReportSummary, *core.ApiError)
 	fetchRemoteServiceLogs func(string, string) (string, *core.ApiError)
 	openTunnelFn           func(context.Context, remote.OpenTunnelRequest) (remote.TunnelInfo, *core.ApiError)

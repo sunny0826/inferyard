@@ -98,30 +98,6 @@ func (s *viewState) startRemoteBenchmark(node core.NodeSnapshot) {
 	})
 }
 
-func (s *viewState) installRemoteEngine(node core.NodeSnapshot, family core.EngineFamilyCatalog, release core.EngineRelease, build core.EnginePlatformBuild) {
-	platform := nodeTargetPlatform(node)
-	if !node.Online || s.busy || (!build.CanManagedVenvInstallOn(platform) && !build.CanDirectDownloadOn(platform)) {
-		return
-	}
-	req := core.ManagedEngineInstallRequest{
-		Family: family.ID, ReleaseID: release.ID, BuildID: build.ID, TargetPlatform: platform,
-	}
-	s.performRemoteAction("install-remote-engine", func() (string, *core.ApiError) {
-		install := s.nodes.installEngineFn
-		if install == nil && s.service != nil {
-			install = s.service.InstallNodeManagedEngine
-		}
-		if install == nil {
-			return "", core.Err("not_found")
-		}
-		if _, err := install(s.nodeContext(), node.Record.NodeID, req); err != nil {
-			return "", err
-		}
-		s.updateView(s.syncNodeState)
-		return l10n.TR("nodes.remote.engine_install_started"), nil
-	})
-}
-
 func (s *viewState) syncRemoteReport() {
 	nodeID, reportID := s.nodes.reportSyncNodeID, strings.TrimSpace(s.nodes.reportSyncID)
 	if nodeID == "" || reportID == "" || s.busy {

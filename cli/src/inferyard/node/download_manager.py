@@ -127,7 +127,7 @@ def _worker() -> None:
     except RPCError as exc:
         response = {"error": {"code": exc.code, "message": exc.message}}
     except (OSError, RuntimeError, TypeError, ValueError, subprocess.SubprocessError) as exc:
-        response = {"error": {"code": "download_failed", "message": type(exc).__name__}}
+        response = {"error": {"code": "download_failed", "message": f"{type(exc).__name__}: {exc}"}}
     print(json.dumps(response), flush=True)
 
 
@@ -343,7 +343,7 @@ class NodeDownloadManager:
                     if completed is not None:
                         error = completed.get("error")
         except Exception as exc:
-            error = {"code": "download_failed", "message": type(exc).__name__}
+            error = {"code": "download_failed", "message": f"{type(exc).__name__}: {exc}"}
 
         if completed is not None and "result" in completed:
             result_bytes = completed["result"].get("bytes") or 0

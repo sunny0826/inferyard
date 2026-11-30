@@ -29,7 +29,6 @@ MAX_CONTROL_LINE_BYTES = 16 * 1024 * 1024  # 16 MiB
 METHOD_NODE_PING = "node.ping"
 METHOD_NODE_DEVICE_CHECK = "node.device_check"
 METHOD_NODE_ASSETS_SCAN = "node.assets_scan"
-METHOD_NODE_ENGINE_INSTALL = "node.engine_install"
 METHOD_NODE_MODEL_ROOTS_GET = "node.model_roots_get"
 METHOD_NODE_MODEL_ROOTS_SET = "node.model_roots_set"
 METHOD_NODE_DOWNLOAD_START = "node.download_start"

@@ -39,6 +39,7 @@ func requireLinuxE2E(t *testing.T) {
 //   - INFERYARD_LINUX_EVIDENCE_DIR: writes ready.json (join parameters) and evidence.json
 //   - INFERYARD_LINUX_JOIN_TIMEOUT: wait for the node to join and come online (default 20m)
 //   - INFERYARD_LINUX_ENGINE_TIMEOUT: per-engine install timeout (default 30m)
+//   - INFERYARD_E2E_ROOT: persist Hub CA and node records so later runs reuse the paired node
 func TestRemoteNodeLinuxReal(t *testing.T) {
 	requireLinuxE2E(t)
 	port := strings.TrimSpace(os.Getenv("INFERYARD_LINUX_HUB_PORT"))
@@ -54,8 +55,12 @@ func TestRemoteNodeLinuxReal(t *testing.T) {
 	}
 
 	env := NewEnv(t, ResolveCLI(t))
+	hubDir := filepath.Join(t.TempDir(), "hub")
+	if root := strings.TrimSpace(os.Getenv("INFERYARD_E2E_ROOT")); root != "" {
+		hubDir = filepath.Join(root, "hub")
+	}
 	hub, err := remote.NewHub(remote.HubConfig{
-		DataDir: filepath.Join(t.TempDir(), "hub"), ListenAddr: ":" + port, UDPJoinAddr: ":" + port, CLIVersion: core.Version,
+		DataDir: hubDir, ListenAddr: ":" + port, UDPJoinAddr: ":" + port, CLIVersion: core.Version,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -114,6 +119,14 @@ func (r *linuxRealRun) writeEvidence() {
 
 func (r *linuxRealRun) pair(port string) {
 	t := r.t
+	timeout := parseEnvDuration("INFERYARD_LINUX_JOIN_TIMEOUT", 20*time.Minute)
+	for _, node := range r.svc.Nodes() {
+		if node.Record.NodeID != core.LocalNodeID && !node.Record.Revoked && node.Record.Platform == "linux/amd64" {
+			r.nodeID = node.Record.NodeID
+			r.waitOnline(time.Now().Add(timeout), timeout)
+			return
+		}
+	}
 	session, apiErr := r.svc.StartNodePairing(context.Background(), remote.PairingSessionOptions{TTL: 30 * time.Minute})
 	if apiErr != nil {
 		r.fatal("StartNodePairing: %+v", apiErr)
@@ -131,7 +144,6 @@ func (r *linuxRealRun) pair(port string) {
 	}
 	t.Logf("E2E_READY:%s", raw)
 
-	timeout := parseEnvDuration("INFERYARD_LINUX_JOIN_TIMEOUT", 20*time.Minute)
 	deadline := time.Now().Add(timeout)
 	var request remote.PairingRequest
 	for request.RequestID == "" && time.Now().Before(deadline) {
@@ -154,6 +166,10 @@ func (r *linuxRealRun) pair(port string) {
 		r.fatal("DecideNodePairing: %+v", apiErr)
 	}
 	r.nodeID = creds.NodeID
+	r.waitOnline(deadline, timeout)
+}
+
+func (r *linuxRealRun) waitOnline(deadline time.Time, timeout time.Duration) {
 	for time.Now().Before(deadline) {
 		if snap, err := r.svc.Node(r.nodeID); err == nil && snap.Online {
 			r.record("node_record", snap.Record)

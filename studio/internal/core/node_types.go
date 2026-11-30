@@ -154,12 +154,6 @@ type NodeServiceStartRequest = StandaloneStartRequest
 type NodeBenchmarkStartRequest = StartRunsRequest
 type NodeBenchmarkResumeRequest = ResumeRunRequest
 
-type NodeOperation struct {
-	OperationID string          `json:"operation_id,omitempty"`
-	State       string          `json:"state,omitempty"`
-	Detail      json.RawMessage `json:"detail,omitempty"`
-}
-
 func validNodeID(nodeID string) bool {
 	return validRemoteCacheID(nodeID) && nodeID != LocalNodeID
 }

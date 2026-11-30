@@ -258,56 +258,6 @@ func applyNodeEngineBuild(req *NodeDownloadStartRequest, release EngineRelease, 
 	}
 }
 
-func (s *Service) InstallNodeManagedEngine(ctx context.Context, nodeID string, req ManagedEngineInstallRequest) (NodeOperation, *ApiError) {
-	if s.nodes == nil || !validNodeID(nodeID) {
-		return NodeOperation{}, Err("invalid_request")
-	}
-	release, build, platform, failure := s.nodes.nodeEngineBuild(nodeID, req)
-	if failure != nil {
-		return NodeOperation{}, failure
-	}
-	spec := NodeDownloadStartRequest{Family: strings.TrimSpace(req.Family)}
-	applyNodeEngineBuild(&spec, release, build)
-	params := map[string]any{
-		"family": req.Family, "release_id": req.ReleaseID, "build_id": req.BuildID,
-		"target_platform": platform, "install_mode": spec.InstallMode,
-		"source_url": spec.SourceURL, "release_version": release.Version,
-	}
-	if spec.OutName != "" {
-		params["out_name"] = spec.OutName
-	}
-	if spec.RuntimeProfile != "" {
-		params["runtime_profile"] = spec.RuntimeProfile
-	}
-	if spec.ExpectedSHA256 != "" {
-		params["expected_sha256"] = spec.ExpectedSHA256
-	}
-	if spec.RuntimeSourceURL != "" {
-		params["runtime_source_url"] = spec.RuntimeSourceURL
-	}
-	if spec.RuntimeExpectedSHA256 != "" {
-		params["runtime_expected_sha256"] = spec.RuntimeExpectedSHA256
-	}
-	if build.ManagedSpec != nil {
-		params["python"], params["packages"], params["wheel_urls"] = spec.Python, spec.Packages, spec.WheelURLs
-	}
-	var raw json.RawMessage
-	if err := s.nodes.call(ctx, nodeID, remote.MethodNodeEngineInstall, params, &raw); err != nil {
-		return NodeOperation{}, err
-	}
-	operation := NodeOperation{State: "submitted", Detail: raw}
-	if len(raw) > 0 {
-		_ = json.Unmarshal(raw, &operation)
-		if operation.State == "" {
-			operation.State = "submitted"
-		}
-		if len(operation.Detail) == 0 {
-			operation.Detail = raw
-		}
-	}
-	return operation, nil
-}
-
 func (s *Service) CleanNodeWorkspace(ctx context.Context, nodeID string) (WorkspaceCleanupResult, *ApiError) {
 	if s.nodes == nil {
 		return WorkspaceCleanupResult{}, Err("not_found")
