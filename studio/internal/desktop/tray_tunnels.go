@@ -20,12 +20,25 @@ type TrayTunnelSummary struct {
 }
 
 func ProjectTrayTunnels(tunnels []remote.TunnelInfo, closeTunnel func(string) *core.ApiError) []TrayTunnelSummary {
+	return projectTrayTunnelsWithClipboard(tunnels, closeTunnel, mygo.Clipboard.WriteText)
+}
+
+func projectTrayTunnelsWithClipboard(
+	tunnels []remote.TunnelInfo,
+	closeTunnel func(string) *core.ApiError,
+	writeClipboard func(string),
+) []TrayTunnelSummary {
 	out := make([]TrayTunnelSummary, 0, len(tunnels))
 	for _, tunnel := range tunnels {
 		tunnel := tunnel
 		item := TrayTunnelSummary{
-			TunnelID: tunnel.TunnelID, NodeName: tunnel.NodeName, ModelName: tunnel.ModelName, LocalURL: tunnel.LocalURL,
-			OnCopy: func() { mygo.Clipboard.WriteText(tunnel.LocalURL) },
+			TunnelID:  tunnel.TunnelID,
+			NodeName:  tunnel.NodeName,
+			ModelName: tunnel.ModelName,
+			LocalURL:  tunnel.LocalURL,
+		}
+		if writeClipboard != nil && tunnel.LocalURL != "" {
+			item.OnCopy = func() { writeClipboard(tunnel.LocalURL) }
 		}
 		if closeTunnel != nil {
 			item.OnClose = func() { _ = closeTunnel(tunnel.TunnelID) }
@@ -39,20 +52,54 @@ func appendTrayTunnelItems(items []*mygo.MenuItem, tunnels []TrayTunnelSummary) 
 	if len(tunnels) == 0 {
 		return items
 	}
-	items = append(items, mygo.Separator(), &mygo.MenuItem{Label: l10n.TRf("nodes.tray.tunnels", "count", len(tunnels)), Disabled: true})
+	if len(items) > 0 {
+		items = append(items, mygo.Separator())
+	}
 	for _, tunnel := range tunnels {
-		items = append(items, &mygo.MenuItem{
-			Label:    l10n.TRf("nodes.tray.tunnel_item", "node", tunnel.NodeName, "model", tunnel.ModelName, "url", tunnel.LocalURL),
-			Disabled: true,
-		})
-		if tunnel.OnCopy != nil {
-			items = append(items, &mygo.MenuItem{Label: l10n.TRf("nodes.tray.copy", "url", tunnel.LocalURL), Click: func(*mygo.MenuItem, *mygo.Window) { tunnel.OnCopy() }})
+		tunnel := tunnel
+		label := trayTunnelLabel(tunnel)
+		sub := make([]*mygo.MenuItem, 0, 2)
+		if tunnel.OnCopy != nil && tunnel.LocalURL != "" {
+			copyFn := tunnel.OnCopy
+			sub = append(sub, &mygo.MenuItem{
+				Label: l10n.TRf("nodes.tray.copy", "url", tunnel.LocalURL),
+				Click: func(*mygo.MenuItem, *mygo.Window) { copyFn() },
+			})
 		}
 		if tunnel.OnClose != nil {
-			items = append(items, &mygo.MenuItem{Label: l10n.TRf("nodes.tray.close", "model", tunnel.ModelName), Click: func(*mygo.MenuItem, *mygo.Window) { tunnel.OnClose() }})
+			closeFn := tunnel.OnClose
+			sub = append(sub, &mygo.MenuItem{
+				Label: l10n.TR("nodes.tray.close_mapping"),
+				Click: func(*mygo.MenuItem, *mygo.Window) { closeFn() },
+			})
 		}
+		item := &mygo.MenuItem{
+			Icon:     trayMenuDotIcon(trayColorActive),
+			Label:    label,
+			Subtitle: tunnel.LocalURL,
+			Disabled: len(sub) == 0,
+		}
+		if len(sub) > 0 {
+			item.Submenu = sub
+		}
+		items = append(items, item)
 	}
 	return items
+}
+
+func trayTunnelLabel(tunnel TrayTunnelSummary) string {
+	model := strings.TrimSpace(tunnel.ModelName)
+	node := strings.TrimSpace(tunnel.NodeName)
+	if model != "" && node != "" {
+		return l10n.TRf("nodes.tray.label_with_node", "model", model, "node", node)
+	}
+	if model != "" {
+		return model
+	}
+	if node != "" {
+		return node
+	}
+	return strings.TrimSpace(tunnel.LocalURL)
 }
 
 func trayTunnelTooltip(tunnels []TrayTunnelSummary) string {
@@ -61,7 +108,7 @@ func trayTunnelTooltip(tunnels []TrayTunnelSummary) string {
 	}
 	parts := make([]string, 0, len(tunnels))
 	for _, tunnel := range tunnels {
-		parts = append(parts, fmt.Sprintf("%s %s", tunnel.ModelName, tunnel.LocalURL))
+		parts = append(parts, fmt.Sprintf("%s %s", trayTunnelLabel(tunnel), tunnel.LocalURL))
 	}
 	return strings.Join(parts, "\n")
 }

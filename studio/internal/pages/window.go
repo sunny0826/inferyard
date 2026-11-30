@@ -24,12 +24,6 @@ var navigation = []struct {
 	{"reports", "nav.reports", reicon.FileText},
 }
 
-type WindowHooks struct {
-	BindTray        func(win *mygo.Window) func(bool) error
-	MinimizeToTray  func() error
-	OnLocaleChanged func(locale string)
-}
-
 func New(ctx context.Context, service *core.Service, page string, hooks ...WindowHooks) func(core.Event) bool {
 	ctx, cancel := context.WithCancel(ctx)
 	title := "InferYard Studio"
@@ -77,25 +71,7 @@ func New(ctx context.Context, service *core.Service, page string, hooks ...Windo
 	w := shell.Window()
 	s.shell = shell
 	s.win = w
-	if len(hooks) > 0 {
-		s.minimizeToTrayNow = hooks[0].MinimizeToTray
-	}
-	if len(hooks) > 0 && hooks[0].BindTray != nil {
-		s.applyMinimizeToTray = hooks[0].BindTray(w)
-		_ = s.syncMinimizeToTrayIfNeeded()
-	} else {
-		s.appliedMinimizeToTray = initialMinimizeToTray
-	}
-	var localeHook func(string)
-	if len(hooks) > 0 {
-		localeHook = hooks[0].OnLocaleChanged
-	}
-	offLocale := mygo.App.OnLocaleChanged(func(locale string) {
-		if localeHook != nil {
-			localeHook(locale)
-		}
-		go s.refresh(true)
-	})
+	offLocale := s.bindWindowHooks(w, hooks, initialMinimizeToTray)
 	offHide := w.OnHide(func() {
 		if s.openedReport != nil {
 			s.openedReport.releaseSVGStage()

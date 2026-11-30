@@ -75,6 +75,7 @@ type settingsViewState struct {
 	minimizeToTrayWorkerDone              chan struct{}
 	applyMinimizeToTray                   func(bool) error
 	minimizeToTrayNow                     func() error
+	restoreFromTray                       func()
 	persistMinimizeToTray                 func(map[string]json.RawMessage) (core.SettingsResponse, *core.ApiError)
 	keepServicesSaving                    bool
 	keepServicesMu                        sync.Mutex

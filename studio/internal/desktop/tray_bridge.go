@@ -2,30 +2,126 @@ package desktop
 
 import (
 	"context"
+	"net"
+	"net/url"
 	"path/filepath"
+	"strconv"
 	"strings"
 
+	"github.com/egoist/mygo"
 	"inferyard/studio/internal/core"
 )
 
+// TrayBridgeOptions customizes navigation and host side effects for the tray status bridge.
+type TrayBridgeOptions struct {
+	OnNavigate     func(page string)
+	WriteClipboard func(text string)
+	OpenExternal   func(rawURL string) error
+}
+
+func (o TrayBridgeOptions) clipboardWriter() func(string) {
+	if o.WriteClipboard != nil {
+		return o.WriteClipboard
+	}
+	return mygo.Clipboard.WriteText
+}
+
+func (o TrayBridgeOptions) externalOpener() func(string) error {
+	if o.OpenExternal != nil {
+		return o.OpenExternal
+	}
+	return mygo.Shell.OpenExternal
+}
+
+func (o TrayBridgeOptions) navCallback(page string) func() {
+	if o.OnNavigate == nil {
+		return nil
+	}
+	nav := o.OnNavigate
+	return func() { nav(page) }
+}
+
 // ProjectTrayStatus converts core engine snapshots into a stable tray view model.
 func ProjectTrayStatus(engine core.EngineState, services []core.EngineState) TrayEngineStatus {
-	status := TrayEngineStatus{State: TrayEngineIdle}
+	return projectTrayServices(engine, services, 0, nil, TrayBridgeOptions{})
+}
+
+// ProjectTraySnapshot projects the full Studio background state for the tray icon and menu.
+func ProjectTraySnapshot(svc *core.Service, opts TrayBridgeOptions) TrayEngineStatus {
+	if svc == nil {
+		return TrayEngineStatus{State: TrayEngineIdle, Downloads: TrayDownloadSummary{ProgressPct: -1}}
+	}
+	benchmarks := ProjectTrayBenchmarks(svc.RunTasks(), opts.navCallback("benchmarks"))
+	downloads := ProjectTrayDownloads(svc.Downloads(), opts.navCallback("library"))
+	status := projectTrayServices(svc.Engine(), svc.ManagedServices(), benchmarks.ActiveCount(), svc, opts)
+	status.Benchmarks = benchmarks
+	status.Downloads = downloads
+	status.Tunnels = projectTrayTunnelsWithClipboard(svc.Tunnels(), svc.CloseNodeTunnel, opts.clipboardWriter())
+	exited := 0
+	for _, notice := range svc.ExitedServiceNotices() {
+		if !notice.Dismissed {
+			exited++
+		}
+	}
+	if exited > 0 {
+		status.ExitedCount = exited
+		status.OnOpenServices = opts.navCallback("services")
+	}
+	return status
+}
+
+func projectTrayServices(
+	engine core.EngineState,
+	services []core.EngineState,
+	benchmarksActive int,
+	svc *core.Service,
+	opts TrayBridgeOptions,
+) TrayEngineStatus {
+	status := TrayEngineStatus{
+		State:     TrayEngineIdle,
+		Downloads: TrayDownloadSummary{ProgressPct: -1},
+	}
+	writeClipboard := opts.clipboardWriter()
+	openExternal := opts.externalOpener()
+	openServices := opts.navCallback("services")
 	seen := make(map[string]bool)
+
 	for _, snapshot := range append(append([]core.EngineState(nil), services...), engine) {
+		snapshot := snapshot
 		state := projectTrayState(snapshot.State)
 		if state == TrayEngineIdle {
 			continue
 		}
+		copyURL := trayServiceCopyEndpoint(snapshot)
+		webUIURL := trayServiceWebUIURL(snapshot)
+		canStop := (state == TrayEngineRunning || state == TrayEngineOrphaned) && benchmarksActive == 0
 		summary := TrayServiceSummary{
-			ModelName:  trayModelName(snapshot),
-			EngineName: trayEngineName(snapshot),
-			State:      state,
-			Port:       snapshot.Port,
-			Endpoint:   snapshot.Endpoint,
-			LANAccess:  snapshot.LANAccess,
+			ServiceID:    strings.TrimSpace(snapshot.ServiceID),
+			ModelName:    trayModelName(snapshot),
+			EngineName:   trayEngineName(snapshot),
+			State:        state,
+			Port:         snapshot.Port,
+			Endpoint:     snapshot.Endpoint,
+			CopyEndpoint: copyURL,
+			WebUIURL:     webUIURL,
+			LANAccess:    snapshot.LANAccess,
+			CanStop:      canStop,
 		}
-		key := strings.TrimSpace(snapshot.ServiceID)
+		if svc != nil || opts.OnNavigate != nil || opts.WriteClipboard != nil || opts.OpenExternal != nil {
+			if copyURL != "" && writeClipboard != nil {
+				summary.OnCopyEndpoint = func() { writeClipboard(copyURL) }
+			}
+			if webUIURL != "" && openExternal != nil {
+				summary.OnOpenWebUI = func() {
+					go func() { _ = openExternal(webUIURL) }()
+				}
+			}
+			summary.OnViewService = openServices
+			if svc != nil {
+				summary.OnStop = func() { stopTrayServiceAsync(svc, snapshot) }
+			}
+		}
+		key := summary.ServiceID
 		if key == "" {
 			key = summary.ModelName + "\x00" + summary.EngineName + "\x00" + summary.Endpoint
 		}
@@ -44,38 +140,93 @@ func ProjectTrayStatus(engine core.EngineState, services []core.EngineState) Tra
 	return status
 }
 
-func projectTrayState(state string) TrayEngineState {
-	switch state {
-	case "starting":
-		return TrayEngineStarting
-	case "running":
-		return TrayEngineRunning
-	case "stopping":
-		return TrayEngineStopping
-	case "failed":
-		return TrayEngineFailed
-	case "orphaned":
-		return TrayEngineOrphaned
-	default:
-		return TrayEngineIdle
-	}
+func stopTrayServiceAsync(svc *core.Service, snapshot core.EngineState) {
+	go func() {
+		id := strings.TrimSpace(snapshot.ServiceID)
+		if snapshot.State == "orphaned" {
+			if id != "" {
+				_, _ = svc.StopOrphanService(id)
+				return
+			}
+			_, _ = svc.StopOrphanEngine()
+			return
+		}
+		if id != "" {
+			_, _ = svc.StopManagedService(id)
+			return
+		}
+		_, _ = svc.StopEngine()
+	}()
 }
 
-func trayStatePriority(state TrayEngineState) int {
-	switch state {
-	case TrayEngineOrphaned:
-		return 6
-	case TrayEngineFailed:
-		return 5
-	case TrayEngineStarting:
-		return 4
-	case TrayEngineStopping:
-		return 3
-	case TrayEngineRunning:
-		return 2
-	default:
-		return 1
+func trayServiceCopyEndpoint(st core.EngineState) string {
+	raw := strings.TrimSpace(st.Endpoint)
+	if isLocalOrWildcardHTTPURL(raw) {
+		return raw
 	}
+	if st.Port > 0 {
+		host := "127.0.0.1"
+		if st.LANAccess {
+			host = "0.0.0.0"
+		}
+		return "http://" + net.JoinHostPort(host, strconv.Itoa(st.Port))
+	}
+	return ""
+}
+
+func trayServiceWebUIURL(st core.EngineState) string {
+	if st.State != "running" || st.WebUIDisabled || st.Family == "mlx-lm" {
+		return ""
+	}
+	raw := strings.TrimSpace(st.Endpoint)
+	if raw == "" {
+		if st.Port > 0 {
+			return "http://127.0.0.1:" + strconv.Itoa(st.Port)
+		}
+		return ""
+	}
+	if isLoopbackHTTPURL(raw) {
+		return raw
+	}
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil {
+		return ""
+	}
+	if ip := net.ParseIP(u.Hostname()); ip != nil && ip.IsUnspecified() {
+		port := u.Port()
+		if port == "" && st.Port > 0 {
+			port = strconv.Itoa(st.Port)
+		}
+		if port != "" {
+			return u.Scheme + "://" + net.JoinHostPort("127.0.0.1", port)
+		}
+	}
+	return ""
+}
+
+func isLoopbackHTTPURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return false
+	}
+	host := u.Hostname()
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+func isLocalOrWildcardHTTPURL(raw string) bool {
+	if isLoopbackHTTPURL(raw) {
+		return true
+	}
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return false
+	}
+	ip := net.ParseIP(u.Hostname())
+	return ip != nil && ip.IsUnspecified()
 }
 
 func trayModelName(state core.EngineState) string {
@@ -96,15 +247,18 @@ func trayEngineName(state core.EngineState) string {
 	return ""
 }
 
-// StartTrayStatusBridge pushes an initial snapshot and follows engine lifecycle events.
+// StartTrayStatusBridge pushes an initial snapshot and follows background lifecycle events.
 func StartTrayStatusBridge(ctx context.Context, svc *core.Service, tray *TrayController) {
+	StartTrayStatusBridgeWithOptions(ctx, svc, tray, TrayBridgeOptions{})
+}
+
+// StartTrayStatusBridgeWithOptions starts the tray bridge with navigation and host callbacks.
+func StartTrayStatusBridgeWithOptions(ctx context.Context, svc *core.Service, tray *TrayController, opts TrayBridgeOptions) {
 	if svc == nil || tray == nil {
 		return
 	}
 	push := func() {
-		status := ProjectTrayStatus(svc.Engine(), svc.ManagedServices())
-		status.Tunnels = ProjectTrayTunnels(svc.Tunnels(), svc.CloseNodeTunnel)
-		tray.UpdateStatus(status)
+		tray.UpdateStatus(ProjectTraySnapshot(svc, opts))
 	}
 	if svc.Bus == nil {
 		push()
@@ -132,7 +286,16 @@ func StartTrayStatusBridge(ctx context.Context, svc *core.Service, tray *TrayCon
 func trayStatusEvents(events []core.Event) bool {
 	for _, event := range events {
 		switch event.Type {
-		case "engine.state", "services.state", "service.exit", "service.exited", "node.tunnel.updated":
+		case "engine.state",
+			"services.state",
+			"service.exit",
+			"service.exited",
+			"service.exit_notice_cleared",
+			"node.tunnel.updated",
+			"download.state",
+			"download.progress",
+			"run.state",
+			"sync.reset":
 			return true
 		}
 	}

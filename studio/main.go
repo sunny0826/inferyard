@@ -76,25 +76,53 @@ func runMain() (exitCode int) {
 		mygo.App.SetWindowStateStore(windowStates)
 	}
 	runApp(ctx, func() {
-		var tray *desktop.TrayController
+		var (
+			tray        *desktop.TrayController
+			navigate    func(string)
+			requestQuit func()
+		)
 		suppress := pages.New(ctx, service, "", pages.WindowHooks{
 			BindTray: func(win *mygo.Window) func(bool) error {
 				tray = desktop.NewTrayController(desktop.TrayConfig{
 					Window:  win,
-					IconPNG: appIconPNG,
 					ToolTip: win.Title(),
-					Logf:    log.Printf,
+					OnQuit: func() {
+						if requestQuit != nil {
+							requestQuit()
+							return
+						}
+						mygo.App.Quit()
+					},
+					Logf: log.Printf,
 				})
 				return tray.SetEnabled
 			},
 			MinimizeToTray: func() error { return tray.MinimizeToTray() },
+			RestoreFromTray: func() {
+				if tray != nil {
+					tray.RestoreWindow()
+				}
+			},
 			OnLocaleChanged: func(string) {
 				if tray != nil {
 					tray.RefreshLocale()
 				}
 			},
+			BindTrayControls: func(nav func(string), quit func()) {
+				navigate = nav
+				requestQuit = quit
+			},
 		})
-		desktop.StartTrayStatusBridge(ctx, service, tray)
+		desktop.StartTrayStatusBridgeWithOptions(ctx, service, tray, desktop.TrayBridgeOptions{
+			OnNavigate: func(page string) {
+				if tray != nil {
+					tray.RestoreWindow()
+				}
+				if navigate != nil {
+					navigate(page)
+				}
+			},
+		})
 		service.SetUpdateQuitHook(func() { mygo.App.Quit() })
 		service.StartBackgroundUpdateCheck()
 		service.StartBackgroundEngineUpdateCheck()
