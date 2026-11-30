@@ -40,6 +40,7 @@ func unixJoinScript(session PairingSession, version, source, proxy string) (stri
 	fmt.Fprintf(&script, "\"$UV\" tool install --python 3.15 --upgrade %s\n", shellQuote(packageSpec(version)))
 	script.WriteString("TOOL_BIN=$(\"$UV\" tool dir --bin 2>/dev/null || printf '%s/.local/bin' \"$HOME\")\n")
 	script.WriteString("INFERYARD=\"$TOOL_BIN/inferyard\"\n")
+	script.WriteString("export INFERYARD_UV=\"$UV\"\n")
 	var hubFlags strings.Builder
 	for _, addr := range session.CandidateAddrs {
 		fmt.Fprintf(&hubFlags, " --hub %s", shellQuote(addr))
@@ -83,6 +84,7 @@ func windowsJoinScript(session PairingSession, version, source, proxy string) (s
 		script.WriteString(powerShellQuote(addr))
 	}
 	script.WriteString(")\n$HubArgs = foreach ($Hub in $Hubs) { '--hub'; $Hub }\n")
+	script.WriteString("$env:INFERYARD_UV = $Uv\n")
 	fmt.Fprintf(&script, "if ($Inferyard -and (Test-Path $Inferyard)) {\n  & $Inferyard join @HubArgs --code %s --ca-sha256 %s\n} else {\n  & $Uv tool run --from %s inferyard join @HubArgs --code %s --ca-sha256 %s\n}\n",
 		powerShellQuote(session.Code), powerShellQuote(session.CASha256),
 		powerShellQuote(packageSpec(version)), powerShellQuote(session.Code), powerShellQuote(session.CASha256))

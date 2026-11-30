@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import suppress
 from pathlib import Path
 
 from inferyard.contracts import node_protocol as protocol
@@ -41,6 +42,7 @@ class NodeAgent:
         self.tasks: set[asyncio.Task] = set()
         self.tunnels: set[asyncio.Task] = set()
         self.stopping = False
+        self.wake = asyncio.Event()
 
     def _track(self, coroutine, *, tunnel: bool = False) -> asyncio.Task:
         task = asyncio.create_task(coroutine)
@@ -118,7 +120,13 @@ class NodeAgent:
             params = frame.get("params", {})
             if not isinstance(params, dict):
                 raise RPCError("invalid_params", "RPC params must be an object")
-            result = await self.rpc.call(frame["method"], params)
+            try:
+                result = await self.rpc.call(frame["method"], params)
+            except asyncio.CancelledError:
+                upgrade = self.rpc.upgrade_task
+                if frame.get("method") == protocol.METHOD_NODE_CLI_UPGRADE and upgrade:
+                    upgrade.add_done_callback(lambda _t: self._restart_if_upgraded())
+                raise
             response = {"id": request_id, "ok": True, "result": result}
         except RPCError as exc:
             response = {"id": request_id, "ok": False, "error": exc.as_dict()}
@@ -130,10 +138,8 @@ class NodeAgent:
             }
         try:
             await self._send(response)
-            if self.rpc.restart_requested:
-                self.stopping = True
-                if self.writer is not None:
-                    self.writer.close()
+            if frame.get("method") == protocol.METHOD_NODE_CLI_UPGRADE and response["ok"]:
+                self._restart_if_upgraded()
         except ValueError as exc:
             fallback = {
                 "id": request_id,
@@ -146,6 +152,14 @@ class NodeAgent:
                 return
         except (ConnectionError, OSError):
             return
+
+    def _restart_if_upgraded(self) -> None:
+        if not self.rpc.restart_requested:
+            return
+        self.stopping = True
+        self.wake.set()
+        if self.writer is not None:
+            self.writer.close()
 
     def _open_tunnel(self, hub: str, data: dict) -> None:
         try:
@@ -182,7 +196,8 @@ class NodeAgent:
                 if self.stopping:
                     break
                 delay = min(60.0, 0.25 * (2 ** min(attempt, 8)))
-                await asyncio.sleep(delay)
+                with suppress(TimeoutError):
+                    await asyncio.wait_for(self.wake.wait(), delay)
 
     async def close(self, *, stop_services: bool = False) -> None:
         self.stopping = True

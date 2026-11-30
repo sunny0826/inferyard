@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import shutil
 import time
@@ -86,6 +87,16 @@ def _uses_managed_venv(params: dict) -> bool:
     )
 
 
+_BLOCKED_DURING_UPGRADE = frozenset(
+    {
+        protocol.METHOD_NODE_CLI_UPGRADE,
+        protocol.METHOD_NODE_DOWNLOAD_START,
+        protocol.METHOD_JOB_START,
+        protocol.METHOD_SERVICE_START,
+    }
+)
+
+
 class NodeRPC:
     def __init__(
         self, state_dir: Path, supervisor, jobs, downloads: NodeDownloadManager | None = None
@@ -98,6 +109,7 @@ class NodeRPC:
         self.model_roots = ModelRoots(state_dir, self.workspace)
         self.downloads = downloads
         self.restart_requested = False
+        self.upgrade_task: asyncio.Future | None = None
 
     def _download_manager(self) -> NodeDownloadManager:
         if self.downloads is None:
@@ -122,6 +134,8 @@ class NodeRPC:
             raise RPCError("operation_failed", str(exc) or type(exc).__name__) from exc
 
     async def _call(self, method: str, params: dict):
+        if method in _BLOCKED_DURING_UPGRADE and self.upgrade_task and not self.upgrade_task.done():
+            raise RPCError("upgrade_in_progress", "CLI upgrade is in progress on this node")
         if method == protocol.METHOD_NODE_PING:
             return {
                 "ok": True,
@@ -151,9 +165,12 @@ class NodeRPC:
             from inferyard.node.cli_upgrade import upgrade_cli
 
             self._require_idle()
-            result = await asyncio.to_thread(upgrade_cli, params)
-            self.restart_requested = True
-            return result
+            task = asyncio.ensure_future(
+                asyncio.to_thread(upgrade_cli, params, uv_path=self._joined_uv())
+            )
+            task.add_done_callback(self._upgrade_finished)
+            self.upgrade_task = task
+            return await asyncio.shield(task)
         if method == protocol.METHOD_SERVICE_LIST:
             return {"services": self.supervisor.list()}
         if method == protocol.METHOD_SERVICE_START:
@@ -281,10 +298,22 @@ class NodeRPC:
                         item["delete_path"] = str(unit)
         return merged
 
+    def _upgrade_finished(self, task: asyncio.Future) -> None:
+        if not task.cancelled() and task.exception() is None:
+            self.restart_requested = True
+
+    def _joined_uv(self) -> str | None:
+        try:
+            config = json.loads((self.state_dir / "agent_config.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        return config.get("uv_path") if isinstance(config, dict) else None
+
     def _require_idle(self) -> None:
         if getattr(self.jobs, "has_active_jobs", lambda: False)():
             raise RPCError("run_active", "benchmark run is active on this node")
-        if any(r.get("status") in ("starting", "running") for r in self.supervisor.list()):
+        busy = ("starting", "running", "stopping")
+        if any(r.get("status") in busy for r in self.supervisor.list()):
             raise RPCError("run_active", "model service is running on this node")
         if any(d.get("finished_at") is None for d in self._download_manager().list()):
             raise RPCError("run_active", "download is active on this node")

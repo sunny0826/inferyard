@@ -59,7 +59,23 @@ def test_upgrade_refuses_agents_outside_the_uv_tool_env(tmp_path, monkeypatch):
     with pytest.raises(RPCError) as failure:
         cli_upgrade.upgrade_cli({"version": "0.0.28"}, runner=_runner(tmp_path, calls), uv_finder=lambda: "uv")
     assert failure.value.code == "cli_upgrade_unsupported"
-    assert all(cmd[1] != "install" for cmd, _ in calls)
+    assert [cmd for cmd, _ in calls] == [["uv", "tool", "dir"]]
+
+
+def test_upgrade_prefers_the_uv_selected_at_join(tmp_path, monkeypatch):
+    monkeypatch.setattr(sys, "prefix", str(tmp_path / "inferyard"))
+    joined = tmp_path / "bin" / "uv"
+    joined.parent.mkdir()
+    joined.write_text("#!/bin/sh\n", encoding="utf-8")
+    joined.chmod(0o755)
+    calls = []
+    cli_upgrade.upgrade_cli(
+        {"version": "0.0.28"},
+        uv_path=str(joined),
+        runner=_runner(tmp_path, calls),
+        uv_finder=lambda: pytest.fail("must use the joined uv"),
+    )
+    assert {cmd[0] for cmd, _ in calls} == {str(joined)}
 
 
 def test_upgrade_failure_reports_uv_error_and_rejects_bad_input(tmp_path, monkeypatch):
@@ -82,9 +98,12 @@ def test_upgrade_failure_reports_uv_error_and_rejects_bad_input(tmp_path, monkey
             cli_upgrade.upgrade_cli(bad, uv_finder=lambda: "uv")
 
 
-@pytest.mark.parametrize(("supervisor", "jobs"), [(_Supervisor("running"), _Jobs()), (_Supervisor(), _Jobs(True))])
+@pytest.mark.parametrize(
+    ("supervisor", "jobs"),
+    [(_Supervisor("running"), _Jobs()), (_Supervisor("stopping"), _Jobs()), (_Supervisor(), _Jobs(True))],
+)
 def test_upgrade_rpc_rejects_busy_nodes(tmp_path, monkeypatch, supervisor, jobs):
-    monkeypatch.setattr(cli_upgrade, "upgrade_cli", lambda _params: pytest.fail("must not upgrade"))
+    monkeypatch.setattr(cli_upgrade, "upgrade_cli", lambda *_a, **_k: pytest.fail("must not upgrade"))
     rpc = NodeRPC(tmp_path, supervisor, jobs)
     with pytest.raises(RPCError) as busy:
         asyncio.run(rpc.call("node.cli_upgrade", {"version": "0.0.28"}))
@@ -94,7 +113,9 @@ def test_upgrade_rpc_rejects_busy_nodes(tmp_path, monkeypatch, supervisor, jobs)
 
 def test_agent_stops_after_answering_a_successful_upgrade(tmp_path, monkeypatch):
     monkeypatch.setattr("inferyard.node.agent.load_config", lambda _: {"hub_addrs": ["localhost:1"]})
-    monkeypatch.setattr(cli_upgrade, "upgrade_cli", lambda params: {"state": "restarting", "version": params["version"]})
+    monkeypatch.setattr(
+        cli_upgrade, "upgrade_cli", lambda params, **_k: {"state": "restarting", "version": params["version"]}
+    )
 
     class Writer:
         def __init__(self):
@@ -138,3 +159,60 @@ def test_agent_run_reexecs_itself_only_after_upgrade(tmp_path, monkeypatch, rest
     request = CommandRequest("agent run", state_dir=tmp_path)
     dispatcher.execute(request)
     assert execs == ([(sys.executable, [sys.executable, "-m", "inferyard", "agent", "run"])] if restart else [])
+
+
+def _blocking_upgrade(monkeypatch, release):
+    def upgrade(params, **_kwargs):
+        release.wait(5)
+        return {"state": "restarting", "version": params["version"]}
+
+    monkeypatch.setattr(cli_upgrade, "upgrade_cli", upgrade)
+
+
+@pytest.mark.parametrize("method", ["node.download_start", "job.start", "service.start", "node.cli_upgrade"])
+def test_upgrade_in_progress_blocks_new_work(tmp_path, monkeypatch, method):
+    import threading
+
+    release = threading.Event()
+    _blocking_upgrade(monkeypatch, release)
+
+    async def run():
+        rpc = NodeRPC(tmp_path, _Supervisor(), _Jobs())
+        upgrade = asyncio.ensure_future(rpc.call("node.cli_upgrade", {"version": "0.0.28"}))
+        await asyncio.sleep(0.05)
+        try:
+            with pytest.raises(RPCError) as blocked:
+                await rpc.call(method, {"version": "0.0.28"})
+            assert blocked.value.code == "upgrade_in_progress"
+        finally:
+            release.set()
+            assert (await upgrade)["state"] == "restarting"
+        assert rpc.restart_requested
+
+    asyncio.run(run())
+
+
+def test_agent_restarts_when_upgrade_finishes_after_disconnect(tmp_path, monkeypatch):
+    import threading
+
+    monkeypatch.setattr("inferyard.node.agent.load_config", lambda _: {"hub_addrs": ["localhost:1"]})
+    release = threading.Event()
+    _blocking_upgrade(monkeypatch, release)
+
+    async def run():
+        agent = NodeAgent(tmp_path)
+        try:
+            answer = asyncio.ensure_future(
+                agent._answer({"id": "1", "method": "node.cli_upgrade", "params": {"version": "0.0.28"}})
+            )
+            await asyncio.sleep(0.05)
+            answer.cancel()
+            await asyncio.gather(answer, return_exceptions=True)
+            assert not agent.stopping
+            release.set()
+            await asyncio.wait_for(agent.wake.wait(), 5)
+            assert agent.stopping and agent.rpc.restart_requested
+        finally:
+            await agent.close()
+
+    asyncio.run(run())

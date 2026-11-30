@@ -15,7 +15,9 @@ from inferyard.provisioning.preparation_io import PreparationError
 _VERSION = re.compile(r"[0-9][0-9A-Za-z.+!-]{0,63}\Z")
 
 
-def upgrade_cli(params: dict, *, runner=subprocess.run, uv_finder=find_uv) -> dict:
+def upgrade_cli(
+    params: dict, *, uv_path: str | None = None, runner=subprocess.run, uv_finder=find_uv
+) -> dict:
     from inferyard.node.rpc import RPCError
 
     version = params.get("version")
@@ -30,7 +32,8 @@ def upgrade_cli(params: dict, *, runner=subprocess.run, uv_finder=find_uv) -> di
         proxy = validate_proxy_origin(params.get("proxy_origin"))
     except PreparationError as exc:
         raise ValueError(exc.reason) from exc
-    uv = uv_finder()
+    joined = Path(uv_path) if uv_path else None
+    uv = str(joined) if joined and joined.is_file() and os.access(joined, os.X_OK) else uv_finder()
     if not uv:
         raise RPCError("cli_upgrade_failed", "uv_not_found")
     env = os.environ.copy()

@@ -116,6 +116,9 @@ def save_pairing(
         "autostart_mode": autostart_mode,
         "allowed_tunnel_ports": [],
     }
+    uv_path = os.environ.get("INFERYARD_UV", "")
+    if os.path.isabs(uv_path):
+        config["uv_path"] = uv_path
     try:
         _write_private(root / "ca.pem", response["ca_cert_pem"].encode("utf-8"))
         _write_private(root / "client.pem", response["client_cert_pem"].encode("utf-8"))
