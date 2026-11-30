@@ -34,8 +34,14 @@ func TestRegistryScanIncompleteSeparatesUnknownFromEmpty(t *testing.T) {
 	if ProjectNodeRegistry(NodeSnapshot{AssetsSnapshot: AssetsState{Parsed: &inferyard.AssetScan{}}}).ScanIncomplete {
 		t.Fatal("remote node with an empty scan must be complete")
 	}
-	failed := NodeSnapshot{AssetsSnapshot: AssetsState{Snapshot: json.RawMessage(`{"definition":"asset-scan.v1","models":[],"engines":[]}`), AssetsError: Err("remote_rpc_failed")}}
-	if !ProjectNodeRegistry(failed).ScanIncomplete {
-		t.Fatal("remote node whose latest scan failed must be incomplete")
+	cached := json.RawMessage(`{"definition":"asset-scan.v1","models":[],"engines":[],"model_requests_sent":0}`)
+	if _, err := inferyard.ParseAssetScan(cached); err != nil {
+		t.Fatalf("fixture snapshot must parse: %v", err)
+	}
+	if ProjectNodeRegistry(NodeSnapshot{AssetsSnapshot: AssetsState{Snapshot: cached}}).ScanIncomplete {
+		t.Fatal("remote node with a cached successful scan must be complete")
+	}
+	if !ProjectNodeRegistry(NodeSnapshot{AssetsSnapshot: AssetsState{Snapshot: cached, AssetsError: Err("remote_rpc_failed")}}).ScanIncomplete {
+		t.Fatal("remote node whose latest refresh failed must be incomplete")
 	}
 }
