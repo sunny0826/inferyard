@@ -49,6 +49,27 @@ func (s *viewState) syncSavedProxy(patch map[string]json.RawMessage, submitted s
 	}
 }
 
+func (s *viewState) saveProxySettings(c *ui.Context) {
+	if !s.canSaveProxy() {
+		return
+	}
+	trimmed := strings.TrimSpace(s.downloadProxy)
+	var value any
+	if trimmed != "" {
+		value = strings.TrimRight(trimmed, "/")
+	}
+	patch := map[string]json.RawMessage{}
+	patch["download_proxy"], _ = json.Marshal(value)
+	if s.simulate(previewSettings{patch: patch}) {
+		return
+	}
+	submitted := s.settingsDraft()
+	savedMsg := tr(c, "settings.proxy.saved")
+	s.workAs("save-proxy", func() (string, *core.ApiError) {
+		return s.persistSettings(patch, submitted, savedMsg)
+	})
+}
+
 func (s *viewState) proxySettingsView(c *ui.Context) {
 	loc := contextLocale(c)
 	settingsFormSection(c, settingsFormOptions{
@@ -56,27 +77,15 @@ func (s *viewState) proxySettingsView(c *ui.Context) {
 		Description: tr(c, "settings.proxy.description"),
 		Dirty:       s.proxyEdited(),
 		Fields: func() {
-			field(c, tr(c, "settings.proxy.url_label"), &s.downloadProxy).
+			fieldWithSubmit(c, tr(c, "settings.proxy.url_label"), &s.downloadProxy, func() {
+				s.saveProxySettings(c)
+			}).
 				Placeholder("http://127.0.0.1:7890").
 				Error(downloadProxyErrorFor(loc, s.downloadProxy))
 		},
 		Actions: func() {
 			if primaryActionButton(c, tr(c, "settings.proxy.save"), s.actionBusy("save-proxy")).Disabled(!s.canSaveProxy()).Clicked() {
-				trimmed := strings.TrimSpace(s.downloadProxy)
-				var value any
-				if trimmed != "" {
-					value = strings.TrimRight(trimmed, "/")
-				}
-				patch := map[string]json.RawMessage{}
-				patch["download_proxy"], _ = json.Marshal(value)
-				if s.simulate(previewSettings{patch: patch}) {
-					return
-				}
-				submitted := s.settingsDraft()
-				savedMsg := tr(c, "settings.proxy.saved")
-				s.workAs("save-proxy", func() (string, *core.ApiError) {
-					return s.persistSettings(patch, submitted, savedMsg)
-				})
+				s.saveProxySettings(c)
 			}
 			button(c, tr(c, "settings.proxy.clear")).Disabled(s.busy || (strings.TrimSpace(s.downloadProxy) == "" && s.settings.Settings.DownloadProxy == nil)).OnClick(func() {
 				s.downloadProxy = ""

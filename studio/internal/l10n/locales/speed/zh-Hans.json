@@ -18,7 +18,7 @@
   "speed.block.preflight": "请先完成工作区设备检查。",
   "speed.block.prev_task": "正在结束上一任务，请等待完成。",
   "speed.block.running": "已有任务尚未结束，请等待完成或取消后再开始。",
-  "speed.block.unverified": "所选引擎尚未通过核验，请在任务页的「引擎」下拉中重新选择。",
+  "speed.block.unverified": "所选引擎尚未通过核验，请在测评页的「引擎」下拉中重新选择。",
   "speed.cancel.confirm": "确认取消专项测评",
   "speed.cancel.label": "取消专项测评",
   "speed.cancel.prompt": "取消本次专项测评？已完成记录将保留，但不形成完整汇总。",

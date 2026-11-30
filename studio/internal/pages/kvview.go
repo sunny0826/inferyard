@@ -116,5 +116,5 @@ func kvValue(c *ui.Context, key string, value any) string {
 			}
 		}
 	}
-	return displayValue(fmt.Sprint(value))
+	return fmt.Sprint(value)
 }

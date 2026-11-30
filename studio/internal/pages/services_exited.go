@@ -345,6 +345,9 @@ func (s *viewState) recentServicesSection(c *ui.Context) {
 		budget := s.checkMemoryBudget(preset.Model, preset.Engine, ctxSize, preset.GPULayers)
 		memBlocked := budget.Known && !budget.Enough
 		cardEl, innerR := compactCard(c, ui.Column(c.Key("recent-svc-"+preset.Model+"-"+preset.Engine)).FillWidth().Gap(t.Density.Tight), t.Density.Stack)
+		if s.serviceParams.open && s.serviceParams.mode == serviceParamsModePreset && s.serviceParams.model == preset.Model && s.serviceParams.engine == preset.Engine {
+			cardEl.Border(1.5, t.Color.Accent)
+		}
 		cardEl.Children(func() {
 			ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 				modelIconBox(c, s.modelIconHint(preset.Model), 30, innerR)

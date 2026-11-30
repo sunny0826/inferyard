@@ -2,6 +2,7 @@ package pages
 
 import (
 	"fmt"
+	"runtime"
 	"strings"
 	"time"
 
@@ -75,9 +76,10 @@ func aboutInfoRows(locale string, info core.BuildInfo) []aboutInfoRow {
 
 func formatAboutCopyText(locale string, info core.BuildInfo) string {
 	rows := aboutInfoRows(locale, info)
-	lines := make([]string, len(rows))
-	for i, row := range rows {
-		lines[i] = fmt.Sprintf("%s: %s", row.label, row.value)
+	lines := make([]string, 0, len(rows)+1)
+	lines = append(lines, fmt.Sprintf("InferYard Studio (%s/%s)", runtime.GOOS, runtime.GOARCH))
+	for _, row := range rows {
+		lines = append(lines, fmt.Sprintf("%s: %s", row.label, row.value))
 	}
 	return strings.Join(lines, "\n")
 }

@@ -71,6 +71,16 @@ func studioSelect[T comparable](c *ui.Context, selected *T) *studioSelectParts[T
 // studioUnderlineTabs renders an accent-underlined tab strip using cached layout bounds
 // during exit transitions so closing a parent Dialog or Drawer never reads an expired Element.
 func studioUnderlineTabs(c *ui.Context, selected *int, labels ...string) ui.TabsParts {
+	return studioUnderlineTabsWithReclick(c, selected, nil, labels...)
+}
+
+func (s *viewState) pageUnderlineTabs(c *ui.Context, selected *int, labels ...string) ui.TabsParts {
+	return studioUnderlineTabsWithReclick(c, selected, func() {
+		s.pageScroll().ScrollTo(0, 0, ui.Animation{})
+	}, labels...)
+}
+
+func studioUnderlineTabsWithReclick(c *ui.Context, selected *int, onActiveClick func(), labels ...string) ui.TabsParts {
 	theme := c.Theme()
 	t := tokens(c)
 	tabs := ui.TabsBase(c, selected, len(labels))
@@ -80,6 +90,9 @@ func studioUnderlineTabs(c *ui.Context, selected *int, labels ...string) ui.Tabs
 		for i, label := range labels {
 			tab := tabs.Tab(i).Padding(theme.Space(2), theme.Space(3)).FocusRing(false)
 			on := i == *selected
+			if on && onActiveClick != nil && tab.Clicked() {
+				onActiveClick()
+			}
 			fg := t.Color.FgSecondary
 			if on {
 				fg = t.Color.FgPrimary
@@ -160,6 +173,10 @@ func labeledSwitchRow(c *ui.Context, label, description, switchLabel string, on 
 }
 
 func monoField(c *ui.Context, label, description, placeholder, errMsg string, value *string) ui.Element {
+	return monoFieldWithSubmit(c, label, description, placeholder, errMsg, value, nil)
+}
+
+func monoFieldWithSubmit(c *ui.Context, label, description, placeholder, errMsg string, value *string, onSubmit func()) ui.Element {
 	return validatedField(c, validatedFieldOptions{
 		Label:       label,
 		Description: description,
@@ -168,6 +185,9 @@ func monoField(c *ui.Context, label, description, placeholder, errMsg string, va
 			el := studioTextBox(c, value).FillWidth()
 			if placeholder != "" {
 				el.Placeholder(placeholder)
+			}
+			if onSubmit != nil && el.Submitted() {
+				onSubmit()
 			}
 		},
 	})

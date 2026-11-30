@@ -85,8 +85,8 @@ func (s *viewState) libraryHeaderRow(c *ui.Context, isRemote bool, node core.Nod
 			outlineIconButton(c, reicon.Eye, tr(c, "nodes.action.config")).
 				OnClick(func() { s.openNodeConfig(node.Record.NodeID) })
 		} else {
-			refreshIconButton(c, tr(c, "models.action.rescan"), reg.Refreshing).
-				Disabled(s.busy || reg.Refreshing).OnClick(s.refreshAssetsAction)
+			refreshIconButton(c, tr(c, "models.action.rescan"), reg.Refreshing || s.refreshing).
+				Disabled(s.busy || reg.Refreshing || s.refreshing).OnClick(s.refreshAssetsAction)
 			outlineIconButton(c, reicon.Settings, tr(c, "downloads.page.settings")).OnClick(func() { s.openGeneralSettings() })
 		}
 	})
@@ -459,7 +459,8 @@ func (s *viewState) installedRemoteEngineRow(c *ui.Context, node core.NodeSnapsh
 				}
 				s.renderEngineUpdateBadge(c, eng)
 			})
-			ui.Text(c, eng.Path).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine().TruncateMiddle()
+			pathEl := ui.Text(c, eng.Path).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine().TruncateMiddle()
+			studioTooltipIfTruncated(c, pathEl, eng.Path, eng.Path, t.Type.Caption, false)
 		})
 		studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row), func() {
 			s.renderEngineUpdateAction(c, eng)

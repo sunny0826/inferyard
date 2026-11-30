@@ -4,6 +4,7 @@ import (
 	"strconv"
 
 	"github.com/egoist/mygo/ui"
+	"inferyard/studio/internal/core"
 )
 
 func (s *viewState) serviceParamsDrawer(c *ui.Context) {
@@ -20,7 +21,13 @@ func (s *viewState) serviceParamsDrawer(c *ui.Context) {
 	}, func(_ ui.Element) {
 		t := tokens(c)
 		st := &s.serviceParams
-		ui.Scroll(c.Key("service-params-scroll")).Grow(1).FillWidth().Children(func() {
+		var req core.StandaloneStartRequest
+		var valid, canStart bool
+		startLabel := tr(c, "services.params.action.start")
+		if st.mode == serviceParamsModeRunning {
+			startLabel = tr(c, "services.params.action.save_restart")
+		}
+		ui.Scroll(c.Key("service-params-scroll")).Grow(1).MinHeight(0).FillWidth().Children(func() {
 			ui.Column(c).FillWidth().Gap(t.Density.CardGap).Children(func() {
 				modelOpts := s.availableModelSelectOptions()
 				if st.mode == serviceParamsModeNew {
@@ -100,7 +107,8 @@ func (s *viewState) serviceParamsDrawer(c *ui.Context) {
 					field(c, tr(c, "models.serve.drawer.context_custom_label"), &st.customContext)
 				}
 
-				req, validationErr := s.parseServiceParamsRequest(modelAsset, hasModel)
+				var validationErr string
+				req, validationErr = s.parseServiceParamsRequest(modelAsset, hasModel)
 				budgetCtx := req.ContextSize
 				if budgetCtx <= 0 {
 					budgetCtx = 8192
@@ -135,32 +143,28 @@ func (s *viewState) serviceParamsDrawer(c *ui.Context) {
 				}
 
 				memEnough := !budget.Known || budget.Enough
-				valid := validationErr == "" && hasModel && st.model != "" && st.engine != "" && len(engineOpts) > 0 && hasSelectOption(engineOpts, st.engine)
-				canStart := valid && memEnough && memErr == "" && !s.standalone.isPreparing(st.model) && s.activeCanLaunchService()
-				startLabel := tr(c, "services.params.action.start")
-				if st.mode == serviceParamsModeRunning {
-					startLabel = tr(c, "services.params.action.save_restart")
-				}
-
-				ui.Row(c).FillWidth().Wrap().Justify(ui.End).Gap(t.Density.Row).Children(func() {
-					if outlineButton(c, tr(c, "services.params.action.cancel")).Clicked() {
-						st.open = false
-					}
-					if outlineButton(c, tr(c, "services.params.action.save_only")).Disabled(!valid).Clicked() {
-						if s.saveServicePresetFromRequest(req) {
-							st.open = false
-						}
-					}
-					if primaryButton(c, startLabel).Disabled(!canStart).Clicked() {
-						st.saveError = ""
-						restartID := ""
-						if st.mode == serviceParamsModeRunning {
-							restartID = st.serviceID
-						}
-						s.launchOrRestartService(req, restartID)
-					}
-				})
+				valid = validationErr == "" && hasModel && st.model != "" && st.engine != "" && len(engineOpts) > 0 && hasSelectOption(engineOpts, st.engine)
+				canStart = valid && memEnough && memErr == "" && !s.standalone.isPreparing(st.model) && s.activeCanLaunchService()
 			})
+		})
+		ui.Box(c).FillWidth().Height(1).Shrink(0).Background(t.Color.BorderSubtle)
+		ui.Row(c).FillWidth().Shrink(0).Wrap().Justify(ui.End).Gap(t.Density.Row).Children(func() {
+			if outlineButton(c, tr(c, "services.params.action.cancel")).Clicked() {
+				st.open = false
+			}
+			if outlineButton(c, tr(c, "services.params.action.save_only")).Disabled(!valid).Clicked() {
+				if s.saveServicePresetFromRequest(req) {
+					st.open = false
+				}
+			}
+			if primaryButton(c, startLabel).Disabled(!canStart).Clicked() {
+				st.saveError = ""
+				restartID := ""
+				if st.mode == serviceParamsModeRunning {
+					restartID = st.serviceID
+				}
+				s.launchOrRestartService(req, restartID)
+			}
 		})
 	})
 }

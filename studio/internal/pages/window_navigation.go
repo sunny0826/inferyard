@@ -88,6 +88,7 @@ func (s *viewState) resetActivePage(resolved string) {
 	switch resolved {
 	case "benchmarks":
 		s.detailID = ""
+		s.detailCaseID = ""
 		s.benchmarksTab = benchmarksTabTasks
 		s.historyFromFlow = false
 		s.historyDetailPath = ""
@@ -97,9 +98,14 @@ func (s *viewState) resetActivePage(resolved string) {
 		if s.speed != nil {
 			s.speed.opened = nil
 		}
+		if s.reportDialogOpen && s.reportChoices.Len() == 0 {
+			s.reportDialogOpen = false
+		}
 	case "reports":
 		s.historyDetailPath = ""
 		s.nodes.compareOpen = false
+		s.nodes.comparePickerOpen = false
+		s.nodes.reportSyncOpen = false
 		if s.openedReport != nil {
 			s.closeOpenedReport()
 			s.reportsTab = reportsTabList
@@ -107,6 +113,25 @@ func (s *viewState) resetActivePage(resolved string) {
 		if s.speed != nil {
 			s.speed.opened = nil
 		}
+		if s.reportDialogOpen && s.reportChoices.Len() == 0 {
+			s.reportDialogOpen = false
+		}
+	case "services":
+		s.serviceParams.open = false
+		s.serviceUsage.open = false
+		s.extCheckDialog.open = false
+	case "library":
+		s.standalone.drawerOpen = false
+		if s.downloadsUI != nil {
+			s.downloadsUI.modelDrawerOpen = false
+			s.downloadsUI.engineDrawerOpen = false
+		}
+		s.nodes.remoteModelDetails = ""
+		s.nodes.remoteEngineDetails = ""
+		s.libraryHwExpanded = false
+		s.nodes.hwExpanded = false
+	case "settings":
+		s.settingsTab = settingsTabGeneral
 	}
 	s.pageScroll().ScrollTo(0, 0, ui.Animation{})
 }
@@ -194,6 +219,9 @@ func (s *viewState) sidebarSettingsIcon(c *ui.Context) {
 		Role(ui.RoleButton).Focusable().Label(label)
 	if active {
 		btn.Background(t.Color.AccentSelection)
+	} else if btn.Pressed() {
+		btn.Background(t.Color.SurfacePressed)
+		fg = t.Color.FgPrimary
 	} else if btn.Hovered() {
 		btn.Background(t.Color.SurfaceHover)
 		fg = t.Color.FgPrimary
@@ -229,8 +257,12 @@ func (s *viewState) sidebarNavRow(c *ui.Context, id, label string, icon func() *
 			Role(ui.RoleButton).Focusable().Label(label)
 		if active {
 			row.Background(t.Color.AccentSelection)
+		} else if row.Pressed() {
+			row.Background(t.Color.SurfacePressed)
+			fg = t.Color.FgPrimary
 		} else if row.Hovered() {
 			row.Background(t.Color.SurfaceHover)
+			fg = t.Color.FgPrimary
 		}
 		if row.Clicked() {
 			onSelect()
@@ -247,15 +279,20 @@ func (s *viewState) sidebarNavRow(c *ui.Context, id, label string, icon func() *
 		return
 	}
 	row := ui.Row(c.Key("nav-"+id)).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight).
-		Padding(t.Density.Inset, t.Density.Row).Radius(t.Radius.Control)
-	if active {
-		row.Background(t.Color.AccentSelection)
-	} else if row.Hovered() {
-		row.Background(t.Color.SurfaceHover)
-	}
+		Padding(0, t.Density.Row, 0, 0).Radius(t.Radius.Control)
 	row.Children(func() {
-		btn := ui.Row(c.Key("nav-btn-" + id)).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).
+		btn := ui.Row(c.Key("nav-btn-"+id)).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).
+			Padding(t.Density.Inset, t.Density.Tight, t.Density.Inset, t.Density.Row).Radius(t.Radius.Control).
 			Role(ui.RoleButton).Focusable().Label(label)
+		if active {
+			row.Background(t.Color.AccentSelection)
+		} else if btn.Pressed() {
+			row.Background(t.Color.SurfacePressed)
+			fg = t.Color.FgPrimary
+		} else if btn.Hovered() {
+			row.Background(t.Color.SurfaceHover)
+			fg = t.Color.FgPrimary
+		}
 		if btn.Clicked() {
 			onSelect()
 		}

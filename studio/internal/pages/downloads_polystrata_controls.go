@@ -113,14 +113,17 @@ func (s *viewState) polystrataInstallLogSection(c *ui.Context, taskID, logPath s
 			labelText = tr(c, "downloads.polystrata.log.hide")
 		}
 		toggle := ui.ButtonBase(c).AlignSelf(ui.Start).
+			MinHeight(24).
 			Padding(t.Density.Hairline, t.Density.Tight).
 			Radius(t.Radius.XS).
 			Label(tr(c, "downloads.polystrata.log.view"))
 		fg := t.Color.FgTertiary
-		if *open || toggle.Hovered() {
+		if *open || toggle.Pressed() || toggle.Hovered() {
 			fg = t.Color.FgSecondary
 		}
-		if toggle.Hovered() {
+		if toggle.Pressed() {
+			toggle.Background(t.Color.SurfacePressed)
+		} else if toggle.Hovered() {
 			toggle.Background(t.Color.SurfaceHover)
 		}
 		toggle.Children(func() {
@@ -152,9 +155,12 @@ func (s *viewState) polystrataInstallLogSection(c *ui.Context, taskID, logPath s
 				}
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
 					ui.Text(c, filepath.Base(logPath)).FontSize(max(11, t.Type.Caption-1)).TextColor(t.Color.FgTertiary).SingleLine()
-					copyBtn := ui.ButtonBase(c).Padding(t.Density.Hairline, t.Density.Tight).Radius(t.Radius.XS).Label(tr(c, "downloads.polystrata.log.copy_label"))
+					copyBtn := ui.ButtonBase(c).MinHeight(24).Padding(t.Density.Hairline, t.Density.Tight).Radius(t.Radius.XS).Label(tr(c, "downloads.polystrata.log.copy_label"))
 					copyFg := t.Color.FgTertiary
-					if copyBtn.Hovered() {
+					if copyBtn.Pressed() {
+						copyFg = t.Color.FgSecondary
+						copyBtn.Background(t.Color.SurfacePressed)
+					} else if copyBtn.Hovered() {
 						copyFg = t.Color.FgSecondary
 						copyBtn.Background(t.Color.SurfaceHover)
 					}

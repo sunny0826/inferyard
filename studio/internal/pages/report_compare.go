@@ -92,10 +92,12 @@ func compareHeaderStrip(c *ui.Context, titleEl func(), leftHeader, rightHeader s
 	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Stack).Children(func() {
 		ui.Box(c).Grow(1).MinWidth(0).Children(titleEl)
 		ui.Box(c).Width(colW).Shrink(0).AlignItems(ui.End).Children(func() {
-			ui.Text(c, leftHeader).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).MaxWidth(colW).SingleLine().TruncateMiddle()
+			el := ui.Text(c, leftHeader).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).MaxWidth(colW).SingleLine().TruncateMiddle()
+			studioTooltipIfTruncated(c, el, leftHeader, leftHeader, t.Type.Caption, true)
 		})
 		ui.Box(c).Width(colW).Shrink(0).AlignItems(ui.End).Children(func() {
-			ui.Text(c, rightHeader).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).MaxWidth(colW).SingleLine().TruncateMiddle()
+			el := ui.Text(c, rightHeader).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).MaxWidth(colW).SingleLine().TruncateMiddle()
+			studioTooltipIfTruncated(c, el, rightHeader, rightHeader, t.Type.Caption, true)
 		})
 	})
 }
@@ -137,7 +139,8 @@ func (s *viewState) compareRunCard(c *ui.Context, run core.ReportCompareRun, lef
 		compareHeaderStrip(c, func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Row).MinWidth(0).Children(func() {
 				modelIconBox(c, s.modelIconHint(run.Model), 28, t.Radius.Inset)
-				ui.Text(c, run.Model).Bold().FontSize(t.Type.CardTitle).MinWidth(0).SingleLine().TruncateMiddle()
+				modelEl := ui.Text(c, run.Model).Bold().FontSize(t.Type.CardTitle).MinWidth(0).SingleLine().TruncateMiddle()
+				studioTooltipIfTruncated(c, modelEl, run.Model, run.Model, t.Type.CardTitle, true)
 			})
 		}, leftHeader, rightHeader)
 		rightRatio := compareMissing
@@ -172,8 +175,11 @@ func compareMetricRow(c *ui.Context, label, left, right string) {
 		if val == compareMissing {
 			col = t.Color.FgTertiary
 		}
-		ui.Text(c, val).FontSize(t.Type.Body).FontFeatures("tnum").TextColor(col).
+		el := ui.Text(c, val).FontSize(t.Type.Body).FontFeatures("tnum").TextColor(col).
 			MaxWidth(colW).SingleLine().TruncateMiddle().Selectable()
+		if val != compareMissing {
+			studioTooltipIfTruncated(c, el, val, val, t.Type.Body, false)
+		}
 	}
 	compareThreeColRow(c,
 		func() { ui.Text(c, label).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).SingleLine() },
@@ -200,20 +206,29 @@ func (s *viewState) compareCasesCard(c *ui.Context, cases []core.ReportCompareCa
 			leftVal := compareRequestSummaryFor(c, item.Left)
 			rightVal := compareRequestSummaryFor(c, item.Right)
 			compareThreeColRow(c,
-				func() { ui.Text(c, item.CaseID).FontSize(t.Type.Caption).FontFeatures("tnum").SingleLine() },
+				func() {
+					caseEl := ui.Text(c, item.CaseID).FontSize(t.Type.Caption).FontFeatures("tnum").SingleLine().TruncateMiddle()
+					studioTooltipIfTruncated(c, caseEl, item.CaseID, item.CaseID, t.Type.Caption, false)
+				},
 				func() {
 					col := t.Color.FgPrimary
 					if leftVal == compareMissing {
 						col = t.Color.FgTertiary
 					}
-					ui.Text(c, leftVal).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(col).MaxWidth(colW).SingleLine()
+					el := ui.Text(c, leftVal).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(col).MaxWidth(colW).SingleLine().TruncateMiddle()
+					if leftVal != compareMissing {
+						studioTooltipIfTruncated(c, el, leftVal, leftVal, t.Type.Caption, false)
+					}
 				},
 				func() {
 					col := t.Color.FgPrimary
 					if rightVal == compareMissing {
 						col = t.Color.FgTertiary
 					}
-					ui.Text(c, rightVal).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(col).MaxWidth(colW).SingleLine()
+					el := ui.Text(c, rightVal).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(col).MaxWidth(colW).SingleLine().TruncateMiddle()
+					if rightVal != compareMissing {
+						studioTooltipIfTruncated(c, el, rightVal, rightVal, t.Type.Caption, false)
+					}
 				},
 			)
 		}

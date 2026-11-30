@@ -145,14 +145,12 @@ func (s *viewState) nodeSwitcher(c *ui.Context) {
 	ui.Column(c).FillWidth().MinWidth(0).Gap(t.Density.Hairline).Children(func() {
 		studioTooltipGroup(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Padding(0, t.Density.Tight).Gap(t.Density.Tight), func() {
 			ui.Text(c, tr(c, "nodes.switcher.label")).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).Grow(1).MinWidth(0).SingleLine()
-			cfgBtn := iconButton(c, reicon.Eye, tr(c, "nodes.action.config_current"), components.IconButtonCompact).Size(22, 22).Padding(0)
-			studioTooltip(c, cfgBtn, tr(c, "nodes.action.config_current"))
+			cfgBtn := iconButton(c, reicon.Eye, tr(c, "nodes.action.config_current"), components.IconButtonCompact).Size(24, 24).Padding(0)
 			if cfgBtn.Clicked() {
 				s.nodes.switcherOpen = false
 				s.openNodeConfig(active.Record.NodeID)
 			}
-			addBtn := iconButton(c, reicon.Plus, tr(c, "nodes.dialog.title"), components.IconButtonCompact).Size(22, 22).Padding(0)
-			studioTooltip(c, addBtn, tr(c, "nodes.dialog.title"))
+			addBtn := iconButton(c, reicon.Plus, tr(c, "nodes.dialog.title"), components.IconButtonCompact).Size(24, 24).Padding(0)
 			if addBtn.Clicked() {
 				s.nodes.switcherOpen = false
 				s.openAddNodeDialog()
@@ -163,7 +161,9 @@ func (s *viewState) nodeSwitcher(c *ui.Context) {
 			Padding(t.Density.Row, t.Density.Stack).Radius(t.Radius.Control).
 			Background(t.Color.Surface).Border(1, t.Color.BorderDefault).
 			Role(ui.RoleButton).Focusable().Label(tr(c, "nodes.switcher.list_aria"))
-		if trigger.Hovered() || s.nodes.switcherOpen {
+		if trigger.Pressed() {
+			trigger.Background(t.Color.SurfacePressed).Border(1, t.Color.BorderStrong)
+		} else if trigger.Hovered() || s.nodes.switcherOpen {
 			trigger.Border(1, t.Color.BorderStrong)
 		}
 		if trigger.Clicked() {
@@ -229,7 +229,9 @@ func (s *viewState) renderNodeSwitcherPopoverBody(c *ui.Context, nodes []core.No
 		addRow := ui.Row(c.Key("popover-add-node")).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
 			Padding(t.Density.Inset, t.Density.Row).Radius(t.Radius.Control).
 			Role(ui.RoleButton).Focusable().Label(tr(c, "nodes.switcher.add"))
-		if addRow.Hovered() {
+		if addRow.Pressed() {
+			addRow.Background(t.Color.SurfacePressed)
+		} else if addRow.Hovered() {
 			addRow.Background(t.Color.SurfaceHover)
 		}
 		if addRow.Clicked() {
@@ -274,15 +276,19 @@ func (s *viewState) renderNodeSwitcherRow(c *ui.Context, node core.NodeSnapshot,
 	}
 
 	row := ui.Row(c.Key("switcher-row-"+nodeID)).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight).
-		Padding(t.Density.Inset, t.Density.Row).Radius(t.Radius.Control)
-	if selected {
-		row.Background(t.Color.AccentSelection)
-	} else if row.Hovered() {
-		row.Background(t.Color.SurfaceHover)
-	}
+		Padding(0, t.Density.Row, 0, 0).Radius(t.Radius.Control)
 	row.Children(func() {
-		selectBtn := ui.Column(c.Key("switcher-sel-" + nodeID)).Grow(1).MinWidth(0).Gap(2).
+		selectBtn := ui.Column(c.Key("switcher-sel-"+nodeID)).Grow(1).MinWidth(0).Gap(2).
+			Padding(t.Density.Inset, t.Density.Tight, t.Density.Inset, t.Density.Row).
+			Radius(t.Radius.Control).FocusRingOffset(-2).
 			Role(ui.RoleButton).Focusable().Label(tr(c, "nodes.action.switch") + " · " + name)
+		if selected {
+			row.Background(t.Color.AccentSelection)
+		} else if selectBtn.Pressed() {
+			row.Background(t.Color.SurfacePressed)
+		} else if selectBtn.Hovered() {
+			row.Background(t.Color.SurfaceHover)
+		}
 		if selectBtn.Clicked() {
 			s.nodes.switcherOpen = false
 			s.selectViewNode(nodeID)

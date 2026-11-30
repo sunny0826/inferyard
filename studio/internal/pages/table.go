@@ -46,7 +46,7 @@ func pageTable(c *ui.Context, s *pageTableState, label string, columns []ui.Tabl
 					rowLabel = s.Label(i)
 				}
 				selected := *s.Selected == i
-				row := components.TableRow(c, key, rowLabel, selected, func(col int) { cell(i, col) })
+				row := components.TableRow(c, key, rowLabel, selected, func(col int) { cell(i, col) }).FocusRingOffset(-2)
 				rows[i] = row
 				clicked := row.Clicked()
 				submit := row.Shortcut(0, ui.KeyEnter) || row.DoubleClicked()
@@ -58,6 +58,8 @@ func pageTable(c *ui.Context, s *pageTableState, label string, columns []ui.Tabl
 				if selected {
 					t := tokens(c)
 					row.Background(t.Color.AccentSelection).TextColor(t.Color.FgPrimary)
+				} else if !row.Pressed() && row.Hovered() {
+					row.Background(tokens(c).Color.SurfaceHover)
 				}
 				if clicked {
 					s.clicked = true

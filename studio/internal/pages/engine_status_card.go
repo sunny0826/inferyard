@@ -386,7 +386,8 @@ func (s *viewState) engineEndpointBar(c *ui.Context, state core.EngineState) {
 	bar.Children(func() {
 		if canOpen {
 			linkBtn := ui.ButtonBase(c).Grow(1).MinWidth(0).
-				Padding(theme.Space(1.25), theme.Space(1.5)).Radius(t.Radius.Control).
+				Padding(theme.Space(1.25), theme.Space(1.5)).
+				Radius(concentricRadius(t.Radius.Inset, theme.Space(1))).Cursor(ui.CursorPointer).
 				Label(tr(c, "engine.action.open_webui"))
 			var bg ui.Color
 			switch {

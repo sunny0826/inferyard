@@ -275,7 +275,7 @@ func (s *viewState) notificationStackCard(c *ui.Context, item *studioNotificatio
 	root.Children(func() {
 		body := ui.Column(c).FillWidth().Padding(t.Card.Padding).Gap(t.Density.Row)
 		if canExpand && !expanded && depth == 0 {
-			body.Focusable()
+			body.Role(ui.RoleButton).Label(item.Title).Radius(max(4, t.Radius.Surface-1)).FocusRingOffset(-2).Focusable()
 			if body.Clicked() || body.Shortcut(0, ui.KeyEnter) {
 				nc := s.notifications()
 				nc.tappedExpanded = true
@@ -299,6 +299,9 @@ func (s *viewState) notificationCardInner(c *ui.Context, item *studioNotificatio
 	t := tokens(c)
 	scale := stateScale(c, item.Kind)
 	innerRadius := concentricRadius(t.Radius.Surface, t.Card.Padding)
+	if !onScreen {
+		innerRadius = concentricRadius(concentricRadius(t.Radius.Surface, t.Density.Row), t.Density.Stack)
+	}
 	ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(t.Density.Row).Children(func() {
 		ui.Box(c).Size(32, 32).Radius(innerRadius).Shrink(0).
 			Background(scale.SubtleBg).AlignItems(ui.Center).Justify(ui.Center).Children(func() {

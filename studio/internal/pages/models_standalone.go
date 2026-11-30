@@ -389,9 +389,10 @@ func (s *viewState) stopActiveServiceThen(after func()) {
 		s.simulate(previewStopEngineThen{after: after})
 		return
 	}
-	if s.service == nil {
+	if s.service == nil || s.stoppingForHandoff {
 		return
 	}
+	s.stoppingForHandoff = true
 	go func() {
 		parentCtx := s.ctx
 		if parentCtx == nil {
@@ -401,16 +402,19 @@ func (s *viewState) stopActiveServiceThen(after func()) {
 		defer cancel()
 		apiErr := s.service.StopActiveServicesAndWait(stopCtx)
 		if parentCtx.Err() != nil {
+			s.runOnUI(func() { s.stoppingForHandoff = false })
 			return
 		}
 		if apiErr != nil {
 			s.runOnUI(func() {
+				s.stoppingForHandoff = false
 				s.failure = apiErr
 				s.failurePage = s.selected
 			})
 			return
 		}
 		s.runOnUI(func() {
+			s.stoppingForHandoff = false
 			s.managedServices = s.service.ManagedServices()
 			s.engineState = s.service.Engine()
 			if after != nil {

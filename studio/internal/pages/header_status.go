@@ -45,20 +45,21 @@ func (s *viewState) queueActivity() queueActivity {
 const sidebarFooterIconSize float32 = 30
 
 type sidebarStatusSpec struct {
-	key       string
-	label     string
-	ariaLabel string
-	badgeText string
-	dot       bool
-	dotPulse  bool
-	kind      stateKind
-	highlight bool
-	progress  float64 // < 0 hides mini bar
-	popWidth  float32
-	leading   func()
-	onClick   func()
-	open      *bool
-	pop       func(close func())
+	key         string
+	label       string
+	ariaLabel   string
+	badgeText   string
+	dot         bool
+	dotPulse    bool
+	kind        stateKind
+	highlight   bool
+	progress    float64 // < 0 hides mini bar
+	popWidth    float32
+	leading     func()
+	leadingWith func(hovered bool)
+	onClick     func()
+	open        *bool
+	pop         func(close func())
 }
 
 func (s *viewState) closeSidebarPopoversExcept(keep *bool) {
@@ -172,13 +173,13 @@ func (s *viewState) sidebarServiceRow(c *ui.Context) {
 		progress:  -1,
 		popWidth:  c.Theme().Space(92),
 		onClick:   onClick,
-		leading: func() {
+		leadingWith: func(hovered bool) {
 			if exitedAlert || state == "failed" || state == "orphaned" {
 				components.Icon(c, reicon.CircleAlert).Size(15, 15).TextColor(stateColor(c, kind)).Role(ui.RoleNone)
 				return
 			}
 			iconColor := t.Color.FgSecondary
-			if len(active) > 0 || state == "running" || state == "starting" || state == "stopping" {
+			if hovered || len(active) > 0 || state == "running" || state == "starting" || state == "stopping" {
 				iconColor = t.Color.FgPrimary
 			}
 			components.Icon(c, reicon.Server).Size(15, 15).TextColor(iconColor).Role(ui.RoleNone)
@@ -395,9 +396,16 @@ func (s *viewState) sidebarStatusRow(c *ui.Context, sp sidebarStatusSpec) {
 	anchor := ui.Box(c.Key(sp.key)).Size(sidebarFooterIconSize, sidebarFooterIconSize).
 		Radius(t.Radius.Control).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).
 		Role(ui.RoleButton).Focusable().Label(aria)
+	activeHover := anchor.Hovered() || anchor.Pressed() || isOpen
 	if sp.highlight {
-		anchor.Background(scale.SubtleBg)
-	} else if anchor.Hovered() || isOpen {
+		if anchor.Pressed() {
+			anchor.Background(t.Color.SurfacePressed)
+		} else {
+			anchor.Background(scale.SubtleBg)
+		}
+	} else if anchor.Pressed() {
+		anchor.Background(t.Color.SurfacePressed)
+	} else if activeHover {
 		anchor.Background(t.Color.SurfaceHover)
 	}
 	if anchor.Clicked() {
@@ -411,7 +419,11 @@ func (s *viewState) sidebarStatusRow(c *ui.Context, sp sidebarStatusSpec) {
 		}
 	}
 	anchor.Children(func() {
-		sp.leading()
+		if sp.leadingWith != nil {
+			sp.leadingWith(activeHover)
+		} else if sp.leading != nil {
+			sp.leading()
+		}
 		if sp.badgeText != "" {
 			badgeBg := stateScale(c, sp.kind).Solid
 			if badgeBg.A == 0 {

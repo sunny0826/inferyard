@@ -26,6 +26,9 @@ type extConnCheckDialogState struct {
 }
 
 func (s *viewState) startBenchmarkForManagedService(svc core.EngineState) {
+	if s.probingReuse || s.busy {
+		return
+	}
 	modelName := strings.TrimSpace(svc.ModelName)
 	if modelName == "" {
 		modelName = displayName(svc.Model)
@@ -76,13 +79,20 @@ func (s *viewState) startBenchmarkForManagedService(svc core.EngineState) {
 		finish(s.service.ProbeServiceConnections(s.ctx, serviceID))
 		return
 	}
+	s.probingReuse = true
 	go func() {
 		probe := s.service.ProbeServiceConnections(s.ctx, serviceID)
-		s.runOnUI(func() { finish(probe) })
+		s.runOnUI(func() {
+			s.probingReuse = false
+			finish(probe)
+		})
 	}()
 }
 
 func (s *viewState) startBenchmarkForDiscoveredService(service inferyard.DiscoveredService, endpoint inferyard.DiscoveredEndpoint) {
+	if s.probingReuse || s.busy {
+		return
+	}
 	modelName := ""
 	if len(endpoint.Models) > 0 {
 		modelName = strings.TrimSpace(endpoint.Models[0])
@@ -122,9 +132,13 @@ func (s *viewState) startBenchmarkForDiscoveredService(service inferyard.Discove
 		finish(probeEndpoint())
 		return
 	}
+	s.probingReuse = true
 	go func() {
 		probe := probeEndpoint()
-		s.runOnUI(func() { finish(probe) })
+		s.runOnUI(func() {
+			s.probingReuse = false
+			finish(probe)
+		})
 	}()
 }
 

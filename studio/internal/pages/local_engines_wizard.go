@@ -85,20 +85,25 @@ func (s *viewState) localEngineWizardView(c *ui.Context) {
 				}
 			})
 		}
+		submitWizard := func() {
+			if !s.busy && wizardCanSubmit(w) {
+				s.initAndRegisterWizardEngine(w)
+			}
+		}
 		execLabel, execDesc := wizardExecutableLabels(w.family)
-		execField := s.pathField(c, execLabel, &w.executable, browseExecutable).
+		execField := s.pathFieldWithSubmit(c, execLabel, &w.executable, browseExecutable, submitWizard).
 			Error(s.browseError(browseExecutable.key, pathError(w.executable)))
 		if execDesc != "" {
 			execField.Description(execDesc)
 		}
 		if w.family == "lmstudio" {
-			s.pathField(c, tr(c, "engine.wizard.lmstudio_models_root"), &w.modelsRoot, browseModelsRootDir).
+			s.pathFieldWithSubmit(c, tr(c, "engine.wizard.lmstudio_models_root"), &w.modelsRoot, browseModelsRootDir, submitWizard).
 				Error(s.browseError(browseModelsRootDir.key, pathError(w.modelsRoot)))
 		}
 		if w.family == "polystrata" {
-			monoField(c, tr(c, "engine.wizard.polystrata_data_dir"), tr(c, "engine.wizard.polystrata_data_dir_desc"), "", pathError(w.dataDir), &w.dataDir)
+			monoFieldWithSubmit(c, tr(c, "engine.wizard.polystrata_data_dir"), tr(c, "engine.wizard.polystrata_data_dir_desc"), "", pathError(w.dataDir), &w.dataDir, submitWizard)
 		}
-		monoField(c, tr(c, "engine.wizard.working_dir"), tr(c, "engine.wizard.working_dir_desc"), "", pathError(w.workingDir), &w.workingDir)
+		monoFieldWithSubmit(c, tr(c, "engine.wizard.working_dir"), tr(c, "engine.wizard.working_dir_desc"), "", pathError(w.workingDir), &w.workingDir, submitWizard)
 		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 			if secondaryActionButton(c, tr(c, "engine.wizard.recheck"), s.actionBusy("install-recheck")).Disabled(s.busy).Clicked() {
 				s.changeInstallation("recheck", "")

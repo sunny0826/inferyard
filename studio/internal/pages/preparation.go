@@ -94,7 +94,7 @@ func (s *viewState) settingsView(c *ui.Context) {
 		s.settingsTab = settingsTabGeneral
 	}
 	ui.Column(c.Key("settings-tabs")).Gap(tokens(c).Density.Section).Children(func() {
-		studioUnderlineTabs(c, &s.settingsTab, tr(c, "settings.tab.general"), tr(c, "settings.tab.about"))
+		s.pageUnderlineTabs(c, &s.settingsTab, tr(c, "settings.tab.general"), tr(c, "settings.tab.about"))
 		if s.settingsTab == settingsTabAbout {
 			s.aboutSettingsView(c)
 			return
@@ -134,19 +134,7 @@ func (s *viewState) generalSettingsView(c *ui.Context) {
 		},
 		Actions: func() {
 			if primaryActionButton(c, tr(c, "common.save"), s.actionBusy("save-workspace")).Disabled(!s.canSaveWorkspace()).Clicked() {
-				if !s.validateSettings() {
-					return
-				}
-				patch := map[string]json.RawMessage{}
-				if s.workspace != emptyText(s.settings.Settings.WorkspaceRoot) {
-					patch["workspace_root"], _ = json.Marshal(s.workspace)
-				}
-				if s.simulate(previewSettings{patch: patch}) {
-					return
-				}
-				submitted := s.settingsDraft()
-				savedMsg := tr(c, "settings.workspace.saved")
-				s.workAs("save-workspace", func() (string, *core.ApiError) { return s.persistSettings(patch, submitted, savedMsg) })
+				s.saveWorkspaceSettings(c)
 			}
 			ui.Box(c).Grow(1)
 			s.cleanWorkspaceArtifactsButton(c)
@@ -155,6 +143,22 @@ func (s *viewState) generalSettingsView(c *ui.Context) {
 	s.downloadSourceSettingsView(c)
 	s.proxySettingsView(c)
 	s.updateSettingsView(c)
+}
+
+func (s *viewState) saveWorkspaceSettings(c *ui.Context) {
+	if !s.canSaveWorkspace() || !s.validateSettings() {
+		return
+	}
+	patch := map[string]json.RawMessage{}
+	if s.workspace != emptyText(s.settings.Settings.WorkspaceRoot) {
+		patch["workspace_root"], _ = json.Marshal(s.workspace)
+	}
+	if s.simulate(previewSettings{patch: patch}) {
+		return
+	}
+	submitted := s.settingsDraft()
+	savedMsg := tr(c, "settings.workspace.saved")
+	s.workAs("save-workspace", func() (string, *core.ApiError) { return s.persistSettings(patch, submitted, savedMsg) })
 }
 
 func (s *viewState) workspaceEdited() bool {
@@ -225,7 +229,9 @@ func (s *viewState) applySettings(value core.SettingsResponse) {
 func (s *viewState) workspaceField(c *ui.Context) {
 	loc := contextLocale(c)
 	ui.Column(c).Gap(tokens(c).Density.Row).Children(func() {
-		s.pathField(c, tr(c, "settings.workspace.label"), &s.workspace, browseWorkspace).
+		s.pathFieldWithSubmit(c, tr(c, "settings.workspace.label"), &s.workspace, browseWorkspace, func() {
+			s.saveWorkspaceSettings(c)
+		}).
 			Description(directoryStateFor(loc, s.workspace, s.ready.Workspace, emptyText(s.settings.Effective.WorkspaceRoot))).
 			Error(s.browseError(browseWorkspace.key, settingsPathError(s.workspace, emptyText(s.settings.Effective.WorkspaceRoot))))
 	})
