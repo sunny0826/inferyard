@@ -134,7 +134,7 @@ def create(request):
         raise PreparationError("invalid_input")
     bundle_file = request.bundle_path
     bundle_raw = None
-    if direct_mode and not bundle_file.is_absolute() and not bundle_file.exists():
+    if not bundle_file.is_absolute() and not bundle_file.exists():
         from inferyard.bundles.registry import resolve_bundle_spec
 
         _, bundle_raw, bundle = resolve_bundle_spec(str(bundle_file))

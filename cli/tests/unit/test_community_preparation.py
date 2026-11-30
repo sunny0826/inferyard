@@ -194,3 +194,71 @@ def test_bounded_model_discovery_and_engine_fit_skip_weight_hashing(tmp_path, ca
         res_root / "batch-1" / "runs" / "run-2",
         res_root / "run-1",
     ]
+
+
+def test_config_create_with_explicit_preflight_resolves_registered_bundle_name(
+    tmp_path, capsys, monkeypatch
+):
+    import platform
+    import struct
+
+    if platform.system() != "Darwin" or platform.machine().lower() != "arm64":
+        pytest.skip("Darwin arm64 preflight candidate path")
+
+    monkeypatch.chdir(tmp_path)
+    meta = {
+        "general.architecture": "llama",
+        "llama.context_length": 32768,
+        "tokenizer.chat_template": "{{ messages }}",
+    }
+    parts = [struct.pack("<4sIQQ", b"GGUF", 3, 1, len(meta))]
+    for k, v in meta.items():
+        kb = k.encode("utf-8")
+        if isinstance(v, str):
+            vb = v.encode("utf-8")
+            parts.append(struct.pack("<Q", len(kb)) + kb + struct.pack("<IQ", 8, len(vb)) + vb)
+        else:
+            parts.append(struct.pack("<Q", len(kb)) + kb + struct.pack("<II", 4, v))
+    parts.append(b"0" * 1024)
+    model = tmp_path / "models" / "Llama-Test.gguf"
+    model.parent.mkdir(parents=True, exist_ok=True)
+    model.write_bytes(b"".join(parts))
+
+    eng_dir = tmp_path / "engines"
+    eng_dir.mkdir(parents=True, exist_ok=True)
+    engine = eng_dir / "llama-server"
+    engine.write_text("#!/bin/sh\necho 'version: 10743 (adfffbe41)'\n", encoding="utf-8")
+    engine.chmod(0o755)
+    (eng_dir / "libggml-metal.dylib").write_bytes(b"metal")
+
+    preflight_dir = tmp_path / "preflight" / "dev-1"
+    code, _ = invoke(
+        capsys, ["device-check", "--model", str(model), "--out", str(preflight_dir), "--json"]
+    )
+    assert code in (0, 2)
+    pf_path = preflight_dir / "device-preflight.json"
+    pf_doc = json.loads(pf_path.read_text(encoding="utf-8"))
+    if pf_doc.get("recommendation", {}).get("status") != "recommended":
+        pytest.skip("host hardware blocked recommendation in device-check")
+
+    cand_out = tmp_path / "cand-preflight"
+    code, res = invoke(
+        capsys,
+        [
+            "config",
+            "create",
+            "--preflight",
+            str(pf_path),
+            "--engine",
+            str(engine),
+            "--bundle",
+            "zh-core",
+            "--results",
+            str(tmp_path / "results"),
+            "--out",
+            str(cand_out),
+        ],
+    )
+    assert code == 0, res
+    assert (cand_out / "zh-core-v2.json").is_file()
+    assert (cand_out / "candidate.toml").is_file()
