@@ -139,12 +139,16 @@ func (s *Service) startFromStartupLocked(startup Startup, origin, ref string) (E
 	s.mu.Lock()
 	closing := s.closing
 	deleting := s.deletingAssets > 0
+	sweepErr := s.sweepBlocksLocked("")
 	s.mu.Unlock()
 	if closing {
 		return EngineState{}, Err("service_closing")
 	}
 	if deleting {
 		return EngineState{}, workspaceBusyError()
+	}
+	if sweepErr != nil {
+		return EngineState{}, sweepErr
 	}
 	host, port, e := validateStartup(startup)
 	if e != nil {
@@ -278,6 +282,9 @@ func (s *Service) startFromStartupLocked(startup Startup, origin, ref string) (E
 func (s *Service) StopEngine() (EngineState, *ApiError) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if apiErr := s.sweepBlocksLocked(""); apiErr != nil {
+		return EngineState{}, apiErr
+	}
 	if s.runsActiveLocked() {
 		return EngineState{}, Err("run_active")
 	}
@@ -357,6 +364,10 @@ func (s *Service) engineStartTimeout() time.Duration {
 
 func (s *Service) stopEngineForHandoff(ctx context.Context) *ApiError {
 	s.mu.Lock()
+	if apiErr := s.sweepBlocksLocked(""); apiErr != nil {
+		s.mu.Unlock()
+		return apiErr
+	}
 	if s.orphan != nil {
 		s.mu.Unlock()
 		return Err("engine_orphaned")

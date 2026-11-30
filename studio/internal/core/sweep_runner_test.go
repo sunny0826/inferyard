@@ -20,16 +20,15 @@ func sweepRunnerRecord(id string, contexts ...int64) SweepRecord {
 func startFakeSweep(t *testing.T, s *Service, f *fakeSweepTarget, rec SweepRecord) chan struct{} {
 	t.Helper()
 	s.sweepTarget = f
-	if apiErr := s.claimSweep(rec.ID, false); apiErr != nil {
+	claim, apiErr := s.claimSweep(rec.ID, false)
+	if apiErr != nil {
 		t.Fatal(apiErr)
 	}
 	if apiErr := s.saveSweep(&rec); apiErr != nil {
 		t.Fatal(apiErr)
 	}
-	s.launchSweep(rec)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.sweepDone
+	s.launchSweep(claim, rec)
+	return claim.done
 }
 
 func waitSweepDone(t *testing.T, done chan struct{}) {
@@ -169,10 +168,11 @@ func TestSweepRunnerAbortsWhenServiceDoesNotStop(t *testing.T) {
 
 func TestSweepHoldsQueueAgainstOtherWork(t *testing.T) {
 	env := newSweepStoreEnv(t, "", 1, 0)
-	if apiErr := env.s.claimSweep("hold", false); apiErr != nil {
+	hold, apiErr := env.s.claimSweep("hold", false)
+	if apiErr != nil {
 		t.Fatal(apiErr)
 	}
-	defer env.s.releaseSweep("hold")
+	defer env.s.abortClaim(hold)
 	env.s.mu.Lock()
 	blocked := env.s.admitRunLocked()
 	own := env.s.admitRunForLocked("hold")
@@ -183,7 +183,7 @@ func TestSweepHoldsQueueAgainstOtherWork(t *testing.T) {
 	if _, apiErr := env.s.StartStandalone(context.Background(), StandaloneStartRequest{Model: "m", Engine: "e", ContextSize: 4096}); apiErr == nil {
 		t.Fatal("standalone start allowed during sweep")
 	}
-	if apiErr := env.s.claimSweep("other", true); apiErr == nil || apiErr.Details["reason"] != "sweep_active" {
+	if _, apiErr := env.s.claimSweep("other", true); apiErr == nil || apiErr.Details["reason"] != "sweep_active" {
 		t.Fatalf("second sweep: %v", apiErr)
 	}
 }
@@ -201,25 +201,27 @@ func TestSweepPreflightListsRunningServices(t *testing.T) {
 		delete(env.s.services, "busy")
 		env.s.mu.Unlock()
 	}()
-	apiErr := env.s.claimSweep("pre", false)
+	_, apiErr := env.s.claimSweep("pre", false)
 	if apiErr == nil || apiErr.Details["reason"] != "sweep_services_running" {
 		t.Fatalf("preflight %v", apiErr)
 	}
 	if ids, _ := apiErr.Details["services"].([]string); len(ids) != 1 || ids[0] != "busy" {
 		t.Fatalf("services %v", apiErr.Details["services"])
 	}
-	if apiErr := env.s.claimSweep("pre", true); apiErr != nil {
+	pre, apiErr := env.s.claimSweep("pre", true)
+	if apiErr != nil {
 		t.Fatalf("stop-confirmed claim %v", apiErr)
 	}
-	env.s.releaseSweep("pre")
+	env.s.abortClaim(pre)
 }
 
 func TestLocalSweepTargetStartsWithoutSavingPreset(t *testing.T) {
 	s, _, engine := setupMultiServiceTestEnv(t, map[string]int64{"tiny.gguf": 4}, nil)
-	if apiErr := s.claimSweep("local", false); apiErr != nil {
+	local, apiErr := s.claimSweep("local", false)
+	if apiErr != nil {
 		t.Fatal(apiErr)
 	}
-	defer s.releaseSweep("local")
+	defer s.abortClaim(local)
 	target := localSweepTarget{s: s}
 	req := StandaloneStartRequest{Model: "tiny.gguf", Engine: engine, ContextSize: 4096}
 	svc, command, apiErr := target.StartService(context.Background(), "local", req)
@@ -237,7 +239,7 @@ func TestLocalSweepTargetStartsWithoutSavingPreset(t *testing.T) {
 	if presets := s.RecentServices(); len(presets) != 0 {
 		t.Fatalf("sweep launch saved presets: %+v", presets)
 	}
-	if apiErr := target.StopService(ctx, svc.ServiceID); apiErr != nil {
+	if apiErr := target.StopService(ctx, "local", svc.ServiceID); apiErr != nil {
 		t.Fatal(apiErr)
 	}
 	if st, ok := s.ManagedService(svc.ServiceID); ok && isActiveServiceState(st.State) {
@@ -266,7 +268,6 @@ func TestSweepRunnerCancelDuringReportSkipsItem(t *testing.T) {
 	if apiErr := env.s.CancelSweep("late"); apiErr != nil {
 		t.Fatal(apiErr)
 	}
-	close(f.reportGate)
 	waitSweepDone(t, done)
 	got, _ := env.s.LoadSweep("late")
 	if got.State != SweepStateCancelled || got.Items[0].Status != SweepItemSkipped || got.Items[0].Metrics != nil {

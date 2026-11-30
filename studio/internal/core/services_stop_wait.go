@@ -19,6 +19,10 @@ func stopContextError(ctx context.Context) *ApiError {
 // StopManagedServiceAndWait stops a single managed standalone service by ServiceID
 // and waits directly on its monitor completion channel (entry.done) without polling.
 func (s *Service) StopManagedServiceAndWait(ctx context.Context, serviceID string) *ApiError {
+	return s.stopManagedServiceAndWait(ctx, serviceID, "")
+}
+
+func (s *Service) stopManagedServiceAndWait(ctx context.Context, serviceID, sweepID string) *ApiError {
 	id := strings.TrimSpace(serviceID)
 	if id == "" {
 		return Err("invalid_request")
@@ -28,6 +32,10 @@ func (s *Service) StopManagedServiceAndWait(ctx context.Context, serviceID strin
 	}
 	s.mu.Lock()
 	if apiErr := stopContextError(ctx); apiErr != nil {
+		s.mu.Unlock()
+		return apiErr
+	}
+	if apiErr := s.sweepBlocksLocked(sweepID); apiErr != nil {
 		s.mu.Unlock()
 		return apiErr
 	}
@@ -82,6 +90,10 @@ func (s *Service) StopPrimaryEngineAndWait(ctx context.Context) *ApiError {
 	}
 	s.mu.Lock()
 	if apiErr := stopContextError(ctx); apiErr != nil {
+		s.mu.Unlock()
+		return apiErr
+	}
+	if apiErr := s.sweepBlocksLocked(""); apiErr != nil {
 		s.mu.Unlock()
 		return apiErr
 	}
@@ -143,12 +155,20 @@ func (s *Service) StopPrimaryEngineAndWait(ctx context.Context) *ApiError {
 // StopActiveServicesAndWait stops all active managed standalone services and any active
 // primary engine, looping until no active services remain, waiting directly on entry.done.
 func (s *Service) StopActiveServicesAndWait(ctx context.Context) *ApiError {
+	return s.stopActiveServicesAndWait(ctx, "")
+}
+
+func (s *Service) stopActiveServicesAndWait(ctx context.Context, sweepID string) *ApiError {
 	for {
 		if apiErr := stopContextError(ctx); apiErr != nil {
 			return apiErr
 		}
 		s.mu.Lock()
 		if apiErr := stopContextError(ctx); apiErr != nil {
+			s.mu.Unlock()
+			return apiErr
+		}
+		if apiErr := s.sweepBlocksLocked(sweepID); apiErr != nil {
 			s.mu.Unlock()
 			return apiErr
 		}

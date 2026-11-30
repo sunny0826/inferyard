@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"fmt"
 	"inferyard/studio/internal/evidence"
 	"inferyard/studio/internal/inferyard"
@@ -101,6 +102,10 @@ func (s *Service) Reports() (*string, []ReportSummary, *ApiError) {
 	return root, out, nil
 }
 func (s *Service) CreateReport(req CreateReportRequest) (ReportSummary, *ApiError) {
+	return s.createReport(s.ctx, req)
+}
+
+func (s *Service) createReport(ctx context.Context, req CreateReportRequest) (ReportSummary, *ApiError) {
 	if len(req.RunPaths) < 1 || len(req.RunPaths) > 100 {
 		return ReportSummary{}, Err("invalid_request")
 	}
@@ -168,7 +173,10 @@ func (s *Service) CreateReport(req CreateReportRequest) (ReportSummary, *ApiErro
 	}
 	args := append([]string{"report", "--runs"}, paths...)
 	args = append(args, "--out", path)
-	out, err := s.exec(s.ctx, *p.Path, args...)
+	out, err := s.exec(ctx, *p.Path, args...)
+	if ctx.Err() != nil {
+		return ReportSummary{}, Err("cancelled")
+	}
 	if e := exitError(out, err); e != nil {
 		return ReportSummary{}, e
 	}

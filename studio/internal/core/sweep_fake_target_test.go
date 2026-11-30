@@ -24,6 +24,7 @@ type fakeSweepTarget struct {
 	reports           []string
 	logLine           string
 	reportGate        chan struct{}
+	onStop            func()
 	reportEntered     chan struct{}
 }
 
@@ -120,10 +121,14 @@ func (f *fakeSweepTarget) RunComplete(runPath string) bool {
 	return f.complete[runPath]
 }
 
-func (f *fakeSweepTarget) Report(runPath string) (sweepReport, *ApiError) {
+func (f *fakeSweepTarget) Report(ctx context.Context, runPath string) (sweepReport, *ApiError) {
 	if f.reportGate != nil {
 		f.reportEntered <- struct{}{}
-		<-f.reportGate
+		select {
+		case <-f.reportGate:
+		case <-ctx.Done():
+			return sweepReport{}, Err("cancelled")
+		}
 	}
 	f.mu.Lock()
 	f.reports = append(f.reports, runPath)
@@ -132,7 +137,10 @@ func (f *fakeSweepTarget) Report(runPath string) (sweepReport, *ApiError) {
 		Metrics: ReportCompareMetrics{Passed: ptr(int64(97)), DecodeTokensPerSecond: ptr(40.0)}}, nil
 }
 
-func (f *fakeSweepTarget) StopService(_ context.Context, serviceID string) *ApiError {
+func (f *fakeSweepTarget) StopService(_ context.Context, _, serviceID string) *ApiError {
+	if f.onStop != nil {
+		f.onStop()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.active--

@@ -109,6 +109,9 @@ func (s *Service) StopManagedService(serviceID string) (EngineState, *ApiError) 
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if apiErr := s.sweepBlocksLocked(""); apiErr != nil {
+		return EngineState{}, apiErr
+	}
 	if s.runsActiveLocked() {
 		return EngineState{}, Err("run_active")
 	}

@@ -219,6 +219,11 @@ func BuildSweepItems(family string, base StandaloneStartRequest, axes []SweepAxi
 
 // PlanSweep builds the grid and excludes combos that cannot fit when the sweep runs alone.
 func (s *Service) PlanSweep(req SweepPlanRequest) (SweepPlan, *ApiError) {
+	return s.planSweep(req, true)
+}
+
+// planSweep skips memory checks when withMemory is false so a sweep can validate before stopping services.
+func (s *Service) planSweep(req SweepPlanRequest, withMemory bool) (SweepPlan, *ApiError) {
 	reg := s.registry()
 	engine, ok := findRegistryEntry(reg.engines, req.Base.Engine)
 	if !ok {
@@ -244,6 +249,9 @@ func (s *Service) PlanSweep(req SweepPlanRequest) (SweepPlan, *ApiError) {
 		}
 		if !compatible {
 			items[i].Status, items[i].Reason = SweepItemExcluded, SweepExcludeIncompatible
+			continue
+		}
+		if !withMemory {
 			continue
 		}
 		r := items[i].Request

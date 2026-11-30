@@ -2,7 +2,6 @@ package core
 
 import (
 	"context"
-	"path/filepath"
 	"time"
 )
 
@@ -21,8 +20,8 @@ type sweepTarget interface {
 	RunTask(taskID string) (RunTask, bool)
 	CancelRun(taskID string)
 	RunComplete(runPath string) bool
-	Report(runPath string) (sweepReport, *ApiError)
-	StopService(ctx context.Context, serviceID string) *ApiError
+	Report(ctx context.Context, runPath string) (sweepReport, *ApiError)
+	StopService(ctx context.Context, sweepID, serviceID string) *ApiError
 }
 
 type localSweepTarget struct{ s *Service }
@@ -104,12 +103,26 @@ func (t localSweepTarget) RunTask(taskID string) (RunTask, bool) {
 
 func (t localSweepTarget) CancelRun(taskID string) { _, _ = t.s.CancelRun(taskID) }
 
+// RunComplete trusts only a sealed, complete scan result; an early-stop manifest is not enough.
 func (t localSweepTarget) RunComplete(runPath string) bool {
-	return isRegularNonSymlinkFile(filepath.Join(runPath, "manifest.json"))
+	h, apiErr := t.s.scan(t.s.userSettings())
+	if apiErr != nil {
+		return false
+	}
+	runs := h.StandaloneRuns
+	for _, b := range h.Batches {
+		runs = append(runs, b.Runs...)
+	}
+	for _, r := range runs {
+		if r.Path == runPath {
+			return r.Sealed && r.Status == "complete" && str(r.Completeness) == "complete"
+		}
+	}
+	return false
 }
 
-func (t localSweepTarget) Report(runPath string) (sweepReport, *ApiError) {
-	summary, apiErr := t.s.CreateReport(CreateReportRequest{RunPaths: []string{runPath}})
+func (t localSweepTarget) Report(ctx context.Context, runPath string) (sweepReport, *ApiError) {
+	summary, apiErr := t.s.createReport(ctx, CreateReportRequest{RunPaths: []string{runPath}})
 	if apiErr != nil {
 		return sweepReport{}, apiErr
 	}
@@ -125,6 +138,6 @@ func (t localSweepTarget) Report(runPath string) (sweepReport, *ApiError) {
 	return out, nil
 }
 
-func (t localSweepTarget) StopService(ctx context.Context, serviceID string) *ApiError {
-	return t.s.StopManagedServiceAndWait(ctx, serviceID)
+func (t localSweepTarget) StopService(ctx context.Context, sweepID, serviceID string) *ApiError {
+	return t.s.stopManagedServiceAndWait(ctx, serviceID, sweepID)
 }

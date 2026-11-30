@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"log"
+	"strings"
 	"time"
 )
 
@@ -18,12 +19,20 @@ func failSweepItem(it *SweepItem, apiErr *ApiError) {
 	it.Status, it.Error, it.FinishedAt = SweepItemFailed, apiErr, now()
 }
 
+// redactLogTail redacts the tail as one text so multi-line secrets such as PEM blocks are caught.
 func redactLogTail(lines []string) []string {
-	out := make([]string, 0, len(lines))
-	for _, line := range lines {
-		out = append(out, redactSensitiveText(stripControlChars(line)))
+	return extractCleanTailLines(strings.Join(lines, "\n"), len(lines))
+}
+
+// upgradeExclusivity never lets a later, emptier observation downgrade a recorded "external".
+func upgradeExclusivity(current, next string) string {
+	if next == "" {
+		return current
 	}
-	return out
+	if current == "" {
+		return next
+	}
+	return mergeExclusivityStatus(current, next)
 }
 
 func (s *Service) persistOutcome(rec *SweepRecord, outcome sweepItemOutcome) sweepItemOutcome {
@@ -89,7 +98,8 @@ func (s *Service) runSweepItem(ctx context.Context, t sweepTarget, rec *SweepRec
 	it.TaskID = taskID
 	if !s.persistSweep(rec) {
 		t.CancelRun(taskID)
-		s.awaitSweepRunTerminal(t, taskID)
+		final, _ := s.awaitSweepRunTerminal(t, taskID)
+		s.noteSweepTask(rec, it, final)
 		return sweepItemAbort
 	}
 	task, result := s.waitSweepRun(ctx, t, rec, it)
@@ -110,7 +120,7 @@ func (s *Service) runSweepItem(ctx context.Context, t sweepTarget, rec *SweepRec
 
 // finishSweepReport builds the single-run report; on cancel or shutdown the item stays running with its RunPath.
 func (s *Service) finishSweepReport(ctx context.Context, t sweepTarget, rec *SweepRecord, it *SweepItem) sweepItemOutcome {
-	result, apiErr := t.Report(it.RunPath)
+	result, apiErr := t.Report(ctx, it.RunPath)
 	if ctx.Err() != nil {
 		return sweepItemCancelled
 	}
@@ -118,9 +128,7 @@ func (s *Service) finishSweepReport(ctx context.Context, t sweepTarget, rec *Swe
 	if it.RunID == "" {
 		it.RunID = result.RunID
 	}
-	if it.Exclusivity == "" {
-		it.Exclusivity = result.Exclusivity
-	}
+	it.Exclusivity = upgradeExclusivity(it.Exclusivity, result.Exclusivity)
 	if apiErr != nil {
 		failSweepItem(it, apiErr)
 		return s.persistOutcome(rec, sweepItemNext)
@@ -146,7 +154,10 @@ func (s *Service) startSweepRun(ctx context.Context, t sweepTarget, rec *SweepRe
 }
 
 func (s *Service) noteSweepTask(rec *SweepRecord, it *SweepItem, task RunTask) bool {
-	it.RunID, it.Exclusivity = str(task.RunId), task.Exclusivity
+	if id := str(task.RunId); id != "" {
+		it.RunID = id
+	}
+	it.Exclusivity = upgradeExclusivity(it.Exclusivity, task.Exclusivity)
 	if path := str(task.RunPath); path != "" && path != it.RunPath {
 		it.RunPath = path
 		return s.persistSweep(rec)
@@ -167,6 +178,9 @@ func (s *Service) waitSweepRun(ctx context.Context, t sweepTarget, rec *SweepRec
 			return task, sweepItemAbort
 		}
 		if terminal(task.State) {
+			if ctx.Err() != nil && task.State == "cancelled" {
+				return task, sweepItemCancelled
+			}
 			return task, sweepItemNext
 		}
 		select {
@@ -204,7 +218,7 @@ func (s *Service) awaitSweepRunTerminal(t sweepTarget, taskID string) (RunTask, 
 func (s *Service) stopSweepService(t sweepTarget, rec *SweepRecord, it *SweepItem, serviceID string) bool {
 	stopCtx, cancel := context.WithTimeout(context.Background(), sweepStopTimeout)
 	defer cancel()
-	apiErr := t.StopService(stopCtx, serviceID)
+	apiErr := t.StopService(stopCtx, rec.ID, serviceID)
 	if apiErr == nil {
 		return true
 	}
