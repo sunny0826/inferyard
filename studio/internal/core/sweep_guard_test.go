@@ -84,7 +84,7 @@ func TestStartSweepValidatesBeforeStoppingServices(t *testing.T) {
 		t.Fatal(apiErr)
 	}
 	waitManagedServiceState(t, s, svc.ServiceID, "running")
-	_, apiErr = s.StartSweep(context.Background(), SweepStartRequest{Base: StandaloneStartRequest{Model: "tiny.gguf", Engine: engine, ContextSize: 4096}, StopRunningServices: true})
+	_, apiErr = s.StartSweep(context.Background(), SweepStartRequest{Base: StandaloneStartRequest{Model: "tiny.gguf", Engine: engine, ContextSize: 4096}, StopRunningServices: true, ConfirmedStopServices: []string{svc.ServiceID}})
 	if apiErr == nil || apiErr.Code != "invalid_input" {
 		t.Fatalf("empty axes: %v", apiErr)
 	}
@@ -161,7 +161,7 @@ func TestStartSweepKeepsServicesWhenNothingFits(t *testing.T) {
 	waitManagedServiceState(t, s, svc.ServiceID, "running")
 	_, apiErr = s.StartSweep(context.Background(), SweepStartRequest{
 		Base: StandaloneStartRequest{Model: "big.gguf", Engine: engine, ContextSize: 4096},
-		Axes: []SweepAxis{{Field: RunParamThreads, Values: []string{"4"}}}, StopRunningServices: true,
+		Axes: []SweepAxis{{Field: RunParamThreads, Values: []string{"4"}}}, StopRunningServices: true, ConfirmedStopServices: []string{svc.ServiceID},
 	})
 	if apiErr == nil || apiErr.Code != "sweep_nothing_to_run" {
 		t.Fatalf("oversized sweep: %v", apiErr)

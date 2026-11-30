@@ -231,7 +231,7 @@ func TestSweepPreflightListsRunningServices(t *testing.T) {
 	if ids, _ := apiErr.Details["services"].([]string); len(ids) != 1 || ids[0] != "busy" {
 		t.Fatalf("services %v", apiErr.Details["services"])
 	}
-	pre, apiErr := env.s.claimSweep("pre", true)
+	pre, apiErr := env.s.claimSweep("pre", true, "busy")
 	if apiErr != nil {
 		t.Fatalf("stop-confirmed claim %v", apiErr)
 	}
@@ -372,18 +372,20 @@ func TestSweepStartRejectsUnconfirmedRunningServices(t *testing.T) {
 		env.s.mu.Unlock()
 	})
 	env.s.mu.Unlock()
-	_, apiErr := env.s.StartSweep(context.Background(), SweepStartRequest{
-		Base:                  StandaloneStartRequest{Model: "m", Engine: "e", ContextSize: 4096},
-		Axes:                  []SweepAxis{{Field: RunParamFlashAttn, Values: []string{"on"}}},
-		StopRunningServices:   true,
-		ConfirmedStopServices: []string{"svc-a"},
-	})
-	if apiErr == nil || apiErr.Code != "conflict" || apiErr.Details["reason"] != "sweep_services_running" {
-		t.Fatalf("expected sweep_services_running conflict, got %v", apiErr)
-	}
-	got, _ := apiErr.Details["services"].([]string)
-	if !slices.Equal(got, []string{"svc-a", "svc-b"}) {
-		t.Fatalf("expected [svc-a svc-b], got %v", got)
+	for _, confirmed := range [][]string{{"svc-a"}, {}, nil} {
+		_, apiErr := env.s.StartSweep(context.Background(), SweepStartRequest{
+			Base:                  StandaloneStartRequest{Model: "m", Engine: "e", ContextSize: 4096},
+			Axes:                  []SweepAxis{{Field: RunParamFlashAttn, Values: []string{"on"}}},
+			StopRunningServices:   true,
+			ConfirmedStopServices: confirmed,
+		})
+		if apiErr == nil || apiErr.Code != "conflict" || apiErr.Details["reason"] != "sweep_services_running" {
+			t.Fatalf("confirmed=%v: expected sweep_services_running conflict, got %v", confirmed, apiErr)
+		}
+		got, _ := apiErr.Details["services"].([]string)
+		if !slices.Equal(got, []string{"svc-a", "svc-b"}) {
+			t.Fatalf("confirmed=%v: expected [svc-a svc-b], got %v", confirmed, got)
+		}
 	}
 	env.s.mu.Lock()
 	stillA := env.s.services["svc-a"] != nil && env.s.services["svc-a"].state.State == "running"

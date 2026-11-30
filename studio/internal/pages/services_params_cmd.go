@@ -55,18 +55,11 @@ func hasForbiddenExtraPrimaryFlags(rawExtra string) bool {
 	if !ok || len(tokens) == 0 {
 		return false
 	}
-	for _, tok := range tokens {
-		flagName, _, _ := strings.Cut(tok, "=")
-		switch strings.ToLower(flagName) {
-		case "--port", "-p", "--host", "-c", "--ctx-size", "--context-length", "--max-model-len":
-			return true
-		case "-h":
-			if flagName == "-H" {
-				return true
-			}
-		}
+	cleaned, ok := core.SanitizeExtraArgs(tokens)
+	if !ok {
+		return true
 	}
-	return false
+	return core.HasForbiddenStandaloneExtraArgs(cleaned)
 }
 
 func stripTierManagedExtraArgs(family, tier, rawExtra string) string {
@@ -217,30 +210,42 @@ func splitExtraArgs(raw string) ([]string, bool) {
 	if raw == "" {
 		return nil, true
 	}
+	runes := []rune(raw)
 	var out []string
 	var cur strings.Builder
 	var quote rune
 	inToken := false
-	escaped := false
-	for _, r := range raw {
-		if escaped {
-			cur.WriteRune(r)
-			inToken = true
-			escaped = false
-			continue
-		}
-		if r == '\\' && quote != '\'' {
-			escaped = true
-			inToken = true
-			continue
-		}
-		if quote != 0 {
-			if r == quote {
+	for i := 0; i < len(runes); i++ {
+		r := runes[i]
+		if quote == '\'' {
+			if r == '\'' {
 				quote = 0
 			} else {
 				cur.WriteRune(r)
 			}
 			continue
+		}
+		if quote == '"' {
+			if r == '\\' && i+1 < len(runes) && (runes[i+1] == '"' || runes[i+1] == '\\') {
+				i++
+				cur.WriteRune(runes[i])
+				continue
+			}
+			if r == '"' {
+				quote = 0
+			} else {
+				cur.WriteRune(r)
+			}
+			continue
+		}
+		if r == '\\' && i+1 < len(runes) {
+			next := runes[i+1]
+			if next == ' ' || next == '\t' || next == '\n' || next == '\r' || next == '"' || next == '\'' {
+				i++
+				cur.WriteRune(next)
+				inToken = true
+				continue
+			}
 		}
 		switch r {
 		case '\'', '"':
@@ -257,7 +262,7 @@ func splitExtraArgs(raw string) ([]string, bool) {
 			inToken = true
 		}
 	}
-	if quote != 0 || escaped {
+	if quote != 0 {
 		return nil, false
 	}
 	if inToken {
@@ -271,9 +276,10 @@ func joinExtraArgs(args []string) string {
 		return ""
 	}
 	parts := make([]string, 0, len(args))
+	replacer := strings.NewReplacer(`\`, `\\`, `"`, `\"`)
 	for _, arg := range args {
 		if arg == "" || strings.ContainsAny(arg, " \t\n\r\"'\\") {
-			parts = append(parts, strconv.Quote(arg))
+			parts = append(parts, `"`+replacer.Replace(arg)+`"`)
 		} else {
 			parts = append(parts, arg)
 		}

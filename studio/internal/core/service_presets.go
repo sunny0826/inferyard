@@ -52,7 +52,8 @@ func cloneIntPtr(v *int) *int {
 	return &cp
 }
 
-func sanitizeExtraArgs(raw []string) ([]string, bool) {
+// SanitizeExtraArgs rejects NUL bytes, trims whitespace per token and drops blank tokens.
+func SanitizeExtraArgs(raw []string) ([]string, bool) {
 	if len(raw) == 0 {
 		return nil, true
 	}
@@ -73,6 +74,32 @@ func sanitizeExtraArgs(raw []string) ([]string, bool) {
 	return out, true
 }
 
+func sanitizeExtraArgs(raw []string) ([]string, bool) { return SanitizeExtraArgs(raw) }
+
+// HasForbiddenStandaloneExtraArgs reports whether args override managed model, host, port or context flags.
+func HasForbiddenStandaloneExtraArgs(args []string) bool {
+	return hasForbiddenExtraArgs(args, true)
+}
+
+func hasForbiddenExtraArgs(args []string, blockHost bool) bool {
+	for _, tok := range args {
+		flagName, _, _ := strings.Cut(strings.TrimSpace(tok), "=")
+		switch strings.ToLower(flagName) {
+		case "--port", "-p", "--model", "-m", "-c", "--ctx-size", "--context-length", "--max-model-len":
+			return true
+		case "--host":
+			if blockHost {
+				return true
+			}
+		case "-h":
+			if blockHost && flagName == "-H" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func validateStandaloneStartRequest(req StandaloneStartRequest) *ApiError {
 	if strings.TrimSpace(req.Model) == "" || strings.TrimSpace(req.Engine) == "" || req.ContextSize <= 0 {
 		return Err("invalid_input")
@@ -86,16 +113,9 @@ func validateStandaloneStartRequest(req StandaloneStartRequest) *ApiError {
 	if req.Threads != nil && *req.Threads <= 0 {
 		return Err("invalid_input")
 	}
-	cleaned, ok := sanitizeExtraArgs(req.ExtraArgs)
-	if !ok {
+	cleaned, ok := SanitizeExtraArgs(req.ExtraArgs)
+	if !ok || hasForbiddenExtraArgs(cleaned, false) {
 		return Err("invalid_input")
-	}
-	for _, tok := range cleaned {
-		flagName, _, _ := strings.Cut(strings.ToLower(tok), "=")
-		switch flagName {
-		case "--port", "-p", "-c", "--ctx-size", "--context-length", "--max-model-len":
-			return Err("invalid_input")
-		}
 	}
 	if apiErr := validateEngineArgsCredentials(cleaned); apiErr != nil {
 		return apiErr

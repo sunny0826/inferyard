@@ -75,9 +75,6 @@ func (s *Service) sweepBusyServicesLocked() []string {
 }
 
 func hasUnconfirmedBusyServices(busy, confirmed []string) bool {
-	if len(confirmed) == 0 {
-		return false
-	}
 	for _, id := range busy {
 		if !slices.Contains(confirmed, id) {
 			return true
@@ -135,15 +132,13 @@ func (c *sweepClaim) prepareContext(caller context.Context) (context.Context, fu
 // clearNodeForSweep stops confirmed services and verifies the node is idle before the batch starts.
 func (s *Service) clearNodeForSweep(ctx context.Context, sweepID string, stopRunning bool, confirmedStop []string) *ApiError {
 	if stopRunning {
-		if len(confirmedStop) > 0 {
-			s.mu.Lock()
-			busy := s.sweepBusyServicesLocked()
-			s.mu.Unlock()
-			if hasUnconfirmedBusyServices(busy, confirmedStop) {
-				e := Conflict("sweep_services_running")
-				e.Details["services"] = busy
-				return e
-			}
+		s.mu.Lock()
+		busy := s.sweepBusyServicesLocked()
+		s.mu.Unlock()
+		if hasUnconfirmedBusyServices(busy, confirmedStop) {
+			e := Conflict("sweep_services_running")
+			e.Details["services"] = busy
+			return e
 		}
 		if apiErr := s.stopActiveServicesAndWait(ctx, sweepID); apiErr != nil {
 			return apiErr
@@ -279,7 +274,7 @@ func (s *Service) prepareSweep(ctx context.Context, claim *sweepClaim, rec *Swee
 }
 
 // ContinueSweep resumes an interrupted batch, skipping finished items.
-func (s *Service) ContinueSweep(ctx context.Context, id string, stopRunning bool) (SweepRecord, *ApiError) {
+func (s *Service) ContinueSweep(ctx context.Context, id string, stopRunning bool, confirmedStop ...string) (SweepRecord, *ApiError) {
 	if ctx.Err() != nil {
 		return SweepRecord{}, Err("cancelled")
 	}
@@ -290,13 +285,13 @@ func (s *Service) ContinueSweep(ctx context.Context, id string, stopRunning bool
 	if rec.State != SweepStateInterrupted {
 		return SweepRecord{}, Conflict("sweep_not_interrupted")
 	}
-	claim, apiErr := s.claimSweep(id, stopRunning)
+	claim, apiErr := s.claimSweep(id, stopRunning, confirmedStop...)
 	if apiErr != nil {
 		return SweepRecord{}, apiErr
 	}
 	prepCtx, stopPrep := claim.prepareContext(ctx)
 	defer stopPrep()
-	if apiErr := s.clearNodeForSweep(prepCtx, id, stopRunning, nil); apiErr != nil {
+	if apiErr := s.clearNodeForSweep(prepCtx, id, stopRunning, confirmedStop); apiErr != nil {
 		s.abortClaim(claim)
 		return SweepRecord{}, apiErr
 	}

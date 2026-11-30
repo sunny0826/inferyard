@@ -19,6 +19,41 @@ type sweepAxisOption struct {
 
 var sweepContextPresets = []int64{1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072}
 
+func isNumericSweepAxis(field core.RunParamField) bool {
+	switch field {
+	case core.SweepAxisContextSize, core.RunParamGPULayers, core.RunParamThreads, core.RunParamGPUMemoryUtil:
+		return true
+	}
+	return false
+}
+
+// parseSweepCustomValues splits comma/whitespace-separated candidates and rejects any invalid token.
+func parseSweepCustomValues(field core.RunParamField, raw string) ([]string, bool) {
+	parts := strings.FieldsFunc(raw, func(r rune) bool {
+		return r == ',' || r == '，' || r == ' ' || r == '\t' || r == '\n' || r == '\r'
+	})
+	for _, tok := range parts {
+		if !core.ValidSweepValue(field, tok) {
+			return nil, false
+		}
+	}
+	return parts, true
+}
+
+func sweepCustomPlaceholder(field core.RunParamField) string {
+	switch field {
+	case core.SweepAxisContextSize:
+		return "2048, 6144"
+	case core.RunParamGPULayers:
+		return "24, 48"
+	case core.RunParamThreads:
+		return "1, 2"
+	case core.RunParamGPUMemoryUtil:
+		return "0.75, 0.80"
+	}
+	return ""
+}
+
 // sweepAxisOptions lists the candidate values the launcher offers per tunable field.
 func sweepAxisOptions(field core.RunParamField, model core.ModelAsset, hasModel bool) []sweepAxisOption {
 	switch field {
@@ -112,6 +147,9 @@ func formatSweepMemoryPair(estimated, available float64) (string, string) {
 }
 
 func sweepFixedSlotInfo(family string, base core.StandaloneStartRequest) (labelKey, value string, ok bool) {
+	if cleaned, cleanOK := core.SanitizeExtraArgs(base.ExtraArgs); cleanOK {
+		base.ExtraArgs = cleaned
+	}
 	p := core.ParseRunParams(family, base)
 	switch {
 	case family == "" || family == "llama-cpp":
@@ -132,13 +170,31 @@ func (s *viewState) sweepEstimatedDuration(pending int) (time.Duration, bool) {
 	if pending <= 0 || s.model == "" || s.engine == "" {
 		return 0, false
 	}
+	model, hasModel := s.findModelAsset(s.model)
+	modelPath := ""
+	if hasModel {
+		modelPath = cleanMatchPath(model.Path)
+	}
+	family := s.serviceParamsEngineFamily(s.engine)
 	var total time.Duration
 	var count int
 	for _, run := range s.historyRuns() {
-		if run.Status != "completed" ||
-			emptyText(run.ModelName) != s.model ||
-			emptyText(run.Engine) != s.engine ||
-			emptyText(run.Bundle) != core.SweepBundle {
+		if (run.Status != "complete" && run.Status != "completed") || emptyText(run.Bundle) != core.SweepBundle {
+			continue
+		}
+		runPath := cleanMatchPath(emptyText(run.ModelPath))
+		modelMatched := (modelPath != "" && runPath != "" && runPath == modelPath) || emptyText(run.ModelName) == s.model
+		if !modelMatched {
+			continue
+		}
+		runFamily := strings.TrimSpace(emptyText(run.EngineFamily))
+		engineMatched := false
+		if runFamily != "" && family != "" {
+			engineMatched = strings.EqualFold(runFamily, family)
+		} else {
+			engineMatched = emptyText(run.Engine) == s.engine
+		}
+		if !engineMatched {
 			continue
 		}
 		from, err1 := time.Parse(time.RFC3339Nano, emptyText(run.StartedAt))
@@ -151,8 +207,7 @@ func (s *viewState) sweepEstimatedDuration(pending int) (time.Duration, bool) {
 	if count == 0 {
 		return 0, false
 	}
-	avg := total / time.Duration(count)
-	return avg * time.Duration(pending), true
+	return (total / time.Duration(count)) * time.Duration(pending), true
 }
 
 func sweepAxisLabel(field core.RunParamField) string {

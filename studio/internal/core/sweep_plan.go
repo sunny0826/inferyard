@@ -57,8 +57,8 @@ func SweepAxesForFamily(family string) []RunParamField {
 	return nil
 }
 
-// sweepValueKey canonicalizes a valid candidate so "04" and "4" count as one value.
-func sweepValueKey(field RunParamField, v string) string {
+// SweepValueKey canonicalizes a valid candidate so "04" and "4" count as one value.
+func SweepValueKey(field RunParamField, v string) string {
 	if field == RunParamGPUMemoryUtil {
 		f, _ := strconv.ParseFloat(v, 64)
 		return strconv.FormatFloat(f, 'f', -1, 64)
@@ -68,6 +68,8 @@ func sweepValueKey(field RunParamField, v string) string {
 	}
 	return v
 }
+
+func sweepValueKey(field RunParamField, v string) string { return SweepValueKey(field, v) }
 
 func isFloatCacheType(v string) bool { return v == "f32" || v == "f16" || v == "bf16" }
 
@@ -93,7 +95,8 @@ func lastFlagValue(args []string, spec runParamSpec) (string, bool) {
 	return effectiveRunParamValue(collectRunParamSpans(args, []runParamSpec{spec})[spec.key])
 }
 
-func validSweepValue(field RunParamField, v string) bool {
+// ValidSweepValue reports whether v is a valid candidate value for the given sweep axis.
+func ValidSweepValue(field RunParamField, v string) bool {
 	switch field {
 	case SweepAxisContextSize:
 		n, err := strconv.ParseInt(v, 10, 64)
@@ -116,6 +119,8 @@ func validSweepValue(field RunParamField, v string) bool {
 	}
 	return false
 }
+
+func validSweepValue(field RunParamField, v string) bool { return ValidSweepValue(field, v) }
 
 func setSweepValue(p *RunParams, field RunParamField, v string) {
 	switch field {
@@ -171,6 +176,9 @@ func validateSweepAxes(family string, axes []SweepAxis) (int, *ApiError) {
 func BuildSweepItems(family string, base StandaloneStartRequest, axes []SweepAxis, contextLimit *int64) ([]SweepPlanItem, *ApiError) {
 	if apiErr := validateStandaloneStartRequest(base); apiErr != nil {
 		return nil, apiErr
+	}
+	if HasForbiddenStandaloneExtraArgs(base.ExtraArgs) {
+		return nil, Err("invalid_input")
 	}
 	total, apiErr := validateSweepAxes(family, axes)
 	if apiErr != nil {
