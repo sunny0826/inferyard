@@ -93,11 +93,17 @@ func (s *viewState) shouldShowLocalCatalogFamily(st *downloadsUIState, fam core.
 		return true
 	}
 	rel := resolveEngineReleaseForInstall(st.selectedRelease[fam.ID], hostReleases, hostPlatform)
-	if len(rel.BuildsForPlatform(hostPlatform)) <= 1 {
+	builds := rel.BuildsForPlatform(hostPlatform)
+	if len(builds) <= 1 {
 		return false
 	}
-	build := pickEngineBuildForPlatformPref(st, fam.ID, rel, hostPlatform, s.localPrefersCUDA())
-	return !s.isCatalogEngineBuildInstalled(fam.ID, rel, build, hostPlatform)
+	for _, b := range builds {
+		if (b.CanDirectDownloadOn(hostPlatform) || b.CanManagedVenvInstallOn(hostPlatform)) &&
+			!s.isCatalogEngineBuildInstalled(fam.ID, rel, b, hostPlatform) {
+			return true
+		}
+	}
+	return false
 }
 
 func remoteNonInstallableBadge(c *ui.Context, mode core.EngineAcquireMode) string {

@@ -122,7 +122,13 @@ func TestLocalCatalogBuildInstalledDistinguishesWindowsCPUAndCUDA(t *testing.T) 
 		t.Fatal("expected NVIDIA Windows host with only CPU installed to keep llama.cpp catalog row visible for CUDA")
 	}
 
-	// Once CUDA is also installed on NVIDIA host, catalog row hides cleanly.
+	// Selecting the already-installed CPU build in the drawer must NOT hide the row while CUDA remains uninstalled.
+	st.selectedBuild[fam.ID] = cpuBuild.ID
+	if !s.shouldShowLocalCatalogFamily(st, fam, winReleases, "windows/amd64") {
+		t.Fatal("expected llama.cpp row to stay visible after selecting installed CPU build while CUDA is uninstalled")
+	}
+
+	// Once both installable builds (CPU + CUDA) are installed, catalog row hides cleanly.
 	s.registry.Engines = append(s.registry.Engines, core.EngineAsset{
 		Name:         "llama-cpp · " + rel.Version + " (CUDA)",
 		Family:       "llama-cpp",
@@ -131,7 +137,7 @@ func TestLocalCatalogBuildInstalledDistinguishesWindowsCPUAndCUDA(t *testing.T) 
 		Path:         `C:\engines\llama-cuda\llama-server.exe`,
 	})
 	if s.shouldShowLocalCatalogFamily(st, fam, winReleases, "windows/amd64") {
-		t.Fatal("expected NVIDIA Windows host with CUDA installed to hide llama.cpp from uninstalled catalog")
+		t.Fatal("expected Windows host with both CPU and CUDA installed to hide llama.cpp from uninstalled catalog")
 	}
 }
 
