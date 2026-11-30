@@ -17,7 +17,7 @@
 
 ## 任务（每条附单测，完成门禁 `mise run test:studio`）
 
-- [ ] T01 `core/run_params.go`：`RunParams` ↔ `StandaloneStartRequest` 无损往返（含显式 `f16`、`-fa on/off/auto`、任意合法候选值）；调优档取值移入 core；抽屉改用它，生成参数逐字段不变。验收 8。
+- [x] T01 `core/run_params.go`：`RunParams` ↔ `StandaloneStartRequest` 无损往返（含显式 `f16`、`-fa on/off/auto`、任意合法候选值）；调优档取值移入 core；抽屉改用它，生成参数逐字段不变。验收 8。
 - [ ] T02 `core/sweep_plan.go`：基准 + 参数轴 → 网格；上限 24；无效组合（量化 V 需 FA）；内存超限剔除（独占口径，带预估与可用值）。验收 1、2。
 - [ ] T03 `core/sweep_store.go`：`sweep.json` 模型、原子写入、读取与列表；硬件快照（含 OS、引擎版本）。验收 9。
 - [ ] T04 `core/sweep_runner.go` + `core/sweep_target.go`：串行状态机（本机目标）；不写预设的起服务入口；采集实际启动命令；批次互斥（外部测评排队、批次自身可起停服务）；失败继续、取消清理、重开标「已中断」可继续（当前套走 `Resume`）；开跑前检测已运行服务。验收 3、4、5。
