@@ -13,6 +13,8 @@ import (
 
 // sweepLauncher holds the "best config" form; values[field] is the set of checked candidates.
 type sweepLauncher struct {
+	mode                           string
+	combo                          sweepComboLauncher
 	selectionKey                   string
 	presetChoice, tier, speedFloor string
 	baseContext, baseExtraArgs     string
@@ -30,6 +32,7 @@ func (s *viewState) sweepState() *sweepLauncher {
 			values:       map[core.RunParamField]map[string]bool{},
 			customValues: map[core.RunParamField]string{},
 			speedFloor:   strconv.Itoa(core.SweepDefaultSpeedFloorTPS),
+			mode:         sweepModeCombo,
 		}
 	}
 	if s.sweep.values == nil {
@@ -118,9 +121,14 @@ func (s *viewState) sweepBaseRequest() core.StandaloneStartRequest {
 
 func (s *viewState) sweepAxesAndError() ([]core.SweepAxis, string) {
 	l := s.sweepState()
-	var axes []core.SweepAxis
 	model, hasModel := s.findModelAsset(s.model)
-	for _, field := range core.SweepAxesForFamily(s.serviceParamsEngineFamily(s.engine)) {
+	return collectSweepAxes(s.serviceParamsEngineFamily(s.engine), l.values, l.customValues, model, hasModel)
+}
+
+// collectSweepAxes turns checked and custom candidates into axes in family order, deduplicating equal values.
+func collectSweepAxes(family string, values map[core.RunParamField]map[string]bool, custom map[core.RunParamField]string, model core.ModelAsset, hasModel bool) ([]core.SweepAxis, string) {
+	var axes []core.SweepAxis
+	for _, field := range core.SweepAxesForFamily(family) {
 		seen := map[string]bool{}
 		var picked []string
 		add := func(v string) {
@@ -131,12 +139,12 @@ func (s *viewState) sweepAxesAndError() ([]core.SweepAxis, string) {
 			}
 		}
 		for _, opt := range sweepAxisOptions(field, model, hasModel) {
-			if l.values[field][opt.value] {
+			if values[field][opt.value] {
 				add(opt.value)
 			}
 		}
 		if isNumericSweepAxis(field) {
-			if raw := strings.TrimSpace(l.customValues[field]); raw != "" {
+			if raw := strings.TrimSpace(custom[field]); raw != "" {
 				tokens, ok := parseSweepCustomValues(field, raw)
 				if !ok {
 					return nil, l10n.TRf("sweep.block.custom_axis", "axis", sweepAxisLabel(field))
@@ -180,11 +188,24 @@ func (s *viewState) sweepHasOrphanedService() bool {
 	return false
 }
 
-func (s *viewState) sweepPlanCacheKey(req core.SweepPlanRequest) string {
+// sweepEnvKey captures the hardware snapshot and service states a memory plan depends on.
+func (s *viewState) sweepEnvKey() (capturedAt, snapshot string, services []string) {
 	dev, eng, svcs := s.device, s.engineState, s.managedServices
 	if s.service != nil {
 		dev, eng, svcs = s.service.Device(), s.service.Engine(), s.service.ManagedServices()
 	}
+	services = make([]string, 0, len(svcs)+1)
+	if eng.State != "" {
+		services = append(services, fmt.Sprintf("%s:%s:%s:%.2f", eng.ServiceID, eng.State, eng.StartedAt, eng.EstimatedMemoryGB))
+	}
+	for _, svc := range svcs {
+		services = append(services, fmt.Sprintf("%s:%s:%s:%.2f", svc.ServiceID, svc.State, svc.StartedAt, svc.EstimatedMemoryGB))
+	}
+	slices.Sort(services)
+	return emptyText(dev.CapturedAt), string(dev.Snapshot), services
+}
+
+func (s *viewState) sweepPlanCacheKey(req core.SweepPlanRequest) string {
 	model, hasModel := s.findModelAsset(s.model)
 	var ctxLimit, memBytes int64
 	if hasModel {
@@ -195,14 +216,7 @@ func (s *viewState) sweepPlanCacheKey(req core.SweepPlanRequest) string {
 			memBytes = *mb
 		}
 	}
-	svcStates := make([]string, 0, len(svcs)+1)
-	if eng.State != "" {
-		svcStates = append(svcStates, fmt.Sprintf("%s:%s:%s:%.2f", eng.ServiceID, eng.State, eng.StartedAt, eng.EstimatedMemoryGB))
-	}
-	for _, svc := range svcs {
-		svcStates = append(svcStates, fmt.Sprintf("%s:%s:%s:%.2f", svc.ServiceID, svc.State, svc.StartedAt, svc.EstimatedMemoryGB))
-	}
-	slices.Sort(svcStates)
+	capturedAt, snapshot, svcStates := s.sweepEnvKey()
 	raw, _ := json.Marshal(struct {
 		Req        core.SweepPlanRequest `json:"req"`
 		CapturedAt string                `json:"captured_at"`
@@ -212,8 +226,8 @@ func (s *viewState) sweepPlanCacheKey(req core.SweepPlanRequest) string {
 		MemBytes   int64                 `json:"mem_bytes"`
 	}{
 		Req:        req,
-		CapturedAt: emptyText(dev.CapturedAt),
-		Snapshot:   string(dev.Snapshot),
+		CapturedAt: capturedAt,
+		Snapshot:   snapshot,
 		Services:   svcStates,
 		CtxLimit:   ctxLimit,
 		MemBytes:   memBytes,

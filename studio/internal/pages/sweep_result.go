@@ -63,7 +63,7 @@ func (s *viewState) sweepResultView(c *ui.Context) {
 	}
 
 	studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
-		s.header(c, rec.Base.Model+" · "+rec.Base.Engine)
+		s.header(c, sweepRecordTitle(rec))
 		inlineBadge(c, tr(c, "sweep.tab"), stateNeutral, badgeOptions{Size: sizeSM, Style: badgeOutline})
 		inlineBadge(c, sweepStateLabel(rec.State), sweepStateKind(rec.State), badgeOptions{Size: sizeSM, Style: badgeDot})
 		ui.Box(c).Grow(1)
@@ -97,6 +97,11 @@ func (s *viewState) sweepResultView(c *ui.Context) {
 	}
 
 	s.renderSweepSummaryCard(c, rec)
+	s.renderSweepRecommendation(c, rec)
+	if rec.IsCombo() {
+		s.renderSweepComboTables(c, rec)
+		return
+	}
 	s.renderSweepItemsTable(c, rec)
 }
 
@@ -133,68 +138,88 @@ func sweepTableColumns(rec core.SweepRecord) []ui.TableColumn {
 	for _, axis := range rec.Axes {
 		cols = append(cols, ui.TableColumn{Title: sweepAxisLabel(axis.Field), Width: 112})
 	}
-	cols = append(cols,
-		ui.TableColumn{Title: l10n.TR("sweep.table.col.status"), Width: 140},
-		ui.TableColumn{Title: l10n.TR("sweep.table.col.pass_rate"), Width: 120},
-		ui.TableColumn{Title: l10n.TR("sweep.table.col.throughput"), Width: 120},
-		ui.TableColumn{Title: l10n.TR("sweep.table.col.peak_memory"), Width: 112},
-	)
-	return cols
+	return append(cols, sweepMetricColumns()...)
+}
+
+func sweepMetricColumns() []ui.TableColumn {
+	return []ui.TableColumn{
+		{Title: l10n.TR("sweep.table.col.status"), Width: 180},
+		{Title: l10n.TR("sweep.table.col.throughput"), Width: 112},
+		{Title: l10n.TR("sweep.table.col.pass_rate"), Width: 120},
+		{Title: l10n.TR("sweep.table.col.peak_memory"), Width: 104},
+	}
 }
 
 func (s *viewState) renderSweepItemsTable(c *ui.Context, rec core.SweepRecord) {
 	t := tokens(c)
-	r := s.sweepResultUI()
-	cols := sweepTableColumns(rec)
 	axisCount := len(rec.Axes)
+	s.renderSweepTable(c, rec, tr(c, "sweep.result.items_title"), rec.Items, sweepTableColumns(rec), &s.sweepResultUI().table, func(it core.SweepItem, col int) {
+		switch {
+		case col == 0:
+			ui.Text(c, fmt.Sprintf("#%d", it.Index+1)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
+		case col <= axisCount:
+			axis := rec.Axes[col-1]
+			ui.Text(c, sweepValueSummary(axis.Field, it.Values[axis.Field])).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary)
+		default:
+			s.renderSweepMetricCell(c, rec, it, col-axisCount-1)
+		}
+	})
+}
 
-	section(c, tr(c, "sweep.result.items_title"), func() {
-		selectableTable(&r.table, func(i int) any { return rec.Items[i].Index }, func(i int) string { return fmt.Sprintf("#%d", rec.Items[i].Index+1) })
-		pageTable(c, &r.table, tr(c, "sweep.result.items_title"), cols, len(rec.Items), func(row, col int) {
-			it := rec.Items[row]
-			switch {
-			case col == 0:
-				ui.Text(c, fmt.Sprintf("#%d", it.Index+1)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
-			case col <= axisCount:
-				axis := rec.Axes[col-1]
-				ui.Text(c, sweepValueSummary(axis.Field, it.Values[axis.Field])).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary)
-			case col == axisCount+1:
-				ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-					inlineBadge(c, sweepItemStatusLabel(it.Status), sweepItemStateKind(it.Status), badgeOptions{Size: sizeSM, Style: badgeDot})
-					if it.Exclusivity == core.ExclusivityExternal {
-						inlineBadge(c, tr(c, "sweep.result.interfered"), stateWarning, badgeOptions{Size: sizeSM})
-					}
-				})
-			case col == axisCount+2:
-				ui.Text(c, formatSweepPassRate(it.Metrics)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary)
-			case col == axisCount+3:
-				ui.Text(c, formatSweepOutputThroughput(it.Metrics)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary)
-			case col == axisCount+4:
-				ui.Text(c, formatSweepPeakMemory(it.Metrics)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary)
+// renderSweepMetricCell draws the shared status / speed / pass-rate / memory columns, numbered from 0.
+func (s *viewState) renderSweepMetricCell(c *ui.Context, rec core.SweepRecord, it core.SweepItem, col int) {
+	t := tokens(c)
+	switch col {
+	case 0:
+		ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+			inlineBadge(c, sweepItemStatusLabel(it.Status), sweepItemStateKind(it.Status), badgeOptions{Size: sizeSM, Style: badgeDot})
+			if it.Exclusivity == core.ExclusivityExternal {
+				inlineBadge(c, tr(c, "sweep.result.interfered"), stateWarning, badgeOptions{Size: sizeSM})
+			}
+			if sweepBelowFloor(rec, it) {
+				inlineBadge(c, tr(c, "sweep.result.below_floor"), stateWarning, badgeOptions{Size: sizeSM, Style: badgeOutline})
 			}
 		})
+	case 1:
+		ui.Text(c, formatSweepOutputThroughput(it.Metrics)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary)
+	case 2:
+		ui.Text(c, formatSweepPassRate(it.Metrics)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary)
+	case 3:
+		ui.Text(c, formatSweepPeakMemory(it.Metrics)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary)
+	}
+}
 
-		if len(rec.Items) == 0 {
+func sweepBelowFloor(rec core.SweepRecord, it core.SweepItem) bool {
+	speed := core.SweepSpeedTPS(it.Metrics)
+	return it.Status == core.SweepItemDone && speed != nil && *speed < rec.SpeedFloorTPS
+}
+
+// renderSweepTable shows items with a selectable row and the selected item's detail card below.
+func (s *viewState) renderSweepTable(c *ui.Context, rec core.SweepRecord, title string, items []core.SweepItem, cols []ui.TableColumn, table *pageTableState, cell func(core.SweepItem, int)) {
+	r := s.sweepResultUI()
+	section(c, title, func() {
+		selectableTable(table, func(i int) any { return items[i].Index }, func(i int) string { return fmt.Sprintf("#%d", items[i].Index+1) })
+		pageTable(c, table, title, cols, len(items), func(row, col int) { cell(items[row], col) })
+		if len(items) == 0 {
 			return
 		}
 		sel := 0
-		if r.table.Selected != nil && *r.table.Selected >= 0 && *r.table.Selected < len(rec.Items) {
-			sel = *r.table.Selected
+		if table.Selected != nil && *table.Selected >= 0 && *table.Selected < len(items) {
+			sel = *table.Selected
 		}
-		s.renderSweepItemDetail(c, rec, rec.Items[sel], r)
+		s.renderSweepItemDetail(c, rec, items[sel], r)
 	})
 }
 
 func (s *viewState) renderSweepItemDetail(c *ui.Context, rec core.SweepRecord, item core.SweepItem, r *sweepResultState) {
 	t := tokens(c)
 	isWin := strings.EqualFold(rec.Hardware.OS, "windows")
-	var paramParts []string
-	for _, axis := range rec.Axes {
-		paramParts = append(paramParts, fmt.Sprintf("%s: %s", sweepAxisLabel(axis.Field), sweepValueSummary(axis.Field, item.Values[axis.Field])))
-	}
 	headingText := fmt.Sprintf("#%d", item.Index+1)
-	if len(paramParts) > 0 {
-		headingText += " · " + strings.Join(paramParts, " · ")
+	if rec.IsCombo() {
+		headingText += " · " + item.Request.Engine + " · " + item.Request.Model
+	}
+	if params := sweepItemParamSummary(rec, item); params != "" {
+		headingText += " · " + params
 	}
 	cardEl, _ := compactCard(c, ui.Column(c.Key(fmt.Sprintf("sweep-detail-%s-%d", rec.ID, item.Index))).FillWidth().Gap(t.Density.Tight), t.Density.Row)
 	cardEl.Children(func() {

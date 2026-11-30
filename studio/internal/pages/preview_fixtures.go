@@ -98,6 +98,11 @@ var previewScenes = []struct {
 	{"preview.scene.sweep_running", previewSweepRunningScene},
 	{"preview.scene.sweep_partial_failed", previewSweepPartialFailedScene},
 	{"preview.scene.sweep_completed", previewSweepCompletedScene},
+	{"preview.scene.sweep_combo_config", previewSweepComboConfigScene},
+	{"preview.scene.sweep_combo_round1", previewSweepComboRound1Scene},
+	{"preview.scene.sweep_combo_round2", previewSweepComboRound2Scene},
+	{"preview.scene.sweep_combo_recommended", previewSweepComboRecommendedScene},
+	{"preview.scene.sweep_combo_no_qualified", previewSweepComboNoQualifiedScene},
 }
 
 func previewDenseResources(s *viewState) {

@@ -2,6 +2,8 @@ package pages
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -56,7 +58,7 @@ func (s *viewState) renderSweepListRow(c *ui.Context, rec core.SweepRecord) {
 	total := len(rec.Items)
 	finished := done + failed + excluded + skipped
 	recCopy := rec
-	title := rec.Base.Model + " · " + rec.Base.Engine
+	title := sweepRecordTitle(rec)
 	sub := trf(c, "sweep.list.subtitle", "done", done, "total", total, "elapsed", sweepElapsedText(rec, time.Now))
 	cardEl, rowR := compactCard(c, ui.Column(c.Key("bench-sweep-"+rec.ID)).FillWidth(), t.Density.Tight)
 	iconR := concentricRadius(rowR, t.Density.Row)
@@ -198,6 +200,11 @@ func sweepHardwareSummary(hw core.SweepHardware) string {
 	if v := strings.TrimSpace(hw.EngineVersion); v != "" {
 		parts = append(parts, l10n.TRf("sweep.hw.engine_version", "version", v))
 	}
+	for _, name := range slices.Sorted(maps.Keys(hw.EngineVersions)) {
+		if v := strings.TrimSpace(hw.EngineVersions[name]); v != "" {
+			parts = append(parts, name+" "+v)
+		}
+	}
 	if len(parts) == 0 {
 		return "—"
 	}
@@ -273,15 +280,8 @@ func formatSweepPassRate(m *core.ReportCompareMetrics) string {
 	return reportNumber(m.Passed) + " / " + reportNumber(m.Valid)
 }
 
-func sweepOutputThroughput(m *core.ReportCompareMetrics) *float64 {
-	if m == nil {
-		return nil
-	}
-	if m.OutputTokensPerSecond != nil {
-		return m.OutputTokensPerSecond
-	}
-	return m.DecodeTokensPerSecond
-}
+// sweepOutputThroughput is the speed the floor is checked against.
+func sweepOutputThroughput(m *core.ReportCompareMetrics) *float64 { return core.SweepSpeedTPS(m) }
 
 func formatSweepOutputThroughput(m *core.ReportCompareMetrics) string {
 	v := sweepOutputThroughput(m)
