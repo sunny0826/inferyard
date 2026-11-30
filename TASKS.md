@@ -23,7 +23,14 @@
 - [x] T01 `core/run_params.go`：`RunParams` ↔ `StandaloneStartRequest` 无损往返（含显式 `f16`、`-fa on/off/auto`、任意合法候选值）；调优档取值移入 core；抽屉改用它，生成参数逐字段不变。验收 8。
 - [x] T02 `core/sweep_plan.go`：基准 + 参数轴 → 网格；上限 24；无效组合（量化 V 需 FA）；内存超限剔除（独占口径，带预估与可用值）。验收 1、2。
 - [x] T03 `core/sweep_store.go`：`sweep.json` 模型、原子写入、读取与列表；硬件快照（含 OS、引擎版本）。验收 9。
-- [ ] T04 `core/sweep_runner.go` + `core/sweep_target.go`：串行状态机（本机目标）；不写预设的起服务入口；采集实际启动命令；批次互斥（外部测评、续测、起停服务返回 `sweep_active`，批次自身可起停服务）；失败继续、取消清理、重开标「已中断」可继续（已跑完的套补报告，跑到一半的套从头重跑）；开跑前检测已运行服务。验收 3、4、5。
+- [!] T04 `core/sweep_runner.go` + `core/sweep_target.go`：串行状态机（本机目标）；不写预设的起服务入口；采集实际启动命令；批次互斥（外部测评、续测、起停服务返回 `sweep_active`，批次自身可起停服务）；失败继续、取消清理、重开标「已中断」可继续（已跑完的套补报告，跑到一半的套从头重跑）；开跑前检测已运行服务。验收 3、4、5。
+  - 5 轮审查后未通过（最后提交 `80eec269`），主流程（串行、失败继续、取消、中断继续、批次锁）已实现并有测试。未解决：
+    1. 保存首份记录期间：Studio 退出被记为 cancelled（应可继续），`ContinueSweep` 期间用户取消被记为 interrupted（应为 cancelled）。
+    2. `dropPreparedSweep` 写盘失败时只返回 `cancelled`，磁盘残留 `running`，重开显示可继续。
+    3. 内存预算不加回 `stopping` 中服务的占用，确认停服时可跑候选可能被提前剔除。
+    4. 首次 `PlanSweep` 已判定全部无效时仍先采集硬件，硬件超时会盖掉 `sweep_nothing_to_run`。
+    5. 取消批次不会终止它触发的 `device-check` 子进程（`RefreshDevice` 使用 `s.ctx`）。
+    6. 已封存但缺 `events.jsonl` 的运行被扫描为 `partial`，`RunComplete` 返回未完成，已跑完的套会被重跑。
 - [ ] T06 `pages/sweep_launcher.go`：入口 Benchmarks → New Benchmark →「最佳配置」；基准（命名预设 / 调优档快填）、参数轴、预览套数与剔除原因；已运行服务确认弹窗；文案 `l10n/locales/sweep`。
 - [ ] T07 `pages/sweep_result.go`：进度与结果页（硬件摘要、速度下限、参数列 + 指标列、展开启动命令、查看报告、受干扰标签）；Benchmarks 列表展示进行中 / 已中断批次与「继续」；存为预设（默认 `best-<短id>`、不覆盖默认、重名确认）。验收 5、6、7。
 - [ ] T05 Run History「Sweep」标签：批次运行带标签，点击跳批次结果页。
