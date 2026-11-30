@@ -222,7 +222,7 @@ func (s *viewState) remoteEngineDrawer(c *ui.Context, node core.NodeSnapshot) {
 				s.engineDrawerConfigSection(c, st, family, family.Releases, release, []string{platform},
 					platform, release.BuildsForPlatform(platform), build, platform, false)
 				s.engineDrawerArtifactsSection(c, build)
-				s.engineDrawerInstructionsBlock(c, strings.TrimSpace(build.Note), strings.TrimSpace(build.InstallCommand))
+				s.engineDrawerInstructionsBlock(c, strings.TrimSpace(build.Note), remoteEngineInstallCommand(node, build, platform))
 			})
 		})
 		if installable {

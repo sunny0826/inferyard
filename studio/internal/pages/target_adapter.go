@@ -289,6 +289,7 @@ func (s *viewState) resetTargetTransientSelections() {
 	s.nodes.remoteCustomURL = ""
 	s.nodes.remoteModelDetails, s.nodes.remoteEngineDetails, s.nodes.remoteEngineUpgradePath = "", "", ""
 	s.nodes.remoteEngineUpgradeExplicit = false
+	s.nodes.remoteEngineSelection = downloadsUIState{}
 	s.nodes.serviceFormOpen = false
 	s.nodes.serviceModel, s.nodes.serviceEngine, s.nodes.serviceContext, s.nodes.servicePort = "", "", "", ""
 	s.nodes.benchmarkFormOpen = false

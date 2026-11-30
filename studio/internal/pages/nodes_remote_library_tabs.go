@@ -303,7 +303,7 @@ func (s *viewState) renderRemoteCatalogEngineRow(c *ui.Context, node core.NodeSn
 				} else if showInstalled {
 					inlineBadge(c, tr(c, "downloads.badge.installed"), stateSuccess, badgeOptions{Style: badgeSoft, Size: sizeSM})
 				} else if !installable {
-					inlineBadge(c, tr(c, "nodes.lib.cli_setup_badge"), stateNeutral, badgeOptions{Style: badgeSoft, Size: sizeSM})
+					inlineBadge(c, remoteNonInstallableBadge(c, build.AcquireMode), stateNeutral, badgeOptions{Style: badgeSoft, Size: sizeSM})
 				}
 			})
 			ui.Text(c, joinParts([]string{release.Distribution, release.Version, core.PlatformLabel(build.Platform), build.Variant})).

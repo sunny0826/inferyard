@@ -27,7 +27,7 @@ func (s *viewState) downloadsEnginesTab(c *ui.Context) {
 			externalApps = append(externalApps, fam)
 		default:
 			hasSupportedManaged = true
-			if !s.isEngineFamilyInstalled(fam.ID) {
+			if s.shouldShowLocalCatalogFamily(st, fam, hostReleases, hostPlatform) {
 				managed = append(managed, fam)
 			}
 		}
@@ -110,7 +110,8 @@ func (s *viewState) downloadsEnginesTab(c *ui.Context) {
 func (s *viewState) engineFamilyRow(c *ui.Context, fam core.EngineFamilyCatalog, rel core.EngineRelease, build core.EnginePlatformBuild, hostPlatform string) {
 	st := s.ensureDownloadsUI()
 	t := tokens(c)
-	installed := s.isEngineFamilyInstalled(fam.ID)
+	releaseInstalled := s.isCatalogEngineBuildInstalled(fam.ID, rel, build, hostPlatform)
+	installed := releaseInstalled
 	installing := s.isEngineFamilyDownloading(fam)
 
 	row := ui.Row(c.Key("downloads-engine-"+fam.ID)).FillWidth().AlignItems(ui.Center).Gap(t.Density.Stack).
@@ -153,7 +154,6 @@ func (s *viewState) engineFamilyRow(c *ui.Context, fam core.EngineFamilyCatalog,
 				}
 				st.openEngineDrawer(fam.ID, rel.ID, build.Platform, build.ID)
 			})
-			releaseInstalled := s.isCatalogEngineBuildInstalled(fam.ID, rel, build, hostPlatform)
 			switch {
 			case build.AcquireMode == core.EngineAcquireManagedSetup && (build.Platform == hostPlatform || build.Platform == "any"):
 				if s.downloadActive("polystrata") || releaseInstalled {

@@ -85,7 +85,8 @@ func TestWindowsNVIDIANodePrefersCUDABuildAndKeepsItInstallableAlongsideCPU(t *t
 
 func TestLocalCatalogBuildInstalledDistinguishesWindowsCPUAndCUDA(t *testing.T) {
 	fam, _ := core.DefaultEngineCatalog().FamilyByID("llama-cpp")
-	rel := resolveEngineReleaseForInstall("", fam.ReleasesForPlatform("windows/amd64", false), "windows/amd64")
+	winReleases := fam.ReleasesForPlatform("windows/amd64", false)
+	rel := resolveEngineReleaseForInstall("", winReleases, "windows/amd64")
 	var cpuBuild, cudaBuild core.EnginePlatformBuild
 	for _, b := range rel.BuildsForPlatform("windows/amd64") {
 		if isCUDAEngineBuild(b) {
@@ -94,7 +95,11 @@ func TestLocalCatalogBuildInstalledDistinguishesWindowsCPUAndCUDA(t *testing.T) 
 			cpuBuild = b
 		}
 	}
+	st := &downloadsUIState{selectedBuild: map[string]string{}}
 	s := &viewState{
+		device: core.DeviceResponse{
+			Snapshot: json.RawMessage(`{"hardware":{"gpu":{"devices":[{"vendor":"nvidia","name":"RTX 4060"}]}}}`),
+		},
 		registry: core.Registry{
 			Engines: []core.EngineAsset{
 				{
@@ -112,6 +117,58 @@ func TestLocalCatalogBuildInstalledDistinguishesWindowsCPUAndCUDA(t *testing.T) 
 	}
 	if s.isCatalogEngineBuildInstalled(fam.ID, rel, cudaBuild, "windows/amd64") {
 		t.Fatal("expected CUDA build NOT to be recognized as installed when only CPU is present")
+	}
+	if !s.shouldShowLocalCatalogFamily(st, fam, winReleases, "windows/amd64") {
+		t.Fatal("expected NVIDIA Windows host with only CPU installed to keep llama.cpp catalog row visible for CUDA")
+	}
+
+	// Once CUDA is also installed on NVIDIA host, catalog row hides cleanly.
+	s.registry.Engines = append(s.registry.Engines, core.EngineAsset{
+		Name:         "llama-cpp · " + rel.Version + " (CUDA)",
+		Family:       "llama-cpp",
+		Version:      rel.Version,
+		Distribution: rel.Version + "-cuda",
+		Path:         `C:\engines\llama-cuda\llama-server.exe`,
+	})
+	if s.shouldShowLocalCatalogFamily(st, fam, winReleases, "windows/amd64") {
+		t.Fatal("expected NVIDIA Windows host with CUDA installed to hide llama.cpp from uninstalled catalog")
+	}
+}
+
+func TestNodeSwitchResetsRemoteEngineSelectionAndPolystrataCommandTargetsEnginesDir(t *testing.T) {
+	s := &viewState{
+		nodes: nodeViewState{
+			remoteEngineSelection: downloadsUIState{
+				selectedRelease: map[string]string{"llama-cpp": "llama-cpp-prism-b10743"},
+				selectedBuild:   map[string]string{"llama-cpp": "engine-windows-x64"},
+			},
+		},
+	}
+	s.resetTargetTransientSelections()
+	if len(s.nodes.remoteEngineSelection.selectedBuild) != 0 || len(s.nodes.remoteEngineSelection.selectedRelease) != 0 {
+		t.Fatalf("expected remoteEngineSelection cleared on node switch, got %+v", s.nodes.remoteEngineSelection)
+	}
+
+	psFam, ok := core.DefaultEngineCatalog().FamilyByID("polystrata")
+	if !ok {
+		t.Fatal("expected polystrata in catalog")
+	}
+	psRel := psFam.ReleasesForPlatform("windows/amd64", false)[0]
+	psBuild := psRel.BuildsForPlatform("windows/amd64")[0]
+	winNode := core.NodeSnapshot{
+		Record: core.NodeRecord{NodeID: "node-win", OS: "windows", Arch: "amd64"},
+		AssetsSnapshot: core.AssetsState{
+			Parsed: &inferyard.AssetScan{
+				Roots: []inferyard.ScannedRoot{
+					{Kind: "engines", Path: `C:\Users\AI\.inferyard\node\workspace\engines`},
+				},
+			},
+		},
+	}
+	gotCmd := remoteEngineInstallCommand(winNode, psBuild, "windows/amd64")
+	wantSub := `--out C:\Users\AI\.inferyard\node\workspace\engines\polystrata`
+	if !strings.Contains(gotCmd, wantSub) {
+		t.Fatalf("remoteEngineInstallCommand = %q, want substring %q", gotCmd, wantSub)
 	}
 }
 

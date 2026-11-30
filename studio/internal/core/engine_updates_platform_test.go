@@ -79,11 +79,14 @@ func TestWindowsNodePrismUpstreamReleaseLeavesCatalogReleaseIDEmptyWhenUnbundled
 	if apiErr != nil {
 		t.Fatalf("CheckNodeEngineUpdates failed: %+v", apiErr)
 	}
+	if len(status.Updates) == 0 {
+		t.Fatalf("expected non-empty Updates map for installed Windows engine, got %+v", status)
+	}
 	for _, info := range status.Updates {
-		if info.ReleaseID != "" {
-			t.Fatalf("expected empty ReleaseID when b12232 has no windows/amd64 catalog build, got %+v", info)
+		if !info.HasUpdate || info.ReleaseID != "" {
+			t.Fatalf("expected HasUpdate=true and empty ReleaseID when b12232 has no windows/amd64 catalog build, got %+v", info)
 		}
-		if info.Action != EngineUpdateActionDrawer || info.ReleaseURL == "" {
+		if info.Action != EngineUpdateActionDrawer || info.ReleaseURL != "https://github.com/PrismML-Eng/llama.cpp/releases/tag/prism-b12232-f702476" {
 			t.Fatalf("expected external release link fallback on unprofiled Windows zip, got %+v", info)
 		}
 	}

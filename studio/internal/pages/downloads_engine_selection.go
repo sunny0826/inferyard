@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/l10n"
 )
@@ -85,6 +86,59 @@ func (s *viewState) isCatalogEngineBuildInstalled(famID string, rel core.EngineR
 		}
 	}
 	return false
+}
+
+func (s *viewState) shouldShowLocalCatalogFamily(st *downloadsUIState, fam core.EngineFamilyCatalog, hostReleases []core.EngineRelease, hostPlatform string) bool {
+	if !s.isEngineFamilyInstalled(fam.ID) {
+		return true
+	}
+	rel := resolveEngineReleaseForInstall(st.selectedRelease[fam.ID], hostReleases, hostPlatform)
+	if len(rel.BuildsForPlatform(hostPlatform)) <= 1 {
+		return false
+	}
+	build := pickEngineBuildForPlatformPref(st, fam.ID, rel, hostPlatform, s.localPrefersCUDA())
+	return !s.isCatalogEngineBuildInstalled(fam.ID, rel, build, hostPlatform)
+}
+
+func remoteNonInstallableBadge(c *ui.Context, mode core.EngineAcquireMode) string {
+	if mode == core.EngineAcquireManagedSetup {
+		return tr(c, "nodes.lib.cli_setup_badge")
+	}
+	return core.AcquireModeLabel(mode)
+}
+
+func nodeEnginesRoot(node core.NodeSnapshot, platform string) string {
+	for _, root := range nodeAssetScan(node).Roots {
+		if root.Kind == "engines" && strings.TrimSpace(root.Path) != "" {
+			return strings.TrimRight(strings.TrimSpace(root.Path), `\/`)
+		}
+	}
+	if strings.HasPrefix(platform, "windows/") {
+		return `$HOME\.inferyard\node\workspace\engines`
+	}
+	return `$HOME/.inferyard/node/workspace/engines`
+}
+
+func remoteEngineInstallCommand(node core.NodeSnapshot, build core.EnginePlatformBuild, platform string) string {
+	cmd := strings.TrimSpace(build.InstallCommand)
+	if cmd == "" {
+		return ""
+	}
+	root := nodeEnginesRoot(node, platform)
+	sep := "/"
+	if strings.HasPrefix(platform, "windows/") || strings.Contains(root, `\`) {
+		sep = `\`
+	}
+	target := root + sep + "polystrata"
+	if strings.ContainsAny(target, " \t$()") {
+		target = `"` + target + `"`
+	}
+	for _, placeholder := range []string{`--out .\polystrata`, `--out ./polystrata`} {
+		if strings.Contains(cmd, placeholder) {
+			return strings.Replace(cmd, placeholder, "--out "+target, 1)
+		}
+	}
+	return cmd
 }
 
 func pickEngineBuildForPlatform(st *downloadsUIState, familyID string, rel core.EngineRelease, platform string) core.EnginePlatformBuild {
