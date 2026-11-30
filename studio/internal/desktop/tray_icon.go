@@ -2,194 +2,307 @@ package desktop
 
 import (
 	"bytes"
-	"fmt"
 	"image"
 	"image/color"
 	"image/draw"
 	"image/png"
-	"strings"
+	"math"
 	"sync"
 
 	"github.com/egoist/mygo"
-	"inferyard/studio/internal/l10n"
 )
+
+const (
+	trayIconSize          = 64
+	trayMenuDotSize       = 32
+	trayBadgeCenterX      = 52.0
+	trayBadgeCenterY      = 52.0
+	trayBadgeInnerRadius  = 8.5
+	trayBadgeOuterRadius  = 12.5
+	traySupersampleFactor = 4
+)
+
+// TrayBadge represents the semantic status dot rendered on the tray icon.
+type TrayBadge uint8
+
+const (
+	TrayBadgeNone TrayBadge = iota
+	TrayBadgeSuccess
+	TrayBadgeWarning
+	TrayBadgeDanger
+	TrayBadgeActive
+)
+
+var (
+	trayInkTemplate = color.RGBA{R: 0, G: 0, B: 0, A: 255}
+	trayInkDarkBar  = color.RGBA{R: 248, G: 250, B: 252, A: 255}
+	trayInkLightBar = color.RGBA{R: 17, G: 24, B: 39, A: 255}
+
+	trayColorSuccess = color.RGBA{R: 34, G: 197, B: 94, A: 255}
+	trayColorWarning = color.RGBA{R: 245, G: 158, B: 11, A: 255}
+	trayColorDanger  = color.RGBA{R: 239, G: 68, B: 68, A: 255}
+	trayColorActive  = color.RGBA{R: 59, G: 130, B: 246, A: 255}
+)
+
+type trayIconCacheKey struct {
+	badge TrayBadge
+	dark  bool
+}
 
 type trayIconSet struct {
 	mu    sync.Mutex
-	base  []byte
-	cache map[TrayEngineState][]byte
+	cache map[trayIconCacheKey][]byte
 }
 
-func newTrayIconSet(base []byte) *trayIconSet {
-	return &trayIconSet{base: base, cache: make(map[TrayEngineState][]byte)}
+func newTrayIconSet() *trayIconSet {
+	return &trayIconSet{cache: make(map[trayIconCacheKey][]byte)}
 }
 
-func (s *trayIconSet) forState(state TrayEngineState) []byte {
-	if state == "" {
-		state = TrayEngineIdle
+func trayBadgeForStatus(status TrayEngineStatus) TrayBadge {
+	switch status.State {
+	case TrayEngineFailed, TrayEngineOrphaned:
+		return TrayBadgeDanger
+	case TrayEngineStarting, TrayEngineStopping:
+		return TrayBadgeWarning
+	case TrayEngineRunning:
+		return TrayBadgeSuccess
 	}
+	if status.ExitedCount > 0 {
+		return TrayBadgeDanger
+	}
+	if status.HasActive() {
+		return TrayBadgeActive
+	}
+	return TrayBadgeNone
+}
+
+func trayBadgeDotColor(badge TrayBadge) color.RGBA {
+	switch badge {
+	case TrayBadgeSuccess:
+		return trayColorSuccess
+	case TrayBadgeWarning:
+		return trayColorWarning
+	case TrayBadgeDanger:
+		return trayColorDanger
+	default:
+		return trayColorActive
+	}
+}
+
+func (s *trayIconSet) forStatus(status TrayEngineStatus, dark bool) ([]byte, bool) {
+	badge := trayBadgeForStatus(status)
+	if badge == TrayBadgeNone {
+		return s.pngFor(TrayBadgeNone, false), true
+	}
+	return s.pngFor(badge, dark), false
+}
+
+func (s *trayIconSet) pngFor(badge TrayBadge, dark bool) []byte {
+	if badge == TrayBadgeNone {
+		dark = false
+	}
+	key := trayIconCacheKey{badge: badge, dark: dark}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if icon, ok := s.cache[state]; ok {
-		return icon
+	if encoded, ok := s.cache[key]; ok {
+		return encoded
 	}
-	icon := s.base
-	if state != TrayEngineIdle && len(s.base) > 0 {
-		if decoded, err := png.Decode(bytes.NewReader(s.base)); err == nil {
-			bounds := decoded.Bounds()
-			rgba := image.NewRGBA(bounds)
-			draw.Draw(rgba, bounds, decoded, bounds.Min, draw.Src)
-			drawTrayBadge(rgba, trayBadgeColor(state))
-			var encoded bytes.Buffer
-			if png.Encode(&encoded, rgba) == nil {
-				icon = encoded.Bytes()
-			}
+	encoded := renderTrayMarkPNG(badge, dark)
+	s.cache[key] = encoded
+	return encoded
+}
+
+func renderTrayMarkPNG(badge TrayBadge, dark bool) []byte {
+	rgba := image.NewRGBA(image.Rect(0, 0, trayIconSize, trayIconSize))
+	ink := trayInkTemplate
+	if badge != TrayBadgeNone {
+		if dark {
+			ink = trayInkDarkBar
+		} else {
+			ink = trayInkLightBar
 		}
 	}
-	s.cache[state] = icon
-	return icon
+	drawTrayIYMark(rgba, ink)
+	if badge != TrayBadgeNone {
+		punchTrayCircle(rgba, trayBadgeCenterX, trayBadgeCenterY, trayBadgeOuterRadius)
+		drawTrayCircle(rgba, trayBadgeCenterX, trayBadgeCenterY, trayBadgeInnerRadius, trayBadgeDotColor(badge))
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, rgba); err != nil {
+		return nil
+	}
+	return buf.Bytes()
 }
 
-func trayBadgeColor(state TrayEngineState) color.RGBA {
-	switch state {
-	case TrayEngineRunning:
-		return color.RGBA{R: 34, G: 197, B: 94, A: 255}
-	case TrayEngineStarting, TrayEngineStopping:
-		return color.RGBA{R: 245, G: 158, B: 11, A: 255}
-	case TrayEngineFailed, TrayEngineOrphaned:
-		return color.RGBA{R: 239, G: 68, B: 68, A: 255}
-	default:
-		return color.RGBA{R: 59, G: 130, B: 246, A: 255}
+func drawTrayIYMark(dst *image.RGBA, ink color.RGBA) {
+	const samples = traySupersampleFactor * traySupersampleFactor
+	bounds := dst.Bounds()
+	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+		for x := bounds.Min.X; x < bounds.Max.X; x++ {
+			covered := 0
+			for sy := 0; sy < traySupersampleFactor; sy++ {
+				py := float64(y) + (float64(sy)+0.5)/traySupersampleFactor
+				for sx := 0; sx < traySupersampleFactor; sx++ {
+					px := float64(x) + (float64(sx)+0.5)/traySupersampleFactor
+					if sampleIYMark(px, py) {
+						covered++
+					}
+				}
+			}
+			if covered == 0 {
+				continue
+			}
+			dst.SetRGBA(x, y, premultiplyRGBA(ink, covered, samples))
+		}
 	}
 }
 
-func drawTrayBadge(icon *image.RGBA, fill color.RGBA) {
-	bounds := icon.Bounds()
-	size := min(bounds.Dx(), bounds.Dy())
-	if size < 4 {
-		return
+func sampleIYMark(px, py float64) bool {
+	if py < 8.0 || py > 56.0 || px < 7.0 || px > 60.0 {
+		return false
 	}
-	radius := float64(size) * 0.28
-	cx := float64(bounds.Max.X-1) - radius
-	cy := float64(bounds.Max.Y-1) - radius
-	drawTrayCircle(icon, cx, cy, radius, color.RGBA{R: 255, G: 255, B: 255, A: 255})
-	drawTrayCircle(icon, cx, cy, radius*0.72, fill)
+	// Left vertical ruler bar "I" with 2 crisp horizontal tick cutouts on its right edge.
+	if sdRoundedBox(px, py, 7.0, 8.0, 20.0, 56.0, 2.4) <= 0 {
+		inUpperTick := px >= 13.0 && py >= 20.5 && py <= 25.0
+		inLowerTick := px >= 13.0 && py >= 37.0 && py <= 41.5
+		if !inUpperTick && !inLowerTick {
+			return true
+		}
+	}
+	// Right geometric "Y" fork clipped cleanly to the top/bottom cap lines.
+	if sdRoundedBox(px, py, 24.0, 8.0, 60.0, 56.0, 2.0) > 0 {
+		return false
+	}
+	if sdRoundedBox(px, py, 36.5, 31.0, 48.5, 56.0, 2.4) <= 0 {
+		return true
+	}
+	if sdSegment(px, py, 30.5, 11.5, 42.5, 33.5) <= 5.6 {
+		return true
+	}
+	return sdSegment(px, py, 54.5, 11.5, 42.5, 33.5) <= 5.6
+}
+
+func sdRoundedBox(px, py, x0, y0, x1, y1, r float64) float64 {
+	cx := (x0 + x1) * 0.5
+	cy := (y0 + y1) * 0.5
+	hx := (x1-x0)*0.5 - r
+	hy := (y1-y0)*0.5 - r
+	dx := math.Abs(px-cx) - hx
+	dy := math.Abs(py-cy) - hy
+	ox := math.Max(dx, 0)
+	oy := math.Max(dy, 0)
+	return math.Hypot(ox, oy) + math.Min(math.Max(dx, dy), 0) - r
+}
+
+func sdSegment(px, py, ax, ay, bx, by float64) float64 {
+	vx, vy := bx-ax, by-ay
+	wx, wy := px-ax, py-ay
+	t := (wx*vx + wy*vy) / (vx*vx + vy*vy)
+	if t < 0 {
+		t = 0
+	} else if t > 1 {
+		t = 1
+	}
+	return math.Hypot(px-(ax+t*vx), py-(ay+t*vy))
+}
+
+func punchTrayCircle(icon *image.RGBA, cx, cy, radius float64) {
+	const samples = traySupersampleFactor * traySupersampleFactor
+	bounds := circleBounds(icon.Bounds(), cx, cy, radius)
+	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+		for x := bounds.Min.X; x < bounds.Max.X; x++ {
+			covered := circleCoverage(x, y, cx, cy, radius)
+			if covered == 0 {
+				continue
+			}
+			keep := samples - covered
+			if keep <= 0 {
+				icon.SetRGBA(x, y, color.RGBA{})
+				continue
+			}
+			cur := icon.RGBAAt(x, y)
+			if cur.A == 0 {
+				continue
+			}
+			icon.SetRGBA(x, y, color.RGBA{
+				R: uint8((int(cur.R)*keep + samples/2) / samples),
+				G: uint8((int(cur.G)*keep + samples/2) / samples),
+				B: uint8((int(cur.B)*keep + samples/2) / samples),
+				A: uint8((int(cur.A)*keep + samples/2) / samples),
+			})
+		}
+	}
 }
 
 func drawTrayCircle(icon *image.RGBA, cx, cy, radius float64, fill color.RGBA) {
-	bounds := image.Rect(int(cx-radius)-1, int(cy-radius)-1, int(cx+radius)+2, int(cy+radius)+2).Intersect(icon.Bounds())
+	const samples = traySupersampleFactor * traySupersampleFactor
+	bounds := circleBounds(icon.Bounds(), cx, cy, radius)
 	if bounds.Empty() {
 		return
 	}
 	mask := image.NewAlpha(bounds)
 	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
 		for x := bounds.Min.X; x < bounds.Max.X; x++ {
-			covered := 0
-			for sy := 0; sy < 4; sy++ {
-				for sx := 0; sx < 4; sx++ {
-					px := float64(x) + (float64(sx)+0.5)/4
-					py := float64(y) + (float64(sy)+0.5)/4
-					dx, dy := px-cx, py-cy
-					if dx*dx+dy*dy <= radius*radius {
-						covered++
-					}
-				}
-			}
-			mask.SetAlpha(x, y, color.Alpha{A: uint8(covered * 255 / 16)})
+			covered := circleCoverage(x, y, cx, cy, radius)
+			mask.SetAlpha(x, y, color.Alpha{A: uint8((covered*255 + samples/2) / samples)})
 		}
 	}
 	draw.DrawMask(icon, bounds, image.NewUniform(fill), image.Point{}, mask, bounds.Min, draw.Over)
 }
 
-func buildTrayMenu(status TrayEngineStatus, onShow, onQuit func()) *mygo.Menu {
-	items := []*mygo.MenuItem{{
-		Label:    l10n.TRf("tray.status.summary", "state", trayStateLabel(status.State), "count", status.ActiveCount),
-		Disabled: true,
-	}}
-	for _, service := range status.Services {
-		items = append(items, &mygo.MenuItem{Label: trayServiceLabel(service), Disabled: true})
-	}
-	items = appendTrayTunnelItems(items, status.Tunnels)
-	items = append(items,
-		mygo.Separator(),
-		&mygo.MenuItem{Label: l10n.TR("tray.show_window"), Click: func(*mygo.MenuItem, *mygo.Window) { onShow() }},
-		mygo.Separator(),
-		&mygo.MenuItem{Label: l10n.TR("tray.quit"), Click: func(*mygo.MenuItem, *mygo.Window) { onQuit() }},
-	)
-	return mygo.NewMenu(items)
+func circleBounds(clip image.Rectangle, cx, cy, radius float64) image.Rectangle {
+	return image.Rect(int(cx-radius)-1, int(cy-radius)-1, int(cx+radius)+2, int(cy+radius)+2).Intersect(clip)
 }
 
-func trayServiceLabel(service TrayServiceSummary) string {
-	model := service.ModelName
-	if model == "" {
-		model = l10n.TR("app.name")
-	}
-	details := make([]string, 0, 4)
-	for _, value := range []string{service.EngineName, trayServicePort(service), trayStateLabel(service.State)} {
-		if value != "" {
-			details = append(details, value)
+func circleCoverage(x, y int, cx, cy, radius float64) int {
+	r2 := radius * radius
+	covered := 0
+	for sy := 0; sy < traySupersampleFactor; sy++ {
+		py := float64(y) + (float64(sy)+0.5)/traySupersampleFactor
+		dy := py - cy
+		for sx := 0; sx < traySupersampleFactor; sx++ {
+			px := float64(x) + (float64(sx)+0.5)/traySupersampleFactor
+			dx := px - cx
+			if dx*dx+dy*dy <= r2 {
+				covered++
+			}
 		}
 	}
-	if service.LANAccess {
-		details = append(details, l10n.TR("services.card.badge.lan"))
-	}
-	if len(details) == 0 {
-		return "• " + model
-	}
-	return fmt.Sprintf("• %s (%s)", model, strings.Join(details, " · "))
+	return covered
 }
 
-func trayServicePort(service TrayServiceSummary) string {
-	if service.Port > 0 {
-		return fmt.Sprintf(":%d", service.Port)
-	}
-	return ""
-}
-
-func trayStateLabel(state TrayEngineState) string {
-	switch state {
-	case TrayEngineStarting:
-		return l10n.TR("common.state.starting")
-	case TrayEngineRunning:
-		return l10n.TR("common.state.running")
-	case TrayEngineStopping:
-		return l10n.TR("common.state.stopping")
-	case TrayEngineFailed:
-		return l10n.TR("common.state.failed")
-	case TrayEngineOrphaned:
-		return l10n.TR("common.state.orphaned")
-	default:
-		return l10n.TR("tray.state.idle")
+func premultiplyRGBA(ink color.RGBA, num, den int) color.RGBA {
+	a := (int(ink.A)*num + den/2) / den
+	return color.RGBA{
+		R: uint8((int(ink.R)*a + 127) / 255),
+		G: uint8((int(ink.G)*a + 127) / 255),
+		B: uint8((int(ink.B)*a + 127) / 255),
+		A: uint8(a),
 	}
 }
 
-func trayTitle(status TrayEngineStatus) string {
-	if (status.State == "" || status.State == TrayEngineIdle) && len(status.Tunnels) > 0 {
-		return l10n.TRf("nodes.tray.tunnels", "count", len(status.Tunnels))
-	}
-	if status.State == "" || status.State == TrayEngineIdle {
-		return ""
-	}
-	if status.ActiveCount > 0 {
-		return l10n.TRf("tray.title.active", "count", status.ActiveCount)
-	}
-	return trayStateLabel(status.State)
-}
+var (
+	menuDotMu    sync.Mutex
+	menuDotCache = make(map[color.RGBA]*mygo.MenuIcon)
+)
 
-func trayToolTip(status TrayEngineStatus) string {
-	app := l10n.TR("app.name")
-	if (status.State == "" || status.State == TrayEngineIdle) && len(status.Tunnels) > 0 {
-		return app + "\n" + trayTunnelTooltip(status.Tunnels)
+func trayMenuDotIcon(fill color.RGBA) *mygo.MenuIcon {
+	menuDotMu.Lock()
+	defer menuDotMu.Unlock()
+	if cached, ok := menuDotCache[fill]; ok {
+		return cached
 	}
-	if status.State == "" || status.State == TrayEngineIdle {
-		return l10n.TRf("tray.tooltip.idle", "app", app)
+	rgba := image.NewRGBA(image.Rect(0, 0, trayMenuDotSize, trayMenuDotSize))
+	center := float64(trayMenuDotSize) * 0.5
+	drawTrayCircle(rgba, center, center, 10.0, fill)
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, rgba); err != nil {
+		return nil
 	}
-	if len(status.Services) == 1 {
-		service := status.Services[0]
-		if trayServicePort(service) == "" {
-			return l10n.TRf("tray.tooltip.single_no_port", "app", app, "state", trayStateLabel(service.State), "model", service.ModelName)
-		}
-		return l10n.TRf("tray.tooltip.single", "app", app, "state", trayStateLabel(service.State), "model", service.ModelName, "port", trayServicePort(service))
+	icon, err := mygo.NewMenuIcon(buf.Bytes(), false)
+	if err != nil {
+		return nil
 	}
-	return l10n.TRf("tray.tooltip.multiple", "app", app, "state", trayStateLabel(status.State), "count", status.ActiveCount)
+	menuDotCache[fill] = icon
+	return icon
 }

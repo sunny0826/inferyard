@@ -4,16 +4,41 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
+	"inferyard/studio/internal/core"
 )
 
 type quitServiceDialogState struct {
 	open        bool
+	quitApp     bool
 	bypassClose bool
 	closeWindow func()
+	quitAppFn   func()
+}
+
+func (s *viewState) localStandaloneServices() []core.EngineState {
+	var all []core.EngineState
+	if len(s.managedServices) > 0 {
+		all = s.managedServices
+	} else {
+		switch s.engineState.State {
+		case "starting", "running", "stopping", "orphaned":
+			all = []core.EngineState{s.engineState}
+		}
+	}
+	if len(all) == 0 {
+		return nil
+	}
+	out := make([]core.EngineState, 0, len(all))
+	for _, st := range all {
+		if st.Origin == core.EngineOriginStandalone && (st.State == "running" || st.State == "starting") {
+			out = append(out, st)
+		}
+	}
+	return out
 }
 
 func (s *viewState) standaloneServiceRunning() bool {
-	return len(s.activeStandaloneServices()) > 0
+	return len(s.localStandaloneServices()) > 0
 }
 
 func (s *viewState) shouldShowQuitServiceDialog() bool {
@@ -34,25 +59,46 @@ func (s *viewState) handleWindowClose(e *mygo.CloseEvent) {
 		e.PreventDefault()
 	}
 	s.quitDialog.open = true
-	if s.win != nil {
-		if s.win.IsMinimized() {
-			s.win.Restore()
+	s.quitDialog.quitApp = false
+	s.restoreAndFocusWindow()
+}
+
+func (s *viewState) requestTrayQuit() {
+	s.runOnUI(func() {
+		if s.service != nil && s.preview == nil {
+			s.managedServices = s.service.ManagedServices()
+			s.engineState = s.service.Engine()
 		}
-		if !s.win.IsVisible() {
-			s.win.Show()
+		if !s.standaloneServiceRunning() {
+			s.quitApplication()
+			return
 		}
-		s.win.Focus()
-		mygo.App.Focus()
-		s.win.Invalidate()
+		s.quitDialog.open = true
+		s.quitDialog.quitApp = true
+		s.restoreAndFocusWindow()
+	})
+}
+
+func (s *viewState) quitApplication() {
+	if s.quitDialog.quitAppFn != nil {
+		s.quitDialog.quitAppFn()
+		return
 	}
+	mygo.App.Quit()
 }
 
 func (s *viewState) confirmQuitWithServicePolicy(keepRunning bool) {
 	if s.service != nil {
 		s.service.SetKeepServicesOnShutdown(keepRunning)
 	}
+	quitApp := s.quitDialog.quitApp
 	s.quitDialog.open = false
+	s.quitDialog.quitApp = false
 	s.quitDialog.bypassClose = true
+	if quitApp {
+		s.quitApplication()
+		return
+	}
 	if s.quitDialog.closeWindow != nil {
 		s.quitDialog.closeWindow()
 		return
@@ -64,12 +110,13 @@ func (s *viewState) confirmQuitWithServicePolicy(keepRunning bool) {
 
 func (s *viewState) quitServiceDialog(c *ui.Context) {
 	if !s.quitDialog.open {
+		s.quitDialog.quitApp = false
 		studioDialog(c, &s.quitDialog.open, components.DialogOptions{Label: tr(c, "services.quit_dialog.title")}, nil)
 		return
 	}
 	t := tokens(c)
 	title := tr(c, "services.quit_dialog.title")
-	active := s.activeStandaloneServices()
+	active := s.localStandaloneServices()
 	count := len(active)
 	if count == 0 {
 		count = 1
@@ -87,6 +134,7 @@ func (s *viewState) quitServiceDialog(c *ui.Context) {
 				ui.Row(c).FillWidth().Wrap().Justify(ui.End).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 					if button(c, tr(c, "services.quit_dialog.cancel")).Clicked() {
 						s.quitDialog.open = false
+						s.quitDialog.quitApp = false
 					}
 					if dangerButton(c, tr(c, "services.quit_dialog.stop_all_and_quit")).Clicked() {
 						s.confirmQuitWithServicePolicy(false)
