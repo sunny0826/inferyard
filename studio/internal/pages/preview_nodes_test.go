@@ -250,13 +250,13 @@ func TestPreviewRemoteUnifiedEngineUpdateServicesAndBenchmarks(t *testing.T) {
 	tt.Frame()
 	click(t, tt, l10n.TR("library.tab.engines"))
 	tt.Frame()
-	if !tt.HasText("llama-cpp · b8500") || !tt.HasText(l10n.TRf("models.engine.update_available", "version", "b9000")) {
+	if !tt.HasText("llama-cpp · b8500-cuda") || !tt.HasText(l10n.TRf("models.engine.update_available", "version", "b9000")) {
 		t.Fatalf("expected remote engine update badge on Win-RTX4090: %v", tt.Texts())
 	}
-	click(t, tt, l10n.TRf("models.engine.action.update_label", "name", "llama-cpp · b8500"))
+	click(t, tt, l10n.TRf("models.engine.action.update_label", "name", "llama-cpp · b8500-cuda"))
 	p.advance(5 * time.Second)
 	tt.Frame()
-	if !tt.HasText("llama-cpp · b9000") || tt.HasText("llama-cpp · b8500") {
+	if !tt.HasText("llama-cpp · b9000-cuda") || tt.HasText("llama-cpp · b8500-cuda") {
 		t.Fatalf("expected in-memory engine upgrade to replace b8500 with b9000: %v", tt.Texts())
 	}
 
@@ -269,7 +269,7 @@ func TestPreviewRemoteUnifiedEngineUpdateServicesAndBenchmarks(t *testing.T) {
 		t.Fatalf("expected unified service params drawer populated on remote node: %+v", p.state.serviceParams)
 	}
 	p.state.serviceParams.model = "Qwen3-14B-Q4_K_M"
-	p.state.serviceParams.engine = "llama-cpp · b9000"
+	p.state.serviceParams.engine = "llama-cpp · b9000-cuda"
 	tt.Frame()
 	p.state.serviceParams.gpuLayersText = "0"
 	tt.Frame()
@@ -296,7 +296,7 @@ func TestPreviewRemoteUnifiedEngineUpdateServicesAndBenchmarks(t *testing.T) {
 	p.state.openRemoteNewBenchmark()
 	p.state.speed.selected = true
 	p.state.speed.typeTab, p.state.speed.typeTabSeen = 1, 1
-	p.state.engine = "llama-cpp · b9000"
+	p.state.engine = "llama-cpp · b9000-cuda"
 	tt.Frame()
 	click(t, tt, l10n.TR("speed.action.start"))
 	p.advance(2 * time.Second)

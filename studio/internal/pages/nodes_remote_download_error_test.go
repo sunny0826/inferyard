@@ -19,3 +19,18 @@ func TestRemoteDownloadErrorTextLocalizesCodeAndKeepsDetail(t *testing.T) {
 		t.Fatalf("unknown code should fall back to raw message, got %q", got)
 	}
 }
+
+func TestRemoteDownloadStageTextReplacesZeroBytesWhileInstalling(t *testing.T) {
+	installing := core.RemoteDownloadTask{State: "preparing", Stage: "installing_packages"}
+	if got := remoteDownloadStageText(installing); got != downloadStageLabel("installing_packages") || got == "" {
+		t.Fatalf("installing stage text = %q", got)
+	}
+	for _, dl := range []core.RemoteDownloadTask{
+		{State: "downloading", Stage: "downloading", DownloadedBytes: 4, TotalBytes: 8},
+		{State: "failed", Stage: "failed"},
+	} {
+		if got := remoteDownloadStageText(dl); got != "" {
+			t.Fatalf("stage text for %+v = %q, want byte progress", dl, got)
+		}
+	}
+}

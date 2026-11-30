@@ -44,7 +44,10 @@ func remotePathInsideRoot(target, root string) bool {
 
 func remoteEngineDisplayName(eng inferyard.ScannedEngine, seen map[string]int) string {
 	family := strings.TrimSpace(eng.Family)
-	version := strings.TrimSpace(eng.Version)
+	version := strings.TrimSpace(eng.Distribution)
+	if version == "" {
+		version = strings.TrimSpace(eng.Version)
+	}
 	base := ""
 	switch {
 	case family != "" && version != "":

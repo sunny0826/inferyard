@@ -158,6 +158,13 @@ async def _stop_worker(process: asyncio.subprocess.Process) -> None:
                 os.killpg(process.pid, signal.SIGKILL)
 
 
+_RECEIPTS = ("engine-prepare.json", "runtime-receipt.json", "installation.json")
+
+
+def _has_receipt(path: Path) -> bool:
+    return any((path / name).is_file() for name in _RECEIPTS)
+
+
 @dataclass(slots=True)
 class _Download:
     record: dict
@@ -265,7 +272,7 @@ class NodeDownloadManager:
         if (
             not preserve_dest
             and destination.exists()
-            and (not keep_partial or not destination.is_dir())
+            and (not keep_partial or not destination.is_dir() or _has_receipt(destination))
         ):
             raise RPCError("conflict", "download output already exists")
         record = {
@@ -386,6 +393,7 @@ class NodeDownloadManager:
                 )
                 and (not error or error["message"] != "output_exists")
                 and download.destination.is_dir()
+                and not _has_receipt(download.destination)
             ):
                 try:
                     await asyncio.to_thread(shutil.rmtree, download.destination)

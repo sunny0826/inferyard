@@ -73,7 +73,7 @@ def install_managed_venv(
     if not wheels and not pkgs:
         raise ValueError("managed_venv requires wheel_urls or packages")
 
-    emitter.update("preparing", 0)
+    emitter.update("creating_venv", 0)
     family = str(params.get("family") or "").strip()
     if upgrade:
         validate_managed_venv_target(destination, family)
@@ -82,14 +82,14 @@ def install_managed_venv(
         py_ver = str(params.get("python") or "3.12")
         run([uv, "venv", "--python", py_ver, str(venv_dir)])
 
-    emitter.update("downloading", 0)
+    emitter.update("installing_packages", 0)
     cmd = [uv, "pip", "install"]
     if upgrade:
         cmd.append("--upgrade")
     cmd.extend(["--python", str(venv_py), *wheels, *pkgs])
     run(cmd)
 
-    emitter.update("preparing", 0)
+    emitter.update("registering_engine", 0)
     inst_path = destination / "installation.json"
     if not upgrade or not inst_path.is_file():
         code, result = init_execute(

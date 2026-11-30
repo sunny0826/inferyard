@@ -149,6 +149,17 @@ def test_cancelling_engine_install_leaves_no_partial_directory(tmp_path, monkeyp
     asyncio.run(run())
 
 
+def test_resumed_engine_install_refuses_a_completed_directory(tmp_path):
+    rpc = NodeRPC(tmp_path, None, None)
+    done = rpc.workspace / "engines" / "llama-cpp-v1"
+    done.mkdir(parents=True)
+    (done / "engine-prepare.json").write_text("{}", encoding="utf-8")
+    with pytest.raises(RPCError) as conflict:
+        rpc._download_manager().start({**ENGINE, "resume": True})
+    assert conflict.value.code == "conflict"
+    assert (done / "engine-prepare.json").is_file()
+
+
 def test_agent_close_stops_download_and_queues_terminal_event(tmp_path, monkeypatch):
     monkeypatch.setattr(download_manager, "_WORKER", BLOCKING_WORKER)
     monkeypatch.setattr(
@@ -292,7 +303,7 @@ downloads._worker()
             await manager.close()
         task = manager.list()[0]
         assert task["state"] == "done", task["error"]
-        assert states == ["downloading", "preparing", "downloading", "preparing", "done"]
+        assert states == ["downloading", "preparing", "preparing", "preparing", "done"]
         assert (Path(task["out_path"]) / "installation.json").is_file()
 
     asyncio.run(run())

@@ -43,6 +43,9 @@ func (s *viewState) renderRemoteDownloadsCard(c *ui.Context, node core.NodeSnaps
 						if dl.State == "downloading" && dl.BytesPerSecond > 0 {
 							progressText += " · " + formatRate(dl.BytesPerSecond)
 						}
+						if label := remoteDownloadStageText(dl); label != "" {
+							progressText = label
+						}
 						ui.Text(c, progressText).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
 						studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Tight), func() {
 							if dl.State == "failed" {
@@ -313,4 +316,11 @@ func remoteDownloadErrorText(e *core.ApiError) string {
 		return reason
 	}
 	return l10n.TRf("nodes.lib.dl_error_detail", "reason", reason, "detail", detail)
+}
+
+func remoteDownloadStageText(dl core.RemoteDownloadTask) string {
+	if dl.TotalBytes > 0 || dl.DownloadedBytes > 0 || dl.State == "done" || dl.State == "failed" || dl.State == "cancelled" {
+		return ""
+	}
+	return downloadStageLabel(dl.Stage)
 }
