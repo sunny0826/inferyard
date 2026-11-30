@@ -2,8 +2,14 @@ package core
 
 import (
 	"context"
+	"path/filepath"
 	"time"
 )
+
+type sweepReport struct {
+	ReportPath, RunID, Exclusivity string
+	Metrics                        ReportCompareMetrics
+}
 
 // sweepTarget is the node a sweep runs on; tests inject a fake.
 type sweepTarget interface {
@@ -14,7 +20,8 @@ type sweepTarget interface {
 	ResumeRun(sweepID string, svc EngineState, runPath string) (string, *ApiError)
 	RunTask(taskID string) (RunTask, bool)
 	CancelRun(taskID string)
-	Report(runPath string) (string, ReportCompareMetrics, *ApiError)
+	RunComplete(runPath string) bool
+	Report(runPath string) (sweepReport, *ApiError)
 	StopService(ctx context.Context, serviceID string) *ApiError
 }
 
@@ -97,19 +104,25 @@ func (t localSweepTarget) RunTask(taskID string) (RunTask, bool) {
 
 func (t localSweepTarget) CancelRun(taskID string) { _, _ = t.s.CancelRun(taskID) }
 
-func (t localSweepTarget) Report(runPath string) (string, ReportCompareMetrics, *ApiError) {
+func (t localSweepTarget) RunComplete(runPath string) bool {
+	return isRegularNonSymlinkFile(filepath.Join(runPath, "manifest.json"))
+}
+
+func (t localSweepTarget) Report(runPath string) (sweepReport, *ApiError) {
 	summary, apiErr := t.s.CreateReport(CreateReportRequest{RunPaths: []string{runPath}})
 	if apiErr != nil {
-		return "", ReportCompareMetrics{}, apiErr
+		return sweepReport{}, apiErr
 	}
+	out := sweepReport{ReportPath: summary.Path, Exclusivity: t.s.ReportExclusivity(summary.Path)}
 	report, apiErr := t.s.ReportIndex(summary.Path)
 	if apiErr != nil {
-		return summary.Path, ReportCompareMetrics{}, apiErr
+		return out, apiErr
 	}
 	if len(report.Runs) != 1 {
-		return summary.Path, ReportCompareMetrics{}, reportUnreadable()
+		return out, reportUnreadable()
 	}
-	return summary.Path, metricsForReportRun(report.Runs[0]), nil
+	out.RunID, out.Metrics = report.Runs[0].Source.RunID, metricsForReportRun(report.Runs[0])
+	return out, nil
 }
 
 func (t localSweepTarget) StopService(ctx context.Context, serviceID string) *ApiError {

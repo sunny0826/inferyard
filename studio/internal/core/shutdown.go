@@ -47,6 +47,7 @@ func (s *Service) beginShutdown() {
 		go func() {
 			s.speedPreparing.Wait()
 			<-s.queueDone
+			s.waitSweepDone()
 			s.mu.Lock()
 			keepStandalone := EffectiveKeepServicesOnQuitValue(s.settings)
 			if s.keepServicesOnShutdown != nil {

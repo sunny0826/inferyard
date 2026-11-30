@@ -138,7 +138,11 @@ func validSweepItem(it SweepItem) bool {
 	default:
 		return false
 	}
-	return validateStandaloneStartRequest(it.Request) == nil && validateEngineArgsCredentials(it.Params.ExtraArgs) == nil &&
+	r := it.Request
+	if r.LANAccess || r.Port != 0 || r.PresetName != "" {
+		return false
+	}
+	return validateStandaloneStartRequest(r) == nil && validateEngineArgsCredentials(it.Params.ExtraArgs) == nil &&
 		validateEngineArgsCredentials(it.Command) == nil
 }
 

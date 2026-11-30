@@ -2,126 +2,10 @@ package core
 
 import (
 	"context"
-	"fmt"
-	"strconv"
-	"sync"
+	"strings"
 	"testing"
 	"time"
 )
-
-type fakeSweepTarget struct {
-	mu                sync.Mutex
-	startErr          map[int64]*ApiError
-	readyErr          map[int64]*ApiError
-	runFail           map[int64]bool
-	stopErr           map[int64]*ApiError
-	resumeErr         *ApiError
-	block             bool
-	active, maxActive int
-	started, stopped  []string
-	resumed, fresh    []string
-	tasks             map[string]*RunTask
-	runStarted        chan string
-}
-
-func newFakeSweepTarget() *fakeSweepTarget {
-	return &fakeSweepTarget{startErr: map[int64]*ApiError{}, readyErr: map[int64]*ApiError{}, runFail: map[int64]bool{},
-		stopErr: map[int64]*ApiError{}, tasks: map[string]*RunTask{}, runStarted: make(chan string, 16)}
-}
-
-func fakeServiceID(ctx int64) string { return fmt.Sprintf("svc-%d", ctx) }
-
-func fakeContext(serviceID string) int64 {
-	n, _ := strconv.ParseInt(serviceID[len("svc-"):], 10, 64)
-	return n
-}
-
-func (f *fakeSweepTarget) StartService(_ context.Context, _ string, req StandaloneStartRequest) (EngineState, []string, *ApiError) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if err := f.startErr[req.ContextSize]; err != nil {
-		return EngineState{}, nil, err
-	}
-	f.active++
-	f.maxActive = max(f.maxActive, f.active)
-	id := fakeServiceID(req.ContextSize)
-	f.started = append(f.started, id)
-	return EngineState{ServiceID: id, State: "starting", Pid: 100, Endpoint: "http://127.0.0.1:9"}, []string{"llama-server", "-c", strconv.FormatInt(req.ContextSize, 10)}, nil
-}
-
-func (f *fakeSweepTarget) WaitReady(_ context.Context, serviceID string) (EngineState, *ApiError) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if err := f.readyErr[fakeContext(serviceID)]; err != nil {
-		return EngineState{}, err
-	}
-	return EngineState{ServiceID: serviceID, State: "running", Pid: 100, Endpoint: "http://127.0.0.1:9"}, nil
-}
-
-func (f *fakeSweepTarget) LogTail(string) []string { return []string{"oom"} }
-
-func (f *fakeSweepTarget) newTask(svc EngineState) string {
-	ctx := fakeContext(svc.ServiceID)
-	id := "task-" + svc.ServiceID
-	task := &RunTask{TaskId: id, State: "done", RunPath: ptr("/runs/" + svc.ServiceID), RunId: ptr("run-" + svc.ServiceID),
-		Exit: &RunExit{ExitCode: 0, Completeness: ptr("complete")}, Exclusivity: "exclusive"}
-	if f.block {
-		task.State = "running"
-	}
-	if f.runFail[ctx] {
-		task.State, task.Error = "failed", Err("cli_error")
-	}
-	f.tasks[id] = task
-	f.runStarted <- id
-	return id
-}
-
-func (f *fakeSweepTarget) StartRun(_ context.Context, _ string, svc EngineState, _ StandaloneStartRequest, _ string) (string, *ApiError) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.fresh = append(f.fresh, svc.ServiceID)
-	return f.newTask(svc), nil
-}
-
-func (f *fakeSweepTarget) ResumeRun(_ string, svc EngineState, runPath string) (string, *ApiError) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.resumed = append(f.resumed, runPath)
-	if f.resumeErr != nil {
-		return "", f.resumeErr
-	}
-	return f.newTask(svc), nil
-}
-
-func (f *fakeSweepTarget) RunTask(id string) (RunTask, bool) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	task, ok := f.tasks[id]
-	if !ok {
-		return RunTask{}, false
-	}
-	return *task, true
-}
-
-func (f *fakeSweepTarget) CancelRun(id string) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if task, ok := f.tasks[id]; ok {
-		task.State = "cancelled"
-	}
-}
-
-func (f *fakeSweepTarget) Report(runPath string) (string, ReportCompareMetrics, *ApiError) {
-	return "/reports" + runPath, ReportCompareMetrics{Passed: ptr(int64(97)), DecodeTokensPerSecond: ptr(40.0)}, nil
-}
-
-func (f *fakeSweepTarget) StopService(_ context.Context, serviceID string) *ApiError {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.active--
-	f.stopped = append(f.stopped, serviceID)
-	return f.stopErr[fakeContext(serviceID)]
-}
 
 func sweepRunnerRecord(id string, contexts ...int64) SweepRecord {
 	rec := sweepFixture(id, now())
@@ -136,7 +20,7 @@ func sweepRunnerRecord(id string, contexts ...int64) SweepRecord {
 func startFakeSweep(t *testing.T, s *Service, f *fakeSweepTarget, rec SweepRecord) chan struct{} {
 	t.Helper()
 	s.sweepTarget = f
-	if apiErr := s.claimSweep(rec.ID); apiErr != nil {
+	if apiErr := s.claimSweep(rec.ID, false); apiErr != nil {
 		t.Fatal(apiErr)
 	}
 	if apiErr := s.saveSweep(&rec); apiErr != nil {
@@ -185,6 +69,14 @@ func TestSweepRunnerContinuesPastFailures(t *testing.T) {
 	}
 	if got.State != SweepStateCompleted || env.s.ActiveSweepID() != "" {
 		t.Fatalf("state %s active %q", got.State, env.s.ActiveSweepID())
+	}
+	if got.Items[3].RunID != "run-svc-4000" || got.Items[3].RunPath == "" {
+		t.Fatalf("failed run lost its run id: %+v", got.Items[3])
+	}
+	for _, id := range f.stopped {
+		if id == "someone-else" {
+			t.Fatal("stopped a service the sweep did not start")
+		}
 	}
 	if f.maxActive != 1 || f.active != 0 || len(f.started) != len(f.stopped) {
 		t.Fatalf("service lifecycle: max %d active %d started %v stopped %v", f.maxActive, f.active, f.started, f.stopped)
@@ -277,7 +169,7 @@ func TestSweepRunnerAbortsWhenServiceDoesNotStop(t *testing.T) {
 
 func TestSweepHoldsQueueAgainstOtherWork(t *testing.T) {
 	env := newSweepStoreEnv(t, "", 1, 0)
-	if apiErr := env.s.claimSweep("hold"); apiErr != nil {
+	if apiErr := env.s.claimSweep("hold", false); apiErr != nil {
 		t.Fatal(apiErr)
 	}
 	defer env.s.releaseSweep("hold")
@@ -291,7 +183,7 @@ func TestSweepHoldsQueueAgainstOtherWork(t *testing.T) {
 	if _, apiErr := env.s.StartStandalone(context.Background(), StandaloneStartRequest{Model: "m", Engine: "e", ContextSize: 4096}); apiErr == nil {
 		t.Fatal("standalone start allowed during sweep")
 	}
-	if apiErr := env.s.sweepPreflight(true); apiErr == nil || apiErr.Details["reason"] != "sweep_active" {
+	if apiErr := env.s.claimSweep("other", true); apiErr == nil || apiErr.Details["reason"] != "sweep_active" {
 		t.Fatalf("second sweep: %v", apiErr)
 	}
 }
@@ -309,21 +201,22 @@ func TestSweepPreflightListsRunningServices(t *testing.T) {
 		delete(env.s.services, "busy")
 		env.s.mu.Unlock()
 	}()
-	apiErr := env.s.sweepPreflight(false)
+	apiErr := env.s.claimSweep("pre", false)
 	if apiErr == nil || apiErr.Details["reason"] != "sweep_services_running" {
 		t.Fatalf("preflight %v", apiErr)
 	}
 	if ids, _ := apiErr.Details["services"].([]string); len(ids) != 1 || ids[0] != "busy" {
 		t.Fatalf("services %v", apiErr.Details["services"])
 	}
-	if apiErr := env.s.sweepPreflight(true); apiErr != nil {
-		t.Fatalf("stop-confirmed preflight %v", apiErr)
+	if apiErr := env.s.claimSweep("pre", true); apiErr != nil {
+		t.Fatalf("stop-confirmed claim %v", apiErr)
 	}
+	env.s.releaseSweep("pre")
 }
 
 func TestLocalSweepTargetStartsWithoutSavingPreset(t *testing.T) {
 	s, _, engine := setupMultiServiceTestEnv(t, map[string]int64{"tiny.gguf": 4}, nil)
-	if apiErr := s.claimSweep("local"); apiErr != nil {
+	if apiErr := s.claimSweep("local", false); apiErr != nil {
 		t.Fatal(apiErr)
 	}
 	defer s.releaseSweep("local")
@@ -349,5 +242,91 @@ func TestLocalSweepTargetStartsWithoutSavingPreset(t *testing.T) {
 	}
 	if st, ok := s.ManagedService(svc.ServiceID); ok && isActiveServiceState(st.State) {
 		t.Fatalf("service still active: %+v", st)
+	}
+}
+
+func TestSweepRunnerRedactsLogTail(t *testing.T) {
+	env := newSweepStoreEnv(t, "", 1, 0)
+	f := newFakeSweepTarget()
+	f.logLine = "Authorization: Bearer test-secret"
+	f.readyErr[1000] = Err("engine_start_failed")
+	waitSweepDone(t, startFakeSweep(t, env.s, f, sweepRunnerRecord("redact", 1000)))
+	got, _ := env.s.LoadSweep("redact")
+	if len(got.Items[0].LogTail) != 1 || strings.Contains(got.Items[0].LogTail[0], "test-secret") {
+		t.Fatalf("log tail %v", got.Items[0].LogTail)
+	}
+}
+
+func TestSweepRunnerCancelDuringReportSkipsItem(t *testing.T) {
+	env := newSweepStoreEnv(t, "", 1, 0)
+	f := newFakeSweepTarget()
+	f.reportGate, f.reportEntered = make(chan struct{}), make(chan struct{}, 1)
+	done := startFakeSweep(t, env.s, f, sweepRunnerRecord("late", 1000))
+	<-f.reportEntered
+	if apiErr := env.s.CancelSweep("late"); apiErr != nil {
+		t.Fatal(apiErr)
+	}
+	close(f.reportGate)
+	waitSweepDone(t, done)
+	got, _ := env.s.LoadSweep("late")
+	if got.State != SweepStateCancelled || got.Items[0].Status != SweepItemSkipped || got.Items[0].Metrics != nil {
+		t.Fatalf("cancel during report %+v", got)
+	}
+}
+
+func TestSweepRunnerReportsCompletedRunWithoutRerun(t *testing.T) {
+	env := newSweepStoreEnv(t, "", 1, 0)
+	f := newFakeSweepTarget()
+	f.complete["/runs/finished"] = true
+	rec := sweepRunnerRecord("finished", 1000)
+	rec.State, rec.Items[0].Status, rec.Items[0].RunPath = SweepStateInterrupted, SweepItemRunning, "/runs/finished"
+	env.s.sweepTarget = f
+	if apiErr := env.s.saveSweep(&rec); apiErr != nil {
+		t.Fatal(apiErr)
+	}
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, apiErr := env.s.ContinueSweep(cancelled, "finished", false); apiErr == nil || apiErr.Code != "cancelled" {
+		t.Fatalf("continue with cancelled ctx: %v", apiErr)
+	}
+	if _, apiErr := env.s.ContinueSweep(context.Background(), "finished", false); apiErr != nil {
+		t.Fatal(apiErr)
+	}
+	waitSweepDone(t, env.s.sweepDone)
+	got, _ := env.s.LoadSweep("finished")
+	if got.Items[0].Status != SweepItemDone || got.Items[0].RunID != "report-run" || len(f.started) != 0 || len(f.reports) != 1 {
+		t.Fatalf("completed run %+v started %v reports %v", got.Items[0], f.started, f.reports)
+	}
+}
+
+func TestSweepRunnerCancelWithStuckServiceIsInterrupted(t *testing.T) {
+	env := newSweepStoreEnv(t, "", 1, 0)
+	f := newFakeSweepTarget()
+	f.block = true
+	f.stopErr[1000] = Err("engine_stop_failed")
+	done := startFakeSweep(t, env.s, f, sweepRunnerRecord("stuckcancel", 1000, 2000))
+	<-f.runStarted
+	if apiErr := env.s.CancelSweep("stuckcancel"); apiErr != nil {
+		t.Fatal(apiErr)
+	}
+	waitSweepDone(t, done)
+	got, _ := env.s.LoadSweep("stuckcancel")
+	if got.State != SweepStateInterrupted || got.Items[0].Error == nil || got.Items[0].Error.Code != "engine_stop_failed" {
+		t.Fatalf("stuck cancel %+v", got)
+	}
+}
+
+func TestSweepRecordRejectsLANItemsAndBadReasoning(t *testing.T) {
+	env := newSweepStoreEnv(t, "", 1, 0)
+	rec := sweepRunnerRecord("lan", 1000)
+	rec.Items[0].Request.LANAccess = true
+	if apiErr := env.s.saveSweep(&rec); apiErr == nil {
+		t.Fatal("LAN item request saved")
+	}
+	if _, apiErr := env.s.StartSweep(context.Background(), SweepStartRequest{Base: StandaloneStartRequest{Model: "m", Engine: "e", ContextSize: 4096}, ReasoningMode: "bogus"}); apiErr == nil || apiErr.Code != "invalid_input" {
+		t.Fatalf("bogus reasoning: %v", apiErr)
+	}
+	if env.s.ActiveSweepID() != "" {
+		t.Fatal("sweep lock leaked")
 	}
 }
