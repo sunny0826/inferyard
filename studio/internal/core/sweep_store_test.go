@@ -149,7 +149,7 @@ func TestCaptureSweepHardwareFreezesFreshSnapshot(t *testing.T) {
 	env.loadEngine(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	hw, apiErr := env.s.captureSweepHardware(ctx, env.engine, time.Now())
+	hw, apiErr := env.s.captureSweepHardware(ctx, []string{env.engine}, time.Now())
 	if apiErr != nil {
 		t.Fatal(apiErr)
 	}
@@ -157,12 +157,12 @@ func TestCaptureSweepHardwareFreezesFreshSnapshot(t *testing.T) {
 		hw.EngineVersion != "b9999" {
 		t.Fatalf("hardware %+v registry %+v", hw, env.s.Registry().Engines[0])
 	}
-	if _, apiErr := env.s.captureSweepHardware(ctx, "missing-engine", time.Now()); apiErr == nil || apiErr.Code != "not_found" {
+	if _, apiErr := env.s.captureSweepHardware(ctx, []string{"missing-engine"}, time.Now()); apiErr == nil || apiErr.Code != "not_found" {
 		t.Fatalf("missing engine: %v", apiErr)
 	}
 	failing := newSweepStoreEnv(t, `{"command":"device-check","status":"failed"}`, 3, 0)
 	failing.loadEngine(t)
-	if _, apiErr := failing.s.captureSweepHardware(ctx, failing.engine, time.Now()); apiErr == nil {
+	if _, apiErr := failing.s.captureSweepHardware(ctx, []string{failing.engine}, time.Now()); apiErr == nil {
 		t.Fatal("failed device check produced a snapshot")
 	}
 }
@@ -176,7 +176,7 @@ func TestCaptureSweepHardwareWaitsAndHonorsContext(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	stoppedAt := time.Now()
-	hw, apiErr := slow.s.captureSweepHardware(ctx, slow.engine, stoppedAt)
+	hw, apiErr := slow.s.captureSweepHardware(ctx, []string{slow.engine}, stoppedAt)
 	if apiErr != nil {
 		t.Fatalf("in-progress refresh not awaited: %v", apiErr)
 	}
@@ -185,14 +185,14 @@ func TestCaptureSweepHardwareWaitsAndHonorsContext(t *testing.T) {
 	}
 	short, cancelShort := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancelShort()
-	if _, apiErr := slow.s.captureSweepHardware(short, slow.engine, time.Now()); apiErr == nil || apiErr.Code != "device_check_timeout" {
+	if _, apiErr := slow.s.captureSweepHardware(short, []string{slow.engine}, time.Now()); apiErr == nil || apiErr.Code != "device_check_timeout" {
 		t.Fatalf("timeout: %v", apiErr)
 	}
 	before := slow.deviceRuns.Load()
 	done, cancelDone := context.WithCancel(context.Background())
 	cancelDone()
 	for _, engine := range []string{slow.engine, "missing-engine"} {
-		if _, apiErr := slow.s.captureSweepHardware(done, engine, time.Now()); apiErr == nil || apiErr.Code != "cancelled" {
+		if _, apiErr := slow.s.captureSweepHardware(done, []string{engine}, time.Now()); apiErr == nil || apiErr.Code != "cancelled" {
 			t.Fatalf("cancelled %s: %v", engine, apiErr)
 		}
 	}

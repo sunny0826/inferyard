@@ -12,7 +12,14 @@ import (
 	"inferyard/studio/internal/inferyard"
 )
 
+// sweepLauncherState opens the launcher in parameter-grid mode; combo tests switch the mode themselves.
 func sweepLauncherState() *viewState {
+	s := sweepLauncherBaseState()
+	s.sweepState().mode = sweepModeParams
+	return s
+}
+
+func sweepLauncherBaseState() *viewState {
 	maxCtx := int64(32768)
 	size := int64(4 << 30)
 	return &viewState{

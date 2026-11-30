@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strconv"
+	"strings"
 	"sync"
 )
 
@@ -27,6 +28,15 @@ type fakeSweepTarget struct {
 	onStop            func()
 	onComplete        func()
 	reportEntered     chan struct{}
+	keyFor            func(StandaloneStartRequest) int64
+	metrics           map[int64]ReportCompareMetrics
+}
+
+func (f *fakeSweepTarget) key(req StandaloneStartRequest) int64 {
+	if f.keyFor != nil {
+		return f.keyFor(req)
+	}
+	return req.ContextSize
 }
 
 func newFakeSweepTarget() *fakeSweepTarget {
@@ -46,12 +56,12 @@ func (f *fakeSweepTarget) PreflightItem(StandaloneStartRequest) *ApiError { retu
 func (f *fakeSweepTarget) StartService(_ context.Context, _ string, req StandaloneStartRequest) (EngineState, []string, *ApiError) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if err := f.startErr[req.ContextSize]; err != nil {
+	if err := f.startErr[f.key(req)]; err != nil {
 		return EngineState{ServiceID: "someone-else"}, nil, err
 	}
 	f.active++
 	f.maxActive = max(f.maxActive, f.active)
-	id := fakeServiceID(req.ContextSize)
+	id := fakeServiceID(f.key(req))
 	f.started = append(f.started, id)
 	return EngineState{ServiceID: id, State: "starting", Pid: 100, Endpoint: "http://127.0.0.1:9"}, []string{"llama-server", "-c", strconv.FormatInt(req.ContextSize, 10)}, nil
 }
@@ -128,9 +138,12 @@ func (f *fakeSweepTarget) Report(ctx context.Context, runPath string) (sweepRepo
 	}
 	f.mu.Lock()
 	f.reports = append(f.reports, runPath)
+	metrics, ok := f.metrics[fakeContext(strings.TrimPrefix(runPath, "/runs/"))]
 	f.mu.Unlock()
-	return sweepReport{ReportPath: "/reports" + runPath, RunID: "report-run", Exclusivity: "exclusive",
-		Metrics: ReportCompareMetrics{Passed: ptr(int64(97)), DecodeTokensPerSecond: ptr(40.0)}}, nil
+	if !ok {
+		metrics = ReportCompareMetrics{Passed: ptr(int64(97)), DecodeTokensPerSecond: ptr(40.0), OutputTokensPerSecond: ptr(40.0), PeakMemoryBytes: ptr(float64(1 << 30))}
+	}
+	return sweepReport{ReportPath: "/reports" + runPath, RunID: "report-run", Exclusivity: "exclusive", Metrics: metrics}, nil
 }
 
 func (f *fakeSweepTarget) StopService(_ context.Context, _, serviceID string) *ApiError {
@@ -142,4 +155,8 @@ func (f *fakeSweepTarget) StopService(_ context.Context, _, serviceID string) *A
 	f.active--
 	f.stopped = append(f.stopped, serviceID)
 	return f.stopErr[fakeContext(serviceID)]
+}
+
+func (f *fakeSweepTarget) PlanItems(base StandaloneStartRequest, axes []SweepAxis) ([]SweepPlanItem, *ApiError) {
+	return BuildSweepItems("llama-cpp", base, axes, nil)
 }

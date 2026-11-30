@@ -18,9 +18,11 @@ const (
 	sweepHardwareTimeout      = 2 * time.Minute
 )
 
+// SweepStartRequest starts a parameter grid (Base + Axes) or, with Combo set, the two-round engine × model funnel.
 type SweepStartRequest struct {
 	Base                  StandaloneStartRequest `json:"base"`
 	Axes                  []SweepAxis            `json:"axes"`
+	Combo                 *SweepComboRequest     `json:"combo,omitempty"`
 	ReasoningMode         string                 `json:"reasoning_mode,omitempty"`
 	SpeedFloorTPS         float64                `json:"speed_floor_tps"`
 	StopRunningServices   bool                   `json:"stop_running_services"`
@@ -198,16 +200,19 @@ func (s *Service) StartSweep(ctx context.Context, req SweepStartRequest) (SweepR
 	if _, _, apiErr := s.sweepsRootDir(); apiErr != nil {
 		return SweepRecord{}, apiErr
 	}
-	planReq := SweepPlanRequest{Base: req.Base, Axes: req.Axes}
 	rec := SweepRecord{ID: uuid(), NodeID: LocalNodeID, State: SweepStateRunning, CreatedAt: now(), Base: req.Base, Axes: req.Axes,
 		Bundle: SweepBundle, ReasoningMode: mode, SpeedFloorTPS: req.SpeedFloorTPS}
+	prep, apiErr := s.sweepPrepFor(req, &rec)
+	if apiErr != nil {
+		return SweepRecord{}, apiErr
+	}
 	claim, apiErr := s.claimSweep(rec.ID, req.StopRunningServices, req.ConfirmedStopServices...)
 	if apiErr != nil {
 		return SweepRecord{}, apiErr
 	}
 	prepCtx, stopPrep := claim.prepareContext(ctx)
 	defer stopPrep()
-	out, apiErr := s.prepareSweep(prepCtx, claim, &rec, planReq, req.StopRunningServices, req.ConfirmedStopServices)
+	out, apiErr := s.prepareSweep(prepCtx, claim, &rec, prep, req.StopRunningServices, req.ConfirmedStopServices)
 	if apiErr != nil {
 		s.abortClaim(claim)
 		return SweepRecord{}, apiErr
@@ -232,37 +237,32 @@ func (s *Service) dropPreparedSweep(claim *sweepClaim, rec *SweepRecord, state s
 	s.abortClaim(claim)
 }
 
-// prepareSweep refuses before stopping anything when no combo fits, then replans on a post-stop snapshot.
-func (s *Service) prepareSweep(ctx context.Context, claim *sweepClaim, rec *SweepRecord, planReq SweepPlanRequest, stopRunning bool, confirmedStop []string) (SweepRecord, *ApiError) {
-	if _, apiErr := s.PlanSweep(planReq); apiErr != nil {
+// prepareSweep tolerates a stale first snapshot, refuses before stopping anything when no combo fits, then replans post-stop.
+func (s *Service) prepareSweep(ctx context.Context, claim *sweepClaim, rec *SweepRecord, prep sweepPrep, stopRunning bool, confirmedStop []string) (SweepRecord, *ApiError) {
+	if _, _, apiErr := prep.plan(); apiErr != nil && apiErr.Code != "sweep_nothing_to_run" && apiErr.Code != "sweep_too_large" {
 		return SweepRecord{}, apiErr
 	}
 	hwCtx, cancel := context.WithTimeout(ctx, 2*sweepHardwareTimeout)
 	defer cancel()
-	if _, apiErr := s.captureSweepHardware(hwCtx, planReq.Base.Engine, time.Now()); apiErr != nil {
+	if _, apiErr := s.captureSweepHardware(hwCtx, prep.engines, time.Now()); apiErr != nil {
 		return SweepRecord{}, apiErr
 	}
-	draft, apiErr := s.PlanSweep(planReq)
-	if apiErr != nil {
-		return SweepRecord{}, apiErr
-	}
-	if _, apiErr := sweepItemsFromPlan(draft); apiErr != nil {
+	if _, _, apiErr := prep.plan(); apiErr != nil {
 		return SweepRecord{}, apiErr
 	}
 	stoppedAt := time.Now()
 	if apiErr := s.clearNodeForSweep(ctx, claim.id, stopRunning, confirmedStop); apiErr != nil {
 		return SweepRecord{}, apiErr
 	}
-	if rec.Hardware, apiErr = s.captureSweepHardware(hwCtx, planReq.Base.Engine, stoppedAt); apiErr != nil {
+	var apiErr *ApiError
+	if rec.Hardware, apiErr = s.captureSweepHardware(hwCtx, prep.engines, stoppedAt); apiErr != nil {
 		return SweepRecord{}, apiErr
 	}
-	plan, apiErr := s.PlanSweep(planReq)
-	if apiErr != nil {
+	if rec.Family, rec.Items, apiErr = prep.plan(); apiErr != nil {
 		return SweepRecord{}, apiErr
 	}
-	rec.Family = plan.Family
-	if rec.Items, apiErr = sweepItemsFromPlan(plan); apiErr != nil {
-		return SweepRecord{}, apiErr
+	if rec.IsCombo() {
+		rec.Base = rec.Items[0].Request
 	}
 	if ctx.Err() != nil {
 		return SweepRecord{}, Err("cancelled")
@@ -406,12 +406,16 @@ func (s *Service) sweepCancelledByUser() bool {
 	return s.sweepUserCancelled
 }
 
+// runSweep runs items in order; once every item is settled, a combo batch appends its round-2 grid and keeps going.
 func (s *Service) runSweep(ctx context.Context, rec *SweepRecord) {
 	target := s.sweepTargetFor()
-	for i := range rec.Items {
+	for i := 0; ; i++ {
 		if ctx.Err() != nil {
 			s.finishCancelledSweep(rec, i)
 			return
+		}
+		if i == len(rec.Items) && !s.promoteSweep(target, rec) {
+			break
 		}
 		switch rec.Items[i].Status {
 		case SweepItemPending, SweepItemRunning:
@@ -428,15 +432,21 @@ func (s *Service) runSweep(ctx context.Context, rec *SweepRecord) {
 			return
 		}
 	}
-	if ctx.Err() != nil {
-		s.finishCancelledSweep(rec, len(rec.Items))
-		return
-	}
-	rec.State = SweepStateCompleted
+	completeSweep(rec)
 	s.persistSweep(rec)
 }
 
+func completeSweep(rec *SweepRecord) {
+	rec.State = SweepStateCompleted
+	r := RecommendSweep(rec.Items, rec.SpeedFloorTPS)
+	rec.Recommendation = &r
+}
+
+// hasOpenSweepItems also counts a combo batch whose round-2 promotion has not been decided yet.
 func hasOpenSweepItems(rec *SweepRecord) bool {
+	if rec.IsCombo() && rec.Combo.PromotedAt == "" {
+		return true
+	}
 	for _, it := range rec.Items {
 		if it.Status == SweepItemPending || it.Status == SweepItemRunning {
 			return true
@@ -449,7 +459,7 @@ func hasOpenSweepItems(rec *SweepRecord) bool {
 func (s *Service) finishCancelledSweep(rec *SweepRecord, from int) {
 	if !s.sweepCancelledByUser() {
 		if !hasOpenSweepItems(rec) {
-			rec.State = SweepStateCompleted
+			completeSweep(rec)
 		}
 		log.Printf("sweep %s: stopped by shutdown in state %s", rec.ID, rec.State)
 		s.persistSweep(rec)

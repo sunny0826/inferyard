@@ -34,6 +34,7 @@ type SweepPlanRequest struct {
 
 type SweepPlanItem struct {
 	Index       int                      `json:"index"`
+	Family      string                   `json:"family,omitempty"`
 	Values      map[RunParamField]string `json:"values"`
 	Params      RunParams                `json:"params"`
 	Request     StandaloneStartRequest   `json:"request"`
@@ -261,14 +262,23 @@ func (s *Service) PlanSweep(req SweepPlanRequest) (SweepPlan, *ApiError) {
 	asset := engine.publicEngine()
 	asset.Family = family
 	compatible := CompatibleStandaloneEngine(model.publicModel(), asset)
+	if !compatible {
+		for i := range items {
+			if items[i].Status == SweepItemPending {
+				items[i].Status, items[i].Reason = SweepItemExcluded, SweepExcludeIncompatible
+			}
+		}
+	}
+	s.excludeOverBudget(items, reg)
+	return SweepPlan{Family: family, Items: items}, nil
+}
+
+// excludeOverBudget drops pending items whose memory estimate exceeds what the node has when the sweep runs alone.
+func (s *Service) excludeOverBudget(items []SweepPlanItem, reg registryData) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for i := range items {
 		if items[i].Status != SweepItemPending {
-			continue
-		}
-		if !compatible {
-			items[i].Status, items[i].Reason = SweepItemExcluded, SweepExcludeIncompatible
 			continue
 		}
 		r := items[i].Request
@@ -282,7 +292,6 @@ func (s *Service) PlanSweep(req SweepPlanRequest) (SweepPlan, *ApiError) {
 			items[i].Status, items[i].Reason = SweepItemExcluded, SweepExcludeMemoryExceeded
 		}
 	}
-	return SweepPlan{Family: family, Items: items}, nil
 }
 
 func findRegistryEntry(entries []registryEntry, name string) (registryEntry, bool) {

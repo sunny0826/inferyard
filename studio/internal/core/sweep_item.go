@@ -154,7 +154,7 @@ func resetSweepItemRun(it *SweepItem) {
 	if it.RunPath != "" && !slices.Contains(it.PriorRunPaths, it.RunPath) {
 		it.PriorRunPaths = append(it.PriorRunPaths, it.RunPath)
 	}
-	it.Error, it.LogTail, it.Round, it.Metrics = nil, nil, sweepParamRound, nil
+	it.Error, it.LogTail, it.Metrics = nil, nil, nil
 	it.Command, it.ServiceID, it.TaskID, it.RunID, it.RunPath, it.ReportPath, it.Exclusivity = nil, "", "", "", "", "", ""
 }
 

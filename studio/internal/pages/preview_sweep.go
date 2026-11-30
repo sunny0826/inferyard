@@ -145,6 +145,7 @@ func previewSweepConfigScene(s *viewState) {
 	w.typeTab = 2
 	w.typeTabSeen = 2
 	l := s.sweepState()
+	l.mode = sweepModeParams
 	l.speedFloor = "20"
 	l.values[core.RunParamFlashAttn] = map[string]bool{"on": true, "off": true}
 	l.values[core.RunParamKVCacheType] = map[string]bool{"f16": true, "q8_0": true}

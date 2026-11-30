@@ -15,6 +15,7 @@ type sweepReport struct {
 // sweepTarget is the node a sweep runs on; tests inject a fake.
 type sweepTarget interface {
 	PreflightItem(req StandaloneStartRequest) *ApiError
+	PlanItems(base StandaloneStartRequest, axes []SweepAxis) ([]SweepPlanItem, *ApiError)
 	StartService(ctx context.Context, sweepID string, req StandaloneStartRequest) (EngineState, []string, *ApiError)
 	WaitReady(ctx context.Context, serviceID string) (EngineState, *ApiError)
 	LogTail(serviceID string) []string
@@ -66,6 +67,11 @@ func (t localSweepTarget) PreflightItem(req StandaloneStartRequest) *ApiError {
 		return Err("not_found")
 	}
 	return nil
+}
+
+func (t localSweepTarget) PlanItems(base StandaloneStartRequest, axes []SweepAxis) ([]SweepPlanItem, *ApiError) {
+	plan, apiErr := t.s.PlanSweep(SweepPlanRequest{Base: base, Axes: axes})
+	return plan.Items, apiErr
 }
 
 func (t localSweepTarget) StartService(ctx context.Context, sweepID string, req StandaloneStartRequest) (EngineState, []string, *ApiError) {

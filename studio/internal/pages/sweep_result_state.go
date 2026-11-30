@@ -17,7 +17,7 @@ type sweepResultState struct {
 	openedID                string
 	returnToHistory         bool
 	loadError               *core.ApiError
-	table                   pageTableState
+	table, table2           pageTableState
 	expandedCmd             map[int]bool
 	expandedLog             map[int]bool
 	saveItemIndex           int
@@ -65,7 +65,7 @@ func (s *viewState) openSweep(id string) {
 		r.openedID = id
 		r.returnToHistory = false
 		r.loadError = nil
-		r.table = pageTableState{}
+		r.table, r.table2 = pageTableState{}, pageTableState{}
 		r.expandedCmd = map[int]bool{}
 		r.expandedLog = map[int]bool{}
 		r.saveItemIndex = -1

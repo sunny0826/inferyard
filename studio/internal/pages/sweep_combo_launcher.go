@@ -1,0 +1,321 @@
+package pages
+
+import (
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/oneo-me/onevra/source/components"
+	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/l10n"
+)
+
+const (
+	sweepModeCombo  = "combo"
+	sweepModeParams = "params"
+)
+
+// sweepComboLauncher holds the round-1 picks and the per-family round-2 grid.
+type sweepComboLauncher struct {
+	engines, models   map[string]bool
+	context, promoteK string
+	values            map[string]map[core.RunParamField]map[string]bool
+	custom            map[string]map[core.RunParamField]string
+	plan              *core.SweepComboPlan
+	planErr           *core.ApiError
+	planKey           string
+}
+
+func (l *sweepComboLauncher) init() {
+	if l.engines == nil {
+		l.engines, l.models = map[string]bool{}, map[string]bool{}
+		l.values, l.custom = map[string]map[core.RunParamField]map[string]bool{}, map[string]map[core.RunParamField]string{}
+	}
+}
+
+func (l *sweepComboLauncher) familyState(family string) (map[core.RunParamField]map[string]bool, map[core.RunParamField]string) {
+	l.init()
+	if l.values[family] == nil {
+		l.values[family], l.custom[family] = map[core.RunParamField]map[string]bool{}, map[core.RunParamField]string{}
+	}
+	return l.values[family], l.custom[family]
+}
+
+func sweepFamilyLabel(family string) string {
+	if family == "vllm" {
+		return "vLLM"
+	}
+	return starterEngineLabel(family)
+}
+
+func (s *viewState) sweepComboEngineAssets() []core.EngineAsset {
+	var out []core.EngineAsset
+	for _, eng := range s.activeRegistry().Engines {
+		if s.isStandaloneEngineUsable(eng) {
+			eng.Family = s.serviceParamsEngineFamily(eng.Name)
+			out = append(out, eng)
+		}
+	}
+	return out
+}
+
+func (s *viewState) sweepComboModelAssets() []core.ModelAsset {
+	var out []core.ModelAsset
+	for _, m := range s.activeRegistry().Models {
+		if m.Available {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+func parseSweepOptionalInt(raw string, lo, hi int64) (int64, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 0, true
+	}
+	n, err := strconv.ParseInt(raw, 10, 64)
+	return n, err == nil && n >= lo && n <= hi
+}
+
+// sweepComboRequest builds the request in registry order; the string is a block reason when the form is invalid.
+func (s *viewState) sweepComboRequest() (core.SweepComboRequest, []core.EngineAsset, []core.ModelAsset, string) {
+	l := &s.sweepState().combo
+	l.init()
+	var req core.SweepComboRequest
+	var engines []core.EngineAsset
+	var models []core.ModelAsset
+	var families []string
+	for _, eng := range s.sweepComboEngineAssets() {
+		if l.engines[eng.Name] {
+			engines = append(engines, eng)
+			req.Engines = append(req.Engines, eng.Name)
+			if !slices.Contains(families, eng.Family) && len(core.SweepAxesForFamily(eng.Family)) > 0 {
+				families = append(families, eng.Family)
+			}
+		}
+	}
+	for _, m := range s.sweepComboModelAssets() {
+		if l.models[m.Name] {
+			models = append(models, m)
+			req.Models = append(req.Models, m.Name)
+		}
+	}
+	if len(engines) == 0 || len(models) == 0 {
+		return req, engines, models, l10n.TR("sweep.combo.block.pick")
+	}
+	ctx, ok := parseSweepOptionalInt(l.context, 1, 1<<24)
+	if !ok {
+		return req, engines, models, l10n.TR("sweep.block.base_context")
+	}
+	k, ok := parseSweepOptionalInt(l.promoteK, 1, core.SweepMaxItems)
+	if !ok {
+		return req, engines, models, l10n.TR("sweep.combo.block.promote_k")
+	}
+	req.ContextSize, req.PromoteK = ctx, int(k)
+	for _, family := range families {
+		values, custom := l.familyState(family)
+		axes, axisErr := collectSweepAxes(family, values, custom, core.ModelAsset{}, false)
+		if axisErr != "" {
+			return req, engines, models, axisErr
+		}
+		if len(axes) > 0 {
+			req.Round2Axes = append(req.Round2Axes, core.SweepFamilyAxes{Family: family, Axes: axes})
+		}
+	}
+	return req, engines, models, ""
+}
+
+func (s *viewState) refreshSweepComboPlan() {
+	l := &s.sweepState().combo
+	req, engines, models, reason := s.sweepComboRequest()
+	if reason != "" {
+		l.planKey, l.plan, l.planErr = "", nil, nil
+		return
+	}
+	capturedAt, snapshot, services := s.sweepEnvKey()
+	raw, _ := json.Marshal([]any{req, capturedAt, snapshot, services})
+	if string(raw) == l.planKey {
+		return
+	}
+	l.planKey = string(raw)
+	if s.service == nil {
+		norm, e := core.NormalizeSweepComboRequest(req)
+		if e != nil {
+			l.plan, l.planErr = nil, e
+			return
+		}
+		plan := core.BuildSweepCombos(norm, engines, models)
+		l.plan, l.planErr = &plan, core.FinishSweepComboPlan(norm, &plan)
+		return
+	}
+	plan, e := s.service.PlanSweepCombos(req)
+	l.plan, l.planErr = &plan, e
+}
+
+func (s *viewState) sweepComboBlockReason() string {
+	l := s.sweepState()
+	switch {
+	case s.environmentMissing() || !s.preflightReady():
+		return l10n.TR("speed.block.preflight")
+	case s.busy:
+		return l10n.TR("speed.block.busy")
+	case s.sweepHasOrphanedService():
+		return l10n.TR("sweep.block.orphaned")
+	}
+	if _, _, _, reason := s.sweepComboRequest(); reason != "" {
+		return reason
+	}
+	switch {
+	case l.combo.planErr != nil:
+		return human(l.combo.planErr.Code)
+	case l.combo.plan == nil:
+		return l10n.TR("sweep.combo.block.pick")
+	}
+	if _, ok := parseSweepSpeedFloor(l.speedFloor); !ok {
+		return l10n.TR("sweep.block.speed_floor")
+	}
+	return ""
+}
+
+// sweepModeSwitch shows the combo/params toggle on the best-config tab and renders the combo form when chosen.
+func (s *viewState) sweepModeSwitch(c *ui.Context) bool {
+	if s.speed == nil || !s.speed.sweep || s.remoteView() {
+		return false
+	}
+	l := s.sweepState()
+	segmentedField(c, tr(c, "sweep.mode.label"), "", &l.mode, []components.NativeSelectOption[string]{
+		{Value: sweepModeCombo, Label: tr(c, "sweep.mode.combo")},
+		{Value: sweepModeParams, Label: tr(c, "sweep.mode.params")},
+	})
+	if l.mode != sweepModeCombo {
+		return false
+	}
+	s.sweepComboSelection(c)
+	return true
+}
+
+func (s *viewState) sweepComboSelection(c *ui.Context) {
+	l := s.sweepState()
+	cl := &l.combo
+	cl.init()
+	t := tokens(c)
+	applyMaterial(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
+		Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
+		ui.Text(c, trf(c, "sweep.bundle.summary", "bundle", core.SweepBundle)).
+			FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary)
+	})
+	s.reasoningModeView(c)
+	engines := s.sweepComboEngineAssets()
+	ui.Field(c, tr(c, "sweep.combo.engines"), func() {
+		ui.Row(c.Key("sweep-combo-engines")).FillWidth().Wrap().Gap(t.Density.Row).Children(func() {
+			for _, eng := range engines {
+				checked := cl.engines[eng.Name]
+				components.Checkbox(c, &checked, eng.Name)
+				cl.engines[eng.Name] = checked
+			}
+		})
+	})
+	ui.Field(c, tr(c, "sweep.combo.models"), func() {
+		ui.Row(c.Key("sweep-combo-models")).FillWidth().Wrap().Gap(t.Density.Row).Children(func() {
+			for _, m := range s.sweepComboModelAssets() {
+				checked := cl.models[m.Name]
+				components.Checkbox(c, &checked, modelLabel(m))
+				cl.models[m.Name] = checked
+			}
+		})
+	})
+	cols := 3
+	if compactLayout(c) {
+		cols = 1
+	}
+	ui.Grid(c).FillWidth().Columns(cols).Gap(t.Density.Stack).Children(func() {
+		monoField(c, tr(c, "sweep.combo.context"), "", strconv.Itoa(core.SweepDefaultComboContext), "", &cl.context)
+		monoField(c, tr(c, "sweep.combo.promote_k"), "", strconv.Itoa(core.SweepDefaultPromoteK), "", &cl.promoteK)
+		monoField(c, tr(c, "sweep.speed_floor.label"), "", "20", "", &l.speedFloor)
+	})
+	var families []string
+	for _, eng := range engines {
+		if cl.engines[eng.Name] && !slices.Contains(families, eng.Family) && len(core.SweepAxesForFamily(eng.Family)) > 0 {
+			families = append(families, eng.Family)
+		}
+	}
+	for _, family := range families {
+		section(c, trf(c, "sweep.combo.round2_family", "family", sweepFamilyLabel(family)), func() {
+			values, custom := cl.familyState(family)
+			renderSweepAxisFields(c, "combo-"+family+"-", family, values, custom, core.ModelAsset{}, false)
+		})
+	}
+	s.refreshSweepComboPlan()
+	s.sweepComboPreview(c)
+	s.sweepStartRow(c)
+}
+
+func (s *viewState) sweepComboPreview(c *ui.Context) {
+	cl := &s.sweepState().combo
+	t := tokens(c)
+	if cl.plan == nil || len(cl.plan.Items) == 0 {
+		return
+	}
+	pending := 0
+	for _, it := range cl.plan.Items {
+		if it.Status == core.SweepItemPending {
+			pending++
+		}
+	}
+	summary := trf(c, "sweep.combo.preview.summary", "total", len(cl.plan.Items), "pending", pending,
+		"excluded", len(cl.plan.Items)-pending, "round2", cl.plan.Round2Max)
+	ui.Text(c, summary).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
+	applyMaterial(c, ui.Column(c.Key("sweep-combo-preview")).FillWidth().Gap(t.Density.Tight).Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
+		for _, it := range cl.plan.Items {
+			detail := ""
+			if it.Status == core.SweepItemExcluded {
+				detail = sweepExcludeLabel(it.Reason)
+				if it.EstimatedGB != nil && it.AvailableGB != nil {
+					est, avail := formatSweepMemoryPair(*it.EstimatedGB, *it.AvailableGB)
+					detail += " · " + trf(c, "sweep.preview.memory", "estimated", est, "available", avail)
+				}
+			}
+			ui.Row(c.Key(fmt.Sprintf("sweep-combo-row-%d", it.Index))).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+				ui.Text(c, it.Request.Engine+" · "+it.Request.Model).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
+				if detail != "" {
+					inlineBadge(c, detail, stateNeutral, badgeOptions{Size: sizeSM, Style: badgeOutline})
+				}
+			})
+		}
+	})
+}
+
+// startSweepCombo submits the funnel, or in preview opens an in-memory batch with round 1 running.
+func (s *viewState) startSweepCombo(floor float64, confirmed []string, stopRunning bool) {
+	req, _, _, reason := s.sweepComboRequest()
+	cl := &s.sweepState().combo
+	if reason != "" || cl.plan == nil || cl.planErr != nil {
+		return
+	}
+	if s.preview != nil {
+		norm, _ := core.NormalizeSweepComboRequest(req)
+		items := make([]core.SweepItem, len(cl.plan.Items))
+		running := false
+		for i, pi := range cl.plan.Items {
+			items[i] = core.SweepItem{SweepPlanItem: pi, Round: 1}
+			if !running && pi.Status == core.SweepItemPending {
+				items[i].Status, running = core.SweepItemRunning, true
+			}
+		}
+		if !running {
+			return
+		}
+		s.openPreviewSweep(core.SweepRecord{SchemaVersion: 1, ID: "previewcombo0001", NodeID: core.LocalNodeID, State: core.SweepStateRunning,
+			CreatedAt: "2026-11-30T10:30:00Z", UpdatedAt: "2026-11-30T10:30:05Z", Bundle: core.SweepBundle, ReasoningMode: s.effectiveReasoningMode(),
+			SpeedFloorTPS: floor, Base: items[0].Request, Items: items, Mode: core.SweepModeCombo,
+			Combo: &core.SweepCombo{Engines: norm.Engines, Models: norm.Models, ContextSize: norm.ContextSize, PromoteK: norm.PromoteK,
+				TieQuestions: core.SweepTieQuestions, Round2Axes: norm.Round2Axes}})
+		return
+	}
+	s.submitSweep(core.SweepStartRequest{Combo: &req, ReasoningMode: s.effectiveReasoningMode(), SpeedFloorTPS: floor,
+		StopRunningServices: stopRunning, ConfirmedStopServices: confirmed})
+}

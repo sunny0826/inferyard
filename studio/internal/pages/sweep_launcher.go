@@ -14,7 +14,7 @@ import (
 
 // sweepSelection renders the launcher when the "best config" tab is active.
 func (s *viewState) sweepSelection(c *ui.Context) bool {
-	if s.speed == nil || !s.speed.sweep || s.remoteView() {
+	if s.speed == nil || !s.speed.sweep || s.remoteView() || s.sweepState().mode == sweepModeCombo {
 		return false
 	}
 	s.syncSweepSelection()
@@ -69,34 +69,40 @@ func (s *viewState) sweepSelection(c *ui.Context) bool {
 	}
 
 	model, hasModel := s.findModelAsset(s.model)
-	for _, field := range core.SweepAxesForFamily(family) {
-		ui.Field(c, sweepAxisLabel(field), func() {
-			ui.Column(c.Key("sweep-axis-" + string(field))).FillWidth().Gap(t.Density.Tight).Children(func() {
-				ui.Row(c).FillWidth().Wrap().Gap(t.Density.Row).Children(func() {
-					for _, opt := range sweepAxisOptions(field, model, hasModel) {
-						if l.values[field] == nil {
-							l.values[field] = map[string]bool{}
-						}
-						checked := l.values[field][opt.value]
-						components.Checkbox(c, &checked, opt.label)
-						l.values[field][opt.value] = checked
-					}
-				})
-				if isNumericSweepAxis(field) {
-					custom := l.customValues[field]
-					studioTextBox(c.Key("sweep-custom-"+string(field)), &custom).
-						Placeholder(trf(c, "sweep.axis.custom_placeholder", "example", sweepCustomPlaceholder(field))).
-						FillWidth()
-					l.customValues[field] = custom
-				}
-			})
-		})
-	}
+	renderSweepAxisFields(c, "", family, l.values, l.customValues, model, hasModel)
 	monoField(c, tr(c, "sweep.speed_floor.label"), "", "20", "", &l.speedFloor)
 	s.refreshSweepPlan()
 	s.sweepPreview(c)
 	s.sweepStartRow(c)
 	return true
+}
+
+// renderSweepAxisFields draws one checkbox row per tunable field plus a custom box for numeric fields.
+func renderSweepAxisFields(c *ui.Context, keyPrefix, family string, values map[core.RunParamField]map[string]bool, custom map[core.RunParamField]string, model core.ModelAsset, hasModel bool) {
+	t := tokens(c)
+	for _, field := range core.SweepAxesForFamily(family) {
+		ui.Field(c, sweepAxisLabel(field), func() {
+			ui.Column(c.Key(keyPrefix + "sweep-axis-" + string(field))).FillWidth().Gap(t.Density.Tight).Children(func() {
+				ui.Row(c).FillWidth().Wrap().Gap(t.Density.Row).Children(func() {
+					for _, opt := range sweepAxisOptions(field, model, hasModel) {
+						if values[field] == nil {
+							values[field] = map[string]bool{}
+						}
+						checked := values[field][opt.value]
+						components.Checkbox(c, &checked, opt.label)
+						values[field][opt.value] = checked
+					}
+				})
+				if isNumericSweepAxis(field) {
+					v := custom[field]
+					studioTextBox(c.Key(keyPrefix+"sweep-custom-"+string(field)), &v).
+						Placeholder(trf(c, "sweep.axis.custom_placeholder", "example", sweepCustomPlaceholder(field))).
+						FillWidth()
+					custom[field] = v
+				}
+			})
+		})
+	}
 }
 
 func (s *viewState) sweepPreview(c *ui.Context) {
@@ -159,6 +165,9 @@ func (s *viewState) sweepStartRow(c *ui.Context) {
 		return
 	}
 	reason := s.sweepStartBlockReason()
+	if l.mode == sweepModeCombo {
+		reason = s.sweepComboBlockReason()
+	}
 	if len(l.confirmServices) > 0 {
 		if reason != "" {
 			noticeBanner(c, noticeBannerOptions{Kind: stateWarning, Size: bannerCompact, Message: reason})
@@ -199,6 +208,14 @@ func (s *viewState) startSweep(stopRunning bool) {
 	if !ok {
 		return
 	}
+	var confirmed []string
+	if stopRunning {
+		confirmed = slices.Clone(l.confirmServices)
+	}
+	if l.mode == sweepModeCombo {
+		s.startSweepCombo(floor, confirmed, stopRunning)
+		return
+	}
 	axes, axisErr := s.sweepAxesAndError()
 	if axisErr != "" || len(axes) == 0 {
 		return
@@ -220,7 +237,7 @@ func (s *viewState) startSweep(stopRunning bool) {
 		if !markedRunning {
 			return
 		}
-		rec := core.SweepRecord{
+		s.openPreviewSweep(core.SweepRecord{
 			SchemaVersion: 1,
 			ID:            "previewlive00001",
 			NodeID:        core.LocalNodeID,
@@ -234,28 +251,32 @@ func (s *viewState) startSweep(stopRunning bool) {
 			Base:          s.sweepBaseRequest(),
 			Axes:          axes,
 			Items:         items,
-		}
-		l.confirmServices = nil
-		s.upsertSweepRecord(rec)
-		s.openSweep(rec.ID)
-		s.enqueueStatusToast(l10n.TR("sweep.toast.started"))
+		})
 		return
 	}
-	if s.service == nil {
-		return
-	}
-	var confirmed []string
-	if stopRunning {
-		confirmed = slices.Clone(l.confirmServices)
-	}
-	req := core.SweepStartRequest{
+	s.submitSweep(core.SweepStartRequest{
 		Base:                  s.sweepBaseRequest(),
 		Axes:                  axes,
 		ReasoningMode:         s.effectiveReasoningMode(),
 		SpeedFloorTPS:         floor,
 		StopRunningServices:   stopRunning,
 		ConfirmedStopServices: confirmed,
+	})
+}
+
+func (s *viewState) openPreviewSweep(rec core.SweepRecord) {
+	s.sweepState().confirmServices = nil
+	s.upsertSweepRecord(rec)
+	s.openSweep(rec.ID)
+	s.enqueueStatusToast(l10n.TR("sweep.toast.started"))
+}
+
+// submitSweep starts a batch, or asks to confirm stopping the services the node is running.
+func (s *viewState) submitSweep(req core.SweepStartRequest) {
+	if s.service == nil {
+		return
 	}
+	l := s.sweepState()
 	ctx := s.ctx
 	s.work(func() (string, *core.ApiError) {
 		rec, e := s.service.StartSweep(ctx, req)

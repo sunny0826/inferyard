@@ -51,6 +51,9 @@ func (w *viewState) candidateView(c *ui.Context) {
 func (w *viewState) candidateFields(c *ui.Context) {
 	w.verifyTaskEngines()
 	w.reconcileCandidateSelection()
+	if w.sweepModeSwitch(c) {
+		return
+	}
 
 	t := tokens(c)
 	engineOptions, revoked, hasEligible := w.engineChoices(c)
