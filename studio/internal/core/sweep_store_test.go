@@ -26,6 +26,8 @@ func newSweepStoreEnv(t *testing.T, deviceOut string, deviceCode int, deviceDela
 	ws := t.TempDir()
 	engineBin := filepath.Join(ws, "engines", "llama", "llama-server")
 	mustWriteFile(t, engineBin, []byte("#!/bin/sh\n"), 0o755)
+	receipt, _ := json.Marshal(managedEngineReceipt{Definition: managedEngineDefinition, Family: "llama-cpp", Version: "b9999", InstallMode: "archive"})
+	mustWriteFile(t, filepath.Join(filepath.Dir(engineBin), managedEngineReceiptName), receipt, 0o644)
 	runs := &atomic.Int32{}
 	s := testService(t, func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
 		if v, ok := version(args); ok {
@@ -61,7 +63,7 @@ func sweepFixture(id, created string) SweepRecord {
 	return SweepRecord{ID: id, State: SweepStateCompleted, CreatedAt: created, Family: "llama-cpp", Bundle: SweepBundle,
 		Base:     StandaloneStartRequest{Model: "m", Engine: "e", ContextSize: 8192},
 		Hardware: SweepHardware{Hardware: json.RawMessage(`{"apple_silicon":true}`), CapturedAt: created, OS: "darwin", Arch: "arm64"},
-		Items:    []SweepItem{{SweepPlanItem: SweepPlanItem{Index: 0, Status: SweepItemPending}}}}
+		Items:    []SweepItem{{SweepPlanItem: SweepPlanItem{Index: 0, Status: SweepItemPending, Request: StandaloneStartRequest{Model: "m", Engine: "e", ContextSize: 8192}}}}}
 }
 
 func TestSweepRecordRoundTripAndList(t *testing.T) {
@@ -71,7 +73,7 @@ func TestSweepRecordRoundTripAndList(t *testing.T) {
 	older := sweepFixture("a1", "2026-11-30T01:00:00.1Z")
 	older.Base.GPULayers = &layers
 	older.Hardware.EngineVersion = "b1"
-	older.Items = []SweepItem{{SweepPlanItem: SweepPlanItem{Index: 0, Status: SweepItemDone, Values: map[RunParamField]string{RunParamKVCacheType: "f16"}},
+	older.Items = []SweepItem{{SweepPlanItem: SweepPlanItem{Index: 0, Status: SweepItemDone, Values: map[RunParamField]string{RunParamKVCacheType: "f16"}, Request: older.Base},
 		Round: 2, RunID: "run-1", Command: []string{"/bin/llama-server", "-c", "8192"},
 		Metrics: &ReportCompareMetrics{Passed: ptr(int64(97)), DecodeTokensPerSecond: ptr(48.2)}, Exclusivity: "exclusive"}}
 	newer := sweepFixture("b2", "2026-11-30T01:00:00.11Z")
@@ -152,7 +154,7 @@ func TestCaptureSweepHardwareFreezesFreshSnapshot(t *testing.T) {
 		t.Fatal(apiErr)
 	}
 	if !strings.Contains(string(hw.Hardware), `"memory_total_bytes":1024`) || hw.CapturedAt == "" || hw.OS == "" || hw.Arch == "" ||
-		hw.EngineVersion != env.s.Registry().Engines[0].Version {
+		hw.EngineVersion != "b9999" {
 		t.Fatalf("hardware %+v registry %+v", hw, env.s.Registry().Engines[0])
 	}
 	if _, apiErr := env.s.captureSweepHardware(ctx, "missing-engine"); apiErr == nil || apiErr.Code != "not_found" {
@@ -184,11 +186,80 @@ func TestCaptureSweepHardwareWaitsAndHonorsContext(t *testing.T) {
 	before := slow.deviceRuns.Load()
 	done, cancelDone := context.WithCancel(context.Background())
 	cancelDone()
-	if _, apiErr := slow.s.captureSweepHardware(done, slow.engine); apiErr == nil || apiErr.Code != "cancelled" {
-		t.Fatalf("cancelled: %v", apiErr)
+	for _, engine := range []string{slow.engine, "missing-engine"} {
+		if _, apiErr := slow.s.captureSweepHardware(done, engine); apiErr == nil || apiErr.Code != "cancelled" {
+			t.Fatalf("cancelled %s: %v", engine, apiErr)
+		}
 	}
 	time.Sleep(400 * time.Millisecond)
 	if slow.deviceRuns.Load() > before+1 {
 		t.Fatalf("cancelled capture started a device check")
+	}
+}
+
+func TestSaveSweepValidatesBeforeWriting(t *testing.T) {
+	env := newSweepStoreEnv(t, "", 1, 0)
+	rec := sweepFixture("a", "2026-11-30T01:00:00Z")
+	if apiErr := env.s.saveSweep(&rec); apiErr != nil {
+		t.Fatal(apiErr)
+	}
+	broken := rec
+	broken.Items = nil
+	if apiErr := env.s.saveSweep(&broken); apiErr == nil || apiErr.Code != "invalid_input" {
+		t.Fatalf("empty items saved: %v", apiErr)
+	}
+	badHW := rec
+	badHW.Hardware.Hardware = json.RawMessage("{bad")
+	if apiErr := env.s.saveSweep(&badHW); apiErr == nil || apiErr.Code != "invalid_input" {
+		t.Fatalf("invalid hardware saved: %v", apiErr)
+	}
+	if _, apiErr := env.s.LoadSweep("a"); apiErr != nil {
+		t.Fatalf("valid record overwritten: %v", apiErr)
+	}
+	if apiErr := env.s.saveSweep(nil); apiErr == nil {
+		t.Fatal("nil saved")
+	}
+	path := filepath.Join(env.ws, "sweeps", "a", "sweep.json")
+	raw, _ := os.ReadFile(path)
+	var doc map[string]any
+	_ = json.Unmarshal(raw, &doc)
+	doc["items"] = []any{nil}
+	raw, _ = json.Marshal(doc)
+	mustWriteFile(t, path, raw, 0o644)
+	if _, apiErr := env.s.LoadSweep("a"); apiErr == nil || apiErr.Code != "sweep_corrupt" {
+		t.Fatalf("null item loaded: %v", apiErr)
+	}
+}
+
+func TestSweepStoreRejectsSymlinksInsideWorkspace(t *testing.T) {
+	env := newSweepStoreEnv(t, "", 1, 0)
+	other := filepath.Join(env.ws, "other")
+	mustMkdir(t, other, filepath.Join(env.ws, "sweeps"))
+	if err := os.Symlink(other, filepath.Join(env.ws, "sweeps", "linked")); err != nil {
+		t.Skip("symlink unsupported:", err)
+	}
+	if err := os.Symlink(filepath.Join(env.ws, "nowhere"), filepath.Join(env.ws, "sweeps", "dangling")); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"linked", "dangling"} {
+		rec := sweepFixture(id, "2026-11-30T01:00:00Z")
+		if apiErr := env.s.saveSweep(&rec); apiErr == nil {
+			t.Errorf("%s saved through symlink", id)
+		}
+	}
+	if entries, _ := os.ReadDir(other); len(entries) != 0 {
+		t.Fatalf("wrote into symlink target: %v", entries)
+	}
+	if _, err := os.Stat(filepath.Join(env.ws, "nowhere")); !os.IsNotExist(err) {
+		t.Fatal("dangling target created")
+	}
+	inside := newSweepStoreEnv(t, "", 1, 0)
+	mustMkdir(t, filepath.Join(inside.ws, "elsewhere"))
+	if err := os.Symlink(filepath.Join(inside.ws, "elsewhere"), filepath.Join(inside.ws, "sweeps")); err != nil {
+		t.Fatal(err)
+	}
+	rec := sweepFixture("z", "2026-11-30T01:00:00Z")
+	if apiErr := inside.s.saveSweep(&rec); apiErr == nil {
+		t.Fatal("saved through sweeps symlink inside workspace")
 	}
 }

@@ -84,20 +84,62 @@ func validSweepID(id string) bool {
 	return id != "" && strings.Trim(id, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") == ""
 }
 
-// sweepPath resolves against the workspace root so a symlinked sweeps directory cannot escape it.
-func (s *Service) sweepPath(id string) (string, *ApiError) {
+// realEntry reports whether path is absent or an existing non-symlink of the wanted kind.
+func realEntry(path string, wantDir bool) bool {
+	info, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		return true
+	}
+	if err != nil || info.Mode()&os.ModeSymlink != 0 {
+		return false
+	}
+	return info.IsDir() == wantDir && (wantDir || info.Mode().IsRegular())
+}
+
+func (s *Service) sweepsRootDir() (string, string, *ApiError) {
 	ws, apiErr := s.sweepsWorkspace()
 	if apiErr != nil {
-		return "", apiErr
+		return "", "", apiErr
 	}
+	canonWs, err := canonical(ws)
+	if err != nil {
+		return "", "", Err("invalid_input")
+	}
+	root := filepath.Join(canonWs, "sweeps")
+	if !realEntry(root, true) {
+		return "", "", Err("invalid_input")
+	}
+	return canonWs, root, nil
+}
+
+// sweepPath rejects any symlink on sweeps/<id>/sweep.json so files stay where ListSweeps looks.
+func (s *Service) sweepPath(id string) (string, *ApiError) {
 	if !validSweepID(id) {
 		return "", Err("invalid_input")
 	}
-	path, err := Resolve(ws, filepath.Join("sweeps", id, "sweep.json"))
-	if err != nil {
+	canonWs, root, apiErr := s.sweepsRootDir()
+	if apiErr != nil {
+		return "", apiErr
+	}
+	dir := filepath.Join(root, id)
+	path := filepath.Join(dir, "sweep.json")
+	if !realEntry(dir, true) || !realEntry(path, false) {
+		return "", Err("invalid_input")
+	}
+	if resolved, err := Resolve(canonWs, filepath.Join("sweeps", id, "sweep.json")); err != nil || resolved != path {
 		return "", Err("invalid_input")
 	}
 	return path, nil
+}
+
+func validSweepItem(it SweepItem) bool {
+	switch it.Status {
+	case SweepItemPending, SweepItemExcluded, SweepItemRunning, SweepItemDone, SweepItemFailed, SweepItemSkipped:
+	default:
+		return false
+	}
+	r := it.Request
+	return strings.TrimSpace(r.Model) != "" && strings.TrimSpace(r.Engine) != "" && r.ContextSize > 0
 }
 
 func validSweepRecord(rec SweepRecord, id string) bool {
@@ -108,18 +150,35 @@ func validSweepRecord(rec SweepRecord, id string) bool {
 	}
 	_, createdErr := time.Parse(time.RFC3339Nano, rec.CreatedAt)
 	hw := bytes.TrimSpace(rec.Hardware.Hardware)
-	return rec.SchemaVersion == sweepSchemaVersion && rec.ID == id && createdErr == nil &&
-		rec.Base.Model != "" && rec.Base.Engine != "" && len(rec.Items) > 0 && len(hw) > 0 && hw[0] == '{'
+	if rec.SchemaVersion != sweepSchemaVersion || rec.ID != id || createdErr != nil || len(rec.Items) == 0 ||
+		strings.TrimSpace(rec.Base.Model) == "" || strings.TrimSpace(rec.Base.Engine) == "" || rec.Base.ContextSize <= 0 ||
+		len(hw) == 0 || hw[0] != '{' || !json.Valid(hw) {
+		return false
+	}
+	for _, it := range rec.Items {
+		if !validSweepItem(it) {
+			return false
+		}
+	}
+	return true
 }
 
+// saveSweep validates like LoadSweep before touching disk, then updates rec on success.
 func (s *Service) saveSweep(rec *SweepRecord) *ApiError {
-	path, apiErr := s.sweepPath(rec.ID)
+	if rec == nil {
+		return Err("invalid_input")
+	}
+	next := *rec
+	next.SchemaVersion = sweepSchemaVersion
+	next.UpdatedAt = now()
+	if !validSweepRecord(next, next.ID) {
+		return Err("invalid_input")
+	}
+	path, apiErr := s.sweepPath(next.ID)
 	if apiErr != nil {
 		return apiErr
 	}
-	rec.SchemaVersion = sweepSchemaVersion
-	rec.UpdatedAt = now()
-	raw, err := json.MarshalIndent(rec, "", "  ")
+	raw, err := json.MarshalIndent(next, "", "  ")
 	if err != nil {
 		return Err("internal_error")
 	}
@@ -130,6 +189,7 @@ func (s *Service) saveSweep(rec *SweepRecord) *ApiError {
 	if err := writeFileAtomic(dir, path, raw, 0o644); err != nil {
 		return Err("io_error")
 	}
+	*rec = next
 	return nil
 }
 
@@ -155,13 +215,9 @@ func (s *Service) LoadSweep(id string) (SweepRecord, *ApiError) {
 
 // ListSweeps returns readable batches newest first; unreadable directories are skipped.
 func (s *Service) ListSweeps() ([]SweepRecord, *ApiError) {
-	ws, apiErr := s.sweepsWorkspace()
+	_, root, apiErr := s.sweepsRootDir()
 	if apiErr != nil {
 		return nil, apiErr
-	}
-	root, err := Resolve(ws, "sweeps")
-	if err != nil {
-		return nil, Err("invalid_input")
 	}
 	entries, err := os.ReadDir(root)
 	if errors.Is(err, os.ErrNotExist) {
@@ -210,6 +266,9 @@ func isRefreshInProgress(apiErr *ApiError) bool {
 
 // captureSweepHardware runs a fresh device check and freezes its hardware section.
 func (s *Service) captureSweepHardware(ctx context.Context, engineName string) (SweepHardware, *ApiError) {
+	if ctx.Err() != nil {
+		return SweepHardware{}, sweepContextError(ctx)
+	}
 	engine, ok := findRegistryEntry(s.registry().engines, engineName)
 	if !ok {
 		return SweepHardware{}, Err("not_found")
