@@ -61,6 +61,7 @@ func (s *viewState) filterHistoryRuns(runs []core.RunSummary) []core.RunSummary 
 	if q == "" && filter == "" {
 		return runs
 	}
+	lookup := s.buildSweepRunLookup()
 	out := make([]core.RunSummary, 0, len(runs))
 	for _, r := range runs {
 		switch filter {
@@ -78,12 +79,17 @@ func (s *viewState) filterHistoryRuns(runs []core.RunSummary) []core.RunSummary 
 			}
 		}
 		if q != "" {
+			sweepTag := ""
+			if sid := lookup.sweepIDForRun(r); sid != "" {
+				sweepTag = "sweep " + sid
+			}
 			haystack := strings.ToLower(strings.Join([]string{
 				r.RunId,
 				emptyText(r.ModelName),
 				emptyText(r.Bundle),
 				emptyText(r.Engine),
 				emptyText(r.BatchId),
+				sweepTag,
 			}, " "))
 			if !strings.Contains(haystack, q) {
 				continue
@@ -252,13 +258,15 @@ func (s *viewState) historyView(c *ui.Context) {
 		EmptyDescription: tr(c, "dashboard.history.empty_desc"),
 		EmptyAction:      emptyAction,
 		Table: func() {
+			lookup := s.buildSweepRunLookup()
+			openedSweepFromBadge := false
 			selectableTable(&s.historyTable, func(i int) any { return filtered[i].Path }, func(i int) string { return filtered[i].RunId })
 			c.Key("history-table")
 			tableLabel := tr(c, "dashboard.history.table_label")
 			pageTable(c, &s.historyTable, tableLabel, []ui.TableColumn{
 				{Title: tr(c, "dashboard.history.col_model"), MinWidth: 210},
 				{Title: tr(c, "dashboard.candidate.bundle"), Width: 140, MinWidth: 110},
-				{Title: tr(c, "dashboard.completion.status"), Width: 140, MinWidth: 100},
+				{Title: tr(c, "dashboard.completion.status"), Width: 170, MinWidth: 130},
 				{Title: tr(c, "dashboard.history.col_score"), MinWidth: 165},
 				{Title: tr(c, "dashboard.history.col_started"), MinWidth: 155},
 			}, len(filtered), func(row, col int) {
@@ -275,6 +283,12 @@ func (s *viewState) historyView(c *ui.Context) {
 				case 2:
 					ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
 						inlineBadge(c, stateLabelFor(loc, r.Status), historyStatusKind(r.Status), badgeOptions{Size: sizeSM, Style: badgeDot})
+						if sid := lookup.sweepIDForRun(r); sid != "" {
+							if sweepHistoryBadgeClicked(c, "history-sweep-"+r.Path) {
+								openedSweepFromBadge = true
+								s.openSweepFromHistory(sid, true)
+							}
+						}
 						if s.canResumeHistoryRun(r) {
 							inlineBadge(c, tr(c, "dashboard.history.badge_resumable"), stateWarning, badgeOptions{Size: sizeSM})
 						}
@@ -288,7 +302,7 @@ func (s *viewState) historyView(c *ui.Context) {
 					})
 				}
 			}).MaxHeight(c.Theme().Space(10)*10 + c.Theme().Space(9)).Label(tableLabel)
-			if s.historyTable.clicked || s.historyTable.submitted {
+			if !openedSweepFromBadge && s.openedSweepID() == "" && (s.historyTable.clicked || s.historyTable.submitted) {
 				if idx := selectedRow(&s.historyTable, len(filtered)); idx >= 0 {
 					s.openHistoryRunDetail(filtered[idx].Path)
 				}
@@ -296,34 +310,6 @@ func (s *viewState) historyView(c *ui.Context) {
 		},
 	})
 	s.renderHistoryMetadataFooter(c)
-}
-
-func (s *viewState) renderHistoryMetadataFooter(c *ui.Context) {
-	resultsRoot := strings.TrimSpace(emptyText(s.history.ResultsRoot))
-	if resultsRoot == "" {
-		resultsRoot = strings.TrimSpace(emptyText(s.settings.Effective.ResultsRoot))
-	}
-	scannedAt := strings.TrimSpace(formatTimestamp(s.history.ScannedAt))
-	if resultsRoot == "" && scannedAt == "" {
-		return
-	}
-	t := tokens(c)
-	ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-		if resultsRoot != "" {
-			disp := trf(c, "dashboard.history.results_root", "path", resultsRoot)
-			pathTxt := ui.Text(c, disp).
-				FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary).
-				MaxWidth(460).SingleLine().TruncateMiddle().Selectable()
-			studioTooltipIfTruncated(c, pathTxt, disp, resultsRoot, t.Type.Caption, false)
-		}
-		if resultsRoot != "" && scannedAt != "" {
-			ui.Text(c, "·").FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary)
-		}
-		if scannedAt != "" {
-			ui.Text(c, trf(c, "dashboard.history.meta_scanned", "time", scannedAt)).
-				FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgTertiary).SingleLine()
-		}
-	})
 }
 
 func (s *viewState) historyRunDrawer(c *ui.Context) {
@@ -349,6 +335,7 @@ func (s *viewState) historyRunDrawer(c *ui.Context) {
 		modelTitle := historyModel(run)
 		bundleLabel := historyBundleDisplay(run)
 		engineLabel := strings.TrimSpace(emptyText(run.Engine))
+		sweepID := s.findSweepIDForRun(run)
 		sealedLabel := tr(c, "dashboard.history.unsealed")
 		sealedKind := stateWarning
 		if run.Sealed {
@@ -370,6 +357,12 @@ func (s *viewState) historyRunDrawer(c *ui.Context) {
 								s.enginePill(c, engineLabel)
 							}
 							inlineBadge(c, stateLabelFor(loc, run.Status), historyStatusKind(run.Status), badgeOptions{Size: sizeSM, Style: badgeDot})
+							if sweepID != "" {
+								if sweepHistoryBadgeClicked(c, "history-drawer-sweep-"+run.Path) {
+									s.openSweepFromHistory(sweepID, s.benchmarksTab == benchmarksTabHistory)
+									return
+								}
+							}
 							inlineBadge(c, sealedLabel, sealedKind, badgeOptions{Size: sizeSM})
 						})
 					})
@@ -388,7 +381,9 @@ func (s *viewState) historyRunDrawer(c *ui.Context) {
 					keyValueRow(c, tr(c, "dashboard.history.col_run_id"), run.RunId, true)
 					reportKVDivider(c)
 					modeVal := tr(c, "dashboard.history.mode_standalone")
-					if batch := s.findBatchForHistoryRun(run.Path); batch != nil {
+					if sweepID != "" {
+						modeVal = trf(c, "sweep.history.mode", "id", sweepShortID(sweepID))
+					} else if batch := s.findBatchForHistoryRun(run.Path); batch != nil {
 						modeVal = trf(c, "dashboard.history.batch_header", "id", batch.BatchId, "status", aggregateStatus(batch.Runs))
 					} else if run.BatchId != nil && *run.BatchId != "" {
 						modeVal = *run.BatchId
@@ -417,6 +412,12 @@ func (s *viewState) historyRunDrawer(c *ui.Context) {
 		})
 		ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
 		studioTooltipGroup(c, ui.Row(c).FillWidth().Shrink(0).Wrap().Justify(ui.End).AlignItems(ui.Center).Gap(t.Density.Row), func() {
+			if sweepID != "" {
+				if outlineIconButton(c, reicon.SlidersHorizontal, tr(c, "sweep.history.open_batch")).Clicked() {
+					s.openSweepFromHistory(sweepID, s.benchmarksTab == benchmarksTabHistory)
+					return
+				}
+			}
 			if task := s.findTaskForHistoryRun(run); task != nil {
 				taskID := task.TaskId
 				if outlineIconButton(c, reicon.Info, tr(c, "dashboard.history.live_detail")).Clicked() {

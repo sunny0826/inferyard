@@ -1,12 +1,14 @@
 package pages
 
 import (
+	"fmt"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/icons/reicon"
+	"inferyard/studio/internal/l10n"
 )
 
 func (s *viewState) renderPreparingSweepRow(c *ui.Context, activeID string) {
@@ -153,4 +155,145 @@ func preserveSweepQualityBackfill(next *core.SweepRecord, prev core.SweepRecord)
 			cur.Metrics.Rate = &r
 		}
 	}
+}
+
+func sweepHardwareSummary(hw core.SweepHardware) string {
+	var parts []string
+	if obj, err := parseDeviceSnapshot(hw.Hardware); err == nil && len(obj) > 0 {
+		if nested := obj.object("hardware"); len(nested) > 0 {
+			obj = nested
+		}
+		if cpu := strings.TrimSpace(fmt.Sprint(obj["cpu_model"])); obj["cpu_model"] != nil && cpu != "" {
+			parts = append(parts, cpu)
+		}
+		for _, item := range obj.object("gpu").list("devices") {
+			g := deviceItem(item)
+			name := ""
+			if g["name"] != nil {
+				name = strings.TrimSpace(fmt.Sprint(g["name"]))
+			}
+			vram := ""
+			if b, ok := sweepDeviceBytes(g["memory_total_bytes"]); ok && b > 0 {
+				vram = formatGiB(b) + " GiB"
+			}
+			switch {
+			case name != "" && vram != "":
+				parts = append(parts, fmt.Sprintf("%s (%s)", name, vram))
+			case name != "":
+				parts = append(parts, name)
+			case vram != "":
+				parts = append(parts, l10n.TRf("sweep.hw.vram", "gib", vram))
+			}
+		}
+		if mem, ok := sweepDeviceBytes(obj["memory_total_bytes"]); ok && mem > 0 {
+			parts = append(parts, l10n.TRf("sweep.hw.ram", "gib", formatGiB(mem)))
+		}
+		if obj.flag("apple_silicon") {
+			parts = append(parts, l10n.TR("sweep.hw.apple_silicon"))
+		}
+	}
+	if hw.OS != "" || hw.Arch != "" {
+		parts = append(parts, strings.Trim(hw.OS+"/"+hw.Arch, "/"))
+	}
+	if v := strings.TrimSpace(hw.EngineVersion); v != "" {
+		parts = append(parts, l10n.TRf("sweep.hw.engine_version", "version", v))
+	}
+	if len(parts) == 0 {
+		return "—"
+	}
+	return strings.Join(parts, " · ")
+}
+
+func sweepDeviceBytes(raw any) (int64, bool) {
+	switch v := raw.(type) {
+	case int64:
+		return v, true
+	case float64:
+		return int64(v), true
+	case fmt.Stringer:
+		var n int64
+		if _, err := fmt.Sscan(v.String(), &n); err == nil {
+			return n, true
+		}
+	}
+	return 0, false
+}
+
+func sweepProgressCounts(rec core.SweepRecord) (done, failed, excluded, skipped, active int) {
+	for _, it := range rec.Items {
+		switch it.Status {
+		case core.SweepItemDone:
+			done++
+		case core.SweepItemFailed:
+			failed++
+		case core.SweepItemExcluded:
+			excluded++
+		case core.SweepItemSkipped:
+			skipped++
+		default:
+			active++
+		}
+	}
+	return
+}
+
+// sweepElapsedText includes final service teardown by taking the latest of rec.UpdatedAt and item FinishedAt.
+func sweepElapsedText(rec core.SweepRecord, nowFn func() time.Time) string {
+	start, err := time.Parse(time.RFC3339Nano, rec.CreatedAt)
+	if err != nil {
+		return "—"
+	}
+	var end time.Time
+	if rec.State == core.SweepStateRunning {
+		end = nowFn()
+	} else {
+		if t, err := time.Parse(time.RFC3339Nano, rec.UpdatedAt); err == nil {
+			end = t
+		}
+		for _, it := range rec.Items {
+			if t, err := time.Parse(time.RFC3339Nano, it.FinishedAt); err == nil && t.After(end) {
+				end = t
+			}
+		}
+	}
+	if end.Before(start) || end.IsZero() {
+		return "—"
+	}
+	return formatDuration(end.Sub(start))
+}
+
+func formatSweepPassRate(m *core.ReportCompareMetrics) string {
+	if m == nil || (m.Passed == nil && m.Valid == nil) {
+		return "—"
+	}
+	if m.QualityComplete != nil && *m.QualityComplete && m.Passed != nil && m.Valid != nil && *m.Valid > 0 {
+		rate := float64(*m.Passed) * 100 / float64(*m.Valid)
+		return fmt.Sprintf("%.1f%% (%d/%d)", rate, *m.Passed, *m.Valid)
+	}
+	return reportNumber(m.Passed) + " / " + reportNumber(m.Valid)
+}
+
+func sweepOutputThroughput(m *core.ReportCompareMetrics) *float64 {
+	if m == nil {
+		return nil
+	}
+	if m.OutputTokensPerSecond != nil {
+		return m.OutputTokensPerSecond
+	}
+	return m.DecodeTokensPerSecond
+}
+
+func formatSweepOutputThroughput(m *core.ReportCompareMetrics) string {
+	v := sweepOutputThroughput(m)
+	if v == nil {
+		return "—"
+	}
+	return reportDecimal(*v) + " tok/s"
+}
+
+func formatSweepPeakMemory(m *core.ReportCompareMetrics) string {
+	if m == nil || m.PeakMemoryBytes == nil {
+		return "—"
+	}
+	return fmt.Sprintf("%.2f GiB", *m.PeakMemoryBytes/(1<<30))
 }

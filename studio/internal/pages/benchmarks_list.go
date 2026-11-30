@@ -226,6 +226,8 @@ func (s *viewState) renderRecentHistoryRunRow(c *ui.Context, r core.RunSummary) 
 		subParts = append(subParts, started)
 	}
 	runPath := r.Path
+	sweepID := s.findSweepIDForRun(r)
+	openedSweep := false
 	cardEl, rowR := compactCard(c, ui.Column(c.Key("bench-recent-run-"+runPath)).FillWidth(), t.Density.Tight)
 	iconR := concentricRadius(rowR, t.Density.Row)
 	cardEl.Children(func() {
@@ -238,13 +240,23 @@ func (s *viewState) renderRecentHistoryRunRow(c *ui.Context, r core.RunSummary) 
 			Subtitle:  strings.Join(subParts, " · "),
 			Trailing: func() {
 				ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+					if sweepID != "" {
+						if sweepHistoryBadgeClicked(c, "bench-recent-sweep-"+runPath) {
+							openedSweep = true
+							s.openSweepFromHistory(sweepID, false)
+						}
+					}
 					if s.canResumeHistoryRun(r) {
 						inlineBadge(c, tr(c, "dashboard.history.badge_resumable"), stateWarning, badgeOptions{Size: sizeSM})
 					}
 					inlineBadge(c, stateLabelFor(loc, r.Status), historyStatusKind(r.Status), badgeOptions{Size: sizeSM, Style: badgeDot})
 				})
 			},
-			OnClick: func() { s.openHistoryRunDetail(runPath) },
+			OnClick: func() {
+				if !openedSweep && s.openedSweepID() == "" {
+					s.openHistoryRunDetail(runPath)
+				}
+			},
 		})
 	})
 }
