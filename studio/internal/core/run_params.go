@@ -84,7 +84,7 @@ func ParseRunParams(family string, req StandaloneStartRequest) RunParams {
 	return parseRunParams(family, req, false, func(string, string) bool { return true })
 }
 
-// ParseDrawerRunParams lifts only values the service drawer controls can show.
+// ParseDrawerRunParams keeps the drawer's per-occurrence lifting of values its controls can show.
 func ParseDrawerRunParams(family string, req StandaloneStartRequest) RunParams {
 	return parseRunParams(family, req, true, func(flag, value string) bool {
 		return slices.Contains(drawerRunParamValues[flag], value)
@@ -137,7 +137,7 @@ func effectiveRunParamValue(spans []runParamSpan) (string, bool) {
 	return last, last != ""
 }
 
-func parseRunParams(family string, req StandaloneStartRequest, liftBare bool, allow func(flag, value string) bool) RunParams {
+func parseRunParams(family string, req StandaloneStartRequest, perOccurrence bool, allow func(flag, value string) bool) RunParams {
 	p := RunParams{ContextSize: req.ContextSize, GPULayers: cloneIntPtr(req.GPULayers), Threads: cloneIntPtr(req.Threads)}
 	extra := req.ExtraArgs
 	consumed := make([]bool, len(extra))
@@ -162,7 +162,16 @@ func parseRunParams(family string, req StandaloneStartRequest, liftBare bool, al
 			continue
 		}
 		group := spans[spec.key]
-		if len(group) > 0 && group[0].bare && !liftBare {
+		if perOccurrence {
+			for _, sp := range group {
+				if sp.valid && allow(spec.key, sp.val) {
+					*spec.field(&p) = sp.val
+					consume([]runParamSpan{sp})
+				}
+			}
+			continue
+		}
+		if len(group) > 0 && group[0].bare {
 			continue
 		}
 		if v, ok := effectiveRunParamValue(group); ok && allow(spec.key, v) {
@@ -171,12 +180,16 @@ func parseRunParams(family string, req StandaloneStartRequest, liftBare bool, al
 		}
 	}
 	if isLlamaFamily(family) {
-		k, kok := effectiveRunParamValue(spans[cacheKSpec.key])
-		v, vok := effectiveRunParamValue(spans[cacheVSpec.key])
+		ks, vs := spans[cacheKSpec.key], spans[cacheVSpec.key]
+		k, kok := effectiveRunParamValue(ks)
+		v, vok := effectiveRunParamValue(vs)
+		if perOccurrence {
+			kok, vok = kok && len(ks) == 1, vok && len(vs) == 1
+		}
 		if kok && vok && k == v && allow(cacheKSpec.key, k) {
 			p.KVCacheType = k
-			consume(spans[cacheKSpec.key])
-			consume(spans[cacheVSpec.key])
+			consume(ks)
+			consume(vs)
 		}
 		liftInt(gpuLayerSpec, -1, &p.GPULayers)
 		liftInt(threadSpec, 1, &p.Threads)
@@ -187,6 +200,22 @@ func parseRunParams(family string, req StandaloneStartRequest, liftBare bool, al
 		}
 	}
 	return p
+}
+
+func dropFlags(args, names []string) []string {
+	var out []string
+	for i := 0; i < len(args); i++ {
+		tok := args[i]
+		flagName, _, _ := strings.Cut(tok, "=")
+		if !slices.Contains(names, flagName) {
+			out = append(out, tok)
+			continue
+		}
+		if tok == flagName && i+1 < len(args) && isExtraValueToken(args[i+1]) {
+			i++
+		}
+	}
+	return out
 }
 
 // StripTierManagedArgs drops the flags a tier owns; balanced also owns vLLM tensor parallelism.
@@ -206,19 +235,30 @@ func StripTierManagedArgs(family, tier string, args []string) []string {
 	case family == "mlx-lm":
 		names = mlxSpecs[0].names
 	}
-	var out []string
-	for i := 0; i < len(args); i++ {
-		tok := args[i]
-		flagName, _, _ := strings.Cut(tok, "=")
-		if !slices.Contains(names, flagName) {
-			out = append(out, tok)
-			continue
+	return dropFlags(args, names)
+}
+
+// DropShadowedFlags removes leftover ExtraArgs that would override a field set by the caller.
+func (p RunParams) DropShadowedFlags(family string) RunParams {
+	var names []string
+	for _, spec := range runParamSpecsForFamily(family) {
+		set := false
+		switch {
+		case spec.field != nil:
+			set = *spec.field(&p) != ""
+		case spec.key == cacheKSpec.key || spec.key == cacheVSpec.key:
+			set = p.KVCacheType != ""
+		case spec.key == gpuLayerSpec.key:
+			set = p.GPULayers != nil
+		case spec.key == threadSpec.key:
+			set = p.Threads != nil
 		}
-		if tok == flagName && i+1 < len(args) && isExtraValueToken(args[i+1]) {
-			i++
+		if set {
+			names = append(names, spec.names...)
 		}
 	}
-	return out
+	p.ExtraArgs = dropFlags(p.ExtraArgs, names)
+	return p
 }
 
 // ComposeExtraArgs renders set fields first; unmanaged tokens follow and keep engine last-wins priority.

@@ -140,26 +140,51 @@ func TestParseRunParamsUsesLastOccurrencePerFlagGroup(t *testing.T) {
 	for _, c := range cases {
 		req := StandaloneStartRequest{ContextSize: 4096, GPULayers: c.gpu, ExtraArgs: strings.Fields(c.in)}
 		before := applyStandaloneArgs(Startup{Family: c.family}, req).Args
-		for name, parse := range map[string]func(string, StandaloneStartRequest) RunParams{"loose": ParseRunParams, "drawer": ParseDrawerRunParams} {
-			if name == "drawer" && c.in == "-fa" {
-				continue
-			}
-			after := applyStandaloneArgs(Startup{Family: c.family}, parse(c.family, req).Apply(c.family, req)).Args
-			if !slices.Equal(before, after) {
-				t.Errorf("%s %s %q: launch %v became %v", name, c.family, c.in, before, after)
-			}
+		after := applyStandaloneArgs(Startup{Family: c.family}, ParseRunParams(c.family, req).Apply(c.family, req)).Args
+		if !slices.Equal(before, after) {
+			t.Errorf("%s %q: launch %v became %v", c.family, c.in, before, after)
 		}
 	}
 	p := ParseRunParams("llama-cpp", StandaloneStartRequest{ExtraArgs: strings.Fields("-fa on -fa off")})
 	if p.FlashAttn != "off" || len(p.ExtraArgs) != 0 {
 		t.Fatalf("last -fa should win and consume the group: %+v", p)
 	}
-	if bare := ParseDrawerRunParams("llama-cpp", StandaloneStartRequest{ExtraArgs: []string{"-fa"}}); bare.FlashAttn != "on" {
-		t.Fatalf("drawer keeps lifting a lone bare -fa: %+v", bare)
+}
+
+func TestParseDrawerRunParamsKeepsPerOccurrenceLifting(t *testing.T) {
+	cases := []struct{ family, in, fa, kv, rest, composed string }{
+		{"llama-cpp", "-fa", "on", "", "", "-fa on"},
+		{"llama-cpp", "-fa off -fa on", "on", "", "-fa off", "-fa on -fa off"},
+		{"llama-cpp", "-fa on -fa off", "on", "", "-fa off", "-fa on -fa off"},
+		{"llama-cpp", "-fa -fa off", "on", "", "-fa off", "-fa on -fa off"},
+		{"llama-cpp", "-ctk q8_0 -ctv q8_0 -ctk q8_0", "", "", "-ctk q8_0 -ctv q8_0 -ctk q8_0", "-ctk q8_0 -ctv q8_0 -ctk q8_0"},
+		{"llama-cpp", "-ctk f16 -ctv f16 -np 3", "", "f16", "-np 3", "-ctk f16 -ctv f16 -np 3"},
+		{"vllm", "--max-num-seqs 64 --max-num-seqs=", "", "", "--max-num-seqs=", "--max-num-seqs 64 --max-num-seqs="},
 	}
-	d := ParseDrawerRunParams("llama-cpp", StandaloneStartRequest{ExtraArgs: strings.Fields("-fa on -fa off")})
-	if d.FlashAttn != "" || strings.Join(d.ExtraArgs, " ") != "-fa on -fa off" {
-		t.Fatalf("drawer must keep a group it cannot show: %+v", d)
+	for _, c := range cases {
+		d := ParseDrawerRunParams(c.family, StandaloneStartRequest{ExtraArgs: strings.Fields(c.in)})
+		if d.FlashAttn != c.fa || d.KVCacheType != c.kv || strings.Join(d.ExtraArgs, " ") != c.rest {
+			t.Errorf("%s %q: got %+v", c.family, c.in, d)
+		}
+		if got := strings.Join(d.ComposeExtraArgs(c.family), " "); got != c.composed {
+			t.Errorf("%s %q: composed %q", c.family, c.in, got)
+		}
+	}
+}
+
+func TestDropShadowedFlagsLetsFieldsWin(t *testing.T) {
+	req := StandaloneStartRequest{ContextSize: 4096, GPULayers: func() *int { v := 32; return &v }(), ExtraArgs: strings.Fields("-ctk f16 -ngl= -fa -fa off --keep")}
+	p := ParseRunParams("llama-cpp", req)
+	if strings.Join(p.Apply("llama-cpp", req).ExtraArgs, " ") != strings.Join(req.ExtraArgs, " ") {
+		t.Fatalf("plain round trip must stay lossless: %+v", p)
+	}
+	p.KVCacheType, p.FlashAttn = "q8_0", "on"
+	out := p.DropShadowedFlags("llama-cpp").Apply("llama-cpp", req)
+	if got := strings.Join(out.ExtraArgs, " "); got != "-fa on -ctk q8_0 -ctv q8_0 --keep" {
+		t.Fatalf("shadowed flags kept: %q", got)
+	}
+	if again := ParseRunParams("llama-cpp", out); again.KVCacheType != "q8_0" || again.FlashAttn != "on" || *again.GPULayers != 32 {
+		t.Fatalf("re-parse lost overrides: %+v", again)
 	}
 }
 
