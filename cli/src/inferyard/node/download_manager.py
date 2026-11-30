@@ -158,8 +158,23 @@ async def _stop_worker(process: asyncio.subprocess.Process) -> None:
                 os.killpg(process.pid, signal.SIGKILL)
 
 
-def _partial_only(path: Path) -> bool:
-    return all(entry.is_file() and entry.name.endswith(".part") for entry in path.iterdir())
+def _engine_part_names(params: dict) -> set[str]:
+    from inferyard.provisioning.engine_source import parse_engine_source
+
+    try:
+        name = parse_engine_source(params.get("source_url")).filename + ".part"
+        names = {name}
+        if params.get("runtime_source_url"):
+            runtime = parse_engine_source(params["runtime_source_url"]).filename + ".part"
+            names.add(name.removesuffix(".part") + ".runtime.part" if runtime == name else runtime)
+    except PreparationError:
+        return set()
+    return names
+
+
+def _resumable_engine_dir(path: Path, params: dict) -> bool:
+    allowed = _engine_part_names(params)
+    return all(entry.is_file() and entry.name in allowed for entry in path.iterdir())
 
 
 @dataclass(slots=True)
@@ -272,7 +287,7 @@ class NodeDownloadManager:
             and (
                 not keep_partial
                 or not destination.is_dir()
-                or (kind == "engine" and not _partial_only(destination))
+                or (kind == "engine" and not _resumable_engine_dir(destination, params))
             )
         ):
             raise RPCError("conflict", "download output already exists")

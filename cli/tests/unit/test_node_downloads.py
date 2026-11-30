@@ -149,7 +149,7 @@ def test_cancelling_engine_install_leaves_no_partial_directory(tmp_path, monkeyp
     asyncio.run(run())
 
 
-@pytest.mark.parametrize("existing", ["engine-prepare.json", "llama-server"])
+@pytest.mark.parametrize("existing", ["engine-prepare.json", "llama-server", "old.tar.gz.part"])
 def test_resumed_engine_install_refuses_a_directory_beyond_partials(tmp_path, existing):
     rpc = NodeRPC(tmp_path, None, None)
     done = rpc.workspace / "engines" / "llama-cpp-v1"
