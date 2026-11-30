@@ -23,7 +23,7 @@ func (s *viewState) libraryHardwareCard(c *ui.Context, isRemote bool, node core.
 		}
 	}
 
-	scanned := !isRemote || node.AssetsSnapshot.Parsed != nil
+	scanned := !reg.ScanIncomplete && reg.ModelError == nil
 	badges := libraryHardwareBadges(isRemote && !node.Online, scanned, registryTaskAssets(reg))
 
 	applyMaterial(c, ui.Column(c.Key("library-hw-card")).FillWidth().Padding(t.Card.Padding).Gap(t.Density.Row), materialCard).Radius(t.Radius.Surface).Children(func() {

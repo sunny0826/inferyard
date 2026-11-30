@@ -94,6 +94,7 @@ func projectNodeRegistry(snap NodeSnapshot) (Registry, []registryEntry, map[stri
 			scanned = &parsed
 		}
 	}
+	reg.ScanIncomplete = scanned == nil || snap.AssetsSnapshot.AssetsError != nil
 	if scanned == nil {
 		return reg, nil, nil
 	}
