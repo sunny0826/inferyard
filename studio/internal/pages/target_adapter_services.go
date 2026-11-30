@@ -162,6 +162,7 @@ func (s *viewState) launchRemoteStandaloneRequest(nodeID string, req core.Standa
 		}
 		s.upsertActiveRecentServiceLocal(core.ServicePreset{
 			NodeID:      nodeID,
+			PresetName:  strings.TrimSpace(req.PresetName),
 			Model:       req.Model,
 			Engine:      req.Engine,
 			Port:        req.Port,

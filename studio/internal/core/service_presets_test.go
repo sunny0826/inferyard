@@ -92,4 +92,20 @@ func TestNamedServicePresetsCoexistAndMergeVLLMFlags(t *testing.T) {
 	if count != 1 || !found90 {
 		t.Fatalf("expected single replaced --gpu-memory-utilization 0.90, got %v", merged.Args)
 	}
+
+	// Verify KV-aware memory budget parity in core.CheckServiceMemoryBudgetForRequest.
+	bRaw := s.CheckServiceMemoryBudgetForRequest(StandaloneStartRequest{
+		Model:       model,
+		Engine:      engine,
+		ContextSize: 65536,
+	})
+	bQ8 := s.CheckServiceMemoryBudgetForRequest(StandaloneStartRequest{
+		Model:       model,
+		Engine:      engine,
+		ContextSize: 65536,
+		ExtraArgs:   []string{"-ctk", "q8_0", "-ctv", "q8_0"},
+	})
+	if bRaw.EstimatedGB > 0 && !(bQ8.EstimatedGB < bRaw.EstimatedGB) {
+		t.Fatalf("expected Q8_0 KV flags to reduce core EstimatedGB: q8=%v raw=%v", bQ8.EstimatedGB, bRaw.EstimatedGB)
+	}
 }

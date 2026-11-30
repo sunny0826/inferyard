@@ -183,6 +183,7 @@ func (p *previewSession) startPreviewStandalone(op previewStandaloneStart) {
 		s.markServiceExpanded(serviceID)
 		s.enqueueStatusToast(l10n.TR("models.serve.toast.started"))
 		p.savePreviewServicePreset(core.ServicePreset{
+			PresetName:  op.presetName,
 			Model:       op.model,
 			Engine:      op.engine,
 			Port:        op.port,

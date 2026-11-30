@@ -203,6 +203,7 @@ func (s *Service) StartTargetService(ctx context.Context, nodeID string, req Sta
 	s.Bus.Publish("node.service.updated", map[string]any{"node_id": nodeID, "service": service})
 
 	_ = s.SaveNodeServicePreset(nodeID, ServicePreset{
+		PresetName:    strings.TrimSpace(req.PresetName),
 		Model:         modelName,
 		Engine:        engineName,
 		Port:          req.Port,

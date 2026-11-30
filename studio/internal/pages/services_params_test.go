@@ -10,7 +10,7 @@ import (
 	"inferyard/studio/internal/l10n"
 )
 
-func TestServiceParamsEngineFirstCascadeTiersConflictsAndBenchmarkHandoff(t *testing.T) {
+func TestServiceParamsEngineFirstCascadeTiersRoundTripAndNamedPresets(t *testing.T) {
 	maxCtx := int64(131072)
 	size9G := int64(9 << 30)
 	s := &viewState{
@@ -61,15 +61,49 @@ func TestServiceParamsEngineFirstCascadeTiersConflictsAndBenchmarkHandoff(t *tes
 		t.Fatalf("expected model to auto-switch to compatible directory model, got %q", s.serviceParams.model)
 	}
 
-	// 3. Switching engine to PolyStrata with 0 compatible models clears model and offers actionable Library navigation.
+	// 3. PolyStrata with 0 compatible models clears model and routes Go to Library to libraryTabModels (0).
 	s.serviceParams.engine = "PolyStrata · 0.2"
+	s.libraryTab = libraryTabRecommended
 	tt.Frame()
 	if s.serviceParams.model != "" || !tt.HasText(l10n.TR("services.empty.go_library")) {
 		t.Fatalf("expected empty compatible model guidance with Library CTA, model=%q texts=%v", s.serviceParams.model, tt.Texts())
 	}
+	click(t, tt, l10n.TR("services.empty.go_library"))
+	tt.Frame()
+	if s.selected != "library" || s.libraryTab != libraryTabModels {
+		t.Fatalf("expected Go to Library to land on libraryTabModels (%d), got page=%q tab=%d", libraryTabModels, s.selected, s.libraryTab)
+	}
 
-	// 4. Switch back to llama.cpp, apply Low-Memory tier, verify KV flags + lower KV memory estimate + conflict detection.
+	// 4. Lossless round-trip of non-dropdown extra_args (-fa auto, single -ctk q8_0, --gpu-memory-utilization 0.80).
+	s.selected = "services"
+	s.populateServiceParamsFromPreset(core.ServicePreset{
+		Model:       "Qwen3-14B.gguf",
+		Engine:      "llama.cpp · Metal",
+		ContextSize: 16384,
+		ExtraArgs:   []string{"-fa", "auto", "-ctk", "q8_0"},
+	})
+	if s.serviceParams.flashAttn || s.serviceParams.kvCacheType != "" || s.serviceParams.extraArgsText != "-fa auto -ctk q8_0" {
+		t.Fatalf("expected non-dropdown llama flags preserved verbatim, got %+v", s.serviceParams)
+	}
+	s.populateServiceParamsFromPreset(core.ServicePreset{
+		Model:       "Qwen3-14B-MLX",
+		Engine:      "vLLM · 0.8",
+		ContextSize: 32768,
+		ExtraArgs:   []string{"--gpu-memory-utilization", "0.80", "--kv-cache-dtype", "fp8", "--max-num-seqs", "256"},
+	})
+	if s.serviceParams.vllmMemUtil != "" || s.serviceParams.extraArgsText != "--gpu-memory-utilization 0.80" {
+		t.Fatalf("expected 0.80 preserved in extraArgsText without eating value, got %+v", s.serviceParams)
+	}
+	s.serviceParams.vllmTP = "4"
+	s.resetServiceParamsToDefault()
+	if s.serviceParams.vllmTP != "" || s.serviceParams.vllmMemUtil != "" || s.serviceParams.vllmMaxSeqs != "" {
+		t.Fatalf("expected reset defaults to clear all vLLM overrides, got %+v", s.serviceParams)
+	}
+
+	// 5. Switch back to llama.cpp, apply Low-Memory tier, verify KV memory estimate, conflict warning, and network flag rejection.
+	s.openServiceParamsDrawerForNew()
 	s.serviceParams.engine = "llama.cpp · Metal"
+	s.serviceParams.model = "Qwen3-14B.gguf"
 	tt.Frame()
 	_, _, kvFP16 := s.estimateLocalMemoryBudgetWithFactor(s.serviceParams.model, s.serviceParams.engine, 65536, nil, s.serviceParamsKVFactor())
 	s.applyServiceParamsTier(serviceParamsTierMemory)
@@ -78,31 +112,45 @@ func TestServiceParamsEngineFirstCascadeTiersConflictsAndBenchmarkHandoff(t *tes
 		t.Fatalf("expected Q8_0 KV factor to lower KV memory estimate: q8=%v fp16=%v", kvQ8, kvFP16)
 	}
 
-	s.serviceParams.extraArgsText = "-c 4096 --temp 0.7"
-	conflicts := s.detectServiceExtraArgsConflicts(s.serviceParams.extraArgsText)
-	if len(conflicts) != 1 {
-		t.Fatalf("expected 1 conflict for -c override, got %v", conflicts)
+	modelAsset, hasModel := s.findModelAsset(s.serviceParams.model)
+	s.serviceParams.extraArgsText = "--port 9000"
+	if _, errMsg := s.parseServiceParamsRequest(modelAsset, hasModel); errMsg == "" {
+		t.Fatal("expected --port in extraArgsText to be rejected by form validation")
 	}
 
-	modelAsset, hasModel := s.findModelAsset(s.serviceParams.model)
+	s.serviceParams.extraArgsText = "-c 4096 --temp 0.7"
+	if conflicts := s.detectServiceExtraArgsConflicts(s.serviceParams.extraArgsText); len(conflicts) != 1 {
+		t.Fatalf("expected 1 conflict for -c override, got %v", conflicts)
+	}
 	req, errMsg := s.parseServiceParamsRequest(modelAsset, hasModel)
 	if errMsg != "" || !slices.Contains(req.ExtraArgs, "-ctk") || !slices.Contains(req.ExtraArgs, "q8_0") {
 		t.Fatalf("expected structured Q8_0 KV flags in ExtraArgs, err=%q req=%+v", errMsg, req)
 	}
 	cmd := s.buildServiceParamsCommandPreview(modelAsset, hasModel, req)
-	if !strings.Contains(cmd, "llama-server") || !strings.Contains(cmd, "-ctk q8_0") {
-		t.Fatalf("expected live command preview to include llama-server and -ctk q8_0, got %q", cmd)
+	if !strings.Contains(cmd, "-ctk q8_0") || !strings.Contains(cmd, "<auto-port>") {
+		t.Fatalf("expected command preview with -ctk q8_0 and <auto-port>, got %q", cmd)
 	}
 
-	// 5. Named preset saving and Benchmark handoff.
+	// 6. Named preset editing and launching preserves default preset without overwriting it.
+	s.upsertRecentServiceLocal(core.ServicePreset{Model: "Qwen3-14B.gguf", Engine: "llama.cpp · Metal", ContextSize: 8192})
 	if !s.saveServicePresetWithName(req, "64K Q8") {
 		t.Fatal("expected named preset save to succeed")
 	}
-	if len(s.lookupServicePresets(req.Model, req.Engine)) == 0 {
-		t.Fatal("expected saved named preset in lookup")
+	s.applyServiceParamsTier(serviceParamsTierThroughput)
+	if s.serviceParams.presetChoice != "64K Q8" {
+		t.Fatalf("expected presetChoice preserved across tier switch, got %q", s.serviceParams.presetChoice)
 	}
-	s.handoffServiceParamsToBenchmark(req)
-	if s.serviceParams.open || s.selected != "benchmarks" || !s.benchFlowOpen || s.engine != req.Engine || s.model != req.Model {
-		t.Fatalf("expected benchmark handoff to navigate with selected pair: page=%q open=%v engine=%q model=%q", s.selected, s.benchFlowOpen, s.engine, s.model)
+
+	// 7. Preset mode blocks incompatible engine selection.
+	s.openServiceParamsDrawerForPreset(core.ServicePreset{
+		PresetName:  "64K Q8",
+		Model:       "Qwen3-14B.gguf",
+		Engine:      "llama.cpp · Metal",
+		ContextSize: 65536,
+	})
+	s.serviceParams.engine = "MLX-LM · 0.32"
+	tt.Frame()
+	if s.serviceParams.engine == "MLX-LM · 0.32" {
+		t.Fatalf("expected preset mode to reject incompatible MLX-LM engine for GGUF model, got %q", s.serviceParams.engine)
 	}
 }

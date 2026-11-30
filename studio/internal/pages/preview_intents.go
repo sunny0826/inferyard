@@ -29,6 +29,7 @@ type previewManagedEngine struct{ candidate string }
 func (previewManagedEngine) previewIntent() {}
 
 type previewStandaloneStart struct {
+	presetName    string
 	model, engine string
 	contextSize   int64
 	port          int

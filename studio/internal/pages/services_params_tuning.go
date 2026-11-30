@@ -1,14 +1,11 @@
 package pages
 
 import (
-	"fmt"
-	"math"
 	"strconv"
 	"strings"
 
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/l10n"
 )
 
 const (
@@ -72,8 +69,6 @@ func (s *viewState) isStandaloneEngineUsable(eng core.EngineAsset) bool {
 	return s.eligibility(eng.Name).State == core.EngineCheckEligible
 }
 
-// availableStandaloneEngineOptions lists all usable standalone engines regardless of model selection
-// so choosing Engine first never hides installed engines due to a previously selected model format.
 func (s *viewState) availableStandaloneEngineOptions() []components.NativeSelectOption[string] {
 	var opts []components.NativeSelectOption[string]
 	for _, eng := range s.activeRegistry().Engines {
@@ -88,7 +83,6 @@ func (s *viewState) availableStandaloneEngineOptions() []components.NativeSelect
 	return opts
 }
 
-// compatibleModelsForStandaloneEngine filters available models compatible with engineName.
 func (s *viewState) compatibleModelsForStandaloneEngine(engineName string) []core.ModelAsset {
 	reg := s.activeRegistry()
 	eng, hasEng := s.findEngineAsset(engineName)
@@ -166,6 +160,8 @@ func gpuOffloadPresetFromText(raw string) string {
 	}
 }
 
+// extractStructuredTuningFromExtraArgs losslessly lifts only exact dropdown-representable flags
+// into structured controls; any unrecognized or asymmetric flag/value pair stays untouched in extraArgsText.
 func extractStructuredTuningFromExtraArgs(st *serviceParamsDrawerState, family string, extra []string) string {
 	st.kvCacheType = ""
 	st.flashAttn = false
@@ -176,87 +172,137 @@ func extractStructuredTuningFromExtraArgs(st *serviceParamsDrawerState, family s
 	st.vllmMaxSeqs = ""
 	st.mlxMaxTokens = ""
 
-	var remaining []string
-	readVal := func(i *int, tok string, prefixes ...string) (string, bool) {
+	peekVal := func(idx int, tok string, prefixes ...string) (val string, nextIdx int, ok bool) {
 		for _, p := range prefixes {
-			if tok == p && *i+1 < len(extra) {
-				*i++
-				return extra[*i], true
+			if tok == p && idx+1 < len(extra) {
+				return extra[idx+1], idx + 1, true
 			}
 			if strings.HasPrefix(tok, p+"=") {
-				return strings.TrimPrefix(tok, p+"="), true
+				return strings.TrimPrefix(tok, p+"="), idx, true
 			}
 		}
-		return "", false
+		return "", idx, false
 	}
 
-	var ctk, ctv string
+	type kvSpan struct {
+		start, end int
+		val        string
+	}
+	var ctkSpans, ctvSpans []kvSpan
+	consumed := make([]bool, len(extra))
+
 	for i := 0; i < len(extra); i++ {
 		tok := extra[i]
 		switch family {
 		case "", "llama-cpp":
 			if tok == "-fa" || tok == "--flash-attn" {
-				if i+1 < len(extra) && (extra[i+1] == "on" || extra[i+1] == "off" || extra[i+1] == "auto" || extra[i+1] == "1" || extra[i+1] == "0") {
-					i++
-					st.flashAttn = extra[i] == "on" || extra[i] == "1" || extra[i] == "auto"
-				} else {
+				if i+1 >= len(extra) || strings.HasPrefix(extra[i+1], "-") {
 					st.flashAttn = true
+					consumed[i] = true
+					continue
 				}
+				if extra[i+1] == "on" {
+					st.flashAttn = true
+					consumed[i], consumed[i+1] = true, true
+					i++
+					continue
+				}
+				// Leave -fa auto / -fa off / custom values untouched.
+				i++
 				continue
 			}
-			if v, ok := readVal(&i, tok, "-fa", "--flash-attn"); ok {
-				st.flashAttn = v == "on" || v == "1" || v == "auto" || v == "true"
+			if v, nextI, ok := peekVal(i, tok, "-fa", "--flash-attn"); ok {
+				if v == "on" {
+					st.flashAttn = true
+					for k := i; k <= nextI; k++ {
+						consumed[k] = true
+					}
+				}
+				i = nextI
 				continue
 			}
-			if v, ok := readVal(&i, tok, "-ctk", "--cache-type-k"); ok && (v == "q8_0" || v == "q4_0" || v == "f16") {
-				ctk = v
+			if v, nextI, ok := peekVal(i, tok, "-ctk", "--cache-type-k"); ok {
+				ctkSpans = append(ctkSpans, kvSpan{start: i, end: nextI, val: v})
+				i = nextI
 				continue
 			}
-			if v, ok := readVal(&i, tok, "-ctv", "--cache-type-v"); ok && (v == "q8_0" || v == "q4_0" || v == "f16") {
-				ctv = v
+			if v, nextI, ok := peekVal(i, tok, "-ctv", "--cache-type-v"); ok {
+				ctvSpans = append(ctvSpans, kvSpan{start: i, end: nextI, val: v})
+				i = nextI
 				continue
 			}
-			if v, ok := readVal(&i, tok, "-np", "--parallel"); ok && (v == "1" || v == "2" || v == "4") {
+			if v, nextI, ok := peekVal(i, tok, "-np", "--parallel"); ok && (v == "2" || v == "4") {
 				st.parallelSlots = v
+				for k := i; k <= nextI; k++ {
+					consumed[k] = true
+				}
+				i = nextI
 				continue
 			}
 		case "vllm":
-			if v, ok := readVal(&i, tok, "--gpu-memory-utilization"); ok && (v == "0.85" || v == "0.90" || v == "0.95") {
+			if v, nextI, ok := peekVal(i, tok, "--gpu-memory-utilization"); ok && (v == "0.85" || v == "0.90" || v == "0.95") {
 				st.vllmMemUtil = v
+				for k := i; k <= nextI; k++ {
+					consumed[k] = true
+				}
+				i = nextI
 				continue
 			}
-			if v, ok := readVal(&i, tok, "--tensor-parallel-size", "-tp"); ok && (v == "1" || v == "2" || v == "4") {
+			if v, nextI, ok := peekVal(i, tok, "--tensor-parallel-size", "-tp"); ok && (v == "2" || v == "4") {
 				st.vllmTP = v
+				for k := i; k <= nextI; k++ {
+					consumed[k] = true
+				}
+				i = nextI
 				continue
 			}
-			if v, ok := readVal(&i, tok, "--kv-cache-dtype"); ok && (v == "auto" || v == "fp8") {
+			if v, nextI, ok := peekVal(i, tok, "--kv-cache-dtype"); ok && v == "fp8" {
 				st.vllmKVDtype = v
+				for k := i; k <= nextI; k++ {
+					consumed[k] = true
+				}
+				i = nextI
 				continue
 			}
-			if v, ok := readVal(&i, tok, "--max-num-seqs"); ok && (v == "16" || v == "64" || v == "256") {
+			if v, nextI, ok := peekVal(i, tok, "--max-num-seqs"); ok && (v == "16" || v == "64" || v == "256") {
 				st.vllmMaxSeqs = v
+				for k := i; k <= nextI; k++ {
+					consumed[k] = true
+				}
+				i = nextI
 				continue
 			}
 		case "mlx-lm":
-			if v, ok := readVal(&i, tok, "--max-tokens"); ok && (v == "4096" || v == "8192" || v == "16384") {
+			if v, nextI, ok := peekVal(i, tok, "--max-tokens"); ok && (v == "4096" || v == "8192" || v == "16384") {
 				st.mlxMaxTokens = v
+				for k := i; k <= nextI; k++ {
+					consumed[k] = true
+				}
+				i = nextI
 				continue
 			}
 		}
-		remaining = append(remaining, tok)
 	}
-	if family == "" || family == "llama-cpp" {
-		if ctk != "" && (ctv == "" || ctv == ctk) {
-			if ctk != "f16" {
-				st.kvCacheType = ctk
+
+	if (family == "" || family == "llama-cpp") && len(ctkSpans) == 1 && len(ctvSpans) == 1 && ctkSpans[0].val == ctvSpans[0].val {
+		v := ctkSpans[0].val
+		if v == "q8_0" || v == "q4_0" || v == "f16" {
+			if v != "f16" {
+				st.kvCacheType = v
 			}
-		} else {
-			if ctk != "" {
-				remaining = append(remaining, "-ctk", ctk)
+			for k := ctkSpans[0].start; k <= ctkSpans[0].end; k++ {
+				consumed[k] = true
 			}
-			if ctv != "" {
-				remaining = append(remaining, "-ctv", ctv)
+			for k := ctvSpans[0].start; k <= ctvSpans[0].end; k++ {
+				consumed[k] = true
 			}
+		}
+	}
+
+	var remaining []string
+	for i, tok := range extra {
+		if !consumed[i] {
+			remaining = append(remaining, tok)
 		}
 	}
 	return joinExtraArgs(remaining)
@@ -319,10 +365,53 @@ func (s *viewState) setServiceContextValue(model core.ModelAsset, hasModel bool,
 	st.customContext = strconv.FormatInt(ctxVal, 10)
 }
 
+func inferServiceParamsTier(st *serviceParamsDrawerState, family string) string {
+	if strings.TrimSpace(st.extraArgsText) != "" {
+		return serviceParamsTierCustom
+	}
+	switch family {
+	case "vllm":
+		if st.vllmTP != "" {
+			return serviceParamsTierCustom
+		}
+		switch {
+		case st.vllmMemUtil == "0.95" && st.vllmKVDtype == "fp8" && st.vllmMaxSeqs == "256":
+			return serviceParamsTierThroughput
+		case st.vllmMemUtil == "0.85" && st.vllmKVDtype == "fp8" && st.vllmMaxSeqs == "16":
+			return serviceParamsTierMemory
+		case st.vllmMemUtil == "" && st.vllmKVDtype == "" && st.vllmMaxSeqs == "":
+			return serviceParamsTierBalanced
+		default:
+			return serviceParamsTierCustom
+		}
+	case "mlx-lm":
+		switch st.mlxMaxTokens {
+		case "":
+			return serviceParamsTierBalanced
+		case "4096":
+			return serviceParamsTierMemory
+		case "8192":
+			return serviceParamsTierThroughput
+		default:
+			return serviceParamsTierCustom
+		}
+	default:
+		switch {
+		case st.flashAttn && st.kvCacheType == "q8_0" && st.parallelSlots == "4":
+			return serviceParamsTierThroughput
+		case st.flashAttn && st.kvCacheType == "q8_0" && st.parallelSlots == "":
+			return serviceParamsTierMemory
+		case !st.flashAttn && st.kvCacheType == "" && st.parallelSlots == "":
+			return serviceParamsTierBalanced
+		default:
+			return serviceParamsTierCustom
+		}
+	}
+}
+
 func (s *viewState) applyServiceParamsTier(tier string) {
 	st := &s.serviceParams
 	st.tier = tier
-	st.presetChoice = ""
 	family := s.serviceParamsEngineFamily(st.engine)
 	model, hasModel := s.findModelAsset(st.model)
 
@@ -366,18 +455,14 @@ func (s *viewState) applyServiceParamsTier(tier string) {
 		st.tier = serviceParamsTierBalanced
 		ctx := s.clampTierContext(model, hasModel, rec)
 		s.setServiceContextValue(model, hasModel, ctx)
-		switch family {
-		case "", "llama-cpp":
-			st.flashAttn = false
-			st.kvCacheType = ""
-			st.parallelSlots = ""
-		case "vllm":
-			st.vllmMemUtil = "0.90"
-			st.vllmKVDtype = ""
-			st.vllmMaxSeqs = "64"
-		case "mlx-lm":
-			st.mlxMaxTokens = ""
-		}
+		st.flashAttn = false
+		st.kvCacheType = ""
+		st.parallelSlots = ""
+		st.vllmMemUtil = ""
+		st.vllmTP = ""
+		st.vllmKVDtype = ""
+		st.vllmMaxSeqs = ""
+		st.mlxMaxTokens = ""
 	}
 }
 
@@ -389,66 +474,18 @@ func (s *viewState) resetServiceParamsToDefault() {
 	st.gpuOffloadMode = gpuOffloadDefault
 	st.threadsText = ""
 	st.extraArgsText = ""
-	st.presetChoice = ""
 	st.savingNamedPreset = false
 	st.namedPresetDraft = ""
 	st.saveError = ""
+	if st.mode != serviceParamsModePreset {
+		st.presetChoice = ""
+	}
 	s.applyServiceParamsTier(serviceParamsTierBalanced)
 }
 
 func (s *viewState) serviceParamsKVFactor() float64 {
 	st := &s.serviceParams
 	family := s.serviceParamsEngineFamily(st.engine)
-	factor := 1.0
-	switch family {
-	case "", "llama-cpp":
-		switch st.kvCacheType {
-		case "q8_0":
-			factor = 0.55
-		case "q4_0":
-			factor = 0.32
-		}
-		if st.parallelSlots == "2" {
-			factor *= 1.25
-		} else if st.parallelSlots == "4" {
-			factor *= 1.65
-		}
-	case "vllm":
-		if st.vllmKVDtype == "fp8" {
-			factor = 0.55
-		}
-	}
-	return factor
-}
-
-func estimateModelWeightsAndKVGB(sizeBytes, contextSize int64, kvFactor float64) (weightsGB, kvGB, totalGB float64, ok bool) {
-	if sizeBytes <= 0 {
-		return 0, 0, 0, false
-	}
-	if contextSize <= 0 {
-		contextSize = 4096
-	}
-	if kvFactor <= 0 {
-		kvFactor = 1.0
-	}
-	modelGB := float64(sizeBytes) / uiBytesPerGiB
-	weights := roundUIMemoryGB(modelGB * 1.15)
-	kvBase := modelGB * 0.08
-	if kvBase < 0.25 {
-		kvBase = 0.25
-	}
-	kv := roundUIMemoryGB((float64(contextSize) / 8192.0) * kvBase * kvFactor)
-	total := roundUIMemoryGB(math.Max(0.1, weights+kv))
-	return weights, kv, total, true
-}
-
-func formatModelCompactMeta(m core.ModelAsset) string {
-	var parts []string
-	if memBytes := m.EffectiveMemoryBytes(); memBytes != nil && *memBytes > 0 {
-		parts = append(parts, fmt.Sprintf("%.1f GiB", float64(*memBytes)/uiBytesPerGiB))
-	}
-	if m.ContextLength != nil && *m.ContextLength > 0 {
-		parts = append(parts, l10n.TRf("models.serve.drawer.context_limit", "limit", formatContextTokens(*m.ContextLength)))
-	}
-	return strings.Join(parts, " · ")
+	userExtra, _ := splitExtraArgs(st.extraArgsText)
+	return core.ExtraArgsKVFactor(family, composeStructuredExtraArgs(st, family, userExtra))
 }

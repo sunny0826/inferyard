@@ -16,6 +16,7 @@ import (
 )
 
 type StandaloneStartRequest struct {
+	PresetName  string   `json:"preset_name,omitempty"`
 	Model       string   `json:"model"`
 	Engine      string   `json:"engine"`
 	ContextSize int64    `json:"context_size"`
@@ -259,7 +260,7 @@ func (s *Service) StartStandalone(ctx context.Context, req StandaloneStartReques
 		if _, busy := s.preparingServices[serviceID]; busy {
 			return EngineState{}, Err("engine_candidate_mismatch"), true
 		}
-		budget = s.checkServiceMemoryBudgetLocked(req.Model, req.Engine, req.ContextSize, req.GPULayers, reg)
+		budget = s.checkServiceMemoryBudgetWithArgsLocked(req.Model, req.Engine, req.ContextSize, req.GPULayers, req.ExtraArgs, reg)
 		if budget.Known && !budget.Enough {
 			return EngineState{}, &ApiError{
 				Code: "insufficient_memory",
@@ -417,6 +418,7 @@ func (s *Service) StartStandalone(ctx context.Context, req StandaloneStartReques
 	s.mu.Unlock()
 
 	_ = s.SaveServicePreset(ServicePreset{
+		PresetName:    strings.TrimSpace(req.PresetName),
 		Model:         req.Model,
 		Engine:        req.Engine,
 		Port:          req.Port,

@@ -35,6 +35,11 @@ func (s *viewState) serviceParamsDrawer(c *ui.Context) {
 			s.verifyTaskEngines()
 		}
 		engineOpts := s.availableStandaloneEngineOptions()
+		if st.mode == serviceParamsModePreset {
+			if m, ok := s.findModelAsset(st.model); ok && m.Available {
+				engineOpts = s.standaloneEngineOptions(m)
+			}
+		}
 
 		ui.Scroll(c.Key("service-params-scroll")).Grow(1).MinHeight(0).FillWidth().Children(func() {
 			ui.Column(c).FillWidth().Gap(t.Density.CardGap).Children(func() {
@@ -95,13 +100,9 @@ func (s *viewState) serviceParamsDrawer(c *ui.Context) {
 					if st.contextPreset != prevCtx {
 						st.tier = serviceParamsTierCustom
 					}
-					prevPort := st.portText
 					field(c, tr(c, "services.params.port_label"), &st.portText).
 						Placeholder(tr(c, "services.params.port_placeholder")).
 						Description(tr(c, "services.params.port_desc"))
-					if st.portText != prevPort {
-						st.presetChoice = ""
-					}
 				})
 				if st.contextPreset == standaloneCustomContext {
 					field(c, tr(c, "models.serve.drawer.context_custom_label"), &st.customContext)
@@ -167,19 +168,15 @@ func (s *viewState) serviceParamsDrawer(c *ui.Context) {
 				}
 
 				memEnough := !budget.Known || budget.Enough
-				valid = validationErr == "" && hasModel && st.model != "" && st.engine != "" && len(engineOpts) > 0 && hasSelectOption(engineOpts, st.engine)
+				engAsset, hasEng := s.findEngineAsset(st.engine)
+				compatPair := !hasModel || !hasEng || compatibleStandaloneEngine(modelAsset, engAsset)
+				valid = validationErr == "" && hasModel && compatPair && st.model != "" && st.engine != "" && len(engineOpts) > 0 && hasSelectOption(engineOpts, st.engine)
 				canStart = valid && memEnough && memErr == "" && !s.standalone.isPreparing(st.model) && s.activeCanLaunchService()
 			})
 		})
 
 		ui.Box(c).FillWidth().Height(1).Shrink(0).Background(t.Color.BorderSubtle)
-		ui.Row(c).FillWidth().Shrink(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-			benchBtn := outlineButton(c, tr(c, "services.params.action.to_benchmark")).
-				Disabled(!valid || s.probingReuse || s.busy)
-			if benchBtn.Clicked() {
-				s.handoffServiceParamsToBenchmark(req)
-			}
-			ui.Box(c).Grow(1)
+		ui.Row(c).FillWidth().Shrink(0).Wrap().Justify(ui.End).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 			if outlineButton(c, tr(c, "services.params.action.cancel")).Clicked() {
 				st.open = false
 			}
@@ -230,7 +227,7 @@ func (s *viewState) renderServiceParamsCascade(c *ui.Context, engineOpts []compo
 					Actions: func() {
 						if sizedButton(c, components.ButtonOutline, sizeSM, tr(c, "services.empty.go_library")).Clicked() {
 							st.open = false
-							s.libraryTab = 2
+							s.libraryTab = libraryTabEngines
 							s.navigateTo("library", "")
 						}
 					},
@@ -268,7 +265,7 @@ func (s *viewState) renderServiceParamsCascade(c *ui.Context, engineOpts []compo
 				Actions: func() {
 					if sizedButton(c, components.ButtonOutline, sizeSM, tr(c, "services.empty.go_library")).Clicked() {
 						st.open = false
-						s.libraryTab = 1
+						s.libraryTab = libraryTabModels
 						s.navigateTo("library", "")
 					}
 				},

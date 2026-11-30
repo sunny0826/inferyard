@@ -1,6 +1,8 @@
 package pages
 
 import (
+	"fmt"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -8,9 +10,62 @@ import (
 	"inferyard/studio/internal/l10n"
 )
 
+func estimateModelWeightsAndKVGB(sizeBytes, contextSize int64, kvFactor float64) (weightsGB, kvGB, totalGB float64, ok bool) {
+	return core.EstimateModelWeightsAndKVGB(sizeBytes, contextSize, kvFactor)
+}
+
+func formatModelCompactMeta(m core.ModelAsset) string {
+	var parts []string
+	if memBytes := m.EffectiveMemoryBytes(); memBytes != nil && *memBytes > 0 {
+		parts = append(parts, fmt.Sprintf("%.1f GiB", float64(*memBytes)/uiBytesPerGiB))
+	}
+	if m.ContextLength != nil && *m.ContextLength > 0 {
+		parts = append(parts, l10n.TRf("models.serve.drawer.context_limit", "limit", formatContextTokens(*m.ContextLength)))
+	}
+	return strings.Join(parts, " · ")
+}
+
+func hasForbiddenExtraNetworkFlags(rawExtra string) bool {
+	tokens, ok := splitExtraArgs(rawExtra)
+	if !ok || len(tokens) == 0 {
+		return false
+	}
+	for _, tok := range tokens {
+		flagName, _, _ := strings.Cut(tok, "=")
+		switch strings.ToLower(flagName) {
+		case "--port", "-p", "--host", "-h":
+			if flagName == "-h" {
+				continue
+			}
+			return true
+		}
+		if flagName == "-H" || strings.HasPrefix(tok, "-H=") {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *viewState) resolvePreviewPortToken(req core.StandaloneStartRequest) string {
+	if req.Port > 0 {
+		return strconv.Itoa(req.Port)
+	}
+	st := &s.serviceParams
+	if rawP := strings.TrimSpace(st.portText); rawP != "" && rawP != "0" {
+		return rawP
+	}
+	if st.mode == serviceParamsModeRunning {
+		if svc, ok := s.findManagedServiceByID(st.serviceID); ok && svc.Port > 0 {
+			return strconv.Itoa(svc.Port)
+		}
+	}
+	return "<auto-port>"
+}
+
 func (s *viewState) buildServiceParamsCommandPreview(model core.ModelAsset, hasModel bool, req core.StandaloneStartRequest) string {
 	st := &s.serviceParams
 	family := s.serviceParamsEngineFamily(st.engine)
+	engAsset, hasEng := s.findEngineAsset(st.engine)
 	modelArg := st.model
 	if hasModel && strings.TrimSpace(model.Path) != "" {
 		modelArg = model.Path
@@ -18,16 +73,15 @@ func (s *viewState) buildServiceParamsCommandPreview(model core.ModelAsset, hasM
 	if modelArg == "" {
 		modelArg = "<model>"
 	}
+	servedName := strings.TrimSuffix(filepath.Base(modelArg), filepath.Ext(modelArg))
+	if servedName == "" {
+		servedName = "model"
+	}
 	host := "127.0.0.1"
 	if st.lanAccess {
 		host = "0.0.0.0"
 	}
-	portStr := "48857"
-	if req.Port > 0 {
-		portStr = strconv.Itoa(req.Port)
-	} else if rawP := strings.TrimSpace(st.portText); rawP != "" && rawP != "0" {
-		portStr = rawP
-	}
+	portStr := s.resolvePreviewPortToken(req)
 	ctxVal := req.ContextSize
 	if ctxVal <= 0 {
 		ctxVal = 8192
@@ -50,20 +104,32 @@ func (s *viewState) buildServiceParamsCommandPreview(model core.ModelAsset, hasM
 		if st.vllmMaxSeqs != "" {
 			tokens = append(tokens, "--max-num-seqs", st.vllmMaxSeqs)
 		}
-		tokens = append(tokens, "--host", host, "--port", portStr)
+		tokens = append(tokens, "--served-model-name", servedName, "--host", host, "--port", portStr)
 	case "mlx-lm":
 		tokens = []string{"python", "-m", "mlx_lm.server", "--model", modelArg, "--host", host, "--port", portStr}
 		if st.mlxMaxTokens != "" {
 			tokens = append(tokens, "--max-tokens", st.mlxMaxTokens)
 		}
 	case "polystrata":
-		tokens = []string{"python", "server.py", "--engine", "strata", "--model", modelArg, "--context-size", strconv.FormatInt(ctxVal, 10), "--host", host, "--port", portStr}
+		tokens = []string{"python", "serve/server.py", "--engine", "strata", "--config", "<strata-serve-config.json>", "--host", host, "--port", portStr}
 	default:
+		exe := "llama-server"
+		localInst := false
+		if hasEng {
+			localInst = engAsset.Kind == "local_installation"
+			if !localInst && strings.TrimSpace(engAsset.Path) != "" {
+				exe = engAsset.Path
+			}
+		}
 		ngl := "99"
 		if req.GPULayers != nil {
 			ngl = strconv.Itoa(*req.GPULayers)
 		}
-		tokens = []string{"llama-server", "-m", modelArg, "-ngl", ngl, "-c", strconv.FormatInt(ctxVal, 10)}
+		tokens = []string{exe, "-m", modelArg, "-ngl", ngl, "-c", strconv.FormatInt(ctxVal, 10), "--metrics"}
+		if !localInst {
+			tokens = append(tokens, "--jinja")
+		}
+		tokens = append(tokens, "--alias", servedName)
 		if req.Threads != nil {
 			tokens = append(tokens, "--threads", strconv.Itoa(*req.Threads))
 		}
@@ -95,8 +161,6 @@ func (s *viewState) detectServiceExtraArgsConflicts(rawExtra string) []string {
 	}
 	rules := []rule{
 		{flags: []string{"-c", "--ctx-size", "--max-model-len"}, labelKey: "services.params.context_label"},
-		{flags: []string{"--port"}, labelKey: "services.params.port_label"},
-		{flags: []string{"--host"}, labelKey: "services.params.lan_short"},
 		{flags: []string{"-ngl", "--gpu-layers", "--n-gpu-layers"}, labelKey: "services.params.gpu_layers_label"},
 		{flags: []string{"-t", "--threads"}, labelKey: "services.params.threads_label"},
 		{flags: []string{"-fa", "--flash-attn"}, labelKey: "services.params.flash_attn_label"},
@@ -120,4 +184,73 @@ func (s *viewState) detectServiceExtraArgsConflicts(rawExtra string) []string {
 		}
 	}
 	return hits
+}
+
+func splitExtraArgs(raw string) ([]string, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil, true
+	}
+	var out []string
+	var cur strings.Builder
+	var quote rune
+	inToken := false
+	escaped := false
+	for _, r := range raw {
+		if escaped {
+			cur.WriteRune(r)
+			inToken = true
+			escaped = false
+			continue
+		}
+		if r == '\\' && quote != '\'' {
+			escaped = true
+			inToken = true
+			continue
+		}
+		if quote != 0 {
+			if r == quote {
+				quote = 0
+			} else {
+				cur.WriteRune(r)
+			}
+			continue
+		}
+		switch r {
+		case '\'', '"':
+			quote = r
+			inToken = true
+		case ' ', '\t', '\n', '\r':
+			if inToken {
+				out = append(out, cur.String())
+				cur.Reset()
+				inToken = false
+			}
+		default:
+			cur.WriteRune(r)
+			inToken = true
+		}
+	}
+	if quote != 0 || escaped {
+		return nil, false
+	}
+	if inToken {
+		out = append(out, cur.String())
+	}
+	return out, true
+}
+
+func joinExtraArgs(args []string) string {
+	if len(args) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(args))
+	for _, arg := range args {
+		if strings.ContainsAny(arg, " \t\"'") {
+			parts = append(parts, strconv.Quote(arg))
+		} else {
+			parts = append(parts, arg)
+		}
+	}
+	return strings.Join(parts, " ")
 }

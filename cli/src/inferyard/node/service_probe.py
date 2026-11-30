@@ -18,6 +18,7 @@ from urllib.parse import urlsplit
 import psutil
 
 from inferyard.errors import PreflightError
+from inferyard.node.service_args import merge_extra_service_flags, replace_or_append_flag
 from inferyard.platforms.identity import process_start_ticks
 
 MEMORY_DELTA_THRESHOLD = 16 * 1024 * 1024  # 16 MiB
@@ -189,39 +190,6 @@ def sanitize_extra_args(raw: object, *, lan_access: bool) -> list[str]:
     return cleaned
 
 
-def replace_or_append_flag(
-    argv: list[str], names: tuple[str, ...], flag: str, value: str
-) -> list[str]:
-    """Replace an existing CLI flag in argv[1:] or append flag+value."""
-    if not argv:
-        return [flag, value]
-    head = argv[0]
-    rest = argv[1:]
-    out: list[str] = []
-    replaced = False
-    i = 0
-    while i < len(rest):
-        token = rest[i]
-        key = token.split("=", 1)[0]
-        if token in names:
-            if not replaced:
-                out.extend([flag, value])
-                replaced = True
-            i += 2
-            continue
-        if "=" in token and key in names:
-            if not replaced:
-                out.extend([flag, value])
-                replaced = True
-            i += 1
-            continue
-        out.append(token)
-        i += 1
-    if not replaced:
-        out.extend([flag, value])
-    return [head, *out]
-
-
 def _rewrite_polystrata_lan_config(argv: list[str], service_dir: Path, target_host: str) -> list[str]:
     rest = argv[1:]
     for idx, token in enumerate(rest):
@@ -278,7 +246,7 @@ def apply_service_params(
                 updated, ("--threads", "-t"), "--threads", str(threads)
             )
     if extra_args:
-        updated.extend(extra_args)
+        updated = merge_extra_service_flags(fam, updated, extra_args)
 
     if lan_access:
         target_host = "0.0.0.0"

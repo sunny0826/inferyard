@@ -174,11 +174,14 @@ func (s *viewState) defaultServiceEngineForModel(modelName string) string {
 }
 
 func (s *viewState) lookupServicePresets(model, engine string) []core.ServicePreset {
-	if s.service != nil && s.preview == nil {
-		return s.service.NodeServicePresetsFor(s.activeNodeID(), model, engine)
+	var source []core.ServicePreset
+	if !s.remoteView() {
+		source = s.recentServices
+	} else {
+		source = s.activeRecentServices()
 	}
 	var out []core.ServicePreset
-	for _, p := range s.activeRecentServices() {
+	for _, p := range source {
 		if p.Model == model && p.Engine == engine {
 			out = append(out, p)
 		}
@@ -247,16 +250,7 @@ func (s *viewState) populateServiceParamsFromPreset(preset core.ServicePreset) {
 	}
 	family := s.serviceParamsEngineFamily(preset.Engine)
 	st.extraArgsText = extractStructuredTuningFromExtraArgs(st, family, preset.ExtraArgs)
-	switch {
-	case st.kvCacheType == "q8_0" && st.parallelSlots == "4":
-		st.tier = serviceParamsTierThroughput
-	case st.kvCacheType == "q8_0" || st.vllmKVDtype == "fp8":
-		st.tier = serviceParamsTierMemory
-	case st.kvCacheType == "" && st.parallelSlots == "" && st.extraArgsText == "":
-		st.tier = serviceParamsTierBalanced
-	default:
-		st.tier = serviceParamsTierCustom
-	}
+	st.tier = inferServiceParamsTier(st, family)
 }
 
 func (s *viewState) engineSupportsLlamaFlags(engineName string) bool {
@@ -322,10 +316,14 @@ func (s *viewState) parseServiceParamsRequest(model core.ModelAsset, hasModel bo
 	if !ok {
 		return core.StandaloneStartRequest{}, l10n.TR("services.params.err.extra_args")
 	}
+	if hasForbiddenExtraNetworkFlags(st.extraArgsText) {
+		return core.StandaloneStartRequest{}, l10n.TR("services.params.err.extra_network_flags")
+	}
 	family := s.serviceParamsEngineFamily(st.engine)
 	extraArgs := composeStructuredExtraArgs(st, family, userExtraArgs)
 
 	return core.StandaloneStartRequest{
+		PresetName:  strings.TrimSpace(st.presetChoice),
 		Model:       st.model,
 		Engine:      st.engine,
 		ContextSize: ctxVal,
@@ -401,18 +399,4 @@ func (s *viewState) upsertRecentServiceLocal(preset core.ServicePreset) {
 		out = append(out, item)
 	}
 	s.recentServices = out
-}
-
-func (s *viewState) handoffServiceParamsToBenchmark(req core.StandaloneStartRequest) {
-	_ = s.saveServicePresetFromRequest(req)
-	s.serviceParams.open = false
-	if runningSvc, ok := s.findRunningServiceByModelEngine(req.Model, req.Engine); ok {
-		s.startBenchmarkForManagedService(runningSvc)
-		return
-	}
-	s.engine = req.Engine
-	s.model = req.Model
-	s.recordCandidateSelection()
-	s.benchFlowOpen = true
-	s.navigateTo("benchmarks", "")
 }
