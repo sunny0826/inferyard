@@ -50,7 +50,7 @@ func (s *Service) UpgradeNode(ctx context.Context, nodeID string) (NodeRecord, *
 		}
 		return NodeRecord{}, failure
 	}
-	lastPinged := ""
+	answered, confirmed := "", ""
 	deadline := time.Now().Add(nodeUpgradeReconnectTimeout)
 	for time.Now().Before(deadline) {
 		select {
@@ -58,21 +58,27 @@ func (s *Service) UpgradeNode(ctx context.Context, nodeID string) (NodeRecord, *
 			return NodeRecord{}, Err("cancelled")
 		case <-time.After(nodeUpgradePollInterval):
 		}
-		lastPinged = ""
+		answered = ""
 		if snap, err := s.Node(nodeID); err != nil || !snap.Online {
+			confirmed = ""
 			continue
 		}
-		if lastPinged = s.pingNodeVersion(ctx, nodeID); lastPinged == target {
-			return s.nodes.recordCLIVersion(nodeID, lastPinged)
+		if answered = s.pingNodeVersion(ctx, nodeID); answered == target {
+			return s.nodes.recordCLIVersion(nodeID, answered)
+		}
+		if answered != "" {
+			confirmed = answered
 		}
 	}
 	if ctx.Err() != nil {
 		return NodeRecord{}, Err("cancelled")
 	}
-	if lastPinged != "" {
-		if _, failure := s.nodes.recordCLIVersion(nodeID, lastPinged); failure != nil {
+	if confirmed != "" {
+		if _, failure := s.nodes.recordCLIVersion(nodeID, confirmed); failure != nil {
 			return NodeRecord{}, failure
 		}
+	}
+	if answered != "" {
 		return NodeRecord{}, Err("node_upgrade_version_mismatch")
 	}
 	return NodeRecord{}, Err("node_upgrade_timeout")

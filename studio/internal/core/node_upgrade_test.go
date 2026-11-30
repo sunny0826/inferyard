@@ -52,7 +52,6 @@ func TestUpgradeNodeSendsHubVersionAndWaitsForReconnect(t *testing.T) {
 			go func() {
 				time.Sleep(30 * time.Millisecond)
 				upgraded := peer.info
-				upgraded.CLIVersion = "1.2.4"
 				setNodeResponse(peer, remote.MethodNodePing, map[string]any{"ok": true, "cli_version": "v1.2.4"})
 				hub.events <- remote.HubEvent{Type: remote.HubEventPeerDisconnected, NodeID: "gpu"}
 				hub.events <- remote.HubEvent{Type: remote.HubEventPeerConnected, NodeID: "gpu", Peer: &upgraded}
@@ -63,6 +62,9 @@ func TestUpgradeNodeSendsHubVersionAndWaitsForReconnect(t *testing.T) {
 	record, e := svc.UpgradeNode(t.Context(), "gpu")
 	if e != nil || record.CLIVersion != "1.2.4" {
 		t.Fatalf("UpgradeNode must return the ping-confirmed version: %+v, %v", record, e)
+	}
+	if snap, _ := svc.Node("gpu"); snap.Record.CLIVersion != "1.2.4" {
+		t.Fatalf("node record must hold the ping-confirmed version, got %q", snap.Record.CLIVersion)
 	}
 	params := nodeRPCParams[map[string]string](t, peer, remote.MethodNodeCLIUpgrade)
 	if params["version"] != "1.2.4" || params["proxy_origin"] != "http://proxy.test:7890" {
@@ -116,6 +118,27 @@ func TestUpgradeNodeReportsRejectionsAndUnconfirmedVersions(t *testing.T) {
 		t.Fatalf("silent ping must be a timeout, not a mismatch: %v", e)
 	}
 	setNodeRPCError(peer, remote.MethodNodePing, nil)
+
+	pings := 0
+	peer.beforeCall = func(_ context.Context, method string) error {
+		switch method {
+		case remote.MethodNodeCLIUpgrade:
+			hello := peer.info
+			hello.CLIVersion = "1.2.4"
+			hub.events <- remote.HubEvent{Type: remote.HubEventPeerConnected, NodeID: "gpu", Peer: &hello}
+		case remote.MethodNodePing:
+			if pings++; pings > 1 {
+				return context.DeadlineExceeded
+			}
+		}
+		return nil
+	}
+	if _, e := svc.UpgradeNode(t.Context(), "gpu"); e == nil || e.Code != "node_upgrade_timeout" {
+		t.Fatalf("last silent ping must report a timeout: %v", e)
+	}
+	if snap, _ := svc.Node("gpu"); snap.Record.CLIVersion != "1.2.3" {
+		t.Fatalf("timeout must keep the last ping-confirmed version for retries, got %q", snap.Record.CLIVersion)
+	}
 
 	peer.beforeCall = nil
 	hub.events <- remote.HubEvent{Type: remote.HubEventPeerDisconnected, NodeID: "gpu"}
