@@ -51,6 +51,7 @@ func (s *Service) UpgradeNode(ctx context.Context, nodeID string) (NodeRecord, *
 		return NodeRecord{}, failure
 	}
 	answered, confirmed := "", ""
+	var confirmedPeer remote.NodePeer
 	deadline := time.Now().Add(nodeUpgradeReconnectTimeout)
 	for time.Now().Before(deadline) {
 		select {
@@ -60,20 +61,20 @@ func (s *Service) UpgradeNode(ctx context.Context, nodeID string) (NodeRecord, *
 		}
 		answered = ""
 		if snap, err := s.Node(nodeID); err != nil || !snap.Online {
-			confirmed = ""
 			continue
 		}
-		if answered = s.pingNodeVersion(ctx, nodeID); answered == target {
+		var peer remote.NodePeer
+		if answered, peer = s.pingNodeVersion(ctx, nodeID); answered == target {
 			return s.nodes.recordCLIVersion(nodeID, answered)
 		}
 		if answered != "" {
-			confirmed = answered
+			confirmed, confirmedPeer = answered, peer
 		}
 	}
 	if ctx.Err() != nil {
 		return NodeRecord{}, Err("cancelled")
 	}
-	if confirmed != "" {
+	if current, failure := s.nodes.peer(nodeID); failure == nil && confirmed != "" && current == confirmedPeer {
 		if _, failure := s.nodes.recordCLIVersion(nodeID, confirmed); failure != nil {
 			return NodeRecord{}, failure
 		}
@@ -102,14 +103,18 @@ func (m *NodeManager) recordCLIVersion(nodeID, version string) (NodeRecord, *Api
 	return record, nil
 }
 
-func (s *Service) pingNodeVersion(ctx context.Context, nodeID string) string {
+func (s *Service) pingNodeVersion(ctx context.Context, nodeID string) (string, remote.NodePeer) {
+	peer, failure := s.nodes.peer(nodeID)
+	if failure != nil {
+		return "", nil
+	}
 	pingCtx, cancel := context.WithTimeout(ctx, nodeProbeTimeout)
 	defer cancel()
 	var ping struct {
 		CLIVersion string `json:"cli_version"`
 	}
-	if s.nodes.call(pingCtx, nodeID, remote.MethodNodePing, struct{}{}, &ping) != nil {
-		return ""
+	if peer.Call(pingCtx, remote.MethodNodePing, struct{}{}, &ping) != nil {
+		return "", peer
 	}
-	return strings.TrimPrefix(ping.CLIVersion, "v")
+	return strings.TrimPrefix(ping.CLIVersion, "v"), peer
 }

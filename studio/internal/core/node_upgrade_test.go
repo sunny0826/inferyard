@@ -36,6 +36,18 @@ func fastNodeUpgradeTimers(t *testing.T) {
 	t.Cleanup(func() { nodeUpgradeReconnectTimeout, nodeUpgradePollInterval = reconnect, poll })
 }
 
+func replacePeer(hub *mockRemoteHub, old *mockNodePeer, mutate func(*mockNodePeer)) *mockNodePeer {
+	next := newMockNodePeer(old.info.NodeID, old.info.Platform)
+	next.info.CLIVersion = old.info.CLIVersion
+	mutate(next)
+	hub.mu.Lock()
+	hub.peers[old.info.NodeID] = next
+	hub.mu.Unlock()
+	info := next.info
+	hub.events <- remote.HubEvent{Type: remote.HubEventPeerConnected, NodeID: info.NodeID, Peer: &info}
+	return next
+}
+
 func TestUpgradeNodeSendsHubVersionAndWaitsForReconnect(t *testing.T) {
 	withHubVersion(t, "1.2.4")
 	fastNodeUpgradeTimers(t)
@@ -47,14 +59,22 @@ func TestUpgradeNodeSendsHubVersionAndWaitsForReconnect(t *testing.T) {
 	svc.mu.Lock()
 	svc.settings.DownloadProxy = ptr("http://proxy.test:7890")
 	svc.mu.Unlock()
+	setNodeResponse(peer, remote.MethodNodePing, map[string]any{"ok": true, "cli_version": "1.2.3"})
 	peer.beforeCall = func(_ context.Context, method string) error {
 		if method == remote.MethodNodeCLIUpgrade {
 			go func() {
-				time.Sleep(30 * time.Millisecond)
-				upgraded := peer.info
-				setNodeResponse(peer, remote.MethodNodePing, map[string]any{"ok": true, "cli_version": "v1.2.4"})
-				hub.events <- remote.HubEvent{Type: remote.HubEventPeerDisconnected, NodeID: "gpu"}
-				hub.events <- remote.HubEvent{Type: remote.HubEventPeerConnected, NodeID: "gpu", Peer: &upgraded}
+				next := replacePeer(hub, peer, func(p *mockNodePeer) {
+					p.info.Hostname = "gpu-reconnected"
+					p.errors[remote.MethodNodePing] = context.DeadlineExceeded
+				})
+				for {
+					if snap, err := svc.Node("gpu"); err == nil && snap.Record.Hostname == "gpu-reconnected" {
+						break
+					}
+					time.Sleep(5 * time.Millisecond)
+				}
+				setNodeRPCError(next, remote.MethodNodePing, nil)
+				setNodeResponse(next, remote.MethodNodePing, map[string]any{"ok": true, "cli_version": "v1.2.4"})
 			}()
 		}
 		return nil
@@ -70,6 +90,36 @@ func TestUpgradeNodeSendsHubVersionAndWaitsForReconnect(t *testing.T) {
 	if params["version"] != "1.2.4" || params["proxy_origin"] != "http://proxy.test:7890" {
 		t.Fatalf("upgrade params = %+v", params)
 	}
+}
+
+func TestUpgradeNodeIgnoresVersionsConfirmedByAReplacedConnection(t *testing.T) {
+	withHubVersion(t, "1.2.4")
+	fastNodeUpgradeTimers(t)
+	hub := newMockRemoteHub()
+	peer := newMockNodePeer("gpu", "linux/amd64")
+	hub.peers["gpu"] = peer
+	svc, _ := newNodeTestService(t, hub)
+	waitForRemoteNodeState(t, svc, "gpu", func(s NodeSnapshot) bool { return s.Online })
+	setNodeResponse(peer, remote.MethodNodeCLIUpgrade, map[string]string{"state": "restarting"})
+	setNodeResponse(peer, remote.MethodNodePing, map[string]any{"ok": true, "cli_version": "1.2.3"})
+	pinged := false
+	peer.beforeCall = func(_ context.Context, method string) error {
+		if method == remote.MethodNodePing && !pinged {
+			pinged = true
+			go replacePeer(hub, peer, func(p *mockNodePeer) {
+				p.info.CLIVersion = "1.2.4"
+				p.errors[remote.MethodNodePing] = context.DeadlineExceeded
+			})
+		}
+		return nil
+	}
+	if _, e := svc.UpgradeNode(t.Context(), "gpu"); e == nil || e.Code != "node_upgrade_timeout" {
+		t.Fatalf("silent replacement connection must time out: %v", e)
+	}
+	if !pinged {
+		t.Fatal("old connection was never pinged")
+	}
+	waitForRemoteNodeState(t, svc, "gpu", func(s NodeSnapshot) bool { return s.Record.CLIVersion == "1.2.4" })
 }
 
 func reconnectOnUpgrade(hub *mockRemoteHub, peer *mockNodePeer, helloVersion string) {
