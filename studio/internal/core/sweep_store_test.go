@@ -106,7 +106,7 @@ func TestSweepRecordRoundTripAndList(t *testing.T) {
 			t.Errorf("%s: %v", id, apiErr)
 		}
 	}
-	for _, id := range []string{"", ".", "..", "../x", "a/b"} {
+	for _, id := range []string{"", ".", "..", "../x", "a/b", "A1"} {
 		if _, apiErr := s.LoadSweep(id); apiErr == nil || apiErr.Code != "invalid_input" {
 			t.Errorf("id %q: %v", id, apiErr)
 		}
@@ -215,6 +215,19 @@ func TestSaveSweepValidatesBeforeWriting(t *testing.T) {
 	}
 	if _, apiErr := env.s.LoadSweep("a"); apiErr != nil {
 		t.Fatalf("valid record overwritten: %v", apiErr)
+	}
+	secret := []string{"--api-key", "test-secret"}
+	leakyBase := sweepFixture("a", rec.CreatedAt)
+	leakyBase.Base.ExtraArgs = secret
+	leakyItem := sweepFixture("a", rec.CreatedAt)
+	leakyItem.Items[0].Request.ExtraArgs = secret
+	for _, leaky := range []SweepRecord{leakyBase, leakyItem} {
+		if apiErr := env.s.saveSweep(&leaky); apiErr == nil {
+			t.Fatal("credential args saved")
+		}
+	}
+	if raw, _ := os.ReadFile(filepath.Join(env.ws, "sweeps", "a", "sweep.json")); strings.Contains(string(raw), "test-secret") {
+		t.Fatal("credential written to disk")
 	}
 	if apiErr := env.s.saveSweep(nil); apiErr == nil {
 		t.Fatal("nil saved")

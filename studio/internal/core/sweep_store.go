@@ -81,7 +81,7 @@ func (s *Service) sweepsWorkspace() (string, *ApiError) {
 }
 
 func validSweepID(id string) bool {
-	return id != "" && strings.Trim(id, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") == ""
+	return id != "" && strings.Trim(id, "abcdefghijklmnopqrstuvwxyz0123456789_-") == ""
 }
 
 // realEntry reports whether path is absent or an existing non-symlink of the wanted kind.
@@ -138,8 +138,7 @@ func validSweepItem(it SweepItem) bool {
 	default:
 		return false
 	}
-	r := it.Request
-	return strings.TrimSpace(r.Model) != "" && strings.TrimSpace(r.Engine) != "" && r.ContextSize > 0
+	return validateStandaloneStartRequest(it.Request) == nil
 }
 
 func validSweepRecord(rec SweepRecord, id string) bool {
@@ -151,7 +150,7 @@ func validSweepRecord(rec SweepRecord, id string) bool {
 	_, createdErr := time.Parse(time.RFC3339Nano, rec.CreatedAt)
 	hw := bytes.TrimSpace(rec.Hardware.Hardware)
 	if rec.SchemaVersion != sweepSchemaVersion || rec.ID != id || createdErr != nil || len(rec.Items) == 0 ||
-		strings.TrimSpace(rec.Base.Model) == "" || strings.TrimSpace(rec.Base.Engine) == "" || rec.Base.ContextSize <= 0 ||
+		validateStandaloneStartRequest(rec.Base) != nil ||
 		len(hw) == 0 || hw[0] != '{' || !json.Valid(hw) {
 		return false
 	}
