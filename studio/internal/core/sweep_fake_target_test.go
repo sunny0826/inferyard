@@ -147,4 +147,3 @@ func (f *fakeSweepTarget) StopService(_ context.Context, _, serviceID string) *A
 	f.stopped = append(f.stopped, serviceID)
 	return f.stopErr[fakeContext(serviceID)]
 }
-
