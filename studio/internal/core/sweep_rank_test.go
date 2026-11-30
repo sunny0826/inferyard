@@ -7,7 +7,7 @@ import (
 
 func rankItem(idx int, passed int64, speed float64) SweepItem {
 	return SweepItem{SweepPlanItem: SweepPlanItem{Index: idx, Status: SweepItemDone},
-		Metrics: &ReportCompareMetrics{Passed: ptr(passed), OutputTokensPerSecond: ptr(speed)}}
+		Metrics: &ReportCompareMetrics{Passed: ptr(passed), OutputTokensPerSecond: ptr(speed), PeakMemoryBytes: ptr(float64(1 << 30))}}
 }
 
 func withMemory(it SweepItem, gib float64) SweepItem {
@@ -43,9 +43,11 @@ func TestRankSweepItemsKeepsMissingMetricsOutOfRanking(t *testing.T) {
 	noSpeed.Metrics.OutputTokensPerSecond = nil
 	failed := rankItem(4, 120, 99)
 	failed.Status = SweepItemFailed
-	items := []SweepItem{rankItem(0, 90, 30), rankItem(1, 95, 10), incomplete, noSpeed, failed, rankItem(5, 80, 15)}
+	noMemory := rankItem(6, 118, 50)
+	noMemory.Metrics.PeakMemoryBytes = nil
+	items := []SweepItem{rankItem(0, 90, 30), rankItem(1, 95, 10), incomplete, noSpeed, failed, rankItem(5, 80, 15), noMemory}
 	r := RankSweepItems(items, 20, nil)
-	if !slices.Equal(r.Qualified, []int{0}) || !slices.Equal(r.BelowFloor, []int{5, 1}) || !slices.Equal(r.Unranked, []int{2, 3}) {
+	if !slices.Equal(r.Qualified, []int{0}) || !slices.Equal(r.BelowFloor, []int{5, 1}) || !slices.Equal(r.Unranked, []int{2, 3, 6}) {
 		t.Fatalf("ranking %+v", r)
 	}
 	if got := SweepPromotion(r, 2); !slices.Equal(got, []int{0, 5}) {

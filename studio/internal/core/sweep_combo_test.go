@@ -87,7 +87,7 @@ func comboRunnerRecord(id string, contexts ...int64) SweepRecord {
 }
 
 func comboMetrics(passed int64, speed float64) ReportCompareMetrics {
-	return ReportCompareMetrics{Passed: ptr(passed), OutputTokensPerSecond: ptr(speed)}
+	return ReportCompareMetrics{Passed: ptr(passed), OutputTokensPerSecond: ptr(speed), PeakMemoryBytes: ptr(float64(1 << 30))}
 }
 
 func TestComboSweepPromotesTopKIntoRound2AndRecommends(t *testing.T) {

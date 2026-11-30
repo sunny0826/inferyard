@@ -176,7 +176,9 @@ func (s *viewState) renderSweepMetricCell(c *ui.Context, rec core.SweepRecord, i
 			if it.Exclusivity == core.ExclusivityExternal {
 				inlineBadge(c, tr(c, "sweep.result.interfered"), stateWarning, badgeOptions{Size: sizeSM})
 			}
-			if sweepBelowFloor(rec, it) {
+			if core.SweepUnranked(it) {
+				inlineBadge(c, tr(c, "sweep.result.unranked"), stateNeutral, badgeOptions{Size: sizeSM, Style: badgeOutline})
+			} else if sweepBelowFloor(rec, it) {
 				inlineBadge(c, tr(c, "sweep.result.below_floor"), stateWarning, badgeOptions{Size: sizeSM, Style: badgeOutline})
 			}
 		})

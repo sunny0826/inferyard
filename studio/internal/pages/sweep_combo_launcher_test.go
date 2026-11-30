@@ -56,20 +56,20 @@ func TestSweepComboLauncherPlansPairsAndPerFamilyRound2(t *testing.T) {
 	}
 }
 
-func TestSweepComboResultShowsFullConfigAndRankedRound1(t *testing.T) {
+func TestSweepComboResultShowsTunedValuesAndRankedRound1(t *testing.T) {
 	threads := 4
 	done := func(idx int, passed int64, tps float64) core.SweepItem {
 		return core.SweepItem{SweepPlanItem: core.SweepPlanItem{Index: idx, Family: "llama-cpp", Status: core.SweepItemDone,
 			Request: core.StandaloneStartRequest{Model: "m", Engine: "e", ContextSize: 4096}},
-			Round: 1, Metrics: &core.ReportCompareMetrics{Passed: &passed, OutputTokensPerSecond: &tps}}
+			Round: 1, Metrics: &core.ReportCompareMetrics{Passed: &passed, OutputTokensPerSecond: &tps, PeakMemoryBytes: &tps}}
 	}
 	rec := core.SweepRecord{Mode: core.SweepModeCombo, SpeedFloorTPS: 20, Combo: &core.SweepCombo{PromotedAt: "x"},
 		Items: []core.SweepItem{done(0, 90, 10), done(1, 100, 30), done(2, 95, 40)}}
 	tuned := rec.Items[1]
 	tuned.Index, tuned.Round, tuned.Request.Threads = 3, 2, &threads
 	tuned.Values = map[core.RunParamField]string{core.RunParamThreads: "4"}
-	if got := sweepItemFullConfig(rec, tuned); !strings.Contains(got, "4K") || !strings.Contains(got, sweepAxisLabel(core.RunParamThreads)+": 4") {
-		t.Fatalf("full config hides inherited context or tuned value: %q", got)
+	if got := sweepItemParamSummary(rec, tuned); !strings.Contains(got, sweepAxisLabel(core.RunParamThreads)+": 4") {
+		t.Fatalf("tuned value missing: %q", got)
 	}
 	order := sweepRound1Order(rec, rec.Items)
 	if order[0].Index != 1 || order[1].Index != 2 || order[2].Index != 0 {

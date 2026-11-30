@@ -56,14 +56,16 @@ type sweepRankEntry struct {
 func sweepEntry(it SweepItem) (sweepRankEntry, bool) {
 	passed, okPassed := sweepPassed(it.Metrics)
 	speed := SweepSpeedTPS(it.Metrics)
-	if !okPassed || speed == nil || math.IsNaN(*speed) {
+	if !okPassed || speed == nil || math.IsNaN(*speed) || it.Metrics.PeakMemoryBytes == nil {
 		return sweepRankEntry{}, false
 	}
-	mem := math.Inf(1)
-	if it.Metrics.PeakMemoryBytes != nil {
-		mem = *it.Metrics.PeakMemoryBytes
-	}
-	return sweepRankEntry{index: it.Index, passed: passed, speed: *speed, memory: mem}, true
+	return sweepRankEntry{index: it.Index, passed: passed, speed: *speed, memory: *it.Metrics.PeakMemoryBytes}, true
+}
+
+// SweepUnranked reports a finished item that lacks pass count, speed or peak memory and so sits out ranking.
+func SweepUnranked(it SweepItem) bool {
+	_, ok := sweepEntry(it)
+	return it.Status == SweepItemDone && !ok
 }
 
 // fasterOrLighter breaks a quality tie by speed, then lower peak memory, then plan order.
@@ -107,7 +109,7 @@ func pickBest(es []sweepRankEntry) (int, string) {
 	return best, SweepReasonTieFaster
 }
 
-// RankSweepItems ranks finished items that include accepts; items missing pass count or speed stay unranked.
+// RankSweepItems ranks finished items that include accepts; items missing pass count, speed or peak memory stay unranked.
 func RankSweepItems(items []SweepItem, floor float64, include func(SweepItem) bool) SweepRanking {
 	r := SweepRanking{Qualified: []int{}, BelowFloor: []int{}, Unranked: []int{}}
 	var qualified, below []sweepRankEntry

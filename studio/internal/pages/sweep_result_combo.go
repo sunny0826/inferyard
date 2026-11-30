@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -30,38 +29,6 @@ func sweepItemParamSummary(rec core.SweepRecord, it core.SweepItem) string {
 	var parts []string
 	for _, field := range core.SweepAxesForFamily(cmp.Or(it.Family, rec.Family)) {
 		if v, ok := it.Values[field]; ok {
-			parts = append(parts, sweepAxisLabel(field)+": "+sweepValueSummary(field, v))
-		}
-	}
-	return strings.Join(parts, " · ")
-}
-
-// sweepItemFullConfig is the effective launch config: context plus every tunable value the request sets.
-func sweepItemFullConfig(rec core.SweepRecord, it core.SweepItem) string {
-	family := cmp.Or(it.Family, rec.Family)
-	p := core.ParseRunParams(family, it.Request)
-	parts := []string{sweepAxisLabel(core.SweepAxisContextSize) + ": " + formatContextTokens(it.Request.ContextSize)}
-	for _, field := range core.SweepAxesForFamily(family) {
-		v := ""
-		switch field {
-		case core.RunParamGPULayers:
-			if p.GPULayers != nil {
-				v = strconv.Itoa(*p.GPULayers)
-			}
-		case core.RunParamThreads:
-			if p.Threads != nil {
-				v = strconv.Itoa(*p.Threads)
-			}
-		case core.RunParamFlashAttn:
-			v = p.FlashAttn
-		case core.RunParamKVCacheType:
-			v = p.KVCacheType
-		case core.RunParamGPUMemoryUtil:
-			v = p.GPUMemoryUtil
-		case core.RunParamKVCacheDtype:
-			v = p.KVCacheDtype
-		}
-		if v != "" {
 			parts = append(parts, sweepAxisLabel(field)+": "+sweepValueSummary(field, v))
 		}
 	}
@@ -146,7 +113,15 @@ func (s *viewState) renderSweepRecommendation(c *ui.Context, rec core.SweepRecor
 			ui.Text(c, sweepItemCombo(it)).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
 			inlineBadge(c, fmt.Sprintf("#%d", it.Index+1), stateSuccess, badgeOptions{Size: sizeSM, Style: badgeOutline})
 		})
-		ui.Text(c, sweepItemFullConfig(rec, it)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
+		if p := sweepItemParamSummary(rec, it); p != "" {
+			ui.Text(c, p).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
+		}
+		if len(it.Command) > 0 {
+			applyMaterial(c, ui.Row(c.Key("sweep-recommend-cmd")).FillWidth().Padding(t.Density.Tight, t.Density.Row), materialSunken).Children(func() {
+				ui.Text(c, formatShellCommand(it.Command, strings.EqualFold(rec.Hardware.OS, "windows"))).
+					FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary).Selectable().Grow(1).MinWidth(0)
+			})
+		}
 		metrics := []string{
 			tr(c, "sweep.table.col.throughput") + " " + formatSweepOutputThroughput(it.Metrics),
 			tr(c, "sweep.table.col.pass_rate") + " " + formatSweepPassRate(it.Metrics),

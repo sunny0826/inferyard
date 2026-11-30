@@ -123,6 +123,7 @@
   "sweep.result.not_found": "Best Config batch not found.",
   "sweep.result.progress": "{finished}/{total} processed · {remaining} remaining",
   "sweep.result.summary_title": "Batch {id}",
+  "sweep.result.unranked": "Unranked",
   "sweep.speed_floor.label": "Speed Floor (tok/s)",
   "sweep.state.cancelled": "Cancelled",
   "sweep.state.completed": "Completed",

@@ -123,6 +123,7 @@
   "sweep.result.not_found": "未找到该最佳配置批次。",
   "sweep.result.progress": "已处理 {finished}/{total} · 剩余 {remaining}",
   "sweep.result.summary_title": "批次 {id}",
+  "sweep.result.unranked": "未参与排名",
   "sweep.speed_floor.label": "速度下限（tok/s）",
   "sweep.state.cancelled": "已取消",
   "sweep.state.completed": "已完成",
