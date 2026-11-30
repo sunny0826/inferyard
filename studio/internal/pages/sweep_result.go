@@ -67,19 +67,19 @@ func (s *viewState) sweepResultView(c *ui.Context) {
 		inlineBadge(c, tr(c, "sweep.tab"), stateNeutral, badgeOptions{Size: sizeSM, Style: badgeOutline})
 		inlineBadge(c, sweepStateLabel(rec.State), sweepStateKind(rec.State), badgeOptions{Size: sizeSM, Style: badgeDot})
 		ui.Box(c).Grow(1)
-		switch rec.State {
-		case core.SweepStateRunning:
+		switch {
+		case rec.State == core.SweepStateRunning || r.continuingID == rec.ID:
 			if outlineIconButton(c, reicon.Square, tr(c, "sweep.action.cancel")).Disabled(r.cancellingID == rec.ID).Clicked() {
 				s.cancelSweep(rec.ID)
 			}
-		case core.SweepStateInterrupted:
+		case rec.State == core.SweepStateInterrupted:
 			if primaryIconButton(c, reicon.Play, tr(c, "sweep.action.continue")).Disabled(s.busy || s.activeSweepID() != "" || s.environmentMissing()).Clicked() {
 				s.continueSweep(rec.ID, false)
 			}
 		}
 	})
 
-	if r.continueConfirmID == rec.ID && len(r.continueConfirmServices) > 0 {
+	if r.continueConfirmID == rec.ID && r.continuingID != rec.ID && len(r.continueConfirmServices) > 0 {
 		noticeBanner(c, noticeBannerOptions{
 			Kind:    stateWarning,
 			Size:    bannerCompact,

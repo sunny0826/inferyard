@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"os"
 	"time"
@@ -32,17 +33,30 @@ func (t localSweepTarget) PreflightItem(req StandaloneStartRequest) *ApiError {
 		return apiErr
 	}
 	reg := t.s.registry()
-	if _, ok := findRegistryEntry(reg.engines, req.Engine); !ok {
+	eng, ok := findRegistryEntry(reg.engines, req.Engine)
+	if !ok {
 		return Err("not_found")
+	}
+	if engPath := cmp.Or(eng.path, eng.engine.Path); engPath != "" {
+		if _, err := os.Stat(engPath); err != nil {
+			return Err("not_found")
+		}
+	}
+	if eng.installation != "" {
+		if _, err := os.Stat(eng.installation); err != nil {
+			return Err("not_found")
+		}
 	}
 	model, ok := findRegistryEntry(reg.models, req.Model)
 	if !ok || !model.model.Available {
 		return Err("not_found")
 	}
-	if model.model.Path != "" {
-		if _, err := os.Stat(model.model.Path); err != nil {
-			return Err("not_found")
-		}
+	modelPath := cmp.Or(model.path, model.model.Path)
+	if modelPath == "" {
+		return Err("not_found")
+	}
+	if _, err := os.Stat(modelPath); err != nil {
+		return Err("not_found")
 	}
 	return nil
 }

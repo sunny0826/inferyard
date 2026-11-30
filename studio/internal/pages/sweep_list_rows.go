@@ -121,3 +121,26 @@ func (s *viewState) renderInterruptedSweepsSection(c *ui.Context) {
 		}
 	})
 }
+
+func preserveSweepQualityBackfill(next *core.SweepRecord, prev core.SweepRecord) {
+	if next == nil || next.ID != prev.ID || len(next.Items) != len(prev.Items) {
+		return
+	}
+	for i := range next.Items {
+		cur, old := &next.Items[i], prev.Items[i]
+		if cur.Metrics == nil || cur.Metrics.QualityComplete != nil || old.Metrics == nil || old.Metrics.QualityComplete == nil {
+			continue
+		}
+		if cur.RunID != old.RunID || cur.ReportPath != old.ReportPath {
+			continue
+		}
+		v := *old.Metrics.QualityComplete
+		cur.Metrics.QualityComplete = &v
+		if !v {
+			cur.Metrics.Rate = nil
+		} else if cur.Metrics.Rate == nil && old.Metrics.Rate != nil {
+			r := *old.Metrics.Rate
+			cur.Metrics.Rate = &r
+		}
+	}
+}

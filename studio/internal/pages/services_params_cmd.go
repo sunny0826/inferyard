@@ -85,6 +85,12 @@ func stripTierManagedExtraArgs(family, tier, rawExtra string) string {
 	return joinExtraArgs(kept)
 }
 
+const (
+	previewAutoPortSentinel     = "\x00placeholder:auto-port\x00"
+	previewModelSentinel        = "\x00placeholder:model\x00"
+	previewStrataConfigSentinel = "\x00placeholder:strata-serve-config.json\x00"
+)
+
 func (s *viewState) resolvePreviewPortToken(req core.StandaloneStartRequest) string {
 	if req.Port > 0 {
 		return strconv.Itoa(req.Port)
@@ -98,7 +104,7 @@ func (s *viewState) resolvePreviewPortToken(req core.StandaloneStartRequest) str
 			return strconv.Itoa(svc.Port)
 		}
 	}
-	return "<auto-port>"
+	return previewAutoPortSentinel
 }
 
 func (s *viewState) resolvePreviewServedModelName(modelArg, family string) string {
@@ -107,6 +113,9 @@ func (s *viewState) resolvePreviewServedModelName(modelArg, family string) strin
 		if svc, ok := s.findManagedServiceByID(st.serviceID); ok && svc.ModelName == st.model && strings.TrimSpace(svc.ServedModel) != "" {
 			return strings.TrimSpace(svc.ServedModel)
 		}
+	}
+	if modelArg == previewModelSentinel {
+		return "model"
 	}
 	base := remotePathBase(modelArg)
 	if family == "" || family == "llama-cpp" || strings.EqualFold(filepath.Ext(base), ".gguf") {
@@ -129,7 +138,7 @@ func (s *viewState) buildServiceParamsCommandPreview(model core.ModelAsset, hasM
 		modelArg = model.Path
 	}
 	if modelArg == "" {
-		modelArg = "<model>"
+		modelArg = previewModelSentinel
 	}
 	servedName := s.resolvePreviewServedModelName(modelArg, family)
 	host := "127.0.0.1"
@@ -149,7 +158,7 @@ func (s *viewState) buildServiceParamsCommandPreview(model core.ModelAsset, hasM
 	case "mlx-lm":
 		tokens = []string{"python", "-m", "mlx_lm.server", "--model", modelArg, "--host", host, "--port", portStr}
 	case "polystrata":
-		tokens = []string{"python", "serve/server.py", "--engine", "strata", "--config", "<strata-serve-config.json>", "--host", host, "--port", portStr}
+		tokens = []string{"python", "serve/server.py", "--engine", "strata", "--config", previewStrataConfigSentinel, "--host", host, "--port", portStr}
 	default:
 		exe := "llama-server"
 		localInst := false
@@ -181,12 +190,16 @@ func (s *viewState) buildServiceParamsCommandPreview(model core.ModelAsset, hasM
 	return formatPreviewCommand(tokens, strings.HasPrefix(strings.ToLower(nodeTargetPlatform(s.activeNode())), "windows"))
 }
 
-func isPreviewPlaceholder(arg string) bool {
+func decodePreviewPlaceholder(arg string) (string, bool) {
 	switch arg {
-	case "<auto-port>", "<model>", "<strata-serve-config.json>":
-		return true
+	case previewAutoPortSentinel:
+		return "<auto-port>", true
+	case previewModelSentinel:
+		return "<model>", true
+	case previewStrataConfigSentinel:
+		return "<strata-serve-config.json>", true
 	}
-	return false
+	return "", false
 }
 
 func isPOSIXShellSafeToken(arg string) bool {
@@ -212,16 +225,32 @@ func quoteWindowsShellArg(arg string) string {
 	if arg != "" && !strings.ContainsAny(arg, " \t\n\r\"'&|<>()^%!;,") && !strings.HasSuffix(arg, `\`) {
 		return arg
 	}
+	if arg == "" {
+		return `""`
+	}
 	var b strings.Builder
-	b.WriteByte('"')
+	inQuotes := false
+	openQuotes := func() {
+		if !inQuotes {
+			b.WriteByte('"')
+			inQuotes = true
+		}
+	}
+	closeQuotes := func() {
+		if inQuotes {
+			b.WriteByte('"')
+			inQuotes = false
+		}
+	}
 	runes := []rune(arg)
 	for i := 0; i < len(runes); {
 		if runes[i] == '\\' {
+			openQuotes()
 			n := 0
 			for i+n < len(runes) && runes[i+n] == '\\' {
 				n++
 			}
-			if i+n == len(runes) || runes[i+n] == '"' {
+			if i+n == len(runes) || runes[i+n] == '"' || runes[i+n] == '%' {
 				for range 2 * n {
 					b.WriteByte('\\')
 				}
@@ -233,14 +262,21 @@ func quoteWindowsShellArg(arg string) string {
 			i += n
 			continue
 		}
-		if runes[i] == '"' {
+		switch runes[i] {
+		case '"':
+			openQuotes()
 			b.WriteString(`\"`)
-		} else {
+		case '%':
+			// Close the quoted span so cmd.exe treats ^% as a literal % instead of expanding %VAR%.
+			closeQuotes()
+			b.WriteString(`^%`)
+		default:
+			openQuotes()
 			b.WriteRune(runes[i])
 		}
 		i++
 	}
-	b.WriteByte('"')
+	closeQuotes()
 	return b.String()
 }
 
@@ -250,9 +286,11 @@ func formatCommand(args []string, isWindows, allowPlaceholders bool) string {
 	}
 	parts := make([]string, 0, len(args))
 	for _, arg := range args {
-		if allowPlaceholders && isPreviewPlaceholder(arg) {
-			parts = append(parts, arg)
-			continue
+		if allowPlaceholders {
+			if label, ok := decodePreviewPlaceholder(arg); ok {
+				parts = append(parts, label)
+				continue
+			}
 		}
 		if isWindows {
 			parts = append(parts, quoteWindowsShellArg(arg))

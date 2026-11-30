@@ -197,8 +197,12 @@ func (s *Service) saveSweep(rec *SweepRecord) *ApiError {
 	return nil
 }
 
-// LoadSweep reads one persisted sweep batch.
+// LoadSweep reads one persisted sweep batch, backfilling legacy QualityComplete from reports on demand.
 func (s *Service) LoadSweep(id string) (SweepRecord, *ApiError) {
+	return s.loadSweep(id, true)
+}
+
+func (s *Service) loadSweep(id string, backfillMetrics bool) (SweepRecord, *ApiError) {
 	path, apiErr := s.sweepPath(id)
 	if apiErr != nil {
 		return SweepRecord{}, apiErr
@@ -217,7 +221,9 @@ func (s *Service) LoadSweep(id string) (SweepRecord, *ApiError) {
 	if rec.State == SweepStateRunning && s.ActiveSweepID() != id {
 		rec.State = SweepStateInterrupted
 	}
-	s.backfillSweepQualityComplete(&rec)
+	if backfillMetrics {
+		s.backfillSweepQualityComplete(&rec)
+	}
 	return rec, nil
 }
 
@@ -231,16 +237,21 @@ func (s *Service) backfillSweepQualityComplete(rec *SweepRecord) {
 		if apiErr != nil || rep == nil || len(rep.Runs) == 0 {
 			continue
 		}
-		run := rep.Runs[0]
+		var matched *ReportRun
 		if id := strings.TrimSpace(it.RunID); id != "" {
-			for _, candidate := range rep.Runs {
-				if candidate.Source.RunID == id {
-					run = candidate
+			for j := range rep.Runs {
+				if rep.Runs[j].Source.RunID == id {
+					matched = &rep.Runs[j]
 					break
 				}
 			}
+		} else if len(rep.Runs) == 1 {
+			matched = &rep.Runs[0]
 		}
-		complete := run.Dashboard.Quality.Complete
+		if matched == nil {
+			continue
+		}
+		complete := matched.Dashboard.Quality.Complete
 		it.Metrics.QualityComplete = &complete
 		if !complete {
 			it.Metrics.Rate = nil
@@ -269,7 +280,7 @@ func (s *Service) ListSweeps() ([]SweepRecord, *ApiError) {
 		if !e.IsDir() || !validSweepID(e.Name()) {
 			continue
 		}
-		rec, apiErr := s.LoadSweep(e.Name())
+		rec, apiErr := s.loadSweep(e.Name(), false)
 		if apiErr != nil {
 			log.Printf("sweep list: skip %s: %s", e.Name(), apiErr.Code)
 			continue

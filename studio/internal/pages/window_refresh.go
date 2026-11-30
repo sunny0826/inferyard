@@ -365,14 +365,25 @@ func (s *viewState) applyRefreshBatch(b refreshBatch) bool {
 	s.device, s.tasks, s.downloads = b.device, b.tasks, b.downloads
 	s.sweepsError = b.sweepsError
 	if b.sweepsError == nil {
+		prevOpened, hadPrevOpened := core.SweepRecord{}, false
+		if oid := s.openedSweepID(); oid != "" {
+			prevOpened, hadPrevOpened = s.findSweepRecord(oid)
+		}
 		s.sweeps = b.sweeps
 		if oid := s.openedSweepID(); oid != "" && s.service != nil && s.preview == nil {
-			if _, found := s.findSweepRecord(oid); !found {
-				if _, loadErr := s.service.LoadSweep(oid); loadErr != nil {
+			if rec, found := s.findSweepRecord(oid); !found {
+				if loaded, loadErr := s.service.LoadSweep(oid); loadErr != nil {
 					s.sweepResultUI().loadError = loadErr
+				} else {
+					s.sweepResultUI().loadError = nil
+					s.upsertSweepRecord(loaded)
 				}
 			} else {
 				s.sweepResultUI().loadError = nil
+				if hadPrevOpened {
+					preserveSweepQualityBackfill(&rec, prevOpened)
+					s.upsertSweepRecord(rec)
+				}
 			}
 		}
 	} else {

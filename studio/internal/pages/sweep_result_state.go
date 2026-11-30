@@ -2,6 +2,7 @@ package pages
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -25,6 +26,8 @@ type sweepResultState struct {
 	saveError               string
 	continueConfirmID       string
 	continueConfirmServices []string
+	continuingID            string
+	continueCancel          context.CancelFunc
 	cancellingID            string
 }
 
@@ -250,15 +253,23 @@ func (s *viewState) saveSweepItemAsPreset(rec core.SweepRecord, it core.SweepIte
 	return true, false, ""
 }
 
-// cancelSweep invokes CancelSweep independently of s.work so it works even while StartSweep holds s.busy.
+// cancelSweep invokes CancelSweep independently of s.work so it works even while StartSweep/ContinueSweep holds s.busy.
 func (s *viewState) cancelSweep(id string) {
 	if s.service == nil || id == "" {
 		return
 	}
 	r := s.sweepResultUI()
 	r.cancellingID = id
+	wasContinuing := false
+	if r.continuingID == id && r.continueCancel != nil {
+		r.continueCancel()
+		wasContinuing = true
+	}
 	run := func() {
 		e := s.service.CancelSweep(id)
+		if e != nil && e.Code == "not_found" && wasContinuing {
+			e = nil
+		}
 		var latest core.SweepRecord
 		var hasLatest bool
 		if rec, loadErr := s.service.LoadSweep(id); loadErr == nil {
@@ -289,17 +300,34 @@ func (s *viewState) cancelSweep(id string) {
 }
 
 func (s *viewState) continueSweep(id string, stopRunning bool) {
-	if s.service == nil || id == "" {
+	if s.service == nil || id == "" || s.busy {
 		return
 	}
 	r := s.sweepResultUI()
 	var confirmed []string
 	if stopRunning && r.continueConfirmID == id {
 		confirmed = slices.Clone(r.continueConfirmServices)
+		r.continueConfirmID = ""
+		r.continueConfirmServices = nil
 	}
-	ctx := s.ctx
+	baseCtx := s.ctx
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
+	continueCtx, cancel := context.WithCancel(baseCtx)
+	r.continuingID = id
+	r.continueCancel = cancel
 	s.work(func() (string, *core.ApiError) {
-		rec, e := s.service.ContinueSweep(ctx, id, stopRunning, confirmed...)
+		defer func() {
+			cancel()
+			s.updateView(func() {
+				if r.continuingID == id {
+					r.continuingID = ""
+					r.continueCancel = nil
+				}
+			})
+		}()
+		rec, e := s.service.ContinueSweep(continueCtx, id, stopRunning, confirmed...)
 		if e != nil && e.Code == "conflict" && e.Details["reason"] == "sweep_services_running" {
 			services, _ := e.Details["services"].([]string)
 			s.updateView(func() {

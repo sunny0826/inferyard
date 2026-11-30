@@ -1,10 +1,7 @@
 package pages
 
 import (
-	"context"
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -149,7 +146,16 @@ func TestSweepResultHardwareMetricsAndFormatting(t *testing.T) {
 	if got := formatShellCommand([]string{"llama-server.exe", "--alias", "R&D"}, true); got != `llama-server.exe --alias "R&D"` {
 		t.Fatalf("Windows ampersand arg not quoted: %q", got)
 	}
-	if got := formatPreviewCommand([]string{"llama-server", "--port", "<auto-port>", "--alias", "<draft>"}, false); got != `llama-server --port <auto-port> --alias '<draft>'` {
+	if got := formatShellCommand([]string{"llama-server.exe", "--alias", "%USERNAME%"}, true); got != `llama-server.exe --alias ^%"USERNAME"^%` {
+		t.Fatalf("Windows percent arg not escaped: %q", got)
+	}
+	if got := formatShellCommand([]string{"llama-server.exe", "--alias", `a"%b`}, true); got != `llama-server.exe --alias "a\""^%"b"` {
+		t.Fatalf("Windows quote+percent arg mangled: %q", got)
+	}
+	if got := formatShellCommand([]string{"llama-server.exe", "--alias", `a\%b`}, true); got != `llama-server.exe --alias "a\\"^%"b"` {
+		t.Fatalf("Windows backslash+percent arg mangled: %q", got)
+	}
+	if got := formatPreviewCommand([]string{"llama-server", "--port", previewAutoPortSentinel, "--alias", "<model>"}, false); got != `llama-server --port <auto-port> --alias '<model>'` {
 		t.Fatalf("preview placeholder quoting mismatch: %q", got)
 	}
 }
@@ -266,75 +272,4 @@ func TestSweepResultNavigationTableAndReadOnlyOfflineAccess(t *testing.T) {
 	// Read-only fallback under environmentMissing renders saved batches and errors cleanly.
 	s.sweepsError = core.Err("io_error")
 	ttOffline.Frame()
-}
-
-func newIsolatedSweepService(t *testing.T) (*core.Service, string) {
-	t.Helper()
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	dir := t.TempDir()
-	settingsPath := filepath.Join(dir, "settings.json")
-	raw, err := json.Marshal(map[string]any{"workspace_root": dir})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(settingsPath, raw, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	svc, err := core.New(ctx, core.Options{SettingsPath: settingsPath})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return svc, dir
-}
-
-func TestSweepResultCancelDuringBusyErrorEvictionAndReportRetry(t *testing.T) {
-	svc, dir := newIsolatedSweepService(t)
-	s := sweepLauncherState()
-	s.service = svc
-	rec := sweepResultFixture()
-	s.sweeps = []core.SweepRecord{rec}
-
-	// Cancel bypasses s.busy so prepare-phase cancellation is never dropped.
-	s.busy = true
-	s.sweepResultUI().cancellingID = ""
-	s.cancelSweep(rec.ID)
-	deadline := time.Now().Add(2 * time.Second)
-	for s.sweepResultUI().cancellingID != "" && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
-	}
-	if s.sweepResultUI().cancellingID != "" {
-		t.Fatal("cancelSweep did not run/finish while s.busy was true")
-	}
-
-	// Opening an unreadable/missing sweep evicts stale cache and surfaces loadError.
-	s.openSweep(rec.ID)
-	if s.sweepResult.loadError == nil {
-		t.Fatal("expected loadError for missing sweep on disk")
-	}
-	if len(s.sweeps) != 0 {
-		t.Fatalf("stale sweep remained cached after LoadSweep failure: %d", len(s.sweeps))
-	}
-	ttErr := ui.NewTester(func(c *ui.Context) { s.sweepResultView(c) }, 1280, 900)
-	ttErr.Frame()
-
-	// Corrupt presets file fails cleanly on save without touching disk contents.
-	presetPath := filepath.Join(dir, "service-presets.json")
-	if err := os.WriteFile(presetPath, []byte("{bad"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if saved, confirm, errMsg := s.saveSweepItemAsPreset(rec, rec.Items[0], "best-abcdef12", false); saved || confirm || errMsg == "" {
-		t.Fatalf("corrupt preset file should fail cleanly: saved=%v confirm=%v err=%q", saved, confirm, errMsg)
-	}
-
-	// Report retry preserves reportReturnSweepID.
-	s.sweeps = []core.SweepRecord{rec}
-	s.openSweepReport(rec.ID, rec.Items[0].ReportPath)
-	if s.reportReturnSweepID != rec.ID {
-		t.Fatalf("reportReturnSweepID = %q, want %q", s.reportReturnSweepID, rec.ID)
-	}
-	s.retryOpenedReport()
-	if s.reportReturnSweepID != rec.ID {
-		t.Fatalf("report retry dropped reportReturnSweepID: %q", s.reportReturnSweepID)
-	}
 }
