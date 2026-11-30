@@ -17,6 +17,9 @@ from inferyard.node.tls import control_context
 from inferyard.node.tunnel import open_tunnel
 
 
+UPGRADE_REPLY_TIMEOUT = 10.0
+
+
 class NodeAgent:
     def __init__(self, state_dir: Path, *, hubs=None):
         self.state_dir = state_dir
@@ -125,11 +128,12 @@ class NodeAgent:
         return b""
 
     async def _answer(self, frame: dict) -> None:
+        before = self.rpc.upgrade_task
         try:
             await self._reply(frame)
         finally:
-            if frame.get("method") == protocol.METHOD_NODE_CLI_UPGRADE:
-                upgrade = self.rpc.upgrade_task
+            upgrade = self.rpc.upgrade_task
+            if frame.get("method") == protocol.METHOD_NODE_CLI_UPGRADE and upgrade is not before:
                 if upgrade is not None and not upgrade.done():
                     upgrade.add_done_callback(lambda _t: self._restart_if_upgraded())
                 else:
@@ -154,7 +158,12 @@ class NodeAgent:
                 "error": {"code": "internal_error", "message": type(exc).__name__},
             }
         try:
-            await self._send(response)
+            if frame.get("method") == protocol.METHOD_NODE_CLI_UPGRADE:
+                await asyncio.wait_for(self._send(response), UPGRADE_REPLY_TIMEOUT)
+            else:
+                await self._send(response)
+        except TimeoutError:
+            return
         except ValueError as exc:
             fallback = {
                 "id": request_id,

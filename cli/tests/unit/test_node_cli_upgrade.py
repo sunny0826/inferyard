@@ -287,3 +287,60 @@ def test_agent_waits_for_a_pending_upgrade_before_reconnecting(tmp_path, monkeyp
         await agent.close()
 
     asyncio.run(run())
+
+
+def test_only_the_request_that_started_the_upgrade_restarts_the_agent(tmp_path, monkeypatch):
+    import threading
+
+    monkeypatch.setattr("inferyard.node.agent.load_config", lambda _: {"hub_addrs": ["localhost:1"]})
+    release = threading.Event()
+    _blocking_upgrade(monkeypatch, release)
+
+    async def run():
+        agent = NodeAgent(tmp_path)
+        sent = []
+
+        async def send(frame):
+            assert not agent.stopping, "restart must wait for the owner's reply"
+            sent.append(frame)
+
+        agent._send = send
+        try:
+            first = asyncio.ensure_future(
+                agent._answer({"id": "1", "method": "node.cli_upgrade", "params": {"version": "0.0.28"}})
+            )
+            await asyncio.sleep(0.05)
+            await agent._answer({"id": "2", "method": "node.cli_upgrade", "params": {"version": "0.0.28"}})
+            assert sent[-1]["error"]["code"] == "upgrade_in_progress" and not agent.stopping
+            release.set()
+            await first
+            assert sent[-1]["id"] == "1" and sent[-1]["ok"] and agent.stopping
+        finally:
+            await agent.close()
+
+    asyncio.run(run())
+
+
+def test_agent_restarts_when_the_upgrade_reply_stalls(tmp_path, monkeypatch):
+    from inferyard.node import agent as agent_module
+
+    monkeypatch.setattr("inferyard.node.agent.load_config", lambda _: {"hub_addrs": ["localhost:1"]})
+    monkeypatch.setattr(agent_module, "UPGRADE_REPLY_TIMEOUT", 0.05)
+    monkeypatch.setattr(cli_upgrade, "upgrade_cli", lambda params, **_k: {"state": "restarting"})
+
+    async def run():
+        agent = NodeAgent(tmp_path)
+
+        async def stalled(_frame):
+            await asyncio.sleep(60)
+
+        agent._send = stalled
+        try:
+            await asyncio.wait_for(
+                agent._answer({"id": "1", "method": "node.cli_upgrade", "params": {"version": "0.0.28"}}), 5
+            )
+            assert agent.stopping and agent.wake.is_set()
+        finally:
+            await agent.close()
+
+    asyncio.run(run())

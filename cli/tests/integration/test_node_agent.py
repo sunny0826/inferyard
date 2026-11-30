@@ -158,7 +158,7 @@ def test_oversized_rpc_result_returns_error_frame():
             return {"blob": "x" * (16 * 1024 * 1024)}
 
         agent = NodeAgent.__new__(NodeAgent)
-        agent.rpc = SimpleNamespace(call=call)
+        agent.rpc = SimpleNamespace(call=call, upgrade_task=None)
         sent = []
 
         async def send(frame):
