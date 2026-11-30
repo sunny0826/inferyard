@@ -177,6 +177,7 @@ func BuildSweepItems(family string, base StandaloneStartRequest, axes []SweepAxi
 		return nil, apiErr
 	}
 	base.PresetName, base.Port, base.LANAccess = "", 0, false
+	base.ExtraArgs, _ = sanitizeExtraArgs(base.ExtraArgs)
 	baseParams := ParseRunParams(family, base)
 	var changed []RunParamField
 	for _, axis := range axes {

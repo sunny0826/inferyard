@@ -164,9 +164,14 @@ func TestBuildSweepItemsSyncsLeftoverGPULayers(t *testing.T) {
 		{&zero, "-ngl", &zero},
 		{nil, "-ngl --keep -ngl 0", &zero},
 		{&zero, "--gpu-layers=all", nil},
+		{&zero, "-ngl|0 ", &zero},
 	}
 	for _, c := range cases {
-		base := StandaloneStartRequest{Model: "m", Engine: "e", ContextSize: 4096, GPULayers: c.gpu, ExtraArgs: strings.Fields(c.extra)}
+		extra := strings.Fields(c.extra)
+		if strings.Contains(c.extra, "|") {
+			extra = strings.Split(c.extra, "|")
+		}
+		base := StandaloneStartRequest{Model: "m", Engine: "e", ContextSize: 4096, GPULayers: c.gpu, ExtraArgs: extra}
 		items, apiErr := BuildSweepItems("llama-cpp", base, []SweepAxis{{Field: RunParamThreads, Values: []string{"4"}}}, nil)
 		if apiErr != nil {
 			t.Fatal(apiErr)
