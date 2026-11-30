@@ -153,7 +153,9 @@ func (s *Service) createReport(ctx context.Context, req CreateReportRequest) (Re
 	if p.Status != "ok" {
 		return ReportSummary{}, cliProbeError(p)
 	}
-	s.reportMu.Lock()
+	if apiErr := s.lockReports(ctx); apiErr != nil {
+		return ReportSummary{}, apiErr
+	}
 	defer s.reportMu.Unlock()
 	root := *s.reportsRoot(u)
 	if e := os.MkdirAll(root, 0700); e != nil {
@@ -193,6 +195,18 @@ func (s *Service) createReport(ctx context.Context, req CreateReportRequest) (Re
 	s.recordReportExclusivity(r.ReportId, r.RunIds)
 	s.Bus.Publish("report.created", map[string]any{"report": r})
 	return r, nil
+}
+
+// lockReports waits for the report lock but gives up when ctx ends.
+func (s *Service) lockReports(ctx context.Context) *ApiError {
+	for !s.reportMu.TryLock() {
+		select {
+		case <-ctx.Done():
+			return Err("cancelled")
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+	return nil
 }
 
 func (s *Service) ReportFile(relative string) (string, *ApiError) {

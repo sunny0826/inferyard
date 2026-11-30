@@ -44,19 +44,20 @@ func (s *Service) persistOutcome(rec *SweepRecord, outcome sweepItemOutcome) swe
 
 func (s *Service) runSweepItem(ctx context.Context, t sweepTarget, rec *SweepRecord, i int) (outcome sweepItemOutcome) {
 	it := &rec.Items[i]
-	resumePath := ""
-	if it.Status == SweepItemRunning {
-		resumePath = it.RunPath
+	if it.Status == SweepItemRunning && it.RunPath != "" {
+		complete, apiErr := t.RunComplete(it.RunPath)
+		if apiErr != nil {
+			log.Printf("sweep %s: item %d completeness unknown: %s", rec.ID, it.Index, apiErr.Code)
+			return sweepItemAbort
+		}
+		if complete {
+			return s.finishSweepReport(ctx, t, rec, it)
+		}
 	}
-	it.Status, it.Error, it.LogTail, it.Round = SweepItemRunning, nil, nil, sweepParamRound
-	if it.StartedAt == "" {
-		it.StartedAt = now()
-	}
+	resetSweepItemRun(it)
+	it.Status, it.StartedAt = SweepItemRunning, now()
 	if !s.persistSweep(rec) {
 		return sweepItemAbort
-	}
-	if resumePath != "" && t.RunComplete(resumePath) {
-		return s.finishSweepReport(ctx, t, rec, it)
 	}
 	svc, command, apiErr := t.StartService(ctx, rec.ID, it.Request)
 	if apiErr != nil {
@@ -87,7 +88,7 @@ func (s *Service) runSweepItem(ctx context.Context, t sweepTarget, rec *SweepRec
 		failSweepItem(it, apiErr)
 		return s.persistOutcome(rec, sweepItemNext)
 	}
-	taskID, apiErr := s.startSweepRun(ctx, t, rec, ready, it, resumePath)
+	taskID, apiErr := t.StartRun(ctx, rec.ID, ready, it.Request, rec.ReasoningMode)
 	if apiErr != nil {
 		if ctx.Err() != nil {
 			return sweepItemCancelled
@@ -138,19 +139,10 @@ func (s *Service) finishSweepReport(ctx context.Context, t sweepTarget, rec *Swe
 	return s.persistOutcome(rec, sweepItemNext)
 }
 
-func (s *Service) startSweepRun(ctx context.Context, t sweepTarget, rec *SweepRecord, svc EngineState, it *SweepItem, resumePath string) (string, *ApiError) {
-	if resumePath != "" {
-		taskID, apiErr := t.ResumeRun(rec.ID, svc, resumePath)
-		if apiErr == nil {
-			return taskID, nil
-		}
-		if apiErr.Code != "not_found" && !(apiErr.Code == "conflict" && apiErr.Details["reason"] == "not_resumable") {
-			return "", apiErr
-		}
-		log.Printf("sweep %s: item %d not resumable (%s), rerunning", rec.ID, it.Index, apiErr.Code)
-		it.RunPath = ""
-	}
-	return t.StartRun(ctx, rec.ID, svc, it.Request, rec.ReasoningMode)
+// resetSweepItemRun clears a partial attempt; local candidate runs are not resumable, so the item restarts.
+func resetSweepItemRun(it *SweepItem) {
+	it.Error, it.LogTail, it.Round, it.Metrics = nil, nil, sweepParamRound, nil
+	it.Command, it.ServiceID, it.TaskID, it.RunID, it.RunPath, it.ReportPath, it.Exclusivity = nil, "", "", "", "", "", ""
 }
 
 func (s *Service) noteSweepTask(rec *SweepRecord, it *SweepItem, task RunTask) bool {

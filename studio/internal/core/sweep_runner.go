@@ -192,23 +192,25 @@ func (s *Service) StartSweep(ctx context.Context, req SweepStartRequest) (SweepR
 	return out, nil
 }
 
+// prepareSweep refuses before stopping anything when no combo fits, then replans on a post-stop snapshot.
 func (s *Service) prepareSweep(ctx context.Context, claim *sweepClaim, rec *SweepRecord, planReq SweepPlanRequest, stopRunning bool) (SweepRecord, *ApiError) {
-	draft, apiErr := s.planSweep(planReq, false)
+	draft, apiErr := s.PlanSweep(planReq)
 	if apiErr != nil {
 		return SweepRecord{}, apiErr
 	}
 	if _, apiErr := sweepItemsFromPlan(draft); apiErr != nil {
 		return SweepRecord{}, apiErr
 	}
+	stoppedAt := time.Now()
 	if apiErr := s.clearNodeForSweep(ctx, claim.id, stopRunning); apiErr != nil {
 		return SweepRecord{}, apiErr
 	}
 	hwCtx, cancel := context.WithTimeout(ctx, sweepHardwareTimeout)
 	defer cancel()
-	if rec.Hardware, apiErr = s.captureSweepHardware(hwCtx, planReq.Base.Engine); apiErr != nil {
+	if rec.Hardware, apiErr = s.captureSweepHardware(hwCtx, planReq.Base.Engine, stoppedAt); apiErr != nil {
 		return SweepRecord{}, apiErr
 	}
-	plan, apiErr := s.planSweep(planReq, true)
+	plan, apiErr := s.PlanSweep(planReq)
 	if apiErr != nil {
 		return SweepRecord{}, apiErr
 	}
@@ -246,6 +248,10 @@ func (s *Service) ContinueSweep(ctx context.Context, id string, stopRunning bool
 	if apiErr := s.clearNodeForSweep(prepCtx, id, stopRunning); apiErr != nil {
 		s.abortClaim(claim)
 		return SweepRecord{}, apiErr
+	}
+	if prepCtx.Err() != nil {
+		s.abortClaim(claim)
+		return SweepRecord{}, Err("cancelled")
 	}
 	rec.State = SweepStateRunning
 	if apiErr := s.saveSweep(&rec); apiErr != nil {

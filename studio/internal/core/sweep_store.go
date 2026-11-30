@@ -271,8 +271,8 @@ func isRefreshInProgress(apiErr *ApiError) bool {
 	return apiErr != nil && apiErr.Code == "conflict" && apiErr.Details["reason"] == "refresh_in_progress"
 }
 
-// captureSweepHardware runs a fresh device check and freezes its hardware section.
-func (s *Service) captureSweepHardware(ctx context.Context, engineName string) (SweepHardware, *ApiError) {
+// captureSweepHardware waits out any in-flight check, then freezes a fresh one started at or after `after`.
+func (s *Service) captureSweepHardware(ctx context.Context, engineName string, after time.Time) (SweepHardware, *ApiError) {
 	if ctx.Err() != nil {
 		return SweepHardware{}, sweepContextError(ctx)
 	}
@@ -280,27 +280,38 @@ func (s *Service) captureSweepHardware(ctx context.Context, engineName string) (
 	if !ok {
 		return SweepHardware{}, Err("not_found")
 	}
-	if ctx.Err() != nil {
-		return SweepHardware{}, sweepContextError(ctx)
+	if _, apiErr := s.awaitDeviceRefresh(ctx); apiErr != nil {
+		return SweepHardware{}, apiErr
 	}
 	if apiErr := s.RefreshDevice(); apiErr != nil && !isRefreshInProgress(apiErr) {
 		return SweepHardware{}, apiErr
 	}
+	device, apiErr := s.awaitDeviceRefresh(ctx)
+	if apiErr != nil {
+		return SweepHardware{}, apiErr
+	}
+	if device.LastError != nil {
+		return SweepHardware{}, device.LastError
+	}
+	hw := extractHardware(device.Snapshot)
+	if hw == nil || device.CapturedAt == nil {
+		return SweepHardware{}, Err("device_check_unavailable")
+	}
+	if at, err := time.Parse(time.RFC3339Nano, *device.CapturedAt); err != nil || at.Before(after) {
+		return SweepHardware{}, Err("device_check_unavailable")
+	}
+	return SweepHardware{Hardware: hw, CapturedAt: *device.CapturedAt, OS: runtime.GOOS, Arch: runtime.GOARCH, EngineVersion: engine.engine.Version}, nil
+}
+
+// awaitDeviceRefresh waits until no device check is running.
+func (s *Service) awaitDeviceRefresh(ctx context.Context) (DeviceResponse, *ApiError) {
 	for {
-		device := s.Device()
-		if !device.Refreshing {
-			if device.LastError != nil {
-				return SweepHardware{}, device.LastError
-			}
-			hw := extractHardware(device.Snapshot)
-			if hw == nil || device.CapturedAt == nil {
-				return SweepHardware{}, Err("device_check_unavailable")
-			}
-			return SweepHardware{Hardware: hw, CapturedAt: *device.CapturedAt, OS: runtime.GOOS, Arch: runtime.GOARCH, EngineVersion: engine.engine.Version}, nil
+		if device := s.Device(); !device.Refreshing {
+			return device, nil
 		}
 		select {
 		case <-ctx.Done():
-			return SweepHardware{}, sweepContextError(ctx)
+			return DeviceResponse{}, sweepContextError(ctx)
 		case <-time.After(100 * time.Millisecond):
 		}
 	}

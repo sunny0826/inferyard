@@ -16,10 +16,9 @@ type sweepTarget interface {
 	WaitReady(ctx context.Context, serviceID string) (EngineState, *ApiError)
 	LogTail(serviceID string) []string
 	StartRun(ctx context.Context, sweepID string, svc EngineState, req StandaloneStartRequest, reasoning string) (string, *ApiError)
-	ResumeRun(sweepID string, svc EngineState, runPath string) (string, *ApiError)
 	RunTask(taskID string) (RunTask, bool)
 	CancelRun(taskID string)
-	RunComplete(runPath string) bool
+	RunComplete(runPath string) (bool, *ApiError)
 	Report(ctx context.Context, runPath string) (sweepReport, *ApiError)
 	StopService(ctx context.Context, sweepID, serviceID string) *ApiError
 }
@@ -83,15 +82,6 @@ func (t localSweepTarget) StartRun(ctx context.Context, sweepID string, svc Engi
 	return tasks[0].TaskId, nil
 }
 
-func (t localSweepTarget) ResumeRun(sweepID string, svc EngineState, runPath string) (string, *ApiError) {
-	endpoint, pid := svc.Endpoint, svc.Pid
-	task, apiErr := t.s.Resume(ResumeRunRequest{FromRun: runPath, EndpointUrl: &endpoint, ServerPid: &pid, SweepID: sweepID})
-	if apiErr != nil {
-		return "", apiErr
-	}
-	return task.TaskId, nil
-}
-
 func (t localSweepTarget) RunTask(taskID string) (RunTask, bool) {
 	for _, task := range t.s.RunTasks() {
 		if task.TaskId == taskID {
@@ -104,10 +94,10 @@ func (t localSweepTarget) RunTask(taskID string) (RunTask, bool) {
 func (t localSweepTarget) CancelRun(taskID string) { _, _ = t.s.CancelRun(taskID) }
 
 // RunComplete trusts only a sealed, complete scan result; an early-stop manifest is not enough.
-func (t localSweepTarget) RunComplete(runPath string) bool {
+func (t localSweepTarget) RunComplete(runPath string) (bool, *ApiError) {
 	h, apiErr := t.s.scan(t.s.userSettings())
 	if apiErr != nil {
-		return false
+		return false, apiErr
 	}
 	runs := h.StandaloneRuns
 	for _, b := range h.Batches {
@@ -115,10 +105,10 @@ func (t localSweepTarget) RunComplete(runPath string) bool {
 	}
 	for _, r := range runs {
 		if r.Path == runPath {
-			return r.Sealed && r.Status == "complete" && str(r.Completeness) == "complete"
+			return r.Sealed && r.Status == "complete" && str(r.Completeness) == "complete", nil
 		}
 	}
-	return false
+	return false, nil
 }
 
 func (t localSweepTarget) Report(ctx context.Context, runPath string) (sweepReport, *ApiError) {

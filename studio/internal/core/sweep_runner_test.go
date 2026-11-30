@@ -104,7 +104,7 @@ func TestSweepRunnerCancelStopsServiceAndSkipsRest(t *testing.T) {
 	}
 }
 
-func TestSweepRunnerInterruptedThenContinueResumes(t *testing.T) {
+func TestSweepRunnerInterruptedThenContinueRestartsCurrentItem(t *testing.T) {
 	env := newSweepStoreEnv(t, "", 1, 0)
 	f := newFakeSweepTarget()
 	f.block = true
@@ -127,20 +127,20 @@ func TestSweepRunnerInterruptedThenContinueResumes(t *testing.T) {
 	if got.State != SweepStateCompleted || got.Items[0].Status != SweepItemDone || got.Items[1].Status != SweepItemDone {
 		t.Fatalf("continued %+v", got)
 	}
-	if len(f.resumed) != 1 || f.resumed[0] != "/runs/svc-1000" || len(f.fresh) != 2 {
-		t.Fatalf("resume %v fresh %v", f.resumed, f.fresh)
+	if len(f.fresh) != 3 || f.fresh[1] != "svc-1000" {
+		t.Fatalf("fresh runs %v", f.fresh)
 	}
 	if _, apiErr := env.s.ContinueSweep(context.Background(), "resume", false); apiErr == nil {
 		t.Fatal("completed sweep continued")
 	}
 }
 
-func TestSweepRunnerRerunsWhenNotResumable(t *testing.T) {
+func TestSweepRunnerRestartResetsPartialAttempt(t *testing.T) {
 	env := newSweepStoreEnv(t, "", 1, 0)
 	f := newFakeSweepTarget()
-	f.resumeErr = Conflict("not_resumable")
 	rec := sweepRunnerRecord("rerun", 1000)
-	rec.State, rec.Items[0].Status, rec.Items[0].RunPath = SweepStateInterrupted, SweepItemRunning, "/runs/old"
+	it := &rec.Items[0]
+	rec.State, it.Status, it.RunPath, it.RunID, it.Exclusivity = SweepStateInterrupted, SweepItemRunning, "/runs/old", "old-run", ExclusivityExternal
 	env.s.sweepTarget = f
 	if apiErr := env.s.saveSweep(&rec); apiErr != nil {
 		t.Fatal(apiErr)
@@ -150,8 +150,29 @@ func TestSweepRunnerRerunsWhenNotResumable(t *testing.T) {
 	}
 	waitSweepDone(t, env.s.sweepDone)
 	got, _ := env.s.LoadSweep("rerun")
-	if got.Items[0].Status != SweepItemDone || got.Items[0].RunPath != "/runs/svc-1000" || len(f.resumed) != 1 || len(f.fresh) != 1 {
-		t.Fatalf("rerun %+v resumed %v fresh %v", got.Items[0], f.resumed, f.fresh)
+	item := got.Items[0]
+	if item.Status != SweepItemDone || item.RunPath != "/runs/svc-1000" || item.RunID != "run-svc-1000" || item.Exclusivity != ExclusivityExclusive || len(f.fresh) != 1 {
+		t.Fatalf("restart kept stale attempt %+v fresh %v", item, f.fresh)
+	}
+}
+
+func TestSweepRunnerScanErrorInterruptsInsteadOfRerunning(t *testing.T) {
+	env := newSweepStoreEnv(t, "", 1, 0)
+	f := newFakeSweepTarget()
+	f.completeErr = Err("task_history_unreadable")
+	rec := sweepRunnerRecord("scanerr", 1000)
+	rec.State, rec.Items[0].Status, rec.Items[0].RunPath = SweepStateInterrupted, SweepItemRunning, "/runs/sealed"
+	env.s.sweepTarget = f
+	if apiErr := env.s.saveSweep(&rec); apiErr != nil {
+		t.Fatal(apiErr)
+	}
+	if _, apiErr := env.s.ContinueSweep(context.Background(), "scanerr", false); apiErr != nil {
+		t.Fatal(apiErr)
+	}
+	waitSweepDone(t, env.s.sweepDone)
+	got, _ := env.s.LoadSweep("scanerr")
+	if got.State != SweepStateInterrupted || got.Items[0].Status != SweepItemRunning || got.Items[0].RunPath != "/runs/sealed" || len(f.started) != 0 {
+		t.Fatalf("scan error %+v started %v", got, f.started)
 	}
 }
 

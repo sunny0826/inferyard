@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -129,8 +130,40 @@ func TestSweepHelpersFreezeAndRedact(t *testing.T) {
 	}
 	runDir := filepath.Join(env.ws, "results", "early-stop")
 	mustWriteFile(t, filepath.Join(runDir, "manifest.json"), []byte("{}"), 0o644)
-	if (localSweepTarget{s: env.s}).RunComplete(runDir) {
+	if complete, _ := (localSweepTarget{s: env.s}).RunComplete(runDir); complete {
 		t.Fatal("manifest alone treated as a complete run")
 	}
 	_ = os.RemoveAll(runDir)
+}
+
+func TestReportLockWaitHonorsCancel(t *testing.T) {
+	env := newSweepStoreEnv(t, "", 1, 0)
+	env.s.reportMu.Lock()
+	defer env.s.reportMu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancel()
+	if apiErr := env.s.lockReports(ctx); apiErr == nil || apiErr.Code != "cancelled" {
+		t.Fatalf("lock wait: %v", apiErr)
+	}
+}
+
+func TestStartSweepKeepsServicesWhenNothingFits(t *testing.T) {
+	gib := int64(1 << 30)
+	hw, _ := json.Marshal(map[string]any{"hardware": map[string]any{"apple_silicon": true, "memory_total_bytes": 8 * gib, "memory_available_bytes": 7 * gib}})
+	s, _, engine := setupMultiServiceTestEnv(t, map[string]int64{"tiny.gguf": 4, "big.gguf": 20 * gib}, hw)
+	svc, apiErr := s.StartStandalone(context.Background(), StandaloneStartRequest{Model: "tiny.gguf", Engine: engine, ContextSize: 4096})
+	if apiErr != nil {
+		t.Fatal(apiErr)
+	}
+	waitManagedServiceState(t, s, svc.ServiceID, "running")
+	_, apiErr = s.StartSweep(context.Background(), SweepStartRequest{
+		Base: StandaloneStartRequest{Model: "big.gguf", Engine: engine, ContextSize: 4096},
+		Axes: []SweepAxis{{Field: RunParamThreads, Values: []string{"4"}}}, StopRunningServices: true,
+	})
+	if apiErr == nil || apiErr.Code != "sweep_nothing_to_run" {
+		t.Fatalf("oversized sweep: %v", apiErr)
+	}
+	if st, ok := s.ManagedService(svc.ServiceID); !ok || st.State != "running" {
+		t.Fatalf("service stopped for a sweep that could not run: %+v", st)
+	}
 }

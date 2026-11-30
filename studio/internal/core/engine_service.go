@@ -163,6 +163,9 @@ func (s *Service) startFromStartupLocked(startup Startup, origin, ref string) (E
 	if s.closing {
 		return EngineState{}, Err("service_closing")
 	}
+	if apiErr := s.sweepBlocksLocked(""); apiErr != nil {
+		return EngineState{}, apiErr
+	}
 	if s.deletingAssets > 0 {
 		return EngineState{}, workspaceBusyError()
 	}

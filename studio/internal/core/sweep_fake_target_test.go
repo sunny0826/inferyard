@@ -13,11 +13,11 @@ type fakeSweepTarget struct {
 	readyErr          map[int64]*ApiError
 	runFail           map[int64]bool
 	stopErr           map[int64]*ApiError
-	resumeErr         *ApiError
+	completeErr       *ApiError
 	block             bool
 	active, maxActive int
 	started, stopped  []string
-	resumed, fresh    []string
+	fresh             []string
 	tasks             map[string]*RunTask
 	runStarted        chan string
 	complete          map[string]bool
@@ -87,16 +87,6 @@ func (f *fakeSweepTarget) StartRun(_ context.Context, _ string, svc EngineState,
 	return f.newTask(svc), nil
 }
 
-func (f *fakeSweepTarget) ResumeRun(_ string, svc EngineState, runPath string) (string, *ApiError) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.resumed = append(f.resumed, runPath)
-	if f.resumeErr != nil {
-		return "", f.resumeErr
-	}
-	return f.newTask(svc), nil
-}
-
 func (f *fakeSweepTarget) RunTask(id string) (RunTask, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -115,10 +105,10 @@ func (f *fakeSweepTarget) CancelRun(id string) {
 	}
 }
 
-func (f *fakeSweepTarget) RunComplete(runPath string) bool {
+func (f *fakeSweepTarget) RunComplete(runPath string) (bool, *ApiError) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.complete[runPath]
+	return f.complete[runPath], f.completeErr
 }
 
 func (f *fakeSweepTarget) Report(ctx context.Context, runPath string) (sweepReport, *ApiError) {
