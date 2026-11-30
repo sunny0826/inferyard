@@ -27,6 +27,11 @@ const (
 	SweepItemDone    = "done"
 	SweepItemFailed  = "failed"
 	SweepItemSkipped = "skipped"
+
+	// SweepModeCombo is the two-round engine × model funnel; "" is the single-combo parameter grid.
+	SweepModeCombo = "combo"
+
+	sweepComboRound = 1
 )
 
 // SweepHardware freezes the target node's hardware at sweep start.
@@ -36,12 +41,15 @@ type SweepHardware struct {
 	OS            string          `json:"os"`
 	Arch          string          `json:"arch"`
 	EngineVersion string          `json:"engine_version,omitempty"`
+	// EngineVersions maps engine name to version for combo batches spanning several engines.
+	EngineVersions map[string]string `json:"engine_versions,omitempty"`
 }
 
 type SweepItem struct {
 	SweepPlanItem
 	Command       []string              `json:"command,omitempty"`
 	Round         int                   `json:"round"`
+	Parent        *int                  `json:"parent,omitempty"`
 	ServiceID     string                `json:"service_id,omitempty"`
 	TaskID        string                `json:"task_id,omitempty"`
 	RunID         string                `json:"run_id,omitempty"`
@@ -59,20 +67,52 @@ type SweepItem struct {
 }
 
 type SweepRecord struct {
-	SchemaVersion int                    `json:"schema_version"`
-	ID            string                 `json:"id"`
-	NodeID        string                 `json:"node_id"`
-	State         string                 `json:"state"`
-	CreatedAt     string                 `json:"created_at"`
-	UpdatedAt     string                 `json:"updated_at"`
-	Family        string                 `json:"family"`
-	Base          StandaloneStartRequest `json:"base"`
-	Axes          []SweepAxis            `json:"axes"`
-	Bundle        string                 `json:"bundle"`
-	ReasoningMode string                 `json:"reasoning_mode,omitempty"`
-	SpeedFloorTPS float64                `json:"speed_floor_tps"`
-	Hardware      SweepHardware          `json:"hardware"`
-	Items         []SweepItem            `json:"items"`
+	SchemaVersion  int                    `json:"schema_version"`
+	ID             string                 `json:"id"`
+	NodeID         string                 `json:"node_id"`
+	State          string                 `json:"state"`
+	CreatedAt      string                 `json:"created_at"`
+	UpdatedAt      string                 `json:"updated_at"`
+	Family         string                 `json:"family"`
+	Base           StandaloneStartRequest `json:"base"`
+	Axes           []SweepAxis            `json:"axes"`
+	Bundle         string                 `json:"bundle"`
+	ReasoningMode  string                 `json:"reasoning_mode,omitempty"`
+	SpeedFloorTPS  float64                `json:"speed_floor_tps"`
+	Hardware       SweepHardware          `json:"hardware"`
+	Items          []SweepItem            `json:"items"`
+	Mode           string                 `json:"mode,omitempty"`
+	Combo          *SweepCombo            `json:"combo,omitempty"`
+	Recommendation *SweepRecommendation   `json:"recommendation,omitempty"`
+}
+
+// SweepCombo holds the round-1 inputs and, once round 1 ends, the frozen promotion list.
+type SweepCombo struct {
+	Engines      []string          `json:"engines"`
+	Models       []string          `json:"models"`
+	ContextSize  int64             `json:"context_size"`
+	PromoteK     int               `json:"promote_k"`
+	TieQuestions int               `json:"tie_questions"`
+	Round2Axes   []SweepFamilyAxes `json:"round2_axes,omitempty"`
+	Promoted     []int             `json:"promoted,omitempty"`
+	PromotedAt   string            `json:"promoted_at,omitempty"`
+}
+
+// SweepFamilyAxes is the round-2 grid applied to every promoted combo of one engine family.
+type SweepFamilyAxes struct {
+	Family string      `json:"family"`
+	Axes   []SweepAxis `json:"axes"`
+}
+
+func (rec SweepRecord) IsCombo() bool { return rec.Mode == SweepModeCombo && rec.Combo != nil }
+
+func (c *SweepCombo) round2Axes(family string) []SweepAxis {
+	for _, fa := range c.Round2Axes {
+		if fa.Family == family {
+			return fa.Axes
+		}
+	}
+	return nil
 }
 
 func (s *Service) sweepsWorkspace() (string, *ApiError) {
@@ -162,12 +202,36 @@ func validSweepRecord(rec SweepRecord, id string) bool {
 		len(hw) == 0 || hw[0] != '{' || !json.Valid(hw) {
 		return false
 	}
+	switch rec.Mode {
+	case "":
+	case SweepModeCombo:
+		if c := rec.Combo; c == nil || len(c.Engines) == 0 || len(c.Models) == 0 || c.PromoteK <= 0 {
+			return false
+		}
+	default:
+		return false
+	}
 	for _, it := range rec.Items {
 		if !validSweepItem(it) {
 			return false
 		}
 	}
+	if r := rec.Recommendation; r != nil && r.Index != nil {
+		if _, ok := rec.ItemByIndex(*r.Index); !ok {
+			return false
+		}
+	}
 	return true
+}
+
+// ItemByIndex finds an item by its stable Index rather than slice position.
+func (rec SweepRecord) ItemByIndex(idx int) (SweepItem, bool) {
+	for _, it := range rec.Items {
+		if it.Index == idx {
+			return it, true
+		}
+	}
+	return SweepItem{}, false
 }
 
 // saveSweep validates like LoadSweep before touching disk, then updates rec on success.
@@ -325,12 +389,19 @@ func isRefreshInProgress(apiErr *ApiError) bool {
 }
 
 // captureSweepHardware waits out any in-flight check, then freezes a fresh one started at or after `after`.
-func (s *Service) captureSweepHardware(ctx context.Context, engineName string, after time.Time) (SweepHardware, *ApiError) {
+func (s *Service) captureSweepHardware(ctx context.Context, engineNames []string, after time.Time) (SweepHardware, *ApiError) {
 	if ctx.Err() != nil {
 		return SweepHardware{}, sweepContextError(ctx)
 	}
-	engine, ok := findRegistryEntry(s.registry().engines, engineName)
-	if !ok {
+	versions := map[string]string{}
+	for _, name := range engineNames {
+		engine, ok := findRegistryEntry(s.registry().engines, name)
+		if !ok {
+			return SweepHardware{}, Err("not_found")
+		}
+		versions[name] = engine.engine.Version
+	}
+	if len(versions) == 0 {
 		return SweepHardware{}, Err("not_found")
 	}
 	if _, apiErr := s.awaitDeviceRefresh(ctx); apiErr != nil {
@@ -356,7 +427,13 @@ func (s *Service) captureSweepHardware(ctx context.Context, engineName string, a
 	if at, err := time.Parse(time.RFC3339Nano, *device.CapturedAt); err != nil || at.Before(after) {
 		return SweepHardware{}, Err("device_check_unavailable")
 	}
-	return SweepHardware{Hardware: hw, CapturedAt: *device.CapturedAt, OS: runtime.GOOS, Arch: runtime.GOARCH, EngineVersion: engine.engine.Version}, nil
+	out := SweepHardware{Hardware: hw, CapturedAt: *device.CapturedAt, OS: runtime.GOOS, Arch: runtime.GOARCH}
+	if len(engineNames) == 1 {
+		out.EngineVersion = versions[engineNames[0]]
+	} else {
+		out.EngineVersions = versions
+	}
+	return out, nil
 }
 
 // awaitDeviceRefresh waits until no device check is running.

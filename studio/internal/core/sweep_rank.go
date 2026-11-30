@@ -1,0 +1,172 @@
+package core
+
+import (
+	"math"
+	"slices"
+)
+
+const (
+	// SweepTieQuestions is the pass-count gap (out of 120 zh-core questions) treated as a tie.
+	SweepTieQuestions    = 2
+	SweepDefaultPromoteK = 3
+	sweepNearestCount    = 3
+
+	SweepReasonOnlyQualified  = "only_qualified"
+	SweepReasonBestQuality    = "best_quality"
+	SweepReasonTieFaster      = "tie_faster"
+	SweepReasonTieLowerMemory = "tie_lower_memory"
+)
+
+// SweepRecommendation is the final pick; Index is nil when no combo met the speed floor.
+type SweepRecommendation struct {
+	Index   *int   `json:"index,omitempty"`
+	Reason  string `json:"reason,omitempty"`
+	Nearest []int  `json:"nearest,omitempty"`
+}
+
+// SweepRanking orders finished items by item Index: Qualified best first, BelowFloor fastest first.
+type SweepRanking struct {
+	Qualified  []int `json:"qualified"`
+	BelowFloor []int `json:"below_floor"`
+	Unranked   []int `json:"unranked"`
+}
+
+// SweepSpeedTPS is the speed the floor applies to: decode speed, else output throughput.
+func SweepSpeedTPS(m *ReportCompareMetrics) *float64 {
+	if m == nil {
+		return nil
+	}
+	if m.DecodeTokensPerSecond != nil {
+		return m.DecodeTokensPerSecond
+	}
+	return m.OutputTokensPerSecond
+}
+
+func sweepPassed(m *ReportCompareMetrics) (int64, bool) {
+	if m == nil || m.Passed == nil || (m.QualityComplete != nil && !*m.QualityComplete) {
+		return 0, false
+	}
+	return *m.Passed, true
+}
+
+type sweepRankEntry struct {
+	index  int
+	passed int64
+	speed  float64
+	memory float64
+}
+
+func sweepEntry(it SweepItem) (sweepRankEntry, bool) {
+	passed, okPassed := sweepPassed(it.Metrics)
+	speed := SweepSpeedTPS(it.Metrics)
+	if !okPassed || speed == nil || math.IsNaN(*speed) {
+		return sweepRankEntry{}, false
+	}
+	mem := math.Inf(1)
+	if it.Metrics.PeakMemoryBytes != nil {
+		mem = *it.Metrics.PeakMemoryBytes
+	}
+	return sweepRankEntry{index: it.Index, passed: passed, speed: *speed, memory: mem}, true
+}
+
+// fasterOrLighter breaks a quality tie by speed, then lower peak memory, then plan order.
+func fasterOrLighter(a, b sweepRankEntry) bool {
+	if a.speed != b.speed {
+		return a.speed > b.speed
+	}
+	if a.memory != b.memory {
+		return a.memory < b.memory
+	}
+	return a.index < b.index
+}
+
+// pickBest applies quality-first with the tie window, returning the winner's position and why it won.
+func pickBest(es []sweepRankEntry) (int, string) {
+	maxPassed := es[0].passed
+	for _, e := range es[1:] {
+		maxPassed = max(maxPassed, e.passed)
+	}
+	best, tied := -1, 0
+	for i, e := range es {
+		if e.passed < maxPassed-SweepTieQuestions {
+			continue
+		}
+		tied++
+		if best < 0 || fasterOrLighter(e, es[best]) {
+			best = i
+		}
+	}
+	switch {
+	case len(es) == 1:
+		return best, SweepReasonOnlyQualified
+	case tied == 1:
+		return best, SweepReasonBestQuality
+	}
+	for i, e := range es {
+		if i != best && e.passed >= maxPassed-SweepTieQuestions && e.speed == es[best].speed {
+			return best, SweepReasonTieLowerMemory
+		}
+	}
+	return best, SweepReasonTieFaster
+}
+
+// RankSweepItems ranks finished items that include accepts; items missing pass count or speed stay unranked.
+func RankSweepItems(items []SweepItem, floor float64, include func(SweepItem) bool) SweepRanking {
+	r := SweepRanking{Qualified: []int{}, BelowFloor: []int{}, Unranked: []int{}}
+	var qualified, below []sweepRankEntry
+	for _, it := range items {
+		if it.Status != SweepItemDone || (include != nil && !include(it)) {
+			continue
+		}
+		e, ok := sweepEntry(it)
+		switch {
+		case !ok:
+			r.Unranked = append(r.Unranked, it.Index)
+		case e.speed >= floor:
+			qualified = append(qualified, e)
+		default:
+			below = append(below, e)
+		}
+	}
+	for len(qualified) > 0 {
+		i, _ := pickBest(qualified)
+		r.Qualified = append(r.Qualified, qualified[i].index)
+		qualified = slices.Delete(qualified, i, i+1)
+	}
+	slices.SortStableFunc(below, func(a, b sweepRankEntry) int {
+		if fasterOrLighter(a, b) {
+			return -1
+		}
+		return 1
+	})
+	for _, e := range below {
+		r.BelowFloor = append(r.BelowFloor, e.index)
+	}
+	return r
+}
+
+// SweepPromotion takes the top k: qualified first, then the combos closest to the floor so tuning can lift them.
+func SweepPromotion(r SweepRanking, k int) []int {
+	all := append(slices.Clone(r.Qualified), r.BelowFloor...)
+	return all[:min(k, len(all))]
+}
+
+// RecommendSweep picks one item across every round, or lists the closest misses when none meets the floor.
+func RecommendSweep(items []SweepItem, floor float64) SweepRecommendation {
+	var qualified []sweepRankEntry
+	for _, it := range items {
+		if it.Status != SweepItemDone {
+			continue
+		}
+		if e, ok := sweepEntry(it); ok && e.speed >= floor {
+			qualified = append(qualified, e)
+		}
+	}
+	if len(qualified) > 0 {
+		i, reason := pickBest(qualified)
+		idx := qualified[i].index
+		return SweepRecommendation{Index: &idx, Reason: reason}
+	}
+	below := RankSweepItems(items, floor, nil).BelowFloor
+	return SweepRecommendation{Nearest: slices.Clone(below[:min(sweepNearestCount, len(below))])}
+}
