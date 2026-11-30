@@ -90,6 +90,7 @@ func (p *previewSession) seedNodeActions() {
 		return core.EngineUpdatesStatus{State: core.EngineUpdateCheckReady, Updates: map[string]core.EngineUpdateInfo{}}, nil
 	}
 	s.nodes.updateEngineFn = p.updateNodeEngine
+	s.nodes.upgradeNodeFn = p.upgradeNode
 	s.nodes.startCandidateBenchmarkFn = p.startNodeCandidateBenchmark
 	s.nodes.startContextSpeedFn = p.startNodeContextSpeed
 	s.nodes.readContextSpeedFn = p.readNodeContextSpeed
@@ -102,6 +103,18 @@ func (p *previewSession) seedNodeActions() {
 		s.nodes.reportsLoaded = true
 		return report, nil
 	}
+}
+
+func (p *previewSession) upgradeNode(_ context.Context, nodeID string) (core.NodeRecord, *core.ApiError) {
+	node := p.state.previewNodeSnapshot(nodeID)
+	if node == nil {
+		return core.NodeRecord{}, core.Err("not_found")
+	}
+	if p.takeFailure() {
+		return core.NodeRecord{}, core.Err("node_upgrade_timeout")
+	}
+	node.Record.CLIVersion = core.Version
+	return node.Record, nil
 }
 
 func (p *previewSession) renameNode(nodeID, name string) (core.NodeRecord, *core.ApiError) {

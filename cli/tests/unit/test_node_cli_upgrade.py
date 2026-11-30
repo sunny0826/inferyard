@@ -38,18 +38,17 @@ def _runner(tool_dir: Path, calls: list, *, fail: str | None = None):
     return run
 
 
-def test_upgrade_installs_target_version_with_hub_index_and_proxy(tmp_path, monkeypatch):
+def test_upgrade_installs_target_version_with_hub_proxy(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "prefix", str(tmp_path / "inferyard"))
     calls = []
     result = cli_upgrade.upgrade_cli(
-        {"version": "0.0.28", "index_url": "http://192.168.6.120:9000/simple", "proxy_origin": "http://127.0.0.1:7890"},
+        {"version": "0.0.28", "proxy_origin": "http://127.0.0.1:7890"},
         runner=_runner(tmp_path, calls),
         uv_finder=lambda: "/usr/bin/uv",
     )
     assert result == {"state": "restarting", "version": "0.0.28"}
     install, env = calls[-1]
     assert install == ["/usr/bin/uv", "tool", "install", "--python", "3.15", "--upgrade", "inferyard==0.0.28"]
-    assert env["UV_DEFAULT_INDEX"] == "http://192.168.6.120:9000/simple"
     assert env["HTTPS_PROXY"] == env["HTTP_PROXY"] == "http://127.0.0.1:7890"
 
 
@@ -93,7 +92,7 @@ def test_upgrade_failure_reports_uv_error_and_rejects_bad_input(tmp_path, monkey
     with pytest.raises(RPCError) as missing:
         cli_upgrade.upgrade_cli({"version": "0.0.28"}, uv_finder=lambda: None)
     assert (missing.value.code, missing.value.message) == ("cli_upgrade_failed", "uv_not_found")
-    for bad in ({"version": "--index-url=x"}, {"version": "1.0", "index_url": "file:///tmp"}):
+    for bad in ({"version": "--index-url=x"}, {"version": "1.0", "proxy_origin": "file:///tmp"}):
         with pytest.raises(ValueError):
             cli_upgrade.upgrade_cli(bad, uv_finder=lambda: "uv")
 

@@ -1,0 +1,94 @@
+package core
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"inferyard/studio/internal/remote"
+)
+
+func TestNodeCLIOutdatedComparesSemver(t *testing.T) {
+	for _, tc := range []struct {
+		node, hub string
+		want      bool
+	}{
+		{"0.0.26", "0.0.27", true}, {"0.0.27", "0.0.27", false}, {"0.0.28", "0.0.27", false},
+		{"0.0.9", "0.0.10", true}, {"0.0.26", "dev", false}, {"", "0.0.27", false},
+	} {
+		if got := NodeCLIOutdated(tc.node, tc.hub); got != tc.want {
+			t.Errorf("NodeCLIOutdated(%q, %q) = %v, want %v", tc.node, tc.hub, got, tc.want)
+		}
+	}
+}
+
+func withHubVersion(t *testing.T, version string) {
+	t.Helper()
+	previous := Version
+	Version = version
+	t.Cleanup(func() { Version = previous })
+}
+
+func fastNodeUpgradeTimers(t *testing.T) {
+	t.Helper()
+	reconnect, poll := nodeUpgradeReconnectTimeout, nodeUpgradePollInterval
+	nodeUpgradeReconnectTimeout, nodeUpgradePollInterval = 300*time.Millisecond, 10*time.Millisecond
+	t.Cleanup(func() { nodeUpgradeReconnectTimeout, nodeUpgradePollInterval = reconnect, poll })
+}
+
+func TestUpgradeNodeSendsHubVersionAndWaitsForReconnect(t *testing.T) {
+	withHubVersion(t, "1.2.4")
+	fastNodeUpgradeTimers(t)
+	hub := newMockRemoteHub()
+	peer := newMockNodePeer("gpu", "linux/amd64")
+	hub.peers["gpu"] = peer
+	svc, _ := newNodeTestService(t, hub)
+	waitForRemoteNodeState(t, svc, "gpu", func(s NodeSnapshot) bool { return s.Online && s.Record.CLIVersion == "1.2.3" })
+	svc.mu.Lock()
+	svc.settings.DownloadProxy = ptr("http://proxy.test:7890")
+	svc.mu.Unlock()
+	peer.beforeCall = func(_ context.Context, method string) error {
+		if method == remote.MethodNodeCLIUpgrade {
+			go func() {
+				time.Sleep(30 * time.Millisecond)
+				upgraded := peer.info
+				upgraded.CLIVersion = "1.2.4"
+				hub.events <- remote.HubEvent{Type: remote.HubEventPeerDisconnected, NodeID: "gpu"}
+				hub.events <- remote.HubEvent{Type: remote.HubEventPeerConnected, NodeID: "gpu", Peer: &upgraded}
+			}()
+		}
+		return nil
+	}
+	record, e := svc.UpgradeNode(t.Context(), "gpu")
+	if e != nil || record.CLIVersion != "1.2.4" {
+		t.Fatalf("UpgradeNode = %+v, %v", record, e)
+	}
+	params := nodeRPCParams[map[string]string](t, peer, remote.MethodNodeCLIUpgrade)
+	if params["version"] != "1.2.4" || params["proxy_origin"] != "http://proxy.test:7890" {
+		t.Fatalf("upgrade params = %+v", params)
+	}
+}
+
+func TestUpgradeNodeReportsRejectionsAndUnchangedVersion(t *testing.T) {
+	withHubVersion(t, "1.2.4")
+	fastNodeUpgradeTimers(t)
+	hub := newMockRemoteHub()
+	peer := newMockNodePeer("gpu", "linux/amd64")
+	hub.peers["gpu"] = peer
+	svc, _ := newNodeTestService(t, hub)
+	waitForRemoteNodeState(t, svc, "gpu", func(s NodeSnapshot) bool { return s.Online })
+
+	setNodeRPCError(peer, remote.MethodNodeCLIUpgrade, &remote.RPCError{Code: "run_active", Message: "busy"})
+	if _, e := svc.UpgradeNode(t.Context(), "gpu"); e == nil || e.Code != "run_active" {
+		t.Fatalf("busy node error = %v", e)
+	}
+	setNodeRPCError(peer, remote.MethodNodeCLIUpgrade, nil)
+	setNodeResponse(peer, remote.MethodNodeCLIUpgrade, map[string]string{"state": "restarting"})
+	if _, e := svc.UpgradeNode(t.Context(), "gpu"); e == nil || e.Code != "node_upgrade_version_mismatch" {
+		t.Fatalf("unchanged version error = %v", e)
+	}
+	withHubVersion(t, "1.2.3")
+	if _, e := svc.UpgradeNode(t.Context(), "gpu"); e == nil || e.Code != "conflict" || e.Details["reason"] != "node_upgrade_not_needed" {
+		t.Fatalf("up-to-date node error = %v", e)
+	}
+}

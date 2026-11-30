@@ -97,6 +97,7 @@ type nodeViewState struct {
 	decidePairingFn        func(remote.PairingDecision) (core.NodeRecord, *core.ApiError)
 	startPairingFn         func(context.Context, remote.PairingSessionOptions) (remote.PairingSession, *core.ApiError)
 	startServiceFn         func(context.Context, string, core.NodeServiceStartRequest) (core.EngineState, *core.ApiError)
+	upgradeNodeFn          func(context.Context, string) (core.NodeRecord, *core.ApiError)
 	startTargetServiceFn      func(context.Context, string, core.StandaloneStartRequest) (core.EngineState, *core.ApiError)
 	stopTargetServiceFn       func(context.Context, string, string) (core.EngineState, *core.ApiError)
 	startCandidateBenchmarkFn func(context.Context, string, core.RemoteCandidateBenchmarkRequest) (core.RunTask, *core.ApiError)

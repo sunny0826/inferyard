@@ -23,11 +23,6 @@ def upgrade_cli(
     version = params.get("version")
     if not isinstance(version, str) or not _VERSION.fullmatch(version):
         raise ValueError("invalid version")
-    index_url = params.get("index_url")
-    if index_url is not None and (
-        not isinstance(index_url, str) or not index_url.startswith(("https://", "http://"))
-    ):
-        raise ValueError("invalid index_url")
     try:
         proxy = validate_proxy_origin(params.get("proxy_origin"))
     except PreparationError as exc:
@@ -37,8 +32,6 @@ def upgrade_cli(
     if not uv:
         raise RPCError("cli_upgrade_failed", "uv_not_found")
     env = os.environ.copy()
-    if index_url:
-        env["UV_DEFAULT_INDEX"] = index_url
     if proxy:
         env["HTTPS_PROXY"] = env["HTTP_PROXY"] = proxy
     tool_dir = Path(_run(runner, [uv, "tool", "dir"], env).strip())

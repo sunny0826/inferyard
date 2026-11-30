@@ -65,6 +65,7 @@ func (s *viewState) renderNodeConfigDrawer(c *ui.Context) {
 							cliLabel = trf(c, "nodes.cli_outdated", "version", ver)
 						}
 						inlineBadge(c, cliLabel, cliKind, badgeOptions{Size: sizeSM})
+						s.nodeUpgradeButton(c, node)
 					}
 					ui.Box(c).Grow(1)
 					refreshIconButton(c, tr(c, "nodes.config.refresh"), checking).
