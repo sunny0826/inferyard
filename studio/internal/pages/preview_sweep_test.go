@@ -4,8 +4,10 @@ package pages
 
 import (
 	"context"
+	"strings"
 	"testing"
 
+	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/l10n"
 )
 
@@ -35,23 +37,65 @@ func TestPreviewSweepScenesRenderAndStayInMemory(t *testing.T) {
 		tt.Frame()
 	}
 
-	// Interactive preview actions on completed sweep (open report + back, save preset) stay in memory with zero real IO.
-	completedIdx := previewSceneIndex(t, l10n.T(l10n.LanguageZhHans, "preview.scene.sweep_completed"))
-	p.loadScene(completedIdx)
+	// Config scene primary action starts an in-memory running sweep.
+	p.loadScene(previewSceneIndex(t, l10n.T(l10n.LanguageZhHans, "preview.scene.sweep_config")))
+	tt.Frame()
+	p.state.startSweep(false)
+	if p.state.openedSweepID() != "previewlive00001" {
+		t.Fatalf("preview startSweep did not open live batch, got %q", p.state.openedSweepID())
+	}
+
+	// Running scene cancel transitions batch to cancelled + skipped items in memory.
+	p.loadScene(previewSceneIndex(t, l10n.T(l10n.LanguageZhHans, "preview.scene.sweep_running")))
+	runID := p.state.openedSweepID()
+	p.state.cancelSweep(runID)
+	if rec, ok := p.state.findSweepRecord(runID); !ok || rec.State != core.SweepStateCancelled {
+		t.Fatalf("preview cancelSweep did not cancel batch: ok=%v state=%q", ok, rec.State)
+	}
+
+	// Partial-failed scene continue transitions interrupted batch to running in memory.
+	p.loadScene(previewSceneIndex(t, l10n.T(l10n.LanguageZhHans, "preview.scene.sweep_partial_failed")))
+	partID := p.state.openedSweepID()
+	p.state.continueSweep(partID, false)
+	if rec, ok := p.state.findSweepRecord(partID); !ok || rec.State != core.SweepStateRunning {
+		t.Fatalf("preview continueSweep did not resume batch: ok=%v state=%q", ok, rec.State)
+	}
+
+	// Completed scene: each done row opens its own matching report, command matches preset flags, and history matches all 3 runs.
+	p.loadScene(previewSceneIndex(t, l10n.T(l10n.LanguageZhHans, "preview.scene.sweep_completed")))
 	s := p.state
 	rec, ok := s.findSweepRecord(s.openedSweepID())
 	if !ok {
 		t.Fatal("completed sweep scene missing opened record")
 	}
-	s.openSweepReport(rec.ID, rec.Items[0].ReportPath)
-	tt.Frame()
-	if s.selected != "reports" || s.openedReport == nil {
-		t.Fatalf("preview openSweepReport failed: page=%q opened=%v", s.selected, s.openedReport != nil)
+	for i := range 3 {
+		it := rec.Items[i]
+		s.openSweepReport(rec.ID, it.ReportPath)
+		tt.Frame()
+		if s.selected != "reports" || s.openedReport == nil || s.openedReport.index == nil || len(s.openedReport.index.Runs) != 1 {
+			t.Fatalf("item %d openSweepReport failed", i)
+		}
+		if got := s.openedReport.index.Runs[0].Source.RunID; got != it.RunID {
+			t.Fatalf("item %d report RunID = %q, want %q", i, got, it.RunID)
+		}
+		s.openSweep(rec.ID)
 	}
-	s.openSweep(rec.ID)
+	cmdStr := strings.Join(rec.Items[0].Command, " ")
+	if !strings.Contains(cmdStr, "--n-gpu-layers -1") || !strings.Contains(cmdStr, "--threads 8") {
+		t.Fatalf("preview command missing base GPU/threads flags: %q", cmdStr)
+	}
 	saved, needConfirm, errMsg := s.saveSweepItemAsPreset(rec, rec.Items[0], sweepDefaultPresetName(rec.ID), false)
 	if !saved || needConfirm || errMsg != "" {
 		t.Fatalf("preview saveSweepItemAsPreset failed: saved=%v confirm=%v err=%q", saved, needConfirm, errMsg)
+	}
+	matchedHistory := 0
+	for _, hr := range s.historyRuns() {
+		if s.findSweepIDForRun(hr) == rec.ID {
+			matchedHistory++
+		}
+	}
+	if matchedHistory != 3 {
+		t.Fatalf("completed scene history matched %d runs, want 3", matchedHistory)
 	}
 	assertPreviewHomeClean(t, home)
 }

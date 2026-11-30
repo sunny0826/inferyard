@@ -196,11 +196,52 @@ func (s *viewState) activeSweepID() string {
 func (s *viewState) startSweep(stopRunning bool) {
 	l := s.sweepState()
 	floor, ok := parseSweepSpeedFloor(l.speedFloor)
-	if !ok || s.service == nil {
+	if !ok {
 		return
 	}
 	axes, axisErr := s.sweepAxesAndError()
 	if axisErr != "" || len(axes) == 0 {
+		return
+	}
+	if s.preview != nil {
+		if l.plan == nil || l.planErr != nil {
+			return
+		}
+		items := make([]core.SweepItem, len(l.plan.Items))
+		markedRunning := false
+		for i, pi := range l.plan.Items {
+			item := core.SweepItem{SweepPlanItem: pi}
+			if !markedRunning && item.Status == core.SweepItemPending {
+				item.Status = core.SweepItemRunning
+				markedRunning = true
+			}
+			items[i] = item
+		}
+		if !markedRunning {
+			return
+		}
+		rec := core.SweepRecord{
+			SchemaVersion: 1,
+			ID:            "previewlive00001",
+			NodeID:        core.LocalNodeID,
+			State:         core.SweepStateRunning,
+			CreatedAt:     "2026-11-30T10:30:00Z",
+			UpdatedAt:     "2026-11-30T10:30:05Z",
+			Family:        l.plan.Family,
+			Bundle:        core.SweepBundle,
+			ReasoningMode: s.effectiveReasoningMode(),
+			SpeedFloorTPS: floor,
+			Base:          s.sweepBaseRequest(),
+			Axes:          axes,
+			Items:         items,
+		}
+		l.confirmServices = nil
+		s.upsertSweepRecord(rec)
+		s.openSweep(rec.ID)
+		s.enqueueStatusToast(l10n.TR("sweep.toast.started"))
+		return
+	}
+	if s.service == nil {
 		return
 	}
 	var confirmed []string

@@ -4,8 +4,10 @@ package pages
 
 import (
 	"encoding/json"
+	"strconv"
 
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/inferyard"
 )
 
 func previewSweepHardware() core.SweepHardware {
@@ -38,6 +40,22 @@ func previewSweepBase(s *viewState) core.StandaloneStartRequest {
 	}
 }
 
+func previewSweepCommand(req core.StandaloneStartRequest) []string {
+	cmd := []string{
+		"/preview/engines/llama-server",
+		"-m", "/preview/models/" + req.Model,
+		"-c", strconv.FormatInt(req.ContextSize, 10),
+	}
+	if req.GPULayers != nil {
+		cmd = append(cmd, "--n-gpu-layers", strconv.Itoa(*req.GPULayers))
+	}
+	if req.Threads != nil {
+		cmd = append(cmd, "--threads", strconv.Itoa(*req.Threads))
+	}
+	cmd = append(cmd, req.ExtraArgs...)
+	return cmd
+}
+
 func previewSweepMetrics(passed, valid int64, complete bool, tps, peakGiB float64) *core.ReportCompareMetrics {
 	p, v, c, speed := passed, valid, complete, tps
 	peak := peakGiB * (1 << 30)
@@ -56,10 +74,52 @@ func previewSweepMetrics(passed, valid int64, complete bool, tps, peakGiB float6
 	return m
 }
 
-func previewSweepSeedHistoryRun(s *viewState, runID, runPath, status string) {
+func previewSweepRegisterReport(s *viewState, item core.SweepItem, model string) {
+	ps, ok := s.preview.(*previewSession)
+	if !ok || ps == nil || item.ReportPath == "" || item.Metrics == nil {
+		return
+	}
+	if ps.indexes == nil {
+		ps.indexes = map[string]*core.ReportIndex{}
+	}
+	idx, err := inferyard.ParseStudioReport(previewReportJSON)
+	if err != nil || len(idx.Runs) == 0 {
+		return
+	}
+	run := &idx.Runs[0]
+	run.Source.RunID = item.RunID
+	run.Source.Path = item.RunPath
+	run.Model = model
+	run.Profile.Title = previewValue(model)
+	run.Facets.BundleLabel = core.SweepBundle
+	run.Dashboard.Quality.Numerator = item.Metrics.Passed
+	run.Dashboard.Quality.Denominator = item.Metrics.Valid
+	if item.Metrics.QualityComplete != nil {
+		run.Dashboard.Quality.Complete = *item.Metrics.QualityComplete
+		if *item.Metrics.QualityComplete {
+			run.Dashboard.Quality.Reason = nil
+		} else {
+			run.Dashboard.Quality.Reason = previewValue("quality_incomplete_or_not_applicable")
+		}
+	}
+	if item.Metrics.OutputTokensPerSecond != nil {
+		if run.Dashboard.Throughput == nil {
+			run.Dashboard.Throughput = &core.ReportThroughput{}
+		}
+		tps := *item.Metrics.OutputTokensPerSecond
+		run.Dashboard.Throughput.OutputTokensPerSecond = &tps
+	}
+	if item.Metrics.PeakMemoryBytes != nil {
+		peak := *item.Metrics.PeakMemoryBytes
+		run.Dashboard.SampledPeakRSSBytes = &peak
+		run.Dashboard.SampledPeakRSSReason = nil
+	}
+	ps.indexes[item.ReportPath] = &idx
+}
+
+func previewSweepSeedHistoryRun(s *viewState, runID, runPath, status, startedAt, finishedAt string) {
 	model, engine, bundle := s.model, s.engine, core.SweepBundle
-	started := "2026-11-30T10:01:00Z"
-	finished := "2026-11-30T10:03:00Z"
+	started, finished := startedAt, finishedAt
 	s.history.StandaloneRuns = append([]core.RunSummary{{
 		RunId:      runID,
 		Path:       runPath,
@@ -131,8 +191,9 @@ func previewSweepRunningScene(s *viewState) {
 				},
 				RunID:      "preview-sweep-run-0",
 				RunPath:    "/preview/results/preview-sweep-run-0",
-				ReportPath: "compare-report",
-				Command:    []string{"/preview/engines/llama-server", "-m", "/preview/models/" + base.Model, "-c", "16384", "-fa", "on", "-ctk", "f16", "-ctv", "f16"},
+				ReportPath: "preview-sweep-report-run-0",
+				Command:    previewSweepCommand(req0),
+				StartedAt:  "2026-11-30T10:00:10Z",
 				FinishedAt: "2026-11-30T10:01:40Z",
 				Metrics:    previewSweepMetrics(106, 120, true, 39.4, 7.25),
 			},
@@ -143,7 +204,7 @@ func previewSweepRunningScene(s *viewState) {
 					Request: req1,
 					Status:  core.SweepItemRunning,
 				},
-				Command: []string{"/preview/engines/llama-server", "-m", "/preview/models/" + base.Model, "-c", "16384", "-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0"},
+				Command: previewSweepCommand(req1),
 			},
 			{
 				SweepPlanItem: core.SweepPlanItem{
@@ -164,8 +225,9 @@ func previewSweepRunningScene(s *viewState) {
 			},
 		},
 	}
+	previewSweepRegisterReport(s, rec.Items[0], base.Model)
 	s.sweeps = []core.SweepRecord{rec}
-	previewSweepSeedHistoryRun(s, "preview-sweep-run-0", "/preview/results/preview-sweep-run-0", "complete")
+	previewSweepSeedHistoryRun(s, rec.Items[0].RunID, rec.Items[0].RunPath, "complete", rec.Items[0].StartedAt, rec.Items[0].FinishedAt)
 	s.openSweep(rec.ID)
 }
 
@@ -201,9 +263,10 @@ func previewSweepPartialFailedScene(s *viewState) {
 				SweepPlanItem: core.SweepPlanItem{Index: 0, Values: map[core.RunParamField]string{core.SweepAxisContextSize: "8192"}, Request: req0, Status: core.SweepItemDone},
 				RunID:         "preview-sweep-partial-0",
 				RunPath:       "/preview/results/preview-sweep-partial-0",
-				ReportPath:    "compare-report",
+				ReportPath:    "preview-sweep-report-partial-0",
 				Exclusivity:   core.ExclusivityExternal,
-				Command:       []string{"/preview/engines/llama-server", "-m", "/preview/models/" + base.Model, "-c", "8192"},
+				Command:       previewSweepCommand(req0),
+				StartedAt:     "2026-11-30T10:10:15Z",
 				FinishedAt:    "2026-11-30T10:12:10Z",
 				Metrics:       previewSweepMetrics(104, 120, true, 41.2, 6.10),
 			},
@@ -211,6 +274,7 @@ func previewSweepPartialFailedScene(s *viewState) {
 				SweepPlanItem: core.SweepPlanItem{Index: 1, Values: map[core.RunParamField]string{core.SweepAxisContextSize: "16384"}, Request: req1, Status: core.SweepItemFailed},
 				Error:         &core.ApiError{Code: "engine_start_failed", Message: "CUDA/Metal buffer allocation failed"},
 				LogTail:       []string{"ggml_metal_buffer_init: failed to allocate 14.2 GiB", "llama_init_from_model: failed to initialize KV cache", "exit status 1"},
+				StartedAt:     "2026-11-30T10:12:20Z",
 				FinishedAt:    "2026-11-30T10:13:05Z",
 			},
 			{
@@ -224,8 +288,9 @@ func previewSweepPartialFailedScene(s *viewState) {
 			},
 		},
 	}
+	previewSweepRegisterReport(s, rec.Items[0], base.Model)
 	s.sweeps = []core.SweepRecord{rec}
-	previewSweepSeedHistoryRun(s, "preview-sweep-partial-0", "/preview/results/preview-sweep-partial-0", "complete")
+	previewSweepSeedHistoryRun(s, rec.Items[0].RunID, rec.Items[0].RunPath, "complete", rec.Items[0].StartedAt, rec.Items[0].FinishedAt)
 	s.openSweep(rec.ID)
 	r := s.sweepResultUI()
 	r.table.selectedKey = 1
@@ -266,8 +331,9 @@ func previewSweepCompletedScene(s *viewState) {
 				SweepPlanItem: core.SweepPlanItem{Index: 0, Values: map[core.RunParamField]string{core.RunParamFlashAttn: "on", core.RunParamKVCacheType: "q8_0"}, Request: req0, Status: core.SweepItemDone},
 				RunID:         "preview-sweep-done-0",
 				RunPath:       "/preview/results/preview-sweep-done-0",
-				ReportPath:    "compare-report",
-				Command:       []string{"/preview/engines/llama-server", "-m", "/preview/models/" + base.Model, "-c", "16384", "-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0"},
+				ReportPath:    "preview-sweep-report-done-0",
+				Command:       previewSweepCommand(req0),
+				StartedAt:     "2026-11-30T10:20:10Z",
 				FinishedAt:    "2026-11-30T10:22:30Z",
 				Metrics:       previewSweepMetrics(112, 120, true, 46.8, 5.85),
 			},
@@ -275,9 +341,10 @@ func previewSweepCompletedScene(s *viewState) {
 				SweepPlanItem: core.SweepPlanItem{Index: 1, Values: map[core.RunParamField]string{core.RunParamFlashAttn: "on", core.RunParamKVCacheType: "f16"}, Request: req1, Status: core.SweepItemDone},
 				RunID:         "preview-sweep-done-1",
 				RunPath:       "/preview/results/preview-sweep-done-1",
-				ReportPath:    "compare-report",
+				ReportPath:    "preview-sweep-report-done-1",
 				Exclusivity:   core.ExclusivityExternal,
-				Command:       []string{"/preview/engines/llama-server", "-m", "/preview/models/" + base.Model, "-c", "16384", "-fa", "on", "-ctk", "f16", "-ctv", "f16"},
+				Command:       previewSweepCommand(req1),
+				StartedAt:     "2026-11-30T10:22:45Z",
 				FinishedAt:    "2026-11-30T10:25:15Z",
 				Metrics:       previewSweepMetrics(110, 120, true, 38.4, 7.10),
 			},
@@ -285,8 +352,9 @@ func previewSweepCompletedScene(s *viewState) {
 				SweepPlanItem: core.SweepPlanItem{Index: 2, Values: map[core.RunParamField]string{core.RunParamFlashAttn: "off", core.RunParamKVCacheType: "f16"}, Request: req2, Status: core.SweepItemDone},
 				RunID:         "preview-sweep-done-2",
 				RunPath:       "/preview/results/preview-sweep-done-2",
-				ReportPath:    "compare-report",
-				Command:       []string{"/preview/engines/llama-server", "-m", "/preview/models/" + base.Model, "-c", "16384", "-fa", "off", "-ctk", "f16", "-ctv", "f16"},
+				ReportPath:    "preview-sweep-report-done-2",
+				Command:       previewSweepCommand(req2),
+				StartedAt:     "2026-11-30T10:25:30Z",
 				FinishedAt:    "2026-11-30T10:28:10Z",
 				Metrics:       previewSweepMetrics(102, 120, false, 31.2, 7.35),
 			},
@@ -296,7 +364,15 @@ func previewSweepCompletedScene(s *viewState) {
 		},
 	}
 	s.sweeps = []core.SweepRecord{rec}
-	previewSweepSeedHistoryRun(s, "preview-sweep-done-0", "/preview/results/preview-sweep-done-0", "complete")
+	for i := 2; i >= 0; i-- {
+		it := rec.Items[i]
+		previewSweepRegisterReport(s, it, base.Model)
+		status := "complete"
+		if it.Metrics != nil && it.Metrics.QualityComplete != nil && !*it.Metrics.QualityComplete {
+			status = "partial"
+		}
+		previewSweepSeedHistoryRun(s, it.RunID, it.RunPath, status, it.StartedAt, it.FinishedAt)
+	}
 	s.openSweep(rec.ID)
 	r := s.sweepResultUI()
 	r.table.selectedKey = 0

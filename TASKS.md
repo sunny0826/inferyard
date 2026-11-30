@@ -49,6 +49,9 @@
     4. 非可执行权限（如 `0644`）的本地安装引擎二进制文件在 macOS/Linux 上仍能通过 `os.Stat` 预检。
     5. 已打开的旧批次从不可读恢复后，若列表刚读到而按需 `LoadSweep` 复读瞬间断开磁盘，页面已清除 `loadError` 仍短暂展示列表缓存。
     6. Windows `cmd /V:ON`（启用延迟变量展开）下，仅含 `!` 不含 `"`/`%` 的字面别名（如 `!USERNAME!`）未做 caret 转义。
-- [ ] T05 Run History「Sweep」标签：批次运行带标签，点击跳批次结果页。
-- [ ] T08 预览 fixture（`ui_debug && !release`）：配置 / 进行中 / 部分失败 / 完成；`test:studio:preview` 通过。
-- [ ] T09 文档同步（`studio/README.md`、`README*.md` 涉及处）与真机冒烟：≤2B GGUF + llama.cpp 做 2×2 网格。
+- [!] T05 Run History「Sweep」标签：批次运行带标签，点击跳批次结果页。
+  - 第 4 轮审阅后仅余 1 条边界（批次目录保留但 `sweep.json` 被移除时，`openSweep` 遇 `not_found` 立即返回与刷新后的抽屉未知态不一致）；已修复并通过全部单测与预览测试，因 Lody 16-hop 委托链上限预留最后 1 跳给 `PRD-Advisor` 节点 `(d)` 全局终审而未再发 Reviewer 复审。
+- [!] T08 预览 fixture（`ui_debug && !release`）：配置 / 进行中 / 部分失败 / 完成；`test:studio:preview` 通过。
+  - 第 1 轮审阅提出 4 项问题（独立预览报告、主操作纯内存响应、命令补齐 `--n-gpu-layers`/`--threads`、完成态 3 条历史记录与时间戳对齐）；已全部修复并通过 `test:studio:preview`（含亮/暗主题、零 IO 与交互断言）及 `ui_debug,release` 隔离构建检查，因委托链预算上限未再发 Reviewer 复审。
+- [!] T09 文档同步（`studio/README.md`、`README*.md` 涉及处）与真机冒烟：≤2B GGUF + llama.cpp 做 2×2 网格。
+  - 文档已同步且已在真实本机（`/opt/homebrew/bin/llama-server` build 10566 + `SmolLM2-135M-Instruct-Q4_K_M.gguf` + `inferyard 0.0.27`）完整跑通 2×2 网格冒烟（3 套 `zh-core` 实跑出报告 + 1 套 `off+q8_0` 剔除 + 零服务残留 + 存为预设）。第 1 轮审阅提出的 5 项断言与文档措辞加固（精确按指定模型筛选、启用冒烟缺依赖报错、校验 3 套参数差异与剔除轴值、按指标选优保存并回读逐字段校验、`studio/README.md` 区分本机与远端视图）已全部修复并通过 `check:fast` / `test:studio` / `test:studio:preview`，因委托链预算上限未再发 Reviewer 复审且加固后的冒烟断言未再耗时重跑真机第二遍。

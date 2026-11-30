@@ -81,13 +81,14 @@ func (s *viewState) openSweep(id string) {
 	s.benchFlowOpen = false
 	s.benchmarksTab = benchmarksTabTasks
 	if s.service != nil && s.preview == nil {
+		_, wasCached := s.findSweepRecord(id)
 		if rec, apiErr := s.service.LoadSweep(id); apiErr == nil {
 			r.loadError = nil
 			s.upsertSweepRecord(rec)
 		} else {
 			r.loadError = apiErr
 			s.removeSweepRecord(id)
-			if apiErr != nil && apiErr.Code != "not_found" {
+			if wasCached || (apiErr != nil && apiErr.Code != "not_found") {
 				s.sweepsPartial = true
 			}
 		}
@@ -264,7 +265,23 @@ func (s *viewState) saveSweepItemAsPreset(rec core.SweepRecord, it core.SweepIte
 
 // cancelSweep invokes CancelSweep independently of s.work so it works even while StartSweep/ContinueSweep holds s.busy.
 func (s *viewState) cancelSweep(id string) {
-	if s.service == nil || id == "" {
+	if id == "" {
+		return
+	}
+	if s.preview != nil {
+		if rec, ok := s.findSweepRecord(id); ok {
+			rec.State = core.SweepStateCancelled
+			for i := range rec.Items {
+				if rec.Items[i].Status == core.SweepItemPending || rec.Items[i].Status == core.SweepItemRunning {
+					rec.Items[i].Status = core.SweepItemSkipped
+				}
+			}
+			s.upsertSweepRecord(rec)
+			s.enqueueStatusToast(l10n.TR("sweep.toast.cancelling"))
+		}
+		return
+	}
+	if s.service == nil {
 		return
 	}
 	r := s.sweepResultUI()
@@ -309,7 +326,28 @@ func (s *viewState) cancelSweep(id string) {
 }
 
 func (s *viewState) continueSweep(id string, stopRunning bool) {
-	if s.service == nil || id == "" || s.busy {
+	if id == "" || s.busy {
+		return
+	}
+	if s.preview != nil {
+		if rec, ok := s.findSweepRecord(id); ok && rec.State == core.SweepStateInterrupted {
+			rec.State = core.SweepStateRunning
+			for i := range rec.Items {
+				if rec.Items[i].Status == core.SweepItemPending {
+					rec.Items[i].Status = core.SweepItemRunning
+					break
+				}
+			}
+			r := s.sweepResultUI()
+			r.continueConfirmID = ""
+			r.continueConfirmServices = nil
+			s.upsertSweepRecord(rec)
+			s.openSweep(rec.ID)
+			s.enqueueStatusToast(l10n.TR("sweep.toast.continued"))
+		}
+		return
+	}
+	if s.service == nil {
 		return
 	}
 	r := s.sweepResultUI()
