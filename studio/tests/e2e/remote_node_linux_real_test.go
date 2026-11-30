@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -143,8 +144,8 @@ func (r *linuxRealRun) pair(port string) {
 		r.fatal("no pairing request within %s", timeout)
 	}
 	r.record("pairing_request", request)
-	if !strings.HasPrefix(request.Platform, "linux/") {
-		r.fatal("pairing request from %s (%s), want a linux node", request.Hostname, request.Platform)
+	if request.Platform != "linux/amd64" {
+		r.fatal("pairing request from %s (%s), want linux/amd64", request.Hostname, request.Platform)
 	}
 	creds, apiErr := r.svc.DecideNodePairing(remote.PairingDecision{
 		RequestID: request.RequestID, Option: remote.PairingApprove, DisplayName: "Linux-Real-E2E",
@@ -156,6 +157,9 @@ func (r *linuxRealRun) pair(port string) {
 	for time.Now().Before(deadline) {
 		if snap, err := r.svc.Node(r.nodeID); err == nil && snap.Online {
 			r.record("node_record", snap.Record)
+			if snap.Record.Platform != "linux/amd64" {
+				r.fatal("node platform %q, want linux/amd64", snap.Record.Platform)
+			}
 			return
 		}
 		time.Sleep(200 * time.Millisecond)
@@ -207,7 +211,7 @@ func (r *linuxRealRun) installEngines() {
 					continue
 				}
 				installable++
-				results[family.ID+"/"+build.ID] = r.installEngine(family, release, build, platform)
+				results[family.ID+"/"+release.ID+"/"+build.ID] = r.installEngine(family, release, build, platform)
 			}
 		}
 		results[family.ID+"/catalog"] = builds
@@ -268,11 +272,13 @@ func (r *linuxRealRun) installEngine(family core.EngineFamilyCatalog, release co
 }
 
 func (r *linuxRealRun) engineRegistered(outPath string) string {
-	if strings.TrimSpace(outPath) == "" {
+	clean := strings.TrimRight(strings.TrimSpace(outPath), "/")
+	if clean == "" {
 		return ""
 	}
-	for _, engine := range r.recordAssets("assets_after_" + filepath.Base(outPath)).Engines {
-		if strings.HasPrefix(engine.Path, outPath) || strings.HasPrefix(engine.DeletePath, outPath) {
+	within := func(p string) bool { return p == clean || strings.HasPrefix(p, clean+"/") }
+	for _, engine := range r.recordAssets("assets_after_" + path.Base(clean)).Engines {
+		if within(engine.Path) || within(engine.DeletePath) {
 			return engine.Name
 		}
 	}
