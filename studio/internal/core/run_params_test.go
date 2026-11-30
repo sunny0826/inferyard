@@ -117,3 +117,63 @@ func TestRunParamsFieldsOverrideLeftoverFlags(t *testing.T) {
 		t.Fatalf("launch args %q", got)
 	}
 }
+
+func TestParseRunParamsUsesLastOccurrencePerFlagGroup(t *testing.T) {
+	layers := 32
+	cases := []struct {
+		family, in string
+		gpu        *int
+	}{
+		{"llama-cpp", "-fa on -fa off", nil},
+		{"llama-cpp", "-fa", nil},
+		{"llama-cpp", "-fa -fa off", nil},
+		{"llama-cpp", "-fa off -fa", nil},
+		{"llama-cpp", "-fa on --flash-attn=", nil},
+		{"llama-cpp", "-ctk q8_0 -ctv q8_0 -ctk", nil},
+		{"llama-cpp", "-np --foo -np 4", nil},
+		{"llama-cpp", "-ngl=", &layers},
+		{"llama-cpp", "-ngl 20 --n-gpu-layers=", nil},
+		{"vllm", "--max-num-seqs 64 --max-num-seqs=", nil},
+		{"vllm", "--max-num-seqs 64 --max-num-seqs", nil},
+		{"vllm", "-tp 2 --tensor-parallel-size 8", nil},
+	}
+	for _, c := range cases {
+		req := StandaloneStartRequest{ContextSize: 4096, GPULayers: c.gpu, ExtraArgs: strings.Fields(c.in)}
+		before := applyStandaloneArgs(Startup{Family: c.family}, req).Args
+		for name, parse := range map[string]func(string, StandaloneStartRequest) RunParams{"loose": ParseRunParams, "drawer": ParseDrawerRunParams} {
+			if name == "drawer" && c.in == "-fa" {
+				continue
+			}
+			after := applyStandaloneArgs(Startup{Family: c.family}, parse(c.family, req).Apply(c.family, req)).Args
+			if !slices.Equal(before, after) {
+				t.Errorf("%s %s %q: launch %v became %v", name, c.family, c.in, before, after)
+			}
+		}
+	}
+	p := ParseRunParams("llama-cpp", StandaloneStartRequest{ExtraArgs: strings.Fields("-fa on -fa off")})
+	if p.FlashAttn != "off" || len(p.ExtraArgs) != 0 {
+		t.Fatalf("last -fa should win and consume the group: %+v", p)
+	}
+	if bare := ParseDrawerRunParams("llama-cpp", StandaloneStartRequest{ExtraArgs: []string{"-fa"}}); bare.FlashAttn != "on" {
+		t.Fatalf("drawer keeps lifting a lone bare -fa: %+v", bare)
+	}
+	d := ParseDrawerRunParams("llama-cpp", StandaloneStartRequest{ExtraArgs: strings.Fields("-fa on -fa off")})
+	if d.FlashAttn != "" || strings.Join(d.ExtraArgs, " ") != "-fa on -fa off" {
+		t.Fatalf("drawer must keep a group it cannot show: %+v", d)
+	}
+}
+
+func TestWithTierStripsTierOwnedLeftovers(t *testing.T) {
+	req := StandaloneStartRequest{ContextSize: 4096, ExtraArgs: strings.Fields("-ctk q4_0 --keep")}
+	p := ParseRunParams("llama-cpp", req).WithTier("llama-cpp", RunParamsTierBalanced)
+	if got := strings.Join(p.Apply("llama-cpp", req).ExtraArgs, " "); got != "--keep" {
+		t.Fatalf("balanced kept %q", got)
+	}
+	vreq := StandaloneStartRequest{ContextSize: 4096, ExtraArgs: strings.Fields("-tp 3 --max-num-seqs")}
+	if got := strings.Join(ParseRunParams("vllm", vreq).WithTier("vllm", RunParamsTierMemory).Apply("vllm", vreq).ExtraArgs, " "); got != "--gpu-memory-utilization 0.85 --tensor-parallel-size 3 --kv-cache-dtype fp8 --max-num-seqs 16" {
+		t.Fatalf("memory tier vllm %q", got)
+	}
+	if got := strings.Join(ParseRunParams("vllm", vreq).WithTier("vllm", RunParamsTierBalanced).Apply("vllm", vreq).ExtraArgs, " "); got != "" {
+		t.Fatalf("balanced tier vllm %q", got)
+	}
+}

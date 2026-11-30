@@ -29,16 +29,29 @@ type RunParams struct {
 	ExtraArgs      []string `json:"extra_args,omitempty"`
 }
 
-type runParamFlag struct {
-	names []string
-	field func(*RunParams) *string
+type runParamSpec struct {
+	key     string
+	names   []string
+	boolean bool
+	field   func(*RunParams) *string
 }
 
 var (
 	gpuLayerFlagNames = []string{"--n-gpu-layers", "-ngl", "--gpu-layers"}
 	threadFlagNames   = []string{"--threads", "-t"}
-	cacheKFlagNames   = []string{"-ctk", "--cache-type-k"}
-	cacheVFlagNames   = []string{"-ctv", "--cache-type-v"}
+	flashAttnSpec     = runParamSpec{"-fa", []string{"-fa", "--flash-attn"}, true, func(p *RunParams) *string { return &p.FlashAttn }}
+	parallelSpec      = runParamSpec{"-np", []string{"-np", "--parallel"}, false, func(p *RunParams) *string { return &p.ParallelSlots }}
+	cacheKSpec        = runParamSpec{"-ctk", []string{"-ctk", "--cache-type-k"}, false, nil}
+	cacheVSpec        = runParamSpec{"-ctv", []string{"-ctv", "--cache-type-v"}, false, nil}
+	gpuLayerSpec      = runParamSpec{"-ngl", gpuLayerFlagNames, false, nil}
+	threadSpec        = runParamSpec{"-t", threadFlagNames, false, nil}
+	vllmSpecs         = []runParamSpec{
+		{"--gpu-memory-utilization", []string{"--gpu-memory-utilization"}, false, func(p *RunParams) *string { return &p.GPUMemoryUtil }},
+		{"--tensor-parallel-size", []string{"--tensor-parallel-size", "-tp"}, false, func(p *RunParams) *string { return &p.TensorParallel }},
+		{"--kv-cache-dtype", []string{"--kv-cache-dtype"}, false, func(p *RunParams) *string { return &p.KVCacheDtype }},
+		{"--max-num-seqs", []string{"--max-num-seqs"}, false, func(p *RunParams) *string { return &p.MaxNumSeqs }},
+	}
+	mlxSpecs = []runParamSpec{{"--max-tokens", []string{"--max-tokens"}, false, func(p *RunParams) *string { return &p.MaxTokens }}}
 )
 
 var drawerRunParamValues = map[string][]string{
@@ -52,122 +65,121 @@ var drawerRunParamValues = map[string][]string{
 	"-fa":                      {"on"},
 }
 
-func runParamFlagsForFamily(family string) []runParamFlag {
-	switch family {
-	case "vllm":
-		return []runParamFlag{
-			{[]string{"--gpu-memory-utilization"}, func(p *RunParams) *string { return &p.GPUMemoryUtil }},
-			{[]string{"--tensor-parallel-size", "-tp"}, func(p *RunParams) *string { return &p.TensorParallel }},
-			{[]string{"--kv-cache-dtype"}, func(p *RunParams) *string { return &p.KVCacheDtype }},
-			{[]string{"--max-num-seqs"}, func(p *RunParams) *string { return &p.MaxNumSeqs }},
-		}
-	case "mlx-lm":
-		return []runParamFlag{{[]string{"--max-tokens"}, func(p *RunParams) *string { return &p.MaxTokens }}}
-	case "", "llama-cpp":
-		return []runParamFlag{
-			{[]string{"-fa", "--flash-attn"}, func(p *RunParams) *string { return &p.FlashAttn }},
-			{[]string{"-np", "--parallel"}, func(p *RunParams) *string { return &p.ParallelSlots }},
-		}
+func isLlamaFamily(family string) bool { return family == "" || family == "llama-cpp" }
+
+func runParamSpecsForFamily(family string) []runParamSpec {
+	switch {
+	case isLlamaFamily(family):
+		return []runParamSpec{flashAttnSpec, cacheKSpec, cacheVSpec, parallelSpec, gpuLayerSpec, threadSpec}
+	case family == "vllm":
+		return vllmSpecs
+	case family == "mlx-lm":
+		return mlxSpecs
 	}
 	return nil
 }
 
-func isLlamaFamily(family string) bool { return family == "" || family == "llama-cpp" }
-
 // ParseRunParams lifts every managed flag of the family regardless of value.
 func ParseRunParams(family string, req StandaloneStartRequest) RunParams {
-	return parseRunParams(family, req, func(string, string) bool { return true })
+	return parseRunParams(family, req, false, func(string, string) bool { return true })
 }
 
 // ParseDrawerRunParams lifts only values the service drawer controls can show.
 func ParseDrawerRunParams(family string, req StandaloneStartRequest) RunParams {
-	return parseRunParams(family, req, func(flag, value string) bool {
+	return parseRunParams(family, req, true, func(flag, value string) bool {
 		return slices.Contains(drawerRunParamValues[flag], value)
 	})
 }
 
-func parseRunParams(family string, req StandaloneStartRequest, allow func(flag, value string) bool) RunParams {
+type runParamSpan struct {
+	start, end  int
+	val         string
+	valid, bare bool
+}
+
+func collectRunParamSpans(extra []string, specs []runParamSpec) map[string][]runParamSpan {
+	out := map[string][]runParamSpan{}
+	for i := 0; i < len(extra); i++ {
+		tok := extra[i]
+		flagName, val, hasEq := strings.Cut(tok, "=")
+		for _, spec := range specs {
+			if !slices.Contains(spec.names, flagName) {
+				continue
+			}
+			switch {
+			case hasEq:
+				out[spec.key] = append(out[spec.key], runParamSpan{i, i, val, true, false})
+			case i+1 < len(extra) && isExtraValueToken(extra[i+1]):
+				out[spec.key] = append(out[spec.key], runParamSpan{i, i + 1, extra[i+1], true, false})
+				i++
+			case spec.boolean:
+				out[spec.key] = append(out[spec.key], runParamSpan{i, i, "on", true, true})
+			default:
+				out[spec.key] = append(out[spec.key], runParamSpan{i, i, "", false, false})
+			}
+			break
+		}
+	}
+	return out
+}
+
+// effectiveRunParamValue returns the group's last value; bare flags mixed with valued ones stay put.
+func effectiveRunParamValue(spans []runParamSpan) (string, bool) {
+	if len(spans) == 0 {
+		return "", false
+	}
+	for _, sp := range spans {
+		if !sp.valid || sp.bare != spans[0].bare {
+			return "", false
+		}
+	}
+	last := spans[len(spans)-1].val
+	return last, last != ""
+}
+
+func parseRunParams(family string, req StandaloneStartRequest, liftBare bool, allow func(flag, value string) bool) RunParams {
 	p := RunParams{ContextSize: req.ContextSize, GPULayers: cloneIntPtr(req.GPULayers), Threads: cloneIntPtr(req.Threads)}
 	extra := req.ExtraArgs
 	consumed := make([]bool, len(extra))
-	valueAt := func(i int, names []string) (string, int, bool) {
-		tok := extra[i]
-		for _, n := range names {
-			if tok == n && i+1 < len(extra) && isExtraValueToken(extra[i+1]) {
-				return extra[i+1], i + 1, true
-			}
-			if v, ok := strings.CutPrefix(tok, n+"="); ok {
-				return v, i, true
+	consume := func(spans []runParamSpan) {
+		for _, sp := range spans {
+			for k := sp.start; k <= sp.end; k++ {
+				consumed[k] = true
 			}
 		}
-		return "", i, false
 	}
-	mark := func(from, to int) {
-		for k := from; k <= to; k++ {
-			consumed[k] = true
-		}
-	}
-	liftInt := func(i int, names []string, minValue int, dst **int) (int, bool) {
-		v, next, ok := valueAt(i, names)
-		if !ok {
-			return i, false
-		}
-		if n, err := strconv.Atoi(v); err == nil && n >= minValue && allow(names[0], v) {
+	specs := runParamSpecsForFamily(family)
+	spans := collectRunParamSpans(extra, specs)
+	liftInt := func(spec runParamSpec, minValue int, dst **int) {
+		v, ok := effectiveRunParamValue(spans[spec.key])
+		if n, err := strconv.Atoi(v); ok && err == nil && n >= minValue && allow(spec.key, v) {
 			*dst = &n
-			mark(i, next)
-		}
-		return next, true
-	}
-	type span struct {
-		start, end int
-		val        string
-	}
-	var ctk, ctv []span
-	flags := runParamFlagsForFamily(family)
-	for i := 0; i < len(extra); i++ {
-		tok := extra[i]
-		if isLlamaFamily(family) {
-			if (tok == "-fa" || tok == "--flash-attn") && (i+1 >= len(extra) || !isExtraValueToken(extra[i+1])) {
-				if allow("-fa", "on") {
-					p.FlashAttn = "on"
-					mark(i, i)
-				}
-				continue
-			}
-			if v, next, ok := valueAt(i, cacheKFlagNames); ok {
-				ctk = append(ctk, span{i, next, v})
-				i = next
-				continue
-			}
-			if v, next, ok := valueAt(i, cacheVFlagNames); ok {
-				ctv = append(ctv, span{i, next, v})
-				i = next
-				continue
-			}
-			if next, ok := liftInt(i, gpuLayerFlagNames, -1, &p.GPULayers); ok {
-				i = next
-				continue
-			}
-			if next, ok := liftInt(i, threadFlagNames, 1, &p.Threads); ok {
-				i = next
-				continue
-			}
-		}
-		for _, f := range flags {
-			if v, next, ok := valueAt(i, f.names); ok {
-				if v != "" && allow(f.names[0], v) {
-					*f.field(&p) = v
-					mark(i, next)
-				}
-				i = next
-				break
-			}
+			consume(spans[spec.key])
 		}
 	}
-	if len(ctk) == 1 && len(ctv) == 1 && ctk[0].val != "" && ctk[0].val == ctv[0].val && allow("-ctk", ctk[0].val) {
-		p.KVCacheType = ctk[0].val
-		mark(ctk[0].start, ctk[0].end)
-		mark(ctv[0].start, ctv[0].end)
+	for _, spec := range specs {
+		if spec.field == nil {
+			continue
+		}
+		group := spans[spec.key]
+		if len(group) > 0 && group[0].bare && !liftBare {
+			continue
+		}
+		if v, ok := effectiveRunParamValue(group); ok && allow(spec.key, v) {
+			*spec.field(&p) = v
+			consume(group)
+		}
+	}
+	if isLlamaFamily(family) {
+		k, kok := effectiveRunParamValue(spans[cacheKSpec.key])
+		v, vok := effectiveRunParamValue(spans[cacheVSpec.key])
+		if kok && vok && k == v && allow(cacheKSpec.key, k) {
+			p.KVCacheType = k
+			consume(spans[cacheKSpec.key])
+			consume(spans[cacheVSpec.key])
+		}
+		liftInt(gpuLayerSpec, -1, &p.GPULayers)
+		liftInt(threadSpec, 1, &p.Threads)
 	}
 	for i, tok := range extra {
 		if !consumed[i] {
@@ -177,50 +189,61 @@ func parseRunParams(family string, req StandaloneStartRequest, allow func(flag, 
 	return p
 }
 
-func stripFlags(tokens, names []string) []string {
+// StripTierManagedArgs drops the flags a tier owns; balanced also owns vLLM tensor parallelism.
+func StripTierManagedArgs(family, tier string, args []string) []string {
+	var names []string
+	switch {
+	case isLlamaFamily(family):
+		for _, spec := range []runParamSpec{flashAttnSpec, cacheKSpec, cacheVSpec, parallelSpec} {
+			names = append(names, spec.names...)
+		}
+	case family == "vllm":
+		for _, spec := range vllmSpecs {
+			if spec.key != "--tensor-parallel-size" || tier == RunParamsTierBalanced {
+				names = append(names, spec.names...)
+			}
+		}
+	case family == "mlx-lm":
+		names = mlxSpecs[0].names
+	}
 	var out []string
-	for i := 0; i < len(tokens); i++ {
-		tok := tokens[i]
+	for i := 0; i < len(args); i++ {
+		tok := args[i]
 		flagName, _, _ := strings.Cut(tok, "=")
 		if !slices.Contains(names, flagName) {
 			out = append(out, tok)
 			continue
 		}
-		if tok == flagName && i+1 < len(tokens) && isExtraValueToken(tokens[i+1]) {
+		if tok == flagName && i+1 < len(args) && isExtraValueToken(args[i+1]) {
 			i++
 		}
 	}
 	return out
 }
 
-// ComposeExtraArgs renders set fields first, dropping same-name leftovers so the field wins.
+// ComposeExtraArgs renders set fields first; unmanaged tokens follow and keep engine last-wins priority.
 func (p RunParams) ComposeExtraArgs(family string) []string {
-	var out, managed []string
-	set := func(f runParamFlag) {
-		if v := *f.field(&p); v != "" {
-			out = append(out, f.names[0], v)
-			managed = append(managed, f.names...)
+	var out []string
+	set := func(spec runParamSpec) {
+		if v := *spec.field(&p); v != "" {
+			out = append(out, spec.names[0], v)
 		}
 	}
-	flags := runParamFlagsForFamily(family)
-	if isLlamaFamily(family) {
-		if p.GPULayers != nil {
-			managed = append(managed, gpuLayerFlagNames...)
-		}
-		if p.Threads != nil {
-			managed = append(managed, threadFlagNames...)
-		}
-		set(flags[0])
+	switch {
+	case isLlamaFamily(family):
+		set(flashAttnSpec)
 		if p.KVCacheType != "" {
 			out = append(out, "-ctk", p.KVCacheType, "-ctv", p.KVCacheType)
-			managed = append(append(managed, cacheKFlagNames...), cacheVFlagNames...)
 		}
-		flags = flags[1:]
+		set(parallelSpec)
+	case family == "vllm":
+		for _, spec := range vllmSpecs {
+			set(spec)
+		}
+	case family == "mlx-lm":
+		set(mlxSpecs[0])
 	}
-	for _, f := range flags {
-		set(f)
-	}
-	return append(out, stripFlags(p.ExtraArgs, managed)...)
+	return append(out, p.ExtraArgs...)
 }
 
 // Apply writes the params onto base, keeping its identity, port and LAN fields.
@@ -234,7 +257,7 @@ func (p RunParams) Apply(family string, base StandaloneStartRequest) StandaloneS
 
 // WithTier resets tuning fields to the tier; context, unmanaged args and non-balanced vLLM TP stay.
 func (p RunParams) WithTier(family, tier string) RunParams {
-	out := RunParams{ContextSize: p.ContextSize, GPULayers: p.GPULayers, Threads: p.Threads, ExtraArgs: p.ExtraArgs}
+	out := RunParams{ContextSize: p.ContextSize, GPULayers: p.GPULayers, Threads: p.Threads, ExtraArgs: StripTierManagedArgs(family, tier, p.ExtraArgs)}
 	if family == "vllm" && (tier == RunParamsTierMemory || tier == RunParamsTierThroughput) {
 		out.TensorParallel = p.TensorParallel
 	}

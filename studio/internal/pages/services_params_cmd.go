@@ -74,32 +74,9 @@ func stripTierManagedExtraArgs(family, tier, rawExtra string) string {
 	if !ok || len(tokens) == 0 {
 		return rawExtra
 	}
-	var managed []string
-	switch family {
-	case "", "llama-cpp":
-		managed = []string{"-fa", "--flash-attn", "-ctk", "--cache-type-k", "-ctv", "--cache-type-v", "-np", "--parallel"}
-	case "vllm":
-		managed = []string{"--gpu-memory-utilization", "--kv-cache-dtype", "--max-num-seqs"}
-		if tier == serviceParamsTierBalanced {
-			managed = append(managed, "--tensor-parallel-size", "-tp")
-		}
-	case "mlx-lm":
-		managed = []string{"--max-tokens"}
-	}
-	if len(managed) == 0 {
+	kept := core.StripTierManagedArgs(family, tier, tokens)
+	if slices.Equal(kept, tokens) {
 		return rawExtra
-	}
-	var kept []string
-	for i := 0; i < len(tokens); i++ {
-		tok := tokens[i]
-		flagName, hasVal, _ := strings.Cut(tok, "=")
-		if slices.Contains(managed, flagName) {
-			if tok == flagName && hasVal == "" && i+1 < len(tokens) && (!strings.HasPrefix(tokens[i+1], "-") || (len(tokens[i+1]) >= 2 && tokens[i+1][1] >= '0' && tokens[i+1][1] <= '9')) {
-				i++
-			}
-			continue
-		}
-		kept = append(kept, tok)
 	}
 	return joinExtraArgs(kept)
 }
