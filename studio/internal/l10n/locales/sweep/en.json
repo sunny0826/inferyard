@@ -60,6 +60,7 @@
   "sweep.fixed.readonly_badge": "Fixed to base",
   "sweep.history.badge": "Sweep",
   "sweep.history.mode": "Sweep · {id}",
+  "sweep.history.mode_ambiguous": "Unknown (ambiguous run ID)",
   "sweep.history.mode_unknown": "Unknown (batch records unavailable)",
   "sweep.history.open_batch": "View Sweep Batch",
   "sweep.hw.apple_silicon": "Apple Silicon",

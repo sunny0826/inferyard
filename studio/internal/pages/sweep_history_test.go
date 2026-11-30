@@ -98,6 +98,17 @@ func TestSweepHistoryLookupSearchAndNavigation(t *testing.T) {
 	if sid, ambiguous := s.sweepAttributionForRun(movedAmbiguousRun); sid != "" || !ambiguous {
 		t.Fatalf("movedAmbiguousRun attribution = (%q, %v), want ('', true)", sid, ambiguous)
 	}
+	// When sweepsPartial is true (another batch was corrupt), RunID fallback must NOT misattribute to another batch.
+	s.sweeps = []core.SweepRecord{rec}
+	s.sweepsPartial = true
+	if got := s.findSweepIDForRun(olderPathRun); got != "" {
+		t.Fatalf("partial index misattributed olderPathRun via RunID fallback to %q", got)
+	}
+	if got := s.findSweepIDForRun(sweepRun); got != rec.ID {
+		t.Fatalf("exact path match should still work under sweepsPartial: got %q", got)
+	}
+	s.sweeps = []core.SweepRecord{rec, older}
+	s.sweepsPartial = false
 
 	// Remote node view never misattributes local sweeps to remote runs.
 	s.nodes.snapshots = []core.NodeSnapshot{

@@ -87,6 +87,9 @@ func (s *viewState) openSweep(id string) {
 		} else {
 			r.loadError = apiErr
 			s.removeSweepRecord(id)
+			if apiErr != nil && apiErr.Code != "not_found" {
+				s.sweepsPartial = true
+			}
 		}
 	}
 }

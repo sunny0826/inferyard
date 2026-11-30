@@ -43,6 +43,7 @@ func (idx sweepUniqueIndex) get(key string) string {
 }
 
 type sweepRunLookup struct {
+	partial      bool
 	byPath       sweepUniqueIndex
 	byRunID      sweepUniqueIndex
 	byTaskID     sweepUniqueIndex
@@ -50,7 +51,7 @@ type sweepRunLookup struct {
 }
 
 func (s *viewState) buildSweepRunLookup() sweepRunLookup {
-	lookup := sweepRunLookup{}
+	lookup := sweepRunLookup{partial: s.sweepsPartial || s.sweepsError != nil}
 	if s.remoteView() || len(s.sweeps) == 0 {
 		return lookup
 	}
@@ -81,6 +82,9 @@ func (l sweepRunLookup) sweepAttributionForRun(r core.RunSummary) (string, bool)
 	if id := l.byPath.get(cleanMatchPath(r.Path)); id != "" {
 		return id, false
 	}
+	if l.partial {
+		return "", false
+	}
 	rid := strings.TrimSpace(r.RunId)
 	if rid != "" && l.byRunID.ambiguous[rid] {
 		return "", true
@@ -97,8 +101,10 @@ func (l sweepRunLookup) sweepIDForTask(task core.RunTask) string {
 	if id := l.byPath.get(cleanMatchPath(emptyText(task.RunPath))); id != "" {
 		return id
 	}
-	if id := l.byRunID.get(strings.TrimSpace(emptyText(task.RunId))); id != "" {
-		return id
+	if !l.partial {
+		if id := l.byRunID.get(strings.TrimSpace(emptyText(task.RunId))); id != "" {
+			return id
+		}
 	}
 	return l.byTaskID.get(strings.TrimSpace(task.TaskId))
 }
@@ -119,10 +125,10 @@ func (l sweepRunLookup) sweepIDForReport(rep core.ReportSummary) string {
 		if i < len(rep.RunPaths) {
 			id = l.byPath.get(cleanMatchPath(emptyText(rep.RunPaths[i])))
 		}
-		if id == "" && i < len(rep.RunIds) {
+		if id == "" && !l.partial && i < len(rep.RunIds) {
 			id = l.byRunID.get(strings.TrimSpace(rep.RunIds[i]))
 		}
-		if id == "" && i < len(rep.RunSummaries) {
+		if id == "" && !l.partial && i < len(rep.RunSummaries) {
 			id = l.byRunID.get(strings.TrimSpace(rep.RunSummaries[i].RunID))
 		}
 		if id == "" {
