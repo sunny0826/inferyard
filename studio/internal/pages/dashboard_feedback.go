@@ -10,6 +10,14 @@ import (
 )
 
 var knownErrorKeys = map[string]string{
+	"sweep_too_large":                                      "sweep.err.too_large",
+	"sweep_engine_unsupported":                             "sweep.err.engine_unsupported",
+	"sweep_nothing_to_run":                                 "sweep.err.nothing_to_run",
+	"sweep_corrupt":                                        "sweep.err.corrupt",
+	"device_check_timeout":                                 "sweep.err.device_check_timeout",
+	"device_check_unavailable":                             "sweep.err.device_check_unavailable",
+	"run_stop_timeout":                                     "sweep.err.run_stop_timeout",
+	"run_unreadable":                                       "sweep.err.run_unreadable",
 	"candidate_description_invalid":                        "err.candidate_description_invalid",
 	"candidate_endpoint_mismatch":                          "err.candidate_endpoint_mismatch",
 	"service_identity_unavailable":                         "err.service_identity_unavailable",

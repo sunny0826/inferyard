@@ -161,6 +161,7 @@ type viewState struct {
 	settingsViewState
 	nodes                                                                                                   nodeViewState
 	speed                                                                                                   *speedWorkspace
+	sweep                                                                                                   *sweepLauncher
 	preview                                                                                                 previewMode
 	lastEngineVerification                                                                                  time.Time
 	engineVerifyPending, skipAutoModelAdopt                                                                 bool

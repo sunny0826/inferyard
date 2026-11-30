@@ -98,7 +98,7 @@ func (w *viewState) candidateFields(c *ui.Context) {
 	}
 
 	meta := w.modelMetadata(w.model)
-	speedSelected := w.speed != nil && w.speed.selected
+	speedSelected := w.speed != nil && (w.speed.selected || w.speed.sweep)
 	summary := ""
 	if !speedSelected {
 		summary = launchSummaryLine(w)
@@ -121,7 +121,7 @@ func (w *viewState) candidateFields(c *ui.Context) {
 		})
 	}
 
-	if w.speedSelection(c) {
+	if w.speedSelection(c) || w.sweepSelection(c) {
 		return
 	}
 	w.bundleSelection(c)

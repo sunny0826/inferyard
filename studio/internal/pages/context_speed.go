@@ -143,7 +143,7 @@ func (r *speedTask) validCount() int {
 }
 
 type speedWorkspace struct {
-	selected                     bool
+	selected, sweep              bool
 	typeTab, typeTabSeen         int
 	context                      int
 	reading                      bool
@@ -159,12 +159,16 @@ func (s *viewState) speedTypeSwitch(c *ui.Context) bool {
 		return false
 	}
 	w := s.speed
-	if want := boolIndex(w.selected); w.typeTabSeen != want {
+	want := boolIndex(w.selected)
+	if w.sweep {
+		want = 2
+	}
+	if w.typeTabSeen != want {
 		w.typeTab, w.typeTabSeen = want, want
 	}
-	tabs := studioUnderlineTabs(c, &w.typeTab, tr(c, "speed.tab.standard"), tr(c, "speed.tab.context_speed"))
+	tabs := studioUnderlineTabs(c, &w.typeTab, tr(c, "speed.tab.standard"), tr(c, "speed.tab.context_speed"), tr(c, "sweep.tab"))
 	if tabs.List.Changed() {
-		w.selected, w.typeTabSeen = w.typeTab == 1, w.typeTab
+		w.selected, w.sweep, w.typeTabSeen = w.typeTab == 1, w.typeTab == 2, w.typeTab
 	}
 	return w.selected
 }

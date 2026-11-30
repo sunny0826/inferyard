@@ -99,7 +99,7 @@ func (s *viewState) newBenchmarkWithSelection(engine, model string) {
 	s.benchmarksTab = benchmarksTabTasks
 	s.historyDetailPath = ""
 	if s.speed != nil {
-		s.speed.selected = false
+		s.speed.selected, s.speed.sweep = false, false
 	}
 	if s.preview != nil {
 		s.preview.resetTask(model, engine)
