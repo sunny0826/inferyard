@@ -385,7 +385,10 @@ class NodeRPC:
         )
         code, result = execute(request)
         if code != 0:
-            raise RPCError("engine_install_failed", ",".join(result.limitations))
+            reason = ",".join(result.limitations) or "engine_install_failed"
+            details = result.details if isinstance(result.details, dict) else {}
+            cause = details.get("failure_cause")
+            raise RPCError(cause, reason) if cause else RPCError("engine_install_failed", reason)
         return asdict(result)
 
     def _managed_clean(self) -> dict:

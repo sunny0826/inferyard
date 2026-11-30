@@ -379,7 +379,11 @@ class NodeDownloadManager:
             if (
                 started
                 and not download.preserve_destination
-                and (not download.keep_partial or checksum_failed)
+                and (
+                    not download.keep_partial
+                    or checksum_failed
+                    or (download.stop.is_set() and download.record["kind"] == "engine")
+                )
                 and (not error or error["message"] != "output_exists")
                 and download.destination.is_dir()
             ):

@@ -23,6 +23,12 @@ func catalogEntries() []CatalogEntry {
 			Revision: "prism-b12232-f702476", Platform: "linux/amd64",
 		},
 		{
+			ID: "engine-linux-cuda-x64", Kind: CatalogEngine, Title: "llama-server",
+			Family: "llama-cpp", URL: catalogEngineBase + "llama-prism-b12232-f702476-bin-linux-cuda-12.8-x64.tar.gz",
+			Bytes: 227998718, SHA256: "5aeef1a6c543765a488920a771c4cde0931b95f4cb52dfa9aa3c7e0e106d329f",
+			Revision: "prism-b12232-f702476", Platform: "linux/amd64",
+		},
+		{
 			ID: "engine-linux-arm64", Kind: CatalogEngine, Title: "llama-server",
 			Family: "llama-cpp", URL: catalogEngineBase + "llama-prism-b12232-f702476-bin-ubuntu-arm64.tar.gz",
 			Bytes: 15091998, SHA256: "fd96b0a238c8efe51abfe1f27d025d83db80583761efa860c2ac3faab5f0b3de",

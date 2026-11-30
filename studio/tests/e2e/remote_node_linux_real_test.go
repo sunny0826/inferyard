@@ -254,6 +254,16 @@ func (r *linuxRealRun) installEngine(family core.EngineFamilyCatalog, release co
 			req.OutName = family.ID + "-" + release.ID + "-cpu"
 		}
 	}
+	dirName := req.OutName
+	if dirName == "" {
+		dirName = family.ID + "-" + release.ID
+	}
+	snap, _ := r.svc.Node(r.nodeID)
+	for _, engine := range core.ProjectNodeRegistry(snap).Engines {
+		if path.Base(strings.TrimRight(engine.DeletePath, "/")) == dirName {
+			return map[string]any{"reused": engine.Name, "path": engine.DeletePath}
+		}
+	}
 	started := time.Now()
 	task, apiErr := r.svc.StartNodeDownload(context.Background(), r.nodeID, req)
 	if apiErr != nil {

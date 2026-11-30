@@ -285,6 +285,23 @@ def test_managed_venv_install_failure_reports_uv_stderr(tmp_path: Path, monkeypa
     assert (failure.value.code, failure.value.message) == ("engine_install_failed", "No solution for vllm")
 
 
+def test_engine_prepare_failure_forwards_specific_cause(tmp_path: Path, monkeypatch):
+    from inferyard.application import engine_prepare
+    from inferyard.application.types import CommandResult
+
+    failed = CommandResult(
+        "engine prepare",
+        "error",
+        limitations=("engine_acquire_incomplete",),
+        details={"failure_stage": "download", "failure_cause": "rate_limited"},
+    )
+    monkeypatch.setattr(engine_prepare, "execute", lambda _request: (1, failed))
+    params = {"source_url": "https://github.com/o/r/releases/download/v1/llama.tar.gz"}
+    with pytest.raises(RPCError) as failure:
+        NodeRPC._install_engine(tmp_path / "engines" / "x", params, progress_stream=True)
+    assert (failure.value.code, failure.value.message) == ("rate_limited", "engine_acquire_incomplete")
+
+
 def test_upgrade_guards_reject_family_mismatch_and_non_upgrade_replace(tmp_path: Path):
     ws = tmp_path / "workspace"
     eng_dir = ws / "engines" / "mlx-lm-latest"

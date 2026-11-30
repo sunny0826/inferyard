@@ -124,7 +124,8 @@ def test_cancelling_stops_blocked_transfer_and_respects_resume(tmp_path, monkeyp
     asyncio.run(run())
 
 
-def test_cancelling_engine_install_leaves_no_partial_directory(tmp_path, monkeypatch):
+@pytest.mark.parametrize("resume", [False, True])
+def test_cancelling_engine_install_leaves_no_partial_directory(tmp_path, monkeypatch, resume):
     monkeypatch.setattr(download_manager, "_WORKER", BLOCKING_WORKER)
 
     async def run():
@@ -137,7 +138,7 @@ def test_cancelling_engine_install_leaves_no_partial_directory(tmp_path, monkeyp
         manager = download_manager.NodeDownloadManager(tmp_path, tmp_path / "workspace", sink)
         rpc = NodeRPC(tmp_path, None, None, downloads=manager)
         try:
-            task = await rpc.call("node.download_start", ENGINE)
+            task = await rpc.call("node.download_start", {**ENGINE, "resume": resume})
             await asyncio.wait_for(streaming.wait(), timeout=10)
             cancelled = await rpc.call("node.download_cancel", {"task_id": task["task_id"]})
             assert cancelled["state"] == "cancelled"
