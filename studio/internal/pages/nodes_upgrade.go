@@ -1,12 +1,15 @@
 package pages
 
 import (
+	"strings"
+
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/l10n"
 )
 
 var nodeUpgradeErrorKeys = map[string]string{
+	"method_not_found":              "nodes.upgrade.err.manual",
 	"run_active":                    "nodes.upgrade.err.busy",
 	"upgrade_in_progress":           "nodes.upgrade.err.in_progress",
 	"cli_upgrade_failed":            "nodes.upgrade.err.failed",
@@ -17,12 +20,16 @@ var nodeUpgradeErrorKeys = map[string]string{
 
 func nodeUpgradeAction(nodeID string) string { return "upgrade-node-" + nodeID }
 
+func (s *viewState) nodeUpgrading(node core.NodeSnapshot) bool {
+	return s.actionBusy(nodeUpgradeAction(node.Record.NodeID))
+}
+
 func (s *viewState) nodeUpgradeButton(c *ui.Context, node core.NodeSnapshot) {
-	if !node.Online || !s.nodeCLIOutdated(node) {
+	running := s.nodeUpgrading(node)
+	if node.Record.NodeID == core.LocalNodeID || !running && (!node.Online || !s.nodeCLIOutdated(node)) {
 		return
 	}
 	label := tr(c, "nodes.upgrade.action")
-	running := s.actionBusy(nodeUpgradeAction(node.Record.NodeID))
 	if running {
 		label = tr(c, "nodes.upgrade.running")
 	}
@@ -30,7 +37,7 @@ func (s *viewState) nodeUpgradeButton(c *ui.Context, node core.NodeSnapshot) {
 }
 
 func (s *viewState) upgradeRemoteNode(node core.NodeSnapshot) {
-	if !node.Online || s.busy || !s.nodeCLIOutdated(node) {
+	if node.Record.NodeID == core.LocalNodeID || !node.Online || s.busy || !s.nodeCLIOutdated(node) {
 		return
 	}
 	upgrade := s.nodes.upgradeNodeFn
@@ -57,7 +64,7 @@ func nodeUpgradeError(e *core.ApiError) *core.ApiError {
 		return e
 	}
 	out := *e
-	out.Message = l10n.TR(key)
+	out.Message = l10n.TRf(key, "version", strings.TrimPrefix(core.Version, "v"))
 	if e.Code == "cli_upgrade_failed" && e.Message != "" {
 		out.Message = l10n.TRf("nodes.lib.dl_error_detail", "reason", out.Message, "detail", e.Message)
 	}

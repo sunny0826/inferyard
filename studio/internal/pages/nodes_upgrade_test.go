@@ -2,6 +2,7 @@ package pages
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"inferyard/studio/internal/core"
@@ -24,6 +25,7 @@ func TestNodeUpgradeRunsOnlyForOutdatedOnlineNodes(t *testing.T) {
 	if !s.nodeCLIOutdated(node("a", "0.0.26", true)) || s.nodeCLIOutdated(node("b", "0.0.28", true)) {
 		t.Fatal("outdated check must compare versions, not inequality")
 	}
+	s.upgradeRemoteNode(node(core.LocalNodeID, "0.0.26", true))
 	s.upgradeRemoteNode(node("offline", "0.0.26", false))
 	s.upgradeRemoteNode(node("newer", "0.0.28", true))
 	if len(called) != 0 {
@@ -42,5 +44,15 @@ func TestNodeUpgradeErrorsAreLocalizedWithNodeDetail(t *testing.T) {
 	other := &core.ApiError{Code: "node_offline"}
 	if nodeUpgradeError(other) != other {
 		t.Fatal("unrelated errors pass through")
+	}
+}
+
+func TestNodeUpgradeExplainsManualStepForNodesWithoutTheRPC(t *testing.T) {
+	previous := core.Version
+	core.Version = "0.0.27"
+	t.Cleanup(func() { core.Version = previous })
+	got := nodeUpgradeError(&core.ApiError{Code: "method_not_found", Message: "node.cli_upgrade"})
+	if want := l10n.TRf("nodes.upgrade.err.manual", "version", "0.0.27"); got.Message != want || !strings.Contains(got.Message, "inferyard==0.0.27") {
+		t.Fatalf("manual upgrade message = %q", got.Message)
 	}
 }

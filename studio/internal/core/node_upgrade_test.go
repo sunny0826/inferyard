@@ -53,6 +53,7 @@ func TestUpgradeNodeSendsHubVersionAndWaitsForReconnect(t *testing.T) {
 				time.Sleep(30 * time.Millisecond)
 				upgraded := peer.info
 				upgraded.CLIVersion = "1.2.4"
+				setNodeResponse(peer, remote.MethodNodePing, map[string]any{"ok": true, "cli_version": "1.2.4"})
 				hub.events <- remote.HubEvent{Type: remote.HubEventPeerDisconnected, NodeID: "gpu"}
 				hub.events <- remote.HubEvent{Type: remote.HubEventPeerConnected, NodeID: "gpu", Peer: &upgraded}
 			}()
@@ -84,10 +85,24 @@ func TestUpgradeNodeReportsRejectionsAndUnchangedVersion(t *testing.T) {
 	}
 	setNodeRPCError(peer, remote.MethodNodeCLIUpgrade, nil)
 	setNodeResponse(peer, remote.MethodNodeCLIUpgrade, map[string]string{"state": "restarting"})
+	setNodeResponse(peer, remote.MethodNodePing, map[string]any{"ok": true, "cli_version": "1.2.3"})
+	upgraded := peer.info
+	upgraded.CLIVersion = "1.2.4"
+	hub.events <- remote.HubEvent{Type: remote.HubEventPeerConnected, NodeID: "gpu", Peer: &upgraded}
+	waitForRemoteNodeState(t, svc, "gpu", func(s NodeSnapshot) bool { return s.Record.CLIVersion == "1.2.4" })
+	withHubVersion(t, "1.2.5")
 	if _, e := svc.UpgradeNode(t.Context(), "gpu"); e == nil || e.Code != "node_upgrade_version_mismatch" {
-		t.Fatalf("unchanged version error = %v", e)
+		t.Fatalf("hello-only version must not count as upgraded: %v", e)
 	}
-	withHubVersion(t, "1.2.3")
+	hub.events <- remote.HubEvent{Type: remote.HubEventPeerDisconnected, NodeID: "gpu"}
+	waitForRemoteNodeState(t, svc, "gpu", func(s NodeSnapshot) bool { return !s.Online })
+	calls := len(peer.methodCalls(remote.MethodNodeCLIUpgrade))
+	if _, e := svc.UpgradeNode(t.Context(), "gpu"); e == nil || e.Code != "node_offline" || len(peer.methodCalls(remote.MethodNodeCLIUpgrade)) != calls {
+		t.Fatalf("offline node must fail before sending: %v", e)
+	}
+	hub.events <- remote.HubEvent{Type: remote.HubEventPeerConnected, NodeID: "gpu", Peer: &upgraded}
+	waitForRemoteNodeState(t, svc, "gpu", func(s NodeSnapshot) bool { return s.Online })
+	withHubVersion(t, "1.2.4")
 	if _, e := svc.UpgradeNode(t.Context(), "gpu"); e == nil || e.Code != "conflict" || e.Details["reason"] != "node_upgrade_not_needed" {
 		t.Fatalf("up-to-date node error = %v", e)
 	}

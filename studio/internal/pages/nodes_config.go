@@ -90,7 +90,7 @@ func (s *viewState) renderNodeConfigDrawer(c *ui.Context) {
 					})
 				})
 
-				if !isLocal && !node.Online {
+				if !isLocal && !node.Online && !s.nodeUpgrading(node) {
 					s.renderOfflineReconnectNotice(c)
 				}
 
