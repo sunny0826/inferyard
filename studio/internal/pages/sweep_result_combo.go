@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -33,6 +34,64 @@ func sweepItemParamSummary(rec core.SweepRecord, it core.SweepItem) string {
 		}
 	}
 	return strings.Join(parts, " · ")
+}
+
+// sweepItemFullConfig is the effective launch config: context plus every tunable value the request sets.
+func sweepItemFullConfig(rec core.SweepRecord, it core.SweepItem) string {
+	family := cmp.Or(it.Family, rec.Family)
+	p := core.ParseRunParams(family, it.Request)
+	parts := []string{sweepAxisLabel(core.SweepAxisContextSize) + ": " + formatContextTokens(it.Request.ContextSize)}
+	for _, field := range core.SweepAxesForFamily(family) {
+		v := ""
+		switch field {
+		case core.RunParamGPULayers:
+			if p.GPULayers != nil {
+				v = strconv.Itoa(*p.GPULayers)
+			}
+		case core.RunParamThreads:
+			if p.Threads != nil {
+				v = strconv.Itoa(*p.Threads)
+			}
+		case core.RunParamFlashAttn:
+			v = p.FlashAttn
+		case core.RunParamKVCacheType:
+			v = p.KVCacheType
+		case core.RunParamGPUMemoryUtil:
+			v = p.GPUMemoryUtil
+		case core.RunParamKVCacheDtype:
+			v = p.KVCacheDtype
+		}
+		if v != "" {
+			parts = append(parts, sweepAxisLabel(field)+": "+sweepValueSummary(field, v))
+		}
+	}
+	return strings.Join(parts, " · ")
+}
+
+// sweepRound1Order shows round 1 in ranking order once promotion is frozen, unranked rows after in plan order.
+func sweepRound1Order(rec core.SweepRecord, round1 []core.SweepItem) []core.SweepItem {
+	if rec.Combo.PromotedAt == "" {
+		return round1
+	}
+	r := core.RankSweepItems(round1, rec.SpeedFloorTPS, nil)
+	pos := map[int]int{}
+	for i, idx := range append(r.Qualified, r.BelowFloor...) {
+		pos[idx] = i + 1
+	}
+	out := slices.Clone(round1)
+	slices.SortStableFunc(out, func(a, b core.SweepItem) int {
+		pa, pb := pos[a.Index], pos[b.Index]
+		switch {
+		case pa == 0 && pb == 0:
+			return 0
+		case pa == 0:
+			return 1
+		case pb == 0:
+			return -1
+		}
+		return pa - pb
+	})
+	return out
 }
 
 func sweepItemCombo(it core.SweepItem) string { return it.Request.Engine + " · " + it.Request.Model }
@@ -87,9 +146,7 @@ func (s *viewState) renderSweepRecommendation(c *ui.Context, rec core.SweepRecor
 			ui.Text(c, sweepItemCombo(it)).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
 			inlineBadge(c, fmt.Sprintf("#%d", it.Index+1), stateSuccess, badgeOptions{Size: sizeSM, Style: badgeOutline})
 		})
-		if p := sweepItemParamSummary(rec, it); p != "" {
-			ui.Text(c, p).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
-		}
+		ui.Text(c, sweepItemFullConfig(rec, it)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
 		metrics := []string{
 			tr(c, "sweep.table.col.throughput") + " " + formatSweepOutputThroughput(it.Metrics),
 			tr(c, "sweep.table.col.pass_rate") + " " + formatSweepPassRate(it.Metrics),
@@ -119,6 +176,7 @@ func (s *viewState) renderSweepComboTables(c *ui.Context, rec core.SweepRecord) 
 			round2 = append(round2, it)
 		}
 	}
+	round1 = sweepRound1Order(rec, round1)
 	promoted := rec.Combo.Promoted
 	rank := func(it core.SweepItem) int {
 		if it.Parent == nil {

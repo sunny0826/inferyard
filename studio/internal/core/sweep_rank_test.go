@@ -7,7 +7,7 @@ import (
 
 func rankItem(idx int, passed int64, speed float64) SweepItem {
 	return SweepItem{SweepPlanItem: SweepPlanItem{Index: idx, Status: SweepItemDone},
-		Metrics: &ReportCompareMetrics{Passed: ptr(passed), DecodeTokensPerSecond: ptr(speed)}}
+		Metrics: &ReportCompareMetrics{Passed: ptr(passed), OutputTokensPerSecond: ptr(speed)}}
 }
 
 func withMemory(it SweepItem, gib float64) SweepItem {
@@ -40,7 +40,7 @@ func TestRankSweepItemsKeepsMissingMetricsOutOfRanking(t *testing.T) {
 	incomplete := rankItem(2, 119, 99)
 	incomplete.Metrics.QualityComplete = ptr(false)
 	noSpeed := rankItem(3, 110, 0)
-	noSpeed.Metrics.DecodeTokensPerSecond = nil
+	noSpeed.Metrics.OutputTokensPerSecond = nil
 	failed := rankItem(4, 120, 99)
 	failed.Status = SweepItemFailed
 	items := []SweepItem{rankItem(0, 90, 30), rankItem(1, 95, 10), incomplete, noSpeed, failed, rankItem(5, 80, 15)}

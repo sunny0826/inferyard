@@ -133,7 +133,7 @@
   "sweep.table.col.pass_rate": "Pass Rate",
   "sweep.table.col.peak_memory": "Peak Memory",
   "sweep.table.col.status": "Status",
-  "sweep.table.col.throughput": "Decode Speed",
+  "sweep.table.col.throughput": "Output Throughput",
   "sweep.tier.label": "Fill from Tier",
   "sweep.tier.none": "Keep base",
   "sweep.toast.cancelling": "Cancelling Best Config batch…",

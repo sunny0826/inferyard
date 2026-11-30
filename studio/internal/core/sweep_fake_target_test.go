@@ -141,7 +141,7 @@ func (f *fakeSweepTarget) Report(ctx context.Context, runPath string) (sweepRepo
 	metrics, ok := f.metrics[fakeContext(strings.TrimPrefix(runPath, "/runs/"))]
 	f.mu.Unlock()
 	if !ok {
-		metrics = ReportCompareMetrics{Passed: ptr(int64(97)), DecodeTokensPerSecond: ptr(40.0)}
+		metrics = ReportCompareMetrics{Passed: ptr(int64(97)), DecodeTokensPerSecond: ptr(40.0), OutputTokensPerSecond: ptr(40.0)}
 	}
 	return sweepReport{ReportPath: "/reports" + runPath, RunID: "report-run", Exclusivity: "exclusive", Metrics: metrics}, nil
 }

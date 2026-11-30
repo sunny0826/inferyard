@@ -133,7 +133,7 @@
   "sweep.table.col.pass_rate": "通过率",
   "sweep.table.col.peak_memory": "峰值内存",
   "sweep.table.col.status": "状态",
-  "sweep.table.col.throughput": "解码速度",
+  "sweep.table.col.throughput": "输出吞吐",
   "sweep.tier.label": "按调优档填入",
   "sweep.tier.none": "保持基准",
   "sweep.toast.cancelling": "正在取消最佳配置批次…",

@@ -280,7 +280,7 @@ func formatSweepPassRate(m *core.ReportCompareMetrics) string {
 	return reportNumber(m.Passed) + " / " + reportNumber(m.Valid)
 }
 
-// sweepOutputThroughput is the speed the floor is checked against.
+// sweepOutputThroughput is the speed the floor is checked against (report output throughput).
 func sweepOutputThroughput(m *core.ReportCompareMetrics) *float64 { return core.SweepSpeedTPS(m) }
 
 func formatSweepOutputThroughput(m *core.ReportCompareMetrics) string {

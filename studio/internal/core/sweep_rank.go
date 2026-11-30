@@ -31,13 +31,10 @@ type SweepRanking struct {
 	Unranked   []int `json:"unranked"`
 }
 
-// SweepSpeedTPS is the speed the floor applies to: decode speed, else output throughput.
+// SweepSpeedTPS is the speed the floor applies to: the report's output throughput, the only speed studio.json records.
 func SweepSpeedTPS(m *ReportCompareMetrics) *float64 {
 	if m == nil {
 		return nil
-	}
-	if m.DecodeTokensPerSecond != nil {
-		return m.DecodeTokensPerSecond
 	}
 	return m.OutputTokensPerSecond
 }
