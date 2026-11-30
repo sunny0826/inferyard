@@ -11,7 +11,7 @@ import (
 	"inferyard/studio/internal/l10n"
 )
 
-func (s *viewState) renderBenchmarkRecentSection(c *ui.Context, isRemote bool, tasks []core.RunTask) {
+func (s *viewState) renderBenchmarkRecentSection(c *ui.Context, isRemote bool, tasks []core.RunTask, lookup sweepRunLookup) {
 	t := tokens(c)
 	var historyRuns []core.RunSummary
 	if !isRemote {
@@ -43,7 +43,7 @@ func (s *viewState) renderBenchmarkRecentSection(c *ui.Context, isRemote bool, t
 			if rid := emptyText(task.RunId); rid != "" {
 				seenRuns[rid] = true
 			}
-			s.renderBenchmarkTaskRow(c, task)
+			s.renderBenchmarkTaskRowWithLookup(c, task, lookup)
 		}
 		if !isRemote {
 			sweepCount := 0
@@ -71,7 +71,7 @@ func (s *viewState) renderBenchmarkRecentSection(c *ui.Context, isRemote bool, t
 				found = true
 				speedCount++
 				seenRuns[r.id] = true
-				s.renderBenchmarkTaskRow(c, r.toRunTask())
+				s.renderBenchmarkTaskRowWithLookup(c, r.toRunTask(), lookup)
 			}
 		}
 		if isRemote {
@@ -109,7 +109,7 @@ func (s *viewState) renderBenchmarkRecentSection(c *ui.Context, isRemote bool, t
 						seenRuns[p] = true
 					}
 				}
-				s.renderRecentReportRow(c, rep)
+				s.renderRecentReportRowWithLookup(c, rep, lookup)
 			}
 			historyCount := 0
 			for _, r := range historyRuns {
@@ -128,7 +128,7 @@ func (s *viewState) renderBenchmarkRecentSection(c *ui.Context, isRemote bool, t
 				if r.RunId != "" {
 					seenRuns[r.RunId] = true
 				}
-				s.renderRecentHistoryRunRow(c, r)
+				s.renderRecentHistoryRunRowWithLookup(c, r, lookup)
 			}
 		}
 		if !found {

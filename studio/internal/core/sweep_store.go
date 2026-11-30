@@ -267,24 +267,32 @@ func (s *Service) backfillSweepQualityComplete(rec *SweepRecord) {
 
 // ListSweeps returns readable batches newest first; unreadable directories are skipped.
 func (s *Service) ListSweeps() ([]SweepRecord, *ApiError) {
+	out, _, apiErr := s.ListSweepsStatus()
+	return out, apiErr
+}
+
+// ListSweepsStatus returns readable batches newest first along with the count of skipped unreadable batch directories.
+func (s *Service) ListSweepsStatus() ([]SweepRecord, int, *ApiError) {
 	_, root, apiErr := s.sweepsRootDir()
 	if apiErr != nil {
-		return nil, apiErr
+		return nil, 0, apiErr
 	}
 	entries, err := os.ReadDir(root)
 	if errors.Is(err, os.ErrNotExist) {
-		return []SweepRecord{}, nil
+		return []SweepRecord{}, 0, nil
 	}
 	if err != nil {
-		return nil, Err("io_error")
+		return nil, 0, Err("io_error")
 	}
 	out := []SweepRecord{}
+	skipped := 0
 	for _, e := range entries {
 		if !e.IsDir() || !validSweepID(e.Name()) {
 			continue
 		}
 		rec, apiErr := s.loadSweep(e.Name(), false)
 		if apiErr != nil {
+			skipped++
 			log.Printf("sweep list: skip %s: %s", e.Name(), apiErr.Code)
 			continue
 		}
@@ -292,7 +300,7 @@ func (s *Service) ListSweeps() ([]SweepRecord, *ApiError) {
 	}
 	created := func(r SweepRecord) time.Time { t, _ := time.Parse(time.RFC3339Nano, r.CreatedAt); return t }
 	sort.SliceStable(out, func(i, j int) bool { return created(out[i]).After(created(out[j])) })
-	return out, nil
+	return out, skipped, nil
 }
 
 func extractHardware(snapshot json.RawMessage) json.RawMessage {

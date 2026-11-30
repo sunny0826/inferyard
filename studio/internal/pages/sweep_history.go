@@ -77,11 +77,20 @@ func (s *viewState) buildSweepRunLookup() sweepRunLookup {
 	return lookup
 }
 
-func (l sweepRunLookup) sweepIDForRun(r core.RunSummary) string {
+func (l sweepRunLookup) sweepAttributionForRun(r core.RunSummary) (string, bool) {
 	if id := l.byPath.get(cleanMatchPath(r.Path)); id != "" {
-		return id
+		return id, false
 	}
-	return l.byRunID.get(strings.TrimSpace(r.RunId))
+	rid := strings.TrimSpace(r.RunId)
+	if rid != "" && l.byRunID.ambiguous[rid] {
+		return "", true
+	}
+	return l.byRunID.get(rid), false
+}
+
+func (l sweepRunLookup) sweepIDForRun(r core.RunSummary) string {
+	id, _ := l.sweepAttributionForRun(r)
+	return id
 }
 
 func (l sweepRunLookup) sweepIDForTask(task core.RunTask) string {
@@ -95,35 +104,40 @@ func (l sweepRunLookup) sweepIDForTask(task core.RunTask) string {
 }
 
 func (l sweepRunLookup) sweepIDForReport(rep core.ReportSummary) string {
-	if id := l.byReportPath.get(cleanMatchPath(rep.Path)); id != "" {
-		return id
+	runCount := max(len(rep.RunIds), len(rep.RunPaths), len(rep.RunSummaries))
+	if runCount <= 1 {
+		if id := l.byReportPath.get(cleanMatchPath(rep.Path)); id != "" {
+			return id
+		}
+	}
+	if runCount == 0 {
+		return ""
 	}
 	matched := ""
-	addMatch := func(id string) bool {
+	for i := range runCount {
+		id := ""
+		if i < len(rep.RunPaths) {
+			id = l.byPath.get(cleanMatchPath(emptyText(rep.RunPaths[i])))
+		}
+		if id == "" && i < len(rep.RunIds) {
+			id = l.byRunID.get(strings.TrimSpace(rep.RunIds[i]))
+		}
+		if id == "" && i < len(rep.RunSummaries) {
+			id = l.byRunID.get(strings.TrimSpace(rep.RunSummaries[i].RunID))
+		}
 		if id == "" {
-			return true
+			return ""
 		}
 		if matched != "" && matched != id {
-			matched = ""
-			return false
+			return ""
 		}
 		matched = id
-		return true
-	}
-	for _, rp := range rep.RunPaths {
-		if !addMatch(l.byPath.get(cleanMatchPath(emptyText(rp)))) {
-			return ""
-		}
-	}
-	if matched != "" {
-		return matched
-	}
-	for _, rid := range rep.RunIds {
-		if !addMatch(l.byRunID.get(strings.TrimSpace(rid))) {
-			return ""
-		}
 	}
 	return matched
+}
+
+func (s *viewState) sweepAttributionForRun(r core.RunSummary) (string, bool) {
+	return s.buildSweepRunLookup().sweepAttributionForRun(r)
 }
 
 func (s *viewState) findSweepIDForRun(r core.RunSummary) string {
@@ -194,6 +208,10 @@ func (s *viewState) renderHistoryMetadataFooter(c *ui.Context) {
 }
 
 func (s *viewState) renderRecentHistoryRunRow(c *ui.Context, r core.RunSummary) {
+	s.renderRecentHistoryRunRowWithLookup(c, r, s.buildSweepRunLookup())
+}
+
+func (s *viewState) renderRecentHistoryRunRowWithLookup(c *ui.Context, r core.RunSummary, lookup sweepRunLookup) {
 	t := tokens(c)
 	loc := contextLocale(c)
 	modelTitle := historyModel(r)
@@ -206,7 +224,7 @@ func (s *viewState) renderRecentHistoryRunRow(c *ui.Context, r core.RunSummary) 
 		subParts = append(subParts, started)
 	}
 	runPath := r.Path
-	sweepID := s.findSweepIDForRun(r)
+	sweepID := lookup.sweepIDForRun(r)
 	openedSweep := false
 	cardEl, rowR := compactCard(c, ui.Column(c.Key("bench-recent-run-"+runPath)).FillWidth(), t.Density.Tight)
 	iconR := concentricRadius(rowR, t.Density.Row)
@@ -242,9 +260,13 @@ func (s *viewState) renderRecentHistoryRunRow(c *ui.Context, r core.RunSummary) 
 }
 
 func (s *viewState) renderRecentReportRow(c *ui.Context, rep core.ReportSummary) {
+	s.renderRecentReportRowWithLookup(c, rep, s.buildSweepRunLookup())
+}
+
+func (s *viewState) renderRecentReportRowWithLookup(c *ui.Context, rep core.ReportSummary, lookup sweepRunLookup) {
 	t := tokens(c)
 	repCopy := rep
-	sweepID := s.findSweepIDForReport(repCopy)
+	sweepID := lookup.sweepIDForReport(repCopy)
 	openedSweep := false
 	cardEl, rowR := compactCard(c, ui.Column(c.Key("bench-recent-rep-"+rep.ReportId)).FillWidth(), t.Density.Tight)
 	iconR := concentricRadius(rowR, t.Density.Row)

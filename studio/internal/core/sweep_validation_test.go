@@ -149,4 +149,18 @@ func TestSweepFlagAliasesAndLegacyLoad(t *testing.T) {
 	if !slices.Equal(item.PriorTaskIDs, []string{"task-1"}) || !slices.Equal(item.PriorRunIDs, []string{"run-1"}) || !slices.Equal(item.PriorRunPaths, []string{"/ws/results/run-1"}) {
 		t.Fatalf("prior run fields not preserved: %+v", item)
 	}
+
+	// ListSweepsStatus reports skipped unreadable/corrupt batch directories alongside readable batches.
+	env2 := newSweepStoreEnv(t, "", 1, 0)
+	good := sweepRunnerRecord("goodbatch1", 4096)
+	good.State = SweepStateCompleted
+	good.Items[0].Status = SweepItemDone
+	if err := env2.s.saveSweep(&good); err != nil {
+		t.Fatal(err)
+	}
+	mustWriteFile(t, env2.ws+"/sweeps/corruptbatch/sweep.json", []byte("{broken"), 0o600)
+	recs, skipped, apiErr := env2.s.ListSweepsStatus()
+	if apiErr != nil || len(recs) != 1 || recs[0].ID != "goodbatch1" || skipped != 1 {
+		t.Fatalf("ListSweepsStatus = (%d recs, skipped=%d, err=%v), want (1, 1, nil)", len(recs), skipped, apiErr)
+	}
 }

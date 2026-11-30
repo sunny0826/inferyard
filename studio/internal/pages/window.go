@@ -164,6 +164,7 @@ type viewState struct {
 	sweep                                                                                                   *sweepLauncher
 	sweeps                                                                                                  []core.SweepRecord
 	sweepsError                                                                                             *core.ApiError
+	sweepsPartial                                                                                           bool
 	sweepResult                                                                                             *sweepResultState
 	reportReturnSweepID                                                                                     string
 	preview                                                                                                 previewMode

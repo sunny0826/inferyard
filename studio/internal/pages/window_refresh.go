@@ -63,7 +63,7 @@ func (s *viewState) bootstrap() {
 	ready := s.service.Readiness()
 	settings := s.service.Settings()
 	device, tasks, downloads := s.service.Device(), s.service.RunTasks(), s.service.Downloads()
-	sweeps, sweepsErr := s.service.ListSweeps()
+	sweeps, sweepsSkipped, sweepsErr := s.service.ListSweepsStatus()
 	updateState := s.service.UpdateStatus()
 	cliUpgrade := s.service.CLIUpgradeStatus()
 	engineUpdateStatus := s.service.EngineUpdateStatus()
@@ -91,6 +91,7 @@ func (s *viewState) bootstrap() {
 		s.applySettings(settings)
 		s.device, s.tasks, s.downloads = device, tasks, downloads
 		s.sweepsError = sweepsErr
+		s.sweepsPartial = sweepsErr == nil && sweepsSkipped > 0
 		if sweepsErr == nil {
 			s.sweeps = sweeps
 		} else {
@@ -164,7 +165,7 @@ func (s *viewState) refreshMask(mask refreshMask) {
 	s.runRefreshUI(func() { s.refreshing = true })
 
 	device, tasks, downloads := s.service.Device(), s.service.RunTasks(), s.service.Downloads()
-	sweeps, sweepsErr := s.service.ListSweeps()
+	sweeps, sweepsSkipped, sweepsErr := s.service.ListSweepsStatus()
 	s.detailMu.Lock()
 	id := s.requestedDetail
 	s.detailMu.Unlock()
@@ -276,7 +277,7 @@ func (s *viewState) refreshMask(mask refreshMask) {
 		s.refreshing = false
 		batch := refreshBatch{
 			epoch: settingsEpoch, cliGen: cliGen, mask: mask, device: device, tasks: tasks, downloads: downloads,
-			sweeps: sweeps, sweepsError: sweepsErr,
+			sweeps: sweeps, sweepsPartial: sweepsErr == nil && sweepsSkipped > 0, sweepsError: sweepsErr,
 			speedTasks: speedTasks, speedHistoryError: speedHistoryError, runProgress: runProgress, activeRunDetail: activeRunDetail,
 			id: id, detail: detail, detailError: de, settings: settings,
 			history: history, reports: reports, unifiedReports: unifiedReports, historyError: he, reportsError: re,
@@ -322,6 +323,7 @@ type refreshBatch struct {
 	tasks                      []core.RunTask
 	downloads                  []core.DownloadTask
 	sweeps                     []core.SweepRecord
+	sweepsPartial              bool
 	sweepsError                *core.ApiError
 	speedTasks                 []core.RunTask
 	speedHistoryError          *core.ApiError
@@ -364,6 +366,7 @@ func (s *viewState) applyRefreshBatch(b refreshBatch) bool {
 	}
 	s.device, s.tasks, s.downloads = b.device, b.tasks, b.downloads
 	s.sweepsError = b.sweepsError
+	s.sweepsPartial = b.sweepsPartial
 	if b.sweepsError == nil {
 		prevOpened, hadPrevOpened := core.SweepRecord{}, false
 		prevLoadErr := s.sweepResult != nil && s.sweepResult.loadError != nil

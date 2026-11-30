@@ -80,6 +80,24 @@ func TestSweepHistoryLookupSearchAndNavigation(t *testing.T) {
 	if got := s.findSweepIDForReport(core.ReportSummary{ReportId: "rep-mix", Path: "/ws/reports/rep-mix", RunPaths: []*string{&runPath, &olderPath}}); got != "" {
 		t.Fatalf("mixed-batch report matched %q, want empty", got)
 	}
+	// Mixed report where second batch's run directory was removed (nil path, RunID still present) or mixed with standalone run.
+	if got := s.findSweepIDForReport(core.ReportSummary{
+		ReportId: "rep-mix-missing-path", Path: "/ws/reports/rep-mix-missing-path",
+		RunIds: []string{sweepRun.RunId, "run-other-batch"}, RunPaths: []*string{&runPath, nil},
+	}); got != "" {
+		t.Fatalf("mixed report with missing path matched %q, want empty", got)
+	}
+	plainPath := plainRun.Path
+	if got := s.findSweepIDForReport(core.ReportSummary{
+		ReportId: "rep-mix-plain", Path: "/ws/reports/rep-mix-plain",
+		RunIds: []string{sweepRun.RunId, plainRun.RunId}, RunPaths: []*string{&runPath, &plainPath},
+	}); got != "" {
+		t.Fatalf("sweep+standalone report matched %q, want empty", got)
+	}
+	// Ambiguous RunID sets ambiguous=true so the detail drawer displays unknown attribution instead of standalone.
+	if sid, ambiguous := s.sweepAttributionForRun(movedAmbiguousRun); sid != "" || !ambiguous {
+		t.Fatalf("movedAmbiguousRun attribution = (%q, %v), want ('', true)", sid, ambiguous)
+	}
 
 	// Remote node view never misattributes local sweeps to remote runs.
 	s.nodes.snapshots = []core.NodeSnapshot{
@@ -169,5 +187,19 @@ func TestSweepHistoryBadgeEnterActivatesSweepNotDrawer(t *testing.T) {
 	}
 	if s.historyDetailPath != "" {
 		t.Fatalf("Enter on focused Sweep badge unexpectedly opened history drawer %q", s.historyDetailPath)
+	}
+
+	// Switching to a remote node while a local sweep was opened must not block clicking remote task rows.
+	s.nodes.snapshots = []core.NodeSnapshot{
+		{Record: core.NodeRecord{NodeID: core.LocalNodeID}},
+		{Record: core.NodeRecord{NodeID: "remote-1"}},
+	}
+	s.nodes.activeID = "remote-1"
+	remoteTask := core.RunTask{TaskId: "remote-task-1", State: "done", Kind: "run"}
+	ttRemote := ui.NewTester(func(c *ui.Context) { s.renderBenchmarkTaskRow(c, remoteTask) }, 1000, 300)
+	ttRemote.Frame()
+	ttRemote.ClickAt(120, 40)
+	if s.detailID != "remote-task-1" {
+		t.Fatalf("remote task click blocked by local openedSweepID: detailID=%q", s.detailID)
 	}
 }

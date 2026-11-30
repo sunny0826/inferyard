@@ -159,6 +159,7 @@ func (s *viewState) benchmarksTasksTabView(c *ui.Context) {
 	if !isRemote && s.sweepsError != nil {
 		errorView(c, s.sweepsError)
 	}
+	lookup := s.buildSweepRunLookup()
 	section(c, tr(c, "benchmarks.group.running"), func() {
 		found := !isRemote && s.renderRunningSweeps(c)
 		for _, task := range tasks {
@@ -166,11 +167,11 @@ func (s *viewState) benchmarksTasksTabView(c *ui.Context) {
 				continue
 			}
 			found = true
-			s.renderBenchmarkTaskRow(c, task)
+			s.renderBenchmarkTaskRowWithLookup(c, task, lookup)
 		}
 		if hasExtraSpeed && !terminal(extraSpeed.State) && !extraSpeed.Queued {
 			found = true
-			s.renderBenchmarkTaskRow(c, extraSpeed)
+			s.renderBenchmarkTaskRowWithLookup(c, extraSpeed, lookup)
 		}
 		if !found && !isRemote && s.shouldRenderActiveFlowRow() {
 			found = true
@@ -196,11 +197,11 @@ func (s *viewState) benchmarksTasksTabView(c *ui.Context) {
 				continue
 			}
 			found = true
-			s.renderBenchmarkTaskRow(c, task)
+			s.renderBenchmarkTaskRowWithLookup(c, task, lookup)
 		}
 		if hasExtraSpeed && extraSpeed.Queued {
 			found = true
-			s.renderBenchmarkTaskRow(c, extraSpeed)
+			s.renderBenchmarkTaskRowWithLookup(c, extraSpeed, lookup)
 		}
 		if !found {
 			applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
@@ -211,7 +212,7 @@ func (s *viewState) benchmarksTasksTabView(c *ui.Context) {
 		}
 	})
 
-	s.renderBenchmarkRecentSection(c, isRemote, tasks)
+	s.renderBenchmarkRecentSection(c, isRemote, tasks, lookup)
 }
 
 func (s *viewState) unlistedCurrentSpeedTask() (core.RunTask, bool) {
@@ -289,6 +290,10 @@ func (s *viewState) renderActiveFlowRow(c *ui.Context) {
 }
 
 func (s *viewState) renderBenchmarkTaskRow(c *ui.Context, task core.RunTask) {
+	s.renderBenchmarkTaskRowWithLookup(c, task, s.buildSweepRunLookup())
+}
+
+func (s *viewState) renderBenchmarkTaskRowWithLookup(c *ui.Context, task core.RunTask, lookup sweepRunLookup) {
 	t := tokens(c)
 	title := benchmarkTaskTitle(c, task)
 	sub := s.benchmarkTaskSubtitle(c, task)
@@ -318,7 +323,7 @@ func (s *viewState) renderBenchmarkTaskRow(c *ui.Context, task core.RunTask) {
 			}
 		}
 	}
-	sweepID := s.findSweepIDForTask(task)
+	sweepID := lookup.sweepIDForTask(task)
 	openedSweep := false
 	cardEl, rowR := compactCard(c, ui.Column(c.Key("bench-task-"+task.TaskId)).FillWidth(), t.Density.Tight)
 	iconR := concentricRadius(rowR, t.Density.Row)
@@ -344,7 +349,7 @@ func (s *viewState) renderBenchmarkTaskRow(c *ui.Context, task core.RunTask) {
 				})
 			},
 			OnClick: func() {
-				if openedSweep || s.openedSweepID() != "" {
+				if openedSweep || (!s.remoteView() && s.openedSweepID() != "") {
 					return
 				}
 				if task.Kind == "context_speed" {
