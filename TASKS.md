@@ -5,22 +5,24 @@
 - PRD-Advisor：[dddeec27](lody://session/dddeec27-9878-4c6f-a826-0969f0d00c68?workspace=jh731nqq74z6j0p3252qrjxryh8e707a)
 - PRD-Reviewer：待建
 
-## 假设（查不到时取的默认）
+## 假设（经 Advisor 节点 (a) 修正）
 
-1. 每套测评流程复用 Dashboard 本地链路：`StartStandaloneEngine` → `PrepareLocalCandidates(ServicePID/Endpoint)` → `StartCandidateRuns(ExistingService)` → 轮询 `RunTasks` → CLI `report` 生成单套报告 → `StopManagedServiceAndWait`。
-2. 指标取单套报告的 `ReportRun`，经 `metricsForReportRun` 得到 `ReportCompareMetrics` 并快照进 `sweep.json`。
-3. 硬件快照取 `Service.Device().Snapshot` 的 `hardware` 字段原样冻结。
-4. `sweep.json` 放在工作区根 `sweeps/<sweep_id>/`（与 `service-presets.json` 同根）。
-5. 片 1 不实现第一轮、推荐卡、远端节点、硬件变化检测。
+1. 编排器放 core，直接组合 core 原语，不改 Dashboard 链路：起服务（不写预设、`LANAccess=false`）→ 等 `running`（失败取 `ServiceLogTail`）→ `PrepareLocalCandidates(ServicePID/Endpoint)` → `StartCandidateRuns(ExistingService, AllowSingleBundle)` → 等终态 → `CreateReport` → `StopManagedServiceAndWait`。
+2. 指标取单套报告 `ReportRun` 经 `metricsForReportRun`；独占状态另取终态 `RunTask.Exclusivity`。
+3. 硬件快照：开跑前同步 `RefreshDevice`，冻结 `hardware` 字段 + OS + 引擎版本（Registry）。
+4. `sweep.json` 放工作区根 `sweeps/<sweep_id>/`，路径经 `Resolve` 校验。
+5. 启动命令取进程实际 `Startup.Path + Args`，不反向拼装。
+6. 内存剔除按单服务独占口径（批次开跑前会停掉其他服务）。
+7. 片 1 不做第一轮、推荐卡、远端节点、硬件变化检测；速度下限仅存储与展示。
 
-## 任务
+## 任务（每条附单测，完成门禁 `mise run test:studio`）
 
-- [ ] T01 `core/run_params.go`：`RunParams` 结构化参数 ↔ `StandaloneStartRequest` 无损往返；调优档取值移入 core；抽屉改用它。验收 8。
-- [ ] T02 `core/sweep_plan.go`：基准 + 参数轴 → 网格；上限 24；无效组合（量化 V 需 FA）；内存超限剔除（带预估与可用值）。验收 1、2。
-- [ ] T03 `core/sweep_store.go`：`sweep.json` 模型、原子写入、读取与列表；硬件快照冻结。验收 9。
-- [ ] T04 `core/sweep_runner.go` + `core/sweep_target.go`：串行状态机（本机目标）；失败继续、取消清理、重开标「已中断」并可继续；开跑前检测已运行服务。验收 3、4、5。
+- [ ] T01 `core/run_params.go`：`RunParams` ↔ `StandaloneStartRequest` 无损往返（含显式 `f16`、`-fa on/off/auto`、任意合法候选值）；调优档取值移入 core；抽屉改用它，生成参数逐字段不变。验收 8。
+- [ ] T02 `core/sweep_plan.go`：基准 + 参数轴 → 网格；上限 24；无效组合（量化 V 需 FA）；内存超限剔除（独占口径，带预估与可用值）。验收 1、2。
+- [ ] T03 `core/sweep_store.go`：`sweep.json` 模型、原子写入、读取与列表；硬件快照（含 OS、引擎版本）。验收 9。
+- [ ] T04 `core/sweep_runner.go` + `core/sweep_target.go`：串行状态机（本机目标）；不写预设的起服务入口；采集实际启动命令；批次互斥（外部测评排队、批次自身可起停服务）；失败继续、取消清理、重开标「已中断」可继续（当前套走 `Resume`）；开跑前检测已运行服务。验收 3、4、5。
+- [ ] T06 `pages/sweep_launcher.go`：入口 Benchmarks → New Benchmark →「最佳配置」；基准（命名预设 / 调优档快填）、参数轴、预览套数与剔除原因；已运行服务确认弹窗；文案 `l10n/locales/sweep`。
+- [ ] T07 `pages/sweep_result.go`：进度与结果页（硬件摘要、速度下限、参数列 + 指标列、展开启动命令、查看报告、受干扰标签）；Benchmarks 列表展示进行中 / 已中断批次与「继续」；存为预设（默认 `best-<短id>`、不覆盖默认、重名确认）。验收 5、6、7。
 - [ ] T05 Run History「Sweep」标签：批次运行带标签，点击跳批次结果页。
-- [ ] T06 `pages/sweep_launcher.go`：入口 Benchmarks → New Benchmark →「最佳配置」；基准（命名预设 / 调优档快填）、参数轴选择、预览套数与剔除原因；已运行服务确认弹窗；文案 `l10n/locales/sweep`。
-- [ ] T07 `pages/sweep_result.go`：进度与结果页（硬件摘要、参数列 + 指标列、展开启动命令、查看报告、受干扰标签）；存为预设（默认 `best-<短id>`、不覆盖默认、重名确认）。验收 6、7。
 - [ ] T08 预览 fixture（`ui_debug && !release`）：配置 / 进行中 / 部分失败 / 完成；`test:studio:preview` 通过。
 - [ ] T09 文档同步（`studio/README.md`、`README*.md` 涉及处）与真机冒烟：≤2B GGUF + llama.cpp 做 2×2 网格。
