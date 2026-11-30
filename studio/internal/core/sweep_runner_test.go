@@ -2,6 +2,8 @@ package core
 
 import (
 	"context"
+	"math"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -348,7 +350,46 @@ func TestSweepRecordRejectsLANItemsAndBadReasoning(t *testing.T) {
 	if _, apiErr := env.s.StartSweep(context.Background(), SweepStartRequest{Base: StandaloneStartRequest{Model: "m", Engine: "e", ContextSize: 4096}, ReasoningMode: "bogus"}); apiErr == nil || apiErr.Code != "invalid_input" {
 		t.Fatalf("bogus reasoning: %v", apiErr)
 	}
+	for _, bad := range []float64{-1, math.NaN(), math.Inf(1), math.Inf(-1)} {
+		if _, apiErr := env.s.StartSweep(context.Background(), SweepStartRequest{Base: StandaloneStartRequest{Model: "m", Engine: "e", ContextSize: 4096}, SpeedFloorTPS: bad}); apiErr == nil || apiErr.Code != "invalid_input" {
+			t.Fatalf("bad speed floor %v: %v", bad, apiErr)
+		}
+	}
 	if env.s.ActiveSweepID() != "" {
 		t.Fatal("sweep lock leaked")
+	}
+}
+
+func TestSweepStartRejectsUnconfirmedRunningServices(t *testing.T) {
+	env := newSweepStoreEnv(t, "", 1, 0)
+	env.s.mu.Lock()
+	env.s.services["svc-a"] = &engineEntry{state: EngineState{ServiceID: "svc-a", State: "running"}, done: make(chan struct{})}
+	env.s.services["svc-b"] = &engineEntry{state: EngineState{ServiceID: "svc-b", State: "running"}, done: make(chan struct{})}
+	t.Cleanup(func() {
+		env.s.mu.Lock()
+		delete(env.s.services, "svc-a")
+		delete(env.s.services, "svc-b")
+		env.s.mu.Unlock()
+	})
+	env.s.mu.Unlock()
+	_, apiErr := env.s.StartSweep(context.Background(), SweepStartRequest{
+		Base:                  StandaloneStartRequest{Model: "m", Engine: "e", ContextSize: 4096},
+		Axes:                  []SweepAxis{{Field: RunParamFlashAttn, Values: []string{"on"}}},
+		StopRunningServices:   true,
+		ConfirmedStopServices: []string{"svc-a"},
+	})
+	if apiErr == nil || apiErr.Code != "conflict" || apiErr.Details["reason"] != "sweep_services_running" {
+		t.Fatalf("expected sweep_services_running conflict, got %v", apiErr)
+	}
+	got, _ := apiErr.Details["services"].([]string)
+	if !slices.Equal(got, []string{"svc-a", "svc-b"}) {
+		t.Fatalf("expected [svc-a svc-b], got %v", got)
+	}
+	env.s.mu.Lock()
+	stillA := env.s.services["svc-a"] != nil && env.s.services["svc-a"].state.State == "running"
+	stillB := env.s.services["svc-b"] != nil && env.s.services["svc-b"].state.State == "running"
+	env.s.mu.Unlock()
+	if !stillA || !stillB || env.s.ActiveSweepID() != "" {
+		t.Fatalf("services stopped or lock leaked: a=%v b=%v active=%q", stillA, stillB, env.s.ActiveSweepID())
 	}
 }

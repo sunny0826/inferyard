@@ -282,7 +282,7 @@ func (s *viewState) startBenchmarkFromPolystrataTask(task core.DownloadTask) {
 			s.clearBenchmark()
 			if s.speed != nil {
 				s.speed.current, s.speed.opened = nil, nil
-				s.speed.selected = false
+				s.speed.selected, s.speed.sweep = false, false
 			}
 			s.task.stage = "prepare_candidate"
 			s.focusedRun = ""

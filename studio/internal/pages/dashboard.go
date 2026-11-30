@@ -377,6 +377,8 @@ func (s *viewState) workflowView(c *ui.Context) {
 	action := s.stageAction()
 	configuring := action == "prepare_candidate" && !s.isPreparingBenchmark()
 	speedTabSelected := configuring && s.speed != nil && s.speed.selected
+	sweepTabSelected := configuring && s.speed != nil && s.speed.sweep
+	altModeSelected := speedTabSelected || sweepTabSelected
 
 	var steps []workflowStepItem
 	var current int
@@ -387,6 +389,8 @@ func (s *viewState) workflowView(c *ui.Context) {
 	if speedTabSelected {
 		steps, stepCount, stepKind = speedWorkflowSteps(c, 0, false, nil)
 		rowLabel = tr(c, "speed.task.progress_card")
+	} else if sweepTabSelected {
+		rowLabel = tr(c, "sweep.tab")
 	} else if s.progress != nil {
 		steps, current, failed, stepCount, stepKind = s.benchmarkWorkflowSteps(c)
 	}
@@ -399,7 +403,7 @@ func (s *viewState) workflowView(c *ui.Context) {
 	}
 
 	var subHeader func()
-	if !speedTabSelected && s.progress != nil {
+	if !altModeSelected && s.progress != nil {
 		bundles := s.taskBundles()
 		showBundles := len(bundles) > 1 || (len(bundles) == 1 && (s.running() == nil || action != "run"))
 		if showBundles {
@@ -408,7 +412,7 @@ func (s *viewState) workflowView(c *ui.Context) {
 	}
 
 	var prog workflowProgressInfo
-	if !speedTabSelected {
+	if !altModeSelected {
 		prog = s.currentStageProgress(c, action)
 	}
 
@@ -424,7 +428,7 @@ func (s *viewState) workflowView(c *ui.Context) {
 		Progress:   prog,
 		SubHeader:  subHeader,
 		Body: func(embedBar bool) {
-			if !speedTabSelected && s.progress != nil {
+			if !altModeSelected && s.progress != nil {
 				s.renderStageAlerts(c, action)
 			}
 			s.renderStageBody(c, action, embedBar)
@@ -448,7 +452,7 @@ func (s *viewState) renderStageBody(c *ui.Context, action string, embedBar bool)
 			s.renderPreparingBenchmarkView(c, embedBar)
 			return
 		}
-		if s.task.failure != nil && (s.speed == nil || !s.speed.selected) {
+		if s.task.failure != nil && (s.speed == nil || (!s.speed.selected && !s.speed.sweep)) {
 			failureView(c, tr(c, "dashboard.stage.configure_failed"), s.task.failure, tr(c, "dashboard.retry.completed_kept"))
 		}
 		s.candidateFields(c)

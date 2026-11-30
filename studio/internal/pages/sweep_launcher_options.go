@@ -1,8 +1,13 @@
 package pages
 
 import (
+	"fmt"
+	"math"
 	"runtime"
+	"slices"
 	"strconv"
+	"strings"
+	"time"
 
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/l10n"
@@ -12,20 +17,21 @@ type sweepAxisOption struct {
 	value, label string
 }
 
+var sweepContextPresets = []int64{1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072}
+
 // sweepAxisOptions lists the candidate values the launcher offers per tunable field.
 func sweepAxisOptions(field core.RunParamField, model core.ModelAsset, hasModel bool) []sweepAxisOption {
 	switch field {
 	case core.SweepAxisContextSize:
-		var out []sweepAxisOption
-		for _, v := range standaloneContextPresets {
-			if hasModel && model.ContextLength != nil && *model.ContextLength > 0 && v > *model.ContextLength {
-				continue
-			}
-			out = append(out, sweepAxisOption{strconv.FormatInt(v, 10), formatContextTokens(v)})
-		}
-		return out
+		return sweepContextOptions(model, hasModel)
 	case core.RunParamGPULayers:
-		return []sweepAxisOption{{"-1", l10n.TR("services.params.gpu_all")}, {"0", l10n.TR("services.params.gpu_cpu")}}
+		return []sweepAxisOption{
+			{"-1", l10n.TR("services.params.gpu_all")},
+			{"0", l10n.TR("services.params.gpu_cpu")},
+			{"16", "16"},
+			{"32", "32"},
+			{"64", "64"},
+		}
 	case core.RunParamThreads:
 		n := runtime.NumCPU()
 		if n <= 1 {
@@ -40,9 +46,113 @@ func sweepAxisOptions(field core.RunParamField, model core.ModelAsset, hasModel 
 	case core.RunParamGPUMemoryUtil:
 		return []sweepAxisOption{{"0.85", "85%"}, {"0.90", "90%"}, {"0.95", "95%"}}
 	case core.RunParamKVCacheDtype:
-		return []sweepAxisOption{{"auto", "auto"}, {"fp8", "fp8"}}
+		return []sweepAxisOption{{"auto", "auto"}, {"fp8", "fp8"}, {"fp8_e4m3", "fp8_e4m3"}, {"fp8_e5m2", "fp8_e5m2"}}
 	}
 	return nil
+}
+
+func sweepContextOptions(model core.ModelAsset, hasModel bool) []sweepAxisOption {
+	limit := int64(0)
+	if hasModel && model.ContextLength != nil && *model.ContextLength > 0 {
+		limit = *model.ContextLength
+	}
+	var vals []int64
+	for _, v := range sweepContextPresets {
+		if limit > 0 && v > limit {
+			continue
+		}
+		vals = append(vals, v)
+	}
+	if limit > 0 {
+		if !slices.Contains(vals, limit) {
+			vals = append(vals, limit)
+		}
+		if len(vals) < 2 && limit/2 >= 256 && !slices.Contains(vals, limit/2) {
+			vals = append(vals, limit/2)
+		}
+		slices.Sort(vals)
+	}
+	out := make([]sweepAxisOption, 0, len(vals))
+	for _, v := range vals {
+		out = append(out, sweepAxisOption{strconv.FormatInt(v, 10), formatContextTokens(v)})
+	}
+	return out
+}
+
+func parseSweepSpeedFloor(raw string) (float64, bool) {
+	f, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
+	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) || f <= 0 {
+		return 0, false
+	}
+	return f, true
+}
+
+func parseSweepBaseContext(raw string) (int64, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 0, true
+	}
+	n, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || n <= 0 {
+		return 0, false
+	}
+	return n, true
+}
+
+// formatSweepMemoryPair increases decimal precision when rounding would make estimated == available.
+func formatSweepMemoryPair(estimated, available float64) (string, string) {
+	for _, prec := range []int{1, 2, 3, 4} {
+		est := strconv.FormatFloat(estimated, 'f', prec, 64)
+		avail := strconv.FormatFloat(available, 'f', prec, 64)
+		if est != avail || estimated <= available {
+			return est, avail
+		}
+	}
+	return strconv.FormatFloat(estimated, 'f', -1, 64), strconv.FormatFloat(available, 'f', -1, 64)
+}
+
+func sweepFixedSlotInfo(family string, base core.StandaloneStartRequest) (labelKey, value string, ok bool) {
+	p := core.ParseRunParams(family, base)
+	switch {
+	case family == "" || family == "llama-cpp":
+		if p.ParallelSlots != "" {
+			return "sweep.fixed.parallel_slots", "-np " + p.ParallelSlots, true
+		}
+		return "sweep.fixed.parallel_slots", l10n.TR("sweep.fixed.default"), true
+	case family == "vllm":
+		if p.MaxNumSeqs != "" {
+			return "sweep.fixed.max_num_seqs", "--max-num-seqs " + p.MaxNumSeqs, true
+		}
+		return "sweep.fixed.max_num_seqs", l10n.TR("sweep.fixed.default"), true
+	}
+	return "", "", false
+}
+
+func (s *viewState) sweepEstimatedDuration(pending int) (time.Duration, bool) {
+	if pending <= 0 || s.model == "" || s.engine == "" {
+		return 0, false
+	}
+	var total time.Duration
+	var count int
+	for _, run := range s.historyRuns() {
+		if run.Status != "completed" ||
+			emptyText(run.ModelName) != s.model ||
+			emptyText(run.Engine) != s.engine ||
+			emptyText(run.Bundle) != core.SweepBundle {
+			continue
+		}
+		from, err1 := time.Parse(time.RFC3339Nano, emptyText(run.StartedAt))
+		to, err2 := time.Parse(time.RFC3339Nano, emptyText(run.FinishedAt))
+		if err1 == nil && err2 == nil && to.After(from) {
+			total += to.Sub(from)
+			count++
+		}
+	}
+	if count == 0 {
+		return 0, false
+	}
+	avg := total / time.Duration(count)
+	return avg * time.Duration(pending), true
 }
 
 func sweepAxisLabel(field core.RunParamField) string {
@@ -69,5 +179,5 @@ func sweepValueSummary(field core.RunParamField, value string) string {
 	case core.RunParamFlashAttn:
 		return l10n.TR("sweep.value." + value)
 	}
-	return value
+	return fmt.Sprint(value)
 }

@@ -334,7 +334,7 @@ func (p *previewSession) resetTask(model, engine string) {
 		p.local = nil
 		if s.speed != nil {
 			s.speed.current, s.speed.opened = nil, nil
-			s.speed.selected = false
+			s.speed.selected, s.speed.sweep = false, false
 			s.speed.readError = ""
 		}
 		for _, task := range s.tasks {
