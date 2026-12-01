@@ -49,35 +49,7 @@ def _display(line):
     )
 
 
-def _compute_backend_label(raw):
-    value = str(raw or "").strip().lower()
-    if not value:
-        return ""
-    mapping = {
-        "cpu": "CPU",
-        "cuda": "GPU · CUDA",
-        "metal": "GPU · Metal",
-        "hip": "GPU · HIP",
-        "rocm": "GPU · HIP",
-        "vulkan": "GPU · Vulkan",
-        "sycl": "GPU · SYCL",
-        "gpu": "GPU",
-    }
-    if value in mapping:
-        return mapping[value]
-    for token, label in (
-        ("cuda", "GPU · CUDA"),
-        ("rocm", "GPU · HIP"),
-        ("hip", "GPU · HIP"),
-        ("vulkan", "GPU · Vulkan"),
-        ("sycl", "GPU · SYCL"),
-        ("metal", "GPU · Metal"),
-        ("gpu", "GPU"),
-        ("cpu", "CPU"),
-    ):
-        if token in value:
-            return label
-    return str(raw).strip()
+from inferyard.contracts.compute_backend import compute_backend_label
 
 
 def _human(result):
@@ -130,7 +102,7 @@ def _human(result):
     selected = recommendation.get("selected")
     lines.append(f"本地模型：发现 {len(report.get('models', []))} 个")
     if selected:
-        mode = _compute_backend_label(selected.get("mode")) or "CPU"
+        mode = compute_backend_label(selected.get("mode")) or "CPU"
         lines.append(
             f"容量建议：{mode}；{selected['model_name']}；"
             f"context {selected['context_size']}；threads {selected['threads']}"
@@ -147,7 +119,7 @@ def _human(result):
                 "polystrata": "PolyStrata",
                 "llama-cpp": "llama.cpp",
             }.get(starter.get("engine"), starter.get("engine") or "未知引擎")
-            backend_name = _compute_backend_label(starter.get("backend")) or "未知后端"
+            backend_name = compute_backend_label(starter.get("backend")) or "未知后端"
             lines.append(
                 f"默认推荐：{engine_name}（{backend_name}）· {starter.get('model_title') or '未知模型'}；"
                 f"预计下载 {_capacity(starter.get('estimated_download_bytes'))}；"

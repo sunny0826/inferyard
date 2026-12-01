@@ -62,7 +62,7 @@ func ComputeBackendList(raw string) []string {
 		return nil
 	}
 	parts := strings.FieldsFunc(s, func(r rune) bool {
-		return r == '/' || r == ',' || r == '|'
+		return r == '/' || r == ',' || r == '|' || r == '+'
 	})
 	seen := map[string]bool{}
 	var out []string

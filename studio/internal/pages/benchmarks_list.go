@@ -288,7 +288,7 @@ func (s *viewState) renderBenchmarkTaskRowWithLookup(c *ui.Context, task core.Ru
 			Trailing: func() {
 				ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
 					taskBackend := task.Backend
-					if taskBackend == "" && engName != "" {
+					if taskBackend == "" && engName != "" && (!s.remoteView() || task.Kind == "context_speed") {
 						taskBackend = s.engineComputeBackendByName(engName)
 					}
 					computeBackendBadge(c, taskBackend)

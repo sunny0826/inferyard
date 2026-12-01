@@ -21,17 +21,21 @@ _BATCH_STATUS = {
 def _backend_details_from_inputs(inputs: dict | None) -> dict:
     if not isinstance(inputs, dict):
         return {}
-    config = inputs.get("config")
+    documents = inputs.get("documents")
+    config_doc = documents.get("config") if isinstance(documents, dict) else None
+    config = config_doc.get("payload") if isinstance(config_doc, dict) else None
+    if not isinstance(config, dict):
+        config = inputs.get("config")
     engine = config.get("engine") if isinstance(config, dict) else None
     raw = engine.get("backend") if isinstance(engine, dict) else None
     if not isinstance(raw, str) or not raw.strip():
         return {}
-    from inferyard.cli.device_output import _compute_backend_label
+    from inferyard.contracts.compute_backend import compute_backend_label
 
     backend = raw.strip().lower()
     return {
         "compute_backend": backend,
-        "compute_backend_label": _compute_backend_label(backend),
+        "compute_backend_label": compute_backend_label(backend),
     }
 
 

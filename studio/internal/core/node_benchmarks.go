@@ -197,8 +197,10 @@ func (s *Service) StartNodeCandidateBenchmark(ctx context.Context, nodeID string
 	if family != "" {
 		params["engine_family"] = family
 	}
-	if backend := DetectEngineBackend(family, enginePath, engineName, "", "", strings.TrimSpace(snap.Record.Platform), false); backend != "" {
-		params["backend"] = backend
+	if strings.TrimSpace(req.ReuseServiceID) == "" {
+		if backend := DetectEngineBackend(family, enginePath, engineName, "", "", strings.TrimSpace(snap.Record.Platform), false); backend != "" {
+			params["backend"] = backend
+		}
 	}
 	if installation != "" {
 		params["installation"] = installation

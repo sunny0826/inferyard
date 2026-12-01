@@ -346,7 +346,17 @@ async def run_candidate_job(
                     )
                 bound_toml = bound_dir / "config.toml"
                 loaded = await asyncio.to_thread(load_config, bound_toml)
-                await set_stage("", config_path=str(bound_toml))
+                loaded_cfg = getattr(loaded, "config", None)
+                engine_cfg = loaded_cfg.get("engine") if isinstance(loaded_cfg, dict) else None
+                actual_backend = (
+                    str(engine_cfg.get("backend") or "").strip()
+                    if isinstance(engine_cfg, dict)
+                    else ""
+                )
+                stage_extra: dict[str, object] = {"config_path": str(bound_toml)}
+                if actual_backend:
+                    stage_extra["backend"] = actual_backend
+                await set_stage("", **stage_extra)
 
                 tailer_holder: dict[str, LiveRunTailer | None] = {"tailer": None}
                 stop_tail = asyncio.Event()

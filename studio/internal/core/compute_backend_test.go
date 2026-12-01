@@ -110,4 +110,8 @@ func TestComputeBackendListMultiVariant(t *testing.T) {
 	if len(got) != 2 || got[0] != "metal" || got[1] != "cpu" {
 		t.Fatalf("expected [metal cpu], got %v", got)
 	}
+	got = ComputeBackendList("CPU + vllm-metal")
+	if len(got) != 2 || got[0] != "cpu" || got[1] != "metal" {
+		t.Fatalf("expected [cpu metal], got %v", got)
+	}
 }

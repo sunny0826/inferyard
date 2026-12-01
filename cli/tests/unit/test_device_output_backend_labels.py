@@ -69,7 +69,15 @@ def test_execution_backend_details_from_run_dir(tmp_path):
     from inferyard.application.execution import _backend_details_from_run_dir
 
     (tmp_path / "inputs.json").write_text(
-        json.dumps({"config": {"engine": {"backend": "cuda"}}}),
+        json.dumps(
+            {
+                "documents": {
+                    "config": {
+                        "payload": {"engine": {"backend": "cuda"}},
+                    }
+                }
+            }
+        ),
         encoding="utf-8",
     )
     assert _backend_details_from_run_dir(tmp_path) == {
