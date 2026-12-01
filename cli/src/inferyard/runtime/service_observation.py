@@ -42,6 +42,23 @@ def clean_observed(lock, adapter, store, *, run_id=None, key=None, recovery=None
             }
         )
         return
+    if (
+        run_id is None
+        and getattr(adapter, "local_profile", False)
+        and getattr(adapter, "queue_ready", False)
+        and not adapter.native_uncertain
+    ):
+        # Pre-run admission: the bound local engine reported an empty queue for the same
+        # incarnation that went dirty, so a restart is not required to continue.
+        lock.write(
+            {
+                **lock.state,
+                "dirty": False,
+                "completion_scope": "native_queue_idle",
+                **({"local_service": lock.local_service} if lock.local_service else {}),
+            }
+        )
+        return
     state = adapter.last_state
     if (
         run_id is not None
