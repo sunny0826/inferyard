@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.0.28
+
+- feat(cli,studio): report launch command and run exclusivity from remote nodes (#324)
+- feat(studio): run Best Config on paired remote nodes (Config Sweep slice 3) (#322)
+- feat(download): accelerate asset transfers with parallel HTTP Range and Windows system proxy fallback (#323)
+- style(studio): move page titles and action buttons into shell header (#321)
+- ci(nightly): consolidate macos-15 suites onto single runner to prevent queue starvation (#320)
+- feat(studio): add Best Config pick-combo round and recommendation (Config Sweep slice 2) (#319)
+- feat(studio): add local Best Config (Config Sweep) parameter grid benchmarking (#318)
+- fix(cli,studio): prefer CUDA engine builds on NVIDIA hosts and clarify memory safety stops (#317)
+- feat(cli,studio): enable Linux x64 remote engine installs, missing-asset badges, and one-click node CLI upgrade (#316)
+
 ## 0.0.27
 
 - feat(studio): engine-first service parameter drawer with tuning profiles and command preview (#314)
