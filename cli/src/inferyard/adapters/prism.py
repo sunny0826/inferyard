@@ -320,7 +320,7 @@ class PrismAdapter:
 
         gpu_layers = option("-ngl", "--gpu-layers", "--n-gpu-layers")
         backend = config["engine"]["backend"]
-        if backend in ("cuda", "metal"):
+        if backend in ("cuda", "metal") and gpu_layers not in ("auto", "all"):
             try:
                 if int(gpu_layers) <= 0:
                     raise ValueError

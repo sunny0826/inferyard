@@ -219,7 +219,8 @@ def _prepare_community(request, model: Path, out: Path, port: int) -> dict:
         if not executable.is_file():
             raise PreparationError("invalid_input")
         backend = default_llama_cpp_backend(executable, platform.system())
-        ngl = "0" if backend == "cpu" else "99"
+        # "auto" keeps llama.cpp --fit active so small GPUs spill layers to host RAM.
+        ngl = "0" if backend == "cpu" else "auto"
     served = metadata.get("general.name") or model.stem
     argv = [
         str(executable),

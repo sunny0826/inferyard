@@ -95,7 +95,7 @@ def _community_plan(monkeypatch, tmp_path: Path, libs: list[str], system: str) -
 
 def test_community_serve_plan_offloads_linux_cuda_bundle(monkeypatch, tmp_path: Path):
     libs = ["libggml-base.so", "libggml-cpu-x64.so", "libggml-cuda.so"]
-    assert _community_plan(monkeypatch, tmp_path, libs, "Linux") == "99"
+    assert _community_plan(monkeypatch, tmp_path, libs, "Linux") == "auto"
 
 
 def test_community_serve_plan_keeps_linux_cpu_bundle_on_cpu(monkeypatch, tmp_path: Path):
