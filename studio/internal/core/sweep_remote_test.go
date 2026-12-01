@@ -204,12 +204,12 @@ func TestNodeSweepBudgetAddsBackServicesTheBatchStops(t *testing.T) {
 		"gpu": map[string]any{"devices": []any{map[string]any{"name": "RTX", "memory_total_bytes": int64(12 << 30), "memory_free_bytes": int64(4 << 30)}}}}})
 	cpuOnly := 0
 	cpuSvc := []EngineState{{State: "running", EstimatedMemoryGB: 8, GPULayers: &cpuOnly}}
-	if b := nodeSweepBudget(gpu, cpuSvc, src, req); b.Known && b.Enough {
+	if b := nodeSweepBudget(gpu, cpuSvc, src, req); !b.Known || b.Enough {
 		t.Fatalf("CPU service memory counted toward VRAM: %+v", b)
 	}
 	// A GPU service's reported memory mixes RSS and VRAM, so it is not added back to discrete VRAM either.
 	gpuSvc := []EngineState{{State: "running", EstimatedMemoryGB: 8}}
-	if b := nodeSweepBudget(gpu, gpuSvc, src, req); b.Known && b.Enough {
+	if b := nodeSweepBudget(gpu, gpuSvc, src, req); !b.Known || b.Enough {
 		t.Fatalf("mixed RSS+VRAM counted as free VRAM: %+v", b)
 	}
 }
