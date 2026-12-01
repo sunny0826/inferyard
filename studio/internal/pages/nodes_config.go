@@ -66,8 +66,8 @@ func (s *viewState) renderNodeConfigDrawer(c *ui.Context) {
 						}
 						inlineBadge(c, cliLabel, cliKind, badgeOptions{Size: sizeSM})
 					}
-					s.nodeUpgradeButton(c, node)
 					ui.Box(c).Grow(1)
+					s.nodeUpgradeIconButton(c, node)
 					refreshIconButton(c, tr(c, "nodes.config.refresh"), checking).
 						Disabled(checking).OnClick(func() { s.checkNode(nodeID) })
 				})
