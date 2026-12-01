@@ -60,7 +60,11 @@ class ModelRoots:
         return response
 
     def _response(self, extra: list[Path]) -> dict:
-        return {"primary_root": str(self.primary), "extra_roots": [str(path) for path in extra]}
+        return {
+            "primary_root": str(self.primary),
+            "extra_roots": [str(path) for path in extra],
+            "workspace_root": str(self.primary.parent),
+        }
 
 
 def merge_managed_engine_installations(

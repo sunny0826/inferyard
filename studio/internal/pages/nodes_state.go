@@ -17,6 +17,7 @@ type nodeViewState struct {
 	configOpen            bool
 	configNodeID          string
 	configNameDraft       string
+	configWorkspaceDraft  string
 	configCleanConfirm    bool
 	removeOpen            bool
 	removeTargetID        string
@@ -45,6 +46,7 @@ type nodeViewState struct {
 	removeNodeFn          func(string, core.NodeRemoveOptions) *core.ApiError
 	addModelRootFn        func(context.Context, string, string) (core.NodeModelRoots, *core.ApiError)
 	removeModelRootFn     func(context.Context, string, string) (core.NodeModelRoots, *core.ApiError)
+	setWorkspaceFn        func(context.Context, string, string) (core.NodeModelRoots, *core.ApiError)
 	startDownloadFn       func(context.Context, string, core.NodeDownloadStartRequest) (core.RemoteDownloadTask, *core.ApiError)
 	cancelDownloadFn      func(context.Context, string, string) (core.RemoteDownloadTask, *core.ApiError)
 	deleteAssetFn         func(context.Context, string, string, string) *core.ApiError

@@ -101,14 +101,19 @@ def test_model_roots_are_normalized_persisted_and_removable(tmp_path):
     other = tmp_path / "other"
     other.mkdir()
 
+    workspace = str(rpc.workspace)
     assert asyncio.run(rpc.call("node.model_roots_get", {})) == {
-        "primary_root": str(primary), "extra_roots": [],
+        "primary_root": str(primary), "extra_roots": [], "workspace_root": workspace,
     }
     updated = asyncio.run(rpc.call("node.model_roots_set", {
         "action": "set",
         "extra_roots": [str(primary), str(extra), str(other / ".." / extra.name)],
     }))
-    assert updated == {"primary_root": str(primary), "extra_roots": [str(extra.resolve())]}
+    assert updated == {
+        "primary_root": str(primary),
+        "extra_roots": [str(extra.resolve())],
+        "workspace_root": workspace,
+    }
     config = state / "model_roots.json"
     assert json.loads(config.read_text()) == [str(extra.resolve())]
     if os.name != "nt":

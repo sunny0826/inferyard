@@ -278,6 +278,9 @@ func previewNodeConfigDrawerScene(s *viewState) {
 
 func setPreviewNodeAssets(node *core.NodeSnapshot, root string, free int64, extra []string, models []inferyard.ScannedModel, engines []inferyard.ScannedEngine) {
 	node.Record.ModelsRoot, node.Record.ExtraModelsRoots = root, extra
+	if cut := strings.LastIndexAny(root, `/\`); cut > 0 {
+		node.Record.WorkspaceRoot = root[:cut]
+	}
 	if models == nil {
 		models = []inferyard.ScannedModel{}
 	}

@@ -33,6 +33,7 @@ const (
 	MethodNodeAssetsScan     = "node.assets_scan"
 	MethodNodeModelRootsGet  = "node.model_roots_get"
 	MethodNodeModelRootsSet  = "node.model_roots_set"
+	MethodNodeWorkspaceSet   = "node.workspace_set"
 	MethodNodeDownloadStart  = "node.download_start"
 	MethodNodeDownloadList   = "node.download_list"
 	MethodNodeDownloadCancel = "node.download_cancel"

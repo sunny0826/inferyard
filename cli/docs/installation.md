@@ -253,5 +253,6 @@ inferyard agent uninstall-autostart
 ```
 
 - 凭据与客户端证书仅保存在用户受限状态目录（默认 `~/.inferyard/node`，可通过 `--state-dir` 或 `INFERYARD_NODE_STATE_DIR` 指定；POSIX 权限 `0700`/`0600`，Windows 为当前用户 SID 独占 ACL），无需引入额外 Python 加密依赖。
+- 节点下载的引擎与模型默认位于状态目录下的 `workspace/`（Windows 上即 C 盘用户目录）。可在 Studio「机器配置」抽屉的「下载目录」中改到其他磁盘（如 `D:\InferYard`），新下载写入 `<目录>/engines` 与 `<目录>/models`；原有下载保留在原位置并继续可用、可删除。
 - 远端测评流量全程走源节点本机 `127.0.0.1` 回环并复用 `HostLock`；引擎崩溃后只留退出码与日志尾收据，从不自动重启。
 - 报告导出明确区分来源：由远端原始运行目录生成时标记 `verified_from_raw: true`（`raw_evidence`），直接导出既有 `studio.json` 时仅做 Schema 校验并标记 `verified_from_raw: false`（`schema_only`）。

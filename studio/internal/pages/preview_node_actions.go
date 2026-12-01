@@ -5,6 +5,7 @@ package pages
 import (
 	"context"
 	"slices"
+	"strings"
 	"time"
 
 	"inferyard/studio/internal/core"
@@ -27,6 +28,7 @@ func (p *previewSession) seedNodeActions() {
 	s.nodes.removeNodeFn = p.removeNode
 	s.nodes.addModelRootFn = p.addModelRoot
 	s.nodes.removeModelRootFn = p.removeModelRoot
+	s.nodes.setWorkspaceFn = p.setWorkspace
 	s.nodes.startDownloadFn = p.startNodeDownload
 	s.nodes.cancelDownloadFn = p.cancelNodeDownload
 	s.nodes.deleteAssetFn = p.deleteNodeAsset
@@ -220,6 +222,23 @@ func (p *previewSession) changeModelRoot(nodeID, dir string, remove bool) (core.
 	node.Record.ExtraModelsRoots = extra
 	updatePreviewAssetSnapshot(node, scan)
 	return core.NodeModelRoots{PrimaryRoot: node.Record.ModelsRoot, ExtraRoots: extra}, nil
+}
+
+func (p *previewSession) setWorkspace(_ context.Context, nodeID, dir string) (core.NodeModelRoots, *core.ApiError) {
+	node, err := p.previewOnlineNode(nodeID)
+	if err != nil {
+		return core.NodeModelRoots{}, err
+	}
+	sep := "/"
+	if nodeUsesWindowsPaths(*node) {
+		sep = `\`
+	}
+	primary := strings.TrimRight(dir, `/\`) + sep + "models"
+	if old := node.Record.ModelsRoot; old != "" && old != primary && !slices.Contains(node.Record.ExtraModelsRoots, old) {
+		node.Record.ExtraModelsRoots = append(node.Record.ExtraModelsRoots, old)
+	}
+	node.Record.ModelsRoot, node.Record.WorkspaceRoot = primary, dir
+	return core.NodeModelRoots{PrimaryRoot: primary, ExtraRoots: node.Record.ExtraModelsRoots, WorkspaceRoot: dir}, nil
 }
 
 func (p *previewSession) refreshNodeAssets(_ context.Context, nodeID string) (core.AssetsState, *core.ApiError) {

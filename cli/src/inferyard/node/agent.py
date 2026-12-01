@@ -15,6 +15,7 @@ from inferyard.node.rpc import OWNED_UPGRADE, NodeRPC, RPCError
 from inferyard.node.service_supervisor import ServiceSupervisor
 from inferyard.node.tls import control_context
 from inferyard.node.tunnel import open_tunnel
+from inferyard.node.workspace_root import load_workspaces
 
 
 UPGRADE_REPLY_TIMEOUT = 10.0
@@ -36,7 +37,7 @@ class NodeAgent:
         self.jobs = JobRunner(state_dir, self.supervisor, event_sink=self.queue_event)
         self.downloads = NodeDownloadManager(
             state_dir,
-            state_dir / "workspace",
+            load_workspaces(state_dir)[0],
             self.queue_event,
             supervisor=self.supervisor,
             jobs=self.jobs,
