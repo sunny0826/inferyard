@@ -276,6 +276,8 @@ class NodeRPC:
                         ):
                             exported["verified_from_raw"] = True
                             exported["verification"] = "raw_evidence"
+                        if isinstance(prov.get("exclusivity"), str) and prov["exclusivity"]:
+                            exported["exclusivity"] = prov["exclusivity"]
                     except (OSError, ValueError):
                         pass
             return exported

@@ -51,8 +51,13 @@ func (s *viewState) cachedResourceSeries(taskID string, samples []core.ResourceS
 		"service_gpu_memory":   true,
 		"temperature":          true,
 	}
+	var validSeries []resourceSeries
 	var selected []core.ResourceSample
 	for _, sr := range series {
+		if !seriesHasValidSample(sr) {
+			continue
+		}
+		validSeries = append(validSeries, sr)
 		if metricAllowed[sr.source.Metric] {
 			selected = append(selected, sr.points...)
 		}
@@ -62,10 +67,10 @@ func (s *viewState) cachedResourceSeries(taskID string, samples []core.ResourceS
 		taskID:  taskID,
 		count:   len(samples),
 		lastSeq: lastSeq,
-		series:  series,
+		series:  validSeries,
 		sorted:  selected,
 	}
-	return series, selected
+	return validSeries, selected
 }
 
 func resourceSeriesData(samples []core.ResourceSample) []resourceSeries {
@@ -149,23 +154,36 @@ func (s *viewState) resourceViewFor(c *ui.Context, taskID string, samples []core
 	t := tokens(c)
 	applyMaterial(c, ui.Column(c.Key("detail-resource-card")).FillWidth().MinWidth(0).Gap(t.Density.CardGap).Padding(t.Card.Padding), materialCard).Children(func() {
 		series, selected := s.cachedResourceSeries(taskID, samples)
+		sampleCount := len(selected)
+		if len(series) == 0 {
+			sampleCount = len(samples)
+		}
 		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 			heading(c, tr(c, "chart.resource.title"), 2)
 			ui.Box(c).Grow(1)
-			inlineBadge(c, trf(c, "chart.resource.sample_count", "count", len(samples)), stateNeutral, badgeOptions{Size: sizeSM, Style: badgeSoft})
+			inlineBadge(c, trf(c, "chart.resource.sample_count", "count", sampleCount), stateNeutral, badgeOptions{Size: sizeSM, Style: badgeSoft})
 		})
-		if len(series) == 0 {
+		theme := c.Theme()
+		var visibleMetrics []resourceMetric
+		for _, metric := range resourceMetrics(c, theme) {
+			if hasResourceMetric(series, metric.id) {
+				visibleMetrics = append(visibleMetrics, metric)
+			}
+		}
+		if len(visibleMetrics) == 0 {
+			emptyMsg := tr(c, "chart.resource.waiting")
+			if len(samples) > 0 {
+				emptyMsg = tr(c, "chart.resource.no_valid_samples")
+			}
 			applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
 				Padding(t.Density.Stack, t.Density.Section), materialSunken).Children(func() {
 				components.Icon(c, reicon.Activity).Size(14, 14).TextColor(t.Color.FgTertiary)
-				ui.Text(c, tr(c, "chart.resource.waiting")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+				ui.Text(c, emptyMsg).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 			})
 			return
 		}
-		theme := c.Theme()
-		metrics := resourceMetrics(c, theme)
 		cols := 2
-		if compactLayout(c) {
+		if compactLayout(c) || len(visibleMetrics) == 1 {
 			cols = 1
 		}
 		grid := ui.Grid(c).Columns(cols).Gap(t.Density.Stack)
@@ -180,15 +198,6 @@ func (s *viewState) resourceViewFor(c *ui.Context, taskID string, samples []core
 				}
 			}
 			if len(options) == 0 {
-				applyMaterial(c, ui.Column(c).FillWidth().MinHeight(184).Gap(t.Density.Row).Padding(t.Density.Stack), materialSunken).Children(func() {
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-						ui.Box(c).Size(7, 7).Radius(t.Radius.Full).Shrink(0).Background(t.Color.BorderStrong)
-						ui.Text(c, metric.label+" · —").FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).SingleLine()
-					})
-					ui.Box(c).Grow(1).FillWidth().AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-						ui.Text(c, tr(c, "chart.resource.no_valid_samples")).FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary)
-					})
-				})
 				return
 			}
 			container := applyMaterial(c, ui.Column(c).FillWidth().Gap(t.Density.Row).Padding(t.Density.Stack), materialSunken)
@@ -211,18 +220,6 @@ func (s *viewState) resourceViewFor(c *ui.Context, taskID string, samples []core
 				if label := secondarySourceLabel(c, metric.id, chosen.source); label != "" {
 					ui.Text(c, label).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).SingleLine()
 				}
-				if !chartHasValues(data) {
-					reason := tr(c, "chart.resource.no_valid_samples")
-					for _, point := range chosen.points {
-						if point.MissingReason != nil {
-							reason = *point.MissingReason
-						}
-					}
-					ui.Box(c).FillWidth().MinHeight(120).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-						ui.Text(c, trf(c, "chart.resource.missing_reason", "reason", reason)).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-					})
-					return
-				}
 				resourceLinePlot(c, grp, &state.chart, data, resourcePlotOptions{
 					id:          metric.id,
 					label:       trf(c, "chart.resource.curve_label", "metric", metric.label),
@@ -239,10 +236,7 @@ func (s *viewState) resourceViewFor(c *ui.Context, taskID string, samples []core
 			})
 		}
 		grid.Children(func() {
-			for _, metric := range metrics {
-				if metric.id == gpuMemoryMetric && !hasResourceMetric(series, gpuMemoryMetric) {
-					continue
-				}
+			for _, metric := range visibleMetrics {
 				draw(metric)
 			}
 		})
@@ -250,7 +244,9 @@ func (s *viewState) resourceViewFor(c *ui.Context, taskID string, samples []core
 			grp.hoverChartID = 0
 			grp.pointerActive = false
 		}
-		s.resourceSampleFold(c, selected)
+		if len(selected) > 0 {
+			s.resourceSampleFold(c, selected)
+		}
 	})
 }
 
@@ -280,8 +276,25 @@ func secondarySourceLabel(c *ui.Context, metricID string, source core.ResourceSo
 	return ""
 }
 
-// gpuMemoryMetric is only collected on NVIDIA hosts, so its panel is omitted elsewhere.
 const gpuMemoryMetric = "service_gpu_memory"
+
+func seriesHasValidSample(sr resourceSeries) bool {
+	hasZero := false
+	hasWDDMMissing := false
+	for _, pt := range sr.points {
+		if finite(pt.Value) && pt.MissingReason == nil {
+			if sr.source.Metric != gpuMemoryMetric || *pt.Value > 0 {
+				return true
+			}
+			hasZero = true
+			continue
+		}
+		if pt.MissingReason != nil && *pt.MissingReason == "per_process_memory_unavailable" {
+			hasWDDMMissing = true
+		}
+	}
+	return hasZero && !hasWDDMMissing
+}
 
 func hasResourceMetric(series []resourceSeries, metric string) bool {
 	for _, s := range series {
@@ -344,7 +357,7 @@ func (s *viewState) resourceTable(c *ui.Context, samples []core.ResourceSample) 
 			pageTable(c, &s.samplesTable, tableLabel, cols, len(pageSamples), func(row, col int) {
 				p := pageSamples[row]
 				value, unit := formatResourceSample(c, p)
-				missing := emptyText(p.MissingReason)
+				missing := formatResourceMissingReason(c, p.MissingReason)
 				values := []string{formatTimestamp(p.Utc), sourceLabelFor(c, p.Source), value, unit, missing}
 				cell := ui.Text(c, values[col]).SingleLine().Selectable()
 				switch col {
@@ -396,10 +409,43 @@ func formatResourceSample(c *ui.Context, sample core.ResourceSample) (value, uni
 	return fmt.Sprintf("%.2f", rounded), unit
 }
 
+var resourceMissingReasonKeys = map[string]string{
+	"baseline_required":              "chart.reason.baseline_required",
+	"counter_reset":                  "chart.reason.counter_reset",
+	"invalid_counter":                "chart.reason.invalid_reading",
+	"invalid_memory_value":           "chart.reason.invalid_reading",
+	"invalid_sensor_value":           "chart.reason.invalid_reading",
+	"overlapping_counter_reads":      "chart.reason.overlapping_counter_reads",
+	"per_process_memory_unavailable": "chart.reason.per_process_memory_unavailable",
+	"permission_denied":              "chart.reason.permission_denied",
+	"sampling_gap":                   "chart.reason.sampling_gap",
+	"sensor_unavailable":             "chart.reason.sensor_unavailable",
+	"smc_connection_unavailable":     "chart.reason.sensor_unavailable",
+	"smc_identity_unavailable":       "chart.reason.sensor_unavailable",
+	"smc_native_abi_unavailable":     "chart.reason.sensor_unavailable",
+	"smc_read_unavailable":           "chart.reason.sensor_unavailable",
+	"smc_service_unavailable":        "chart.reason.sensor_unavailable",
+	"smc_source_unavailable":         "chart.reason.sensor_unavailable",
+	"source_changed":                 "chart.reason.source_changed",
+	"source_timeout":                 "chart.reason.source_timeout",
+	"source_unavailable":             "chart.reason.source_unavailable",
+}
+
+func formatResourceMissingReason(c *ui.Context, reason *string) string {
+	raw := strings.TrimSpace(emptyText(reason))
+	if raw == "" {
+		return ""
+	}
+	if key, ok := resourceMissingReasonKeys[raw]; ok {
+		return tr(c, key)
+	}
+	return raw
+}
+
 func formatResourceDetail(c *ui.Context, sample core.ResourceSample) string {
 	stamp := formatTimestamp(sample.Utc)
 	if sample.MissingReason != nil {
-		return stamp + " · " + trf(c, "chart.resource.missing_reason", "reason", *sample.MissingReason)
+		return stamp + " · " + trf(c, "chart.resource.missing_reason", "reason", formatResourceMissingReason(c, sample.MissingReason))
 	}
 	value, unit := formatResourceSample(c, sample)
 	if !finite(sample.Value) {

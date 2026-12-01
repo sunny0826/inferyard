@@ -22,6 +22,7 @@ type RemoteReportImportMeta struct {
 	ResumableRunPaths  *[]string `json:"resumable_run_paths,omitempty"`
 	RerunnableRunPaths *[]string `json:"rerunnable_run_paths,omitempty"`
 	VerifiedFromRaw    bool      `json:"verified_from_raw"`
+	Exclusivity        string    `json:"exclusivity,omitempty"`
 	ImportedAt         time.Time `json:"imported_at"`
 }
 
@@ -33,6 +34,7 @@ type UnifiedReportSummary struct {
 	IsRemote        bool     `json:"is_remote"`
 	RemoteReportID  string   `json:"remote_report_id,omitempty"`
 	VerifiedFromRaw bool     `json:"verified_from_raw"`
+	Exclusivity     string   `json:"exclusivity,omitempty"`
 	SourceOnline    bool     `json:"source_online"`
 	CanResume       bool     `json:"can_resume"`
 	CanRerun        bool     `json:"can_rerun"`
@@ -46,6 +48,7 @@ type remoteReportExport struct {
 	ResumableRunPaths  *[]string       `json:"resumable_run_paths,omitempty"`
 	RerunnableRunPaths *[]string       `json:"rerunnable_run_paths,omitempty"`
 	VerifiedFromRaw    bool            `json:"verified_from_raw"`
+	Exclusivity        string          `json:"exclusivity,omitempty"`
 }
 
 func RemoteReportReference(nodeID, remoteReportID string) string {
@@ -77,7 +80,8 @@ func (s *Service) SyncNodeReport(ctx context.Context, nodeID, remoteReportID str
 		RemoteReportID: remoteReportID, RemoteRunIDs: envelope.RemoteRunIDs,
 		RemoteRunPaths: envelope.RemoteRunPaths, ResumableRunPaths: envelope.ResumableRunPaths,
 		RerunnableRunPaths: envelope.RerunnableRunPaths, VerifiedFromRaw: envelope.VerifiedFromRaw,
-		ImportedAt: time.Now().UTC(),
+		Exclusivity: envelope.Exclusivity,
+		ImportedAt:  time.Now().UTC(),
 	}
 	if len(meta.RemoteRunIDs) == 0 {
 		for _, run := range report.Runs {
@@ -142,7 +146,7 @@ func (s *Service) remoteSummary(meta RemoteReportImportMeta, report ReportIndex,
 		ReportSummary: summary, ReportRef: RemoteReportReference(meta.NodeID, meta.RemoteReportID),
 		NodeID: meta.NodeID, NodeName: nodeName, IsRemote: true,
 		RemoteReportID: meta.RemoteReportID, VerifiedFromRaw: meta.VerifiedFromRaw,
-		SourceOnline: online, CanResume: canResume, CanRerun: canRerun,
+		Exclusivity: meta.Exclusivity, SourceOnline: online, CanResume: canResume, CanRerun: canRerun,
 		RemoteRunPaths: append([]string(nil), meta.RemoteRunPaths...),
 	}
 }

@@ -61,15 +61,18 @@ func TestPreviewNodeScenesStayInMemory(t *testing.T) {
 	p.loadScene(previewSceneIndex(t, "报告 · 跨机同屏并排对比"))
 	tt.Frame()
 	comparison := p.state.nodes.comparison
-	if comparison == nil || comparison.Runs[0].Right.PeakTemperatureCelsius != nil {
-		t.Fatalf("expected missing Windows temperature: %+v", comparison)
+	if comparison == nil || len(comparison.Runs) != 1 {
+		t.Fatalf("expected comparison runs: %+v", comparison)
 	}
 	run := comparison.Runs[0]
-	if run.Left.LatencyP50Ms == nil || run.Left.OutputTokensPerSecond == nil || run.Right.TTFTP50MS != nil || run.RightModel != "Qwen3-32B-Q8_0" {
+	if run.Left.LatencyP50Ms == nil || run.Left.OutputTokensPerSecond == nil || run.Left.PeakMemoryBytes == nil || run.RightModel != "Qwen3-32B-Q8_0" {
 		t.Fatalf("comparison fixture does not distinguish metrics: %+v", run)
 	}
 	if !tt.HasText(compareMissing) || !tt.HasText("980.0 ms") || !tt.HasText("31.2 tok/s") || !tt.HasText("Qwen3-32B-Q8_0") {
 		t.Fatalf("comparison metrics were not rendered distinctly: %v", tt.Texts())
+	}
+	if tt.HasText("峰值工作集") || tt.HasText("峰值温度") || tt.HasText("TTFT") {
+		t.Fatalf("dead comparison rows rendered: %v", tt.Texts())
 	}
 	assertPreviewHomeClean(t, home)
 }

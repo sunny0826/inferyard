@@ -19,7 +19,7 @@ func (s *viewState) unifiedReportCard(c *ui.Context, report core.UnifiedReportSu
 			modelHint += " " + s.modelIconHint(reportText(report.RunSummaries[0].Model))
 		}
 	}
-	exclusivity := ""
+	exclusivity := report.Exclusivity
 	if !report.IsRemote {
 		exclusivity = s.reportExclusivity(report.ReportId)
 	}

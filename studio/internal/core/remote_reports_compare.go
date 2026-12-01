@@ -5,19 +5,15 @@ import (
 )
 
 type ReportCompareMetrics struct {
-	Passed                 *int64   `json:"passed"`
-	Valid                  *int64   `json:"valid"`
-	Rate                   *float64 `json:"rate"`
-	QualityComplete        *bool    `json:"quality_complete,omitempty"`
-	TTFTP50MS              *float64 `json:"ttft_p50_ms"`
-	TTFTP95MS              *float64 `json:"ttft_p95_ms"`
-	LatencyP50Ms           *float64 `json:"latency_p50_ms"`
-	LatencyP95Ms           *float64 `json:"latency_p95_ms"`
-	DecodeTokensPerSecond  *float64 `json:"decode_tokens_per_second"`
-	OutputTokensPerSecond  *float64 `json:"output_tokens_per_second"`
-	PeakMemoryBytes        *float64 `json:"peak_memory_bytes"`
-	PeakWorkingSetBytes    *float64 `json:"peak_working_set_bytes"`
-	PeakTemperatureCelsius *float64 `json:"peak_temperature_celsius"`
+	Passed                *int64   `json:"passed"`
+	Valid                 *int64   `json:"valid"`
+	Rate                  *float64 `json:"rate"`
+	QualityComplete       *bool    `json:"quality_complete,omitempty"`
+	LatencyP50Ms          *float64 `json:"latency_p50_ms"`
+	LatencyP95Ms          *float64 `json:"latency_p95_ms"`
+	DecodeTokensPerSecond *float64 `json:"decode_tokens_per_second"`
+	OutputTokensPerSecond *float64 `json:"output_tokens_per_second"`
+	PeakMemoryBytes       *float64 `json:"peak_memory_bytes"`
 }
 
 type ReportCompareRun struct {

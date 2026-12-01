@@ -159,7 +159,7 @@ func caseQuality(item core.CaseProgress) string {
 
 func caseQualityFor(c *ui.Context, item core.CaseProgress) string {
 	if item.QualityState == nil || *item.QualityState == "" {
-		return tr(c, "detail.missing_value")
+		return "—"
 	}
 	return reportQualityFor(c, item.QualityState)
 }
@@ -168,12 +168,9 @@ func caseErrorCategory(item core.CaseProgress) string {
 	return caseErrorCategoryFor(nil, item)
 }
 
-func caseErrorCategoryFor(c *ui.Context, item core.CaseProgress) string {
+func caseErrorCategoryFor(_ *ui.Context, item core.CaseProgress) string {
 	if item.ErrorCategory != nil && *item.ErrorCategory != "" {
 		return *item.ErrorCategory
-	}
-	if item.State == "failed" {
-		return tr(c, "detail.missing_value")
 	}
 	return "—"
 }
@@ -182,9 +179,9 @@ func optionalText(value *string) string {
 	return optionalTextFor(nil, value)
 }
 
-func optionalTextFor(c *ui.Context, value *string) string {
+func optionalTextFor(_ *ui.Context, value *string) string {
 	if value == nil || *value == "" {
-		return tr(c, "detail.missing_value")
+		return "—"
 	}
 	return *value
 }

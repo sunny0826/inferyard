@@ -73,3 +73,48 @@ func TestResourceLineDataPreservesSourceGapsAndUnits(t *testing.T) {
 		t.Fatal("missing / non-finite point accepted")
 	}
 }
+
+func TestResourceViewDropsPureMissingWDDMAndPendingPlaceholdersUseEmDash(t *testing.T) {
+	wddm0 := chartSample(1, "service_gpu_memory", "nvidia-smi:query-compute-apps:used_memory", 0, ptr(0.0))
+	wddm1 := chartSample(2, "service_gpu_memory", "nvidia-smi:query-compute-apps:used_memory", 1, nil)
+	wddm1.MissingReason = ptr("per_process_memory_unavailable")
+	rss := chartSample(3, "service_rss", "psutil:Process.memory_info:rss", 1, ptr(float64(2<<30)))
+	avail := chartSample(4, "system_mem_available", "psutil:virtual_memory:available", 1, ptr(float64(8<<30)))
+
+	s := &viewState{}
+	series, selected := s.cachedResourceSeries("win-task", []core.ResourceSample{wddm0, wddm1, rss, avail})
+	if hasResourceMetric(series, "service_gpu_memory") || hasResourceMetric(series, "service_cpu_percent") || hasResourceMetric(series, "temperature") {
+		t.Fatalf("expected unmeasured Windows metrics hidden, got series=%+v", series)
+	}
+	if !hasResourceMetric(series, "service_rss") || !hasResourceMetric(series, "system_mem_available") {
+		t.Fatalf("expected measured Windows memory metrics visible, got series=%+v", series)
+	}
+	if len(selected) != 2 {
+		t.Fatalf("expected pure-missing WDDM series excluded from raw sample table, got %d samples: %+v", len(selected), selected)
+	}
+
+	pending := core.CaseProgress{CaseId: "c1", State: "pending"}
+	if got := caseQuality(pending); got != "—" {
+		t.Fatalf("pending caseQuality = %q, want —", got)
+	}
+	if got := optionalText(pending.Category); got != "—" {
+		t.Fatalf("pending category = %q, want —", got)
+	}
+	if got := formatDurationMs(nil); got != "—" {
+		t.Fatalf("nil duration = %q, want —", got)
+	}
+	if got := deviceLabel("windows_wmi_32bit_cap"); got == "windows_wmi_32bit_cap" || got == "" {
+		t.Fatalf("windows_wmi_32bit_cap not localized: %q", got)
+	}
+	for _, code := range []string{"permission_denied", "smc_read_unavailable", "invalid_memory_value", "invalid_sensor_value", "overlapping_counter_reads"} {
+		if got := formatResourceMissingReason(nil, ptr(code)); got == code || got == "" {
+			t.Fatalf("missing reason %q was not localized: %q", code, got)
+		}
+	}
+	noSMI := emptyGPUReasonLabel(nil, deviceObject{"reason": "nvidia_smi_not_found", "vendor_reasons": map[string]any{"amd": "no_amd_devices"}})
+	drvFail := emptyGPUReasonLabel(nil, deviceObject{"reason": "nvidia_driver_query_failed"})
+	amdTimeout := emptyGPUReasonLabel(nil, deviceObject{"reason": "nvidia_smi_not_found", "vendor_reasons": map[string]any{"amd": "probe_timeout"}})
+	if noSMI == "" || drvFail == "" || amdTimeout == "" || noSMI == drvFail || noSMI == amdTimeout {
+		t.Fatalf("emptyGPUReasonLabel collapsed distinct GPU reasons: noSMI=%q drvFail=%q amdTimeout=%q", noSMI, drvFail, amdTimeout)
+	}
+}

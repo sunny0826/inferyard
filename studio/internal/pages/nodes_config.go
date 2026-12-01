@@ -181,8 +181,9 @@ func (s *viewState) renderConfigMetricTiles(c *ui.Context, hw deviceObject) {
 	if cores := hw.valueWithMissing("logical_cpus", ""); cores != "" {
 		cpuSub = trf(c, "nodes.config.tile.cores", "cores", cores)
 	}
-	gpuTitle, gpuSub := missing, ""
-	devices := hw.object("gpu").list("devices")
+	gpuTitle, gpuSub := "—", ""
+	gpuObj := hw.object("gpu")
+	devices := gpuObj.list("devices")
 	if len(devices) > 0 {
 		first := deviceItem(devices[0])
 		gpuTitle = first.valueFor(c, "name")
@@ -198,6 +199,8 @@ func (s *viewState) renderConfigMetricTiles(c *ui.Context, hw deviceObject) {
 		} else if first.flag("metal_supported") || hw.flag("apple_silicon") {
 			gpuSub = tr(c, "nodes.config.tile.unified_metal")
 		}
+	} else {
+		gpuSub = emptyGPUReasonLabel(c, gpuObj)
 	}
 	memTotal := deviceMeasurementFor(c, hw, "memory_total_bytes", true)
 	memSub := ""

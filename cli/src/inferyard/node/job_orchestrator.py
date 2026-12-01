@@ -449,6 +449,7 @@ async def run_candidate_job(
                         "verified_from_raw": bool(exported.get("verified_from_raw")),
                         "verification": exported.get("verification", "raw_evidence"),
                         "run_paths": completed_runs,
+                        "exclusivity": str(record.get("exclusivity") or ""),
                     },
                     indent=2,
                 )

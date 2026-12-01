@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"cmp"
 	"fmt"
 
 	"github.com/egoist/mygo/ui"
@@ -93,7 +94,7 @@ func (s *viewState) detailView(c *ui.Context) {
 			})
 			ui.Column(c).Grow(1).MinWidth(180).Gap(2).Children(func() {
 				ui.Row(c).Wrap().AlignItems(ui.Center).Gap(tok.Density.Row).Children(func() {
-					heading(c, text(t.Bundle), 2)
+					heading(c, cmp.Or(emptyText(t.Bundle), benchmarkTaskTitle(c, t)), 2)
 					locLabel := taskLabelFor(contextLocale(c), t)
 					if active {
 						pill := ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(tok.Density.Tight).
@@ -124,21 +125,16 @@ func (s *viewState) detailView(c *ui.Context) {
 				cancelConfirmed = s.dangerIconDestructiveAction(c, reicon.Square, cancelOption)
 			}
 		})
-		runPathRaw := emptyText(t.RunPath)
-		applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(tok.Density.Row).
-			Padding(tok.Density.Row, tok.Density.Stack), materialSunken).Children(func() {
-			components.Icon(c, reicon.Folder).Size(14, 14).TextColor(tok.Color.FgSecondary).Shrink(0)
-			dispPath := text(t.RunPath)
-			if runPathRaw != "" {
-				dispPath = runPathRaw
-			}
-			disp := trf(c, "detail.run_dir", "path", dispPath)
-			pathEl := ui.Text(c, disp).
-				FontSize(tok.Type.Caption).TextColor(tok.Color.FgSecondary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle().Selectable()
-			if runPathRaw != "" {
+		if runPathRaw := emptyText(t.RunPath); runPathRaw != "" {
+			applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(tok.Density.Row).
+				Padding(tok.Density.Row, tok.Density.Stack), materialSunken).Children(func() {
+				components.Icon(c, reicon.Folder).Size(14, 14).TextColor(tok.Color.FgSecondary).Shrink(0)
+				disp := trf(c, "detail.run_dir", "path", runPathRaw)
+				pathEl := ui.Text(c, disp).
+					FontSize(tok.Type.Caption).TextColor(tok.Color.FgSecondary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle().Selectable()
 				studioTooltipIfTruncated(c, pathEl, disp, runPathRaw, tok.Type.Caption, false)
-			}
-		})
+			})
+		}
 		errorView(c, t.Error)
 	})
 	if cancelConfirmed {
@@ -293,7 +289,7 @@ func (s *viewState) detailProgress(c *ui.Context, d *core.RunTaskDetail) {
 		} else {
 			components.Icon(c, reicon.Play).Size(13, 13).TextColor(tok.Color.FgTertiary)
 		}
-		ui.Text(c, trf(c, "detail.current_case", "case_id", text(p.CurrentCaseId))).
+		ui.Text(c, trf(c, "detail.current_case", "case_id", reportText(emptyText(p.CurrentCaseId)))).
 			FontSize(tok.Type.Caption).FontFeatures("tnum").TextColor(tok.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine()
 		if passCount > 0 {
 			passKey := "pass"

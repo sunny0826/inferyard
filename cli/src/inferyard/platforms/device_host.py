@@ -11,6 +11,16 @@ def _read(path):
         return None
 
 
+def _physical_cpus() -> int | None:
+    try:
+        import psutil
+
+        count = psutil.cpu_count(logical=False)
+        return count if isinstance(count, int) and count > 0 else None
+    except Exception:
+        return None
+
+
 def _linux():
     cpu = _read("/proc/cpuinfo") or ""
     names = ("model name", "Hardware", "Processor")
@@ -41,12 +51,14 @@ def _linux():
     return {
         "cpu_model": model,
         "logical_cpus": os.cpu_count(),
+        "physical_cpus": _physical_cpus(),
         "memory_total_bytes": memory.get("MemTotal:"),
         "mem_available_bytes": memory.get("MemAvailable:"),
         "ac_online": any(power) if power else None,
         "sources": {
             "cpu_model": "/proc/cpuinfo",
             "logical_cpus": "os.cpu_count",
+            "physical_cpus": "psutil.cpu_count",
             "memory_total_bytes": "/proc/meminfo:MemTotal",
             "memory_available_bytes": "/proc/meminfo:MemAvailable",
             "ac_online": "/sys/class/power_supply",
@@ -59,7 +71,9 @@ def _windows():
 
     import psutil
 
-    values, missing = {"logical_cpus": os.cpu_count()}, {}
+    values, missing = {"logical_cpus": os.cpu_count(), "physical_cpus": _physical_cpus()}, {}
+    if values["physical_cpus"] is None:
+        missing["physical_cpus"] = "not_reported"
     try:
         with winreg.OpenKey(
             winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\CentralProcessor\0"
@@ -90,6 +104,7 @@ def _windows():
         "sources": {
             "cpu_model": "Windows_registry:ProcessorNameString",
             "logical_cpus": "os.cpu_count",
+            "physical_cpus": "psutil.cpu_count",
             "memory_total_bytes": "psutil.virtual_memory",
             "memory_available_bytes": "psutil.virtual_memory",
             "page_file_total_bytes": "psutil.swap_memory",

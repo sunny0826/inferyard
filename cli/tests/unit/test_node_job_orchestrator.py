@@ -318,10 +318,11 @@ async def _run_candidate_orchestrator_check(tmp_path: Path) -> None:
             for name, p in emitted
         )
 
-        # Verify RPC report.export preserves verified_from_raw=True while raw run exists.
+        # Verify RPC report.export preserves verified_from_raw=True and exclusivity.
         exported = await rpc.call("report.export", {"remote_report_id": "report-job-cand-1"})
         assert exported["verified_from_raw"] is True
         assert exported["verification"] == "raw_evidence"
+        assert exported["exclusivity"] == "exclusive"
         assert exported["report"]["schema_version"] == 3
 
         # Reused standalone service must NOT be stopped after candidate_run completes.
@@ -341,3 +342,27 @@ async def _run_candidate_orchestrator_check(tmp_path: Path) -> None:
         assert runner.progress("job-cand-reused")["state"] == "done"
         assert supervisor.stopped_ids == []
         assert supervisor.services["user-svc-1"]["status"] == "running"
+
+
+def test_device_host_linux_and_windows_report_physical_cpus(monkeypatch) -> None:
+    import contextlib
+    import sys
+    from types import SimpleNamespace
+
+    from inferyard.platforms import device_host
+
+    monkeypatch.setattr(device_host, "_physical_cpus", lambda: 8)
+    linux = device_host._linux()
+    assert linux["physical_cpus"] == 8
+    assert linux["sources"]["physical_cpus"] == "psutil.cpu_count"
+
+    fake_winreg = SimpleNamespace(
+        HKEY_LOCAL_MACHINE=1,
+        OpenKey=lambda *_a: contextlib.nullcontext(1),
+        QueryValueEx=lambda *_a: ("AMD Ryzen 9 7950X", 1),
+    )
+    monkeypatch.setitem(sys.modules, "winreg", fake_winreg)
+    win = device_host._windows()
+    assert win["physical_cpus"] == 8
+    assert win["sources"]["physical_cpus"] == "psutil.cpu_count"
+    assert "physical_cpus" not in win["missing"]
