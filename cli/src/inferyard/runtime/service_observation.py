@@ -3,6 +3,10 @@
 from inferyard.adapters.requests import idle_evidence
 from inferyard.errors import PreflightError
 
+# Families whose idle queue read reflects aborted requests (verified on llama.cpp). vLLM
+# publishes scheduler gauges only after a step, so an interrupted prefill can still read idle.
+LIVE_QUEUE_FAMILIES = ("llama-cpp",)
+
 
 def native(adapter):
     return getattr(adapter, "observation_mode", None) == "native"
@@ -34,7 +38,6 @@ def clean_observed(lock, adapter, store, *, run_id=None, key=None, recovery=None
                 **lock.state,
                 "dirty": False,
                 "completion_scope": "process_replacement",
-                "engine_internal_drain": None,
                 **(
                     {"local_service": lock.local_service}
                     if lock.local_service is not None
@@ -43,6 +46,30 @@ def clean_observed(lock, adapter, store, *, run_id=None, key=None, recovery=None
             }
         )
         return
+    if (
+        run_id is None
+        and getattr(adapter, "local_profile", False)
+        and getattr(adapter, "queue_ready", False)
+        and not adapter.native_uncertain
+        and (adapter.capability_evidence or {}).get("family") in LIVE_QUEUE_FAMILIES
+    ):
+        # Pre-run admission: the bound local engine reported an empty queue for the same
+        # incarnation that went dirty, so a restart is not required to continue.
+        cleared = {
+            "dirty_token": lock.state["dirty_token"],
+            "old_run_id": lock.state["run_id"],
+            "old_process_gone": False,
+            "completion_scope": "native_queue_idle",
+        }
+        lock.write(
+            {
+                **lock.state,
+                "dirty": False,
+                "completion_scope": "native_queue_idle",
+                **({"local_service": lock.local_service} if lock.local_service else {}),
+            }
+        )
+        return cleared
     state = adapter.last_state
     if (
         run_id is not None
@@ -67,7 +94,6 @@ def clean_observed(lock, adapter, store, *, run_id=None, key=None, recovery=None
                 "completion_scope": "client_http",
                 "basis": "validated_http_response_and_closed_context",
                 "finish_reason": state.finish_reason,
-                "engine_internal_drain": None,
                 "missing_reason": "native_lifecycle_unavailable",
             },
             stage="client_complete",
@@ -78,7 +104,6 @@ def clean_observed(lock, adapter, store, *, run_id=None, key=None, recovery=None
                 **lock.state,
                 "dirty": False,
                 "completion_scope": "client_http",
-                "engine_internal_drain": None,
             }
         )
         return

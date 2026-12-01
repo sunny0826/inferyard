@@ -181,11 +181,6 @@ class LocalEngineAdapter(LabAdapter):
             "generation": "/v1/chat/completions",
             "endpoints": matrix,
             "request_id_scope": "client_only",
-            "engine_internal_drain": {
-                "value": None,
-                "scope": "capability_only",
-                "missing_reason": "native_lifecycle_unavailable",
-            },
             "native_cancel": {
                 "value": None,
                 "missing_reason": "request_cancel_endpoint_not_discovered",
@@ -301,7 +296,6 @@ class LocalEngineAdapter(LabAdapter):
                     {
                         "signals": signals,
                         "scope": "native_endpoints",
-                        "engine_internal_drain": None,
                         "missing_reason": "native_lifecycle_unavailable",
                         "cancellation": getattr(self, "native_cancellation", None),
                     },

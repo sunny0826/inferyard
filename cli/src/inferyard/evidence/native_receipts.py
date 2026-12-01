@@ -46,7 +46,6 @@ def verify_clean_receipts(root, events, client_ids, manifest, *, reads=None, all
             "completion_scope": "client_http",
             "basis": "validated_http_response_and_closed_context",
             "finish_reason": event["data"]["raw_finish_reason"],
-            "engine_internal_drain": None,
             "missing_reason": "native_lifecycle_unavailable",
         }
         token = receipt.get("dirty_token")

@@ -499,44 +499,6 @@
                 "client_only"
               ]
             },
-            "engine_internal_drain": {
-              "type": "object",
-              "properties": {
-                "value": {
-                  "anyOf": [
-                    {
-                      "type": "boolean"
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                },
-                "scope": {
-                  "type": "string",
-                  "enum": [
-                    "capability_only"
-                  ]
-                },
-                "missing_reason": {
-                  "anyOf": [
-                    {
-                      "type": "string",
-                      "minLength": 1
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                }
-              },
-              "required": [
-                "value",
-                "scope",
-                "missing_reason"
-              ],
-              "additionalProperties": false
-            },
             "native_cancel": {
               "type": "object",
               "properties": {
@@ -565,7 +527,6 @@
             "generation",
             "endpoints",
             "request_id_scope",
-            "engine_internal_drain",
             "native_cancel",
             "process_evidence"
           ],
@@ -1254,44 +1215,6 @@
                 "client_only"
               ]
             },
-            "engine_internal_drain": {
-              "type": "object",
-              "properties": {
-                "value": {
-                  "anyOf": [
-                    {
-                      "type": "boolean"
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                },
-                "scope": {
-                  "type": "string",
-                  "enum": [
-                    "capability_only"
-                  ]
-                },
-                "missing_reason": {
-                  "anyOf": [
-                    {
-                      "type": "string",
-                      "minLength": 1
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                }
-              },
-              "required": [
-                "value",
-                "scope",
-                "missing_reason"
-              ],
-              "additionalProperties": false
-            },
             "native_cancel": {
               "type": "object",
               "properties": {
@@ -1336,7 +1259,6 @@
             "generation",
             "endpoints",
             "request_id_scope",
-            "engine_internal_drain",
             "native_cancel",
             "process_evidence",
             "definition",

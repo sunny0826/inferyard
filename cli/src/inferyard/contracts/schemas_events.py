@@ -110,7 +110,6 @@ EVENT_PAYLOADS = {
         {
             "signals": {"type": "object"},
             "scope": enum("native_endpoints"),
-            "engine_internal_drain": {"type": "null"},
             "missing_reason": LABEL,
             "cancellation": nullable(
                 obj(

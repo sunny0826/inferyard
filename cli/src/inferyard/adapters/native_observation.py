@@ -77,13 +77,6 @@ class NativeObservation:
             "generation": "/v1/chat/completions",
             "endpoints": matrix,
             "request_id_scope": "engine" if self.observation_mode == "lab" else "client_only",
-            "engine_internal_drain": {
-                "value": True if self.observation_mode == "lab" else None,
-                "scope": "capability_only",
-                "missing_reason": None
-                if self.observation_mode == "lab"
-                else "native_lifecycle_unavailable",
-            },
             "native_cancel": {
                 "value": None,
                 "missing_reason": "request_cancel_endpoint_not_discovered",
@@ -132,7 +125,6 @@ class NativeObservation:
                 {
                     "signals": snapshots,
                     "scope": "native_endpoints",
-                    "engine_internal_drain": None,
                     "missing_reason": "native_lifecycle_unavailable",
                     "cancellation": getattr(self, "native_cancellation", None),
                 },

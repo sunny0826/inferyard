@@ -52,7 +52,7 @@ async def prepare_service(
             options = {"kind": single_kind} if single_kind is not None else {}
             lock.dirty(store.run_id, config["endpoint"], "initial_idle_unknown", **options)
         raise PreflightError("initial_service_not_idle")
-    clean_observed(lock, adapter, store, recovery=recovery)
+    recovery = clean_observed(lock, adapter, store, recovery=recovery) or recovery
     if idle_state is not None:
         idle_state.pending = False
     if recovery:

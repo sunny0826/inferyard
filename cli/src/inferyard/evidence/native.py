@@ -51,13 +51,7 @@ def observation_evidence(root, config, *, reads=None):
             raise EvidenceError("engine_observation_manifest_mismatch")
     if value["mode"] == "native":
         if (
-            value["engine_internal_drain"]
-            != {
-                "value": None,
-                "scope": "capability_only",
-                "missing_reason": "native_lifecycle_unavailable",
-            }
-            or value["request_id_scope"] != "client_only"
+            value["request_id_scope"] != "client_only"
             or value["native_cancel"]["value"] is not None
         ):
             raise EvidenceError("native_evidence_cannot_prove_engine_drain")
@@ -151,9 +145,6 @@ def verify_native(root, config, bundle, events, observation, *, reads=None):
                 raise EvidenceError("native_usage_evidence_mismatch")
         elif kind == "idle_observed" or kind == "lab_wire":
             raise EvidenceError("native_evidence_cannot_prove_engine_drain")
-        elif kind == "native_observed":
-            if data["engine_internal_drain"] is not None:
-                raise EvidenceError("native_evidence_cannot_prove_engine_drain")
     verify_clean_receipts(
         root, events, usages, manifest, reads=reads, allow_pending=is_local(config)
     )
