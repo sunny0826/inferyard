@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from contextlib import suppress
 from contextvars import ContextVar
 import os
 import shutil
@@ -14,15 +15,17 @@ from typing import TYPE_CHECKING
 
 from inferyard import __version__
 from inferyard.contracts import node_protocol as protocol
-from inferyard.node.engine_ops import (
-    delete_managed_engine_dir,
-    find_uv,
-    is_engine_dir_in_use,
-    managed_delete_unit,
-)
+from inferyard.node.engine_ops import find_uv, managed_delete_unit
 from inferyard.node.engine_venv import install_managed_venv
 from inferyard.node.model_roots import ModelRoots
 from inferyard.node.report_export import export_report, list_reports
+from inferyard.node.workspace_root import (
+    MANAGED_SUBDIRS,
+    default_workspace,
+    load_workspaces,
+    owning_workspace,
+    save_workspace,
+)
 
 if TYPE_CHECKING:
     from inferyard.node.download_manager import NodeDownloadManager
@@ -97,6 +100,7 @@ _BLOCKED_DURING_UPGRADE = frozenset(
         protocol.METHOD_SERVICE_START,
         protocol.METHOD_NODE_ASSET_DELETE,
         protocol.METHOD_WORKSPACE_CLEAN,
+        protocol.METHOD_NODE_WORKSPACE_SET,
     }
 )
 
@@ -108,12 +112,34 @@ class NodeRPC:
         self.state_dir = state_dir
         self.supervisor = supervisor
         self.jobs = jobs
-        self.workspace = state_dir / "workspace"
-        (self.workspace / "engines").mkdir(parents=True, exist_ok=True)
-        self.model_roots = ModelRoots(state_dir, self.workspace)
         self.downloads = downloads
+        self.model_roots = ModelRoots(state_dir, state_dir / "workspace")
+        self._apply_workspace(*load_workspaces(state_dir))
         self.restart_requested = False
         self.upgrade_task: asyncio.Future | None = None
+
+    def _apply_workspace(self, current: Path, previous: list[Path]) -> None:
+        self.workspace = current
+        self.previous_workspaces = previous
+        with suppress(OSError):  # an offline drive must not keep the node unmanageable
+            (current / "engines").mkdir(parents=True, exist_ok=True)
+        self.model_roots.primary = (current / "models").absolute()
+        if self.downloads is not None:
+            self.downloads.workspace = current.absolute()
+            self.downloads.previous_workspaces = previous
+
+    def _workspaces(self) -> list[Path]:
+        return [self.workspace.absolute(), *self.previous_workspaces]
+
+    def _engine_roots(self) -> list[Path]:
+        roots = [self.workspace / "engines"]
+        roots += [p / "engines" for p in self.previous_workspaces if (p / "engines").is_dir()]
+        return roots
+
+    def _set_workspace(self, params: dict) -> dict:
+        self._require_idle()
+        self._apply_workspace(*save_workspace(self.state_dir, params.get("path")))
+        return self.model_roots.get()
 
     def _download_manager(self) -> NodeDownloadManager:
         if self.downloads is None:
@@ -125,6 +151,7 @@ class NodeRPC:
                 supervisor=self.supervisor,
                 jobs=self.jobs,
             )
+            self.downloads.previous_workspaces = self.previous_workspaces
         return self.downloads
 
     async def call(self, method: str, params: dict):
@@ -152,6 +179,8 @@ class NodeRPC:
             return self.model_roots.get()
         if method == protocol.METHOD_NODE_MODEL_ROOTS_SET:
             return self.model_roots.set(params)
+        if method == protocol.METHOD_NODE_WORKSPACE_SET:
+            return await asyncio.to_thread(self._set_workspace, params)
         if method == protocol.METHOD_NODE_DOWNLOAD_START:
             return self._download_manager().start(params)
         if method == protocol.METHOD_NODE_DOWNLOAD_LIST:
@@ -263,16 +292,17 @@ class NodeRPC:
             inspect_device,
             roots,
             model_path=model,
-            disk_path=self.state_dir,
+            disk_path=self.workspace,
         )
 
     async def _assets_scan(self, params: dict) -> dict:
         from inferyard.node.model_roots import merge_managed_engine_installations
         from inferyard.platforms.asset_scan import scan_assets
 
-        engine_roots = [Path(item) for item in params.get("engine_roots", [self.workspace / "engines"])]
+        default_roots = self._engine_roots()
+        engine_roots = [Path(item) for item in params.get("engine_roots", default_roots)]
         include_meta = params.get("include_engine_meta") is True
-        deletable_roots = [self.workspace / "engines"]
+        deletable_roots = default_roots
         result = await asyncio.to_thread(
             scan_assets,
             self._model_scan_roots(params),
@@ -288,7 +318,7 @@ class NodeRPC:
             deletable_roots=deletable_roots,
         )
         if include_meta:
-            ws_real = self.workspace.resolve()
+            workspaces = [ws.resolve() for ws in self._workspaces()]
             for bucket in ("models", "engines"):
                 for item in merged.get(bucket) or ():
                     raw_path = item.get("path") if isinstance(item, dict) else None
@@ -299,7 +329,12 @@ class NodeRPC:
                         resolved = target.resolve()
                     except OSError:
                         resolved = target
-                    unit = managed_delete_unit(resolved, ws_real)
+                    owner = owning_workspace(resolved, workspaces)
+                    if bucket == "models":
+                        item["deletable"] = owner is not None
+                    if owner is None:
+                        continue
+                    unit = managed_delete_unit(resolved, owner)
                     if unit != resolved:
                         item["delete_path"] = str(unit)
         return merged
@@ -327,43 +362,16 @@ class NodeRPC:
     def _model_scan_roots(self, params: dict) -> list[Path]:
         if "models_roots" in params:
             return [Path(item) for item in params["models_roots"]]
-        return self.model_roots.paths()
+        # Models in previous download directories stay visible while their drive is online.
+        old = [p / "models" for p in self.previous_workspaces if (p / "models").is_dir()]
+        return list(dict.fromkeys([*self.model_roots.paths(), *old]))
 
     def _asset_delete(self, params: dict) -> dict:
-        from inferyard.platforms.asset_cleanup import delete_asset_safely
-        from inferyard.provisioning.preparation_io import linked
+        from inferyard.node.asset_delete import delete_node_asset
 
-        if "kind" in params and params["kind"] not in ("model", "engine"):
-            raise ValueError("kind must be model or engine")
-        raw = params["target"]
-        if not isinstance(raw, str) or not raw.strip() or "\x00" in raw:
-            raise ValueError("asset_delete_not_found")
-        target = Path(raw)
-        workspace = self.workspace.absolute()
-        if linked(workspace):
-            raise ValueError("asset_delete_symlink_refused")
-        if not target.is_relative_to(workspace):
-            workspace = workspace.resolve()
-        if not target.is_relative_to(workspace) or ".." in target.parts:
-            raise ValueError("asset_delete_outside_allowed_roots")
-        for parent in target.parents:
-            if not parent.is_relative_to(workspace):
-                break
-            if os.path.lexists(parent) and linked(parent):
-                raise ValueError("asset_delete_symlink_refused")
-        if os.path.lexists(target) and linked(target):
-            raise ValueError("asset_delete_symlink_refused")
-        target = managed_delete_unit(target, workspace)
-        if target.exists() and is_engine_dir_in_use(target, self.supervisor):
-            raise RPCError("service_active", "asset is in use by an active service")
-        if (managed_result := delete_managed_engine_dir(target, workspace)) is not None:
-            return managed_result
-        result = delete_asset_safely(
-            target,
-            allowed_roots=[self.workspace.absolute()],
-            protected_roots=[(self.state_dir / name).absolute() for name in ("jobs", "services")],
+        return delete_node_asset(
+            params, self._workspaces(), state_dir=self.state_dir, supervisor=self.supervisor
         )
-        return {"deleted": True, "removed": result["deleted"]}
 
     def _resolve_job_run_paths(self, report_id: str) -> list[str]:
         record = self.jobs.jobs.get(report_id)
@@ -456,7 +464,7 @@ class NodeRPC:
         if reports.is_dir():
             targets.extend(path for path in reports.glob("export-*"))
         for name in ("candidates", "bound", "results", "reports"):
-            root = self.workspace / name
+            root = default_workspace(self.state_dir) / name
             _check_cleanup_tree(root)
             if root.exists() and not root.is_dir():
                 raise ValueError("workspace_cleanup_invalid_root")
@@ -476,6 +484,6 @@ class NodeRPC:
         target = Path(params["target"]).absolute()
         return delete_asset_safely(
             target,
-            allowed_roots=[self.workspace],
+            allowed_roots=[self.workspace / name for name in MANAGED_SUBDIRS],
             protected_roots=[self.state_dir / "jobs", self.state_dir / "services"],
         )

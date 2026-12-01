@@ -22,6 +22,8 @@ type ScannedModel struct {
 	ContextLength *int64  `json:"context_length"`
 	Available     bool    `json:"available"`
 	Reason        *string `json:"reason"`
+	// Deletable is reported by nodes for models inside their current or previous download directories.
+	Deletable *bool `json:"deletable,omitempty"`
 }
 
 type ScannedEngine struct {
@@ -55,7 +57,7 @@ type AssetScan struct {
 }
 
 var (
-	assetScanModelKeys  = []string{"path", "delete_path", "name", "format", "size_bytes", "architecture", "context_length", "available", "reason"}
+	assetScanModelKeys  = []string{"path", "delete_path", "name", "format", "size_bytes", "architecture", "context_length", "available", "reason", "deletable"}
 	assetScanEngineKeys = []string{"path", "delete_path", "receipt", "modified_ns", "family", "version", "distribution", "install_mode", "python", "managed", "deletable"}
 	assetScanRootKeys   = []string{"path", "kind", "disk_usage_bytes", "disk_free_bytes"}
 )
@@ -177,9 +179,10 @@ func parseScannedModel(raw json.RawMessage) (ScannedModel, error) {
 			return ScannedModel{}, invalid
 		}
 	}
-	availRaw := bytes.TrimSpace(obj["available"])
-	if !bytes.Equal(availRaw, []byte("true")) && !bytes.Equal(availRaw, []byte("false")) {
-		return ScannedModel{}, invalid
+	for _, key := range []string{"available", "deletable"} {
+		if v, ok := obj[key]; ok && !bytes.Equal(bytes.TrimSpace(v), []byte("true")) && !bytes.Equal(bytes.TrimSpace(v), []byte("false")) {
+			return ScannedModel{}, invalid
+		}
 	}
 	var m ScannedModel
 	if json.Unmarshal(raw, &m) != nil {

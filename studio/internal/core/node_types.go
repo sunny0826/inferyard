@@ -38,6 +38,7 @@ type NodeRecord struct {
 	CachedAssetsCapturedAt *string         `json:"cached_assets_captured_at,omitempty"`
 	ModelsRoot             string          `json:"models_root,omitempty"`
 	ExtraModelsRoots       []string        `json:"extra_models_roots,omitempty"`
+	WorkspaceRoot          string          `json:"workspace_root,omitempty"`
 }
 
 type NodeProbeResult struct {
@@ -56,6 +57,8 @@ type NodeRemoveOptions struct {
 type NodeModelRoots struct {
 	PrimaryRoot string   `json:"primary_root"`
 	ExtraRoots  []string `json:"extra_roots"`
+	// WorkspaceRoot is the node download directory (engines/ and models/ live under it).
+	WorkspaceRoot string `json:"workspace_root,omitempty"`
 }
 
 type RemoteDownloadTask struct {

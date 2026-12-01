@@ -236,6 +236,23 @@ func (s *Service) changeNodeModelRoot(ctx context.Context, nodeID, dirPath, acti
 	return roots, failure
 }
 
+// SetNodeWorkspace moves the node download directory; new engines and models go under it.
+func (s *Service) SetNodeWorkspace(ctx context.Context, nodeID, dirPath string) (NodeModelRoots, *ApiError) {
+	if !validOpaqueRemotePath(dirPath) {
+		return NodeModelRoots{}, Err("invalid_request")
+	}
+	if s.nodes == nil {
+		return NodeModelRoots{}, Err("not_found")
+	}
+	var roots NodeModelRoots
+	if err := s.nodes.call(ctx, nodeID, remote.MethodNodeWorkspaceSet, map[string]string{"path": dirPath}, &roots); err != nil {
+		return NodeModelRoots{}, err
+	}
+	failure := s.nodes.cacheNodeModelRoots(nodeID, roots)
+	s.nodes.refreshNodeLibraryAssets(ctx, nodeID)
+	return roots, failure
+}
+
 func (s *Service) StartNodeDownload(ctx context.Context, nodeID string, req NodeDownloadStartRequest) (RemoteDownloadTask, *ApiError) {
 	if req.Kind != "model" && req.Kind != "engine" {
 		return RemoteDownloadTask{}, Err("invalid_request")

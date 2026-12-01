@@ -72,6 +72,15 @@ func remoteEngineDisplayName(eng inferyard.ScannedEngine, seen map[string]int) s
 	return base
 }
 
+// remoteModelDeletable prefers the node's own verdict (covers previous download
+// directories) and falls back to the primary root for nodes that do not report it.
+func remoteModelDeletable(m inferyard.ScannedModel, primaryRoot string) bool {
+	if m.Deletable != nil {
+		return *m.Deletable
+	}
+	return remotePathInsideRoot(m.Path, primaryRoot)
+}
+
 func projectNodeRegistry(snap NodeSnapshot) (Registry, []registryEntry, map[string]string) {
 	reg := Registry{
 		Refreshing: snap.AssetsSnapshot.AssetsRefreshing || snap.Refreshing,
@@ -129,7 +138,7 @@ func projectNodeRegistry(snap NodeSnapshot) (Registry, []registryEntry, map[stri
 			Reason:        str(m.Reason),
 			Path:          m.Path,
 			DeletePath:    strings.TrimSpace(m.DeletePath),
-			Deletable:     remotePathInsideRoot(m.Path, primaryRoot),
+			Deletable:     remoteModelDeletable(m, primaryRoot),
 		})
 	}
 

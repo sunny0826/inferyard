@@ -201,6 +201,7 @@ class NodeDownloadManager:
     ) -> None:
         self.state_dir = state_dir.absolute()
         self.workspace = workspace.absolute()
+        self.previous_workspaces: list[Path] = []
         self.event_sink = event_sink
         self.supervisor = supervisor
         self.jobs = jobs
@@ -265,7 +266,7 @@ class NodeDownloadManager:
             plan = plan_engine_download(
                 params,
                 managed=managed,
-                workspace=self.workspace,
+                workspaces=[self.workspace, *self.previous_workspaces],
                 default_dest=default_dest,
                 supervisor=self.supervisor,
                 jobs=self.jobs,
@@ -377,7 +378,7 @@ class NodeDownloadManager:
                     cleanup_replaced_engine,
                     download.replace_unit,
                     download.destination,
-                    self.workspace,
+                    [self.workspace, *self.previous_workspaces],
                     self.supervisor,
                     self.jobs,
                 )

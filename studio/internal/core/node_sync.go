@@ -302,7 +302,7 @@ func (m *NodeManager) getNodeModelRoots(ctx context.Context, nodeID string) (Nod
 }
 
 func (m *NodeManager) cacheNodeModelRoots(nodeID string, roots NodeModelRoots) *ApiError {
-	if !validOpaqueRemotePath(roots.PrimaryRoot) {
+	if !validOpaqueRemotePath(roots.PrimaryRoot) || (roots.WorkspaceRoot != "" && !validOpaqueRemotePath(roots.WorkspaceRoot)) {
 		return Err("remote_rpc_failed")
 	}
 	m.mu.Lock()
@@ -312,6 +312,7 @@ func (m *NodeManager) cacheNodeModelRoots(nodeID string, roots NodeModelRoots) *
 		return Err("not_found")
 	}
 	record.ModelsRoot, record.ExtraModelsRoots = roots.PrimaryRoot, slices.Clone(roots.ExtraRoots)
+	record.WorkspaceRoot = roots.WorkspaceRoot
 	m.records[nodeID] = record
 	err := m.persistLocked()
 	m.mu.Unlock()

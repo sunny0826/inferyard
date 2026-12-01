@@ -23,6 +23,7 @@ func (s *viewState) openNodeConfig(nodeID string) {
 		name = l10n.TR("nodes.role.local")
 	}
 	s.nodes.configNameDraft = name
+	s.nodes.configWorkspaceDraft = node.Record.WorkspaceRoot
 	s.nodes.configOpen = true
 }
 
@@ -89,6 +90,10 @@ func (s *viewState) renderNodeConfigDrawer(c *ui.Context) {
 						}
 					})
 				})
+
+				if !isLocal {
+					s.renderNodeWorkspaceField(c, node)
+				}
 
 				if !isLocal && !node.Online && !s.nodeUpgrading(node) {
 					s.renderOfflineReconnectNotice(c)

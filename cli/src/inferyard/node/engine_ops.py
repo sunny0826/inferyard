@@ -12,6 +12,7 @@ from typing import Any
 import psutil
 
 from inferyard.errors import PreflightError
+from inferyard.node.workspace_root import replace_target_workspace
 from inferyard.platforms.asset_cleanup import SEALED_EVIDENCE_MARKERS
 from inferyard.platforms.identity import process_start_ticks
 from inferyard.provisioning.preparation_io import linked
@@ -361,7 +362,7 @@ def plan_engine_download(
     params: dict,
     *,
     managed: bool,
-    workspace: Path,
+    workspaces: list[Path],
     default_dest: Path,
     supervisor: Any,
     jobs: Any,
@@ -379,6 +380,7 @@ def plan_engine_download(
         raise ValueError("replace_path must be a non-empty string")
     if replace_raw is not None and not upgrade:
         raise ValueError("replace_path requires upgrade=true")
+    workspace = replace_target_workspace(replace_raw, workspaces)
     expected_family = str(params.get("family") or "").strip()
     if upgrade and not expected_family:
         raise ValueError("family is required for engine upgrade")
@@ -428,7 +430,7 @@ def plan_engine_download(
 def cleanup_replaced_engine(
     replace_unit: Path,
     destination: Path,
-    workspace: Path,
+    workspaces: list[Path],
     supervisor: Any,
     jobs: Any,
 ) -> dict | None:
@@ -440,6 +442,7 @@ def cleanup_replaced_engine(
     if is_engine_dir_in_use(replace_unit, supervisor):
         return {"code": "service_active", "message": "old engine is in use"}
     try:
+        workspace = replace_target_workspace(str(replace_unit), workspaces)
         removed = delete_managed_engine_dir(replace_unit, workspace)
     except (OSError, ValueError) as exc:
         return {"code": "cleanup_failed", "message": str(exc) or type(exc).__name__}

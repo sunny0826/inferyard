@@ -54,3 +54,22 @@ func TestParseAssetScanEngineBackwardCompatible(t *testing.T) {
 		t.Fatalf("unexpected legacy engine decode: %+v", scan.Engines)
 	}
 }
+
+func TestParseAssetScanModelDeletable(t *testing.T) {
+	raw := []byte(`{"definition":"asset-scan.v1","engines":[],"model_requests_sent":0,"models":[
+		{"path":"C:\\old\\models\\a.gguf","format":"gguf","available":true,"deletable":true},
+		{"path":"E:\\linked\\b.gguf","format":"gguf","available":true,"deletable":false},
+		{"path":"D:\\AI\\models\\c.gguf","format":"gguf","available":true}]}`)
+	scan, err := ParseAssetScan(raw)
+	if err != nil || len(scan.Models) != 3 {
+		t.Fatalf("ParseAssetScan = %+v, %v", scan, err)
+	}
+	if m := scan.Models; m[0].Deletable == nil || !*m[0].Deletable || m[1].Deletable == nil || *m[1].Deletable || m[2].Deletable != nil {
+		t.Fatalf("unexpected deletable values: %+v", m)
+	}
+	bad := []byte(`{"definition":"asset-scan.v1","engines":[],"model_requests_sent":0,"models":[
+		{"path":"/m/a.gguf","format":"gguf","available":true,"deletable":null}]}`)
+	if _, err := ParseAssetScan(bad); err == nil {
+		t.Fatal("null deletable accepted")
+	}
+}
