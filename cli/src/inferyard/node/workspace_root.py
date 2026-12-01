@@ -34,11 +34,10 @@ def _valid(raw) -> Path | None:
 
 
 def load_workspaces(state_dir: Path) -> tuple[Path, list[Path]]:
-    """Return the active workspace and previously used workspaces that still exist."""
+    """Return the active workspace and previously used ones (online or not)."""
     data = _read(state_dir)
     current = _valid(data.get("path")) or default_workspace(state_dir)
-    previous = _history(data, current)
-    return current, [path for path in previous if path.is_dir()]
+    return current, _history(data, current)
 
 
 def _history(data: dict, current: Path) -> list[Path]:

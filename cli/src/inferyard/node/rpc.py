@@ -138,10 +138,7 @@ class NodeRPC:
 
     def _set_workspace(self, params: dict) -> dict:
         self._require_idle()
-        old_models = self.model_roots.primary
         self._apply_workspace(*save_workspace(self.state_dir, params.get("path")))
-        if old_models != self.model_roots.primary and old_models.is_dir() and any(old_models.iterdir()):
-            return self.model_roots.set({"action": "add", "path": str(old_models)})
         return self.model_roots.get()
 
     def _download_manager(self) -> NodeDownloadManager:
@@ -365,7 +362,9 @@ class NodeRPC:
     def _model_scan_roots(self, params: dict) -> list[Path]:
         if "models_roots" in params:
             return [Path(item) for item in params["models_roots"]]
-        return self.model_roots.paths()
+        # Models in previous download directories stay visible while their drive is online.
+        old = [p / "models" for p in self.previous_workspaces if (p / "models").is_dir()]
+        return list(dict.fromkeys([*self.model_roots.paths(), *old]))
 
     def _asset_delete(self, params: dict) -> dict:
         from inferyard.node.asset_delete import delete_node_asset

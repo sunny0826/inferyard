@@ -234,9 +234,6 @@ func (p *previewSession) setWorkspace(_ context.Context, nodeID, dir string) (co
 		sep = `\`
 	}
 	primary := strings.TrimRight(dir, `/\`) + sep + "models"
-	if old := node.Record.ModelsRoot; old != "" && old != primary && !slices.Contains(node.Record.ExtraModelsRoots, old) {
-		node.Record.ExtraModelsRoots = append(node.Record.ExtraModelsRoots, old)
-	}
 	node.Record.ModelsRoot, node.Record.WorkspaceRoot = primary, dir
 	return core.NodeModelRoots{PrimaryRoot: primary, ExtraRoots: node.Record.ExtraModelsRoots, WorkspaceRoot: dir}, nil
 }
