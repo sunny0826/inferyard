@@ -295,8 +295,108 @@ func (m *NodeManager) callNodeDownload(ctx context.Context, nodeID, method strin
 	if err != nil {
 		return RemoteDownloadTask{}, Err("remote_rpc_failed")
 	}
-	m.updateNodeDownload(nodeID, task)
+	m.ingestRemoteDownload(nodeID, task)
 	return task, nil
+}
+
+func hasTerminalRemoteDownloadLocked(runtime *RemoteNodeRuntime, taskID string) bool {
+	for _, existing := range runtime.Downloads {
+		if existing.TaskID == taskID {
+			return isTerminalRemoteDownload(existing.State)
+		}
+	}
+	return false
+}
+
+func enqueueRemoteDownloadDoneAtSeqLocked(runtime *RemoteNodeRuntime, task RemoteDownloadTask, minSeq uint64) {
+	if runtime.completingDownloads == nil {
+		runtime.completingDownloads = make(map[string]completingRemoteDownload)
+	}
+	if prev, exists := runtime.completingDownloads[task.TaskID]; exists {
+		prev.task = task
+		if minSeq < prev.minScanSeq {
+			prev.minScanSeq = minSeq
+		}
+		runtime.completingDownloads[task.TaskID] = prev
+		return
+	}
+	runtime.completingOrder++
+	runtime.completingDownloads[task.TaskID] = completingRemoteDownload{
+		task: task, minScanSeq: minSeq, order: runtime.completingOrder,
+	}
+}
+
+func (m *NodeManager) commitCompletedDownloadsLocked(nodeID string, runtime *RemoteNodeRuntime) {
+	if len(runtime.completingDownloads) == 0 {
+		return
+	}
+	var ready []completingRemoteDownload
+	for id, entry := range runtime.completingDownloads {
+		if entry.minScanSeq <= runtime.appliedAssetsSeq {
+			ready = append(ready, entry)
+			delete(runtime.completingDownloads, id)
+		}
+	}
+	slices.SortFunc(ready, func(a, b completingRemoteDownload) int {
+		if a.order < b.order {
+			return -1
+		}
+		if a.order > b.order {
+			return 1
+		}
+		return 0
+	})
+	for _, entry := range ready {
+		if updated, _ := upsertNodeDownload(runtime, entry.task); updated {
+			m.service.Bus.Publish("node.download.updated", map[string]any{"node_id": nodeID, "download": entry.task})
+		}
+	}
+}
+
+func (m *NodeManager) ensureDownloadAssetRefresh(nodeID string, runtime *RemoteNodeRuntime) {
+	runtime.mu.Lock()
+	if runtime.downloadRefreshQueued || runtime.librarySyncPending > 0 || len(runtime.completingDownloads) == 0 {
+		runtime.mu.Unlock()
+		return
+	}
+	runtime.downloadRefreshQueued = true
+	runtime.mu.Unlock()
+
+	m.goBackground(func() {
+		for {
+			var wg sync.WaitGroup
+			wg.Go(func() { _, _ = m.refreshNodeDevice(m.service.ctx, nodeID, false) })
+			_, assetsErr := m.refreshNodeAssets(m.service.ctx, nodeID, false)
+			wg.Wait()
+
+			runtime.mu.Lock()
+			if assetsErr != nil || runtime.librarySyncPending > 0 || len(runtime.completingDownloads) == 0 {
+				runtime.downloadRefreshQueued = false
+				runtime.mu.Unlock()
+				return
+			}
+			runtime.mu.Unlock()
+		}
+	})
+}
+
+func (m *NodeManager) ingestRemoteDownload(nodeID string, task RemoteDownloadTask) {
+	if task.State != "done" {
+		m.updateNodeDownload(nodeID, task)
+		return
+	}
+	runtime := m.runtime(nodeID)
+	if runtime == nil {
+		return
+	}
+	runtime.mu.Lock()
+	if hasTerminalRemoteDownloadLocked(runtime, task.TaskID) {
+		runtime.mu.Unlock()
+		return
+	}
+	enqueueRemoteDownloadDoneAtSeqLocked(runtime, task, runtime.assetsScanSeq+1)
+	runtime.mu.Unlock()
+	m.ensureDownloadAssetRefresh(nodeID, runtime)
 }
 
 func (s *Service) DeleteNodeAsset(ctx context.Context, nodeID, targetPath, kind string) *ApiError {

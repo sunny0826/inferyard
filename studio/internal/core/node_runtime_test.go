@@ -210,3 +210,195 @@ func TestProbeNodeLimitsPingTimeoutWithoutBoundingAssetScan(t *testing.T) {
 		t.Fatalf("expected 5s deadline only on ping, got pingHasDeadline=%v scanHasDeadline=%v", pingHasDeadline, scanHasDeadline)
 	}
 }
+
+func TestShutdownWaitsForEventTriggeredDownloadAssetRefresh(t *testing.T) {
+	hub := newMockRemoteHub()
+	peer := newMockNodePeer("node-dl-event-shutdown", "linux/amd64")
+	hub.peers[peer.NodeID()] = peer
+	setNodeResponse(peer, remote.MethodNodeAssetsScan, json.RawMessage(nodeAssetFixture))
+	entered, release := make(chan struct{}), make(chan struct{})
+	var gateScan, scanFinished, gatedOnce atomic.Bool
+	peer.beforeCall = func(_ context.Context, method string) error {
+		if method != remote.MethodNodeAssetsScan || !gateScan.Load() || !gatedOnce.CompareAndSwap(false, true) {
+			return nil
+		}
+		close(entered)
+		<-release
+		scanFinished.Store(true)
+		return nil
+	}
+	svc, _ := newNodeTestService(t, hub)
+
+	gateScan.Store(true)
+	hub.events <- remote.HubEvent{
+		Type: remote.HubEventPeerEvent, NodeID: peer.NodeID(), EventName: remote.EventDownloadUpdated,
+		Payload: json.RawMessage(`{"download":{"task_id":"ev-dl-1","kind":"model","title":"Model","state":"done"}}`),
+	}
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("event-triggered post-download asset refresh did not start")
+	}
+
+	shutdownReturned := make(chan error, 1)
+	go func() { shutdownReturned <- svc.Shutdown(context.Background()) }()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		svc.nodes.mu.RLock()
+		closing := svc.nodes.closed
+		svc.nodes.mu.RUnlock()
+		if closing {
+			break
+		}
+		if time.Now().After(deadline) {
+			close(release)
+			t.Fatal("Shutdown did not enter NodeManager.close")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	select {
+	case err := <-shutdownReturned:
+		t.Fatalf("Shutdown returned before event-triggered asset refresh finished: %v", err)
+	case <-time.After(20 * time.Millisecond):
+	}
+	close(release)
+	select {
+	case err := <-shutdownReturned:
+		if err != nil {
+			t.Fatalf("Shutdown returned error: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Shutdown did not complete after releasing refresh")
+	}
+	if !scanFinished.Load() {
+		t.Fatal("expected event-triggered post-download scan to finish before Shutdown returned")
+	}
+}
+
+func TestConnectionSyncHandsOffFollowUpScanForLiveDoneDuringInitialScan(t *testing.T) {
+	ctx := context.Background()
+	hub := newMockRemoteHub()
+	peer := newMockNodePeer("node-handoff", "windows/amd64")
+	hub.peers[peer.NodeID()] = peer
+	const scanV1 = `{"definition":"asset-scan.v1","models":[],"engines":[{"path":"C:\\ws\\engines\\llama-cpp-b8500\\llama-server.exe","family":"llama-cpp","version":"b8500","distribution":"b8500","install_mode":"binary","managed":true,"deletable":true,"modified_ns":1}],"model_requests_sent":0}`
+	const scanV2 = `{"definition":"asset-scan.v1","models":[],"engines":[{"path":"C:\\ws\\engines\\llama-cpp-b9000\\llama-server.exe","family":"llama-cpp","version":"b9000","distribution":"b9000","install_mode":"binary","managed":true,"deletable":true,"modified_ns":2}],"model_requests_sent":0}`
+	setNodeResponse(peer, remote.MethodNodeAssetsScan, json.RawMessage(scanV1))
+	setNodeResponse(peer, remote.MethodNodeDeviceCheck, json.RawMessage(`{"disk_free_bytes":100}`))
+
+	firstScanEntered, releaseFirstScan := make(chan struct{}), make(chan struct{})
+	secondScanEntered, releaseSecondScan := make(chan struct{}), make(chan struct{})
+	var scanNum atomic.Int32
+	peer.beforeCall = func(callCtx context.Context, method string) error {
+		if method != remote.MethodNodeAssetsScan {
+			return nil
+		}
+		switch scanNum.Add(1) {
+		case 1:
+			close(firstScanEntered)
+			select {
+			case <-releaseFirstScan:
+			case <-callCtx.Done():
+				return callCtx.Err()
+			}
+		case 2:
+			close(secondScanEntered)
+			select {
+			case <-releaseSecondScan:
+			case <-callCtx.Done():
+				return callCtx.Err()
+			}
+		}
+		return nil
+	}
+	svc, err := New(ctx, Options{SettingsPath: t.TempDir() + "/settings.json", RemoteHub: hub})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = svc.Shutdown(ctx) })
+
+	<-firstScanEntered
+	hub.events <- remote.HubEvent{
+		Type: remote.HubEventPeerEvent, NodeID: peer.NodeID(), EventName: remote.EventDownloadUpdated,
+		Payload: json.RawMessage(`{"download":{"task_id":"live-after-scan-start","kind":"engine","title":"b9000","state":"done"}}`),
+	}
+	waitForRemoteNodeState(t, svc, peer.NodeID(), func(_ NodeSnapshot) bool {
+		rt := svc.nodes.runtime(peer.NodeID())
+		rt.mu.RLock()
+		_, queued := rt.completingDownloads["live-after-scan-start"]
+		rt.mu.RUnlock()
+		return queued
+	})
+	// First scan finishes with scanV1; live-after-scan-start requires minScanSeq=2 so it must stay uncommitted.
+	close(releaseFirstScan)
+	<-secondScanEntered
+	if midSnap, _ := svc.Node(peer.NodeID()); len(midSnap.Downloads) != 0 {
+		close(releaseSecondScan)
+		t.Fatalf("first scanV1 prematurely exposed live-after-scan-start: %+v", midSnap.Downloads)
+	}
+	setNodeResponse(peer, remote.MethodNodeAssetsScan, json.RawMessage(scanV2))
+	close(releaseSecondScan)
+
+	snap := waitForRemoteNodeState(t, svc, peer.NodeID(), func(s NodeSnapshot) bool {
+		for _, dl := range s.Downloads {
+			if dl.TaskID == "live-after-scan-start" && dl.State == "done" {
+				return true
+			}
+		}
+		return false
+	})
+	if engines := ProjectNodeRegistry(snap).Engines; len(engines) != 1 || engines[0].Name != "llama-cpp · b9000" {
+		t.Fatalf("expected follow-up scan to apply scanV2 before committing done, got %+v", engines)
+	}
+	if gotScans := len(peer.methodCalls(remote.MethodNodeAssetsScan)); gotScans != 2 {
+		t.Fatalf("expected initial scan + 1 follow-up scan (2 total), got %d", gotScans)
+	}
+}
+
+func TestSameTickOlderAssetScanDoesNotOverwriteNewerSnapshot(t *testing.T) {
+	ctx := context.Background()
+	hub := newMockRemoteHub()
+	peer := newMockNodePeer("node-same-tick", "windows/amd64")
+	hub.peers[peer.NodeID()] = peer
+	const staleScan = `{"definition":"asset-scan.v1","models":[],"engines":[{"path":"C:\\ws\\engines\\llama-cpp-b8500\\llama-server.exe","family":"llama-cpp","version":"b8500","distribution":"b8500","install_mode":"binary","managed":true,"deletable":true,"modified_ns":1}],"model_requests_sent":0}`
+	const freshScan = `{"definition":"asset-scan.v1","models":[],"engines":[{"path":"C:\\ws\\engines\\llama-cpp-b9000\\llama-server.exe","family":"llama-cpp","version":"b9000","distribution":"b9000","install_mode":"binary","managed":true,"deletable":true,"modified_ns":2}],"model_requests_sent":0}`
+	setNodeResponse(peer, remote.MethodNodeAssetsScan, json.RawMessage(staleScan))
+
+	olderEntered, releaseOlder := make(chan struct{}), make(chan struct{})
+	var gateTick atomic.Bool
+	var scanCall atomic.Int32
+	peer.beforeCall = func(callCtx context.Context, method string) error {
+		if method == remote.MethodNodeAssetsScan && gateTick.Load() && scanCall.Add(1) == 1 {
+			close(olderEntered)
+			select {
+			case <-releaseOlder:
+			case <-callCtx.Done():
+				return callCtx.Err()
+			}
+		}
+		return nil
+	}
+	svc, _ := newNodeTestService(t, hub)
+
+	gateTick.Store(true)
+	fixedTick := time.Now().UTC().Add(time.Hour)
+	olderDone := make(chan struct{})
+	go func() {
+		_, _ = svc.nodes.refreshNodeAssetsAt(ctx, peer.NodeID(), false, fixedTick)
+		close(olderDone)
+	}()
+	<-olderEntered
+
+	setNodeResponse(peer, remote.MethodNodeAssetsScan, json.RawMessage(freshScan))
+	if _, err := svc.nodes.refreshNodeAssetsAt(ctx, peer.NodeID(), true, fixedTick); err != nil {
+		close(releaseOlder)
+		t.Fatalf("newer refreshNodeAssetsAt failed: %+v", err)
+	}
+	setNodeResponse(peer, remote.MethodNodeAssetsScan, json.RawMessage(staleScan))
+	close(releaseOlder)
+	<-olderDone
+
+	finalSnap, _ := svc.Node(peer.NodeID())
+	if engines := ProjectNodeRegistry(finalSnap).Engines; len(engines) != 1 || engines[0].Name != "llama-cpp · b9000" {
+		t.Fatalf("same-tick older asset scan overwrote newer snapshot: %+v", engines)
+	}
+}

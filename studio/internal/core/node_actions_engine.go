@@ -67,21 +67,26 @@ func (s *Service) RefreshNodeAssets(ctx context.Context, nodeID string) (AssetsS
 }
 
 func (m *NodeManager) refreshNodeAssets(ctx context.Context, nodeID string, manual bool) (AssetsState, *ApiError) {
+	return m.refreshNodeAssetsAt(ctx, nodeID, manual, time.Now().UTC())
+}
+
+func (m *NodeManager) refreshNodeAssetsAt(ctx context.Context, nodeID string, manual bool, startedAt time.Time) (AssetsState, *ApiError) {
 	runtime := m.runtime(nodeID)
 	if runtime == nil {
 		return AssetsState{}, Err("not_found")
 	}
+	runtime.mu.Lock()
 	if manual {
-		runtime.mu.Lock()
 		if runtime.AssetsSnapshot.AssetsRefreshing {
 			runtime.mu.Unlock()
 			return AssetsState{}, Conflict("refresh_in_progress")
 		}
 		runtime.AssetsSnapshot.AssetsRefreshing = true
-		runtime.mu.Unlock()
 	}
+	runtime.assetsScanSeq++
+	scanSeq := runtime.assetsScanSeq
+	runtime.mu.Unlock()
 
-	startedAt := time.Now().UTC()
 	var raw, snapshot json.RawMessage
 	var parsed inferyard.AssetScan
 	failure := m.call(ctx, nodeID, remote.MethodNodeAssetsScan, map[string]any{"include_engine_meta": true}, &raw)
@@ -100,20 +105,25 @@ func (m *NodeManager) refreshNodeAssets(ctx context.Context, nodeID string, manu
 	if manual {
 		runtime.AssetsSnapshot.AssetsRefreshing = false
 	}
-	if !newerNodeSnapshot(runtime.AssetsSnapshot.CapturedAt, startedAt) {
+	if scanSeq >= runtime.appliedAssetsSeq && !newerNodeSnapshot(runtime.AssetsSnapshot.CapturedAt, startedAt) {
 		if failure == nil {
 			if m.runtimes[nodeID] != runtime {
 				failure = Err("not_found")
 			} else {
 				captured := startedAt.Format(time.RFC3339Nano)
-				record := m.records[nodeID]
+				prevRecord := m.records[nodeID]
+				record := prevRecord
 				record.CachedAssetsSnapshot, record.CachedAssetsCapturedAt = snapshot, &captured
 				m.records[nodeID] = record
-				runtime.AssetsSnapshot.Snapshot = snapshot
-				runtime.AssetsSnapshot.CapturedAt = &captured
-				runtime.AssetsSnapshot.Parsed = &parsed
 				if m.persistLocked() != nil {
+					m.records[nodeID] = prevRecord
 					failure = Err("internal_error")
+				} else {
+					runtime.AssetsSnapshot.Snapshot = snapshot
+					runtime.AssetsSnapshot.CapturedAt = &captured
+					runtime.AssetsSnapshot.Parsed = &parsed
+					runtime.appliedAssetsSeq = scanSeq
+					m.commitCompletedDownloadsLocked(nodeID, runtime)
 				}
 			}
 		}

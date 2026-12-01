@@ -80,20 +80,32 @@ func (m *NodeManager) peerConnected(info remote.NodePeerInfo) {
 		runtime = restoreNodeRuntime(record)
 		m.runtimes[info.NodeID] = runtime
 	}
+	startSync := !m.closed
 	runtime.mu.Lock()
 	runtime.Online = true
 	runtime.LastProbeErr = nil
+	if startSync {
+		runtime.librarySyncPending++
+	}
 	if isDeviceSnapshot(info.DeviceSnapshot) {
 		setNodeDeviceSnapshot(&record, runtime, info.DeviceSnapshot, now.Format(time.RFC3339Nano))
 	}
 	runtime.mu.Unlock()
 	m.records[info.NodeID] = record
 	err := m.persistLocked()
+	if startSync {
+		m.bg.Add(1)
+	}
 	m.mu.Unlock()
 	if err == nil {
 		m.service.Bus.Publish("node.updated", map[string]any{"node_id": info.NodeID, "record": record})
 	}
-	m.goBackground(func() { m.syncPeerRuntime(info.NodeID) })
+	if startSync {
+		go func() {
+			defer m.bg.Done()
+			m.syncPeerRuntimeWithHandle(info.NodeID, runtime)
+		}()
+	}
 }
 
 var tailscaleNodeNetwork = netip.MustParsePrefix("100.64.0.0/10")
@@ -252,7 +264,7 @@ func (m *NodeManager) handlePeerEvent(event remote.HubEvent) {
 	case remote.EventDownloadUpdated:
 		task, err := decodeNodeDownload(event.Payload)
 		if err == nil {
-			m.updateNodeDownload(event.NodeID, task)
+			m.ingestRemoteDownload(event.NodeID, task)
 		}
 	}
 }

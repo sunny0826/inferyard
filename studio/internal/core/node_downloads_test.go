@@ -4,9 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"inferyard/studio/internal/remote"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestRemoteNodeDownloadProgressCancellationAndCompletion(t *testing.T) {
@@ -145,5 +149,322 @@ func TestLinuxCUDAEnginePrepareArgsIncludePinnedRuntimeWheels(t *testing.T) {
 	wantTotal := entry.Bytes + runtimes[0].Bytes + runtimes[1].Bytes
 	if total == nil || *total != wantTotal {
 		t.Fatalf("catalogTotalBytes = %v, want %d", total, wantTotal)
+	}
+}
+
+func TestRemoteDownloadCompletionRefreshesAssetsBeforeExposingDone(t *testing.T) {
+	ctx := context.Background()
+	hub := newMockRemoteHub()
+	peer := newMockNodePeer("win", "windows/amd64")
+	hub.peers["win"] = peer
+
+	const beforeUpgradeScan = `{"definition":"asset-scan.v1","models":[],"engines":[{"path":"C:\\ws\\engines\\llama-cpp-b9000\\llama-server.exe","family":"llama-cpp","version":"b9000","distribution":"b9000","install_mode":"binary","managed":true,"deletable":true,"modified_ns":2},{"path":"C:\\ws\\engines\\llama-cpp-b8500\\llama-server.exe","family":"llama-cpp","version":"b8500","distribution":"b8500","install_mode":"binary","managed":true,"deletable":true,"modified_ns":1}],"model_requests_sent":0}`
+	const afterUpgradeScan = `{"definition":"asset-scan.v1","models":[],"engines":[{"path":"C:\\ws\\engines\\llama-cpp-b9000\\llama-server.exe","family":"llama-cpp","version":"b9000","distribution":"b9000","install_mode":"binary","managed":true,"deletable":true,"modified_ns":2}],"model_requests_sent":0}`
+
+	setNodeResponse(peer, remote.MethodNodeAssetsScan, json.RawMessage(beforeUpgradeScan))
+	setNodeResponse(peer, remote.MethodNodeDownloadStart, RemoteDownloadTask{TaskID: "upgrade-1", Kind: "engine", State: "queued"})
+	setNodeResponse(peer, remote.MethodNodeDownloadCancel, RemoteDownloadTask{TaskID: "upgrade-1", Kind: "engine", State: "done"})
+	var gatePostDownloadScan, gatedOnce atomic.Bool
+	scanEntered, releaseScan := make(chan struct{}), make(chan struct{})
+	peer.beforeCall = func(callCtx context.Context, method string) error {
+		if method == remote.MethodNodeAssetsScan && gatePostDownloadScan.Load() && gatedOnce.CompareAndSwap(false, true) {
+			close(scanEntered)
+			select {
+			case <-releaseScan:
+			case <-callCtx.Done():
+				return callCtx.Err()
+			}
+		}
+		return nil
+	}
+	svc, _ := newNodeTestService(t, hub)
+	waitForRemoteNodeState(t, svc, "win", func(s NodeSnapshot) bool {
+		return len(ProjectNodeRegistry(s).Engines) == 2 && !s.Refreshing
+	})
+
+	started, apiErr := svc.StartNodeDownload(ctx, "win", NodeDownloadStartRequest{
+		Kind:        "engine",
+		Title:       "llama-cpp b9000",
+		Source:      "github",
+		SourceURL:   "https://github.com/ggml-org/llama.cpp/releases/download/b9000/llama.zip",
+		Family:      "llama-cpp",
+		ReleaseID:   "b9000",
+		OutName:     "llama-cpp-b9000",
+		Upgrade:     true,
+		ReplacePath: `C:\ws\engines\llama-cpp-b8500\llama-server.exe`,
+	})
+	if apiErr != nil || started.TaskID != "upgrade-1" {
+		t.Fatalf("StartNodeDownload = %+v, %v", started, apiErr)
+	}
+
+	gatePostDownloadScan.Store(true)
+	setNodeResponse(peer, remote.MethodNodeAssetsScan, json.RawMessage(afterUpgradeScan))
+	hub.events <- remote.HubEvent{
+		Type:      remote.HubEventPeerEvent,
+		NodeID:    "win",
+		EventName: remote.EventDownloadUpdated,
+		Payload:   json.RawMessage(`{"download":{"task_id":"upgrade-1","kind":"engine","state":"done","percent":100}}`),
+	}
+
+	select {
+	case <-scanEntered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("post-download asset scan did not start")
+	}
+
+	assertNotPrematureDone := func(via string) {
+		t.Helper()
+		snap, _ := svc.Node("win")
+		for _, dl := range snap.Downloads {
+			if dl.TaskID == "upgrade-1" && dl.State == "done" {
+				close(releaseScan)
+				t.Fatalf("download marked done via %s before post-download asset scan finished; engines=%+v", via, ProjectNodeRegistry(snap).Engines)
+			}
+		}
+	}
+	assertNotPrematureDone("download.updated event")
+
+	// A cancel RPC arriving after the node already finished returns state="done";
+	// it must not bypass the in-flight asset scan gate.
+	if _, cancelErr := svc.CancelNodeDownload(ctx, "win", "upgrade-1"); cancelErr != nil {
+		close(releaseScan)
+		t.Fatalf("CancelNodeDownload returned error: %+v", cancelErr)
+	}
+	assertNotPrematureDone("CancelNodeDownload reply")
+
+	// A concurrent download_list sync must also keep state!="done" until the scan finishes.
+	setNodeResponse(peer, remote.MethodNodeDownloadList, map[string]any{
+		"downloads": []RemoteDownloadTask{{TaskID: "upgrade-1", Kind: "engine", State: "done"}},
+	})
+	svc.nodes.syncNodeDownloads(ctx, "win")
+	assertNotPrematureDone("syncNodeDownloads")
+
+	close(releaseScan)
+	doneSnap := waitForRemoteNodeState(t, svc, "win", func(s NodeSnapshot) bool {
+		return slices.ContainsFunc(s.Downloads, func(dl RemoteDownloadTask) bool {
+			return dl.TaskID == "upgrade-1" && dl.State == "done"
+		})
+	})
+	engines := ProjectNodeRegistry(doneSnap).Engines
+	if len(engines) != 1 || engines[0].Name != "llama-cpp · b9000" {
+		t.Fatalf("expected upgraded engine llama-cpp · b9000 once download is done, got %+v", engines)
+	}
+}
+
+func TestReconnectDownloadListDoneWaitsForAssetRefreshAndRejectsOlderScan(t *testing.T) {
+	ctx := context.Background()
+	hub := newMockRemoteHub()
+	peer := newMockNodePeer("win-reconn", "windows/amd64")
+	hub.peers["win-reconn"] = peer
+
+	const staleScan = `{"definition":"asset-scan.v1","models":[],"engines":[{"path":"C:\\ws\\engines\\llama-cpp-b8500\\llama-server.exe","family":"llama-cpp","version":"b8500","distribution":"b8500","install_mode":"binary","managed":true,"deletable":true,"modified_ns":1}],"model_requests_sent":0}`
+	const freshScan = `{"definition":"asset-scan.v1","models":[],"engines":[{"path":"C:\\ws\\engines\\llama-cpp-b9000\\llama-server.exe","family":"llama-cpp","version":"b9000","distribution":"b9000","install_mode":"binary","managed":true,"deletable":true,"modified_ns":2}],"model_requests_sent":0}`
+
+	// 0. Production connect/reconnect: N historical done tasks (including replayed-done) + in-flight task
+	// share 1 scan, expose in-flight tasks before scan finishes, and preserve StartNodeDownload during list fetch.
+	history := []RemoteDownloadTask{
+		{TaskID: "active-in-list", Kind: "model", Title: "in-flight", State: "downloading"},
+		{TaskID: "hist-1", Kind: "model", Title: "m1", State: "done"},
+		{TaskID: "hist-2", Kind: "engine", Title: "e1", State: "done"},
+		{TaskID: "replayed-done", Kind: "model", Title: "m3", State: "done"},
+	}
+	setNodeResponse(peer, remote.MethodNodeDownloadList, map[string]any{"downloads": history})
+	setNodeResponse(peer, remote.MethodNodeAssetsScan, json.RawMessage(staleScan))
+	setNodeResponse(peer, remote.MethodNodeDeviceCheck, json.RawMessage(`{"disk_free_bytes":100}`))
+	setNodeResponse(peer, remote.MethodNodeDownloadStart, RemoteDownloadTask{TaskID: "mid-list-dl", Kind: "model", Title: "live", State: "queued"})
+
+	listEntered, releaseList := make(chan struct{}), make(chan struct{})
+	initScanEntered, releaseInitScan := make(chan struct{}), make(chan struct{})
+	cancelScanEntered, releaseCancelScan := make(chan struct{}), make(chan struct{})
+	failedScanDone := make(chan struct{})
+	var phase atomic.Int32
+	var gatedListOnce, gatedInitOnce, gatedCancelOnce, failOnce atomic.Bool
+	peer.beforeCall = func(callCtx context.Context, method string) error {
+		switch phase.Load() {
+		case 0:
+			if method == remote.MethodNodeDownloadList && gatedListOnce.CompareAndSwap(false, true) {
+				close(listEntered)
+				select {
+				case <-releaseList:
+				case <-callCtx.Done():
+					return callCtx.Err()
+				}
+			}
+			if method == remote.MethodNodeAssetsScan && gatedInitOnce.CompareAndSwap(false, true) {
+				close(initScanEntered)
+				select {
+				case <-releaseInitScan:
+				case <-callCtx.Done():
+					return callCtx.Err()
+				}
+			}
+		case 1:
+			if method == remote.MethodNodeAssetsScan && gatedCancelOnce.CompareAndSwap(false, true) {
+				close(cancelScanEntered)
+				select {
+				case <-releaseCancelScan:
+				case <-callCtx.Done():
+					return callCtx.Err()
+				}
+			}
+		case 2:
+			if method == remote.MethodNodeAssetsScan && failOnce.CompareAndSwap(false, true) {
+				defer close(failedScanDone)
+				return remote.ErrPeerOffline
+			}
+		}
+		return nil
+	}
+	svc, err := New(ctx, Options{SettingsPath: filepath.Join(t.TempDir(), "config", "settings.json"), RemoteHub: hub})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = svc.Shutdown(ctx) })
+	_, unsubInit, initCursor := svc.Bus.Subscribe()
+	defer unsubInit()
+
+	<-listEntered
+	hub.events <- remote.HubEvent{
+		Type: remote.HubEventPeerEvent, NodeID: "win-reconn", EventName: remote.EventDownloadUpdated,
+		Payload: json.RawMessage(`{"download":{"task_id":"replayed-done","kind":"model","title":"m3","state":"done"}}`),
+	}
+	waitForRemoteNodeState(t, svc, "win-reconn", func(_ NodeSnapshot) bool {
+		rt := svc.nodes.runtime("win-reconn")
+		rt.mu.RLock()
+		_, hasReplayed := rt.completingDownloads["replayed-done"]
+		rt.mu.RUnlock()
+		return hasReplayed
+	})
+	if _, startErr := svc.StartNodeDownload(ctx, "win-reconn", NodeDownloadStartRequest{
+		Kind: "model", Title: "live", Source: "huggingface", SourceURL: "https://huggingface.co/org/model",
+	}); startErr != nil {
+		close(releaseList)
+		t.Fatalf("StartNodeDownload(mid-list-dl): %+v", startErr)
+	}
+	close(releaseList)
+
+	<-initScanEntered
+	midInit, _ := svc.Node("win-reconn")
+	if len(midInit.Downloads) != 2 ||
+		!slices.ContainsFunc(midInit.Downloads, func(dl RemoteDownloadTask) bool { return dl.TaskID == "active-in-list" && dl.State == "downloading" }) ||
+		!slices.ContainsFunc(midInit.Downloads, func(dl RemoteDownloadTask) bool { return dl.TaskID == "mid-list-dl" && dl.State == "queued" }) {
+		close(releaseInitScan)
+		t.Fatalf("expected active-in-list + mid-list-dl visible and done tasks hidden during scan, got %+v", midInit.Downloads)
+	}
+	close(releaseInitScan)
+
+	initSnap := waitForRemoteNodeState(t, svc, "win-reconn", func(s NodeSnapshot) bool {
+		rt := svc.nodes.runtime("win-reconn")
+		rt.mu.RLock()
+		syncDone := rt.librarySyncPending == 0 && !rt.downloadRefreshQueued
+		rt.mu.RUnlock()
+		return syncDone && len(s.Downloads) == len(history)+1 && len(ProjectNodeRegistry(s).Engines) == 1
+	})
+	for _, id := range []string{"hist-1", "hist-2", "replayed-done"} {
+		if !slices.ContainsFunc(initSnap.Downloads, func(dl RemoteDownloadTask) bool { return dl.TaskID == id && dl.State == "done" }) {
+			t.Fatalf("missing committed download %s in %+v", id, initSnap.Downloads)
+		}
+	}
+	if gotScans, gotDevices := len(peer.methodCalls(remote.MethodNodeAssetsScan)), len(peer.methodCalls(remote.MethodNodeDeviceCheck)); gotScans != 1 || gotDevices != 1 {
+		t.Fatalf("expected 1 asset scan and 1 device check for connect + replay, got scans=%d devices=%d", gotScans, gotDevices)
+	}
+	initEvents, _, _ := svc.Bus.After(initCursor)
+	if !slices.ContainsFunc(initEvents, func(ev Event) bool { return ev.Type == "node.download.updated" && strings.Contains(string(ev.Data), "hist-1") }) {
+		t.Fatal("expected node.download.updated event when list-discovered done tasks commit")
+	}
+
+	// 1. Cancel RPC returning done first (before any download.updated event) independently gates on asset scan.
+	setNodeResponse(peer, remote.MethodNodeDownloadStart, RemoteDownloadTask{TaskID: "cancel-first", Kind: "engine", State: "queued"})
+	setNodeResponse(peer, remote.MethodNodeDownloadCancel, RemoteDownloadTask{TaskID: "cancel-first", Kind: "engine", State: "done"})
+	if _, err := svc.StartNodeDownload(ctx, "win-reconn", NodeDownloadStartRequest{
+		Kind: "engine", Title: "b9000", Source: "github", SourceURL: "https://github.com/ggml-org/llama.cpp/releases/download/b9000/llama.zip",
+	}); err != nil {
+		t.Fatalf("StartNodeDownload(cancel-first): %+v", err)
+	}
+	phase.Store(1)
+	setNodeResponse(peer, remote.MethodNodeAssetsScan, json.RawMessage(freshScan))
+	if _, err := svc.CancelNodeDownload(ctx, "win-reconn", "cancel-first"); err != nil {
+		t.Fatalf("CancelNodeDownload(cancel-first): %+v", err)
+	}
+	<-cancelScanEntered
+	if snap, _ := svc.Node("win-reconn"); slices.ContainsFunc(snap.Downloads, func(dl RemoteDownloadTask) bool {
+		return dl.TaskID == "cancel-first" && dl.State == "done"
+	}) {
+		close(releaseCancelScan)
+		t.Fatal("CancelNodeDownload first-seen done bypassed asset scan gate")
+	}
+	close(releaseCancelScan)
+	waitForRemoteNodeState(t, svc, "win-reconn", func(s NodeSnapshot) bool {
+		return slices.ContainsFunc(s.Downloads, func(dl RemoteDownloadTask) bool {
+			return dl.TaskID == "cancel-first" && dl.State == "done"
+		})
+	})
+
+	// 2. Failed post-download asset scan (disconnect) keeps task uncommitted until reconnect scan succeeds.
+	phase.Store(3)
+	setNodeResponse(peer, remote.MethodNodeAssetsScan, json.RawMessage(staleScan))
+	if _, err := svc.RefreshNodeAssets(ctx, "win-reconn"); err != nil {
+		t.Fatalf("reset RefreshNodeAssets: %+v", err)
+	}
+	setNodeResponse(peer, remote.MethodNodeDownloadStart, RemoteDownloadTask{TaskID: "offline-done", Kind: "engine", State: "queued"})
+	if _, err := svc.StartNodeDownload(ctx, "win-reconn", NodeDownloadStartRequest{
+		Kind: "engine", Title: "b9000", Source: "github", SourceURL: "https://github.com/ggml-org/llama.cpp/releases/download/b9000/llama.zip",
+	}); err != nil {
+		t.Fatalf("StartNodeDownload(offline-done): %+v", err)
+	}
+	phase.Store(2)
+	hub.events <- remote.HubEvent{
+		Type: remote.HubEventPeerEvent, NodeID: "win-reconn", EventName: remote.EventDownloadUpdated,
+		Payload: json.RawMessage(`{"download":{"task_id":"offline-done","kind":"engine","state":"done"}}`),
+	}
+	<-failedScanDone
+	waitForRemoteNodeState(t, svc, "win-reconn", func(_ NodeSnapshot) bool {
+		rt := svc.nodes.runtime("win-reconn")
+		rt.mu.RLock()
+		defer rt.mu.RUnlock()
+		return !rt.downloadRefreshQueued
+	})
+	if snap, _ := svc.Node("win-reconn"); slices.ContainsFunc(snap.Downloads, func(dl RemoteDownloadTask) bool {
+		return dl.TaskID == "offline-done" && dl.State == "done"
+	}) {
+		t.Fatal("failed post-download scan still published done against stale engine snapshot")
+	}
+	phase.Store(3)
+	setNodeResponse(peer, remote.MethodNodeAssetsScan, json.RawMessage(freshScan))
+	setNodeResponse(peer, remote.MethodNodeDownloadList, map[string]any{
+		"downloads": append(slices.Clone(history), RemoteDownloadTask{TaskID: "offline-done", Kind: "engine", Title: "b9000", State: "done"}),
+	})
+	// Block store persistence with a non-empty directory at storePath: scan succeeds over RPC,
+	// but persistLocked fails, so appliedAssetsSeq must not advance and done must stay uncommitted.
+	storeBackup := svc.nodes.storePath + ".bak"
+	if err := os.Rename(svc.nodes.storePath, storeBackup); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(svc.nodes.storePath, "blocker"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if syncErr := svc.nodes.syncNodeLibrary(ctx, "win-reconn"); syncErr == nil {
+		t.Fatal("expected syncNodeLibrary to report persistence failure")
+	}
+	if snap, _ := svc.Node("win-reconn"); slices.ContainsFunc(snap.Downloads, func(dl RemoteDownloadTask) bool {
+		return dl.TaskID == "offline-done" && dl.State == "done"
+	}) {
+		t.Fatal("persistence failure still committed done")
+	}
+	if err := os.RemoveAll(svc.nodes.storePath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(storeBackup, svc.nodes.storePath); err != nil {
+		t.Fatal(err)
+	}
+	pInfo := peer.Info()
+	hub.events <- remote.HubEvent{Type: remote.HubEventPeerConnected, NodeID: "win-reconn", Peer: &pInfo}
+	recoveredSnap := waitForRemoteNodeState(t, svc, "win-reconn", func(s NodeSnapshot) bool {
+		return slices.ContainsFunc(s.Downloads, func(dl RemoteDownloadTask) bool {
+			return dl.TaskID == "offline-done" && dl.State == "done"
+		})
+	})
+	if engines := ProjectNodeRegistry(recoveredSnap).Engines; len(engines) != 1 || engines[0].Name != "llama-cpp · b9000" {
+		t.Fatalf("expected fresh engine after reconnect recovery, got %+v", engines)
 	}
 }
