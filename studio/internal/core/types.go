@@ -136,6 +136,7 @@ type RunSummary struct {
 	ModelPath    *string   `json:"model_path"`
 	Engine       *string   `json:"engine"`
 	EngineFamily *string   `json:"engine_family,omitempty"`
+	Backend      *string   `json:"backend,omitempty"`
 	ServedModel  *string   `json:"served_model,omitempty"`
 	Bundle       *string   `json:"bundle"`
 	Score        *RunScore `json:"score"`
@@ -169,7 +170,9 @@ type RunExit struct {
 
 type RunTask struct {
 	CandidatePath    *string           `json:"candidate_path,omitempty"`
+	EngineName       string            `json:"engine_name,omitempty"`
 	EngineFamily     string            `json:"engine_family,omitempty"`
+	Backend          string            `json:"backend,omitempty"`
 	ReasoningMode    string            `json:"reasoning_mode,omitempty"`
 	PreparationStage string            `json:"preparation_stage,omitempty"`
 	AwaitingService  bool              `json:"awaiting_service,omitempty"`
@@ -258,6 +261,7 @@ type ReportListRun struct {
 	RunID       string  `json:"run_id"`
 	Model       string  `json:"model"`
 	BundleLabel string  `json:"bundle_label"`
+	Backend     string  `json:"backend,omitempty"`
 	Title       *string `json:"title"`
 	Quality     ReportQuality
 }

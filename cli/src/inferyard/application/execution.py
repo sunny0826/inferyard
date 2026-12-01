@@ -18,6 +18,37 @@ _BATCH_STATUS = {
 }
 
 
+def _backend_details_from_inputs(inputs: dict | None) -> dict:
+    if not isinstance(inputs, dict):
+        return {}
+    documents = inputs.get("documents")
+    config_doc = documents.get("config") if isinstance(documents, dict) else None
+    config = config_doc.get("payload") if isinstance(config_doc, dict) else None
+    if not isinstance(config, dict):
+        config = inputs.get("config")
+    engine = config.get("engine") if isinstance(config, dict) else None
+    raw = engine.get("backend") if isinstance(engine, dict) else None
+    if not isinstance(raw, str) or not raw.strip():
+        return {}
+    from inferyard.contracts.compute_backend import compute_backend_label
+
+    backend = raw.strip().lower()
+    return {
+        "compute_backend": backend,
+        "compute_backend_label": compute_backend_label(backend),
+    }
+
+
+def _backend_details_from_run_dir(run_path) -> dict:
+    import json
+
+    try:
+        inputs = json.loads((run_path / "inputs.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return {}
+    return _backend_details_from_inputs(inputs)
+
+
 def _run_result(request, outcome):
     from inferyard.application.types import CommandResult
 
@@ -34,6 +65,7 @@ def _run_result(request, outcome):
         ),
         details={
             **outcome.observation,
+            **_backend_details_from_run_dir(outcome.path),
             "evidence_only": True,
             "next_report_command": [
                 "inferyard",
@@ -76,6 +108,7 @@ def _batch_result(request, outcome):
         "next_trial": outcome.next_trial,
         "runs": [str(d["path"]) for d in runs],
         "last_stop_reason": latest["summary"]["stop_reason"] if latest else None,
+        **(_backend_details_from_run_dir(latest["path"]) if latest else {}),
     }
     if outcome.comparison_stop is not None:
         details["comparison_stop"] = outcome.comparison_stop

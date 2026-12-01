@@ -55,6 +55,7 @@ func speedFromTask(t core.RunTask) *speedTask {
 	}
 	r.model, r.engine, r.context = v.Model, v.Engine, v.Context
 	r.selectionModel, r.selectionEngine = v.Model, v.Engine
+	r.backend = core.NormalizeComputeBackend(t.Backend)
 	if v.DisplayModel != "" {
 		r.model = v.DisplayModel
 	}

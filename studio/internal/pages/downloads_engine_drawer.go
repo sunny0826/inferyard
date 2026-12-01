@@ -189,6 +189,8 @@ func (s *viewState) engineDrawerConfigSection(
 				label := candidate.Variant
 				if label == "" {
 					label = candidate.ID
+				} else if cls := core.ComputeBackendClass(label); cls == "gpu" && !strings.Contains(strings.ToLower(label), "gpu") {
+					label = "GPU · " + label
 				}
 				opts = append(opts, components.NativeSelectOption[string]{Value: candidate.ID, Label: label})
 			}

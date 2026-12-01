@@ -131,7 +131,8 @@ def test_llama_cpp_backend_inference_and_cpu_launch_args(monkeypatch):
     assert _infer_llama_cpp_backend(["-m", "m.gguf", "-ngl", "999"], "Windows") == "cuda"
     assert _infer_llama_cpp_backend(["-m", "m.gguf", "--gpu-layers", "99"], "Windows") == "cuda"
     assert _infer_llama_cpp_backend(["-m", "m.gguf", "--n-gpu-layers=99"], "Linux") == "cuda"
-    assert _infer_llama_cpp_backend(["-m", "m.gguf", "-ngl", "0"], "Darwin") == "metal"
+    assert _infer_llama_cpp_backend(["-m", "m.gguf", "-ngl", "0"], "Darwin") == "cpu"
+    assert _infer_llama_cpp_backend(["-m", "m.gguf"], "Darwin") == "metal"
 
     inst = {"family": "llama-cpp", "working_directory": "/tmp"}
     cpu_args, _ = startup(inst, "/tmp/m.gguf", "m", 2048, 48857, backend="cpu")

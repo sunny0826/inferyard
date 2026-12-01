@@ -168,12 +168,14 @@ def _model_kind(model: Path) -> str:
 def _infer_llama_cpp_backend(
     args: list[str], system: str, exe_path: Path | None = None
 ) -> str:
-    if system == "Darwin":
-        return default_llama_cpp_backend(exe_path, system)
     from inferyard.contracts.engine_tuning import llama_arguments
 
     ngl_value = llama_arguments(args).get("gpu_layers")
-    if ngl_value is None or ngl_value.strip().lower() in ("0", "none"):
+    if ngl_value is not None and ngl_value.strip().lower() in ("0", "none"):
+        return "cpu"
+    if system == "Darwin":
+        return default_llama_cpp_backend(exe_path, system)
+    if ngl_value is None:
         return "cpu"
     return default_llama_cpp_backend(exe_path, system)
 
@@ -307,7 +309,7 @@ def create(request):
                 polystrata_config_path = adopted_ps_path
                 polystrata_config_sha256 = adopted_ps_sha
                 derived_polystrata_config = None
-            elif family == "llama-cpp" and system != "Darwin":
+            elif family == "llama-cpp":
                 backend = _infer_llama_cpp_backend(
                     args, system, Path(installation["executable"])
                 )

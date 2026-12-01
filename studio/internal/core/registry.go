@@ -47,6 +47,7 @@ type EngineAsset struct {
 	Python         string
 	Version        string
 	Distribution   string
+	Backend        string `json:"backend,omitempty"`
 	LatestDownload bool
 	Path           string
 	DeletePath     string `json:"delete_path,omitempty"`
@@ -367,6 +368,17 @@ func (e registryEntry) publicEngine() EngineAsset {
 	eng.Path = e.path
 	if eng.Family == "llama-cpp" || (eng.Family == "" && strings.Contains(strings.ToLower(eng.Name), "llama")) {
 		eng.Distribution = detectLlamaDistribution(e, eng.Version, "")
+	}
+	if eng.Backend == "" && eng.Family == "polystrata" {
+		if instDir := filepath.Dir(e.installation); e.installation != "" && instDir != "" {
+			eng.Backend = NormalizeComputeBackend(readPolystrataBackend(instDir))
+		}
+		if eng.Backend == "" && eng.Path != "" {
+			eng.Backend = NormalizeComputeBackend(readPolystrataBackend(filepath.Dir(eng.Path)))
+		}
+	}
+	if eng.Backend == "" {
+		eng.Backend = DetectEngineBackend(eng.Family, eng.Path, eng.Name, eng.Distribution, "", "", true)
 	}
 	return eng
 }

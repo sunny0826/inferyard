@@ -106,6 +106,9 @@ func renderReportCard(
 				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 					ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 						ui.Text(c, headingText).Bold().FontSize(t.Type.CardTitle).TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine()
+						for _, backend := range reportSummaryBackends(report) {
+							computeBackendBadge(c, backend)
+						}
 						if headerBadges != nil {
 							headerBadges()
 						}
@@ -157,6 +160,9 @@ func renderReportCard(
 					}
 					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Padding(t.Density.Tight+1, 0).Children(func() {
 						ui.Box(c).Size(6, 6).Radius(t.Radius.Full).Shrink(0).Background(dotColor)
+						if len(report.RunSummaries) > 1 {
+							computeBackendBadge(c, run.Backend)
+						}
 						ui.Text(c, reportRunLineFor(c, report, run)).
 							FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary).
 							Grow(1).MinWidth(0).SingleLine().Selectable()

@@ -58,6 +58,7 @@ func cloneRunSummary(r RunSummary) RunSummary {
 	out.ModelPath = cloneValPtr(r.ModelPath)
 	out.Engine = cloneValPtr(r.Engine)
 	out.EngineFamily = cloneValPtr(r.EngineFamily)
+	out.Backend = cloneValPtr(r.Backend)
 	out.ServedModel = cloneValPtr(r.ServedModel)
 	out.Bundle = cloneValPtr(r.Bundle)
 	if r.Score != nil {
@@ -286,6 +287,7 @@ func (s *Service) scanRunCached(dir, batch string) (cachedRunScan, bool) {
 		ModelPath:    text(obj(configDoc["model"])["local_path"]),
 		Engine:       text(obj(configDoc["engine"])["adapter"]),
 		EngineFamily: text(obj(configDoc["engine"])["family"]),
+		Backend:      text(obj(configDoc["engine"])["backend"]),
 		ServedModel:  text(obj(configDoc["engine"])["served_model"]),
 		Bundle:       text(bundleDoc["bundle_id"]),
 	}

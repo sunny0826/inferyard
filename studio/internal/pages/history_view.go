@@ -88,6 +88,8 @@ func (s *viewState) filterHistoryRuns(runs []core.RunSummary) []core.RunSummary 
 				emptyText(r.ModelName),
 				emptyText(r.Bundle),
 				emptyText(r.Engine),
+				emptyText(r.Backend),
+				core.ComputeBackendLabel(emptyText(r.Backend)),
 				emptyText(r.BatchId),
 				sweepTag,
 			}, " "))
@@ -277,6 +279,7 @@ func (s *viewState) historyView(c *ui.Context) {
 					ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Row).MinWidth(0).Children(func() {
 						modelIconBox(c, s.modelIconHint(modelTitle), 22, t.Radius.XS)
 						ui.Text(c, modelTitle).Bold().SingleLine().Grow(1).MinWidth(0)
+						computeBackendBadge(c, emptyText(r.Backend))
 					})
 				case 1:
 					ui.Text(c, historyBundleDisplay(r)).SingleLine()
@@ -356,6 +359,7 @@ func (s *viewState) historyRunDrawer(c *ui.Context) {
 							if engineLabel != "" {
 								s.enginePill(c, engineLabel)
 							}
+							computeBackendBadge(c, emptyText(run.Backend))
 							inlineBadge(c, stateLabelFor(loc, run.Status), historyStatusKind(run.Status), badgeOptions{Size: sizeSM, Style: badgeDot})
 							if sweepID != "" {
 								if sweepHistoryBadgeClicked(c, "history-drawer-sweep-"+run.Path) {

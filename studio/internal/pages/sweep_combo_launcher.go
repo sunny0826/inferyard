@@ -212,7 +212,7 @@ func (s *viewState) sweepComboSelection(c *ui.Context) {
 		ui.Row(c.Key("sweep-combo-engines")).FillWidth().Wrap().Gap(t.Density.Row).Children(func() {
 			for _, eng := range engines {
 				checked := cl.engines[eng.Name]
-				components.Checkbox(c, &checked, eng.Name)
+				components.Checkbox(c, &checked, computeBackendChoiceLabel(eng.Name, s.engineComputeBackend(eng)))
 				cl.engines[eng.Name] = checked
 			}
 		})

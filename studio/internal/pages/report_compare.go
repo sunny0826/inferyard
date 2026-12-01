@@ -82,27 +82,60 @@ func compareThreeColRow(c *ui.Context, leading, left, right func()) {
 }
 
 func compareHeaderStrip(c *ui.Context, titleEl func(), leftHeader, rightHeader string) {
+	compareHeaderStripWithBackends(c, titleEl, leftHeader, rightHeader, nil, nil)
+}
+
+func compareHeaderStripWithBackends(c *ui.Context, titleEl func(), leftHeader, rightHeader string, leftBackends, rightBackends []string) {
 	t := tokens(c)
 	colW := compareColumnWidth(c)
 	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Stack).Children(func() {
 		ui.Box(c).Grow(1).MinWidth(0).Children(titleEl)
-		ui.Box(c).Width(colW).Shrink(0).AlignItems(ui.End).Children(func() {
+		ui.Column(c).Width(colW).Shrink(0).AlignItems(ui.End).Gap(2).Children(func() {
 			el := ui.Text(c, leftHeader).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).MaxWidth(colW).SingleLine().TruncateMiddle()
 			studioTooltipIfTruncated(c, el, leftHeader, leftHeader, t.Type.Caption, true)
+			if len(leftBackends) > 0 {
+				ui.Row(c).Wrap().Justify(ui.End).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+					for _, b := range leftBackends {
+						computeBackendBadge(c, b)
+					}
+				})
+			}
 		})
-		ui.Box(c).Width(colW).Shrink(0).AlignItems(ui.End).Children(func() {
+		ui.Column(c).Width(colW).Shrink(0).AlignItems(ui.End).Gap(2).Children(func() {
 			el := ui.Text(c, rightHeader).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).MaxWidth(colW).SingleLine().TruncateMiddle()
 			studioTooltipIfTruncated(c, el, rightHeader, rightHeader, t.Type.Caption, true)
+			if len(rightBackends) > 0 {
+				ui.Row(c).Wrap().Justify(ui.End).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+					for _, b := range rightBackends {
+						computeBackendBadge(c, b)
+					}
+				})
+			}
 		})
 	})
 }
 
+func singleBackendSlice(b string) []string {
+	if b == "" {
+		return nil
+	}
+	return []string{b}
+}
+
 func (s *viewState) compareQualitySummary(c *ui.Context, comparison *core.ReportComparison, leftHeader, rightHeader string) {
 	t := tokens(c)
+	leftBackends := comparison.LeftBackends
+	if len(leftBackends) == 0 {
+		leftBackends = singleBackendSlice(comparison.LeftBackend)
+	}
+	rightBackends := comparison.RightBackends
+	if len(rightBackends) == 0 {
+		rightBackends = singleBackendSlice(comparison.RightBackend)
+	}
 	applyMaterial(c, ui.Column(c).FillWidth().MinWidth(0).Gap(t.Density.Row).Padding(t.Card.Padding), materialCard).Children(func() {
-		compareHeaderStrip(c, func() {
+		compareHeaderStripWithBackends(c, func() {
 			heading(c, tr(c, "nodes.compare.quality"), 2)
-		}, leftHeader, rightHeader)
+		}, leftHeader, rightHeader, leftBackends, rightBackends)
 		reportKVDivider(c)
 		compareThreeColRow(c,
 			func() {
@@ -131,13 +164,13 @@ func (s *viewState) compareQualitySummary(c *ui.Context, comparison *core.Report
 func (s *viewState) compareRunCard(c *ui.Context, run core.ReportCompareRun, leftHeader, rightHeader string) {
 	t := tokens(c)
 	applyMaterial(c, ui.Column(c).FillWidth().MinWidth(0).Gap(t.Density.Tight).Padding(t.Card.Padding), materialCard).Children(func() {
-		compareHeaderStrip(c, func() {
+		compareHeaderStripWithBackends(c, func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Row).MinWidth(0).Children(func() {
 				modelIconBox(c, s.modelIconHint(run.Model), 28, t.Radius.Inset)
 				modelEl := ui.Text(c, run.Model).Bold().FontSize(t.Type.CardTitle).MinWidth(0).SingleLine().TruncateMiddle()
 				studioTooltipIfTruncated(c, modelEl, run.Model, run.Model, t.Type.CardTitle, true)
 			})
-		}, leftHeader, rightHeader)
+		}, leftHeader, rightHeader, singleBackendSlice(run.LeftBackend), singleBackendSlice(run.RightBackend))
 		rightRatio := compareMissing
 		if run.SpeedupRatio != nil {
 			rightRatio = trf(c, "nodes.compare.ratio", "ratio", fmt.Sprintf("%.2f", *run.SpeedupRatio))

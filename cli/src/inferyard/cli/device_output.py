@@ -49,6 +49,9 @@ def _display(line):
     )
 
 
+from inferyard.contracts.compute_backend import compute_backend_label
+
+
 def _human(result):
     status = {
         "inspected": "完成",
@@ -99,7 +102,7 @@ def _human(result):
     selected = recommendation.get("selected")
     lines.append(f"本地模型：发现 {len(report.get('models', []))} 个")
     if selected:
-        mode = "CUDA" if selected["mode"] == "cuda" else "CPU"
+        mode = compute_backend_label(selected.get("mode")) or "CPU"
         lines.append(
             f"容量建议：{mode}；{selected['model_name']}；"
             f"context {selected['context_size']}；threads {selected['threads']}"
@@ -116,12 +119,7 @@ def _human(result):
                 "polystrata": "PolyStrata",
                 "llama-cpp": "llama.cpp",
             }.get(starter.get("engine"), starter.get("engine") or "未知引擎")
-            backend_name = {
-                "cuda": "CUDA",
-                "hip": "HIP",
-                "metal": "Metal",
-                "cpu": "CPU",
-            }.get(starter.get("backend"), starter.get("backend") or "未知后端")
+            backend_name = compute_backend_label(starter.get("backend")) or "未知后端"
             lines.append(
                 f"默认推荐：{engine_name}（{backend_name}）· {starter.get('model_title') or '未知模型'}；"
                 f"预计下载 {_capacity(starter.get('estimated_download_bytes'))}；"

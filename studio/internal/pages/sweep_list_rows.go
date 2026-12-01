@@ -71,6 +71,7 @@ func (s *viewState) renderSweepListRow(c *ui.Context, rec core.SweepRecord) {
 			Subtitle:  sub,
 			Trailing: func() {
 				ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+					computeBackendBadge(c, s.engineComputeBackendByName(recCopy.Base.Engine))
 					inlineBadge(c, tr(c, "sweep.tab"), stateNeutral, badgeOptions{Size: sizeSM, Style: badgeOutline})
 					inlineBadge(c, sweepStateLabel(recCopy.State), sweepStateKind(recCopy.State), badgeOptions{Size: sizeSM, Style: badgeDot})
 					if recCopy.State == core.SweepStateInterrupted && !s.sweepContinueBlocked(recCopy) {

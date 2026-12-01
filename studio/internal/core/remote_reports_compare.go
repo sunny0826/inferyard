@@ -26,6 +26,8 @@ type ReportCompareRun struct {
 	Model        string                `json:"model,omitempty"`
 	LeftModel    string                `json:"left_model,omitempty"`
 	RightModel   string                `json:"right_model,omitempty"`
+	LeftBackend  string                `json:"left_backend,omitempty"`
+	RightBackend string                `json:"right_backend,omitempty"`
 	Left         *ReportCompareMetrics `json:"left"`
 	Right        *ReportCompareMetrics `json:"right"`
 	SpeedupRatio *float64              `json:"speedup_ratio"`
@@ -41,12 +43,16 @@ type ReportCompareCase struct {
 }
 
 type ReportComparison struct {
-	LeftRef      string               `json:"left_ref"`
-	RightRef     string               `json:"right_ref"`
-	LeftQuality  ReportCompareMetrics `json:"left_quality"`
-	RightQuality ReportCompareMetrics `json:"right_quality"`
-	Runs         []ReportCompareRun   `json:"runs"`
-	Cases        []ReportCompareCase  `json:"cases"`
+	LeftRef       string               `json:"left_ref"`
+	RightRef      string               `json:"right_ref"`
+	LeftBackend   string               `json:"left_backend,omitempty"`
+	RightBackend  string               `json:"right_backend,omitempty"`
+	LeftBackends  []string             `json:"left_backends,omitempty"`
+	RightBackends []string             `json:"right_backends,omitempty"`
+	LeftQuality   ReportCompareMetrics `json:"left_quality"`
+	RightQuality  ReportCompareMetrics `json:"right_quality"`
+	Runs          []ReportCompareRun   `json:"runs"`
+	Cases         []ReportCompareCase  `json:"cases"`
 }
 
 func metricsForReportRun(run ReportRun) ReportCompareMetrics {
@@ -210,16 +216,37 @@ func (s *Service) CompareReports(leftRef, rightRef string) (*ReportComparison, *
 		LeftQuality: aggregateReportQuality(left.Runs), RightQuality: aggregateReportQuality(right.Runs),
 		Runs: []ReportCompareRun{}, Cases: []ReportCompareCase{},
 	}
+	leftSeen, rightSeen := map[string]bool{}, map[string]bool{}
 	for _, runs := range pairReportRuns(left.Runs, right.Runs) {
 		pair := ReportCompareRun{}
 		if runs.left != nil {
 			metrics := metricsForReportRun(*runs.left)
 			pair.Left, pair.LeftRunID, pair.Model = &metrics, runs.left.Source.RunID, runs.left.Model
 			pair.LeftModel = runs.left.Model
+			pair.LeftBackend = NormalizeComputeBackend(runs.left.Profile.Engine.Backend)
+			if pair.LeftBackend != "" {
+				if comparison.LeftBackend == "" {
+					comparison.LeftBackend = pair.LeftBackend
+				}
+				if !leftSeen[pair.LeftBackend] {
+					leftSeen[pair.LeftBackend] = true
+					comparison.LeftBackends = append(comparison.LeftBackends, pair.LeftBackend)
+				}
+			}
 		}
 		if runs.right != nil {
 			metrics := metricsForReportRun(*runs.right)
 			pair.Right, pair.RightRunID, pair.RightModel = &metrics, runs.right.Source.RunID, runs.right.Model
+			pair.RightBackend = NormalizeComputeBackend(runs.right.Profile.Engine.Backend)
+			if pair.RightBackend != "" {
+				if comparison.RightBackend == "" {
+					comparison.RightBackend = pair.RightBackend
+				}
+				if !rightSeen[pair.RightBackend] {
+					rightSeen[pair.RightBackend] = true
+					comparison.RightBackends = append(comparison.RightBackends, pair.RightBackend)
+				}
+			}
 			if pair.Model == "" {
 				pair.Model = runs.right.Model
 			}

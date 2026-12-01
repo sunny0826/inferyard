@@ -184,6 +184,7 @@ func (s *viewState) reportView(c *ui.Context) {
 		ui.Row(c).Grow(1).MinWidth(200).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 			ui.Text(c, id+" · "+reportText(run.Facets.BundleLabel)).
 				FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine().Selectable()
+			computeBackendBadge(c, run.Profile.Engine.Backend)
 			exclusivityBadge(c, s.reportExclusivity(report.reference))
 			if run.Diagnostic {
 				inlineBadge(c, tr(c, "reports.detail.diagnostic_badge"), stateWarning, badgeOptions{Size: sizeSM, Style: badgeSoft})
@@ -402,9 +403,9 @@ func reportProfileView(c *ui.Context, run core.ReportRun) {
 			if engine == "" {
 				engine = run.Profile.Engine.Adapter
 			}
-			backend := strings.ToUpper(run.Profile.Engine.Backend)
-			if backend == "METAL" {
-				backend = "Metal"
+			backend := core.ComputeBackendLabel(run.Profile.Engine.Backend)
+			if backend == "" {
+				backend = strings.ToUpper(run.Profile.Engine.Backend)
 			}
 			reportKVRow(c, tr(c, "reports.detail.profile.engine"), trf(c, "reports.detail.profile.engine_value", "engine", reportText(engine), "backend", reportText(backend), "threads", reportNumber(run.Threads)), true, false, false)
 			reportKVDivider(c)
