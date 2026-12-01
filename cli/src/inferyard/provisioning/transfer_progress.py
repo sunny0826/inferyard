@@ -298,7 +298,10 @@ def download_resumable_part(
     incomplete_reason: str,
     headers: dict[str, str] | None = None,
     resume: bool = False,
+    expected_size: int | None = None,
     expected_sha256: str | None = None,
+    require_nonempty: bool = False,
+    checksum_mismatch_reason: str = "engine_checksum_mismatch",
     emitter: ProgressEmitter | None = None,
     base_offset: int = 0,
     combined_total: int | None = None,
@@ -310,7 +313,12 @@ def download_resumable_part(
 ) -> tuple[int, str]:
     """Stream one file into part_name with optional HTTP Range resume and full SHA-256."""
     offset = output.part_size(part_name) if (resume and isinstance(output, ResumeDirectory)) else 0
-    if resume and expected_sha256 is not None and offset > 0:
+    if resume and offset > 0 and expected_size is not None and offset > expected_size:
+        _unlink_part(output.path, part_name)
+        offset = 0
+    if resume and expected_sha256 is not None and offset > 0 and (
+        expected_size is None or offset == expected_size
+    ):
         existing_size, existing_digest = hash_part_file(output, part_name)
         if existing_digest == expected_sha256:
             reported_total = combined_total if combined_total is not None else existing_size
@@ -324,6 +332,22 @@ def download_resumable_part(
                     detail=detail,
                 )
             return existing_size, existing_digest
+        if expected_size is not None and offset == expected_size:
+            _unlink_part(output.path, part_name)
+            offset = 0
+    elif resume and expected_size is not None and offset > 0 and offset == expected_size:
+        existing_size, existing_digest = hash_part_file(output, part_name)
+        reported_total = combined_total if combined_total is not None else existing_size
+        if emitter is not None:
+            emitter.update(
+                verify_stage,
+                base_offset + existing_size,
+                reported_total,
+                step=step,
+                step_total=step_total,
+                detail=detail,
+            )
+        return existing_size, existing_digest
 
     req_headers = dict(headers or {"Accept-Encoding": "identity"})
     downloaded, file_total, _inline_digest = execute_transfer(
@@ -358,11 +382,17 @@ def download_resumable_part(
         )
 
     size, actual = hash_part_file(output, part_name)
+    if (expected_size is not None and size != expected_size) or (require_nonempty and size == 0):
+        _unlink_part(output.path, part_name)
+        raise PreparationError(
+            incomplete_reason,
+            details=failure_details("download_body", "transfer_error"),
+        )
     if expected_sha256 is not None and actual != expected_sha256:
         _unlink_part(output.path, part_name)
         raise PreparationError(
-            "engine_checksum_mismatch",
-            details=failure_details("verify", "engine_checksum_mismatch"),
+            checksum_mismatch_reason,
+            details=failure_details("verify", checksum_mismatch_reason),
         )
     sync_directory(output.path)
     return size, actual

@@ -95,14 +95,55 @@ func TestRemoteEngineDownloadUsesTheNodeBuild(t *testing.T) {
 				!slices.Equal(wire.WheelURLs, build.ManagedSpec.WheelURLs)) {
 				t.Fatalf("managed build spec not forwarded: %+v", wire)
 			}
+			var wantRuntimes []NodeRuntimeArchive
 			for _, artifact := range build.Artifacts {
-				if artifact.Role == "runtime" && (wire.RuntimeSourceURL != artifact.URL || wire.RuntimeExpectedSHA256 != artifact.SHA256) {
-					t.Fatalf("wrong runtime artifact: %+v", wire)
+				if artifact.Role == "runtime" {
+					wantRuntimes = append(wantRuntimes, NodeRuntimeArchive{
+						SourceURL:      artifact.URL,
+						ExpectedSHA256: artifact.SHA256,
+						Bytes:          artifact.Bytes,
+					})
 				}
 				if artifact.Role == "engine" && wire.ExpectedSHA256 != artifact.SHA256 {
 					t.Fatalf("wrong engine checksum: %+v", wire)
 				}
 			}
+			switch len(wantRuntimes) {
+			case 0:
+				if wire.RuntimeSourceURL != "" || len(wire.RuntimeSources) != 0 {
+					t.Fatalf("unexpected runtime artifacts: %+v", wire)
+				}
+			case 1:
+				if wire.RuntimeSourceURL != wantRuntimes[0].SourceURL || wire.RuntimeExpectedSHA256 != wantRuntimes[0].ExpectedSHA256 {
+					t.Fatalf("wrong single runtime artifact: %+v", wire)
+				}
+			default:
+				if !slices.Equal(wire.RuntimeSources, wantRuntimes) {
+					t.Fatalf("wrong multi-runtime artifacts: got %+v, want %+v", wire.RuntimeSources, wantRuntimes)
+				}
+			}
 		})
+	}
+}
+
+func TestLinuxCUDAEnginePrepareArgsIncludePinnedRuntimeWheels(t *testing.T) {
+	entry, ok := CatalogEntryByID("engine-linux-cuda-x64")
+	if !ok {
+		t.Fatal("missing engine-linux-cuda-x64 catalog entry")
+	}
+	runtimes := entry.AllRuntimeArchives()
+	if len(runtimes) != 2 {
+		t.Fatalf("len(AllRuntimeArchives) = %d, want 2", len(runtimes))
+	}
+	args := enginePrepareArgs(entry.URL, "/tmp/cuda-out", true)
+	for _, rt := range runtimes {
+		if !slices.Contains(args, rt.URL) || !slices.Contains(args, rt.SHA256) {
+			t.Fatalf("missing runtime URL/SHA256 in args: %v", args)
+		}
+	}
+	total := catalogTotalBytes(entry.URL)
+	wantTotal := entry.Bytes + runtimes[0].Bytes + runtimes[1].Bytes
+	if total == nil || *total != wantTotal {
+		t.Fatalf("catalogTotalBytes = %v, want %d", total, wantTotal)
 	}
 }

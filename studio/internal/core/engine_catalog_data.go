@@ -108,7 +108,10 @@ func prismLlamaCppProvider() EngineCatalogProvider {
 							AcquireMode: EngineAcquireDirect,
 							Artifacts: []EngineArtifact{
 								artifactFromCatalog("engine-linux-cuda-x64", "engine", "llama-server (CUDA 12.8)", "prism-b12232-f702476"),
+								artifactFromCatalog("runtime-linux-cuda-cudart", "runtime", "CUDA 12.8 (cudart)", "12.8.90"),
+								artifactFromCatalog("runtime-linux-cuda-cublas", "runtime", "CUDA 12.8 (cuBLAS)", "12.8.5.5"),
 							},
+							Note: l10n.TR("core.engine_catalog.note.llama_linux_cuda"),
 						},
 						{
 							ID:          "engine-linux-arm64",

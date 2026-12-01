@@ -17,6 +17,7 @@ def execute(request):
             runtime_profile=getattr(request, "runtime_profile", None),
             runtime_url=getattr(request, "runtime_source_url", None),
             runtime_expected_sha256=getattr(request, "runtime_expected_sha256", None),
+            runtime_sources=getattr(request, "runtime_sources", None),
             timeout_seconds=request.engine_timeout_seconds,
             progress_stream=getattr(request, "progress_stream", False),
             resume=getattr(request, "resume_transfer", False),

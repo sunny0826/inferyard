@@ -23,10 +23,23 @@ func catalogEntries() []CatalogEntry {
 			Revision: "prism-b12232-f702476", Platform: "linux/amd64",
 		},
 		{
-			ID: "engine-linux-cuda-x64", Kind: CatalogEngine, Title: "llama-server",
+			ID: "engine-linux-cuda-x64", Kind: CatalogEngine, Title: "llama-server · CUDA 12.8",
 			Family: "llama-cpp", URL: catalogEngineBase + "llama-prism-b12232-f702476-bin-linux-cuda-12.8-x64.tar.gz",
 			Bytes: 227998718, SHA256: "5aeef1a6c543765a488920a771c4cde0931b95f4cb52dfa9aa3c7e0e106d329f",
+			RuntimeArchives: []CatalogRuntimeArchive{
+				{
+					URL:    "https://files.pythonhosted.org/packages/0d/9b/a997b638fcd068ad6e4d53b8551a7d30fe8b404d6f1804abf1df69838932/nvidia_cuda_runtime_cu12-12.8.90-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+					Bytes:  954765,
+					SHA256: "adade8dcbd0edf427b7204d480d6066d33902cab2a4707dcfc48a2d0fd44ab90",
+				},
+				{
+					URL:    "https://files.pythonhosted.org/packages/8f/b0/343560086301700f0009f8155413771e775e6e2af5bb8d73e2b895c08159/nvidia_cublas_cu12-12.8.5.5-py3-none-manylinux_2_27_x86_64.whl",
+					Bytes:  594346061,
+					SHA256: "9dfc0b26e565683cb15b7e273a0757ea4237948291036710a41e42207eba3e0b",
+				},
+			},
 			Revision: "prism-b12232-f702476", Platform: "linux/amd64",
+			Note: l10n.TR("core.catalog.engine.linux_cuda.note"),
 		},
 		{
 			ID: "engine-linux-arm64", Kind: CatalogEngine, Title: "llama-server",
@@ -92,6 +105,20 @@ func catalogEntries() []CatalogEntry {
 			Family: "llama-cpp", URL: catalogEngineWindowsBase + "cudart-llama-bin-win-cuda-12.4-x64.zip",
 			Bytes: 391443627, SHA256: "8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6",
 			Revision: "prism-b10743-adfffbe", Platform: "windows/amd64",
+			Reason: l10n.TR("core.catalog.reason.cuda_runtime_prepare"),
+		},
+		{
+			ID: "runtime-linux-cuda-cudart", Kind: CatalogEngine, Title: l10n.TR("core.catalog.runtime.linux_cuda_cudart.title"),
+			Family: "llama-cpp", URL: "https://files.pythonhosted.org/packages/0d/9b/a997b638fcd068ad6e4d53b8551a7d30fe8b404d6f1804abf1df69838932/nvidia_cuda_runtime_cu12-12.8.90-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+			Bytes: 954765, SHA256: "adade8dcbd0edf427b7204d480d6066d33902cab2a4707dcfc48a2d0fd44ab90",
+			Revision: "12.8.90", Platform: "linux/amd64",
+			Reason: l10n.TR("core.catalog.reason.cuda_runtime_prepare"),
+		},
+		{
+			ID: "runtime-linux-cuda-cublas", Kind: CatalogEngine, Title: l10n.TR("core.catalog.runtime.linux_cuda_cublas.title"),
+			Family: "llama-cpp", URL: "https://files.pythonhosted.org/packages/8f/b0/343560086301700f0009f8155413771e775e6e2af5bb8d73e2b895c08159/nvidia_cublas_cu12-12.8.5.5-py3-none-manylinux_2_27_x86_64.whl",
+			Bytes: 594346061, SHA256: "9dfc0b26e565683cb15b7e273a0757ea4237948291036710a41e42207eba3e0b",
+			Revision: "12.8.5.5", Platform: "linux/amd64",
 			Reason: l10n.TR("core.catalog.reason.cuda_runtime_prepare"),
 		},
 		{

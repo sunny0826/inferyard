@@ -71,6 +71,14 @@ def parse_content_length(headers) -> int | None:
     return value if value > 0 else None
 
 
+def parse_exact_content_length(headers) -> int | None:
+    """Safely parse Content-Length into a non-negative int (including 0) or None."""
+    text = header_value(headers, "content-length")
+    if not text or not text.isdigit():
+        return None
+    return int(text)
+
+
 def parse_bounded_content_range(
     headers, expected_start: int, max_end: int | None = None
 ) -> tuple[bool, int, int | None]:

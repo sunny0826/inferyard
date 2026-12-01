@@ -20,6 +20,7 @@ from inferyard.provisioning.range_window import (
     iter_response_raw,
     parse_bounded_content_range,
     parse_content_length,
+    parse_exact_content_length,
     parse_unsatisfied_range_total,
     run_parallel_window,
 )
@@ -218,6 +219,12 @@ def execute_transfer(
                 )
             elif status == 200:
                 ensure_identity_encoding(opened.headers, incomplete_reason)
+                exact_len = parse_exact_content_length(opened.headers)
+                if resume and offset > 0 and exact_len is not None and exact_len < offset:
+                    raise PreparationError(
+                        incomplete_reason,
+                        details=failure_details("download_open", "transfer_error"),
+                    )
                 file_total = parse_content_length(opened.headers)
                 progress = make_progress(combined_total if combined_total is not None else file_total)
                 digest = hashlib.sha256() if compute_sha256 else None
@@ -232,9 +239,14 @@ def execute_transfer(
                         stream,
                         digest=digest,
                         committed_ref=committed_ref,
-                        expected_len=None,
+                        expected_len=exact_len,
                         incomplete_reason=incomplete_reason,
                         progress=progress,
+                    )
+                if resume and offset > 0 and downloaded < offset:
+                    raise PreparationError(
+                        incomplete_reason,
+                        details=failure_details("download_body", "transfer_error"),
                     )
                 return downloaded, file_total, (digest.hexdigest() if digest else None)
             elif status in (400, 501) or (offset == 0 and status == 416):
@@ -263,11 +275,15 @@ def execute_transfer(
                     incomplete_reason,
                     details=failure_details("download_open", "transfer_error"),
                 )
+            exact_part_len = parse_exact_content_length(opened.headers)
             part_len = parse_content_length(opened.headers)
             file_total = (
                 range_total
                 if range_total is not None
                 else (offset + part_len if part_len is not None else None)
+            )
+            expected_body_len = (
+                (range_total - offset) if range_total is not None else exact_part_len
             )
             effective_offset = offset
             resuming_append = True
@@ -282,6 +298,17 @@ def execute_transfer(
             )
         elif status == 200:
             ensure_identity_encoding(opened.headers, incomplete_reason)
+            expected_body_len = parse_exact_content_length(opened.headers)
+            if (
+                resume
+                and offset > 0
+                and expected_body_len is not None
+                and expected_body_len < offset
+            ):
+                raise PreparationError(
+                    incomplete_reason,
+                    details=failure_details("download_open", "transfer_error"),
+                )
             file_total = parse_content_length(opened.headers)
             effective_offset = 0
             resuming_append = False
@@ -304,8 +331,13 @@ def execute_transfer(
                 stream,
                 digest=digest,
                 committed_ref=committed_ref,
-                expected_len=None,
+                expected_len=expected_body_len,
                 incomplete_reason=incomplete_reason,
                 progress=progress,
+            )
+        if not resuming_append and resume and offset > 0 and downloaded < offset:
+            raise PreparationError(
+                incomplete_reason,
+                details=failure_details("download_body", "transfer_error"),
             )
         return downloaded, file_total, (digest.hexdigest() if digest else None)

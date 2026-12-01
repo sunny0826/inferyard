@@ -25,6 +25,7 @@ from inferyard.provisioning.http_client import open_http_client, origin_of, vali
 from inferyard.provisioning.model_source import (
     DEFINITION_V3,
     PARSER,
+    SHA256,
     ModelDirectorySource,
     ModelSource,
     build_file_download_url,
@@ -102,7 +103,7 @@ def _ensure_parent_dirs(output, rel_dir: PurePosixPath) -> None:
 def _download_staged_files(
     client: httpx.Client,
     output,
-    items: list[tuple[str, str, str, int | None]],
+    items: list[tuple[str, str, str, int | None, str | None]],
     token: str | None,
     *,
     emitter: ProgressEmitter,
@@ -112,10 +113,14 @@ def _download_staged_files(
     if token is not None:
         headers["Authorization"] = f"Bearer {token}"
     known_sizes = [item[3] for item in items]
-    combined_total = sum(known_sizes) if known_sizes and all(isinstance(s, int) and s > 0 for s in known_sizes) else None
+    combined_total = (
+        sum(known_sizes)
+        if known_sizes and all(isinstance(s, int) and s > 0 for s in known_sizes)
+        else None
+    )
     offset = 0
     downloaded: list[tuple[str, str, int, str]] = []
-    for rel_path, url, part_name, _expected_size in items:
+    for rel_path, url, part_name, expected_size, expected_sha256 in items:
         size, digest = download_resumable_part(
             client,
             url,
@@ -124,6 +129,10 @@ def _download_staged_files(
             incomplete_reason=INCOMPLETE,
             headers=headers,
             resume=resume,
+            expected_size=expected_size,
+            expected_sha256=expected_sha256,
+            require_nonempty=True,
+            checksum_mismatch_reason="checksum_mismatch",
             emitter=emitter,
             base_offset=offset,
             combined_total=combined_total,
@@ -189,7 +198,7 @@ def acquire_sharded_gguf(
         if token is not None:
             head_headers["Authorization"] = f"Bearer {token}"
         items = [
-            (rel_path, url, part_name, _probe_optional_size(active, url, head_headers))
+            (rel_path, url, part_name, _probe_optional_size(active, url, head_headers), None)
             for rel_path, url, part_name in items_specs
         ]
         try:
@@ -268,11 +277,24 @@ def acquire_sharded_gguf(
         ) from None
 
 
+def _extract_entry_sha256(item: dict, platform: str) -> str | None:
+    if platform == "huggingface":
+        lfs = item.get("lfs")
+        raw = lfs.get("oid") if isinstance(lfs, dict) else None
+    else:
+        raw = item.get("Sha256")
+    if isinstance(raw, str):
+        cand = raw.removeprefix("sha256:").strip().lower()
+        if SHA256.fullmatch(cand):
+            return cand
+    return None
+
+
 def _list_directory_tree(
     client: httpx.Client,
     dir_source: ModelDirectorySource,
     token: str | None,
-) -> list[tuple[str, str, int | None]]:
+) -> list[tuple[str, str, int | None, str | None]]:
     headers = {"Accept": "application/json"}
     if token is not None:
         headers["Authorization"] = f"Bearer {token}"
@@ -321,7 +343,7 @@ def _list_directory_tree(
             if isinstance(item, dict) and item.get("Type") in (None, "blob", "file")
         ]
 
-    selected: list[tuple[str, str, int | None]] = []
+    selected: list[tuple[str, str, int | None, str | None]] = []
     seen_rel: set[str] = set()
     for item in raw_items:
         repo_path = item.get("path") if dir_source.platform == "huggingface" else item.get("Path")
@@ -341,12 +363,13 @@ def _list_directory_tree(
         if raw_size is None and isinstance(item.get("lfs"), dict):
             raw_size = item["lfs"].get("size")
         size = int(raw_size) if type(raw_size) is int and raw_size > 0 else None
+        expected_sha = _extract_entry_sha256(item, dir_source.platform)
         dl_url = build_file_download_url(
             dir_source.platform, dir_source.repository, dir_source.revision, repo_path
         )
-        selected.append((rel_path, dl_url, size))
+        selected.append((rel_path, dl_url, size, expected_sha))
 
-    rel_names = {rel.lower() for rel, _, _ in selected}
+    rel_names = {rel.lower() for rel, _, _, _ in selected}
     has_config = "config.json" in rel_names
     has_tokenizer = any(
         n in ("tokenizer.json", "tokenizer.model", "tokenizer_config.json")
@@ -388,12 +411,12 @@ def acquire_directory_model(
         used_parts: set[str] = set()
         allowed_parts = {"source.json.part", "model-assets.json.part"}
         final_names = {"source.json", "model-assets.json"}
-        staged_items: list[tuple[str, str, str, int | None]] = []
-        for idx, (rel_path, dl_url, size) in enumerate(tree_items):
+        staged_items: list[tuple[str, str, str, int | None, str | None]] = []
+        for idx, (rel_path, dl_url, size, expected_sha) in enumerate(tree_items):
             part_name = _part_name_for_relpath(rel_path, idx, used_parts)
             allowed_parts.add(part_name)
             final_names.add(rel_path.split("/", 1)[0])
-            staged_items.append((rel_path, dl_url, part_name, size))
+            staged_items.append((rel_path, dl_url, part_name, size, expected_sha))
         output = open_output_directory(
             out,
             resume=resume,

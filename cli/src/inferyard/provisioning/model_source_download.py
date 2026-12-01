@@ -94,6 +94,7 @@ def _download(client, source, out, token, *, emitter, resume):
             incomplete_reason=INCOMPLETE,
             headers=headers,
             resume=resume,
+            require_nonempty=True,
             emitter=emitter,
         )
         emitter.update("preparing", size, size)

@@ -47,8 +47,8 @@ def add_commands(commands):
     prepare.add_argument("--out", type=Path, required=True)
     prepare.add_argument("--expected-sha256")
     prepare.add_argument("--profile", dest="runtime_profile")
-    prepare.add_argument("--runtime-source", dest="runtime_source_url")
-    prepare.add_argument("--runtime-expected-sha256")
+    prepare.add_argument("--runtime-source", dest="runtime_source_url", action="append")
+    prepare.add_argument("--runtime-expected-sha256", action="append")
     prepare.add_argument(
         "--timeout-seconds",
         dest="engine_timeout_seconds",

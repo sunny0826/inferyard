@@ -241,15 +241,23 @@ func applyNodeEngineBuild(req *NodeDownloadStartRequest, release EngineRelease, 
 		(strings.Contains(strings.ToLower(build.Variant), "cuda") || strings.Contains(strings.ToLower(build.Profile), "cuda")) {
 		req.OutName = sanitizeNodeReleaseID(req.Family + "-" + release.ID + "-cuda")
 	}
+	var runtimeArchives []NodeRuntimeArchive
 	for _, artifact := range build.Artifacts {
 		if artifact.Role == "runtime" && artifact.URL != "" {
-			req.RuntimeSourceURL = artifact.URL
-			if artifact.SHA256 != "" {
-				req.RuntimeExpectedSHA256 = artifact.SHA256
-			}
+			runtimeArchives = append(runtimeArchives, NodeRuntimeArchive{
+				SourceURL:      artifact.URL,
+				ExpectedSHA256: artifact.SHA256,
+				Bytes:          artifact.Bytes,
+			})
 		} else if artifact.Role != "runtime" && artifact.SHA256 != "" {
 			req.ExpectedSHA256 = artifact.SHA256
 		}
+	}
+	if len(runtimeArchives) == 1 {
+		req.RuntimeSourceURL = runtimeArchives[0].SourceURL
+		req.RuntimeExpectedSHA256 = runtimeArchives[0].ExpectedSHA256
+	} else if len(runtimeArchives) > 1 {
+		req.RuntimeSources = runtimeArchives
 	}
 	if build.ManagedSpec != nil {
 		req.Python = build.ManagedSpec.Python
