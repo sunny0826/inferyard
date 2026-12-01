@@ -112,3 +112,41 @@ def test_standalone_entry_works_outside_checkout_without_pythonpath(tmp_path):
     )
     assert result.returncode == 0, result.stderr
     assert "--max-model-len" in result.stdout
+
+
+def test_mlx_backend_prefers_cross_thread_stream_for_worker_queue(monkeypatch, tmp_path):
+    model_dir = tmp_path / "model"
+    model_dir.mkdir()
+    used_streams = []
+
+    class FakeStreamContext:
+        def __init__(self, stream):
+            used_streams.append(stream)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+    fake_mx = SimpleNamespace(
+        gpu="gpu0",
+        new_thread_unsafe_stream=lambda dev: f"unsafe:{dev}",
+        new_thread_local_stream=lambda dev: f"tls:{dev}",
+        stream=FakeStreamContext,
+        synchronize=lambda stream: used_streams.append(f"sync:{stream}"),
+    )
+    fake_mlx_lm = SimpleNamespace(
+        load=lambda *_a, **_kw: ("fake-model", "fake-tok"),
+        stream_generate=lambda *_a, **_kw: iter(()),
+    )
+    fake_sample_utils = SimpleNamespace(make_sampler=lambda **_kw: "greedy")
+    monkeypatch.setitem(sys.modules, "mlx", SimpleNamespace(core=fake_mx))
+    monkeypatch.setitem(sys.modules, "mlx.core", fake_mx)
+    monkeypatch.setitem(sys.modules, "mlx_lm", fake_mlx_lm)
+    monkeypatch.setitem(sys.modules, "mlx_lm.sample_utils", fake_sample_utils)
+    monkeypatch.setattr(formal.legacy, "version", lambda _pkg: "0.32.2")
+
+    backend = formal.MLXBackend(model_dir, 2048)
+    assert backend.stream == "unsafe:gpu0"
+    assert used_streams == ["unsafe:gpu0", "sync:unsafe:gpu0"]
