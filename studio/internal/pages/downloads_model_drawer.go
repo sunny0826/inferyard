@@ -30,8 +30,11 @@ func (s *viewState) downloadsModelDrawer(c *ui.Context) {
 	hostPlatform := s.downloadsHostPlatform()
 	activeURL, activeSourceLabel := modelCatalogSource(entry, st.modelSource)
 	usingMirror := entry.MirrorURL != "" && st.modelSource == "modelscope"
-	versionText := entry.Revision
-	if usingMirror || versionText == "" {
+	versionText := core.PinnedSourceRevision(activeURL)
+	if versionText == "" {
+		versionText = entry.Revision
+	}
+	if versionText == "" {
 		versionText = tr(c, "downloads.model_drawer.auto_resolve")
 	}
 

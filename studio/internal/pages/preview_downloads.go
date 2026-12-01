@@ -422,6 +422,10 @@ func (p *previewSession) resolveModelURL(raw string) inferyard.ModelResolve {
 		}
 		alreadyPinned = raw == entry.URL
 	}
+	if pinnedRev := core.PinnedSourceRevision(raw); pinnedRev != "" {
+		rev = pinnedRev
+		alreadyPinned = true
+	}
 	if u != nil {
 		parts := strings.Split(strings.TrimPrefix(u.Path, "/"), "/")
 		if host == "modelscope.cn" && len(parts) >= 4 && parts[0] == "models" {

@@ -136,8 +136,12 @@ func (s *viewState) remoteModelDrawer(c *ui.Context, node core.NodeSnapshot, ass
 					if entry.Bytes > 0 {
 						keyValueRow(c, tr(c, "downloads.model_drawer.field.file_size"), catalogHumanSize(entry.Bytes), true)
 					}
-					version := entry.Revision
-					if version == "" || (entry.MirrorURL != "" && s.nodes.remoteModelSource == core.DownloadSourceModelScope) {
+					activeURL, _ := modelCatalogSource(entry, s.nodes.remoteModelSource)
+					version := core.PinnedSourceRevision(activeURL)
+					if version == "" {
+						version = entry.Revision
+					}
+					if version == "" {
 						version = tr(c, "downloads.model_drawer.auto_resolve")
 					}
 					keyValueRow(c, tr(c, "downloads.model_drawer.field.version"), version, false)
