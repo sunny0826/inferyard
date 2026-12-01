@@ -1,7 +1,6 @@
 package pages
 
 import (
-	"cmp"
 	"fmt"
 
 	"github.com/egoist/mygo/ui"
@@ -80,7 +79,7 @@ func (s *viewState) detailView(c *ui.Context) {
 	}
 	d := s.detail
 	s.syncViewedDetailTask(d.Task.TaskId)
-	t := d.Task
+	t := s.effectiveLiveTask(s.enrichTaskForDisplay(d.Task))
 	kind := runTaskStateKind(t)
 	scale := stateScale(c, kind)
 	active := !terminal(t.State) && t.State != "cancelling" && !t.Queued
@@ -94,7 +93,7 @@ func (s *viewState) detailView(c *ui.Context) {
 			})
 			ui.Column(c).Grow(1).MinWidth(180).Gap(2).Children(func() {
 				ui.Row(c).Wrap().AlignItems(ui.Center).Gap(tok.Density.Row).Children(func() {
-					heading(c, cmp.Or(emptyText(t.Bundle), benchmarkTaskTitle(c, t)), 2)
+					heading(c, benchmarkTaskTitle(c, t), 2)
 					locLabel := taskLabelFor(contextLocale(c), t)
 					if active {
 						pill := ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(tok.Density.Tight).

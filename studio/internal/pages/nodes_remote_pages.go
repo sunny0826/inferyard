@@ -104,7 +104,8 @@ func (s *viewState) sidebarRemoteQueueRow(c *ui.Context) {
 					applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
 						Padding(t.Density.Inset, t.Density.Row), materialSunken).Children(func() {
 						ui.Box(c).Size(6, 6).Radius(t.Radius.Full).Shrink(0).Background(stateColor(c, dotKind))
-						ui.Text(c, job.Task.TaskId+" · "+taskLabelFor(contextLocale(c), job.Task)).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine()
+						task := s.effectiveLiveTask(s.enrichTaskForDisplay(job.Task))
+						ui.Text(c, benchmarkTaskTitle(c, task)+" · "+taskLabelFor(contextLocale(c), task)).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine()
 					})
 				}
 				outlineButton(c, tr(c, "sidebar.status.open_benchmarks")).AlignSelf(ui.Start).OnClick(func() {

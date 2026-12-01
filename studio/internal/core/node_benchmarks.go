@@ -54,7 +54,17 @@ func decodeRemoteJob(raw json.RawMessage) (RemoteNodeJob, error) {
 			}
 		}
 	}
+	normalizeRemoteLiveJobState(&job)
 	return job, nil
+}
+
+func normalizeRemoteLiveJobState(job *RemoteNodeJob) {
+	if job == nil || job.Task.Queued || job.Task.State != "starting" || job.Task.PreparationStage != "" {
+		return
+	}
+	if job.Progress != nil && (job.Progress.Done > 0 || job.Progress.CurrentCaseId != nil) {
+		job.Task.State = "running"
+	}
 }
 
 func decodeRemoteJobs(raw json.RawMessage) ([]RemoteNodeJob, error) {

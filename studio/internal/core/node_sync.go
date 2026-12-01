@@ -246,6 +246,7 @@ func (m *NodeManager) syncPeerRuntime(nodeID string) {
 								job.RemoteReportID = prev.RemoteReportID
 							}
 						}
+						normalizeRemoteLiveJobState(&job)
 						if !terminal(job.Task.State) {
 							activeIDs = append(activeIDs, job.Task.TaskId)
 						} else if job.Task.State == "done" && job.RemoteReportID != "" && !m.service.hasCachedRemoteReport(nodeID, job.RemoteReportID) {

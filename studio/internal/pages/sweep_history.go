@@ -139,6 +139,50 @@ func (l sweepRunLookup) sweepIDForReport(rep core.ReportSummary) string {
 	return matched
 }
 
+func (l sweepRunLookup) sweepIDForUnifiedReport(urep core.UnifiedReportSummary) string {
+	if id := l.byReportPath.get(cleanMatchPath(urep.ReportRef)); id != "" {
+		return id
+	}
+	return l.sweepIDForReport(urep.ReportSummary)
+}
+
+func (s *viewState) enrichTaskForDisplay(task core.RunTask) core.RunTask {
+	if strings.TrimSpace(task.ModelName) != "" && strings.TrimSpace(task.EngineName) != "" {
+		return task
+	}
+	taskID := strings.TrimSpace(task.TaskId)
+	runID := strings.TrimSpace(emptyText(task.RunId))
+	runPath := cleanMatchPath(emptyText(task.RunPath))
+	for _, rec := range s.sweeps {
+		if !s.sweepOnActiveNode(rec) {
+			continue
+		}
+		for _, it := range rec.Items {
+			matched := (taskID != "" && strings.TrimSpace(it.TaskID) == taskID) ||
+				(runPath != "" && cleanMatchPath(it.RunPath) == runPath) ||
+				(runID != "" && strings.TrimSpace(it.RunID) == runID)
+			if !matched {
+				continue
+			}
+			if strings.TrimSpace(task.ModelName) == "" {
+				task.ModelName = strings.TrimSpace(it.Request.Model)
+			}
+			if strings.TrimSpace(task.EngineName) == "" {
+				task.EngineName = strings.TrimSpace(it.Request.Engine)
+			}
+			if strings.TrimSpace(task.EngineFamily) == "" {
+				if it.Family != "" {
+					task.EngineFamily = it.Family
+				} else {
+					task.EngineFamily = rec.Family
+				}
+			}
+			return task
+		}
+	}
+	return task
+}
+
 func (s *viewState) sweepAttributionForRun(r core.RunSummary) (string, bool) {
 	return s.buildSweepRunLookup().sweepAttributionForRun(r)
 }

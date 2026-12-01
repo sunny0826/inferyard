@@ -344,7 +344,13 @@ async def run_candidate_job(
                 bound_toml = bound_dir / "config.toml"
                 loaded = await asyncio.to_thread(load_config, bound_toml)
                 b = backend_from_loaded_config(loaded)
-                await set_stage("", config_path=str(bound_toml), **({"backend": b} if b else {}))
+                await set_stage(
+                    "",
+                    state="running",
+                    status="running",
+                    config_path=str(bound_toml),
+                    **({"backend": b} if b else {}),
+                )
 
                 tailer_holder: dict[str, LiveRunTailer | None] = {"tailer": None}
                 stop_tail = asyncio.Event()
@@ -456,39 +462,29 @@ async def run_candidate_job(
                 + "\n",
                 encoding="utf-8",
             )
-            record.update(
+            await set_stage(
+                "",
                 state="done",
                 status="done",
                 code=0,
-                preparation_stage="",
                 finished_at=_now_iso(),
                 run_paths=completed_runs,
                 remote_report_id=report_id,
             )
-            save_fn(record)
-            await event_fn(EVENT_JOB_UPDATED_NAME, dict(record))
     except asyncio.CancelledError:
-        record.update(
-            state="cancelled",
-            status="cancelled",
-            code=130,
-            preparation_stage="",
-            finished_at=_now_iso(),
+        await set_stage(
+            "", state="cancelled", status="cancelled", code=130, finished_at=_now_iso()
         )
-        save_fn(record)
-        await event_fn(EVENT_JOB_UPDATED_NAME, dict(record))
     except Exception as exc:
         msg = str(exc) or type(exc).__name__
-        record.update(
+        await set_stage(
+            "",
             state="failed",
             status="failed",
             code=4,
-            preparation_stage="",
             finished_at=_now_iso(),
             error={"code": msg, "message": msg, "limitations": [msg]},
         )
-        save_fn(record)
-        await event_fn(EVENT_JOB_UPDATED_NAME, dict(record))
     finally:
         stop_watch.set()
         if watch_task is not None:

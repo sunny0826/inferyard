@@ -94,7 +94,7 @@ class MLXBackend:
 
         self.mx, self.generate = mx, stream_generate
         self.version = version("mlx-lm")
-        self.stream = mx.new_thread_local_stream(mx.gpu)
+        self.stream = getattr(mx, "new_thread_unsafe_stream", mx.new_thread_local_stream)(mx.gpu)
         tok_cfg = {"trust_remote_code": False, **({"local_files_only": True} if offline else {})}
         with mx.stream(self.stream):
             self.model, self.tokenizer = load(

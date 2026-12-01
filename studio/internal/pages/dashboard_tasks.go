@@ -3,7 +3,6 @@ package pages
 import (
 	"cmp"
 	"fmt"
-	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -173,9 +172,22 @@ func benchmarkTaskTitle(c *ui.Context, task core.RunTask) string {
 		}
 		return strings.Join(append(parts, label), " · ")
 	}
-	label = cmp.Or(emptyText(task.Bundle), label)
-	if base := filepath.Base(emptyText(task.RunPath)); base != "" && base != "." {
-		return base + " · " + label
+	bundle := strings.TrimSpace(emptyText(task.Bundle))
+	model := strings.TrimSpace(task.ModelName)
+	if model != "" {
+		if bundle != "" {
+			return model + " · " + bundle
+		}
+		return model
+	}
+	if eng := strings.TrimSpace(task.EngineName); eng != "" && bundle != "" {
+		return eng + " · " + bundle
+	}
+	if bundle != "" {
+		return bundle
+	}
+	if base := displayName(emptyText(task.RunPath)); base != "" && base != "." && base != "/" {
+		return base
 	}
 	return label
 }

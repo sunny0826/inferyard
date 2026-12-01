@@ -110,9 +110,9 @@ func (s *viewState) benchmarksTasksTabView(c *ui.Context) {
 	lookup := s.buildSweepRunLookup()
 	section(c, tr(c, "benchmarks.group.running"), func() {
 		s.taskRows(c, lookup, func(row func(core.RunTask)) {
-			found := s.renderRunningSweeps(c)
+			found, absorbedTasks := s.renderRunningSweeps(c, tasks, lookup)
 			for _, task := range tasks {
-				if terminal(task.State) || task.Queued || task.State == "queued" {
+				if terminal(task.State) || task.Queued || task.State == "queued" || absorbedTasks[task.TaskId] {
 					continue
 				}
 				found = true
@@ -138,29 +138,25 @@ func (s *viewState) benchmarksTasksTabView(c *ui.Context) {
 
 	s.renderInterruptedSweepsSection(c)
 
-	section(c, tr(c, "benchmarks.group.queued"), func() {
-		s.taskRows(c, lookup, func(row func(core.RunTask)) {
-			found := false
-			for _, task := range tasks {
-				if terminal(task.State) || (!task.Queued && task.State != "queued") {
-					continue
+	var queuedTasks []core.RunTask
+	for _, task := range tasks {
+		if terminal(task.State) || (!task.Queued && task.State != "queued") {
+			continue
+		}
+		queuedTasks = append(queuedTasks, task)
+	}
+	if hasExtraSpeed && extraSpeed.Queued {
+		queuedTasks = append(queuedTasks, extraSpeed)
+	}
+	if len(queuedTasks) > 0 {
+		section(c, tr(c, "benchmarks.group.queued"), func() {
+			s.taskRows(c, lookup, func(row func(core.RunTask)) {
+				for _, task := range queuedTasks {
+					row(task)
 				}
-				found = true
-				row(task)
-			}
-			if hasExtraSpeed && extraSpeed.Queued {
-				found = true
-				row(extraSpeed)
-			}
-			if !found {
-				applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
-					Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
-					components.Icon(c, reicon.Clock).Size(14, 14).TextColor(t.Color.FgTertiary)
-					ui.Text(c, tr(c, "benchmarks.group.queued_empty")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-				})
-			}
+			})
 		})
-	})
+	}
 
 	s.renderBenchmarkRecentSection(c, isRemote, tasks, lookup)
 }
@@ -246,30 +242,30 @@ func (s *viewState) renderBenchmarkTaskRow(c *ui.Context, task core.RunTask) {
 	s.renderBenchmarkTaskRowWithLookup(c, task, s.buildSweepRunLookup())
 }
 
+func (s *viewState) effectiveLiveTask(task core.RunTask) core.RunTask {
+	if !terminal(task.State) && !task.Queued && task.State == "starting" && task.PreparationStage == "" {
+		if prog := s.activeTaskProgress(task); prog != nil && (prog.Done > 0 || prog.CurrentCaseId != nil) {
+			task.State = "running"
+		}
+	}
+	return task
+}
+
 func (s *viewState) renderBenchmarkTaskRowWithLookup(c *ui.Context, task core.RunTask, lookup sweepRunLookup) {
 	t := tokens(c)
+	task = s.effectiveLiveTask(s.enrichTaskForDisplay(task))
 	title := benchmarkTaskTitle(c, task)
 	sub := s.benchmarkTaskSubtitle(c, task)
-	kind := stateNeutral
-	switch task.State {
-	case "running", "starting":
-		kind = stateActive
-	case "done":
-		kind = stateSuccess
-	case "failed":
-		kind = stateDanger
-	case "cancelled":
-		kind = stateWarning
-	}
+	kind := runTaskStateKind(task)
 	engName := strings.TrimSpace(task.EngineName)
 	if task.ContextSpeed != nil && task.ContextSpeed.Engine != "" {
 		engName = task.ContextSpeed.Engine
 	}
-	iconEngName := engName
-	if iconEngName == "" {
+	isLive := !terminal(task.State) && !task.Queued && task.State != "queued"
+	iconEngName := cmp.Or(engName, strings.TrimSpace(task.EngineFamily))
+	if iconEngName == "" && isLive && !s.remoteView() {
 		iconEngName = s.engine
 	}
-	isLive := !terminal(task.State) && !task.Queued && task.State != "queued"
 	liveProgress := -1.0
 	if isLive {
 		if task.ContextSpeed != nil && task.ContextSpeed.Stage == "measuring" {
@@ -307,7 +303,7 @@ func (s *viewState) renderBenchmarkTaskRowWithLookup(c *ui.Context, task core.Ru
 					if task.Exclusivity != "" {
 						exclusivityBadge(c, task.Exclusivity)
 					}
-					inlineBadge(c, taskLabelFor(contextLocale(c), task), kind, badgeOptions{Size: sizeSM})
+					inlineBadge(c, taskLabelFor(contextLocale(c), task), kind, badgeOptions{Size: sizeSM, Style: badgeDot})
 				})
 			},
 			OnClick: func() {
@@ -345,33 +341,59 @@ func (s *viewState) renderBenchmarkTaskRowWithLookup(c *ui.Context, task core.Ru
 	})
 }
 
-func (s *viewState) benchmarkTaskSubtitle(c *ui.Context, task core.RunTask) string {
-	sub := taskLabelFor(contextLocale(c), task)
-	if speed := task.ContextSpeed; task.Kind == "context_speed" && speed != nil {
-		if engine := cmp.Or(strings.TrimSpace(speed.DisplayEngine), strings.TrimSpace(speed.Engine)); engine != "" {
-			sub = engine + " · " + sub
-		}
-	}
-	if terminal(task.State) || task.Queued || task.State == "queued" {
-		if task.StartedAt != nil && *task.StartedAt != "" {
-			sub += " · " + formatTimestamp(*task.StartedAt)
-		}
-		return sub
-	}
+func (s *viewState) benchmarkLiveProgressText(c *ui.Context, task core.RunTask) string {
+	var parts []string
 	if task.ContextSpeed != nil && task.ContextSpeed.Stage == "measuring" {
-		sub += " · " + trf(c, "speed.task.completed_count", "completed", task.ContextSpeed.Completed)
+		parts = append(parts, trf(c, "speed.task.completed_count", "completed", task.ContextSpeed.Completed))
 	} else if prog := s.activeTaskProgress(task); prog != nil && prog.Total != nil && *prog.Total > 0 {
-		sub += " · " + trf(c, "dashboard.run.cases_progress", "done", prog.Done, "total", *prog.Total)
+		parts = append(parts, trf(c, "dashboard.run.cases_progress", "done", prog.Done, "total", *prog.Total))
 	}
 	if task.State != "cancelling" && !task.AwaitingService {
 		if elapsed := s.formatTaskElapsed(c, emptyText(task.StartedAt)); elapsed != "" {
-			return sub + " · " + elapsed
+			parts = append(parts, elapsed)
+		} else if task.StartedAt != nil && *task.StartedAt != "" {
+			parts = append(parts, formatTimestamp(*task.StartedAt))
 		}
+	} else if task.StartedAt != nil && *task.StartedAt != "" {
+		parts = append(parts, formatTimestamp(*task.StartedAt))
 	}
-	if task.StartedAt != nil && *task.StartedAt != "" {
-		sub += " · " + formatTimestamp(*task.StartedAt)
+	return strings.Join(parts, " · ")
+}
+
+func (s *viewState) benchmarkTaskSubtitle(c *ui.Context, task core.RunTask) string {
+	var parts []string
+	if speed := task.ContextSpeed; task.Kind == "context_speed" && speed != nil {
+		if engine := cmp.Or(strings.TrimSpace(speed.DisplayEngine), strings.TrimSpace(speed.Engine)); engine != "" {
+			parts = append(parts, engine)
+		}
+	} else if engine := strings.TrimSpace(task.EngineName); engine != "" {
+		parts = append(parts, engine)
 	}
-	return sub
+	if terminal(task.State) {
+		if ts := cmp.Or(emptyText(task.FinishedAt), emptyText(task.StartedAt), task.CreatedAt); ts != "" {
+			parts = append(parts, formatTimestamp(ts))
+		}
+		if len(parts) == 0 {
+			return taskLabelFor(contextLocale(c), task)
+		}
+		return strings.Join(parts, " · ")
+	}
+	if task.Queued || task.State == "queued" {
+		if ts := cmp.Or(emptyText(task.StartedAt), task.CreatedAt); ts != "" {
+			parts = append(parts, formatTimestamp(ts))
+		}
+		if len(parts) == 0 {
+			return taskLabelFor(contextLocale(c), task)
+		}
+		return strings.Join(parts, " · ")
+	}
+	if live := s.benchmarkLiveProgressText(c, task); live != "" {
+		parts = append(parts, live)
+	}
+	if len(parts) == 0 {
+		return taskLabelFor(contextLocale(c), task)
+	}
+	return strings.Join(parts, " · ")
 }
 
 func reportAlreadyListed(rep core.ReportSummary, seen map[string]bool) bool {

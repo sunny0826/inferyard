@@ -29,16 +29,37 @@ func (s *viewState) renderBenchmarkRecentSection(c *ui.Context, isRemote bool, t
 		})
 		found := false
 		seenRuns := map[string]bool{}
+		remoteReportByTask := map[string]string{}
+		if isRemote {
+			for _, job := range s.activeNode().Jobs {
+				if job.Task.TaskId != "" && job.RemoteReportID != "" {
+					remoteReportByTask[job.Task.TaskId] = job.RemoteReportID
+				}
+			}
+		}
+		nodeID := s.activeNodeID()
+		taskCount := 0
 		for _, task := range tasks {
+			if taskCount >= 5 {
+				break
+			}
 			if !terminal(task.State) {
 				continue
 			}
+			if lookup.sweepIDForTask(task) != "" {
+				continue
+			}
 			found = true
+			taskCount++
 			if p := cleanMatchPath(emptyText(task.RunPath)); p != "" {
 				seenRuns[p] = true
 			}
 			if task.TaskId != "" {
 				seenRuns[task.TaskId] = true
+				if repID := remoteReportByTask[task.TaskId]; repID != "" {
+					seenRuns[repID] = true
+					seenRuns[core.RemoteReportReference(nodeID, repID)] = true
+				}
 			}
 			if rid := emptyText(task.RunId); rid != "" {
 				seenRuns[rid] = true
@@ -75,13 +96,18 @@ func (s *viewState) renderBenchmarkRecentSection(c *ui.Context, isRemote bool, t
 			}
 		}
 		if isRemote {
-			nodeID := s.activeNodeID()
 			reportCount := 0
 			for _, urep := range s.reportSummaries() {
 				if reportCount >= 5 {
 					break
 				}
 				if urep.NodeID != nodeID {
+					continue
+				}
+				if seenRuns[urep.ReportRef] || (urep.RemoteReportID != "" && seenRuns[urep.RemoteReportID]) || reportAlreadyListed(urep.ReportSummary, seenRuns) {
+					continue
+				}
+				if lookup.sweepIDForUnifiedReport(urep) != "" {
 					continue
 				}
 				found = true
@@ -94,7 +120,7 @@ func (s *viewState) renderBenchmarkRecentSection(c *ui.Context, isRemote bool, t
 				if reportCount >= 5 {
 					break
 				}
-				if reportAlreadyListed(rep, seenRuns) {
+				if reportAlreadyListed(rep, seenRuns) || lookup.sweepIDForReport(rep) != "" {
 					continue
 				}
 				found = true
@@ -117,7 +143,7 @@ func (s *viewState) renderBenchmarkRecentSection(c *ui.Context, isRemote bool, t
 					break
 				}
 				p := cleanMatchPath(r.Path)
-				if (p != "" && seenRuns[p]) || (r.RunId != "" && seenRuns[r.RunId]) {
+				if (p != "" && seenRuns[p]) || (r.RunId != "" && seenRuns[r.RunId]) || lookup.sweepIDForRun(r) != "" {
 					continue
 				}
 				found = true

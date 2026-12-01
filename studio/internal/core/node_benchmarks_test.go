@@ -244,3 +244,31 @@ func TestStartNodeCandidateBenchmarkProgressAndAutoReportSync(t *testing.T) {
 		t.Fatalf("ReadNodeContextSpeed offline cache failed: res=%+v err=%+v", resOffline, apiErr)
 	}
 }
+
+func TestDecodeRemoteJobPreservesModelNameAndNormalizesLiveRunningState(t *testing.T) {
+	raw := []byte(`{
+		"job": {
+			"job_id": "job-win-1",
+			"kind": "run",
+			"state": "starting",
+			"queued": false,
+			"preparation_stage": "",
+			"bundle": "zh-core",
+			"model_name": "Qwen3-8B-Q4_K_M.gguf",
+			"engine_name": "llama-cuda",
+			"engine_family": "llama-cpp",
+			"backend": "cuda",
+			"progress": {"done": 6, "total": 120, "current_case_id": "case-7"}
+		}
+	}`)
+	job, err := decodeRemoteJob(raw)
+	if err != nil {
+		t.Fatalf("decodeRemoteJob failed: %v", err)
+	}
+	if job.Task.ModelName != "Qwen3-8B-Q4_K_M.gguf" {
+		t.Fatalf("ModelName = %q, want Qwen3-8B-Q4_K_M.gguf", job.Task.ModelName)
+	}
+	if job.Task.State != "running" {
+		t.Fatalf("State = %q, want running when live progress is active", job.Task.State)
+	}
+}

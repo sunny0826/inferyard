@@ -93,6 +93,7 @@
   "sweep.item.status.pending": "Pending",
   "sweep.item.status.running": "Running",
   "sweep.item.status.skipped": "Skipped",
+  "sweep.list.current_trial": "Current: {item}",
   "sweep.list.interrupted_group": "Interrupted Best Config Batches",
   "sweep.list.saved_group": "Saved Best Config Batches",
   "sweep.list.subtitle": "{done}/{total} done · {elapsed}",
