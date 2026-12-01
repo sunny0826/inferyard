@@ -203,10 +203,6 @@ def _walk_bounded(root: Path, max_depth: int) -> Iterator[tuple[Path, Path, list
         yield root_real, current_dir, files
 
 
-_read_config_summary = read_directory_config_summary
-_has_chat_template = has_directory_chat_template
-
-
 def _gguf_asset_from_info(info: dict, stem: str) -> dict:
     if info["status"] == "available":
         chat_ok = bool(info.get("chat_template_available"))
@@ -385,8 +381,8 @@ def _scan_models_root(
             dir_key = str(current_dir)
             if dir_key not in seen_paths:
                 seen_paths.add(dir_key)
-                architecture, context_length = _read_config_summary(config_path)
-                chat_ok = _has_chat_template(tokenizer_config_path, chat_template_path)
+                architecture, context_length = read_directory_config_summary(config_path)
+                chat_ok = has_directory_chat_template(tokenizer_config_path, chat_template_path)
                 models.append(
                     {
                         "path": dir_key,
