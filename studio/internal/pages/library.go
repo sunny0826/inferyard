@@ -35,7 +35,6 @@ func (s *viewState) libraryView(c *ui.Context) {
 	}
 
 	host.Children(func() {
-		s.libraryHeaderRow(c, isRemote, node, reg)
 		if isRemote && !node.Online {
 			s.libraryRemoteOfflineStrip(c, node)
 		}
@@ -64,31 +63,6 @@ func (s *viewState) libraryView(c *ui.Context) {
 
 	s.assetDeleteDialog(c, pending)
 	s.renderActiveLibraryDrawers(c)
-}
-
-func (s *viewState) libraryHeaderRow(c *ui.Context, isRemote bool, node core.NodeSnapshot, reg core.Registry) {
-	t := tokens(c)
-	studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
-		s.header(c, tr(c, "library.page.title"))
-		if isRemote {
-			statusText, statusKind := s.nodeStatusBadge(c, node)
-			inlineBadge(c, s.nodeName(c, node), stateNeutral, badgeOptions{Size: sizeSM})
-			inlineBadge(c, statusText, statusKind, badgeOptions{Size: sizeSM, Style: badgeDot})
-		}
-		ui.Box(c).Grow(1)
-		if isRemote {
-			checking := s.nodeChecking(node.Record.NodeID)
-			refreshIconButton(c, tr(c, "nodes.lib.rescan"), checking).
-				Disabled(checking || s.busy).
-				OnClick(func() { s.probeNodes(node.Record.NodeID, true) })
-			outlineIconButton(c, reicon.Eye, tr(c, "nodes.action.config")).
-				OnClick(func() { s.openNodeConfig(node.Record.NodeID) })
-		} else {
-			refreshIconButton(c, tr(c, "models.action.rescan"), reg.Refreshing || s.refreshing).
-				Disabled(s.busy || reg.Refreshing || s.refreshing).OnClick(s.refreshAssetsAction)
-			outlineIconButton(c, reicon.Settings, tr(c, "downloads.page.settings")).OnClick(func() { s.openGeneralSettings() })
-		}
-	})
 }
 
 func (s *viewState) libraryRemoteOfflineStrip(c *ui.Context, node core.NodeSnapshot) {

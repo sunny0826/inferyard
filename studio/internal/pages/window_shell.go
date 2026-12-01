@@ -42,7 +42,7 @@ func (s *viewState) activeBackAction(c *ui.Context) (string, func()) {
 				s.closeSweep()
 			}
 		}
-		if s.environmentMissing() || s.newTaskPending {
+		if (!s.remoteView() && s.environmentMissing()) || s.newTaskPending {
 			return "", nil
 		}
 		if s.benchFlowOpen {

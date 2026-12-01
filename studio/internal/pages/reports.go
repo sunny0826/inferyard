@@ -28,17 +28,6 @@ func (s *viewState) reportsView(c *ui.Context) {
 		s.reportsTab = reportsTabList
 	}
 	t := tokens(c)
-	studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
-		s.header(c, tr(c, "reports.title"))
-		ui.Box(c).Grow(1)
-		if s.reportsTab == reportsTabList {
-			outlineIconButton(c, reicon.Layers, tr(c, "nodes.compare.action")).Disabled(len(s.reportSummaries()) < 2).OnClick(s.openReportComparePicker)
-			outlineIconButton(c, reicon.Plus, tr(c, "reports.action.create_from_history")).OnClick(func() {
-				s.reportDialogOpen = true
-				s.reportDiscardConfirm = false
-			})
-		}
-	})
 	ui.Column(c.Key("reports-tabs")).FillWidth().Gap(t.Density.Stack).Children(func() {
 		s.pageUnderlineTabs(c, &s.reportsTab, tr(c, "reports.tab.reports"), tr(c, "reports.tab.context_speed"))
 		if s.reportsTab == reportsTabSpeed {

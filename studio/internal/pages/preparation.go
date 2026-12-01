@@ -89,7 +89,6 @@ const (
 )
 
 func (s *viewState) settingsView(c *ui.Context) {
-	s.header(c, tr(c, "nav.settings"))
 	if s.settingsTab < settingsTabGeneral || s.settingsTab > settingsTabAbout {
 		s.settingsTab = settingsTabGeneral
 	}

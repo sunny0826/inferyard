@@ -299,7 +299,6 @@ func speedStageStateKind(stage speedStage) stateKind {
 func (s *viewState) speedTaskView(c *ui.Context) {
 	t := tokens(c)
 	r := s.speed.current
-	s.flowHeader(c, tr(c, "speed.title"))
 
 	current := speedPhaseCurrent(r.stage)
 	steps, stepCount, stepKind := speedWorkflowSteps(c, current, r.stage == speedFailed, r)

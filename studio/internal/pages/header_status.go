@@ -83,21 +83,6 @@ func (s *viewState) sidebarStatusArea(c *ui.Context) {
 	s.sidebarTunnelRow(c)
 }
 
-func (s *viewState) shellContentTitle(c *ui.Context, leading func(*ui.Context)) {
-	t := tokens(c)
-	row := ui.Row(c.Key("content-title-bar")).Fill().AlignItems(ui.Center).Gap(t.Density.Row)
-	studioTooltipGroup(c, row, func() {
-		if s.shell != nil && !s.shell.LeftExpanded() {
-			s.shellLeftHeader(c)
-		}
-		if leading != nil {
-			leading(c)
-		}
-		ui.Spacer(c)
-		s.updateHeaderBadge(c)
-	})
-}
-
 func (s *viewState) sidebarServiceRow(c *ui.Context) {
 	if s.remoteView() {
 		s.sidebarRemoteServiceRow(c)
