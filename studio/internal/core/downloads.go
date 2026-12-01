@@ -73,6 +73,17 @@ func validDirectorySource(source string) bool {
 	return ok && len(p) >= 4 && p[2] == "tree" && (len(p) == 4 || !strings.HasSuffix(p[len(p)-1], ".gguf"))
 }
 
+func PinnedSourceRevision(source string) string {
+	if !validSource(source) && !validDirectorySource(source) {
+		return ""
+	}
+	p, ok := parsePinnedSourceParts(source)
+	if !ok {
+		return ""
+	}
+	return p[3]
+}
+
 func (s *Service) activeDownloadLocked(kind, root, sourceURL, requestedSource string) (DownloadTask, bool) {
 	for _, d := range s.downloads {
 		if d.Task.Kind != kind || d.Task.State != "downloading" {
