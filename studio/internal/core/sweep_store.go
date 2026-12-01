@@ -96,6 +96,8 @@ type SweepCombo struct {
 	Round2Axes   []SweepFamilyAxes `json:"round2_axes,omitempty"`
 	Promoted     []int             `json:"promoted,omitempty"`
 	PromotedAt   string            `json:"promoted_at,omitempty"`
+	// PromotedSpeedMetric is the speed metric round 1 was ranked by when Promoted froze.
+	PromotedSpeedMetric string `json:"promoted_speed_metric,omitempty"`
 }
 
 // SweepFamilyAxes is the round-2 grid applied to every promoted combo of one engine family.

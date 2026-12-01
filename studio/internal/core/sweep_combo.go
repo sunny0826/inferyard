@@ -177,7 +177,8 @@ func (s *Service) promoteSweep(t sweepTarget, rec *SweepRecord) bool {
 		return false
 	}
 	c := rec.Combo
-	ranking := RankSweepItems(rec.Items, rec.SpeedFloorTPS, func(it SweepItem) bool { return it.Round == sweepComboRound })
+	c.PromotedSpeedMetric = SweepSpeedMetricFor(rec.Items)
+	ranking := RankSweepItemsBy(rec.Items, rec.SpeedFloorTPS, c.PromotedSpeedMetric, func(it SweepItem) bool { return it.Round == sweepComboRound })
 	c.Promoted, c.PromotedAt = SweepPromotion(ranking, c.PromoteK), now()
 	next, added := nextSweepIndex(rec.Items), false
 	for _, idx := range c.Promoted {

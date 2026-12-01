@@ -121,13 +121,13 @@ func sweepTableColumns(rec core.SweepRecord) []ui.TableColumn {
 	for _, axis := range rec.Axes {
 		cols = append(cols, ui.TableColumn{Title: sweepAxisLabel(axis.Field), Width: 112})
 	}
-	return append(cols, sweepMetricColumns()...)
+	return append(cols, sweepMetricColumns(rec)...)
 }
 
-func sweepMetricColumns() []ui.TableColumn {
+func sweepMetricColumns(rec core.SweepRecord) []ui.TableColumn {
 	return []ui.TableColumn{
 		{Title: l10n.TR("sweep.table.col.status"), Width: 180},
-		{Title: l10n.TR("sweep.table.col.throughput"), Width: 112},
+		{Title: sweepSpeedTitle(core.SweepDisplayMetric(rec)), Width: 112},
 		{Title: l10n.TR("sweep.table.col.pass_rate"), Width: 120},
 		{Title: l10n.TR("sweep.table.col.peak_memory"), Width: 104},
 	}
@@ -159,14 +159,14 @@ func (s *viewState) renderSweepMetricCell(c *ui.Context, rec core.SweepRecord, i
 			if it.Exclusivity == core.ExclusivityExternal {
 				inlineBadge(c, tr(c, "sweep.result.interfered"), stateWarning, badgeOptions{Size: sizeSM})
 			}
-			if core.SweepUnranked(it) {
+			if core.SweepUnranked(it, core.SweepDisplayMetric(rec)) {
 				inlineBadge(c, tr(c, "sweep.result.unranked"), stateNeutral, badgeOptions{Size: sizeSM, Style: badgeOutline})
 			} else if sweepBelowFloor(rec, it) {
 				inlineBadge(c, tr(c, "sweep.result.below_floor"), stateWarning, badgeOptions{Size: sizeSM, Style: badgeOutline})
 			}
 		})
 	case 1:
-		ui.Text(c, formatSweepOutputThroughput(it.Metrics)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary)
+		ui.Text(c, formatSweepSpeed(it.Metrics, core.SweepDisplayMetric(rec))).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary)
 	case 2:
 		ui.Text(c, formatSweepPassRate(it.Metrics)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary)
 	case 3:
@@ -175,7 +175,7 @@ func (s *viewState) renderSweepMetricCell(c *ui.Context, rec core.SweepRecord, i
 }
 
 func sweepBelowFloor(rec core.SweepRecord, it core.SweepItem) bool {
-	speed := core.SweepSpeedTPS(it.Metrics)
+	speed := core.SweepSpeedTPS(it.Metrics, core.SweepDisplayMetric(rec))
 	return it.Status == core.SweepItemDone && speed != nil && *speed < rec.SpeedFloorTPS
 }
 

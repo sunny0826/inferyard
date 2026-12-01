@@ -115,7 +115,7 @@ func TestSweepResultHardwareMetricsAndFormatting(t *testing.T) {
 	}
 	// Output throughput keeps two decimals like the report page.
 	tps1996 := 19.96
-	if got := formatSweepOutputThroughput(&core.ReportCompareMetrics{OutputTokensPerSecond: &tps1996}); got != "19.96 tok/s" {
+	if got := formatSweepSpeed(&core.ReportCompareMetrics{OutputTokensPerSecond: &tps1996}, core.SweepSpeedOutput); got != "19.96 tok/s" {
 		t.Fatalf("throughput = %q", got)
 	}
 	// Peak memory uses GiB and preserves explicit 0.00 GiB (only nil is "—").
@@ -126,7 +126,7 @@ func TestSweepResultHardwareMetricsAndFormatting(t *testing.T) {
 	if got := formatSweepPeakMemory(&core.ReportCompareMetrics{PeakMemoryBytes: &zero}); got != "0.00 GiB" {
 		t.Fatalf("zero peak memory = %q, want 0.00 GiB", got)
 	}
-	if formatSweepPassRate(nil) != "—" || formatSweepOutputThroughput(nil) != "—" || formatSweepPeakMemory(nil) != "—" {
+	if formatSweepPassRate(nil) != "—" || formatSweepSpeed(nil, core.SweepSpeedOutput) != "—" || formatSweepPeakMemory(nil) != "—" {
 		t.Fatal("nil metrics did not render as em-dash")
 	}
 	// Elapsed time uses max(UpdatedAt, item.FinishedAt) so final teardown (4m30s) is included.
