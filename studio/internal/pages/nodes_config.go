@@ -199,8 +199,8 @@ func (s *viewState) renderConfigMetricTiles(c *ui.Context, hw deviceObject) {
 		} else if first.flag("metal_supported") || hw.flag("apple_silicon") {
 			gpuSub = tr(c, "nodes.config.tile.unified_metal")
 		}
-	} else if gpuObj["reason"] != nil {
-		gpuSub = tr(c, "device.label.unsupported_gpu")
+	} else {
+		gpuSub = emptyGPUReasonLabel(c, gpuObj)
 	}
 	memTotal := deviceMeasurementFor(c, hw, "memory_total_bytes", true)
 	memSub := ""

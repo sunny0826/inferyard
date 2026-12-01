@@ -169,13 +169,9 @@ func deviceHardwareRows(c *ui.Context, hw deviceObject) {
 		deviceRow(c, trf(c, "device.hardware.gpu_vram", "label", label), deviceMeasurementFor(c, v, "memory_total_bytes", true))
 	}
 	if len(devices) == 0 {
-		value := "—"
-		if reason := strings.TrimSpace(fmt.Sprint(gpu["reason"])); gpu["reason"] != nil && reason != "" {
-			if reason == "nvidia_smi_not_found" {
-				value = tr(c, "device.label.unsupported_gpu")
-			} else {
-				value = gpu.labelFor(c, "reason")
-			}
+		value := emptyGPUReasonLabel(c, gpu)
+		if value == "" {
+			value = "—"
 		}
 		deviceRow(c, "GPU", value)
 	}
@@ -204,4 +200,15 @@ func deviceHardwareRows(c *ui.Context, hw deviceObject) {
 		architecture = trf(c, "device.hardware.architecture_apple_silicon", "arch", architecture)
 	}
 	deviceRow(c, tr(c, "device.hardware.architecture"), architecture)
+}
+
+func emptyGPUReasonLabel(c *ui.Context, gpu deviceObject) string {
+	reason := strings.TrimSpace(fmt.Sprint(gpu["reason"]))
+	if gpu["reason"] == nil || reason == "" {
+		return ""
+	}
+	if reason == "nvidia_smi_not_found" {
+		return tr(c, "device.label.unsupported_gpu")
+	}
+	return gpu.labelFor(c, "reason")
 }

@@ -83,10 +83,10 @@ func TestResourceViewDropsPureMissingWDDMAndPendingPlaceholdersUseEmDash(t *test
 
 	s := &viewState{}
 	series, selected := s.cachedResourceSeries("win-task", []core.ResourceSample{wddm0, wddm1, rss, avail})
-	if hasValidResourceMetric(series, "service_gpu_memory") || hasValidResourceMetric(series, "service_cpu_percent") || hasValidResourceMetric(series, "temperature") {
+	if hasResourceMetric(series, "service_gpu_memory") || hasResourceMetric(series, "service_cpu_percent") || hasResourceMetric(series, "temperature") {
 		t.Fatalf("expected unmeasured Windows metrics hidden, got series=%+v", series)
 	}
-	if !hasValidResourceMetric(series, "service_rss") || !hasValidResourceMetric(series, "system_mem_available") {
+	if !hasResourceMetric(series, "service_rss") || !hasResourceMetric(series, "system_mem_available") {
 		t.Fatalf("expected measured Windows memory metrics visible, got series=%+v", series)
 	}
 	if len(selected) != 2 {
@@ -105,5 +105,15 @@ func TestResourceViewDropsPureMissingWDDMAndPendingPlaceholdersUseEmDash(t *test
 	}
 	if got := deviceLabel("windows_wmi_32bit_cap"); got == "windows_wmi_32bit_cap" || got == "" {
 		t.Fatalf("windows_wmi_32bit_cap not localized: %q", got)
+	}
+	for _, code := range []string{"permission_denied", "smc_read_unavailable", "invalid_memory_value"} {
+		if got := formatResourceMissingReason(nil, ptr(code)); got == code || got == "" {
+			t.Fatalf("missing reason %q was not localized: %q", code, got)
+		}
+	}
+	noSMI := emptyGPUReasonLabel(nil, deviceObject{"reason": "nvidia_smi_not_found"})
+	drvFail := emptyGPUReasonLabel(nil, deviceObject{"reason": "nvidia_driver_query_failed"})
+	if noSMI == "" || drvFail == "" || noSMI == drvFail {
+		t.Fatalf("emptyGPUReasonLabel collapsed distinct GPU reasons: noSMI=%q drvFail=%q", noSMI, drvFail)
 	}
 }

@@ -51,9 +51,14 @@ func (s *viewState) cachedResourceSeries(taskID string, samples []core.ResourceS
 		"service_gpu_memory":   true,
 		"temperature":          true,
 	}
+	var validSeries []resourceSeries
 	var selected []core.ResourceSample
 	for _, sr := range series {
-		if metricAllowed[sr.source.Metric] && seriesHasValidSample(sr) {
+		if !seriesHasValidSample(sr) {
+			continue
+		}
+		validSeries = append(validSeries, sr)
+		if metricAllowed[sr.source.Metric] {
 			selected = append(selected, sr.points...)
 		}
 	}
@@ -62,10 +67,10 @@ func (s *viewState) cachedResourceSeries(taskID string, samples []core.ResourceS
 		taskID:  taskID,
 		count:   len(samples),
 		lastSeq: lastSeq,
-		series:  series,
+		series:  validSeries,
 		sorted:  selected,
 	}
-	return series, selected
+	return validSeries, selected
 }
 
 func resourceSeriesData(samples []core.ResourceSample) []resourceSeries {
@@ -161,7 +166,7 @@ func (s *viewState) resourceViewFor(c *ui.Context, taskID string, samples []core
 		theme := c.Theme()
 		var visibleMetrics []resourceMetric
 		for _, metric := range resourceMetrics(c, theme) {
-			if hasValidResourceMetric(series, metric.id) {
+			if hasResourceMetric(series, metric.id) {
 				visibleMetrics = append(visibleMetrics, metric)
 			}
 		}
@@ -188,7 +193,7 @@ func (s *viewState) resourceViewFor(c *ui.Context, taskID string, samples []core
 			c.Key(metric.id)
 			var options []resourceSeries
 			for _, source := range series {
-				if source.source.Metric == metric.id && seriesHasValidSample(source) {
+				if source.source.Metric == metric.id {
 					options = append(options, source)
 				}
 			}
@@ -214,18 +219,6 @@ func (s *viewState) resourceViewFor(c *ui.Context, taskID string, samples []core
 				})
 				if label := secondarySourceLabel(c, metric.id, chosen.source); label != "" {
 					ui.Text(c, label).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).SingleLine()
-				}
-				if !chartHasValues(data) {
-					reason := tr(c, "chart.resource.no_valid_samples")
-					for _, point := range chosen.points {
-						if point.MissingReason != nil {
-							reason = formatResourceMissingReason(c, point.MissingReason)
-						}
-					}
-					ui.Box(c).FillWidth().MinHeight(120).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-						ui.Text(c, trf(c, "chart.resource.missing_reason", "reason", reason)).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-					})
-					return
 				}
 				resourceLinePlot(c, grp, &state.chart, data, resourcePlotOptions{
 					id:          metric.id,
@@ -303,9 +296,9 @@ func seriesHasValidSample(sr resourceSeries) bool {
 	return hasZero && !hasWDDMMissing
 }
 
-func hasValidResourceMetric(series []resourceSeries, metric string) bool {
+func hasResourceMetric(series []resourceSeries, metric string) bool {
 	for _, s := range series {
-		if s.source.Metric == metric && seriesHasValidSample(s) {
+		if s.source.Metric == metric {
 			return true
 		}
 	}
@@ -418,13 +411,23 @@ func formatResourceSample(c *ui.Context, sample core.ResourceSample) (value, uni
 
 var resourceMissingReasonKeys = map[string]string{
 	"baseline_required":              "chart.reason.baseline_required",
+	"counter_reset":                  "chart.reason.counter_reset",
+	"invalid_counter":                "chart.reason.invalid_reading",
+	"invalid_memory_value":           "chart.reason.invalid_reading",
+	"overlapping_counter_reads":      "chart.reason.sampling_gap",
+	"per_process_memory_unavailable": "chart.reason.per_process_memory_unavailable",
+	"permission_denied":              "chart.reason.permission_denied",
 	"sampling_gap":                   "chart.reason.sampling_gap",
 	"sensor_unavailable":             "chart.reason.sensor_unavailable",
+	"smc_connection_unavailable":     "chart.reason.sensor_unavailable",
+	"smc_identity_unavailable":       "chart.reason.sensor_unavailable",
+	"smc_native_abi_unavailable":     "chart.reason.sensor_unavailable",
+	"smc_read_unavailable":           "chart.reason.sensor_unavailable",
+	"smc_service_unavailable":        "chart.reason.sensor_unavailable",
 	"smc_source_unavailable":         "chart.reason.sensor_unavailable",
-	"source_unavailable":             "chart.reason.source_unavailable",
 	"source_changed":                 "chart.reason.source_changed",
 	"source_timeout":                 "chart.reason.source_timeout",
-	"per_process_memory_unavailable": "chart.reason.per_process_memory_unavailable",
+	"source_unavailable":             "chart.reason.source_unavailable",
 }
 
 func formatResourceMissingReason(c *ui.Context, reason *string) string {
