@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import errno
-import json
 import os
 import re
 import shutil
@@ -17,6 +16,10 @@ from inferyard.platforms.engine_scan_meta import (
     scan_engine_root,
 )
 from inferyard.platforms.gguf_metadata import read_metadata
+from inferyard.platforms.model_assets import (
+    has_directory_chat_template,
+    read_directory_config_summary,
+)
 
 MODEL_SCAN_DEPTH = 4
 SKIP_DIRECTORIES = frozenset({"venv", "env", "node_modules", "site-packages", "__pycache__"})
@@ -200,42 +203,6 @@ def _walk_bounded(root: Path, max_depth: int) -> Iterator[tuple[Path, Path, list
         yield root_real, current_dir, files
 
 
-def _read_config_summary(config_path: Path | None) -> tuple[str | None, int | None]:
-    if config_path is None:
-        return None, None
-    try:
-        data = json.loads(config_path.read_text(encoding="utf-8"))
-    except OSError, UnicodeError, ValueError:
-        return None, None
-    if not isinstance(data, dict):
-        return None, None
-    architecture = None
-    model_type = data.get("model_type")
-    if isinstance(model_type, str) and model_type.strip():
-        architecture = model_type.strip()
-    else:
-        arches = data.get("architectures")
-        if isinstance(arches, list) and arches and isinstance(arches[0], str) and arches[0].strip():
-            architecture = arches[0].strip()
-    context_length = data.get("max_position_embeddings")
-    if type(context_length) is not int or context_length <= 0:
-        context_length = None
-    return architecture, context_length
-
-
-def _has_chat_template(tokenizer_config_path: Path | None) -> bool:
-    if tokenizer_config_path is None:
-        return False
-    try:
-        data = json.loads(tokenizer_config_path.read_text(encoding="utf-8"))
-    except OSError, UnicodeError, ValueError:
-        return False
-    if not isinstance(data, dict):
-        return False
-    value = data.get("chat_template")
-    return isinstance(value, str) and bool(value.strip())
-
-
 def _gguf_asset_from_info(info: dict, stem: str) -> dict:
     if info["status"] == "available":
         chat_ok = bool(info.get("chat_template_available"))
@@ -361,6 +328,7 @@ def _scan_models_root(
         has_weights = False
         config_path: Path | None = None
         tokenizer_config_path: Path | None = None
+        chat_template_path: Path | None = None
         dir_size = 0
         gguf_files: list[Path] = []
         for entry in entries:
@@ -394,6 +362,8 @@ def _scan_models_root(
                 has_tokenizer = True
                 if lower == "tokenizer_config.json":
                     tokenizer_config_path = resolved
+            elif lower == "chat_template.jinja":
+                chat_template_path = resolved
             elif lower.endswith(".safetensors") or (
                 lower.startswith("pytorch_model") and lower.endswith(".bin")
             ):
@@ -411,8 +381,8 @@ def _scan_models_root(
             dir_key = str(current_dir)
             if dir_key not in seen_paths:
                 seen_paths.add(dir_key)
-                architecture, context_length = _read_config_summary(config_path)
-                chat_ok = _has_chat_template(tokenizer_config_path)
+                architecture, context_length = read_directory_config_summary(config_path)
+                chat_ok = has_directory_chat_template(tokenizer_config_path, chat_template_path)
                 models.append(
                     {
                         "path": dir_key,

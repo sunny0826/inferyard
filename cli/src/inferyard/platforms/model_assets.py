@@ -1,12 +1,28 @@
 """Versioned directory asset selection; locators are not content identities."""
 
+import json
 import stat
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
+
 from inferyard.errors import PreflightError
 
 
-DEFINITION = "model-assets.v2"
+DEFINITION = "model-assets.v3"
 IGNORED_DIRECTORIES = {".git", ".cache", "__pycache__", "cache", "logs"}
+DIRECTORY_CONFIG_FILES = frozenset(
+    {
+        "config.json",
+        "generation_config.json",
+        "special_tokens_map.json",
+        "added_tokens.json",
+        "preprocessor_config.json",
+        "processor_config.json",
+        "video_preprocessor_config.json",
+        "audio_tokenizer_config.json",
+        "quantize_config.json",
+        "quantization_config.json",
+    }
+)
 
 
 def is_asset(path):
@@ -14,12 +30,58 @@ def is_asset(path):
     return (
         path.suffix.lower() in {".safetensors", ".gguf", ".pt", ".pth", ".npz", ".py"}
         or name.endswith(".index.json")
-        or name
-        in {"config.json", "generation_config.json", "special_tokens_map.json", "added_tokens.json"}
+        or name in DIRECTORY_CONFIG_FILES
         or name.startswith(("tokenizer", "vocab", "merges", "spiece", "chat_template"))
         or (name.endswith(".bin") and name.startswith(("model", "pytorch_model", "weights")))
         or path.suffix.lower() in {".jinja", ".jinja2", ".tiktoken"}
     )
+
+
+def read_directory_config_summary(config_path: Path | None) -> tuple[str | None, int | None]:
+    if config_path is None:
+        return None, None
+    try:
+        data = json.loads(config_path.read_text(encoding="utf-8"))
+    except OSError, UnicodeError, ValueError:
+        return None, None
+    if not isinstance(data, dict):
+        return None, None
+    architecture = None
+    model_type = data.get("model_type")
+    if isinstance(model_type, str) and model_type.strip():
+        architecture = model_type.strip()
+    else:
+        arches = data.get("architectures")
+        if isinstance(arches, list) and arches and isinstance(arches[0], str) and arches[0].strip():
+            architecture = arches[0].strip()
+    candidates = [data.get("max_position_embeddings")]
+    text_config = data.get("text_config")
+    if isinstance(text_config, dict):
+        candidates.append(text_config.get("max_position_embeddings"))
+    context_length = next((v for v in candidates if type(v) is int and v > 0), None)
+    return architecture, context_length
+
+
+def has_directory_chat_template(
+    tokenizer_config_path: Path | None, chat_template_path: Path | None = None
+) -> bool:
+    if tokenizer_config_path is not None:
+        try:
+            data = json.loads(tokenizer_config_path.read_text(encoding="utf-8"))
+        except OSError, UnicodeError, ValueError:
+            data = None
+        if isinstance(data, dict):
+            value = data.get("chat_template")
+            if isinstance(value, str) and value.strip():
+                return True
+    if chat_template_path is not None:
+        try:
+            raw = chat_template_path.read_text(encoding="utf-8")
+        except OSError, UnicodeError:
+            return False
+        if raw.strip():
+            return True
+    return False
 
 
 def inventory(root, *, frozen_paths=None):
