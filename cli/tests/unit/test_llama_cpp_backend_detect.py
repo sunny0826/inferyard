@@ -136,6 +136,8 @@ def test_standalone_startup_uses_auto_only_for_discrete_gpus(monkeypatch):
         args, _ = launch.startup(
             inst, "/tmp/m.gguf", "m", 2048, 48857, backend=backend, standalone=standalone
         )
+        # Standalone services never get the measurement-only slot and context-shift flags.
+        assert standalone != ("-np" in args or "--no-context-shift" in args)
         return args[args.index("-ngl") + 1]
 
     assert ngl("Linux", "cuda") == "auto"

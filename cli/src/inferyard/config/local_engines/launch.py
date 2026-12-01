@@ -88,9 +88,10 @@ def startup(
         return state[1], str(state[4])
     if family == "llama-cpp":
         ngl = "0" if backend == "cpu" else "99"
-        if standalone and ngl != "0" and platform.system() != "Darwin":
-            # Discrete GPUs let llama.cpp --fit spill layers to host RAM; Metal keeps a pinned count.
-            ngl = "auto"
+        if standalone:
+            if ngl != "0" and platform.system() != "Darwin":
+                # Discrete GPUs let llama.cpp --fit spill layers to host RAM; Metal stays pinned.
+                ngl = "auto"
             return [
                 "-m",
                 str(model),
