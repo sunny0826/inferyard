@@ -34,7 +34,6 @@ def clean_observed(lock, adapter, store, *, run_id=None, key=None, recovery=None
                 **lock.state,
                 "dirty": False,
                 "completion_scope": "process_replacement",
-                "engine_internal_drain": None,
                 **(
                     {"local_service": lock.local_service}
                     if lock.local_service is not None
@@ -67,7 +66,6 @@ def clean_observed(lock, adapter, store, *, run_id=None, key=None, recovery=None
                 "completion_scope": "client_http",
                 "basis": "validated_http_response_and_closed_context",
                 "finish_reason": state.finish_reason,
-                "engine_internal_drain": None,
                 "missing_reason": "native_lifecycle_unavailable",
             },
             stage="client_complete",
@@ -78,7 +76,6 @@ def clean_observed(lock, adapter, store, *, run_id=None, key=None, recovery=None
                 **lock.state,
                 "dirty": False,
                 "completion_scope": "client_http",
-                "engine_internal_drain": None,
             }
         )
         return

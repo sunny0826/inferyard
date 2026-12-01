@@ -1,9 +1,9 @@
-"""Optional v3 disclosure separates endpoint capabilities from drain observations."""
+"""Optional v3 disclosure of probed engine endpoint capabilities."""
 
 from copy import deepcopy
 
 from inferyard.contracts.engine_profiles import LOCAL_ADAPTER, LOCAL_FAMILIES, LOCAL_OBSERVATION
-from inferyard.contracts.schemas_common import BOOL, LABEL, NAT, TEXT, enum, nullable, obj
+from inferyard.contracts.schemas_common import LABEL, NAT, TEXT, enum, nullable, obj
 
 ENDPOINT = obj(
     {
@@ -29,13 +29,6 @@ OBSERVATION = obj(
         "generation": enum("/v1/chat/completions"),
         "endpoints": obj({path: ENDPOINT for path in PATHS}),
         "request_id_scope": enum("engine", "client_only"),
-        "engine_internal_drain": obj(
-            {
-                "value": nullable(BOOL),
-                "scope": enum("capability_only"),
-                "missing_reason": nullable(LABEL),
-            }
-        ),
         "native_cancel": obj({"value": {"type": "null"}, "missing_reason": LABEL}),
         "process_evidence": LABEL,
     }

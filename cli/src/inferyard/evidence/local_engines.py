@@ -60,8 +60,7 @@ def _bound(reads, config):
 
 def _snapshot(data, config, binding):
     if (
-        data.get("engine_internal_drain") is not None
-        or data.get("scope") != "native_endpoints"
+        data.get("scope") != "native_endpoints"
         or data.get("missing_reason") != "native_lifecycle_unavailable"
     ):
         raise EvidenceError("native_evidence_cannot_prove_engine_drain")

@@ -102,7 +102,7 @@ def test_formal_local_run_seals_and_renders_offline(local_run, tmp_path, capsys)
     assert len(state.posts) == data["summary"]["counts"]["planned"]
     assert read_json(locking.STATE_PATH)["dirty"] is False
     assert TrialEvidence(root).observation("safety_policy")["policy"]["check_environment"] is True
-    assert data["summary"]["engine_observation"]["engine_internal_drain"]["value"] is None
+    assert data["summary"]["engine_observation"]["request_id_scope"] == "client_only"
     assert all(body["stream"] is True for body in state.posts)
     before = len(state.posts)
     import shutil
