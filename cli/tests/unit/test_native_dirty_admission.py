@@ -30,7 +30,13 @@ def _adapter(**overrides):
 
 def test_idle_local_queue_clears_dirty_without_restart():
     lock = _Lock(local_service={"definition": "local-host-service.v1"})
-    clean_observed(lock, _adapter(), None)
+    cleared = clean_observed(lock, _adapter(), None)
+    assert cleared == {
+        "dirty_token": "a" * 32,
+        "old_run_id": "old",
+        "old_process_gone": False,
+        "completion_scope": "native_queue_idle",
+    }
     assert lock.state["dirty"] is False
     assert lock.state["completion_scope"] == "native_queue_idle"
     assert lock.state["local_service"] == {"definition": "local-host-service.v1"}

@@ -50,6 +50,12 @@ def clean_observed(lock, adapter, store, *, run_id=None, key=None, recovery=None
     ):
         # Pre-run admission: the bound local engine reported an empty queue for the same
         # incarnation that went dirty, so a restart is not required to continue.
+        cleared = {
+            "dirty_token": lock.state["dirty_token"],
+            "old_run_id": lock.state["run_id"],
+            "old_process_gone": False,
+            "completion_scope": "native_queue_idle",
+        }
         lock.write(
             {
                 **lock.state,
@@ -58,7 +64,7 @@ def clean_observed(lock, adapter, store, *, run_id=None, key=None, recovery=None
                 **({"local_service": lock.local_service} if lock.local_service else {}),
             }
         )
-        return
+        return cleared
     state = adapter.last_state
     if (
         run_id is not None
