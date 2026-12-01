@@ -13,6 +13,7 @@ from inferyard.platforms.local_engines.detect_polystrata import (
 )
 from inferyard.provisioning.preparation_io import PreparationError, read_json
 
+from .polystrata_assets import discover_polystrata_lib_dirs, discover_polystrata_tokenizer_dir
 from .polystrata_rebind import rebind_or_keep_polystrata_config
 
 _LEGACY_MODEL_PATH_KEYS = (
@@ -140,24 +141,9 @@ def _is_poly_config(payload: dict) -> bool:
 
 
 def _discover_tokenizer_dir(installation: dict, model_input: Path) -> Path | None:
-    """Find a model-matched upstream PolyStrata tokenizer directory (containing vocab.json)."""
-    sibling = model_input.parent / "tokenizer"
-    if (sibling / "vocab.json").is_file():
-        return sibling.resolve(strict=True)
-    root = Path(installation["working_directory"])
-    packs_roots: list[Path] = []
-    if installation.get("data_dir"):
-        packs_roots.append(Path(installation["data_dir"]) / "packs")
-    packs_roots.extend((root / "terminal" / "data" / "packs", root / "data" / "packs"))
-    stem_lower = model_input.stem.lower()
-    for packs_dir in packs_roots:
-        if not packs_dir.is_dir():
-            continue
-        for child in sorted(packs_dir.iterdir()):
-            tok = child / "tokenizer"
-            if (tok / "vocab.json").is_file() and child.name.lower() in stem_lower:
-                return tok.resolve(strict=True)
-    return None
+    return discover_polystrata_tokenizer_dir(
+        installation, model_input, inspect_payload=inspect_polystrata_payload
+    )
 
 
 def inspect_polystrata_payload(
@@ -365,6 +351,11 @@ def resolve_polystrata_model(
             tok_dir = _discover_tokenizer_dir(installation, model_input)
             if tok_dir is not None:
                 derived["tokenizer"] = str(tok_dir)
+            lib_dirs = discover_polystrata_lib_dirs(
+                installation, poly_exe, system=system, backend=backend
+            )
+            if lib_dirs:
+                derived["lib_dirs"] = lib_dirs
             if backend == "hip":
                 derived["backend"] = "hip"
             return (

@@ -88,7 +88,7 @@ def _adopt_running_managed_service(
         raise PreparationError("local_engine_executable_mismatch")
     args = list(arguments[1:])
     cwd = str(observed_cwd)
-    if cwd != runtime["installation"]["working_directory"]:
+    if family != "polystrata" and cwd != runtime["installation"]["working_directory"]:
         runtime["installation"]["working_directory"] = cwd
         installation["working_directory"] = cwd
     if family == "polystrata":
