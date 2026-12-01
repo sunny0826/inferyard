@@ -3,7 +3,6 @@ package pages
 import (
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
@@ -32,22 +31,6 @@ type caseDetailItem struct {
 	OnPrev          func()
 	OnNext          func()
 }
-
-var (
-	caseModalFade = ui.ElementTransition{
-		Duration:     160 * time.Millisecond,
-		ExitDuration: 110 * time.Millisecond,
-		Colors:       true,
-		Enter:        &ui.Motion{Opacity: 0},
-		Exit:         &ui.Motion{Opacity: 0},
-	}
-	caseModalPop = ui.ElementTransition{
-		Duration:     160 * time.Millisecond,
-		ExitDuration: 110 * time.Millisecond,
-		Enter:        &ui.Motion{Opacity: 0, Y: 10},
-		Exit:         &ui.Motion{Opacity: 0, Y: 10},
-	}
-)
 
 func (s *viewState) copyCaseText(c *ui.Context, content string) {
 	if s.preview != nil {
@@ -127,12 +110,12 @@ func (s *viewState) caseDetailDrawer(c *ui.Context, modalKey string, open *bool,
 	if headerTitle == "" {
 		headerTitle = ariaTitle
 	}
-	reduceMotion := c.Preferences().ReduceMotion
 	scrim := t.Color.Backdrop
+	requestRecede()
 
 	ui.Overlay(c, func() {
 		ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Background(scrim).
-			Transition(caseModalFade)
+			Transition(scrimTransition(motionPreview))
 		back := ui.Row(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).
 			AlignItems(ui.Center).Justify(ui.Center).Padding(t.Density.Page).Modal()
 		if back.Clicked() || back.OverlayShortcut(0, ui.KeyEscape) {
@@ -156,11 +139,6 @@ func (s *viewState) caseDetailDrawer(c *ui.Context, modalKey string, open *bool,
 					TextColor(t.Color.FgPrimary),
 				t.Elevation.LG,
 			)
-			if reduceMotion {
-				panel.Transition(caseModalFade)
-			} else {
-				panel.Transition(caseModalPop)
-			}
 			panel.Clicked()
 			panel.Children(func() {
 				// 1. Header: Case ID + Status/Quality + Metadata strip on left; Prev/Next + single Close on right
@@ -170,6 +148,7 @@ func (s *viewState) caseDetailDrawer(c *ui.Context, modalKey string, open *bool,
 				// 2. Body: Edge-to-edge split Q&A or focused single-column prompt reaching the bottom radius
 				s.caseModalBody(c, item, hasPrompt, hasResponse, showExpected, split, bodyMaxH)
 			})
+			previewEntrance(c, panel)
 		})
 	})
 }
@@ -216,7 +195,7 @@ func (s *viewState) caseModalHeader(c *ui.Context, headerTitle string, item case
 			}
 		})
 
-		studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row), func() {
+		studioTooltipGroup(c, previewControlsEntrance(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row)), func() {
 			if item.Total > 1 {
 				ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight + 2).Children(func() {
 					if caseModalIconButton(c, components.ButtonOutline, reicon.ArrowLeft, 13, tr(c, "detail.case_drawer.prev_case"), item.OnPrev == nil).Clicked() && item.OnPrev != nil {

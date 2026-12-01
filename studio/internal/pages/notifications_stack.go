@@ -185,13 +185,7 @@ func (s *viewState) studioNotifications(c *ui.Context) {
 				}
 			})
 
-			anim := ui.Animation{Duration: cardExitDuration, Ease: ui.EaseOut}
-			if expanded {
-				anim = ui.Animation{Duration: cardEnterDuration, Ease: notifStackEase}
-			}
-			if reduced {
-				anim.Ease = ui.EaseOut
-			}
+			anim := toastSpring()
 			front := heights[0]
 			if front <= 0 {
 				front = 104
@@ -237,11 +231,10 @@ func (s *viewState) notificationStackCard(c *ui.Context, item *studioNotificatio
 	cardTr := ui.ElementTransition{
 		Duration:     560 * time.Millisecond,
 		Ease:         notifStackEase,
-		ExitDuration: 260 * time.Millisecond,
-		ExitEase:     ui.EaseIn,
+		ExitDuration: motionToast.dur(motionToast.tokens().Exit),
+		ExitEase:     motionEaseIn,
 		Height:       true,
 		Shadows:      true,
-		Enter:        &ui.Motion{Y: -56, Blur: 4, Opacity: 0},
 		Exit:         &ui.Motion{X: 48, Opacity: 0},
 	}
 	if reduced {
@@ -249,7 +242,6 @@ func (s *viewState) notificationStackCard(c *ui.Context, item *studioNotificatio
 			Duration:     cardEnterDuration,
 			ExitDuration: cardExitDuration,
 			Colors:       true,
-			Enter:        &ui.Motion{Opacity: 0},
 			Exit:         &ui.Motion{Opacity: 0},
 		}
 	}
@@ -259,6 +251,7 @@ func (s *viewState) notificationStackCard(c *ui.Context, item *studioNotificatio
 		Role(ui.RoleStatus).Label(item.Title).
 		TransformOrigin(.5, 0).
 		Transition(cardTr)
+	edgeEntrance(c, root, -1)
 
 	if expanded {
 		applyShadow(root, t.Elevation.XS)

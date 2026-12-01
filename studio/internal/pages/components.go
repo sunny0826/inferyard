@@ -385,6 +385,7 @@ func searchableSelectField(c *ui.Context, name, description, placeholder, emptyF
 							})
 						})
 					})
+				attachedEntrance(c, panel, motionMenu, 260)
 			})
 			if chosen, ok := cb.Chosen(); ok {
 				*selected = chosen
@@ -401,33 +402,52 @@ func searchableSelectField(c *ui.Context, name, description, placeholder, emptyF
 	}
 }
 
-func studioPopover(c *ui.Context, anchor ui.Element, open *bool, build func(panel ui.Element)) ui.Element {
+// popoverMotion is how a popover opens: from below or above its trigger
+// (motionMenu) or beside it (motionSubmenu), and how wide it is, which
+// tones its bounce down.
+type popoverMotion struct {
+	kind  motionKind
+	width float32
+}
+
+func studioPopover(c *ui.Context, anchor ui.Element, open *bool, motion popoverMotion, build func(panel ui.Element)) ui.Element {
 	t := tokens(c)
 	if open != nil && *open {
 		suppressTooltipFor(c, anchor)
-	}
-	reduced := c.Preferences().ReduceMotion
-	enter := &ui.Motion{Opacity: 0, Y: -4, Flip: true}
-	exit := &ui.Motion{Opacity: 0, Y: -4, Flip: true}
-	if reduced {
-		enter = &ui.Motion{Opacity: 0}
-		exit = &ui.Motion{Opacity: 0}
-	}
-	tr := ui.ElementTransition{
-		Duration:     cardEnterDuration,
-		ExitDuration: cardExitDuration,
-		Colors:       reduced,
-		Enter:        enter,
-		Exit:         exit,
 	}
 	return ui.PopoverBase(c, anchor, open, func(panel ui.Element) {
 		applyMaterial(c, panel.Column().Padding(t.Card.Padding).Gap(t.Density.Stack).
 			Margin(t.Density.Row, 0, 0, 0).TextColor(t.Color.FgPrimary).Clip().
 			AttachEdgeMargin(t.Density.Stack), materialFloating).
-			Radius(t.Radius.Surface).
-			Transition(tr)
+			Radius(t.Radius.Surface)
+		if k := ui.Local(panel, "motion.kind", func() motionKind { return motion.kind }); k != nil {
+			*k = motion.kind
+		}
 		if build != nil {
 			build(panel)
 		}
+		attachedEntrance(c, panel, motion.kind, motion.width)
+	})
+}
+
+// popoverBody builds a popover's content in a column that follows the
+// surface a little later (principle e), sliding from the trigger's side.
+func popoverBody(c *ui.Context, panel ui.Element, fn func()) {
+	t := tokens(c)
+	kind := motionMenu
+	if k := ui.Local(panel, "motion.kind", func() motionKind { return motionMenu }); k != nil {
+		kind = *k
+	}
+	side := attachedSide(panel)
+	var x, y float32
+	if kind == motionSubmenu && side.dx != 0 {
+		x = -side.dx * 8
+	} else {
+		y = -side.dy * 6
+	}
+	panel.Children(func() {
+		body := ui.Column(c).FillWidth().Grow(1).MinHeight(0).Gap(t.Density.Stack)
+		contentEntrance(c, body, kind, x, y)
+		body.Children(fn)
 	})
 }

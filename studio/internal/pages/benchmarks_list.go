@@ -80,15 +80,17 @@ func (s *viewState) benchmarksListView(c *ui.Context) {
 		if s.benchmarksTab != benchmarksTabHistory {
 			s.historyFromFlow = false
 		}
-		if s.benchmarksTab == benchmarksTabHistory {
-			ui.Column(c).FillWidth().Gap(t.Density.Row).Children(func() {
-				errorView(c, s.historyError)
-				errorView(c, s.sweepsError)
-				s.historyView(c)
-			})
-			return
-		}
-		s.benchmarksTasksTabView(c)
+		tabPanel(c, "benchmarks", s.benchmarksTab, t.Density.Section, func() {
+			if s.benchmarksTab == benchmarksTabHistory {
+				ui.Column(c).FillWidth().Gap(t.Density.Row).Children(func() {
+					errorView(c, s.historyError)
+					errorView(c, s.sweepsError)
+					s.historyView(c)
+				})
+				return
+			}
+			s.benchmarksTasksTabView(c)
+		})
 	})
 }
 
@@ -107,53 +109,57 @@ func (s *viewState) benchmarksTasksTabView(c *ui.Context) {
 	}
 	lookup := s.buildSweepRunLookup()
 	section(c, tr(c, "benchmarks.group.running"), func() {
-		found := s.renderRunningSweeps(c)
-		for _, task := range tasks {
-			if terminal(task.State) || task.Queued || task.State == "queued" {
-				continue
+		s.taskRows(c, lookup, func(row func(core.RunTask)) {
+			found := s.renderRunningSweeps(c)
+			for _, task := range tasks {
+				if terminal(task.State) || task.Queued || task.State == "queued" {
+					continue
+				}
+				found = true
+				row(task)
 			}
-			found = true
-			s.renderBenchmarkTaskRowWithLookup(c, task, lookup)
-		}
-		if hasExtraSpeed && !terminal(extraSpeed.State) && !extraSpeed.Queued {
-			found = true
-			s.renderBenchmarkTaskRowWithLookup(c, extraSpeed, lookup)
-		}
-		if !found && !isRemote && s.shouldRenderActiveFlowRow() {
-			found = true
-			s.renderActiveFlowRow(c)
-		}
-		if !found {
-			applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
-				Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
-				components.Icon(c, reicon.Play).Size(14, 14).TextColor(t.Color.FgTertiary)
-				ui.Text(c, tr(c, "benchmarks.group.running_empty")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-			})
-		}
+			if hasExtraSpeed && !terminal(extraSpeed.State) && !extraSpeed.Queued {
+				found = true
+				row(extraSpeed)
+			}
+			if !found && !isRemote && s.shouldRenderActiveFlowRow() {
+				found = true
+				s.renderActiveFlowRow(c)
+			}
+			if !found {
+				applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
+					Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
+					components.Icon(c, reicon.Play).Size(14, 14).TextColor(t.Color.FgTertiary)
+					ui.Text(c, tr(c, "benchmarks.group.running_empty")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+				})
+			}
+		})
 	})
 
 	s.renderInterruptedSweepsSection(c)
 
 	section(c, tr(c, "benchmarks.group.queued"), func() {
-		found := false
-		for _, task := range tasks {
-			if terminal(task.State) || (!task.Queued && task.State != "queued") {
-				continue
+		s.taskRows(c, lookup, func(row func(core.RunTask)) {
+			found := false
+			for _, task := range tasks {
+				if terminal(task.State) || (!task.Queued && task.State != "queued") {
+					continue
+				}
+				found = true
+				row(task)
 			}
-			found = true
-			s.renderBenchmarkTaskRowWithLookup(c, task, lookup)
-		}
-		if hasExtraSpeed && extraSpeed.Queued {
-			found = true
-			s.renderBenchmarkTaskRowWithLookup(c, extraSpeed, lookup)
-		}
-		if !found {
-			applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
-				Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
-				components.Icon(c, reicon.Clock).Size(14, 14).TextColor(t.Color.FgTertiary)
-				ui.Text(c, tr(c, "benchmarks.group.queued_empty")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-			})
-		}
+			if hasExtraSpeed && extraSpeed.Queued {
+				found = true
+				row(extraSpeed)
+			}
+			if !found {
+				applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
+					Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
+					components.Icon(c, reicon.Clock).Size(14, 14).TextColor(t.Color.FgTertiary)
+					ui.Text(c, tr(c, "benchmarks.group.queued_empty")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+				})
+			}
+		})
 	})
 
 	s.renderBenchmarkRecentSection(c, isRemote, tasks, lookup)
@@ -385,4 +391,18 @@ func reportAlreadyListed(rep core.ReportSummary, seen map[string]bool) bool {
 		}
 	}
 	return false
+}
+
+// taskRows lays benchmark task rows out as a list whose rows come in one
+// after another and make room for each other (preset 2h).
+func (s *viewState) taskRows(c *ui.Context, lookup sweepRunLookup, build func(row func(core.RunTask))) {
+	gap := tokens(c).Density.CardGap
+	list := ui.Column(c).FillWidth().Gap(gap)
+	items := beginStaggerList(c, list, gap)
+	list.Children(func() {
+		build(func(task core.RunTask) {
+			items.item("task-"+task.TaskId, func() { s.renderBenchmarkTaskRowWithLookup(c, task, lookup) })
+		})
+	})
+	items.end()
 }

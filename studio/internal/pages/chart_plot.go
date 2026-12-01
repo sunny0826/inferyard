@@ -323,7 +323,7 @@ func renderResourcePlotBody(
 			}
 			reduced := c.Preferences().ReduceMotion
 			ui.Overlay(c, func() {
-				ui.Column(c.Key("resource-chart-tip-"+opts.id)).Absolute().PassThrough().Role(ui.RoleTooltip).
+				tip := ui.Column(c.Key("resource-chart-tip-"+opts.id)).Absolute().PassThrough().Role(ui.RoleTooltip).
 					AttachTo(anchor, ui.AnchorEnd, ui.AnchorStart).
 					AttachEdgeMargin(tok.Density.Row).
 					MarginStart(theme.Space(3)).
@@ -333,18 +333,13 @@ func renderResourcePlotBody(
 					Background(tok.Color.Elevated).Border(1, tok.Color.BorderDefault).
 					TextColor(tok.Color.FgPrimary).
 					Shadow(0, theme.Space(1), theme.Space(4), 0, ui.RGBA(0, 0, 0, .14)).
-					Transition(ui.ElementTransition{
-						Duration:     labelEnterDuration,
-						ExitDuration: labelExitDuration,
-						Position:     !reduced,
-						Colors:       reduced,
-						Enter:        &ui.Motion{Opacity: 0},
-						Exit:         &ui.Motion{Opacity: 0},
-					}).Children(func() {
+					Transition(tooltipTransition(reduced))
+				tip.Children(func() {
 					if opts.detail != nil {
 						opts.detail(c, selected)
 					}
 				})
+				tooltipEntrance(c, tip)
 			})
 		}).Fill().MinWidth(0).Gap(10)
 	})

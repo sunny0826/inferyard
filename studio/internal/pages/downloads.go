@@ -140,11 +140,13 @@ func (s *viewState) downloadsPageView(c *ui.Context) {
 	}
 	ui.Column(c.Key("downloads-tabs")).FillWidth().Gap(t.Density.Row).Children(func() {
 		studioUnderlineTabs(c, &st.activeTab, tr(c, "downloads.kind.engine"), tr(c, "downloads.kind.model"))
-		if st.activeTab == 1 {
-			s.downloadsModelsTab(c)
-		} else {
-			s.downloadsEnginesTab(c)
-		}
+		tabPanel(c, "downloads", st.activeTab, t.Density.Row, func() {
+			if st.activeTab == 1 {
+				s.downloadsModelsTab(c)
+			} else {
+				s.downloadsEnginesTab(c)
+			}
+		})
 	})
 	s.downloadsEngineDrawer(c)
 	s.downloadsModelDrawer(c)

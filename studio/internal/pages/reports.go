@@ -30,11 +30,13 @@ func (s *viewState) reportsView(c *ui.Context) {
 	t := tokens(c)
 	ui.Column(c.Key("reports-tabs")).FillWidth().Gap(t.Density.Stack).Children(func() {
 		s.pageUnderlineTabs(c, &s.reportsTab, tr(c, "reports.tab.reports"), tr(c, "reports.tab.context_speed"))
-		if s.reportsTab == reportsTabSpeed {
-			s.speedReportsTabView(c)
-		} else {
-			s.reportsTableView(c)
-		}
+		tabPanel(c, "reports", s.reportsTab, t.Density.Stack, func() {
+			if s.reportsTab == reportsTabSpeed {
+				s.speedReportsTabView(c)
+			} else {
+				s.reportsTableView(c)
+			}
+		})
 	})
 	s.reportSourcesDialog(c)
 	s.reportComparePicker(c)

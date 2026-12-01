@@ -3,6 +3,7 @@ package pages
 import (
 	"os"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
@@ -21,6 +22,10 @@ func TestMain(m *testing.M) {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+// settleMotion lets entrances finish on the Tester's still clock before a
+// test clicks or measures inside a surface that just opened.
+func settleMotion(tt *ui.Tester) { tt.Advance(time.Second) }
 
 func click(t *testing.T, tt *ui.Tester, label string) {
 	t.Helper()

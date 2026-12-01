@@ -37,6 +37,7 @@ func TestNodeConfigSavesRemoteDownloadDirectory(t *testing.T) {
 	}
 	s.nodes.configWorkspaceDraft = `D:\InferYard`
 	tt.Frame()
+	settleMotion(tt)
 	click(t, tt, save)
 	waitNodeViewUpdates(t, updates)
 	record := s.nodes.snapshots[0].Record

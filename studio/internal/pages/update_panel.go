@@ -287,11 +287,17 @@ func updateDialogActions(c *ui.Context, secondary, primary func()) {
 
 func (s *viewState) updateReadyPrompt(c *ui.Context) {
 	st := s.currentUpdateState()
-	if st.State != core.UpdateReadyToApply || st.Release == nil || s.updateDialogOpen {
-		return
+	ver := ""
+	if st.Release != nil {
+		ver = strings.TrimPrefix(st.Release.Version, "v")
 	}
-	ver := strings.TrimPrefix(st.Release.Version, "v")
-	if ver == "" || s.updateReadyPromptDismissedVersion == ver {
+	if st.State != core.UpdateReadyToApply || st.Release == nil || s.updateDialogOpen ||
+		ver == "" || s.updateReadyPromptDismissedVersion == ver {
+		// Keep the empty host so a prompt just dismissed has a parent to
+		// leave from.
+		ui.Overlay(c, func() {
+			ui.Box(c.Key("update-ready-prompt-overlay")).Absolute().Left(0).Top(0).Right(0).Bottom(0).PassThrough()
+		})
 		return
 	}
 	t := tokens(c)
@@ -308,6 +314,8 @@ func (s *viewState) updateReadyPrompt(c *ui.Context) {
 					Border(1, t.Color.BorderDefault),
 				t.Elevation.LG,
 			)
+			card.TransformOrigin(1, 1).Transition(exitTransition(motionToast, ui.Motion{Y: 8, Scale: .96, Opacity: 0}))
+			edgeEntrance(c, card, 1)
 			if card.OverlayShortcut(0, ui.KeyEscape) {
 				s.dismissUpdateReadyPrompt(st)
 			}

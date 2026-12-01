@@ -131,8 +131,12 @@ func (s *viewState) contentView(c *ui.Context) {
 	s.dropStaleStopPrompt()
 	s.clearPromptOnNavigation()
 	t := tokens(c)
-	ui.Column(c).Grow(1).MinWidth(0).Fill().Padding(sidebar.HeaderHeight(c), 0, 0, 0).Children(func() {
-		ui.Scroll(c.Key(page)).Grow(1).TrackScroll(s.pageScroll()).Padding(t.Density.Row, t.Density.Page, t.Density.Page, t.Density.Page).Children(func() {
+	root := ui.Column(c).Grow(1).MinWidth(0).Fill().Padding(sidebar.HeaderHeight(c), 0, 0, 0)
+	swap := beginViewSwap(root, page, pageOrder(page), false)
+	root.Children(func() {
+		scroll := ui.Scroll(c.Key(page)).Grow(1).TrackScroll(s.pageScroll()).Padding(t.Density.Row, t.Density.Page, t.Density.Page, t.Density.Page)
+		swap.enter(c, scroll)
+		scroll.Children(func() {
 			ui.Column(c).Gap(t.Density.Section).Children(func() {
 				s.feedback(c)
 				if !s.loaded || (s.hydrating && (page == "benchmarks" || page == "reports")) {
@@ -145,11 +149,23 @@ func (s *viewState) contentView(c *ui.Context) {
 				case "library":
 					s.libraryView(c)
 				case "benchmarks":
+					detailOrder := 0
 					if s.detailID != "" {
-						s.detailView(c)
-					} else {
-						s.benchmarksView(c)
+						detailOrder = 1
 					}
+					host := ui.Column(c).FillWidth().Gap(t.Density.Section)
+					detail := beginViewSwap(host, s.detailID, detailOrder, true)
+					host.Children(func() {
+						view := ui.Column(c.Key("benchmarks-view-" + s.detailID)).FillWidth().Gap(t.Density.Section)
+						detail.enter(c, view)
+						view.Children(func() {
+							if s.detailID != "" {
+								s.detailView(c)
+							} else {
+								s.benchmarksView(c)
+							}
+						})
+					})
 				case "reports":
 					s.reportsView(c)
 				case "settings":
@@ -194,4 +210,19 @@ func (s *viewState) contentView(c *ui.Context) {
 	s.nodesDialogs(c)
 	s.studioNotifications(c)
 	studioToasts(c)
+	applyRecede(c, root)
+	if motionTuner != nil {
+		motionTuner(c)
+	}
+}
+
+// pageOrder ranks pages in sidebar order, so a page change knows which
+// way it travels; settings, in the footer, comes last.
+func pageOrder(page string) int {
+	for i, n := range navigation {
+		if n.id == page {
+			return i
+		}
+	}
+	return len(navigation)
 }

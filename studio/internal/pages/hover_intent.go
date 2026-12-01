@@ -393,14 +393,7 @@ func renderLabelTipOverlayNode(c *ui.Context, coord *hoverCoordinator, target ui
 	t := tokens(c)
 	theme := c.Theme()
 	reduced := c.Preferences().ReduceMotion
-	tr := ui.ElementTransition{
-		Duration:     labelEnterDuration,
-		ExitDuration: labelExitDuration,
-		Position:     !reduced,
-		Colors:       reduced,
-		Enter:        &ui.Motion{Opacity: 0},
-		Exit:         &ui.Motion{Opacity: 0},
-	}
+	tr := tooltipTransition(reduced)
 	tip := ui.Box(c.Key("studio-label-tip")).Absolute().PassThrough().Role(ui.RoleTooltip).
 		MaxWidth(theme.Space(80)).
 		Padding(theme.Space(1.25), theme.Space(2)).
@@ -419,6 +412,7 @@ func renderLabelTipOverlayNode(c *ui.Context, coord *hoverCoordinator, target ui
 		coord.dismissedID = anchorID
 		coord.touchID = 0
 	}
+	tooltipEntrance(c, tip)
 	return tip
 }
 

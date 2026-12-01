@@ -91,16 +91,30 @@ func (s *viewState) managedServiceSection(c *ui.Context) {
 	preparing := s.pendingStandalonePreparations()
 	if len(services) > 0 || len(preparing) > 0 {
 		multi := len(services)+len(preparing) > 1
-		for idx, svc := range services {
-			if svc.State == "orphaned" {
-				s.renderOrphanedServiceCard(c, svc)
-			} else {
-				s.renderRunningServiceCard(c, svc, idx, multi)
+		gap := tokens(c).Density.CardGap
+		list := ui.Column(c).FillWidth().Gap(gap)
+		items := beginStaggerList(c, list, gap)
+		list.Children(func() {
+			for idx, svc := range services {
+				key := "svc-" + svc.ServiceID
+				if svc.ServiceID == "" {
+					key = fmt.Sprintf("svc-at-%d", idx)
+				}
+				items.item(key, func() {
+					if svc.State == "orphaned" {
+						s.renderOrphanedServiceCard(c, svc)
+					} else {
+						s.renderRunningServiceCard(c, svc, idx, multi)
+					}
+				})
 			}
-		}
-		for _, prep := range preparing {
-			s.renderPreparingServiceCard(c, prep)
-		}
+			for _, prep := range preparing {
+				items.item("prep-"+prep.engine+"|"+prep.model, func() {
+					s.renderPreparingServiceCard(c, prep)
+				})
+			}
+		})
+		items.end()
 		return
 	}
 	if !s.remoteView() && s.engineState.State == "failed" {

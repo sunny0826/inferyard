@@ -155,6 +155,7 @@ func TestPreviewSwitcherPopoverManagementAndRemoteLibrary(t *testing.T) {
 	}
 	p.state.nodes.configNameDraft = "Cluster-H100"
 	tt.Frame()
+	settleMotion(tt)
 	click(t, tt, "保存名称")
 	tt.Frame()
 	if !tt.HasText("Cluster-H100 · 机器配置") {
@@ -195,6 +196,7 @@ func TestPreviewSwitcherPopoverManagementAndRemoteLibrary(t *testing.T) {
 	}
 	p.state.nodes.configNameDraft = "Office-Mac"
 	tt.Frame()
+	settleMotion(tt)
 	click(t, tt, "保存名称")
 	tt.Frame()
 	if !tt.HasText("Office-Mac · 机器配置") || !tt.HasText("Office-Mac") {
@@ -276,6 +278,7 @@ func TestPreviewRemoteUnifiedEngineUpdateServicesAndBenchmarks(t *testing.T) {
 	tt.Frame()
 	p.state.serviceParams.gpuLayersText = "0"
 	tt.Frame()
+	settleMotion(tt)
 	click(t, tt, l10n.TR("services.params.action.start"))
 	tt.Frame()
 	win, _ := p.state.findNode(previewWinNodeID)

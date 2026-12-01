@@ -70,16 +70,16 @@ func (s *viewState) notificationBell(c *ui.Context, maxCanvasWidth float32) {
 		if !nc.bellOpen {
 			studioTooltip(c, anchor, label)
 		}
-		studioPopover(c, anchor, &nc.bellOpen, func(panel ui.Element) {
-			popWidth := float32(344)
-			if maxCanvasWidth > 0 {
-				popWidth = min(popWidth, max(float32(200), maxCanvasWidth))
-			}
+		popWidth := float32(344)
+		if maxCanvasWidth > 0 {
+			popWidth = min(popWidth, max(float32(200), maxCanvasWidth))
+		}
+		studioPopover(c, anchor, &nc.bellOpen, popoverMotion{kind: motionSubmenu, width: popWidth}, func(panel ui.Element) {
 			panel.AttachTo(anchor, ui.AnchorTopRight, ui.AnchorBottomLeft).
 				Margin(0, 0, 0, t.Density.Stack).
 				Padding(0).Gap(0).
 				Width(popWidth).MaxWidthPercent(100).Label(tr(c, "notif.list_label"))
-			panel.Children(func() {
+			popoverBody(c, panel, func() {
 				s.notificationInboxPanel(c)
 			})
 		})

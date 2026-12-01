@@ -186,12 +186,12 @@ func (s *viewState) nodeSwitcher(c *ui.Context) {
 			components.Icon(c, chev).Size(14, 14).Shrink(0).TextColor(t.Color.FgSecondary).Role(ui.RoleNone)
 		})
 
-		studioPopover(c, trigger, &s.nodes.switcherOpen, func(panel ui.Element) {
+		studioPopover(c, trigger, &s.nodes.switcherOpen, popoverMotion{kind: motionMenu, width: c.Theme().Space(104)}, func(panel ui.Element) {
 			panel.AttachTo(trigger, ui.AnchorBottomLeft, ui.AnchorTopLeft).
 				Margin(t.Density.Tight, 0, 0, 0).
 				Width(c.Theme().Space(104)).MaxWidthPercent(96).
 				Label(tr(c, "nodes.switcher.list_aria"))
-			panel.Children(func() {
+			popoverBody(c, panel, func() {
 				s.renderNodeSwitcherPopoverBody(c, nodes, active.Record.NodeID)
 			})
 		})
