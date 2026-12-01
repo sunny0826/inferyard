@@ -99,15 +99,20 @@ func (s *Service) admitRunLocked() *ApiError { return s.admitRunForLocked("") }
 
 // sweepBlocksLocked rejects start/stop calls from anyone but the active sweep.
 func (s *Service) sweepBlocksLocked(sweepID string) *ApiError {
-	if s.activeSweep != "" && sweepID != s.activeSweep {
+	if s.localSweepBlocksLocked(sweepID) {
 		return Conflict("sweep_active")
 	}
 	return nil
 }
 
+// localSweepBlocksLocked is true while a sweep on this machine holds the queue and the caller is not that sweep.
+func (s *Service) localSweepBlocksLocked(sweepID string) bool {
+	return s.activeSweep != "" && s.activeSweepNode == LocalNodeID && sweepID != s.activeSweep
+}
+
 // admitRunForLocked lets only the active sweep's own runs through while a sweep holds the queue.
 func (s *Service) admitRunForLocked(sweepID string) *ApiError {
-	if s.activeSweep != "" && sweepID != s.activeSweep {
+	if s.localSweepBlocksLocked(sweepID) {
 		return Conflict("sweep_active")
 	}
 	if s.closing {

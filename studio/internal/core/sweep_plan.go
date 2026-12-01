@@ -243,46 +243,48 @@ func BuildSweepItems(family string, base StandaloneStartRequest, axes []SweepAxi
 	return items, nil
 }
 
-// PlanSweep builds the grid and excludes combos that cannot fit when the sweep runs alone.
+// PlanSweep plans on this machine.
 func (s *Service) PlanSweep(req SweepPlanRequest) (SweepPlan, *ApiError) {
-	reg := s.registry()
-	engine, ok := findRegistryEntry(reg.engines, req.Base.Engine)
-	if !ok {
-		return SweepPlan{}, Err("not_found")
-	}
-	model, ok := findRegistryEntry(reg.models, req.Base.Model)
-	if !ok {
-		return SweepPlan{}, Err("not_found")
-	}
-	family := s.resolveEngineFamilyFast(&engine)
-	items, apiErr := BuildSweepItems(family, req.Base, req.Axes, model.model.ContextLength)
+	return s.PlanSweepOn(LocalNodeID, req)
+}
+
+// PlanSweepOn builds the grid and excludes combos that cannot fit when the sweep runs alone on the node.
+func (s *Service) PlanSweepOn(nodeID string, req SweepPlanRequest) (SweepPlan, *ApiError) {
+	src, apiErr := s.sweepPlanSourceFor(nodeID)
 	if apiErr != nil {
 		return SweepPlan{}, apiErr
 	}
-	asset := engine.publicEngine()
-	asset.Family = family
-	compatible := CompatibleStandaloneEngine(model.publicModel(), asset)
-	if !compatible {
+	engine, ok := src.engine(req.Base.Engine)
+	if !ok {
+		return SweepPlan{}, Err("not_found")
+	}
+	model, ok := src.model(req.Base.Model)
+	if !ok {
+		return SweepPlan{}, Err("not_found")
+	}
+	family := engine.Family
+	items, apiErr := BuildSweepItems(family, req.Base, req.Axes, model.ContextLength)
+	if apiErr != nil {
+		return SweepPlan{}, apiErr
+	}
+	if !CompatibleStandaloneEngine(model, engine) {
 		for i := range items {
 			if items[i].Status == SweepItemPending {
 				items[i].Status, items[i].Reason = SweepItemExcluded, SweepExcludeIncompatible
 			}
 		}
 	}
-	s.excludeOverBudget(items, reg)
+	excludeOverBudget(items, src.budget)
 	return SweepPlan{Family: family, Items: items}, nil
 }
 
 // excludeOverBudget drops pending items whose memory estimate exceeds what the node has when the sweep runs alone.
-func (s *Service) excludeOverBudget(items []SweepPlanItem, reg registryData) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+func excludeOverBudget(items []SweepPlanItem, budgetFor func(StandaloneStartRequest) ServiceMemoryBudget) {
 	for i := range items {
 		if items[i].Status != SweepItemPending {
 			continue
 		}
-		r := items[i].Request
-		budget := s.checkServiceMemoryBudgetWithArgsLocked(r.Model, r.Engine, r.ContextSize, r.GPULayers, r.ExtraArgs, reg)
+		budget := budgetFor(items[i].Request)
 		if !budget.Known {
 			continue
 		}

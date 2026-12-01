@@ -120,33 +120,39 @@ func FinishSweepComboPlan(req SweepComboRequest, plan *SweepComboPlan) *ApiError
 	return nil
 }
 
-// PlanSweepCombos previews round 1 on this node, excluding incompatible and over-budget combos.
+// PlanSweepCombos plans round 1 on this machine.
 func (s *Service) PlanSweepCombos(req SweepComboRequest) (SweepComboPlan, *ApiError) {
+	return s.PlanSweepCombosOn(LocalNodeID, req)
+}
+
+// PlanSweepCombosOn previews round 1 on a node, excluding incompatible and over-budget combos.
+func (s *Service) PlanSweepCombosOn(nodeID string, req SweepComboRequest) (SweepComboPlan, *ApiError) {
 	req, apiErr := NormalizeSweepComboRequest(req)
 	if apiErr != nil {
 		return SweepComboPlan{}, apiErr
 	}
-	reg := s.registry()
+	src, apiErr := s.sweepPlanSourceFor(nodeID)
+	if apiErr != nil {
+		return SweepComboPlan{}, apiErr
+	}
 	engines := make([]EngineAsset, 0, len(req.Engines))
 	for _, name := range req.Engines {
-		e, ok := findRegistryEntry(reg.engines, name)
+		e, ok := src.engine(name)
 		if !ok {
 			return SweepComboPlan{}, Err("not_found")
 		}
-		asset := e.publicEngine()
-		asset.Family = s.resolveEngineFamilyFast(&e)
-		engines = append(engines, asset)
+		engines = append(engines, e)
 	}
 	models := make([]ModelAsset, 0, len(req.Models))
 	for _, name := range req.Models {
-		m, ok := findRegistryEntry(reg.models, name)
+		m, ok := src.model(name)
 		if !ok {
 			return SweepComboPlan{}, Err("not_found")
 		}
-		models = append(models, m.publicModel())
+		models = append(models, m)
 	}
 	plan := BuildSweepCombos(req, engines, models)
-	s.excludeOverBudget(plan.Items, reg)
+	excludeOverBudget(plan.Items, src.budget)
 	return plan, FinishSweepComboPlan(req, &plan)
 }
 
@@ -217,7 +223,7 @@ func (s *Service) sweepPrepFor(req SweepStartRequest, rec *SweepRecord) (sweepPr
 	if req.Combo == nil {
 		planReq := SweepPlanRequest{Base: req.Base, Axes: req.Axes}
 		return sweepPrep{engines: []string{req.Base.Engine}, plan: func() (string, []SweepItem, *ApiError) {
-			plan, apiErr := s.PlanSweep(planReq)
+			plan, apiErr := s.PlanSweepOn(rec.NodeID, planReq)
 			if apiErr != nil {
 				return "", nil, apiErr
 			}
@@ -233,7 +239,7 @@ func (s *Service) sweepPrepFor(req SweepStartRequest, rec *SweepRecord) (sweepPr
 	rec.Combo = &SweepCombo{Engines: combo.Engines, Models: combo.Models, ContextSize: combo.ContextSize,
 		PromoteK: combo.PromoteK, TieQuestions: SweepTieQuestions, Round2Axes: combo.Round2Axes}
 	return sweepPrep{engines: combo.Engines, plan: func() (string, []SweepItem, *ApiError) {
-		plan, apiErr := s.PlanSweepCombos(combo)
+		plan, apiErr := s.PlanSweepCombosOn(rec.NodeID, combo)
 		if apiErr != nil {
 			return "", nil, apiErr
 		}

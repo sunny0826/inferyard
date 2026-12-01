@@ -122,8 +122,16 @@ func (s *Service) StartTargetService(ctx context.Context, nodeID string, req Sta
 	if nodeID == "" || nodeID == LocalNodeID {
 		return s.StartStandalone(ctx, req)
 	}
+	return s.startRemoteService(ctx, nodeID, req, true)
+}
+
+// startRemoteService launches a service on a paired node; a sweep passes savePreset=false so batches never touch presets.
+func (s *Service) startRemoteService(ctx context.Context, nodeID string, req StandaloneStartRequest, savePreset bool) (EngineState, *ApiError) {
 	if s.nodes == nil || !validNodeID(nodeID) {
 		return EngineState{}, Err("invalid_request")
+	}
+	if apiErr := s.nodeSweepGuard(ctx, nodeID); apiErr != nil {
+		return EngineState{}, apiErr
 	}
 	if apiErr := validateStandaloneStartRequest(req); apiErr != nil {
 		return EngineState{}, apiErr
@@ -208,6 +216,9 @@ func (s *Service) StartTargetService(ctx context.Context, nodeID string, req Sta
 		runtime.mu.Unlock()
 	}
 	s.Bus.Publish("node.service.updated", map[string]any{"node_id": nodeID, "service": service})
+	if !savePreset {
+		return service, nil
+	}
 
 	_ = s.SaveNodeServicePreset(nodeID, ServicePreset{
 		PresetName:    strings.TrimSpace(req.PresetName),

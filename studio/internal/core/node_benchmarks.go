@@ -144,6 +144,9 @@ func (s *Service) StartNodeCandidateBenchmark(ctx context.Context, nodeID string
 	if s.nodes == nil || !validNodeID(nodeID) || len(req.Bundles) < 1 {
 		return RunTask{}, Err("invalid_request")
 	}
+	if apiErr := s.nodeSweepGuard(ctx, nodeID); apiErr != nil {
+		return RunTask{}, apiErr
+	}
 	seen := map[string]bool{}
 	bundles := make([]string, 0, len(req.Bundles))
 	for _, b := range req.Bundles {
@@ -178,12 +181,12 @@ func (s *Service) StartNodeCandidateBenchmark(ctx context.Context, nodeID string
 	}
 
 	params := map[string]any{
-		"action":       "candidate_run",
-		"model_path":   modelPath,
-		"model_name":   modelName,
-		"engine_path":  enginePath,
-		"engine_name":  engineName,
-		"bundles":      bundles,
+		"action":      "candidate_run",
+		"model_path":  modelPath,
+		"model_name":  modelName,
+		"engine_path": enginePath,
+		"engine_name": engineName,
+		"bundles":     bundles,
 	}
 	if req.ContextSize > 0 {
 		params["context_size"] = req.ContextSize
@@ -231,6 +234,9 @@ func (s *Service) StartNodeContextSpeed(ctx context.Context, nodeID string, req 
 	}
 	if s.nodes == nil || !validNodeID(nodeID) || strings.TrimSpace(req.Model) == "" || strings.TrimSpace(req.Engine) == "" || !inferyard.ValidContextSpeedContext(req.Context) {
 		return RunTask{}, Err("invalid_request")
+	}
+	if apiErr := s.nodeSweepGuard(ctx, nodeID); apiErr != nil {
+		return RunTask{}, apiErr
 	}
 	snap, apiErr := s.Node(nodeID)
 	if apiErr != nil {
