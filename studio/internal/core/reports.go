@@ -56,7 +56,7 @@ func (s *Service) reportSummary(path string) (ReportSummary, error) {
 	for _, run := range report.Runs {
 		r.RunSummaries = append(r.RunSummaries, ReportListRun{
 			RunID: run.Source.RunID, Model: run.Model, BundleLabel: run.Facets.BundleLabel,
-			Title: run.Profile.Title, Quality: run.Dashboard.Quality,
+			Backend: run.Profile.Engine.Backend, Title: run.Profile.Title, Quality: run.Dashboard.Quality,
 		})
 		r.RunIds = append(r.RunIds, run.Source.RunID)
 		var p *string

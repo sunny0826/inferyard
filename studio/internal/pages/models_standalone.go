@@ -93,7 +93,10 @@ func (s *viewState) standaloneEngineOptions(model core.ModelAsset) []components.
 		if !isRemote && s.eligibility(eng.Name).State != core.EngineCheckEligible {
 			continue
 		}
-		options = append(options, components.NativeSelectOption[string]{Value: eng.Name, Label: eng.Name})
+		options = append(options, components.NativeSelectOption[string]{
+			Value: eng.Name,
+			Label: computeBackendChoiceLabel(eng.Name, s.engineComputeBackend(eng)),
+		})
 	}
 	return options
 }

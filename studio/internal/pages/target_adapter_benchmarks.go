@@ -151,9 +151,9 @@ func (s *viewState) remoteBenchmarkFlowView(c *ui.Context) {
 		if hasModel && !compatibleBenchmarkEngine(selectedModel, eng) {
 			continue
 		}
-		label := eng.Name
+		label := computeBackendChoiceLabel(eng.Name, s.engineComputeBackend(eng))
 		if w.selected && eng.Kind == "local_installation" {
-			label = eng.Name + " (" + tr(c, "speed.block.local_engine") + ")"
+			label = label + " (" + tr(c, "speed.block.local_engine") + ")"
 		}
 		engineOpts = append(engineOpts, components.NativeSelectOption[string]{Value: eng.Name, Label: label})
 	}

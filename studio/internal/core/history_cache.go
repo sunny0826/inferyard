@@ -286,6 +286,7 @@ func (s *Service) scanRunCached(dir, batch string) (cachedRunScan, bool) {
 		ModelPath:    text(obj(configDoc["model"])["local_path"]),
 		Engine:       text(obj(configDoc["engine"])["adapter"]),
 		EngineFamily: text(obj(configDoc["engine"])["family"]),
+		Backend:      text(obj(configDoc["engine"])["backend"]),
 		ServedModel:  text(obj(configDoc["engine"])["served_model"]),
 		Bundle:       text(bundleDoc["bundle_id"]),
 	}

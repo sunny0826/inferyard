@@ -170,6 +170,7 @@ func projectNodeRegistry(snap NodeSnapshot) (Registry, []registryEntry, map[stri
 			Python:       strings.TrimSpace(e.Python),
 			Version:      strings.TrimSpace(e.Version),
 			Distribution: strings.TrimSpace(e.Distribution),
+			Backend:      DetectEngineBackend(family, e.Path, name, strings.TrimSpace(e.Distribution), "", strings.TrimSpace(snap.Record.Platform), false),
 			Path:         e.Path,
 			DeletePath:   strings.TrimSpace(e.DeletePath),
 			Deletable:    deletable,

@@ -231,7 +231,7 @@ func summarize(r evidence.Run, host string) (RunSummary, *aggregate, error) {
 	a.events(rows)
 	run, config, bundle := payload(r.Inputs, "run"), payload(r.Inputs, "config"), payload(r.Inputs, "bundle")
 	categories := caseCategories(r.Inputs)
-	v := RunSummary{RunId: r.ID, Path: r.Path, Status: "partial", Sealed: r.State == evidence.Sealed, StopReason: a.stop, StartedAt: a.started, FinishedAt: a.finished, Relation: text(run["relation"]), ParentRunId: text(run["parent_run_id"]), ModelName: text(obj(config["model"])["display_name"]), ModelPath: text(obj(config["model"])["local_path"]), Engine: text(obj(config["engine"])["adapter"]), Bundle: text(bundle["bundle_id"])}
+	v := RunSummary{RunId: r.ID, Path: r.Path, Status: "partial", Sealed: r.State == evidence.Sealed, StopReason: a.stop, StartedAt: a.started, FinishedAt: a.finished, Relation: text(run["relation"]), ParentRunId: text(run["parent_run_id"]), ModelName: text(obj(config["model"])["display_name"]), ModelPath: text(obj(config["model"])["local_path"]), Engine: text(obj(config["engine"])["adapter"]), EngineFamily: text(obj(config["engine"])["family"]), Backend: text(obj(config["engine"])["backend"]), Bundle: text(bundle["bundle_id"])}
 	if r.BatchPath != "" {
 		v.BatchId = ptr(filepath.Base(r.BatchPath))
 	}

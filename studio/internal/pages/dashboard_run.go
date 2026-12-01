@@ -25,7 +25,10 @@ func (w *viewState) engineChoices(c *ui.Context) ([]components.NativeSelectOptio
 	}
 	listed := false
 	for _, name := range eligible {
-		options = append(options, components.NativeSelectOption[string]{Value: name, Label: name})
+		options = append(options, components.NativeSelectOption[string]{
+			Value: name,
+			Label: computeBackendChoiceLabel(name, w.engineComputeBackendByName(name)),
+		})
 		if name == w.engine {
 			listed = true
 		}
@@ -38,7 +41,11 @@ func (w *viewState) engineChoices(c *ui.Context) ([]components.NativeSelectOptio
 			suffix = tr(c, "dashboard.engine.ineligible_suffix")
 			revoked = true
 		}
-		options = append(options, components.NativeSelectOption[string]{Value: w.engine, Label: w.engine + suffix, Disabled: true})
+		options = append(options, components.NativeSelectOption[string]{
+			Value:    w.engine,
+			Label:    computeBackendChoiceLabel(w.engine, w.engineComputeBackendByName(w.engine)) + suffix,
+			Disabled: true,
+		})
 	}
 	return options, revoked, len(eligible) > 0
 }
@@ -256,6 +263,7 @@ func (w *viewState) runViewWithBar(c *ui.Context, embedBar bool) {
 				}
 				if w.engine != "" {
 					w.enginePill(c, w.engine)
+					computeBackendBadge(c, w.engineComputeBackendByName(w.engine))
 				}
 				if thinkingLabel, thinkingKind, ok := taskThinkingBadge(c, *task); ok {
 					inlineBadge(c, thinkingLabel, thinkingKind, badgeOptions{Size: sizeSM, Style: badgeSoft})

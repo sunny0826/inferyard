@@ -114,7 +114,7 @@ func (s *Service) remoteSummary(meta RemoteReportImportMeta, report ReportIndex,
 	for _, run := range report.Runs {
 		summary.RunSummaries = append(summary.RunSummaries, ReportListRun{
 			RunID: run.Source.RunID, Model: run.Model, BundleLabel: run.Facets.BundleLabel,
-			Title: run.Profile.Title, Quality: run.Dashboard.Quality,
+			Backend: run.Profile.Engine.Backend, Title: run.Profile.Title, Quality: run.Dashboard.Quality,
 		})
 	}
 	online := false

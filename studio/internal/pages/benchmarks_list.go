@@ -226,7 +226,10 @@ func (s *viewState) renderActiveFlowRow(c *ui.Context) {
 			Title:     title,
 			Subtitle:  sub,
 			Trailing: func() {
-				inlineBadge(c, tr(c, "benchmarks.badge.active_flow"), stateActive, badgeOptions{Size: sizeSM, Style: badgeDot})
+				ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+					computeBackendBadge(c, s.engineComputeBackendByName(s.engine))
+					inlineBadge(c, tr(c, "benchmarks.badge.active_flow"), stateActive, badgeOptions{Size: sizeSM, Style: badgeDot})
+				})
 			},
 			OnClick: func() { s.benchFlowOpen = true },
 		})
@@ -280,6 +283,11 @@ func (s *viewState) renderBenchmarkTaskRowWithLookup(c *ui.Context, task core.Ru
 			Subtitle:  sub,
 			Trailing: func() {
 				ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+					taskBackend := task.Backend
+					if taskBackend == "" {
+						taskBackend = s.engineComputeBackendByName(engName)
+					}
+					computeBackendBadge(c, taskBackend)
 					if sweepID != "" {
 						if sweepHistoryBadgeClicked(c, "bench-task-sweep-"+task.TaskId) {
 							openedSweep = true

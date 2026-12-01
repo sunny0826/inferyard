@@ -326,6 +326,7 @@ func (s *viewState) speedTaskView(c *ui.Context) {
 				ui.Column(c).Grow(1).MinWidth(0).Gap(t.Density.Tight).Children(func() {
 					ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 						ui.Text(c, fmt.Sprintf("%s · %s · %s", r.model, r.engine, speedContext(r.context))).Bold().FontSize(t.Type.Body).FontFeatures("tnum").TextColor(t.Color.FgPrimary).MinWidth(0)
+						computeBackendBadge(c, s.engineComputeBackendByName(r.engine))
 						inlineBadge(c, tr(c, speedStageKeys[r.stage]), speedStageStateKind(r.stage), badgeOptions{Size: sizeSM, Style: badgeDot})
 					})
 					ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {

@@ -47,7 +47,14 @@ func (s *Service) StartContextSpeed(req StartContextSpeedRequest) (RunTask, *Api
 	if e != nil {
 		return RunTask{}, Err("invalid_request")
 	}
-	t := &runEntry{Task: RunTask{TaskId: id, Kind: "context_speed", State: "starting", CreatedAt: now(), ContextSpeed: &ContextSpeedTask{Model: req.Model, Engine: req.Engine, Context: req.Context, Stage: "preparing", Operations: ops}}, root: batch, binary: *p.Path, recordRoot: recordRoot}
+	var speedBackend string
+	for _, eng := range s.Registry().Engines {
+		if eng.Name == req.Engine {
+			speedBackend = NormalizeComputeBackend(eng.Backend)
+			break
+		}
+	}
+	t := &runEntry{Task: RunTask{TaskId: id, Kind: "context_speed", State: "starting", Backend: speedBackend, CreatedAt: now(), ContextSpeed: &ContextSpeedTask{Model: req.Model, Engine: req.Engine, Context: req.Context, Stage: "preparing", Operations: ops}}, root: batch, binary: *p.Path, recordRoot: recordRoot}
 	ctx, cancel := context.WithCancel(s.ctx)
 	t.cancel = cancel
 	s.mu.Lock()

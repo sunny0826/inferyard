@@ -26,6 +26,8 @@ type ReportCompareRun struct {
 	Model        string                `json:"model,omitempty"`
 	LeftModel    string                `json:"left_model,omitempty"`
 	RightModel   string                `json:"right_model,omitempty"`
+	LeftBackend  string                `json:"left_backend,omitempty"`
+	RightBackend string                `json:"right_backend,omitempty"`
 	Left         *ReportCompareMetrics `json:"left"`
 	Right        *ReportCompareMetrics `json:"right"`
 	SpeedupRatio *float64              `json:"speedup_ratio"`
@@ -43,6 +45,8 @@ type ReportCompareCase struct {
 type ReportComparison struct {
 	LeftRef      string               `json:"left_ref"`
 	RightRef     string               `json:"right_ref"`
+	LeftBackend  string               `json:"left_backend,omitempty"`
+	RightBackend string               `json:"right_backend,omitempty"`
 	LeftQuality  ReportCompareMetrics `json:"left_quality"`
 	RightQuality ReportCompareMetrics `json:"right_quality"`
 	Runs         []ReportCompareRun   `json:"runs"`
@@ -216,10 +220,18 @@ func (s *Service) CompareReports(leftRef, rightRef string) (*ReportComparison, *
 			metrics := metricsForReportRun(*runs.left)
 			pair.Left, pair.LeftRunID, pair.Model = &metrics, runs.left.Source.RunID, runs.left.Model
 			pair.LeftModel = runs.left.Model
+			pair.LeftBackend = NormalizeComputeBackend(runs.left.Profile.Engine.Backend)
+			if comparison.LeftBackend == "" {
+				comparison.LeftBackend = pair.LeftBackend
+			}
 		}
 		if runs.right != nil {
 			metrics := metricsForReportRun(*runs.right)
 			pair.Right, pair.RightRunID, pair.RightModel = &metrics, runs.right.Source.RunID, runs.right.Model
+			pair.RightBackend = NormalizeComputeBackend(runs.right.Profile.Engine.Backend)
+			if comparison.RightBackend == "" {
+				comparison.RightBackend = pair.RightBackend
+			}
 			if pair.Model == "" {
 				pair.Model = runs.right.Model
 			}

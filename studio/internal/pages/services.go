@@ -162,6 +162,7 @@ func (s *viewState) renderRunningServiceCard(c *ui.Context, state core.EngineSta
 				if engineTitle != "" {
 					enginePillWithHint(c, engineTitle, state.Family+" "+state.Adapter+" "+s.engineIconHint(engineTitle)+" "+state.Executable)
 				}
+				computeBackendBadge(c, s.serviceComputeBackend(state))
 				if ctxStr != "" {
 					inlineBadge(c, ctxStr, stateNeutral, badgeOptions{Size: sizeSM, Style: badgeOutline})
 				}
