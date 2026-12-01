@@ -159,17 +159,9 @@ async def _stop_worker(process: asyncio.subprocess.Process) -> None:
 
 
 def _engine_part_names(params: dict) -> set[str]:
-    from inferyard.provisioning.engine_source import parse_engine_source
+    from inferyard.provisioning.linux_cuda_runtime import engine_part_names_from_params
 
-    try:
-        name = parse_engine_source(params.get("source_url")).filename + ".part"
-        names = {name}
-        if params.get("runtime_source_url"):
-            runtime = parse_engine_source(params["runtime_source_url"]).filename + ".part"
-            names.add(name.removesuffix(".part") + ".runtime.part" if runtime == name else runtime)
-    except PreparationError:
-        return set()
-    return names
+    return engine_part_names_from_params(params)
 
 
 def _resumable_engine_dir(path: Path, params: dict) -> bool:

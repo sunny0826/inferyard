@@ -184,8 +184,10 @@ func catalogTotalBytes(sourceURL string) *int64 {
 		return nil
 	}
 	total := entry.Bytes
-	if entry.RuntimeBytes > 0 {
-		total += entry.RuntimeBytes
+	for _, rt := range entry.AllRuntimeArchives() {
+		if rt.Bytes > 0 {
+			total += rt.Bytes
+		}
 	}
 	return ptr(total)
 }

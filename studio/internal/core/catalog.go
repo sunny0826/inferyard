@@ -13,25 +13,48 @@ const (
 	CatalogModel  CatalogKind = "model"
 )
 
+type CatalogRuntimeArchive struct {
+	URL    string
+	Bytes  int64
+	SHA256 string
+}
+
 type CatalogEntry struct {
-	ID            string
-	Kind          CatalogKind
-	Format        string
-	Title         string
-	Family        string
-	URL           string
-	MirrorLabel   string
-	MirrorURL     string
-	Bytes         int64
-	SHA256        string
-	Profile       string
-	RuntimeURL    string
-	RuntimeBytes  int64
-	RuntimeSHA256 string
-	Revision      string
-	Platform      string
-	Reason        string
-	Note          string
+	ID              string
+	Kind            CatalogKind
+	Format          string
+	Title           string
+	Family          string
+	URL             string
+	MirrorLabel     string
+	MirrorURL       string
+	Bytes           int64
+	SHA256          string
+	Profile         string
+	RuntimeURL      string
+	RuntimeBytes    int64
+	RuntimeSHA256   string
+	RuntimeArchives []CatalogRuntimeArchive
+	Revision        string
+	Platform        string
+	Reason          string
+	Note            string
+}
+
+func (e CatalogEntry) AllRuntimeArchives() []CatalogRuntimeArchive {
+	if len(e.RuntimeArchives) > 0 {
+		out := make([]CatalogRuntimeArchive, len(e.RuntimeArchives))
+		copy(out, e.RuntimeArchives)
+		return out
+	}
+	if e.RuntimeURL != "" {
+		return []CatalogRuntimeArchive{{
+			URL:    e.RuntimeURL,
+			Bytes:  e.RuntimeBytes,
+			SHA256: e.RuntimeSHA256,
+		}}
+	}
+	return nil
 }
 
 func (e CatalogEntry) Downloadable() bool {

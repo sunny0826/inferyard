@@ -1,4 +1,5 @@
 {
+  "core.catalog.engine.linux_cuda.note": "包含引擎与 CUDA 12.8 运行时库，下载后自动校验并解压至 llama-server 同级目录。",
   "core.catalog.engine.win_cuda.note": "包含引擎与 CUDA 12.4 运行时归档，下载后自动校验并准备。",
   "core.catalog.model.bonsai_2_5_27b_pq2.title": "Ternary-Bonsai-2.5-27B-PQ2_0（GGUF）",
   "core.catalog.model.bonsai_2_5_27b_ptq1.title": "Ternary-Bonsai-2.5-27B-PTQ1_0（GGUF）",
@@ -13,6 +14,8 @@
   "core.catalog.reason.lmstudio_manual": "LM Studio 需自行安装并加载模型，再在设置页注册 installation.json 连接已有服务。",
   "core.catalog.reason.polystrata_managed": "通过 inferyard engine prepare-polystrata 自动准备本地环境。",
   "core.catalog.reason.python_wheel_venv": "Python wheel 需在独立虚拟环境安装，再在设置页注册 installation.json。",
+  "core.catalog.runtime.linux_cuda_cublas.title": "CUDA 运行时 · Linux cuBLAS 12.8 x64",
+  "core.catalog.runtime.linux_cuda_cudart.title": "CUDA 运行时 · Linux cudart 12.8 x64",
   "core.catalog.runtime.win_cuda.title": "CUDA 运行时 · Windows CUDA 12.4 x64",
   "core.engine_catalog.acquire.direct": "应用内下载",
   "core.engine_catalog.acquire.external_page": "官网下载",
@@ -35,6 +38,7 @@
   "core.engine_catalog.note.download_extract_register": "下载解压后注册本地引擎。",
   "core.engine_catalog.note.gpu_archive_register": "按显卡下载对应压缩包后注册本地引擎。",
   "core.engine_catalog.note.homebrew_or_release_register": "通过 Homebrew 或发布页安装后注册本地引擎。",
+  "core.engine_catalog.note.llama_linux_cuda": "包含 llama-server 与 CUDA 12.8 运行时库（cudart + cuBLAS）。",
   "core.engine_catalog.note.llama_win_cuda": "包含 llama-server 与 CUDA 12.4 运行时。",
   "core.engine_catalog.note.lmstudio_register": "安装桌面应用并启用 lms CLI 后注册本地引擎。",
   "core.engine_catalog.note.polystrata_linux": "需 python3-venv 与对应 GPU 驱动。",

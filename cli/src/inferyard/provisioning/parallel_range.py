@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from contextlib import AbstractContextManager, contextmanager
 import hashlib
+import itertools
 import time
 from typing import BinaryIO
 
@@ -20,6 +21,7 @@ from inferyard.provisioning.range_window import (
     iter_response_raw,
     parse_bounded_content_range,
     parse_content_length,
+    parse_exact_content_length,
     parse_unsatisfied_range_total,
     run_parallel_window,
 )
@@ -45,7 +47,7 @@ def can_parallelize(client, *, chunk_bytes: int, concurrency: int) -> bool:
 
 
 def _stream_single_body(
-    opened,
+    chunks: Iterable[bytes],
     stream: BinaryIO,
     *,
     digest,
@@ -56,7 +58,7 @@ def _stream_single_body(
 ) -> int:
     progress.emit(committed_ref[0])
     written = 0
-    for chunk in iter_response_raw(opened):
+    for chunk in chunks:
         if not chunk:
             continue
         written += len(chunk)
@@ -121,6 +123,24 @@ def _open_stream_with_retry(client: httpx.Client, url: str, headers: dict[str, s
             raise
 
 
+def _prepare_body_chunks(
+    opened,
+    *,
+    require_nonempty_before_open: bool,
+    incomplete_reason: str,
+) -> Iterable[bytes]:
+    raw_chunks = iter_response_raw(opened)
+    if not require_nonempty_before_open:
+        return raw_chunks
+    first_chunk = next((chunk for chunk in raw_chunks if chunk), None)
+    if first_chunk is None:
+        raise PreparationError(
+            incomplete_reason,
+            details=failure_details("download_body", "transfer_error"),
+        )
+    return itertools.chain((first_chunk,), raw_chunks)
+
+
 def execute_transfer(
     client,
     url: str,
@@ -135,6 +155,7 @@ def execute_transfer(
     emitter=None,
     base_offset: int = 0,
     combined_total: int | None = None,
+    use_file_total: bool = True,
     download_stage: str = "downloading",
     step: int | None = None,
     step_total: int | None = None,
@@ -146,6 +167,9 @@ def execute_transfer(
     effective_chunk = DEFAULT_CHUNK_BYTES if chunk_bytes is None else chunk_bytes
     effective_conc = DEFAULT_CONCURRENCY if concurrency is None else concurrency
     base_headers = dict(headers or {"Accept-Encoding": "identity"})
+
+    def resolve_total(file_total: int | None) -> int | None:
+        return combined_total if combined_total is not None else (file_total if use_file_total else None)
 
     def make_progress(reported_total: int | None) -> ProgressContext:
         return ProgressContext(
@@ -181,7 +205,7 @@ def execute_transfer(
                     fallback_single = True
                 else:
                     resuming_append = bool(resume and offset > 0)
-                    reported_total = combined_total if combined_total is not None else range_total
+                    reported_total = resolve_total(range_total)
                     progress = make_progress(reported_total)
                     digest = hashlib.sha256() if (compute_sha256 and offset == 0) else None
                     with _guarded_progress_writer(
@@ -218,8 +242,19 @@ def execute_transfer(
                 )
             elif status == 200:
                 ensure_identity_encoding(opened.headers, incomplete_reason)
+                exact_len = parse_exact_content_length(opened.headers)
+                if resume and offset > 0 and exact_len is not None and exact_len < offset:
+                    raise PreparationError(
+                        incomplete_reason,
+                        details=failure_details("download_open", "transfer_error"),
+                    )
                 file_total = parse_content_length(opened.headers)
-                progress = make_progress(combined_total if combined_total is not None else file_total)
+                body_chunks = _prepare_body_chunks(
+                    opened,
+                    require_nonempty_before_open=(resume and offset > 0),
+                    incomplete_reason=incomplete_reason,
+                )
+                progress = make_progress(resolve_total(file_total))
                 digest = hashlib.sha256() if compute_sha256 else None
                 with _guarded_progress_writer(
                     open_writer,
@@ -228,13 +263,18 @@ def execute_transfer(
                     progress=progress,
                 ) as (stream, committed_ref):
                     downloaded = _stream_single_body(
-                        opened,
+                        body_chunks,
                         stream,
                         digest=digest,
                         committed_ref=committed_ref,
-                        expected_len=None,
+                        expected_len=exact_len,
                         incomplete_reason=incomplete_reason,
                         progress=progress,
+                    )
+                if resume and offset > 0 and downloaded < offset:
+                    raise PreparationError(
+                        incomplete_reason,
+                        details=failure_details("download_body", "transfer_error"),
                     )
                 return downloaded, file_total, (digest.hexdigest() if digest else None)
             elif status in (400, 501) or (offset == 0 and status == 416):
@@ -263,11 +303,15 @@ def execute_transfer(
                     incomplete_reason,
                     details=failure_details("download_open", "transfer_error"),
                 )
+            exact_part_len = parse_exact_content_length(opened.headers)
             part_len = parse_content_length(opened.headers)
             file_total = (
                 range_total
                 if range_total is not None
                 else (offset + part_len if part_len is not None else None)
+            )
+            expected_body_len = (
+                (range_total - offset) if range_total is not None else exact_part_len
             )
             effective_offset = offset
             resuming_append = True
@@ -282,6 +326,17 @@ def execute_transfer(
             )
         elif status == 200:
             ensure_identity_encoding(opened.headers, incomplete_reason)
+            expected_body_len = parse_exact_content_length(opened.headers)
+            if (
+                resume
+                and offset > 0
+                and expected_body_len is not None
+                and expected_body_len < offset
+            ):
+                raise PreparationError(
+                    incomplete_reason,
+                    details=failure_details("download_open", "transfer_error"),
+                )
             file_total = parse_content_length(opened.headers)
             effective_offset = 0
             resuming_append = False
@@ -291,7 +346,12 @@ def execute_transfer(
                 details=failure_details("download_open", classify_http_status(status)),
             )
 
-        progress = make_progress(combined_total if combined_total is not None else file_total)
+        body_chunks = _prepare_body_chunks(
+            opened,
+            require_nonempty_before_open=(not resuming_append and resume and offset > 0),
+            incomplete_reason=incomplete_reason,
+        )
+        progress = make_progress(resolve_total(file_total))
         digest = hashlib.sha256() if (compute_sha256 and effective_offset == 0) else None
         with _guarded_progress_writer(
             open_writer,
@@ -300,12 +360,17 @@ def execute_transfer(
             progress=progress,
         ) as (stream, committed_ref):
             downloaded = _stream_single_body(
-                opened,
+                body_chunks,
                 stream,
                 digest=digest,
                 committed_ref=committed_ref,
-                expected_len=None,
+                expected_len=expected_body_len,
                 incomplete_reason=incomplete_reason,
                 progress=progress,
+            )
+        if not resuming_append and resume and offset > 0 and downloaded < offset:
+            raise PreparationError(
+                incomplete_reason,
+                details=failure_details("download_body", "transfer_error"),
             )
         return downloaded, file_total, (digest.hexdigest() if digest else None)

@@ -112,8 +112,9 @@ class CommandRequest:
     model_source_record: Path | None = None
     engine_source_url: str | None = None
     expected_sha256: str | None = None
-    runtime_source_url: str | None = None
-    runtime_expected_sha256: str | None = None
+    runtime_source_url: str | list[str] | None = None
+    runtime_expected_sha256: str | list[str] | None = None
+    runtime_sources: list[dict | str] | None = None
     engine_timeout_seconds: float = 1800
     polystrata_model: str | None = None
     polystrata_backend: str | None = None

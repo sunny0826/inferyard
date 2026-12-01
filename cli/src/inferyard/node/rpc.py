@@ -439,6 +439,7 @@ class NodeRPC:
             runtime_profile=params.get("runtime_profile"),
             runtime_source_url=params.get("runtime_source_url"),
             runtime_expected_sha256=params.get("runtime_expected_sha256"),
+            runtime_sources=params.get("runtime_sources"),
             engine_timeout_seconds=float(params.get("timeout_seconds", 1800)),
             progress_stream=progress_stream,
             resume_transfer=params.get("resume") is True,

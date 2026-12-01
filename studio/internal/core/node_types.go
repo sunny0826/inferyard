@@ -80,29 +80,36 @@ type RemoteDownloadTask struct {
 	FinishedAt      *string   `json:"finished_at,omitempty"`
 }
 
+type NodeRuntimeArchive struct {
+	SourceURL      string `json:"source_url"`
+	ExpectedSHA256 string `json:"expected_sha256,omitempty"`
+	Bytes          int64  `json:"bytes,omitempty"`
+}
+
 type NodeDownloadStartRequest struct {
-	Kind                  string   `json:"kind"` // "model" | "engine"
-	Title                 string   `json:"title"`
-	Format                string   `json:"format,omitempty"`
-	Source                string   `json:"source,omitempty"` // "huggingface" | "modelscope" | "github"
-	SourceURL             string   `json:"source_url,omitempty"`
-	OutName               string   `json:"out_name,omitempty"`
-	TotalBytes            int64    `json:"total_bytes,omitempty"`
-	Resume                bool     `json:"resume,omitempty"`
-	Family                string   `json:"family,omitempty"`
-	ReleaseID             string   `json:"release_id,omitempty"`
-	BuildID               string   `json:"build_id,omitempty"`
-	TargetPlatform        string   `json:"target_platform,omitempty"`
-	InstallMode           string   `json:"install_mode,omitempty"`
-	ExpectedSHA256        string   `json:"expected_sha256,omitempty"`
-	RuntimeProfile        string   `json:"runtime_profile,omitempty"`
-	RuntimeSourceURL      string   `json:"runtime_source_url,omitempty"`
-	RuntimeExpectedSHA256 string   `json:"runtime_expected_sha256,omitempty"`
-	Python                string   `json:"python,omitempty"`
-	Packages              []string `json:"packages,omitempty"`
-	WheelURLs             []string `json:"wheel_urls,omitempty"`
-	Upgrade               bool     `json:"upgrade,omitempty"`
-	ReplacePath           string   `json:"replace_path,omitempty"`
+	Kind                  string               `json:"kind"` // "model" | "engine"
+	Title                 string               `json:"title"`
+	Format                string               `json:"format,omitempty"`
+	Source                string               `json:"source,omitempty"` // "huggingface" | "modelscope" | "github"
+	SourceURL             string               `json:"source_url,omitempty"`
+	OutName               string               `json:"out_name,omitempty"`
+	TotalBytes            int64                `json:"total_bytes,omitempty"`
+	Resume                bool                 `json:"resume,omitempty"`
+	Family                string               `json:"family,omitempty"`
+	ReleaseID             string               `json:"release_id,omitempty"`
+	BuildID               string               `json:"build_id,omitempty"`
+	TargetPlatform        string               `json:"target_platform,omitempty"`
+	InstallMode           string               `json:"install_mode,omitempty"`
+	ExpectedSHA256        string               `json:"expected_sha256,omitempty"`
+	RuntimeProfile        string               `json:"runtime_profile,omitempty"`
+	RuntimeSourceURL      string               `json:"runtime_source_url,omitempty"`
+	RuntimeExpectedSHA256 string               `json:"runtime_expected_sha256,omitempty"`
+	RuntimeSources        []NodeRuntimeArchive `json:"runtime_sources,omitempty"`
+	Python                string               `json:"python,omitempty"`
+	Packages              []string             `json:"packages,omitempty"`
+	WheelURLs             []string             `json:"wheel_urls,omitempty"`
+	Upgrade               bool                 `json:"upgrade,omitempty"`
+	ReplacePath           string               `json:"replace_path,omitempty"`
 }
 
 type RemoteNodeJob struct {

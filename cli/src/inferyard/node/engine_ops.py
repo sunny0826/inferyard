@@ -15,7 +15,8 @@ from inferyard.errors import PreflightError
 from inferyard.node.workspace_root import replace_target_workspace
 from inferyard.platforms.asset_cleanup import SEALED_EVIDENCE_MARKERS
 from inferyard.platforms.identity import process_start_ticks
-from inferyard.provisioning.preparation_io import linked
+from inferyard.provisioning.linux_cuda_runtime import normalize_runtime_specs
+from inferyard.provisioning.preparation_io import PreparationError, linked
 
 
 def find_uv() -> str | None:
@@ -314,6 +315,35 @@ def _receipt_matches_request(doc: dict[str, Any], params: dict) -> bool:
     return True
 
 
+def _prepared_runtimes_match(doc: dict[str, Any], source_url: str, params: dict) -> bool:
+    try:
+        specs = normalize_runtime_specs(
+            source_url,
+            runtime_profile=params.get("runtime_profile"),
+            runtime_url=params.get("runtime_source_url"),
+            runtime_expected_sha256=params.get("runtime_expected_sha256"),
+            runtime_sources=params.get("runtime_sources"),
+        )
+    except PreparationError:
+        return False
+    if not specs:
+        return True
+    recorded = doc.get("runtime_archives")
+    if not isinstance(recorded, list) or len(recorded) < len(specs):
+        return False
+    for spec in specs:
+        req_url = spec.source.url
+        req_sha = (spec.expected_sha256 or "").lower()
+        if not any(
+            isinstance(rec, dict)
+            and str(rec.get("source_url") or "").strip() == req_url
+            and (not req_sha or str(rec.get("sha256") or "").strip().lower() == req_sha)
+            for rec in recorded
+        ):
+            return False
+    return True
+
+
 def can_reuse_prepared_upgrade_dest(
     destination: Path, expected_family: str, params: dict
 ) -> bool:
@@ -323,17 +353,16 @@ def can_reuse_prepared_upgrade_dest(
     if read_managed_engine_family(destination) != expected_family:
         return False
     dest_real = destination.resolve(strict=True)
-    wants_runtime = bool(
-        str(params.get("runtime_profile") or "").strip()
-        or str(params.get("runtime_source_url") or "").strip()
-        or str(params.get("runtime_expected_sha256") or "").strip()
-    )
-    if not wants_runtime and (doc := _read_json_dict(destination / "engine-prepare.json")) is not None:
+    wants_profile = bool(str(params.get("runtime_profile") or "").strip())
+    if not wants_profile and (doc := _read_json_dict(destination / "engine-prepare.json")) is not None:
         req_url = str(params.get("source_url") or "").strip()
-        if req_url and str(doc.get("source_url") or "").strip() != req_url:
+        doc_url = str(doc.get("source_url") or "").strip()
+        if req_url and doc_url != req_url:
             return False
         req_sha = str(params.get("expected_sha256") or "").strip().lower()
         if req_sha and str(doc.get("sha256") or "").strip().lower() != req_sha:
+            return False
+        if not _prepared_runtimes_match(doc, req_url or doc_url, params):
             return False
         exe_raw = doc.get("engine")
         return isinstance(exe_raw, str) and bool(exe_raw.strip()) and _is_usable_binary(

@@ -130,7 +130,7 @@ func engineReadableName(enginePath, folder, sourceURL string) string {
 		return ""
 	}
 	bin := filepath.Base(enginePath)
-	if strings.EqualFold(mode, "cuda") || (inCatalog && entry.RuntimeURL != "") {
+	if strings.EqualFold(mode, "cuda") || (inCatalog && len(entry.AllRuntimeArchives()) > 0) {
 		return prefix + " · CUDA · " + bin
 	}
 	return prefix + " · " + bin

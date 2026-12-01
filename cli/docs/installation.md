@@ -56,7 +56,7 @@ inferyard model acquire \
   --proxy-origin http://127.0.0.1:7890
 ```
 
-如需私有仓库鉴权，通过 `--token-env ENV_VAR_NAME` 仅传入环境变量名。下载固定版本引擎归档可使用 `inferyard engine acquire` / `inferyard engine prepare`（同样支持 `--proxy-origin`、`--resume`、`--progress-stream`）。未显式传入 `--proxy-origin` 时会自动识别环境变量或 Windows 系统代理，并在服务端支持字节范围请求时自动启用 `Range` 并发分片下载。
+如需私有仓库鉴权，通过 `--token-env ENV_VAR_NAME` 仅传入环境变量名。下载固定版本引擎归档可使用 `inferyard engine acquire` / `inferyard engine prepare`（同样支持 `--proxy-origin`、`--resume`、`--progress-stream`）。其中 `inferyard engine prepare` 支持重复传入 `--runtime-source`（及按顺序一一对应的 `--runtime-expected-sha256`）将多份运行时归档中的共享库提取至引擎同级目录；针对固定版本 Linux Prism CUDA 12.8 归档，省略 `--runtime-source` 时会自动绑定固定版本与 SHA256 的 `cudart` + `cuBLAS` 运行时包（Windows `--profile` 模式仍仅接受单份运行时归档）。未显式传入 `--proxy-origin` 时会自动识别环境变量或 Windows 系统代理，并在服务端支持字节范围请求时自动启用 `Range` 并发分片下载。
 
 ### 自动准备本地 PolyStrata（推荐）
 

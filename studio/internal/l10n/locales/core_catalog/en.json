@@ -1,4 +1,5 @@
 {
+  "core.catalog.engine.linux_cuda.note": "Includes the engine and CUDA 12.8 runtime libraries, automatically verified and unpacked alongside llama-server.",
   "core.catalog.engine.win_cuda.note": "Includes the engine and CUDA 12.4 runtime archive, automatically verified and prepared after download.",
   "core.catalog.model.bonsai_2_5_27b_pq2.title": "Ternary-Bonsai-2.5-27B-PQ2_0 (GGUF)",
   "core.catalog.model.bonsai_2_5_27b_ptq1.title": "Ternary-Bonsai-2.5-27B-PTQ1_0 (GGUF)",
@@ -13,6 +14,8 @@
   "core.catalog.reason.lmstudio_manual": "Install LM Studio and load a model separately, then register installation.json in Settings to connect to the running service.",
   "core.catalog.reason.polystrata_managed": "Automated local setup via inferyard engine prepare-polystrata.",
   "core.catalog.reason.python_wheel_venv": "Install the Python wheel in a dedicated virtual environment, then register installation.json in Settings.",
+  "core.catalog.runtime.linux_cuda_cublas.title": "CUDA Runtime · Linux cuBLAS 12.8 x64",
+  "core.catalog.runtime.linux_cuda_cudart.title": "CUDA Runtime · Linux cudart 12.8 x64",
   "core.catalog.runtime.win_cuda.title": "CUDA Runtime · Windows CUDA 12.4 x64",
   "core.engine_catalog.acquire.direct": "In-App Download",
   "core.engine_catalog.acquire.external_page": "Official Download",
@@ -35,6 +38,7 @@
   "core.engine_catalog.note.download_extract_register": "Download, extract, and register the local engine.",
   "core.engine_catalog.note.gpu_archive_register": "Download the archive matching your GPU, then register the local engine.",
   "core.engine_catalog.note.homebrew_or_release_register": "Install via Homebrew or the release page, then register the local engine.",
+  "core.engine_catalog.note.llama_linux_cuda": "Includes llama-server and CUDA 12.8 runtime libraries (cudart + cuBLAS).",
   "core.engine_catalog.note.llama_win_cuda": "Includes llama-server and CUDA 12.4 runtime.",
   "core.engine_catalog.note.lmstudio_register": "Install the desktop app, enable the lms CLI, then register the local engine.",
   "core.engine_catalog.note.polystrata_linux": "Requires python3-venv and matching GPU drivers.",

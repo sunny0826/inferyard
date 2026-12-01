@@ -405,11 +405,11 @@ func enginePrepareArgs(sourceURL, outDir string, resume bool) []string {
 		if entry.Profile != "" {
 			args = append(args, "--profile", entry.Profile)
 		}
-		if entry.RuntimeURL != "" {
-			args = append(args, "--runtime-source", entry.RuntimeURL)
-		}
-		if entry.RuntimeSHA256 != "" {
-			args = append(args, "--runtime-expected-sha256", entry.RuntimeSHA256)
+		for _, rt := range entry.AllRuntimeArchives() {
+			args = append(args, "--runtime-source", rt.URL)
+			if rt.SHA256 != "" {
+				args = append(args, "--runtime-expected-sha256", rt.SHA256)
+			}
 		}
 	}
 	args = append(args, "--progress-stream")
