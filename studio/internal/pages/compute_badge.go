@@ -105,3 +105,21 @@ func reportSummaryBackends(report core.ReportSummary) []string {
 	}
 	return out
 }
+
+func (s *viewState) speedTaskBackend(r *speedTask) string {
+	if r == nil {
+		return ""
+	}
+	if r.backend != "" {
+		return r.backend
+	}
+	if r.selectionEngine != "" {
+		if b := s.engineComputeBackendByName(r.selectionEngine); b != "" {
+			return b
+		}
+	}
+	if r.engine != "" {
+		return s.engineComputeBackendByName(r.engine)
+	}
+	return ""
+}

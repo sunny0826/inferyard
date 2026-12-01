@@ -35,3 +35,13 @@ def compute_backend_label(raw: object) -> str:
         if token in value:
             return label
     return str(raw).strip()
+
+
+def backend_from_loaded_config(loaded: object) -> str:
+    cfg = getattr(loaded, "config", None)
+    if hasattr(cfg, "to_dict"):
+        cfg = cfg.to_dict()
+    engine = cfg.get("engine") if isinstance(cfg, dict) else None
+    if not isinstance(engine, dict):
+        return ""
+    return str(engine.get("backend") or "").strip()

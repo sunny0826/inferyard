@@ -290,24 +290,6 @@ func speedStageStateKind(stage speedStage) stateKind {
 	}
 }
 
-func (s *viewState) speedTaskBackend(r *speedTask) string {
-	if r == nil {
-		return ""
-	}
-	if r.backend != "" {
-		return r.backend
-	}
-	if r.selectionEngine != "" {
-		if b := s.engineComputeBackendByName(r.selectionEngine); b != "" {
-			return b
-		}
-	}
-	if r.engine != "" {
-		return s.engineComputeBackendByName(r.engine)
-	}
-	return ""
-}
-
 func (s *viewState) speedTaskView(c *ui.Context) {
 	t := tokens(c)
 	r := s.speed.current

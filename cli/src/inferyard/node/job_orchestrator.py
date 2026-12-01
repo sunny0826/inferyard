@@ -14,15 +14,12 @@ from inferyard.application import community, engine_detect
 from inferyard.application.types import CommandRequest
 from inferyard.config.loader import load_config
 from inferyard.config.local_engines.inspection import describe as describe_candidate
+from inferyard.contracts.compute_backend import backend_from_loaded_config
 from inferyard.contracts.node_protocol import CANCEL_MARKER_FILENAME, EVENT_JOB_PROGRESS
+from inferyard.node import service_probe
 from inferyard.node.job_live_tail import LiveRunTailer, append_rolling_resources
 from inferyard.node.report_export import export_report, iter_job_run_dirs
 from inferyard.node.run_exclusivity import start_watch as start_exclusivity_watch
-from inferyard.node.service_probe import (
-    allocate_port,
-    find_binary_runtime_receipt,
-    resolve_engine_dir_binary,
-)
 from inferyard.platforms.identity import process_start_ticks
 from inferyard.provisioning.runtime_profiles import load_profile
 
@@ -137,11 +134,11 @@ def _resolve_installation_for_candidate(spec: dict, ops_dir: Path) -> tuple[Path
     if receipt_raw:
         exe_path = _exe_from_receipt(Path(receipt_raw))
     elif eng_path.is_dir():
-        exe_path = resolve_engine_dir_binary(eng_path)
+        exe_path = service_probe.resolve_engine_dir_binary(eng_path)
     elif eng_path.is_file():
         if eng_path.name == "runtime-receipt.json":
             exe_path = _exe_from_receipt(eng_path)
-        elif (found_rec := find_binary_runtime_receipt(eng_path)) is not None:
+        elif (found_rec := service_probe.find_binary_runtime_receipt(eng_path)) is not None:
             exe_path = _exe_from_receipt(found_rec)
         else:
             exe_path = eng_path.resolve(strict=True)
@@ -179,7 +176,7 @@ def _prepare_candidates_sync(
             raise RuntimeError("invalid_reused_service_endpoint")
         server_pid = int(reused_ep["server_pid"])
     else:
-        port = allocate_port()
+        port = service_probe.allocate_port()
         server_pid = None
 
     mode = spec["reasoning_mode"]
@@ -346,19 +343,8 @@ async def run_candidate_job(
                     )
                 bound_toml = bound_dir / "config.toml"
                 loaded = await asyncio.to_thread(load_config, bound_toml)
-                loaded_cfg = getattr(loaded, "config", None)
-                if hasattr(loaded_cfg, "to_dict"):
-                    loaded_cfg = loaded_cfg.to_dict()
-                engine_cfg = loaded_cfg.get("engine") if isinstance(loaded_cfg, dict) else None
-                actual_backend = (
-                    str(engine_cfg.get("backend") or "").strip()
-                    if isinstance(engine_cfg, dict)
-                    else ""
-                )
-                stage_extra: dict[str, object] = {"config_path": str(bound_toml)}
-                if actual_backend:
-                    stage_extra["backend"] = actual_backend
-                await set_stage("", **stage_extra)
+                b = backend_from_loaded_config(loaded)
+                await set_stage("", config_path=str(bound_toml), **({"backend": b} if b else {}))
 
                 tailer_holder: dict[str, LiveRunTailer | None] = {"tailer": None}
                 stop_tail = asyncio.Event()
