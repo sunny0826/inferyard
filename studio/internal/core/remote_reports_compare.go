@@ -64,7 +64,7 @@ func metricsForReportRun(run ReportRun) ReportCompareMetrics {
 		metrics.Rate = &rate
 	}
 	if run.Dashboard.Throughput != nil {
-		metrics.DecodeTokensPerSecond = run.Dashboard.Throughput.OutputTokensPerSecond
+		metrics.DecodeTokensPerSecond = run.Dashboard.Throughput.DecodeTokensPerSecond
 		metrics.OutputTokensPerSecond = run.Dashboard.Throughput.OutputTokensPerSecond
 	}
 	return metrics
@@ -247,12 +247,29 @@ func (s *Service) CompareReports(leftRef, rightRef string) (*ReportComparison, *
 				pair.Model = runs.right.Model
 			}
 		}
-		if pair.Left != nil && pair.Right != nil && pair.Left.DecodeTokensPerSecond != nil && pair.Right.DecodeTokensPerSecond != nil && *pair.Left.DecodeTokensPerSecond > 0 {
-			ratio := *pair.Right.DecodeTokensPerSecond / *pair.Left.DecodeTokensPerSecond
-			pair.SpeedupRatio = &ratio
-		}
+		pair.SpeedupRatio = speedupRatio(pair.Left, pair.Right)
 		comparison.Runs = append(comparison.Runs, pair)
 		comparison.Cases = append(comparison.Cases, compareReportCases(runs.left, runs.right)...)
 	}
 	return comparison, nil
+}
+
+// speedupRatio compares decode speed when both sides report it, else output throughput; never mixed.
+func speedupRatio(left, right *ReportCompareMetrics) *float64 {
+	if left == nil || right == nil {
+		return nil
+	}
+	for _, pick := range []func(*ReportCompareMetrics) *float64{
+		func(m *ReportCompareMetrics) *float64 { return m.DecodeTokensPerSecond },
+		func(m *ReportCompareMetrics) *float64 { return m.OutputTokensPerSecond },
+	} {
+		if l, r := pick(left), pick(right); l != nil && r != nil {
+			if *l <= 0 {
+				return nil
+			}
+			ratio := *r / *l
+			return &ratio
+		}
+	}
+	return nil
 }

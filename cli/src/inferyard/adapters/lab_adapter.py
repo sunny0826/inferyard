@@ -8,6 +8,7 @@ import uuid
 import httpx
 
 from inferyard.adapters.lab_generation import GenerationDecoder
+from inferyard.contracts.engine_timing import capture_timings
 from inferyard.contracts.lab_observation import is_idle, parse_cancel
 from inferyard.contracts.lab_observation_json import LabProtocolError
 from inferyard.adapters.lab_parameters import LabParameters
@@ -23,6 +24,8 @@ class LabAdapter(LabParameters, NativeObservation, LabTransport):
     halt_on_failed = True
     idle_source = "/lab/v1/lifecycle"
     engine_id = None
+    # Set to an engine timing definition to record the final engine `timings` of each request.
+    timing_definition = None
 
     def __init__(self, origin, *, secret=None, transport=None):
         self.origin, _, _ = resolve_loopback_origin(origin)
@@ -255,6 +258,17 @@ class LabAdapter(LabParameters, NativeObservation, LabTransport):
                         sync(now)
                     wire(b"", now, final=True)
                     sync(now, final=True)
+                    timings = getattr(decoder, "timings", None)
+                    if self.capture_arrivals and self.timing_definition and timings is not None:
+                        safe_emit(
+                            "engine_timings",
+                            capture_timings(
+                                timings,
+                                final=state.finish_reason is not None,
+                                definition=self.timing_definition,
+                            ),
+                            now,
+                        )
                     if time.monotonic() >= deadline:
                         raise TimeoutError
                     state.done = True

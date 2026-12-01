@@ -21,14 +21,26 @@ func validateStudioThroughput(raw json.RawMessage) error {
 	if err != nil {
 		return err
 	}
-	if err := studioClosed(throughput, "requests_per_second", "requests_per_second_reason", "output_tokens_per_second", "output_tokens_per_second_reason", "goodput_per_second", "goodput_per_second_reason"); err != nil {
+	required := []string{"requests_per_second", "requests_per_second_reason", "output_tokens_per_second", "output_tokens_per_second_reason", "goodput_per_second", "goodput_per_second_reason"}
+	// Decode speed is optional so reports from older nodes still import.
+	decode := []string{"decode_tokens_per_second", "decode_tokens_per_second_reason"}
+	if err := studioClosedOptional(throughput, required, decode); err != nil {
 		return err
 	}
-	for _, pair := range [][2]string{
+	pairs := [][2]string{
 		{"requests_per_second", "requests_per_second_reason"},
 		{"output_tokens_per_second", "output_tokens_per_second_reason"},
 		{"goodput_per_second", "goodput_per_second_reason"},
-	} {
+	}
+	_, hasValue := throughput[decode[0]]
+	_, hasReason := throughput[decode[1]]
+	if hasValue != hasReason {
+		return errors.New("studio report decode speed and reason must appear together")
+	}
+	if hasValue {
+		pairs = append(pairs, [2]string{decode[0], decode[1]})
+	}
+	for _, pair := range pairs {
 		value, err := studioNullableNumber(throughput[pair[0]])
 		if err != nil {
 			return err

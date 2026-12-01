@@ -233,7 +233,7 @@ def validate_semantics(kind, data):
                 from inferyard.contracts.engine_timing import capture_timings
 
                 raw = data["data"]
-                expected = capture_timings(raw, final=raw["final"])
+                expected = capture_timings(raw, final=raw["final"], definition=raw["definition"])
                 expected["speculative"] = raw["speculative"]
                 if raw != expected:
                     raise ContractError(

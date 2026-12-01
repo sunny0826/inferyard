@@ -474,6 +474,28 @@
                         "type": "null"
                       }
                     ]
+                  },
+                  "decode_tokens_per_second": {
+                    "anyOf": [
+                      {
+                        "type": "number",
+                        "minimum": 0
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "decode_tokens_per_second_reason": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   }
                 },
                 "required": [
@@ -484,7 +506,15 @@
                   "goodput_per_second",
                   "goodput_per_second_reason"
                 ],
-                "additionalProperties": false
+                "additionalProperties": false,
+                "dependentRequired": {
+                  "decode_tokens_per_second": [
+                    "decode_tokens_per_second_reason"
+                  ],
+                  "decode_tokens_per_second_reason": [
+                    "decode_tokens_per_second"
+                  ]
+                }
               },
               "output_block_intervals": {
                 "type": "object",

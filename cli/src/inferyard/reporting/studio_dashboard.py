@@ -1,5 +1,7 @@
 """Dashboard cards for Studio; raw denominators and sample scopes stay intact."""
 
+from collections import Counter
+
 from inferyard.analysis.performance import distribution, request_timing
 
 type JsonScalar = str | int | float | bool | None
@@ -51,6 +53,18 @@ def _latency(requests):
     }
 
 
+def _decode(requests):
+    """Median engine-reported decode rate (L07) across completed requests."""
+    rates = [
+        request_timing(row)["L07"] for row in requests if row["execution_state"] == "completed"
+    ]
+    values = [rate["value"] for rate in rates if rate["value"] is not None]
+    if values:
+        return distribution(values)["p50"], None
+    reasons = Counter(rate["reason"] for rate in rates if rate["reason"])
+    return None, reasons.most_common(1)[0][0] if reasons else "no_completed_requests"
+
+
 def _memory(memory, metric):
     sources = memory[metric]
     values = [value for value in sources.values() if value is not None]
@@ -76,7 +90,7 @@ def _observation(
     )
 
 
-def _throughput(summary: JsonObject) -> JsonObject:
+def _throughput(summary: JsonObject, requests) -> JsonObject:
     rows = {}
     for code, statistic, key in (
         ("N01", "requests_per_second", "requests_per_second"),
@@ -88,6 +102,7 @@ def _throughput(summary: JsonObject) -> JsonObject:
         rows[key + "_reason"] = (
             metric["missing_reason"] if metric is not None else "observation_missing"
         )
+    rows["decode_tokens_per_second"], rows["decode_tokens_per_second_reason"] = _decode(requests)
     return rows
 
 
@@ -158,6 +173,6 @@ def dashboard_view(data: JsonObject, memory: JsonObject) -> JsonObject:
         "sampled_peak_rss_reason": peak_reason,
         "sampled_minimum_available_bytes": available,
         "minimum_available_reason": available_reason,
-        "throughput": _throughput(data["summary"]),
+        "throughput": _throughput(data["summary"], data["requests"]),
         "output_block_intervals": _output_intervals(data["summary"]),
     }

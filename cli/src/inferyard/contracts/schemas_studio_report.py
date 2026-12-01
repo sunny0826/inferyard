@@ -74,8 +74,23 @@ THROUGHPUT = obj(
         "output_tokens_per_second_reason": nullable(LABEL),
         "goodput_per_second": nullable(NONNEGATIVE),
         "goodput_per_second_reason": nullable(LABEL),
-    }
+        "decode_tokens_per_second": nullable(NONNEGATIVE),
+        "decode_tokens_per_second_reason": nullable(LABEL),
+    },
+    # Decode speed is optional so reports from older nodes still import.
+    [
+        "requests_per_second",
+        "requests_per_second_reason",
+        "output_tokens_per_second",
+        "output_tokens_per_second_reason",
+        "goodput_per_second",
+        "goodput_per_second_reason",
+    ],
 )
+THROUGHPUT["dependentRequired"] = {
+    "decode_tokens_per_second": ["decode_tokens_per_second_reason"],
+    "decode_tokens_per_second_reason": ["decode_tokens_per_second"],
+}
 OUTPUT_BLOCK_INTERVALS = obj(
     {
         "interval_count": NAT,
@@ -217,7 +232,10 @@ def _validate_throughput(dashboard: JsonObject, path: str) -> None:
         ("requests_per_second", "requests_per_second_reason"),
         ("output_tokens_per_second", "output_tokens_per_second_reason"),
         ("goodput_per_second", "goodput_per_second_reason"),
+        ("decode_tokens_per_second", "decode_tokens_per_second_reason"),
     ):
+        if value_key not in throughput:  # the schema keeps optional pairs together
+            continue
         if (throughput[value_key] is None) != (throughput[reason_key] is not None):
             raise ContractError(
                 f"{path}.throughput.{reason_key}",

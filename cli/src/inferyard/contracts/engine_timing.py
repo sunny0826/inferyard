@@ -8,11 +8,16 @@ sampling (reasoning and special/stop tokens), not just visible answer text.
 import math
 
 DEFINITION = "prism.adfffbe41.timings.v1"
+# llama-server's streamed `timings` read with the same counts and formulas, for any llama.cpp
+# build. Only L06/L07 accept it without a verified build; cache and context-speed analyses
+# keep requiring the calibrated Prism definition.
+SERVER_DEFINITION = "llama_cpp.server.timings.v1"
+DEFINITIONS = (DEFINITION, SERVER_DEFINITION)
 COUNTS = ("cache_n", "prompt_n", "predicted_n")
 DURATIONS = ("prompt_ms", "predicted_ms")
 
 
-def capture_timings(raw, *, final):
+def capture_timings(raw, *, final, definition=DEFINITION):
     values = {key: None for key in (*COUNTS, *DURATIONS)}
     valid = type(raw) is dict
     if valid:
@@ -24,7 +29,7 @@ def capture_timings(raw, *, final):
     if valid:
         values = {key: raw[key] for key in values}
     return {
-        "definition": DEFINITION,
+        "definition": definition,
         "final": bool(final),
         "speculative": type(raw) is dict and any(k in raw for k in ("draft_n", "draft_n_accepted")),
         "missing_reason": None if valid else "invalid_engine_timings",
@@ -35,18 +40,19 @@ def capture_timings(raw, *, final):
 def engine_rates(row):
     records = row.get("engine_timings", [])
     final = [r for r in records if r["final"]]
+    server = len(final) == 1 and final[0]["definition"] == SERVER_DEFINITION
     reason = None
     if row.get("execution_state") != "completed":
         reason = "request_not_completed"
     elif not records:
         reason = "evidence_missing"
-    elif not row.get("engine_build_verified", False):
+    elif not server and not row.get("engine_build_verified", False):
         reason = "engine_build_unverified"
     elif len(final) != 1:
         reason = "final_engine_timings_missing" if not final else "ambiguous_engine_timings"
     else:
         record = final[0]
-        if record["definition"] != DEFINITION:
+        if record["definition"] not in DEFINITIONS:
             reason = "engine_timing_definition_unknown"
         elif record["missing_reason"]:
             reason = record["missing_reason"]
@@ -74,7 +80,7 @@ def engine_rates(row):
             "value": count / seconds if missing is None else None,
             "unit": "token/s",
             "reason": missing,
-            "source": DEFINITION,
+            "source": final[0]["definition"] if len(final) == 1 else DEFINITION,
             "processed_tokens": count,
             "duration_seconds": seconds,
             "cache_tokens": final[0]["cache_n"] if len(final) == 1 else None,
