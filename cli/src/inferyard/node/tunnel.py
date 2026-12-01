@@ -7,6 +7,7 @@ from pathlib import Path
 
 from inferyard.contracts.node_protocol import MAX_CONTROL_LINE_BYTES, format_tunnel_handshake
 from inferyard.node.join import parse_hub
+from inferyard.node.run_exclusivity import tunnel_stream
 from inferyard.node.tls import control_context
 
 
@@ -58,12 +59,13 @@ async def open_tunnel(
         await local_writer.wait_closed()
         raise
     try:
-        hub_writer.write(handshake.encode("ascii"))
-        await hub_writer.drain()
-        await asyncio.gather(
-            _pump(local_reader, hub_writer),
-            _pump(hub_reader, local_writer),
-        )
+        with tunnel_stream(target_port):
+            hub_writer.write(handshake.encode("ascii"))
+            await hub_writer.drain()
+            await asyncio.gather(
+                _pump(local_reader, hub_writer),
+                _pump(hub_reader, local_writer),
+            )
     finally:
         for writer in (local_writer, hub_writer):
             writer.close()

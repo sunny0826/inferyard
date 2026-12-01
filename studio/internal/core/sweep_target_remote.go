@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 )
@@ -40,10 +41,13 @@ func (t remoteSweepTarget) PlanItems(base StandaloneStartRequest, axes []SweepAx
 	return plan.Items, apiErr
 }
 
-// StartService returns no command: the node does not report the argv it launched.
+// StartService returns the argv the node reports it launched; older nodes report none.
 func (t remoteSweepTarget) StartService(ctx context.Context, sweepID string, req StandaloneStartRequest) (EngineState, []string, *ApiError) {
 	st, apiErr := t.s.startRemoteService(withSweepCaller(ctx, sweepID), t.nodeID, req, false)
-	return st, nil, apiErr
+	if apiErr != nil || len(st.Command) == 0 || validateEngineArgsCredentials(st.Command) != nil {
+		return st, nil, apiErr
+	}
+	return st, slices.Clone(st.Command), nil
 }
 
 func findRemoteService(snap NodeSnapshot, serviceID string) (EngineState, bool) {

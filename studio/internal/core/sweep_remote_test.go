@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"testing"
 	"time"
 
@@ -96,7 +97,8 @@ func remoteSweepPeer(t *testing.T) (*mockNodePeer, *mockRemoteHub) {
 	}
 	peer.responses[remote.MethodNodeDeviceCheck] = map[string]any{"snapshot": map[string]any{
 		"hardware": map[string]any{"memory_total_bytes": int64(64 << 30), "memory_available_bytes": int64(60 << 30)}}}
-	peer.responses[remote.MethodServiceStart] = map[string]any{"service_id": "svc-remote", "state": "running", "endpoint": "http://10.0.0.2:8080"}
+	peer.responses[remote.MethodServiceStart] = map[string]any{"service_id": "svc-remote", "state": "running", "endpoint": "http://10.0.0.2:8080",
+		"command": []string{"/srv/engines/llama/llama-server", "-m", "/srv/models/Qwen3-8B.gguf", "-t", "8"}}
 	peer.responses[remote.MethodServiceStop] = map[string]any{"service_id": "svc-remote", "state": "stopped"}
 	peer.responses[remote.MethodJobStart] = map[string]any{"job_id": "job-1", "task_id": "job-1", "kind": "run", "state": "starting",
 		"created_at": "2026-12-01T00:00:00Z"}
@@ -114,7 +116,7 @@ func TestRemoteSweepRunsOnPairedNodeWithoutTouchingPresets(t *testing.T) {
 				time.Sleep(50 * time.Millisecond)
 				done, _ := json.Marshal(map[string]any{"job_id": "job-1", "task_id": "job-1", "kind": "run", "state": "done",
 					"run_id": "run-remote-1", "run_path": "/srv/runs/run-remote-1", "remote_report_id": "rep-1",
-					"code": 0, "result": map[string]any{"status": "complete", "completeness": "complete"}, "exclusivity": "exclusive",
+					"code": 0, "result": map[string]any{"status": "complete", "completeness": "complete"}, "exclusivity": "external",
 					"created_at": "2026-12-01T00:00:00Z", "finished_at": "2026-12-01T00:01:00Z"})
 				hub.events <- remote.HubEvent{Type: remote.HubEventPeerEvent, NodeID: "gpu", EventName: remote.EventJobUpdated, Payload: done}
 			}()
@@ -144,6 +146,9 @@ func TestRemoteSweepRunsOnPairedNodeWithoutTouchingPresets(t *testing.T) {
 	it := got.Items[0]
 	if got.NodeID != "gpu" || got.State != SweepStateCompleted || it.Status != SweepItemDone || it.Metrics == nil {
 		t.Fatalf("remote batch %+v item %+v err %+v", got.State, it, it.Error)
+	}
+	if !slices.Equal(it.Command, []string{"/srv/engines/llama/llama-server", "-m", "/srv/models/Qwen3-8B.gguf", "-t", "8"}) || it.Exclusivity != ExclusivityExternal {
+		t.Fatalf("remote item command %q exclusivity %q", it.Command, it.Exclusivity)
 	}
 	if it.ReportPath != RemoteReportReference("gpu", "rep-1") || got.Hardware.OS != "linux" || got.Hardware.EngineVersion != "b8500" {
 		t.Fatalf("report %q hardware %+v", it.ReportPath, got.Hardware)

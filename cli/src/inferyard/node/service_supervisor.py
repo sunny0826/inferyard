@@ -21,7 +21,7 @@ from inferyard.node.service_probe import (
     log_lines, log_tail, prepare_service_plan, probe_served_model_once,
     sample_process_tree_memory, sanitize_extra_args, terminate_tree, wait_for_service_ready,
 )
-from inferyard.platforms.identity import process_start_ticks
+from inferyard.platforms.identity import process_start_ticks, sanitized_arguments
 
 _SERVICE_ID = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 
@@ -276,7 +276,8 @@ class ServiceSupervisor:
             "family": plan.get("family") or engine, "adapter": plan.get("adapter"),
             "context_size": plan.get("context_size") or params.get("context_size"),
             "lan_access": lan_access, "gpu_layers": gpu_layers, "threads": threads,
-            "extra_args": list(extra_args), "ready_timeout": timeout_sec,
+            "extra_args": list(extra_args), "command": sanitized_arguments(argv),
+            "ready_timeout": timeout_sec,
             "served_model": "", "memory_bytes": None, "exit_code": None,
             "crashed": False, "forced_termination_reason": None,
         }

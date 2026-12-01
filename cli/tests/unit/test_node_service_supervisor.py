@@ -116,6 +116,7 @@ def test_managed_port_ready_probe_and_stop_identity(tmp_path):
             }
         )
         assert record["status"] == "starting"
+        assert record["command"] == [sys.executable, "-c", _FAKE_SERVER_CODE, str(port)]
         assert not supervisor.allows_port(port, "managed")
         for _ in range(100):
             if supervisor._record("managed")["status"] == "running":

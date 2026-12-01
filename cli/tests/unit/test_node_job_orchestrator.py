@@ -310,6 +310,7 @@ async def _run_candidate_orchestrator_check(tmp_path: Path) -> None:
         final = runner.progress("job-cand-1")
         assert final["state"] == "done", final
         assert final["remote_report_id"] == "report-job-cand-1"
+        assert final["exclusivity"] == "exclusive"
         assert supervisor.stopped_ids == ["temp-svc-1"]
         assert any(name == EVENT_JOB_PROGRESS for name, _ in emitted)
         assert any(
