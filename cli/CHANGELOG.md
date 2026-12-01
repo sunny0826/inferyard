@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.0.31
+
+- feat(studio): rank Config Sweep by decode speed when every run reports it (#346)
+- feat(cli,studio): record llama.cpp decode speed for local runs and report it to Studio (#344)
+- test(studio): install mock beforeCall once before service start to avoid data race
+- test(studio): harden deterministic gates for reconnect, list fetch, and shutdown
+- fix(studio): coordinate reconnect sync with download completion gating
+- fix(studio): require applied asset scan seq and batch reconnect done sync
+- fix(studio): gate done state across cancel RPC and download list syncs
+- fix(studio): refresh remote node assets before marking download done
+- fix(cli): resolve Windows PolyStrata tokenizer, CUDA DLLs, and service reuse CWD (#343)
+- test(mlx): verify cross-thread GenerationQueue execution and legacy stream fallback (#342)
+- fix(cli,studio): stop one crashed sweep item from failing the rest of the batch (#341)
+- fix(studio): polish benchmarks list sweep folding, remote titles, and live state (#340)
+- feat(studio): refine entrance motion across overlays, layers, and layout changes (#339)
+
 ## 0.0.30
 
 - fix(cli,studio): use the GPU for remote llama.cpp services and budget sweeps against host RAM (#337)
