@@ -1,8 +1,9 @@
-"""System HTTP(S) proxy auto-detection with WinINET parsing and loopback liveness check."""
+"""System HTTP(S) proxy auto-detection, NO_PROXY mounts, and subprocess env helpers."""
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, MutableMapping
+import ipaddress
 import os
 import socket
 from urllib.parse import urlsplit
@@ -18,6 +19,7 @@ _ENV_PROXY_KEYS = (
     "ALL_PROXY",
     "all_proxy",
 )
+_PROXY_ENV_NAMES_LOWER = frozenset({"http_proxy", "https_proxy", "all_proxy"})
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
 
@@ -69,16 +71,14 @@ def parse_windows_proxy_server(
     return normalize_candidate_proxy_origin(chosen, validator)
 
 
-def read_windows_registry_proxy(
-    validator: Callable[[str | None], str | None],
-) -> str | None:
-    """Read enabled WinINET user proxy from Windows Registry when running on Windows."""
+def _query_windows_internet_settings() -> tuple[bool, str | None, str | None]:
+    """Return (enabled, proxy_server, proxy_override) from HKCU Internet Settings."""
     if os.name != "nt":
-        return None
+        return False, None, None
     try:
         import winreg
     except ImportError:
-        return None
+        return False, None, None
     try:
         with winreg.OpenKey(
             winreg.HKEY_CURRENT_USER,
@@ -89,13 +89,40 @@ def read_windows_registry_proxy(
             enabled_raw, _ = winreg.QueryValueEx(key, "ProxyEnable")
             enabled = int(enabled_raw) if isinstance(enabled_raw, (int, str)) else 0
             if enabled == 0:
-                return None
-            server_raw, _ = winreg.QueryValueEx(key, "ProxyServer")
+                return False, None, None
+            server_raw = None
+            override_raw = None
+            try:
+                val, _ = winreg.QueryValueEx(key, "ProxyServer")
+                if isinstance(val, str):
+                    server_raw = val
+            except OSError:
+                pass
+            try:
+                val, _ = winreg.QueryValueEx(key, "ProxyOverride")
+                if isinstance(val, str):
+                    override_raw = val
+            except OSError:
+                pass
+            return True, server_raw, override_raw
     except (OSError, ValueError, TypeError):
-        return None
-    if not isinstance(server_raw, str):
+        return False, None, None
+
+
+def read_windows_registry_proxy(
+    validator: Callable[[str | None], str | None],
+) -> str | None:
+    """Read enabled WinINET user proxy from Windows Registry when running on Windows."""
+    enabled, server_raw, _ = _query_windows_internet_settings()
+    if not enabled or not server_raw:
         return None
     return parse_windows_proxy_server(server_raw, validator)
+
+
+def read_windows_proxy_override() -> str | None:
+    """Read WinINET ProxyOverride bypass list when Windows user proxy is enabled."""
+    enabled, _, override_raw = _query_windows_internet_settings()
+    return override_raw if enabled else None
 
 
 def read_env_proxy(
@@ -112,6 +139,82 @@ def read_env_proxy(
         if normalized is not None:
             return normalized
     return None
+
+
+def _no_proxy_tokens(
+    environ: Mapping[str, str] | None = None,
+    windows_override: str | None = None,
+) -> list[str]:
+    env = os.environ if environ is None else environ
+    raw_env = env.get("NO_PROXY") or env.get("no_proxy") or ""
+    tokens = [item.strip() for item in raw_env.split(",") if item.strip()]
+    if windows_override:
+        tokens.extend(item.strip() for item in windows_override.split(";") if item.strip())
+    return tokens
+
+
+def _token_to_mount_pattern(token: str) -> str | None:
+    if not token.isascii() or any(ord(ch) <= 32 or ord(ch) == 127 for ch in token):
+        return None
+    if "/" in token or "?" in token or "#" in token or "@" in token:
+        return None
+    if token.startswith("["):
+        end = token.find("]")
+        if end <= 1:
+            return None
+        rest = token[end + 1 :]
+        if rest and not (rest.startswith(":") and rest[1:].isdigit()):
+            return None
+        return f"all://{token.lower()}"
+    if token.count(":") > 1:
+        try:
+            ipaddress.IPv6Address(token)
+        except ValueError:
+            return None
+        return f"all://[{token.lower()}]"
+    host_part, sep, port_part = token.partition(":")
+    if sep and (not port_part.isdigit() or not (1 <= int(port_part) <= 65535)):
+        return None
+    host_lower = host_part.lower()
+    if not host_lower:
+        return None
+    is_literal_host = host_lower == "localhost"
+    if not is_literal_host:
+        try:
+            ipaddress.IPv4Address(host_lower)
+            is_literal_host = True
+        except ValueError:
+            pass
+    if is_literal_host or host_lower.startswith("*."):
+        pattern_host = host_lower
+    else:
+        stripped = host_lower.lstrip(".")
+        if not stripped:
+            return None
+        pattern_host = f"*{stripped}"
+    return f"all://{pattern_host}:{port_part}" if sep else f"all://{pattern_host}"
+
+
+def parse_no_proxy_mounts(
+    environ: Mapping[str, str] | None = None,
+    *,
+    windows_override_reader: Callable[[], str | None] = read_windows_proxy_override,
+) -> tuple[bool, dict[str, None]]:
+    """Return (bypass_all, httpx_mounts) from NO_PROXY and Windows ProxyOverride."""
+    tokens = _no_proxy_tokens(environ, windows_override_reader())
+    mounts: dict[str, None] = {}
+    for token in tokens:
+        if token == "*":
+            return True, {}
+        if token.lower() == "<local>":
+            mounts["all://localhost"] = None
+            mounts["all://127.0.0.1"] = None
+            mounts["all://[::1]"] = None
+            continue
+        pattern = _token_to_mount_pattern(token)
+        if pattern is not None:
+            mounts[pattern] = None
+    return False, mounts
 
 
 def is_proxy_reachable(proxy_origin: str, *, timeout: float = 0.15) -> bool:
@@ -139,6 +242,8 @@ def detect_system_proxy_origin(
     env = os.environ if environ is None else environ
     if env.get("INFERYARD_NO_SYSTEM_PROXY", "").strip().lower() in ("1", "true", "yes"):
         return None
+    if "*" in _no_proxy_tokens(env, None):
+        return None
     env_candidate = read_env_proxy(validator, env)
     if env_candidate is not None and reachability_probe(env_candidate):
         return env_candidate
@@ -147,3 +252,15 @@ def detect_system_proxy_origin(
     if win_candidate is not None and reachability_probe(win_candidate):
         return win_candidate
     return None
+
+
+def apply_subprocess_proxy_env(
+    env: MutableMapping[str, str],
+    proxy_origin: str | None,
+) -> None:
+    """Strip inherited proxy env vars so dead proxies never leak, then set resolved proxy."""
+    for key in [name for name in env if name.lower() in _PROXY_ENV_NAMES_LOWER]:
+        del env[key]
+    if isinstance(proxy_origin, str) and proxy_origin:
+        env["HTTPS_PROXY"] = env["HTTP_PROXY"] = proxy_origin
+        env["https_proxy"] = env["http_proxy"] = proxy_origin

@@ -441,15 +441,7 @@ func (s *Service) executeVenvUpgrade(ctx context.Context, venvPython string, tar
 		return s.engineUpdater.opts.ExecUpgrade(ctx, cmdName, args...)
 	}
 	cmd := exec.CommandContext(ctx, cmdName, args...)
-	cmd.Env = os.Environ()
-	if proxy := effectiveSubprocessProxy(s.downloadProxy()); proxy != "" {
-		cmd.Env = append(cmd.Env,
-			"HTTPS_PROXY="+proxy,
-			"HTTP_PROXY="+proxy,
-			"https_proxy="+proxy,
-			"http_proxy="+proxy,
-		)
-	}
+	cmd.Env = applyInstallProxyEnv(os.Environ(), effectiveSubprocessProxy(s.downloadProxy()))
 	var stdout, stderr strings.Builder
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

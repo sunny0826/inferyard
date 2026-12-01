@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from contextlib import AbstractContextManager, contextmanager
 import hashlib
+import time
 from typing import BinaryIO
 
 import httpx
@@ -12,6 +13,7 @@ import httpx
 from inferyard.provisioning.acquire_errors import classify_http_status, failure_details
 from inferyard.provisioning.preparation_io import PreparationError
 from inferyard.provisioning.range_window import (
+    MAX_CHUNK_RETRIES,
     ProgressContext,
     ensure_identity_encoding,
     header_value,
@@ -92,6 +94,33 @@ def _guarded_progress_writer(
     progress.emit(committed_ref[0], force=True)
 
 
+@contextmanager
+def _open_stream_with_retry(client: httpx.Client, url: str, headers: dict[str, str]):
+    attempt = 0
+    while True:
+        try:
+            cm = client.stream("GET", url, headers=headers)
+            opened = cm.__enter__()
+        except httpx.HTTPError:
+            if attempt < MAX_CHUNK_RETRIES:
+                attempt += 1
+                time.sleep(min(0.25 * (2 ** (attempt - 1)), 1.0))
+                continue
+            raise
+        try:
+            if opened.status_code in (408, 429, 500, 502, 503, 504) and attempt < MAX_CHUNK_RETRIES:
+                cm.__exit__(None, None, None)
+                attempt += 1
+                time.sleep(min(0.25 * (2 ** (attempt - 1)), 1.0))
+                continue
+            yield opened
+            cm.__exit__(None, None, None)
+            return
+        except BaseException as exc:
+            cm.__exit__(type(exc), exc, exc.__traceback__)
+            raise
+
+
 def execute_transfer(
     client,
     url: str,
@@ -129,11 +158,12 @@ def execute_transfer(
             detail=detail,
         )
 
+    fallback_disable_range = False
     if can_parallelize(client, chunk_bytes=effective_chunk, concurrency=effective_conc):
         probe_end = offset + effective_chunk - 1
         probe_headers = {**base_headers, "Range": f"bytes={offset}-{probe_end}"}
         fallback_single = False
-        with client.stream("GET", url, headers=probe_headers) as opened:
+        with _open_stream_with_retry(client, url, probe_headers) as opened:
             status = opened.status_code
             if status == 206:
                 ensure_identity_encoding(opened.headers, incomplete_reason)
@@ -160,33 +190,22 @@ def execute_transfer(
                         initial_offset=offset,
                         progress=progress,
                     ) as (stream, committed_ref):
-                        if resp_end == range_total - 1:
-                            downloaded = _stream_single_body(
-                                opened,
-                                stream,
-                                digest=digest,
-                                committed_ref=committed_ref,
-                                expected_len=resp_end - offset + 1,
-                                incomplete_reason=incomplete_reason,
-                                progress=progress,
-                            )
-                        else:
-                            downloaded = run_parallel_window(
-                                client,
-                                opened,
-                                stream,
-                                digest=digest,
-                                committed_ref=committed_ref,
-                                url=url,
-                                base_headers=base_headers,
-                                offset=offset,
-                                first_end=resp_end,
-                                total_bytes=range_total,
-                                chunk_bytes=effective_chunk,
-                                concurrency=effective_conc,
-                                incomplete_reason=incomplete_reason,
-                                progress=progress,
-                            )
+                        downloaded = run_parallel_window(
+                            client,
+                            opened,
+                            stream,
+                            digest=digest,
+                            committed_ref=committed_ref,
+                            url=url,
+                            base_headers=base_headers,
+                            offset=offset,
+                            first_end=resp_end,
+                            total_bytes=range_total,
+                            chunk_bytes=effective_chunk,
+                            concurrency=effective_conc,
+                            incomplete_reason=incomplete_reason,
+                            progress=progress,
+                        )
                     return downloaded, range_total, (digest.hexdigest() if digest else None)
             elif resume and offset > 0 and status == 416:
                 if parse_unsatisfied_range_total(opened.headers) == offset:
@@ -218,8 +237,9 @@ def execute_transfer(
                         progress=progress,
                     )
                 return downloaded, file_total, (digest.hexdigest() if digest else None)
-            elif offset == 0 and status in (400, 416, 501):
+            elif status in (400, 501) or (offset == 0 and status == 416):
                 fallback_single = True
+                fallback_disable_range = True
             else:
                 raise PreparationError(
                     incomplete_reason,
@@ -229,7 +249,7 @@ def execute_transfer(
             raise AssertionError("unreachable")
 
     req_headers = dict(base_headers)
-    if resume and offset > 0:
+    if resume and offset > 0 and not fallback_disable_range:
         req_headers["Range"] = f"bytes={offset}-"
     with client.stream("GET", url, headers=req_headers) as opened:
         status = opened.status_code

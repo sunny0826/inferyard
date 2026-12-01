@@ -256,10 +256,12 @@ def _fetch_range_worker(
     start: int,
     end: int,
     incomplete_reason: str,
+    *,
+    initial_attempt: int = 0,
 ) -> None:
     expected_len = end - start + 1
     refreshed_auth = False
-    attempt = 0
+    attempt = initial_attempt
     try:
         while not coord.stop_event.is_set():
             coord.reset_in_flight(idx)
@@ -357,6 +359,38 @@ def run_parallel_window(
     with coord.cond:
         coord.emit_locked()
 
+    if not ranges:
+        first_expected = first_end - offset + 1
+        try:
+            first_payload = _read_exact_chunk(
+                opened_first,
+                first_expected,
+                incomplete_reason=incomplete_reason,
+                stop_event=coord.stop_event,
+                on_progress=lambda current: coord.report_in_flight(0, current),
+            )
+        except httpx.HTTPError:
+            if MAX_CHUNK_RETRIES <= 0:
+                raise
+            coord.reset_in_flight(0)
+            _fetch_range_worker(
+                client,
+                coord,
+                0,
+                offset,
+                first_end,
+                incomplete_reason,
+                initial_attempt=1,
+            )
+            first_payload = coord.pop_ready_chunk(0)
+        assert first_payload is not None
+        coord.reset_in_flight(0)
+        stream.write(first_payload)
+        if digest is not None:
+            digest.update(first_payload)
+        coord.record_committed(len(first_payload))
+        return coord.committed_ref[0]
+
     window_limit = max(1, concurrency)
     next_submit = 0
     executor = ThreadPoolExecutor(
@@ -373,22 +407,39 @@ def run_parallel_window(
             next_submit += 1
 
         first_expected = first_end - offset + 1
-        first_written = 0
-        for sub in iter_response_raw(opened_first, IO_SLICE_BYTES):
-            if not sub:
-                continue
-            first_written += len(sub)
-            if first_written > first_expected:
-                raise PreparationError(
-                    incomplete_reason,
-                    details=failure_details("download_body", "transfer_error"),
-                )
-            stream.write(sub)
-            if digest is not None:
-                digest.update(sub)
-            coord.record_committed(len(sub))
-        if first_written != first_expected:
-            raise httpx.RemoteProtocolError("incomplete initial range chunk")
+        try:
+            first_payload = _read_exact_chunk(
+                opened_first,
+                first_expected,
+                incomplete_reason=incomplete_reason,
+                stop_event=threading.Event(),
+                on_progress=lambda current: coord.report_in_flight(0, current),
+            )
+        except httpx.HTTPError:
+            if MAX_CHUNK_RETRIES <= 0 or coord.stop_event.is_set():
+                if coord.first_error is not None:
+                    raise coord.first_error from None
+                raise
+            coord.reset_in_flight(0)
+            _fetch_range_worker(
+                client,
+                coord,
+                0,
+                offset,
+                first_end,
+                incomplete_reason,
+                initial_attempt=1,
+            )
+            first_payload = coord.pop_ready_chunk(0)
+        if first_payload is None:
+            if coord.first_error is not None:
+                raise coord.first_error
+            return coord.committed_ref[0]
+        coord.reset_in_flight(0)
+        stream.write(first_payload)
+        if digest is not None:
+            digest.update(first_payload)
+        coord.record_committed(len(first_payload))
 
         for idx in range(1, len(ranges) + 1):
             while next_submit < len(ranges) and (next_submit + 1 - idx) < window_limit:

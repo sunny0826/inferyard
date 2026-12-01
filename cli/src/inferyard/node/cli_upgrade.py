@@ -14,6 +14,7 @@ from inferyard.provisioning.http_client import (
     validate_proxy_origin,
 )
 from inferyard.provisioning.preparation_io import PreparationError
+from inferyard.provisioning.system_proxy import apply_subprocess_proxy_env
 
 _VERSION = re.compile(r"[0-9][0-9A-Za-z.+!-]{0,63}\Z")
 
@@ -43,8 +44,7 @@ def upgrade_cli(
     env["NO_COLOR"] = "1"
     env.pop("CLICOLOR_FORCE", None)
     env.pop("FORCE_COLOR", None)
-    if proxy:
-        env["HTTPS_PROXY"] = env["HTTP_PROXY"] = proxy
+    apply_subprocess_proxy_env(env, proxy)
     tool_dir = Path(_run(runner, [uv, "tool", "dir", "--color", "never"], env).strip())
     if Path(sys.prefix).resolve() != (tool_dir / "inferyard").resolve():
         raise RPCError("cli_upgrade_unsupported", "agent is not running from a uv tool install")

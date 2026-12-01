@@ -10,7 +10,10 @@ import httpx
 
 from inferyard.provisioning.acquire_errors import failure_details
 from inferyard.provisioning.preparation_io import PreparationError
-from inferyard.provisioning.system_proxy import detect_system_proxy_origin
+from inferyard.provisioning.system_proxy import (
+    detect_system_proxy_origin,
+    parse_no_proxy_mounts,
+)
 
 Origin = tuple[str, str, int | None]
 
@@ -121,10 +124,12 @@ def open_http_client(
     transport: httpx.BaseTransport | None = None,
 ) -> httpx.Client:
     """Build an httpx.Client with trust_env=False, validated proxy, and auth origin hook."""
+    no_proxy_mounts: dict[str, None] = {}
     if proxy_origin is not None or transport is not None:
         validated_proxy = validate_proxy_origin(proxy_origin)
     else:
-        validated_proxy = resolve_effective_proxy_origin(None)
+        bypass_all, no_proxy_mounts = parse_no_proxy_mounts()
+        validated_proxy = None if bypass_all else resolve_effective_proxy_origin(None)
     timeout = (
         timeout_factory(timeout_seconds)
         if timeout_factory is not None
@@ -137,6 +142,8 @@ def open_http_client(
     }
     if validated_proxy is not None:
         kwargs["proxy"] = validated_proxy
+        if no_proxy_mounts:
+            kwargs["mounts"] = no_proxy_mounts
     if auth_origin is not None:
         allowed = auth_origin if isinstance(auth_origin, tuple) else origin_of(auth_origin)
         kwargs["event_hooks"] = {"request": [_strip_cross_origin_auth(allowed)]}

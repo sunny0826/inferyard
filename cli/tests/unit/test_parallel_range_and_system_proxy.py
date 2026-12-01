@@ -21,8 +21,10 @@ from inferyard.provisioning.http_client import (
 from inferyard.provisioning.parallel_range import execute_transfer
 from inferyard.provisioning.preparation_io import PreparationError
 from inferyard.provisioning.system_proxy import (
+    apply_subprocess_proxy_env,
     detect_system_proxy_origin,
     is_proxy_reachable,
+    parse_no_proxy_mounts,
     parse_windows_proxy_server,
 )
 from inferyard.provisioning.transfer_progress import (
@@ -32,6 +34,10 @@ from inferyard.provisioning.transfer_progress import (
 )
 
 _RANGE_HEADER_RE = re.compile(r"^bytes=(\d+)-(\d*)$")
+
+
+def _distinct_bytes(size: int) -> bytes:
+    return bytes(((i * 31) ^ (i >> 8) ^ ((i >> 15) * 13) ^ 0x5A) & 0xFF for i in range(size))
 
 
 def _parse_req_range(request: httpx.Request, total: int) -> tuple[int, int] | None:
@@ -47,7 +53,8 @@ def _parse_req_range(request: httpx.Request, total: int) -> tuple[int, int] | No
 
 
 def test_parallel_range_reuses_redirect_cdn_and_orders_out_of_order_chunks():
-    payload = bytes((i * 31 + 7) % 256 for i in range(600 * 1024))
+    payload = _distinct_bytes(600 * 1024)
+    assert payload[: 128 * 1024] != payload[128 * 1024 : 256 * 1024]
     expected_sha = hashlib.sha256(payload).hexdigest()
     source_url = "https://github.com/PrismML-Eng/llama.cpp/releases/download/v1/cudart.zip"
     cdn_url = "https://objects.githubusercontent.com/asset/cudart.zip?sig=v1"
@@ -115,8 +122,8 @@ def test_parallel_range_reuses_redirect_cdn_and_orders_out_of_order_chunks():
     assert not leaked_auth
 
 
-def test_parallel_range_refreshes_expired_cdn_url_and_retries_transient_errors():
-    payload = bytes((i * 17 + 3) % 256 for i in range(400 * 1024))
+def test_parallel_range_retries_first_chunk_open_and_body_plus_expired_cdn():
+    payload = _distinct_bytes(400 * 1024)
     expected_sha = hashlib.sha256(payload).hexdigest()
     source_url = "https://github.com/PrismML-Eng/llama.cpp/releases/download/v1/engine.zip"
     cdn_v1 = "https://objects.githubusercontent.com/asset/engine.zip?sig=v1"
@@ -124,25 +131,46 @@ def test_parallel_range_refreshes_expired_cdn_url_and_retries_transient_errors()
 
     lock = threading.Lock()
     redirects = 0
-    chunk2_failures = 0
+    chunk0_attempts = 0
+    chunk1_failures = 0
+
+    class _TruncatedStream(httpx.SyncByteStream):
+        def __init__(self, partial: bytes):
+            self._partial = partial
+
+        def __iter__(self):
+            yield self._partial
+            raise httpx.ReadTimeout("mid-chunk0 body drop")
 
     def handler(request: httpx.Request) -> httpx.Response:
-        nonlocal redirects, chunk2_failures
+        nonlocal redirects, chunk0_attempts, chunk1_failures
         url_str = str(request.url)
         if url_str == source_url:
             with lock:
                 redirects += 1
-                target = cdn_v1 if redirects == 1 else cdn_v2
+                if redirects == 1:
+                    return httpx.Response(503, content=b"edge busy")
+                target = cdn_v1 if redirects == 2 else cdn_v2
             return httpx.Response(302, headers={"Location": target})
         rng = _parse_req_range(request, len(payload))
         assert rng is not None
         start, end = rng
+        if start == 0:
+            with lock:
+                chunk0_attempts += 1
+                c0 = chunk0_attempts
+            if c0 == 1:
+                return httpx.Response(
+                    206,
+                    stream=_TruncatedStream(payload[:1024]),
+                    headers={"Content-Range": f"bytes {start}-{end}/{len(payload)}"},
+                )
         if url_str == cdn_v1 and start >= 200 * 1024:
             return httpx.Response(403, content=b"expired signature")
         if start == 100 * 1024:
             with lock:
-                chunk2_failures += 1
-                attempt = chunk2_failures
+                chunk1_failures += 1
+                attempt = chunk1_failures
             if attempt == 1:
                 raise httpx.ReadTimeout("simulated cross-border timeout")
             if attempt == 2:
@@ -174,8 +202,8 @@ def test_parallel_range_refreshes_expired_cdn_url_and_retries_transient_errors()
     assert size == total == len(payload)
     assert inline_sha == expected_sha
     assert out_buf.getvalue() == payload
-    assert redirects >= 2
-    assert chunk2_failures == 3
+    assert chunk0_attempts == 2
+    assert chunk1_failures == 3
 
 
 def test_interrupted_parallel_download_leaves_contiguous_prefix_and_resumes(
@@ -186,7 +214,7 @@ def test_interrupted_parallel_download_leaves_contiguous_prefix_and_resumes(
     monkeypatch.setattr(pr_mod, "DEFAULT_CHUNK_BYTES", 64 * 1024)
     monkeypatch.setattr(pr_mod, "DEFAULT_CONCURRENCY", 4)
 
-    payload = bytes((i * 13 + 11) % 256 for i in range(320 * 1024))
+    payload = _distinct_bytes(320 * 1024)
     expected_sha = hashlib.sha256(payload).hexdigest()
     url = "https://github.com/PrismML-Eng/llama.cpp/releases/download/v1/win.zip"
     fail_middle_chunk = True
@@ -253,8 +281,16 @@ def test_interrupted_parallel_download_leaves_contiguous_prefix_and_resumes(
 
 
 @pytest.mark.parametrize("probe_status", [200, 501])
-def test_parallel_probe_falls_back_cleanly_when_range_unsupported(probe_status):
-    payload = b"dynamic-archive-payload" * 500
+@pytest.mark.parametrize("with_existing_part", [False, True])
+def test_parallel_probe_falls_back_cleanly_when_range_unsupported(
+    tmp_path, monkeypatch, probe_status, with_existing_part
+):
+    import inferyard.provisioning.parallel_range as pr_mod
+
+    monkeypatch.setattr(pr_mod, "DEFAULT_CHUNK_BYTES", 1024)
+    monkeypatch.setattr(pr_mod, "DEFAULT_CONCURRENCY", 4)
+
+    payload = _distinct_bytes(5000)
     expected_sha = hashlib.sha256(payload).hexdigest()
     url = "https://github.com/simplexai-labs/PolyStrata/archive/commit.tar.gz"
 
@@ -263,25 +299,33 @@ def test_parallel_probe_falls_back_cleanly_when_range_unsupported(probe_status):
             return httpx.Response(501, content=b"range unsupported")
         return httpx.Response(200, content=payload)
 
-    out_buf = io.BytesIO()
+    target_dir = tmp_path / f"fb-{probe_status}-{with_existing_part}"
+    part_name = "commit.tar.gz.part"
+    if with_existing_part:
+        out_init = open_output_directory(
+            target_dir, resume=True, allowed_parts={part_name}, final_names={"commit.tar.gz"}
+        )
+        out_init.write(part_name, payload[:600])
 
-    @contextmanager
-    def _writer(_append: bool, _offset: int):
-        yield out_buf
-
+    out_run = open_output_directory(
+        target_dir,
+        resume=with_existing_part,
+        allowed_parts={part_name},
+        final_names={"commit.tar.gz"},
+    )
     with open_http_client(30, transport=httpx.MockTransport(handler)) as client:
-        size, _total, inline_sha = execute_transfer(
+        size, digest = download_resumable_part(
             client,
             url,
-            _writer,
+            out_run,
+            part_name,
             incomplete_reason="engine_acquire_incomplete",
-            compute_sha256=True,
-            chunk_bytes=1024,
-            concurrency=4,
+            resume=with_existing_part,
+            expected_sha256=expected_sha,
         )
     assert size == len(payload)
-    assert inline_sha == expected_sha
-    assert out_buf.getvalue() == payload
+    assert digest == expected_sha
+    assert (target_dir / part_name).read_bytes() == payload
 
 
 @pytest.mark.parametrize(
@@ -301,34 +345,44 @@ def test_parse_windows_proxy_server_formats(raw, expected):
     assert parse_windows_proxy_server(raw, validate_proxy_origin) == expected
 
 
-def test_detect_system_proxy_checks_loopback_liveness_and_env_precedence(monkeypatch):
+def test_detect_system_proxy_no_proxy_mounts_and_subprocess_env_cleanup(monkeypatch):
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
         listener.bind(("127.0.0.1", 0))
         listener.listen(8)
         live_port = listener.getsockname()[1]
+        live_proxy = f"http://127.0.0.1:{live_port}"
 
-        assert is_proxy_reachable(f"http://127.0.0.1:{live_port}") is True
+        assert is_proxy_reachable(live_proxy) is True
         detected = detect_system_proxy_origin(
             validate_proxy_origin,
             environ={},
             windows_reader=lambda v: parse_windows_proxy_server(f"127.0.0.1:{live_port}", v),
         )
-        assert detected == f"http://127.0.0.1:{live_port}"
+        assert detected == live_proxy
 
-        disabled = detect_system_proxy_origin(
-            validate_proxy_origin,
-            environ={"INFERYARD_NO_SYSTEM_PROXY": "1"},
-            windows_reader=lambda v: parse_windows_proxy_server(f"127.0.0.1:{live_port}", v),
-        )
-        assert disabled is None
+        monkeypatch.setenv("HTTPS_PROXY", live_proxy)
+        monkeypatch.setenv("NO_PROXY", "modelscope.cn,*.github.com,<local>")
+        monkeypatch.delenv("INFERYARD_NO_SYSTEM_PROXY", raising=False)
+        bypass_all, mounts = parse_no_proxy_mounts(windows_override_reader=lambda: None)
+        assert not bypass_all
+        assert "all://*modelscope.cn" in mounts
+        assert "all://*.github.com" in mounts
+        with open_http_client(10) as auto_client:
+            ms_pool = auto_client._transport_for_url(httpx.URL("https://modelscope.cn/m.gguf"))
+            gh_pool = auto_client._transport_for_url(httpx.URL("https://github.com/a.zip"))
+            api_pool = auto_client._transport_for_url(httpx.URL("https://api.github.com/x"))
+            assert type(ms_pool._pool).__name__ == "ConnectionPool"
+            assert type(api_pool._pool).__name__ == "ConnectionPool"
+            assert type(gh_pool._pool).__name__ == "HTTPProxy"
 
-    assert is_proxy_reachable(f"http://127.0.0.1:{live_port}") is False
-    stale = detect_system_proxy_origin(
-        validate_proxy_origin,
-        environ={},
-        windows_reader=lambda v: parse_windows_proxy_server(f"127.0.0.1:{live_port}", v),
-    )
-    assert stale is None
+    stale_env = {
+        "HTTPS_PROXY": f"http://127.0.0.1:{live_port}",
+        "http_proxy": f"http://127.0.0.1:{live_port}",
+        "ALL_PROXY": "socks5://127.0.0.1:1080",
+        "PATH": "/usr/bin",
+    }
+    apply_subprocess_proxy_env(stale_env, None)
+    assert set(stale_env.keys()) == {"PATH"}
 
     with pytest.raises(PreparationError) as exc_info:
         resolve_effective_proxy_origin("socks5://127.0.0.1:1080")

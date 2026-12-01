@@ -3,6 +3,7 @@ package core
 import (
 	"net"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 )
@@ -28,7 +29,7 @@ func TestParseWindowsProxyServer(t *testing.T) {
 	}
 }
 
-func TestSystemFallbackProxyFuncAndLoopbackLiveness(t *testing.T) {
+func TestSystemFallbackProxyFuncNoProxyAndSubprocessCleanup(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("listen loopback: %v", err)
@@ -50,16 +51,22 @@ func TestSystemFallbackProxyFuncAndLoopbackLiveness(t *testing.T) {
 	t.Setenv("http_proxy", "")
 	t.Setenv("ALL_PROXY", "")
 	t.Setenv("all_proxy", "")
+	t.Setenv("NO_PROXY", "*.github.com,modelscope.cn,10.0.0.0/8")
+	t.Setenv("no_proxy", "")
 	t.Setenv("INFERYARD_NO_SYSTEM_PROXY", "")
 
-	extReq, _ := http.NewRequest(http.MethodGet, "https://github.com/PrismML-Eng/llama.cpp/releases/download/v1/win.zip", nil)
-	gotProxy, err := systemFallbackProxyFunc(extReq)
+	ghReq, _ := http.NewRequest(http.MethodGet, "https://github.com/PrismML-Eng/llama.cpp/releases/download/v1/win.zip", nil)
+	gotProxy, err := systemFallbackProxyFunc(ghReq)
 	if err != nil || gotProxy == nil || gotProxy.String() != liveOrigin {
 		_ = ln.Close()
-		t.Fatalf("systemFallbackProxyFunc(github) = (%v, %v), want %s", gotProxy, err, liveOrigin)
+		t.Fatalf("systemFallbackProxyFunc(github.com) = (%v, %v), want %s", gotProxy, err, liveOrigin)
 	}
 
 	for _, bypassURL := range []string{
+		"https://api.github.com/repos/sunny0826/inferyard/releases/latest",
+		"https://modelscope.cn/models/qwen/resolve/master/a.gguf",
+		"https://cdn.modelscope.cn/file.gguf",
+		"http://10.1.2.3:8080/internal",
 		"http://127.0.0.1:18080/v1/models",
 		"http://localhost:8080/health",
 		"https://example.test/archive.zip",
@@ -73,7 +80,7 @@ func TestSystemFallbackProxyFuncAndLoopbackLiveness(t *testing.T) {
 	}
 
 	t.Setenv("INFERYARD_NO_SYSTEM_PROXY", "1")
-	if p, err := systemFallbackProxyFunc(extReq); err != nil || p != nil {
+	if p, err := systemFallbackProxyFunc(ghReq); err != nil || p != nil {
 		_ = ln.Close()
 		t.Fatalf("expected INFERYARD_NO_SYSTEM_PROXY=1 to disable auto proxy, got (%v, %v)", p, err)
 	}
@@ -83,7 +90,19 @@ func TestSystemFallbackProxyFuncAndLoopbackLiveness(t *testing.T) {
 	if isLoopbackProxyReachable(liveOrigin, 100*time.Millisecond) {
 		t.Fatalf("expected closed loopback listener %s to report unreachable", liveOrigin)
 	}
-	if p, err := systemFallbackProxyFunc(extReq); err != nil || p != nil {
+	if p, err := systemFallbackProxyFunc(ghReq); err != nil || p != nil {
 		t.Fatalf("expected stale closed loopback proxy to be skipped, got (%v, %v)", p, err)
+	}
+
+	cleaned := applyInstallProxyEnv([]string{
+		"PATH=/usr/bin",
+		"HTTPS_PROXY=" + liveOrigin,
+		"http_proxy=" + liveOrigin,
+		"ALL_PROXY=socks5://127.0.0.1:1080",
+	}, "")
+	for _, item := range cleaned {
+		if strings.Contains(strings.ToUpper(item), "PROXY=") {
+			t.Fatalf("expected stale proxy env vars stripped when resolved proxy is empty, got %q", item)
+		}
 	}
 }

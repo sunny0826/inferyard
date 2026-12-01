@@ -147,9 +147,25 @@ var (
 	}
 )
 
+func hasWildcardNoProxy(getenv func(string) string) bool {
+	raw := strings.TrimSpace(getenv("NO_PROXY"))
+	if raw == "" {
+		raw = strings.TrimSpace(getenv("no_proxy"))
+	}
+	for _, token := range strings.Split(raw, ",") {
+		if strings.TrimSpace(token) == "*" {
+			return true
+		}
+	}
+	return false
+}
+
 func detectSystemDownloadProxy() string {
 	switch strings.ToLower(strings.TrimSpace(os.Getenv("INFERYARD_NO_SYSTEM_PROXY"))) {
 	case "1", "true", "yes":
+		return ""
+	}
+	if hasWildcardNoProxy(os.Getenv) {
 		return ""
 	}
 	if envProxy := detectEnvDownloadProxy(os.Getenv); envProxy != "" && proxyReachabilityProbe(envProxy) {
@@ -182,6 +198,14 @@ func matchesNoProxy(target *url.URL, getenv func(string) string) bool {
 	}
 	host := strings.ToLower(target.Hostname())
 	port := target.Port()
+	if port == "" {
+		if strings.EqualFold(target.Scheme, "https") {
+			port = "443"
+		} else if strings.EqualFold(target.Scheme, "http") {
+			port = "80"
+		}
+	}
+	targetIP := net.ParseIP(host)
 	for _, token := range strings.Split(raw, ",") {
 		rule := strings.ToLower(strings.TrimSpace(token))
 		if rule == "" {
@@ -190,17 +214,30 @@ func matchesNoProxy(target *url.URL, getenv func(string) string) bool {
 		if rule == "*" {
 			return true
 		}
+		if _, cidr, err := net.ParseCIDR(rule); err == nil {
+			if targetIP != nil && cidr.Contains(targetIP) {
+				return true
+			}
+			continue
+		}
 		ruleHost, rulePort := rule, ""
 		if h, p, err := net.SplitHostPort(rule); err == nil {
 			ruleHost, rulePort = strings.Trim(h, "[]"), p
 		} else {
 			ruleHost = strings.Trim(ruleHost, "[]")
 		}
-		if rulePort != "" && port != "" && rulePort != port {
+		if rulePort != "" && port != rulePort {
+			continue
+		}
+		if strings.HasPrefix(ruleHost, "*.") {
+			sub := ruleHost[2:]
+			if sub != "" && strings.HasSuffix(host, "."+sub) {
+				return true
+			}
 			continue
 		}
 		trimmed := strings.TrimPrefix(ruleHost, ".")
-		if host == trimmed || strings.HasSuffix(host, "."+trimmed) {
+		if trimmed != "" && (host == trimmed || strings.HasSuffix(host, "."+trimmed)) {
 			return true
 		}
 	}
