@@ -135,24 +135,24 @@ func (s *Service) sweepPlanSourceFor(nodeID string) (sweepPlanSource, *ApiError)
 	}
 	reg, _, _ := projectNodeRegistry(snap)
 	src := sweepPlanSource{platform: snap.Record.Platform, engines: reg.Engines, models: reg.Models}
-	var running float64
-	for _, svc := range snap.Services {
-		if isActiveServiceState(svc.State) {
-			gb, _, _ := ServiceMemoryUsage(svc)
-			running += gb
-		}
-	}
 	src.budget = func(r StandaloneStartRequest) ServiceMemoryBudget {
-		return nodeSweepBudget(snap.DeviceSnapshot.Snapshot, running, src, r)
+		return nodeSweepBudget(snap.DeviceSnapshot.Snapshot, snap.Services, src, r)
 	}
 	return src, nil
 }
 
 // nodeSweepBudget estimates one request against a remote node running the sweep alone: memory held by the
-// services the batch will stop first is added back to the snapshot's free memory.
-func nodeSweepBudget(device []byte, runningGB float64, src sweepPlanSource, r StandaloneStartRequest) ServiceMemoryBudget {
+// services the batch will stop first is added back, counting only services in the request's memory pool.
+func nodeSweepBudget(device []byte, services []EngineState, src sweepPlanSource, r StandaloneStartRequest) ServiceMemoryBudget {
 	hw := parseHardwareMemoryBudget(device, isCPUOnlyGPULayers(r.GPULayers))
-	avail := effectiveAvailableMemoryGB(hw, runningGB, 0)
+	var freed float64
+	for _, svc := range services {
+		if isActiveServiceState(svc.State) && serviceUsesMemoryPool(hw, svc.GPULayers) {
+			gb, _, _ := ServiceMemoryUsage(svc)
+			freed += gb
+		}
+	}
+	avail := effectiveAvailableMemoryGB(hw, freed, 0)
 	m, okModel := src.model(r.Model)
 	e, _ := src.engine(r.Engine)
 	out := ServiceMemoryBudget{TotalGB: hw.TotalGB, AvailableGB: avail, RemainingGB: roundMemoryGB(avail), Enough: true}

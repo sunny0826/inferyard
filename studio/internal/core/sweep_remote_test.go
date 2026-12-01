@@ -192,11 +192,20 @@ func TestNodeSweepBudgetAddsBackServicesTheBatchStops(t *testing.T) {
 	size := int64(8 << 30)
 	src := sweepPlanSource{models: []ModelAsset{{Name: "m", SizeBytes: &size}}, engines: []EngineAsset{{Name: "e", Family: "llama-cpp"}}}
 	req := StandaloneStartRequest{Model: "m", Engine: "e", ContextSize: 4096}
-	if b := nodeSweepBudget(device, 0, src, req); !b.Known || b.Enough {
+	if b := nodeSweepBudget(device, nil, src, req); !b.Known || b.Enough {
 		t.Fatalf("busy node should not fit: %+v", b)
 	}
-	if b := nodeSweepBudget(device, 16, src, req); !b.Enough {
+	running := []EngineState{{State: "running", EstimatedMemoryGB: 16}}
+	if b := nodeSweepBudget(device, running, src, req); !b.Enough {
 		t.Fatalf("memory freed by stopping services was ignored: %+v", b)
+	}
+	// On a discrete GPU, a CPU-only service frees host memory, not VRAM.
+	gpu, _ := json.Marshal(map[string]any{"hardware": map[string]any{"memory_total_bytes": int64(64 << 30), "memory_available_bytes": int64(48 << 30),
+		"gpu": map[string]any{"devices": []any{map[string]any{"name": "RTX", "memory_total_bytes": int64(12 << 30), "memory_free_bytes": int64(4 << 30)}}}}})
+	cpuOnly := 0
+	cpuSvc := []EngineState{{State: "running", EstimatedMemoryGB: 8, GPULayers: &cpuOnly}}
+	if b := nodeSweepBudget(gpu, cpuSvc, src, req); b.Known && b.Enough {
+		t.Fatalf("CPU service memory counted toward VRAM: %+v", b)
 	}
 }
 
