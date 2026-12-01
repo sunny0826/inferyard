@@ -347,6 +347,8 @@ async def run_candidate_job(
                 bound_toml = bound_dir / "config.toml"
                 loaded = await asyncio.to_thread(load_config, bound_toml)
                 loaded_cfg = getattr(loaded, "config", None)
+                if hasattr(loaded_cfg, "to_dict"):
+                    loaded_cfg = loaded_cfg.to_dict()
                 engine_cfg = loaded_cfg.get("engine") if isinstance(loaded_cfg, dict) else None
                 actual_backend = (
                     str(engine_cfg.get("backend") or "").strip()
