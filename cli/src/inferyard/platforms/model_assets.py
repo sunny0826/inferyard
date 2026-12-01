@@ -7,7 +7,7 @@ from pathlib import Path, PurePosixPath
 from inferyard.errors import PreflightError
 
 
-DEFINITION = "model-assets.v2"
+DEFINITION = "model-assets.v3"
 IGNORED_DIRECTORIES = {".git", ".cache", "__pycache__", "cache", "logs"}
 DIRECTORY_CONFIG_FILES = frozenset(
     {

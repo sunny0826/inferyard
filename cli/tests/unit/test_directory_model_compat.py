@@ -7,9 +7,12 @@ import json
 from pathlib import Path
 
 import httpx
+import pytest
 
+from inferyard.errors import UnsupportedFormat
 from inferyard.platforms.asset_scan import scan_assets
-from inferyard.platforms.model_assets import is_asset
+from inferyard.platforms.model_asset_manifest import model_asset_manifest
+from inferyard.platforms.model_assets import DEFINITION as MODEL_ASSETS_DEFINITION, is_asset
 from inferyard.provisioning.model_bundle_download import acquire_directory_model
 
 
@@ -98,6 +101,7 @@ def test_acquire_directory_model_preserves_multimodal_processor_configs_and_jinj
         assert (out_dir / expected).is_file()
 
     manifest = json.loads((out_dir / "model-assets.json").read_text(encoding="utf-8"))
+    assert manifest["definition"] == MODEL_ASSETS_DEFINITION == "model-assets.v3"
     manifest_paths = {item["path"] for item in manifest["files"]}
     assert {
         "preprocessor_config.json",
@@ -160,3 +164,6 @@ def test_scan_assets_directory_chat_template_variants_and_symlink_boundary(tmp_p
 
     assert by_name["escaped-jinja"]["available"] is False
     assert by_name["escaped-jinja"]["reason"] == "chat_template_unavailable"
+
+    with pytest.raises(UnsupportedFormat):
+        model_asset_manifest(jinja_only, definition="model-assets.v2")

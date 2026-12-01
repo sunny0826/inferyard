@@ -3,6 +3,7 @@
 from pathlib import Path
 
 from inferyard.errors import PreflightError, UnsupportedFormat
+from inferyard.platforms.model_assets import DEFINITION as MODEL_ASSETS_DEFINITION
 
 
 def runtime_manifest(plan):
@@ -61,7 +62,7 @@ def _multi_shard_gguf_entries(root, total):
     return entries
 
 
-def model_asset_manifest(path, *, definition="model-assets.v2"):
+def model_asset_manifest(path, *, definition=MODEL_ASSETS_DEFINITION):
     from inferyard.platforms.engine_fit import model_manifest
 
     path = Path(path)
@@ -69,10 +70,10 @@ def model_asset_manifest(path, *, definition="model-assets.v2"):
         from inferyard.contracts.format_versions import require_version
 
         if definition is None:
-            raise UnsupportedFormat("model-assets", "unversioned", ("model-assets.v2",))
+            raise UnsupportedFormat("model-assets", "unversioned", (MODEL_ASSETS_DEFINITION,))
 
         require_version(
-            {"definition": definition}, "definition", ("model-assets.v2",), "model-assets"
+            {"definition": definition}, "definition", (MODEL_ASSETS_DEFINITION,), "model-assets"
         )
         return {"kind": "directory", **model_manifest(path, definition=definition)}
     try:

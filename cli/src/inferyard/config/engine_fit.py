@@ -74,6 +74,7 @@ def validate_plan(plan):
     )
     from inferyard.contracts.format_versions import require_version
     from inferyard.evidence.formats import require_core
+    from inferyard.platforms.model_assets import DEFINITION as MODEL_ASSETS_DEFINITION
 
     _require(
         _sha(plan["plan_id"])
@@ -102,15 +103,10 @@ def validate_plan(plan):
     model = plan["model"]
     model_keys = "path files kind" if modern else "path files"
     if modern and model.get("kind") == "directory" and "definition" not in model:
-
-        raise UnsupportedFormat("model-assets", "unversioned", ("model-assets.v2",))
+        raise UnsupportedFormat("model-assets", "unversioned", (MODEL_ASSETS_DEFINITION,))
     if "definition" in model:
-        _require(
-            modern
-            and model.get("kind") == "directory"
-            and model["definition"] == "model-assets.v2",
-            "model.definition",
-        )
+        _require(modern and model.get("kind") == "directory", "model.definition")
+        require_version(model, "definition", (MODEL_ASSETS_DEFINITION,), "model-assets")
         model_keys += " definition"
     _keys(model, model_keys, "model")
     if modern:

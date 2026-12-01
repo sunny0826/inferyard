@@ -12,7 +12,7 @@ import httpx
 from inferyard.contracts.json_digest import digest as canonical_digest
 from inferyard.contracts.validation import strict_json_loads
 from inferyard.errors import ContractError
-from inferyard.platforms.model_assets import is_asset
+from inferyard.platforms.model_assets import DEFINITION as MODEL_ASSETS_DEFINITION, is_asset
 from inferyard.platforms.output_tree import anchored
 from inferyard.platforms.platform_io import sync_directory
 from inferyard.provisioning.acquire_errors import (
@@ -208,7 +208,7 @@ def acquire_sharded_gguf(
             )
             manifest_sha = canonical_digest(entries)
             manifest = {
-                "definition": "model-assets.v2",
+                "definition": MODEL_ASSETS_DEFINITION,
                 "path": str(output.path),
                 "sha256": manifest_sha,
                 "files": entries,
@@ -430,7 +430,7 @@ def acquire_directory_model(
             )
             manifest_sha = canonical_digest(entries)
             manifest = {
-                "definition": "model-assets.v2",
+                "definition": MODEL_ASSETS_DEFINITION,
                 "path": str(output.path),
                 "sha256": manifest_sha,
                 "files": entries,
