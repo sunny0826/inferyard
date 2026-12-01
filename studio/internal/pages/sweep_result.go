@@ -72,7 +72,7 @@ func (s *viewState) sweepResultView(c *ui.Context) {
 					r.continueConfirmID = ""
 					r.continueConfirmServices = nil
 				}
-				if primaryButton(c, tr(c, "sweep.confirm.stop_and_continue")).Disabled(s.busy || s.activeSweepID() != "" || s.environmentMissing()).Clicked() {
+				if primaryButton(c, tr(c, "sweep.confirm.stop_and_continue")).Disabled(s.busy || s.activeSweepID() != "" || s.sweepContinueBlocked(rec)).Clicked() {
 					s.continueSweep(rec.ID, true)
 				}
 			},

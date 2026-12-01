@@ -70,6 +70,7 @@
   "sweep.err.run_unreadable": "测评结果无法读取。",
   "sweep.err.too_large": "组合太多，请控制在 24 套以内。",
   "sweep.exclude.context_exceeds_model": "超过模型上下文",
+  "sweep.exclude.engine_platform_unsupported": "该平台不支持此引擎",
   "sweep.exclude.format_incompatible": "引擎无法加载该模型",
   "sweep.exclude.invalid_combo": "量化 KV 需要开启 Flash Attention",
   "sweep.exclude.memory_exceeded": "内存不足",

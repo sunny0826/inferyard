@@ -3,6 +3,7 @@ package core
 import (
 	"cmp"
 	"context"
+	goruntime "runtime"
 	"slices"
 	"strings"
 	"time"
@@ -27,6 +28,25 @@ func (s *Service) nodeSweepGuard(ctx context.Context, nodeID string) *ApiError {
 }
 
 func isLocalNode(nodeID string) bool { return nodeID == "" || nodeID == LocalNodeID }
+
+// sweepEngineRunnable mirrors the CLI candidate rule: llama.cpp and PolyStrata run on macOS arm64, Linux x64
+// and Windows x64; every other engine family is benchmarked only on macOS arm64.
+func sweepEngineRunnable(family, platform string) bool {
+	switch cmp.Or(family, "llama-cpp") {
+	case "llama-cpp", "polystrata":
+		return platform == "" || slices.Contains([]string{"darwin/arm64", "linux/amd64", "windows/amd64"}, platform)
+	}
+	return platform == "" || platform == "darwin/arm64"
+}
+
+// excludeUnrunnable marks pending items whose engine the CLI cannot benchmark on the node's platform.
+func excludeUnrunnable(items []SweepPlanItem, platform string, familyOf func(SweepPlanItem) string) {
+	for i := range items {
+		if items[i].Status == SweepItemPending && !sweepEngineRunnable(familyOf(items[i]), platform) {
+			items[i].Status, items[i].Reason = SweepItemExcluded, SweepExcludePlatform
+		}
+	}
+}
 
 // remoteSweepBusy lists services and reports whether runs would share a remote node with a sweep.
 func remoteSweepBusy(snap NodeSnapshot) ([]string, bool) {
@@ -69,9 +89,10 @@ func (s *Service) onlineNode(nodeID string) (NodeSnapshot, *ApiError) {
 
 // sweepPlanSource is what planning needs from a node: its assets and a memory check for one request.
 type sweepPlanSource struct {
-	engines []EngineAsset
-	models  []ModelAsset
-	budget  func(StandaloneStartRequest) ServiceMemoryBudget
+	platform string
+	engines  []EngineAsset
+	models   []ModelAsset
+	budget   func(StandaloneStartRequest) ServiceMemoryBudget
 }
 
 func (src sweepPlanSource) engine(name string) (EngineAsset, bool) {
@@ -93,7 +114,7 @@ func (src sweepPlanSource) model(name string) (ModelAsset, bool) {
 func (s *Service) sweepPlanSourceFor(nodeID string) (sweepPlanSource, *ApiError) {
 	if isLocalNode(nodeID) {
 		reg := s.registry()
-		src := sweepPlanSource{budget: func(r StandaloneStartRequest) ServiceMemoryBudget {
+		src := sweepPlanSource{platform: goruntime.GOOS + "/" + goruntime.GOARCH, budget: func(r StandaloneStartRequest) ServiceMemoryBudget {
 			s.mu.Lock()
 			defer s.mu.Unlock()
 			return s.checkServiceMemoryBudgetWithArgsLocked(r.Model, r.Engine, r.ContextSize, r.GPULayers, r.ExtraArgs, reg)
@@ -113,17 +134,25 @@ func (s *Service) sweepPlanSourceFor(nodeID string) (sweepPlanSource, *ApiError)
 		return sweepPlanSource{}, apiErr
 	}
 	reg, _, _ := projectNodeRegistry(snap)
-	src := sweepPlanSource{engines: reg.Engines, models: reg.Models}
+	src := sweepPlanSource{platform: snap.Record.Platform, engines: reg.Engines, models: reg.Models}
+	var running float64
+	for _, svc := range snap.Services {
+		if isActiveServiceState(svc.State) {
+			gb, _, _ := ServiceMemoryUsage(svc)
+			running += gb
+		}
+	}
 	src.budget = func(r StandaloneStartRequest) ServiceMemoryBudget {
-		return nodeSweepBudget(snap.DeviceSnapshot.Snapshot, src, r)
+		return nodeSweepBudget(snap.DeviceSnapshot.Snapshot, running, src, r)
 	}
 	return src, nil
 }
 
-// nodeSweepBudget estimates one request against a remote node running the sweep alone.
-func nodeSweepBudget(device []byte, src sweepPlanSource, r StandaloneStartRequest) ServiceMemoryBudget {
+// nodeSweepBudget estimates one request against a remote node running the sweep alone: memory held by the
+// services the batch will stop first is added back to the snapshot's free memory.
+func nodeSweepBudget(device []byte, runningGB float64, src sweepPlanSource, r StandaloneStartRequest) ServiceMemoryBudget {
 	hw := parseHardwareMemoryBudget(device, isCPUOnlyGPULayers(r.GPULayers))
-	avail := effectiveAvailableMemoryGB(hw, 0, 0)
+	avail := effectiveAvailableMemoryGB(hw, runningGB, 0)
 	m, okModel := src.model(r.Model)
 	e, _ := src.engine(r.Engine)
 	out := ServiceMemoryBudget{TotalGB: hw.TotalGB, AvailableGB: avail, RemainingGB: roundMemoryGB(avail), Enough: true}

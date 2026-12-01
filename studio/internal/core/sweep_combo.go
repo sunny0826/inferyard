@@ -152,6 +152,7 @@ func (s *Service) PlanSweepCombosOn(nodeID string, req SweepComboRequest) (Sweep
 		models = append(models, m)
 	}
 	plan := BuildSweepCombos(req, engines, models)
+	excludeUnrunnable(plan.Items, src.platform, func(it SweepPlanItem) string { return it.Family })
 	excludeOverBudget(plan.Items, src.budget)
 	return plan, FinishSweepComboPlan(req, &plan)
 }

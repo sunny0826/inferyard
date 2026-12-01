@@ -304,7 +304,7 @@ func (s *viewState) sweepResultPageHeader(c *ui.Context) pageHeaderSpec {
 					s.cancelSweep(rec.ID)
 				}
 			case rec.State == core.SweepStateInterrupted:
-				if headerPrimaryIconButton(c, reicon.Play, tr(c, "sweep.action.continue")).Disabled(s.busy || s.activeSweepID() != "" || s.environmentMissing()).Clicked() {
+				if headerPrimaryIconButton(c, reicon.Play, tr(c, "sweep.action.continue")).Disabled(s.busy || s.activeSweepID() != "" || s.sweepContinueBlocked(rec)).Clicked() {
 					s.continueSweep(rec.ID, false)
 				}
 			}

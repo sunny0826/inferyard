@@ -73,7 +73,7 @@ func (s *viewState) renderSweepListRow(c *ui.Context, rec core.SweepRecord) {
 				ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
 					inlineBadge(c, tr(c, "sweep.tab"), stateNeutral, badgeOptions{Size: sizeSM, Style: badgeOutline})
 					inlineBadge(c, sweepStateLabel(recCopy.State), sweepStateKind(recCopy.State), badgeOptions{Size: sizeSM, Style: badgeDot})
-					if recCopy.State == core.SweepStateInterrupted && !s.environmentMissing() {
+					if recCopy.State == core.SweepStateInterrupted && !s.sweepContinueBlocked(recCopy) {
 						if outlineIconButton(c, reicon.Play, tr(c, "sweep.action.continue")).Disabled(s.busy || s.activeSweepID() != "").Clicked() {
 							s.continueSweep(recCopy.ID, false)
 						}

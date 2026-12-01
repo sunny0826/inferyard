@@ -206,6 +206,7 @@ func (s *Service) ContinueSweep(ctx context.Context, id string, stopRunning bool
 	if ctx.Err() != nil {
 		return SweepRecord{}, Err("cancelled")
 	}
+	s.cancelOwnLeftoverRuns(target, rec)
 	claim, apiErr := s.claimSweepOn(id, rec.NodeID, stopRunning, confirmedStop...)
 	if apiErr != nil {
 		return SweepRecord{}, apiErr

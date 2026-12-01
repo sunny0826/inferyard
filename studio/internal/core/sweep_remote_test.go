@@ -166,3 +166,60 @@ func TestRemoteSweepRunsOnPairedNodeWithoutTouchingPresets(t *testing.T) {
 		t.Fatalf("offline node accepted a batch: %v", apiErr)
 	}
 }
+
+func TestSweepEngineRunnableMatchesCLIPlatformRule(t *testing.T) {
+	cases := []struct {
+		family, platform string
+		want             bool
+	}{
+		{"llama-cpp", "linux/amd64", true}, {"polystrata", "windows/amd64", true}, {"", "darwin/arm64", true},
+		{"vllm", "linux/amd64", false}, {"mlx-lm", "darwin/arm64", true}, {"vllm", "darwin/arm64", true}, {"llama-cpp", "linux/arm64", false},
+	}
+	for _, tc := range cases {
+		if got := sweepEngineRunnable(tc.family, tc.platform); got != tc.want {
+			t.Errorf("%s on %s: %v want %v", tc.family, tc.platform, got, tc.want)
+		}
+	}
+	items := []SweepPlanItem{{Status: SweepItemPending, Family: "vllm"}, {Status: SweepItemPending, Family: "llama-cpp"}}
+	excludeUnrunnable(items, "linux/amd64", func(it SweepPlanItem) string { return it.Family })
+	if items[0].Reason != SweepExcludePlatform || items[1].Status != SweepItemPending {
+		t.Fatalf("platform exclusion %+v", items)
+	}
+}
+
+func TestNodeSweepBudgetAddsBackServicesTheBatchStops(t *testing.T) {
+	device, _ := json.Marshal(map[string]any{"hardware": map[string]any{"apple_silicon": true, "memory_total_bytes": int64(32 << 30), "memory_available_bytes": int64(6 << 30)}})
+	size := int64(8 << 30)
+	src := sweepPlanSource{models: []ModelAsset{{Name: "m", SizeBytes: &size}}, engines: []EngineAsset{{Name: "e", Family: "llama-cpp"}}}
+	req := StandaloneStartRequest{Model: "m", Engine: "e", ContextSize: 4096}
+	if b := nodeSweepBudget(device, 0, src, req); !b.Known || b.Enough {
+		t.Fatalf("busy node should not fit: %+v", b)
+	}
+	if b := nodeSweepBudget(device, 16, src, req); !b.Enough {
+		t.Fatalf("memory freed by stopping services was ignored: %+v", b)
+	}
+}
+
+func TestContinueCancelsOwnLeftoverRemoteRuns(t *testing.T) {
+	env := newSweepStoreEnv(t, "", 1, 0)
+	f := newFakeSweepTarget()
+	f.tasks["mine"] = &RunTask{TaskId: "mine", State: "running"}
+	f.tasks["other"] = &RunTask{TaskId: "other", State: "running"}
+	rec := sweepRunnerRecord("left", 1000)
+	rec.NodeID = "gpu"
+	rec.Items[0].TaskID = "mine"
+	env.s.cancelOwnLeftoverRuns(f, rec)
+	if f.tasks["mine"].State != "cancelled" || f.tasks["other"].State != "running" {
+		t.Fatalf("own %s other %s", f.tasks["mine"].State, f.tasks["other"].State)
+	}
+}
+
+func TestRemoteJobKeepsRecordedCompleteness(t *testing.T) {
+	rt := &RemoteNodeRuntime{}
+	upsertRemoteJob(rt, RemoteNodeJob{Task: RunTask{TaskId: "j", State: "running"}})
+	upsertRemoteJob(rt, RemoteNodeJob{Task: RunTask{TaskId: "j", State: "done"}, Completeness: "partial", RemoteReportID: "r"})
+	job := cloneRemoteJob(rt.Jobs[0])
+	if job.Completeness != "partial" || remoteJobComplete(job) {
+		t.Fatalf("partial run treated as complete: %+v", job)
+	}
+}

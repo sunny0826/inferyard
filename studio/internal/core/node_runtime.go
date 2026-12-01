@@ -286,6 +286,9 @@ func upsertRemoteJob(runtime *RemoteNodeRuntime, job RemoteNodeJob) (prevState s
 			if job.RemoteReportID != "" {
 				runtime.Jobs[i].RemoteReportID = job.RemoteReportID
 			}
+			if job.Completeness != "" {
+				runtime.Jobs[i].Completeness = job.Completeness
+			}
 			runtime.Jobs[i].Task = job.Task
 			return prevState, runtime.Jobs[i].RemoteReportID
 		}

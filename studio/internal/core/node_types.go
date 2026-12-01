@@ -183,6 +183,7 @@ func cloneRemoteJob(job RemoteNodeJob) RemoteNodeJob {
 		Progress:       cloneRunProgress(job.Progress),
 		Resources:      cloneResourceSamples(job.Resources),
 		RemoteReportID: job.RemoteReportID,
+		Completeness:   job.Completeness,
 	}
 }
 

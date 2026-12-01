@@ -321,6 +321,15 @@ func (s *viewState) sweepNodeBlockReason() string {
 	return ""
 }
 
+// sweepContinueBlocked judges Continue by the batch's own node, not by whichever node the sidebar shows.
+func (s *viewState) sweepContinueBlocked(rec core.SweepRecord) bool {
+	if nodeID := cmp.Or(rec.NodeID, core.LocalNodeID); nodeID != core.LocalNodeID {
+		node, ok := s.findNode(nodeID)
+		return !ok || !node.Online
+	}
+	return s.environmentMissing()
+}
+
 func (s *viewState) sweepOnActiveNode(rec core.SweepRecord) bool {
 	return cmp.Or(rec.NodeID, core.LocalNodeID) == s.activeNodeID()
 }

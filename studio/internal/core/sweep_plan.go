@@ -19,6 +19,7 @@ const (
 	SweepExcludeIncompatible   = "format_incompatible"
 	SweepExcludeContextLimit   = "context_exceeds_model"
 	SweepExcludeMemoryExceeded = "memory_exceeded"
+	SweepExcludePlatform       = "engine_platform_unsupported"
 )
 
 // SweepAxis is one tuned parameter and its candidate values, in user order.
@@ -274,6 +275,7 @@ func (s *Service) PlanSweepOn(nodeID string, req SweepPlanRequest) (SweepPlan, *
 			}
 		}
 	}
+	excludeUnrunnable(items, src.platform, func(SweepPlanItem) string { return family })
 	excludeOverBudget(items, src.budget)
 	return SweepPlan{Family: family, Items: items}, nil
 }

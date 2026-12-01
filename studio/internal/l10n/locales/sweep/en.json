@@ -70,6 +70,7 @@
   "sweep.err.run_unreadable": "The benchmark results cannot be read.",
   "sweep.err.too_large": "Too many combinations. Keep it at 24 or fewer.",
   "sweep.exclude.context_exceeds_model": "Exceeds model context",
+  "sweep.exclude.engine_platform_unsupported": "Not supported on this platform",
   "sweep.exclude.format_incompatible": "Engine cannot load this model",
   "sweep.exclude.invalid_combo": "Quantized KV needs Flash Attention",
   "sweep.exclude.memory_exceeded": "Not enough memory",

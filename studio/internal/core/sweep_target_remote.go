@@ -243,3 +243,19 @@ func (s *Service) stopRemoteServicesForSweep(ctx context.Context, nodeID, sweepI
 	}
 	return nil
 }
+
+// cancelOwnLeftoverRuns stops runs this batch started that kept going on a node after it dropped, so they
+// neither block Continue as "another run" nor share the node with the resumed batch.
+func (s *Service) cancelOwnLeftoverRuns(t sweepTarget, rec SweepRecord) {
+	if isLocalNode(rec.NodeID) {
+		return
+	}
+	for _, it := range rec.Items {
+		for _, id := range append([]string{it.TaskID}, it.PriorTaskIDs...) {
+			if task, ok := t.RunTask(id); id != "" && ok && !terminal(task.State) {
+				t.CancelRun(id)
+				s.awaitSweepRunTerminal(t, id)
+			}
+		}
+	}
+}
