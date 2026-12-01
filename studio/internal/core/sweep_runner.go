@@ -327,6 +327,9 @@ func (s *Service) runSweep(ctx context.Context, rec *SweepRecord) {
 			case rec.Items[i].Error != nil && rec.Items[i].Error.Code == "dirty_service_requires_bound_recovery":
 				// The host lock is still held by a crashed run; later items would fail the same way.
 				rec.Items[i].Status, rec.Items[i].Error, outcome = SweepItemPending, nil, sweepItemAbort
+				if ctx.Err() != nil {
+					outcome = sweepItemCancelled // a cancel accepted while the service stopped still wins
+				}
 			}
 		}
 		switch outcome {

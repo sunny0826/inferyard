@@ -12,6 +12,7 @@ from inferyard.errors import PreflightError
 from inferyard.platforms.identity import process_start_ticks
 from inferyard.runtime import lock
 from inferyard.runtime.host_files import decode, read_bytes, validate_state
+from inferyard.runtime.local_host import require_gone
 
 RECOVERY_NOTE = "node_replaced_service_process"
 
@@ -36,6 +37,11 @@ def recovery_fields(endpoint: dict) -> dict:
             return {}
     except TypeError, ValueError:
         return {}
+    if "local_service" in state:
+        try:
+            require_gone(state["local_service"]["service"], process_start_ticks)
+        except PreflightError:
+            return {}
     return {"recovery_confirm": state["dirty_token"], "recovery_note": RECOVERY_NOTE}
 
 
