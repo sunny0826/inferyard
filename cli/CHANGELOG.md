@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.0.29
+
+- fix(cli,studio): hide uncollected resource panels and clean up missing-metric noise (#332)
+- feat(cli,studio): configurable per-node download directory for remote engines and models (#331)
+- feat: add explicit CPU and GPU compute badges across engines, benchmarks, reports, and CLI (#330)
+- feat(cli): continue llama.cpp runs after interrupted drain without service restart (#329)
+- feat(cli,studio): add per-process NVIDIA GPU memory to resource curves (#328)
+- feat(studio): unify remote node upgrade button as icon button (#327)
+- fix(studio): fix missing l10n keys for remote benchmark and add key check (#326)
+
 ## 0.0.28
 
 - feat(cli,studio): report launch command and run exclusivity from remote nodes (#324)
