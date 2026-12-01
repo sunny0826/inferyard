@@ -391,7 +391,7 @@ func TestRemoteBenchmarksWizardDetailContextSpeedAndOfflineReports(t *testing.T)
 	if !s.benchFlowOpen || !tt.HasText(inferyard.DefaultBundleCore) {
 		t.Fatalf("unified remote benchmark wizard did not open: %v", tt.Texts())
 	}
-	click(t, tt, l10n.TR("dashboard.action.start_benchmark"))
+	click(t, tt, l10n.TR("dashboard.candidate.start"))
 	waitNodeViewUpdates(t, updates)
 	tt.Frame()
 	if gotCandNode != "node-a" || gotCandReq.ModelName != "Qwen3-8B" || s.detailID != "job-rem-1" || !tt.HasText("job-rem-1") {

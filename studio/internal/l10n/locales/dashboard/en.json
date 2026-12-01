@@ -1,4 +1,6 @@
 {
+  "dashboard.assets.missing_body": "Download a model and install an engine in Library before starting a benchmark.",
+  "dashboard.assets.missing_title": "No Available Models or Engines",
   "dashboard.bundle.desc_core": "Chinese foundational capabilities",
   "dashboard.bundle.desc_pelican": "SVG drawing benchmark",
   "dashboard.bundle.failed_badge": "{bundle} · Failed",

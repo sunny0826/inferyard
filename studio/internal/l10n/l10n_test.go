@@ -163,3 +163,83 @@ func TestNormalizationAndLookup(t *testing.T) {
 		}
 	}
 }
+
+func TestAllReferencedKeysExistInCatalog(t *testing.T) {
+	_, thisFile, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("cannot resolve current test file path")
+	}
+	studioRoot := filepath.Clean(filepath.Join(filepath.Dir(thisFile), "..", ".."))
+	en := mergedData[LanguageEn]
+	fset := token.NewFileSet()
+
+	keyArgIndex := func(fun ast.Expr) (int, bool) {
+		switch fn := fun.(type) {
+		case *ast.Ident:
+			if fn.Name == "tr" || fn.Name == "trf" {
+				return 1, true
+			}
+		case *ast.SelectorExpr:
+			pkg, ok := fn.X.(*ast.Ident)
+			if !ok || pkg.Name != "l10n" {
+				return 0, false
+			}
+			switch fn.Sel.Name {
+			case "TR", "TRf":
+				return 0, true
+			case "T", "Tf":
+				return 1, true
+			}
+		}
+		return 0, false
+	}
+
+	err := filepath.WalkDir(studioRoot, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if d.IsDir() {
+			rel, _ := filepath.Rel(studioRoot, p)
+			relSlash := filepath.ToSlash(rel)
+			if relSlash == "internal/l10n" || relSlash == "build" || strings.HasPrefix(d.Name(), ".") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(d.Name(), ".go") {
+			return nil
+		}
+		file, err := parser.ParseFile(fset, p, nil, 0)
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(studioRoot, p)
+		ast.Inspect(file, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			idx, matched := keyArgIndex(call.Fun)
+			if !matched || len(call.Args) <= idx {
+				return true
+			}
+			lit, ok := call.Args[idx].(*ast.BasicLit)
+			if !ok || lit.Kind != token.STRING {
+				return true
+			}
+			key, err := strconv.Unquote(lit.Value)
+			if err != nil || key == "" {
+				return true
+			}
+			if _, exists := en[key]; !exists {
+				pos := fset.Position(lit.Pos())
+				t.Errorf("missing l10n key %q referenced in %s:%d", key, filepath.ToSlash(rel), pos.Line)
+			}
+			return true
+		})
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk studio sources: %v", err)
+	}
+}

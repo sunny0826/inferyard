@@ -285,7 +285,7 @@ func TestPreviewRemoteUnifiedEngineUpdateServicesAndBenchmarks(t *testing.T) {
 	tt.Frame()
 	click(t, tt, l10n.TR("benchmarks.action.new"))
 	tt.Frame()
-	click(t, tt, l10n.TR("dashboard.action.start_benchmark"))
+	click(t, tt, l10n.TR("dashboard.candidate.start"))
 	tt.Frame()
 	if p.state.detailID == "" || !tt.HasText(p.state.detailID) {
 		t.Fatalf("expected remote candidate benchmark to enter unified detailView: detailID=%q texts=%v", p.state.detailID, tt.Texts())
