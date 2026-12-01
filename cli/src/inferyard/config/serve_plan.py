@@ -10,6 +10,7 @@ import tempfile
 from pathlib import Path
 
 from inferyard import SCHEMA_VERSION
+from inferyard.config.local_engines.candidate_batch import default_llama_cpp_backend
 from inferyard.config.local_engines.launch import startup
 from inferyard.config.local_engines.polystrata import (
     inspect_polystrata_payload,
@@ -217,7 +218,8 @@ def _prepare_community(request, model: Path, out: Path, port: int) -> dict:
             raise PreparationError("invalid_input") from exc
         if not executable.is_file():
             raise PreparationError("invalid_input")
-        ngl = "99" if platform.system() == "Darwin" else "0"
+        backend = default_llama_cpp_backend(executable, platform.system())
+        ngl = "0" if backend == "cpu" else "99"
     served = metadata.get("general.name") or model.stem
     argv = [
         str(executable),
