@@ -63,3 +63,23 @@ func TestResourceObservationsPreserveSourcesAndTailBoundaries(t *testing.T) {
 		t.Fatal("missing sensor became a measurement", missing)
 	}
 }
+
+func TestResourceObservationsKeepServiceGPUMemory(t *testing.T) {
+	gpu := func(m object) { m["collector"] = "nvidia-gpu-memory.v1" }
+	points := newAggregate(nil).resources([]evidence.Record{
+		resourceRow(1, "service_gpu_memory", "nvidia-smi:query-compute-apps:used_memory", 0, 4<<30, gpu),
+		resourceRow(2, "service_gpu_memory", "nvidia-smi:query-compute-apps:used_memory", 1, nil, func(m object) {
+			gpu(m)
+			m["missing_reason"] = "per_process_memory_unavailable"
+		}),
+	})
+	if len(points) != 2 || points[0].Source.Metric != "service_gpu_memory" || points[0].Source.Unit != "bytes" {
+		t.Fatalf("GPU memory samples dropped: %+v", points)
+	}
+	if points[0].Value == nil || *points[0].Value != float64(4<<30) {
+		t.Fatal("GPU memory value lost", points[0])
+	}
+	if points[1].Value != nil || str(points[1].MissingReason) != "per_process_memory_unavailable" {
+		t.Fatal("missing GPU memory became a measurement", points[1])
+	}
+}

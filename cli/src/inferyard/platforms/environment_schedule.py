@@ -29,9 +29,11 @@ async def run_sampler(sampler):
                     "late_ns": int(max(0, actual - due) * 1e9),
                 }
                 endpoint = sampler.config["endpoint"]
-                for sample in sampler.collect(
-                    endpoint["server_pid"], endpoint["process_start_ticks"]
-                ):
+                pid, ticks = endpoint["server_pid"], endpoint["process_start_ticks"]
+                for sample in [
+                    *sampler.collect(pid, ticks),
+                    *sampler.gpu_memory_samples(pid, ticks),
+                ]:
                     sampler.store.sample(sample)
             if actual >= environment_due:
                 observation = {
@@ -54,3 +56,5 @@ async def run_sampler(sampler):
     except Exception as exc:
         sampler.failure = exc
         raise
+    finally:
+        sampler.close_gpu_memory()

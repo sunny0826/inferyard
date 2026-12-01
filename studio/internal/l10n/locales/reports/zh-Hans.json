@@ -1,5 +1,6 @@
 {
   "chart.metric.service_cpu_percent": "服务 CPU %",
+  "chart.metric.service_gpu_memory": "服务显存 GiB",
   "chart.metric.service_rss": "服务 RSS GiB",
   "chart.metric.system_mem_available": "可用内存 GiB",
   "chart.metric.temperature": "传感器温度 °C",

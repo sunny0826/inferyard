@@ -1,5 +1,6 @@
 {
   "chart.metric.service_cpu_percent": "Service CPU (%)",
+  "chart.metric.service_gpu_memory": "Service GPU Memory (GiB)",
   "chart.metric.service_rss": "Service RSS (GiB)",
   "chart.metric.system_mem_available": "Available Memory (GiB)",
   "chart.metric.temperature": "Sensor Temp (°C)",

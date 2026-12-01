@@ -17,6 +17,7 @@ from inferyard.contracts.schemas_common import (
 )
 from inferyard.contracts.schemas_config import CONFIG
 from inferyard.contracts.schemas_local_engines import LOCAL_CONFIG_SCHEMA
+from inferyard.contracts.schemas_gpu_memory import GPU_MEMORY_SAMPLE
 from inferyard.contracts.schemas_memory import MEMORY_SAMPLE
 from inferyard.contracts.schemas_resources import RESOURCE_SAMPLE
 from inferyard.contracts.schemas_sensors import SENSOR_SAMPLE
@@ -205,7 +206,7 @@ EVENT = {
         for kind, data in EVENT_PAYLOADS.items()
     ]
 }
-SAMPLE = {"oneOf": [MEMORY_SAMPLE, RESOURCE_SAMPLE, SENSOR_SAMPLE]}
+SAMPLE = {"oneOf": [MEMORY_SAMPLE, RESOURCE_SAMPLE, SENSOR_SAMPLE, GPU_MEMORY_SAMPLE]}
 
 SELECTION = obj(
     {

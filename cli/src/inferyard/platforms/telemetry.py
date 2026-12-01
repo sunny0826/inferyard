@@ -162,10 +162,14 @@ def sample_memory(
 
 
 class Sampler:
+    # Resource samplers add per-process GPU memory; observer-only arms opt out.
+    gpu_memory = True
+
     def __init__(self, store, config):
         self.store = store
         self.config = config
         self.workers = bound_workers(config)
+        self._gpu = None
         self.phase = "probe"
         self.request_id = None
         self.stopped = False
@@ -204,6 +208,19 @@ class Sampler:
         except TimeoutError:
             pass
 
+    def gpu_memory_samples(self, pid, ticks):
+        if not self.gpu_memory or getattr(self, "proc_root", Path("/proc")) != Path("/proc"):
+            return []
+        if self._gpu is None:
+            from inferyard.platforms.gpu_memory_nvidia import NvidiaGpuMemory
+
+            self._gpu = NvidiaGpuMemory()
+        return self._gpu.collect(pid, ticks, self.workers, self.phase, self.request_id)
+
+    def close_gpu_memory(self):
+        if self._gpu is not None:
+            self._gpu.close()
+
     def set_phase(self, phase, request_id=None):
         self.phase, self.request_id = phase, request_id
 
@@ -225,7 +242,7 @@ class Sampler:
                 }
                 pid = self.config["endpoint"]["server_pid"]
                 ticks = self.config["endpoint"]["process_start_ticks"]
-                for sample in self.collect(pid, ticks):
+                for sample in [*self.collect(pid, ticks), *self.gpu_memory_samples(pid, ticks)]:
                     self.store.sample(sample)
                 if actual >= environment_due:
                     observation = {
@@ -247,3 +264,5 @@ class Sampler:
         except Exception as exc:
             self.failure = exc
             raise
+        finally:
+            self.close_gpu_memory()

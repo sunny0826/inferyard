@@ -7,7 +7,13 @@ from pathlib import Path
 
 MAX_LIVE_CASE_RESPONSE_BYTES = 512 * 1024
 RESOURCE_WINDOW = 600
-_ALLOWED_METRICS = {"system_mem_available", "service_rss", "temperature", "service_cpu_ticks"}
+_ALLOWED_METRICS = {
+    "system_mem_available",
+    "service_rss",
+    "service_gpu_memory",
+    "temperature",
+    "service_cpu_ticks",
+}
 
 
 def _read_jsonl_lines(path: Path, offset: int) -> tuple[list[dict], int]:

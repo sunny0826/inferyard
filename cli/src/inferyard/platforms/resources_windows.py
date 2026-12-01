@@ -19,7 +19,6 @@ UNAVAILABLE = (
     "system_swap_out",
     "temperature",
     "frequency",
-    "gpu_memory",
     "gpu_utilization",
     "power",
     "energy",
