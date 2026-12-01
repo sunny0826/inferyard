@@ -106,14 +106,15 @@ func TestResourceViewDropsPureMissingWDDMAndPendingPlaceholdersUseEmDash(t *test
 	if got := deviceLabel("windows_wmi_32bit_cap"); got == "windows_wmi_32bit_cap" || got == "" {
 		t.Fatalf("windows_wmi_32bit_cap not localized: %q", got)
 	}
-	for _, code := range []string{"permission_denied", "smc_read_unavailable", "invalid_memory_value"} {
+	for _, code := range []string{"permission_denied", "smc_read_unavailable", "invalid_memory_value", "invalid_sensor_value", "overlapping_counter_reads"} {
 		if got := formatResourceMissingReason(nil, ptr(code)); got == code || got == "" {
 			t.Fatalf("missing reason %q was not localized: %q", code, got)
 		}
 	}
-	noSMI := emptyGPUReasonLabel(nil, deviceObject{"reason": "nvidia_smi_not_found"})
+	noSMI := emptyGPUReasonLabel(nil, deviceObject{"reason": "nvidia_smi_not_found", "vendor_reasons": map[string]any{"amd": "no_amd_devices"}})
 	drvFail := emptyGPUReasonLabel(nil, deviceObject{"reason": "nvidia_driver_query_failed"})
-	if noSMI == "" || drvFail == "" || noSMI == drvFail {
-		t.Fatalf("emptyGPUReasonLabel collapsed distinct GPU reasons: noSMI=%q drvFail=%q", noSMI, drvFail)
+	amdTimeout := emptyGPUReasonLabel(nil, deviceObject{"reason": "nvidia_smi_not_found", "vendor_reasons": map[string]any{"amd": "probe_timeout"}})
+	if noSMI == "" || drvFail == "" || amdTimeout == "" || noSMI == drvFail || noSMI == amdTimeout {
+		t.Fatalf("emptyGPUReasonLabel collapsed distinct GPU reasons: noSMI=%q drvFail=%q amdTimeout=%q", noSMI, drvFail, amdTimeout)
 	}
 }

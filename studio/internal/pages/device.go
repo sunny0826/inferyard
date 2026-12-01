@@ -203,12 +203,16 @@ func deviceHardwareRows(c *ui.Context, hw deviceObject) {
 }
 
 func emptyGPUReasonLabel(c *ui.Context, gpu deviceObject) string {
-	reason := strings.TrimSpace(fmt.Sprint(gpu["reason"]))
-	if gpu["reason"] == nil || reason == "" {
+	reason := strings.TrimSpace(gpu.valueWithMissing("reason", ""))
+	if reason == "" {
 		return ""
 	}
 	if reason == "nvidia_smi_not_found" {
+		amd := strings.TrimSpace(gpu.object("vendor_reasons").valueWithMissing("amd", ""))
+		if amd != "" && amd != "no_amd_devices" && amd != "unsupported_platform" && amd != "drm_sysfs_unavailable" {
+			return deviceLabelFor(c, amd)
+		}
 		return tr(c, "device.label.unsupported_gpu")
 	}
-	return gpu.labelFor(c, "reason")
+	return deviceLabelFor(c, reason)
 }
