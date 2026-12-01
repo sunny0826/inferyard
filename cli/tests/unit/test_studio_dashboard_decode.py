@@ -20,3 +20,23 @@ def test_decode_missing_reports_most_common_reason():
     rows = [{"execution_state": "completed"}, {"execution_state": "completed"}]
     assert _decode(rows) == (None, "evidence_missing")
     assert _decode([]) == (None, "no_completed_requests")
+
+
+def test_throughput_semantics_require_decode_value_and_reason_together():
+    import pytest
+
+    from inferyard.contracts.schemas_studio_report import _validate_throughput
+    from inferyard.errors import ContractError
+
+    base = {
+        "requests_per_second": 1.0, "requests_per_second_reason": None,
+        "output_tokens_per_second": 2.0, "output_tokens_per_second_reason": None,
+        "goodput_per_second": None, "goodput_per_second_reason": "x",
+    }
+    _validate_throughput({"throughput": base}, "run")  # older reports omit both keys
+    _validate_throughput(
+        {"throughput": {**base, "decode_tokens_per_second": 3.0,
+                        "decode_tokens_per_second_reason": None}}, "run")
+    for partial in ({"decode_tokens_per_second": 3.0}, {"decode_tokens_per_second_reason": "x"}):
+        with pytest.raises(ContractError):
+            _validate_throughput({"throughput": {**base, **partial}}, "run")

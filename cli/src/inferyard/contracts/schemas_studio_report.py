@@ -234,7 +234,9 @@ def _validate_throughput(dashboard: JsonObject, path: str) -> None:
         ("goodput_per_second", "goodput_per_second_reason"),
         ("decode_tokens_per_second", "decode_tokens_per_second_reason"),
     ):
-        if value_key not in throughput:  # the schema keeps optional pairs together
+        if (value_key in throughput) != (reason_key in throughput):
+            raise ContractError(f"{path}.throughput.{value_key}", "must appear with its reason")
+        if value_key not in throughput:
             continue
         if (throughput[value_key] is None) != (throughput[reason_key] is not None):
             raise ContractError(

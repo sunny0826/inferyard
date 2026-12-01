@@ -32,13 +32,13 @@ func TestSpeedupRatioNeverMixesMetrics(t *testing.T) {
 	both := func(d, o *float64) *ReportCompareMetrics {
 		return &ReportCompareMetrics{DecodeTokensPerSecond: d, OutputTokensPerSecond: o}
 	}
-	if r := speedupRatio(both(&d10, &o30), both(&d20, &o90)); r == nil || *r != 2 {
+	if m, r := speedupRatio(both(&d10, &o30), both(&d20, &o90)); m != CompareSpeedDecode || r == nil || *r != 2 {
 		t.Fatalf("decode on both sides must win: %v", r)
 	}
-	if r := speedupRatio(both(nil, &o30), both(&d20, &o90)); r == nil || *r != 3 {
+	if m, r := speedupRatio(both(nil, &o30), both(&d20, &o90)); m != CompareSpeedOutput || r == nil || *r != 3 {
 		t.Fatalf("missing decode on one side falls back to output: %v", r)
 	}
-	if r := speedupRatio(both(nil, nil), both(&d20, &o90)); r != nil {
+	if m, r := speedupRatio(both(nil, nil), both(&d20, &o90)); m != "" || r != nil {
 		t.Fatalf("no common metric: %v", r)
 	}
 }
