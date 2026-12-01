@@ -10,6 +10,10 @@ import httpx
 
 from inferyard.provisioning.acquire_errors import failure_details
 from inferyard.provisioning.preparation_io import PreparationError
+from inferyard.provisioning.system_proxy import (
+    detect_system_proxy_origin,
+    parse_no_proxy_mounts,
+)
 
 Origin = tuple[str, str, int | None]
 
@@ -104,6 +108,13 @@ def _default_timeout(seconds: int | float | httpx.Timeout) -> httpx.Timeout:
     return httpx.Timeout(seconds)
 
 
+def resolve_effective_proxy_origin(proxy_origin: str | None) -> str | None:
+    """Validate an explicit proxy_origin, or auto-detect a live system HTTP(S) proxy."""
+    if proxy_origin is not None:
+        return validate_proxy_origin(proxy_origin)
+    return detect_system_proxy_origin(validate_proxy_origin)
+
+
 def open_http_client(
     timeout_seconds: int | float | httpx.Timeout,
     *,
@@ -113,7 +124,12 @@ def open_http_client(
     transport: httpx.BaseTransport | None = None,
 ) -> httpx.Client:
     """Build an httpx.Client with trust_env=False, validated proxy, and auth origin hook."""
-    validated_proxy = validate_proxy_origin(proxy_origin)
+    no_proxy_mounts: dict[str, None] = {}
+    if proxy_origin is not None or transport is not None:
+        validated_proxy = validate_proxy_origin(proxy_origin)
+    else:
+        bypass_all, no_proxy_mounts = parse_no_proxy_mounts()
+        validated_proxy = None if bypass_all else resolve_effective_proxy_origin(None)
     timeout = (
         timeout_factory(timeout_seconds)
         if timeout_factory is not None
@@ -126,6 +142,8 @@ def open_http_client(
     }
     if validated_proxy is not None:
         kwargs["proxy"] = validated_proxy
+        if no_proxy_mounts:
+            kwargs["mounts"] = no_proxy_mounts
     if auth_origin is not None:
         allowed = auth_origin if isinstance(auth_origin, tuple) else origin_of(auth_origin)
         kwargs["event_hooks"] = {"request": [_strip_cross_origin_auth(allowed)]}

@@ -41,6 +41,12 @@ def install_managed_venv(
     from inferyard.application.engine_detect import execute as init_execute
     from inferyard.application.types import CommandRequest
     from inferyard.node.rpc import RPCError
+    from inferyard.provisioning.http_client import (
+        resolve_effective_proxy_origin,
+        validate_proxy_origin,
+    )
+    from inferyard.provisioning.preparation_io import PreparationError
+    from inferyard.provisioning.system_proxy import apply_subprocess_proxy_env
     from inferyard.provisioning.transfer_progress import ProgressEmitter
 
     uv = (uv_finder or find_uv)()
@@ -49,9 +55,16 @@ def install_managed_venv(
     venv_dir = destination / "venv"
     venv_py = venv_dir / ("Scripts/python.exe" if os.name == "nt" else "bin/python3")
     env = os.environ.copy()
-    proxy = params.get("proxy_origin")
-    if isinstance(proxy, str) and proxy:
-        env["HTTPS_PROXY"] = env["HTTP_PROXY"] = proxy
+    raw_proxy = params.get("proxy_origin")
+    try:
+        proxy = (
+            validate_proxy_origin(raw_proxy)
+            if isinstance(raw_proxy, str) and raw_proxy
+            else resolve_effective_proxy_origin(None)
+        )
+    except PreparationError as exc:
+        raise ValueError(exc.reason) from exc
+    apply_subprocess_proxy_env(env, proxy)
     emitter = ProgressEmitter(enabled=progress_stream)
 
     def run(cmd: list[str]) -> None:

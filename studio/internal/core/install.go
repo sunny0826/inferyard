@@ -36,9 +36,7 @@ func installProxyFromContext(ctx context.Context) string {
 }
 
 func applyInstallProxyEnv(environ []string, proxy string) []string {
-	if strings.TrimSpace(proxy) == "" {
-		return environ
-	}
+	trimmed := strings.TrimSpace(proxy)
 	filtered := make([]string, 0, len(environ)+6)
 	for _, entry := range environ {
 		k, _, ok := strings.Cut(entry, "=")
@@ -50,13 +48,16 @@ func applyInstallProxyEnv(environ []string, proxy string) []string {
 		}
 		filtered = append(filtered, entry)
 	}
+	if trimmed == "" {
+		return filtered
+	}
 	return append(filtered,
-		"HTTP_PROXY="+proxy,
-		"HTTPS_PROXY="+proxy,
-		"ALL_PROXY="+proxy,
-		"http_proxy="+proxy,
-		"https_proxy="+proxy,
-		"all_proxy="+proxy,
+		"HTTP_PROXY="+trimmed,
+		"HTTPS_PROXY="+trimmed,
+		"ALL_PROXY="+trimmed,
+		"http_proxy="+trimmed,
+		"https_proxy="+trimmed,
+		"all_proxy="+trimmed,
 	)
 }
 
@@ -68,7 +69,9 @@ func defaultInstallHTTPDo(req *http.Request) (*http.Response, error) {
 			return (&http.Client{Transport: tr}).Do(req)
 		}
 	}
-	return http.DefaultClient.Do(req)
+	tr := &http.Transport{Proxy: systemFallbackProxyFunc}
+	defer tr.CloseIdleConnections()
+	return (&http.Client{Transport: tr}).Do(req)
 }
 
 var (
@@ -77,9 +80,7 @@ var (
 	installStat          = os.Stat
 	installCommandOutput = func(ctx context.Context, path string, args ...string) ([]byte, error) {
 		cmd := exec.CommandContext(ctx, path, args...)
-		if proxy := installProxyFromContext(ctx); proxy != "" {
-			cmd.Env = applyInstallProxyEnv(os.Environ(), proxy)
-		}
+		cmd.Env = applyInstallProxyEnv(os.Environ(), effectiveSubprocessProxy(installProxyFromContext(ctx)))
 		return cmd.CombinedOutput()
 	}
 )

@@ -96,7 +96,7 @@ func (m *engineUpdateManager) httpClient() (*http.Client, *ApiError) {
 	if m.opts.HTTPClient != nil {
 		return m.opts.HTTPClient, nil
 	}
-	tr := &http.Transport{Proxy: http.ProxyFromEnvironment}
+	tr := &http.Transport{Proxy: systemFallbackProxyFunc}
 	if proxyRaw := strings.TrimSpace(m.service.downloadProxy()); proxyRaw != "" {
 		if !ValidateDownloadProxy(proxyRaw) {
 			return nil, &ApiError{Code: "invalid_proxy", Message: l10n.TR("core.update.err.invalid_proxy")}
