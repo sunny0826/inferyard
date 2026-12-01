@@ -97,3 +97,20 @@ func TestSweepRanksByDecodeOnlyWhenEveryItemHasIt(t *testing.T) {
 		t.Fatal("empty batch should default to output throughput")
 	}
 }
+
+func TestSweepDisplayMetricHonoursTheSavedRecommendation(t *testing.T) {
+	items := []SweepItem{withDecode(rankItem(0, 110, 6), 32)}
+	live := SweepRecord{Items: items}
+	if SweepDisplayMetric(live) != SweepSpeedDecode {
+		t.Fatal("a running batch shows its live metric")
+	}
+	// A record saved before speed_metric existed was ranked by output throughput.
+	old := SweepRecord{Items: items, Recommendation: &SweepRecommendation{Nearest: []int{0}}}
+	if SweepDisplayMetric(old) != SweepSpeedOutput {
+		t.Fatal("older recommendations must keep showing output throughput")
+	}
+	saved := SweepRecord{Items: items, Recommendation: &SweepRecommendation{SpeedMetric: SweepSpeedDecode}}
+	if SweepDisplayMetric(saved) != SweepSpeedDecode {
+		t.Fatal("saved metric ignored")
+	}
+}

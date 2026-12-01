@@ -40,7 +40,9 @@ func sweepRound1Order(rec core.SweepRecord, round1 []core.SweepItem) []core.Swee
 	if rec.Combo.PromotedAt == "" {
 		return round1
 	}
-	r := core.RankSweepItems(rec.Items, rec.SpeedFloorTPS, func(it core.SweepItem) bool { return it.Round == 1 })
+	// Order round 1 by the metric it was promoted under so the order matches the frozen promoted badges.
+	metric := cmp.Or(rec.Combo.PromotedSpeedMetric, core.SweepSpeedOutput)
+	r := core.RankSweepItemsBy(rec.Items, rec.SpeedFloorTPS, metric, func(it core.SweepItem) bool { return it.Round == 1 })
 	pos := map[int]int{}
 	for i, idx := range append(r.Qualified, r.BelowFloor...) {
 		pos[idx] = i + 1
@@ -101,7 +103,7 @@ func (s *viewState) renderSweepRecommendation(c *ui.Context, rec core.SweepRecor
 					if p := sweepItemParamSummary(rec, it); p != "" && len(it.Values) > 0 {
 						line += " · " + p
 					}
-					line += " · " + formatSweepSpeed(it.Metrics, core.SweepSpeedMetricFor(rec.Items))
+					line += " · " + formatSweepSpeed(it.Metrics, core.SweepDisplayMetric(rec))
 					ui.Text(c, line).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary)
 				}
 			}})
@@ -126,7 +128,7 @@ func (s *viewState) renderSweepRecommendation(c *ui.Context, rec core.SweepRecor
 			})
 		}
 		metrics := []string{
-			sweepSpeedTitle(core.SweepSpeedMetricFor(rec.Items)) + " " + formatSweepSpeed(it.Metrics, core.SweepSpeedMetricFor(rec.Items)),
+			sweepSpeedTitle(core.SweepDisplayMetric(rec)) + " " + formatSweepSpeed(it.Metrics, core.SweepDisplayMetric(rec)),
 			tr(c, "sweep.table.col.pass_rate") + " " + formatSweepPassRate(it.Metrics),
 			tr(c, "sweep.table.col.peak_memory") + " " + formatSweepPeakMemory(it.Metrics),
 		}

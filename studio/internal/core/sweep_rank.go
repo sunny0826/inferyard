@@ -131,10 +131,26 @@ func pickBest(es []sweepRankEntry) (int, string) {
 	return best, SweepReasonTieFaster
 }
 
-// RankSweepItems ranks finished items that include accepts; items missing pass count, speed or peak memory stay unranked.
+// SweepDisplayMetric is the metric a result page shows: the saved recommendation's (older records ranked by
+// output throughput), or the live batch metric while the batch has no recommendation yet.
+func SweepDisplayMetric(rec SweepRecord) string {
+	if rec.Recommendation != nil {
+		if rec.Recommendation.SpeedMetric != "" {
+			return rec.Recommendation.SpeedMetric
+		}
+		return SweepSpeedOutput
+	}
+	return SweepSpeedMetricFor(rec.Items)
+}
+
+// RankSweepItems ranks finished items that include accepts under the batch metric of items.
 func RankSweepItems(items []SweepItem, floor float64, include func(SweepItem) bool) SweepRanking {
+	return RankSweepItemsBy(items, floor, SweepSpeedMetricFor(items), include)
+}
+
+// RankSweepItemsBy ranks under a given metric; items missing pass count, speed or peak memory stay unranked.
+func RankSweepItemsBy(items []SweepItem, floor float64, metric string, include func(SweepItem) bool) SweepRanking {
 	r := SweepRanking{Qualified: []int{}, BelowFloor: []int{}, Unranked: []int{}}
-	metric := SweepSpeedMetricFor(items)
 	var qualified, below []sweepRankEntry
 	for _, it := range items {
 		if it.Status != SweepItemDone || (include != nil && !include(it)) {
