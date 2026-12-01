@@ -2,9 +2,12 @@ package pages
 
 import (
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/icons/reicon"
 	"inferyard/studio/internal/l10n"
 )
 
@@ -24,16 +27,62 @@ func (s *viewState) nodeUpgrading(node core.NodeSnapshot) bool {
 	return s.actionBusy(nodeUpgradeAction(node.Record.NodeID))
 }
 
-func (s *viewState) nodeUpgradeButton(c *ui.Context, node core.NodeSnapshot) {
-	running := s.nodeUpgrading(node)
+func (s *viewState) nodeUpgradeVisible(node core.NodeSnapshot) (visible bool, running bool) {
+	running = s.nodeUpgrading(node)
 	if node.Record.NodeID == core.LocalNodeID || !running && (!node.Online || !s.nodeCLIOutdated(node)) {
+		return false, false
+	}
+	return true, running
+}
+
+func (s *viewState) nodeUpgradeLabel(c *ui.Context, running bool) string {
+	if running {
+		return tr(c, "nodes.upgrade.running")
+	}
+	return tr(c, "nodes.upgrade.action")
+}
+
+func (s *viewState) nodeUpgradeIconButton(c *ui.Context, node core.NodeSnapshot) {
+	visible, running := s.nodeUpgradeVisible(node)
+	if !visible {
 		return
 	}
-	label := tr(c, "nodes.upgrade.action")
+	label := s.nodeUpgradeLabel(c, running)
+	a11y := label + " · " + nodeDisplayName(node)
 	if running {
-		label = tr(c, "nodes.upgrade.running")
+		refreshIconButton(c, label, true).Label(a11y).Disabled(true)
+		return
 	}
-	outlineButton(c, label).Label(label+" · "+nodeDisplayName(node)).Disabled(s.busy).OnClick(func() { s.upgradeRemoteNode(node) })
+	outlineIconButton(c, reicon.CircleArrowUp, label).
+		Label(a11y).Disabled(s.busy).
+		OnClick(func() { s.upgradeRemoteNode(node) })
+}
+
+func (s *viewState) nodeSwitcherUpgradeButton(c *ui.Context, node core.NodeSnapshot) {
+	visible, running := s.nodeUpgradeVisible(node)
+	if !visible {
+		return
+	}
+	t := tokens(c)
+	label := s.nodeUpgradeLabel(c, running)
+	nodeID := node.Record.NodeID
+	btn := components.Button(c, "", components.ButtonGhost).Size(28, 28).Padding(0).Radius(t.Radius.Control).
+		Label(label + " · " + nodeDisplayName(node)).Disabled(running || s.busy)
+	btn.Children(func() {
+		if running {
+			ic := components.Icon(c, reicon.RefreshCw).Size(14, 14).TextColor(t.Color.Accent).Role(ui.RoleNone)
+			if !c.Preferences().ReduceMotion {
+				phase := btn.Loop("upg-"+nodeID, 800*time.Millisecond, ui.Linear)
+				ic.Rotate(float32(phase) * 360)
+			}
+			return
+		}
+		components.Icon(c, reicon.CircleArrowUp).Size(14, 14).TextColor(t.Color.Accent).Role(ui.RoleNone)
+	})
+	studioTooltip(c, btn, label)
+	if btn.Clicked() {
+		s.upgradeRemoteNode(node)
+	}
 }
 
 func (s *viewState) upgradeRemoteNode(node core.NodeSnapshot) {

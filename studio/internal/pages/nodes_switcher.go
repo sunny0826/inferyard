@@ -310,7 +310,6 @@ func (s *viewState) renderNodeSwitcherRow(c *ui.Context, node core.NodeSnapshot,
 				if s.nodeCLIOutdated(node) && node.Record.CLIVersion != "" {
 					inlineBadge(c, "v"+strings.TrimPrefix(node.Record.CLIVersion, "v"), stateWarning, badgeOptions{Size: sizeSM})
 				}
-				s.nodeUpgradeButton(c, node)
 				if selected {
 					components.Icon(c, reicon.Check).Size(13, 13).Shrink(0).TextColor(t.Color.Accent).Role(ui.RoleNone)
 				}
@@ -321,6 +320,8 @@ func (s *viewState) renderNodeSwitcherRow(c *ui.Context, node core.NodeSnapshot,
 		})
 
 		studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(2), func() {
+			s.nodeSwitcherUpgradeButton(c, node)
+
 			checkLabel := tr(c, "nodes.action.check")
 			checkBtn := components.Button(c, "", components.ButtonGhost).Size(28, 28).Padding(0).Radius(t.Radius.Control).
 				Label(checkLabel + " · " + name).Disabled(checking || s.busy)
