@@ -101,3 +101,21 @@ def test_community_serve_plan_offloads_linux_cuda_bundle(monkeypatch, tmp_path: 
 def test_community_serve_plan_keeps_linux_cpu_bundle_on_cpu(monkeypatch, tmp_path: Path):
     libs = ["libggml-base.so", "libggml-cpu-x64.so"]
     assert _community_plan(monkeypatch, tmp_path, libs, "Linux") == "0"
+
+
+def test_prism_offload_check_accepts_auto_and_all_only_for_gpu_backends():
+    import pytest
+
+    from inferyard.adapters.prism import check_gpu_offload
+    from inferyard.errors import PreflightError
+
+    for backend in ("cuda", "metal"):
+        for value in ("auto", "all", "99"):
+            check_gpu_offload(backend, value)
+        for value in ("0", None, "bogus"):
+            with pytest.raises(PreflightError, match=f"{backend}_offload_not_requested"):
+                check_gpu_offload(backend, value)
+    check_gpu_offload("cpu", "0")
+    for value in ("auto", "all", "99", None):
+        with pytest.raises(PreflightError, match="required_startup_option_unverified"):
+            check_gpu_offload("cpu", value)

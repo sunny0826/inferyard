@@ -88,6 +88,8 @@ def startup(
     if family == "llama-cpp":
         ngl = "0" if backend == "cpu" else "99"
         if standalone:
+            # Standalone services let llama.cpp --fit spill layers to host RAM on small GPUs.
+            ngl = "0" if backend == "cpu" else "auto"
             return [
                 "-m",
                 str(model),

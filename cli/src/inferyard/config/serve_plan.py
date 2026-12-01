@@ -210,7 +210,7 @@ def _prepare_community(request, model: Path, out: Path, port: int) -> dict:
     metadata = _check_gguf_context(model, request.context_size)
     if request.runtime_receipt is not None:
         executable, mode = _resolve_receipt_engine(request.runtime_receipt)
-        ngl = "999" if mode == "cuda" else "0"
+        ngl = "auto" if mode == "cuda" else "0"
     else:
         try:
             executable = request.engine_path.resolve(strict=True)

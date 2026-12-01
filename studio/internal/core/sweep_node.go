@@ -161,7 +161,7 @@ func nodeSweepBudget(device []byte, services []EngineState, src sweepPlanSource,
 		return effectiveAvailableMemoryGB(hw, freed, 0)
 	}
 	avail := poolAvail(hw)
-	if hw.Known && !hw.Unified && !hw.UsingHostPool && r.GPULayers == nil && isLlamaFamily(e.Family) {
+	if hw.Known && !hw.Unified && !hw.UsingHostPool && r.GPULayers == nil && isLlamaFamily(e.Family) && !pinsGPULayers(r.ExtraArgs) {
 		if host := parseHardwareMemoryBudget(device, true); host.Known {
 			avail = roundMemoryGB(avail + poolAvail(host))
 		}
@@ -227,4 +227,14 @@ func (s *Service) captureSweepHardwareOn(ctx context.Context, nodeID string, eng
 		out.EngineVersions = versions
 	}
 	return out, nil
+}
+
+// pinsGPULayers reports a non-auto -ngl in extra args (e.g. "all"), which disables llama.cpp's VRAM fit.
+func pinsGPULayers(args []string) bool {
+	for _, span := range collectRunParamSpans(args, []runParamSpec{gpuLayerSpec})[gpuLayerSpec.key] {
+		if span.valid && !strings.EqualFold(span.val, "auto") {
+			return true
+		}
+	}
+	return false
 }
