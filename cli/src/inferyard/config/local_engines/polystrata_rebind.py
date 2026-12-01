@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Callable
 from pathlib import Path
 
@@ -13,6 +12,8 @@ from inferyard.platforms.local_engines.detect_polystrata import (
     read_build_backend,
 )
 from inferyard.provisioning.preparation_io import PreparationError
+
+from .polystrata_assets import discover_polystrata_lib_dirs
 
 _PATH_FLAGS = frozenset(
     {
@@ -199,24 +200,20 @@ def _rewrite_args(
     return out, ep_rebound
 
 
-def _rebind_lib_dirs(payload: dict, target_exe: Path, inst_root: Path) -> list[str]:
-    result: list[str] = []
-    for fname in POLYSTRATA_BUILD_JSON_NAMES:
-        build_json = target_exe.parent / fname
-        if build_json.is_file() and not build_json.is_symlink():
-            try:
-                meta = json.loads(build_json.read_text(encoding="utf-8"))
-            except (OSError, ValueError, UnicodeError):
-                meta = None
-            if isinstance(meta, dict) and isinstance(meta.get("lib_dirs"), list):
-                for rel in meta["lib_dirs"]:
-                    if isinstance(rel, str) and rel.strip():
-                        cand = target_exe.parent / rel.strip()
-                        if cand.is_dir() and not cand.is_symlink():
-                            s = str(cand.resolve(strict=True))
-                            if s not in result:
-                                result.append(s)
-            break
+def _effective_config_backend(payload: dict, inst_root: Path, target_exe: Path) -> str | None:
+    raw_backend = payload.get("backend")
+    if isinstance(raw_backend, str) and raw_backend.strip():
+        norm = raw_backend.strip().lower()
+        return "hip" if norm == "rocm" else norm
+    return read_build_backend(inst_root, engine_dir=target_exe.parent)
+
+
+def _rebind_lib_dirs(
+    payload: dict,
+    discovered_libs: list[str],
+    inst_root: Path,
+) -> list[str]:
+    result = list(discovered_libs)
     orig_checkout: Path | None = None
     raw_cwd = payload.get("cwd")
     if isinstance(raw_cwd, str) and raw_cwd.strip() and Path(raw_cwd.strip()).is_absolute():
@@ -233,7 +230,10 @@ def _rebind_lib_dirs(payload: dict, target_exe: Path, inst_root: Path) -> list[s
         if (
             orig_checkout is not None
             and orig_checkout != inst_root
-            and (p.is_relative_to(orig_checkout) or (orig_checkout.exists() and res.is_relative_to(orig_checkout.resolve())))
+            and (
+                p.is_relative_to(orig_checkout)
+                or (orig_checkout.exists() and res.is_relative_to(orig_checkout.resolve()))
+            )
         ):
             continue
         s = str(res)
@@ -338,6 +338,11 @@ def rebind_or_keep_polystrata_config(
 
     vision_stripped = not include_vision and ("vision" in payload or arg_vision_stripped)
     log_rebound = managed_log_path is not None and payload.get("log") != str(managed_log_path)
+    effective_backend = _effective_config_backend(payload, inst_root, target_exe)
+    discovered_libs = discover_polystrata_lib_dirs(
+        installation, target_exe, system=system, backend=effective_backend
+    )
+    win_missing_libs = system == "Windows" and not payload.get("lib_dirs") and bool(discovered_libs)
 
     needs_derive = (
         (context_size is not None and existing_ctx != context_size)
@@ -348,6 +353,7 @@ def rebind_or_keep_polystrata_config(
         or log_rebound
         or cwd_mismatch
         or ep_rebound
+        or win_missing_libs
     )
     if not needs_derive:
         return None, None, target_exe
@@ -363,8 +369,10 @@ def rebind_or_keep_polystrata_config(
     if managed_log_path is not None:
         derived["log"] = str(managed_log_path)
     has_build_meta = any((target_exe.parent / n).is_file() for n in POLYSTRATA_BUILD_JSON_NAMES)
-    if exe_rebound and ("lib_dirs" in derived or has_build_meta):
-        new_libs = _rebind_lib_dirs(payload, target_exe, inst_root)
+    if (
+        exe_rebound and ("lib_dirs" in derived or has_build_meta or bool(discovered_libs))
+    ) or win_missing_libs:
+        new_libs = _rebind_lib_dirs(payload, discovered_libs, inst_root)
         if new_libs or "lib_dirs" in derived:
             derived["lib_dirs"] = new_libs
     if rewritten_args is not None:

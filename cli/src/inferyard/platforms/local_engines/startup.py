@@ -96,7 +96,10 @@ def _executable_matches(family: str, actual: Path, declared: Path) -> bool:
 def validate_startup(config, declaration, arguments, executable, cwd):
     engine = config["engine"]
     if (
-        engine["working_directory"] != declaration["working_directory"]
+        (
+            engine["family"] != "polystrata"
+            and engine["working_directory"] != declaration["working_directory"]
+        )
         or str(cwd) != str(Path(engine["working_directory"]).resolve())
     ):
         raise PreflightError("local_engine_startup_mismatch")

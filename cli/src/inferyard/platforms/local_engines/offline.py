@@ -39,7 +39,8 @@ def validate_frozen_identity(config, local_identity, *, files):
     _require(declaration["family"] == engine["family"])
     _require(declaration["environment"] == engine["environment"])
     if engine["family"] != "lmstudio":
-        _require(declaration["working_directory"] == engine["working_directory"])
+        if engine["family"] != "polystrata":
+            _require(declaration["working_directory"] == engine["working_directory"])
         try:
             validate_arguments(config)
         except PreflightError as exc:
