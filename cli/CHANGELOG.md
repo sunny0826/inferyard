@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.30
+
+- fix(cli,studio): use the GPU for remote llama.cpp services and budget sweeps against host RAM (#337)
+- fix(cli): support standalone chat_template.jinja and multimodal processor configs in directory models (#336)
+- fix(studio): pin ModelScope catalog mirror URLs to commit revisions (#335)
+- fix(cli,studio): harden directory model resume and bundle Linux CUDA 12.8 runtime (#334)
+
 ## 0.0.29
 
 - fix(cli,studio): hide uncollected resource panels and clean up missing-metric noise (#332)
