@@ -225,15 +225,34 @@ def test_directory_acquire_rejects_empty_body_and_preserves_existing_part_on_shr
             )
     assert (part_dir / "weights.bin.part").read_bytes() == prior_bytes
 
+    class _EmptyChunkedStream(httpx.SyncByteStream):
+        def __iter__(self):
+            yield b""
 
-def test_engine_prepare_extracts_linux_cuda_runtime_wheels_and_records_metadata(tmp_path):
+    def empty_chunked(_req: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, stream=_EmptyChunkedStream())
+
+    with open_http_client(30, transport=httpx.MockTransport(empty_chunked)) as client:
+        with pytest.raises(PreparationError, match="model_acquire_incomplete"):
+            download_resumable_part(
+                client,
+                "https://modelscope.cn/api/v1/models/org/repo/repo",
+                output,
+                "weights.bin.part",
+                incomplete_reason="model_acquire_incomplete",
+                resume=True,
+            )
+    assert (part_dir / "weights.bin.part").read_bytes() == prior_bytes
+
+
+def test_engine_prepare_extracts_linux_cuda_runtime_wheels_and_records_metadata(tmp_path, capsys):
     engine_url = "https://example.test/llama-bin-linux-cuda-12.8-x64.tar.gz"
     cudart_url = "https://example.test/nvidia_cuda_runtime_cu12-12.8.90.whl"
     cublas_url = "https://example.test/nvidia_cublas_cu12-12.8.5.5.whl"
 
     engine_payload = _tar_gz_bytes(
         [
-            ("llama-b12232/llama-server", b"#!/bin/sh\nexit 0\n", 0o755),
+            ("llama-b12232/llama-server", b"#!/bin/sh\nexit 0\n" + (b"#" * 2048), 0o755),
             ("llama-b12232/libggml-cuda.so", b"GGML_CUDA_SO", 0o755),
         ]
     )
@@ -271,8 +290,24 @@ def test_engine_prepare_extracts_linux_cuda_runtime_wheels_and_records_metadata(
             expected_sha256=_sha256(engine_payload),
             runtime_sources=runtime_sources,
             client=client,
+            progress_stream=True,
             resume=True,
         )
+
+    progress_events = [
+        json.loads(line)
+        for line in capsys.readouterr().err.splitlines()
+        if line.startswith("{")
+    ]
+    transfer_events = [
+        ev for ev in progress_events if ev["stage"] in ("downloading", "verifying")
+    ]
+    assert transfer_events
+    assert all(ev["total_bytes"] is None for ev in transfer_events)
+    assert all(
+        ev["total_bytes"] is None or ev["downloaded_bytes"] <= ev["total_bytes"]
+        for ev in progress_events
+    )
 
     bin_dir = out_dir / "llama-b12232"
     assert details["engine"] == str(bin_dir / "llama-server")
@@ -299,12 +334,40 @@ def test_engine_prepare_extracts_linux_cuda_runtime_wheels_and_records_metadata(
     )
 
 
-def test_prism_linux_cuda_12_8_auto_attaches_default_runtime_wheels_and_part_names():
+def test_prism_linux_cuda_12_8_auto_attaches_default_runtime_wheels_and_upgrade_check(tmp_path):
     specs = normalize_runtime_specs(PRISM_LINUX_CUDA_12_8_URL)
     assert [s.source.url for s in specs] == [
         LINUX_CUDA_12_8_CUDART_URL,
         LINUX_CUDA_12_8_CUBLAS_URL,
     ]
+    explicit_specs = normalize_runtime_specs(
+        PRISM_LINUX_CUDA_12_8_URL,
+        runtime_url=[LINUX_CUDA_12_8_CUDART_URL, LINUX_CUDA_12_8_CUBLAS_URL],
+    )
+    assert all(s.known_bytes and s.known_bytes > 0 for s in explicit_specs)
     part_names = _engine_part_names({"source_url": PRISM_LINUX_CUDA_12_8_URL})
     assert len(part_names) == 3
     assert all(name.endswith(".part") for name in part_names)
+
+    legacy_dir = tmp_path / "legacy-linux-cuda"
+    legacy_dir.mkdir()
+    exe = legacy_dir / ("llama-server.exe" if os.name == "nt" else "llama-server")
+    exe.write_bytes(b"#!/bin/sh\nexit 0\n")
+    if os.name != "nt":
+        exe.chmod(0o755)
+    (legacy_dir / "engine-prepare.json").write_text(
+        json.dumps(
+            {
+                "kind": "engine_prepare.v1",
+                "source_url": PRISM_LINUX_CUDA_12_8_URL,
+                "sha256": "5aeef1a6c543765a488920a771c4cde0931b95f4cb52dfa9aa3c7e0e106d329f",
+                "engine": str(exe),
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert not can_reuse_prepared_upgrade_dest(
+        legacy_dir,
+        "llama-cpp",
+        {"source_url": PRISM_LINUX_CUDA_12_8_URL},
+    )

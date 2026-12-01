@@ -136,6 +136,7 @@ def _download_staged_files(
             emitter=emitter,
             base_offset=offset,
             combined_total=combined_total,
+            use_file_total=len(items) == 1,
         )
         offset += size
         downloaded.append((rel_path, part_name, size, digest))

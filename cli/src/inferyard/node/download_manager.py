@@ -121,7 +121,11 @@ def _worker() -> None:
             else:
                 details = NodeRPC._install_engine(destination, params, progress_stream=True)
                 details = details.get("details") or {}
-        response = {"result": {"bytes": details.get("bytes")}}
+        base_bytes = details.get("bytes")
+        rt_bytes = sum(
+            (r.get("bytes") or 0) for r in (details.get("runtime_archives") or ()) if isinstance(r, dict)
+        )
+        response = {"result": {"bytes": (base_bytes + rt_bytes) if base_bytes is not None else None}}
     except PreparationError as exc:
         response = {"error": {"code": exc.reason, "message": exc.reason}}
     except RPCError as exc:

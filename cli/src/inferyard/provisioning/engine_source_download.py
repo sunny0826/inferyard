@@ -72,6 +72,7 @@ def download_to_stream(
     emitter=None,
     base_offset=0,
     combined_total=None,
+    use_file_total=True,
     download_stage="downloading",
     verify_stage="verifying",
     step=None,
@@ -96,17 +97,23 @@ def download_to_stream(
         emitter=emitter,
         base_offset=base_offset,
         combined_total=combined_total,
+        use_file_total=use_file_total,
         download_stage=download_stage,
         step=step,
         step_total=step_total,
         detail=detail,
     )
-    reported_total = combined_total if combined_total is not None else file_total
+    final_bytes = base_offset + size
+    reported_total = (
+        combined_total
+        if combined_total is not None
+        else ((file_total or final_bytes) if use_file_total else None)
+    )
     if emitter is not None:
         emitter.update(
             verify_stage,
-            base_offset + size,
-            reported_total or (base_offset + size),
+            final_bytes,
+            reported_total,
             step=step,
             step_total=step_total,
             detail=detail,

@@ -305,6 +305,7 @@ def download_resumable_part(
     emitter: ProgressEmitter | None = None,
     base_offset: int = 0,
     combined_total: int | None = None,
+    use_file_total: bool = True,
     download_stage: str = "downloading",
     verify_stage: str = "verifying",
     step: int | None = None,
@@ -321,7 +322,11 @@ def download_resumable_part(
     ):
         existing_size, existing_digest = hash_part_file(output, part_name)
         if existing_digest == expected_sha256:
-            reported_total = combined_total if combined_total is not None else existing_size
+            reported_total = (
+                combined_total
+                if combined_total is not None
+                else (existing_size if use_file_total else None)
+            )
             if emitter is not None:
                 emitter.update(
                     verify_stage,
@@ -337,7 +342,11 @@ def download_resumable_part(
             offset = 0
     elif resume and expected_size is not None and offset > 0 and offset == expected_size:
         existing_size, existing_digest = hash_part_file(output, part_name)
-        reported_total = combined_total if combined_total is not None else existing_size
+        reported_total = (
+            combined_total
+            if combined_total is not None
+            else (existing_size if use_file_total else None)
+        )
         if emitter is not None:
             emitter.update(
                 verify_stage,
@@ -363,19 +372,24 @@ def download_resumable_part(
         emitter=emitter,
         base_offset=base_offset,
         combined_total=combined_total,
+        use_file_total=use_file_total,
         download_stage=download_stage,
         step=step,
         step_total=step_total,
         detail=detail,
     )
 
-    reported_total = combined_total if combined_total is not None else file_total
+    final_bytes = base_offset + downloaded
+    reported_total = (
+        combined_total
+        if combined_total is not None
+        else ((file_total or final_bytes) if use_file_total else None)
+    )
     if emitter is not None:
-        final_bytes = base_offset + downloaded
         emitter.update(
             verify_stage,
             final_bytes,
-            reported_total or final_bytes,
+            reported_total,
             step=step,
             step_total=step_total,
             detail=detail,

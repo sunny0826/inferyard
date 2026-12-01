@@ -20,6 +20,7 @@ from inferyard.provisioning.engine_source_download import (
 from inferyard.provisioning.linux_cuda_runtime import (
     RuntimeArchiveSpec,
     install_runtime_shared_libs,
+    known_archive_bytes,
     normalize_runtime_specs,
     runtime_part_names,
     scan_runtime_shared_libs,
@@ -34,7 +35,6 @@ from inferyard.provisioning.runtime_archive import (
     extract_tar,
     extract_zip,
     install_binary,
-    scan_tar_members,
 )
 from inferyard.provisioning.transfer_progress import (
     ProgressEmitter,
@@ -83,6 +83,17 @@ def _validate_runtime_profile(
     return profile
 
 
+def _resolve_combined_total(
+    engine_known: int | None, runtime_specs: list[RuntimeArchiveSpec]
+) -> int | None:
+    if not runtime_specs or engine_known is None or engine_known <= 0:
+        return None
+    rt_known = [spec.known_bytes for spec in runtime_specs]
+    if all(isinstance(b, int) and b > 0 for b in rt_known):
+        return engine_known + sum(b for b in rt_known if b is not None)
+    return None
+
+
 def _download_staged(
     client,
     url,
@@ -92,6 +103,7 @@ def _download_staged(
     emitter=None,
     base_offset=0,
     combined_total=None,
+    use_file_total=True,
 ):
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("wb") as stream:
@@ -103,6 +115,7 @@ def _download_staged(
             emitter=emitter,
             base_offset=base_offset,
             combined_total=combined_total,
+            use_file_total=use_file_total,
         )
         stream.flush()
         os.fsync(stream.fileno())
@@ -119,6 +132,7 @@ def _stage_resumable_archives(
     emitter,
     combined_total,
 ):
+    use_file_total = not bool(runtime_specs)
     part_name = source.filename + ".part"
     rt_part_names = runtime_part_names(part_name, runtime_specs)
     allowed_parts = {part_name, *rt_part_names}
@@ -147,7 +161,10 @@ def _stage_resumable_archives(
             emitter=emitter,
             base_offset=0,
             combined_total=combined_total,
+            use_file_total=use_file_total,
         )
+        if combined_total is None:
+            combined_total = _resolve_combined_total(engine_bytes, runtime_specs)
         offset = engine_bytes
         for spec, rt_part in zip(runtime_specs, rt_part_names, strict=True):
             rt_bytes, rt_sha = download_resumable_part(
@@ -162,6 +179,7 @@ def _stage_resumable_archives(
                 emitter=emitter,
                 base_offset=offset,
                 combined_total=combined_total,
+                use_file_total=use_file_total,
             )
             offset += rt_bytes
             runtime_records.append(
@@ -219,6 +237,9 @@ def _prepare_loaded(
                 expected_sha256=by_role["runtime"]["sha256"],
                 known_bytes=by_role["runtime"]["bytes"],
             )
+    if combined_total is None and effective_specs:
+        combined_total = _resolve_combined_total(known_archive_bytes(source.url), effective_specs)
+    use_file_total = not bool(effective_specs)
     if resume:
         (
             staging,
@@ -251,11 +272,10 @@ def _prepare_loaded(
                 emitter=emitter,
                 base_offset=0,
                 combined_total=combined_total,
+                use_file_total=use_file_total,
             )
-            if effective_specs and combined_total is None:
-                rt_known = [spec.known_bytes for spec in effective_specs]
-                if all(isinstance(b, int) and b > 0 for b in rt_known):
-                    combined_total = engine_bytes + sum(rt_known)
+            if combined_total is None:
+                combined_total = _resolve_combined_total(engine_bytes, effective_specs)
             offset = engine_bytes
             for idx, spec in enumerate(effective_specs):
                 rt_path = staging / f"runtime_{idx:02d}" / spec.source.filename
@@ -267,15 +287,14 @@ def _prepare_loaded(
                     emitter=emitter,
                     base_offset=offset,
                     combined_total=combined_total,
+                    use_file_total=use_file_total,
                 )
                 offset += rt_bytes
                 runtime_archive_paths.append(rt_path)
                 runtime_records.append(
                     {"source_url": spec.source.url, "bytes": rt_bytes, "sha256": rt_sha}
                 )
-        total_bytes = combined_total or (
-            engine_bytes + sum(rec["bytes"] for rec in runtime_records)
-        )
+        total_bytes = engine_bytes + sum(rec["bytes"] for rec in runtime_records)
         if runtime_profile is not None:
             emitter.update("extracting", total_bytes, total_bytes)
             win_details = windows_runtime_prepare.prepare(
@@ -297,8 +316,6 @@ def _prepare_loaded(
         planned_libs = (
             scan_runtime_shared_libs(runtime_archive_paths) if runtime_archive_paths else []
         )
-        if kind == "tar_gz" and planned_libs:
-            scan_tar_members(archive_path)
         if kind in ("tar_gz", "zip") or planned_libs:
             emitter.update("extracting", total_bytes, total_bytes)
         if kind == "tar_gz":

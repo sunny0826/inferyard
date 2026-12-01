@@ -25,6 +25,7 @@ PRISM_LINUX_CUDA_12_8_URL = (
     "https://github.com/PrismML-Eng/llama.cpp/releases/download/"
     "prism-b12232-f702476/llama-prism-b12232-f702476-bin-linux-cuda-12.8-x64.tar.gz"
 )
+PRISM_LINUX_CUDA_12_8_BYTES = 227998718
 LINUX_CUDA_12_8_CUDART_URL = (
     "https://files.pythonhosted.org/packages/0d/9b/"
     "a997b638fcd068ad6e4d53b8551a7d30fe8b404d6f1804abf1df69838932/"
@@ -44,6 +45,16 @@ LINUX_CUDA_12_8_CUBLAS_SHA256 = (
     "9dfc0b26e565683cb15b7e273a0757ea4237948291036710a41e42207eba3e0b"
 )
 LINUX_CUDA_12_8_CUBLAS_BYTES = 594346061
+
+_KNOWN_ARCHIVE_BYTES: dict[str, int] = {
+    PRISM_LINUX_CUDA_12_8_URL: PRISM_LINUX_CUDA_12_8_BYTES,
+    LINUX_CUDA_12_8_CUDART_URL: LINUX_CUDA_12_8_CUDART_BYTES,
+    LINUX_CUDA_12_8_CUBLAS_URL: LINUX_CUDA_12_8_CUBLAS_BYTES,
+}
+
+
+def known_archive_bytes(url: str) -> int | None:
+    return _KNOWN_ARCHIVE_BYTES.get(url)
 
 _TAR_ERRORS = (tarfile.TarError, gzip.BadGzipFile, EOFError, zlib.error)
 
@@ -99,15 +110,21 @@ def normalize_runtime_specs(
             raise PreparationError("invalid_input")
         for item in runtime_sources:
             if isinstance(item, str):
-                specs.append(RuntimeArchiveSpec(parse_engine_source(item)))
+                parsed = parse_engine_source(item)
+                specs.append(RuntimeArchiveSpec(parsed, known_bytes=known_archive_bytes(parsed.url)))
             elif isinstance(item, dict):
                 raw_url = item.get("source_url") or item.get("url")
                 raw_sha = item.get("expected_sha256") or item.get("sha256")
                 raw_bytes = item.get("bytes")
-                known_bytes = int(raw_bytes) if type(raw_bytes) is int and raw_bytes > 0 else None
+                parsed = parse_engine_source(raw_url)
+                known_bytes = (
+                    int(raw_bytes)
+                    if type(raw_bytes) is int and raw_bytes > 0
+                    else known_archive_bytes(parsed.url)
+                )
                 specs.append(
                     RuntimeArchiveSpec(
-                        source=parse_engine_source(raw_url),
+                        source=parsed,
                         expected_sha256=validate_sha256(raw_sha),
                         known_bytes=known_bytes,
                     )
@@ -123,7 +140,14 @@ def normalize_runtime_specs(
             [validate_sha256(s) for s in shas] if shas else [None] * len(urls)
         )
         for u, sha in zip(urls, padded_shas, strict=True):
-            specs.append(RuntimeArchiveSpec(source=parse_engine_source(u), expected_sha256=sha))
+            parsed = parse_engine_source(u)
+            specs.append(
+                RuntimeArchiveSpec(
+                    source=parsed,
+                    expected_sha256=sha,
+                    known_bytes=known_archive_bytes(parsed.url),
+                )
+            )
 
     if runtime_profile is not None and len(specs) > 1:
         raise PreparationError("invalid_input")
