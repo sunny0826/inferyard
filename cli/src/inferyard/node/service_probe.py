@@ -161,6 +161,24 @@ def _validate_host_args(args: list[str], *, lan_access: bool) -> None:
         i += 1
 
 
+def _is_credential_arg(val: str) -> bool:
+    key, _, eq_val = val.lower().partition("=")
+    return (
+        key in _FORBIDDEN_CREDENTIAL_FLAGS
+        or key.startswith("sk-")
+        or eq_val.startswith("sk-")
+        or _has_embedded_url_credentials(val)
+    )
+
+
+def display_command(argv: list[str]) -> list[str] | None:
+    """The launch argv safe to publish, or None when any argument carries or may carry a credential."""
+    try:
+        return None if any(_is_credential_arg(a) for a in argv) else list(argv)
+    except ValueError:
+        return None
+
+
 def sanitize_extra_args(raw: object, *, lan_access: bool) -> list[str]:
     """Validate and normalize user-supplied extra engine arguments."""
     if raw is None:
@@ -174,16 +192,9 @@ def sanitize_extra_args(raw: object, *, lan_access: bool) -> list[str]:
         val = item.strip()
         if not val or any(ch in val for ch in ("\x00", "\r", "\n")):
             raise ValueError("invalid_extra_args")
-        lower = val.lower()
-        key, _, eq_val = lower.partition("=")
-        if (
-            key in _FORBIDDEN_CREDENTIAL_FLAGS
-            or key.startswith("sk-")
-            or eq_val.startswith("sk-")
-            or _has_embedded_url_credentials(val)
-        ):
+        if _is_credential_arg(val):
             raise ValueError("engine_credentials_forbidden")
-        if key in _FORBIDDEN_PORT_FLAGS:
+        if val.lower().partition("=")[0] in _FORBIDDEN_PORT_FLAGS:
             raise ValueError("invalid_extra_args")
         cleaned.append(val)
     _validate_host_args(cleaned, lan_access=lan_access)

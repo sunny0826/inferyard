@@ -60,6 +60,7 @@ type EngineState struct {
 	GPULayers     *int      `json:"gpu_layers,omitempty"`
 	Threads       *int      `json:"threads,omitempty"`
 	ExtraArgs     []string  `json:"extra_args,omitempty"`
+	Command       []string  `json:"command,omitempty"`
 	StartedAt     string    `json:"started_at,omitempty"`
 	WebUIDisabled bool      `json:"webui_disabled,omitempty"`
 	State         string    `json:"state"`

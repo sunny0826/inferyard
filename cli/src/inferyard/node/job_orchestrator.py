@@ -17,6 +17,7 @@ from inferyard.config.local_engines.inspection import describe as describe_candi
 from inferyard.contracts.node_protocol import CANCEL_MARKER_FILENAME, EVENT_JOB_PROGRESS
 from inferyard.node.job_live_tail import LiveRunTailer, append_rolling_resources
 from inferyard.node.report_export import export_report, iter_job_run_dirs
+from inferyard.node.run_exclusivity import start_watch as start_exclusivity_watch
 from inferyard.node.service_probe import (
     allocate_port,
     find_binary_runtime_receipt,
@@ -252,6 +253,8 @@ async def run_candidate_job(
     results_root.mkdir(parents=True, exist_ok=True)
     cancel_marker = job_dir / CANCEL_MARKER_FILENAME
     temp_service_id: str | None = None
+    stop_watch = asyncio.Event()
+    watch_task: asyncio.Task | None = None
 
     async def set_stage(stage: str, **extra) -> None:
         record["preparation_stage"] = stage
@@ -302,6 +305,12 @@ async def run_candidate_job(
                 active_ep = supervisor.endpoint(temp_service_id)
             else:
                 active_ep = reused_ep
+
+            async def publish_exclusivity() -> None:
+                save_fn(record)
+                await event_fn(EVENT_JOB_UPDATED_NAME, dict(record))
+
+            watch_task = start_exclusivity_watch(record, active_ep, stop_watch, publish_exclusivity)
 
             completed_runs: list[str] = []
             seen_run_dirs: set[Path] = set()
@@ -423,6 +432,8 @@ async def run_candidate_job(
                 if result.evidence_dir:
                     completed_runs.append(result.evidence_dir)
 
+            stop_watch.set()
+            await asyncio.gather(watch_task, return_exceptions=True)
             report_id = f"report-{job_id}"
             report_dir = state_dir / "reports" / report_id
             report_dir.parent.mkdir(parents=True, exist_ok=True)
@@ -478,6 +489,9 @@ async def run_candidate_job(
         save_fn(record)
         await event_fn(EVENT_JOB_UPDATED_NAME, dict(record))
     finally:
+        stop_watch.set()
+        if watch_task is not None:
+            await asyncio.gather(watch_task, return_exceptions=True)
         if temp_service_id is not None:
             try:
                 await supervisor.stop(temp_service_id)
