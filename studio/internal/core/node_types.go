@@ -137,24 +137,27 @@ type RemoteNodeRuntime struct {
 	Downloads      []RemoteDownloadTask `json:"downloads"`
 	Tunnels               []remote.TunnelInfo  `json:"tunnels"`
 	CLIUpgrade            CLIUpgradeState      `json:"cli_upgrade"`
-	EngineUpdateState     string               `json:"-"`
-	EngineUpdateCheckedAt *string              `json:"-"`
-	EngineUpdateErr       *ApiError            `json:"-"`
+	EngineUpdateState     string                        `json:"-"`
+	EngineUpdateCheckedAt *string                       `json:"-"`
+	EngineUpdateErr       *ApiError                     `json:"-"`
+	completingDownloads   map[string]RemoteDownloadTask `json:"-"`
+	assetsScanSeq         uint64                        `json:"-"`
+	appliedAssetsSeq      uint64                        `json:"-"`
 }
 
 type NodeSnapshot struct {
-	Record         NodeRecord           `json:"record"`
-	Online         bool                 `json:"online"`
-	Refreshing     bool                 `json:"refreshing"`
-	LatencyMS      *int                 `json:"latency_ms,omitempty"`
-	LastChecked    *time.Time           `json:"last_checked,omitempty"`
-	LastProbeErr   *ApiError            `json:"last_probe_error,omitempty"`
-	DeviceSnapshot DeviceResponse       `json:"device_snapshot"`
-	AssetsSnapshot AssetsState          `json:"assets_snapshot"`
-	Services       []EngineState        `json:"services"`
-	ExitNotices    []ServiceExitNotice  `json:"exit_notices"`
-	Jobs           []RemoteNodeJob      `json:"jobs"`
-	Downloads      []RemoteDownloadTask `json:"downloads"`
+	Record                NodeRecord           `json:"record"`
+	Online                bool                 `json:"online"`
+	Refreshing            bool                 `json:"refreshing"`
+	LatencyMS             *int                 `json:"latency_ms,omitempty"`
+	LastChecked           *time.Time           `json:"last_checked,omitempty"`
+	LastProbeErr          *ApiError            `json:"last_probe_error,omitempty"`
+	DeviceSnapshot        DeviceResponse       `json:"device_snapshot"`
+	AssetsSnapshot        AssetsState          `json:"assets_snapshot"`
+	Services              []EngineState        `json:"services"`
+	ExitNotices           []ServiceExitNotice  `json:"exit_notices"`
+	Jobs                  []RemoteNodeJob      `json:"jobs"`
+	Downloads             []RemoteDownloadTask `json:"downloads"`
 	Tunnels               []remote.TunnelInfo  `json:"tunnels"`
 	CLIUpgrade            CLIUpgradeState      `json:"cli_upgrade"`
 	EngineUpdateState     string               `json:"-"`

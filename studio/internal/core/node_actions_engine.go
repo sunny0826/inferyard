@@ -71,15 +71,17 @@ func (m *NodeManager) refreshNodeAssets(ctx context.Context, nodeID string, manu
 	if runtime == nil {
 		return AssetsState{}, Err("not_found")
 	}
+	runtime.mu.Lock()
 	if manual {
-		runtime.mu.Lock()
 		if runtime.AssetsSnapshot.AssetsRefreshing {
 			runtime.mu.Unlock()
 			return AssetsState{}, Conflict("refresh_in_progress")
 		}
 		runtime.AssetsSnapshot.AssetsRefreshing = true
-		runtime.mu.Unlock()
 	}
+	runtime.assetsScanSeq++
+	scanSeq := runtime.assetsScanSeq
+	runtime.mu.Unlock()
 
 	startedAt := time.Now().UTC()
 	var raw, snapshot json.RawMessage
@@ -100,7 +102,7 @@ func (m *NodeManager) refreshNodeAssets(ctx context.Context, nodeID string, manu
 	if manual {
 		runtime.AssetsSnapshot.AssetsRefreshing = false
 	}
-	if !newerNodeSnapshot(runtime.AssetsSnapshot.CapturedAt, startedAt) {
+	if scanSeq >= runtime.appliedAssetsSeq && !newerNodeSnapshot(runtime.AssetsSnapshot.CapturedAt, startedAt) {
 		if failure == nil {
 			if m.runtimes[nodeID] != runtime {
 				failure = Err("not_found")
@@ -112,6 +114,7 @@ func (m *NodeManager) refreshNodeAssets(ctx context.Context, nodeID string, manu
 				runtime.AssetsSnapshot.Snapshot = snapshot
 				runtime.AssetsSnapshot.CapturedAt = &captured
 				runtime.AssetsSnapshot.Parsed = &parsed
+				runtime.appliedAssetsSeq = scanSeq
 				if m.persistLocked() != nil {
 					failure = Err("internal_error")
 				}

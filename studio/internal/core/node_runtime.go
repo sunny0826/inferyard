@@ -252,7 +252,7 @@ func (m *NodeManager) handlePeerEvent(event remote.HubEvent) {
 	case remote.EventDownloadUpdated:
 		task, err := decodeNodeDownload(event.Payload)
 		if err == nil {
-			m.updateNodeDownload(event.NodeID, task)
+			m.handleDownloadUpdatedEvent(event.NodeID, task)
 		}
 	}
 }

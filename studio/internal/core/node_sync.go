@@ -353,13 +353,19 @@ func (m *NodeManager) syncNodeDownloads(ctx context.Context, nodeID string) {
 	if runtime := m.runtime(nodeID); runtime != nil {
 		runtime.mu.Lock()
 		for _, task := range tasks {
-			if task.TaskID != "" {
-				upsertNodeDownload(runtime, task)
+			if task.TaskID == "" {
+				continue
 			}
+			if _, completing := runtime.completingDownloads[task.TaskID]; completing && task.State == "done" {
+				runtime.completingDownloads[task.TaskID] = task
+				continue
+			}
+			upsertNodeDownload(runtime, task)
 		}
 		kept := runtime.Downloads[:0]
 		for _, existing := range runtime.Downloads {
-			if seen[existing.TaskID] || isTerminalRemoteDownload(existing.State) {
+			_, completing := runtime.completingDownloads[existing.TaskID]
+			if seen[existing.TaskID] || completing || isTerminalRemoteDownload(existing.State) {
 				kept = append(kept, existing)
 			}
 		}
@@ -373,12 +379,63 @@ func isTerminalRemoteDownload(state string) bool {
 	return state == "done" || state == "failed" || state == "cancelled"
 }
 
+func (m *NodeManager) handleDownloadUpdatedEvent(nodeID string, task RemoteDownloadTask) {
+	if task.State != "done" {
+		m.updateNodeDownload(nodeID, task)
+		return
+	}
+	runtime := m.runtime(nodeID)
+	if runtime == nil {
+		return
+	}
+	runtime.mu.Lock()
+	for _, existing := range runtime.Downloads {
+		if existing.TaskID == task.TaskID && isTerminalRemoteDownload(existing.State) {
+			runtime.mu.Unlock()
+			return
+		}
+	}
+	if runtime.completingDownloads == nil {
+		runtime.completingDownloads = make(map[string]RemoteDownloadTask)
+	}
+	if _, alreadyCompleting := runtime.completingDownloads[task.TaskID]; alreadyCompleting {
+		runtime.completingDownloads[task.TaskID] = task
+		runtime.mu.Unlock()
+		return
+	}
+	runtime.completingDownloads[task.TaskID] = task
+	runtime.mu.Unlock()
+
+	commitDone := func() {
+		runtime.mu.Lock()
+		finalTask, pending := runtime.completingDownloads[task.TaskID]
+		delete(runtime.completingDownloads, task.TaskID)
+		var updated bool
+		if pending {
+			updated, _ = upsertNodeDownload(runtime, finalTask)
+		}
+		runtime.mu.Unlock()
+		if updated {
+			m.service.Bus.Publish("node.download.updated", map[string]any{"node_id": nodeID, "download": finalTask})
+		}
+	}
+	if !m.goBackground(func() {
+		m.refreshNodeLibraryAssets(m.service.ctx, nodeID)
+		commitDone()
+	}) {
+		commitDone()
+	}
+}
+
 func (m *NodeManager) updateNodeDownload(nodeID string, task RemoteDownloadTask) {
 	runtime := m.runtime(nodeID)
 	if runtime == nil {
 		return
 	}
 	runtime.mu.Lock()
+	if isTerminalRemoteDownload(task.State) {
+		delete(runtime.completingDownloads, task.TaskID)
+	}
 	updated, completed := upsertNodeDownload(runtime, task)
 	runtime.mu.Unlock()
 	if updated {
@@ -392,9 +449,13 @@ func (m *NodeManager) updateNodeDownload(nodeID string, task RemoteDownloadTask)
 // An RPC reply may arrive after its progress event. Keep completed tasks and
 // avoid replacing progress with a queued task from the start reply.
 func upsertNodeDownload(runtime *RemoteNodeRuntime, task RemoteDownloadTask) (updated, completed bool) {
+	_, completing := runtime.completingDownloads[task.TaskID]
 	for i, previous := range runtime.Downloads {
 		if previous.TaskID != task.TaskID {
 			continue
+		}
+		if completing && !isTerminalRemoteDownload(task.State) {
+			return false, false
 		}
 		if previous.State != task.State &&
 			(previous.State == "done" || previous.State == "failed" || previous.State == "cancelled" || task.State == "queued") {
