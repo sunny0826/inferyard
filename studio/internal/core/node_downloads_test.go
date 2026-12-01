@@ -164,14 +164,8 @@ func TestRemoteDownloadCompletionRefreshesAssetsBeforeExposingDone(t *testing.T)
 	setNodeResponse(peer, remote.MethodNodeAssetsScan, json.RawMessage(beforeUpgradeScan))
 	setNodeResponse(peer, remote.MethodNodeDownloadStart, RemoteDownloadTask{TaskID: "upgrade-1", Kind: "engine", State: "queued"})
 	setNodeResponse(peer, remote.MethodNodeDownloadCancel, RemoteDownloadTask{TaskID: "upgrade-1", Kind: "engine", State: "done"})
-	svc, _ := newNodeTestService(t, hub)
-	waitForRemoteNodeState(t, svc, "win", func(s NodeSnapshot) bool {
-		return len(ProjectNodeRegistry(s).Engines) == 2 && !s.Refreshing
-	})
-
-	var gatePostDownloadScan atomic.Bool
+	var gatePostDownloadScan, gatedOnce atomic.Bool
 	scanEntered, releaseScan := make(chan struct{}), make(chan struct{})
-	var gatedOnce atomic.Bool
 	peer.beforeCall = func(callCtx context.Context, method string) error {
 		if method == remote.MethodNodeAssetsScan && gatePostDownloadScan.Load() && gatedOnce.CompareAndSwap(false, true) {
 			close(scanEntered)
@@ -183,6 +177,10 @@ func TestRemoteDownloadCompletionRefreshesAssetsBeforeExposingDone(t *testing.T)
 		}
 		return nil
 	}
+	svc, _ := newNodeTestService(t, hub)
+	waitForRemoteNodeState(t, svc, "win", func(s NodeSnapshot) bool {
+		return len(ProjectNodeRegistry(s).Engines) == 2 && !s.Refreshing
+	})
 
 	started, apiErr := svc.StartNodeDownload(ctx, "win", NodeDownloadStartRequest{
 		Kind:        "engine",
@@ -277,22 +275,42 @@ func TestReconnectDownloadListDoneWaitsForAssetRefreshAndRejectsOlderScan(t *tes
 
 	listEntered, releaseList := make(chan struct{}), make(chan struct{})
 	initScanEntered, releaseInitScan := make(chan struct{}), make(chan struct{})
-	var gatedListOnce, gatedInitOnce atomic.Bool
+	cancelScanEntered, releaseCancelScan := make(chan struct{}), make(chan struct{})
+	failedScanDone := make(chan struct{})
+	var phase atomic.Int32
+	var gatedListOnce, gatedInitOnce, gatedCancelOnce, failOnce atomic.Bool
 	peer.beforeCall = func(callCtx context.Context, method string) error {
-		if method == remote.MethodNodeDownloadList && gatedListOnce.CompareAndSwap(false, true) {
-			close(listEntered)
-			select {
-			case <-releaseList:
-			case <-callCtx.Done():
-				return callCtx.Err()
+		switch phase.Load() {
+		case 0:
+			if method == remote.MethodNodeDownloadList && gatedListOnce.CompareAndSwap(false, true) {
+				close(listEntered)
+				select {
+				case <-releaseList:
+				case <-callCtx.Done():
+					return callCtx.Err()
+				}
 			}
-		}
-		if method == remote.MethodNodeAssetsScan && gatedInitOnce.CompareAndSwap(false, true) {
-			close(initScanEntered)
-			select {
-			case <-releaseInitScan:
-			case <-callCtx.Done():
-				return callCtx.Err()
+			if method == remote.MethodNodeAssetsScan && gatedInitOnce.CompareAndSwap(false, true) {
+				close(initScanEntered)
+				select {
+				case <-releaseInitScan:
+				case <-callCtx.Done():
+					return callCtx.Err()
+				}
+			}
+		case 1:
+			if method == remote.MethodNodeAssetsScan && gatedCancelOnce.CompareAndSwap(false, true) {
+				close(cancelScanEntered)
+				select {
+				case <-releaseCancelScan:
+				case <-callCtx.Done():
+					return callCtx.Err()
+				}
+			}
+		case 2:
+			if method == remote.MethodNodeAssetsScan && failOnce.CompareAndSwap(false, true) {
+				defer close(failedScanDone)
+				return remote.ErrPeerOffline
 			}
 		}
 		return nil
@@ -363,20 +381,7 @@ func TestReconnectDownloadListDoneWaitsForAssetRefreshAndRejectsOlderScan(t *tes
 	}); err != nil {
 		t.Fatalf("StartNodeDownload(cancel-first): %+v", err)
 	}
-	cancelScanEntered, releaseCancelScan := make(chan struct{}), make(chan struct{})
-	var gateCancelScan, gatedCancelOnce atomic.Bool
-	peer.beforeCall = func(callCtx context.Context, method string) error {
-		if method == remote.MethodNodeAssetsScan && gateCancelScan.Load() && gatedCancelOnce.CompareAndSwap(false, true) {
-			close(cancelScanEntered)
-			select {
-			case <-releaseCancelScan:
-			case <-callCtx.Done():
-				return callCtx.Err()
-			}
-		}
-		return nil
-	}
-	gateCancelScan.Store(true)
+	phase.Store(1)
 	setNodeResponse(peer, remote.MethodNodeAssetsScan, json.RawMessage(freshScan))
 	if _, err := svc.CancelNodeDownload(ctx, "win-reconn", "cancel-first"); err != nil {
 		t.Fatalf("CancelNodeDownload(cancel-first): %+v", err)
@@ -396,7 +401,7 @@ func TestReconnectDownloadListDoneWaitsForAssetRefreshAndRejectsOlderScan(t *tes
 	})
 
 	// 2. Failed post-download asset scan (disconnect) keeps task uncommitted until reconnect scan succeeds.
-	gateCancelScan.Store(false)
+	phase.Store(3)
 	setNodeResponse(peer, remote.MethodNodeAssetsScan, json.RawMessage(staleScan))
 	if _, err := svc.RefreshNodeAssets(ctx, "win-reconn"); err != nil {
 		t.Fatalf("reset RefreshNodeAssets: %+v", err)
@@ -407,15 +412,7 @@ func TestReconnectDownloadListDoneWaitsForAssetRefreshAndRejectsOlderScan(t *tes
 	}); err != nil {
 		t.Fatalf("StartNodeDownload(offline-done): %+v", err)
 	}
-	failedScanDone := make(chan struct{})
-	var failOnce atomic.Bool
-	peer.beforeCall = func(_ context.Context, method string) error {
-		if method == remote.MethodNodeAssetsScan && failOnce.CompareAndSwap(false, true) {
-			defer close(failedScanDone)
-			return remote.ErrPeerOffline
-		}
-		return nil
-	}
+	phase.Store(2)
 	hub.events <- remote.HubEvent{
 		Type: remote.HubEventPeerEvent, NodeID: "win-reconn", EventName: remote.EventDownloadUpdated,
 		Payload: json.RawMessage(`{"download":{"task_id":"offline-done","kind":"engine","state":"done"}}`),
@@ -432,7 +429,7 @@ func TestReconnectDownloadListDoneWaitsForAssetRefreshAndRejectsOlderScan(t *tes
 	}) {
 		t.Fatal("failed post-download scan still published done against stale engine snapshot")
 	}
-	peer.beforeCall = nil
+	phase.Store(3)
 	setNodeResponse(peer, remote.MethodNodeAssetsScan, json.RawMessage(freshScan))
 	setNodeResponse(peer, remote.MethodNodeDownloadList, map[string]any{
 		"downloads": append(slices.Clone(history), RemoteDownloadTask{TaskID: "offline-done", Kind: "engine", Title: "b9000", State: "done"}),
