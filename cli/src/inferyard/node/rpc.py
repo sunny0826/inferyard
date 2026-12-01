@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from contextlib import suppress
 from contextvars import ContextVar
 import os
 import shutil
@@ -20,6 +21,7 @@ from inferyard.node.model_roots import ModelRoots
 from inferyard.node.report_export import export_report, list_reports
 from inferyard.node.workspace_root import (
     MANAGED_SUBDIRS,
+    default_workspace,
     load_workspaces,
     owning_workspace,
     save_workspace,
@@ -119,7 +121,8 @@ class NodeRPC:
     def _apply_workspace(self, current: Path, previous: list[Path]) -> None:
         self.workspace = current
         self.previous_workspaces = previous
-        (current / "engines").mkdir(parents=True, exist_ok=True)
+        with suppress(OSError):  # an offline drive must not keep the node unmanageable
+            (current / "engines").mkdir(parents=True, exist_ok=True)
         self.model_roots.primary = (current / "models").absolute()
         if self.downloads is not None:
             self.downloads.workspace = current.absolute()
@@ -330,6 +333,8 @@ class NodeRPC:
                     except OSError:
                         resolved = target
                     owner = owning_workspace(resolved, workspaces)
+                    if bucket == "models":
+                        item["deletable"] = owner is not None
                     if owner is None:
                         continue
                     unit = managed_delete_unit(resolved, owner)
@@ -460,7 +465,7 @@ class NodeRPC:
         if reports.is_dir():
             targets.extend(path for path in reports.glob("export-*"))
         for name in ("candidates", "bound", "results", "reports"):
-            root = self.workspace / name
+            root = default_workspace(self.state_dir) / name
             _check_cleanup_tree(root)
             if root.exists() and not root.is_dir():
                 raise ValueError("workspace_cleanup_invalid_root")

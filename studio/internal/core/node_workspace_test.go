@@ -6,6 +6,7 @@ import (
 	"slices"
 	"testing"
 
+	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/remote"
 )
 
@@ -36,5 +37,24 @@ func TestRemoteNodeWorkspaceSetCachesDownloadDirectory(t *testing.T) {
 	}
 	if len(peer.methodCalls(remote.MethodNodeAssetsScan)) <= scans {
 		t.Fatal("workspace change did not refresh remote assets")
+	}
+}
+
+func TestRemoteModelDeletablePrefersNodeVerdict(t *testing.T) {
+	yes, no := true, false
+	primary := `D:\AI\models`
+	cases := []struct {
+		model inferyard.ScannedModel
+		want  bool
+	}{
+		{inferyard.ScannedModel{Path: `C:\old\models\a.gguf`, Deletable: &yes}, true},
+		{inferyard.ScannedModel{Path: `D:\AI\models\b.gguf`, Deletable: &no}, false},
+		{inferyard.ScannedModel{Path: `D:\AI\models\c.gguf`}, true},
+		{inferyard.ScannedModel{Path: `E:\linked\d.gguf`}, false},
+	}
+	for _, tc := range cases {
+		if got := remoteModelDeletable(tc.model, primary); got != tc.want {
+			t.Fatalf("%s deletable = %v, want %v", tc.model.Path, got, tc.want)
+		}
 	}
 }

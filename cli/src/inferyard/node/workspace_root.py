@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import tempfile
 from pathlib import Path
 
 from inferyard.node.credentials import _write_private
@@ -58,9 +59,8 @@ def prepare_workspace(raw) -> Path:
         if os.path.lexists(sub) and linked(sub):
             raise ValueError("workspace cannot contain symlinked engines/ or models/")
         sub.mkdir(parents=True, exist_ok=True)
-    probe = path / ".inferyard-write-probe"
-    probe.write_bytes(b"")
-    probe.unlink()
+        with tempfile.NamedTemporaryFile(dir=sub, prefix=".inferyard-write-probe-"):
+            pass
     return path
 
 

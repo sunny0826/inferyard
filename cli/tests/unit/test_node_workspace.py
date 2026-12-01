@@ -143,3 +143,51 @@ def test_binary_upgrade_of_engine_in_previous_workspace_moves_it_to_new_one(
             await mgr.close()
 
     asyncio.run(run())
+
+
+def test_run_artifact_cleanup_never_touches_download_drive(tmp_path):
+    state = tmp_path / "state"
+    rpc = _idle_rpc(state)
+    drive = tmp_path / "drive"
+    _call(rpc, "node.workspace_set", {"path": str(drive)})
+    user_report = drive / "reports" / "q3.xlsx"
+    user_report.parent.mkdir(parents=True)
+    user_report.write_text("keep")
+    artifact = state / "workspace" / "results" / "run-1"
+    artifact.mkdir(parents=True)
+
+    result = _call(rpc, "workspace.clean", {})
+
+    assert user_report.is_file()
+    assert str(artifact) in result["removed"]
+
+
+def test_scan_marks_models_from_previous_download_dirs_deletable(tmp_path):
+    state = tmp_path / "state"
+    rpc = _idle_rpc(state)
+    old_model = rpc.workspace / "models" / "old.gguf"
+    old_model.parent.mkdir(parents=True)
+    old_model.write_bytes(b"GGUF")
+    linked = tmp_path / "linked"
+    linked.mkdir()
+    (linked / "mine.gguf").write_bytes(b"GGUF")
+    _call(rpc, "node.workspace_set", {"path": str(tmp_path / "drive")})
+    _call(rpc, "node.model_roots_set", {"action": "add", "path": str(linked)})
+
+    scan = _call(rpc, "node.assets_scan", {"include_engine_meta": True})
+
+    verdicts = {Path(m["path"]).name: m["deletable"] for m in scan["models"]}
+    assert verdicts == {"old.gguf": True, "mine.gguf": False}
+
+
+def test_agent_starts_when_configured_download_drive_is_missing(tmp_path):
+    state = tmp_path / "state"
+    blocker = tmp_path / "unplugged"
+    blocker.write_text("not a directory")
+    state.mkdir()
+    (state / "workspace.json").write_text(json.dumps({"path": str(blocker / "InferYard")}))
+
+    rpc = _idle_rpc(state)
+
+    assert rpc.workspace == blocker / "InferYard"
+    assert _call(rpc, "node.model_roots_get", {})["workspace_root"] == str(blocker / "InferYard")
