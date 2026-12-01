@@ -172,8 +172,11 @@ def _is_credential_arg(val: str) -> bool:
 
 
 def display_command(argv: list[str]) -> list[str] | None:
-    """The launch argv safe to publish, or None when any argument carries a credential."""
-    return None if any(_is_credential_arg(a) for a in argv) else list(argv)
+    """The launch argv safe to publish, or None when any argument carries or may carry a credential."""
+    try:
+        return None if any(_is_credential_arg(a) for a in argv) else list(argv)
+    except ValueError:
+        return None
 
 
 def sanitize_extra_args(raw: object, *, lan_access: bool) -> list[str]:

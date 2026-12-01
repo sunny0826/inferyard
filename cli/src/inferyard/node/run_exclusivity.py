@@ -105,7 +105,8 @@ async def watch(
     publish: Callable[[], Awaitable[None]],
 ) -> None:
     """Merge probes into record["exclusivity"] until stop is set; publish only on change."""
-    opened_before = _tunnel_opened.get(port, 0)
+    # Streams already open when the watch starts count as opened during the run.
+    opened_before = _tunnel_opened.get(port, 0) - _tunnel_active.get(port, 0)
 
     async def note(status: str) -> None:
         if _tunnel_opened.get(port, 0) != opened_before:
