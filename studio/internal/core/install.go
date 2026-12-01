@@ -68,7 +68,9 @@ func defaultInstallHTTPDo(req *http.Request) (*http.Response, error) {
 			return (&http.Client{Transport: tr}).Do(req)
 		}
 	}
-	return http.DefaultClient.Do(req)
+	tr := &http.Transport{Proxy: systemFallbackProxyFunc}
+	defer tr.CloseIdleConnections()
+	return (&http.Client{Transport: tr}).Do(req)
 }
 
 var (
@@ -77,7 +79,7 @@ var (
 	installStat          = os.Stat
 	installCommandOutput = func(ctx context.Context, path string, args ...string) ([]byte, error) {
 		cmd := exec.CommandContext(ctx, path, args...)
-		if proxy := installProxyFromContext(ctx); proxy != "" {
+		if proxy := effectiveSubprocessProxy(installProxyFromContext(ctx)); proxy != "" {
 			cmd.Env = applyInstallProxyEnv(os.Environ(), proxy)
 		}
 		return cmd.CombinedOutput()

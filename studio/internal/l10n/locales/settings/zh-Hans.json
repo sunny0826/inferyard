@@ -71,7 +71,7 @@
   "settings.download_source.label": "模型默认下载源",
   "settings.download_source.description": "用于预设模型目录、首装推荐与 PolyStrata 模型下载，下载时仍可单独切换。",
   "settings.proxy.title": "网络与代理",
-  "settings.proxy.description": "仅用于模型解析与资源下载",
+  "settings.proxy.description": "仅用于模型解析与资源下载，留空时自动跟随系统代理",
   "settings.proxy.url_label": "下载代理地址（可选）",
   "settings.proxy.invalid": "请输入形如 http://127.0.0.1:7890 的代理源站（不含路径、查询或凭据）。",
   "settings.proxy.save": "保存代理设置",

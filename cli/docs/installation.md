@@ -56,7 +56,7 @@ inferyard model acquire \
   --proxy-origin http://127.0.0.1:7890
 ```
 
-如需私有仓库鉴权，通过 `--token-env ENV_VAR_NAME` 仅传入环境变量名。下载固定版本引擎归档可使用 `inferyard engine acquire` / `inferyard engine prepare`（同样支持 `--proxy-origin`、`--resume`、`--progress-stream`）。
+如需私有仓库鉴权，通过 `--token-env ENV_VAR_NAME` 仅传入环境变量名。下载固定版本引擎归档可使用 `inferyard engine acquire` / `inferyard engine prepare`（同样支持 `--proxy-origin`、`--resume`、`--progress-stream`）。未显式传入 `--proxy-origin` 时会自动识别环境变量或 Windows 系统代理，并在服务端支持字节范围请求时自动启用 `Range` 并发分片下载。
 
 ### 自动准备本地 PolyStrata（推荐）
 

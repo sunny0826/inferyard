@@ -145,7 +145,7 @@ func (m *updateManager) httpClient(proxyRaw string, timeout time.Duration) (*htt
 	if m.opts.HTTPClient != nil {
 		return m.opts.HTTPClient, nil
 	}
-	tr := &http.Transport{Proxy: http.ProxyFromEnvironment}
+	tr := &http.Transport{Proxy: systemFallbackProxyFunc}
 	if trimmed := strings.TrimSpace(proxyRaw); trimmed != "" {
 		if !ValidateDownloadProxy(trimmed) {
 			return nil, &updateCheckError{code: "update_invalid_proxy", message: l10n.TR("core.update.err.invalid_proxy")}

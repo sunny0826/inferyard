@@ -1,5 +1,6 @@
 """In-process engine acquisition: one URL, one directory, atomic rename."""
 
+from contextlib import contextmanager
 import hashlib
 import math
 import os
@@ -11,19 +12,18 @@ import httpx
 
 from inferyard.platforms.platform_io import sync_directory
 from inferyard.provisioning.acquire_errors import (
-    classify_http_status,
     classify_httpx_error,
     classify_os_error,
     failure_details,
 )
 from inferyard.provisioning.engine_source import DEFINITION, PARSER, parse_engine_source
 from inferyard.provisioning.http_client import open_http_client, validate_proxy_origin
+from inferyard.provisioning.parallel_range import execute_transfer
 from inferyard.provisioning.preparation_io import PreparationError, new_path
 from inferyard.provisioning.transfer_progress import (
     ProgressEmitter,
     download_resumable_part,
     open_output_directory,
-    parse_content_length,
 )
 
 INCOMPLETE = "engine_acquire_incomplete"
@@ -79,52 +79,29 @@ def download_to_stream(
     detail=None,
 ):
     expected = validate_sha256(expected_sha256)
-    digest, size = hashlib.sha256(), 0
-    with client.stream("GET", url, headers={"Accept-Encoding": "identity"}) as opened:
-        if opened.status_code != 200:
-            raise PreparationError(
-                INCOMPLETE,
-                details=failure_details("download_open", classify_http_status(opened.status_code)),
-            )
-        if opened.headers.get("content-encoding", "identity").lower() != "identity":
-            raise PreparationError(
-                INCOMPLETE,
-                details=failure_details("download_open", "unexpected_content_encoding"),
-            )
-        file_total = parse_content_length(opened.headers)
-        reported_total = combined_total if combined_total is not None else file_total
-        if emitter is not None:
-            emitter.update(
-                download_stage,
-                base_offset,
-                reported_total,
-                step=step,
-                step_total=step_total,
-                detail=detail,
-            )
-        for chunk in opened.iter_raw():
-            stream.write(chunk)
-            digest.update(chunk)
-            size += len(chunk)
-            if emitter is not None:
-                emitter.update(
-                    download_stage,
-                    base_offset + size,
-                    reported_total,
-                    step=step,
-                    step_total=step_total,
-                    detail=detail,
-                )
-        if emitter is not None:
-            emitter.update(
-                download_stage,
-                base_offset + size,
-                reported_total,
-                step=step,
-                step_total=step_total,
-                detail=detail,
-                force=True,
-            )
+
+    @contextmanager
+    def _existing_stream(_append: bool, _offset: int):
+        yield stream
+
+    size, file_total, inline_digest = execute_transfer(
+        client,
+        url,
+        _existing_stream,
+        incomplete_reason=INCOMPLETE,
+        headers={"Accept-Encoding": "identity"},
+        offset=0,
+        resume=False,
+        compute_sha256=True,
+        emitter=emitter,
+        base_offset=base_offset,
+        combined_total=combined_total,
+        download_stage=download_stage,
+        step=step,
+        step_total=step_total,
+        detail=detail,
+    )
+    reported_total = combined_total if combined_total is not None else file_total
     if emitter is not None:
         emitter.update(
             verify_stage,
@@ -134,7 +111,7 @@ def download_to_stream(
             step_total=step_total,
             detail=detail,
         )
-    actual = digest.hexdigest()
+    actual = inline_digest if inline_digest is not None else hashlib.sha256(b"").hexdigest()
     if expected is not None and actual != expected:
         raise PreparationError(
             "engine_checksum_mismatch",

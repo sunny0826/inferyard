@@ -9,7 +9,10 @@ import sys
 from pathlib import Path
 
 from inferyard.node.engine_ops import find_uv
-from inferyard.provisioning.http_client import validate_proxy_origin
+from inferyard.provisioning.http_client import (
+    resolve_effective_proxy_origin,
+    validate_proxy_origin,
+)
 from inferyard.provisioning.preparation_io import PreparationError
 
 _VERSION = re.compile(r"[0-9][0-9A-Za-z.+!-]{0,63}\Z")
@@ -23,8 +26,13 @@ def upgrade_cli(
     version = params.get("version")
     if not isinstance(version, str) or not _VERSION.fullmatch(version):
         raise ValueError("invalid version")
+    raw_proxy = params.get("proxy_origin")
     try:
-        proxy = validate_proxy_origin(params.get("proxy_origin"))
+        proxy = (
+            validate_proxy_origin(raw_proxy)
+            if raw_proxy is not None
+            else resolve_effective_proxy_origin(None)
+        )
     except PreparationError as exc:
         raise ValueError(exc.reason) from exc
     joined = Path(uv_path) if uv_path else None

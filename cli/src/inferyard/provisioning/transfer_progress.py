@@ -16,64 +16,20 @@ from typing import TextIO
 
 from inferyard.platforms.output_tree import anchored
 from inferyard.platforms.platform_io import open_nofollow, sync_directory
-from inferyard.provisioning.acquire_errors import classify_http_status, failure_details
+from inferyard.provisioning.acquire_errors import failure_details
+from inferyard.provisioning.parallel_range import (
+    execute_transfer,
+    parse_bounded_content_range,
+    parse_content_length,
+    parse_unsatisfied_range_total,
+)
 from inferyard.provisioning.preparation_io import NewDirectory, PreparationError, json_bytes, linked
-
-_CONTENT_RANGE_RE = re.compile(r"^bytes\s+(\d+)-(\d+)/(\d+|\*)$", re.IGNORECASE)
-_UNSATISFIED_RANGE_RE = re.compile(r"^bytes\s+\*/(\d+)$", re.IGNORECASE)
-
-
-def _header_value(headers, name: str) -> str | None:
-    if headers is None:
-        return None
-    raw = headers.get(name)
-    if raw is None and hasattr(headers, "items"):
-        target = name.lower()
-        for key, value in headers.items():
-            if isinstance(key, str) and key.lower() == target:
-                raw = value
-                break
-    return None if raw is None else str(raw).strip()
-
-
-def parse_content_length(headers) -> int | None:
-    """Safely parse Content-Length into a positive int or None."""
-    text = _header_value(headers, "content-length")
-    if not text or not text.isdigit():
-        return None
-    value = int(text)
-    return value if value > 0 else None
 
 
 def parse_content_range(headers, expected_offset: int) -> tuple[bool, int | None]:
     """Validate Content-Range for a 206 response starting at expected_offset."""
-    text = _header_value(headers, "content-range")
-    if not text:
-        return False, None
-    match = _CONTENT_RANGE_RE.fullmatch(text)
-    if match is None:
-        return False, None
-    start = int(match.group(1))
-    end = int(match.group(2))
-    raw_total = match.group(3)
-    total = None if raw_total == "*" else int(raw_total)
-    if start != expected_offset or end < start:
-        return False, None
-    if total is not None and total <= end:
-        return False, None
-    return True, total
-
-
-def parse_unsatisfied_range_total(headers) -> int | None:
-    """Parse Content-Range total from a 416 Range Not Satisfiable response."""
-    text = _header_value(headers, "content-range")
-    if not text:
-        return None
-    match = _UNSATISFIED_RANGE_RE.fullmatch(text)
-    if match is None:
-        return None
-    total = int(match.group(1))
-    return total if total > 0 else None
+    ok, _end, total = parse_bounded_content_range(headers, expected_offset)
+    return ok, total
 
 
 class ProgressEmitter:
@@ -370,112 +326,28 @@ def download_resumable_part(
             return existing_size, existing_digest
 
     req_headers = dict(headers or {"Accept-Encoding": "identity"})
-    if resume and offset > 0:
-        req_headers["Range"] = f"bytes={offset}-"
-
-    skip_body = False
-    resuming_append = False
-    file_total: int | None = None
-    with client.stream("GET", url, headers=req_headers) as opened:
-        if resume and offset > 0 and opened.status_code == 206:
-            encoding = (_header_value(opened.headers, "content-encoding") or "identity").lower()
-            if encoding != "identity":
-                raise PreparationError(
-                    incomplete_reason,
-                    details=failure_details("download_open", "unexpected_content_encoding"),
-                )
-            ok, range_total = parse_content_range(opened.headers, offset)
-            if not ok:
-                _unlink_part(output.path, part_name)
-                raise PreparationError(
-                    incomplete_reason,
-                    details=failure_details("download_open", "transfer_error"),
-                )
-            part_len = parse_content_length(opened.headers)
-            file_total = (
-                range_total
-                if range_total is not None
-                else (offset + part_len if part_len is not None else None)
-            )
-            resuming_append = True
-        elif resume and offset > 0 and opened.status_code == 416:
-            total_416 = parse_unsatisfied_range_total(opened.headers)
-            if total_416 is not None and total_416 == offset:
-                skip_body = True
-                file_total = offset
-            else:
-                _unlink_part(output.path, part_name)
-                raise PreparationError(
-                    incomplete_reason,
-                    details=failure_details("download_open", "transfer_error"),
-                )
-        elif opened.status_code == 200:
-            if (opened.headers.get("content-encoding", "identity")).lower() != "identity":
-                raise PreparationError(
-                    incomplete_reason,
-                    details=failure_details("download_open", "unexpected_content_encoding"),
-                )
-            file_total = parse_content_length(opened.headers)
-            offset = 0
-            resuming_append = False
-        else:
-            raise PreparationError(
-                incomplete_reason,
-                details=failure_details("download_open", classify_http_status(opened.status_code)),
-            )
-
-        reported_total = combined_total if combined_total is not None else file_total
-        if not skip_body:
-            downloaded = offset
-            if emitter is not None:
-                emitter.update(
-                    download_stage,
-                    base_offset + downloaded,
-                    reported_total,
-                    step=step,
-                    step_total=step_total,
-                    detail=detail,
-                )
-            with _open_part_stream(output, part_name, append=resuming_append) as stream:
-                try:
-                    for chunk in opened.iter_raw():
-                        stream.write(chunk)
-                        downloaded += len(chunk)
-                        if emitter is not None:
-                            emitter.update(
-                                download_stage,
-                                base_offset + downloaded,
-                                reported_total,
-                                step=step,
-                                step_total=step_total,
-                                detail=detail,
-                            )
-                except Exception:
-                    if emitter is not None and downloaded > offset:
-                        emitter.update(
-                            download_stage,
-                            base_offset + downloaded,
-                            reported_total,
-                            step=step,
-                            step_total=step_total,
-                            detail=detail,
-                            force=True,
-                        )
-                    raise
-            if emitter is not None:
-                emitter.update(
-                    download_stage,
-                    base_offset + downloaded,
-                    reported_total,
-                    step=step,
-                    step_total=step_total,
-                    detail=detail,
-                    force=True,
-                )
+    downloaded, file_total, _inline_digest = execute_transfer(
+        client,
+        url,
+        lambda append, _off: _open_part_stream(output, part_name, append=append),
+        incomplete_reason=incomplete_reason,
+        headers=req_headers,
+        offset=offset,
+        resume=resume,
+        compute_sha256=False,
+        on_invalid_range=lambda: _unlink_part(output.path, part_name),
+        emitter=emitter,
+        base_offset=base_offset,
+        combined_total=combined_total,
+        download_stage=download_stage,
+        step=step,
+        step_total=step_total,
+        detail=detail,
+    )
 
     reported_total = combined_total if combined_total is not None else file_total
     if emitter is not None:
-        final_bytes = base_offset + (offset if skip_body else downloaded)
+        final_bytes = base_offset + downloaded
         emitter.update(
             verify_stage,
             final_bytes,

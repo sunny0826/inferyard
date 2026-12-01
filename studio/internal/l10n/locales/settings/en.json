@@ -71,7 +71,7 @@
   "settings.download_source.label": "Default Model Download Source",
   "settings.download_source.description": "Used for catalog models, starter recommendations, and PolyStrata downloads. You can still override it per download.",
   "settings.proxy.title": "Network & Proxy",
-  "settings.proxy.description": "Used only for model resolution and asset downloads.",
+  "settings.proxy.description": "Used only for model resolution and asset downloads. Leave blank to follow the system proxy automatically.",
   "settings.proxy.url_label": "Download Proxy URL (Optional)",
   "settings.proxy.invalid": "Enter a proxy origin like http://127.0.0.1:7890 (no path, query, or credentials).",
   "settings.proxy.save": "Save Proxy",
