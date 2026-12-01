@@ -89,6 +89,8 @@ type StudioThroughput struct {
 	OutputTokensPerSecondReason *string  `json:"output_tokens_per_second_reason"`
 	GoodputPerSecond            *float64 `json:"goodput_per_second"`
 	GoodputPerSecondReason      *string  `json:"goodput_per_second_reason"`
+	DecodeTokensPerSecond       *float64 `json:"decode_tokens_per_second"`
+	DecodeTokensPerSecondReason *string  `json:"decode_tokens_per_second_reason"`
 }
 
 type StudioOutputBlockIntervals struct {

@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"cmp"
 	"fmt"
 
 	"github.com/egoist/mygo/ui"
@@ -171,6 +172,9 @@ func (s *viewState) compareRunCard(c *ui.Context, run core.ReportCompareRun, lef
 				studioTooltipIfTruncated(c, modelEl, run.Model, run.Model, t.Type.CardTitle, true)
 			})
 		}, leftHeader, rightHeader, singleBackendSlice(run.LeftBackend), singleBackendSlice(run.RightBackend))
+		speedMetric := cmp.Or(run.SpeedMetric, core.CompareSpeedOutput)
+		speedKey, ratioKey := compareSpeedKeys(speedMetric)
+		speedLabel, ratioLabel := tr(c, speedKey), tr(c, ratioKey)
 		rightRatio := compareMissing
 		if run.SpeedupRatio != nil {
 			rightRatio = trf(c, "nodes.compare.ratio", "ratio", fmt.Sprintf("%.2f", *run.SpeedupRatio))
@@ -180,8 +184,8 @@ func (s *viewState) compareRunCard(c *ui.Context, run core.ReportCompareRun, lef
 			{tr(c, "nodes.compare.quality"), formatCompareQuality(ptrMetrics(run.Left)), formatCompareQuality(ptrMetrics(run.Right))},
 			{tr(c, "nodes.compare.latency_p50"), formatCompareNumber(metricValue(run.Left, "latency_p50"), "ms"), formatCompareNumber(metricValue(run.Right, "latency_p50"), "ms")},
 			{tr(c, "nodes.compare.latency_p95"), formatCompareNumber(metricValue(run.Left, "latency_p95"), "ms"), formatCompareNumber(metricValue(run.Right, "latency_p95"), "ms")},
-			{tr(c, "nodes.compare.output"), formatCompareNumber(metricValue(run.Left, "output"), "tok/s"), formatCompareNumber(metricValue(run.Right, "output"), "tok/s")},
-			{tr(c, "nodes.compare.speedup"), compareMissing, rightRatio},
+			{speedLabel, formatCompareNumber(core.CompareSpeed(run.Left, speedMetric), "tok/s"), formatCompareNumber(core.CompareSpeed(run.Right, speedMetric), "tok/s")},
+			{ratioLabel, compareMissing, rightRatio},
 			{tr(c, "nodes.compare.memory"), formatCompareBytes(metricValue(run.Left, "memory")), formatCompareBytes(metricValue(run.Right, "memory"))},
 		}
 		for _, row := range rows {
@@ -257,4 +261,12 @@ func (s *viewState) compareCasesCard(c *ui.Context, cases []core.ReportCompareCa
 			)
 		}
 	})
+}
+
+// compareSpeedKeys labels the speed row and ratio with the metric the comparison actually uses.
+func compareSpeedKeys(metric string) (speed, ratio string) {
+	if metric == core.CompareSpeedDecode {
+		return "nodes.compare.decode", "nodes.compare.speedup_decode"
+	}
+	return "nodes.compare.output", "nodes.compare.speedup"
 }

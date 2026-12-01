@@ -26,11 +26,6 @@ func metricValue(metrics *core.ReportCompareMetrics, name string) *float64 {
 		return metrics.LatencyP50Ms
 	case "latency_p95":
 		return metrics.LatencyP95Ms
-	case "output":
-		if metrics.OutputTokensPerSecond != nil {
-			return metrics.OutputTokensPerSecond
-		}
-		return metrics.DecodeTokensPerSecond
 	case "memory":
 		return metrics.PeakMemoryBytes
 	default:

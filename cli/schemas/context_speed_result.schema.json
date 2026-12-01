@@ -2317,7 +2317,8 @@
                               "definition": {
                                 "type": "string",
                                 "enum": [
-                                  "prism.adfffbe41.timings.v1"
+                                  "prism.adfffbe41.timings.v1",
+                                  "llama_cpp.server.timings.v1"
                                 ]
                               },
                               "final": {

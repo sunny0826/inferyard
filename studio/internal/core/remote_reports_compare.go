@@ -27,6 +27,8 @@ type ReportCompareRun struct {
 	Left         *ReportCompareMetrics `json:"left"`
 	Right        *ReportCompareMetrics `json:"right"`
 	SpeedupRatio *float64              `json:"speedup_ratio"`
+	// SpeedMetric names the speed both sides and the ratio use: "decode", "output" or "" when neither side pair has one.
+	SpeedMetric string `json:"speed_metric,omitempty"`
 }
 
 type ReportCompareCase struct {
@@ -64,7 +66,7 @@ func metricsForReportRun(run ReportRun) ReportCompareMetrics {
 		metrics.Rate = &rate
 	}
 	if run.Dashboard.Throughput != nil {
-		metrics.DecodeTokensPerSecond = run.Dashboard.Throughput.OutputTokensPerSecond
+		metrics.DecodeTokensPerSecond = run.Dashboard.Throughput.DecodeTokensPerSecond
 		metrics.OutputTokensPerSecond = run.Dashboard.Throughput.OutputTokensPerSecond
 	}
 	return metrics
@@ -247,12 +249,45 @@ func (s *Service) CompareReports(leftRef, rightRef string) (*ReportComparison, *
 				pair.Model = runs.right.Model
 			}
 		}
-		if pair.Left != nil && pair.Right != nil && pair.Left.DecodeTokensPerSecond != nil && pair.Right.DecodeTokensPerSecond != nil && *pair.Left.DecodeTokensPerSecond > 0 {
-			ratio := *pair.Right.DecodeTokensPerSecond / *pair.Left.DecodeTokensPerSecond
-			pair.SpeedupRatio = &ratio
-		}
+		pair.SpeedMetric, pair.SpeedupRatio = speedupRatio(pair.Left, pair.Right)
 		comparison.Runs = append(comparison.Runs, pair)
 		comparison.Cases = append(comparison.Cases, compareReportCases(runs.left, runs.right)...)
 	}
 	return comparison, nil
+}
+
+// Speed metrics a report comparison can use.
+const (
+	CompareSpeedDecode = "decode"
+	CompareSpeedOutput = "output"
+)
+
+// CompareSpeed reads the speed a comparison uses for one side under metric ("decode" or "output").
+func CompareSpeed(m *ReportCompareMetrics, metric string) *float64 {
+	switch {
+	case m == nil:
+		return nil
+	case metric == CompareSpeedDecode:
+		return m.DecodeTokensPerSecond
+	case metric == CompareSpeedOutput:
+		return m.OutputTokensPerSecond
+	}
+	return nil
+}
+
+// speedupRatio compares decode speed when both sides report it, else output throughput; never mixed.
+func speedupRatio(left, right *ReportCompareMetrics) (string, *float64) {
+	if left == nil || right == nil {
+		return "", nil
+	}
+	for _, metric := range []string{CompareSpeedDecode, CompareSpeedOutput} {
+		if l, r := CompareSpeed(left, metric), CompareSpeed(right, metric); l != nil && r != nil {
+			if *l <= 0 {
+				return metric, nil
+			}
+			ratio := *r / *l
+			return metric, &ratio
+		}
+	}
+	return "", nil
 }

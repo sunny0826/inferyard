@@ -15,6 +15,7 @@ from inferyard.adapters.local_engines.protocol import (
     sanitize_polystrata_status,
     service,
 )
+from inferyard.contracts.engine_timing import SERVER_DEFINITION
 from inferyard.contracts.engine_tuning import prompt_cache_disabled
 from inferyard.errors import PreflightError
 from inferyard.platforms.engine_fit_lmstudio import LMStudioObserver
@@ -125,6 +126,7 @@ class LocalEngineAdapter(LabAdapter):
     async def discover(self, config):
         self._config = deepcopy(config)
         family = config["engine"]["family"]
+        self.timing_definition = SERVER_DEFINITION if family == "llama-cpp" else None
         deadline = time.monotonic() + config["execution"]["idle_wait_seconds"]
         matrix = {}
         try:

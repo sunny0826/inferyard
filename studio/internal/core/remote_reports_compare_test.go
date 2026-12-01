@@ -7,10 +7,10 @@ import (
 )
 
 func TestReportCompareMetricsPreserveLatencyAndThroughput(t *testing.T) {
-	p50, p95, output := 500.0, 900.0, 42.0
+	p50, p95, output, decode := 500.0, 900.0, 42.0, 31.9
 	run := ReportRun{}
 	run.Dashboard.Latency.P50, run.Dashboard.Latency.P95 = &p50, &p95
-	run.Dashboard.Throughput = &ReportThroughput{OutputTokensPerSecond: &output}
+	run.Dashboard.Throughput = &ReportThroughput{OutputTokensPerSecond: &output, DecodeTokensPerSecond: &decode}
 	metrics := metricsForReportRun(run)
 	if metrics.PeakMemoryBytes != nil {
 		t.Fatalf("missing peak memory was zero-filled: %+v", metrics)
@@ -18,8 +18,28 @@ func TestReportCompareMetricsPreserveLatencyAndThroughput(t *testing.T) {
 	if metrics.LatencyP50Ms == nil || *metrics.LatencyP50Ms != p50 || metrics.LatencyP95Ms == nil || *metrics.LatencyP95Ms != p95 {
 		t.Fatalf("L03 latency missing: %+v", metrics)
 	}
-	if metrics.OutputTokensPerSecond == nil || *metrics.OutputTokensPerSecond != output || metrics.DecodeTokensPerSecond == nil || *metrics.DecodeTokensPerSecond != output {
-		t.Fatalf("output throughput missing: %+v", metrics)
+	if metrics.OutputTokensPerSecond == nil || *metrics.OutputTokensPerSecond != output || metrics.DecodeTokensPerSecond == nil || *metrics.DecodeTokensPerSecond != decode {
+		t.Fatalf("throughput or decode speed missing: %+v", metrics)
+	}
+	run.Dashboard.Throughput.DecodeTokensPerSecond = nil
+	if metricsForReportRun(run).DecodeTokensPerSecond != nil {
+		t.Fatal("decode speed must stay empty instead of copying output throughput")
+	}
+}
+
+func TestSpeedupRatioNeverMixesMetrics(t *testing.T) {
+	d10, d20, o30, o90 := 10.0, 20.0, 30.0, 90.0
+	both := func(d, o *float64) *ReportCompareMetrics {
+		return &ReportCompareMetrics{DecodeTokensPerSecond: d, OutputTokensPerSecond: o}
+	}
+	if m, r := speedupRatio(both(&d10, &o30), both(&d20, &o90)); m != CompareSpeedDecode || r == nil || *r != 2 {
+		t.Fatalf("decode on both sides must win: %v", r)
+	}
+	if m, r := speedupRatio(both(nil, &o30), both(&d20, &o90)); m != CompareSpeedOutput || r == nil || *r != 3 {
+		t.Fatalf("missing decode on one side falls back to output: %v", r)
+	}
+	if m, r := speedupRatio(both(nil, nil), both(&d20, &o90)); m != "" || r != nil {
+		t.Fatalf("no common metric: %v", r)
 	}
 }
 

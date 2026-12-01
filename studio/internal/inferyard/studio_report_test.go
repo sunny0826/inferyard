@@ -141,6 +141,7 @@ func studioSchemaMutations() []studioProbe {
 		{"unknown root field", []string{"extra"}, studioRaw("1"), false},
 		{"unknown throughput field", studioDashboardPath("throughput", "excluded_count"), studioRaw("0"), true},
 		{"missing throughput reason", studioDashboardPath("throughput", "goodput_per_second_reason"), nil, true},
+		{"decode speed without reason", studioDashboardPath("throughput", "decode_tokens_per_second_reason"), nil, true},
 		{"null throughput section", studioDashboardPath("throughput"), studioRaw("null"), false},
 		{"unknown interval field", studioDashboardPath("output_block_intervals", "excluded_interval_count"), studioRaw("0"), true},
 		{"fractional interval count", studioDashboardPath("output_block_intervals", "interval_count"), studioRaw("1.5"), true},
@@ -260,6 +261,8 @@ func studioThroughputSection() map[string]json.RawMessage {
 		"output_tokens_per_second_reason": studioRaw("null"),
 		"goodput_per_second":              studioRaw("0"),
 		"goodput_per_second_reason":       studioRaw("null"),
+		"decode_tokens_per_second":        studioRaw("31.9"),
+		"decode_tokens_per_second_reason": studioRaw("null"),
 	}
 }
 
