@@ -351,14 +351,20 @@ func (m *NodeManager) syncNodeDownloads(ctx context.Context, nodeID string) {
 		}
 	}
 	if runtime := m.runtime(nodeID); runtime != nil {
+		var newlyCompleting []string
 		runtime.mu.Lock()
 		for _, task := range tasks {
 			if task.TaskID == "" {
 				continue
 			}
-			if _, completing := runtime.completingDownloads[task.TaskID]; completing && task.State == "done" {
-				runtime.completingDownloads[task.TaskID] = task
+			if task.State == "done" {
+				if enqueueRemoteDownloadDoneLocked(runtime, task) {
+					newlyCompleting = append(newlyCompleting, task.TaskID)
+				}
 				continue
+			}
+			if isTerminalRemoteDownload(task.State) {
+				delete(runtime.completingDownloads, task.TaskID)
 			}
 			upsertNodeDownload(runtime, task)
 		}
@@ -372,6 +378,9 @@ func (m *NodeManager) syncNodeDownloads(ctx context.Context, nodeID string) {
 		runtime.Downloads = kept
 		runtime.mu.Unlock()
 		m.service.Bus.Publish("node.updated", map[string]any{"node_id": nodeID})
+		for _, taskID := range newlyCompleting {
+			m.completeRemoteDownload(nodeID, runtime, taskID)
+		}
 	}
 }
 
@@ -379,45 +388,48 @@ func isTerminalRemoteDownload(state string) bool {
 	return state == "done" || state == "failed" || state == "cancelled"
 }
 
-func (m *NodeManager) handleDownloadUpdatedEvent(nodeID string, task RemoteDownloadTask) {
-	if task.State != "done" {
-		m.updateNodeDownload(nodeID, task)
-		return
-	}
-	runtime := m.runtime(nodeID)
-	if runtime == nil {
-		return
-	}
-	runtime.mu.Lock()
+func enqueueRemoteDownloadDoneLocked(runtime *RemoteNodeRuntime, task RemoteDownloadTask) bool {
+	hasEntry := false
 	for _, existing := range runtime.Downloads {
-		if existing.TaskID == task.TaskID && isTerminalRemoteDownload(existing.State) {
-			runtime.mu.Unlock()
-			return
+		if existing.TaskID != task.TaskID {
+			continue
 		}
+		if isTerminalRemoteDownload(existing.State) {
+			return false
+		}
+		hasEntry = true
+		break
 	}
 	if runtime.completingDownloads == nil {
 		runtime.completingDownloads = make(map[string]RemoteDownloadTask)
 	}
-	if _, alreadyCompleting := runtime.completingDownloads[task.TaskID]; alreadyCompleting {
-		runtime.completingDownloads[task.TaskID] = task
-		runtime.mu.Unlock()
-		return
-	}
+	_, alreadyCompleting := runtime.completingDownloads[task.TaskID]
 	runtime.completingDownloads[task.TaskID] = task
-	runtime.mu.Unlock()
+	if !hasEntry {
+		placeholder := task
+		placeholder.State = "preparing"
+		if placeholder.Stage == "" || placeholder.Stage == "done" {
+			placeholder.Stage = "preparing"
+		}
+		placeholder.FinishedAt = nil
+		runtime.Downloads = append(runtime.Downloads, placeholder)
+	}
+	return !alreadyCompleting
+}
 
+func (m *NodeManager) completeRemoteDownload(nodeID string, runtime *RemoteNodeRuntime, taskID string) {
 	commitDone := func() {
 		runtime.mu.Lock()
-		finalTask, pending := runtime.completingDownloads[task.TaskID]
-		delete(runtime.completingDownloads, task.TaskID)
+		finalTask, pending := runtime.completingDownloads[taskID]
+		delete(runtime.completingDownloads, taskID)
 		var updated bool
 		if pending {
 			updated, _ = upsertNodeDownload(runtime, finalTask)
 		}
-		runtime.mu.Unlock()
 		if updated {
 			m.service.Bus.Publish("node.download.updated", map[string]any{"node_id": nodeID, "download": finalTask})
 		}
+		runtime.mu.Unlock()
 	}
 	if !m.goBackground(func() {
 		m.refreshNodeLibraryAssets(m.service.ctx, nodeID)
@@ -432,18 +444,24 @@ func (m *NodeManager) updateNodeDownload(nodeID string, task RemoteDownloadTask)
 	if runtime == nil {
 		return
 	}
+	if task.State == "done" {
+		runtime.mu.Lock()
+		startCompletion := enqueueRemoteDownloadDoneLocked(runtime, task)
+		runtime.mu.Unlock()
+		if startCompletion {
+			m.completeRemoteDownload(nodeID, runtime, task.TaskID)
+		}
+		return
+	}
 	runtime.mu.Lock()
 	if isTerminalRemoteDownload(task.State) {
 		delete(runtime.completingDownloads, task.TaskID)
 	}
-	updated, completed := upsertNodeDownload(runtime, task)
-	runtime.mu.Unlock()
+	updated, _ := upsertNodeDownload(runtime, task)
 	if updated {
 		m.service.Bus.Publish("node.download.updated", map[string]any{"node_id": nodeID, "download": task})
 	}
-	if completed {
-		m.goBackground(func() { m.refreshNodeLibraryAssets(m.service.ctx, nodeID) })
-	}
+	runtime.mu.Unlock()
 }
 
 // An RPC reply may arrive after its progress event. Keep completed tasks and
