@@ -114,7 +114,7 @@ func TestRemoteSweepRunsOnPairedNodeWithoutTouchingPresets(t *testing.T) {
 				time.Sleep(50 * time.Millisecond)
 				done, _ := json.Marshal(map[string]any{"job_id": "job-1", "task_id": "job-1", "kind": "run", "state": "done",
 					"run_id": "run-remote-1", "run_path": "/srv/runs/run-remote-1", "remote_report_id": "rep-1",
-					"exit": map[string]any{"exit_code": 0, "completeness": "complete"}, "exclusivity": "exclusive",
+					"code": 0, "result": map[string]any{"status": "complete", "completeness": "complete"}, "exclusivity": "exclusive",
 					"created_at": "2026-12-01T00:00:00Z", "finished_at": "2026-12-01T00:01:00Z"})
 				hub.events <- remote.HubEvent{Type: remote.HubEventPeerEvent, NodeID: "gpu", EventName: remote.EventJobUpdated, Payload: done}
 			}()

@@ -35,6 +35,9 @@ func decodeRemoteJob(raw json.RawMessage) (RemoteNodeJob, error) {
 	if repID, ok := record["remote_report_id"].(string); ok {
 		job.RemoteReportID = strings.TrimSpace(repID)
 	}
+	if result, ok := record["result"].(map[string]any); ok {
+		job.Completeness, _ = result["completeness"].(string)
+	}
 	if rawProg, ok := record["progress"]; ok && rawProg != nil {
 		if encoded, err := json.Marshal(rawProg); err == nil {
 			var prog RunProgress

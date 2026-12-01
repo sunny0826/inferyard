@@ -126,7 +126,25 @@ func (t remoteSweepTarget) job(match func(RemoteNodeJob) bool) (RemoteNodeJob, b
 // RunTask reports a missing task while the node is offline so the runner stops waiting on a stale cache.
 func (t remoteSweepTarget) RunTask(taskID string) (RunTask, bool) {
 	j, ok, apiErr := t.job(func(j RemoteNodeJob) bool { return j.Task.TaskId == taskID })
-	return j.Task, ok && apiErr == nil
+	return withRemoteExit(j), ok && apiErr == nil
+}
+
+// withRemoteExit rebuilds the exit block node job records lack: a done job ran with code 0, and its
+// completeness comes from the recorded CLI result. Older nodes omit it; a published report then counts
+// as complete, and an incomplete quality score still keeps the run out of ranking.
+func withRemoteExit(j RemoteNodeJob) RunTask {
+	task := j.Task
+	if task.State != "done" || task.Exit != nil {
+		return task
+	}
+	completeness := j.Completeness
+	if completeness == "" && j.RemoteReportID != "" {
+		completeness = "complete"
+	}
+	if completeness != "" {
+		task.Exit = &RunExit{ExitCode: 0, Completeness: &completeness}
+	}
+	return task
 }
 
 func (t remoteSweepTarget) CancelRun(taskID string) {
@@ -140,7 +158,8 @@ func byRunPath(runPath string) func(RemoteNodeJob) bool {
 }
 
 func remoteJobComplete(j RemoteNodeJob) bool {
-	return j.Task.State == "done" && j.Task.Exit != nil && j.Task.Exit.ExitCode == 0 && str(j.Task.Exit.Completeness) == "complete"
+	task := withRemoteExit(j)
+	return task.State == "done" && task.Exit != nil && task.Exit.ExitCode == 0 && str(task.Exit.Completeness) == "complete"
 }
 
 // RunComplete trusts only a finished job that already published its report.
