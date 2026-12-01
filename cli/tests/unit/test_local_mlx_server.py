@@ -117,11 +117,12 @@ def test_standalone_entry_works_outside_checkout_without_pythonpath(tmp_path):
 def test_mlx_backend_prefers_cross_thread_stream_for_worker_queue(monkeypatch, tmp_path):
     model_dir = tmp_path / "model"
     model_dir.mkdir()
-    used_streams = []
+    active_streams = []
+    init_thread = threading.get_ident()
 
     class FakeStreamContext:
         def __init__(self, stream):
-            used_streams.append(stream)
+            active_streams.append(stream)
 
         def __enter__(self):
             return self
@@ -129,16 +130,22 @@ def test_mlx_backend_prefers_cross_thread_stream_for_worker_queue(monkeypatch, t
         def __exit__(self, *_args):
             return False
 
+    def fake_stream_generate(_model, _tok, *, stream, **_kw):
+        if str(stream).startswith("tls:") and threading.get_ident() != init_thread:
+            raise RuntimeError("There is no Stream(gpu, 1) in current thread.")
+        yield response()
+
+    fake_tok = SimpleNamespace(apply_chat_template=lambda *_a, **_kw: [1, 2, 3])
     fake_mx = SimpleNamespace(
         gpu="gpu0",
         new_thread_unsafe_stream=lambda dev: f"unsafe:{dev}",
         new_thread_local_stream=lambda dev: f"tls:{dev}",
         stream=FakeStreamContext,
-        synchronize=lambda stream: used_streams.append(f"sync:{stream}"),
+        synchronize=lambda stream: active_streams.append(f"sync:{stream}"),
     )
     fake_mlx_lm = SimpleNamespace(
-        load=lambda *_a, **_kw: ("fake-model", "fake-tok"),
-        stream_generate=lambda *_a, **_kw: iter(()),
+        load=lambda *_a, **_kw: ("fake-model", fake_tok),
+        stream_generate=fake_stream_generate,
     )
     fake_sample_utils = SimpleNamespace(make_sampler=lambda **_kw: "greedy")
     monkeypatch.setitem(sys.modules, "mlx", SimpleNamespace(core=fake_mx))
@@ -149,4 +156,24 @@ def test_mlx_backend_prefers_cross_thread_stream_for_worker_queue(monkeypatch, t
 
     backend = formal.MLXBackend(model_dir, 2048)
     assert backend.stream == "unsafe:gpu0"
-    assert used_streams == ["unsafe:gpu0", "sync:unsafe:gpu0"]
+    queue = formal.GenerationQueue(backend)
+    try:
+        job = queue.submit("1+1=?", 8, enable_thinking=False)
+        assert job.output.get(timeout=3) == ("text", "42")
+        assert job.output.get(timeout=3) == ("done", ("stop", 7, 1))
+        assert queue.poisoned is False
+    finally:
+        queue.close()
+
+    active_streams.clear()
+    legacy_mx = SimpleNamespace(
+        gpu="gpu0",
+        new_thread_local_stream=lambda dev: f"tls:{dev}",
+        stream=FakeStreamContext,
+        synchronize=lambda stream: active_streams.append(f"sync:{stream}"),
+    )
+    monkeypatch.setitem(sys.modules, "mlx", SimpleNamespace(core=legacy_mx))
+    monkeypatch.setitem(sys.modules, "mlx.core", legacy_mx)
+    legacy_backend = formal.MLXBackend(model_dir, 2048)
+    assert legacy_backend.stream == "tls:gpu0"
+    assert active_streams == ["tls:gpu0", "sync:tls:gpu0"]
