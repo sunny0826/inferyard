@@ -290,6 +290,7 @@ func upsertRemoteJob(runtime *RemoteNodeRuntime, job RemoteNodeJob) (prevState s
 				runtime.Jobs[i].Completeness = job.Completeness
 			}
 			runtime.Jobs[i].Task = job.Task
+			normalizeRemoteLiveJobState(&runtime.Jobs[i])
 			return prevState, runtime.Jobs[i].RemoteReportID
 		}
 	}
@@ -320,6 +321,7 @@ func (m *NodeManager) updateRemoteJobProgress(runtime *RemoteNodeRuntime, event 
 		if runtime.Jobs[i].Task.TaskId == jobID {
 			if payload.Progress != nil {
 				runtime.Jobs[i].Progress = cloneRunProgress(payload.Progress)
+				normalizeRemoteLiveJobState(&runtime.Jobs[i])
 			}
 			if len(payload.Resources) > 0 {
 				runtime.Jobs[i].Resources = appendResources(runtime.Jobs[i].Resources, payload.Resources)

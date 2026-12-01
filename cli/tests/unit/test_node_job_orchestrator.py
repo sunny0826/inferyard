@@ -314,6 +314,12 @@ async def _run_candidate_orchestrator_check(tmp_path: Path) -> None:
         assert supervisor.stopped_ids == ["temp-svc-1"]
         assert any(name == EVENT_JOB_PROGRESS for name, _ in emitted)
         assert any(
+            name == EVENT_JOB_UPDATED
+            and p.get("state") == "running"
+            and p.get("preparation_stage") == ""
+            for name, p in emitted
+        )
+        assert any(
             name == EVENT_JOB_UPDATED and p.get("remote_report_id") == "report-job-cand-1"
             for name, p in emitted
         )

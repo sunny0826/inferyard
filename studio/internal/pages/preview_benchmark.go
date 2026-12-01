@@ -66,7 +66,7 @@ func (p *previewSession) queueRuns(op previewBenchmark) []string {
 	var ids []string
 	for _, bundle := range op.bundles {
 		id := p.nextID("run")
-		task := core.RunTask{TaskId: id, Kind: "run", State: "starting", Queued: true, Bundle: previewValue(bundle), CreatedAt: p.timestamp()}
+		task := core.RunTask{TaskId: id, Kind: "run", State: "starting", Queued: true, ModelName: op.model, EngineName: op.engine, Bundle: previewValue(bundle), CreatedAt: p.timestamp()}
 		if op.resumePath != "" {
 			task.Kind, task.ResumeFrom = "resume", previewValue(op.resumePath)
 		}

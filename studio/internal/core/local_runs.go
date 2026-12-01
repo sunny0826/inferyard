@@ -107,7 +107,23 @@ func (s *Service) StartCandidateRuns(req CandidateRunsRequest) ([]RunTask, *ApiE
 			}
 			backend = DetectEngineBackend(description.Family, execPath, description.Adapter, "", "", "", true)
 		}
-		task := RunTask{TaskId: uuid(), Kind: "run", State: "starting", Queued: true, Bundle: &bundle, CreatedAt: now(), CandidatePath: &path, EngineFamily: description.Family, Backend: backend, ReasoningMode: description.Generation.ReasoningMode}
+		modelName := ""
+		engineName := ""
+		if req.ExistingService != nil {
+			modelName = req.ExistingService.ModelName
+			engineName = req.ExistingService.EngineName
+		}
+		if modelName == "" {
+			if description.Launch.ServedModel != "" {
+				modelName = description.Launch.ServedModel
+			} else if description.Assets.Model.Path != "" {
+				modelName = filepath.Base(description.Assets.Model.Path)
+			}
+		}
+		if engineName == "" {
+			engineName = description.Adapter
+		}
+		task := RunTask{TaskId: uuid(), Kind: "run", State: "starting", Queued: true, Bundle: &bundle, CreatedAt: now(), CandidatePath: &path, ModelName: modelName, EngineName: engineName, EngineFamily: description.Family, Backend: backend, ReasoningMode: description.Generation.ReasoningMode}
 		entries = append(entries, &runEntry{Task: task, root: root, binary: *probe.Path, Resources: []ResourceSample{}, local: local, initialExclusivity: normalizeInitialExclusivity(req.InitialExclusivity)})
 	}
 	s.mu.Lock()

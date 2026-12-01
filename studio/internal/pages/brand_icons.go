@@ -1,7 +1,6 @@
 package pages
 
 import (
-	"path/filepath"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -224,10 +223,10 @@ func (s *viewState) modelIconHint(name string) string {
 	if trimmed == "" {
 		return ""
 	}
-	base := filepath.Base(trimmed)
-	for _, m := range s.registry.Models {
+	base := displayName(trimmed)
+	for _, m := range s.activeRegistry().Models {
 		if m.Name == trimmed || modelLabel(m) == trimmed || (base != "" && m.Name == base) {
-			return trimmed + " " + m.Name + " " + filepath.Base(m.Path) + " " + m.Architecture
+			return trimmed + " " + m.Name + " " + displayName(m.Path) + " " + m.Architecture
 		}
 	}
 	return trimmed
@@ -238,7 +237,7 @@ func (s *viewState) engineIconHint(name string) string {
 	if trimmed == "" {
 		return ""
 	}
-	for _, e := range s.registry.Engines {
+	for _, e := range s.activeRegistry().Engines {
 		if e.Name == trimmed {
 			return engineFamilyTitle(e.Family, e.Name) + " " + e.Family + " " + trimmed
 		}
