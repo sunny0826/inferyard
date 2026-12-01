@@ -136,6 +136,7 @@
   "sweep.state.preparing": "准备中",
   "sweep.state.running": "运行中",
   "sweep.tab": "最佳配置",
+  "sweep.table.col.decode": "解码速度",
   "sweep.table.col.pass_rate": "通过率",
   "sweep.table.col.peak_memory": "峰值内存",
   "sweep.table.col.status": "状态",

@@ -40,7 +40,7 @@ func sweepRound1Order(rec core.SweepRecord, round1 []core.SweepItem) []core.Swee
 	if rec.Combo.PromotedAt == "" {
 		return round1
 	}
-	r := core.RankSweepItems(round1, rec.SpeedFloorTPS, nil)
+	r := core.RankSweepItems(rec.Items, rec.SpeedFloorTPS, func(it core.SweepItem) bool { return it.Round == 1 })
 	pos := map[int]int{}
 	for i, idx := range append(r.Qualified, r.BelowFloor...) {
 		pos[idx] = i + 1
@@ -101,7 +101,7 @@ func (s *viewState) renderSweepRecommendation(c *ui.Context, rec core.SweepRecor
 					if p := sweepItemParamSummary(rec, it); p != "" && len(it.Values) > 0 {
 						line += " · " + p
 					}
-					line += " · " + formatSweepOutputThroughput(it.Metrics)
+					line += " · " + formatSweepSpeed(it.Metrics, core.SweepSpeedMetricFor(rec.Items))
 					ui.Text(c, line).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary)
 				}
 			}})
@@ -126,7 +126,7 @@ func (s *viewState) renderSweepRecommendation(c *ui.Context, rec core.SweepRecor
 			})
 		}
 		metrics := []string{
-			tr(c, "sweep.table.col.throughput") + " " + formatSweepOutputThroughput(it.Metrics),
+			sweepSpeedTitle(core.SweepSpeedMetricFor(rec.Items)) + " " + formatSweepSpeed(it.Metrics, core.SweepSpeedMetricFor(rec.Items)),
 			tr(c, "sweep.table.col.pass_rate") + " " + formatSweepPassRate(it.Metrics),
 			tr(c, "sweep.table.col.peak_memory") + " " + formatSweepPeakMemory(it.Metrics),
 		}
@@ -171,7 +171,7 @@ func (s *viewState) renderSweepComboTables(c *ui.Context, rec core.SweepRecord) 
 		ui.Text(c, v).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(color).SingleLine()
 	}
 	cols1 := append([]ui.TableColumn{{Title: "#", Width: 44}, {Title: l10n.TR("sweep.combo.col.engine"), Width: 200},
-		{Title: l10n.TR("sweep.combo.col.model"), Width: 260}}, sweepMetricColumns()...)
+		{Title: l10n.TR("sweep.combo.col.model"), Width: 260}}, sweepMetricColumns(rec)...)
 	s.renderSweepTable(c, rec, tr(c, "sweep.combo.round1_title"), round1, cols1, &r.table, func(it core.SweepItem, col int) {
 		switch col {
 		case 0:
@@ -196,7 +196,7 @@ func (s *viewState) renderSweepComboTables(c *ui.Context, rec core.SweepRecord) 
 		return
 	}
 	cols2 := append([]ui.TableColumn{{Title: "#", Width: 44}, {Title: l10n.TR("sweep.combo.col.combo"), Width: 260},
-		{Title: l10n.TR("sweep.combo.col.params"), Width: 260}}, sweepMetricColumns()...)
+		{Title: l10n.TR("sweep.combo.col.params"), Width: 260}}, sweepMetricColumns(rec)...)
 	s.renderSweepTable(c, rec, tr(c, "sweep.combo.round2_title"), round2, cols2, &r.table2, func(it core.SweepItem, col int) {
 		switch col {
 		case 0:

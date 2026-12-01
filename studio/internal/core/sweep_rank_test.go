@@ -75,3 +75,25 @@ func TestRecommendSweepWithoutQualifiedListsNearestThree(t *testing.T) {
 		t.Fatalf("no-qualified recommendation %+v", got)
 	}
 }
+
+func withDecode(it SweepItem, tps float64) SweepItem {
+	it.Metrics.DecodeTokensPerSecond = ptr(tps)
+	return it
+}
+
+func TestSweepRanksByDecodeOnlyWhenEveryItemHasIt(t *testing.T) {
+	// Output throughput says #0 is too slow; decode speed says both clear the floor, so quality picks #0.
+	slow, fast := withDecode(rankItem(0, 110, 6), 32), withDecode(rankItem(1, 90, 25), 40)
+	got := RecommendSweep([]SweepItem{slow, fast}, 20)
+	if got.SpeedMetric != SweepSpeedDecode || got.Index == nil || *got.Index != 0 {
+		t.Fatalf("decode batch: %+v", got)
+	}
+	// One item without decode speed (e.g. vLLM) puts the whole batch back on output throughput.
+	mixed := RecommendSweep([]SweepItem{withDecode(rankItem(0, 110, 6), 32), rankItem(1, 90, 25)}, 20)
+	if mixed.SpeedMetric != SweepSpeedOutput || mixed.Index == nil || *mixed.Index != 1 {
+		t.Fatalf("mixed batch must not mix metrics: %+v", mixed)
+	}
+	if SweepSpeedMetricFor(nil) != SweepSpeedOutput {
+		t.Fatal("empty batch should default to output throughput")
+	}
+}

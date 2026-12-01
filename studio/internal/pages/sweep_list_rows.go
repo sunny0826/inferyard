@@ -453,15 +453,21 @@ func formatSweepPassRate(m *core.ReportCompareMetrics) string {
 	return reportNumber(m.Passed) + " / " + reportNumber(m.Valid)
 }
 
-// sweepOutputThroughput is the speed the floor is checked against (report output throughput).
-func sweepOutputThroughput(m *core.ReportCompareMetrics) *float64 { return core.SweepSpeedTPS(m) }
-
-func formatSweepOutputThroughput(m *core.ReportCompareMetrics) string {
-	v := sweepOutputThroughput(m)
+// formatSweepSpeed shows the speed the floor is checked against under the batch's metric.
+func formatSweepSpeed(m *core.ReportCompareMetrics, metric string) string {
+	v := core.SweepSpeedTPS(m, metric)
 	if v == nil {
 		return "—"
 	}
 	return reportDecimal(*v) + " tok/s"
+}
+
+// sweepSpeedTitle labels the speed column with the metric the batch ranks by.
+func sweepSpeedTitle(metric string) string {
+	if metric == core.SweepSpeedDecode {
+		return l10n.TR("sweep.table.col.decode")
+	}
+	return l10n.TR("sweep.table.col.throughput")
 }
 
 func formatSweepPeakMemory(m *core.ReportCompareMetrics) string {

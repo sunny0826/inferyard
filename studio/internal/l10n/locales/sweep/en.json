@@ -136,6 +136,7 @@
   "sweep.state.preparing": "Preparing",
   "sweep.state.running": "Running",
   "sweep.tab": "Best Config",
+  "sweep.table.col.decode": "Decode Speed",
   "sweep.table.col.pass_rate": "Pass Rate",
   "sweep.table.col.peak_memory": "Peak Memory",
   "sweep.table.col.status": "Status",
