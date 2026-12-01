@@ -319,9 +319,15 @@ func (s *Service) runSweep(ctx context.Context, rec *SweepRecord) {
 			continue
 		}
 		outcome := s.runSweepItem(ctx, target, rec, i)
-		if outcome != sweepItemCancelled && rec.Items[i].Status == SweepItemFailed && !target.Online() {
-			// A node that dropped mid-item pauses the batch; Continue resumes once it is back.
-			rec.Items[i].Error, outcome = Err("node_offline"), sweepItemAbort
+		if outcome != sweepItemCancelled && rec.Items[i].Status == SweepItemFailed {
+			switch {
+			case !target.Online():
+				// A node that dropped mid-item pauses the batch; Continue resumes once it is back.
+				rec.Items[i].Error, outcome = Err("node_offline"), sweepItemAbort
+			case rec.Items[i].Error != nil && rec.Items[i].Error.Code == "dirty_service_requires_bound_recovery":
+				// The host lock is still held by a crashed run; later items would fail the same way.
+				rec.Items[i].Status, rec.Items[i].Error, outcome = SweepItemPending, nil, sweepItemAbort
+			}
 		}
 		switch outcome {
 		case sweepItemAbort:
