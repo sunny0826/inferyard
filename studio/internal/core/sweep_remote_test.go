@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -207,7 +208,8 @@ func TestNodeSweepBudgetAddsBackServicesTheBatchStops(t *testing.T) {
 	// On a discrete GPU, a CPU-only service frees host memory, not VRAM.
 	gpu, _ := json.Marshal(map[string]any{"hardware": map[string]any{"memory_total_bytes": int64(64 << 30), "memory_available_bytes": int64(48 << 30),
 		"gpu": map[string]any{"devices": []any{map[string]any{"name": "RTX", "memory_total_bytes": int64(12 << 30), "memory_free_bytes": int64(4 << 30)}}}}})
-	cpuOnly := 0
+	cpuOnly, allLayers := 0, -1
+	req.GPULayers = &allLayers
 	cpuSvc := []EngineState{{State: "running", EstimatedMemoryGB: 8, GPULayers: &cpuOnly}}
 	if b := nodeSweepBudget(gpu, cpuSvc, src, req); !b.Known || b.Enough {
 		t.Fatalf("CPU service memory counted toward VRAM: %+v", b)
@@ -216,6 +218,37 @@ func TestNodeSweepBudgetAddsBackServicesTheBatchStops(t *testing.T) {
 	gpuSvc := []EngineState{{State: "running", EstimatedMemoryGB: 8}}
 	if b := nodeSweepBudget(gpu, gpuSvc, src, req); !b.Known || b.Enough {
 		t.Fatalf("mixed RSS+VRAM counted as free VRAM: %+v", b)
+	}
+}
+
+func TestNodeSweepBudgetUsesHostMemoryForCPUAndSpilledGPUEngines(t *testing.T) {
+	gpu, _ := json.Marshal(map[string]any{"hardware": map[string]any{"memory_total_bytes": int64(40 << 30), "memory_available_bytes": int64(30 << 30),
+		"gpu": map[string]any{"devices": []any{map[string]any{"name": "MX550", "memory_total_bytes": int64(2 << 30), "memory_free_bytes": int64(1700 << 20)}}}}})
+	size := int64(18 << 30)
+	src := sweepPlanSource{models: []ModelAsset{{Name: "moe", SizeBytes: &size}}, engines: []EngineAsset{
+		{Name: "cpu", Family: "llama-cpp", Backend: "cpu"}, {Name: "cuda", Family: "llama-cpp", Backend: "cuda"}, {Name: "vllm", Family: "vllm", Backend: "cuda"}}}
+	for _, engine := range []string{"cpu", "cuda"} {
+		if b := nodeSweepBudget(gpu, nil, src, StandaloneStartRequest{Model: "moe", Engine: engine, ContextSize: 4096}); !b.Known || !b.Enough {
+			t.Fatalf("%s engine should fit in host RAM: %+v", engine, b)
+		}
+	}
+	// Neither pool alone fits a 3.5 GiB model; spilled GPU layers use both.
+	tight, _ := json.Marshal(map[string]any{"hardware": map[string]any{"memory_total_bytes": int64(40 << 30), "memory_available_bytes": int64(3 << 30),
+		"gpu": map[string]any{"devices": []any{map[string]any{"name": "MX550", "memory_total_bytes": int64(2 << 30), "memory_free_bytes": int64(1700 << 20)}}}}})
+	mid := int64(3584 << 20)
+	src.models = append(src.models, ModelAsset{Name: "mid", SizeBytes: &mid})
+	if b := nodeSweepBudget(tight, nil, src, StandaloneStartRequest{Model: "mid", Engine: "cpu", ContextSize: 4096}); b.Enough {
+		t.Fatalf("host RAM alone should not fit: %+v", b)
+	}
+	if b := nodeSweepBudget(tight, nil, src, StandaloneStartRequest{Model: "mid", Engine: "cuda", ContextSize: 4096}); !b.Enough {
+		t.Fatalf("VRAM plus host RAM should fit: %+v", b)
+	}
+	all := -1
+	if b := nodeSweepBudget(gpu, nil, src, StandaloneStartRequest{Model: "moe", Engine: "cuda", ContextSize: 4096, GPULayers: &all}); b.Enough {
+		t.Fatalf("full offload must stay within VRAM: %+v", b)
+	}
+	if b := nodeSweepBudget(gpu, nil, src, StandaloneStartRequest{Model: "moe", Engine: "vllm", ContextSize: 4096}); b.Enough {
+		t.Fatalf("vLLM does not spill to host RAM: %+v", b)
 	}
 }
 
@@ -240,5 +273,19 @@ func TestRemoteJobKeepsRecordedCompleteness(t *testing.T) {
 	job := cloneRemoteJob(rt.Jobs[0])
 	if job.Completeness != "partial" || remoteJobComplete(job) {
 		t.Fatalf("partial run treated as complete: %+v", job)
+	}
+}
+
+func TestNodeSweepBudgetKeepsPinnedLayersOnVRAM(t *testing.T) {
+	gpu, _ := json.Marshal(map[string]any{"hardware": map[string]any{"memory_total_bytes": int64(40 << 30), "memory_available_bytes": int64(30 << 30),
+		"gpu": map[string]any{"devices": []any{map[string]any{"name": "MX550", "memory_total_bytes": int64(2 << 30), "memory_free_bytes": int64(1700 << 20)}}}}})
+	size := int64(4 << 30)
+	src := sweepPlanSource{models: []ModelAsset{{Name: "m", SizeBytes: &size}}, engines: []EngineAsset{{Name: "cuda", Family: "llama-cpp", Backend: "cuda"}}}
+	for extra, want := range map[string]bool{"-ngl all": false, "--gpu-layers=all": false, "-ngl auto": true, "": true,
+		"-ngl all -ngl auto": true, "-ngl auto -ngl all": false} {
+		r := StandaloneStartRequest{Model: "m", Engine: "cuda", ContextSize: 4096, ExtraArgs: strings.Fields(extra)}
+		if b := nodeSweepBudget(gpu, nil, src, r); b.Enough != want {
+			t.Errorf("%q: enough=%v want %v", extra, b.Enough, want)
+		}
 	}
 }

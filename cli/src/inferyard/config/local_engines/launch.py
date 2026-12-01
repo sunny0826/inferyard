@@ -1,5 +1,6 @@
 """Concrete family launch descriptions, with observed LM Studio daemon identity."""
 
+import platform
 from importlib.resources import files
 from pathlib import Path
 
@@ -88,6 +89,9 @@ def startup(
     if family == "llama-cpp":
         ngl = "0" if backend == "cpu" else "99"
         if standalone:
+            if ngl != "0" and platform.system() != "Darwin":
+                # Discrete GPUs let llama.cpp --fit spill layers to host RAM; Metal stays pinned.
+                ngl = "auto"
             return [
                 "-m",
                 str(model),

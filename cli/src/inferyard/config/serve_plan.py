@@ -10,6 +10,7 @@ import tempfile
 from pathlib import Path
 
 from inferyard import SCHEMA_VERSION
+from inferyard.config.local_engines.candidate_batch import default_llama_cpp_backend
 from inferyard.config.local_engines.launch import startup
 from inferyard.config.local_engines.polystrata import (
     inspect_polystrata_payload,
@@ -209,7 +210,7 @@ def _prepare_community(request, model: Path, out: Path, port: int) -> dict:
     metadata = _check_gguf_context(model, request.context_size)
     if request.runtime_receipt is not None:
         executable, mode = _resolve_receipt_engine(request.runtime_receipt)
-        ngl = "999" if mode == "cuda" else "0"
+        ngl = "auto" if mode == "cuda" else "0"
     else:
         try:
             executable = request.engine_path.resolve(strict=True)
@@ -217,7 +218,10 @@ def _prepare_community(request, model: Path, out: Path, port: int) -> dict:
             raise PreparationError("invalid_input") from exc
         if not executable.is_file():
             raise PreparationError("invalid_input")
-        ngl = "99" if platform.system() == "Darwin" else "0"
+        system = platform.system()
+        backend = default_llama_cpp_backend(executable, system)
+        # Discrete GPUs use "auto" so llama.cpp --fit spills layers to host RAM; Metal stays pinned.
+        ngl = "0" if backend == "cpu" else "99" if system == "Darwin" else "auto"
     served = metadata.get("general.name") or model.stem
     argv = [
         str(executable),

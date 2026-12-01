@@ -144,18 +144,28 @@ func (s *Service) sweepPlanSourceFor(nodeID string) (sweepPlanSource, *ApiError)
 // nodeSweepBudget estimates one request against a remote node running the sweep alone: memory held by the
 // services the batch will stop first is added back for unified and host pools. Nodes report a service's RSS
 // plus VRAM as one number, so on a discrete GPU pool nothing is added back rather than overstating free VRAM.
+// CPU engines budget host RAM; llama.cpp GPU engines with unset layers fit VRAM and spill the rest to RAM.
 func nodeSweepBudget(device []byte, services []EngineState, src sweepPlanSource, r StandaloneStartRequest) ServiceMemoryBudget {
-	hw := parseHardwareMemoryBudget(device, isCPUOnlyGPULayers(r.GPULayers))
-	var freed float64
-	for _, svc := range services {
-		if (hw.Unified || hw.UsingHostPool) && isActiveServiceState(svc.State) && serviceUsesMemoryPool(hw, svc.GPULayers) {
-			gb, _, _ := ServiceMemoryUsage(svc)
-			freed += gb
-		}
-	}
-	avail := effectiveAvailableMemoryGB(hw, freed, 0)
 	m, okModel := src.model(r.Model)
 	e, _ := src.engine(r.Engine)
+	cpuOnly := isCPUOnlyGPULayers(r.GPULayers) || ComputeBackendClass(e.Backend) == "cpu"
+	hw := parseHardwareMemoryBudget(device, cpuOnly)
+	poolAvail := func(hw hardwareMemoryInfo) float64 {
+		var freed float64
+		for _, svc := range services {
+			if (hw.Unified || hw.UsingHostPool) && isActiveServiceState(svc.State) && serviceUsesMemoryPool(hw, svc.GPULayers) {
+				gb, _, _ := ServiceMemoryUsage(svc)
+				freed += gb
+			}
+		}
+		return effectiveAvailableMemoryGB(hw, freed, 0)
+	}
+	avail := poolAvail(hw)
+	if hw.Known && !hw.Unified && !hw.UsingHostPool && r.GPULayers == nil && isLlamaFamily(e.Family) && !pinsGPULayers(r.ExtraArgs) {
+		if host := parseHardwareMemoryBudget(device, true); host.Known {
+			avail = roundMemoryGB(avail + poolAvail(host))
+		}
+	}
 	out := ServiceMemoryBudget{TotalGB: hw.TotalGB, AvailableGB: avail, RemainingGB: roundMemoryGB(avail), Enough: true}
 	if !okModel || !hw.Known {
 		return out
@@ -217,4 +227,16 @@ func (s *Service) captureSweepHardwareOn(ctx context.Context, nodeID string, eng
 		out.EngineVersions = versions
 	}
 	return out, nil
+}
+
+// pinsGPULayers reports whether the effective (last) -ngl in extra args is a fixed value such as "all",
+// which disables llama.cpp's VRAM fit.
+func pinsGPULayers(args []string) bool {
+	spans := collectRunParamSpans(args, []runParamSpec{gpuLayerSpec})[gpuLayerSpec.key]
+	for i := len(spans) - 1; i >= 0; i-- {
+		if spans[i].valid {
+			return !strings.EqualFold(spans[i].val, "auto")
+		}
+	}
+	return false
 }

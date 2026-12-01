@@ -214,6 +214,20 @@ def request_body(config: dict, prompt: str, *, stream=True) -> dict:
     }
 
 
+def check_gpu_offload(backend: str, gpu_layers: str | None) -> None:
+    """GPU backends must request offload (a positive count, auto or all); CPU must pin -ngl 0."""
+    if backend in ("cuda", "metal"):
+        if gpu_layers in ("auto", "all"):
+            return
+        try:
+            if int(gpu_layers) <= 0:
+                raise ValueError
+        except (TypeError, ValueError) as exc:
+            raise PreflightError(f"{backend}_offload_not_requested") from exc
+    elif gpu_layers != "0":
+        raise PreflightError("required_startup_option_unverified")
+
+
 class PrismAdapter:
     build_info = BUILD
     idle_source = "/slots:is_processing"
@@ -318,16 +332,7 @@ class PrismAdapter:
                     return args[i + 1]
             return None
 
-        gpu_layers = option("-ngl", "--gpu-layers", "--n-gpu-layers")
-        backend = config["engine"]["backend"]
-        if backend in ("cuda", "metal"):
-            try:
-                if int(gpu_layers) <= 0:
-                    raise ValueError
-            except (TypeError, ValueError) as exc:
-                raise PreflightError(f"{backend}_offload_not_requested") from exc
-        elif gpu_layers != "0":
-            raise PreflightError("required_startup_option_unverified")
+        check_gpu_offload(config["engine"]["backend"], option("-ngl", "--gpu-layers", "--n-gpu-layers"))
         for actual, expected in (
             (option("-t", "--threads"), str(config["conditions"]["threads"])),
             (option("-tb", "--threads-batch"), str(config["conditions"]["threads_batch"])),

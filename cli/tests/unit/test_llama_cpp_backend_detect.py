@@ -66,3 +66,82 @@ def test_static_binary_without_ggml_libs_falls_back_to_hardware(monkeypatch, tmp
     monkeypatch.setattr(device_gpu, "amd_windows_snapshot", lambda: {"status": "unavailable"})
 
     assert default_llama_cpp_backend(exe, "Windows") == "cuda"
+
+
+def _community_plan(monkeypatch, tmp_path: Path, libs: list[str], system: str) -> str:
+    from types import SimpleNamespace
+
+    from inferyard.config import serve_plan
+
+    eng_dir = tmp_path / "engine"
+    eng_dir.mkdir()
+    exe = eng_dir / "llama-server"
+    exe.write_bytes(b"\x7fELF")
+    for name in libs:
+        (eng_dir / name).write_bytes(b"so")
+    model = tmp_path / "model.gguf"
+    model.write_bytes(b"GGUF")
+    monkeypatch.setattr(serve_plan, "_check_gguf_context", lambda _m, _c: {"general.name": "m"})
+    monkeypatch.setattr(serve_plan.platform, "system", lambda: system)
+    monkeypatch.setattr(device_preflight, "nvidia_snapshot", lambda: {"status": "observed"})
+    monkeypatch.setattr(device_gpu, "amd_linux_snapshot", lambda: {"status": "unavailable"})
+    req = SimpleNamespace(
+        model_path=model, engine_path=exe, runtime_receipt=None, installation=None,
+        context_size=2048, port=48857, out=tmp_path / "out",
+    )
+    argv = serve_plan.prepare(req)["argv"]
+    return argv[argv.index("-ngl") + 1]
+
+
+def test_community_serve_plan_offloads_linux_cuda_bundle(monkeypatch, tmp_path: Path):
+    libs = ["libggml-base.so", "libggml-cpu-x64.so", "libggml-cuda.so"]
+    assert _community_plan(monkeypatch, tmp_path, libs, "Linux") == "auto"
+
+
+def test_community_serve_plan_keeps_linux_cpu_bundle_on_cpu(monkeypatch, tmp_path: Path):
+    libs = ["libggml-base.so", "libggml-cpu-x64.so"]
+    assert _community_plan(monkeypatch, tmp_path, libs, "Linux") == "0"
+
+
+def test_prism_offload_check_accepts_auto_and_all_only_for_gpu_backends():
+    import pytest
+
+    from inferyard.adapters.prism import check_gpu_offload
+    from inferyard.errors import PreflightError
+
+    for backend in ("cuda", "metal"):
+        for value in ("auto", "all", "99"):
+            check_gpu_offload(backend, value)
+        for value in ("0", None, "bogus"):
+            with pytest.raises(PreflightError, match=f"{backend}_offload_not_requested"):
+                check_gpu_offload(backend, value)
+    check_gpu_offload("cpu", "0")
+    for value in ("auto", "all", "99", None):
+        with pytest.raises(PreflightError, match="required_startup_option_unverified"):
+            check_gpu_offload("cpu", value)
+
+
+def test_community_serve_plan_keeps_metal_layers_pinned(monkeypatch, tmp_path: Path):
+    libs = ["libggml-base.dylib", "libggml-metal.dylib"]
+    assert _community_plan(monkeypatch, tmp_path, libs, "Darwin") == "99"
+
+
+def test_standalone_startup_uses_auto_only_for_discrete_gpus(monkeypatch):
+    from inferyard.config.local_engines import launch
+
+    inst = {"family": "llama-cpp", "working_directory": "/tmp"}
+
+    def ngl(system, backend, standalone=True):
+        monkeypatch.setattr(launch.platform, "system", lambda: system)
+        args, _ = launch.startup(
+            inst, "/tmp/m.gguf", "m", 2048, 48857, backend=backend, standalone=standalone
+        )
+        # Standalone services never get the measurement-only slot and context-shift flags.
+        assert standalone != ("-np" in args or "--no-context-shift" in args)
+        return args[args.index("-ngl") + 1]
+
+    assert ngl("Linux", "cuda") == "auto"
+    assert ngl("Windows", "cuda") == "auto"
+    assert ngl("Linux", "cpu") == "0"
+    assert ngl("Darwin", "metal") == "99"
+    assert ngl("Linux", "cuda", standalone=False) == "99"
