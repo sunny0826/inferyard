@@ -237,9 +237,14 @@ func (p *previewSession) shellOptions() sidebar.ShellOptions {
 	options.Theme = p.themeFor
 	options.LeftHeader = func(c *ui.Context) { p.state.shellLeftHeader(c) }
 	options.ContentTitle = func(c *ui.Context) {
-		p.state.shellContentTitle(c, func(c *ui.Context) {
-			ui.Text(c, tr(c, "preview.content_title")).SingleLine().TextColor(stateColor(c, stateWarning))
-		})
+		previewTag := func(c *ui.Context) {
+			ui.Text(c, tr(c, "preview.content_title")).FontSize(tokens(c).Type.Caption).SingleLine().TextColor(stateColor(c, stateWarning))
+		}
+		if p.state != nil && p.state.selected == "design_system" {
+			p.state.renderShellContentTitle(c, pageHeaderSpec{title: tr(c, "preview.ds.title")}, previewTag)
+			return
+		}
+		p.state.shellContentTitle(c, previewTag)
 	}
 	return options
 }

@@ -104,23 +104,11 @@ func (s *viewState) openRemoteNewBenchmark() {
 }
 
 func (s *viewState) remoteBenchmarkFlowView(c *ui.Context) {
-	t := tokens(c)
 	node := s.activeNode()
 	nodeID := node.Record.NodeID
 	w := s.ensureSpeedWorkspace()
 	w.sweep = false
 	s.ensureRemoteDefaultBundles()
-
-	studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
-		s.header(c, tr(c, "dashboard.title"))
-		statusText, statusKind := s.nodeStatusBadge(c, node)
-		inlineBadge(c, s.nodeName(c, node), stateNeutral, badgeOptions{Size: sizeSM})
-		inlineBadge(c, statusText, statusKind, badgeOptions{Size: sizeSM, Style: badgeDot})
-		ui.Box(c).Grow(1)
-		if outlineIconButton(c, reicon.ArrowLeft, tr(c, "benchmarks.tab.tasks")).Clicked() {
-			s.benchFlowOpen = false
-		}
-	})
 
 	if !node.Online {
 		s.libraryRemoteOfflineStrip(c, node)

@@ -15,21 +15,6 @@ func (s *viewState) openBenchmarksFlow() {
 	s.navigateTo("benchmarks", "")
 }
 
-func (s *viewState) flowHeader(c *ui.Context, title string) {
-	t := tokens(c)
-	studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
-		s.header(c, title)
-		if s.benchFlowOpen && !s.newTaskPending && !s.environmentMissing() {
-			ui.Box(c).Grow(1)
-			if outlineIconButton(c, reicon.History, tr(c, "reports.tab.history")).Clicked() {
-				s.historyFromFlow = true
-				s.benchFlowOpen = false
-				s.benchmarksTab = benchmarksTabHistory
-			}
-		}
-	})
-}
-
 func (s *viewState) modelArchFor(name string) string {
 	trimmed := strings.TrimSpace(name)
 	for _, m := range s.activeRegistry().Models {
@@ -58,7 +43,6 @@ func (s *viewState) benchmarksView(c *ui.Context) {
 		return
 	}
 	if s.environmentMissing() {
-		s.header(c, tr(c, "benchmarks.page.title"))
 		s.setupGuide(c)
 		s.renderReadOnlySweepsFallback(c)
 		return
@@ -78,48 +62,6 @@ func (s *viewState) benchmarksListView(c *ui.Context) {
 	if isRemote || s.benchmarksTab < benchmarksTabTasks || s.benchmarksTab > benchmarksTabHistory {
 		s.benchmarksTab = benchmarksTabTasks
 	}
-	studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
-		s.header(c, tr(c, "benchmarks.page.title"))
-		if isRemote {
-			statusText, statusKind := s.nodeStatusBadge(c, node)
-			inlineBadge(c, s.nodeName(c, node), stateNeutral, badgeOptions{Size: sizeSM})
-			inlineBadge(c, statusText, statusKind, badgeOptions{Size: sizeSM, Style: badgeDot})
-		}
-		ui.Box(c).Grow(1)
-		if s.hasActiveBenchmarkFlow() {
-			if outlineIconButton(c, reicon.Play, tr(c, "benchmarks.action.open_flow")).Clicked() {
-				s.benchFlowOpen = true
-				s.benchmarksTab = benchmarksTabTasks
-			}
-		}
-		label := tr(c, "benchmarks.action.new")
-		if isRemote {
-			if node.Online && !s.busy {
-				if primaryIconButton(c, reicon.Plus, label).Clicked() {
-					s.openRemoteNewBenchmark()
-				}
-			} else {
-				tip := tr(c, "nodes.remote.offline")
-				if node.Online {
-					tip = tr(c, "models.action.blocked.busy")
-				}
-				iconButtonWithTooltip(c, tip, func() ui.Element {
-					return primaryIconButton(c, reicon.Plus, "").Label(label).Disabled(true)
-				})
-			}
-			return
-		}
-		hint := s.newTaskEntryHintFor(contextLocale(c))
-		if hint == "" {
-			if primaryIconButton(c, reicon.Plus, label).Clicked() {
-				s.newBenchmark()
-			}
-		} else {
-			iconButtonWithTooltip(c, hint, func() ui.Element {
-				return primaryIconButton(c, reicon.Plus, "").Label(label).Disabled(true)
-			})
-		}
-	})
 
 	if isRemote && !node.Online {
 		s.libraryRemoteOfflineStrip(c, node)

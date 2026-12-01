@@ -16,34 +16,7 @@ func (s *viewState) servicesView(c *ui.Context) {
 	isRemote := s.remoteView()
 	node := s.activeNode()
 	needsSetup := !isRemote && s.environmentMissing()
-	ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-		ui.Column(c).Grow(1).MinWidth(0).Gap(t.Density.Hairline).Children(func() {
-			ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-				s.header(c, tr(c, "services.page.title"))
-				if isRemote {
-					statusText, statusKind := s.nodeStatusBadge(c, node)
-					inlineBadge(c, s.nodeName(c, node), stateNeutral, badgeOptions{Size: sizeSM})
-					inlineBadge(c, statusText, statusKind, badgeOptions{Size: sizeSM, Style: badgeDot})
-				}
-			})
-			ui.Text(c, s.servicesSummaryLine(c)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
-		})
-		if needsSetup {
-			return
-		}
-		canOpenLauncher, blockedTipKey := s.activeLauncherStatus()
-		blockedTip := ""
-		if blockedTipKey != "" {
-			blockedTip = tr(c, blockedTipKey)
-		}
-		startModelBtn := withDisabledTooltip(c, blockedTip, func() ui.Element {
-			return primaryActionButton(c, tr(c, "services.page.action.start_model"), false).
-				Disabled(!canOpenLauncher || (!isRemote && s.serveProbing) || s.busy)
-		})
-		if startModelBtn.Clicked() {
-			s.openServiceParamsDrawerForNew()
-		}
-	})
+	ui.Text(c, s.servicesSummaryLine(c)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
 
 	if isRemote && !node.Online {
 		s.libraryRemoteOfflineStrip(c, node)

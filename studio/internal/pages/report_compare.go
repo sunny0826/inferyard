@@ -42,11 +42,6 @@ func (s *viewState) loadReportComparison() {
 }
 
 func (s *viewState) reportCompareView(c *ui.Context) {
-	s.subpageHeader(c, tr(c, "nodes.compare.title"), func() {
-		outlineIconButton(c, reicon.Layers, tr(c, "nodes.compare.action")).
-			Disabled(s.nodes.compareLoading || len(s.reportSummaries()) < 2).
-			OnClick(s.openReportComparePicker)
-	})
 	defer s.reportComparePicker(c)
 	if s.nodes.compareLoading {
 		pageLoadingSkeleton(c)

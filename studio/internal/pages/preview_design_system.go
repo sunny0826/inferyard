@@ -75,7 +75,7 @@ func (p *previewSession) designSystemView(c *ui.Context) {
 	pal := paletteFor(c.Theme().Dark)
 
 	ui.Column(c).Grow(1).MinWidth(0).Fill().Padding(sidebar.HeaderHeight(c), 0, 0, 0).Children(func() {
-		ui.Scroll(c.Key("design-system")).Grow(1).Padding(0, t.Density.Page, t.Density.Page, t.Density.Page).Children(func() {
+		ui.Scroll(c.Key("design-system")).Grow(1).Padding(t.Density.Row, t.Density.Page, t.Density.Page, t.Density.Page).Children(func() {
 			ui.Column(c).FillWidth().Gap(t.Density.Section).Children(func() {
 				p.dsHeaderCard(c, spec)
 				p.dsButtonsCard(c, pal)
@@ -96,7 +96,7 @@ func (p *previewSession) dsHeaderCard(c *ui.Context, spec studioAccentSpec) {
 	applyMaterial(c, ui.Column(c).FillWidth().Gap(t.Density.Stack).Padding(t.Card.Padding), materialCard).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Wrap().Gap(t.Density.Row).Children(func() {
 			ui.Column(c).Grow(1).MinWidth(220).Gap(t.Density.Hairline).Children(func() {
-				heading(c, tr(c, "preview.ds.title"), 1)
+				heading(c, tr(c, spec.labelKey), 2)
 				ui.Text(c, tr(c, spec.descKey)).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 			})
 			ui.Row(c).Wrap().AlignItems(ui.End).Gap(t.Density.Row).Children(func() {

@@ -146,15 +146,10 @@ func (s *viewState) openReport(reference string) {
 
 func (s *viewState) reportView(c *ui.Context) {
 	report := s.openedReport
-	id := displayName(report.reference)
-	title := trf(c, "reports.detail.title_with_id", "id", id)
-	if !report.loading && report.failure == nil && len(report.index.Runs) > 0 {
-		title = reportModel(report.index.Runs[report.run])
-	}
-	s.subpageHeader(c, title)
-	if s.openedReport == nil {
+	if report == nil {
 		return
 	}
+	id := displayName(report.reference)
 	if report.loading {
 		host := ui.Column(c.Key("report-loading-" + report.reference)).FillWidth().Gap(tokens(c).Density.Section)
 		show := delayedVisible(c, host, "report-load", true)

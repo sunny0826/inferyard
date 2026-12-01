@@ -63,11 +63,6 @@ func speedStageKind(stage speedStage) stateKind {
 func (s *viewState) speedResultView(c *ui.Context) {
 	t := tokens(c)
 	w, r := s.speed, s.speed.opened
-	s.subpageHeader(c, tr(c, "speed.result.title"), func() {
-		studioTooltipGroup(c, ui.Row(c).AlignItems(ui.Center), func() {
-			outlineIconButton(c, reicon.RotateCw, tr(c, "speed.action.new_with_combo")).Disabled(s.busy).OnClick(func() { s.newSpeedTask(r) })
-		})
-	})
 	stageKind := speedStageKind(r.stage)
 	metaText := r.id + " · " + tr(c, speedStageKeys[r.stage])
 	if s.preview != nil {

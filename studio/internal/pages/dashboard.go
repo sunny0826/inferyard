@@ -62,7 +62,6 @@ func (s *viewState) dashboardView(c *ui.Context) {
 		return
 	}
 	if s.newTaskPending {
-		s.flowHeader(c, tr(c, "dashboard.title"))
 		host := ui.Column(c.Key("new-task-pending")).FillWidth()
 		show := delayedVisible(c, host, "new-task-pending", true)
 		host.Children(func() {
@@ -75,7 +74,6 @@ func (s *viewState) dashboardView(c *ui.Context) {
 		})
 		return
 	}
-	s.flowHeader(c, tr(c, "dashboard.title"))
 	if s.environmentMissing() {
 		s.setupGuide(c)
 		return

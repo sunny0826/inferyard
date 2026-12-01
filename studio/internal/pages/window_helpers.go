@@ -9,25 +9,6 @@ import (
 )
 
 func (s *viewState) loadingView(c *ui.Context) {
-	page := canonicalPageID(s.selected)
-	title := tr(c, "shell.loading.getting_started")
-	if page == "benchmarks" {
-		title = tr(c, "nav.benchmarks")
-		if s.detailID != "" {
-			title = tr(c, "shell.page.run_detail")
-		}
-	} else if page == "settings" {
-		title = tr(c, "nav.settings")
-	} else {
-		for _, n := range navigation {
-			if n.id == page {
-				title = tr(c, n.labelKey)
-			}
-		}
-	}
-	if title != "" {
-		s.header(c, title)
-	}
 	if s.failure != nil || s.refreshFailure != "" {
 		button(c, tr(c, "shell.loading.retry_page")).AlignSelf(ui.Start).OnClick(s.refreshAction)
 		return
@@ -151,7 +132,7 @@ func (s *viewState) contentView(c *ui.Context) {
 	s.clearPromptOnNavigation()
 	t := tokens(c)
 	ui.Column(c).Grow(1).MinWidth(0).Fill().Padding(sidebar.HeaderHeight(c), 0, 0, 0).Children(func() {
-		ui.Scroll(c.Key(page)).Grow(1).TrackScroll(s.pageScroll()).Padding(0, t.Density.Page, t.Density.Page, t.Density.Page).Children(func() {
+		ui.Scroll(c.Key(page)).Grow(1).TrackScroll(s.pageScroll()).Padding(t.Density.Row, t.Density.Page, t.Density.Page, t.Density.Page).Children(func() {
 			ui.Column(c).Gap(t.Density.Section).Children(func() {
 				s.feedback(c)
 				if !s.loaded || (s.hydrating && (page == "benchmarks" || page == "reports")) {

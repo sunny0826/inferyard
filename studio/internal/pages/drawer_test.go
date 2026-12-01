@@ -5,7 +5,23 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/shells/sidebar"
+	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/l10n"
 )
+
+func renderContentWithHeader(s *viewState, width, height int, headerHeight *float32) *ui.Tester {
+	return ui.NewTester(func(c *ui.Context) {
+		c.SetTheme(studioTheme(c))
+		*headerHeight = sidebar.HeaderHeight(c)
+		ui.Box(c).Fill().Children(func() {
+			s.contentView(c)
+			ui.Row(c).Absolute().Top(0).Left(0).Right(0).Height(sidebar.HeaderHeight(c)).
+				AlignItems(ui.Center).Padding(6, 16, 6, 16).Children(func() {
+				s.shellContentTitle(c, nil)
+			})
+		})
+	}, width, height)
+}
 
 func TestDrawerTitleHasNoHeaderHeightTopGap(t *testing.T) {
 	open := true
@@ -39,26 +55,175 @@ func TestDrawerTitleHasNoHeaderHeightTopGap(t *testing.T) {
 	}
 }
 
-func TestContentViewTitleAlignsDirectlyBelowHeader(t *testing.T) {
-	s := readyState("services")
+func TestMainHeaderContainsTitleAndActionButtons(t *testing.T) {
+	cases := []struct {
+		name     string
+		setup    func() *viewState
+		title    string
+		actions  []string
+		bodyText string
+	}{
+		{
+			name:     "services",
+			setup:    func() *viewState { return readyState("services") },
+			title:    l10n.TR("services.page.title"),
+			actions:  []string{l10n.TR("services.page.action.start_model")},
+			bodyText: l10n.TR("services.section.managed"),
+		},
+		{
+			name:     "library",
+			setup:    func() *viewState { return readyState("library") },
+			title:    l10n.TR("library.page.title"),
+			actions:  []string{l10n.TR("models.action.rescan"), l10n.TR("downloads.page.settings")},
+			bodyText: l10n.TR("library.tab.models"),
+		},
+		{
+			name:     "benchmarks",
+			setup:    func() *viewState { return readyState("benchmarks") },
+			title:    l10n.TR("benchmarks.page.title"),
+			actions:  []string{l10n.TR("benchmarks.action.new")},
+			bodyText: l10n.TR("benchmarks.tab.tasks"),
+		},
+		{
+			name:     "reports",
+			setup:    func() *viewState { return readyState("reports") },
+			title:    l10n.TR("reports.title"),
+			actions:  []string{l10n.TR("nodes.compare.action"), l10n.TR("reports.action.create_from_history")},
+			bodyText: l10n.TR("reports.tab.reports"),
+		},
+		{
+			name:     "settings",
+			setup:    func() *viewState { return readyState("settings") },
+			title:    l10n.TR("nav.settings"),
+			bodyText: l10n.TR("settings.tab.general"),
+		},
+		{
+			name: "sweep_result",
+			setup: func() *viewState {
+				s := sweepLauncherState()
+				rec := sweepResultFixture()
+				rec.State = core.SweepStateRunning
+				s.sweeps = []core.SweepRecord{rec}
+				s.selected = "benchmarks"
+				s.sweepResultUI().openedID = rec.ID
+				return s
+			},
+			title:   sweepRecordTitle(sweepResultFixture()),
+			actions: []string{l10n.TR("sweep.action.cancel")},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := tc.setup()
+			var headerHeight float32
+			tt := renderContentWithHeader(s, 1120, 800, &headerHeight)
+
+			titleInfo, ok := tt.AccessByRole(ui.RoleHeading, tc.title)
+			if !ok {
+				t.Fatalf("header heading %q not found", tc.title)
+			}
+			titleRect := titleInfo.Bounds
+			if titleRect.Y < 0 || titleRect.Y+titleRect.H > headerHeight {
+				t.Fatalf("title %q rect = %+v, expected inside header [0, %.1f]", tc.title, titleRect, headerHeight)
+			}
+			if titleRect.X != 24 {
+				t.Fatalf("title %q X = %.1f, expected 24.0 (aligned with Density.Page)", tc.title, titleRect.X)
+			}
+			for i, action := range tc.actions {
+				btnRect, ok := tt.Find(action)
+				if !ok {
+					t.Fatalf("header action %q not found", action)
+				}
+				if btnRect.Y < 0 || btnRect.Y+btnRect.H > headerHeight {
+					t.Fatalf("action %q rect = %+v, expected inside header [0, %.1f]", action, btnRect, headerHeight)
+				}
+				if btnRect.X < titleRect.X+titleRect.W {
+					t.Fatalf("action %q (%+v) overlaps title %q (%+v)", action, btnRect, tc.title, titleRect)
+				}
+				if i == len(tc.actions)-1 && btnRect.X+btnRect.W != 1120-24 {
+					t.Fatalf("rightmost action %q right edge = %.1f, expected %.1f (aligned with Density.Page)", action, btnRect.X+btnRect.W, float32(1120-24))
+				}
+			}
+			if tc.bodyText != "" {
+				bodyRect, ok := tt.Find(tc.bodyText)
+				if !ok {
+					t.Fatalf("body text %q not found", tc.bodyText)
+				}
+				if bodyRect.Y < headerHeight {
+					t.Fatalf("body text %q Y = %.1f, expected >= headerHeight %.1f", tc.bodyText, bodyRect.Y, headerHeight)
+				}
+			}
+
+			// Scrollable contentView alone must not render a duplicate page-level H1 heading.
+			bodyOnly := ui.NewTester(func(c *ui.Context) {
+				c.SetTheme(studioTheme(c))
+				s.contentView(c)
+			}, 1120, 800)
+			for _, node := range bodyOnly.AccessAll() {
+				if node.Role == ui.RoleHeading && node.Level == 1 {
+					t.Fatalf("contentView duplicated H1 heading %q inside scroll body", node.Name)
+				}
+			}
+		})
+	}
+}
+
+func TestMainHeaderIconButtonsTriggerActions(t *testing.T) {
+	s := readyState("library")
 	var headerHeight float32
-	var pagePad float32
+	tt := renderContentWithHeader(s, 1120, 800, &headerHeight)
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		c.SetTheme(studioTheme(c))
-		headerHeight = sidebar.HeaderHeight(c)
-		pagePad = tokens(c).Density.Page
-		s.contentView(c)
-	}, 1120, 800)
+	click(t, tt, l10n.TR("downloads.page.settings"))
+	if canonicalPageID(s.selected) != "settings" {
+		t.Fatalf("clicking library header settings icon selected %q, want settings", s.selected)
+	}
 
-	rect, ok := tt.Find("服务")
-	if !ok {
-		t.Fatal("services page title not found")
+	s.selected = "reports"
+	tt.Frame()
+	click(t, tt, l10n.TR("reports.action.create_from_history"))
+	if !s.reportDialogOpen {
+		t.Fatal("clicking reports header create icon did not open reportDialogOpen")
 	}
-	if rect.Y < headerHeight {
-		t.Fatalf("page title Y = %.1f, expected >= header height %.1f so top controls stay clickable", rect.Y, headerHeight)
-	}
-	if rect.Y >= headerHeight+pagePad {
-		t.Fatalf("page title Y = %.1f, expected < %.1f (no extra Density.Page top gap below header)", rect.Y, headerHeight+pagePad)
+}
+
+func TestMainHeaderFitsAllFontSizesAndNarrowWidth(t *testing.T) {
+	prevFontSize := activeFontSize()
+	t.Cleanup(func() { setActiveFontSize(prevFontSize) })
+
+	for _, spec := range studioFontSizeSpecs {
+		setActiveFontSize(spec.id)
+		for _, width := range []int{800, 1120} {
+			s := sweepLauncherState()
+			rec := sweepResultFixture()
+			rec.Base.Model = "qwen3-235b-a22b-instruct-q4_k_m-very-long-model-name.gguf"
+			rec.State = core.SweepStateRunning
+			s.sweeps = []core.SweepRecord{rec}
+			s.selected = "benchmarks"
+			s.sweepResultUI().openedID = rec.ID
+
+			var headerHeight float32
+			tt := renderContentWithHeader(s, width, 600, &headerHeight)
+
+			title := sweepRecordTitle(rec)
+			titleRect, ok := tt.Find(title)
+			if !ok {
+				t.Fatalf("font=%s width=%d: sweep title not found", spec.id, width)
+			}
+			if titleRect.Y < 0 || titleRect.Y+titleRect.H > headerHeight {
+				t.Fatalf("font=%s width=%d: title %+v clipped outside header [0, %.1f]", spec.id, width, titleRect, headerHeight)
+			}
+			cancelLabel := l10n.TR("sweep.action.cancel")
+			btnRect, ok := tt.Find(cancelLabel)
+			if !ok {
+				t.Fatalf("font=%s width=%d: cancel button not found", spec.id, width)
+			}
+			if btnRect.Y < 0 || btnRect.Y+btnRect.H > headerHeight || btnRect.X+btnRect.W > float32(width) {
+				t.Fatalf("font=%s width=%d: cancel button %+v clipped outside [0..%d, 0..%.1f]", spec.id, width, btnRect, width, headerHeight)
+			}
+			if btnRect.X < titleRect.X+titleRect.W {
+				t.Fatalf("font=%s width=%d: cancel button %+v overlaps title %+v", spec.id, width, btnRect, titleRect)
+			}
+		}
 	}
 }

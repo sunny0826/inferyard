@@ -59,7 +59,6 @@ func (s *viewState) detailView(c *ui.Context) {
 	if s.remoteView() {
 		s.refreshRemoteViewedDetail()
 	}
-	s.subpageHeader(c, tr(c, "detail.title"))
 	if s.detailError != nil {
 		errorRecoveryBanner(c, s.detailError, func() {
 			refreshIconButton(c, tr(c, "detail.retry_load"), false).OnClick(func() { s.selectTask(s.detailID) })
