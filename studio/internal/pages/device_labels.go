@@ -72,6 +72,7 @@ var deviceLabelKeys = map[string]string{
 	"nvidia_vram_unverified":                              "device.label.nvidia_vram_unverified",
 	"amd_vram_unverified":                                 "device.label.amd_vram_unverified",
 	"amd_arch_unsupported":                                "device.label.amd_arch_unsupported",
+	"windows_wmi_32bit_cap":                               "device.label.windows_wmi_32bit_cap",
 	"host_available_memory_tight":                         "device.label.host_available_memory_tight",
 	"windows_page_file_low":                               "device.label.windows_page_file_low",
 	"cpu_missing_avx2_experimental_build":                 "device.label.cpu_missing_avx2_experimental_build",

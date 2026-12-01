@@ -6,14 +6,14 @@ import (
 	"time"
 )
 
-func TestReportCompareMetricsSeparateLatencyFromTTFT(t *testing.T) {
+func TestReportCompareMetricsPreserveLatencyAndThroughput(t *testing.T) {
 	p50, p95, output := 500.0, 900.0, 42.0
 	run := ReportRun{}
 	run.Dashboard.Latency.P50, run.Dashboard.Latency.P95 = &p50, &p95
 	run.Dashboard.Throughput = &ReportThroughput{OutputTokensPerSecond: &output}
 	metrics := metricsForReportRun(run)
-	if metrics.TTFTP50MS != nil || metrics.TTFTP95MS != nil {
-		t.Fatalf("L03 latency was reported as TTFT: %+v", metrics)
+	if metrics.PeakMemoryBytes != nil {
+		t.Fatalf("missing peak memory was zero-filled: %+v", metrics)
 	}
 	if metrics.LatencyP50Ms == nil || *metrics.LatencyP50Ms != p50 || metrics.LatencyP95Ms == nil || *metrics.LatencyP95Ms != p95 {
 		t.Fatalf("L03 latency missing: %+v", metrics)

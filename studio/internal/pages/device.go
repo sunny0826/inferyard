@@ -139,7 +139,9 @@ func deviceHardware(c *ui.Context, hw deviceObject) {
 
 func deviceHardwareRows(c *ui.Context, hw deviceObject) {
 	deviceRow(c, tr(c, "device.hardware.cpu"), trf(c, "device.hardware.cpu_value", "model", deviceMeasurementFor(c, hw, "cpu_model", false), "cores", deviceMeasurementFor(c, hw, "logical_cpus", false)))
-	deviceRow(c, tr(c, "device.hardware.physical_cores"), deviceMeasurementFor(c, hw, "physical_cpus", false))
+	if hw["physical_cpus"] != nil {
+		deviceRow(c, tr(c, "device.hardware.physical_cores"), deviceMeasurementFor(c, hw, "physical_cpus", false))
+	}
 	memory := trf(c, "device.hardware.memory_value", "total", deviceMeasurementFor(c, hw, "memory_total_bytes", true), "available", deviceMeasurementFor(c, hw, "memory_available_bytes", true))
 	deviceRow(c, tr(c, "device.hardware.memory"), memory)
 	gpu := hw.object("gpu")
@@ -167,9 +169,13 @@ func deviceHardwareRows(c *ui.Context, hw deviceObject) {
 		deviceRow(c, trf(c, "device.hardware.gpu_vram", "label", label), deviceMeasurementFor(c, v, "memory_total_bytes", true))
 	}
 	if len(devices) == 0 {
-		value := tr(c, "device.missing")
-		if gpu["reason"] != nil {
-			value += " — " + gpu.labelFor(c, "reason")
+		value := "—"
+		if reason := strings.TrimSpace(fmt.Sprint(gpu["reason"])); gpu["reason"] != nil && reason != "" {
+			if reason == "nvidia_smi_not_found" {
+				value = tr(c, "device.label.unsupported_gpu")
+			} else {
+				value = gpu.labelFor(c, "reason")
+			}
 		}
 		deviceRow(c, "GPU", value)
 	}
@@ -186,14 +192,13 @@ func deviceHardwareRows(c *ui.Context, hw deviceObject) {
 		}
 	}
 	deviceRow(c, tr(c, "device.hardware.disk_free"), deviceMeasurementFor(c, hw, "disk_free_bytes", true))
-	power := deviceMeasurementFor(c, hw, "ac_online", false)
 	if online, ok := hw["ac_online"].(bool); ok {
-		power = tr(c, "device.hardware.power_battery")
+		power := tr(c, "device.hardware.power_battery")
 		if online {
 			power = tr(c, "device.hardware.power_ac")
 		}
+		deviceRow(c, tr(c, "device.hardware.power"), power)
 	}
-	deviceRow(c, tr(c, "device.hardware.power"), power)
 	architecture := hw.valueFor(c, "architecture")
 	if hw.flag("apple_silicon") {
 		architecture = trf(c, "device.hardware.architecture_apple_silicon", "arch", architecture)

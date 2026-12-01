@@ -180,13 +180,9 @@ func (s *viewState) compareRunCard(c *ui.Context, run core.ReportCompareRun, lef
 			{tr(c, "nodes.compare.quality"), formatCompareQuality(ptrMetrics(run.Left)), formatCompareQuality(ptrMetrics(run.Right))},
 			{tr(c, "nodes.compare.latency_p50"), formatCompareNumber(metricValue(run.Left, "latency_p50"), "ms"), formatCompareNumber(metricValue(run.Right, "latency_p50"), "ms")},
 			{tr(c, "nodes.compare.latency_p95"), formatCompareNumber(metricValue(run.Left, "latency_p95"), "ms"), formatCompareNumber(metricValue(run.Right, "latency_p95"), "ms")},
-			{tr(c, "nodes.compare.ttft_p50"), formatCompareNumber(metricValue(run.Left, "ttft_p50"), "ms"), formatCompareNumber(metricValue(run.Right, "ttft_p50"), "ms")},
-			{tr(c, "nodes.compare.ttft_p95"), formatCompareNumber(metricValue(run.Left, "ttft_p95"), "ms"), formatCompareNumber(metricValue(run.Right, "ttft_p95"), "ms")},
 			{tr(c, "nodes.compare.output"), formatCompareNumber(metricValue(run.Left, "output"), "tok/s"), formatCompareNumber(metricValue(run.Right, "output"), "tok/s")},
 			{tr(c, "nodes.compare.speedup"), compareMissing, rightRatio},
 			{tr(c, "nodes.compare.memory"), formatCompareBytes(metricValue(run.Left, "memory")), formatCompareBytes(metricValue(run.Right, "memory"))},
-			{tr(c, "nodes.compare.working_set"), formatCompareBytes(metricValue(run.Left, "working_set")), formatCompareBytes(metricValue(run.Right, "working_set"))},
-			{tr(c, "nodes.compare.temperature"), formatCompareNumber(metricValue(run.Left, "temperature"), "°C"), formatCompareNumber(metricValue(run.Right, "temperature"), "°C")},
 		}
 		for _, row := range rows {
 			reportKVDivider(c)

@@ -31,7 +31,7 @@ func compactAssetBytes(bytes int64) string {
 
 func modelsStorageSummaryText(reg core.Registry) string {
 	used := compactAssetBytes(reg.TotalModelBytes)
-	free := l10n.TR("models.storage.missing")
+	free := "—"
 	if reg.DiskFreeBytes != nil {
 		free = compactAssetBytes(*reg.DiskFreeBytes)
 	}

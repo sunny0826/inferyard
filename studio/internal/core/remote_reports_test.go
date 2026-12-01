@@ -131,7 +131,7 @@ func TestRemoteReportsIsolationComparisonAndOfflineRouting(t *testing.T) {
 	if pair.SpeedupRatio == nil || *pair.SpeedupRatio < 1.333 || *pair.SpeedupRatio > 1.334 {
 		t.Fatalf("wrong speedup ratio: %+v", pair.SpeedupRatio)
 	}
-	if pair.Left.PeakMemoryBytes != nil || pair.Left.TTFTP95MS != nil || pair.Left.PeakWorkingSetBytes != nil || pair.Left.PeakTemperatureCelsius != nil {
+	if pair.Left.PeakMemoryBytes != nil {
 		t.Fatalf("missing metrics were zero-filled: %+v", pair.Left)
 	}
 	if pair.Right.PeakMemoryBytes == nil || comparison.Cases[0].Left == nil || comparison.Cases[0].Right == nil || comparison.Cases[0].CaseID != "c1" {

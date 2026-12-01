@@ -24,7 +24,7 @@ func formatBytes(value *int64) string {
 
 func formatDurationMs(value *float64) string {
 	if value == nil {
-		return l10n.TR("common.missing")
+		return "—"
 	}
 	if *value < 1000 {
 		return fmt.Sprintf("%.0f ms", *value)

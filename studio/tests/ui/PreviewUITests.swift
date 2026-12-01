@@ -252,8 +252,9 @@ final class PreviewUITests: XCTestCase {
     }
 
     private func resourceChartsAndSourceSelection() {
-        expectText("服务 CPU % · —")
-        expectText("传感器温度 °C · —")
+        XCTAssertFalse(text("服务 CPU %").exists)
+        XCTAssertFalse(text("传感器温度 °C").exists)
+        expectText("服务 RSS GiB曲线")
         let memoryChart = text("可用内存 GiB曲线")
         revealInContent(memoryChart)
         keepScreenshot("Dense memory samples without empty CPU and temperature plots")

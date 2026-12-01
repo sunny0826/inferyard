@@ -442,9 +442,9 @@ func serviceMetricTile(c *ui.Context, radius float32, label, value, sub string, 
 	})
 }
 
-func nonEmptyOrMissing(c *ui.Context, v string) string {
+func nonEmptyOrMissing(_ *ui.Context, v string) string {
 	if strings.TrimSpace(v) == "" {
-		return tr(c, "common.missing")
+		return "—"
 	}
 	return v
 }

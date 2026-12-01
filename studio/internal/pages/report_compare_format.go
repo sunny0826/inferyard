@@ -26,10 +26,6 @@ func metricValue(metrics *core.ReportCompareMetrics, name string) *float64 {
 		return metrics.LatencyP50Ms
 	case "latency_p95":
 		return metrics.LatencyP95Ms
-	case "ttft_p50":
-		return metrics.TTFTP50MS
-	case "ttft_p95":
-		return metrics.TTFTP95MS
 	case "output":
 		if metrics.OutputTokensPerSecond != nil {
 			return metrics.OutputTokensPerSecond
@@ -37,10 +33,6 @@ func metricValue(metrics *core.ReportCompareMetrics, name string) *float64 {
 		return metrics.DecodeTokensPerSecond
 	case "memory":
 		return metrics.PeakMemoryBytes
-	case "working_set":
-		return metrics.PeakWorkingSetBytes
-	case "temperature":
-		return metrics.PeakTemperatureCelsius
 	default:
 		return nil
 	}

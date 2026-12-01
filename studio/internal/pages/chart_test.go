@@ -73,3 +73,37 @@ func TestResourceLineDataPreservesSourceGapsAndUnits(t *testing.T) {
 		t.Fatal("missing / non-finite point accepted")
 	}
 }
+
+func TestResourceViewDropsPureMissingWDDMAndPendingPlaceholdersUseEmDash(t *testing.T) {
+	wddm0 := chartSample(1, "service_gpu_memory", "nvidia-smi:query-compute-apps:used_memory", 0, ptr(0.0))
+	wddm1 := chartSample(2, "service_gpu_memory", "nvidia-smi:query-compute-apps:used_memory", 1, nil)
+	wddm1.MissingReason = ptr("per_process_memory_unavailable")
+	rss := chartSample(3, "service_rss", "psutil:Process.memory_info:rss", 1, ptr(float64(2<<30)))
+	avail := chartSample(4, "system_mem_available", "psutil:virtual_memory:available", 1, ptr(float64(8<<30)))
+
+	s := &viewState{}
+	series, selected := s.cachedResourceSeries("win-task", []core.ResourceSample{wddm0, wddm1, rss, avail})
+	if hasValidResourceMetric(series, "service_gpu_memory") || hasValidResourceMetric(series, "service_cpu_percent") || hasValidResourceMetric(series, "temperature") {
+		t.Fatalf("expected unmeasured Windows metrics hidden, got series=%+v", series)
+	}
+	if !hasValidResourceMetric(series, "service_rss") || !hasValidResourceMetric(series, "system_mem_available") {
+		t.Fatalf("expected measured Windows memory metrics visible, got series=%+v", series)
+	}
+	if len(selected) != 2 {
+		t.Fatalf("expected pure-missing WDDM series excluded from raw sample table, got %d samples: %+v", len(selected), selected)
+	}
+
+	pending := core.CaseProgress{CaseId: "c1", State: "pending"}
+	if got := caseQuality(pending); got != "—" {
+		t.Fatalf("pending caseQuality = %q, want —", got)
+	}
+	if got := optionalText(pending.Category); got != "—" {
+		t.Fatalf("pending category = %q, want —", got)
+	}
+	if got := formatDurationMs(nil); got != "—" {
+		t.Fatalf("nil duration = %q, want —", got)
+	}
+	if got := deviceLabel("windows_wmi_32bit_cap"); got == "windows_wmi_32bit_cap" || got == "" {
+		t.Fatalf("windows_wmi_32bit_cap not localized: %q", got)
+	}
+}

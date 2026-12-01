@@ -237,19 +237,17 @@ func previewNodeComparison(left, right string) *core.ReportComparison {
 	rate := 104.0 / 120.0
 	leftLatencyP50, rightLatencyP50 := 980.0, 420.0
 	leftLatencyP95, rightLatencyP95 := 1840.0, 760.0
-	leftTTFTP50, leftTTFTP95 := 82.0, 160.0
 	leftOutput, rightOutput := 31.2, 68.4
 	leftMemory, rightMemory := 20.1*float64(1<<30), 19.4*float64(1<<30)
-	leftTemp := 74.2
 	ratio := rightOutput / leftOutput
 	quality := core.ReportCompareMetrics{Passed: &passed, Valid: &valid, Rate: &rate}
 	leftMetrics := &core.ReportCompareMetrics{
-		LatencyP50Ms: &leftLatencyP50, LatencyP95Ms: &leftLatencyP95, TTFTP50MS: &leftTTFTP50, TTFTP95MS: &leftTTFTP95,
-		OutputTokensPerSecond: &leftOutput, PeakMemoryBytes: &leftMemory, PeakWorkingSetBytes: &leftMemory, PeakTemperatureCelsius: &leftTemp,
+		LatencyP50Ms: &leftLatencyP50, LatencyP95Ms: &leftLatencyP95,
+		OutputTokensPerSecond: &leftOutput, PeakMemoryBytes: &leftMemory,
 	}
 	rightMetrics := &core.ReportCompareMetrics{
 		LatencyP50Ms: &rightLatencyP50, LatencyP95Ms: &rightLatencyP95,
-		OutputTokensPerSecond: &rightOutput, PeakMemoryBytes: &rightMemory, PeakWorkingSetBytes: &rightMemory,
+		OutputTokensPerSecond: &rightOutput, PeakMemoryBytes: &rightMemory,
 	}
 	pass := "pass"
 	latency := 118.0

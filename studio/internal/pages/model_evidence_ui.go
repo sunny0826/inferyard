@@ -125,7 +125,7 @@ func (s *viewState) renderModelEvidenceInline(c *ui.Context, m core.ModelAsset) 
 func serviceMemoryDisplay(c *ui.Context, state core.EngineState) string {
 	gb, measured, known := core.ServiceMemoryUsage(state)
 	if !known {
-		return tr(c, "common.missing")
+		return "—"
 	}
 	if measured {
 		return trf(c, "services.card.metric.memory_measured", "gb", fmt.Sprintf("%.1f", gb))
@@ -163,14 +163,22 @@ func exclusivityBadge(c *ui.Context, status string) {
 		inlineBadge(c, tr(c, "reports.exclusivity.exclusive"), stateSuccess, badgeOptions{Size: sizeSM})
 	case core.ExclusivityExternal:
 		inlineBadge(c, tr(c, "reports.exclusivity.external"), stateWarning, badgeOptions{Size: sizeSM})
-	default:
-		inlineBadge(c, tr(c, "reports.exclusivity.unknown"), stateNeutral, badgeOptions{Size: sizeSM})
 	}
 }
 
 func (s *viewState) reportExclusivity(ref string) string {
 	ref = strings.TrimSpace(ref)
-	if _, _, remote := remoteReportReferenceParts(ref); remote {
+	if nodeID, reportID, remote := remoteReportReferenceParts(ref); remote {
+		for _, rep := range s.reportSummaries() {
+			if rep.ReportRef == ref && strings.TrimSpace(rep.Exclusivity) != "" {
+				return rep.Exclusivity
+			}
+		}
+		if s.service != nil {
+			if meta, err := s.service.RemoteReportMetadata(nodeID, reportID); err == nil && strings.TrimSpace(meta.Exclusivity) != "" {
+				return meta.Exclusivity
+			}
+		}
 		return core.ExclusivityUnknown
 	}
 	if ref == "" {

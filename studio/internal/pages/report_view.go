@@ -407,7 +407,11 @@ func reportProfileView(c *ui.Context, run core.ReportRun) {
 			if backend == "" {
 				backend = strings.ToUpper(run.Profile.Engine.Backend)
 			}
-			reportKVRow(c, tr(c, "reports.detail.profile.engine"), trf(c, "reports.detail.profile.engine_value", "engine", reportText(engine), "backend", reportText(backend), "threads", reportNumber(run.Threads)), true, false, false)
+			engineVal := reportText(engine) + " · " + reportText(backend)
+			if run.Threads != nil {
+				engineVal = trf(c, "reports.detail.profile.engine_value", "engine", reportText(engine), "backend", reportText(backend), "threads", reportNumber(run.Threads))
+			}
+			reportKVRow(c, tr(c, "reports.detail.profile.engine"), engineVal, true, false, false)
 			reportKVDivider(c)
 			machine := run.Profile.Machine
 			reportKVRow(c, tr(c, "reports.detail.profile.machine"), trf(c, "reports.detail.profile.machine_value", "cpu", reportText(emptyText(machine.CPU)), "cores", reportNumber(machine.LogicalCPUs), "memory", reportScaled(machine.MemoryTotalBytes, 1<<30, "GiB")), true, false, false)
