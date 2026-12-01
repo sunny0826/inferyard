@@ -2,8 +2,10 @@
 
 import asyncio
 import time
+from pathlib import Path
 
 from inferyard.platforms.environment_projection import periodic_environment
+from inferyard.platforms.gpu_memory_nvidia import NvidiaGpuMemory
 from inferyard.platforms.identity import environment_snapshot
 
 
@@ -18,6 +20,8 @@ async def run_sampler(sampler):
     loop = asyncio.get_running_loop()
     interval = sampler.config["telemetry"]["interval_ms"] / 1000
     due = environment_due = loop.time()
+    native = getattr(sampler, "proc_root", Path("/proc")) == Path("/proc")
+    gpu = NvidiaGpuMemory() if native else None
     try:
         while not sampler.stopped:
             actual = loop.time()
@@ -29,10 +33,15 @@ async def run_sampler(sampler):
                     "late_ns": int(max(0, actual - due) * 1e9),
                 }
                 endpoint = sampler.config["endpoint"]
-                for sample in sampler.collect(
-                    endpoint["server_pid"], endpoint["process_start_ticks"]
-                ):
+                pid, ticks = endpoint["server_pid"], endpoint["process_start_ticks"]
+                for sample in sampler.collect(pid, ticks):
                     sampler.store.sample(sample)
+                if gpu is not None:
+                    workers = getattr(sampler, "workers", ())
+                    for sample in gpu.collect(
+                        pid, ticks, workers, sampler.phase, sampler.request_id
+                    ):
+                        sampler.store.sample(sample)
             if actual >= environment_due:
                 observation = {
                     "monotonic_ns": time.monotonic_ns(),
@@ -54,3 +63,6 @@ async def run_sampler(sampler):
     except Exception as exc:
         sampler.failure = exc
         raise
+    finally:
+        if gpu is not None:
+            gpu.close()

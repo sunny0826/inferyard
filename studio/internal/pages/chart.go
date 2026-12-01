@@ -48,6 +48,7 @@ func (s *viewState) cachedResourceSeries(taskID string, samples []core.ResourceS
 		"system_mem_available": true,
 		"service_rss":          true,
 		"service_cpu_percent":  true,
+		"service_gpu_memory":   true,
 		"temperature":          true,
 	}
 	var selected []core.ResourceSample
@@ -239,6 +240,9 @@ func (s *viewState) resourceViewFor(c *ui.Context, taskID string, samples []core
 		}
 		grid.Children(func() {
 			for _, metric := range metrics {
+				if metric.id == gpuMemoryMetric && !hasResourceMetric(series, gpuMemoryMetric) {
+					continue
+				}
 				draw(metric)
 			}
 		})
@@ -276,6 +280,18 @@ func secondarySourceLabel(c *ui.Context, metricID string, source core.ResourceSo
 	return ""
 }
 
+// gpuMemoryMetric is only collected on NVIDIA hosts, so its panel is omitted elsewhere.
+const gpuMemoryMetric = "service_gpu_memory"
+
+func hasResourceMetric(series []resourceSeries, metric string) bool {
+	for _, s := range series {
+		if s.source.Metric == metric {
+			return true
+		}
+	}
+	return false
+}
+
 type resourceMetric struct {
 	id, label string
 	color     ui.Color
@@ -287,6 +303,7 @@ func resourceMetrics(c *ui.Context, theme *ui.Theme) []resourceMetric {
 		{"system_mem_available", tr(c, "chart.metric.system_mem_available"), colors[0]},
 		{"service_rss", tr(c, "chart.metric.service_rss"), colors[1]},
 		{"service_cpu_percent", tr(c, "chart.metric.service_cpu_percent"), colors[2]},
+		{"service_gpu_memory", tr(c, "chart.metric.service_gpu_memory"), colors[3]},
 		{"temperature", tr(c, "chart.metric.temperature"), colors[4]},
 	}
 }

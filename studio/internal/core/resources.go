@@ -11,7 +11,7 @@ func (a *aggregate) resources(records []evidence.Record) []ResourceSample {
 	for _, r := range records {
 		m := document(r.Raw)
 		metric := str(text(m["metric_name"]))
-		if metric != "system_mem_available" && metric != "service_rss" && metric != "temperature" && metric != "service_cpu_ticks" {
+		if metric != "system_mem_available" && metric != "service_rss" && metric != "temperature" && metric != "service_cpu_ticks" && metric != "service_gpu_memory" {
 			continue
 		}
 		if metric == "service_cpu_ticks" && m["capture"] != "periodic" {

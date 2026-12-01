@@ -217,6 +217,10 @@ def validate_semantics(kind, data):
                 from inferyard.contracts.schemas_sensors import validate_sensor_sample
 
                 validate_sensor_sample(data)
+            elif data.get("collector") == "nvidia-gpu-memory.v1":
+                from inferyard.contracts.schemas_gpu_memory import validate_gpu_memory_sample
+
+                validate_gpu_memory_sample(data)
         else:
             if data["event_type"] in ("duration_started", "duration_closed"):
                 if data["request_id"] is not None or data["phase"] != "formal":
