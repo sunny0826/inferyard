@@ -3,6 +3,10 @@
 from inferyard.adapters.requests import idle_evidence
 from inferyard.errors import PreflightError
 
+# Families whose idle queue read reflects aborted requests (verified on llama.cpp). vLLM
+# publishes scheduler gauges only after a step, so an interrupted prefill can still read idle.
+LIVE_QUEUE_FAMILIES = ("llama-cpp",)
+
 
 def native(adapter):
     return getattr(adapter, "observation_mode", None) == "native"
@@ -47,6 +51,7 @@ def clean_observed(lock, adapter, store, *, run_id=None, key=None, recovery=None
         and getattr(adapter, "local_profile", False)
         and getattr(adapter, "queue_ready", False)
         and not adapter.native_uncertain
+        and (adapter.capability_evidence or {}).get("family") in LIVE_QUEUE_FAMILIES
     ):
         # Pre-run admission: the bound local engine reported an empty queue for the same
         # incarnation that went dirty, so a restart is not required to continue.

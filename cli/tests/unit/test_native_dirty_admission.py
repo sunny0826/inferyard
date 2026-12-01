@@ -24,6 +24,7 @@ def _adapter(**overrides):
         "queue_ready": True,
         "native_uncertain": False,
         "last_state": None,
+        "capability_evidence": {"family": "llama-cpp"},
     }
     return SimpleNamespace(**{**values, **overrides})
 
@@ -48,6 +49,7 @@ def test_idle_local_queue_clears_dirty_without_restart():
         {"queue_ready": False},
         {"native_uncertain": True},
         {"local_profile": False},
+        {"capability_evidence": {"family": "vllm"}},
     ],
 )
 def test_unverified_native_state_still_requires_recovery(overrides):
