@@ -110,6 +110,8 @@ class EnvironmentObserver(Sampler):
 class EnvironmentOnlySampler(EnvironmentObserver):
     """No resource metric samples; preserve the same observer as the on arm."""
 
+    gpu_memory = False
+
     def __init__(self, store, config, **kwargs):
         super().__init__(store, config, **kwargs)
         store.observe(

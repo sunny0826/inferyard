@@ -30,7 +30,9 @@ def identity(monkeypatch):
     ticks = {100: 7, 200: 9}
     monkeypatch.setattr(gpu_memory_nvidia, "process_start_ticks", lambda pid: ticks[pid])
     monkeypatch.setattr(
-        gpu_memory_nvidia, "attributed_pids", lambda pid, t, workers: {pid, *(w for w, _ in workers)}
+        gpu_memory_nvidia,
+        "attributed_pids",
+        lambda pid, t, workers: {pid, *(w for w, _ in workers)},
     )
     return ticks
 
@@ -113,3 +115,68 @@ def test_gpu_sample_requires_process_identity(identity):
 
 def test_remote_live_tail_forwards_gpu_memory():
     assert "service_gpu_memory" in job_live_tail._ALLOWED_METRICS
+
+
+class FakeGpu:
+    created = 0
+
+    def __init__(self):
+        FakeGpu.created += 1
+        self.closed = False
+
+    def collect(self, pid, ticks, workers, phase, request_id):
+        return [{"metric_name": "service_gpu_memory", "server_pid": pid}]
+
+    def close(self):
+        self.closed = True
+
+
+def test_windows_memory_sampler_loop_emits_gpu_memory(monkeypatch):
+    """`windows-memory.v1` runs use the base Sampler loop, not run_sampler."""
+    from inferyard.platforms import telemetry
+
+    monkeypatch.setattr(gpu_memory_nvidia, "NvidiaGpuMemory", FakeGpu)
+    monkeypatch.setattr(telemetry, "sample_memory", lambda *a, **kw: [])
+    monkeypatch.setattr(telemetry, "environment_snapshot", lambda **kw: {})
+    monkeypatch.setattr(telemetry, "periodic_environment", lambda snapshot: snapshot)
+
+    class Store:
+        def __init__(self):
+            self.samples = []
+
+        def sample(self, sample):
+            self.samples.append(sample)
+            sampler.stopped = True
+
+        def observation(self, *args):
+            pass
+
+        def flush_due(self):
+            pass
+
+    store = Store()
+    config = {
+        "telemetry": {"interval_ms": 10},
+        "endpoint": {"server_pid": 100, "process_start_ticks": 7},
+    }
+    sampler = telemetry.Sampler(store, config)
+    import asyncio
+
+    asyncio.run(sampler.run())
+    assert store.samples == [{"metric_name": "service_gpu_memory", "server_pid": 100}]
+    assert sampler._gpu.closed
+
+
+def test_environment_only_arm_never_queries_gpu(monkeypatch):
+    """The overhead off arm must stay free of resource samples."""
+    from pathlib import Path
+
+    from inferyard.platforms.environment_observer import EnvironmentOnlySampler
+
+    FakeGpu.created = 0
+    monkeypatch.setattr(gpu_memory_nvidia, "NvidiaGpuMemory", FakeGpu)
+    sampler = object.__new__(EnvironmentOnlySampler)
+    sampler._gpu, sampler.proc_root, sampler.workers = None, Path("/proc"), ()
+    sampler.phase, sampler.request_id = "formal", None
+    assert sampler.gpu_memory_samples(100, 7) == []
+    assert FakeGpu.created == 0
