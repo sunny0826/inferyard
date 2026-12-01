@@ -119,3 +119,27 @@ def test_prism_offload_check_accepts_auto_and_all_only_for_gpu_backends():
     for value in ("auto", "all", "99", None):
         with pytest.raises(PreflightError, match="required_startup_option_unverified"):
             check_gpu_offload("cpu", value)
+
+
+def test_community_serve_plan_keeps_metal_layers_pinned(monkeypatch, tmp_path: Path):
+    libs = ["libggml-base.dylib", "libggml-metal.dylib"]
+    assert _community_plan(monkeypatch, tmp_path, libs, "Darwin") == "99"
+
+
+def test_standalone_startup_uses_auto_only_for_discrete_gpus(monkeypatch):
+    from inferyard.config.local_engines import launch
+
+    inst = {"family": "llama-cpp", "working_directory": "/tmp"}
+
+    def ngl(system, backend, standalone=True):
+        monkeypatch.setattr(launch.platform, "system", lambda: system)
+        args, _ = launch.startup(
+            inst, "/tmp/m.gguf", "m", 2048, 48857, backend=backend, standalone=standalone
+        )
+        return args[args.index("-ngl") + 1]
+
+    assert ngl("Linux", "cuda") == "auto"
+    assert ngl("Windows", "cuda") == "auto"
+    assert ngl("Linux", "cpu") == "0"
+    assert ngl("Darwin", "metal") == "99"
+    assert ngl("Linux", "cuda", standalone=False) == "99"

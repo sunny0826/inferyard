@@ -229,11 +229,13 @@ func (s *Service) captureSweepHardwareOn(ctx context.Context, nodeID string, eng
 	return out, nil
 }
 
-// pinsGPULayers reports a non-auto -ngl in extra args (e.g. "all"), which disables llama.cpp's VRAM fit.
+// pinsGPULayers reports whether the effective (last) -ngl in extra args is a fixed value such as "all",
+// which disables llama.cpp's VRAM fit.
 func pinsGPULayers(args []string) bool {
-	for _, span := range collectRunParamSpans(args, []runParamSpec{gpuLayerSpec})[gpuLayerSpec.key] {
-		if span.valid && !strings.EqualFold(span.val, "auto") {
-			return true
+	spans := collectRunParamSpans(args, []runParamSpec{gpuLayerSpec})[gpuLayerSpec.key]
+	for i := len(spans) - 1; i >= 0; i-- {
+		if spans[i].valid {
+			return !strings.EqualFold(spans[i].val, "auto")
 		}
 	}
 	return false

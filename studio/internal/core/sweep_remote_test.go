@@ -281,7 +281,8 @@ func TestNodeSweepBudgetKeepsPinnedLayersOnVRAM(t *testing.T) {
 		"gpu": map[string]any{"devices": []any{map[string]any{"name": "MX550", "memory_total_bytes": int64(2 << 30), "memory_free_bytes": int64(1700 << 20)}}}}})
 	size := int64(4 << 30)
 	src := sweepPlanSource{models: []ModelAsset{{Name: "m", SizeBytes: &size}}, engines: []EngineAsset{{Name: "cuda", Family: "llama-cpp", Backend: "cuda"}}}
-	for extra, want := range map[string]bool{"-ngl all": false, "--gpu-layers=all": false, "-ngl auto": true, "": true} {
+	for extra, want := range map[string]bool{"-ngl all": false, "--gpu-layers=all": false, "-ngl auto": true, "": true,
+		"-ngl all -ngl auto": true, "-ngl auto -ngl all": false} {
 		r := StandaloneStartRequest{Model: "m", Engine: "cuda", ContextSize: 4096, ExtraArgs: strings.Fields(extra)}
 		if b := nodeSweepBudget(gpu, nil, src, r); b.Enough != want {
 			t.Errorf("%q: enough=%v want %v", extra, b.Enough, want)
