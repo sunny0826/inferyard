@@ -207,6 +207,11 @@ func TestNodeSweepBudgetAddsBackServicesTheBatchStops(t *testing.T) {
 	if b := nodeSweepBudget(gpu, cpuSvc, src, req); b.Known && b.Enough {
 		t.Fatalf("CPU service memory counted toward VRAM: %+v", b)
 	}
+	// A GPU service's reported memory mixes RSS and VRAM, so it is not added back to discrete VRAM either.
+	gpuSvc := []EngineState{{State: "running", EstimatedMemoryGB: 8}}
+	if b := nodeSweepBudget(gpu, gpuSvc, src, req); b.Known && b.Enough {
+		t.Fatalf("mixed RSS+VRAM counted as free VRAM: %+v", b)
+	}
 }
 
 func TestContinueCancelsOwnLeftoverRemoteRuns(t *testing.T) {

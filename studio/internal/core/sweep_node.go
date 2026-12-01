@@ -142,12 +142,13 @@ func (s *Service) sweepPlanSourceFor(nodeID string) (sweepPlanSource, *ApiError)
 }
 
 // nodeSweepBudget estimates one request against a remote node running the sweep alone: memory held by the
-// services the batch will stop first is added back, counting only services in the request's memory pool.
+// services the batch will stop first is added back for unified and host pools. Nodes report a service's RSS
+// plus VRAM as one number, so on a discrete GPU pool nothing is added back rather than overstating free VRAM.
 func nodeSweepBudget(device []byte, services []EngineState, src sweepPlanSource, r StandaloneStartRequest) ServiceMemoryBudget {
 	hw := parseHardwareMemoryBudget(device, isCPUOnlyGPULayers(r.GPULayers))
 	var freed float64
 	for _, svc := range services {
-		if isActiveServiceState(svc.State) && serviceUsesMemoryPool(hw, svc.GPULayers) {
+		if (hw.Unified || hw.UsingHostPool) && isActiveServiceState(svc.State) && serviceUsesMemoryPool(hw, svc.GPULayers) {
 			gb, _, _ := ServiceMemoryUsage(svc)
 			freed += gb
 		}
