@@ -1,4 +1,6 @@
 {
+  "dashboard.assets.missing_body": "请先在模型库下载模型并安装引擎，再开始测评。",
+  "dashboard.assets.missing_title": "暂无可用模型或引擎",
   "dashboard.bundle.desc_core": "中文基础能力",
   "dashboard.bundle.desc_pelican": "SVG 绘图专项",
   "dashboard.bundle.failed_badge": "{bundle} · 失败",

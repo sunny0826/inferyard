@@ -326,7 +326,7 @@ func (s *viewState) renderRemoteStandardConfigBody(c *ui.Context, node core.Node
 	canStart := node.Online && !s.busy && !remoteNodeHasActiveJob(node) && hasModel && s.engine != "" && len(selectedBundles) > 0
 	ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
 	ui.Row(c).FillWidth().Justify(ui.End).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-		if primaryActionButton(c, tr(c, "dashboard.action.start_benchmark"), s.actionBusy("start-remote-candidate")).
+		if primaryActionButton(c, tr(c, "dashboard.candidate.start"), s.actionBusy("start-remote-candidate")).
 			Disabled(!canStart).Clicked() {
 			s.startRemoteCandidateBenchmark()
 		}
