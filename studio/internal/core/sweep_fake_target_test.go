@@ -13,6 +13,7 @@ type fakeSweepTarget struct {
 	startErr          map[int64]*ApiError
 	readyErr          map[int64]*ApiError
 	runFail           map[int64]bool
+	runErr            map[int64]*ApiError
 	stopErr           map[int64]*ApiError
 	completeErr       *ApiError
 	block             bool
@@ -41,7 +42,7 @@ func (f *fakeSweepTarget) key(req StandaloneStartRequest) int64 {
 }
 
 func newFakeSweepTarget() *fakeSweepTarget {
-	return &fakeSweepTarget{startErr: map[int64]*ApiError{}, readyErr: map[int64]*ApiError{}, runFail: map[int64]bool{},
+	return &fakeSweepTarget{startErr: map[int64]*ApiError{}, readyErr: map[int64]*ApiError{}, runFail: map[int64]bool{}, runErr: map[int64]*ApiError{},
 		stopErr: map[int64]*ApiError{}, tasks: map[string]*RunTask{}, runStarted: make(chan string, 16), complete: map[string]bool{}, logLine: "oom"}
 }
 
@@ -94,6 +95,9 @@ func (f *fakeSweepTarget) newTask(svc EngineState) string {
 	}
 	if f.runFail[ctx] {
 		task.State, task.Error = "failed", Err("cli_error")
+	}
+	if e := f.runErr[ctx]; e != nil {
+		task.State, task.Error = "failed", e
 	}
 	f.tasks[id] = task
 	f.runStarted <- id

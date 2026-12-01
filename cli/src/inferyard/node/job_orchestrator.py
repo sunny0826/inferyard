@@ -16,7 +16,7 @@ from inferyard.config.loader import load_config
 from inferyard.config.local_engines.inspection import describe as describe_candidate
 from inferyard.contracts.compute_backend import backend_from_loaded_config
 from inferyard.contracts.node_protocol import CANCEL_MARKER_FILENAME, EVENT_JOB_PROGRESS
-from inferyard.node import service_probe
+from inferyard.node import dirty_recovery, service_probe
 from inferyard.node.job_live_tail import LiveRunTailer, append_rolling_resources
 from inferyard.node.report_export import export_report, iter_job_run_dirs
 from inferyard.node.run_exclusivity import start_watch as start_exclusivity_watch
@@ -401,7 +401,7 @@ async def run_candidate_job(
                 tail_task = asyncio.create_task(_tail_loop())
                 try:
                     code, result = await executor(
-                        CommandRequest("run", config=loaded, output_root=results_root)
+                        dirty_recovery.run_request(loaded, results_root, active_ep)
                     )
                 finally:
                     stop_tail.set()
