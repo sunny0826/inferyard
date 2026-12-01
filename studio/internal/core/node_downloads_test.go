@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"inferyard/studio/internal/remote"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -156,13 +158,8 @@ func TestRemoteDownloadCompletionRefreshesAssetsBeforeExposingDone(t *testing.T)
 	peer := newMockNodePeer("win", "windows/amd64")
 	hub.peers["win"] = peer
 
-	const beforeUpgradeScan = `{"definition":"asset-scan.v1","models":[],"engines":[` +
-		`{"path":"C:\\ws\\engines\\llama-cpp-b9000\\llama-server.exe","family":"llama-cpp","version":"b9000","distribution":"b9000","install_mode":"binary","managed":true,"deletable":true,"modified_ns":2},` +
-		`{"path":"C:\\ws\\engines\\llama-cpp-b8500\\llama-server.exe","family":"llama-cpp","version":"b8500","distribution":"b8500","install_mode":"binary","managed":true,"deletable":true,"modified_ns":1}` +
-		`],"model_requests_sent":0}`
-	const afterUpgradeScan = `{"definition":"asset-scan.v1","models":[],"engines":[` +
-		`{"path":"C:\\ws\\engines\\llama-cpp-b9000\\llama-server.exe","family":"llama-cpp","version":"b9000","distribution":"b9000","install_mode":"binary","managed":true,"deletable":true,"modified_ns":2}` +
-		`],"model_requests_sent":0}`
+	const beforeUpgradeScan = `{"definition":"asset-scan.v1","models":[],"engines":[{"path":"C:\\ws\\engines\\llama-cpp-b9000\\llama-server.exe","family":"llama-cpp","version":"b9000","distribution":"b9000","install_mode":"binary","managed":true,"deletable":true,"modified_ns":2},{"path":"C:\\ws\\engines\\llama-cpp-b8500\\llama-server.exe","family":"llama-cpp","version":"b8500","distribution":"b8500","install_mode":"binary","managed":true,"deletable":true,"modified_ns":1}],"model_requests_sent":0}`
+	const afterUpgradeScan = `{"definition":"asset-scan.v1","models":[],"engines":[{"path":"C:\\ws\\engines\\llama-cpp-b9000\\llama-server.exe","family":"llama-cpp","version":"b9000","distribution":"b9000","install_mode":"binary","managed":true,"deletable":true,"modified_ns":2}],"model_requests_sent":0}`
 
 	setNodeResponse(peer, remote.MethodNodeAssetsScan, json.RawMessage(beforeUpgradeScan))
 	setNodeResponse(peer, remote.MethodNodeDownloadStart, RemoteDownloadTask{TaskID: "upgrade-1", Kind: "engine", State: "queued"})
@@ -262,35 +259,89 @@ func TestReconnectDownloadListDoneWaitsForAssetRefreshAndRejectsOlderScan(t *tes
 	peer := newMockNodePeer("win-reconn", "windows/amd64")
 	hub.peers["win-reconn"] = peer
 
-	const staleScan = `{"definition":"asset-scan.v1","models":[],"engines":[` +
-		`{"path":"C:\\ws\\engines\\llama-cpp-b8500\\llama-server.exe","family":"llama-cpp","version":"b8500","distribution":"b8500","install_mode":"binary","managed":true,"deletable":true,"modified_ns":1}` +
-		`],"model_requests_sent":0}`
-	const freshScan = `{"definition":"asset-scan.v1","models":[],"engines":[` +
-		`{"path":"C:\\ws\\engines\\llama-cpp-b9000\\llama-server.exe","family":"llama-cpp","version":"b9000","distribution":"b9000","install_mode":"binary","managed":true,"deletable":true,"modified_ns":2}` +
-		`],"model_requests_sent":0}`
+	const staleScan = `{"definition":"asset-scan.v1","models":[],"engines":[{"path":"C:\\ws\\engines\\llama-cpp-b8500\\llama-server.exe","family":"llama-cpp","version":"b8500","distribution":"b8500","install_mode":"binary","managed":true,"deletable":true,"modified_ns":1}],"model_requests_sent":0}`
+	const freshScan = `{"definition":"asset-scan.v1","models":[],"engines":[{"path":"C:\\ws\\engines\\llama-cpp-b9000\\llama-server.exe","family":"llama-cpp","version":"b9000","distribution":"b9000","install_mode":"binary","managed":true,"deletable":true,"modified_ns":2}],"model_requests_sent":0}`
 
-	// 0. Studio startup/reconnect with N historical done downloads performs exactly 1 asset scan and 0 preparing placeholders.
+	// 0. Production connect/reconnect: N historical done tasks + replayed offline done event share 1 scan.
 	history := []RemoteDownloadTask{
 		{TaskID: "hist-1", Kind: "model", Title: "m1", State: "done"},
 		{TaskID: "hist-2", Kind: "model", Title: "m2", State: "done"},
 		{TaskID: "hist-3", Kind: "engine", Title: "e1", State: "done"},
 		{TaskID: "hist-4", Kind: "engine", Title: "e2", State: "done"},
-		{TaskID: "hist-5", Kind: "model", Title: "m3", State: "done"},
 	}
 	setNodeResponse(peer, remote.MethodNodeDownloadList, map[string]any{"downloads": history})
 	setNodeResponse(peer, remote.MethodNodeAssetsScan, json.RawMessage(staleScan))
 	setNodeResponse(peer, remote.MethodNodeDeviceCheck, json.RawMessage(`{"disk_free_bytes":100}`))
-	svc, _ := newNodeTestService(t, hub)
-	initSnap := waitForRemoteNodeState(t, svc, "win-reconn", func(s NodeSnapshot) bool {
-		return len(s.Downloads) == len(history) && len(ProjectNodeRegistry(s).Engines) == 1 && !s.Refreshing
+	setNodeResponse(peer, remote.MethodNodeDownloadStart, RemoteDownloadTask{TaskID: "mid-sync-dl", Kind: "model", Title: "live", State: "queued"})
+
+	initScanEntered, releaseInitScan := make(chan struct{}), make(chan struct{})
+	var replayedOnce, gatedInitOnce atomic.Bool
+	peer.beforeCall = func(callCtx context.Context, method string) error {
+		if method == remote.MethodServiceList && replayedOnce.CompareAndSwap(false, true) {
+			hub.events <- remote.HubEvent{
+				Type: remote.HubEventPeerEvent, NodeID: "win-reconn", EventName: remote.EventDownloadUpdated,
+				Payload: json.RawMessage(`{"download":{"task_id":"replayed-done","kind":"model","title":"m5","state":"done"}}`),
+			}
+		}
+		if method == remote.MethodNodeAssetsScan && gatedInitOnce.CompareAndSwap(false, true) {
+			close(initScanEntered)
+			select {
+			case <-releaseInitScan:
+			case <-callCtx.Done():
+				return callCtx.Err()
+			}
+		}
+		return nil
+	}
+	svc, err := New(ctx, Options{SettingsPath: filepath.Join(t.TempDir(), "config", "settings.json"), RemoteHub: hub})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = svc.Shutdown(ctx) })
+	_, unsubInit, initCursor := svc.Bus.Subscribe()
+	defer unsubInit()
+
+	<-initScanEntered
+	waitForRemoteNodeState(t, svc, "win-reconn", func(_ NodeSnapshot) bool {
+		rt := svc.nodes.runtime("win-reconn")
+		rt.mu.RLock()
+		_, hasReplayed := rt.completingDownloads["replayed-done"]
+		rt.mu.RUnlock()
+		return hasReplayed
 	})
-	for _, dl := range initSnap.Downloads {
-		if dl.State != "done" {
-			t.Fatalf("expected historical download %s to be done without preparing state, got %+v", dl.TaskID, dl)
+	if midInit, _ := svc.Node("win-reconn"); len(midInit.Downloads) != 0 {
+		close(releaseInitScan)
+		t.Fatalf("expected historical/replayed done tasks hidden during initial scan, got %+v", midInit.Downloads)
+	}
+	if _, startErr := svc.StartNodeDownload(ctx, "win-reconn", NodeDownloadStartRequest{
+		Kind: "model", Title: "live", Source: "huggingface", SourceURL: "https://huggingface.co/org/model",
+	}); startErr != nil {
+		close(releaseInitScan)
+		t.Fatalf("StartNodeDownload(mid-sync-dl): %+v", startErr)
+	}
+	close(releaseInitScan)
+
+	initSnap := waitForRemoteNodeState(t, svc, "win-reconn", func(s NodeSnapshot) bool {
+		rt := svc.nodes.runtime("win-reconn")
+		rt.mu.RLock()
+		syncDone := rt.librarySyncPending == 0 && !rt.downloadRefreshQueued
+		rt.mu.RUnlock()
+		return syncDone && len(s.Downloads) == len(history)+2 && len(ProjectNodeRegistry(s).Engines) == 1
+	})
+	if !slices.ContainsFunc(initSnap.Downloads, func(dl RemoteDownloadTask) bool { return dl.TaskID == "mid-sync-dl" && dl.State == "queued" }) {
+		t.Fatalf("expected mid-scan started download to remain in Downloads, got %+v", initSnap.Downloads)
+	}
+	for _, id := range []string{"hist-1", "hist-2", "hist-3", "hist-4", "replayed-done"} {
+		if !slices.ContainsFunc(initSnap.Downloads, func(dl RemoteDownloadTask) bool { return dl.TaskID == id && dl.State == "done" }) {
+			t.Fatalf("missing committed download %s in %+v", id, initSnap.Downloads)
 		}
 	}
 	if gotScans, gotDevices := len(peer.methodCalls(remote.MethodNodeAssetsScan)), len(peer.methodCalls(remote.MethodNodeDeviceCheck)); gotScans != 1 || gotDevices != 1 {
-		t.Fatalf("expected 1 asset scan and 1 device check for %d historical downloads, got scans=%d devices=%d", len(history), gotScans, gotDevices)
+		t.Fatalf("expected 1 asset scan and 1 device check for connect + replay, got scans=%d devices=%d", gotScans, gotDevices)
+	}
+	initEvents, _, _ := svc.Bus.After(initCursor)
+	if !slices.ContainsFunc(initEvents, func(ev Event) bool { return ev.Type == "node.download.updated" && strings.Contains(string(ev.Data), "hist-1") }) {
+		t.Fatal("expected node.download.updated event when list-discovered done tasks commit")
 	}
 
 	// 1. Cancel RPC returning done first (before any download.updated event) independently gates on asset scan.
@@ -375,7 +426,31 @@ func TestReconnectDownloadListDoneWaitsForAssetRefreshAndRejectsOlderScan(t *tes
 	setNodeResponse(peer, remote.MethodNodeDownloadList, map[string]any{
 		"downloads": append(slices.Clone(history), RemoteDownloadTask{TaskID: "offline-done", Kind: "engine", Title: "b9000", State: "done"}),
 	})
-	svc.nodes.syncNodeLibrary(ctx, "win-reconn")
+	// Block store persistence with a non-empty directory at storePath: scan succeeds over RPC,
+	// but persistLocked fails, so appliedAssetsSeq must not advance and done must stay uncommitted.
+	storeBackup := svc.nodes.storePath + ".bak"
+	if err := os.Rename(svc.nodes.storePath, storeBackup); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(svc.nodes.storePath, "blocker"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if syncErr := svc.nodes.syncNodeLibrary(ctx, "win-reconn"); syncErr == nil {
+		t.Fatal("expected syncNodeLibrary to report persistence failure")
+	}
+	if snap, _ := svc.Node("win-reconn"); slices.ContainsFunc(snap.Downloads, func(dl RemoteDownloadTask) bool {
+		return dl.TaskID == "offline-done" && dl.State == "done"
+	}) {
+		t.Fatal("persistence failure still committed done")
+	}
+	if err := os.RemoveAll(svc.nodes.storePath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(storeBackup, svc.nodes.storePath); err != nil {
+		t.Fatal(err)
+	}
+	pInfo := peer.Info()
+	hub.events <- remote.HubEvent{Type: remote.HubEventPeerConnected, NodeID: "win-reconn", Peer: &pInfo}
 	recoveredSnap := waitForRemoteNodeState(t, svc, "win-reconn", func(s NodeSnapshot) bool {
 		return slices.ContainsFunc(s.Downloads, func(dl RemoteDownloadTask) bool {
 			return dl.TaskID == "offline-done" && dl.State == "done"

@@ -203,7 +203,21 @@ func decodeRemoteServices(raw json.RawMessage) ([]EngineState, error) {
 	return services, nil
 }
 
-func (m *NodeManager) syncPeerRuntime(nodeID string) {
+func (m *NodeManager) syncPeerRuntimeWithHandle(nodeID string, runtime *RemoteNodeRuntime) {
+	var assetsErr *ApiError
+	defer func() {
+		runtime.mu.Lock()
+		runtime.librarySyncPending--
+		needFollowUp := runtime.librarySyncPending == 0 && assetsErr == nil && len(runtime.completingDownloads) > 0
+		runtime.mu.Unlock()
+		if needFollowUp {
+			m.ensureDownloadAssetRefresh(nodeID, runtime)
+		}
+	}()
+	assetsErr = m.syncPeerRuntime(nodeID)
+}
+
+func (m *NodeManager) syncPeerRuntime(nodeID string) *ApiError {
 	var raw json.RawMessage
 	if err := m.call(m.service.ctx, nodeID, remote.MethodServiceList, map[string]any{}, &raw); err == nil {
 		if services, decodeErr := decodeRemoteServices(raw); decodeErr == nil {
@@ -276,7 +290,7 @@ func (m *NodeManager) syncPeerRuntime(nodeID string) {
 			}
 		}
 	}
-	m.syncNodeLibrary(m.service.ctx, nodeID)
+	return m.syncNodeLibrary(m.service.ctx, nodeID)
 }
 
 func (m *NodeManager) refreshNodeLibraryAssets(ctx context.Context, nodeID string) {
@@ -286,17 +300,16 @@ func (m *NodeManager) refreshNodeLibraryAssets(ctx context.Context, nodeID strin
 	wg.Wait()
 }
 
-func (m *NodeManager) syncNodeLibrary(ctx context.Context, nodeID string) {
-	var wg sync.WaitGroup
-	wg.Go(func() { _, _ = m.getNodeModelRoots(ctx, nodeID) })
-	wg.Go(func() { _, _ = m.refreshNodeDevice(ctx, nodeID, false) })
-	tasks, ok := m.fetchNodeDownloads(ctx, nodeID)
-	minSeq := m.nextRequiredAssetsSeq(nodeID)
-	_, _ = m.refreshNodeAssets(ctx, nodeID, false)
-	wg.Wait()
-	if ok {
-		m.applyNodeDownloadList(nodeID, tasks, minSeq, false)
-	}
+func (m *NodeManager) syncNodeLibrary(ctx context.Context, nodeID string) *ApiError {
+	var rootsWG sync.WaitGroup
+	rootsWG.Go(func() { _, _ = m.getNodeModelRoots(ctx, nodeID) })
+	m.syncNodeDownloadsWithRefresh(ctx, nodeID, false)
+	var devWG sync.WaitGroup
+	devWG.Go(func() { _, _ = m.refreshNodeDevice(ctx, nodeID, false) })
+	_, assetsErr := m.refreshNodeAssets(ctx, nodeID, false)
+	devWG.Wait()
+	rootsWG.Wait()
+	return assetsErr
 }
 
 func (m *NodeManager) getNodeModelRoots(ctx context.Context, nodeID string) (NodeModelRoots, *ApiError) {
@@ -352,23 +365,28 @@ func (m *NodeManager) fetchNodeDownloads(ctx context.Context, nodeID string) ([]
 	return tasks, true
 }
 
-func (m *NodeManager) nextRequiredAssetsSeq(nodeID string) uint64 {
+func (m *NodeManager) currentDownloadTouchSeq(nodeID string) uint64 {
 	runtime := m.runtime(nodeID)
 	if runtime == nil {
-		return 1
+		return 0
 	}
 	runtime.mu.RLock()
 	defer runtime.mu.RUnlock()
-	return runtime.assetsScanSeq + 1
+	return runtime.downloadTouchSeq
 }
 
 func (m *NodeManager) syncNodeDownloads(ctx context.Context, nodeID string) {
+	m.syncNodeDownloadsWithRefresh(ctx, nodeID, true)
+}
+
+func (m *NodeManager) syncNodeDownloadsWithRefresh(ctx context.Context, nodeID string, triggerRefresh bool) {
+	beforeFetchSeq := m.currentDownloadTouchSeq(nodeID)
 	if tasks, ok := m.fetchNodeDownloads(ctx, nodeID); ok {
-		m.applyNodeDownloadList(nodeID, tasks, m.nextRequiredAssetsSeq(nodeID), true)
+		m.applyNodeDownloadList(nodeID, tasks, beforeFetchSeq, triggerRefresh)
 	}
 }
 
-func (m *NodeManager) applyNodeDownloadList(nodeID string, tasks []RemoteDownloadTask, minSeq uint64, triggerRefresh bool) {
+func (m *NodeManager) applyNodeDownloadList(nodeID string, tasks []RemoteDownloadTask, beforeFetchSeq uint64, triggerRefresh bool) {
 	seen := make(map[string]bool, len(tasks))
 	for _, task := range tasks {
 		if task.TaskID != "" {
@@ -380,12 +398,13 @@ func (m *NodeManager) applyNodeDownloadList(nodeID string, tasks []RemoteDownloa
 		return
 	}
 	runtime.mu.Lock()
+	minSeq := runtime.assetsScanSeq + 1
 	for _, task := range tasks {
 		if task.TaskID == "" {
 			continue
 		}
 		if task.State == "done" {
-			if minSeq <= runtime.appliedAssetsSeq || hasTerminalRemoteDownloadLocked(runtime, task.TaskID) {
+			if hasTerminalRemoteDownloadLocked(runtime, task.TaskID) {
 				delete(runtime.completingDownloads, task.TaskID)
 				upsertNodeDownload(runtime, task)
 			} else {
@@ -401,8 +420,10 @@ func (m *NodeManager) applyNodeDownloadList(nodeID string, tasks []RemoteDownloa
 	kept := runtime.Downloads[:0]
 	for _, existing := range runtime.Downloads {
 		_, completing := runtime.completingDownloads[existing.TaskID]
-		if seen[existing.TaskID] || completing || isTerminalRemoteDownload(existing.State) {
+		if seen[existing.TaskID] || completing || isTerminalRemoteDownload(existing.State) || runtime.downloadTouched[existing.TaskID] > beforeFetchSeq {
 			kept = append(kept, existing)
+		} else {
+			delete(runtime.downloadTouched, existing.TaskID)
 		}
 	}
 	runtime.Downloads = kept
@@ -440,6 +461,13 @@ func (m *NodeManager) updateNodeDownload(nodeID string, task RemoteDownloadTask)
 // An RPC reply may arrive after its progress event. Keep completed tasks and
 // avoid replacing progress with a queued task from the start reply.
 func upsertNodeDownload(runtime *RemoteNodeRuntime, task RemoteDownloadTask) (updated, completed bool) {
+	touch := func() {
+		if runtime.downloadTouched == nil {
+			runtime.downloadTouched = make(map[string]uint64)
+		}
+		runtime.downloadTouchSeq++
+		runtime.downloadTouched[task.TaskID] = runtime.downloadTouchSeq
+	}
 	_, completing := runtime.completingDownloads[task.TaskID]
 	for i, previous := range runtime.Downloads {
 		if previous.TaskID != task.TaskID {
@@ -453,8 +481,10 @@ func upsertNodeDownload(runtime *RemoteNodeRuntime, task RemoteDownloadTask) (up
 			return false, false
 		}
 		runtime.Downloads[i] = task
+		touch()
 		return true, task.State == "done" && previous.State != "done"
 	}
 	runtime.Downloads = append(runtime.Downloads, task)
+	touch()
 	return true, task.State == "done"
 }

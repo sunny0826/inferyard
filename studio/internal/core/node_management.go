@@ -355,7 +355,7 @@ func (m *NodeManager) commitCompletedDownloadsLocked(nodeID string, runtime *Rem
 
 func (m *NodeManager) ensureDownloadAssetRefresh(nodeID string, runtime *RemoteNodeRuntime) {
 	runtime.mu.Lock()
-	if runtime.downloadRefreshQueued || len(runtime.completingDownloads) == 0 {
+	if runtime.downloadRefreshQueued || runtime.librarySyncPending > 0 || len(runtime.completingDownloads) == 0 {
 		runtime.mu.Unlock()
 		return
 	}
@@ -370,7 +370,7 @@ func (m *NodeManager) ensureDownloadAssetRefresh(nodeID string, runtime *RemoteN
 			wg.Wait()
 
 			runtime.mu.Lock()
-			if assetsErr != nil || len(runtime.completingDownloads) == 0 {
+			if assetsErr != nil || runtime.librarySyncPending > 0 || len(runtime.completingDownloads) == 0 {
 				runtime.downloadRefreshQueued = false
 				runtime.mu.Unlock()
 				return

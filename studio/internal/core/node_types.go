@@ -148,6 +148,9 @@ type RemoteNodeRuntime struct {
 	EngineUpdateErr       *ApiError                           `json:"-"`
 	completingDownloads   map[string]completingRemoteDownload `json:"-"`
 	completingOrder       uint64                              `json:"-"`
+	downloadTouchSeq      uint64                              `json:"-"`
+	downloadTouched       map[string]uint64                   `json:"-"`
+	librarySyncPending    int                                 `json:"-"`
 	downloadRefreshQueued bool                                `json:"-"`
 	assetsScanSeq         uint64                              `json:"-"`
 	appliedAssetsSeq      uint64                              `json:"-"`

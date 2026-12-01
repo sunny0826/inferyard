@@ -111,16 +111,18 @@ func (m *NodeManager) refreshNodeAssetsAt(ctx context.Context, nodeID string, ma
 				failure = Err("not_found")
 			} else {
 				captured := startedAt.Format(time.RFC3339Nano)
-				record := m.records[nodeID]
+				prevRecord := m.records[nodeID]
+				record := prevRecord
 				record.CachedAssetsSnapshot, record.CachedAssetsCapturedAt = snapshot, &captured
 				m.records[nodeID] = record
-				runtime.AssetsSnapshot.Snapshot = snapshot
-				runtime.AssetsSnapshot.CapturedAt = &captured
-				runtime.AssetsSnapshot.Parsed = &parsed
-				runtime.appliedAssetsSeq = scanSeq
 				if m.persistLocked() != nil {
+					m.records[nodeID] = prevRecord
 					failure = Err("internal_error")
 				} else {
+					runtime.AssetsSnapshot.Snapshot = snapshot
+					runtime.AssetsSnapshot.CapturedAt = &captured
+					runtime.AssetsSnapshot.Parsed = &parsed
+					runtime.appliedAssetsSeq = scanSeq
 					m.commitCompletedDownloadsLocked(nodeID, runtime)
 				}
 			}
