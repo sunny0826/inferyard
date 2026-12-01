@@ -21,6 +21,7 @@ func TestPreviewSweepComboScenesRenderRoundsAndRecommendation(t *testing.T) {
 		{"preview.scene.sweep_combo_round2", zh("sweep.combo.round2_title")},
 		{"preview.scene.sweep_combo_recommended", zh("sweep.recommend.reason.tie_faster")},
 		{"preview.scene.sweep_combo_no_qualified", zh("sweep.recommend.none_title")},
+		{"preview.scene.sweep_remote_paused", zh("sweep.result.stale")},
 	}
 	for _, tc := range cases {
 		p.loadScene(previewSceneIndex(t, zh(tc.scene)))
@@ -31,6 +32,15 @@ func TestPreviewSweepComboScenesRenderRoundsAndRecommendation(t *testing.T) {
 				t.Fatalf("scene %s missing %q", tc.scene, tc.want)
 			}
 		}
+	}
+
+	p.loadScene(previewSceneIndex(t, zh("preview.scene.sweep_remote_paused")))
+	tt.Frame()
+	if !tt.HasText("Win-RTX4090") || !p.state.remoteView() {
+		t.Fatal("remote batch result did not show its node")
+	}
+	if reason := p.state.sweepNodeBlockReason(); reason != "" {
+		t.Fatalf("online remote node blocked: %s", reason)
 	}
 
 	p.loadScene(previewSceneIndex(t, zh("preview.scene.sweep_combo_config")))

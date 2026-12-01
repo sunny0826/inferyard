@@ -145,6 +145,7 @@
   "preview.scene.sweep_completed": "Best Config · Completed",
   "preview.scene.sweep_config": "Best Config · Configuration",
   "preview.scene.sweep_partial_failed": "Best Config · Partial Failure",
+  "preview.scene.sweep_remote_paused": "Best Config · Remote Node Paused",
   "preview.scene.sweep_running": "Best Config · Running",
   "preview.scene.task_completed": "Benchmarks · Completed",
   "preview.scene.task_failed": "Benchmarks · Failed",

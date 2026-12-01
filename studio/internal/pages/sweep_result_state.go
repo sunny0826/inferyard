@@ -18,6 +18,7 @@ type sweepResultState struct {
 	returnToHistory         bool
 	loadError               *core.ApiError
 	table, table2           pageTableState
+	staleIDs                map[string]bool
 	expandedCmd             map[int]bool
 	expandedLog             map[int]bool
 	saveItemIndex           int
@@ -84,6 +85,10 @@ func (s *viewState) openSweep(id string) {
 		_, wasCached := s.findSweepRecord(id)
 		if rec, apiErr := s.service.LoadSweep(id); apiErr == nil {
 			r.loadError = nil
+			if r.staleIDs == nil {
+				r.staleIDs = map[string]bool{}
+			}
+			r.staleIDs[id] = rec.State != core.SweepStateRunning && s.service.SweepHardwareStale(rec)
 			s.upsertSweepRecord(rec)
 		} else {
 			r.loadError = apiErr

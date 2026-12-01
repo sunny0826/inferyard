@@ -94,7 +94,7 @@ func (s *viewState) renderRunningSweeps(c *ui.Context) bool {
 	activeID := s.activeSweepID()
 	found, listedActive := false, false
 	for _, rec := range s.sweeps {
-		if rec.State != core.SweepStateRunning {
+		if rec.State != core.SweepStateRunning || !s.sweepOnActiveNode(rec) {
 			continue
 		}
 		found = true
@@ -103,7 +103,7 @@ func (s *viewState) renderRunningSweeps(c *ui.Context) bool {
 		}
 		s.renderSweepListRow(c, rec)
 	}
-	if activeID != "" && !listedActive {
+	if activeID != "" && !listedActive && !s.remoteView() {
 		found = true
 		s.renderPreparingSweepRow(c, activeID)
 	}
@@ -113,7 +113,7 @@ func (s *viewState) renderRunningSweeps(c *ui.Context) bool {
 func (s *viewState) renderInterruptedSweepsSection(c *ui.Context) {
 	var interrupted []core.SweepRecord
 	for _, rec := range s.sweeps {
-		if rec.State == core.SweepStateInterrupted {
+		if rec.State == core.SweepStateInterrupted && s.sweepOnActiveNode(rec) {
 			interrupted = append(interrupted, rec)
 		}
 	}

@@ -195,6 +195,9 @@ func (s *viewState) benchmarksPageHeader(c *ui.Context) pageHeaderSpec {
 				badges: s.remoteNodeHeaderBadges(c, node),
 			}
 		}
+		if s.openedSweepID() != "" {
+			return s.sweepResultPageHeader(c)
+		}
 		return s.benchmarksListPageHeader(c)
 	}
 	if s.newTaskPending {
@@ -286,7 +289,13 @@ func (s *viewState) sweepResultPageHeader(c *ui.Context) pageHeaderSpec {
 		title: sweepRecordTitle(rec),
 		badges: func() {
 			inlineBadge(c, tr(c, "sweep.tab"), stateNeutral, badgeOptions{Size: sizeSM, Style: badgeOutline})
+			if node, ok := s.findNode(rec.NodeID); ok && rec.NodeID != core.LocalNodeID {
+				inlineBadge(c, s.nodeName(c, node), stateNeutral, badgeOptions{Size: sizeSM})
+			}
 			inlineBadge(c, sweepStateLabel(rec.State), sweepStateKind(rec.State), badgeOptions{Size: sizeSM, Style: badgeDot})
+			if r.staleIDs[rec.ID] {
+				inlineBadge(c, tr(c, "sweep.result.stale"), stateWarning, badgeOptions{Size: sizeSM})
+			}
 		},
 		actions: func() {
 			switch {

@@ -225,14 +225,18 @@ func TestSweepLauncherOptionsValidationCacheAndETA(t *testing.T) {
 		t.Fatalf("eta = %v ok=%v, want 6m", eta, ok)
 	}
 
-	// Remote node hides Best Config and clears sweep flag.
+	// A remote node keeps Best Config available; it is blocked only while the node is offline.
 	s.nodes.snapshots = []core.NodeSnapshot{{Record: core.NodeRecord{NodeID: "node-remote-1"}, Online: true}}
 	s.nodes.activeID = "node-remote-1"
 	s.speed.sweep = true
 	tt := ui.NewTester(func(c *ui.Context) { s.speedTypeSwitch(c) }, 800, 200)
 	tt.Frame()
-	if s.speed.sweep {
-		t.Fatal("remote view kept sweep tab active")
+	if !s.speed.sweep || s.sweepNodeBlockReason() != "" {
+		t.Fatalf("online remote node lost Best Config: sweep=%v reason=%q", s.speed.sweep, s.sweepNodeBlockReason())
+	}
+	s.nodes.snapshots[0].Online = false
+	if s.sweepNodeBlockReason() == "" {
+		t.Fatal("offline remote node accepted a batch")
 	}
 }
 
