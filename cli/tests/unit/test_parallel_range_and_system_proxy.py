@@ -361,17 +361,19 @@ def test_detect_system_proxy_no_proxy_mounts_and_subprocess_env_cleanup(monkeypa
         assert detected == live_proxy
 
         monkeypatch.setenv("HTTPS_PROXY", live_proxy)
-        monkeypatch.setenv("NO_PROXY", "modelscope.cn,*.github.com,<local>")
+        monkeypatch.setenv("NO_PROXY", "modelscope.cn:443,.github.com,<local>")
         monkeypatch.delenv("INFERYARD_NO_SYSTEM_PROXY", raising=False)
         bypass_all, mounts = parse_no_proxy_mounts(windows_override_reader=lambda: None)
         assert not bypass_all
-        assert "all://*modelscope.cn" in mounts
+        assert "https://*modelscope.cn" in mounts
         assert "all://*.github.com" in mounts
         with open_http_client(10) as auto_client:
             ms_pool = auto_client._transport_for_url(httpx.URL("https://modelscope.cn/m.gguf"))
+            ms_http = auto_client._transport_for_url(httpx.URL("http://modelscope.cn/m.gguf"))
             gh_pool = auto_client._transport_for_url(httpx.URL("https://github.com/a.zip"))
             api_pool = auto_client._transport_for_url(httpx.URL("https://api.github.com/x"))
             assert type(ms_pool._pool).__name__ == "ConnectionPool"
+            assert type(ms_http._pool).__name__ == "HTTPProxy"
             assert type(api_pool._pool).__name__ == "ConnectionPool"
             assert type(gh_pool._pool).__name__ == "HTTPProxy"
 

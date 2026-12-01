@@ -51,7 +51,7 @@ func TestSystemFallbackProxyFuncNoProxyAndSubprocessCleanup(t *testing.T) {
 	t.Setenv("http_proxy", "")
 	t.Setenv("ALL_PROXY", "")
 	t.Setenv("all_proxy", "")
-	t.Setenv("NO_PROXY", "*.github.com,modelscope.cn,10.0.0.0/8")
+	t.Setenv("NO_PROXY", ".github.com,modelscope.cn:443,10.0.0.0/8")
 	t.Setenv("no_proxy", "")
 	t.Setenv("INFERYARD_NO_SYSTEM_PROXY", "")
 

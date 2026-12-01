@@ -229,15 +229,14 @@ func matchesNoProxy(target *url.URL, getenv func(string) string) bool {
 		if rulePort != "" && port != rulePort {
 			continue
 		}
-		if strings.HasPrefix(ruleHost, "*.") {
-			sub := ruleHost[2:]
+		if strings.HasPrefix(ruleHost, "*.") || strings.HasPrefix(ruleHost, ".") {
+			sub := strings.TrimPrefix(strings.TrimPrefix(ruleHost, "*"), ".")
 			if sub != "" && strings.HasSuffix(host, "."+sub) {
 				return true
 			}
 			continue
 		}
-		trimmed := strings.TrimPrefix(ruleHost, ".")
-		if trimmed != "" && (host == trimmed || strings.HasSuffix(host, "."+trimmed)) {
+		if ruleHost != "" && (host == ruleHost || strings.HasSuffix(host, "."+ruleHost)) {
 			return true
 		}
 	}

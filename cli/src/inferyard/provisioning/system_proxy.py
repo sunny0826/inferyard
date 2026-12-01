@@ -153,31 +153,44 @@ def _no_proxy_tokens(
     return tokens
 
 
-def _token_to_mount_pattern(token: str) -> str | None:
+def _expand_port_patterns(pattern_host: str, port_part: str) -> tuple[str, ...]:
+    if not port_part:
+        return (f"all://{pattern_host}",)
+    if port_part == "443":
+        return (f"all://{pattern_host}:443", f"https://{pattern_host}")
+    if port_part == "80":
+        return (f"all://{pattern_host}:80", f"http://{pattern_host}")
+    return (f"all://{pattern_host}:{port_part}",)
+
+
+def _token_to_mount_patterns(token: str) -> tuple[str, ...]:
     if not token.isascii() or any(ord(ch) <= 32 or ord(ch) == 127 for ch in token):
-        return None
+        return ()
     if "/" in token or "?" in token or "#" in token or "@" in token:
-        return None
+        return ()
     if token.startswith("["):
         end = token.find("]")
         if end <= 1:
-            return None
+            return ()
+        host_lit = token[: end + 1].lower()
         rest = token[end + 1 :]
-        if rest and not (rest.startswith(":") and rest[1:].isdigit()):
-            return None
-        return f"all://{token.lower()}"
+        if not rest:
+            return (f"all://{host_lit}",)
+        if not (rest.startswith(":") and rest[1:].isdigit() and 1 <= int(rest[1:]) <= 65535):
+            return ()
+        return _expand_port_patterns(host_lit, rest[1:])
     if token.count(":") > 1:
         try:
             ipaddress.IPv6Address(token)
         except ValueError:
-            return None
-        return f"all://[{token.lower()}]"
+            return ()
+        return (f"all://[{token.lower()}]",)
     host_part, sep, port_part = token.partition(":")
     if sep and (not port_part.isdigit() or not (1 <= int(port_part) <= 65535)):
-        return None
+        return ()
     host_lower = host_part.lower()
     if not host_lower:
-        return None
+        return ()
     is_literal_host = host_lower == "localhost"
     if not is_literal_host:
         try:
@@ -187,12 +200,14 @@ def _token_to_mount_pattern(token: str) -> str | None:
             pass
     if is_literal_host or host_lower.startswith("*."):
         pattern_host = host_lower
+    elif host_lower.startswith("."):
+        sub = host_lower[1:]
+        if not sub or sub.startswith("."):
+            return ()
+        pattern_host = f"*.{sub}"
     else:
-        stripped = host_lower.lstrip(".")
-        if not stripped:
-            return None
-        pattern_host = f"*{stripped}"
-    return f"all://{pattern_host}:{port_part}" if sep else f"all://{pattern_host}"
+        pattern_host = f"*{host_lower}"
+    return _expand_port_patterns(pattern_host, port_part if sep else "")
 
 
 def parse_no_proxy_mounts(
@@ -211,8 +226,7 @@ def parse_no_proxy_mounts(
             mounts["all://127.0.0.1"] = None
             mounts["all://[::1]"] = None
             continue
-        pattern = _token_to_mount_pattern(token)
-        if pattern is not None:
+        for pattern in _token_to_mount_patterns(token):
             mounts[pattern] = None
     return False, mounts
 
