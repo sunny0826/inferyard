@@ -84,3 +84,26 @@ def test_watch_publishes_only_status_changes(monkeypatch, initial, probes, final
         assert len(published) == publishes
 
     asyncio.run(scenario())
+
+
+def test_watch_flags_a_tunnel_stream_that_closed_between_probes(monkeypatch):
+    monkeypatch.setattr(rx, "probe", lambda _pid, _port: rx.EXCLUSIVE)
+    monkeypatch.setattr(rx, "POLL_INTERVAL", 60)
+
+    async def scenario():
+        record = {"exclusivity": ""}
+
+        async def publish():
+            pass
+
+        stop = asyncio.Event()
+        task = rx.start_watch(record, {"url": "http://127.0.0.1:1", "server_pid": 1}, stop, publish)
+        await asyncio.sleep(0.02)
+        assert record["exclusivity"] == rx.EXCLUSIVE
+        with rx.tunnel_stream(1):
+            pass
+        stop.set()
+        await task
+        assert record["exclusivity"] == rx.EXTERNAL
+
+    asyncio.run(scenario())

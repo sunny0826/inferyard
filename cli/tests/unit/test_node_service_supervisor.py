@@ -9,6 +9,7 @@ import pytest
 from inferyard.node.service_probe import (
     MEMORY_DELTA_THRESHOLD,
     apply_service_params,
+    display_command,
     sanitize_extra_args,
 )
 from inferyard.node.service_supervisor import ServiceSupervisor
@@ -194,6 +195,13 @@ def test_service_params_rewrite_and_validation(tmp_path):
             sanitize_extra_args(bad_cred, lan_access=False)
     with pytest.raises(ValueError, match="invalid_extra_args"):
         sanitize_extra_args(["--port", "9999"], lan_access=False)
+
+
+def test_display_command_withholds_argv_carrying_credentials():
+    argv = ["llama-server", "-m", "/m.gguf", "--port", "8080"]
+    assert display_command(argv) == argv
+    for secret in (["--api-key", "x"], ["--hf-token=x"], ["-m", "https://u:p@host/m.gguf"]):
+        assert display_command(["llama-server", *secret]) is None
 
 
 def test_busy_port_rejected_before_spawning(tmp_path):

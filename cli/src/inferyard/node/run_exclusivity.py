@@ -18,19 +18,21 @@ UNKNOWN = "unknown"
 POLL_INTERVAL = 3.0
 
 # Tunnel streams originate in this process, so socket ownership alone cannot tell them from the
-# benchmark client; every open stream to a service port counts as an external client.
-_tunnel_streams: Counter[int] = Counter()
+# benchmark client; any stream to a service port during a run counts as an external client.
+_tunnel_active: Counter[int] = Counter()
+_tunnel_opened: Counter[int] = Counter()
 
 
 @contextmanager
 def tunnel_stream(port: int) -> Iterator[None]:
-    _tunnel_streams[port] += 1
+    _tunnel_active[port] += 1
+    _tunnel_opened[port] += 1
     try:
         yield
     finally:
-        _tunnel_streams[port] -= 1
-        if _tunnel_streams[port] <= 0:
-            del _tunnel_streams[port]
+        _tunnel_active[port] -= 1
+        if _tunnel_active[port] <= 0:
+            del _tunnel_active[port]
 
 
 def merge(current: str, nxt: str) -> str:
@@ -72,7 +74,7 @@ def _own_client_ports(port: int) -> set[int]:
 
 def probe(server_pid: int, port: int) -> str:
     """Classify the service's established client connections; any probe failure is unknown."""
-    if _tunnel_streams.get(port, 0) > 0:
+    if _tunnel_active.get(port, 0) > 0:
         return EXTERNAL
     try:
         own = _own_client_ports(port)
@@ -103,18 +105,25 @@ async def watch(
     publish: Callable[[], Awaitable[None]],
 ) -> None:
     """Merge probes into record["exclusivity"] until stop is set; publish only on change."""
-    while record.get("exclusivity") != EXTERNAL:
-        status = merge(
-            str(record.get("exclusivity") or ""), await asyncio.to_thread(probe, server_pid, port)
-        )
+    opened_before = _tunnel_opened.get(port, 0)
+
+    async def note(status: str) -> None:
+        if _tunnel_opened.get(port, 0) != opened_before:
+            status = EXTERNAL
+        status = merge(str(record.get("exclusivity") or ""), status)
         if status != record.get("exclusivity"):
             record["exclusivity"] = status
             await publish()
+
+    while record.get("exclusivity") != EXTERNAL:
+        await note(await asyncio.to_thread(probe, server_pid, port))
         try:
             await asyncio.wait_for(stop.wait(), timeout=POLL_INTERVAL)
-            return
         except TimeoutError:
             continue
+        # A tunnel stream that opened and closed since the last probe still counts.
+        await note(EXCLUSIVE)
+        return
 
 
 def start_watch(
