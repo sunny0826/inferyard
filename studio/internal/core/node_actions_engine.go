@@ -67,6 +67,10 @@ func (s *Service) RefreshNodeAssets(ctx context.Context, nodeID string) (AssetsS
 }
 
 func (m *NodeManager) refreshNodeAssets(ctx context.Context, nodeID string, manual bool) (AssetsState, *ApiError) {
+	return m.refreshNodeAssetsAt(ctx, nodeID, manual, time.Now().UTC())
+}
+
+func (m *NodeManager) refreshNodeAssetsAt(ctx context.Context, nodeID string, manual bool, startedAt time.Time) (AssetsState, *ApiError) {
 	runtime := m.runtime(nodeID)
 	if runtime == nil {
 		return AssetsState{}, Err("not_found")
@@ -83,7 +87,6 @@ func (m *NodeManager) refreshNodeAssets(ctx context.Context, nodeID string, manu
 	scanSeq := runtime.assetsScanSeq
 	runtime.mu.Unlock()
 
-	startedAt := time.Now().UTC()
 	var raw, snapshot json.RawMessage
 	var parsed inferyard.AssetScan
 	failure := m.call(ctx, nodeID, remote.MethodNodeAssetsScan, map[string]any{"include_engine_meta": true}, &raw)
@@ -117,6 +120,8 @@ func (m *NodeManager) refreshNodeAssets(ctx context.Context, nodeID string, manu
 				runtime.appliedAssetsSeq = scanSeq
 				if m.persistLocked() != nil {
 					failure = Err("internal_error")
+				} else {
+					m.commitCompletedDownloadsLocked(nodeID, runtime)
 				}
 			}
 		}

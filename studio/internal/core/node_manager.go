@@ -244,11 +244,11 @@ func (s *Service) closeNodesOnShutdown() {
 	}
 }
 
-func (m *NodeManager) goBackground(fn func()) bool {
+func (m *NodeManager) goBackground(fn func()) {
 	m.mu.RLock()
 	if m.closed {
 		m.mu.RUnlock()
-		return false
+		return
 	}
 	m.bg.Add(1)
 	m.mu.RUnlock()
@@ -256,7 +256,6 @@ func (m *NodeManager) goBackground(fn func()) bool {
 		defer m.bg.Done()
 		fn()
 	}()
-	return true
 }
 
 func (m *NodeManager) close() {
