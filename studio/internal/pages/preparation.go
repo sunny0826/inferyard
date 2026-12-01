@@ -94,11 +94,13 @@ func (s *viewState) settingsView(c *ui.Context) {
 	}
 	ui.Column(c.Key("settings-tabs")).Gap(tokens(c).Density.Section).Children(func() {
 		s.pageUnderlineTabs(c, &s.settingsTab, tr(c, "settings.tab.general"), tr(c, "settings.tab.about"))
-		if s.settingsTab == settingsTabAbout {
-			s.aboutSettingsView(c)
-			return
-		}
-		s.generalSettingsView(c)
+		tabPanel(c, "settings", s.settingsTab, tokens(c).Density.Section, func() {
+			if s.settingsTab == settingsTabAbout {
+				s.aboutSettingsView(c)
+				return
+			}
+			s.generalSettingsView(c)
+		})
 	})
 }
 

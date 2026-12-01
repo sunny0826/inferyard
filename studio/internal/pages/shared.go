@@ -195,13 +195,3 @@ func groupedInt(v int64) string {
 	}
 	return b.String()
 }
-
-func componentFold(c *ui.Context, title string, fn func()) {
-	componentFoldKeyed(c, title, title, fn)
-}
-
-func componentFoldKeyed(c *ui.Context, key, title string, fn func()) {
-	container := ui.Column(c.Key(key))
-	open := ui.Local(container, "open", func() bool { return false })
-	container.Children(func() { components.Collapsible(c, title, open, components.CollapsibleOptions{}, fn) })
-}

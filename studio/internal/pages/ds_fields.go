@@ -56,6 +56,7 @@ func (s *studioSelectParts[T]) Popup(build func(panel ui.Element)) ui.Element {
 		if build != nil {
 			build(panel)
 		}
+		attachedEntrance(s.ctx, panel, motionMenu, 220)
 	})
 }
 

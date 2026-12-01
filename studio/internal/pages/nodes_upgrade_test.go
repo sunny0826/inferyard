@@ -82,6 +82,7 @@ func TestNodeUpgradeIconButtonsMatchSurroundingStyles(t *testing.T) {
 	tt.Frame()
 	click(t, tt, l10n.TR("nodes.switcher.list_aria"))
 	tt.Frame()
+	settleMotion(tt)
 
 	upgradeA11y := l10n.TR("nodes.upgrade.action") + " · Linux GPU"
 	checkA11y := l10n.TR("nodes.action.check") + " · Linux GPU"
@@ -121,6 +122,7 @@ func TestNodeUpgradeIconButtonsMatchSurroundingStyles(t *testing.T) {
 	s.nodes.switcherOpen = false
 	s.openNodeConfig("node-a")
 	tt.Frame()
+	settleMotion(tt)
 
 	if _, ok := tt.AccessByRole(ui.RoleButton, upgradeA11y); !ok {
 		t.Fatalf("missing config drawer upgrade icon button %q", upgradeA11y)

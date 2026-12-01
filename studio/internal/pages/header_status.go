@@ -436,16 +436,16 @@ func (s *viewState) sidebarStatusRow(c *ui.Context, sp sidebarStatusSpec) {
 		studioTooltip(c, anchor, tip)
 	}
 	if sp.open != nil && sp.pop != nil {
-		studioPopover(c, anchor, sp.open, func(panel ui.Element) {
-			width := sp.popWidth
-			if width <= 0 {
-				width = c.Theme().Space(78)
-			}
+		width := sp.popWidth
+		if width <= 0 {
+			width = c.Theme().Space(78)
+		}
+		studioPopover(c, anchor, sp.open, popoverMotion{kind: motionSubmenu, width: width}, func(panel ui.Element) {
 			panel.AttachTo(anchor, ui.AnchorTopRight, ui.AnchorBottomLeft).
 				Margin(0, 0, 0, t.Density.Stack).
 				Width(width).MaxWidthPercent(100).
 				Label(trf(c, "shell.header.status_panel_label", "label", aria))
-			panel.Children(func() { sp.pop(func() { *sp.open = false }) })
+			popoverBody(c, panel, func() { sp.pop(func() { *sp.open = false }) })
 		})
 	}
 }

@@ -206,14 +206,11 @@ func studioToasts(c *ui.Context) {
 	reduced := c.Preferences().ReduceMotion
 	const topInset float32 = 8
 
-	enterMotion := &ui.Motion{Y: -10, Scale: .96, Blur: 8, Opacity: 0}
-	exitMotion := &ui.Motion{Y: -6, Blur: 6, Opacity: 0}
-	exitDuration := 220 * time.Millisecond
+	exitMotion := &ui.Motion{Y: -6, Scale: .96, Opacity: 0}
+	exitDuration := motionToast.dur(motionToast.tokens().Exit)
 	resizeDuration := 380 * time.Millisecond
 	if reduced {
-		enterMotion = &ui.Motion{Opacity: 0}
 		exitMotion = &ui.Motion{Opacity: 0}
-		exitDuration = 150 * time.Millisecond
 		resizeDuration = 150 * time.Millisecond
 	}
 
@@ -255,9 +252,9 @@ func studioToasts(c *ui.Context) {
 			ExitEase:     ui.EaseIn,
 			Width:        true,
 			Colors:       reduced,
-			Enter:        enterMotion,
 			Exit:         exitMotion,
 		})
+		edgeEntrance(c, pill.TransformOrigin(.5, 0), -1)
 
 		pill.Children(func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Row).MinWidth(0).Children(func() {
@@ -313,24 +310,21 @@ func studioToastIcon(c *ui.Context, host ui.Element, data toastRenderData, pause
 func studioToastBody(c *ui.Context, parts ui.ToastParts, toast ui.Toast, data toastRenderData, reduced bool) {
 	t := tokens(c)
 	contentTransition := ui.ElementTransition{
-		Animation:    &ui.Animation{Duration: 300 * time.Millisecond, Delay: 100 * time.Millisecond, Ease: toastResizeEase},
-		ExitDuration: 180 * time.Millisecond,
-		ExitEase:     ui.EaseIn,
-		Enter:        &ui.Motion{Y: 5, Blur: 4, Opacity: 0},
+		Duration:     300 * time.Millisecond,
+		Ease:         toastResizeEase,
+		ExitDuration: motionToast.dur(motionToast.tokens().Exit),
+		ExitEase:     motionEaseIn,
 		Exit:         &ui.Motion{Y: -5, Blur: 4, Opacity: 0},
 	}
 	if reduced {
-		contentTransition = ui.ElementTransition{
-			Duration:     150 * time.Millisecond,
-			ExitDuration: 150 * time.Millisecond,
-			Enter:        &ui.Motion{Opacity: 0},
-			Exit:         &ui.Motion{Opacity: 0},
-		}
+		contentTransition.Exit = &ui.Motion{Opacity: 0}
 	}
 
 	innerRadius := concentricRadius(t.Radius.Floating, t.Density.Row)
-	ui.Row(c.Key(fmt.Sprintf("toast-body-%d", data.Phase))).
-		AlignItems(ui.Center).Gap(t.Density.Row).MinWidth(0).Transition(contentTransition).Children(func() {
+	body := ui.Row(c.Key(fmt.Sprintf("toast-body-%d", data.Phase))).
+		AlignItems(ui.Center).Gap(t.Density.Row).MinWidth(0).Transition(contentTransition)
+	contentEntrance(c, body, motionToast, 0, 6)
+	body.Children(func() {
 		ui.Text(c, toast.Title).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).MaxWidth(420).MinWidth(0).SingleLine()
 		if toast.Action != "" || data.ShowClose {
 			ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {

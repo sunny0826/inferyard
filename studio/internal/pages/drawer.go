@@ -1,8 +1,6 @@
 package pages
 
 import (
-	"time"
-
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/icons/reicon"
@@ -16,22 +14,6 @@ type drawerOptions struct {
 	SuspendDismiss bool
 	OnCloseAttempt func()
 }
-
-var (
-	drawerFade = ui.ElementTransition{
-		Duration:     180 * time.Millisecond,
-		ExitDuration: 110 * time.Millisecond,
-		Colors:       true,
-		Enter:        &ui.Motion{Opacity: 0},
-		Exit:         &ui.Motion{Opacity: 0},
-	}
-	drawerSlide = ui.ElementTransition{
-		Duration:     160 * time.Millisecond,
-		ExitDuration: 110 * time.Millisecond,
-		Enter:        &ui.Motion{Opacity: 1, X: 28},
-		Exit:         &ui.Motion{Opacity: 1, X: 28},
-	}
-)
 
 func drawer(c *ui.Context, open *bool, options drawerOptions, build func(panel ui.Element)) ui.Element {
 	var panel ui.Element
@@ -60,11 +42,11 @@ func drawer(c *ui.Context, open *bool, options drawerOptions, build func(panel u
 		*open = false
 	}
 
-	reduceMotion := c.Preferences().ReduceMotion
+	requestRecede()
 	ui.Overlay(c, func() {
 		ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).
 			Background(t.Color.Backdrop).
-			Transition(drawerFade)
+			Transition(scrimTransition(motionSheet))
 		back := ui.Row(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).
 			Justify(ui.End).Modal()
 		clicked := back.Clicked()
@@ -83,31 +65,31 @@ func drawer(c *ui.Context, open *bool, options drawerOptions, build func(panel u
 					TextColor(t.Color.FgPrimary),
 				t.Elevation.LG,
 			)
-			if reduceMotion {
-				panel.Transition(drawerFade)
-			} else {
-				panel.Transition(drawerSlide)
-			}
+			sheetEntrance(c, panel, panelWidth)
 			panel.Clicked()
 			panel.Children(func() {
-				if options.Title != "" {
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-						heading(c, options.Title, 2).Grow(1).MinWidth(0)
-						closeBtn := components.Button(c, "", components.ButtonGhost).
-							Size(28, 28).Shrink(0).Padding(0).Radius(t.Radius.Control).
-							Label(trf(c, "common.drawer.close_title", "title", options.Title))
-						closeBtn.Children(func() {
-							components.Icon(c, reicon.X).Size(16, 16).TextColor(t.Color.FgSecondary).Role(ui.RoleNone)
+				body := ui.Column(c).FillWidth().Grow(1).MinHeight(0).Gap(t.Density.CardGap)
+				contentEntrance(c, body, motionSheet, 8, 0)
+				body.Children(func() {
+					if options.Title != "" {
+						ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+							heading(c, options.Title, 2).Grow(1).MinWidth(0)
+							closeBtn := components.Button(c, "", components.ButtonGhost).
+								Size(28, 28).Shrink(0).Padding(0).Radius(t.Radius.Control).
+								Label(trf(c, "common.drawer.close_title", "title", options.Title))
+							closeBtn.Children(func() {
+								components.Icon(c, reicon.X).Size(16, 16).TextColor(t.Color.FgSecondary).Role(ui.RoleNone)
+							})
+							studioTooltip(c, closeBtn, tr(c, "common.close"))
+							if closeBtn.Clicked() {
+								requestClose()
+							}
 						})
-						studioTooltip(c, closeBtn, tr(c, "common.close"))
-						if closeBtn.Clicked() {
-							requestClose()
-						}
-					})
-				}
-				if build != nil {
-					build(panel)
-				}
+					}
+					if build != nil {
+						build(panel)
+					}
+				})
 			})
 		})
 	})

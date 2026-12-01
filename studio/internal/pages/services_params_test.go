@@ -68,6 +68,7 @@ func TestServiceParamsEngineFirstCascadeTiersRoundTripAndNamedPresets(t *testing
 	if s.serviceParams.model != "" || !tt.HasText(l10n.TR("services.empty.go_library")) {
 		t.Fatalf("expected empty compatible model guidance with Library CTA, model=%q texts=%v", s.serviceParams.model, tt.Texts())
 	}
+	settleMotion(tt)
 	click(t, tt, l10n.TR("services.empty.go_library"))
 	tt.Frame()
 	if s.selected != "library" || s.libraryTab != libraryTabModels {

@@ -36,11 +36,16 @@ func (s *viewState) reportsTableView(c *ui.Context) {
 		return
 	}
 	multiSource := len(s.nodes.snapshots) > 1 || s.hasCachedRemoteReports()
-	ui.Column(c).FillWidth().Gap(t.Density.Stack).Children(func() {
+	list := ui.Column(c).FillWidth().Gap(t.Density.Stack)
+	items := beginStaggerList(c, list, t.Density.Stack)
+	list.Children(func() {
 		for _, report := range reports {
-			s.unifiedReportCard(c, report, multiSource)
+			items.item("report-"+report.NodeID+"|"+report.ReportId+"|"+report.ReportRef, func() {
+				s.unifiedReportCard(c, report, multiSource)
+			})
 		}
 	})
+	items.end()
 }
 
 func reportRatioBar(c *ui.Context, ratio float64, width, height float32, color ui.Color) {
