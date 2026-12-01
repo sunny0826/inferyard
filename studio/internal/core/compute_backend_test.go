@@ -100,3 +100,14 @@ func TestBackendFromConfigTOML(t *testing.T) {
 		t.Fatalf("expected cuda from candidate.toml, got %q", got)
 	}
 }
+
+func TestComputeBackendListMultiVariant(t *testing.T) {
+	got := ComputeBackendList("NVIDIA CUDA / AMD HIP")
+	if len(got) != 2 || got[0] != "cuda" || got[1] != "hip" {
+		t.Fatalf("expected [cuda hip], got %v", got)
+	}
+	got = ComputeBackendList("Metal / CPU")
+	if len(got) != 2 || got[0] != "metal" || got[1] != "cpu" {
+		t.Fatalf("expected [metal cpu], got %v", got)
+	}
+}

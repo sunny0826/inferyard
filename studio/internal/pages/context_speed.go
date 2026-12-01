@@ -43,6 +43,7 @@ type speedTask struct {
 	completed                       int
 	budget                          float64
 	id, model, engine               string
+	backend                         string
 	startedAt                       string
 	context                         int
 	stage                           speedStage
@@ -98,6 +99,7 @@ func (r *speedTask) toRunTask() core.RunTask {
 		Kind:      "context_speed",
 		State:     state,
 		Queued:    queued,
+		Backend:   r.backend,
 		StartedAt: startedAt,
 		ContextSpeed: &core.ContextSpeedTask{
 			Model:     r.model,
@@ -288,6 +290,24 @@ func speedStageStateKind(stage speedStage) stateKind {
 	}
 }
 
+func (s *viewState) speedTaskBackend(r *speedTask) string {
+	if r == nil {
+		return ""
+	}
+	if r.backend != "" {
+		return r.backend
+	}
+	if r.selectionEngine != "" {
+		if b := s.engineComputeBackendByName(r.selectionEngine); b != "" {
+			return b
+		}
+	}
+	if r.engine != "" {
+		return s.engineComputeBackendByName(r.engine)
+	}
+	return ""
+}
+
 func (s *viewState) speedTaskView(c *ui.Context) {
 	t := tokens(c)
 	r := s.speed.current
@@ -326,7 +346,7 @@ func (s *viewState) speedTaskView(c *ui.Context) {
 				ui.Column(c).Grow(1).MinWidth(0).Gap(t.Density.Tight).Children(func() {
 					ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 						ui.Text(c, fmt.Sprintf("%s · %s · %s", r.model, r.engine, speedContext(r.context))).Bold().FontSize(t.Type.Body).FontFeatures("tnum").TextColor(t.Color.FgPrimary).MinWidth(0)
-						computeBackendBadge(c, s.engineComputeBackendByName(r.engine))
+						computeBackendBadge(c, s.speedTaskBackend(r))
 						inlineBadge(c, tr(c, speedStageKeys[r.stage]), speedStageStateKind(r.stage), badgeOptions{Size: sizeSM, Style: badgeDot})
 					})
 					ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {

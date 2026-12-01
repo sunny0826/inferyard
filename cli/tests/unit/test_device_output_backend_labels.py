@@ -53,3 +53,26 @@ def test_device_output_distinguishes_cpu_and_gpu_backends():
     cpu_text = format_result(_device_result("cpu", "cpu"), "human")
     assert "容量建议：CPU；" in cpu_text
     assert "默认推荐：llama.cpp（CPU）" in cpu_text
+
+
+def test_infer_llama_cpp_backend_respects_darwin_zero_gpu_layers():
+    from inferyard.config.local_engines.candidate import _infer_llama_cpp_backend
+
+    assert _infer_llama_cpp_backend(["--n-gpu-layers", "0"], "Darwin") == "cpu"
+    assert _infer_llama_cpp_backend(["-ngl", "0"], "Darwin") == "cpu"
+    assert _infer_llama_cpp_backend(["--ctx-size", "4096"], "Darwin") == "metal"
+
+
+def test_execution_backend_details_from_run_dir(tmp_path):
+    import json
+
+    from inferyard.application.execution import _backend_details_from_run_dir
+
+    (tmp_path / "inputs.json").write_text(
+        json.dumps({"config": {"engine": {"backend": "cuda"}}}),
+        encoding="utf-8",
+    )
+    assert _backend_details_from_run_dir(tmp_path) == {
+        "compute_backend": "cuda",
+        "compute_backend_label": "GPU · CUDA",
+    }

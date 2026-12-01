@@ -58,6 +58,7 @@ func cloneRunSummary(r RunSummary) RunSummary {
 	out.ModelPath = cloneValPtr(r.ModelPath)
 	out.Engine = cloneValPtr(r.Engine)
 	out.EngineFamily = cloneValPtr(r.EngineFamily)
+	out.Backend = cloneValPtr(r.Backend)
 	out.ServedModel = cloneValPtr(r.ServedModel)
 	out.Bundle = cloneValPtr(r.Bundle)
 	if r.Score != nil {

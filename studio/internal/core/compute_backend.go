@@ -54,6 +54,34 @@ func ComputeBackendClass(backend string) string {
 	}
 }
 
+// ComputeBackendList extracts all distinct normalized backends from a single or
+// multi-backend variant string (e.g. "NVIDIA CUDA / AMD HIP" -> ["cuda", "hip"]).
+func ComputeBackendList(raw string) []string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return nil
+	}
+	parts := strings.FieldsFunc(s, func(r rune) bool {
+		return r == '/' || r == ',' || r == '|'
+	})
+	seen := map[string]bool{}
+	var out []string
+	for _, part := range parts {
+		b := NormalizeComputeBackend(part)
+		if b == "" || seen[b] {
+			continue
+		}
+		seen[b] = true
+		out = append(out, b)
+	}
+	if len(out) == 0 {
+		if b := NormalizeComputeBackend(s); b != "" {
+			return []string{b}
+		}
+	}
+	return out
+}
+
 // ComputeBackendLabel formats a canonical compute badge label:
 // "CPU", "GPU · CUDA", "GPU · Metal", "GPU · HIP", "GPU · Vulkan", "GPU · SYCL", "GPU", or "".
 func ComputeBackendLabel(backend string) string {

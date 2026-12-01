@@ -76,7 +76,7 @@ func (s *viewState) speedResultView(c *ui.Context) {
 				Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).SingleLine().Selectable()
 			ui.Text(c, metaText).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
 		})
-		computeBackendBadge(c, s.engineComputeBackendByName(r.engine))
+		computeBackendBadge(c, s.speedTaskBackend(r))
 		inlineBadge(c, tr(c, speedStageKeys[r.stage]), stageKind, badgeOptions{Size: sizeSM, Style: badgeSoft})
 	})
 	if w.reading {

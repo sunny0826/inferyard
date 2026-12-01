@@ -255,9 +255,13 @@ func (s *viewState) renderBenchmarkTaskRowWithLookup(c *ui.Context, task core.Ru
 	case "cancelled":
 		kind = stateWarning
 	}
-	engName := s.engine
+	engName := strings.TrimSpace(task.EngineName)
 	if task.ContextSpeed != nil && task.ContextSpeed.Engine != "" {
 		engName = task.ContextSpeed.Engine
+	}
+	iconEngName := engName
+	if iconEngName == "" {
+		iconEngName = s.engine
 	}
 	isLive := !terminal(task.State) && !task.Queued && task.State != "queued"
 	liveProgress := -1.0
@@ -278,13 +282,13 @@ func (s *viewState) renderBenchmarkTaskRowWithLookup(c *ui.Context, task core.Ru
 		listRow(c, listRowOptions{
 			Radius:    rowR,
 			BoldTitle: true,
-			Leading:   func() { engineIconBox(c, s.engineIconHint(engName), 32, iconR) },
+			Leading:   func() { engineIconBox(c, s.engineIconHint(iconEngName), 32, iconR) },
 			Title:     title,
 			Subtitle:  sub,
 			Trailing: func() {
 				ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
 					taskBackend := task.Backend
-					if taskBackend == "" {
+					if taskBackend == "" && engName != "" {
 						taskBackend = s.engineComputeBackendByName(engName)
 					}
 					computeBackendBadge(c, taskBackend)

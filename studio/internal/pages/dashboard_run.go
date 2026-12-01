@@ -263,8 +263,12 @@ func (w *viewState) runViewWithBar(c *ui.Context, embedBar bool) {
 				}
 				if w.engine != "" {
 					w.enginePill(c, w.engine)
-					computeBackendBadge(c, w.engineComputeBackendByName(w.engine))
 				}
+				runBackend := task.Backend
+				if runBackend == "" {
+					runBackend = w.engineComputeBackendByName(w.engine)
+				}
+				computeBackendBadge(c, runBackend)
 				if thinkingLabel, thinkingKind, ok := taskThinkingBadge(c, *task); ok {
 					inlineBadge(c, thinkingLabel, thinkingKind, badgeOptions{Size: sizeSM, Style: badgeSoft})
 				}

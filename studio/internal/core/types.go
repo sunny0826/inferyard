@@ -170,6 +170,7 @@ type RunExit struct {
 
 type RunTask struct {
 	CandidatePath    *string           `json:"candidate_path,omitempty"`
+	EngineName       string            `json:"engine_name,omitempty"`
 	EngineFamily     string            `json:"engine_family,omitempty"`
 	Backend          string            `json:"backend,omitempty"`
 	ReasoningMode    string            `json:"reasoning_mode,omitempty"`

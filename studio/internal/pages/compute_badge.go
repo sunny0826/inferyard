@@ -28,6 +28,13 @@ func computeBackendBadge(c *ui.Context, backend string) bool {
 	return true
 }
 
+// computeBackendBadges renders one badge per distinct backend in a single or multi-backend variant string.
+func computeBackendBadges(c *ui.Context, raw string) {
+	for _, b := range core.ComputeBackendList(raw) {
+		computeBackendBadge(c, b)
+	}
+}
+
 // computeBackendChoiceLabel prefixes a selector option label with [CPU] or [GPU · <Backend>]
 // so the compute mode stays visible even when long engine names are truncated.
 func computeBackendChoiceLabel(name, backend string) string {

@@ -48,6 +48,7 @@ def build_initial_candidate_record(job_id: str, spec: dict, *, queued: bool) -> 
         "model_name": spec["model_name"],
         "engine_name": spec["engine_name"],
         "engine_family": spec["engine_family"],
+        "backend": spec.get("backend") or "",
         "reasoning_mode": spec["reasoning_mode"] or "",
         "exclusivity": spec["initial_exclusivity"],
         "code": None,
@@ -108,6 +109,7 @@ def validate_candidate_run_params(params: dict) -> dict:
         "bundles": bundles,
         "context_size": ctx,
         "reasoning_mode": mode.strip() if isinstance(mode, str) and mode.strip() else None,
+        "backend": str(params.get("backend") or "").strip(),
         "reuse_service_id": reuse_sid.strip() if isinstance(reuse_sid, str) else None,
         "initial_exclusivity": str(params.get("initial_exclusivity") or ""),
     }

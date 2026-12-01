@@ -62,3 +62,28 @@ func TestEngineChoicesIncludeComputePrefix(t *testing.T) {
 		t.Fatalf("expected [GPU · CUDA] prefix, got %q", opts[2].Label)
 	}
 }
+
+func TestSpeedTaskPreservesBackendAfterResultLoad(t *testing.T) {
+	task := core.RunTask{
+		TaskId:  "speed-1",
+		Kind:    "context_speed",
+		State:   "done",
+		Backend: "cuda",
+		ContextSpeed: &core.ContextSpeedTask{
+			Model:   "Qwen",
+			Engine:  "llama-gpu",
+			Context: 65536,
+			Stage:   "done",
+		},
+	}
+	st := speedFromTask(task)
+	if st.backend != "cuda" {
+		t.Fatalf("expected speedFromTask to preserve backend=cuda, got %q", st.backend)
+	}
+	// Simulate applySpeedResult replacing engine with a generic release tag.
+	st.engine = "b12232"
+	s := &viewState{}
+	if got := s.speedTaskBackend(st); got != "cuda" {
+		t.Fatalf("expected speedTaskBackend to remain cuda, got %q", got)
+	}
+}
