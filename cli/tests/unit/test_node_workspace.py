@@ -1,11 +1,19 @@
 import asyncio
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
+from inferyard.node import download_manager
 from inferyard.node.download_manager import NodeDownloadManager
 from inferyard.node.rpc import NodeRPC, RPCError
+from tests.unit.test_node_engine_upgrade import (
+    BINARY_UPGRADE_WORKER,
+    _FakeJobs,
+    _FakeSupervisor,
+    _make_exec,
+)
 
 
 def _idle_rpc(state, *, services=(), downloads=None):
@@ -85,3 +93,53 @@ def test_drive_root_workspace_only_allows_deleting_managed_assets(tmp_path):
             _call(rpc, "node.asset_delete", {"target": str(target)})
         assert caught.value.code == "invalid_params"
     assert personal.is_file()
+
+
+def test_binary_upgrade_of_engine_in_previous_workspace_moves_it_to_new_one(
+    tmp_path: Path, monkeypatch
+):
+    monkeypatch.setattr(download_manager, "_WORKER", BINARY_UPGRADE_WORKER)
+    state = tmp_path / "state"
+    old_dir = state / "workspace" / "engines" / "llama-cpp-b8500"
+    _make_exec(old_dir / "llama-server")
+    (old_dir / "engine-prepare.json").write_text(
+        json.dumps({"family": "llama-cpp", "engine_release": "b8500"}), encoding="utf-8"
+    )
+    new_ws = tmp_path / "D" / "InferYard"
+
+    async def run():
+        done = asyncio.Event()
+        events = []
+
+        async def sink(event, data):
+            events.append(data["download"])
+            if data["download"]["finished_at"] is not None:
+                done.set()
+
+        mgr = download_manager.NodeDownloadManager(
+            state, state / "workspace", sink, supervisor=_FakeSupervisor(), jobs=_FakeJobs(False)
+        )
+        rpc = NodeRPC(state, _FakeSupervisor(), _FakeJobs(False), downloads=mgr)
+        try:
+            await rpc.call("node.workspace_set", {"path": str(new_ws)})
+            await rpc.call(
+                "node.download_start",
+                {
+                    "kind": "engine",
+                    "title": "llama.cpp b8508",
+                    "source": "github",
+                    "source_url": "https://github.com/ggml-org/llama.cpp/releases/download/b8508/llama.tar.gz",
+                    "family": "llama-cpp",
+                    "release_id": "b8508",
+                    "upgrade": True,
+                    "replace_path": str(old_dir / "llama-server"),
+                },
+            )
+            await asyncio.wait_for(done.wait(), timeout=10)
+            assert events[-1]["state"] == "done", events[-1]
+            assert (new_ws / "engines" / "llama-cpp-b8508" / "llama-server").is_file()
+            assert not old_dir.exists()
+        finally:
+            await mgr.close()
+
+    asyncio.run(run())

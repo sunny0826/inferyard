@@ -20,7 +20,6 @@ from uuid import uuid4
 from inferyard.contracts import node_protocol as protocol
 from inferyard.node.engine_ops import cleanup_replaced_engine, plan_engine_download
 from inferyard.node.rpc import NodeRPC, RPCError, _engine_destination, _uses_managed_venv
-from inferyard.node.workspace_root import replace_target_workspace
 from inferyard.provisioning.http_client import validate_proxy_origin
 from inferyard.provisioning.model_resolve import (
     ResolvableModelSource,
@@ -186,7 +185,6 @@ class _Download:
     preserve_destination: bool = False
     cleanup_only: bool = False
     replace_unit: Path | None = None
-    replace_workspace: Path | None = None
     stop: asyncio.Event = field(default_factory=asyncio.Event)
     runner: asyncio.Task | None = None
 
@@ -259,11 +257,7 @@ class NodeDownloadManager:
                 raise ValueError("upgrade and replace_path are only supported for engines")
             destination = self._destination(kind, params, source_url)
             preserve_dest, cleanup_only, replace_unit = False, False, None
-            replace_workspace = None
         else:
-            replace_workspace = replace_target_workspace(
-                params.get("replace_path"), [self.workspace, *self.previous_workspaces]
-            )
             default_dest = (
                 self.workspace / "engines"
                 if params.get("upgrade") is True and managed and params.get("replace_path")
@@ -272,7 +266,7 @@ class NodeDownloadManager:
             plan = plan_engine_download(
                 params,
                 managed=managed,
-                workspace=replace_workspace,
+                workspaces=[self.workspace, *self.previous_workspaces],
                 default_dest=default_dest,
                 supervisor=self.supervisor,
                 jobs=self.jobs,
@@ -323,7 +317,6 @@ class NodeDownloadManager:
             preserve_destination=preserve_dest,
             cleanup_only=cleanup_only,
             replace_unit=replace_unit,
-            replace_workspace=replace_workspace,
         )
         self.downloads[task_id] = download
         download.runner = asyncio.create_task(self._run(download, params.copy()))
@@ -385,7 +378,7 @@ class NodeDownloadManager:
                     cleanup_replaced_engine,
                     download.replace_unit,
                     download.destination,
-                    download.replace_workspace or self.workspace,
+                    [self.workspace, *self.previous_workspaces],
                     self.supervisor,
                     self.jobs,
                 )
