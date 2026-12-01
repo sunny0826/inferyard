@@ -37,12 +37,13 @@ def load_workspaces(state_dir: Path) -> tuple[Path, list[Path]]:
     """Return the active workspace and previously used workspaces that still exist."""
     data = _read(state_dir)
     current = _valid(data.get("path")) or default_workspace(state_dir)
-    previous = []
-    for raw in data.get("previous") or ():
-        path = _valid(raw)
-        if path is not None and path != current and path.is_dir() and path not in previous:
-            previous.append(path)
-    return current, previous
+    previous = _history(data, current)
+    return current, [path for path in previous if path.is_dir()]
+
+
+def _history(data: dict, current: Path) -> list[Path]:
+    paths = [_valid(raw) for raw in data.get("previous") or ()]
+    return list(dict.fromkeys(p for p in paths if p is not None and p != current))
 
 
 def prepare_workspace(raw) -> Path:
@@ -65,10 +66,12 @@ def prepare_workspace(raw) -> Path:
 
 
 def save_workspace(state_dir: Path, raw) -> tuple[Path, list[Path]]:
-    """Persist a new active workspace; the old one is remembered while it still exists."""
+    """Persist a new active workspace and remember the previous ones."""
     new = prepare_workspace(raw)
-    current, previous = load_workspaces(state_dir)
-    history = [path for path in (current, *previous) if path != new and path.is_dir()]
+    data = _read(state_dir)
+    current = _valid(data.get("path")) or default_workspace(state_dir)
+    # Offline (e.g. unplugged) directories stay in history so their assets return later.
+    history = [path for path in (current, *_history(data, current)) if path != new]
     payload = {"path": str(new), "previous": [str(path) for path in dict.fromkeys(history)]}
     _write_private(state_dir / CONFIG_NAME, (json.dumps(payload, indent=2) + "\n").encode())
     return load_workspaces(state_dir)

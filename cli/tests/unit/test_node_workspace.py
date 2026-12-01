@@ -191,3 +191,21 @@ def test_agent_starts_when_configured_download_drive_is_missing(tmp_path):
 
     assert rpc.workspace == blocker / "InferYard"
     assert _call(rpc, "node.model_roots_get", {})["workspace_root"] == str(blocker / "InferYard")
+
+
+def test_unplugged_previous_drive_survives_another_switch(tmp_path):
+    state = tmp_path / "state"
+    rpc = _idle_rpc(state)
+    usb, other, again = tmp_path / "usb", tmp_path / "E", tmp_path / "F"
+    _call(rpc, "node.workspace_set", {"path": str(usb)})
+    _call(rpc, "node.workspace_set", {"path": str(other)})
+    usb.rename(tmp_path / "usb-unplugged")
+    _call(rpc, "node.workspace_set", {"path": str(again)})
+    assert usb not in rpc.previous_workspaces
+
+    (tmp_path / "usb-unplugged").rename(usb)
+    _call(rpc, "node.workspace_set", {"path": str(other)})
+
+    saved = json.loads((state / "workspace.json").read_text())["previous"]
+    assert saved.count(str(usb)) == 1
+    assert usb in _idle_rpc(state).previous_workspaces

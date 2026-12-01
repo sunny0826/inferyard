@@ -6,7 +6,6 @@ import (
 	"slices"
 	"testing"
 
-	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/remote"
 )
 
@@ -40,21 +39,19 @@ func TestRemoteNodeWorkspaceSetCachesDownloadDirectory(t *testing.T) {
 	}
 }
 
-func TestRemoteModelDeletablePrefersNodeVerdict(t *testing.T) {
-	yes, no := true, false
-	primary := `D:\AI\models`
-	cases := []struct {
-		model inferyard.ScannedModel
-		want  bool
-	}{
-		{inferyard.ScannedModel{Path: `C:\old\models\a.gguf`, Deletable: &yes}, true},
-		{inferyard.ScannedModel{Path: `D:\AI\models\b.gguf`, Deletable: &no}, false},
-		{inferyard.ScannedModel{Path: `D:\AI\models\c.gguf`}, true},
-		{inferyard.ScannedModel{Path: `E:\linked\d.gguf`}, false},
+func TestRemoteLibraryUsesNodeDeletableVerdictFromRawScan(t *testing.T) {
+	raw := json.RawMessage(`{"definition":"asset-scan.v1","engines":[],"model_requests_sent":0,"models":[
+		{"path":"C:\\old\\models\\a.gguf","format":"gguf","available":true,"deletable":true},
+		{"path":"D:\\AI\\models\\b.gguf","format":"gguf","available":true,"deletable":false},
+		{"path":"D:\\AI\\models\\c.gguf","format":"gguf","available":true}]}`)
+	snap := NodeSnapshot{Record: NodeRecord{ModelsRoot: `D:\AI\models`}}
+	snap.AssetsSnapshot.Snapshot = raw
+	reg, _, _ := projectNodeRegistry(snap)
+	if reg.ScanIncomplete || len(reg.Models) != 3 {
+		t.Fatalf("scan rejected or incomplete: %+v", reg)
 	}
-	for _, tc := range cases {
-		if got := remoteModelDeletable(tc.model, primary); got != tc.want {
-			t.Fatalf("%s deletable = %v, want %v", tc.model.Path, got, tc.want)
-		}
+	got := []bool{reg.Models[0].Deletable, reg.Models[1].Deletable, reg.Models[2].Deletable}
+	if !slices.Equal(got, []bool{true, false, true}) {
+		t.Fatalf("deletable = %v", got)
 	}
 }
