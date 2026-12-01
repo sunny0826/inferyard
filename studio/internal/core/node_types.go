@@ -107,6 +107,8 @@ type RemoteNodeJob struct {
 	Progress       *RunProgress     `json:"progress,omitempty"`
 	Resources      []ResourceSample `json:"resources,omitempty"`
 	RemoteReportID string           `json:"remote_report_id,omitempty"`
+	// Completeness is the CLI run result the node recorded; job records carry no exit block.
+	Completeness string `json:"completeness,omitempty"`
 }
 
 type RemoteNodeRuntime struct {
@@ -181,6 +183,7 @@ func cloneRemoteJob(job RemoteNodeJob) RemoteNodeJob {
 		Progress:       cloneRunProgress(job.Progress),
 		Resources:      cloneResourceSamples(job.Resources),
 		RemoteReportID: job.RemoteReportID,
+		Completeness:   job.Completeness,
 	}
 }
 

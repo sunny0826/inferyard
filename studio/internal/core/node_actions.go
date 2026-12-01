@@ -46,6 +46,9 @@ func (s *Service) StartNodeService(ctx context.Context, nodeID string, req NodeS
 	if s.nodes == nil || !validOpaqueRemotePath(req.Model) || !validOpaqueRemotePath(req.Engine) {
 		return EngineState{}, Err("invalid_request")
 	}
+	if apiErr := s.nodeSweepGuard(ctx, nodeID); apiErr != nil {
+		return EngineState{}, apiErr
+	}
 	var raw json.RawMessage
 	if err := s.nodes.call(ctx, nodeID, remote.MethodServiceStart, req, &raw); err != nil {
 		return EngineState{}, err
@@ -75,6 +78,9 @@ func (s *Service) StartNodeService(ctx context.Context, nodeID string, req NodeS
 func (s *Service) StopNodeService(ctx context.Context, nodeID, serviceID string) (EngineState, *ApiError) {
 	if s.nodes == nil || strings.TrimSpace(serviceID) == "" {
 		return EngineState{}, Err("invalid_request")
+	}
+	if apiErr := s.nodeSweepGuard(ctx, nodeID); apiErr != nil {
+		return EngineState{}, apiErr
 	}
 	params := map[string]any{"service_id": serviceID}
 	var raw json.RawMessage
@@ -174,6 +180,9 @@ func actionParams(action string, req any) map[string]any {
 }
 
 func (s *Service) startNodeBenchmark(ctx context.Context, nodeID, action string, req any) ([]RunTask, *ApiError) {
+	if apiErr := s.nodeSweepGuard(ctx, nodeID); apiErr != nil {
+		return nil, apiErr
+	}
 	var raw json.RawMessage
 	if err := s.nodes.call(ctx, nodeID, remote.MethodJobStart, actionParams(action, req), &raw); err != nil {
 		return nil, err

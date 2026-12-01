@@ -35,6 +35,9 @@ func decodeRemoteJob(raw json.RawMessage) (RemoteNodeJob, error) {
 	if repID, ok := record["remote_report_id"].(string); ok {
 		job.RemoteReportID = strings.TrimSpace(repID)
 	}
+	if result, ok := record["result"].(map[string]any); ok {
+		job.Completeness, _ = result["completeness"].(string)
+	}
 	if rawProg, ok := record["progress"]; ok && rawProg != nil {
 		if encoded, err := json.Marshal(rawProg); err == nil {
 			var prog RunProgress
@@ -144,6 +147,9 @@ func (s *Service) StartNodeCandidateBenchmark(ctx context.Context, nodeID string
 	if s.nodes == nil || !validNodeID(nodeID) || len(req.Bundles) < 1 {
 		return RunTask{}, Err("invalid_request")
 	}
+	if apiErr := s.nodeSweepGuard(ctx, nodeID); apiErr != nil {
+		return RunTask{}, apiErr
+	}
 	seen := map[string]bool{}
 	bundles := make([]string, 0, len(req.Bundles))
 	for _, b := range req.Bundles {
@@ -178,12 +184,12 @@ func (s *Service) StartNodeCandidateBenchmark(ctx context.Context, nodeID string
 	}
 
 	params := map[string]any{
-		"action":       "candidate_run",
-		"model_path":   modelPath,
-		"model_name":   modelName,
-		"engine_path":  enginePath,
-		"engine_name":  engineName,
-		"bundles":      bundles,
+		"action":      "candidate_run",
+		"model_path":  modelPath,
+		"model_name":  modelName,
+		"engine_path": enginePath,
+		"engine_name": engineName,
+		"bundles":     bundles,
 	}
 	if req.ContextSize > 0 {
 		params["context_size"] = req.ContextSize
@@ -231,6 +237,9 @@ func (s *Service) StartNodeContextSpeed(ctx context.Context, nodeID string, req 
 	}
 	if s.nodes == nil || !validNodeID(nodeID) || strings.TrimSpace(req.Model) == "" || strings.TrimSpace(req.Engine) == "" || !inferyard.ValidContextSpeedContext(req.Context) {
 		return RunTask{}, Err("invalid_request")
+	}
+	if apiErr := s.nodeSweepGuard(ctx, nodeID); apiErr != nil {
+		return RunTask{}, apiErr
 	}
 	snap, apiErr := s.Node(nodeID)
 	if apiErr != nil {

@@ -5,8 +5,6 @@ import (
 	"context"
 	"log"
 	"math"
-	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 )
@@ -23,25 +21,21 @@ type SweepStartRequest struct {
 	Base                  StandaloneStartRequest `json:"base"`
 	Axes                  []SweepAxis            `json:"axes"`
 	Combo                 *SweepComboRequest     `json:"combo,omitempty"`
+	NodeID                string                 `json:"node_id,omitempty"`
 	ReasoningMode         string                 `json:"reasoning_mode,omitempty"`
 	SpeedFloorTPS         float64                `json:"speed_floor_tps"`
 	StopRunningServices   bool                   `json:"stop_running_services"`
 	ConfirmedStopServices []string               `json:"confirmed_stop_services,omitempty"`
 }
 
-// sweepClaim owns the queue lock from claim until the background run, or abort, closes done.
-type sweepClaim struct {
-	id     string
-	ctx    context.Context
-	cancel context.CancelFunc
-	done   chan struct{}
-}
-
-func (s *Service) sweepTargetFor() sweepTarget {
+func (s *Service) sweepTargetFor(nodeID string) sweepTarget {
 	if s.sweepTarget != nil {
 		return s.sweepTarget
 	}
-	return localSweepTarget{s: s}
+	if isLocalNode(nodeID) {
+		return localSweepTarget{s: s}
+	}
+	return remoteSweepTarget{s: s, nodeID: nodeID}
 }
 
 // ActiveSweepID returns the batch currently holding the benchmark queue, if any.
@@ -49,111 +43,6 @@ func (s *Service) ActiveSweepID() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.activeSweep
-}
-
-func serviceLabel(st EngineState) string {
-	if st.ServiceID != "" {
-		return st.ServiceID
-	}
-	return ServiceIDFor(cmp.Or(st.ModelName, filepath.Base(st.Model)), cmp.Or(st.EngineName, st.Executable, st.Family, st.Candidate))
-}
-
-// sweepBusyServicesLocked lists services that would share the node with a sweep.
-func (s *Service) sweepBusyServicesLocked() []string {
-	var busy []string
-	for id, e := range s.services {
-		if e != nil && isActiveServiceState(e.state.State) {
-			busy = append(busy, id)
-		}
-	}
-	if s.engine != nil && isActiveServiceState(s.engine.state.State) {
-		busy = append(busy, serviceLabel(s.engine.state))
-	}
-	for id := range s.preparingServices {
-		busy = append(busy, id)
-	}
-	slices.Sort(busy)
-	return slices.Compact(busy)
-}
-
-func hasUnconfirmedBusyServices(busy, confirmed []string) bool {
-	for _, id := range busy {
-		if !slices.Contains(confirmed, id) {
-			return true
-		}
-	}
-	return false
-}
-
-// claimSweep checks every precondition and takes the queue lock in one critical section.
-func (s *Service) claimSweep(id string, stopRunning bool, confirmedStop ...string) (*sweepClaim, *ApiError) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	switch {
-	case s.closing:
-		return nil, Err("service_closing")
-	case s.activeSweep != "":
-		return nil, Conflict("sweep_active")
-	case s.runsActiveLocked():
-		return nil, Err("run_active")
-	case s.orphan != nil || len(s.orphanedServices) > 0:
-		return nil, Err("engine_orphaned")
-	}
-	if busy := s.sweepBusyServicesLocked(); len(busy) > 0 && (!stopRunning || hasUnconfirmedBusyServices(busy, confirmedStop)) {
-		e := Conflict("sweep_services_running")
-		e.Details["services"] = busy
-		return nil, e
-	}
-	ctx, cancel := context.WithCancel(s.ctx)
-	c := &sweepClaim{id: id, ctx: ctx, cancel: cancel, done: make(chan struct{})}
-	s.activeSweep, s.sweepCancel, s.sweepDone, s.sweepUserCancelled = id, cancel, c.done, false
-	return c, nil
-}
-
-func (s *Service) releaseSweep(id string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.activeSweep == id {
-		s.activeSweep, s.sweepCancel, s.sweepUserCancelled = "", nil, false
-	}
-}
-
-func (s *Service) abortClaim(c *sweepClaim) {
-	s.releaseSweep(c.id)
-	c.cancel()
-	close(c.done)
-}
-
-// prepareContext ends when either the caller or the claim is cancelled; call the returned stop when done.
-func (c *sweepClaim) prepareContext(caller context.Context) (context.Context, func()) {
-	ctx, cancel := context.WithCancel(c.ctx)
-	unregister := context.AfterFunc(caller, cancel)
-	return ctx, func() { unregister(); cancel() }
-}
-
-// clearNodeForSweep stops confirmed services and verifies the node is idle before the batch starts.
-func (s *Service) clearNodeForSweep(ctx context.Context, sweepID string, stopRunning bool, confirmedStop []string) *ApiError {
-	if stopRunning {
-		s.mu.Lock()
-		busy := s.sweepBusyServicesLocked()
-		s.mu.Unlock()
-		if hasUnconfirmedBusyServices(busy, confirmedStop) {
-			e := Conflict("sweep_services_running")
-			e.Details["services"] = busy
-			return e
-		}
-		if apiErr := s.stopActiveServicesAndWait(ctx, sweepID); apiErr != nil {
-			return apiErr
-		}
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if busy := s.sweepBusyServicesLocked(); len(busy) > 0 {
-		e := Conflict("sweep_services_running")
-		e.Details["services"] = busy
-		return e
-	}
-	return nil
 }
 
 func (s *Service) resolveSweepReasoning(raw string) (string, *ApiError) {
@@ -200,13 +89,19 @@ func (s *Service) StartSweep(ctx context.Context, req SweepStartRequest) (SweepR
 	if _, _, apiErr := s.sweepsRootDir(); apiErr != nil {
 		return SweepRecord{}, apiErr
 	}
-	rec := SweepRecord{ID: uuid(), NodeID: LocalNodeID, State: SweepStateRunning, CreatedAt: now(), Base: req.Base, Axes: req.Axes,
+	nodeID := cmp.Or(strings.TrimSpace(req.NodeID), LocalNodeID)
+	if !isLocalNode(nodeID) {
+		if _, apiErr := s.onlineNode(nodeID); apiErr != nil {
+			return SweepRecord{}, apiErr
+		}
+	}
+	rec := SweepRecord{ID: uuid(), NodeID: nodeID, State: SweepStateRunning, CreatedAt: now(), Base: req.Base, Axes: req.Axes,
 		Bundle: SweepBundle, ReasoningMode: mode, SpeedFloorTPS: req.SpeedFloorTPS}
 	prep, apiErr := s.sweepPrepFor(req, &rec)
 	if apiErr != nil {
 		return SweepRecord{}, apiErr
 	}
-	claim, apiErr := s.claimSweep(rec.ID, req.StopRunningServices, req.ConfirmedStopServices...)
+	claim, apiErr := s.claimSweepOn(rec.ID, nodeID, req.StopRunningServices, req.ConfirmedStopServices...)
 	if apiErr != nil {
 		return SweepRecord{}, apiErr
 	}
@@ -244,18 +139,18 @@ func (s *Service) prepareSweep(ctx context.Context, claim *sweepClaim, rec *Swee
 	}
 	hwCtx, cancel := context.WithTimeout(ctx, 2*sweepHardwareTimeout)
 	defer cancel()
-	if _, apiErr := s.captureSweepHardware(hwCtx, prep.engines, time.Now()); apiErr != nil {
+	if _, apiErr := s.captureSweepHardwareOn(hwCtx, rec.NodeID, prep.engines, time.Now()); apiErr != nil {
 		return SweepRecord{}, apiErr
 	}
 	if _, _, apiErr := prep.plan(); apiErr != nil {
 		return SweepRecord{}, apiErr
 	}
 	stoppedAt := time.Now()
-	if apiErr := s.clearNodeForSweep(ctx, claim.id, stopRunning, confirmedStop); apiErr != nil {
+	if apiErr := s.clearNodeForSweepOn(ctx, rec.NodeID, claim.id, stopRunning, confirmedStop); apiErr != nil {
 		return SweepRecord{}, apiErr
 	}
 	var apiErr *ApiError
-	if rec.Hardware, apiErr = s.captureSweepHardware(hwCtx, prep.engines, stoppedAt); apiErr != nil {
+	if rec.Hardware, apiErr = s.captureSweepHardwareOn(hwCtx, rec.NodeID, prep.engines, stoppedAt); apiErr != nil {
 		return SweepRecord{}, apiErr
 	}
 	if rec.Family, rec.Items, apiErr = prep.plan(); apiErr != nil {
@@ -285,7 +180,7 @@ func (s *Service) ContinueSweep(ctx context.Context, id string, stopRunning bool
 	if rec.State != SweepStateInterrupted {
 		return SweepRecord{}, Conflict("sweep_not_interrupted")
 	}
-	target := s.sweepTargetFor()
+	target := s.sweepTargetFor(rec.NodeID)
 	for _, it := range rec.Items {
 		if ctx.Err() != nil {
 			return SweepRecord{}, Err("cancelled")
@@ -311,13 +206,14 @@ func (s *Service) ContinueSweep(ctx context.Context, id string, stopRunning bool
 	if ctx.Err() != nil {
 		return SweepRecord{}, Err("cancelled")
 	}
-	claim, apiErr := s.claimSweep(id, stopRunning, confirmedStop...)
+	s.cancelOwnLeftoverRuns(target, rec)
+	claim, apiErr := s.claimSweepOn(id, rec.NodeID, stopRunning, confirmedStop...)
 	if apiErr != nil {
 		return SweepRecord{}, apiErr
 	}
 	prepCtx, stopPrep := claim.prepareContext(ctx)
 	defer stopPrep()
-	if apiErr := s.clearNodeForSweep(prepCtx, id, stopRunning, confirmedStop); apiErr != nil {
+	if apiErr := s.clearNodeForSweepOn(prepCtx, rec.NodeID, id, stopRunning, confirmedStop); apiErr != nil {
 		if apiErr.Code == "cancelled" || prepCtx.Err() != nil {
 			s.cancelPreparedContinue(claim, &rec, ctx.Err() != nil, false)
 			return SweepRecord{}, Err("cancelled")
@@ -408,7 +304,7 @@ func (s *Service) sweepCancelledByUser() bool {
 
 // runSweep runs items in order; once every item is settled, a combo batch appends its round-2 grid and keeps going.
 func (s *Service) runSweep(ctx context.Context, rec *SweepRecord) {
-	target := s.sweepTargetFor()
+	target := s.sweepTargetFor(rec.NodeID)
 	for i := 0; ; i++ {
 		if ctx.Err() != nil {
 			s.finishCancelledSweep(rec, i)
@@ -422,7 +318,12 @@ func (s *Service) runSweep(ctx context.Context, rec *SweepRecord) {
 		default:
 			continue
 		}
-		switch s.runSweepItem(ctx, target, rec, i) {
+		outcome := s.runSweepItem(ctx, target, rec, i)
+		if outcome != sweepItemCancelled && rec.Items[i].Status == SweepItemFailed && !target.Online() {
+			// A node that dropped mid-item pauses the batch; Continue resumes once it is back.
+			rec.Items[i].Error, outcome = Err("node_offline"), sweepItemAbort
+		}
+		switch outcome {
 		case sweepItemAbort:
 			rec.State = SweepStateInterrupted
 			s.persistSweep(rec)

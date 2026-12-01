@@ -259,7 +259,7 @@ func (s *Service) launchStandalone(ctx context.Context, req StandaloneStartReque
 		if s.deletingAssets > 0 {
 			return EngineState{}, workspaceBusyError(), true
 		}
-		if s.activeSweep != "" && sweepID != s.activeSweep {
+		if s.localSweepBlocksLocked(sweepID) {
 			return EngineState{}, Conflict("sweep_active"), true
 		}
 		if s.runsActiveLocked() {

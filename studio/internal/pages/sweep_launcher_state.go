@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -191,7 +192,11 @@ func (s *viewState) sweepHasOrphanedService() bool {
 // sweepEnvKey captures the hardware snapshot and service states a memory plan depends on.
 func (s *viewState) sweepEnvKey() (capturedAt, snapshot string, services []string) {
 	dev, eng, svcs := s.device, s.engineState, s.managedServices
-	if s.service != nil {
+	switch {
+	case s.remoteView():
+		node := s.activeNode()
+		dev, eng, svcs = node.DeviceSnapshot, core.EngineState{}, node.Services
+	case s.service != nil:
 		dev, eng, svcs = s.service.Device(), s.service.Engine(), s.service.ManagedServices()
 	}
 	services = make([]string, 0, len(svcs)+1)
@@ -218,6 +223,7 @@ func (s *viewState) sweepPlanCacheKey(req core.SweepPlanRequest) string {
 	}
 	capturedAt, snapshot, svcStates := s.sweepEnvKey()
 	raw, _ := json.Marshal(struct {
+		Node       string                `json:"node"`
 		Req        core.SweepPlanRequest `json:"req"`
 		CapturedAt string                `json:"captured_at"`
 		Snapshot   string                `json:"snapshot"`
@@ -225,6 +231,7 @@ func (s *viewState) sweepPlanCacheKey(req core.SweepPlanRequest) string {
 		CtxLimit   int64                 `json:"ctx_limit"`
 		MemBytes   int64                 `json:"mem_bytes"`
 	}{
+		Node:       s.activeNodeID(),
 		Req:        req,
 		CapturedAt: capturedAt,
 		Snapshot:   snapshot,
@@ -283,7 +290,7 @@ func (s *viewState) refreshSweepPlan() {
 		l.plan, l.planErr = &core.SweepPlan{Family: family, Items: items}, e
 		return
 	}
-	plan, e := s.service.PlanSweep(req)
+	plan, e := s.service.PlanSweepOn(s.activeNodeID(), req)
 	l.plan, l.planErr = &plan, e
 }
 
@@ -299,18 +306,45 @@ func sweepPendingCount(plan *core.SweepPlan) int {
 	return n
 }
 
-func (s *viewState) sweepStartBlockReason() string {
-	l := s.sweepState()
+// sweepNodeBlockReason covers the target machine: a remote node only needs to be online, this machine needs its environment.
+func (s *viewState) sweepNodeBlockReason() string {
 	switch {
+	case s.remoteView() && !s.activeNode().Online:
+		return l10n.TR("sweep.block.node_offline")
+	case s.remoteView():
+		return ""
 	case s.environmentMissing() || !s.preflightReady():
 		return l10n.TR("speed.block.preflight")
-	case s.busy:
-		return l10n.TR("speed.block.busy")
 	case s.sweepHasOrphanedService():
 		return l10n.TR("sweep.block.orphaned")
+	}
+	return ""
+}
+
+// sweepContinueBlocked judges Continue by the batch's own node, not by whichever node the sidebar shows.
+func (s *viewState) sweepContinueBlocked(rec core.SweepRecord) bool {
+	if nodeID := cmp.Or(rec.NodeID, core.LocalNodeID); nodeID != core.LocalNodeID {
+		node, ok := s.findNode(nodeID)
+		return !ok || !node.Online
+	}
+	return s.environmentMissing()
+}
+
+func (s *viewState) sweepOnActiveNode(rec core.SweepRecord) bool {
+	return cmp.Or(rec.NodeID, core.LocalNodeID) == s.activeNodeID()
+}
+
+func (s *viewState) sweepStartBlockReason() string {
+	l := s.sweepState()
+	if reason := s.sweepNodeBlockReason(); reason != "" {
+		return reason
+	}
+	switch {
+	case s.busy:
+		return l10n.TR("speed.block.busy")
 	case s.engine == "":
 		return l10n.TR("sweep.block.select_model")
-	case !s.hasSelectedUsableEngine():
+	case !s.remoteView() && !s.hasSelectedUsableEngine():
 		el := s.eligibility(s.engine)
 		switch el.State {
 		case core.EngineCheckChecking:

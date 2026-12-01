@@ -3,6 +3,7 @@
 package pages
 
 import (
+	"encoding/json"
 	"fmt"
 
 	"inferyard/studio/internal/core"
@@ -185,4 +186,36 @@ func previewSweepComboRecommendedScene(s *viewState) {
 
 func previewSweepComboNoQualifiedScene(s *viewState) {
 	previewOpenCombo(s, previewComboRecord(s, "previewcomboslow", "slow", 30))
+}
+
+// previewSweepRemotePausedScene shows a remote batch paused by a node drop whose node hardware has since changed.
+func previewSweepRemotePausedScene(s *viewState) {
+	seedPreviewNodes(s)
+	s.nodes.activeID = previewWinNodeID
+	rows := []previewComboRow{
+		{engine: "llama.cpp", family: "llama-cpp", model: "Qwen3-32B-Q4_K_M", values: map[core.RunParamField]string{core.SweepAxisContextSize: "8192"},
+			status: core.SweepItemDone, passed: 108, tps: 41.2, peak: 21.4},
+		{engine: "llama.cpp", family: "llama-cpp", model: "Qwen3-32B-Q4_K_M", values: map[core.RunParamField]string{core.SweepAxisContextSize: "16384"},
+			status: core.SweepItemFailed},
+		{engine: "llama.cpp", family: "llama-cpp", model: "Qwen3-32B-Q4_K_M", values: map[core.RunParamField]string{core.SweepAxisContextSize: "32768"},
+			status: core.SweepItemPending},
+	}
+	items := make([]core.SweepItem, len(rows))
+	for i, r := range rows {
+		items[i] = previewComboItem(i, r)
+		items[i].Round, items[i].Request.ContextSize = 2, int64(8192<<i)
+	}
+	items[1].Error, items[1].LogTail = core.Err("node_offline"), nil
+	previewSweepRegisterReport(s, items[0], rows[0].model)
+	hw := previewSweepHardware()
+	hw.Hardware = json.RawMessage(`{"cpu_model":"AMD Ryzen 9 7950X","memory_total_bytes":68719476736,"gpu":{"devices":[{"name":"NVIDIA GeForce RTX 4090","memory_total_bytes":25757220864}]}}`)
+	hw.OS, hw.Arch = "windows", "amd64"
+	rec := core.SweepRecord{SchemaVersion: 1, ID: "previewremote001", NodeID: previewWinNodeID, State: core.SweepStateInterrupted,
+		CreatedAt: "2026-11-30T12:00:00Z", UpdatedAt: "2026-11-30T12:06:00Z", Family: "llama-cpp", Bundle: core.SweepBundle,
+		ReasoningMode: core.ReasoningModeOff, SpeedFloorTPS: 20, Base: items[0].Request, Hardware: hw, Items: items,
+		Axes: []core.SweepAxis{{Field: core.SweepAxisContextSize, Values: []string{"8192", "16384", "32768"}}}}
+	previewOpenCombo(s, rec)
+	r := s.sweepResultUI()
+	r.staleIDs = map[string]bool{rec.ID: true}
+	r.table.selectedKey = 1
 }

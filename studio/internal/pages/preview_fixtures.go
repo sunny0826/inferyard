@@ -103,6 +103,7 @@ var previewScenes = []struct {
 	{"preview.scene.sweep_combo_round2", previewSweepComboRound2Scene},
 	{"preview.scene.sweep_combo_recommended", previewSweepComboRecommendedScene},
 	{"preview.scene.sweep_combo_no_qualified", previewSweepComboNoQualifiedScene},
+	{"preview.scene.sweep_remote_paused", previewSweepRemotePausedScene},
 }
 
 func previewDenseResources(s *viewState) {

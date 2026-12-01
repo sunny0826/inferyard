@@ -137,7 +137,7 @@ func (s *viewState) refreshSweepComboPlan() {
 		return
 	}
 	capturedAt, snapshot, services := s.sweepEnvKey()
-	raw, _ := json.Marshal([]any{req, capturedAt, snapshot, services})
+	raw, _ := json.Marshal([]any{s.activeNodeID(), req, capturedAt, snapshot, services})
 	if string(raw) == l.planKey {
 		return
 	}
@@ -152,19 +152,17 @@ func (s *viewState) refreshSweepComboPlan() {
 		l.plan, l.planErr = &plan, core.FinishSweepComboPlan(norm, &plan)
 		return
 	}
-	plan, e := s.service.PlanSweepCombos(req)
+	plan, e := s.service.PlanSweepCombosOn(s.activeNodeID(), req)
 	l.plan, l.planErr = &plan, e
 }
 
 func (s *viewState) sweepComboBlockReason() string {
 	l := s.sweepState()
-	switch {
-	case s.environmentMissing() || !s.preflightReady():
-		return l10n.TR("speed.block.preflight")
-	case s.busy:
+	if reason := s.sweepNodeBlockReason(); reason != "" {
+		return reason
+	}
+	if s.busy {
 		return l10n.TR("speed.block.busy")
-	case s.sweepHasOrphanedService():
-		return l10n.TR("sweep.block.orphaned")
 	}
 	if _, _, _, reason := s.sweepComboRequest(); reason != "" {
 		return reason
@@ -183,7 +181,7 @@ func (s *viewState) sweepComboBlockReason() string {
 
 // sweepModeSwitch shows the combo/params toggle on the best-config tab and renders the combo form when chosen.
 func (s *viewState) sweepModeSwitch(c *ui.Context) bool {
-	if s.speed == nil || !s.speed.sweep || s.remoteView() {
+	if s.speed == nil || !s.speed.sweep {
 		return false
 	}
 	l := s.sweepState()

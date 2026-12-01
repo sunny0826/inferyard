@@ -145,6 +145,7 @@
   "preview.scene.sweep_completed": "最佳配置 · 已完成",
   "preview.scene.sweep_config": "最佳配置 · 参数配置",
   "preview.scene.sweep_partial_failed": "最佳配置 · 部分失败",
+  "preview.scene.sweep_remote_paused": "最佳配置 · 远端节点暂停",
   "preview.scene.sweep_running": "最佳配置 · 进行中",
   "preview.scene.task_completed": "测评 · 已完成",
   "preview.scene.task_failed": "测评 · 启动失败",

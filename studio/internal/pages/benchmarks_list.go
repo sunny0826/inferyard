@@ -31,6 +31,10 @@ func (s *viewState) benchmarksView(c *ui.Context) {
 			s.remoteBenchmarkFlowView(c)
 			return
 		}
+		if s.openedSweepID() != "" {
+			s.sweepResultView(c)
+			return
+		}
 		s.benchmarksListView(c)
 		return
 	}
@@ -103,7 +107,7 @@ func (s *viewState) benchmarksTasksTabView(c *ui.Context) {
 	}
 	lookup := s.buildSweepRunLookup()
 	section(c, tr(c, "benchmarks.group.running"), func() {
-		found := !isRemote && s.renderRunningSweeps(c)
+		found := s.renderRunningSweeps(c)
 		for _, task := range tasks {
 			if terminal(task.State) || task.Queued || task.State == "queued" {
 				continue
@@ -128,9 +132,7 @@ func (s *viewState) benchmarksTasksTabView(c *ui.Context) {
 		}
 	})
 
-	if !isRemote {
-		s.renderInterruptedSweepsSection(c)
-	}
+	s.renderInterruptedSweepsSection(c)
 
 	section(c, tr(c, "benchmarks.group.queued"), func() {
 		found := false

@@ -45,13 +45,13 @@ func (s *viewState) renderBenchmarkRecentSection(c *ui.Context, isRemote bool, t
 			}
 			s.renderBenchmarkTaskRowWithLookup(c, task, lookup)
 		}
-		if !isRemote {
+		{
 			sweepCount := 0
 			for _, rec := range s.sweeps {
 				if sweepCount >= 5 {
 					break
 				}
-				if rec.State != core.SweepStateCompleted && rec.State != core.SweepStateCancelled {
+				if (rec.State != core.SweepStateCompleted && rec.State != core.SweepStateCancelled) || !s.sweepOnActiveNode(rec) {
 					continue
 				}
 				found = true

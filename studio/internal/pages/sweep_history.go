@@ -52,11 +52,8 @@ type sweepRunLookup struct {
 
 func (s *viewState) buildSweepRunLookup() sweepRunLookup {
 	lookup := sweepRunLookup{partial: s.sweepsPartial || s.sweepsError != nil}
-	if s.remoteView() || len(s.sweeps) == 0 {
-		return lookup
-	}
 	for _, rec := range s.sweeps {
-		if rec.ID == "" {
+		if rec.ID == "" || !s.sweepOnActiveNode(rec) {
 			continue
 		}
 		for _, it := range rec.Items {

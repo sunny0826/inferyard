@@ -52,6 +52,7 @@ type Service struct {
 	queueDone         chan struct{}
 	speedPreparing    sync.WaitGroup
 	activeSweep        string
+	activeSweepNode    string
 	sweepCancel        context.CancelFunc
 	sweepUserCancelled bool
 	sweepDone          chan struct{}

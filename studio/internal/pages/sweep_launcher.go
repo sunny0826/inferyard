@@ -14,7 +14,7 @@ import (
 
 // sweepSelection renders the launcher when the "best config" tab is active.
 func (s *viewState) sweepSelection(c *ui.Context) bool {
-	if s.speed == nil || !s.speed.sweep || s.remoteView() || s.sweepState().mode == sweepModeCombo {
+	if s.speed == nil || !s.speed.sweep || s.sweepState().mode == sweepModeCombo {
 		return false
 	}
 	s.syncSweepSelection()
@@ -277,6 +277,9 @@ func (s *viewState) submitSweep(req core.SweepStartRequest) {
 		return
 	}
 	l := s.sweepState()
+	if s.remoteView() {
+		req.NodeID = s.activeNodeID()
+	}
 	ctx := s.ctx
 	s.work(func() (string, *core.ApiError) {
 		rec, e := s.service.StartSweep(ctx, req)

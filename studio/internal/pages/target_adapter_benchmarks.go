@@ -107,7 +107,6 @@ func (s *viewState) remoteBenchmarkFlowView(c *ui.Context) {
 	node := s.activeNode()
 	nodeID := node.Record.NodeID
 	w := s.ensureSpeedWorkspace()
-	w.sweep = false
 	s.ensureRemoteDefaultBundles()
 
 	if !node.Online {
@@ -174,10 +173,13 @@ func (s *viewState) remoteBenchmarkFlowView(c *ui.Context) {
 	var stepCount string
 	var stepKind stateKind
 	rowLabel := tr(c, "dashboard.progress.row_label")
-	if w.selected {
+	switch {
+	case w.sweep:
+		rowLabel = tr(c, "sweep.tab")
+	case w.selected:
 		steps, stepCount, stepKind = speedWorkflowSteps(c, 0, false, nil)
 		rowLabel = tr(c, "speed.task.progress_card")
-	} else {
+	default:
 		steps, _, _, stepCount, stepKind = s.benchmarkWorkflowSteps(c)
 	}
 
@@ -191,14 +193,20 @@ func (s *viewState) remoteBenchmarkFlowView(c *ui.Context) {
 		StepCount:  stepCount,
 		StepKind:   stepKind,
 		Body: func(_ bool) {
-			if s.task.failure != nil {
+			if s.task.failure != nil && !w.sweep {
 				errorView(c, s.task.failure)
+			}
+			if s.sweepModeSwitch(c) {
+				return
 			}
 			selectField(c, tr(c, "services.params.model_label"), s.activeModelMetadata(s.model), &s.model, modelOpts)
 			if len(engineOpts) == 0 {
 				noticeBanner(c, noticeBannerOptions{Kind: stateWarning, Size: bannerCompact, Message: tr(c, "models.serve.drawer.no_engine")})
 			} else {
 				selectField(c, tr(c, "services.params.engine_label"), "", &s.engine, engineOpts)
+			}
+			if s.sweepSelection(c) {
+				return
 			}
 			if w.selected {
 				s.renderRemoteSpeedConfigBody(c, node, selectedModel, hasModel)

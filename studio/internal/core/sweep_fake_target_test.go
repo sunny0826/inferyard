@@ -30,6 +30,7 @@ type fakeSweepTarget struct {
 	reportEntered     chan struct{}
 	keyFor            func(StandaloneStartRequest) int64
 	metrics           map[int64]ReportCompareMetrics
+	offline           bool
 }
 
 func (f *fakeSweepTarget) key(req StandaloneStartRequest) int64 {
@@ -52,6 +53,12 @@ func fakeContext(serviceID string) int64 {
 }
 
 func (f *fakeSweepTarget) PreflightItem(StandaloneStartRequest) *ApiError { return nil }
+
+func (f *fakeSweepTarget) Online() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return !f.offline
+}
 
 func (f *fakeSweepTarget) StartService(_ context.Context, _ string, req StandaloneStartRequest) (EngineState, []string, *ApiError) {
 	f.mu.Lock()

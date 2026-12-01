@@ -143,10 +143,6 @@ func (s *viewState) speedTypeSwitch(c *ui.Context) bool {
 		return false
 	}
 	w := s.speed
-	remote := s.remoteView()
-	if remote {
-		w.sweep = false
-	}
 	want := 0
 	if w.sweep {
 		want = 2
@@ -156,13 +152,9 @@ func (s *viewState) speedTypeSwitch(c *ui.Context) bool {
 	if w.typeTabSeen != want {
 		w.typeTab, w.typeTabSeen = want, want
 	}
-	labels := []string{tr(c, "speed.tab.standard"), tr(c, "speed.tab.context_speed")}
-	if !remote {
-		labels = append(labels, tr(c, "sweep.tab"))
-	}
-	tabs := studioUnderlineTabs(c, &w.typeTab, labels...)
+	tabs := studioUnderlineTabs(c, &w.typeTab, tr(c, "speed.tab.standard"), tr(c, "speed.tab.context_speed"), tr(c, "sweep.tab"))
 	if tabs.List.Changed() {
-		w.selected, w.sweep, w.typeTabSeen = w.typeTab == 1, !remote && w.typeTab == 2, w.typeTab
+		w.selected, w.sweep, w.typeTabSeen = w.typeTab == 1, w.typeTab == 2, w.typeTab
 	}
 	return w.selected
 }
