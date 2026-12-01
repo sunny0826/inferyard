@@ -17,6 +17,7 @@ from inferyard.contracts.validation import json_bytes
 from inferyard.platforms.local_engines.assets import preflight_assets
 from inferyard.platforms.local_engines.detect import build_installation
 from inferyard.platforms.local_engines.offline import validate_frozen_identity
+from inferyard.provisioning.preparation_io import PreparationError
 
 
 def _write_gguf(path: Path, metadata: dict[str, str | int], payload: bytes = b"tensors") -> Path:
@@ -200,6 +201,112 @@ def test_windows_gguf_discovers_prefixed_pack_tokenizer_and_venv_cuda_lib_dirs(
     )
     cpu_cfg = json.loads(Path(cpu_details["polystrata_config"]).read_text(encoding="utf-8"))
     assert "lib_dirs" not in cpu_cfg
+
+
+def test_windows_api_key_config_tokenizer_lookup_and_build_cuda_dirs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("platform.system", lambda: "Windows")
+    monkeypatch.setattr("platform.machine", lambda: "AMD64")
+    monkeypatch.setattr(
+        "inferyard.config.local_engines.candidate.environment_snapshot",
+        lambda: {"ac_online": True},
+    )
+
+    ps_root, exe, engine_bin, cu13_bin = _create_windows_polystrata_layout(
+        tmp_path / "polystrata-local", tmp_path / "polystrata-data"
+    )
+    for dll in cu13_bin.glob("*.dll"):
+        dll.unlink()
+    toolkit_bin = tmp_path / "cuda-toolkit" / "bin"
+    toolkit_bin.mkdir(parents=True)
+    (engine_bin.parent / "BUILD.json").write_text(
+        json.dumps({"backend": "cuda", "cuda_dirs": [str(toolkit_bin)]}),
+        encoding="utf-8",
+    )
+    inst_doc = build_installation("polystrata", exe, data_dir=tmp_path / "polystrata-data")
+    inst_path = ps_root / "installation.json"
+    inst_path.write_bytes(json_bytes(inst_doc))
+    bundle = _write_bundle(tmp_path / "bundle.json")
+
+    shared_models = tmp_path / "shared-models"
+    (shared_models / "tokenizer").mkdir(parents=True)
+    (shared_models / "tokenizer" / "vocab.json").write_text("{}", encoding="utf-8")
+    lfm25_gguf = _write_gguf(
+        shared_models / "LFM2.5-24B-A2B-UD-Q4_K_XL.gguf",
+        {
+            "general.name": "LFM2.5-24B-A2B",
+            "general.architecture": "lfm2moe",
+            "lfm2moe.context_length": 32768,
+            "tokenizer.chat_template": "{{ messages }}",
+        },
+    )
+    exact_pack_tok = tmp_path / "polystrata-data" / "packs" / "lfm25-ud-q4_k_xl" / "tokenizer"
+    exact_pack_tok.mkdir(parents=True)
+    (exact_pack_tok / "vocab.json").write_text("{}", encoding="utf-8")
+
+    upstream_key_json = ps_root / "terminal" / "strata-lfm25-keyed.json"
+    upstream_key_json.write_text(
+        json.dumps(
+            {
+                "exe": str(engine_bin.resolve()),
+                "args": ["--model", str(lfm25_gguf.resolve()), "--max-context", "8192"],
+                "cwd": str(ps_root.resolve()),
+                "tokenizer": str(exact_pack_tok.resolve()),
+                "api_key": "synthetic-local-key",
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(PreparationError, match="polystrata_plaintext_credential_rejected"):
+        create_candidate(
+            _candidate_request(
+                inst_path=inst_path,
+                model_path=upstream_key_json,
+                bundle_path=bundle,
+                out_dir=tmp_path / "cand-key-rejected",
+                results_dir=tmp_path / "res-key-rejected",
+            )
+        )
+
+    gguf_details = create_candidate(
+        _candidate_request(
+            inst_path=inst_path,
+            model_path=lfm25_gguf,
+            bundle_path=bundle,
+            out_dir=tmp_path / "cand-gguf-keyed-tok",
+            results_dir=tmp_path / "res-gguf-keyed-tok",
+        )
+    )
+    gguf_cfg = json.loads(Path(gguf_details["polystrata_config"]).read_text(encoding="utf-8"))
+    assert gguf_cfg["tokenizer"] == str(exact_pack_tok.resolve())
+    assert gguf_cfg["lib_dirs"] == [str(toolkit_bin.resolve())]
+    assert "api_key" not in gguf_cfg
+
+    clean_json = ps_root / "terminal" / "strata-lfm25-clean.json"
+    clean_json.write_text(
+        json.dumps(
+            {
+                "exe": str(engine_bin.resolve()),
+                "args": ["--model", str(lfm25_gguf.resolve()), "--max-context", "8192"],
+                "cwd": str(ps_root.resolve()),
+                "tokenizer": str(exact_pack_tok.resolve()),
+                "model_name": "lfm2-local",
+            }
+        ),
+        encoding="utf-8",
+    )
+    clean_details = create_candidate(
+        _candidate_request(
+            inst_path=inst_path,
+            model_path=clean_json,
+            bundle_path=bundle,
+            out_dir=tmp_path / "cand-clean-cuda-dirs",
+            results_dir=tmp_path / "res-clean-cuda-dirs",
+        )
+    )
+    clean_cfg = json.loads(Path(clean_details["polystrata_config"]).read_text(encoding="utf-8"))
+    assert clean_cfg["lib_dirs"] == [str(toolkit_bin.resolve())]
 
 
 def test_polystrata_reused_service_preserves_installation_root_when_process_cwd_differs(

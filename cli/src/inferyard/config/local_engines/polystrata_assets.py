@@ -40,9 +40,6 @@ def discover_polystrata_tokenizer_dir(
     ],
 ) -> Path | None:
     """Find a model-matched upstream PolyStrata tokenizer directory (containing vocab.json)."""
-    sibling = model_input.parent / "tokenizer"
-    if (sibling / "vocab.json").is_file() and not sibling.is_symlink():
-        return sibling.resolve(strict=True)
     root = Path(installation["working_directory"])
     data_dir = Path(installation["data_dir"]) if installation.get("data_dir") else None
     model_resolved = model_input.resolve(strict=True)
@@ -60,6 +57,10 @@ def discover_polystrata_tokenizer_dir(
             tok_dir = tok.parent if tok.is_file() and tok.name == "vocab.json" else tok
             if tok_dir.is_dir() and (tok_dir / "vocab.json").is_file():
                 return tok_dir.resolve(strict=True)
+
+    sibling = model_input.parent / "tokenizer"
+    if (sibling / "vocab.json").is_file() and not sibling.is_symlink():
+        return sibling.resolve(strict=True)
 
     packs_roots: list[Path] = []
     if data_dir is not None:
@@ -82,7 +83,7 @@ def discover_polystrata_tokenizer_dir(
     return min(candidates)[3] if candidates else None
 
 
-def discover_windows_venv_cuda_lib_dirs(installation: dict, inst_root: Path) -> list[str]:
+def _discover_windows_venv_cuda_lib_dirs(installation: dict, inst_root: Path) -> list[str]:
     venv_candidates: list[Path] = []
     exe_raw = installation.get("executable")
     if isinstance(exe_raw, str) and exe_raw.strip():
@@ -140,6 +141,7 @@ def discover_polystrata_lib_dirs(
     backend: str | None = None,
 ) -> list[str]:
     result: list[str] = []
+    meta_keys = ("lib_dirs", "cuda_dirs") if backend in (None, "cuda") else ("lib_dirs",)
     for fname in POLYSTRATA_BUILD_JSON_NAMES:
         build_json = target_exe.parent / fname
         if build_json.is_file() and not build_json.is_symlink():
@@ -147,18 +149,22 @@ def discover_polystrata_lib_dirs(
                 meta = json.loads(build_json.read_text(encoding="utf-8"))
             except (OSError, ValueError, UnicodeError):
                 meta = None
-            if isinstance(meta, dict) and isinstance(meta.get("lib_dirs"), list):
-                for rel in meta["lib_dirs"]:
-                    if isinstance(rel, str) and rel.strip():
-                        cand = target_exe.parent / rel.strip()
-                        if cand.is_dir() and not cand.is_symlink():
-                            s = str(cand.resolve(strict=True))
-                            if s not in result:
-                                result.append(s)
+            if isinstance(meta, dict):
+                for key in meta_keys:
+                    raw_dirs = meta.get(key)
+                    if not isinstance(raw_dirs, list):
+                        continue
+                    for rel in raw_dirs:
+                        if isinstance(rel, str) and rel.strip():
+                            cand = target_exe.parent / rel.strip()
+                            if cand.is_dir() and not cand.is_symlink():
+                                s = str(cand.resolve(strict=True))
+                                if s not in result:
+                                    result.append(s)
             break
     if system == "Windows" and backend in (None, "cuda"):
         inst_root = Path(installation["working_directory"])
-        for dll_dir in discover_windows_venv_cuda_lib_dirs(installation, inst_root):
+        for dll_dir in _discover_windows_venv_cuda_lib_dirs(installation, inst_root):
             if dll_dir not in result:
                 result.append(dll_dir)
     return result

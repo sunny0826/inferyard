@@ -142,7 +142,11 @@ def _is_poly_config(payload: dict) -> bool:
 
 def _discover_tokenizer_dir(installation: dict, model_input: Path) -> Path | None:
     return discover_polystrata_tokenizer_dir(
-        installation, model_input, inspect_payload=inspect_polystrata_payload
+        installation,
+        model_input,
+        inspect_payload=lambda payload, cfg, bases: inspect_polystrata_payload(
+            payload, cfg, bases, check_credentials=False
+        ),
     )
 
 
@@ -150,9 +154,12 @@ def inspect_polystrata_payload(
     payload: dict,
     config_file: Path,
     bases: tuple[Path, ...],
+    *,
+    check_credentials: bool = True,
 ) -> tuple[Path | None, int | None, str | None, Path | None]:
     """Parse a PolyStrata JSON payload -> (model_asset, context, model_flag, fallback_tokenizer)."""
-    check_no_plaintext_credentials(payload)
+    if check_credentials:
+        check_no_plaintext_credentials(payload)
     ordered_bases: list[Path] = []
     cwd_val = payload.get("cwd")
     if isinstance(cwd_val, str) and cwd_val.strip():

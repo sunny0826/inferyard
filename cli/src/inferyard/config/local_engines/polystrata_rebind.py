@@ -13,7 +13,7 @@ from inferyard.platforms.local_engines.detect_polystrata import (
 )
 from inferyard.provisioning.preparation_io import PreparationError
 
-from .polystrata_assets import discover_polystrata_lib_dirs, discover_windows_venv_cuda_lib_dirs
+from .polystrata_assets import discover_polystrata_lib_dirs
 
 _PATH_FLAGS = frozenset(
     {
@@ -210,16 +210,10 @@ def _effective_config_backend(payload: dict, inst_root: Path, target_exe: Path) 
 
 def _rebind_lib_dirs(
     payload: dict,
-    installation: dict,
-    target_exe: Path,
+    discovered_libs: list[str],
     inst_root: Path,
-    *,
-    system: str,
 ) -> list[str]:
-    explicit_backend = _effective_config_backend(payload, inst_root, target_exe)
-    result = discover_polystrata_lib_dirs(
-        installation, target_exe, system=system, backend=explicit_backend
-    )
+    result = list(discovered_libs)
     orig_checkout: Path | None = None
     raw_cwd = payload.get("cwd")
     if isinstance(raw_cwd, str) and raw_cwd.strip() and Path(raw_cwd.strip()).is_absolute():
@@ -344,12 +338,11 @@ def rebind_or_keep_polystrata_config(
 
     vision_stripped = not include_vision and ("vision" in payload or arg_vision_stripped)
     log_rebound = managed_log_path is not None and payload.get("log") != str(managed_log_path)
-    win_missing_libs = (
-        system == "Windows"
-        and not payload.get("lib_dirs")
-        and _effective_config_backend(payload, inst_root, target_exe) in (None, "cuda")
-        and bool(discover_windows_venv_cuda_lib_dirs(installation, inst_root))
+    effective_backend = _effective_config_backend(payload, inst_root, target_exe)
+    discovered_libs = discover_polystrata_lib_dirs(
+        installation, target_exe, system=system, backend=effective_backend
     )
+    win_missing_libs = system == "Windows" and not payload.get("lib_dirs") and bool(discovered_libs)
 
     needs_derive = (
         (context_size is not None and existing_ctx != context_size)
@@ -376,10 +369,10 @@ def rebind_or_keep_polystrata_config(
     if managed_log_path is not None:
         derived["log"] = str(managed_log_path)
     has_build_meta = any((target_exe.parent / n).is_file() for n in POLYSTRATA_BUILD_JSON_NAMES)
-    if (exe_rebound and ("lib_dirs" in derived or has_build_meta or system == "Windows")) or (
-        win_missing_libs
-    ):
-        new_libs = _rebind_lib_dirs(payload, installation, target_exe, inst_root, system=system)
+    if (
+        exe_rebound and ("lib_dirs" in derived or has_build_meta or bool(discovered_libs))
+    ) or win_missing_libs:
+        new_libs = _rebind_lib_dirs(payload, discovered_libs, inst_root)
         if new_libs or "lib_dirs" in derived:
             derived["lib_dirs"] = new_libs
     if rewritten_args is not None:
