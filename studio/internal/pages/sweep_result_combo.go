@@ -74,7 +74,7 @@ func sweepRound1Order(rec core.SweepRecord, round1 []core.SweepItem) []core.Swee
 
 func sweepItemCombo(it core.SweepItem) string { return it.Request.Engine + " · " + it.Request.Model }
 
-// focusSweepItem selects the item's row so its detail card, with save and report actions, shows below the table.
+// focusSweepItem selects the item's row and marks its detail panel for one-shot scroll/focus reveal.
 func (s *viewState) focusSweepItem(rec core.SweepRecord, it core.SweepItem, save bool) {
 	r := s.sweepResultUI()
 	table := &r.table
@@ -82,11 +82,25 @@ func (s *viewState) focusSweepItem(rec core.SweepRecord, it core.SweepItem, save
 		table = &r.table2
 	}
 	table.selectedKey = it.Index
+	r.revealItemIndex = it.Index
 	if save {
 		r.saveItemIndex = it.Index
 		r.saveNameDraft = sweepDefaultPresetName(rec.ID)
 		r.saveConfirmOverwrite, r.saveError = false, ""
 	}
+}
+
+func sweepTableHasSelectedItem(table *pageTableState, items []core.SweepItem, itemIndex int) bool {
+	if table.selectedKey == itemIndex {
+		return true
+	}
+	if table.selectedKey == nil && len(items) > 0 && (table.Selected == nil || *table.Selected < 0 || *table.Selected >= len(items)) {
+		return items[0].Index == itemIndex
+	}
+	if table.Selected != nil && *table.Selected >= 0 && *table.Selected < len(items) {
+		return items[*table.Selected].Index == itemIndex
+	}
+	return false
 }
 
 func (s *viewState) renderSweepRecommendation(c *ui.Context, rec core.SweepRecord) {
@@ -95,8 +109,23 @@ func (s *viewState) renderSweepRecommendation(c *ui.Context, rec core.SweepRecor
 		return
 	}
 	t := tokens(c)
+	r := s.sweepResultUI()
 	if rc.Index == nil {
 		warnScale := stateScale(c, stateWarning)
+		actScale := stateScale(c, stateActive)
+		var round1Items, round2Items []core.SweepItem
+		if rec.IsCombo() {
+			for _, item := range rec.Items {
+				if item.Round == 1 {
+					round1Items = append(round1Items, item)
+				} else {
+					round2Items = append(round2Items, item)
+				}
+			}
+			round1Items = sweepRound1Order(rec, round1Items)
+		} else {
+			round1Items = rec.Items
+		}
 		noticeBanner(c, noticeBannerOptions{
 			Kind:    stateWarning,
 			Size:    bannerCompact,
@@ -114,6 +143,10 @@ func (s *viewState) renderSweepRecommendation(c *ui.Context, rec core.SweepRecor
 							continue
 						}
 						itCopy := it
+						selected := sweepTableHasSelectedItem(&r.table, round1Items, itCopy.Index)
+						if rec.IsCombo() && itCopy.Round != 1 {
+							selected = sweepTableHasSelectedItem(&r.table2, round2Items, itCopy.Index)
+						}
 						desc := sweepItemCombo(itCopy)
 						if p := sweepItemParamSummaryFor(c, rec, itCopy); p != "" && len(itCopy.Values) > 0 {
 							desc += " · " + p
@@ -121,18 +154,34 @@ func (s *viewState) renderSweepRecommendation(c *ui.Context, rec core.SweepRecor
 						speedText := formatSweepSpeed(itCopy.Metrics, core.SweepDisplayMetric(rec))
 						rowLabel := fmt.Sprintf("#%d · %s · %s", itCopy.Index+1, desc, speedText)
 						row := ui.ButtonBase(c.Key(fmt.Sprintf("sweep-nearest-%d", itCopy.Index))).Label(rowLabel).
+							AccessSelected(selected).
 							FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
-							Padding(t.Density.Tight+1, t.Density.Row).Radius(t.Radius.Control).
-							Background(t.Color.Surface).Border(1, t.Color.BorderSubtle)
-						if row.Hovered() {
+							Padding(t.Density.Tight+1, t.Density.Row).Radius(t.Radius.Control)
+						switch {
+						case selected:
+							border := actScale.Border
+							if c.Preferences().HighContrast {
+								border = actScale.Solid
+							}
+							row.Background(actScale.SubtleBg).Border(1, border)
+						case row.Hovered():
 							row.Background(t.Color.SurfaceHover).Border(1, t.Color.BorderStrong)
+						default:
+							row.Background(t.Color.Surface).Border(1, t.Color.BorderSubtle)
 						}
 						if row.Clicked() {
 							s.focusSweepItem(rec, itCopy, false)
 						}
 						row.Children(func() {
-							inlineBadge(c, fmt.Sprintf("#%d", itCopy.Index+1), stateNeutral, badgeOptions{Size: sizeSM, Style: badgeOutline})
-							ui.Text(c, desc).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
+							idxKind := stateNeutral
+							if selected {
+								idxKind = stateActive
+							}
+							inlineBadge(c, fmt.Sprintf("#%d", itCopy.Index+1), idxKind, badgeOptions{Size: sizeSM, Style: badgeOutline})
+							txt := ui.Text(c, desc).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
+							if selected {
+								txt.Bold()
+							}
 							ui.Text(c, speedText).Bold().FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(warnScale.Fg).SingleLine()
 						})
 					}
@@ -165,7 +214,7 @@ func (s *viewState) renderSweepRecommendation(c *ui.Context, rec core.SweepRecor
 						s.openSweepReport(rec.ID, it.ReportPath)
 					}
 				}
-				if leadingIconButton(c, components.ButtonPrimary, remixicon.FolderPlus, tr(c, "sweep.action.save_preset")).Clicked() {
+				if primaryIconButton(c, remixicon.FolderPlus, tr(c, "sweep.action.save_preset")).Clicked() {
 					s.focusSweepItem(rec, it, true)
 				}
 			})

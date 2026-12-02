@@ -96,7 +96,7 @@
   "sweep.kpi.breakdown": "{failed} failed · {excluded} excluded",
   "sweep.kpi.breakdown_skipped": "{failed} failed · {excluded} excluded · {skipped} skipped",
   "sweep.kpi.elapsed": "Elapsed",
-  "sweep.kpi.progress": "Progress",
+  "sweep.kpi.progress": "Completed Configs",
   "sweep.kpi.speed_floor": "Speed Floor",
   "sweep.list.current_trial": "Current: {item}",
   "sweep.list.interrupted_group": "Interrupted Best Config Batches",

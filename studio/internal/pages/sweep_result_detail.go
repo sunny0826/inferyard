@@ -48,17 +48,17 @@ func (s *viewState) renderSweepCommandBar(c *ui.Context, key, cmdLine string, on
 		bg = t.Color.Surface
 	}
 	ui.Row(c.Key(key)).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
-		Padding(t.Density.Tight, t.Density.Row).Radius(t.Radius.Control).
+		Padding(t.Density.Tight, t.Density.Tight, t.Density.Tight, t.Density.Row).Radius(t.Radius.Control).
 		Background(bg).Border(1, t.Color.BorderSubtle).Children(func() {
-		components.Icon(c, remixicon.Code).Size(13, 13).TextColor(t.Color.FgSecondary).Shrink(0)
+		components.Icon(c, remixicon.Code).Size(14, 14).TextColor(t.Color.FgSecondary).Shrink(0)
 		ui.Text(c, cmdLine).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary).Selectable().Grow(1).MinWidth(0)
-		if iconButton(c, remixicon.Copy, tr(c, "services.params.cmd_copy"), components.IconButtonCompact).Clicked() {
+		if outlineIconButton(c, remixicon.Copy, tr(c, "services.params.cmd_copy")).Shrink(0).Clicked() {
 			s.copySweepCommand(c, cmdLine)
 		}
 	})
 }
 
-func (s *viewState) renderSweepItemDetail(c *ui.Context, rec core.SweepRecord, item core.SweepItem, r *sweepResultState) {
+func (s *viewState) renderSweepItemDetail(c *ui.Context, rec core.SweepRecord, item core.SweepItem, r *sweepResultState, table *pageTableState) {
 	t := tokens(c)
 	isWin := strings.EqualFold(rec.Hardware.OS, "windows")
 	var summaryParts []string
@@ -79,9 +79,10 @@ func (s *viewState) renderSweepItemDetail(c *ui.Context, rec core.SweepRecord, i
 	logExpanded := r.expandedLog[item.Index]
 	saveOpen := r.saveItemIndex == item.Index
 
-	ui.Column(c.Key(fmt.Sprintf("sweep-detail-%s-%d", rec.ID, item.Index))).FillWidth().Gap(t.Density.Row).
+	detailEl := ui.Column(c.Key(fmt.Sprintf("sweep-detail-%s-%d", rec.ID, item.Index))).FillWidth().Gap(t.Density.Row).
 		Padding(t.Density.Row, t.Density.Stack).Radius(t.Radius.Inset).
-		Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).Children(func() {
+		Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle)
+	detailEl.Children(func() {
 		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 			ui.Row(c).Grow(1).MinWidth(180).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 				idxKind := stateNeutral
@@ -128,6 +129,7 @@ func (s *viewState) renderSweepItemDetail(c *ui.Context, rec core.SweepRecord, i
 								r.saveItemIndex = -1
 							} else {
 								r.saveItemIndex = item.Index
+								r.revealItemIndex = item.Index
 								r.saveNameDraft = sweepDefaultPresetName(rec.ID)
 								r.saveConfirmOverwrite = false
 								r.saveError = ""
@@ -185,6 +187,15 @@ func (s *viewState) renderSweepItemDetail(c *ui.Context, rec core.SweepRecord, i
 			s.renderSweepSavePresetForm(c, rec, item, r)
 		}
 	})
+	if r.revealItemIndex == item.Index {
+		detailEl.ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollNearest, Animation: &ui.Smooth})
+		if r.saveItemIndex == item.Index {
+			r.saveInputFocus.Focus(c)
+		} else if table != nil {
+			table.Focus(c)
+		}
+		r.revealItemIndex = -1
+	}
 }
 
 func (s *viewState) renderSweepSavePresetForm(c *ui.Context, rec core.SweepRecord, item core.SweepItem, r *sweepResultState) {
@@ -193,7 +204,13 @@ func (s *viewState) renderSweepSavePresetForm(c *ui.Context, rec core.SweepRecor
 		Padding(t.Density.Row, t.Density.Stack).Radius(t.Radius.Control).
 		Background(t.Color.Surface).Border(1, t.Color.BorderSubtle).Children(func() {
 		prevDraft := r.saveNameDraft
-		monoField(c, tr(c, "sweep.preset.name_label"), "", sweepDefaultPresetName(rec.ID), r.saveError, &r.saveNameDraft)
+		validatedField(c, validatedFieldOptions{
+			Label: tr(c, "sweep.preset.name_label"),
+			Error: r.saveError,
+			Input: func() {
+				studioTextBox(c, &r.saveNameDraft).FillWidth().Placeholder(sweepDefaultPresetName(rec.ID)).Bind(&r.saveInputFocus)
+			},
+		})
 		if r.saveNameDraft != prevDraft {
 			r.saveConfirmOverwrite = false
 			r.saveError = ""

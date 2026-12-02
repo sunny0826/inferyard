@@ -96,7 +96,7 @@
   "sweep.kpi.breakdown": "失败 {failed} · 已剔除 {excluded}",
   "sweep.kpi.breakdown_skipped": "失败 {failed} · 已剔除 {excluded} · 已跳过 {skipped}",
   "sweep.kpi.elapsed": "累计用时",
-  "sweep.kpi.progress": "完成进度",
+  "sweep.kpi.progress": "已完成配置",
   "sweep.kpi.speed_floor": "速度下限",
   "sweep.list.current_trial": "当前：{item}",
   "sweep.list.interrupted_group": "已中断的最佳配置批次",

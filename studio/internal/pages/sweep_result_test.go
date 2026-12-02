@@ -281,8 +281,8 @@ func TestSweepResultNavigationTableAndReadOnlyOfflineAccess(t *testing.T) {
 func TestSweepViewsSupportResponsiveColumnsAndLiveLocaleSwitch(t *testing.T) {
 	s := sweepLauncherState()
 	rec := sweepResultFixture()
-	reco := core.RecommendSweep(rec.Items, rec.SpeedFloorTPS)
-	rec.Recommendation = &reco
+	rec.State = core.SweepStateRunning
+	rec.Recommendation = nil
 	s.sweeps = []core.SweepRecord{rec}
 	s.openSweep(rec.ID)
 
@@ -294,25 +294,47 @@ func TestSweepViewsSupportResponsiveColumnsAndLiveLocaleSwitch(t *testing.T) {
 		}
 	}
 
-	// Result view and launcher switch cleanly between English and Simplified Chinese.
+	// Single Tester switches live between English and Simplified Chinese without rebuilding state.
+	ttRes := ui.NewTester(func(c *ui.Context) { s.sweepResultView(c) }, 1024, 960)
 	for _, loc := range []string{l10n.LanguageEn, l10n.LanguageZhHans} {
-		restore := l10n.SetTestLocale(loc)
-		ttRes := ui.NewTester(func(c *ui.Context) { s.sweepResultView(c) }, 1024, 960)
+		ttRes.SetLocale(loc)
 		ttRes.Frame()
-		if !ttRes.HasText(l10n.T(loc, "sweep.recommend.title")) || !ttRes.HasText(l10n.T(loc, "sweep.table.col.peak_memory")) {
-			restore()
-			t.Fatalf("locale %s result view missing localized recommendation or peak memory header", loc)
+		if !ttRes.HasText(l10n.T(loc, "sweep.kpi.progress")) || !ttRes.HasText(l10n.T(loc, "sweep.table.col.peak_memory")) {
+			t.Fatalf("locale %s result view missing localized KPI or peak memory table header", loc)
 		}
+	}
 
-		ttCfg := ui.NewTester(func(c *ui.Context) {
-			s.sweepModeSwitch(c)
-			s.sweepSelection(c)
-		}, 1024, 960)
+	ttCfg := ui.NewTester(func(c *ui.Context) {
+		s.sweepModeSwitch(c)
+		s.sweepSelection(c)
+	}, 1024, 960)
+	for _, loc := range []string{l10n.LanguageEn, l10n.LanguageZhHans} {
+		ttCfg.SetLocale(loc)
 		ttCfg.Frame()
 		if !ttCfg.HasText(l10n.T(loc, "sweep.section.axes")) {
-			restore()
 			t.Fatalf("locale %s launcher missing localized axes section", loc)
 		}
-		restore()
+	}
+
+	// focusSweepItem schedules a one-shot scroll/focus reveal and focuses preset input when saving.
+	doneRec := sweepResultFixture()
+	reco := core.RecommendSweep(doneRec.Items, doneRec.SpeedFloorTPS)
+	doneRec.Recommendation = &reco
+	s.sweeps = []core.SweepRecord{doneRec}
+	s.openSweep(doneRec.ID)
+	ttFocus := ui.NewTester(func(c *ui.Context) {
+		ui.Scroll(c).Fill().Children(func() { s.sweepResultView(c) })
+	}, 1024, 480)
+	ttFocus.Frame()
+	s.focusSweepItem(doneRec, doneRec.Items[0], true)
+	if s.sweepResultUI().revealItemIndex != 0 {
+		t.Fatalf("expected revealItemIndex = 0 before frame, got %d", s.sweepResultUI().revealItemIndex)
+	}
+	ttFocus.Frame()
+	if s.sweepResultUI().revealItemIndex != -1 {
+		t.Fatalf("expected revealItemIndex reset to -1 after frame, got %d", s.sweepResultUI().revealItemIndex)
+	}
+	if !ttFocus.Focused(l10n.TR("sweep.preset.name_label")) {
+		t.Fatal("focusSweepItem(..., true) did not focus preset name input")
 	}
 }

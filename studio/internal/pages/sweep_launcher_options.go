@@ -236,10 +236,6 @@ func sweepExcludeLabelFor(c *ui.Context, reason string) string {
 	return l10n.T(contextLocale(c), "sweep.exclude."+reason)
 }
 
-func sweepExcludeLabel(reason string) string {
-	return sweepExcludeLabelFor(nil, reason)
-}
-
 func sweepValueSummaryFor(c *ui.Context, field core.RunParamField, value string) string {
 	loc := contextLocale(c)
 	switch field {
@@ -258,8 +254,4 @@ func sweepValueSummaryFor(c *ui.Context, field core.RunParamField, value string)
 		return l10n.T(loc, "sweep.value."+value)
 	}
 	return fmt.Sprint(value)
-}
-
-func sweepValueSummary(field core.RunParamField, value string) string {
-	return sweepValueSummaryFor(nil, field, value)
 }

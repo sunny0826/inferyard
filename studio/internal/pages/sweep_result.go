@@ -44,13 +44,9 @@ func sweepStateLabelFor(c *ui.Context, state string) string {
 	return l10n.T(contextLocale(c), "sweep.state."+state)
 }
 
-func sweepStateLabel(state string) string { return sweepStateLabelFor(nil, state) }
-
 func sweepItemStatusLabelFor(c *ui.Context, status string) string {
 	return l10n.T(contextLocale(c), "sweep.item.status."+status)
 }
-
-func sweepItemStatusLabel(status string) string { return sweepItemStatusLabelFor(nil, status) }
 
 func sweepIsRecommendedItem(rec core.SweepRecord, index int) bool {
 	return rec.Recommendation != nil && rec.Recommendation.Index != nil && *rec.Recommendation.Index == index
@@ -333,6 +329,6 @@ func (s *viewState) renderSweepTable(
 		if table.Selected != nil && *table.Selected >= 0 && *table.Selected < len(items) {
 			sel = *table.Selected
 		}
-		s.renderSweepItemDetail(c, rec, items[sel], r)
+		s.renderSweepItemDetail(c, rec, items[sel], r, table)
 	})
 }
