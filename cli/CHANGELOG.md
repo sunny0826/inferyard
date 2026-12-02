@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.0.33
+
+- feat(studio,cli): polish multi-run batch report UI and complete preview E2E coverage (#356)
+- feat(studio): polish best config launcher and result page layout (#357)
+- feat(studio): polish reports page styling and add direct Best Config batch actions (#355)
+- fix(errors): unify CLI-Studio error contracts, bilingual catalogs, and recovery UI (#354)
+- feat: integrate cross-platform benchmark data and NInfer into starter recommendations (#353)
+
 ## 0.0.32
 
 - feat(studio): redesign model library as cards with homepage links and Remix Icons (#351)
