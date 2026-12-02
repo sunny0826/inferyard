@@ -113,8 +113,11 @@ func TestPreviewMultiServicesUsageProbeAndDiscovery(t *testing.T) {
 		t.Fatalf("expected only Preview-Model-Q4.gguf remaining, got %+v", s.activeManagedServices())
 	}
 
-	// Stop all remaining preview services cleanly.
-	p.dispatch(previewStopEngineThen{})
+	// Stop the remaining service via its UI stop button + confirmation dialog -> idle card appears.
+	click(t, tt, l10n.TR("services.card.action.stop"))
+	tt.Frame()
+	settleMotion(tt)
+	click(t, tt, l10n.TR("services.card.stop_confirm_action"))
 	p.advance(time.Second)
 	tt.Frame()
 	if len(s.activeManagedServices()) != 0 || !tt.HasText(l10n.TR("services.empty.title")) {
@@ -258,7 +261,7 @@ func TestPreviewServiceParamsDrawerPresetsPortConflictAndLocalDir(t *testing.T) 
 		t.Fatalf("expected engine_port_in_use error when requesting occupied port 48857, got %+v", s.failure)
 	}
 
-	// Verify local engine + directory model scene and LM Studio bind scene stay in memory.
+	// Verify local engine + directory model scene and LM Studio bind scene via real UI controls.
 	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.engines_local_and_dir")))
 	tt.Frame()
 	s = p.state
@@ -266,12 +269,14 @@ func TestPreviewServiceParamsDrawerPresetsPortConflictAndLocalDir(t *testing.T) 
 	if !tt.HasText(mlxLocal) {
 		t.Fatalf("missing local MLX engine %q in engines_local_and_dir: %v", mlxLocal, tt.Texts())
 	}
+	click(t, tt, l10n.TR("nav.benchmarks"))
 	s.engine, s.model = mlxLocal, "local-weights"
-	p.dispatch(previewStep(previewStartEngine))
+	tt.Frame()
+	click(t, tt, l10n.TR("dashboard.candidate.start"))
 	p.advance(2 * time.Second)
 	tt.Frame()
-	if s.engineState.State != "running" || s.engineState.Family != "mlx-lm" || s.engineState.ModelKind != "directory" {
-		t.Fatalf("expected local mlx-lm directory model running, got %+v", s.engineState)
+	if len(s.tasks) == 0 {
+		t.Fatalf("expected clicking Start Benchmark on local mlx-lm directory model to start task: engine=%+v", s.engineState)
 	}
 
 	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.engines_lmstudio_bind")))
@@ -280,15 +285,11 @@ func TestPreviewServiceParamsDrawerPresetsPortConflictAndLocalDir(t *testing.T) 
 	if !tt.HasText("LM Studio") || s.localPID != "4001" {
 		t.Fatalf("expected LM Studio discovery fixture in engines_lmstudio_bind: pid=%q texts=%v", s.localPID, tt.Texts())
 	}
-	p.dispatch(previewBenchmark{model: s.model, engine: s.engine, bundles: []string{"zh-core"}})
+	click(t, tt, l10n.TR("dashboard.candidate.start"))
 	p.advance(time.Second)
-	if s.localBindingTask != "" {
-		p.dispatch(previewLocalBinding{taskID: s.localBindingTask, pid: 4001, endpoint: s.localEndpoint})
-		p.advance(5 * time.Second)
-	}
 	tt.Frame()
 	if len(s.tasks) == 0 {
-		t.Fatalf("expected LM Studio bind benchmark to queue run task in memory: engine=%+v", s.engineState)
+		t.Fatalf("expected clicking Start Benchmark on LM Studio scene to queue run task: engine=%+v", s.engineState)
 	}
 
 	assertPreviewHomeClean(t, home)

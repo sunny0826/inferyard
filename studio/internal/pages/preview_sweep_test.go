@@ -4,6 +4,7 @@ package pages
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -14,7 +15,7 @@ import (
 func TestPreviewSweepScenesRenderAndStayInMemory(t *testing.T) {
 	home := isolatePreviewHome(t)
 	p := newPreviewSession(context.Background())
-	tt := previewTester(p, 1280, 1400)
+	tt := previewTester(p, 1280, 2200)
 
 	cases := []struct {
 		labelKey string
@@ -37,32 +38,38 @@ func TestPreviewSweepScenesRenderAndStayInMemory(t *testing.T) {
 		tt.Frame()
 	}
 
-	// Config scene primary action starts an in-memory running sweep.
+	// Config scene primary UI button starts an in-memory running sweep.
 	p.loadScene(previewSceneIndex(t, l10n.T(l10n.LanguageZhHans, "preview.scene.sweep_config")))
 	tt.Frame()
-	p.state.startSweep(false)
+	click(t, tt, l10n.TR("sweep.action.start"))
+	tt.Frame()
 	if p.state.openedSweepID() != "previewlive00001" {
-		t.Fatalf("preview startSweep did not open live batch, got %q", p.state.openedSweepID())
+		t.Fatalf("clicking Start Best Config did not open live batch, got %q", p.state.openedSweepID())
 	}
 
-	// Running scene cancel transitions batch to cancelled + skipped items in memory.
+	// Running scene header Cancel button transitions batch to cancelled + skipped items in memory.
 	p.loadScene(previewSceneIndex(t, l10n.T(l10n.LanguageZhHans, "preview.scene.sweep_running")))
+	tt.Frame()
 	runID := p.state.openedSweepID()
-	p.state.cancelSweep(runID)
+	click(t, tt, l10n.TR("sweep.action.cancel"))
+	tt.Frame()
 	if rec, ok := p.state.findSweepRecord(runID); !ok || rec.State != core.SweepStateCancelled {
-		t.Fatalf("preview cancelSweep did not cancel batch: ok=%v state=%q", ok, rec.State)
+		t.Fatalf("clicking Cancel Sweep did not cancel batch: ok=%v state=%q", ok, rec.State)
 	}
 
-	// Partial-failed scene continue transitions interrupted batch to running in memory.
+	// Partial-failed scene header Continue button transitions interrupted batch to running in memory.
 	p.loadScene(previewSceneIndex(t, l10n.T(l10n.LanguageZhHans, "preview.scene.sweep_partial_failed")))
+	tt.Frame()
 	partID := p.state.openedSweepID()
-	p.state.continueSweep(partID, false)
+	click(t, tt, l10n.TR("sweep.action.continue"))
+	tt.Frame()
 	if rec, ok := p.state.findSweepRecord(partID); !ok || rec.State != core.SweepStateRunning {
-		t.Fatalf("preview continueSweep did not resume batch: ok=%v state=%q", ok, rec.State)
+		t.Fatalf("clicking Continue Sweep did not resume batch: ok=%v state=%q", ok, rec.State)
 	}
 
-	// Completed scene: each done row opens its own matching report, command matches preset flags, and history matches all 3 runs.
+	// Completed scene: click each done row -> View Report -> Back, and save preset via UI controls.
 	p.loadScene(previewSceneIndex(t, l10n.T(l10n.LanguageZhHans, "preview.scene.sweep_completed")))
+	tt.Frame()
 	s := p.state
 	rec, ok := s.findSweepRecord(s.openedSweepID())
 	if !ok {
@@ -70,23 +77,31 @@ func TestPreviewSweepScenesRenderAndStayInMemory(t *testing.T) {
 	}
 	for i := range 3 {
 		it := rec.Items[i]
-		s.openSweepReport(rec.ID, it.ReportPath)
+		click(t, tt, fmt.Sprintf("#%d", it.Index+1))
+		tt.Frame()
+		click(t, tt, l10n.TR("sweep.action.view_report"))
 		tt.Frame()
 		if s.selected != "reports" || s.openedReport == nil || s.openedReport.index == nil || len(s.openedReport.index.Runs) != 1 {
-			t.Fatalf("item %d openSweepReport failed", i)
+			t.Fatalf("item %d View Report button failed", i)
 		}
 		if got := s.openedReport.index.Runs[0].Source.RunID; got != it.RunID {
 			t.Fatalf("item %d report RunID = %q, want %q", i, got, it.RunID)
 		}
-		s.openSweep(rec.ID)
+		click(t, tt, l10n.TR("sweep.action.back_result"))
+		tt.Frame()
 	}
 	cmdStr := strings.Join(rec.Items[0].Command, " ")
 	if !strings.Contains(cmdStr, "--n-gpu-layers -1") || !strings.Contains(cmdStr, "--threads 8") {
 		t.Fatalf("preview command missing base GPU/threads flags: %q", cmdStr)
 	}
-	saved, needConfirm, errMsg := s.saveSweepItemAsPreset(rec, rec.Items[0], sweepDefaultPresetName(rec.ID), false)
-	if !saved || needConfirm || errMsg != "" {
-		t.Fatalf("preview saveSweepItemAsPreset failed: saved=%v confirm=%v err=%q", saved, needConfirm, errMsg)
+	click(t, tt, "#1")
+	tt.Frame()
+	click(t, tt, l10n.TR("sweep.action.save_preset"))
+	tt.Frame()
+	click(t, tt, l10n.TR("sweep.preset.save_button"))
+	tt.Frame()
+	if !s.sweepPresetExists(rec.NodeID, rec.Items[0].Request.Model, rec.Items[0].Request.Engine, sweepDefaultPresetName(rec.ID)) {
+		t.Fatal("clicking Save Preset on completed sweep row did not save preset")
 	}
 	matchedHistory := 0
 	for _, hr := range s.historyRuns() {

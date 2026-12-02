@@ -143,8 +143,8 @@ func TestPreviewDownloadsPolystrataAndLibraryEdgeStates(t *testing.T) {
 	click(t, tt, l10n.TRf("downloads.error.copy_fix_cmd_label", "index", "0"))
 	p.advance(3 * time.Second)
 	tt.Frame()
-	// Retry failed PolyStrata task into workspace engines root -> completes and enables "Go Benchmark".
-	p.retryDownload("preview-polystrata-net-timeout")
+	// Click real Retry Install button on failed PolyStrata card -> completes and enables "Go Benchmark".
+	click(t, tt, l10n.TR("downloads.polystrata.retry_install"))
 	p.advance(4 * time.Second)
 	tt.Frame()
 	if len(s.registry.Engines) == 0 || len(s.registry.Models) == 0 {
