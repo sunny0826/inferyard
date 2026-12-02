@@ -159,6 +159,7 @@ func renderReportCard(
 			}
 			allDecode := reportSummaryAllDecode(report)
 			multiBackend := len(reportSummaryBackends(report)) > 1
+			cardMeta := newReportCardMeta(c, report)
 			rowRadius := concentricRadius(t.Radius.Inset, t.Density.Tight)
 			applyMaterial(c, ui.Column(c).FillWidth().Gap(0).Padding(t.Density.Tight, t.Density.Stack), materialSunken).Children(func() {
 				for i := range visibleCount {
@@ -182,7 +183,7 @@ func renderReportCard(
 							dotColor = t.Color.Active.Solid
 						}
 					}
-					rowLine := reportRunLineFor(c, report, run)
+					rowLine := reportRunLineWithMeta(c, cardMeta, run)
 					row := ui.Row(c.Key(fmt.Sprintf("%s-run-%d", cardKey, idx))).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
 						Padding(t.Density.Tight+1, t.Density.Tight).Radius(rowRadius)
 					if openRun != nil && totalRuns > 1 {
@@ -294,13 +295,10 @@ func reportSummaryAllDecode(report core.ReportSummary) bool {
 }
 
 func reportListRunSpeed(run core.ReportListRun, preferDecode bool) *float64 {
-	if preferDecode && run.DecodeTPS != nil {
+	if preferDecode {
 		return run.DecodeTPS
 	}
-	if run.ThroughputTPS != nil {
-		return run.ThroughputTPS
-	}
-	return run.DecodeTPS
+	return run.ThroughputTPS
 }
 
 func reportHeading(report core.ReportSummary) string {
@@ -350,24 +348,43 @@ func reportBundleLabel(report core.ReportSummary) string {
 	return ""
 }
 
+type reportCardMeta struct {
+	multi        bool
+	sharedBundle bool
+	multiContext bool
+	heading      string
+}
+
+func newReportCardMeta(c *ui.Context, report core.ReportSummary) reportCardMeta {
+	_, sharedBundle := reportSharedBundleLabel(report)
+	return reportCardMeta{
+		multi:        len(report.RunSummaries) > 1,
+		sharedBundle: sharedBundle,
+		multiContext: reportSummaryMultiContext(report),
+		heading:      reportHeadingFor(c, report),
+	}
+}
+
 func reportRunLine(report core.ReportSummary, run core.ReportListRun) string {
 	return reportRunLineFor(nil, report, run)
 }
 
 func reportRunLineFor(c *ui.Context, report core.ReportSummary, run core.ReportListRun) string {
-	multi := len(report.RunSummaries) > 1
-	_, sharedBundle := reportSharedBundleLabel(report)
+	return reportRunLineWithMeta(c, newReportCardMeta(c, report), run)
+}
+
+func reportRunLineWithMeta(c *ui.Context, meta reportCardMeta, run core.ReportListRun) string {
 	var prefixParts []string
-	if run.Model != "" && (multi || reportText(run.Model) != reportHeadingFor(c, report)) {
+	if run.Model != "" && (meta.multi || reportText(run.Model) != meta.heading) {
 		prefixParts = append(prefixParts, reportListRunTitle(run))
 	}
-	if multi && run.Engine != "" {
+	if meta.multi && run.Engine != "" {
 		prefixParts = append(prefixParts, run.Engine)
 	}
-	if multi && run.ContextSize != nil && *run.ContextSize > 0 && reportSummaryMultiContext(report) {
+	if meta.multi && run.ContextSize != nil && *run.ContextSize > 0 && meta.multiContext {
 		prefixParts = append(prefixParts, formatContextTokens(*run.ContextSize))
 	}
-	if multi && !sharedBundle && run.BundleLabel != "" {
+	if meta.multi && !meta.sharedBundle && run.BundleLabel != "" {
 		prefixParts = append(prefixParts, displayValue(run.BundleLabel))
 	}
 	prefix := ""

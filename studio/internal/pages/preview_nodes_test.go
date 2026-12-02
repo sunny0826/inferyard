@@ -74,6 +74,22 @@ func TestPreviewNodeScenesStayInMemory(t *testing.T) {
 	if tt.HasText("峰值工作集") || tt.HasText("峰值温度") || tt.HasText("TTFT") {
 		t.Fatalf("dead comparison rows rendered: %v", tt.Texts())
 	}
+
+	// Machine Configuration & Offline Snapshot drawer scene -> rename offline node in memory.
+	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.nodes_config_drawer")))
+	tt.Frame()
+	settleMotion(tt)
+	if !p.state.nodes.configOpen || p.state.nodes.configNodeID != previewCloudNodeID {
+		t.Fatalf("expected nodes_config_drawer open for %q, got open=%v id=%q", previewCloudNodeID, p.state.nodes.configOpen, p.state.nodes.configNodeID)
+	}
+	p.state.nodes.configNameDraft = "Cloud-A100-Renamed"
+	tt.Frame()
+	click(t, tt, l10n.TR("nodes.config.rename_save"))
+	tt.Frame()
+	if cloud, ok := p.state.findNode(previewCloudNodeID); !ok || cloud.Record.DisplayName != "Cloud-A100-Renamed" {
+		t.Fatalf("expected offline node renamed in memory, got %+v", cloud.Record)
+	}
+
 	assertPreviewHomeClean(t, home)
 }
 

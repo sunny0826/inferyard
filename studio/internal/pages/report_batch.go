@@ -133,7 +133,7 @@ func (r *reportViewState) batchOverviewView(c *ui.Context, facets reportBatchFac
 	trailing := func() {
 		studioTooltipGroup(c, ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Row).Shrink(0), func() {
 			inlineBadge(c, trf(c, "reports.list.run_count", "count", len(runs)), stateNeutral, badgeOptions{Size: sizeSM, Style: badgeSoft})
-			if !r.overviewCollapsed && len(runs) >= 3 {
+			if !r.overviewCollapsed {
 				sortAria := tr(c, "reports.batch.sort_aria")
 				currentSortLabel := batchSortOptionLabel(c, r.overviewSort)
 				sel := studioSelect(c.Key("report-batch-sort"), &r.overviewSort)

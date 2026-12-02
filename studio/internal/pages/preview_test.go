@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -158,69 +159,92 @@ func TestPreviewScenesAllLoadAndSaveSettingsPreservesProxy(t *testing.T) {
 }
 
 func TestPreviewSceneCoverageRegistry(t *testing.T) {
-	// Every scene in previewScenes must be explicitly mapped to an interactive E2E test suite
-	// (either Go ui.Tester preview_*_test.go or macOS native PreviewUITests.swift) so new scenes
-	// cannot silently ship with 1-frame render-only smoke checks.
-	interactiveSuites := map[string]string{
-		"preview.scene.task_preparation":          "PreviewUITests.swift:BenchmarkFromPreparationToReport",
-		"preview.scene.cli_outdated":              "preview_updates_notifs_test.go:TestPreviewUpdateLifecycleAndCLIOutdatedRecovery",
-		"preview.scene.task_ready":                "preview_test.go:TestPreviewOutOfBandActionsStayInMemory + PreviewUITests.swift",
-		"preview.scene.task_running":              "PreviewUITests.swift:BenchmarkFromPreparationToReport",
-		"preview.scene.speed_running":             "PreviewUITests.swift:ContextSpeedResultAndHistory",
-		"preview.scene.task_completed":            "preview_reports_test.go:TestPreviewReportMultiRunWorkflowStaysInMemory",
-		"preview.scene.task_failed":               "PreviewUITests.swift:ContextSpeedFailureMissingAndReadRetry",
-		"preview.scene.first_use_empty":           "PreviewUITests.swift:FirstUseWithoutLocalAssets",
-		"preview.scene.engines_local_and_dir":     "preview_services_test.go:TestPreviewServiceParamsDrawerPresetsPortConflictAndLocalDir",
-		"preview.scene.engines_lmstudio_bind":     "preview_services_test.go + PreviewUITests.swift:LMStudioBindingFailureKeepsCompletedScope",
-		"preview.scene.library_model_cards":       "model_cards_test.go",
-		"preview.scene.library_edge_states":       "preview_library_rec_test.go:TestPreviewDownloadsPolystrataAndLibraryEdgeStates",
-		"preview.scene.resources_dense_missing":   "PreviewUITests.swift:ResourceChartsAndSourceSelection",
-		"preview.scene.resources_cpu_sensors":     "PreviewUITests.swift:ResourceChartsAndSourceSelection",
-		"preview.scene.report_compare_multi":      "preview_reports_test.go + PreviewUITests.swift:BatchReportSelectorAndOverview",
-		"preview.scene.report_long_missing":       "preview_reports_test.go:TestPreviewReportSpecialtyScenesInteractive",
-		"preview.scene.report_svg_pelican":        "preview_reports_test.go:TestPreviewReportSpecialtyScenesInteractive",
-		"preview.scene.report_read_failed":        "preview_reports_test.go:TestPreviewReportSpecialtyScenesInteractive",
-		"preview.scene.speed_history_results":     "PreviewUITests.swift:ContextSpeedResultAndHistory",
-		"preview.scene.downloads_active_failed":   "preview_library_rec_test.go:TestPreviewDownloadsPolystrataAndLibraryEdgeStates",
-		"preview.scene.downloads_polystrata_setup": "preview_library_rec_test.go:TestPreviewDownloadsPolystrataAndLibraryEdgeStates",
-		"preview.scene.downloads_polystrata_model": "preview_library_rec_test.go:TestPreviewDownloadsPolystrataAndLibraryEdgeStates",
-		"preview.scene.rec_mac48_first_use":       "preview_library_rec_test.go:TestPreviewLibraryRecommendationsAcrossHardwareProfiles",
-		"preview.scene.rec_rtx5090_tiers":         "preview_library_rec_test.go:TestPreviewLibraryRecommendationsAcrossHardwareProfiles",
-		"preview.scene.rec_rtx4070_tight":         "preview_library_rec_test.go:TestPreviewLibraryRecommendationsAcrossHardwareProfiles",
-		"preview.scene.rec_existing_collapsed":    "preview_library_rec_test.go:TestPreviewLibraryRecommendationsAcrossHardwareProfiles",
-		"preview.scene.rec_cpu_fallback":          "preview_library_rec_test.go:TestPreviewLibraryRecommendationsAcrossHardwareProfiles",
-		"preview.scene.rec_blocked_disk":          "preview_library_rec_test.go:TestPreviewLibraryRecommendationsAcrossHardwareProfiles",
-		"preview.scene.service_exited":            "preview_services_test.go + PreviewUITests.swift:MultiServiceAndExitRecovery",
-		"preview.scene.services_multi":            "preview_services_test.go + PreviewUITests.swift:MultiServiceAndExitRecovery",
-		"preview.scene.service_params_drawer":     "preview_services_test.go:TestPreviewServiceParamsDrawerPresetsPortConflictAndLocalDir",
-		"preview.scene.service_orphaned":          "preview_services_test.go:TestPreviewServiceExitedAndOrphanRecovery",
-		"preview.scene.notifications_center":      "preview_updates_notifs_test.go + PreviewUITests.swift:UpdateAndNotifications",
-		"preview.scene.update_available":          "preview_updates_notifs_test.go + PreviewUITests.swift:UpdateAndNotifications",
-		"preview.scene.update_downloading":        "preview_updates_notifs_test.go:TestPreviewUpdateLifecycleAndCLIOutdatedRecovery",
-		"preview.scene.update_ready":              "preview_updates_notifs_test.go:TestPreviewUpdateLifecycleAndCLIOutdatedRecovery",
-		"preview.scene.update_error":              "preview_updates_notifs_test.go:TestPreviewUpdateLifecycleAndCLIOutdatedRecovery",
-		"preview.scene.design_system":             "preview_updates_notifs_test.go:TestPreviewNotificationsCenterAndDesignSystem",
-		"preview.scene.nodes_pairing":             "preview_nodes_test.go",
-		"preview.scene.nodes_pairing_install":     "preview_nodes_test.go",
-		"preview.scene.nodes_pairing_confirm":     "preview_nodes_test.go",
-		"preview.scene.nodes_remote_services":     "preview_nodes_test.go",
-		"preview.scene.nodes_remote_library":      "preview_nodes_test.go",
-		"preview.scene.nodes_config_drawer":       "preview_nodes_test.go",
-		"preview.scene.nodes_report_compare":      "preview_nodes_test.go",
-		"preview.scene.sweep_config":              "preview_sweep_test.go",
-		"preview.scene.sweep_running":             "preview_sweep_test.go",
-		"preview.scene.sweep_partial_failed":      "preview_sweep_test.go",
-		"preview.scene.sweep_completed":           "preview_sweep_test.go",
-		"preview.scene.sweep_combo_config":        "preview_sweep_combo_test.go",
-		"preview.scene.sweep_combo_round1":        "preview_sweep_combo_test.go",
-		"preview.scene.sweep_combo_round2":        "preview_sweep_combo_test.go",
-		"preview.scene.sweep_combo_recommended":   "preview_sweep_combo_test.go",
-		"preview.scene.sweep_combo_no_qualified":  "preview_sweep_combo_test.go",
-		"preview.scene.sweep_remote_paused":       "preview_sweep_combo_test.go",
+	// Every scene in previewScenes must map to a real test file and test function symbol,
+	// and that test file must explicitly reference the scene key or localized scene label
+	// (scene 0 is the default launch scene of PreviewUITests.swift).
+	type sceneOwner struct {
+		file   string
+		symbol string
 	}
+	swiftUI := filepath.Join("..", "..", "tests", "ui", "PreviewUITests.swift")
+	interactiveSuites := map[string]sceneOwner{
+		"preview.scene.task_preparation":           {swiftUI, "func benchmarkFromPreparationToReport("},
+		"preview.scene.cli_outdated":               {"preview_updates_notifs_test.go", "func TestPreviewUpdateLifecycleAndCLIOutdatedRecovery("},
+		"preview.scene.task_ready":                 {"preview_test.go", "func TestPreviewOutOfBandActionsStayInMemory("},
+		"preview.scene.task_running":               {"preview_benchmark_flow_test.go", "func TestPreviewBenchmarkRunningFailedSpeedAndResources("},
+		"preview.scene.speed_running":              {"preview_benchmark_flow_test.go", "func TestPreviewBenchmarkRunningFailedSpeedAndResources("},
+		"preview.scene.task_completed":             {"preview_reports_test.go", "func TestPreviewReportMultiRunWorkflowStaysInMemory("},
+		"preview.scene.task_failed":                {"preview_benchmark_flow_test.go", "func TestPreviewBenchmarkRunningFailedSpeedAndResources("},
+		"preview.scene.first_use_empty":            {swiftUI, "func firstUseWithoutLocalAssets("},
+		"preview.scene.engines_local_and_dir":      {"preview_services_test.go", "func TestPreviewServiceParamsDrawerPresetsPortConflictAndLocalDir("},
+		"preview.scene.engines_lmstudio_bind":      {"preview_services_test.go", "func TestPreviewServiceParamsDrawerPresetsPortConflictAndLocalDir("},
+		"preview.scene.library_model_cards":        {"model_cards_test.go", "func TestModelCardsRenderMetadataAndHomepageActions("},
+		"preview.scene.library_edge_states":        {"preview_library_rec_test.go", "func TestPreviewDownloadsPolystrataAndLibraryEdgeStates("},
+		"preview.scene.resources_dense_missing":    {swiftUI, "func resourceChartsAndSourceSelection("},
+		"preview.scene.resources_cpu_sensors":      {swiftUI, "func resourceChartsAndSourceSelection("},
+		"preview.scene.report_compare_multi":       {"preview_reports_test.go", "func TestPreviewReportMultiRunWorkflowStaysInMemory("},
+		"preview.scene.report_long_missing":        {"preview_reports_test.go", "func TestPreviewReportSpecialtyScenesInteractive("},
+		"preview.scene.report_svg_pelican":         {"preview_reports_test.go", "func TestPreviewReportSpecialtyScenesInteractive("},
+		"preview.scene.report_read_failed":         {"preview_reports_test.go", "func TestPreviewReportSpecialtyScenesInteractive("},
+		"preview.scene.speed_history_results":      {"preview_benchmark_flow_test.go", "func TestPreviewBenchmarkRunningFailedSpeedAndResources("},
+		"preview.scene.downloads_active_failed":    {"preview_library_rec_test.go", "func TestPreviewDownloadsPolystrataAndLibraryEdgeStates("},
+		"preview.scene.downloads_polystrata_setup": {"preview_library_rec_test.go", "func TestPreviewDownloadsPolystrataAndLibraryEdgeStates("},
+		"preview.scene.downloads_polystrata_model": {"preview_library_rec_test.go", "func TestPreviewDownloadsPolystrataAndLibraryEdgeStates("},
+		"preview.scene.rec_mac48_first_use":        {"preview_library_rec_test.go", "func TestPreviewLibraryRecommendationsAcrossHardwareProfiles("},
+		"preview.scene.rec_rtx5090_tiers":          {"preview_library_rec_test.go", "func TestPreviewLibraryRecommendationsAcrossHardwareProfiles("},
+		"preview.scene.rec_rtx4070_tight":          {"preview_library_rec_test.go", "func TestPreviewLibraryRecommendationsAcrossHardwareProfiles("},
+		"preview.scene.rec_existing_collapsed":     {"preview_library_rec_test.go", "func TestPreviewLibraryRecommendationsAcrossHardwareProfiles("},
+		"preview.scene.rec_cpu_fallback":           {"preview_library_rec_test.go", "func TestPreviewLibraryRecommendationsAcrossHardwareProfiles("},
+		"preview.scene.rec_blocked_disk":           {"preview_library_rec_test.go", "func TestPreviewLibraryRecommendationsAcrossHardwareProfiles("},
+		"preview.scene.service_exited":             {"preview_services_test.go", "func TestPreviewServiceExitedAndOrphanRecovery("},
+		"preview.scene.services_multi":             {"preview_services_test.go", "func TestPreviewMultiServicesUsageProbeAndDiscovery("},
+		"preview.scene.service_params_drawer":      {"preview_services_test.go", "func TestPreviewServiceParamsDrawerPresetsPortConflictAndLocalDir("},
+		"preview.scene.service_orphaned":           {"preview_services_test.go", "func TestPreviewServiceExitedAndOrphanRecovery("},
+		"preview.scene.notifications_center":       {"preview_updates_notifs_test.go", "func TestPreviewNotificationsCenterAndDesignSystem("},
+		"preview.scene.update_available":           {"preview_updates_notifs_test.go", "func TestPreviewUpdateLifecycleAndCLIOutdatedRecovery("},
+		"preview.scene.update_downloading":         {"preview_updates_notifs_test.go", "func TestPreviewUpdateLifecycleAndCLIOutdatedRecovery("},
+		"preview.scene.update_ready":               {"preview_updates_notifs_test.go", "func TestPreviewUpdateLifecycleAndCLIOutdatedRecovery("},
+		"preview.scene.update_error":               {"preview_updates_notifs_test.go", "func TestPreviewUpdateLifecycleAndCLIOutdatedRecovery("},
+		"preview.scene.design_system":              {"preview_updates_notifs_test.go", "func TestPreviewNotificationsCenterAndDesignSystem("},
+		"preview.scene.nodes_pairing":              {"preview_nodes_test.go", "func TestPreviewNodeScenesStayInMemory("},
+		"preview.scene.nodes_pairing_install":      {"preview_nodes_test.go", "func TestPreviewNodeScenesStayInMemory("},
+		"preview.scene.nodes_pairing_confirm":      {"preview_nodes_test.go", "func TestPreviewNodeScenesStayInMemory("},
+		"preview.scene.nodes_remote_services":      {"preview_nodes_test.go", "func TestPreviewNodeScenesStayInMemory("},
+		"preview.scene.nodes_remote_library":       {"preview_nodes_test.go", "func TestPreviewSwitcherPopoverManagementAndRemoteLibrary("},
+		"preview.scene.nodes_config_drawer":        {"preview_nodes_test.go", "func TestPreviewNodeScenesStayInMemory("},
+		"preview.scene.nodes_report_compare":       {"preview_nodes_test.go", "func TestPreviewNodeScenesStayInMemory("},
+		"preview.scene.sweep_config":               {"preview_sweep_test.go", "func TestPreviewSweepScenesRenderAndStayInMemory("},
+		"preview.scene.sweep_running":              {"preview_sweep_test.go", "func TestPreviewSweepScenesRenderAndStayInMemory("},
+		"preview.scene.sweep_partial_failed":       {"preview_sweep_test.go", "func TestPreviewSweepScenesRenderAndStayInMemory("},
+		"preview.scene.sweep_completed":            {"preview_sweep_test.go", "func TestPreviewSweepScenesRenderAndStayInMemory("},
+		"preview.scene.sweep_combo_config":         {"preview_sweep_combo_test.go", "func TestPreviewSweepComboScenesRenderRoundsAndRecommendation("},
+		"preview.scene.sweep_combo_round1":         {"preview_sweep_combo_test.go", "func TestPreviewSweepComboScenesRenderRoundsAndRecommendation("},
+		"preview.scene.sweep_combo_round2":         {"preview_sweep_combo_test.go", "func TestPreviewSweepComboScenesRenderRoundsAndRecommendation("},
+		"preview.scene.sweep_combo_recommended":    {"preview_sweep_combo_test.go", "func TestPreviewSweepComboScenesRenderRoundsAndRecommendation("},
+		"preview.scene.sweep_combo_no_qualified":   {"preview_sweep_combo_test.go", "func TestPreviewSweepComboScenesRenderRoundsAndRecommendation("},
+		"preview.scene.sweep_remote_paused":        {"preview_sweep_combo_test.go", "func TestPreviewSweepComboScenesRenderRoundsAndRecommendation("},
+	}
+	cache := map[string]string{}
 	for _, scene := range previewScenes {
-		if owner := interactiveSuites[scene.labelKey]; owner == "" {
+		owner, ok := interactiveSuites[scene.labelKey]
+		if !ok || owner.file == "" || owner.symbol == "" {
 			t.Fatalf("preview scene %q (%s) has no registered interactive E2E test suite", scene.labelKey, previewSceneZhLabel(scene.labelKey))
+		}
+		src, loaded := cache[owner.file]
+		if !loaded {
+			raw, err := os.ReadFile(owner.file)
+			if err != nil {
+				t.Fatalf("scene %q test file %q unreadable: %v", scene.labelKey, owner.file, err)
+			}
+			src = string(raw)
+			cache[owner.file] = src
+		}
+		if !strings.Contains(src, owner.symbol) {
+			t.Fatalf("scene %q registered symbol %q missing in %s", scene.labelKey, owner.symbol, owner.file)
+		}
+		zhLabel := previewSceneZhLabel(scene.labelKey)
+		if !strings.Contains(src, scene.labelKey) && !strings.Contains(src, zhLabel) {
+			t.Fatalf("scene %q (%s) is not referenced in registered test file %s", scene.labelKey, zhLabel, owner.file)
 		}
 	}
 	if len(interactiveSuites) != len(previewScenes) {

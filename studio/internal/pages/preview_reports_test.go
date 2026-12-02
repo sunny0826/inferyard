@@ -148,6 +148,17 @@ func TestPreviewReportMultiRunWorkflowStaysInMemory(t *testing.T) {
 	if s.openedReport == nil || len(s.openedReport.index.Runs) != 2 || !tt.HasText("批次运行总览") {
 		t.Fatalf("newly created multi-run report did not render batch overview: %+v", s.openedReport)
 	}
+	// 2-run batch must also render the sort control and support quality/speed sorting.
+	if !tt.HasText(l10n.TR("reports.batch.sort_default")) {
+		t.Fatalf("expected sort control on 2-run batch overview: %v", tt.Texts())
+	}
+	click(t, tt, l10n.TR("reports.batch.sort_default"))
+	tt.Frame()
+	click(t, tt, l10n.TR("reports.batch.sort_speed"))
+	tt.Frame()
+	if s.openedReport.overviewSort != batchOverviewSortSpeed {
+		t.Fatalf("expected 2-run batch overviewSort=speed, got %d", s.openedReport.overviewSort)
+	}
 
 	assertPreviewHomeClean(t, home)
 }
@@ -186,13 +197,21 @@ func TestPreviewReportSpecialtyScenesInteractive(t *testing.T) {
 		t.Fatalf("prev_page did not return to page 1: page=%d", p.state.openedReport.requestsPage)
 	}
 
-	// 3. Pelican animated SVG showcase scene.
+	// 3. Pelican animated SVG showcase scene -> expand SVG source fold interactively.
 	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.report_svg_pelican")))
 	tt.Frame()
 	for _, want := range []string{l10n.TR("reports.svg.title"), l10n.TR("reports.svg.source_fold"), "svg-pelican-01"} {
 		if !tt.HasText(want) {
 			t.Fatalf("missing %q in report_svg_pelican scene: %v", want, tt.Texts())
 		}
+	}
+	if strings.Contains(strings.Join(tt.Texts(), "\n"), "<svg") {
+		t.Fatal("SVG raw source should be collapsed before clicking source_fold")
+	}
+	click(t, tt, l10n.TR("reports.svg.source_fold"))
+	tt.Frame()
+	if !strings.Contains(strings.Join(tt.Texts(), "\n"), "<svg") {
+		t.Fatalf("clicking source_fold did not reveal raw <svg source: %v", tt.Texts())
 	}
 
 	assertPreviewHomeClean(t, home)

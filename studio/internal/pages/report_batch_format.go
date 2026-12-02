@@ -112,18 +112,15 @@ func reportRunSpeedValue(run core.ReportRun, preferDecode bool) *float64 {
 	if tp == nil {
 		return nil
 	}
-	if preferDecode && tp.DecodeTokensPerSecond != nil {
+	if preferDecode {
 		return tp.DecodeTokensPerSecond
 	}
-	if tp.OutputTokensPerSecond != nil {
-		return tp.OutputTokensPerSecond
-	}
-	return tp.DecodeTokensPerSecond
+	return tp.OutputTokensPerSecond
 }
 
 func reportRunQualityRatio(run core.ReportRun) (float64, bool) {
 	q := run.Dashboard.Quality
-	if q.Numerator == nil || q.Denominator == nil || *q.Denominator <= 0 {
+	if !q.Complete || q.Numerator == nil || q.Denominator == nil || *q.Denominator <= 0 {
 		return 0, false
 	}
 	return float64(*q.Numerator) / float64(*q.Denominator), true

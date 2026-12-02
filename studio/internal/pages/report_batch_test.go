@@ -206,3 +206,40 @@ func TestLegacyStudioReportBackfillsEngineFamilyAndContextFromInputs(t *testing.
 		t.Fatalf("expected backfilled context_size 16384, got %v", idx.Runs[0].ContextSize)
 	}
 }
+
+func TestBatchSortingStrictSpeedMetricAndIncompleteQuality(t *testing.T) {
+	// Run 0: OutputTokensPerSecond missing (nil), DecodeTokensPerSecond present (99.0).
+	// When batch uses Output Throughput (allDecodeSpeed == false), Run 0 must stay nil ("—")
+	// and sort AFTER Run 1 (OutputTokensPerSecond = 25.0), never mixing decode tok/s into output tok/s.
+	r0 := makeBatchReportRun("run-0", "m0", "llama-cpp", 8192, ptr(int64(90)), nil)
+	r0.Dashboard.Throughput.DecodeTokensPerSecond = ptr(99.0)
+	r1 := makeBatchReportRun("run-1", "m1", "mlx-lm", 8192, ptr(int64(90)), ptr(25.0))
+
+	facets := analyzeReportBatch([]core.ReportRun{r0, r1})
+	if facets.allDecodeSpeed {
+		t.Fatal("allDecodeSpeed must be false when r1 lacks DecodeTokensPerSecond")
+	}
+	if got := reportRunSpeedValue(r0, facets.allDecodeSpeed); got != nil {
+		t.Fatalf("expected nil output throughput for r0 without cross-metric decode fallback, got %v", *got)
+	}
+	bySpeed := orderedBatchRunIndices([]core.ReportRun{r0, r1}, batchOverviewSortSpeed, facets.allDecodeSpeed)
+	if bySpeed[0] != 1 || bySpeed[1] != 0 {
+		t.Fatalf("expected r1 (valid output tok/s) before r0 (missing output tok/s): %v", bySpeed)
+	}
+
+	// Incomplete partial run (1/1, Complete=false) must NOT rank as 100% ahead of completed 108/120 (90.0%).
+	partial := makeBatchReportRun("run-partial", "m-partial", "llama-cpp", 8192, ptr(int64(1)), ptr(30.0))
+	partial.Dashboard.Quality = core.ReportQuality{
+		StudioCounts: core.ReportCounts{Numerator: ptr(int64(1)), Denominator: ptr(int64(1)), Excluded: ptr(int64(0))},
+		Complete:     false,
+		Reason:       ptr("run_cancelled"),
+	}
+	complete := makeBatchReportRun("run-complete", "m-complete", "llama-cpp", 8192, ptr(int64(108)), ptr(30.0))
+	if _, ok := reportRunQualityRatio(partial); ok {
+		t.Fatal("incomplete run must not report a sortable pass-rate ratio")
+	}
+	byQuality := orderedBatchRunIndices([]core.ReportRun{partial, complete}, batchOverviewSortQuality, false)
+	if byQuality[0] != 1 || byQuality[1] != 0 {
+		t.Fatalf("expected completed 108/120 run before incomplete 1/1 partial run: %v", byQuality)
+	}
+}
