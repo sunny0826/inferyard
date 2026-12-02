@@ -194,13 +194,26 @@ func TestRemoteInstalledModelHomepageIsolation(t *testing.T) {
 	node.Downloads = []core.RemoteDownloadTask{
 		{
 			Kind:      "model",
+			State:     "done",
+			OutPath:   `C:\models\custom`,
+			SourceURL: "https://huggingface.co/acme/Remote-Custom-GGUF/resolve/main/Remote-Custom.gguf",
+		},
+		{
+			Kind:      "model",
+			State:     "done",
 			OutPath:   `C:\models\custom`,
 			SourceURL: "https://modelscope.cn/models/acme/Remote-Custom-GGUF/resolve/master/Remote-Custom.gguf",
+		},
+		{
+			Kind:      "model",
+			State:     "failed",
+			OutPath:   `C:\models\custom`,
+			SourceURL: "https://huggingface.co/acme/Failed-Retry/resolve/main/Remote-Custom.gguf",
 		},
 	}
 	repo, label, _ := s.remoteInstalledModelHomepage(node, winModel, "huggingface")
 	if repo != "https://modelscope.cn/models/acme/Remote-Custom-GGUF" || label != "ModelScope" {
-		t.Fatalf("expected remote node download fallback, got (%q, %q)", repo, label)
+		t.Fatalf("expected latest completed remote node download fallback, got (%q, %q)", repo, label)
 	}
 }
 

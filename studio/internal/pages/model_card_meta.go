@@ -164,8 +164,9 @@ func (s *viewState) remoteInstalledModelHomepage(node core.NodeSnapshot, m core.
 			return repo, modelSourceHostLabel(repo), nil
 		}
 	}
-	for _, task := range node.Downloads {
-		if task.Kind != "model" || !remoteModelAssetMatchesOutPath(m.Path, task.OutPath) {
+	for i := len(node.Downloads) - 1; i >= 0; i-- {
+		task := node.Downloads[i]
+		if task.Kind != "model" || task.State != "done" || !remoteModelAssetMatchesOutPath(m.Path, task.OutPath) {
 			continue
 		}
 		if repo := modelCatalogRepoURL(task.SourceURL); repo != "" {
