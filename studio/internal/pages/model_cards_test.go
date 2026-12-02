@@ -5,6 +5,7 @@ package pages
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
@@ -255,5 +256,36 @@ func TestSplitDownloadableCatalogModelsByPlatform(t *testing.T) {
 		if entry.Platform == "any" || entry.Platform == "windows-amd64" {
 			t.Fatalf("unexpected platform %q in otherPlatform list", entry.Platform)
 		}
+	}
+}
+
+func TestDownloadedModelCardTitleAndDropdownLabel(t *testing.T) {
+	p := newPreviewSession(context.Background())
+	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.task_preparation")))
+	tt := previewTester(p, 1280, 2400)
+	tt.Frame()
+
+	p.state.navigateTo("library", "")
+	p.state.libraryTab = libraryTabModels
+	tt.Frame()
+
+	entry, ok := core.CatalogEntryByID("model-qwen3-0.6b-q8")
+	if !ok {
+		t.Fatal("missing catalog entry model-qwen3-0.6b-q8")
+	}
+	p.startDownload(previewDownload{kind: "model", source: entry.URL})
+	p.advance(5 * time.Second)
+	tt.Frame()
+	if len(p.state.downloads) == 0 || p.state.downloads[0].State != "done" {
+		t.Fatalf("expected simulated download to finish, got %+v", p.state.downloads)
+	}
+
+	wantCardTitle := "Qwen3-0.6B-Q8_0 · Qwen3-0.6B-Q8_0.gguf"
+	if !tt.HasText(wantCardTitle) || !tt.HasText("GGUF") {
+		t.Fatalf("expected installed card title %q and GGUF badge, texts=%v", wantCardTitle, tt.Texts())
+	}
+	lastModel := p.state.registry.Models[len(p.state.registry.Models)-1]
+	if got := modelLabel(lastModel); got != wantCardTitle+" · GGUF" {
+		t.Fatalf("modelLabel = %q, want %q", got, wantCardTitle+" · GGUF")
 	}
 }

@@ -61,16 +61,20 @@ final class EnginesRealUITests: XCTestCase {
         click("模型库")
         expectText("已安装的模型", timeout: 25)
         if enabled.contains("llama-cpp") {
-            expectText("SmolLM2-135M-Instruct-Q4_K_M.gguf · GGUF", timeout: 20)
+            expectText("SmolLM2-135M-Instruct-Q4_K_M.gguf", timeout: 20)
+            expectText("GGUF")
         }
         if enabled.contains("mlx-lm") {
-            expectText("smollm2-mlx · 目录模型", timeout: 20)
+            expectText("smollm2-mlx", timeout: 20)
+            expectText("目录模型")
         }
         if enabled.contains("vllm") {
-            expectText("smollm2-hf · 目录模型", timeout: 20)
+            expectText("smollm2-hf", timeout: 20)
+            expectText("目录模型")
         }
         if enabled.contains("polystrata") && !polystrataModel.isEmpty {
-            expectText("\(polystrataModel) · PolyStrata", timeout: 20)
+            expectText(polystrataModel, timeout: 20)
+            expectText("PolyStrata")
         }
 
         clickSectionSwitch("引擎", timeout: 10)
@@ -158,10 +162,10 @@ final class EnginesRealUITests: XCTestCase {
         }
 
         // 3. Benchmarks: run real zh-svg-pelican benchmark and verify studio.json report view.
-        if enabled.contains("mlx-lm") {
-            verifyBenchmarkRun(enginePrefix: "mlx-lm · ", excludedEngine: "mlx-lm · 0.31.1", modelOption: "smollm2-mlx · 目录模型", timeout: 300)
-        } else if enabled.contains("llama-cpp") {
+        if enabled.contains("llama-cpp") {
             verifyBenchmarkRun(enginePrefix: "llama-cpp-prism-", excludedEngine: "llama-prism-b10743 · llama-server", modelOption: "SmolLM2-135M-Instruct-Q4_K_M.gguf · GGUF", timeout: 300)
+        } else if enabled.contains("mlx-lm") {
+            verifyBenchmarkRun(enginePrefix: "mlx-lm · ", excludedEngine: "mlx-lm · 0.31.1", modelOption: "smollm2-mlx · 目录模型", timeout: 300)
         } else if enabled.contains("vllm") {
             verifyBenchmarkRun(enginePrefix: "vLLM · ", excludedEngine: "vLLM · 0.31.0+cpu", modelOption: "smollm2-hf · 目录模型", timeout: 420)
         } else if enabled.contains("polystrata") && !polystrataModel.isEmpty {

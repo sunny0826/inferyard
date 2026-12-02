@@ -85,6 +85,10 @@ def _community_plan(monkeypatch, tmp_path: Path, libs: list[str], system: str) -
     monkeypatch.setattr(serve_plan.platform, "system", lambda: system)
     monkeypatch.setattr(device_preflight, "nvidia_snapshot", lambda: {"status": "observed"})
     monkeypatch.setattr(device_gpu, "amd_linux_snapshot", lambda: {"status": "unavailable"})
+    monkeypatch.setattr(
+        "inferyard.config.local_engines.candidate_batch.darwin_confirmed_no_metal",
+        lambda: False,
+    )
     req = SimpleNamespace(
         model_path=model, engine_path=exe, runtime_receipt=None, installation=None,
         context_size=2048, port=48857, out=tmp_path / "out",
@@ -124,6 +128,34 @@ def test_prism_offload_check_accepts_auto_and_all_only_for_gpu_backends():
 def test_community_serve_plan_keeps_metal_layers_pinned(monkeypatch, tmp_path: Path):
     libs = ["libggml-base.dylib", "libggml-metal.dylib"]
     assert _community_plan(monkeypatch, tmp_path, libs, "Darwin") == "99"
+
+
+def test_darwin_virtualized_vm_without_metal_falls_back_to_cpu(monkeypatch, tmp_path: Path):
+    import json
+
+    from inferyard.config.local_engines import launch
+    from inferyard.platforms import device_macos
+
+    eng_dir = tmp_path / "llama-mac"
+    eng_dir.mkdir()
+    exe = eng_dir / "llama-server"
+    exe.write_bytes(b"\xcf\xfa\xed\xfe")
+    (eng_dir / "libggml-metal.dylib").write_bytes(b"dylib")
+
+    vm_profiler = json.dumps(
+        {"SPDisplaysDataType": [{"sppci_model": "Apple Paravirtual device"}]}
+    )
+    monkeypatch.setattr(launch.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(
+        device_macos,
+        "query",
+        lambda args, **_kw: ("1", None)
+        if "hw.optional.arm64" in args
+        else (vm_profiler, None),
+    )
+
+    assert default_llama_cpp_backend(exe, "Darwin") == "cpu"
+    assert _infer_llama_cpp_backend(["-ngl", "99"], "Darwin", exe) == "cpu"
 
 
 def test_standalone_startup_uses_auto_only_for_discrete_gpus(monkeypatch):

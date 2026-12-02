@@ -9,9 +9,7 @@ from inferyard.platforms.local_engines.startup import normalize_legacy_startup_a
 from inferyard.provisioning.preparation_io import PreparationError
 
 
-def _vllm_confirmed_no_accelerator() -> bool:
-    import platform
-
+def darwin_confirmed_no_metal() -> bool:
     if platform.system() != "Darwin":
         return False
     from inferyard.contracts.validation import strict_json_loads
@@ -43,7 +41,10 @@ def _vllm_confirmed_no_accelerator() -> bool:
     if not isinstance(data, dict) or not isinstance(data.get("SPDisplaysDataType"), list):
         return False
     gpu = displays(raw, unified_memory=True)
-    return not any(d.get("metal_supported") is True for d in gpu.get("devices", ()))
+    return not any(
+        d.get("metal_supported") is True and str(d.get("name") or "").startswith("Apple")
+        for d in gpu.get("devices", ())
+    )
 
 
 def startup(
@@ -144,7 +145,7 @@ def startup(
         args = ["--model", str(model), "--max-model-len", str(context)]
     elif family == "vllm":
         use_eager = backend == "cpu" or (
-            standalone and backend is None and _vllm_confirmed_no_accelerator()
+            standalone and backend is None and darwin_confirmed_no_metal()
         )
         prefix = ["-m", "vllm.entrypoints.openai.api_server"]
         args = [

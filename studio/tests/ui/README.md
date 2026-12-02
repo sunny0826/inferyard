@@ -54,8 +54,8 @@ mise run test:studio-ui:engines:ci  # Lightweight CI tier: llama-cpp, mlx-lm, vl
 
 | Engine Family | Staged Baseline | One-Click Upgrade Path | Smallest Verification Model | UI Execution Path |
 | --- | --- | --- | --- | --- |
-| `llama-cpp` | `prism-b10743-adfffbe` | Direct archive download + replaced binary cleanup | `SmolLM2-135M-Instruct-Q4_K_M.gguf` (~101 MiB) | **Services** (`/v1/chat/completions` HTTP 200) |
-| `mlx-lm` | `0.31.1` (managed venv) | In-place `uv pip install --upgrade` (`EngineUpdateActionVenv`) | `mlx-community/SmolLM2-135M-Instruct-8bit` (~141 MiB) | **Services** (`/v1/chat/completions` HTTP 200) + **Benchmarks** (`zh-svg-pelican` -> `studio.json`) |
+| `llama-cpp` | `prism-b10743-adfffbe` | Direct archive download + replaced binary cleanup | `SmolLM2-135M-Instruct-Q4_K_M.gguf` (~101 MiB) | **Services** (`/v1/chat/completions` HTTP 200) + **Benchmarks** (`zh-svg-pelican` -> `studio.json`) |
+| `mlx-lm` | `0.31.1` (managed venv) | In-place `uv pip install --upgrade` (`EngineUpdateActionVenv`) | `mlx-community/SmolLM2-135M-Instruct-8bit` (~141 MiB) | **Services** (`/v1/chat/completions` HTTP 200) |
 | `vllm` | `0.31.0+cpu` + `vllm-metal 0.31.0` | Paired macOS arm64 GitHub Release wheels (`EngineUpdateActionVenv`) | `HuggingFaceTB/SmolLM2-135M-Instruct` (~260 MiB) | **Services** (`/v1/chat/completions` HTTP 200) |
 | `polystrata` | Local install downgraded to `v0.2.20-poly.4` | Managed 4-stage `prepare-polystrata` reusing CoW `polystrata-data` | Smallest existing local Strata Pack (`strata-*.json`) | **Services** (`/v1/chat/completions` HTTP 200) |
 

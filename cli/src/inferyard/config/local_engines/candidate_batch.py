@@ -21,7 +21,7 @@ from inferyard.provisioning.preparation_io import (
 )
 from inferyard.provisioning.runtime_verification import verify_receipt
 
-from .launch import description as launch_description
+from .launch import darwin_confirmed_no_metal, description as launch_description
 
 
 def _read_dir_template(directory: Path) -> bytes | None:
@@ -93,7 +93,11 @@ def _llama_cpp_bundled_backends(exe_path: Path | None, system: str) -> set[str] 
 def default_llama_cpp_backend(exe_path: Path | None, system: str) -> str:
     bundled = _llama_cpp_bundled_backends(exe_path, system)
     if system == "Darwin":
-        return "cpu" if bundled is not None and "metal" not in bundled else "metal"
+        if bundled is not None and "metal" not in bundled:
+            return "cpu"
+        if exe_path is not None and darwin_confirmed_no_metal():
+            return "cpu"
+        return "metal"
     from inferyard.platforms.device_gpu import amd_linux_snapshot, amd_windows_snapshot
     from inferyard.platforms.device_preflight import nvidia_snapshot
 
