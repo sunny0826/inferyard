@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/l10n"
 )
@@ -25,7 +26,9 @@ type sweepResultState struct {
 	staleIDs                map[string]bool
 	expandedCmd             map[int]bool
 	expandedLog             map[int]bool
+	revealItemIndex         int
 	saveItemIndex           int
+	saveInputFocus          ui.Handle
 	saveNameDraft           string
 	saveConfirmOverwrite    bool
 	saveError               string
@@ -39,9 +42,10 @@ type sweepResultState struct {
 func (s *viewState) sweepResultUI() *sweepResultState {
 	if s.sweepResult == nil {
 		s.sweepResult = &sweepResultState{
-			expandedCmd:   map[int]bool{},
-			expandedLog:   map[int]bool{},
-			saveItemIndex: -1,
+			expandedCmd:     map[int]bool{},
+			expandedLog:     map[int]bool{},
+			revealItemIndex: -1,
+			saveItemIndex:   -1,
 		}
 	}
 	if s.sweepResult.expandedCmd == nil {
@@ -77,6 +81,7 @@ func (s *viewState) openSweep(id string) {
 		r.table, r.table2 = pageTableState{}, pageTableState{}
 		r.expandedCmd = map[int]bool{}
 		r.expandedLog = map[int]bool{}
+		r.revealItemIndex = -1
 		r.saveItemIndex = -1
 		r.saveNameDraft = ""
 		r.saveConfirmOverwrite = false
