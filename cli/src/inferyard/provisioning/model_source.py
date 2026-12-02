@@ -124,7 +124,7 @@ def parse_source(url):
         if any(not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", p) for p in (owner, repo)):
             raise ValueError
         path = "/".join(decoded[4:])
-        if not path.endswith(".gguf"):
+        if not path.endswith((".gguf", ".ninfer")):
             raise ValueError
         return ModelSource(PLATFORMS[host], f"{owner}/{repo}", parts[4].lower(), path)
     except ValueError, UnicodeError:

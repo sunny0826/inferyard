@@ -119,6 +119,23 @@ def startup(
             served_model,
             *network,
         ], cwd
+    if family == "ninfer":
+        if not standalone:
+            raise PreparationError("local_engine_family_unsupported")
+        from inferyard.platforms.ninfer_metadata import inspect_ninfer_file
+
+        has_mtp = bool(inspect_ninfer_file(model).get("has_mtp"))
+        return [
+            str(model),
+            "--max-context",
+            str(context),
+            "--model-id",
+            served_model,
+            "--kv-dtype",
+            "int8",
+            *(["--spec", "mtp", "--draft-tokens", "4", "--adaptive-mtp"] if has_mtp else []),
+            *network,
+        ], cwd
     if family == "mlx-lm":
         if standalone:
             return ["-m", "mlx_lm.server", "--model", str(model), *network], cwd

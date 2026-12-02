@@ -17,7 +17,7 @@ func (s *Service) deleteManagedLocalInstallationEngine(name string, eng EngineAs
 	if eng.Family == "polystrata" {
 		return s.deleteManagedPolystrataEngine(name, eng, expectedTarget, expectedFP)
 	}
-	if eng.InstallMode == managedEngineVenvInstallMode {
+	if eng.InstallMode == managedEngineVenvInstallMode || (eng.InstallMode == "binary" && eng.Family == "ninfer") {
 		return s.deleteManagedVenvEngine(eng, expectedTarget, expectedFP)
 	}
 	return errAssetNotDeletable()
@@ -88,7 +88,8 @@ func managedVenvInstallDir(rawInstPath, canonInstPath, wsEnginesRoot string, res
 		return "", empty, false
 	}
 	receipt, ok := readManagedEngineReceipt(installDir)
-	if !ok || receipt.InstallMode != managedEngineVenvInstallMode || receipt.Version == "" {
+	isManagedInstall := receipt.InstallMode == managedEngineVenvInstallMode || (receipt.InstallMode == "binary" && receipt.Family == "ninfer")
+	if !ok || !isManagedInstall || receipt.Version == "" {
 		return "", empty, false
 	}
 	raw, err := installationBytes(canonInstPath)

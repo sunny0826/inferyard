@@ -188,7 +188,7 @@ func parseScannedModel(raw json.RawMessage) (ScannedModel, error) {
 	if json.Unmarshal(raw, &m) != nil {
 		return ScannedModel{}, invalid
 	}
-	if strings.TrimSpace(m.Path) == "" || (m.Format != "gguf" && m.Format != "directory") {
+	if strings.TrimSpace(m.Path) == "" || (m.Format != "gguf" && m.Format != "ninfer" && m.Format != "directory") {
 		return ScannedModel{}, invalid
 	}
 	if nameRaw, hasName := obj["name"]; hasName && (bytes.Equal(bytes.TrimSpace(nameRaw), []byte("null")) || strings.TrimSpace(m.Name) == "") {

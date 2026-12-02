@@ -57,8 +57,11 @@ func SuggestDownloadSlug(kind, sourceURL string) string {
 	}
 	lower := strings.ToLower(base)
 	if kind == "model" {
-		if strings.HasSuffix(lower, ".gguf") {
-			base = base[:len(base)-5]
+		for _, ext := range []string{".gguf", ".ninfer"} {
+			if strings.HasSuffix(lower, ext) {
+				base = base[:len(base)-len(ext)]
+				break
+			}
 		}
 	} else {
 		for _, ext := range []string{".tar.gz", ".tgz", ".zip", ".exe"} {

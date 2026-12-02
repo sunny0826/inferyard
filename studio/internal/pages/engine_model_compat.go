@@ -9,17 +9,19 @@ import (
 
 func compatibleBenchmarkEngine(model core.ModelAsset, eng core.EngineAsset) bool {
 	if core.IsPrismOnlyGGUF(model) {
-		return model.Format != "directory" && model.Format != "strata_pack" &&
+		return model.Format != "directory" && model.Format != "strata_pack" && model.Format != "ninfer" &&
 			(eng.Family == "" || eng.Family == "llama-cpp") && !core.IsNonPrismLlamaEngine(eng)
 	}
 	if eng.Kind != "local_installation" && eng.Family == "" {
-		return model.Format != "directory" && model.Format != "strata_pack"
+		return model.Format != "directory" && model.Format != "strata_pack" && model.Format != "ninfer"
 	}
 	switch eng.Family {
 	case "lmstudio":
-		return model.Format != "directory" && model.Format != "strata_pack"
+		return model.Format != "directory" && model.Format != "strata_pack" && model.Format != "ninfer"
 	case "", "llama-cpp":
-		return model.Format != "directory" && model.Format != "strata_pack"
+		return model.Format != "directory" && model.Format != "strata_pack" && model.Format != "ninfer"
+	case "ninfer":
+		return false
 	default:
 		return core.CompatibleStandaloneEngine(model, eng)
 	}

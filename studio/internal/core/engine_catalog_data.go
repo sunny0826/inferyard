@@ -13,6 +13,7 @@ func DefaultEngineCatalog() *EngineCatalogRegistry {
 		prismLlamaCppProvider(),
 		mlxLMProvider(),
 		vllmProvider(),
+		ninferProvider(),
 		lmStudioProvider(),
 	)
 }

@@ -94,6 +94,8 @@ def _infer_family_from_binary_ref(raw: Any) -> str:
     name = PureWindowsPath(raw.strip()).name.lower()
     if name.startswith("llama-server"):
         return "llama-cpp"
+    if name.startswith("ninfer-"):
+        return "ninfer"
     return ""
 
 

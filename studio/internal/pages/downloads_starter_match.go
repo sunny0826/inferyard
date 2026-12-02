@@ -58,11 +58,9 @@ func strataAssetConflictsWithSize(asset core.ModelAsset, wantSize string) bool {
 }
 
 func (s *viewState) isStarterEngineInstalled(opt starterOption) bool {
-	if opt.Engine == "polystrata" {
-		return s.isEngineFamilyInstalled("polystrata")
-	}
-	if opt.Engine == "mlx-lm" {
-		return s.isEngineFamilyInstalled("mlx-lm")
+	switch opt.Engine {
+	case "polystrata", "mlx-lm", "vllm", "ninfer":
+		return s.isEngineFamilyInstalled(opt.Engine)
 	}
 	wantBackend := strings.ToLower(strings.TrimSpace(opt.Backend))
 	modelHay := strings.ToLower(opt.ModelID + " " + opt.ModelTitle)
@@ -159,7 +157,7 @@ func (s *viewState) isStarterModelInstalled(opt starterOption) bool {
 	if s.isModelEntryDownloaded(entry) {
 		return true
 	}
-	if opt.Engine == "mlx-lm" {
+	if opt.ModelFormat == "directory" || opt.Engine == "mlx-lm" || opt.Engine == "vllm" {
 		if u, err := url.Parse(strings.TrimSpace(entry.URL)); err == nil {
 			parts := strings.Split(strings.Trim(u.Path, "/"), "/")
 			if len(parts) >= 2 {
@@ -179,8 +177,9 @@ func (s *viewState) isStarterModelInstalled(opt starterOption) bool {
 	wantFile := ""
 	if u, err := url.Parse(strings.TrimSpace(entry.URL)); err == nil {
 		base := strings.TrimSpace(path.Base(u.Path))
-		if strings.HasSuffix(strings.ToLower(base), ".gguf") {
-			wantFile = strings.ToLower(base)
+		lowBase := strings.ToLower(base)
+		if strings.HasSuffix(lowBase, ".gguf") || strings.HasSuffix(lowBase, ".ninfer") {
+			wantFile = lowBase
 		}
 	}
 	if wantFile == "" {
@@ -217,7 +216,7 @@ func (s *viewState) starterManagedVenvTarget(familyID string) (core.EngineFamily
 	return fam, rel, build, true
 }
 
-func (s *viewState) startStarterMlxOption(opt starterOption, navigateToDownloads bool) {
+func (s *viewState) startStarterManagedVenvOption(opt starterOption, navigateToDownloads bool) {
 	st := s.ensureDownloadsUI()
 	engineInstalled := s.isStarterEngineInstalled(opt)
 	modelInstalled := s.isStarterModelInstalled(opt)
@@ -229,7 +228,7 @@ func (s *viewState) startStarterMlxOption(opt starterOption, navigateToDownloads
 		s.selected = "library"
 	}
 	if !engineInstalled {
-		if fam, rel, build, ok := s.starterManagedVenvTarget("mlx-lm"); ok {
+		if fam, rel, build, ok := s.starterManagedVenvTarget(opt.Engine); ok {
 			s.acquireManagedEngine(fam, rel, build)
 		}
 	}
@@ -238,4 +237,125 @@ func (s *viewState) startStarterMlxOption(opt starterOption, navigateToDownloads
 			s.acquireModelSource(modelURL, "")
 		}
 	}
+}
+
+func starterLlamaCppEngineURL(hostPlatform, backend string) string {
+	var id string
+	switch hostPlatform {
+	case "windows/amd64":
+		if backend == "cuda" {
+			id = "engine-windows-cuda-x64"
+		} else {
+			id = "engine-windows-x64"
+		}
+	case "linux/amd64":
+		if backend == "cuda" {
+			id = "engine-linux-cuda-x64"
+		} else {
+			id = "engine-linux-x64"
+		}
+	case "darwin/arm64":
+		id = "engine-macos-arm64"
+	case "darwin/amd64":
+		id = "engine-macos-x64"
+	default:
+		return ""
+	}
+	if entry, ok := core.CatalogEntryByID(id); ok && entry.Downloadable() {
+		return entry.URL
+	}
+	return ""
+}
+
+func starterNinferEngineIDForGPU(gpu *core.StarterRecommendationGPU) string {
+	if gpu == nil {
+		return ""
+	}
+	cc := strings.TrimSpace(gpu.ComputeCap)
+	name := strings.ToLower(strings.TrimSpace(gpu.Name))
+	switch {
+	case strings.HasPrefix(cc, "12.") || strings.Contains(name, "rtx 50"):
+		return "engine-ninfer-win-cuda-rtx50-x64"
+	case cc == "8.9" || strings.Contains(name, "rtx 40") || strings.Contains(name, "l40") || strings.Contains(name, " l4"):
+		return "engine-ninfer-win-cuda-rtx40-x64"
+	case cc == "8.6" || cc == "8.0" || strings.Contains(name, "rtx 30") || strings.Contains(name, "a10"):
+		return "engine-ninfer-win-cuda-rtx30-x64"
+	case cc == "7.5" || strings.Contains(name, "rtx 20") || strings.Contains(name, "gtx 16") || strings.Contains(name, "t4"):
+		return "engine-ninfer-win-cuda-rtx20-x64"
+	default:
+		return ""
+	}
+}
+
+func starterDirectEngineURL(rec core.StarterRecommendation, hostPlatform string, opt starterOption) string {
+	if opt.Engine == "ninfer" {
+		if hostPlatform != "windows/amd64" {
+			return ""
+		}
+		if id := starterNinferEngineIDForGPU(rec.GPU); id != "" {
+			if entry, ok := core.CatalogEntryByID(id); ok && entry.Downloadable() {
+				return entry.URL
+			}
+		}
+		return ""
+	}
+	return starterLlamaCppEngineURL(hostPlatform, opt.Backend)
+}
+
+func starterDirectDrawerTarget(reg *core.EngineCatalogRegistry, hostPlatform string, opt starterOption) (string, string, string) {
+	famID := "llama-cpp"
+	if opt.Engine == "ninfer" {
+		famID = "ninfer"
+	}
+	if reg == nil {
+		return famID, "", ""
+	}
+	fam, ok := reg.FamilyByID(famID)
+	if !ok {
+		return famID, "", ""
+	}
+	releases := fam.ReleasesForPlatform(hostPlatform, false)
+	if len(releases) == 0 {
+		return famID, "", ""
+	}
+	wantBackend := strings.ToLower(strings.TrimSpace(opt.Backend))
+	if wantBackend != "" {
+		for _, rel := range releases {
+			for _, b := range rel.BuildsForPlatform(hostPlatform) {
+				if strings.Contains(strings.ToLower(b.Variant), wantBackend) {
+					return famID, rel.ID, b.ID
+				}
+			}
+		}
+	}
+	firstBuilds := releases[0].BuildsForPlatform(hostPlatform)
+	if len(firstBuilds) > 0 {
+		return famID, releases[0].ID, firstBuilds[0].ID
+	}
+	return famID, releases[0].ID, ""
+}
+
+func starterModelURLForOption(opt starterOption, modelSource string) string {
+	if entry, ok := core.CatalogEntryByID(opt.ModelID); ok {
+		if modelSource == "modelscope" && entry.MirrorURL != "" {
+			return entry.MirrorURL
+		}
+		if entry.URL != "" {
+			return entry.URL
+		}
+	}
+	modelURL := core.DefaultModelURL()
+	if modelSource == "modelscope" {
+		if entry, ok := core.CatalogEntryByURL(modelURL); ok && entry.MirrorURL != "" {
+			return entry.MirrorURL
+		}
+	}
+	return modelURL
+}
+
+func starterOptionHasModelScopeMirror(opt starterOption) bool {
+	if entry, ok := core.CatalogEntryByID(opt.ModelID); ok {
+		return entry.MirrorURL != ""
+	}
+	return false
 }

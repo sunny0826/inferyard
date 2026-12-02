@@ -28,7 +28,7 @@ def _normalized_platform() -> tuple[str, str]:
 
 
 def check_family_platform(family: str | None) -> tuple[str, str]:
-    if family in ("polystrata", "llama-cpp"):
+    if family in ("polystrata", "llama-cpp", "ninfer"):
         current = _normalized_platform()
         if current not in (("Darwin", "arm64"), ("Linux", "x64"), ("Windows", "x64")):
             raise PreflightError("local_engine_platform_unsupported")

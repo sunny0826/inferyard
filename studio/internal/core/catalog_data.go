@@ -131,5 +131,33 @@ func catalogEngineEntries() []CatalogEntry {
 			Revision: "v0.2.20-poly.5", Platform: "any",
 			Reason: l10n.TR("core.catalog.reason.polystrata_managed"),
 		},
+		{
+			ID: "engine-ninfer-win-cuda-rtx40-x64", Kind: CatalogEngine, Title: "NInfer 0.19.ninfer1 · RTX 40 (CUDA 13.2)",
+			Family: "ninfer", URL: "https://github.com/kvmem/kvmem/releases/download/v0.19.1/kvmem-v0.19.1-windows-x64-nvidia-40-unified.zip",
+			Bytes: 1163191191, SHA256: "9af7f0e7c51a77c452b66e176d9ae50a7a5c13f1bafc3dd242fb86395a796ecd",
+			Revision: "0.19.ninfer1", Platform: "windows/amd64",
+			Note: l10n.TR("core.catalog.engine.ninfer_win_cuda.note"),
+		},
+		{
+			ID: "engine-ninfer-win-cuda-rtx50-x64", Kind: CatalogEngine, Title: "NInfer 0.19.ninfer1 · RTX 50 (CUDA 13.2)",
+			Family: "ninfer", URL: "https://github.com/kvmem/kvmem/releases/download/v0.19.1/kvmem-v0.19.1-windows-x64-nvidia-50-unified.zip",
+			Bytes: 1069379363, SHA256: "822b18bd904e3b04a015c56cc0ca4aaef04499e3e801548dd9cd9e2656528854",
+			Revision: "0.19.ninfer1", Platform: "windows/amd64",
+			Note: l10n.TR("core.catalog.engine.ninfer_win_cuda.note"),
+		},
+		{
+			ID: "engine-ninfer-win-cuda-rtx30-x64", Kind: CatalogEngine, Title: "NInfer 0.19.ninfer1 · RTX 30 (CUDA 13.2)",
+			Family: "ninfer", URL: "https://github.com/kvmem/kvmem/releases/download/v0.19.1/kvmem-v0.19.1-windows-x64-nvidia-30-unified.zip",
+			Bytes: 1169737483, SHA256: "9dbfdcf1e893cd60ba05a7f8b5a60522a472c1a2a5772bcbcfcf6a2650c0ea9c",
+			Revision: "0.19.ninfer1", Platform: "windows/amd64",
+			Note: l10n.TR("core.catalog.engine.ninfer_win_cuda.note"),
+		},
+		{
+			ID: "engine-ninfer-win-cuda-rtx20-x64", Kind: CatalogEngine, Title: "NInfer 0.19.ninfer1 · RTX 20 (CUDA 13.2)",
+			Family: "ninfer", URL: "https://github.com/kvmem/kvmem/releases/download/v0.19.1/kvmem-v0.19.1-windows-x64-nvidia-20-unified.zip",
+			Bytes: 1359916065, SHA256: "98afb7e9d851cda935b440a9d2a9bbf74cdedc5754ce01aee358187447f46f20",
+			Revision: "0.19.ninfer1", Platform: "windows/amd64",
+			Note: l10n.TR("core.catalog.engine.ninfer_win_cuda.note"),
+		},
 	}
 }

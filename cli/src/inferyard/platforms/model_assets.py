@@ -28,7 +28,7 @@ DIRECTORY_CONFIG_FILES = frozenset(
 def is_asset(path):
     name = path.name.lower()
     return (
-        path.suffix.lower() in {".safetensors", ".gguf", ".pt", ".pth", ".npz", ".py"}
+        path.suffix.lower() in {".safetensors", ".gguf", ".ninfer", ".pt", ".pth", ".npz", ".py"}
         or name.endswith(".index.json")
         or name in DIRECTORY_CONFIG_FILES
         or name.startswith(("tokenizer", "vocab", "merges", "spiece", "chat_template"))

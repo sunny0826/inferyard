@@ -105,8 +105,11 @@ func IsResolvableModelURL(raw string) bool {
 		}
 	}
 	if mode == "tree" {
-		if len(fileParts) > 0 && strings.HasSuffix(strings.ToLower(fileParts[len(fileParts)-1]), ".gguf") {
-			return false
+		if len(fileParts) > 0 {
+			low := strings.ToLower(fileParts[len(fileParts)-1])
+			if strings.HasSuffix(low, ".gguf") || strings.HasSuffix(low, ".ninfer") {
+				return false
+			}
 		}
 		return true
 	}
@@ -114,6 +117,9 @@ func IsResolvableModelURL(raw string) bool {
 		return false
 	}
 	last := fileParts[len(fileParts)-1]
+	if strings.HasSuffix(last, ".ninfer") {
+		return len(last) > len(".ninfer")
+	}
 	return strings.HasSuffix(last, ".gguf") && len(last) > len(".gguf")
 }
 

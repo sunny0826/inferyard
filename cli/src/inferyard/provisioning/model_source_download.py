@@ -132,7 +132,7 @@ def acquire(
     resume=False,
     proxy_origin=None,
 ):
-    if kind not in ("auto", "gguf", "directory"):
+    if kind not in ("auto", "gguf", "ninfer", "directory"):
         raise PreparationError("invalid_model_source")
     validate_proxy_origin(proxy_origin)
     _timeout(timeout_seconds)
@@ -154,6 +154,11 @@ def acquire(
         )
     source = parse_source(url)
     filename = source.path.rsplit("/", 1)[-1]
+    lower_name = filename.lower()
+    if (kind == "gguf" and not lower_name.endswith(".gguf")) or (
+        kind == "ninfer" and not lower_name.endswith(".ninfer")
+    ):
+        raise PreparationError("invalid_model_source")
     if parse_gguf_shard_filename(filename) is not None:
         from inferyard.provisioning.model_bundle_download import acquire_sharded_gguf
 

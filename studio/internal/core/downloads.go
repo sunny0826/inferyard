@@ -65,12 +65,12 @@ func parsePinnedSourceParts(source string) ([]string, bool) {
 
 func validSource(source string) bool {
 	p, ok := parsePinnedSourceParts(source)
-	return ok && len(p) >= 5 && p[2] == "blob" && strings.HasSuffix(p[len(p)-1], ".gguf")
+	return ok && len(p) >= 5 && p[2] == "blob" && (strings.HasSuffix(p[len(p)-1], ".gguf") || strings.HasSuffix(p[len(p)-1], ".ninfer"))
 }
 
 func validDirectorySource(source string) bool {
 	p, ok := parsePinnedSourceParts(source)
-	return ok && len(p) >= 4 && p[2] == "tree" && (len(p) == 4 || !strings.HasSuffix(p[len(p)-1], ".gguf"))
+	return ok && len(p) >= 4 && p[2] == "tree" && (len(p) == 4 || (!strings.HasSuffix(p[len(p)-1], ".gguf") && !strings.HasSuffix(p[len(p)-1], ".ninfer")))
 }
 
 func PinnedSourceRevision(source string) string {

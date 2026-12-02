@@ -262,7 +262,8 @@
                         "mlx-lm",
                         "vllm",
                         "lmstudio",
-                        "polystrata"
+                        "polystrata",
+                        "ninfer"
                       ]
                     },
                     {
@@ -328,7 +329,8 @@
                           "mlx-lm",
                           "vllm",
                           "lmstudio",
-                          "polystrata"
+                          "polystrata",
+                          "ninfer"
                         ]
                       },
                       "declaration_sha256": {
@@ -595,7 +597,8 @@
                           "mlx-lm",
                           "vllm",
                           "lmstudio",
-                          "polystrata"
+                          "polystrata",
+                          "ninfer"
                         ]
                       },
                       {
@@ -661,7 +664,8 @@
                             "mlx-lm",
                             "vllm",
                             "lmstudio",
-                            "polystrata"
+                            "polystrata",
+                            "ninfer"
                           ]
                         },
                         "declaration_sha256": {

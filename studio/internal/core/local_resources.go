@@ -95,7 +95,7 @@ func installationEntries(paths []string) []registryEntry {
 			WorkingDirectory string `json:"working_directory"`
 		}
 		if rawBytes, err := installationBytes(path); err == nil && json.Unmarshal(rawBytes, &display) == nil &&
-			slices.Contains([]string{"llama-cpp", "mlx-lm", "vllm", "lmstudio", "polystrata"}, display.Family) {
+			slices.Contains([]string{"llama-cpp", "mlx-lm", "vllm", "lmstudio", "polystrata", "ninfer"}, display.Family) {
 			family = display.Family
 			if family == "polystrata" {
 				displayName = polystrataInstallationDisplayName(path, display.WorkingDirectory)
@@ -129,6 +129,8 @@ func installationFamilyDisplayName(family string) string {
 		return "LM Studio"
 	case "polystrata":
 		return "PolyStrata"
+	case "ninfer":
+		return "NInfer"
 	default:
 		return family
 	}
@@ -364,7 +366,7 @@ func (s *Service) InitAndRegisterLocalEngine(ctx context.Context, req InitLocalE
 		ctx = context.Background()
 	}
 	family := strings.TrimSpace(req.Family)
-	if !slices.Contains([]string{"llama-cpp", "mlx-lm", "vllm", "lmstudio", "polystrata"}, family) {
+	if !slices.Contains([]string{"llama-cpp", "mlx-lm", "vllm", "lmstudio", "polystrata", "ninfer"}, family) {
 		return SettingsResponse{}, Err("invalid_request")
 	}
 	executable := strings.TrimSpace(req.Executable)

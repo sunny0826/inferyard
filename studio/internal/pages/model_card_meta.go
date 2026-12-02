@@ -90,14 +90,16 @@ func modelCatalogHomepage(entry core.CatalogEntry, source string) (repoURL, sour
 
 func (s *viewState) matchCatalogEntryForModel(m core.ModelAsset) (core.CatalogEntry, bool) {
 	normalize := func(v string) string {
-		for _, key := range []string{"downloads.model.title_suffix.gguf", "downloads.model.title_suffix.directory"} {
+		for _, key := range []string{"downloads.model.title_suffix.gguf", "downloads.model.title_suffix.directory", "downloads.model.title_suffix.ninfer"} {
 			v = strings.TrimSuffix(v, l10n.TR(key))
 			v = strings.TrimSuffix(v, l10n.T(l10n.LanguageZhHans, key))
 			v = strings.TrimSuffix(v, l10n.T(l10n.LanguageEn, key))
 		}
 		v = strings.ToLower(strings.TrimSpace(v))
 		v = strings.TrimSuffix(v, ".gguf")
+		v = strings.TrimSuffix(v, ".ninfer")
 		v = strings.TrimSuffix(v, " (directory model)")
+		v = strings.TrimSuffix(v, " (ninfer container)")
 		return strings.TrimSpace(v)
 	}
 	candidates := []string{normalize(m.Name), normalize(remotePathBase(m.Path))}

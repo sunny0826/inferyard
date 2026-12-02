@@ -13,7 +13,13 @@ import zlib
 
 from inferyard.provisioning.preparation_io import NewDirectory, PreparationError
 
-ENGINE_BINARIES = ("llama-server", "llama-server.exe")
+NINFER_BINARIES = (
+    "ninfer-kvmem-server",
+    "ninfer-kvmem-server.exe",
+    "ninfer-serve",
+    "ninfer-serve.exe",
+)
+ENGINE_BINARIES = ("llama-server", "llama-server.exe", *NINFER_BINARIES)
 TAR_ERRORS = (tarfile.TarError, gzip.BadGzipFile, EOFError, zlib.error)
 
 
@@ -76,14 +82,16 @@ def member_records(package, role):
 
 
 def select_engine_binary(relative_paths):
-    preferred = "llama-server.exe" if os.name == "nt" else "llama-server"
+    want_exe = os.name == "nt"
     candidates = [
         rel for rel in relative_paths if PurePosixPath(rel).name.lower() in ENGINE_BINARIES
     ]
     if not candidates:
         raise PreparationError("engine_binary_missing")
     preferred_matches = sorted(
-        rel for rel in candidates if PurePosixPath(rel).name.lower() == preferred
+        rel
+        for rel in candidates
+        if PurePosixPath(rel).name.lower().endswith(".exe") == want_exe
     )
     return preferred_matches[0] if preferred_matches else sorted(candidates)[0]
 

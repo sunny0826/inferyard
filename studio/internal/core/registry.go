@@ -231,6 +231,9 @@ func (s *Service) registry() registryData {
 			if _, err := Resolve(task.OutDir, path); err != nil {
 				continue
 			}
+			if instInfo, instErr := os.Lstat(filepath.Join(task.OutDir, "installation.json")); instErr == nil && instInfo.Mode().IsRegular() {
+				continue
+			}
 			info, err := os.Stat(path)
 			if err != nil || !info.Mode().IsRegular() || (runtime.GOOS != "windows" && info.Mode()&0111 == 0) {
 				continue
@@ -256,7 +259,8 @@ func (s *Service) registry() registryData {
 				continue
 			}
 			for _, file := range entries {
-				if !strings.HasSuffix(strings.ToLower(file.Name()), ".gguf") {
+				ext := strings.ToLower(filepath.Ext(file.Name()))
+				if ext != ".gguf" && ext != ".ninfer" {
 					continue
 				}
 				path, err := Resolve(task.OutDir, filepath.Join(task.OutDir, file.Name()))
@@ -271,7 +275,7 @@ func (s *Service) registry() registryData {
 					continue
 				}
 				models[path] = len(data.models)
-				data.models = append(data.models, registryEntry{path: path, source: l10n.TR("core.registry.source.model_download"), model: ModelAsset{Name: filepath.Base(path), Format: "gguf", SizeBytes: ptr(info.Size()), Available: true}})
+				data.models = append(data.models, registryEntry{path: path, source: l10n.TR("core.registry.source.model_download"), model: ModelAsset{Name: filepath.Base(path), Format: strings.TrimPrefix(ext, "."), SizeBytes: ptr(info.Size()), Available: true}})
 			}
 		}
 	}

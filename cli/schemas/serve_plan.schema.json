@@ -34,6 +34,7 @@
       "type": "string",
       "enum": [
         "gguf",
+        "ninfer",
         "directory",
         "strata_pack"
       ]
@@ -48,7 +49,8 @@
         "llama-cpp",
         "mlx-lm",
         "vllm",
-        "polystrata"
+        "polystrata",
+        "ninfer"
       ]
     },
     "adapter": {

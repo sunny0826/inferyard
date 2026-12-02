@@ -39,8 +39,8 @@ var (
 		"adapter",
 		"local",
 	}
-	servePlanModelKinds = []string{"gguf", "directory", "strata_pack"}
-	servePlanFamilies   = []string{"llama-cpp", "mlx-lm", "vllm", "polystrata"}
+	servePlanModelKinds = []string{"gguf", "ninfer", "directory", "strata_pack"}
+	servePlanFamilies   = []string{"llama-cpp", "mlx-lm", "vllm", "polystrata", "ninfer"}
 	servePlanAdapters   = []string{"local_openai_v1", "prism_llama_server_v1"}
 )
 

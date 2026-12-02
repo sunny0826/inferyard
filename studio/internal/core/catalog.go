@@ -71,7 +71,7 @@ func (e CatalogEntry) Downloadable() bool {
 	}
 	switch e.Kind {
 	case CatalogEngine:
-		return isLlamaArchive(e.URL) && validEngineSource(e.URL)
+		return isSupportedCatalogEngineArchive(e.URL) && validEngineSource(e.URL)
 	case CatalogModel:
 		return validSource(e.URL) || (e.Format == "directory" && validDirectorySource(e.URL))
 	}
@@ -81,6 +81,11 @@ func (e CatalogEntry) Downloadable() bool {
 func isLlamaArchive(source string) bool {
 	lower := strings.ToLower(source)
 	return strings.Contains(lower, "/llama.cpp/releases/") && isEngineArchive(lower)
+}
+
+func isSupportedCatalogEngineArchive(source string) bool {
+	lower := strings.ToLower(source)
+	return (strings.Contains(lower, "/llama.cpp/releases/") || strings.Contains(lower, "/kvmem/kvmem/releases/")) && isEngineArchive(lower)
 }
 
 const (
@@ -131,6 +136,9 @@ func CatalogEngineForPlatform(goos, goarch string) string {
 	wanted := goos + "/" + goarch
 	for _, entry := range catalogEntries() {
 		if entry.Kind != CatalogEngine || !entry.Downloadable() {
+			continue
+		}
+		if entry.Family != "" && entry.Family != "llama-cpp" {
 			continue
 		}
 		if entry.Platform == wanted {

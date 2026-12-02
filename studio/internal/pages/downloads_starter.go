@@ -24,6 +24,8 @@ type starterOption struct {
 	RecommendedContext     int64
 	EstimatedDownloadBytes int64
 	EstimatedRAMBytes      int64
+	Benchmark              *core.StarterBenchmark
+	RecommendedArgs        []string
 }
 
 func (s *viewState) starterRecommendation() core.StarterRecommendation {
@@ -53,6 +55,8 @@ func starterOptions(rec core.StarterRecommendation) []starterOption {
 			RecommendedContext:     rec.RecommendedContext,
 			EstimatedDownloadBytes: rec.EstimatedDownloadBytes,
 			EstimatedRAMBytes:      rec.EstimatedRAMBytes,
+			Benchmark:              rec.Benchmark,
+			RecommendedArgs:        append([]string(nil), rec.RecommendedArgs...),
 		})
 	}
 	for _, alt := range rec.Alternatives {
@@ -73,6 +77,8 @@ func starterOptions(rec core.StarterRecommendation) []starterOption {
 			RecommendedContext:     alt.RecommendedContext,
 			EstimatedDownloadBytes: alt.EstimatedDownloadBytes,
 			EstimatedRAMBytes:      alt.EstimatedRAMBytes,
+			Benchmark:              alt.Benchmark,
+			RecommendedArgs:        append([]string(nil), alt.RecommendedArgs...),
 		})
 	}
 	for i := range opts {
@@ -169,11 +175,22 @@ func starterEngineLabel(engine string) string {
 		return "PolyStrata"
 	case "mlx-lm":
 		return "mlx-lm"
+	case "vllm":
+		return "vLLM"
+	case "ninfer":
+		return "NInfer"
 	case "llama-cpp":
 		return "llama.cpp"
 	default:
 		return engine
 	}
+}
+
+func starterEngineDisplayLabel(engine, backend string) string {
+	if engine == "vllm" && backend == "metal" {
+		return "vllm-metal"
+	}
+	return starterEngineLabel(engine)
 }
 
 func starterContextLabel(ctx int64) string {
@@ -194,6 +211,27 @@ func starterContextShort(ctx int64) string {
 		return fmt.Sprintf("%dK", ctx/1024)
 	}
 	return fmt.Sprintf("%d", ctx)
+}
+
+func starterBenchmarkScoreText(b *core.StarterBenchmark) string {
+	if b == nil || b.Total <= 0 {
+		return ""
+	}
+	if b.PassRate > 0 {
+		return fmt.Sprintf("%d/%d (%.1f%%)", b.Passed, b.Total, b.PassRate*100)
+	}
+	return fmt.Sprintf("%d/%d", b.Passed, b.Total)
+}
+
+func starterBenchmarkSpeedText(b *core.StarterBenchmark) (labelKey, value string) {
+	if b == nil || b.SpeedTPS <= 0 {
+		return "", ""
+	}
+	labelKey = "downloads.starter.metric.output_throughput"
+	if b.SpeedMetric == "decode_tps" {
+		labelKey = "downloads.starter.metric.decode_speed"
+	}
+	return labelKey, fmt.Sprintf("%.1f tok/s", b.SpeedTPS)
 }
 
 func starterFitState(fitLevel string) stateKind {
@@ -286,7 +324,7 @@ func starterCardNotes(notes []string, excludeXcodeCLT bool) []string {
 }
 
 func starterSummaryMeta(rec core.StarterRecommendation, opt starterOption) string {
-	parts := []string{starterEngineLabel(opt.Engine), starterOptionTitle(opt)}
+	parts := []string{starterEngineDisplayLabel(opt.Engine, opt.Backend), starterOptionTitle(opt)}
 	if ctx := starterContextLabel(opt.RecommendedContext); ctx != "" {
 		parts = append(parts, ctx)
 	}
@@ -297,75 +335,6 @@ func starterSummaryMeta(rec core.StarterRecommendation, opt starterOption) strin
 		parts = append(parts, gpuText)
 	}
 	return joinParts(parts)
-}
-
-func starterLlamaCppEngineURL(hostPlatform, backend string) string {
-	var id string
-	switch hostPlatform {
-	case "windows/amd64":
-		if backend == "cuda" {
-			id = "engine-windows-cuda-x64"
-		} else {
-			id = "engine-windows-x64"
-		}
-	case "darwin/arm64":
-		id = "engine-macos-arm64"
-	case "darwin/amd64":
-		id = "engine-macos-x64"
-	default:
-		return ""
-	}
-	if entry, ok := core.CatalogEntryByID(id); ok && entry.Downloadable() {
-		return entry.URL
-	}
-	return ""
-}
-
-func starterLlamaCppDrawerTarget(reg *core.EngineCatalogRegistry, hostPlatform, backend string) (string, string) {
-	if reg == nil {
-		return "", ""
-	}
-	fam, ok := reg.FamilyByID("llama-cpp")
-	if !ok {
-		return "", ""
-	}
-	releases := fam.ReleasesForPlatform(hostPlatform, false)
-	if len(releases) == 0 {
-		return "", ""
-	}
-	wantBackend := strings.ToLower(strings.TrimSpace(backend))
-	if wantBackend != "" {
-		for _, rel := range releases {
-			for _, b := range rel.BuildsForPlatform(hostPlatform) {
-				if strings.Contains(strings.ToLower(b.Variant), wantBackend) {
-					return rel.ID, b.ID
-				}
-			}
-		}
-	}
-	firstBuilds := releases[0].BuildsForPlatform(hostPlatform)
-	if len(firstBuilds) > 0 {
-		return releases[0].ID, firstBuilds[0].ID
-	}
-	return releases[0].ID, ""
-}
-
-func starterModelURLForOption(opt starterOption, modelSource string) string {
-	if entry, ok := core.CatalogEntryByID(opt.ModelID); ok {
-		if modelSource == "modelscope" && entry.MirrorURL != "" {
-			return entry.MirrorURL
-		}
-		if entry.URL != "" {
-			return entry.URL
-		}
-	}
-	modelURL := core.DefaultModelURL()
-	if modelSource == "modelscope" {
-		if entry, ok := core.CatalogEntryByURL(modelURL); ok && entry.MirrorURL != "" {
-			return entry.MirrorURL
-		}
-	}
-	return modelURL
 }
 
 func (s *viewState) hasUnresolvedDownloadTask() bool {
@@ -431,8 +400,8 @@ func (s *viewState) startStarterOption(opt starterOption, navigateToDownloads bo
 			s.selected = "library"
 		}
 		s.acquirePolystrataSetup(polystrataRequestForOption(opt, st.polystrataModelSource))
-	case "mlx-lm":
-		s.startStarterMlxOption(opt, navigateToDownloads)
+	case "mlx-lm", "vllm":
+		s.startStarterManagedVenvOption(opt, navigateToDownloads)
 	default:
 		engineInstalled := s.isStarterEngineInstalled(opt)
 		modelInstalled := s.isStarterModelInstalled(opt)
@@ -440,7 +409,8 @@ func (s *viewState) startStarterOption(opt starterOption, navigateToDownloads bo
 			return
 		}
 		hostPlatform := s.downloadsHostPlatform()
-		engineURL := starterLlamaCppEngineURL(hostPlatform, opt.Backend)
+		rec := s.starterRecommendation()
+		engineURL := starterDirectEngineURL(rec, hostPlatform, opt)
 		modelURL := starterModelURLForOption(opt, st.modelSource)
 		switch {
 		case engineInstalled && modelURL != "":
@@ -465,8 +435,8 @@ func (s *viewState) startStarterOption(opt starterOption, navigateToDownloads bo
 			if navigateToDownloads {
 				s.selected = "library"
 			}
-			relID, buildID := starterLlamaCppDrawerTarget(s.engineCatalogRegistry(), hostPlatform, opt.Backend)
-			st.openEngineDrawer("llama-cpp", relID, hostPlatform, buildID)
+			famID, relID, buildID := starterDirectDrawerTarget(s.engineCatalogRegistry(), hostPlatform, opt)
+			st.openEngineDrawer(famID, relID, hostPlatform, buildID)
 		}
 	}
 }

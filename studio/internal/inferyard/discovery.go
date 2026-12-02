@@ -136,7 +136,7 @@ func ParseServiceDiscovery(raw []byte, exitCode int) (ServiceDiscovery, error) {
 }
 
 var discoveryEngineFamilies = []string{
-	"llama-cpp", "mlx-lm", "vllm", "lmstudio", "polystrata",
+	"llama-cpp", "mlx-lm", "vllm", "lmstudio", "polystrata", "ninfer",
 }
 
 func discoveryEndpointFields(raw []byte) bool {
