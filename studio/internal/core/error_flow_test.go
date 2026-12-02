@@ -323,3 +323,69 @@ func TestInstallAndUpgradeSanitizeUTF8MultiByteANSIAndCredentials(t *testing.T) 
 		assertCleanTail(t, "VenvEngineUpgrade", failedErr)
 	})
 }
+
+func TestCheckEngineArgsWithCLIPreservesErrorDetailsAndFiltersBoilerplate(t *testing.T) {
+	svc, err := New(context.Background(), Options{
+		SettingsPath: filepath.Join(t.TempDir(), "settings.json"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Shutdown(context.Background())
+
+	svc.exec = func(_ context.Context, _ string, _ ...string) (inferyard.Execution, error) {
+		stdout, _ := json.Marshal(map[string]any{
+			"command":      "engine check",
+			"status":       "error",
+			"completeness": "incomplete",
+			"run_id":       nil,
+			"evidence_dir": nil,
+			"limitations":  []string{"engine_version_query_failed"},
+			"details": map[string]any{
+				"exit_code":   127,
+				"timed_out":   false,
+				"stderr_tail": "dyld: Library not loaded: @rpath/libllama.dylib (Bearer sk-secret99999999)",
+			},
+		})
+		return inferyard.Execution{
+			ExitCode: 4,
+			Stdout:   stdout,
+			Stderr:   []byte("engine check failed: engine_version_query_failed\n"),
+		}, nil
+	}
+	_, apiErr := svc.checkEngineArgsWithCLI(context.Background(), "/usr/bin/inferyard", []string{"engine", "check", "--engine", "/tmp/llama"})
+	if apiErr == nil || apiErr.Code != "engine_check_error" {
+		t.Fatalf("expected engine_check_error, got %+v", apiErr)
+	}
+	if len(apiErr.Limitations) != 1 || apiErr.Limitations[0] != "engine_version_query_failed" {
+		t.Fatalf("unexpected limitations: %+v", apiErr.Limitations)
+	}
+	detail, _ := apiErr.Details["detail"].(string)
+	if !strings.Contains(detail, "libllama.dylib") || strings.Contains(detail, "sk-secret99999999") {
+		t.Fatalf("expected sanitized stderr_tail synthesized into detail, got %+v", apiErr.Details)
+	}
+	if apiErr.Details["exit_code"] != float64(127) || apiErr.Details["timed_out"] != false {
+		t.Fatalf("expected exit_code and timed_out preserved, got %+v", apiErr.Details)
+	}
+
+	svc.exec = func(_ context.Context, _ string, _ ...string) (inferyard.Execution, error) {
+		stdout, _ := json.Marshal(map[string]any{
+			"command":      "engine check",
+			"status":       "blocked",
+			"completeness": "incomplete",
+			"run_id":       nil,
+			"evidence_dir": nil,
+			"limitations":  []string{"invalid_input"},
+			"details":      nil,
+		})
+		return inferyard.Execution{
+			ExitCode: 2,
+			Stdout:   stdout,
+			Stderr:   []byte("engine check failed: invalid_input\n"),
+		}, nil
+	}
+	_, blockedErr := svc.checkEngineArgsWithCLI(context.Background(), "/usr/bin/inferyard", []string{"engine", "check", "--engine", "/tmp/missing"})
+	if blockedErr == nil || blockedErr.Code != "cli_blocked" || blockedErr.Details != nil {
+		t.Fatalf("expected boilerplate stderr filtered on blocked engine check, got %+v", blockedErr)
+	}
+}

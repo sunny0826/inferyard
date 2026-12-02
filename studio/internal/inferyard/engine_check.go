@@ -21,6 +21,7 @@ type EngineCheck struct {
 	Family            *string
 	DeclarationSHA256 *string
 	VerificationScope string
+	ErrorDetails      json.RawMessage `json:"-"`
 }
 
 type EngineCheckModes struct {
@@ -79,13 +80,18 @@ func ParseEngineCheck(raw []byte, exitCode int) (EngineCheck, error) {
 		} else if exitCode == 4 {
 			status = "error"
 		}
-		if r.Status != status || r.Completeness != "incomplete" || len(r.Limitations) == 0 || !bytes.Equal(bytes.TrimSpace(r.Details), []byte("null")) {
+		trimmedDetails := bytes.TrimSpace(r.Details)
+		if r.Status != status || r.Completeness != "incomplete" || len(r.Limitations) == 0 || !validEngineCheckErrorDetails(trimmedDetails) {
 			return result, invalid
 		}
-		if exitCode == 130 && (len(r.Limitations) != 1 || r.Limitations[0] != "cancelled") {
+		if exitCode == 130 && (len(r.Limitations) != 1 || r.Limitations[0] != "cancelled" || !bytes.Equal(trimmedDetails, []byte("null"))) {
 			return result, invalid
 		}
-		return EngineCheck{Limitations: r.Limitations, Status: status}, nil
+		var errDetails json.RawMessage
+		if !bytes.Equal(trimmedDetails, []byte("null")) {
+			errDetails = append(json.RawMessage(nil), trimmedDetails...)
+		}
+		return EngineCheck{Limitations: r.Limitations, Status: status, ErrorDetails: errDetails}, nil
 	}
 	if exitCode != 0 {
 		return result, invalid
@@ -165,6 +171,17 @@ func ParseEngineCheck(raw []byte, exitCode int) (EngineCheck, error) {
 		Limitations:     []string{},
 		Status:          r.Status,
 	}, nil
+}
+
+func validEngineCheckErrorDetails(trimmed []byte) bool {
+	if bytes.Equal(trimmed, []byte("null")) {
+		return true
+	}
+	if len(trimmed) < 2 || trimmed[0] != '{' {
+		return false
+	}
+	var obj map[string]json.RawMessage
+	return json.Unmarshal(trimmed, &obj) == nil
 }
 
 func parseLocalEngineCheck(raw []byte) (EngineCheck, error) {

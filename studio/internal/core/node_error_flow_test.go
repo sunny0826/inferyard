@@ -59,13 +59,26 @@ func TestNodeEventErrorUnwrappingAndRemoteNormalization(t *testing.T) {
 		t.Fatalf("RPCError details not sanitized: %+v", rpcGot.Details)
 	}
 
-	sshErr := fmt.Errorf("SSH handshake: ssh: unable to authenticate, attempted methods [none publickey], proxy https://bob:hunter2@proxy.local:8080")
+	sshHandshakeAuthErr := fmt.Errorf(
+		"SSH handshake: %w (ssh: handshake failed: ssh: unable to authenticate, attempted methods [none publickey], no supported methods remain, proxy https://bob:hunter2@proxy.local:8080)",
+		remote.ErrUnauthorized,
+	)
+	authGot := nodeEventError(sshHandshakeAuthErr)
+	if authGot == nil || authGot.Code != "unauthorized" {
+		t.Fatalf("expected unauthorized for SSH handshake auth failure, got %+v", authGot)
+	}
+	authDetail, _ := authGot.Details["detail"].(string)
+	if !strings.Contains(authDetail, "unable to authenticate") || strings.Contains(authDetail, "hunter2") {
+		t.Fatalf("expected sanitized SSH handshake detail on unauthorized, got %q", authDetail)
+	}
+
+	sshErr := fmt.Errorf("SSH dial: proxy https://bob:hunter2@proxy.local:8080 connection reset")
 	fallbackGot := nodeEventError(sshErr)
 	if fallbackGot == nil || fallbackGot.Code != "remote_rpc_failed" {
 		t.Fatalf("unexpected fallback error: %+v", fallbackGot)
 	}
 	detail, _ := fallbackGot.Details["detail"].(string)
-	if !strings.Contains(detail, "unable to authenticate") || strings.Contains(detail, "hunter2") {
+	if !strings.Contains(detail, "connection reset") || strings.Contains(detail, "hunter2") {
 		t.Fatalf("unexpected fallback detail: %q", detail)
 	}
 

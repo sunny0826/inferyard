@@ -7,6 +7,8 @@ import re
 import unicodedata
 from pathlib import Path
 
+from inferyard.contracts.redaction import redact_sensitive_text
+
 _ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 _UV_CHATTER_PREFIXES = (
     "resolving",
@@ -30,6 +32,7 @@ def sanitize_text(raw: str | bytes | None, *, limit: int = 512, single_line: boo
     cleaned = "".join(
         ch for ch in text if ch in ("\n", "\t") or unicodedata.category(ch) != "Cc"
     )
+    cleaned = redact_sensitive_text(cleaned)
     if single_line:
         cleaned = " ".join(cleaned.split())
         return cleaned[:limit] if len(cleaned) > limit else cleaned

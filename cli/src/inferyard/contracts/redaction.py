@@ -1,6 +1,46 @@
-"""Secret redaction for persisted evidence and streamed response chunks."""
+"""Secret redaction for persisted evidence, streamed response chunks, and diagnostic text."""
 
+from collections.abc import Sequence
 import re
+
+_URL_USERINFO = re.compile(r"([A-Za-z][A-Za-z0-9+.-]*://)([^/\s@'\"]+@)")
+_AUTH_HEADER = re.compile(
+    r"(?i)\b(Authorization\s*:\s*(?:(?:Bearer|Basic)\s+)?)([^\s,'\";]+)"
+)
+_BEARER_BASIC = re.compile(r"(?i)\b(Bearer|Basic)(\s+)([^\s,'\";]+)")
+_SECRET_FLAG_NAME = re.compile(
+    r"(?i)^(?:--[A-Za-z0-9_-]*(?:token|key|secret|password|passwd|auth|credential)[A-Za-z0-9_-]*|-hft)$"
+)
+_SECRET_FLAG = re.compile(
+    r"(?i)(--[A-Za-z0-9_-]*(?:token|key|secret|password|passwd|auth|credential)[A-Za-z0-9_-]*|-hft)"
+    r"(=|\s+)"
+    r"(?:\"[^\"\n]*\"|'[^'\n]*'|[^\s'\"]+)"
+)
+_TOKEN_PREFIX = re.compile(
+    r"\b(?:sk-[A-Za-z0-9_-]{8,}|hf_[A-Za-z0-9]{8,}|gh[pousr]_[A-Za-z0-9]{8,})\b"
+)
+
+
+def redact_sensitive_text(text: str) -> str:
+    if not text:
+        return ""
+    redacted = _SECRET_FLAG.sub(r"\1\2***", text)
+    redacted = _URL_USERINFO.sub(r"\1***@", redacted)
+    redacted = _AUTH_HEADER.sub(r"\1***", redacted)
+    redacted = _BEARER_BASIC.sub(r"\1\2***", redacted)
+    return _TOKEN_PREFIX.sub("***", redacted)
+
+
+def redact_argv_secrets(text: str, argv: Sequence[str] = ()) -> str:
+    redacted = redact_sensitive_text(text)
+    if not redacted or len(argv) < 2:
+        return redacted
+    for idx, token in enumerate(argv[:-1]):
+        if _SECRET_FLAG_NAME.match(token):
+            val = argv[idx + 1]
+            if val and not val.startswith("-"):
+                redacted = redacted.replace(val, "***")
+    return redacted
 
 
 def _copy_clean_containers(value):

@@ -206,3 +206,67 @@ def test_agent_reconnect_logs_deduplicated_sanitized_warnings(
     assert "ConnectionRefusedError: refused" in err_lines[0]
     assert "\x07" not in err_lines[0]
     assert "OSError: tls handshake failed" in err_lines[1]
+
+
+def test_diagnostics_redact_credentials_before_truncation_and_post_ready_crash_code(
+    tmp_path: Path,
+) -> None:
+    from inferyard.node.diagnostics import ServiceStartupError, format_connect_failure, sanitize_text
+    from tests.unit.test_node_service_supervisor import _FAKE_SERVER_CODE, _ephemeral_port
+
+    raw = (
+        ("a" * 505)
+        + " https://user:pass123@hub.local:8080 --api-key=mysecret999 Bearer sk-abcdefgh1234"
+    )
+    single = sanitize_text(raw, limit=535, single_line=True)
+    assert "pass123" not in single and "mysecret999" not in single and "sk-abcdefgh1234" not in single
+    assert "https://***@hub.local:8080" in single
+
+    startup_err = ServiceStartupError(
+        {
+            "error": "engine_start_failed",
+            "exit_code": 1,
+            "log_tail": ["loading model with --hf-token hf_secret12345678"],
+        }
+    )
+    assert "hf_secret12345678" not in startup_err.log_tail
+    assert "--hf-token ***" in startup_err.log_tail
+    conn_msg = format_connect_failure(OSError("proxy https://u:pw@127.0.0.1:8888 refused"))
+    assert "u:pw" not in conn_msg and "https://***@127.0.0.1:8888" in conn_msg
+
+    async def scenario():
+        events: list[tuple[str, str | None]] = []
+
+        async def sink(name, data):
+            events.append((name, data.get("error")))
+
+        supervisor = ServiceSupervisor(tmp_path, event_sink=sink, probe_interval=0.05)
+        port = _ephemeral_port()
+        await supervisor.start(
+            {
+                "service_id": "post-ready",
+                "plan": {
+                    "argv": [sys.executable, "-c", _FAKE_SERVER_CODE, str(port)],
+                    "environment": {},
+                    "working_directory": str(tmp_path),
+                    "endpoint": f"http://127.0.0.1:{port}",
+                },
+            }
+        )
+        for _ in range(100):
+            if supervisor._record("post-ready")["status"] == "running":
+                break
+            await asyncio.sleep(0.05)
+        assert supervisor._record("post-ready")["status"] == "running"
+        supervisor.processes["post-ready"].kill()
+        for _ in range(100):
+            if supervisor._record("post-ready")["status"] == "exited":
+                break
+            await asyncio.sleep(0.05)
+        rec = supervisor._record("post-ready")
+        assert rec["status"] == "exited"
+        assert rec["error"] == "engine_exited"
+        assert ("service.exited", "engine_exited") in events
+        await supervisor.close()
+
+    asyncio.run(scenario())

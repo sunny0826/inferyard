@@ -168,11 +168,13 @@ func (s *Service) checkEngineArgsWithCLI(ctx context.Context, cliPath string, ar
 			code = "cancelled"
 		}
 		e := Err(code)
-		e.Limitations = result.Limitations
+		populateCLIExecutionError(e, &inferyard.CommandResult{Limitations: result.Limitations, Details: result.ErrorDetails}, out.Stderr)
 		return result, e
 	}
 	if out.ExitCode == inferyard.ExitToolError {
-		return result, &ApiError{Code: "engine_check_error", Limitations: result.Limitations}
+		e := Err("engine_check_error")
+		populateCLIExecutionError(e, &inferyard.CommandResult{Limitations: result.Limitations, Details: result.ErrorDetails}, out.Stderr)
+		return result, e
 	}
 	return result, nil
 }

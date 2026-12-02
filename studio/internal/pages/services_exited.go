@@ -316,6 +316,7 @@ func (s *viewState) launchStandaloneRequest(req core.StandaloneStartRequest) {
 		s.standalone.setPreparing(req.Model, false)
 		return
 	}
+	originPage := s.selected
 	go func() {
 		state, apiErr := s.service.StartStandalone(s.ctx, req)
 		if s.ctx != nil && s.ctx.Err() != nil {
@@ -328,7 +329,7 @@ func (s *viewState) launchStandaloneRequest(req core.StandaloneStartRequest) {
 			if apiErr != nil {
 				s.standalone.setLastError(req.Model, apiErr)
 				s.failure = apiErr
-				s.failurePage = s.selected
+				s.failurePage = originPage
 				return
 			}
 			s.standalone.setLastError(req.Model, nil)

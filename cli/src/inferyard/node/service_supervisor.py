@@ -6,6 +6,7 @@ import asyncio
 import json
 import os
 import re
+import shutil
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
@@ -213,8 +214,6 @@ class ServiceSupervisor:
                 threads=threads, extra_args=extra_args, port=port, service_dir=service_dir,
             )
         except BaseException:
-            import shutil
-
             if reserved_port is not None:
                 self._reserved_ports.discard(reserved_port)
             shutil.rmtree(service_dir, ignore_errors=True)
@@ -243,8 +242,6 @@ class ServiceSupervisor:
                     raise
                 start_ticks = None
         except BaseException:
-            import shutil
-
             if process is not None and process.returncode is None:
                 try:
                     process.kill()
@@ -298,12 +295,13 @@ class ServiceSupervisor:
     def _finalize_exited(
         self, service_id: str | None, record: dict, *, error: str | None = None
     ) -> None:
+        was_running = record.get("status") == "running"
         _set_status(record, "exited")
         record["crashed"] = True
         if error:
             record["error"] = error
         elif not record.get("error"):
-            record["error"] = "engine_start_failed"
+            record["error"] = "engine_exited" if was_running else "engine_start_failed"
         record["finished_at"] = _timestamp()
         proc = self.processes.get(service_id or "")
         if proc is not None and proc.returncode is not None:

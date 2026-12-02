@@ -16,6 +16,9 @@ var (
 	reCoreConflictLiteral = regexp.MustCompile(`\bConflict\("([a-z0-9_]+)"\)`)
 	rePyErrorRaise        = regexp.MustCompile(`(?:PreparationError|MatrixBlocked|PreflightError|RPCError)\(\s*"([a-z0-9_]+)"`)
 	rePyReturnString      = regexp.MustCompile(`return\s+"([a-z0-9_]+)"`)
+	rePyErrorKwarg        = regexp.MustCompile(`\berror="([a-z0-9_]+)"`)
+	rePyRecordErrorAssign = regexp.MustCompile(`record\["error"\]\s*=\s*"([a-z0-9_]+)"(?:\s+if\s+[^\n]+?\s+else\s+"([a-z0-9_]+)")?`)
+	rePyErrorFallback     = regexp.MustCompile(`\.get\("error"\)\s+or\s+"([a-z0-9_]+)"`)
 )
 
 // Ledger-only degradation tags are recorded in evidence/limitations for auditability
@@ -89,6 +92,8 @@ func TestCLIBoundaryErrorCodesHaveBilingualStudioTranslations(t *testing.T) {
 		filepath.Join(repoRoot, "cli", "src", "inferyard", "matrix", "preflight.py"),
 		filepath.Join(repoRoot, "cli", "src", "inferyard", "config", "serve_plan.py"),
 		filepath.Join(repoRoot, "cli", "src", "inferyard", "node", "rpc.py"),
+		filepath.Join(repoRoot, "cli", "src", "inferyard", "node", "service_supervisor.py"),
+		filepath.Join(repoRoot, "cli", "src", "inferyard", "node", "diagnostics.py"),
 	}
 	localEnginesDir := filepath.Join(repoRoot, "cli", "src", "inferyard", "config", "local_engines")
 	leEntries, err := os.ReadDir(localEnginesDir)
@@ -124,6 +129,25 @@ func TestCLIBoundaryErrorCodesHaveBilingualStudioTranslations(t *testing.T) {
 			for _, m := range rePyReturnString.FindAllStringSubmatch(src, -1) {
 				cliCodes[m[1]] = struct{}{}
 			}
+		}
+		if base == "service_supervisor.py" || base == "diagnostics.py" {
+			for _, m := range rePyErrorKwarg.FindAllStringSubmatch(src, -1) {
+				cliCodes[m[1]] = struct{}{}
+			}
+			for _, m := range rePyRecordErrorAssign.FindAllStringSubmatch(src, -1) {
+				cliCodes[m[1]] = struct{}{}
+				if m[2] != "" {
+					cliCodes[m[2]] = struct{}{}
+				}
+			}
+			for _, m := range rePyErrorFallback.FindAllStringSubmatch(src, -1) {
+				cliCodes[m[1]] = struct{}{}
+			}
+		}
+	}
+	for _, must := range []string{"startup_timeout", "engine_exited", "engine_start_failed"} {
+		if _, ok := cliCodes[must]; !ok {
+			t.Fatalf("expected node service error code %q to be extracted from Python sources", must)
 		}
 	}
 

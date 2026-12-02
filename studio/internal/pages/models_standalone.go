@@ -29,10 +29,11 @@ type standaloneServeState struct {
 	contextPreset    string
 	customContext    string
 	preparing        map[string]bool
-	lastModel        string
-	lastParams       map[string]standaloneAttempt
-	lastErrors       map[string]*core.ApiError
-	switchConfirm    bool
+	lastModel          string
+	lastParams         map[string]standaloneAttempt
+	lastErrors         map[string]*core.ApiError
+	dismissedSvcErrors map[string]string
+	switchConfirm      bool
 	switchModel      string
 	switchPrefill    bool
 	switchAction     func()
@@ -53,6 +54,7 @@ func (st *standaloneServeState) setPreparing(model string, active bool) {
 			st.preparing = map[string]bool{}
 		}
 		st.preparing[model] = true
+		delete(st.dismissedSvcErrors, model)
 		return
 	}
 	delete(st.preparing, model)
@@ -242,7 +244,7 @@ func (s *viewState) standaloneRowState(m core.ModelAsset) (state string, svc cor
 			return st.State, st, ep, st.LogPath, ok
 		}
 	}
-	if standaloneServiceMatchesModel(s.engineState, m) && s.engineState.State == "failed" {
+	if standaloneServiceMatchesModel(s.engineState, m) && s.engineState.State == "failed" && !s.standalone.isSvcErrorDismissed(m.Name, s.engineState) {
 		return "failed", s.engineState, "", s.engineState.LogPath, false
 	}
 	if s.standalone.lastErrors[m.Name] != nil {

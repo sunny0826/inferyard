@@ -346,7 +346,13 @@ func nodeEventError(err error) *ApiError {
 	case errors.Is(err, remote.ErrTunnelNotFound):
 		return Err("not_found")
 	case errors.Is(err, remote.ErrUnauthorized):
-		return Err("unauthorized")
+		e := Err("unauthorized")
+		if strings.TrimSpace(err.Error()) != remote.ErrUnauthorized.Error() {
+			if detail := summarizeStderr([]byte(err.Error())); detail != "" {
+				e.Details = map[string]any{"detail": detail}
+			}
+		}
+		return e
 	case errors.Is(err, remote.ErrHostKeyChanged):
 		e := Err("host_key_changed")
 		if strings.TrimSpace(err.Error()) != remote.ErrHostKeyChanged.Error() {

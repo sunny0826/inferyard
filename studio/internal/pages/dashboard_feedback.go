@@ -111,6 +111,7 @@ var knownErrorKeys = map[string]string{
 	"candidate_mismatch":                                   "err.candidate_mismatch",
 	"engine_exited":                                        "err.engine_exited",
 	"engine_start_timeout":                                 "err.engine_start_timeout",
+	"startup_timeout":                                      "err.engine_start_timeout",
 	"engine_start_failed":                                  "err.engine_start_failed",
 	"engine_port_in_use":                                   "err.engine_port_in_use",
 	"service_discovery_invalid_response":                   "err.service_discovery_invalid_response",

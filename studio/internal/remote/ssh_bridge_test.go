@@ -217,3 +217,21 @@ func TestSSHHostKeyChangedReturnsErrHostKeyChanged(t *testing.T) {
 		t.Fatalf("ConnectSSH error = %v, want errors.Is(_, ErrHostKeyChanged)", err)
 	}
 }
+
+func TestSSHHandshakeAuthFailureReturnsErrUnauthorized(t *testing.T) {
+	t.Setenv("SSH_AUTH_SOCK", "")
+	server := startMockSSHServer(t)
+	server.config.PasswordCallback = func(_ ssh.ConnMetadata, _ []byte) (*ssh.Permissions, error) {
+		return nil, fmt.Errorf("invalid credentials")
+	}
+	server.config.PublicKeyCallback = func(_ ssh.ConnMetadata, _ ssh.PublicKey) (*ssh.Permissions, error) {
+		return nil, fmt.Errorf("rejected key")
+	}
+	h := startTestHub(t)
+	h.hub.cfg.KnownHostsPath = filepath.Join(t.TempDir(), "known_hosts")
+	command := fmt.Sprintf("ssh -p %d root@127.0.0.1", listenerPort(server.addr()))
+	_, err := connectWithHostKeyDecision(t, h, command, HostKeyTrustOnce)
+	if !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("ConnectSSH auth failure error = %v, want errors.Is(_, ErrUnauthorized)", err)
+	}
+}

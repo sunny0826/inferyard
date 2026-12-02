@@ -13,8 +13,11 @@ from unittest.mock import patch
 import pytest
 
 from inferyard import cli
+from inferyard.application import engine_check as engine_check_app
 from inferyard.application import serve as serve_app
 from inferyard.application.types import CommandRequest
+from inferyard.contracts.redaction import redact_sensitive_text
+from inferyard.contracts.schemas import export_schema
 from inferyard.errors import ContractError, EvidenceError, PreflightError
 from inferyard.provisioning import runtime_verification
 from inferyard.provisioning.preparation_io import PreparationError
@@ -63,6 +66,46 @@ def test_entrypoint_populates_structured_details_for_argument_and_contract_error
         "field": "endpoint.url",
         "reason": "must use loopback host",
     }
+
+    for secret_argv, expected_reason in (
+        (["--api-token=secret123"], "unrecognized arguments: --api-token=***"),
+        (["init", "--out", "/tmp/unused", "--token", "secret123"], "unrecognized arguments: --token ***"),
+    ):
+        code = cli.main(secret_argv)
+        captured = capsys.readouterr()
+        assert code == 2
+        secret_payload = json.loads(captured.out)
+        assert secret_payload["details"] == {"reason": expected_reason}
+        assert "secret123" not in captured.err
+        assert "secret123" not in captured.out
+
+    code = cli.main(["--token", "secret123"])
+    captured = capsys.readouterr()
+    assert code == 2
+    assert "secret123" not in captured.err
+    assert "secret123" not in captured.out
+    assert "'***'" in json.loads(captured.out)["details"]["reason"]
+
+    def raise_secret_contract(_req):
+        raise ContractError(
+            "endpoint.url",
+            "rejected https://alice:hunter2@127.0.0.1:8080 with Bearer sk-secret12345678",
+        )
+
+    code = cli.main(["init", "--out", "/tmp/unused"], handlers={"init": raise_secret_contract})
+    captured = capsys.readouterr()
+    assert code == 2
+    assert "hunter2" not in captured.err and "sk-secret12345678" not in captured.err
+    assert json.loads(captured.out)["details"] == {
+        "field": "endpoint.url",
+        "reason": "rejected https://***@127.0.0.1:8080 with Bearer ***",
+    }
+    assert (
+        redact_sensitive_text(
+            "invalid choice: '--token=secret123' hf_abcdef123456 ghp_1234567890ab Basic dXNlcjpwYXNz"
+        )
+        == "invalid choice: '--token=***' *** *** Basic ***"
+    )
 
 
 def test_entrypoint_preserves_colon_prefixed_safe_reasons(capsys) -> None:
@@ -297,9 +340,15 @@ def test_finish_trial_preserves_primary_error_and_ignores_stopped_sampler_cancel
 def test_query_version_attaches_sanitized_exit_code_and_stderr_tail(
     tmp_path: Path, monkeypatch
 ) -> None:
+    import jsonschema
+
     engine = tmp_path / "llama-server"
     engine.write_text("#!/bin/sh\n", encoding="utf-8")
-    noisy = "prefix-" + ("x" * 600) + "\x1b[31m\x07missing libcuda.so.1\x1b[0m\n"
+    noisy = (
+        "prefix-"
+        + ("x" * 600)
+        + "\x1b[31m\x07--hf-token=hf_topsecret99999 missing libcuda.so.1\x1b[0m\n"
+    )
 
     monkeypatch.setattr(
         runtime_verification.subprocess,
@@ -312,10 +361,33 @@ def test_query_version_attaches_sanitized_exit_code_and_stderr_tail(
     assert err_exit.value.code == 4
     assert err_exit.value.details is not None
     assert err_exit.value.details["exit_code"] == 127
-    stderr_tail = err_exit.value.details["stderr"]
+    stderr_tail = err_exit.value.details["stderr_tail"]
     assert len(stderr_tail) <= 512
-    assert stderr_tail.endswith("missing libcuda.so.1")
+    assert stderr_tail.endswith("--hf-token=*** missing libcuda.so.1")
+    assert "hf_topsecret99999" not in stderr_tail
     assert "\x07" not in stderr_tail and "\x1b" not in stderr_tail
+
+    def fail_verify(_req):
+        raise err_exit.value
+
+    monkeypatch.setattr(engine_check_app, "_verify", fail_verify)
+    chk_code, chk_res = engine_check_app.execute(
+        CommandRequest("engine check", engine_path=engine)
+    )
+    assert chk_code == 4
+    assert chk_res.status == "error"
+    assert chk_res.limitations == ("engine_version_query_failed",)
+    assert chk_res.details == err_exit.value.details
+    wire = {
+        "command": chk_res.command,
+        "status": chk_res.status,
+        "completeness": chk_res.completeness,
+        "run_id": chk_res.run_id,
+        "evidence_dir": chk_res.evidence_dir,
+        "limitations": list(chk_res.limitations),
+        "details": chk_res.details,
+    }
+    jsonschema.validate(wire, export_schema("engine_check"))
 
     def raise_timeout(*_a, **_k):
         raise subprocess.TimeoutExpired(["llama-server", "--version"], 30, stderr=b"hung in init\x00")
@@ -326,5 +398,5 @@ def test_query_version_attaches_sanitized_exit_code_and_stderr_tail(
     assert err_timeout.value.details == {
         "exit_code": None,
         "timed_out": True,
-        "stderr": "hung in init",
+        "stderr_tail": "hung in init",
     }

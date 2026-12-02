@@ -13,6 +13,7 @@ from inferyard.contracts.schemas import export_schema
 from inferyard.contracts.validation_cache import command_validation
 from inferyard.errors import ContractError, EvidenceError, PreflightError, UnsupportedFormat
 from inferyard.contracts.error_reasons import safe_reason
+from inferyard.contracts.redaction import redact_argv_secrets, redact_sensitive_text
 
 
 def run(
@@ -71,25 +72,26 @@ def run(
             ),
         )
     except ContractError as exc:
-        print(str(exc), file=sys.stderr)
+        print(redact_sensitive_text(str(exc)), file=sys.stderr)
         code, result = (
             2,
             CommandResult(
                 command,
                 "blocked",
                 limitations=("invalid_input",),
-                details={"field": exc.path, "reason": exc.reason},
+                details={"field": exc.path, "reason": redact_sensitive_text(exc.reason)},
             ),
         )
     except ArgumentError as exc:
-        print(str(exc), file=sys.stderr)
+        raw_reason = getattr(exc, "detail", None) or str(exc)
+        print(redact_argv_secrets(str(exc), argv), file=sys.stderr)
         code, result = (
             2,
             CommandResult(
                 command,
                 "blocked",
                 limitations=("invalid_input",),
-                details={"reason": getattr(exc, "detail", None) or str(exc)},
+                details={"reason": redact_argv_secrets(raw_reason, argv)},
             ),
         )
     except PreflightError as exc:

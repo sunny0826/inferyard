@@ -205,6 +205,7 @@ var cliScalarKeys = []string{
 	"max_context_size",
 	"saved_version",
 	"exit_code",
+	"timed_out",
 }
 
 func summarizeStderr(stderr []byte) string {
@@ -220,7 +221,8 @@ func summarizeStderrFiltered(stderr []byte, stripBoilerplate bool) string {
 		if trimmed == "" {
 			continue
 		}
-		if stripBoilerplate && cliBoilerplateStderrLines[strings.ToLower(trimmed)] {
+		lower := strings.ToLower(trimmed)
+		if stripBoilerplate && (cliBoilerplateStderrLines[lower] || strings.HasPrefix(lower, "engine check failed: ")) {
 			continue
 		}
 		lines = append(lines, trimmed)
@@ -275,6 +277,8 @@ func sanitizeCLIDetails(raw json.RawMessage) map[string]any {
 			sanitized[key] = v
 		case int64:
 			sanitized[key] = v
+		case bool:
+			sanitized[key] = v
 		case string:
 			if clean := sanitizeErrorDetail(v); clean != "" {
 				sanitized[key] = clean
@@ -283,6 +287,7 @@ func sanitizeCLIDetails(raw json.RawMessage) map[string]any {
 	}
 	field, _ := sanitized["field"].(string)
 	reason, _ := sanitized["reason"].(string)
+	stderrTail, _ := sanitized["stderr_tail"].(string)
 	detail, _ := sanitized["detail"].(string)
 	if field != "" && reason != "" && detail == "" {
 		if synth := sanitizeErrorDetail(field + ": " + reason); synth != "" {
@@ -290,6 +295,8 @@ func sanitizeCLIDetails(raw json.RawMessage) map[string]any {
 		}
 	} else if reason != "" && detail == "" {
 		sanitized["detail"] = reason
+	} else if stderrTail != "" && detail == "" {
+		sanitized["detail"] = stderrTail
 	}
 	if len(sanitized) == 0 {
 		return nil

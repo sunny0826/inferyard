@@ -85,6 +85,16 @@ LOCAL_DETAILS["allOf"] = [
     }
 ]
 DETAILS = {"oneOf": [DETAILS, LOCAL_DETAILS]}
+ERROR_DETAILS = obj(
+    {
+        "exit_code": nullable({"type": "integer"}),
+        "timed_out": BOOL,
+        "stderr_tail": LABEL,
+        "field": LABEL,
+        "reason": LABEL,
+    },
+    required=[],
+)
 ENGINE_CHECK = obj(
     {
         "command": enum("engine check"),
@@ -93,7 +103,7 @@ ENGINE_CHECK = obj(
         "run_id": {"type": "null"},
         "evidence_dir": {"type": "null"},
         "limitations": array(enum(*LIMITATIONS)),
-        "details": nullable(DETAILS),
+        "details": nullable({"oneOf": [DETAILS, ERROR_DETAILS]}),
     }
 )
 ENGINE_CHECK["allOf"] = [
@@ -101,7 +111,10 @@ ENGINE_CHECK["allOf"] = [
         "if": {"properties": {"status": {"const": "checked"}}},
         "then": {"properties": {"completeness": {"const": "complete"}, "details": DETAILS}},
         "else": {
-            "properties": {"completeness": {"const": "incomplete"}, "details": {"type": "null"}}
+            "properties": {
+                "completeness": {"const": "incomplete"},
+                "details": nullable(ERROR_DETAILS),
+            }
         },
     }
 ]

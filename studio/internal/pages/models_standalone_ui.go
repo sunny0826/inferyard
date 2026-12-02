@@ -10,6 +10,43 @@ import (
 	"inferyard/studio/internal/icons/remixicon"
 )
 
+func standaloneSvcErrorSig(svc core.EngineState) string {
+	var errCode, errMsg, errDetail string
+	if svc.Error != nil {
+		errCode = svc.Error.Code
+		errMsg = svc.Error.Message
+		errDetail = stringDetail(svc.Error.Details, "detail") + "|" + stringDetail(svc.Error.Details, "log_tail")
+	}
+	return strings.Join([]string{
+		svc.ServiceID,
+		svc.StartedAt,
+		strconv.FormatInt(svc.StartTicks, 10),
+		strconv.FormatInt(svc.Pid, 10),
+		svc.LogPath,
+		errCode,
+		errMsg,
+		errDetail,
+	}, "|")
+}
+
+func (st *standaloneServeState) dismissSvcError(model string, svc core.EngineState) {
+	if model == "" {
+		return
+	}
+	if st.dismissedSvcErrors == nil {
+		st.dismissedSvcErrors = map[string]string{}
+	}
+	st.dismissedSvcErrors[model] = standaloneSvcErrorSig(svc)
+}
+
+func (st *standaloneServeState) isSvcErrorDismissed(model string, svc core.EngineState) bool {
+	if model == "" || len(st.dismissedSvcErrors) == 0 {
+		return false
+	}
+	sig, ok := st.dismissedSvcErrors[model]
+	return ok && sig == standaloneSvcErrorSig(svc)
+}
+
 func (s *viewState) standaloneDrawer(c *ui.Context) {
 	drawer(c, &s.standalone.drawerOpen, drawerOptions{
 		Title: tr(c, "models.serve.drawer.title"),
@@ -250,11 +287,16 @@ func (s *viewState) renderModelStandaloneSubrow(c *ui.Context, m core.ModelAsset
 					Label(tr(c, "engine.action.open_log") + " · " + m.Name).
 					OnClick(func() { s.openEngineCardLog(logPath) })
 			}
-			if lastErr != nil {
+			if apiErr != nil {
 				dismissLabel := tr(c, "models.serve.action.dismiss_error")
 				cardGhostIconButton(c, remixicon.X, dismissLabel).
 					Label(dismissLabel + " · " + m.Name).
-					OnClick(func() { s.standalone.setLastError(m.Name, nil) })
+					OnClick(func() {
+						s.standalone.setLastError(m.Name, nil)
+						if svc.State == "failed" {
+							s.standalone.dismissSvcError(m.Name, svc)
+						}
+					})
 			}
 		})
 	}
