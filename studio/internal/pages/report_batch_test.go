@@ -243,3 +243,34 @@ func TestBatchSortingStrictSpeedMetricAndIncompleteQuality(t *testing.T) {
 		t.Fatalf("expected completed 108/120 run before incomplete 1/1 partial run: %v", byQuality)
 	}
 }
+
+func TestReportCardSixRunsCollapsesAtFiveAndExpandsSixthRun(t *testing.T) {
+	s := testState()
+	s.selected = "reports"
+	rep := core.ReportSummary{ReportId: "six-run-batch", Path: "/ws/reports/six-run-batch"}
+	for i := range 6 {
+		model := "model-" + string(rune('a'+i))
+		rep.RunIds = append(rep.RunIds, model)
+		rep.RunSummaries = append(rep.RunSummaries, core.ReportListRun{
+			RunID:   model,
+			Model:   model,
+			Engine:  "mlx-lm",
+			Backend: "metal",
+			Quality: core.ReportQuality{
+				StudioCounts: core.ReportCounts{Numerator: ptr(int64(10 + i)), Denominator: ptr(int64(15))},
+				Complete:     true,
+			},
+		})
+	}
+	s.reports = []core.ReportSummary{rep}
+	tt := ui.NewTester(func(c *ui.Context) { s.reportsTableView(c) }, 1120, 1400)
+	tt.Frame()
+	if !tt.HasText("model-e · mlx-lm · 答案通过 14 / 15") || tt.HasText("model-f · mlx-lm · 答案通过 15 / 15") {
+		t.Fatalf("expected 6-run card to show first 5 runs and collapse 6th: %v", tt.Texts())
+	}
+	click(t, tt, "展开其余 1 次运行")
+	tt.Frame()
+	if !tt.HasText("model-f · mlx-lm · 答案通过 15 / 15") {
+		t.Fatalf("expected expanding 6-run card to reveal 6th run: %v", tt.Texts())
+	}
+}

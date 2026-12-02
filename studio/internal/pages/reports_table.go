@@ -275,7 +275,7 @@ func renderReportCard(
 		} else if len(report.RunSummaries) > 0 {
 			totalRuns := len(report.RunSummaries)
 			visibleCount := totalRuns
-			canToggle := toggleExpanded != nil && totalRuns > reportCardCollapsedRunLimit+1
+			canToggle := toggleExpanded != nil && totalRuns > reportCardCollapsedRunLimit
 			if canToggle && !expanded {
 				visibleCount = reportCardCollapsedRunLimit
 			}
