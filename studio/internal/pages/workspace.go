@@ -31,6 +31,7 @@ func (s *viewState) resetWorkspace() {
 	s.benchmarksTab = benchmarksTabTasks
 	s.historyQuery, s.historyStatusFilter, s.historyDetailPath = "", "", ""
 	s.reportsTab = reportsTabList
+	s.reportsUI = reportsListUIState{}
 	s.reports, s.reportsError = nil, nil
 	s.nodes.unifiedReports, s.nodes.reportsLoaded = nil, false
 	s.resetReportCompare()
@@ -97,6 +98,11 @@ func (s *viewState) newBenchmark() {
 
 func (s *viewState) newBenchmarkWithSelection(engine, model string) {
 	s.pendingDestructive = destructiveRequest{}
+	if s.sweepResult != nil {
+		s.sweepResult.returnToReports = false
+		s.sweepResult.returnReportRef = ""
+		s.sweepResult.returnReportRun = 0
+	}
 	s.closeSweep()
 	s.benchmarksTab = benchmarksTabTasks
 	s.historyDetailPath = ""

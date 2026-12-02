@@ -37,8 +37,18 @@ func (s *viewState) activeBackAction(c *ui.Context) (string, func()) {
 				s.detailCaseID = ""
 			}
 		}
-		if !s.remoteView() && !s.benchFlowOpen && s.openedSweepID() != "" {
-			return tr(c, "benchmarks.action.back_list"), func() {
+		if !s.benchFlowOpen && s.openedSweepID() != "" {
+			backLabel := tr(c, "benchmarks.action.back_list")
+			if s.sweepResult != nil && s.sweepResult.returnToReports {
+				if s.sweepResult.returnReportRef != "" {
+					backLabel = tr(c, "reports.detail.back_to_report")
+				} else if s.sweepResult.returnReportsTab == reportsTabSweeps {
+					backLabel = tr(c, "reports.sweeps.back")
+				} else {
+					backLabel = tr(c, "reports.detail.back")
+				}
+			}
+			return backLabel, func() {
 				s.closeSweep()
 			}
 		}

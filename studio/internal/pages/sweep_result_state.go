@@ -16,6 +16,10 @@ import (
 type sweepResultState struct {
 	openedID                string
 	returnToHistory         bool
+	returnToReports         bool
+	returnReportsTab        int
+	returnReportRef         string
+	returnReportRun         int
 	loadError               *core.ApiError
 	table, table2           pageTableState
 	staleIDs                map[string]bool
@@ -65,6 +69,10 @@ func (s *viewState) openSweep(id string) {
 	if r.openedID != id {
 		r.openedID = id
 		r.returnToHistory = false
+		r.returnToReports = false
+		r.returnReportsTab = 0
+		r.returnReportRef = ""
+		r.returnReportRun = 0
 		r.loadError = nil
 		r.table, r.table2 = pageTableState{}, pageTableState{}
 		r.expandedCmd = map[int]bool{}
@@ -118,20 +126,67 @@ func (s *viewState) openSweepReport(sweepID, reportPath string) {
 	s.reportReturnSweepID = sweepID
 }
 
+func (s *viewState) openSweepFromReports(sweepID, returnReportRef string) {
+	id := strings.TrimSpace(sweepID)
+	if id == "" {
+		return
+	}
+	if s.openedReport != nil && strings.TrimSpace(returnReportRef) != "" && s.reportReturnSweepID == id {
+		s.reportReturnSweepID = ""
+		s.closeOpenedReport()
+		s.openSweep(id)
+		return
+	}
+	prevTab := s.reportsTab
+	prevRun := 0
+	if s.openedReport != nil && s.openedReport.reference == strings.TrimSpace(returnReportRef) {
+		prevRun = s.openedReport.run
+	}
+	s.reportDialogOpen = false
+	s.nodes.compareOpen = false
+	s.nodes.comparePickerOpen = false
+	s.historyDetailPath = ""
+	s.reportReturnSweepID = ""
+	s.closeOpenedReport()
+	s.openSweep(id)
+	r := s.sweepResultUI()
+	r.returnToHistory = false
+	r.returnToReports = true
+	r.returnReportsTab = prevTab
+	r.returnReportRef = strings.TrimSpace(returnReportRef)
+	r.returnReportRun = prevRun
+}
+
 func (s *viewState) closeSweep() {
 	if s.sweepResult == nil {
 		return
 	}
+	returnToReports := s.sweepResult.returnToReports
+	returnReportsTab := s.sweepResult.returnReportsTab
+	returnReportRef := s.sweepResult.returnReportRef
+	returnReportRun := s.sweepResult.returnReportRun
 	if s.sweepResult.returnToHistory {
 		s.benchmarksTab = benchmarksTabHistory
 	}
 	s.sweepResult.returnToHistory = false
+	s.sweepResult.returnToReports = false
+	s.sweepResult.returnReportsTab = 0
+	s.sweepResult.returnReportRef = ""
+	s.sweepResult.returnReportRun = 0
 	s.sweepResult.openedID = ""
 	s.sweepResult.loadError = nil
 	s.sweepResult.saveItemIndex = -1
 	s.sweepResult.saveConfirmOverwrite = false
 	s.sweepResult.saveError = ""
 	s.historyDetailPath = ""
+	if returnToReports {
+		s.reportsTab = returnReportsTab
+		if returnReportRef != "" {
+			s.openReportAtRun(returnReportRef, returnReportRun)
+		} else {
+			s.selected = "reports"
+		}
+	}
 }
 
 func (s *viewState) upsertSweepRecord(rec core.SweepRecord) {

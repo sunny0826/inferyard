@@ -9,7 +9,13 @@ import (
 const (
 	reportsTabList = iota
 	reportsTabSpeed
+	reportsTabSweeps
 )
+
+type reportsListUIState struct {
+	query        string
+	sourceFilter string
+}
 
 func (s *viewState) reportsView(c *ui.Context) {
 	if s.nodes.compareOpen {
@@ -24,16 +30,19 @@ func (s *viewState) reportsView(c *ui.Context) {
 		s.reportView(c)
 		return
 	}
-	if s.reportsTab < reportsTabList || s.reportsTab > reportsTabSpeed {
+	if s.reportsTab < reportsTabList || s.reportsTab > reportsTabSweeps {
 		s.reportsTab = reportsTabList
 	}
 	t := tokens(c)
 	ui.Column(c.Key("reports-tabs")).FillWidth().Gap(t.Density.Stack).Children(func() {
-		s.pageUnderlineTabs(c, &s.reportsTab, tr(c, "reports.tab.reports"), tr(c, "reports.tab.context_speed"))
+		s.pageUnderlineTabs(c, &s.reportsTab, tr(c, "reports.tab.reports"), tr(c, "reports.tab.context_speed"), tr(c, "sweep.tab"))
 		tabPanel(c, "reports", s.reportsTab, t.Density.Stack, func() {
-			if s.reportsTab == reportsTabSpeed {
+			switch s.reportsTab {
+			case reportsTabSpeed:
 				s.speedReportsTabView(c)
-			} else {
+			case reportsTabSweeps:
+				s.sweepsReportsTabView(c)
+			default:
 				s.reportsTableView(c)
 			}
 		})

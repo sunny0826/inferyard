@@ -18,6 +18,8 @@ type reportViewState struct {
 	loadSeq              uint64
 	run                  int
 	requestsPage         int
+	requestsQuery        string
+	requestsFilter       string
 	svgIndex             int
 	svgStage             svgStageView
 	svgLoadedKey         string
@@ -80,11 +82,22 @@ func (s *viewState) retryOpenedReport() {
 		return
 	}
 	returnSweep := s.reportReturnSweepID
-	s.openReport(s.openedReport.reference)
+	s.openReportAtRun(s.openedReport.reference, s.openedReport.run)
 	s.reportReturnSweepID = returnSweep
 }
 
+func clampReportRunIndex(index *core.ReportIndex, run int) int {
+	if index == nil || len(index.Runs) == 0 || run <= 0 {
+		return 0
+	}
+	return min(run, len(index.Runs)-1)
+}
+
 func (s *viewState) openReport(reference string) {
+	s.openReportAtRun(reference, 0)
+}
+
+func (s *viewState) openReportAtRun(reference string, runIndex int) {
 	if s.speed != nil {
 		s.speed.opened = nil
 	}
@@ -101,13 +114,13 @@ func (s *viewState) openReport(reference string) {
 		if s.preview == nil && s.service != nil && !remoteRef && reference != "" && !s.hasCachedReportExclusivity(reference) {
 			s.storeReportExclusivity(reference, s.service.ReportExclusivity(reference))
 		}
-		s.openedReport = &reportViewState{reference: reference, index: index, failure: e}
+		s.openedReport = &reportViewState{reference: reference, index: index, failure: e, run: clampReportRunIndex(index, runIndex)}
 		return
 	}
 
 	if s.service != nil && !remoteRef {
 		if cached, ok := s.service.CachedReportIndex(reference); ok {
-			s.openedReport = &reportViewState{reference: reference, index: cached}
+			s.openedReport = &reportViewState{reference: reference, index: cached, run: clampReportRunIndex(cached, runIndex)}
 			if reference != "" && !s.hasCachedReportExclusivity(reference) {
 				svc := s.service
 				go func() {
@@ -121,7 +134,7 @@ func (s *viewState) openReport(reference string) {
 
 	s.reportLoadSeq++
 	seq := s.reportLoadSeq
-	s.openedReport = &reportViewState{reference: reference, loading: true, loadSeq: seq}
+	s.openedReport = &reportViewState{reference: reference, loading: true, loadSeq: seq, run: max(0, runIndex)}
 	needExcl := s.service != nil && !remoteRef && reference != "" && !s.hasCachedReportExclusivity(reference)
 	svc := s.service
 	go func() {
@@ -140,6 +153,7 @@ func (s *viewState) openReport(reference string) {
 			s.openedReport.loading = false
 			s.openedReport.index = index
 			s.openedReport.failure = e
+			s.openedReport.run = clampReportRunIndex(index, s.openedReport.run)
 		})
 	}()
 }
@@ -177,25 +191,59 @@ func (s *viewState) reportView(c *ui.Context) {
 		return
 	}
 	run := report.index.Runs[report.run]
+	sweepID := s.findSweepIDForOpenedReport()
 	t := tokens(c)
+	iconR := concentricRadius(t.Radius.Surface, t.Card.Padding)
+	engineName := displayName(emptyText(run.Profile.Engine.BinaryPath))
+	if engineName == "" {
+		engineName = strings.TrimSpace(run.Profile.Engine.Adapter)
+	}
 	applyMaterial(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Stack).
-		Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
-		modelIconBox(c, s.modelIconHint(reportModel(run)), 28, t.Radius.SM)
-		ui.Row(c).Grow(1).MinWidth(200).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-			ui.Text(c, id+" · "+reportText(run.Facets.BundleLabel)).
-				FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine().Selectable()
-			computeBackendBadge(c, run.Profile.Engine.Backend)
-			exclusivityBadge(c, s.reportExclusivity(report.reference))
-			if run.Diagnostic {
-				inlineBadge(c, tr(c, "reports.detail.diagnostic_badge"), stateWarning, badgeOptions{Size: sizeSM, Style: badgeSoft})
+		Padding(t.Card.Padding), materialCard).Children(func() {
+		modelIconBox(c, s.modelIconHint(reportModel(run)), 38, iconR)
+		ui.Column(c).Grow(1).MinWidth(220).Gap(t.Density.Tight).Children(func() {
+			ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+				if run.Facets.BundleLabel != "" {
+					inlineBadge(c, reportText(run.Facets.BundleLabel), stateNeutral, badgeOptions{Size: sizeSM, Style: badgeOutline})
+				}
+				if engineName != "" {
+					s.enginePill(c, engineName)
+				}
+				computeBackendBadge(c, run.Profile.Engine.Backend)
+				exclusivityBadge(c, s.reportExclusivity(report.reference))
+				if run.Summary.StopReason != "" {
+					inlineBadge(c, stopReasonLabelFor(c, run.Summary.StopReason), stopReasonStateKind(run.Summary.StopReason), badgeOptions{Size: sizeSM, Style: badgeDot})
+				}
+				if run.Diagnostic {
+					inlineBadge(c, tr(c, "reports.detail.diagnostic_badge"), stateWarning, badgeOptions{Size: sizeSM, Style: badgeSoft})
+				}
+				if sweepID != "" {
+					if sweepHistoryBadgeClicked(c, "report-detail-sweep-"+report.reference) {
+						s.openSweepFromReports(sweepID, report.reference)
+						return
+					}
+				}
+			})
+			metaParts := []string{id}
+			if rid := strings.TrimSpace(run.Source.RunID); rid != "" && rid != id {
+				metaParts = append(metaParts, rid)
 			}
+			if cpu := strings.TrimSpace(emptyText(run.Profile.Machine.CPU)); cpu != "" {
+				metaParts = append(metaParts, cpu)
+			}
+			ui.Text(c, strings.Join(metaParts, " · ")).
+				FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine().Selectable()
 		})
 		if len(report.index.Runs) > 1 {
 			report.runPicker(c)
 		}
 	})
+	if s.openedReport == nil {
+		return
+	}
 	if len(report.index.Runs) > 1 {
 		run = report.index.Runs[report.run]
+		sweepID = s.findSweepIDForOpenedReport()
 	}
 	reportMetrics(c, run)
 	s.reportSVGSection(c, report, run)
@@ -206,8 +254,11 @@ func (s *viewState) reportView(c *ui.Context) {
 	report.categoryView(c, run)
 	reportSummaryGrid(c,
 		func(c *ui.Context) { reportProfileView(c, run) },
-		func(c *ui.Context) { reportSourceView(c, run) },
+		func(c *ui.Context) { s.reportSourceView(c, report, run, sweepID) },
 	)
+	if s.openedReport == nil {
+		return
+	}
 	report.requestView(c, run)
 	s.reportCaseDrawer(c, report, run)
 }
@@ -293,39 +344,6 @@ func reportSummaryGrid(c *ui.Context, cards ...func(*ui.Context)) {
 	})
 }
 
-func reportSourceView(c *ui.Context, run core.ReportRun) {
-	t := tokens(c)
-	reportSectionCard(c, remixicon.Server, tr(c, "reports.detail.source.title"), nil, func() {
-		ui.Column(c).FillWidth().Gap(0).Children(func() {
-			reportKVRow(c, tr(c, "reports.detail.source.run"), reportText(run.Source.RunID), true, run.Source.RunID == "", false)
-			reportKVDivider(c)
-			label := tr(c, "reports.detail.source.stop_reason")
-			val := stopReasonLabelFor(c, run.Summary.StopReason)
-			if compactLayout(c) {
-				ui.Column(c).FillWidth().Gap(2).Padding(t.Density.Tight, 0).Children(func() {
-					ui.Text(c, label).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-					if run.Summary.StopReason == "" {
-						ui.Text(c, val).TextColor(t.Color.FgTertiary)
-					} else {
-						inlineBadge(c, val, stopReasonStateKind(run.Summary.StopReason), badgeOptions{Size: sizeSM, Style: badgeDot})
-					}
-				})
-				return
-			}
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Stack).Padding(t.Density.Tight+1, 0).Children(func() {
-				ui.Box(c).Width(c.Theme().Rem(9)).Shrink(0).Children(func() {
-					ui.Text(c, label).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-				})
-				if run.Summary.StopReason == "" {
-					ui.Text(c, val).TextColor(t.Color.FgTertiary)
-				} else {
-					inlineBadge(c, val, stopReasonStateKind(run.Summary.StopReason), badgeOptions{Size: sizeSM, Style: badgeDot})
-				}
-			})
-		})
-	})
-}
-
 func stopReasonLabel(raw string) string {
 	return stopReasonLabelFor(nil, raw)
 }
@@ -376,6 +394,7 @@ func (r *reportViewState) runPicker(c *ui.Context) {
 		if selectRun.Trigger.Changed() {
 			r.categories, r.requests = pageTableState{}, pageTableState{}
 			r.requestsPage = 0
+			r.requestsQuery, r.requestsFilter = "", ""
 			r.detailCaseOpen, r.detailCaseIndex = false, -1
 			r.svgIndex = 0
 			r.releaseSVGStage()
