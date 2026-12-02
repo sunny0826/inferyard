@@ -117,7 +117,7 @@ final class EnginesRealUITests: XCTestCase {
             || enabled.contains("vllm") || enabled.contains("polystrata")
         if hasStandaloneTarget {
             click("服务")
-            expectText("托管服务", timeout: 15)
+            expectText("受管服务", timeout: 15)
 
             if enabled.contains("llama-cpp") {
                 verifyStandaloneService(
@@ -224,7 +224,7 @@ final class EnginesRealUITests: XCTestCase {
         let runningSidebarStatus = buttonMatching("服务运行中")
         let runningEngineStatus = buttonMatching("引擎 · 运行中")
         wait("Managed \(label) service reaches running state", timeout: startTimeout) {
-            if self.textExists("托管服务启动失败") || self.textExists("服务意外退出") || self.textExists("服务异常退出") {
+            if self.textExists("受管服务启动失败") || self.textExists("服务意外退出") || self.textExists("服务异常退出") {
                 XCTFail("Managed \(label) service failed to start")
                 return true
             }
@@ -259,7 +259,7 @@ final class EnginesRealUITests: XCTestCase {
         click("停止", timeout: 15)
         click("确认停止", timeout: 15)
         wait("Managed \(label) service stops cleanly", timeout: 60) {
-            self.anyTextContains("当前没有运行中的托管服务")
+            self.anyTextContains("当前没有运行中的受管服务")
                 && !self.textExists("停止中")
                 && !self.anyTextContains("服务停止中")
         }

@@ -136,7 +136,7 @@ func catalogEntries() []CatalogEntry {
 			Reason: l10n.TR("core.catalog.reason.python_wheel_venv"),
 		},
 		{
-			ID: "engine-vllm", Kind: CatalogEngine, Title: "vllm 0.31.0 (CPU)",
+			ID: "engine-vllm", Kind: CatalogEngine, Title: "vLLM 0.31.0 (CPU)",
 			Family: "vllm", URL: "https://github.com/vllm-project/vllm/releases/download/v0.31.0/vllm-0.31.0%2Bcpu-cp312-cp312-macosx_11_0_arm64.whl",
 			Bytes: 29500084, SHA256: "21378516a51ff15029f71168e827b94660e21b39484eb52277166f01ac7dd686",
 			Revision: "v0.31.0", Platform: "darwin/arm64",

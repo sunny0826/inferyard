@@ -1,11 +1,40 @@
 package pages
 
 import (
+	"strings"
+
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/icons/reicon"
+	"inferyard/studio/internal/l10n"
 )
+
+var canonicalCategoryKeys = [][2]string{
+	{"instruction", "common.category.instruction"},
+	{"extraction", "common.category.extraction"},
+	{"qa", "common.category.qa"},
+	{"math", "common.category.math"},
+	{"classification", "common.category.classification"},
+	{"structured", "common.category.structured"},
+	{"svg", "common.category.svg"},
+}
+
+func categoryLabelFor(c *ui.Context, idOrLabel string) string {
+	trimmed := strings.TrimSpace(idOrLabel)
+	if trimmed == "" {
+		return ""
+	}
+	for _, pair := range canonicalCategoryKeys {
+		id, key := pair[0], pair[1]
+		if strings.EqualFold(trimmed, id) ||
+			trimmed == l10n.T(l10n.LanguageZhHans, key) ||
+			strings.EqualFold(trimmed, l10n.T(l10n.LanguageEn, key)) {
+			return tr(c, key)
+		}
+	}
+	return trimmed
+}
 
 func (r *reportViewState) categoryView(c *ui.Context, run core.ReportRun) {
 	t := tokens(c)
@@ -25,13 +54,21 @@ func (r *reportViewState) categoryView(c *ui.Context, run core.ReportRun) {
 				break
 			}
 		}
-		selectableTable(&r.categories, func(i int) any { return categories[i].ID }, func(i int) string { return categories[i].Label })
+		selectableTable(&r.categories, func(i int) any { return categories[i].ID }, func(i int) string {
+			label := categoryLabelFor(c, categories[i].ID)
+			if label == "" {
+				label = categoryLabelFor(c, categories[i].Label)
+			}
+			return label
+		})
 		applyMaterial(c, ui.Box(c).FillWidth().MinWidth(0).Clip(), materialInset).Children(func() {
 			pageTable(c.Key("report-categories"), &r.categories, tr(c, "reports.tables.categories.aria_label"), columns, len(categories), func(row, col int) {
 				category := categories[row]
-				label := category.Label
-				if label == "" {
-					label = category.ID
+				label := categoryLabelFor(c, category.ID)
+				if label == "" || label == category.ID {
+					if mapped := categoryLabelFor(c, category.Label); mapped != "" {
+						label = mapped
+					}
 				}
 				switch col {
 				case 0:
@@ -128,11 +165,12 @@ func (r *reportViewState) requestView(c *ui.Context, run core.ReportRun) {
 				case 0:
 					ui.Text(c, reportText(request.CaseID)).FontFeatures("tnum").SingleLine().Selectable()
 				case 1:
+					catLabel := categoryLabelFor(c, request.CategoryLabel)
 					catColor := t.Color.FgSecondary
-					if request.CategoryLabel == "" {
+					if catLabel == "" {
 						catColor = t.Color.FgTertiary
 					}
-					ui.Text(c, reportText(request.CategoryLabel)).TextColor(catColor).SingleLine()
+					ui.Text(c, reportText(catLabel)).TextColor(catColor).SingleLine()
 				case 2:
 					inlineBadge(c, reportText(stateLabelFor(contextLocale(c), request.State)), caseStateKind(request.State), badgeOptions{Size: sizeSM, Style: badgeDot})
 				case 3:

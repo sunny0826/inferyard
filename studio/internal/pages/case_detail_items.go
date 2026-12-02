@@ -30,7 +30,7 @@ func detailCaseItem(c *ui.Context, item core.CaseProgress) caseDetailItem {
 	}
 	cat := ""
 	if item.Category != nil && *item.Category != "" {
-		cat = *item.Category
+		cat = categoryLabelFor(c, *item.Category)
 	}
 	dur := ""
 	if item.DurationMs != nil {
@@ -64,7 +64,7 @@ func reportCaseItem(c *ui.Context, runID string, idx int, req core.ReportRequest
 	return caseDetailItem{
 		Key:             fmt.Sprintf("report-%s-%d-%s", runID, idx, req.CaseID),
 		CaseID:          reportText(req.CaseID),
-		Category:        reportText(req.CategoryLabel),
+		Category:        reportText(categoryLabelFor(c, req.CategoryLabel)),
 		StateLabel:      reportText(stateLabel(req.State)),
 		StateKind:       caseStateKind(req.State),
 		QualityText:     qText,

@@ -85,7 +85,7 @@
   "models.serve.drawer.context_invalid_nolimit": "Enter a positive integer.",
   "models.serve.drawer.context_limit": "Model limit: {limit} tokens",
   "models.serve.drawer.engine": "Engine",
-  "models.serve.drawer.insufficient_memory": "Available host memory ({avail}) is lower than model size ({size}).",
+  "models.serve.drawer.insufficient_memory": "Available system memory ({avail}) is lower than model size ({size}).",
   "models.serve.drawer.model": "Model",
   "models.serve.drawer.no_engine": "No compatible verified engine is available for this model.",
   "models.serve.drawer.title": "Start Model Service",

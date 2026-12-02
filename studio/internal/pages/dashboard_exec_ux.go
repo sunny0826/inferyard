@@ -2,6 +2,7 @@ package pages
 
 import (
 	"encoding/json"
+	"runtime"
 
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
@@ -42,7 +43,10 @@ func localBackendLabel(family string) string {
 	case "polystrata":
 		return "PolyStrata"
 	case "llama-cpp":
-		return l10n.TR("dashboard.exec.backend_llamacpp_metal")
+		if runtime.GOOS == "darwin" {
+			return l10n.TR("dashboard.exec.backend_llamacpp_metal")
+		}
+		return "llama.cpp"
 	case "mlx-lm":
 		return l10n.TR("dashboard.exec.backend_mlx_metal")
 	case "vllm":

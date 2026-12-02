@@ -32,7 +32,7 @@ def execute(request):
     except PreparationError as exc:
         cause = exc.details.get("failure_cause") if isinstance(exc.details, dict) else None
         suffix = f" ({cause})" if cause and cause != exc.reason else ""
-        print(f"polystrata preparation failed: {exc.reason}{suffix}", file=sys.stderr)
+        print(f"PolyStrata preparation failed: {exc.reason}{suffix}", file=sys.stderr)
         status = "interrupted" if exc.code == 130 else "blocked" if exc.code == 2 else "error"
         return exc.code, CommandResult(
             request.command,

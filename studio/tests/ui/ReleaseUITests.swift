@@ -42,7 +42,7 @@ final class ReleaseUITests: XCTestCase {
         click("硬件详情")
         expectExists(app.buttons["刷新设备"], timeout: 10)
         click("服务")
-        expectText("托管服务")
+        expectText("受管服务")
         click("设置")
         expectText("工作区目录")
         guard let workspace = ProcessInfo.processInfo.environment["INFERYARD_RELEASE_WORKSPACE"], !workspace.isEmpty else {

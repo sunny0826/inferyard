@@ -127,7 +127,7 @@ def add_commands(commands):
     )
     check = actions.add_parser(
         "check",
-        help="macOS/Windows: read-only engine verification; runs --version (30s); no writes",
+        help="read-only engine or installation.json verification; runs --version (30s); no writes",
     )
     check.set_defaults(command="engine check")
     source = check.add_mutually_exclusive_group(required=True)

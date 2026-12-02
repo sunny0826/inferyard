@@ -4,7 +4,7 @@
 
 ## 1. 安装与升级 uv 与 CLI
 
-从 [uv 官方安装页](https://docs.astral.sh/uv/getting-started/installation/)安装 `uv`（要求 `uv >= 0.13.6`），随后安装 `inferyard`（由 `uv` 自动托管 Python 3.15）：
+从 [uv 官方安装页](https://docs.astral.sh/uv/getting-started/installation/)安装 `uv`（要求 `uv >= 0.13.6`），随后安装 `inferyard`（由 `uv` 自动受管安装 Python 3.15）：
 
 ```bash
 uv tool install --managed-python --python 3.15 inferyard
@@ -33,7 +33,7 @@ inferyard init --out bench-ops
 inferyard device-check --model /path/to/model.gguf --out bench-ops/preflight/device-1 --json
 ```
 
-- 省略 `--bundle` 时导出默认双题包 `zh-core` 与 `zh-svg-pelican`；显式传入 `--bundle` 可选 `zh-smoke`、`zh-core`、`zh-svg-pelican` 或 `zh-context-speed`。
+- 省略 `--bundle` 时导出默认测评题集 `zh-core` 与 `zh-svg-pelican`；显式传入 `--bundle` 可选 `zh-smoke`、`zh-core`、`zh-svg-pelican` 或 `zh-context-speed`。
 - `inferyard init --out` 接受不存在的新目录、已存在的非符号链接空目录，或仅含非符号链接受管子目录（`models`、`engines`、`results`、`reports`）的目录，不覆盖历史产物。
 - 工作区当前阶段可随时用 `inferyard progress --workspace bench-ops` 查询（若结果或报告目录位于工作区外，可附加 `--results DIR` / `--reports DIR`）；已有本地资产可通过 `inferyard assets scan` 只读扫描，正在运行的本机推理服务可通过 `inferyard service discover` 只读发现。
 - `inferyard device-check --json` 同时输出硬件感知首装推荐（`starter_recommendation`）：在满足条件的 Apple Silicon、NVIDIA CUDA 或 AMD ROCm（`hip`）设备上优先推荐 **PolyStrata**，其余环境平滑回退至 `llama.cpp`。
@@ -56,7 +56,7 @@ inferyard model acquire \
   --proxy-origin http://127.0.0.1:7890
 ```
 
-如需私有仓库鉴权，通过 `--token-env ENV_VAR_NAME` 仅传入环境变量名。下载固定版本引擎归档可使用 `inferyard engine acquire` / `inferyard engine prepare`（同样支持 `--proxy-origin`、`--resume`、`--progress-stream`）。其中 `inferyard engine prepare` 支持重复传入 `--runtime-source`（及按顺序一一对应的 `--runtime-expected-sha256`）将多份运行时归档中的共享库提取至引擎同级目录；针对固定版本 Linux Prism CUDA 12.8 归档，省略 `--runtime-source` 时会自动绑定固定版本与 SHA256 的 `cudart` + `cuBLAS` 运行时包（Windows `--profile` 模式仍仅接受单份运行时归档）。未显式传入 `--proxy-origin` 时会自动识别环境变量或 Windows 系统代理，并在服务端支持字节范围请求时自动启用 `Range` 并发分片下载。
+如需私有仓库鉴权，通过 `--token-env ENV_VAR_NAME` 仅传入环境变量名。下载固定版本引擎归档可使用 `inferyard engine acquire` / `inferyard engine prepare`（同样支持 `--proxy-origin`、`--resume`、`--progress-stream`）。其中 `inferyard engine prepare` 支持重复传入 `--runtime-source`（及按顺序一一对应的 `--runtime-expected-sha256`）将多份运行时归档中的共享库提取至引擎同级目录；针对固定版本 Linux `llama.cpp`（PrismML 分支）CUDA 12.8 归档，省略 `--runtime-source` 时会自动绑定固定版本与 SHA256 的 `cudart` + `cuBLAS` 运行时包（Windows `--profile` 模式仍仅接受单份运行时归档）。未显式传入 `--proxy-origin` 时会自动识别环境变量或 Windows 系统代理，并在服务端支持字节范围请求时自动启用 `Range` 并发分片下载。
 
 ### 自动准备本地 PolyStrata（推荐）
 
@@ -123,7 +123,7 @@ inferyard config create \
   --out bench-ops/candidates/zh-svg-pelican-1
 ```
 
-对于本地引擎（`polystrata`、`llama-cpp`、`mlx-lm`、`vllm`、`lmstudio`）及 Prism，可通过 `--reasoning-mode {off,on}` 控制是否开启思考模式（开启时会自动上调默认输出 token 上限，PolyStrata 亦会保留模型配置中的思考预算参数）。
+对于本地引擎（`polystrata`、`llama-cpp`、`mlx-lm`、`vllm`、`lmstudio`）及 `llama.cpp`（PrismML 分支），可通过 `--reasoning-mode {off,on}` 控制是否开启思考模式（开启时会自动上调默认输出 token 上限，PolyStrata 亦会保留模型配置中的思考预算参数）。
 
 在 Studio 中，也可通过「模型库 → 引擎 → 注册本地引擎」直接探测、生成或导入已有 `installation.json` 完成登记。
 
@@ -189,12 +189,12 @@ inferyard verify --path bench-ops/results/CORE_RUN_ID
 inferyard report --runs bench-ops/results/CORE_RUN_ID bench-ops/results/SVG_RUN_ID --out bench-ops/reports/summary-1
 ```
 
-### 长上下文速度专项（`zh-context-speed`）
+### 长上下文速度（`zh-context-speed`）
 
-测量 64K / 128K / 256K 上下文预填充与解码速度时，先导出 `zh-context-speed` 工作区并运行设备检查，创建并连接对应上下文长度的测评配置，再生成测试计划、执行批次并读取结果：
+测量 64K / 128K / 256K 上下文长度下的预填充速度与解码速度时，先导出 `zh-context-speed` 工作区并运行设备检查，创建并连接对应上下文长度的测评配置，再生成测试计划、执行批次并读取结果：
 
 ```bash
-# 1. 导出长上下文专项工作区并运行设备检查
+# 1. 导出长上下文速度工作区并运行设备检查
 inferyard init --bundle zh-context-speed --out bench-ops-ctx
 inferyard device-check --model /path/to/model.gguf --out bench-ops-ctx/preflight/device-1 --json
 

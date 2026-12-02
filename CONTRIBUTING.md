@@ -11,8 +11,9 @@ Shared repository rules are in [AGENTS.md](AGENTS.md).
 
 Every PR must check whether user-facing copy or documentation needs to be updated before opening or merging. Use the checklist in [.github/PULL_REQUEST_TEMPLATE.md](.github/PULL_REQUEST_TEMPLATE.md) together with the trigger map below.
 
-### 1. Studio Copy (i18n) Rules
+### 1. Studio Copy (i18n) & Terminology Rules
 
+- Follow the repository-wide bilingual terminology standard in [report/glossary.md](report/glossary.md) across Studio locales, CLI output, documentation, and benchmark reports. Do not invent competing synonyms or use colloquial hardware/LLM slang.
 - Never hardcode user-facing Chinese or English strings in `studio/` production Go files (`studio/*.go`, `studio/internal/{core,desktop,pages}/*.go`).
 - Add or update keys in the matching domain pair under `studio/internal/l10n/locales/<domain>/{en,zh-Hans}.json` (`common`, `settings`, `notifications`, `core`, `core_catalog`, `core_update`, `dashboard`, `speed`, `errors`, `errors_engines`, `downloads`, `models`, `preview`, `reports`).
 - Follow Studio's copy conventions:

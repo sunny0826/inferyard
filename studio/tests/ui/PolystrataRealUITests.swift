@@ -66,7 +66,7 @@ final class PolystrataRealUITests: XCTestCase {
 
         // 2. Services: launch standalone PolyStrata service, probe /v1/chat/completions, and stop cleanly.
         click("服务")
-        expectText("托管服务", timeout: 15)
+        expectText("受管服务", timeout: 15)
         click("+ 启动模型", timeout: 20)
         expectText("启动模型服务", timeout: 10)
         expectText("内存余量预估", timeout: 10)
@@ -79,7 +79,7 @@ final class PolystrataRealUITests: XCTestCase {
             NSPredicate(format: "title == %@ OR label == %@ OR label == %@", "服务运行中", "服务运行中", "引擎 · 运行中")
         ).firstMatch
         wait("Managed PolyStrata service finishes loading and reaches running state", timeout: 300) {
-            if self.textExists("托管服务启动失败") || self.textExists("服务意外退出") || self.textExists("服务异常退出") {
+            if self.textExists("受管服务启动失败") || self.textExists("服务意外退出") || self.textExists("服务异常退出") {
                 XCTFail("Managed PolyStrata service failed to start")
                 return true
             }
@@ -119,7 +119,7 @@ final class PolystrataRealUITests: XCTestCase {
         click("停止", timeout: 15)
         click("确认停止", timeout: 15)
         wait("Managed PolyStrata service stops cleanly", timeout: 60) {
-            self.anyTextContains("当前没有运行中的托管服务")
+            self.anyTextContains("当前没有运行中的受管服务")
                 && !self.textExists("停止中")
                 && !self.anyTextContains("服务停止中")
         }

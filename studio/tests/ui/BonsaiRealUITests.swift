@@ -75,7 +75,7 @@ final class BonsaiRealUITests: XCTestCase {
 
         // 2. Services: launch standalone Bonsai service, probe /v1/chat/completions HTTP 200, stop cleanly.
         click("服务")
-        expectText("托管服务", timeout: 15)
+        expectText("受管服务", timeout: 15)
         click("+ 启动模型", timeout: 20)
         expectText("启动模型服务", timeout: 10)
         chooseMenuPrefixOption(menuLabel: "引擎", prefix: enginePrefix, timeout: 20)
@@ -90,7 +90,7 @@ final class BonsaiRealUITests: XCTestCase {
         let runningSidebarStatus = buttonMatching("服务运行中")
         let runningEngineStatus = buttonMatching("引擎 · 运行中")
         wait("Managed Bonsai service reaches running state", timeout: 180) {
-            if self.textExists("托管服务启动失败") || self.textExists("服务意外退出") || self.textExists("服务异常退出") {
+            if self.textExists("受管服务启动失败") || self.textExists("服务意外退出") || self.textExists("服务异常退出") {
                 XCTFail("Managed Bonsai service failed to start")
                 return true
             }
@@ -135,7 +135,7 @@ final class BonsaiRealUITests: XCTestCase {
         click("停止", timeout: 15)
         click("确认停止", timeout: 15)
         wait("Managed Bonsai service stops cleanly", timeout: 60) {
-            self.anyTextContains("当前没有运行中的托管服务")
+            self.anyTextContains("当前没有运行中的受管服务")
                 && !self.textExists("停止中")
                 && !self.anyTextContains("服务停止中")
         }

@@ -131,7 +131,7 @@ final class PreviewUITests: XCTestCase {
         click("查看结果", timeout: 15)
         expectText("有效 5/5 · 中位数")
         expectText("106294")
-        for column in ["模型 / 引擎", "上下文（tokens）", "输入长度（tokens）", "输入处理（s）", "Prefill（tok/s）", "Decode（tok/s）"] {
+        for column in ["模型 / 引擎", "上下文（tokens）", "输入长度（tokens）", "输入处理（s）", "预填充（tok/s）", "解码（tok/s）"] {
             expectText(column)
         }
         XCTAssertFalse(text("各类任务表现").exists)
@@ -174,7 +174,7 @@ final class PreviewUITests: XCTestCase {
         revealInContent(diagnostics)
         diagnostics.click()
         expectText("第 5 次：缺少最终计时记录、部分速度指标缺测")
-        expectText("第 5 次缺测：输入处理：缺少最终计时记录；Prefill：缺少最终计时记录；Decode：缺少最终计时记录")
+        expectText("第 5 次缺测：输入处理：缺少最终计时记录；预填充：缺少最终计时记录；解码：缺少最终计时记录")
         for code in ["final_timing_missing", "five_valid_samples_required"] {
             let rawCode = app.descendants(matching: .any).matching(
                 NSPredicate(format: "label CONTAINS %@ OR title CONTAINS %@", code, code)
@@ -254,7 +254,7 @@ final class PreviewUITests: XCTestCase {
     private func resourceChartsAndSourceSelection() {
         XCTAssertFalse(text("服务 CPU %").exists)
         XCTAssertFalse(text("传感器温度 °C").exists)
-        expectText("服务 RSS GiB曲线")
+        expectText("服务进程内存 GiB曲线")
         let memoryChart = text("可用内存 GiB曲线")
         revealInContent(memoryChart)
         keepScreenshot("Dense memory samples without empty CPU and temperature plots")

@@ -175,7 +175,7 @@
     {
       "schema_version": 3,
       "metric_id": "Q06",
-      "name": "材料问答EM",
+      "name": "知识问答 EM",
       "definition_version": "phase2.v1",
       "unit": "ratio",
       "layer": "experiment",
@@ -194,7 +194,7 @@
     {
       "schema_version": 3,
       "metric_id": "Q07",
-      "name": "数学逻辑正确率",
+      "name": "数学计算正确率",
       "definition_version": "phase2.v1",
       "unit": "ratio",
       "layer": "experiment",
@@ -213,7 +213,7 @@
     {
       "schema_version": 3,
       "metric_id": "Q08",
-      "name": "分类macro-F1",
+      "name": "文本分类 macro-F1",
       "definition_version": "phase2.v1",
       "unit": "ratio",
       "layer": "experiment",
@@ -327,7 +327,7 @@
     {
       "schema_version": 3,
       "metric_id": "L06",
-      "name": "引擎prefill速度",
+      "name": "预填充速度",
       "definition_version": "phase2.v1",
       "unit": "token/s",
       "layer": "engine",
@@ -346,7 +346,7 @@
     {
       "schema_version": 3,
       "metric_id": "L07",
-      "name": "引擎decode速度",
+      "name": "解码速度",
       "definition_version": "phase2.v1",
       "unit": "token/s",
       "layer": "engine",
@@ -422,7 +422,7 @@
     {
       "schema_version": 3,
       "metric_id": "C02",
-      "name": "服务RSS峰值",
+      "name": "服务进程内存峰值",
       "definition_version": "phase2.v1",
       "unit": "bytes",
       "layer": "process",
@@ -441,7 +441,7 @@
     {
       "schema_version": 3,
       "metric_id": "C03",
-      "name": "服务RSS增量",
+      "name": "服务进程内存增量",
       "definition_version": "phase2.v1",
       "unit": "bytes",
       "layer": "process",
@@ -631,7 +631,7 @@
     {
       "schema_version": 3,
       "metric_id": "S02",
-      "name": "空闲点RSS漂移",
+      "name": "空闲点进程内存漂移",
       "definition_version": "phase2.v1",
       "unit": "bytes",
       "layer": "process",
@@ -688,7 +688,7 @@
     {
       "schema_version": 3,
       "metric_id": "E01",
-      "name": "GPU内存观测峰值",
+      "name": "显存观测峰值",
       "definition_version": "phase2.v1",
       "unit": "bytes",
       "layer": "device",
@@ -802,7 +802,7 @@
     {
       "schema_version": 3,
       "metric_id": "N02",
-      "name": "达标吞吐goodput",
+      "name": "达标吞吐（Goodput）",
       "definition_version": "phase2.v1",
       "unit": "request/s",
       "layer": "experiment",
@@ -840,7 +840,7 @@
     {
       "schema_version": 3,
       "metric_id": "N04",
-      "name": "合计输出token吞吐",
+      "name": "合计输出吞吐",
       "definition_version": "phase2.v1",
       "unit": "token/s",
       "layer": "experiment",

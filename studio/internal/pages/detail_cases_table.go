@@ -77,9 +77,16 @@ func (s *viewState) detailCasesTable(c *ui.Context, p *core.RunProgress) {
 				inlineBadge(c, stateLabelFor(loc, item.State), caseStateKind(item.State), badgeOptions{Size: sizeSM, Style: badgeDot})
 				return
 			case 2:
-				catText := optionalTextFor(c, item.Category)
+				rawCat := ""
+				if item.Category != nil {
+					rawCat = categoryLabelFor(c, *item.Category)
+				}
+				catText := optionalTextFor(c, &rawCat)
+				if rawCat == "" {
+					catText = optionalTextFor(c, nil)
+				}
 				catColor := tok.Color.FgSecondary
-				if item.Category == nil || *item.Category == "" {
+				if rawCat == "" {
 					catColor = tok.Color.FgTertiary
 				}
 				ui.Text(c, catText).TextColor(catColor).SingleLine().Selectable()

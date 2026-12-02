@@ -351,6 +351,10 @@ func ModelFormatLabel(format string) string {
 		return "GGUF"
 	case "directory":
 		return l10n.TR("core.engine_catalog.model_format.directory")
+	case "strata_pack":
+		return l10n.TR("core.engine_catalog.model_format.polystrata_pack")
+	case "ninfer":
+		return l10n.TR("core.engine_catalog.model_format.ninfer")
 	default:
 		return format
 	}

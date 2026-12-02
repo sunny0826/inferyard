@@ -9,10 +9,10 @@ REASONS = {
     "no_local_model": "未发现本地 GGUF；可用 --model 指定已有模型",
     "invalid_or_unreadable_gguf": "模型不存在、不可读或 GGUF 元数据无效",
     "chat_template_unavailable": "模型缺少聊天模板",
-    "host_memory_unavailable": "可用内存缺测，无法估算模型容量",
-    "insufficient_host_memory": "主机可用内存不足",
+    "host_memory_unavailable": "可用内存未检测到，无法估算模型容量",
+    "insufficient_host_memory": "可用系统内存不足",
     "insufficient_output_disk": "输出位置可用磁盘不足 5 GiB",
-    "output_disk_unavailable": "输出位置磁盘容量缺测",
+    "output_disk_unavailable": "输出位置磁盘容量未检测到",
     "nvidia_smi_not_found": "未找到 nvidia-smi，未检测到 NVIDIA 显卡",
     "nvidia_driver_query_failed": "NVIDIA 驱动查询失败",
     "probe_timeout": "系统查询超时",
@@ -27,7 +27,7 @@ REASONS = {
     "fallback_llama_cpp_insufficient_ram_for_polystrata": "系统内存不足以运行 PolyStrata 模型，自动回退至 llama.cpp",
     "fallback_llama_cpp_insufficient_disk_for_polystrata": "可用磁盘空间不足以安装 PolyStrata 模型，自动回退至 llama.cpp",
     "fallback_llama_cpp_insufficient_vram_for_polystrata": "显存不足以运行 PolyStrata 模型，自动回退至 llama.cpp",
-    "disk_space_unavailable": "可用磁盘空间缺测，无法生成默认推荐",
+    "disk_space_unavailable": "可用磁盘空间未检测到，无法生成默认推荐",
     "insufficient_disk_space": "可用磁盘空间不足",
 }
 
@@ -88,7 +88,11 @@ def _human(result):
     gpu = hardware.get("gpu", {})
     for device in gpu.get("devices", []):
         if device.get("memory_kind") == "shared_host":
-            memory = "共享系统内存"
+            memory = (
+                "统一内存"
+                if hardware.get("platform") == "Darwin" and hardware.get("architecture") == "arm64"
+                else "共享系统内存"
+            )
         else:
             memory = (
                 f"显存 {_capacity(device.get('memory_total_bytes'))}，"
@@ -105,7 +109,7 @@ def _human(result):
         mode = compute_backend_label(selected.get("mode")) or "CPU"
         lines.append(
             f"容量建议：{mode}；{selected['model_name']}；"
-            f"context {selected['context_size']}；threads {selected['threads']}"
+            f"上下文长度 {selected['context_size']}；线程数 {selected['threads']}"
         )
         lines.append(f"模型：{selected['model_path']}")
         if report.get("platform_capabilities", {}).get("live_single_run"):
@@ -132,8 +136,8 @@ def _human(result):
         lines.append(f"平台限制：{system} 实时测评未支持；可使用离线报告流程")
     elif not capabilities.get("live_experiments", False):
         lines.append(
-            "平台限制：批量实时测试仅支持指定引擎与调优方案"
-            "（KVMem、NInfer、llama.cpp PrismML）；以实际配置检查为准"
+            "平台限制：批量实时测试仅支持指定引擎"
+            "（KVMem、NInfer、llama.cpp（PrismML 分支））；以实际配置检查为准"
         )
     if result.evidence_dir:
         lines.append(f"保存：{result.evidence_dir}/device-preflight.json")
