@@ -7,7 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/icons/reicon"
+	"inferyard/studio/internal/icons/remixicon"
 	"inferyard/studio/internal/l10n"
 )
 
@@ -243,7 +243,7 @@ func (s *viewState) historyView(c *ui.Context) {
 				s.refreshAction()
 			}
 			if len(runs) > 0 {
-				if outlineIconButton(c, reicon.Plus, tr(c, "reports.action.create_from_history")).Clicked() {
+				if outlineIconButton(c, remixicon.Plus, tr(c, "reports.action.create_from_history")).Clicked() {
 					s.reportDialogOpen = true
 					s.reportDiscardConfirm = false
 				}
@@ -301,7 +301,7 @@ func (s *viewState) historyView(c *ui.Context) {
 				case 4:
 					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
 						ui.Text(c, historyStarted(r)).FontFeatures("tnum").TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0).SingleLine()
-						components.Icon(c, reicon.ChevronRight).Size(14, 14).Shrink(0).TextColor(t.Color.FgTertiary).Role(ui.RoleNone)
+						components.Icon(c, remixicon.ChevronRight).Size(14, 14).Shrink(0).TextColor(t.Color.FgTertiary).Role(ui.RoleNone)
 					})
 				}
 			}).MaxHeight(c.Theme().Space(10)*10 + c.Theme().Space(9)).Label(tableLabel)
@@ -421,14 +421,14 @@ func (s *viewState) historyRunDrawer(c *ui.Context) {
 		ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
 		studioTooltipGroup(c, ui.Row(c).FillWidth().Shrink(0).Wrap().Justify(ui.End).AlignItems(ui.Center).Gap(t.Density.Row), func() {
 			if sweepID != "" {
-				if outlineIconButton(c, reicon.SlidersHorizontal, tr(c, "sweep.history.open_batch")).Clicked() {
+				if outlineIconButton(c, remixicon.SlidersHorizontal, tr(c, "sweep.history.open_batch")).Clicked() {
 					s.openSweepFromHistory(sweepID, s.benchmarksTab == benchmarksTabHistory)
 					return
 				}
 			}
 			if task := s.findTaskForHistoryRun(run); task != nil {
 				taskID := task.TaskId
-				if outlineIconButton(c, reicon.Info, tr(c, "dashboard.history.live_detail")).Clicked() {
+				if outlineIconButton(c, remixicon.Info, tr(c, "dashboard.history.live_detail")).Clicked() {
 					s.historyDetailPath = ""
 					s.selectTask(taskID)
 					s.selected = "benchmarks"
@@ -442,17 +442,17 @@ func (s *viewState) historyRunDrawer(c *ui.Context) {
 				rerunBlocked = l10n.T(loc, "shell.nav.new_task_hint.round_active")
 			}
 			if rerunBlocked == "" {
-				if outlineIconButton(c, reicon.RotateCw, tr(c, "dashboard.history.rerun_same")).Clicked() {
+				if outlineIconButton(c, remixicon.RotateCw, tr(c, "dashboard.history.rerun_same")).Clicked() {
 					s.rerunFromHistoryRun(run)
 					return
 				}
 			} else {
 				iconButtonWithTooltip(c, rerunBlocked, func() ui.Element {
-					return outlineIconButton(c, reicon.RotateCw, "").Label(tr(c, "dashboard.history.rerun_same")).Disabled(true)
+					return outlineIconButton(c, remixicon.RotateCw, "").Label(tr(c, "dashboard.history.rerun_same")).Disabled(true)
 				})
 			}
 			if s.canResumeHistoryRun(run) {
-				if outlineIconButton(c, reicon.Play, tr(c, "dashboard.history.resume_button")).Disabled(s.busy).Clicked() {
+				if outlineIconButton(c, remixicon.Play, tr(c, "dashboard.history.resume_button")).Disabled(s.busy).Clicked() {
 					source := run
 					s.historyDetailPath = ""
 					s.resumeSource = &source
@@ -462,16 +462,16 @@ func (s *viewState) historyRunDrawer(c *ui.Context) {
 				}
 			} else if run.BatchId != nil && run.Status != "complete" && run.Status != "completed" {
 				iconButtonWithTooltip(c, tr(c, "dashboard.history.not_resumable"), func() ui.Element {
-					return outlineIconButton(c, reicon.Play, "").Label(tr(c, "dashboard.history.resume_button")).Disabled(true)
+					return outlineIconButton(c, remixicon.Play, "").Label(tr(c, "dashboard.history.resume_button")).Disabled(true)
 				})
 			}
 			if repID := s.findReportForRun(run); repID != "" {
-				if primaryIconButton(c, reicon.Eye, tr(c, "dashboard.completion.view_report")).Clicked() {
+				if primaryIconButton(c, remixicon.Eye, tr(c, "dashboard.completion.view_report")).Clicked() {
 					s.historyDetailPath = ""
 					s.openReport(repID)
 					return
 				}
-			} else if primaryIconButton(c, reicon.FileText, tr(c, "reports.dialog.create")).Disabled(s.busy || s.actionBusy("create-report")).Clicked() {
+			} else if primaryIconButton(c, remixicon.FileText, tr(c, "reports.dialog.create")).Disabled(s.busy || s.actionBusy("create-report")).Clicked() {
 				s.historyDetailPath = ""
 				s.createReportFromPaths(c, []string{run.Path})
 				return

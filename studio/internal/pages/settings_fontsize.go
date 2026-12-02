@@ -8,7 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/icons/reicon"
+	"inferyard/studio/internal/icons/remixicon"
 )
 
 const (
@@ -107,7 +107,7 @@ func (s *viewState) fontSizeRow(c *ui.Context) {
 						txt := ui.Text(c, itemLabel).Grow(1).SingleLine()
 						if active {
 							txt.FontWeight(500).TextColor(t.Color.FgPrimary)
-							components.Icon(c, reicon.Check).Size(15, 15).TextColor(t.Color.FgPrimary).Role(ui.RoleNone)
+							components.Icon(c, remixicon.Check).Size(15, 15).TextColor(t.Color.FgPrimary).Role(ui.RoleNone)
 						}
 					})
 				})

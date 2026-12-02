@@ -7,7 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/icons/reicon"
+	"inferyard/studio/internal/icons/remixicon"
 	"inferyard/studio/internal/inferyard"
 )
 
@@ -208,7 +208,7 @@ func (s *viewState) renderRunningServiceCard(c *ui.Context, state core.EngineSta
 				}
 				copyPill.Children(func() {
 					ui.Text(c, pillLabel).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
-					components.Icon(c, reicon.Copy).Size(12, 12).TextColor(t.Color.FgTertiary)
+					components.Icon(c, remixicon.Copy).Size(12, 12).TextColor(t.Color.FgTertiary)
 				})
 			}
 		})
@@ -270,7 +270,7 @@ func (s *viewState) renderOrphanedServiceCard(c *ui.Context, state core.EngineSt
 	svcKey := serviceKey(state)
 	noticeBanner(c, noticeBannerOptions{
 		Kind:    stateWarning,
-		Icon:    reicon.CircleAlert,
+		Icon:    remixicon.CircleAlert,
 		Title:   tr(c, "services.orphan.title"),
 		Message: tr(c, "engine.service.orphan_notice"),
 		Details: func() {
@@ -317,19 +317,19 @@ func (s *viewState) renderFailedManagedCard(c *ui.Context) {
 	state := s.engineState
 	noticeBanner(c, noticeBannerOptions{
 		Kind:  stateDanger,
-		Icon:  reicon.CircleAlert,
+		Icon:  remixicon.CircleAlert,
 		Title: tr(c, "services.failed.title"),
 		Details: func() {
 			errorView(c, state.Error)
 		},
 		Actions: func() {
 			if s.canStartManagedEngine() {
-				if primaryIconButton(c, reicon.RotateCw, tr(c, "services.card.action.retry")).Clicked() {
+				if primaryIconButton(c, remixicon.RotateCw, tr(c, "services.card.action.retry")).Clicked() {
 					s.startManagedEngine()
 				}
 			}
 			if state.LogPath != "" {
-				if outlineIconButton(c, reicon.FileText, tr(c, "services.card.action.log")).Clicked() {
+				if outlineIconButton(c, remixicon.FileText, tr(c, "services.card.action.log")).Clicked() {
 					s.openEngineCardLog(state.LogPath)
 				}
 			}
@@ -340,7 +340,7 @@ func (s *viewState) renderFailedManagedCard(c *ui.Context) {
 func (s *viewState) renderIdleManagedCard(c *ui.Context) {
 	t := tokens(c)
 	emptyGuideCard(c, emptyGuideOptions{
-		Icon:        reicon.Server,
+		Icon:        remixicon.Server,
 		Title:       tr(c, "services.empty.title"),
 		Description: tr(c, "services.empty.desc"),
 		Surface:     emptySunken,
@@ -413,10 +413,10 @@ func (s *viewState) renderDiscoveredServiceCard(c *ui.Context, service inferyard
 			})
 			studioTooltipGroup(c, ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Row), func() {
 				if hasValidURL {
-					if outlineIconButton(c, reicon.Copy, tr(c, "services.discovered.copy_url")).Clicked() {
+					if outlineIconButton(c, remixicon.Copy, tr(c, "services.discovered.copy_url")).Clicked() {
 						s.copyEngineEndpoint(c, validURL)
 					}
-					if outlineIconButton(c, reicon.Code, tr(c, "services.discovered.usage")).Clicked() {
+					if outlineIconButton(c, remixicon.Code, tr(c, "services.discovered.usage")).Clicked() {
 						targetModel := name
 						if len(endpoint.Models) > 0 && strings.TrimSpace(endpoint.Models[0]) != "" {
 							targetModel = endpoint.Models[0]
@@ -424,7 +424,7 @@ func (s *viewState) renderDiscoveredServiceCard(c *ui.Context, service inferyard
 						s.openServiceUsageDrawer(validURL, targetModel, name)
 					}
 				}
-				if outlineIconButton(c, reicon.Gauge, tr(c, "services.discovered.benchmark")).Disabled(s.probingReuse || s.busy).Clicked() {
+				if outlineIconButton(c, remixicon.Gauge, tr(c, "services.discovered.benchmark")).Disabled(s.probingReuse || s.busy).Clicked() {
 					s.startBenchmarkForDiscoveredService(service, endpoint)
 				}
 			})

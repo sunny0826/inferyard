@@ -3,7 +3,7 @@ package pages
 import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
-	"inferyard/studio/internal/icons/reicon"
+	"inferyard/studio/internal/icons/remixicon"
 )
 
 type controlSize int
@@ -152,13 +152,13 @@ func badge(c *ui.Context, label string, kind stateKind, opts badgeOptions) ui.El
 func defaultStateIcon(kind stateKind) func() *ui.SVG {
 	switch kind {
 	case stateSuccess:
-		return reicon.CircleCheck
+		return remixicon.CircleCheck
 	case stateWarning:
-		return reicon.TriangleAlert
+		return remixicon.TriangleAlert
 	case stateDanger:
-		return reicon.CircleAlert
+		return remixicon.CircleAlert
 	default:
-		return reicon.Info
+		return remixicon.Info
 	}
 }
 

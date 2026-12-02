@@ -3,7 +3,7 @@ package pages
 import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
-	"inferyard/studio/internal/icons/reicon"
+	"inferyard/studio/internal/icons/remixicon"
 )
 
 const (
@@ -45,7 +45,7 @@ func (s *viewState) reportsView(c *ui.Context) {
 func (s *viewState) speedReportsTabView(c *ui.Context) {
 	if s.speed == nil || len(s.speed.history) == 0 {
 		emptyGuideCard(c, emptyGuideOptions{
-			Icon:        reicon.Gauge,
+			Icon:        remixicon.Gauge,
 			Title:       tr(c, "reports.tab.context_speed"),
 			Description: tr(c, "reports.speed.empty_description"),
 			Surface:     emptyCard,
@@ -82,7 +82,7 @@ func (s *viewState) reportSourcesDialog(c *ui.Context) {
 				})
 			} else if len(runs) == 0 {
 				emptyGuideCard(c, emptyGuideOptions{
-					Icon:    reicon.FileText,
+					Icon:    remixicon.FileText,
 					Title:   tr(c, "reports.dialog.empty"),
 					Surface: emptySunken,
 					Action: func() {

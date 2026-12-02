@@ -20,25 +20,33 @@ type CatalogRuntimeArchive struct {
 }
 
 type CatalogEntry struct {
-	ID              string
-	Kind            CatalogKind
-	Format          string
-	Title           string
-	Family          string
-	URL             string
-	MirrorLabel     string
-	MirrorURL       string
-	Bytes           int64
-	SHA256          string
-	Profile         string
-	RuntimeURL      string
-	RuntimeBytes    int64
-	RuntimeSHA256   string
-	RuntimeArchives []CatalogRuntimeArchive
-	Revision        string
-	Platform        string
-	Reason          string
-	Note            string
+	ID                 string
+	Kind               CatalogKind
+	Format             string
+	Title              string
+	Family             string
+	Publisher          string
+	Architecture       string
+	Parameters         string
+	Quantization       string
+	RecommendedContext int64
+	MinRAMBytes        int64
+	HomepageURL        string
+	Summary            string
+	URL                string
+	MirrorLabel        string
+	MirrorURL          string
+	Bytes              int64
+	SHA256             string
+	Profile            string
+	RuntimeURL         string
+	RuntimeBytes       int64
+	RuntimeSHA256      string
+	RuntimeArchives    []CatalogRuntimeArchive
+	Revision           string
+	Platform           string
+	Reason             string
+	Note               string
 }
 
 func (e CatalogEntry) AllRuntimeArchives() []CatalogRuntimeArchive {

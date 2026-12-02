@@ -7,7 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/icons/reicon"
+	"inferyard/studio/internal/icons/remixicon"
 	"inferyard/studio/internal/l10n"
 )
 
@@ -53,7 +53,7 @@ func (s *viewState) nodeUpgradeIconButton(c *ui.Context, node core.NodeSnapshot)
 		refreshIconButton(c, label, true).Label(a11y).Disabled(true)
 		return
 	}
-	outlineIconButton(c, reicon.CircleArrowUp, label).
+	outlineIconButton(c, remixicon.CircleArrowUp, label).
 		Label(a11y).Disabled(s.busy).
 		OnClick(func() { s.upgradeRemoteNode(node) })
 }
@@ -70,14 +70,14 @@ func (s *viewState) nodeSwitcherUpgradeButton(c *ui.Context, node core.NodeSnaps
 		Label(label + " · " + nodeDisplayName(node)).Disabled(running || s.busy)
 	btn.Children(func() {
 		if running {
-			ic := components.Icon(c, reicon.RefreshCw).Size(14, 14).TextColor(t.Color.Accent).Role(ui.RoleNone)
+			ic := components.Icon(c, remixicon.RefreshCw).Size(14, 14).TextColor(t.Color.Accent).Role(ui.RoleNone)
 			if !c.Preferences().ReduceMotion {
 				phase := btn.Loop("upg-"+nodeID, 800*time.Millisecond, ui.Linear)
 				ic.Rotate(float32(phase) * 360)
 			}
 			return
 		}
-		components.Icon(c, reicon.CircleArrowUp).Size(14, 14).TextColor(t.Color.Accent).Role(ui.RoleNone)
+		components.Icon(c, remixicon.CircleArrowUp).Size(14, 14).TextColor(t.Color.Accent).Role(ui.RoleNone)
 	})
 	studioTooltip(c, btn, label)
 	if btn.Clicked() {

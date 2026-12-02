@@ -1,0 +1,167 @@
+//go:build ui_debug && !release
+
+package pages
+
+import (
+	"context"
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/l10n"
+)
+
+func TestModelCardsRenderMetadataAndHomepageActions(t *testing.T) {
+	p := newPreviewSession(context.Background())
+	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.library_model_cards")))
+	tt := previewTester(p, 1280, 2400)
+	tt.Frame()
+
+	// Installed model card shows rich metadata without inline full path text or top-right open-dir button
+	if !tt.HasText("Qwen3-4B-Q4_K_M.gguf") {
+		t.Fatalf("expected installed model title on card, texts=%v", tt.Texts())
+	}
+	if !tt.HasText("40K") || !tt.HasText("27B") || !tt.HasText("PTQ1_0") {
+		t.Fatalf("expected context, parameter, and quantization specs on cards, texts=%v", tt.Texts())
+	}
+	topRightOpenDir := l10n.TRf("models.action.open_dir_label", "name", "Qwen3-4B-Q4_K_M.gguf")
+	if _, found := tt.AccessByRole(ui.RoleButton, topRightOpenDir); found {
+		t.Fatalf("expected top-right open directory button to be removed before popover opens: %q", topRightOpenDir)
+	}
+
+	// Bottom-right folder icon opens popover with absolute path, copy action, and local open-dir action
+	dirTrigger := l10n.TRf("models.card.dir_popover_label", "name", "Qwen3-4B-Q4_K_M.gguf")
+	if _, found := tt.AccessByRole(ui.RoleButton, dirTrigger); !found {
+		t.Fatalf("expected bottom-right folder icon trigger %q", dirTrigger)
+	}
+	click(t, tt, dirTrigger)
+	tt.Frame()
+	if !tt.HasText(p.state.registry.Models[0].Path) {
+		t.Fatalf("expected popover to display absolute path %q, texts=%v", p.state.registry.Models[0].Path, tt.Texts())
+	}
+	copyLabel := l10n.TRf("models.card.copy_path_label", "name", "Qwen3-4B-Q4_K_M.gguf")
+	if _, found := tt.AccessByRole(ui.RoleButton, copyLabel); !found {
+		t.Fatalf("expected copy path button %q inside dir popover", copyLabel)
+	}
+	if _, found := tt.AccessByRole(ui.RoleButton, topRightOpenDir); !found {
+		t.Fatalf("expected local open directory action %q inside dir popover", topRightOpenDir)
+	}
+	click(t, tt, copyLabel)
+	tt.Frame()
+	wantCopyToast := l10n.TRf("downloads.toast.copied_preview", "label", l10n.TR("models.card.path_title"))
+	if !tt.HasText(wantCopyToast) {
+		t.Fatalf("expected copy path toast %q, texts=%v", wantCopyToast, tt.Texts())
+	}
+	// Close popover by toggling trigger
+	click(t, tt, dirTrigger)
+	tt.Frame()
+
+	// Catalog model homepage click (use search to bring Qwen3-4B onto page 1 deterministically)
+	qwenEntry, ok := core.CatalogEntryByID("model-qwen3-4b-q4km")
+	if !ok {
+		t.Fatal("expected qwen3-4b catalog entry")
+	}
+	p.state.modelLibrary.catalogQuery = "Qwen3-4B"
+	tt.Frame()
+	homepageLabel := l10n.TRf("models.card.homepage_label", "name", modelCatalogTitle(qwenEntry))
+	if _, found := tt.AccessByRole(ui.RoleButton, homepageLabel); !found {
+		t.Fatalf("expected homepage button %q after catalog search", homepageLabel)
+	}
+	click(t, tt, homepageLabel)
+	tt.Frame()
+	wantToast := l10n.TRf("downloads.toast.opened_url_preview", "label", modelCatalogTitle(qwenEntry))
+	if !tt.HasText(wantToast) {
+		t.Fatalf("expected homepage click to render preview open toast %q, texts=%v", wantToast, tt.Texts())
+	}
+
+	// Local-only unknown model does not fabricate a homepage link
+	customHomepage := l10n.TRf("models.card.homepage_label", "name", "Custom-Local-Llama-8B-Q5_K_M.gguf")
+	if _, found := tt.AccessByRole(ui.RoleButton, customHomepage); found {
+		t.Fatalf("unexpected fabricated homepage button for local-only model: %q", customHomepage)
+	}
+}
+
+func TestModelCardsSearchAndPagination(t *testing.T) {
+	p := newPreviewSession(context.Background())
+	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.library_model_cards")))
+	tt := previewTester(p, 1280, 2400)
+	tt.Frame()
+
+	// Page 1 shows first 4 installed models, page 2 shows remaining 2
+	if !tt.HasText("Qwen3-4B-Q4_K_M.gguf") || tt.HasText("DeepSeek-R1-Distill-32B-Q4_K_M.gguf") {
+		t.Fatalf("expected page 1 to show first 4 models and hide 6th model")
+	}
+	nextInstalled := l10n.TR("models.pagination.next") + " · installed-models-pager"
+	click(t, tt, nextInstalled)
+	tt.Frame()
+	if !tt.HasText("DeepSeek-R1-Distill-32B-Q4_K_M.gguf") || tt.HasText("Custom-Local-Llama-8B-Q5_K_M.gguf") {
+		t.Fatalf("expected page 2 to show 5th-6th installed models")
+	}
+
+	// Search filters installed models and resets to page 1
+	p.state.modelLibrary.installedQuery = "DeepSeek"
+	tt.Frame()
+	if p.state.modelLibrary.installedPage != 0 || !tt.HasText("DeepSeek-R1-Distill-32B-Q4_K_M.gguf") {
+		t.Fatalf("expected search to reset page to 0 and match DeepSeek")
+	}
+	p.state.modelLibrary.installedQuery = "nonexistent-xyz"
+	tt.Frame()
+	if !tt.HasText(l10n.TR("models.search.no_match_title")) {
+		t.Fatalf("expected no-match empty state when query matches nothing")
+	}
+}
+
+func TestModelCatalogHomepageFollowsSource(t *testing.T) {
+	entry, ok := core.CatalogEntryByID("model-qwen3-4b-q4km")
+	if !ok {
+		t.Fatal("missing catalog entry")
+	}
+	hfURL, hfLabel := modelCatalogHomepage(entry, "huggingface")
+	if hfURL != "https://huggingface.co/Qwen/Qwen3-4B-GGUF" || hfLabel != "Hugging Face" {
+		t.Fatalf("unexpected huggingface homepage: %q (%q)", hfURL, hfLabel)
+	}
+	msURL, msLabel := modelCatalogHomepage(entry, "modelscope")
+	if msURL != "https://modelscope.cn/Qwen/Qwen3-4B-GGUF" || msLabel != "ModelScope" {
+		t.Fatalf("unexpected modelscope homepage: %q (%q)", msURL, msLabel)
+	}
+	if slug := modelCatalogRepoSlug(hfURL); slug != "Qwen/Qwen3-4B-GGUF" {
+		t.Fatalf("unexpected repo slug: %q", slug)
+	}
+}
+
+func TestModelCardMetaHelpersAndSidebarHardwarePopover(t *testing.T) {
+	if got := formatModelBrandArch("qwen3"); got != "Qwen3" {
+		t.Fatalf("formatModelBrandArch(qwen3) = %q, want Qwen3", got)
+	}
+	if got := formatModelBrandArch("llama"); got != "Llama" {
+		t.Fatalf("formatModelBrandArch(llama) = %q, want Llama", got)
+	}
+	if got := inferModelParamBadge("Custom-Local-Llama-8B-Q5_K_M.gguf"); got != "8B" {
+		t.Fatalf("inferModelParamBadge = %q, want 8B", got)
+	}
+
+	s := &viewState{}
+	custom := core.ModelAsset{
+		Name:      "My-Custom-Model.gguf",
+		Format:    "gguf",
+		SourceURL: "https://modelscope.cn/models/acme/My-Custom-GGUF",
+		Path:      "/tmp/models/My-Custom-Model.gguf",
+	}
+	repoURL, sourceLabel, _ := s.installedModelHomepage(custom, "huggingface")
+	if repoURL != "https://modelscope.cn/models/acme/My-Custom-GGUF" || sourceLabel != "ModelScope" {
+		t.Fatalf("installedModelHomepage(SourceURL) = (%q, %q)", repoURL, sourceLabel)
+	}
+
+	p := newPreviewSession(context.Background())
+	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.library_model_cards")))
+	tt := previewTester(p, 1280, 1200)
+	tt.Frame()
+	if p.state.libraryHwExpanded {
+		t.Fatal("expected sidebar hardware popover to start closed")
+	}
+	p.state.libraryHwExpanded = true
+	tt.Frame()
+	if !tt.HasText(l10n.TR("library.hw.ready")) {
+		t.Fatalf("expected hardware readiness badge inside sidebar hardware popover, texts=%v", tt.Texts())
+	}
+}

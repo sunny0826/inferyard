@@ -1,14 +1,13 @@
 package pages
 
 import (
-	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/icons/reicon"
+	"inferyard/studio/internal/icons/remixicon"
 	"inferyard/studio/internal/l10n"
 )
 
@@ -38,7 +37,7 @@ func (s *viewState) modelsView(c *ui.Context) {
 					ui.Row(c).Grow(1).MinWidth(0).Children(func() {
 						heading(c, tr(c, "models.wizard.card_title"), 2)
 					})
-					if outlineIconButton(c, reicon.ChevronUp, tr(c, "models.action.collapse")).Clicked() {
+					if outlineIconButton(c, remixicon.ChevronUp, tr(c, "models.action.collapse")).Clicked() {
 						*wizardOpen = false
 					}
 				})
@@ -54,7 +53,7 @@ func (s *viewState) modelsView(c *ui.Context) {
 			s.modelStorageAndRootsView(c)
 			if len(s.registry.Models) == 0 {
 				emptyGuideCard(c, emptyGuideOptions{
-					Icon:    reicon.Layers,
+					Icon:    remixicon.Layers,
 					Title:   tr(c, "models.empty.no_models"),
 					Surface: emptySunken,
 					Action: func() {
@@ -63,21 +62,30 @@ func (s *viewState) modelsView(c *ui.Context) {
 				})
 				return
 			}
-			ui.Column(c).FillWidth().Children(func() {
-				for i, model := range s.registry.Models {
-					if i > 0 {
-						ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
-					}
-					m := model
-					c.Key(m.Name)
-					s.installedModelRow(c, m, pending)
+			if len(s.registry.Models) > 0 {
+				ui.Row(c).FillWidth().Justify(ui.End).Children(func() {
+					modelCardSearchControl(c, "models-page-installed-search", &s.modelLibrary.installedQuery, tr(c, "models.search.installed_placeholder"))
+				})
+				s.modelLibrary.syncInstalledQuery()
+			}
+			filtered := s.filterInstalledModels(s.registry.Models, s.modelLibrary.installedQuery)
+			if len(filtered) == 0 {
+				modelCardSearchNoMatch(c, func() { s.modelLibrary.installedQuery = "" })
+				return
+			}
+			cols := modelCardGridColumns(c, len(filtered))
+			pageItems, _, totalPages := paginateModelSlice(filtered, &s.modelLibrary.installedPage, modelCardPageSize(cols))
+			ui.Grid(c.Key("models-installed-grid")).FillWidth().Columns(cols).Gap(t.Density.Row).Children(func() {
+				for _, model := range pageItems {
+					s.installedModelCard(c, model, pending)
 				}
 			})
+			modelCardPaginationBar(c, "models-page-installed-pager", &s.modelLibrary.installedPage, totalPages, len(filtered))
 		})
 		card(c, tr(c, "models.section.installed_engines"), func() {
 			if len(s.registry.Engines) == 0 {
 				emptyGuideCard(c, emptyGuideOptions{
-					Icon:    reicon.Cpu,
+					Icon:    remixicon.Cpu,
 					Title:   tr(c, "models.empty.no_engines"),
 					Surface: emptySunken,
 					Action: func() {
@@ -116,18 +124,18 @@ func (s *viewState) modelsView(c *ui.Context) {
 func (s *viewState) modelsIconPageActions(c *ui.Context, wizardOpen *bool) {
 	t := tokens(c)
 	studioTooltipGroup(c, ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.CardGap), func() {
-		outlineIconButton(c, reicon.Download, tr(c, "models.action.download_more")).OnClick(func() {
+		outlineIconButton(c, remixicon.Download, tr(c, "models.action.download_more")).OnClick(func() {
 			s.libraryTab = 0
 			s.navigateTo("library", "")
 		})
-		outlineIconButton(c, reicon.FolderPlus, tr(c, "models.action.add_model_dir")).Disabled(s.busy || !s.canBrowse()).OnClick(func() {
+		outlineIconButton(c, remixicon.FolderPlus, tr(c, "models.action.add_model_dir")).Disabled(s.busy || !s.canBrowse()).OnClick(func() {
 			s.pickExtraModelsRoot(emptyText(s.settings.Effective.ModelsRoot))
 		})
 		engineLabel := tr(c, "engine.wizard.title")
-		engineIcon := reicon.Link
+		engineIcon := remixicon.Link
 		if *wizardOpen {
 			engineLabel = tr(c, "models.action.collapse_add_engine")
-			engineIcon = reicon.ChevronUp
+			engineIcon = remixicon.ChevronUp
 		}
 		outlineIconButton(c, engineIcon, engineLabel).OnClick(func() { *wizardOpen = !*wizardOpen })
 		refreshIconButton(c, tr(c, "models.action.refresh"), s.registry.Refreshing || s.refreshing).
@@ -150,7 +158,7 @@ func modelTaskAction(c *ui.Context, s *viewState, model core.ModelAsset) {
 	case s.roundWorkActive():
 		reason = tr(c, "models.action.benchmark_blocked_hint")
 	}
-	if modelRowButtonClicked(c, outlineIconButton, reicon.Gauge, label, model.Name, reason) {
+	if modelRowButtonClicked(c, cardGhostIconButton, remixicon.Gauge, label, model.Name, reason) {
 		if eng := s.resolveCompatibleEngineForModel(model.Name); eng != "" {
 			s.newBenchmarkWithSelection(eng, model.Name)
 		} else {
@@ -162,7 +170,7 @@ func modelTaskAction(c *ui.Context, s *viewState, model core.ModelAsset) {
 func modelRowButtonClicked(c *ui.Context, render func(*ui.Context, func() *ui.SVG, string) ui.Element, icon func() *ui.SVG, label, modelName, reason string) bool {
 	name := label + " · " + modelName
 	renderButton := func() ui.Element {
-		return render(c, icon, "").Label(name).Size(tokens(c).Control.MD, tokens(c).Control.MD)
+		return render(c, icon, "").Label(name)
 	}
 	if reason != "" {
 		iconButtonWithTooltip(c, reason, func() ui.Element {
@@ -173,35 +181,6 @@ func modelRowButtonClicked(c *ui.Context, render func(*ui.Context, func() *ui.SV
 	btn := renderButton()
 	studioTooltipVisual(c, btn, label)
 	return btn.Clicked()
-}
-
-func modelDetails(model core.ModelAsset) string {
-	parts := []string{}
-	if model.Format != "" && model.Format != "gguf" && model.Format != "strata_pack" && model.Format != "directory" {
-		parts = append(parts, model.Format)
-	}
-	if model.Architecture != "" {
-		parts = append(parts, l10n.TRf("models.detail.arch", "arch", model.Architecture))
-	}
-	if model.SizeBytes != nil {
-		parts = append(parts, l10n.TRf("models.detail.approx_gib", "gib", fmt.Sprintf("%.1f", float64(*model.SizeBytes)/(1<<30))))
-	}
-	if model.ContextLength != nil {
-		parts = append(parts, l10n.TRf("models.detail.context_tokens", "tokens", strconv.FormatInt(*model.ContextLength, 10)))
-	}
-	if !model.Available {
-		reason := strings.TrimSpace(deviceLabel(model.Reason))
-		if reason == "" {
-			reason = strings.TrimSpace(model.Reason)
-		}
-		if reason != "" {
-			parts = append(parts, l10n.TRf("models.detail.unavailable_reason", "reason", reason))
-		}
-	}
-	if len(parts) == 0 {
-		return ""
-	}
-	return joinParts(parts)
 }
 
 func (s *viewState) engineBadgeState(engine core.EngineAsset) (string, stateKind) {

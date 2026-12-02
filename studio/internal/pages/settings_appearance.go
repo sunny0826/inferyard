@@ -7,7 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/icons/reicon"
+	"inferyard/studio/internal/icons/remixicon"
 )
 
 type appearanceOption struct {
@@ -17,9 +17,9 @@ type appearanceOption struct {
 }
 
 var appearanceOptions = []appearanceOption{
-	{value: core.ThemeSystem, labelKey: "settings.appearance.system", icon: reicon.Monitor},
-	{value: core.ThemeLight, labelKey: "settings.appearance.light", icon: reicon.Sun},
-	{value: core.ThemeDark, labelKey: "settings.appearance.dark", icon: reicon.Moon},
+	{value: core.ThemeSystem, labelKey: "settings.appearance.system", icon: remixicon.Monitor},
+	{value: core.ThemeLight, labelKey: "settings.appearance.light", icon: remixicon.Sun},
+	{value: core.ThemeDark, labelKey: "settings.appearance.dark", icon: remixicon.Moon},
 }
 
 func themeFromSettings(v core.SettingsResponse) string {
@@ -152,7 +152,7 @@ func (s *viewState) appearanceOptionTile(c *ui.Context, item ui.Element, opt app
 					AlignItems(ui.Center).Justify(ui.Center)
 				if active {
 					checkCircle.Background(t.Color.Accent).Children(func() {
-						components.Icon(c, reicon.Check).Size(10, 10).TextColor(t.Color.FgOnAccent)
+						components.Icon(c, remixicon.Check).Size(10, 10).TextColor(t.Color.FgOnAccent)
 					})
 				} else {
 					checkCircle.Border(1.5, t.Color.BorderStrong)

@@ -7,7 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/icons/reicon"
+	"inferyard/studio/internal/icons/remixicon"
 	"inferyard/studio/internal/l10n"
 )
 
@@ -81,7 +81,7 @@ func (w *viewState) serviceViewWithBar(c *ui.Context, embedBar bool) {
 		}
 		ui.Box(c).Grow(1)
 		if showLogIcon {
-			outlineIconButton(c, reicon.FileText, tr(c, "dashboard.engine_log.open_button")).OnClick(func() {
+			outlineIconButton(c, remixicon.FileText, tr(c, "dashboard.engine_log.open_button")).OnClick(func() {
 				w.openEngineLogFile(w.engineState.LogPath)
 			})
 		}

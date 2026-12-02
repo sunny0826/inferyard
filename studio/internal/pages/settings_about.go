@@ -8,7 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/icons/reicon"
+	"inferyard/studio/internal/icons/remixicon"
 	"inferyard/studio/internal/l10n"
 )
 
@@ -106,7 +106,7 @@ func (s *viewState) aboutSettingsView(c *ui.Context) {
 	applyMaterial(c, ui.Column(c).FillWidth().Gap(t.Density.CardGap).Padding(t.Card.Padding), materialCard).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 			heading(c, tr(c, "settings.about.title"), 2).Grow(1)
-			if outlineIconButton(c, reicon.Copy, tr(c, "settings.about.copy")).Clicked() {
+			if outlineIconButton(c, remixicon.Copy, tr(c, "settings.about.copy")).Clicked() {
 				s.copyAboutInfo(c, info)
 			}
 		})

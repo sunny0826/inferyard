@@ -5,12 +5,14 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
-	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/icons/reicon"
+	"inferyard/studio/internal/icons/remixicon"
 )
 
-func (s *viewState) libraryHardwareCard(c *ui.Context, isRemote bool, node core.NodeSnapshot, reg core.Registry) {
+func (s *viewState) sidebarHardwareRow(c *ui.Context) {
 	t := tokens(c)
+	isRemote := s.remoteView()
+	node := s.activeNode()
+	reg := s.activeRegistry()
 	dev := s.activeDevice()
 	snapshot, parseError := parseDeviceSnapshot(dev.Snapshot)
 	summary := s.hardwareCompactSummary(c, snapshot, parseError)
@@ -26,40 +28,89 @@ func (s *viewState) libraryHardwareCard(c *ui.Context, isRemote bool, node core.
 	scanned := !reg.ScanIncomplete && reg.ModelError == nil
 	badges := libraryHardwareBadges(isRemote && !node.Online, scanned, registryTaskAssets(reg))
 
-	applyMaterial(c, ui.Column(c.Key("library-hw-card")).FillWidth().Padding(t.Card.Padding).Gap(t.Density.Row), materialCard).Radius(t.Radius.Surface).Children(func() {
-		studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
-			components.Icon(c, reicon.Cpu).Size(16, 16).Shrink(0).TextColor(stateColor(c, stateActive))
-			ui.Text(c, summary).Bold().FontSize(t.Type.Body).FontFeatures("tnum").MinWidth(0).SingleLine()
-			for _, badge := range badges {
-				inlineBadge(c, tr(c, badge.key), badge.kind, badgeOptions{Size: sizeSM})
-				if badge.action != "" {
-					tab := badge.tab
-					ghostButton(c, tr(c, badge.action)).OnClick(func() { s.libraryTab = tab })
-				}
+	dot := false
+	kind := stateSuccess
+	highlight := false
+	if parseError != nil || (!isRemote && s.device.LastError != nil && !s.suppressOutdatedCLIError(s.device.LastError)) {
+		dot = true
+		kind = stateDanger
+		highlight = true
+	} else {
+		for _, b := range badges {
+			if b.kind == stateWarning {
+				dot = true
+				kind = stateWarning
+				break
 			}
-			ui.Box(c).Grow(1)
-			if s.libraryHwExpanded && !isRemote {
+		}
+	}
+
+	s.sidebarStatusRow(c, sidebarStatusSpec{
+		key:       "sidebar-hardware-status",
+		label:     summary,
+		ariaLabel: tr(c, "library.hw.title") + " · " + summary,
+		dot:       dot,
+		kind:      kind,
+		highlight: highlight,
+		progress:  -1,
+		popWidth:  c.Theme().Space(96),
+		leadingWith: func(hovered bool) {
+			iconColor := t.Color.FgSecondary
+			if highlight {
+				iconColor = stateColor(c, kind)
+			} else if hovered || s.libraryHwExpanded {
+				iconColor = t.Color.FgPrimary
+			}
+			components.Icon(c, remixicon.Cpu).Size(15, 15).TextColor(iconColor).Role(ui.RoleNone)
+		},
+		open: &s.libraryHwExpanded,
+		pop: func(close func()) {
+			s.sidebarHardwarePopoverContent(c, isRemote, snapshot, parseError, summary, badges, close)
+		},
+	})
+}
+
+func (s *viewState) sidebarHardwarePopoverContent(
+	c *ui.Context,
+	isRemote bool,
+	snapshot deviceObject,
+	parseError error,
+	summary string,
+	badges []hardwareBadge,
+	close func(),
+) {
+	t := tokens(c)
+	ui.Column(c.Key("library-hw-popover")).FillWidth().Gap(t.Density.Row).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+			components.Icon(c, remixicon.Cpu).Size(15, 15).Shrink(0).TextColor(stateColor(c, stateActive))
+			ui.Text(c, summary).Bold().FontSize(t.Type.Body).FontFeatures("tnum").Grow(1).MinWidth(0).SingleLine()
+			if !isRemote {
 				s.libraryDeviceRefreshButton(c, tr(c, "device.action.refresh"))
 			}
-			btnLabel, btnIcon := tr(c, "library.hw.expand"), reicon.ChevronDown
-			if s.libraryHwExpanded {
-				btnLabel, btnIcon = tr(c, "library.hw.collapse"), reicon.ChevronUp
-			}
-			if outlineIconButton(c, btnIcon, btnLabel).Clicked() {
-				s.libraryHwExpanded = !s.libraryHwExpanded
-			}
 		})
-
-		if s.libraryHwExpanded {
-			if isRemote {
-				if hw := nodeHardware(snapshot); len(hw) > 0 && parseError == nil {
-					applyMaterial(c, ui.Column(c).FillWidth().Gap(t.Density.Tight).Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
-						deviceHardwareRows(c, hw)
-					})
+		if len(badges) > 0 {
+			ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+				for _, b := range badges {
+					inlineBadge(c, tr(c, b.key), b.kind, badgeOptions{Size: sizeSM})
+					if b.action != "" {
+						tab := b.tab
+						ghostButton(c, tr(c, b.action)).OnClick(func() {
+							s.libraryTab = tab
+							s.navigateTo("library", "")
+							close()
+						})
+					}
 				}
-			} else {
-				s.libraryHardwareDetails(c, snapshot, parseError)
+			})
+		}
+		if isRemote {
+			if hw := nodeHardware(snapshot); len(hw) > 0 && parseError == nil {
+				applyMaterial(c, ui.Column(c).FillWidth().Gap(t.Density.Tight).Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
+					deviceHardwareRows(c, hw)
+				})
 			}
+		} else {
+			s.libraryHardwareDetails(c, snapshot, parseError)
 		}
 	})
 }

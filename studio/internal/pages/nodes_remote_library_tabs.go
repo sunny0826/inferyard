@@ -7,7 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/icons/reicon"
+	"inferyard/studio/internal/icons/remixicon"
 	"inferyard/studio/internal/inferyard"
 )
 
@@ -90,7 +90,7 @@ func (s *viewState) renderRemoteStorageSummary(c *ui.Context, node core.NodeSnap
 				extraEl := ui.Text(c, extra).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
 				studioTooltipIfTruncated(c, extraEl, extra, extra, t.Type.Caption, false)
 				label := tr(c, "nodes.lib.remove_dir")
-				outlineIconButton(c, reicon.X, label).Label(label + " · " + extra).
+				outlineIconButton(c, remixicon.X, label).Label(label + " · " + extra).
 					Disabled(!node.Online || s.busy).OnClick(func() { s.changeNodeModelRoot(node, extra, true) })
 			})
 		}
@@ -115,17 +115,25 @@ func (s *viewState) renderRemoteModelsCatalog(c *ui.Context, node core.NodeSnaps
 	applyMaterial(c, ui.Column(c.Key("remote-catalog-models")).FillWidth().Gap(t.Density.CardGap).Padding(t.Card.Padding), materialCard).Children(func() {
 		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 			heading(c, trf(c, "nodes.lib.catalog_models_title", "node", name), 2).Grow(1)
+			if len(supported) > 0 {
+				modelCardSearchControl(c, "remote-catalog-models-search", &s.modelLibrary.catalogQuery, tr(c, "models.search.catalog_placeholder"))
+			}
 			remoteModelSourceControl(c, tr(c, "downloads.models.source_label"), &s.nodes.remoteModelSource)
 		})
-		ui.Column(c).FillWidth().Children(func() {
-			ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
-			for i, entry := range supported {
-				if i > 0 {
-					ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
-				}
-				s.renderRemoteCatalogModelRow(c, node, assets, hw, entry)
+		s.modelLibrary.syncCatalogQuery()
+		filtered := filterCatalogModels(supported, s.modelLibrary.catalogQuery)
+		if len(filtered) == 0 {
+			modelCardSearchNoMatch(c, func() { s.modelLibrary.catalogQuery = "" })
+			return
+		}
+		cols := modelCardGridColumns(c, len(filtered))
+		pageItems, _, totalPages := paginateModelSlice(filtered, &s.modelLibrary.catalogPage, modelCardPageSize(cols))
+		ui.Grid(c.Key("remote-catalog-models-grid")).FillWidth().Columns(cols).Gap(t.Density.Row).Children(func() {
+			for _, entry := range pageItems {
+				s.remoteCatalogModelCard(c, node, assets, hw, entry)
 			}
 		})
+		modelCardPaginationBar(c, "remote-catalog-models-pager", &s.modelLibrary.catalogPage, totalPages, len(filtered))
 	})
 
 	componentFoldKeyed(c, "remote-custom-model-url-"+nodeID, trf(c, "nodes.lib.custom_url_fold", "node", name), func() {
@@ -154,103 +162,6 @@ func (s *viewState) renderRemoteModelsCatalog(c *ui.Context, node core.NodeSnaps
 					submitRemoteCustom()
 				}
 			})
-		})
-	})
-}
-
-func (s *viewState) renderRemoteInstalledModelRow(c *ui.Context, node core.NodeSnapshot, assets inferyard.AssetScan, model core.ModelAsset, pending *pendingAssetDelete) {
-	t := tokens(c)
-	name := model.Name
-	if name == "" {
-		name = remotePathBase(model.Path)
-	}
-	sizeLabel := ""
-	if model.SizeBytes != nil && *model.SizeBytes > 0 {
-		sizeLabel = formatDownloadBytes(*model.SizeBytes)
-	}
-	row := ui.Row(c.Key("remote-inst-model-"+model.Path)).FillWidth().AlignItems(ui.Center).Gap(t.Density.Stack).
-		Padding(t.Density.Stack, t.Density.Tight).Radius(t.Radius.Control)
-	if s.serviceParams.open && s.serviceParams.model == name {
-		row.Background(t.Color.AccentSelection)
-	}
-	row.Children(func() {
-		modelIconBox(c, name, 36, t.Radius.Control)
-		ui.Column(c).Grow(1).MinWidth(0).Gap(t.Density.Tight).Children(func() {
-			ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-				ui.Text(c, name).Bold().FontSize(t.Type.Body).SingleLine()
-				inlineBadge(c, core.ModelFormatLabel(model.Format), stateNeutral, badgeOptions{Style: badgeOutline, Size: sizeSM})
-			})
-			meta := model.Path
-			if sizeLabel != "" {
-				meta = sizeLabel + " · " + model.Path
-			}
-			metaEl := ui.Text(c, meta).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine().TruncateMiddle()
-			studioTooltipIfTruncated(c, metaEl, meta, meta, t.Type.Caption, false)
-		})
-		studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Tight), func() {
-			if outlineIconButton(c, reicon.Play, tr(c, "nodes.lib.serve_on_node")).
-				Label(tr(c, "nodes.lib.serve_on_node") + " · " + name).
-				Disabled(!node.Online || s.busy || !model.Available).Clicked() {
-				s.openServiceParamsDrawerForModel(model)
-				s.navigateTo("services", "")
-			}
-			if model.Deletable {
-				if dangerIconButton(c, reicon.Trash, tr(c, "nodes.lib.delete_remote_asset")).
-					Label(tr(c, "nodes.lib.delete_remote_asset") + " · " + name).
-					Disabled(!node.Online || s.busy).Clicked() {
-					s.openRemoteDeleteConfirm(pending, node.Record.NodeID, "model", name, model.Path, model.DeletePath, model.SizeBytes)
-				}
-			}
-		})
-	})
-}
-
-func (s *viewState) renderRemoteCatalogModelRow(c *ui.Context, node core.NodeSnapshot, assets inferyard.AssetScan, hw deviceObject, entry core.CatalogEntry) {
-	t := tokens(c)
-	activeURL, activeSourceLabel := modelCatalogSource(entry, s.nodes.remoteModelSource)
-	title := modelCatalogTitle(entry)
-	installed := remoteCatalogModelInstalled(assets, entry)
-	downloading := remoteDownloadInFlight(node, title, activeURL)
-	sizeText := tr(c, "downloads.models.dir_weights")
-	if entry.Bytes > 0 {
-		sizeText = catalogHumanSize(entry.Bytes)
-	}
-	fitText, fitKind := remoteModelFitBadge(c, hw, entry.Bytes)
-
-	row := ui.Row(c.Key("remote-cat-model-"+entry.ID)).FillWidth().AlignItems(ui.Center).Gap(t.Density.Stack).
-		Padding(t.Density.Stack, t.Density.Tight).Radius(t.Radius.Control)
-	if s.nodes.remoteModelDetails == entry.ID {
-		row.Background(t.Color.AccentSelection)
-	}
-	row.Children(func() {
-		modelIconBox(c, title+" "+entry.ID+" "+entry.URL, 36, t.Radius.Control)
-		ui.Column(c).Grow(1).MinWidth(0).Gap(t.Density.Tight).Children(func() {
-			ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-				ui.Text(c, title).Bold().FontSize(t.Type.Body).SingleLine()
-				inlineBadge(c, core.ModelFormatLabel(modelCatalogFormat(entry)), stateNeutral, badgeOptions{Style: badgeOutline, Size: sizeSM})
-				if fitText != "" {
-					inlineBadge(c, fitText, fitKind, badgeOptions{Style: badgeSoft, Size: sizeSM})
-				}
-				if installed {
-					inlineBadge(c, tr(c, "downloads.metric.downloaded"), stateSuccess, badgeOptions{Style: badgeSoft, Size: sizeSM})
-				} else if downloading {
-					inlineBadge(c, tr(c, "downloads.stage.downloading"), stateActive, badgeOptions{Style: badgeSoft, Size: sizeSM})
-				}
-			})
-			meta := joinParts([]string{modelCatalogEngineLabel(entry), sizeText, activeSourceLabel})
-			ui.Text(c, meta).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
-		})
-		studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row), func() {
-			outlineIconButton(c, reicon.Info, tr(c, "downloads.models.details_urls")).
-				Label(trf(c, "downloads.models.details_label", "id", entry.ID)).
-				OnClick(func() { s.nodes.remoteModelDetails = entry.ID })
-			dlLabel := tr(c, "nodes.lib.download_to_node")
-			primaryIconButton(c, reicon.Download, dlLabel).
-				Label(dlLabel + " · " + title).
-				Disabled(!node.Online || s.busy || installed || downloading).
-				OnClick(func() {
-					s.requestNodeDownload(node, remoteCatalogModelRequest(entry, s.nodes.remoteModelSource), nil)
-				})
 		})
 	})
 }
@@ -314,7 +225,7 @@ func (s *viewState) renderRemoteCatalogEngineRow(c *ui.Context, node core.NodeSn
 			}
 		})
 		studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row), func() {
-			outlineIconButton(c, reicon.Info, trf(c, "downloads.engines.versions_urls_label", "id", family.ID)).
+			outlineIconButton(c, remixicon.Info, trf(c, "downloads.engines.versions_urls_label", "id", family.ID)).
 				OnClick(func() {
 					s.nodes.remoteEngineDetails = family.ID
 					s.nodes.remoteEngineUpgradeExplicit = false
@@ -323,7 +234,7 @@ func (s *viewState) renderRemoteCatalogEngineRow(c *ui.Context, node core.NodeSn
 				})
 			if installable {
 				label := remoteEngineActionLabel(c, isUpgrade)
-				primaryIconButton(c, reicon.Download, label).Label(label + " · " + family.Name).
+				primaryIconButton(c, remixicon.Download, label).Label(label + " · " + family.Name).
 					Disabled(!node.Online || s.busy || downloading || exactInstalled).
 					OnClick(func() { s.requestNodeDownloadWithTarget(node, req, targetName, nil) })
 			}

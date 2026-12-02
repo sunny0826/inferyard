@@ -6,7 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/icons/reicon"
+	"inferyard/studio/internal/icons/remixicon"
 )
 
 const (
@@ -41,7 +41,6 @@ func (s *viewState) libraryView(c *ui.Context) {
 		if !isRemote {
 			s.downloadTaskGuide(c)
 		}
-		s.libraryHardwareCard(c, isRemote, node, reg)
 		s.renderActiveDownloadsCard(c)
 		s.libraryTabBar(c, reg)
 
@@ -71,7 +70,7 @@ func (s *viewState) libraryRemoteOfflineStrip(c *ui.Context, node core.NodeSnaps
 	checking := s.nodeChecking(nodeID)
 	scale := stateScale(c, stateWarning)
 	applyNeutralNoticeStrip(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row), scale, false).Children(func() {
-		components.Icon(c, reicon.Clock).Size(15, 15).Shrink(0).TextColor(semanticAccentColor(c, scale)).Role(ui.RoleNone)
+		components.Icon(c, remixicon.Clock).Size(15, 15).Shrink(0).TextColor(semanticAccentColor(c, scale)).Role(ui.RoleNone)
 		ui.Text(c, tr(c, "nodes.lib.offline_strip")).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(200)
 		refreshIconButton(c, tr(c, "nodes.action.check"), checking).
 			Disabled(checking || s.busy).OnClick(func() { s.checkNode(nodeID) })
@@ -87,9 +86,9 @@ func (s *viewState) libraryTabBar(c *ui.Context, reg core.Registry) {
 		count int
 		icon  func() *ui.SVG
 	}{
-		{libraryTabRecommended, tr(c, "library.tab.recommended"), recCount, reicon.Star},
-		{libraryTabModels, tr(c, "library.tab.models"), len(reg.Models), reicon.Box},
-		{libraryTabEngines, tr(c, "library.tab.engines"), len(reg.Engines), reicon.Cpu},
+		{libraryTabRecommended, tr(c, "library.tab.recommended"), recCount, remixicon.Star},
+		{libraryTabModels, tr(c, "library.tab.models"), len(reg.Models), remixicon.Box},
+		{libraryTabEngines, tr(c, "library.tab.engines"), len(reg.Engines), remixicon.Cpu},
 	}
 
 	tabPos := 1
@@ -158,16 +157,20 @@ func (s *viewState) libraryModelsTab(c *ui.Context, isRemote bool, node core.Nod
 		studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
 			heading(c, tr(c, "models.section.installed_models"), 2)
 			ui.Box(c).Grow(1)
+			if len(reg.Models) > 0 {
+				modelCardSearchControl(c, "installed-models-search", &s.modelLibrary.installedQuery, tr(c, "models.search.installed_placeholder"))
+			}
 			if isRemote {
-				outlineIconButton(c, reicon.FolderPlus, tr(c, "nodes.lib.add_model_dir")).
+				outlineIconButton(c, remixicon.FolderPlus, tr(c, "nodes.lib.add_model_dir")).
 					Disabled(!node.Online || s.busy).
 					OnClick(func() { s.openAddRemoteModelDir(node.Record.NodeID) })
 			} else {
-				outlineIconButton(c, reicon.FolderPlus, tr(c, "models.action.add_model_dir")).
+				outlineIconButton(c, remixicon.FolderPlus, tr(c, "models.action.add_model_dir")).
 					Disabled(s.busy || !s.canBrowse()).
 					OnClick(func() { s.pickExtraModelsRoot(emptyText(s.settings.Effective.ModelsRoot)) })
 			}
 		})
+		s.modelLibrary.syncInstalledQuery()
 		modelErr := reg.ModelError
 		if s.suppressOutdatedCLIError(modelErr) {
 			modelErr = nil
@@ -180,33 +183,32 @@ func (s *viewState) libraryModelsTab(c *ui.Context, isRemote bool, node core.Nod
 		}
 		if len(reg.Models) == 0 {
 			emptyGuideCard(c, emptyGuideOptions{
-				Icon:    reicon.Layers,
+				Icon:    remixicon.Layers,
 				Title:   tr(c, "models.empty.no_models"),
 				Surface: emptySunken,
 			})
 			return
 		}
-		ui.Column(c).FillWidth().Children(func() {
-			ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
+		filtered := s.filterInstalledModels(reg.Models, s.modelLibrary.installedQuery)
+		if len(filtered) == 0 {
+			modelCardSearchNoMatch(c, func() { s.modelLibrary.installedQuery = "" })
+			return
+		}
+		cols := modelCardGridColumns(c, len(filtered))
+		pageItems, _, totalPages := paginateModelSlice(filtered, &s.modelLibrary.installedPage, modelCardPageSize(cols))
+		ui.Grid(c.Key("library-installed-models-grid")).FillWidth().Columns(cols).Gap(t.Density.Row).Children(func() {
 			if isRemote {
 				assets := nodeAssetScan(node)
-				for i, m := range reg.Models {
-					if i > 0 {
-						ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
-					}
-					s.renderRemoteInstalledModelRow(c, node, assets, m, pending)
+				for _, m := range pageItems {
+					s.remoteInstalledModelCard(c, node, assets, m, pending)
 				}
 				return
 			}
-			for i, model := range reg.Models {
-				if i > 0 {
-					ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
-				}
-				m := model
-				c.Key(m.Name)
-				s.installedModelRow(c, m, pending)
+			for _, model := range pageItems {
+				s.installedModelCard(c, model, pending)
 			}
 		})
+		modelCardPaginationBar(c, "installed-models-pager", &s.modelLibrary.installedPage, totalPages, len(filtered))
 	})
 
 	if isRemote {
@@ -227,9 +229,9 @@ func (s *viewState) libraryEnginesTab(c *ui.Context, isRemote bool, node core.No
 			ui.Box(c).Grow(1)
 			s.renderEngineUpdateCheckButton(c)
 			if !isRemote {
-				btnLabel, btnIcon := tr(c, "models.action.register_local_engine"), reicon.Link
+				btnLabel, btnIcon := tr(c, "models.action.register_local_engine"), remixicon.Link
 				if *wizardOpen {
-					btnLabel, btnIcon = tr(c, "models.action.collapse_local_engine"), reicon.ChevronUp
+					btnLabel, btnIcon = tr(c, "models.action.collapse_local_engine"), remixicon.ChevronUp
 				}
 				outlineIconButton(c, btnIcon, btnLabel).OnClick(func() { *wizardOpen = !*wizardOpen })
 			}
@@ -240,7 +242,7 @@ func (s *viewState) libraryEnginesTab(c *ui.Context, isRemote bool, node core.No
 					ui.Row(c).Grow(1).MinWidth(0).Children(func() {
 						heading(c, tr(c, "models.wizard.card_title"), 3)
 					})
-					if outlineIconButton(c, reicon.ChevronUp, tr(c, "models.action.collapse")).Clicked() {
+					if outlineIconButton(c, remixicon.ChevronUp, tr(c, "models.action.collapse")).Clicked() {
 						*wizardOpen = false
 					}
 				})
@@ -255,7 +257,7 @@ func (s *viewState) libraryEnginesTab(c *ui.Context, isRemote bool, node core.No
 				}
 			}
 			emptyGuideCard(c, emptyGuideOptions{
-				Icon:    reicon.Cpu,
+				Icon:    remixicon.Cpu,
 				Title:   tr(c, "models.empty.no_engines"),
 				Surface: emptySunken,
 				Action:  action,
@@ -311,7 +313,7 @@ func (s *viewState) installedRemoteEngineRow(c *ui.Context, node core.NodeSnapsh
 		studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row), func() {
 			s.renderEngineUpdateAction(c, eng)
 			if eng.Deletable {
-				if dangerIconButton(c, reicon.Trash, tr(c, "nodes.lib.delete_remote_asset")).
+				if dangerIconButton(c, remixicon.Trash, tr(c, "nodes.lib.delete_remote_asset")).
 					Label(tr(c, "nodes.lib.delete_remote_asset") + " · " + eng.Name).
 					Disabled(!node.Online || s.busy).Clicked() {
 					s.openRemoteDeleteConfirm(pending, node.Record.NodeID, "engine", eng.Name, eng.Path, eng.DeletePath, nil)

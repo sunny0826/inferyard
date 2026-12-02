@@ -7,7 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/icons/reicon"
+	"inferyard/studio/internal/icons/remixicon"
 	"inferyard/studio/internal/inferyard"
 )
 
@@ -51,7 +51,7 @@ func (s *viewState) sidebarRemoteServiceRow(c *ui.Context) {
 		badgeText: badgeText, dot: dot, kind: kind, progress: -1,
 		onClick: func() { s.navigateTo("services", "") },
 		leading: func() {
-			components.Icon(c, reicon.Server).Size(15, 15).TextColor(stateColor(c, kind)).Role(ui.RoleNone)
+			components.Icon(c, remixicon.Server).Size(15, 15).TextColor(stateColor(c, kind)).Role(ui.RoleNone)
 		},
 	})
 }
@@ -86,7 +86,7 @@ func (s *viewState) sidebarRemoteQueueRow(c *ui.Context) {
 		key: "sidebar-remote-queue-status", label: label, ariaLabel: label,
 		badgeText: fmt.Sprintf("%d", len(activeJobs)), kind: stateActive, progress: -1,
 		leading: func() {
-			components.Icon(c, reicon.Activity).Size(15, 15).TextColor(stateColor(c, stateActive)).Role(ui.RoleNone)
+			components.Icon(c, remixicon.Activity).Size(15, 15).TextColor(stateColor(c, stateActive)).Role(ui.RoleNone)
 		},
 		open: &s.sidebarQueueOpen,
 		pop: func(close func()) {
@@ -157,17 +157,17 @@ func (s *viewState) remoteModelDrawer(c *ui.Context, node core.NodeSnapshot, ass
 							Selectable().FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 					}
 					studioTooltipGroup(c, ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight), func() {
-						outlineIconButton(c, reicon.Copy, tr(c, "downloads.action.copy_url")).
+						outlineIconButton(c, remixicon.Copy, tr(c, "downloads.action.copy_url")).
 							Label(trf(c, "downloads.model_drawer.copy_url_label", "id", entry.ID)).OnClick(func() {
 							s.copyNodeText(c, activeURL)
 						})
 						if activeURL == entry.URL && entry.SHA256 != "" {
-							outlineIconButton(c, reicon.Copy, tr(c, "downloads.action.copy_sha256")).
+							outlineIconButton(c, remixicon.Copy, tr(c, "downloads.action.copy_sha256")).
 								Label(trf(c, "downloads.model_drawer.copy_sha256_label", "id", entry.ID)).OnClick(func() {
 								s.copyNodeText(c, entry.SHA256)
 							})
 						}
-						outlineIconButton(c, reicon.ExternalLink, tr(c, "downloads.action.open_link")).
+						outlineIconButton(c, remixicon.ExternalLink, tr(c, "downloads.action.open_link")).
 							Label(trf(c, "downloads.model_drawer.open_link_label", "id", entry.ID)).OnClick(func() {
 							s.openDownloadURL(c, title, activeURL)
 						})

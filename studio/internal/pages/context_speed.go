@@ -7,7 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/icons/reicon"
+	"inferyard/studio/internal/icons/remixicon"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 )
@@ -177,7 +177,7 @@ func (s *viewState) speedSelection(c *ui.Context) bool {
 	})
 	applyMaterial(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
 		Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
-		components.Icon(c, reicon.Gauge).Size(14, 14).TextColor(t.Color.FgSecondary)
+		components.Icon(c, remixicon.Gauge).Size(14, 14).TextColor(t.Color.FgSecondary)
 		ui.Text(c, trf(c, "speed.select.spec_summary", "bundle", inferyard.ContextSpeedBundleID, "samples", inferyard.ContextSpeedSamples)).
 			FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary)
 	})
@@ -185,7 +185,7 @@ func (s *viewState) speedSelection(c *ui.Context) bool {
 	var stopAction func()
 	if engineLocked(s.engineState.State) {
 		stopAction = func() {
-			if s.dangerIconDestructiveDialog(c, reicon.Square, destructiveOption{
+			if s.dangerIconDestructiveDialog(c, remixicon.Square, destructiveOption{
 				kind: destructiveStopEngine, label: tr(c, "speed.stop_engine.label"), confirmLabel: tr(c, "speed.stop_engine.confirm"),
 				prompt: tr(c, "speed.stop_engine.prompt"), disabled: s.busy || s.engineState.State == "stopping",
 			}) {
@@ -346,7 +346,7 @@ func (s *viewState) speedTaskView(c *ui.Context) {
 				ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 					inlineBadge(c, stepCount, stepKind, badgeOptions{Size: sizeSM})
 					if r.active() {
-						if s.dangerIconDestructiveAction(c, reicon.Square, destructiveOption{
+						if s.dangerIconDestructiveAction(c, remixicon.Square, destructiveOption{
 							kind: destructiveCancelRun, id: r.id, label: tr(c, "speed.cancel.label"), confirmLabel: tr(c, "speed.cancel.confirm"),
 							prompt:   tr(c, "speed.cancel.prompt"),
 							disabled: r.stage == speedCancelling,
@@ -398,8 +398,8 @@ func (s *viewState) speedTaskActions(c *ui.Context, r *speedTask) {
 	t := tokens(c)
 	ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
 	studioTooltipGroup(c, ui.Row(c).FillWidth().Justify(ui.End).Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
-		outlineIconButton(c, reicon.RotateCw, tr(c, "speed.action.new_with_combo")).Disabled(s.busy).OnClick(func() { s.newSpeedTask(r) })
-		primaryIconButton(c, reicon.Eye, tr(c, "speed.action.view_result")).OnClick(func() { s.openSpeed(r.id) })
+		outlineIconButton(c, remixicon.RotateCw, tr(c, "speed.action.new_with_combo")).Disabled(s.busy).OnClick(func() { s.newSpeedTask(r) })
+		primaryIconButton(c, remixicon.Eye, tr(c, "speed.action.view_result")).OnClick(func() { s.openSpeed(r.id) })
 	})
 }
 

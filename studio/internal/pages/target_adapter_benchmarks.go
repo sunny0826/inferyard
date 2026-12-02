@@ -6,7 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/icons/reicon"
+	"inferyard/studio/internal/icons/remixicon"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 )
@@ -128,7 +128,7 @@ func (s *viewState) remoteBenchmarkFlowView(c *ui.Context) {
 	}
 	if len(modelOpts) == 0 || len(reg.Engines) == 0 {
 		emptyGuideCard(c, emptyGuideOptions{
-			Icon:        reicon.Box,
+			Icon:        remixicon.Box,
 			Title:       tr(c, "dashboard.assets.missing_title"),
 			Description: tr(c, "dashboard.assets.missing_body"),
 			Surface:     emptyCard,
@@ -372,7 +372,7 @@ func (s *viewState) renderRemoteSpeedConfigBody(c *ui.Context, node core.NodeSna
 	})
 	applyMaterial(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
 		Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
-		components.Icon(c, reicon.Gauge).Size(14, 14).TextColor(t.Color.FgSecondary)
+		components.Icon(c, remixicon.Gauge).Size(14, 14).TextColor(t.Color.FgSecondary)
 		ui.Text(c, trf(c, "speed.select.spec_summary", "bundle", inferyard.ContextSpeedBundleID, "samples", inferyard.ContextSpeedSamples)).
 			FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary)
 	})

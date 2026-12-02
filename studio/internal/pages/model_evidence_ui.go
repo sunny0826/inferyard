@@ -8,7 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/icons/reicon"
+	"inferyard/studio/internal/icons/remixicon"
 )
 
 func (s *viewState) modelEvidenceFor(modelName string) (core.ModelEvidenceSummary, bool) {
@@ -225,7 +225,7 @@ func (s *viewState) renderEngineUpdateAction(c *ui.Context, eng core.EngineAsset
 	}
 	if s.activeEngineUpdateTaskActive(eng, upd) {
 		ui.Box(c).Label(tr(c, "models.engine.action.updating")).Children(func() {
-			outlineIconButton(c, reicon.CircleArrowUp, tr(c, "models.engine.action.updating")).
+			outlineIconButton(c, remixicon.CircleArrowUp, tr(c, "models.engine.action.updating")).
 				Label(trf(c, "models.engine.action.update_label", "name", eng.Name)).
 				Disabled(true)
 		})
@@ -233,7 +233,7 @@ func (s *viewState) renderEngineUpdateAction(c *ui.Context, eng core.EngineAsset
 	}
 	if upd.CanOneClickUpdate() {
 		ui.Box(c).Label(tr(c, "models.engine.action.one_click_update")).Children(func() {
-			btn := primaryIconButton(c, reicon.CircleArrowUp, tr(c, "models.engine.action.one_click_update")).
+			btn := primaryIconButton(c, remixicon.CircleArrowUp, tr(c, "models.engine.action.one_click_update")).
 				Label(trf(c, "models.engine.action.update_label", "name", eng.Name)).
 				Disabled(s.busy || !s.activeNodeOnline())
 			if btn.Clicked() {
@@ -243,7 +243,7 @@ func (s *viewState) renderEngineUpdateAction(c *ui.Context, eng core.EngineAsset
 		return
 	}
 	ui.Box(c).Label(tr(c, "models.engine.action.update")).Children(func() {
-		btn := outlineIconButton(c, reicon.ExternalLink, tr(c, "models.engine.action.update")).
+		btn := outlineIconButton(c, remixicon.ExternalLink, tr(c, "models.engine.action.update")).
 			Label(trf(c, "models.engine.action.update_label", "name", eng.Name)).
 			Disabled(s.busy || !s.activeNodeOnline())
 		if btn.Clicked() {

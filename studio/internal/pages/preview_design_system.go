@@ -10,7 +10,7 @@ import (
 	"github.com/oneo-me/onevra/source/components"
 	"github.com/oneo-me/onevra/source/shells/sidebar"
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/icons/reicon"
+	"inferyard/studio/internal/icons/remixicon"
 )
 
 func previewDesignSystemScene(s *viewState) {
@@ -231,13 +231,13 @@ func (p *previewSession) dsButtonsCard(c *ui.Context, pal paletteColors) {
 		})
 
 		studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
-			leadingIconButton(c, components.ButtonPrimary, reicon.Play, tr(c, "preview.ds.btn.icon_start"))
-			leadingIconButton(c, components.ButtonSecondary, reicon.RefreshCw, tr(c, "preview.ds.btn.icon_refresh"))
-			trailingIconButton(c, components.ButtonOutline, tr(c, "preview.ds.btn.icon_external"), reicon.ArrowUpRight)
-			trailingIconButton(c, components.ButtonGhost, tr(c, "preview.ds.btn.icon_next"), reicon.ChevronRight)
-			primaryIconButton(c, reicon.Play, tr(c, "preview.ds.btn.primary"))
-			outlineIconButton(c, reicon.SlidersHorizontal, tr(c, "preview.ds.btn.outline"))
-			dangerIconButton(c, reicon.Trash, tr(c, "preview.ds.btn.danger_soft"))
+			leadingIconButton(c, components.ButtonPrimary, remixicon.Play, tr(c, "preview.ds.btn.icon_start"))
+			leadingIconButton(c, components.ButtonSecondary, remixicon.RefreshCw, tr(c, "preview.ds.btn.icon_refresh"))
+			trailingIconButton(c, components.ButtonOutline, tr(c, "preview.ds.btn.icon_external"), remixicon.ArrowUpRight)
+			trailingIconButton(c, components.ButtonGhost, tr(c, "preview.ds.btn.icon_next"), remixicon.ChevronRight)
+			primaryIconButton(c, remixicon.Play, tr(c, "preview.ds.btn.primary"))
+			outlineIconButton(c, remixicon.SlidersHorizontal, tr(c, "preview.ds.btn.outline"))
+			dangerIconButton(c, remixicon.Trash, tr(c, "preview.ds.btn.danger_soft"))
 			refreshIconButton(c, tr(c, "preview.ds.btn.icon_refresh"), false)
 		})
 

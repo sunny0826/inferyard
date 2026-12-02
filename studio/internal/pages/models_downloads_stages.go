@@ -1,6 +1,9 @@
 package pages
 
 import (
+	"fmt"
+
+	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/l10n"
 )
@@ -64,4 +67,46 @@ func engineTaskStatus(task core.DownloadTask) string {
 		return l10n.TR("downloads.engine_archive.cancelled")
 	}
 	return l10n.TR("downloads.engine_archive.unknown")
+}
+
+func downloadStateKind(state string) stateKind {
+	switch state {
+	case "done":
+		return stateSuccess
+	case "failed":
+		return stateDanger
+	case "downloading":
+		return stateActive
+	}
+	return stateNeutral
+}
+
+func downloadTaskMetaLine(c *ui.Context, task core.DownloadTask, indeterminate bool) string {
+	if indeterminate {
+		return engineTaskStatus(task)
+	}
+	var parts []string
+	if task.TotalBytes != nil {
+		total := *task.TotalBytes
+		pct := max(0.0, progressValue(task.DownloadedBytes, task.TotalBytes)*100)
+		parts = append(parts, fmt.Sprintf("%s / %s (%.1f%%)", formatDownloadBytes(task.DownloadedBytes), formatDownloadBytes(total), pct))
+		if task.BytesPerSecond != nil && *task.BytesPerSecond > 0 {
+			parts = append(parts, formatRate(*task.BytesPerSecond))
+			if task.State == "downloading" && task.DownloadedBytes < total && (task.Stage == "" || task.Stage == "downloading") {
+				eta := formatDownloadETA(float64(total-task.DownloadedBytes) / (*task.BytesPerSecond))
+				parts = append(parts, trf(c, "downloads.eta.remaining", "eta", eta))
+			}
+		} else if st := downloadStageLabel(task.Stage); task.State == "downloading" && st != "" && task.Stage != "downloading" {
+			parts = append(parts, st)
+		}
+		return joinParts(parts)
+	}
+	parts = append(parts, formatDownloadBytes(task.DownloadedBytes))
+	if task.BytesPerSecond != nil && *task.BytesPerSecond > 0 {
+		parts = append(parts, formatRate(*task.BytesPerSecond))
+	}
+	if st := downloadStageLabel(task.Stage); st != "" {
+		parts = append(parts, st)
+	}
+	return joinParts(parts)
 }

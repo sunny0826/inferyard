@@ -64,7 +64,12 @@ func (s *viewState) downloadsView(c *ui.Context) {
 		ui.Text(c, tr(c, "downloads.tasks.empty"))
 		return
 	}
-	for _, task := range s.orderedDownloads() {
+	t := tokens(c)
+	tasks := s.orderedDownloads()
+	for i, task := range tasks {
+		if i > 0 {
+			ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
+		}
 		s.downloadTaskCard(c, task)
 	}
 }
@@ -121,71 +126,30 @@ func (s *viewState) downloadTaskCard(c *ui.Context, task core.DownloadTask) {
 		s.polystrataDownloadTaskCard(c, task)
 		return
 	}
+	t := tokens(c)
 	kind := tr(c, "downloads.kind.model")
 	if task.Kind == "engine" {
 		kind = tr(c, "downloads.kind.engine")
 	} else if task.Kind == "engine_update" {
 		kind = tr(c, "downloads.kind.engine_update")
 	}
-	engineIndeterminate := (task.Kind == "engine" && task.TotalBytes == nil && task.DownloadedBytes == 0 && task.BytesPerSecond == nil && task.Stage == "") || task.Kind == "engine_update"
-	var metrics []taskMetric
-	var status string
-	active := task.State == "downloading"
-	switch {
-	case engineIndeterminate:
-		status = engineTaskStatus(task)
-	case task.TotalBytes != nil:
-		total := *task.TotalBytes
-		pct := progressValue(task.DownloadedBytes, task.TotalBytes) * 100
-		if pct < 0 {
-			pct = 0
-		}
-		stageText := downloadStageLabel(task.Stage)
-		if stageText == "" {
-			stageText = stateLabel(task.State)
-		}
-		rateVal, rateReason := "—", ""
-		if task.BytesPerSecond != nil {
-			rateVal = formatRate(*task.BytesPerSecond)
-			rateReason = ""
-			if task.State == "downloading" && *task.BytesPerSecond > 0 && task.DownloadedBytes < total && (task.Stage == "" || task.Stage == "downloading") {
-				rateReason = trf(c, "downloads.eta.remaining", "eta", formatDownloadETA(float64(total-task.DownloadedBytes)/(*task.BytesPerSecond)))
+	indeterminate := (task.Kind == "engine" && task.TotalBytes == nil && task.DownloadedBytes == 0 && task.BytesPerSecond == nil && task.Stage == "") || task.Kind == "engine_update"
+	meta := downloadTaskMetaLine(c, task, indeterminate)
+	ui.Column(c.Key(task.TaskId)).FillWidth().Gap(6).Padding(7, 0).Children(func() {
+		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+			ui.Text(c, downloadDisplayName(task)).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine()
+			inlineBadge(c, kind, stateNeutral, badgeOptions{Style: badgeOutline, Size: sizeSM})
+			inlineBadge(c, stateLabel(task.State), downloadStateKind(task.State), badgeOptions{Style: badgeSoft, Size: sizeSM})
+			ui.Box(c).Grow(1)
+			if meta != "" {
+				ui.Text(c, meta).FontSize(t.Type.ShellLabel).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
 			}
-		} else if task.State == "downloading" && task.Stage != "" && task.Stage != "downloading" {
-			rateVal, rateReason = stageText, ""
-		}
-		metrics = []taskMetric{
-			{tr(c, "downloads.metric.progress"), fmt.Sprintf("%s / %s", formatDownloadBytes(task.DownloadedBytes), formatDownloadBytes(total)), fmt.Sprintf("%.1f%%", pct)},
-			{tr(c, "downloads.metric.rate"), rateVal, rateReason},
-			{tr(c, "downloads.metric.stage"), stageText, ""},
-		}
-		active = false
-	default:
-		stageReason := downloadStageLabel(task.Stage)
-		metrics = []taskMetric{
-			{tr(c, "downloads.metric.downloaded"), formatDownloadBytes(task.DownloadedBytes), stageReason},
-			{tr(c, "downloads.metric.rate"), "—", ""},
-			{tr(c, "downloads.metric.total"), "—", ""},
-		}
-		if task.BytesPerSecond != nil {
-			metrics[1] = taskMetric{tr(c, "downloads.metric.rate"), formatRate(*task.BytesPerSecond), ""}
-		}
-	}
-	color := downloadStateColor(c, task.State)
-	ui.Column(c.Key(task.TaskId)).Children(func() {
-		taskCard(c, taskCardOptions{
-			kind: kind, name: downloadDisplayName(task), state: stateLabel(task.State), color: color,
-			active:  active,
-			metrics: metrics,
-			status:  status,
-			notice: func() {
-				if task.State == "downloading" && task.TotalBytes != nil {
-					progressBar(c, progressValue(task.DownloadedBytes, task.TotalBytes), tr(c, "downloads.progress.download_label")).Height(tokens(c).Density.Tight)
-				}
-				s.downloadErrorView(c, task.Error)
-			},
-			actions: func() { s.downloadActions(c, task) },
+			s.downloadActions(c, task)
 		})
+		if task.State == "downloading" && task.TotalBytes != nil {
+			progressBar(c, progressValue(task.DownloadedBytes, task.TotalBytes), tr(c, "downloads.progress.download_label")).Height(4)
+		}
+		s.downloadErrorView(c, task.Error)
 	})
 }
 

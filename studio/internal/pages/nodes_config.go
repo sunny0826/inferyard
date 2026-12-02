@@ -8,7 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/icons/reicon"
+	"inferyard/studio/internal/icons/remixicon"
 	"inferyard/studio/internal/l10n"
 )
 
@@ -147,15 +147,15 @@ func (s *viewState) renderOfflineReconnectNotice(c *ui.Context) {
 	if copied {
 		c.After(remCopy + 10*time.Millisecond)
 	}
-	copyIcon := reicon.Copy
+	copyIcon := remixicon.Copy
 	if copied {
-		copyIcon = reicon.Check
+		copyIcon = remixicon.Check
 	}
 	scale := stateScale(c, stateWarning)
 	applyNeutralNoticeStrip(c, ui.Column(c).FillWidth().Gap(t.Density.Row), scale, false).Children(func() {
 		ui.Row(c).AlignItems(ui.Start).Gap(t.Density.Row).Children(func() {
 			ui.Box(c).Padding(2, 0, 0, 0).Shrink(0).Children(func() {
-				components.Icon(c, reicon.Clock).Size(15, 15).TextColor(semanticAccentColor(c, scale)).Role(ui.RoleNone)
+				components.Icon(c, remixicon.Clock).Size(15, 15).TextColor(semanticAccentColor(c, scale)).Role(ui.RoleNone)
 			})
 			ui.Text(c, tr(c, "nodes.config.offline_banner")).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
 		})

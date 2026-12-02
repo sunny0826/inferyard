@@ -6,7 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/icons/reicon"
+	"inferyard/studio/internal/icons/remixicon"
 	"inferyard/studio/internal/l10n"
 )
 
@@ -290,13 +290,13 @@ func (w *viewState) cancelRunGate(c *ui.Context, id, state string) bool {
 		disabled:     (w.busy && w.task.stage == "") || state == "cancelling",
 	}
 	if wholeRound {
-		return w.dangerIconDestructiveDialog(c, reicon.Square, option)
+		return w.dangerIconDestructiveDialog(c, remixicon.Square, option)
 	}
-	return w.dangerIconDestructiveAction(c, reicon.Square, option)
+	return w.dangerIconDestructiveAction(c, remixicon.Square, option)
 }
 
 func (w *viewState) stopEngineGate(c *ui.Context) bool {
-	return w.dangerIconDestructiveDialog(c, reicon.Square, destructiveOption{
+	return w.dangerIconDestructiveDialog(c, remixicon.Square, destructiveOption{
 		kind: destructiveStopEngine, label: tr(c, "common.confirm.stop_engine.label"), confirmLabel: tr(c, "common.confirm.stop_engine.confirm"),
 		dismissLabel: tr(c, "common.confirm.stop_engine.dismiss"),
 		prompt:       tr(c, "common.confirm.stop_engine.prompt"),

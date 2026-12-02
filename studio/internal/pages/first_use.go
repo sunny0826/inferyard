@@ -3,7 +3,7 @@ package pages
 import (
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/icons/reicon"
+	"inferyard/studio/internal/icons/remixicon"
 	"inferyard/studio/internal/l10n"
 )
 
@@ -136,7 +136,7 @@ func (s *viewState) taskAssetsView(c *ui.Context) {
 		}
 		ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
 		studioTooltipGroup(c, ui.Row(c).FillWidth().Justify(ui.End).Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
-			outlineIconButton(c, reicon.FolderOpen, tr(c, "onboarding.assets.use_existing")).OnClick(func() {
+			outlineIconButton(c, remixicon.FolderOpen, tr(c, "onboarding.assets.use_existing")).OnClick(func() {
 				if len(s.registry.Engines) == 0 && len(s.registry.Models) > 0 {
 					s.openLocalEngineWizard("")
 					return
@@ -212,7 +212,7 @@ func (s *viewState) downloadTaskGuide(c *ui.Context) {
 		Padding(t.Density.Stack, t.Card.Padding), materialCard).
 		Children(func() {
 			ui.Text(c, status).Grow(1).MinWidth(0).TextColor(t.Color.FgSecondary)
-			outlineIconButton(c, reicon.ArrowLeft, tr(c, "onboarding.guide.back_dashboard")).Shrink(0).OnClick(func() { s.openBenchmarksFlow() })
+			outlineIconButton(c, remixicon.ArrowLeft, tr(c, "onboarding.guide.back_dashboard")).Shrink(0).OnClick(func() { s.openBenchmarksFlow() })
 		})
 }
 

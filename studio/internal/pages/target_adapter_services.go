@@ -7,7 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/icons/reicon"
+	"inferyard/studio/internal/icons/remixicon"
 	"inferyard/studio/internal/l10n"
 )
 
@@ -306,26 +306,26 @@ func (s *viewState) renderServiceCardActionsAndTunnel(c *ui.Context, state core.
 	}
 
 	studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
-		if primaryIconButton(c, reicon.Gauge, tr(c, "services.card.action.benchmark")).
+		if primaryIconButton(c, remixicon.Gauge, tr(c, "services.card.action.benchmark")).
 			Disabled((isRemote && !node.Online) || s.probingReuse || s.busy).Clicked() {
 			s.startBenchmarkForManagedService(state)
 		}
 		if canOpen {
-			if outlineIconButton(c, reicon.ExternalLink, tr(c, "services.card.action.open_web")).Clicked() {
+			if outlineIconButton(c, remixicon.ExternalLink, tr(c, "services.card.action.open_web")).Clicked() {
 				s.openEngineWebUI(c, uiURL)
 			}
 		}
 		usageLabel := tr(c, "services.card.action.usage")
 		if isRemote && tunnel == nil {
 			iconButtonWithTooltip(c, tr(c, "nodes.remote.usage_requires_tunnel"), func() ui.Element {
-				btn := outlineIconButton(c, reicon.Code, "").Label(usageLabel).Disabled(true)
+				btn := outlineIconButton(c, remixicon.Code, "").Label(usageLabel).Disabled(true)
 				if multi {
 					btn.Label(usageLabel + " · " + modelName)
 				}
 				return btn
 			})
 		} else if hasLocal {
-			usageBtn := outlineIconButton(c, reicon.Code, usageLabel)
+			usageBtn := outlineIconButton(c, remixicon.Code, usageLabel)
 			if multi {
 				usageBtn.Label(usageLabel + " · " + modelName)
 			}
@@ -339,7 +339,7 @@ func (s *viewState) renderServiceCardActionsAndTunnel(c *ui.Context, state core.
 		}
 		if isRemote || state.Origin == core.EngineOriginStandalone || s.serveSupported || s.preview != nil {
 			paramsLabel := tr(c, "services.card.action.params")
-			paramsBtn := outlineIconButton(c, reicon.SlidersHorizontal, paramsLabel).Disabled(isRemote && !node.Online)
+			paramsBtn := outlineIconButton(c, remixicon.SlidersHorizontal, paramsLabel).Disabled(isRemote && !node.Online)
 			if multi {
 				paramsBtn.Label(paramsLabel + " · " + modelName)
 			}
@@ -350,7 +350,7 @@ func (s *viewState) renderServiceCardActionsAndTunnel(c *ui.Context, state core.
 		canShowLogs := (!isRemote && state.LogPath != "") || (isRemote && node.Online && state.ServiceID != "")
 		if canShowLogs {
 			logLabel := tr(c, "services.card.action.log")
-			logBtn := outlineIconButton(c, reicon.FileText, logLabel)
+			logBtn := outlineIconButton(c, remixicon.FileText, logLabel)
 			if multi {
 				logBtn.Label(logLabel + " · " + modelName)
 			}
@@ -370,7 +370,7 @@ func (s *viewState) renderServiceCardActionsAndTunnel(c *ui.Context, state core.
 			if stopReason != "" {
 				tooltipLabel = ""
 			}
-			btn := dangerIconButton(c, reicon.Square, tooltipLabel).Label(stopLabel).Disabled(stopDisabled)
+			btn := dangerIconButton(c, remixicon.Square, tooltipLabel).Label(stopLabel).Disabled(stopDisabled)
 			if multi {
 				btn.Label(stopLabel + " · " + modelName)
 			}

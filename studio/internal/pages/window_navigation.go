@@ -7,7 +7,7 @@ import (
 	"github.com/oneo-me/onevra/source/components"
 	"github.com/oneo-me/onevra/source/shells/sidebar"
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/icons/reicon"
+	"inferyard/studio/internal/icons/remixicon"
 	"inferyard/studio/internal/l10n"
 )
 
@@ -233,7 +233,7 @@ func (s *viewState) sidebarSettingsIcon(c *ui.Context) {
 		s.selectPage("settings")
 	}
 	btn.Children(func() {
-		components.Icon(c, reicon.Settings).Size(15, 15).TextColor(fg).Role(ui.RoleNone)
+		components.Icon(c, remixicon.Settings).Size(15, 15).TextColor(fg).Role(ui.RoleNone)
 	})
 	studioTooltip(c, btn, label)
 }
@@ -314,7 +314,7 @@ func (s *viewState) newTaskPlusButton(c *ui.Context) {
 	hint := s.newTaskEntryHintFor(contextLocale(c))
 	label := tr(c, "shell.nav.new_task")
 	if hint == "" {
-		plus := iconButton(c, reicon.Plus, label, components.IconButtonCompact).Size(24, 24).Padding(0).AlignSelf(ui.Center)
+		plus := iconButton(c, remixicon.Plus, label, components.IconButtonCompact).Size(24, 24).Padding(0).AlignSelf(ui.Center)
 		if plus.Clicked() {
 			if s.guardLeaveSettings("benchmarks", func() { s.newBenchmark() }) {
 				return
@@ -324,7 +324,7 @@ func (s *viewState) newTaskPlusButton(c *ui.Context) {
 		return
 	}
 	iconButtonWithTooltip(c, hint, func() ui.Element {
-		return iconButton(c, reicon.Plus, "", components.IconButtonCompact).
+		return iconButton(c, remixicon.Plus, "", components.IconButtonCompact).
 			Label(label).Size(24, 24).Padding(0).AlignSelf(ui.Center).Disabled(true)
 	})
 }

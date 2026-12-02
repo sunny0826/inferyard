@@ -7,7 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/icons/reicon"
+	"inferyard/studio/internal/icons/remixicon"
 	"inferyard/studio/internal/l10n"
 )
 
@@ -53,10 +53,10 @@ func (s *viewState) unifiedReportCard(c *ui.Context, report core.UnifiedReportSu
 			if !report.IsRemote || !report.SourceOnline {
 				return
 			}
-			if outlineIconButton(c, reicon.Play, tr(c, "nodes.reports.resume")).Disabled(s.busy || !report.CanResume).Clicked() {
+			if outlineIconButton(c, remixicon.Play, tr(c, "nodes.reports.resume")).Disabled(s.busy || !report.CanResume).Clicked() {
 				s.runRemoteReport(report, "resume")
 			}
-			if outlineIconButton(c, reicon.RotateCw, tr(c, "nodes.reports.rerun")).Disabled(s.busy || !report.CanRerun).Clicked() {
+			if outlineIconButton(c, remixicon.RotateCw, tr(c, "nodes.reports.rerun")).Disabled(s.busy || !report.CanRerun).Clicked() {
 				s.runRemoteReport(report, "rerun")
 			}
 		},

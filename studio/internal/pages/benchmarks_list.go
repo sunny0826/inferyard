@@ -7,7 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/icons/reicon"
+	"inferyard/studio/internal/icons/remixicon"
 )
 
 func (s *viewState) openBenchmarksFlow() {
@@ -129,7 +129,7 @@ func (s *viewState) benchmarksTasksTabView(c *ui.Context) {
 			if !found {
 				applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
 					Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
-					components.Icon(c, reicon.Play).Size(14, 14).TextColor(t.Color.FgTertiary)
+					components.Icon(c, remixicon.Play).Size(14, 14).TextColor(t.Color.FgTertiary)
 					ui.Text(c, tr(c, "benchmarks.group.running_empty")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 				})
 			}

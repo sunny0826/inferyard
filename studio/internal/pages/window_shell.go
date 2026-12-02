@@ -4,7 +4,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"github.com/oneo-me/onevra/source/shells/sidebar"
-	"inferyard/studio/internal/icons/reicon"
+	"inferyard/studio/internal/icons/remixicon"
 )
 
 func pageShellOptions(title, stateKey string, left, content func(*ui.Context)) sidebar.ShellOptions {
@@ -95,7 +95,7 @@ func (s *viewState) shellLeftHeader(c *ui.Context) {
 	if label == "" || onBack == nil {
 		return
 	}
-	if sidebar.IconButton(c, reicon.ArrowLeft(), label).Clicked() {
+	if sidebar.IconButton(c, remixicon.ArrowLeft(), label).Clicked() {
 		onBack()
 	}
 }

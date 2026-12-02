@@ -5,7 +5,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
-	"inferyard/studio/internal/icons/reicon"
+	"inferyard/studio/internal/icons/remixicon"
 )
 
 // studioSquareIconButton builds a Control.MD square icon button with deferred hover/press
@@ -99,6 +99,129 @@ func dangerIconButton(c *ui.Context, icon func() *ui.SVG, label string) ui.Eleme
 	)
 }
 
+func cardSquareIconButton(
+	c *ui.Context,
+	icon func() *ui.SVG,
+	label string,
+	size, iconSize float32,
+	bg, hoverBg, pressedBg, border, hoverBorder, pressedBorder, fg, hoverFg ui.Color,
+) ui.Element {
+	t := tokens(c)
+	rad := max(t.Radius.SM, t.Radius.Control-2)
+	b := ui.ButtonBase(c).
+		Size(size, size).
+		Shrink(0).
+		Radius(rad).
+		AlignSelf(ui.Center).
+		AlignItems(ui.Center).
+		Justify(ui.Center).
+		Background(bg).
+		Border(1, border).
+		TextColor(fg)
+	if label != "" {
+		b.Label(label)
+		studioTooltip(c, b, label)
+	}
+	applyDeferredButtonFace(b, rad, hoverBg, pressedBg, hoverBorder, pressedBorder)
+	iconColor := fg
+	if !b.IsDisabled() && (b.Hovered() || b.Pressed()) && hoverFg.A > 0 {
+		iconColor = hoverFg
+	}
+	b.Children(func() {
+		components.Icon(c, icon).Size(iconSize, iconSize).TextColor(iconColor).Role(ui.RoleNone)
+	})
+	return b
+}
+
+// cardPrimaryIconButton renders a refined 28x28 accent-tinted icon button for card headers.
+func cardPrimaryIconButton(c *ui.Context, icon func() *ui.SVG, label string) ui.Element {
+	t := tokens(c)
+	bg := t.Color.AccentSubtleBg
+	border := t.Color.Accent.Alpha(.28)
+	hoverBg := t.Color.Accent
+	pressedBg := t.Color.AccentPressed
+	hoverBorder := t.Color.Accent
+	if c.Preferences().HighContrast {
+		border = t.Color.Accent
+	}
+	return cardSquareIconButton(
+		c, icon, label, 28, 14,
+		bg, hoverBg, pressedBg,
+		border, hoverBorder, pressedBg,
+		t.Color.Accent, t.Color.FgOnAccent,
+	)
+}
+
+// cardGhostIconButton renders a low-noise 28x28 borderless-at-rest icon button for secondary card actions.
+func cardGhostIconButton(c *ui.Context, icon func() *ui.SVG, label string) ui.Element {
+	t := tokens(c)
+	transparent := ui.RGBA(0, 0, 0, 0)
+	border := transparent
+	if c.Preferences().HighContrast {
+		border = t.Color.BorderDefault
+	}
+	return cardSquareIconButton(
+		c, icon, label, 28, 14,
+		transparent, t.Color.SurfaceHover, t.Color.SurfacePressed,
+		border, t.Color.BorderDefault, t.Color.BorderStrong,
+		t.Color.FgSecondary, t.Color.FgPrimary,
+	)
+}
+
+// cardDangerIconButton stays quiet at rest and reveals danger tint only on hover/press.
+func cardDangerIconButton(c *ui.Context, icon func() *ui.SVG, label string) ui.Element {
+	t := tokens(c)
+	theme := c.Theme()
+	danger := t.State.Danger
+	transparent := ui.RGBA(0, 0, 0, 0)
+	hoverBg := theme.Surface.Mix(danger, .14)
+	pressedBg := theme.Surface.Mix(danger, .24)
+	hoverBorder := danger.Alpha(.42)
+	pressedBorder := danger.Alpha(.65)
+	fg := t.Color.FgSecondary
+	hoverFg := danger
+	border := transparent
+	if c.Preferences().HighContrast {
+		fg = danger
+		border = danger
+		hoverBorder = danger
+	}
+	return cardSquareIconButton(
+		c, icon, label, 28, 14,
+		transparent, hoverBg, pressedBg,
+		border, hoverBorder, pressedBorder,
+		fg, hoverFg,
+	)
+}
+
+// cardActiveDangerIconButton renders a visible soft-danger 28x28 button for active stop actions.
+func cardActiveDangerIconButton(c *ui.Context, icon func() *ui.SVG, label string) ui.Element {
+	t := tokens(c)
+	theme := c.Theme()
+	danger := t.State.Danger
+	bg := theme.Surface.Mix(danger, .10)
+	hoverBg := danger
+	pressedBg := danger.Mix(theme.Text, .14)
+	border := danger.Alpha(.34)
+	return cardSquareIconButton(
+		c, icon, label, 28, 13,
+		bg, hoverBg, pressedBg,
+		border, danger, pressedBg,
+		danger, t.Color.FgOnAccent,
+	)
+}
+
+// compactPaginationIconButton matches the 30x30 height of pagination page numbers.
+func compactPaginationIconButton(c *ui.Context, icon func() *ui.SVG, label string) ui.Element {
+	t := tokens(c)
+	return cardSquareIconButton(
+		c, icon, label, 30, 14,
+		t.Color.Surface, t.Color.SurfaceHover, t.Color.SurfacePressed,
+		t.Color.BorderDefault, t.Color.BorderStrong, t.Color.BorderStrong,
+		t.Color.FgPrimary, t.Color.FgPrimary,
+	)
+}
+
 // refreshIconButton renders an icon-only refresh button with spinning RefreshCw feedback,
 // accessible label, and hover tooltip.
 func refreshIconButton(c *ui.Context, label string, active bool) ui.Element {
@@ -155,7 +278,7 @@ func refreshIconButton(c *ui.Context, label string, active bool) ui.Element {
 		}
 	}
 	b.Children(func() {
-		icon := components.Icon(c, reicon.RefreshCw).Size(15, 15).TextColor(t.Color.FgPrimary)
+		icon := components.Icon(c, remixicon.RefreshCw).Size(15, 15).TextColor(t.Color.FgPrimary)
 		if angle != 0 {
 			icon.Rotate(angle)
 		}

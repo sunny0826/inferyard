@@ -10,7 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/shells/sidebar"
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/icons/reicon"
+	"inferyard/studio/internal/icons/remixicon"
 	"inferyard/studio/internal/inferyard"
 )
 
@@ -18,10 +18,10 @@ var navigation = []struct {
 	id, labelKey string
 	icon         func() *ui.SVG
 }{
-	{"benchmarks", "nav.benchmarks", reicon.Play},
-	{"services", "nav.services", reicon.Server},
-	{"library", "nav.library", reicon.Layers},
-	{"reports", "nav.reports", reicon.FileText},
+	{"benchmarks", "nav.benchmarks", remixicon.Play},
+	{"services", "nav.services", remixicon.Server},
+	{"library", "nav.library", remixicon.Layers},
+	{"reports", "nav.reports", remixicon.FileText},
 }
 
 func New(ctx context.Context, service *core.Service, page string, hooks ...WindowHooks) func(core.Event) bool {
@@ -199,6 +199,7 @@ type viewState struct {
 	pendingExclusivityEngine                                                                                string
 	pendingExclusivityMode                                                                                  string
 	modelEvidence                                                                                           map[string]core.ModelEvidenceSummary
+	modelLibrary                                                                                            modelLibraryUIState
 	engineUpdates                                                                                           map[string]core.EngineUpdateInfo
 	engineUpdateStatus                                                                                      core.EngineUpdatesStatus
 	engineUpdateNotifiedSig                                                                                 string

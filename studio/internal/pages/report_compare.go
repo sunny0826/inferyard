@@ -7,7 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/icons/reicon"
+	"inferyard/studio/internal/icons/remixicon"
 	"inferyard/studio/internal/l10n"
 )
 
@@ -225,7 +225,7 @@ func (s *viewState) compareCasesCard(c *ui.Context, cases []core.ReportCompareCa
 	applyMaterial(c, ui.Column(c).FillWidth().MinWidth(0).Gap(t.Density.Tight).Padding(t.Card.Padding), materialCard).Children(func() {
 		compareHeaderStrip(c, func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-				components.Icon(c, reicon.FileText).Size(15, 15).Shrink(0).TextColor(t.Color.FgSecondary)
+				components.Icon(c, remixicon.FileText).Size(15, 15).Shrink(0).TextColor(t.Color.FgSecondary)
 				heading(c, tr(c, "nodes.compare.cases"), 2)
 			})
 		}, leftHeader, rightHeader)

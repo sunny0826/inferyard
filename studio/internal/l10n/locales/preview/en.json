@@ -114,6 +114,7 @@
   "preview.scene.first_use_empty": "First Use · No Assets",
   "preview.scene.label": "Simulated Scene",
   "preview.scene.library_edge_states": "Library · Unavailable Model & Ineligible Engine",
+  "preview.scene.library_model_cards": "Library · Model Cards",
   "preview.scene.list_aria": "Simulated scenes list",
   "preview.scene.notifications_center": "Notifications · Stacked Banner & Center",
   "preview.scene.rec_blocked_disk": "Recommendation · Low Disk Blocked",
