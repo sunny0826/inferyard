@@ -87,15 +87,26 @@ def serve(stdin=None, stdout=None) -> int:
     return 0
 
 
+def _dispatch(message) -> dict | None:
+    if not isinstance(message, dict):
+        return _error(None, -32600, "invalid request")
+    return handle(message)
+
+
 def _serve_line(raw, stdout) -> None:
     line = (raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else raw).strip()
     if not line:
         return
     try:
         message = json.loads(line)
-        response = (
-            handle(message) if isinstance(message, dict) else _error(None, -32600, "invalid request")
-        )
+        if isinstance(message, list) and message:  # JSON-RPC batch (MCP 2025-03-26)
+            response = [
+                reply
+                for item in message
+                if (reply := _dispatch(item)) is not None
+            ] or None
+        else:
+            response = _dispatch(message)
     except ValueError:
         response = _error(None, -32700, "parse error")
     if response is not None:

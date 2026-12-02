@@ -45,8 +45,8 @@ inferyard matrix run --plan matrix.json --out bench-matrix/win-20261202
 | --- | --- |
 | `schema` | 返回 `matrix_plan` / `matrix_summary` 的 JSON Schema |
 | `matrix_validate` | 校验计划（`plan` 对象或 `plan_path`），列出 trial，不触碰任何服务 |
-| `matrix_start` | 在后台启动 `matrix run` 并立即返回；确认已取得目录锁才返回成功，提前退出时直接返回阻断原因。用同一 `plan_path` 与 `out` 再次调用即续跑 |
-| `matrix_status` | 是否仍在运行、trial 进度、结束后的结果行与 `matrix-summary.json`、`<out>/matrix.log` 末尾 |
+| `matrix_start` | 在后台启动 `matrix run` 并立即返回；确认本次子进程已取得目录锁才返回成功，提前退出时直接返回阻断原因，20 秒内未确认返回 `matrix_start_unconfirmed`。用同一 `plan_path` 与 `out` 再次调用即续跑 |
+| `matrix_status` | `outcome`（`running` / `complete` / `partial` / `blocked`，异常终止且无结果时为 `stopped_without_result`）、trial 进度、最近一次启动的结果与本目录 `matrix-summary.json`、`<out>/matrix.log` 末尾 |
 
 后台运行独立于 MCP 进程，MCP 客户端退出不会中断测评。在 MCP 客户端中注册：
 

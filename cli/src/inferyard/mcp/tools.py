@@ -7,12 +7,19 @@ import os
 import subprocess
 import sys
 import time
+import uuid
 from pathlib import Path
 
 from inferyard import __version__
 from inferyard.contracts.schemas import export_schema
 from inferyard.matrix.plan import check_plan, expand, load_plan
-from inferyard.matrix.runner import MATRIX_LOG, MAX_REPORT_TRIALS, output_running
+from inferyard.matrix.runner import (
+    MATRIX_LOG,
+    MAX_REPORT_TRIALS,
+    START_TOKEN_ENV,
+    STARTED_MARKER,
+    output_running,
+)
 
 LOG_TAIL_LINES = 20
 START_TIMEOUT = 20.0
@@ -62,7 +69,7 @@ def _validate(arguments: dict) -> dict:
     }
 
 
-def _spawn(argv: list[str], log) -> subprocess.Popen:
+def _spawn(argv: list[str], log, token: str) -> subprocess.Popen:
     """Detach so the run outlives this server; the output lock still prevents duplicates."""
     if os.name == "nt":
         flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
@@ -70,22 +77,32 @@ def _spawn(argv: list[str], log) -> subprocess.Popen:
     else:
         options = {"start_new_session": True}
     return subprocess.Popen(
-        argv, stdin=subprocess.DEVNULL, stdout=log, stderr=log, close_fds=True, **options
+        argv,
+        stdin=subprocess.DEVNULL,
+        stdout=log,
+        stderr=log,
+        close_fds=True,
+        env={**os.environ, START_TOKEN_ENV: token},
+        **options,
     )
 
 
-def _await_lock(process: subprocess.Popen, out: Path) -> None:
-    """Return once the run holds the output lock; surface its reason if it exits first."""
+def _await_start(process: subprocess.Popen, log_path: Path, offset: int, token: str) -> None:
+    """Return once this child confirms it holds the output lock; surface why it exited."""
+    marker = f"{STARTED_MARKER} token={token} "
     deadline = time.monotonic() + START_TIMEOUT
     while time.monotonic() < deadline:
-        if process.poll() is not None:
+        exited = process.poll() is not None
+        lines = _log_lines(log_path, offset)
+        if exited:
             if process.returncode in (0, 3):  # already finished, e.g. a resume with nothing left
                 return
-            result = _last_result(_log_lines(out)) or {}
+            result = _last_result(lines) or {}
             raise ToolError(", ".join(result.get("limitations") or ()) or "matrix_start_failed")
-        if output_running(out):
+        if any(line.startswith(marker) for line in lines):
             return
         time.sleep(0.2)
+    raise ToolError("matrix_start_unconfirmed; check matrix_status before starting again")
 
 
 def _start(arguments: dict) -> dict:
@@ -98,14 +115,16 @@ def _start(arguments: dict) -> dict:
     out.mkdir(parents=True, exist_ok=True)
     argv = [sys.executable, "-m", "inferyard", "matrix", "run"]
     argv += ["--plan", str(plan_path), "--out", str(out)]
-    with (out / MATRIX_LOG).open("ab") as log:
-        process = _spawn(argv, log)
-    _await_lock(process, out)
+    log_path = out / MATRIX_LOG
+    with log_path.open("ab") as log:
+        offset, token = log.tell(), uuid.uuid4().hex
+        process = _spawn(argv, log, token)
+    _await_start(process, log_path, offset, token)
     return {
         "started": True,
         "pid": process.pid,
         "out": str(out),
-        "log": str(out / MATRIX_LOG),
+        "log": str(log_path),
         "trial_count": report["trial_count"],
     }
 
@@ -117,9 +136,11 @@ def _read_json(path: Path):
         return None
 
 
-def _log_lines(out: Path) -> list[str]:
+def _log_lines(path: Path, offset: int = 0) -> list[str]:
     try:
-        return (out / MATRIX_LOG).read_text(encoding="utf-8", errors="replace").splitlines()
+        with path.open("rb") as handle:
+            handle.seek(offset)
+            return handle.read().decode("utf-8", errors="replace").splitlines()
     except OSError:
         return []
 
@@ -132,8 +153,19 @@ def _last_result(lines: list[str]) -> dict | None:
                 value = json.loads(line)
             except ValueError:
                 continue
-            if isinstance(value, dict) and value.get("command") == "matrix run":
-                return value
+            if not isinstance(value, dict) or value.get("command") != "matrix run":
+                continue
+            if value.get("limitations") == ["matrix_already_running"]:
+                continue  # a refused duplicate, not the run that owns this segment
+            return value
+    return None
+
+
+def _current_attempt(lines: list[str]) -> list[str] | None:
+    """Lines since the latest run took the output lock; None if no run ever did."""
+    for index in range(len(lines) - 1, -1, -1):
+        if lines[index].startswith(STARTED_MARKER):
+            return lines[index:]
     return None
 
 
@@ -145,15 +177,24 @@ def _status(arguments: dict) -> dict:
     if isinstance(state, dict):
         statuses = [trial.get("status") for trial in state.get("trials", {}).values()]
         progress = {name: statuses.count(name) for name in TRIAL_STATES}
-    lines = _log_lines(out)
-    result = None if running else _last_result(lines)
-    summary_path = ((result or {}).get("details") or {}).get("summary")
+    lines = _log_lines(out / MATRIX_LOG)
+    attempt = _current_attempt(lines)
+    result = None if running or attempt is None else _last_result(attempt)
+    if running:
+        outcome = "running"
+    elif result is not None:
+        outcome = result.get("status")
+    else:
+        outcome = None if attempt is None else "stopped_without_result"
+    has_summary = bool(((result or {}).get("details") or {}).get("summary"))
     return {
         "out": str(out),
         "running": running,
+        "outcome": outcome,
         "progress": progress,
         "result": result,
-        "summary": _read_json(Path(summary_path)) if summary_path else None,
+        # Only this directory's own summary, and only when this attempt reported one.
+        "summary": _read_json(out / "matrix-summary.json") if has_summary else None,
         "log_tail": lines[-LOG_TAIL_LINES:],
     }
 
@@ -191,8 +232,9 @@ TOOLS = {
     ),
     "matrix_status": (
         _status,
-        "Report whether a matrix run is active in out, trial progress, and once finished "
-        "its result line and matrix-summary.json.",
+        "Report whether a matrix run is active in out (outcome: running, complete, partial, "
+        "blocked, or stopped_without_result), trial progress, and the latest attempt's "
+        "result and matrix-summary.json.",
         {"type": "object", "properties": {"out": _OUT}, "required": ["out"]},
     ),
 }

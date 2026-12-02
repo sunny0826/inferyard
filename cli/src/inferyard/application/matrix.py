@@ -45,7 +45,12 @@ async def _run(request: CommandRequest):
 
 
 def execute(request: CommandRequest) -> tuple[int, CommandResult]:
-    from inferyard.matrix.runner import MatrixBlocked, acquire_output_lock
+    from inferyard.matrix.runner import (
+        START_TOKEN_ENV,
+        STARTED_MARKER,
+        MatrixBlocked,
+        acquire_output_lock,
+    )
 
     if request.command != "matrix run":
         raise ValueError("unsupported matrix command")
@@ -53,6 +58,8 @@ def execute(request: CommandRequest) -> tuple[int, CommandResult]:
     try:
         # A duplicate dispatch to the same --out exits here, before touching any service.
         lock_fd = acquire_output_lock(request.out, wait=1.0)
+        token = os.environ.get(START_TOKEN_ENV, "-")
+        print(f"{STARTED_MARKER} token={token} pid={os.getpid()}", file=sys.stderr, flush=True)
         code, summary = asyncio.run(_run(request))
     except MatrixBlocked as exc:
         print(f"matrix blocked: {exc.reason}", file=sys.stderr)

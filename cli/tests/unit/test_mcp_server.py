@@ -100,9 +100,11 @@ def test_start_waits_for_the_run_lock_and_refuses_duplicates(tmp_path: Path, mon
     plan_path.write_text(json.dumps(_plan()), encoding="utf-8")
     spawned, held = [], []
 
-    def spawn(argv, log):
+    def spawn(argv, log, token):
         spawned.append(argv)
-        held.append(acquire_output_lock(out))  # the child takes the lock
+        held.append(acquire_output_lock(out))  # the child takes the lock, then confirms
+        log.write(f"[matrix] started token={token} pid=1\n".encode())
+        log.flush()
         return FakeChild()
 
     monkeypatch.setattr(tools, "_spawn", spawn)
@@ -124,7 +126,7 @@ def test_start_reports_why_the_run_exited_early(tmp_path: Path, monkeypatch) -> 
     plan_path.write_text(json.dumps(_plan()), encoding="utf-8")
     blocked = {"command": "matrix run", "status": "blocked", "limitations": ["output_not_empty"]}
 
-    def spawn(argv, log):
+    def spawn(argv, log, token):
         log.write((json.dumps(blocked) + "\n").encode())
         log.flush()
         return FakeChild(returncode=2)
@@ -134,26 +136,55 @@ def test_start_reports_why_the_run_exited_early(tmp_path: Path, monkeypatch) -> 
     assert result["isError"] and result["content"][0]["text"] == "output_not_empty"
 
 
-def test_status_reads_latest_result_and_its_summary(tmp_path: Path) -> None:
+def test_start_without_confirmation_is_an_error(tmp_path: Path, monkeypatch) -> None:
+    plan_path = tmp_path / "plan.json"
+    plan_path.write_text(json.dumps(_plan()), encoding="utf-8")
+    monkeypatch.setattr(tools, "START_TIMEOUT", 0.3)
+    monkeypatch.setattr(tools, "_spawn", lambda argv, log, token: FakeChild())
+    result = _call("matrix_start", {"plan_path": str(plan_path), "out": str(tmp_path / "o")})
+    assert result["isError"] and "matrix_start_unconfirmed" in result["content"][0]["text"]
+
+
+def _log(out: Path, *entries) -> None:
+    out.mkdir(exist_ok=True)
+    text = "".join((e if isinstance(e, str) else json.dumps(e)) + "\n" for e in entries)
+    (out / MATRIX_LOG).write_text(text, encoding="utf-8")
+
+
+def test_status_scopes_result_and_summary_to_the_latest_attempt(tmp_path: Path) -> None:
     out = tmp_path / "out"
-    assert _call("matrix_status", {"out": str(out)})["structuredContent"]["running"] is False
+    assert _call("matrix_status", {"out": str(out)})["structuredContent"]["outcome"] is None
     assert not out.exists()
     out.mkdir()
-    summary = out / "matrix-summary.json"
-    summary.write_text(json.dumps({"status": "complete"}), encoding="utf-8")
+    (out / "matrix-summary.json").write_text(json.dumps({"status": "complete"}), "utf-8")
     (out / "state.json").write_text(
-        json.dumps({"trials": {"a": {"status": "done"}, "b": {"status": "pending"}}}),
-        encoding="utf-8",
+        json.dumps({"trials": {"a": {"status": "done"}, "b": {"status": "pending"}}}), "utf-8"
     )
-    old = {"command": "matrix run", "status": "blocked", "details": {}}
-    new = {"command": "matrix run", "status": "complete", "details": {"summary": str(summary)}}
-    (out / MATRIX_LOG).write_text(
-        f"{json.dumps(old)}\n[matrix] 1/2 a\n{json.dumps(new)}\n", encoding="utf-8"
-    )
+    elsewhere = str(tmp_path / "other" / "matrix-summary.json")
+    done = {"command": "matrix run", "status": "complete", "details": {"summary": elsewhere}}
+    duplicate = {"command": "matrix run", "status": "blocked",
+                 "limitations": ["matrix_already_running"]}
+    _log(out, "[matrix] started token=a pid=1", done, duplicate)
     status = _call("matrix_status", {"out": str(out)})["structuredContent"]
-    assert status["result"]["status"] == "complete"
-    assert status["summary"] == {"status": "complete"}
+    assert status["outcome"] == "complete"
+    assert status["summary"] == {"status": "complete"}  # never the path named in the log
     assert status["progress"]["done"] == 1 and status["progress"]["pending"] == 1
+
+    _log(out, "[matrix] started token=a pid=1", done, "[matrix] started token=b pid=2",
+         "[matrix] run b")
+    status = _call("matrix_status", {"out": str(out)})["structuredContent"]
+    assert status["outcome"] == "stopped_without_result"
+    assert status["result"] is None and status["summary"] is None
+
+
+def test_batch_requests_are_answered_as_a_batch() -> None:
+    stdout = io.StringIO()
+    batch = [{"jsonrpc": "2.0", "id": 1, "method": "ping"},
+             {"jsonrpc": "2.0", "method": "notifications/initialized"},
+             {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}]
+    server.serve(io.BytesIO(json.dumps(batch).encode() + b"\n"), stdout)
+    replies = json.loads(stdout.getvalue())
+    assert [r["id"] for r in replies] == [1, 2]
 
 
 def test_cli_mcp_speaks_protocol_on_stdout_only() -> None:

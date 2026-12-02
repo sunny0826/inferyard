@@ -21,6 +21,10 @@ MAX_REPORT_TRIALS = 100
 NODE_STATE = ".node-state"
 OUTPUT_LOCK = ".matrix.lock"
 MATRIX_LOG = "matrix.log"
+# Printed to stderr once the output lock is held; delimits attempts in matrix.log.
+STARTED_MARKER = "[matrix] started"
+# Set by `inferyard mcp`; echoed in the marker so a launcher pid mismatch cannot confuse it.
+START_TOKEN_ENV = "INFERYARD_MATRIX_START_TOKEN"
 PRIVATE_ENTRIES = frozenset({NODE_STATE, OUTPUT_LOCK, MATRIX_LOG})
 # Host-level contention: the trial never started, so it stays pending and the matrix stops.
 BLOCKING_REASONS = frozenset({"host_lock_unavailable"})
