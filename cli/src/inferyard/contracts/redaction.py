@@ -39,14 +39,19 @@ def redact_argv_secrets(text: str, argv: Sequence[str] = ()) -> str:
     secrets: set[str] = set()
     attached_tokens: dict[str, str] = {}
     for idx, token in enumerate(argv):
-        if "=" in token:
+        if token.startswith("-hft") and len(token) > 4 and token[4] != "=":
+            attached_tokens[token] = "-hft***"
+        elif (
+            token.startswith("-k")
+            and not token.startswith("--")
+            and len(token) > 2
+            and token[2] != "="
+        ):
+            attached_tokens[token] = "-k***"
+        elif "=" in token:
             flag, val = token.split("=", 1)
             if _SECRET_FLAG_NAME.match(flag) and val:
                 secrets.add(val)
-        elif token.startswith("-hft") and len(token) > 4:
-            attached_tokens[token] = "-hft***"
-        elif token.startswith("-k") and not token.startswith("--") and len(token) > 2:
-            attached_tokens[token] = "-k***"
         elif _SECRET_FLAG_NAME.match(token) and idx + 1 < len(argv):
             val = argv[idx + 1]
             if val and not val.startswith("-"):

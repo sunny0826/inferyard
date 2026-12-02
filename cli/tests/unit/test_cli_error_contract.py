@@ -132,13 +132,36 @@ def test_entrypoint_redacts_multiword_passwords_and_short_k_flag(
     assert "plainsecretvalue99" not in captured_k.out
     assert "plainsecretvalue99" not in captured_k.err
 
-    code_attached = cli.main(["init", "--out", str(tmp_path / "z"), "-kExampleValue42", "--top-k", "40"])
+    code_attached = cli.main(
+        [
+            "init",
+            "--out",
+            str(tmp_path / "z"),
+            "-kExampleValue42==",
+            "-k=ExplicitEq88==",
+            "--top-k",
+            "40",
+        ]
+    )
     captured_attached = capsys.readouterr()
     assert code_attached == 2
     payload_attached = json.loads(captured_attached.out)
-    assert payload_attached["details"] == {"reason": "unrecognized arguments: -k*** --top-k 40"}
-    assert "ExampleValue42" not in captured_attached.out
-    assert "ExampleValue42" not in captured_attached.err
+    assert payload_attached["details"] == {
+        "reason": "unrecognized arguments: -k*** -k=*** --top-k 40"
+    }
+    for secret in ("ExampleValue42", "ExplicitEq88"):
+        assert secret not in captured_attached.out
+        assert secret not in captured_attached.err
+
+    from inferyard.contracts.redaction import redact_argv_secrets
+
+    assert (
+        redact_argv_secrets(
+            "unrecognized arguments: -hftTokenPad99==",
+            ["-hftTokenPad99=="],
+        )
+        == "unrecognized arguments: -hft***"
+    )
 
 
 def test_entrypoint_preserves_colon_prefixed_safe_reasons(capsys) -> None:
