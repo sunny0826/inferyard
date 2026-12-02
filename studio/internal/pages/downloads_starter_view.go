@@ -182,17 +182,7 @@ func (s *viewState) renderStarterRecommendationPanel(c *ui.Context, contextMode 
 		})
 
 		chosen := opts[st.starterChoice]
-
-		if len(chosen.RecommendedArgs) > 0 {
-			argsText := strings.Join(chosen.RecommendedArgs, " ")
-			applyMaterial(c, ui.Row(c.Key("starter-recommended-args")).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Padding(t.Density.Inset), materialInset).Children(func() {
-				badge(c, tr(c, "downloads.starter.recommended_args"), stateInfo, badgeOptions{Style: badgeSoft, Size: sizeSM})
-				ui.Text(c, argsText).Selectable().FontSize(t.Type.Caption).FontFeatures("tnum").Grow(1).MinWidth(160)
-				outlineButton(c, tr(c, "downloads.action.copy")).Label(tr(c, "downloads.starter.copy_recommended_args_label")).OnClick(func() {
-					s.copyDownloadText(c, tr(c, "downloads.copy_subject.recommended_args"), argsText)
-				})
-			})
-		}
+		s.renderStarterRecommendedArgsStrip(c, "starter-recommended-args", chosen)
 
 		// Inline macOS Xcode CLT notice when PolyStrata is selected
 		if chosen.Engine == "polystrata" && slices.Contains(rec.Notes, "xcode_clt_missing") {

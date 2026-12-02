@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/inferyard"
 )
 
 func TestStarterDirectEngineURLSelectsNInferGPUVariant(t *testing.T) {
@@ -116,5 +117,18 @@ func TestStarterPanelRendersBenchmarksAndRecommendedArgs(t *testing.T) {
 		if !tt.HasText(want) {
 			t.Fatalf("expected starter recommendation panel to render %q", want)
 		}
+	}
+
+	opts := starterOptions(s.starterRecommendation())
+	node := core.NodeSnapshot{
+		Record: core.NodeRecord{NodeID: "node-win", DisplayName: "WinNode"},
+		Online: true,
+	}
+	remoteTT := ui.NewTester(func(c *ui.Context) {
+		s.renderRemoteRecommendedTab(c, node, inferyard.AssetScan{}, opts)
+	}, 960, 800)
+	remoteTT.Frame()
+	if !remoteTT.HasText("-fa on -ctk q8_0 -ctv q8_0 --no-mmap") {
+		t.Fatal("expected remote node recommended tab to render recommended_args")
 	}
 }

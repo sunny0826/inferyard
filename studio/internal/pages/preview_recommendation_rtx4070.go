@@ -42,7 +42,7 @@ const previewSnapshotRTX4070 = `{
 		"engine_core": null,
 		"model_format": "gguf",
 		"fit_level": "fits",
-		"recommended_context": 16384,
+		"recommended_context": 8192,
 		"estimated_download_bytes": 5027783488,
 		"estimated_ram_bytes": 10737418240,
 		"recommended_args": ["-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0", "--no-mmap"],
@@ -51,7 +51,7 @@ const previewSnapshotRTX4070 = `{
 			"passed": 98,
 			"total": 120,
 			"pass_rate": 0.817,
-			"speed_tps": 48.44,
+			"speed_tps": 48.3,
 			"speed_metric": "decode_tps"
 		},
 		"tier": "best",
@@ -76,16 +76,16 @@ const previewSnapshotRTX4070 = `{
 				"engine_core": null,
 				"model_format": "gguf",
 				"fit_level": "tight",
-				"recommended_context": 32768,
+				"recommended_context": 8192,
 				"estimated_download_bytes": 5966095584,
 				"estimated_ram_bytes": 12884901888,
-				"recommended_args": ["-fa", "on", "--no-mmap"],
+				"recommended_args": ["-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0", "--no-mmap"],
 				"benchmark": {
 					"suite": "zh-core",
 					"passed": 97,
 					"total": 120,
 					"pass_rate": 0.808,
-					"speed_tps": 41.37,
+					"speed_tps": 40.78,
 					"speed_metric": "decode_tps"
 				},
 				"tier": "balanced"
@@ -100,7 +100,7 @@ const previewSnapshotRTX4070 = `{
 				"engine_core": null,
 				"model_format": "gguf",
 				"fit_level": "fits",
-				"recommended_context": 16384,
+				"recommended_context": 8192,
 				"estimated_download_bytes": 4743625792,
 				"estimated_ram_bytes": 10737418240,
 				"recommended_args": ["-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0", "--no-mmap"],
@@ -128,14 +128,6 @@ const previewSnapshotRTX4070 = `{
 				"estimated_download_bytes": 3641012992,
 				"estimated_ram_bytes": 8589934592,
 				"recommended_args": ["--kv-dtype", "int8", "--spec", "mtp", "--draft-tokens", "4", "--adaptive-mtp"],
-				"benchmark": {
-					"suite": "zh-core",
-					"passed": 94,
-					"total": 120,
-					"pass_rate": 0.783,
-					"speed_tps": 131.6,
-					"speed_metric": "decode_tps"
-				},
 				"tier": "lightweight"
 			}
 		],

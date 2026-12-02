@@ -95,6 +95,19 @@ def test_model_source_and_resolve_accept_ninfer_urls():
     assert resolvable.kind == "ninfer"
     assert resolvable.path == "qwen3_5_4b.ninfer"
 
+    import pytest
+    from inferyard.provisioning.model_source_download import acquire
+    from inferyard.provisioning.preparation_io import PreparationError
+
+    gguf_pinned = (
+        "https://huggingface.co/Qwen/Qwen3-0.6B-GGUF/blob/"
+        "23749fefcc72300e3a2ad315e1317431b06b590a/Qwen3-0.6B-Q8_0.gguf"
+    )
+    with pytest.raises(PreparationError, match="invalid_model_source"):
+        acquire(gguf_pinned, "/tmp/unused-ninfer-out", kind="ninfer")
+    with pytest.raises(PreparationError, match="invalid_model_source"):
+        acquire(blob_url, "/tmp/unused-gguf-out", kind="gguf")
+
 
 def test_finalize_ninfer_bundle_copies_cuda_dlls_and_writes_installation(tmp_path: Path):
     out_dir = tmp_path / "ninfer-out"

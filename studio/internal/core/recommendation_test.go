@@ -107,4 +107,12 @@ func TestCatalogIncludesBenchmarkedModelsAndNInferCompatibility(t *testing.T) {
 	if !CompatibleStandaloneEngine(ModelAsset{Format: "directory"}, EngineAsset{Family: "vllm"}) {
 		t.Fatal("expected vllm engine to accept directory model format")
 	}
+
+	staticRec := StaticFallbackStarterRecommendation()
+	if staticRec.Backend != "cpu" || staticRec.Benchmark == nil || staticRec.Benchmark.Passed != 56 || staticRec.Benchmark.SpeedTPS != 33.2 {
+		t.Fatalf("expected CPU static fallback to use measured CPU 0.6B benchmark, got %+v", staticRec.Benchmark)
+	}
+	if len(staticRec.Alternatives) == 0 || staticRec.Alternatives[0].Benchmark != nil {
+		t.Fatalf("expected CPU static fallback 4B alternative to omit GPU benchmark, got %+v", staticRec.Alternatives)
+	}
 }

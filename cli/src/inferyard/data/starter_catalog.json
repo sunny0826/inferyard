@@ -457,7 +457,7 @@
       "min_ram_bytes": 12884901888,
       "min_disk_bytes": 9663676416,
       "recommended_context": 8192,
-      "recommended_args": ["--kv-dtype", "int8"],
+      "recommended_args": ["--kv-dtype", "int8", "--spec", "mtp", "--draft-tokens", "4", "--adaptive-mtp"],
       "quality_rank": 83
     },
     {
@@ -466,21 +466,11 @@
       "title": "Qwen3.5-4B-MTP (NInfer)",
       "model_format": "ninfer",
       "download_bytes": 3641012992,
-      "min_vram_bytes": 3435973837,
+      "min_vram_bytes": 4294967296,
       "min_ram_bytes": 8589934592,
       "min_disk_bytes": 6442450944,
       "recommended_context": 8192,
       "recommended_args": ["--kv-dtype", "int8", "--spec", "mtp", "--draft-tokens", "4", "--adaptive-mtp"],
-      "benchmark": {
-        "suite": "zh-core",
-        "passed": 94,
-        "total": 120,
-        "pass_rate": 0.783,
-        "speed_tps": 131.6,
-        "speed_metric": "decode_tps",
-        "peak_mem_bytes": 3189013217,
-        "hardware_label": "RTX 4060 8GB"
-      },
       "quality_rank": 79
     }
   ],
@@ -523,14 +513,14 @@
         "Windows": ["cuda"],
         "Linux": ["cuda"]
       },
-      "recommended_context": 16384,
+      "recommended_context": 8192,
       "recommended_args": ["-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0", "--no-mmap"],
       "benchmark": {
         "suite": "zh-core",
         "passed": 98,
         "total": 120,
         "pass_rate": 0.817,
-        "speed_tps": 48.44,
+        "speed_tps": 48.3,
         "speed_metric": "decode_tps",
         "peak_mem_bytes": 6012954214,
         "hardware_label": "RTX 4060 8GB"
@@ -574,16 +564,16 @@
         "Windows": ["cuda"],
         "Linux": ["cuda"]
       },
-      "recommended_context": 32768,
-      "recommended_args": ["-fa", "on", "--no-mmap"],
+      "recommended_context": 8192,
+      "recommended_args": ["-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0", "--no-mmap"],
       "benchmark": {
         "suite": "zh-core",
         "passed": 97,
         "total": 120,
         "pass_rate": 0.808,
-        "speed_tps": 41.37,
+        "speed_tps": 40.78,
         "speed_metric": "decode_tps",
-        "peak_mem_bytes": 6281389670,
+        "peak_mem_bytes": 6463925780,
         "hardware_label": "RTX 4060 8GB"
       },
       "quality_rank": 86
@@ -601,7 +591,7 @@
         "Windows": ["cuda"],
         "Linux": ["cuda"]
       },
-      "recommended_context": 16384,
+      "recommended_context": 8192,
       "recommended_args": ["-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0", "--no-mmap"],
       "benchmark": {
         "suite": "zh-core",
@@ -628,8 +618,9 @@
         "Windows": ["cuda", "cpu"],
         "Linux": ["cuda", "cpu"]
       },
-      "recommended_context": 8192,
+      "recommended_context": 4096,
       "recommended_args": ["-ngl", "auto", "-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0"],
+      "cpu_recommended_args": ["-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0"],
       "benchmark": {
         "suite": "zh-core",
         "passed": 95,
@@ -639,6 +630,16 @@
         "speed_metric": "decode_tps",
         "peak_mem_bytes": 5808943923,
         "hardware_label": "MX550 2GB + 39GB RAM"
+      },
+      "cpu_benchmark": {
+        "suite": "zh-core",
+        "passed": 93,
+        "total": 120,
+        "pass_rate": 0.775,
+        "speed_tps": 20.87,
+        "speed_metric": "decode_tps",
+        "peak_mem_bytes": 9159017759,
+        "hardware_label": "Linux CPU 39GB RAM"
       },
       "quality_rank": 77
     },
@@ -657,6 +658,7 @@
       },
       "recommended_context": 4096,
       "recommended_args": ["-ngl", "auto"],
+      "cpu_recommended_args": [],
       "benchmark": {
         "suite": "zh-core",
         "passed": 103,
@@ -666,6 +668,16 @@
         "speed_metric": "decode_tps",
         "peak_mem_bytes": 20959440077,
         "hardware_label": "MX550 2GB + 39GB RAM"
+      },
+      "cpu_benchmark": {
+        "suite": "zh-core",
+        "passed": 104,
+        "total": 120,
+        "pass_rate": 0.867,
+        "speed_tps": 6.24,
+        "speed_metric": "decode_tps",
+        "peak_mem_bytes": 28959150244,
+        "hardware_label": "Linux CPU 39GB RAM"
       },
       "quality_rank": 76
     },
@@ -684,6 +696,7 @@
       },
       "recommended_context": 4096,
       "recommended_args": ["-ngl", "auto"],
+      "cpu_recommended_args": [],
       "benchmark": {
         "suite": "zh-core",
         "passed": 103,
@@ -693,6 +706,16 @@
         "speed_metric": "decode_tps",
         "peak_mem_bytes": 32040455373,
         "hardware_label": "MX550 2GB + 39GB RAM"
+      },
+      "cpu_benchmark": {
+        "suite": "zh-core",
+        "passed": 103,
+        "total": 120,
+        "pass_rate": 0.858,
+        "speed_tps": 6.53,
+        "speed_metric": "decode_tps",
+        "peak_mem_bytes": 35186519245,
+        "hardware_label": "Linux CPU 39GB RAM"
       },
       "quality_rank": 75
     },
@@ -719,6 +742,7 @@
       "min_ram_bytes": 6442450944,
       "min_disk_bytes": 5368709120,
       "recommended_context": 8192,
+      "benchmark_backends": ["cuda"],
       "benchmark": {
         "suite": "zh-core",
         "passed": 81,
@@ -740,6 +764,9 @@
       "min_ram_bytes": 3221225472,
       "min_disk_bytes": 2684354560,
       "recommended_context": 4096,
+      "recommended_args": ["-ngl", "auto", "-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0"],
+      "recommended_args_backends": ["cuda"],
+      "benchmark_backends": ["cuda"],
       "benchmark": {
         "suite": "zh-core",
         "passed": 61,
@@ -761,6 +788,7 @@
       "min_ram_bytes": 2147483648,
       "min_disk_bytes": 2147483648,
       "recommended_context": 8192,
+      "benchmark_backends": ["cuda"],
       "benchmark": {
         "suite": "zh-core",
         "passed": 57,
@@ -770,6 +798,16 @@
         "speed_metric": "output_tps",
         "peak_mem_bytes": 1717986918,
         "hardware_label": "MX550 2GB + 39GB RAM"
+      },
+      "cpu_benchmark": {
+        "suite": "zh-core",
+        "passed": 56,
+        "total": 120,
+        "pass_rate": 0.467,
+        "speed_tps": 33.2,
+        "speed_metric": "decode_tps",
+        "peak_mem_bytes": 2254857830,
+        "hardware_label": "Linux CPU 39GB RAM"
       },
       "quality_rank": 20
     },

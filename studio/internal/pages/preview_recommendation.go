@@ -330,14 +330,6 @@ const previewSnapshotCPU16 = `{
 		"recommended_context": 8192,
 		"estimated_download_bytes": 2497280256,
 		"estimated_ram_bytes": 6442450944,
-		"benchmark": {
-			"suite": "zh-core",
-			"passed": 81,
-			"total": 120,
-			"pass_rate": 0.675,
-			"speed_tps": 60.23,
-			"speed_metric": "output_tps"
-		},
 		"tier": "best",
 		"disk_free_bytes": 88046829568,
 		"reason": "fallback_llama_cpp_no_compatible_polystrata_gpu",
@@ -357,6 +349,14 @@ const previewSnapshotCPU16 = `{
 				"recommended_context": 8192,
 				"estimated_download_bytes": 639446688,
 				"estimated_ram_bytes": 2147483648,
+				"benchmark": {
+					"suite": "zh-core",
+					"passed": 56,
+					"total": 120,
+					"pass_rate": 0.467,
+					"speed_tps": 33.2,
+					"speed_metric": "decode_tps"
+				},
 				"tier": "lightweight"
 			},
 			{

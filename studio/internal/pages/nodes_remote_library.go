@@ -121,6 +121,8 @@ func (s *viewState) renderRemoteRecommendedTab(c *ui.Context, node core.NodeSnap
 			}
 		})
 
+		s.renderStarterRecommendedArgsStrip(c, "remote-starter-recommended-args", chosen)
+
 		ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
 		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 			req := remoteStarterRequest(chosen, s.nodes.remoteModelSource, nodeTargetPlatform(node))

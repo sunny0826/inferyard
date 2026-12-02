@@ -126,14 +126,6 @@ func StaticFallbackStarterRecommendation() StarterRecommendation {
 			RecommendedContext:     8192,
 			EstimatedDownloadBytes: entry.Bytes,
 			EstimatedRAMBytes:      6442450944,
-			Benchmark: &StarterBenchmark{
-				Suite:       "zh-core",
-				Passed:      81,
-				Total:       120,
-				PassRate:    0.675,
-				SpeedTPS:    60.23,
-				SpeedMetric: "output_tps",
-			},
 		})
 	}
 	if entry, ok := CatalogEntryByID("model-smollm2-135m"); ok {
@@ -165,11 +157,11 @@ func StaticFallbackStarterRecommendation() StarterRecommendation {
 		EstimatedRAMBytes:      2147483648,
 		Benchmark: &StarterBenchmark{
 			Suite:       "zh-core",
-			Passed:      57,
+			Passed:      56,
 			Total:       120,
-			PassRate:    0.475,
-			SpeedTPS:    26.8,
-			SpeedMetric: "output_tps",
+			PassRate:    0.467,
+			SpeedTPS:    33.2,
+			SpeedMetric: "decode_tps",
 		},
 		Reason:       "device_snapshot_unavailable",
 		Alternatives: alternatives,

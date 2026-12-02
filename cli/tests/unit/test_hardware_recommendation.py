@@ -133,6 +133,8 @@ def test_recommend_starter_windows_rtx4060_8g_includes_llama_cpp_and_ninfer():
     assert rec["engine"] == "llama-cpp"
     assert rec["backend"] == "cuda"
     assert rec["model_id"] == "model-qwen3-8b-q4km"
+    assert rec["recommended_context"] == 8192
+    assert rec["benchmark"]["speed_tps"] == 48.3
     assert rec["reason"] == "benchmark_hardware_fit"
     assert rec["gpu"]["compute_capability"] == "8.9"
     assert rec["gpu"]["driver_version"] == "595.79"
@@ -146,7 +148,7 @@ def test_recommend_starter_windows_rtx4060_8g_includes_llama_cpp_and_ninfer():
         "model-qwen3.5-4b-ninfer",
     ]
     assert rec["alternatives"][2]["engine"] == "ninfer"
-    assert rec["alternatives"][2]["benchmark"]["speed_tps"] == 131.6
+    assert "benchmark" not in rec["alternatives"][2]
 
 
 def test_recommend_starter_linux_mx550_2g_39g_picks_hybrid_offload_and_resident_light():
@@ -154,6 +156,7 @@ def test_recommend_starter_linux_mx550_2g_39g_picks_hybrid_offload_and_resident_
     assert rec["status"] == "recommended"
     assert rec["engine"] == "llama-cpp"
     assert rec["model_id"] == "model-lfm2-8b-a1b-q4km"
+    assert rec["recommended_context"] == 4096
     assert rec["reason"] == "benchmark_hardware_fit"
     assert rec["benchmark"]["passed"] == 95
 
@@ -163,6 +166,35 @@ def test_recommend_starter_linux_mx550_2g_39g_picks_hybrid_offload_and_resident_
         "model-qwen3.6-35b-a3b-ud-q4kxl",
         "model-qwen3-1.7b-q4km",
     ]
+    assert rec["alternatives"][2]["recommended_args"] == [
+        "-ngl",
+        "auto",
+        "-fa",
+        "on",
+        "-ctk",
+        "q8_0",
+        "-ctv",
+        "q8_0",
+    ]
+
+
+def test_recommend_starter_cpu_host_uses_cpu_benchmarks_without_gpu_flags():
+    cpu_host = {
+        "platform": "Linux",
+        "architecture": "x64",
+        "memory_total_bytes": 16 * GIB,
+        "disk_free_bytes": 80 * GIB,
+        "gpu": {"devices": []},
+    }
+    rec = recommend_starter(cpu_host)
+    assert rec["backend"] == "cpu"
+    assert rec["model_id"] == "model-lfm2-8b-a1b-q4km"
+    assert rec["benchmark"]["passed"] == 93
+    assert rec["benchmark"]["speed_tps"] == 20.87
+    assert "-ngl" not in rec.get("recommended_args", [])
+    by_id = {alt["model_id"]: alt for alt in rec["alternatives"]}
+    assert "benchmark" not in by_id["model-qwen3-4b-q4km"]
+    assert "recommended_args" not in by_id["model-qwen3-1.7b-q4km"]
 
 
 def test_recommend_starter_high_vram_pc_retains_polystrata_primary():
@@ -213,3 +245,19 @@ def test_device_output_human_formats_vllm_metal_and_benchmark_metrics():
     assert "默认推荐：vllm-metal（GPU · Metal）· GPT-OSS-20B-MXFP4-Q8" in text
     assert "zh-core 得分 102/120（85.0%），输出吞吐 69.0 tok/s" in text
     assert "按硬件实测表现匹配推荐组合" in text
+
+    win_hw = _windows_rtx4060_8g_16g()
+    win_res = CommandResult(
+        command="device-check",
+        status="inspected",
+        completeness="complete",
+        details={
+            "hardware": win_hw,
+            "models": [],
+            "recommendation": {"reason": "no_local_model"},
+            "starter_recommendation": recommend_starter(win_hw),
+            "platform_capabilities": {"live_single_run": True, "live_experiments": True},
+        },
+    )
+    win_text = format_result(win_res, "human")
+    assert "推荐启动参数 -fa on -ctk q8_0 -ctv q8_0 --no-mmap" in win_text

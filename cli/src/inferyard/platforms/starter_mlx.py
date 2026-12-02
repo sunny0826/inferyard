@@ -10,12 +10,28 @@ _VRAM_TOLERANCE_BYTES = 512 * 1024**2
 _MIN_NINFER_COMPUTE = (7, 5)
 
 
-def _optional_evidence(model: dict) -> dict:
+def _optional_evidence(model: dict, *, backend: str | None = None) -> dict:
     extra: dict = {}
-    if isinstance(model.get("benchmark"), dict):
-        extra["benchmark"] = deepcopy(model["benchmark"])
-    if isinstance(model.get("recommended_args"), list) and model["recommended_args"]:
-        extra["recommended_args"] = [str(arg) for arg in model["recommended_args"]]
+    if backend == "cpu":
+        bench = model.get("cpu_benchmark")
+        args = model.get("cpu_recommended_args")
+    else:
+        bench_backends = model.get("benchmark_backends")
+        bench = (
+            None
+            if isinstance(bench_backends, list) and backend not in bench_backends
+            else model.get("benchmark")
+        )
+        args_backends = model.get("recommended_args_backends")
+        args = (
+            None
+            if isinstance(args_backends, list) and backend not in args_backends
+            else model.get("recommended_args")
+        )
+    if isinstance(bench, dict):
+        extra["benchmark"] = deepcopy(bench)
+    if isinstance(args, list) and args:
+        extra["recommended_args"] = [str(arg) for arg in args]
     return extra
 
 
@@ -80,7 +96,7 @@ def evaluate_mlx_models(
                 "estimated_download_bytes": model["download_bytes"],
                 "estimated_ram_bytes": model["min_ram_bytes"],
                 "quality_rank": model["quality_rank"],
-                **_optional_evidence(model),
+                **_optional_evidence(model, backend="metal"),
             }
         )
     fitting.sort(key=lambda item: item["quality_rank"], reverse=True)
@@ -169,7 +185,7 @@ def evaluate_ninfer_models(
                 "estimated_download_bytes": model["download_bytes"],
                 "estimated_ram_bytes": model["min_ram_bytes"],
                 "quality_rank": model["quality_rank"],
-                **_optional_evidence(model),
+                **_optional_evidence(model, backend="cuda"),
             }
         )
     fitting.sort(key=lambda item: item["quality_rank"], reverse=True)
@@ -234,7 +250,7 @@ def evaluate_fallback_models(
                 "estimated_download_bytes": model["download_bytes"],
                 "estimated_ram_bytes": model["min_ram_bytes"],
                 "quality_rank": model["quality_rank"],
-                **_optional_evidence(model),
+                **_optional_evidence(model, backend=backend),
             }
         )
     fitting.sort(key=lambda item: item["quality_rank"], reverse=True)

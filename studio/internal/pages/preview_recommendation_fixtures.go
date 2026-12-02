@@ -96,15 +96,16 @@ const previewSnapshotRTX5090 = `{
 				"engine_core": null,
 				"model_format": "gguf",
 				"fit_level": "fits",
-				"recommended_context": 16384,
+				"recommended_context": 8192,
 				"estimated_download_bytes": 5027783488,
 				"estimated_ram_bytes": 10737418240,
+				"recommended_args": ["-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0", "--no-mmap"],
 				"benchmark": {
 					"suite": "zh-core",
 					"passed": 98,
 					"total": 120,
 					"pass_rate": 0.817,
-					"speed_tps": 48.44,
+					"speed_tps": 48.3,
 					"speed_metric": "decode_tps"
 				},
 				"tier": "fallback"

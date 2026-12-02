@@ -153,10 +153,17 @@ def _human(result):
                 }.get(raw_engine, raw_engine or "未知引擎")
             backend_name = compute_backend_label(starter.get("backend")) or "未知后端"
             bench_segment = _starter_benchmark_segment(starter.get("benchmark"))
+            rec_args = starter.get("recommended_args")
+            args_segment = (
+                f"；推荐启动参数 {' '.join(str(a) for a in rec_args)}"
+                if isinstance(rec_args, list) and rec_args
+                else ""
+            )
             lines.append(
                 f"默认推荐：{engine_name}（{backend_name}）· {starter.get('model_title') or '未知模型'}；"
                 f"预计下载 {_capacity(starter.get('estimated_download_bytes'))}"
-                f"{bench_segment}；"
+                f"{bench_segment}"
+                f"{args_segment}；"
                 f"{_reason(starter.get('reason'))}"
             )
         elif starter.get("status") == "blocked":

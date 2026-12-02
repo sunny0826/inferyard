@@ -1,6 +1,8 @@
 package pages
 
 import (
+	"strings"
+
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
@@ -113,6 +115,21 @@ func starterTileMetric(c *ui.Context, label, value string) {
 	ui.Column(c).Gap(t.Density.Hairline).Children(func() {
 		ui.Text(c, label).FontSize(t.Type.ShellDetail).TextColor(t.Color.FgTertiary)
 		ui.Text(c, value).FontSize(t.Type.Caption).Bold().FontFeatures("tnum").TextColor(t.Color.FgPrimary)
+	})
+}
+
+func (s *viewState) renderStarterRecommendedArgsStrip(c *ui.Context, key string, chosen starterOption) {
+	if len(chosen.RecommendedArgs) == 0 {
+		return
+	}
+	t := tokens(c)
+	argsText := strings.Join(chosen.RecommendedArgs, " ")
+	applyMaterial(c, ui.Row(c.Key(key)).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Padding(t.Density.Inset), materialInset).Children(func() {
+		badge(c, tr(c, "downloads.starter.recommended_args"), stateInfo, badgeOptions{Style: badgeSoft, Size: sizeSM})
+		ui.Text(c, argsText).Selectable().FontSize(t.Type.Caption).FontFeatures("tnum").Grow(1).MinWidth(160)
+		outlineButton(c, tr(c, "downloads.action.copy")).Label(tr(c, "downloads.starter.copy_recommended_args_label")).OnClick(func() {
+			s.copyDownloadText(c, tr(c, "downloads.copy_subject.recommended_args"), argsText)
+		})
 	})
 }
 
