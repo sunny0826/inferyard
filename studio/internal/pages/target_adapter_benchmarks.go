@@ -73,6 +73,7 @@ func (s *viewState) remoteSelectedBundleIDs() []string {
 
 func (s *viewState) openRemoteNewBenchmark() {
 	w := s.ensureSpeedWorkspace()
+	w.current, w.opened = nil, nil
 	w.selected, w.sweep = false, false
 	w.typeTab, w.typeTabSeen = 0, 0
 	s.ensureRemoteDefaultBundles()

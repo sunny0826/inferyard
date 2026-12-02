@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -128,9 +129,11 @@ func TestReportsPageBatchActionsFilteringAndDetailNavigation(t *testing.T) {
 	}
 	remoteNilPaths := remoteSweepReport
 	remoteNilPaths.ReportRef = "remote://node-win/rep-imported-copy"
+	remoteNilPaths.RunIds = []string{"unmatched-run"}
+	remoteNilPaths.RunSummaries = nil
 	remoteNilPaths.RunPaths = make([]*string, 1)
 	if got := s.findSweepIDForUnifiedReport(remoteNilPaths); got != remoteRec.ID {
-		t.Fatalf("remoteNilPaths with nil RunPaths matched %q, want %q", got, remoteRec.ID)
+		t.Fatalf("remoteNilPaths relying solely on RemoteRunPaths matched %q, want %q", got, remoteRec.ID)
 	}
 	if got := s.findSweepIDForUnifiedReport(standaloneReport); got != "" {
 		t.Fatalf("standaloneReport unexpectedly matched %q", got)
@@ -405,6 +408,20 @@ func TestReportsRoundTripContextRemoteNewSweepAndQualityGates(t *testing.T) {
 		t.Fatalf("second back did not restore multi-1 run 1: page=%q opened=%+v", s.selected, s.openedReport)
 	}
 
+	// Resetting Reports via sidebar while on an inner trial report clears reportReturnSweepID,
+	// so reopening the same batch from the Reports list returns to the list rather than multi-1.
+	s.openSweepFromReports(rec.ID, "multi-1")
+	s.openSweepReport(rec.ID, "trial-1")
+	s.selectPage("reports")
+	if s.openedReport != nil || s.reportReturnSweepID != "" {
+		t.Fatalf("sidebar reset left report or returnSweep set: opened=%+v ret=%q", s.openedReport, s.reportReturnSweepID)
+	}
+	s.openSweepFromReports(rec.ID, "")
+	s.closeSweep()
+	if s.selected != "reports" || s.openedReport != nil {
+		t.Fatalf("back after list reopen jumped to stale report: page=%q opened=%+v", s.selected, s.openedReport)
+	}
+
 	// Incomplete quality suppresses category percentage; "fail" vs "unscorable" filters match displayed statuses.
 	incomp := *rawIdx
 	incomp.Runs[0].Dashboard.Quality.Complete = false
@@ -437,15 +454,17 @@ func TestReportsRoundTripContextRemoteNewSweepAndQualityGates(t *testing.T) {
 		t.Fatalf("unscorable filter did not isolate unscorable rows: %v", tt.Texts())
 	}
 
-	// Remote "New Best Config" from Reports navigates to Benchmarks with the Sweep wizard active.
-	s.nodes.snapshots = []core.NodeSnapshot{
-		{Record: core.NodeRecord{NodeID: core.LocalNodeID, DisplayName: "local"}, Online: true},
-		{Record: core.NodeRecord{NodeID: "node-win", DisplayName: "Win-RTX4090"}, Online: true},
+	// Remote "New Best Config" from Reports clears any finished Context Speed task and renders the Sweep wizard.
+	rs := remoteFormTestState("reports", true)
+	rs.nodes.snapshots[0].AssetsSnapshot.Snapshot = json.RawMessage(`{"definition":"asset-scan.v1","models":[{"path":"/srv/models/Qwen3-8B.gguf","name":"Qwen3-8B","format":"gguf","size_bytes":5368709120,"context_length":131072,"available":true}],"engines":[{"path":"/srv/engines/llama-cpp-b8500/llama-server","family":"llama-cpp","version":"b8500","install_mode":"binary","managed":true,"deletable":true,"modified_ns":2}],"roots":[],"model_requests_sent":0}`)
+	rs.ensureSpeedWorkspace().current = &speedTask{id: "finished-speed", nodeID: "node-a", stage: speedDone}
+	rs.openNewSweepBenchmark()
+	if rs.selected != "benchmarks" || !rs.benchFlowOpen || rs.speed == nil || !rs.speed.sweep || rs.speed.current != nil {
+		t.Fatalf("remote openNewSweepBenchmark state wrong: page=%q flow=%v speed=%+v", rs.selected, rs.benchFlowOpen, rs.speed)
 	}
-	s.nodes.activeID = "node-win"
-	s.selected = "reports"
-	s.openNewSweepBenchmark()
-	if s.selected != "benchmarks" || !s.benchFlowOpen || s.speed == nil || !s.speed.sweep {
-		t.Fatalf("remote openNewSweepBenchmark stayed on %q (flow=%v speed=%+v)", s.selected, s.benchFlowOpen, s.speed)
+	wizTester := ui.NewTester(func(c *ui.Context) { rs.benchmarksView(c) }, 1200, 1400)
+	wizTester.Frame()
+	if !wizTester.HasText(l10n.TR("sweep.action.start")) {
+		t.Fatalf("remote benchmarksView did not render Sweep wizard: %v", wizTester.Texts())
 	}
 }

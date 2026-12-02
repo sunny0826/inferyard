@@ -131,7 +131,7 @@ func (s *viewState) openSweepFromReports(sweepID, returnReportRef string) {
 	if id == "" {
 		return
 	}
-	if s.reportReturnSweepID == id {
+	if s.openedReport != nil && strings.TrimSpace(returnReportRef) != "" && s.reportReturnSweepID == id {
 		s.reportReturnSweepID = ""
 		s.closeOpenedReport()
 		s.openSweep(id)
