@@ -136,6 +136,11 @@ func studioSchemaMutations() []studioProbe {
 		{"missing facets", []string{"runs", "0", "facets"}, nil, false},
 		{"null model", []string{"runs", "0", "model"}, studioRaw("null"), false},
 		{"bool threads", []string{"runs", "0", "threads"}, studioRaw("true"), false},
+		{"zero context_size", []string{"runs", "0", "context_size"}, studioRaw("0"), true},
+		{"bool context_size", []string{"runs", "0", "context_size"}, studioRaw("true"), true},
+		{"null context_size", []string{"runs", "0", "context_size"}, studioRaw("null"), true},
+		{"empty engine family", []string{"runs", "0", "profile", "engine", "family"}, studioRaw(`""`), true},
+		{"null engine family", []string{"runs", "0", "profile", "engine", "family"}, studioRaw("null"), true},
 		{"bad backend", []string{"runs", "0", "profile", "engine", "backend"}, studioRaw(`"gpu"`), false},
 		{"bad state", []string{"runs", "0", "requests", "0", "state"}, studioRaw(`"unknown"`), false},
 		{"unknown root field", []string{"extra"}, studioRaw("1"), false},
@@ -297,5 +302,7 @@ func studioDocumentWithSections(t *testing.T) json.RawMessage {
 	t.Helper()
 	raw := studioPatch(t, studioReportFixture, studioDashboardPath("throughput"), studioBytes(t, studioThroughputSection()))
 	raw = studioPatch(t, raw, studioDashboardPath("output_block_intervals"), studioBytes(t, studioIntervalsSection()))
+	raw = studioPatch(t, raw, []string{"runs", "0", "context_size"}, studioRaw("8192"))
+	raw = studioPatch(t, raw, []string{"runs", "0", "profile", "engine", "family"}, studioRaw(`"mlx-lm"`))
 	return studioPatch(t, raw, []string{"runs", "0", "svg_outputs"}, studioBytes(t, studioSVGOutputsSection()))
 }

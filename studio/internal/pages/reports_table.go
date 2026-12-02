@@ -11,6 +11,8 @@ import (
 	"inferyard/studio/internal/icons/remixicon"
 )
 
+const reportCardCollapsedRunLimit = 5
+
 func (s *viewState) lookupSweepForUnifiedReport(cache map[string]sweepRunLookup, report core.UnifiedReportSummary) string {
 	nodeKey := cmp.Or(strings.TrimSpace(report.NodeID), core.LocalNodeID)
 	lookup, ok := cache[nodeKey]
@@ -189,7 +191,7 @@ func reportRatioBar(c *ui.Context, ratio float64, width, height float32, color u
 }
 
 func reportCard(c *ui.Context, report core.ReportSummary, modelHint, exclusivity string, open func()) {
-	renderReportCard(c, report, report.ReportId, modelHint, exclusivity, nil, nil, "", open)
+	renderReportCard(c, report, report.ReportId, modelHint, exclusivity, nil, nil, "", open, nil, false, nil)
 }
 
 func renderReportCard(
@@ -200,6 +202,9 @@ func renderReportCard(
 	extraActions func(),
 	footerNotice string,
 	open func(),
+	openRun func(int),
+	expanded bool,
+	toggleExpanded func(),
 ) {
 	t := tokens(c)
 	cardBox := applyMaterial(c, ui.Column(c.Key(cardKey)).FillWidth().MinWidth(0).Gap(t.Density.CardGap).Padding(t.Card.Padding), materialCard)
@@ -268,19 +273,61 @@ func renderReportCard(
 				ui.Text(c, tr(c, "reports.list.unreadable_body")).FontSize(t.Type.Caption).TextColor(t.Color.Danger.Fg)
 			})
 		} else if len(report.RunSummaries) > 0 {
+			totalRuns := len(report.RunSummaries)
+			visibleCount := totalRuns
+			canToggle := toggleExpanded != nil && totalRuns > reportCardCollapsedRunLimit
+			if canToggle && !expanded {
+				visibleCount = reportCardCollapsedRunLimit
+			}
+			allDecode := reportSummaryAllDecode(report)
+			multiBackend := len(reportSummaryBackends(report)) > 1
+			cardMeta := newReportCardMeta(c, report)
+			rowRadius := concentricRadius(t.Radius.Inset, t.Density.Tight)
 			applyMaterial(c, ui.Column(c).FillWidth().Gap(0).Padding(t.Density.Tight, t.Density.Stack), materialSunken).Children(func() {
-				for i, run := range report.RunSummaries {
-					if i > 0 {
+				for i := range visibleCount {
+					idx := i
+					if idx > 0 {
 						ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
 					}
-					renderReportRunSummaryRow(c, report, run)
+					renderReportRunSummaryRow(c, cardKey, idx, totalRuns, cardMeta, allDecode, multiBackend, rowRadius, report.RunSummaries[idx], openRun)
+				}
+				if canToggle {
+					ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
+					moreLabel := trf(c, "reports.list.expand_runs", "count", totalRuns-visibleCount)
+					moreIcon := remixicon.ChevronDown
+					if expanded {
+						moreLabel = tr(c, "reports.list.collapse_runs")
+						moreIcon = remixicon.ChevronUp
+					}
+					moreBtn := ui.Row(c.Key(cardKey + "-toggle-runs")).FillWidth().AlignItems(ui.Center).Justify(ui.Center).
+						Gap(t.Density.Tight).Padding(t.Density.Tight+1, t.Density.Tight).Radius(rowRadius).
+						Role(ui.RoleButton).Focusable().Label(moreLabel)
+					if moreBtn.Pressed() {
+						moreBtn.Background(t.Color.SurfacePressed)
+					} else if moreBtn.Hovered() {
+						moreBtn.Background(t.Color.SurfaceHover)
+					}
+					moreBtn.OnClick(toggleExpanded)
+					moreBtn.Children(func() {
+						components.Icon(c, moreIcon).Size(13, 13).TextColor(t.Color.FgSecondary).Role(ui.RoleNone)
+						ui.Text(c, moreLabel).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
+					})
 				}
 			})
 		}
 	})
 }
 
-func renderReportRunSummaryRow(c *ui.Context, report core.ReportSummary, run core.ReportListRun) {
+func renderReportRunSummaryRow(
+	c *ui.Context,
+	cardKey string,
+	idx, totalRuns int,
+	cardMeta reportCardMeta,
+	allDecode, multiBackend bool,
+	rowRadius float32,
+	run core.ReportListRun,
+	openRun func(int),
+) {
 	t := tokens(c)
 	q := run.Quality
 	hasRatio := q.Numerator != nil && q.Denominator != nil && *q.Denominator > 0
@@ -298,25 +345,46 @@ func renderReportRunSummaryRow(c *ui.Context, report core.ReportSummary, run cor
 		}
 	}
 	speedText := ""
-	if run.DecodeTPS != nil {
-		speedText = tr(c, "speed.metric.decode") + " " + reportDecimal(*run.DecodeTPS) + " tok/s"
-	} else if run.OutputTPS != nil {
-		speedText = tr(c, "sweep.table.col.throughput") + " " + reportDecimal(*run.OutputTPS) + " tok/s"
+	if speed := reportListRunSpeed(run, allDecode); speed != nil {
+		metricKey := "sweep.table.col.throughput"
+		if allDecode {
+			metricKey = "speed.metric.decode"
+		}
+		speedText = tr(c, metricKey) + " " + reportDecimal(*speed) + " tok/s"
 	}
 	engText := strings.TrimSpace(run.Engine)
+	rowLine := reportRunLineWithMeta(c, cardMeta, run)
 
-	ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Padding(t.Density.Tight+1, 0).Children(func() {
+	row := ui.Row(c.Key(fmt.Sprintf("%s-run-%d", cardKey, idx))).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
+		Padding(t.Density.Tight+1, t.Density.Tight).Radius(rowRadius)
+	if openRun != nil && totalRuns > 1 {
+		row.Role(ui.RoleButton).Focusable().Label(rowLine)
+		if row.Pressed() {
+			row.Background(t.Color.SurfacePressed)
+		} else if row.Hovered() {
+			row.Background(t.Color.SurfaceHover)
+		}
+		row.OnClick(func() { openRun(idx) })
+	}
+	row.Children(func() {
 		ui.Row(c).Grow(1).MinWidth(180).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 			ui.Box(c).Size(6, 6).Radius(t.Radius.Full).Shrink(0).Background(dotColor)
-			if len(report.RunSummaries) > 1 {
-				computeBackendBadge(c, run.Backend)
+			if totalRuns > 1 {
+				ui.Text(c, fmt.Sprintf("#%d", idx+1)).FontSize(t.Type.Caption).FontFeatures("tnum").
+					TextColor(t.Color.FgTertiary).Width(c.Theme().Rem(2.0)).Shrink(0).SingleLine()
+				if multiBackend {
+					computeBackendBadge(c, run.Backend)
+				}
 			}
-			ui.Text(c, reportRunLineFor(c, report, run)).
+			lineEl := ui.Text(c, rowLine).
 				FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary).
-				Grow(1).MinWidth(0).SingleLine().Selectable()
+				Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
+			if openRun == nil || totalRuns <= 1 {
+				lineEl.Selectable()
+			}
 		})
 		ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-			if engText != "" {
+			if engText != "" && !cardMeta.multi {
 				ui.Row(c).AlignItems(ui.Center).Gap(4).Children(func() {
 					renderBrandEngineIcon(c, engText, 12, t.Color.FgSecondary)
 					ui.Text(c, engText).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).SingleLine()
@@ -333,72 +401,4 @@ func renderReportRunSummaryRow(c *ui.Context, report core.ReportSummary, run cor
 			}
 		})
 	})
-}
-
-func reportHeading(report core.ReportSummary) string {
-	return reportHeadingFor(nil, report)
-}
-
-func reportHeadingFor(c *ui.Context, report core.ReportSummary) string {
-	if report.Unreadable {
-		return trf(c, "reports.list.unreadable_heading", "id", report.ReportId)
-	}
-	if len(report.RunSummaries) == 0 {
-		return report.ReportId
-	}
-	first := report.RunSummaries[0]
-	if title := emptyText(first.Title); title != "" {
-		return title
-	}
-	return reportText(first.Model)
-}
-
-func reportSubheading(report core.ReportSummary) string {
-	return reportSubheadingFor(nil, report)
-}
-
-func reportSubheadingFor(c *ui.Context, report core.ReportSummary) string {
-	parts := []string{}
-	if len(report.RunSummaries) <= 1 {
-		if label := reportBundleLabel(report); label != "" {
-			parts = append(parts, label)
-		}
-	}
-	parts = append(parts, trf(c, "reports.list.run_count", "count", len(report.RunIds)))
-	if report.ModifiedAt != nil {
-		parts = append(parts, trf(c, "reports.list.updated_inline", "time", displayValue(formatTimestamp(*report.ModifiedAt))))
-	}
-	return joinParts(parts)
-}
-
-func reportBundleLabel(report core.ReportSummary) string {
-	for _, run := range report.RunSummaries {
-		if run.BundleLabel != "" {
-			return displayValue(run.BundleLabel)
-		}
-	}
-	return ""
-}
-
-func reportRunLine(report core.ReportSummary, run core.ReportListRun) string {
-	return reportRunLineFor(nil, report, run)
-}
-
-func reportRunLineFor(c *ui.Context, report core.ReportSummary, run core.ReportListRun) string {
-	prefix := ""
-	if run.Model != "" && (len(report.RunSummaries) > 1 || reportText(run.Model) != reportHeadingFor(c, report)) {
-		prefix = reportText(run.Model) + " · "
-	}
-	if run.BundleLabel != "" && len(report.RunSummaries) > 1 {
-		prefix += displayValue(run.BundleLabel) + " · "
-	}
-	quality := run.Quality
-	if quality.Numerator == nil || quality.Denominator == nil {
-		return prefix + tr(c, "reports.list.pass_unrecorded")
-	}
-	line := prefix + trf(c, "reports.list.pass_rate", "rate", reportRate(quality.StudioCounts))
-	if !quality.Complete {
-		line = trf(c, "reports.list.pass_rate_partial", "line", line)
-	}
-	return line
 }

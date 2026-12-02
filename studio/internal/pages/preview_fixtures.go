@@ -64,7 +64,10 @@ var previewScenes = []struct {
 	{"preview.scene.library_edge_states", previewLibraryEdgeStatesScene},
 	{"preview.scene.resources_dense_missing", previewDenseResources},
 	{"preview.scene.resources_cpu_sensors", previewMultiSensorResources},
-	{"preview.scene.report_compare_multi", func(s *viewState) { s.openReport("compare-report") }},
+	{"preview.scene.report_compare_multi", func(s *viewState) {
+		s.reports = append([]core.ReportSummary{previewReportSummary("compare-report")}, s.reports...)
+		s.openReport("compare-report")
+	}},
 	{"preview.scene.reports_batches", previewReportsBatchesScene},
 	{"preview.scene.report_long_missing", func(s *viewState) { s.openReport("long-report") }},
 	{"preview.scene.report_svg_pelican", func(s *viewState) { s.openReport("pelican-report") }},

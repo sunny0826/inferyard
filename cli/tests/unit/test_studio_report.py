@@ -29,8 +29,13 @@ def build(tmp_path, data, source):
 def test_multiple_runs_keep_their_own_labels_and_duplicates_are_rejected(tmp_path):
     first, second = tmp_path / "first", tmp_path / "second"
     one, two = loaded(first), loaded(second, model="synthetic-B")
+    two[0]["config"]["engine"]["family"] = "vllm"
+    two[0]["config"]["conditions"]["context_size"] = 32768
     report = build_studio_report([first, second], loaded=[one, two])
     assert [run["model"] for run in report["runs"]] == ["synthetic-A", "synthetic-B"]
+    assert "family" not in report["runs"][0]["profile"]["engine"]
+    assert report["runs"][1]["profile"]["engine"]["family"] == "vllm"
+    assert report["runs"][1]["context_size"] == 32768
 
     copy = tmp_path / "copy"
     shutil.copytree(one[1]["path"], copy)

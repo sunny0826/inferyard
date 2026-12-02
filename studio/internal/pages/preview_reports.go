@@ -129,7 +129,7 @@ func previewReportFixture(reference string) *core.ReportIndex {
 		}
 		baseRun.SVGOutputs = previewPelicanOutputs()
 	case "long-report":
-		for i := range 40 {
+		for i := range 52 {
 			baseRun.Requests = append(baseRun.Requests, core.ReportRequest{
 				CaseID:        fmt.Sprintf("preview-case-%03d", i),
 				CategoryLabel: l10n.TR("preview.fixture.category"),
@@ -138,23 +138,44 @@ func previewReportFixture(reference string) *core.ReportIndex {
 		}
 		baseRun.Dashboard.Latency.Excluded = previewValue(int64(len(baseRun.Requests)) - *baseRun.Dashboard.Latency.SampleCount)
 	case "compare-report":
-		secondIdx, _ := inferyard.ParseStudioReport(previewReportJSON)
-		second := secondIdx.Runs[0]
-		second.Source.RunID = "preview-run-small"
-		second.Source.Path = "/preview/results/preview-run-small"
-		second.Model = "Preview-Small.gguf"
-		second.Profile.Title = previewValue("Preview-Small.gguf")
-		second.Profile.Engine.BinaryPath = previewValue("/preview/engines/mlx-lm")
-		second.Profile.Engine.Adapter = "local_openai_v1"
-		second.Profile.Machine.CPU = previewValue("Apple M4 Pro")
-		second.Dashboard.Quality = core.ReportQuality{
-			StudioCounts: core.ReportCounts{Numerator: previewValue(int64(10)), Denominator: previewValue(int64(13)), Excluded: previewValue(int64(0))},
-			Complete:     true,
+		baseRun.ContextSize = previewValue(int64(8192))
+		extras := []struct {
+			id, model, family string
+			binary            *string
+			ctx               int64
+			passed            int64
+			tps, latMS, rssGB float64
+		}{
+			{"preview-run-small", "Preview-Small.gguf", "mlx-lm", previewValue("/preview/engines/mlx-lm"), 8192, 10, 54.2, 615.0, 3.8},
+			{"20261201T110312Z-a84e40e29aa24d4da2b3ab571385cf2d", "Qwen3.8-27B-4bit", "mlx-lm", nil, 8192, 12, 13.52, 463.1, 14.48},
+			{"20261201T142133Z-4046898e7f214f3690c73e9205c4a1da", "Qwen3.6-35B-A3B-4bit", "mlx-lm", nil, 8192, 11, 36.77, 178.0, 18.68},
+			{"20261201T143040Z-1efcc426d6ed44958aa101cc76faee3e", "GPT-OSS-20B-MXFP4-Q8", "vllm", nil, 8192, 11, 69.00, 1494.6, 13.84},
+			{"20261201T144512Z-9bc1426d6ed44958aa101cc76faee991", "Qwen3.6-35B-A3B-8bit", "vllm", nil, 32768, 12, 26.89, 248.4, 37.78},
+			{"20261201T150218Z-7de1426d6ed44958aa101cc76faee552", "Qwen3.8-Flash-Next-Q2_0", "polystrata", nil, 8192, 11, 9.90, 912.0, 38.54},
 		}
-		second.Dashboard.Throughput.OutputTokensPerSecond = previewValue(54.2)
-		second.Dashboard.Latency.P50 = previewValue(615.0)
-		localizePreviewReportRun(&second, l10n.CurrentLocale())
-		index.Runs = append(index.Runs, second)
+		for _, spec := range extras {
+			extraIdx, _ := inferyard.ParseStudioReport(previewReportJSON)
+			extra := extraIdx.Runs[0]
+			extra.Source.RunID = spec.id
+			extra.Source.Path = "/preview/results/" + spec.id
+			extra.Model = spec.model
+			extra.ContextSize = previewValue(spec.ctx)
+			extra.Profile.Title = previewValue(spec.model)
+			extra.Profile.Engine.BinaryPath = spec.binary
+			extra.Profile.Engine.Family = previewValue(spec.family)
+			extra.Profile.Engine.Adapter = "local_openai_v1"
+			extra.Profile.Machine.CPU = previewValue("Apple M4 Pro")
+			extra.Dashboard.Quality = core.ReportQuality{
+				StudioCounts: core.ReportCounts{Numerator: previewValue(spec.passed), Denominator: previewValue(int64(13)), Excluded: previewValue(int64(0))},
+				Complete:     true,
+			}
+			extra.Dashboard.Throughput.OutputTokensPerSecond = previewValue(spec.tps)
+			extra.Dashboard.Latency.P50 = previewValue(spec.latMS)
+			extra.Dashboard.SampledPeakRSSBytes = previewValue(spec.rssGB * float64(1<<30))
+			extra.Dashboard.SampledPeakRSSReason = nil
+			localizePreviewReportRun(&extra, l10n.CurrentLocale())
+			index.Runs = append(index.Runs, extra)
+		}
 	}
 	return &index
 }
@@ -246,6 +267,7 @@ func (p *previewSession) createReport(paths []string) string {
 		run := previewReportFixture("").Runs[0]
 		run.Model, run.Profile.Title = emptyText(history.ModelName), history.ModelName
 		run.Profile.Engine.BinaryPath = history.Engine
+		run.Profile.Engine.Family = history.EngineFamily
 		run.Source.RunID, run.Source.Path = history.RunId, history.Path
 		run.Facets.BundleLabel = emptyText(history.Bundle)
 		run.Diagnostic = true

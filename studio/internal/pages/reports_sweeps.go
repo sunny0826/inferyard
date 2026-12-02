@@ -239,7 +239,7 @@ func (s *viewState) renderReportSweepCard(c *ui.Context, rec core.SweepRecord, m
 				})
 			})
 			studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row), func() {
-				inlineBadge(c, sweepStateLabel(rec.State), sweepStateKind(rec.State), badgeOptions{Size: sizeSM, Style: badgeDot})
+				inlineBadge(c, sweepStateLabelFor(c, rec.State), sweepStateKind(rec.State), badgeOptions{Size: sizeSM, Style: badgeDot})
 				if rec.State == core.SweepStateInterrupted && !s.sweepContinueBlocked(rec) {
 					outlineIconButton(c, remixicon.Play, tr(c, "sweep.action.continue")).
 						AlignSelf(ui.Center).

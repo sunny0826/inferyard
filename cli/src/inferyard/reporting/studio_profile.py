@@ -27,13 +27,16 @@ def _title(model):
 def profile_view(data):
     config, engine = data["config"], data["config"]["engine"]
     environment = data.get("environment_start") or {}
+    engine_doc = {
+        "binary_path": _text(engine.get("binary_path")),
+        "adapter": engine["adapter"],
+        "backend": engine["backend"],
+    }
+    if (family := _text(engine.get("family"))) is not None:
+        engine_doc["family"] = family
     return {
         "title": _title(config["model"]),
-        "engine": {
-            "binary_path": _text(engine.get("binary_path")),
-            "adapter": engine["adapter"],
-            "backend": engine["backend"],
-        },
+        "engine": engine_doc,
         "machine": {
             "cpu": _text(environment.get("cpu_model")),
             "logical_cpus": recorded_integer(environment.get("logical_cpus")),

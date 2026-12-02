@@ -264,6 +264,7 @@ type ReportListRun struct {
 	Engine       string   `json:"engine,omitempty"`
 	BundleLabel  string   `json:"bundle_label"`
 	Backend      string   `json:"backend,omitempty"`
+	ContextSize  *int64   `json:"context_size,omitempty"`
 	Title        *string  `json:"title"`
 	Quality      ReportQuality
 	DecodeTPS    *float64 `json:"decode_tps,omitempty"`

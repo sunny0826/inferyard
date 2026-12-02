@@ -21,16 +21,17 @@ type StudioReport struct {
 	Runs          []StudioRun `json:"runs"`
 }
 type StudioRun struct {
-	Source     StudioSource      `json:"source"`
-	Model      string            `json:"model"`
-	Threads    *int64            `json:"threads"`
-	Diagnostic bool              `json:"diagnostic"`
-	Facets     StudioFacets      `json:"facets"`
-	Profile    StudioProfile     `json:"profile"`
-	Summary    StudioSummary     `json:"summary"`
-	Dashboard  StudioDashboard   `json:"dashboard"`
-	Requests   []StudioRequest   `json:"requests"`
-	SVGOutputs []StudioSVGOutput `json:"svg_outputs,omitempty"`
+	Source      StudioSource      `json:"source"`
+	Model       string            `json:"model"`
+	Threads     *int64            `json:"threads"`
+	ContextSize *int64            `json:"context_size,omitempty"`
+	Diagnostic  bool              `json:"diagnostic"`
+	Facets      StudioFacets      `json:"facets"`
+	Profile     StudioProfile     `json:"profile"`
+	Summary     StudioSummary     `json:"summary"`
+	Dashboard   StudioDashboard   `json:"dashboard"`
+	Requests    []StudioRequest   `json:"requests"`
+	SVGOutputs  []StudioSVGOutput `json:"svg_outputs,omitempty"`
 }
 type StudioSource struct {
 	RunID string `json:"run_id"`
@@ -48,6 +49,7 @@ type StudioEngine struct {
 	BinaryPath *string `json:"binary_path"`
 	Adapter    string  `json:"adapter"`
 	Backend    string  `json:"backend"`
+	Family     *string `json:"family,omitempty"`
 }
 type StudioMachine struct {
 	CPU              *string `json:"cpu"`
@@ -208,8 +210,13 @@ func validateStudioReport(raw []byte) error {
 
 func validateStudioRun(run map[string]json.RawMessage) (string, error) {
 	required := []string{"source", "model", "threads", "diagnostic", "facets", "profile", "summary", "dashboard", "requests"}
-	if err := studioClosedOptional(run, required, []string{"svg_outputs"}); err != nil {
+	if err := studioClosedOptional(run, required, []string{"context_size", "svg_outputs"}); err != nil {
 		return "", err
+	}
+	if raw, ok := run["context_size"]; ok {
+		if _, err := studioNullablePositiveCount(raw); err != nil {
+			return "", err
+		}
 	}
 	source, err := studioObject(run["source"])
 	if err != nil {

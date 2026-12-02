@@ -17,6 +17,10 @@ type reportViewState struct {
 	loading              bool
 	loadSeq              uint64
 	run                  int
+	runQuery             string
+	overview             pageTableState
+	overviewSort         int
+	overviewCollapsed    bool
 	requestsPage         int
 	requestsQuery        string
 	requestsFilter       string
@@ -190,14 +194,16 @@ func (s *viewState) reportView(c *ui.Context) {
 		})
 		return
 	}
+	report.run = clampReportRunIndex(report.index, report.run)
 	run := report.index.Runs[report.run]
+	var facets reportBatchFacets
+	if len(report.index.Runs) > 1 {
+		facets = analyzeReportBatch(report.index.Runs)
+	}
 	sweepID := s.findSweepIDForOpenedReport()
 	t := tokens(c)
 	iconR := concentricRadius(t.Radius.Surface, t.Card.Padding)
-	engineName := displayName(emptyText(run.Profile.Engine.BinaryPath))
-	if engineName == "" {
-		engineName = strings.TrimSpace(run.Profile.Engine.Adapter)
-	}
+	engineName := reportRunEngine(run)
 	applyMaterial(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Stack).
 		Padding(t.Card.Padding), materialCard).Children(func() {
 		modelIconBox(c, s.modelIconHint(reportModel(run)), 38, iconR)
@@ -225,8 +231,10 @@ func (s *viewState) reportView(c *ui.Context) {
 				}
 			})
 			metaParts := []string{id}
-			if rid := strings.TrimSpace(run.Source.RunID); rid != "" && rid != id {
-				metaParts = append(metaParts, rid)
+			if len(report.index.Runs) == 1 {
+				if rid := strings.TrimSpace(run.Source.RunID); rid != "" && rid != id {
+					metaParts = append(metaParts, rid)
+				}
 			}
 			if cpu := strings.TrimSpace(emptyText(run.Profile.Machine.CPU)); cpu != "" {
 				metaParts = append(metaParts, cpu)
@@ -235,13 +243,14 @@ func (s *viewState) reportView(c *ui.Context) {
 				FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine().Selectable()
 		})
 		if len(report.index.Runs) > 1 {
-			report.runPicker(c)
+			report.runPicker(c, facets)
 		}
 	})
 	if s.openedReport == nil {
 		return
 	}
 	if len(report.index.Runs) > 1 {
+		report.batchOverviewView(c, facets)
 		run = report.index.Runs[report.run]
 		sweepID = s.findSweepIDForOpenedReport()
 	}
@@ -373,39 +382,6 @@ func stopReasonLabelFor(c *ui.Context, raw string) string {
 	}
 }
 
-func (r *reportViewState) runPicker(c *ui.Context) {
-	t := tokens(c)
-	pickerLabel := tr(c, "reports.detail.select_run")
-	ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Row).Shrink(0).Children(func() {
-		ui.Text(c, pickerLabel).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).SingleLine().Shrink(0)
-		selectRun := studioSelect(c, &r.run)
-		selectRun.Trigger.Label(pickerLabel).Value(reportRunLabel(r.index.Runs[r.run])).Children(func() {
-			ui.Text(c, reportRunLabel(r.index.Runs[r.run])).FontSize(t.Type.Caption).SingleLine()
-		})
-		selectRun.Popup(func(panel ui.Element) {
-			components.ScrollView(c, components.ScrollViewOptions{}).Label(pickerLabel).MaxHeight(260).Children(func() {
-				for i, run := range r.index.Runs {
-					selectRun.Item(i).Label(reportRunLabel(run)).Children(func() {
-						ui.Text(c, reportRunLabel(run)).SingleLine()
-					})
-				}
-			})
-		})
-		if selectRun.Trigger.Changed() {
-			r.categories, r.requests = pageTableState{}, pageTableState{}
-			r.requestsPage = 0
-			r.requestsQuery, r.requestsFilter = "", ""
-			r.detailCaseOpen, r.detailCaseIndex = false, -1
-			r.svgIndex = 0
-			r.releaseSVGStage()
-		}
-	})
-}
-
-func reportRunLabel(run core.ReportRun) string {
-	return reportText(run.Facets.BundleLabel) + " · " + reportText(run.Source.RunID)
-}
-
 func reportModel(run core.ReportRun) string {
 	if run.Profile.Title != nil && *run.Profile.Title != "" {
 		return displayValue(*run.Profile.Title)
@@ -418,9 +394,13 @@ func reportProfileView(c *ui.Context, run core.ReportRun) {
 		ui.Column(c).FillWidth().Gap(0).Children(func() {
 			reportKVRow(c, tr(c, "reports.detail.profile.model"), reportModel(run), false, false, true)
 			reportKVDivider(c)
-			engine := displayName(emptyText(run.Profile.Engine.BinaryPath))
+			engine := reportRunEngine(run)
 			if engine == "" {
-				engine = run.Profile.Engine.Adapter
+				if run.Profile.Engine.Adapter == "local_openai_v1" {
+					engine = tr(c, "reports.detail.profile.openai_compatible")
+				} else {
+					engine = run.Profile.Engine.Adapter
+				}
 			}
 			backend := core.ComputeBackendLabel(run.Profile.Engine.Backend)
 			if backend == "" {
@@ -431,6 +411,10 @@ func reportProfileView(c *ui.Context, run core.ReportRun) {
 				engineVal = trf(c, "reports.detail.profile.engine_value", "engine", reportText(engine), "backend", reportText(backend), "threads", reportNumber(run.Threads))
 			}
 			reportKVRow(c, tr(c, "reports.detail.profile.engine"), engineVal, true, false, false)
+			if run.ContextSize != nil && *run.ContextSize > 0 {
+				reportKVDivider(c)
+				reportKVRow(c, tr(c, "reports.detail.profile.context"), formatContextTokens(*run.ContextSize), true, false, false)
+			}
 			reportKVDivider(c)
 			machine := run.Profile.Machine
 			reportKVRow(c, tr(c, "reports.detail.profile.machine"), trf(c, "reports.detail.profile.machine_value", "cpu", reportText(emptyText(machine.CPU)), "cores", reportNumber(machine.LogicalCPUs), "memory", reportScaled(machine.MemoryTotalBytes, 1<<30, "GiB")), true, false, false)

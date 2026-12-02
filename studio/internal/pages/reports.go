@@ -1,8 +1,11 @@
 package pages
 
 import (
+	"strings"
+
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
+	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/icons/remixicon"
 )
 
@@ -128,7 +131,8 @@ func (s *viewState) reportSourcesDialog(c *ui.Context) {
 							}
 							var cbChanged bool
 							row.Children(func() {
-								if components.Checkbox(c, &checked, r.RunId).Disabled(s.busy).Changed() {
+								primary := historySourceTitle(r)
+								if components.Checkbox(c, &checked, primary).Disabled(s.busy).Changed() {
 									cbChanged = true
 									if checked {
 										s.reportChoices.Add(r.Path)
@@ -136,7 +140,7 @@ func (s *viewState) reportSourcesDialog(c *ui.Context) {
 										s.reportChoices.Remove(r.Path)
 									}
 								}
-								meta := historyModel(r) + " · " + historyBundleDisplay(r) + " · " + runScore(r)
+								meta := historySourceMeta(r)
 								ui.Text(c, meta).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
 							})
 							if !s.busy && !cbChanged && row.Clicked() {
@@ -185,4 +189,24 @@ func (s *viewState) reportSourcesDialog(c *ui.Context) {
 		s.reportChoices.Clear()
 		s.reportDialogOpen = false
 	}
+}
+
+func historySourceTitle(r core.RunSummary) string {
+	model := displayValue(historyModel(r))
+	eng := core.ReportEngineDisplay(core.ReportEngine{BinaryPath: r.Engine, Family: r.EngineFamily})
+	if eng != "" {
+		return model + " · " + eng
+	}
+	return model
+}
+
+func historySourceMeta(r core.RunSummary) string {
+	parts := []string{historyBundleDisplay(r), runScore(r)}
+	started := historyStarted(r)
+	if started != "" && started != "—" {
+		parts = append(parts, started)
+	} else if ts := shortRunIDTime(r.RunId); ts != "" {
+		parts = append(parts, ts)
+	}
+	return strings.Join(parts, " · ")
 }

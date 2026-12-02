@@ -36,34 +36,25 @@ type (
 )
 
 func ReportListRunFromStudioRun(run ReportRun) ReportListRun {
-	engine := ""
-	if run.Profile.Engine.BinaryPath != nil && strings.TrimSpace(*run.Profile.Engine.BinaryPath) != "" {
-		raw := strings.TrimSpace(*run.Profile.Engine.BinaryPath)
-		if idx := strings.LastIndexAny(raw, `/\`); idx >= 0 && idx+1 < len(raw) {
-			engine = raw[idx+1:]
-		} else {
-			engine = raw
-		}
+	var outputTPS, decodeTPS *float64
+	if tp := run.Dashboard.Throughput; tp != nil {
+		outputTPS = cloneValPtr(tp.OutputTokensPerSecond)
+		decodeTPS = cloneValPtr(tp.DecodeTokensPerSecond)
 	}
-	if engine == "" {
-		engine = strings.TrimSpace(run.Profile.Engine.Adapter)
-	}
-	item := ReportListRun{
+	return ReportListRun{
 		RunID:        run.Source.RunID,
 		Model:        run.Model,
-		Engine:       engine,
+		Engine:       ReportEngineDisplay(run.Profile.Engine),
 		BundleLabel:  run.Facets.BundleLabel,
 		Backend:      run.Profile.Engine.Backend,
-		Title:        run.Profile.Title,
+		ContextSize:  cloneValPtr(run.ContextSize),
+		Title:        cloneValPtr(run.Profile.Title),
 		Quality:      run.Dashboard.Quality,
-		LatencyP50MS: run.Dashboard.Latency.P50,
-		PeakRSSBytes: run.Dashboard.SampledPeakRSSBytes,
+		DecodeTPS:    decodeTPS,
+		OutputTPS:    outputTPS,
+		LatencyP50MS: cloneValPtr(run.Dashboard.Latency.P50),
+		PeakRSSBytes: cloneValPtr(run.Dashboard.SampledPeakRSSBytes),
 	}
-	if run.Dashboard.Throughput != nil {
-		item.DecodeTPS = run.Dashboard.Throughput.DecodeTokensPerSecond
-		item.OutputTPS = run.Dashboard.Throughput.OutputTokensPerSecond
-	}
-	return item
 }
 
 func (s *Service) reportSummary(path string) (ReportSummary, error) {

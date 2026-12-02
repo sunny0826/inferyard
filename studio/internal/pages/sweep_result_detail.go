@@ -99,13 +99,16 @@ func (s *viewState) renderSweepItemDetail(c *ui.Context, rec core.SweepRecord, i
 				inlineBadge(c, sweepItemStatusLabelFor(c, item.Status), sweepItemStateKind(item.Status), badgeOptions{Size: sizeSM, Style: badgeDot})
 			})
 			if hasActions {
+				actionLabel := func(base string) string {
+					return fmt.Sprintf("%s · #%d", base, item.Index+1)
+				}
 				studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Tight), func() {
 					if hasCmd {
 						cmdLabel := tr(c, "sweep.action.show_command")
 						if cmdExpanded {
 							cmdLabel = tr(c, "sweep.action.hide_command")
 						}
-						if sweepToggleIconButton(c, remixicon.Code, cmdLabel, cmdExpanded).Clicked() {
+						if sweepToggleIconButton(c, remixicon.Code, cmdLabel, cmdExpanded).Label(actionLabel(cmdLabel)).Clicked() {
 							r.expandedCmd[item.Index] = !cmdExpanded
 						}
 					}
@@ -114,17 +117,19 @@ func (s *viewState) renderSweepItemDetail(c *ui.Context, rec core.SweepRecord, i
 						if logExpanded {
 							logLabel = tr(c, "sweep.action.hide_log")
 						}
-						if sweepToggleIconButton(c, remixicon.FileText, logLabel, logExpanded).Clicked() {
+						if sweepToggleIconButton(c, remixicon.FileText, logLabel, logExpanded).Label(actionLabel(logLabel)).Clicked() {
 							r.expandedLog[item.Index] = !logExpanded
 						}
 					}
 					if hasReport {
-						if outlineIconButton(c, remixicon.Eye, tr(c, "sweep.action.view_report")).Clicked() {
+						repLabel := tr(c, "sweep.action.view_report")
+						if outlineIconButton(c, remixicon.Eye, repLabel).Label(actionLabel(repLabel)).Clicked() {
 							s.openSweepReport(rec.ID, item.ReportPath)
 						}
 					}
 					if canSave {
-						if sweepToggleIconButton(c, remixicon.FolderPlus, tr(c, "sweep.action.save_preset"), saveOpen).Clicked() {
+						saveLabel := tr(c, "sweep.action.save_preset")
+						if sweepToggleIconButton(c, remixicon.FolderPlus, saveLabel, saveOpen).Label(actionLabel(saveLabel)).Clicked() {
 							if saveOpen {
 								r.saveItemIndex = -1
 							} else {

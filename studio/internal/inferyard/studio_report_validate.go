@@ -35,8 +35,13 @@ func validateStudioProfile(raw json.RawMessage) error {
 	if err != nil {
 		return err
 	}
-	if err := studioClosed(engine, "binary_path", "adapter", "backend"); err != nil {
+	if err := studioClosedOptional(engine, []string{"binary_path", "adapter", "backend"}, []string{"family"}); err != nil {
 		return err
+	}
+	if raw, ok := engine["family"]; ok {
+		if _, err := studioNullableText(raw); err != nil {
+			return err
+		}
 	}
 	if _, err := studioNullableText(engine["binary_path"]); err != nil {
 		return err
@@ -435,6 +440,17 @@ func studioNullableCount(raw json.RawMessage) (*int64, error) {
 	value, err := studioCount(raw)
 	if err != nil {
 		return nil, err
+	}
+	return &value, nil
+}
+
+func studioNullablePositiveCount(raw json.RawMessage) (*int64, error) {
+	if studioNull(raw) {
+		return nil, nil
+	}
+	value, err := studioCount(raw)
+	if err != nil || value < 1 {
+		return nil, errors.New("invalid studio report positive count")
 	}
 	return &value, nil
 }

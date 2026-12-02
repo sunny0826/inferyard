@@ -102,6 +102,17 @@
                       "metal",
                       "hip"
                     ]
+                  },
+                  "family": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   }
                 },
                 "required": [
@@ -703,6 +714,17 @@
               "additionalProperties": false
             },
             "minItems": 0
+          },
+          "context_size": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "svg_outputs": {
             "type": "array",
