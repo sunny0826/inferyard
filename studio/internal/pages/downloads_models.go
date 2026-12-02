@@ -14,18 +14,7 @@ func (s *viewState) downloadsModelsTab(c *ui.Context) {
 	st := s.ensureDownloadsUI()
 	t := tokens(c)
 	hostPlatform := s.downloadsHostPlatform()
-
-	var supported, otherPlatform []core.CatalogEntry
-	for _, entry := range core.Catalog() {
-		if entry.Kind != core.CatalogModel || !entry.Downloadable() {
-			continue
-		}
-		if entry.Platform == "any" || entry.Platform == hostPlatform {
-			supported = append(supported, entry)
-		} else {
-			otherPlatform = append(otherPlatform, entry)
-		}
-	}
+	supported, otherPlatform := splitDownloadableCatalogModels(hostPlatform)
 
 	ui.Column(c.Key("downloads-models-tab")).FillWidth().Gap(t.Density.Section).Children(func() {
 		applyMaterial(c, ui.Column(c).MinWidth(0).FillWidth().Gap(t.Density.CardGap).Padding(t.Card.Padding), materialCard).Children(func() {

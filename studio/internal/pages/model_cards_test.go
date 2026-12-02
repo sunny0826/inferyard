@@ -165,3 +165,82 @@ func TestModelCardMetaHelpersAndSidebarHardwarePopover(t *testing.T) {
 		t.Fatalf("expected hardware readiness badge inside sidebar hardware popover, texts=%v", tt.Texts())
 	}
 }
+
+func TestRemoteInstalledModelHomepageIsolation(t *testing.T) {
+	s := &viewState{
+		downloads: []core.DownloadTask{
+			{
+				Kind:      "model",
+				OutDir:    "/shared/models/custom",
+				SourceUrl: "https://huggingface.co/hub/Local-Leak/resolve/main/m.gguf",
+			},
+		},
+	}
+	remoteModel := core.ModelAsset{
+		Name:   "Unrelated-Custom.gguf",
+		Format: "gguf",
+		Path:   "/shared/models/custom/Unrelated-Custom.gguf",
+	}
+	node := core.NodeSnapshot{}
+	if repo, _, _ := s.remoteInstalledModelHomepage(node, remoteModel, "huggingface"); repo != "" {
+		t.Fatalf("expected remote homepage not to fall back to local Hub downloads, got %q", repo)
+	}
+
+	winModel := core.ModelAsset{
+		Name:   "Remote-Custom.gguf",
+		Format: "gguf",
+		Path:   `C:\models\custom\Remote-Custom.gguf`,
+	}
+	node.Downloads = []core.RemoteDownloadTask{
+		{
+			Kind:      "model",
+			OutPath:   `C:\models\custom`,
+			SourceURL: "https://modelscope.cn/models/acme/Remote-Custom-GGUF/resolve/master/Remote-Custom.gguf",
+		},
+	}
+	repo, label, _ := s.remoteInstalledModelHomepage(node, winModel, "huggingface")
+	if repo != "https://modelscope.cn/models/acme/Remote-Custom-GGUF" || label != "ModelScope" {
+		t.Fatalf("expected remote node download fallback, got (%q, %q)", repo, label)
+	}
+}
+
+func TestLocalExtraModelRootRemovableChip(t *testing.T) {
+	p := newPreviewSession(context.Background())
+	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.library_model_cards")))
+	primary := "/preview/primary-models"
+	extra := "/preview/extra-models-drive"
+	p.state.settings.Effective.ModelsRoot = &primary
+	p.state.settings.Settings.ExtraModelsRoots = []string{extra}
+	p.state.settings.Effective.ExtraModelsRoots = []string{extra}
+	p.state.registry.ModelRoots = []string{primary, extra}
+
+	tt := previewTester(p, 1280, 1200)
+	tt.Frame()
+	if tt.HasText(primary) {
+		t.Fatalf("primary model root should not render as a directory row")
+	}
+	if !tt.HasText(extra) {
+		t.Fatalf("expected added extra model root chip to render, texts=%v", tt.Texts())
+	}
+	rmLabel := l10n.TRf("models.roots.remove_label", "dir", extra)
+	click(t, tt, rmLabel)
+	tt.Frame()
+	if len(p.state.settings.Settings.ExtraModelsRoots) != 0 {
+		t.Fatalf("expected extra model root to be removed, remaining=%v", p.state.settings.Settings.ExtraModelsRoots)
+	}
+}
+
+func TestSplitDownloadableCatalogModelsByPlatform(t *testing.T) {
+	supported, other := splitDownloadableCatalogModels("windows-amd64")
+	if len(supported) == 0 {
+		t.Fatal("expected supported catalog models for windows-amd64")
+	}
+	if len(other) == 0 {
+		t.Fatal("expected other-platform catalog models (e.g. macOS MLX) for windows-amd64")
+	}
+	for _, entry := range other {
+		if entry.Platform == "any" || entry.Platform == "windows-amd64" {
+			t.Fatalf("unexpected platform %q in otherPlatform list", entry.Platform)
+		}
+	}
+}

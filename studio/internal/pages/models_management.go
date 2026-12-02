@@ -232,11 +232,55 @@ func (s *viewState) revealAsset(kind, name string) {
 
 func (s *viewState) modelStorageAndRootsView(c *ui.Context) {
 	t := tokens(c)
+	primaryRoot := emptyText(s.settings.Effective.ModelsRoot)
+	var extraRoots []string
+	for _, rawDir := range s.registry.ModelRoots {
+		if s.isExtraModelRootDir(rawDir, primaryRoot) {
+			extraRoots = append(extraRoots, rawDir)
+		}
+	}
 	ui.Column(c).FillWidth().Gap(t.Density.Row).Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
 			components.Icon(c, remixicon.HardDrive).Size(14, 14).TextColor(t.Color.FgSecondary)
 			ui.Text(c, modelsStorageSummaryText(s.registry)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
 		})
+		if len(extraRoots) > 0 {
+			ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+				for _, rawDir := range extraRoots {
+					dir := rawDir
+					chip := ui.Row(c.Key("extra-model-root-"+dir)).MaxWidth(320).Height(26).Padding(0, 6, 0, 8).
+						AlignItems(ui.Center).Gap(6).Radius(t.Radius.Full).
+						Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle)
+					chip.Children(func() {
+						components.Icon(c, remixicon.Folder).Size(12, 12).Shrink(0).TextColor(t.Color.FgSecondary)
+						dirEl := ui.Text(c, dir).FontSize(t.Type.ShellLabel).FontFeatures("tnum").
+							TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
+						studioTooltipIfTruncated(c, dirEl, dir, dir, t.Type.ShellLabel, false)
+						rmBtn := ui.Box(c.Key("remove-extra-root-"+dir)).Size(18, 18).Radius(t.Radius.Full).Shrink(0).
+							AlignItems(ui.Center).Justify(ui.Center).
+							Role(ui.RoleButton).Focusable().
+							Label(trf(c, "models.roots.remove_label", "dir", dir)).
+							Disabled(s.busy)
+						tint := t.Color.FgTertiary
+						switch {
+						case rmBtn.Pressed():
+							rmBtn.Background(t.Color.SurfacePressed)
+							tint = t.Color.FgPrimary
+						case rmBtn.Hovered():
+							rmBtn.Background(t.Color.SurfaceHover)
+							tint = t.Color.FgPrimary
+						}
+						rmBtn.Children(func() {
+							components.Icon(c, remixicon.X).Size(11, 11).TextColor(tint)
+						})
+						studioTooltipVisual(c, rmBtn, tr(c, "models.roots.remove"))
+						if rmBtn.Clicked() {
+							s.removeExtraModelsRoot(dir)
+						}
+					})
+				}
+			})
+		}
 		if suggestions := s.suggestedModelDirs(); len(suggestions) > 0 {
 			ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 				ui.Text(c, tr(c, "models.roots.suggested")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)

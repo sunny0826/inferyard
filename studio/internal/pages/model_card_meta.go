@@ -154,6 +154,55 @@ func (s *viewState) installedModelHomepage(m core.ModelAsset, preferredSource st
 	return "", "", nil
 }
 
+func (s *viewState) remoteInstalledModelHomepage(node core.NodeSnapshot, m core.ModelAsset, preferredSource string) (repoURL, sourceLabel string, matched *core.CatalogEntry) {
+	if m.SourceURL != "" {
+		if repo := modelCatalogRepoURL(m.SourceURL); repo != "" {
+			if entry, ok := s.matchCatalogEntryForModel(m); ok {
+				e := entry
+				return repo, modelSourceHostLabel(repo), &e
+			}
+			return repo, modelSourceHostLabel(repo), nil
+		}
+	}
+	for _, task := range node.Downloads {
+		if task.Kind != "model" || !remoteModelAssetMatchesOutPath(m.Path, task.OutPath) {
+			continue
+		}
+		if repo := modelCatalogRepoURL(task.SourceURL); repo != "" {
+			if entry, ok := core.CatalogEntryByURL(task.SourceURL); ok {
+				e := entry
+				return repo, modelSourceHostLabel(repo), &e
+			}
+			return repo, modelSourceHostLabel(repo), nil
+		}
+	}
+	if entry, ok := s.matchCatalogEntryForModel(m); ok {
+		e := entry
+		repo, label := modelCatalogHomepage(entry, preferredSource)
+		return repo, label, &e
+	}
+	return "", "", nil
+}
+
+func remoteModelAssetMatchesOutPath(assetPath, outPath string) bool {
+	norm := func(raw string) string {
+		clean := strings.TrimRight(strings.ReplaceAll(strings.TrimSpace(raw), `\`, "/"), "/")
+		return clean
+	}
+	a := norm(assetPath)
+	o := norm(outPath)
+	if a == "" || o == "" {
+		return false
+	}
+	if strings.EqualFold(a, o) {
+		return true
+	}
+	if len(o) >= 2 && o[1] == ':' {
+		return strings.HasPrefix(strings.ToLower(a), strings.ToLower(o)+"/")
+	}
+	return strings.HasPrefix(a, o+"/")
+}
+
 func inferModelParamBadge(name string) string {
 	m := modelParamSizeRe.FindStringSubmatch(name)
 	if len(m) < 2 {

@@ -362,8 +362,9 @@ func (s *viewState) modelCardDirHoverButton(c *ui.Context, key, name, fullPath s
 							})
 							studioTooltipVisual(c, copyBtn, tr(c, "models.card.copy_path"))
 							if copyBtn.Clicked() {
-								st.copiedUntil = now.Add(1600 * time.Millisecond)
-								s.copyDownloadText(c, tr(c, "models.card.path_title"), fullPath)
+								s.copyDownloadTextThen(c, tr(c, "models.card.path_title"), fullPath, func() {
+									st.copiedUntil = time.Now().Add(1600 * time.Millisecond)
+								})
 							}
 						})
 					})

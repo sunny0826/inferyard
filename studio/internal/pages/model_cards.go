@@ -290,7 +290,7 @@ func (s *viewState) remoteInstalledModelCard(c *ui.Context, node core.NodeSnapsh
 		name = remotePathBase(m.Path)
 	}
 	selected := s.serviceParams.open && s.serviceParams.model == name
-	repoURL, sourceLabel, catalogMatch := s.installedModelHomepage(m, s.nodes.remoteModelSource)
+	repoURL, sourceLabel, catalogMatch := s.remoteInstalledModelHomepage(node, m, s.nodes.remoteModelSource)
 	params := ""
 	quant := ""
 	if catalogMatch != nil {

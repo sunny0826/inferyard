@@ -187,9 +187,11 @@ func (s *viewState) remoteModelDrawer(c *ui.Context, node core.NodeSnapshot, ass
 				open = false
 			}
 			ui.Box(c).Grow(1)
-			if primaryButton(c, tr(c, "nodes.lib.download_to_node")).
-				Disabled(!node.Online || s.busy || remoteCatalogModelInstalled(assets, entry) || remoteDownloadInFlight(node, title, activeURL)).Clicked() {
-				s.requestNodeDownload(node, remoteCatalogModelRequest(entry, s.nodes.remoteModelSource), nil)
+			if entry.Platform == "any" || entry.Platform == nodeTargetPlatform(node) {
+				if primaryButton(c, tr(c, "nodes.lib.download_to_node")).
+					Disabled(!node.Online || s.busy || remoteCatalogModelInstalled(assets, entry) || remoteDownloadInFlight(node, title, activeURL)).Clicked() {
+					s.requestNodeDownload(node, remoteCatalogModelRequest(entry, s.nodes.remoteModelSource), nil)
+				}
 			}
 		})
 	})

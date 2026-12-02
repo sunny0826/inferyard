@@ -74,6 +74,20 @@ func (s *viewState) remoteCatalogModelCard(c *ui.Context, node core.NodeSnapshot
 	})
 }
 
+func splitDownloadableCatalogModels(platform string) (supported, otherPlatform []core.CatalogEntry) {
+	for _, entry := range core.Catalog() {
+		if entry.Kind != core.CatalogModel || !entry.Downloadable() {
+			continue
+		}
+		if entry.Platform == "any" || entry.Platform == platform {
+			supported = append(supported, entry)
+		} else {
+			otherPlatform = append(otherPlatform, entry)
+		}
+	}
+	return supported, otherPlatform
+}
+
 func (s *viewState) otherPlatformModelCard(c *ui.Context, st *downloadsUIState, entry core.CatalogEntry) {
 	_, activeSourceLabel := modelCatalogSource(entry, st.modelSource)
 	repoURL, repoSource := modelCatalogHomepage(entry, st.modelSource)
@@ -86,6 +100,21 @@ func (s *viewState) otherPlatformModelCard(c *ui.Context, st *downloadsUIState, 
 		repoURL:     repoURL,
 		repoSource:  repoSource,
 		onDetails:   func() { st.openModelDrawer(entry.ID) },
+	})
+}
+
+func (s *viewState) remoteOtherPlatformModelCard(c *ui.Context, entry core.CatalogEntry) {
+	_, activeSourceLabel := modelCatalogSource(entry, s.nodes.remoteModelSource)
+	repoURL, repoSource := modelCatalogHomepage(entry, s.nodes.remoteModelSource)
+	s.renderCatalogModelCard(c, catalogModelCardOpts{
+		key:         "remote-other-model-" + entry.ID,
+		entry:       entry,
+		selected:    s.nodes.remoteModelDetails == entry.ID,
+		otherHost:   true,
+		sourceLabel: activeSourceLabel,
+		repoURL:     repoURL,
+		repoSource:  repoSource,
+		onDetails:   func() { s.nodes.remoteModelDetails = entry.ID },
 	})
 }
 
@@ -182,16 +211,20 @@ func (s *viewState) renderCatalogModelCard(c *ui.Context, opts catalogModelCardO
 
 		ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
 		ui.Row(c).FillWidth().Height(28).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-			components.Icon(c, remixicon.Link).Size(13, 13).Shrink(0).TextColor(t.Color.FgTertiary)
-			leftText := repoSlug
-			if leftText == "" {
-				leftText = joinParts([]string{entry.Publisher, opts.sourceLabel})
-			} else if entry.Publisher != "" && !strings.Contains(strings.ToLower(leftText), strings.ToLower(entry.Publisher)) {
-				leftText = fmt.Sprintf("%s · %s", entry.Publisher, leftText)
-			}
-			slugEl := ui.Text(c, leftText).FontSize(t.Type.ShellDetail).TextColor(t.Color.FgTertiary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
-			studioTooltipIfTruncated(c, slugEl, leftText, leftText, t.Type.ShellDetail, false)
 			s.modelCardHomepageButton(c, title, opts.repoURL, opts.repoSource)
+			rightText := repoSlug
+			if rightText == "" {
+				rightText = joinParts([]string{entry.Publisher, opts.sourceLabel})
+			} else if entry.Publisher != "" && !strings.Contains(strings.ToLower(rightText), strings.ToLower(entry.Publisher)) {
+				rightText = fmt.Sprintf("%s · %s", entry.Publisher, rightText)
+			}
+			if rightText != "" {
+				ui.Row(c).Grow(1).MinWidth(0).Justify(ui.End).AlignItems(ui.Center).Gap(4).Children(func() {
+					components.Icon(c, remixicon.Link).Size(12, 12).Shrink(0).TextColor(t.Color.FgTertiary)
+					slugEl := ui.Text(c, rightText).FontSize(t.Type.ShellDetail).TextColor(t.Color.FgTertiary).MinWidth(0).SingleLine().TruncateMiddle()
+					studioTooltipIfTruncated(c, slugEl, rightText, rightText, t.Type.ShellDetail, false)
+				})
+			}
 		})
 	})
 }

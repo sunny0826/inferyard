@@ -3,6 +3,7 @@ package pages
 import (
 	"encoding/json"
 	"path"
+	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -105,12 +106,7 @@ func (s *viewState) renderRemoteModelsCatalog(c *ui.Context, node core.NodeSnaps
 	hwSnapshot, _ := parseDeviceSnapshot(node.DeviceSnapshot.Snapshot)
 	hw := nodeHardware(hwSnapshot)
 
-	var supported []core.CatalogEntry
-	for _, entry := range core.CatalogForPlatform(platform) {
-		if entry.Kind == core.CatalogModel && entry.Downloadable() {
-			supported = append(supported, entry)
-		}
-	}
+	supported, otherPlatform := splitDownloadableCatalogModels(platform)
 
 	applyMaterial(c, ui.Column(c.Key("remote-catalog-models")).FillWidth().Gap(t.Density.CardGap).Padding(t.Card.Padding), materialCard).Children(func() {
 		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
@@ -135,6 +131,17 @@ func (s *viewState) renderRemoteModelsCatalog(c *ui.Context, node core.NodeSnaps
 		})
 		modelCardPaginationBar(c, "remote-catalog-models-pager", &s.modelLibrary.catalogPage, totalPages, len(filtered))
 	})
+
+	if len(otherPlatform) > 0 {
+		componentFoldKeyed(c, "remote-other-platform-models-"+nodeID, trf(c, "downloads.models.other_platform_fold", "count", strconv.Itoa(len(otherPlatform))), func() {
+			cols := modelCardGridColumns(c, len(otherPlatform))
+			ui.Grid(c.Key("remote-other-models-grid")).FillWidth().Columns(cols).Gap(t.Density.Row).Children(func() {
+				for _, entry := range otherPlatform {
+					s.remoteOtherPlatformModelCard(c, entry)
+				}
+			})
+		})
+	}
 
 	componentFoldKeyed(c, "remote-custom-model-url-"+nodeID, trf(c, "nodes.lib.custom_url_fold", "node", name), func() {
 		trimmed := strings.TrimSpace(s.nodes.remoteCustomURL)
