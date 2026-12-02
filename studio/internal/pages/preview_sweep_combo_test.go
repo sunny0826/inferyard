@@ -5,6 +5,7 @@ package pages
 import (
 	"context"
 	"fmt"
+	"slices"
 	"testing"
 
 	"inferyard/studio/internal/core"
@@ -35,6 +36,7 @@ func TestPreviewSweepComboScenesRenderRoundsAndRecommendation(t *testing.T) {
 		}
 	}
 
+	// sweep_remote_paused: verify remote node context, then click Continue to resume interrupted batch in memory.
 	p.loadScene(previewSceneIndex(t, zh("preview.scene.sweep_remote_paused")))
 	tt.Frame()
 	if !tt.HasText("Win-RTX4090") || !p.state.remoteView() {
@@ -42,6 +44,12 @@ func TestPreviewSweepComboScenesRenderRoundsAndRecommendation(t *testing.T) {
 	}
 	if reason := p.state.sweepNodeBlockReason(); reason != "" {
 		t.Fatalf("online remote node blocked: %s", reason)
+	}
+	remoteID := p.state.openedSweepID()
+	click(t, tt, l10n.TR("sweep.action.continue"))
+	tt.Frame()
+	if rec, ok := p.state.findSweepRecord(remoteID); !ok || rec.State != core.SweepStateRunning {
+		t.Fatalf("clicking Continue on sweep_remote_paused did not resume batch: ok=%v state=%q", ok, rec.State)
 	}
 
 	// sweep_combo_config: click real Start Best Config button.
@@ -77,14 +85,14 @@ func TestPreviewSweepComboScenesRenderRoundsAndRecommendation(t *testing.T) {
 		t.Fatal("expected preset form to close after clicking save_button")
 	}
 
-	// sweep_combo_round1: click completed row #1 -> click View Report -> click Back -> click Cancel button.
+	// sweep_combo_round1: click completed row #1 -> click View Report · #1 -> click Back -> click Cancel button.
 	p.loadScene(previewSceneIndex(t, zh("preview.scene.sweep_combo_round1")))
 	tt.Frame()
 	s = p.state
 	rec, _ = s.findSweepRecord(s.openedSweepID())
 	click(t, tt, "#1")
 	tt.Frame()
-	click(t, tt, l10n.TR("sweep.action.view_report"))
+	click(t, tt, fmt.Sprintf("%s · #1", l10n.TR("sweep.action.view_report")))
 	tt.Frame()
 	if s.openedReport == nil || s.reportReturnSweepID != rec.ID {
 		t.Fatalf("expected round-1 item report open with returnSweepID=%q, got %+v", rec.ID, s.openedReport)
@@ -100,7 +108,7 @@ func TestPreviewSweepComboScenesRenderRoundsAndRecommendation(t *testing.T) {
 		t.Fatalf("expected round-1 sweep cancelled via UI button, got %q", updated.State)
 	}
 
-	// sweep_combo_round2: click completed round-2 row -> click Save as Preset -> edit name -> click Save button.
+	// sweep_combo_round2: click completed round-2 row -> click its scoped Save as Preset button -> verify tuned ExtraArgs.
 	p.loadScene(previewSceneIndex(t, zh("preview.scene.sweep_combo_round2")))
 	tt.Frame()
 	s = p.state
@@ -112,16 +120,30 @@ func TestPreviewSweepComboScenesRenderRoundsAndRecommendation(t *testing.T) {
 			break
 		}
 	}
+	if len(r2Done.Request.ExtraArgs) == 0 {
+		t.Fatalf("expected round-2 item #%d to carry tuned ExtraArgs: %+v", r2Done.Index+1, r2Done.Request)
+	}
 	click(t, tt, fmt.Sprintf("#%d", r2Done.Index+1))
 	tt.Frame()
-	click(t, tt, l10n.TR("sweep.action.save_preset"))
+	click(t, tt, fmt.Sprintf("%s · #%d", l10n.TR("sweep.action.save_preset"), r2Done.Index+1))
 	tt.Frame()
+	if s.sweepResultUI().saveItemIndex != r2Done.Index {
+		t.Fatalf("expected round-2 item #%d preset form open, got saveItemIndex=%d", r2Done.Index+1, s.sweepResultUI().saveItemIndex)
+	}
 	s.sweepResultUI().saveNameDraft = "combo-r2-preset"
 	tt.Frame()
 	click(t, tt, l10n.TR("sweep.preset.save_button"))
 	tt.Frame()
-	if !s.sweepPresetExists(rec.NodeID, r2Done.Request.Model, r2Done.Request.Engine, "combo-r2-preset") {
-		t.Fatal("expected combo-r2-preset saved via UI button")
+	var savedPreset *core.ServicePreset
+	for _, pr := range s.lookupServicePresets(r2Done.Request.Model, r2Done.Request.Engine) {
+		if pr.PresetName == "combo-r2-preset" {
+			savedPreset = &pr
+			break
+		}
+	}
+	wantExtra, _ := core.SanitizeExtraArgs(r2Done.Request.ExtraArgs)
+	if savedPreset == nil || !slices.Equal(savedPreset.ExtraArgs, wantExtra) {
+		t.Fatalf("expected combo-r2-preset saved with round-2 ExtraArgs %v, got %+v", wantExtra, savedPreset)
 	}
 
 	// sweep_combo_no_qualified: verify nearest fallback list, select #1 in Round 1 table -> expand command & click View Report.
@@ -134,9 +156,9 @@ func TestPreviewSweepComboScenesRenderRoundsAndRecommendation(t *testing.T) {
 	}
 	click(t, tt, "#1")
 	tt.Frame()
-	click(t, tt, l10n.TR("sweep.action.show_command"))
+	click(t, tt, fmt.Sprintf("%s · #1", l10n.TR("sweep.action.show_command")))
 	tt.Frame()
-	click(t, tt, l10n.TR("sweep.action.view_report"))
+	click(t, tt, fmt.Sprintf("%s · #1", l10n.TR("sweep.action.view_report")))
 	tt.Frame()
 	if s.openedReport == nil || s.openedReport.reference != rec.Items[0].ReportPath {
 		t.Fatalf("expected row #1 report %q opened via UI button, got %+v", rec.Items[0].ReportPath, s.openedReport)

@@ -55,30 +55,42 @@ func TestPreviewLibraryRecommendationsAcrossHardwareProfiles(t *testing.T) {
 		t.Fatalf("expected starterChoice=1 in rec_rtx5090_tiers, got %d", s.ensureDownloadsUI().starterChoice)
 	}
 
-	// 3. Windows RTX 4070 tight VRAM recommendation on Library Recommended tab.
+	// 3. Windows RTX 4070 tight VRAM recommendation on Library Recommended tab -> one-click starter download.
 	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.rec_rtx4070_tight")))
 	tt.Frame()
 	s = p.state
 	if s.selected != "library" || s.libraryTab != libraryTabRecommended || len(starterOptions(s.starterRecommendation())) == 0 {
 		t.Fatalf("expected library recommended tab populated in rec_rtx4070_tight: page=%q tab=%d", s.selected, s.libraryTab)
 	}
+	click(t, tt, l10n.TR("downloads.starter.cta.download_bundle"))
+	p.advance(5 * time.Second)
+	tt.Frame()
+	if len(s.registry.Engines) == 0 || len(s.registry.Models) == 0 {
+		t.Fatalf("expected RTX 4070 starter download to install engine and model in memory: engines=%d models=%d", len(s.registry.Engines), len(s.registry.Models))
+	}
 
-	// 4. Existing assets scene -> verify starter panel collapse/expand behavior in downloads context.
+	// 4. Existing assets scene -> collapsed default state + switch starter option & Library Models tab via UI controls.
 	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.rec_existing_collapsed")))
 	tt.Frame()
 	s = p.state
 	if s.starterPanelExpanded() {
 		t.Fatal("expected starterPanelExpanded() == false by default when assets already exist")
 	}
-	s.setStarterPanelExpanded(true)
+	click(t, tt, l10n.TRf("downloads.starter.select_option_label", "id", "model-gpt-oss-20b-mxfp4-q8"))
 	tt.Frame()
-	if !s.starterPanelExpanded() || !tt.HasText("Qwen3.8-27B-4bit (MLX)") {
-		t.Fatalf("expected expanded starter panel in rec_existing_collapsed: %v", tt.Texts())
+	if s.ensureDownloadsUI().starterChoice != 2 {
+		t.Fatalf("expected starterChoice=2 in rec_existing_collapsed, got %d", s.ensureDownloadsUI().starterChoice)
+	}
+	click(t, tt, l10n.TR("library.tab.models"))
+	tt.Frame()
+	if s.libraryTab != libraryTabModels || !tt.HasText("Preview-Model-Q4.gguf") {
+		t.Fatalf("expected library.tab.models to display existing models: tab=%d texts=%v", s.libraryTab, tt.Texts())
 	}
 
-	// 5. CPU fallback scene (16GB RAM, no GPU) -> fallback reason banner + GGUF CPU options.
+	// 5. CPU fallback scene (16GB RAM, no GPU) -> fallback reason banner + switch GGUF CPU starter option.
 	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.rec_cpu_fallback")))
 	tt.Frame()
+	s = p.state
 	for _, want := range []string{
 		deviceLabel("fallback_llama_cpp_no_compatible_polystrata_gpu"),
 		"Qwen3-4B-Q4_K_M (GGUF)",
@@ -87,6 +99,12 @@ func TestPreviewLibraryRecommendationsAcrossHardwareProfiles(t *testing.T) {
 		if !tt.HasText(want) {
 			t.Fatalf("missing %q in rec_cpu_fallback: %v", want, tt.Texts())
 		}
+	}
+	optsCPU := starterOptions(s.starterRecommendation())
+	click(t, tt, l10n.TRf("downloads.starter.select_option_label", "id", optsCPU[1].ModelID))
+	tt.Frame()
+	if s.ensureDownloadsUI().starterChoice != 1 {
+		t.Fatalf("expected starterChoice=1 in rec_cpu_fallback, got %d", s.ensureDownloadsUI().starterChoice)
 	}
 
 	// 6. Disk space blocked scene -> blocked state + redetect refreshes to unblocked Mac48 snapshot.
@@ -156,7 +174,7 @@ func TestPreviewDownloadsPolystrataAndLibraryEdgeStates(t *testing.T) {
 		t.Fatalf("expected go_benchmark to navigate to benchmarks with PolyStrata selected: page=%q engine=%q model=%q", s.selected, s.engine, s.model)
 	}
 
-	// 3. PolyStrata live 61.84 GiB strata_pack download -> byte progress advances on tick.
+	// 3. PolyStrata live 61.84 GiB strata_pack download -> byte progress advances on tick, then cancel via UI confirmation.
 	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.downloads_polystrata_model")))
 	tt.Frame()
 	s = p.state
@@ -168,6 +186,13 @@ func TestPreviewDownloadsPolystrataAndLibraryEdgeStates(t *testing.T) {
 	tt.Frame()
 	if s.downloads[0].DownloadedBytes <= initialBytes {
 		t.Fatalf("expected live PolyStrata model bytes to advance: before=%d after=%d", initialBytes, s.downloads[0].DownloadedBytes)
+	}
+	click(t, tt, l10n.TR("downloads.polystrata.cancel_install"))
+	tt.Frame()
+	click(t, tt, l10n.TR("downloads.polystrata.cancel_install_confirm"))
+	tt.Frame()
+	if s.downloads[0].State != "cancelled" {
+		t.Fatalf("expected live PolyStrata download cancelled via UI button, got %+v", s.downloads[0])
 	}
 
 	// 4. Library Edge States -> extra model roots, unavailable external SSD model, ineligible vLLM, one-click engine update.

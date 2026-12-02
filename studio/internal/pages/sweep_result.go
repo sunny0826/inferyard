@@ -262,13 +262,19 @@ func (s *viewState) renderSweepItemActions(c *ui.Context, rec core.SweepRecord, 
 	}
 	cmdExpanded := r.expandedCmd[item.Index]
 	logExpanded := r.expandedLog[item.Index]
+	sweepItemActionLabel := func(base string) string {
+		if rec.IsCombo() {
+			return fmt.Sprintf("%s · #%d", base, item.Index+1)
+		}
+		return base
+	}
 	ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
 		if hasCmd {
 			label := tr(c, "sweep.action.show_command")
 			if cmdExpanded {
 				label = tr(c, "sweep.action.hide_command")
 			}
-			if outlineButton(c, label).Clicked() {
+			if outlineButton(c, label).Label(sweepItemActionLabel(label)).Clicked() {
 				r.expandedCmd[item.Index] = !cmdExpanded
 			}
 		}
@@ -277,17 +283,19 @@ func (s *viewState) renderSweepItemActions(c *ui.Context, rec core.SweepRecord, 
 			if logExpanded {
 				label = tr(c, "sweep.action.hide_log")
 			}
-			if outlineButton(c, label).Clicked() {
+			if outlineButton(c, label).Label(sweepItemActionLabel(label)).Clicked() {
 				r.expandedLog[item.Index] = !logExpanded
 			}
 		}
 		if hasReport {
-			if outlineIconButton(c, remixicon.Eye, tr(c, "sweep.action.view_report")).Clicked() {
+			label := tr(c, "sweep.action.view_report")
+			if outlineIconButton(c, remixicon.Eye, label).Label(sweepItemActionLabel(label)).Clicked() {
 				s.openSweepReport(rec.ID, item.ReportPath)
 			}
 		}
 		if canSave {
-			if outlineIconButton(c, remixicon.Plus, tr(c, "sweep.action.save_preset")).Clicked() {
+			label := tr(c, "sweep.action.save_preset")
+			if outlineIconButton(c, remixicon.Plus, label).Label(sweepItemActionLabel(label)).Clicked() {
 				if r.saveItemIndex == item.Index {
 					r.saveItemIndex = -1
 				} else {

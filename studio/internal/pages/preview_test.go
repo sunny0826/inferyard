@@ -265,11 +265,23 @@ func TestPreviewSceneCoverageRegistry(t *testing.T) {
 			if !exists {
 				t.Fatalf("scene %q registered Go test %q missing in %s", scene.labelKey, owner.symbol, owner.file)
 			}
-			if !strings.Contains(body, scene.labelKey) && !strings.Contains(body, zhLabel) {
-				t.Fatalf("scene %q (%s) is not loaded inside %s:%s", scene.labelKey, zhLabel, owner.file, owner.symbol)
+			// Require a dedicated p.loadScene(...) segment for this exact scene that clicks real UI
+			// controls and asserts state/output before switching to any subsequent scene.
+			segments := strings.Split(body, "p.loadScene(")
+			matchedInteractive := false
+			for _, seg := range segments[1:] {
+				head, _, _ := strings.Cut(seg, "\n")
+				if !strings.Contains(head, `"`+scene.labelKey+`"`) && !strings.Contains(head, `"`+zhLabel+`"`) {
+					continue
+				}
+				clickPos := strings.Index(seg, "click(t, tt,")
+				if clickPos >= 0 && strings.Contains(seg[clickPos:], "t.Fatal") {
+					matchedInteractive = true
+					break
+				}
 			}
-			if !strings.Contains(body, "click(t, tt,") {
-				t.Fatalf("registered Go test %s:%s does not click any real UI controls", owner.file, owner.symbol)
+			if !matchedInteractive {
+				t.Fatalf("scene %q (%s) in %s:%s lacks a per-scene p.loadScene -> click(t, tt, ...) -> assertion block", scene.labelKey, zhLabel, owner.file, owner.symbol)
 			}
 			continue
 		}

@@ -48,7 +48,7 @@ func TestPreviewUpdateLifecycleAndCLIOutdatedRecovery(t *testing.T) {
 		t.Fatalf("expected one-click update to complete to v%s, got open=%v state=%+v", previewUpdateVersion, s.updateDialogOpen, s.updateState)
 	}
 
-	// 2. Update Downloading scene -> background tick completes to ReadyToApply.
+	// 2. Update Downloading scene -> background tick reaches ReadyToApply -> click Update & Restart in dialog.
 	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.update_downloading")))
 	tt.Frame()
 	s = p.state
@@ -59,6 +59,12 @@ func TestPreviewUpdateLifecycleAndCLIOutdatedRecovery(t *testing.T) {
 	tt.Frame()
 	if s.updateState.State != core.UpdateReadyToApply {
 		t.Fatalf("expected background download scene to reach UpdateReadyToApply, got %q", s.updateState.State)
+	}
+	click(t, tt, l10n.TR("update.action.update_and_restart"))
+	p.advance(time.Second)
+	tt.Frame()
+	if s.updateState.State != core.UpdateUpToDate || s.updateDialogOpen {
+		t.Fatalf("expected dialog Update & Restart to complete update: open=%v state=%+v", s.updateDialogOpen, s.updateState)
 	}
 
 	// 3. Update Ready floating prompt -> dismiss ("Later"), then reload and apply ("Update & Restart").

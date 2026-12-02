@@ -23,11 +23,21 @@ func TestPreviewNodeScenesStayInMemory(t *testing.T) {
 	if len(p.state.nodes.snapshots) != 3 || !tt.HasText("inferyard join 839-204") || p.state.service != nil {
 		t.Fatalf("pairing scene missing zero-IP command or nodes: %+v texts=%v", p.state.nodes, tt.Texts())
 	}
+	click(t, tt, l10n.TR("nodes.pairing.copy"))
+	tt.Frame()
+	if p.state.nodes.copiedCommand != "inferyard join 839-204" {
+		t.Fatalf("expected copied zero-IP CLI command, got %q", p.state.nodes.copiedCommand)
+	}
 
 	p.loadScene(previewSceneIndex(t, "节点 · 首次安装与跨网段配对"))
 	tt.Frame()
 	if !tt.HasText("curl -fsSL http://192.168.1.25:48860/839204 | sh") || !tt.HasText("局域网 · 192.168.1.25") {
 		t.Fatalf("install pairing scene missing short command or network selector: %v", tt.Texts())
+	}
+	click(t, tt, "Windows")
+	tt.Frame()
+	if p.state.nodes.pairOS != 1 || !tt.HasText("irm http://192.168.1.25:48860/839204 | iex") {
+		t.Fatalf("switching pairing OS to Windows did not update bootstrap command: os=%d texts=%v", p.state.nodes.pairOS, tt.Texts())
 	}
 
 	p.loadScene(previewSceneIndex(t, "节点 · 配对确认卡"))
@@ -73,6 +83,11 @@ func TestPreviewNodeScenesStayInMemory(t *testing.T) {
 	}
 	if tt.HasText("峰值工作集") || tt.HasText("峰值温度") || tt.HasText("TTFT") {
 		t.Fatalf("dead comparison rows rendered: %v", tt.Texts())
+	}
+	click(t, tt, l10n.TR("reports.detail.back"))
+	tt.Frame()
+	if p.state.nodes.compareOpen {
+		t.Fatal("expected back button to exit cross-machine report comparison")
 	}
 
 	// Machine Configuration & Offline Snapshot drawer scene -> rename offline node in memory.
