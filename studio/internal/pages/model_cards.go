@@ -29,9 +29,16 @@ func modelCardInnerRadius(t designTokens) float32 {
 }
 
 func modelCardShell(c *ui.Context, key string, selected bool, body func()) {
+	modelCardShellLabeled(c, key, "", selected, body)
+}
+
+func modelCardShellLabeled(c *ui.Context, key, ariaLabel string, selected bool, body func()) {
 	t := tokens(c)
 	cardBox := ui.Column(c.Key(key)).FillWidth().MinWidth(0).Gap(t.Density.CardGap).
 		Padding(14, 16).Radius(t.Radius.Floating)
+	if ariaLabel != "" {
+		cardBox.Role(ui.RoleGroup).Label(ariaLabel)
+	}
 	bg := t.Color.Sunken
 	border := t.Color.BorderSubtle
 	borderW := float32(1)
@@ -207,7 +214,7 @@ func (s *viewState) installedModelCard(c *ui.Context, m core.ModelAsset, pending
 		summaryText = catalogMatch.Summary
 	}
 
-	modelCardShell(c, "installed-model-card-"+m.Name, selected, func() {
+	modelCardShellLabeled(c, "installed-model-card-"+m.Name, titleText, selected, func() {
 		// Slot 1: fixed-height header
 		ui.Row(c).FillWidth().MinHeight(46).AlignItems(ui.Start).Gap(t.Density.Row).Children(func() {
 			modelIconBox(c, titleText+" "+s.modelIconHint(m.Name), 40, iconR)
@@ -310,7 +317,7 @@ func (s *viewState) remoteInstalledModelCard(c *ui.Context, node core.NodeSnapsh
 		summaryText = catalogMatch.Summary
 	}
 
-	modelCardShell(c, "remote-inst-model-"+m.Path, selected, func() {
+	modelCardShellLabeled(c, "remote-inst-model-"+m.Path, name, selected, func() {
 		ui.Row(c).FillWidth().MinHeight(46).AlignItems(ui.Start).Gap(t.Density.Row).Children(func() {
 			modelIconBox(c, name, 40, iconR)
 			ui.Column(c).Grow(1).MinWidth(0).Gap(t.Density.Tight).Children(func() {

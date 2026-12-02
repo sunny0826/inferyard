@@ -132,7 +132,9 @@ def test_community_serve_plan_keeps_metal_layers_pinned(monkeypatch, tmp_path: P
 
 def test_darwin_virtualized_vm_without_metal_falls_back_to_cpu(monkeypatch, tmp_path: Path):
     import json
+    from types import SimpleNamespace
 
+    from inferyard.config import serve_plan
     from inferyard.config.local_engines import launch
     from inferyard.platforms import device_macos
 
@@ -141,11 +143,30 @@ def test_darwin_virtualized_vm_without_metal_falls_back_to_cpu(monkeypatch, tmp_
     exe = eng_dir / "llama-server"
     exe.write_bytes(b"\xcf\xfa\xed\xfe")
     (eng_dir / "libggml-metal.dylib").write_bytes(b"dylib")
+    model = tmp_path / "model.gguf"
+    model.write_bytes(b"GGUF")
+    inst_file = tmp_path / "installation.json"
+    inst_file.write_text(
+        json.dumps(
+            {
+                "schema_version": 3,
+                "definition": "local-engine-installation.v1",
+                "family": "llama-cpp",
+                "executable": str(exe),
+                "working_directory": str(eng_dir),
+                "runtime_roots": [str(eng_dir)],
+                "environment": {},
+            }
+        ),
+        encoding="utf-8",
+    )
 
     vm_profiler = json.dumps(
         {"SPDisplaysDataType": [{"sppci_model": "Apple Paravirtual device"}]}
     )
     monkeypatch.setattr(launch.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(serve_plan.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(serve_plan, "_check_gguf_context", lambda _m, _c: {"general.name": "m"})
     monkeypatch.setattr(
         device_macos,
         "query",
@@ -156,6 +177,32 @@ def test_darwin_virtualized_vm_without_metal_falls_back_to_cpu(monkeypatch, tmp_
 
     assert default_llama_cpp_backend(exe, "Darwin") == "cpu"
     assert _infer_llama_cpp_backend(["-ngl", "99"], "Darwin", exe) == "cpu"
+
+    engine_plan = serve_plan.prepare(
+        SimpleNamespace(
+            model_path=model,
+            engine_path=exe,
+            runtime_receipt=None,
+            installation=None,
+            context_size=2048,
+            port=48857,
+            out=tmp_path / "out-engine",
+        )
+    )["argv"]
+    assert engine_plan[engine_plan.index("-ngl") + 1] == "0"
+
+    inst_plan = serve_plan.prepare(
+        SimpleNamespace(
+            model_path=model,
+            engine_path=None,
+            runtime_receipt=None,
+            installation=inst_file,
+            context_size=2048,
+            port=48857,
+            out=tmp_path / "out-inst",
+        )
+    )["argv"]
+    assert inst_plan[inst_plan.index("-ngl") + 1] == "0"
 
 
 def test_standalone_startup_uses_auto_only_for_discrete_gpus(monkeypatch):

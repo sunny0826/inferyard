@@ -74,8 +74,7 @@ final class PreviewUITests: XCTestCase {
         expectText("已结束")
         let downloadedModel = "Qwen3-0.6B-Q8_0 · Qwen3-0.6B-Q8_0.gguf"
         let downloadedModelLabel = downloadedModel + " · GGUF"
-        expectText(downloadedModel)
-        expectText("GGUF")
+        expectInstalledModelCard(title: downloadedModel, format: "GGUF")
         XCTAssertFalse(app.popUpButtons["模型"].exists, "Models must not offer an inline pair selector")
         // The sidebar benchmark entry switches to benchmarks without resetting
         // or confirming; the pair is chosen on the benchmark flow page.

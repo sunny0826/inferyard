@@ -61,20 +61,16 @@ final class EnginesRealUITests: XCTestCase {
         click("模型库")
         expectText("已安装的模型", timeout: 25)
         if enabled.contains("llama-cpp") {
-            expectText("SmolLM2-135M-Instruct-Q4_K_M.gguf", timeout: 20)
-            expectText("GGUF")
+            expectInstalledModelCard(title: "SmolLM2-135M-Instruct-Q4_K_M.gguf", format: "GGUF", timeout: 20)
         }
         if enabled.contains("mlx-lm") {
-            expectText("smollm2-mlx", timeout: 20)
-            expectText("目录模型")
+            expectInstalledModelCard(title: "smollm2-mlx", format: "目录模型", timeout: 20)
         }
         if enabled.contains("vllm") {
-            expectText("smollm2-hf", timeout: 20)
-            expectText("目录模型")
+            expectInstalledModelCard(title: "smollm2-hf", format: "目录模型", timeout: 20)
         }
         if enabled.contains("polystrata") && !polystrataModel.isEmpty {
-            expectText(polystrataModel, timeout: 20)
-            expectText("PolyStrata")
+            expectInstalledModelCard(title: polystrataModel, format: "PolyStrata 模型包", timeout: 20)
         }
 
         clickSectionSwitch("引擎", timeout: 10)
@@ -465,6 +461,15 @@ final class EnginesRealUITests: XCTestCase {
 
     private func expectText(_ value: String, timeout: TimeInterval = 10) {
         wait("Missing text: \(value)", timeout: timeout) { self.textExists(value) }
+    }
+
+    private func expectInstalledModelCard(title: String, format: String, timeout: TimeInterval = 10) {
+        let card = app.groups.matching(NSPredicate(format: "label == %@ OR title == %@", title, title)).firstMatch
+        let titleEl = card.staticTexts.matching(NSPredicate(format: "label == %@ OR value == %@", title, title)).firstMatch
+        let formatEl = card.staticTexts.matching(NSPredicate(format: "label == %@ OR value == %@", format, format)).firstMatch
+        wait("Missing installed model card: \(title) (\(format))", timeout: timeout) {
+            card.exists && titleEl.exists && formatEl.exists
+        }
     }
 
     private func expectExists(_ element: XCUIElement, timeout: TimeInterval) {
