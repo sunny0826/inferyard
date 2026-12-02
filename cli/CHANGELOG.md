@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.0.32
+
+- feat(studio): redesign model library as cards with homepage links and Remix Icons (#351)
+- docs(report): add Linux 2GB VRAM + 39GB RAM benchmark report
+- chore(i18n,docs,report): unify bilingual terminology glossary across repo
+- docs(report): add unified glossary and standardize report terminology
+- docs(report): replace colloquial jargon and insider abbreviations with plain language
+- docs(report): add NInfer MTP4 and 32K/64K long-context results to Windows report
+- docs(report): add macOS M5 Pro 64GB unified memory benchmark report
+- docs(report): add KVMem tiered KV cache and 64K long-context benchmarks
+- feat(cli): add unattended matrix run and inferyard mcp for multi-node benchmarks (#350)
+- fix(studio,cli): clarify user-facing copy, distribution labels, and add Windows benchmark report (#348)
+
 ## 0.0.31
 
 - feat(studio): rank Config Sweep by decode speed when every run reports it (#346)
