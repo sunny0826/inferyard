@@ -12,6 +12,10 @@ import (
 )
 
 func (s *viewState) unifiedReportCard(c *ui.Context, report core.UnifiedReportSummary, multiSource bool) {
+	s.unifiedReportCardWithSweep(c, report, multiSource, s.findSweepIDForUnifiedReport(report))
+}
+
+func (s *viewState) unifiedReportCardWithSweep(c *ui.Context, report core.UnifiedReportSummary, multiSource bool, sweepID string) {
 	modelHint := ""
 	if !report.Unreadable {
 		modelHint = s.modelIconHint(reportHeadingFor(c, report.ReportSummary))
@@ -37,6 +41,9 @@ func (s *viewState) unifiedReportCard(c *ui.Context, report core.UnifiedReportSu
 		modelHint,
 		exclusivity,
 		func() {
+			if sweepID != "" {
+				inlineBadge(c, tr(c, "sweep.history.badge"), stateInfo, badgeOptions{Size: sizeSM})
+			}
 			if !showSourceBadges {
 				return
 			}
@@ -52,19 +59,25 @@ func (s *viewState) unifiedReportCard(c *ui.Context, report core.UnifiedReportSu
 			}
 		},
 		func() {
+			if sweepID != "" {
+				outlineIconButton(c, remixicon.SlidersHorizontal, tr(c, "sweep.history.open_batch")).
+					AlignSelf(ui.Center).
+					Label(trf(c, "reports.list.open_batch_aria", "id", report.ReportId)).
+					OnClick(func() { s.openSweepFromReports(sweepID, "") })
+			}
 			if !report.IsRemote || !report.SourceOnline {
 				return
 			}
-			if outlineIconButton(c, remixicon.Play, tr(c, "nodes.reports.resume")).Disabled(s.busy || !report.CanResume).Clicked() {
+			if outlineIconButton(c, remixicon.Play, tr(c, "nodes.reports.resume")).AlignSelf(ui.Center).Disabled(s.busy || !report.CanResume).Clicked() {
 				s.runRemoteReport(report, "resume")
 			}
-			if outlineIconButton(c, remixicon.RotateCw, tr(c, "nodes.reports.rerun")).Disabled(s.busy || !report.CanRerun).Clicked() {
+			if outlineIconButton(c, remixicon.RotateCw, tr(c, "nodes.reports.rerun")).AlignSelf(ui.Center).Disabled(s.busy || !report.CanRerun).Clicked() {
 				s.runRemoteReport(report, "rerun")
 			}
 		},
 		footerNotice,
 		func() { s.openReport(report.ReportRef) },
-		func(runIdx int) { s.openReportAt(report.ReportRef, runIdx) },
+		func(runIdx int) { s.openReportAtRun(report.ReportRef, runIdx) },
 		expanded,
 		func() {
 			if s.expandedReportCards == nil {

@@ -160,6 +160,26 @@ func TestPreviewReportMultiRunWorkflowStaysInMemory(t *testing.T) {
 		t.Fatalf("expected 2-run batch overviewSort=speed, got %d", s.openedReport.overviewSort)
 	}
 
+	// Load Reports List & Best Config Batches scene -> filter sweep reports & open Best Config batch via UI button.
+	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.reports_batches")))
+	tt.Frame()
+	s = p.state
+	click(t, tt, l10n.TR("sweep.history.badge"))
+	tt.Frame()
+	if s.reportsUI.sourceFilter != "sweep" {
+		t.Fatalf("expected sourceFilter=sweep after clicking Config Batch filter, got %q", s.reportsUI.sourceFilter)
+	}
+	click(t, tt, l10n.TR("reports.action.view_batches"))
+	tt.Frame()
+	if s.reportsTab != reportsTabSweeps || !tt.HasText(l10n.TR("sweep.recommend.title")) {
+		t.Fatalf("expected Best Config Batches tab with recommendation strip: tab=%d texts=%v", s.reportsTab, tt.Texts())
+	}
+	click(t, tt, l10n.Tf(l10n.LanguageZhHans, "reports.sweeps.open_aria", "id", sweepShortID(s.sweeps[0].ID)))
+	tt.Frame()
+	if s.openedSweepID() != s.sweeps[0].ID {
+		t.Fatalf("expected openedSweepID=%q after clicking batch open button, got %q", s.sweeps[0].ID, s.openedSweepID())
+	}
+
 	assertPreviewHomeClean(t, home)
 }
 

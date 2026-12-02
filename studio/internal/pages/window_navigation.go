@@ -89,6 +89,10 @@ func (s *viewState) resetActivePage(resolved string) {
 	case "benchmarks":
 		s.detailID = ""
 		s.detailCaseID = ""
+		if s.sweepResult != nil {
+			s.sweepResult.returnToReports = false
+			s.sweepResult.returnReportRef = ""
+		}
 		s.closeSweep()
 		s.benchmarksTab = benchmarksTabTasks
 		s.historyFromFlow = false

@@ -68,6 +68,7 @@ var previewScenes = []struct {
 		s.reports = append([]core.ReportSummary{previewReportSummary("compare-report")}, s.reports...)
 		s.openReport("compare-report")
 	}},
+	{"preview.scene.reports_batches", previewReportsBatchesScene},
 	{"preview.scene.report_long_missing", func(s *viewState) { s.openReport("long-report") }},
 	{"preview.scene.report_svg_pelican", func(s *viewState) { s.openReport("pelican-report") }},
 	{"preview.scene.report_read_failed", func(s *viewState) { s.openReport("broken-report") }},

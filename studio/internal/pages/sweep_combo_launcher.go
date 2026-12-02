@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/icons/remixicon"
 	"inferyard/studio/internal/l10n"
 )
 
@@ -185,9 +186,17 @@ func (s *viewState) sweepModeSwitch(c *ui.Context) bool {
 		return false
 	}
 	l := s.sweepState()
-	segmentedField(c, tr(c, "sweep.mode.label"), "", &l.mode, []components.NativeSelectOption[string]{
-		{Value: sweepModeCombo, Label: tr(c, "sweep.mode.combo")},
-		{Value: sweepModeParams, Label: tr(c, "sweep.mode.params")},
+	t := tokens(c)
+	ui.Row(c.Key("sweep-mode-bar")).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Stack).Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+			ui.Text(c, tr(c, "sweep.mode.label")).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).SingleLine()
+			segmentedControl(c, tr(c, "sweep.mode.label"), &l.mode, []components.NativeSelectOption[string]{
+				{Value: sweepModeCombo, Label: tr(c, "sweep.mode.combo")},
+				{Value: sweepModeParams, Label: tr(c, "sweep.mode.params")},
+			})
+		})
+		ui.Box(c).Grow(1)
+		s.renderSweepBundlePill(c)
 	})
 	if l.mode != sweepModeCombo {
 		return false
@@ -201,40 +210,99 @@ func (s *viewState) sweepComboSelection(c *ui.Context) {
 	cl := &l.combo
 	cl.init()
 	t := tokens(c)
-	applyMaterial(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
-		Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
-		ui.Text(c, trf(c, "sweep.bundle.summary", "bundle", core.SweepBundle)).
-			FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary)
-	})
-	s.reasoningModeView(c)
 	engines := s.sweepComboEngineAssets()
-	ui.Field(c, tr(c, "sweep.combo.engines"), func() {
-		ui.Row(c.Key("sweep-combo-engines")).FillWidth().Wrap().Gap(t.Density.Row).Children(func() {
-			for _, eng := range engines {
-				checked := cl.engines[eng.Name]
-				components.Checkbox(c, &checked, computeBackendChoiceLabel(eng.Name, s.engineComputeBackend(eng)))
-				cl.engines[eng.Name] = checked
-			}
+	models := s.sweepComboModelAssets()
+
+	pickedEngines := 0
+	for _, eng := range engines {
+		if cl.engines[eng.Name] {
+			pickedEngines++
+		}
+	}
+	pickedModels := 0
+	for _, m := range models {
+		if cl.models[m.Name] {
+			pickedModels++
+		}
+	}
+
+	pickCols := 2
+	if compactLayout(c) {
+		pickCols = 1
+	}
+	ui.Grid(c.Key("sweep-combo-pick-grid")).FillWidth().Columns(pickCols).Gap(t.Density.Stack).Children(func() {
+		ui.Column(c.Key("sweep-combo-engines")).FillWidth().MinWidth(0).
+			Radius(t.Radius.Inset).Background(t.Color.Sunken.Alpha(.45)).Border(1, t.Color.BorderSubtle).Clip().Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
+				Padding(t.Density.Row, t.Density.Stack).Background(t.Color.Surface.Alpha(.65)).Children(func() {
+				components.Icon(c, remixicon.Server).Size(14, 14).TextColor(t.Color.FgSecondary).Shrink(0)
+				ui.Text(c, tr(c, "sweep.combo.engines")).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
+				inlineBadge(c, fmt.Sprintf("%d / %d", pickedEngines, len(engines)), stateNeutral, badgeOptions{Size: sizeSM, Style: badgeSoft})
+			})
+			ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
+			components.ScrollView(c, components.ScrollViewOptions{}).FillWidth().MaxHeight(196).Children(func() {
+				ui.Column(c).FillWidth().Gap(t.Density.Tight).Padding(t.Density.Row).Children(func() {
+					for _, eng := range engines {
+						checked := cl.engines[eng.Name]
+						backend := s.engineComputeBackend(eng)
+						a11y := computeBackendChoiceLabel(eng.Name, backend)
+						engCopy := eng
+						sweepAssetCheckRow(c, "combo-eng-"+engCopy.Name, a11y, engCopy.Name, &checked,
+							func() { engineIconBox(c, s.engineIconHint(engCopy.Name), 22, t.Radius.SM) },
+							func() { computeBackendBadge(c, backend) },
+						)
+						cl.engines[eng.Name] = checked
+					}
+				})
+			})
+		})
+
+		ui.Column(c.Key("sweep-combo-models")).FillWidth().MinWidth(0).
+			Radius(t.Radius.Inset).Background(t.Color.Sunken.Alpha(.45)).Border(1, t.Color.BorderSubtle).Clip().Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
+				Padding(t.Density.Row, t.Density.Stack).Background(t.Color.Surface.Alpha(.65)).Children(func() {
+				components.Icon(c, remixicon.Box).Size(14, 14).TextColor(t.Color.FgSecondary).Shrink(0)
+				ui.Text(c, tr(c, "sweep.combo.models")).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
+				inlineBadge(c, fmt.Sprintf("%d / %d", pickedModels, len(models)), stateNeutral, badgeOptions{Size: sizeSM, Style: badgeSoft})
+			})
+			ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
+			components.ScrollView(c, components.ScrollViewOptions{}).FillWidth().MaxHeight(196).Children(func() {
+				ui.Column(c).FillWidth().Gap(t.Density.Tight).Padding(t.Density.Row).Children(func() {
+					for _, m := range models {
+						checked := cl.models[m.Name]
+						mCopy := m
+						fmtTag := core.ModelFormatLabel(mCopy.Format)
+						sweepAssetCheckRow(c, "combo-mdl-"+mCopy.Name, modelLabel(mCopy), mCopy.Name, &checked,
+							func() { modelIconBox(c, s.modelIconHint(mCopy.Name), 22, t.Radius.SM) },
+							func() {
+								if fmtTag != "" {
+									inlineBadge(c, fmtTag, stateNeutral, badgeOptions{Size: sizeSM, Style: badgeOutline})
+								}
+							},
+						)
+						cl.models[m.Name] = checked
+					}
+				})
+			})
 		})
 	})
-	ui.Field(c, tr(c, "sweep.combo.models"), func() {
-		ui.Row(c.Key("sweep-combo-models")).FillWidth().Wrap().Gap(t.Density.Row).Children(func() {
-			for _, m := range s.sweepComboModelAssets() {
-				checked := cl.models[m.Name]
-				components.Checkbox(c, &checked, modelLabel(m))
-				cl.models[m.Name] = checked
-			}
-		})
-	})
+
 	cols := 3
 	if compactLayout(c) {
 		cols = 1
 	}
-	ui.Grid(c).FillWidth().Columns(cols).Gap(t.Density.Stack).Children(func() {
-		monoField(c, tr(c, "sweep.combo.context"), "", strconv.Itoa(core.SweepDefaultComboContext), "", &cl.context)
-		monoField(c, tr(c, "sweep.combo.promote_k"), "", strconv.Itoa(core.SweepDefaultPromoteK), "", &cl.promoteK)
-		monoField(c, tr(c, "sweep.speed_floor.label"), "", "20", "", &l.speedFloor)
+	ui.Column(c.Key("sweep-combo-round1-settings")).FillWidth().
+		Radius(t.Radius.Inset).Background(t.Color.Sunken.Alpha(.45)).Border(1, t.Color.BorderSubtle).
+		Padding(t.Density.Stack).Gap(t.Density.Stack).Children(func() {
+		ui.Grid(c).FillWidth().Columns(cols).Gap(t.Density.Stack).Children(func() {
+			monoField(c, tr(c, "sweep.combo.context"), "", strconv.Itoa(core.SweepDefaultComboContext), "", &cl.context)
+			monoField(c, tr(c, "sweep.combo.promote_k"), "", strconv.Itoa(core.SweepDefaultPromoteK), "", &cl.promoteK)
+			monoField(c, tr(c, "sweep.speed_floor.label"), "", "20", "", &l.speedFloor)
+		})
+		ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
+		s.reasoningModeView(c)
 	})
+
 	var families []string
 	for _, eng := range engines {
 		if cl.engines[eng.Name] && !slices.Contains(families, eng.Family) && len(core.SweepAxesForFamily(eng.Family)) > 0 {
@@ -242,10 +310,19 @@ func (s *viewState) sweepComboSelection(c *ui.Context) {
 		}
 	}
 	for _, family := range families {
-		section(c, trf(c, "sweep.combo.round2_family", "family", sweepFamilyLabel(family)), func() {
-			values, custom := cl.familyState(family)
-			renderSweepAxisFields(c, "combo-"+family+"-", family, values, custom, core.ModelAsset{}, false)
-		})
+		fam := family
+		values, custom := cl.familyState(fam)
+		renderSweepAxisSection(
+			c,
+			"combo-"+fam+"-",
+			trf(c, "sweep.combo.round2_family", "family", sweepFamilyLabel(fam)),
+			func() { engineIconBox(c, fam, 20, t.Radius.SM) },
+			fam,
+			values,
+			custom,
+			core.ModelAsset{},
+			false,
+		)
 	}
 	s.refreshSweepComboPlan()
 	s.sweepComboPreview(c)
@@ -266,24 +343,34 @@ func (s *viewState) sweepComboPreview(c *ui.Context) {
 	}
 	summary := trf(c, "sweep.combo.preview.summary", "total", len(cl.plan.Items), "pending", pending,
 		"excluded", len(cl.plan.Items)-pending, "round2", cl.plan.Round2Max)
-	ui.Text(c, summary).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
-	applyMaterial(c, ui.Column(c.Key("sweep-combo-preview")).FillWidth().Gap(t.Density.Tight).Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
-		for _, it := range cl.plan.Items {
-			detail := ""
-			if it.Status == core.SweepItemExcluded {
-				detail = sweepExcludeLabel(it.Reason)
-				if it.EstimatedGB != nil && it.AvailableGB != nil {
-					est, avail := formatSweepMemoryPair(*it.EstimatedGB, *it.AvailableGB)
-					detail += " · " + trf(c, "sweep.preview.memory", "estimated", est, "available", avail)
-				}
+	renderSweepPlanPreview(c, "sweep-combo-preview", summary, len(cl.plan.Items), func(i int) {
+		it := cl.plan.Items[i]
+		excluded := it.Status == core.SweepItemExcluded
+		detail := ""
+		if excluded {
+			detail = sweepExcludeLabelFor(c, it.Reason)
+			if it.EstimatedGB != nil && it.AvailableGB != nil {
+				est, avail := formatSweepMemoryPair(*it.EstimatedGB, *it.AvailableGB)
+				detail += " · " + trf(c, "sweep.preview.memory", "estimated", est, "available", avail)
 			}
-			ui.Row(c.Key(fmt.Sprintf("sweep-combo-row-%d", it.Index))).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-				ui.Text(c, it.Request.Engine+" · "+it.Request.Model).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
-				if detail != "" {
-					inlineBadge(c, detail, stateNeutral, badgeOptions{Size: sizeSM, Style: badgeOutline})
-				}
-			})
 		}
+		textColor := t.Color.FgPrimary
+		if excluded {
+			textColor = t.Color.FgTertiary
+		}
+		ui.Row(c.Key(fmt.Sprintf("sweep-combo-row-%d", it.Index))).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
+			Padding(t.Density.Tight, t.Density.Row).Radius(t.Radius.SM).Children(func() {
+			ui.Box(c).Width(28).Shrink(0).Children(func() {
+				ui.Text(c, fmt.Sprintf("#%d", it.Index+1)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgTertiary).SingleLine()
+			})
+			engineIconBox(c, s.engineIconHint(it.Request.Engine), 18, t.Radius.SM)
+			ui.Text(c, it.Request.Engine+" · "+it.Request.Model).FontSize(t.Type.Caption).TextColor(textColor).Grow(1).MinWidth(0)
+			if excluded {
+				inlineBadge(c, detail, stateNeutral, badgeOptions{Size: sizeSM, Style: badgeOutline})
+			} else {
+				inlineBadge(c, tr(c, "sweep.item.status.pending"), stateActive, badgeOptions{Size: sizeSM, Style: badgeDot})
+			}
+		})
 	})
 }
 

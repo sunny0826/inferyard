@@ -240,6 +240,7 @@ type viewState struct {
 	benchmarksTab                                                                                           int
 	historyFromFlow                                                                                         bool
 	reportsTab                                                                                              int
+	reportsUI                                                                                               reportsListUIState
 	refreshMu                                                                                               sync.Mutex
 	bgRefresh                                                                                               bgRefreshCache
 	detailMu                                                                                                sync.Mutex

@@ -79,7 +79,7 @@ func TestPreviewSweepScenesRenderAndStayInMemory(t *testing.T) {
 		it := rec.Items[i]
 		click(t, tt, fmt.Sprintf("#%d", it.Index+1))
 		tt.Frame()
-		click(t, tt, l10n.TR("sweep.action.view_report"))
+		click(t, tt, fmt.Sprintf("%s · #%d", l10n.TR("sweep.action.view_report"), it.Index+1))
 		tt.Frame()
 		if s.selected != "reports" || s.openedReport == nil || s.openedReport.index == nil || len(s.openedReport.index.Runs) != 1 {
 			t.Fatalf("item %d View Report button failed", i)
@@ -94,8 +94,6 @@ func TestPreviewSweepScenesRenderAndStayInMemory(t *testing.T) {
 	if !strings.Contains(cmdStr, "--n-gpu-layers -1") || !strings.Contains(cmdStr, "--threads 8") {
 		t.Fatalf("preview command missing base GPU/threads flags: %q", cmdStr)
 	}
-	click(t, tt, "#1")
-	tt.Frame()
 	click(t, tt, l10n.TR("sweep.action.save_preset"))
 	tt.Frame()
 	click(t, tt, l10n.TR("sweep.preset.save_button"))

@@ -35,23 +35,25 @@ type (
 	ReportOutputBlockIntervals = inferyard.StudioOutputBlockIntervals
 )
 
-func BuildReportListRun(run ReportRun) ReportListRun {
+func ReportListRunFromStudioRun(run ReportRun) ReportListRun {
 	var outputTPS, decodeTPS *float64
 	if tp := run.Dashboard.Throughput; tp != nil {
 		outputTPS = cloneValPtr(tp.OutputTokensPerSecond)
 		decodeTPS = cloneValPtr(tp.DecodeTokensPerSecond)
 	}
 	return ReportListRun{
-		RunID:         run.Source.RunID,
-		Model:         run.Model,
-		BundleLabel:   run.Facets.BundleLabel,
-		Backend:       run.Profile.Engine.Backend,
-		Engine:        ReportEngineDisplay(run.Profile.Engine),
-		ContextSize:   cloneValPtr(run.ContextSize),
-		ThroughputTPS: outputTPS,
-		DecodeTPS:     decodeTPS,
-		Title:         cloneValPtr(run.Profile.Title),
-		Quality:       run.Dashboard.Quality,
+		RunID:        run.Source.RunID,
+		Model:        run.Model,
+		Engine:       ReportEngineDisplay(run.Profile.Engine),
+		BundleLabel:  run.Facets.BundleLabel,
+		Backend:      run.Profile.Engine.Backend,
+		ContextSize:  cloneValPtr(run.ContextSize),
+		Title:        cloneValPtr(run.Profile.Title),
+		Quality:      run.Dashboard.Quality,
+		DecodeTPS:    decodeTPS,
+		OutputTPS:    outputTPS,
+		LatencyP50MS: cloneValPtr(run.Dashboard.Latency.P50),
+		PeakRSSBytes: cloneValPtr(run.Dashboard.SampledPeakRSSBytes),
 	}
 }
 
@@ -74,7 +76,7 @@ func (s *Service) reportSummary(path string) (ReportSummary, error) {
 		return r, e
 	}
 	for _, run := range report.Runs {
-		r.RunSummaries = append(r.RunSummaries, BuildReportListRun(run))
+		r.RunSummaries = append(r.RunSummaries, ReportListRunFromStudioRun(run))
 		r.RunIds = append(r.RunIds, run.Source.RunID)
 		var p *string
 		if run.Source.Path != "" {

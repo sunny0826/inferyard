@@ -116,7 +116,7 @@ func (s *Service) remoteSummary(meta RemoteReportImportMeta, report ReportIndex,
 		RunIds:     append([]string(nil), meta.RemoteRunIDs...), RunPaths: make([]*string, len(report.Runs)),
 	}
 	for _, run := range report.Runs {
-		summary.RunSummaries = append(summary.RunSummaries, BuildReportListRun(run))
+		summary.RunSummaries = append(summary.RunSummaries, ReportListRunFromStudioRun(run))
 	}
 	online := false
 	nodeName := meta.NodeName

@@ -221,6 +221,7 @@ func (r *reportViewState) releaseSVGStage() {
 }
 
 func (s *viewState) closeOpenedReport() {
+	s.reportReturnSweepID = ""
 	if s.openedReport != nil {
 		s.openedReport.releaseSVGStage()
 		s.openedReport = nil

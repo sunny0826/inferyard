@@ -1,6 +1,8 @@
 package pages
 
 import (
+	"cmp"
+	"path/filepath"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -48,12 +50,29 @@ type sweepRunLookup struct {
 	byRunID      sweepUniqueIndex
 	byTaskID     sweepUniqueIndex
 	byReportPath sweepUniqueIndex
+	byReportID   sweepUniqueIndex
+}
+
+func normalizeReportLookupKey(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	if strings.HasPrefix(trimmed, "remote://") {
+		return trimmed
+	}
+	return cleanMatchPath(trimmed)
 }
 
 func (s *viewState) buildSweepRunLookup() sweepRunLookup {
+	return s.buildSweepRunLookupForNode(s.activeNodeID())
+}
+
+func (s *viewState) buildSweepRunLookupForNode(nodeID string) sweepRunLookup {
+	targetNode := cmp.Or(strings.TrimSpace(nodeID), core.LocalNodeID)
 	lookup := sweepRunLookup{partial: s.sweepsPartial || s.sweepsError != nil}
 	for _, rec := range s.sweeps {
-		if rec.ID == "" || !s.sweepOnActiveNode(rec) {
+		if rec.ID == "" || cmp.Or(strings.TrimSpace(rec.NodeID), core.LocalNodeID) != targetNode {
 			continue
 		}
 		for _, it := range rec.Items {
@@ -69,7 +88,13 @@ func (s *viewState) buildSweepRunLookup() sweepRunLookup {
 			for _, tid := range it.PriorTaskIDs {
 				lookup.byTaskID.add(strings.TrimSpace(tid), rec.ID)
 			}
-			lookup.byReportPath.add(cleanMatchPath(it.ReportPath), rec.ID)
+			repKey := normalizeReportLookupKey(it.ReportPath)
+			lookup.byReportPath.add(repKey, rec.ID)
+			if repKey != "" && !strings.HasPrefix(repKey, "remote://") {
+				if base := filepath.Base(repKey); base != "" && base != "." && base != "/" {
+					lookup.byReportID.add(base, rec.ID)
+				}
+			}
 		}
 	}
 	return lookup
@@ -109,8 +134,13 @@ func (l sweepRunLookup) sweepIDForTask(task core.RunTask) string {
 func (l sweepRunLookup) sweepIDForReport(rep core.ReportSummary) string {
 	runCount := max(len(rep.RunIds), len(rep.RunPaths), len(rep.RunSummaries))
 	if runCount <= 1 {
-		if id := l.byReportPath.get(cleanMatchPath(rep.Path)); id != "" {
+		if id := l.byReportPath.get(normalizeReportLookupKey(rep.Path)); id != "" {
 			return id
+		}
+		if !l.partial {
+			if id := l.byReportID.get(strings.TrimSpace(rep.ReportId)); id != "" {
+				return id
+			}
 		}
 	}
 	if runCount == 0 {
@@ -140,8 +170,26 @@ func (l sweepRunLookup) sweepIDForReport(rep core.ReportSummary) string {
 }
 
 func (l sweepRunLookup) sweepIDForUnifiedReport(urep core.UnifiedReportSummary) string {
-	if id := l.byReportPath.get(cleanMatchPath(urep.ReportRef)); id != "" {
+	if id := l.byReportPath.get(normalizeReportLookupKey(urep.ReportRef)); id != "" {
 		return id
+	}
+	if urep.IsRemote && len(urep.RemoteRunPaths) > 0 {
+		rep := urep.ReportSummary
+		hasPath := false
+		for _, rp := range rep.RunPaths {
+			if strings.TrimSpace(emptyText(rp)) != "" {
+				hasPath = true
+				break
+			}
+		}
+		if !hasPath {
+			rep.RunPaths = make([]*string, len(urep.RemoteRunPaths))
+			for i := range urep.RemoteRunPaths {
+				p := urep.RemoteRunPaths[i]
+				rep.RunPaths[i] = &p
+			}
+			return l.sweepIDForReport(rep)
+		}
 	}
 	return l.sweepIDForReport(urep.ReportSummary)
 }
@@ -199,13 +247,21 @@ func (s *viewState) findSweepIDForReport(rep core.ReportSummary) string {
 	return s.buildSweepRunLookup().sweepIDForReport(rep)
 }
 
+func (s *viewState) findSweepIDForUnifiedReport(urep core.UnifiedReportSummary) string {
+	return s.buildSweepRunLookupForNode(urep.NodeID).sweepIDForUnifiedReport(urep)
+}
+
 func (s *viewState) openSweepFromHistory(sweepID string, returnToHistory bool) {
 	if strings.TrimSpace(sweepID) == "" {
 		return
 	}
 	s.historyDetailPath = ""
 	s.openSweep(sweepID)
-	s.sweepResultUI().returnToHistory = returnToHistory
+	r := s.sweepResultUI()
+	r.returnToHistory = returnToHistory
+	r.returnToReports = false
+	r.returnReportRef = ""
+	r.returnReportRun = 0
 }
 
 func sweepHistoryBadgeClicked(c *ui.Context, key string) bool {

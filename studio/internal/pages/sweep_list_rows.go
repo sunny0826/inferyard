@@ -64,8 +64,8 @@ func (s *viewState) renderSweepListRowWithTask(c *ui.Context, rec core.SweepReco
 	total := len(rec.Items)
 	finished := done + failed + excluded + skipped
 	recCopy := rec
-	title := sweepRecordTitle(rec)
-	sub := trf(c, "sweep.list.subtitle", "done", done, "total", total, "elapsed", sweepElapsedText(rec, time.Now))
+	title := sweepRecordTitleFor(c, rec)
+	sub := trf(c, "sweep.list.subtitle", "done", done, "total", total, "elapsed", sweepElapsedTextFor(contextLocale(c), rec, time.Now))
 	multiEngineCombo := recCopy.IsCombo() && len(recCopy.Combo.Engines) > 1
 	singleEngine := strings.TrimSpace(recCopy.Base.Engine)
 	if singleEngine == "" && recCopy.IsCombo() && len(recCopy.Combo.Engines) == 1 {
@@ -96,7 +96,7 @@ func (s *viewState) renderSweepListRowWithTask(c *ui.Context, rec core.SweepReco
 						computeBackendBadge(c, s.engineComputeBackendByName(singleEngine))
 					}
 					inlineBadge(c, tr(c, "sweep.tab"), stateNeutral, badgeOptions{Size: sizeSM, Style: badgeOutline})
-					inlineBadge(c, sweepStateLabel(recCopy.State), sweepStateKind(recCopy.State), badgeOptions{Size: sizeSM, Style: badgeDot})
+					inlineBadge(c, sweepStateLabelFor(c, recCopy.State), sweepStateKind(recCopy.State), badgeOptions{Size: sizeSM, Style: badgeDot})
 					if recCopy.State == core.SweepStateInterrupted && !s.sweepContinueBlocked(recCopy) {
 						if outlineIconButton(c, remixicon.Play, tr(c, "sweep.action.continue")).Disabled(s.busy || s.activeSweepID() != "").Clicked() {
 							s.continueSweep(recCopy.ID, false)
@@ -166,7 +166,7 @@ func (s *viewState) renderSweepActiveTrialStrip(c *ui.Context, rec core.SweepRec
 		itemParts = append(itemParts, engine)
 	}
 	if item != nil && len(item.Values) > 0 {
-		if params := sweepItemParamSummary(rec, *item); params != "" {
+		if params := sweepItemParamSummaryFor(c, rec, *item); params != "" {
 			itemParts = append(itemParts, params)
 		}
 	}
@@ -333,6 +333,10 @@ func preserveSweepQualityBackfill(next *core.SweepRecord, prev core.SweepRecord)
 }
 
 func sweepHardwareSummary(hw core.SweepHardware) string {
+	return sweepHardwareSummaryFor(l10n.CurrentLocale(), hw)
+}
+
+func sweepHardwareSummaryFor(loc string, hw core.SweepHardware) string {
 	var parts []string
 	if obj, err := parseDeviceSnapshot(hw.Hardware); err == nil && len(obj) > 0 {
 		if nested := obj.object("hardware"); len(nested) > 0 {
@@ -357,21 +361,21 @@ func sweepHardwareSummary(hw core.SweepHardware) string {
 			case name != "":
 				parts = append(parts, name)
 			case vram != "":
-				parts = append(parts, l10n.TRf("sweep.hw.vram", "gib", vram))
+				parts = append(parts, l10n.Tf(loc, "sweep.hw.vram", "gib", vram))
 			}
 		}
 		if mem, ok := sweepDeviceBytes(obj["memory_total_bytes"]); ok && mem > 0 {
-			parts = append(parts, l10n.TRf("sweep.hw.ram", "gib", formatGiB(mem)))
+			parts = append(parts, l10n.Tf(loc, "sweep.hw.ram", "gib", formatGiB(mem)))
 		}
 		if obj.flag("apple_silicon") {
-			parts = append(parts, l10n.TR("sweep.hw.apple_silicon"))
+			parts = append(parts, l10n.T(loc, "sweep.hw.apple_silicon"))
 		}
 	}
 	if hw.OS != "" || hw.Arch != "" {
 		parts = append(parts, strings.Trim(hw.OS+"/"+hw.Arch, "/"))
 	}
 	if v := strings.TrimSpace(hw.EngineVersion); v != "" {
-		parts = append(parts, l10n.TRf("sweep.hw.engine_version", "version", v))
+		parts = append(parts, l10n.Tf(loc, "sweep.hw.engine_version", "version", v))
 	}
 	for _, name := range slices.Sorted(maps.Keys(hw.EngineVersions)) {
 		if v := strings.TrimSpace(hw.EngineVersions[name]); v != "" {
@@ -419,6 +423,10 @@ func sweepProgressCounts(rec core.SweepRecord) (done, failed, excluded, skipped,
 
 // sweepElapsedText includes final service teardown by taking the latest of rec.UpdatedAt and item FinishedAt.
 func sweepElapsedText(rec core.SweepRecord, nowFn func() time.Time) string {
+	return sweepElapsedTextFor(l10n.CurrentLocale(), rec, nowFn)
+}
+
+func sweepElapsedTextFor(loc string, rec core.SweepRecord, nowFn func() time.Time) string {
 	start, err := time.Parse(time.RFC3339Nano, rec.CreatedAt)
 	if err != nil {
 		return "—"
@@ -439,7 +447,7 @@ func sweepElapsedText(rec core.SweepRecord, nowFn func() time.Time) string {
 	if end.Before(start) || end.IsZero() {
 		return "—"
 	}
-	return formatDuration(end.Sub(start))
+	return formatDurationFor(loc, end.Sub(start))
 }
 
 func formatSweepPassRate(m *core.ReportCompareMetrics) string {
@@ -462,12 +470,17 @@ func formatSweepSpeed(m *core.ReportCompareMetrics, metric string) string {
 	return reportDecimal(*v) + " tok/s"
 }
 
-// sweepSpeedTitle labels the speed column with the metric the batch ranks by.
-func sweepSpeedTitle(metric string) string {
+// sweepSpeedTitleFor labels the speed column with the metric the batch ranks by.
+func sweepSpeedTitleFor(c *ui.Context, metric string) string {
+	loc := contextLocale(c)
 	if metric == core.SweepSpeedDecode {
-		return l10n.TR("sweep.table.col.decode")
+		return l10n.T(loc, "sweep.table.col.decode")
 	}
-	return l10n.TR("sweep.table.col.throughput")
+	return l10n.T(loc, "sweep.table.col.throughput")
+}
+
+func sweepSpeedTitle(metric string) string {
+	return sweepSpeedTitleFor(nil, metric)
 }
 
 func formatSweepPeakMemory(m *core.ReportCompareMetrics) string {

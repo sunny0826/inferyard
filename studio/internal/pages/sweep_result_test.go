@@ -9,6 +9,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/l10n"
 )
 
 func sweepResultFixture() core.SweepRecord {
@@ -275,4 +276,65 @@ func TestSweepResultNavigationTableAndReadOnlyOfflineAccess(t *testing.T) {
 	// Read-only fallback under environmentMissing renders saved batches and errors cleanly.
 	s.sweepsError = core.Err("io_error")
 	ttOffline.Frame()
+}
+
+func TestSweepViewsSupportResponsiveColumnsAndLiveLocaleSwitch(t *testing.T) {
+	s := sweepLauncherState()
+	rec := sweepResultFixture()
+	rec.State = core.SweepStateRunning
+	rec.Recommendation = nil
+	s.sweeps = []core.SweepRecord{rec}
+	s.openSweep(rec.ID)
+
+	// Flexible axis columns leave Width == 0 with positive MinWidth so metric columns never clip.
+	cols := sweepTableColumns(rec)
+	for i := 1; i <= len(rec.Axes); i++ {
+		if cols[i].Width != 0 || cols[i].MinWidth <= 0 {
+			t.Fatalf("axis column %d should be flexible (Width=0, MinWidth>0), got %+v", i, cols[i])
+		}
+	}
+
+	// Single Tester switches live between English and Simplified Chinese without rebuilding state.
+	ttRes := ui.NewTester(func(c *ui.Context) { s.sweepResultView(c) }, 1024, 960)
+	for _, loc := range []string{l10n.LanguageEn, l10n.LanguageZhHans} {
+		ttRes.SetLocale(loc)
+		ttRes.Frame()
+		if !ttRes.HasText(l10n.T(loc, "sweep.kpi.progress")) || !ttRes.HasText(l10n.T(loc, "sweep.table.col.peak_memory")) {
+			t.Fatalf("locale %s result view missing localized KPI or peak memory table header", loc)
+		}
+	}
+
+	ttCfg := ui.NewTester(func(c *ui.Context) {
+		s.sweepModeSwitch(c)
+		s.sweepSelection(c)
+	}, 1024, 960)
+	for _, loc := range []string{l10n.LanguageEn, l10n.LanguageZhHans} {
+		ttCfg.SetLocale(loc)
+		ttCfg.Frame()
+		if !ttCfg.HasText(l10n.T(loc, "sweep.section.axes")) {
+			t.Fatalf("locale %s launcher missing localized axes section", loc)
+		}
+	}
+
+	// focusSweepItem schedules a one-shot scroll/focus reveal and focuses preset input when saving.
+	doneRec := sweepResultFixture()
+	reco := core.RecommendSweep(doneRec.Items, doneRec.SpeedFloorTPS)
+	doneRec.Recommendation = &reco
+	s.sweeps = []core.SweepRecord{doneRec}
+	s.openSweep(doneRec.ID)
+	ttFocus := ui.NewTester(func(c *ui.Context) {
+		ui.Scroll(c).Fill().Children(func() { s.sweepResultView(c) })
+	}, 1024, 480)
+	ttFocus.Frame()
+	s.focusSweepItem(doneRec, doneRec.Items[0], true)
+	if s.sweepResultUI().revealItemIndex != 0 {
+		t.Fatalf("expected revealItemIndex = 0 before frame, got %d", s.sweepResultUI().revealItemIndex)
+	}
+	ttFocus.Frame()
+	if s.sweepResultUI().revealItemIndex != -1 {
+		t.Fatalf("expected revealItemIndex reset to -1 after frame, got %d", s.sweepResultUI().revealItemIndex)
+	}
+	if !ttFocus.Focused(l10n.TR("sweep.preset.name_label")) {
+		t.Fatal("focusSweepItem(..., true) did not focus preset name input")
+	}
 }

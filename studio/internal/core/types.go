@@ -259,16 +259,18 @@ type RunTaskDetail struct {
 }
 
 type ReportListRun struct {
-	RunID         string   `json:"run_id"`
-	Model         string   `json:"model"`
-	BundleLabel   string   `json:"bundle_label"`
-	Backend       string   `json:"backend,omitempty"`
-	Engine        string   `json:"engine,omitempty"`
-	ContextSize   *int64   `json:"context_size,omitempty"`
-	ThroughputTPS *float64 `json:"throughput_tps,omitempty"`
-	DecodeTPS     *float64 `json:"decode_tps,omitempty"`
-	Title         *string  `json:"title"`
-	Quality       ReportQuality
+	RunID        string   `json:"run_id"`
+	Model        string   `json:"model"`
+	Engine       string   `json:"engine,omitempty"`
+	BundleLabel  string   `json:"bundle_label"`
+	Backend      string   `json:"backend,omitempty"`
+	ContextSize  *int64   `json:"context_size,omitempty"`
+	Title        *string  `json:"title"`
+	Quality      ReportQuality
+	DecodeTPS    *float64 `json:"decode_tps,omitempty"`
+	OutputTPS    *float64 `json:"output_tps,omitempty"`
+	LatencyP50MS *float64 `json:"latency_p50_ms,omitempty"`
+	PeakRSSBytes *float64 `json:"peak_rss_bytes,omitempty"`
 }
 
 type ReportSummary struct {

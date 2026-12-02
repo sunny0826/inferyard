@@ -286,13 +286,13 @@ func (s *viewState) sweepResultPageHeader(c *ui.Context) pageHeaderSpec {
 		return pageHeaderSpec{title: tr(c, "sweep.tab")}
 	}
 	return pageHeaderSpec{
-		title: sweepRecordTitle(rec),
+		title: sweepRecordTitleFor(c, rec),
 		badges: func() {
 			inlineBadge(c, tr(c, "sweep.tab"), stateNeutral, badgeOptions{Size: sizeSM, Style: badgeOutline})
 			if node, ok := s.findNode(rec.NodeID); ok && rec.NodeID != core.LocalNodeID {
 				inlineBadge(c, s.nodeName(c, node), stateNeutral, badgeOptions{Size: sizeSM})
 			}
-			inlineBadge(c, sweepStateLabel(rec.State), sweepStateKind(rec.State), badgeOptions{Size: sizeSM, Style: badgeDot})
+			inlineBadge(c, sweepStateLabelFor(c, rec.State), sweepStateKind(rec.State), badgeOptions{Size: sizeSM, Style: badgeDot})
 			if r.staleIDs[rec.ID] {
 				inlineBadge(c, tr(c, "sweep.result.stale"), stateWarning, badgeOptions{Size: sizeSM})
 			}
@@ -341,11 +341,25 @@ func (s *viewState) reportsPageHeader(c *ui.Context) pageHeaderSpec {
 		if !report.loading && report.failure == nil && len(report.index.Runs) > 0 {
 			title = reportModel(report.index.Runs[report.run])
 		}
-		return pageHeaderSpec{title: title}
+		sweepID := s.findSweepIDForOpenedReport()
+		spec := pageHeaderSpec{title: title}
+		if sweepID != "" {
+			ref := report.reference
+			spec.actions = func() {
+				headerOutlineIconButton(c, remixicon.SlidersHorizontal, tr(c, "sweep.history.open_batch")).
+					OnClick(func() { s.openSweepFromReports(sweepID, ref) })
+			}
+		}
+		return spec
 	}
 	spec := pageHeaderSpec{title: tr(c, "reports.title")}
-	if s.reportsTab != reportsTabSpeed {
+	switch s.reportsTab {
+	case reportsTabList:
 		spec.actions = func() {
+			if len(s.sweeps) > 0 {
+				headerOutlineIconButton(c, remixicon.SlidersHorizontal, tr(c, "reports.action.view_batches")).
+					OnClick(func() { s.reportsTab = reportsTabSweeps })
+			}
 			headerOutlineIconButton(c, remixicon.Layers, tr(c, "nodes.compare.action")).
 				Disabled(len(s.reportSummaries()) < 2).
 				OnClick(s.openReportComparePicker)
@@ -354,6 +368,35 @@ func (s *viewState) reportsPageHeader(c *ui.Context) pageHeaderSpec {
 					s.reportDialogOpen = true
 					s.reportDiscardConfirm = false
 				})
+		}
+	case reportsTabSweeps:
+		spec.actions = func() {
+			headerRefreshIconButton(c, tr(c, "dashboard.history.refresh"), s.refreshing).
+				Disabled(s.busy).
+				OnClick(s.refreshAction)
+			label := tr(c, "sweep.action.start")
+			if s.remoteView() {
+				node := s.activeNode()
+				if node.Online && !s.busy {
+					headerPrimaryIconButton(c, remixicon.Plus, label).OnClick(s.openNewSweepBenchmark)
+				} else {
+					tip := tr(c, "nodes.remote.offline")
+					if node.Online {
+						tip = tr(c, "models.action.blocked.busy")
+					}
+					iconButtonWithTooltip(c, tip, func() ui.Element {
+						return headerPrimaryIconButton(c, remixicon.Plus, "").Label(label).Disabled(true)
+					})
+				}
+				return
+			}
+			if hint := s.newTaskEntryHintFor(contextLocale(c)); hint == "" {
+				headerPrimaryIconButton(c, remixicon.Plus, label).OnClick(s.openNewSweepBenchmark)
+			} else {
+				iconButtonWithTooltip(c, hint, func() ui.Element {
+					return headerPrimaryIconButton(c, remixicon.Plus, "").Label(label).Disabled(true)
+				})
+			}
 		}
 	}
 	return spec

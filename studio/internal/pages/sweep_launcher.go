@@ -12,7 +12,7 @@ import (
 	"inferyard/studio/internal/l10n"
 )
 
-// sweepSelection renders the launcher when the "best config" tab is active.
+// sweepSelection renders the launcher when the "best config" tab is active in tune-parameters mode.
 func (s *viewState) sweepSelection(c *ui.Context) bool {
 	if s.speed == nil || !s.speed.sweep || s.sweepState().mode == sweepModeCombo {
 		return false
@@ -25,84 +25,66 @@ func (s *viewState) sweepSelection(c *ui.Context) bool {
 		noticeBanner(c, noticeBannerOptions{Kind: stateWarning, Size: bannerCompact, Message: tr(c, "sweep.block.engine_unsupported")})
 		return true
 	}
-	applyMaterial(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
-		Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
-		components.Icon(c, remixicon.SlidersHorizontal).Size(14, 14).TextColor(t.Color.FgSecondary)
-		ui.Text(c, trf(c, "sweep.bundle.summary", "bundle", core.SweepBundle)).
-			FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary)
-	})
-	s.reasoningModeView(c)
 
-	presetOpts := []components.NativeSelectOption[string]{{Value: "", Label: tr(c, "sweep.base.default")}}
-	for _, p := range s.lookupServicePresets(s.model, s.engine) {
-		if name := strings.TrimSpace(p.PresetName); name != "" {
-			presetOpts = append(presetOpts, components.NativeSelectOption[string]{Value: name, Label: name})
-		}
+	cols := 2
+	if compactLayout(c) {
+		cols = 1
 	}
-	prevPreset := l.presetChoice
-	selectField(c, tr(c, "sweep.base.label"), "", &l.presetChoice, presetOpts)
-	if l.presetChoice != prevPreset {
-		l.baseContext = ""
-		l.confirmServices = nil
-	}
-	prevTier := l.tier
-	segmentedField(c, tr(c, "sweep.tier.label"), "", &l.tier, []components.NativeSelectOption[string]{
-		{Value: "", Label: tr(c, "sweep.tier.none")},
-		{Value: serviceParamsTierBalanced, Label: tr(c, "services.params.tier.balanced")},
-		{Value: serviceParamsTierMemory, Label: tr(c, "services.params.tier.memory")},
-		{Value: serviceParamsTierThroughput, Label: tr(c, "services.params.tier.throughput")},
-	})
-	if l.tier != prevTier {
-		s.applySweepTier(l.tier)
-	}
-	monoField(c, tr(c, "sweep.base.context_label"), "", tr(c, "sweep.base.context_placeholder"), "", &l.baseContext)
-	monoField(c, tr(c, "sweep.base.extra_args_label"), "", tr(c, "sweep.base.extra_args_placeholder"), "", &l.baseExtraArgs)
-
-	baseReq := s.sweepBaseRequest()
-	if labelKey, fixedVal, ok := sweepFixedSlotInfo(family, baseReq); ok {
-		ui.Field(c, tr(c, labelKey), func() {
-			ui.Row(c.Key("sweep-fixed-slot")).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-				ui.Text(c, fixedVal).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary)
-				inlineBadge(c, tr(c, "sweep.fixed.readonly_badge"), stateNeutral, badgeOptions{Size: sizeSM, Style: badgeOutline})
-			})
+	ui.Column(c.Key("sweep-base-box")).FillWidth().
+		Radius(t.Radius.Inset).Background(t.Color.Sunken.Alpha(.45)).Border(1, t.Color.BorderSubtle).Clip().Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
+			Padding(t.Density.Row, t.Density.Stack).Background(t.Color.Surface.Alpha(.65)).Children(func() {
+			components.Icon(c, remixicon.Settings).Size(14, 14).TextColor(t.Color.FgSecondary).Shrink(0)
+			ui.Text(c, tr(c, "sweep.section.base")).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
+			baseReq := s.sweepBaseRequest()
+			if labelKey, fixedVal, ok := sweepFixedSlotInfoFor(contextLocale(c), family, baseReq); ok {
+				ui.Row(c.Key("sweep-fixed-slot")).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+					ui.Text(c, tr(c, labelKey)+": "+fixedVal).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
+					inlineBadge(c, tr(c, "sweep.fixed.readonly_badge"), stateNeutral, badgeOptions{Size: sizeSM, Style: badgeOutline})
+				})
+			}
 		})
-	}
+		ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
+		ui.Column(c).FillWidth().Gap(t.Density.Stack).Padding(t.Density.Stack).Children(func() {
+			prevTier := l.tier
+			segmentedField(c, tr(c, "sweep.tier.label"), "", &l.tier, []components.NativeSelectOption[string]{
+				{Value: "", Label: tr(c, "sweep.tier.none")},
+				{Value: serviceParamsTierBalanced, Label: tr(c, "services.params.tier.balanced")},
+				{Value: serviceParamsTierMemory, Label: tr(c, "services.params.tier.memory")},
+				{Value: serviceParamsTierThroughput, Label: tr(c, "services.params.tier.throughput")},
+			})
+			if l.tier != prevTier {
+				s.applySweepTier(l.tier)
+			}
+
+			presetOpts := []components.NativeSelectOption[string]{{Value: "", Label: tr(c, "sweep.base.default")}}
+			for _, p := range s.lookupServicePresets(s.model, s.engine) {
+				if name := strings.TrimSpace(p.PresetName); name != "" {
+					presetOpts = append(presetOpts, components.NativeSelectOption[string]{Value: name, Label: name})
+				}
+			}
+			prevPreset := l.presetChoice
+			ui.Grid(c).FillWidth().Columns(cols).Gap(t.Density.Stack).Children(func() {
+				selectField(c, tr(c, "sweep.base.label"), "", &l.presetChoice, presetOpts)
+				monoField(c, tr(c, "sweep.speed_floor.label"), "", "20", "", &l.speedFloor)
+				monoField(c, tr(c, "sweep.base.context_label"), "", tr(c, "sweep.base.context_placeholder"), "", &l.baseContext)
+				monoField(c, tr(c, "sweep.base.extra_args_label"), "", tr(c, "sweep.base.extra_args_placeholder"), "", &l.baseExtraArgs)
+			})
+			if l.presetChoice != prevPreset {
+				l.baseContext = ""
+				l.confirmServices = nil
+			}
+			ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
+			s.reasoningModeView(c)
+		})
+	})
 
 	model, hasModel := s.findModelAsset(s.model)
-	renderSweepAxisFields(c, "", family, l.values, l.customValues, model, hasModel)
-	monoField(c, tr(c, "sweep.speed_floor.label"), "", "20", "", &l.speedFloor)
+	renderSweepAxisSection(c, "", tr(c, "sweep.section.axes"), nil, family, l.values, l.customValues, model, hasModel)
 	s.refreshSweepPlan()
 	s.sweepPreview(c)
 	s.sweepStartRow(c)
 	return true
-}
-
-// renderSweepAxisFields draws one checkbox row per tunable field plus a custom box for numeric fields.
-func renderSweepAxisFields(c *ui.Context, keyPrefix, family string, values map[core.RunParamField]map[string]bool, custom map[core.RunParamField]string, model core.ModelAsset, hasModel bool) {
-	t := tokens(c)
-	for _, field := range core.SweepAxesForFamily(family) {
-		ui.Field(c, sweepAxisLabel(field), func() {
-			ui.Column(c.Key(keyPrefix + "sweep-axis-" + string(field))).FillWidth().Gap(t.Density.Tight).Children(func() {
-				ui.Row(c).FillWidth().Wrap().Gap(t.Density.Row).Children(func() {
-					for _, opt := range sweepAxisOptions(field, model, hasModel) {
-						if values[field] == nil {
-							values[field] = map[string]bool{}
-						}
-						checked := values[field][opt.value]
-						components.Checkbox(c, &checked, opt.label)
-						values[field][opt.value] = checked
-					}
-				})
-				if isNumericSweepAxis(field) {
-					v := custom[field]
-					studioTextBox(c.Key(keyPrefix+"sweep-custom-"+string(field)), &v).
-						Placeholder(trf(c, "sweep.axis.custom_placeholder", "example", sweepCustomPlaceholder(field))).
-						FillWidth()
-					custom[field] = v
-				}
-			})
-		})
-	}
 }
 
 func (s *viewState) sweepPreview(c *ui.Context) {
@@ -114,31 +96,40 @@ func (s *viewState) sweepPreview(c *ui.Context) {
 	pending := sweepPendingCount(l.plan)
 	summary := trf(c, "sweep.preview.summary", "total", len(l.plan.Items), "pending", pending, "excluded", len(l.plan.Items)-pending)
 	if eta, ok := s.sweepEstimatedDuration(pending); ok {
-		summary += " · " + trf(c, "sweep.preview.eta", "duration", formatDuration(eta))
+		summary += " · " + trf(c, "sweep.preview.eta", "duration", formatDurationFor(contextLocale(c), eta))
 	}
-	ui.Text(c, summary).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
-	applyMaterial(c, ui.Column(c.Key("sweep-preview")).FillWidth().Gap(t.Density.Tight).Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
-		axes := s.sweepAxes()
-		for _, it := range l.plan.Items {
-			var parts []string
-			for _, axis := range axes {
-				parts = append(parts, sweepValueSummary(axis.Field, it.Values[axis.Field]))
-			}
-			detail := ""
-			if it.Status == core.SweepItemExcluded {
-				detail = sweepExcludeLabel(it.Reason)
-				if it.EstimatedGB != nil && it.AvailableGB != nil {
-					est, avail := formatSweepMemoryPair(*it.EstimatedGB, *it.AvailableGB)
-					detail += " · " + trf(c, "sweep.preview.memory", "estimated", est, "available", avail)
-				}
-			}
-			ui.Row(c.Key(fmt.Sprintf("sweep-row-%d", it.Index))).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-				ui.Text(c, strings.Join(parts, " · ")).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
-				if detail != "" {
-					inlineBadge(c, detail, stateNeutral, badgeOptions{Size: sizeSM, Style: badgeOutline})
-				}
-			})
+	axes := s.sweepAxes()
+	renderSweepPlanPreview(c, "sweep-preview", summary, len(l.plan.Items), func(i int) {
+		it := l.plan.Items[i]
+		var parts []string
+		for _, axis := range axes {
+			parts = append(parts, sweepAxisLabelFor(c, axis.Field)+": "+sweepValueSummaryFor(c, axis.Field, it.Values[axis.Field]))
 		}
+		excluded := it.Status == core.SweepItemExcluded
+		detail := ""
+		if excluded {
+			detail = sweepExcludeLabelFor(c, it.Reason)
+			if it.EstimatedGB != nil && it.AvailableGB != nil {
+				est, avail := formatSweepMemoryPair(*it.EstimatedGB, *it.AvailableGB)
+				detail += " · " + trf(c, "sweep.preview.memory", "estimated", est, "available", avail)
+			}
+		}
+		textColor := t.Color.FgPrimary
+		if excluded {
+			textColor = t.Color.FgTertiary
+		}
+		ui.Row(c.Key(fmt.Sprintf("sweep-row-%d", it.Index))).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
+			Padding(t.Density.Tight, t.Density.Row).Radius(t.Radius.SM).Children(func() {
+			ui.Box(c).Width(28).Shrink(0).Children(func() {
+				ui.Text(c, fmt.Sprintf("#%d", it.Index+1)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgTertiary).SingleLine()
+			})
+			ui.Text(c, strings.Join(parts, " · ")).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(textColor).Grow(1).MinWidth(0)
+			if excluded {
+				inlineBadge(c, detail, stateNeutral, badgeOptions{Size: sizeSM, Style: badgeOutline})
+			} else {
+				inlineBadge(c, tr(c, "sweep.item.status.pending"), stateActive, badgeOptions{Size: sizeSM, Style: badgeDot})
+			}
+		})
 	})
 }
 
@@ -189,7 +180,7 @@ func (s *viewState) sweepStartRow(c *ui.Context) {
 	}
 	ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
 	ui.Row(c).FillWidth().Justify(ui.End).AlignItems(ui.Center).Children(func() {
-		if primaryButton(c, tr(c, "sweep.action.start")).Disabled(reason != "").Clicked() {
+		if leadingIconButton(c, components.ButtonPrimary, remixicon.Play, tr(c, "sweep.action.start")).Disabled(reason != "").Clicked() {
 			s.startSweep(false)
 		}
 	})

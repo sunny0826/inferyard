@@ -65,39 +65,51 @@ func reportExcludedNoteFor(c *ui.Context, v *int64) string {
 }
 
 type reportMetricSpec struct {
-	icon      func() *ui.SVG
-	label     string
-	value     string
-	detail    string
-	note      string
-	noteKind  stateKind
-	hasRatio  bool
-	ratio     float64
-	ratioKind stateKind
+	icon       func() *ui.SVG
+	accentKind stateKind
+	label      string
+	value      string
+	detail     string
+	subDetail  string
+	note       string
+	noteKind   stateKind
+	hasRatio   bool
+	ratio      float64
+	ratioKind  stateKind
 }
 
 func reportMetricCard(c *ui.Context, spec reportMetricSpec) {
 	t := tokens(c)
-	applyMaterial(c, ui.Column(c).MinWidth(0).Gap(t.Density.Tight+1).Padding(t.Metric.PaddingY, t.Metric.PaddingX), materialCard).
+	missing := spec.value == "—" || spec.value == "— / —"
+	applyMaterial(c, ui.Column(c).MinWidth(0).FillHeight().Gap(t.Density.Tight+1).Padding(t.Metric.PaddingY, t.Metric.PaddingX), materialCard).
 		Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 				ui.Text(c, spec.label).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0).SingleLine()
 				if spec.icon != nil {
-					ui.Box(c).Size(22, 22).Radius(t.Radius.SM).Shrink(0).
-						Background(t.Color.Sunken).
+					iconBg := t.Color.Sunken
+					iconFg := t.Color.FgSecondary
+					if !missing && spec.accentKind != stateNeutral {
+						scale := stateScale(c, spec.accentKind)
+						iconBg = scale.SubtleBg
+						iconFg = semanticAccentColor(c, scale)
+					} else if missing {
+						iconFg = t.Color.FgTertiary
+					}
+					ui.Box(c).Size(24, 24).Radius(t.Radius.SM).Shrink(0).
+						Background(iconBg).
 						AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-						components.Icon(c, spec.icon).Size(13, 13).TextColor(t.Color.FgSecondary)
+						components.Icon(c, spec.icon).Size(13, 13).TextColor(iconFg)
 					})
 				}
 			})
 			valColor := t.Color.FgPrimary
-			if spec.value == "—" || spec.value == "— / —" {
+			if missing {
 				valColor = t.Color.FgTertiary
 			}
 			ui.Text(c, spec.value).Bold().FontSize(t.Type.MetricLarge).FontFeatures("tnum").TextColor(valColor).SingleLine().Selectable()
 			if spec.hasRatio {
 				barColor := stateColor(c, spec.ratioKind)
-				ui.Box(c).FillWidth().Height(4).Draw(func(p *ui.Painter, r ui.Rect) {
+				ui.Box(c).FillWidth().Height(5).Draw(func(p *ui.Painter, r ui.Rect) {
 					if r.W <= 0 || r.H <= 0 {
 						return
 					}
@@ -110,8 +122,19 @@ func reportMetricCard(c *ui.Context, spec reportMetricSpec) {
 					}
 				})
 			}
-			if spec.detail != "" {
-				ui.Text(c, spec.detail).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
+			ui.Spacer(c)
+			if spec.detail != "" || spec.subDetail != "" {
+				ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+					if spec.detail != "" {
+						ui.Text(c, spec.detail).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
+					}
+					if spec.detail != "" && spec.subDetail != "" {
+						ui.Text(c, "·").FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary)
+					}
+					if spec.subDetail != "" {
+						ui.Text(c, spec.subDetail).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
+					}
+				})
 			}
 			if spec.note != "" {
 				badge(c, spec.note, spec.noteKind, badgeOptions{Size: sizeSM, Style: badgeSoft})
@@ -135,47 +158,71 @@ func reportMetrics(c *ui.Context, run core.ReportRun) {
 			qualityRatioKind = stateWarning
 		}
 	}
+	comp := run.Summary.CompletionRate
+	hasCompRatio := comp.Numerator != nil && comp.Denominator != nil && *comp.Denominator > 0
+	var compRatio float64
+	compRatioKind := stateInfo
+	if hasCompRatio {
+		compRatio = float64(*comp.Numerator) / float64(*comp.Denominator)
+		if *comp.Numerator == *comp.Denominator {
+			compRatioKind = stateSuccess
+		} else if compRatio < 0.5 {
+			compRatioKind = stateWarning
+		}
+	}
+	latencyP95Sub := ""
+	if d.Latency.P95 != nil {
+		latencyP95Sub = "P95 " + reportScaled(d.Latency.P95, 1000, "s")
+	}
 	available := reportScaled(d.SampledMinimumAvailableBytes, 1<<30, "GiB")
 	metrics := []reportMetricSpec{
 		{
-			icon:      remixicon.CircleCheck,
-			label:     tr(c, "reports.metrics.answer_pass"),
-			value:     qualityValue,
-			detail:    qualityDetail,
-			note:      qualityNote,
-			noteKind:  stateWarning,
-			hasRatio:  hasQualityRatio,
-			ratio:     qualityRatio,
-			ratioKind: qualityRatioKind,
+			icon:       remixicon.CircleCheck,
+			accentKind: qualityRatioKind,
+			label:      tr(c, "reports.metrics.answer_pass"),
+			value:      qualityValue,
+			detail:     qualityDetail,
+			note:       qualityNote,
+			noteKind:   stateWarning,
+			hasRatio:   hasQualityRatio,
+			ratio:      qualityRatio,
+			ratioKind:  qualityRatioKind,
 		},
 		{
-			icon:     remixicon.Activity,
-			label:    tr(c, "reports.metrics.request_completion"),
-			value:    reportRate(run.Summary.CompletionRate),
-			detail:   tr(c, "reports.metrics.request_completion_detail"),
-			note:     reportExcludedNoteFor(c, run.Summary.CompletionRate.Excluded),
-			noteKind: stateNeutral,
+			icon:       remixicon.Activity,
+			accentKind: compRatioKind,
+			label:      tr(c, "reports.metrics.request_completion"),
+			value:      reportRate(comp),
+			detail:     tr(c, "reports.metrics.request_completion_detail"),
+			note:       reportExcludedNoteFor(c, comp.Excluded),
+			noteKind:   stateNeutral,
+			hasRatio:   hasCompRatio,
+			ratio:      compRatio,
+			ratioKind:  compRatioKind,
 		},
 		{
-			icon:  remixicon.Clock,
-			label: tr(c, "reports.metrics.median_latency"),
-			value: reportScaled(d.Latency.P50, 1000, "s"),
+			icon:       remixicon.Clock,
+			accentKind: stateInfo,
+			label:      tr(c, "reports.metrics.median_latency"),
+			value:      reportScaled(d.Latency.P50, 1000, "s"),
 			detail: func() string {
 				if d.Latency.SampleCount != nil {
 					return trf(c, "reports.metrics.valid_samples", "count", *d.Latency.SampleCount)
 				}
 				return trf(c, "reports.metrics.valid_samples", "count", reportNumber(d.Latency.SampleCount))
 			}(),
-			note:     reportExcludedNoteFor(c, d.Latency.Excluded),
-			noteKind: stateNeutral,
+			subDetail: latencyP95Sub,
+			note:      reportExcludedNoteFor(c, d.Latency.Excluded),
+			noteKind:  stateNeutral,
 		},
 		{
-			icon:     remixicon.HardDrive,
-			label:    tr(c, "reports.metrics.peak_rss"),
-			value:    reportScaled(d.SampledPeakRSSBytes, 1<<30, "GiB"),
-			detail:   trf(c, "reports.metrics.min_system_available_detail", "value", strings.ReplaceAll(available, " ", "\u00a0")),
-			note:     reportMemoryReasonFor(c, d.SampledPeakRSSReason),
-			noteKind: stateNeutral,
+			icon:       remixicon.HardDrive,
+			accentKind: stateActive,
+			label:      tr(c, "reports.metrics.peak_rss"),
+			value:      reportScaled(d.SampledPeakRSSBytes, 1<<30, "GiB"),
+			detail:     trf(c, "reports.metrics.min_system_available_detail", "value", strings.ReplaceAll(available, " ", "\u00a0")),
+			note:       reportMemoryReasonFor(c, d.SampledPeakRSSReason),
+			noteKind:   stateNeutral,
 		},
 	}
 	columns := 4
@@ -238,6 +285,10 @@ func reportThroughput(c *ui.Context, run core.ReportRun) {
 			return
 		}
 		ui.Column(c).FillWidth().Gap(0).Children(func() {
+			if throughput.DecodeTokensPerSecond != nil {
+				reportStatRow(c, tr(c, "reports.throughput.decode_tokens_per_sec"), reportPerSecondFor(c, throughput.DecodeTokensPerSecond, throughput.DecodeTokensPerSecondReason), false)
+				reportKVDivider(c)
+			}
 			reportStatRow(c, tr(c, "reports.throughput.requests_per_sec"), reportPerSecondFor(c, throughput.RequestsPerSecond, throughput.RequestsPerSecondReason), throughput.RequestsPerSecond == nil)
 			reportKVDivider(c)
 			reportStatRow(c, tr(c, "reports.throughput.output_tokens_per_sec"), reportPerSecondFor(c, throughput.OutputTokensPerSecond, throughput.OutputTokensPerSecondReason), throughput.OutputTokensPerSecond == nil)

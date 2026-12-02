@@ -155,15 +155,19 @@ func runDuration(run core.RunSummary) string {
 }
 
 func formatDuration(d time.Duration) string {
+	return formatDurationFor(l10n.CurrentLocale(), d)
+}
+
+func formatDurationFor(loc string, d time.Duration) string {
 	if d < time.Minute {
-		return l10n.TRf("dashboard.duration.seconds", "seconds", fmt.Sprintf("%.2f", d.Seconds()))
+		return l10n.Tf(loc, "dashboard.duration.seconds", "seconds", fmt.Sprintf("%.2f", d.Seconds()))
 	}
 	d = d.Round(time.Second)
 	hours := int(d / time.Hour)
 	minutes := int(d/time.Minute) % 60
 	seconds := int(d/time.Second) % 60
 	if hours > 0 {
-		return l10n.TRf("dashboard.duration.hours_minutes", "hours", hours, "minutes", minutes)
+		return l10n.Tf(loc, "dashboard.duration.hours_minutes", "hours", hours, "minutes", minutes)
 	}
-	return l10n.TRf("dashboard.duration.minutes_seconds", "minutes", minutes, "seconds", seconds)
+	return l10n.Tf(loc, "dashboard.duration.minutes_seconds", "minutes", minutes, "seconds", seconds)
 }

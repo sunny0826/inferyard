@@ -18,6 +18,7 @@ func (r *reportViewState) selectRun(index int) {
 	r.runQuery = ""
 	r.categories, r.requests = pageTableState{}, pageTableState{}
 	r.requestsPage = 0
+	r.requestsQuery, r.requestsFilter = "", ""
 	r.detailCaseOpen, r.detailCaseIndex = false, -1
 	r.svgIndex = 0
 	r.releaseSVGStage()

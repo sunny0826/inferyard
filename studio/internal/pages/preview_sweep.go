@@ -5,6 +5,7 @@ package pages
 import (
 	"encoding/json"
 	"strconv"
+	"time"
 
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/inferyard"
@@ -115,6 +116,34 @@ func previewSweepRegisterReport(s *viewState, item core.SweepItem, model string)
 		run.Dashboard.SampledPeakRSSReason = nil
 	}
 	ps.indexes[item.ReportPath] = &idx
+	modified := item.FinishedAt
+	if modified == "" {
+		modified = item.StartedAt
+	}
+	var runPaths []*string
+	if item.RunPath != "" {
+		rp := item.RunPath
+		runPaths = []*string{&rp}
+	}
+	summary := core.ReportSummary{
+		ReportId:     item.ReportPath,
+		Path:         item.ReportPath,
+		ModifiedAt:   previewValue(modified),
+		RunIds:       []string{item.RunID},
+		RunPaths:     runPaths,
+		RunSummaries: []core.ReportListRun{core.ReportListRunFromStudioRun(*run)},
+	}
+	replaced := false
+	for i := range s.reports {
+		if s.reports[i].ReportId == summary.ReportId {
+			s.reports[i] = summary
+			replaced = true
+			break
+		}
+	}
+	if !replaced {
+		s.reports = append([]core.ReportSummary{summary}, s.reports...)
+	}
 }
 
 func previewSweepSeedHistoryRun(s *viewState, runID, runPath, status, startedAt, finishedAt string) {
@@ -165,13 +194,14 @@ func previewSweepRunningScene(s *viewState) {
 	req3 := base
 	req3.ExtraArgs = []string{"-fa", "off", "-ctk", "q8_0", "-ctv", "q8_0"}
 
+	now := time.Now().UTC()
 	rec := core.SweepRecord{
 		SchemaVersion: 1,
 		ID:            "previewrun000001",
 		NodeID:        core.LocalNodeID,
 		State:         core.SweepStateRunning,
-		CreatedAt:     "2026-11-30T10:00:00Z",
-		UpdatedAt:     "2026-11-30T10:02:15Z",
+		CreatedAt:     now.Add(-2*time.Minute - 15*time.Second).Format(time.RFC3339),
+		UpdatedAt:     now.Format(time.RFC3339),
 		Family:        "llama-cpp",
 		Bundle:        core.SweepBundle,
 		ReasoningMode: core.ReasoningModeOff,
@@ -364,6 +394,8 @@ func previewSweepCompletedScene(s *viewState) {
 			},
 		},
 	}
+	reco := core.RecommendSweep(rec.Items, rec.SpeedFloorTPS)
+	rec.Recommendation = &reco
 	s.sweeps = []core.SweepRecord{rec}
 	for i := 2; i >= 0; i-- {
 		it := rec.Items[i]
@@ -378,4 +410,15 @@ func previewSweepCompletedScene(s *viewState) {
 	r := s.sweepResultUI()
 	r.table.selectedKey = 0
 	r.expandedCmd[0] = true
+}
+
+func previewReportsBatchesScene(s *viewState) {
+	previewSweepCompletedScene(s)
+	s.reports = append(s.reports, previewReportSummary("compare-report"))
+	if s.sweepResult != nil {
+		s.sweepResult.openedID = ""
+	}
+	s.closeOpenedReport()
+	s.selected = "reports"
+	s.reportsTab = reportsTabList
 }
