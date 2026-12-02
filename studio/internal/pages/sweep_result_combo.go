@@ -7,32 +7,42 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/icons/remixicon"
 	"inferyard/studio/internal/l10n"
 )
 
-func sweepRecordTitle(rec core.SweepRecord) string {
+func sweepRecordTitleFor(c *ui.Context, rec core.SweepRecord) string {
 	if rec.IsCombo() {
-		return l10n.TRf("sweep.combo.title", "engines", len(rec.Combo.Engines), "models", len(rec.Combo.Models))
+		return l10n.Tf(contextLocale(c), "sweep.combo.title", "engines", len(rec.Combo.Engines), "models", len(rec.Combo.Models))
 	}
 	return rec.Base.Model + " · " + rec.Base.Engine
 }
 
+func sweepRecordTitle(rec core.SweepRecord) string {
+	return sweepRecordTitleFor(nil, rec)
+}
+
 // sweepItemParamSummary lists the tuned values in family axis order; round-1 combos read as default parameters.
-func sweepItemParamSummary(rec core.SweepRecord, it core.SweepItem) string {
+func sweepItemParamSummaryFor(c *ui.Context, rec core.SweepRecord, it core.SweepItem) string {
 	if len(it.Values) == 0 {
 		if rec.IsCombo() {
-			return l10n.TR("sweep.combo.default_params")
+			return l10n.T(contextLocale(c), "sweep.combo.default_params")
 		}
 		return ""
 	}
 	var parts []string
 	for _, field := range core.SweepAxesForFamily(cmp.Or(it.Family, rec.Family)) {
 		if v, ok := it.Values[field]; ok {
-			parts = append(parts, sweepAxisLabel(field)+": "+sweepValueSummary(field, v))
+			parts = append(parts, sweepAxisLabelFor(c, field)+": "+sweepValueSummaryFor(c, field, v))
 		}
 	}
 	return strings.Join(parts, " · ")
+}
+
+func sweepItemParamSummary(rec core.SweepRecord, it core.SweepItem) string {
+	return sweepItemParamSummaryFor(nil, rec, it)
 }
 
 // sweepRound1Order shows round 1 in ranking order once promotion is frozen, unranked rows after in plan order.
@@ -40,7 +50,6 @@ func sweepRound1Order(rec core.SweepRecord, round1 []core.SweepItem) []core.Swee
 	if rec.Combo.PromotedAt == "" {
 		return round1
 	}
-	// Order round 1 by the metric it was promoted under so the order matches the frozen promoted badges.
 	metric := cmp.Or(rec.Combo.PromotedSpeedMetric, core.SweepSpeedOutput)
 	r := core.RankSweepItemsBy(rec.Items, rec.SpeedFloorTPS, metric, func(it core.SweepItem) bool { return it.Round == 1 })
 	pos := map[int]int{}
@@ -87,61 +96,110 @@ func (s *viewState) renderSweepRecommendation(c *ui.Context, rec core.SweepRecor
 	}
 	t := tokens(c)
 	if rc.Index == nil {
-		noticeBanner(c, noticeBannerOptions{Kind: stateWarning, Size: bannerCompact,
+		warnScale := stateScale(c, stateWarning)
+		noticeBanner(c, noticeBannerOptions{
+			Kind:    stateWarning,
+			Size:    bannerCompact,
 			Title:   tr(c, "sweep.recommend.none_title"),
 			Message: trf(c, "sweep.recommend.none_message", "tps", reportDecimal(rec.SpeedFloorTPS)),
 			Details: func() {
-				if len(rc.Nearest) > 0 {
-					ui.Text(c, tr(c, "sweep.recommend.nearest")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+				if len(rc.Nearest) == 0 {
+					return
 				}
-				for _, idx := range rc.Nearest {
-					it, ok := rec.ItemByIndex(idx)
-					if !ok {
-						continue
+				ui.Text(c, tr(c, "sweep.recommend.nearest")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+				ui.Column(c).FillWidth().Gap(t.Density.Tight).Children(func() {
+					for _, idx := range rc.Nearest {
+						it, ok := rec.ItemByIndex(idx)
+						if !ok {
+							continue
+						}
+						itCopy := it
+						desc := sweepItemCombo(itCopy)
+						if p := sweepItemParamSummaryFor(c, rec, itCopy); p != "" && len(itCopy.Values) > 0 {
+							desc += " · " + p
+						}
+						speedText := formatSweepSpeed(itCopy.Metrics, core.SweepDisplayMetric(rec))
+						rowLabel := fmt.Sprintf("#%d · %s · %s", itCopy.Index+1, desc, speedText)
+						row := ui.ButtonBase(c.Key(fmt.Sprintf("sweep-nearest-%d", itCopy.Index))).Label(rowLabel).
+							FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
+							Padding(t.Density.Tight+1, t.Density.Row).Radius(t.Radius.Control).
+							Background(t.Color.Surface).Border(1, t.Color.BorderSubtle)
+						if row.Hovered() {
+							row.Background(t.Color.SurfaceHover).Border(1, t.Color.BorderStrong)
+						}
+						if row.Clicked() {
+							s.focusSweepItem(rec, itCopy, false)
+						}
+						row.Children(func() {
+							inlineBadge(c, fmt.Sprintf("#%d", itCopy.Index+1), stateNeutral, badgeOptions{Size: sizeSM, Style: badgeOutline})
+							ui.Text(c, desc).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
+							ui.Text(c, speedText).Bold().FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(warnScale.Fg).SingleLine()
+						})
 					}
-					line := fmt.Sprintf("#%d · %s", it.Index+1, sweepItemCombo(it))
-					if p := sweepItemParamSummary(rec, it); p != "" && len(it.Values) > 0 {
-						line += " · " + p
-					}
-					line += " · " + formatSweepSpeed(it.Metrics, core.SweepDisplayMetric(rec))
-					ui.Text(c, line).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary)
-				}
-			}})
+				})
+			},
+		})
 		return
 	}
 	it, ok := rec.ItemByIndex(*rc.Index)
 	if !ok {
 		return
 	}
-	card(c, tr(c, "sweep.recommend.title"), func() {
+	okScale := stateScale(c, stateSuccess)
+	cardEl := applyMaterial(c, ui.Column(c.Key("sweep-recommend-card")).FillWidth().MinWidth(0).Gap(t.Density.Stack).Padding(t.Card.Padding), materialCard)
+	cardEl.Children(func() {
 		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-			ui.Text(c, sweepItemCombo(it)).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
-			inlineBadge(c, fmt.Sprintf("#%d", it.Index+1), stateSuccess, badgeOptions{Size: sizeSM, Style: badgeOutline})
-		})
-		if p := sweepItemParamSummary(rec, it); p != "" {
-			ui.Text(c, p).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
-		}
-		if len(it.Command) > 0 {
-			applyMaterial(c, ui.Row(c.Key("sweep-recommend-cmd")).FillWidth().Padding(t.Density.Tight, t.Density.Row), materialSunken).Children(func() {
-				ui.Text(c, formatShellCommand(it.Command, strings.EqualFold(rec.Hardware.OS, "windows"))).
-					FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary).Selectable().Grow(1).MinWidth(0)
+			ui.Row(c).Grow(1).MinWidth(200).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+				ui.Box(c).Size(24, 24).Radius(t.Radius.Full).Shrink(0).
+					Background(okScale.SubtleBg).Border(1, okScale.Border).
+					AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+					components.Icon(c, remixicon.CircleCheck).Size(14, 14).TextColor(okScale.Fg)
+				})
+				heading(c, tr(c, "sweep.recommend.title"), 2)
+				inlineBadge(c, fmt.Sprintf("#%d", it.Index+1), stateSuccess, badgeOptions{Size: sizeSM, Style: badgeSoft})
+				ui.Text(c, tr(c, "sweep.recommend.reason."+rc.Reason)).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 			})
-		}
-		metrics := []string{
-			sweepSpeedTitle(core.SweepDisplayMetric(rec)) + " " + formatSweepSpeed(it.Metrics, core.SweepDisplayMetric(rec)),
-			tr(c, "sweep.table.col.pass_rate") + " " + formatSweepPassRate(it.Metrics),
-			tr(c, "sweep.table.col.peak_memory") + " " + formatSweepPeakMemory(it.Metrics),
-		}
-		ui.Text(c, strings.Join(metrics, " · ")).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary)
-		ui.Text(c, tr(c, "sweep.recommend.reason."+rc.Reason)).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-			if primaryButton(c, tr(c, "sweep.action.save_preset")).Clicked() {
-				s.focusSweepItem(rec, it, true)
-			}
-			if it.ReportPath != "" && outlineButton(c, tr(c, "sweep.action.view_report")).Clicked() {
-				s.openSweepReport(rec.ID, it.ReportPath)
+			studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row), func() {
+				if it.ReportPath != "" {
+					if outlineIconButton(c, remixicon.Eye, tr(c, "sweep.action.view_report")).Clicked() {
+						s.openSweepReport(rec.ID, it.ReportPath)
+					}
+				}
+				if leadingIconButton(c, components.ButtonPrimary, remixicon.FolderPlus, tr(c, "sweep.action.save_preset")).Clicked() {
+					s.focusSweepItem(rec, it, true)
+				}
+			})
+		})
+
+		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+			modelIconBox(c, s.modelIconHint(it.Request.Model), 26, t.Radius.SM)
+			ui.Text(c, it.Request.Model).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary)
+			s.enginePill(c, it.Request.Engine)
+			if p := sweepItemParamSummaryFor(c, rec, it); p != "" {
+				inlineBadge(c, p, stateNeutral, badgeOptions{Size: sizeSM, Style: badgeOutline})
 			}
 		})
+
+		mCols := 3
+		if compactLayout(c) {
+			mCols = 1
+		}
+		speedLabel := sweepSpeedTitleFor(c, core.SweepDisplayMetric(rec))
+		speedVal := formatSweepSpeed(it.Metrics, core.SweepDisplayMetric(rec))
+		ui.Grid(c).FillWidth().Columns(mCols).Gap(t.Density.Row).Children(func() {
+			ui.Column(c).FillWidth().MinWidth(0).Gap(2).Padding(t.Density.Row, t.Density.Stack).
+				Radius(t.Radius.Inset).Background(okScale.SubtleBg).Border(1, okScale.Border).Children(func() {
+				ui.Text(c, speedLabel).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).SingleLine()
+				ui.Text(c, speedVal).Bold().FontSize(t.Type.Metric).FontFeatures("tnum").TextColor(okScale.Fg).SingleLine().Selectable()
+			})
+			sweepKPITile(c, tr(c, "sweep.table.col.pass_rate"), formatSweepPassRate(it.Metrics), "")
+			sweepKPITile(c, tr(c, "sweep.table.col.peak_memory"), formatSweepPeakMemory(it.Metrics), "")
+		})
+
+		if len(it.Command) > 0 {
+			cmdLine := formatShellCommand(it.Command, strings.EqualFold(rec.Hardware.OS, "windows"))
+			s.renderSweepCommandBar(c, "sweep-recommend-cmd", cmdLine, false)
+		}
 	})
 }
 
@@ -169,20 +227,36 @@ func (s *viewState) renderSweepComboTables(c *ui.Context, rec core.SweepRecord) 
 	}
 	slices.SortStableFunc(round2, func(a, b core.SweepItem) int { return rank(a) - rank(b) })
 
-	text := func(v string, color ui.Color) {
-		ui.Text(c, v).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(color).SingleLine()
+	cellColor := func(it core.SweepItem) ui.Color {
+		if it.Status == core.SweepItemExcluded {
+			return t.Color.FgTertiary
+		}
+		return t.Color.FgPrimary
 	}
-	cols1 := append([]ui.TableColumn{{Title: "#", Width: 44}, {Title: l10n.TR("sweep.combo.col.engine"), Width: 200},
-		{Title: l10n.TR("sweep.combo.col.model"), Width: 260}}, sweepMetricColumns(rec)...)
-	s.renderSweepTable(c, rec, tr(c, "sweep.combo.round1_title"), round1, cols1, &r.table, func(it core.SweepItem, col int) {
+
+	idxRem, engMin, mdlMin, comboMin, paramMin := float32(4.8), float32(10.0), float32(12.0), float32(11.0), float32(11.0)
+	if compactLayout(c) {
+		idxRem, engMin, mdlMin, comboMin, paramMin = 4.0, 6.8, 8.0, 7.4, 7.4
+	}
+	cols1 := append([]ui.TableColumn{
+		{Title: "#", Width: sweepRem(c, idxRem), Fixed: true},
+		{Title: tr(c, "sweep.combo.col.engine"), Width: 0, MinWidth: sweepRem(c, engMin)},
+		{Title: tr(c, "sweep.combo.col.model"), Width: 0, MinWidth: sweepRem(c, mdlMin)},
+	}, sweepMetricColumnsFor(c, rec)...)
+	s.renderSweepTable(c, rec, remixicon.Layers, tr(c, "sweep.combo.round1_title"), round1, cols1, &r.table, func(it core.SweepItem, col int) {
+		fg := cellColor(it)
 		switch col {
 		case 0:
-			text(fmt.Sprintf("#%d", it.Index+1), t.Color.FgSecondary)
+			sweepIndexCell(c, rec, it)
 		case 1:
-			text(it.Request.Engine, t.Color.FgPrimary)
+			ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight + 1).MinWidth(0).Children(func() {
+				engineIconBox(c, s.engineIconHint(it.Request.Engine), 18, t.Radius.SM)
+				ui.Text(c, it.Request.Engine).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(fg).SingleLine().Grow(1).MinWidth(0)
+			})
 		case 2:
-			ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-				text(it.Request.Model, t.Color.FgPrimary)
+			ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight + 1).MinWidth(0).Children(func() {
+				modelIconBox(c, s.modelIconHint(it.Request.Model), 18, t.Radius.SM)
+				ui.Text(c, it.Request.Model).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(fg).SingleLine().MinWidth(0)
 				if slices.Contains(promoted, it.Index) {
 					inlineBadge(c, tr(c, "sweep.combo.promoted"), stateSuccess, badgeOptions{Size: sizeSM, Style: badgeOutline})
 				}
@@ -191,22 +265,35 @@ func (s *viewState) renderSweepComboTables(c *ui.Context, rec core.SweepRecord) 
 			s.renderSweepMetricCell(c, rec, it, col-3)
 		}
 	})
+
 	if len(round2) == 0 {
 		if rec.Combo.PromotedAt == "" && rec.State == core.SweepStateRunning {
-			ui.Text(c, tr(c, "sweep.combo.round2_pending")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+			applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
+				Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
+				components.Icon(c, remixicon.Clock).Size(14, 14).TextColor(t.Color.FgSecondary).Shrink(0)
+				ui.Text(c, tr(c, "sweep.combo.round2_pending")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+			})
 		}
 		return
 	}
-	cols2 := append([]ui.TableColumn{{Title: "#", Width: 44}, {Title: l10n.TR("sweep.combo.col.combo"), Width: 260},
-		{Title: l10n.TR("sweep.combo.col.params"), Width: 260}}, sweepMetricColumns(rec)...)
-	s.renderSweepTable(c, rec, tr(c, "sweep.combo.round2_title"), round2, cols2, &r.table2, func(it core.SweepItem, col int) {
+
+	cols2 := append([]ui.TableColumn{
+		{Title: "#", Width: sweepRem(c, idxRem), Fixed: true},
+		{Title: tr(c, "sweep.combo.col.combo"), Width: 0, MinWidth: sweepRem(c, comboMin)},
+		{Title: tr(c, "sweep.combo.col.params"), Width: 0, MinWidth: sweepRem(c, paramMin)},
+	}, sweepMetricColumnsFor(c, rec)...)
+	s.renderSweepTable(c, rec, remixicon.SlidersHorizontal, tr(c, "sweep.combo.round2_title"), round2, cols2, &r.table2, func(it core.SweepItem, col int) {
+		fg := cellColor(it)
 		switch col {
 		case 0:
-			text(fmt.Sprintf("#%d", it.Index+1), t.Color.FgSecondary)
+			sweepIndexCell(c, rec, it)
 		case 1:
-			text(sweepItemCombo(it), t.Color.FgPrimary)
+			ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight + 1).MinWidth(0).Children(func() {
+				modelIconBox(c, s.modelIconHint(it.Request.Model), 18, t.Radius.SM)
+				ui.Text(c, sweepItemCombo(it)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(fg).SingleLine().Grow(1).MinWidth(0)
+			})
 		case 2:
-			text(sweepItemParamSummary(rec, it), t.Color.FgPrimary)
+			ui.Text(c, sweepItemParamSummaryFor(c, rec, it)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(fg).SingleLine()
 		default:
 			s.renderSweepMetricCell(c, rec, it, col-3)
 		}

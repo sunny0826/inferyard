@@ -5,6 +5,7 @@ package pages
 import (
 	"encoding/json"
 	"strconv"
+	"time"
 
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/inferyard"
@@ -165,13 +166,14 @@ func previewSweepRunningScene(s *viewState) {
 	req3 := base
 	req3.ExtraArgs = []string{"-fa", "off", "-ctk", "q8_0", "-ctv", "q8_0"}
 
+	now := time.Now().UTC()
 	rec := core.SweepRecord{
 		SchemaVersion: 1,
 		ID:            "previewrun000001",
 		NodeID:        core.LocalNodeID,
 		State:         core.SweepStateRunning,
-		CreatedAt:     "2026-11-30T10:00:00Z",
-		UpdatedAt:     "2026-11-30T10:02:15Z",
+		CreatedAt:     now.Add(-2*time.Minute - 15*time.Second).Format(time.RFC3339),
+		UpdatedAt:     now.Format(time.RFC3339),
 		Family:        "llama-cpp",
 		Bundle:        core.SweepBundle,
 		ReasoningMode: core.ReasoningModeOff,
@@ -364,6 +366,8 @@ func previewSweepCompletedScene(s *viewState) {
 			},
 		},
 	}
+	reco := core.RecommendSweep(rec.Items, rec.SpeedFloorTPS)
+	rec.Recommendation = &reco
 	s.sweeps = []core.SweepRecord{rec}
 	for i := 2; i >= 0; i-- {
 		it := rec.Items[i]

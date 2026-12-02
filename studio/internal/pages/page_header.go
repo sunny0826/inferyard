@@ -286,13 +286,13 @@ func (s *viewState) sweepResultPageHeader(c *ui.Context) pageHeaderSpec {
 		return pageHeaderSpec{title: tr(c, "sweep.tab")}
 	}
 	return pageHeaderSpec{
-		title: sweepRecordTitle(rec),
+		title: sweepRecordTitleFor(c, rec),
 		badges: func() {
 			inlineBadge(c, tr(c, "sweep.tab"), stateNeutral, badgeOptions{Size: sizeSM, Style: badgeOutline})
 			if node, ok := s.findNode(rec.NodeID); ok && rec.NodeID != core.LocalNodeID {
 				inlineBadge(c, s.nodeName(c, node), stateNeutral, badgeOptions{Size: sizeSM})
 			}
-			inlineBadge(c, sweepStateLabel(rec.State), sweepStateKind(rec.State), badgeOptions{Size: sizeSM, Style: badgeDot})
+			inlineBadge(c, sweepStateLabelFor(c, rec.State), sweepStateKind(rec.State), badgeOptions{Size: sizeSM, Style: badgeDot})
 			if r.staleIDs[rec.ID] {
 				inlineBadge(c, tr(c, "sweep.result.stale"), stateWarning, badgeOptions{Size: sizeSM})
 			}

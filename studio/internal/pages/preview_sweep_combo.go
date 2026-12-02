@@ -5,6 +5,7 @@ package pages
 import (
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"inferyard/studio/internal/core"
 )
@@ -149,8 +150,18 @@ func previewComboRecord(s *viewState, id, stage string, floor float64) core.Swee
 	}
 	hw := previewSweepHardware()
 	hw.EngineVersion, hw.EngineVersions = "", map[string]string{ll: "b5123", mlx: "0.26.3"}
-	rec := core.SweepRecord{SchemaVersion: 1, ID: id, NodeID: core.LocalNodeID, State: state, CreatedAt: "2026-11-30T11:00:00Z",
-		UpdatedAt: "2026-11-30T11:24:00Z", Bundle: core.SweepBundle, ReasoningMode: core.ReasoningModeOff, SpeedFloorTPS: floor,
+	createdAt, updatedAt := "2026-11-30T11:00:00Z", "2026-11-30T11:24:00Z"
+	if state == core.SweepStateRunning {
+		now := time.Now().UTC()
+		elapsed := 4*time.Minute + 10*time.Second
+		if stage == "round2" {
+			elapsed = 11*time.Minute + 30*time.Second
+		}
+		createdAt = now.Add(-elapsed).Format(time.RFC3339)
+		updatedAt = now.Format(time.RFC3339)
+	}
+	rec := core.SweepRecord{SchemaVersion: 1, ID: id, NodeID: core.LocalNodeID, State: state, CreatedAt: createdAt,
+		UpdatedAt: updatedAt, Bundle: core.SweepBundle, ReasoningMode: core.ReasoningModeOff, SpeedFloorTPS: floor,
 		Base: items[0].Request, Hardware: hw, Items: items, Mode: core.SweepModeCombo,
 		Combo: &core.SweepCombo{Engines: []string{ll, mlx}, Models: []string{q4, small, previewComboDir}, ContextSize: 8192, PromoteK: 3,
 			TieQuestions: core.SweepTieQuestions, Promoted: promoted,

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/l10n"
 )
@@ -56,13 +57,17 @@ func sweepCustomPlaceholder(field core.RunParamField) string {
 
 // sweepAxisOptions lists the candidate values the launcher offers per tunable field.
 func sweepAxisOptions(field core.RunParamField, model core.ModelAsset, hasModel bool) []sweepAxisOption {
+	return sweepAxisOptionsFor(l10n.CurrentLocale(), field, model, hasModel)
+}
+
+func sweepAxisOptionsFor(loc string, field core.RunParamField, model core.ModelAsset, hasModel bool) []sweepAxisOption {
 	switch field {
 	case core.SweepAxisContextSize:
 		return sweepContextOptions(model, hasModel)
 	case core.RunParamGPULayers:
 		return []sweepAxisOption{
-			{"-1", l10n.TR("services.params.gpu_all")},
-			{"0", l10n.TR("services.params.gpu_cpu")},
+			{"-1", l10n.T(loc, "services.params.gpu_all")},
+			{"0", l10n.T(loc, "services.params.gpu_cpu")},
 			{"16", "16"},
 			{"32", "32"},
 			{"64", "64"},
@@ -75,7 +80,7 @@ func sweepAxisOptions(field core.RunParamField, model core.ModelAsset, hasModel 
 		half := strconv.Itoa(max(1, n/2))
 		return []sweepAxisOption{{half, half}, {strconv.Itoa(n), strconv.Itoa(n)}}
 	case core.RunParamFlashAttn:
-		return []sweepAxisOption{{"on", l10n.TR("sweep.value.on")}, {"off", l10n.TR("sweep.value.off")}}
+		return []sweepAxisOption{{"on", l10n.T(loc, "sweep.value.on")}, {"off", l10n.T(loc, "sweep.value.off")}}
 	case core.RunParamKVCacheType:
 		return []sweepAxisOption{{"f16", "f16"}, {"q8_0", "q8_0"}, {"q4_0", "q4_0"}}
 	case core.RunParamGPUMemoryUtil:
@@ -147,6 +152,10 @@ func formatSweepMemoryPair(estimated, available float64) (string, string) {
 }
 
 func sweepFixedSlotInfo(family string, base core.StandaloneStartRequest) (labelKey, value string, ok bool) {
+	return sweepFixedSlotInfoFor(l10n.CurrentLocale(), family, base)
+}
+
+func sweepFixedSlotInfoFor(loc, family string, base core.StandaloneStartRequest) (labelKey, value string, ok bool) {
 	if cleaned, cleanOK := core.SanitizeExtraArgs(base.ExtraArgs); cleanOK {
 		base.ExtraArgs = cleaned
 	}
@@ -156,12 +165,12 @@ func sweepFixedSlotInfo(family string, base core.StandaloneStartRequest) (labelK
 		if p.ParallelSlots != "" {
 			return "sweep.fixed.parallel_slots", "-np " + p.ParallelSlots, true
 		}
-		return "sweep.fixed.parallel_slots", l10n.TR("sweep.fixed.default"), true
+		return "sweep.fixed.parallel_slots", l10n.T(loc, "sweep.fixed.default"), true
 	case family == "vllm":
 		if p.MaxNumSeqs != "" {
 			return "sweep.fixed.max_num_seqs", "--max-num-seqs " + p.MaxNumSeqs, true
 		}
-		return "sweep.fixed.max_num_seqs", l10n.TR("sweep.fixed.default"), true
+		return "sweep.fixed.max_num_seqs", l10n.T(loc, "sweep.fixed.default"), true
 	}
 	return "", "", false
 }
@@ -215,15 +224,24 @@ func (s *viewState) sweepEstimatedDuration(pending int) (time.Duration, bool) {
 	return (total / time.Duration(count)) * time.Duration(pending), true
 }
 
+func sweepAxisLabelFor(c *ui.Context, field core.RunParamField) string {
+	return l10n.T(contextLocale(c), "sweep.axis."+string(field))
+}
+
 func sweepAxisLabel(field core.RunParamField) string {
-	return l10n.TR("sweep.axis." + string(field))
+	return sweepAxisLabelFor(nil, field)
+}
+
+func sweepExcludeLabelFor(c *ui.Context, reason string) string {
+	return l10n.T(contextLocale(c), "sweep.exclude."+reason)
 }
 
 func sweepExcludeLabel(reason string) string {
-	return l10n.TR("sweep.exclude." + reason)
+	return sweepExcludeLabelFor(nil, reason)
 }
 
-func sweepValueSummary(field core.RunParamField, value string) string {
+func sweepValueSummaryFor(c *ui.Context, field core.RunParamField, value string) string {
+	loc := contextLocale(c)
 	switch field {
 	case core.SweepAxisContextSize:
 		if n, err := strconv.ParseInt(value, 10, 64); err == nil {
@@ -232,12 +250,16 @@ func sweepValueSummary(field core.RunParamField, value string) string {
 	case core.RunParamGPULayers:
 		switch value {
 		case "-1":
-			return l10n.TR("services.params.gpu_all")
+			return l10n.T(loc, "services.params.gpu_all")
 		case "0":
-			return l10n.TR("services.params.gpu_cpu")
+			return l10n.T(loc, "services.params.gpu_cpu")
 		}
 	case core.RunParamFlashAttn:
-		return l10n.TR("sweep.value." + value)
+		return l10n.T(loc, "sweep.value."+value)
 	}
 	return fmt.Sprint(value)
+}
+
+func sweepValueSummary(field core.RunParamField, value string) string {
+	return sweepValueSummaryFor(nil, field, value)
 }

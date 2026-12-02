@@ -9,6 +9,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/l10n"
 )
 
 func sweepResultFixture() core.SweepRecord {
@@ -275,4 +276,43 @@ func TestSweepResultNavigationTableAndReadOnlyOfflineAccess(t *testing.T) {
 	// Read-only fallback under environmentMissing renders saved batches and errors cleanly.
 	s.sweepsError = core.Err("io_error")
 	ttOffline.Frame()
+}
+
+func TestSweepViewsSupportResponsiveColumnsAndLiveLocaleSwitch(t *testing.T) {
+	s := sweepLauncherState()
+	rec := sweepResultFixture()
+	reco := core.RecommendSweep(rec.Items, rec.SpeedFloorTPS)
+	rec.Recommendation = &reco
+	s.sweeps = []core.SweepRecord{rec}
+	s.openSweep(rec.ID)
+
+	// Flexible axis columns leave Width == 0 with positive MinWidth so metric columns never clip.
+	cols := sweepTableColumns(rec)
+	for i := 1; i <= len(rec.Axes); i++ {
+		if cols[i].Width != 0 || cols[i].MinWidth <= 0 {
+			t.Fatalf("axis column %d should be flexible (Width=0, MinWidth>0), got %+v", i, cols[i])
+		}
+	}
+
+	// Result view and launcher switch cleanly between English and Simplified Chinese.
+	for _, loc := range []string{l10n.LanguageEn, l10n.LanguageZhHans} {
+		restore := l10n.SetTestLocale(loc)
+		ttRes := ui.NewTester(func(c *ui.Context) { s.sweepResultView(c) }, 1024, 960)
+		ttRes.Frame()
+		if !ttRes.HasText(l10n.T(loc, "sweep.recommend.title")) || !ttRes.HasText(l10n.T(loc, "sweep.table.col.peak_memory")) {
+			restore()
+			t.Fatalf("locale %s result view missing localized recommendation or peak memory header", loc)
+		}
+
+		ttCfg := ui.NewTester(func(c *ui.Context) {
+			s.sweepModeSwitch(c)
+			s.sweepSelection(c)
+		}, 1024, 960)
+		ttCfg.Frame()
+		if !ttCfg.HasText(l10n.T(loc, "sweep.section.axes")) {
+			restore()
+			t.Fatalf("locale %s launcher missing localized axes section", loc)
+		}
+		restore()
+	}
 }
