@@ -139,7 +139,7 @@ func (s *viewState) resetActivePage(resolved string) {
 
 func (s *viewState) selectPage(id string) {
 	resolved := canonicalPageID(id)
-	if canonicalPageID(s.selected) == resolved && id == resolved {
+	if s.selected != "design_system" && canonicalPageID(s.selected) == resolved && id == resolved {
 		s.resetActivePage(resolved)
 		return
 	}
@@ -240,7 +240,7 @@ func (s *viewState) sidebarSettingsIcon(c *ui.Context) {
 
 func (s *viewState) sidebarNavRow(c *ui.Context, id, label string, icon func() *ui.SVG, trailing func()) {
 	t := tokens(c)
-	active := canonicalPageID(s.selected) == id
+	active := s.selected != "design_system" && canonicalPageID(s.selected) == id
 	onSelect := func() {
 		s.pendingDestructive = destructiveRequest{}
 		if id == "benchmarks" {

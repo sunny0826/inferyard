@@ -156,3 +156,74 @@ func TestPreviewScenesAllLoadAndSaveSettingsPreservesProxy(t *testing.T) {
 	}
 	assertPreviewHomeClean(t, home)
 }
+
+func TestPreviewSceneCoverageRegistry(t *testing.T) {
+	// Every scene in previewScenes must be explicitly mapped to an interactive E2E test suite
+	// (either Go ui.Tester preview_*_test.go or macOS native PreviewUITests.swift) so new scenes
+	// cannot silently ship with 1-frame render-only smoke checks.
+	interactiveSuites := map[string]string{
+		"preview.scene.task_preparation":          "PreviewUITests.swift:BenchmarkFromPreparationToReport",
+		"preview.scene.cli_outdated":              "preview_updates_notifs_test.go:TestPreviewUpdateLifecycleAndCLIOutdatedRecovery",
+		"preview.scene.task_ready":                "preview_test.go:TestPreviewOutOfBandActionsStayInMemory + PreviewUITests.swift",
+		"preview.scene.task_running":              "PreviewUITests.swift:BenchmarkFromPreparationToReport",
+		"preview.scene.speed_running":             "PreviewUITests.swift:ContextSpeedResultAndHistory",
+		"preview.scene.task_completed":            "preview_reports_test.go:TestPreviewReportMultiRunWorkflowStaysInMemory",
+		"preview.scene.task_failed":               "PreviewUITests.swift:ContextSpeedFailureMissingAndReadRetry",
+		"preview.scene.first_use_empty":           "PreviewUITests.swift:FirstUseWithoutLocalAssets",
+		"preview.scene.engines_local_and_dir":     "preview_services_test.go:TestPreviewServiceParamsDrawerPresetsPortConflictAndLocalDir",
+		"preview.scene.engines_lmstudio_bind":     "preview_services_test.go + PreviewUITests.swift:LMStudioBindingFailureKeepsCompletedScope",
+		"preview.scene.library_model_cards":       "model_cards_test.go",
+		"preview.scene.library_edge_states":       "preview_library_rec_test.go:TestPreviewDownloadsPolystrataAndLibraryEdgeStates",
+		"preview.scene.resources_dense_missing":   "PreviewUITests.swift:ResourceChartsAndSourceSelection",
+		"preview.scene.resources_cpu_sensors":     "PreviewUITests.swift:ResourceChartsAndSourceSelection",
+		"preview.scene.report_compare_multi":      "preview_reports_test.go + PreviewUITests.swift:BatchReportSelectorAndOverview",
+		"preview.scene.report_long_missing":       "preview_reports_test.go:TestPreviewReportSpecialtyScenesInteractive",
+		"preview.scene.report_svg_pelican":        "preview_reports_test.go:TestPreviewReportSpecialtyScenesInteractive",
+		"preview.scene.report_read_failed":        "preview_reports_test.go:TestPreviewReportSpecialtyScenesInteractive",
+		"preview.scene.speed_history_results":     "PreviewUITests.swift:ContextSpeedResultAndHistory",
+		"preview.scene.downloads_active_failed":   "preview_library_rec_test.go:TestPreviewDownloadsPolystrataAndLibraryEdgeStates",
+		"preview.scene.downloads_polystrata_setup": "preview_library_rec_test.go:TestPreviewDownloadsPolystrataAndLibraryEdgeStates",
+		"preview.scene.downloads_polystrata_model": "preview_library_rec_test.go:TestPreviewDownloadsPolystrataAndLibraryEdgeStates",
+		"preview.scene.rec_mac48_first_use":       "preview_library_rec_test.go:TestPreviewLibraryRecommendationsAcrossHardwareProfiles",
+		"preview.scene.rec_rtx5090_tiers":         "preview_library_rec_test.go:TestPreviewLibraryRecommendationsAcrossHardwareProfiles",
+		"preview.scene.rec_rtx4070_tight":         "preview_library_rec_test.go:TestPreviewLibraryRecommendationsAcrossHardwareProfiles",
+		"preview.scene.rec_existing_collapsed":    "preview_library_rec_test.go:TestPreviewLibraryRecommendationsAcrossHardwareProfiles",
+		"preview.scene.rec_cpu_fallback":          "preview_library_rec_test.go:TestPreviewLibraryRecommendationsAcrossHardwareProfiles",
+		"preview.scene.rec_blocked_disk":          "preview_library_rec_test.go:TestPreviewLibraryRecommendationsAcrossHardwareProfiles",
+		"preview.scene.service_exited":            "preview_services_test.go + PreviewUITests.swift:MultiServiceAndExitRecovery",
+		"preview.scene.services_multi":            "preview_services_test.go + PreviewUITests.swift:MultiServiceAndExitRecovery",
+		"preview.scene.service_params_drawer":     "preview_services_test.go:TestPreviewServiceParamsDrawerPresetsPortConflictAndLocalDir",
+		"preview.scene.service_orphaned":          "preview_services_test.go:TestPreviewServiceExitedAndOrphanRecovery",
+		"preview.scene.notifications_center":      "preview_updates_notifs_test.go + PreviewUITests.swift:UpdateAndNotifications",
+		"preview.scene.update_available":          "preview_updates_notifs_test.go + PreviewUITests.swift:UpdateAndNotifications",
+		"preview.scene.update_downloading":        "preview_updates_notifs_test.go:TestPreviewUpdateLifecycleAndCLIOutdatedRecovery",
+		"preview.scene.update_ready":              "preview_updates_notifs_test.go:TestPreviewUpdateLifecycleAndCLIOutdatedRecovery",
+		"preview.scene.update_error":              "preview_updates_notifs_test.go:TestPreviewUpdateLifecycleAndCLIOutdatedRecovery",
+		"preview.scene.design_system":             "preview_updates_notifs_test.go:TestPreviewNotificationsCenterAndDesignSystem",
+		"preview.scene.nodes_pairing":             "preview_nodes_test.go",
+		"preview.scene.nodes_pairing_install":     "preview_nodes_test.go",
+		"preview.scene.nodes_pairing_confirm":     "preview_nodes_test.go",
+		"preview.scene.nodes_remote_services":     "preview_nodes_test.go",
+		"preview.scene.nodes_remote_library":      "preview_nodes_test.go",
+		"preview.scene.nodes_config_drawer":       "preview_nodes_test.go",
+		"preview.scene.nodes_report_compare":      "preview_nodes_test.go",
+		"preview.scene.sweep_config":              "preview_sweep_test.go",
+		"preview.scene.sweep_running":             "preview_sweep_test.go",
+		"preview.scene.sweep_partial_failed":      "preview_sweep_test.go",
+		"preview.scene.sweep_completed":           "preview_sweep_test.go",
+		"preview.scene.sweep_combo_config":        "preview_sweep_combo_test.go",
+		"preview.scene.sweep_combo_round1":        "preview_sweep_combo_test.go",
+		"preview.scene.sweep_combo_round2":        "preview_sweep_combo_test.go",
+		"preview.scene.sweep_combo_recommended":   "preview_sweep_combo_test.go",
+		"preview.scene.sweep_combo_no_qualified":  "preview_sweep_combo_test.go",
+		"preview.scene.sweep_remote_paused":       "preview_sweep_combo_test.go",
+	}
+	for _, scene := range previewScenes {
+		if owner := interactiveSuites[scene.labelKey]; owner == "" {
+			t.Fatalf("preview scene %q (%s) has no registered interactive E2E test suite", scene.labelKey, previewSceneZhLabel(scene.labelKey))
+		}
+	}
+	if len(interactiveSuites) != len(previewScenes) {
+		t.Fatalf("interactiveSuites count (%d) != previewScenes count (%d); prune stale entries", len(interactiveSuites), len(previewScenes))
+	}
+}

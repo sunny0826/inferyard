@@ -46,6 +46,8 @@ final class PreviewUITests: XCTestCase {
             ("FirstUseWithoutLocalAssets", "首次使用 · 无资源", true, firstUseWithoutLocalAssets),
             ("ResourceChartsAndSourceSelection", "资源 · 密集采样与缺测", true, resourceChartsAndSourceSelection),
             ("BatchReportSelectorAndOverview", "报告 · 多模型对比报告", true, batchReportSelectorAndOverview),
+            ("MultiServiceAndExitRecovery", "服务 · 多服务并行与外部发现", true, multiServiceAndExitRecovery),
+            ("UpdateAndNotifications", "更新 · 发现新版本", false, updateAndNotifications),
             ("LMStudioBindingFailureKeepsCompletedScope", "测评 · LM Studio 手动绑定", false, lmStudioBindingFailureKeepsCompletedScope),
         ]
         let selected = workflows.filter { suite == "full" || $0.daily }
@@ -320,6 +322,59 @@ final class PreviewUITests: XCTestCase {
         keepScreenshot("Reports list multi-model card expanded")
         click("Qwen3.8-Flash-Next-Q2_0 · PolyStrata · 8K · 答案通过 11 / 13")
         expectText("引擎：PolyStrata · GPU · Metal · 8 线程")
+    }
+
+    private func multiServiceAndExitRecovery() {
+        expectText("Preview-Model-Q4.gguf")
+        expectText("Preview-Small.gguf")
+        expectText("已接管")
+        expectText("局域网开放")
+        expectText("PID 51802 · http://127.0.0.1:11434")
+        keepScreenshot("Multi-service overview with adopted LAN and external Ollama")
+
+        click("Preview-Small.gguf")
+        click("调用示例 · Preview-Small.gguf")
+        expectText("http://127.0.0.1:48858/v1")
+        click("发一条测试请求")
+        expectText("HTTP 200 · 延迟 128 ms")
+        keepScreenshot("Service usage drawer live probe HTTP 200")
+        app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
+
+        click("停止 · Preview-Small.gguf")
+        click("确认停止")
+        wait("stopped service card leaves active list", timeout: 5) {
+            !self.app.buttons["停止 · Preview-Small.gguf"].exists
+        }
+
+        selectScene("服务 · 意外退出与最近启动")
+        expectText("服务意外退出")
+        expectText("ggml_metal_buffer_init: failed to allocate buffer (out of memory)")
+        keepScreenshot("Unexpected OOM service exit alert")
+        click("用相同参数重启")
+        wait("exit notice clears after restart", timeout: 10) {
+            !self.text("服务意外退出").exists
+        }
+    }
+
+    private func updateAndNotifications() {
+        expectText("v0.0.17 → v0.10.0")
+        keepScreenshot("Update available dialog")
+        click("立即更新")
+        click("取消下载", timeout: 5)
+        expectExists(app.buttons["立即更新"], timeout: 5)
+        click("关闭")
+
+        selectScene("通知 · 叠卡横幅与通知中心")
+        expectText("报告已生成")
+        XCTAssertFalse(text("结果已保存，可查看实时详情或生成报告。").exists)
+        click("通知（4 条未处理）")
+        expectText("结果已保存，可查看实时详情或生成报告。")
+        keepScreenshot("Notification bell center with 4 items")
+        click("查看并重试")
+        expectTab("引擎")
+        click("通知（3 条未处理）")
+        click("全部已读")
+        expectText("暂无通知")
     }
 
     private func lmStudioBindingFailureKeepsCompletedScope() {
