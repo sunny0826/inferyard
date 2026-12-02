@@ -137,8 +137,9 @@ func (s *viewState) engineDrawerConfigSection(
 				ui.Box(c.Key("downloads-drawer-ver-" + family.ID)).FillWidth().Children(func() {
 					chosenID := rel.ID
 					sel := studioSelect(c, &chosenID)
-					sel.Trigger.FillWidth().MinWidth(0).Label(verLabel).Value(rel.Version + " · " + rel.Distribution).Children(func() {
-						ui.Text(c, rel.Version+" · "+rel.Distribution).SingleLine()
+					distLabel := core.DistributionLabel(rel.Distribution)
+					sel.Trigger.FillWidth().MinWidth(0).Label(verLabel).Value(rel.Version + " · " + distLabel).Children(func() {
+						ui.Text(c, rel.Version+" · "+distLabel).SingleLine()
 					})
 					sel.Popup(func(ui.Element) {
 						components.ScrollView(c, components.ScrollViewOptions{}).Label(tr(c, "downloads.engine_drawer.version_list")).MaxHeight(220).Children(func() {
@@ -202,7 +203,7 @@ func (s *viewState) engineDrawerConfigSection(
 		}
 
 		keyValueRow(c, tr(c, "downloads.engine_drawer.field.channel"), core.ChannelLabel(rel.Channel), false)
-		keyValueRow(c, tr(c, "downloads.engine_drawer.field.distribution"), rel.Distribution, false)
+		keyValueRow(c, tr(c, "downloads.engine_drawer.field.distribution"), core.DistributionLabel(rel.Distribution), false)
 		keyValueRow(c, tr(c, "downloads.engine_drawer.field.platform"), core.PlatformLabel(build.Platform), false)
 		if build.Variant != "" {
 			keyValueRow(c, tr(c, "downloads.engine_drawer.field.variant"), build.Variant, false)

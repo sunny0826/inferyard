@@ -26,7 +26,7 @@ uv tool install --managed-python --python 3.15 ./inferyard-*.whl
 
 在已缓存相同解释器与依赖的环境可附加 `--offline` 运行。
 
-## 2. 初始化工作区、设备预检与资产准备
+## 2. 初始化工作区、设备检查与资产准备
 
 ```bash
 inferyard init --out bench-ops
@@ -77,9 +77,9 @@ inferyard engine prepare-polystrata \
 
 安装完成后可使用 `inferyard engine check --installation bench-ops/engines/polystrata/installation.json` 核验。
 
-## 3. 准备候选
+## 3. 创建测评配置
 
-### 跨平台本地引擎安装声明（`installation.json`）
+### 跨平台本地引擎配置文件（`installation.json`）
 
 在 macOS、Linux 或 Windows 上接入独立安装的 `polystrata`、`llama-cpp`、`mlx-lm`、`vllm` 或 `lmstudio` 时，可先探测本机可执行文件与虚拟环境，再生成并校验 `installation.json`（完整 Schema 见 `inferyard --schema local_engine_installation`）：
 
@@ -87,7 +87,7 @@ inferyard engine prepare-polystrata \
 # 只读探测本机引擎二进制与 Python 虚拟环境
 inferyard engine detect --extra-path /abs/path/to/venv
 
-# 生成并自动校验 local-engine-installation.v1 声明文件
+# 生成并自动校验 local-engine-installation.v1 配置文件
 inferyard engine init-installation \
   --family mlx-lm \
   --executable /abs/path/to/venv/bin/python3 \
@@ -110,7 +110,7 @@ inferyard engine init-installation \
 }
 ```
 
-可通过 `inferyard engine check --installation /abs/path/to/installation.json` 核验，并通过 `--installation`（或 `--engine` / `--runtime-receipt`）配合 `--model` 与 `--results` 直接创建候选（不计算模型权重哈希；支持重复传入成对的 `--bundle` 与 `--out` 一次批量生成多个题包候选）：
+可通过 `inferyard engine check --installation /abs/path/to/installation.json` 核验，并通过 `--installation`（或 `--engine` / `--runtime-receipt`）配合 `--model` 与 `--results` 直接创建测评配置（不计算模型权重哈希；支持重复传入成对的 `--bundle` 与 `--out` 一次批量生成多个题集配置）：
 
 ```bash
 inferyard config create \
@@ -127,9 +127,9 @@ inferyard config create \
 
 在 Studio 中，也可通过「模型库 → 引擎 → 注册本地引擎」直接探测、生成或导入已有 `installation.json` 完成登记。
 
-### Windows x64：使用固定 `llama.cpp`（Prism）归档
+### Windows x64：使用固定版本 `llama.cpp`（PrismML 分支）压缩包
 
-除上述本地 PolyStrata 自动安装方式外，如使用 Prism 固定版本 `prism-b10743-adfffbe` 归档，可校验解包后创建候选（CUDA 12.4 需额外传入 `--runtime-archive`）：
+除上述本地 PolyStrata 自动安装方式外，如使用 `llama.cpp` PrismML 分支固定版本 `prism-b10743-adfffbe` 压缩包，可校验解包后创建测评配置（CUDA 12.4 需额外传入 `--runtime-archive`）：
 
 ```powershell
 # CPU
@@ -159,7 +159,7 @@ Windows 另提供 `inferyard memory-check [--protect-pid PID] --out NEW_DIR` 只
 xattr -dr com.apple.quarantine /Applications/InferYard\ Studio.app
 ```
 
-使用本地 `llama-server`（同目录保留 `libggml-metal.dylib` 等动态库）创建候选：
+使用本地 `llama-server`（同目录保留 `libggml-metal.dylib` 等动态库）创建测评配置：
 
 ```bash
 inferyard config create --workspace bench-ops --bundle zh-core --engine /path/to/llama-server --out bench-ops/candidates/zh-core-1
@@ -175,7 +175,7 @@ inferyard config assets --model /path/to/model.gguf --engine /path/to/llama-serv
 
 ## 4. 启动服务、绑定、运行与生成报告
 
-在独立终端按候选 `engine.binary_path` 与完整 `engine.startup_args` 启动模型服务，随后绑定真实 PID 与本机端点（凭据仅通过 `endpoint.api_key_env` 环境变量名引用）：
+在独立终端按测评配置中的 `engine.binary_path` 与完整 `engine.startup_args` 启动模型服务，随后连接真实 PID 与本机服务地址（凭据仅通过 `endpoint.api_key_env` 环境变量名引用）：
 
 ```bash
 inferyard config bind --candidate bench-ops/candidates/zh-core-1/candidate.toml --pid 1234 --endpoint http://127.0.0.1:48857 --out bench-ops/bound/zh-core-1
@@ -183,7 +183,7 @@ inferyard run --config bench-ops/bound/zh-core-1/config.toml
 inferyard verify --path bench-ops/results/CORE_RUN_ID
 ```
 
-常规测评再按相同流程运行 `zh-svg-pelican`，最后合并生成报告供 Studio 打开（分享脱敏证据可使用 `inferyard public package`）：
+常规测评再按相同流程运行 `zh-svg-pelican`，最后合并生成报告供 Studio 打开（导出脱敏分享包可使用 `inferyard public package`）：
 
 ```bash
 inferyard report --runs bench-ops/results/CORE_RUN_ID bench-ops/results/SVG_RUN_ID --out bench-ops/reports/summary-1
@@ -191,20 +191,20 @@ inferyard report --runs bench-ops/results/CORE_RUN_ID bench-ops/results/SVG_RUN_
 
 ### 长上下文速度专项（`zh-context-speed`）
 
-测量 64K / 128K / 256K 上下文预填充与解码速度时，先导出 `zh-context-speed` 工作区并运行设备预检，创建并绑定对应上下文长度的候选配置，再冻结计划、执行批次并离线读取结果：
+测量 64K / 128K / 256K 上下文预填充与解码速度时，先导出 `zh-context-speed` 工作区并运行设备检查，创建并连接对应上下文长度的测评配置，再生成测试计划、执行批次并读取结果：
 
 ```bash
-# 1. 导出长上下文专项工作区并运行设备预检
+# 1. 导出长上下文专项工作区并运行设备检查
 inferyard init --bundle zh-context-speed --out bench-ops-ctx
 inferyard device-check --model /path/to/model.gguf --out bench-ops-ctx/preflight/device-1 --json
 
-# 2. 创建 64K 候选（128K 用 131072，256K 用 262144；Windows 使用 --runtime-receipt 替代 --engine），启动服务后执行 config bind
+# 2. 创建 64K 测评配置（128K 用 131072，256K 用 262144；Windows 使用 --runtime-receipt 替代 --engine），启动服务后执行 config bind
 inferyard config create --profile context-speed --context-size 65536 \
   --workspace bench-ops-ctx --bundle zh-context-speed \
   --engine /path/to/llama-server \
   --out bench-ops-ctx/candidates/ctx-64k
 
-# 3. 冻结长上下文速度计划、执行并读取核验结果
+# 3. 生成长上下文速度测试计划、执行并读取结果
 inferyard plan --preset context-speed --config bench-ops-ctx/bound/ctx-64k/config.toml --out bench-ops-ctx/plans/ctx-64k
 inferyard run --plan bench-ops-ctx/plans/ctx-64k/plan.json --output-root bench-ops-ctx/results/ctx-64k-batch
 inferyard speed-results --batch bench-ops-ctx/results/ctx-64k-batch
@@ -212,7 +212,7 @@ inferyard speed-results --batch bench-ops-ctx/results/ctx-64k-batch
 
 ### 单独启动本地模型服务（无需测评任务）
 
-仅需拉起本地 OpenAI 兼容模型服务、不建测评任务时，使用 `inferyard serve prepare` 生成回环启动计划 `<out>/serve-plan.json`（不计算模型哈希、无需题包或设备预检，上下文长度可设为任意不超过模型上限的正整数）：
+仅需拉起本地 OpenAI 兼容模型服务、不建测评任务时，使用 `inferyard serve prepare` 生成本机服务启动配置 `<out>/serve-plan.json`（不计算模型哈希、无需题集或设备检查，上下文长度可设为任意不超过模型上限的正整数）：
 
 ```bash
 # 引擎来源三选一：--installation <dir|installation.json> / --engine <path> / --runtime-receipt <path>
@@ -225,7 +225,7 @@ inferyard serve prepare \
   --json
 ```
 
-该命令会写入 `<out>/serve-plan.json` 并准备引擎所需的配套文件，不会自动拉起进程；保留输出目录，按计划中的 `working_directory`、`environment` 与 `argv` 另行启动服务。查询 `serve_plan` 契约定义：
+该命令会写入 `<out>/serve-plan.json` 并准备引擎所需的配套文件，不会自动拉起进程；保留输出目录，按配置中的 `working_directory`、`environment` 与 `argv` 另行启动服务。查询 `serve_plan` 格式定义：
 
 ```bash
 inferyard --schema serve_plan
@@ -254,5 +254,5 @@ inferyard agent uninstall-autostart
 
 - 凭据与客户端证书仅保存在用户受限状态目录（默认 `~/.inferyard/node`，可通过 `--state-dir` 或 `INFERYARD_NODE_STATE_DIR` 指定；POSIX 权限 `0700`/`0600`，Windows 为当前用户 SID 独占 ACL），无需引入额外 Python 加密依赖。
 - 节点下载的引擎与模型默认位于状态目录下的 `workspace/`（Windows 上即 C 盘用户目录）。可在 Studio「机器配置」抽屉的「下载目录」中改到其他磁盘（如 `D:\InferYard`），新下载写入 `<目录>/engines` 与 `<目录>/models`；原有下载保留在原位置并继续可用、可删除。
-- 远端测评流量全程走源节点本机 `127.0.0.1` 回环并复用 `HostLock`；引擎崩溃后只留退出码与日志尾收据，从不自动重启。
+- 远端测评流量全程走目标节点本机 `127.0.0.1` 地址并由节点进程锁保护；引擎异常退出后仅记录退出码与末尾日志，不会自动重启。
 - 报告导出明确区分来源：由远端原始运行目录生成时标记 `verified_from_raw: true`（`raw_evidence`），直接导出既有 `studio.json` 时仅做 Schema 校验并标记 `verified_from_raw: false`（`schema_only`）。

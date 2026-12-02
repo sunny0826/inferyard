@@ -133,7 +133,7 @@ func (s *viewState) engineFamilyRow(c *ui.Context, fam core.EngineFamilyCatalog,
 				}
 			})
 			ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-				metaParts := []string{rel.Distribution, rel.Version, core.PlatformLabel(build.Platform)}
+				metaParts := []string{core.DistributionLabel(rel.Distribution), rel.Version, core.PlatformLabel(build.Platform)}
 				if build.Variant != "" {
 					metaParts = append(metaParts, build.Variant)
 				}
@@ -205,7 +205,7 @@ func (s *viewState) externalEngineAppRow(c *ui.Context, fam core.EngineFamilyCat
 					inlineBadge(c, tr(c, "downloads.badge.linked"), stateSuccess, badgeOptions{Style: badgeSoft, Size: sizeSM})
 				}
 			})
-			metaParts := []string{rel.Distribution, rel.Version, core.PlatformLabel(build.Platform)}
+			metaParts := []string{core.DistributionLabel(rel.Distribution), rel.Version, core.PlatformLabel(build.Platform)}
 			if build.Variant != "" {
 				metaParts = append(metaParts, build.Variant)
 			}

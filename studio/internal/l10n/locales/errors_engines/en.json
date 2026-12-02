@@ -36,7 +36,7 @@
   "err.local.lmstudio_background_pid_required": "Start the LM Studio background service and load the model before connecting its PID.",
   "err.local.locator_missing": "Local engine installation manifest is missing locator or entrypoint fields. Complete them and retry.",
   "err.local.macho_unreadable": "Unable to read local engine Mach-O binary metadata. Check file integrity.",
-  "err.local.mapped_library_closure_unverified": "Unable to fully verify the dynamic library dependency closure loaded by the local engine.",
+  "err.local.mapped_library_closure_unverified": "Unable to fully verify the dynamic libraries required by the local engine.",
   "err.local.mapping_unverified": "Unable to verify local engine dynamic libraries or path mappings.",
   "err.local.models_root_required_for_lmstudio_only": "Only LM Studio installation manifests require a models directory. Remove this field for other local engines.",
   "err.local.non_regular_asset": "Local engine asset is not a regular file and failed integrity verification.",

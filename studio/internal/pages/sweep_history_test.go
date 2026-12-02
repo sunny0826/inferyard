@@ -5,6 +5,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/l10n"
 )
 
 func TestSweepHistoryLookupSearchAndNavigation(t *testing.T) {
@@ -184,7 +185,7 @@ func TestSweepHistoryBadgeEnterActivatesSweepNotDrawer(t *testing.T) {
 	focusedBadge := false
 	for range 30 {
 		tt.Key(0, ui.KeyTab)
-		if info, ok := tt.AccessByRole(ui.RoleButton, "Sweep"); ok && info.Focused {
+		if info, ok := tt.AccessByRole(ui.RoleButton, l10n.TR("sweep.history.badge")); ok && info.Focused {
 			focusedBadge = true
 			break
 		}

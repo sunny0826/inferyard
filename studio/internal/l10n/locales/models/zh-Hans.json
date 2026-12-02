@@ -22,7 +22,7 @@
   "models.asset.toast.reveal_preview": "模拟打开目录：{name}",
   "models.badge.unavailable": "不可用",
   "models.engine.badge.linked": "外部引入",
-  "models.engine.badge.managed": "已纳管",
+  "models.engine.badge.managed": "Studio 管理",
   "models.benchmark.report_ready": "任务报告已生成",
   "models.benchmark.view_report": "查看报告",
   "models.chain.preflight_blocker": "{label}；请先解决设备检查阻断项。",
