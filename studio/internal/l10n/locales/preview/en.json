@@ -127,6 +127,7 @@
   "preview.scene.report_long_missing": "Reports · Long Table & Missing Data",
   "preview.scene.report_read_failed": "Reports · Read Failed",
   "preview.scene.report_svg_pelican": "Reports · Animated Pelican SVG",
+  "preview.scene.reports_batches": "Reports · List & Best Config Batches",
   "preview.scene.reset": "Reset Scene",
   "preview.scene.resources_cpu_sensors": "Resources · CPU & Multi-Sensor Temps",
   "preview.scene.resources_dense_missing": "Resources · Dense Sampling & Missing Data",

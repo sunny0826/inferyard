@@ -109,6 +109,8 @@ func (s *viewState) pageScroll() *ui.ScrollState {
 			key = "reports/speed-detail"
 		} else if s.reportsTab == reportsTabSpeed {
 			key = "reports/speed"
+		} else if s.reportsTab == reportsTabSweeps {
+			key = "reports/sweeps"
 		}
 	case "library":
 		switch s.libraryTab {

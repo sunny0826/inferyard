@@ -35,6 +35,37 @@ type (
 	ReportOutputBlockIntervals = inferyard.StudioOutputBlockIntervals
 )
 
+func ReportListRunFromStudioRun(run ReportRun) ReportListRun {
+	engine := ""
+	if run.Profile.Engine.BinaryPath != nil && strings.TrimSpace(*run.Profile.Engine.BinaryPath) != "" {
+		raw := strings.TrimSpace(*run.Profile.Engine.BinaryPath)
+		if idx := strings.LastIndexAny(raw, `/\`); idx >= 0 && idx+1 < len(raw) {
+			engine = raw[idx+1:]
+		} else {
+			engine = raw
+		}
+	}
+	if engine == "" {
+		engine = strings.TrimSpace(run.Profile.Engine.Adapter)
+	}
+	item := ReportListRun{
+		RunID:        run.Source.RunID,
+		Model:        run.Model,
+		Engine:       engine,
+		BundleLabel:  run.Facets.BundleLabel,
+		Backend:      run.Profile.Engine.Backend,
+		Title:        run.Profile.Title,
+		Quality:      run.Dashboard.Quality,
+		LatencyP50MS: run.Dashboard.Latency.P50,
+		PeakRSSBytes: run.Dashboard.SampledPeakRSSBytes,
+	}
+	if run.Dashboard.Throughput != nil {
+		item.DecodeTPS = run.Dashboard.Throughput.DecodeTokensPerSecond
+		item.OutputTPS = run.Dashboard.Throughput.OutputTokensPerSecond
+	}
+	return item
+}
+
 func (s *Service) reportSummary(path string) (ReportSummary, error) {
 	r := ReportSummary{ReportId: filepath.Base(path), Path: path, RunIds: []string{}, RunPaths: []*string{}}
 	if _, e := os.Stat(path); e != nil {
@@ -54,10 +85,7 @@ func (s *Service) reportSummary(path string) (ReportSummary, error) {
 		return r, e
 	}
 	for _, run := range report.Runs {
-		r.RunSummaries = append(r.RunSummaries, ReportListRun{
-			RunID: run.Source.RunID, Model: run.Model, BundleLabel: run.Facets.BundleLabel,
-			Backend: run.Profile.Engine.Backend, Title: run.Profile.Title, Quality: run.Dashboard.Quality,
-		})
+		r.RunSummaries = append(r.RunSummaries, ReportListRunFromStudioRun(run))
 		r.RunIds = append(r.RunIds, run.Source.RunID)
 		var p *string
 		if run.Source.Path != "" {

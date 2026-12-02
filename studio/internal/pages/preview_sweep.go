@@ -115,6 +115,34 @@ func previewSweepRegisterReport(s *viewState, item core.SweepItem, model string)
 		run.Dashboard.SampledPeakRSSReason = nil
 	}
 	ps.indexes[item.ReportPath] = &idx
+	modified := item.FinishedAt
+	if modified == "" {
+		modified = item.StartedAt
+	}
+	var runPaths []*string
+	if item.RunPath != "" {
+		rp := item.RunPath
+		runPaths = []*string{&rp}
+	}
+	summary := core.ReportSummary{
+		ReportId:     item.ReportPath,
+		Path:         item.ReportPath,
+		ModifiedAt:   previewValue(modified),
+		RunIds:       []string{item.RunID},
+		RunPaths:     runPaths,
+		RunSummaries: []core.ReportListRun{core.ReportListRunFromStudioRun(*run)},
+	}
+	replaced := false
+	for i := range s.reports {
+		if s.reports[i].ReportId == summary.ReportId {
+			s.reports[i] = summary
+			replaced = true
+			break
+		}
+	}
+	if !replaced {
+		s.reports = append([]core.ReportSummary{summary}, s.reports...)
+	}
 }
 
 func previewSweepSeedHistoryRun(s *viewState, runID, runPath, status, startedAt, finishedAt string) {
@@ -378,4 +406,15 @@ func previewSweepCompletedScene(s *viewState) {
 	r := s.sweepResultUI()
 	r.table.selectedKey = 0
 	r.expandedCmd[0] = true
+}
+
+func previewReportsBatchesScene(s *viewState) {
+	previewSweepCompletedScene(s)
+	s.reports = append(s.reports, previewReportSummary("compare-report"))
+	if s.sweepResult != nil {
+		s.sweepResult.openedID = ""
+	}
+	s.closeOpenedReport()
+	s.selected = "reports"
+	s.reportsTab = reportsTabList
 }

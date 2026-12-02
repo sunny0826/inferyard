@@ -16,6 +16,9 @@ import (
 type sweepResultState struct {
 	openedID                string
 	returnToHistory         bool
+	returnToReports         bool
+	returnReportsTab        int
+	returnReportRef         string
 	loadError               *core.ApiError
 	table, table2           pageTableState
 	staleIDs                map[string]bool
@@ -65,6 +68,9 @@ func (s *viewState) openSweep(id string) {
 	if r.openedID != id {
 		r.openedID = id
 		r.returnToHistory = false
+		r.returnToReports = false
+		r.returnReportsTab = 0
+		r.returnReportRef = ""
 		r.loadError = nil
 		r.table, r.table2 = pageTableState{}, pageTableState{}
 		r.expandedCmd = map[int]bool{}
@@ -114,24 +120,61 @@ func (s *viewState) openSweepReport(sweepID, reportPath string) {
 	if reportPath == "" {
 		return
 	}
+	if s.sweepResult != nil {
+		s.sweepResult.returnReportRef = ""
+	}
 	s.openReport(reportPath)
 	s.reportReturnSweepID = sweepID
+}
+
+func (s *viewState) openSweepFromReports(sweepID, returnReportRef string) {
+	id := strings.TrimSpace(sweepID)
+	if id == "" {
+		return
+	}
+	prevTab := s.reportsTab
+	s.reportDialogOpen = false
+	s.nodes.compareOpen = false
+	s.nodes.comparePickerOpen = false
+	s.historyDetailPath = ""
+	s.reportReturnSweepID = ""
+	s.closeOpenedReport()
+	s.openSweep(id)
+	r := s.sweepResultUI()
+	r.returnToHistory = false
+	r.returnToReports = true
+	r.returnReportsTab = prevTab
+	r.returnReportRef = strings.TrimSpace(returnReportRef)
 }
 
 func (s *viewState) closeSweep() {
 	if s.sweepResult == nil {
 		return
 	}
+	returnToReports := s.sweepResult.returnToReports
+	returnReportsTab := s.sweepResult.returnReportsTab
+	returnReportRef := s.sweepResult.returnReportRef
 	if s.sweepResult.returnToHistory {
 		s.benchmarksTab = benchmarksTabHistory
 	}
 	s.sweepResult.returnToHistory = false
+	s.sweepResult.returnToReports = false
+	s.sweepResult.returnReportsTab = 0
+	s.sweepResult.returnReportRef = ""
 	s.sweepResult.openedID = ""
 	s.sweepResult.loadError = nil
 	s.sweepResult.saveItemIndex = -1
 	s.sweepResult.saveConfirmOverwrite = false
 	s.sweepResult.saveError = ""
 	s.historyDetailPath = ""
+	if returnToReports {
+		s.reportsTab = returnReportsTab
+		if returnReportRef != "" {
+			s.openReport(returnReportRef)
+		} else {
+			s.selected = "reports"
+		}
+	}
 }
 
 func (s *viewState) upsertSweepRecord(rec core.SweepRecord) {

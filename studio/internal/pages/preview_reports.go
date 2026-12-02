@@ -83,10 +83,7 @@ func previewReportSummary(id string) core.ReportSummary {
 			p := run.Source.Path
 			summary.RunPaths = append(summary.RunPaths, &p)
 		}
-		summary.RunSummaries = append(summary.RunSummaries, core.ReportListRun{
-			RunID: run.Source.RunID, Model: run.Model, BundleLabel: run.Facets.BundleLabel,
-			Title: run.Profile.Title, Quality: run.Dashboard.Quality,
-		})
+		summary.RunSummaries = append(summary.RunSummaries, core.ReportListRunFromStudioRun(run))
 	}
 	return summary
 }
@@ -265,10 +262,7 @@ func (p *previewSession) createReport(paths []string) string {
 		index.Runs = append(index.Runs, run)
 		summary.RunIds = append(summary.RunIds, history.RunId)
 		summary.RunPaths = append(summary.RunPaths, previewValue(history.Path))
-		summary.RunSummaries = append(summary.RunSummaries, core.ReportListRun{
-			RunID: history.RunId, Model: run.Model, BundleLabel: emptyText(history.Bundle),
-			Title: run.Profile.Title, Quality: run.Dashboard.Quality,
-		})
+		summary.RunSummaries = append(summary.RunSummaries, core.ReportListRunFromStudioRun(run))
 	}
 	p.indexes[id] = index
 	s.reports = append(s.reports, summary)
