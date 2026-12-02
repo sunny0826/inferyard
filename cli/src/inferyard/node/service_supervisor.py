@@ -16,11 +16,11 @@ import psutil
 
 from inferyard.contracts.node_protocol import EVENT_SERVICE_EXITED, EVENT_SERVICE_UPDATED
 from inferyard.errors import PreflightError
+from inferyard.node.diagnostics import sanitized_log_lines
 from inferyard.node.service_probe import (
     DEFAULT_MEMORY_INTERVAL, DEFAULT_PROBE_INTERVAL, DEFAULT_READY_TIMEOUT,
     MEMORY_DELTA_THRESHOLD, allocate_port, apply_service_params, display_command,
-    is_port_available,
-    log_lines, log_tail, prepare_service_plan, probe_served_model_once,
+    is_port_available, log_tail, prepare_service_plan, probe_served_model_once,
     sample_process_tree_memory, sanitize_extra_args, terminate_tree, wait_for_service_ready,
 )
 from inferyard.platforms.identity import process_start_ticks
@@ -307,7 +307,7 @@ class ServiceSupervisor:
         if proc is not None and proc.returncode is not None:
             record["exit_code"] = proc.returncode
         log_path = Path(record.get("log_path") or self.root / record["service_id"] / "engine.log")
-        record["log_tail"] = log_lines(log_path)
+        record["log_tail"] = sanitized_log_lines(log_path)
         self._save(record)
 
     async def _sample_running_loop(self, service_id: str, is_alive_fn) -> None:
@@ -434,9 +434,8 @@ class ServiceSupervisor:
         record["exit_code"] = exit_code
         if record["status"] == "stopping":
             _set_status(record, "stopped")
-            record.update(
-                log_tail=log_lines(Path(record["log_path"])), crashed=False, finished_at=_timestamp()
-            )
+            tail_lines = sanitized_log_lines(Path(record["log_path"]))
+            record.update(log_tail=tail_lines, crashed=False, finished_at=_timestamp())
             self._save(record)
             await self._event(EVENT_SERVICE_UPDATED, record)
             return
@@ -474,7 +473,7 @@ class ServiceSupervisor:
         _set_status(record, "stopped")
         record.update(
             exit_code=process.returncode if process is not None else None,
-            log_tail=log_lines(Path(record["log_path"])),
+            log_tail=sanitized_log_lines(Path(record["log_path"])),
             crashed=False,
             finished_at=_timestamp(),
         )

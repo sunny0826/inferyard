@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -267,6 +268,67 @@ def test_diagnostics_redact_credentials_before_truncation_and_post_ready_crash_c
         assert rec["status"] == "exited"
         assert rec["error"] == "engine_exited"
         assert ("service.exited", "engine_exited") in events
+        await supervisor.close()
+
+    asyncio.run(scenario())
+
+
+def test_supervisor_exit_sanitizes_and_bounds_persisted_and_emitted_log_tail(
+    tmp_path: Path,
+) -> None:
+    from tests.unit.test_node_service_supervisor import _ephemeral_port
+
+    crash_script = "\n".join(
+        [
+            "import sys",
+            "for idx in range(1, 13):",
+            "    sys.stderr.write(f'boot line {idx}\\n')",
+            "sys.stderr.write('proxy=https://admin:topsecret123@proxy.corp:8080\\n')",
+            "sys.stderr.write('\\x1b[31mauth Header Bearer sk-secretkey123456\\x1b[0m\\n')",
+            "sys.stderr.write('fatal exit\\n')",
+            "sys.stderr.flush()",
+            "sys.exit(2)",
+        ]
+    )
+
+    async def scenario():
+        exited_payloads: list[dict] = []
+
+        async def sink(name, data):
+            if name == "service.exited":
+                exited_payloads.append(data)
+
+        supervisor = ServiceSupervisor(tmp_path, event_sink=sink, probe_interval=0.05)
+        port = _ephemeral_port()
+        await supervisor.start(
+            {
+                "service_id": "secret-crash",
+                "plan": {
+                    "argv": [sys.executable, "-c", crash_script],
+                    "environment": {},
+                    "working_directory": str(tmp_path),
+                    "endpoint": f"http://127.0.0.1:{port}",
+                },
+            }
+        )
+        for _ in range(100):
+            if supervisor._record("secret-crash")["status"] == "exited" and exited_payloads:
+                break
+            await asyncio.sleep(0.05)
+
+        receipt = json.loads(
+            (tmp_path / "services" / "secret-crash" / "receipt.json").read_text(encoding="utf-8")
+        )
+        assert exited_payloads, "expected service.exited event"
+        for tail in (receipt["log_tail"], exited_payloads[-1]["log_tail"]):
+            assert isinstance(tail, list)
+            assert len(tail) == 8
+            joined = "\n".join(tail)
+            assert "topsecret123" not in joined
+            assert "sk-secretkey123456" not in joined
+            assert "\x1b" not in joined
+            assert "https://***@proxy.corp:8080" in joined
+            assert "Bearer ***" in joined
         await supervisor.close()
 
     asyncio.run(scenario())

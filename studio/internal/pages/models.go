@@ -230,6 +230,9 @@ func (s *viewState) engineStateLine(engine core.EngineAsset) string {
 		} else {
 			parts = append(parts, l10n.TR("engine.badge.unknown"))
 		}
+		if s.checks.Supported && el.Detail != "" {
+			parts = append(parts, el.Detail)
+		}
 	}
 	return joinParts(parts)
 }

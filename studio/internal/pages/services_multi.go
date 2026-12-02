@@ -1,13 +1,11 @@
 package pages
 
 import (
-	"context"
 	"net"
 	"net/url"
 	"strconv"
 	"strings"
 	"sync/atomic"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
@@ -389,55 +387,6 @@ func (s *viewState) stopManagedServiceByID(serviceID string) {
 		}
 		return l10n.TR("models.serve.toast.stopping"), nil
 	})
-}
-
-func (s *viewState) stopManagedServiceThen(serviceID string, after func()) {
-	if s.remoteView() {
-		s.stopRemoteManagedServiceThen(serviceID, after)
-		return
-	}
-	if s.preview != nil {
-		s.simulate(previewStopManagedService{serviceID: serviceID, after: after})
-		return
-	}
-	if s.service == nil {
-		if after != nil {
-			after()
-		}
-		return
-	}
-	go func() {
-		parentCtx := s.ctx
-		if parentCtx == nil {
-			parentCtx = context.Background()
-		}
-		stopCtx, cancel := context.WithTimeout(parentCtx, 15*time.Second)
-		defer cancel()
-		var apiErr *core.ApiError
-		if strings.TrimSpace(serviceID) != "" {
-			apiErr = s.service.StopManagedServiceAndWait(stopCtx, serviceID)
-		} else {
-			apiErr = s.service.StopPrimaryEngineAndWait(stopCtx)
-		}
-		if parentCtx.Err() != nil {
-			return
-		}
-		if apiErr != nil {
-			s.runOnUI(func() {
-				s.standalone.preparing = nil
-				s.failure = apiErr
-				s.failurePage = s.selected
-			})
-			return
-		}
-		s.runOnUI(func() {
-			s.managedServices = s.service.ManagedServices()
-			s.engineState = s.service.Engine()
-			if after != nil {
-				after()
-			}
-		})
-	}()
 }
 
 func (s *viewState) stopOrphanServiceByID(serviceID string) {

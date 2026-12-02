@@ -157,12 +157,13 @@ func (s *viewState) changeFontSizeMode(size string) {
 	s.fontSizeWorkerRunning = true
 	s.fontSizeMu.Unlock()
 
+	originPage := s.selected
 	if startWorker {
-		go s.runFontSizePersistWorker(update)
+		go s.runFontSizePersistWorker(update, originPage)
 	}
 }
 
-func (s *viewState) runFontSizePersistWorker(update func(map[string]json.RawMessage) (core.SettingsResponse, *core.ApiError)) {
+func (s *viewState) runFontSizePersistWorker(update func(map[string]json.RawMessage) (core.SettingsResponse, *core.ApiError), originPage string) {
 	var lastSaved *core.SettingsResponse
 	for {
 		s.fontSizeMu.Lock()
@@ -192,13 +193,13 @@ func (s *viewState) runFontSizePersistWorker(update func(map[string]json.RawMess
 		s.fontSizeMu.Unlock()
 
 		if latest {
-			s.runOnUI(func() { s.finishFontSizePersist(seq, lastSaved, value, apiErr) })
+			s.runOnUI(func() { s.finishFontSizePersist(originPage, seq, lastSaved, value, apiErr) })
 			return
 		}
 	}
 }
 
-func (s *viewState) finishFontSizePersist(seq uint64, lastSaved *core.SettingsResponse, value core.SettingsResponse, apiErr *core.ApiError) {
+func (s *viewState) finishFontSizePersist(originPage string, seq uint64, lastSaved *core.SettingsResponse, value core.SettingsResponse, apiErr *core.ApiError) {
 	if lastSaved != nil {
 		s.settings.Settings.FontSize = lastSaved.Settings.FontSize
 		s.settings.Effective.FontSize = fontSizeFromSettings(*lastSaved)
@@ -212,7 +213,7 @@ func (s *viewState) finishFontSizePersist(seq uint64, lastSaved *core.SettingsRe
 		s.fontSizeMode = fontSizeFromSettings(s.settings)
 		setActiveFontSize(s.fontSizeMode)
 		s.failure = apiErr
-		s.failurePage = s.selected
+		s.failurePage = originPage
 		return
 	}
 	s.fontSizeMode = fontSizeFromSettings(value)

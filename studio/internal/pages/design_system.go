@@ -280,8 +280,12 @@ func errorAnnouncement(e *core.ApiError) string {
 }
 
 func (s *viewState) submissionFailed(e *core.ApiError) {
+	s.submissionFailedOnPage(s.selected, e)
+}
+
+func (s *viewState) submissionFailedOnPage(originPage string, e *core.ApiError) {
 	s.failure = e
-	s.failurePage = s.selected
+	s.failurePage = originPage
 	delete(s.announcedErrors, errorAnnouncement(e))
 }
 

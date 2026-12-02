@@ -127,8 +127,9 @@ func (s *viewState) changeMinimizeToTray(enabled bool) {
 	}
 	s.minimizeToTrayMu.Unlock()
 
+	originPage := s.selected
 	if startWorker {
-		go s.runMinimizeToTrayPersistWorker(update)
+		go s.runMinimizeToTrayPersistWorker(update, originPage)
 	}
 }
 
@@ -141,7 +142,7 @@ func (s *viewState) waitMinimizeToTrayPersist() {
 	}
 }
 
-func (s *viewState) runMinimizeToTrayPersistWorker(update func(map[string]json.RawMessage) (core.SettingsResponse, *core.ApiError)) {
+func (s *viewState) runMinimizeToTrayPersistWorker(update func(map[string]json.RawMessage) (core.SettingsResponse, *core.ApiError), originPage string) {
 	var lastSaved *core.SettingsResponse
 	for {
 		s.minimizeToTrayMu.Lock()
@@ -164,7 +165,7 @@ func (s *viewState) runMinimizeToTrayPersistWorker(update func(map[string]json.R
 			s.minimizeToTrayWorkerDone = nil
 			s.minimizeToTrayMu.Unlock()
 			if s.ctx == nil || s.ctx.Err() == nil {
-				s.runOnUI(func() { s.finishMinimizeToTrayPersist(seq, lastSaved, value, apiErr) })
+				s.runOnUI(func() { s.finishMinimizeToTrayPersist(originPage, seq, lastSaved, value, apiErr) })
 			}
 			if done != nil {
 				close(done)
@@ -175,7 +176,7 @@ func (s *viewState) runMinimizeToTrayPersistWorker(update func(map[string]json.R
 	}
 }
 
-func (s *viewState) finishMinimizeToTrayPersist(seq uint64, lastSaved *core.SettingsResponse, value core.SettingsResponse, apiErr *core.ApiError) {
+func (s *viewState) finishMinimizeToTrayPersist(originPage string, seq uint64, lastSaved *core.SettingsResponse, value core.SettingsResponse, apiErr *core.ApiError) {
 	if lastSaved != nil {
 		s.settings.Settings.MinimizeToTray = lastSaved.Settings.MinimizeToTray
 		s.settings.Effective.MinimizeToTray = lastSaved.Settings.MinimizeToTray
@@ -189,7 +190,7 @@ func (s *viewState) finishMinimizeToTrayPersist(seq uint64, lastSaved *core.Sett
 		s.minimizeToTray = s.settings.Settings.MinimizeToTray
 		_ = s.syncMinimizeToTrayIfNeeded()
 		s.failure = apiErr
-		s.failurePage = s.selected
+		s.failurePage = originPage
 		return
 	}
 	s.minimizeToTray = value.Settings.MinimizeToTray
@@ -236,8 +237,9 @@ func (s *viewState) changeKeepServicesOnQuit(enabled bool) {
 	}
 	s.keepServicesMu.Unlock()
 
+	originPage := s.selected
 	if startWorker {
-		go s.runKeepServicesPersistWorker(update)
+		go s.runKeepServicesPersistWorker(update, originPage)
 	}
 }
 
@@ -250,7 +252,7 @@ func (s *viewState) waitKeepServicesPersist() {
 	}
 }
 
-func (s *viewState) runKeepServicesPersistWorker(update func(map[string]json.RawMessage) (core.SettingsResponse, *core.ApiError)) {
+func (s *viewState) runKeepServicesPersistWorker(update func(map[string]json.RawMessage) (core.SettingsResponse, *core.ApiError), originPage string) {
 	var lastSaved *core.SettingsResponse
 	for {
 		s.keepServicesMu.Lock()
@@ -273,7 +275,7 @@ func (s *viewState) runKeepServicesPersistWorker(update func(map[string]json.Raw
 			s.keepServicesWorkerDone = nil
 			s.keepServicesMu.Unlock()
 			if s.ctx == nil || s.ctx.Err() == nil {
-				s.runOnUI(func() { s.finishKeepServicesPersist(seq, lastSaved, value, apiErr) })
+				s.runOnUI(func() { s.finishKeepServicesPersist(originPage, seq, lastSaved, value, apiErr) })
 			}
 			if done != nil {
 				close(done)
@@ -284,7 +286,7 @@ func (s *viewState) runKeepServicesPersistWorker(update func(map[string]json.Raw
 	}
 }
 
-func (s *viewState) finishKeepServicesPersist(seq uint64, lastSaved *core.SettingsResponse, value core.SettingsResponse, apiErr *core.ApiError) {
+func (s *viewState) finishKeepServicesPersist(originPage string, seq uint64, lastSaved *core.SettingsResponse, value core.SettingsResponse, apiErr *core.ApiError) {
 	if lastSaved != nil {
 		s.settings.Settings.KeepServicesOnQuit = lastSaved.Settings.KeepServicesOnQuit
 		s.settings.Effective.KeepServicesOnQuit = lastSaved.Effective.KeepServicesOnQuit
@@ -297,7 +299,7 @@ func (s *viewState) finishKeepServicesPersist(seq uint64, lastSaved *core.Settin
 	if apiErr != nil {
 		s.keepServicesOnQuit = s.settings.Effective.KeepServicesOnQuit
 		s.failure = apiErr
-		s.failurePage = s.selected
+		s.failurePage = originPage
 		return
 	}
 	s.keepServicesOnQuit = value.Effective.KeepServicesOnQuit

@@ -108,12 +108,13 @@ func (s *viewState) changeAccentMode(accent string) {
 	s.accentWorkerRunning = true
 	s.accentMu.Unlock()
 
+	originPage := s.selected
 	if startWorker {
-		go s.runAccentPersistWorker(update)
+		go s.runAccentPersistWorker(update, originPage)
 	}
 }
 
-func (s *viewState) runAccentPersistWorker(update func(map[string]json.RawMessage) (core.SettingsResponse, *core.ApiError)) {
+func (s *viewState) runAccentPersistWorker(update func(map[string]json.RawMessage) (core.SettingsResponse, *core.ApiError), originPage string) {
 	var lastSaved *core.SettingsResponse
 	for {
 		s.accentMu.Lock()
@@ -143,13 +144,13 @@ func (s *viewState) runAccentPersistWorker(update func(map[string]json.RawMessag
 		s.accentMu.Unlock()
 
 		if latest {
-			s.runOnUI(func() { s.finishAccentPersist(seq, lastSaved, value, apiErr) })
+			s.runOnUI(func() { s.finishAccentPersist(originPage, seq, lastSaved, value, apiErr) })
 			return
 		}
 	}
 }
 
-func (s *viewState) finishAccentPersist(seq uint64, lastSaved *core.SettingsResponse, value core.SettingsResponse, apiErr *core.ApiError) {
+func (s *viewState) finishAccentPersist(originPage string, seq uint64, lastSaved *core.SettingsResponse, value core.SettingsResponse, apiErr *core.ApiError) {
 	if lastSaved != nil {
 		s.settings.Settings.Accent = lastSaved.Settings.Accent
 		s.settings.Effective.Accent = accentFromSettings(*lastSaved)
@@ -163,7 +164,7 @@ func (s *viewState) finishAccentPersist(seq uint64, lastSaved *core.SettingsResp
 		s.accentMode = accentFromSettings(s.settings)
 		setActiveAccent(s.accentMode)
 		s.failure = apiErr
-		s.failurePage = s.selected
+		s.failurePage = originPage
 		return
 	}
 	s.accentMode = accentFromSettings(value)

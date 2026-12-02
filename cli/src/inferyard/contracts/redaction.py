@@ -9,10 +9,12 @@ _AUTH_HEADER = re.compile(
 )
 _BEARER_BASIC = re.compile(r"(?i)\b(Bearer|Basic)(\s+)([^\s,'\";]+)")
 _SECRET_FLAG_NAME = re.compile(
-    r"(?i)^(?:--[A-Za-z0-9_-]*(?:token|key|secret|password|passwd|auth|credential)[A-Za-z0-9_-]*|-hft)$"
+    r"(?i)^(?:--[A-Za-z0-9_-]*(?:token|key|secret|password|passwd|auth|credential)"
+    r"[A-Za-z0-9_-]*|-hft|-k)$"
 )
 _SECRET_FLAG = re.compile(
-    r"(?i)(--[A-Za-z0-9_-]*(?:token|key|secret|password|passwd|auth|credential)[A-Za-z0-9_-]*|-hft)"
+    r"(?i)(?<![\w-])(--[A-Za-z0-9_-]*(?:token|key|secret|password|passwd|auth|credential)"
+    r"[A-Za-z0-9_-]*|-hft|-k)"
     r"(=|\s+)"
     r"(?:\"[^\"\n]*\"|'[^'\n]*'|[^\s'\"]+)"
 )
@@ -32,15 +34,22 @@ def redact_sensitive_text(text: str) -> str:
 
 
 def redact_argv_secrets(text: str, argv: Sequence[str] = ()) -> str:
-    redacted = redact_sensitive_text(text)
-    if not redacted or len(argv) < 2:
-        return redacted
-    for idx, token in enumerate(argv[:-1]):
-        if _SECRET_FLAG_NAME.match(token):
+    if not text:
+        return ""
+    secrets: set[str] = set()
+    for idx, token in enumerate(argv):
+        if "=" in token:
+            flag, val = token.split("=", 1)
+            if _SECRET_FLAG_NAME.match(flag) and val:
+                secrets.add(val)
+        elif _SECRET_FLAG_NAME.match(token) and idx + 1 < len(argv):
             val = argv[idx + 1]
             if val and not val.startswith("-"):
-                redacted = redacted.replace(val, "***")
-    return redacted
+                secrets.add(val)
+    redacted = text
+    for secret in sorted(secrets, key=len, reverse=True):
+        redacted = redacted.replace(secret, "***")
+    return redact_sensitive_text(redacted)
 
 
 def _copy_clean_containers(value):

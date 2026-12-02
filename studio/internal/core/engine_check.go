@@ -30,6 +30,7 @@ type EngineEligibility struct {
 	VerificationScope string          `json:"verification_scope,omitempty"`
 	State             string          `json:"state"`
 	Reason            string          `json:"reason"`
+	Detail            string          `json:"detail,omitempty"`
 	Version           string          `json:"version"`
 	Release           string          `json:"release"`
 	Modes             map[string]bool `json:"modes,omitempty"`
@@ -277,7 +278,11 @@ func (s *Service) runEngineCheck(t engineCheckTarget) {
 		case e.Code == "cli_outdated":
 			eligibility = EngineEligibility{State: EngineCheckUnknown, Reason: "cli_outdated"}
 		default:
-			eligibility = EngineEligibility{State: EngineCheckUnknown, Reason: e.Code}
+			eligibility = EngineEligibility{
+				State:  EngineCheckUnknown,
+				Reason: e.Code,
+				Detail: engineCheckErrorDetail(e),
+			}
 			if len(e.Limitations) > 0 {
 				eligibility.Reason = e.Limitations[0]
 			}
@@ -306,6 +311,18 @@ func (s *Service) runEngineCheck(t engineCheckTarget) {
 	}
 	s.checkMu.Unlock()
 	s.Bus.Publish("engine.check", map[string]any{"engine": t.name, "eligibility": eligibility})
+}
+
+func engineCheckErrorDetail(e *ApiError) string {
+	if e == nil || len(e.Details) == 0 {
+		return ""
+	}
+	if raw, ok := e.Details["detail"].(string); ok {
+		if single := strings.Join(strings.Fields(sanitizeErrorDetail(raw)), " "); single != "" {
+			return truncateUTF8Bytes(single, 200)
+		}
+	}
+	return ""
 }
 
 func (s *Service) captureCheckGeneration(p InferyardProbe) (string, uint64) {

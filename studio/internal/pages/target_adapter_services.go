@@ -140,6 +140,10 @@ func (s *viewState) remoteEffectiveExitedNotices() []core.ServiceExitNotice {
 }
 
 func (s *viewState) launchRemoteStandaloneRequest(nodeID string, req core.StandaloneStartRequest) {
+	s.launchRemoteStandaloneRequestOnPage(s.selected, nodeID, req)
+}
+
+func (s *viewState) launchRemoteStandaloneRequestOnPage(originPage, nodeID string, req core.StandaloneStartRequest) {
 	if nodeID == "" {
 		return
 	}
@@ -157,7 +161,7 @@ func (s *viewState) launchRemoteStandaloneRequest(nodeID string, req core.Standa
 		s.standalone.setPreparing(req.Model, false)
 		if apiErr != nil {
 			s.standalone.setLastError(req.Model, apiErr)
-			s.finishWork("", apiErr)
+			s.finishWorkOnPage(originPage, "", apiErr)
 			return
 		}
 		s.upsertActiveRecentServiceLocal(core.ServicePreset{
@@ -173,10 +177,9 @@ func (s *viewState) launchRemoteStandaloneRequest(nodeID string, req core.Standa
 			ExtraArgs:   append([]string(nil), req.ExtraArgs...),
 		})
 		s.markServiceExpanded(serviceKey(state))
-		s.finishWork(l10n.TR("models.serve.toast.started"), nil)
+		s.finishWorkOnPage(originPage, l10n.TR("models.serve.toast.started"), nil)
 		return
 	}
-	originPage := s.selected
 	go func() {
 		state, apiErr := startFn(s.nodeContext(), nodeID, req)
 		s.updateView(func() {
@@ -217,7 +220,10 @@ func (s *viewState) stopRemoteManagedServiceByID(serviceID string) {
 }
 
 func (s *viewState) stopRemoteManagedServiceThen(serviceID string, after func()) {
-	nodeID := s.activeNodeID()
+	s.stopRemoteServiceOnPageThen(s.selected, s.activeNodeID(), serviceID, after)
+}
+
+func (s *viewState) stopRemoteServiceOnPageThen(originPage, nodeID, serviceID string, after func()) {
 	stopFn := s.nodes.stopTargetServiceFn
 	if stopFn == nil && s.service != nil {
 		stopFn = s.service.StopTargetService
@@ -232,7 +238,7 @@ func (s *viewState) stopRemoteManagedServiceThen(serviceID string, after func())
 		_, apiErr := stopFn(s.nodeContext(), nodeID, serviceID)
 		if apiErr != nil {
 			s.standalone.preparing = nil
-			s.finishWork("", apiErr)
+			s.finishWorkOnPage(originPage, "", apiErr)
 			return
 		}
 		if after != nil {
@@ -249,7 +255,7 @@ func (s *viewState) stopRemoteManagedServiceThen(serviceID string, after func())
 			if apiErr != nil {
 				s.standalone.preparing = nil
 				s.failure = apiErr
-				s.failurePage = s.selected
+				s.failurePage = originPage
 				return
 			}
 			if after != nil {

@@ -128,12 +128,13 @@ func (s *viewState) changeLanguageMode(mode string) {
 	s.languageWorkerRunning = true
 	s.languageMu.Unlock()
 
+	originPage := s.selected
 	if startWorker {
-		go s.runLanguagePersistWorker(update)
+		go s.runLanguagePersistWorker(update, originPage)
 	}
 }
 
-func (s *viewState) runLanguagePersistWorker(update func(map[string]json.RawMessage) (core.SettingsResponse, *core.ApiError)) {
+func (s *viewState) runLanguagePersistWorker(update func(map[string]json.RawMessage) (core.SettingsResponse, *core.ApiError), originPage string) {
 	var lastSaved *core.SettingsResponse
 	for {
 		s.languageMu.Lock()
@@ -163,13 +164,13 @@ func (s *viewState) runLanguagePersistWorker(update func(map[string]json.RawMess
 		s.languageMu.Unlock()
 
 		if latest {
-			s.runOnUI(func() { s.finishLanguagePersist(seq, lastSaved, value, apiErr) })
+			s.runOnUI(func() { s.finishLanguagePersist(originPage, seq, lastSaved, value, apiErr) })
 			return
 		}
 	}
 }
 
-func (s *viewState) finishLanguagePersist(seq uint64, lastSaved *core.SettingsResponse, value core.SettingsResponse, apiErr *core.ApiError) {
+func (s *viewState) finishLanguagePersist(originPage string, seq uint64, lastSaved *core.SettingsResponse, value core.SettingsResponse, apiErr *core.ApiError) {
 	if lastSaved != nil {
 		s.settings.Settings.Language = lastSaved.Settings.Language
 		s.settings.Effective.Language = languageFromSettings(*lastSaved)
@@ -183,7 +184,7 @@ func (s *viewState) finishLanguagePersist(seq uint64, lastSaved *core.SettingsRe
 		s.languageMode = languageFromSettings(s.settings)
 		s.syncNativeLocaleIfNeeded()
 		s.failure = apiErr
-		s.failurePage = s.selected
+		s.failurePage = originPage
 		return
 	}
 	s.languageMode = languageFromSettings(value)

@@ -106,6 +106,31 @@ def test_entrypoint_populates_structured_details_for_argument_and_contract_error
         )
         == "invalid choice: '--token=***' *** *** Basic ***"
     )
+    assert (
+        redact_sensitive_text("--top-k 40 --some-flag-k foo -k plainsecret99")
+        == "--top-k 40 --some-flag-k foo -k ***"
+    )
+
+
+def test_entrypoint_redacts_multiword_passwords_and_short_k_flag(
+    tmp_path: Path, capsys
+) -> None:
+    code = cli.main(["init", "--out", str(tmp_path / "x"), "--password", "alpha bravo"])
+    captured = capsys.readouterr()
+    assert code == 2
+    payload = json.loads(captured.out)
+    assert payload["details"] == {"reason": "unrecognized arguments: --password ***"}
+    for leaked in ("alpha", "bravo"):
+        assert leaked not in captured.out
+        assert leaked not in captured.err
+
+    code_k = cli.main(["init", "--out", str(tmp_path / "y"), "-k", "plainsecretvalue99"])
+    captured_k = capsys.readouterr()
+    assert code_k == 2
+    payload_k = json.loads(captured_k.out)
+    assert payload_k["details"] == {"reason": "unrecognized arguments: -k ***"}
+    assert "plainsecretvalue99" not in captured_k.out
+    assert "plainsecretvalue99" not in captured_k.err
 
 
 def test_entrypoint_preserves_colon_prefixed_safe_reasons(capsys) -> None:

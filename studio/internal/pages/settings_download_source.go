@@ -111,12 +111,13 @@ func (s *viewState) changeDownloadSource(source string) {
 	s.downloadSourceWorkerRunning = true
 	s.downloadSourceMu.Unlock()
 
+	originPage := s.selected
 	if startWorker {
-		go s.runDownloadSourcePersistWorker(update)
+		go s.runDownloadSourcePersistWorker(update, originPage)
 	}
 }
 
-func (s *viewState) runDownloadSourcePersistWorker(update func(map[string]json.RawMessage) (core.SettingsResponse, *core.ApiError)) {
+func (s *viewState) runDownloadSourcePersistWorker(update func(map[string]json.RawMessage) (core.SettingsResponse, *core.ApiError), originPage string) {
 	var lastSaved *core.SettingsResponse
 	for {
 		s.downloadSourceMu.Lock()
@@ -146,13 +147,13 @@ func (s *viewState) runDownloadSourcePersistWorker(update func(map[string]json.R
 		s.downloadSourceMu.Unlock()
 
 		if latest {
-			s.runOnUI(func() { s.finishDownloadSourcePersist(seq, lastSaved, value, apiErr) })
+			s.runOnUI(func() { s.finishDownloadSourcePersist(originPage, seq, lastSaved, value, apiErr) })
 			return
 		}
 	}
 }
 
-func (s *viewState) finishDownloadSourcePersist(seq uint64, lastSaved *core.SettingsResponse, value core.SettingsResponse, apiErr *core.ApiError) {
+func (s *viewState) finishDownloadSourcePersist(originPage string, seq uint64, lastSaved *core.SettingsResponse, value core.SettingsResponse, apiErr *core.ApiError) {
 	if lastSaved != nil {
 		s.settings.Settings.DownloadSource = lastSaved.Settings.DownloadSource
 		s.settings.Effective.DownloadSource = downloadSourceFromSettings(*lastSaved)
@@ -168,7 +169,7 @@ func (s *viewState) finishDownloadSourcePersist(seq uint64, lastSaved *core.Sett
 			s.downloadsUI.applyDefaultModelSource(s.downloadSource)
 		}
 		s.failure = apiErr
-		s.failurePage = s.selected
+		s.failurePage = originPage
 		return
 	}
 	s.downloadSource = downloadSourceFromSettings(value)

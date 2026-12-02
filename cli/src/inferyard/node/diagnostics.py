@@ -8,6 +8,7 @@ import unicodedata
 from pathlib import Path
 
 from inferyard.contracts.redaction import redact_sensitive_text
+from inferyard.node.service_probe import log_lines
 
 _ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 _UV_CHATTER_PREFIXES = (
@@ -38,6 +39,17 @@ def sanitize_text(raw: str | bytes | None, *, limit: int = 512, single_line: boo
         return cleaned[:limit] if len(cleaned) > limit else cleaned
     cleaned = cleaned.strip()
     return cleaned[-limit:] if len(cleaned) > limit else cleaned
+
+
+def sanitized_log_lines(path: Path, *, max_lines: int = 8) -> list[str]:
+    if max_lines <= 0:
+        return []
+    cleaned = [
+        line
+        for raw in log_lines(path)
+        if (line := sanitize_text(raw, limit=512, single_line=True))
+    ]
+    return cleaned[-max_lines:]
 
 
 def extract_subprocess_error(
