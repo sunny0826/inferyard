@@ -1,0 +1,223 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:local-ai-bench:schema:v3:matrix_plan",
+  "title": "InferYard matrix_plan v3",
+  "type": "object",
+  "properties": {
+    "run_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+    },
+    "node": {
+      "type": "string",
+      "minLength": 1
+    },
+    "expected_version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "suite": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._-]{1,128}$"
+    },
+    "reasoning_mode": {
+      "type": "string",
+      "enum": [
+        "off",
+        "on"
+      ]
+    },
+    "smoke": {
+      "type": "object",
+      "properties": {
+        "suite": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,128}$"
+        },
+        "min_pass_rate": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      },
+      "required": [
+        "suite",
+        "min_pass_rate"
+      ],
+      "additionalProperties": false
+    },
+    "preflight": {
+      "type": "object",
+      "properties": {
+        "min_available_ram_gib": {
+          "type": "number",
+          "minimum": 0
+        },
+        "min_free_vram_gib": {
+          "type": "number",
+          "minimum": 0
+        },
+        "forbid_processes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 0
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "groups": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+          },
+          "engines": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "path": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "family": {
+                  "type": "string",
+                  "enum": [
+                    "llama-cpp",
+                    "mlx-lm",
+                    "vllm",
+                    "polystrata"
+                  ]
+                }
+              },
+              "required": [
+                "name",
+                "path"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 1
+          },
+          "models": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "path": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "name",
+                "path"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 1
+          },
+          "context_sizes": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "minItems": 1
+          },
+          "variants": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "label": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+                },
+                "args": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "minItems": 0
+                }
+              },
+              "required": [
+                "label",
+                "args"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 1
+          },
+          "gpu_layers": {
+            "type": "integer",
+            "minimum": -1
+          },
+          "min_speed_tps": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "preflight": {
+            "type": "object",
+            "properties": {
+              "min_available_ram_gib": {
+                "type": "number",
+                "minimum": 0
+              },
+              "min_free_vram_gib": {
+                "type": "number",
+                "minimum": 0
+              },
+              "forbid_processes": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "minItems": 0
+              }
+            },
+            "required": [],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "id",
+          "engines",
+          "models",
+          "context_sizes"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 1
+    },
+    "schema_version": {
+      "type": "integer",
+      "const": 3
+    }
+  },
+  "required": [
+    "schema_version",
+    "run_id",
+    "node",
+    "suite",
+    "groups"
+  ],
+  "additionalProperties": false
+}

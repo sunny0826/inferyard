@@ -31,6 +31,7 @@ class CommandRequest:
     dry_run: bool = False
     catalogue_kind: str | None = None
     frozen_plan: Path | None = None
+    matrix_plan: Path | None = None
     workload_id: str | None = None
     handoff_note: str | None = None
     service_binding_path: Path | None = None

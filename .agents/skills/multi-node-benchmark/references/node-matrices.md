@@ -21,10 +21,12 @@
 
 ## 统一口径
 
-- 题集：`zh-smoke`(40) 门禁 → `zh-core`(120) 正式；默认 `reasoning_mode=off`。
-- 每组必须 `inferyard verify --path <run_dir>`，缺测保持 `null`。
-- `llama.cpp` 家族用 `decode_tokens_per_second`；混合引擎标注统一输出吞吐口径。
-- 报告：`inferyard report --runs <run_dir...> --out <report_root>/studio.json`。
+- 题集：`zh-smoke`(40) 作为计划里的 `smoke` 门禁，`zh-core`(120) 作为 `suite`；默认 `reasoning_mode=off`。
+- 门禁写进计划的 `preflight`（全局值，组内可覆盖），例如 M-A / M-B 分成两个组，分别设 48 / 56 GiB。
+- 「速度下限」对应组内的 `min_speed_tps`，只标记 `below_speed_floor`，不中断批测。
+- 「Promote K=2 / Round 2」由协调者按第 1 轮 summary 生成新计划，见 SKILL.md。
+- `-ngl auto`、`--no-mmap`、FA、KV 都写进 `variants[].args`。
+- verify 和 `studio.json` 由 `matrix run` 自动完成；速度口径以每个 trial 的 `speed_metric` 为准。
 
 ## 平台避坑
 

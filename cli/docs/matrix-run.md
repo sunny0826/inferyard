@@ -1,0 +1,37 @@
+# 多组矩阵无人值守测评（`matrix run`）
+
+需要在一台机器上按「引擎 × 模型 × 上下文 × 启动参数变体」批量测评时，写一份 `matrix_plan` JSON（`inferyard --schema matrix_plan` 查看契约），由 CLI 逐组完成起服务、绑定、测评、核验与停服：
+
+```json
+{
+  "schema_version": 3,
+  "run_id": "win-20261202",
+  "node": "San3an-win",
+  "expected_version": "0.0.31",
+  "suite": "zh-core",
+  "reasoning_mode": "off",
+  "smoke": {"suite": "zh-smoke", "min_pass_rate": 0.5},
+  "preflight": {"min_available_ram_gib": 8.5, "min_free_vram_gib": 7.0, "forbid_processes": ["llama-server"]},
+  "groups": [{
+    "id": "W-1",
+    "engines": [{"name": "Prism CUDA 12.4", "path": "D:/inferyard/engines/prism-cuda-12.4", "family": "llama-cpp"}],
+    "models": [{"name": "Qwen3-8B-Q4_K_M", "path": "D:/inferyard/models/Qwen3-8B-Q4_K_M.gguf"}],
+    "context_sizes": [8192, 16384],
+    "variants": [
+      {"label": "f16", "args": ["-fa", "on"]},
+      {"label": "q8", "args": ["-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0"]}
+    ],
+    "min_speed_tps": 25
+  }]
+}
+```
+
+```bash
+inferyard matrix run --plan matrix.json --out bench-matrix/win-20261202
+```
+
+- 每个 trial 前检查 HostLock、残留进程与内存/显存门槛（组内 `preflight` 覆盖全局值）；不达标即整体停止，退出码 `2`。
+- 配置 `smoke` 时，每个「引擎 × 模型」组合先跑冒烟题集，通过率低于门槛则该组合的正式 trial 记为 `smoke_blocked`。
+- `engines[].path` 支持 `installation.json`、引擎目录、`llama-server` 可执行文件或 `runtime-receipt.json`；变体参数不得覆盖模型、监听地址、端口与上下文。
+- 产物：`<out>/report/studio.json`（逐 run 原始证据核验后生成）、`<out>/matrix-summary.json`（`matrix_summary` 契约，缺测保持 `null`）。退出码 `0` 全部完成，`3` 有 trial 失败或被冒烟拦截。
+- 中断后用同一 `--plan` 与 `--out` 重跑即续跑：已结束的 trial 不重跑，被中断的 trial 在新 `attempt-N` 目录重跑；计划内容变化会被拒绝。
