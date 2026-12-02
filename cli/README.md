@@ -30,8 +30,8 @@ uv tool upgrade inferyard
 
 | Command | Purpose |
 | --- | --- |
-| `inferyard init --out DIR` | Export a starter workspace and task bundles (default catalog bundles, or repeatable `--bundle <name\|path>` for registered or local JSON bundles) |
-| `inferyard bundles list\|verify` | List registered bundles in `benchmarks/` or verify a local bundle JSON file/directory |
+| `inferyard init --out DIR` | Export a starter workspace and task sets (default catalog task sets, or repeatable `--bundle <name\|path>` for registered or local JSON task sets) |
+| `inferyard bundles list\|verify` | List registered task sets in `benchmarks/` or verify a local task set JSON file/directory |
 | `inferyard device-check --json` | Read-only hardware preflight and hardware-aware starter recommendation (PolyStrata vs. `llama.cpp`) |
 | `inferyard engine prepare-polystrata` | Automated local PolyStrata setup (preflight, isolated Python 3.10–3.13 `.venv`, runtime, model, `installation.json`) |
 | `inferyard engine prepare` / `engine check` | Download, verify, and unpack a pinned engine archive, or verify a local engine / `installation.json` read-only |
@@ -53,7 +53,7 @@ uv tool upgrade inferyard
 ## Start from the terminal
 
 1. Follow the [installation guide (Chinese)](docs/installation.md) to install `inferyard`, initialize the operations directory, and run the device preflight.
-2. [Prepare a candidate for your platform (Chinese)](docs/installation.md#3-准备候选). Start the declared model service in another terminal, then bind its actual PID and local endpoint.
+2. [Create a benchmark config for your platform (Chinese)](docs/installation.md#3-创建测评配置). Start the declared model service in another terminal, then bind its actual PID and local endpoint.
 3. Run `zh-core` and `zh-svg-pelican` separately, verify each raw run, and generate one combined report. If the `zh-core` run is already complete, add only the missing `zh-svg-pelican` run.
 4. Open `studio.json` in Studio. For handoff, copy the sealed runs along with the report (or produce a redacted evidence bundle with `inferyard public package`).
 

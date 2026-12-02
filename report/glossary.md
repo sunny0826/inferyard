@@ -1,94 +1,104 @@
-# 本地推理测评术语表
+# InferYard 中英对照术语表 (Bilingual Glossary)
 
-本表定义了 `report/` 目录下各平台测评报告统一使用的标准术语、指标口径、引擎名称与启动参数。各篇测评报告正文严格引用本表标准名称，不再重复展开解释。
+本表是全仓库（`studio/` 多语言界面、`cli/` 输出与文档、`benchmarks/`、根级 `README` 及 `report/` 测评报告）统一的**中英文标准术语真相源**。
 
----
-
-## 一、评测集与速度指标
-
-| 标准术语 | 定义与说明 |
-| :--- | :--- |
-| **`zh-core`** | InferYard 内置中文综合能力评测集，共 **120 题**，分为指令遵循、信息提取、知识问答、数学计算、文本分类、结构化输出 6 类任务（每类 20 题）。 |
-| **`zh-core` 得分** | 模型在 `zh-core` 120 道题中回答正确的题数与百分比（如 `98/120 (81.7%)`）。 |
-| **六类分项得分** | 按“指令 / 提取 / 问答 / 数学 / 分类 / 结构化”顺序排列的单类答对题数，每项满分 `20`（如 `20/20/20/20/20/5`）。 |
-| **`token`** | 模型切分和处理文本的基本词元单位。1 个 `token` 约对应 0.6–0.8 个汉字或 0.75 个英文单词（例如 `32K` 约合 2 万余汉字，`64K` 约合 4 万余汉字）。 |
-| **`tok/s`** | 每秒处理的 `token` 数量（tokens per second），数值越高代表速度越快。 |
-| **输入阅读速度** | 模型读取并处理输入提示词（Prompt）的速率，对应底层预填充（Prefill）吞吐（单位：`tok/s`）。 |
-| **首字响应时间** | 从客户端发出请求到收到模型输出第 1 个词所消耗的等待时间，对应首字延迟 TTFT（单位：`s`）。 |
-| **生成速度** | 扣除阅读输入提示词与网络通信耗时后，引擎连续生成回答文本的逐题中位数速率，对应纯解码速率（单位：`tok/s`）。 |
-| **整体输出速度** | 从发出请求到接收完整回答的总输出速率（包含阅读输入与请求转发耗时，单位：`tok/s`）。单题回答较短时，该值低于纯“生成速度”。 |
-| **单题中位耗时** | 完成单道评测题端到端总耗时的中位数（单位：`ms`）。 |
+- 新增或修改 Studio `l10n`（`en.json` / `zh-Hans.json`）、CLI 文案、项目文档与测评报告时，严格采用本表标准译名，禁止自造同义词或使用口语黑话。
+- `report/` 下的各篇测评报告直接引用本表术语，不在报告正文内重复展开概念解释。
 
 ---
 
-## 二、显存、内存与运行方式
+## 一、测评体系、题集与工作流 (Benchmarks, Task Sets & Workflows)
 
-| 标准术语 | 定义与说明 |
-| :--- | :--- |
-| **专用显存** | 独立显卡板载的物理显存（VRAM）占用量。 |
-| **共享显存** | 当独立显卡物理显存不足时，操作系统显卡驱动自动借用的系统物理内存；借用共享显存会导致跨主板总线传输，显著降低运行速度。 |
-| **统一内存** | Apple Silicon（如 M 系列芯片）采用的架构，CPU 与 GPU 直接共享同一块物理内存，无需在内存与显存之间复制权重数据。 |
-| **进程内存** | 单个推理服务进程自身占用的常驻物理内存（macOS 下部分由系统内核统一管理的 GPU 缓冲区不计入该项）。 |
-| **整机内存** | 测试运行期间，全系统（含操作系统、内核 GPU 缓冲区及推理服务）已使用的物理内存峰值。 |
-| **剩余可用内存** | 测试运行期间，操作系统剩余可自由分配的物理内存最低值。 |
-| **全显存运行** | 模型权重与上下文缓存全部放入独立显卡专用显存中运行，不借用系统内存计算。 |
-| **CPU+GPU 协同运行** | 当模型体积超出独立显存容量时，将部分模型层放入显卡显存、其余层放入系统内存，由 CPU 与 GPU 共同完成推理。 |
-| **SSD 按需加载** | 当模型总文件大小接近或超过电脑物理内存上限时，仅将常驻层留在内存，其余专家权重在推理时从固态硬盘（SSD）动态读取。 |
-
----
-
-## 三、模型结构、文件格式与量化精度
-
-| 标准术语 | 定义与说明 |
-| :--- | :--- |
-| **全参数模型** | 每次生成 1 个 `token` 都需要调用模型内全部参数的常规架构（如 `Qwen3-8B`、`Qwen3.8-27B`、`Llama-3.3-70B`）。 |
-| **混合专家模型 (`MoE`)** | 模型总参数量较大，但拆分为多个专家子模块，每次生成仅调用其中一小部分参数（例如 `35B-A3B` 表示总参数 35B、单次激活 3B），兼顾大容量与高速度。 |
-| **传统注意力模型** | 全部模型层均采用标准注意力机制（如 `Qwen3-8B`），上下文缓存占用的显存随输入文本长度线性增加。 |
-| **混合注意力模型** | 将线性注意力（或状态空间层）与标准注意力结合的改进架构（如 `Qwen3.5` / `Qwen3.6` / `Qwen3.8` 系列），长文本下上下文缓存占用大幅降低。 |
-| **思考模式 (`reasoning_mode`)** | 控制模型在给出最终答案前是否先输出长篇内部推理过程。报告中默认设为 `off`（关闭思考，直接输出答案）；部分带有 `-Thinking` 或推理蒸馏权重的模型仅支持 `on`。 |
-| **量化精度** | 将原始 16 位高精度模型权重压缩为更低位数以减少体积和内存占用的规格。常见档位：<br>- **8 位**：`8bit`、`Q8`（体积减半，精度接近原始权重）<br>- **6 位**：`6bit`（介于 4 位与 8 位之间）<br>- **4 位**：`4bit`、`mxfp4`、`OptiQ-4bit`、`Q4_K_M`、`UD-Q4_K_XL`、`MXFP4-Q8`（体积约为原始权重的 1/4，日常主流规格）<br>- **2–3 位**：`3bit`、`IQ3_XXS`、`Q2_0`、`PQ2_0`、`IQ2_XXS`（高压缩比规格，用于在有限内存中装入百亿级超大模型） |
-| **`.gguf`** | `llama.cpp` 生态通用的单文件模型存储格式，支持全平台 CPU 与 GPU 加载。 |
-| **MLX 模型目录** | Apple Silicon 原生 `mlx-lm` / `vllm-metal` 使用的多文件权重目录格式。 |
-| **`.ninfer`** | `NInfer` 推理引擎专用的模型容器格式，可同时打包主模型权重与多词预测（MTP）模块。 |
-
----
-
-## 四、上下文、缓存与加速机制
-
-| 标准术语 | 定义与说明 |
-| :--- | :--- |
-| **上下文窗口** | 单次会话允许“输入文本 + 输出回答”合计容纳的最大 `token` 数量上限（如 `8K = 8,192`、`16K = 16,384`、`32K = 32,768`、`64K = 65,536`）。 |
-| **上下文缓存** | 模型在阅读和生成文本过程中，用于在显存或内存中保存前文历史计算状态的空间（即 KV Cache）。 |
-| **缓存精度** | 上下文缓存的数据存储位数：<br>- **`f16`**：16 位半精度（未压缩，占用空间最大）<br>- **`q8_0` / `INT8`**：8 位整数压缩（节省约一半缓存空间，对回答质量影响极小）<br>- **`q4_0`**：4 位整数压缩（节省约四分之三缓存空间，部分任务准确率会略有下降） |
-| **缓存分层** | 仅将当前活跃的近期上下文缓存保留在高速显卡显存中，将较早的历史上下文缓存分页转移至系统内存的技术。 |
-| **多词并行预测 (`MTP` / `MTP4`)** | 利用模型内置的辅助预测头，单步同时预测后续多个候选词并一次性并行校验（`MTP4` 表示单步最多预测 4 个词），在不改变最终输出内容的前提下提升生成速度。 |
-| **预测词采纳率** | 开启多词并行预测时，预先猜测的候选词通过校验并被直接采纳的比例；采纳率越高，实际加速比越高。 |
-
----
-
-## 五、参测推理引擎与服务
-
-| 标准名称 | 支持平台与格式 | 定位说明 |
+| 中文标准术语 | English Standard Term | 定义与口径说明 |
 | :--- | :--- | :--- |
-| **官方 `llama.cpp`** | Windows / macOS / Linux（`.gguf`） | `ggml-org` 发布的 `llama.cpp` 官方原版推理引擎。 |
-| **`llama.cpp` (PrismML 分支)** | Windows / macOS / Linux（`.gguf`） | PrismML 团队维护的 `llama.cpp` 衍生版本（InferYard Studio 内置默认下载源），在兼容标准 `.gguf` 的基础上额外支持 1–2 bit 超低比特量化算子。 |
-| **`mlx-lm`** | macOS Apple Silicon（MLX 模型目录） | 基于 Apple MLX 框架的原生态本地推理引擎，针对统一内存与新款混合注意力架构优化。 |
-| **`vllm-metal`** | macOS Apple Silicon（MLX 模型目录） | 基于 Metal 后端的高并发服务端引擎，支持长上下文连续批处理及 OpenAI `GPT-OSS` 双通道格式自动分离。 |
-| **`NInfer`** | Windows / Linux NVIDIA GPU（`.ninfer`） | 随社区 `KVMem` 项目发布的高性能 CUDA 原生推理引擎，原生集成 `MTP` 多词并行预测、`INT8` 缓存与 `KVMem` 缓存分层。 |
-| **`PolyStrata`** | Windows NVIDIA GPU / macOS Metal（`.gguf`） | 面向混合专家模型（MoE）深度优化的推理引擎，支持高速 GPU 全量推理与跨 SSD 按需加载。 |
-| **`KVMem`** | Windows / Linux NVIDIA GPU（`.gguf`） | 社区开发的独立上下文缓存分层服务（`llama-kvmem-server`），用于解决传统注意力模型在长文本下显存不足的问题。 |
+| **测评** | **Benchmark** | 对本地模型服务执行确定性质量、速度或资源测量的统称（全仓统一用“测评”，不混用“评测”）。 |
+| **测评题集** | **Task Set** | 人工审核并冻结的测试题目集合（CLI 命令与 Schema 字段名保留 `bundle`）。 |
+| **测评配置** | **Benchmark Config** | 声明目标引擎、模型、启动参数与生成条件的配置文件（`config.toml`）。 |
+| **长上下文速度** | **Long-Context Speed** | 固定 `64k / 128k / 256k` 档位测量预填充速度与解码速度的测试模式（题集标识 `zh-context-speed`）。 |
+| **最佳配置** | **Best Config** | 自动对比多套候选组合并推荐最优配置的模式，包含 **选组合**（**Pick Combo**）与 **调参数**（**Tune Parameters**）两种方式；运行历史归属徽章称 **优选批次**（**Config Batch**）。 |
+| **`zh-core`**（**中文综合能力**） | **`zh-core`** (**Chinese Core**) | 内置 120 题中文综合测评题集，含以下 6 个固定类别（每类 20 题）：<br>• **指令遵循** ↔ **Instruction Following** (`instruction`)<br>• **信息提取** ↔ **Information Extraction** (`extraction`)<br>• **知识问答** ↔ **Grounded Q&A** (`qa`)<br>• **数学计算** ↔ **Math & Logic** (`math`)<br>• **文本分类** ↔ **Text Classification** (`classification`)<br>• **结构化输出** ↔ **Structured Output** (`structured`) |
+| **`zh-core` 得分** | **`zh-core` Score** | `zh-core` 120 道题中回答通过的题数与通过率（如 `98/120 (81.7%)`）。 |
+| **六类分项得分** | **Category Breakdown** | 按“指令遵循 / 信息提取 / 知识问答 / 数学计算 / 文本分类 / 结构化输出”顺序排列的单类通过题数（每项满分 `20`）。 |
+| **受管** / **已关联** | **Managed** / **Linked** | **受管**：由 Studio 或 CLI 下载、安装并管理生命周期的引擎/模型/服务；**已关联**：用户自行安装并手动注册路径的外部资产。 |
 
 ---
 
-## 六、常用启动参数说明
+## 二、速度、吞吐与耗时指标 (Speed, Throughput & Latency Metrics)
 
-| 参数写法 | 适用引擎 | 作用说明 |
+| 中文标准术语 | English Standard Term | 定义与口径说明 |
 | :--- | :--- | :--- |
-| `-c <数值>` | `llama.cpp` / `PolyStrata` | 指定最大上下文窗口长度（如 `-c 32768`）。 |
-| `-ngl <数值 / auto>` | `llama.cpp` | 指定加载到 GPU 显存计算的模型层数；`99` 表示全部放入 GPU，`auto` 表示按剩余显存自动分配。 |
-| `-fa on` | `llama.cpp` / `KVMem` | 开启 Flash Attention 算法，提高长文本计算效率并降低显存占用。 |
-| `-ctk <精度> -ctv <精度>` | `llama.cpp` / `KVMem` | 指定上下文缓存中 Key 与 Value 的缓存精度（如 `-ctk q8_0 -ctv q8_0`）。 |
-| `--no-mmap` | `llama.cpp` / `KVMem` | 关闭操作系统的文件内存映射（mmap），将权重直接读入内存，避免额外推高系统物理内存占用。 |
-| `--no-kvmem` | `NInfer` | 在短文本基准测试中关闭缓存分层调度。 |
-| `--no-prefix-reuse` | `NInfer` | 关闭跨请求的前缀缓存复用，确保逐题评测时每一题独立计算。 |
-| `sudo sysctl iogpu.wired_limit_mb=<MB>` | macOS 系统级参数 | 临时调整 macOS 内核允许 GPU 锁定的统一内存上限（设为 `0` 即恢复系统默认值）。 |
+| **`token`** | **`token`** | 模型分词与计费/计速的基本单位（1 个 `token` 约合 0.6–0.8 个汉字或 0.75 个英文单词）。 |
+| **`tok/s`** | **`tok/s`** | 界面、文档与报告统一使用的速率单位（每秒 `token` 数；CLI 底层观测 Schema 枚举保留 `token/s`）。 |
+| **预填充速度** *(表头简称：**预填充**)* | **Prefill Speed** *(short: **Prefill**)* | 模型读取并处理输入提示词的速率（单位：`tok/s`）。 |
+| **首字延迟** | **Time to First Token (`TTFT`)** | 从发出请求到收到模型首个输出词的等待时间（单位：`s` 或 `ms`；CLI 流式分块指标细分为 **首内容延迟** `First Content Latency` 与 **首答案延迟** `First Answer Latency`）。 |
+| **解码速度** *(表头简称：**解码**)* | **Decode Speed** *(short: **Decode**)* | 扣除预填充与网络往返耗时后，引擎连续生成文本的逐题中位数速率（单位：`tok/s`）。 |
+| **输出吞吐** | **Output Throughput** | 客户端侧从发出请求到接收完毕的端到端输出速率（包含预填充与请求转发耗时，单位：`tok/s`）。 |
+| **请求耗时** | **Request Latency** | 完成单次请求的端到端耗时，汇总统计使用 **中位请求耗时**（**Median Request Latency**, `p50`）与 **P95 请求耗时**（**P95 Request Latency**, `p95`）；网络连接探测往返时间称 **延迟**（**Latency**）。 |
+
+---
+
+## 三、显存、内存与运行方式 (Memory & Execution Modes)
+
+| 中文标准术语 | English Standard Term | 定义与口径说明 |
+| :--- | :--- | :--- |
+| **专用显存** *(简称：**显存**)* | **Dedicated VRAM** *(short: **VRAM**)* | 独立显卡板载物理显存占用量（单进程显卡占用称 **服务显存** / **Service VRAM**）。 |
+| **共享显存** | **Shared GPU Memory** | 独立显存不足时操作系统显卡驱动自动借用的系统内存；集成显卡无独立显存时称 **共享系统内存**（**Shared System Memory**）。 |
+| **统一内存** | **Unified Memory** | Apple Silicon 架构下 CPU 与 GPU 直接共享的物理内存。 |
+| **进程内存** | **Process Memory** | 单个推理服务进程占用的常驻物理内存（服务监控称 **服务进程内存** / **Service Process Memory**；macOS 下内核管理的 Metal 缓冲区不完全计入此项）。 |
+| **系统内存** | **System Memory** | 电脑物理内存（RAM）。运行期全系统已用物理内存最高值称 **峰值系统内存**（**Peak System Memory**）；单服务采样最高值称 **峰值内存**（**Peak Memory**）。 |
+| **可用内存** | **Available Memory** | 当前系统可分配给新任务使用的物理内存余量。 |
+| **全显存运行** | **Full VRAM** | 模型权重与 KV 缓存全部装入独立显卡专用显存运行，不借用系统内存计算。 |
+| **CPU+GPU 混合运行** | **CPU+GPU Hybrid** | 模型体积超出专用显存容量时，部分层放入显卡显存、其余层放入系统内存由 CPU 与 GPU 协同计算。 |
+| **SSD 按需加载** | **SSD On-Demand Streaming** | 模型体积接近或超过物理内存容量时，常驻层留驻内存、其余专家权重从固态硬盘动态流式读取。 |
+
+---
+
+## 四、模型架构、格式与量化精度 (Model Architectures, Formats & Quantization)
+
+| 中文标准术语 | English Standard Term | 定义与口径说明 |
+| :--- | :--- | :--- |
+| **全参数模型** | **Dense Model** | 每生成 1 个 `token` 均调用全部参数的常规模型架构。 |
+| **混合专家模型 (`MoE`)** | **Mixture-of-Experts Model (`MoE`)** | 总参数量大、但每次生成仅激活部分专家子模块的架构（如 `35B-A3B` 表示总参数 35B、单次激活 3B）。 |
+| **传统注意力模型** | **Full-Attention Model** | 全部层采用标准注意力机制，KV 缓存随输入长度线性增长的模型（如 `Qwen3-8B`）。 |
+| **混合注意力模型** | **Hybrid-Attention Model** | 结合线性注意力/状态空间层与标准注意力，大幅降低长上下文 KV 缓存占用的架构（如 `Qwen3.5` / `3.6` / `3.8`）。 |
+| **思考模式**（**开启** / **关闭**） | **Thinking Mode** (**On** / **Off**) | 控制模型是否在最终答案前输出内部推理过程（对应 CLI `--reasoning-mode {on,off}`；不与表示模型计算的“推理 / Inference”混称）。 |
+| **量化精度** | **Quantization Precision** | 模型权重压缩规格，如 8 位（`8bit`、`Q8_0`）、6 位（`6bit`）、4 位（`4bit`、`mxfp4`、`OptiQ-4bit`、`Q4_K_M`、`UD-Q4_K_XL`、`MXFP4-Q8`）及 2–3 位（`3bit`、`IQ3_XXS`、`Q2_0`、`PQ2_0`、`IQ2_XXS`）。 |
+| **`GGUF`** (`.gguf`) | **`GGUF`** (`.gguf`) | `llama.cpp` 生态通用的单文件（或多分片）模型格式。 |
+| **目录模型** | **Directory Model** | 包含配置文件、分词器与多分片权重（如 MLX 或 Hugging Face Safetensors）的文件夹模型格式。 |
+| **PolyStrata 模型包** | **PolyStrata Pack** | `PolyStrata` 引擎受管下载与预处理的专用模型包格式（内部标识 `strata_pack`）。 |
+| **NInfer 容器** (`.ninfer`) | **NInfer Container** (`.ninfer`) | `NInfer` 引擎专用的模型容器格式，可同时封装主干权重与 `MTP` 预测头。 |
+
+---
+
+## 五、上下文、KV 缓存与加速机制 (Context, KV Cache & Acceleration)
+
+| 中文标准术语 | English Standard Term | 定义与口径说明 |
+| :--- | :--- | :--- |
+| **上下文长度** | **Context Length** | 单次会话允许“输入 + 输出”容纳的最大 `token` 数（如 `8K = 8,192`、`32K = 32,768`、`64K = 65,536`；选择档位称 **上下文档位** / **Context Tier**）。 |
+| **KV 缓存** | **KV Cache** | 推理过程中用于保存前文历史键值状态的显存/内存缓存空间。 |
+| **KV 缓存精度** | **KV Cache Precision** | KV 缓存的数据存储精度，常见档位：`f16`（16 位未压缩）、`q8_0` / `INT8` / `fp8`（8 位压缩，省约一半缓存空间）、`q4_0`（4 位压缩）。 |
+| **KV 缓存分层** | **KV Cache Tiering** | 将当前活跃上下文保留在专用显存、将较早历史 KV 缓存分页换出至系统内存的调度机制。 |
+| **推测解码** | **Speculative Decoding** | 先由轻量草稿模块预测多个候选词、再由主模型一次性并行校验的通用无损加速机制。 |
+| **多词并行预测 (`MTP` / `MTP4`)** | **Multi-Token Prediction (`MTP` / `MTP4`)** | 利用模型原生训练的辅助预测头实现的推测解码（`MTP4` 表示单步最多预测 4 个候选词）。 |
+| **预测采纳率** | **Acceptance Rate** | 推测解码或多词并行预测中，候选词通过校验并被直接采纳的百分比。 |
+
+---
+
+## 六、参测推理引擎与常用启动参数 (Engines & Launch Flags)
+
+| 中文标准名称 / 参数 | English Standard Name / Flag | 说明 |
+| :--- | :--- | :--- |
+| **官方 `llama.cpp`** | **Official `llama.cpp`** | `ggml-org` 官方构建版本（目录徽标：**官方原版（ggml-org）** / **Official (ggml-org)**）。 |
+| **`llama.cpp`（PrismML 分支）** | **`llama.cpp` (PrismML Fork)** | PrismML 团队维护的衍生分支，Studio 内置下载源，额外支持 1–2 bit 量化算子（目录徽标：**PrismML 分支** / **PrismML Fork**）。 |
+| **`mlx-lm`** | **`mlx-lm`** | Apple Silicon 原生 MLX 目录模型推理引擎（统一使用小写 `mlx-lm`）。 |
+| **`vLLM`** / **`vllm-metal`** | **`vLLM`** / **`vllm-metal`** | 高吞吐目录模型推理引擎及其 Apple Silicon Metal 后端版本。 |
+| **`PolyStrata`** | **`PolyStrata`** | 面向混合专家模型（`MoE`）优化的高性能推理引擎（支持 GPU 全量加载与 SSD 按需加载）。 |
+| **`NInfer`** | **`NInfer`** | 随社区 `KVMem` 项目发布的 CUDA 原生推理引擎，支持 `.ninfer` 容器、`MTP`、`INT8` KV 缓存与 `KVMem` 缓存分层。 |
+| **`KVMem`** | **`KVMem`** | 社区独立 KV 缓存分层服务（`llama-kvmem-server`）。 |
+| `-c <数值>` | `-c <tokens>` | 指定 `llama.cpp` / `PolyStrata` 最大上下文长度。 |
+| `-ngl <数值 / auto>` | `-ngl <layers / auto>` | 指定加载至 GPU 的模型层数（**GPU 层数** / **GPU Layers**）。 |
+| `-fa on` | `-fa on` | 开启 **Flash Attention**，加速预填充并降低 KV 缓存开销。 |
+| `-ctk <精度> -ctv <精度>` | `-ctk <type> -ctv <type>` | 指定 `llama.cpp` / `KVMem` 的 KV 缓存精度（如 `-ctk q8_0 -ctv q8_0`）。 |
+| `--no-mmap` | `--no-mmap` | 关闭操作系统文件内存映射（`mmap`），直接读取权重以减少系统内存占用。 |
+| `--no-kvmem` / `--no-prefix-reuse` | `--no-kvmem` / `--no-prefix-reuse` | 在 `NInfer` 逐题基准测试中关闭 KV 缓存分层与跨请求前缀缓存复用。 |
+| `sudo sysctl iogpu.wired_limit_mb=<MB>` | `sudo sysctl iogpu.wired_limit_mb=<MB>` | 临时调整 macOS 允许 GPU 锁定的统一内存上限（设为 `0` 恢复系统默认）。 |

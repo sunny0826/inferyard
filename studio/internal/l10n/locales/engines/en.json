@@ -78,7 +78,7 @@
   "engine.notice.orphan_unconfirmed": "Orphaned service state is unconfirmed. Resolve it on Benchmarks.",
   "engine.notice.stop_after_run": "Benchmark in progress. You can stop the engine after it finishes.",
   "engine.origin.benchmark": "Benchmark",
-  "engine.origin.context_speed": "Context Speed",
+  "engine.origin.context_speed": "Long-Context Speed",
   "engine.origin.label": "Source",
   "engine.origin.standalone": "Standalone",
   "engine.orphan.discard": "Remove Record Only (Keep Process)",

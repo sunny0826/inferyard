@@ -49,8 +49,7 @@ class Parser(argparse.ArgumentParser):
 def parser() -> Parser:
     result = Parser(
         prog="inferyard",
-        description="Cross-platform local AI benchmark CLI (in development)",
-        epilog="Historical formats must be handled in the original project.",
+        description="Cross-platform local LLM benchmark CLI",
     )
     metadata = result.add_mutually_exclusive_group()
     metadata.add_argument("--version", action="version", version=version_line())

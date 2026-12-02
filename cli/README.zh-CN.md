@@ -3,13 +3,13 @@
 [English](README.md) | 中文
 
 `inferyard` 是 [InferYard Studio](../README.zh-CN.md) 的命令行执行子项目。Studio
-提供桌面界面并管理模型服务，通过调用 `inferyard` 执行冻结题集、保存答案与延迟/资源原始证据，
-并生成供 Studio 展示的 `studio.json` 报告。质量、等待时间和内存分别展示；比较条件不足时说明原因，
+提供桌面界面并管理模型服务，通过调用 `inferyard` 执行冻结测评题集、保存答案与请求耗时/资源原始证据，
+并生成供 Studio 展示的 `studio.json` 报告。质量、请求耗时和内存分别展示；比较条件不足时说明原因，
 不合成一个总分。
 
 ## 安装
 
-需要 Python 3.15（由 `uv` 自动托管安装）以及 `uv >= 0.13.6`：
+需要 Python 3.15（由 `uv` 自动受管安装）以及 `uv >= 0.13.6`：
 
 ```bash
 uv tool install --managed-python --python 3.15 inferyard
@@ -27,8 +27,8 @@ uv tool upgrade inferyard
 
 | 命令 | 用途 |
 | --- | --- |
-| `inferyard init --out DIR` | 初始化工作区并导出题包（默认导出 `benchmarks/catalog.json` 中的默认题包，也可重复传 `--bundle <名称\|本地JSON路径>`） |
-| `inferyard bundles list\|verify` | 列出 `benchmarks/` 已注册题包，或校验内置题集/本地自定义题集 JSON |
+| `inferyard init --out DIR` | 初始化工作区并导出测评题集（默认导出 `benchmarks/catalog.json` 中的默认测评题集，也可重复传 `--bundle <名称\|本地JSON路径>`） |
+| `inferyard bundles list\|verify` | 列出 `benchmarks/` 已注册测评题集，或校验内置/本地自定义测评题集 JSON |
 | `inferyard device-check --json` | 只读设备预检并输出硬件感知首装推荐（PolyStrata 或 `llama.cpp`） |
 | `inferyard engine prepare-polystrata` | 自动准备本地 PolyStrata（预检、独立 Python 3.10–3.13 `.venv`、运行时、模型下载与 `installation.json`） |
 | `inferyard engine prepare` / `engine check` | 下载校验并解包固定版本引擎归档，或只读核验本机引擎与 `installation.json` |
@@ -40,9 +40,9 @@ uv tool upgrade inferyard
 | `inferyard join <CODE>` | 使用一次性 6 位配对码通过同局域网免 IP 广播自动发现并配对接入 InferYard Studio mTLS 1.3 Hub（亦支持可选 `--hub`、`--ca-sha256`、`--code`、`--state-dir`、`--no-autostart`、`--source-hint`） |
 | `inferyard agent run\|install-autostart\|uninstall-autostart` | 运行常驻 stdlib `ssl` mTLS 1.3 节点代理（控制流 RPC、协作式 `cancel.json` 远端测评、崩溃不自动重启服务监管与按需回环隧道）或安装/卸载用户态静默自启；代理可按 Studio 请求升级自身的 uv tool 安装并原地重启 |
 | `inferyard plan` | 预览（`--dry-run`）或冻结离线实验计划（支持 `--preset context-speed` 用于长上下文速度测试） |
-| `inferyard matrix run` | 按 `matrix_plan` JSON 在本机无人值守执行 引擎 × 模型 × 上下文 × 参数变体 矩阵（`--plan`、`--out`）：逐组主机预检、可选冒烟门禁、自动起停服务、生成已核验的 `studio.json` 与 `matrix-summary.json`；用同一 `--out` 重跑即断点续跑 |
+| `inferyard matrix run` | 按 `matrix_plan` JSON 在本机无人值守执行 引擎 × 模型 × 上下文长度 × 参数变体 矩阵（`--plan`、`--out`）：逐组主机预检、可选冒烟检查、自动起停服务、生成已核验的 `studio.json` 与 `matrix-summary.json`；使用同一 `--out` 重跑即可续测 |
 | `inferyard mcp` | 通过 MCP（stdio）向本机 agent 提供矩阵工具（`schema`、`matrix_validate`、`matrix_start`、`matrix_status`）；`matrix_start` 在后台运行，客户端退出不影响测评，见 [docs/matrix-run.md](docs/matrix-run.md) |
-| `inferyard probe` / `run` / `resume` | 探测已绑定服务、执行单次/计划测评，或断点续跑未执行用例 |
+| `inferyard probe` / `run` / `resume` | 探测已绑定服务、执行单次/计划测评，或续测未执行用例 |
 | `inferyard verify` / `report` / `speed-results` | 离线核验封存 run、合并生成 `studio.json` 报告，或读取已核验的长上下文速度批次结果 |
 | `inferyard compare` / `compare-engines` | 离线对比冻结测评证据或跨引擎对比批次 |
 | `inferyard --schema <kind>` / `--versions` | 导出活动 JSON Schema（`schema_version = 3`）或运行时与依赖版本信息 |
@@ -50,9 +50,9 @@ uv tool upgrade inferyard
 ## 从终端开始
 
 1. 按[安装指南](docs/installation.md)安装 `inferyard`，创建操作目录并运行设备预检。
-2. 按[平台步骤](docs/installation.md#3-准备候选)准备候选。在独立终端按候选参数启动模型服务，用实际 PID 和本机端点绑定。
-3. 分别运行 `zh-core` 与 `zh-svg-pelican` 题包，核验各自的原始 run，再生成一份汇总报告。已有完整 `zh-core` 结果时，只补缺少的 `zh-svg-pelican` 运行。
-4. 在 Studio 阅读 `studio.json`。交付时一并复制封存的 run 和报告（如需脱敏公开证据可使用 `inferyard public package`）。
+2. 按[平台步骤](docs/installation.md#3-创建测评配置)创建测评配置。在独立终端按配置参数启动模型服务，用实际 PID 和本机端点绑定。
+3. 分别运行 `zh-core` 与 `zh-svg-pelican` 测评题集，核验各自的原始运行目录，再生成一份汇总报告。已有完整 `zh-core` 结果时，只补缺少的 `zh-svg-pelican` 运行。
+4. 在 Studio 阅读 `studio.json`。交付时一并复制封存的运行目录和报告（如需脱敏公开证据可使用 `inferyard public package`）。
 
 桌面工作流从 [Studio 任务页](../studio/README.md#pages-and-first-launch) 开始。Studio 可以复用已有 CLI、在更新后自动升级 CLI，并管理自己启动的服务。
 
@@ -60,7 +60,7 @@ uv tool upgrade inferyard
 
 [InferYard Studio](../README.zh-CN.md) · [Studio 说明](../studio/README.md) ·
 [安装指南](docs/installation.md) ·
-[题包说明](bundles/README.md) ·
+[测评题集说明](bundles/README.md) ·
 [贡献指南](CONTRIBUTING.md) · [变更记录](CHANGELOG.md)
 
 CLI 开发命令在本仓库的 `cli/` 目录内执行；根级 `mise` tasks 已内置切换目录。项目采用 [MIT 许可证](LICENSE)。

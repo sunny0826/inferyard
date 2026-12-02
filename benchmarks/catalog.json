@@ -10,8 +10,8 @@
         "en": "Chinese Core"
       },
       "description": {
-        "zh-Hans": "指令遵循、信息抽取、问答、数学、分类与结构化输出",
-        "en": "Instruction following, extraction, QA, math, classification, and structured output"
+        "zh-Hans": "指令遵循、信息提取、知识问答、数学计算、文本分类与结构化输出",
+        "en": "Instruction following, information extraction, grounded Q&A, math & logic, text classification, and structured output"
       },
       "tags": ["quality", "default"],
       "execution_hints": {

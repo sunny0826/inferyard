@@ -36,6 +36,8 @@
   "core.engine_catalog.description.polystrata": "GGUF inference with guided setup and managed model packs.",
   "core.engine_catalog.description.vllm": "High-throughput directory-model inference with platform-dependent CPU, Metal, and CUDA support.",
   "core.engine_catalog.model_format.directory": "Directory Model",
+  "core.engine_catalog.model_format.ninfer": "NInfer Container",
+  "core.engine_catalog.model_format.polystrata_pack": "PolyStrata Pack",
   "core.engine_catalog.note.download_and_extract_register": "Download and extract, then register the local engine.",
   "core.engine_catalog.note.download_extract_register": "Download, extract, and register the local engine.",
   "core.engine_catalog.note.gpu_archive_register": "Download the archive matching your GPU, then register the local engine.",

@@ -78,7 +78,7 @@
   "engine.notice.orphan_unconfirmed": "遗留服务状态尚未确认，请到测评页处理。",
   "engine.notice.stop_after_run": "测评进行中，结束后可停止引擎。",
   "engine.origin.benchmark": "测评",
-  "engine.origin.context_speed": "长上下文测速",
+  "engine.origin.context_speed": "长上下文速度",
   "engine.origin.label": "来源",
   "engine.origin.standalone": "单独启动",
   "engine.orphan.discard": "仅删除记录（不终止进程）",

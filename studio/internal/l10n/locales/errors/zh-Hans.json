@@ -88,11 +88,11 @@
   "err.unexpected_content_encoding": "远端响应内容编码不受支持，下载已中止。",
   "err.unknown": "CLI 异常退出，请检查下方错误详情与运行状态后重试。",
   "err.unknown_code": "操作失败（{code}），请查看下方错误详情后重试。",
-  "err.unsupported_engine_build": "引擎版本与评测要求不符",
+  "err.unsupported_engine_build": "引擎版本与测评要求不符",
   "err.unsupported_platform": "当前平台不支持此测评配置流程，请检查平台支持范围。",
   "err.unsupported_report_format": "旧格式报告不受支持，请用当前 CLI 重新生成报告。",
   "err.unsupported_runtime_profile": "引擎运行时 profile 不受支持",
   "err.upstream_http_error": "远端服务器返回异常 HTTP 状态，请稍后重试或检查下载地址。",
   "err.workspace_artifact_unreadable": "工作区中的部分测评配置文件无法读取或版本不兼容，请检查工作区目录或升级 CLI 后重试。",
-  "err.workspace_busy": "当前工作区仍有运行或托管引擎，请先结束任务并停止引擎。"
+  "err.workspace_busy": "当前工作区仍有运行或受管引擎，请先结束任务并停止引擎。"
 }

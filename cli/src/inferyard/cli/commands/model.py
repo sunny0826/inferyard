@@ -4,10 +4,12 @@ from pathlib import Path
 
 
 def add_commands(commands):
-    model = commands.add_parser("model", help="acquire one pinned remote GGUF into a new directory")
+    model = commands.add_parser(
+        "model", help="resolve or acquire pinned remote GGUF or directory models"
+    )
     actions = model.add_subparsers(required=True)
     acquire = actions.add_parser(
-        "acquire", help="download one pinned HF/ModelScope GGUF like curl -O"
+        "acquire", help="download a pinned Hugging Face or ModelScope GGUF or directory model"
     )
     acquire.set_defaults(command="model acquire")
     acquire.add_argument("--source", dest="model_source_url", required=True)
