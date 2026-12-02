@@ -7,21 +7,20 @@
 ````text
 【多端正式批测】run_id=<RUN_ID> · <NODE>
 
-你是执行节点，只做下面 4 步，不做任何判断、不改计划、不加测、不停下来提问。
+你是执行节点，只做下面 3 步，不做任何判断、不改计划、不加测、不停下来提问。版本由计划里的 `expected_version` 校验，无需另查。
 
-1. 确认 `inferyard --version` 为 <VERSION>；不一致就停止，回报实际版本。
-2. 把下面的计划原样写入 <PLAN_PATH>：
+1. 把下面的计划原样写入 <PLAN_PATH>：
 
 ```json
 <PLAN_JSON>
 ```
 
-3. 用 lody_automation 的 run 类型托管长任务（进程退出会唤醒本会话）：
+2. 用 lody_automation 的 run 类型托管长任务（进程退出会唤醒本会话）：
    command: inferyard
    args: ["matrix", "run", "--plan", "<PLAN_PATH>", "--out", "<OUT_DIR>"]
-4. 被唤醒后回报：
+3. 被唤醒后回报：
    - 退出码和 stdout 最后一行 JSON
-   - <OUT_DIR>/matrix-summary.json 全文
+   - 仅当该 JSON 含 `details.summary` 时，附上该文件全文（否则目录里的 summary 可能是上一次的）
    - 退出码为 2 时附上 stderr 中的 `[matrix]` 行
 
 不要重试，也不要删除 <OUT_DIR>；是否续跑由协调者决定。
@@ -30,7 +29,7 @@
 续跑（协调者确认环境已修复后）用 `lody_session_chat` 发给同一节点会话：
 
 ```text
-环境已修复。用同一计划和同一目录续跑：重复第 3、4 步，不要修改 <PLAN_PATH>，不要清空 <OUT_DIR>。
+环境已修复。用同一计划和同一目录续跑：重复第 2、3 步，不要修改 <PLAN_PATH>，不要清空 <OUT_DIR>。
 ```
 
 ## 探索模板（exploration）
@@ -43,12 +42,12 @@
 本轮结果不进正式榜单。
 ```
 
-## 平台前置步骤（matrix 之外，由节点 agent 执行）
+## 平台前置步骤
 
-| 节点 | 前置 | 收尾 |
+正式轨道只允许一项 matrix 之外的操作：64G 跑 M-B 组时需要调高 GPU 可用内存（matrix 不能 sudo）。
+
+| 节点 | 第 2 步之前 | 第 3 步回报之前 |
 | --- | --- | --- |
-| `San3an-win` | 停掉 `inferyard.exe` / `llama-server.exe` 再升级（文件锁） | — |
-| `64G` M-B | `sudo sysctl iogpu.wired_limit_mb=57344` | `sudo sysctl iogpu.wired_limit_mb=0` |
-| `omarchy` | 模型走 `--source modelscope` + 固定 commit，下载用 `--resume` | `inferyard assets scan` |
+| `64G`（仅含 M-B 组的计划） | `sudo sysctl iogpu.wired_limit_mb=57344` | `sudo sysctl iogpu.wired_limit_mb=0` |
 
-需要前置步骤时，在正式模板第 2 步前插入这一行，收尾命令放在第 4 步回报前执行。
+升级 CLI、停进程、下载模型、`assets scan` 属于准备工作，用探索模板单独派发，并在正式派发前完成。

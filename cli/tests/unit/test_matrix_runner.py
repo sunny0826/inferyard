@@ -283,3 +283,60 @@ def test_executor_starts_variant_service_then_reuses_it(tmp_path: Path, monkeypa
     assert seen["reuse"] == "svc"
     assert executor.supervisor.stopped == ["svc"]
     assert (outcome.state, outcome.reason) == ("failed", "run_failed")
+
+
+def test_credential_args_are_rejected_before_anything_is_written(tmp_path: Path) -> None:
+    plan = _plan()
+    plan["groups"][0]["variants"] = [{"label": "bad", "args": ["--api-key", "sk-secret"]}]
+    out = tmp_path / "out"
+    with pytest.raises(ContractError) as caught:
+        _run(_write(tmp_path, plan), out, _deps(FakeTrials()))
+    assert "sk-secret" not in str(caught.value)
+    assert not out.exists()
+
+
+def test_malformed_plan_json_is_invalid_input(tmp_path: Path) -> None:
+    path = tmp_path / "plan.json"
+    path.write_text('{"schema_version": 3,}', encoding="utf-8")
+    with pytest.raises(ContractError):
+        load_plan(path)
+
+
+@pytest.mark.parametrize("stage", ["zh-smoke", "zh-core"])
+def test_host_lock_contention_blocks_and_keeps_trial_pending(tmp_path: Path, stage) -> None:
+    busy = {"on": True}
+    trials = FakeTrials()
+
+    async def contended(job_dir, params):
+        if busy["on"] and params["bundles"] == [stage]:
+            job_dir.mkdir(parents=True)
+            return TrialOutcome("failed", "host_lock_unavailable")
+        return await trials(job_dir, params)
+
+    plan_path, out = _write(tmp_path, _plan()), tmp_path / "out"
+    code, summary = _run(plan_path, out, _deps(contended))
+    assert code == 2 and summary["blocked_reason"] == "host_lock_unavailable"
+    assert summary["trials"][0]["status"] == "pending"
+    if stage == "zh-smoke":
+        assert summary["smoke"] == []
+    busy["on"] = False
+    code, summary = _run(plan_path, out, _deps(contended))
+    assert code == 0
+    assert {t["status"] for t in summary["trials"]} == {"done"}
+
+
+def test_output_lock_rejects_a_concurrent_run(tmp_path: Path) -> None:
+    import os
+
+    from inferyard.matrix.runner import acquire_output_lock
+
+    out = tmp_path / "out"
+    first = acquire_output_lock(out)
+    try:
+        with pytest.raises(MatrixBlocked, match="matrix_already_running"):
+            acquire_output_lock(out)
+    finally:
+        os.close(first)
+    os.close(acquire_output_lock(out))
+    code, _ = _run(_write(tmp_path, _plan()), out, _deps(FakeTrials()))
+    assert code == 0

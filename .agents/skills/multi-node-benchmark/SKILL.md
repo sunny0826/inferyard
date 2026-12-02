@@ -57,7 +57,7 @@ lody_session_create:
 
 - 节点完成时会回传 `matrix-summary.json`。协调者只在需要时用 `lody_session_status_many` 查看状态。
 - 退出码含义：`0` 全部完成；`3` 有 trial 失败或被冒烟拦截（照常汇总）；`2` 被预检拦截或计划/版本不符（查看 `blocked_reason`）。
-- 退出码为 `2` 时由协调者决定：修复环境后用 **同一计划、同一 `--out`** 让节点重跑，已完成的 trial 不会重跑。节点不得自行改计划。
+- 退出码为 `2` 时由协调者决定：修复环境后用 **同一计划、同一 `--out`** 让节点重跑，已完成的 trial 不会重跑。节点不得自行改计划。stdout JSON 的 `limitations` 含 `matrix_already_running` 表示同一 `--out` 上一次派发仍在运行，等它结束即可，不要再派。
 
 ### 3. 多轮晋级（如 Promote K=2）
 
@@ -82,7 +82,7 @@ lody_session_create:
 ## 边界
 
 - 不自动重启模型服务，不越过 HostLock 或身份校验；预检失败即停。
-- 节点离线或 Lody 网关 502：用新的 `operationId` 重派一次，仍失败就标记阻塞，其他端继续。
+- 节点离线或 Lody 网关 502：用新的 `operationId` 重派一次（同一 `--out` 有目录锁，重派不会干扰仍在运行的上一次），仍失败就标记阻塞，其他端继续。
 - 不把本机当测试节点；远端不与本机共用 Studio Hub 端口或锁文件。
 
 ## 参考

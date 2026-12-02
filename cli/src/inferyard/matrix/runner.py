@@ -19,6 +19,10 @@ from inferyard.matrix.trial import TrialOutcome
 
 MAX_REPORT_TRIALS = 100
 NODE_STATE = ".node-state"
+OUTPUT_LOCK = ".matrix.lock"
+PRIVATE_ENTRIES = frozenset({NODE_STATE, OUTPUT_LOCK})
+# Host-level contention: the trial never started, so it stays pending and the matrix stops.
+BLOCKING_REASONS = frozenset({"host_lock_unavailable"})
 TERMINAL = ("done", "failed", "smoke_blocked")
 EXIT_CODES = {"complete": 0, "partial": 3, "blocked": 2}
 
@@ -58,6 +62,22 @@ def _write_json(path: Path, value) -> None:
     temporary.replace(path)
 
 
+def acquire_output_lock(out: Path) -> int:
+    """Hold an exclusive OS lock on the output directory for the whole command lifetime."""
+    import os
+
+    from inferyard.runtime.lock import _lock
+
+    out.mkdir(parents=True, exist_ok=True)
+    fd = os.open(out / OUTPUT_LOCK, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        _lock(fd)
+    except OSError:
+        os.close(fd)
+        raise MatrixBlocked("matrix_already_running") from None
+    return fd
+
+
 def _open_output(plan: dict, out: Path) -> dict:
     """Freeze the plan on first use; a later call must pass the identical plan to resume."""
     frozen = out / "matrix-plan.json"
@@ -65,7 +85,7 @@ def _open_output(plan: dict, out: Path) -> dict:
         if _canonical(json.loads(frozen.read_text(encoding="utf-8"))) != _canonical(plan):
             raise MatrixBlocked("matrix_plan_mismatch")
         return json.loads((out / "state.json").read_text(encoding="utf-8"))
-    if out.exists() and any(entry.name != NODE_STATE for entry in out.iterdir()):
+    if out.exists() and any(entry.name not in PRIVATE_ENTRIES for entry in out.iterdir()):
         raise MatrixBlocked("output_not_empty")
     out.mkdir(parents=True, exist_ok=True)
     _write_json(frozen, plan)
@@ -137,6 +157,8 @@ async def _smoke(plan, trial, out, state, deps) -> dict:
     outcome = await deps.run_trial(
         _attempt_dir(out / "smoke" / trial.trial_id), _params(plan, trial, smoke["suite"])
     )
+    if outcome.reason in BLOCKING_REASONS:
+        raise MatrixBlocked(outcome.reason)
     passed, total = outcome.metrics.get("passed"), outcome.metrics.get("total")
     if outcome.state != "done":
         status, reason = "failed", outcome.reason
@@ -183,6 +205,8 @@ async def _run_trial(plan, trial, out, state, deps, record) -> None:
     outcome = await deps.run_trial(
         _attempt_dir(out / "trials" / trial.trial_id), _params(plan, trial, plan["suite"])
     )
+    if outcome.reason in BLOCKING_REASONS:
+        raise MatrixBlocked(outcome.reason)
     record.update(status=outcome.state, reason=outcome.reason, run_path=outcome.run_path)
     if outcome.state == "done":
         record.update({key: outcome.metrics.get(key) for key in (

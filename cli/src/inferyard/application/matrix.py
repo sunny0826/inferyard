@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import os
+import signal
 import sys
 
 from inferyard.application.types import CommandRequest, CommandResult
@@ -17,15 +19,24 @@ def _export(state_dir):
     return export
 
 
+def _cancel_on_sigterm() -> None:
+    """Route SIGTERM through task cancellation so owned services are always stopped."""
+    if os.name == "nt":
+        return
+    loop, task = asyncio.get_running_loop(), asyncio.current_task()
+    loop.add_signal_handler(signal.SIGTERM, task.cancel)
+
+
 async def _run(request: CommandRequest):
     from inferyard.matrix.runner import NODE_STATE, MatrixDeps, run_matrix
     from inferyard.matrix.trial import NodeTrialExecutor
 
+    _cancel_on_sigterm()
     state_dir = request.out / NODE_STATE
     state_dir.mkdir(parents=True, exist_ok=True)
     executor = NodeTrialExecutor(state_dir)
-    await executor.open()
     try:
+        await executor.open()
         return await run_matrix(
             request.matrix_plan, request.out, MatrixDeps(executor, _export(state_dir))
         )
@@ -34,15 +45,23 @@ async def _run(request: CommandRequest):
 
 
 def execute(request: CommandRequest) -> tuple[int, CommandResult]:
-    from inferyard.matrix.runner import MatrixBlocked
+    from inferyard.matrix.runner import MatrixBlocked, acquire_output_lock
 
     if request.command != "matrix run":
         raise ValueError("unsupported matrix command")
+    lock_fd = None
     try:
+        # A duplicate dispatch to the same --out exits here, before touching any service.
+        lock_fd = acquire_output_lock(request.out)
         code, summary = asyncio.run(_run(request))
     except MatrixBlocked as exc:
         print(f"matrix blocked: {exc.reason}", file=sys.stderr)
         return 2, CommandResult(request.command, "blocked", limitations=(exc.reason,))
+    except asyncio.CancelledError:
+        raise KeyboardInterrupt from None
+    finally:
+        if lock_fd is not None:
+            os.close(lock_fd)
     limitations = tuple(
         reason for reason in (summary["blocked_reason"],) if reason is not None
     )

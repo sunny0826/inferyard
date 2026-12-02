@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 from pathlib import Path
 
-from inferyard.contracts.validation import validate_document
+from inferyard.contracts.validation import strict_json_loads, validate_document
 from inferyard.errors import ContractError
+from inferyard.node.service_probe import sanitize_extra_args
 
 
 @dataclass(frozen=True, slots=True)
@@ -30,7 +30,7 @@ class Trial:
 
 
 def load_plan(path: Path) -> dict:
-    plan = json.loads(path.read_text(encoding="utf-8"))
+    plan = strict_json_loads(path.read_text(encoding="utf-8"))
     validate_document("matrix_plan", plan)
     groups = [group["id"] for group in plan["groups"]]
     if len(set(groups)) != len(groups):
@@ -39,6 +39,12 @@ def load_plan(path: Path) -> dict:
         labels = [variant["label"] for variant in group.get("variants", ())]
         if len(set(labels)) != len(labels):
             raise ContractError("matrix_plan.groups.variants", "variant labels must be unique")
+        for variant in group.get("variants", ()):
+            # Reject before anything is persisted; credentials and bind flags never reach disk.
+            try:
+                sanitize_extra_args(variant["args"], lan_access=False)
+            except ValueError as exc:
+                raise ContractError("matrix_plan.groups.variants.args", str(exc)) from None
     return plan
 
 
