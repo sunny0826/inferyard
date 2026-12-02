@@ -1,3 +1,4 @@
+import Metal
 import XCTest
 
 @MainActor
@@ -158,7 +159,9 @@ final class EnginesRealUITests: XCTestCase {
         }
 
         // 3. Benchmarks: run real zh-svg-pelican benchmark and verify studio.json report view.
-        if enabled.contains("llama-cpp") {
+        if enabled.contains("mlx-lm") && MTLCreateSystemDefaultDevice() != nil {
+            verifyBenchmarkRun(enginePrefix: "mlx-lm · ", excludedEngine: "mlx-lm · 0.31.1", modelOption: "smollm2-mlx · 目录模型", timeout: 300)
+        } else if enabled.contains("llama-cpp") {
             verifyBenchmarkRun(enginePrefix: "llama-cpp-prism-", excludedEngine: "llama-prism-b10743 · llama-server", modelOption: "SmolLM2-135M-Instruct-Q4_K_M.gguf · GGUF", timeout: 300)
         } else if enabled.contains("mlx-lm") {
             verifyBenchmarkRun(enginePrefix: "mlx-lm · ", excludedEngine: "mlx-lm · 0.31.1", modelOption: "smollm2-mlx · 目录模型", timeout: 300)

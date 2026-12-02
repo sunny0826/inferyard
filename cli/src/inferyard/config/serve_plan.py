@@ -374,9 +374,10 @@ def _prepare_installation(request, model: Path, out: Path, port: int) -> dict:
         metadata = _check_gguf_context(model, request.context_size)
         served = metadata.get("general.name") or model.stem
         model_kind = "gguf"
-        backend = default_llama_cpp_backend(
-            Path(installation["executable"]), platform.system()
-        )
+        if platform.system() == "Darwin":
+            backend = default_llama_cpp_backend(
+                Path(installation["executable"]), "Darwin"
+            )
     elif family == "ninfer":
         if not model.is_file() or model.suffix.lower() != ".ninfer":
             raise PreparationError("invalid_input")

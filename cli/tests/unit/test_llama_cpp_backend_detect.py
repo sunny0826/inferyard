@@ -205,6 +205,59 @@ def test_darwin_virtualized_vm_without_metal_falls_back_to_cpu(monkeypatch, tmp_
     assert inst_plan[inst_plan.index("-ngl") + 1] == "0"
 
 
+def test_windows_vulkan_installation_serve_plan_preserves_auto_offload(
+    monkeypatch, tmp_path: Path
+):
+    import json
+    from types import SimpleNamespace
+
+    from inferyard.config import serve_plan
+    from inferyard.config.local_engines import launch
+
+    eng_dir = tmp_path / "llama-win-vulkan"
+    eng_dir.mkdir()
+    exe = eng_dir / "llama-server.exe"
+    exe.write_bytes(b"MZ")
+    (eng_dir / "ggml.dll").write_bytes(b"dll")
+    (eng_dir / "ggml-vulkan.dll").write_bytes(b"dll")
+    model = tmp_path / "model.gguf"
+    model.write_bytes(b"GGUF")
+    inst_file = tmp_path / "installation.json"
+    inst_file.write_text(
+        json.dumps(
+            {
+                "schema_version": 3,
+                "definition": "local-engine-installation.v1",
+                "family": "llama-cpp",
+                "executable": str(exe),
+                "working_directory": str(eng_dir),
+                "runtime_roots": [str(eng_dir)],
+                "environment": {},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(serve_plan.platform, "system", lambda: "Windows")
+    monkeypatch.setattr(launch.platform, "system", lambda: "Windows")
+    monkeypatch.setattr(serve_plan, "_check_gguf_context", lambda _m, _c: {"general.name": "m"})
+    monkeypatch.setattr(device_preflight, "nvidia_snapshot", lambda: {"status": "unavailable"})
+    monkeypatch.setattr(device_gpu, "amd_windows_snapshot", lambda: {"status": "unavailable"})
+
+    argv = serve_plan.prepare(
+        SimpleNamespace(
+            model_path=model,
+            engine_path=None,
+            runtime_receipt=None,
+            installation=inst_file,
+            context_size=2048,
+            port=48857,
+            out=tmp_path / "out-vulkan",
+        )
+    )["argv"]
+    assert argv[argv.index("-ngl") + 1] == "auto"
+
+
 def test_standalone_startup_uses_auto_only_for_discrete_gpus(monkeypatch):
     from inferyard.config.local_engines import launch
 
