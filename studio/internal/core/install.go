@@ -313,17 +313,19 @@ func (s *Service) installCLILocked(ctx context.Context, onStatus func(string)) (
 	defer cancel()
 	out, err := installCommandOutput(installCtx, uv, "tool", "install", "--upgrade", "--force", "--managed-python", "--python", installPython, "inferyard=="+targetVersion)
 	if err != nil {
-		tail := string(out)
-		if len(tail) > 600 {
-			tail = tail[len(tail)-600:]
-		}
 		code := "install_failed"
 		errMsg := l10n.TR("core.install.err.auto_install_failed")
 		if outdated != nil {
 			code = "cli_upgrade_failed"
 			errMsg = l10n.TR("core.install.err.auto_upgrade_failed")
 		}
-		return "", &ApiError{Code: code, Message: errMsg, Details: map[string]any{"output_tail": tail}}
+		var details map[string]any
+		if tail := summarizeLogTail(string(out), 8); tail != "" {
+			details = map[string]any{"log_tail": tail}
+		} else if detail := sanitizeErrorDetail(err.Error()); detail != "" {
+			details = map[string]any{"detail": detail}
+		}
+		return "", &ApiError{Code: code, Message: errMsg, Details: details}
 	}
 	binOut, err := installCommandOutput(ctx, uv, "tool", "dir", "--bin")
 	if err != nil {

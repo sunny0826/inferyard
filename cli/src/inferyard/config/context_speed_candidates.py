@@ -11,8 +11,13 @@ def apply_recipe(config, metadata, context):
     maximum = metadata.get(str(metadata.get("general.architecture")) + ".context_length")
     if type(context) is not int or context not in CASES:
         raise PreparationError("context_unsupported")
-    if type(maximum) is not int or maximum < context:
+    if type(maximum) is not int or maximum <= 0:
         raise PreparationError("model_context_unsupported")
+    if maximum < context:
+        raise PreparationError(
+            "model_context_unsupported",
+            details={"requested_context_size": context, "max_context_size": maximum},
+        )
     config["conditions"].update(context_size=context, slots=1, cache_policy="disabled")
     config["generation"] = deepcopy(GENERATION)
     config["execution"].update(

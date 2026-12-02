@@ -305,17 +305,15 @@ func (s *viewState) notificationCardInner(c *ui.Context, item *studioNotificatio
 				ui.Text(c, item.Title).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine()
 				ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).Shrink(0).Children(func() {
 					ui.Text(c, relativeNotificationTimeFor(contextLocale(c), item.CreatedAt)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgTertiary).SingleLine().Shrink(0)
-					if onScreen {
-						closeBtn := components.Button(c, "", components.ButtonGhost).
-							Size(24, 24).Padding(0).Radius(t.Radius.Full).Shrink(0).
-							Label(trf(c, "notif.dismiss_title", "title", item.Title))
-						closeBtn.Children(func() {
-							components.Icon(c, remixicon.X).Size(12, 12).TextColor(t.Color.FgSecondary).Role(ui.RoleNone)
-						})
-						studioTooltip(c, closeBtn, tr(c, "notif.dismiss"))
-						if closeBtn.Clicked() {
-							s.dismissNotificationFromScreen(item.ID)
-						}
+					closeBtn := components.Button(c, "", components.ButtonGhost).
+						Size(24, 24).Padding(0).Radius(t.Radius.Full).Shrink(0).
+						Label(trf(c, "notif.dismiss_title", "title", item.Title))
+					closeBtn.Children(func() {
+						components.Icon(c, remixicon.X).Size(12, 12).TextColor(t.Color.FgSecondary).Role(ui.RoleNone)
+					})
+					studioTooltip(c, closeBtn, tr(c, "notif.dismiss"))
+					if closeBtn.Clicked() {
+						s.dismissNotification(item.ID)
 					}
 				})
 			})

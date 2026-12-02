@@ -176,6 +176,7 @@ func (s *viewState) launchRemoteStandaloneRequest(nodeID string, req core.Standa
 		s.finishWork(l10n.TR("models.serve.toast.started"), nil)
 		return
 	}
+	originPage := s.selected
 	go func() {
 		state, apiErr := startFn(s.nodeContext(), nodeID, req)
 		s.updateView(func() {
@@ -184,7 +185,7 @@ func (s *viewState) launchRemoteStandaloneRequest(nodeID string, req core.Standa
 			if apiErr != nil {
 				s.standalone.setLastError(req.Model, apiErr)
 				s.failure = apiErr
-				s.failurePage = s.selected
+				s.failurePage = originPage
 				return
 			}
 			s.standalone.setLastError(req.Model, nil)

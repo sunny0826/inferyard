@@ -1,8 +1,6 @@
 package pages
 
 import (
-	"strings"
-
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
@@ -287,27 +285,24 @@ func (s *viewState) openRemoteSpeedTask(selected *speedTask) {
 	apply := func(res inferyard.ContextSpeedResult, e *core.ApiError) {
 		w.reading = false
 		if e != nil {
-			w.readError = e.Message
-			if w.readError == "" {
-				w.readError = e.Code
-			}
-			if len(e.Limitations) > 0 {
-				w.readError += " · " + strings.Join(e.Limitations, l10n.TR("speed.list_sep"))
-			}
+			errCopy := *e
+			w.readErr = &errCopy
+			w.readError = formatSpeedErrorText(e)
 			return
 		}
+		w.readErr = nil
 		applySpeedResult(&cp, res)
 		w.opened = &cp
 	}
 	if s.preview != nil || (s.win == nil && s.updateWindow == nil) {
-		w.opened, w.readError, w.reading = &cp, "", false
+		w.opened, w.readError, w.readErr, w.reading = &cp, "", nil, false
 		res, e := readFn(s.nodeContext(), cp.nodeID, cp.id)
 		apply(res, e)
 		return
 	}
 	w.readSeq++
 	seq := w.readSeq
-	w.opened, w.readError, w.reading = &cp, "", true
+	w.opened, w.readError, w.readErr, w.reading = &cp, "", nil, true
 	go func() {
 		res, e := readFn(s.nodeContext(), cp.nodeID, cp.id)
 		s.updateView(func() {

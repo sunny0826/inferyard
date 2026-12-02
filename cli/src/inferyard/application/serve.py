@@ -17,6 +17,9 @@ def execute(request):
     except PreparationError as exc:
         print(f"preparation failed: {exc.reason}", file=sys.stderr)
         return exc.code, CommandResult(
-            request.command, "blocked" if exc.code == 2 else "error", limitations=(exc.reason,)
+            request.command,
+            "blocked" if exc.code == 2 else "error",
+            limitations=(exc.reason,),
+            details=exc.details if exc.details is not None else None,
         )
     return 0, CommandResult(request.command, "prepared", "complete", details=details)

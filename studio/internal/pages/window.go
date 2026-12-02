@@ -300,6 +300,7 @@ type viewState struct {
 	historyTable                                                                                            pageTableState
 	historyQuery, historyStatusFilter, historyDetailPath                                                    string
 	downloadsUI                                                                                             *downloadsUIState
+	dismissedDownloadIDs                                                                                    map[string]string
 	engineCatalog                                                                                           *core.EngineCatalogRegistry
 	pendingPolystrataSelection                                                                              *polystrataSelectionTarget
 	reportChoices                                                                                           ui.Selection[any]
@@ -325,9 +326,11 @@ func (s *viewState) workAs(action string, fn func() (string, *core.ApiError)) {
 	if s.busy {
 		return
 	}
+	originPage := s.selected
 	s.busy = true
 	s.busyAction = action
 	s.failure = nil
+	s.failurePage = ""
 	s.pendingToast = ""
 	go func() {
 		message, e := fn()
@@ -335,9 +338,9 @@ func (s *viewState) workAs(action string, fn func() (string, *core.ApiError)) {
 			return
 		}
 		if s.updateWindow != nil {
-			s.updateWindow(func() { s.finishWork(message, e) })
+			s.updateWindow(func() { s.finishWorkOnPage(originPage, message, e) })
 		} else if s.win != nil {
-			s.win.Update(func() { s.finishWork(message, e) })
+			s.win.Update(func() { s.finishWorkOnPage(originPage, message, e) })
 		} else {
 			return
 		}
@@ -352,11 +355,18 @@ func (s *viewState) actionBusy(action string) bool {
 }
 
 func (s *viewState) finishWork(message string, e *core.ApiError) {
+	s.finishWorkOnPage(s.selected, message, e)
+}
+
+func (s *viewState) finishWorkOnPage(originPage, message string, e *core.ApiError) {
 	s.busy = false
 	s.busyAction = ""
 	s.failure = e
 	if e != nil {
-		s.failurePage = s.selected
+		if originPage == "" {
+			originPage = s.selected
+		}
+		s.failurePage = originPage
 	} else {
 		s.failurePage = ""
 	}

@@ -43,6 +43,9 @@ func runEngineHelper(args []string) {
 	if port <= 0 {
 		os.Exit(2)
 	}
+	if bootLog := os.Getenv("ENGINE_HELPER_BOOT_LOG"); bootLog != "" {
+		_, _ = os.Stderr.WriteString(bootLog)
+	}
 	delay, _ := strconv.Atoi(os.Getenv("ENGINE_HELPER_DELAY_MS"))
 	hangMs, _ := strconv.Atoi(os.Getenv("ENGINE_HELPER_HEALTH_HANG_MS"))
 	signalFile := os.Getenv("ENGINE_HELPER_HEALTH_SIGNAL_FILE")
@@ -70,6 +73,16 @@ func runEngineHelper(args []string) {
 		if body := os.Getenv("ENGINE_HELPER_HEALTH_BODY"); body != "" {
 			_, _ = w.Write([]byte(body))
 		}
+	})
+	mux.HandleFunc("/crash", func(w http.ResponseWriter, r *http.Request) {
+		if msg := r.URL.Query().Get("msg"); msg != "" {
+			_, _ = os.Stderr.WriteString(msg)
+		}
+		w.WriteHeader(http.StatusOK)
+		go func() {
+			time.Sleep(20 * time.Millisecond)
+			os.Exit(137)
+		}()
 	})
 	_ = http.ListenAndServe("127.0.0.1:"+strconv.Itoa(port), mux)
 	os.Exit(1)

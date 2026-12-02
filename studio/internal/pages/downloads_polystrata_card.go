@@ -9,6 +9,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/icons/remixicon"
 	"inferyard/studio/internal/l10n"
 )
 
@@ -256,6 +257,10 @@ func (s *viewState) polystrataDownloadActions(c *ui.Context, task core.DownloadT
 		if outlineButton(c, tr(c, "downloads.polystrata.change_option")).Disabled(s.busy).Clicked() {
 			s.openPolystrataRecoveryDrawer(task)
 		}
+		dismissLabel := tr(c, "downloads.action.dismiss")
+		outlineIconButton(c, remixicon.X, dismissLabel).
+			Label(dismissLabel + " · " + downloadDisplayName(task)).
+			OnClick(func() { s.dismissDownloadTask(task) })
 	})
 }
 

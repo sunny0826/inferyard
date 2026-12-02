@@ -56,17 +56,15 @@ func remoteNumberFloat64(raw any) (float64, bool) {
 }
 
 func normalizeRemoteErrorField(record map[string]any) {
-	errStr, ok := record["error"].(string)
-	if !ok {
+	raw, exists := record["error"]
+	if !exists {
 		return
 	}
-	errStr = strings.TrimSpace(errStr)
-	if errStr == "" {
+	if normalized, keep := normalizeRemoteErrorValue(raw); keep {
+		record["error"] = normalized
+	} else {
 		delete(record, "error")
-		return
 	}
-	apiErr := Err(errStr)
-	record["error"] = map[string]any{"code": apiErr.Code, "message": apiErr.Message}
 }
 
 func normalizeRemoteTimestampField(record map[string]any, key string) {

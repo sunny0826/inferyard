@@ -406,7 +406,10 @@ class NodeDownloadManager:
                 try:
                     await asyncio.to_thread(shutil.rmtree, download.destination)
                 except OSError as exc:
-                    error = {"code": "cleanup_failed", "message": type(exc).__name__}
+                    if error is None:
+                        error = {"code": "cleanup_failed", "message": type(exc).__name__}
+                    else:
+                        error = {**error, "cleanup_warning": type(exc).__name__}
             if download.stop.is_set() and (not error or error["code"] != "cleanup_failed"):
                 record["state"] = "cancelled"
             else:

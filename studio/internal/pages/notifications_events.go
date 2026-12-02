@@ -332,7 +332,7 @@ func (s *viewState) ingestCoreEvent(event core.Event) {
 			}
 			primaryLabel := l10n.TR("sidebar.status.open_services")
 			primaryTarget := "services"
-			if payload.Engine.Origin == core.EngineOriginStandalone {
+			if payload.Engine.Origin == core.EngineOriginStandalone && s.engineState.State != "failed" && len(s.exitedNotices) == 0 && len(s.standalone.lastErrors) > 0 {
 				primaryLabel = l10n.TR("models.serve.action.go_models")
 				primaryTarget = "library"
 			}

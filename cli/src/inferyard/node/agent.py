@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import sys
 from contextlib import suppress
 from pathlib import Path
 
 from inferyard.contracts import node_protocol as protocol
 from inferyard.node.credentials import load_config
+from inferyard.node.diagnostics import format_connect_failure
 from inferyard.node.download_manager import NodeDownloadManager
 from inferyard.node.job_runner import JobRunner
 from inferyard.node.join import node_hello, normalize_hubs, parse_hub
@@ -208,6 +210,7 @@ class NodeAgent:
 
     async def run(self) -> None:
         attempt = 0
+        last_warning: tuple[str, str] | None = None
         while not self.stopping:
             for hub in self.hubs:
                 upgrade = self.rpc.upgrade_task
@@ -218,8 +221,17 @@ class NodeAgent:
                 try:
                     await self.run_once(hub)
                     attempt = 0
-                except (ConnectionError, OSError, ValueError):
+                    last_warning = None
+                except (ConnectionError, OSError, ValueError) as exc:
                     attempt += 1
+                    if not self.stopping:
+                        reason = format_connect_failure(exc)
+                        if (hub, reason) != last_warning:
+                            last_warning = (hub, reason)
+                            print(
+                                f"node agent: connection to {hub} failed ({reason}); retrying",
+                                file=sys.stderr,
+                            )
                 if self.stopping:
                     break
                 delay = min(60.0, 0.25 * (2 ** min(attempt, 8)))

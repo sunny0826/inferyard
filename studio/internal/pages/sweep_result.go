@@ -224,11 +224,25 @@ func (s *viewState) renderSweepItemDetail(c *ui.Context, rec core.SweepRecord, i
 			ui.Text(c, detail).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
 		}
 		if item.Status == core.SweepItemFailed && item.Error != nil {
-			msg := item.Error.Message
-			if msg == "" {
-				msg = human(item.Error.Code)
+			headline, extraLines, detailText, logTailText := resolveErrorBannerParts(item.Error)
+			dangerFg := stateColor(c, stateDanger)
+			if headline != "" {
+				ui.Text(c, headline).FontSize(t.Type.Caption).TextColor(dangerFg)
 			}
-			ui.Text(c, msg).FontSize(t.Type.Caption).TextColor(stateColor(c, stateDanger))
+			for _, line := range extraLines {
+				ui.Text(c, line).FontSize(t.Type.Caption).TextColor(dangerFg)
+			}
+			if detailText != "" {
+				applyMaterial(c, ui.Column(c).FillWidth().Padding(t.Density.Tight, t.Density.Row), materialSunken).Children(func() {
+					ui.Text(c, detailText).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Selectable()
+				})
+			}
+			if logTailText != "" && !r.expandedLog[item.Index] {
+				applyMaterial(c, ui.Column(c).FillWidth().Gap(t.Density.Hairline).Padding(t.Density.Tight, t.Density.Row), materialSunken).Children(func() {
+					ui.Text(c, tr(c, "services.exited.log_tail")).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgSecondary)
+					ui.Text(c, logTailText).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Selectable()
+				})
+			}
 		}
 		s.renderSweepItemActions(c, rec, item, r, isWin)
 		if r.saveItemIndex == item.Index {
@@ -295,7 +309,7 @@ func (s *viewState) renderSweepItemActions(c *ui.Context, rec core.SweepRecord, 
 				} else {
 					c.WriteClipboardThen(cmdLine, func(err error) {
 						if err != nil {
-							s.enqueueStatusToast(l10n.TR("services.usage.toast.copy_failed"))
+							s.enqueueErrorToast(l10n.TR("services.usage.toast.copy_failed"))
 							return
 						}
 						s.enqueueStatusToast(l10n.TR("services.usage.toast.copied"))

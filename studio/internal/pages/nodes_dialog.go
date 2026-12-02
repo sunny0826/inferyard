@@ -352,7 +352,7 @@ func (s *viewState) copyNodeText(c *ui.Context, value string) {
 	}
 	c.WriteClipboardThen(value, func(err error) {
 		if err != nil {
-			s.enqueueStatusToast(l10n.TR("nodes.copy_failed"))
+			s.enqueueErrorToast(l10n.TR("nodes.copy_failed"))
 			return
 		}
 		s.enqueueStatusToast(l10n.TR("nodes.copied"))

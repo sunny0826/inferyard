@@ -50,8 +50,11 @@ func (h *hub) hostKeyCallback(parsed ParsedSSHCommand) (ssh.HostKeyCallback, err
 				return nil
 			}
 			var keyError *knownhosts.KeyError
-			if !errors.As(err, &keyError) || len(keyError.Want) != 0 {
+			if !errors.As(err, &keyError) {
 				return err
+			}
+			if len(keyError.Want) != 0 {
+				return fmt.Errorf("%w: %w", ErrHostKeyChanged, err)
 			}
 		}
 		requestID, err := randomID("hostkey-")

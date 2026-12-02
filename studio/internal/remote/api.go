@@ -90,15 +90,22 @@ const (
 
 // Sentinel errors returned by Hub implementations.
 var (
-	ErrNotImplemented    = errors.New("remote hub not implemented")
-	ErrPeerOffline       = errors.New("remote node peer offline")
-	ErrPairingExpired    = errors.New("pairing session expired or unknown")
-	ErrPairingRejected   = errors.New("pairing request rejected")
-	ErrInvalidOption     = errors.New("invalid explicit decision option")
-	ErrInvalidSSHCommand = errors.New("invalid or unsafe ssh command")
-	ErrHostKeyRejected   = errors.New("ssh host key rejected")
-	ErrTunnelNotFound    = errors.New("tunnel not found")
-	ErrTunnelPortExhaust = errors.New("no available local tunnel ports")
+	ErrNotImplemented      = errors.New("remote hub not implemented")
+	ErrPeerOffline         = errors.New("remote node peer offline")
+	ErrNodeOffline         = errors.New("remote node offline")
+	ErrUnauthorized        = errors.New("remote node unauthorized")
+	ErrHostKeyChanged      = errors.New("ssh host key changed")
+	ErrCLIOutdated         = errors.New("remote node CLI outdated")
+	ErrPlatformUnknown     = errors.New("remote node platform unknown")
+	ErrPairingExpired      = errors.New("pairing session expired or unknown")
+	ErrPairingRejected     = errors.New("pairing request rejected")
+	ErrInvalidOption       = errors.New("invalid explicit decision option")
+	ErrInvalidSSHCommand   = errors.New("invalid or unsafe ssh command")
+	ErrInvalidNodeEndpoint = errors.New("invalid remote node endpoint")
+	ErrInvalidWorkspace    = errors.New("invalid remote workspace")
+	ErrHostKeyRejected     = errors.New("ssh host key rejected")
+	ErrTunnelNotFound      = errors.New("tunnel not found")
+	ErrTunnelPortExhaust   = errors.New("no available local tunnel ports")
 )
 
 // HubConfig configures the Studio embedded mTLS Hub and pairing HTTP endpoint.

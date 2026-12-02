@@ -70,9 +70,28 @@ def run(
                 },
             ),
         )
-    except (ContractError, ArgumentError) as exc:
+    except ContractError as exc:
         print(str(exc), file=sys.stderr)
-        code, result = 2, CommandResult(command, "blocked", limitations=("invalid_input",))
+        code, result = (
+            2,
+            CommandResult(
+                command,
+                "blocked",
+                limitations=("invalid_input",),
+                details={"field": exc.path, "reason": exc.reason},
+            ),
+        )
+    except ArgumentError as exc:
+        print(str(exc), file=sys.stderr)
+        code, result = (
+            2,
+            CommandResult(
+                command,
+                "blocked",
+                limitations=("invalid_input",),
+                details={"reason": getattr(exc, "detail", None) or str(exc)},
+            ),
+        )
     except PreflightError as exc:
         if str(exc) == "windows_phase2_live_not_supported":
             print("Windows live experiments are not supported yet", file=sys.stderr)

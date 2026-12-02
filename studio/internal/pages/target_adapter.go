@@ -96,6 +96,9 @@ func (s *viewState) activeDownloads() []core.RemoteDownloadTask {
 	}
 	out := make([]core.RemoteDownloadTask, 0, len(s.downloads))
 	for _, dl := range s.downloads {
+		if s.isDownloadDismissed(dl) {
+			continue
+		}
 		title := dl.DisplayName
 		if title == "" {
 			title = dl.OutName

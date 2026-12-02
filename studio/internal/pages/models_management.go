@@ -196,7 +196,7 @@ func (s *viewState) pickExtraModelsRoot(defaultPath string) {
 	apply := func(paths []string, err error) {
 		switch {
 		case err != nil:
-			s.enqueueStatusToast(browseFailureText())
+			s.enqueueErrorToast(browseFailureText())
 		case len(paths) > 0 && strings.TrimSpace(paths[0]) != "":
 			s.addExtraModelsRoot(paths[0])
 		}

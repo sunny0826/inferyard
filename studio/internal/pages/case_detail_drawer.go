@@ -39,7 +39,7 @@ func (s *viewState) copyCaseText(c *ui.Context, content string) {
 	}
 	c.WriteClipboardThen(content, func(err error) {
 		if err != nil {
-			s.enqueueStatusToast(l10n.TR("detail.case_drawer.copy_failed"))
+			s.enqueueErrorToast(l10n.TR("detail.case_drawer.copy_failed"))
 			return
 		}
 		s.enqueueStatusToast(l10n.TR("detail.case_drawer.copied"))

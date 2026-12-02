@@ -395,6 +395,7 @@ func (s *viewState) stopActiveServiceThen(after func()) {
 	if s.service == nil || s.stoppingForHandoff {
 		return
 	}
+	originPage := s.selected
 	s.stoppingForHandoff = true
 	go func() {
 		parentCtx := s.ctx
@@ -412,7 +413,7 @@ func (s *viewState) stopActiveServiceThen(after func()) {
 			s.runOnUI(func() {
 				s.stoppingForHandoff = false
 				s.failure = apiErr
-				s.failurePage = s.selected
+				s.failurePage = originPage
 			})
 			return
 		}

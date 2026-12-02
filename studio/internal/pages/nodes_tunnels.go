@@ -39,7 +39,7 @@ func (s *viewState) copyTunnelEndpoint(c *ui.Context, endpoint string) {
 	}
 	c.WriteClipboardThen(endpoint, func(err error) {
 		if err != nil {
-			s.enqueueStatusToast(l10n.TR("nodes.tunnels.copy_failed"))
+			s.enqueueErrorToast(l10n.TR("nodes.tunnels.copy_failed"))
 			return
 		}
 		s.enqueueStatusToast(l10n.TR("nodes.tunnels.copied"))

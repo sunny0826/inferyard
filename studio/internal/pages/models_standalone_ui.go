@@ -2,6 +2,7 @@ package pages
 
 import (
 	"strconv"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
@@ -218,13 +219,43 @@ func (s *viewState) renderModelStandaloneSubrow(c *ui.Context, m core.ModelAsset
 			}
 		})
 	case "failed":
-		if logPath == "" {
+		lastErr := s.standalone.lastErrors[m.Name]
+		apiErr := lastErr
+		if apiErr == nil {
+			apiErr = svc.Error
+		}
+		errSummary := ""
+		if apiErr != nil {
+			headline, extraLines := resolveErrorBannerCopy(apiErr)
+			parts := make([]string, 0, 1+len(extraLines))
+			if headline != "" {
+				parts = append(parts, headline)
+			}
+			parts = append(parts, extraLines...)
+			errSummary = strings.Join(parts, " · ")
+		}
+		if errSummary == "" && logPath == "" && lastErr == nil {
 			return
 		}
-		ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-			outlineIconButton(c, remixicon.FileText, tr(c, "engine.action.open_log")).OnClick(func() {
-				s.openEngineCardLog(logPath)
-			})
+		studioTooltipGroup(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight), func() {
+			if errSummary != "" {
+				components.Icon(c, remixicon.CircleAlert).Size(14, 14).Shrink(0).TextColor(stateColor(c, stateDanger)).Role(ui.RoleNone)
+				txtEl := ui.Text(c, errSummary).FontSize(t.Type.Caption).TextColor(stateColor(c, stateDanger)).Grow(1).MinWidth(0).SingleLine()
+				studioTooltipIfTruncated(c, txtEl, errSummary, errSummary, t.Type.Caption, false)
+			} else {
+				ui.Box(c).Grow(1)
+			}
+			if logPath != "" {
+				cardGhostIconButton(c, remixicon.FileText, tr(c, "engine.action.open_log")).
+					Label(tr(c, "engine.action.open_log") + " · " + m.Name).
+					OnClick(func() { s.openEngineCardLog(logPath) })
+			}
+			if lastErr != nil {
+				dismissLabel := tr(c, "models.serve.action.dismiss_error")
+				cardGhostIconButton(c, remixicon.X, dismissLabel).
+					Label(dismissLabel + " · " + m.Name).
+					OnClick(func() { s.standalone.setLastError(m.Name, nil) })
+			}
 		})
 	}
 }

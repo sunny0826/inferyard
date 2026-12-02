@@ -24,6 +24,7 @@ from inferyard.config.toml_writer import render
 from inferyard.contracts.context_speed_profile import BUNDLE_ID, CASES
 from inferyard.contracts.node_protocol import CANCEL_MARKER_FILENAME, EVENT_JOB_UPDATED
 from inferyard.contracts.validation import validate_document
+from inferyard.node.diagnostics import ServiceStartupError, wait_temp_service_ready
 from inferyard.node.service_probe import (
     allocate_port,
     find_binary_runtime_receipt,
@@ -381,16 +382,7 @@ async def run_context_speed_job(
                 }
             )
             temp_service_id = started["service_id"]
-            while True:
-                if cancel_marker.exists():
-                    raise asyncio.CancelledError
-                svc_rec = supervisor.services.get(temp_service_id) or {}
-                st = svc_rec.get("status")
-                if st == "running":
-                    break
-                if st != "starting":
-                    raise RuntimeError(str(svc_rec.get("error") or "engine_start_failed"))
-                await asyncio.sleep(0.1)
+            await wait_temp_service_ready(supervisor, temp_service_id, cancel_marker)
 
             ep = supervisor.endpoint(temp_service_id)
             if process_start_ticks(ep["server_pid"]) != ep["process_start_ticks"]:
@@ -472,21 +464,25 @@ async def run_context_speed_job(
         save_fn(record)
         await event_fn(EVENT_JOB_UPDATED, dict(record))
     except Exception as exc:
-        msg = str(exc) or type(exc).__name__
-        record.update(
-            state="failed",
-            status="failed",
-            code=4,
-            finished_at=_now_iso(),
-            error={"code": msg, "message": msg, "limitations": [msg]},
+        err = (
+            exc.as_error_dict()
+            if isinstance(exc, ServiceStartupError)
+            else {
+                "code": (msg := str(exc) or type(exc).__name__),
+                "message": msg,
+                "limitations": [msg],
+            }
         )
+        record.update(state="failed", status="failed", code=4, finished_at=_now_iso(), error=err)
         if isinstance(record.get("context_speed"), dict):
             record["context_speed"] = {**record["context_speed"], "stage": "failed"}
         save_fn(record)
         await event_fn(EVENT_JOB_UPDATED, dict(record))
     finally:
         if temp_service_id is not None:
-            try:
-                await supervisor.stop(temp_service_id)
-            except Exception:
-                pass
+            svc_state = (supervisor.services.get(temp_service_id) or {}).get("status")
+            if svc_state not in ("exited", "stopped"):
+                try:
+                    await supervisor.stop(temp_service_id)
+                except Exception:
+                    pass

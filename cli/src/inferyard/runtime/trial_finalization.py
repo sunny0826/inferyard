@@ -35,27 +35,34 @@ async def finish_trial(
     if sampler_task:
         if single:
             results = await asyncio.gather(sampler_task, return_exceptions=True)
-            if any(isinstance(result, Exception) for result in results):
+            if code == 0 and any(isinstance(result, Exception) for result in results):
                 code, reason = 4, "sampler_failed"
         else:
             try:
                 await sampler_task
-            except Exception, asyncio.CancelledError:
-                code, reason = 4, "sampler_failed"
+            except asyncio.CancelledError:
+                if code == 0 and not (sampler and sampler.stopped):
+                    code, reason = 4, "sampler_failed"
+            except Exception:
+                if code == 0:
+                    code, reason = 4, "sampler_failed"
     if adapter:
         try:
             await adapter.close()
         except Exception:
-            code, reason = 4, "adapter_cleanup_failed"
+            if code == 0:
+                code, reason = 4, "adapter_cleanup_failed"
     if single:
         try:
             seal_trial(store, adapter, identity, environment, reason, single=True)
         except (EvidenceError, OSError, ContractError) as exc:
-            code, reason = 4, safe_reason(exc, "evidence_io_error")
+            if code == 0:
+                code, reason = 4, safe_reason(exc, "evidence_io_error")
         try:
             store.close()
         except EvidenceError as exc:
-            code, reason = 4, safe_reason(exc, "evidence_io_error")
+            if code == 0:
+                code, reason = 4, safe_reason(exc, "evidence_io_error")
         if locked:
             lock.__exit__(None, None, None)
     else:
@@ -71,10 +78,14 @@ async def finish_trial(
                 allowed_seconds=allowed_seconds,
             )
         except (EvidenceError, OSError, ContractError) as exc:
-            code, reason = 4, safe_reason(exc, "evidence_io_error")
+            if code == 0:
+                code, reason = 4, safe_reason(exc, "evidence_io_error")
         finally:
             try:
                 store.close()
+            except EvidenceError as exc:
+                if code == 0:
+                    code, reason = 4, safe_reason(exc, "evidence_io_error")
             finally:
                 if locked:
                     lock.__exit__(None, None, None)

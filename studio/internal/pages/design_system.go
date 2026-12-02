@@ -276,10 +276,7 @@ func progressBar(c *ui.Context, value float64, label string) ui.Element {
 }
 
 func errorAnnouncement(e *core.ApiError) string {
-	if e.Message != "" {
-		return e.Message
-	}
-	return human(e.Code)
+	return resolveErrorHeadlineText(e)
 }
 
 func (s *viewState) submissionFailed(e *core.ApiError) {

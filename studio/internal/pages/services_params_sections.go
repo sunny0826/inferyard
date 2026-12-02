@@ -146,7 +146,7 @@ func (s *viewState) renderServiceCommandPreviewBox(c *ui.Context, modelAsset cor
 				} else {
 					c.WriteClipboardThen(cmdLine, func(err error) {
 						if err != nil {
-							s.enqueueStatusToast(l10n.TR("services.usage.toast.copy_failed"))
+							s.enqueueErrorToast(l10n.TR("services.usage.toast.copy_failed"))
 							return
 						}
 						s.enqueueStatusToast(l10n.TR("services.usage.toast.copied"))

@@ -63,15 +63,27 @@ def _write_atomic_json(path: Path, payload: dict) -> None:
         raise
 
 
-def _check_gguf_context(model: Path, context_size: int) -> dict:
+def _context_unsupported(requested: int, maximum: int | None) -> PreparationError:
+    details = (
+        {"requested_context_size": requested, "max_context_size": maximum}
+        if type(maximum) is int and maximum > 0
+        else None
+    )
+    return PreparationError("model_context_unsupported", details=details)
+
+
+def _check_gguf_context(model: Path, context_size: int, *, cap: int | None = None) -> dict:
     try:
         metadata = read_metadata(model)
     except (OSError, ValueError, UnicodeError) as exc:
         raise PreparationError("invalid_or_unreadable_gguf") from exc
     arch = metadata.get("general.architecture")
     maximum = metadata.get(f"{arch}.context_length") if isinstance(arch, str) else None
-    if type(maximum) is not int or maximum <= 0 or context_size > maximum:
+    if type(maximum) is not int or maximum <= 0:
         raise PreparationError("model_context_unsupported")
+    effective = min(maximum, cap) if type(cap) is int and cap > 0 else maximum
+    if context_size > effective:
+        raise _context_unsupported(context_size, effective)
     return metadata
 
 
@@ -98,7 +110,7 @@ def _directory_context_limit(model_dir: Path) -> int | None:
 def _check_directory_context(model_dir: Path, context_size: int) -> None:
     maximum = _directory_context_limit(model_dir)
     if maximum is None or context_size > maximum:
-        raise PreparationError("model_context_unsupported")
+        raise _context_unsupported(context_size, maximum)
 
 
 def _polystrata_declared_context(installation: dict, model_input: Path) -> int | None:
@@ -338,17 +350,17 @@ def _prepare_installation(request, model: Path, out: Path, port: int) -> dict:
         )
         declared_limit = _polystrata_declared_context(installation, model)
         if asset.is_file() and asset.suffix.lower() == ".gguf":
-            _check_gguf_context(asset, request.context_size)
+            _check_gguf_context(asset, request.context_size, cap=declared_limit)
             if declared_limit is not None and request.context_size > declared_limit:
-                raise PreparationError("model_context_unsupported")
+                raise _context_unsupported(request.context_size, declared_limit)
         else:
             limits = [v for v in (declared_limit,) if v is not None]
             if asset.is_dir():
                 dir_limit = _directory_context_limit(asset)
                 if dir_limit is not None:
                     limits.append(dir_limit)
-            if limits and request.context_size > min(limits):
-                raise PreparationError("model_context_unsupported")
+            if limits and request.context_size > (max_ctx := min(limits)):
+                raise _context_unsupported(request.context_size, max_ctx)
         model_kind = "gguf" if model.is_file() and model.suffix.lower() == ".gguf" else "strata_pack"
         resolved_model = asset
         if derived_polystrata_config is not None:

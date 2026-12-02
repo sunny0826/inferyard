@@ -170,16 +170,16 @@ func runManagedEngineCommand(ctx context.Context, path string, args ...string) *
 	if err == nil {
 		return nil
 	}
-	tail := strings.TrimSpace(string(out))
-	if len(tail) > 600 {
-		tail = tail[len(tail)-600:]
-	}
 	if ctx.Err() != nil || errors.Is(err, context.Canceled) {
 		return Err("cancelled")
 	}
 	apiErr := Err("engine_install_failed")
 	apiErr.Message = l10n.TR("core.managed_engine.err.command_failed")
-	apiErr.Details = map[string]any{"output_tail": tail}
+	if tail := summarizeLogTail(string(out), 8); tail != "" {
+		apiErr.Details = map[string]any{"log_tail": tail}
+	} else if detail := sanitizeErrorDetail(err.Error()); detail != "" {
+		apiErr.Details = map[string]any{"detail": detail}
+	}
 	return apiErr
 }
 

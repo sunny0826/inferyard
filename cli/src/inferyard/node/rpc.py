@@ -155,10 +155,14 @@ class NodeRPC:
         return self.downloads
 
     async def call(self, method: str, params: dict):
+        from inferyard.provisioning.preparation_io import PreparationError
+
         try:
             return await self._call(method, params)
         except RPCError:
             raise
+        except PreparationError as exc:
+            raise RPCError("operation_failed", exc.reason, details=exc.details) from exc
         except (KeyError, TypeError, ValueError) as exc:
             raise RPCError("invalid_params", str(exc) or "invalid RPC parameters") from exc
         except (OSError, RuntimeError) as exc:

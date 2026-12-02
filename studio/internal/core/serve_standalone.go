@@ -405,8 +405,14 @@ func (s *Service) launchStandalone(ctx context.Context, req StandaloneStartReque
 			return EngineState{}, Startup{}, Err("cancelled")
 		}
 		if execErr != nil || out.ExitCode != 0 {
-			if parsed, parseErr := inferyard.Parse(out.Stdout); parseErr == nil && len(parsed.Limitations) > 0 {
-				return EngineState{}, Startup{}, Err(parsed.Limitations[0])
+			if parsed, parseErr := inferyard.Parse(out.Stdout); parseErr == nil {
+				code := "cli_error"
+				if len(parsed.Limitations) > 0 {
+					code = parsed.Limitations[0]
+				}
+				apiErr := Err(code)
+				populateCLIExecutionError(apiErr, &parsed, out.Stderr)
+				return EngineState{}, Startup{}, apiErr
 			}
 			detail := summarizeStderr(out.Stderr)
 			if detail == "" && execErr != nil {

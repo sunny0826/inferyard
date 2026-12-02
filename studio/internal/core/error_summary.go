@@ -1,6 +1,10 @@
 package core
 
 import (
+	"bytes"
+	"encoding/json"
+	"inferyard/studio/internal/inferyard"
+	"math"
 	"regexp"
 	"strings"
 	"unicode/utf8"
@@ -176,14 +180,50 @@ func summarizeLogTail(raw string, maxLines int) string {
 	return strings.Join(summarizeLogTailLines(raw, maxLines), "\n")
 }
 
+var cliBoilerplateStderrLines = map[string]bool{
+	"preflight blocked; verify configuration, identity and service readiness": true,
+	"evidence integrity or storage error":                                     true,
+	"local input/output error; check file accessibility":                      true,
+	"internal tool error":                                                     true,
+	"cancelled":                                                               true,
+}
+
+var cliSanitizedStringKeys = []string{
+	"failure_stage",
+	"failure_cause",
+	"field",
+	"reason",
+	"detail",
+	"stderr_tail",
+	"cleanup_warning",
+	"artifact",
+	"log_path",
+}
+
+var cliScalarKeys = []string{
+	"requested_context_size",
+	"max_context_size",
+	"saved_version",
+	"exit_code",
+}
+
 func summarizeStderr(stderr []byte) string {
+	return summarizeStderrFiltered(stderr, false)
+}
+
+func summarizeStderrFiltered(stderr []byte, stripBoilerplate bool) string {
 	cleaned := redactSensitiveText(stripControlChars(string(stderr)))
 	rawLines := strings.Split(cleaned, "\n")
 	lines := make([]string, 0, len(rawLines))
 	for _, line := range rawLines {
-		if trimmed := strings.TrimSpace(line); trimmed != "" {
-			lines = append(lines, trimmed)
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
 		}
+		if stripBoilerplate && cliBoilerplateStderrLines[strings.ToLower(trimmed)] {
+			continue
+		}
+		lines = append(lines, trimmed)
 	}
 	if len(lines) == 0 {
 		return ""
@@ -206,6 +246,78 @@ func summarizeStderr(stderr []byte) string {
 	headBudget := maxErrorDetailBytes - len(tailPart) - len(sep)
 	headPart := truncateUTF8Bytes(lines[0], headBudget)
 	return headPart + sep + tailPart
+}
+
+func sanitizeCLIDetails(raw json.RawMessage) map[string]any {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil
+	}
+	var parsed map[string]any
+	if json.Unmarshal(trimmed, &parsed) != nil {
+		return nil
+	}
+	sanitized := map[string]any{}
+	for _, key := range cliSanitizedStringKeys {
+		if v, ok := parsed[key].(string); ok {
+			if clean := sanitizeErrorDetail(v); clean != "" {
+				sanitized[key] = clean
+			}
+		}
+	}
+	for _, key := range cliScalarKeys {
+		switch v := parsed[key].(type) {
+		case float64:
+			if !math.IsNaN(v) && !math.IsInf(v, 0) {
+				sanitized[key] = v
+			}
+		case int:
+			sanitized[key] = v
+		case int64:
+			sanitized[key] = v
+		case string:
+			if clean := sanitizeErrorDetail(v); clean != "" {
+				sanitized[key] = clean
+			}
+		}
+	}
+	field, _ := sanitized["field"].(string)
+	reason, _ := sanitized["reason"].(string)
+	detail, _ := sanitized["detail"].(string)
+	if field != "" && reason != "" && detail == "" {
+		if synth := sanitizeErrorDetail(field + ": " + reason); synth != "" {
+			sanitized["detail"] = synth
+		}
+	} else if reason != "" && detail == "" {
+		sanitized["detail"] = reason
+	}
+	if len(sanitized) == 0 {
+		return nil
+	}
+	return sanitized
+}
+
+func populateCLIExecutionError(e *ApiError, parsed *inferyard.CommandResult, stderr []byte) {
+	if e == nil {
+		return
+	}
+	if parsed != nil {
+		if parsed.Limitations != nil {
+			e.Limitations = parsed.Limitations
+		}
+		if details := sanitizeCLIDetails(parsed.Details); len(details) > 0 {
+			e.Details = details
+		}
+	}
+	existingDetail, _ := e.Details["detail"].(string)
+	if strings.TrimSpace(existingDetail) == "" && strings.TrimSpace(string(stderr)) != "" {
+		if fallback := summarizeStderrFiltered(stderr, len(e.Limitations) > 0); fallback != "" {
+			if e.Details == nil {
+				e.Details = map[string]any{}
+			}
+			e.Details["detail"] = fallback
+		}
+	}
 }
 
 func apiErrorWithDetail(code, detail string) *ApiError {

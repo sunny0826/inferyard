@@ -303,7 +303,7 @@ func (s *viewState) copyServiceEndpoint(c *ui.Context, st core.EngineState) {
 	}
 	c.WriteClipboardThen(target, func(err error) {
 		if err != nil {
-			s.enqueueStatusToast(l10n.TR("engine.toast.endpoint_copy_failed"))
+			s.enqueueErrorToast(l10n.TR("engine.toast.endpoint_copy_failed"))
 			return
 		}
 		s.enqueueStatusToast(l10n.TR("engine.toast.endpoint_copied"))

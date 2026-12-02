@@ -2,6 +2,7 @@ package core
 
 import (
 	"encoding/json"
+	"errors"
 	"inferyard/studio/internal/remote"
 	"strings"
 	"sync"
@@ -238,22 +239,154 @@ func snapshotRemoteRuntime(runtime *RemoteNodeRuntime) NodeSnapshot {
 	}
 }
 
+func sanitizeRemoteDetailValue(key string, v any) any {
+	switch val := v.(type) {
+	case string:
+		if key == "log_tail" || key == "output_tail" || key == "stderr_tail" {
+			return summarizeLogTail(val, 8)
+		}
+		return sanitizeErrorDetail(val)
+	case []string:
+		out := make([]string, 0, len(val))
+		for _, item := range val {
+			if clean := sanitizeErrorDetail(item); clean != "" {
+				out = append(out, clean)
+			}
+		}
+		return out
+	case []any:
+		out := make([]any, len(val))
+		for i, item := range val {
+			out[i] = sanitizeRemoteDetailValue("", item)
+		}
+		return out
+	case map[string]any:
+		return sanitizeRemoteDetails(val)
+	default:
+		return val
+	}
+}
+
+func sanitizeRemoteDetails(raw map[string]any) map[string]any {
+	if len(raw) == 0 {
+		return nil
+	}
+	out := make(map[string]any, len(raw))
+	for k, v := range raw {
+		cleanKey := sanitizeErrorDetail(k)
+		if cleanKey == "" {
+			continue
+		}
+		sanitized := sanitizeRemoteDetailValue(cleanKey, v)
+		if strVal, ok := sanitized.(string); ok && strVal == "" {
+			continue
+		}
+		out[cleanKey] = sanitized
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func isCleanSnakeCaseCode(s string) bool {
+	if s == "" || len(s) > 128 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '_' {
+			return false
+		}
+	}
+	return true
+}
+
+func normalizeRemoteErrorValue(raw any) (any, bool) {
+	switch val := raw.(type) {
+	case string:
+		errStr := strings.TrimSpace(val)
+		if errStr == "" {
+			return nil, false
+		}
+		if isCleanSnakeCaseCode(errStr) {
+			apiErr := Err(errStr)
+			return map[string]any{"code": apiErr.Code, "message": apiErr.Message}, true
+		}
+		apiErr := Err("remote_rpc_failed")
+		errObj := map[string]any{"code": apiErr.Code, "message": apiErr.Message}
+		if detail := summarizeStderr([]byte(errStr)); detail != "" {
+			errObj["details"] = map[string]any{"detail": detail}
+		}
+		return errObj, true
+	case map[string]any:
+		if msg, ok := val["message"].(string); ok {
+			val["message"] = sanitizeErrorDetail(msg)
+		}
+		if details, ok := val["details"].(map[string]any); ok {
+			if clean := sanitizeRemoteDetails(details); clean != nil {
+				val["details"] = clean
+			} else {
+				delete(val, "details")
+			}
+		}
+		return val, true
+	default:
+		return raw, true
+	}
+}
+
 func nodeEventError(err error) *ApiError {
 	if err == nil {
 		return nil
 	}
-	switch err {
-	case remote.ErrPeerOffline:
+	switch {
+	case errors.Is(err, remote.ErrPeerOffline), errors.Is(err, remote.ErrNodeOffline):
 		return Err("node_offline")
-	case remote.ErrTunnelNotFound:
+	case errors.Is(err, remote.ErrTunnelNotFound):
 		return Err("not_found")
-	case remote.ErrInvalidOption, remote.ErrInvalidSSHCommand:
-		return Err("invalid_request")
-	case remote.ErrPairingExpired, remote.ErrPairingRejected, remote.ErrHostKeyRejected:
+	case errors.Is(err, remote.ErrUnauthorized):
+		return Err("unauthorized")
+	case errors.Is(err, remote.ErrHostKeyChanged):
+		e := Err("host_key_changed")
+		if strings.TrimSpace(err.Error()) != remote.ErrHostKeyChanged.Error() {
+			if detail := summarizeStderr([]byte(err.Error())); detail != "" {
+				e.Details = map[string]any{"detail": detail}
+			}
+		}
+		return e
+	case errors.Is(err, remote.ErrCLIOutdated):
+		return Err("cli_outdated")
+	case errors.Is(err, remote.ErrPlatformUnknown):
+		return Err("node_platform_unknown")
+	case errors.Is(err, remote.ErrTunnelPortExhaust):
+		return Err("tunnel_port_exhausted")
+	case errors.Is(err, remote.ErrInvalidOption),
+		errors.Is(err, remote.ErrInvalidSSHCommand),
+		errors.Is(err, remote.ErrInvalidNodeEndpoint),
+		errors.Is(err, remote.ErrInvalidWorkspace):
+		return apiErrorWithDetail("invalid_request", err.Error())
+	case errors.Is(err, remote.ErrPairingExpired),
+		errors.Is(err, remote.ErrPairingRejected),
+		errors.Is(err, remote.ErrHostKeyRejected):
 		return Conflict("request_rejected")
 	}
-	if rpc, ok := err.(*remote.RPCError); ok {
-		return &ApiError{Code: rpc.Code, Message: rpc.Message, Details: rpc.Details, Limitations: []string{}}
+	var rpc *remote.RPCError
+	if errors.As(err, &rpc) && rpc != nil {
+		code := sanitizeErrorDetail(rpc.Code)
+		if code == "" {
+			code = "remote_rpc_failed"
+		}
+		return &ApiError{
+			Code:        code,
+			Message:     sanitizeErrorDetail(rpc.Message),
+			Details:     sanitizeRemoteDetails(rpc.Details),
+			Limitations: []string{},
+		}
 	}
-	return Err("remote_rpc_failed")
+	e := Err("remote_rpc_failed")
+	if detail := summarizeStderr([]byte(err.Error())); detail != "" {
+		e.Details = map[string]any{"detail": detail}
+	}
+	return e
 }

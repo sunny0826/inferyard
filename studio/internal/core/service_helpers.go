@@ -47,11 +47,23 @@ func Conflict(reason string) *ApiError {
 	return e
 }
 
-func (e *ApiError) Error() string { return e.Message }
+func (e *ApiError) Error() string {
+	if e == nil {
+		return ""
+	}
+	if e.Message != "" {
+		return e.Message
+	}
+	return e.Code
+}
 
 func exitError(out inferyard.Execution, err error) *ApiError {
 	if err != nil {
-		return Err("internal_error")
+		detail := summarizeStderr(out.Stderr)
+		if detail == "" {
+			detail = sanitizeErrorDetail(err.Error())
+		}
+		return apiErrorWithDetail("internal_error", detail)
 	}
 	if out.ExitCode == 0 || out.ExitCode == 3 || out.ExitCode == 130 {
 		return nil
@@ -62,23 +74,9 @@ func exitError(out inferyard.Execution, err error) *ApiError {
 	}
 	e := Err(code)
 	if r, p := inferyard.Parse(out.Stdout); p == nil {
-		if r.Limitations != nil {
-			e.Limitations = r.Limitations
-		}
-		if len(r.Details) > 0 && string(r.Details) != "null" {
-			var parsed map[string]any
-			if json.Unmarshal(r.Details, &parsed) == nil {
-				sanitized := map[string]any{}
-				for _, key := range []string{"failure_stage", "failure_cause"} {
-					if v, ok := parsed[key].(string); ok && v != "" {
-						sanitized[key] = v
-					}
-				}
-				if len(sanitized) > 0 {
-					e.Details = sanitized
-				}
-			}
-		}
+		populateCLIExecutionError(e, &r, out.Stderr)
+	} else {
+		populateCLIExecutionError(e, nil, out.Stderr)
 	}
 	return e
 }
