@@ -61,16 +61,6 @@
         "Linux": ["cuda", "hip"],
         "Darwin": ["metal"]
       },
-      "benchmark": {
-        "suite": "zh-core",
-        "passed": 99,
-        "total": 120,
-        "pass_rate": 0.825,
-        "speed_tps": 9.9,
-        "speed_metric": "output_tps",
-        "peak_mem_bytes": 51679196283,
-        "hardware_label": "Apple M5 Pro 64GB"
-      },
       "quality_rank": 91
     },
     {
@@ -309,9 +299,9 @@
         "passed": 104,
         "total": 120,
         "pass_rate": 0.867,
-        "speed_tps": 31.28,
+        "speed_tps": 30.59,
         "speed_metric": "output_tps",
-        "peak_mem_bytes": 51808045302,
+        "peak_mem_bytes": 51668458865,
         "hardware_label": "Apple M5 Pro 64GB"
       },
       "quality_rank": 96
@@ -345,7 +335,7 @@
       "download_bytes": 20429169263,
       "min_ram_bytes": 30064771072,
       "min_disk_bytes": 25769803776,
-      "recommended_context": 16384,
+      "recommended_context": 8192,
       "benchmark": {
         "suite": "zh-core",
         "passed": 103,
@@ -538,7 +528,7 @@
       "platforms": {
         "Darwin": ["metal"]
       },
-      "recommended_context": 16384,
+      "recommended_context": 8192,
       "benchmark": {
         "suite": "zh-core",
         "passed": 103,
@@ -788,6 +778,8 @@
       "min_ram_bytes": 2147483648,
       "min_disk_bytes": 2147483648,
       "recommended_context": 8192,
+      "recommended_args": ["-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0"],
+      "recommended_args_backends": ["cuda"],
       "benchmark_backends": ["cuda"],
       "benchmark": {
         "suite": "zh-core",

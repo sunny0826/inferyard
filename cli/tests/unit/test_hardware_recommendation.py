@@ -114,7 +114,7 @@ def test_recommend_starter_macos_m5_pro_64g_picks_benchmarked_mlx_and_vllm():
     assert rec["reason"] == "benchmark_hardware_fit"
     assert rec["benchmark"]["passed"] == 104
     assert rec["benchmark"]["total"] == 120
-    assert rec["benchmark"]["speed_tps"] == 31.28
+    assert rec["benchmark"]["speed_tps"] == 30.59
     assert "xcode_clt_missing" not in rec["notes"]
 
     alt_ids = [alt["model_id"] for alt in rec["alternatives"]]

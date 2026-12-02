@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from copy import deepcopy
 import re
 
 from inferyard.platforms.polystrata_sizing import (
@@ -328,11 +327,6 @@ def _evaluate_polystrata(
                 "estimated_download_bytes": model["download_bytes"],
                 "estimated_ram_bytes": est_ram,
                 "quality_rank": model["quality_rank"],
-                **(
-                    {"benchmark": deepcopy(model["benchmark"])}
-                    if isinstance(model.get("benchmark"), dict)
-                    else {}
-                ),
                 "_gpu": gpu,
                 "_vram_sort": vram or 0,
                 "_backend_prio": 1 if backend == "cuda" else 0,

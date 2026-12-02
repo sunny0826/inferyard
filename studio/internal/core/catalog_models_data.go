@@ -17,7 +17,7 @@ func catalogModelEntries() []CatalogEntry {
 		{
 			ID: "model-bonsai-2.5-27b-pq2", Kind: CatalogModel, Title: l10n.TR("core.catalog.model.bonsai_2_5_27b_pq2.title"),
 			Family: "llama-cpp", Publisher: "PrismML", Architecture: "Ternary-Bonsai", Parameters: "27B", Quantization: "PQ2_0",
-			RecommendedContext: 16384, MinRAMBytes: 25769803776,
+			RecommendedContext: 8192, MinRAMBytes: 25769803776,
 			Summary:     l10n.TR("core.catalog.model.bonsai_2_5_27b_pq2.summary"),
 			URL:         "https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-GGUF/blob/28a7093cc25bc151cc2b284c5570f12ce343fdcf/Ternary-Bonsai-2.5-27B-PQ2_0.gguf",
 			MirrorLabel: "ModelScope", MirrorURL: "https://modelscope.cn/prism-ml/Ternary-Bonsai-2.5-27B-GGUF/blob/7d514b3e5efec2964456e23ddf012cc209b71ca8/Ternary-Bonsai-2.5-27B-PQ2_0.gguf",

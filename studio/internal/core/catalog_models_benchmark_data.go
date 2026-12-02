@@ -30,7 +30,7 @@ func catalogBenchmarkModelEntries() []CatalogEntry {
 			ID: "model-qwen3.6-35b-a3b-mlx-4bit", Kind: CatalogModel, Format: "directory",
 			Title: l10n.TR("core.catalog.model.qwen3_6_35b_a3b_mlx_4bit.title"),
 			Family: "mlx-lm", Publisher: "mlx-community", Architecture: "Qwen3.6-MoE", Parameters: "35B-A3B", Quantization: "4-bit",
-			RecommendedContext: 16384, MinRAMBytes: 30064771072,
+			RecommendedContext: 8192, MinRAMBytes: 30064771072,
 			Summary:     l10n.TR("core.catalog.model.qwen3_6_35b_a3b_mlx_4bit.summary"),
 			URL:         "https://huggingface.co/mlx-community/Qwen3.6-35B-A3B-4bit/tree/38740b847e4cb78f352aba30aa41c76e08e6eb46",
 			MirrorLabel: "ModelScope", MirrorURL: "https://modelscope.cn/mlx-community/Qwen3.6-35B-A3B-4bit/tree/b4212ebb5451871e7288cb15a9aab3a8f63c9146",

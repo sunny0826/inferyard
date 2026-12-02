@@ -142,7 +142,7 @@ const previewSnapshotMac48 = `{
 				"engine_core": null,
 				"model_format": "directory",
 				"fit_level": "fits",
-				"recommended_context": 16384,
+				"recommended_context": 8192,
 				"estimated_download_bytes": 20429169263,
 				"estimated_ram_bytes": 30064771072,
 				"benchmark": {
