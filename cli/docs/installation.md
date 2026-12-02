@@ -210,6 +210,10 @@ inferyard run --plan bench-ops-ctx/plans/ctx-64k/plan.json --output-root bench-o
 inferyard speed-results --batch bench-ops-ctx/results/ctx-64k-batch
 ```
 
+### 多组矩阵无人值守测评（`matrix run`）
+
+按「引擎 × 模型 × 上下文 × 启动参数变体」在单机无人值守批量测评，见 [matrix-run.md](matrix-run.md)。
+
 ### 单独启动本地模型服务（无需测评任务）
 
 仅需拉起本地 OpenAI 兼容模型服务、不建测评任务时，使用 `inferyard serve prepare` 生成本机服务启动配置 `<out>/serve-plan.json`（不计算模型哈希、无需题集或设备检查，上下文长度可设为任意不超过模型上限的正整数）：

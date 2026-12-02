@@ -1,0 +1,144 @@
+"""Execute one matrix trial through the node candidate pipeline and read its metrics."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import uuid
+from dataclasses import dataclass, field
+from pathlib import Path
+
+
+@dataclass(frozen=True, slots=True)
+class TrialOutcome:
+    state: str  # "done" | "failed"
+    reason: str | None = None
+    run_path: str | None = None
+    metrics: dict = field(default_factory=dict)
+
+
+def metrics_from_report(document: dict) -> dict:
+    """Project the single Studio run of a one-bundle job; missing values stay None."""
+    runs = document.get("runs") or []
+    if len(runs) != 1:
+        return {}
+    dashboard = runs[0].get("dashboard") or {}
+    quality = dashboard.get("quality") or {}
+    throughput = dashboard.get("throughput") or {}
+    denominator = quality.get("denominator")
+    return {
+        "passed": quality.get("numerator") if denominator else None,
+        "total": denominator or None,
+        "decode_tokens_per_second": throughput.get("decode_tokens_per_second"),
+        "output_tokens_per_second": throughput.get("output_tokens_per_second"),
+        "peak_rss_bytes": dashboard.get("sampled_peak_rss_bytes"),
+    }
+
+
+class NodeTrialExecutor:
+    """Owns a private ServiceSupervisor so services never mix with a resident node agent."""
+
+    def __init__(self, state_dir: Path):
+        self.state_dir = state_dir
+        self.supervisor = None
+        self.lock = asyncio.Lock()
+
+    async def open(self) -> None:
+        from inferyard.node.service_supervisor import ServiceSupervisor
+
+        self.supervisor = ServiceSupervisor(self.state_dir)
+        await self._stop_owned()
+
+    async def close(self) -> None:
+        if self.supervisor is None:
+            return
+        await self._stop_owned()
+        await self.supervisor.close()
+
+    async def _stop_owned(self) -> None:
+        """Stop services this matrix started earlier, verified by recorded process identity."""
+        for record in self.supervisor.list():
+            if record.get("status") in ("starting", "running"):
+                await self._stop(record["service_id"])
+
+    async def _stop(self, service_id: str) -> None:
+        if (self.supervisor.services.get(service_id) or {}).get("status") not in (
+            "starting",
+            "running",
+        ):
+            return
+        try:
+            await self.supervisor.stop(service_id)
+        except (RuntimeError, ValueError):
+            pass
+
+    async def _start_service(self, params: dict) -> tuple[str | None, str | None]:
+        keys = (
+            "model_path", "model_name", "engine_path", "engine_name", "engine_family",
+            "context_size", "gpu_layers", "extra_args",
+        )
+        try:
+            started = await self.supervisor.start({k: params[k] for k in keys if k in params})
+        except (ValueError, OSError, RuntimeError) as exc:
+            return None, str(exc) or "engine_start_failed"
+        service_id = started["service_id"]
+        while True:
+            record = self.supervisor.services.get(service_id) or {}
+            status = record.get("status")
+            if status == "running":
+                return service_id, None
+            if status != "starting":
+                await self._stop(service_id)
+                return None, str(record.get("error") or "engine_start_failed")
+            await asyncio.sleep(0.2)
+
+    async def __call__(self, job_dir: Path, params: dict) -> TrialOutcome:
+        from inferyard.application.execution import execute_async
+        from inferyard.node.job_orchestrator import (
+            build_initial_candidate_record,
+            run_candidate_job,
+            validate_candidate_run_params,
+        )
+
+        job_dir.mkdir(parents=True, exist_ok=False)
+        # Start the service with the variant flags first, then let the candidate be derived
+        # from that live process (same path as Studio sweeps); declared args then match argv.
+        service_id, failure = await self._start_service(params)
+        if failure is not None:
+            return TrialOutcome("failed", failure)
+        try:
+            spec = validate_candidate_run_params({**params, "reuse_service_id": service_id})
+            job_id = f"{job_dir.parent.name}-{uuid.uuid4().hex[:8]}"
+            record = build_initial_candidate_record(job_id, spec, queued=False)
+
+            def save(current: dict) -> None:
+                (job_dir / "job.json").write_text(
+                    json.dumps(current, indent=2, default=str) + "\n", encoding="utf-8"
+                )
+
+            async def event(_name: str, _payload: dict) -> None:
+                return None
+
+            await run_candidate_job(
+                state_dir=self.state_dir,
+                job_dir=job_dir,
+                spec=spec,
+                record=record,
+                supervisor=self.supervisor,
+                executor=execute_async,
+                exec_lock=self.lock,
+                save_fn=save,
+                event_fn=event,
+            )
+        finally:
+            await self._stop(service_id)
+        state = record.get("state")
+        if state == "cancelled":
+            raise KeyboardInterrupt
+        run_path = record.get("run_path")
+        if state != "done":
+            error = record.get("error") or {}
+            return TrialOutcome("failed", str(error.get("code") or "trial_failed"), run_path)
+        report = self.state_dir / "reports" / str(record["remote_report_id"]) / "studio.json"
+        document = json.loads(report.read_text(encoding="utf-8"))
+        return TrialOutcome("done", None, run_path, metrics_from_report(document))

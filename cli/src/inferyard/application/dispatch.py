@@ -24,6 +24,10 @@ def default_backend(request: CommandRequest) -> tuple[int, CommandResult]:
         from inferyard.application.serve import execute
 
         return execute(request)
+    if request.command == "matrix run":
+        from inferyard.application.matrix import execute
+
+        return execute(request)
     if request.command == "progress":
         from inferyard.application.progress import execute
 

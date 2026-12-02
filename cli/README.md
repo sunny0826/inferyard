@@ -43,6 +43,8 @@ uv tool upgrade inferyard
 | `inferyard join <CODE>` | Pair this machine with an InferYard Studio mTLS 1.3 Hub using a one-time 6-digit code via zero-IP LAN auto-discovery (with optional `--hub`, `--ca-sha256`, `--code`, `--state-dir`, `--no-autostart`, `--source-hint`) |
 | `inferyard agent run\|install-autostart\|uninstall-autostart` | Run the resident stdlib-`ssl` mTLS 1.3 remote node agent (control RPCs, cooperative `cancel.json` benchmark jobs, no-auto-restart service supervisor, on-demand loopback tunnels) or manage user-level autostart; the agent upgrades its own uv tool install on Studio request and re-execs in place |
 | `inferyard plan` | Preview (`--dry-run`) or freeze an experiment plan, including `--preset context-speed` for `zh-context-speed` |
+| `inferyard matrix run` | Run an unattended engine × model × context × flag-variant matrix on this machine from a `matrix_plan` JSON (`--plan`, `--out`): per-trial host preflight, optional smoke gate, service start/stop, verified `studio.json`, and `matrix-summary.json`; rerun with the same `--out` to resume |
+| `inferyard mcp` | Serve matrix tools (`schema`, `matrix_validate`, `matrix_start`, `matrix_status`) to a local agent over MCP stdio; `matrix_start` runs in the background and survives the client — see [docs/matrix-run.md](docs/matrix-run.md) |
 | `inferyard probe` / `run` / `resume` | Probe a bound service, run a serial or planned benchmark, or resume unexecuted cases |
 | `inferyard verify` / `report` / `speed-results` | Verify sealed runs offline, build a combined `studio.json` report, or read verified context-speed batch results |
 | `inferyard compare` / `compare-engines` | Compare frozen trial evidence or multi-block engine comparison batches offline |

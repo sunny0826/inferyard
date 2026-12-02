@@ -12,6 +12,8 @@ EXPORTED_SCHEMAS = (
     "context_speed_result",
     "engine_check",
     "manifest",
+    "matrix_plan",
+    "matrix_summary",
     "serve_plan",
     "studio_report",
 )

@@ -52,6 +52,7 @@ def schemas_for():
         LOCAL_CONFIG_INPUT,
         LOCAL_CONFIG_SCHEMA,
     )
+    from inferyard.contracts.schemas_matrix import MATRIX_PLAN, MATRIX_SUMMARY
     from inferyard.contracts.schemas_memory_check import MEMORY_CHECK
     from inferyard.contracts.schemas_serve_plan import SERVE_PLAN
     from inferyard.contracts.schemas_service_discovery import SERVICE_DISCOVERY
@@ -83,6 +84,8 @@ def schemas_for():
         "manifest": MANIFEST,
         "summary": SUMMARY,
         "serve_plan": _wire_spec(SERVE_PLAN),
+        "matrix_plan": _wire_spec(MATRIX_PLAN),
+        "matrix_summary": _wire_spec(MATRIX_SUMMARY),
         "studio_report": _wire_spec(STUDIO_REPORT),
         "closed_concurrency": _wire_spec(CLOSED_CONCURRENCY),
         "native_tools": _wire_spec(NATIVE_TOOLS),

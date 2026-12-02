@@ -35,7 +35,7 @@ mise run test:studio-ui
 mise run test:studio-ui:full
 ```
 
-修改对外边界 schema 定义（`bundle`、`config_input`、`context_speed_result`、`engine_check`、`manifest`、`serve_plan`、`studio_report`）后，运行 `scripts/export_schemas.py` 重新生成，不要手改生成产物。
+修改对外边界 schema 定义（`bundle`、`config_input`、`context_speed_result`、`engine_check`、`manifest`、`matrix_plan`、`matrix_summary`、`serve_plan`、`studio_report`）后，运行 `scripts/export_schemas.py` 重新生成，不要手改生成产物。
 
 ## 工程原则（以代码为准，避免文档驱动内耗）
 
@@ -55,6 +55,9 @@ first read `.agents/skills/pluvy/SKILL.md` and follow it.
 
 <!-- multi-platform-e2e skill pointer -->
 执行跨平台真机多端联调或新增 Windows / macOS / Linux 多端 E2E 测试时，先读取并遵循 `.agents/skills/multi-platform-e2e/SKILL.md`。
+
+<!-- multi-node-benchmark skill pointer -->
+执行 Windows / macOS / Linux 多端批量测评（由本机派发到 `San3an-win`、`64G`、`omarchy`）时，先读取并遵循 `.agents/skills/multi-node-benchmark/SKILL.md`。
 
 ## 发布流程
 
