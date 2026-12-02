@@ -139,10 +139,6 @@ func (s *viewState) remoteEffectiveExitedNotices() []core.ServiceExitNotice {
 	return out
 }
 
-func (s *viewState) launchRemoteStandaloneRequest(nodeID string, req core.StandaloneStartRequest) {
-	s.launchRemoteStandaloneRequestOnPage(s.selected, nodeID, req)
-}
-
 func (s *viewState) launchRemoteStandaloneRequestOnPage(originPage, nodeID string, req core.StandaloneStartRequest) {
 	if nodeID == "" {
 		return
@@ -217,10 +213,6 @@ func (s *viewState) stopRemoteManagedServiceByID(serviceID string) {
 		s.updateView(s.syncNodeState)
 		return l10n.TR("models.serve.toast.stopping"), nil
 	})
-}
-
-func (s *viewState) stopRemoteManagedServiceThen(serviceID string, after func()) {
-	s.stopRemoteServiceOnPageThen(s.selected, s.activeNodeID(), serviceID, after)
 }
 
 func (s *viewState) stopRemoteServiceOnPageThen(originPage, nodeID, serviceID string, after func()) {

@@ -126,10 +126,6 @@ func (s *viewState) launchLocalStandaloneRequestOnPage(originPage string, req co
 	}()
 }
 
-func (s *viewState) stopManagedServiceThen(serviceID string, after func()) {
-	s.stopManagedServiceOnPageThen(s.selected, serviceID, after)
-}
-
 func (s *viewState) stopManagedServiceOnPageThen(originPage, serviceID string, after func()) {
 	if s.remoteView() {
 		s.stopRemoteServiceOnPageThen(originPage, s.activeNodeID(), serviceID, after)

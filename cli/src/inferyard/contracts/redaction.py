@@ -37,16 +37,23 @@ def redact_argv_secrets(text: str, argv: Sequence[str] = ()) -> str:
     if not text:
         return ""
     secrets: set[str] = set()
+    attached_tokens: dict[str, str] = {}
     for idx, token in enumerate(argv):
         if "=" in token:
             flag, val = token.split("=", 1)
             if _SECRET_FLAG_NAME.match(flag) and val:
                 secrets.add(val)
+        elif token.startswith("-hft") and len(token) > 4:
+            attached_tokens[token] = "-hft***"
+        elif token.startswith("-k") and not token.startswith("--") and len(token) > 2:
+            attached_tokens[token] = "-k***"
         elif _SECRET_FLAG_NAME.match(token) and idx + 1 < len(argv):
             val = argv[idx + 1]
             if val and not val.startswith("-"):
                 secrets.add(val)
     redacted = text
+    for raw_tok in sorted(attached_tokens, key=len, reverse=True):
+        redacted = redacted.replace(raw_tok, attached_tokens[raw_tok])
     for secret in sorted(secrets, key=len, reverse=True):
         redacted = redacted.replace(secret, "***")
     return redact_sensitive_text(redacted)
