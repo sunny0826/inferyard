@@ -224,7 +224,7 @@ def _check_ninfer_context(model: Path, context_size: int) -> dict:
         raise PreparationError("invalid_or_unreadable_ninfer")
     maximum = info.get("context_length")
     if type(maximum) is int and maximum > 0 and context_size > maximum:
-        raise PreparationError("model_context_unsupported")
+        raise _context_unsupported(context_size, maximum)
     return info
 
 

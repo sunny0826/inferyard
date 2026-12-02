@@ -181,6 +181,7 @@ var knownErrorKeys = map[string]string{
 	"task_interrupted":                                     "err.task_interrupted",
 	"task_record_invalid":                                  "err.task_record_invalid",
 	"invalid_or_unreadable_gguf":                           "err.invalid_or_unreadable_gguf",
+	"invalid_or_unreadable_ninfer":                         "err.invalid_or_unreadable_ninfer",
 	"serve_family_unsupported":                             "err.serve_family_unsupported",
 	"service_identity_changed":                             "err.service_identity_changed",
 	"serialization_mismatch":                               "err.serialization_mismatch",

@@ -141,6 +141,7 @@
   "err.task_interrupted": "Task was interrupted before completion. Resume or start a new run.",
   "err.task_record_invalid": "Saved task record is invalid or corrupted.",
   "err.invalid_or_unreadable_gguf": "Model GGUF file is unreadable or has an invalid header. Re-download or check the file.",
+  "err.invalid_or_unreadable_ninfer": "Model .ninfer container is unreadable or invalid. Re-download or check the file.",
   "err.serve_family_unsupported": "Selected engine family is not supported for standalone model serving.",
   "err.service_identity_changed": "Model service process changed during verification. Keep the service stable and retry.",
   "err.serialization_mismatch": "Configuration serialization check failed. Re-save parameters and retry.",

@@ -141,6 +141,7 @@
   "err.task_interrupted": "任务在完成前意外中断，可续跑或发起新任务。",
   "err.task_record_invalid": "已保存的任务记录格式无效或已损坏。",
   "err.invalid_or_unreadable_gguf": "GGUF 模型文件无法读取或文件头无效，请检查文件或重新下载。",
+  "err.invalid_or_unreadable_ninfer": ".ninfer 模型容器无法读取或格式无效，请检查文件或重新下载。",
   "err.serve_family_unsupported": "当前引擎类型不支持启动独立模型服务。",
   "err.service_identity_changed": "核验期间模型服务进程发生变化，请保持服务稳定后重试。",
   "err.serialization_mismatch": "配置序列化一致性校验未通过，请重新保存参数后重试。",
