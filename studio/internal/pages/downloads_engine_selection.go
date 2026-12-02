@@ -180,7 +180,7 @@ func pickEngineBuildForIDPref(wantID string, builds []core.EnginePlatformBuild, 
 }
 
 func engineReleaseOptionLabel(rel core.EngineRelease) string {
-	label := rel.Version + " · " + rel.Distribution + " · " + core.ChannelLabel(rel.Channel)
+	label := rel.Version + " · " + core.DistributionLabel(rel.Distribution) + " · " + core.ChannelLabel(rel.Channel)
 	if rel.Recommended {
 		return l10n.TRf("downloads.engine_drawer.release_recommended", "label", label)
 	}

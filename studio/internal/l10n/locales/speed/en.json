@@ -79,7 +79,7 @@
   "speed.reason.request_evidence_missing": "The request record is missing",
   "speed.reason.request_missing": "The request ID is missing",
   "speed.reason.request_not_completed": "The request did not complete",
-  "speed.reason.sealed_run_required": "A sealed run record is required",
+  "speed.reason.sealed_run_required": "A completed run record is required",
   "speed.reason.seed_support_unverified": "Support for the requested random seed could not be verified",
   "speed.reason.speculative_timing_scope_unverified": "The scope of speculative decoding timings could not be verified",
   "speed.reason.token_budget_evidence_missing": "The token budget record is missing",

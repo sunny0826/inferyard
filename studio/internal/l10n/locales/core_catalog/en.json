@@ -28,6 +28,8 @@
   "core.engine_catalog.channel.prerelease": "Pre-release",
   "core.engine_catalog.channel.snapshot": "Snapshot",
   "core.engine_catalog.channel.stable": "Stable",
+  "core.engine_catalog.distribution.ggml_org": "Official (ggml-org)",
+  "core.engine_catalog.distribution.prismml": "PrismML Fork",
   "core.engine_catalog.description.llama_cpp": "Lightweight local GGUF inference with CPU, Metal, and CUDA builds.",
   "core.engine_catalog.description.lmstudio": "Desktop app for running GGUF models and connecting a local OpenAI-compatible service.",
   "core.engine_catalog.description.mlx_lm": "Apple Silicon inference for directory models using MLX.",

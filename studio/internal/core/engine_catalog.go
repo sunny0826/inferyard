@@ -317,6 +317,17 @@ func ChannelLabel(ch ReleaseChannel) string {
 	}
 }
 
+func DistributionLabel(dist string) string {
+	switch strings.ToLower(strings.TrimSpace(dist)) {
+	case "ggml-org":
+		return l10n.TR("core.engine_catalog.distribution.ggml_org")
+	case "prismml":
+		return l10n.TR("core.engine_catalog.distribution.prismml")
+	default:
+		return dist
+	}
+}
+
 func AcquireModeLabel(mode EngineAcquireMode) string {
 	switch mode {
 	case EngineAcquireDirect:

@@ -307,7 +307,7 @@ func (s *viewState) renderRemoteCatalogEngineRow(c *ui.Context, node core.NodeSn
 					inlineBadge(c, remoteNonInstallableBadge(c, build.AcquireMode), stateNeutral, badgeOptions{Style: badgeSoft, Size: sizeSM})
 				}
 			})
-			ui.Text(c, joinParts([]string{release.Distribution, release.Version, core.PlatformLabel(build.Platform), build.Variant})).
+			ui.Text(c, joinParts([]string{core.DistributionLabel(release.Distribution), release.Version, core.PlatformLabel(build.Platform), build.Variant})).
 				FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
 			if family.Description != "" {
 				ui.Text(c, family.Description).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)

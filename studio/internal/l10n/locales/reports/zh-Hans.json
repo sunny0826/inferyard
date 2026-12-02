@@ -256,7 +256,7 @@
   "reports.tables.col_excluded": "排除",
   "reports.tables.col_execution": "执行",
   "reports.tables.col_latency": "耗时",
-  "reports.tables.col_pass_denominator": "通过 / 分母",
+  "reports.tables.col_pass_denominator": "通过 / 计分题",
   "reports.tables.col_quality": "质量",
   "reports.tables.requests.aria_label": "逐题结果表",
   "reports.tables.requests.empty": "暂无逐题数据。",

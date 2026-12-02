@@ -123,7 +123,7 @@ func TestPreviewSwitcherPopoverManagementAndRemoteLibrary(t *testing.T) {
 	// Switch to remote Models tab, add a remote model directory, and verify VRAM fit badges.
 	click(t, tt, "模型")
 	tt.Frame()
-	if !tt.HasText("纯显存直跑") {
+	if !tt.HasText(l10n.TR("nodes.lib.fit.vram")) {
 		t.Fatalf("expected VRAM fit badge in remote model catalog: %v", tt.Texts())
 	}
 	click(t, tt, "添加远端模型目录")

@@ -160,7 +160,7 @@
   "preview.source.download": "模拟下载",
   "preview.source.engine_dir": "模拟引擎目录",
   "preview.source.guided_install": "模拟引导安装",
-  "preview.source.local_manifest": "模拟安装声明",
+  "preview.source.local_manifest": "模拟引擎配置",
   "preview.speed.cancelled_reason": "任务已取消，已完成的测量已保留。",
   "preview.speed.missing_timing_reason": "引擎阶段计时缺失（模拟）",
   "preview.speed.read_failed": "模拟结果读取失败，可重试。",

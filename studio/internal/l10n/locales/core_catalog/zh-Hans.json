@@ -28,6 +28,8 @@
   "core.engine_catalog.channel.prerelease": "预发布",
   "core.engine_catalog.channel.snapshot": "快照版",
   "core.engine_catalog.channel.stable": "正式版",
+  "core.engine_catalog.distribution.ggml_org": "官方原版 (ggml-org)",
+  "core.engine_catalog.distribution.prismml": "PrismML 分支",
   "core.engine_catalog.description.llama_cpp": "轻量级本地 GGUF 推理，提供 CPU、Metal 与 CUDA 构建。",
   "core.engine_catalog.description.lmstudio": "用于运行 GGUF 模型并连接本地 OpenAI 兼容服务的桌面应用。",
   "core.engine_catalog.description.mlx_lm": "基于 MLX 的 Apple Silicon 目录模型推理。",
