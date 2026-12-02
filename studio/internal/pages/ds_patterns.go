@@ -2,98 +2,150 @@ package pages
 
 import (
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/icons/remixicon"
+	"inferyard/studio/internal/l10n"
 )
 
 func resolveErrorBannerCopy(e *core.ApiError) (string, []string) {
 	if e == nil {
 		return "", nil
 	}
-	message := e.Message
-	if message == "" || message == e.Code {
-		message = human(e.Code)
+	headline, extraLines, detailText, _ := resolveErrorBannerParts(e)
+	if strings.TrimSpace(stringDetail(e.Details, "detail")) == "" && detailText != "" {
+		extraLines = append(extraLines, detailText)
 	}
-	if e.Code == "conflict" {
-		if reason, ok := e.Details["reason"].(string); ok {
-			if label := conflictReasonLabel(reason); label != "" {
-				message = label
-			}
-		}
-	}
-	seen := map[string]bool{message: true}
-	var lines []string
-	for _, v := range e.Limitations {
-		if v == e.Code {
-			continue
-		}
-		if msg, ok := humanKnown(v); ok && !seen[msg] {
-			seen[msg] = true
-			lines = append(lines, msg)
-		}
-	}
-	return message, lines
+	return headline, extraLines
 }
 
 func errorRecoveryBanner(c *ui.Context, e *core.ApiError, actions func()) {
+	errorRecoveryBannerWithHeadline(c, "", "", e, actions)
+}
+
+func errorRecoveryBannerWithHeadline(c *ui.Context, title, customHeadline string, e *core.ApiError, actions func()) {
 	if e == nil {
 		return
 	}
-	message, extraLines := resolveErrorBannerCopy(e)
-	noticeBanner(c, noticeBannerOptions{
-		Kind:    stateDanger,
-		Icon:    remixicon.CircleAlert,
-		Message: message,
-		Actions: actions,
-		Details: func() {
-			t := tokens(c)
-			scale := stateScale(c, stateDanger)
-			for _, msg := range extraLines {
-				ui.Text(c, msg).TextColor(scale.Fg)
-			}
-			detailText, _ := e.Details["detail"].(string)
-			detailText = strings.TrimSpace(detailText)
-			logTailText, _ := e.Details["log_tail"].(string)
-			logTailText = strings.TrimSpace(logTailText)
-			if detailText != "" {
-				ui.Column(c).FillWidth().Padding(t.Density.Tight, t.Density.Row).Radius(t.Radius.Control).
-					Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).Children(func() {
-					ui.Text(c, detailText).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Selectable()
-				})
-			}
-			if logTailText != "" {
-				ui.Column(c).FillWidth().Gap(t.Density.Hairline).Padding(t.Density.Tight, t.Density.Row).Radius(t.Radius.Control).
-					Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).Children(func() {
-					ui.Text(c, tr(c, "services.exited.log_tail")).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgSecondary)
-					ui.Text(c, logTailText).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Selectable()
-				})
-			}
-			var restDetails map[string]any
-			if len(e.Details) > 0 {
-				restDetails = make(map[string]any, len(e.Details))
-				for k, v := range e.Details {
-					if k == "detail" || k == "log_tail" {
-						continue
+	message, extraLines, detailText, logTailText := resolveErrorBannerParts(e)
+	if strings.TrimSpace(customHeadline) != "" {
+		message = customHeadline
+	}
+	diagText := formatErrorDiagnostics(e, message)
+	host := ui.Column(c).FillWidth()
+	pendingToast := ui.Local(host, "copy-diag-toast", func() *toastSpec { return nil })
+	if *pendingToast != nil {
+		spec := **pendingToast
+		*pendingToast = nil
+		timeout := spec.Duration
+		if timeout == 0 {
+			timeout = statusToastDuration(spec.Title)
+		}
+		c.AddToast(ui.Toast{
+			ID:      spec.ID,
+			Title:   spec.Title,
+			Timeout: timeout,
+			Data: toastRenderData{
+				Kind:      spec.Kind,
+				Phase:     1,
+				CreatedAt: time.Now(),
+				Duration:  timeout,
+			},
+		})
+	}
+	owner := activeFrameViewState()
+	host.Children(func() {
+		noticeBanner(c, noticeBannerOptions{
+			Kind:    stateDanger,
+			Icon:    remixicon.CircleAlert,
+			Title:   title,
+			Message: message,
+			Actions: func() {
+				if diagText != "" {
+					copyLabel := tr(c, "common.error.copy_diagnostics")
+					if outlineIconButton(c, remixicon.Copy, copyLabel).Clicked() {
+						if owner != nil && owner.preview != nil {
+							owner.enqueueStatusToast(tr(c, "common.error.diagnostics_copied_preview"))
+						} else {
+							c.WriteClipboardThen(diagText, func(err error) {
+								if owner != nil {
+									if err != nil {
+										owner.enqueueErrorToast(l10n.TR("common.error.diagnostics_copy_failed"))
+										return
+									}
+									owner.enqueueStatusToast(l10n.TR("common.error.diagnostics_copied"))
+									return
+								}
+								if err != nil {
+									*pendingToast = &toastSpec{
+										ID:       "studio-error-toast",
+										Kind:     toastKindDanger,
+										Title:    l10n.TR("common.error.diagnostics_copy_failed"),
+										Duration: 5 * time.Second,
+									}
+									return
+								}
+								copiedTitle := l10n.TR("common.error.diagnostics_copied")
+								*pendingToast = &toastSpec{
+									ID:       "studio-status-toast",
+									Kind:     toastKindStatus,
+									Title:    copiedTitle,
+									Duration: statusToastDuration(copiedTitle),
+								}
+							})
+						}
 					}
-					restDetails[k] = v
 				}
-			}
-			if e.Code != "" || len(e.Limitations) > 0 || len(restDetails) > 0 {
-				componentFoldKeyed(c, "error-details-"+e.Code, tr(c, "common.error.details"), func() {
-					if e.Code != "" {
-						ui.Text(c, trf(c, "common.error.code", "code", e.Code)).TextColor(scale.Fg)
+				if actions != nil {
+					actions()
+				}
+			},
+			Details: func() {
+				t := tokens(c)
+				scale := stateScale(c, stateDanger)
+				for _, msg := range extraLines {
+					ui.Text(c, msg).TextColor(scale.Fg)
+				}
+				if detailText != "" {
+					ui.Column(c).FillWidth().Padding(t.Density.Tight, t.Density.Row).Radius(t.Radius.Control).
+						Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).Children(func() {
+						ui.Text(c, detailText).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Selectable()
+					})
+				}
+				if logTailText != "" {
+					ui.Column(c).FillWidth().Gap(t.Density.Hairline).Padding(t.Density.Tight, t.Density.Row).Radius(t.Radius.Control).
+						Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).Children(func() {
+						ui.Text(c, tr(c, "services.exited.log_tail")).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgSecondary)
+						ui.Text(c, logTailText).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Selectable()
+					})
+				}
+				var restDetails map[string]any
+				if len(e.Details) > 0 {
+					restDetails = make(map[string]any, len(e.Details))
+					for k, v := range e.Details {
+						if k == "detail" || k == "log_tail" || k == internalErrorScopeKey {
+							continue
+						}
+						restDetails[k] = v
 					}
-					if len(e.Limitations) > 0 {
-						ui.Text(c, trf(c, "common.error.limitations", "items", strings.Join(e.Limitations, tr(c, "common.list_separator")))).TextColor(scale.Fg)
-					}
-					if len(restDetails) > 0 {
-						kvview(c, "kv-error-details", restDetails)
-					}
-				})
-			}
-		},
+				}
+				if e.Code != "" || len(e.Limitations) > 0 || len(restDetails) > 0 {
+					componentFoldKeyed(c, "error-details-"+e.Code, tr(c, "common.error.details"), func() {
+						if e.Code != "" {
+							ui.Text(c, trf(c, "common.error.code", "code", e.Code)).TextColor(scale.Fg)
+						}
+						if len(e.Limitations) > 0 {
+							ui.Text(c, trf(c, "common.error.limitations", "items", strings.Join(e.Limitations, tr(c, "common.list_separator")))).TextColor(scale.Fg)
+						}
+						if len(restDetails) > 0 {
+							kvview(c, "kv-error-details", restDetails)
+						}
+					})
+				}
+			},
+		})
 	})
 }
 

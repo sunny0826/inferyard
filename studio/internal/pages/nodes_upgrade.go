@@ -108,14 +108,63 @@ func (s *viewState) upgradeRemoteNode(node core.NodeSnapshot) {
 }
 
 func nodeUpgradeError(e *core.ApiError) *core.ApiError {
+	if e == nil {
+		return nil
+	}
+	if e.Code == "conflict" {
+		if reason := strings.TrimSpace(stringDetail(e.Details, "reason")); reason != "" {
+			if key, ok := nodeUpgradeErrorKeys[reason]; ok {
+				out := *e
+				out.Code = reason
+				out.Message = l10n.TRf(key, "version", strings.TrimPrefix(core.Version, "v"))
+				details := make(map[string]any, len(e.Details)+1)
+				for k, v := range e.Details {
+					details[k] = v
+				}
+				details[internalErrorScopeKey] = "node_upgrade"
+				out.Details = details
+				return &out
+			}
+			if label := conflictReasonLabel(reason); label != "" {
+				out := *e
+				out.Message = label
+				return &out
+			}
+		}
+	}
 	key, ok := nodeUpgradeErrorKeys[e.Code]
 	if !ok {
+		if msg, known := humanKnown(e.Code); known && e.Message != "" && e.Message != msg {
+			out := *e
+			if strings.TrimSpace(stringDetail(e.Details, "detail")) == "" && !isBoilerplateErrorMessage(e.Code, e.Message, e.Details) {
+				details := make(map[string]any, len(e.Details)+1)
+				for k, v := range e.Details {
+					details[k] = v
+				}
+				details["detail"] = strings.TrimSpace(e.Message)
+				out.Details = details
+			}
+			out.Message = msg
+			return &out
+		}
 		return e
 	}
 	out := *e
-	out.Message = l10n.TRf(key, "version", strings.TrimPrefix(core.Version, "v"))
-	if e.Code == "cli_upgrade_failed" && e.Message != "" {
-		out.Message = l10n.TRf("nodes.lib.dl_error_detail", "reason", out.Message, "detail", e.Message)
+	reason := l10n.TRf(key, "version", strings.TrimPrefix(core.Version, "v"))
+	out.Message = reason
+	detail := strings.TrimSpace(e.Message)
+	hasDistinct := e.Code == "cli_upgrade_failed" && detail != "" && !isBoilerplateErrorMessage(e.Code, detail, e.Details)
+	if hasDistinct {
+		out.Message = l10n.TRf("nodes.lib.dl_error_detail", "reason", reason, "detail", detail)
 	}
+	details := make(map[string]any, len(e.Details)+2)
+	for k, v := range e.Details {
+		details[k] = v
+	}
+	details[internalErrorScopeKey] = "node_upgrade"
+	if hasDistinct && strings.TrimSpace(stringDetail(details, "detail")) == "" {
+		details["detail"] = detail
+	}
+	out.Details = details
 	return &out
 }

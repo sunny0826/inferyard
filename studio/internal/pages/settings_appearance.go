@@ -314,12 +314,13 @@ func (s *viewState) changeThemeMode(mode string) {
 	s.themeWorkerRunning = true
 	s.themeMu.Unlock()
 
+	originPage := s.selected
 	if startWorker {
-		go s.runThemePersistWorker(update)
+		go s.runThemePersistWorker(update, originPage)
 	}
 }
 
-func (s *viewState) runThemePersistWorker(update func(map[string]json.RawMessage) (core.SettingsResponse, *core.ApiError)) {
+func (s *viewState) runThemePersistWorker(update func(map[string]json.RawMessage) (core.SettingsResponse, *core.ApiError), originPage string) {
 	var lastSaved *core.SettingsResponse
 	for {
 		s.themeMu.Lock()
@@ -349,13 +350,13 @@ func (s *viewState) runThemePersistWorker(update func(map[string]json.RawMessage
 		s.themeMu.Unlock()
 
 		if latest {
-			s.runOnUI(func() { s.finishThemePersist(seq, lastSaved, value, apiErr) })
+			s.runOnUI(func() { s.finishThemePersist(originPage, seq, lastSaved, value, apiErr) })
 			return
 		}
 	}
 }
 
-func (s *viewState) finishThemePersist(seq uint64, lastSaved *core.SettingsResponse, value core.SettingsResponse, apiErr *core.ApiError) {
+func (s *viewState) finishThemePersist(originPage string, seq uint64, lastSaved *core.SettingsResponse, value core.SettingsResponse, apiErr *core.ApiError) {
 	if lastSaved != nil {
 		s.settings.Settings.Theme = lastSaved.Settings.Theme
 		s.settings.Effective.Theme = themeFromSettings(*lastSaved)
@@ -369,7 +370,7 @@ func (s *viewState) finishThemePersist(seq uint64, lastSaved *core.SettingsRespo
 		s.themeMode = themeFromSettings(s.settings)
 		s.syncNativeThemeIfNeeded()
 		s.failure = apiErr
-		s.failurePage = s.selected
+		s.failurePage = originPage
 		return
 	}
 	s.themeMode = themeFromSettings(value)

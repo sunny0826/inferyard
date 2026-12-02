@@ -96,6 +96,7 @@ var knownErrorKeys = map[string]string{
 	"engine_check_error":                                   "err.engine_check_error",
 	"engine_check_invalid_response":                        "err.engine_check_invalid_response",
 	"invalid_library_manifest":                             "err.invalid_library_manifest",
+	"unsupported_engine_build":                             "err.unsupported_engine_build",
 	"unsupported_engine_build_requires_adapter_validation": "err.unsupported_engine_build",
 	"unsupported_runtime_profile":                          "err.unsupported_runtime_profile",
 	"runtime_receipt_invalid":                              "err.runtime_receipt_invalid",
@@ -106,9 +107,11 @@ var knownErrorKeys = map[string]string{
 	"package_resource_invalid":                             "err.package_resource_invalid",
 	"io_error":                                             "err.io_error",
 	"invalid_input":                                        "err.invalid_input",
+	"invalid_params":                                       "err.invalid_params",
 	"candidate_mismatch":                                   "err.candidate_mismatch",
 	"engine_exited":                                        "err.engine_exited",
 	"engine_start_timeout":                                 "err.engine_start_timeout",
+	"startup_timeout":                                      "err.engine_start_timeout",
 	"engine_start_failed":                                  "err.engine_start_failed",
 	"engine_port_in_use":                                   "err.engine_port_in_use",
 	"service_discovery_invalid_response":                   "err.service_discovery_invalid_response",
@@ -130,10 +133,75 @@ var knownErrorKeys = map[string]string{
 	"health_timeout":                                       "err.health_timeout",
 	"health_unreachable":                                   "err.health_unreachable",
 	"startup_arguments_mismatch":                           "err.startup_arguments_mismatch",
+	"service_properties_mismatch":                          "err.service_properties_mismatch",
 	"service_process_unavailable":                          "err.service_process_unavailable",
 	"binding_progress_changed":                             "err.binding_progress_changed",
 	"report_unreadable":                                    "err.report_unreadable",
+	"report_export_failed":                                 "err.report_export_failed",
 	"unsupported_report_format":                            "err.unsupported_report_format",
+	"model_context_unsupported":                            "err.model_context_unsupported",
+	"initial_service_not_idle":                             "err.initial_service_not_idle",
+	"service_not_idle":                                     "err.service_not_idle",
+	"protocol_probe_failed":                                "err.protocol_probe_failed",
+	"warmup_failed":                                        "err.warmup_failed",
+	"service_stop_unconfirmed":                             "err.service_stop_unconfirmed",
+	"preflight_blocked":                                    "err.preflight_blocked",
+	"evidence_error":                                       "err.evidence_error",
+	"tool_internal_error":                                  "err.tool_internal_error",
+	"sampler_failed":                                       "err.sampler_failed",
+	"adapter_cleanup_failed":                               "err.adapter_cleanup_failed",
+	"verify_requires_artifact_directory":                   "err.verify_requires_artifact_directory",
+	"invalid_verify_artifact":                              "err.invalid_verify_artifact",
+	"unreadable_verify_artifact":                           "err.unreadable_verify_artifact",
+	"conflicting_verify_artifacts":                         "err.conflicting_verify_artifacts",
+	"context_budget_exceeded":                              "err.context_budget_exceeded",
+	"experiment_wall_budget_exhausted":                     "err.experiment_wall_budget_exhausted",
+	"operation_failed":                                     "err.operation_failed",
+	"unauthorized":                                         "err.unauthorized",
+	"host_key_changed":                                     "err.host_key_changed",
+	"tunnel_port_exhausted":                                "err.tunnel_port_exhausted",
+	"task_record_write_failed":                             "err.task_record_write_failed",
+	"output_root_outside_workspace":                        "err.output_root_outside_workspace",
+	"run_identity_mismatch":                                "err.run_identity_mismatch",
+	"cli_forced_or_unfinished_exit":                        "err.cli_forced_or_unfinished_exit",
+	"batch_not_created":                                    "err.batch_not_created",
+	"context_speed_invalid_response":                       "err.context_speed_invalid_response",
+	"batch_identity_mismatch":                              "err.batch_identity_mismatch",
+	"plan_identity_mismatch":                               "err.plan_identity_mismatch",
+	"trial_identity_mismatch":                              "err.trial_identity_mismatch",
+	"context_speed_unreadable":                             "err.context_speed_unreadable",
+	"model_unavailable":                                    "err.model_unavailable",
+	"engine_init_invalid_response":                         "err.engine_init_invalid_response",
+	"context_speed_report_forbidden":                       "err.context_speed_report_forbidden",
+	"node_upgrade_timeout":                                 "err.node_upgrade_timeout",
+	"node_upgrade_version_mismatch":                        "err.node_upgrade_version_mismatch",
+	"plan_invalid":                                         "err.plan_invalid",
+	"plan_unreadable":                                      "err.plan_unreadable",
+	"task_history_unreadable":                              "err.task_history_unreadable",
+	"task_interrupted":                                     "err.task_interrupted",
+	"task_record_invalid":                                  "err.task_record_invalid",
+	"invalid_or_unreadable_gguf":                           "err.invalid_or_unreadable_gguf",
+	"invalid_or_unreadable_ninfer":                         "err.invalid_or_unreadable_ninfer",
+	"serve_family_unsupported":                             "err.serve_family_unsupported",
+	"service_identity_changed":                             "err.service_identity_changed",
+	"serialization_mismatch":                               "err.serialization_mismatch",
+	"method_not_found":                                     "err.method_not_found",
+	"upgrade_in_progress":                                  "err.upgrade_in_progress",
+	"matrix_already_running":                               "err.matrix_already_running",
+	"matrix_plan_mismatch":                                 "err.matrix_plan_mismatch",
+	"output_not_empty":                                     "err.output_not_empty",
+	"too_many_trials":                                      "err.too_many_trials",
+	"version_mismatch":                                     "err.version_mismatch",
+	"host_lock_unavailable":                                "err.host_lock_unavailable",
+	"host_lock_dirty":                                      "err.host_lock_dirty",
+	"residual_process":                                     "err.residual_process",
+	"available_ram_below_threshold":                        "err.available_ram_below_threshold",
+	"vram_unobservable":                                    "err.vram_unobservable",
+	"free_vram_below_threshold":                            "err.free_vram_below_threshold",
+	"unsupported_format":                                   "err.unsupported_report_format",
+	"node_offline":                                         "core.err.node_offline",
+	"node_platform_unknown":                                "core.err.node_platform_unknown",
+	"remote_rpc_failed":                                    "core.err.remote_rpc_failed",
 	"cli_error":                                            "err.cli_error",
 	"invalid_request":                                      "err.invalid_request",
 	"not_found":                                            "err.not_found",
@@ -151,13 +219,7 @@ func human(code string) string {
 }
 
 func humanKnown(code string) (string, bool) {
-	if msg, ok := humanLocalEngineCode(code); ok {
-		return msg, true
-	}
-	if key, ok := knownErrorKeys[code]; ok {
-		return l10n.TR(key), true
-	}
-	return "", false
+	return humanKnownFor("", code)
 }
 
 func (s *viewState) guideWork(fn func() (string, *core.ApiError)) {
@@ -172,9 +234,16 @@ func (s *viewState) guideWorkAs(action string, fn func() (string, *core.ApiError
 		message, e := fn()
 		if e != nil {
 			mapped := *e
-			if mapped.Message == "" || mapped.Message == e.Code {
-				mapped.Message = human(e.Code)
+			headline, matched := resolveErrorHeadline(e)
+			if matched && strings.TrimSpace(stringDetail(e.Details, "detail")) == "" && !isBoilerplateErrorMessage(e.Code, e.Message, e.Details) {
+				details := make(map[string]any, len(e.Details)+1)
+				for k, v := range e.Details {
+					details[k] = v
+				}
+				details["detail"] = strings.TrimSpace(e.Message)
+				mapped.Details = details
 			}
+			mapped.Message = headline
 			return "", &mapped
 		}
 		return message, nil
@@ -258,19 +327,15 @@ func (s *viewState) cliUpgradeErrorMessage(c *ui.Context, e *core.ApiError) stri
 	if e.Code == "cli_upgrade_failed" {
 		return tr(c, "err.cli_upgrade_failed")
 	}
-	detail := strings.TrimSpace(e.Message)
-	if detail == "" {
-		detail = human(e.Code)
-	}
+	detail := resolveErrorHeadlineText(e)
 	return trf(c, "onboarding.cli.auto_upgrade_failed", "error", detail)
 }
 
 func (s *viewState) cliUpgradeBanner(c *ui.Context) {
 	if s.cliUpgradeErrorVisible() {
-		bannerErr := *s.cliUpgrade.Error
-		bannerErr.Message = s.cliUpgradeErrorMessage(c, s.cliUpgrade.Error)
+		headline := s.cliUpgradeErrorMessage(c, s.cliUpgrade.Error)
 		ui.Column(c.Key("cli-upgrade-error-banner")).FillWidth().Children(func() {
-			errorRecoveryBanner(c, &bannerErr, func() {
+			errorRecoveryBannerWithHeadline(c, "", headline, s.cliUpgrade.Error, func() {
 				upgrading := s.actionBusy("upgrade-cli") || s.cliAutoUpgradeActive()
 				if primaryActionButton(c, tr(c, "dashboard.feedback.retry"), upgrading).Disabled(s.busy || upgrading).Clicked() {
 					s.upgradeCLI()

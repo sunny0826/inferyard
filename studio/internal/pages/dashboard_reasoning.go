@@ -100,12 +100,13 @@ func (s *viewState) changeReasoningMode(mode string) {
 	s.reasoningModeWorkerRunning = true
 	s.reasoningModeMu.Unlock()
 
+	originPage := s.selected
 	if startWorker {
-		go s.runReasoningModePersistWorker()
+		go s.runReasoningModePersistWorker(originPage)
 	}
 }
 
-func (s *viewState) runReasoningModePersistWorker() {
+func (s *viewState) runReasoningModePersistWorker(originPage string) {
 	for {
 		s.reasoningModeMu.Lock()
 		mode := s.reasoningModeWanted
@@ -134,7 +135,7 @@ func (s *viewState) runReasoningModePersistWorker() {
 				s.reasoningModeSaving = false
 				if apiErr != nil {
 					s.failure = apiErr
-					s.failurePage = s.selected
+					s.failurePage = originPage
 					return
 				}
 				resolved := reasoningModeFromSettings(value)

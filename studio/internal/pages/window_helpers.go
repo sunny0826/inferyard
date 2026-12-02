@@ -1,12 +1,36 @@
 package pages
 
 import (
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/shells/sidebar"
 	"inferyard/studio/internal/l10n"
 )
+
+var (
+	frameViewMu    sync.RWMutex
+	frameViewOwner *viewState
+)
+
+func activeFrameViewState() *viewState {
+	frameViewMu.RLock()
+	defer frameViewMu.RUnlock()
+	return frameViewOwner
+}
+
+func (s *viewState) bindFrameViewState() func() {
+	frameViewMu.Lock()
+	prev := frameViewOwner
+	frameViewOwner = s
+	frameViewMu.Unlock()
+	return func() {
+		frameViewMu.Lock()
+		frameViewOwner = prev
+		frameViewMu.Unlock()
+	}
+}
 
 func (s *viewState) loadingView(c *ui.Context) {
 	if s.failure != nil || s.refreshFailure != "" {
@@ -123,6 +147,7 @@ func (s *viewState) openLocalEngineWizard(family string) {
 }
 
 func (s *viewState) contentView(c *ui.Context) {
+	defer s.bindFrameViewState()()
 	page := canonicalPageID(s.selected)
 	if page != "reports" && s.openedReport != nil && s.openedReport.svgStage != nil {
 		s.openedReport.releaseSVGStage()

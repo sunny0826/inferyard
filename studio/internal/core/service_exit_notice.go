@@ -12,6 +12,8 @@ const (
 	exitNoticeLogTailLines = 12
 	// ExitHintOOM is the structured reason code indicating a likely out-of-memory exit.
 	ExitHintOOM = "oom"
+	// ExitHintPortInUse indicates the service exited because its listen port was already bound.
+	ExitHintPortInUse = "port_in_use"
 )
 
 // ServiceExitNotice records an unexpected standalone service exit for UI presentation.
@@ -84,22 +86,65 @@ func readExitNoticeLogAndHint(logPath string, maxLines int) ([]string, string) {
 	return summarizeLogTailLines(rawTail, maxLines), hint
 }
 
+func containsASCIIWord(lower, word string) bool {
+	for idx := strings.Index(lower, word); idx >= 0; {
+		beforeOK := idx == 0 || (lower[idx-1] < 'a' || lower[idx-1] > 'z')
+		end := idx + len(word)
+		afterOK := end == len(lower) || (lower[end] < 'a' || lower[end] > 'z')
+		if beforeOK && afterOK {
+			return true
+		}
+		next := strings.Index(lower[idx+1:], word)
+		if next < 0 {
+			break
+		}
+		idx += 1 + next
+	}
+	return false
+}
+
+func isOOMLogLine(lower string) bool {
+	switch {
+	case strings.Contains(lower, "out of memory"),
+		strings.Contains(lower, "outofmemory"),
+		containsASCIIWord(lower, "oom"),
+		strings.Contains(lower, "sigkill"),
+		strings.Contains(lower, "cudamalloc"),
+		strings.Contains(lower, "cudaerrormemoryallocation"),
+		strings.Contains(lower, "failed to allocate"),
+		strings.Contains(lower, "can't allocate"),
+		strings.Contains(lower, "cannot allocate"),
+		strings.Contains(lower, "insufficient memory"),
+		strings.Contains(lower, "vk_error_out_of_device_memory"):
+		return true
+	case strings.Contains(lower, "metal") &&
+		strings.Contains(lower, "failed") &&
+		(strings.Contains(lower, "buffer") || strings.Contains(lower, "alloc") || strings.Contains(lower, "memory")):
+		return true
+	case strings.Contains(lower, "metal") &&
+		strings.Contains(lower, "attempting to allocate") &&
+		strings.Contains(lower, "maximum allowed"):
+		return true
+	}
+	return false
+}
+
+func isPortInUseLogLine(lower string) bool {
+	return strings.Contains(lower, "address already in use") ||
+		strings.Contains(lower, "only one usage of each socket address") ||
+		containsASCIIWord(lower, "eaddrinuse") ||
+		containsASCIIWord(lower, "wsaeaddrinuse")
+}
+
 func detectServiceExitHint(lines []string) string {
 	for _, line := range lines {
-		lower := strings.ToLower(line)
-		switch {
-		case strings.Contains(lower, "out of memory"),
-			strings.Contains(lower, "oom"),
-			strings.Contains(lower, "sigkill"),
-			strings.Contains(lower, "cudamalloc"),
-			strings.Contains(lower, "failed to allocate"),
-			strings.Contains(lower, "cannot allocate memory"),
-			strings.Contains(lower, "insufficient memory"),
-			strings.Contains(lower, "vk_error_out_of_device_memory"):
+		if isOOMLogLine(strings.ToLower(line)) {
 			return ExitHintOOM
-		case strings.Contains(lower, "metal") &&
-			(strings.Contains(lower, "memory") || strings.Contains(lower, "alloc") || strings.Contains(lower, "buffer")):
-			return ExitHintOOM
+		}
+	}
+	for _, line := range lines {
+		if isPortInUseLogLine(strings.ToLower(line)) {
+			return ExitHintPortInUse
 		}
 	}
 	return ""

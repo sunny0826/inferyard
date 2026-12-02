@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/knownhosts"
 )
 
 type sshConnectResult struct {
@@ -186,5 +187,51 @@ func TestProxyJumpDoesNotReceiveTargetPassword(t *testing.T) {
 	server.mu.Unlock()
 	if len(attempts) != 0 {
 		t.Fatalf("jump received target password attempts: %q", attempts)
+	}
+}
+
+func TestSSHHostKeyChangedReturnsErrHostKeyChanged(t *testing.T) {
+	t.Setenv("SSH_AUTH_SOCK", "")
+	server := startMockSSHServer(t)
+	h := startTestHub(t)
+	knownHostsPath := filepath.Join(t.TempDir(), "known_hosts")
+	h.hub.cfg.KnownHostsPath = knownHostsPath
+
+	otherPub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sshPub, err := ssh.NewPublicKey(otherPub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := listenerPort(server.addr())
+	line := knownhosts.Line([]string{sshAddress("127.0.0.1", port)}, sshPub)
+	if err := os.WriteFile(knownHostsPath, []byte(line+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	command := fmt.Sprintf("ssh -p %d root@127.0.0.1", port)
+	_, err = h.hub.ConnectSSH(context.Background(), SSHConnectRequest{Command: command, Password: "secret"})
+	if !errors.Is(err, ErrHostKeyChanged) {
+		t.Fatalf("ConnectSSH error = %v, want errors.Is(_, ErrHostKeyChanged)", err)
+	}
+}
+
+func TestSSHHandshakeAuthFailureReturnsErrUnauthorized(t *testing.T) {
+	t.Setenv("SSH_AUTH_SOCK", "")
+	server := startMockSSHServer(t)
+	server.config.PasswordCallback = func(_ ssh.ConnMetadata, _ []byte) (*ssh.Permissions, error) {
+		return nil, fmt.Errorf("invalid credentials")
+	}
+	server.config.PublicKeyCallback = func(_ ssh.ConnMetadata, _ ssh.PublicKey) (*ssh.Permissions, error) {
+		return nil, fmt.Errorf("rejected key")
+	}
+	h := startTestHub(t)
+	h.hub.cfg.KnownHostsPath = filepath.Join(t.TempDir(), "known_hosts")
+	command := fmt.Sprintf("ssh -p %d root@127.0.0.1", listenerPort(server.addr()))
+	_, err := connectWithHostKeyDecision(t, h, command, HostKeyTrustOnce)
+	if !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("ConnectSSH auth failure error = %v, want errors.Is(_, ErrUnauthorized)", err)
 	}
 }

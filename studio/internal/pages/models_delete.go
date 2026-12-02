@@ -183,6 +183,7 @@ func (s *viewState) openDeleteConfirm(pending *pendingAssetDelete, kind, name, p
 		kind:       kind,
 		name:       name,
 	}
+	originPage := s.selected
 	svc := s.service
 	go func() {
 		info, err := svc.InspectDeleteAsset(kind, name)
@@ -193,7 +194,7 @@ func (s *viewState) openDeleteConfirm(pending *pendingAssetDelete, kind, name, p
 			pending.inspecting = false
 			if err != nil {
 				*pending = pendingAssetDelete{seq: seq}
-				s.submissionFailed(err)
+				s.submissionFailedOnPage(originPage, err)
 				return
 			}
 			applyDeleteInfo(&next, info)

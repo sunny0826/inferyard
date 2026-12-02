@@ -92,7 +92,7 @@ func (s *viewState) copyAboutInfo(c *ui.Context, info core.BuildInfo) {
 	text := formatAboutCopyText(contextLocale(c), info)
 	c.WriteClipboardThen(text, func(err error) {
 		if err != nil {
-			s.enqueueStatusToast(l10n.TR("settings.about.toast.copy_failed"))
+			s.enqueueErrorToast(l10n.TR("settings.about.toast.copy_failed"))
 			return
 		}
 		s.enqueueStatusToast(l10n.TR("settings.about.toast.copied"))

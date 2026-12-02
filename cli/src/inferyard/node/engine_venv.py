@@ -7,6 +7,7 @@ import os
 import subprocess
 from pathlib import Path
 
+from inferyard.node.diagnostics import extract_subprocess_error
 from inferyard.node.engine_ops import find_uv, validate_managed_venv_target
 from inferyard.platforms.engine_scan_meta import read_venv_package_version
 
@@ -74,12 +75,13 @@ def install_managed_venv(
                 check=True,
                 env=env,
                 stdout=subprocess.DEVNULL if progress_stream else None,
-                stderr=subprocess.PIPE if progress_stream else None,
+                stderr=subprocess.PIPE,
                 text=True,
             )
         except subprocess.CalledProcessError as exc:
-            lines = (exc.stderr or "").strip().splitlines()
-            raise RPCError("engine_install_failed", lines[-1] if lines else f"exit {exc.returncode}") from exc
+            raise RPCError(
+                "engine_install_failed", extract_subprocess_error(exc.stderr, exc.returncode)
+            ) from exc
 
     wheels = [str(w) for w in (params.get("wheel_urls") or []) if w]
     pkgs = [str(p) for p in (params.get("packages") or []) if p]

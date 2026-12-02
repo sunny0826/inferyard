@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 
 from inferyard import __version__
 from inferyard.contracts import node_protocol as protocol
+from inferyard.node.diagnostics import sanitize_text
 from inferyard.node.engine_ops import find_uv, managed_delete_unit
 from inferyard.node.engine_venv import install_managed_venv
 from inferyard.node.model_roots import ModelRoots
@@ -155,14 +156,20 @@ class NodeRPC:
         return self.downloads
 
     async def call(self, method: str, params: dict):
+        from inferyard.provisioning.preparation_io import PreparationError
+
         try:
             return await self._call(method, params)
         except RPCError:
             raise
+        except PreparationError as exc:
+            raise RPCError(exc.reason, exc.reason, details=exc.details) from exc
         except (KeyError, TypeError, ValueError) as exc:
-            raise RPCError("invalid_params", str(exc) or "invalid RPC parameters") from exc
+            msg = sanitize_text(str(exc), limit=512, single_line=True)
+            raise RPCError("invalid_params", msg or "invalid RPC parameters") from exc
         except (OSError, RuntimeError) as exc:
-            raise RPCError("operation_failed", str(exc) or type(exc).__name__) from exc
+            msg = sanitize_text(str(exc), limit=512, single_line=True)
+            raise RPCError("operation_failed", msg or type(exc).__name__) from exc
 
     async def _call(self, method: str, params: dict):
         upgrading = self.upgrade_task is not None and not self.upgrade_task.done()
@@ -267,8 +274,6 @@ class NodeRPC:
                 prov_file = Path(report_path) / "provenance.json"
                 if prov_file.is_file():
                     try:
-                        import json
-
                         prov = json.loads(prov_file.read_text(encoding="utf-8"))
                         src_paths = exported.get("remote_run_paths") or []
                         if prov.get("verified_from_raw") and src_paths and all(

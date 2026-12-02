@@ -247,5 +247,44 @@
         "mode": null
       }
     }
+  },
+  {
+    "name": "error_with_stderr_tail",
+    "valid": true,
+    "exit_code": 4,
+    "response": {
+      "command": "engine check",
+      "status": "error",
+      "completeness": "incomplete",
+      "run_id": null,
+      "evidence_dir": null,
+      "limitations": [
+        "engine_version_query_failed"
+      ],
+      "details": {
+        "exit_code": 127,
+        "stderr_tail": "dyld: Library not loaded: @rpath/libllama.dylib"
+      }
+    }
+  },
+  {
+    "name": "error_timeout_null_exit_code",
+    "valid": true,
+    "exit_code": 4,
+    "response": {
+      "command": "engine check",
+      "status": "error",
+      "completeness": "incomplete",
+      "run_id": null,
+      "evidence_dir": null,
+      "limitations": [
+        "engine_version_query_failed"
+      ],
+      "details": {
+        "exit_code": null,
+        "timed_out": true,
+        "stderr_tail": "hung in init"
+      }
+    }
   }
 ]

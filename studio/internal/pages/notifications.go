@@ -125,15 +125,17 @@ func (s *viewState) pushNotification(n studioNotification) {
 }
 
 func (s *viewState) dismissNotificationFromScreen(id string) {
+	s.dismissNotification(id)
+}
+
+func (s *viewState) dismissNotification(id string) {
 	nc := s.notifications()
 	for _, item := range nc.items {
 		if item.ID == id {
 			item.VisibleOnScreen = false
 			item.screenLastTick = time.Time{}
-			if !item.NeedsDecision {
-				item.Read = true
-				item.Handled = true
-			}
+			item.Read = true
+			item.Handled = true
 			break
 		}
 	}
@@ -160,10 +162,8 @@ func (s *viewState) clearScreenNotifications() {
 		if item.VisibleOnScreen {
 			item.VisibleOnScreen = false
 			item.screenLastTick = time.Time{}
-			if !item.NeedsDecision {
-				item.Read = true
-				item.Handled = true
-			}
+			item.Read = true
+			item.Handled = true
 		}
 	}
 	nc.resetStackExpansion()
@@ -175,9 +175,7 @@ func (s *viewState) markAllNotificationsRead() {
 	nc := s.notifications()
 	for _, item := range nc.items {
 		item.Read = true
-		if !item.NeedsDecision {
-			item.Handled = true
-		}
+		item.Handled = true
 		item.VisibleOnScreen = false
 		item.screenLastTick = time.Time{}
 	}
@@ -284,7 +282,7 @@ func (nc *notificationCenter) screenItems() []*studioNotification {
 func (nc *notificationCenter) inboxItems() []*studioNotification {
 	out := []*studioNotification{}
 	for _, item := range nc.items {
-		if !item.Handled || item.NeedsDecision {
+		if !item.Handled {
 			out = append(out, item)
 		}
 	}
@@ -294,7 +292,7 @@ func (nc *notificationCenter) inboxItems() []*studioNotification {
 func (nc *notificationCenter) unreadCount() int {
 	count := 0
 	for _, item := range nc.items {
-		if (!item.Read && !item.Handled) || (item.NeedsDecision && !item.Handled) {
+		if !item.Read && !item.Handled {
 			count++
 		}
 	}

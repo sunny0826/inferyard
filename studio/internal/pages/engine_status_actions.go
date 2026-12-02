@@ -185,7 +185,7 @@ func (s *viewState) openEngineWebUI(c *ui.Context, rawURL string) {
 	}
 	c.OpenURLThen(u, func(err error) {
 		if err != nil {
-			s.enqueueStatusToast(l10n.TR("engine.toast.webui_open_failed"))
+			s.enqueueErrorToast(l10n.TR("engine.toast.webui_open_failed"))
 			return
 		}
 		s.enqueueStatusToast(l10n.TR("engine.toast.webui_opened"))
@@ -203,7 +203,7 @@ func (s *viewState) copyEngineEndpoint(c *ui.Context, rawURL string) {
 	}
 	c.WriteClipboardThen(u, func(err error) {
 		if err != nil {
-			s.enqueueStatusToast(l10n.TR("engine.toast.endpoint_copy_failed"))
+			s.enqueueErrorToast(l10n.TR("engine.toast.endpoint_copy_failed"))
 			return
 		}
 		s.enqueueStatusToast(l10n.TR("engine.toast.endpoint_copied"))

@@ -322,3 +322,39 @@ def test_node_rpc_init_creates_engines_dir_for_first_cli_setup(tmp_path):
     assert engines_dir.is_dir()
     assert new_path(engines_dir / "polystrata") == (engines_dir.resolve() / "polystrata")
 
+
+def test_node_rpc_preserves_preparation_error_code_and_redacts_exception_messages(tmp_path):
+    from inferyard.provisioning.preparation_io import PreparationError
+
+    def raise_prep(_params):
+        raise PreparationError(
+            "model_context_unsupported",
+            details={"requested_context_size": 65536, "max_context_size": 32768},
+        )
+
+    def raise_val(_params):
+        raise ValueError("bad proxy https://bob:secretpw@10.0.0.2:8080\x1b[31m\x07")
+
+    def raise_rt(_params):
+        raise RuntimeError("upstream failed with Bearer sk-topsecret12345678\nline2")
+
+    supervisor = SimpleNamespace(start=raise_prep, list=lambda: [])
+    rpc = NodeRPC(tmp_path / "state", supervisor, None)
+    with pytest.raises(RPCError) as prep_err:
+        asyncio.run(rpc.call("service.start", {}))
+    assert prep_err.value.code == "model_context_unsupported"
+    assert prep_err.value.message == "model_context_unsupported"
+    assert prep_err.value.details == {"requested_context_size": 65536, "max_context_size": 32768}
+
+    supervisor.start = raise_val
+    with pytest.raises(RPCError) as val_err:
+        asyncio.run(rpc.call("service.start", {}))
+    assert val_err.value.code == "invalid_params"
+    assert val_err.value.message == "bad proxy https://***@10.0.0.2:8080"
+
+    supervisor.start = raise_rt
+    with pytest.raises(RPCError) as rt_err:
+        asyncio.run(rpc.call("service.start", {}))
+    assert rt_err.value.code == "operation_failed"
+    assert rt_err.value.message == "upstream failed with Bearer *** line2"
+

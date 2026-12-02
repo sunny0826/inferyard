@@ -173,7 +173,7 @@ func (s *viewState) countDownloads(state string) int {
 func (s *viewState) unresolvedDownloadFailures() int {
 	count := 0
 	for i, task := range s.downloads {
-		if task.State != "failed" || s.downloadResolved(task, i) {
+		if task.State != "failed" || s.isDownloadDismissed(task) || s.downloadResolved(task, i) {
 			continue
 		}
 		count++

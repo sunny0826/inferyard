@@ -4,11 +4,27 @@ import os
 import re
 import stat
 import subprocess
+import unicodedata
 from pathlib import Path
 
+from inferyard.contracts.redaction import redact_sensitive_text
 from inferyard.provisioning.preparation_io import PreparationError, file_record, linked, read_json
 from inferyard.provisioning.runtime_archive import safe_member
 from inferyard.provisioning.runtime_profiles import exact_value, load_profile, output_files
+
+_ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
+
+
+def _sanitize_stderr_tail(raw: str | bytes | None, *, limit: int = 512) -> str:
+    if raw is None:
+        return ""
+    text = raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else str(raw)
+    text = _ANSI_ESCAPE.sub("", text.replace("\r\n", "\n").replace("\r", "\n"))
+    cleaned = "".join(
+        ch for ch in text if ch in ("\n", "\t") or unicodedata.category(ch) != "Cc"
+    )
+    cleaned = redact_sensitive_text(cleaned).strip()
+    return cleaned[-limit:] if len(cleaned) > limit else cleaned
 
 
 def inside_file(root, relative):
@@ -59,10 +75,18 @@ def query_version(engine, pattern, *, timeout=30):
             check=False,
             **({"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}),
         )
-    except subprocess.TimeoutExpired:
-        raise PreparationError("engine_version_query_failed", 4) from None
+    except subprocess.TimeoutExpired as exc:
+        tail = _sanitize_stderr_tail(exc.stderr)
+        details: dict[str, object] = {"exit_code": None, "timed_out": True}
+        if tail:
+            details["stderr_tail"] = tail
+        raise PreparationError("engine_version_query_failed", 4, details=details) from None
     if result.returncode != 0:
-        raise PreparationError("engine_version_query_failed", 4)
+        tail = _sanitize_stderr_tail(result.stderr)
+        details = {"exit_code": result.returncode}
+        if tail:
+            details["stderr_tail"] = tail
+        raise PreparationError("engine_version_query_failed", 4, details=details)
     if not re.search(pattern, result.stdout + result.stderr):
         raise PreparationError("unsupported_engine_build_requires_adapter_validation")
     return {

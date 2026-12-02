@@ -369,15 +369,11 @@ func (s *viewState) saveServicePresetWithName(req core.StandaloneStartRequest, p
 	if err := s.service.SaveNodeServicePreset(s.activeNodeID(), preset); err != nil {
 		var apiErr *core.ApiError
 		if errors.As(err, &apiErr) && apiErr != nil {
-			if apiErr.Message != "" {
-				s.serviceParams.saveError = apiErr.Message
-			} else {
-				s.serviceParams.saveError = human(apiErr.Code)
-			}
+			s.serviceParams.saveError = resolveErrorHeadlineText(apiErr)
 		} else {
 			s.serviceParams.saveError = l10n.TR("services.params.toast.save_failed")
 		}
-		s.enqueueStatusToast(l10n.TR("services.params.toast.save_failed"))
+		s.enqueueErrorToast(l10n.TR("services.params.toast.save_failed"))
 		return false
 	}
 	s.serviceParams.saveError = ""

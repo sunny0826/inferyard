@@ -134,6 +134,9 @@ def execute(request):
             )
         print(f"engine check failed: {exc.reason}", file=sys.stderr)
         return exc.code, CommandResult(
-            request.command, "blocked" if exc.code == 2 else "error", limitations=(exc.reason,)
+            request.command,
+            "blocked" if exc.code == 2 else "error",
+            limitations=(exc.reason,),
+            details=exc.details,
         )
     return 0, CommandResult(request.command, "checked", "complete", details=details)

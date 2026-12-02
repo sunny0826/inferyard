@@ -17,6 +17,7 @@ from inferyard.config.local_engines.inspection import describe as describe_candi
 from inferyard.contracts.compute_backend import backend_from_loaded_config
 from inferyard.contracts.node_protocol import CANCEL_MARKER_FILENAME, EVENT_JOB_PROGRESS
 from inferyard.node import dirty_recovery, service_probe
+from inferyard.node.diagnostics import ServiceStartupError, wait_temp_service_ready
 from inferyard.node.job_live_tail import LiveRunTailer, append_rolling_resources
 from inferyard.node.report_export import export_report, iter_job_run_dirs
 from inferyard.node.run_exclusivity import start_watch as start_exclusivity_watch
@@ -291,16 +292,7 @@ async def run_candidate_job(
                     }
                 )
                 temp_service_id = started["service_id"]
-                while True:
-                    if cancel_marker.exists():
-                        raise asyncio.CancelledError
-                    svc_rec = supervisor.services.get(temp_service_id) or {}
-                    st = svc_rec.get("status")
-                    if st == "running":
-                        break
-                    if st != "starting":
-                        raise RuntimeError(str(svc_rec.get("error") or "engine_start_failed"))
-                    await asyncio.sleep(0.1)
+                await wait_temp_service_ready(supervisor, temp_service_id, cancel_marker)
                 active_ep = supervisor.endpoint(temp_service_id)
             else:
                 active_ep = reused_ep
@@ -476,21 +468,26 @@ async def run_candidate_job(
             "", state="cancelled", status="cancelled", code=130, finished_at=_now_iso()
         )
     except Exception as exc:
-        msg = str(exc) or type(exc).__name__
+        err = (
+            exc.as_error_dict()
+            if isinstance(exc, ServiceStartupError)
+            else {
+                "code": (msg := str(exc) or type(exc).__name__),
+                "message": msg,
+                "limitations": [msg],
+            }
+        )
         await set_stage(
-            "",
-            state="failed",
-            status="failed",
-            code=4,
-            finished_at=_now_iso(),
-            error={"code": msg, "message": msg, "limitations": [msg]},
+            "", state="failed", status="failed", code=4, finished_at=_now_iso(), error=err
         )
     finally:
         stop_watch.set()
         if watch_task is not None:
             await asyncio.gather(watch_task, return_exceptions=True)
         if temp_service_id is not None:
-            try:
-                await supervisor.stop(temp_service_id)
-            except Exception:
-                pass
+            svc_state = (supervisor.services.get(temp_service_id) or {}).get("status")
+            if svc_state not in ("exited", "stopped"):
+                try:
+                    await supervisor.stop(temp_service_id)
+                except Exception:
+                    pass

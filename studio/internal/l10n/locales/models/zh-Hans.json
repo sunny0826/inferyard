@@ -62,6 +62,7 @@
   "models.section.installed_models": "已安装的模型",
   "models.serve.action.cancel": "取消",
   "models.serve.action.confirm_start": "启动模型",
+  "models.serve.action.dismiss_error": "清除错误提示",
   "models.serve.action.go_models": "前往模型库",
   "models.serve.action.retry": "重试",
   "models.serve.action.start": "启动",

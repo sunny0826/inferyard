@@ -1,6 +1,67 @@
-"""Secret redaction for persisted evidence and streamed response chunks."""
+"""Secret redaction for persisted evidence, streamed response chunks, and diagnostic text."""
 
+from collections.abc import Sequence
 import re
+
+_URL_USERINFO = re.compile(r"([A-Za-z][A-Za-z0-9+.-]*://)([^/\s@'\"]+@)")
+_AUTH_HEADER = re.compile(
+    r"(?i)\b(Authorization\s*:\s*(?:(?:Bearer|Basic)\s+)?)([^\s,'\";]+)"
+)
+_BEARER_BASIC = re.compile(r"(?i)\b(Bearer|Basic)(\s+)([^\s,'\";]+)")
+_SECRET_FLAG_NAME = re.compile(
+    r"(?i)^(?:--[A-Za-z0-9_-]*(?:token|key|secret|password|passwd|auth|credential)"
+    r"[A-Za-z0-9_-]*|-hft|-k)$"
+)
+_SECRET_FLAG = re.compile(
+    r"(?i)(?<![\w-])(--[A-Za-z0-9_-]*(?:token|key|secret|password|passwd|auth|credential)"
+    r"[A-Za-z0-9_-]*|-hft|-k)"
+    r"(=|\s+)"
+    r"(?:\"[^\"\n]*\"|'[^'\n]*'|[^\s'\"]+)"
+)
+_TOKEN_PREFIX = re.compile(
+    r"\b(?:sk-[A-Za-z0-9_-]{8,}|hf_[A-Za-z0-9]{8,}|gh[pousr]_[A-Za-z0-9]{8,})\b"
+)
+
+
+def redact_sensitive_text(text: str) -> str:
+    if not text:
+        return ""
+    redacted = _SECRET_FLAG.sub(r"\1\2***", text)
+    redacted = _URL_USERINFO.sub(r"\1***@", redacted)
+    redacted = _AUTH_HEADER.sub(r"\1***", redacted)
+    redacted = _BEARER_BASIC.sub(r"\1\2***", redacted)
+    return _TOKEN_PREFIX.sub("***", redacted)
+
+
+def redact_argv_secrets(text: str, argv: Sequence[str] = ()) -> str:
+    if not text:
+        return ""
+    secrets: set[str] = set()
+    attached_tokens: dict[str, str] = {}
+    for idx, token in enumerate(argv):
+        if token.startswith("-hft") and len(token) > 4 and token[4] != "=":
+            attached_tokens[token] = "-hft***"
+        elif (
+            token.startswith("-k")
+            and not token.startswith("--")
+            and len(token) > 2
+            and token[2] != "="
+        ):
+            attached_tokens[token] = "-k***"
+        elif "=" in token:
+            flag, val = token.split("=", 1)
+            if _SECRET_FLAG_NAME.match(flag) and val:
+                secrets.add(val)
+        elif _SECRET_FLAG_NAME.match(token) and idx + 1 < len(argv):
+            val = argv[idx + 1]
+            if val and not val.startswith("-"):
+                secrets.add(val)
+    redacted = text
+    for raw_tok in sorted(attached_tokens, key=len, reverse=True):
+        redacted = redacted.replace(raw_tok, attached_tokens[raw_tok])
+    for secret in sorted(secrets, key=len, reverse=True):
+        redacted = redacted.replace(secret, "***")
+    return redact_sensitive_text(redacted)
 
 
 def _copy_clean_containers(value):

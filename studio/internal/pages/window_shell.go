@@ -69,7 +69,7 @@ func (s *viewState) activeBackAction(c *ui.Context) (string, func()) {
 		}
 		if s.speed != nil && s.speed.opened != nil {
 			return tr(c, "speed.action.back_history"), func() {
-				s.speed.opened, s.speed.readError, s.speed.reading = nil, "", false
+				s.speed.opened, s.speed.readError, s.speed.readErr, s.speed.reading = nil, "", nil, false
 				s.reportsTab = reportsTabSpeed
 			}
 		}

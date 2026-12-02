@@ -135,7 +135,7 @@ func (s *viewState) downloadsPageView(c *ui.Context) {
 	})
 	s.downloadTaskGuide(c)
 	s.downloadsStarterCard(c)
-	if len(s.downloads) > 0 {
+	if len(s.orderedDownloads()) > 0 {
 		card(c, tr(c, "downloads.section.tasks"), func() { s.downloadsView(c) })
 	}
 	ui.Column(c.Key("downloads-tabs")).FillWidth().Gap(t.Density.Row).Children(func() {
@@ -189,7 +189,9 @@ func (s *viewState) workDownload(fn func() (string, *core.ApiError)) {
 	s.busy = true
 	s.busyAction = ""
 	s.failure = nil
+	s.failurePage = ""
 	s.pendingToast = ""
+	originPage := s.selected
 	go func() {
 		message, e := fn()
 		if s.ctx != nil && s.ctx.Err() != nil {
@@ -203,7 +205,7 @@ func (s *viewState) workDownload(fn func() (string, *core.ApiError)) {
 			if downloads != nil {
 				s.downloads = downloads
 			}
-			s.finishWork(message, e)
+			s.finishWorkOnPage(originPage, message, e)
 		}
 		if s.updateWindow != nil {
 			s.updateWindow(apply)
@@ -284,7 +286,7 @@ func (s *viewState) copyDownloadTextThen(c *ui.Context, label, value string, onC
 	}
 	c.WriteClipboardThen(value, func(err error) {
 		if err != nil {
-			s.enqueueStatusToast(l10n.TRf("downloads.toast.copy_failed", "label", label))
+			s.enqueueErrorToast(l10n.TRf("downloads.toast.copy_failed", "label", label))
 			return
 		}
 		if onCopied != nil {
@@ -304,7 +306,7 @@ func (s *viewState) openDownloadURL(c *ui.Context, label, rawURL string) {
 	}
 	c.OpenURLThen(rawURL, func(err error) {
 		if err != nil {
-			s.enqueueStatusToast(l10n.TR("downloads.toast.open_url_failed"))
+			s.enqueueErrorToast(l10n.TR("downloads.toast.open_url_failed"))
 			return
 		}
 		s.enqueueStatusToast(l10n.TRf("downloads.toast.opened_url", "label", label))

@@ -360,19 +360,17 @@ func (s *Service) runVenvEngineUpgrade(ctx context.Context, d *downloadEntry, en
 	case execErr != nil || out.ExitCode != 0:
 		d.Task.State = "failed"
 		d.Task.Stage = ""
-		msg := strings.TrimSpace(string(out.Stderr))
-		if msg == "" {
-			msg = strings.TrimSpace(string(out.Stdout))
+		rawOut := string(out.Stderr)
+		if strings.TrimSpace(rawOut) == "" {
+			rawOut = string(out.Stdout)
 		}
-		if msg == "" && execErr != nil {
-			msg = execErr.Error()
-		}
-		details := map[string]any{}
-		if msg != "" {
-			if len(msg) > 400 {
-				msg = msg[len(msg)-400:]
+		var details map[string]any
+		if tail := summarizeLogTail(rawOut, 8); tail != "" {
+			details = map[string]any{"log_tail": tail}
+		} else if execErr != nil {
+			if detail := sanitizeErrorDetail(execErr.Error()); detail != "" {
+				details = map[string]any{"detail": detail}
 			}
-			details["output"] = msg
 		}
 		d.Task.Error = &ApiError{
 			Code:    "engine_upgrade_failed",

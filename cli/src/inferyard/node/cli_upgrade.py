@@ -8,6 +8,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from inferyard.node.diagnostics import extract_subprocess_error
 from inferyard.node.engine_ops import find_uv
 from inferyard.provisioning.http_client import (
     resolve_effective_proxy_origin,
@@ -62,8 +63,9 @@ def _run(runner, cmd: list[str], env: dict) -> str:
     try:
         result = runner(cmd, check=True, env=env, capture_output=True, text=True, timeout=900)
     except subprocess.CalledProcessError as exc:
-        lines = (exc.stderr or "").strip().splitlines()
-        raise RPCError("cli_upgrade_failed", lines[-1] if lines else f"exit {exc.returncode}") from exc
+        raise RPCError(
+            "cli_upgrade_failed", extract_subprocess_error(exc.stderr, exc.returncode)
+        ) from exc
     except subprocess.TimeoutExpired as exc:
         raise RPCError("cli_upgrade_failed", "timeout") from exc
     return result.stdout

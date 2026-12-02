@@ -4,12 +4,14 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -60,6 +62,9 @@ func (h *hub) ConnectSSH(ctx context.Context, req SSHConnectRequest) (SSHSession
 		_ = conn.Close()
 		if jumpClient != nil {
 			_ = jumpClient.Close()
+		}
+		if isSSHAuthFailure(err) {
+			return SSHSession{}, fmt.Errorf("SSH handshake: %w (%v)", ErrUnauthorized, err)
 		}
 		return SSHSession{}, fmt.Errorf("SSH handshake: %w", err)
 	}
@@ -157,6 +162,9 @@ func (h *hub) dialSSH(ctx context.Context, parsed ParsedSSHCommand, config *ssh.
 	stop()
 	if err != nil {
 		_ = jumpConn.Close()
+		if isSSHAuthFailure(err) {
+			return nil, nil, fmt.Errorf("SSH jump handshake: %w (%v)", ErrUnauthorized, err)
+		}
 		return nil, nil, err
 	}
 	jumpClient := ssh.NewClient(conn, channels, requests)
@@ -287,6 +295,16 @@ func (s *sshBridgeSession) close() error {
 	})
 	s.wg.Wait()
 	return nil
+}
+
+func isSSHAuthFailure(err error) bool {
+	if err == nil || errors.Is(err, ErrHostKeyRejected) || errors.Is(err, ErrHostKeyChanged) {
+		return false
+	}
+	lower := strings.ToLower(err.Error())
+	return strings.Contains(lower, "unable to authenticate") ||
+		strings.Contains(lower, "no supported methods remain") ||
+		strings.Contains(lower, "permission denied")
 }
 
 func sshNodeID(parsed ParsedSSHCommand) string {

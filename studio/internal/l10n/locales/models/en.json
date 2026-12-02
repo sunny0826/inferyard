@@ -62,6 +62,7 @@
   "models.section.installed_models": "Installed Models",
   "models.serve.action.cancel": "Cancel",
   "models.serve.action.confirm_start": "Start Model",
+  "models.serve.action.dismiss_error": "Dismiss error",
   "models.serve.action.go_models": "Open Library",
   "models.serve.action.retry": "Retry",
   "models.serve.action.start": "Start",

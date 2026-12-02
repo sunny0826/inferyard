@@ -50,6 +50,7 @@ func (s *Service) monitorEngine(e *engineEntry, endpoint string) {
 			return false
 		}
 		timedOut := time.Now().After(deadline) && !s.closing
+		logPath := e.state.LogPath
 		if timedOut {
 			s.stopEngineLocked(e)
 		}
@@ -59,7 +60,15 @@ func (s *Service) monitorEngine(e *engineEntry, endpoint string) {
 		}
 		cancelProbe()
 		s.terminateEngine(e, waitCh)
-		finish("failed", &ApiError{Code: "engine_start_timeout", Message: l10n.TR("core.engine.err.start_timeout")}, false)
+		timeoutErr := &ApiError{Code: "engine_start_timeout", Message: l10n.TR("core.engine.err.start_timeout")}
+		if logPath != "" {
+			if rawTail, tailErr := readLogTailWindow(logPath); tailErr == nil {
+				if tail := summarizeLogTail(rawTail, 8); tail != "" {
+					timeoutErr.Details = map[string]any{"log_tail": tail}
+				}
+			}
+		}
+		finish("failed", timeoutErr, false)
 		return true
 	}
 	for {
@@ -76,7 +85,6 @@ func (s *Service) monitorEngine(e *engineEntry, endpoint string) {
 			cancelProbe()
 			s.mu.Lock()
 			stopping := e.state.State == "stopping"
-			wasHealthy := e.wasHealthy
 			logPath := e.state.LogPath
 			s.mu.Unlock()
 			if stopping {
@@ -94,10 +102,17 @@ func (s *Service) monitorEngine(e *engineEntry, endpoint string) {
 					}
 				}
 				exitErr := &ApiError{Code: "engine_exited", Message: l10n.TR("core.engine.err.exited")}
-				if !wasHealthy && logPath != "" {
+				if logPath != "" {
 					if rawTail, tailErr := readLogTailWindow(logPath); tailErr == nil {
-						if tail := summarizeLogTail(rawTail, 5); tail != "" {
-							exitErr.Details = map[string]any{"log_tail": tail}
+						details := map[string]any{}
+						if tail := summarizeLogTail(rawTail, 8); tail != "" {
+							details["log_tail"] = tail
+						}
+						if hint := detectServiceExitHint(extractCleanTailLines(rawTail, exitNoticeLogTailLines)); hint != "" {
+							details["exit_hint"] = hint
+						}
+						if len(details) > 0 {
+							exitErr.Details = details
 						}
 					}
 				}

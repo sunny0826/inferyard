@@ -372,10 +372,11 @@ func (s *viewState) probeNodes(nodeID string, rescan bool) {
 		return l10n.TRf("nodes.toast.online", "node", name), nil
 	}
 	if s.nodes.scheduleNodeProbeFn != nil {
+		originPage := s.selected
 		s.nodes.scheduleNodeProbeFn(func() {
 			message, err := run()
 			if err != nil {
-				s.failure, s.failurePage = err, s.selected
+				s.failure, s.failurePage = err, originPage
 			} else {
 				s.enqueueStatusToast(message)
 			}

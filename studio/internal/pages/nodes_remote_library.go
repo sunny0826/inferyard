@@ -306,15 +306,20 @@ func remoteDownloadSourceLabel(source string) string {
 }
 
 func remoteDownloadErrorText(e *core.ApiError) string {
-	detail := strings.TrimSpace(e.Message)
-	reason, known := humanKnown(e.Code)
-	if !known {
-		return errorAnnouncement(e)
+	if e == nil {
+		return ""
 	}
-	if detail == "" || detail == e.Code {
-		return reason
+	headline, extraLines, detailText, _ := resolveErrorBannerParts(e)
+	parts := make([]string, 0, 1+len(extraLines))
+	if headline != "" {
+		parts = append(parts, headline)
 	}
-	return l10n.TRf("nodes.lib.dl_error_detail", "reason", reason, "detail", detail)
+	parts = append(parts, extraLines...)
+	reason := strings.Join(parts, " · ")
+	if detailText != "" && detailText != reason {
+		return l10n.TRf("nodes.lib.dl_error_detail", "reason", reason, "detail", detailText)
+	}
+	return reason
 }
 
 func remoteDownloadStageText(dl core.RemoteDownloadTask) string {

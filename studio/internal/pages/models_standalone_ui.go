@@ -2,12 +2,50 @@ package pages
 
 import (
 	"strconv"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/icons/remixicon"
 )
+
+func standaloneSvcErrorSig(svc core.EngineState) string {
+	var errCode, errMsg, errDetail string
+	if svc.Error != nil {
+		errCode = svc.Error.Code
+		errMsg = svc.Error.Message
+		errDetail = stringDetail(svc.Error.Details, "detail") + "|" + stringDetail(svc.Error.Details, "log_tail")
+	}
+	return strings.Join([]string{
+		svc.ServiceID,
+		svc.StartedAt,
+		strconv.FormatInt(svc.StartTicks, 10),
+		strconv.FormatInt(svc.Pid, 10),
+		svc.LogPath,
+		errCode,
+		errMsg,
+		errDetail,
+	}, "|")
+}
+
+func (st *standaloneServeState) dismissSvcError(model string, svc core.EngineState) {
+	if model == "" {
+		return
+	}
+	if st.dismissedSvcErrors == nil {
+		st.dismissedSvcErrors = map[string]string{}
+	}
+	st.dismissedSvcErrors[model] = standaloneSvcErrorSig(svc)
+}
+
+func (st *standaloneServeState) isSvcErrorDismissed(model string, svc core.EngineState) bool {
+	if model == "" || len(st.dismissedSvcErrors) == 0 {
+		return false
+	}
+	sig, ok := st.dismissedSvcErrors[model]
+	return ok && sig == standaloneSvcErrorSig(svc)
+}
 
 func (s *viewState) standaloneDrawer(c *ui.Context) {
 	drawer(c, &s.standalone.drawerOpen, drawerOptions{
@@ -218,13 +256,48 @@ func (s *viewState) renderModelStandaloneSubrow(c *ui.Context, m core.ModelAsset
 			}
 		})
 	case "failed":
-		if logPath == "" {
+		lastErr := s.standalone.lastErrors[m.Name]
+		apiErr := lastErr
+		if apiErr == nil {
+			apiErr = svc.Error
+		}
+		errSummary := ""
+		if apiErr != nil {
+			headline, extraLines := resolveErrorBannerCopy(apiErr)
+			parts := make([]string, 0, 1+len(extraLines))
+			if headline != "" {
+				parts = append(parts, headline)
+			}
+			parts = append(parts, extraLines...)
+			errSummary = strings.Join(parts, " · ")
+		}
+		if errSummary == "" && logPath == "" && lastErr == nil {
 			return
 		}
-		ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-			outlineIconButton(c, remixicon.FileText, tr(c, "engine.action.open_log")).OnClick(func() {
-				s.openEngineCardLog(logPath)
-			})
+		studioTooltipGroup(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight), func() {
+			if errSummary != "" {
+				components.Icon(c, remixicon.CircleAlert).Size(14, 14).Shrink(0).TextColor(stateColor(c, stateDanger)).Role(ui.RoleNone)
+				txtEl := ui.Text(c, errSummary).FontSize(t.Type.Caption).TextColor(stateColor(c, stateDanger)).Grow(1).MinWidth(0).SingleLine()
+				studioTooltipIfTruncated(c, txtEl, errSummary, errSummary, t.Type.Caption, false)
+			} else {
+				ui.Box(c).Grow(1)
+			}
+			if logPath != "" {
+				cardGhostIconButton(c, remixicon.FileText, tr(c, "engine.action.open_log")).
+					Label(tr(c, "engine.action.open_log") + " · " + m.Name).
+					OnClick(func() { s.openEngineCardLog(logPath) })
+			}
+			if apiErr != nil {
+				dismissLabel := tr(c, "models.serve.action.dismiss_error")
+				cardGhostIconButton(c, remixicon.X, dismissLabel).
+					Label(dismissLabel + " · " + m.Name).
+					OnClick(func() {
+						s.standalone.setLastError(m.Name, nil)
+						if svc.State == "failed" {
+							s.standalone.dismissSvcError(m.Name, svc)
+						}
+					})
+			}
 		})
 	}
 }

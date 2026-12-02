@@ -30,35 +30,44 @@ func errorView(c *ui.Context, e *core.ApiError) {
 	errorRecoveryBanner(c, e, nil)
 }
 
+var conflictReasonKeys = map[string]string{
+	"not_resumable":               "common.conflict.not_resumable",
+	"run_active":                  "common.conflict.run_or_engine_active",
+	"engine_active":               "common.conflict.run_or_engine_active",
+	"engine_stopping":             "common.conflict.engine_stopping",
+	"engine_orphaned":             "common.conflict.engine_orphaned",
+	"settings_incomplete":         "common.conflict.settings_incomplete",
+	"output_exists":               "common.conflict.output_exists",
+	"invalid_state":               "common.conflict.invalid_state",
+	"polystrata_setup_active":     "common.conflict.polystrata_setup_active",
+	"update_applying":             "common.conflict.update_applying",
+	"refresh_in_progress":         "common.conflict.refresh_in_progress",
+	"queue_duplicate":             "common.conflict.queue_duplicate",
+	"output_root_outside_results": "common.conflict.output_root_outside_results",
+	"cli_binding_failed":          "common.conflict.cli_binding_failed",
+	"request_rejected":            "common.conflict.request_rejected",
+	"node_upgrade_not_needed":     "common.conflict.node_upgrade_not_needed",
+	"context_speed_preparing":     "common.conflict.context_speed_preparing",
+	"delete_target_changed":       "common.conflict.delete_target_changed",
+	"engine_update_not_available": "common.conflict.engine_update_not_available",
+	"no_orphan_record":            "common.conflict.no_orphan_record",
+	"paths_bound":                 "common.conflict.paths_bound",
+	"preset_exists":               "common.conflict.preset_exists",
+	"workspace_busy":              "err.workspace_busy",
+	"sweep_active":                "sweep.conflict.active",
+	"sweep_services_running":      "sweep.conflict.services_running",
+	"sweep_not_interrupted":       "sweep.conflict.not_interrupted",
+}
+
 func conflictReasonLabel(reason string) string {
-	switch reason {
-	case "not_resumable":
-		return l10n.TR("common.conflict.not_resumable")
-	case "run_active", "engine_active":
-		return l10n.TR("common.conflict.run_or_engine_active")
-	case "engine_stopping":
-		return l10n.TR("common.conflict.engine_stopping")
-	case "engine_orphaned":
-		return l10n.TR("common.conflict.engine_orphaned")
-	case "settings_incomplete":
-		return l10n.TR("common.conflict.settings_incomplete")
-	case "output_exists":
-		return l10n.TR("common.conflict.output_exists")
-	case "invalid_state":
-		return l10n.TR("common.conflict.invalid_state")
-	case "polystrata_setup_active":
-		return l10n.TR("common.conflict.polystrata_setup_active")
-	case "update_applying":
-		return l10n.TR("common.conflict.update_applying")
-	case "sweep_active":
-		return l10n.TR("sweep.conflict.active")
-	case "sweep_services_running":
-		return l10n.TR("sweep.conflict.services_running")
-	case "sweep_not_interrupted":
-		return l10n.TR("sweep.conflict.not_interrupted")
-	default:
-		return ""
+	return conflictReasonLabelFor("", reason)
+}
+
+func conflictReasonLabelFor(locale, reason string) string {
+	if key, ok := conflictReasonKeys[reason]; ok {
+		return l10n.T(locale, key)
 	}
+	return ""
 }
 
 func warningBanner(c *ui.Context, message string) {

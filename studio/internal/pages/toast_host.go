@@ -18,6 +18,8 @@ const (
 	toastKindStatus toastKind = iota
 	toastKindAction
 	toastKindProgress
+	toastKindDanger
+	toastKindWarning
 )
 
 type toastSpec struct {
@@ -78,6 +80,32 @@ func (s *viewState) enqueueStatusToast(title string) {
 		Kind:     toastKindStatus,
 		Title:    title,
 		Duration: statusToastDuration(title),
+	})
+}
+
+func (s *viewState) enqueueErrorToast(title string) {
+	title = strings.TrimSpace(title)
+	if title == "" {
+		return
+	}
+	s.enqueueToast(toastSpec{
+		ID:       "studio-error-toast",
+		Kind:     toastKindDanger,
+		Title:    title,
+		Duration: 5 * time.Second,
+	})
+}
+
+func (s *viewState) enqueueWarningToast(title string) {
+	title = strings.TrimSpace(title)
+	if title == "" {
+		return
+	}
+	s.enqueueToast(toastSpec{
+		ID:       "studio-warning-toast",
+		Kind:     toastKindWarning,
+		Title:    title,
+		Duration: 4500 * time.Millisecond,
 	})
 }
 
@@ -265,6 +293,17 @@ func studioToasts(c *ui.Context) {
 	})
 }
 
+func toastIconColorsAndGlyph(t designTokens, kind toastKind) (bg, fg ui.Color, icon func() *ui.SVG) {
+	switch kind {
+	case toastKindDanger:
+		return t.Color.Danger.SubtleBg, t.Color.Danger.Fg, remixicon.CircleAlert
+	case toastKindWarning:
+		return t.Color.Warning.SubtleBg, t.Color.Warning.Fg, remixicon.TriangleAlert
+	default:
+		return t.Color.Success.SubtleBg, t.Color.Success.Fg, remixicon.Check
+	}
+}
+
 func studioToastIcon(c *ui.Context, host ui.Element, data toastRenderData, paused, reduced bool) {
 	t := tokens(c)
 	iconTransition := ui.ElementTransition{
@@ -300,8 +339,9 @@ func studioToastIcon(c *ui.Context, host ui.Element, data toastRenderData, pause
 				studioCountdownRing(c, host, data, paused, reduced)
 			})
 		default:
-			slot.Background(t.Color.Success.SubtleBg).Children(func() {
-				components.Icon(c, remixicon.Check).Size(14, 14).TextColor(t.Color.Success.Fg).Role(ui.RoleNone)
+			bg, fg, glyph := toastIconColorsAndGlyph(t, data.Kind)
+			slot.Background(bg).Children(func() {
+				components.Icon(c, glyph).Size(14, 14).TextColor(fg).Role(ui.RoleNone)
 			})
 		}
 	})

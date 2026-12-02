@@ -6,6 +6,7 @@ import asyncio
 import json
 import os
 import re
+import shutil
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
@@ -15,11 +16,11 @@ import psutil
 
 from inferyard.contracts.node_protocol import EVENT_SERVICE_EXITED, EVENT_SERVICE_UPDATED
 from inferyard.errors import PreflightError
+from inferyard.node.diagnostics import sanitized_log_lines
 from inferyard.node.service_probe import (
     DEFAULT_MEMORY_INTERVAL, DEFAULT_PROBE_INTERVAL, DEFAULT_READY_TIMEOUT,
     MEMORY_DELTA_THRESHOLD, allocate_port, apply_service_params, display_command,
-    is_port_available,
-    log_lines, log_tail, prepare_service_plan, probe_served_model_once,
+    is_port_available, log_tail, prepare_service_plan, probe_served_model_once,
     sample_process_tree_memory, sanitize_extra_args, terminate_tree, wait_for_service_ready,
 )
 from inferyard.platforms.identity import process_start_ticks
@@ -109,10 +110,7 @@ class ServiceSupervisor:
                 continue
 
     def _mark_exited(self, record: dict) -> None:
-        _set_status(record, "exited")
-        log_path = Path(record.get("log_path") or self.root / record["service_id"] / "engine.log")
-        record.update(crashed=True, finished_at=_timestamp(), log_tail=log_lines(log_path))
-        self._save(record)
+        self._finalize_exited(record.get("service_id"), record)
 
     def _save(self, record: dict) -> None:
         path = self.root / record["service_id"] / "receipt.json"
@@ -216,8 +214,6 @@ class ServiceSupervisor:
                 threads=threads, extra_args=extra_args, port=port, service_dir=service_dir,
             )
         except BaseException:
-            import shutil
-
             if reserved_port is not None:
                 self._reserved_ports.discard(reserved_port)
             shutil.rmtree(service_dir, ignore_errors=True)
@@ -246,8 +242,6 @@ class ServiceSupervisor:
                     raise
                 start_ticks = None
         except BaseException:
-            import shutil
-
             if process is not None and process.returncode is None:
                 try:
                     process.kill()
@@ -287,31 +281,33 @@ class ServiceSupervisor:
         self._reserved_ports.discard(port)
         self.processes[service_id] = process
         if start_ticks is None:
-            record.update(
-                exit_code=await process.wait(),
-                log_tail=log_lines(log_path),
-                crashed=True,
-                finished_at=_timestamp(),
-            )
+            record["exit_code"] = await process.wait()
+            self._finalize_exited(service_id, record)
         else:
             self.monitors[service_id] = asyncio.create_task(self._monitor(service_id))
             self.probes[service_id] = asyncio.create_task(
                 self._probe_and_sample(service_id, timeout_sec)
             )
-        self._save(record)
+            self._save(record)
         await self._event(EVENT_SERVICE_UPDATED if start_ticks is not None else EVENT_SERVICE_EXITED, record)
         return dict(record)
 
-    def _finalize_exited(self, service_id: str, record: dict, *, error: str | None = None) -> None:
+    def _finalize_exited(
+        self, service_id: str | None, record: dict, *, error: str | None = None
+    ) -> None:
+        was_running = record.get("status") == "running"
         _set_status(record, "exited")
         record["crashed"] = True
         if error:
             record["error"] = error
+        elif not record.get("error"):
+            record["error"] = "engine_exited" if was_running else "engine_start_failed"
         record["finished_at"] = _timestamp()
-        proc = self.processes.get(service_id)
+        proc = self.processes.get(service_id or "")
         if proc is not None and proc.returncode is not None:
             record["exit_code"] = proc.returncode
-        record["log_tail"] = log_lines(Path(record["log_path"]))
+        log_path = Path(record.get("log_path") or self.root / record["service_id"] / "engine.log")
+        record["log_tail"] = sanitized_log_lines(log_path)
         self._save(record)
 
     async def _sample_running_loop(self, service_id: str, is_alive_fn) -> None:
@@ -435,17 +431,16 @@ class ServiceSupervisor:
         probe = self.probes.pop(service_id, None)
         if probe is not None and not probe.done():
             probe.cancel()
-        status = "stopped" if record["status"] == "stopping" else "exited"
-        _set_status(record, status)
-        record.update(
-            exit_code=exit_code,
-            log_tail=log_lines(Path(record["log_path"])),
-            crashed=status == "exited",
-            finished_at=_timestamp(),
-        )
-        self._save(record)
-        event = EVENT_SERVICE_EXITED if status == "exited" else EVENT_SERVICE_UPDATED
-        await self._event(event, record)
+        record["exit_code"] = exit_code
+        if record["status"] == "stopping":
+            _set_status(record, "stopped")
+            tail_lines = sanitized_log_lines(Path(record["log_path"]))
+            record.update(log_tail=tail_lines, crashed=False, finished_at=_timestamp())
+            self._save(record)
+            await self._event(EVENT_SERVICE_UPDATED, record)
+            return
+        self._finalize_exited(service_id, record)
+        await self._event(EVENT_SERVICE_EXITED, record)
 
     async def stop(self, service_id: str, *, timeout: float = 5) -> dict:
         record = self._record(service_id)
@@ -478,7 +473,7 @@ class ServiceSupervisor:
         _set_status(record, "stopped")
         record.update(
             exit_code=process.returncode if process is not None else None,
-            log_tail=log_lines(Path(record["log_path"])),
+            log_tail=sanitized_log_lines(Path(record["log_path"])),
             crashed=False,
             finished_at=_timestamp(),
         )

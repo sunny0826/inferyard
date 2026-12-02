@@ -2,7 +2,6 @@ package pages
 
 import (
 	"fmt"
-	"strings"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
@@ -137,6 +136,7 @@ type speedWorkspace struct {
 	current, opened              *speedTask
 	history                      []*speedTask
 	readError                    string
+	readErr                      *core.ApiError
 	table, samples, historyTable pageTableState
 }
 
@@ -452,26 +452,23 @@ func (s *viewState) openSpeed(id string) {
 	apply := func(result *speedTask, e *core.ApiError) {
 		s.speed.reading = false
 		if e != nil {
-			s.speed.readError = e.Message
-			if s.speed.readError == "" {
-				s.speed.readError = e.Code
-			}
-			if len(e.Limitations) > 0 {
-				s.speed.readError += " · " + strings.Join(e.Limitations, l10n.TR("speed.list_sep"))
-			}
+			cp := *e
+			s.speed.readErr = &cp
+			s.speed.readError = formatSpeedErrorText(e)
 			return
 		}
+		s.speed.readErr = nil
 		s.speed.opened = result
 	}
 	if s.win == nil && s.updateWindow == nil {
-		s.speed.opened, s.speed.readError, s.speed.reading = selected, "", false
+		s.speed.opened, s.speed.readError, s.speed.readErr, s.speed.reading = selected, "", nil, false
 		result, e := readSpeedFlow(s.ctx, s.service, selected)
 		apply(result, e)
 		return
 	}
 	s.speed.readSeq++
 	seq := s.speed.readSeq
-	s.speed.opened, s.speed.readError, s.speed.reading = selected, "", true
+	s.speed.opened, s.speed.readError, s.speed.readErr, s.speed.reading = selected, "", nil, true
 	ctx, svc := s.ctx, s.service
 	go func() {
 		result, e := readSpeedFlow(ctx, svc, selected)

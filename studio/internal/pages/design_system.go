@@ -276,15 +276,16 @@ func progressBar(c *ui.Context, value float64, label string) ui.Element {
 }
 
 func errorAnnouncement(e *core.ApiError) string {
-	if e.Message != "" {
-		return e.Message
-	}
-	return human(e.Code)
+	return resolveErrorHeadlineText(e)
 }
 
 func (s *viewState) submissionFailed(e *core.ApiError) {
+	s.submissionFailedOnPage(s.selected, e)
+}
+
+func (s *viewState) submissionFailedOnPage(originPage string, e *core.ApiError) {
 	s.failure = e
-	s.failurePage = s.selected
+	s.failurePage = originPage
 	delete(s.announcedErrors, errorAnnouncement(e))
 }
 

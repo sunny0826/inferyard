@@ -89,13 +89,7 @@ func speedFromTask(t core.RunTask) *speedTask {
 	}
 	r.startedAt = emptyText(t.StartedAt)
 	if t.Error != nil {
-		r.reason = t.Error.Message
-		if r.reason == "" {
-			r.reason = t.Error.Code
-		}
-		if len(t.Error.Limitations) > 0 {
-			r.reason += " · " + strings.Join(t.Error.Limitations, l10n.TR("speed.list_sep"))
-		}
+		r.reason = formatSpeedErrorText(t.Error)
 	}
 	return r
 }

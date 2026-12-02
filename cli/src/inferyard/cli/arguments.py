@@ -34,7 +34,9 @@ from inferyard.contracts.schemas import schemas_for
 
 
 class ArgumentError(ValueError):
-    pass
+    def __init__(self, message: str, *, detail: str | None = None):
+        super().__init__(message)
+        self.detail = detail
 
 
 class Parser(argparse.ArgumentParser):
@@ -43,7 +45,7 @@ class Parser(argparse.ArgumentParser):
         super().__init__(*args, **kwargs)
 
     def error(self, message):
-        raise ArgumentError("invalid CLI arguments; use --help")
+        raise ArgumentError("invalid CLI arguments; use --help", detail=message)
 
 
 def parser() -> Parser:

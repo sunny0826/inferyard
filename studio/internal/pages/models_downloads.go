@@ -8,12 +8,12 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/icons/remixicon"
 	"inferyard/studio/internal/l10n"
 )
 
@@ -34,9 +34,12 @@ func (s *viewState) orderedDownloads() []core.DownloadTask {
 		task     core.DownloadTask
 		priority int
 	}
-	ranked := make([]rankedTask, len(s.downloads))
+	ranked := make([]rankedTask, 0, len(s.downloads))
 	for i, task := range s.downloads {
-		ranked[i] = rankedTask{task: task, priority: s.downloadDisplayPriority(task, i)}
+		if s.isDownloadDismissed(task) {
+			continue
+		}
+		ranked = append(ranked, rankedTask{task: task, priority: s.downloadDisplayPriority(task, i)})
 	}
 	slices.SortStableFunc(ranked, func(a, b rankedTask) int {
 		if a.priority != b.priority {
@@ -60,12 +63,12 @@ func (s *viewState) orderedDownloads() []core.DownloadTask {
 }
 
 func (s *viewState) downloadsView(c *ui.Context) {
-	if len(s.downloads) == 0 {
+	tasks := s.orderedDownloads()
+	if len(tasks) == 0 {
 		ui.Text(c, tr(c, "downloads.tasks.empty"))
 		return
 	}
 	t := tokens(c)
-	tasks := s.orderedDownloads()
 	for i, task := range tasks {
 		if i > 0 {
 			ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
@@ -218,6 +221,12 @@ func (s *viewState) downloadActions(c *ui.Context, task core.DownloadTask) {
 		}
 	}
 	if task.Kind == "engine_update" {
+		if task.State == "failed" || task.State == "cancelled" {
+			dismissLabel := tr(c, "downloads.action.dismiss")
+			outlineIconButton(c, remixicon.X, dismissLabel).
+				Label(dismissLabel + " · " + downloadDisplayName(task)).
+				OnClick(func() { s.dismissDownloadTask(task) })
+		}
 		return
 	}
 	retryDisabled := s.busy || s.downloadRetryActive(task)
@@ -231,6 +240,10 @@ func (s *viewState) downloadActions(c *ui.Context, task core.DownloadTask) {
 				return l10n.TR("downloads.toast.resumed"), e
 			})
 		})
+		dismissLabel := tr(c, "downloads.action.dismiss")
+		outlineIconButton(c, remixicon.X, dismissLabel).
+			Label(dismissLabel + " · " + downloadDisplayName(task)).
+			OnClick(func() { s.dismissDownloadTask(task) })
 		return
 	}
 	if task.State != "failed" {
@@ -245,6 +258,10 @@ func (s *viewState) downloadActions(c *ui.Context, task core.DownloadTask) {
 			return l10n.TR("downloads.toast.recreated"), e
 		})
 	})
+	dismissLabel := tr(c, "downloads.action.dismiss")
+	outlineIconButton(c, remixicon.X, dismissLabel).
+		Label(dismissLabel + " · " + downloadDisplayName(task)).
+		OnClick(func() { s.dismissDownloadTask(task) })
 }
 
 func readLogTail(path string, maxBytes int64) string {
@@ -274,192 +291,4 @@ func readLogTail(path string, maxBytes int64) string {
 		}
 	}
 	return strings.TrimSpace(string(buf))
-}
-
-func downloadFailureStageLabel(stage string) string {
-	switch stage {
-	case "token":
-		return l10n.TR("downloads.failure_stage.token")
-	case "download_open":
-		return l10n.TR("downloads.failure_stage.download_open")
-	case "download_body":
-		return l10n.TR("downloads.failure_stage.download_body")
-	case "disk_write":
-		return l10n.TR("downloads.failure_stage.disk_write")
-	case "checksum", "verify":
-		return l10n.TR("downloads.failure_stage.checksum")
-	default:
-		if label := downloadStageLabel(stage); label != "" {
-			return label
-		}
-		return stage
-	}
-}
-
-func remainingDownloadErrorDetails(details map[string]any) map[string]any {
-	if len(details) == 0 {
-		return nil
-	}
-	failureStage, _ := details["failure_stage"].(string)
-	extra := map[string]any{}
-	for k, v := range details {
-		if k == "failure_cause" || k == "failure_stage" || k == "blockers" {
-			continue
-		}
-		if k == "stage" && failureStage != "" {
-			if stage, ok := v.(string); ok && stage == failureStage {
-				continue
-			}
-		}
-		if k == "reason" {
-			if reason, ok := v.(string); ok && reason != "" {
-				reasonKey := l10n.TR("downloads.error.reason_key")
-				if label := conflictReasonLabel(reason); label != "" {
-					extra[reasonKey] = label
-				} else {
-					extra[reasonKey] = human(reason)
-				}
-				continue
-			}
-		}
-		extra[k] = v
-	}
-	return extra
-}
-
-type preflightBlockerItem struct {
-	code          string
-	message       string
-	fixCommand    string
-	requiredBytes *int64
-	freeBytes     *int64
-}
-
-func extractPreflightBlockers(details map[string]any) []preflightBlockerItem {
-	raw, ok := details["blockers"]
-	if !ok || raw == nil {
-		return nil
-	}
-	var out []preflightBlockerItem
-	appendMap := func(m map[string]any) {
-		msg, _ := m["message"].(string)
-		code, _ := m["code"].(string)
-		fix, _ := m["fix_command"].(string)
-		if strings.TrimSpace(msg) == "" && strings.TrimSpace(code) == "" {
-			return
-		}
-		out = append(out, preflightBlockerItem{
-			code:          strings.TrimSpace(code),
-			message:       strings.TrimSpace(msg),
-			fixCommand:    strings.TrimSpace(fix),
-			requiredBytes: blockerBytesPtr(m["required_bytes"]),
-			freeBytes:     blockerBytesPtr(m["free_bytes"]),
-		})
-	}
-	switch list := raw.(type) {
-	case []map[string]any:
-		for _, m := range list {
-			appendMap(m)
-		}
-	case []any:
-		for _, item := range list {
-			if m, ok := item.(map[string]any); ok {
-				appendMap(m)
-			}
-		}
-	}
-	return out
-}
-
-func (s *viewState) downloadErrorView(c *ui.Context, e *core.ApiError) {
-	if e == nil {
-		return
-	}
-	t := tokens(c)
-	blockers := extractPreflightBlockers(e.Details)
-	failureStage, _ := e.Details["failure_stage"].(string)
-	failureStage = strings.TrimSpace(failureStage)
-
-	blockerCodes := map[string]bool{}
-	blockerLines := map[string]bool{}
-	for _, b := range blockers {
-		if b.code != "" {
-			blockerCodes[b.code] = true
-		}
-		if base := strings.TrimSpace(preflightBlockerBaseText(b)); base != "" {
-			blockerLines[base] = true
-		}
-		if full := strings.TrimSpace(formatPreflightBlockerText(b)); full != "" {
-			blockerLines[full] = true
-		}
-	}
-
-	message := strings.TrimSpace(e.Message)
-	if message == "" {
-		if e.Code == "cli_blocked" && len(blockers) > 0 && failureStage == "preflight" {
-			message = human("polystrata_preflight_blocked")
-		} else {
-			message = human(e.Code)
-		}
-	}
-	shownLines := map[string]bool{}
-	if message != "" {
-		ui.Text(c, message).TextColor(stateColor(c, stateDanger))
-		shownLines[message] = true
-	}
-	for _, raw := range e.Limitations {
-		v := strings.TrimSpace(raw)
-		if v == "" || blockerCodes[v] {
-			continue
-		}
-		line := strings.TrimSpace(human(v))
-		if line == "" || shownLines[line] || blockerLines[line] {
-			continue
-		}
-		ui.Text(c, line).TextColor(stateColor(c, stateDanger))
-		shownLines[line] = true
-	}
-	if cause, ok := e.Details["failure_cause"].(string); ok {
-		cCode := strings.TrimSpace(cause)
-		if cCode != "" && !blockerCodes[cCode] {
-			line := strings.TrimSpace(human(cCode))
-			if line != "" && !shownLines[line] && !blockerLines[line] {
-				ui.Text(c, line).TextColor(stateColor(c, stateDanger))
-				shownLines[line] = true
-			}
-		}
-	}
-	if failureStage != "" {
-		ui.Text(c, trf(c, "downloads.error.failure_stage", "stage", downloadFailureStageLabel(failureStage))).
-			FontSize(t.Type.Caption).
-			TextColor(t.Color.FgSecondary)
-	}
-	seenBlockers := map[string]bool{}
-	renderIdx := 0
-	for _, blocker := range blockers {
-		item := blocker
-		text := strings.TrimSpace(formatPreflightBlockerText(item))
-		dedupKey := text + "\x00" + item.fixCommand
-		if text == "" || seenBlockers[dedupKey] || (item.fixCommand == "" && shownLines[text]) {
-			continue
-		}
-		seenBlockers[dedupKey] = true
-		shownLines[text] = true
-		idx := renderIdx
-		renderIdx++
-		applyMaterial(c, ui.Column(c.Key(fmt.Sprintf("download-blocker-%d-%s", idx, item.code))).FillWidth().Gap(t.Density.Tight).Padding(t.Density.Inset), materialInset).Children(func() {
-			ui.Text(c, text).FontSize(t.Type.Caption).TextColor(stateColor(c, stateDanger))
-			if item.fixCommand != "" {
-				ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-					ui.Text(c, item.fixCommand).Grow(1).MinWidth(0).Selectable().FontSize(t.Type.Caption)
-					outlineButton(c, tr(c, "downloads.error.copy_fix_cmd")).Label(trf(c, "downloads.error.copy_fix_cmd_label", "index", strconv.Itoa(idx))).OnClick(func() {
-						s.copyDownloadText(c, tr(c, "downloads.copy_subject.fix_cmd"), item.fixCommand)
-					})
-				})
-			}
-		})
-	}
-	if extra := remainingDownloadErrorDetails(e.Details); len(extra) > 0 {
-		kvview(c, "kv-error-details", extra)
-	}
 }

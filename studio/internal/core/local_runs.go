@@ -235,7 +235,16 @@ func (s *Service) prepareCandidateRun(ctx context.Context, t *runEntry) (failure
 			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 			defer cancel()
 			if cleanupFailure := s.stopEngineForHandoff(cleanup); cleanupFailure != nil {
-				failure = cleanupFailure
+				if failure == nil {
+					failure = cleanupFailure
+					return
+				}
+				cloned := clone(*failure)
+				if cloned.Details == nil {
+					cloned.Details = map[string]any{}
+				}
+				cloned.Details["cleanup_warning"] = cleanupFailure.Code
+				failure = &cloned
 			}
 		}
 	}()

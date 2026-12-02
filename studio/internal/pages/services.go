@@ -315,25 +315,27 @@ func (s *viewState) renderOrphanedServiceCard(c *ui.Context, state core.EngineSt
 
 func (s *viewState) renderFailedManagedCard(c *ui.Context) {
 	state := s.engineState
+	actions := func() {
+		if s.canStartManagedEngine() {
+			if primaryIconButton(c, remixicon.RotateCw, tr(c, "services.card.action.retry")).Clicked() {
+				s.startManagedEngine()
+			}
+		}
+		if state.LogPath != "" {
+			if outlineIconButton(c, remixicon.FileText, tr(c, "services.card.action.log")).Clicked() {
+				s.openEngineCardLog(state.LogPath)
+			}
+		}
+	}
+	if state.Error != nil {
+		errorRecoveryBannerWithHeadline(c, tr(c, "services.failed.title"), "", state.Error, actions)
+		return
+	}
 	noticeBanner(c, noticeBannerOptions{
-		Kind:  stateDanger,
-		Icon:  remixicon.CircleAlert,
-		Title: tr(c, "services.failed.title"),
-		Details: func() {
-			errorView(c, state.Error)
-		},
-		Actions: func() {
-			if s.canStartManagedEngine() {
-				if primaryIconButton(c, remixicon.RotateCw, tr(c, "services.card.action.retry")).Clicked() {
-					s.startManagedEngine()
-				}
-			}
-			if state.LogPath != "" {
-				if outlineIconButton(c, remixicon.FileText, tr(c, "services.card.action.log")).Clicked() {
-					s.openEngineCardLog(state.LogPath)
-				}
-			}
-		},
+		Kind:    stateDanger,
+		Icon:    remixicon.CircleAlert,
+		Title:   tr(c, "services.failed.title"),
+		Actions: actions,
 	})
 }
 

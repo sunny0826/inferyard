@@ -89,14 +89,25 @@ func (s *viewState) speedResultView(c *ui.Context) {
 		})
 		return
 	}
-	if w.readError != "" {
-		noticeBanner(c, noticeBannerOptions{
-			Kind:    stateDanger,
-			Message: w.readError,
-			Actions: func() {
+	if w.readError != "" || w.readErr != nil {
+		actions := func() {
+			if r != nil && r.id != "" {
 				refreshIconButton(c, tr(c, "speed.action.retry_read"), false).OnClick(func() { s.openSpeed(r.id) })
-			},
-		})
+			}
+			if outlineIconButton(c, remixicon.X, tr(c, "dashboard.feedback.close")).Clicked() {
+				w.readError = ""
+				w.readErr = nil
+			}
+		}
+		if w.readErr != nil {
+			errorRecoveryBanner(c, w.readErr, actions)
+		} else {
+			noticeBanner(c, noticeBannerOptions{
+				Kind:    stateDanger,
+				Message: w.readError,
+				Actions: actions,
+			})
+		}
 		return
 	}
 	if r.stage == speedCancelled {

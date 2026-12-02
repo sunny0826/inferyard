@@ -27,6 +27,19 @@ func (s *viewState) openNodeConfig(nodeID string) {
 	s.nodes.configOpen = true
 }
 
+func (s *viewState) nodeConfigDrawerError(node core.NodeSnapshot) *core.ApiError {
+	if node.LastProbeErr != nil {
+		return node.LastProbeErr
+	}
+	if node.CLIUpgrade.State == core.CLIUpgradeFailed && node.CLIUpgrade.Error != nil {
+		return node.CLIUpgrade.Error
+	}
+	if node.DeviceSnapshot.LastError != nil && (node.Record.NodeID != core.LocalNodeID || !s.suppressOutdatedCLIError(node.DeviceSnapshot.LastError)) {
+		return node.DeviceSnapshot.LastError
+	}
+	return nil
+}
+
 func (s *viewState) renderNodeConfigDrawer(c *ui.Context) {
 	node, ok := s.findNode(s.nodes.configNodeID)
 	if !ok {
@@ -93,6 +106,10 @@ func (s *viewState) renderNodeConfigDrawer(c *ui.Context) {
 
 				if !isLocal {
 					s.renderNodeWorkspaceField(c, node)
+				}
+
+				if nodeErr := s.nodeConfigDrawerError(node); nodeErr != nil {
+					errorRecoveryBanner(c, nodeErr, nil)
 				}
 
 				if !isLocal && !node.Online && !s.nodeUpgrading(node) {

@@ -230,7 +230,7 @@ func (s *viewState) copyUsageText(c *ui.Context, text string) {
 	}
 	c.WriteClipboardThen(text, func(err error) {
 		if err != nil {
-			s.enqueueStatusToast(l10n.TR("services.usage.toast.copy_failed"))
+			s.enqueueErrorToast(l10n.TR("services.usage.toast.copy_failed"))
 			return
 		}
 		s.enqueueStatusToast(l10n.TR("services.usage.toast.copied"))
