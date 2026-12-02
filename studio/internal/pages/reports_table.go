@@ -203,9 +203,12 @@ func renderReportCard(
 								computeBackendBadge(c, run.Backend)
 							}
 						}
-						ui.Text(c, rowLine).
+						lineEl := ui.Text(c, rowLine).
 							FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary).
-							Grow(1).MinWidth(0).SingleLine().TruncateMiddle().Selectable()
+							Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
+						if openRun == nil || totalRuns <= 1 {
+							lineEl.Selectable()
+						}
 						if speed := reportListRunSpeed(run, allDecode); speed != nil {
 							ui.Text(c, reportDecimal(*speed)+" tok/s").
 								FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).Shrink(0).SingleLine()

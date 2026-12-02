@@ -129,7 +129,7 @@ func previewReportFixture(reference string) *core.ReportIndex {
 		}
 		baseRun.SVGOutputs = previewPelicanOutputs()
 	case "long-report":
-		for i := range 40 {
+		for i := range 52 {
 			baseRun.Requests = append(baseRun.Requests, core.ReportRequest{
 				CaseID:        fmt.Sprintf("preview-case-%03d", i),
 				CategoryLabel: l10n.TR("preview.fixture.category"),
@@ -151,6 +151,7 @@ func previewReportFixture(reference string) *core.ReportIndex {
 			{"20261201T142133Z-4046898e7f214f3690c73e9205c4a1da", "Qwen3.6-35B-A3B-4bit", "mlx-lm", nil, 8192, 11, 36.77, 178.0, 18.68},
 			{"20261201T143040Z-1efcc426d6ed44958aa101cc76faee3e", "GPT-OSS-20B-MXFP4-Q8", "vllm", nil, 8192, 11, 69.00, 1494.6, 13.84},
 			{"20261201T144512Z-9bc1426d6ed44958aa101cc76faee991", "Qwen3.6-35B-A3B-8bit", "vllm", nil, 32768, 12, 26.89, 248.4, 37.78},
+			{"20261201T150218Z-7de1426d6ed44958aa101cc76faee552", "Qwen3.8-Flash-Next-Q2_0", "polystrata", nil, 8192, 11, 9.90, 912.0, 38.54},
 		}
 		for _, spec := range extras {
 			extraIdx, _ := inferyard.ParseStudioReport(previewReportJSON)

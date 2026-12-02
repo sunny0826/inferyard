@@ -33,7 +33,7 @@ func (r *reportViewState) runPicker(c *ui.Context, facets reportBatchFacets) {
 	currentMetric := reportRunCompactMetricFor(c, current, facets.allDecodeSpeed)
 
 	studioTooltipGroup(c, ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight+2).Shrink(0), func() {
-		ui.Text(c, pickerLabel).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).SingleLine().Shrink(0)
+		ui.Text(c, pickerLabel).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).SingleLine().Shrink(0).Role(ui.RoleNone)
 		chosen := r.run
 		selectRun := studioSelect(c.Key("report-run-select"), &chosen)
 		selectRun.Trigger.MinWidth(250).MaxWidth(430).Label(pickerLabel).Value(currentAria).Children(func() {

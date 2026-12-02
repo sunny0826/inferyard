@@ -45,6 +45,7 @@ final class PreviewUITests: XCTestCase {
             ("ContextSpeedFailureMissingAndReadRetry", "测评 · 待运行", false, contextSpeedFailureMissingAndReadRetry),
             ("FirstUseWithoutLocalAssets", "首次使用 · 无资源", true, firstUseWithoutLocalAssets),
             ("ResourceChartsAndSourceSelection", "资源 · 密集采样与缺测", true, resourceChartsAndSourceSelection),
+            ("BatchReportSelectorAndOverview", "报告 · 多模型对比报告", true, batchReportSelectorAndOverview),
             ("LMStudioBindingFailureKeepsCompletedScope", "测评 · LM Studio 手动绑定", false, lmStudioBindingFailureKeepsCompletedScope),
         ]
         let selected = workflows.filter { suite == "full" || $0.daily }
@@ -274,6 +275,51 @@ final class PreviewUITests: XCTestCase {
         XCTAssertTrue(table.staticTexts.matching(NSPredicate(format: "value == %@", "AppleSMC:Tg0C")).firstMatch.exists)
         XCTAssertTrue(table.staticTexts.matching(NSPredicate(format: "value == %@", "AppleSMC:Tp0C")).firstMatch.exists)
         keepScreenshot("Sample table keeps all temperature sensor measurements")
+    }
+
+    private func batchReportSelectorAndOverview() {
+        expectText("批次运行总览")
+        expectText("7 次运行")
+        expectText("PolyStrata · 8K")
+        expectExists(app.tables["批次运行总览表"], timeout: 5)
+        XCTAssertFalse(text("local_openai_v1").exists, "Raw internal adapter name must not appear in report UI")
+        keepScreenshot("Batch report overview with 7 runs")
+
+        let runPicker = app.popUpButtons["选择运行"].firstMatch
+        expectExists(runPicker, timeout: 5)
+        runPicker.click()
+        let runList = app.scrollViews["选择运行"].firstMatch
+        expectExists(runList, timeout: 5)
+        let search = app.textFields["搜索运行"].firstMatch
+        expectExists(search, timeout: 5)
+        keepScreenshot("Batch report run selector popup open")
+
+        search.click()
+        search.typeText("32K")
+        let targetOption = runList.staticTexts["Qwen3.6-35B-A3B-8bit"].firstMatch
+        expectExists(targetOption, timeout: 5)
+        XCTAssertFalse(runList.staticTexts["Preview-Small.gguf"].exists, "Search filter must narrow dropdown options")
+        targetOption.click()
+        wait("run selector closes after choosing 32K run", timeout: 5) { !runList.exists }
+        expectText("上下文长度：32K")
+        expectText("引擎：vLLM · GPU · Metal · 8 线程")
+
+        click("上一次运行")
+        expectText("GPT-OSS-20B-MXFP4-Q8")
+        expectText("69.00")
+
+        click("收起批次总览")
+        wait("batch overview collapses", timeout: 5) { !self.app.tables["批次运行总览表"].exists }
+        click("展开批次总览")
+        expectExists(app.tables["批次运行总览表"], timeout: 5)
+
+        click("返回报告列表")
+        expectText("Preview-Model-Q4.gguf 等 7 个模型")
+        click("展开其余 2 次运行")
+        expectText("收起运行列表")
+        keepScreenshot("Reports list multi-model card expanded")
+        click("Qwen3.8-Flash-Next-Q2_0 · PolyStrata · 8K · 答案通过 11 / 13")
+        expectText("引擎：PolyStrata · GPU · Metal · 8 线程")
     }
 
     private func lmStudioBindingFailureKeepsCompletedScope() {
