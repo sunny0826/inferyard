@@ -46,6 +46,7 @@ type cachedRunInputs struct {
 	modTime      int64
 	engineFamily string
 	modelPath    string
+	contextSize  int64
 }
 
 type cachedSpeedResult struct {
@@ -187,8 +188,10 @@ func cloneStudioReport(r inferyard.StudioReport) inferyard.StudioReport {
 	for i, run := range r.Runs {
 		cp := run
 		cp.Threads = cloneValPtr(run.Threads)
+		cp.ContextSize = cloneValPtr(run.ContextSize)
 		cp.Profile.Title = cloneValPtr(run.Profile.Title)
 		cp.Profile.Engine.BinaryPath = cloneValPtr(run.Profile.Engine.BinaryPath)
+		cp.Profile.Engine.Family = cloneValPtr(run.Profile.Engine.Family)
 		cp.Profile.Machine.CPU = cloneValPtr(run.Profile.Machine.CPU)
 		cp.Profile.Machine.LogicalCPUs = cloneValPtr(run.Profile.Machine.LogicalCPUs)
 		cp.Profile.Machine.MemoryTotalBytes = cloneValPtr(run.Profile.Machine.MemoryTotalBytes)
@@ -228,6 +231,8 @@ func cloneStudioReport(r inferyard.StudioReport) inferyard.StudioReport {
 			tp.OutputTokensPerSecondReason = cloneValPtr(tp.OutputTokensPerSecondReason)
 			tp.GoodputPerSecond = cloneValPtr(tp.GoodputPerSecond)
 			tp.GoodputPerSecondReason = cloneValPtr(tp.GoodputPerSecondReason)
+			tp.DecodeTokensPerSecond = cloneValPtr(tp.DecodeTokensPerSecond)
+			tp.DecodeTokensPerSecondReason = cloneValPtr(tp.DecodeTokensPerSecondReason)
 			cp.Dashboard.Throughput = &tp
 		}
 		if run.Dashboard.OutputBlockIntervals != nil {
@@ -309,6 +314,7 @@ func (s *Service) loadStudioReport(studioJSONPath string) (inferyard.StudioRepor
 		s.evictStudioReportCache(cleanPath)
 		return inferyard.StudioReport{}, st, err
 	}
+	s.enrichStudioReportFromInputs(&report, filepath.Dir(cleanPath))
 	s.caches.mu.Lock()
 	if s.caches.reports == nil {
 		s.caches.reports = map[string]cachedStudioReport{}
@@ -355,10 +361,31 @@ func (s *Service) CachedReportIndex(reference string) (*ReportIndex, bool) {
 	return &copied, true
 }
 
-func (s *Service) readRunInputsConfigCached(sourcePath, reportDir string) (engineFamily, modelPath string) {
+func (s *Service) enrichStudioReportFromInputs(report *inferyard.StudioReport, reportDir string) {
+	if report == nil {
+		return
+	}
+	for i := range report.Runs {
+		run := &report.Runs[i]
+		needFamily := run.Profile.Engine.Family == nil || strings.TrimSpace(*run.Profile.Engine.Family) == ""
+		needContext := run.ContextSize == nil
+		if !needFamily && !needContext {
+			continue
+		}
+		fam, _, ctxSize := s.readRunInputsConfigCached(run.Source.Path, reportDir)
+		if needFamily && fam != "" {
+			run.Profile.Engine.Family = ptr(fam)
+		}
+		if needContext && ctxSize > 0 {
+			run.ContextSize = ptr(ctxSize)
+		}
+	}
+}
+
+func (s *Service) readRunInputsConfigCached(sourcePath, reportDir string) (engineFamily, modelPath string, contextSize int64) {
 	p := strings.TrimSpace(sourcePath)
 	if p == "" {
-		return "", ""
+		return "", "", 0
 	}
 	if !filepath.IsAbs(p) && reportDir != "" {
 		p = filepath.Join(reportDir, p)
@@ -366,17 +393,17 @@ func (s *Service) readRunInputsConfigCached(sourcePath, reportDir string) (engin
 	inputsPath := filepath.Clean(filepath.Join(p, "inputs.json"))
 	st, err := os.Stat(inputsPath)
 	if err != nil || !st.Mode().IsRegular() {
-		return "", ""
+		return "", "", 0
 	}
 	size, modTime := st.Size(), st.ModTime().UnixNano()
 	s.caches.mu.Lock()
 	if entry, ok := s.caches.runInputs[inputsPath]; ok && entry.size == size && entry.modTime == modTime {
 		s.caches.mu.Unlock()
-		return entry.engineFamily, entry.modelPath
+		return entry.engineFamily, entry.modelPath, entry.contextSize
 	}
 	s.caches.mu.Unlock()
 
-	fam, mp := readRunInputsConfig(sourcePath, reportDir)
+	fam, mp, ctxSize := readRunInputsConfig(sourcePath, reportDir)
 	s.caches.mu.Lock()
 	if s.caches.runInputs == nil {
 		s.caches.runInputs = map[string]cachedRunInputs{}
@@ -389,9 +416,10 @@ func (s *Service) readRunInputsConfigCached(sourcePath, reportDir string) (engin
 		modTime:      modTime,
 		engineFamily: fam,
 		modelPath:    mp,
+		contextSize:  ctxSize,
 	}
 	s.caches.mu.Unlock()
-	return fam, mp
+	return fam, mp, ctxSize
 }
 
 func (s *Service) cachedSpeedResultGet(batchPath, cliPath, planSHA string) (inferyard.ContextSpeedResult, bool) {

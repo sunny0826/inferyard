@@ -6,6 +6,7 @@ from inferyard.contracts.schemas_common import (
     IDENTIFIER,
     LABEL,
     NAT,
+    POS,
     TEXT,
     array,
     enum,
@@ -28,6 +29,7 @@ NONNEGATIVE = {"type": "number", "minimum": 0}
 SOURCE = obj({"run_id": IDENTIFIER, "path": LABEL})
 FACETS = obj({"bundle_label": LABEL})
 ENGINE = obj({"binary_path": nullable(LABEL), "adapter": LABEL, "backend": BACKEND})
+ENGINE["properties"]["family"] = nullable(LABEL)
 MACHINE = obj(
     {
         "cpu": nullable(LABEL),
@@ -158,6 +160,7 @@ RUN = obj(
         "requests": array(REQUEST),
     }
 )
+RUN["properties"]["context_size"] = nullable(POS)
 RUN["properties"]["svg_outputs"] = array(SVG_OUTPUT, 1)
 STUDIO_REPORT = obj(
     {

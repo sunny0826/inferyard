@@ -1,0 +1,299 @@
+package pages
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/oneo-me/onevra/source/components"
+	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/icons/remixicon"
+)
+
+func (r *reportViewState) selectRun(index int) {
+	if r.index == nil || index < 0 || index >= len(r.index.Runs) || index == r.run {
+		return
+	}
+	r.run = index
+	r.runQuery = ""
+	r.categories, r.requests = pageTableState{}, pageTableState{}
+	r.requestsPage = 0
+	r.detailCaseOpen, r.detailCaseIndex = false, -1
+	r.svgIndex = 0
+	r.releaseSVGStage()
+}
+
+func (r *reportViewState) runPicker(c *ui.Context, facets reportBatchFacets) {
+	t := tokens(c)
+	runs := r.index.Runs
+	pickerLabel := tr(c, "reports.detail.select_run")
+	current := runs[r.run]
+	currentAria := reportRunLabelFor(c, r.run, current, facets)
+	currentTitle := reportRunTriggerTitle(current, facets)
+	currentMetric := reportRunCompactMetricFor(c, current, facets.allDecodeSpeed)
+
+	studioTooltipGroup(c, ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight+2).Shrink(0), func() {
+		ui.Text(c, pickerLabel).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).SingleLine().Shrink(0)
+		chosen := r.run
+		selectRun := studioSelect(c.Key("report-run-select"), &chosen)
+		selectRun.Trigger.MinWidth(250).MaxWidth(430).Label(pickerLabel).Value(currentAria).Children(func() {
+			ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Tight+2).Children(func() {
+				ui.Box(c).Size(6, 6).Radius(t.Radius.Full).Shrink(0).Background(reportRunDotColor(c, current))
+				ui.Text(c, fmt.Sprintf("#%d", r.run+1)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgTertiary).SingleLine().Shrink(0)
+				ui.Text(c, currentTitle).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
+				if currentMetric != "" {
+					ui.Text(c, currentMetric).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine().Shrink(0)
+				}
+			})
+		})
+		selectRun.Popup(func(panel ui.Element) {
+			panel.MinWidth(440).MaxWidth(560)
+			ui.Column(c).FillWidth().Gap(t.Density.Tight).Children(func() {
+				if len(runs) >= 6 {
+					ui.Box(c).FillWidth().Padding(t.Density.Hairline, t.Density.Hairline, t.Density.Tight, t.Density.Hairline).Children(func() {
+						studioTextBox(c.Key("report-run-search"), &r.runQuery, components.TextBoxOptions{
+							LeadingIcon: remixicon.Search(),
+						}).FillWidth().
+							Placeholder(tr(c, "reports.detail.search_runs_placeholder")).
+							Label(tr(c, "reports.detail.search_runs_aria"))
+					})
+				}
+				matched := 0
+				components.ScrollView(c, components.ScrollViewOptions{}).Label(pickerLabel).MaxHeight(320).Children(func() {
+					ui.Column(c).FillWidth().Gap(t.Density.Hairline).Children(func() {
+						for i, run := range runs {
+							if !reportRunMatchesQuery(i, run, r.runQuery) {
+								continue
+							}
+							matched++
+							selected := i == r.run
+							itemLabel := reportRunLabelFor(c, i, run, facets)
+							sub := strings.Join(reportRunSubtitleParts(run, facets), " · ")
+							scoreLine := reportRunScoreSummaryFor(c, run)
+							perfLine := reportRunPerfSummary(run, facets.allDecodeSpeed)
+							selectRun.Item(i).Label(itemLabel).Children(func() {
+								ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+									ui.Box(c).Size(6, 6).Radius(t.Radius.Full).Shrink(0).Background(reportRunDotColor(c, run))
+									ui.Text(c, fmt.Sprintf("#%d", i+1)).FontSize(t.Type.Caption).FontFeatures("tnum").
+										TextColor(t.Color.FgTertiary).Width(c.Theme().Rem(2.1)).Shrink(0).SingleLine()
+									ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
+										titleEl := ui.Text(c, reportModel(run)).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).SingleLine().TruncateMiddle()
+										if selected {
+											titleEl.Bold()
+										}
+										if sub != "" {
+											ui.Text(c, sub).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
+										}
+									})
+									ui.Column(c).Shrink(0).AlignItems(ui.End).Gap(1).Children(func() {
+										scoreCol := t.Color.FgPrimary
+										if scoreLine == "—" {
+											scoreCol = t.Color.FgTertiary
+										}
+										ui.Text(c, scoreLine).Bold().FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(scoreCol).SingleLine()
+										if perfLine != "" {
+											ui.Text(c, perfLine).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
+										}
+									})
+									ui.Box(c).Width(14).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+										if selected {
+											components.Icon(c, remixicon.Check).Size(13, 13).TextColor(t.Color.Accent).Role(ui.RoleNone)
+										}
+									})
+								})
+							})
+						}
+					})
+				})
+				if matched == 0 {
+					ui.Box(c).FillWidth().Padding(t.Density.Row, t.Density.Stack).Children(func() {
+						ui.Text(c, tr(c, "reports.detail.search_runs_empty")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+					})
+				}
+			})
+		})
+		if selectRun.Trigger.Changed() {
+			r.selectRun(chosen)
+		}
+		if outlineIconButton(c, remixicon.ArrowLeft, tr(c, "reports.detail.prev_run")).Disabled(r.run <= 0).Clicked() {
+			r.selectRun(r.run - 1)
+		}
+		if outlineIconButton(c, remixicon.ArrowRight, tr(c, "reports.detail.next_run")).Disabled(r.run >= len(runs)-1).Clicked() {
+			r.selectRun(r.run + 1)
+		}
+	})
+}
+
+func (r *reportViewState) batchOverviewView(c *ui.Context, facets reportBatchFacets) {
+	t := tokens(c)
+	runs := r.index.Runs
+	if len(runs) <= 1 {
+		return
+	}
+	trailing := func() {
+		studioTooltipGroup(c, ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Row).Shrink(0), func() {
+			inlineBadge(c, trf(c, "reports.list.run_count", "count", len(runs)), stateNeutral, badgeOptions{Size: sizeSM, Style: badgeSoft})
+			if !r.overviewCollapsed && len(runs) >= 3 {
+				sortAria := tr(c, "reports.batch.sort_aria")
+				currentSortLabel := batchSortOptionLabel(c, r.overviewSort)
+				sel := studioSelect(c.Key("report-batch-sort"), &r.overviewSort)
+				sel.Trigger.Label(sortAria).Value(currentSortLabel).Children(func() {
+					ui.Text(c, currentSortLabel).FontSize(t.Type.Caption).SingleLine()
+				})
+				sel.Popup(func(ui.Element) {
+					for _, mode := range []int{batchOverviewSortDefault, batchOverviewSortQuality, batchOverviewSortSpeed} {
+						optLabel := batchSortOptionLabel(c, mode)
+						sel.Item(mode).Label(optLabel).Children(func() {
+							ui.Text(c, optLabel).SingleLine()
+						})
+					}
+				})
+				sel.Trigger.Changed()
+			}
+			toggleIcon := remixicon.ChevronUp
+			toggleLabel := tr(c, "reports.batch.collapse")
+			if r.overviewCollapsed {
+				toggleIcon = remixicon.ChevronDown
+				toggleLabel = tr(c, "reports.batch.expand")
+			}
+			if outlineIconButton(c, toggleIcon, toggleLabel).Clicked() {
+				r.overviewCollapsed = !r.overviewCollapsed
+			}
+		})
+	}
+
+	var body func()
+	if !r.overviewCollapsed {
+		body = func() {
+			ordered := orderedBatchRunIndices(runs, r.overviewSort, facets.allDecodeSpeed)
+			speedColTitle := tr(c, "reports.batch.col_output_tps")
+			if facets.allDecodeSpeed {
+				speedColTitle = tr(c, "reports.batch.col_decode_tps")
+			}
+			columns := []ui.TableColumn{
+				{Title: "#", Width: c.Theme().Rem(4.2)},
+				{Title: tr(c, "reports.detail.profile.model"), MinWidth: c.Theme().Rem(13.8)},
+				{Title: tr(c, "reports.detail.profile.engine"), MinWidth: c.Theme().Rem(7.0)},
+			}
+			bundleCol := -1
+			if facets.multiBundle {
+				bundleCol = len(columns)
+				columns = append(columns, ui.TableColumn{Title: tr(c, "reports.detail.profile.bundle"), MinWidth: c.Theme().Rem(8.5)})
+			}
+			qualityCol := len(columns)
+			speedCol := qualityCol + 1
+			latencyCol := qualityCol + 2
+			memCol := qualityCol + 3
+			columns = append(columns,
+				ui.TableColumn{Title: tr(c, "reports.metrics.answer_pass"), MinWidth: c.Theme().Rem(10.8)},
+				ui.TableColumn{Title: speedColTitle, MinWidth: c.Theme().Rem(10.7)},
+				ui.TableColumn{Title: tr(c, "reports.batch.col_median_latency"), MinWidth: c.Theme().Rem(6.8)},
+				ui.TableColumn{Title: tr(c, "reports.batch.col_process_memory"), MinWidth: c.Theme().Rem(6.2)},
+			)
+
+			r.overview.selectedKey = r.run
+			selectableTable(
+				&r.overview,
+				func(row int) any { return ordered[row] },
+				func(row int) string {
+					idx := ordered[row]
+					return reportRunLabelFor(c, idx, runs[idx], facets)
+				},
+			)
+			applyMaterial(c, ui.Box(c).FillWidth().MinWidth(0).Clip(), materialInset).Children(func() {
+				pageTable(c.Key("report-batch-overview"), &r.overview, tr(c, "reports.batch.aria_label"), columns, len(ordered), func(row, col int) {
+					idx := ordered[row]
+					run := runs[idx]
+					active := idx == r.run
+					switch col {
+					case 0:
+						ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+							ui.Box(c).Size(6, 6).Radius(t.Radius.Full).Shrink(0).Background(reportRunDotColor(c, run))
+							ui.Text(c, fmt.Sprintf("#%d", idx+1)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
+						})
+					case 1:
+						modelName := reportModel(run)
+						if facets.comboCounts[reportRunComboKey(run)] > 1 {
+							if ts := shortRunIDTime(run.Source.RunID); ts != "" {
+								modelName += " · " + ts
+							}
+						}
+						el := ui.Text(c, modelName).SingleLine().TruncateMiddle()
+						if active {
+							el.Bold()
+						}
+						studioTooltipIfTruncated(c, el, modelName, modelName, t.Type.Body, active)
+					case 2:
+						eng := reportRunEngine(run)
+						if eng == "" {
+							eng = core.ComputeBackendLabel(run.Profile.Engine.Backend)
+						}
+						if run.ContextSize != nil && *run.ContextSize > 0 && facets.multiContext {
+							if eng != "" {
+								eng += " · " + formatContextTokens(*run.ContextSize)
+							} else {
+								eng = formatContextTokens(*run.ContextSize)
+							}
+						}
+						colFg := t.Color.FgSecondary
+						if eng == "" {
+							eng, colFg = "—", t.Color.FgTertiary
+						}
+						ui.Text(c, eng).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(colFg).SingleLine()
+					case bundleCol:
+						b := reportText(run.Facets.BundleLabel)
+						colFg := t.Color.FgSecondary
+						if b == "—" {
+							colFg = t.Color.FgTertiary
+						}
+						ui.Text(c, b).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(colFg).SingleLine()
+					case qualityCol:
+						q := run.Dashboard.Quality
+						if q.Numerator != nil && q.Denominator != nil && *q.Denominator > 0 {
+							ratio := float64(*q.Numerator) / float64(*q.Denominator)
+							barColor := t.Color.Success.Solid
+							if !q.Complete {
+								barColor = t.Color.Active.Solid
+							} else if ratio < 0.5 {
+								barColor = t.Color.Warning.Solid
+							}
+							ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight+2).Children(func() {
+								ui.Text(c, reportRunScoreSummaryFor(c, run)).FontFeatures("tnum").Shrink(0).SingleLine()
+								reportRatioBar(c, ratio, 34, 4, barColor)
+							})
+						} else {
+							ui.Text(c, "—").TextColor(t.Color.FgTertiary).SingleLine()
+						}
+					case speedCol:
+						speed := reportRunSpeedValue(run, facets.allDecodeSpeed)
+						if speed == nil {
+							ui.Text(c, "—").TextColor(t.Color.FgTertiary).SingleLine()
+						} else {
+							ui.Text(c, reportDecimal(*speed)).FontFeatures("tnum").SingleLine()
+						}
+					case latencyCol:
+						lat := reportScaled(run.Dashboard.Latency.P50, 1000, "s")
+						colFg := t.Color.FgPrimary
+						if lat == "—" {
+							colFg = t.Color.FgTertiary
+						}
+						ui.Text(c, lat).FontFeatures("tnum").TextColor(colFg).SingleLine()
+					case memCol:
+						mem := reportScaled(run.Dashboard.SampledPeakRSSBytes, 1<<30, "GiB")
+						colFg := t.Color.FgPrimary
+						if mem == "—" {
+							colFg = t.Color.FgTertiary
+						}
+						ui.Text(c, mem).FontFeatures("tnum").TextColor(colFg).SingleLine()
+					}
+				}).MaxHeight(c.Theme().Space(10)*6 + c.Theme().Space(9))
+			})
+			if r.overview.clicked || r.overview.submitted {
+				if chosen, ok := r.overview.selectedKey.(int); ok {
+					r.selectRun(chosen)
+				}
+			}
+		}
+	}
+	reportSectionCard(c, remixicon.List, tr(c, "reports.batch.title"), trailing, body)
+}

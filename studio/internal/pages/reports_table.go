@@ -1,11 +1,16 @@
 package pages
 
 import (
+	"fmt"
+	"strings"
+
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/icons/remixicon"
 )
+
+const reportCardCollapsedRunLimit = 5
 
 func (s *viewState) reportsTableView(c *ui.Context) {
 	t := tokens(c)
@@ -70,7 +75,7 @@ func reportRatioBar(c *ui.Context, ratio float64, width, height float32, color u
 }
 
 func reportCard(c *ui.Context, report core.ReportSummary, modelHint, exclusivity string, open func()) {
-	renderReportCard(c, report, report.ReportId, modelHint, exclusivity, nil, nil, "", open)
+	renderReportCard(c, report, report.ReportId, modelHint, exclusivity, nil, nil, "", open, nil, false, nil)
 }
 
 func renderReportCard(
@@ -81,6 +86,9 @@ func renderReportCard(
 	extraActions func(),
 	footerNotice string,
 	open func(),
+	openRun func(int),
+	expanded bool,
+	toggleExpanded func(),
 ) {
 	t := tokens(c)
 	applyMaterial(c, ui.Column(c.Key(cardKey)).FillWidth().MinWidth(0).Gap(t.Density.CardGap).Padding(t.Card.Padding), materialCard).Children(func() {
@@ -143,9 +151,20 @@ func renderReportCard(
 				ui.Text(c, tr(c, "reports.list.unreadable_body")).FontSize(t.Type.Caption).TextColor(t.Color.Danger.Fg)
 			})
 		} else if len(report.RunSummaries) > 0 {
+			totalRuns := len(report.RunSummaries)
+			visibleCount := totalRuns
+			canToggle := toggleExpanded != nil && totalRuns > reportCardCollapsedRunLimit+1
+			if canToggle && !expanded {
+				visibleCount = reportCardCollapsedRunLimit
+			}
+			allDecode := reportSummaryAllDecode(report)
+			multiBackend := len(reportSummaryBackends(report)) > 1
+			rowRadius := concentricRadius(t.Radius.Inset, t.Density.Tight)
 			applyMaterial(c, ui.Column(c).FillWidth().Gap(0).Padding(t.Density.Tight, t.Density.Stack), materialSunken).Children(func() {
-				for i, run := range report.RunSummaries {
-					if i > 0 {
+				for i := range visibleCount {
+					idx := i
+					run := report.RunSummaries[idx]
+					if idx > 0 {
 						ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
 					}
 					q := run.Quality
@@ -163,22 +182,122 @@ func renderReportCard(
 							dotColor = t.Color.Active.Solid
 						}
 					}
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Padding(t.Density.Tight+1, 0).Children(func() {
-						ui.Box(c).Size(6, 6).Radius(t.Radius.Full).Shrink(0).Background(dotColor)
-						if len(report.RunSummaries) > 1 {
-							computeBackendBadge(c, run.Backend)
+					rowLine := reportRunLineFor(c, report, run)
+					row := ui.Row(c.Key(fmt.Sprintf("%s-run-%d", cardKey, idx))).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
+						Padding(t.Density.Tight+1, t.Density.Tight).Radius(rowRadius)
+					if openRun != nil && totalRuns > 1 {
+						row.Role(ui.RoleButton).Focusable().Label(rowLine)
+						if row.Pressed() {
+							row.Background(t.Color.SurfacePressed)
+						} else if row.Hovered() {
+							row.Background(t.Color.SurfaceHover)
 						}
-						ui.Text(c, reportRunLineFor(c, report, run)).
+						row.OnClick(func() { openRun(idx) })
+					}
+					row.Children(func() {
+						ui.Box(c).Size(6, 6).Radius(t.Radius.Full).Shrink(0).Background(dotColor)
+						if totalRuns > 1 {
+							ui.Text(c, fmt.Sprintf("#%d", idx+1)).FontSize(t.Type.Caption).FontFeatures("tnum").
+								TextColor(t.Color.FgTertiary).Width(c.Theme().Rem(2.0)).Shrink(0).SingleLine()
+							if multiBackend {
+								computeBackendBadge(c, run.Backend)
+							}
+						}
+						ui.Text(c, rowLine).
 							FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary).
-							Grow(1).MinWidth(0).SingleLine().Selectable()
+							Grow(1).MinWidth(0).SingleLine().TruncateMiddle().Selectable()
+						if speed := reportListRunSpeed(run, allDecode); speed != nil {
+							ui.Text(c, reportDecimal(*speed)+" tok/s").
+								FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).Shrink(0).SingleLine()
+						}
 						if hasRatio {
 							reportRatioBar(c, ratio, 68, 5, dotColor)
 						}
 					})
 				}
+				if canToggle {
+					ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
+					moreLabel := trf(c, "reports.list.expand_runs", "count", totalRuns-visibleCount)
+					moreIcon := remixicon.ChevronDown
+					if expanded {
+						moreLabel = tr(c, "reports.list.collapse_runs")
+						moreIcon = remixicon.ChevronUp
+					}
+					moreBtn := ui.Row(c.Key(cardKey + "-toggle-runs")).FillWidth().AlignItems(ui.Center).Justify(ui.Center).
+						Gap(t.Density.Tight).Padding(t.Density.Tight+1, t.Density.Tight).Radius(rowRadius).
+						Role(ui.RoleButton).Focusable().Label(moreLabel)
+					if moreBtn.Pressed() {
+						moreBtn.Background(t.Color.SurfacePressed)
+					} else if moreBtn.Hovered() {
+						moreBtn.Background(t.Color.SurfaceHover)
+					}
+					moreBtn.OnClick(toggleExpanded)
+					moreBtn.Children(func() {
+						components.Icon(c, moreIcon).Size(13, 13).TextColor(t.Color.FgSecondary).Role(ui.RoleNone)
+						ui.Text(c, moreLabel).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
+					})
+				}
 			})
 		}
 	})
+}
+
+func reportListRunTitle(run core.ReportListRun) string {
+	if title := emptyText(run.Title); title != "" {
+		return displayValue(title)
+	}
+	return reportText(run.Model)
+}
+
+func reportDistinctModelCount(report core.ReportSummary) int {
+	seen := map[string]bool{}
+	for _, run := range report.RunSummaries {
+		if m := reportListRunTitle(run); m != "" && m != "—" {
+			seen[m] = true
+		}
+	}
+	return len(seen)
+}
+
+func reportSharedBundleLabel(report core.ReportSummary) (string, bool) {
+	if len(report.RunSummaries) == 0 {
+		return "", false
+	}
+	shared := ""
+	for _, run := range report.RunSummaries {
+		b := strings.TrimSpace(run.BundleLabel)
+		if b == "" {
+			return "", false
+		}
+		if shared == "" {
+			shared = b
+		} else if shared != b {
+			return "", false
+		}
+	}
+	return displayValue(shared), true
+}
+
+func reportSummaryAllDecode(report core.ReportSummary) bool {
+	if len(report.RunSummaries) == 0 {
+		return false
+	}
+	for _, run := range report.RunSummaries {
+		if run.DecodeTPS == nil {
+			return false
+		}
+	}
+	return true
+}
+
+func reportListRunSpeed(run core.ReportListRun, preferDecode bool) *float64 {
+	if preferDecode && run.DecodeTPS != nil {
+		return run.DecodeTPS
+	}
+	if run.ThroughputTPS != nil {
+		return run.ThroughputTPS
+	}
+	return run.DecodeTPS
 }
 
 func reportHeading(report core.ReportSummary) string {
@@ -192,11 +311,11 @@ func reportHeadingFor(c *ui.Context, report core.ReportSummary) string {
 	if len(report.RunSummaries) == 0 {
 		return report.ReportId
 	}
-	first := report.RunSummaries[0]
-	if title := emptyText(first.Title); title != "" {
-		return title
+	primary := reportListRunTitle(report.RunSummaries[0])
+	if models := reportDistinctModelCount(report); models > 1 {
+		return trf(c, "reports.list.multi_model_heading", "model", primary, "count", models)
 	}
-	return reportText(first.Model)
+	return primary
 }
 
 func reportSubheading(report core.ReportSummary) string {
@@ -209,6 +328,8 @@ func reportSubheadingFor(c *ui.Context, report core.ReportSummary) string {
 		if label := reportBundleLabel(report); label != "" {
 			parts = append(parts, label)
 		}
+	} else if shared, ok := reportSharedBundleLabel(report); ok && shared != "" {
+		parts = append(parts, shared)
 	}
 	parts = append(parts, trf(c, "reports.list.run_count", "count", len(report.RunIds)))
 	if report.ModifiedAt != nil {
@@ -231,12 +352,24 @@ func reportRunLine(report core.ReportSummary, run core.ReportListRun) string {
 }
 
 func reportRunLineFor(c *ui.Context, report core.ReportSummary, run core.ReportListRun) string {
-	prefix := ""
-	if run.Model != "" && (len(report.RunSummaries) > 1 || reportText(run.Model) != reportHeadingFor(c, report)) {
-		prefix = reportText(run.Model) + " · "
+	multi := len(report.RunSummaries) > 1
+	_, sharedBundle := reportSharedBundleLabel(report)
+	var prefixParts []string
+	if run.Model != "" && (multi || reportText(run.Model) != reportHeadingFor(c, report)) {
+		prefixParts = append(prefixParts, reportListRunTitle(run))
 	}
-	if run.BundleLabel != "" && len(report.RunSummaries) > 1 {
-		prefix += displayValue(run.BundleLabel) + " · "
+	if multi && run.Engine != "" {
+		prefixParts = append(prefixParts, run.Engine)
+	}
+	if multi && run.ContextSize != nil && *run.ContextSize > 0 && reportSummaryMultiContext(report) {
+		prefixParts = append(prefixParts, formatContextTokens(*run.ContextSize))
+	}
+	if multi && !sharedBundle && run.BundleLabel != "" {
+		prefixParts = append(prefixParts, displayValue(run.BundleLabel))
+	}
+	prefix := ""
+	if len(prefixParts) > 0 {
+		prefix = strings.Join(prefixParts, " · ") + " · "
 	}
 	quality := run.Quality
 	if quality.Numerator == nil || quality.Denominator == nil {
@@ -247,4 +380,14 @@ func reportRunLineFor(c *ui.Context, report core.ReportSummary, run core.ReportL
 		line = trf(c, "reports.list.pass_rate_partial", "line", line)
 	}
 	return line
+}
+
+func reportSummaryMultiContext(report core.ReportSummary) bool {
+	seen := map[int64]bool{}
+	for _, run := range report.RunSummaries {
+		if run.ContextSize != nil && *run.ContextSize > 0 {
+			seen[*run.ContextSize] = true
+		}
+	}
+	return len(seen) > 1
 }

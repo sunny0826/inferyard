@@ -28,10 +28,12 @@ func (s *viewState) unifiedReportCard(c *ui.Context, report core.UnifiedReportSu
 	if report.IsRemote && !report.SourceOnline {
 		footerNotice = tr(c, "nodes.reports.offline")
 	}
+	cardKey := "unified-report-" + report.ReportRef
+	expanded := s.expandedReportCards[cardKey]
 	renderReportCard(
 		c,
 		report.ReportSummary,
-		"unified-report-"+report.ReportRef,
+		cardKey,
 		modelHint,
 		exclusivity,
 		func() {
@@ -62,6 +64,14 @@ func (s *viewState) unifiedReportCard(c *ui.Context, report core.UnifiedReportSu
 		},
 		footerNotice,
 		func() { s.openReport(report.ReportRef) },
+		func(runIdx int) { s.openReportAt(report.ReportRef, runIdx) },
+		expanded,
+		func() {
+			if s.expandedReportCards == nil {
+				s.expandedReportCards = map[string]bool{}
+			}
+			s.expandedReportCards[cardKey] = !s.expandedReportCards[cardKey]
+		},
 	)
 }
 

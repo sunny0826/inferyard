@@ -17,6 +17,10 @@ type reportViewState struct {
 	loading              bool
 	loadSeq              uint64
 	run                  int
+	runQuery             string
+	overview             pageTableState
+	overviewSort         int
+	overviewCollapsed    bool
 	requestsPage         int
 	svgIndex             int
 	svgStage             svgStageView
@@ -80,11 +84,26 @@ func (s *viewState) retryOpenedReport() {
 		return
 	}
 	returnSweep := s.reportReturnSweepID
-	s.openReport(s.openedReport.reference)
+	runIdx := s.openedReport.run
+	s.openReportAt(s.openedReport.reference, runIdx)
 	s.reportReturnSweepID = returnSweep
 }
 
+func clampReportRunIndex(index *core.ReportIndex, runIdx int) int {
+	if index == nil || len(index.Runs) == 0 || runIdx <= 0 {
+		return 0
+	}
+	if runIdx >= len(index.Runs) {
+		return len(index.Runs) - 1
+	}
+	return runIdx
+}
+
 func (s *viewState) openReport(reference string) {
+	s.openReportAt(reference, 0)
+}
+
+func (s *viewState) openReportAt(reference string, runIdx int) {
 	if s.speed != nil {
 		s.speed.opened = nil
 	}
@@ -101,13 +120,13 @@ func (s *viewState) openReport(reference string) {
 		if s.preview == nil && s.service != nil && !remoteRef && reference != "" && !s.hasCachedReportExclusivity(reference) {
 			s.storeReportExclusivity(reference, s.service.ReportExclusivity(reference))
 		}
-		s.openedReport = &reportViewState{reference: reference, index: index, failure: e}
+		s.openedReport = &reportViewState{reference: reference, index: index, failure: e, run: clampReportRunIndex(index, runIdx)}
 		return
 	}
 
 	if s.service != nil && !remoteRef {
 		if cached, ok := s.service.CachedReportIndex(reference); ok {
-			s.openedReport = &reportViewState{reference: reference, index: cached}
+			s.openedReport = &reportViewState{reference: reference, index: cached, run: clampReportRunIndex(cached, runIdx)}
 			if reference != "" && !s.hasCachedReportExclusivity(reference) {
 				svc := s.service
 				go func() {
@@ -121,7 +140,7 @@ func (s *viewState) openReport(reference string) {
 
 	s.reportLoadSeq++
 	seq := s.reportLoadSeq
-	s.openedReport = &reportViewState{reference: reference, loading: true, loadSeq: seq}
+	s.openedReport = &reportViewState{reference: reference, loading: true, loadSeq: seq, run: max(0, runIdx)}
 	needExcl := s.service != nil && !remoteRef && reference != "" && !s.hasCachedReportExclusivity(reference)
 	svc := s.service
 	go func() {
@@ -140,6 +159,7 @@ func (s *viewState) openReport(reference string) {
 			s.openedReport.loading = false
 			s.openedReport.index = index
 			s.openedReport.failure = e
+			s.openedReport.run = clampReportRunIndex(index, s.openedReport.run)
 		})
 	}()
 }
@@ -176,25 +196,38 @@ func (s *viewState) reportView(c *ui.Context) {
 		})
 		return
 	}
+	report.run = clampReportRunIndex(report.index, report.run)
 	run := report.index.Runs[report.run]
+	var facets reportBatchFacets
+	if len(report.index.Runs) > 1 {
+		facets = analyzeReportBatch(report.index.Runs)
+	}
 	t := tokens(c)
+	metaText := id + " · " + reportText(run.Facets.BundleLabel)
 	applyMaterial(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Stack).
 		Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
-		modelIconBox(c, s.modelIconHint(reportModel(run)), 28, t.Radius.SM)
-		ui.Row(c).Grow(1).MinWidth(200).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-			ui.Text(c, id+" · "+reportText(run.Facets.BundleLabel)).
-				FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine().Selectable()
-			computeBackendBadge(c, run.Profile.Engine.Backend)
-			exclusivityBadge(c, s.reportExclusivity(report.reference))
-			if run.Diagnostic {
-				inlineBadge(c, tr(c, "reports.detail.diagnostic_badge"), stateWarning, badgeOptions{Size: sizeSM, Style: badgeSoft})
-			}
+		modelIconBox(c, s.modelIconHint(reportModel(run)), 32, t.Radius.SM)
+		ui.Column(c).Grow(1).MinWidth(180).Gap(t.Density.Hairline+1).Children(func() {
+			metaEl := ui.Text(c, metaText).
+				FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine().TruncateMiddle().Selectable()
+			studioTooltipIfTruncated(c, metaEl, metaText, metaText, t.Type.Caption, false)
+			ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight+2).Children(func() {
+				if eng := reportRunEngine(run); eng != "" {
+					inlineBadge(c, eng, stateNeutral, badgeOptions{Size: sizeSM, Style: badgeSoft})
+				}
+				computeBackendBadge(c, run.Profile.Engine.Backend)
+				exclusivityBadge(c, s.reportExclusivity(report.reference))
+				if run.Diagnostic {
+					inlineBadge(c, tr(c, "reports.detail.diagnostic_badge"), stateWarning, badgeOptions{Size: sizeSM, Style: badgeSoft})
+				}
+			})
 		})
 		if len(report.index.Runs) > 1 {
-			report.runPicker(c)
+			report.runPicker(c, facets)
 		}
 	})
 	if len(report.index.Runs) > 1 {
+		report.batchOverviewView(c, facets)
 		run = report.index.Runs[report.run]
 	}
 	reportMetrics(c, run)
@@ -355,38 +388,6 @@ func stopReasonLabelFor(c *ui.Context, raw string) string {
 	}
 }
 
-func (r *reportViewState) runPicker(c *ui.Context) {
-	t := tokens(c)
-	pickerLabel := tr(c, "reports.detail.select_run")
-	ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Row).Shrink(0).Children(func() {
-		ui.Text(c, pickerLabel).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).SingleLine().Shrink(0)
-		selectRun := studioSelect(c, &r.run)
-		selectRun.Trigger.Label(pickerLabel).Value(reportRunLabel(r.index.Runs[r.run])).Children(func() {
-			ui.Text(c, reportRunLabel(r.index.Runs[r.run])).FontSize(t.Type.Caption).SingleLine()
-		})
-		selectRun.Popup(func(panel ui.Element) {
-			components.ScrollView(c, components.ScrollViewOptions{}).Label(pickerLabel).MaxHeight(260).Children(func() {
-				for i, run := range r.index.Runs {
-					selectRun.Item(i).Label(reportRunLabel(run)).Children(func() {
-						ui.Text(c, reportRunLabel(run)).SingleLine()
-					})
-				}
-			})
-		})
-		if selectRun.Trigger.Changed() {
-			r.categories, r.requests = pageTableState{}, pageTableState{}
-			r.requestsPage = 0
-			r.detailCaseOpen, r.detailCaseIndex = false, -1
-			r.svgIndex = 0
-			r.releaseSVGStage()
-		}
-	})
-}
-
-func reportRunLabel(run core.ReportRun) string {
-	return reportText(run.Facets.BundleLabel) + " · " + reportText(run.Source.RunID)
-}
-
 func reportModel(run core.ReportRun) string {
 	if run.Profile.Title != nil && *run.Profile.Title != "" {
 		return displayValue(*run.Profile.Title)
@@ -399,9 +400,13 @@ func reportProfileView(c *ui.Context, run core.ReportRun) {
 		ui.Column(c).FillWidth().Gap(0).Children(func() {
 			reportKVRow(c, tr(c, "reports.detail.profile.model"), reportModel(run), false, false, true)
 			reportKVDivider(c)
-			engine := displayName(emptyText(run.Profile.Engine.BinaryPath))
+			engine := reportRunEngine(run)
 			if engine == "" {
-				engine = run.Profile.Engine.Adapter
+				if run.Profile.Engine.Adapter == "local_openai_v1" {
+					engine = tr(c, "reports.detail.profile.openai_compatible")
+				} else {
+					engine = run.Profile.Engine.Adapter
+				}
 			}
 			backend := core.ComputeBackendLabel(run.Profile.Engine.Backend)
 			if backend == "" {
@@ -412,6 +417,10 @@ func reportProfileView(c *ui.Context, run core.ReportRun) {
 				engineVal = trf(c, "reports.detail.profile.engine_value", "engine", reportText(engine), "backend", reportText(backend), "threads", reportNumber(run.Threads))
 			}
 			reportKVRow(c, tr(c, "reports.detail.profile.engine"), engineVal, true, false, false)
+			if run.ContextSize != nil && *run.ContextSize > 0 {
+				reportKVDivider(c)
+				reportKVRow(c, tr(c, "reports.detail.profile.context"), formatContextTokens(*run.ContextSize), true, false, false)
+			}
 			reportKVDivider(c)
 			machine := run.Profile.Machine
 			reportKVRow(c, tr(c, "reports.detail.profile.machine"), trf(c, "reports.detail.profile.machine_value", "cpu", reportText(emptyText(machine.CPU)), "cores", reportNumber(machine.LogicalCPUs), "memory", reportScaled(machine.MemoryTotalBytes, 1<<30, "GiB")), true, false, false)

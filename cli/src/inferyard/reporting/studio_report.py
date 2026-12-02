@@ -18,6 +18,10 @@ def _threads(value):
     return value if type(value) is int and value >= 0 else None
 
 
+def _positive_int(value):
+    return value if type(value) is int and value >= 1 else None
+
+
 def _svg_outputs(data):
     prompts = {case["case_id"]: case["prompt"] for case in data["bundle"]["cases"]}
     items = []
@@ -85,6 +89,8 @@ def _run_view(data, source):
             _request_view(request, prompts, reference_answers) for request in data["requests"]
         ],
     }
+    if (context_size := _positive_int(config["conditions"].get("context_size"))) is not None:
+        run["context_size"] = context_size
     svg_outputs = _svg_outputs(data)
     if svg_outputs:
         run["svg_outputs"] = svg_outputs

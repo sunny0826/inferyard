@@ -52,9 +52,15 @@ func normalizeEvidenceEngine(raw string) (key, display string) {
 	}
 	lower := strings.ToLower(s)
 	switch {
-	case lower == "polystrata" || strings.Contains(lower, "polystrata"):
+	case lower == "local_openai_v1":
+		return "", ""
+	case lower == "polystrata" || strings.Contains(lower, "polystrata") || strings.Contains(lower, "strata-poly"):
 		return "polystrata", "PolyStrata"
-	case lower == "llama-cpp" || lower == "llama.cpp" || lower == "llama_cpp" || strings.Contains(lower, "llama-server") || strings.Contains(lower, "llama"):
+	case lower == "ninfer" || strings.Contains(lower, "ninfer"):
+		return "ninfer", "NInfer"
+	case lower == "kvmem" || strings.Contains(lower, "kvmem"):
+		return "kvmem", "KVMem"
+	case lower == "llama-cpp" || lower == "llama.cpp" || lower == "llama_cpp" || lower == "prism_llama_server_v1" || lower == "llama_cpp_b11146_v1" || strings.Contains(lower, "llama-server") || strings.Contains(lower, "llama"):
 		return "llama.cpp", "llama.cpp"
 	case lower == "mlx-lm" || lower == "mlx_lm" || lower == "mlx" || strings.Contains(lower, "mlx"):
 		return "mlx-lm", "mlx-lm"
@@ -70,11 +76,20 @@ func normalizeEvidenceEngine(raw string) (key, display string) {
 }
 
 func engineFromReportProfile(eng ReportEngine) (key, display string) {
-	if eng.BinaryPath != nil {
+	if eng.Family != nil && strings.TrimSpace(*eng.Family) != "" {
+		if k, d := normalizeEvidenceEngine(*eng.Family); k != "" {
+			return k, d
+		}
+	}
+	if eng.BinaryPath != nil && strings.TrimSpace(*eng.BinaryPath) != "" {
 		bin := strings.ToLower(strings.TrimSpace(*eng.BinaryPath))
 		switch {
-		case strings.Contains(bin, "polystrata"):
+		case strings.Contains(bin, "polystrata") || strings.Contains(bin, "strata-poly"):
 			return "polystrata", "PolyStrata"
+		case strings.Contains(bin, "ninfer"):
+			return "ninfer", "NInfer"
+		case strings.Contains(bin, "kvmem"):
+			return "kvmem", "KVMem"
 		case strings.Contains(bin, "llama-server") || strings.Contains(bin, "llama.cpp") || strings.Contains(bin, "llama-cpp"):
 			return "llama.cpp", "llama.cpp"
 		case strings.Contains(bin, "mlx_lm") || strings.Contains(bin, "mlx-lm"):
@@ -86,8 +101,19 @@ func engineFromReportProfile(eng ReportEngine) (key, display string) {
 		case strings.Contains(bin, "lmstudio") || strings.Contains(bin, "lm-studio"):
 			return "lmstudio", "LM Studio"
 		}
+		base := filepath.Base(strings.ReplaceAll(strings.TrimSpace(*eng.BinaryPath), "\\", "/"))
+		if base != "" && base != "." && base != "/" {
+			return strings.ToLower(base), base
+		}
 	}
 	return normalizeEvidenceEngine(eng.Adapter)
+}
+
+// ReportEngineDisplay returns the standard display label for a Studio report engine,
+// or empty string when only a generic transport adapter is recorded.
+func ReportEngineDisplay(eng ReportEngine) string {
+	_, display := engineFromReportProfile(eng)
+	return display
 }
 
 // ModelBenchmarkEvidence aggregates valid throughput measurements across all readable
@@ -148,7 +174,7 @@ func (s *Service) modelBenchmarkEvidenceFromData(summaries []ReportSummary, hist
 				continue
 			}
 			modelDisplay := strings.TrimSpace(run.Model)
-			inputsEngineFamily, inputsModelPath := s.readRunInputsConfigCached(run.Source.Path, summary.Path)
+			inputsEngineFamily, inputsModelPath, _ := s.readRunInputsConfigCached(run.Source.Path, summary.Path)
 			modelKeys := collectRunModelKeys(run, inputsModelPath, runAliases, regAliases)
 			if len(modelKeys) == 0 {
 				continue
@@ -315,20 +341,23 @@ func collectRunModelKeys(run ReportRun, inputsModelPath string, runAliases, regA
 	return out
 }
 
-func readRunInputsConfig(sourcePath, reportDir string) (engineFamily, modelPath string) {
+func readRunInputsConfig(sourcePath, reportDir string) (engineFamily, modelPath string, contextSize int64) {
 	p := strings.TrimSpace(sourcePath)
 	if p == "" {
-		return "", ""
+		return "", "", 0
 	}
 	if !filepath.IsAbs(p) && reportDir != "" {
 		p = filepath.Join(reportDir, p)
 	}
 	raw, err := os.ReadFile(filepath.Join(p, "inputs.json"))
 	if err != nil {
-		return "", ""
+		return "", "", 0
 	}
 	if cfg := payload(raw, "config"); cfg != nil {
 		engineFamily = strings.TrimSpace(str(text(obj(cfg["engine"])["family"])))
+		if ctx := integer(obj(cfg["conditions"])["context_size"]); ctx != nil && *ctx > 0 {
+			contextSize = *ctx
+		}
 		if lp := strings.TrimSpace(str(text(obj(cfg["model"])["local_path"]))); lp != "" {
 			modelPath = lp
 		} else if dn := strings.TrimSpace(str(text(obj(cfg["model"])["display_name"]))); dn != "" {
@@ -336,7 +365,7 @@ func readRunInputsConfig(sourcePath, reportDir string) (engineFamily, modelPath 
 		}
 	}
 	if modelPath != "" {
-		return engineFamily, modelPath
+		return engineFamily, modelPath, contextSize
 	}
 	var doc struct {
 		ModelPath string `json:"model_path"`
@@ -346,15 +375,15 @@ func readRunInputsConfig(sourcePath, reportDir string) (engineFamily, modelPath 
 		} `json:"model"`
 	}
 	if json.Unmarshal(raw, &doc) != nil {
-		return engineFamily, ""
+		return engineFamily, "", contextSize
 	}
 	if strings.TrimSpace(doc.ModelPath) != "" {
-		return engineFamily, doc.ModelPath
+		return engineFamily, doc.ModelPath, contextSize
 	}
 	if strings.TrimSpace(doc.Model.Path) != "" {
-		return engineFamily, doc.Model.Path
+		return engineFamily, doc.Model.Path, contextSize
 	}
-	return engineFamily, doc.Model.Name
+	return engineFamily, doc.Model.Name, contextSize
 }
 
 func bestSpeedFromEvidence(evidence map[string]ModelEvidenceSummary, modelKey, engine string) (*EngineSpeedRecord, bool) {
