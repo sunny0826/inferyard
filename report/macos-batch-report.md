@@ -27,7 +27,7 @@ flowchart LR
     A["Apple M5 Pro · 64GB 统一内存"] --> B{"内存预算与任务场景"}
     B -->|"~5 GiB 后台无感常驻"| C["Qwen3.5-9B-4bit + mlx-lm<br/>102/120 · 29.9 tok/s"]
     B -->|"14–19 GiB 极致性价比"| D["最高分：Qwen3.8-27B-4bit (105/120 · 13.5 tok/s)<br/>高吞吐：Qwen3.6-35B-A3B-4bit (103/120 · 36.8 tok/s)"]
-    B -->|"48–55 GiB 独占满血速度与长窗"| E["8K–64K：Qwen3.6-35B-A3B-8bit (104/120 · 31.3 tok/s)<br/>80B 极速：Qwen3-Next-80B-A3B-4bit (103/120 · 34.3 tok/s)"]
+    B -->|"48–55 GiB 独占运行百亿模型与长窗"| E["8K–64K：Qwen3.6-35B-A3B-8bit (104/120 · 31.3 tok/s)<br/>80B 高速：Qwen3-Next-80B-A3B-4bit (103/120 · 34.3 tok/s)"]
     B -->|"58–60 GiB 超百亿 GGUF 极限"| F["GLM-5.3-Flash-152E 170B (102/120 · 解码 20.9 tok/s)<br/>Qwen3.5-122B-A10B (100/120 · 解码 32.4 tok/s)"]
 ```
 
@@ -133,5 +133,5 @@ flowchart LR
 结合同期 Windows（RTX 4060 Laptop 8 GB + 16 GB 内存）与 Linux（GeForce MX550 2 GB + 38 GB 内存）同题集（`zh-core` 120 题）实测结果：
 
 - **macOS（M5 Pro 64 GB 统一内存）—— 高准确率旗舰与百亿 MoE 主力**：独家承担 **`27B–170B` 大模型**（`102–105/120`）、`64K` 无损长窗口（`Qwen3.6-35B-A3B-8bit`）以及对 `mlx-lm` / `vllm-metal` 原生算子高度友好的新架构模型，是三端中的质量中枢。
-- **Windows（RTX 4060 8 GB + 16 GB 内存）—— 8B/9B 独立显卡高吞吐节点**：依靠独显高带宽，运行 8B MoE（`LFM2-8B-A1B`，解码 `186–285 tok/s`）与 8B 稠密 32K（`Qwen3-8B` `98/120`，`48.4 tok/s`）具备极高响应速度，适合高频轻量在线调用。
+- **Windows（RTX 4060 8 GB + 16 GB 内存）—— 4B–9B 独立显卡高吞吐节点**：依靠独显高带宽与 RTX 40 原生算子，运行 8B MoE（`LFM2-8B-A1B`，解码 `186–285 tok/s`）、4B MTP 投机解码（`NInfer` × `Qwen3.5-4B-MTP` `94/120` / `131.6 tok/s`，64K 长文仅占 `3.0 GiB` 显存）与 8B 稠密 32K（`Qwen3-8B` `98/120`，`48.4 tok/s`）具备极高响应速度，适合高频轻量在线调用。
 - **Linux（2 GB 显存 + 38 GB 内存）—— 大内存离线批处理与 KV 归档节点**：利用 38 GB 系统内存以 CPU+GPU 混合推理运行 `30B-A3B` 离线任务（`101–102/120`），或作为长上下文 `KVMem` 内存归档节点。
