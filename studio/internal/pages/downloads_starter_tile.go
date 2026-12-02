@@ -68,7 +68,7 @@ func (s *viewState) starterOptionTile(c *ui.Context, st *downloadsUIState, idx i
 			modelIconBox(c, opt.ModelTitle+" "+opt.Family+" "+opt.ModelID, 32, t.Radius.Control)
 			ui.Column(c).Grow(1).MinWidth(0).Gap(t.Density.Hairline).Children(func() {
 				ui.Text(c, starterOptionTitle(opt)).Bold()
-				engineMeta := starterEngineLabel(opt.Engine)
+				engineMeta := starterEngineDisplayLabel(opt.Engine, opt.Backend)
 				if opt.Backend != "" {
 					engineMeta += " · " + deviceLabel(opt.Backend)
 				}
@@ -81,19 +81,30 @@ func (s *viewState) starterOptionTile(c *ui.Context, st *downloadsUIState, idx i
 
 		ui.Spacer(c)
 
-		// Metrics row: Download / RAM / Context
+		// Metrics row: Benchmark / Download / RAM / Context
 		ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
-		ui.Row(c).FillWidth().Wrap().Gap(t.Density.Stack).Children(func() {
-			if opt.EstimatedDownloadBytes > 0 {
-				starterTileMetric(c, tr(c, "downloads.starter.metric.download"), formatDownloadBytes(opt.EstimatedDownloadBytes))
-			}
-			if opt.EstimatedRAMBytes > 0 {
-				starterTileMetric(c, tr(c, "downloads.starter.metric.ram"), formatDownloadBytes(opt.EstimatedRAMBytes))
-			}
-			if opt.RecommendedContext > 0 {
-				starterTileMetric(c, tr(c, "downloads.starter.metric.context"), starterContextShort(opt.RecommendedContext))
-			}
-		})
+		renderStarterTileMetrics(c, opt)
+	})
+}
+
+func renderStarterTileMetrics(c *ui.Context, opt starterOption) {
+	t := tokens(c)
+	ui.Row(c).FillWidth().Wrap().Gap(t.Density.Stack).Children(func() {
+		if score := starterBenchmarkScoreText(opt.Benchmark); score != "" {
+			starterTileMetric(c, tr(c, "downloads.starter.metric.zh_core"), score)
+		}
+		if speedKey, speedVal := starterBenchmarkSpeedText(opt.Benchmark); speedVal != "" {
+			starterTileMetric(c, tr(c, speedKey), speedVal)
+		}
+		if opt.EstimatedDownloadBytes > 0 {
+			starterTileMetric(c, tr(c, "downloads.starter.metric.download"), formatDownloadBytes(opt.EstimatedDownloadBytes))
+		}
+		if opt.EstimatedRAMBytes > 0 {
+			starterTileMetric(c, tr(c, "downloads.starter.metric.ram"), formatDownloadBytes(opt.EstimatedRAMBytes))
+		}
+		if opt.RecommendedContext > 0 {
+			starterTileMetric(c, tr(c, "downloads.starter.metric.context"), starterContextShort(opt.RecommendedContext))
+		}
 	})
 }
 
@@ -123,14 +134,14 @@ func (s *viewState) starterPrimaryCTA(c *ui.Context, st *downloadsUIState, chose
 		if primaryButton(c, label).Disabled(s.busy).Clicked() {
 			s.startStarterOption(chosen, navigateToDownloads)
 		}
-	case "mlx-lm":
+	case "mlx-lm", "vllm":
 		engineInstalled := s.isStarterEngineInstalled(chosen)
 		modelInstalled := s.isStarterModelInstalled(chosen)
 		if engineInstalled && modelInstalled {
 			button(c, tr(c, "downloads.starter.cta.ready")).Disabled(true)
 			return
 		}
-		if fam, _, _, ok := s.starterManagedVenvTarget("mlx-lm"); ok && s.isEngineFamilyDownloading(fam) {
+		if fam, _, _, ok := s.starterManagedVenvTarget(chosen.Engine); ok && s.isEngineFamilyDownloading(fam) {
 			button(c, tr(c, "downloads.action.installing")).Disabled(true)
 			return
 		}
@@ -156,7 +167,7 @@ func (s *viewState) starterPrimaryCTA(c *ui.Context, st *downloadsUIState, chose
 			return
 		}
 		hostPlatform := s.downloadsHostPlatform()
-		engineURL := starterLlamaCppEngineURL(hostPlatform, chosen.Backend)
+		engineURL := starterDirectEngineURL(s.starterRecommendation(), hostPlatform, chosen)
 		modelURL := starterModelURLForOption(chosen, st.modelSource)
 		switch {
 		case engineInstalled && modelURL != "":
@@ -178,8 +189,8 @@ func (s *viewState) starterPrimaryCTA(c *ui.Context, st *downloadsUIState, chose
 					if navigateToDownloads {
 						s.selected = "library"
 					}
-					relID, buildID := starterLlamaCppDrawerTarget(s.engineCatalogRegistry(), hostPlatform, chosen.Backend)
-					st.openEngineDrawer("llama-cpp", relID, hostPlatform, buildID)
+					famID, relID, buildID := starterDirectDrawerTarget(s.engineCatalogRegistry(), hostPlatform, chosen)
+					st.openEngineDrawer(famID, relID, hostPlatform, buildID)
 				})
 				if !modelInstalled && modelURL != "" {
 					outlineButton(c, tr(c, "downloads.starter.cta.download_model")).Disabled(s.busy).OnClick(func() {

@@ -96,7 +96,7 @@ func hasForbiddenExtraArgs(args []string, blockHost, blockModel, remoteCLI bool)
 			return true
 		}
 		switch flagName {
-		case "--port", "-p", "-c", "--ctx-size", "--context-length", "--max-model-len":
+		case "--port", "-p", "-c", "--ctx-size", "--context-length", "--max-model-len", "--max-context":
 			return true
 		case "--model", "-m":
 			if blockModel {
@@ -232,6 +232,14 @@ func MergeExtraFlags(family string, args []string, extra []string) []string {
 	case "mlx-lm":
 		specs = []replaceableSpec{
 			{names: []string{"--max-tokens"}, canonical: "--max-tokens"},
+		}
+	case "ninfer":
+		specs = []replaceableSpec{
+			{names: []string{"--kv-dtype"}, canonical: "--kv-dtype"},
+			{names: []string{"--spec"}, canonical: "--spec"},
+			{names: []string{"--draft-tokens"}, canonical: "--draft-tokens"},
+			{names: []string{"--host-cache-mib"}, canonical: "--host-cache-mib"},
+			{names: []string{"--max-concurrency"}, canonical: "--max-concurrency"},
 		}
 	}
 	var passthrough []string

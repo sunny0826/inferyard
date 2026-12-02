@@ -97,7 +97,8 @@
                     "llama-cpp",
                     "mlx-lm",
                     "vllm",
-                    "polystrata"
+                    "polystrata",
+                    "ninfer"
                   ]
                 }
               },

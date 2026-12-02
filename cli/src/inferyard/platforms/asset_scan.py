@@ -20,6 +20,7 @@ from inferyard.platforms.model_assets import (
     has_directory_chat_template,
     read_directory_config_summary,
 )
+from inferyard.platforms.ninfer_metadata import inspect_ninfer_file, ninfer_asset_from_info
 
 MODEL_SCAN_DEPTH = 4
 SKIP_DIRECTORIES = frozenset({"venv", "env", "node_modules", "site-packages", "__pycache__"})
@@ -331,6 +332,7 @@ def _scan_models_root(
         chat_template_path: Path | None = None
         dir_size = 0
         gguf_files: list[Path] = []
+        ninfer_files: list[Path] = []
         for entry in entries:
             entry_path = current_dir / entry.name
             resolved = _resolve_controlled_file(entry_path, allowed_roots)
@@ -348,6 +350,9 @@ def _scan_models_root(
                             pass
                     continue
                 gguf_files.append(resolved)
+                continue
+            if lower.endswith(".ninfer"):
+                ninfer_files.append(resolved)
                 continue
             if entry.name.startswith("."):
                 continue
@@ -370,6 +375,16 @@ def _scan_models_root(
                 has_weights = True
         for info in inspect_gguf_entries(gguf_files):
             asset = _gguf_asset_from_info(info, Path(info["path"]).stem)
+            if asset["path"] not in seen_paths:
+                seen_paths.add(asset["path"])
+                models.append(asset)
+                model_sizes[asset["path"]] = asset["size_bytes"] or 0
+            if asset["path"] not in counted:
+                counted.add(asset["path"])
+                usage += model_sizes.get(asset["path"], 0)
+        for nf_path in ninfer_files:
+            nf_info = inspect_ninfer_file(nf_path, fallback_name=nf_path.stem)
+            asset = ninfer_asset_from_info(nf_info, nf_path.stem)
             if asset["path"] not in seen_paths:
                 seen_paths.add(asset["path"])
                 models.append(asset)

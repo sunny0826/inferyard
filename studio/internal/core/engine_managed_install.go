@@ -370,7 +370,7 @@ func discoverManagedEngineInstallations(root string) []string {
 			continue
 		}
 		receipt, managed := readManagedEngineReceipt(dir)
-		if managed && receipt.InstallMode == managedEngineVenvInstallMode || hasPolystrataRuntimeReceipt(dir) {
+		if managed && (receipt.InstallMode == managedEngineVenvInstallMode || receipt.Family == "ninfer") || hasPolystrataRuntimeReceipt(dir) {
 			out = append(out, path)
 		}
 	}
@@ -401,6 +401,8 @@ func managedBinaryReceipt(sourceURL string) managedEngineReceipt {
 	lowerURL := strings.ToLower(sourceURL)
 	if strings.Contains(lowerURL, "prismml-eng/llama.cpp") || strings.Contains(lowerURL, "ggml-org/llama.cpp") {
 		receipt.Family = "llama-cpp"
+	} else if strings.Contains(lowerURL, "kvmem/kvmem") {
+		receipt.Family = "ninfer"
 	}
 	return receipt
 }

@@ -344,7 +344,10 @@ func remoteCustomModelRequest(raw, source string) (core.NodeDownloadStartRequest
 	}
 	kind := "gguf"
 	title := path.Base(parsed.Path)
-	if !strings.HasSuffix(strings.ToLower(title), ".gguf") {
+	lowerTitle := strings.ToLower(title)
+	if strings.HasSuffix(lowerTitle, ".ninfer") {
+		kind = "ninfer"
+	} else if !strings.HasSuffix(lowerTitle, ".gguf") {
 		parts := strings.Split(strings.Trim(parsed.Path, "/"), "/")
 		host, ref := strings.ToLower(parsed.Hostname()), "main"
 		switch host {

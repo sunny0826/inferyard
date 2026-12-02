@@ -186,3 +186,113 @@ def assign_polystrata_tiers(chosen: dict, poly_alts: list[dict]) -> dict[str, st
         else:
             tiers[item["model_id"]] = "balanced"
     return tiers
+
+
+def select_benchmark_starter_cards(
+    *,
+    system: str | None,
+    poly_fits: list[dict],
+    mlx_fits: list[dict],
+    ninfer_fits: list[dict],
+    fallback_fits: list[dict],
+    vram_bytes: int | None = None,
+) -> tuple[dict, list[tuple[dict, str]], dict[str, str]]:
+    """Select primary ('best') and up to 3 diverse alternatives across engines and tiers."""
+    if system == "Darwin" and mlx_fits:
+        chosen = mlx_fits[0]
+    else:
+        combined = sorted(
+            [*poly_fits, *mlx_fits, *ninfer_fits, *fallback_fits],
+            key=lambda item: item["quality_rank"],
+            reverse=True,
+        )
+        chosen = combined[0]
+
+    poly_tiers: dict[str, str] = {}
+    if chosen["engine"] == "polystrata":
+        extra_engines = [
+            pool[0]
+            for pool in (mlx_fits, ninfer_fits, fallback_fits)
+            if pool
+        ]
+        extra_slots = min(2, len(extra_engines))
+        poly_limit = max(1, 3 - extra_slots)
+        poly_alts = select_polystrata_alternatives(chosen, poly_fits[1:], limit=poly_limit)
+        poly_tiers = assign_polystrata_tiers(chosen, poly_alts)
+        alts: list[tuple[dict, str]] = [
+            (item, poly_tiers[item["model_id"]]) for item in poly_alts
+        ]
+        alt_tier_names = ("lightweight", "fallback")
+        for idx, extra in enumerate(extra_engines[: 3 - len(alts)]):
+            alts.append((extra, alt_tier_names[min(idx, len(alt_tier_names) - 1)]))
+        return chosen, alts, poly_tiers
+
+    if poly_fits:
+        poly_tiers = assign_polystrata_tiers(poly_fits[0], poly_fits[1:3])
+
+    all_other = sorted(
+        [
+            item
+            for item in (*mlx_fits, *ninfer_fits, *fallback_fits, *poly_fits)
+            if item["model_id"] != chosen["model_id"]
+        ],
+        key=lambda item: item["quality_rank"],
+        reverse=True,
+    )
+    if not all_other:
+        return chosen, [], poly_tiers
+
+    picked: list[tuple[dict, str]] = []
+    picked_ids: set[str] = {chosen["model_id"]}
+
+    def _take(item: dict | None, tier: str) -> None:
+        if item is not None and item["model_id"] not in picked_ids and len(picked) < 3:
+            picked.append((item, tier))
+            picked_ids.add(item["model_id"])
+
+    # Slot 1: second-highest benchmarked option overall.
+    _take(all_other[0], "balanced")
+
+    # Slot 2: diverse engine on Apple Silicon (e.g. vllm-metal) when competitive, else next best.
+    rem = [item for item in all_other if item["model_id"] not in picked_ids]
+    if system == "Darwin":
+        alt_eng = _pick_first(
+            rem,
+            lambda x: x["engine"] != chosen["engine"] and int(x.get("quality_rank") or 0) >= 85,
+        )
+        _take(alt_eng or (rem[0] if rem else None), "balanced")
+    elif rem:
+        _take(rem[0], "balanced")
+
+    # Slot 3: lightweight / fast-resident option.
+    rem = [item for item in all_other if item["model_id"] not in picked_ids]
+    chosen_dl = int(chosen.get("estimated_download_bytes") or 0)
+    chosen_ram = int(chosen.get("estimated_ram_bytes") or 0)
+    light: dict | None = None
+    if ninfer_fits:
+        light = _pick_first(
+            rem,
+            lambda x: x["engine"] == "ninfer"
+            and (chosen_dl <= 0 or int(x.get("estimated_download_bytes") or 0) < chosen_dl),
+        )
+    if light is None and vram_bytes is not None and 0 < vram_bytes < 4 * GIB:
+        light = _pick_first(
+            rem,
+            lambda x: int(x.get("estimated_download_bytes") or 0) <= int(vram_bytes * 0.85),
+        )
+    if light is None and chosen_dl > 0:
+        max_light_dl = min(int(chosen_dl * 0.6), 8 * GIB)
+        max_light_ram = min(int(chosen_ram * 0.5), 12 * GIB) if chosen_ram > 0 else 12 * GIB
+        light = _pick_first(
+            rem,
+            lambda x: int(x.get("estimated_download_bytes") or 0) <= max_light_dl
+            and int(x.get("estimated_ram_bytes") or 0) <= max_light_ram,
+        )
+    _take(light or (rem[0] if rem else None), "lightweight")
+
+    for item in all_other:
+        if len(picked) >= 3:
+            break
+        _take(item, "fallback")
+
+    return chosen, picked, poly_tiers

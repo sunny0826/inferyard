@@ -32,6 +32,7 @@ from inferyard.provisioning.preparation_io import (
 )
 from inferyard.provisioning.runtime_archive import (
     ENGINE_BINARIES,
+    NINFER_BINARIES,
     extract_tar,
     extract_zip,
     install_binary,
@@ -143,9 +144,9 @@ def _stage_resumable_archives(
         final_names={
             "engine-prepare.json",
             "runtime-receipt.json",
+            "installation.json",
             source.filename,
-            "llama-server",
-            "llama-server.exe",
+            *ENGINE_BINARIES,
         },
     )
     runtime_records: list[dict] = []
@@ -336,6 +337,9 @@ def _prepare_loaded(
         shutil.rmtree(staging, ignore_errors=True)
     if os.name != "nt":
         os.chmod(engine_path, 0o755)
+    is_ninfer = engine_path.name.lower() in NINFER_BINARIES
+    if is_ninfer:
+        _finalize_ninfer_bundle(output, engine_path)
     details = {
         "out": str(output.path),
         "engine": str(engine_path),
@@ -354,11 +358,34 @@ def _prepare_loaded(
         "source_url": source.url,
         "retrieved_at": datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z"),
         **details,
+        **({"family": "ninfer"} if is_ninfer else {}),
         **({"runtime_archives": runtime_records} if runtime_records else {}),
     }
     output.json("engine-prepare.json", record)
     sync_directory(output.path)
     return details
+
+
+def _finalize_ninfer_bundle(output, engine_path: Path) -> None:
+    from inferyard.platforms.local_engines.detect import build_installation
+
+    cuda_dirs = [output.path / "runtime" / "cuda"]
+    for child in sorted(output.path.iterdir()):
+        if child.is_dir() and not child.is_symlink():
+            cuda_dirs.append(child / "runtime" / "cuda")
+    for cuda_dir in cuda_dirs:
+        if not cuda_dir.is_dir() or cuda_dir.is_symlink():
+            continue
+        for lib in sorted(cuda_dir.iterdir()):
+            if not lib.is_file() or lib.is_symlink():
+                continue
+            low = lib.name.lower()
+            if not (low.endswith(".dll") or ".so" in low):
+                continue
+            dest = engine_path.parent / lib.name
+            if not dest.exists():
+                shutil.copy2(lib, dest)
+    output.json("installation.json", build_installation("ninfer", engine_path))
 
 
 def prepare(

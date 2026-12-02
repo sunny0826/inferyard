@@ -11,7 +11,16 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-ENGINE_BINARY_NAMES = frozenset({"llama-server", "llama-server.exe"})
+ENGINE_BINARY_NAMES = frozenset(
+    {
+        "llama-server",
+        "llama-server.exe",
+        "ninfer-kvmem-server",
+        "ninfer-kvmem-server.exe",
+        "ninfer-serve",
+        "ninfer-serve.exe",
+    }
+)
 ENGINE_SCAN_DEPTH = 4
 
 _RELEASE_TAG_RE = re.compile(r"/releases/download/([^/?#]+)/", re.IGNORECASE)
@@ -211,10 +220,18 @@ def extract_binary_engine_meta(
             prepare_doc = _read_json_dict(candidate)
             break
 
+    bin_lower = binary_path.name.lower()
+    inferred_family = (
+        "llama-cpp"
+        if bin_lower.startswith("llama-server")
+        else "ninfer"
+        if bin_lower.startswith("ninfer-")
+        else ""
+    )
     family = str(
         receipt_doc.get("family")
         or prepare_doc.get("family")
-        or ("llama-cpp" if binary_path.name.lower().startswith("llama-server") else "")
+        or inferred_family
     ).strip()
 
     explicit_release = str(

@@ -3,9 +3,9 @@
 from inferyard.contracts.engine_profiles import LOCAL_ADAPTER
 from inferyard.contracts.schemas_common import BOOL, LABEL, POS, TEXT, array, enum, obj
 
-SERVE_FAMILIES = ("llama-cpp", "mlx-lm", "vllm", "polystrata")
+SERVE_FAMILIES = ("llama-cpp", "mlx-lm", "vllm", "polystrata", "ninfer")
 SERVE_ADAPTERS = (LOCAL_ADAPTER, "prism_llama_server_v1")
-SERVE_MODEL_KINDS = ("gguf", "directory", "strata_pack")
+SERVE_MODEL_KINDS = ("gguf", "ninfer", "directory", "strata_pack")
 _PORT_1_65535 = r"(?:[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])"
 LOOPBACK_ENDPOINT = {
     "type": "string",

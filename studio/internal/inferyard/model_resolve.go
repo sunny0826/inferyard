@@ -53,11 +53,15 @@ func validResolveSubpath(filePath string) bool {
 }
 
 func validResolvePath(filePath string) bool {
-	if filePath == "" || !validResolveSubpath(filePath) || !strings.HasSuffix(filePath, ".gguf") {
+	if filePath == "" || !validResolveSubpath(filePath) || (!strings.HasSuffix(filePath, ".gguf") && !strings.HasSuffix(filePath, ".ninfer")) {
 		return false
 	}
 	parts := strings.Split(filePath, "/")
-	return len(parts[len(parts)-1]) > len(".gguf")
+	base := parts[len(parts)-1]
+	if strings.HasSuffix(base, ".ninfer") {
+		return len(base) > len(".ninfer")
+	}
+	return len(base) > len(".gguf")
 }
 
 func validResolveHost(platform, rawURL string) bool {
@@ -132,7 +136,7 @@ func ParseModelResolve(raw []byte) (ModelResolve, error) {
 		wire.ModelRequestsSent == nil || *wire.ModelRequestsSent != 0 {
 		return ModelResolve{}, invalid
 	}
-	if kindRaw, hasKind := fields["kind"]; hasKind && (bytes.Equal(bytes.TrimSpace(kindRaw), []byte("null")) || (wire.Kind != "gguf" && wire.Kind != "directory")) {
+	if kindRaw, hasKind := fields["kind"]; hasKind && (bytes.Equal(bytes.TrimSpace(kindRaw), []byte("null")) || (wire.Kind != "gguf" && wire.Kind != "ninfer" && wire.Kind != "directory")) {
 		return ModelResolve{}, invalid
 	}
 	if !validResolveRepo(wire.Repository) || !resolveHex40.MatchString(wire.Revision) ||

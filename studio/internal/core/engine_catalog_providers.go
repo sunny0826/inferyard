@@ -165,6 +165,75 @@ func vllmProvider() EngineCatalogProvider {
 	}
 }
 
+func ninferProvider() EngineCatalogProvider {
+	releaseURL := "https://github.com/kvmem/kvmem/releases/tag/v0.19.1"
+	note := l10n.TR("core.engine_catalog.note.ninfer_win_cuda")
+	return StaticEngineProvider{
+		Family: EngineFamilyCatalog{
+			ID:             "ninfer",
+			Name:           "NInfer",
+			Description:    l10n.TR("core.engine_catalog.description.ninfer"),
+			ModelFormat:    "ninfer",
+			HomepageURL:    "https://github.com/kvmem/kvmem",
+			ReleasesURL:    "https://github.com/kvmem/kvmem/releases",
+			SupportsWizard: true,
+			Releases: []EngineRelease{
+				{
+					ID:           "ninfer-0.19.ninfer1",
+					Version:      "0.19.ninfer1",
+					Revision:     "v0.19.1",
+					Distribution: "KVMem",
+					Channel:      ReleaseStable,
+					Recommended:  true,
+					ReleaseURL:   releaseURL,
+					Builds: []EnginePlatformBuild{
+						{
+							ID:          "engine-ninfer-win-cuda-rtx40-x64",
+							Platform:    "windows/amd64",
+							Variant:     "CUDA 13.2 · RTX 40 (sm_89)",
+							AcquireMode: EngineAcquireDirect,
+							Artifacts: []EngineArtifact{
+								artifactFromCatalog("engine-ninfer-win-cuda-rtx40-x64", "engine", "ninfer-kvmem-server (RTX 40)", "0.19.ninfer1"),
+							},
+							Note: note,
+						},
+						{
+							ID:          "engine-ninfer-win-cuda-rtx50-x64",
+							Platform:    "windows/amd64",
+							Variant:     "CUDA 13.2 · RTX 50 (sm_120)",
+							AcquireMode: EngineAcquireDirect,
+							Artifacts: []EngineArtifact{
+								artifactFromCatalog("engine-ninfer-win-cuda-rtx50-x64", "engine", "ninfer-kvmem-server (RTX 50)", "0.19.ninfer1"),
+							},
+							Note: note,
+						},
+						{
+							ID:          "engine-ninfer-win-cuda-rtx30-x64",
+							Platform:    "windows/amd64",
+							Variant:     "CUDA 13.2 · RTX 30 (sm_86)",
+							AcquireMode: EngineAcquireDirect,
+							Artifacts: []EngineArtifact{
+								artifactFromCatalog("engine-ninfer-win-cuda-rtx30-x64", "engine", "ninfer-kvmem-server (RTX 30)", "0.19.ninfer1"),
+							},
+							Note: note,
+						},
+						{
+							ID:          "engine-ninfer-win-cuda-rtx20-x64",
+							Platform:    "windows/amd64",
+							Variant:     "CUDA 13.2 · RTX 20 (sm_75)",
+							AcquireMode: EngineAcquireDirect,
+							Artifacts: []EngineArtifact{
+								artifactFromCatalog("engine-ninfer-win-cuda-rtx20-x64", "engine", "ninfer-kvmem-server (RTX 20)", "0.19.ninfer1"),
+							},
+							Note: note,
+						},
+					},
+				},
+			},
+		},
+	}
+}
+
 func lmStudioProvider() EngineCatalogProvider {
 	entry := catalogEntryOrPanic("engine-lmstudio")
 	return StaticEngineProvider{

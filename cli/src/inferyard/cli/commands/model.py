@@ -44,7 +44,7 @@ def add_commands(commands):
     acquire.add_argument(
         "--kind",
         dest="model_kind",
-        choices=("auto", "gguf", "directory"),
+        choices=("auto", "gguf", "ninfer", "directory"),
         default="auto",
         help="model format to acquire (default: auto)",
     )
@@ -71,7 +71,7 @@ def add_commands(commands):
     resolve.add_argument(
         "--kind",
         dest="model_kind",
-        choices=("auto", "gguf", "directory"),
+        choices=("auto", "gguf", "ninfer", "directory"),
         default="auto",
         help="model format to resolve (default: auto)",
     )

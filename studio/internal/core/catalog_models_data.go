@@ -3,7 +3,7 @@ package core
 import "inferyard/studio/internal/l10n"
 
 func catalogModelEntries() []CatalogEntry {
-	return []CatalogEntry{
+	base := []CatalogEntry{
 		{
 			ID: "model-bonsai-2.5-27b-ptq1", Kind: CatalogModel, Title: l10n.TR("core.catalog.model.bonsai_2_5_27b_ptq1.title"),
 			Family: "llama-cpp", Publisher: "PrismML", Architecture: "Ternary-Bonsai", Parameters: "27B", Quantization: "PTQ1_0",
@@ -64,4 +64,5 @@ func catalogModelEntries() []CatalogEntry {
 			Note: l10n.TR("core.catalog.model.qwen3_0_6b_mlx.note"),
 		},
 	}
+	return append(base, catalogBenchmarkModelEntries()...)
 }

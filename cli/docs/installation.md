@@ -40,7 +40,7 @@ inferyard device-check --model /path/to/model.gguf --out bench-ops/preflight/dev
 
 ### 模型解析与下载（`model resolve` / `model acquire`）
 
-支持从 Hugging Face 与 ModelScope 解析并下载单文件 GGUF、多分片 GGUF 或完整目录模型（`--kind auto|gguf|directory`）：
+支持从 Hugging Face 与 ModelScope 解析并下载单文件 GGUF、多分片 GGUF、`.ninfer` 容器或完整目录模型（`--kind auto|gguf|ninfer|directory`）：
 
 ```bash
 # 先解析到不可变 revision 与文件清单
@@ -81,7 +81,7 @@ inferyard engine prepare-polystrata \
 
 ### 跨平台本地引擎配置文件（`installation.json`）
 
-在 macOS、Linux 或 Windows 上接入独立安装的 `polystrata`、`llama-cpp`、`mlx-lm`、`vllm` 或 `lmstudio` 时，可先探测本机可执行文件与虚拟环境，再生成并校验 `installation.json`（完整 Schema 见 `inferyard --schema local_engine_installation`）：
+在 macOS、Linux 或 Windows 上接入独立安装的 `polystrata`、`llama-cpp`、`mlx-lm`、`vllm`、`ninfer` 或 `lmstudio` 时，可先探测本机可执行文件与虚拟环境，再生成并校验 `installation.json`（完整 Schema 见 `inferyard --schema local_engine_installation`）：
 
 ```bash
 # 只读探测本机引擎二进制与 Python 虚拟环境

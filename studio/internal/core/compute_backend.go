@@ -137,6 +137,12 @@ func DetectEngineBackend(family, enginePath, name, distribution, variant, platfo
 	switch fam {
 	case "mlx-lm":
 		return "metal"
+	case "vllm":
+		if platform == "darwin/arm64" {
+			return "metal"
+		}
+	case "ninfer":
+		return "cuda"
 	case "llama-cpp":
 		if platform == "darwin/arm64" {
 			return "metal"

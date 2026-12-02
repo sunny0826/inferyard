@@ -21,7 +21,9 @@ from inferyard.contracts.validation import json_bytes, strict_json_loads, valida
 from inferyard.errors import PreflightError
 from inferyard.platforms.gguf_metadata import read_metadata
 from inferyard.platforms.local_engines.installation import read_installation
+from inferyard.platforms.ninfer_metadata import inspect_ninfer_file
 from inferyard.provisioning.preparation_io import PreparationError, linked, read_json
+from inferyard.provisioning.runtime_archive import NINFER_BINARIES
 from inferyard.provisioning.runtime_profiles import exact_value, load_profile, output_files
 from inferyard.provisioning.runtime_verification import inside_file
 
@@ -204,7 +206,51 @@ def _resolve_receipt_engine(receipt_path: Path) -> tuple[Path, str]:
     return engine_path, profile["mode"]
 
 
+def _check_ninfer_context(model: Path, context_size: int) -> dict:
+    info = inspect_ninfer_file(model)
+    if info.get("status") != "available":
+        raise PreparationError("invalid_or_unreadable_ninfer")
+    maximum = info.get("context_length")
+    if type(maximum) is int and maximum > 0 and context_size > maximum:
+        raise PreparationError("model_context_unsupported")
+    return info
+
+
 def _prepare_community(request, model: Path, out: Path, port: int) -> dict:
+    if (
+        request.runtime_receipt is None
+        and model.is_file()
+        and model.suffix.lower() == ".ninfer"
+    ):
+        try:
+            executable = request.engine_path.resolve(strict=True)
+        except OSError as exc:
+            raise PreparationError("invalid_input") from exc
+        if not executable.is_file() or executable.name.lower() not in NINFER_BINARIES:
+            raise PreparationError("invalid_input")
+        info = _check_ninfer_context(model, request.context_size)
+        served = info.get("name") or model.stem
+        args, cwd = startup(
+            {"family": "ninfer", "working_directory": str(executable.parent)},
+            model,
+            served,
+            request.context_size,
+            port,
+            standalone=True,
+        )
+        return {
+            "schema_version": SCHEMA_VERSION,
+            "argv": [str(executable), *args],
+            "environment": {},
+            "working_directory": cwd,
+            "endpoint": f"http://127.0.0.1:{port}",
+            "model_path": str(model),
+            "model_kind": "ninfer",
+            "context_size": request.context_size,
+            "family": "ninfer",
+            "adapter": LOCAL_ADAPTER,
+            "local": False,
+        }
     if not model.is_file() or model.suffix.lower() != ".gguf":
         raise PreparationError("invalid_input")
     metadata = _check_gguf_context(model, request.context_size)
@@ -315,6 +361,12 @@ def _prepare_installation(request, model: Path, out: Path, port: int) -> dict:
         metadata = _check_gguf_context(model, request.context_size)
         served = metadata.get("general.name") or model.stem
         model_kind = "gguf"
+    elif family == "ninfer":
+        if not model.is_file() or model.suffix.lower() != ".ninfer":
+            raise PreparationError("invalid_input")
+        info = _check_ninfer_context(model, request.context_size)
+        served = info.get("name") or model.stem
+        model_kind = "ninfer"
     elif family in DIRECTORY_FAMILIES:
         if not model.is_dir():
             raise PreparationError("invalid_input")

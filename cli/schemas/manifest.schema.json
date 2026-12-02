@@ -1249,7 +1249,8 @@
                 "mlx-lm",
                 "vllm",
                 "lmstudio",
-                "polystrata"
+                "polystrata",
+                "ninfer"
               ]
             }
           },

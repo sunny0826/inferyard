@@ -128,8 +128,8 @@ def _validate_decoded_parts(parts: list[str]) -> list[str]:
 
 
 def parse_resolvable_source(raw_url: str, *, kind: str = "auto") -> ResolvableModelSource:
-    """Parse one HuggingFace or ModelScope GGUF or directory URL."""
-    if kind not in ("auto", "gguf", "directory"):
+    """Parse one HuggingFace or ModelScope GGUF, NInfer, or directory URL."""
+    if kind not in ("auto", "gguf", "ninfer", "directory"):
         raise PreparationError("invalid_model_source")
     try:
         if (
@@ -154,9 +154,10 @@ def parse_resolvable_source(raw_url: str, *, kind: str = "auto") -> ResolvableMo
             if query_items not in ([("download", "true")], [("download", "1")]):
                 raise ValueError
         decoded = _validate_decoded_parts(parsed.path.split("/"))
+        last_lower = decoded[-1].lower()
         want_directory = kind == "directory" or (
             kind == "auto"
-            and not decoded[-1].lower().endswith(".gguf")
+            and not last_lower.endswith((".gguf", ".ninfer"))
             and ("tree" in decoded[2:4] or len(decoded) == 2)
         )
         if want_directory:
@@ -164,7 +165,7 @@ def parse_resolvable_source(raw_url: str, *, kind: str = "auto") -> ResolvableMo
             target_kind = "directory"
         else:
             owner, repo, ref, sub_parts = _extract_segments(host, decoded)
-            target_kind = "gguf"
+            target_kind = "ninfer" if kind == "ninfer" or (kind == "auto" and decoded[-1].endswith(".ninfer")) else "gguf"
         if not _OWNER_REPO.fullmatch(owner) or not _OWNER_REPO.fullmatch(repo):
             raise ValueError
         if (
@@ -174,8 +175,9 @@ def parse_resolvable_source(raw_url: str, *, kind: str = "auto") -> ResolvableMo
         ):
             raise ValueError
         rel_path = "/".join(sub_parts)
-        if target_kind == "gguf":
-            if not sub_parts or not rel_path.endswith(".gguf") or len(sub_parts[-1]) <= len(".gguf"):
+        if target_kind in ("gguf", "ninfer"):
+            ext = f".{target_kind}"
+            if not sub_parts or not rel_path.endswith(ext) or len(sub_parts[-1]) <= len(ext):
                 raise ValueError
         return ResolvableModelSource(PLATFORMS[host], f"{owner}/{repo}", ref, rel_path, target_kind)
     except ValueError, UnicodeError:

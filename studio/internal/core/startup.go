@@ -103,7 +103,7 @@ func extractServedModelFromArgs(args []string) string {
 	for i := 0; i < len(args); i++ {
 		key, value, inline := strings.Cut(args[i], "=")
 		switch key {
-		case "--alias", "-a", "--served-model-name":
+		case "--alias", "-a", "--served-model-name", "--model-id":
 			if !inline && i+1 < len(args) {
 				value = args[i+1]
 				i++

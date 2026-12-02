@@ -193,7 +193,7 @@ func (s *viewState) renderRemoteStarterTile(c *ui.Context, nodeID string, assets
 			modelIconBox(c, opt.ModelTitle+" "+opt.Family+" "+opt.ModelID, 32, t.Radius.Control)
 			ui.Column(c).Grow(1).MinWidth(0).Gap(t.Density.Hairline).Children(func() {
 				ui.Text(c, starterOptionTitle(opt)).Bold()
-				engineMeta := starterEngineLabel(opt.Engine)
+				engineMeta := starterEngineDisplayLabel(opt.Engine, opt.Backend)
 				if opt.Backend != "" {
 					engineMeta += " · " + deviceLabel(opt.Backend)
 				}
@@ -205,17 +205,7 @@ func (s *viewState) renderRemoteStarterTile(c *ui.Context, nodeID string, assets
 		})
 		ui.Spacer(c)
 		ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
-		ui.Row(c).FillWidth().Wrap().Gap(t.Density.Stack).Children(func() {
-			if opt.EstimatedDownloadBytes > 0 {
-				starterTileMetric(c, tr(c, "downloads.starter.metric.download"), formatDownloadBytes(opt.EstimatedDownloadBytes))
-			}
-			if opt.EstimatedRAMBytes > 0 {
-				starterTileMetric(c, tr(c, "downloads.starter.metric.ram"), formatDownloadBytes(opt.EstimatedRAMBytes))
-			}
-			if opt.RecommendedContext > 0 {
-				starterTileMetric(c, tr(c, "downloads.starter.metric.context"), starterContextShort(opt.RecommendedContext))
-			}
-		})
+		renderStarterTileMetrics(c, opt)
 	})
 }
 

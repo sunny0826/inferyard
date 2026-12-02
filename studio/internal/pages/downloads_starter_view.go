@@ -43,8 +43,11 @@ func (s *viewState) downloadsCompactStarterBar(c *ui.Context, rec core.StarterRe
 			} else if len(opts) > 0 {
 				top := opts[0]
 				badge(c, tr(c, "downloads.starter.badge.hw_recommended"), stateActive, badgeOptions{Style: badgeSoft, Size: sizeSM})
-				ui.Text(c, starterEngineLabel(top.Engine)+" · "+starterOptionTitle(top)).Bold().SingleLine()
+				ui.Text(c, starterEngineDisplayLabel(top.Engine, top.Backend)+" · "+starterOptionTitle(top)).Bold().SingleLine()
 				meta := []string{}
+				if score := starterBenchmarkScoreText(top.Benchmark); score != "" {
+					meta = append(meta, tr(c, "downloads.starter.metric.zh_core")+" "+score)
+				}
 				if hwSummary != "" {
 					meta = append(meta, hwSummary)
 				}
@@ -152,7 +155,7 @@ func (s *viewState) renderStarterRecommendationPanel(c *ui.Context, contextMode 
 		}
 
 		// Fallback reason notice (e.g. GPU unsupported -> switched to llama.cpp)
-		if rec.Reason != "" && rec.Reason != "polystrata_hardware_fit" {
+		if rec.Reason != "" && rec.Reason != "polystrata_hardware_fit" && rec.Reason != "benchmark_hardware_fit" {
 			noticeBanner(c, noticeBannerOptions{
 				Kind:    stateInfo,
 				Size:    bannerCompact,
@@ -179,6 +182,17 @@ func (s *viewState) renderStarterRecommendationPanel(c *ui.Context, contextMode 
 		})
 
 		chosen := opts[st.starterChoice]
+
+		if len(chosen.RecommendedArgs) > 0 {
+			argsText := strings.Join(chosen.RecommendedArgs, " ")
+			applyMaterial(c, ui.Row(c.Key("starter-recommended-args")).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Padding(t.Density.Inset), materialInset).Children(func() {
+				badge(c, tr(c, "downloads.starter.recommended_args"), stateInfo, badgeOptions{Style: badgeSoft, Size: sizeSM})
+				ui.Text(c, argsText).Selectable().FontSize(t.Type.Caption).FontFeatures("tnum").Grow(1).MinWidth(160)
+				outlineButton(c, tr(c, "downloads.action.copy")).Label(tr(c, "downloads.starter.copy_recommended_args_label")).OnClick(func() {
+					s.copyDownloadText(c, tr(c, "downloads.copy_subject.recommended_args"), argsText)
+				})
+			})
+		}
 
 		// Inline macOS Xcode CLT notice when PolyStrata is selected
 		if chosen.Engine == "polystrata" && slices.Contains(rec.Notes, "xcode_clt_missing") {
@@ -214,7 +228,7 @@ func (s *viewState) renderStarterRecommendationPanel(c *ui.Context, contextMode 
 							st.setPolystrataModelSource(st.polystrataModelSource)
 						}
 					})
-				} else if chosen.Engine == "mlx-lm" {
+				} else if !starterOptionHasModelScopeMirror(chosen) {
 					inlineBadge(c, "Hugging Face", stateNeutral, badgeOptions{Style: badgeOutline, Size: sizeSM})
 				} else {
 					ui.Box(c.Key("starter-source-direct")).Children(func() {

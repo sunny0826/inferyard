@@ -207,26 +207,38 @@ func modelCatalogSource(entry core.CatalogEntry, source string) (activeURL, acti
 
 func modelCatalogTitle(entry core.CatalogEntry) string {
 	title := entry.Title
-	for _, key := range []string{"downloads.model.title_suffix.gguf", "downloads.model.title_suffix.directory"} {
+	for _, key := range []string{"downloads.model.title_suffix.gguf", "downloads.model.title_suffix.directory", "downloads.model.title_suffix.ninfer"} {
 		title = strings.TrimSuffix(title, l10n.TR(key))
 		title = strings.TrimSuffix(title, l10n.T(l10n.LanguageZhHans, key))
 		title = strings.TrimSuffix(title, l10n.T(l10n.LanguageEn, key))
 	}
 	title = strings.TrimSuffix(title, " (Directory Model)")
+	title = strings.TrimSuffix(title, " (NInfer Container)")
 	return title
 }
 
 func modelCatalogFormat(entry core.CatalogEntry) string {
-	if entry.Format == "directory" {
+	switch entry.Format {
+	case "directory":
 		return "directory"
+	case "ninfer":
+		return "ninfer"
+	default:
+		return "gguf"
 	}
-	return "gguf"
 }
 
 func modelCatalogEngineLabel(entry core.CatalogEntry) string {
 	switch entry.Family {
 	case "mlx-lm":
 		return "mlx-lm"
+	case "vllm":
+		if entry.Platform == "darwin/arm64" {
+			return "vllm-metal"
+		}
+		return "vLLM"
+	case "ninfer":
+		return "NInfer"
 	case "llama-cpp":
 		lower := strings.ToLower(entry.URL)
 		if strings.Contains(lower, "ptq1_0") || strings.Contains(lower, "pq2_0") {

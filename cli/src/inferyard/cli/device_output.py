@@ -8,6 +8,7 @@ GIB = 1024**3
 REASONS = {
     "no_local_model": "未发现本地 GGUF；可用 --model 指定已有模型",
     "invalid_or_unreadable_gguf": "模型不存在、不可读或 GGUF 元数据无效",
+    "invalid_or_unreadable_ninfer": "模型不存在、不可读或 NInfer 容器头部无效",
     "chat_template_unavailable": "模型缺少聊天模板",
     "host_memory_unavailable": "可用内存未检测到，无法估算模型容量",
     "insufficient_host_memory": "可用系统内存不足",
@@ -23,6 +24,7 @@ REASONS = {
     "cancelled": "检测已取消",
     "preflight_blocked": "设备环境检查未通过",
     "polystrata_hardware_fit": "显卡、内存与磁盘满足 PolyStrata 运行条件",
+    "benchmark_hardware_fit": "按硬件实测表现匹配推荐组合",
     "fallback_llama_cpp_no_compatible_polystrata_gpu": "当前显卡/系统不满足 PolyStrata 条件，自动回退至 llama.cpp",
     "fallback_llama_cpp_insufficient_ram_for_polystrata": "系统内存不足以运行 PolyStrata 模型，自动回退至 llama.cpp",
     "fallback_llama_cpp_insufficient_disk_for_polystrata": "可用磁盘空间不足以安装 PolyStrata 模型，自动回退至 llama.cpp",
@@ -38,6 +40,25 @@ def _reason(code):
 
 def _capacity(value):
     return "缺测" if value is None else f"{value / GIB:.2f} GiB"
+
+
+def _starter_benchmark_segment(bench):
+    if not isinstance(bench, dict):
+        return ""
+    parts = []
+    passed = bench.get("passed")
+    total = bench.get("total")
+    pass_rate = bench.get("pass_rate")
+    if type(passed) is int and type(total) is int and total > 0:
+        if isinstance(pass_rate, (int, float)) and not isinstance(pass_rate, bool):
+            parts.append(f"zh-core 得分 {passed}/{total}（{pass_rate * 100:.1f}%）")
+        else:
+            parts.append(f"zh-core 得分 {passed}/{total}")
+    speed = bench.get("speed_tps")
+    if isinstance(speed, (int, float)) and not isinstance(speed, bool) and speed > 0:
+        speed_label = "解码速度" if bench.get("speed_metric") == "decode_tps" else "输出吞吐"
+        parts.append(f"{speed_label} {speed:.1f} tok/s")
+    return ("；" + "，".join(parts)) if parts else ""
 
 
 def _display(line):
@@ -119,14 +140,23 @@ def _human(result):
     starter = report.get("starter_recommendation")
     if isinstance(starter, dict):
         if starter.get("status") == "recommended":
-            engine_name = {
-                "polystrata": "PolyStrata",
-                "llama-cpp": "llama.cpp",
-            }.get(starter.get("engine"), starter.get("engine") or "未知引擎")
+            raw_engine = starter.get("engine")
+            if raw_engine == "vllm" and starter.get("backend") == "metal":
+                engine_name = "vllm-metal"
+            else:
+                engine_name = {
+                    "polystrata": "PolyStrata",
+                    "mlx-lm": "mlx-lm",
+                    "vllm": "vLLM",
+                    "ninfer": "NInfer",
+                    "llama-cpp": "llama.cpp",
+                }.get(raw_engine, raw_engine or "未知引擎")
             backend_name = compute_backend_label(starter.get("backend")) or "未知后端"
+            bench_segment = _starter_benchmark_segment(starter.get("benchmark"))
             lines.append(
                 f"默认推荐：{engine_name}（{backend_name}）· {starter.get('model_title') or '未知模型'}；"
-                f"预计下载 {_capacity(starter.get('estimated_download_bytes'))}；"
+                f"预计下载 {_capacity(starter.get('estimated_download_bytes'))}"
+                f"{bench_segment}；"
                 f"{_reason(starter.get('reason'))}"
             )
         elif starter.get("status") == "blocked":

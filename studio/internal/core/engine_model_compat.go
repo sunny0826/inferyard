@@ -19,7 +19,7 @@ var polystrataSupportedGGUFArchs = []string{
 
 // IsPrismOnlyGGUF reports GGUF quantizations only PrismML llama.cpp builds can load.
 func IsPrismOnlyGGUF(model ModelAsset) bool {
-	if model.Format == "directory" || model.Format == "strata_pack" {
+	if model.Format == "directory" || model.Format == "strata_pack" || model.Format == "ninfer" {
 		return false
 	}
 	hay := strings.ToLower(model.Name + " " + model.Path)
@@ -60,6 +60,8 @@ func CompatibleStandaloneEngine(model ModelAsset, eng EngineAsset) bool {
 		return model.Architecture == "" || slices.Contains(polystrataSupportedGGUFArchs, model.Architecture)
 	case "mlx-lm", "vllm":
 		return model.Format == "directory"
+	case "ninfer":
+		return model.Format == "ninfer"
 	default:
 		return false
 	}

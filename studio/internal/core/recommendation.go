@@ -8,20 +8,33 @@ import (
 
 const StarterRecommendationDefinition = "starter-recommendation.v1"
 
+type StarterBenchmark struct {
+	Suite         string  `json:"suite,omitempty"`
+	Passed        int     `json:"passed,omitempty"`
+	Total         int     `json:"total,omitempty"`
+	PassRate      float64 `json:"pass_rate,omitempty"`
+	SpeedTPS      float64 `json:"speed_tps,omitempty"`
+	SpeedMetric   string  `json:"speed_metric,omitempty"`
+	PeakMemBytes  *int64  `json:"peak_mem_bytes,omitempty"`
+	HardwareLabel string  `json:"hardware_label,omitempty"`
+}
+
 type StarterAlternative struct {
-	Engine                 string  `json:"engine"`
-	Backend                string  `json:"backend"`
-	ModelID                string  `json:"model_id"`
-	ModelTitle             string  `json:"model_title"`
-	Family                 *string `json:"family,omitempty"`
-	Size                   *string `json:"size,omitempty"`
-	EngineCore             *string `json:"engine_core,omitempty"`
-	ModelFormat            string  `json:"model_format"`
-	FitLevel               string  `json:"fit_level"`
-	Tier                   string  `json:"tier,omitempty"`
-	RecommendedContext     int64   `json:"recommended_context"`
-	EstimatedDownloadBytes int64   `json:"estimated_download_bytes"`
-	EstimatedRAMBytes      int64   `json:"estimated_ram_bytes"`
+	Engine                 string            `json:"engine"`
+	Backend                string            `json:"backend"`
+	ModelID                string            `json:"model_id"`
+	ModelTitle             string            `json:"model_title"`
+	Family                 *string           `json:"family,omitempty"`
+	Size                   *string           `json:"size,omitempty"`
+	EngineCore             *string           `json:"engine_core,omitempty"`
+	ModelFormat            string            `json:"model_format"`
+	FitLevel               string            `json:"fit_level"`
+	Tier                   string            `json:"tier,omitempty"`
+	RecommendedContext     int64             `json:"recommended_context"`
+	EstimatedDownloadBytes int64             `json:"estimated_download_bytes"`
+	EstimatedRAMBytes      int64             `json:"estimated_ram_bytes"`
+	Benchmark              *StarterBenchmark `json:"benchmark,omitempty"`
+	RecommendedArgs        []string          `json:"recommended_args,omitempty"`
 }
 
 type StarterRecommendationGPU struct {
@@ -50,6 +63,8 @@ type StarterRecommendation struct {
 	RecommendedContext     int64                     `json:"recommended_context,omitempty"`
 	EstimatedDownloadBytes int64                     `json:"estimated_download_bytes,omitempty"`
 	EstimatedRAMBytes      int64                     `json:"estimated_ram_bytes,omitempty"`
+	Benchmark              *StarterBenchmark         `json:"benchmark,omitempty"`
+	RecommendedArgs        []string                  `json:"recommended_args,omitempty"`
 	DiskFreeBytes          *int64                    `json:"disk_free_bytes,omitempty"`
 	Reason                 string                    `json:"reason,omitempty"`
 	GPU                    *StarterRecommendationGPU `json:"gpu,omitempty"`
@@ -111,6 +126,14 @@ func StaticFallbackStarterRecommendation() StarterRecommendation {
 			RecommendedContext:     8192,
 			EstimatedDownloadBytes: entry.Bytes,
 			EstimatedRAMBytes:      6442450944,
+			Benchmark: &StarterBenchmark{
+				Suite:       "zh-core",
+				Passed:      81,
+				Total:       120,
+				PassRate:    0.675,
+				SpeedTPS:    60.23,
+				SpeedMetric: "output_tps",
+			},
 		})
 	}
 	if entry, ok := CatalogEntryByID("model-smollm2-135m"); ok {
@@ -140,9 +163,17 @@ func StaticFallbackStarterRecommendation() StarterRecommendation {
 		RecommendedContext:     8192,
 		EstimatedDownloadBytes: primaryBytes,
 		EstimatedRAMBytes:      2147483648,
-		Reason:                 "device_snapshot_unavailable",
-		Alternatives:           alternatives,
-		FromSnapshot:           false,
+		Benchmark: &StarterBenchmark{
+			Suite:       "zh-core",
+			Passed:      57,
+			Total:       120,
+			PassRate:    0.475,
+			SpeedTPS:    26.8,
+			SpeedMetric: "output_tps",
+		},
+		Reason:       "device_snapshot_unavailable",
+		Alternatives: alternatives,
+		FromSnapshot: false,
 	}
 }
 
