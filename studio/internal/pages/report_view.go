@@ -82,11 +82,22 @@ func (s *viewState) retryOpenedReport() {
 		return
 	}
 	returnSweep := s.reportReturnSweepID
-	s.openReport(s.openedReport.reference)
+	s.openReportAtRun(s.openedReport.reference, s.openedReport.run)
 	s.reportReturnSweepID = returnSweep
 }
 
+func clampReportRunIndex(index *core.ReportIndex, run int) int {
+	if index == nil || len(index.Runs) == 0 || run <= 0 {
+		return 0
+	}
+	return min(run, len(index.Runs)-1)
+}
+
 func (s *viewState) openReport(reference string) {
+	s.openReportAtRun(reference, 0)
+}
+
+func (s *viewState) openReportAtRun(reference string, runIndex int) {
 	if s.speed != nil {
 		s.speed.opened = nil
 	}
@@ -103,13 +114,13 @@ func (s *viewState) openReport(reference string) {
 		if s.preview == nil && s.service != nil && !remoteRef && reference != "" && !s.hasCachedReportExclusivity(reference) {
 			s.storeReportExclusivity(reference, s.service.ReportExclusivity(reference))
 		}
-		s.openedReport = &reportViewState{reference: reference, index: index, failure: e}
+		s.openedReport = &reportViewState{reference: reference, index: index, failure: e, run: clampReportRunIndex(index, runIndex)}
 		return
 	}
 
 	if s.service != nil && !remoteRef {
 		if cached, ok := s.service.CachedReportIndex(reference); ok {
-			s.openedReport = &reportViewState{reference: reference, index: cached}
+			s.openedReport = &reportViewState{reference: reference, index: cached, run: clampReportRunIndex(cached, runIndex)}
 			if reference != "" && !s.hasCachedReportExclusivity(reference) {
 				svc := s.service
 				go func() {
@@ -123,7 +134,7 @@ func (s *viewState) openReport(reference string) {
 
 	s.reportLoadSeq++
 	seq := s.reportLoadSeq
-	s.openedReport = &reportViewState{reference: reference, loading: true, loadSeq: seq}
+	s.openedReport = &reportViewState{reference: reference, loading: true, loadSeq: seq, run: max(0, runIndex)}
 	needExcl := s.service != nil && !remoteRef && reference != "" && !s.hasCachedReportExclusivity(reference)
 	svc := s.service
 	go func() {
@@ -142,6 +153,7 @@ func (s *viewState) openReport(reference string) {
 			s.openedReport.loading = false
 			s.openedReport.index = index
 			s.openedReport.failure = e
+			s.openedReport.run = clampReportRunIndex(index, s.openedReport.run)
 		})
 	}()
 }

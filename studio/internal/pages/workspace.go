@@ -98,6 +98,11 @@ func (s *viewState) newBenchmark() {
 
 func (s *viewState) newBenchmarkWithSelection(engine, model string) {
 	s.pendingDestructive = destructiveRequest{}
+	if s.sweepResult != nil {
+		s.sweepResult.returnToReports = false
+		s.sweepResult.returnReportRef = ""
+		s.sweepResult.returnReportRun = 0
+	}
 	s.closeSweep()
 	s.benchmarksTab = benchmarksTabTasks
 	s.historyDetailPath = ""

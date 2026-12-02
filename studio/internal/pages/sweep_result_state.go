@@ -19,6 +19,7 @@ type sweepResultState struct {
 	returnToReports         bool
 	returnReportsTab        int
 	returnReportRef         string
+	returnReportRun         int
 	loadError               *core.ApiError
 	table, table2           pageTableState
 	staleIDs                map[string]bool
@@ -71,6 +72,7 @@ func (s *viewState) openSweep(id string) {
 		r.returnToReports = false
 		r.returnReportsTab = 0
 		r.returnReportRef = ""
+		r.returnReportRun = 0
 		r.loadError = nil
 		r.table, r.table2 = pageTableState{}, pageTableState{}
 		r.expandedCmd = map[int]bool{}
@@ -120,9 +122,6 @@ func (s *viewState) openSweepReport(sweepID, reportPath string) {
 	if reportPath == "" {
 		return
 	}
-	if s.sweepResult != nil {
-		s.sweepResult.returnReportRef = ""
-	}
 	s.openReport(reportPath)
 	s.reportReturnSweepID = sweepID
 }
@@ -132,7 +131,17 @@ func (s *viewState) openSweepFromReports(sweepID, returnReportRef string) {
 	if id == "" {
 		return
 	}
+	if s.reportReturnSweepID == id {
+		s.reportReturnSweepID = ""
+		s.closeOpenedReport()
+		s.openSweep(id)
+		return
+	}
 	prevTab := s.reportsTab
+	prevRun := 0
+	if s.openedReport != nil && s.openedReport.reference == strings.TrimSpace(returnReportRef) {
+		prevRun = s.openedReport.run
+	}
 	s.reportDialogOpen = false
 	s.nodes.compareOpen = false
 	s.nodes.comparePickerOpen = false
@@ -145,6 +154,7 @@ func (s *viewState) openSweepFromReports(sweepID, returnReportRef string) {
 	r.returnToReports = true
 	r.returnReportsTab = prevTab
 	r.returnReportRef = strings.TrimSpace(returnReportRef)
+	r.returnReportRun = prevRun
 }
 
 func (s *viewState) closeSweep() {
@@ -154,6 +164,7 @@ func (s *viewState) closeSweep() {
 	returnToReports := s.sweepResult.returnToReports
 	returnReportsTab := s.sweepResult.returnReportsTab
 	returnReportRef := s.sweepResult.returnReportRef
+	returnReportRun := s.sweepResult.returnReportRun
 	if s.sweepResult.returnToHistory {
 		s.benchmarksTab = benchmarksTabHistory
 	}
@@ -161,6 +172,7 @@ func (s *viewState) closeSweep() {
 	s.sweepResult.returnToReports = false
 	s.sweepResult.returnReportsTab = 0
 	s.sweepResult.returnReportRef = ""
+	s.sweepResult.returnReportRun = 0
 	s.sweepResult.openedID = ""
 	s.sweepResult.loadError = nil
 	s.sweepResult.saveItemIndex = -1
@@ -170,7 +182,7 @@ func (s *viewState) closeSweep() {
 	if returnToReports {
 		s.reportsTab = returnReportsTab
 		if returnReportRef != "" {
-			s.openReport(returnReportRef)
+			s.openReportAtRun(returnReportRef, returnReportRun)
 		} else {
 			s.selected = "reports"
 		}

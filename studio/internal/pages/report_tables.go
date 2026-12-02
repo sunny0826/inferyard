@@ -84,7 +84,7 @@ func (r *reportViewState) categoryView(c *ui.Context, run core.ReportRun) {
 					rateText := reportRate(category.Rate)
 					ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 						ui.Text(c, rateText).Bold().FontFeatures("tnum").SingleLine()
-						if category.Rate.Numerator != nil && category.Rate.Denominator != nil && *category.Rate.Denominator > 0 {
+						if run.Dashboard.Quality.Complete && category.Rate.Numerator != nil && category.Rate.Denominator != nil && *category.Rate.Denominator > 0 {
 							ratio := float64(*category.Rate.Numerator) / float64(*category.Rate.Denominator)
 							barColor := t.Color.Success.Solid
 							if ratio < 0.5 {
@@ -125,7 +125,11 @@ func filterReportRequests(c *ui.Context, requests []core.ReportRequest, query, q
 				continue
 			}
 		case "fail":
-			if qRaw != "fail" && qRaw != "unscorable" {
+			if qRaw != "fail" {
+				continue
+			}
+		case "unscorable":
+			if qRaw != "unscorable" {
 				continue
 			}
 		}
@@ -195,10 +199,14 @@ func (r *reportViewState) requestView(c *ui.Context, run core.ReportRun) {
 			return
 		}
 		hasScored := false
+		hasUnscorable := false
 		for _, req := range requests {
-			if q := emptyText(req.Quality); q == "pass" || q == "fail" || q == "unscorable" {
+			q := emptyText(req.Quality)
+			if q == "pass" || q == "fail" || q == "unscorable" {
 				hasScored = true
-				break
+			}
+			if q == "unscorable" {
+				hasUnscorable = true
 			}
 		}
 		activeFilter := strings.TrimSpace(r.requestsQuery) != "" || r.requestsFilter != ""
@@ -212,11 +220,17 @@ func (r *reportViewState) requestView(c *ui.Context, run core.ReportRun) {
 					r.requestsQuery = ""
 				}
 				if hasScored || r.requestsFilter != "" {
-					segmentedControl(c, tr(c, "reports.tables.col_quality"), &r.requestsFilter, []components.NativeSelectOption[string]{
+					filterOpts := []components.NativeSelectOption[string]{
 						{Value: "", Label: tr(c, "dashboard.history.filter.all")},
 						{Value: "pass", Label: tr(c, "reports.quality.pass")},
 						{Value: "fail", Label: tr(c, "reports.quality.fail")},
-					})
+					}
+					if hasUnscorable || r.requestsFilter == "unscorable" {
+						filterOpts = append(filterOpts, components.NativeSelectOption[string]{
+							Value: "unscorable", Label: tr(c, "reports.quality.unscorable"),
+						})
+					}
+					segmentedControl(c, tr(c, "reports.tables.col_quality"), &r.requestsFilter, filterOpts)
 				}
 				if activeFilter {
 					outlineIconButton(c, remixicon.X, tr(c, "common.table.clear_filters")).OnClick(func() {

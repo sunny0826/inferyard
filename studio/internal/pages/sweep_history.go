@@ -175,7 +175,14 @@ func (l sweepRunLookup) sweepIDForUnifiedReport(urep core.UnifiedReportSummary) 
 	}
 	if urep.IsRemote && len(urep.RemoteRunPaths) > 0 {
 		rep := urep.ReportSummary
-		if len(rep.RunPaths) == 0 {
+		hasPath := false
+		for _, rp := range rep.RunPaths {
+			if strings.TrimSpace(emptyText(rp)) != "" {
+				hasPath = true
+				break
+			}
+		}
+		if !hasPath {
 			rep.RunPaths = make([]*string, len(urep.RemoteRunPaths))
 			for i := range urep.RemoteRunPaths {
 				p := urep.RemoteRunPaths[i]
@@ -250,7 +257,11 @@ func (s *viewState) openSweepFromHistory(sweepID string, returnToHistory bool) {
 	}
 	s.historyDetailPath = ""
 	s.openSweep(sweepID)
-	s.sweepResultUI().returnToHistory = returnToHistory
+	r := s.sweepResultUI()
+	r.returnToHistory = returnToHistory
+	r.returnToReports = false
+	r.returnReportRef = ""
+	r.returnReportRun = 0
 }
 
 func sweepHistoryBadgeClicked(c *ui.Context, key string) bool {

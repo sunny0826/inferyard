@@ -71,7 +71,15 @@ func (s *viewState) openNewSweepBenchmark() {
 		if !s.activeNode().Online || s.busy {
 			return
 		}
+		if s.sweepResult != nil {
+			s.sweepResult.returnToReports = false
+			s.sweepResult.returnReportRef = ""
+			s.sweepResult.returnReportRun = 0
+		}
+		s.closeSweep()
+		s.closeOpenedReport()
 		s.openRemoteNewBenchmark()
+		s.navigateToNow("benchmarks", "")
 		w := s.ensureSpeedWorkspace()
 		w.selected, w.sweep = false, true
 		w.typeTab, w.typeTabSeen = 2, 2
@@ -284,6 +292,10 @@ func (s *viewState) renderReportSweepWinnerStrip(c *ui.Context, rec core.SweepRe
 		paramSub = sweepItemParamSummary(rec, winner)
 	}
 	metric := core.SweepDisplayMetric(rec)
+	metricLabel := tr(c, "sweep.table.col.throughput")
+	if metric == core.SweepSpeedDecode {
+		metricLabel = tr(c, "sweep.table.col.decode")
+	}
 	speedStr := formatSweepSpeed(winner.Metrics, metric)
 	passStr := formatSweepPassRate(winner.Metrics)
 	memStr := formatSweepPeakMemory(winner.Metrics)
@@ -302,7 +314,7 @@ func (s *viewState) renderReportSweepWinnerStrip(c *ui.Context, rec core.SweepRe
 				ui.Text(c, passStr).FontSize(t.Type.Caption).Bold().FontFeatures("tnum").TextColor(t.Color.FgPrimary).SingleLine()
 			}
 			if speedStr != "—" {
-				inlineBadge(c, speedStr, stateNeutral, badgeOptions{Size: sizeSM, Style: badgeOutline})
+				inlineBadge(c, metricLabel+" "+speedStr, stateNeutral, badgeOptions{Size: sizeSM, Style: badgeOutline})
 			}
 			if memStr != "—" {
 				ui.Text(c, memStr).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
@@ -313,49 +325,24 @@ func (s *viewState) renderReportSweepWinnerStrip(c *ui.Context, rec core.SweepRe
 
 func (s *viewState) reportSourceView(c *ui.Context, report *reportViewState, run core.ReportRun, sweepID string) {
 	t := tokens(c)
-	reportSectionCard(c, remixicon.Server, tr(c, "reports.detail.source.title"), nil, func() {
+	var trailing func()
+	if sweepID != "" {
+		ref := ""
+		if report != nil {
+			ref = report.reference
+		}
+		trailing = func() {
+			outlineIconButton(c, remixicon.SlidersHorizontal, tr(c, "sweep.history.open_batch")).
+				Label(trf(c, "reports.sweeps.open_aria", "id", sweepShortID(sweepID))).
+				OnClick(func() { s.openSweepFromReports(sweepID, ref) })
+		}
+	}
+	reportSectionCard(c, remixicon.Server, tr(c, "reports.detail.source.title"), trailing, func() {
 		ui.Column(c).FillWidth().Gap(0).Children(func() {
 			reportKVRow(c, tr(c, "reports.detail.source.run"), reportText(run.Source.RunID), true, run.Source.RunID == "", false)
 			if sweepID != "" {
 				reportKVDivider(c)
-				batchLabel := tr(c, "reports.detail.source.batch")
-				batchVal := trf(c, "sweep.history.mode", "id", sweepShortID(sweepID))
-				ref := ""
-				if report != nil {
-					ref = report.reference
-				}
-				renderBatchBtn := func() {
-					scale := stateScale(c, stateInfo)
-					btn := ui.ButtonBase(c).Key("report-source-batch-"+sweepID).Label(batchVal).Shrink(0).
-						AlignItems(ui.Center).Justify(ui.Center).Gap(t.Density.Tight).
-						Padding(t.Density.Tight, t.Density.Row).Radius(t.Radius.Full).
-						Background(t.Color.Surface).Border(1, scale.Border)
-					if btn.Hovered() {
-						btn.Background(t.Color.SurfaceHover)
-					}
-					btn.Children(func() {
-						ui.Row(c).AlignItems(ui.Center).Gap(4).Children(func() {
-							components.Icon(c, remixicon.SlidersHorizontal).Size(12, 12).TextColor(scale.Fg).Role(ui.RoleNone)
-							ui.Text(c, batchVal).FontSize(c.Theme().Rem(.86)).FontFeatures("tnum").TextColor(scale.Fg).SingleLine()
-						})
-					})
-					if btn.Clicked() || btn.Shortcut(0, ui.KeyEnter) {
-						s.openSweepFromReports(sweepID, ref)
-					}
-				}
-				if compactLayout(c) {
-					ui.Column(c).FillWidth().Gap(2).Padding(t.Density.Tight, 0).Children(func() {
-						ui.Text(c, batchLabel).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-						renderBatchBtn()
-					})
-				} else {
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Stack).Padding(t.Density.Tight+1, 0).Children(func() {
-						ui.Box(c).Width(c.Theme().Rem(9)).Shrink(0).Children(func() {
-							ui.Text(c, batchLabel).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-						})
-						renderBatchBtn()
-					})
-				}
+				reportKVRow(c, tr(c, "reports.detail.source.batch"), trf(c, "sweep.history.mode", "id", sweepShortID(sweepID)), true, false, false)
 			}
 			reportKVDivider(c)
 			label := tr(c, "reports.detail.source.stop_reason")

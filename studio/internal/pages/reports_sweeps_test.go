@@ -1,10 +1,14 @@
 package pages
 
 import (
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 )
 
@@ -101,6 +105,7 @@ func TestReportsPageBatchActionsFilteringAndDetailNavigation(t *testing.T) {
 				BundleLabel: "zh-core",
 				Backend:     "metal",
 				Quality:     core.ReportQuality{StudioCounts: core.ReportCounts{Numerator: ptr(int64(8)), Denominator: ptr(int64(10))}, Complete: true},
+				OutputTPS:   ptr(12.25),
 			}},
 		},
 		ReportRef: "rep-plain-1",
@@ -113,12 +118,19 @@ func TestReportsPageBatchActionsFilteringAndDetailNavigation(t *testing.T) {
 	s.reports = []core.ReportSummary{localSweepReport.ReportSummary, standaloneReport.ReportSummary}
 	s.selected = "reports"
 
-	// Cross-node unified report lookup matches both local and remote batches even when local node is active.
+	// Cross-node unified report lookup matches both local and remote batches even when local node is active,
+	// including remote summaries with pre-allocated nil RunPaths.
 	if got := s.findSweepIDForUnifiedReport(localSweepReport); got != rec.ID {
 		t.Fatalf("localSweepReport matched %q, want %q", got, rec.ID)
 	}
 	if got := s.findSweepIDForUnifiedReport(remoteSweepReport); got != remoteRec.ID {
 		t.Fatalf("remoteSweepReport matched %q, want %q", got, remoteRec.ID)
+	}
+	remoteNilPaths := remoteSweepReport
+	remoteNilPaths.ReportRef = "remote://node-win/rep-imported-copy"
+	remoteNilPaths.RunPaths = make([]*string, 1)
+	if got := s.findSweepIDForUnifiedReport(remoteNilPaths); got != remoteRec.ID {
+		t.Fatalf("remoteNilPaths with nil RunPaths matched %q, want %q", got, remoteRec.ID)
 	}
 	if got := s.findSweepIDForUnifiedReport(standaloneReport); got != "" {
 		t.Fatalf("standaloneReport unexpectedly matched %q", got)
@@ -141,9 +153,11 @@ func TestReportsPageBatchActionsFilteringAndDetailNavigation(t *testing.T) {
 	}, 1280, 1400)
 	tt.Frame()
 
-	// Report cards show engine + decode speed + memory, and batch-attributed cards expose direct batch buttons.
-	if !tt.HasText("56.20 tok/s") || !tt.HasText("5.00 GiB") || !tt.HasText("llama-server") {
-		t.Fatalf("missing enriched report summary metrics: %v", tt.Texts())
+	// Report cards distinguish Decode vs Output Throughput labels, and batch-attributed cards expose direct batch buttons.
+	wantDecode := l10n.TR("speed.metric.decode") + " 56.20 tok/s"
+	wantThroughput := l10n.TR("sweep.table.col.throughput") + " 12.25 tok/s"
+	if !tt.HasText(wantDecode) || !tt.HasText(wantThroughput) || !tt.HasText("5.00 GiB") || !tt.HasText("llama-server") {
+		t.Fatalf("missing disambiguated report summary metrics: %v", tt.Texts())
 	}
 	openBatchLabel := l10n.Tf(l10n.LanguageZhHans, "reports.list.open_batch_aria", "id", "rep-sweep-0")
 	click(t, tt, openBatchLabel)
@@ -179,8 +193,8 @@ func TestReportsPageBatchActionsFilteringAndDetailNavigation(t *testing.T) {
 	if s.reportsTab != reportsTabSweeps {
 		t.Fatalf("view_batches header button did not switch to sweeps tab: %d", s.reportsTab)
 	}
-	if !tt.HasText(l10n.TR("sweep.recommend.title")) || !tt.HasText("Win-RTX4090") {
-		t.Fatalf("sweeps tab missing recommendation strip or remote batch: %v", tt.Texts())
+	if !tt.HasText(l10n.TR("sweep.recommend.title")) || !tt.HasText(l10n.TR("sweep.table.col.decode")+" 56.20 tok/s") || !tt.HasText("Win-RTX4090") {
+		t.Fatalf("sweeps tab missing recommendation strip, metric label, or remote batch: %v", tt.Texts())
 	}
 	openSweepTabBtn := l10n.Tf(l10n.LanguageZhHans, "reports.sweeps.open_aria", "id", sweepShortID(remoteRec.ID))
 	click(t, tt, openSweepTabBtn)
@@ -286,7 +300,7 @@ func TestReportsCardsAndHeaderGeometryAcrossAllFontSizes(t *testing.T) {
 			s.selected = "reports"
 
 			var headerHeight float32
-			tt := renderContentWithHeader(s, width, 900, &headerHeight)
+			tt := renderContentWithHeader(s, width, 2400, &headerHeight)
 
 			batchBtnLabel := l10n.Tf(l10n.LanguageZhHans, "reports.list.open_batch_aria", "id", "rep-geom-0")
 			openBtnLabel := l10n.Tf(l10n.LanguageZhHans, "reports.list.open_aria", "id", "rep-geom-0")
@@ -328,6 +342,110 @@ func TestReportsCardsAndHeaderGeometryAcrossAllFontSizes(t *testing.T) {
 			if hdrBatchRect.X < titleRect.X+titleRect.W {
 				t.Fatalf("font=%s width=%d: detail header batch button %+v overlaps title %+v", spec.id, width, hdrBatchRect, titleRect)
 			}
+			srcBatchLabel := l10n.Tf(l10n.LanguageZhHans, "reports.sweeps.open_aria", "id", sweepShortID(rec.ID))
+			srcBatchRect, ok := tt.Find(srcBatchLabel)
+			if !ok || srcBatchRect.W != srcBatchRect.H || srcBatchRect.W != openRect.W {
+				t.Fatalf("font=%s width=%d: source card batch button %+v (found=%v) does not match standard %v button", spec.id, width, srcBatchRect, ok, openRect)
+			}
 		}
+	}
+}
+
+func TestReportsRoundTripContextRemoteNewSweepAndQualityGates(t *testing.T) {
+	svc, summaryDir := reportFixtureService(t)
+	reportsDir := filepath.Dir(summaryDir)
+	rawIdx, apiErr := svc.ReportIndex("summary-1")
+	if apiErr != nil {
+		t.Fatal(apiErr)
+	}
+
+	s := sweepLauncherState()
+	s.service = svc
+	rec := sweepResultFixture()
+	rec.Items[0].RunID = "run-sweep-0"
+	rec.Items[0].RunPath = "/private/fixture/run-sweep-0"
+	rec.Items[0].ReportPath = filepath.Join(reportsDir, "trial-1")
+	s.sweeps = []core.SweepRecord{rec}
+
+	// Write a valid 2-run studio.json ("multi-1") and a trial studio.json ("trial-1") to disk.
+	baseRaw := string(reportFixture(t))
+	start := strings.Index(baseRaw, `"runs": [`) + len(`"runs": [`)
+	end := strings.LastIndex(baseRaw, "]")
+	run0JSON := strings.TrimSpace(baseRaw[start:end])
+	run1JSON := strings.Replace(run0JSON, `"run_id": "fixture-run"`, `"run_id": "run-sweep-0"`, 1)
+	run1JSON = strings.Replace(run1JSON, `"/private/fixture/run"`, `"/private/fixture/run-sweep-0"`, 1)
+	multiRaw := baseRaw[:start] + "\n" + run0JSON + ",\n" + run1JSON + "\n" + baseRaw[end:]
+	for name, raw := range map[string]string{"multi-1": multiRaw, "trial-1": baseRaw} {
+		dir := filepath.Join(reportsDir, name)
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "studio.json"), []byte(raw), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Multi-run report at run=1 -> Batch -> Inner Trial Report -> Back -> Batch -> Back restores multi-1 at run=1.
+	s.openReportAtRun("multi-1", 1)
+	if s.openedReport == nil || s.openedReport.run != 1 {
+		t.Fatalf("openReportAtRun did not select run 1: %+v", s.openedReport)
+	}
+	s.openSweepFromReports(rec.ID, "multi-1")
+	s.openSweepReport(rec.ID, "trial-1")
+	if s.openedReport == nil || s.openedReport.reference != "trial-1" || s.reportReturnSweepID != rec.ID {
+		t.Fatalf("openSweepReport did not open trial-1 with return sweep: %+v ret=%q", s.openedReport, s.reportReturnSweepID)
+	}
+	// Clicking "Open Batch" on the inner trial report returns to the sweep without clobbering outer returnReportRef.
+	s.openSweepFromReports(rec.ID, "trial-1")
+	if s.selected != "benchmarks" || s.openedSweepID() != rec.ID {
+		t.Fatalf("inner openSweepFromReports did not return to batch: page=%q sweep=%q", s.selected, s.openedSweepID())
+	}
+	s.closeSweep()
+	if s.selected != "reports" || s.openedReport == nil || s.openedReport.reference != "multi-1" || s.openedReport.run != 1 {
+		t.Fatalf("second back did not restore multi-1 run 1: page=%q opened=%+v", s.selected, s.openedReport)
+	}
+
+	// Incomplete quality suppresses category percentage; "fail" vs "unscorable" filters match displayed statuses.
+	incomp := *rawIdx
+	incomp.Runs[0].Dashboard.Quality.Complete = false
+	zero, one := int64(0), int64(1)
+	incomp.Runs[0].Dashboard.Categories = []inferyard.StudioCategory{{
+		ID:    "qa",
+		Label: "QA",
+		Rate:  inferyard.StudioCounts{Numerator: &zero, Denominator: &one},
+	}}
+	qPass, qFail, qUnscorable := "pass", "fail", "unscorable"
+	incomp.Runs[0].Requests = []inferyard.StudioRequest{
+		{CaseID: "case-pass", CategoryLabel: "QA", State: "completed", Quality: &qPass},
+		{CaseID: "case-fail", CategoryLabel: "QA", State: "completed", Quality: &qFail},
+		{CaseID: "case-unscorable", CategoryLabel: "QA", State: "completed", Quality: &qUnscorable},
+	}
+	s.openedReport = &reportViewState{reference: "incomp", index: &incomp}
+	tt := ui.NewTester(func(c *ui.Context) { s.reportsView(c) }, 1200, 1400)
+	tt.Frame()
+	if tt.HasText("0%") {
+		t.Fatalf("incomplete quality unexpectedly rendered 0%% category percentage: %v", tt.Texts())
+	}
+	s.openedReport.requestsFilter = "fail"
+	tt.Frame()
+	if !tt.HasText("case-fail") || tt.HasText("case-unscorable") || tt.HasText("case-pass") {
+		t.Fatalf("fail filter included non-fail rows: %v", tt.Texts())
+	}
+	s.openedReport.requestsFilter = "unscorable"
+	tt.Frame()
+	if !tt.HasText("case-unscorable") || tt.HasText("case-fail") {
+		t.Fatalf("unscorable filter did not isolate unscorable rows: %v", tt.Texts())
+	}
+
+	// Remote "New Best Config" from Reports navigates to Benchmarks with the Sweep wizard active.
+	s.nodes.snapshots = []core.NodeSnapshot{
+		{Record: core.NodeRecord{NodeID: core.LocalNodeID, DisplayName: "local"}, Online: true},
+		{Record: core.NodeRecord{NodeID: "node-win", DisplayName: "Win-RTX4090"}, Online: true},
+	}
+	s.nodes.activeID = "node-win"
+	s.selected = "reports"
+	s.openNewSweepBenchmark()
+	if s.selected != "benchmarks" || !s.benchFlowOpen || s.speed == nil || !s.speed.sweep {
+		t.Fatalf("remote openNewSweepBenchmark stayed on %q (flow=%v speed=%+v)", s.selected, s.benchFlowOpen, s.speed)
 	}
 }

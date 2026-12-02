@@ -297,9 +297,11 @@ func renderReportRunSummaryRow(c *ui.Context, report core.ReportSummary, run cor
 			dotColor = t.Color.Active.Solid
 		}
 	}
-	speedVal := run.DecodeTPS
-	if speedVal == nil {
-		speedVal = run.OutputTPS
+	speedText := ""
+	if run.DecodeTPS != nil {
+		speedText = tr(c, "speed.metric.decode") + " " + reportDecimal(*run.DecodeTPS) + " tok/s"
+	} else if run.OutputTPS != nil {
+		speedText = tr(c, "sweep.table.col.throughput") + " " + reportDecimal(*run.OutputTPS) + " tok/s"
 	}
 	engText := strings.TrimSpace(run.Engine)
 
@@ -320,8 +322,8 @@ func renderReportRunSummaryRow(c *ui.Context, report core.ReportSummary, run cor
 					ui.Text(c, engText).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).SingleLine()
 				})
 			}
-			if speedVal != nil {
-				ui.Text(c, reportDecimal(*speedVal)+" tok/s").FontSize(t.Type.Caption).Bold().FontFeatures("tnum").TextColor(t.Color.FgPrimary).SingleLine()
+			if speedText != "" {
+				ui.Text(c, speedText).FontSize(t.Type.Caption).Bold().FontFeatures("tnum").TextColor(t.Color.FgPrimary).SingleLine()
 			}
 			if run.PeakRSSBytes != nil {
 				ui.Text(c, fmt.Sprintf("%.2f GiB", *run.PeakRSSBytes/(1<<30))).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
