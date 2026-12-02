@@ -20,7 +20,8 @@ from inferyard.matrix.trial import TrialOutcome
 MAX_REPORT_TRIALS = 100
 NODE_STATE = ".node-state"
 OUTPUT_LOCK = ".matrix.lock"
-PRIVATE_ENTRIES = frozenset({NODE_STATE, OUTPUT_LOCK})
+MATRIX_LOG = "matrix.log"
+PRIVATE_ENTRIES = frozenset({NODE_STATE, OUTPUT_LOCK, MATRIX_LOG})
 # Host-level contention: the trial never started, so it stays pending and the matrix stops.
 BLOCKING_REASONS = frozenset({"host_lock_unavailable"})
 TERMINAL = ("done", "failed", "smoke_blocked")
@@ -62,20 +63,45 @@ def _write_json(path: Path, value) -> None:
     temporary.replace(path)
 
 
-def acquire_output_lock(out: Path) -> int:
-    """Hold an exclusive OS lock on the output directory for the whole command lifetime."""
+def acquire_output_lock(out: Path, *, wait: float = 0.0) -> int:
+    """Hold an exclusive OS lock on the output directory for the whole command lifetime.
+
+    `wait` tolerates momentary status probes, which take and release the same lock.
+    """
     import os
+    import time
 
     from inferyard.runtime.lock import _lock
 
     out.mkdir(parents=True, exist_ok=True)
     fd = os.open(out / OUTPUT_LOCK, os.O_RDWR | os.O_CREAT, 0o600)
+    deadline = time.monotonic() + wait
+    while True:
+        try:
+            _lock(fd)
+            return fd
+        except OSError:
+            if time.monotonic() >= deadline:
+                os.close(fd)
+                raise MatrixBlocked("matrix_already_running") from None
+            time.sleep(0.05)
+
+
+def output_running(out: Path) -> bool:
+    """A live `matrix run` holds the output lock; probing never creates the directory."""
+    import os
+
+    from inferyard.runtime.lock import _lock
+
+    if not (out / OUTPUT_LOCK).is_file():
+        return False
     try:
-        _lock(fd)
-    except OSError:
-        os.close(fd)
-        raise MatrixBlocked("matrix_already_running") from None
-    return fd
+        fd = acquire_output_lock(out)
+    except MatrixBlocked:
+        return True
+    _lock(fd, release=True)
+    os.close(fd)
+    return False
 
 
 def _open_output(plan: dict, out: Path) -> dict:

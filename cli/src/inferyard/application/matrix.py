@@ -52,7 +52,7 @@ def execute(request: CommandRequest) -> tuple[int, CommandResult]:
     lock_fd = None
     try:
         # A duplicate dispatch to the same --out exits here, before touching any service.
-        lock_fd = acquire_output_lock(request.out)
+        lock_fd = acquire_output_lock(request.out, wait=1.0)
         code, summary = asyncio.run(_run(request))
     except MatrixBlocked as exc:
         print(f"matrix blocked: {exc.reason}", file=sys.stderr)

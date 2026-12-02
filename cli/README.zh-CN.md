@@ -41,6 +41,7 @@ uv tool upgrade inferyard
 | `inferyard agent run\|install-autostart\|uninstall-autostart` | 运行常驻 stdlib `ssl` mTLS 1.3 节点代理（控制流 RPC、协作式 `cancel.json` 远端测评、崩溃不自动重启服务监管与按需回环隧道）或安装/卸载用户态静默自启；代理可按 Studio 请求升级自身的 uv tool 安装并原地重启 |
 | `inferyard plan` | 预览（`--dry-run`）或冻结离线实验计划（支持 `--preset context-speed` 用于长上下文速度测试） |
 | `inferyard matrix run` | 按 `matrix_plan` JSON 在本机无人值守执行 引擎 × 模型 × 上下文 × 参数变体 矩阵（`--plan`、`--out`）：逐组主机预检、可选冒烟门禁、自动起停服务、生成已核验的 `studio.json` 与 `matrix-summary.json`；用同一 `--out` 重跑即断点续跑 |
+| `inferyard mcp` | 通过 MCP（stdio）向本机 agent 提供矩阵工具（`schema`、`matrix_validate`、`matrix_start`、`matrix_status`）；`matrix_start` 在后台运行，客户端退出不影响测评，见 [docs/matrix-run.md](docs/matrix-run.md) |
 | `inferyard probe` / `run` / `resume` | 探测已绑定服务、执行单次/计划测评，或断点续跑未执行用例 |
 | `inferyard verify` / `report` / `speed-results` | 离线核验封存 run、合并生成 `studio.json` 报告，或读取已核验的长上下文速度批次结果 |
 | `inferyard compare` / `compare-engines` | 离线对比冻结测评证据或跨引擎对比批次 |

@@ -35,3 +35,21 @@ inferyard matrix run --plan matrix.json --out bench-matrix/win-20261202
 - `engines[].path` 支持 `installation.json`、引擎目录、`llama-server` 可执行文件或 `runtime-receipt.json`；变体参数不得覆盖模型、监听地址、端口与上下文。
 - 产物：`<out>/report/studio.json`（逐 run 原始证据核验后生成）、`<out>/matrix-summary.json`（`matrix_summary` 契约，缺测保持 `null`）。退出码 `0` 全部完成，`3` 有 trial 失败或被冒烟拦截。
 - 中断后用同一 `--plan` 与 `--out` 重跑即续跑：已结束的 trial 不重跑，被中断的 trial 在新 `attempt-N` 目录重跑；计划内容变化会被拒绝。
+- 同一 `--out` 同时只允许一个 `matrix run`；重复启动返回 `matrix_already_running`（退出码 `2`）。
+
+## 通过 MCP 驱动（`inferyard mcp`）
+
+`inferyard mcp` 在 stdio 上提供本地 MCP 服务，便于 agent 自行发现并调用矩阵工具，无需额外依赖：
+
+| 工具 | 作用 |
+| --- | --- |
+| `schema` | 返回 `matrix_plan` / `matrix_summary` 的 JSON Schema |
+| `matrix_validate` | 校验计划（`plan` 对象或 `plan_path`），列出 trial，不触碰任何服务 |
+| `matrix_start` | 在后台启动 `matrix run` 并立即返回；确认已取得目录锁才返回成功，提前退出时直接返回阻断原因。用同一 `plan_path` 与 `out` 再次调用即续跑 |
+| `matrix_status` | 是否仍在运行、trial 进度、结束后的结果行与 `matrix-summary.json`、`<out>/matrix.log` 末尾 |
+
+后台运行独立于 MCP 进程，MCP 客户端退出不会中断测评。在 MCP 客户端中注册：
+
+```json
+{"mcpServers": {"inferyard": {"command": "inferyard", "args": ["mcp"]}}}
+```

@@ -30,7 +30,10 @@ class Trial:
 
 
 def load_plan(path: Path) -> dict:
-    plan = strict_json_loads(path.read_text(encoding="utf-8"))
+    return check_plan(strict_json_loads(path.read_text(encoding="utf-8")))
+
+
+def check_plan(plan) -> dict:
     validate_document("matrix_plan", plan)
     groups = [group["id"] for group in plan["groups"]]
     if len(set(groups)) != len(groups):

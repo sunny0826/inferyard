@@ -17,6 +17,7 @@ from inferyard.cli.commands import (
     extensions,
     length,
     matrix,
+    mcp,
     model,
     node,
     overhead,
@@ -82,6 +83,7 @@ def parser() -> Parser:
     assets.add_commands(commands)
     serve.add_commands(commands)
     matrix.add_commands(commands)
+    mcp.add_commands(commands)
     service.add_commands(commands)
     node.add_commands(commands)
     return result

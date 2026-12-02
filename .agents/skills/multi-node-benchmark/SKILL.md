@@ -34,7 +34,8 @@ description: "Orchestrate a multi-node batch benchmark from the coordinator mach
 1. 按 `references/node-matrices.md` 为每端写一份 `matrix_plan` JSON，模板见 `references/matrix.example.json`；契约用 `inferyard --schema matrix_plan` 查看。
 2. 三端用同一个 `run_id` 前缀和同一个 `expected_version`（等于本机 `inferyard --version`）。
 3. 首次使用某端时，引擎/模型的绝对路径可能未知：先派一个探索会话让节点执行 `inferyard assets scan`、回报路径，再写进计划。路径确定后计划即冻结。
-4. 计划存到 `<run_root>/<run_id>/plans/<node>.matrix.json`，并写 `ledger.json`（节点 → 会话 ID → 状态）。
+4. 派发前先校验：`inferyard mcp` 的 `matrix_validate` 工具（或直接运行 `matrix run` 前的同等检查）确认计划合法、`trial_count` 符合预期、版本一致。
+5. 计划存到 `<run_root>/<run_id>/plans/<node>.matrix.json`，并写 `ledger.json`（节点 → 会话 ID → 状态）。
 
 ### 1. 派发（三端并行）
 
@@ -51,7 +52,7 @@ lody_session_create:
   operationId: "<run_id>-<node>-dispatch"
 ```
 
-节点用 `lody_automation run` 托管 `inferyard matrix run`，进程退出时 Lody 自动唤醒节点会话并附带退出码；不需要协调者定时轮询。
+节点用 `lody_automation run` 托管 `inferyard matrix run`，进程退出时 Lody 自动唤醒节点会话并附带退出码；不需要协调者定时轮询。节点上虽然也可以用 `inferyard mcp` 的 `matrix_start` / `matrix_status`，但那需要轮询，正式轨道仍以 `lody_automation run` 为准。
 
 ### 2. 等待与读取
 

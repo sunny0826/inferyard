@@ -37,6 +37,11 @@ def run(
             return 0
         if args.command is None:
             raise ArgumentError("a command is required; use --help")
+        if args.command == "mcp":
+            # The server owns stdout for the protocol; no trailing result line.
+            from inferyard.mcp.server import serve
+
+            return serve()
         with command_validation(enabled=command in ("run", "resume", "plan", "probe")):
             request = request_factory(args)
             handler = (handlers or {}).get(request.command)
