@@ -10,7 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/icons/reicon"
+	"inferyard/studio/internal/icons/remixicon"
 	"inferyard/studio/internal/l10n"
 )
 
@@ -77,7 +77,7 @@ func (s *viewState) serviceUsageDrawer(c *ui.Context) {
 						})
 						ui.Box(c).Grow(1)
 						snippet := buildUsageSnippet(st.tab, st.baseURL, st.model)
-						if outlineIconButton(c, reicon.Copy, tr(c, "services.usage.copy_code")).Clicked() {
+						if outlineIconButton(c, remixicon.Copy, tr(c, "services.usage.copy_code")).Clicked() {
 							s.copyUsageText(c, snippet)
 						}
 					})
@@ -104,7 +104,7 @@ func (s *viewState) usageCopyRow(c *ui.Context, key, label, value, hint string) 
 				ui.Text(c, label).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgSecondary).SingleLine()
 				ui.Text(c, nonEmptyOrMissing(c, value)).FontSize(t.Type.Body).FontFeatures("tnum").TextColor(t.Color.FgPrimary).Selectable()
 			})
-			copyBtn := outlineIconButton(c, reicon.Copy, tr(c, "services.usage.copy")).
+			copyBtn := outlineIconButton(c, remixicon.Copy, tr(c, "services.usage.copy")).
 				Label(tr(c, "services.usage.copy") + " " + label).
 				Disabled(strings.TrimSpace(value) == "")
 			if copyBtn.Clicked() {
@@ -147,7 +147,7 @@ func (s *viewState) usageConnectivitySection(c *ui.Context) {
 				Padding(t.Density.Row).Radius(t.Radius.Control).
 				Background(scale.SubtleBg).Border(1, scale.Border).Children(func() {
 				ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-					components.Icon(c, reicon.CircleCheck).Size(14, 14).TextColor(scale.Fg)
+					components.Icon(c, remixicon.CircleCheck).Size(14, 14).TextColor(scale.Fg)
 					ui.Text(c, trf(c, "services.usage.test.ok", "code", fmt.Sprintf("%d", res.StatusCode), "ms", fmt.Sprintf("%d", res.LatencyMs))).
 						Bold().FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(scale.Fg)
 				})
@@ -170,7 +170,7 @@ func (s *viewState) usageConnectivitySection(c *ui.Context) {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight).
 			Padding(t.Density.Row).Radius(t.Radius.Control).
 			Background(scale.SubtleBg).Border(1, scale.Border).Children(func() {
-			components.Icon(c, reicon.CircleAlert).Size(14, 14).TextColor(scale.Fg)
+			components.Icon(c, remixicon.CircleAlert).Size(14, 14).TextColor(scale.Fg)
 			ui.Text(c, msg).FontSize(t.Type.Caption).TextColor(scale.Fg).Grow(1).Selectable()
 		})
 	})

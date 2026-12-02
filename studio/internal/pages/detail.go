@@ -6,7 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/icons/reicon"
+	"inferyard/studio/internal/icons/remixicon"
 	"inferyard/studio/internal/l10n"
 )
 
@@ -42,15 +42,15 @@ func runTaskStateKind(task core.RunTask) stateKind {
 func runTaskIcon(kind stateKind) func() *ui.SVG {
 	switch kind {
 	case stateActive:
-		return reicon.Activity
+		return remixicon.Activity
 	case stateSuccess:
-		return reicon.CircleCheck
+		return remixicon.CircleCheck
 	case stateDanger:
-		return reicon.CircleAlert
+		return remixicon.CircleAlert
 	case stateWarning:
-		return reicon.TriangleAlert
+		return remixicon.TriangleAlert
 	default:
-		return reicon.FileText
+		return remixicon.FileText
 	}
 }
 
@@ -119,15 +119,15 @@ func (s *viewState) detailView(c *ui.Context) {
 				disabled: (s.remoteView() && !s.activeNodeOnline()) || (s.busy && s.task.stage == "") || terminal(t.State) || t.State == "cancelling",
 			}
 			if wholeRound {
-				cancelConfirmed = s.dangerIconDestructiveDialog(c, reicon.Square, cancelOption)
+				cancelConfirmed = s.dangerIconDestructiveDialog(c, remixicon.Square, cancelOption)
 			} else {
-				cancelConfirmed = s.dangerIconDestructiveAction(c, reicon.Square, cancelOption)
+				cancelConfirmed = s.dangerIconDestructiveAction(c, remixicon.Square, cancelOption)
 			}
 		})
 		if runPathRaw := emptyText(t.RunPath); runPathRaw != "" {
 			applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(tok.Density.Row).
 				Padding(tok.Density.Row, tok.Density.Stack), materialSunken).Children(func() {
-				components.Icon(c, reicon.Folder).Size(14, 14).TextColor(tok.Color.FgSecondary).Shrink(0)
+				components.Icon(c, remixicon.Folder).Size(14, 14).TextColor(tok.Color.FgSecondary).Shrink(0)
 				disp := trf(c, "detail.run_dir", "path", runPathRaw)
 				pathEl := ui.Text(c, disp).
 					FontSize(tok.Type.Caption).TextColor(tok.Color.FgSecondary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle().Selectable()
@@ -213,7 +213,7 @@ func (s *viewState) inlineDetailCasesCard(c *ui.Context, d *core.RunTaskDetail) 
 		if runPathRaw := emptyText(d.Task.RunPath); runPathRaw != "" {
 			applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(tok.Density.Row).
 				Padding(tok.Density.Row, tok.Density.Stack), materialSunken).Children(func() {
-				components.Icon(c, reicon.Folder).Size(14, 14).TextColor(tok.Color.FgSecondary).Shrink(0)
+				components.Icon(c, remixicon.Folder).Size(14, 14).TextColor(tok.Color.FgSecondary).Shrink(0)
 				disp := trf(c, "detail.run_dir", "path", runPathRaw)
 				pathEl := ui.Text(c, disp).
 					FontSize(tok.Type.Caption).TextColor(tok.Color.FgSecondary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle().Selectable()
@@ -244,7 +244,7 @@ func (s *viewState) detailProgressCard(c *ui.Context, d *core.RunTaskDetail) {
 			if elapsed != "" {
 				applyMaterial(c, ui.Row(c).AlignItems(ui.Center).Gap(tok.Density.Tight).
 					Padding(tok.Density.Hairline, tok.Density.Row), materialSunken).Children(func() {
-					components.Icon(c, reicon.Clock).Size(12, 12).TextColor(tok.Color.FgSecondary)
+					components.Icon(c, remixicon.Clock).Size(12, 12).TextColor(tok.Color.FgSecondary)
 					ui.Text(c, elapsed).FontSize(tok.Type.Caption).FontFeatures("tnum").TextColor(tok.Color.FgPrimary).SingleLine()
 				})
 			}
@@ -286,7 +286,7 @@ func (s *viewState) detailProgress(c *ui.Context, d *core.RunTaskDetail) {
 		if isRunning {
 			ambientLifecycleDot(c, tok.Color.Active, true)
 		} else {
-			components.Icon(c, reicon.Play).Size(13, 13).TextColor(tok.Color.FgTertiary)
+			components.Icon(c, remixicon.Play).Size(13, 13).TextColor(tok.Color.FgTertiary)
 		}
 		ui.Text(c, trf(c, "detail.current_case", "case_id", reportText(emptyText(p.CurrentCaseId)))).
 			FontSize(tok.Type.Caption).FontFeatures("tnum").TextColor(tok.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine()

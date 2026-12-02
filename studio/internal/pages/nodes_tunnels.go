@@ -4,7 +4,7 @@ import (
 	"fmt"
 
 	"github.com/egoist/mygo/ui"
-	"inferyard/studio/internal/icons/reicon"
+	"inferyard/studio/internal/icons/remixicon"
 	"inferyard/studio/internal/l10n"
 	"inferyard/studio/internal/remote"
 )
@@ -22,10 +22,10 @@ func (s *viewState) tunnelRow(c *ui.Context, tunnel remote.TunnelInfo) {
 			studioTooltipIfTruncated(c, urlEl, line, line, t.Type.Caption, false)
 		})
 		studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Tight), func() {
-			if outlineIconButton(c, reicon.Copy, tr(c, "nodes.tunnels.copy")).Label(tr(c, "nodes.tunnels.copy") + " · " + tunnel.ModelName).Clicked() {
+			if outlineIconButton(c, remixicon.Copy, tr(c, "nodes.tunnels.copy")).Label(tr(c, "nodes.tunnels.copy") + " · " + tunnel.ModelName).Clicked() {
 				s.copyTunnelEndpoint(c, tunnel.LocalURL)
 			}
-			if outlineIconButton(c, reicon.Unlink, tr(c, "nodes.tunnels.close")).Label(tr(c, "nodes.tunnels.close") + " · " + tunnel.ModelName).Clicked() {
+			if outlineIconButton(c, remixicon.Unlink, tr(c, "nodes.tunnels.close")).Label(tr(c, "nodes.tunnels.close") + " · " + tunnel.ModelName).Clicked() {
 				s.closeTunnel(tunnel.TunnelID)
 			}
 		})
@@ -60,7 +60,7 @@ func (s *viewState) remoteTunnelBar(c *ui.Context, nodeID string, serviceID stri
 				urlEl := ui.Text(c, tunnel.LocalURL).FontSize(t.Type.Caption).FontFeatures("tnum").
 					TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle().Selectable()
 				studioTooltipIfTruncated(c, urlEl, tunnel.LocalURL, tunnel.LocalURL, t.Type.Caption, false)
-				if outlineIconButton(c, reicon.Copy, tr(c, "nodes.tunnels.copy")).Clicked() {
+				if outlineIconButton(c, remixicon.Copy, tr(c, "nodes.tunnels.copy")).Clicked() {
 					s.copyTunnelEndpoint(c, tunnel.LocalURL)
 				}
 			})

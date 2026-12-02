@@ -7,7 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/icons/reicon"
+	"inferyard/studio/internal/icons/remixicon"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 )
@@ -15,9 +15,16 @@ import (
 func (s *viewState) renderRemoteDownloadsCard(c *ui.Context, node core.NodeSnapshot, downloads []core.RemoteDownloadTask) {
 	t := tokens(c)
 	name := s.nodeName(c, node)
-	card(c, trf(c, "nodes.lib.dl_section", "node", name), func() {
-		ui.Column(c).FillWidth().Gap(t.Density.Row).Children(func() {
-			for _, dl := range downloads {
+	applyMaterial(c, ui.Column(c.Key("remote-downloads-card-"+node.Record.NodeID)).FillWidth().Gap(4).Padding(10, 14), materialCard).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight).Padding(0, 0, 4, 0).Children(func() {
+			ui.Text(c, trf(c, "nodes.lib.dl_section", "node", name)).Bold().FontSize(t.Type.Section).TextColor(t.Color.FgPrimary).SingleLine()
+		})
+		ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
+		ui.Column(c).FillWidth().Children(func() {
+			for i, dl := range downloads {
+				if i > 0 {
+					ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
+				}
 				ratio := 0.0
 				if dl.TotalBytes > 0 {
 					ratio = min(1.0, max(0.0, float64(dl.DownloadedBytes)/float64(dl.TotalBytes)))
@@ -25,7 +32,7 @@ func (s *viewState) renderRemoteDownloadsCard(c *ui.Context, node core.NodeSnaps
 					ratio = min(1.0, max(0.0, *dl.Percent/100))
 				}
 				srcLabel := remoteDownloadSourceLabel(dl.Source)
-				applyMaterial(c, ui.Column(c.Key("remote-dl-row-"+dl.TaskID)).FillWidth().Gap(t.Density.Tight).Padding(t.Density.Stack), materialSunken).Radius(t.Radius.Control).Children(func() {
+				ui.Column(c.Key("remote-dl-row-"+dl.TaskID)).FillWidth().Gap(6).Padding(7, 0).Children(func() {
 					ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 						ui.Text(c, dl.Title).Bold().FontSize(t.Type.Body).MinWidth(0).SingleLine()
 						if srcLabel != "" {
@@ -54,7 +61,7 @@ func (s *viewState) renderRemoteDownloadsCard(c *ui.Context, node core.NodeSnaps
 									updEng = targets[dl.TaskID]
 								}
 								req, canRetry := s.nodeDownloadRetryRequest(node, dl)
-								if outlineIconButton(c, reicon.RefreshCw, tr(c, "nodes.lib.dl_retry")).
+								if outlineIconButton(c, remixicon.RefreshCw, tr(c, "nodes.lib.dl_retry")).
 									Disabled((updEng == "" && !canRetry) || !node.Online || s.busy).Clicked() {
 									if canRetry {
 										s.requestNodeDownloadWithTarget(node, req, updEng, nil)
@@ -87,7 +94,7 @@ func (s *viewState) renderRemoteDownloadsCard(c *ui.Context, node core.NodeSnaps
 func (s *viewState) renderRemoteRecommendedTab(c *ui.Context, node core.NodeSnapshot, assets inferyard.AssetScan, opts []starterOption) {
 	t := tokens(c)
 	if len(opts) == 0 {
-		emptyGuideCard(c, emptyGuideOptions{Icon: reicon.Star, Title: tr(c, "nodes.lib.rec_unavailable"), Surface: emptyCard})
+		emptyGuideCard(c, emptyGuideOptions{Icon: remixicon.Star, Title: tr(c, "nodes.lib.rec_unavailable"), Surface: emptyCard})
 		return
 	}
 	nodeID := node.Record.NodeID
@@ -176,7 +183,7 @@ func (s *viewState) renderRemoteStarterTile(c *ui.Context, nodeID string, assets
 			checkCircle := ui.Box(c).Size(16, 16).Radius(t.Radius.Full).AlignItems(ui.Center).Justify(ui.Center).Shrink(0)
 			if selected {
 				checkCircle.Background(t.Color.Accent).Children(func() {
-					components.Icon(c, reicon.Check).Size(10, 10).TextColor(t.Color.FgOnAccent)
+					components.Icon(c, remixicon.Check).Size(10, 10).TextColor(t.Color.FgOnAccent)
 				})
 			} else {
 				checkCircle.Border(1.5, t.Color.BorderStrong)

@@ -5,7 +5,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/icons/reicon"
+	"inferyard/studio/internal/icons/remixicon"
 )
 
 func resolveErrorBannerCopy(e *core.ApiError) (string, []string) {
@@ -44,7 +44,7 @@ func errorRecoveryBanner(c *ui.Context, e *core.ApiError, actions func()) {
 	message, extraLines := resolveErrorBannerCopy(e)
 	noticeBanner(c, noticeBannerOptions{
 		Kind:    stateDanger,
-		Icon:    reicon.CircleAlert,
+		Icon:    remixicon.CircleAlert,
 		Message: message,
 		Actions: actions,
 		Details: func() {
@@ -196,7 +196,7 @@ func filterableTable(c *ui.Context, opts filterableTableOptions) {
 					opts.Filters()
 				}
 				if activeFilter && opts.OnClearFilters != nil {
-					outlineIconButton(c, reicon.X, tr(c, "common.table.clear_filters")).OnClick(opts.OnClearFilters)
+					outlineIconButton(c, remixicon.X, tr(c, "common.table.clear_filters")).OnClick(opts.OnClearFilters)
 				}
 				if opts.Actions != nil {
 					opts.Actions()
@@ -210,7 +210,7 @@ func filterableTable(c *ui.Context, opts filterableTableOptions) {
 				title = tr(c, "common.table.empty_title")
 			}
 			emptyGuideCard(c, emptyGuideOptions{
-				Icon:        reicon.Inbox,
+				Icon:        remixicon.Inbox,
 				Title:       title,
 				Description: opts.EmptyDescription,
 				Surface:     emptySunken,
@@ -218,7 +218,7 @@ func filterableTable(c *ui.Context, opts filterableTableOptions) {
 			})
 		case opts.FilteredCount == 0:
 			emptyGuideCard(c, emptyGuideOptions{
-				Icon:        reicon.FileSearch,
+				Icon:        remixicon.FileSearch,
 				Title:       tr(c, "common.table.no_match_title"),
 				Description: tr(c, "common.table.no_match_desc"),
 				Surface:     emptySunken,

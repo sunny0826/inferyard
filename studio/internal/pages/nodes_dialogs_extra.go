@@ -7,7 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/icons/reicon"
+	"inferyard/studio/internal/icons/remixicon"
 	"inferyard/studio/internal/l10n"
 )
 
@@ -104,9 +104,9 @@ func (s *viewState) renderRemoveNodeDialog(c *ui.Context) {
 
 				applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
 					Padding(t.Density.Stack).Radius(t.Radius.Control).Border(1, t.Color.BorderSubtle), materialSunken).Children(func() {
-					icon := reicon.Monitor
+					icon := remixicon.Monitor
 					if strings.EqualFold(node.Record.OS, "linux") || node.Record.Transport == core.NodeTransportSSH {
-						icon = reicon.Server
+						icon = remixicon.Server
 					}
 					components.Icon(c, icon).Size(18, 18).Shrink(0).TextColor(t.Color.FgSecondary).Role(ui.RoleNone)
 					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
@@ -125,14 +125,14 @@ func (s *viewState) renderRemoveNodeDialog(c *ui.Context) {
 					applyNeutralNoticeStrip(c, ui.Column(c).FillWidth().Gap(t.Density.Tight), scale, false).Children(func() {
 						if tunnelCount > 0 {
 							ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-								components.Icon(c, reicon.Link).Size(14, 14).Shrink(0).TextColor(semanticAccentColor(c, scale)).Role(ui.RoleNone)
+								components.Icon(c, remixicon.Link).Size(14, 14).Shrink(0).TextColor(semanticAccentColor(c, scale)).Role(ui.RoleNone)
 								ui.Text(c, trf(c, "nodes.remove.impact_tunnels", "count", tunnelCount)).
 									FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
 							})
 						}
 						if isActiveView {
 							ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-								components.Icon(c, reicon.Info).Size(14, 14).Shrink(0).TextColor(semanticAccentColor(c, scale)).Role(ui.RoleNone)
+								components.Icon(c, remixicon.Info).Size(14, 14).Shrink(0).TextColor(semanticAccentColor(c, scale)).Role(ui.RoleNone)
 								ui.Text(c, tr(c, "nodes.remove.impact_active")).
 									FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
 							})

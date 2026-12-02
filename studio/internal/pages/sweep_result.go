@@ -8,7 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/icons/reicon"
+	"inferyard/studio/internal/icons/remixicon"
 	"inferyard/studio/internal/l10n"
 )
 
@@ -96,7 +96,7 @@ func (s *viewState) renderSweepSummaryCard(c *ui.Context, rec core.SweepRecord) 
 
 	card(c, trf(c, "sweep.result.summary_title", "id", sweepShortID(rec.ID)), func() {
 		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-			components.Icon(c, reicon.Cpu).Size(14, 14).TextColor(t.Color.FgSecondary)
+			components.Icon(c, remixicon.Cpu).Size(14, 14).TextColor(t.Color.FgSecondary)
 			ui.Text(c, sweepHardwareSummary(rec.Hardware)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
 		})
 		meta := []string{
@@ -268,12 +268,12 @@ func (s *viewState) renderSweepItemActions(c *ui.Context, rec core.SweepRecord, 
 			}
 		}
 		if hasReport {
-			if outlineIconButton(c, reicon.Eye, tr(c, "sweep.action.view_report")).Clicked() {
+			if outlineIconButton(c, remixicon.Eye, tr(c, "sweep.action.view_report")).Clicked() {
 				s.openSweepReport(rec.ID, item.ReportPath)
 			}
 		}
 		if canSave {
-			if outlineIconButton(c, reicon.Plus, tr(c, "sweep.action.save_preset")).Clicked() {
+			if outlineIconButton(c, remixicon.Plus, tr(c, "sweep.action.save_preset")).Clicked() {
 				if r.saveItemIndex == item.Index {
 					r.saveItemIndex = -1
 				} else {
@@ -289,7 +289,7 @@ func (s *viewState) renderSweepItemActions(c *ui.Context, rec core.SweepRecord, 
 		cmdLine := formatShellCommand(item.Command, isWin)
 		applyMaterial(c, ui.Row(c.Key(fmt.Sprintf("sweep-cmd-%d", item.Index))).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Padding(t.Density.Tight, t.Density.Row), materialSunken).Children(func() {
 			ui.Text(c, cmdLine).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary).Selectable().Grow(1).MinWidth(0)
-			if iconButton(c, reicon.Copy, tr(c, "services.params.cmd_copy"), components.IconButtonCompact).Clicked() {
+			if iconButton(c, remixicon.Copy, tr(c, "services.params.cmd_copy"), components.IconButtonCompact).Clicked() {
 				if s.preview != nil {
 					s.enqueueStatusToast(tr(c, "services.usage.toast.copied_preview"))
 				} else {

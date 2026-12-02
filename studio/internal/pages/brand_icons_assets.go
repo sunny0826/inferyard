@@ -109,6 +109,9 @@ var brandLingSVG []byte
 //go:embed brand_icons/longcat-color.svg
 var brandLongCatSVG []byte
 
+//go:embed brand_icons/modelscope-color.svg
+var brandModelScopeSVG []byte
+
 var (
 	svgBrandLlamaCpp   = ui.MustParseSVG(brandLlamaCppSVG)
 	svgBrandPolyStrata = ui.MustParseSVG(brandPolyStrataSVG)
@@ -144,4 +147,5 @@ var (
 	svgBrandXiaomiMiMo  = ui.MustParseSVG(brandXiaomiMiMoSVG)
 	svgBrandLing        = ui.MustParseSVG(brandLingSVG)
 	svgBrandLongCat     = ui.MustParseSVG(brandLongCatSVG)
+	svgBrandModelScope  = ui.MustParseSVG(brandModelScopeSVG)
 )

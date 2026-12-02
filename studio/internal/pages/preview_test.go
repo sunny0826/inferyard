@@ -133,7 +133,7 @@ func TestPreviewScenesAllLoadAndSaveSettingsPreservesProxy(t *testing.T) {
 	for i, scene := range previewScenes {
 		p.loadScene(i)
 		label := previewSceneZhLabel(scene.labelKey)
-		if label != "模型库 · 下载进行中与失败" && label != "模型库 · PolyStrata 引导安装与网络提示" && label != "模型库 · PolyStrata 模型包下载" && len(p.state.downloads) != 0 {
+		if label != "模型库 · 卡片视图" && label != "模型库 · 下载进行中与失败" && label != "模型库 · PolyStrata 引导安装与网络提示" && label != "模型库 · PolyStrata 模型包下载" && len(p.state.downloads) != 0 {
 			t.Fatalf("scene %q unexpectedly seeded %d downloads", label, len(p.state.downloads))
 		}
 		p.themeMode = 1

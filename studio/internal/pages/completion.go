@@ -6,7 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/icons/reicon"
+	"inferyard/studio/internal/icons/remixicon"
 	"inferyard/studio/internal/l10n"
 )
 
@@ -53,14 +53,14 @@ func (s *viewState) completionActions(c *ui.Context, path string) {
 	t := tokens(c)
 	ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
 	studioTooltipGroup(c, ui.Row(c).FillWidth().Justify(ui.End).Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
-		if outlineIconButton(c, reicon.RotateCw, tr(c, "dashboard.completion.run_again")).Clicked() {
+		if outlineIconButton(c, remixicon.RotateCw, tr(c, "dashboard.completion.run_again")).Clicked() {
 			s.newBenchmark()
 		}
 		if path != "" {
-			if primaryIconButton(c, reicon.Eye, tr(c, "dashboard.completion.view_report")).Clicked() {
+			if primaryIconButton(c, remixicon.Eye, tr(c, "dashboard.completion.view_report")).Clicked() {
 				s.openReport(path)
 			}
-		} else if primaryIconButton(c, reicon.Eye, tr(c, "dashboard.completion.view_reports")).Clicked() {
+		} else if primaryIconButton(c, remixicon.Eye, tr(c, "dashboard.completion.view_reports")).Clicked() {
 			s.selected = "reports"
 		}
 	})

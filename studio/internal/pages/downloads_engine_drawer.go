@@ -8,7 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/icons/reicon"
+	"inferyard/studio/internal/icons/remixicon"
 )
 
 func (s *viewState) downloadsEngineDrawer(c *ui.Context) {
@@ -77,7 +77,7 @@ func (s *viewState) downloadsEngineDrawer(c *ui.Context) {
 							if cmd != "" {
 								applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Padding(t.Density.Inset), materialInset).Children(func() {
 									ui.Text(c, cmd).Grow(1).MinWidth(0).Selectable().FontSize(t.Type.Caption)
-									outlineIconButton(c, reicon.Copy, tr(c, "downloads.action.copy_cmd")).OnClick(func() {
+									outlineIconButton(c, remixicon.Copy, tr(c, "downloads.action.copy_cmd")).OnClick(func() {
 										s.copyDownloadText(c, tr(c, "downloads.copy_subject.install_cmd"), cmd)
 									})
 								})
@@ -253,15 +253,15 @@ func (s *viewState) engineDrawerArtifactsSection(c *ui.Context, build core.Engin
 			}
 			studioTooltipGroup(c, ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight), func() {
 				indexStr := strconv.Itoa(index)
-				outlineIconButton(c, reicon.Copy, tr(c, "downloads.engine_drawer.btn.copy_url")).Label(trf(c, "downloads.engine_drawer.copy_url_label", "buildId", build.ID, "index", indexStr)).OnClick(func() {
+				outlineIconButton(c, remixicon.Copy, tr(c, "downloads.engine_drawer.btn.copy_url")).Label(trf(c, "downloads.engine_drawer.copy_url_label", "buildId", build.ID, "index", indexStr)).OnClick(func() {
 					s.copyDownloadText(c, tr(c, "downloads.engine_drawer.section.urls"), artifact.URL)
 				})
 				if sha := strings.TrimSpace(artifact.SHA256); sha != "" {
-					outlineIconButton(c, reicon.Copy, tr(c, "downloads.engine_drawer.btn.copy_sha256")).Label(trf(c, "downloads.engine_drawer.copy_sha256_label", "buildId", build.ID, "index", indexStr)).OnClick(func() {
+					outlineIconButton(c, remixicon.Copy, tr(c, "downloads.engine_drawer.btn.copy_sha256")).Label(trf(c, "downloads.engine_drawer.copy_sha256_label", "buildId", build.ID, "index", indexStr)).OnClick(func() {
 						s.copyDownloadText(c, "SHA-256", sha)
 					})
 				}
-				outlineIconButton(c, reicon.ExternalLink, tr(c, "downloads.engine_drawer.btn.open_link")).Label(trf(c, "downloads.engine_drawer.open_link_label", "buildId", build.ID, "index", indexStr)).OnClick(func() {
+				outlineIconButton(c, remixicon.ExternalLink, tr(c, "downloads.engine_drawer.btn.open_link")).Label(trf(c, "downloads.engine_drawer.open_link_label", "buildId", build.ID, "index", indexStr)).OnClick(func() {
 					s.openDownloadURL(c, title, artifact.URL)
 				})
 			})
@@ -281,7 +281,7 @@ func (s *viewState) engineDrawerInstructionsBlock(c *ui.Context, note, cmd strin
 	if cmd != "" {
 		applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Padding(t.Density.Inset), materialInset).Children(func() {
 			ui.Text(c, cmd).Grow(1).MinWidth(0).Selectable().FontSize(t.Type.Caption)
-			outlineIconButton(c, reicon.Copy, tr(c, "downloads.action.copy_cmd")).OnClick(func() {
+			outlineIconButton(c, remixicon.Copy, tr(c, "downloads.action.copy_cmd")).OnClick(func() {
 				s.copyDownloadText(c, tr(c, "downloads.copy_subject.install_cmd"), cmd)
 			})
 		})

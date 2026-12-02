@@ -9,7 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/icons/reicon"
+	"inferyard/studio/internal/icons/remixicon"
 )
 
 func nodeDisplayName(node core.NodeSnapshot) string {
@@ -143,12 +143,12 @@ func (s *viewState) nodeSwitcher(c *ui.Context) {
 	ui.Column(c).FillWidth().MinWidth(0).Gap(t.Density.Hairline).Children(func() {
 		studioTooltipGroup(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Padding(0, t.Density.Tight).Gap(t.Density.Tight), func() {
 			ui.Text(c, tr(c, "nodes.switcher.label")).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).Grow(1).MinWidth(0).SingleLine()
-			cfgBtn := iconButton(c, reicon.Eye, tr(c, "nodes.action.config_current"), components.IconButtonCompact).Size(24, 24).Padding(0)
+			cfgBtn := iconButton(c, remixicon.Eye, tr(c, "nodes.action.config_current"), components.IconButtonCompact).Size(24, 24).Padding(0)
 			if cfgBtn.Clicked() {
 				s.nodes.switcherOpen = false
 				s.openNodeConfig(active.Record.NodeID)
 			}
-			addBtn := iconButton(c, reicon.Plus, tr(c, "nodes.dialog.title"), components.IconButtonCompact).Size(24, 24).Padding(0)
+			addBtn := iconButton(c, remixicon.Plus, tr(c, "nodes.dialog.title"), components.IconButtonCompact).Size(24, 24).Padding(0)
 			if addBtn.Clicked() {
 				s.nodes.switcherOpen = false
 				s.openAddNodeDialog()
@@ -179,9 +179,9 @@ func (s *viewState) nodeSwitcher(c *ui.Context) {
 					ui.Text(c, hw).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
 				}
 			})
-			chev := reicon.ChevronDown
+			chev := remixicon.ChevronDown
 			if s.nodes.switcherOpen {
-				chev = reicon.ChevronUp
+				chev = remixicon.ChevronUp
 			}
 			components.Icon(c, chev).Size(14, 14).Shrink(0).TextColor(t.Color.FgSecondary).Role(ui.RoleNone)
 		})
@@ -237,7 +237,7 @@ func (s *viewState) renderNodeSwitcherPopoverBody(c *ui.Context, nodes []core.No
 			s.openAddNodeDialog()
 		}
 		addRow.Children(func() {
-			components.Icon(c, reicon.Plus).Size(14, 14).TextColor(t.Color.Accent).Role(ui.RoleNone)
+			components.Icon(c, remixicon.Plus).Size(14, 14).TextColor(t.Color.Accent).Role(ui.RoleNone)
 			ui.Text(c, tr(c, "nodes.switcher.add")).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Grow(1).SingleLine()
 		})
 	})
@@ -311,7 +311,7 @@ func (s *viewState) renderNodeSwitcherRow(c *ui.Context, node core.NodeSnapshot,
 					inlineBadge(c, "v"+strings.TrimPrefix(node.Record.CLIVersion, "v"), stateWarning, badgeOptions{Size: sizeSM})
 				}
 				if selected {
-					components.Icon(c, reicon.Check).Size(13, 13).Shrink(0).TextColor(t.Color.Accent).Role(ui.RoleNone)
+					components.Icon(c, remixicon.Check).Size(13, 13).Shrink(0).TextColor(t.Color.Accent).Role(ui.RoleNone)
 				}
 			})
 			if len(subParts) > 0 {
@@ -326,7 +326,7 @@ func (s *viewState) renderNodeSwitcherRow(c *ui.Context, node core.NodeSnapshot,
 			checkBtn := components.Button(c, "", components.ButtonGhost).Size(28, 28).Padding(0).Radius(t.Radius.Control).
 				Label(checkLabel + " · " + name).Disabled(checking || s.busy)
 			checkBtn.Children(func() {
-				ic := components.Icon(c, reicon.RefreshCw).Size(14, 14).TextColor(t.Color.FgSecondary).Role(ui.RoleNone)
+				ic := components.Icon(c, remixicon.RefreshCw).Size(14, 14).TextColor(t.Color.FgSecondary).Role(ui.RoleNone)
 				if checking && !c.Preferences().ReduceMotion {
 					phase := checkBtn.Loop("chk-"+nodeID, 800*time.Millisecond, ui.Linear)
 					ic.Rotate(float32(phase) * 360)
@@ -341,7 +341,7 @@ func (s *viewState) renderNodeSwitcherRow(c *ui.Context, node core.NodeSnapshot,
 			cfgBtn := components.Button(c, "", components.ButtonGhost).Size(28, 28).Padding(0).Radius(t.Radius.Control).
 				Label(cfgLabel + " · " + name)
 			cfgBtn.Children(func() {
-				components.Icon(c, reicon.Eye).Size(14, 14).TextColor(t.Color.FgSecondary).Role(ui.RoleNone)
+				components.Icon(c, remixicon.Eye).Size(14, 14).TextColor(t.Color.FgSecondary).Role(ui.RoleNone)
 			})
 			studioTooltip(c, cfgBtn, cfgLabel)
 			if cfgBtn.Clicked() {
@@ -354,7 +354,7 @@ func (s *viewState) renderNodeSwitcherRow(c *ui.Context, node core.NodeSnapshot,
 				rmBtn := components.Button(c, "", components.ButtonGhost).Size(28, 28).Padding(0).Radius(t.Radius.Control).
 					Label(rmLabel + " · " + name)
 				rmBtn.Children(func() {
-					components.Icon(c, reicon.Trash).Size(14, 14).TextColor(stateColor(c, stateDanger)).Role(ui.RoleNone)
+					components.Icon(c, remixicon.Trash).Size(14, 14).TextColor(stateColor(c, stateDanger)).Role(ui.RoleNone)
 				})
 				studioTooltip(c, rmBtn, rmLabel)
 				if rmBtn.Clicked() {
@@ -376,7 +376,7 @@ func (s *viewState) sidebarTunnelRow(c *ui.Context) {
 		key: "sidebar-tunnel-status", label: label, ariaLabel: label,
 		badgeText: fmt.Sprintf("%d", len(tunnels)), kind: stateActive, highlight: true, progress: -1,
 		leading: func() {
-			components.Icon(c, reicon.Link).Size(15, 15).TextColor(stateColor(c, stateActive)).Role(ui.RoleNone)
+			components.Icon(c, remixicon.Link).Size(15, 15).TextColor(stateColor(c, stateActive)).Role(ui.RoleNone)
 		},
 		open: &s.nodes.tunnelsOpen,
 		pop: func(close func()) {

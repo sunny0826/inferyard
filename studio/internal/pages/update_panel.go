@@ -8,7 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/icons/reicon"
+	"inferyard/studio/internal/icons/remixicon"
 )
 
 func (s *viewState) currentUpdateState() core.UpdateState {
@@ -102,7 +102,7 @@ func updateExternalButton(c *ui.Context, label string) ui.Element {
 		ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight + 2).Children(func() {
 			ui.Text(c, label).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).SingleLine()
 			ui.Box(c).Size(14, 14).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-				components.Icon(c, reicon.ArrowUpRight).Size(13, 13).TextColor(t.Color.FgSecondary).Role(ui.RoleNone)
+				components.Icon(c, remixicon.ArrowUpRight).Size(13, 13).TextColor(t.Color.FgSecondary).Role(ui.RoleNone)
 			})
 		})
 	})
@@ -128,7 +128,7 @@ func (s *viewState) updateChangelogCard(c *ui.Context, st core.UpdateState) {
 		AlignItems(ui.Center).Gap(t.Density.Row).Padding(t.Density.Stack), materialSunken).
 		Children(func() {
 			ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-				components.Icon(c, reicon.FileText).Size(15, 15).TextColor(t.Color.FgSecondary).Role(ui.RoleNone)
+				components.Icon(c, remixicon.FileText).Size(15, 15).TextColor(t.Color.FgSecondary).Role(ui.RoleNone)
 				ui.Column(c).Grow(1).MinWidth(0).Gap(t.Density.Hairline).Children(func() {
 					ui.Text(c, title).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary)
 					ui.Text(c, subtitle).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
@@ -165,7 +165,7 @@ func (s *viewState) updateDialog(c *ui.Context) {
 
 				workloads := s.effectiveUpdateWorkloads()
 				if workloads.Any() && (st.State == core.UpdateAvailable || st.State == core.UpdateDownloading || st.State == core.UpdateVerifying || st.State == core.UpdateReadyToApply) {
-					noticeBanner(c, noticeBannerOptions{Kind: stateWarning, Size: bannerCompact, Icon: reicon.TriangleAlert, Message: formatUpdateWorkloadWarningFor(loc, workloads)})
+					noticeBanner(c, noticeBannerOptions{Kind: stateWarning, Size: bannerCompact, Icon: remixicon.TriangleAlert, Message: formatUpdateWorkloadWarningFor(loc, workloads)})
 				}
 
 				switch st.State {
@@ -251,7 +251,7 @@ func (s *viewState) updateDialog(c *ui.Context) {
 					if errMsg == "" {
 						errMsg = tr(c, "update.dialog.error_fallback")
 					}
-					noticeBanner(c, noticeBannerOptions{Kind: stateDanger, Size: bannerCompact, Icon: reicon.CircleAlert, Message: errMsg})
+					noticeBanner(c, noticeBannerOptions{Kind: stateDanger, Size: bannerCompact, Icon: remixicon.CircleAlert, Message: errMsg})
 					updateDialogActions(c, func() {
 						if st.FallbackPath != "" {
 							if outlineButton(c, tr(c, "update.action.open_package")).Clicked() {
@@ -332,7 +332,7 @@ func (s *viewState) updateReadyPrompt(c *ui.Context) {
 						ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Hairline).Children(func() {
 							ui.Text(c, notesLabel).FontSize(t.Type.Body).
 								TextColor(t.Color.Info.Fg).Underline().UnderlineOffset(2)
-							components.Icon(c, reicon.ArrowUpRight).Size(13, 13).TextColor(t.Color.Info.Fg).Role(ui.RoleNone)
+							components.Icon(c, remixicon.ArrowUpRight).Size(13, 13).TextColor(t.Color.Info.Fg).Role(ui.RoleNone)
 						})
 					})
 					if notesBtn.Clicked() {

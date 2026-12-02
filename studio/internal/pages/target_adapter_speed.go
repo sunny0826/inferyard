@@ -6,7 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/icons/reicon"
+	"inferyard/studio/internal/icons/remixicon"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 )
@@ -21,7 +21,7 @@ func (s *viewState) renderBenchmarkRecentSection(c *ui.Context, isRemote bool, t
 		studioTooltipGroup(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row), func() {
 			heading(c, tr(c, "benchmarks.group.recent"), 3).Grow(1)
 			if !isRemote && len(historyRuns) > 0 {
-				if outlineIconButton(c, reicon.History, tr(c, "benchmarks.recent.view_all_history")).Clicked() {
+				if outlineIconButton(c, remixicon.History, tr(c, "benchmarks.recent.view_all_history")).Clicked() {
 					s.historyFromFlow = false
 					s.benchmarksTab = benchmarksTabHistory
 				}
@@ -176,7 +176,7 @@ func (s *viewState) renderRecentUnifiedReportRow(c *ui.Context, rep core.Unified
 				ui.Box(c).Size(32, 32).Radius(iconR).Shrink(0).AlignSelf(ui.Center).
 					Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).
 					AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-					components.Icon(c, reicon.FileText).Size(16, 16).TextColor(t.Color.FgSecondary)
+					components.Icon(c, remixicon.FileText).Size(16, 16).TextColor(t.Color.FgSecondary)
 				})
 			},
 			Title:    reportHeadingFor(c, repCopy.ReportSummary),

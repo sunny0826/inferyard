@@ -30,6 +30,7 @@ type ModelAsset struct {
 	ResidentBytes *int64
 	Architecture  string
 	ContextLength *int64
+	SourceURL     string `json:"source_url,omitempty"`
 	Available     bool
 	Reason        string
 	Path          string
@@ -283,6 +284,7 @@ func (s *Service) registry() registryData {
 		}
 	}
 	data.models = deduplicatePolystrataModels(data.models, psScope)
+	applyModelSourceReceipts(data.models)
 	data.engines = append(data.engines, installationEntries(installations)...)
 	sort.SliceStable(data.engines, func(i, j int) bool {
 		a, b := data.engines[i], data.engines[j]
@@ -299,6 +301,49 @@ func (s *Service) registry() registryData {
 	}
 	data.totalModelBytes, data.diskFreeBytes = registryStorageMetrics(u, s.paths, data.modelRoots, data.models, scanned)
 	return data
+}
+
+func applyModelSourceReceipts(entries []registryEntry) {
+	for i := range entries {
+		if entries[i].model.SourceURL != "" {
+			continue
+		}
+		entries[i].model.SourceURL = readModelSourceReceiptURL(entries[i].path, entries[i].model.Format)
+	}
+}
+
+func readModelSourceReceiptURL(assetPath, format string) string {
+	cleaned := strings.TrimSpace(assetPath)
+	if cleaned == "" {
+		return ""
+	}
+	dir := filepath.Dir(cleaned)
+	if format == "directory" {
+		dir = cleaned
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "source.json"))
+	if err != nil || len(raw) == 0 || len(raw) > 64*1024 {
+		return ""
+	}
+	var doc struct {
+		Platform   string `json:"platform"`
+		Repository string `json:"repository"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return ""
+	}
+	repo := strings.Trim(strings.TrimSpace(doc.Repository), "/")
+	if repo == "" || strings.Count(repo, "/") != 1 {
+		return ""
+	}
+	switch strings.ToLower(strings.TrimSpace(doc.Platform)) {
+	case "huggingface":
+		return "https://huggingface.co/" + repo
+	case "modelscope":
+		return "https://modelscope.cn/models/" + repo
+	default:
+		return ""
+	}
 }
 
 func applyManagedEngineMetadata(entries []registryEntry, wsEnginesRoot string) {

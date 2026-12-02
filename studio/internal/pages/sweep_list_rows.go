@@ -11,7 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/icons/reicon"
+	"inferyard/studio/internal/icons/remixicon"
 	"inferyard/studio/internal/l10n"
 )
 
@@ -30,7 +30,7 @@ func (s *viewState) renderPreparingSweepRow(c *ui.Context, activeID string) {
 			Trailing: func() {
 				ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
 					inlineBadge(c, tr(c, "sweep.state.preparing"), stateActive, badgeOptions{Size: sizeSM, Style: badgeDot})
-					if outlineIconButton(c, reicon.Square, tr(c, "sweep.action.cancel")).Disabled(r.cancellingID == activeID).Clicked() {
+					if outlineIconButton(c, remixicon.Square, tr(c, "sweep.action.cancel")).Disabled(r.cancellingID == activeID).Clicked() {
 						s.cancelSweep(activeID)
 					}
 				})
@@ -82,7 +82,7 @@ func (s *viewState) renderSweepListRowWithTask(c *ui.Context, rec core.SweepReco
 					ui.Box(c).Size(32, 32).Radius(iconR).Shrink(0).AlignSelf(ui.Center).
 						Background(brandIconTileBg(c)).Border(1, t.Color.BorderSubtle).
 						AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-						components.Icon(c, reicon.SlidersHorizontal).Size(16, 16).TextColor(t.Color.FgPrimary)
+						components.Icon(c, remixicon.SlidersHorizontal).Size(16, 16).TextColor(t.Color.FgPrimary)
 					})
 					return
 				}
@@ -98,7 +98,7 @@ func (s *viewState) renderSweepListRowWithTask(c *ui.Context, rec core.SweepReco
 					inlineBadge(c, tr(c, "sweep.tab"), stateNeutral, badgeOptions{Size: sizeSM, Style: badgeOutline})
 					inlineBadge(c, sweepStateLabel(recCopy.State), sweepStateKind(recCopy.State), badgeOptions{Size: sizeSM, Style: badgeDot})
 					if recCopy.State == core.SweepStateInterrupted && !s.sweepContinueBlocked(recCopy) {
-						if outlineIconButton(c, reicon.Play, tr(c, "sweep.action.continue")).Disabled(s.busy || s.activeSweepID() != "").Clicked() {
+						if outlineIconButton(c, remixicon.Play, tr(c, "sweep.action.continue")).Disabled(s.busy || s.activeSweepID() != "").Clicked() {
 							s.continueSweep(recCopy.ID, false)
 						}
 					}

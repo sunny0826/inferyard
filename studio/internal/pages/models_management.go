@@ -10,7 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/icons/reicon"
+	"inferyard/studio/internal/icons/remixicon"
 	"inferyard/studio/internal/l10n"
 )
 
@@ -232,34 +232,50 @@ func (s *viewState) revealAsset(kind, name string) {
 
 func (s *viewState) modelStorageAndRootsView(c *ui.Context) {
 	t := tokens(c)
+	primaryRoot := emptyText(s.settings.Effective.ModelsRoot)
+	var extraRoots []string
+	for _, rawDir := range s.registry.ModelRoots {
+		if s.isExtraModelRootDir(rawDir, primaryRoot) {
+			extraRoots = append(extraRoots, rawDir)
+		}
+	}
 	ui.Column(c).FillWidth().Gap(t.Density.Row).Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-			components.Icon(c, reicon.HardDrive).Size(14, 14).TextColor(t.Color.FgSecondary)
+			components.Icon(c, remixicon.HardDrive).Size(14, 14).TextColor(t.Color.FgSecondary)
 			ui.Text(c, modelsStorageSummaryText(s.registry)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
 		})
-		primaryRoot := emptyText(s.settings.Effective.ModelsRoot)
-		if len(s.registry.ModelRoots) > 0 {
-			applyMaterial(c, ui.Column(c).FillWidth().Padding(t.Density.Tight, t.Density.Stack), materialSunken).
-				Border(1, t.Color.BorderSubtle).Children(func() {
-				for i, rawDir := range s.registry.ModelRoots {
-					if i > 0 {
-						ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
-					}
+		if len(extraRoots) > 0 {
+			ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+				for _, rawDir := range extraRoots {
 					dir := rawDir
-					c.Key("model-root-" + dir)
-					ui.Row(c).FillWidth().MinHeight(t.Control.SM).AlignItems(ui.Center).Gap(t.Density.Row).
-						Padding(t.Density.Hairline, 0).Children(func() {
-						components.Icon(c, reicon.Folder).Size(14, 14).TextColor(t.Color.FgSecondary)
-						dirText := ui.Text(c, dir).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
-						studioTooltipIfTruncated(c, dirText, dir, dir, t.Type.Caption, false)
-						if s.isExtraModelRootDir(dir, primaryRoot) {
-							sizedButton(c, components.ButtonOutline, sizeSM, tr(c, "models.roots.remove")).
-								Shrink(0).
-								Label(trf(c, "models.roots.remove_label", "dir", dir)).
-								Disabled(s.busy).
-								OnClick(func() { s.removeExtraModelsRoot(dir) })
-						} else {
-							inlineBadge(c, tr(c, "models.roots.primary"), stateNeutral, badgeOptions{Size: sizeSM, Style: badgeSoft})
+					chip := ui.Row(c.Key("extra-model-root-"+dir)).MaxWidth(320).Height(26).Padding(0, 6, 0, 8).
+						AlignItems(ui.Center).Gap(6).Radius(t.Radius.Full).
+						Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle)
+					chip.Children(func() {
+						components.Icon(c, remixicon.Folder).Size(12, 12).Shrink(0).TextColor(t.Color.FgSecondary)
+						dirEl := ui.Text(c, dir).FontSize(t.Type.ShellLabel).FontFeatures("tnum").
+							TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
+						studioTooltipIfTruncated(c, dirEl, dir, dir, t.Type.ShellLabel, false)
+						rmBtn := ui.Box(c.Key("remove-extra-root-"+dir)).Size(18, 18).Radius(t.Radius.Full).Shrink(0).
+							AlignItems(ui.Center).Justify(ui.Center).
+							Role(ui.RoleButton).Focusable().
+							Label(trf(c, "models.roots.remove_label", "dir", dir)).
+							Disabled(s.busy)
+						tint := t.Color.FgTertiary
+						switch {
+						case rmBtn.Pressed():
+							rmBtn.Background(t.Color.SurfacePressed)
+							tint = t.Color.FgPrimary
+						case rmBtn.Hovered():
+							rmBtn.Background(t.Color.SurfaceHover)
+							tint = t.Color.FgPrimary
+						}
+						rmBtn.Children(func() {
+							components.Icon(c, remixicon.X).Size(11, 11).TextColor(tint)
+						})
+						studioTooltipVisual(c, rmBtn, tr(c, "models.roots.remove"))
+						if rmBtn.Clicked() {
+							s.removeExtraModelsRoot(dir)
 						}
 					})
 				}
@@ -278,39 +294,6 @@ func (s *viewState) modelStorageAndRootsView(c *ui.Context) {
 				}
 			})
 		}
-	})
-}
-
-func (s *viewState) installedModelRow(c *ui.Context, m core.ModelAsset, pending *pendingAssetDelete) {
-	t := tokens(c)
-	titleText := modelLabel(m)
-	detailsText := modelDetails(m)
-	row := ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Stack).
-		Padding(t.Density.Stack, t.Density.Tight).Radius(t.Radius.Control)
-	if (s.standalone.drawerOpen && s.standalone.modelName == m.Name) || (s.serviceParams.open && s.serviceParams.model == m.Name) {
-		row.Background(t.Color.AccentSelection)
-	}
-	row.Children(func() {
-		modelIconBox(c, titleText+" "+s.modelIconHint(m.Name), 36, t.Radius.Control)
-		ui.Column(c).Grow(1).MinWidth(0).Gap(t.Density.Tight).Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-				titleEl := ui.Text(c, titleText).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine().TruncateMiddle()
-				studioTooltipIfTruncated(c, titleEl, titleText, titleText, t.Type.Body, true)
-				s.renderModelStandaloneBadge(c, m)
-			})
-			ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-				if detailsText != "" {
-					ui.Text(c, detailsText).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
-				}
-				s.renderModelEvidenceInline(c, m)
-			})
-			s.renderModelStandaloneSubrow(c, m)
-		})
-		studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row), func() {
-			s.renderModelStandalonePrimaryAction(c, m)
-			modelTaskAction(c, s, m)
-			s.assetRowActions(c, "model", m.Name, m.Path, m.Format, "", m.SizeBytes, m.Deletable, pending)
-		})
 	})
 }
 
@@ -340,7 +323,7 @@ func (s *viewState) installedEngineRow(c *ui.Context, eng core.EngineAsset, pend
 		studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row), func() {
 			s.renderEngineUpdateAction(c, eng)
 			if eng.Kind == "local_installation" && !eng.Managed {
-				outlineIconButton(c, reicon.Unlink, trf(c, "models.action.unlink_engine_label", "name", eng.Name)).Size(t.Control.MD, t.Control.MD).Disabled(s.busy).OnClick(func() {
+				outlineIconButton(c, remixicon.Unlink, trf(c, "models.action.unlink_engine_label", "name", eng.Name)).Size(t.Control.MD, t.Control.MD).Disabled(s.busy).OnClick(func() {
 					s.removeInstallationWithUndo(eng.Path)
 				})
 			}
@@ -352,12 +335,12 @@ func (s *viewState) installedEngineRow(c *ui.Context, eng core.EngineAsset, pend
 func (s *viewState) assetRowActions(c *ui.Context, kind, name, path, format, family string, sizeBytes *int64, deletable bool, pending *pendingAssetDelete) {
 	t := tokens(c)
 	if path != "" || s.preview != nil {
-		outlineIconButton(c, reicon.FolderOpen, trf(c, "models.action.open_dir_label", "name", name)).Size(t.Control.MD, t.Control.MD).Disabled(s.busy).OnClick(func() {
+		outlineIconButton(c, remixicon.FolderOpen, trf(c, "models.action.open_dir_label", "name", name)).Size(t.Control.MD, t.Control.MD).Disabled(s.busy).OnClick(func() {
 			s.revealAsset(kind, name)
 		})
 	}
 	if deletable {
-		if dangerIconButton(c, reicon.Trash, trf(c, "models.action.delete_label", "name", name)).Size(t.Control.MD, t.Control.MD).Disabled(s.busy || pending.inspecting).Clicked() {
+		if dangerIconButton(c, remixicon.Trash, trf(c, "models.action.delete_label", "name", name)).Size(t.Control.MD, t.Control.MD).Disabled(s.busy || pending.inspecting).Clicked() {
 			s.openDeleteConfirm(pending, kind, name, path, format, family, sizeBytes)
 		}
 	}

@@ -5,7 +5,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
-	"inferyard/studio/internal/icons/reicon"
+	"inferyard/studio/internal/icons/remixicon"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 )
@@ -32,7 +32,7 @@ func speedSampleSlots(c *ui.Context, r *speedTask) {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.Center).Gap(t.Density.Tight).
 				Padding(t.Density.Row).Radius(t.Radius.Control).Background(bg).Border(1, border).Children(func() {
 				if done {
-					components.Icon(c, reicon.Check).Size(12, 12).TextColor(fg)
+					components.Icon(c, remixicon.Check).Size(12, 12).TextColor(fg)
 				} else if active {
 					ui.Box(c).Size(6, 6).Radius(t.Radius.Full).Background(t.Color.Active.Solid)
 				}
@@ -108,7 +108,7 @@ func (s *viewState) speedResultView(c *ui.Context) {
 			Message: tr(c, "speed.result.incomplete_notice"),
 		})
 	}
-	reportSectionCard(c, reicon.Gauge, tr(c, "speed.result.card_title"), nil, func() {
+	reportSectionCard(c, remixicon.Gauge, tr(c, "speed.result.card_title"), nil, func() {
 		if r.summary != nil {
 			ui.Text(c, tr(c, "speed.result.valid_median")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 			if r.result != nil && r.result.Summary != nil {
@@ -236,12 +236,12 @@ func (s *viewState) speedHistoryView(c *ui.Context) {
 	if sel >= 0 {
 		selectedID := w.history[sel].id
 		trailing = func() {
-			primaryIconButton(c, reicon.Eye, tr(c, "speed.history.open_result")).OnClick(func() {
+			primaryIconButton(c, remixicon.Eye, tr(c, "speed.history.open_result")).OnClick(func() {
 				s.openSpeed(selectedID)
 			})
 		}
 	}
-	reportSectionCard(c, reicon.Gauge, tr(c, "speed.history.card_title"), trailing, func() {
+	reportSectionCard(c, remixicon.Gauge, tr(c, "speed.history.card_title"), trailing, func() {
 		selectableTable(&w.historyTable, func(i int) any { return w.history[i].id }, func(i int) string { return w.history[i].id })
 		applyMaterial(c, ui.Box(c).FillWidth().MinWidth(0).Clip(), materialInset).Children(func() {
 			pageTable(c.Key("speed-history"), &w.historyTable, tr(c, "speed.history.table_label"), []ui.TableColumn{

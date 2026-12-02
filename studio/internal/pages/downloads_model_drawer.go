@@ -8,7 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/icons/reicon"
+	"inferyard/studio/internal/icons/remixicon"
 	"inferyard/studio/internal/l10n"
 )
 
@@ -56,12 +56,30 @@ func (s *viewState) downloadsModelDrawer(c *ui.Context) {
 						st.setDirectModelSource(st.modelSource)
 					}
 				}
+				if entry.Summary != "" {
+					ui.Text(c, entry.Summary).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+				}
 				ui.Column(c).FillWidth().Gap(t.Density.Tight).Children(func() {
+					if entry.Publisher != "" {
+						keyValueRow(c, tr(c, "downloads.model_drawer.field.publisher"), entry.Publisher, false)
+					}
 					keyValueRow(c, tr(c, "downloads.model_drawer.field.format"), core.ModelFormatLabel(modelCatalogFormat(entry)), false)
+					if entry.Parameters != "" {
+						keyValueRow(c, tr(c, "downloads.model_drawer.field.parameters"), entry.Parameters, true)
+					}
+					if entry.Quantization != "" {
+						keyValueRow(c, tr(c, "downloads.model_drawer.field.quantization"), entry.Quantization, false)
+					}
 					keyValueRow(c, tr(c, "downloads.model_drawer.field.engines"), modelCatalogEngineLabel(entry), false)
 					keyValueRow(c, tr(c, "downloads.model_drawer.field.platform"), core.PlatformLabel(entry.Platform), false)
 					if entry.Bytes > 0 {
 						keyValueRow(c, tr(c, "downloads.model_drawer.field.file_size"), catalogHumanSize(entry.Bytes), true)
+					}
+					if entry.MinRAMBytes > 0 {
+						keyValueRow(c, tr(c, "downloads.model_drawer.field.recommended_ram"), formatDownloadBytes(entry.MinRAMBytes), true)
+					}
+					if entry.RecommendedContext > 0 {
+						keyValueRow(c, tr(c, "downloads.model_drawer.field.recommended_context"), starterContextShort(entry.RecommendedContext), true)
 					}
 					keyValueRow(c, tr(c, "downloads.model_drawer.field.version"), versionText, false)
 				})
@@ -86,15 +104,15 @@ func (s *viewState) downloadsModelDrawer(c *ui.Context) {
 						ui.Text(c, trf(c, "downloads.engine_drawer.sha256_value", "sha256", entry.SHA256)).Selectable().FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 					}
 					studioTooltipGroup(c, ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight), func() {
-						outlineIconButton(c, reicon.Copy, tr(c, "downloads.action.copy_url")).Label(trf(c, "downloads.model_drawer.copy_url_label", "id", entry.ID)).OnClick(func() {
+						outlineIconButton(c, remixicon.Copy, tr(c, "downloads.action.copy_url")).Label(trf(c, "downloads.model_drawer.copy_url_label", "id", entry.ID)).OnClick(func() {
 							s.copyDownloadText(c, tr(c, "downloads.engine_drawer.section.urls"), activeURL)
 						})
 						if !usingMirror && entry.SHA256 != "" {
-							outlineIconButton(c, reicon.Copy, tr(c, "downloads.action.copy_sha256")).Label(trf(c, "downloads.model_drawer.copy_sha256_label", "id", entry.ID)).OnClick(func() {
+							outlineIconButton(c, remixicon.Copy, tr(c, "downloads.action.copy_sha256")).Label(trf(c, "downloads.model_drawer.copy_sha256_label", "id", entry.ID)).OnClick(func() {
 								s.copyDownloadText(c, "SHA-256", entry.SHA256)
 							})
 						}
-						outlineIconButton(c, reicon.ExternalLink, tr(c, "downloads.action.open_link")).Label(trf(c, "downloads.model_drawer.open_link_label", "id", entry.ID)).OnClick(func() {
+						outlineIconButton(c, remixicon.ExternalLink, tr(c, "downloads.action.open_link")).Label(trf(c, "downloads.model_drawer.open_link_label", "id", entry.ID)).OnClick(func() {
 							s.openDownloadURL(c, modelCatalogTitle(entry), activeURL)
 						})
 					})
@@ -227,7 +245,7 @@ func modelCatalogRepoURL(rawURL string) string {
 	}
 	parts := strings.Split(strings.TrimPrefix(u.Path, "/"), "/")
 	if strings.EqualFold(u.Host, "modelscope.cn") {
-		if len(parts) >= 4 && parts[0] == "models" {
+		if len(parts) >= 3 && parts[0] == "models" {
 			return u.Scheme + "://" + u.Host + "/models/" + parts[1] + "/" + parts[2]
 		}
 		if len(parts) >= 2 {

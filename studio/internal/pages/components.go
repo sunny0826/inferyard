@@ -7,7 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
-	"inferyard/studio/internal/icons/reicon"
+	"inferyard/studio/internal/icons/remixicon"
 )
 
 func card(c *ui.Context, title string, fn func()) {
@@ -66,7 +66,7 @@ func phaseProgress(c *ui.Context, o phaseProgressOptions) {
 					ui.Box(c).Size(20, 20).Radius(t.Radius.Full).Shrink(0).
 						Background(t.Color.Success.SubtleBg).Border(1, t.Color.Success.Border).
 						AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-						components.Icon(c, reicon.Check).Size(12, 12).TextColor(t.Color.Success.Fg)
+						components.Icon(c, remixicon.Check).Size(12, 12).TextColor(t.Color.Success.Fg)
 					})
 					ui.Text(c, label).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).SingleLine()
 				})

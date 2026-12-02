@@ -8,7 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/icons/reicon"
+	"inferyard/studio/internal/icons/remixicon"
 	"inferyard/studio/internal/l10n"
 )
 
@@ -64,6 +64,7 @@ type sidebarStatusSpec struct {
 
 func (s *viewState) closeSidebarPopoversExcept(keep *bool) {
 	for _, flag := range []*bool{
+		&s.libraryHwExpanded,
 		&s.sidebarServiceOpen,
 		&s.sidebarQueueOpen,
 		&s.sidebarDownloadOpen,
@@ -77,6 +78,7 @@ func (s *viewState) closeSidebarPopoversExcept(keep *bool) {
 }
 
 func (s *viewState) sidebarStatusArea(c *ui.Context) {
+	s.sidebarHardwareRow(c)
 	s.sidebarServiceRow(c)
 	s.sidebarQueueRow(c)
 	s.sidebarDownloadRow(c)
@@ -160,14 +162,14 @@ func (s *viewState) sidebarServiceRow(c *ui.Context) {
 		onClick:   onClick,
 		leadingWith: func(hovered bool) {
 			if exitedAlert || state == "failed" || state == "orphaned" {
-				components.Icon(c, reicon.CircleAlert).Size(15, 15).TextColor(stateColor(c, kind)).Role(ui.RoleNone)
+				components.Icon(c, remixicon.CircleAlert).Size(15, 15).TextColor(stateColor(c, kind)).Role(ui.RoleNone)
 				return
 			}
 			iconColor := t.Color.FgSecondary
 			if hovered || len(active) > 0 || state == "running" || state == "starting" || state == "stopping" {
 				iconColor = t.Color.FgPrimary
 			}
-			components.Icon(c, reicon.Server).Size(15, 15).TextColor(iconColor).Role(ui.RoleNone)
+			components.Icon(c, remixicon.Server).Size(15, 15).TextColor(iconColor).Role(ui.RoleNone)
 		},
 		open: &s.sidebarServiceOpen,
 		pop: func(close func()) {
@@ -209,20 +211,20 @@ func (s *viewState) sidebarManagedServicesPopover(c *ui.Context, active []core.E
 				})
 				studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Tight), func() {
 					if canOpen {
-						if outlineIconButton(c, reicon.ExternalLink, tr(c, "sidebar.popover.web")).
+						if outlineIconButton(c, remixicon.ExternalLink, tr(c, "sidebar.popover.web")).
 							Label(tr(c, "sidebar.popover.web") + " · " + modelName).Clicked() {
 							s.openEngineWebUI(c, uiURL)
 						}
 					}
 					if hasEndpoint {
-						if outlineIconButton(c, reicon.Copy, tr(c, "sidebar.popover.copy")).
+						if outlineIconButton(c, remixicon.Copy, tr(c, "sidebar.popover.copy")).
 							Label(tr(c, "sidebar.popover.copy") + " · " + modelName).Clicked() {
 							s.copyServiceEndpoint(c, svc)
 						}
 					}
 					ui.Box(c).Grow(1)
 					stopDisabled := !s.serviceStopEnabled(svc, runActive)
-					if dangerIconButton(c, reicon.Square, tr(c, "sidebar.popover.stop")).
+					if dangerIconButton(c, remixicon.Square, tr(c, "sidebar.popover.stop")).
 						Label(tr(c, "sidebar.popover.stop") + " · " + modelName).
 						Disabled(stopDisabled).Clicked() {
 						if svc.ServiceID != "" {
@@ -269,7 +271,7 @@ func (s *viewState) sidebarQueueRow(c *ui.Context) {
 		kind:      stateActive,
 		progress:  -1,
 		leading: func() {
-			components.Icon(c, reicon.Activity).Size(15, 15).TextColor(stateColor(c, stateActive)).Role(ui.RoleNone)
+			components.Icon(c, remixicon.Activity).Size(15, 15).TextColor(stateColor(c, stateActive)).Role(ui.RoleNone)
 		},
 		open: &s.sidebarQueueOpen,
 		pop: func(close func()) {
@@ -326,7 +328,7 @@ func (s *viewState) sidebarDownloadRow(c *ui.Context) {
 		kind:      stateActive,
 		progress:  pct,
 		leading: func() {
-			components.Icon(c, reicon.Download).Size(15, 15).TextColor(stateColor(c, stateActive)).Role(ui.RoleNone)
+			components.Icon(c, remixicon.Download).Size(15, 15).TextColor(stateColor(c, stateActive)).Role(ui.RoleNone)
 		},
 		open: &s.sidebarDownloadOpen,
 		pop: func(close func()) {

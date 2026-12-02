@@ -4,7 +4,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/icons/reicon"
+	"inferyard/studio/internal/icons/remixicon"
 )
 
 func (s *viewState) starterOptionTile(c *ui.Context, st *downloadsUIState, idx int, opt starterOption, selected bool) {
@@ -56,7 +56,7 @@ func (s *viewState) starterOptionTile(c *ui.Context, st *downloadsUIState, idx i
 			checkCircle := ui.Box(c).Size(16, 16).Radius(t.Radius.Full).AlignItems(ui.Center).Justify(ui.Center).Shrink(0)
 			if selected {
 				checkCircle.Background(t.Color.Accent).Children(func() {
-					components.Icon(c, reicon.Check).Size(10, 10).TextColor(t.Color.FgOnAccent)
+					components.Icon(c, remixicon.Check).Size(10, 10).TextColor(t.Color.FgOnAccent)
 				})
 			} else {
 				checkCircle.Border(1.5, t.Color.BorderStrong)

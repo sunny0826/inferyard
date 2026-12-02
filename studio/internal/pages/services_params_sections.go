@@ -4,7 +4,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/icons/reicon"
+	"inferyard/studio/internal/icons/remixicon"
 	"inferyard/studio/internal/l10n"
 )
 
@@ -140,7 +140,7 @@ func (s *viewState) renderServiceCommandPreviewBox(c *ui.Context, modelAsset cor
 		Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 			ui.Text(c, tr(c, "services.params.cmd_preview_label")).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0)
-			if iconButton(c, reicon.Copy, tr(c, "services.params.cmd_copy"), components.IconButtonCompact).Clicked() {
+			if iconButton(c, remixicon.Copy, tr(c, "services.params.cmd_copy"), components.IconButtonCompact).Clicked() {
 				if s.preview != nil {
 					s.enqueueStatusToast(tr(c, "services.usage.toast.copied_preview"))
 				} else {

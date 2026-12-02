@@ -4,7 +4,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/icons/reicon"
+	"inferyard/studio/internal/icons/remixicon"
 )
 
 func (s *viewState) reportsTableView(c *ui.Context) {
@@ -25,7 +25,7 @@ func (s *viewState) reportsTableView(c *ui.Context) {
 	reports := s.reportSummaries()
 	if len(reports) == 0 {
 		emptyGuideCard(c, emptyGuideOptions{
-			Icon:        reicon.FileText,
+			Icon:        remixicon.FileText,
 			Title:       tr(c, "reports.list.empty_title"),
 			Description: tr(c, "reports.list.empty_description"),
 			Surface:     emptyCard,
@@ -103,7 +103,7 @@ func renderReportCard(
 					ui.Box(c).Size(36, 36).Radius(t.Radius.Inset).Shrink(0).
 						Background(scale.SubtleBg).Border(1, scale.Border).
 						AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-						components.Icon(c, reicon.CircleAlert).Size(17, 17).TextColor(semanticAccentColor(c, scale))
+						components.Icon(c, remixicon.CircleAlert).Size(17, 17).TextColor(semanticAccentColor(c, scale))
 					})
 				} else {
 					modelIconBox(c, modelHint, 36, t.Radius.Inset)
@@ -128,7 +128,7 @@ func renderReportCard(
 				if extraActions != nil {
 					extraActions()
 				}
-				outlineIconButton(c, reicon.Eye, tr(c, "reports.list.open")).
+				outlineIconButton(c, remixicon.Eye, tr(c, "reports.list.open")).
 					Label(trf(c, "reports.list.open_aria", "id", report.ReportId)).
 					OnClick(open)
 			})
@@ -139,7 +139,7 @@ func renderReportCard(
 		if report.Unreadable {
 			applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
 				Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
-				components.Icon(c, reicon.CircleAlert).Size(14, 14).TextColor(semanticAccentColor(c, t.Color.Danger))
+				components.Icon(c, remixicon.CircleAlert).Size(14, 14).TextColor(semanticAccentColor(c, t.Color.Danger))
 				ui.Text(c, tr(c, "reports.list.unreadable_body")).FontSize(t.Type.Caption).TextColor(t.Color.Danger.Fg)
 			})
 		} else if len(report.RunSummaries) > 0 {

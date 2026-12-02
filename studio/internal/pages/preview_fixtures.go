@@ -60,6 +60,7 @@ var previewScenes = []struct {
 			{PID: 4001, ProcessName: "LM Studio", Endpoints: []inferyard.DiscoveredEndpoint{{URL: "http://127.0.0.1:48857", Models: []string{"local.gguf", "local-weights"}}}},
 		}}
 	}},
+	{"preview.scene.library_model_cards", previewLibraryModelCardsScene},
 	{"preview.scene.library_edge_states", previewLibraryEdgeStatesScene},
 	{"preview.scene.resources_dense_missing", previewDenseResources},
 	{"preview.scene.resources_cpu_sensors", previewMultiSensorResources},

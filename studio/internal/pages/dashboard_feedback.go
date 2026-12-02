@@ -5,7 +5,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/icons/reicon"
+	"inferyard/studio/internal/icons/remixicon"
 	"inferyard/studio/internal/l10n"
 )
 
@@ -191,7 +191,7 @@ func (s *viewState) feedback(c *ui.Context) {
 				if s.failure.Code == "workspace_artifact_unreadable" {
 					s.cleanWorkspaceArtifactsButton(c)
 				}
-				if outlineIconButton(c, reicon.X, tr(c, "dashboard.feedback.close")).Clicked() {
+				if outlineIconButton(c, remixicon.X, tr(c, "dashboard.feedback.close")).Clicked() {
 					s.failure = nil
 					s.failurePage = ""
 				}
@@ -208,7 +208,7 @@ func (s *viewState) feedback(c *ui.Context) {
 					s.cleanWorkspaceArtifactsButton(c)
 				}
 				refreshIconButton(c, tr(c, "dashboard.feedback.retry"), s.refreshing).OnClick(s.refreshAction)
-				if outlineIconButton(c, reicon.X, tr(c, "dashboard.feedback.close")).Clicked() {
+				if outlineIconButton(c, remixicon.X, tr(c, "dashboard.feedback.close")).Clicked() {
 					s.refreshFailure = ""
 					s.refreshFailureCode = ""
 				}

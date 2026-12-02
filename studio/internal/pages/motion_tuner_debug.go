@@ -10,7 +10,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
-	"inferyard/studio/internal/icons/reicon"
+	"inferyard/studio/internal/icons/remixicon"
 )
 
 // The panel shows only when the debug build starts with
@@ -158,7 +158,7 @@ func motionTunerBody(c *ui.Context) {
 			motionTokens[k] = defaults[k]
 			replayMotion(k)
 		}
-		closeBtn := outlineIconButton(c, reicon.X, tr(c, "preview.motion.close"))
+		closeBtn := outlineIconButton(c, remixicon.X, tr(c, "preview.motion.close"))
 		if closeBtn.Clicked() {
 			st.open = false
 		}

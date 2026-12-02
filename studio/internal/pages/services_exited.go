@@ -8,7 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/icons/reicon"
+	"inferyard/studio/internal/icons/remixicon"
 	"inferyard/studio/internal/l10n"
 )
 
@@ -49,7 +49,7 @@ func (s *viewState) renderSingleExitedNoticeCard(c *ui.Context, notice core.Serv
 		Background(scale.SubtleBg).Border(1, scale.Border)
 	cardBox.Children(func() {
 		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-			components.Icon(c, reicon.CircleAlert).Size(18, 18).TextColor(scale.Fg)
+			components.Icon(c, remixicon.CircleAlert).Size(18, 18).TextColor(scale.Fg)
 			ui.Text(c, tr(c, "services.exited.title")).Bold().FontSize(t.Type.CardTitle).TextColor(scale.Fg).SingleLine()
 			if notice.WhileAway {
 				inlineBadge(c, tr(c, "services.exited.while_away_badge"), stateDanger, badgeOptions{Size: sizeSM})
@@ -81,7 +81,7 @@ func (s *viewState) renderSingleExitedNoticeCard(c *ui.Context, notice core.Serv
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight).
 				Padding(t.Density.Tight, t.Density.Row).Radius(innerR).
 				Background(t.Color.Sunken).Border(1, scale.Border).Children(func() {
-				components.Icon(c, reicon.Info).Size(14, 14).Shrink(0).TextColor(scale.Fg)
+				components.Icon(c, remixicon.Info).Size(14, 14).Shrink(0).TextColor(scale.Fg)
 				ui.Text(c, hintText).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
 			})
 		}
@@ -98,7 +98,7 @@ func (s *viewState) renderSingleExitedNoticeCard(c *ui.Context, notice core.Serv
 		canLaunch := !s.standalone.isPreparing(notice.Model) && s.activeCanLaunchService()
 		studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
 			restartLabel := tr(c, "services.exited.action.restart_same")
-			restartBtn := primaryIconButton(c, reicon.RotateCw, restartLabel).
+			restartBtn := primaryIconButton(c, remixicon.RotateCw, restartLabel).
 				Disabled(!canLaunch || notice.Model == "" || notice.Engine == "")
 			if multi {
 				restartBtn.Label(restartLabel + " · " + modelName)
@@ -107,7 +107,7 @@ func (s *viewState) renderSingleExitedNoticeCard(c *ui.Context, notice core.Serv
 				s.restartFromExitNotice(notice)
 			}
 			adjustLabel := tr(c, "services.exited.action.adjust_params")
-			adjustBtn := outlineIconButton(c, reicon.SlidersHorizontal, adjustLabel).Disabled(!canLaunch)
+			adjustBtn := outlineIconButton(c, remixicon.SlidersHorizontal, adjustLabel).Disabled(!canLaunch)
 			if multi {
 				adjustBtn.Label(adjustLabel + " · " + modelName)
 			}
@@ -116,7 +116,7 @@ func (s *viewState) renderSingleExitedNoticeCard(c *ui.Context, notice core.Serv
 			}
 			if !s.remoteView() {
 				logLabel := tr(c, "services.exited.action.view_log")
-				logBtn := outlineIconButton(c, reicon.FileText, logLabel).Disabled(strings.TrimSpace(notice.LogPath) == "")
+				logBtn := outlineIconButton(c, remixicon.FileText, logLabel).Disabled(strings.TrimSpace(notice.LogPath) == "")
 				if multi {
 					logBtn.Label(logLabel + " · " + modelName)
 				}
@@ -126,7 +126,7 @@ func (s *viewState) renderSingleExitedNoticeCard(c *ui.Context, notice core.Serv
 			}
 			ui.Box(c).Grow(1)
 			dismissLabel := tr(c, "services.exited.action.dismiss")
-			dismissBtn := outlineIconButton(c, reicon.X, dismissLabel)
+			dismissBtn := outlineIconButton(c, remixicon.X, dismissLabel)
 			if multi {
 				dismissBtn.Label(dismissLabel + " · " + modelName)
 			}
@@ -416,12 +416,12 @@ func (s *viewState) recentServicesSection(c *ui.Context) {
 				})
 				studioTooltipGroup(c, ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Row), func() {
 					paramsLabel := tr(c, "services.recent.action.params")
-					if outlineIconButton(c, reicon.SlidersHorizontal, paramsLabel).
+					if outlineIconButton(c, remixicon.SlidersHorizontal, paramsLabel).
 						Label(paramsLabel + " · " + preset.Model).Clicked() {
 						s.openServiceParamsDrawerForPreset(preset)
 					}
 					startLabel := tr(c, "services.recent.action.start")
-					if primaryIconButton(c, reicon.Play, startLabel).
+					if primaryIconButton(c, remixicon.Play, startLabel).
 						Label(startLabel + " · " + preset.Model).
 						Disabled(!canLaunch || !modelAvailable || memBlocked).Clicked() {
 						s.startFromPreset(preset)

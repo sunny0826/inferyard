@@ -8,7 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/icons/reicon"
+	"inferyard/studio/internal/icons/remixicon"
 	"inferyard/studio/internal/l10n"
 	"inferyard/studio/internal/remote"
 )
@@ -183,7 +183,7 @@ func (s *viewState) pairingNetworkPicker(c *ui.Context, candidates []remote.Pair
 	current := pairingCandidateLabel(c, candidates[idx])
 	sel.Trigger.Label(tr(c, "nodes.pairing.network_label")).Value(current).Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-			components.Icon(c, reicon.Globe).Size(13, 13).TextColor(t.Color.FgSecondary)
+			components.Icon(c, remixicon.Globe).Size(13, 13).TextColor(t.Color.FgSecondary)
 			ui.Text(c, current).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary).SingleLine()
 		})
 	})
@@ -207,9 +207,9 @@ func (s *viewState) pairingCommandBar(c *ui.Context, command string) {
 	if copied {
 		c.After(remCopy + 10*time.Millisecond)
 	}
-	copyIcon := reicon.Copy
+	copyIcon := remixicon.Copy
 	if copied {
-		copyIcon = reicon.Check
+		copyIcon = remixicon.Check
 	}
 	applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
 		Padding(t.Density.Row, t.Density.Stack).Radius(t.Radius.Control).Border(1, t.Color.BorderSubtle), materialSunken).Children(func() {
@@ -244,13 +244,13 @@ func (s *viewState) pairingStatusStrip(c *ui.Context, session *remote.PairingSes
 		}
 		applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
 			Padding(t.Density.Tight, t.Density.Stack).Radius(t.Radius.Control), materialSunken).Children(func() {
-			components.Icon(c, reicon.Activity).Size(15, 15).Shrink(0).TextColor(stateColor(c, stateActive))
+			components.Icon(c, remixicon.Activity).Size(15, 15).Shrink(0).TextColor(stateColor(c, stateActive))
 			ui.Text(c, trf(c, "nodes.pairing.waiting", "code", session.FormattedCode)).
 				FontSize(t.Type.Caption).FontFeatures("tnum").Grow(1).MinWidth(0).SingleLine()
 			if countdown := formatPairingCountdown(session.ExpiresAt); countdown != "" {
 				ui.Text(c, countdown).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
 			}
-			if outlineIconButton(c, reicon.RefreshCw, tr(c, "nodes.pairing.refresh")).Clicked() {
+			if outlineIconButton(c, remixicon.RefreshCw, tr(c, "nodes.pairing.refresh")).Clicked() {
 				s.refreshNodePairing()
 			}
 		})
@@ -258,9 +258,9 @@ func (s *viewState) pairingStatusStrip(c *ui.Context, session *remote.PairingSes
 	}
 	applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
 		Padding(t.Density.Tight, t.Density.Stack).Radius(t.Radius.Control), materialSunken).Children(func() {
-		components.Icon(c, reicon.Clock).Size(15, 15).Shrink(0).TextColor(stateColor(c, stateWarning))
+		components.Icon(c, remixicon.Clock).Size(15, 15).Shrink(0).TextColor(stateColor(c, stateWarning))
 		ui.Text(c, tr(c, "nodes.pairing.expired")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0)
-		if outlineIconButton(c, reicon.RefreshCw, tr(c, "nodes.pairing.refresh")).Clicked() {
+		if outlineIconButton(c, remixicon.RefreshCw, tr(c, "nodes.pairing.refresh")).Clicked() {
 			s.refreshNodePairing()
 		}
 	})
@@ -289,7 +289,7 @@ func (s *viewState) pairingConfirmationCard(c *ui.Context, request remote.Pairin
 	applyMaterial(c, ui.Column(c).FillWidth().Gap(t.Density.Row).Padding(t.Density.Stack).
 		Radius(t.Radius.Control).Border(1, stateColor(c, stateSuccess)), materialSunken).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-			components.Icon(c, reicon.Monitor).Size(18, 18).Shrink(0).TextColor(stateColor(c, stateSuccess))
+			components.Icon(c, remixicon.Monitor).Size(18, 18).Shrink(0).TextColor(stateColor(c, stateSuccess))
 			ui.Text(c, request.Hostname).Bold().FontSize(t.Type.CardTitle).Grow(1).MinWidth(0).SingleLine()
 			inlineBadge(c, request.FormattedCode, stateInfo, badgeOptions{Size: sizeSM})
 		})

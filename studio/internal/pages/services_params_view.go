@@ -7,7 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/icons/reicon"
+	"inferyard/studio/internal/icons/remixicon"
 )
 
 func (s *viewState) serviceParamsDrawer(c *ui.Context) {
@@ -334,10 +334,10 @@ func (s *viewState) renderServiceParamsPresetBar(c *ui.Context, req core.Standal
 				}
 			}
 			studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Tight), func() {
-				if outlineIconButton(c, reicon.Plus, tr(c, "services.params.preset.save_as")).Clicked() {
+				if outlineIconButton(c, remixicon.Plus, tr(c, "services.params.preset.save_as")).Clicked() {
 					st.savingNamedPreset = !st.savingNamedPreset
 				}
-				if outlineIconButton(c, reicon.RotateCw, tr(c, "services.params.action.reset_defaults")).Clicked() {
+				if outlineIconButton(c, remixicon.RotateCw, tr(c, "services.params.action.reset_defaults")).Clicked() {
 					s.resetServiceParamsToDefault()
 				}
 			})

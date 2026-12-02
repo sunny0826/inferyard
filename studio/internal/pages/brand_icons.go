@@ -5,7 +5,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
-	"inferyard/studio/internal/icons/reicon"
+	"inferyard/studio/internal/icons/remixicon"
 )
 
 func isBrandTokenRune(r rune) bool {
@@ -138,11 +138,23 @@ func renderBrandEngineIcon(c *ui.Context, engineName string, size float32, tint 
 	svg, colorImage := resolveBrandEngineIcon(engineName)
 	switch {
 	case svg == nil:
-		components.Icon(c, reicon.Server).Size(size, size).TextColor(tint)
+		components.Icon(c, remixicon.Server).Size(size, size).TextColor(tint)
 	case colorImage:
 		ui.Image(c, svg).Size(size, size).TextColor(tint)
 	default:
 		ui.Icon(c, svg).Size(size, size).TextColor(tint)
+	}
+}
+
+func renderModelSourceLogo(c *ui.Context, rawURL, sourceLabel string, size float32, fallbackTint ui.Color) {
+	hint := strings.ToLower(strings.TrimSpace(rawURL + " " + sourceLabel))
+	switch {
+	case strings.Contains(hint, "huggingface"):
+		ui.Image(c, svgBrandHuggingFace).Size(size, size).Shrink(0)
+	case strings.Contains(hint, "modelscope"):
+		ui.Image(c, svgBrandModelScope).Size(size, size).Shrink(0)
+	default:
+		components.Icon(c, remixicon.Globe).Size(size, size).Shrink(0).TextColor(fallbackTint)
 	}
 }
 
@@ -263,9 +275,9 @@ func inlineDangerButton(c *ui.Context, label string) ui.Element {
 
 func chevronBox(c *ui.Context, expanded bool) {
 	t := tokens(c)
-	chev := reicon.ChevronRight
+	chev := remixicon.ChevronRight
 	if expanded {
-		chev = reicon.ChevronDown
+		chev = remixicon.ChevronDown
 	}
 	ui.Box(c).Size(20, 20).Shrink(0).AlignSelf(ui.Center).
 		AlignItems(ui.Center).Justify(ui.Center).Children(func() {

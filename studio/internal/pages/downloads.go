@@ -268,10 +268,17 @@ func (s *viewState) acquireManagedEngine(family core.EngineFamilyCatalog, releas
 }
 
 func (s *viewState) copyDownloadText(c *ui.Context, label, value string) {
+	s.copyDownloadTextThen(c, label, value, nil)
+}
+
+func (s *viewState) copyDownloadTextThen(c *ui.Context, label, value string, onCopied func()) {
 	if value == "" {
 		return
 	}
 	if s.preview != nil {
+		if onCopied != nil {
+			onCopied()
+		}
 		s.enqueueStatusToast(trf(c, "downloads.toast.copied_preview", "label", label))
 		return
 	}
@@ -279,6 +286,9 @@ func (s *viewState) copyDownloadText(c *ui.Context, label, value string) {
 		if err != nil {
 			s.enqueueStatusToast(l10n.TRf("downloads.toast.copy_failed", "label", label))
 			return
+		}
+		if onCopied != nil {
+			onCopied()
 		}
 		s.enqueueStatusToast(l10n.TRf("downloads.toast.copied", "label", label))
 	})

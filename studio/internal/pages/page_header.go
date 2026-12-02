@@ -3,7 +3,7 @@ package pages
 import (
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/icons/reicon"
+	"inferyard/studio/internal/icons/remixicon"
 )
 
 type pageHeaderSpec struct {
@@ -165,7 +165,7 @@ func (s *viewState) libraryPageHeader(c *ui.Context) pageHeaderSpec {
 			headerRefreshIconButton(c, tr(c, "nodes.lib.rescan"), checking).
 				Disabled(checking || s.busy).
 				OnClick(func() { s.probeNodes(node.Record.NodeID, true) })
-			headerOutlineIconButton(c, reicon.Eye, tr(c, "nodes.action.config")).
+			headerOutlineIconButton(c, remixicon.Eye, tr(c, "nodes.action.config")).
 				OnClick(func() { s.openNodeConfig(node.Record.NodeID) })
 		}
 		return spec
@@ -173,7 +173,7 @@ func (s *viewState) libraryPageHeader(c *ui.Context) pageHeaderSpec {
 	spec.actions = func() {
 		headerRefreshIconButton(c, tr(c, "models.action.rescan"), reg.Refreshing || s.refreshing).
 			Disabled(s.busy || reg.Refreshing || s.refreshing).OnClick(s.refreshAssetsAction)
-		headerOutlineIconButton(c, reicon.Settings, tr(c, "downloads.page.settings")).
+		headerOutlineIconButton(c, remixicon.Settings, tr(c, "downloads.page.settings")).
 			OnClick(func() { s.openGeneralSettings() })
 	}
 	return spec
@@ -220,7 +220,7 @@ func (s *viewState) benchmarksPageHeader(c *ui.Context) pageHeaderSpec {
 		return pageHeaderSpec{
 			title: title,
 			actions: func() {
-				if headerOutlineIconButton(c, reicon.History, tr(c, "reports.tab.history")).Clicked() {
+				if headerOutlineIconButton(c, remixicon.History, tr(c, "reports.tab.history")).Clicked() {
 					s.historyFromFlow = true
 					s.benchFlowOpen = false
 					s.benchmarksTab = benchmarksTabHistory
@@ -240,7 +240,7 @@ func (s *viewState) benchmarksListPageHeader(c *ui.Context) pageHeaderSpec {
 	}
 	spec.actions = func() {
 		if s.hasActiveBenchmarkFlow() {
-			if headerOutlineIconButton(c, reicon.Play, tr(c, "benchmarks.action.open_flow")).Clicked() {
+			if headerOutlineIconButton(c, remixicon.Play, tr(c, "benchmarks.action.open_flow")).Clicked() {
 				s.benchFlowOpen = true
 				s.benchmarksTab = benchmarksTabTasks
 			}
@@ -248,7 +248,7 @@ func (s *viewState) benchmarksListPageHeader(c *ui.Context) pageHeaderSpec {
 		label := tr(c, "benchmarks.action.new")
 		if isRemote {
 			if node.Online && !s.busy {
-				if headerPrimaryIconButton(c, reicon.Plus, label).Clicked() {
+				if headerPrimaryIconButton(c, remixicon.Plus, label).Clicked() {
 					s.openRemoteNewBenchmark()
 				}
 			} else {
@@ -257,19 +257,19 @@ func (s *viewState) benchmarksListPageHeader(c *ui.Context) pageHeaderSpec {
 					tip = tr(c, "models.action.blocked.busy")
 				}
 				iconButtonWithTooltip(c, tip, func() ui.Element {
-					return headerPrimaryIconButton(c, reicon.Plus, "").Label(label).Disabled(true)
+					return headerPrimaryIconButton(c, remixicon.Plus, "").Label(label).Disabled(true)
 				})
 			}
 			return
 		}
 		hint := s.newTaskEntryHintFor(contextLocale(c))
 		if hint == "" {
-			if headerPrimaryIconButton(c, reicon.Plus, label).Clicked() {
+			if headerPrimaryIconButton(c, remixicon.Plus, label).Clicked() {
 				s.newBenchmark()
 			}
 		} else {
 			iconButtonWithTooltip(c, hint, func() ui.Element {
-				return headerPrimaryIconButton(c, reicon.Plus, "").Label(label).Disabled(true)
+				return headerPrimaryIconButton(c, remixicon.Plus, "").Label(label).Disabled(true)
 			})
 		}
 	}
@@ -300,11 +300,11 @@ func (s *viewState) sweepResultPageHeader(c *ui.Context) pageHeaderSpec {
 		actions: func() {
 			switch {
 			case rec.State == core.SweepStateRunning || r.continuingID == rec.ID:
-				if headerOutlineIconButton(c, reicon.Square, tr(c, "sweep.action.cancel")).Disabled(r.cancellingID == rec.ID).Clicked() {
+				if headerOutlineIconButton(c, remixicon.Square, tr(c, "sweep.action.cancel")).Disabled(r.cancellingID == rec.ID).Clicked() {
 					s.cancelSweep(rec.ID)
 				}
 			case rec.State == core.SweepStateInterrupted:
-				if headerPrimaryIconButton(c, reicon.Play, tr(c, "sweep.action.continue")).Disabled(s.busy || s.activeSweepID() != "" || s.sweepContinueBlocked(rec)).Clicked() {
+				if headerPrimaryIconButton(c, remixicon.Play, tr(c, "sweep.action.continue")).Disabled(s.busy || s.activeSweepID() != "" || s.sweepContinueBlocked(rec)).Clicked() {
 					s.continueSweep(rec.ID, false)
 				}
 			}
@@ -317,7 +317,7 @@ func (s *viewState) reportsPageHeader(c *ui.Context) pageHeaderSpec {
 		return pageHeaderSpec{
 			title: tr(c, "nodes.compare.title"),
 			actions: func() {
-				headerOutlineIconButton(c, reicon.Layers, tr(c, "nodes.compare.action")).
+				headerOutlineIconButton(c, remixicon.Layers, tr(c, "nodes.compare.action")).
 					Disabled(s.nodes.compareLoading || len(s.reportSummaries()) < 2).
 					OnClick(s.openReportComparePicker)
 			},
@@ -328,7 +328,7 @@ func (s *viewState) reportsPageHeader(c *ui.Context) pageHeaderSpec {
 		return pageHeaderSpec{
 			title: tr(c, "speed.result.title"),
 			actions: func() {
-				headerOutlineIconButton(c, reicon.RotateCw, tr(c, "speed.action.new_with_combo")).
+				headerOutlineIconButton(c, remixicon.RotateCw, tr(c, "speed.action.new_with_combo")).
 					Disabled(s.busy).
 					OnClick(func() { s.newSpeedTask(r) })
 			},
@@ -346,10 +346,10 @@ func (s *viewState) reportsPageHeader(c *ui.Context) pageHeaderSpec {
 	spec := pageHeaderSpec{title: tr(c, "reports.title")}
 	if s.reportsTab != reportsTabSpeed {
 		spec.actions = func() {
-			headerOutlineIconButton(c, reicon.Layers, tr(c, "nodes.compare.action")).
+			headerOutlineIconButton(c, remixicon.Layers, tr(c, "nodes.compare.action")).
 				Disabled(len(s.reportSummaries()) < 2).
 				OnClick(s.openReportComparePicker)
-			headerOutlineIconButton(c, reicon.Plus, tr(c, "reports.action.create_from_history")).
+			headerOutlineIconButton(c, remixicon.Plus, tr(c, "reports.action.create_from_history")).
 				OnClick(func() {
 					s.reportDialogOpen = true
 					s.reportDiscardConfirm = false
