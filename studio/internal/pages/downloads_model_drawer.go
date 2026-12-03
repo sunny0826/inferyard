@@ -94,8 +94,9 @@ func (s *viewState) downloadsModelDrawer(c *ui.Context) {
 				}
 
 				if isStrataPack {
-					cmd := fmt.Sprintf("inferyard model acquire-polystrata --installation ./polystrata/installation.json --family %s --model %s --context %d --model-source %s",
-						entry.PolystrataFamily, entry.PolystrataModel, entry.RecommendedContext, st.modelSource)
+					instArg := s.polystrataInstalledCLIPath()
+					cmd := fmt.Sprintf("inferyard model acquire-polystrata --installation %s --family %s --model %s --context %d --model-source %s",
+						instArg, entry.PolystrataFamily, entry.PolystrataModel, entry.RecommendedContext, st.modelSource)
 					heading(c, tr(c, "downloads.model_drawer.cli_acquire"), 3)
 					applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Padding(t.Density.Inset), materialInset).Children(func() {
 						ui.Text(c, cmd).Grow(1).MinWidth(0).Selectable().FontSize(t.Type.Caption)
@@ -175,13 +176,42 @@ func (s *viewState) downloadsModelDrawer(c *ui.Context) {
 	})
 }
 
+func (s *viewState) polystrataInstalledCLIPath() string {
+	fallback := ""
+	for _, eng := range s.registry.Engines {
+		if eng.Family != "polystrata" || strings.TrimSpace(eng.Path) == "" {
+			continue
+		}
+		p := strings.TrimSpace(eng.Path)
+		if s.eligibility(eng.Name).State == core.EngineCheckEligible {
+			if strings.ContainsAny(p, " \t") {
+				return fmt.Sprintf("%q", p)
+			}
+			return p
+		}
+		if fallback == "" {
+			fallback = p
+		}
+	}
+	if fallback != "" {
+		if strings.ContainsAny(fallback, " \t") {
+			return fmt.Sprintf("%q", fallback)
+		}
+		return fallback
+	}
+	return "./polystrata/installation.json"
+}
+
 func modelTaskMatchesEntry(task core.DownloadTask, entry core.CatalogEntry) bool {
 	if entry.Format == "strata_pack" {
-		if task.Kind != "polystrata_model" {
-			return false
-		}
 		want := "polystrata://" + strings.TrimSpace(entry.PolystrataFamily) + "/" + strings.TrimSpace(entry.PolystrataModel)
-		return strings.EqualFold(strings.TrimSpace(task.SourceUrl), want)
+		if task.Kind == "polystrata_model" {
+			return strings.EqualFold(strings.TrimSpace(task.SourceUrl), want)
+		}
+		if task.Kind == "polystrata" && task.State == "downloading" && task.RequestedSourceUrl != "" {
+			return strings.EqualFold(strings.TrimSpace(task.RequestedSourceUrl), want)
+		}
+		return false
 	}
 	if task.Kind != "model" {
 		return false

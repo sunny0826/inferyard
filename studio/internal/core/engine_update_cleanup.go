@@ -158,6 +158,17 @@ func (s *Service) isEngineDirInUseLocked(canonDir string) bool {
 			return true
 		}
 	}
+	for _, d := range s.downloads {
+		if d == nil || d.Task.State != "downloading" {
+			continue
+		}
+		if d.Task.InstallationPath != nil && inDir(*d.Task.InstallationPath) {
+			return true
+		}
+		if d.Task.OutDir != "" && inDir(d.Task.OutDir) {
+			return true
+		}
+	}
 	return false
 }
 

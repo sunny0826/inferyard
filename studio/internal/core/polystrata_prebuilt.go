@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path"
@@ -131,6 +132,67 @@ func matchPolystrataPrebuiltAsset(assets []remoteReleaseAsset, platform, backend
 		}
 	}
 	return remoteReleaseAsset{}, false
+}
+
+func remotePolystrataHasPrebuiltDigest(rel remoteEngineRelease, platform string) bool {
+	asset, ok := matchPolystrataPrebuiltAsset(rel.Assets, platform, "")
+	return ok && isHex64(asset.SHA256)
+}
+
+func detectPolystrataBackendFromSnapshot(snapshot json.RawMessage) string {
+	if rec, ok := ParseStarterRecommendation(snapshot); ok {
+		if rec.Engine == "polystrata" {
+			if b := strings.ToLower(strings.TrimSpace(rec.Backend)); b == "metal" || b == "cuda" || b == "hip" {
+				return b
+			}
+		}
+		for _, alt := range rec.Alternatives {
+			if alt.Engine == "polystrata" {
+				if b := strings.ToLower(strings.TrimSpace(alt.Backend)); b == "metal" || b == "cuda" || b == "hip" {
+					return b
+				}
+			}
+		}
+		if rec.GPU != nil {
+			switch strings.ToLower(strings.TrimSpace(rec.GPU.Vendor)) {
+			case "apple":
+				return "metal"
+			case "nvidia":
+				return "cuda"
+			case "amd":
+				return "hip"
+			}
+		}
+	}
+	trimmed := bytes.TrimSpace(snapshot)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return ""
+	}
+	var doc struct {
+		Hardware struct {
+			GPUs []struct {
+				Vendor string `json:"vendor"`
+			} `json:"gpus"`
+		} `json:"hardware"`
+	}
+	if json.Unmarshal(trimmed, &doc) != nil {
+		return ""
+	}
+	hasAMD := false
+	for _, g := range doc.Hardware.GPUs {
+		switch strings.ToLower(strings.TrimSpace(g.Vendor)) {
+		case "apple":
+			return "metal"
+		case "nvidia":
+			return "cuda"
+		case "amd":
+			hasAMD = true
+		}
+	}
+	if hasAMD {
+		return "hip"
+	}
+	return ""
 }
 
 func isRegularNonSymlink(path string) bool {

@@ -453,7 +453,7 @@ func resolveEngineUpdateAction(info EngineUpdateInfo, entry registryEntry, hasEn
 		}
 		return EngineUpdateActionDrawer, ""
 	case "polystrata":
-		if !remoteNode && strings.TrimSpace(info.DownloadURL) != "" && strings.TrimSpace(info.PrebuiltURL) != "" {
+		if !remoteNode && strings.TrimSpace(info.DownloadURL) != "" && strings.TrimSpace(info.PrebuiltURL) != "" && isHex64(info.PrebuiltSHA256) {
 			return EngineUpdateActionManaged, ""
 		}
 		return EngineUpdateActionDrawer, ""

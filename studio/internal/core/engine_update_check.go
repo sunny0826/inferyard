@@ -345,7 +345,8 @@ func (s *Service) checkEngineUpdatesInternal(ctx context.Context, manual bool) (
 	m.mu.Lock()
 	for _, target := range targets {
 		cached, ok := m.remote[target.key]
-		if !manual && ok && nowTime.Sub(cached.FetchedAt) < m.opts.CacheTTL {
+		staleDigest := target.family == "polystrata" && ok && !remotePolystrataHasPrebuiltDigest(cached, target.platform)
+		if !manual && ok && !staleDigest && nowTime.Sub(cached.FetchedAt) < m.opts.CacheTTL {
 			continue
 		}
 		toFetch = append(toFetch, target)

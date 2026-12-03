@@ -113,7 +113,7 @@ func samePolystrataRequest(a, b *PolystrataSetupRequest) bool {
 
 func (s *Service) activePolystrataSetupLocked() (*downloadEntry, bool) {
 	for _, d := range s.downloads {
-		if d.Task.Kind == "polystrata" && d.Task.State == "downloading" {
+		if (d.Task.Kind == "polystrata" || d.Task.Kind == "polystrata_model") && d.Task.State == "downloading" {
 			return d, true
 		}
 	}
@@ -137,9 +137,15 @@ func (s *Service) CreatePolystrataSetup(req PolystrataSetupRequest) (DownloadTas
 
 func (s *Service) createPolystrataSetup(req PolystrataSetupRequest, preferredBase string, replaced *replacedEngineTarget, followUp *PolystrataModelRequest) (DownloadTask, *ApiError) {
 	if req.EngineOnly {
+		reqBackend := strings.ToLower(strings.TrimSpace(req.Backend))
+		if reqBackend == "" || reqBackend == "auto" {
+			if detected := detectPolystrataBackendFromSnapshot(s.Device().Snapshot); detected != "" {
+				reqBackend = detected
+				req.Backend = detected
+			}
+		}
 		if strings.TrimSpace(req.PrebuiltSource) == "" && (strings.TrimSpace(req.Source) == "" || strings.TrimSpace(req.Source) == polystrataDefaultSourceURL) {
 			if spec, ok := defaultPolystrataPrebuilt(CurrentPlatform()); ok {
-				reqBackend := strings.ToLower(strings.TrimSpace(req.Backend))
 				if reqBackend == "" || reqBackend == "auto" || reqBackend == spec.Backend {
 					req.PrebuiltSource = spec.URL
 					req.PrebuiltSHA256 = spec.SHA256
@@ -149,7 +155,7 @@ func (s *Service) createPolystrataSetup(req PolystrataSetupRequest, preferredBas
 				}
 			}
 		}
-		if strings.TrimSpace(req.PrebuiltSource) == "" {
+		if strings.TrimSpace(req.PrebuiltSource) == "" || !isHex64(req.PrebuiltSHA256) {
 			return DownloadTask{}, &ApiError{
 				Code:    "engine_update_manual_required",
 				Message: l10n.TR("core.engine_update.err.manual_required"),
@@ -177,11 +183,17 @@ func (s *Service) createPolystrataSetup(req PolystrataSetupRequest, preferredBas
 		return DownloadTask{}, apiErr
 	}
 	if active, found := s.activePolystrataSetupLocked(); found {
-		if samePolystrataRequest(active.polystrata, &req) && filepath.IsAbs(active.Task.OutDir) {
+		if active.Task.Kind == "polystrata" && samePolystrataRequest(active.polystrata, &req) && filepath.IsAbs(active.Task.OutDir) {
 			if _, err := Resolve(root, active.Task.OutDir); err == nil {
-				if followUp != nil && active.followUpModel == nil {
-					fc := *followUp
-					active.followUpModel = &fc
+				if followUp != nil {
+					if active.followUpModel != nil && !samePolystrataModelRequest(active.followUpModel, followUp) {
+						return DownloadTask{}, Conflict("polystrata_setup_active")
+					}
+					if active.followUpModel == nil {
+						fc := *followUp
+						active.followUpModel = &fc
+						active.Task.RequestedSourceUrl = "polystrata://" + strings.TrimSpace(fc.Family) + "/" + strings.TrimSpace(fc.Model)
+					}
 				}
 				return clone(active.Task), nil
 			}
@@ -225,24 +237,27 @@ func (s *Service) createPolystrataSetup(req PolystrataSetupRequest, preferredBas
 	}
 	reqCopy := req
 	var followUpCopy *PolystrataModelRequest
+	requestedModelURI := ""
 	if followUp != nil {
 		fc := *followUp
 		followUpCopy = &fc
+		requestedModelURI = "polystrata://" + strings.TrimSpace(fc.Family) + "/" + strings.TrimSpace(fc.Model)
 	}
 	ctx, cancel := context.WithCancel(s.ctx)
 	d := &downloadEntry{
 		Task: DownloadTask{
-			Kind:        "polystrata",
-			DisplayName: polystrataDisplayName(req),
-			TaskId:      uuid(),
-			State:       "downloading",
-			Stage:       "preflight",
-			ModelSource: strings.TrimSpace(req.ModelSource),
-			SourceUrl:   sourceURL,
-			OutName:     outName,
-			OutDir:      outDir,
-			LogPath:     ptr(filepath.Join(outDir, ".inferyard-setup.log")),
-			StartedAt:   now(),
+			Kind:               "polystrata",
+			DisplayName:        polystrataDisplayName(req),
+			TaskId:             uuid(),
+			State:              "downloading",
+			Stage:              "preflight",
+			ModelSource:        strings.TrimSpace(req.ModelSource),
+			SourceUrl:          sourceURL,
+			RequestedSourceUrl: requestedModelURI,
+			OutName:            outName,
+			OutDir:             outDir,
+			LogPath:            ptr(filepath.Join(outDir, ".inferyard-setup.log")),
+			StartedAt:          now(),
 		},
 		cancel:         cancel,
 		resume:         resume,
@@ -399,7 +414,9 @@ func (s *Service) runPolystrataSetup(ctx context.Context, binary string, d *down
 					if followUp != nil {
 						nextReq := *followUp
 						nextReq.Installation = instPath
-						_, _ = s.CreatePolystrataModelAcquire(nextReq)
+						if _, err := s.CreatePolystrataModelAcquire(nextReq); err != nil {
+							s.recordFailedPolystrataModelTask(nextReq, err)
+						}
 					}
 				}()
 			}

@@ -112,10 +112,16 @@ func (s *Service) CreatePolystrataModelAcquire(req PolystrataModelRequest) (Down
 		}
 	}
 	if instPath == "" {
-		// No PolyStrata engine installed yet: use fast prebuilt pure-engine setup + model chaining
-		// on platforms with a pinned prebuilt binary (macOS Metal / NVIDIA CUDA); otherwise (e.g.
-		// AMD HIP where upstream setup.py resolves the RDNA archive) fall back to combined setup.
+		// No PolyStrata engine installed yet: resolve host GPU backend first so AMD-only hosts
+		// never route to a CUDA prebuilt binary. Use fast prebuilt pure-engine + model chaining
+		// when a matching prebuilt binary exists; otherwise fall back to combined guided setup.
 		reqBackend := strings.ToLower(strings.TrimSpace(req.Backend))
+		if reqBackend == "" || reqBackend == "auto" {
+			if detected := detectPolystrataBackendFromSnapshot(s.Device().Snapshot); detected != "" {
+				reqBackend = detected
+				req.Backend = detected
+			}
+		}
 		if spec, ok := defaultPolystrataPrebuilt(CurrentPlatform()); ok && (reqBackend == "" || reqBackend == "auto" || reqBackend == spec.Backend) {
 			reqCopy := req
 			preferredBase := sanitizeEngineUpdateOutName("polystrata", polystrataPinnedTag)
@@ -201,6 +207,47 @@ func (s *Service) CreatePolystrataModelAcquire(req PolystrataModelRequest) (Down
 	s.Bus.Publish("download.state", map[string]any{"task": clone(d.Task)})
 	go s.runPolystrataModelAcquire(ctx, *p.Path, d)
 	return clone(d.Task), nil
+}
+
+func (s *Service) recordFailedPolystrataModelTask(req PolystrataModelRequest, apiErr *ApiError) {
+	if apiErr == nil {
+		return
+	}
+	reqCopy := req
+	var totalBytes *int64
+	if req.TotalBytes > 0 {
+		totalBytes = ptr(req.TotalBytes)
+	}
+	var instPtr *string
+	if strings.TrimSpace(req.Installation) != "" {
+		instPtr = ptr(strings.TrimSpace(req.Installation))
+	}
+	ts := now()
+	d := &downloadEntry{
+		Task: DownloadTask{
+			Kind:             "polystrata_model",
+			DisplayName:      polystrataModelDisplayName(req),
+			TaskId:           uuid(),
+			State:            "failed",
+			Stage:            "preflight",
+			ModelSource:      strings.TrimSpace(req.ModelSource),
+			SourceUrl:        "polystrata://" + strings.TrimSpace(req.Family) + "/" + strings.TrimSpace(req.Model),
+			OutName:          sanitizeEngineUpdateOutName("polystrata", strings.TrimSpace(req.Family)+"-"+strings.TrimSpace(req.Model)),
+			OutDir:           strings.TrimSpace(req.DataDir),
+			TotalBytes:       totalBytes,
+			InstallationPath: instPtr,
+			StartedAt:        ts,
+			FinishedAt:       ptr(ts),
+			Error:            apiErr,
+		},
+		polystrataModel: &reqCopy,
+		dataDir:         strings.TrimSpace(req.DataDir),
+	}
+	s.mu.Lock()
+	s.downloads = append(s.downloads, d)
+	snap := clone(d.Task)
+	s.mu.Unlock()
+	s.Bus.Publish("download.state", map[string]any{"task": snap})
 }
 
 func polystrataModelAcquireArgs(req *PolystrataModelRequest, dataDir, proxy string) []string {

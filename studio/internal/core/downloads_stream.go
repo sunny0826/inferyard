@@ -326,7 +326,10 @@ func (s *Service) RetryDownload(taskID string) (DownloadTask, *ApiError) {
 	}
 	if kind == "polystrata" {
 		if active, found := s.activePolystrataSetupLocked(); found {
-			if (active.retryOf == taskID || samePolystrataRequest(active.polystrata, polystrataCopy)) && filepath.IsAbs(active.Task.OutDir) {
+			if active.Task.Kind == "polystrata" &&
+				(active.retryOf == taskID || samePolystrataRequest(active.polystrata, polystrataCopy)) &&
+				(followUpCopy == nil || samePolystrataModelRequest(active.followUpModel, followUpCopy)) &&
+				filepath.IsAbs(active.Task.OutDir) {
 				if _, err := Resolve(root, active.Task.OutDir); err == nil {
 					return clone(active.Task), nil
 				}

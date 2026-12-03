@@ -174,8 +174,8 @@ func TestPolystrataManagedCoexistingVersionsDeletableAndUpgradeAutoCleansOld(t *
 			return assetTestExec(ctx, bin, args...)
 		},
 		ExecStream: func(_ context.Context, _ func(string), _ string, args ...string) (inferyard.Execution, error) {
-			if !slices.Contains(args, "--engine-only") || !slices.Contains(args, "--prebuilt-source") {
-				t.Errorf("expected pure-engine upgrade args (--engine-only --prebuilt-source), got %v", args)
+			if !slices.Contains(args, "--engine-only") || !slices.Contains(args, "--prebuilt-source") || !slices.Contains(args, "--prebuilt-expected-sha256") {
+				t.Errorf("expected pure-engine upgrade args (--engine-only --prebuilt-source --prebuilt-expected-sha256), got %v", args)
 			}
 			if slices.Contains(args, "--family") || slices.Contains(args, "--model") {
 				t.Errorf("pure-engine upgrade must not pass model flags (--family/--model), got %v", args)
@@ -191,13 +191,12 @@ func TestPolystrataManagedCoexistingVersionsDeletableAndUpgradeAutoCleansOld(t *
 			newInst := setupPolystrataV0220InstallFixture(t, outDir, dataDir, "0.2.20",
 				"https://github.com/simplexai-labs/PolyStrata/archive/refs/tags/v0.2.20-poly.6.tar.gz",
 				"9fd665c72c5be294b71fbddd80c039cda65df74df1665021febaf4bb8951c330")
-			writeFullCfg(filepath.Join(outDir, "terminal", "strata-q2_0.json"), outDir)
 			payload, _ := json.Marshal(map[string]any{
 				"command": "engine prepare-polystrata", "status": "complete", "completeness": "complete",
 				"run_id": nil, "evidence_dir": nil, "limitations": []string{},
 				"details": map[string]any{
 					"installation_path": newInst,
-					"model_config_path": filepath.Join(outDir, "terminal", "strata-q2_0.json"),
+					"engine_only":       true,
 					"log_path":          filepath.Join(outDir, ".inferyard-setup.log"),
 				},
 			})
@@ -265,8 +264,8 @@ func TestPolystrataManagedCoexistingVersionsDeletableAndUpgradeAutoCleansOld(t *
 	if len(afterReg.Engines) != 1 || afterReg.Engines[0].Name != "PolyStrata · v0.2.20-poly.6" || !afterReg.Engines[0].Deletable {
 		t.Fatalf("expected single deletable PolyStrata · v0.2.20-poly.6 after upgrade, got %+v", afterReg.Engines)
 	}
-	if _, err := os.Stat(filepath.Join(dataDir, "strata-q2_0.json")); !os.IsNotExist(err) {
-		t.Fatalf("covered q2_0 config should not be duplicated into dataDir during upgrade cleanup")
+	if _, err := os.Stat(filepath.Join(dataDir, "strata-q2_0.json")); err != nil {
+		t.Fatalf("primary model strata-q2_0.json must migrate to shared dataDir on pure-engine upgrade: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(dataDir, "strata-gemma4.json")); err != nil {
 		t.Fatalf("uncovered secondary model strata-gemma4.json must migrate to dataDir: %v", err)
