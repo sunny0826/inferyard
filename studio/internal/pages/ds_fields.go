@@ -136,20 +136,14 @@ func studioUnderlineTabsWithReclick(c *ui.Context, selected *int, onActiveClick 
 
 func validatedField(c *ui.Context, opts validatedFieldOptions) ui.Element {
 	t := tokens(c)
-	f := ui.Field(c, opts.Label, func() {
+	return ui.Field(c, opts.Label, func() {
 		ui.Column(c).FillWidth().Gap(t.Density.Tight).Children(func() {
 			if opts.Input != nil {
 				opts.Input()
 			}
-			if opts.Error != "" {
-				ui.Text(c, opts.Error).FontSize(t.Type.Caption).TextColor(t.Color.Danger.Fg).Role(ui.RoleAlert)
-			}
+			stableFieldMessageSlot(c, opts.Description, opts.Error)
 		})
 	})
-	if opts.Description != "" {
-		f.Description(opts.Description)
-	}
-	return f
 }
 
 func switchField(c *ui.Context, label, description string, on *bool) ui.Element {
@@ -235,7 +229,7 @@ func keyValueRow(c *ui.Context, key, value string, tabular bool) {
 	t := tokens(c)
 	ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(t.Density.Section).
 		Padding(t.Density.Tight, 0).Children(func() {
-		ui.Box(c).Width(140).Shrink(0).Children(func() {
+		ui.Box(c).Width(kvLabelWidth(c)).Shrink(0).Children(func() {
 			ui.Text(c, key).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 		})
 		display := value
@@ -255,7 +249,7 @@ func pathKeyValueRow(c *ui.Context, key, value string) {
 	t := tokens(c)
 	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Section).
 		Padding(t.Density.Tight, 0).Children(func() {
-		ui.Box(c).Width(140).Shrink(0).Children(func() {
+		ui.Box(c).Width(kvLabelWidth(c)).Shrink(0).Children(func() {
 			ui.Text(c, key).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 		})
 		display := value

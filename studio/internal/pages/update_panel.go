@@ -46,9 +46,14 @@ func (s *viewState) updateHeaderBadge(c *ui.Context) {
 	theme := c.Theme()
 	t := tokens(c)
 	color := stateColor(c, kind)
-	b := components.Button(c, "", components.ButtonGhost).
+	b := components.Button(c.Key("update-header-badge"), "", components.ButtonGhost).
 		Height(max(float32(32), theme.Rem(2))).Padding(0, t.Density.Row, 0, max(4, t.Density.Row-2)).Radius(t.Radius.Control).
+		Transition(collapseTransition(c)).
 		Label(label)
+	if st.State == core.UpdateDownloading {
+		sample := trf(c, "update.badge.downloading_pct", "pct", 100)
+		b.MinWidth(tabularSampleWidth(c, sample, t.Type.Caption, 400) + theme.Space(4) + t.Density.Tight + t.Density.Row*2)
+	}
 	b.Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
 			el := components.Icon(c, icon).Size(theme.Space(4), theme.Space(4)).TextColor(color)

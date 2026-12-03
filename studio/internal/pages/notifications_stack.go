@@ -187,8 +187,8 @@ func (s *viewState) studioNotifications(c *ui.Context) {
 
 			anim := toastSpring()
 			front := heights[0]
-			if front <= 0 {
-				front = 104
+			if front <= 0 && len(visible) > 0 {
+				front = estimateNotificationCardHeight(visible[0])
 			}
 			const peek = float32(12)
 			const listGap = float32(8)
@@ -197,7 +197,7 @@ func (s *viewState) studioNotifications(c *ui.Context) {
 				depth := float32(i)
 				h := heights[i]
 				if h <= 0 {
-					h = front
+					h = estimateNotificationCardHeight(visible[i])
 				}
 				pose := ui.Pose{Y: offset}
 				offset += h + listGap
@@ -224,6 +224,21 @@ func (s *viewState) studioNotifications(c *ui.Context) {
 			stack.Height(stackHeight)
 		})
 	})
+}
+
+func estimateNotificationCardHeight(item *studioNotification) float32 {
+	if item == nil {
+		return 84
+	}
+	h := float32(58)
+	if item.Body != "" {
+		lines := max(1, (len([]rune(item.Body))+38)/39)
+		h += float32(min(lines, 3)) * 18
+	}
+	if item.Primary != nil || item.Secondary != nil {
+		h += 38
+	}
+	return h
 }
 
 func (s *viewState) notificationStackCard(c *ui.Context, item *studioNotification, depth int, canExpand, expanded, reduced bool, recordHeight func(float32)) ui.Element {

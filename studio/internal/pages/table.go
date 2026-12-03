@@ -68,7 +68,7 @@ func pageTable(c *ui.Context, s *pageTableState, label string, columns []ui.Tabl
 					s.submitted = true
 				}
 			}
-		}).Width(viewport.LayoutBounds().W).Shrink(0).Label(label)
+		}).Shrink(0).Label(label)
 		if i := selectedRow(s, count); i >= 0 {
 			rows[i].Bind(&s.focus)
 		}

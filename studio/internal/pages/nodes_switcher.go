@@ -169,15 +169,18 @@ func (s *viewState) nodeSwitcher(c *ui.Context) {
 			s.closeSidebarPopoversExcept(nil)
 			s.nodes.switcherOpen = next
 		}
+		hwLineH := captionLineHeight(c)
 		trigger.Children(func() {
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
 					ui.Box(c).Size(7, 7).Shrink(0).Radius(t.Radius.Full).Background(stateColor(c, dotKind))
 					ui.Text(c, s.nodeName(c, active)).Bold().FontSize(t.Type.Body).Grow(1).MinWidth(0).SingleLine()
 				})
-				if hw := s.nodeHardwareLabel(c, active); hw != "" {
-					ui.Text(c, hw).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
-				}
+				ui.Box(c).FillWidth().MinHeight(hwLineH).Children(func() {
+					if hw := s.nodeHardwareLabel(c, active); hw != "" {
+						ui.Text(c, hw).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
+					}
+				})
 			})
 			chev := remixicon.ChevronDown
 			if s.nodes.switcherOpen {

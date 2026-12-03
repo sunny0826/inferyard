@@ -34,7 +34,7 @@ func errorRecoveryBannerWithHeadline(c *ui.Context, title, customHeadline string
 		message = customHeadline
 	}
 	diagText := formatErrorDiagnostics(e, message)
-	host := ui.Column(c).FillWidth()
+	host := ui.Column(c.Key("error-banner-" + e.Code)).FillWidth()
 	pendingToast := ui.Local(host, "copy-diag-toast", func() *toastSpec { return nil })
 	if *pendingToast != nil {
 		spec := **pendingToast
@@ -247,49 +247,57 @@ func filterableTable(c *ui.Context, opts filterableTableOptions) {
 				if opts.Filters != nil {
 					opts.Filters()
 				}
-				if activeFilter && opts.OnClearFilters != nil {
-					outlineIconButton(c, remixicon.X, tr(c, "common.table.clear_filters")).OnClick(opts.OnClearFilters)
-				}
 				if opts.Actions != nil {
 					opts.Actions()
 				}
+				if opts.OnClearFilters != nil {
+					outlineIconButton(c, remixicon.X, tr(c, "common.table.clear_filters")).
+						Disabled(!activeFilter).OnClick(opts.OnClearFilters)
+				}
 			})
 		}
-		switch {
-		case opts.TotalCount == 0:
-			title := opts.EmptyTitle
-			if title == "" {
-				title = tr(c, "common.table.empty_title")
+		ui.Column(c).FillWidth().MinHeight(240).Gap(t.Density.Stack).Transition(sizeHeightTransition(c)).Children(func() {
+			switch {
+			case opts.TotalCount == 0:
+				title := opts.EmptyTitle
+				if title == "" {
+					title = tr(c, "common.table.empty_title")
+				}
+				emptyGuideCard(c, emptyGuideOptions{
+					Icon:        remixicon.Inbox,
+					Title:       title,
+					Description: opts.EmptyDescription,
+					Surface:     emptySunken,
+					Action:      opts.EmptyAction,
+				})
+			case opts.FilteredCount == 0:
+				emptyGuideCard(c, emptyGuideOptions{
+					Icon:        remixicon.FileSearch,
+					Title:       tr(c, "common.table.no_match_title"),
+					Description: tr(c, "common.table.no_match_desc"),
+					Surface:     emptySunken,
+					Action: func() {
+						if opts.OnClearFilters != nil {
+							ghostButton(c, tr(c, "common.table.clear_filters")).OnClick(opts.OnClearFilters)
+						}
+					},
+				})
+			default:
+				if opts.Table != nil {
+					opts.Table()
+				}
 			}
-			emptyGuideCard(c, emptyGuideOptions{
-				Icon:        remixicon.Inbox,
-				Title:       title,
-				Description: opts.EmptyDescription,
-				Surface:     emptySunken,
-				Action:      opts.EmptyAction,
-			})
-		case opts.FilteredCount == 0:
-			emptyGuideCard(c, emptyGuideOptions{
-				Icon:        remixicon.FileSearch,
-				Title:       tr(c, "common.table.no_match_title"),
-				Description: tr(c, "common.table.no_match_desc"),
-				Surface:     emptySunken,
-				Action: func() {
-					if opts.OnClearFilters != nil {
-						ghostButton(c, tr(c, "common.table.clear_filters")).OnClick(opts.OnClearFilters)
+			lineH := captionLineHeight(c)
+			ui.Box(c).FillWidth().MinHeight(lineH).Children(func() {
+				if opts.TotalCount > 0 && opts.FilteredCount > 0 {
+					summary := trf(c, "common.table.total_count", "count", opts.TotalCount)
+					if opts.FilteredCount != opts.TotalCount {
+						summary = trf(c, "common.table.filtered_count", "filtered", opts.FilteredCount, "total", opts.TotalCount)
 					}
-				},
+					ui.Text(c, summary).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).FontFeatures("tnum")
+				}
 			})
-		default:
-			if opts.Table != nil {
-				opts.Table()
-			}
-			summary := trf(c, "common.table.total_count", "count", opts.TotalCount)
-			if opts.FilteredCount != opts.TotalCount {
-				summary = trf(c, "common.table.filtered_count", "filtered", opts.FilteredCount, "total", opts.TotalCount)
-			}
-			ui.Text(c, summary).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).FontFeatures("tnum")
-		}
+		})
 	})
 }
 
@@ -304,8 +312,8 @@ type settingsFormOptions struct {
 func settingsFormSection(c *ui.Context, opts settingsFormOptions) {
 	t := tokens(c)
 	applyMaterial(c, ui.Column(c).FillWidth().MinWidth(0).Gap(t.Density.CardGap).Padding(t.Card.Padding), materialCard).Children(func() {
-		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-			heading(c, opts.Title, 2).Grow(1)
+		ui.Row(c).FillWidth().MinHeight(24).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+			heading(c, opts.Title, 2).Grow(1).MinWidth(0).SingleLine()
 			if opts.Dirty {
 				badge(c, tr(c, "common.unsaved_changes"), stateWarning, badgeOptions{Style: badgeSoft, Size: sizeSM})
 			}

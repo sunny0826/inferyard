@@ -141,7 +141,7 @@ func badge(c *ui.Context, label string, kind stateKind, opts badgeOptions) ui.El
 	case opts.Style == badgeOutline || c.Preferences().HighContrast:
 		el.Background(t.Color.Surface).Border(1, scale.Border)
 	default:
-		el.Background(scale.SubtleBg)
+		el.Background(scale.SubtleBg).Border(1, ui.Color{})
 	}
 	el.Children(func() {
 		ui.Text(c, label).FontSize(fontSize).FontFeatures("tnum").TextColor(scale.Fg).SingleLine()
@@ -239,7 +239,8 @@ func noticeBanner(c *ui.Context, opts noticeBannerOptions) {
 		if opts.Title != "" {
 			align = ui.Start
 		}
-		ui.Row(c).FillWidth().AlignItems(align).Gap(t.Density.Row).Padding(2, 0).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(align).Gap(t.Density.Row).Padding(2, 0).
+			Transition(collapseTransition(c)).Children(func() {
 			if opts.Kind == stateSuccess || opts.Icon != nil {
 				topPad := float32(0)
 				if opts.Title != "" {
@@ -264,7 +265,7 @@ func noticeBanner(c *ui.Context, opts noticeBannerOptions) {
 		return
 	}
 
-	strip := applyNeutralNoticeStrip(c, ui.Column(c).FillWidth().Gap(t.Density.Row), scale, compact)
+	strip := applyNeutralNoticeStrip(c, ui.Column(c).FillWidth().Gap(t.Density.Row).Transition(collapseTransition(c)), scale, compact)
 	strip.Children(func() {
 		singleLineCompact := compact && opts.Title == "" && opts.Details == nil
 		rowAlign := ui.Start

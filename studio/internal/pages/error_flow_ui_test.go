@@ -424,6 +424,7 @@ func TestFailedManagedCardSweepDetailAndDismissibleBanners(t *testing.T) {
 	}
 	svcState.failurePage = "services"
 	ttSvc.Frame()
+	settleMotion(ttSvc)
 	if _, ok := ttSvc.Find("stderr: invalid config"); !ok {
 		t.Fatal("expected s.failure banner to surface CLI detail")
 	}

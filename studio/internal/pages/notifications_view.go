@@ -91,7 +91,7 @@ func (s *viewState) notificationInboxPanel(c *ui.Context) {
 	nc := s.notifications()
 	inbox := nc.inboxItems()
 	ui.Column(c).FillWidth().Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
+		ui.Row(c).FillWidth().MinHeight(t.Control.SM).AlignItems(ui.Center).Gap(t.Density.Row).
 			Padding(t.Density.Stack, t.Density.Section).Children(func() {
 			ui.Text(c, tr(c, "notif.title")).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).
 				Role(ui.RoleHeading).Level(3).Grow(1).SingleLine()
@@ -115,15 +115,20 @@ func (s *viewState) notificationInboxPanel(c *ui.Context) {
 		}
 		ui.Scroll(c.Key("notif-inbox-scroll")).FillWidth().MaxHeight(380).Children(func() {
 			inboxCardRadius := concentricRadius(t.Radius.Surface, t.Density.Row)
-			ui.Column(c).FillWidth().Padding(t.Density.Row).Gap(t.Density.Row).Children(func() {
+			listHost := ui.Column(c.Key("notif-inbox-list")).FillWidth().Padding(t.Density.Row).Gap(t.Density.Row)
+			items := beginStaggerList(c, listHost, 0)
+			listHost.Children(func() {
 				for _, item := range inbox {
 					item := item
-					cardBox := ui.Box(c.Key("inbox-"+item.ID)).FillWidth().Padding(t.Density.Stack).Radius(inboxCardRadius).
-						Background(t.Color.Surface).Border(1, t.Color.BorderSubtle)
-					cardBox.Children(func() {
-						s.notificationCardInner(c, item, false)
+					items.item("inbox-"+item.ID, func() {
+						cardBox := ui.Box(c).FillWidth().Padding(t.Density.Stack).Radius(inboxCardRadius).
+							Background(t.Color.Surface).Border(1, t.Color.BorderSubtle)
+						cardBox.Children(func() {
+							s.notificationCardInner(c, item, false)
+						})
 					})
 				}
+				items.end()
 			})
 		})
 	})

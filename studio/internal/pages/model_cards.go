@@ -11,14 +11,14 @@ import (
 )
 
 func modelCardGridColumns(c *ui.Context, count int) int {
-	if count <= 1 || compactLayout(c) {
+	if count <= 0 || compactLayout(c) {
 		return 1
 	}
 	w, _ := c.Size()
 	if w > 0 && w < 760 {
 		return 1
 	}
-	if w >= 1380 && count >= 3 && count != 4 {
+	if w >= 1380 {
 		return 3
 	}
 	return 2
@@ -41,7 +41,6 @@ func modelCardShellLabeled(c *ui.Context, key, ariaLabel string, selected bool, 
 	}
 	bg := t.Color.Sunken
 	border := t.Color.BorderSubtle
-	borderW := float32(1)
 	if c.Preferences().HighContrast {
 		border = t.Color.BorderDefault
 	}
@@ -51,8 +50,13 @@ func modelCardShellLabeled(c *ui.Context, key, ariaLabel string, selected bool, 
 			bg = t.Color.Elevated
 		}
 		border = t.Color.Accent
-		borderW = 1.5
 		applyShadow(cardBox, t.Elevation.XS)
+		accent := t.Color.Accent
+		rad := t.Radius.Floating
+		cardBox.DrawOver(func(p *ui.Painter, r ui.Rect) {
+			inset := ui.Rect{X: r.X + 0.75, Y: r.Y + 0.75, W: max(0, r.W-1.5), H: max(0, r.H-1.5)}
+			p.Stroke(inset, accent, max(0, rad-0.75), 1.5)
+		})
 	} else if cardBox.Hovered() {
 		// Keep clear contrast against the inner Surface spec strip on hover.
 		if c.Theme().Dark {
@@ -63,7 +67,7 @@ func modelCardShellLabeled(c *ui.Context, key, ariaLabel string, selected bool, 
 		border = t.Color.BorderStrong
 		applyShadow(cardBox, t.Elevation.XS)
 	}
-	cardBox.Background(bg).Border(borderW, border).Children(body)
+	cardBox.Background(bg).Border(1, border).Children(body)
 }
 
 func modelCardSpecStrip(c *ui.Context, cols int, body func()) {

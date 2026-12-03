@@ -42,7 +42,7 @@ func kvview(c *ui.Context, key string, value any) {
 			})
 			return
 		}
-		ui.Tree(c, func() { kvChildren(c, cache.data, "", *open) })
+		ui.Column(c).FillWidth().Gap(tokens(c).Density.Hairline).Children(func() { kvChildren(c, cache.data, "", *open) })
 	})
 }
 
@@ -91,16 +91,41 @@ func kvChildren(c *ui.Context, data any, path string, open map[string]*bool) {
 func kvNode(c *ui.Context, label string, value any, parent string, open map[string]*bool) {
 	encoded, _ := json.Marshal(label)
 	path := parent + "/" + string(encoded)
+	t := tokens(c)
 	switch value.(type) {
 	case map[string]any, []any:
 		if open[path] == nil {
 			expanded := true
 			open[path] = &expanded
 		}
-		ui.TreeItem(c.Key(path), label, open[path], func() { kvChildren(c, value, path, open) })
+		exp := open[path]
+		k := motionAccordion
+		tk := k.tokens()
+		ui.Column(c.Key(path)).FillWidth().Gap(t.Density.Hairline).Children(func() {
+			p := ui.CollapsibleBase(c, exp)
+			trigger := p.Trigger.AlignSelf(ui.Start).AlignItems(ui.Center).Gap(t.Density.Tight).
+				Padding(2, t.Density.Tight).Radius(t.Radius.XS)
+			turn := float32(0)
+			if *exp {
+				turn = 1
+			}
+			if !c.Preferences().ReduceMotion {
+				turn = trigger.AnimateTo("kv-chevron", turn, k.curve(tk.Duration, motionEaseOut))
+			}
+			trigger.Children(func() {
+				foldArrow(c, 90*turn)
+				ui.Text(c, label).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).SingleLine()
+			})
+			collapseReveal(c, path+"-children", *exp, t.Density.Hairline, func() {
+				ui.Column(c).FillWidth().Padding(0, 0, 0, t.Density.Section).Gap(t.Density.Hairline).Children(func() {
+					kvChildren(c, value, path, open)
+				})
+			})
+		})
 	default:
-		ui.TreeItem(c.Key(path), label, nil, nil).Children(func() {
-			ui.Text(c, kvValue(c, label, value)).Selectable()
+		ui.Row(c.Key(path)).FillWidth().AlignItems(ui.Start).Gap(t.Density.Row).Padding(2, 0).Children(func() {
+			ui.Text(c, label).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Shrink(0)
+			ui.Text(c, kvValue(c, label, value)).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).Selectable()
 		})
 	}
 }

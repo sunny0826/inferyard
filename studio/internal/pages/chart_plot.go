@@ -131,21 +131,38 @@ func renderResourcePlotBody(
 	holder := ui.Column(c).FillWidth().MinWidth(0).Height(plotH).Padding(8, 8, 0, 0)
 	width := holder.LayoutBounds().W
 	if width <= 0 {
-		width = 240
+		winW, _ := c.Size()
+		if winW > 0 {
+			contentW := max(float32(280), winW-320)
+			if compactLayout(c) {
+				width = contentW
+			} else {
+				width = max(float32(240), (contentW-tok.Density.Stack)/2)
+			}
+		} else {
+			width = 360
+		}
 	}
 	axisSize := tok.Type.ShellLabel
+	leftAxisW := tabularSampleWidth(c, "9999.9", axisSize, 400)
 	tickWidth := theme.Space(11)
 	for _, label := range data.Labels {
 		w, _ := c.MeasureText(0, ui.Span{Text: label, Size: axisSize})
 		tickWidth = max(tickWidth, min(theme.Space(21), w+theme.Space(3)))
 	}
-	limit := max(1, int((width-48)/tickWidth))
+	limit := max(1, int((width-leftAxisW-16)/tickWidth))
 	step := max(1, int(math.Ceil(float64(len(xs))/float64(limit))))
 	var ticks []base.Tick
 	for i := 0; i < len(xs); i += step {
 		ticks = append(ticks, base.Tick{At: xs[i], Label: data.Labels[i]})
 	}
 	axes := base.Axes{Left: y.Ticks(4), Bottom: ticks, Label: func(side base.Side, tick base.Tick) {
+		if side == base.Left {
+			ui.Row(c).Width(leftAxisW).Justify(ui.End).Children(func() {
+				components.Text(c, tick.Label).NoWrap().FontSize(axisSize).FontFeatures("tnum").TextColor(theme.TextMuted)
+			})
+			return
+		}
 		lbl := components.Text(c, tick.Label).NoWrap().FontSize(axisSize).FontFeatures("tnum").TextColor(theme.TextMuted)
 		if side == base.Bottom {
 			lbl.MaxWidth(max(24, tickWidth-8)).Ellipsis("…")

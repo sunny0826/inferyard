@@ -170,83 +170,89 @@ func (s *viewState) resourceViewFor(c *ui.Context, taskID string, samples []core
 				visibleMetrics = append(visibleMetrics, metric)
 			}
 		}
-		if len(visibleMetrics) == 0 {
-			emptyMsg := tr(c, "chart.resource.waiting")
-			if len(samples) > 0 {
-				emptyMsg = tr(c, "chart.resource.no_valid_samples")
-			}
-			applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
-				Padding(t.Density.Stack, t.Density.Section), materialSunken).Children(func() {
-				components.Icon(c, remixicon.Activity).Size(14, 14).TextColor(t.Color.FgTertiary)
-				ui.Text(c, emptyMsg).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-			})
-			return
-		}
-		cols := 2
-		if compactLayout(c) || len(visibleMetrics) == 1 {
-			cols = 1
-		}
-		grid := ui.Grid(c).Columns(cols).Gap(t.Density.Stack)
-		grp := ui.Local(grid, "resource-hover-group", func() resourceHoverGroupState { return resourceHoverGroupState{} })
-		grp.anyOverInPass = false
-		draw := func(metric resourceMetric) {
-			c.Key(metric.id)
-			var options []resourceSeries
-			for _, source := range series {
-				if source.source.Metric == metric.id {
-					options = append(options, source)
+		ui.Column(c).FillWidth().MinWidth(0).MinHeight(200).Gap(t.Density.CardGap).
+			Transition(sizeHeightTransition(c)).Children(func() {
+			if len(visibleMetrics) == 0 {
+				emptyMsg := tr(c, "chart.resource.waiting")
+				if len(samples) > 0 {
+					emptyMsg = tr(c, "chart.resource.no_valid_samples")
 				}
-			}
-			if len(options) == 0 {
+				applyMaterial(c, ui.Row(c).FillWidth().MinHeight(184).AlignItems(ui.Center).Justify(ui.Center).Gap(t.Density.Row).
+					Padding(t.Density.Stack, t.Density.Section), materialSunken).Children(func() {
+					components.Icon(c, remixicon.Activity).Size(14, 14).TextColor(t.Color.FgTertiary)
+					ui.Text(c, emptyMsg).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+				})
 				return
 			}
-			container := applyMaterial(c, ui.Column(c).FillWidth().Gap(t.Density.Row).Padding(t.Density.Stack), materialSunken)
-			state := ui.Local(container, "resource-chart", func() resourceChartState {
-				return resourceChartState{chart: chart.State{Index: -1}}
-			})
-			container.Children(func() {
-				chosen, data := defaultResourceSeries(options, metric.color)
-				if state.source != chosen.id {
-					state.source, state.chart.Index = chosen.id, -1
-				}
-				latest := latestResourceReading(c, chosen)
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-					ui.Box(c).Size(7, 7).Radius(t.Radius.Full).Shrink(0).Background(metric.color)
-					ui.Text(c, metric.label).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine()
-					if latest != "" {
-						ui.Text(c, latest).Bold().FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary).SingleLine()
-					}
-				})
-				if label := secondarySourceLabel(c, metric.id, chosen.source); label != "" {
-					ui.Text(c, label).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).SingleLine()
-				}
-				resourceLinePlot(c, grp, &state.chart, data, resourcePlotOptions{
-					id:          metric.id,
-					label:       trf(c, "chart.resource.curve_label", "metric", metric.label),
-					description: tr(c, "chart.resource.curve_description"),
-					height:      140,
-					detail: func(c *ui.Context, index int) {
-						ui.Column(c).Children(func() {
-							if index >= 0 && index < len(chosen.points) {
-								ui.Text(c, formatResourceDetail(c, chosen.points[index])).FontSize(t.Type.Caption).FontFeatures("tnum").Selectable()
-							}
-						})
-					},
-				})
-			})
-		}
-		grid.Children(func() {
-			for _, metric := range visibleMetrics {
-				draw(metric)
+			cols := 2
+			if compactLayout(c) {
+				cols = 1
 			}
+			subLineH := shellLabelLineHeight(c)
+			grid := ui.Grid(c).Columns(cols).Gap(t.Density.Stack)
+			grp := ui.Local(grid, "resource-hover-group", func() resourceHoverGroupState { return resourceHoverGroupState{} })
+			grp.anyOverInPass = false
+			draw := func(metric resourceMetric) {
+				c.Key(metric.id)
+				var options []resourceSeries
+				for _, source := range series {
+					if source.source.Metric == metric.id {
+						options = append(options, source)
+					}
+				}
+				if len(options) == 0 {
+					return
+				}
+				container := applyMaterial(c, ui.Column(c).FillWidth().Gap(t.Density.Row).Padding(t.Density.Stack), materialSunken)
+				state := ui.Local(container, "resource-chart", func() resourceChartState {
+					return resourceChartState{chart: chart.State{Index: -1}}
+				})
+				container.Children(func() {
+					chosen, data := defaultResourceSeries(options, metric.color)
+					if state.source != chosen.id {
+						state.source, state.chart.Index = chosen.id, -1
+					}
+					latest := latestResourceReading(c, chosen)
+					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+						ui.Box(c).Size(7, 7).Radius(t.Radius.Full).Shrink(0).Background(metric.color)
+						ui.Text(c, metric.label).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine()
+						if latest != "" {
+							ui.Text(c, latest).Bold().FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary).SingleLine()
+						}
+					})
+					ui.Box(c).FillWidth().MinHeight(subLineH).Children(func() {
+						if label := secondarySourceLabel(c, metric.id, chosen.source); label != "" {
+							ui.Text(c, label).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).SingleLine()
+						}
+					})
+					resourceLinePlot(c, grp, &state.chart, data, resourcePlotOptions{
+						id:          metric.id,
+						label:       trf(c, "chart.resource.curve_label", "metric", metric.label),
+						description: tr(c, "chart.resource.curve_description"),
+						height:      140,
+						detail: func(c *ui.Context, index int) {
+							ui.Column(c).Children(func() {
+								if index >= 0 && index < len(chosen.points) {
+									ui.Text(c, formatResourceDetail(c, chosen.points[index])).FontSize(t.Type.Caption).FontFeatures("tnum").Selectable()
+								}
+							})
+						},
+					})
+				})
+			}
+			grid.Children(func() {
+				for _, metric := range visibleMetrics {
+					draw(metric)
+				}
+			})
+			if !grp.anyOverInPass {
+				grp.hoverChartID = 0
+				grp.pointerActive = false
+			}
+			collapseReveal(c, "resource-sample-fold", len(selected) > 0, 0, func() {
+				s.resourceSampleFold(c, selected)
+			})
 		})
-		if !grp.anyOverInPass {
-			grp.hoverChartID = 0
-			grp.pointerActive = false
-		}
-		if len(selected) > 0 {
-			s.resourceSampleFold(c, selected)
-		}
 	})
 }
 

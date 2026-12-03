@@ -436,9 +436,11 @@ func serviceMetricTile(c *ui.Context, radius float32, label, value, sub string, 
 		if tabular {
 			v.FontFeatures("tnum")
 		}
-		if sub != "" {
-			ui.Text(c, sub).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).SingleLine()
-		}
+		ui.Row(c).FillWidth().MinHeight(t.Control.SM).AlignItems(ui.Center).Children(func() {
+			if sub != "" {
+				ui.Text(c, sub).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
+			}
+		})
 	})
 }
 

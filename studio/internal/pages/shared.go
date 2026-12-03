@@ -15,7 +15,7 @@ import (
 func stateBanner(c *ui.Context, kind stateKind, icon func() *ui.SVG, fn func(foreground ui.Color)) {
 	t := tokens(c)
 	scale := stateScale(c, kind)
-	strip := applyNeutralNoticeStrip(c, ui.Column(c).FillWidth().Gap(t.Density.Tight), scale, false)
+	strip := applyNeutralNoticeStrip(c, ui.Column(c).FillWidth().Gap(t.Density.Tight).Transition(collapseTransition(c)), scale, false)
 	strip.Children(func() {
 		ui.Row(c).AlignItems(ui.Start).Gap(t.Density.Stack).Children(func() {
 			ui.Box(c).Padding(2, 0, 0, 0).Shrink(0).Children(func() {
