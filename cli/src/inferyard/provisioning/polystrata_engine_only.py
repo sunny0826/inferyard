@@ -31,7 +31,11 @@ from inferyard.provisioning.polystrata_archive import (
     has_extracted_polystrata_files,
     resolve_polystrata_source,
 )
-from inferyard.provisioning.polystrata_prebuilt import PrebuiltPublish, install_prebuilt_binary
+from inferyard.provisioning.polystrata_prebuilt import (
+    DirectoryBackup,
+    PrebuiltPublish,
+    install_prebuilt_binary,
+)
 from inferyard.provisioning.polystrata_preflight import (
     _MIN_MACOS,
     _SUPPORTED_PLATFORMS,
@@ -137,7 +141,7 @@ def _run_engine_only_preflight(
     disk_usage_fn,
     venv_python: str | None,
     env: dict[str, str] | None,
-) -> tuple[str, VenvCreator | None, bool]:
+) -> tuple[str, str, VenvCreator | None, bool]:
     validate_proxy_origin(proxy_origin)
     if (
         isinstance(timeout_seconds, bool)
@@ -270,7 +274,7 @@ def _run_engine_only_preflight(
                 "blockers": blockers,
             },
         )
-    return system, resolved_creator, reusable_venv
+    return system, arch, resolved_creator, reusable_venv
 
 
 def prepare_polystrata_engine_only(
@@ -334,7 +338,7 @@ def prepare_polystrata_engine_only(
     progress.update(
         "preflight", 0, None, step=1, step_total=4, detail="checking prerequisites", force=True
     )
-    system, resolved_creator, reusable_venv = _run_engine_only_preflight(
+    system, arch, resolved_creator, reusable_venv = _run_engine_only_preflight(
         out_path,
         data_path,
         backend=backend,
@@ -366,45 +370,42 @@ def prepare_polystrata_engine_only(
     data_path.mkdir(parents=True, exist_ok=True)
 
     progress.update(
-        "setup_engine",
-        0,
-        None,
-        step=3,
-        step_total=4,
+        "setup_engine", 0, None, step=3, step_total=4,
         detail="reusing Python environment" if reusable_venv else "creating Python environment",
         force=True,
     )
-    venv_py = _ensure_polystrata_venv(
-        out_path,
-        system=system,
-        timeout_seconds=timeout_seconds,
-        venv_creator=venv_creator,
-        venv_python=venv_python,
-        resolved_creator=resolved_creator,
-        reuse_existing_venv=reusable_venv,
-        proxy_origin=proxy_origin,
-        env=env,
-        linux_venv_check=linux_venv_check,
-    )
-
+    venv_backup = DirectoryBackup.stage(out_path / ".venv") if (resume and not reusable_venv) else None
     effective_backend = backend
     publish: PrebuiltPublish | None = None
-    if prebuilt_source:
-        publish = install_prebuilt_binary(
-            out_path,
-            prebuilt_source=prebuilt_source,
-            expected_sha256=prebuilt_expected_sha256,
-            system=system,
-            requested_backend=backend,
-            timeout_seconds=timeout_seconds,
-            proxy_origin=proxy_origin,
-            client=client,
-            emitter=progress,
-        )
-        if publish.backend:
-            effective_backend = publish.backend
-
     try:
+        venv_py = _ensure_polystrata_venv(
+            out_path,
+            system=system,
+            timeout_seconds=timeout_seconds,
+            venv_creator=venv_creator,
+            venv_python=venv_python,
+            resolved_creator=resolved_creator,
+            reuse_existing_venv=reusable_venv,
+            proxy_origin=proxy_origin,
+            env=env,
+            linux_venv_check=linux_venv_check,
+        )
+        if prebuilt_source:
+            publish = install_prebuilt_binary(
+                out_path,
+                prebuilt_source=prebuilt_source,
+                expected_sha256=prebuilt_expected_sha256,
+                system=system,
+                arch=arch,
+                requested_backend=backend,
+                timeout_seconds=timeout_seconds,
+                proxy_origin=proxy_origin,
+                client=client,
+                emitter=progress,
+            )
+            if publish.backend:
+                effective_backend = publish.backend
+
         req_file: Path | None = None
         for cand in (out_path / "terminal" / "requirements.txt", out_path / "requirements.txt"):
             if cand.is_file() and not linked(cand):
@@ -462,9 +463,13 @@ def prepare_polystrata_engine_only(
     except BaseException:
         if publish is not None:
             publish.rollback()
+        if venv_backup is not None:
+            venv_backup.rollback()
         raise
     if publish is not None:
         publish.commit()
+    if venv_backup is not None:
+        venv_backup.commit()
     progress.update(
         "verifying", 0, None, step=4, step_total=4, percent=100.0, detail="PolyStrata engine verified", force=True
     )

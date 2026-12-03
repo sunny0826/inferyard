@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import shutil
+import struct
 import tarfile
 import tempfile
 import zipfile
@@ -25,7 +26,7 @@ from inferyard.provisioning.runtime_archive import (
 )
 from inferyard.provisioning.transfer_progress import ProgressEmitter
 
-__all__ = ["PrebuiltPublish", "install_prebuilt_binary"]
+__all__ = ["DirectoryBackup", "PrebuiltPublish", "install_prebuilt_binary"]
 
 _WINDOWS_ENGINE_BINARIES = frozenset({"strata-poly.exe", "strata.exe"})
 _POSIX_ENGINE_BINARIES = frozenset({"strata-poly", "strata"})
@@ -44,6 +45,103 @@ def _has_platform_engine_binary(paths, system: str) -> bool:
         PurePosixPath(rel).parent == PurePosixPath(".") and rel.lower() in allowed
         for rel in paths
     )
+
+
+def _is_compatible_binary(path: Path, system: str, arch: str) -> bool:
+    try:
+        with path.open("rb") as stream:
+            data = stream.read(512)
+            if system == "Darwin":
+                want_cpu = 0x0100000C if arch == "arm64" else 0x01000007 if arch == "x64" else None
+                if len(data) < 8:
+                    return False
+                if data[:4] in (b"\xcf\xfa\xed\xfe", b"\xfe\xed\xfa\xcf"):
+                    endian = "<" if data[0] == 0xCF else ">"
+                    cpu = struct.unpack(endian + "I", data[4:8])[0]
+                    return want_cpu is None or cpu == want_cpu
+                if data[:4] in (b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf"):
+                    stride = 20 if data[3] == 0xBE else 32
+                    nfat = min(struct.unpack(">I", data[4:8])[0], 16)
+                    if len(data) < 8 + nfat * stride:
+                        return False
+                    cpus = {
+                        struct.unpack(">I", data[8 + i * stride : 12 + i * stride])[0]
+                        for i in range(nfat)
+                    }
+                    return want_cpu is None or want_cpu in cpus
+                return False
+            if system == "Linux":
+                if len(data) < 20 or data[:4] != b"\x7fELF":
+                    return False
+                endian = "<" if data[5] == 1 else ">" if data[5] == 2 else ""
+                if not endian:
+                    return False
+                machine = struct.unpack(endian + "H", data[18:20])[0]
+                want_mach = 62 if arch == "x64" else 183 if arch == "arm64" else None
+                return want_mach is None or machine == want_mach
+            if system == "Windows":
+                if len(data) < 64 or data[:2] != b"MZ":
+                    return False
+                pe_off = struct.unpack("<I", data[60:64])[0]
+                stream.seek(pe_off)
+                pe_hdr = stream.read(6)
+                if len(pe_hdr) < 6 or pe_hdr[:4] != b"PE\x00\x00":
+                    return False
+                machine = struct.unpack("<H", pe_hdr[4:6])[0]
+                want_mach = 0x8664 if arch == "x64" else 0xAA64 if arch == "arm64" else None
+                return want_mach is None or machine == want_mach
+    except OSError:
+        return False
+    return True
+
+
+def _validate_extracted_binaries(extracted: Path, system: str, arch: str) -> None:
+    allowed = _allowed_engine_binaries(system)
+    candidates = [
+        p
+        for p in extracted.iterdir()
+        if p.name.lower() in allowed and p.is_file() and not linked(p)
+    ]
+    if not candidates or not any(_is_compatible_binary(p, system, arch) for p in candidates):
+        raise PreparationError(
+            "polystrata_runtime_invalid",
+            code=2,
+            details=failure_details("setup_engine", "polystrata_runtime_invalid"),
+        )
+
+
+@dataclass
+class DirectoryBackup:
+    target_dir: Path
+    _staging: Path
+    _backup: Path
+
+    @classmethod
+    def stage(cls, target_dir: Path) -> DirectoryBackup | None:
+        if not os.path.lexists(target_dir) or linked(target_dir) or not target_dir.is_dir():
+            return None
+        staging = Path(tempfile.mkdtemp(prefix=".polystrata-backup-", dir=target_dir.parent))
+        backup = staging / target_dir.name
+        try:
+            os.rename(target_dir, backup)
+            sync_directory(target_dir.parent)
+        except OSError:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise PreparationError("io_error", 4) from None
+        return cls(target_dir, staging, backup)
+
+    def commit(self) -> None:
+        shutil.rmtree(self._staging, ignore_errors=True)
+
+    def rollback(self) -> None:
+        try:
+            if os.path.lexists(self.target_dir):
+                shutil.rmtree(self.target_dir, ignore_errors=True)
+            if os.path.lexists(self._backup):
+                os.rename(self._backup, self.target_dir)
+                sync_directory(self.target_dir.parent)
+        finally:
+            shutil.rmtree(self._staging, ignore_errors=True)
 
 
 @dataclass
@@ -284,6 +382,7 @@ def install_prebuilt_binary(
     prebuilt_source: str,
     expected_sha256: str | None,
     system: str,
+    arch: str = "",
     requested_backend: str | None,
     timeout_seconds: float,
     proxy_origin: str | None,
@@ -348,6 +447,7 @@ def install_prebuilt_binary(
             if kind == "tar_gz"
             else _extract_prebuilt_zip(archive_path, extracted_dir, system=system)
         )
+        _validate_extracted_binaries(output.path, system, arch)
         effective_backend = _infer_prebuilt_backend(
             output.path, system, requested_backend, archive_name=archive_path.name
         )

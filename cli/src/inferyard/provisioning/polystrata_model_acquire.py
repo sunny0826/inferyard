@@ -125,8 +125,8 @@ def _merge_preserved_config(src: Path, dst: Path) -> bytes:
     if not os.path.lexists(dst) or linked(dst) or not dst.is_file():
         return raw_new
     try:
-        old_obj = strict_json_loads(dst.read_text(encoding="utf-8"))
-        new_obj = strict_json_loads(raw_new.decode("utf-8"))
+        old_obj = strict_json_loads(dst.read_text(encoding="utf-8-sig"))
+        new_obj = strict_json_loads(raw_new.decode("utf-8-sig"))
     except (OSError, ValueError, UnicodeError):
         return raw_new
     if not isinstance(old_obj, dict) or not isinstance(new_obj, dict):
@@ -398,10 +398,10 @@ def acquire_polystrata_model(
         refreshed = build_installation(
             "polystrata", venv_py, working_directory=inst_root, data_dir=data_path
         )
-        merged = dict(refreshed)
-        existing_env = doc.get("environment")
-        if isinstance(existing_env, dict):
-            merged["environment"] = dict(existing_env)
+        merged = dict(doc)
+        merged["executable"] = refreshed["executable"]
+        merged["working_directory"] = refreshed["working_directory"]
+        merged["data_dir"] = refreshed["data_dir"]
         merged_roots = list(refreshed.get("runtime_roots") or [])
         for existing_root in doc.get("runtime_roots") or []:
             if isinstance(existing_root, str) and Path(existing_root).is_dir():
