@@ -227,3 +227,50 @@ func TestMainHeaderFitsAllFontSizesAndNarrowWidth(t *testing.T) {
 		}
 	}
 }
+
+func TestMainHeaderCompactToolbarAndSummaryBadges(t *testing.T) {
+	prevFontSize := activeFontSize()
+	t.Cleanup(func() { setActiveFontSize(prevFontSize) })
+	setActiveFontSize(core.FontSizeDefault)
+
+	s := sweepLauncherState()
+	rec := sweepResultFixture()
+	rec.Base.Model = "Qwen3-235B-A22B-Instruct-2507-Q4_K_M.gguf"
+	rec.State = core.SweepStateRunning
+	s.sweeps = []core.SweepRecord{rec}
+	s.selected = "benchmarks"
+	r := s.sweepResultUI()
+	r.openedID = rec.ID
+	if r.staleIDs == nil {
+		r.staleIDs = map[string]bool{}
+	}
+	r.staleIDs[rec.ID] = true
+
+	var headerHeight float32
+	tt := renderContentWithHeader(s, 1120, 600, &headerHeight)
+
+	titleInfo, ok := tt.AccessByRole(ui.RoleHeading, sweepRecordTitle(rec))
+	if !ok {
+		t.Fatal("sweep header title not found")
+	}
+	if titleInfo.Bounds.H > 24 {
+		t.Fatalf("header title height = %.1f, expected compact toolbar heading <= 24.0", titleInfo.Bounds.H)
+	}
+	cancelRect, ok := tt.Find(l10n.TR("sweep.action.cancel"))
+	if !ok {
+		t.Fatal("cancel button not found")
+	}
+	if cancelRect.H != 28 {
+		t.Fatalf("header toolbar button height = %.1f, want 28.0", cancelRect.H)
+	}
+	if cancelRect.Y < 9 || headerHeight-(cancelRect.Y+cancelRect.H) < 9 {
+		t.Fatalf("header toolbar button %+v lacks top/bottom breathing room in %.1fpx header", cancelRect, headerHeight)
+	}
+	staleRect, ok := tt.Find(l10n.TR("sweep.result.stale"))
+	if !ok {
+		t.Fatal("sweep stale badge not found")
+	}
+	if staleRect.Y < headerHeight {
+		t.Fatalf("sweep stale badge %+v remained inside header [0, %.1f], expected in summary card below header", staleRect, headerHeight)
+	}
+}

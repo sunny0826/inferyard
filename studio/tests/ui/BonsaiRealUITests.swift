@@ -76,7 +76,7 @@ final class BonsaiRealUITests: XCTestCase {
         // 2. Services: launch standalone Bonsai service, probe /v1/chat/completions HTTP 200, stop cleanly.
         click("服务")
         expectText("受管服务", timeout: 15)
-        click("+ 启动模型", timeout: 20)
+        click("启动模型", timeout: 20)
         expectText("启动模型服务", timeout: 10)
         chooseMenuPrefixOption(menuLabel: "引擎", prefix: enginePrefix, timeout: 20)
         chooseMenuOption(menuLabel: "模型", exactItem: modelOption, timeout: 20)

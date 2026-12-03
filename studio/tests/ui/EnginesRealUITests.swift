@@ -6,7 +6,7 @@ final class EnginesRealUITests: XCTestCase {
     var app: XCUIApplication!
     private let baseWindowTitle = "InferYard Studio"
 
-    private var mainWindow: XCUIElement {
+    var mainWindow: XCUIElement {
         app.windows.matching(NSPredicate(format: "title CONTAINS %@", baseWindowTitle)).firstMatch
     }
 
@@ -213,7 +213,7 @@ final class EnginesRealUITests: XCTestCase {
         excludedEngine: String?,
         startTimeout: TimeInterval
     ) {
-        click("+ 启动模型", timeout: 20)
+        click("启动模型", timeout: 20)
         expectText("启动模型服务", timeout: 10)
         chooseMenuPrefixOption(
             menuLabel: "引擎",
@@ -332,169 +332,5 @@ final class EnginesRealUITests: XCTestCase {
         expectText("各类任务表现", timeout: 30)
         expectExists(app.buttons["返回报告列表"].firstMatch, timeout: 15)
         keepScreenshot("5-Benchmark-Report")
-    }
-
-    private func chooseMenuOption(menuLabel: String, exactItem: String, timeout: TimeInterval) {
-        let menu = app.menuButtons[menuLabel].firstMatch
-        wait("Menu \(menuLabel) exists and is enabled", timeout: timeout) {
-            menu.exists && menu.isEnabled
-        }
-        revealIfNeeded(menu)
-        if !menu.isHittable {
-            dismissFloatingNotificationsIfPresent()
-        }
-        menu.click()
-        let item = app.menuItems[exactItem].firstMatch
-        expectExists(item, timeout: 10)
-        item.click()
-    }
-
-    private func chooseMenuPrefixOption(
-        menuLabel: String,
-        prefix: String,
-        excluding: String?,
-        timeout: TimeInterval
-    ) {
-        let menu = app.menuButtons[menuLabel].firstMatch
-        wait("Menu \(menuLabel) exists and is enabled", timeout: timeout) {
-            menu.exists && menu.isEnabled
-        }
-        revealIfNeeded(menu)
-        if !menu.isHittable {
-            dismissFloatingNotificationsIfPresent()
-        }
-        menu.click()
-        let matchFmt = "(title BEGINSWITH %@ OR (title BEGINSWITH '[' AND title CONTAINS %@))"
-        let pred: NSPredicate
-        if let excluding, !excluding.isEmpty {
-            pred = NSPredicate(format: "\(matchFmt) AND title != %@ AND NOT (title ENDSWITH %@)", prefix, "] " + prefix, excluding, "] " + excluding)
-        } else {
-            pred = NSPredicate(format: matchFmt, prefix, "] " + prefix)
-        }
-        let item = app.menuItems.matching(pred).firstMatch
-        expectExists(item, timeout: 10)
-        item.click()
-    }
-
-    private func buttonMatching(_ label: String) -> XCUIElement {
-        app.buttons.matching(NSPredicate(format: "title == %@ OR label == %@", label, label)).firstMatch
-    }
-
-    private func dismissFloatingNotificationsIfPresent() {
-        let dismissPred = NSPredicate(
-            format: "title BEGINSWITH %@ OR label BEGINSWITH %@", "关闭通知：", "关闭通知："
-        )
-        for _ in 0..<4 {
-            let dismissBtn = app.buttons.matching(dismissPred).firstMatch
-            guard dismissBtn.exists && dismissBtn.isHittable else { break }
-            dismissBtn.click()
-        }
-    }
-
-    private func closeDrawer(closeLabel: String, markerText: String) {
-        let closeBtn = buttonMatching(closeLabel)
-        if closeBtn.exists && closeBtn.isHittable {
-            closeBtn.click()
-        } else {
-            app.typeKey(.escape, modifierFlags: [])
-        }
-        wait("Drawer closes (\(markerText))", timeout: 10) {
-            !self.textExists(markerText)
-        }
-    }
-
-    private func revealIfNeeded(_ element: XCUIElement) {
-        let scroll = mainWindow.children(matching: .scrollView).element(boundBy: 1)
-        guard scroll.exists else { return }
-        for _ in 0..<6 {
-            let viewport = scroll.frame
-            let frame = element.frame
-            if frame.isEmpty || viewport.isEmpty { return }
-            if frame.minY >= viewport.minY && frame.maxY <= viewport.maxY {
-                return
-            }
-            let delta = frame.maxY > viewport.maxY ? viewport.maxY - frame.maxY : viewport.minY - frame.minY
-            scroll.scroll(byDeltaX: 0, deltaY: delta.rounded(.awayFromZero))
-        }
-    }
-
-    private func click(_ label: String, timeout: TimeInterval = 15) {
-        let button = buttonMatching(label)
-        wait("Button \(label) exists, is enabled, and becomes hittable", timeout: timeout) {
-            guard button.exists && button.isEnabled else { return false }
-            self.revealIfNeeded(button)
-            if button.isHittable { return true }
-            self.dismissFloatingNotificationsIfPresent()
-            return button.isHittable
-        }
-        button.click()
-    }
-
-    private func clickSectionSwitch(_ name: String, timeout: TimeInterval = 10) {
-        let titleOrLabel = NSPredicate(format: "title == %@ OR label == %@", name, name)
-        let textPred = NSPredicate(format: "label == %@ OR value == %@", name, name)
-        let candidates = [
-            app.tabs.matching(titleOrLabel).firstMatch,
-            app.buttons.matching(titleOrLabel).firstMatch,
-            app.radioButtons.matching(titleOrLabel).firstMatch,
-            app.otherElements.matching(titleOrLabel).firstMatch,
-            app.staticTexts.matching(textPred).firstMatch,
-        ]
-        var target = candidates[0]
-        wait("Section switch \(name) exists", timeout: timeout) {
-            for candidate in candidates where candidate.exists {
-                self.revealIfNeeded(candidate)
-                if !candidate.isHittable { self.dismissFloatingNotificationsIfPresent() }
-                if candidate.isHittable { target = candidate; return true }
-            }
-            return false
-        }
-        target.click()
-    }
-
-    private func textExists(_ value: String) -> Bool {
-        app.descendants(matching: .any)
-            .matching(NSPredicate(format: "label == %@ OR value == %@", value, value)).firstMatch.exists
-    }
-
-    private func anyTextContains(_ substring: String) -> Bool {
-        app.descendants(matching: .any)
-            .matching(NSPredicate(format: "label CONTAINS[c] %@ OR title CONTAINS[c] %@", substring, substring))
-            .firstMatch.exists
-    }
-
-    private func expectText(_ value: String, timeout: TimeInterval = 10) {
-        wait("Missing text: \(value)", timeout: timeout) { self.textExists(value) }
-    }
-
-    private func expectInstalledModelCard(title: String, format: String, timeout: TimeInterval = 10) {
-        let card = app.groups.matching(NSPredicate(format: "label == %@ OR title == %@", title, title)).firstMatch
-        let titleEl = card.staticTexts.matching(NSPredicate(format: "label == %@ OR value == %@", title, title)).firstMatch
-        let formatEl = card.staticTexts.matching(NSPredicate(format: "label == %@ OR value == %@", format, format)).firstMatch
-        wait("Missing installed model card: \(title) (\(format))", timeout: timeout) {
-            card.exists && titleEl.exists && formatEl.exists
-        }
-    }
-
-    private func expectExists(_ element: XCUIElement, timeout: TimeInterval) {
-        wait("Element must exist: \(element)", timeout: timeout) { element.exists }
-    }
-
-    private func wait(_ description: String, timeout: TimeInterval, condition: @escaping () -> Bool) {
-        let deadline = ProcessInfo.processInfo.systemUptime + timeout
-        while true {
-            if condition() { return }
-            let remaining = deadline - ProcessInfo.processInfo.systemUptime
-            if remaining <= 0 { XCTFail(description); return }
-            RunLoop.current.run(until: Date().addingTimeInterval(min(0.2, remaining)))
-        }
-    }
-
-    private func keepScreenshot(_ name: String) {
-        guard mainWindow.exists else { return }
-        let attachment = XCTAttachment(screenshot: mainWindow.screenshot())
-        attachment.name = name
-        attachment.lifetime = .keepAlways
-        add(attachment)
     }
 }

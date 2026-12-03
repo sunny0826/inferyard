@@ -47,7 +47,7 @@ func (s *viewState) updateHeaderBadge(c *ui.Context) {
 	t := tokens(c)
 	color := stateColor(c, kind)
 	b := components.Button(c.Key("update-header-badge"), "", components.ButtonGhost).
-		Height(max(float32(32), theme.Rem(2))).Padding(0, t.Density.Row, 0, max(4, t.Density.Row-2)).Radius(t.Radius.Control).
+		Height(headerControlSize(c)).Padding(0, t.Density.Row, 0, max(4, t.Density.Row-2)).Radius(max(t.Radius.SM, t.Radius.Control-1)).
 		Transition(collapseTransition(c)).
 		Label(label)
 	if st.State == core.UpdateDownloading {

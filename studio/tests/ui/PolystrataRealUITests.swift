@@ -67,7 +67,7 @@ final class PolystrataRealUITests: XCTestCase {
         // 2. Services: launch standalone PolyStrata service, probe /v1/chat/completions, and stop cleanly.
         click("服务")
         expectText("受管服务", timeout: 15)
-        click("+ 启动模型", timeout: 20)
+        click("启动模型", timeout: 20)
         expectText("启动模型服务", timeout: 10)
         expectText("内存余量预估", timeout: 10)
         XCTAssertFalse(

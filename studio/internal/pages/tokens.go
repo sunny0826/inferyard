@@ -33,6 +33,7 @@ type spacingTokens struct {
 
 type typeTokens struct {
 	PageTitle   float32
+	HeaderTitle float32
 	CardTitle   float32
 	Section     float32
 	Metric      float32
@@ -175,6 +176,7 @@ func spacingTokensFor(t *ui.Theme) spacingTokens {
 func typeTokensFor(t *ui.Theme) typeTokens {
 	return typeTokens{
 		PageTitle:   t.Rem(1.57),
+		HeaderTitle: t.Rem(1.14),
 		CardTitle:   t.Rem(1.14),
 		Section:     t.Rem(1.0),
 		Metric:      t.Rem(1.29),

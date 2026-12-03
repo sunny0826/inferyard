@@ -1,6 +1,6 @@
 {
   "services.page.title": "服务",
-  "services.page.action.start_model": "+ 启动模型",
+  "services.page.action.start_model": "启动模型",
   "services.page.summary_running": "1 个受管服务运行中",
   "services.page.summary_running_count": "{count} 个受管服务运行中",
   "services.page.summary_idle": "当前没有运行中的受管服务",
