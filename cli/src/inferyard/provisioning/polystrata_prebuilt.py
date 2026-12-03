@@ -124,11 +124,16 @@ class DirectoryBackup:
         backup = staging / target_dir.name
         try:
             os.rename(target_dir, backup)
-            sync_directory(target_dir.parent)
         except OSError:
             shutil.rmtree(staging, ignore_errors=True)
             raise PreparationError("io_error", 4) from None
-        return cls(target_dir, staging, backup)
+        obj = cls(target_dir, staging, backup)
+        try:
+            sync_directory(target_dir.parent)
+        except OSError:
+            obj.rollback()
+            raise PreparationError("io_error", 4) from None
+        return obj
 
     def commit(self) -> None:
         shutil.rmtree(self._staging, ignore_errors=True)
@@ -137,11 +142,15 @@ class DirectoryBackup:
         try:
             if os.path.lexists(self.target_dir):
                 shutil.rmtree(self.target_dir, ignore_errors=True)
-            if os.path.lexists(self._backup):
+            if os.path.lexists(self._backup) and not os.path.lexists(self.target_dir):
                 os.rename(self._backup, self.target_dir)
-                sync_directory(self.target_dir.parent)
+                try:
+                    sync_directory(self.target_dir.parent)
+                except OSError:
+                    pass
         finally:
-            shutil.rmtree(self._staging, ignore_errors=True)
+            if not os.path.lexists(self._backup):
+                shutil.rmtree(self._staging, ignore_errors=True)
 
 
 @dataclass
@@ -159,11 +168,15 @@ class PrebuiltPublish:
         try:
             if os.path.lexists(self.target_dir):
                 shutil.rmtree(self.target_dir, ignore_errors=True)
-            if self._had_prev and os.path.lexists(self._backup):
+            if self._had_prev and os.path.lexists(self._backup) and not os.path.lexists(self.target_dir):
                 os.rename(self._backup, self.target_dir)
-                sync_directory(self.target_dir.parent)
+                try:
+                    sync_directory(self.target_dir.parent)
+                except OSError:
+                    pass
         finally:
-            shutil.rmtree(self._staging, ignore_errors=True)
+            if not (self._had_prev and os.path.lexists(self._backup)):
+                shutil.rmtree(self._staging, ignore_errors=True)
 
 
 def _strip_single_root(names: list[str]) -> str | None:
@@ -462,11 +475,19 @@ def install_prebuilt_binary(
             os.rename(output.path, target_dir)
         except OSError:
             if had_prev and os.path.lexists(backup) and not os.path.lexists(target_dir):
-                os.rename(backup, target_dir)
+                try:
+                    os.rename(backup, target_dir)
+                except OSError:
+                    keep_staging = True
             raise PreparationError("io_error", 4) from None
-        sync_directory(parent)
+        pub = PrebuiltPublish(target_dir, effective_backend, staging, backup, had_prev)
         keep_staging = True
-        return PrebuiltPublish(target_dir, effective_backend, staging, backup, had_prev)
+        try:
+            sync_directory(parent)
+        except OSError:
+            pub.rollback()
+            raise PreparationError("io_error", 4) from None
+        return pub
     finally:
         if not keep_staging:
             shutil.rmtree(staging, ignore_errors=True)
