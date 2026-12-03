@@ -121,6 +121,9 @@ class CommandRequest:
     polystrata_backend: str | None = None
     polystrata_model_source: str | None = None
     polystrata_python: str | None = None
+    polystrata_engine_only: bool = False
+    polystrata_prebuilt_source: str | None = None
+    polystrata_prebuilt_expected_sha256: str | None = None
     gguf_path: Path | None = None
     progress_stream: bool = False
     resume_transfer: bool = False

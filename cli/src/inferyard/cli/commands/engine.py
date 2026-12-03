@@ -102,6 +102,22 @@ def add_commands(commands):
     prepare_ps.add_argument("--source", dest="engine_source_url")
     prepare_ps.add_argument("--expected-sha256")
     prepare_ps.add_argument(
+        "--engine-only",
+        dest="polystrata_engine_only",
+        action="store_true",
+        help="install or upgrade only PolyStrata runtime, .venv, and prebuilt strata-poly without downloading models",
+    )
+    prepare_ps.add_argument(
+        "--prebuilt-source",
+        dest="polystrata_prebuilt_source",
+        help="prebuilt strata-poly archive URL or local path for --engine-only",
+    )
+    prepare_ps.add_argument(
+        "--prebuilt-expected-sha256",
+        dest="polystrata_prebuilt_expected_sha256",
+        help="optional SHA-256 digest for --prebuilt-source",
+    )
+    prepare_ps.add_argument(
         "--proxy-origin",
         dest="proxy_origin",
         help="explicit http(s) proxy origin (scheme://host[:port])",

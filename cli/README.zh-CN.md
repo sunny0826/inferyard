@@ -30,10 +30,10 @@ uv tool upgrade inferyard
 | `inferyard init --out DIR` | 初始化工作区并导出测评题集（默认导出 `benchmarks/catalog.json` 中的默认测评题集，也可重复传 `--bundle <名称\|本地JSON路径>`） |
 | `inferyard bundles list\|verify` | 列出 `benchmarks/` 已注册测评题集，或校验内置/本地自定义测评题集 JSON |
 | `inferyard device-check --json` | 只读设备预检并输出基于实测数据的硬件感知首装推荐（`mlx-lm`、`vllm-metal`、`llama.cpp`、`NInfer`、`PolyStrata`） |
-| `inferyard engine prepare-polystrata` | 自动准备本地 PolyStrata（预检、独立 Python 3.10–3.13 `.venv`、运行时、模型下载与 `installation.json`） |
+| `inferyard engine prepare-polystrata` | 自动准备本地 PolyStrata（支持 `--engine-only --prebuilt-source` 仅安装纯引擎运行时，或完整引导安装） |
 | `inferyard engine prepare` / `engine check` | 下载校验并解包固定版本引擎归档，或只读核验本机引擎与 `installation.json` |
 | `inferyard engine detect` / `engine init-installation` | 探测本机引擎二进制或 Python 虚拟环境，并生成通过校验的 `installation.json` |
-| `inferyard model acquire` / `model resolve` | 解析或下载固定版本的 Hugging Face / ModelScope 模型（支持单/多分片 GGUF、`.ninfer` 容器与目录模型、断点续传与代理） |
+| `inferyard model acquire` / `model resolve` / `model acquire-polystrata` | 解析或下载固定版本的 Hugging Face / ModelScope 模型（GGUF、`.ninfer`、目录模型），或基于已装 PolyStrata 引擎独立获取 Strata Pack 模型（`--output jsonl`） |
 | `inferyard assets scan` | 只读扫描本地模型与引擎目录 |
 | `inferyard serve prepare` | 生成回环 `serve-plan.json`（`serve_plan` schema），无需创建测评任务即可启动本地 OpenAI 兼容模型服务（`--model`、`--installation \| --engine \| --runtime-receipt`、`--context-size`、`--port`、`--out`、`--json`） |
 | `inferyard service discover` | 只读发现本机回环地址上正在运行的推理服务（`/health`、`/v1/models`） |

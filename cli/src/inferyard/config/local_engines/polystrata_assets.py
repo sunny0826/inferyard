@@ -83,7 +83,7 @@ def discover_polystrata_tokenizer_dir(
     return min(candidates)[3] if candidates else None
 
 
-def _discover_windows_venv_cuda_lib_dirs(installation: dict, inst_root: Path) -> list[str]:
+def _discover_venv_cuda_lib_dirs(installation: dict, inst_root: Path, *, system: str) -> list[str]:
     venv_candidates: list[Path] = []
     exe_raw = installation.get("executable")
     if isinstance(exe_raw, str) and exe_raw.strip():
@@ -107,29 +107,49 @@ def _discover_windows_venv_cuda_lib_dirs(installation: dict, inst_root: Path) ->
         if venv_real in seen_venvs:
             continue
         seen_venvs.add(venv_real)
-        nvidia_dir = venv_real / "Lib" / "site-packages" / "nvidia"
-        if not nvidia_dir.is_dir() or nvidia_dir.is_symlink():
-            continue
-        try:
-            pkg_dirs = sorted(nvidia_dir.iterdir())
-        except OSError:
-            continue
-        for pkg_dir in pkg_dirs:
-            if not pkg_dir.is_dir() or pkg_dir.is_symlink():
+        nvidia_roots: list[Path] = []
+        if system == "Windows":
+            nvidia_roots.append(venv_real / "Lib" / "site-packages" / "nvidia")
+        else:
+            lib_dir = venv_real / "lib"
+            if lib_dir.is_dir() and not lib_dir.is_symlink():
+                for py_dir in sorted(lib_dir.iterdir()):
+                    if py_dir.is_dir() and not py_dir.is_symlink() and py_dir.name.startswith("python"):
+                        nvidia_roots.append(py_dir / "site-packages" / "nvidia")
+        for nvidia_dir in nvidia_roots:
+            if not nvidia_dir.is_dir() or nvidia_dir.is_symlink():
                 continue
-            for bin_dir in (pkg_dir / "bin" / "x86_64", pkg_dir / "bin"):
-                if not bin_dir.is_dir() or bin_dir.is_symlink():
+            try:
+                pkg_dirs = sorted(nvidia_dir.iterdir())
+            except OSError:
+                continue
+            for pkg_dir in pkg_dirs:
+                if not pkg_dir.is_dir() or pkg_dir.is_symlink():
                     continue
-                try:
-                    has_dll = any(
-                        f.is_file() and not f.is_symlink() and f.suffix.lower() == ".dll"
-                        for f in bin_dir.iterdir()
-                    )
-                    resolved_bin = str(bin_dir.resolve(strict=True)) if has_dll else None
-                except OSError:
-                    resolved_bin = None
-                if resolved_bin and resolved_bin not in found:
-                    found.append(resolved_bin)
+                sub_candidates = (
+                    (pkg_dir / "bin" / "x86_64", pkg_dir / "bin")
+                    if system == "Windows"
+                    else (pkg_dir / "lib",)
+                )
+                for lib_sub in sub_candidates:
+                    if not lib_sub.is_dir() or lib_sub.is_symlink():
+                        continue
+                    try:
+                        has_lib = any(
+                            f.is_file()
+                            and not f.is_symlink()
+                            and (
+                                f.suffix.lower() == ".dll"
+                                if system == "Windows"
+                                else (f.suffix == ".so" or ".so." in f.name)
+                            )
+                            for f in lib_sub.iterdir()
+                        )
+                        resolved_sub = str(lib_sub.resolve(strict=True)) if has_lib else None
+                    except OSError:
+                        resolved_sub = None
+                    if resolved_sub and resolved_sub not in found:
+                        found.append(resolved_sub)
     return found
 
 
@@ -162,9 +182,9 @@ def discover_polystrata_lib_dirs(
                                 if s not in result:
                                     result.append(s)
             break
-    if system == "Windows" and backend in (None, "cuda"):
+    if system in ("Windows", "Linux") and backend in (None, "cuda"):
         inst_root = Path(installation["working_directory"])
-        for dll_dir in _discover_windows_venv_cuda_lib_dirs(installation, inst_root):
-            if dll_dir not in result:
-                result.append(dll_dir)
+        for lib_dir in _discover_venv_cuda_lib_dirs(installation, inst_root, system=system):
+            if lib_dir not in result:
+                result.append(lib_dir)
     return result

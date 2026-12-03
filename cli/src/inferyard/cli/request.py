@@ -227,6 +227,7 @@ def build_request(
     preserve_links = (
         community
         or args.command == "model acquire"
+        or args.command == "model acquire-polystrata"
         or args.command == "engine acquire"
         or args.command == "engine prepare"
         or args.command == "engine prepare-polystrata"

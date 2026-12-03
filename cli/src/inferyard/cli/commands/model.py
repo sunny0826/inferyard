@@ -75,3 +75,42 @@ def add_commands(commands):
         default="auto",
         help="model format to resolve (default: auto)",
     )
+    acquire_ps = actions.add_parser(
+        "acquire-polystrata",
+        help="acquire a PolyStrata model (e.g. Strata Pack) using an installed PolyStrata engine",
+    )
+    acquire_ps.set_defaults(command="model acquire-polystrata")
+    acquire_ps.add_argument("--installation", type=Path, required=True)
+    acquire_ps.add_argument("--family", required=True)
+    acquire_ps.add_argument("--model", dest="polystrata_model", required=True)
+    acquire_ps.add_argument("--data-dir", dest="data_dir", type=Path)
+    acquire_ps.add_argument("--context", dest="context_size", type=int)
+    acquire_ps.add_argument(
+        "--backend",
+        dest="polystrata_backend",
+        choices=("auto", "cuda", "hip", "metal"),
+    )
+    acquire_ps.add_argument(
+        "--model-source",
+        dest="polystrata_model_source",
+        choices=("auto", "huggingface", "modelscope"),
+    )
+    acquire_ps.add_argument("--gguf-path", dest="gguf_path", type=Path)
+    acquire_ps.add_argument(
+        "--proxy-origin",
+        dest="proxy_origin",
+        help="explicit http(s) proxy origin (scheme://host[:port])",
+    )
+    acquire_ps.add_argument(
+        "--progress-stream",
+        dest="progress_stream",
+        action="store_true",
+        help="emit single-line JSON transfer progress events on stderr",
+    )
+    acquire_ps.add_argument(
+        "--timeout-seconds",
+        dest="model_timeout_seconds",
+        type=float,
+        default=3600,
+        help="positive finite timeout in seconds (default: 3600)",
+    )
