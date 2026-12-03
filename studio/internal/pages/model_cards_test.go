@@ -56,14 +56,19 @@ func TestModelCardsRenderMetadataAndHomepageActions(t *testing.T) {
 	click(t, tt, dirTrigger)
 	tt.Frame()
 
-	// Installed catalog model card renders both Hugging Face and ModelScope links
+	// Installed catalog model card renders compact Hugging Face and ModelScope icon links
 	installedHF := l10n.TRf("models.card.homepage_source_label", "source", "Hugging Face", "name", "Qwen3-4B-Q4_K_M.gguf")
 	installedMS := l10n.TRf("models.card.homepage_source_label", "source", "ModelScope", "name", "Qwen3-4B-Q4_K_M.gguf")
-	if _, found := tt.AccessByRole(ui.RoleButton, installedHF); !found {
+	hfNode, found := tt.AccessByRole(ui.RoleButton, installedHF)
+	if !found {
 		t.Fatalf("expected installed model Hugging Face button %q", installedHF)
 	}
-	if _, found := tt.AccessByRole(ui.RoleButton, installedMS); !found {
+	msNode, found := tt.AccessByRole(ui.RoleButton, installedMS)
+	if !found {
 		t.Fatalf("expected installed model ModelScope button %q", installedMS)
+	}
+	if hfNode.Bounds.W > 36 || msNode.Bounds.W > 36 {
+		t.Fatalf("expected compact icon homepage buttons (<=36px each), got HF=%.1f MS=%.1f", hfNode.Bounds.W, msNode.Bounds.W)
 	}
 
 	// Catalog model homepage clicks (use search to bring Qwen3-4B onto page 1 deterministically)

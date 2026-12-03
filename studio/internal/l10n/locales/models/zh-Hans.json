@@ -119,7 +119,6 @@
   "models.card.copy_path": "复制路径",
   "models.card.copy_path_label": "复制模型路径 · {name}",
   "models.card.dir_popover_label": "目录与路径 · {name}",
-  "models.card.homepage": "模型主页",
   "models.card.homepage_label": "打开模型主页 · {name}",
   "models.card.homepage_source_label": "打开 {source} · {name}",
   "models.card.local_badge_dir": "本地资产 · {dir}",

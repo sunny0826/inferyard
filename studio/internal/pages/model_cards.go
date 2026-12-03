@@ -111,46 +111,44 @@ func (s *viewState) modelCardHomepageButtons(c *ui.Context, title string, links 
 		return
 	}
 	t := tokens(c)
-	ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-		for _, link := range links {
-			s.modelCardHomepageButton(c, title, link.URL, link.SourceLabel)
+	groupBg := t.Color.Surface.Alpha(0.75)
+	if c.Theme().Dark {
+		groupBg = t.Color.Canvas.Alpha(0.55)
+	}
+	studioTooltipGroup(c, ui.Row(c).Shrink(0).Height(28).AlignItems(ui.Center).
+		Radius(t.Radius.Control).Background(groupBg).Border(1, t.Color.BorderSubtle), func() {
+		for i, link := range links {
+			if i > 0 {
+				ui.Box(c).Width(1).Height(14).Background(t.Color.BorderSubtle).Shrink(0)
+			}
+			s.modelCardHomepageIconButton(c, title, link.URL, link.SourceLabel)
 		}
 	})
 }
 
-func (s *viewState) modelCardHomepageButton(c *ui.Context, title, repoURL, sourceLabel string) {
+func (s *viewState) modelCardHomepageIconButton(c *ui.Context, title, repoURL, sourceLabel string) {
 	if repoURL == "" {
 		return
 	}
 	t := tokens(c)
-	text := tr(c, "models.card.homepage")
 	label := trf(c, "models.card.homepage_label", "name", title)
 	if sourceLabel != "" {
-		text = sourceLabel
 		label = trf(c, "models.card.homepage_source_label", "source", sourceLabel, "name", title)
 	}
 	tip := label + "\n" + repoURL
-	btn := ui.Row(c.Key("homepage-"+sourceLabel+"-"+repoURL)).Shrink(0).MinHeight(28).AlignItems(ui.Center).Gap(t.Density.Tight).
-		Padding(0, t.Density.Row).Radius(t.Radius.Control).
+	btn := ui.Box(c.Key("homepage-"+sourceLabel+"-"+repoURL)).Size(30, 26).Shrink(0).
+		AlignItems(ui.Center).Justify(ui.Center).
+		Radius(max(t.Radius.SM, t.Radius.Control-1)).
 		Role(ui.RoleButton).Focusable().
 		Label(label)
-	fg := t.Color.Accent
-	hovered := btn.Hovered()
 	switch {
 	case btn.Pressed():
-		btn.Background(t.Color.AccentSubtleBg).Border(1, t.Color.Accent.Alpha(0.45))
-	case hovered:
-		btn.Background(t.Color.AccentSubtleBg).Border(1, t.Color.Accent.Alpha(0.35))
-	default:
-		btn.Background(t.Color.AccentSubtleBg.Alpha(0.45)).Border(1, t.Color.Accent.Alpha(0.18))
+		btn.Background(t.Color.AccentSubtleBg)
+	case btn.Hovered():
+		btn.Background(t.Color.AccentSubtleBg.Alpha(0.7))
 	}
 	btn.Children(func() {
-		renderModelSourceLogo(c, repoURL, sourceLabel, 15, fg)
-		ui.Text(c, text).FontSize(t.Type.Caption).Bold().TextColor(fg).SingleLine()
-		arrow := components.Icon(c, remixicon.ArrowUpRight).Size(13, 13).TextColor(fg)
-		if hovered && !c.Preferences().ReduceMotion {
-			arrow.Translate(1.5, -1.5)
-		}
+		renderModelSourceLogo(c, repoURL, sourceLabel, 15, t.Color.FgSecondary)
 	})
 	studioTooltipVisual(c, btn, tip)
 	if btn.Clicked() {
