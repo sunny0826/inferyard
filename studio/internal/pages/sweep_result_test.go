@@ -98,6 +98,22 @@ func TestSweepResultHardwareMetricsAndFormatting(t *testing.T) {
 			t.Fatalf("hardware summary %q missing %q", hw, want)
 		}
 	}
+	// Engine version suffix already embedded in engine display name must not duplicate.
+	if got := formatSweepEngineVersion("llama-cpp · prism-b10743-adfffbe-cuda", "prism-b10743-adfffbe"); got != "llama-cpp · prism-b10743-adfffbe-cuda" {
+		t.Fatalf("formatSweepEngineVersion duplicated embedded version: %q", got)
+	}
+	if got := formatSweepEngineVersion("mlx-lm", "0.26.3"); got != "mlx-lm 0.26.3" {
+		t.Fatalf("formatSweepEngineVersion = %q, want mlx-lm 0.26.3", got)
+	}
+	comboHW := rec.Hardware
+	comboHW.EngineVersion = ""
+	comboHW.EngineVersions = map[string]string{"llama-cpp · prism-b10743-adfffbe-cuda": "prism-b10743-adfffbe"}
+	if got := sweepHardwareSummaryFor(l10n.LanguageZhHans, comboHW); strings.Count(got, "prism-b10743-adfffbe") != 1 {
+		t.Fatalf("sweepHardwareSummaryFor duplicated version: %q", got)
+	}
+	if got := sweepMachineHardwareSummaryFor(l10n.LanguageZhHans, comboHW); strings.Contains(got, "prism-b10743") {
+		t.Fatalf("sweepMachineHardwareSummaryFor should keep machine hardware concise without EngineVersions noise: %q", got)
+	}
 	if got := formatSweepPassRate(rec.Items[0].Metrics); got != "90.0% (108/120)" {
 		t.Fatalf("pass rate = %q", got)
 	}
@@ -241,12 +257,6 @@ func TestSweepResultNavigationTableAndReadOnlyOfflineAccess(t *testing.T) {
 	running.State = core.SweepStateRunning
 	s.sweeps = []core.SweepRecord{running, interrupted, rec}
 
-	// Table columns include one column per tuned axis plus status and metrics.
-	cols := sweepTableColumns(rec)
-	if len(cols) != len(rec.Axes)+5 {
-		t.Fatalf("columns count = %d, want %d", len(cols), len(rec.Axes)+5)
-	}
-
 	// Open report from sweep clears compareOpen, and back returns to the sweep result.
 	s.nodes.compareOpen = true
 	s.openSweep(rec.ID)
@@ -286,15 +296,8 @@ func TestSweepViewsSupportResponsiveColumnsAndLiveLocaleSwitch(t *testing.T) {
 	s.sweeps = []core.SweepRecord{rec}
 	s.openSweep(rec.ID)
 
-	// Flexible axis columns leave Width == 0 with positive MinWidth so metric columns never clip.
-	cols := sweepTableColumns(rec)
-	for i := 1; i <= len(rec.Axes); i++ {
-		if cols[i].Width != 0 || cols[i].MinWidth <= 0 {
-			t.Fatalf("axis column %d should be flexible (Width=0, MinWidth>0), got %+v", i, cols[i])
-		}
-	}
-
-	// Single Tester switches live between English and Simplified Chinese without rebuilding state.
+	// Single Tester switches live between English and Simplified Chinese without rebuilding state,
+	// keeping every table column inside the viewport width and switching cleanly to compact cards when narrow.
 	ttRes := ui.NewTester(func(c *ui.Context) { s.sweepResultView(c) }, 1024, 960)
 	for _, loc := range []string{l10n.LanguageEn, l10n.LanguageZhHans} {
 		ttRes.SetLocale(loc)
@@ -302,6 +305,34 @@ func TestSweepViewsSupportResponsiveColumnsAndLiveLocaleSwitch(t *testing.T) {
 		if !ttRes.HasText(l10n.T(loc, "sweep.kpi.progress")) || !ttRes.HasText(l10n.T(loc, "sweep.table.col.peak_memory")) {
 			t.Fatalf("locale %s result view missing localized KPI or peak memory table header", loc)
 		}
+		wantThinking := l10n.Tf(loc, "dashboard.exec.thinking_badge", "state", l10n.T(loc, "dashboard.exec.thinking_none"))
+		if !ttRes.HasText(wantThinking) {
+			t.Fatalf("locale %s result view missing localized thinking badge %q: %v", loc, wantThinking, ttRes.Texts())
+		}
+		memHdr, ok := ttRes.Find(l10n.T(loc, "sweep.table.col.peak_memory"))
+		if !ok || memHdr.X+memHdr.W > 1024 {
+			t.Fatalf("locale %s peak memory header clipped outside viewport: ok=%v rect=%+v", loc, ok, memHdr)
+		}
+	}
+	ttNarrow := ui.NewTester(func(c *ui.Context) { s.sweepResultView(c) }, 640, 960)
+	ttNarrow.Frame()
+	if ttNarrow.HasText(l10n.TR("sweep.table.col.config")) {
+		t.Fatal("expected narrow 640px sweep table to switch to compact mode without wide header row")
+	}
+	if !ttNarrow.HasText("90.0%") || !ttNarrow.HasText("42.50 tok/s") || !ttNarrow.HasText("6.00 GiB") {
+		t.Fatalf("compact sweep row dropped metrics: %v", ttNarrow.Texts())
+	}
+
+	// Row click expands inline detail and toggle button collapses it cleanly without clipping.
+	click(t, ttRes, "#1")
+	ttRes.Frame()
+	if s.sweepResultUI().table.selectedKey != 0 {
+		t.Fatalf("expected #1 selected, got %v", s.sweepResultUI().table.selectedKey)
+	}
+	click(t, ttRes, l10n.Tf(l10n.LanguageZhHans, "sweep.action.collapse_row", "index", 1))
+	ttRes.Frame()
+	if s.sweepResultUI().table.selectedKey != nil {
+		t.Fatalf("expected collapse toggle to clear selection, got %v", s.sweepResultUI().table.selectedKey)
 	}
 
 	ttCfg := ui.NewTester(func(c *ui.Context) {
@@ -336,5 +367,134 @@ func TestSweepViewsSupportResponsiveColumnsAndLiveLocaleSwitch(t *testing.T) {
 	}
 	if !ttFocus.Focused(l10n.TR("sweep.preset.name_label")) {
 		t.Fatal("focusSweepItem(..., true) did not focus preset name input")
+	}
+
+	// Recommendation card startup command starts collapsed to a single line and toggles open/closed cleanly.
+	if s.sweepResultUI().recommendCmdExpanded {
+		t.Fatal("expected recommendation startup command collapsed by default")
+	}
+	click(t, ttFocus, l10n.TR("sweep.action.show_command"))
+	ttFocus.Frame()
+	if !s.sweepResultUI().recommendCmdExpanded {
+		t.Fatal("expected recommendation startup command expanded after clicking show_command")
+	}
+	click(t, ttFocus, l10n.TR("sweep.action.hide_command"))
+	ttFocus.Frame()
+	if s.sweepResultUI().recommendCmdExpanded {
+		t.Fatal("expected recommendation startup command collapsed after clicking hide_command")
+	}
+}
+
+func TestSweepResultReviewRegressions(t *testing.T) {
+	// 1. Clicking directly on a truncated model name inside a combo row must still select/expand the row.
+	s := sweepLauncherState()
+	longModel := "Qwen3-8B-Awq-Compatible-Very-Long-Instruct-Checkpoint-Name-Q4_K_M.gguf"
+	longEng := "llama-cpp · prism-b10743-adfffbe-cuda"
+	comboRec := core.SweepRecord{
+		SchemaVersion: 1, ID: "reviewcombo0001", NodeID: core.LocalNodeID, State: core.SweepStateCompleted,
+		Bundle: core.SweepBundle, ReasoningMode: core.ReasoningModeOff, SpeedFloorTPS: 25,
+		Mode:  core.SweepModeCombo,
+		Combo: &core.SweepCombo{Engines: []string{longEng}, Models: []string{"Lfm2-8B-A1B", longModel}, Promoted: []int{0, 1}, PromotedAt: "2026-12-03T10:00:00Z"},
+		Items: []core.SweepItem{
+			{SweepPlanItem: core.SweepPlanItem{Index: 0, Request: core.StandaloneStartRequest{Engine: longEng, Model: "Lfm2-8B-A1B"}, Status: core.SweepItemDone}, Round: 1, ReportPath: "/ws/rep-0"},
+			{SweepPlanItem: core.SweepPlanItem{Index: 1, Request: core.StandaloneStartRequest{Engine: longEng, Model: longModel}, Status: core.SweepItemDone}, Round: 1, ReportPath: "/ws/rep-1"},
+		},
+	}
+	winIdx := 0
+	comboRec.Recommendation = &core.SweepRecommendation{Index: &winIdx, Reason: core.SweepReasonOnlyQualified}
+	s.sweeps = []core.SweepRecord{comboRec}
+	s.openSweep(comboRec.ID)
+	ttCombo := ui.NewTester(func(c *ui.Context) { s.sweepResultView(c) }, 920, 900)
+	ttCombo.Frame()
+	ttCombo.Frame()
+	mdlRect, ok := ttCombo.Find(longModel)
+	if !ok {
+		t.Fatalf("missing long model text in combo row")
+	}
+	ttCombo.ClickAt(mdlRect.X+mdlRect.W/2, mdlRect.Y+mdlRect.H/2)
+	ttCombo.Frame()
+	if s.sweepResultUI().table.selectedKey != 1 {
+		t.Fatalf("clicking truncated model name did not expand row #2: selectedKey=%v", s.sweepResultUI().table.selectedKey)
+	}
+
+	// 2. Wide table exposes table/column-header/row semantics, toggle expanded state, and Up/Down/End/Home navigation.
+	if _, ok := ttCombo.AccessByRole(ui.RoleTable, l10n.TR("sweep.combo.round1_title")); !ok {
+		t.Fatal("wide sweep table missing RoleTable")
+	}
+	if _, ok := ttCombo.AccessByRole(ui.RoleColumnHeader, l10n.TR("sweep.table.col.peak_memory")); !ok {
+		t.Fatal("wide sweep table missing RoleColumnHeader")
+	}
+	if _, ok := ttCombo.AccessByRole(ui.RoleRow, "#2"); !ok {
+		t.Fatal("wide sweep table missing RoleRow for #2")
+	}
+	collapseBtn, ok := ttCombo.AccessByRole(ui.RoleButton, l10n.Tf(l10n.LanguageZhHans, "sweep.action.collapse_row", "index", 2))
+	if !ok || !collapseBtn.Expanded {
+		t.Fatalf("expanded row toggle missing Expanded state: ok=%v info=%+v", ok, collapseBtn)
+	}
+	ttCombo.Key(0, ui.KeyUp)
+	ttCombo.Frame()
+	if s.sweepResultUI().table.selectedKey != 0 {
+		t.Fatalf("KeyUp did not move selection to row #1: selectedKey=%v", s.sweepResultUI().table.selectedKey)
+	}
+	ttCombo.Key(0, ui.KeyDown)
+	ttCombo.Frame()
+	if s.sweepResultUI().table.selectedKey != 1 {
+		t.Fatalf("KeyDown did not advance selection to row #2: selectedKey=%v", s.sweepResultUI().table.selectedKey)
+	}
+	ttCombo.Key(0, ui.KeyHome)
+	ttCombo.Frame()
+	if s.sweepResultUI().table.selectedKey != 0 {
+		t.Fatalf("KeyHome did not return selection to row #1: selectedKey=%v", s.sweepResultUI().table.selectedKey)
+	}
+	ttCombo.Key(0, ui.KeyEnd)
+	ttCombo.Frame()
+	if s.sweepResultUI().table.selectedKey != 1 {
+		t.Fatalf("KeyEnd did not jump selection to last row: selectedKey=%v", s.sweepResultUI().table.selectedKey)
+	}
+
+	// 3. Completed all-failed batch with real completeSweep non-nil Recommendation (Index == nil) auto-expands error detail.
+	failState := sweepLauncherState()
+	failRec := sweepResultFixture()
+	failRec.ID = "allfailed000001"
+	failRec.Items = []core.SweepItem{failRec.Items[2]}
+	failRec.Items[0].Index = 0
+	failRec.Recommendation = &core.SweepRecommendation{}
+	failState.sweeps = []core.SweepRecord{failRec}
+	failState.openSweep(failRec.ID)
+	ttFail := ui.NewTester(func(c *ui.Context) { failState.sweepResultView(c) }, 1080, 900)
+	ttFail.Frame()
+	if !ttFail.HasText("OOM") {
+		t.Fatalf("completed all-failed batch with non-nil Recommendation did not auto-expand error detail: %v", ttFail.Texts())
+	}
+
+	// 4. Compact mode displays the active speed metric label in the section header.
+	runRec := sweepResultFixture()
+	runRec.ID = "compactmetric01"
+	runRec.State = core.SweepStateRunning
+	runRec.Recommendation = nil
+	failState.sweeps = []core.SweepRecord{runRec}
+	failState.openSweep(runRec.ID)
+	ttCompact := ui.NewTester(func(c *ui.Context) { failState.sweepResultView(c) }, 640, 900)
+	ttCompact.Frame()
+	wantSpeedCol := sweepSpeedTitleFor(nil, core.SweepDisplayMetric(runRec))
+	if !ttCompact.HasText(wantSpeedCol) {
+		t.Fatalf("compact mode missing speed metric label %q: %v", wantSpeedCol, ttCompact.Texts())
+	}
+
+	// 5. Single-engine Tune Parameters batch omits duplicate EngineVersion when Base.Engine already embeds it.
+	singleRec := sweepResultFixture()
+	singleRec.ID = "singleengver001"
+	singleRec.Base.Engine = longEng
+	singleRec.Hardware.EngineVersion = "prism-b10743-adfffbe"
+	if got := sweepMachineHardwareSummaryForRecord(l10n.LanguageZhHans, singleRec); strings.Contains(got, "prism-b10743-adfffbe") {
+		t.Fatalf("single-engine summary duplicated embedded EngineVersion: %q", got)
+	}
+	failState.sweeps = []core.SweepRecord{singleRec}
+	failState.openSweep(singleRec.ID)
+	ttSingle := ui.NewTester(func(c *ui.Context) { failState.sweepResultView(c) }, 1080, 900)
+	ttSingle.Frame()
+	wantRedundant := l10n.Tf(l10n.LanguageZhHans, "sweep.hw.engine_version", "version", "prism-b10743-adfffbe")
+	if ttSingle.HasText(wantRedundant) {
+		t.Fatalf("single-engine header still rendered redundant engine version %q", wantRedundant)
 	}
 }
