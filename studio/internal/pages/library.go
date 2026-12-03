@@ -38,9 +38,6 @@ func (s *viewState) libraryView(c *ui.Context) {
 		collapseReveal(c, "library-remote-offline-"+nodeID, isRemote && !node.Online, 0, func() {
 			s.libraryRemoteOfflineStrip(c, node)
 		})
-		if !isRemote {
-			s.downloadTaskGuide(c)
-		}
 		s.renderActiveDownloadsCard(c)
 		s.libraryTabBar(c, reg)
 
@@ -158,7 +155,7 @@ func (s *viewState) libraryTabBar(c *ui.Context, reg core.Registry) {
 
 func (s *viewState) libraryModelsTab(c *ui.Context, isRemote bool, node core.NodeSnapshot, reg core.Registry, pending *pendingAssetDelete) {
 	t := tokens(c)
-	applyMaterial(c, ui.Column(c.Key("library-installed-models")).MinWidth(0).FillWidth().Gap(t.Density.CardGap).Padding(t.Card.Padding), materialCard).Children(func() {
+	ui.Column(c.Key("library-installed-models")).MinWidth(0).FillWidth().Gap(t.Density.CardGap).Children(func() {
 		studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
 			heading(c, tr(c, "models.section.installed_models"), 2)
 			ui.Box(c).Grow(1)
@@ -201,7 +198,7 @@ func (s *viewState) libraryModelsTab(c *ui.Context, isRemote bool, node core.Nod
 		}
 		cols := modelCardGridColumns(c, len(filtered))
 		pageItems, _, totalPages := paginateModelSlice(filtered, &s.modelLibrary.installedPage, modelCardPageSize(cols))
-		ui.Grid(c.Key("library-installed-models-grid")).FillWidth().Columns(cols).Gap(t.Density.Row).Children(func() {
+		ui.Grid(c.Key("library-installed-models-grid")).FillWidth().Columns(cols).Gap(t.Density.CardGap).Children(func() {
 			if isRemote {
 				assets := nodeAssetScan(node)
 				for _, m := range pageItems {
@@ -225,11 +222,11 @@ func (s *viewState) libraryModelsTab(c *ui.Context, isRemote bool, node core.Nod
 
 func (s *viewState) libraryEnginesTab(c *ui.Context, isRemote bool, node core.NodeSnapshot, reg core.Registry, pending *pendingAssetDelete, wizardOpen *bool) {
 	t := tokens(c)
-	applyMaterial(c, ui.Column(c.Key("library-installed-engines")).MinWidth(0).FillWidth().Gap(t.Density.CardGap).Padding(t.Card.Padding), materialCard).Children(func() {
-		studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
+	ui.Column(c.Key("library-installed-engines")).MinWidth(0).FillWidth().Gap(t.Density.Row).Children(func() {
+		studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Padding(0, 2), func() {
 			heading(c, tr(c, "models.section.installed_engines"), 2)
 			if !isRemote && len(reg.Engines) > 0 {
-				ui.Text(c, s.engineFit()).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
+				ui.Text(c, s.engineFit()).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgTertiary)
 			}
 			ui.Box(c).Grow(1)
 			s.renderEngineUpdateCheckButton(c)
@@ -242,7 +239,7 @@ func (s *viewState) libraryEnginesTab(c *ui.Context, isRemote bool, node core.No
 			}
 		})
 		collapseReveal(c, "library-local-engine-wizard", !isRemote && *wizardOpen, 0, func() {
-			applyMaterial(c, ui.Column(c).FillWidth().Gap(t.Density.CardGap).Padding(t.Card.Padding), materialInset).Children(func() {
+			applyMaterial(c, ui.Column(c).FillWidth().Gap(t.Density.CardGap).Padding(t.Card.PaddingY, t.Card.PaddingX), materialCard).Children(func() {
 				studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
 					ui.Row(c).Grow(1).MinWidth(0).Children(func() {
 						heading(c, tr(c, "models.wizard.card_title"), 3)
@@ -267,23 +264,22 @@ func (s *viewState) libraryEnginesTab(c *ui.Context, isRemote bool, node core.No
 				Surface: emptySunken,
 				Action:  action,
 			})
-			return
+		} else {
+			applyMaterial(c, ui.Column(c).MinWidth(0).FillWidth().Padding(4, t.Card.PaddingX).Gap(0), materialCard).Children(func() {
+				for i, engine := range reg.Engines {
+					if i > 0 {
+						cardDivider(c)
+					}
+					eng := engine
+					c.Key(eng.Name)
+					if isRemote {
+						s.installedRemoteEngineRow(c, node, eng, pending)
+					} else {
+						s.installedEngineRow(c, eng, pending)
+					}
+				}
+			})
 		}
-		ui.Column(c).FillWidth().Children(func() {
-			ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
-			for i, engine := range reg.Engines {
-				if i > 0 {
-					ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
-				}
-				eng := engine
-				c.Key(eng.Name)
-				if isRemote {
-					s.installedRemoteEngineRow(c, node, eng, pending)
-				} else {
-					s.installedEngineRow(c, eng, pending)
-				}
-			}
-		})
 	})
 
 	if isRemote {

@@ -25,7 +25,7 @@ func modelCardGridColumns(c *ui.Context, count int) int {
 }
 
 func modelCardInnerRadius(t designTokens) float32 {
-	return max(t.Radius.SM, t.Radius.Floating-4)
+	return t.Radius.Inset
 }
 
 func modelCardShell(c *ui.Context, key string, selected bool, body func()) {
@@ -34,51 +34,40 @@ func modelCardShell(c *ui.Context, key string, selected bool, body func()) {
 
 func modelCardShellLabeled(c *ui.Context, key, ariaLabel string, selected bool, body func()) {
 	t := tokens(c)
+	rad := t.Radius.Surface
 	cardBox := ui.Column(c.Key(key)).FillWidth().MinWidth(0).Gap(t.Density.CardGap).
-		Padding(14, 16).Radius(t.Radius.Floating)
+		Padding(t.Card.PaddingY, t.Card.PaddingX).Radius(rad)
 	if ariaLabel != "" {
 		cardBox.Role(ui.RoleGroup).Label(ariaLabel)
 	}
-	bg := t.Color.Sunken
-	border := t.Color.BorderSubtle
-	if c.Preferences().HighContrast {
-		border = t.Color.BorderDefault
-	}
+	bg := t.Color.Surface
+	border := t.Color.BorderDefault
+	elev := t.Elevation.XS
 	if selected {
-		bg = t.Color.Surface
 		if c.Theme().Dark {
 			bg = t.Color.Elevated
 		}
 		border = t.Color.Accent
-		applyShadow(cardBox, t.Elevation.XS)
-		accent := t.Color.Accent
-		rad := t.Radius.Floating
-		cardBox.DrawOver(func(p *ui.Painter, r ui.Rect) {
-			inset := ui.Rect{X: r.X + 0.75, Y: r.Y + 0.75, W: max(0, r.W-1.5), H: max(0, r.H-1.5)}
-			p.Stroke(inset, accent, max(0, rad-0.75), 1.5)
-		})
+		applyAccentBorderOverlay(cardBox, t.Color.Accent, rad)
 	} else if cardBox.Hovered() {
-		// Keep clear contrast against the inner Surface spec strip on hover.
 		if c.Theme().Dark {
-			bg = t.Color.Sunken.Mix(t.Color.Elevated, 0.25)
-		} else {
-			bg = t.Color.Sunken.Mix(t.Color.Surface, 0.16)
+			bg = t.Color.Elevated
 		}
 		border = t.Color.BorderStrong
-		applyShadow(cardBox, t.Elevation.XS)
+		elev = t.Elevation.MD
 	}
-	cardBox.Background(bg).Border(1, border).Children(body)
+	cardBox.Background(bg)
+	if !selected {
+		cardBox.Border(1, border)
+	}
+	applyShadow(cardBox, elev)
+	cardBox.Children(body)
 }
 
 func modelCardSpecStrip(c *ui.Context, cols int, body func()) {
 	t := tokens(c)
-	bg := t.Color.Surface
-	if c.Theme().Dark {
-		bg = t.Color.Canvas.Alpha(0.55)
-	}
-	ui.Box(c).FillWidth().Padding(9, 12).Radius(modelCardInnerRadius(t)).
-		Background(bg).Border(1, t.Color.BorderSubtle.Alpha(0.85)).Children(func() {
-		ui.Grid(c).FillWidth().Columns(cols).Gap(t.Density.Row).Children(body)
+	cardInsetWell(c, ui.Box(c).FillWidth().Padding(10, 14)).Children(func() {
+		ui.Grid(c).FillWidth().Columns(cols).Gap(t.Density.Stack).Children(body)
 	})
 }
 
@@ -109,10 +98,8 @@ func modelCardLocalSourcePill(c *ui.Context, fullPath string) {
 	if dir := localModelParentDirName(fullPath); dir != "" {
 		label = trf(c, "models.card.local_badge_dir", "dir", dir)
 	}
-	ui.Row(c).MinHeight(28).AlignItems(ui.Center).Gap(t.Density.Tight).
-		Padding(0, t.Density.Row).Radius(t.Radius.Control).
-		Background(t.Color.Surface.Alpha(0.75)).Border(1, t.Color.BorderSubtle).Children(func() {
-		components.Icon(c, remixicon.HardDrive).Size(14, 14).Shrink(0).TextColor(t.Color.FgSecondary)
+	ui.Row(c).MinHeight(t.Control.SM).AlignItems(ui.Center).Gap(t.Density.Tight + 2).Children(func() {
+		components.Icon(c, remixicon.HardDrive).Size(13, 13).Shrink(0).TextColor(t.Color.FgTertiary)
 		ui.Text(c, label).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).SingleLine()
 	})
 }
@@ -122,16 +109,8 @@ func (s *viewState) modelCardHomepageButtons(c *ui.Context, title string, links 
 		return
 	}
 	t := tokens(c)
-	groupBg := t.Color.Surface.Alpha(0.75)
-	if c.Theme().Dark {
-		groupBg = t.Color.Canvas.Alpha(0.55)
-	}
-	studioTooltipGroup(c, ui.Row(c).Shrink(0).Height(28).AlignItems(ui.Center).
-		Radius(t.Radius.Control).Background(groupBg).Border(1, t.Color.BorderSubtle), func() {
-		for i, link := range links {
-			if i > 0 {
-				ui.Box(c).Width(1).Height(14).Background(t.Color.BorderSubtle).Shrink(0)
-			}
+	studioTooltipGroup(c, ui.Row(c).Shrink(0).Height(t.Control.SM).AlignItems(ui.Center).Gap(t.Density.Tight), func() {
+		for _, link := range links {
 			s.modelCardHomepageIconButton(c, title, link.URL, link.SourceLabel)
 		}
 	})
@@ -147,16 +126,16 @@ func (s *viewState) modelCardHomepageIconButton(c *ui.Context, title, repoURL, s
 		label = trf(c, "models.card.homepage_source_label", "source", sourceLabel, "name", title)
 	}
 	tip := label + "\n" + repoURL
-	btn := ui.Box(c.Key("homepage-"+sourceLabel+"-"+repoURL)).Size(30, 26).Shrink(0).
+	btn := ui.Box(c.Key("homepage-"+sourceLabel+"-"+repoURL)).Size(t.Control.SM, t.Control.SM).Shrink(0).
 		AlignItems(ui.Center).Justify(ui.Center).
-		Radius(max(t.Radius.SM, t.Radius.Control-1)).
+		Radius(t.Radius.SM).
 		Role(ui.RoleButton).Focusable().
 		Label(label)
 	switch {
 	case btn.Pressed():
-		btn.Background(t.Color.AccentSubtleBg)
+		btn.Background(t.Color.SurfacePressed)
 	case btn.Hovered():
-		btn.Background(t.Color.AccentSubtleBg.Alpha(0.7))
+		btn.Background(t.Color.SurfaceHover)
 	}
 	btn.Children(func() {
 		renderModelSourceLogo(c, repoURL, sourceLabel, 15, t.Color.FgSecondary)
@@ -230,40 +209,57 @@ func (s *viewState) installedModelCard(c *ui.Context, m core.ModelAsset, pending
 		summaryText = catalogMatch.Summary
 	}
 
+	sizeVal := ""
+	if m.SizeBytes != nil && *m.SizeBytes > 0 {
+		sizeVal = compactAssetBytes(*m.SizeBytes)
+	}
+	archVal := formatModelBrandArch(m.Architecture)
+	if archVal == "" && catalogMatch != nil {
+		archVal = formatModelBrandArch(catalogMatch.Architecture)
+	}
+	ctxVal := ""
+	if m.ContextLength != nil && *m.ContextLength > 0 {
+		ctxVal = starterContextShort(*m.ContextLength)
+	} else if catalogMatch != nil && catalogMatch.RecommendedContext > 0 {
+		ctxVal = starterContextShort(catalogMatch.RecommendedContext)
+	}
+
 	modelCardShellLabeled(c, "installed-model-card-"+m.Name, titleText, selected, func() {
-		// Slot 1: fixed-height header
-		ui.Row(c).FillWidth().MinHeight(46).AlignItems(ui.Start).Gap(t.Density.Row).Children(func() {
-			modelIconBox(c, titleText+" "+s.modelIconHint(m.Name), 40, iconR)
-			ui.Column(c).Grow(1).MinWidth(0).Gap(t.Density.Tight).Transition(sizeHeightTransition(c)).Children(func() {
-				titleEl := ui.Text(c, titleText).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine().TruncateMiddle()
-				studioTooltipIfTruncated(c, titleEl, titleText, titleText, t.Type.Body, true)
-				ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+		// Tier 1: Identity + quiet inline spec row + right-aligned file size anchor
+		ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(t.Density.Row).Children(func() {
+			modelIconBox(c, titleText+" "+s.modelIconHint(m.Name), 36, iconR)
+			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Transition(sizeHeightTransition(c)).Children(func() {
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
+					titleEl := ui.Text(c, titleText).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
+					studioTooltipIfTruncated(c, titleEl, titleText, titleText, t.Type.Body, true)
+					s.renderModelStandaloneBadge(c, m)
+				})
+				ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(5).Children(func() {
 					if m.Format != "" {
 						inlineBadge(c, core.ModelFormatLabel(m.Format), stateNeutral, badgeOptions{Style: badgeOutline, Size: sizeSM})
 					}
-					if params != "" {
-						inlineBadge(c, params, stateNeutral, badgeOptions{Style: badgeSoft, Size: sizeSM})
+					for i, spec := range nonEmptyStrings(params, quant, archVal, ctxVal) {
+						if i > 0 {
+							ui.Text(c, "·").FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary).SingleLine()
+						}
+						ui.Text(c, spec).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
 					}
-					if quant != "" {
-						inlineBadge(c, quant, stateNeutral, badgeOptions{Style: badgeSoft, Size: sizeSM})
-					}
-					s.renderModelStandaloneBadge(c, m)
 				})
 			})
-			studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(4), func() {
-				s.renderModelStandalonePrimaryAction(c, m)
-				modelTaskAction(c, s, m)
-				s.modelDeleteActionButton(c, m, pending)
-			})
+			if sizeVal != "" {
+				ui.Text(c, sizeVal).FontWeight(600).FontSize(t.Type.Caption).FontFeatures("tnum").
+					TextColor(t.Color.FgPrimary).Shrink(0).Padding(2, 0, 0, 0).SingleLine()
+			}
 		})
 
-		// Slot 2: fixed single-line summary slot
+		// Tier 2: Fixed single-line summary + measured benchmark proof (quiet when unmeasured)
 		modelCardSummarySlot(c, summaryText, summaryWarn)
 
-		// Slot 3: fixed-height benchmark evidence slot (consistent across all installed cards)
-		ui.Row(c).FillWidth().Height(24).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-			s.renderModelEvidenceInline(c, m)
-		})
+		if _, hasEvidence := s.modelEvidenceFor(m.Name); hasEvidence {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+				s.renderModelEvidenceInline(c, m)
+			})
+		}
 		standaloneSub := s.prepareModelStandaloneSubrow(m)
 		collapseReveal(c, "installed-model-standalone-subrow-"+m.Name, standaloneSub.visible(), 0, func() {
 			s.renderModelStandaloneSubrow(c, m, standaloneSub)
@@ -271,42 +267,35 @@ func (s *viewState) installedModelCard(c *ui.Context, m core.ModelAsset, pending
 
 		ui.Spacer(c)
 
-		// Slot 4: aligned 3-column spec strip
-		sizeVal := "—"
-		if m.SizeBytes != nil && *m.SizeBytes > 0 {
-			sizeVal = compactAssetBytes(*m.SizeBytes)
-		}
-		archVal := formatModelBrandArch(m.Architecture)
-		if archVal == "" && catalogMatch != nil {
-			archVal = formatModelBrandArch(catalogMatch.Architecture)
-		}
-		if archVal == "" {
-			archVal = "—"
-		}
-		ctxVal := "—"
-		if m.ContextLength != nil && *m.ContextLength > 0 {
-			ctxVal = starterContextShort(*m.ContextLength)
-		} else if catalogMatch != nil && catalogMatch.RecommendedContext > 0 {
-			ctxVal = starterContextShort(catalogMatch.RecommendedContext)
-		}
-		modelCardSpecStrip(c, 3, func() {
-			modelCardMetric(c, tr(c, "models.card.metric.size"), sizeVal)
-			modelCardMetric(c, tr(c, "models.card.metric.arch"), archVal)
-			modelCardMetric(c, tr(c, "models.card.metric.context"), ctxVal)
-		})
-
-		// Slot 5: divider + fixed-height footer
-		ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
-		ui.Row(c).FillWidth().Height(28).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-			if len(homepages) > 0 {
-				s.modelCardHomepageButtons(c, titleText, homepages)
-			} else {
-				modelCardLocalSourcePill(c, m.Path)
-			}
-			ui.Box(c).Grow(1)
-			s.modelCardDirHoverButton(c, "local-"+m.Name, m.Name, m.Path, true)
+		// Tier 3: Unified footer bar — source links on left, all actions aligned on right
+		ui.Column(c).FillWidth().Gap(t.Density.Row).Children(func() {
+			cardDivider(c)
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+				if len(homepages) > 0 {
+					s.modelCardHomepageButtons(c, titleText, homepages)
+				} else {
+					modelCardLocalSourcePill(c, m.Path)
+				}
+				ui.Box(c).Grow(1)
+				studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(4), func() {
+					s.modelCardDirHoverButton(c, "local-"+m.Name, m.Name, m.Path, true)
+					s.modelDeleteActionButton(c, m, pending)
+					modelTaskAction(c, s, m)
+					s.renderModelStandalonePrimaryAction(c, m)
+				})
+			})
 		})
 	})
+}
+
+func nonEmptyStrings(items ...string) []string {
+	var out []string
+	for _, item := range items {
+		if trimmed := strings.TrimSpace(item); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
 }
 
 func (s *viewState) remoteInstalledModelCard(c *ui.Context, node core.NodeSnapshot, _ inferyard.AssetScan, m core.ModelAsset, pending *pendingAssetDelete) {
@@ -336,73 +325,73 @@ func (s *viewState) remoteInstalledModelCard(c *ui.Context, node core.NodeSnapsh
 		summaryText = catalogMatch.Summary
 	}
 
+	sizeVal := ""
+	if m.SizeBytes != nil && *m.SizeBytes > 0 {
+		sizeVal = formatDownloadBytes(*m.SizeBytes)
+	}
+	archVal := formatModelBrandArch(m.Architecture)
+	ctxVal := ""
+	if m.ContextLength != nil && *m.ContextLength > 0 {
+		ctxVal = starterContextShort(*m.ContextLength)
+	}
+
 	modelCardShellLabeled(c, "remote-inst-model-"+m.Path, name, selected, func() {
-		ui.Row(c).FillWidth().MinHeight(46).AlignItems(ui.Start).Gap(t.Density.Row).Children(func() {
-			modelIconBox(c, name, 40, iconR)
-			ui.Column(c).Grow(1).MinWidth(0).Gap(t.Density.Tight).Children(func() {
-				titleEl := ui.Text(c, name).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine().TruncateMiddle()
-				studioTooltipIfTruncated(c, titleEl, name, name, t.Type.Body, true)
-				ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-					inlineBadge(c, core.ModelFormatLabel(m.Format), stateNeutral, badgeOptions{Style: badgeOutline, Size: sizeSM})
-					if params != "" {
-						inlineBadge(c, params, stateNeutral, badgeOptions{Style: badgeSoft, Size: sizeSM})
-					}
-					if quant != "" {
-						inlineBadge(c, quant, stateNeutral, badgeOptions{Style: badgeSoft, Size: sizeSM})
-					}
+		ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(t.Density.Row).Children(func() {
+			modelIconBox(c, name, 36, iconR)
+			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
+					titleEl := ui.Text(c, name).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
+					studioTooltipIfTruncated(c, titleEl, name, name, t.Type.Body, true)
 					if !m.Available {
 						inlineBadge(c, tr(c, "models.badge.unavailable"), stateWarning, badgeOptions{Style: badgeDot, Size: sizeSM})
 					}
 				})
-			})
-			studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(4), func() {
-				if cardPrimaryIconButton(c, remixicon.Play, tr(c, "nodes.lib.serve_on_node")).
-					Label(tr(c, "nodes.lib.serve_on_node") + " · " + name).
-					Disabled(!node.Online || s.busy || !m.Available).Clicked() {
-					s.openServiceParamsDrawerForModel(m)
-					s.navigateTo("services", "")
-				}
-				if m.Deletable {
-					if cardDangerIconButton(c, remixicon.Trash, tr(c, "nodes.lib.delete_remote_asset")).
-						Label(tr(c, "nodes.lib.delete_remote_asset") + " · " + name).
-						Disabled(!node.Online || s.busy).Clicked() {
-						s.openRemoteDeleteConfirm(pending, node.Record.NodeID, "model", name, m.Path, m.DeletePath, m.SizeBytes)
+				ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(5).Children(func() {
+					inlineBadge(c, core.ModelFormatLabel(m.Format), stateNeutral, badgeOptions{Style: badgeOutline, Size: sizeSM})
+					for i, spec := range nonEmptyStrings(params, quant, archVal, ctxVal) {
+						if i > 0 {
+							ui.Text(c, "·").FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary).SingleLine()
+						}
+						ui.Text(c, spec).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
 					}
-				}
+				})
 			})
+			if sizeVal != "" {
+				ui.Text(c, sizeVal).FontWeight(600).FontSize(t.Type.Caption).FontFeatures("tnum").
+					TextColor(t.Color.FgPrimary).Shrink(0).Padding(2, 0, 0, 0).SingleLine()
+			}
 		})
 
 		modelCardSummarySlot(c, summaryText, false)
 
 		ui.Spacer(c)
 
-		sizeVal := "—"
-		if m.SizeBytes != nil && *m.SizeBytes > 0 {
-			sizeVal = formatDownloadBytes(*m.SizeBytes)
-		}
-		archVal := formatModelBrandArch(m.Architecture)
-		if archVal == "" {
-			archVal = "—"
-		}
-		ctxVal := "—"
-		if m.ContextLength != nil && *m.ContextLength > 0 {
-			ctxVal = starterContextShort(*m.ContextLength)
-		}
-		modelCardSpecStrip(c, 3, func() {
-			modelCardMetric(c, tr(c, "models.card.metric.size"), sizeVal)
-			modelCardMetric(c, tr(c, "models.card.metric.arch"), archVal)
-			modelCardMetric(c, tr(c, "models.card.metric.context"), ctxVal)
-		})
-
-		ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
-		ui.Row(c).FillWidth().Height(28).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-			if len(homepages) > 0 {
-				s.modelCardHomepageButtons(c, name, homepages)
-			} else {
-				modelCardLocalSourcePill(c, m.Path)
-			}
-			ui.Box(c).Grow(1)
-			s.modelCardDirHoverButton(c, "remote-"+node.Record.NodeID+"-"+m.Path, name, m.Path, false)
+		ui.Column(c).FillWidth().Gap(t.Density.Row).Children(func() {
+			cardDivider(c)
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+				if len(homepages) > 0 {
+					s.modelCardHomepageButtons(c, name, homepages)
+				} else {
+					modelCardLocalSourcePill(c, m.Path)
+				}
+				ui.Box(c).Grow(1)
+				studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(4), func() {
+					s.modelCardDirHoverButton(c, "remote-"+node.Record.NodeID+"-"+m.Path, name, m.Path, false)
+					if m.Deletable {
+						if cardDangerIconButton(c, remixicon.Trash, tr(c, "nodes.lib.delete_remote_asset")).
+							Label(tr(c, "nodes.lib.delete_remote_asset") + " · " + name).
+							Disabled(!node.Online || s.busy).Clicked() {
+							s.openRemoteDeleteConfirm(pending, node.Record.NodeID, "model", name, m.Path, m.DeletePath, m.SizeBytes)
+						}
+					}
+					if cardPrimaryIconButton(c, remixicon.Play, tr(c, "nodes.lib.serve_on_node")).
+						Label(tr(c, "nodes.lib.serve_on_node") + " · " + name).
+						Disabled(!node.Online || s.busy || !m.Available).Clicked() {
+						s.openServiceParamsDrawerForModel(m)
+						s.navigateTo("services", "")
+					}
+				})
+			})
 		})
 	})
 }

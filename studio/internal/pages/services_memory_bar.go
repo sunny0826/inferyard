@@ -428,10 +428,9 @@ func (s *viewState) serviceMemoryBreakdownBar(c *ui.Context, budget core.Service
 
 func serviceMetricTile(c *ui.Context, radius float32, label, value, sub string, tabular bool) {
 	t := tokens(c)
-	ui.Column(c).FillWidth().Padding(t.Density.Row).Radius(radius).
-		Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).Gap(2).Children(func() {
-		ui.Text(c, label).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgSecondary).SingleLine()
-		v := ui.Text(c, value).Bold().FontSize(t.Type.Section).TextColor(t.Color.FgPrimary).SingleLine()
+	cardInsetWell(c, ui.Column(c).FillWidth().Padding(10, 14).Gap(3)).Radius(radius).Children(func() {
+		ui.Text(c, label).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).SingleLine()
+		v := ui.Text(c, value).FontWeight(600).FontSize(t.Type.Section).TextColor(t.Color.FgPrimary).SingleLine()
 		if tabular {
 			v.FontFeatures("tnum")
 		}

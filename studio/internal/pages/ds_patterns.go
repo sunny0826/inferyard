@@ -311,21 +311,23 @@ type settingsFormOptions struct {
 
 func settingsFormSection(c *ui.Context, opts settingsFormOptions) {
 	t := tokens(c)
-	applyMaterial(c, ui.Column(c).FillWidth().MinWidth(0).Gap(t.Density.CardGap).Padding(t.Card.Padding), materialCard).Children(func() {
-		ui.Row(c).FillWidth().MinHeight(24).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-			heading(c, opts.Title, 2).Grow(1).MinWidth(0).SingleLine()
-			if opts.Dirty {
-				badge(c, tr(c, "common.unsaved_changes"), stateWarning, badgeOptions{Style: badgeSoft, Size: sizeSM})
+	applyMaterial(c, ui.Column(c).FillWidth().MinWidth(0).Gap(t.Density.CardGap).Padding(t.Card.PaddingY, t.Card.PaddingX), materialCard).Children(func() {
+		ui.Column(c).FillWidth().Gap(t.Density.Hairline).Children(func() {
+			ui.Row(c).FillWidth().MinHeight(24).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+				heading(c, opts.Title, 2).Grow(1).MinWidth(0).SingleLine()
+				if opts.Dirty {
+					badge(c, tr(c, "common.unsaved_changes"), stateWarning, badgeOptions{Style: badgeSoft, Size: sizeSM})
+				}
+			})
+			if opts.Description != "" {
+				ui.Text(c, opts.Description).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 			}
 		})
-		if opts.Description != "" {
-			ui.Text(c, opts.Description).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-		}
 		if opts.Fields != nil {
 			ui.Column(c).FillWidth().Gap(t.Density.Stack).Children(opts.Fields)
 		}
 		if opts.Actions != nil {
-			ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(opts.Actions)
+			cardFooterBar(c, opts.Actions)
 		}
 	})
 }

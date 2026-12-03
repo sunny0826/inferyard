@@ -265,12 +265,13 @@ func TestReportCardSixRunsCollapsesAtFiveAndExpandsSixthRun(t *testing.T) {
 	s.reports = []core.ReportSummary{rep}
 	tt := ui.NewTester(func(c *ui.Context) { s.reportsTableView(c) }, 1120, 1400)
 	tt.Frame()
-	if !tt.HasText("model-e · mlx-lm · 答案通过 14 / 15") || tt.HasText("model-f · mlx-lm · 答案通过 15 / 15") {
-		t.Fatalf("expected 6-run card to show first 5 runs and collapse 6th: %v", tt.Texts())
+	if !tt.HasText("展开 6 次运行") || tt.HasText("model-f") {
+		t.Fatalf("expected 6-run row to start collapsed with toggle: %v", tt.Texts())
 	}
-	click(t, tt, "展开其余 1 次运行")
+	click(t, tt, "展开 6 次运行")
 	tt.Frame()
-	if !tt.HasText("model-f · mlx-lm · 答案通过 15 / 15") {
-		t.Fatalf("expected expanding 6-run card to reveal 6th run: %v", tt.Texts())
+	settleMotion(tt)
+	if !tt.HasText("model-e") || !tt.HasText("model-f") || !tt.HasText("15 / 15") {
+		t.Fatalf("expected expanding 6-run row to reveal all runs including 6th: %v", tt.Texts())
 	}
 }

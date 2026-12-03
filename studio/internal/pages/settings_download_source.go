@@ -44,8 +44,7 @@ func (s *viewState) loadDownloadSourceSettings(v core.SettingsResponse) {
 	}
 }
 
-func (s *viewState) downloadSourceSettingsView(c *ui.Context) {
-	t := tokens(c)
+func (s *viewState) downloadSourceSettingRow(c *ui.Context) {
 	selected := s.effectiveDownloadSource()
 	idx := 0
 	for i, opt := range downloadSourceOptions {
@@ -55,23 +54,20 @@ func (s *viewState) downloadSourceSettingsView(c *ui.Context) {
 		}
 	}
 
-	applyMaterial(c, ui.Column(c).FillWidth().MinWidth(0).Gap(t.Density.CardGap).Padding(t.Card.Padding), materialCard).
-		Children(func() {
-			heading(c, tr(c, "settings.download_source.heading"), 2)
-
-			options := make([]components.NativeSelectOption[int], len(downloadSourceOptions))
-			for i, opt := range downloadSourceOptions {
-				options[i] = components.NativeSelectOption[int]{
-					Label: opt.label,
-					Value: i,
-				}
-			}
-			prev := idx
-			segmentedField(c, tr(c, "settings.download_source.label"), tr(c, "settings.download_source.description"), &idx, options)
-			if idx != prev && idx >= 0 && idx < len(downloadSourceOptions) {
-				s.changeDownloadSource(downloadSourceOptions[idx].value)
-			}
-		})
+	options := make([]components.NativeSelectOption[int], len(downloadSourceOptions))
+	for i, opt := range downloadSourceOptions {
+		options[i] = components.NativeSelectOption[int]{
+			Label: opt.label,
+			Value: i,
+		}
+	}
+	prev := idx
+	cardSettingRow(c, tr(c, "settings.download_source.heading"), tr(c, "settings.download_source.description"), func() {
+		segmentedControl(c, tr(c, "settings.download_source.label"), &idx, options)
+	})
+	if idx != prev && idx >= 0 && idx < len(downloadSourceOptions) {
+		s.changeDownloadSource(downloadSourceOptions[idx].value)
+	}
 }
 
 func (s *viewState) currentDownloadSourceSeq() uint64 {

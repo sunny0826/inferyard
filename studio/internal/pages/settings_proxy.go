@@ -70,28 +70,26 @@ func (s *viewState) saveProxySettings(c *ui.Context) {
 	})
 }
 
-func (s *viewState) proxySettingsView(c *ui.Context) {
+func (s *viewState) proxySettingRows(c *ui.Context) {
+	t := tokens(c)
 	loc := contextLocale(c)
-	settingsFormSection(c, settingsFormOptions{
-		Title:       tr(c, "settings.proxy.title"),
-		Description: tr(c, "settings.proxy.description"),
-		Dirty:       s.proxyEdited(),
-		Fields: func() {
-			monoFieldWithSubmit(
-				c,
-				tr(c, "settings.proxy.url_label"),
-				"",
-				"http://127.0.0.1:7890",
-				downloadProxyErrorFor(loc, s.downloadProxy),
-				&s.downloadProxy,
-				func() { s.saveProxySettings(c) },
-			)
-		},
-		Actions: func() {
-			if primaryActionButton(c, tr(c, "settings.proxy.save"), s.actionBusy("save-proxy")).Disabled(!s.canSaveProxy()).Clicked() {
+	errMsg := downloadProxyErrorFor(loc, s.downloadProxy)
+	ui.Column(c).FillWidth().Gap(t.Density.Row).Children(func() {
+		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).MinHeight(24).Children(func() {
+			ui.Text(c, tr(c, "settings.proxy.title")).FontWeight(600).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
+			if s.proxyEdited() {
+				badge(c, tr(c, "common.unsaved_changes"), stateWarning, badgeOptions{Style: badgeSoft, Size: sizeSM})
+			}
+		})
+		ui.Text(c, tr(c, "settings.proxy.description")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+			el := studioTextBox(c, &s.downloadProxy).Grow(1).MinWidth(220).
+				Placeholder("http://127.0.0.1:7890").
+				Label(tr(c, "settings.proxy.url_label"))
+			if el.Submitted() {
 				s.saveProxySettings(c)
 			}
-			button(c, tr(c, "settings.proxy.clear")).Disabled(s.busy || (strings.TrimSpace(s.downloadProxy) == "" && s.settings.Settings.DownloadProxy == nil)).OnClick(func() {
+			button(c, tr(c, "settings.proxy.clear")).Shrink(0).Disabled(s.busy || (strings.TrimSpace(s.downloadProxy) == "" && s.settings.Settings.DownloadProxy == nil)).OnClick(func() {
 				s.downloadProxy = ""
 				if s.settings.Settings.DownloadProxy == nil {
 					return
@@ -106,6 +104,12 @@ func (s *viewState) proxySettingsView(c *ui.Context) {
 					return s.persistSettings(patch, submitted, clearedMsg)
 				})
 			})
-		},
+			if primaryActionButton(c, tr(c, "settings.proxy.save"), s.actionBusy("save-proxy")).Shrink(0).Disabled(!s.canSaveProxy()).Clicked() {
+				s.saveProxySettings(c)
+			}
+		})
+		if errMsg != "" {
+			ui.Text(c, errMsg).FontSize(t.Type.Caption).TextColor(t.Color.Danger.Fg)
+		}
 	})
 }

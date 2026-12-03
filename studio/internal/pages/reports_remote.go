@@ -11,11 +11,7 @@ import (
 	"inferyard/studio/internal/l10n"
 )
 
-func (s *viewState) unifiedReportCard(c *ui.Context, report core.UnifiedReportSummary, multiSource bool) {
-	s.unifiedReportCardWithSweep(c, report, multiSource, s.findSweepIDForUnifiedReport(report))
-}
-
-func (s *viewState) unifiedReportCardWithSweep(c *ui.Context, report core.UnifiedReportSummary, multiSource bool, sweepID string) {
+func (s *viewState) unifiedReportTableRowWithSweep(c *ui.Context, report core.UnifiedReportSummary, multiSource bool, sweepID string, compact bool) {
 	modelHint := ""
 	if !report.Unreadable {
 		modelHint = s.modelIconHint(reportHeadingFor(c, report.ReportSummary))
@@ -34,7 +30,7 @@ func (s *viewState) unifiedReportCardWithSweep(c *ui.Context, report core.Unifie
 	}
 	cardKey := "unified-report-" + report.ReportRef
 	expanded := s.expandedReportCards[cardKey]
-	renderReportCard(
+	renderReportTableRow(
 		c,
 		report.ReportSummary,
 		cardKey,
@@ -85,6 +81,7 @@ func (s *viewState) unifiedReportCardWithSweep(c *ui.Context, report core.Unifie
 			}
 			s.expandedReportCards[cardKey] = !s.expandedReportCards[cardKey]
 		},
+		compact,
 	)
 }
 

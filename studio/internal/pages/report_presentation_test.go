@@ -87,9 +87,16 @@ func TestReportCardsKeepRunsSeparateAndNeverZeroFill(t *testing.T) {
 		},
 	}}
 	tt := ui.NewTester(func(c *ui.Context) { ui.Column(c).Children(func() { s.reportsTableView(c) }) }, 1120, 1200)
-	for _, want := range []string{"2 次运行", "Model-A · zh-core · 答案通过 3 / 5", "Model-B · zh-svg-pelican · 答案通过未记录"} {
+	tt.Frame()
+	if !tt.HasText("2 次运行") || !tt.HasText("展开 2 次运行") {
+		t.Fatalf("missing multi-run summary row: %v", tt.Texts())
+	}
+	click(t, tt, "展开 2 次运行")
+	tt.Frame()
+	settleMotion(tt)
+	for _, want := range []string{"Model-A · zh-core · 答案通过 3 / 5", "Model-B · zh-svg-pelican · 答案通过未记录"} {
 		if !tt.HasText(want) {
-			t.Fatalf("missing %q: %v", want, tt.Texts())
+			t.Fatalf("missing %q after expanding runs: %v", want, tt.Texts())
 		}
 	}
 	for _, unwanted := range []string{"3 / 5 · 0 / 0", "100%", "合计", "报告详情"} {

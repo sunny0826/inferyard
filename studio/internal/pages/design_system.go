@@ -31,37 +31,13 @@ func configuredValue(value string) string {
 	return value
 }
 
-func applyDeferredButtonFace(b ui.Element, rad float32, hoverBg, pressedBg, hoverBorder, pressedBorder ui.Color) {
-	var faceBg, faceBorder ui.Color
-	resolved := false
-	b.Draw(func(p *ui.Painter, r ui.Rect) {
-		if !resolved {
-			resolved = true
-			if b.Valid() && !b.IsDisabled() {
-				switch {
-				case b.Pressed():
-					faceBg, faceBorder = pressedBg, pressedBorder
-				case b.Hovered():
-					faceBg, faceBorder = hoverBg, hoverBorder
-				}
-			}
-		}
-		if faceBg.A > 0 {
-			p.Fill(r, faceBg, rad)
-		}
-		if faceBorder.A > 0 {
-			inset := ui.Rect{X: r.X + 0.5, Y: r.Y + 0.5, W: max(0, r.W-1), H: max(0, r.H-1)}
-			p.Stroke(inset, faceBorder, max(0, rad-0.5), 1)
-		}
-	})
-}
-
-func applySecondaryButtonPalette(c *ui.Context, b ui.Element) ui.Element {
+func applySecondaryButtonPalette(c *ui.Context, b ui.Element, rad float32) ui.Element {
 	if c.Preferences().HighContrast {
 		return b
 	}
 	t := tokens(c)
-	bp := paletteFor(c.Theme().Dark).buttons
+	dark := c.Theme().Dark
+	bp := paletteFor(dark).buttons
 	if bp.secondaryBg.A == 0 {
 		return b
 	}
@@ -69,11 +45,25 @@ func applySecondaryButtonPalette(c *ui.Context, b ui.Element) ui.Element {
 	if bp.secondaryBorderHover.A > 0 {
 		hovBorder = bp.secondaryBorderHover
 	}
-	b.Background(bp.secondaryBg).TextColor(c.Theme().Text).Border(1, bp.secondaryBorder)
-	applyDeferredButtonFace(b, t.Radius.Control, bp.secondaryHover, bp.secondaryPressed, hovBorder, hovBorder)
-	if !b.IsDisabled() {
-		applyShadow(b, t.Elevation.XS)
-	}
+	topHi, botLip, shCol, shY, shBlur := tactileNeutralDepth(dark)
+	disBg := t.Color.Canvas.Mix(t.Color.Surface, .5)
+	b.TextColor(c.Theme().Text)
+	applyTactileButtonFace(b, tactileButtonFaceSpec{
+		radius:         rad,
+		restBg:         bp.secondaryBg,
+		hoverBg:        bp.secondaryHover,
+		pressedBg:      bp.secondaryPressed,
+		disabledBg:     disBg,
+		restBorder:     bp.secondaryBorder,
+		hoverBorder:    hovBorder,
+		pressedBorder:  hovBorder,
+		disabledBorder: t.Color.BorderSubtle,
+		topHighlight:   topHi,
+		bottomLip:      botLip,
+		shadowColor:    shCol,
+		shadowY:        shY,
+		shadowBlur:     shBlur,
+	})
 	return b
 }
 
@@ -89,12 +79,12 @@ const (
 // tightening horizontal padding on the icon side to compensate for SVG viewBox
 // margin (detail.design: Visual Alignment for Buttons with Icon).
 func applyButtonOpticalPadding(b ui.Element, t designTokens, size controlSize, side buttonIconSide) ui.Element {
-	padY, padX, inset := t.Density.Tight, t.Density.Stack, float32(3)
+	padY, padX, inset := t.Density.Tight, t.Density.Stack+2, float32(3)
 	switch size {
 	case sizeSM:
-		padY, padX, inset = t.Density.Hairline, t.Density.Row, 2
+		padY, padX, inset = t.Density.Hairline, t.Density.Row+2, 2
 	case sizeLG:
-		padY, padX, inset = t.Density.Row, t.Density.Section, 3
+		padY, padX, inset = t.Density.Row, t.Density.Section+2, 3
 	}
 	padIcon := max(4, padX-inset)
 	switch side {
@@ -109,10 +99,7 @@ func applyButtonOpticalPadding(b ui.Element, t designTokens, size controlSize, s
 
 func iconLabelButton(c *ui.Context, variant components.ButtonVariant, side buttonIconSide, icon func() *ui.SVG, label string) ui.Element {
 	t := tokens(c)
-	b := styleButtonSize(c, components.Button(c, "", variant), sizeMD).Label(label)
-	if variant == components.ButtonSecondary {
-		applySecondaryButtonPalette(c, b)
-	}
+	b := applyButtonVariantStyle(c, styleButtonSize(c, components.Button(c, "", variant), sizeMD), variant, sizeMD).Label(label)
 	applyButtonOpticalPadding(b, t, sizeMD, side)
 	iconSlot := func() {
 		ui.Box(c).Size(14, 14).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
@@ -124,7 +111,7 @@ func iconLabelButton(c *ui.Context, variant components.ButtonVariant, side butto
 			if side == buttonIconLeading {
 				iconSlot()
 			}
-			ui.Text(c, label).SingleLine()
+			ui.Text(c, label).FontWeight(500).SingleLine()
 			if side == buttonIconTrailing {
 				iconSlot()
 			}
@@ -142,21 +129,39 @@ func trailingIconButton(c *ui.Context, variant components.ButtonVariant, label s
 }
 
 func button(c *ui.Context, label string) ui.Element {
-	return applySecondaryButtonPalette(c, styleButtonSize(c, components.Button(c, label, components.ButtonSecondary), sizeMD))
+	return sizedButton(c, components.ButtonSecondary, sizeMD, label)
 }
 
 func primaryButton(c *ui.Context, label string) ui.Element {
-	return styleButtonSize(c, components.Button(c, label, components.ButtonPrimary), sizeMD)
+	return sizedButton(c, components.ButtonPrimary, sizeMD, label)
 }
 
-func dangerButton(c *ui.Context, label string) ui.Element {
+func dangerButtonSized(c *ui.Context, size controlSize, label string) ui.Element {
 	theme := c.Theme()
 	t := tokens(c)
+	rad := buttonRadiusForSize(t, size)
 	danger := t.State.Danger
-	b := styleButtonSize(c, components.Button(c, label, components.ButtonOutline), sizeMD)
+	b := styleButtonSize(c, components.Button(c, label, components.ButtonOutline), size)
 	if bp := paletteFor(theme.Dark).buttons; bp.dangerBg.A > 0 && !c.Preferences().HighContrast {
-		b.Background(bp.dangerBg).TextColor(bp.dangerFg).Border(1, bp.dangerBorder)
-		applyDeferredButtonFace(b, t.Radius.Control, bp.dangerHover, bp.dangerPressed, bp.dangerBorder, bp.dangerBorder)
+		topHi, botLip, shCol, shY, shBlur := tactileNeutralDepth(theme.Dark)
+		disBg := t.Color.Canvas.Mix(t.Color.Surface, .5)
+		b.TextColor(bp.dangerFg)
+		applyTactileButtonFace(b, tactileButtonFaceSpec{
+			radius:         rad,
+			restBg:         bp.dangerBg,
+			hoverBg:        bp.dangerHover,
+			pressedBg:      bp.dangerPressed,
+			disabledBg:     disBg,
+			restBorder:     bp.dangerBorder,
+			hoverBorder:    bp.dangerBorder,
+			pressedBorder:  bp.dangerBorder,
+			disabledBorder: t.Color.BorderSubtle,
+			topHighlight:   topHi,
+			bottomLip:      botLip,
+			shadowColor:    shCol,
+			shadowY:        shY,
+			shadowBlur:     shBlur,
+		})
 		return b
 	}
 	baseBg := theme.Surface.Mix(danger, .10)
@@ -164,39 +169,111 @@ func dangerButton(c *ui.Context, label string) ui.Element {
 	prsBg := theme.Surface.Mix(danger, .28)
 	bdr := danger.Alpha(.7)
 	b.Background(baseBg).TextColor(danger.Mix(theme.Text, .2)).Border(1, bdr)
-	applyDeferredButtonFace(b, t.Radius.Control, hovBg, prsBg, bdr, bdr)
+	applyDeferredButtonFace(b, rad, hovBg, prsBg, bdr, bdr)
+	return b
+}
+
+func dangerButton(c *ui.Context, label string) ui.Element {
+	return dangerButtonSized(c, sizeMD, label)
+}
+
+func solidDangerButton(c *ui.Context, label string) ui.Element {
+	t := tokens(c)
+	dark := c.Theme().Dark
+	rad := buttonRadiusForSize(t, sizeMD)
+	bp := paletteFor(dark).buttons
+	b := styleButtonSize(c, components.Button(c, label, components.ButtonPrimary), sizeMD)
+	bg := bp.dangerSolid
+	if bg.A == 0 {
+		bg = t.Color.Danger.Solid
+	}
+	hov := bp.dangerSolidHover
+	if hov.A == 0 {
+		hov = bg
+	}
+	prs := bp.dangerSolidPressed
+	if prs.A == 0 {
+		prs = bg
+	}
+	restBdr, topHi, botLip := solidButtonRim(bg)
+	hovBdr, _, _ := solidButtonRim(hov)
+	prsBdr, _, _ := solidButtonRim(prs)
+	shCol, shY, shBlur := tactileSolidShadow(dark)
+	b.TextColor(ui.Hex("#ffffff"))
+	applyTactileButtonFace(b, tactileButtonFaceSpec{
+		radius:         rad,
+		restBg:         bg,
+		hoverBg:        hov,
+		pressedBg:      prs,
+		disabledBg:     bg,
+		restBorder:     restBdr,
+		hoverBorder:    hovBdr,
+		pressedBorder:  prsBdr,
+		disabledBorder: bg,
+		topHighlight:   topHi,
+		bottomLip:      botLip,
+		shadowColor:    shCol,
+		shadowY:        shY,
+		shadowBlur:     shBlur,
+	})
 	return b
 }
 
 func quietDangerButton(c *ui.Context, label string) ui.Element {
 	theme := c.Theme()
 	t := tokens(c)
+	rad := buttonRadiusForSize(t, sizeMD)
 	danger := t.State.Danger
 	bp := paletteFor(theme.Dark).buttons
 	b := styleButtonSize(c, components.Button(c, label, components.ButtonOutline), sizeMD)
-	background := t.Color.Surface
-	border := t.Color.BorderDefault
 	fg := danger.Mix(theme.Text, .18)
 	if bp.dangerFg.A > 0 && !c.Preferences().HighContrast {
 		fg = bp.dangerFg
 	}
 	if c.Preferences().HighContrast {
-		border = danger
+		b.Background(t.Color.Surface).TextColor(fg).Border(1, danger)
+		applyDeferredButtonFace(b, rad, theme.Surface.Mix(danger, .10), theme.Surface.Mix(danger, .20), danger, danger)
+		return b
 	}
-	hovBg := theme.Surface.Mix(danger, .10)
-	prsBg := theme.Surface.Mix(danger, .20)
-	hovBorder := danger.Alpha(.55)
-	prsBorder := danger.Alpha(.70)
-	if bp.dangerBg.A > 0 && !c.Preferences().HighContrast {
+	restBg := bp.secondaryBg
+	if restBg.A == 0 {
+		restBg = t.Color.Surface
+	}
+	restBorder := bp.secondaryBorder
+	if restBorder.A == 0 {
+		restBorder = t.Color.BorderDefault
+	}
+	hovBg := theme.Surface.Mix(danger, .08)
+	prsBg := theme.Surface.Mix(danger, .16)
+	hovBorder := danger.Alpha(.42)
+	prsBorder := danger.Alpha(.58)
+	if bp.dangerBg.A > 0 {
 		hovBg = bp.dangerBg
 		hovBorder = bp.dangerBorder
 	}
-	if bp.dangerPressed.A > 0 && !c.Preferences().HighContrast {
+	if bp.dangerPressed.A > 0 {
 		prsBg = bp.dangerPressed
 		prsBorder = bp.dangerBorder
 	}
-	b.Background(background).TextColor(fg).Border(1, border)
-	applyDeferredButtonFace(b, t.Radius.Control, hovBg, prsBg, hovBorder, prsBorder)
+	topHi, botLip, shCol, shY, shBlur := tactileNeutralDepth(theme.Dark)
+	disBg := t.Color.Canvas.Mix(t.Color.Surface, .5)
+	b.TextColor(fg)
+	applyTactileButtonFace(b, tactileButtonFaceSpec{
+		radius:         rad,
+		restBg:         restBg,
+		hoverBg:        hovBg,
+		pressedBg:      prsBg,
+		disabledBg:     disBg,
+		restBorder:     restBorder,
+		hoverBorder:    hovBorder,
+		pressedBorder:  prsBorder,
+		disabledBorder: t.Color.BorderSubtle,
+		topHighlight:   topHi,
+		bottomLip:      botLip,
+		shadowColor:    shCol,
+		shadowY:        shY,
+		shadowBlur:     shBlur,
+	})
 	return b
 }
 

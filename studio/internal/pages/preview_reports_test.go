@@ -87,24 +87,25 @@ func TestPreviewReportMultiRunWorkflowStaysInMemory(t *testing.T) {
 		t.Fatalf("expected batch overview re-expanded")
 	}
 
-	// Return to Reports List -> verify multi-model heading, >5 runs collapse/expand, and direct run-row navigation.
+	// Return to Reports List -> verify multi-model row, collapsed run toggle, and direct run-row navigation.
 	click(t, tt, l10n.TR("reports.detail.back"))
 	tt.Frame()
 	if s.openedReport != nil {
 		t.Fatal("expected back button to return to reports list")
 	}
-	if !tt.HasText("Preview-Model-Q4.gguf 等 7 个模型") || !tt.HasText("展开其余 2 次运行") {
-		t.Fatalf("expected multi-model card with collapsed run toggle: %v", tt.Texts())
+	expandToggle := l10n.TRf("reports.list.expand_runs", "count", 7)
+	if !tt.HasText("Preview-Model-Q4.gguf 等 7 个模型") || !tt.HasText(expandToggle) {
+		t.Fatalf("expected multi-model row with collapsed run toggle: %v", tt.Texts())
 	}
-	if tt.HasText("Qwen3.8-Flash-Next-Q2_0 · PolyStrata · 8K · 答案通过 11 / 13") {
-		t.Fatal("7th run should be hidden before expanding report card")
+	if tt.HasText("Qwen3.8-Flash-Next-Q2_0") {
+		t.Fatal("7th run should be hidden before expanding report row")
 	}
-	click(t, tt, "展开其余 2 次运行")
+	click(t, tt, expandToggle)
 	tt.Frame()
 	settleMotion(tt)
 	targetRowLabel := "Qwen3.6-35B-A3B-8bit · vLLM · 32K · 答案通过 12 / 13"
-	if !tt.HasText(targetRowLabel) || !tt.HasText(l10n.TR("reports.list.collapse_runs")) {
-		t.Fatalf("expanding report card did not reveal remaining runs: %v", tt.Texts())
+	if !tt.HasText("Qwen3.6-35B-A3B-8bit") || !tt.HasText(l10n.TR("reports.list.collapse_runs")) {
+		t.Fatalf("expanding report row did not reveal runs: %v", tt.Texts())
 	}
 	click(t, tt, targetRowLabel)
 	tt.Frame()

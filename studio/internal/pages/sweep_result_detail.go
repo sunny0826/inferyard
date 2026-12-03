@@ -19,12 +19,23 @@ func sweepToggleIconButton(c *ui.Context, icon func() *ui.SVG, label string, act
 	t := tokens(c)
 	hovBg := scale.SubtleBg.Mix(t.Color.SurfaceHover, .35)
 	prsBg := scale.SubtleBg.Mix(t.Color.SurfacePressed, .5)
-	return studioSquareIconButton(
-		c, icon, label,
-		scale.SubtleBg, hovBg, prsBg,
-		scale.Border, scale.Solid, scale.Solid,
-		scale.Fg,
-	)
+	topHi, botLip, shCol, shY, shBlur := tactileNeutralDepth(c.Theme().Dark)
+	return studioSquareIconButton(c, icon, label, tactileButtonFaceSpec{
+		radius:         t.Radius.Control,
+		restBg:         scale.SubtleBg,
+		hoverBg:        hovBg,
+		pressedBg:      prsBg,
+		disabledBg:     scale.SubtleBg,
+		restBorder:     scale.Border,
+		hoverBorder:    scale.Solid,
+		pressedBorder:  scale.Solid,
+		disabledBorder: t.Color.BorderSubtle,
+		topHighlight:   topHi,
+		bottomLip:      botLip,
+		shadowColor:    shCol,
+		shadowY:        shY,
+		shadowBlur:     shBlur,
+	}, scale.Fg)
 }
 
 func (s *viewState) copySweepCommand(c *ui.Context, cmdLine string) {
@@ -79,9 +90,8 @@ func (s *viewState) renderSweepItemDetail(c *ui.Context, rec core.SweepRecord, i
 	logExpanded := r.expandedLog[item.Index]
 	saveOpen := r.saveItemIndex == item.Index
 
-	detailEl := ui.Column(c.Key(fmt.Sprintf("sweep-detail-%s-r%d", rec.ID, item.Round))).FillWidth().MinHeight(120).Gap(t.Density.Row).
-		Padding(t.Density.Row, t.Density.Stack).Radius(t.Radius.Inset).
-		Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).
+	detailEl := cardInsetWell(c, ui.Column(c.Key(fmt.Sprintf("sweep-detail-%s-r%d", rec.ID, item.Round))).FillWidth().Gap(t.Density.Row).
+		Padding(10, t.Density.Stack)).
 		Transition(sizeHeightTransition(c))
 	detailEl.Children(func() {
 		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {

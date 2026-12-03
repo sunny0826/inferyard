@@ -7,16 +7,15 @@ import (
 	"inferyard/studio/internal/l10n"
 )
 
-func (s *viewState) nodeCleanupSettingsView(c *ui.Context) {
+func (s *viewState) nodeCleanupDangerRows(c *ui.Context) {
 	visible := s.remoteView() || len(s.nodes.snapshots) > 1 || s.hasCachedRemoteReports()
 	collapseReveal(c, "settings-node-cleanup", visible, 0, func() {
 		t := tokens(c)
 		node := s.activeNode()
 		cleanCurrentDisabled := s.busy || !node.Online || (node.Record.NodeID == core.LocalNodeID && !s.canCleanWorkspaceArtifacts())
-		card(c, tr(c, "nodes.settings.cleanup_title"), func() {
-			ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Section).Children(func() {
-				ui.Text(c, trf(c, "nodes.settings.clean_current_desc", "node", nodeDisplayName(node))).
-					FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Grow(1).MinWidth(200)
+		ui.Column(c).FillWidth().Gap(t.Density.CardGap).Children(func() {
+			cardDivider(c)
+			cardSettingRow(c, tr(c, "nodes.settings.cleanup_title"), trf(c, "nodes.settings.clean_current_desc", "node", nodeDisplayName(node)), func() {
 				if quietDangerButton(c, tr(c, "nodes.settings.clean_current")).Disabled(cleanCurrentDisabled).Clicked() {
 					if node.Record.NodeID == core.LocalNodeID {
 						s.cleanArtifactsConfirm = true
@@ -25,10 +24,8 @@ func (s *viewState) nodeCleanupSettingsView(c *ui.Context) {
 					}
 				}
 			})
-			ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
-			ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Section).Children(func() {
-				ui.Text(c, tr(c, "nodes.settings.clean_cache_desc")).
-					FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Grow(1).MinWidth(200)
+			cardDivider(c)
+			cardSettingRow(c, tr(c, "nodes.settings.clean_cache_title"), tr(c, "nodes.settings.clean_cache_desc"), func() {
 				if quietDangerButton(c, tr(c, "nodes.settings.clean_cache")).Disabled(s.busy).Clicked() {
 					s.nodes.cleanCacheConfirm = true
 				}

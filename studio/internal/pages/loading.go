@@ -71,7 +71,7 @@ type spinIconState struct {
 
 func refreshButton(c *ui.Context, label string, active bool) ui.Element {
 	t := tokens(c)
-	b := applySecondaryButtonPalette(c, styleButtonSize(c, components.Button(c, "", components.ButtonSecondary), sizeMD).Label(label))
+	b := applyButtonVariantStyle(c, styleButtonSize(c, components.Button(c, "", components.ButtonSecondary), sizeMD).Label(label), components.ButtonSecondary, sizeMD)
 	applyButtonOpticalPadding(b, t, sizeMD, buttonIconLeading)
 	state := ui.Local(b, "refresh-spin", func() spinIconState { return spinIconState{} })
 	now := c.Now()

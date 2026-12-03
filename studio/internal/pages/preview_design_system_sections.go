@@ -31,8 +31,9 @@ func (p *previewSession) dsSurfacesCard(c *ui.Context) {
 			}
 			for _, layer := range layers {
 				box := applyMaterial(c, ui.Column(c).FillWidth().Gap(t.Density.Tight).Padding(t.Density.Stack), layer.kind)
+				box.Radius(t.Radius.Inset)
 				if layer.kind == materialCanvas {
-					box.Radius(t.Radius.Inset).Border(1, t.Color.BorderSubtle)
+					box.Border(1, t.Color.BorderSubtle)
 				}
 				box.Children(func() {
 					ui.Text(c, tr(c, layer.nameKey)).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary)

@@ -321,22 +321,26 @@ func (s *viewState) installedEngineRow(c *ui.Context, eng core.EngineAsset, pend
 	t := tokens(c)
 	badgeLabel, badgeKind := s.engineBadgeState(eng)
 	eligMinW := engineEligibilityBadgeMinWidth(c)
+	originTag := tr(c, "models.engine.badge.linked")
+	if eng.Managed {
+		originTag = tr(c, "models.engine.badge.managed")
+	}
+	metaParts := []string{originTag}
+	if backend := strings.TrimSpace(core.ComputeBackendLabel(s.engineComputeBackend(eng))); backend != "" {
+		metaParts = append(metaParts, backend)
+	}
+	if eng.Version != "" {
+		metaParts = append(metaParts, eng.Version)
+	}
+
 	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Stack).
-		Padding(t.Density.Stack, t.Density.Tight).Children(func() {
-		engineIconBox(c, engineFamilyTitle(eng.Family, eng.Name)+" "+eng.Family, 36, t.Radius.Control)
-		ui.Column(c).Grow(1).MinWidth(0).Gap(t.Density.Tight).Children(func() {
+		Padding(11, 0).Children(func() {
+		engineIconBox(c, engineFamilyTitle(eng.Family, eng.Name)+" "+eng.Family, 34, t.Radius.Control)
+		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 			ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 				ui.Text(c, eng.Name).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).SingleLine()
-				computeBackendBadge(c, s.engineComputeBackend(eng))
 				inlineBadge(c, badgeLabel, badgeKind, badgeOptions{Style: badgeDot, Size: sizeSM}).MinWidth(eligMinW)
-				if eng.Managed {
-					inlineBadge(c, tr(c, "models.engine.badge.managed"), stateSuccess, badgeOptions{Style: badgeOutline, Size: sizeSM})
-				} else {
-					inlineBadge(c, tr(c, "models.engine.badge.linked"), stateNeutral, badgeOptions{Style: badgeOutline, Size: sizeSM})
-				}
-				if eng.Version != "" {
-					inlineBadge(c, eng.Version, stateNeutral, badgeOptions{Style: badgeSoft, Size: sizeSM})
-				}
+				ui.Text(c, strings.Join(metaParts, " · ")).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgTertiary).SingleLine()
 				s.renderEngineUpdateBadge(c, eng)
 			})
 			ui.Text(c, s.engineStateLine(eng)).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)

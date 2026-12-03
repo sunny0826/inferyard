@@ -26,16 +26,18 @@ extension PreviewUITests {
     }
 
     private var contentScrollView: XCUIElement {
-        app.windows["InferYard Studio · UI 调试"].children(matching: .scrollView).element(boundBy: 1)
+        let scrollViews = app.windows["InferYard Studio · UI 调试"].children(matching: .scrollView)
+        let candidates = scrollViews.allElementsBoundByIndex.filter { $0.exists && !$0.frame.isEmpty }
+        return candidates.max(by: { $0.frame.width < $1.frame.width }) ?? scrollViews.firstMatch
     }
 
     func revealInContent(_ element: XCUIElement) {
         let content = contentScrollView
-        for _ in 0..<5 {
+        for _ in 0..<8 {
             let viewport = content.frame
             let frame = element.frame
             if !frame.isEmpty && viewport.contains(frame) { return }
-            let delta = frame.maxY > viewport.maxY ? viewport.maxY - frame.maxY : viewport.minY - frame.minY
+            let delta = frame.maxY > viewport.maxY ? viewport.maxY - frame.maxY - 24 : viewport.minY - frame.minY + 24
             content.scroll(byDeltaX: 0, deltaY: delta.rounded(.awayFromZero))
         }
         XCTAssertTrue(element.isHittable, "The control must be operable after scrolling")
@@ -131,7 +133,8 @@ extension PreviewUITests {
     }
 
     func click(_ label: String, timeout: TimeInterval = 5) {
-        let contentButton = contentScrollView.buttons[label].firstMatch
+        let content = contentScrollView
+        let contentButton = content.buttons[label].firstMatch
         let button = contentButton.exists ? contentButton : app.buttons[label].firstMatch
         wait("button \(label) is enabled", timeout: timeout) {
             button.exists && button.isEnabled && (contentButton.exists || button.isHittable)

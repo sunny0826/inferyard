@@ -19,8 +19,8 @@ var (
 			info: ui.Hex("#2b5e8f"), success: ui.Hex("#1c7852"), warning: ui.Hex("#9d5b10"), danger: ui.Hex("#b42d38"),
 			chart: [6]ui.Color{ui.Hex("#b8441e"), ui.Hex("#1c7852"), ui.Hex("#2b5e8f"), ui.Hex("#b57416"), ui.Hex("#7b5399"), ui.Hex("#7d7569")},
 			buttons: makeButtonPalette(
-				ui.Hex("#fdfcfa"), ui.Hex("#f3efe8"), ui.Hex("#e9e3d8"), ui.Hex("#d6cfc2"), ui.Hex("#beb5a5"),
-				ui.Hex("#fdf1f1"), ui.Hex("#fae0e1"), ui.Hex("#f5cbcd"), ui.Hex("#b42d38").Alpha(.42), ui.Hex("#9f232e"),
+				ui.Hex("#fdfcfa"), ui.Hex("#f8f5f0"), ui.Hex("#f0ebe2"), ui.Hex("#ded8cd"), ui.Hex("#c7bfb1"),
+				ui.Hex("#fff6f6"), ui.Hex("#fce8e9"), ui.Hex("#f8d5d7"), ui.Hex("#b42d38").Alpha(.34), ui.Hex("#9f232e"),
 				ui.Hex("#b42d38"), ui.Hex("#99242e"), ui.Hex("#7f1d25"),
 				ui.Hex("#1c7852"), ui.Hex("#145b3e"),
 				ui.Hex("#b8441e").Alpha(.10), ui.Hex("#b8441e").Alpha(.70),
@@ -57,8 +57,8 @@ var (
 			info: ui.Hex("#235ea6"), success: ui.Hex("#16794b"), warning: ui.Hex("#94590a"), danger: ui.Hex("#be2436"),
 			chart: [6]ui.Color{ui.Hex("#235ea6"), ui.Hex("#16794b"), ui.Hex("#c26d0a"), ui.Hex("#6d4aa6"), ui.Hex("#be2436"), ui.Hex("#6b7280")},
 			buttons: makeButtonPalette(
-				ui.Hex("#ffffff"), ui.Hex("#f4f4f6"), ui.Hex("#e9e9ee"), ui.Hex("#d2d3da"), ui.Hex("#b7b9c4"),
-				ui.Hex("#fef2f3"), ui.Hex("#fde2e5"), ui.Hex("#fbd0d5"), ui.Hex("#be2436").Alpha(.45), ui.Hex("#ae1f30"),
+				ui.Hex("#ffffff"), ui.Hex("#f7f7f9"), ui.Hex("#efeff3"), ui.Hex("#dcdde4"), ui.Hex("#c4c6d0"),
+				ui.Hex("#fff6f7"), ui.Hex("#fee9ec"), ui.Hex("#fdd8dd"), ui.Hex("#be2436").Alpha(.36), ui.Hex("#ae1f30"),
 				ui.Hex("#be2436"), ui.Hex("#a31c2c"), ui.Hex("#891624"),
 				ui.Hex("#16794b"), ui.Hex("#0f5434"),
 				ui.Hex("#141518").Alpha(.08), ui.Hex("#2563eb").Alpha(.72),

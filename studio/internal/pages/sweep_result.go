@@ -111,18 +111,23 @@ func (s *viewState) renderSweepSummaryCard(c *ui.Context, rec core.SweepRecord) 
 	total := len(rec.Items)
 	finished := done + failed + excluded + skipped
 
-	applyMaterial(c, ui.Column(c.Key("sweep-summary-"+rec.ID)).FillWidth().MinWidth(0).Gap(t.Density.Stack).Padding(t.Card.Padding), materialCard).Children(func() {
-		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Stack).Children(func() {
+	breakdown := trf(c, "sweep.kpi.breakdown", "failed", failed, "excluded", excluded)
+	if skipped > 0 {
+		breakdown = trf(c, "sweep.kpi.breakdown_skipped", "failed", failed, "excluded", excluded, "skipped", skipped)
+	}
+
+	ui.Column(c.Key("sweep-summary-"+rec.ID)).FillWidth().MinWidth(0).Gap(t.Density.CardGap).Children(func() {
+		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Stack).Padding(0, 2).Children(func() {
 			if rec.IsCombo() {
-				ui.Box(c).Size(36, 36).Radius(t.Radius.Control).Shrink(0).
-					Background(brandIconTileBg(c)).Border(1, t.Color.BorderSubtle).
+				ui.Box(c).Size(32, 32).Radius(t.Radius.Control).Shrink(0).
+					Background(t.Color.Surface).Border(1, t.Color.BorderSubtle).
 					AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-					components.Icon(c, remixicon.Layers).Size(18, 18).TextColor(t.Color.FgPrimary)
+					components.Icon(c, remixicon.Layers).Size(16, 16).TextColor(t.Color.FgSecondary)
 				})
 			} else {
-				modelIconBox(c, s.modelIconHint(rec.Base.Model), 36, t.Radius.Control)
+				modelIconBox(c, s.modelIconHint(rec.Base.Model), 32, t.Radius.Control)
 			}
-			ui.Column(c).Grow(1).MinWidth(180).Gap(3).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(180).Gap(2).Children(func() {
 				ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 					heading(c, trf(c, "sweep.result.summary_title", "id", sweepShortID(rec.ID)), 2)
 					inlineBadge(c, tr(c, "sweep.tab"), stateNeutral, badgeOptions{Size: sizeSM, Style: badgeOutline})
@@ -143,33 +148,39 @@ func (s *viewState) renderSweepSummaryCard(c *ui.Context, rec core.SweepRecord) 
 						inlineBadge(c, tr(c, "sweep.result.stale"), stateWarning, badgeOptions{Size: sizeSM})
 					}
 				})
-				ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(t.Density.Tight + 2).Children(func() {
-					ui.Box(c).Padding(2, 0, 0, 0).Shrink(0).Children(func() {
-						components.Icon(c, remixicon.Cpu).Size(13, 13).TextColor(t.Color.FgSecondary)
-					})
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
+					components.Icon(c, remixicon.Cpu).Size(13, 13).TextColor(t.Color.FgTertiary).Shrink(0)
 					ui.Text(c, sweepHardwareSummaryFor(contextLocale(c), rec.Hardware)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0).Selectable()
 				})
 			})
 		})
 
-		kpiCols := 3
-		if compactLayout(c) {
-			kpiCols = 1
-		}
-		breakdown := trf(c, "sweep.kpi.breakdown", "failed", failed, "excluded", excluded)
-		if skipped > 0 {
-			breakdown = trf(c, "sweep.kpi.breakdown_skipped", "failed", failed, "excluded", excluded, "skipped", skipped)
-		}
-		ui.Grid(c).FillWidth().Columns(kpiCols).Gap(t.Density.Row).Children(func() {
-			sweepKPITile(c, tr(c, "sweep.kpi.progress"), fmt.Sprintf("%d / %d", done, total), breakdown)
-			sweepKPITile(c, tr(c, "sweep.kpi.speed_floor"), "≥ "+reportDecimal(rec.SpeedFloorTPS)+" tok/s", sweepSpeedTitleFor(c, core.SweepDisplayMetric(rec)))
-			sweepKPITile(c, tr(c, "sweep.kpi.elapsed"), sweepElapsedTextFor(contextLocale(c), rec, time.Now), sweepStateLabelFor(c, rec.State))
+		kpiStrip(c, []kpiStripItem{
+			{
+				Icon:  remixicon.CircleCheck,
+				Label: tr(c, "sweep.kpi.progress"),
+				Value: fmt.Sprintf("%d / %d", done, total),
+				Sub:   breakdown,
+			},
+			{
+				Icon:  remixicon.Gauge,
+				Label: tr(c, "sweep.kpi.speed_floor"),
+				Value: "≥ " + reportDecimal(rec.SpeedFloorTPS),
+				Unit:  "tok/s",
+				Sub:   sweepSpeedTitleFor(c, core.SweepDisplayMetric(rec)),
+			},
+			{
+				Icon:  remixicon.Clock,
+				Label: tr(c, "sweep.kpi.elapsed"),
+				Value: sweepElapsedTextFor(contextLocale(c), rec, time.Now),
+				Sub:   sweepStateLabelFor(c, rec.State),
+			},
 		})
 
 		collapseReveal(c, "sweep-summary-progress-"+rec.ID, rec.State == core.SweepStateRunning && total > 0, 0, func() {
 			pct := finished * 100 / total
 			progLabel := trf(c, "sweep.result.progress", "finished", finished, "total", total, "remaining", active)
-			ui.Column(c).FillWidth().Gap(t.Density.Tight).Children(func() {
+			applyMaterial(c, ui.Column(c).FillWidth().Gap(t.Density.Tight).Padding(12, t.Card.PaddingX), materialCard).Children(func() {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 					ui.Text(c, progLabel).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0)
 					ui.Text(c, fmt.Sprintf("%d%%", pct)).Bold().FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(stateColor(c, stateActive)).SingleLine()

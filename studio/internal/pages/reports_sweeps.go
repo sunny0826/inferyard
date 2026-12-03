@@ -177,7 +177,7 @@ func (s *viewState) renderReportSweepCard(c *ui.Context, rec core.SweepRecord, m
 	nodeID := cmp.Or(strings.TrimSpace(rec.NodeID), core.LocalNodeID)
 	openBatch := func() { s.openSweepFromReports(rec.ID, "") }
 
-	cardBox := applyMaterial(c, ui.Column(c.Key("reports-sweep-card-"+rec.ID)).FillWidth().MinWidth(0).Gap(t.Density.CardGap).Padding(t.Card.Padding), materialCard)
+	cardBox := applyMaterial(c, ui.Column(c.Key("reports-sweep-card-"+rec.ID)).FillWidth().MinWidth(0).Gap(t.Density.CardGap).Padding(t.Card.PaddingY, t.Card.PaddingX), materialCard)
 	if cardBox.Hovered() && !c.Preferences().HighContrast {
 		cardBox.Border(t.Card.Edge, t.Color.BorderStrong)
 	}
@@ -269,8 +269,8 @@ func (s *viewState) renderReportSweepCard(c *ui.Context, rec core.SweepRecord, m
 						return
 					}
 				}
-				applyMaterial(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
-					Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
+				cardInsetWell(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
+					Padding(t.Density.Row, t.Density.Stack)).Children(func() {
 					components.Icon(c, remixicon.TriangleAlert).Size(14, 14).Shrink(0).TextColor(stateColor(c, stateWarning))
 					ui.Text(c, tr(c, "sweep.recommend.none_title")+" · "+trf(c, "sweep.recommend.none_message", "tps", reportDecimal(rec.SpeedFloorTPS))).
 						FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0).SingleLine()
@@ -303,8 +303,8 @@ func (s *viewState) renderReportSweepWinnerStrip(c *ui.Context, rec core.SweepRe
 	passStr := formatSweepPassRate(winner.Metrics)
 	memStr := formatSweepPeakMemory(winner.Metrics)
 
-	applyMaterial(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
-		Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
+	cardInsetWell(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
+		Padding(t.Density.Row, t.Density.Stack)).Children(func() {
 		components.Icon(c, remixicon.Star).Size(14, 14).Shrink(0).TextColor(semanticAccentColor(c, scale))
 		inlineBadge(c, tr(c, "sweep.recommend.title"), stateSuccess, badgeOptions{Size: sizeSM, Style: badgeSoft})
 		ui.Text(c, comboText).Bold().FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine()

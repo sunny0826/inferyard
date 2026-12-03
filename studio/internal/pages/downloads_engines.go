@@ -34,41 +34,39 @@ func (s *viewState) downloadsEnginesTab(c *ui.Context) {
 	}
 
 	ui.Column(c.Key("downloads-engines-tab")).FillWidth().Gap(t.Density.Section).Children(func() {
-		applyMaterial(c, ui.Column(c).MinWidth(0).FillWidth().Gap(t.Density.CardGap).Padding(t.Card.Padding), materialCard).Children(func() {
-			heading(c, tr(c, "library.section.catalog_engines"), 2)
-			ui.Column(c).FillWidth().Children(func() {
-				collapseReveal(c, "downloads-catalog-engines-empty", len(managed) == 0, 0, func() {
-					emptyKey := "downloads.engines.none_available"
-					if hasSupportedManaged {
-						emptyKey = "downloads.engines.all_installed"
-					}
-					ui.Text(c, tr(c, emptyKey)).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-				})
-				list := ui.Column(c.Key("downloads-catalog-engines-list")).FillWidth()
-				items := beginStaggerList(c, list, 0)
-				list.Children(func() {
-					for _, fam := range managed {
-						family := fam
-						items.item("cat-eng-"+family.ID, func() {
-							ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
-							hostReleases := family.ReleasesForPlatform(hostPlatform, false)
-							rel := resolveEngineReleaseForInstall(st.selectedRelease[family.ID], hostReleases, hostPlatform)
-							build := pickEngineBuildForPlatformPref(st, family.ID, rel, hostPlatform, s.localPrefersCUDA())
-							s.engineFamilyRow(c, family, rel, build, hostPlatform)
-						})
-					}
-					items.end()
+		if len(managed) > 0 {
+			ui.Column(c).FillWidth().Gap(t.Density.Row).Children(func() {
+				heading(c, tr(c, "library.section.catalog_engines"), 2).Padding(0, 2)
+				applyMaterial(c, ui.Column(c).MinWidth(0).FillWidth().Padding(4, t.Card.PaddingX).Gap(0), materialCard).Children(func() {
+					list := ui.Column(c.Key("downloads-catalog-engines-list")).FillWidth()
+					items := beginStaggerList(c, list, 0)
+					list.Children(func() {
+						for i, fam := range managed {
+							idx, family := i, fam
+							items.item("cat-eng-"+family.ID, func() {
+								if idx > 0 {
+									cardDivider(c)
+								}
+								hostReleases := family.ReleasesForPlatform(hostPlatform, false)
+								rel := resolveEngineReleaseForInstall(st.selectedRelease[family.ID], hostReleases, hostPlatform)
+								build := pickEngineBuildForPlatformPref(st, family.ID, rel, hostPlatform, s.localPrefersCUDA())
+								s.engineFamilyRow(c, family, rel, build, hostPlatform)
+							})
+						}
+						items.end()
+					})
 				})
 			})
-		})
+		} else if !hasSupportedManaged {
+			ui.Text(c, tr(c, "downloads.engines.none_available")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Padding(0, 2)
+		}
 
 		if len(externalApps) > 0 {
-			card(c, tr(c, "downloads.engines.external_apps"), func() {
-				ui.Column(c).FillWidth().Children(func() {
-					ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
+			groupedSection(c, tr(c, "downloads.engines.external_apps"), nil, func() {
+				ui.Column(c).FillWidth().Gap(0).Children(func() {
 					for i, fam := range externalApps {
 						if i > 0 {
-							ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
+							cardDivider(c)
 						}
 						hostReleases := fam.ReleasesForPlatform(hostPlatform, false)
 						rel := resolveEngineRelease(st.selectedRelease[fam.ID], hostReleases)

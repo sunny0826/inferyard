@@ -15,6 +15,7 @@ type designTokens struct {
 }
 
 type controlTokens struct {
+	XS float32
 	SM float32
 	MD float32
 	LG float32
@@ -86,6 +87,8 @@ const (
 
 type cardTokens struct {
 	Padding      float32
+	PaddingX     float32
+	PaddingY     float32
 	Border       float32
 	Edge         float32
 	EmptyPadding float32
@@ -154,9 +157,10 @@ func tokens(c *ui.Context) designTokens {
 
 func controlTokensFor(t *ui.Theme) controlTokens {
 	return controlTokens{
+		XS: t.Space(6),
 		SM: t.Space(7),
-		MD: t.Space(9),
-		LG: t.Space(10),
+		MD: t.Space(8),
+		LG: t.Space(9),
 	}
 }
 
@@ -189,31 +193,37 @@ func typeTokensFor(t *ui.Theme) typeTokens {
 }
 
 func concentricRadius(outer, padding float32) float32 {
-	return max(4, outer-padding)
+	if outer <= 8 {
+		return max(4, outer-padding)
+	}
+	floor := min(float32(8), outer-4)
+	return max(floor, outer-padding)
 }
 
 func surfaceTokensFor(t *ui.Theme) (radiusTokens, cardTokens, metricTokens) {
-	cardPad := t.Space(3)
-	cardRadius := t.Space(5)
-	modalRadius := t.Space(6)
-	floatingRadius := t.Space(3)
+	cardPad := t.Space(4)
+	cardRadius := t.Space(3)
+	floatingRadius := t.Space(2.5)
+	modalRadius := t.Space(4)
 	radius := radiusTokens{
 		None:     0,
 		XS:       t.Space(1),
-		SM:       t.Space(2),
-		MD:       t.Space(3),
-		LG:       t.Space(4),
+		SM:       t.Space(1.5),
+		MD:       t.Space(2),
+		LG:       t.Space(2.5),
 		XL:       cardRadius,
 		XXL:      modalRadius,
 		Full:     9999,
 		Surface:  cardRadius,
 		Inset:    concentricRadius(cardRadius, cardPad),
-		Control:  concentricRadius(floatingRadius, t.Space(1)),
+		Control:  t.Space(2),
 		Floating: floatingRadius,
 		Modal:    modalRadius,
 	}
 	card := cardTokens{
 		Padding:      cardPad,
+		PaddingX:     t.Space(4.5),
+		PaddingY:     cardPad,
 		Border:       1,
 		Edge:         1,
 		EmptyPadding: t.Space(8),
@@ -229,15 +239,15 @@ func surfaceTokensFor(t *ui.Theme) (radiusTokens, cardTokens, metricTokens) {
 func elevationTokensFor(dark bool) elevationTokens {
 	if dark {
 		return elevationTokens{
-			XS: shadowSpec{X: 0, Y: 1, Blur: 2, Spread: 0, Color: ui.RGBA(0, 0, 0, .14)},
-			MD: shadowSpec{X: 0, Y: 5, Blur: 14, Spread: -2, Color: ui.RGBA(0, 0, 0, .24)},
-			LG: shadowSpec{X: 0, Y: 12, Blur: 28, Spread: -4, Color: ui.RGBA(0, 0, 0, .34)},
+			XS: shadowSpec{X: 0, Y: 1, Blur: 3, Spread: 0, Color: ui.RGBA(0, 0, 0, .26)},
+			MD: shadowSpec{X: 0, Y: 6, Blur: 16, Spread: -2, Color: ui.RGBA(0, 0, 0, .36)},
+			LG: shadowSpec{X: 0, Y: 12, Blur: 30, Spread: -4, Color: ui.RGBA(0, 0, 0, .48)},
 		}
 	}
 	return elevationTokens{
-		XS: shadowSpec{X: 0, Y: 1, Blur: 2, Spread: 0, Color: ui.RGBA(0, 0, 0, .04)},
-		MD: shadowSpec{X: 0, Y: 4, Blur: 12, Spread: -2, Color: ui.RGBA(0, 0, 0, .08)},
-		LG: shadowSpec{X: 0, Y: 10, Blur: 24, Spread: -4, Color: ui.RGBA(0, 0, 0, .12)},
+		XS: shadowSpec{X: 0, Y: 1, Blur: 3, Spread: 0, Color: ui.RGBA(15, 23, 42, .06)},
+		MD: shadowSpec{X: 0, Y: 4, Blur: 14, Spread: -2, Color: ui.RGBA(15, 23, 42, .10)},
+		LG: shadowSpec{X: 0, Y: 12, Blur: 28, Spread: -4, Color: ui.RGBA(15, 23, 42, .16)},
 	}
 }
 

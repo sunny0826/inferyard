@@ -123,7 +123,7 @@ func studioAlertDialogStyled(c *ui.Context, open *bool, options components.Alert
 			}
 			confirmBtn := primaryButton
 			if destructive {
-				confirmBtn = dangerButton
+				confirmBtn = solidDangerButton
 			}
 			if confirmBtn(c, options.ConfirmLabel).Clicked() {
 				result = components.DialogConfirmed

@@ -63,7 +63,7 @@ func (s *viewState) loadThemeSettings(v core.SettingsResponse) {
 	s.syncNativeThemeIfNeeded()
 }
 
-func (s *viewState) appearanceSettingsView(c *ui.Context) {
+func (s *viewState) appearanceSettingRows(c *ui.Context) {
 	t := tokens(c)
 	selected := normalizeThemeMode(s.themeMode)
 	idx := 0
@@ -74,36 +74,35 @@ func (s *viewState) appearanceSettingsView(c *ui.Context) {
 		}
 	}
 
-	applyMaterial(c, ui.Column(c).FillWidth().MinWidth(0).Gap(t.Density.CardGap).Padding(t.Card.Padding), materialCard).
-		Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-				heading(c, tr(c, "settings.appearance.heading"), 2).Grow(1).MinWidth(0).SingleLine()
-				if selected == core.ThemeSystem {
-					current := tr(c, "settings.appearance.current_light")
-					if c.Theme().Dark {
-						current = tr(c, "settings.appearance.current_dark")
-					}
-					ui.Text(c, current).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).SingleLine()
+	ui.Column(c).FillWidth().MinWidth(0).Gap(t.Density.CardGap).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+			ui.Text(c, tr(c, "settings.appearance.heading")).FontWeight(600).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine()
+			if selected == core.ThemeSystem {
+				current := tr(c, "settings.appearance.current_light")
+				if c.Theme().Dark {
+					current = tr(c, "settings.appearance.current_dark")
 				}
-			})
-
-			seg := ui.SegmentedBase(c, &idx, len(appearanceOptions))
-			seg.Track.FillWidth().Gap(t.Density.CardGap).AlignItems(ui.Stretch).Label(tr(c, "settings.appearance.mode_label")).
-				Children(func() {
-					for i, opt := range appearanceOptions {
-						s.appearanceOptionTile(c, seg.Segment(i), opt, i == idx)
-					}
-				}).
-				FillEqually()
-			if seg.Track.Changed() && idx >= 0 && idx < len(appearanceOptions) {
-				s.changeThemeMode(appearanceOptions[idx].value)
+				ui.Text(c, current).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).SingleLine()
 			}
-
-			ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
-			s.accentColorRow(c)
-			ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
-			s.fontSizeRow(c)
 		})
+
+		seg := ui.SegmentedBase(c, &idx, len(appearanceOptions))
+		seg.Track.FillWidth().Gap(t.Density.CardGap).AlignItems(ui.Stretch).Label(tr(c, "settings.appearance.mode_label")).
+			Children(func() {
+				for i, opt := range appearanceOptions {
+					s.appearanceOptionTile(c, seg.Segment(i), opt, i == idx)
+				}
+			}).
+			FillEqually()
+		if seg.Track.Changed() && idx >= 0 && idx < len(appearanceOptions) {
+			s.changeThemeMode(appearanceOptions[idx].value)
+		}
+
+		cardDivider(c)
+		s.accentColorRow(c)
+		cardDivider(c)
+		s.fontSizeRow(c)
+	})
 }
 
 func (s *viewState) appearanceOptionTile(c *ui.Context, item ui.Element, opt appearanceOption, active bool) {
@@ -126,9 +125,12 @@ func (s *viewState) appearanceOptionTile(c *ui.Context, item ui.Element, opt app
 	}
 
 	item.MinWidth(0).Padding(t.Density.Row).Radius(t.Radius.Floating).
-		Background(bg).Border(1.5, border).Label(optLabel)
+		Background(bg).Label(optLabel)
 	if active {
+		applyAccentBorderOverlay(item, t.Color.Accent, t.Radius.Floating)
 		applyShadow(item, t.Elevation.XS)
+	} else {
+		item.Border(1, border)
 	}
 
 	iconColor := t.Color.FgSecondary

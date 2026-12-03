@@ -66,45 +66,43 @@ func pipelineStepScale(c *ui.Context, failed bool) stateColorScale {
 	return tokens(c).Color.Active
 }
 
-// pipelineCard renders an integrated single-card workflow container whose top
-// segmented PipelineRail merges macro step progression and live active-stage
-// progress into a single physical track.
+// pipelineCard renders a unified workflow workspace: optional page-level mode tabs
+// sit cleanly outside on the canvas (matching Library, Reports, and Settings),
+// above a single Surface card whose top PipelineRail connects directly into the workspace.
 func pipelineCard(c *ui.Context, spec pipelineCardOptions) {
 	t := tokens(c)
-	col := ui.Column(c)
+	outer := ui.Column(c)
 	if spec.Key != "" {
-		col = ui.Column(c.Key(spec.Key))
+		outer = ui.Column(c.Key(spec.Key))
 	}
-	applyMaterial(c, col.FillWidth().MinWidth(0).Gap(t.Density.CardGap).Padding(t.Card.Padding), materialCard).Children(func() {
-		if spec.Header != nil {
-			spec.Header()
+	outer.FillWidth().MinWidth(0).Gap(t.Density.Section).Children(func() {
+		if spec.ModeSwitch != nil {
+			spec.ModeSwitch()
 		}
-		if spec.ModeSwitch != nil || (spec.StepCount != "" && spec.Header == nil) {
-			ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-				if spec.ModeSwitch != nil {
-					ui.Box(c).Grow(1).MinWidth(0).Children(spec.ModeSwitch)
-				} else {
+		applyMaterial(c, ui.Column(c).FillWidth().MinWidth(0).Gap(t.Density.CardGap).Padding(t.Card.PaddingY, t.Card.PaddingX), materialCard).Children(func() {
+			if spec.Header != nil {
+				spec.Header()
+			}
+			if spec.StepCount != "" && spec.Header == nil && len(spec.Steps) > 0 {
+				ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 					ui.Text(c, spec.RowLabel).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Grow(1).SingleLine()
-				}
-				if spec.StepCount != "" {
 					inlineBadge(c, spec.StepCount, spec.StepKind, badgeOptions{Size: sizeSM})
-				}
+				})
+			}
+			collapseReveal(c, "pipeline-rail-wrap-"+spec.Key, len(spec.Steps) > 0, 0, func() {
+				pipelineRail(c, spec)
 			})
-		}
-		collapseReveal(c, "pipeline-rail-wrap-"+spec.Key, len(spec.Steps) > 0, 0, func() {
-			pipelineRail(c, spec)
-		})
-		collapseReveal(c, "pipeline-subheader-wrap-"+spec.Key, spec.SubHeader != nil, 0, func() {
-			// Concentric radius (design-1): Card surface (20) - padding (12) = Inset (8).
-			applyMaterial(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Section).
-				Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(spec.SubHeader)
-		})
-		if spec.Body != nil {
-			embedBar := !spec.Progress.Active || len(spec.Steps) == 0
-			ui.Column(c).FillWidth().MinWidth(0).Gap(t.Density.CardGap).Children(func() {
-				spec.Body(embedBar)
+			collapseReveal(c, "pipeline-subheader-wrap-"+spec.Key, spec.SubHeader != nil, 0, func() {
+				cardInsetWell(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Section).
+					Padding(t.Density.Row, t.Density.Stack)).Children(spec.SubHeader)
 			})
-		}
+			if spec.Body != nil {
+				embedBar := !spec.Progress.Active || len(spec.Steps) == 0
+				ui.Column(c).FillWidth().MinWidth(0).Gap(t.Density.CardGap).Children(func() {
+					spec.Body(embedBar)
+				})
+			}
+		})
 	})
 }
 

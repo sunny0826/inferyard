@@ -270,7 +270,7 @@ func inlineButton(c *ui.Context, variant components.ButtonVariant, label string)
 }
 
 func inlineDangerButton(c *ui.Context, label string) ui.Element {
-	return styleButtonSize(c, dangerButton(c, label), sizeSM).AlignSelf(ui.Center)
+	return dangerButtonSized(c, sizeSM, label).AlignSelf(ui.Center)
 }
 
 func chevronBox(c *ui.Context, expanded bool) {
