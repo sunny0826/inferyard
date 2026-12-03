@@ -125,6 +125,7 @@ func (s *viewState) renderSweepSummaryCard(c *ui.Context, rec core.SweepRecord) 
 			ui.Column(c).Grow(1).MinWidth(180).Gap(3).Children(func() {
 				ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 					heading(c, trf(c, "sweep.result.summary_title", "id", sweepShortID(rec.ID)), 2)
+					inlineBadge(c, tr(c, "sweep.tab"), stateNeutral, badgeOptions{Size: sizeSM, Style: badgeOutline})
 					if !rec.IsCombo() && strings.TrimSpace(rec.Base.Engine) != "" {
 						s.enginePill(c, rec.Base.Engine)
 					}
@@ -137,6 +138,9 @@ func (s *viewState) renderSweepSummaryCard(c *ui.Context, rec core.SweepRecord) 
 							thinkKind = stateInfo
 						}
 						inlineBadge(c, trf(c, "dashboard.exec.thinking_badge", "state", reasoningModeSummaryLabel(rec.ReasoningMode)), thinkKind, badgeOptions{Size: sizeSM, Style: badgeSoft})
+					}
+					if s.sweepResultUI().staleIDs[rec.ID] {
+						inlineBadge(c, tr(c, "sweep.result.stale"), stateWarning, badgeOptions{Size: sizeSM})
 					}
 				})
 				ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(t.Density.Tight + 2).Children(func() {

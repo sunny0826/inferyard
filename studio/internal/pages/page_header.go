@@ -12,30 +12,6 @@ type pageHeaderSpec struct {
 	actions func()
 }
 
-func headerControlSize(c *ui.Context) float32 {
-	return max(float32(32), c.Theme().Rem(2))
-}
-
-func headerOutlineIconButton(c *ui.Context, icon func() *ui.SVG, label string) ui.Element {
-	sz := headerControlSize(c)
-	return outlineIconButton(c, icon, label).Size(sz, sz).AlignSelf(ui.Center)
-}
-
-func headerPrimaryIconButton(c *ui.Context, icon func() *ui.SVG, label string) ui.Element {
-	sz := headerControlSize(c)
-	return primaryIconButton(c, icon, label).Size(sz, sz).AlignSelf(ui.Center)
-}
-
-func headerRefreshIconButton(c *ui.Context, label string, active bool) ui.Element {
-	sz := headerControlSize(c)
-	return refreshIconButton(c, label, active).Size(sz, sz).AlignSelf(ui.Center)
-}
-
-func headerPrimaryActionButton(c *ui.Context, label string, active bool) ui.Element {
-	sz := headerControlSize(c)
-	return primaryActionButton(c, label, active).MinHeight(sz).Height(sz).AlignSelf(ui.Center)
-}
-
 func (s *viewState) shellContentTitle(c *ui.Context, trailingMeta func(*ui.Context)) {
 	s.renderShellContentTitle(c, s.activePageHeader(c), trailingMeta)
 }
@@ -44,7 +20,7 @@ func (s *viewState) renderShellContentTitle(c *ui.Context, spec pageHeaderSpec, 
 	t := tokens(c)
 	collapsed := s.shell != nil && !s.shell.LeftExpanded()
 	// Sidebar shell already insets ContentTitle by 16px on the leading edge (when expanded)
-	// and 16px on the trailing edge (on macOS); add the remaining gap to align with Density.Page.
+	// and 16px on the trailing edge (on macOS); add the remaining gap to align seamlessly with Density.Page.
 	sidePad := max(float32(0), t.Density.Page-16)
 	leftPad := sidePad
 	if collapsed {
@@ -58,14 +34,14 @@ func (s *viewState) renderShellContentTitle(c *ui.Context, spec pageHeaderSpec, 
 				s.shellLeftHeader(c)
 			}
 			if spec.title != "" {
-				heading(c, spec.title, 1).SingleLine().MinWidth(0)
+				headerHeading(c, spec.title)
 			}
 			if spec.badges != nil {
 				spec.badges()
 			}
 		})
 		ui.Spacer(c)
-		ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+		ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
 			if trailingMeta != nil {
 				trailingMeta(c)
 			}
@@ -143,7 +119,7 @@ func (s *viewState) servicesPageHeader(c *ui.Context) pageHeaderSpec {
 			blockedTip = tr(c, blockedTipKey)
 		}
 		startModelBtn := withDisabledTooltip(c, blockedTip, func() ui.Element {
-			return headerPrimaryActionButton(c, tr(c, "services.page.action.start_model"), false).
+			return headerPrimaryCTAButton(c, remixicon.Plus, tr(c, "services.page.action.start_model"), "").
 				Disabled(!canOpenLauncher || (!isRemote && s.serveProbing) || s.busy)
 		})
 		if startModelBtn.Clicked() {
@@ -165,7 +141,7 @@ func (s *viewState) libraryPageHeader(c *ui.Context) pageHeaderSpec {
 			headerRefreshIconButton(c, tr(c, "nodes.lib.rescan"), checking).
 				Disabled(checking || s.busy).
 				OnClick(func() { s.probeNodes(node.Record.NodeID, true) })
-			headerOutlineIconButton(c, remixicon.Eye, tr(c, "nodes.action.config")).
+			headerPlainIconButton(c, remixicon.Eye, tr(c, "nodes.action.config")).
 				OnClick(func() { s.openNodeConfig(node.Record.NodeID) })
 		}
 		return spec
@@ -173,7 +149,7 @@ func (s *viewState) libraryPageHeader(c *ui.Context) pageHeaderSpec {
 	spec.actions = func() {
 		headerRefreshIconButton(c, tr(c, "models.action.rescan"), reg.Refreshing || s.refreshing).
 			Disabled(s.busy || reg.Refreshing || s.refreshing).OnClick(s.refreshAssetsAction)
-		headerOutlineIconButton(c, remixicon.Settings, tr(c, "downloads.page.settings")).
+		headerPlainIconButton(c, remixicon.Settings, tr(c, "downloads.page.settings")).
 			OnClick(func() { s.openGeneralSettings() })
 	}
 	return spec
@@ -220,7 +196,7 @@ func (s *viewState) benchmarksPageHeader(c *ui.Context) pageHeaderSpec {
 		return pageHeaderSpec{
 			title: title,
 			actions: func() {
-				if headerOutlineIconButton(c, remixicon.History, tr(c, "reports.tab.history")).Clicked() {
+				if headerPlainIconButton(c, remixicon.History, tr(c, "reports.tab.history")).Clicked() {
 					s.historyFromFlow = true
 					s.benchFlowOpen = false
 					s.benchmarksTab = benchmarksTabHistory
@@ -240,15 +216,16 @@ func (s *viewState) benchmarksListPageHeader(c *ui.Context) pageHeaderSpec {
 	}
 	spec.actions = func() {
 		if s.hasActiveBenchmarkFlow() {
-			if headerOutlineIconButton(c, remixicon.Play, tr(c, "benchmarks.action.open_flow")).Clicked() {
+			if headerPlainIconButton(c, remixicon.Play, tr(c, "benchmarks.action.open_flow")).Clicked() {
 				s.benchFlowOpen = true
 				s.benchmarksTab = benchmarksTabTasks
 			}
+			headerActionDivider(c)
 		}
 		label := tr(c, "benchmarks.action.new")
 		if isRemote {
 			if node.Online && !s.busy {
-				if headerPrimaryIconButton(c, remixicon.Plus, label).Clicked() {
+				if headerPrimaryCTAButton(c, remixicon.Plus, label, "").Clicked() {
 					s.openRemoteNewBenchmark()
 				}
 			} else {
@@ -256,20 +233,20 @@ func (s *viewState) benchmarksListPageHeader(c *ui.Context) pageHeaderSpec {
 				if node.Online {
 					tip = tr(c, "models.action.blocked.busy")
 				}
-				iconButtonWithTooltip(c, tip, func() ui.Element {
-					return headerPrimaryIconButton(c, remixicon.Plus, "").Label(label).Disabled(true)
+				withDisabledTooltip(c, tip, func() ui.Element {
+					return headerPrimaryCTAButton(c, remixicon.Plus, label, "").Disabled(true)
 				})
 			}
 			return
 		}
 		hint := s.newTaskEntryHintFor(contextLocale(c))
 		if hint == "" {
-			if headerPrimaryIconButton(c, remixicon.Plus, label).Clicked() {
+			if headerPrimaryCTAButton(c, remixicon.Plus, label, "").Clicked() {
 				s.newBenchmark()
 			}
 		} else {
-			iconButtonWithTooltip(c, hint, func() ui.Element {
-				return headerPrimaryIconButton(c, remixicon.Plus, "").Label(label).Disabled(true)
+			withDisabledTooltip(c, hint, func() ui.Element {
+				return headerPrimaryCTAButton(c, remixicon.Plus, label, "").Disabled(true)
 			})
 		}
 	}
@@ -288,23 +265,19 @@ func (s *viewState) sweepResultPageHeader(c *ui.Context) pageHeaderSpec {
 	return pageHeaderSpec{
 		title: sweepRecordTitleFor(c, rec),
 		badges: func() {
-			inlineBadge(c, tr(c, "sweep.tab"), stateNeutral, badgeOptions{Size: sizeSM, Style: badgeOutline})
 			if node, ok := s.findNode(rec.NodeID); ok && rec.NodeID != core.LocalNodeID {
 				inlineBadge(c, s.nodeName(c, node), stateNeutral, badgeOptions{Size: sizeSM})
 			}
 			inlineBadge(c, sweepStateLabelFor(c, rec.State), sweepStateKind(rec.State), badgeOptions{Size: sizeSM, Style: badgeDot})
-			if r.staleIDs[rec.ID] {
-				inlineBadge(c, tr(c, "sweep.result.stale"), stateWarning, badgeOptions{Size: sizeSM})
-			}
 		},
 		actions: func() {
 			switch {
 			case rec.State == core.SweepStateRunning || r.continuingID == rec.ID:
-				if headerOutlineIconButton(c, remixicon.Square, tr(c, "sweep.action.cancel")).Disabled(r.cancellingID == rec.ID).Clicked() {
+				if headerDangerIconButton(c, remixicon.Square, tr(c, "sweep.action.cancel")).Disabled(r.cancellingID == rec.ID).Clicked() {
 					s.cancelSweep(rec.ID)
 				}
 			case rec.State == core.SweepStateInterrupted:
-				if headerPrimaryIconButton(c, remixicon.Play, tr(c, "sweep.action.continue")).Disabled(s.busy || s.activeSweepID() != "" || s.sweepContinueBlocked(rec)).Clicked() {
+				if headerPrimaryCTAButton(c, remixicon.Play, tr(c, "sweep.action.continue"), "").Disabled(s.busy || s.activeSweepID() != "" || s.sweepContinueBlocked(rec)).Clicked() {
 					s.continueSweep(rec.ID, false)
 				}
 			}
@@ -317,7 +290,7 @@ func (s *viewState) reportsPageHeader(c *ui.Context) pageHeaderSpec {
 		return pageHeaderSpec{
 			title: tr(c, "nodes.compare.title"),
 			actions: func() {
-				headerOutlineIconButton(c, remixicon.Layers, tr(c, "nodes.compare.action")).
+				headerPlainIconButton(c, remixicon.Layers, tr(c, "nodes.compare.action")).
 					Disabled(s.nodes.compareLoading || len(s.reportSummaries()) < 2).
 					OnClick(s.openReportComparePicker)
 			},
@@ -328,7 +301,7 @@ func (s *viewState) reportsPageHeader(c *ui.Context) pageHeaderSpec {
 		return pageHeaderSpec{
 			title: tr(c, "speed.result.title"),
 			actions: func() {
-				headerOutlineIconButton(c, remixicon.RotateCw, tr(c, "speed.action.new_with_combo")).
+				headerPlainIconButton(c, remixicon.RotateCw, tr(c, "speed.action.new_with_combo")).
 					Disabled(s.busy).
 					OnClick(func() { s.newSpeedTask(r) })
 			},
@@ -346,7 +319,7 @@ func (s *viewState) reportsPageHeader(c *ui.Context) pageHeaderSpec {
 		if sweepID != "" {
 			ref := report.reference
 			spec.actions = func() {
-				headerOutlineIconButton(c, remixicon.SlidersHorizontal, tr(c, "sweep.history.open_batch")).
+				headerPlainIconButton(c, remixicon.SlidersHorizontal, tr(c, "sweep.history.open_batch")).
 					OnClick(func() { s.openSweepFromReports(sweepID, ref) })
 			}
 		}
@@ -357,13 +330,14 @@ func (s *viewState) reportsPageHeader(c *ui.Context) pageHeaderSpec {
 	case reportsTabList:
 		spec.actions = func() {
 			if len(s.sweeps) > 0 {
-				headerOutlineIconButton(c, remixicon.SlidersHorizontal, tr(c, "reports.action.view_batches")).
+				headerPlainIconButton(c, remixicon.SlidersHorizontal, tr(c, "reports.action.view_batches")).
 					OnClick(func() { s.reportsTab = reportsTabSweeps })
 			}
-			headerOutlineIconButton(c, remixicon.Layers, tr(c, "nodes.compare.action")).
+			headerPlainIconButton(c, remixicon.Layers, tr(c, "nodes.compare.action")).
 				Disabled(len(s.reportSummaries()) < 2).
 				OnClick(s.openReportComparePicker)
-			headerOutlineIconButton(c, remixicon.Plus, tr(c, "reports.action.create_from_history")).
+			headerActionDivider(c)
+			headerPrimaryCTAButton(c, remixicon.Plus, tr(c, "reports.dialog.create"), tr(c, "reports.action.create_from_history")).
 				OnClick(func() {
 					s.reportDialogOpen = true
 					s.reportDiscardConfirm = false
@@ -374,27 +348,28 @@ func (s *viewState) reportsPageHeader(c *ui.Context) pageHeaderSpec {
 			headerRefreshIconButton(c, tr(c, "dashboard.history.refresh"), s.refreshing).
 				Disabled(s.busy).
 				OnClick(s.refreshAction)
+			headerActionDivider(c)
 			label := tr(c, "sweep.action.start")
 			if s.remoteView() {
 				node := s.activeNode()
 				if node.Online && !s.busy {
-					headerPrimaryIconButton(c, remixicon.Plus, label).OnClick(s.openNewSweepBenchmark)
+					headerPrimaryCTAButton(c, remixicon.Plus, label, "").OnClick(s.openNewSweepBenchmark)
 				} else {
 					tip := tr(c, "nodes.remote.offline")
 					if node.Online {
 						tip = tr(c, "models.action.blocked.busy")
 					}
-					iconButtonWithTooltip(c, tip, func() ui.Element {
-						return headerPrimaryIconButton(c, remixicon.Plus, "").Label(label).Disabled(true)
+					withDisabledTooltip(c, tip, func() ui.Element {
+						return headerPrimaryCTAButton(c, remixicon.Plus, label, "").Disabled(true)
 					})
 				}
 				return
 			}
 			if hint := s.newTaskEntryHintFor(contextLocale(c)); hint == "" {
-				headerPrimaryIconButton(c, remixicon.Plus, label).OnClick(s.openNewSweepBenchmark)
+				headerPrimaryCTAButton(c, remixicon.Plus, label, "").OnClick(s.openNewSweepBenchmark)
 			} else {
-				iconButtonWithTooltip(c, hint, func() ui.Element {
-					return headerPrimaryIconButton(c, remixicon.Plus, "").Label(label).Disabled(true)
+				withDisabledTooltip(c, hint, func() ui.Element {
+					return headerPrimaryCTAButton(c, remixicon.Plus, label, "").Disabled(true)
 				})
 			}
 		}
