@@ -8,9 +8,11 @@ extension PreviewUITests {
             click("重置场景")
             return
         }
+        let list = app.scrollViews["模拟场景列表"]
         for attempt in 0..<3 {
-            trigger.click()
-            let list = app.scrollViews["模拟场景列表"]
+            if !list.exists {
+                trigger.click()
+            }
             expectExists(list, timeout: 5)
             // Wait for the menu's 360ms bounce entrance to settle before measuring option frames.
             RunLoop.current.run(until: Date().addingTimeInterval(0.4))
