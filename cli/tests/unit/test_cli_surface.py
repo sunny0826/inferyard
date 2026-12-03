@@ -41,6 +41,7 @@ CASES = [
     ["--schema", "matrix_summary"],
     ["engine", "check", "--help"],
     ["engine", "prepare", "--help"],
+    ["engine", "prepare-venv", "--help"],
     ["engine", "detect", "--help"],
     ["engine", "init-installation", "--help"],
     ["model", "resolve", "--help"],

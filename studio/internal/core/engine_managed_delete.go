@@ -89,7 +89,7 @@ func managedVenvInstallDir(rawInstPath, canonInstPath, wsEnginesRoot string, res
 	}
 	receipt, ok := readManagedEngineReceipt(installDir)
 	isManagedInstall := receipt.InstallMode == managedEngineVenvInstallMode || (receipt.InstallMode == "binary" && receipt.Family == "ninfer")
-	if !ok || !isManagedInstall || receipt.Version == "" {
+	if !ok || !isManagedInstall {
 		return "", empty, false
 	}
 	raw, err := installationBytes(canonInstPath)

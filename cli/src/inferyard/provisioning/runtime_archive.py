@@ -159,7 +159,11 @@ def scan_tar_members(archive_path):
         if safe_name is None:
             continue
         folded = safe_name.casefold()
-        if folded == "engine-prepare.json":
+        if PurePosixPath(safe_name).name.casefold() in (
+            "engine-prepare.json",
+            "runtime-receipt.json",
+            ".inferyard-managed-engine.json",
+        ):
             raise PreparationError("unsafe_archive_entry")
         if member.isdir():
             if folded in non_dirs or (folded in dirs and dirs[folded] != safe_name):
@@ -244,7 +248,11 @@ def extract_zip(archive_path, out) -> tuple[NewDirectory, str]:
     try:
         with zipfile.ZipFile(archive_path) as package:
             entries = zip_entries(package)
-            if any(name.casefold() == "engine-prepare.json" for name in entries):
+            if any(
+                PurePosixPath(name).name.casefold()
+                in ("engine-prepare.json", "runtime-receipt.json", ".inferyard-managed-engine.json")
+                for name in entries
+            ):
                 raise PreparationError("unsafe_archive_entry")
             engine_rel = select_engine_binary(entries)
             output = NewDirectory(out)

@@ -35,7 +35,7 @@ inferyard device-check --model /path/to/model.gguf --out bench-ops/preflight/dev
 
 - 省略 `--bundle` 时导出默认测评题集 `zh-core` 与 `zh-svg-pelican`；显式传入 `--bundle` 可选 `zh-smoke`、`zh-core`、`zh-svg-pelican` 或 `zh-context-speed`。
 - `inferyard init --out` 接受不存在的新目录、已存在的非符号链接空目录，或仅含非符号链接受管子目录（`models`、`engines`、`results`、`reports`）的目录，不覆盖历史产物。
-- 工作区当前阶段可随时用 `inferyard progress --workspace bench-ops` 查询（若结果或报告目录位于工作区外，可附加 `--results DIR` / `--reports DIR`）；已有本地资产可通过 `inferyard assets scan` 只读扫描，正在运行的本机推理服务可通过 `inferyard service discover` 只读发现。
+- 工作区当前阶段可随时用 `inferyard progress --workspace bench-ops` 查询（若结果或报告目录位于工作区外，可附加 `--results DIR` / `--reports DIR`）；已有本地资产可通过 `inferyard assets scan` 只读扫描（同时发现二进制引擎与工作区 `engines/` 内自包含的 `installation.json` 受管引擎，可附加 `--include-engine-meta` 输出规范化的 `family`、`version`、`distribution` 与 `managed` 元数据），正在运行的本机推理服务可通过 `inferyard service discover` 只读发现。
 - `inferyard device-check --json` 同时输出硬件感知首装推荐（`starter_recommendation`）：在满足条件的 Apple Silicon、NVIDIA CUDA 或 AMD ROCm（`hip`）设备上优先推荐 **PolyStrata**，其余环境平滑回退至 `llama.cpp`。
 
 ### 模型解析与下载（`model resolve` / `model acquire`）
@@ -56,7 +56,29 @@ inferyard model acquire \
   --proxy-origin http://127.0.0.1:7890
 ```
 
-如需私有仓库鉴权，通过 `--token-env ENV_VAR_NAME` 仅传入环境变量名。下载固定版本引擎归档可使用 `inferyard engine acquire` / `inferyard engine prepare`（同样支持 `--proxy-origin`、`--resume`、`--progress-stream`）。其中 `inferyard engine prepare` 支持重复传入 `--runtime-source`（及按顺序一一对应的 `--runtime-expected-sha256`）将多份运行时归档中的共享库提取至引擎同级目录；针对固定版本 Linux `llama.cpp`（PrismML 分支）CUDA 12.8 归档，省略 `--runtime-source` 时会自动绑定固定版本与 SHA256 的 `cudart` + `cuBLAS` 运行时包（Windows `--profile` 模式仍仅接受单份运行时归档）。未显式传入 `--proxy-origin` 时会自动识别环境变量或 Windows 系统代理，并在服务端支持字节范围请求时自动启用 `Range` 并发分片下载。
+如需私有仓库鉴权，通过 `--token-env ENV_VAR_NAME` 仅传入环境变量名。下载固定版本引擎归档可使用 `inferyard engine acquire` / `inferyard engine prepare`（同样支持 `--proxy-origin`、`--resume`、`--progress-stream`）。其中 `inferyard engine prepare` 支持重复传入 `--runtime-source`（及按顺序一一对应的 `--runtime-expected-sha256`）将多份运行时归档中的共享库提取至引擎同级目录，并自动写入 `.inferyard-managed-engine.json` 受管凭证（可供 Studio 与节点代理直接纳管与卸载）；针对固定版本 Linux `llama.cpp`（PrismML 分支）CUDA 12.8 归档，省略 `--runtime-source` 时会自动绑定固定版本与 SHA256 的 `cudart` + `cuBLAS` 运行时包（Windows `--profile` 模式仍仅接受单份运行时归档）。未显式传入 `--proxy-origin` 时会自动识别环境变量或 Windows 系统代理，并在服务端支持字节范围请求时自动启用 `Range` 并发分片下载。
+
+### 自动准备受管 Python 引擎虚拟环境（`engine prepare-venv`）
+
+安装或原地升级受管的 `mlx-lm` / `vllm` 虚拟环境引擎时，统一使用 `inferyard engine prepare-venv`（自动创建 `venv/`、生成校验通过的 `installation.json`，并写入 `.inferyard-managed-engine.json` 供 Studio 自动纳管）：
+
+```bash
+# 新建受管 mlx-lm 引擎
+inferyard engine prepare-venv \
+  --family mlx-lm \
+  --package mlx-lm==0.32.2 \
+  --out bench-ops/engines/mlx-lm-0.32.2 \
+  --progress-stream
+
+# 原地升级已有受管虚拟环境引擎
+inferyard engine prepare-venv \
+  --family mlx-lm \
+  --package mlx-lm \
+  --out bench-ops/engines/mlx-lm-0.32.2 \
+  --upgrade
+```
+
+也支持重复传入 `--wheel-url`（例如 macOS `vllm-metal` wheel）、`--python`（默认 `3.12`）、`--version`、`--proxy-origin` 与 `--progress-stream`。
 
 ### 自动准备本地 PolyStrata（推荐）
 

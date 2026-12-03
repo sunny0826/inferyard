@@ -141,6 +141,63 @@ def add_commands(commands):
         default=3600,
         help="positive finite timeout in seconds for network and setup operations (default: 3600)",
     )
+    prepare_venv = actions.add_parser(
+        "prepare-venv",
+        help="create or upgrade a managed Python venv engine with installation.json and receipt",
+    )
+    prepare_venv.set_defaults(command="engine prepare-venv")
+    prepare_venv.add_argument("--family", choices=("mlx-lm", "vllm"), required=True)
+    prepare_venv.add_argument("--out", type=Path, required=True)
+    prepare_venv.add_argument(
+        "--package",
+        action="append",
+        dest="venv_packages",
+        help="package requirement passed to `uv pip install` (repeatable)",
+    )
+    prepare_venv.add_argument(
+        "--wheel-url",
+        action="append",
+        dest="venv_wheel_urls",
+        help="wheel URL or local wheel path passed to `uv pip install` (repeatable)",
+    )
+    prepare_venv.add_argument(
+        "--python",
+        dest="venv_python",
+        default="3.12",
+        help="Python version or interpreter passed to `uv venv` (default: 3.12)",
+    )
+    prepare_venv.add_argument(
+        "--version",
+        dest="engine_version",
+        help="optional explicit version fallback recorded in the managed engine receipt",
+    )
+    prepare_venv.add_argument(
+        "--release-id",
+        dest="engine_release_id",
+        help="optional catalog release identifier recorded in the managed engine receipt",
+    )
+    prepare_venv.add_argument(
+        "--build-id",
+        dest="engine_build_id",
+        help="optional catalog build identifier recorded in the managed engine receipt",
+    )
+    prepare_venv.add_argument(
+        "--upgrade",
+        dest="upgrade_venv",
+        action="store_true",
+        help="upgrade an existing managed venv engine directory in place",
+    )
+    prepare_venv.add_argument(
+        "--proxy-origin",
+        dest="proxy_origin",
+        help="explicit http(s) proxy origin (scheme://host[:port])",
+    )
+    prepare_venv.add_argument(
+        "--progress-stream",
+        dest="progress_stream",
+        action="store_true",
+        help="emit single-line JSON installation progress events on stderr",
+    )
     check = actions.add_parser(
         "check",
         help="read-only engine or installation.json verification; runs --version (30s); no writes",

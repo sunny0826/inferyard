@@ -135,3 +135,60 @@ func TestManualWorkspaceInstallationWithoutReceiptIsNotManaged(t *testing.T) {
 		t.Fatalf("manual installation without receipt should remain external/linked: %+v", found)
 	}
 }
+
+func TestCLIManagedEngineReceiptsAreAutoDiscoveredAndDeletable(t *testing.T) {
+	_, workspace := isolatedHomeAndBase(t)
+	s := testService(t, assetTestExec)
+	s.settings.WorkspaceRoot = &workspace
+	s.settings.EngineInstallations = nil
+
+	// 1. CLI `engine prepare-venv` output (vllm + managed receipt, NOT in settings.json).
+	vllmDir := filepath.Join(workspace, "engines", "vllm-0.31.0")
+	vllmVenv := filepath.Join(vllmDir, "venv")
+	createManagedPython(t, vllmVenv)
+	vllmPy := managedEnginePython(vllmVenv)
+	vllmInst := filepath.Join(vllmDir, "installation.json")
+	mustWriteFile(t, vllmInst, []byte(`{"schema_version":3,"definition":"local-engine-installation.v1","family":"vllm","version":"0.31.0+cpu","executable":"`+filepath.ToSlash(vllmPy)+`","working_directory":"`+filepath.ToSlash(vllmDir)+`","runtime_roots":["`+filepath.ToSlash(vllmVenv)+`"],"environment":{}}`), 0o600)
+	mustWriteFile(t, filepath.Join(vllmDir, managedEngineReceiptName), []byte(`{"definition":"inferyard-managed-engine.v1","family":"vllm","version":"0.31.0+cpu","release_id":"","build_id":"","install_mode":"managed_venv","source_url":"","installed_at":"2026-12-03T04:00:00Z"}`), 0o600)
+
+	// 2. CLI `engine prepare` output for ninfer (installation.json + managed binary receipt).
+	ninferDir := filepath.Join(workspace, "engines", "ninfer-0.4.2")
+	ninferBin := filepath.Join(ninferDir, "ninfer-serve")
+	mustWriteFile(t, ninferBin, []byte("bin"), 0o755)
+	ninferInst := filepath.Join(ninferDir, "installation.json")
+	mustWriteFile(t, ninferInst, []byte(`{"schema_version":3,"definition":"local-engine-installation.v1","family":"ninfer","executable":"`+filepath.ToSlash(ninferBin)+`","working_directory":"`+filepath.ToSlash(ninferDir)+`","runtime_roots":["`+filepath.ToSlash(ninferDir)+`"],"environment":{}}`), 0o600)
+	mustWriteFile(t, filepath.Join(ninferDir, managedEngineReceiptName), []byte(`{"definition":"inferyard-managed-engine.v1","family":"ninfer","version":"v0.4.2","release_id":"","build_id":"","install_mode":"binary","source_url":"https://github.com/kvmem/kvmem/releases/download/v0.4.2/ninfer.tar.gz","installed_at":"2026-12-03T04:00:00Z"}`), 0o600)
+
+	// 2b. CLI `engine prepare` output for versionless ninfer URL (empty version must still be deletable).
+	ninferUnverDir := filepath.Join(workspace, "engines", "ninfer")
+	ninferUnverBin := filepath.Join(ninferUnverDir, "ninfer-serve")
+	mustWriteFile(t, ninferUnverBin, []byte("bin"), 0o755)
+	ninferUnverInst := filepath.Join(ninferUnverDir, "installation.json")
+	mustWriteFile(t, ninferUnverInst, []byte(`{"schema_version":3,"definition":"local-engine-installation.v1","family":"ninfer","executable":"`+filepath.ToSlash(ninferUnverBin)+`","working_directory":"`+filepath.ToSlash(ninferUnverDir)+`","runtime_roots":["`+filepath.ToSlash(ninferUnverDir)+`"],"environment":{}}`), 0o600)
+	mustWriteFile(t, filepath.Join(ninferUnverDir, managedEngineReceiptName), []byte(`{"definition":"inferyard-managed-engine.v1","family":"ninfer","version":"","release_id":"","build_id":"","install_mode":"binary","source_url":"https://example.invalid/ninfer.tar.gz","installed_at":"2026-12-03T04:00:00Z"}`), 0o600)
+
+	// 3. External binary wrapper in engines/ without receipt must stay undiscovered.
+	extWrapDir := filepath.Join(workspace, "engines", "llama-cpp-upstream-1.1.0")
+	extWrapInst := filepath.Join(extWrapDir, "installation.json")
+	mustWriteFile(t, extWrapInst, []byte(`{"schema_version":3,"definition":"local-engine-installation.v1","family":"llama-cpp","executable":"/opt/homebrew/bin/llama-server","environment":{}}`), 0o600)
+
+	byPath := map[string]EngineAsset{}
+	for _, eng := range s.Registry().Engines {
+		byPath[eng.Path] = eng
+	}
+	vllmEng, ok := byPath[vllmInst]
+	if !ok || !vllmEng.Managed || !vllmEng.Deletable || vllmEng.Family != "vllm" || vllmEng.InstallMode != managedEngineVenvInstallMode || vllmEng.Version != "0.31.0+cpu" {
+		t.Fatalf("vllm CLI-prepared engine not properly managed: ok=%v eng=%+v", ok, vllmEng)
+	}
+	ninferEng, ok := byPath[ninferInst]
+	if !ok || !ninferEng.Managed || !ninferEng.Deletable || ninferEng.Family != "ninfer" || ninferEng.InstallMode != "binary" || ninferEng.Version != "v0.4.2" {
+		t.Fatalf("ninfer CLI-prepared engine not properly managed: ok=%v eng=%+v", ok, ninferEng)
+	}
+	ninferUnverEng, ok := byPath[ninferUnverInst]
+	if !ok || !ninferUnverEng.Managed || !ninferUnverEng.Deletable || ninferUnverEng.Family != "ninfer" || ninferUnverEng.InstallMode != "binary" {
+		t.Fatalf("versionless ninfer CLI-prepared engine must remain managed and deletable: ok=%v eng=%+v", ok, ninferUnverEng)
+	}
+	if _, found := byPath[extWrapInst]; found {
+		t.Fatalf("unreceipted external wrapper in engines/ should not be auto-discovered")
+	}
+}

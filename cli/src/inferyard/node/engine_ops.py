@@ -16,6 +16,7 @@ from inferyard.node.workspace_root import replace_target_workspace
 from inferyard.platforms.asset_cleanup import SEALED_EVIDENCE_MARKERS
 from inferyard.platforms.identity import process_start_ticks
 from inferyard.provisioning.linux_cuda_runtime import normalize_runtime_specs
+from inferyard.provisioning.managed_engine_receipt import read_managed_engine_receipt
 from inferyard.provisioning.preparation_io import PreparationError, linked
 
 
@@ -50,9 +51,12 @@ def managed_delete_unit(target: Path, workspace: Path) -> Path:
         for candidate in (target, *target.parents):
             if candidate == engines_root or not candidate.is_relative_to(engines_root):
                 break
-            if candidate.is_dir() and any(
-                (candidate / receipt).is_file() and not (candidate / receipt).is_symlink()
-                for receipt in ("engine-prepare.json", "runtime-receipt.json", "installation.json")
+            if candidate.is_dir() and (
+                any(
+                    (candidate / receipt).is_file() and not (candidate / receipt).is_symlink()
+                    for receipt in ("engine-prepare.json", "runtime-receipt.json", "installation.json")
+                )
+                or read_managed_engine_receipt(candidate) is not None
             ):
                 return candidate
     return target
@@ -111,7 +115,15 @@ def _read_json_dict(path: Path) -> dict[str, Any] | None:
 
 def read_managed_engine_family(unit: Path) -> str:
     """Read declared or inferred engine family from a managed engine directory."""
-    for receipt_name in ("installation.json", "runtime-receipt.json", "engine-prepare.json"):
+    if (inst_doc := _read_json_dict(unit / "installation.json")) is not None:
+        fam = str(inst_doc.get("family") or "").strip()
+        if fam:
+            return fam
+    if (managed_doc := read_managed_engine_receipt(unit)) is not None:
+        fam = str(managed_doc.get("family") or "").strip()
+        if fam:
+            return fam
+    for receipt_name in ("runtime-receipt.json", "engine-prepare.json"):
         doc = _read_json_dict(unit / receipt_name)
         if doc is None:
             continue
@@ -133,6 +145,8 @@ def validate_managed_venv_target(unit: Path, expected_family: str) -> None:
     """Ensure unit is a non-symlink managed venv directory matching expected_family."""
     if not expected_family:
         raise ValueError("family is required for managed_venv upgrade")
+    if not os.path.lexists(unit) or linked(unit) or not unit.is_dir():
+        raise ValueError("managed_venv directory is missing or symlinked")
     doc = _read_json_dict(unit / "installation.json")
     if doc is None:
         raise ValueError("managed_venv installation.json not found or invalid")
@@ -246,7 +260,11 @@ def delete_managed_engine_dir(target: Path, workspace: Path) -> dict | None:
 
     venv_root = resolved / "venv"
     is_venv = has_receipt("installation.json") and venv_root.is_dir() and not venv_root.is_symlink()
-    is_prepared = has_receipt("engine-prepare.json") or has_receipt("runtime-receipt.json")
+    is_prepared = (
+        has_receipt("engine-prepare.json")
+        or has_receipt("runtime-receipt.json")
+        or read_managed_engine_receipt(resolved) is not None
+    )
     if not is_venv and not is_prepared:
         return None
     for root, directories, files in os.walk(resolved, followlinks=False):

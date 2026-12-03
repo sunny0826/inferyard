@@ -11,3 +11,9 @@ def add_commands(commands):
     scan.set_defaults(command="assets scan")
     scan.add_argument("--models-root", action="append", type=Path, dest="models_roots")
     scan.add_argument("--engine-root", action="append", type=Path, dest="engine_roots")
+    scan.add_argument(
+        "--include-engine-meta",
+        action="store_true",
+        dest="include_engine_meta",
+        help="include normalized family, version, distribution, and managed metadata for engines",
+    )
