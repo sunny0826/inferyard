@@ -180,6 +180,63 @@ func previewReportFixture(reference string) *core.ReportIndex {
 	return &index
 }
 
+func previewRemoteOfflineCUDAReport(s *viewState, nodeID, nodeName, reportID, runID, runPath string) core.UnifiedReportSummary {
+	idx, err := inferyard.ParseStudioReport(previewReportJSON)
+	if err != nil {
+		panic("invalid bundled UI preview report: " + err.Error())
+	}
+	run := &idx.Runs[0]
+	run.Source.RunID = runID
+	run.Source.Path = runPath
+	run.Model = "Lfm2-8B-A1B"
+	run.Profile.Title = previewValue("Lfm2-8B-A1B")
+	run.Profile.Engine.BinaryPath = nil
+	run.Profile.Engine.Family = nil
+	run.Profile.Engine.Adapter = "local_openai_v1"
+	run.Profile.Engine.Backend = "cuda"
+	run.Profile.Machine.CPU = previewValue("AMD Ryzen 9 7950X")
+	run.ContextSize = previewValue(int64(8192))
+	run.Facets.BundleLabel = "zh-core-v2 · 2.0.0-draft"
+	run.Dashboard.Quality = core.ReportQuality{
+		StudioCounts: core.ReportCounts{Numerator: previewValue(int64(95)), Denominator: previewValue(int64(120)), Excluded: previewValue(int64(0))},
+		Complete:     true,
+	}
+	if run.Dashboard.Throughput == nil {
+		run.Dashboard.Throughput = &core.ReportThroughput{}
+	}
+	run.Dashboard.Throughput.OutputTokensPerSecond = previewValue(93.28)
+	run.Dashboard.Throughput.DecodeTokensPerSecond = nil
+	run.Dashboard.SampledPeakRSSBytes = previewValue(5.09 * float64(1<<30))
+	run.Dashboard.SampledPeakRSSReason = nil
+	localizePreviewReportRun(run, l10n.CurrentLocale())
+
+	ref := core.RemoteReportReference(nodeID, reportID)
+	if ps, ok := s.preview.(*previewSession); ok && ps != nil {
+		if ps.indexes == nil {
+			ps.indexes = map[string]*core.ReportIndex{}
+		}
+		ps.indexes[ref] = &idx
+	}
+	return core.UnifiedReportSummary{
+		ReportSummary: core.ReportSummary{
+			ReportId:     reportID,
+			Path:         "/preview/cache/remote_reports/" + nodeID + "/" + reportID,
+			ModifiedAt:   previewValue("2026-12-03T11:42:00Z"),
+			RunIds:       []string{runID},
+			RunSummaries: []core.ReportListRun{core.ReportListRunFromStudioRun(*run)},
+		},
+		ReportRef:       ref,
+		NodeID:          nodeID,
+		NodeName:        nodeName,
+		IsRemote:        true,
+		RemoteReportID:  reportID,
+		VerifiedFromRaw: true,
+		Exclusivity:     core.ExclusivityExclusive,
+		SourceOnline:    false,
+		RemoteRunPaths:  []string{runPath},
+	}
+}
+
 func previewPelicanOutputs() []core.ReportSVGOutput {
 	svg := previewPelicanSVG
 	return []core.ReportSVGOutput{{

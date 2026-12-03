@@ -162,10 +162,19 @@ func TestPreviewReportMultiRunWorkflowStaysInMemory(t *testing.T) {
 		t.Fatalf("expected 2-run batch overviewSort=speed, got %d", s.openedReport.overviewSort)
 	}
 
-	// Load Reports List & Best Config Batches scene -> filter sweep reports & open Best Config batch via UI button.
+	// Load Reports List & Best Config Batches scene -> click offline remote report into Detail,
+	// then return, filter sweep reports, and open Best Config batch via UI button.
 	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.reports_batches")))
 	tt.Frame()
 	s = p.state
+	click(t, tt, "Lfm2-8B-A1B")
+	tt.Frame()
+	wantRemoteSource := "Win-RTX4090 · " + l10n.TR("nodes.reports.verified") + " · " + l10n.TR("nodes.remote.offline")
+	if s.openedReport == nil || s.openedReport.failure != nil || !tt.HasText(l10n.TR("reports.detail.source.machine")) || !tt.HasText(wantRemoteSource) {
+		t.Fatalf("clicking offline remote preview report did not open detail with provenance: opened=%+v texts=%v", s.openedReport, tt.Texts())
+	}
+	click(t, tt, l10n.TR("reports.detail.back"))
+	tt.Frame()
 	click(t, tt, l10n.TR("sweep.history.badge"))
 	tt.Frame()
 	if s.reportsUI.sourceFilter != "sweep" {
