@@ -60,37 +60,100 @@ type emptyStateOptions struct {
 	Action      func()
 }
 
+func buttonRadiusForSize(t designTokens, size controlSize) float32 {
+	if size == sizeSM {
+		return t.Radius.SM
+	}
+	return t.Radius.Control
+}
+
 func styleButtonSize(c *ui.Context, b ui.Element, size controlSize) ui.Element {
 	t := tokens(c)
-	b.Radius(t.Radius.Control).MaxWidthPercent(100).AlignSelf(ui.Start)
+	b.Radius(buttonRadiusForSize(t, size)).MaxWidthPercent(100).AlignSelf(ui.Start).FontWeight(500)
 	switch size {
 	case sizeSM:
-		return b.MinHeight(t.Control.SM).Padding(t.Density.Hairline, t.Density.Row).FontSize(t.Type.Caption)
+		return b.MinHeight(t.Control.SM).Padding(t.Density.Hairline, t.Density.Row+2).FontSize(t.Type.Caption)
 	case sizeLG:
-		return b.MinHeight(t.Control.LG).Padding(t.Density.Row, t.Density.Section).FontSize(t.Type.Body)
+		return b.MinHeight(t.Control.LG).Padding(t.Density.Row, t.Density.Section+2).FontSize(t.Type.Body)
 	default:
-		return b.MinHeight(t.Control.MD).Padding(t.Density.Tight, t.Density.Stack)
+		return b.MinHeight(t.Control.MD).Padding(t.Density.Tight, t.Density.Stack+2)
 	}
 }
 
-func outlineButton(c *ui.Context, label string) ui.Element {
+func applyButtonVariantStyle(c *ui.Context, b ui.Element, variant components.ButtonVariant, size controlSize) ui.Element {
 	t := tokens(c)
-	b := styleButtonSize(c, components.Button(c, label, components.ButtonOutline), sizeMD)
-	if !c.Preferences().HighContrast {
-		b.Background(t.Color.Surface).TextColor(t.Color.FgPrimary).Border(1, t.Color.BorderDefault)
-		applyDeferredButtonFace(b, t.Radius.Control, t.Color.SurfaceHover, t.Color.SurfacePressed, t.Color.BorderStrong, t.Color.BorderStrong)
+	dark := c.Theme().Dark
+	rad := buttonRadiusForSize(t, size)
+	switch variant {
+	case components.ButtonPrimary:
+		restBdr, topHi, botLip := solidButtonRim(t.Color.Accent)
+		hovBdr, _, _ := solidButtonRim(t.Color.AccentHover)
+		prsBdr, _, _ := solidButtonRim(t.Color.AccentPressed)
+		shCol, shY, shBlur := tactileSolidShadow(dark)
+		b.TextColor(t.Color.FgOnAccent)
+		applyTactileButtonFace(b, tactileButtonFaceSpec{
+			radius:         rad,
+			restBg:         t.Color.Accent,
+			hoverBg:        t.Color.AccentHover,
+			pressedBg:      t.Color.AccentPressed,
+			disabledBg:     t.Color.Accent,
+			restBorder:     restBdr,
+			hoverBorder:    hovBdr,
+			pressedBorder:  prsBdr,
+			disabledBorder: t.Color.Accent,
+			topHighlight:   topHi,
+			bottomLip:      botLip,
+			shadowColor:    shCol,
+			shadowY:        shY,
+			shadowBlur:     shBlur,
+		})
+	case components.ButtonSecondary:
+		applySecondaryButtonPalette(c, b, rad)
+	case components.ButtonOutline:
+		if !c.Preferences().HighContrast {
+			b.TextColor(t.Color.FgPrimary)
+			applyTactileButtonFace(b, tactileButtonFaceSpec{
+				radius:         rad,
+				restBg:         ui.Color{},
+				hoverBg:        t.Color.SurfaceHover,
+				pressedBg:      t.Color.SurfacePressed,
+				disabledBg:     ui.Color{},
+				restBorder:     t.Color.BorderDefault,
+				hoverBorder:    t.Color.BorderStrong,
+				pressedBorder:  t.Color.BorderStrong,
+				disabledBorder: t.Color.BorderSubtle,
+			})
+		}
+	case components.ButtonGhost:
+		if !c.Preferences().HighContrast {
+			b.TextColor(t.Color.FgPrimary)
+			applyTactileButtonFace(b, tactileButtonFaceSpec{
+				radius:    rad,
+				hoverBg:   t.Color.SurfaceHover,
+				pressedBg: t.Color.SurfacePressed,
+			})
+		}
 	}
 	return b
 }
 
+func outlineButton(c *ui.Context, label string) ui.Element {
+	return sizedButton(c, components.ButtonOutline, sizeMD, label)
+}
+
 func ghostButton(c *ui.Context, label string) ui.Element {
-	return styleButtonSize(c, components.Button(c, label, components.ButtonGhost), sizeMD)
+	return sizedButton(c, components.ButtonGhost, sizeMD, label)
 }
 
 func iconButton(c *ui.Context, icon func() *ui.SVG, label string, style components.IconButtonStyle) ui.Element {
-	b := components.IconButton(c, icon(), "", style).Radius(tokens(c).Radius.Control)
+	t := tokens(c)
+	rad := t.Radius.Control
 	if style == components.IconButtonCompact {
-		b.MinWidth(24).MinHeight(24)
+		rad = t.Radius.SM
+	}
+	b := components.IconButton(c, icon(), "", style).Radius(rad)
+	if style == components.IconButtonCompact {
+		b.MinWidth(t.Control.XS).MinHeight(t.Control.XS)
 	}
 	if label != "" {
 		b.Label(label)
@@ -100,18 +163,8 @@ func iconButton(c *ui.Context, icon func() *ui.SVG, label string, style componen
 }
 
 func sizedButton(c *ui.Context, variant components.ButtonVariant, size controlSize, label string) ui.Element {
-	t := tokens(c)
 	b := styleButtonSize(c, components.Button(c, label, variant), size)
-	switch variant {
-	case components.ButtonSecondary:
-		applySecondaryButtonPalette(c, b)
-	case components.ButtonOutline:
-		if !c.Preferences().HighContrast {
-			b.Background(t.Color.Surface).TextColor(t.Color.FgPrimary).Border(1, t.Color.BorderDefault)
-			applyDeferredButtonFace(b, t.Radius.Control, t.Color.SurfaceHover, t.Color.SurfacePressed, t.Color.BorderStrong, t.Color.BorderStrong)
-		}
-	}
-	return b
+	return applyButtonVariantStyle(c, b, variant, size)
 }
 
 func badge(c *ui.Context, label string, kind stateKind, opts badgeOptions) ui.Element {

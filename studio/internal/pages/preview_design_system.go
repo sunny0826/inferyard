@@ -78,7 +78,7 @@ func (p *previewSession) designSystemView(c *ui.Context) {
 		ui.Scroll(c.Key("design-system")).Grow(1).Padding(t.Density.Row, t.Density.Page, t.Density.Page, t.Density.Page).Children(func() {
 			ui.Column(c).FillWidth().Gap(t.Density.Section).Children(func() {
 				p.dsHeaderCard(c, spec)
-				p.dsButtonsCard(c, pal)
+				p.dsButtonsCard(c)
 				p.dsSurfacesCard(c)
 				p.dsStatesCard(c)
 				p.dsControlsCard(c)
@@ -191,29 +191,7 @@ func (p *previewSession) dsHeaderCard(c *ui.Context, spec studioAccentSpec) {
 	})
 }
 
-func dsSolidDangerButton(c *ui.Context, label string, pal paletteColors) ui.Element {
-	t := tokens(c)
-	b := styleButtonSize(c, components.Button(c, label, components.ButtonPrimary), sizeMD)
-	bg := pal.buttons.dangerSolid
-	if bg.A == 0 {
-		bg = t.Color.Danger.Solid
-	}
-	if !b.IsDisabled() {
-		switch {
-		case b.Pressed():
-			if pal.buttons.dangerSolidPressed.A > 0 {
-				bg = pal.buttons.dangerSolidPressed
-			}
-		case b.Hovered():
-			if pal.buttons.dangerSolidHover.A > 0 {
-				bg = pal.buttons.dangerSolidHover
-			}
-		}
-	}
-	return b.Background(bg).TextColor(ui.Hex("#ffffff")).Border(1, bg)
-}
-
-func (p *previewSession) dsButtonsCard(c *ui.Context, pal paletteColors) {
+func (p *previewSession) dsButtonsCard(c *ui.Context) {
 	t := tokens(c)
 	disabledHint := tr(c, "preview.ds.btn.disabled_desc")
 	applyMaterial(c, ui.Column(c).FillWidth().Gap(t.Density.Stack).Padding(t.Card.Padding), materialCard).Children(func() {
@@ -227,7 +205,7 @@ func (p *previewSession) dsButtonsCard(c *ui.Context, pal paletteColors) {
 			ghostButton(c, tr(c, "preview.ds.btn.ghost"))
 			dangerButton(c, tr(c, "preview.ds.btn.danger_soft"))
 			quietDangerButton(c, tr(c, "preview.ds.btn.danger_quiet"))
-			dsSolidDangerButton(c, tr(c, "preview.ds.btn.danger_solid"), pal)
+			solidDangerButton(c, tr(c, "preview.ds.btn.danger_solid"))
 		})
 
 		studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {

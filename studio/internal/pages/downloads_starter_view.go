@@ -114,9 +114,10 @@ func (s *viewState) renderStarterRecommendationPanel(c *ui.Context, contextMode 
 
 	hwSummary := s.starterHardwareSummary(rec)
 	showCollapse := contextMode == "downloads" && s.starterDefaultCollapsed()
+	onCanvas := contextMode == "library"
 
-	applyMaterial(c, ui.Column(c.Key("downloads-starter-card")).FillWidth().Gap(t.Density.CardGap).Padding(t.Card.Padding).Transition(sizeHeightTransition(c)), materialCard).Children(func() {
-		if rec.Status == "blocked" && len(opts) == 0 {
+	if rec.Status == "blocked" && len(opts) == 0 {
+		applyMaterial(c, ui.Column(c.Key("downloads-starter-card")).FillWidth().Gap(t.Density.CardGap).Padding(t.Card.PaddingY, t.Card.PaddingX).Transition(sizeHeightTransition(c)), materialCard).Children(func() {
 			ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 				ui.Column(c).Grow(1).MinWidth(0).Gap(t.Density.Hairline).Children(func() {
 					ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
@@ -146,14 +147,21 @@ func (s *viewState) renderStarterRecommendationPanel(c *ui.Context, contextMode 
 					}
 				})
 			})
-			return
-		}
+		})
+		return
+	}
 
+	renderBody := func() {
 		// Header row: title + option count + refresh / collapse controls
 		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-			ui.Row(c).Grow(1).MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-				heading(c, tr(c, "downloads.starter.heading"), 3)
-				badge(c, trf(c, "downloads.starter.options_count_badge", "count", len(opts)), stateNeutral, badgeOptions{Style: badgeSoft, Size: sizeSM})
+			ui.Row(c).Grow(1).MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+				if onCanvas {
+					heading(c, tr(c, "downloads.starter.heading"), 2)
+					ui.Text(c, trf(c, "downloads.starter.options_count_badge", "count", len(opts))).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgTertiary)
+				} else {
+					heading(c, tr(c, "downloads.starter.heading"), 3)
+					badge(c, trf(c, "downloads.starter.options_count_badge", "count", len(opts)), stateNeutral, badgeOptions{Style: badgeSoft, Size: sizeSM})
+				}
 			})
 			studioTooltipGroup(c, ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight), func() {
 				refreshIconButton(c, tr(c, "downloads.starter.redetect"), s.device.Refreshing || s.actionBusy("refresh-device")).Disabled(s.deviceCollectionBlocked()).OnClick(func() { s.refreshDevice() })
@@ -163,8 +171,8 @@ func (s *viewState) renderStarterRecommendationPanel(c *ui.Context, contextMode 
 			})
 		})
 
-		// Hardware summary strip (omitted inside libraryView where libraryHardwareCard already sits directly above)
-		if hwSummary != "" && contextMode != "library" {
+		// Hardware summary strip (omitted inside libraryView where sidebar hardware already sits)
+		if hwSummary != "" && !onCanvas {
 			applyMaterial(c, ui.Row(c.Key("starter-hardware-strip")).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Padding(t.Density.Inset, t.Density.Stack), materialSunken).Children(func() {
 				ui.Row(c).Grow(1).MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
 					components.Icon(c, remixicon.Cpu).Size(14, 14).TextColor(t.Color.FgSecondary)
@@ -186,21 +194,16 @@ func (s *viewState) renderStarterRecommendationPanel(c *ui.Context, contextMode 
 			})
 		}
 
-		// Balanced responsive grid (2x2 for 4 plans instead of 3 + 1 full-width)
-		cols := min(3, max(1, len(opts)))
-		if len(opts) == 4 {
-			cols = 2
+		// Full-width horizontal comparison rows (aligned metrics across all tiers, zero empty right void)
+		hasScoreCol, hasSpeedCol, defaultSpeedKey := starterAnyBenchmark(opts)
+		rowGap := t.Density.Row
+		if onCanvas {
+			rowGap = t.Density.Stack
 		}
-		if compactLayout(c) {
-			cols = min(2, cols)
-		}
-		if w, _ := c.Size(); w > 0 && w < 680 {
-			cols = 1
-		}
-		ui.Grid(c.Key("starter-options-grid")).FillWidth().Columns(cols).Gap(t.Density.Row).Children(func() {
+		ui.Column(c.Key("starter-options-grid")).FillWidth().Gap(rowGap).Children(func() {
 			for i, opt := range opts {
 				idx, option := i, opt
-				s.starterOptionTile(c, st, idx, option, idx == st.starterChoice)
+				s.starterOptionTile(c, st, idx, option, idx == st.starterChoice, onCanvas, hasScoreCol, hasSpeedCol, defaultSpeedKey)
 			}
 		})
 
@@ -226,9 +229,7 @@ func (s *viewState) renderStarterRecommendationPanel(c *ui.Context, contextMode 
 			ui.Text(c, trf(c, "downloads.starter.notes_line", "notes", strings.Join(notes, tr(c, "downloads.punctuation.semicolon")))).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 		})
 
-		// Unified bottom bar: model source selector + primary CTA
-		ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
-		ui.Row(c.Key("starter-action-bar")).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+		actionRow := func() {
 			ui.Row(c.Key("starter-model-source-row")).Grow(1).MinWidth(0).MinHeight(t.Control.MD).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 				ui.Text(c, tr(c, "downloads.starter.model_source")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 				if chosen.Engine == "polystrata" {
@@ -267,6 +268,21 @@ func (s *viewState) renderStarterRecommendationPanel(c *ui.Context, contextMode 
 				}
 				s.starterPrimaryCTA(c, st, chosen, contextMode == "dashboard")
 			})
-		})
-	})
+		}
+
+		// Unified bottom bar: crisp compact Surface bar on Canvas, or divided bar inside card
+		if onCanvas {
+			applyMaterial(c, ui.Row(c.Key("starter-action-bar")).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Padding(12, t.Card.PaddingX), materialCard).
+				Children(actionRow)
+		} else {
+			cardDivider(c)
+			ui.Row(c.Key("starter-action-bar")).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(actionRow)
+		}
+	}
+
+	if onCanvas {
+		ui.Column(c.Key("downloads-starter-card")).FillWidth().Gap(t.Density.CardGap).Transition(sizeHeightTransition(c)).Children(renderBody)
+	} else {
+		applyMaterial(c, ui.Column(c.Key("downloads-starter-card")).FillWidth().Gap(t.Density.CardGap).Padding(t.Card.PaddingY, t.Card.PaddingX).Transition(sizeHeightTransition(c)), materialCard).Children(renderBody)
+	}
 }

@@ -72,12 +72,11 @@ func (s *viewState) bestSpeedForService(svc core.EngineState) (*core.EngineSpeed
 	return nil, false
 }
 
-func (s *viewState) renderModelEvidenceInline(c *ui.Context, m core.ModelAsset) {
+func (s *viewState) renderModelEvidenceInline(c *ui.Context, m core.ModelAsset) bool {
 	t := tokens(c)
 	summary, ok := s.modelEvidenceFor(m.Name)
 	if !ok || summary.Best == nil {
-		inlineBadge(c, tr(c, "models.evidence.untested"), stateNeutral, badgeOptions{Size: sizeSM, Style: badgeSoft})
-		return
+		return false
 	}
 	best := summary.Best
 	label := trf(c, "models.evidence.best",
@@ -120,6 +119,7 @@ func (s *viewState) renderModelEvidenceInline(c *ui.Context, m core.ModelAsset) 
 			s.openReport(best.ReportRef)
 		}
 	}
+	return true
 }
 
 func serviceMemoryDisplay(c *ui.Context, state core.EngineState) string {
@@ -139,10 +139,9 @@ func serviceModelSpeedTile(c *ui.Context, radius float32, label, modelName, engi
 		return
 	}
 	t := tokens(c)
-	ui.Column(c).FillWidth().Padding(t.Density.Row).Radius(radius).
-		Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).Gap(2).Children(func() {
-		ui.Text(c, label).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgSecondary).SingleLine()
-		ui.Text(c, modelName).Bold().FontSize(t.Type.Section).TextColor(t.Color.FgPrimary).SingleLine()
+	cardInsetWell(c, ui.Column(c).FillWidth().Padding(10, 14).Gap(3)).Radius(radius).Children(func() {
+		ui.Text(c, label).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).SingleLine()
+		ui.Text(c, modelName).FontWeight(600).FontSize(t.Type.Section).TextColor(t.Color.FgPrimary).SingleLine()
 		ui.Row(c).FillWidth().MinHeight(t.Control.SM).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
 			speedText := trf(c, "services.card.metric.speed_value", "tps", fmt.Sprintf("%.1f", rec.TokensPerSecond))
 			ui.Text(c, speedText).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(stateColor(c, stateSuccess)).MinWidth(0).SingleLine()

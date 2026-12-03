@@ -17,7 +17,7 @@ func (s *viewState) downloadsModelsTab(c *ui.Context) {
 	supported, otherPlatform := splitDownloadableCatalogModels(hostPlatform)
 
 	ui.Column(c.Key("downloads-models-tab")).FillWidth().Gap(t.Density.Section).Children(func() {
-		applyMaterial(c, ui.Column(c).MinWidth(0).FillWidth().Gap(t.Density.CardGap).Padding(t.Card.Padding), materialCard).Children(func() {
+		ui.Column(c).MinWidth(0).FillWidth().Gap(t.Density.CardGap).Children(func() {
 			ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 				ui.Row(c).Grow(1).MinWidth(0).Children(func() { heading(c, tr(c, "library.section.catalog_models"), 2) })
 				if len(supported) > 0 {
@@ -44,7 +44,7 @@ func (s *viewState) downloadsModelsTab(c *ui.Context) {
 			}
 			cols := modelCardGridColumns(c, len(filtered))
 			pageItems, _, totalPages := paginateModelSlice(filtered, &s.modelLibrary.catalogPage, modelCardPageSize(cols))
-			ui.Grid(c.Key("downloads-models-grid")).FillWidth().Columns(cols).Gap(t.Density.Row).Children(func() {
+			ui.Grid(c.Key("downloads-models-grid")).FillWidth().Columns(cols).Gap(t.Density.CardGap).Children(func() {
 				for _, entry := range pageItems {
 					s.catalogModelCard(c, st, entry)
 				}

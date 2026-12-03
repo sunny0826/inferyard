@@ -379,21 +379,21 @@ func (s *viewState) renderServiceCardActionsAndTunnel(c *ui.Context, state core.
 	}
 
 	studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
-		if primaryIconButton(c, remixicon.Gauge, tr(c, "services.card.action.benchmark")).
+		actionAria := func(base string) string {
+			if multi {
+				return base + " · " + modelName
+			}
+			return base
+		}
+		if tactileLabeledButton(c, labeledActionPrimary, remixicon.Gauge, tr(c, "services.card.action.benchmark_short")).
+			Label(actionAria(tr(c, "services.card.action.benchmark"))).
 			Disabled((isRemote && !node.Online) || s.probingReuse || s.busy).Clicked() {
 			s.startBenchmarkForManagedService(state)
 		}
 		webLabel := tr(c, "services.card.action.open_web")
 		renderWeb := func() ui.Element {
-			tipLabel := webLabel
-			if !canOpen && webDisabledReason != "" {
-				tipLabel = ""
-			}
-			btn := outlineIconButton(c, remixicon.ExternalLink, tipLabel).Label(webLabel).Disabled(!canOpen)
-			if multi {
-				btn.Label(webLabel + " · " + modelName)
-			}
-			return btn
+			return tactileLabeledButton(c, labeledActionSecondary, remixicon.ExternalLink, tr(c, "services.card.action.open_web_short")).
+				Label(actionAria(webLabel)).Disabled(!canOpen)
 		}
 		var webBtn ui.Element
 		if !canOpen && webDisabledReason != "" {
@@ -405,19 +405,15 @@ func (s *viewState) renderServiceCardActionsAndTunnel(c *ui.Context, state core.
 			s.openEngineWebUI(c, uiURL)
 		}
 		usageLabel := tr(c, "services.card.action.usage")
+		usageShort := tr(c, "services.card.action.usage_short")
 		if isRemote && tunnel == nil {
 			iconButtonWithTooltip(c, tr(c, "nodes.remote.usage_requires_tunnel"), func() ui.Element {
-				btn := outlineIconButton(c, remixicon.Code, "").Label(usageLabel).Disabled(true)
-				if multi {
-					btn.Label(usageLabel + " · " + modelName)
-				}
-				return btn
+				return tactileLabeledButton(c, labeledActionSecondary, remixicon.Code, usageShort).
+					Label(actionAria(usageLabel)).Disabled(true)
 			})
 		} else {
-			usageBtn := outlineIconButton(c, remixicon.Code, usageLabel).Disabled(!hasLocal)
-			if multi {
-				usageBtn.Label(usageLabel + " · " + modelName)
-			}
+			usageBtn := tactileLabeledButton(c, labeledActionSecondary, remixicon.Code, usageShort).
+				Label(actionAria(usageLabel)).Disabled(!hasLocal)
 			if hasLocal && usageBtn.Clicked() {
 				apiModel := strings.TrimSpace(state.ServedModel)
 				if apiModel == "" {
@@ -428,21 +424,15 @@ func (s *viewState) renderServiceCardActionsAndTunnel(c *ui.Context, state core.
 		}
 		if isRemote || state.Origin == core.EngineOriginStandalone || s.serveSupported || s.preview != nil {
 			paramsLabel := tr(c, "services.card.action.params")
-			paramsBtn := outlineIconButton(c, remixicon.SlidersHorizontal, paramsLabel).Disabled(isRemote && !node.Online)
-			if multi {
-				paramsBtn.Label(paramsLabel + " · " + modelName)
-			}
-			if paramsBtn.Clicked() {
+			if tactileLabeledButton(c, labeledActionSecondary, remixicon.SlidersHorizontal, tr(c, "services.card.action.params_short")).
+				Label(actionAria(paramsLabel)).Disabled(isRemote && !node.Online).Clicked() {
 				s.openServiceParamsDrawerForService(state)
 			}
 		}
 		canShowLogs := (!isRemote && state.LogPath != "") || (isRemote && node.Online && state.ServiceID != "")
 		logLabel := tr(c, "services.card.action.log")
-		logBtn := outlineIconButton(c, remixicon.FileText, logLabel).Disabled(!canShowLogs)
-		if multi {
-			logBtn.Label(logLabel + " · " + modelName)
-		}
-		if canShowLogs && logBtn.Clicked() {
+		if tactileLabeledButton(c, labeledActionSecondary, remixicon.FileText, logLabel).
+			Label(actionAria(logLabel)).Disabled(!canShowLogs).Clicked() && canShowLogs {
 			s.openServiceLog(state)
 		}
 		ui.Box(c).Grow(1)
@@ -453,15 +443,8 @@ func (s *viewState) renderServiceCardActionsAndTunnel(c *ui.Context, state core.
 			stopReason = tr(c, "engine.tooltip.stop_busy_run")
 		}
 		renderStop := func() ui.Element {
-			tooltipLabel := stopLabel
-			if stopReason != "" {
-				tooltipLabel = ""
-			}
-			btn := dangerIconButton(c, remixicon.Square, tooltipLabel).Label(stopLabel).Disabled(stopDisabled)
-			if multi {
-				btn.Label(stopLabel + " · " + modelName)
-			}
-			return btn
+			return tactileLabeledButton(c, labeledActionQuietDanger, remixicon.Square, stopLabel).
+				Label(actionAria(stopLabel)).Disabled(stopDisabled)
 		}
 		var stopBtn ui.Element
 		if stopReason != "" {

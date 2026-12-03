@@ -220,17 +220,15 @@ func (s *viewState) discoveredServicesSection(c *ui.Context) {
 		}
 	}
 	collapseReveal(c, "discovered-svc-list", len(entries) > 0, t.Density.CardGap, func() {
-		list := ui.Column(c.Key("discovered-svc-items")).FillWidth().Gap(t.Density.CardGap)
-		items := beginStaggerList(c, list, t.Density.CardGap)
-		list.Children(func() {
-			for _, entry := range entries {
-				entry := entry
-				items.item(fmt.Sprintf("disc-item-%d-%s", entry.service.PID, entry.endpoint.URL), func() {
-					s.renderDiscoveredServiceCard(c, entry.service, entry.endpoint)
-				})
-			}
-		})
-		items.end()
+		applyMaterial(c, ui.Column(c.Key("discovered-svc-group")).FillWidth().Padding(14, t.Card.PaddingX).Gap(t.Density.Stack), materialCard).
+			Children(func() {
+				for idx, entry := range entries {
+					if idx > 0 {
+						cardDivider(c)
+					}
+					s.renderDiscoveredServiceRow(c, entry.service, entry.endpoint)
+				}
+			})
 	})
 	collapseReveal(c, "discovered-svc-empty", len(entries) == 0 && s.discoveryError == nil, t.Density.Tight, func() {
 		ui.Box(c).FillWidth().MinHeight(captionLineHeight(c)).Children(func() {
@@ -248,22 +246,23 @@ func (s *viewState) discoveredServicesSection(c *ui.Context) {
 	})
 }
 
-func (s *viewState) renderDiscoveredServiceCard(c *ui.Context, service inferyard.DiscoveredService, endpoint inferyard.DiscoveredEndpoint) {
+func (s *viewState) renderDiscoveredServiceRow(c *ui.Context, service inferyard.DiscoveredService, endpoint inferyard.DiscoveredEndpoint) {
 	t := tokens(c)
 	name := displayName(service.ProcessName)
 	validURL, hasValidURL := validLoopbackURL(endpoint.URL)
-	cardEl, innerR := compactCard(c, ui.Column(c.Key(fmt.Sprintf("disc-svc-%d-%s", service.PID, endpoint.URL))).FillWidth().Gap(t.Density.Row), t.Density.Stack)
+	rowEl := ui.Column(c.Key(fmt.Sprintf("disc-svc-%d-%s", service.PID, endpoint.URL))).FillWidth().Gap(t.Density.Row)
+	innerR := t.Radius.Inset
 	if s.serviceUsage.open && hasValidURL && normalizeOpenAIBaseURL(validURL) == s.serviceUsage.baseURL {
-		applyAccentBorderOverlay(cardEl, t.Color.Accent, t.Radius.LG)
+		rowEl.Padding(8, 10).Radius(innerR).Background(t.Color.Sunken)
 	}
-	cardEl.Children(func() {
+	rowEl.Children(func() {
 		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-			engineIconBox(c, name, 30, innerR)
-			ui.Column(c).Grow(1).MinWidth(0).Gap(t.Density.Hairline).Children(func() {
-				ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+			engineIconBox(c, name, 32, innerR)
+			ui.Column(c).Grow(1).MinWidth(180).Gap(2).Children(func() {
+				ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 					ui.Text(c, name).Bold().FontSize(t.Type.Section).SingleLine()
-					inlineBadge(c, tr(c, "services.discovered.external_badge"), stateNeutral, badgeOptions{Size: sizeSM})
-					inlineBadge(c, trf(c, "services.discovered.models_count", "count", len(endpoint.Models)), stateInfo, badgeOptions{Size: sizeSM})
+					ui.Text(c, tr(c, "services.discovered.external_badge")+" · "+trf(c, "services.discovered.models_count", "count", len(endpoint.Models))).
+						FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary).SingleLine()
 				})
 				ui.Text(c, fmt.Sprintf("PID %d · %s", service.PID, endpoint.URL)).
 					FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
@@ -273,7 +272,7 @@ func (s *viewState) renderDiscoveredServiceCard(c *ui.Context, service inferyard
 					if outlineIconButton(c, remixicon.Copy, tr(c, "services.discovered.copy_url")).Clicked() {
 						s.copyEngineEndpoint(c, validURL)
 					}
-					if outlineIconButton(c, remixicon.Code, tr(c, "services.discovered.usage")).Clicked() {
+					if tactileLabeledButton(c, labeledActionSecondary, remixicon.Code, tr(c, "services.discovered.usage")).Clicked() {
 						targetModel := name
 						if len(endpoint.Models) > 0 && strings.TrimSpace(endpoint.Models[0]) != "" {
 							targetModel = endpoint.Models[0]
@@ -281,7 +280,7 @@ func (s *viewState) renderDiscoveredServiceCard(c *ui.Context, service inferyard
 						s.openServiceUsageDrawer(validURL, targetModel, name)
 					}
 				}
-				if outlineIconButton(c, remixicon.Gauge, tr(c, "services.discovered.benchmark")).Disabled(s.probingReuse || s.busy).Clicked() {
+				if tactileLabeledButton(c, labeledActionSecondary, remixicon.Gauge, tr(c, "services.discovered.benchmark")).Disabled(s.probingReuse || s.busy).Clicked() {
 					s.startBenchmarkForDiscoveredService(service, endpoint)
 				}
 			})

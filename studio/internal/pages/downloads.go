@@ -132,7 +132,6 @@ func (s *viewState) downloadsPageView(c *ui.Context) {
 		ui.Row(c).Grow(1).MinWidth(0).Children(func() { s.header(c, tr(c, "downloads.page.title")) })
 		button(c, tr(c, "downloads.page.settings")).OnClick(func() { s.openGeneralSettings() })
 	})
-	s.downloadTaskGuide(c)
 	s.downloadsStarterCard(c)
 	collapseReveal(c, "downloads-page-tasks-card", len(s.orderedDownloads()) > 0, 0, func() {
 		card(c, tr(c, "downloads.section.tasks"), func() { s.downloadsView(c) })

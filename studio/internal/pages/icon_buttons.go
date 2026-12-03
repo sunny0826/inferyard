@@ -8,95 +8,132 @@ import (
 	"inferyard/studio/internal/icons/remixicon"
 )
 
-// studioSquareIconButton builds a Control.MD square icon button with deferred hover/press
-// face resolution so chained .Disabled(true) calls never trigger hover tinting.
+// studioSquareIconButton builds a Control.MD tactile square icon button with deferred paint-time
+// shadow, bevel, and hover/press resolution so chained .Disabled(true) never shows elevation or hover tint.
 func studioSquareIconButton(
 	c *ui.Context,
 	icon func() *ui.SVG,
 	label string,
-	bg, hoverBg, pressedBg, border, hoverBorder, pressedBorder, fg ui.Color,
+	face tactileButtonFaceSpec,
+	fg ui.Color,
 ) ui.Element {
 	t := tokens(c)
-	rad := t.Radius.Control
 	b := ui.ButtonBase(c).
 		Size(t.Control.MD, t.Control.MD).
 		Shrink(0).
-		Radius(rad).
+		Radius(face.radius).
 		AlignSelf(ui.Start).
 		AlignItems(ui.Center).
 		Justify(ui.Center).
-		Background(bg).
-		Border(1, border).
 		TextColor(fg)
 	if label != "" {
 		b.Label(label)
 		studioTooltip(c, b, label)
 	}
-	applyDeferredButtonFace(b, rad, hoverBg, pressedBg, hoverBorder, pressedBorder)
+	applyTactileButtonFace(b, face)
 	b.Children(func() {
 		components.Icon(c, icon).Size(15, 15).TextColor(fg).Role(ui.RoleNone)
 	})
 	return b
 }
 
-// outlineIconButton renders a bordered icon-only button with an accessible label and hover tooltip.
-func outlineIconButton(c *ui.Context, icon func() *ui.SVG, label string) ui.Element {
+func neutralTactileIconFace(c *ui.Context) tactileButtonFaceSpec {
 	t := tokens(c)
-	return studioSquareIconButton(
-		c, icon, label,
-		t.Color.Surface, t.Color.SurfaceHover, t.Color.SurfacePressed,
-		t.Color.BorderDefault, t.Color.BorderStrong, t.Color.BorderStrong,
-		t.Color.FgPrimary,
-	)
+	dark := c.Theme().Dark
+	bp := paletteFor(dark).buttons
+	restBg, hovBg, prsBg := t.Color.Surface, t.Color.SurfaceHover, t.Color.SurfacePressed
+	restBdr, hovBdr := t.Color.BorderDefault, t.Color.BorderStrong
+	if bp.secondaryBg.A > 0 && !c.Preferences().HighContrast {
+		restBg, hovBg, prsBg = bp.secondaryBg, bp.secondaryHover, bp.secondaryPressed
+		restBdr = bp.secondaryBorder
+		if bp.secondaryBorderHover.A > 0 {
+			hovBdr = bp.secondaryBorderHover
+		}
+	}
+	topHi, botLip, shCol, shY, shBlur := tactileNeutralDepth(dark)
+	if c.Preferences().HighContrast {
+		topHi, botLip, shCol = ui.Color{}, ui.Color{}, ui.Color{}
+	}
+	return tactileButtonFaceSpec{
+		radius:         t.Radius.Control,
+		restBg:         restBg,
+		hoverBg:        hovBg,
+		pressedBg:      prsBg,
+		disabledBg:     t.Color.Canvas.Mix(t.Color.Surface, .5),
+		restBorder:     restBdr,
+		hoverBorder:    hovBdr,
+		pressedBorder:  hovBdr,
+		disabledBorder: t.Color.BorderSubtle,
+		topHighlight:   topHi,
+		bottomLip:      botLip,
+		shadowColor:    shCol,
+		shadowY:        shY,
+		shadowBlur:     shBlur,
+	}
 }
 
-// primaryIconButton renders an accent-tinted icon-only button with an accessible label and hover tooltip.
+// outlineIconButton renders a tactile bordered icon-only button with an accessible label and hover tooltip.
+func outlineIconButton(c *ui.Context, icon func() *ui.SVG, label string) ui.Element {
+	return studioSquareIconButton(c, icon, label, neutralTactileIconFace(c), tokens(c).Color.FgPrimary)
+}
+
+// primaryIconButton renders a machined accent icon-only button with an accessible label and hover tooltip.
 func primaryIconButton(c *ui.Context, icon func() *ui.SVG, label string) ui.Element {
 	t := tokens(c)
-	return studioSquareIconButton(
-		c, icon, label,
-		t.Color.Accent, t.Color.AccentHover, t.Color.AccentPressed,
-		t.Color.Accent, t.Color.AccentHover, t.Color.AccentPressed,
-		t.Color.FgOnAccent,
-	)
+	dark := c.Theme().Dark
+	restBdr, topHi, botLip := solidButtonRim(t.Color.Accent)
+	hovBdr, _, _ := solidButtonRim(t.Color.AccentHover)
+	prsBdr, _, _ := solidButtonRim(t.Color.AccentPressed)
+	shCol, shY, shBlur := tactileSolidShadow(dark)
+	return studioSquareIconButton(c, icon, label, tactileButtonFaceSpec{
+		radius:         t.Radius.Control,
+		restBg:         t.Color.Accent,
+		hoverBg:        t.Color.AccentHover,
+		pressedBg:      t.Color.AccentPressed,
+		disabledBg:     t.Color.Accent,
+		restBorder:     restBdr,
+		hoverBorder:    hovBdr,
+		pressedBorder:  prsBdr,
+		disabledBorder: t.Color.Accent,
+		topHighlight:   topHi,
+		bottomLip:      botLip,
+		shadowColor:    shCol,
+		shadowY:        shY,
+		shadowBlur:     shBlur,
+	}, t.Color.FgOnAccent)
 }
 
-// dangerIconButton renders a danger-tinted icon-only button with an accessible label and hover tooltip.
+// dangerIconButton renders a quiet tactile icon-only danger button that reveals danger tint on hover/press.
 func dangerIconButton(c *ui.Context, icon func() *ui.SVG, label string) ui.Element {
 	theme := c.Theme()
 	t := tokens(c)
 	danger := t.State.Danger
 	bp := paletteFor(theme.Dark).buttons
-	border := t.Color.BorderDefault
+	face := neutralTactileIconFace(c)
 	fg := danger.Mix(theme.Text, .18)
-	hoverBg := theme.Surface.Mix(danger, .12)
-	pressedBg := theme.Surface.Mix(danger, .22)
-	hoverBorder := danger.Alpha(.55)
-	pressedBorder := danger.Alpha(.72)
+	face.hoverBg = theme.Surface.Mix(danger, .10)
+	face.pressedBg = theme.Surface.Mix(danger, .18)
+	face.hoverBorder = danger.Alpha(.45)
+	face.pressedBorder = danger.Alpha(.62)
 	if bp.dangerFg.A > 0 && !c.Preferences().HighContrast {
 		fg = bp.dangerFg
 		if bp.dangerBg.A > 0 {
-			hoverBg = bp.dangerBg
+			face.hoverBg = bp.dangerBg
 		}
 		if bp.dangerPressed.A > 0 {
-			pressedBg = bp.dangerPressed
+			face.pressedBg = bp.dangerPressed
 		}
 		if bp.dangerBorder.A > 0 {
-			hoverBorder = bp.dangerBorder
-			pressedBorder = bp.dangerBorder
+			face.hoverBorder = bp.dangerBorder
+			face.pressedBorder = bp.dangerBorder
 		}
 	}
 	if c.Preferences().HighContrast {
-		border = danger
-		hoverBorder = danger
-		pressedBorder = danger
+		face.restBorder = danger
+		face.hoverBorder = danger
+		face.pressedBorder = danger
 	}
-	return studioSquareIconButton(
-		c, icon, label,
-		t.Color.Surface, hoverBg, pressedBg,
-		border, hoverBorder, pressedBorder,
-		fg,
-	)
+	return studioSquareIconButton(c, icon, label, face, fg)
 }
 
 func cardSquareIconButton(
@@ -107,7 +144,7 @@ func cardSquareIconButton(
 	bg, hoverBg, pressedBg, border, hoverBorder, pressedBorder, fg, hoverFg ui.Color,
 ) ui.Element {
 	t := tokens(c)
-	rad := max(t.Radius.SM, t.Radius.Control-2)
+	rad := t.Radius.SM
 	b := ui.ButtonBase(c).
 		Size(size, size).
 		Shrink(0).
@@ -138,17 +175,24 @@ func cardPrimaryIconButton(c *ui.Context, icon func() *ui.SVG, label string) ui.
 	t := tokens(c)
 	bg := t.Color.AccentSubtleBg
 	border := t.Color.Accent.Alpha(.28)
+	fg := t.Color.Accent
+	if c.Theme().Dark {
+		bg = t.Color.Accent.Alpha(.16)
+		border = t.Color.Accent.Alpha(.42)
+		fg = t.Color.Accent.Mix(t.Color.FgPrimary, .42)
+	}
 	hoverBg := t.Color.Accent
 	pressedBg := t.Color.AccentPressed
 	hoverBorder := t.Color.Accent
 	if c.Preferences().HighContrast {
 		border = t.Color.Accent
+		fg = t.Color.FgPrimary
 	}
 	return cardSquareIconButton(
-		c, icon, label, 28, 14,
+		c, icon, label, t.Control.SM, 14,
 		bg, hoverBg, pressedBg,
 		border, hoverBorder, pressedBg,
-		t.Color.Accent, t.Color.FgOnAccent,
+		fg, t.Color.FgOnAccent,
 	)
 }
 
@@ -211,34 +255,32 @@ func cardActiveDangerIconButton(c *ui.Context, icon func() *ui.SVG, label string
 	)
 }
 
-// compactPaginationIconButton matches the 30x30 height of pagination page numbers.
+// compactPaginationIconButton matches the Control.SM height of pagination controls.
 func compactPaginationIconButton(c *ui.Context, icon func() *ui.SVG, label string) ui.Element {
 	t := tokens(c)
 	return cardSquareIconButton(
-		c, icon, label, 30, 14,
+		c, icon, label, t.Control.SM, 14,
 		t.Color.Surface, t.Color.SurfaceHover, t.Color.SurfacePressed,
 		t.Color.BorderDefault, t.Color.BorderStrong, t.Color.BorderStrong,
 		t.Color.FgPrimary, t.Color.FgPrimary,
 	)
 }
 
-// refreshIconButton renders an icon-only refresh button with spinning RefreshCw feedback,
+// refreshIconButton renders a tactile icon-only refresh button with spinning RefreshCw feedback,
 // accessible label, and hover tooltip.
 func refreshIconButton(c *ui.Context, label string, active bool) ui.Element {
 	t := tokens(c)
-	rad := t.Radius.Control
+	face := neutralTactileIconFace(c)
 	b := ui.ButtonBase(c).
 		Size(t.Control.MD, t.Control.MD).
 		Shrink(0).
-		Radius(rad).
+		Radius(face.radius).
 		AlignSelf(ui.Start).
 		AlignItems(ui.Center).
 		Justify(ui.Center).
-		Border(1, t.Color.BorderDefault).
-		Background(t.Color.Surface).
 		TextColor(t.Color.FgPrimary).
 		Label(label)
-	applyDeferredButtonFace(b, rad, t.Color.SurfaceHover, t.Color.SurfacePressed, t.Color.BorderStrong, t.Color.BorderStrong)
+	applyTactileButtonFace(b, face)
 	state := ui.Local(b, "refresh-icon-spin", func() spinIconState { return spinIconState{} })
 	now := c.Now()
 	if active {

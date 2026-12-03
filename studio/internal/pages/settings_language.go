@@ -57,8 +57,7 @@ func (s *viewState) loadLanguageSettings(v core.SettingsResponse) {
 	s.syncNativeLocaleIfNeeded()
 }
 
-func (s *viewState) languageSettingsView(c *ui.Context) {
-	t := tokens(c)
+func (s *viewState) languageSettingRow(c *ui.Context) {
 	selected := normalizeLanguageMode(s.languageMode)
 	idx := 0
 	for i, opt := range languageOptions {
@@ -68,29 +67,24 @@ func (s *viewState) languageSettingsView(c *ui.Context) {
 		}
 	}
 
-	applyMaterial(c, ui.Column(c).FillWidth().MinWidth(0).Gap(t.Density.CardGap).Padding(t.Card.Padding), materialCard).
-		Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-				heading(c, tr(c, "settings.language.heading"), 2).Grow(1).MinWidth(0).SingleLine()
-				if selected == core.LanguageSystem {
-					current := trf(c, "settings.language.current", "language", l10n.ResolvedLanguageName(contextLocale(c)))
-					ui.Text(c, current).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).SingleLine()
-				}
-			})
-
-			options := make([]components.NativeSelectOption[int], len(languageOptions))
-			for i, opt := range languageOptions {
-				options[i] = components.NativeSelectOption[int]{
-					Label: tr(c, opt.labelKey),
-					Value: i,
-				}
-			}
-			prev := idx
-			segmentedField(c, tr(c, "settings.language.label"), "", &idx, options)
-			if idx != prev && idx >= 0 && idx < len(languageOptions) {
-				s.changeLanguageMode(languageOptions[idx].value)
-			}
-		})
+	desc := ""
+	if selected == core.LanguageSystem {
+		desc = trf(c, "settings.language.current", "language", l10n.ResolvedLanguageName(contextLocale(c)))
+	}
+	options := make([]components.NativeSelectOption[int], len(languageOptions))
+	for i, opt := range languageOptions {
+		options[i] = components.NativeSelectOption[int]{
+			Label: tr(c, opt.labelKey),
+			Value: i,
+		}
+	}
+	prev := idx
+	cardSettingRow(c, tr(c, "settings.language.heading"), desc, func() {
+		segmentedControl(c, tr(c, "settings.language.label"), &idx, options)
+	})
+	if idx != prev && idx >= 0 && idx < len(languageOptions) {
+		s.changeLanguageMode(languageOptions[idx].value)
+	}
 }
 
 func (s *viewState) currentLanguageSeq() uint64 {

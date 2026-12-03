@@ -109,25 +109,32 @@ func (s *viewState) renderRemoteRecommendedTab(c *ui.Context, node core.NodeSnap
 
 	name := s.nodeName(c, node)
 
-	applyMaterial(c, ui.Column(c.Key("remote-starter-card")).FillWidth().Gap(t.Density.CardGap).Padding(t.Card.Padding), materialCard).Children(func() {
-		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-			ui.Row(c).Grow(1).MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-				heading(c, tr(c, "downloads.starter.heading"), 3)
-				badge(c, trf(c, "downloads.starter.options_count_badge", "count", len(opts)), stateNeutral, badgeOptions{Style: badgeSoft, Size: sizeSM})
+	hasScoreCol, hasSpeedCol, defaultSpeedKey := starterAnyBenchmark(opts)
+	ui.Column(c.Key("remote-starter-card")).FillWidth().Gap(t.Density.CardGap).Children(func() {
+		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Padding(0, 2).Children(func() {
+			ui.Row(c).Grow(1).MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+				heading(c, tr(c, "downloads.starter.heading"), 2)
+				ui.Text(c, trf(c, "downloads.starter.options_count_badge", "count", len(opts))).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgTertiary)
 			})
 			remoteModelSourceControl(c, tr(c, "nodes.lib.rec_source_label"), &s.nodes.remoteModelSource)
 		})
 
-		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Stretch).Gap(t.Density.Row).Children(func() {
+		ui.Column(c).FillWidth().Gap(t.Density.Stack).Children(func() {
 			for i, opt := range opts {
-				s.renderRemoteStarterTile(c, nodeID, assets, i, opt, i == selected)
+				idx, option := i, opt
+				installed := remoteModelInstalled(assets, starterOptionTitle(option))
+				s.starterOptionRow(c, "remote-starter-opt-"+option.ModelID, option, idx == selected, installed, true, hasScoreCol, hasSpeedCol, defaultSpeedKey, func() {
+					if s.nodes.remoteStarterSelected == nil {
+						s.nodes.remoteStarterSelected = make(map[string]int)
+					}
+					s.nodes.remoteStarterSelected[nodeID] = idx
+				})
 			}
 		})
 
 		s.renderStarterRecommendedArgsStrip(c, "remote-starter-recommended-args", chosen)
 
-		ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
-		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+		applyMaterial(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Padding(12, t.Card.PaddingX), materialCard).Children(func() {
 			req := remoteStarterRequest(chosen, s.nodes.remoteModelSource, nodeTargetPlatform(node))
 			if !node.Online {
 				ui.Text(c, tr(c, "nodes.lib.rec_offline_hint")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Grow(1).MinWidth(180)
@@ -149,74 +156,6 @@ func (s *viewState) renderRemoteRecommendedTab(c *ui.Context, node core.NodeSnap
 				s.requestNodeDownload(node, req, nil)
 			}
 		})
-	})
-}
-
-func (s *viewState) renderRemoteStarterTile(c *ui.Context, nodeID string, assets inferyard.AssetScan, idx int, opt starterOption, selected bool) {
-	t := tokens(c)
-	installed := remoteModelInstalled(assets, starterOptionTitle(opt))
-	tile := ui.Column(c.Key("remote-starter-opt-" + opt.ModelID)).MinWidth(210).Grow(1).Gap(t.Density.Row).
-		Padding(t.Density.Stack).Radius(t.Radius.Floating).Role(ui.RoleButton).Focusable().
-		Label(trf(c, "downloads.starter.select_option_label", "id", opt.ModelID))
-	bg, border := t.Color.Sunken, t.Color.BorderSubtle
-	if selected {
-		bg = t.Color.Surface
-		if c.Theme().Dark {
-			bg = t.Color.Elevated
-		}
-		border = t.Color.Accent
-	} else if tile.Pressed() {
-		bg, border = t.Color.SurfacePressed, t.Color.BorderStrong
-	} else if tile.Hovered() {
-		bg, border = t.Color.SurfaceHover, t.Color.BorderStrong
-	}
-	tile.Background(bg).Border(1.5, border)
-	if selected {
-		applyShadow(tile, t.Elevation.XS)
-	}
-	tile.OnClick(func() {
-		if s.nodes.remoteStarterSelected == nil {
-			s.nodes.remoteStarterSelected = make(map[string]int)
-		}
-		s.nodes.remoteStarterSelected[nodeID] = idx
-	})
-	tile.Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-			ui.Row(c).Grow(1).MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-				badge(c, starterTierLabel(opt.Tier), starterTierState(opt.Tier), badgeOptions{Style: badgeSoft, Size: sizeSM})
-				if opt.FitLevel != "" {
-					badge(c, deviceLabel(opt.FitLevel), starterFitState(opt.FitLevel), badgeOptions{Style: badgeOutline, Size: sizeSM})
-				}
-				if installed {
-					badge(c, tr(c, "downloads.badge.installed"), stateSuccess, badgeOptions{Style: badgeSoft, Size: sizeSM})
-				}
-			})
-			checkCircle := ui.Box(c).Size(16, 16).Radius(t.Radius.Full).AlignItems(ui.Center).Justify(ui.Center).Shrink(0)
-			if selected {
-				checkCircle.Background(t.Color.Accent).Children(func() {
-					components.Icon(c, remixicon.Check).Size(10, 10).TextColor(t.Color.FgOnAccent)
-				})
-			} else {
-				checkCircle.Border(1.5, t.Color.BorderStrong)
-			}
-		})
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-			modelIconBox(c, opt.ModelTitle+" "+opt.Family+" "+opt.ModelID, 32, t.Radius.Control)
-			ui.Column(c).Grow(1).MinWidth(0).Gap(t.Density.Hairline).Children(func() {
-				ui.Text(c, starterOptionTitle(opt)).Bold()
-				engineMeta := starterEngineDisplayLabel(opt.Engine, opt.Backend)
-				if opt.Backend != "" {
-					engineMeta += " · " + deviceLabel(opt.Backend)
-				}
-				ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-					renderBrandEngineIcon(c, opt.Engine, 12, t.Color.FgSecondary)
-					ui.Text(c, engineMeta).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-				})
-			})
-		})
-		ui.Spacer(c)
-		ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
-		renderStarterTileMetrics(c, opt)
 	})
 }
 

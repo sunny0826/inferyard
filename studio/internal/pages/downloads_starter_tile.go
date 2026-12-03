@@ -9,13 +9,40 @@ import (
 	"inferyard/studio/internal/icons/remixicon"
 )
 
-func (s *viewState) starterOptionTile(c *ui.Context, st *downloadsUIState, idx int, opt starterOption, selected bool) {
-	t := tokens(c)
-	installed := s.isStarterOptionInstalled(opt)
+func starterAnyBenchmark(opts []starterOption) (hasScore, hasSpeed bool, speedKey string) {
+	for _, opt := range opts {
+		if starterBenchmarkScoreText(opt.Benchmark) != "" {
+			hasScore = true
+		}
+		if k, v := starterBenchmarkSpeedText(opt.Benchmark); v != "" {
+			hasSpeed = true
+			if speedKey == "" {
+				speedKey = k
+			}
+		}
+	}
+	return hasScore, hasSpeed, speedKey
+}
 
-	tile := ui.Column(c.Key("starter-option-" + opt.ModelID)).MinWidth(210).Grow(1).Gap(t.Density.Row).Padding(t.Density.Stack).Radius(t.Radius.Floating).Role(ui.RoleButton).Focusable().Label(trf(c, "downloads.starter.select_option_label", "id", opt.ModelID))
+func (s *viewState) starterOptionRow(c *ui.Context, key string, opt starterOption, selected, installed, onCanvas, showScoreCol, showSpeedCol bool, defaultSpeedKey string, onSelect func()) {
+	t := tokens(c)
+	compact := compactLayout(c)
+	rad := t.Radius.Surface
+	padY, padX := float32(13), t.Card.PaddingX
+	if !onCanvas {
+		padY, padX = 11, 14
+	}
+	rowCard := ui.Column(c.Key(key)).FillWidth().MinWidth(0).Gap(t.Density.Row).
+		Padding(padY, padX).Radius(rad).
+		Role(ui.RoleButton).Focusable().
+		Label(trf(c, "downloads.starter.select_option_label", "id", opt.ModelID))
+
 	bg := t.Color.Sunken
 	border := t.Color.BorderSubtle
+	if onCanvas {
+		bg = t.Color.Surface
+		border = t.Color.BorderDefault
+	}
 	if c.Preferences().HighContrast {
 		border = t.Color.BorderDefault
 	}
@@ -25,64 +52,139 @@ func (s *viewState) starterOptionTile(c *ui.Context, st *downloadsUIState, idx i
 			bg = t.Color.Elevated
 		}
 		border = t.Color.Accent
-	} else if tile.Pressed() {
+		applyAccentBorderOverlay(rowCard, t.Color.Accent, rad)
+	} else if rowCard.Pressed() {
 		bg = t.Color.SurfacePressed
 		border = t.Color.BorderStrong
-	} else if tile.Hovered() {
+	} else if rowCard.Hovered() {
 		bg = t.Color.SurfaceHover
 		border = t.Color.BorderStrong
 	}
-	tile.Background(bg).Border(1.5, border)
-	if selected {
-		applyShadow(tile, t.Elevation.XS)
+	rowCard.Background(bg)
+	if !selected {
+		rowCard.Border(1, border)
 	}
-	tile.OnClick(func() {
-		st.starterChoice = idx
-	})
+	if selected {
+		applyShadow(rowCard, t.Elevation.MD)
+	} else if onCanvas {
+		applyShadow(rowCard, t.Elevation.XS)
+	}
+	if onSelect != nil {
+		rowCard.OnClick(onSelect)
+	}
 
-	tile.Children(func() {
-		// Top row: tier badge, fit badge, installed badge, selection circle
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-			ui.Row(c).Grow(1).MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-				badge(c, starterTierLabel(opt.Tier), starterTierState(opt.Tier), badgeOptions{Style: badgeSoft, Size: sizeSM})
-				if opt.FitLevel != "" {
-					badge(c, deviceLabel(opt.FitLevel), starterFitState(opt.FitLevel), badgeOptions{Style: badgeOutline, Size: sizeSM})
+	summary := ""
+	if entry, ok := core.CatalogEntryByID(opt.ModelID); ok && strings.TrimSpace(entry.Summary) != "" {
+		summary = strings.TrimSpace(entry.Summary)
+	}
+	engineMeta := starterEngineDisplayLabel(opt.Engine, opt.Backend)
+	if opt.Backend != "" {
+		engineMeta += " · " + deviceLabel(opt.Backend)
+	}
+
+	rowCard.Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Section).Children(func() {
+			// Left: radio + icon + title / tier / engine & summary
+			ui.Row(c).Grow(1).MinWidth(220).AlignItems(ui.Center).Gap(t.Density.Stack).Children(func() {
+				checkCircle := ui.Box(c).Size(18, 18).Radius(t.Radius.Full).AlignItems(ui.Center).Justify(ui.Center).Shrink(0)
+				if selected {
+					checkCircle.Background(t.Color.Accent).Children(func() {
+						components.Icon(c, remixicon.Check).Size(11, 11).TextColor(t.Color.FgOnAccent)
+					})
+				} else {
+					checkCircle.Border(1.5, t.Color.BorderStrong)
 				}
-				if installed {
-					badge(c, tr(c, "downloads.badge.installed"), stateSuccess, badgeOptions{Style: badgeSoft, Size: sizeSM})
-				}
-			})
-			checkCircle := ui.Box(c).Size(16, 16).Radius(t.Radius.Full).AlignItems(ui.Center).Justify(ui.Center).Shrink(0)
-			if selected {
-				checkCircle.Background(t.Color.Accent).Children(func() {
-					components.Icon(c, remixicon.Check).Size(10, 10).TextColor(t.Color.FgOnAccent)
+
+				modelIconBox(c, opt.ModelTitle+" "+opt.Family+" "+opt.ModelID, 36, t.Radius.Control)
+
+				ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
+					ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(6).Children(func() {
+						ui.Text(c, starterOptionTitle(opt)).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).SingleLine()
+						badge(c, starterTierLabel(opt.Tier), starterTierState(opt.Tier), badgeOptions{Style: badgeSoft, Size: sizeSM})
+						if opt.FitLevel != "" && opt.FitLevel != "fits" {
+							badge(c, deviceLabel(opt.FitLevel), starterFitState(opt.FitLevel), badgeOptions{Style: badgeOutline, Size: sizeSM})
+						}
+						if installed {
+							badge(c, tr(c, "downloads.badge.installed"), stateSuccess, badgeOptions{Style: badgeSoft, Size: sizeSM})
+						}
+					})
+					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(5).Children(func() {
+						renderBrandEngineIcon(c, opt.Engine, 12, t.Color.FgSecondary)
+						ui.Text(c, engineMeta).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Shrink(0).SingleLine()
+						if summary != "" {
+							ui.Text(c, "· "+summary).FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary).Grow(1).MinWidth(0).SingleLine()
+						}
+					})
 				})
-			} else {
-				checkCircle.Border(1.5, t.Color.BorderStrong)
+			})
+
+			// Right: vertically aligned metric columns extending cleanly to the right edge
+			if !compact {
+				renderStarterRowMetricColumns(c, opt, showScoreCol, showSpeedCol, defaultSpeedKey)
 			}
 		})
 
-		// Title & Engine/Backend line
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-			modelIconBox(c, opt.ModelTitle+" "+opt.Family+" "+opt.ModelID, 32, t.Radius.Control)
-			ui.Column(c).Grow(1).MinWidth(0).Gap(t.Density.Hairline).Children(func() {
-				ui.Text(c, starterOptionTitle(opt)).Bold()
-				engineMeta := starterEngineDisplayLabel(opt.Engine, opt.Backend)
-				if opt.Backend != "" {
-					engineMeta += " · " + deviceLabel(opt.Backend)
-				}
-				ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-					renderBrandEngineIcon(c, opt.Engine, 12, t.Color.FgSecondary)
-					ui.Text(c, engineMeta).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-				})
-			})
+		if compact {
+			cardDivider(c)
+			renderStarterTileMetrics(c, opt)
+		}
+	})
+}
+
+func renderStarterRowMetricColumns(c *ui.Context, opt starterOption, showScoreCol, showSpeedCol bool, defaultSpeedKey string) {
+	t := tokens(c)
+	cell := func(w float32, label, val string, valColor ui.Color, bold bool) {
+		ui.Column(c).Width(w).Shrink(0).AlignItems(ui.End).Gap(2).Children(func() {
+			ui.Text(c, label).FontSize(t.Type.ShellDetail).TextColor(t.Color.FgTertiary).SingleLine()
+			el := ui.Text(c, val).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(valColor).SingleLine()
+			if bold {
+				el.FontWeight(600)
+			}
 		})
+	}
 
-		ui.Spacer(c)
+	ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(12).Children(func() {
+		ui.Box(c).Width(1).Height(28).Shrink(0).Background(t.Color.BorderDefault)
+		if showScoreCol {
+			score := starterBenchmarkScoreText(opt.Benchmark)
+			if score != "" {
+				cell(102, tr(c, "downloads.starter.metric.zh_core"), score, t.Color.FgPrimary, true)
+			} else {
+				cell(102, tr(c, "downloads.starter.metric.zh_core"), "—", t.Color.FgTertiary, false)
+			}
+		}
+		if showSpeedCol {
+			sk, sv := starterBenchmarkSpeedText(opt.Benchmark)
+			if sk == "" {
+				sk = defaultSpeedKey
+			}
+			if sv != "" {
+				cell(92, tr(c, sk), sv, stateColor(c, stateSuccess), true)
+			} else {
+				cell(92, tr(c, sk), "—", t.Color.FgTertiary, false)
+			}
+		}
+		dlVal := "—"
+		if opt.EstimatedDownloadBytes > 0 {
+			dlVal = formatDownloadBytes(opt.EstimatedDownloadBytes)
+		}
+		cell(76, tr(c, "downloads.starter.metric.download"), dlVal, t.Color.FgPrimary, opt.EstimatedDownloadBytes > 0)
+		ramVal := "—"
+		if opt.EstimatedRAMBytes > 0 {
+			ramVal = formatDownloadBytes(opt.EstimatedRAMBytes)
+		}
+		cell(66, tr(c, "downloads.starter.metric.ram"), ramVal, t.Color.FgPrimary, opt.EstimatedRAMBytes > 0)
+		ctxVal := "—"
+		if opt.RecommendedContext > 0 {
+			ctxVal = starterContextShort(opt.RecommendedContext)
+		}
+		cell(44, tr(c, "downloads.starter.metric.context"), ctxVal, t.Color.FgPrimary, opt.RecommendedContext > 0)
+	})
+}
 
-		// Metrics row: Benchmark / Download / RAM / Context
-		ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
-		renderStarterTileMetrics(c, opt)
+func (s *viewState) starterOptionTile(c *ui.Context, st *downloadsUIState, idx int, opt starterOption, selected bool, onCanvas, showScoreCol, showSpeedCol bool, defaultSpeedKey string) {
+	s.starterOptionRow(c, "starter-option-"+opt.ModelID, opt, selected, s.isStarterOptionInstalled(opt), onCanvas, showScoreCol, showSpeedCol, defaultSpeedKey, func() {
+		st.starterChoice = idx
 	})
 }
 

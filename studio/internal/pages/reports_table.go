@@ -2,7 +2,6 @@ package pages
 
 import (
 	"cmp"
-	"fmt"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -10,8 +9,6 @@ import (
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/icons/remixicon"
 )
-
-const reportCardCollapsedRunLimit = 5
 
 func (s *viewState) lookupSweepForUnifiedReport(cache map[string]sweepRunLookup, report core.UnifiedReportSummary) string {
 	nodeKey := cmp.Or(strings.TrimSpace(report.NodeID), core.LocalNodeID)
@@ -160,48 +157,27 @@ func (s *viewState) reportsTableView(c *ui.Context) {
 	}
 
 	multiSource := len(s.nodes.snapshots) > 1 || s.hasCachedRemoteReports()
-	list := ui.Column(c).FillWidth().Gap(t.Density.Stack)
-	items := beginStaggerList(c, list, t.Density.Stack)
-	list.Children(func() {
-		for _, report := range filtered {
+	compact := compactLayout(c)
+	tableCard := applyMaterial(c, ui.Column(c.Key("reports-unified-table")).FillWidth().MinWidth(0).Gap(0).Clip(), materialCard)
+	tableCard.Children(func() {
+		if !compact {
+			renderReportsTableHeader(c)
+			cardDivider(c)
+		}
+		for idx, report := range filtered {
+			if idx > 0 {
+				cardDivider(c)
+			}
 			sid := sweepByRef[report.ReportRef]
-			items.item("report-"+report.NodeID+"|"+report.ReportId+"|"+report.ReportRef, func() {
-				s.unifiedReportCardWithSweep(c, report, multiSource, sid)
-			})
-		}
-	})
-	items.end()
-}
-
-func reportRatioBar(c *ui.Context, ratio float64, width, height float32, color ui.Color) {
-	t := tokens(c)
-	if ratio < 0 {
-		ratio = 0
-	} else if ratio > 1 {
-		ratio = 1
-	}
-	ui.Box(c).Width(width).Height(height).Shrink(0).Draw(func(p *ui.Painter, r ui.Rect) {
-		if r.W <= 0 || r.H <= 0 {
-			return
-		}
-		rad := r.H / 2
-		p.Fill(r, t.Color.BorderDefault, rad)
-		fillW := r.W * float32(ratio)
-		if fillW > 0 {
-			fillW = min(r.W, max(r.H, fillW))
-			p.Fill(ui.Rect{X: r.X, Y: r.Y, W: fillW, H: r.H}, color, rad)
+			s.unifiedReportTableRowWithSweep(c, report, multiSource, sid, compact)
 		}
 	})
 }
 
-func reportCard(c *ui.Context, report core.ReportSummary, modelHint, exclusivity string, open func()) {
-	renderReportCard(c, report, report.ReportId, modelHint, exclusivity, nil, nil, "", open, nil, false, nil)
-}
-
-func renderReportCard(
+func renderReportTableRow(
 	c *ui.Context,
 	report core.ReportSummary,
-	cardKey, modelHint, exclusivity string,
+	rowKey, modelHint, exclusivity string,
 	headerBadges func(),
 	extraActions func(),
 	footerNotice string,
@@ -209,52 +185,131 @@ func renderReportCard(
 	openRun func(int),
 	expanded bool,
 	toggleExpanded func(),
+	compact bool,
 ) {
 	t := tokens(c)
-	cardBox := applyMaterial(c, ui.Column(c.Key(cardKey)).FillWidth().MinWidth(0).Gap(t.Density.CardGap).Padding(t.Card.Padding), materialCard)
-	if !report.Unreadable && cardBox.Hovered() && !c.Preferences().HighContrast {
-		cardBox.Border(t.Card.Edge, t.Color.BorderStrong)
-	}
-	iconR := concentricRadius(t.Radius.Surface, t.Card.Padding)
-	cardBox.Children(func() {
-		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Stack).Children(func() {
-			headingText := reportHeadingFor(c, report)
-			headerBtn := ui.Row(c.Key("open-"+cardKey)).Grow(1).MinWidth(180).AlignItems(ui.Center).Gap(t.Density.Stack).
-				Padding(t.Density.Hairline, t.Density.Tight).Radius(t.Radius.Control)
-			if open != nil {
-				headerBtn.Role(ui.RoleButton).Focusable().Label(headingText)
-				if headerBtn.Pressed() {
-					headerBtn.Background(t.Color.SurfacePressed)
-				} else if headerBtn.Hovered() {
-					headerBtn.Background(t.Color.SurfaceHover)
-				}
-				headerBtn.OnClick(open)
+	totalRuns := len(report.RunSummaries)
+	canToggle := !report.Unreadable && toggleExpanded != nil && totalRuns > 1
+	metrics := summarizeReportRowMetrics(c, report)
+	headingText := reportHeadingFor(c, report)
+	subText := reportTableRowSubheading(c, report)
+
+	ui.Column(c.Key(rowKey)).FillWidth().MinWidth(0).Gap(0).Children(func() {
+		rowBox := ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Stack).
+			Padding(11, t.Card.PaddingX)
+		if compact {
+			rowBox.Wrap()
+		}
+		rowBox.Children(func() {
+			mainBtn := ui.Row(c.Key("open-"+rowKey)).Grow(1).MinWidth(180).AlignItems(ui.Center).Gap(t.Density.Stack).
+				Padding(4, 0).Radius(t.Radius.SM)
+			if compact {
+				mainBtn.Wrap()
 			}
-			headerBtn.Children(func() {
-				if report.Unreadable {
-					scale := t.Color.Danger
-					ui.Box(c).Size(40, 40).Radius(iconR).Shrink(0).
-						Background(scale.SubtleBg).Border(1, scale.Border).
-						AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-						components.Icon(c, remixicon.CircleAlert).Size(18, 18).TextColor(semanticAccentColor(c, scale))
-					})
-				} else {
-					modelIconBox(c, modelHint, 40, iconR)
+			if open != nil {
+				mainBtn.Role(ui.RoleButton).Focusable().Label(headingText)
+				if mainBtn.Pressed() {
+					mainBtn.Background(t.Color.SurfacePressed)
+				} else if mainBtn.Hovered() {
+					mainBtn.Background(t.Color.SurfaceHover)
 				}
-				ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-					ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-						ui.Text(c, headingText).Bold().FontSize(t.Type.CardTitle).TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine()
-						for _, backend := range reportSummaryBackends(report) {
-							computeBackendBadge(c, backend)
-						}
-						if headerBadges != nil {
-							headerBadges()
+				mainBtn.OnClick(open)
+			}
+			mainBtn.Children(func() {
+				ui.Row(c).Grow(1).MinWidth(170).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+					if report.Unreadable {
+						scale := t.Color.Danger
+						ui.Box(c).Size(30, 30).Radius(t.Radius.SM).Shrink(0).
+							Background(scale.SubtleBg).Border(1, scale.Border).
+							AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+							components.Icon(c, remixicon.CircleAlert).Size(15, 15).TextColor(semanticAccentColor(c, scale))
+						})
+					} else {
+						modelIconBox(c, modelHint, 30, t.Radius.SM)
+					}
+					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+						ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(6).Children(func() {
+							ui.Text(c, headingText).FontWeight(600).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine().TruncateMiddle()
+							if headerBadges != nil {
+								headerBadges()
+							}
+						})
+						if report.Unreadable {
+							ui.Text(c, tr(c, "reports.list.unreadable_body")).FontSize(t.Type.Caption).TextColor(t.Color.Danger.Fg).SingleLine()
+						} else if subText != "" {
+							ui.Text(c, subText).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
 						}
 					})
-					ui.Text(c, reportSubheadingFor(c, report)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
 				})
+
+				if !report.Unreadable && !compact {
+					ui.Column(c).Width(reportColEngineW).Shrink(0).Gap(1).Children(func() {
+						if metrics.engineCount > 1 {
+							ui.Text(c, trf(c, "reports.list.engines_count", "count", metrics.engineCount)).
+								FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).SingleLine()
+						} else if metrics.engine != "" {
+							ui.Row(c).AlignItems(ui.Center).Gap(5).Children(func() {
+								renderBrandEngineIcon(c, metrics.engine, 12, t.Color.FgSecondary)
+								ui.Text(c, metrics.engine).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).SingleLine()
+							})
+						} else {
+							ui.Text(c, "—").FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary)
+						}
+						if metrics.backend != "" {
+							ui.Text(c, metrics.backend).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).SingleLine()
+						}
+					})
+
+					ui.Row(c).Width(reportColPassW).Shrink(0).AlignItems(ui.Center).Gap(8).Children(func() {
+						if metrics.hasPass {
+							ui.Box(c).Size(6, 6).Radius(t.Radius.Full).Shrink(0).Background(metrics.passDot)
+							ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
+								passLabel := metrics.passText
+								if metrics.isBest {
+									passLabel = trf(c, "reports.list.best_inline", "value", passLabel)
+								}
+								ui.Text(c, passLabel).FontSize(t.Type.Caption).FontWeight(600).FontFeatures("tnum").
+									TextColor(t.Color.FgPrimary).SingleLine()
+								reportRatioBar(c, metrics.passRatio, 72, 4, metrics.passDot)
+							})
+						} else {
+							ui.Text(c, "—").FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary)
+						}
+					})
+
+					speedCell := ui.Column(c).Width(reportColThroughputW).Shrink(0).AlignItems(ui.End).Gap(1)
+					if metrics.hasSpeed {
+						speedCell.Label(metrics.speedLabel + " " + metrics.speedValue + " tok/s")
+					}
+					speedCell.Children(func() {
+						if metrics.hasSpeed {
+							ui.Row(c).Justify(ui.End).AlignItems(ui.Center).Gap(3).Children(func() {
+								ui.Text(c, metrics.speedValue).FontSize(t.Type.Caption).FontWeight(600).FontFeatures("tnum").
+									TextColor(t.Color.FgPrimary).SingleLine()
+								ui.Text(c, "tok/s").FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary).SingleLine()
+							})
+							ui.Text(c, metrics.speedLabel).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).SingleLine()
+						} else {
+							ui.Text(c, "—").FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary)
+						}
+					})
+
+					ui.Row(c).Width(reportColMemoryW).Shrink(0).Justify(ui.End).Children(func() {
+						if metrics.hasMem {
+							ui.Text(c, metrics.memText).FontSize(t.Type.Caption).FontFeatures("tnum").
+								TextColor(t.Color.FgSecondary).SingleLine()
+						} else {
+							ui.Text(c, "—").FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary)
+						}
+					})
+				}
 			})
-			studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row), func() {
+
+			actionsRow := ui.Row(c).Shrink(0).Justify(ui.End).AlignItems(ui.Center).Gap(6)
+			if !compact {
+				actionsRow.Width(reportColActionsW)
+			}
+			studioTooltipGroup(c, actionsRow, func() {
 				if !report.Unreadable {
 					exclusivityBadge(c, exclusivity)
 				}
@@ -267,147 +322,44 @@ func renderReportCard(
 					OnClick(open)
 			})
 		})
-		collapseReveal(c, cardKey+"-footer-notice", footerNotice != "", 0, func() {
-			ui.Text(c, footerNotice).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-		})
-		if report.Unreadable {
-			applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
-				Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
-				components.Icon(c, remixicon.CircleAlert).Size(14, 14).TextColor(semanticAccentColor(c, t.Color.Danger))
-				ui.Text(c, tr(c, "reports.list.unreadable_body")).FontSize(t.Type.Caption).TextColor(t.Color.Danger.Fg)
-			})
-		} else if len(report.RunSummaries) > 0 {
-			totalRuns := len(report.RunSummaries)
-			canToggle := toggleExpanded != nil && totalRuns > reportCardCollapsedRunLimit
-			baseCount := totalRuns
-			if canToggle {
-				baseCount = reportCardCollapsedRunLimit
-			}
+
+		if footerNotice != "" {
+			ui.Text(c, footerNotice).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Padding(0, t.Card.PaddingX, 10, t.Card.PaddingX)
+		}
+
+		if canToggle {
 			allDecode := reportSummaryAllDecode(report)
 			multiBackend := len(reportSummaryBackends(report)) > 1
 			cardMeta := newReportCardMeta(c, report)
-			rowRadius := concentricRadius(t.Radius.Inset, t.Density.Tight)
-			applyMaterial(c, ui.Column(c).FillWidth().Gap(0).Padding(t.Density.Tight, t.Density.Stack), materialSunken).Children(func() {
-				for idx := range baseCount {
-					if idx > 0 {
-						ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
-					}
-					renderReportRunSummaryRow(c, cardKey, idx, totalRuns, cardMeta, allDecode, multiBackend, rowRadius, report.RunSummaries[idx], openRun)
+
+			ui.Column(c).FillWidth().Background(t.Color.Sunken).Children(func() {
+				cardDivider(c)
+				toggleLabel := trf(c, "reports.list.expand_runs", "count", totalRuns)
+				toggleIcon := remixicon.ChevronDown
+				if expanded {
+					toggleLabel = tr(c, "reports.list.collapse_runs")
+					toggleIcon = remixicon.ChevronUp
 				}
-				if canToggle {
-					collapseReveal(c, cardKey+"-extra-runs", expanded, 0, func() {
-						for idx := reportCardCollapsedRunLimit; idx < totalRuns; idx++ {
-							ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
-							renderReportRunSummaryRow(c, cardKey, idx, totalRuns, cardMeta, allDecode, multiBackend, rowRadius, report.RunSummaries[idx], openRun)
-						}
-					})
-					ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
-					moreLabel := trf(c, "reports.list.expand_runs", "count", totalRuns-reportCardCollapsedRunLimit)
-					moreIcon := remixicon.ChevronDown
-					if expanded {
-						moreLabel = tr(c, "reports.list.collapse_runs")
-						moreIcon = remixicon.ChevronUp
-					}
-					moreBtn := ui.Row(c.Key(cardKey+"-toggle-runs")).FillWidth().AlignItems(ui.Center).Justify(ui.Center).
-						Gap(t.Density.Tight).Padding(t.Density.Tight+1, t.Density.Tight).Radius(rowRadius).
-						Role(ui.RoleButton).Focusable().Label(moreLabel)
-					if moreBtn.Pressed() {
-						moreBtn.Background(t.Color.SurfacePressed)
-					} else if moreBtn.Hovered() {
-						moreBtn.Background(t.Color.SurfaceHover)
-					}
-					moreBtn.OnClick(toggleExpanded)
-					moreBtn.Children(func() {
-						components.Icon(c, moreIcon).Size(13, 13).TextColor(t.Color.FgSecondary).Role(ui.RoleNone)
-						ui.Text(c, moreLabel).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
-					})
+				toggleBtn := ui.Row(c.Key(rowKey+"-toggle-runs")).FillWidth().AlignItems(ui.Center).Gap(6).
+					Padding(7, t.Card.PaddingX).Role(ui.RoleButton).Focusable().Label(toggleLabel)
+				if toggleBtn.Pressed() {
+					toggleBtn.Background(t.Color.SurfacePressed)
+				} else if toggleBtn.Hovered() {
+					toggleBtn.Background(t.Color.SurfaceHover)
 				}
+				toggleBtn.OnClick(toggleExpanded)
+				toggleBtn.Children(func() {
+					components.Icon(c, toggleIcon).Size(13, 13).TextColor(t.Color.FgSecondary).Role(ui.RoleNone)
+					ui.Text(c, toggleLabel).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
+				})
+
+				collapseReveal(c, rowKey+"-extra-runs", expanded, 0, func() {
+					for idx, run := range report.RunSummaries {
+						cardDivider(c)
+						renderReportSubRunRow(c, rowKey, idx, cardMeta, allDecode, multiBackend, compact, run, openRun)
+					}
+				})
 			})
 		}
-	})
-}
-
-func renderReportRunSummaryRow(
-	c *ui.Context,
-	cardKey string,
-	idx, totalRuns int,
-	cardMeta reportCardMeta,
-	allDecode, multiBackend bool,
-	rowRadius float32,
-	run core.ReportListRun,
-	openRun func(int),
-) {
-	t := tokens(c)
-	q := run.Quality
-	hasRatio := q.Numerator != nil && q.Denominator != nil && *q.Denominator > 0
-	dotColor := t.Color.BorderStrong
-	var ratio float64
-	if hasRatio {
-		ratio = float64(*q.Numerator) / float64(*q.Denominator)
-		if q.Complete {
-			dotColor = t.Color.Success.Solid
-			if ratio < 0.5 {
-				dotColor = t.Color.Warning.Solid
-			}
-		} else {
-			dotColor = t.Color.Active.Solid
-		}
-	}
-	speedText := ""
-	if speed := reportListRunSpeed(run, allDecode); speed != nil {
-		metricKey := "sweep.table.col.throughput"
-		if allDecode {
-			metricKey = "speed.metric.decode"
-		}
-		speedText = tr(c, metricKey) + " " + reportDecimal(*speed) + " tok/s"
-	}
-	engText := strings.TrimSpace(run.Engine)
-	rowLine := reportRunLineWithMeta(c, cardMeta, run)
-
-	row := ui.Row(c.Key(fmt.Sprintf("%s-run-%d", cardKey, idx))).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
-		Padding(t.Density.Tight+1, t.Density.Tight).Radius(rowRadius)
-	if openRun != nil && totalRuns > 1 {
-		row.Role(ui.RoleButton).Focusable().Label(rowLine)
-		if row.Pressed() {
-			row.Background(t.Color.SurfacePressed)
-		} else if row.Hovered() {
-			row.Background(t.Color.SurfaceHover)
-		}
-		row.OnClick(func() { openRun(idx) })
-	}
-	row.Children(func() {
-		ui.Row(c).Grow(1).MinWidth(180).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-			ui.Box(c).Size(6, 6).Radius(t.Radius.Full).Shrink(0).Background(dotColor)
-			if totalRuns > 1 {
-				ui.Text(c, fmt.Sprintf("#%d", idx+1)).FontSize(t.Type.Caption).FontFeatures("tnum").
-					TextColor(t.Color.FgTertiary).Width(c.Theme().Rem(2.0)).Shrink(0).SingleLine()
-				if multiBackend {
-					computeBackendBadge(c, run.Backend)
-				}
-			}
-			lineEl := ui.Text(c, rowLine).
-				FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary).
-				Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
-			if openRun == nil || totalRuns <= 1 {
-				lineEl.Selectable()
-			}
-		})
-		ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-			if engText != "" && !cardMeta.multi {
-				ui.Row(c).AlignItems(ui.Center).Gap(4).Children(func() {
-					renderBrandEngineIcon(c, engText, 12, t.Color.FgSecondary)
-					ui.Text(c, engText).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).SingleLine()
-				})
-			}
-			if speedText != "" {
-				ui.Text(c, speedText).FontSize(t.Type.Caption).Bold().FontFeatures("tnum").TextColor(t.Color.FgPrimary).SingleLine()
-			}
-			if run.PeakRSSBytes != nil {
-				ui.Text(c, fmt.Sprintf("%.2f GiB", *run.PeakRSSBytes/(1<<30))).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
-			}
-			if hasRatio {
-				reportRatioBar(c, ratio, 72, 6, dotColor)
-			}
-		})
 	})
 }

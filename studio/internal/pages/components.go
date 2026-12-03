@@ -12,7 +12,7 @@ import (
 
 func card(c *ui.Context, title string, fn func()) {
 	t := tokens(c)
-	applyMaterial(c, ui.Column(c).MinWidth(0).Gap(t.Density.CardGap).Padding(t.Card.Padding), materialCard).
+	applyMaterial(c, ui.Column(c).MinWidth(0).Gap(t.Density.CardGap).Padding(t.Card.PaddingY, t.Card.PaddingX), materialCard).
 		Children(func() { heading(c, title, 2); fn() })
 }
 
@@ -123,10 +123,10 @@ func metricCard(c *ui.Context, label, value, detail, note string) {
 			ui.Text(c, label).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 			ui.Text(c, value).Bold().FontSize(t.Type.MetricLarge).FontFeatures("tnum").Selectable()
 			if detail != "" {
-				ui.Text(c, detail).TextColor(t.Color.FgSecondary)
+				ui.Text(c, detail).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 			}
 			if note != "" {
-				ui.Text(c, note).TextColor(t.Color.FgSecondary)
+				ui.Text(c, note).FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary)
 			}
 		})
 }
@@ -253,7 +253,7 @@ func segmentedControl[T comparable](c *ui.Context, name string, selected *T, opt
 	}
 	seg := ui.SegmentedBase(c, &idx, len(options))
 	trackRadius := t.Radius.Floating
-	trackPad := t.Density.Tight
+	trackPad := c.Theme().Space(0.75)
 	itemRadius := concentricRadius(trackRadius, trackPad)
 	segHeight := max(float32(20), t.Control.MD-trackPad*2-2)
 	track := seg.Track.AlignItems(ui.Center).Gap(t.Density.Tight).
@@ -263,7 +263,7 @@ func segmentedControl[T comparable](c *ui.Context, name string, selected *T, opt
 		Children(func() {
 			for i, option := range options {
 				active := i == idx
-				boldW, _ := c.MeasureText(0, ui.Span{Text: option.Label, Size: t.Type.Body, Weight: 700})
+				boldW, _ := c.MeasureText(0, ui.Span{Text: option.Label, Size: t.Type.Body, Weight: 600})
 				item := seg.Segment(i).
 					AlignItems(ui.Center).Justify(ui.Center).
 					MinWidth(float32(math.Ceil(float64(boldW)))+t.Density.Stack*2+2).
@@ -288,9 +288,9 @@ func segmentedControl[T comparable](c *ui.Context, name string, selected *T, opt
 				item.Children(func() {
 					label := ui.Text(c, option.Label).SingleLine()
 					if active {
-						label.Bold().TextColor(t.Color.FgPrimary)
+						label.FontWeight(600).TextColor(t.Color.FgPrimary)
 					} else {
-						label.TextColor(t.Color.FgSecondary)
+						label.FontWeight(500).TextColor(t.Color.FgSecondary)
 					}
 				})
 			}

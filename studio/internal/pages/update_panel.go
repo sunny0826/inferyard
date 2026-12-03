@@ -69,23 +69,26 @@ func (s *viewState) updateHeaderBadge(c *ui.Context) {
 	}
 }
 
-func (s *viewState) updateSettingsView(c *ui.Context) {
+func (s *viewState) updateSettingRow(c *ui.Context) {
 	st := s.currentUpdateState()
 	t := tokens(c)
-	card(c, tr(c, "update.title"), func() {
-		keyValueRow(c, tr(c, "update.current_version"), "v"+strings.TrimPrefix(st.CurrentVersion, "v"), true)
-		statusText, statusKind := updateSettingsStatusFor(contextLocale(c), st)
-		lineH := captionLineHeight(c)
-		ui.Column(c).FillWidth().MinWidth(0).MinHeight(lineH).Justify(ui.Center).
-			Transition(sizeHeightTransition(c)).Children(func() {
-			if statusText != "" {
-				ui.Text(c, statusText).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(stateColor(c, statusKind))
-			}
+	versionText := tr(c, "update.current_version") + " v" + strings.TrimPrefix(st.CurrentVersion, "v")
+	statusText, statusKind := updateSettingsStatusFor(contextLocale(c), st)
+	checkingOrBusy := s.updateRPCBusy || st.State == core.UpdateChecking || st.State == core.UpdateDownloading ||
+		st.State == core.UpdateVerifying || st.State == core.UpdateApplying
+	hasUpdateDetail := st.Release != nil || st.State == core.UpdateReadyToApply || st.State == core.UpdateError
+
+	ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Section).Children(func() {
+		ui.Column(c).Grow(1).MinWidth(180).Gap(t.Density.Hairline).Children(func() {
+			ui.Text(c, tr(c, "update.title")).FontWeight(600).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary)
+			ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+				ui.Text(c, versionText).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
+				if statusText != "" {
+					ui.Text(c, "· "+statusText).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(stateColor(c, statusKind))
+				}
+			})
 		})
-		checkingOrBusy := s.updateRPCBusy || st.State == core.UpdateChecking || st.State == core.UpdateDownloading ||
-			st.State == core.UpdateVerifying || st.State == core.UpdateApplying
-		hasUpdateDetail := st.Release != nil || st.State == core.UpdateReadyToApply || st.State == core.UpdateError
-		ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+		ui.Row(c).Shrink(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 			if button(c, tr(c, "update.action.check")).Disabled(checkingOrBusy).Clicked() {
 				s.updateDialogOpen = true
 				s.triggerUpdateCheck()

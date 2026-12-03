@@ -257,10 +257,7 @@ func (s *viewState) reportView(c *ui.Context) {
 	}
 	reportMetrics(c, run)
 	s.reportSVGSection(c, report, run)
-	reportSummaryGrid(c,
-		func(c *ui.Context) { reportThroughput(c, run) },
-		func(c *ui.Context) { reportOutputIntervals(c, run) },
-	)
+	reportTelemetryBand(c, run)
 	report.categoryView(c, run)
 	reportSummaryGrid(c,
 		func(c *ui.Context) { reportProfileView(c, run) },

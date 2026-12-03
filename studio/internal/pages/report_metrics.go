@@ -78,68 +78,57 @@ type reportMetricSpec struct {
 	ratioKind  stateKind
 }
 
-func reportMetricCard(c *ui.Context, spec reportMetricSpec) {
+func reportMetricCell(c *ui.Context, spec reportMetricSpec) {
 	t := tokens(c)
 	missing := spec.value == "—" || spec.value == "— / —"
-	applyMaterial(c, ui.Column(c).MinWidth(0).FillHeight().Gap(t.Density.Tight+1).Padding(t.Metric.PaddingY, t.Metric.PaddingX), materialCard).
-		Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-				ui.Text(c, spec.label).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0).SingleLine()
-				if spec.icon != nil {
-					iconBg := t.Color.Sunken
-					iconFg := t.Color.FgSecondary
-					if !missing && spec.accentKind != stateNeutral {
-						scale := stateScale(c, spec.accentKind)
-						iconBg = scale.SubtleBg
-						iconFg = semanticAccentColor(c, scale)
-					} else if missing {
-						iconFg = t.Color.FgTertiary
-					}
-					ui.Box(c).Size(24, 24).Radius(t.Radius.SM).Shrink(0).
-						Background(iconBg).
-						AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-						components.Icon(c, spec.icon).Size(13, 13).TextColor(iconFg)
-					})
+	ui.Column(c).Grow(1).MinWidth(0).Gap(6).Padding(14, 18).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
+			if spec.icon != nil {
+				iconFg := t.Color.FgTertiary
+				if !missing && spec.accentKind != stateNeutral {
+					iconFg = semanticAccentColor(c, stateScale(c, spec.accentKind))
+				}
+				components.Icon(c, spec.icon).Size(13, 13).Shrink(0).TextColor(iconFg)
+			}
+			ui.Text(c, spec.label).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0).SingleLine()
+		})
+		valColor := t.Color.FgPrimary
+		if missing {
+			valColor = t.Color.FgTertiary
+		}
+		ui.Text(c, spec.value).Bold().FontSize(t.Type.MetricLarge).FontFeatures("tnum").TextColor(valColor).SingleLine().Selectable()
+		if spec.hasRatio {
+			barColor := stateColor(c, spec.ratioKind)
+			ui.Box(c).FillWidth().Height(4).Draw(func(p *ui.Painter, r ui.Rect) {
+				if r.W <= 0 || r.H <= 0 {
+					return
+				}
+				rad := r.H / 2
+				p.Fill(r, t.Color.BorderDefault, rad)
+				fillW := r.W * float32(max(0, min(1, spec.ratio)))
+				if fillW > 0 {
+					fillW = min(r.W, max(r.H, fillW))
+					p.Fill(ui.Rect{X: r.X, Y: r.Y, W: fillW, H: r.H}, barColor, rad)
 				}
 			})
-			valColor := t.Color.FgPrimary
-			if missing {
-				valColor = t.Color.FgTertiary
-			}
-			ui.Text(c, spec.value).Bold().FontSize(t.Type.MetricLarge).FontFeatures("tnum").TextColor(valColor).SingleLine().Selectable()
-			if spec.hasRatio {
-				barColor := stateColor(c, spec.ratioKind)
-				ui.Box(c).FillWidth().Height(5).Draw(func(p *ui.Painter, r ui.Rect) {
-					if r.W <= 0 || r.H <= 0 {
-						return
-					}
-					rad := r.H / 2
-					p.Fill(r, t.Color.BorderDefault, rad)
-					fillW := r.W * float32(max(0, min(1, spec.ratio)))
-					if fillW > 0 {
-						fillW = min(r.W, max(r.H, fillW))
-						p.Fill(ui.Rect{X: r.X, Y: r.Y, W: fillW, H: r.H}, barColor, rad)
-					}
-				})
-			}
-			ui.Spacer(c)
-			if spec.detail != "" || spec.subDetail != "" {
-				ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-					if spec.detail != "" {
-						ui.Text(c, spec.detail).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
-					}
-					if spec.detail != "" && spec.subDetail != "" {
-						ui.Text(c, "·").FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary)
-					}
-					if spec.subDetail != "" {
-						ui.Text(c, spec.subDetail).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
-					}
-				})
-			}
-			if spec.note != "" {
-				badge(c, spec.note, spec.noteKind, badgeOptions{Size: sizeSM, Style: badgeSoft})
-			}
-		})
+		}
+		if spec.detail != "" || spec.subDetail != "" || spec.note != "" {
+			ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+				if spec.detail != "" {
+					ui.Text(c, spec.detail).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
+				}
+				if spec.detail != "" && spec.subDetail != "" {
+					ui.Text(c, "·").FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary)
+				}
+				if spec.subDetail != "" {
+					ui.Text(c, spec.subDetail).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
+				}
+				if spec.note != "" {
+					badge(c, spec.note, spec.noteKind, badgeOptions{Size: sizeSM, Style: badgeSoft})
+				}
+			})
+		}
+	})
 }
 
 func reportMetrics(c *ui.Context, run core.ReportRun) {
@@ -228,12 +217,40 @@ func reportMetrics(c *ui.Context, run core.ReportRun) {
 	columns := 4
 	if compactLayout(c) {
 		columns = 1
-	} else if width, _ := c.Size(); width < 1200 {
+	} else if width, _ := c.Size(); width > 0 && width < 980 {
 		columns = 2
 	}
-	ui.Grid(c).Columns(columns).Gap(tokens(c).Density.Stack).Children(func() {
-		for _, metric := range metrics {
-			reportMetricCard(c, metric)
+	applyMaterial(c, ui.Column(c).FillWidth().MinWidth(0).Gap(0), materialCard).Children(func() {
+		switch columns {
+		case 4:
+			ui.Row(c).FillWidth().AlignItems(ui.Stretch).Gap(0).Children(func() {
+				for i, metric := range metrics {
+					if i > 0 {
+						cardVerticalDivider(c)
+					}
+					reportMetricCell(c, metric)
+				}
+			})
+		case 2:
+			for row := 0; row < len(metrics); row += 2 {
+				if row > 0 {
+					cardDivider(c)
+				}
+				ui.Row(c).FillWidth().AlignItems(ui.Stretch).Gap(0).Children(func() {
+					reportMetricCell(c, metrics[row])
+					if row+1 < len(metrics) {
+						cardVerticalDivider(c)
+						reportMetricCell(c, metrics[row+1])
+					}
+				})
+			}
+		default:
+			for i, metric := range metrics {
+				if i > 0 {
+					cardDivider(c)
+				}
+				reportMetricCell(c, metric)
+			}
 		}
 	})
 	if reason := reportMemoryReasonFor(c, d.MinimumAvailableReason); reason != "" {
@@ -276,29 +293,59 @@ func reportStatRow(c *ui.Context, label, value string, muted bool) {
 	})
 }
 
-func reportThroughput(c *ui.Context, run core.ReportRun) {
+func reportTelemetryBand(c *ui.Context, run core.ReportRun) {
 	t := tokens(c)
-	throughput := run.Dashboard.Throughput
-	reportSectionCard(c, remixicon.Gauge, tr(c, "reports.throughput.title"), nil, func() {
-		if throughput == nil {
-			ui.Text(c, tr(c, "reports.metrics.not_measured")).FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary)
+	renderPane := func(icon func() *ui.SVG, title string, body func()) {
+		ui.Column(c).Grow(1).MinWidth(0).Gap(t.Density.Row).Padding(t.Card.PaddingY, t.Card.PaddingX).Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+				components.Icon(c, icon).Size(14, 14).TextColor(t.Color.FgTertiary).Shrink(0)
+				heading(c, title, 3)
+			})
+			body()
+		})
+	}
+	left := func() {
+		renderPane(remixicon.Gauge, tr(c, "reports.throughput.title"), func() {
+			reportThroughputBody(c, run)
+		})
+	}
+	right := func() {
+		renderPane(remixicon.Clock, tr(c, "reports.intervals.title"), func() {
+			reportOutputIntervalsBody(c, run)
+		})
+	}
+	applyMaterial(c, ui.Column(c).FillWidth().MinWidth(0).Gap(0), materialCard).Children(func() {
+		if compactLayout(c) {
+			left()
+			cardDivider(c)
+			right()
 			return
 		}
-		ui.Column(c).FillWidth().Gap(0).Children(func() {
-			if throughput.DecodeTokensPerSecond != nil {
-				reportStatRow(c, tr(c, "reports.throughput.decode_tokens_per_sec"), reportPerSecondFor(c, throughput.DecodeTokensPerSecond, throughput.DecodeTokensPerSecondReason), false)
-				reportKVDivider(c)
-			}
-			reportStatRow(c, tr(c, "reports.throughput.requests_per_sec"), reportPerSecondFor(c, throughput.RequestsPerSecond, throughput.RequestsPerSecondReason), throughput.RequestsPerSecond == nil)
-			reportKVDivider(c)
-			reportStatRow(c, tr(c, "reports.throughput.output_tokens_per_sec"), reportPerSecondFor(c, throughput.OutputTokensPerSecond, throughput.OutputTokensPerSecondReason), throughput.OutputTokensPerSecond == nil)
-			if throughput.DecodeTokensPerSecond != nil {
-				reportKVDivider(c)
-				reportStatRow(c, tr(c, "reports.throughput.decode_tokens_per_sec"), reportPerSecondFor(c, throughput.DecodeTokensPerSecond, throughput.DecodeTokensPerSecondReason), false)
-			}
-			reportKVDivider(c)
-			reportStatRow(c, tr(c, "reports.throughput.goodput_per_sec"), reportPerSecondFor(c, throughput.GoodputPerSecond, throughput.GoodputPerSecondReason), throughput.GoodputPerSecond == nil)
+		ui.Row(c).FillWidth().AlignItems(ui.Stretch).Gap(0).Children(func() {
+			left()
+			cardVerticalDivider(c)
+			right()
 		})
+	})
+}
+
+func reportThroughputBody(c *ui.Context, run core.ReportRun) {
+	t := tokens(c)
+	throughput := run.Dashboard.Throughput
+	if throughput == nil {
+		ui.Text(c, tr(c, "reports.metrics.not_measured")).FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary)
+		return
+	}
+	ui.Column(c).FillWidth().Gap(0).Children(func() {
+		if throughput.DecodeTokensPerSecond != nil {
+			reportStatRow(c, tr(c, "reports.throughput.decode_tokens_per_sec"), reportPerSecondFor(c, throughput.DecodeTokensPerSecond, throughput.DecodeTokensPerSecondReason), false)
+			reportKVDivider(c)
+		}
+		reportStatRow(c, tr(c, "reports.throughput.requests_per_sec"), reportPerSecondFor(c, throughput.RequestsPerSecond, throughput.RequestsPerSecondReason), throughput.RequestsPerSecond == nil)
+		reportKVDivider(c)
+		reportStatRow(c, tr(c, "reports.throughput.output_tokens_per_sec"), reportPerSecondFor(c, throughput.OutputTokensPerSecond, throughput.OutputTokensPerSecondReason), throughput.OutputTokensPerSecond == nil)
+		reportKVDivider(c)
+		reportStatRow(c, tr(c, "reports.throughput.goodput_per_sec"), reportPerSecondFor(c, throughput.GoodputPerSecond, throughput.GoodputPerSecondReason), throughput.GoodputPerSecond == nil)
 	})
 }
 
@@ -352,23 +399,21 @@ func reportThroughputReasonFor(c *ui.Context, reason *string) string {
 	}
 }
 
-func reportOutputIntervals(c *ui.Context, run core.ReportRun) {
+func reportOutputIntervalsBody(c *ui.Context, run core.ReportRun) {
 	t := tokens(c)
 	intervals := run.Dashboard.OutputBlockIntervals
-	reportSectionCard(c, remixicon.Clock, tr(c, "reports.intervals.title"), nil, func() {
-		if intervals == nil {
-			ui.Text(c, tr(c, "reports.metrics.not_measured")).FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary)
-			return
-		}
-		ui.Column(c).FillWidth().Gap(0).Children(func() {
-			reportStatRow(c, tr(c, "reports.intervals.median"), reportMilliseconds(intervals.P50), intervals.P50 == nil)
-			reportKVDivider(c)
-			reportStatRow(c, "P95", reportIntervalP95For(c, intervals), intervals.P95 == nil)
-		})
-		if reason := reportIntervalReasonFor(c, intervals.Reason); reason != "" {
-			ui.Text(c, reason).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-		}
+	if intervals == nil {
+		ui.Text(c, tr(c, "reports.metrics.not_measured")).FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary)
+		return
+	}
+	ui.Column(c).FillWidth().Gap(0).Children(func() {
+		reportStatRow(c, tr(c, "reports.intervals.median"), reportMilliseconds(intervals.P50), intervals.P50 == nil)
+		reportKVDivider(c)
+		reportStatRow(c, "P95", reportIntervalP95For(c, intervals), intervals.P95 == nil)
 	})
+	if reason := reportIntervalReasonFor(c, intervals.Reason); reason != "" {
+		ui.Text(c, reason).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+	}
 }
 
 func reportIntervalP95(intervals *core.ReportOutputBlockIntervals) string {

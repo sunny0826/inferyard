@@ -196,7 +196,10 @@ func (s *viewState) renderSweepRecommendation(c *ui.Context, rec core.SweepRecor
 		return
 	}
 	okScale := stateScale(c, stateSuccess)
-	cardEl := applyMaterial(c, ui.Column(c.Key("sweep-recommend-card")).FillWidth().MinWidth(0).Gap(t.Density.Stack).Padding(t.Card.Padding), materialCard)
+	cardEl := ui.Column(c.Key("sweep-recommend-card")).FillWidth().MinWidth(0).Gap(t.Density.Stack).
+		Padding(t.Card.PaddingY, t.Card.PaddingX).Radius(t.Radius.Surface).
+		Background(t.Color.Surface).Border(1.5, okScale.Border)
+	applyShadow(cardEl, t.Elevation.MD)
 	cardEl.Children(func() {
 		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 			ui.Row(c).Grow(1).MinWidth(200).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
@@ -230,20 +233,24 @@ func (s *viewState) renderSweepRecommendation(c *ui.Context, rec core.SweepRecor
 			}
 		})
 
-		mCols := 3
-		if compactLayout(c) {
-			mCols = 1
-		}
 		speedLabel := sweepSpeedTitleFor(c, core.SweepDisplayMetric(rec))
 		speedVal := formatSweepSpeed(it.Metrics, core.SweepDisplayMetric(rec))
-		ui.Grid(c).FillWidth().Columns(mCols).Gap(t.Density.Row).Children(func() {
-			ui.Column(c).FillWidth().MinWidth(0).Gap(2).Padding(t.Density.Row, t.Density.Stack).
-				Radius(t.Radius.Inset).Background(okScale.SubtleBg).Border(1, okScale.Border).Children(func() {
-				ui.Text(c, speedLabel).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).SingleLine()
-				ui.Text(c, speedVal).Bold().FontSize(t.Type.Metric).FontFeatures("tnum").TextColor(okScale.Fg).SingleLine().Selectable()
+		renderMetricCol := func(label, val string, valColor ui.Color) {
+			ui.Column(c).Grow(1).MinWidth(140).Gap(2).Children(func() {
+				ui.Text(c, label).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).SingleLine()
+				ui.Text(c, val).Bold().FontSize(t.Type.Metric).FontFeatures("tnum").TextColor(valColor).SingleLine().Selectable()
 			})
-			sweepKPITile(c, tr(c, "sweep.table.col.pass_rate"), formatSweepPassRate(it.Metrics), "")
-			sweepKPITile(c, tr(c, "sweep.table.col.peak_memory"), formatSweepPeakMemory(it.Metrics), "")
+		}
+		cardInsetWell(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Stretch).Padding(12, 16).Gap(t.Density.Section)).Children(func() {
+			renderMetricCol(speedLabel, speedVal, okScale.Fg)
+			if !compactLayout(c) {
+				cardVerticalDivider(c)
+			}
+			renderMetricCol(tr(c, "sweep.table.col.pass_rate"), formatSweepPassRate(it.Metrics), t.Color.FgPrimary)
+			if !compactLayout(c) {
+				cardVerticalDivider(c)
+			}
+			renderMetricCol(tr(c, "sweep.table.col.peak_memory"), formatSweepPeakMemory(it.Metrics), t.Color.FgPrimary)
 		})
 
 		if len(it.Command) > 0 {

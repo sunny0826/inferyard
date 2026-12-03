@@ -140,12 +140,12 @@ func (s *viewState) renderActiveDownloadsCard(c *ui.Context) {
 	}
 	collapseReveal(c, "active-downloads-card-local", len(downloads) > 0, 0, func() {
 		t := tokens(c)
-		applyMaterial(c, ui.Column(c.Key("library-downloads-card")).FillWidth().Gap(4).Padding(10, 14), materialCard).Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight).Padding(0, 0, 4, 0).Children(func() {
+		applyMaterial(c, ui.Column(c.Key("library-downloads-card")).FillWidth().Gap(t.Density.Row).Padding(14, t.Card.PaddingX), materialCard).Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
 				ui.Text(c, tr(c, "downloads.section.tasks")).Bold().FontSize(t.Type.Section).TextColor(t.Color.FgPrimary).SingleLine()
 				inlineBadge(c, strconv.Itoa(len(downloads)), stateNeutral, badgeOptions{Style: badgeSoft, Size: sizeSM})
 			})
-			ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
+			cardDivider(c)
 			ui.Column(c).FillWidth().Children(func() {
 				s.downloadsView(c)
 			})

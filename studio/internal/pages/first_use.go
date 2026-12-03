@@ -4,7 +4,6 @@ import (
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/icons/remixicon"
-	"inferyard/studio/internal/l10n"
 )
 
 type taskAssets struct {
@@ -170,17 +169,6 @@ func (s *viewState) countDownloads(state string) int {
 	return count
 }
 
-func (s *viewState) unresolvedDownloadFailures() int {
-	count := 0
-	for i, task := range s.downloads {
-		if task.State != "failed" || s.isDownloadDismissed(task) || s.downloadResolved(task, i) {
-			continue
-		}
-		count++
-	}
-	return count
-}
-
 func (s *viewState) downloadResolved(failed core.DownloadTask, failedIndex int) bool {
 	for i, task := range s.downloads {
 		if i >= failedIndex {
@@ -197,40 +185,6 @@ func (s *viewState) downloadResolved(failed core.DownloadTask, failedIndex int) 
 		}
 	}
 	return false
-}
-
-func (s *viewState) downloadTaskGuide(c *ui.Context) {
-	status := ""
-	if s.preparingTask() && !s.environmentMissing() {
-		status = s.downloadGuideStatus()
-	}
-	collapseReveal(c, "download-task-guide", status != "", 0, func() {
-		t := tokens(c)
-		applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.CardGap).
-			Padding(t.Density.Stack, t.Card.Padding), materialCard).
-			Children(func() {
-				ui.Text(c, status).Grow(1).MinWidth(0).TextColor(t.Color.FgSecondary)
-				outlineIconButton(c, remixicon.ArrowLeft, tr(c, "onboarding.guide.back_dashboard")).Shrink(0).OnClick(func() { s.openBenchmarksFlow() })
-			})
-	})
-}
-
-func (s *viewState) downloadGuideStatus() string {
-	assets := s.availableTaskAssets()
-	active := s.activeDownloadCount()
-	failed := s.unresolvedDownloadFailures()
-	switch {
-	case active > 0 && failed > 0:
-		return l10n.TRf("onboarding.guide.downloading_and_failed", "active", active, "failed", failed)
-	case active > 0:
-		return l10n.TRf("onboarding.guide.downloading", "active", active)
-	case failed > 0:
-		return l10n.TRf("onboarding.guide.failed", "failed", failed)
-	case assets.model && assets.engine:
-		return ""
-	default:
-		return l10n.TR("onboarding.guide.prompt")
-	}
 }
 
 func (s *viewState) liveBundleTask(bundle string) *core.RunTask {

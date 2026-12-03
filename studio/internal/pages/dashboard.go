@@ -406,7 +406,7 @@ func (s *viewState) workflowView(c *ui.Context) {
 	}
 
 	var subHeader func()
-	if !altModeSelected && s.progress != nil {
+	if !altModeSelected && !configuring && s.progress != nil {
 		bundles := s.taskBundles()
 		showBundles := len(bundles) > 1 || (len(bundles) == 1 && (s.running() == nil || action != "run"))
 		if showBundles {

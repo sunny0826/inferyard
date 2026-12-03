@@ -87,11 +87,11 @@ func kvLabelWidth(c *ui.Context) float32 {
 func buttonHorizontalPad(t designTokens, size controlSize) float32 {
 	switch size {
 	case sizeSM:
-		return t.Density.Row
+		return t.Density.Row + 2
 	case sizeLG:
-		return t.Density.Section
+		return t.Density.Section + 2
 	default:
-		return t.Density.Stack
+		return t.Density.Stack + 2
 	}
 }
 
@@ -112,10 +112,7 @@ type busyHoldButtonState struct {
 // never jump when a busy indicator appears or clears.
 func busyHoldButton(c *ui.Context, variant components.ButtonVariant, label string, active bool) ui.Element {
 	t := tokens(c)
-	b := styleButtonSize(c, components.Button(c, "", variant), sizeMD).Label(label)
-	if variant == components.ButtonSecondary {
-		applySecondaryButtonPalette(c, b)
-	}
+	b := applyButtonVariantStyle(c, styleButtonSize(c, components.Button(c, "", variant), sizeMD), variant, sizeMD).Label(label)
 	showSpinner := delayedVisible(c, b, "btn-spinner", active)
 	st := ui.Local(b, "busy-hold-w", func() busyHoldButtonState {
 		return busyHoldButtonState{lastLabel: label}
@@ -124,8 +121,8 @@ func busyHoldButton(c *ui.Context, variant components.ButtonVariant, label strin
 		st.lastLabel = label
 		st.idleWidth = 0
 	}
-	textW, _ := c.MeasureText(0, ui.Span{Text: label, Size: t.Type.Body})
-	naturalW := float32(math.Ceil(float64(textW))) + t.Density.Stack*2 + 2
+	textW, _ := c.MeasureText(0, ui.Span{Text: label, Size: t.Type.Body, Weight: 500})
+	naturalW := float32(math.Ceil(float64(textW))) + buttonHorizontalPad(t, sizeMD)*2 + 2
 	if !showSpinner {
 		if measured := b.LayoutBounds().W; measured > 0 {
 			st.idleWidth = measured
@@ -158,19 +155,10 @@ type morphingButtonState struct {
 // empty width for the longest possible label. Under ReduceMotion it snaps at once.
 func morphingLabelButton(c *ui.Context, key string, variant components.ButtonVariant, size controlSize, label string) ui.Element {
 	t := tokens(c)
-	b := styleButtonSize(c, components.Button(c.Key(key), "", variant), size).Label(label)
-	switch variant {
-	case components.ButtonSecondary:
-		applySecondaryButtonPalette(c, b)
-	case components.ButtonOutline:
-		if !c.Preferences().HighContrast {
-			b.Background(t.Color.Surface).TextColor(t.Color.FgPrimary).Border(1, t.Color.BorderDefault)
-			applyDeferredButtonFace(b, t.Radius.Control, t.Color.SurfaceHover, t.Color.SurfacePressed, t.Color.BorderStrong, t.Color.BorderStrong)
-		}
-	}
+	b := applyButtonVariantStyle(c, styleButtonSize(c, components.Button(c.Key(key), "", variant), size), variant, size).Label(label)
 	fontSize := buttonFontSize(t, size)
 	padX := buttonHorizontalPad(t, size)
-	textW, _ := c.MeasureText(0, ui.Span{Text: label, Size: fontSize})
+	textW, _ := c.MeasureText(0, ui.Span{Text: label, Size: fontSize, Weight: 500})
 	targetW := float32(math.Ceil(float64(textW))) + padX*2 + 2
 
 	st := ui.Local(b, "morph-label", func() morphingButtonState {
@@ -193,7 +181,7 @@ func morphingLabelButton(c *ui.Context, key string, variant components.ButtonVar
 	if !reduced {
 		w = b.AnimateWith("morph-w", targetW, morphDur, motionEaseOut)
 	}
-	b.Width(w).Justify(ui.Center).AlignItems(ui.Center).Clip()
+	b.Width(w).Justify(ui.Center).AlignItems(ui.Center)
 
 	crossFading := !reduced && st.prevLabel != "" && !st.changedAt.IsZero() && now.Sub(st.changedAt) < fadeDur
 	progress := float32(1)
@@ -210,7 +198,7 @@ func morphingLabelButton(c *ui.Context, key string, variant components.ButtonVar
 	}
 
 	b.Children(func() {
-		ui.Box(c).FillWidth().AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+		ui.Box(c).FillWidth().Clip().AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 			if crossFading {
 				ui.Box(c).Absolute().Left(0).Right(0).Top(0).Bottom(0).
 					AlignItems(ui.Center).Justify(ui.Center).Opacity(1 - progress).PassThrough().Children(func() {

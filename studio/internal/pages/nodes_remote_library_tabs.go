@@ -108,7 +108,7 @@ func (s *viewState) renderRemoteModelsCatalog(c *ui.Context, node core.NodeSnaps
 
 	supported, otherPlatform := splitRemoteDownloadableCatalogModels(platform)
 
-	applyMaterial(c, ui.Column(c.Key("remote-catalog-models")).FillWidth().Gap(t.Density.CardGap).Padding(t.Card.Padding), materialCard).Children(func() {
+	ui.Column(c.Key("remote-catalog-models")).FillWidth().Gap(t.Density.CardGap).Children(func() {
 		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 			heading(c, trf(c, "nodes.lib.catalog_models_title", "node", name), 2).Grow(1)
 			if len(supported) > 0 {
@@ -124,7 +124,7 @@ func (s *viewState) renderRemoteModelsCatalog(c *ui.Context, node core.NodeSnaps
 		}
 		cols := modelCardGridColumns(c, len(filtered))
 		pageItems, _, totalPages := paginateModelSlice(filtered, &s.modelLibrary.catalogPage, modelCardPageSize(cols))
-		ui.Grid(c.Key("remote-catalog-models-grid")).FillWidth().Columns(cols).Gap(t.Density.Row).Children(func() {
+		ui.Grid(c.Key("remote-catalog-models-grid")).FillWidth().Columns(cols).Gap(t.Density.CardGap).Children(func() {
 			for _, entry := range pageItems {
 				s.remoteCatalogModelCard(c, node, assets, hw, entry)
 			}
