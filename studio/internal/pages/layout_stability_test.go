@@ -235,6 +235,9 @@ func TestLayoutStabilityPageTableNarrowViewportActivatesHorizontalScroll(t *test
 	if tbl.Bounds.W < 670 {
 		t.Fatalf("expected narrow pageTable to expand to least width (>=672) inside ScrollBoth, got %.1f", tbl.Bounds.W)
 	}
+	if st.scroll.MaxX <= 0 {
+		t.Fatalf("expected narrow pageTable ScrollBoth to expose horizontal scroll room (MaxX > 0) without user click, got MaxX=%.1f", st.scroll.MaxX)
+	}
 }
 
 func TestLayoutStabilityKVViewPreservesNativeTreeRoles(t *testing.T) {
