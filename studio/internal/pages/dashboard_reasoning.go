@@ -49,10 +49,9 @@ func taskThinkingBadge(c *ui.Context, task core.RunTask) (string, stateKind, boo
 }
 
 func (s *viewState) benchmarkReasoningView(c *ui.Context) {
-	if s.engine == "" {
-		return
-	}
-	s.reasoningModeView(c)
+	collapseReveal(c, "benchmark-reasoning-mode", s.engine != "", tokens(c).Density.Tight, func() {
+		s.reasoningModeView(c)
+	})
 }
 
 func (s *viewState) reasoningModeView(c *ui.Context) {

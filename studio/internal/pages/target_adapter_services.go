@@ -356,15 +356,25 @@ func (s *viewState) renderServiceCardActionsAndTunnel(c *ui.Context, state core.
 	q := s.activeQueueActivity()
 	tunnel := s.tunnelForService(nodeID, state.ServiceID)
 
-	uiURL, canOpen, _ := serviceWebUIInfo(state)
+	uiURL, canOpen, webDisabledReason := serviceWebUIInfo(state)
 	localURL, hasLocal := serviceLocalURL(state)
 	if isRemote {
 		hasLocal = tunnel != nil
 		canOpen = false
+		webDisabledReason = ""
 		if tunnel != nil {
 			localURL = tunnel.LocalURL
 			uiURL = strings.TrimSuffix(tunnel.LocalURL, "/v1")
 			canOpen = !state.WebUIDisabled && state.Family != "mlx-lm" && state.State == "running"
+			if !canOpen && state.State == "running" {
+				if state.WebUIDisabled {
+					webDisabledReason = tr(c, "engine.webui.disabled")
+				} else if state.Family == "mlx-lm" {
+					webDisabledReason = tr(c, "engine.webui.api_only")
+				}
+			}
+		} else {
+			webDisabledReason = tr(c, "nodes.remote.usage_requires_tunnel")
 		}
 	}
 
@@ -373,10 +383,26 @@ func (s *viewState) renderServiceCardActionsAndTunnel(c *ui.Context, state core.
 			Disabled((isRemote && !node.Online) || s.probingReuse || s.busy).Clicked() {
 			s.startBenchmarkForManagedService(state)
 		}
-		if canOpen {
-			if outlineIconButton(c, remixicon.ExternalLink, tr(c, "services.card.action.open_web")).Clicked() {
-				s.openEngineWebUI(c, uiURL)
+		webLabel := tr(c, "services.card.action.open_web")
+		renderWeb := func() ui.Element {
+			tipLabel := webLabel
+			if !canOpen && webDisabledReason != "" {
+				tipLabel = ""
 			}
+			btn := outlineIconButton(c, remixicon.ExternalLink, tipLabel).Label(webLabel).Disabled(!canOpen)
+			if multi {
+				btn.Label(webLabel + " · " + modelName)
+			}
+			return btn
+		}
+		var webBtn ui.Element
+		if !canOpen && webDisabledReason != "" {
+			webBtn = iconButtonWithTooltip(c, webDisabledReason, renderWeb)
+		} else {
+			webBtn = renderWeb()
+		}
+		if canOpen && webBtn.Clicked() {
+			s.openEngineWebUI(c, uiURL)
 		}
 		usageLabel := tr(c, "services.card.action.usage")
 		if isRemote && tunnel == nil {
@@ -387,12 +413,12 @@ func (s *viewState) renderServiceCardActionsAndTunnel(c *ui.Context, state core.
 				}
 				return btn
 			})
-		} else if hasLocal {
-			usageBtn := outlineIconButton(c, remixicon.Code, usageLabel)
+		} else {
+			usageBtn := outlineIconButton(c, remixicon.Code, usageLabel).Disabled(!hasLocal)
 			if multi {
 				usageBtn.Label(usageLabel + " · " + modelName)
 			}
-			if usageBtn.Clicked() {
+			if hasLocal && usageBtn.Clicked() {
 				apiModel := strings.TrimSpace(state.ServedModel)
 				if apiModel == "" {
 					apiModel = modelName
@@ -411,15 +437,13 @@ func (s *viewState) renderServiceCardActionsAndTunnel(c *ui.Context, state core.
 			}
 		}
 		canShowLogs := (!isRemote && state.LogPath != "") || (isRemote && node.Online && state.ServiceID != "")
-		if canShowLogs {
-			logLabel := tr(c, "services.card.action.log")
-			logBtn := outlineIconButton(c, remixicon.FileText, logLabel)
-			if multi {
-				logBtn.Label(logLabel + " · " + modelName)
-			}
-			if logBtn.Clicked() {
-				s.openServiceLog(state)
-			}
+		logLabel := tr(c, "services.card.action.log")
+		logBtn := outlineIconButton(c, remixicon.FileText, logLabel).Disabled(!canShowLogs)
+		if multi {
+			logBtn.Label(logLabel + " · " + modelName)
+		}
+		if canShowLogs && logBtn.Clicked() {
+			s.openServiceLog(state)
 		}
 		ui.Box(c).Grow(1)
 		stopDisabled := !s.serviceStopEnabled(state, q.active())
@@ -454,7 +478,7 @@ func (s *viewState) renderServiceCardActionsAndTunnel(c *ui.Context, state core.
 		}
 	})
 
-	if isRemote && state.Port > 0 {
+	collapseReveal(c, "remote-tunnel-bar-"+state.ServiceID, isRemote && state.Port > 0, t.Density.Tight, func() {
 		s.remoteTunnelBar(c, nodeID, state.ServiceID, state.Port)
-	}
+	})
 }

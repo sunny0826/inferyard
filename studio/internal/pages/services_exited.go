@@ -17,13 +17,26 @@ func (s *viewState) hasActiveExitNotice() bool {
 
 func (s *viewState) renderExitedServiceCard(c *ui.Context) {
 	notices := s.effectiveExitedNotices()
-	if len(notices) == 0 {
-		return
-	}
-	multi := len(notices) > 1
-	for idx, notice := range notices {
-		s.renderSingleExitedNoticeCard(c, notice, idx, multi)
-	}
+	t := tokens(c)
+	collapseReveal(c, "services-exited-notices", len(notices) > 0, t.Density.CardGap, func() {
+		multi := len(notices) > 1
+		list := ui.Column(c.Key("services-exited-list")).FillWidth().Gap(t.Density.CardGap)
+		items := beginStaggerList(c, list, t.Density.CardGap)
+		list.Children(func() {
+			for idx, notice := range notices {
+				notice := notice
+				idx := idx
+				key := notice.ID
+				if key == "" {
+					key = fmt.Sprintf("idx-%d", idx)
+				}
+				items.item("exited-notice-"+key, func() {
+					s.renderSingleExitedNoticeCard(c, notice, idx, multi)
+				})
+			}
+		})
+		items.end()
+	})
 }
 
 func (s *viewState) renderSingleExitedNoticeCard(c *ui.Context, notice core.ServiceExitNotice, idx int, multi bool) {

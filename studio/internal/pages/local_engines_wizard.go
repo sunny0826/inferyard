@@ -62,12 +62,13 @@ func (s *viewState) localEngineWizardView(c *ui.Context) {
 			}
 		})
 		segmentedControl(c, tr(c, "engine.wizard.family_label"), &w.family, localEngineFamilyOptions).AlignSelf(ui.Start)
-		if w.detectError != nil {
+		collapseReveal(c, "wizard-detect-error", w.detectError != nil, t.Density.Tight, func() {
 			errorView(c, w.detectError)
-		} else if w.detectedLoaded && len(w.candidates) == 0 {
+		})
+		collapseReveal(c, "wizard-detect-empty", w.detectError == nil && w.detectedLoaded && len(w.candidates) == 0, t.Density.Tight, func() {
 			ui.Text(c, tr(c, "engine.wizard.detect_empty")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-		}
-		if len(w.candidates) > 0 {
+		})
+		collapseReveal(c, "wizard-detect-found", len(w.candidates) > 0, t.Density.Row, func() {
 			ui.Text(c, tr(c, "engine.wizard.detect_found")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 			ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 				for _, cand := range w.candidates {
@@ -84,56 +85,33 @@ func (s *viewState) localEngineWizardView(c *ui.Context) {
 					}
 				}
 			})
-		}
+		})
 		submitWizard := func() {
 			if !s.busy && wizardCanSubmit(w) {
 				s.initAndRegisterWizardEngine(w)
 			}
 		}
 		execLabel, execDesc := wizardExecutableLabels(w.family)
-		execField := s.pathFieldWithSubmit(c, execLabel, &w.executable, browseExecutable, submitWizard).
-			Error(s.browseError(browseExecutable.key, pathError(w.executable)))
-		if execDesc != "" {
-			execField.Description(execDesc)
-		}
-		if w.family == "lmstudio" {
-			s.pathFieldWithSubmit(c, tr(c, "engine.wizard.lmstudio_models_root"), &w.modelsRoot, browseModelsRootDir, submitWizard).
-				Error(s.browseError(browseModelsRootDir.key, pathError(w.modelsRoot)))
-		}
-		if w.family == "polystrata" {
+		validatedPathField(c, s, execLabel, execDesc, s.browseError(browseExecutable.key, pathError(w.executable)), &w.executable, browseExecutable, submitWizard)
+		collapseReveal(c, "wizard-lmstudio-models-root", w.family == "lmstudio", t.Density.Tight, func() {
+			validatedPathField(c, s, tr(c, "engine.wizard.lmstudio_models_root"), "", s.browseError(browseModelsRootDir.key, pathError(w.modelsRoot)), &w.modelsRoot, browseModelsRootDir, submitWizard)
+		})
+		collapseReveal(c, "wizard-polystrata-data-dir", w.family == "polystrata", t.Density.Tight, func() {
 			monoFieldWithSubmit(c, tr(c, "engine.wizard.polystrata_data_dir"), tr(c, "engine.wizard.polystrata_data_dir_desc"), "", pathError(w.dataDir), &w.dataDir, submitWizard)
-		}
+		})
 		monoFieldWithSubmit(c, tr(c, "engine.wizard.working_dir"), tr(c, "engine.wizard.working_dir_desc"), "", pathError(w.workingDir), &w.workingDir, submitWizard)
 		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 			if secondaryActionButton(c, tr(c, "engine.wizard.recheck"), s.actionBusy("install-recheck")).Disabled(s.busy).Clicked() {
 				s.changeInstallation("recheck", "")
 			}
 			ui.Box(c).Grow(1)
-			if wizardActionButton(c, tr(c, "engine.wizard.submit_visible"), tr(c, "engine.wizard.submit_accessible"), s.actionBusy("install-init")).Disabled(s.busy || !wizardCanSubmit(w)).Clicked() {
+			if busyHoldButton(c, components.ButtonPrimary, tr(c, "engine.wizard.submit_visible"), s.actionBusy("install-init")).
+				Label(tr(c, "engine.wizard.submit_accessible")).
+				Disabled(s.busy || !wizardCanSubmit(w)).Clicked() {
 				s.initAndRegisterWizardEngine(w)
 			}
 		})
 	})
-}
-
-func wizardActionButton(c *ui.Context, visibleLabel, accessibleLabel string, active bool) ui.Element {
-	t := tokens(c)
-	b := styleButtonSize(c, components.Button(c, "", components.ButtonPrimary), sizeMD).Label(accessibleLabel)
-	showSpinner := delayedVisible(c, b, "btn-spinner", active)
-	side := buttonIconNone
-	if showSpinner {
-		side = buttonIconLeading
-	}
-	applyButtonOpticalPadding(b, t, sizeMD, side)
-	b.Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight + 2).Children(func() {
-			if showSpinner {
-				components.Spinner(c, components.SpinnerRing).Size(14, 14).Label(trf(c, "engine.action.in_progress", "action", visibleLabel))
-			}
-			ui.Text(c, visibleLabel).SingleLine()
-		})
-	})
-	return b
 }
 
 func wizardExecutableLabels(family string) (string, string) {

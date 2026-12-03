@@ -2,6 +2,7 @@ package pages
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
@@ -153,8 +154,8 @@ func (s *viewState) discoveryBody(c *ui.Context, bindable bool) {
 		})
 	} else {
 		studioTooltipGroup(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row), func() {
-			slot := ui.Box(c).Grow(1).MinWidth(0)
-			if s.discoveryError == nil && !s.discovering {
+			slot := ui.Box(c).Grow(1).MinWidth(0).MinHeight(captionLineHeight(c))
+			if s.discoveryError == nil {
 				message := tr(c, "engine.discovery.not_loaded")
 				if s.discoveryLoaded {
 					message = tr(c, "engine.discovery.none_found")
@@ -163,7 +164,9 @@ func (s *viewState) discoveryBody(c *ui.Context, bindable bool) {
 					}
 				}
 				slot.Children(func() {
-					ui.Text(c, message).TextColor(t.Color.FgSecondary)
+					if !s.discovering {
+						ui.Text(c, message).TextColor(t.Color.FgSecondary)
+					}
 				})
 			}
 			refreshBtn()
@@ -174,7 +177,7 @@ func (s *viewState) discoveryBody(c *ui.Context, bindable bool) {
 func (s *viewState) compatibleEndpointView(c *ui.Context, service inferyard.DiscoveredService, endpoint inferyard.DiscoveredEndpoint, bindable bool) {
 	ui.Column(c.Key(fmt.Sprintf("service-%d-%s", service.PID, endpoint.URL))).Gap(tokens(c).Density.Row).Children(func() {
 		heading(c, displayName(service.ProcessName), 3)
-		ui.Text(c, fmt.Sprintf("PID %d · %s", service.PID, endpoint.URL))
+		ui.Text(c, fmt.Sprintf("PID %d · %s", service.PID, endpoint.URL)).FontFeatures("tnum")
 		if endpoint.Health == nil {
 			ui.Text(c, tr(c, "engine.discovery.health_missing"))
 		} else {
@@ -194,6 +197,103 @@ func (s *viewState) compatibleEndpointView(c *ui.Context, service inferyard.Disc
 		if bindable {
 			button(c, tr(c, "engine.discovery.bind")).Disabled(s.busy || s.discovering || !s.bindingPhase()).OnClick(func() {
 				s.bindDiscovered(service.PID, endpoint.URL)
+			})
+		}
+	})
+}
+
+func (s *viewState) discoveredServicesSection(c *ui.Context) {
+	t := tokens(c)
+	collapseReveal(c, "discovered-svc-err", s.discoveryError != nil, t.Density.Tight, func() {
+		errorView(c, s.discoveryError)
+	})
+	type discoveredEntry struct {
+		service  inferyard.DiscoveredService
+		endpoint inferyard.DiscoveredEndpoint
+	}
+	var entries []discoveredEntry
+	for _, service := range s.discovery.Services {
+		for _, endpoint := range service.Endpoints {
+			if endpoint.Models != nil && !s.managedEndpoint(service, endpoint) {
+				entries = append(entries, discoveredEntry{service: service, endpoint: endpoint})
+			}
+		}
+	}
+	collapseReveal(c, "discovered-svc-list", len(entries) > 0, t.Density.CardGap, func() {
+		list := ui.Column(c.Key("discovered-svc-items")).FillWidth().Gap(t.Density.CardGap)
+		items := beginStaggerList(c, list, t.Density.CardGap)
+		list.Children(func() {
+			for _, entry := range entries {
+				entry := entry
+				items.item(fmt.Sprintf("disc-item-%d-%s", entry.service.PID, entry.endpoint.URL), func() {
+					s.renderDiscoveredServiceCard(c, entry.service, entry.endpoint)
+				})
+			}
+		})
+		items.end()
+	})
+	collapseReveal(c, "discovered-svc-empty", len(entries) == 0 && s.discoveryError == nil, t.Density.Tight, func() {
+		ui.Box(c).FillWidth().MinHeight(captionLineHeight(c)).Children(func() {
+			if !s.discovering {
+				message := tr(c, "engine.discovery.not_loaded")
+				if s.discoveryLoaded {
+					message = tr(c, "engine.discovery.none_found")
+					if s.managedServiceActive() {
+						message = tr(c, "engine.discovery.none_other_found")
+					}
+				}
+				ui.Text(c, message).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+			}
+		})
+	})
+}
+
+func (s *viewState) renderDiscoveredServiceCard(c *ui.Context, service inferyard.DiscoveredService, endpoint inferyard.DiscoveredEndpoint) {
+	t := tokens(c)
+	name := displayName(service.ProcessName)
+	validURL, hasValidURL := validLoopbackURL(endpoint.URL)
+	cardEl, innerR := compactCard(c, ui.Column(c.Key(fmt.Sprintf("disc-svc-%d-%s", service.PID, endpoint.URL))).FillWidth().Gap(t.Density.Row), t.Density.Stack)
+	if s.serviceUsage.open && hasValidURL && normalizeOpenAIBaseURL(validURL) == s.serviceUsage.baseURL {
+		applyAccentBorderOverlay(cardEl, t.Color.Accent, t.Radius.LG)
+	}
+	cardEl.Children(func() {
+		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+			engineIconBox(c, name, 30, innerR)
+			ui.Column(c).Grow(1).MinWidth(0).Gap(t.Density.Hairline).Children(func() {
+				ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+					ui.Text(c, name).Bold().FontSize(t.Type.Section).SingleLine()
+					inlineBadge(c, tr(c, "services.discovered.external_badge"), stateNeutral, badgeOptions{Size: sizeSM})
+					inlineBadge(c, trf(c, "services.discovered.models_count", "count", len(endpoint.Models)), stateInfo, badgeOptions{Size: sizeSM})
+				})
+				ui.Text(c, fmt.Sprintf("PID %d · %s", service.PID, endpoint.URL)).
+					FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
+			})
+			studioTooltipGroup(c, ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Row), func() {
+				if hasValidURL {
+					if outlineIconButton(c, remixicon.Copy, tr(c, "services.discovered.copy_url")).Clicked() {
+						s.copyEngineEndpoint(c, validURL)
+					}
+					if outlineIconButton(c, remixicon.Code, tr(c, "services.discovered.usage")).Clicked() {
+						targetModel := name
+						if len(endpoint.Models) > 0 && strings.TrimSpace(endpoint.Models[0]) != "" {
+							targetModel = endpoint.Models[0]
+						}
+						s.openServiceUsageDrawer(validURL, targetModel, name)
+					}
+				}
+				if outlineIconButton(c, remixicon.Gauge, tr(c, "services.discovered.benchmark")).Disabled(s.probingReuse || s.busy).Clicked() {
+					s.startBenchmarkForDiscoveredService(service, endpoint)
+				}
+			})
+		})
+		collapseReveal(c, fmt.Sprintf("disc-ambig-%d-%s", service.PID, endpoint.URL), endpoint.AmbiguousListener, t.Density.Tight, func() {
+			warningBanner(c, tr(c, "engine.discovery.ambiguous_listener"))
+		})
+		if len(endpoint.Models) > 0 {
+			componentFold(c, trf(c, "engine.discovery.model_catalog_count", "count", fmt.Sprintf("%d", len(endpoint.Models))), func() {
+				for _, model := range endpoint.Models {
+					ui.Text(c, displayName(model)).FontSize(t.Type.Caption)
+				}
 			})
 		}
 	})

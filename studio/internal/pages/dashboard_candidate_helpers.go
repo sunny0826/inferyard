@@ -62,19 +62,21 @@ func (s *viewState) bundleSelection(c *ui.Context) {
 					Gap(t.Density.Row).Padding(t.Density.Stack).Radius(t.Radius.Control)
 				bg := t.Color.Sunken
 				border := t.Color.BorderSubtle
-				borderW := float32(1)
 				if checked {
 					bg = t.Color.Surface
 					if c.Theme().Dark {
 						bg = t.Color.Elevated
 					}
 					border = t.Color.Accent
-					borderW = 1.5
+					applyAccentBorderOverlay(tile, t.Color.Accent, t.Radius.Control)
 				} else if tile.Hovered() {
 					bg = t.Color.SurfaceHover
 					border = t.Color.BorderStrong
 				}
-				tile.Background(bg).Border(borderW, border)
+				tile.Background(bg)
+				if !checked {
+					tile.Border(1, border)
+				}
 				var cbChanged bool
 				tile.Children(func() {
 					cb := components.Checkbox(c, &checked, bundle.Bundle)
@@ -101,9 +103,29 @@ func (s *viewState) bundleSelection(c *ui.Context) {
 			}
 		})
 	})
-	if len(s.checkedBundles()) == 0 {
-		ui.Text(c, tr(c, "dashboard.candidate.select_bundle_required")).FontSize(t.Type.Caption).TextColor(stateColor(c, stateWarning))
+	ui.Box(c.Key("bundle-required-slot")).FillWidth().MinHeight(captionLineHeight(c)).Children(func() {
+		if len(s.checkedBundles()) == 0 {
+			ui.Text(c, tr(c, "dashboard.candidate.select_bundle_required")).FontSize(t.Type.Caption).TextColor(stateColor(c, stateWarning))
+		}
+	})
+}
+
+func bundleStatusBadgeMinWidth(c *ui.Context, bundle string) float32 {
+	t := tokens(c)
+	candidates := []string{
+		bundle + " · " + stateLabel("run_complete"),
+		bundle + " · " + stateLabel("run_incomplete"),
+		bundle + " · " + stateLabel("bound_missing"),
+		bundle + " · " + stateLabel("running"),
+		trf(c, "dashboard.bundle.failed_badge", "bundle", bundle),
 	}
+	var maxW float32
+	for _, sample := range candidates {
+		if w := tabularSampleWidth(c, sample, t.Type.Caption, 400); w > maxW {
+			maxW = w
+		}
+	}
+	return 6 + t.Density.Tight + maxW
 }
 
 func blockedPlan(b inferyard.BundleProgress) bool {

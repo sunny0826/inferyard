@@ -347,84 +347,83 @@ func (s *viewState) serviceMemoryBudgetBar(c *ui.Context, budget core.ServiceMem
 }
 
 func (s *viewState) serviceMemoryBreakdownBar(c *ui.Context, budget core.ServiceMemoryBudget, weightsGB, kvGB float64) {
-	if !budget.Known || budget.AvailableGB <= 0 {
-		return
-	}
 	t := tokens(c)
-	projected := budget.UsedGB + budget.EstimatedGB
-	ratio := projected / budget.AvailableGB
-	if ratio < 0 {
-		ratio = 0
-	}
-	if ratio > 1 {
-		ratio = 1
-	}
-	kvColor := t.Color.Success.Solid
-	statusKind := stateSuccess
-	statusLabel := trf(c, "services.params.memory.headroom", "free", fmt.Sprintf("%.1f", math.Max(0, budget.RemainingGB-budget.EstimatedGB)))
-	if !budget.Enough {
-		kvColor = t.Color.Danger.Solid
-		statusKind = stateDanger
-		statusLabel = tr(c, "services.params.memory.over_budget")
-	} else if ratio >= 0.85 {
-		kvColor = t.Color.Warning.Solid
-		statusKind = stateWarning
-		statusLabel = tr(c, "services.params.memory.tight")
-	}
-	outerR := t.Radius.Control
-	pad := t.Density.Row
-	ui.Column(c.Key("service-memory-budget-bar")).FillWidth().Gap(t.Density.Tight).
-		Padding(pad).Radius(outerR).
-		Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-			ui.Text(c, tr(c, "services.params.memory.title")).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
-			badge(c, statusLabel, statusKind, badgeOptions{Size: sizeSM})
-		})
-		ui.Row(c).FillWidth().Height(6).Radius(t.Radius.Full).Clip().Background(t.Color.BorderSubtle).Children(func() {
-			if budget.UsedGB > 0 {
-				usedPct := math.Min(100, (budget.UsedGB/budget.AvailableGB)*100)
-				ui.Box(c).WidthPercent(float32(usedPct)).Height(6).Background(t.Color.FgTertiary.Alpha(0.45))
-			}
-			if weightsGB > 0 || kvGB > 0 {
-				usedPct := math.Min(100, (budget.UsedGB/budget.AvailableGB)*100)
-				wPct := math.Min(100-usedPct, (weightsGB/budget.AvailableGB)*100)
-				kvPct := math.Min(100-usedPct-wPct, (kvGB/budget.AvailableGB)*100)
-				if wPct > 0 {
-					ui.Box(c).WidthPercent(float32(wPct)).Height(6).Background(t.Color.Accent)
-				}
-				if kvPct > 0 {
-					ui.Box(c).WidthPercent(float32(kvPct)).Height(6).Background(kvColor)
-				}
-			} else if ratio > 0 {
-				ui.Box(c).WidthPercent(float32(ratio * 100)).Height(6).Radius(t.Radius.Full).Background(kvColor)
-			}
-		})
-		summaryText := trf(c, "services.params.memory.summary",
-			"used", fmt.Sprintf("%.1f", budget.UsedGB),
-			"est", fmt.Sprintf("%.1f", budget.EstimatedGB),
-			"remaining", fmt.Sprintf("%.1f", budget.RemainingGB),
-			"available", fmt.Sprintf("%.1f", budget.AvailableGB),
-		)
-		if weightsGB > 0 || kvGB > 0 {
-			summaryText = trf(c, "services.params.memory.breakdown",
-				"weights", fmt.Sprintf("%.1f", weightsGB),
-				"kv", fmt.Sprintf("%.1f", kvGB),
-				"est", fmt.Sprintf("%.1f", budget.EstimatedGB),
-				"remaining", fmt.Sprintf("%.1f", budget.RemainingGB),
-			)
+	collapseReveal(c, "service-memory-budget-reveal", budget.Known && budget.AvailableGB > 0, t.Density.Tight, func() {
+		projected := budget.UsedGB + budget.EstimatedGB
+		ratio := projected / budget.AvailableGB
+		if ratio < 0 {
+			ratio = 0
 		}
-		ui.Text(c, summaryText).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
-	})
-	if !budget.Enough {
-		noticeBanner(c, noticeBannerOptions{
-			Kind: stateDanger,
-			Size: bannerCompact,
-			Message: trf(c, "services.params.memory.insufficient",
-				"remaining", fmt.Sprintf("%.1f", budget.RemainingGB),
+		if ratio > 1 {
+			ratio = 1
+		}
+		kvColor := t.Color.Success.Solid
+		statusKind := stateSuccess
+		statusLabel := trf(c, "services.params.memory.headroom", "free", fmt.Sprintf("%.1f", math.Max(0, budget.RemainingGB-budget.EstimatedGB)))
+		if !budget.Enough {
+			kvColor = t.Color.Danger.Solid
+			statusKind = stateDanger
+			statusLabel = tr(c, "services.params.memory.over_budget")
+		} else if ratio >= 0.85 {
+			kvColor = t.Color.Warning.Solid
+			statusKind = stateWarning
+			statusLabel = tr(c, "services.params.memory.tight")
+		}
+		outerR := t.Radius.Control
+		pad := t.Density.Row
+		ui.Column(c.Key("service-memory-budget-bar")).FillWidth().Gap(t.Density.Tight).
+			Padding(pad).Radius(outerR).
+			Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+				ui.Text(c, tr(c, "services.params.memory.title")).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
+				badge(c, statusLabel, statusKind, badgeOptions{Size: sizeSM})
+			})
+			ui.Row(c).FillWidth().Height(6).Radius(t.Radius.Full).Clip().Background(t.Color.BorderSubtle).Children(func() {
+				if budget.UsedGB > 0 {
+					usedPct := math.Min(100, (budget.UsedGB/budget.AvailableGB)*100)
+					ui.Box(c).WidthPercent(float32(usedPct)).Height(6).Background(t.Color.FgTertiary.Alpha(0.45))
+				}
+				if weightsGB > 0 || kvGB > 0 {
+					usedPct := math.Min(100, (budget.UsedGB/budget.AvailableGB)*100)
+					wPct := math.Min(100-usedPct, (weightsGB/budget.AvailableGB)*100)
+					kvPct := math.Min(100-usedPct-wPct, (kvGB/budget.AvailableGB)*100)
+					if wPct > 0 {
+						ui.Box(c).WidthPercent(float32(wPct)).Height(6).Background(t.Color.Accent)
+					}
+					if kvPct > 0 {
+						ui.Box(c).WidthPercent(float32(kvPct)).Height(6).Background(kvColor)
+					}
+				} else if ratio > 0 {
+					ui.Box(c).WidthPercent(float32(ratio * 100)).Height(6).Radius(t.Radius.Full).Background(kvColor)
+				}
+			})
+			summaryText := trf(c, "services.params.memory.summary",
+				"used", fmt.Sprintf("%.1f", budget.UsedGB),
 				"est", fmt.Sprintf("%.1f", budget.EstimatedGB),
-			),
+				"remaining", fmt.Sprintf("%.1f", budget.RemainingGB),
+				"available", fmt.Sprintf("%.1f", budget.AvailableGB),
+			)
+			if weightsGB > 0 || kvGB > 0 {
+				summaryText = trf(c, "services.params.memory.breakdown",
+					"weights", fmt.Sprintf("%.1f", weightsGB),
+					"kv", fmt.Sprintf("%.1f", kvGB),
+					"est", fmt.Sprintf("%.1f", budget.EstimatedGB),
+					"remaining", fmt.Sprintf("%.1f", budget.RemainingGB),
+				)
+			}
+			ui.Text(c, summaryText).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
 		})
-	}
+		collapseReveal(c, "service-memory-over-budget", !budget.Enough, t.Density.Tight, func() {
+			noticeBanner(c, noticeBannerOptions{
+				Kind: stateDanger,
+				Size: bannerCompact,
+				Message: trf(c, "services.params.memory.insufficient",
+					"remaining", fmt.Sprintf("%.1f", budget.RemainingGB),
+					"est", fmt.Sprintf("%.1f", budget.EstimatedGB),
+				),
+			})
+		})
+	})
 }
 
 func serviceMetricTile(c *ui.Context, radius float32, label, value, sub string, tabular bool) {

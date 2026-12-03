@@ -52,8 +52,8 @@ func (s *viewState) resumeDialog(c *ui.Context) {
 				heading(c, trf(c, "dashboard.resume.heading", "id", s.resumeSource.RunId), 2)
 				ui.Text(c, displayName(s.resumeSource.Path)).Selectable().TextColor(c.Theme().TextMuted)
 				endpointError, pidError := resumeErrors(s.endpoint, s.pid)
-				field(c, tr(c, "dashboard.resume.endpoint_label"), &s.endpoint).Description(tr(c, "dashboard.resume.endpoint_desc")).Error(endpointError)
-				field(c, tr(c, "dashboard.resume.pid_label"), &s.pid).Description(tr(c, "dashboard.resume.pid_desc")).Error(pidError)
+				monoField(c, tr(c, "dashboard.resume.endpoint_label"), tr(c, "dashboard.resume.endpoint_desc"), "", endpointError, &s.endpoint)
+				monoField(c, tr(c, "dashboard.resume.pid_label"), tr(c, "dashboard.resume.pid_desc"), "", pidError, &s.pid)
 				ui.Box(c).FillWidth().Height(1).Background(tokens(c).Color.BorderSubtle)
 				ui.Row(c).FillWidth().Justify(ui.End).Wrap().AlignItems(ui.Center).Gap(tokens(c).Density.CardGap).Children(func() {
 					if outlineButton(c, tr(c, "dashboard.resume.close_button")).Clicked() {

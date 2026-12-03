@@ -259,30 +259,34 @@ func (s *viewState) engineStatusPanel(c *ui.Context, runActive bool, close func(
 		}
 	}
 
-	ui.Column(c).FillWidth().Gap(t.Density.Stack).Children(func() {
+	isActive := state.State == "starting" || state.State == "running" || state.State == "stopping"
+	isIdle := !isActive && state.State != "orphaned"
+	ui.Column(c.Key("engine-status-panel")).FillWidth().Gap(t.Density.Stack).
+		Transition(sizeHeightTransition(c)).Children(func() {
 		engineCardHeader(c, headerOpts)
-		if len(rows) > 0 {
-			applyMaterial(c, ui.Column(c).FillWidth().Gap(t.Density.Row).Padding(t.Density.Stack), materialSunken).Children(func() {
+		collapseReveal(c, "engine-status-kv", len(rows) > 0, t.Density.Tight, func() {
+			applyMaterial(c, ui.Column(c.Key("engine-status-kv-box")).FillWidth().Gap(t.Density.Row).
+				Padding(t.Density.Stack).Transition(sizeHeightTransition(c)), materialSunken).Children(func() {
 				for _, row := range rows {
 					engineInfoKVRow(c, row.label, row.value, row.tabular)
 				}
 			})
-		}
-		s.engineEndpointBar(c, state)
-		if state.State == "starting" || state.State == "stopping" {
+		})
+		collapseReveal(c, "engine-status-endpoint", state.Endpoint != "", t.Density.Tight, func() {
+			s.engineEndpointBar(c, state)
+		})
+		collapseReveal(c, "engine-status-progress", state.State == "starting" || state.State == "stopping", t.Density.Tight, func() {
 			progressBar(c, -1, tr(c, "engine.status.transitioning"))
-		}
-		switch state.State {
-		case "starting", "running", "stopping":
-			if state.Origin == core.EngineOriginStandalone && state.LogPath != "" {
-				outlineIconButton(c, remixicon.FileText, tr(c, "engine.action.open_log")).OnClick(func() {
-					s.openEngineCardLog(state.LogPath)
-				})
-			}
-			if runActive {
-				ui.Text(c, tr(c, "engine.notice.stop_after_run")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).SingleLine()
-			}
-		case "orphaned":
+		})
+		collapseReveal(c, "engine-status-active-log", isActive && state.Origin == core.EngineOriginStandalone && state.LogPath != "", t.Density.Tight, func() {
+			outlineIconButton(c, remixicon.FileText, tr(c, "engine.action.open_log")).OnClick(func() {
+				s.openEngineCardLog(state.LogPath)
+			})
+		})
+		collapseReveal(c, "engine-status-run-active", isActive && runActive, t.Density.Tight, func() {
+			ui.Text(c, tr(c, "engine.notice.stop_after_run")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).SingleLine()
+		})
+		collapseReveal(c, "engine-status-orphaned", state.State == "orphaned", t.Density.Stack, func() {
 			noticeBanner(c, noticeBannerOptions{
 				Kind:    stateWarning,
 				Size:    bannerCompact,
@@ -292,21 +296,22 @@ func (s *viewState) engineStatusPanel(c *ui.Context, runActive bool, close func(
 				s.navigateTo("services", "")
 				close()
 			})
-		default:
+		})
+		collapseReveal(c, "engine-status-error", isIdle && state.Error != nil, t.Density.Tight, func() {
 			errorView(c, state.Error)
-			if state.State == "failed" && state.LogPath != "" {
-				outlineIconButton(c, remixicon.FileText, tr(c, "engine.action.open_log")).OnClick(func() {
-					s.openEngineCardLog(state.LogPath)
-				})
-			}
-			if s.managedEngineCandidate() == "" && state.Origin != core.EngineOriginStandalone {
-				ui.Text(c, tr(c, "engine.notice.need_candidate")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-				button(c, tr(c, "services.empty.go_benchmarks")).FillWidth().OnClick(func() {
-					s.openBenchmarksFlow()
-					close()
-				})
-			}
-		}
+		})
+		collapseReveal(c, "engine-status-failed-log", isIdle && state.State == "failed" && state.LogPath != "", t.Density.Tight, func() {
+			outlineIconButton(c, remixicon.FileText, tr(c, "engine.action.open_log")).OnClick(func() {
+				s.openEngineCardLog(state.LogPath)
+			})
+		})
+		collapseReveal(c, "engine-status-need-candidate", isIdle && s.managedEngineCandidate() == "" && state.Origin != core.EngineOriginStandalone, t.Density.Row, func() {
+			ui.Text(c, tr(c, "engine.notice.need_candidate")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+			button(c, tr(c, "services.empty.go_benchmarks")).FillWidth().OnClick(func() {
+				s.openBenchmarksFlow()
+				close()
+			})
+		})
 	})
 }
 
@@ -345,8 +350,8 @@ func engineCardHeader(c *ui.Context, opts engineHeaderOptions) {
 func engineStatusBadge(c *ui.Context, text string, kind stateKind) {
 	t := tokens(c)
 	scale := stateScale(c, kind)
-	pill := ui.Row(c).AlignItems(ui.Center).Justify(ui.Center).Gap(t.Density.Tight+2).
-		Padding(3, 9).Radius(t.Radius.Full).Background(scale.SubtleBg).Label(text)
+	pill := ui.Row(c).MinWidth(86).MinHeight(t.Control.SM).AlignItems(ui.Center).Justify(ui.Center).Gap(t.Density.Tight+2).
+		Padding(0, 9).Radius(t.Radius.Full).Background(scale.SubtleBg).Label(text)
 	if c.Preferences().HighContrast {
 		pill.Border(1, scale.Border)
 	} else {

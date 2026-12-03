@@ -47,13 +47,13 @@ func (s *viewState) serviceParamsDrawer(c *ui.Context) {
 
 				modelAsset, foundModel := s.findModelAsset(st.model)
 				hasModel := foundModel && modelAsset.Available
-				if st.mode != serviceParamsModeNew && st.model != "" && !hasModel {
+				collapseReveal(c, "service-params-model-missing", st.mode != serviceParamsModeNew && st.model != "" && !hasModel, t.Density.Tight, func() {
 					noticeBanner(c, noticeBannerOptions{
 						Kind:    stateWarning,
 						Size:    bannerCompact,
 						Message: tr(c, "services.params.model_missing"),
 					})
-				}
+				})
 
 				if key := st.engine + "\x00" + st.model; st.engine != "" && st.model != "" && key != st.lastLookupKey {
 					s.applyPresetForSelection(st.model, st.engine)
@@ -62,22 +62,18 @@ func (s *viewState) serviceParamsDrawer(c *ui.Context) {
 				var validationErr string
 				req, validationErr = s.parseServiceParamsRequest(modelAsset, hasModel)
 
-				if hasModel && st.engine != "" {
+				collapseReveal(c, "service-params-preset-bar", hasModel && st.engine != "", t.Density.Tight, func() {
 					s.renderServiceParamsPresetBar(c, req, validationErr == "")
-				}
+				})
 
 				prevTier := st.tier
 				tierVal := st.tier
+				isCustom := st.tier == serviceParamsTierCustom
 				tierOpts := []components.NativeSelectOption[string]{
 					{Value: serviceParamsTierBalanced, Label: tr(c, "services.params.tier.balanced")},
 					{Value: serviceParamsTierMemory, Label: tr(c, "services.params.tier.memory")},
 					{Value: serviceParamsTierThroughput, Label: tr(c, "services.params.tier.throughput")},
-				}
-				if st.tier == serviceParamsTierCustom {
-					tierOpts = append(tierOpts, components.NativeSelectOption[string]{
-						Value: serviceParamsTierCustom,
-						Label: tr(c, "services.params.tier.custom"),
-					})
+					{Value: serviceParamsTierCustom, Label: tr(c, "services.params.tier.custom"), Disabled: !isCustom},
 				}
 				segmentedField(c, tr(c, "services.params.tier.label"), "", &tierVal, tierOpts)
 				if tierVal != prevTier && tierVal != serviceParamsTierCustom {
@@ -104,19 +100,19 @@ func (s *viewState) serviceParamsDrawer(c *ui.Context) {
 						Placeholder(tr(c, "services.params.port_placeholder")).
 						Description(tr(c, "services.params.port_desc"))
 				})
-				if st.contextPreset == standaloneCustomContext {
+				collapseReveal(c, "service-params-custom-ctx", st.contextPreset == standaloneCustomContext, t.Density.Tight, func() {
 					field(c, tr(c, "models.serve.drawer.context_custom_label"), &st.customContext)
-				}
+				})
 
 				ui.Column(c).FillWidth().Gap(t.Density.Tight).Children(func() {
 					labeledSwitchRow(c, tr(c, "services.params.lan_label"), tr(c, "services.params.lan_desc"), tr(c, "services.params.lan_switch_label"), &st.lanAccess)
-					if st.lanAccess {
+					collapseReveal(c, "service-params-lan-warn", st.lanAccess, t.Density.Tight, func() {
 						noticeBanner(c, noticeBannerOptions{
 							Kind:    stateWarning,
 							Size:    bannerCompact,
 							Message: tr(c, "services.params.lan_warning"),
 						})
-					}
+					})
 				})
 
 				req, validationErr = s.parseServiceParamsRequest(modelAsset, hasModel)
@@ -125,18 +121,20 @@ func (s *viewState) serviceParamsDrawer(c *ui.Context) {
 					budgetCtx = 8192
 				}
 				budget, weightsGB, kvGB := s.estimateLocalMemoryBudgetWithFactor(st.model, st.engine, budgetCtx, req.GPULayers, s.serviceParamsKVFactor())
-				if hasModel {
-					s.serviceMemoryBreakdownBar(c, budget, weightsGB, kvGB)
+				displayBudget := budget
+				if !hasModel {
+					displayBudget.Known = false
 				}
+				s.serviceMemoryBreakdownBar(c, displayBudget, weightsGB, kvGB)
 
 				s.renderServiceEngineTuningSection(c)
 				req, validationErr = s.parseServiceParamsRequest(modelAsset, hasModel)
 
 				componentFoldKeyed(c, "service-params-advanced", tr(c, "services.params.advanced_fold"), func() {
 					ui.Column(c).FillWidth().Gap(t.Density.CardGap).Children(func() {
-						if s.engineSupportsLlamaFlags(st.engine) {
+						collapseReveal(c, "service-params-threads", s.engineSupportsLlamaFlags(st.engine), t.Density.Tight, func() {
 							field(c, tr(c, "services.params.threads_label"), &st.threadsText).Description(tr(c, "services.params.threads_desc"))
-						}
+						})
 						field(c, tr(c, "services.params.extra_args_label"), &st.extraArgsText).
 							Placeholder("--temp 0.6").
 							Description(tr(c, "services.params.extra_args_desc"))
@@ -146,26 +144,27 @@ func (s *viewState) serviceParamsDrawer(c *ui.Context) {
 				req, validationErr = s.parseServiceParamsRequest(modelAsset, hasModel)
 				s.renderServiceCommandPreviewBox(c, modelAsset, hasModel, req)
 
-				if conflicts := s.detectServiceExtraArgsConflicts(st.extraArgsText); len(conflicts) > 0 {
+				conflicts := s.detectServiceExtraArgsConflicts(st.extraArgsText)
+				collapseReveal(c, "service-params-conflicts", len(conflicts) > 0, t.Density.Tight, func() {
 					noticeBanner(c, noticeBannerOptions{
 						Kind:    stateWarning,
 						Size:    bannerCompact,
 						Message: trf(c, "services.params.conflict_warning", "fields", strings.Join(conflicts, " / ")),
 					})
-				}
-				if validationErr != "" {
+				})
+				collapseReveal(c, "service-params-validation", validationErr != "", t.Density.Tight, func() {
 					noticeBanner(c, noticeBannerOptions{Kind: stateWarning, Size: bannerCompact, Message: validationErr})
-				}
+				})
 				memErr := ""
 				if hasModel && !budget.Known {
 					memErr = s.standaloneMemoryShortfall(modelAsset)
-					if memErr != "" {
-						noticeBanner(c, noticeBannerOptions{Kind: stateWarning, Size: bannerCompact, Message: memErr})
-					}
 				}
-				if st.saveError != "" {
+				collapseReveal(c, "service-params-mem-err", memErr != "", t.Density.Tight, func() {
+					noticeBanner(c, noticeBannerOptions{Kind: stateWarning, Size: bannerCompact, Message: memErr})
+				})
+				collapseReveal(c, "service-params-save-err", st.saveError != "", t.Density.Tight, func() {
 					noticeBanner(c, noticeBannerOptions{Kind: stateDanger, Size: bannerCompact, Message: st.saveError})
-				}
+				})
 
 				memEnough := !budget.Known || budget.Enough
 				engAsset, hasEng := s.findEngineAsset(st.engine)
@@ -205,9 +204,14 @@ func (s *viewState) renderServiceParamsCascade(c *ui.Context, engineOpts []compo
 	family := s.serviceParamsEngineFamily(st.engine)
 	formatHint := tr(c, serviceParamsFormatKeyForFamily(family))
 
-	ui.Column(c.Key("service-params-cascade")).FillWidth().
+	cascade := ui.Column(c.Key("service-params-cascade")).FillWidth().
 		Padding(pad).Radius(outerR).Gap(t.Density.Row).
-		Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).Children(func() {
+		Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).
+		Transition(sizeHeightTransition(c))
+	if st.mode != serviceParamsModeRunning {
+		cascade.MinHeight(140)
+	}
+	cascade.Children(func() {
 		if st.mode == serviceParamsModeRunning {
 			keyValueRow(c, tr(c, "services.params.engine_label"), st.engine, false)
 			keyValueRow(c, tr(c, "services.params.model_label"), st.model, false)
@@ -218,7 +222,7 @@ func (s *viewState) renderServiceParamsCascade(c *ui.Context, engineOpts []compo
 		if len(engineOpts) == 0 {
 			st.engine = ""
 			if !s.remoteView() && s.checks.Checking > 0 {
-				ui.Text(c, trf(c, "dashboard.candidate.verifying_engines", "count", s.checks.Checking)).TextColor(c.Theme().TextMuted)
+				ui.Text(c, trf(c, "dashboard.candidate.verifying_engines", "count", s.checks.Checking)).FontFeatures("tnum").TextColor(c.Theme().TextMuted)
 			} else if s.remoteView() || !s.engineVerifyPending {
 				noticeBanner(c, noticeBannerOptions{
 					Kind:    stateWarning,
@@ -342,7 +346,7 @@ func (s *viewState) renderServiceParamsPresetBar(c *ui.Context, req core.Standal
 				}
 			})
 		})
-		if st.savingNamedPreset {
+		collapseReveal(c, "service-params-save-named", st.savingNamedPreset, t.Density.Tight, func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 				box := studioTextBox(c, &st.namedPresetDraft).Grow(1).MinWidth(0).
 					Label(tr(c, "services.params.preset.name_label")).
@@ -362,6 +366,6 @@ func (s *viewState) renderServiceParamsPresetBar(c *ui.Context, req core.Standal
 					saveNamed()
 				}
 			})
-		}
+		})
 	})
 }

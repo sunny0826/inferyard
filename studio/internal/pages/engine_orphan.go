@@ -23,7 +23,7 @@ func (s *viewState) stopOrphanButton(c *ui.Context) {
 			return l10n.TR("engine.orphan.stop_requested"), e
 		})
 	}
-	if orphanRecordRecoverable(s.engineState) {
+	collapseReveal(c, "engine-orphan-discard", orphanRecordRecoverable(s.engineState), tokens(c).Density.Tight, func() {
 		if s.destructiveDialog(c, destructiveOption{
 			kind: destructiveDiscardOrphan, label: tr(c, "engine.orphan.discard"), confirmLabel: tr(c, "engine.orphan.discard_confirm"),
 			prompt:   tr(c, "engine.orphan.discard_prompt"),
@@ -37,7 +37,7 @@ func (s *viewState) stopOrphanButton(c *ui.Context) {
 				return l10n.TR("engine.orphan.discarded"), e
 			})
 		}
-	}
+	})
 }
 
 func orphanRecordRecoverable(state core.EngineState) bool {

@@ -251,23 +251,24 @@ func (s *viewState) guideWorkAs(action string, fn func() (string, *core.ApiError
 }
 
 func (s *viewState) feedback(c *ui.Context) {
-	if s.failure != nil {
-		if s.failurePage != "" && s.failurePage != s.selected {
-			s.failure = nil
-			s.failurePage = ""
-		} else if !s.stepOwnsError(s.failure) {
-			errorRecoveryBanner(c, s.failure, func() {
-				if s.failure.Code == "workspace_artifact_unreadable" {
-					s.cleanWorkspaceArtifactsButton(c)
-				}
-				if outlineIconButton(c, remixicon.X, tr(c, "dashboard.feedback.close")).Clicked() {
-					s.failure = nil
-					s.failurePage = ""
-				}
-			})
-		}
+	t := tokens(c)
+	if s.failure != nil && s.failurePage != "" && s.failurePage != s.selected {
+		s.failure = nil
+		s.failurePage = ""
 	}
-	if s.failure == nil && s.refreshFailure != "" {
+	showFailure := s.failure != nil && !s.stepOwnsError(s.failure)
+	collapseReveal(c, "feedback-failure-banner", showFailure, t.Density.Tight, func() {
+		errorRecoveryBanner(c, s.failure, func() {
+			if s.failure.Code == "workspace_artifact_unreadable" {
+				s.cleanWorkspaceArtifactsButton(c)
+			}
+			if outlineIconButton(c, remixicon.X, tr(c, "dashboard.feedback.close")).Clicked() {
+				s.failure = nil
+				s.failurePage = ""
+			}
+		})
+	})
+	collapseReveal(c, "feedback-refresh-failure", s.failure == nil && s.refreshFailure != "", t.Density.Tight, func() {
 		noticeBanner(c, noticeBannerOptions{
 			Kind:    stateDanger,
 			Size:    bannerCompact,
@@ -283,7 +284,7 @@ func (s *viewState) feedback(c *ui.Context) {
 				}
 			},
 		})
-	}
+	})
 	s.cliUpgradeBanner(c)
 }
 
@@ -332,38 +333,37 @@ func (s *viewState) cliUpgradeErrorMessage(c *ui.Context, e *core.ApiError) stri
 }
 
 func (s *viewState) cliUpgradeBanner(c *ui.Context) {
-	if s.cliUpgradeErrorVisible() {
+	t := tokens(c)
+	showErr := s.cliUpgradeErrorVisible()
+	collapseReveal(c, "cli-upgrade-error-banner", showErr, t.Density.Tight, func() {
 		headline := s.cliUpgradeErrorMessage(c, s.cliUpgrade.Error)
-		ui.Column(c.Key("cli-upgrade-error-banner")).FillWidth().Children(func() {
-			errorRecoveryBannerWithHeadline(c, "", headline, s.cliUpgrade.Error, func() {
-				upgrading := s.actionBusy("upgrade-cli") || s.cliAutoUpgradeActive()
-				if primaryActionButton(c, tr(c, "dashboard.feedback.retry"), upgrading).Disabled(s.busy || upgrading).Clicked() {
-					s.upgradeCLI()
+		errorRecoveryBannerWithHeadline(c, "", headline, s.cliUpgrade.Error, func() {
+			upgrading := s.actionBusy("upgrade-cli") || s.cliAutoUpgradeActive()
+			if primaryActionButton(c, tr(c, "dashboard.feedback.retry"), upgrading).Disabled(s.busy || upgrading).Clicked() {
+				s.upgradeCLI()
+			}
+			if s.selected != "settings" {
+				if button(c, tr(c, "onboarding.setup.open_settings")).Disabled(s.busy).Clicked() {
+					s.openGeneralSettings()
 				}
-				if s.selected != "settings" {
-					if button(c, tr(c, "onboarding.setup.open_settings")).Disabled(s.busy).Clicked() {
-						s.openGeneralSettings()
-					}
+			}
+			if ghostButton(c, tr(c, "dashboard.feedback.close")).Clicked() {
+				if s.cliUpgrade.Seq != 0 {
+					s.cliUpgradeDismissedSeq = s.cliUpgrade.Seq
+				} else {
+					s.cliUpgradeDismissedSeq = 1
 				}
-				if ghostButton(c, tr(c, "dashboard.feedback.close")).Clicked() {
-					if s.cliUpgrade.Seq != 0 {
-						s.cliUpgradeDismissedSeq = s.cliUpgrade.Seq
-					} else {
-						s.cliUpgradeDismissedSeq = 1
-					}
-				}
-			})
+			}
 		})
-		return
-	}
+	})
 	bound := s.service != nil && s.service.BoundPaths() != nil
 	curPage := canonicalPageID(s.selected)
-	if !bound || !s.loaded || s.ready.CLI.Status != "outdated" || (curPage == "benchmarks" && s.detailID == "") || curPage == "services" {
-		return
-	}
-	noticeBanner(c, noticeBannerOptions{
-		Kind:    stateWarning,
-		Size:    bannerCompact,
-		Message: cliOutdatedSummary(s.ready.CLI.Version),
+	showOutdated := !showErr && bound && s.loaded && s.ready.CLI.Status == "outdated" && !((curPage == "benchmarks" && s.detailID == "") || curPage == "services")
+	collapseReveal(c, "cli-outdated-banner", showOutdated, t.Density.Tight, func() {
+		noticeBanner(c, noticeBannerOptions{
+			Kind:    stateWarning,
+			Size:    bannerCompact,
+			Message: cliOutdatedSummary(s.ready.CLI.Version),
+		})
 	})
 }

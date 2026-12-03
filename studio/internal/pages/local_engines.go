@@ -267,7 +267,7 @@ func (s *viewState) localServicePicker(c *ui.Context, pidLabel, endpointLabel st
 		}
 		refreshIconButton(c, tr(c, "engine.discovery.refresh"), s.discovering).Disabled(s.discovering).OnClick(s.refreshDiscovery)
 	})
-	if len(choices) > 0 {
+	collapseReveal(c, "local-service-choices", len(choices) > 0, t.Density.Row, func() {
 		ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 			for _, choice := range choices {
 				label := trf(c, "engine.local.service_choice", "pid", strconv.FormatInt(choice.pid, 10), "endpoint", choice.endpoint, "count", choice.models)
@@ -277,7 +277,7 @@ func (s *viewState) localServicePicker(c *ui.Context, pidLabel, endpointLabel st
 				outlineButton(c, label).OnClick(func() { s.useDiscoveredService(choice) })
 			}
 		})
-	}
+	})
 	cols := 2
 	if compactLayout(c) {
 		cols = 1
@@ -289,49 +289,56 @@ func (s *viewState) localServicePicker(c *ui.Context, pidLabel, endpointLabel st
 }
 
 func (s *viewState) localSelectionView(c *ui.Context) {
+	t := tokens(c)
 	s.benchmarkReasoningView(c)
-	if e := s.localEngine(); e != nil && e.Family == "lmstudio" {
+	e := s.localEngine()
+	collapseReveal(c, "local-lmstudio-picker", e != nil && e.Family == "lmstudio", t.Density.Row, func() {
 		ui.Text(c, tr(c, "engine.local.lmstudio_prompt"))
 		s.localServicePicker(c, tr(c, "engine.local.lmstudio_pid"), tr(c, "engine.local.lmstudio_endpoint"))
-	}
-	if reason := s.localSelectionError(); reason != "" {
+	})
+	reason := s.localSelectionError()
+	collapseReveal(c, "local-selection-error", reason != "", t.Density.Tight, func() {
 		noticeBanner(c, noticeBannerOptions{Kind: stateWarning, Size: bannerCompact, Message: reason})
-	}
+	})
 }
 
 func (s *viewState) localEngineRegistrationView(c *ui.Context) {
+	t := tokens(c)
 	s.localEngineWizardView(c)
 	componentFold(c, tr(c, "engine.local.import_fold"), func() {
 		componentFold(c, tr(c, "engine.local.schema_fold"), func() {
 			ui.Text(c, tr(c, "engine.local.schema_desc"))
 		})
-		s.pathField(c, tr(c, "engine.local.json_path_label"), &s.installationPath, browseInstallation).
-			Error(s.browseError(browseInstallation.key, pathError(s.installationPath)))
-		ui.Row(c).FillWidth().Justify(ui.End).Wrap().AlignItems(ui.Center).Gap(tokens(c).Density.Row).Children(func() {
+		validatedPathField(c, s, tr(c, "engine.local.json_path_label"), "", s.browseError(browseInstallation.key, pathError(s.installationPath)), &s.installationPath, browseInstallation, nil)
+		ui.Row(c).FillWidth().Justify(ui.End).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 			if primaryActionButton(c, tr(c, "engine.local.import_register"), s.actionBusy("install-register")).Disabled(s.busy || s.installationPath == "" || pathError(s.installationPath) != "").Clicked() {
 				s.changeInstallation("register", s.installationPath)
 			}
 		})
 	})
-	if len(s.settings.Settings.EngineInstallations) > 0 {
-		t := tokens(c)
-		applyMaterial(c, ui.Column(c).FillWidth().BorderWidth(1).BorderColor(t.Color.BorderSubtle).Padding(t.Density.Tight).Gap(t.Density.Tight), materialSunken).Children(func() {
+	collapseReveal(c, "engine-installations-list", len(s.settings.Settings.EngineInstallations) > 0, t.Density.Tight, func() {
+		list := applyMaterial(c, ui.Column(c.Key("engine-installations-box")).FillWidth().BorderWidth(1).BorderColor(t.Color.BorderSubtle).Padding(t.Density.Tight).Gap(t.Density.Tight), materialSunken)
+		items := beginStaggerList(c, list, t.Density.Tight)
+		list.Children(func() {
 			for i, path := range s.settings.Settings.EngineInstallations {
-				path := path
-				if i > 0 {
-					ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
-				}
-				ui.Row(c.Key(path)).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Padding(t.Density.Tight).Children(func() {
-					components.Icon(c, remixicon.FileText).Size(15, 15).TextColor(t.Color.FgSecondary).Shrink(0)
-					pathText := ui.Text(c, path).Grow(1).MinWidth(0).SingleLine().TruncateMiddle().Selectable()
-					studioTooltipIfTruncated(c, pathText, path, path, c.Theme().FontSize, false)
-					if outlineIconButton(c, remixicon.Unlink, tr(c, "engine.local.remove_registration")).AlignSelf(ui.Center).Shrink(0).Disabled(s.busy).Clicked() {
-						s.removeInstallationWithUndo(path)
+				i, path := i, path
+				items.item("inst-"+path, func() {
+					if i > 0 {
+						ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
 					}
+					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Padding(t.Density.Tight).Children(func() {
+						components.Icon(c, remixicon.FileText).Size(15, 15).TextColor(t.Color.FgSecondary).Shrink(0)
+						pathText := ui.Text(c, path).Grow(1).MinWidth(0).SingleLine().TruncateMiddle().Selectable()
+						studioTooltipIfTruncated(c, pathText, path, path, c.Theme().FontSize, false)
+						if outlineIconButton(c, remixicon.Unlink, tr(c, "engine.local.remove_registration")).AlignSelf(ui.Center).Shrink(0).Disabled(s.busy).Clicked() {
+							s.removeInstallationWithUndo(path)
+						}
+					})
 				})
 			}
 		})
-	}
+		items.end()
+	})
 }
 
 func (s *viewState) removeInstallationWithUndo(path string) {
@@ -396,10 +403,11 @@ func (s *viewState) awaitingLocalServiceView(c *ui.Context) {
 			s.localBindingTask, s.localPID, s.handoffFailure = task.TaskId, "", nil
 		}
 		card(c, tr(c, "engine.local.handoff.title"), func() {
+			t := tokens(c)
 			ui.Text(c, trf(c, "engine.local.handoff.prompt", "bundle", emptyText(task.Bundle)))
-			if s.handoffFailure != nil {
+			collapseReveal(c, "handoff-failure-"+task.TaskId, s.handoffFailure != nil, t.Density.Tight, func() {
 				failureView(c, tr(c, "engine.local.handoff.failed_title"), s.handoffFailure, tr(c, "engine.local.handoff.retry_hint"))
-			}
+			})
 			s.localServicePicker(c, tr(c, "engine.local.handoff.new_pid"), tr(c, "engine.local.handoff.endpoint"))
 			pid, err := strconv.ParseInt(s.localPID, 10, 64)
 			if err != nil {
@@ -407,12 +415,15 @@ func (s *viewState) awaitingLocalServiceView(c *ui.Context) {
 			}
 			reused := pid > 0 && s.localPIDUsed(pid)
 			reason := s.handoffDisabledReason(c, pid, reused)
-			if reused {
-				noticeBanner(c, noticeBannerOptions{Kind: stateWarning, Size: bannerCompact, Message: reason})
-			} else if reason != "" {
-				ui.Text(c, reason).FontSize(tokens(c).Type.Caption).TextColor(tokens(c).Color.FgSecondary)
-			}
-			ui.Box(c).FillWidth().Height(1).Background(tokens(c).Color.BorderSubtle)
+			ui.Column(c.Key("handoff-status-"+task.TaskId)).FillWidth().MinHeight(38).
+				Justify(ui.Center).Transition(sizeHeightTransition(c)).Children(func() {
+				if reused {
+					noticeBanner(c, noticeBannerOptions{Kind: stateWarning, Size: bannerCompact, Message: reason})
+				} else if reason != "" {
+					ui.Text(c, reason).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+				}
+			})
+			ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
 			ui.Row(c).FillWidth().Justify(ui.End).AlignItems(ui.Center).Children(func() {
 				withDisabledTooltip(c, reason, func() ui.Element {
 					return primaryButton(c, tr(c, "engine.local.handoff.connect_continue")).Disabled(reason != "").OnClick(func() {
