@@ -70,30 +70,39 @@ func (s *viewState) sweepResultView(c *ui.Context) {
 		return
 	}
 
-	if r.continueConfirmID == rec.ID && r.continuingID != rec.ID && len(r.continueConfirmServices) > 0 {
-		noticeBanner(c, noticeBannerOptions{
-			Kind:    stateWarning,
-			Size:    bannerCompact,
-			Message: trf(c, "sweep.confirm.services", "services", strings.Join(r.continueConfirmServices, ", ")),
-			Actions: func() {
-				if outlineButton(c, tr(c, "common.cancel")).Clicked() {
-					r.continueConfirmID = ""
-					r.continueConfirmServices = nil
-				}
-				if primaryButton(c, tr(c, "sweep.confirm.stop_and_continue")).Disabled(s.busy || s.activeSweepID() != "" || s.sweepContinueBlocked(rec)).Clicked() {
-					s.continueSweep(rec.ID, true)
-				}
-			},
+	showContinueConfirm := r.continueConfirmID == rec.ID && r.continuingID != rec.ID && len(r.continueConfirmServices) > 0
+	hasRecommend := rec.Recommendation != nil
+	if hasRecommend && rec.Recommendation.Index != nil {
+		_, hasRecommend = rec.ItemByIndex(*rec.Recommendation.Index)
+	}
+	ui.Column(c.Key("sweep-result-" + rec.ID)).FillWidth().MinWidth(0).Gap(t.Density.Section).Children(func() {
+		collapseReveal(c, "sweep-continue-confirm-"+rec.ID, showContinueConfirm, 0, func() {
+			noticeBanner(c, noticeBannerOptions{
+				Kind:    stateWarning,
+				Size:    bannerCompact,
+				Message: trf(c, "sweep.confirm.services", "services", strings.Join(r.continueConfirmServices, ", ")),
+				Actions: func() {
+					if outlineButton(c, tr(c, "common.cancel")).Clicked() {
+						r.continueConfirmID = ""
+						r.continueConfirmServices = nil
+					}
+					if primaryButton(c, tr(c, "sweep.confirm.stop_and_continue")).Disabled(s.busy || s.activeSweepID() != "" || s.sweepContinueBlocked(rec)).Clicked() {
+						s.continueSweep(rec.ID, true)
+					}
+				},
+			})
 		})
-	}
 
-	s.renderSweepSummaryCard(c, rec)
-	s.renderSweepRecommendation(c, rec)
-	if rec.IsCombo() {
-		s.renderSweepComboTables(c, rec)
-		return
-	}
-	s.renderSweepItemsTable(c, rec)
+		s.renderSweepSummaryCard(c, rec)
+		collapseReveal(c, "sweep-recommend-"+rec.ID, hasRecommend, 0, func() {
+			s.renderSweepRecommendation(c, rec)
+		})
+		if rec.IsCombo() {
+			s.renderSweepComboTables(c, rec)
+			return
+		}
+		s.renderSweepItemsTable(c, rec)
+	})
 }
 
 func (s *viewState) renderSweepSummaryCard(c *ui.Context, rec core.SweepRecord) {
@@ -153,7 +162,7 @@ func (s *viewState) renderSweepSummaryCard(c *ui.Context, rec core.SweepRecord) 
 			sweepKPITile(c, tr(c, "sweep.kpi.elapsed"), sweepElapsedTextFor(contextLocale(c), rec, time.Now), sweepStateLabelFor(c, rec.State))
 		})
 
-		if rec.State == core.SweepStateRunning && total > 0 {
+		collapseReveal(c, "sweep-summary-progress-"+rec.ID, rec.State == core.SweepStateRunning && total > 0, 0, func() {
 			pct := finished * 100 / total
 			progLabel := trf(c, "sweep.result.progress", "finished", finished, "total", total, "remaining", active)
 			ui.Column(c).FillWidth().Gap(t.Density.Tight).Children(func() {
@@ -163,7 +172,7 @@ func (s *viewState) renderSweepSummaryCard(c *ui.Context, rec core.SweepRecord) 
 				})
 				progressBar(c, float64(finished)/float64(total), progLabel)
 			})
-		}
+		})
 	})
 }
 
@@ -206,10 +215,7 @@ func sweepMetricColumnsFor(c *ui.Context, rec core.SweepRecord) []ui.TableColumn
 	loc := contextLocale(c)
 	metric := core.SweepDisplayMetric(rec)
 	statusW, statusMin := float32(12.2), float32(9.6)
-	speedW, speedMin := float32(9.6), float32(8.0)
-	if metric != core.SweepSpeedDecode {
-		speedW, speedMin = 10.8, 8.8
-	}
+	speedW, speedMin := float32(10.8), float32(8.8)
 	passW, passMin := float32(10.0), float32(8.6)
 	memW, memMin := float32(8.4), float32(7.0)
 	if c != nil && compactLayout(c) {

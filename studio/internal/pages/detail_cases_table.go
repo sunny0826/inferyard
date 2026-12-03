@@ -40,8 +40,8 @@ func (s *viewState) detailCasesTable(c *ui.Context, p *core.RunProgress) {
 	totalCases := len(p.Cases)
 	pages := max(1, (totalCases+detailCasePageSize-1)/detailCasePageSize)
 	s.casesTablePage = min(max(0, s.casesTablePage), pages-1)
-	if pages > 1 {
-		studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(tok.Density.Row), func() {
+	collapseReveal(c, "detail-cases-pagination", pages > 1, 0, func() {
+		studioTooltipGroup(c, ui.Row(c).FillWidth().MinHeight(tok.Control.MD).Wrap().AlignItems(ui.Center).Gap(tok.Density.Row), func() {
 			ui.Text(c, trf(c, "detail.table.page_status", "page", s.casesTablePage+1, "totalPages", pages, "count", totalCases)).
 				FontSize(tok.Type.Caption).FontFeatures("tnum").TextColor(tok.Color.FgSecondary)
 			ui.Box(c).Grow(1)
@@ -52,7 +52,7 @@ func (s *viewState) detailCasesTable(c *ui.Context, p *core.RunProgress) {
 				s.casesTablePage++
 			}
 		})
-	}
+	})
 	start := s.casesTablePage * detailCasePageSize
 	visibleCases := p.Cases[start:min(start+detailCasePageSize, totalCases)]
 	columns := []ui.TableColumn{
@@ -66,7 +66,8 @@ func (s *viewState) detailCasesTable(c *ui.Context, p *core.RunProgress) {
 	selectableTable(&s.casesTable, func(i int) any { return visibleCases[i].CaseId }, func(i int) string { return visibleCases[i].CaseId })
 	tableLabel := tr(c, "detail.cases_table_label")
 	loc := contextLocale(c)
-	applyMaterial(c, ui.Box(c).FillWidth().MinWidth(0).Clip(), materialInset).Children(func() {
+	rowCellMinH := max(float32(36)-c.Theme().Space(3), captionLineHeight(c)+tok.Density.Tight*2+2)
+	applyMaterial(c, ui.Box(c.Key("detail-cases-inset")).FillWidth().MinWidth(0).Clip().Transition(sizeHeightTransition(c)), materialInset).Children(func() {
 		tbl := pageTable(c, &s.casesTable, tableLabel, columns, len(visibleCases), func(row, col int) {
 			item := visibleCases[row]
 			switch col {
@@ -93,16 +94,18 @@ func (s *viewState) detailCasesTable(c *ui.Context, p *core.RunProgress) {
 				return
 			case 3:
 				qText := caseQualityFor(c, item)
-				switch emptyText(item.QualityState) {
-				case "pass", "passed":
-					inlineBadge(c, qText, stateSuccess, badgeOptions{Size: sizeSM, Style: badgeSoft})
-				case "fail", "failed":
-					inlineBadge(c, qText, stateDanger, badgeOptions{Size: sizeSM, Style: badgeSoft})
-				case "unscorable":
-					inlineBadge(c, qText, stateWarning, badgeOptions{Size: sizeSM, Style: badgeSoft})
-				default:
-					ui.Text(c, qText).FontSize(tok.Type.Caption).TextColor(tok.Color.FgTertiary).SingleLine().Selectable()
-				}
+				ui.Row(c).MinHeight(rowCellMinH).AlignItems(ui.Center).Children(func() {
+					switch emptyText(item.QualityState) {
+					case "pass", "passed":
+						inlineBadge(c, qText, stateSuccess, badgeOptions{Size: sizeSM, Style: badgeSoft})
+					case "fail", "failed":
+						inlineBadge(c, qText, stateDanger, badgeOptions{Size: sizeSM, Style: badgeSoft})
+					case "unscorable":
+						inlineBadge(c, qText, stateWarning, badgeOptions{Size: sizeSM, Style: badgeSoft})
+					default:
+						ui.Text(c, qText).FontSize(tok.Type.Caption).TextColor(tok.Color.FgTertiary).SingleLine().Selectable()
+					}
+				})
 				return
 			case 4:
 				durText := formatDurationMs(item.DurationMs)
@@ -128,7 +131,7 @@ func (s *viewState) detailCasesTable(c *ui.Context, p *core.RunProgress) {
 		if len(visibleCases) == 0 {
 			tbl.Height(detailCasesTableHeight(c.Theme(), 0))
 		} else {
-			tbl.MaxHeight(detailCasesTableMaxHeight)
+			tbl.Height(detailCasesTableMaxHeight)
 		}
 	})
 	if s.casesTable.clicked || s.casesTable.submitted {

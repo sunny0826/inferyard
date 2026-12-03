@@ -29,17 +29,22 @@ func speedSampleSlots(c *ui.Context, r *speedTask) {
 				border = t.Color.Active.Border
 				fg = t.Color.Active.Fg
 			}
+			labelW := boldStableWidth(c, slotLabel, t.Type.Caption)
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.Center).Gap(t.Density.Tight).
 				Padding(t.Density.Row).Radius(t.Radius.Control).Background(bg).Border(1, border).Children(func() {
-				if done {
-					components.Icon(c, remixicon.Check).Size(12, 12).TextColor(fg)
-				} else if active {
-					ui.Box(c).Size(6, 6).Radius(t.Radius.Full).Background(t.Color.Active.Solid)
-				}
-				txt := ui.Text(c, slotLabel).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(fg).SingleLine()
-				if done || active {
-					txt.Bold()
-				}
+				ui.Box(c).Size(12, 12).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+					if done {
+						components.Icon(c, remixicon.Check).Size(12, 12).TextColor(fg)
+					} else if active {
+						ui.Box(c).Size(6, 6).Radius(t.Radius.Full).Background(t.Color.Active.Solid)
+					}
+				})
+				ui.Box(c).MinWidth(labelW).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+					txt := ui.Text(c, slotLabel).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(fg).SingleLine()
+					if done || active {
+						txt.Bold()
+					}
+				})
 			})
 		}
 	})
@@ -79,72 +84,75 @@ func (s *viewState) speedResultView(c *ui.Context) {
 		computeBackendBadge(c, s.speedTaskBackend(r))
 		inlineBadge(c, tr(c, speedStageKeys[r.stage]), stageKind, badgeOptions{Size: sizeSM, Style: badgeSoft})
 	})
-	if w.reading {
-		host := ui.Column(c.Key("speed-result-loading-" + r.id)).FillWidth()
-		show := delayedVisible(c, host, "speed-read", true)
-		host.Children(func() {
-			if show {
-				skeletonCard(c, tr(c, "speed.result.card_title"), 3, tr(c, "speed.result.loading_label"))
-			}
-		})
-		return
-	}
-	if w.readError != "" || w.readErr != nil {
-		actions := func() {
-			if r != nil && r.id != "" {
-				refreshIconButton(c, tr(c, "speed.action.retry_read"), false).OnClick(func() { s.openSpeed(r.id) })
-			}
-			if outlineIconButton(c, remixicon.X, tr(c, "dashboard.feedback.close")).Clicked() {
-				w.readError = ""
-				w.readErr = nil
-			}
-		}
-		if w.readErr != nil {
-			errorRecoveryBanner(c, w.readErr, actions)
-		} else {
-			noticeBanner(c, noticeBannerOptions{
-				Kind:    stateDanger,
-				Message: w.readError,
-				Actions: actions,
+	ui.Column(c.Key("speed-result-body-" + r.id)).FillWidth().MinWidth(0).MinHeight(260).
+		Gap(t.Density.Section).Transition(sizeHeightTransition(c)).Children(func() {
+		if w.reading {
+			host := ui.Column(c.Key("speed-result-loading-" + r.id)).FillWidth().MinHeight(260)
+			show := delayedVisible(c, host, "speed-read", true)
+			host.Children(func() {
+				if show {
+					skeletonCard(c, tr(c, "speed.result.card_title"), 3, tr(c, "speed.result.loading_label"))
+				}
 			})
+			return
 		}
-		return
-	}
-	if r.stage == speedCancelled {
-		infoBanner(c, tr(c, "speed.result.cancelled_notice"))
-	} else if r.summary == nil {
-		noticeBanner(c, noticeBannerOptions{
-			Kind:    stateWarning,
-			Size:    bannerCompact,
-			Message: tr(c, "speed.result.incomplete_notice"),
-		})
-	}
-	reportSectionCard(c, remixicon.Gauge, tr(c, "speed.result.card_title"), nil, func() {
-		if r.summary != nil {
-			ui.Text(c, tr(c, "speed.result.valid_median")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-			if r.result != nil && r.result.Summary != nil {
-				v := r.result.Summary.Columns
-				applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
-					Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
-					ui.Text(c, trf(c, "speed.result.range",
-						"time_min", fmt.Sprintf("%.2f", v.Time.Min),
-						"time_max", fmt.Sprintf("%.2f", v.Time.Max),
-						"prefill_min", fmt.Sprintf("%.2f", v.Prefill.Min),
-						"prefill_max", fmt.Sprintf("%.2f", v.Prefill.Max),
-						"decode_min", fmt.Sprintf("%.2f", v.Decode.Min),
-						"decode_max", fmt.Sprintf("%.2f", v.Decode.Max),
-					)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).Selectable()
+		if w.readError != "" || w.readErr != nil {
+			actions := func() {
+				if r != nil && r.id != "" {
+					refreshIconButton(c, tr(c, "speed.action.retry_read"), false).OnClick(func() { s.openSpeed(r.id) })
+				}
+				if outlineIconButton(c, remixicon.X, tr(c, "dashboard.feedback.close")).Clicked() {
+					w.readError = ""
+					w.readErr = nil
+				}
+			}
+			if w.readErr != nil {
+				errorRecoveryBanner(c, w.readErr, actions)
+			} else {
+				noticeBanner(c, noticeBannerOptions{
+					Kind:    stateDanger,
+					Message: w.readError,
+					Actions: actions,
 				})
 			}
-			speedTable(c.Key("speed-summary"), &w.table, tr(c, "speed.table.summary_label"), r, []speedSample{*r.summary})
-		} else {
-			ui.Text(c, trf(c, "speed.result.valid_partial", "valid", r.validCount())).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
-			if len(r.samples) > 0 {
-				speedTable(c.Key("speed-partial"), &w.table, tr(c, "speed.table.partial_label"), nil, r.samples)
-			}
+			return
 		}
+		if r.stage == speedCancelled {
+			infoBanner(c, tr(c, "speed.result.cancelled_notice"))
+		} else if r.summary == nil {
+			noticeBanner(c, noticeBannerOptions{
+				Kind:    stateWarning,
+				Size:    bannerCompact,
+				Message: tr(c, "speed.result.incomplete_notice"),
+			})
+		}
+		reportSectionCard(c, remixicon.Gauge, tr(c, "speed.result.card_title"), nil, func() {
+			if r.summary != nil {
+				ui.Text(c, tr(c, "speed.result.valid_median")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+				if r.result != nil && r.result.Summary != nil {
+					v := r.result.Summary.Columns
+					applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
+						Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
+						ui.Text(c, trf(c, "speed.result.range",
+							"time_min", fmt.Sprintf("%.2f", v.Time.Min),
+							"time_max", fmt.Sprintf("%.2f", v.Time.Max),
+							"prefill_min", fmt.Sprintf("%.2f", v.Prefill.Min),
+							"prefill_max", fmt.Sprintf("%.2f", v.Prefill.Max),
+							"decode_min", fmt.Sprintf("%.2f", v.Decode.Min),
+							"decode_max", fmt.Sprintf("%.2f", v.Decode.Max),
+						)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).Selectable()
+					})
+				}
+				speedTable(c.Key("speed-summary"), &w.table, tr(c, "speed.table.summary_label"), r, []speedSample{*r.summary})
+			} else {
+				ui.Text(c, trf(c, "speed.result.valid_partial", "valid", r.validCount())).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
+				if len(r.samples) > 0 {
+					speedTable(c.Key("speed-partial"), &w.table, tr(c, "speed.table.partial_label"), nil, r.samples)
+				}
+			}
+		})
+		speedResultFolds(c, w, r)
 	})
-	speedResultFolds(c, w, r)
 }
 
 func speedResultFolds(c *ui.Context, w *speedWorkspace, r *speedTask) {
@@ -243,14 +251,16 @@ func (s *viewState) speedHistoryView(c *ui.Context) {
 	}
 	w := s.speed
 	sel := selectedRow(&w.historyTable, len(w.history))
-	var trailing func()
+	selectedID := ""
 	if sel >= 0 {
-		selectedID := w.history[sel].id
-		trailing = func() {
-			primaryIconButton(c, remixicon.Eye, tr(c, "speed.history.open_result")).OnClick(func() {
+		selectedID = w.history[sel].id
+	}
+	trailing := func() {
+		primaryIconButton(c, remixicon.Eye, tr(c, "speed.history.open_result")).Disabled(sel < 0).OnClick(func() {
+			if selectedID != "" {
 				s.openSpeed(selectedID)
-			})
-		}
+			}
+		})
 	}
 	reportSectionCard(c, remixicon.Gauge, tr(c, "speed.history.card_title"), trailing, func() {
 		selectableTable(&w.historyTable, func(i int) any { return w.history[i].id }, func(i int) string { return w.history[i].id })

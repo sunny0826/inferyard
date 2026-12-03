@@ -76,6 +76,7 @@ func TestPreviewSweepComboScenesRenderRoundsAndRecommendation(t *testing.T) {
 	}
 	click(t, tt, l10n.TR("sweep.action.save_preset"))
 	tt.Frame()
+	settleMotion(tt)
 	if r := s.sweepResultUI(); r.saveItemIndex != best.Index || r.table2.Selected == nil {
 		t.Fatalf("save_preset button did not focus round-2 row: %+v", r.saveItemIndex)
 	}
@@ -132,6 +133,7 @@ func TestPreviewSweepComboScenesRenderRoundsAndRecommendation(t *testing.T) {
 	}
 	s.sweepResultUI().saveNameDraft = "combo-r2-preset"
 	tt.Frame()
+	settleMotion(tt)
 	click(t, tt, l10n.TR("sweep.preset.save_button"))
 	tt.Frame()
 	var savedPreset *core.ServicePreset

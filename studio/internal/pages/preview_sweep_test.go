@@ -96,6 +96,7 @@ func TestPreviewSweepScenesRenderAndStayInMemory(t *testing.T) {
 	}
 	click(t, tt, l10n.TR("sweep.action.save_preset"))
 	tt.Frame()
+	settleMotion(tt)
 	click(t, tt, l10n.TR("sweep.preset.save_button"))
 	tt.Frame()
 	if !s.sweepPresetExists(rec.NodeID, rec.Items[0].Request.Model, rec.Items[0].Request.Engine, sweepDefaultPresetName(rec.ID)) {

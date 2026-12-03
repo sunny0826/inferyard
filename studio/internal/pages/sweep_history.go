@@ -288,11 +288,12 @@ func (s *viewState) renderHistoryMetadataFooter(c *ui.Context) {
 		resultsRoot = strings.TrimSpace(emptyText(s.settings.Effective.ResultsRoot))
 	}
 	scannedAt := strings.TrimSpace(formatTimestamp(s.history.ScannedAt))
-	if resultsRoot == "" && scannedAt == "" {
-		return
-	}
 	t := tokens(c)
-	ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+	ui.Row(c.Key("history-metadata-footer")).FillWidth().MinHeight(captionLineHeight(c)).
+		Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Transition(sizeHeightTransition(c)).Children(func() {
+		if resultsRoot == "" && scannedAt == "" {
+			return
+		}
 		if resultsRoot != "" {
 			disp := trf(c, "dashboard.history.results_root", "path", resultsRoot)
 			pathTxt := ui.Text(c, disp).

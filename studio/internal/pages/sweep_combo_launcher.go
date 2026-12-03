@@ -180,6 +180,10 @@ func (s *viewState) sweepComboBlockReason() string {
 	return ""
 }
 
+type sweepComboPreviewCache struct {
+	plan *core.SweepComboPlan
+}
+
 // sweepModeSwitch shows the combo/params toggle on the best-config tab and renders the combo form when chosen.
 func (s *viewState) sweepModeSwitch(c *ui.Context) bool {
 	if s.speed == nil || !s.speed.sweep {
@@ -187,22 +191,36 @@ func (s *viewState) sweepModeSwitch(c *ui.Context) bool {
 	}
 	l := s.sweepState()
 	t := tokens(c)
-	ui.Row(c.Key("sweep-mode-bar")).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Stack).Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-			ui.Text(c, tr(c, "sweep.mode.label")).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).SingleLine()
-			segmentedControl(c, tr(c, "sweep.mode.label"), &l.mode, []components.NativeSelectOption[string]{
-				{Value: sweepModeCombo, Label: tr(c, "sweep.mode.combo")},
-				{Value: sweepModeParams, Label: tr(c, "sweep.mode.params")},
+	ui.Column(c.Key("sweep-mode-wrap")).FillWidth().Gap(0).Children(func() {
+		ui.Row(c.Key("sweep-mode-bar")).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Stack).Children(func() {
+			ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+				ui.Text(c, tr(c, "sweep.mode.label")).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).SingleLine()
+				segmentedControl(c, tr(c, "sweep.mode.label"), &l.mode, []components.NativeSelectOption[string]{
+					{Value: sweepModeCombo, Label: tr(c, "sweep.mode.combo")},
+					{Value: sweepModeParams, Label: tr(c, "sweep.mode.params")},
+				})
 			})
+			ui.Box(c).Grow(1)
+			s.renderSweepBundlePill(c)
 		})
-		ui.Box(c).Grow(1)
-		s.renderSweepBundlePill(c)
+		modeIdx := 0
+		if l.mode != sweepModeCombo {
+			modeIdx = 1
+		}
+		host := ui.Column(c.Key("sweep-mode-panels")).FillWidth().Transition(sizeHeightTransition(c))
+		swap := beginViewSwap(host, fmt.Sprint(modeIdx), modeIdx, true)
+		host.Children(func() {
+			if l.mode == sweepModeCombo {
+				panel := ui.Column(c.Key("sweep-mode-panel-0")).FillWidth().
+					Gap(t.Density.CardGap).Padding(t.Density.CardGap, 0, 0, 0)
+				swap.enter(c, panel)
+				panel.Children(func() {
+					s.sweepComboSelection(c)
+				})
+			}
+		})
 	})
-	if l.mode != sweepModeCombo {
-		return false
-	}
-	s.sweepComboSelection(c)
-	return true
+	return l.mode == sweepModeCombo
 }
 
 func (s *viewState) sweepComboSelection(c *ui.Context) {
@@ -291,9 +309,13 @@ func (s *viewState) sweepComboSelection(c *ui.Context) {
 	if compactLayout(c) {
 		cols = 1
 	}
-	ui.Column(c.Key("sweep-combo-round1-settings")).FillWidth().
+	round1Box := ui.Column(c.Key("sweep-combo-round1-settings")).FillWidth().
 		Radius(t.Radius.Inset).Background(t.Color.Sunken.Alpha(.45)).Border(1, t.Color.BorderSubtle).
-		Padding(t.Density.Stack).Gap(t.Density.Stack).Children(func() {
+		Padding(t.Density.Stack).Gap(t.Density.Stack)
+	previewCache := ui.Local(round1Box, "sweep-combo-preview-cache", func() sweepComboPreviewCache {
+		return sweepComboPreviewCache{}
+	})
+	round1Box.Children(func() {
 		ui.Grid(c).FillWidth().Columns(cols).Gap(t.Density.Stack).Children(func() {
 			monoField(c, tr(c, "sweep.combo.context"), "", strconv.Itoa(core.SweepDefaultComboContext), "", &cl.context)
 			monoField(c, tr(c, "sweep.combo.promote_k"), "", strconv.Itoa(core.SweepDefaultPromoteK), "", &cl.promoteK)
@@ -303,74 +325,101 @@ func (s *viewState) sweepComboSelection(c *ui.Context) {
 		s.reasoningModeView(c)
 	})
 
-	var families []string
+	var familyOrder, activeFamilies []string
 	for _, eng := range engines {
-		if cl.engines[eng.Name] && !slices.Contains(families, eng.Family) && len(core.SweepAxesForFamily(eng.Family)) > 0 {
-			families = append(families, eng.Family)
+		if len(core.SweepAxesForFamily(eng.Family)) == 0 {
+			continue
+		}
+		if !slices.Contains(familyOrder, eng.Family) {
+			familyOrder = append(familyOrder, eng.Family)
+		}
+		if cl.engines[eng.Name] && !slices.Contains(activeFamilies, eng.Family) {
+			activeFamilies = append(activeFamilies, eng.Family)
 		}
 	}
-	for _, family := range families {
+	for _, family := range familyOrder {
 		fam := family
-		values, custom := cl.familyState(fam)
-		renderSweepAxisSection(
-			c,
-			"combo-"+fam+"-",
-			trf(c, "sweep.combo.round2_family", "family", sweepFamilyLabel(fam)),
-			func() { engineIconBox(c, fam, 20, t.Radius.SM) },
-			fam,
-			values,
-			custom,
-			core.ModelAsset{},
-			false,
-		)
+		collapseReveal(c, "sweep-combo-r2-"+fam, slices.Contains(activeFamilies, fam), 0, func() {
+			values, custom := cl.familyState(fam)
+			renderSweepAxisSection(
+				c,
+				"combo-"+fam+"-",
+				trf(c, "sweep.combo.round2_family", "family", sweepFamilyLabel(fam)),
+				func() { engineIconBox(c, fam, 20, t.Radius.SM) },
+				fam,
+				values,
+				custom,
+				core.ModelAsset{},
+				false,
+			)
+		})
 	}
 	s.refreshSweepComboPlan()
-	s.sweepComboPreview(c)
+	s.sweepComboPreview(c, previewCache, pickedEngines > 0 && pickedModels > 0)
 	s.sweepStartRow(c)
 }
 
-func (s *viewState) sweepComboPreview(c *ui.Context) {
+func (s *viewState) sweepComboPreview(c *ui.Context, cache *sweepComboPreviewCache, hasPicks bool) {
 	cl := &s.sweepState().combo
 	t := tokens(c)
-	if cl.plan == nil || len(cl.plan.Items) == 0 {
-		return
-	}
-	pending := 0
-	for _, it := range cl.plan.Items {
-		if it.Status == core.SweepItemPending {
-			pending++
+	var plan *core.SweepComboPlan
+	stale := false
+	if cl.plan != nil && cl.planErr == nil && len(cl.plan.Items) > 0 {
+		plan = cl.plan
+		if cache != nil {
+			cache.plan = plan
 		}
+	} else if cl.planErr == nil && hasPicks && cache != nil && cache.plan != nil && len(cache.plan.Items) > 0 {
+		plan = cache.plan
+		stale = true
+	} else if cache != nil && !hasPicks {
+		cache.plan = nil
 	}
-	summary := trf(c, "sweep.combo.preview.summary", "total", len(cl.plan.Items), "pending", pending,
-		"excluded", len(cl.plan.Items)-pending, "round2", cl.plan.Round2Max)
-	renderSweepPlanPreview(c, "sweep-combo-preview", summary, len(cl.plan.Items), func(i int) {
-		it := cl.plan.Items[i]
-		excluded := it.Status == core.SweepItemExcluded
-		detail := ""
-		if excluded {
-			detail = sweepExcludeLabelFor(c, it.Reason)
-			if it.EstimatedGB != nil && it.AvailableGB != nil {
-				est, avail := formatSweepMemoryPair(*it.EstimatedGB, *it.AvailableGB)
-				detail += " · " + trf(c, "sweep.preview.memory", "estimated", est, "available", avail)
+	collapseReveal(c, "sweep-combo-preview-reveal", plan != nil && len(plan.Items) > 0, 0, func() {
+		pending := 0
+		for _, it := range plan.Items {
+			if it.Status == core.SweepItemPending {
+				pending++
 			}
 		}
-		textColor := t.Color.FgPrimary
-		if excluded {
-			textColor = t.Color.FgTertiary
-		}
-		ui.Row(c.Key(fmt.Sprintf("sweep-combo-row-%d", it.Index))).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
-			Padding(t.Density.Tight, t.Density.Row).Radius(t.Radius.SM).Children(func() {
-			ui.Box(c).Width(28).Shrink(0).Children(func() {
-				ui.Text(c, fmt.Sprintf("#%d", it.Index+1)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgTertiary).SingleLine()
+		summary := trf(c, "sweep.combo.preview.summary", "total", len(plan.Items), "pending", pending,
+			"excluded", len(plan.Items)-pending, "round2", plan.Round2Max)
+		render := func() {
+			renderSweepPlanPreview(c, "sweep-combo-preview", summary, len(plan.Items), func(i int) {
+				it := plan.Items[i]
+				excluded := it.Status == core.SweepItemExcluded
+				detail := ""
+				if excluded {
+					detail = sweepExcludeLabelFor(c, it.Reason)
+					if it.EstimatedGB != nil && it.AvailableGB != nil {
+						est, avail := formatSweepMemoryPair(*it.EstimatedGB, *it.AvailableGB)
+						detail += " · " + trf(c, "sweep.preview.memory", "estimated", est, "available", avail)
+					}
+				}
+				textColor := t.Color.FgPrimary
+				if excluded {
+					textColor = t.Color.FgTertiary
+				}
+				ui.Row(c.Key(fmt.Sprintf("sweep-combo-row-%d", it.Index))).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
+					Padding(t.Density.Tight, t.Density.Row).Radius(t.Radius.SM).Children(func() {
+					ui.Box(c).Width(28).Shrink(0).Children(func() {
+						ui.Text(c, fmt.Sprintf("#%d", it.Index+1)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgTertiary).SingleLine()
+					})
+					engineIconBox(c, s.engineIconHint(it.Request.Engine), 18, t.Radius.SM)
+					ui.Text(c, it.Request.Engine+" · "+it.Request.Model).FontSize(t.Type.Caption).TextColor(textColor).Grow(1).MinWidth(0)
+					if excluded {
+						inlineBadge(c, detail, stateNeutral, badgeOptions{Size: sizeSM, Style: badgeOutline})
+					} else {
+						inlineBadge(c, tr(c, "sweep.item.status.pending"), stateActive, badgeOptions{Size: sizeSM, Style: badgeDot})
+					}
+				})
 			})
-			engineIconBox(c, s.engineIconHint(it.Request.Engine), 18, t.Radius.SM)
-			ui.Text(c, it.Request.Engine+" · "+it.Request.Model).FontSize(t.Type.Caption).TextColor(textColor).Grow(1).MinWidth(0)
-			if excluded {
-				inlineBadge(c, detail, stateNeutral, badgeOptions{Size: sizeSM, Style: badgeOutline})
-			} else {
-				inlineBadge(c, tr(c, "sweep.item.status.pending"), stateActive, badgeOptions{Size: sizeSM, Style: badgeDot})
-			}
-		})
+		}
+		if stale {
+			ui.Box(c).FillWidth().Opacity(0.55).Children(render)
+			return
+		}
+		render()
 	})
 }
 

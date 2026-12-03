@@ -56,16 +56,21 @@ func sweepOptionChip(c *ui.Context, key, label string, checked *bool) {
 	default:
 		chip.Background(t.Color.Surface).Border(1, t.Color.BorderDefault)
 	}
+	labelW := boldStableWidth(c, label, t.Type.Caption)
 	chip.Children(func() {
-		if *checked {
-			components.Icon(c, remixicon.Check).Size(12, 12).TextColor(scale.Fg).Shrink(0).Role(ui.RoleNone)
-		}
-		txt := ui.Text(c, label).FontSize(t.Type.Caption).FontFeatures("tnum").SingleLine()
-		if *checked {
-			txt.Bold().TextColor(scale.Fg)
-		} else {
-			txt.TextColor(t.Color.FgPrimary)
-		}
+		ui.Box(c).Size(12, 12).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+			if *checked {
+				components.Icon(c, remixicon.Check).Size(12, 12).TextColor(scale.Fg).Role(ui.RoleNone)
+			}
+		})
+		ui.Box(c).MinWidth(labelW).Children(func() {
+			txt := ui.Text(c, label).FontSize(t.Type.Caption).FontFeatures("tnum").SingleLine()
+			if *checked {
+				txt.Bold().TextColor(scale.Fg)
+			} else {
+				txt.TextColor(t.Color.FgPrimary)
+			}
+		})
 	})
 }
 
@@ -123,7 +128,7 @@ func renderSweepAxisSection(
 	}
 	t := tokens(c)
 	compact := compactLayout(c)
-	ui.Column(c.Key(keyPrefix + "sweep-axes-box")).FillWidth().
+	ui.Column(c.Key(keyPrefix+"sweep-axes-box")).FillWidth().
 		Radius(t.Radius.Inset).Background(t.Color.Sunken.Alpha(.45)).Border(1, t.Color.BorderSubtle).Clip().Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
 			Padding(t.Density.Row, t.Density.Stack).Background(t.Color.Surface.Alpha(.65)).Children(func() {
@@ -182,7 +187,8 @@ func renderSweepPlanPreview(c *ui.Context, key, summary string, count int, rowFn
 		return
 	}
 	t := tokens(c)
-	ui.Column(c.Key(key)).FillWidth().
+	ui.Column(c.Key(key)).FillWidth().MinHeight(120).
+		Transition(sizeHeightTransition(c)).
 		Radius(t.Radius.Inset).Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).Clip().Children(func() {
 		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
 			Padding(t.Density.Row, t.Density.Stack).Background(t.Color.Surface).Children(func() {

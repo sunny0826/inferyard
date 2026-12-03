@@ -79,9 +79,10 @@ func (s *viewState) renderSweepItemDetail(c *ui.Context, rec core.SweepRecord, i
 	logExpanded := r.expandedLog[item.Index]
 	saveOpen := r.saveItemIndex == item.Index
 
-	detailEl := ui.Column(c.Key(fmt.Sprintf("sweep-detail-%s-%d", rec.ID, item.Index))).FillWidth().Gap(t.Density.Row).
+	detailEl := ui.Column(c.Key(fmt.Sprintf("sweep-detail-%s-r%d", rec.ID, item.Round))).FillWidth().MinHeight(120).Gap(t.Density.Row).
 		Padding(t.Density.Row, t.Density.Stack).Radius(t.Radius.Inset).
-		Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle)
+		Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).
+		Transition(sizeHeightTransition(c))
 	detailEl.Children(func() {
 		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 			ui.Row(c).Grow(1).MinWidth(180).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
@@ -154,8 +155,10 @@ func (s *viewState) renderSweepItemDetail(c *ui.Context, rec core.SweepRecord, i
 			ui.Text(c, detail).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
 		}
 
+		errorLogTail := ""
 		if item.Status == core.SweepItemFailed && item.Error != nil {
 			headline, extraLines, detailText, logTailText := resolveErrorBannerParts(item.Error)
+			errorLogTail = logTailText
 			dangerFg := stateColor(c, stateDanger)
 			if headline != "" {
 				ui.Text(c, headline).FontSize(t.Type.Caption).TextColor(dangerFg)
@@ -169,28 +172,28 @@ func (s *viewState) renderSweepItemDetail(c *ui.Context, rec core.SweepRecord, i
 					ui.Text(c, detailText).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Selectable()
 				})
 			}
-			if logTailText != "" && !r.expandedLog[item.Index] {
-				ui.Column(c).FillWidth().Gap(t.Density.Hairline).Padding(t.Density.Tight, t.Density.Row).Radius(t.Radius.Control).
-					Background(t.Color.Surface).Border(1, t.Color.BorderSubtle).Children(func() {
-					ui.Text(c, tr(c, "services.exited.log_tail")).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgSecondary)
-					ui.Text(c, logTailText).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Selectable()
-				})
-			}
 		}
 
-		if hasCmd && r.expandedCmd[item.Index] {
+		collapseReveal(c, fmt.Sprintf("sweep-cmd-wrap-%d", item.Index), hasCmd && cmdExpanded, 0, func() {
 			s.renderSweepCommandBar(c, fmt.Sprintf("sweep-cmd-%d", item.Index), formatShellCommand(item.Command, isWin), true)
-		}
-		if hasLog && r.expandedLog[item.Index] {
-			ui.Column(c.Key(fmt.Sprintf("sweep-log-%d", item.Index))).FillWidth().
+		})
+		showLogBlock := (hasLog && logExpanded) || errorLogTail != ""
+		collapseReveal(c, fmt.Sprintf("sweep-log-wrap-%d", item.Index), showLogBlock, 0, func() {
+			ui.Column(c.Key(fmt.Sprintf("sweep-log-%d", item.Index))).FillWidth().Gap(t.Density.Hairline).
 				Padding(t.Density.Tight, t.Density.Row).Radius(t.Radius.Control).
-				Background(t.Color.Surface).Border(1, t.Color.BorderSubtle).Children(func() {
-				ui.Text(c, strings.Join(item.LogTail, "\n")).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).Selectable()
+				Background(t.Color.Surface).Border(1, t.Color.BorderSubtle).
+				Transition(sizeHeightTransition(c)).Children(func() {
+				if hasLog && logExpanded {
+					ui.Text(c, strings.Join(item.LogTail, "\n")).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).Selectable()
+				} else if errorLogTail != "" {
+					ui.Text(c, tr(c, "services.exited.log_tail")).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgSecondary)
+					ui.Text(c, errorLogTail).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Selectable()
+				}
 			})
-		}
-		if r.saveItemIndex == item.Index {
+		})
+		collapseReveal(c, fmt.Sprintf("sweep-save-wrap-%d", item.Index), saveOpen, 0, func() {
 			s.renderSweepSavePresetForm(c, rec, item, r)
-		}
+		})
 	})
 	if r.revealItemIndex == item.Index {
 		detailEl.ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollNearest, Animation: &ui.Smooth})
@@ -222,9 +225,10 @@ func (s *viewState) renderSweepSavePresetForm(c *ui.Context, rec core.SweepRecor
 		}
 		trimmed := strings.TrimSpace(r.saveNameDraft)
 		exists := trimmed != "" && s.sweepPresetExists(rec.NodeID, item.Request.Model, item.Request.Engine, trimmed)
-		if exists && r.saveConfirmOverwrite {
+		confirmOverwrite := exists && r.saveConfirmOverwrite
+		collapseReveal(c, fmt.Sprintf("sweep-save-overwrite-%d", item.Index), confirmOverwrite, 0, func() {
 			noticeBanner(c, noticeBannerOptions{Kind: stateWarning, Size: bannerCompact, Message: trf(c, "sweep.preset.overwrite_prompt", "name", trimmed)})
-		}
+		})
 		ui.Row(c).FillWidth().Justify(ui.End).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 			if outlineButton(c, tr(c, "common.cancel")).Clicked() {
 				r.saveItemIndex = -1
@@ -232,10 +236,10 @@ func (s *viewState) renderSweepSavePresetForm(c *ui.Context, rec core.SweepRecor
 				r.saveError = ""
 			}
 			btnLabel := tr(c, "sweep.preset.save_button")
-			if exists && r.saveConfirmOverwrite {
+			if confirmOverwrite {
 				btnLabel = tr(c, "sweep.preset.confirm_overwrite")
 			}
-			if primaryButton(c, btnLabel).Disabled(trimmed == "").Clicked() {
+			if morphingLabelButton(c, fmt.Sprintf("sweep-save-btn-%d", item.Index), components.ButtonPrimary, sizeMD, btnLabel).Disabled(trimmed == "").Clicked() {
 				saved, needConfirm, errMsg := s.saveSweepItemAsPreset(rec, item, r.saveNameDraft, r.saveConfirmOverwrite)
 				switch {
 				case saved:

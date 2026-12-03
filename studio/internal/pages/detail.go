@@ -2,6 +2,7 @@ package pages
 
 import (
 	"fmt"
+	"math"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
@@ -59,13 +60,13 @@ func (s *viewState) detailView(c *ui.Context) {
 	if s.remoteView() {
 		s.refreshRemoteViewedDetail()
 	}
-	if s.detailError != nil {
+	collapseReveal(c, "detail-error-banner", s.detailError != nil, 0, func() {
 		errorRecoveryBanner(c, s.detailError, func() {
 			refreshIconButton(c, tr(c, "detail.retry_load"), false).OnClick(func() { s.selectTask(s.detailID) })
 		})
-		if s.detail == nil {
-			return
-		}
+	})
+	if s.detailError != nil && s.detail == nil {
+		return
 	}
 	if s.detail == nil {
 		host := ui.Column(c.Key("detail-loading-" + s.detailID)).FillWidth().Gap(tok.Density.Section)
@@ -95,20 +96,22 @@ func (s *viewState) detailView(c *ui.Context) {
 				ui.Row(c).Wrap().AlignItems(ui.Center).Gap(tok.Density.Row).Children(func() {
 					heading(c, benchmarkTaskTitle(c, t), 2)
 					locLabel := taskLabelFor(contextLocale(c), t)
-					if active {
-						pill := ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(tok.Density.Tight).
-							Padding(tok.Density.Tight, tok.Density.Row).Radius(tok.Radius.Full).
-							Background(scale.SubtleBg).Label(locLabel)
-						if c.Preferences().HighContrast {
-							pill.Background(tok.Color.Surface).Border(1, scale.Border)
-						}
-						pill.Children(func() {
-							ambientLifecycleDot(c, scale, true)
-							ui.Text(c, locLabel).FontSize(c.Theme().Rem(.86)).FontFeatures("tnum").TextColor(scale.Fg).SingleLine()
-						})
-					} else {
-						inlineBadge(c, locLabel, kind, badgeOptions{Size: sizeSM, Style: badgeSoft})
+					pill := ui.Row(c).Shrink(0).AlignSelf(ui.Center).AlignItems(ui.Center).Gap(tok.Density.Tight).
+						Padding(tok.Density.Tight, tok.Density.Row).Radius(tok.Radius.Full).
+						Background(scale.SubtleBg).Border(1, ui.Color{}).Label(locLabel)
+					if c.Preferences().HighContrast {
+						pill.Background(tok.Color.Surface).Border(1, scale.Border)
 					}
+					pill.Children(func() {
+						ui.Box(c).Size(10, 10).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+							if active {
+								ambientLifecycleDot(c, scale, true)
+							} else {
+								ui.Box(c).Size(6, 6).Radius(tok.Radius.Full).Background(scale.Solid)
+							}
+						})
+						ui.Text(c, locLabel).FontSize(c.Theme().Rem(.86)).FontFeatures("tnum").TextColor(scale.Fg).SingleLine()
+					})
 				})
 				ui.Text(c, t.TaskId).FontSize(tok.Type.Caption).FontFeatures("tnum").TextColor(tok.Color.FgSecondary).SingleLine().Selectable()
 			})
@@ -124,7 +127,8 @@ func (s *viewState) detailView(c *ui.Context) {
 				cancelConfirmed = s.dangerIconDestructiveAction(c, remixicon.Square, cancelOption)
 			}
 		})
-		if runPathRaw := emptyText(t.RunPath); runPathRaw != "" {
+		runPathRaw := emptyText(t.RunPath)
+		collapseReveal(c, "detail-run-path-"+t.TaskId, runPathRaw != "", 0, func() {
 			applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(tok.Density.Row).
 				Padding(tok.Density.Row, tok.Density.Stack), materialSunken).Children(func() {
 				components.Icon(c, remixicon.Folder).Size(14, 14).TextColor(tok.Color.FgSecondary).Shrink(0)
@@ -133,8 +137,10 @@ func (s *viewState) detailView(c *ui.Context) {
 					FontSize(tok.Type.Caption).TextColor(tok.Color.FgSecondary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle().Selectable()
 				studioTooltipIfTruncated(c, pathEl, disp, runPathRaw, tok.Type.Caption, false)
 			})
-		}
-		errorView(c, t.Error)
+		})
+		collapseReveal(c, "detail-task-error-"+t.TaskId, t.Error != nil, 0, func() {
+			errorView(c, t.Error)
+		})
 	})
 	if cancelConfirmed {
 		if s.remoteView() {
@@ -192,25 +198,46 @@ func (s *viewState) inlineRunDetailView(c *ui.Context) {
 	s.detailCaseDrawer(c, d)
 }
 
+func detailOutcomeBadges(c *ui.Context, passCount, failCount int, total *int64) {
+	t := tokens(c)
+	badgeFont := c.Theme().Rem(.86)
+	sampleMax := 999
+	if total != nil && *total > 0 {
+		sampleMax = int(*total)
+	}
+	passKey := "pass"
+	passPrefix := reportQualityFor(c, &passKey)
+	failPrefix := stateLabelFor(contextLocale(c), "failed")
+	padX := t.Density.Row*2 + 2
+	passMinW := tabularSampleWidth(c, fmt.Sprintf("%s %d", passPrefix, sampleMax), badgeFont, 400) + padX
+	failMinW := tabularSampleWidth(c, fmt.Sprintf("%s %d", failPrefix, sampleMax), badgeFont, 400) + padX
+
+	passKind := stateNeutral
+	if passCount > 0 {
+		passKind = stateSuccess
+	}
+	failKind := stateNeutral
+	if failCount > 0 {
+		failKind = stateDanger
+	}
+	inlineBadge(c, fmt.Sprintf("%s %d", passPrefix, passCount), passKind, badgeOptions{Size: sizeSM, Style: badgeSoft}).MinWidth(passMinW)
+	inlineBadge(c, fmt.Sprintf("%s %d", failPrefix, failCount), failKind, badgeOptions{Size: sizeSM, Style: badgeSoft}).MinWidth(failMinW)
+}
+
 func (s *viewState) inlineDetailCasesCard(c *ui.Context, d *core.RunTaskDetail) {
 	tok := tokens(c)
 	isRunning := !terminal(d.Task.State) && d.Task.State != "cancelling"
 	applyMaterial(c, ui.Column(c.Key("inline-detail-cases-card-"+d.Task.TaskId)).FillWidth().MinWidth(0).Gap(tok.Density.CardGap).Padding(tok.Card.Padding), materialCard).Children(func() {
-		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(tok.Density.Row).Children(func() {
+		ui.Row(c).FillWidth().MinHeight(24).Wrap().AlignItems(ui.Center).Gap(tok.Density.Row).Children(func() {
 			heading(c, tr(c, "detail.live_progress_card"), 2)
 			ui.Box(c).Grow(1)
 			if d.Progress != nil {
 				passCount, failCount := countCaseOutcomes(d.Progress.Cases)
-				if passCount > 0 {
-					passKey := "pass"
-					inlineBadge(c, fmt.Sprintf("%s %d", reportQualityFor(c, &passKey), passCount), stateSuccess, badgeOptions{Size: sizeSM, Style: badgeSoft})
-				}
-				if failCount > 0 {
-					inlineBadge(c, fmt.Sprintf("%s %d", stateLabelFor(contextLocale(c), "failed"), failCount), stateDanger, badgeOptions{Size: sizeSM, Style: badgeSoft})
-				}
+				detailOutcomeBadges(c, passCount, failCount, d.Progress.Total)
 			}
 		})
-		if runPathRaw := emptyText(d.Task.RunPath); runPathRaw != "" {
+		runPathRaw := emptyText(d.Task.RunPath)
+		collapseReveal(c, "inline-detail-run-path-"+d.Task.TaskId, runPathRaw != "", 0, func() {
 			applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(tok.Density.Row).
 				Padding(tok.Density.Row, tok.Density.Stack), materialSunken).Children(func() {
 				components.Icon(c, remixicon.Folder).Size(14, 14).TextColor(tok.Color.FgSecondary).Shrink(0)
@@ -219,15 +246,18 @@ func (s *viewState) inlineDetailCasesCard(c *ui.Context, d *core.RunTaskDetail) 
 					FontSize(tok.Type.Caption).TextColor(tok.Color.FgSecondary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle().Selectable()
 				studioTooltipIfTruncated(c, pathEl, disp, runPathRaw, tok.Type.Caption, false)
 			})
-		}
-		if d.Progress == nil {
-			ui.Row(c.Key("inline-detail-waiting-" + d.Task.TaskId)).FillWidth().Wrap().AlignItems(ui.Center).Gap(tok.Density.Row).Children(func() {
-				ambientLifecycleDot(c, tok.Color.Active, isRunning)
-				ui.Text(c, tr(c, "detail.waiting_progress")).FontSize(tok.Type.Caption).TextColor(tok.Color.FgSecondary)
-			})
-			return
-		}
-		s.detailCasesTable(c, d.Progress)
+		})
+		ui.Column(c.Key("inline-detail-progress-body-" + d.Task.TaskId)).FillWidth().MinWidth(0).
+			Gap(tok.Density.CardGap).Transition(sizeHeightTransition(c)).Children(func() {
+			if d.Progress == nil {
+				ui.Row(c.Key("inline-detail-waiting-" + d.Task.TaskId)).FillWidth().Wrap().AlignItems(ui.Center).Gap(tok.Density.Row).Children(func() {
+					ambientLifecycleDot(c, tok.Color.Active, isRunning)
+					ui.Text(c, tr(c, "detail.waiting_progress")).FontSize(tok.Type.Caption).TextColor(tok.Color.FgSecondary)
+				})
+				return
+			}
+			s.detailCasesTable(c, d.Progress)
+		})
 	})
 }
 
@@ -238,18 +268,23 @@ func (s *viewState) detailProgressCard(c *ui.Context, d *core.RunTaskDetail) {
 		elapsed = s.formatTaskElapsed(c, emptyText(d.Task.StartedAt))
 	}
 	applyMaterial(c, ui.Column(c.Key("detail-progress-card-"+d.Task.TaskId)).FillWidth().MinWidth(0).Gap(tok.Density.CardGap).Padding(tok.Card.Padding), materialCard).Children(func() {
-		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(tok.Density.Row).Children(func() {
+		ui.Row(c).FillWidth().MinHeight(24).Wrap().AlignItems(ui.Center).Gap(tok.Density.Row).Children(func() {
 			heading(c, tr(c, "detail.live_progress_card"), 2)
 			ui.Box(c).Grow(1)
 			if elapsed != "" {
 				applyMaterial(c, ui.Row(c).AlignItems(ui.Center).Gap(tok.Density.Tight).
 					Padding(tok.Density.Hairline, tok.Density.Row), materialSunken).Children(func() {
-					components.Icon(c, remixicon.Clock).Size(12, 12).TextColor(tok.Color.FgSecondary)
-					ui.Text(c, elapsed).FontSize(tok.Type.Caption).FontFeatures("tnum").TextColor(tok.Color.FgPrimary).SingleLine()
+					components.Icon(c, remixicon.Clock).Size(12, 12).TextColor(tok.Color.FgSecondary).Shrink(0)
+					ui.Box(c).MinWidth(elapsedPillMinWidth(c)).Children(func() {
+						ui.Text(c, elapsed).FontSize(tok.Type.Caption).FontFeatures("tnum").TextColor(tok.Color.FgPrimary).SingleLine()
+					})
 				})
 			}
 		})
-		s.detailProgress(c, d)
+		ui.Column(c.Key("detail-progress-body-" + d.Task.TaskId)).FillWidth().MinWidth(0).
+			Gap(tok.Density.CardGap).Transition(sizeHeightTransition(c)).Children(func() {
+			s.detailProgress(c, d)
+		})
 	})
 }
 
@@ -267,36 +302,37 @@ func (s *viewState) detailProgress(c *ui.Context, d *core.RunTaskDetail) {
 	}
 	headline := progressHeadline(p)
 	val := progressValue(p.Done, p.Total)
-	ui.Row(c.Key("detail-elapsed-" + d.Task.TaskId)).FillWidth().Wrap().AlignItems(ui.Center).Gap(tok.Density.Row).Children(func() {
+	_, metricLineH := c.MeasureText(0, ui.Span{Text: "100.0%", Size: tok.Type.Metric, Weight: 700})
+	headlineMinH := max(float32(28), float32(math.Ceil(float64(metricLineH))))
+	pctMinW := tabularSampleWidth(c, "100.0%", tok.Type.Metric, 700)
+	ui.Row(c.Key("detail-elapsed-" + d.Task.TaskId)).FillWidth().MinHeight(headlineMinH).Wrap().AlignItems(ui.Center).Gap(tok.Density.Row).Children(func() {
 		ui.Text(c, headline).Bold().FontSize(tok.Type.Section).FontFeatures("tnum")
 		ui.Box(c).Grow(1)
-		if val >= 0 {
-			pctColor := stateColor(c, stateActive)
-			if val >= 1 {
-				pctColor = stateColor(c, stateSuccess)
+		ui.Row(c).MinWidth(pctMinW).Justify(ui.End).Shrink(0).Children(func() {
+			if val >= 0 {
+				pctColor := stateColor(c, stateActive)
+				if val >= 1 {
+					pctColor = stateColor(c, stateSuccess)
+				}
+				ui.Text(c, fmt.Sprintf("%.1f%%", val*100)).Bold().FontSize(tok.Type.Metric).FontFeatures("tnum").TextColor(pctColor).SingleLine()
 			}
-			ui.Text(c, fmt.Sprintf("%.1f%%", val*100)).Bold().FontSize(tok.Type.Metric).FontFeatures("tnum").TextColor(pctColor)
-		}
+		})
 	})
 	progressBar(c, val, tr(c, "detail.progress_bar_label")).Height(10)
 
 	passCount, failCount := countCaseOutcomes(p.Cases)
 	applyMaterial(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(tok.Density.Row).
 		Padding(tok.Density.Row, tok.Density.Stack), materialSunken).Children(func() {
-		if isRunning {
-			ambientLifecycleDot(c, tok.Color.Active, true)
-		} else {
-			components.Icon(c, remixicon.Play).Size(13, 13).TextColor(tok.Color.FgTertiary)
-		}
+		ui.Box(c).Size(13, 13).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+			if isRunning {
+				ambientLifecycleDot(c, tok.Color.Active, true)
+			} else {
+				components.Icon(c, remixicon.Play).Size(13, 13).TextColor(tok.Color.FgTertiary)
+			}
+		})
 		ui.Text(c, trf(c, "detail.current_case", "case_id", reportText(emptyText(p.CurrentCaseId)))).
 			FontSize(tok.Type.Caption).FontFeatures("tnum").TextColor(tok.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine()
-		if passCount > 0 {
-			passKey := "pass"
-			inlineBadge(c, fmt.Sprintf("%s %d", reportQualityFor(c, &passKey), passCount), stateSuccess, badgeOptions{Size: sizeSM, Style: badgeSoft})
-		}
-		if failCount > 0 {
-			inlineBadge(c, fmt.Sprintf("%s %d", stateLabelFor(contextLocale(c), "failed"), failCount), stateDanger, badgeOptions{Size: sizeSM, Style: badgeSoft})
-		}
+		detailOutcomeBadges(c, passCount, failCount, p.Total)
 	})
 
 	s.detailCasesTable(c, p)
