@@ -41,9 +41,6 @@ func (s *viewState) downloadsEngineDrawer(c *ui.Context) {
 		Width: c.Theme().Space(145),
 	}, func(ui.Element) {
 		t := tokens(c)
-		isPolystrataManaged := family.ID == "polystrata" && build.AcquireMode == core.EngineAcquireManagedSetup && (build.Platform == hostPlatform || build.Platform == "any")
-		var polystrataSelected starterOption
-		var hasPolystrataOpt bool
 
 		ui.Scroll(c.Key("downloads-engine-drawer-scroll")).FillWidth().Grow(1).MinHeight(0).Children(func() {
 			ui.Column(c).FillWidth().Gap(t.Density.CardGap).Children(func() {
@@ -61,38 +58,6 @@ func (s *viewState) downloadsEngineDrawer(c *ui.Context) {
 					}
 				})
 
-				if isPolystrataManaged {
-					polystrataSelected, hasPolystrataOpt = s.polystrataDrawerSetupSection(c, st, hostPlatform)
-					cmd := ""
-					if hasPolystrataOpt {
-						cmd = polystrataCLICommand(build, polystrataRequestForOption(polystrataSelected, st.polystrataModelSource))
-					}
-					note := strings.TrimSpace(build.Note)
-					componentFoldKeyed(c, "polystrata-drawer-cli-fold", tr(c, "downloads.engine_drawer.fold.cli_instructions"), func() {
-						ui.Column(c).FillWidth().Gap(t.Density.Row).Children(func() {
-							ui.Text(c, tr(c, "downloads.polystrata.drawer.gguf_reuse_hint")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-							if note != "" {
-								ui.Text(c, note).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-							}
-							if cmd != "" {
-								applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Padding(t.Density.Inset), materialInset).Children(func() {
-									ui.Text(c, cmd).Grow(1).MinWidth(0).Selectable().FontSize(t.Type.Caption)
-									outlineIconButton(c, remixicon.Copy, tr(c, "downloads.action.copy_cmd")).OnClick(func() {
-										s.copyDownloadText(c, tr(c, "downloads.copy_subject.install_cmd"), cmd)
-									})
-								})
-							}
-						})
-					})
-					componentFoldKeyed(c, "polystrata-drawer-meta-fold", tr(c, "downloads.engine_drawer.fold.release_and_files"), func() {
-						ui.Column(c).FillWidth().Gap(t.Density.CardGap).Children(func() {
-							s.engineDrawerConfigSection(c, st, family, releases, rel, platforms, activePlatform, builds, build, hostPlatform, hasStable && hasNonStable)
-							s.engineDrawerArtifactsSection(c, build)
-						})
-					})
-					return
-				}
-
 				ui.Text(c, trf(c, "downloads.platform.supported_line", "platforms", enginePlatformSummary(rel))).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 				s.engineDrawerConfigSection(c, st, family, releases, rel, platforms, activePlatform, builds, build, hostPlatform, hasStable && hasNonStable)
 				s.engineDrawerArtifactsSection(c, build)
@@ -100,7 +65,7 @@ func (s *viewState) downloadsEngineDrawer(c *ui.Context) {
 			})
 		})
 
-		s.engineDrawerFooter(c, st, family, rel, build, hostPlatform, polystrataSelected, hasPolystrataOpt)
+		s.engineDrawerFooter(c, st, family, rel, build, hostPlatform)
 	})
 }
 
@@ -296,8 +261,6 @@ func (s *viewState) engineDrawerFooter(
 	rel core.EngineRelease,
 	build core.EnginePlatformBuild,
 	hostPlatform string,
-	polystrataSelected starterOption,
-	hasPolystrataOpt bool,
 ) {
 	t := tokens(c)
 	ui.Column(c.Key("downloads-engine-drawer-footer")).FillWidth().Shrink(0).Gap(t.Density.Row).Children(func() {
@@ -328,23 +291,16 @@ func (s *viewState) engineDrawerFooter(
 			switch {
 			case build.AcquireMode == core.EngineAcquireManagedSetup && (build.Platform == hostPlatform || build.Platform == "any"):
 				hasCTA = true
-				ctaText := tr(c, "downloads.engine_drawer.install_polystrata")
-				if s.isEngineFamilyInstalled("polystrata") {
-					ctaText = tr(c, "downloads.engine_drawer.install_selected_model")
-				}
+				ctaAriaLabel = installAria
 				if s.downloadActive("polystrata") {
-					ctaLabel, ctaAriaLabel, ctaDisabled = tr(c, "downloads.action.installing"), installAria, true
-				} else if (hasPolystrataOpt && s.isStarterOptionInstalled(polystrataSelected)) || (!hasPolystrataOpt && releaseInstalled) {
+					ctaLabel, ctaDisabled = tr(c, "downloads.action.installing"), true
+				} else if releaseInstalled {
 					ctaVariant, ctaLabel, ctaDisabled = components.ButtonSecondary, tr(c, "downloads.starter.cta.ready"), true
 				} else {
-					ctaLabel, ctaAriaLabel, ctaDisabled = ctaText, installAria, s.busy || !hasPolystrataOpt
+					ctaLabel, ctaDisabled = tr(c, "downloads.engine_drawer.install_version"), s.busy
 					ctaOnClick = func() {
-						if !hasPolystrataOpt {
-							return
-						}
-						req := polystrataRequestForOption(polystrataSelected, st.polystrataModelSource)
 						st.engineDrawerOpen = false
-						s.acquirePolystrataSetup(req)
+						s.acquirePolystrataEngine(rel, build)
 					}
 				}
 			case build.CanManagedVenvInstallOn(hostPlatform):

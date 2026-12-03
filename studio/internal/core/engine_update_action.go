@@ -222,14 +222,13 @@ func (s *Service) UpdateEngine(engineName string) (DownloadTask, *ApiError) {
 		return s.createEngineDownloadTask(info.DownloadURL, "", preferredBase, displayName, info.AssetBytes, replaced)
 
 	case EngineUpdateActionManaged:
-		if strings.TrimSpace(info.DownloadURL) == "" {
+		if strings.TrimSpace(info.DownloadURL) == "" || strings.TrimSpace(info.PrebuiltURL) == "" {
 			return DownloadTask{}, &ApiError{
 				Code:    "engine_update_manual_required",
 				Message: l10n.TR("core.engine_update.err.manual_required"),
 			}
 		}
-		var dataDir, backend, family, model, ggufPath string
-		var contextLen int
+		var dataDir, backend string
 		var replaced *replacedEngineTarget
 		if hasEntry && entry.installation != "" {
 			declWorkDir, declDataDir := readPolystrataInstallDirs(entry.installation)
@@ -242,19 +241,18 @@ func (s *Service) UpdateEngine(engineName string) (DownloadTask, *ApiError) {
 				dataDir = existingPolystrataDataDir(instDir)
 			}
 			backend = readPolystrataBackend(instDir)
-			family, model, ggufPath, contextLen = inferPolystrataUpdateSpec(instDir, dataDir)
 			replaced = s.resolveReplacedManagedPolystrataTarget(name, entry)
 		}
 		preferredBase := sanitizeEngineUpdateOutName("polystrata", info.LatestVersion)
 		return s.createPolystrataSetup(PolystrataSetupRequest{
-			Family:   family,
-			Model:    model,
-			Context:  contextLen,
-			GGUFPath: ggufPath,
-			Source:   info.DownloadURL,
-			DataDir:  dataDir,
-			Backend:  backend,
-		}, preferredBase, replaced)
+			EngineOnly:     true,
+			DisplayVersion: info.LatestVersion,
+			Source:         info.DownloadURL,
+			PrebuiltSource: info.PrebuiltURL,
+			PrebuiltSHA256: info.PrebuiltSHA256,
+			DataDir:        dataDir,
+			Backend:        backend,
+		}, preferredBase, replaced, nil)
 
 	case EngineUpdateActionVenv:
 		if !hasEntry {

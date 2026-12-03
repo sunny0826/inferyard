@@ -28,6 +28,8 @@ type EngineUpdateInfo struct {
 	ReleaseVersion   string             `json:"release_version,omitempty"`
 	ReleaseURL       string             `json:"release_url,omitempty"`
 	DownloadURL      string             `json:"download_url,omitempty"`
+	PrebuiltURL      string             `json:"prebuilt_url,omitempty"`
+	PrebuiltSHA256   string             `json:"prebuilt_sha256,omitempty"`
 	WheelURLs        []string           `json:"wheel_urls,omitempty"`
 	AssetName        string             `json:"asset_name,omitempty"`
 	AssetBytes       int64              `json:"asset_bytes,omitempty"`
@@ -298,6 +300,21 @@ func evaluateEngineUpdates(
 			pyMinor = "12"
 		}
 		downloadURL, assetName, assetBytes, releaseURL := catalogDirectArtifactFor(family, releaseID, platform, wantCUDA)
+		prebuiltURL, prebuiltSHA256 := "", ""
+		installedBackend := ""
+		if familyID == "polystrata" {
+			if !remoteNode && hasEntry && entry.installation != "" {
+				declWorkDir, _ := readPolystrataInstallDirs(entry.installation)
+				instDir := strings.TrimSpace(declWorkDir)
+				if instDir == "" {
+					instDir = filepath.Dir(entry.installation)
+				}
+				installedBackend = readPolystrataBackend(instDir)
+			}
+			if spec, hasSpec := defaultPolystrataPrebuilt(platform); hasSpec && installedBackend != "hip" {
+				prebuiltURL, prebuiltSHA256 = spec.URL, spec.SHA256
+			}
+		}
 		var wheelURLs []string
 		if hasUpdate && familyID == "vllm" && (platform != "darwin/arm64" || pyMinor == "12") {
 			wheelURLs = catalogManagedWheelURLs(family, releaseID, platform)
@@ -363,6 +380,11 @@ func evaluateEngineUpdates(
 							}
 						} else if familyID == "polystrata" && releaseID == "" && strings.TrimSpace(rem.DownloadURL) != "" {
 							downloadURL, assetName, assetBytes = strings.TrimSpace(rem.DownloadURL), filepath.Base(strings.TrimSpace(rem.DownloadURL)), 0
+							if pb, hasPB := matchPolystrataPrebuiltAsset(rem.Assets, platform, installedBackend); hasPB {
+								prebuiltURL, prebuiltSHA256, assetName, assetBytes = pb.URL, pb.SHA256, pb.Name, pb.Bytes
+							} else {
+								prebuiltURL, prebuiltSHA256 = "", ""
+							}
 						}
 					}
 					break
@@ -373,7 +395,8 @@ func evaluateEngineUpdates(
 		info := EngineUpdateInfo{
 			Engine: name, Family: familyID, InstalledVersion: installed, LatestVersion: latest,
 			ReleaseID: releaseID, ReleaseVersion: latest, ReleaseURL: releaseURL,
-			DownloadURL: downloadURL, WheelURLs: wheelURLs, AssetName: assetName,
+			DownloadURL: downloadURL, PrebuiltURL: prebuiltURL, PrebuiltSHA256: prebuiltSHA256,
+			WheelURLs: wheelURLs, AssetName: assetName,
 			AssetBytes: assetBytes, Distribution: dist, Variant: variant, Source: source, HasUpdate: hasUpdate,
 		}
 		info.Action, info.HintCommand = resolveEngineUpdateAction(info, entry, hasEntry, platform, remoteNode)
@@ -430,7 +453,7 @@ func resolveEngineUpdateAction(info EngineUpdateInfo, entry registryEntry, hasEn
 		}
 		return EngineUpdateActionDrawer, ""
 	case "polystrata":
-		if !remoteNode && strings.TrimSpace(info.DownloadURL) != "" {
+		if !remoteNode && strings.TrimSpace(info.DownloadURL) != "" && strings.TrimSpace(info.PrebuiltURL) != "" && isHex64(info.PrebuiltSHA256) {
 			return EngineUpdateActionManaged, ""
 		}
 		return EngineUpdateActionDrawer, ""

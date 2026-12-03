@@ -38,9 +38,6 @@ func (s *viewState) starterOptionTile(c *ui.Context, st *downloadsUIState, idx i
 	}
 	tile.OnClick(func() {
 		st.starterChoice = idx
-		if opt.Engine == "polystrata" {
-			st.polystrataDrawerModelID = opt.ModelID
-		}
 	})
 
 	tile.Children(func() {
@@ -141,7 +138,7 @@ func (s *viewState) starterPrimaryCTA(c *ui.Context, st *downloadsUIState, chose
 
 	switch chosen.Engine {
 	case "polystrata":
-		if s.downloadActive("polystrata") {
+		if s.downloadActive("polystrata") || s.downloadActive("polystrata_model") {
 			variant, label, disabled = components.ButtonSecondary, tr(c, "downloads.action.installing"), true
 		} else if s.isStarterOptionInstalled(chosen) {
 			variant, label, disabled = components.ButtonSecondary, tr(c, "downloads.starter.cta.ready"), true

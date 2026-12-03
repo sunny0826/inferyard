@@ -40,6 +40,11 @@ func strataAssetMatches(hay, fam, size string) bool {
 	return normFam != "" && normSize != "" && strings.Contains(normHay, normFam) && strings.Contains(normHay, normSize)
 }
 
+var polystrataKnownQuantSizes = []string{
+	"ud-q4_k_m", "ud-q3_k_m", "ud-q2_k_xl", "ud-q3_k_xl", "ud-q4_k_xl",
+	"iq1_m", "q2_0", "iq3_xxs", "iq3_s",
+}
+
 func strataAssetConflictsWithSize(asset core.ModelAsset, wantSize string) bool {
 	hay := strataAssetPrimaryText(asset)
 	normHay := normalizeMatchToken(hay)
@@ -47,10 +52,9 @@ func strataAssetConflictsWithSize(asset core.ModelAsset, wantSize string) bool {
 	if strings.Contains(hay, wantSize) || (normWant != "" && strings.Contains(normHay, normWant)) {
 		return false
 	}
-	for _, preset := range polystrataCatalogPresets {
-		other := strings.ToLower(strings.TrimSpace(preset.size))
+	for _, other := range polystrataKnownQuantSizes {
 		normOther := normalizeMatchToken(other)
-		if other != "" && other != wantSize && (strings.Contains(hay, other) || (normOther != "" && strings.Contains(normHay, normOther))) {
+		if other != wantSize && (strings.Contains(hay, other) || (normOther != "" && strings.Contains(normHay, normOther))) {
 			return true
 		}
 	}
@@ -125,7 +129,7 @@ func (s *viewState) isStarterOptionInstalled(opt starterOption) bool {
 		}
 		seenCfg := map[string]bool{}
 		for _, task := range s.downloads {
-			if task.Kind != "polystrata" || task.State != "done" || task.ModelConfigPath == nil {
+			if (task.Kind != "polystrata" && task.Kind != "polystrata_model") || task.State != "done" || task.ModelConfigPath == nil {
 				continue
 			}
 			cfgPath := cleanMatchPath(*task.ModelConfigPath)

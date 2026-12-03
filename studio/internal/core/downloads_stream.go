@@ -282,6 +282,16 @@ func (s *Service) RetryDownload(taskID string) (DownloadTask, *ApiError) {
 		copied := *orig.polystrata
 		polystrataCopy = &copied
 	}
+	var polystrataModelCopy *PolystrataModelRequest
+	if orig.polystrataModel != nil {
+		copied := *orig.polystrataModel
+		polystrataModelCopy = &copied
+	}
+	var followUpCopy *PolystrataModelRequest
+	if orig.followUpModel != nil {
+		copied := *orig.followUpModel
+		followUpCopy = &copied
+	}
 	tokenEnv := orig.tokenEnv
 	prevOutName := orig.Task.OutName
 	prevOutDir := orig.Task.OutDir
@@ -294,6 +304,10 @@ func (s *Service) RetryDownload(taskID string) (DownloadTask, *ApiError) {
 		prevModelSource = strings.TrimSpace(polystrataCopy.ModelSource)
 	}
 	s.mu.Unlock()
+
+	if kind == "polystrata_model" && polystrataModelCopy != nil {
+		return s.CreatePolystrataModelAcquire(*polystrataModelCopy)
+	}
 
 	u := s.userSettings()
 	root, apiErr := s.downloadRoot(kind, u)
@@ -312,7 +326,10 @@ func (s *Service) RetryDownload(taskID string) (DownloadTask, *ApiError) {
 	}
 	if kind == "polystrata" {
 		if active, found := s.activePolystrataSetupLocked(); found {
-			if (active.retryOf == taskID || samePolystrataRequest(active.polystrata, polystrataCopy)) && filepath.IsAbs(active.Task.OutDir) {
+			if active.Task.Kind == "polystrata" &&
+				(active.retryOf == taskID || samePolystrataRequest(active.polystrata, polystrataCopy)) &&
+				(followUpCopy == nil || samePolystrataModelRequest(active.followUpModel, followUpCopy)) &&
+				filepath.IsAbs(active.Task.OutDir) {
 				if _, err := Resolve(root, active.Task.OutDir); err == nil {
 					return clone(active.Task), nil
 				}
@@ -412,12 +429,13 @@ func (s *Service) RetryDownload(taskID string) (DownloadTask, *ApiError) {
 		task.LogPath = ptr(filepath.Join(outDir, ".inferyard-setup.log"))
 	}
 	entry := &downloadEntry{
-		Task:       task,
-		cancel:     cancel,
-		tokenEnv:   tokenEnv,
-		resume:     resume,
-		retryOf:    taskID,
+		Task:           task,
+		cancel:         cancel,
+		tokenEnv:       tokenEnv,
+		resume:         resume,
+		retryOf:        taskID,
 		polystrata:     polystrataCopy,
+		followUpModel:  followUpCopy,
 		dataDir:        prevDataDir,
 		replacedEngine: prevReplacedEngine,
 	}

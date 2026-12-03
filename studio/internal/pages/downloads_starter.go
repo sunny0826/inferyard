@@ -122,34 +122,14 @@ func starterTierState(tier string) stateKind {
 	}
 }
 
-func (s *viewState) defaultPolystrataSetupRequest() core.PolystrataSetupRequest {
-	st := s.ensureDownloadsUI()
-	rec := s.starterRecommendation()
-	opts := starterOptions(rec)
-	if st.starterChoice >= 0 && st.starterChoice < len(opts) && opts[st.starterChoice].Engine == "polystrata" {
-		return polystrataRequestForOption(opts[st.starterChoice], st.polystrataModelSource)
-	}
-	req := core.PolystrataSetupRequest{
-		ModelSource: st.polystrataModelSource,
-	}
-	if rec.Status != "blocked" && rec.Engine == "polystrata" {
-		req.Family = emptyText(rec.Family)
-		req.Model = emptyText(rec.Size)
-		if rec.RecommendedContext > 0 && rec.RecommendedContext <= 524288 {
-			req.Context = int(rec.RecommendedContext)
-		}
-		if validPolystrataBackend(rec.Backend) {
-			req.Backend = rec.Backend
-		}
-	}
-	return req
-}
-
-func polystrataRequestForOption(opt starterOption, modelSource string) core.PolystrataSetupRequest {
-	req := core.PolystrataSetupRequest{
+func polystrataModelRequestForOption(opt starterOption, modelSource string) core.PolystrataModelRequest {
+	req := core.PolystrataModelRequest{
+		CatalogID:   opt.ModelID,
+		Title:       starterOptionTitle(opt),
 		Family:      opt.Family,
 		Model:       opt.Size,
 		ModelSource: modelSource,
+		TotalBytes:  opt.EstimatedDownloadBytes,
 	}
 	if opt.RecommendedContext > 0 && opt.RecommendedContext <= 524288 {
 		req.Context = int(opt.RecommendedContext)
@@ -358,7 +338,7 @@ func (s *viewState) hasStarterContent(rec core.StarterRecommendation) bool {
 
 func (s *viewState) starterDefaultCollapsed() bool {
 	assets := s.availableTaskAssets()
-	return assets.engine || assets.model || s.downloadActive("engine") || s.downloadActive("model") || s.downloadActive("polystrata") || s.hasUnresolvedDownloadTask()
+	return assets.engine || assets.model || s.downloadActive("engine") || s.downloadActive("model") || s.downloadActive("polystrata") || s.downloadActive("polystrata_model") || s.hasUnresolvedDownloadTask()
 }
 
 func (s *viewState) starterPanelExpanded() bool {
@@ -399,7 +379,7 @@ func (s *viewState) startStarterOption(opt starterOption, navigateToDownloads bo
 			s.setStarterPanelExpanded(false)
 			s.selected = "library"
 		}
-		s.acquirePolystrataSetup(polystrataRequestForOption(opt, st.polystrataModelSource))
+		s.acquirePolystrataModel(polystrataModelRequestForOption(opt, st.polystrataModelSource))
 	case "mlx-lm", "vllm":
 		s.startStarterManagedVenvOption(opt, navigateToDownloads)
 	default:
@@ -439,20 +419,4 @@ func (s *viewState) startStarterOption(opt starterOption, navigateToDownloads bo
 			st.openEngineDrawer(famID, relID, hostPlatform, buildID)
 		}
 	}
-}
-
-func (s *viewState) openPolystrataDrawerForCurrentHost() {
-	fam, ok := s.engineCatalogRegistry().FamilyByID("polystrata")
-	if !ok || len(fam.Releases) == 0 {
-		return
-	}
-	st := s.ensureDownloadsUI()
-	hostPlatform := s.downloadsHostPlatform()
-	releases := fam.ReleasesForPlatform(hostPlatform, false)
-	if len(releases) == 0 {
-		releases = fam.Releases
-	}
-	rel := resolveEngineRelease(st.selectedRelease[fam.ID], releases)
-	build := pickEngineBuildForPlatform(st, fam.ID, rel, hostPlatform)
-	s.openPolystrataConfigDrawer(fam.ID, rel.ID, build.Platform, build.ID)
 }

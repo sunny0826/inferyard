@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"fmt"
 	"net/url"
 	"path/filepath"
 	"strings"
@@ -28,6 +29,7 @@ func (s *viewState) downloadsModelDrawer(c *ui.Context) {
 	}
 
 	hostPlatform := s.downloadsHostPlatform()
+	isStrataPack := entry.Format == "strata_pack"
 	activeURL, activeSourceLabel := modelCatalogSource(entry, st.modelSource)
 	usingMirror := entry.MirrorURL != "" && st.modelSource == "modelscope"
 	versionText := core.PinnedSourceRevision(activeURL)
@@ -46,7 +48,7 @@ func (s *viewState) downloadsModelDrawer(c *ui.Context) {
 		t := tokens(c)
 		ui.Scroll(c.Key("downloads-model-drawer-scroll")).FillWidth().Grow(1).MinHeight(0).Children(func() {
 			ui.Column(c).FillWidth().Gap(t.Density.CardGap).Children(func() {
-				if entry.MirrorURL != "" {
+				if entry.MirrorURL != "" || isStrataPack {
 					prev := st.modelSource
 					segmentedControl(c, tr(c, "downloads.model_drawer.source_label"), &st.modelSource, []components.NativeSelectOption[string]{
 						{Value: "huggingface", Label: "Hugging Face"},
@@ -91,42 +93,59 @@ func (s *viewState) downloadsModelDrawer(c *ui.Context) {
 					})
 				}
 
-				heading(c, tr(c, "downloads.engine_drawer.section.urls"), 3)
-				applyMaterial(c, ui.Column(c).FillWidth().Gap(t.Density.Tight).Padding(t.Density.Inset), materialInset).Children(func() {
-					ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-						ui.Text(c, activeSourceLabel).Bold()
-						if entry.Bytes > 0 {
-							badge(c, catalogHumanSize(entry.Bytes), stateNeutral, badgeOptions{Style: badgeOutline, Size: sizeSM})
-						}
-					})
-					ui.Text(c, activeURL).Selectable().FontSize(t.Type.Caption)
-					hasSHA := !usingMirror && entry.SHA256 != ""
-					collapseReveal(c, "model-drawer-sha256-"+entry.ID, hasSHA, 0, func() {
-						ui.Text(c, trf(c, "downloads.engine_drawer.sha256_value", "sha256", entry.SHA256)).Selectable().FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
-					})
-					studioTooltipGroup(c, ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight), func() {
-						outlineIconButton(c, remixicon.Copy, tr(c, "downloads.action.copy_url")).Label(trf(c, "downloads.model_drawer.copy_url_label", "id", entry.ID)).OnClick(func() {
-							s.copyDownloadText(c, tr(c, "downloads.engine_drawer.section.urls"), activeURL)
+				if isStrataPack {
+					instArg := s.polystrataInstalledCLIPath()
+					cmd := fmt.Sprintf("inferyard model acquire-polystrata --installation %s --family %s --model %s --context %d --model-source %s",
+						instArg, entry.PolystrataFamily, entry.PolystrataModel, entry.RecommendedContext, st.modelSource)
+					heading(c, tr(c, "downloads.model_drawer.cli_acquire"), 3)
+					applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Padding(t.Density.Inset), materialInset).Children(func() {
+						ui.Text(c, cmd).Grow(1).MinWidth(0).Selectable().FontSize(t.Type.Caption)
+						outlineIconButton(c, remixicon.Copy, tr(c, "downloads.action.copy_cmd")).OnClick(func() {
+							s.copyDownloadText(c, tr(c, "downloads.copy_subject.install_cmd"), cmd)
 						})
-						outlineIconButton(c, remixicon.ExternalLink, tr(c, "downloads.action.open_link")).Label(trf(c, "downloads.model_drawer.open_link_label", "id", entry.ID)).OnClick(func() {
-							s.openDownloadURL(c, modelCatalogTitle(entry), activeURL)
-						})
-						if entry.SHA256 != "" {
-							outlineIconButton(c, remixicon.Copy, tr(c, "downloads.action.copy_sha256")).
-								Label(trf(c, "downloads.model_drawer.copy_sha256_label", "id", entry.ID)).
-								Disabled(usingMirror).
-								OnClick(func() {
-									s.copyDownloadText(c, "SHA-256", entry.SHA256)
-								})
-						}
 					})
-				})
+				} else {
+					heading(c, tr(c, "downloads.engine_drawer.section.urls"), 3)
+					applyMaterial(c, ui.Column(c).FillWidth().Gap(t.Density.Tight).Padding(t.Density.Inset), materialInset).Children(func() {
+						ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+							ui.Text(c, activeSourceLabel).Bold()
+							if entry.Bytes > 0 {
+								badge(c, catalogHumanSize(entry.Bytes), stateNeutral, badgeOptions{Style: badgeOutline, Size: sizeSM})
+							}
+						})
+						ui.Text(c, activeURL).Selectable().FontSize(t.Type.Caption)
+						hasSHA := !usingMirror && entry.SHA256 != ""
+						collapseReveal(c, "model-drawer-sha256-"+entry.ID, hasSHA, 0, func() {
+							ui.Text(c, trf(c, "downloads.engine_drawer.sha256_value", "sha256", entry.SHA256)).Selectable().FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
+						})
+						studioTooltipGroup(c, ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight), func() {
+							outlineIconButton(c, remixicon.Copy, tr(c, "downloads.action.copy_url")).Label(trf(c, "downloads.model_drawer.copy_url_label", "id", entry.ID)).OnClick(func() {
+								s.copyDownloadText(c, tr(c, "downloads.engine_drawer.section.urls"), activeURL)
+							})
+							outlineIconButton(c, remixicon.ExternalLink, tr(c, "downloads.action.open_link")).Label(trf(c, "downloads.model_drawer.open_link_label", "id", entry.ID)).OnClick(func() {
+								s.openDownloadURL(c, modelCatalogTitle(entry), activeURL)
+							})
+							if entry.SHA256 != "" {
+								outlineIconButton(c, remixicon.Copy, tr(c, "downloads.action.copy_sha256")).
+									Label(trf(c, "downloads.model_drawer.copy_sha256_label", "id", entry.ID)).
+									Disabled(usingMirror).
+									OnClick(func() {
+										s.copyDownloadText(c, "SHA-256", entry.SHA256)
+									})
+							}
+						})
+					})
+				}
 			})
 		})
 		ui.Column(c.Key("downloads-model-drawer-footer")).FillWidth().Shrink(0).Gap(t.Density.Row).Children(func() {
 			ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
 			ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-				if repoURL := modelCatalogRepoURL(activeURL); repoURL != "" && repoURL != activeURL {
+				repoURL := modelCatalogRepoURL(activeURL)
+				if repoURL == "" && strings.TrimSpace(entry.HomepageURL) != "" {
+					repoURL = strings.TrimSpace(entry.HomepageURL)
+				}
+				if repoURL != "" && repoURL != activeURL {
 					outlineButton(c, tr(c, "downloads.model_drawer.open_repo")).OnClick(func() {
 						s.openDownloadURL(c, modelCatalogTitle(entry), repoURL)
 					})
@@ -145,14 +164,55 @@ func (s *viewState) downloadsModelDrawer(c *ui.Context) {
 					Label(trf(c, "downloads.model_drawer.download_this_label", "id", entry.ID)).
 					Disabled(ctaDisabled)
 				if !downloading && dlBtn.Clicked() {
-					s.acquireModelSource(activeURL, "")
+					if isStrataPack {
+						st.modelDrawerOpen = false
+						s.acquirePolystrataModelEntry(entry, st.modelSource)
+					} else {
+						s.acquireModelSource(activeURL, "")
+					}
 				}
 			})
 		})
 	})
 }
 
+func (s *viewState) polystrataInstalledCLIPath() string {
+	fallback := ""
+	for _, eng := range s.registry.Engines {
+		if eng.Family != "polystrata" || strings.TrimSpace(eng.Path) == "" {
+			continue
+		}
+		p := strings.TrimSpace(eng.Path)
+		if s.eligibility(eng.Name).State == core.EngineCheckEligible {
+			if strings.ContainsAny(p, " \t") {
+				return fmt.Sprintf("%q", p)
+			}
+			return p
+		}
+		if fallback == "" {
+			fallback = p
+		}
+	}
+	if fallback != "" {
+		if strings.ContainsAny(fallback, " \t") {
+			return fmt.Sprintf("%q", fallback)
+		}
+		return fallback
+	}
+	return "./polystrata/installation.json"
+}
+
 func modelTaskMatchesEntry(task core.DownloadTask, entry core.CatalogEntry) bool {
+	if entry.Format == "strata_pack" {
+		want := "polystrata://" + strings.TrimSpace(entry.PolystrataFamily) + "/" + strings.TrimSpace(entry.PolystrataModel)
+		if task.Kind == "polystrata_model" {
+			return strings.EqualFold(strings.TrimSpace(task.SourceUrl), want)
+		}
+		if task.Kind == "polystrata" && task.State == "downloading" && task.RequestedSourceUrl != "" {
+			return strings.EqualFold(strings.TrimSpace(task.RequestedSourceUrl), want)
+		}
+		return false
+	}
 	if task.Kind != "model" {
 		return false
 	}
@@ -181,6 +241,31 @@ func modelAssetMatchesOutDir(assetPath, outDir string) bool {
 }
 
 func (s *viewState) isModelEntryDownloaded(entry core.CatalogEntry) bool {
+	if entry.Format == "strata_pack" {
+		fam := strings.ToLower(strings.TrimSpace(entry.PolystrataFamily))
+		size := strings.ToLower(strings.TrimSpace(entry.PolystrataModel))
+		availableByPath := map[string]bool{}
+		for _, m := range s.registry.Models {
+			if !m.Available || m.Format != "strata_pack" {
+				continue
+			}
+			if cleaned := cleanMatchPath(m.Path); cleaned != "" {
+				availableByPath[cleaned] = true
+			}
+			if strataAssetMatches(strataAssetPrimaryText(m), fam, size) {
+				return true
+			}
+		}
+		for _, task := range s.downloads {
+			if task.State != "done" || task.ModelConfigPath == nil || !modelTaskMatchesEntry(task, entry) {
+				continue
+			}
+			if availableByPath[cleanMatchPath(*task.ModelConfigPath)] {
+				return true
+			}
+		}
+		return false
+	}
 	for _, task := range s.downloads {
 		if task.State != "done" || !modelTaskMatchesEntry(task, entry) {
 			continue
@@ -211,6 +296,12 @@ func modelCatalogMirrorLabel(entry core.CatalogEntry) string {
 }
 
 func modelCatalogSource(entry core.CatalogEntry, source string) (activeURL, activeLabel string) {
+	if entry.Format == "strata_pack" {
+		if source == "modelscope" {
+			return entry.HomepageURL, "ModelScope"
+		}
+		return entry.HomepageURL, "Hugging Face"
+	}
 	if source == "modelscope" && entry.MirrorURL != "" {
 		return entry.MirrorURL, modelCatalogMirrorLabel(entry)
 	}
@@ -235,6 +326,8 @@ func modelCatalogFormat(entry core.CatalogEntry) string {
 		return "directory"
 	case "ninfer":
 		return "ninfer"
+	case "strata_pack":
+		return "strata_pack"
 	default:
 		return "gguf"
 	}
@@ -251,6 +344,8 @@ func modelCatalogEngineLabel(entry core.CatalogEntry) string {
 		return "vLLM"
 	case "ninfer":
 		return "NInfer"
+	case "polystrata":
+		return "PolyStrata"
 	case "llama-cpp":
 		lower := strings.ToLower(entry.URL)
 		if strings.Contains(lower, "ptq1_0") || strings.Contains(lower, "pq2_0") {

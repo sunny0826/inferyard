@@ -5,6 +5,19 @@ import "inferyard/studio/internal/l10n"
 func polystrataProvider() EngineCatalogProvider {
 	releaseURL := "https://github.com/simplexai-labs/PolyStrata/releases/tag/v0.2.20-poly.5"
 	sourceArtifact := artifactFromCatalog("engine-polystrata", "source", "PolyStrata v0.2.20-poly.5", "v0.2.20-poly.5")
+	buildArtifacts := func(platform string) []EngineArtifact {
+		arts := []EngineArtifact{sourceArtifact}
+		if pb, ok := polystrataPrebuiltArtifact(platform); ok {
+			arts = append(arts, pb)
+		}
+		return arts
+	}
+	installCmd := func(platform, outFlag, backend string) string {
+		if spec, ok := defaultPolystrataPrebuilt(platform); ok {
+			return "inferyard engine prepare-polystrata --engine-only --out " + outFlag + " --backend " + backend + " --prebuilt-source " + spec.URL
+		}
+		return "inferyard engine prepare-polystrata --engine-only --out " + outFlag + " --backend " + backend
+	}
 	return StaticEngineProvider{
 		Family: EngineFamilyCatalog{
 			ID:             "polystrata",
@@ -30,26 +43,26 @@ func polystrataProvider() EngineCatalogProvider {
 							Platform:       "darwin/arm64",
 							Variant:        "Apple Silicon (Metal)",
 							AcquireMode:    EngineAcquireManagedSetup,
-							Artifacts:      []EngineArtifact{sourceArtifact},
-							InstallCommand: "inferyard engine prepare-polystrata --out ./polystrata --backend metal",
+							Artifacts:      buildArtifacts("darwin/arm64"),
+							InstallCommand: installCmd("darwin/arm64", "./polystrata", "metal"),
 							Note:           l10n.TR("core.engine_catalog.note.polystrata_macos"),
 						},
 						{
 							ID:             "engine-polystrata-win-x64",
 							Platform:       "windows/amd64",
-							Variant:        "NVIDIA CUDA / AMD HIP",
+							Variant:        "NVIDIA CUDA",
 							AcquireMode:    EngineAcquireManagedSetup,
-							Artifacts:      []EngineArtifact{sourceArtifact},
-							InstallCommand: `inferyard engine prepare-polystrata --out .\polystrata --backend auto`,
+							Artifacts:      buildArtifacts("windows/amd64"),
+							InstallCommand: installCmd("windows/amd64", `.\polystrata`, "cuda"),
 							Note:           l10n.TR("core.engine_catalog.note.polystrata_win"),
 						},
 						{
 							ID:             "engine-polystrata-linux-x64",
 							Platform:       "linux/amd64",
-							Variant:        "NVIDIA CUDA / AMD HIP",
+							Variant:        "NVIDIA CUDA",
 							AcquireMode:    EngineAcquireManagedSetup,
-							Artifacts:      []EngineArtifact{sourceArtifact},
-							InstallCommand: "inferyard engine prepare-polystrata --out ./polystrata --backend auto",
+							Artifacts:      buildArtifacts("linux/amd64"),
+							InstallCommand: installCmd("linux/amd64", "./polystrata", "cuda"),
 							Note:           l10n.TR("core.engine_catalog.note.polystrata_linux"),
 						},
 					},

@@ -79,17 +79,25 @@ func (p *previewSession) startDownload(op previewDownload) {
 func (p *previewSession) startPolystrataSetup(req core.PolystrataSetupRequest) {
 	s := p.state
 	for _, task := range s.downloads {
-		if task.Kind == "polystrata" && task.State == "downloading" {
+		if (task.Kind == "polystrata" || task.Kind == "polystrata_model") && task.State == "downloading" {
 			return
 		}
 	}
 	id := p.nextID("polystrata")
 	parts := []string{"PolyStrata"}
-	if strings.TrimSpace(req.Family) != "" {
-		parts = append(parts, strings.TrimSpace(req.Family))
-	}
-	if strings.TrimSpace(req.Model) != "" {
-		parts = append(parts, strings.TrimSpace(req.Model))
+	if req.EngineOnly {
+		ver := strings.TrimSpace(req.DisplayVersion)
+		if ver == "" {
+			ver = "v0.2.20-poly.5"
+		}
+		parts = append(parts, ver)
+	} else {
+		if strings.TrimSpace(req.Family) != "" {
+			parts = append(parts, strings.TrimSpace(req.Family))
+		}
+		if strings.TrimSpace(req.Model) != "" {
+			parts = append(parts, strings.TrimSpace(req.Model))
+		}
 	}
 	outName := "polystrata-" + id
 	outDir := filepath.Join(emptyText(s.settings.Effective.WorkspaceRoot), "engines", outName)
@@ -140,6 +148,7 @@ func (p *previewSession) tickPolystrataSetup(id string, fail bool, tick int) {
 				p.recordPreviewEvent("download.state", map[string]any{"task": *task})
 				return
 			}
+			saved := p.polystrataReqs[id]
 			switch tick {
 			case 0:
 				task.Stage, task.Step, task.Percent = "downloading_runtime", previewValue(2), previewValue(35.0)
@@ -148,15 +157,22 @@ func (p *previewSession) tickPolystrataSetup(id string, fail bool, tick int) {
 				task.Stage, task.Step, task.Percent = "setup_engine", previewValue(3), previewValue(65.0)
 				task.Detail = previewValue(l10n.TR("preview.polystrata.stage.build_metal"))
 			case 2:
-				task.Stage, task.Step, task.Percent = "downloading_model", previewValue(4), previewValue(90.0)
-				task.Detail = previewValue(l10n.TR("preview.polystrata.stage.download_model"))
+				if saved.EngineOnly {
+					task.Stage, task.Step, task.Percent = "verifying", previewValue(4), previewValue(90.0)
+					task.Detail = previewValue("strata-poly")
+				} else {
+					task.Stage, task.Step, task.Percent = "downloading_model", previewValue(4), previewValue(90.0)
+					task.Detail = previewValue(l10n.TR("preview.polystrata.stage.download_model"))
+				}
 			default:
 				instPath := filepath.Join(task.OutDir, "installation.json")
-				cfgPath := filepath.Join(task.OutDir, "strata-preview.json")
 				task.State, task.Stage, task.Percent, task.FinishedAt = "done", "", previewValue(100.0), previewValue(p.timestamp())
 				task.EnginePath = previewValue(instPath)
 				task.InstallationPath = previewValue(instPath)
-				task.ModelConfigPath = previewValue(cfgPath)
+				if !saved.EngineOnly {
+					cfgPath := filepath.Join(task.OutDir, "strata-preview.json")
+					task.ModelConfigPath = previewValue(cfgPath)
+				}
 				p.installDownloadedAsset(task)
 				p.recordPreviewEvent("download.state", map[string]any{"task": *task})
 				return
@@ -243,6 +259,9 @@ func (p *previewSession) installDownloadedAsset(task *core.DownloadTask) {
 		}
 		s.checks.Engines[engName] = core.EngineEligibility{State: core.EngineCheckEligible, Family: "polystrata", VerificationScope: "installation", Version: "v0.2.20-poly.5"}
 		cfgPath := emptyText(task.ModelConfigPath)
+		if cfgPath == "" {
+			return
+		}
 		modelExists := false
 		for _, m := range s.registry.Models {
 			if cfgPath != "" && m.Path == cfgPath {

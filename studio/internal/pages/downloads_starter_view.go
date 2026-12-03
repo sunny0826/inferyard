@@ -207,8 +207,9 @@ func (s *viewState) renderStarterRecommendationPanel(c *ui.Context, contextMode 
 		chosen := opts[st.starterChoice]
 		s.renderStarterRecommendedArgsStrip(c, "starter-recommended-args", chosen)
 
-		// Inline macOS Xcode CLT notice when PolyStrata is selected
-		collapseReveal(c, "starter-xcode-clt-reveal", chosen.Engine == "polystrata" && slices.Contains(rec.Notes, "xcode_clt_missing"), 0, func() {
+		// Inline macOS Xcode CLT notice only when a Strata Pack model is selected
+		needsXcodeCLT := chosen.Engine == "polystrata" && chosen.ModelFormat == "strata_pack" && slices.Contains(rec.Notes, "xcode_clt_missing")
+		collapseReveal(c, "starter-xcode-clt-reveal", needsXcodeCLT, 0, func() {
 			applyMaterial(c, ui.Row(c.Key("starter-xcode-clt-hint")).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Padding(t.Density.Inset), materialInset).Children(func() {
 				badge(c, tr(c, "downloads.starter.xcode_badge"), stateWarning, badgeOptions{Style: badgeSoft, Size: sizeSM})
 				ui.Text(c, tr(c, "downloads.starter.xcode_desc")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
@@ -259,15 +260,6 @@ func (s *viewState) renderStarterRecommendationPanel(c *ui.Context, contextMode 
 			})
 
 			ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-				if chosen.Engine == "polystrata" {
-					outlineButton(c, tr(c, "downloads.starter.more_config")).Label(tr(c, "downloads.starter.more_polystrata_config_label")).OnClick(func() {
-						st.polystrataDrawerModelID = chosen.ModelID
-						if contextMode == "dashboard" {
-							s.selected = "library"
-						}
-						s.openPolystrataDrawerForCurrentHost()
-					})
-				}
 				if contextMode == "dashboard" {
 					outlineButton(c, tr(c, "downloads.starter.go_downloads")).OnClick(func() {
 						s.openDownloadsWithStarterExpanded()

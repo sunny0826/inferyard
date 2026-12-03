@@ -174,9 +174,10 @@ func (m *engineUpdateManager) fetchGitHubRelease(ctx context.Context, client *ht
 				continue
 			}
 			assets = append(assets, remoteReleaseAsset{
-				Name:  strings.TrimSpace(a.Name),
-				URL:   dl,
-				Bytes: a.Size,
+				Name:   strings.TrimSpace(a.Name),
+				URL:    dl,
+				Bytes:  a.Size,
+				SHA256: parseGitHubAssetSHA256(a.Digest),
 			})
 		}
 		return remoteEngineRelease{

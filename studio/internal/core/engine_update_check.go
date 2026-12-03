@@ -51,9 +51,10 @@ type EngineUpdatesStatus struct {
 }
 
 type remoteReleaseAsset struct {
-	Name  string `json:"name"`
-	URL   string `json:"url"`
-	Bytes int64  `json:"bytes,omitempty"`
+	Name   string `json:"name"`
+	URL    string `json:"url"`
+	Bytes  int64  `json:"bytes,omitempty"`
+	SHA256 string `json:"sha256,omitempty"`
 }
 
 type remoteEngineRelease struct {
@@ -344,7 +345,8 @@ func (s *Service) checkEngineUpdatesInternal(ctx context.Context, manual bool) (
 	m.mu.Lock()
 	for _, target := range targets {
 		cached, ok := m.remote[target.key]
-		if !manual && ok && nowTime.Sub(cached.FetchedAt) < m.opts.CacheTTL {
+		staleDigest := target.family == "polystrata" && ok && !remotePolystrataHasPrebuiltDigest(cached, target.platform)
+		if !manual && ok && !staleDigest && nowTime.Sub(cached.FetchedAt) < m.opts.CacheTTL {
 			continue
 		}
 		toFetch = append(toFetch, target)

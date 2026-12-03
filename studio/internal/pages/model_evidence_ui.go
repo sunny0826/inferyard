@@ -342,9 +342,5 @@ func (s *viewState) triggerEngineUpdate(eng core.EngineAsset, upd core.EngineUpd
 	st.selectedRelease[fam.ID] = rel.ID
 	st.selectedBuild[fam.ID] = ""
 	build := pickEngineBuildForPlatform(st, fam.ID, rel, hostPlatform)
-	if fam.ID == "polystrata" {
-		s.openPolystrataConfigDrawer(fam.ID, rel.ID, build.Platform, build.ID)
-		return
-	}
 	st.openEngineDrawer(fam.ID, rel.ID, build.Platform, build.ID)
 }
