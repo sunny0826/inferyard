@@ -199,3 +199,61 @@ def test_prepare_rejects_invalid_urls_existing_output_and_http_errors(tmp_path):
             url, tmp_path / "net-fail", client=_FakeClient({url: httpx.ConnectError("offline")})
         )
     assert _staging_dirs(tmp_path) == []
+
+
+def test_polystrata_archive_extract_validates_symlinks_and_entrypoint_imports(tmp_path):
+    from inferyard.application import polystrata_prepare as polystrata_app
+    from inferyard.provisioning import polystrata_archive, polystrata_prepare
+
+    assert callable(polystrata_app.execute)
+    assert callable(polystrata_prepare.prepare_polystrata)
+
+    valid_tar = tmp_path / "polystrata-valid.tar.gz"
+    valid_tar.write_bytes(
+        _tar_gz_bytes(
+            [
+                ("file", "PolyStrata-v1/terminal/setup.py", b"print('ok')\n"),
+                ("file", "PolyStrata-v1/terminal/serve/server.py", b"print('srv')\n"),
+                ("symlink", "PolyStrata-v1/terminal/link.py", "setup.py"),
+            ]
+        )
+    )
+    out_ok = tmp_path / "ps-ok"
+    polystrata_archive.acquire_runtime_tree(
+        out_ok,
+        remote_source=None,
+        local_archive=valid_tar,
+        kind="tar_gz",
+        expected_sha256=None,
+        resume=False,
+        timeout_seconds=30.0,
+        proxy_origin=None,
+        client=None,
+        emitter=polystrata_archive.ProgressEmitter(enabled=False),
+    )
+    assert (out_ok / "terminal" / "setup.py").is_file()
+    assert (out_ok / "terminal" / "link.py").is_symlink()
+
+    unsafe_tar = tmp_path / "polystrata-unsafe.tar.gz"
+    unsafe_tar.write_bytes(
+        _tar_gz_bytes(
+            [
+                ("file", "PolyStrata-v1/terminal/setup.py", b"print('ok')\n"),
+                ("file", "PolyStrata-v1/terminal/serve/server.py", b"print('srv')\n"),
+                ("symlink", "PolyStrata-v1/terminal/escape", "../../etc/passwd"),
+            ]
+        )
+    )
+    with pytest.raises(PreparationError, match="unsafe_archive_entry"):
+        polystrata_archive.acquire_runtime_tree(
+            tmp_path / "ps-bad",
+            remote_source=None,
+            local_archive=unsafe_tar,
+            kind="tar_gz",
+            expected_sha256=None,
+            resume=False,
+            timeout_seconds=30.0,
+            proxy_origin=None,
+            client=None,
+            emitter=polystrata_archive.ProgressEmitter(enabled=False),
+        )

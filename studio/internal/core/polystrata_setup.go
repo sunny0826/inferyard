@@ -103,10 +103,10 @@ func (s *Service) activePolystrataSetupLocked() (*downloadEntry, bool) {
 }
 
 func (s *Service) CreatePolystrataSetup(req PolystrataSetupRequest) (DownloadTask, *ApiError) {
-	return s.createPolystrataSetup(req, nil)
+	return s.createPolystrataSetup(req, "", nil)
 }
 
-func (s *Service) createPolystrataSetup(req PolystrataSetupRequest, replaced *replacedEngineTarget) (DownloadTask, *ApiError) {
+func (s *Service) createPolystrataSetup(req PolystrataSetupRequest, preferredBase string, replaced *replacedEngineTarget) (DownloadTask, *ApiError) {
 	if failure := validatePolystrataSetupRequest(req); failure != nil {
 		return DownloadTask{}, failure
 	}
@@ -141,14 +141,18 @@ func (s *Service) createPolystrataSetup(req PolystrataSetupRequest, replaced *re
 	if sourceURL == "" {
 		sourceURL = polystrataDefaultSourceURL
 	}
-	if strings.TrimSpace(req.OutName) == "" {
+	if strings.TrimSpace(req.OutName) == "" && strings.TrimSpace(preferredBase) == "" && replaced == nil {
 		if existingName, existingDir, ok := existingManagedPolystrataDir(root, u, sourceURL); ok {
 			outName, outDir, resume = existingName, existingDir, true
 		}
 	}
 	if outDir == "" {
+		base := "polystrata"
+		if strings.TrimSpace(preferredBase) != "" && ValidDownloadName(preferredBase) {
+			base = preferredBase
+		}
 		var failure *ApiError
-		outName, outDir, failure = s.downloadOutputLocked(root, req.OutName, "polystrata")
+		outName, outDir, failure = s.downloadOutputLocked(root, req.OutName, base)
 		if failure != nil {
 			return DownloadTask{}, failure
 		}

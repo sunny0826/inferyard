@@ -217,9 +217,9 @@ func (s *Service) UpdateEngine(engineName string) (DownloadTask, *ApiError) {
 		if hasEntry && entry.installation == "" {
 			replaced = s.resolveReplacedManagedBinaryTarget(name, entry, reg.engines)
 		}
-		outName := sanitizeEngineUpdateOutName(prefix, info.LatestVersion)
+		preferredBase := sanitizeEngineUpdateOutName(prefix, info.LatestVersion)
 		displayName := fmt.Sprintf("%s · %s", engineUpdateDisplayTitle(info.Family, name), info.LatestVersion)
-		return s.createEngineDownloadTask(info.DownloadURL, outName, displayName, info.AssetBytes, replaced)
+		return s.createEngineDownloadTask(info.DownloadURL, "", preferredBase, displayName, info.AssetBytes, replaced)
 
 	case EngineUpdateActionManaged:
 		if strings.TrimSpace(info.DownloadURL) == "" {
@@ -245,17 +245,16 @@ func (s *Service) UpdateEngine(engineName string) (DownloadTask, *ApiError) {
 			family, model, ggufPath, contextLen = inferPolystrataUpdateSpec(instDir, dataDir)
 			replaced = s.resolveReplacedManagedPolystrataTarget(name, entry)
 		}
-		outName := sanitizeEngineUpdateOutName("polystrata", info.LatestVersion)
+		preferredBase := sanitizeEngineUpdateOutName("polystrata", info.LatestVersion)
 		return s.createPolystrataSetup(PolystrataSetupRequest{
 			Family:   family,
 			Model:    model,
 			Context:  contextLen,
 			GGUFPath: ggufPath,
 			Source:   info.DownloadURL,
-			OutName:  outName,
 			DataDir:  dataDir,
 			Backend:  backend,
-		}, replaced)
+		}, preferredBase, replaced)
 
 	case EngineUpdateActionVenv:
 		if !hasEntry {

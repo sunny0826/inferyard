@@ -139,6 +139,25 @@ func TestExitErrorStructuredDetailsAndStderrFallback(t *testing.T) {
 		if crashNoJSON == nil || crashNoJSON.Code != "cli_error" || !strings.Contains(fmt.Sprint(crashNoJSON.Details["detail"]), "libcuda.so.1") {
 			t.Fatalf("expected raw DLL/SO stderr preserved on crash, got %+v", crashNoJSON)
 		}
+
+		toolInternalStdout, _ := json.Marshal(map[string]any{
+			"command":      "engine prepare-polystrata",
+			"status":       "error",
+			"completeness": "incomplete",
+			"limitations":  []string{"tool_internal_error"},
+			"details":      map[string]any{"detail": "ImportError: cannot import name '_resolve_virtual_symlinks'"},
+		})
+		toolInternal := exitError(inferyard.Execution{
+			ExitCode: 4,
+			Stdout:   toolInternalStdout,
+			Stderr:   []byte("internal tool error: ImportError: cannot import name '_resolve_virtual_symlinks'\n"),
+		}, nil)
+		if toolInternal == nil || toolInternal.Code != "cli_error" || len(toolInternal.Limitations) != 1 || toolInternal.Limitations[0] != "tool_internal_error" {
+			t.Fatalf("expected cli_error with tool_internal_error limitation, got %+v", toolInternal)
+		}
+		if !strings.Contains(fmt.Sprint(toolInternal.Details["detail"]), "ImportError:") {
+			t.Fatalf("expected ImportError detail preserved, got %+v", toolInternal.Details)
+		}
 	})
 
 	t.Run("preserves model_context_unsupported scalar details", func(t *testing.T) {

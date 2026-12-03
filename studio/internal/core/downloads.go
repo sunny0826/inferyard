@@ -350,10 +350,10 @@ func (s *Service) finishDownloadLocked(ctx context.Context, d *downloadEntry, ou
 }
 
 func (s *Service) CreateEngineDownload(source, outName string) (DownloadTask, *ApiError) {
-	return s.createEngineDownloadTask(source, outName, "", 0, nil)
+	return s.createEngineDownloadTask(source, outName, "", "", 0, nil)
 }
 
-func (s *Service) createEngineDownloadTask(source, outName, displayName string, knownBytes int64, replaced *replacedEngineTarget) (DownloadTask, *ApiError) {
+func (s *Service) createEngineDownloadTask(source, outName, preferredBase, displayName string, knownBytes int64, replaced *replacedEngineTarget) (DownloadTask, *ApiError) {
 	if !validEngineSource(source) || (outName != "" && !ValidDownloadName(outName)) {
 		return DownloadTask{}, Err("invalid_request")
 	}
@@ -377,6 +377,9 @@ func (s *Service) createEngineDownloadTask(source, outName, displayName string, 
 		}
 	}
 	base := resolveAutoDownloadName("engine", source)
+	if preferredBase != "" && ValidDownloadName(preferredBase) {
+		base = preferredBase
+	}
 	outName, dir, failure := s.downloadOutputLocked(root, outName, base)
 	if failure != nil {
 		return DownloadTask{}, failure

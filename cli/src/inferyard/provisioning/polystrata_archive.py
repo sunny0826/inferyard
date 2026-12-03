@@ -16,11 +16,15 @@ import zlib
 from inferyard.contracts.validation import strict_json_loads
 from inferyard.platforms.platform_io import sync_directory
 from inferyard.provisioning.acquire_errors import failure_details
-from inferyard.provisioning.engine_prepare import _resolve_virtual_symlinks, _validate_tar_link
 from inferyard.provisioning.engine_source import EngineSource, parse_engine_source
 from inferyard.provisioning.engine_source_download import download_to_stream, run_with_client
 from inferyard.provisioning.preparation_io import NewDirectory, PreparationError, linked
-from inferyard.provisioning.runtime_archive import safe_member, zip_entries
+from inferyard.provisioning.runtime_archive import (
+    resolve_virtual_symlinks,
+    safe_member,
+    validate_tar_link,
+    zip_entries,
+)
 from inferyard.provisioning.transfer_progress import (
     ProgressEmitter,
     download_resumable_part,
@@ -153,7 +157,7 @@ def _extract_polystrata_tar(archive_path: Path, out: Path) -> NewDirectory:
             non_dirs[folded] = safe_name
             files.add(safe_name)
         elif member.issym():
-            _validate_tar_link(safe_name, member.linkname)
+            validate_tar_link(safe_name, member.linkname)
             non_dirs[folded] = safe_name
             symlinks[safe_name] = member.linkname
         elif member.islnk():
@@ -167,7 +171,7 @@ def _extract_polystrata_tar(archive_path: Path, out: Path) -> NewDirectory:
 
     if not _has_archive_layout(files):
         raise PreparationError("polystrata_runtime_invalid")
-    _resolve_virtual_symlinks(symlinks)
+    resolve_virtual_symlinks(symlinks)
 
     output = NewDirectory(out)
     try:
