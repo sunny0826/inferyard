@@ -38,6 +38,9 @@ func (s *viewState) computeReportTableLayout(c *ui.Context, reports []core.Unifi
 	maxActions := 1
 	for _, rep := range reports {
 		n := 1
+		if !rep.Unreadable && len(rep.RunSummaries) > 1 {
+			n++
+		}
 		if sweepByRef[rep.ReportRef] != "" {
 			n++
 		}
@@ -264,7 +267,7 @@ func renderReportCompactMetrics(c *ui.Context, metrics reportAggregateMetrics) {
 func renderReportSubRunRow(
 	c *ui.Context,
 	rowKey string,
-	idx int,
+	idx, totalRuns int,
 	cardMeta reportCardMeta,
 	allDecode, multiBackend bool,
 	layout reportTableLayout,
@@ -297,6 +300,25 @@ func renderReportSubRunRow(
 	}
 
 	leftPad := layout.padX + 36
+	guideX := layout.padX + 14
+	guideColor := t.Color.BorderDefault
+	drawGuide := func(el ui.Element) {
+		el.Draw(func(p *ui.Painter, r ui.Rect) {
+			y0, h := r.Y, r.H
+			if idx == 0 {
+				y0 += 6
+				h -= 6
+			}
+			if idx == totalRuns-1 {
+				h -= 6
+			}
+			if h <= 0 {
+				return
+			}
+			p.Fill(ui.Rect{X: r.X + guideX, Y: y0, W: 2, H: h}, guideColor, 1)
+		})
+	}
+
 	if layout.compact {
 		row := ui.Column(c.Key(fmt.Sprintf("%s-run-%d", rowKey, idx))).FillWidth().Gap(3).
 			Padding(7, layout.padX, 7, leftPad)
@@ -309,6 +331,7 @@ func renderReportSubRunRow(
 			}
 			row.OnClick(func() { openRun(idx) })
 		}
+		drawGuide(row)
 		row.Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
 				ui.Text(c, fmt.Sprintf("#%d", idx+1)).FontSize(t.Type.Caption).FontFeatures("tnum").
@@ -352,6 +375,7 @@ func renderReportSubRunRow(
 		}
 		row.OnClick(func() { openRun(idx) })
 	}
+	drawGuide(row)
 	row.Children(func() {
 		ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(8).Children(func() {
 			ui.Text(c, fmt.Sprintf("#%d", idx+1)).FontSize(t.Type.Caption).FontFeatures("tnum").
@@ -395,7 +419,7 @@ func renderReportSubRunRow(
 				ui.Text(c, "—").FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary)
 			}
 		})
-		ui.Row(c).Width(layout.actionsW).Shrink(0).Justify(ui.End).Children(func() {
+		ui.Row(c).Width(layout.actionsW).Shrink(0).Justify(ui.End).Padding(0, 9, 0, 0).Children(func() {
 			components.Icon(c, remixicon.ChevronRight).Size(14, 14).TextColor(t.Color.FgTertiary).Role(ui.RoleNone)
 		})
 	})

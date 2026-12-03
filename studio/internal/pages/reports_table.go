@@ -200,18 +200,13 @@ func renderReportTableRow(c *ui.Context, spec reportTableRowSpec, layout reportT
 	metrics := summarizeReportRowMetrics(c, report)
 	headingText := reportHeadingFor(c, report)
 
-	padBottom := float32(10)
-	if canToggle {
-		padBottom = 6
-	}
-
 	ui.Column(c.Key(spec.rowKey)).FillWidth().MinWidth(0).Gap(0).Children(func() {
 		align := ui.Center
 		if layout.compact {
 			align = ui.Start
 		}
 		rowBox := ui.Row(c).FillWidth().AlignItems(align).Gap(layout.colGap).
-			Padding(10, layout.padX, padBottom, layout.padX)
+			Padding(10, layout.padX)
 		rowBox.Children(func() {
 			var mainBtn ui.Element
 			if layout.compact {
@@ -251,6 +246,9 @@ func renderReportTableRow(c *ui.Context, spec reportTableRowSpec, layout reportT
 				if spec.extraActions != nil {
 					spec.extraActions()
 				}
+				if canToggle {
+					renderReportExpandToggleButton(c, spec, totalRuns)
+				}
 				outlineIconButton(c, remixicon.Eye, tr(c, "reports.list.open")).
 					AlignSelf(ui.Center).
 					Label(trf(c, "reports.list.open_aria", "id", report.ReportId)).
@@ -259,9 +257,31 @@ func renderReportTableRow(c *ui.Context, spec reportTableRowSpec, layout reportT
 		})
 
 		if canToggle {
-			renderReportExpandSection(c, spec, layout, totalRuns)
+			renderReportExpandedRuns(c, spec, layout, totalRuns)
 		}
 	})
+}
+
+func renderReportExpandToggleButton(c *ui.Context, spec reportTableRowSpec, totalRuns int) {
+	t := tokens(c)
+	toggleLabel := trf(c, "reports.list.expand_runs", "count", totalRuns)
+	toggleIcon := remixicon.ChevronDown
+	if spec.expanded {
+		toggleLabel = tr(c, "reports.list.collapse_runs")
+		toggleIcon = remixicon.ChevronUp
+	}
+	var btn ui.Element
+	if spec.expanded && !c.Preferences().HighContrast {
+		face := neutralTactileIconFace(c)
+		face.restBg = t.Color.AccentSelection
+		face.hoverBg = t.Color.AccentSelection
+		face.restBorder = t.Color.Accent.Alpha(.38)
+		face.hoverBorder = t.Color.Accent.Alpha(.55)
+		btn = studioSquareIconButton(c, toggleIcon, toggleLabel, face, t.Color.Accent)
+	} else {
+		btn = outlineIconButton(c, toggleIcon, toggleLabel)
+	}
+	btn.AlignSelf(ui.Center).OnClick(spec.toggleExpanded)
 }
 
 func renderReportIdentityCell(c *ui.Context, spec reportTableRowSpec, headingText string) {
@@ -319,16 +339,13 @@ func renderReportRowMetaLine(c *ui.Context, spec reportTableRowSpec) {
 
 	fullBundle := ""
 	runCountText := ""
-	canToggle := !report.Unreadable && spec.toggleExpanded != nil && len(report.RunSummaries) > 1
 	if len(report.RunSummaries) <= 1 {
 		fullBundle = reportBundleLabel(report)
 	} else {
 		if shared, ok := reportSharedBundleLabel(report); ok && shared != "" {
 			fullBundle = shared
 		}
-		if !canToggle || spec.expanded {
-			runCountText = trf(c, "reports.list.run_count", "count", len(report.RunIds))
-		}
+		runCountText = trf(c, "reports.list.run_count", "count", len(report.RunIds))
 	}
 	bundleLabel := shortReportBundleLabel(fullBundle)
 	shortTS, fullTS := "", ""
@@ -414,57 +431,29 @@ func renderReportRowMetaLine(c *ui.Context, spec reportTableRowSpec) {
 	})
 }
 
-func renderReportExpandSection(c *ui.Context, spec reportTableRowSpec, layout reportTableLayout, totalRuns int) {
+func renderReportExpandedRuns(c *ui.Context, spec reportTableRowSpec, layout reportTableLayout, totalRuns int) {
 	t := tokens(c)
 	report := spec.report
 	allDecode := reportSummaryAllDecode(report)
 	multiBackend := len(reportSummaryBackends(report)) > 1
 	cardMeta := newReportCardMeta(c, report)
 
-	toggleLabel := trf(c, "reports.list.expand_runs", "count", totalRuns)
-	toggleIcon := remixicon.ChevronRight
-	if spec.expanded {
-		toggleLabel = tr(c, "reports.list.collapse_runs")
-		toggleIcon = remixicon.ChevronDown
-	}
-
-	ui.Row(c).FillWidth().Padding(0, layout.padX, 8, layout.padX+38).AlignItems(ui.Center).Children(func() {
-		toggleBtn := ui.Row(c.Key(spec.rowKey+"-toggle-runs")).AlignItems(ui.Center).Gap(4).
-			Height(24).Padding(0, 8).Radius(t.Radius.SM).
-			Background(t.Color.Sunken).
-			Role(ui.RoleButton).Focusable().Label(toggleLabel)
-		fg := t.Color.FgSecondary
-		if toggleBtn.Pressed() {
-			toggleBtn.Background(t.Color.SurfacePressed)
-			fg = t.Color.FgPrimary
-		} else if toggleBtn.Hovered() {
-			toggleBtn.Background(t.Color.SurfaceHover)
-			fg = t.Color.FgPrimary
-		}
-		toggleBtn.OnClick(spec.toggleExpanded)
-		toggleBtn.Children(func() {
-			components.Icon(c, toggleIcon).Size(13, 13).TextColor(fg).Role(ui.RoleNone)
-			ui.Text(c, toggleLabel).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(fg).SingleLine()
-		})
-	})
-
 	collapseReveal(c, spec.rowKey+"-extra-runs", spec.expanded, 0, func() {
-		guideColor := t.Color.BorderDefault
 		guideX := layout.padX + 14
-		ui.Column(c).FillWidth().Background(t.Color.Sunken).Draw(func(p *ui.Painter, r ui.Rect) {
-			if r.H <= 16 {
-				return
-			}
-			p.Fill(ui.Rect{X: r.X + guideX, Y: r.Y + 8, W: 2, H: r.H - 16}, guideColor, 1)
-		}).Children(func() {
+		guideColor := t.Color.BorderDefault
+		ui.Column(c).FillWidth().Background(t.Color.Sunken).Children(func() {
 			cardDivider(c)
 			for idx, run := range report.RunSummaries {
 				if idx > 0 {
-					ui.Box(c).FillWidth().Padding(0, layout.padX, 0, layout.padX+36).Children(func() {
+					ui.Box(c).FillWidth().Padding(0, layout.padX, 0, layout.padX+36).Draw(func(p *ui.Painter, r ui.Rect) {
+						if r.H > 0 {
+							p.Fill(ui.Rect{X: r.X + guideX, Y: r.Y, W: 2, H: r.H}, guideColor, 0)
+						}
+					}).Children(func() {
 						cardDivider(c)
 					})
 				}
-				renderReportSubRunRow(c, spec.rowKey, idx, cardMeta, allDecode, multiBackend, layout, run, spec.openRun)
+				renderReportSubRunRow(c, spec.rowKey, idx, totalRuns, cardMeta, allDecode, multiBackend, layout, run, spec.openRun)
 			}
 		})
 	})

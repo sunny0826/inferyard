@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"math"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -190,6 +191,7 @@ func TestReportsTableCompactModeKeepsMetricsVisible(t *testing.T) {
 			for _, want := range []string{
 				"lfm2.5-8b-a1b-q4_k_m.gguf",
 				l10n.TRf("reports.list.models_count", "count", 2),
+				l10n.TRf("reports.list.run_count", "count", 2),
 				l10n.TRf("reports.list.best_inline", "value", "105 / 120"),
 				"158.87",
 				"21.63 GiB",
@@ -200,7 +202,22 @@ func TestReportsTableCompactModeKeepsMetricsVisible(t *testing.T) {
 				}
 			}
 
-			click(t, tt, l10n.TRf("reports.list.expand_runs", "count", 2))
+			// Expand toggle must sit inline beside the open action button (same row, same size, non-overlapping).
+			expandLabel := l10n.TRf("reports.list.expand_runs", "count", 2)
+			openLabel := l10n.Tf(l10n.LanguageZhHans, "reports.list.open_aria", "id", "rep-multi-compact")
+			expandRect, ok := tt.Find(expandLabel)
+			if !ok {
+				t.Fatalf("mode=%s missing expand button %q", tc.name, expandLabel)
+			}
+			openRect, ok := tt.Find(openLabel)
+			if !ok {
+				t.Fatalf("mode=%s missing open button %q", tc.name, openLabel)
+			}
+			if math.Abs(float64(expandRect.W-expandRect.H)) > 0.5 || math.Abs(float64(expandRect.W-openRect.W)) > 0.5 || math.Abs(float64(expandRect.Y-openRect.Y)) > 0.5 || expandRect.X+expandRect.W > openRect.X {
+				t.Fatalf("mode=%s misaligned inline expand=%+v open=%+v", tc.name, expandRect, openRect)
+			}
+
+			click(t, tt, expandLabel)
 			tt.Frame()
 			settleMotion(tt)
 			for _, want := range []string{"Qwen3-8B-Q4_K_M.gguf", "GPU · CUDA · 16K", "90 / 120", "88.50", "5.20 GiB"} {

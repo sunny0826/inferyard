@@ -4,6 +4,7 @@ package pages
 
 import (
 	"encoding/json"
+	"os"
 	"strconv"
 	"time"
 
@@ -479,6 +480,9 @@ func previewReportsBatchesScene(s *viewState) {
 	})
 	s.nodes.unifiedReports = unified
 	s.nodes.reportsLoaded = true
+	if os.Getenv("INFERYARD_DEBUG_EXPAND_REPORTS") == "1" {
+		s.expandedReportCards = map[string]bool{"unified-report-compare-report": true}
+	}
 
 	if s.sweepResult != nil {
 		s.sweepResult.openedID = ""
