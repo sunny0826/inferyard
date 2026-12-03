@@ -303,8 +303,8 @@ class NodeRPC:
         )
 
     async def _assets_scan(self, params: dict) -> dict:
-        from inferyard.node.model_roots import merge_managed_engine_installations
         from inferyard.platforms.asset_scan import scan_assets
+        from inferyard.platforms.engine_scan_installations import merge_managed_engine_installations
 
         default_roots = self._engine_roots()
         engine_roots = [Path(item) for item in params.get("engine_roots", default_roots)]

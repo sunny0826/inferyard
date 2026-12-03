@@ -25,6 +25,12 @@ from inferyard.provisioning.linux_cuda_runtime import (
     runtime_part_names,
     scan_runtime_shared_libs,
 )
+from inferyard.provisioning.managed_engine_receipt import (
+    MANAGED_BINARY_INSTALL_MODE,
+    MANAGED_ENGINE_RECEIPT_NAME,
+    infer_managed_version,
+    write_managed_engine_receipt,
+)
 from inferyard.provisioning.preparation_io import (
     PreparationError,
     new_path,
@@ -145,6 +151,7 @@ def _stage_resumable_archives(
             "engine-prepare.json",
             "runtime-receipt.json",
             "installation.json",
+            MANAGED_ENGINE_RECEIPT_NAME,
             source.filename,
             *ENGINE_BINARIES,
         },
@@ -307,6 +314,19 @@ def _prepare_loaded(
                 )
             )
             emitter.update("preparing", total_bytes, total_bytes)
+            win_out = Path(win_details["out"])
+            write_managed_engine_receipt(
+                win_out,
+                family="llama-cpp",
+                install_mode=MANAGED_BINARY_INSTALL_MODE,
+                version=infer_managed_version(
+                    explicit=(profile_info or {}).get("engine_release"),
+                    source_url=source.url,
+                    fallback_name=win_out.name,
+                ),
+                source_url=source.url,
+            )
+            sync_directory(win_out)
             return {
                 **win_details,
                 "bytes": engine_bytes,
@@ -362,6 +382,16 @@ def _prepare_loaded(
         **({"runtime_archives": runtime_records} if runtime_records else {}),
     }
     output.json("engine-prepare.json", record)
+    write_managed_engine_receipt(
+        output.path,
+        family="ninfer" if is_ninfer else "llama-cpp",
+        install_mode=MANAGED_BINARY_INSTALL_MODE,
+        version=infer_managed_version(
+            source_url=source.url,
+            fallback_name=output.path.name,
+        ),
+        source_url=source.url,
+    )
     sync_directory(output.path)
     return details
 

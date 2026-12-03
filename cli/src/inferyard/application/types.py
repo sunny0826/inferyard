@@ -62,6 +62,7 @@ class CommandRequest:
     extension_spec: Path | None = None
     models_roots: list[Path] | None = None
     engine_roots: list[Path] | None = None
+    include_engine_meta: bool = False
     extra_paths: list[Path] | None = None
     family: str | None = None
     executable: Path | None = None
@@ -124,6 +125,13 @@ class CommandRequest:
     polystrata_engine_only: bool = False
     polystrata_prebuilt_source: str | None = None
     polystrata_prebuilt_expected_sha256: str | None = None
+    venv_packages: list[str] | None = None
+    venv_wheel_urls: list[str] | None = None
+    venv_python: str | None = None
+    engine_version: str | None = None
+    engine_release_id: str | None = None
+    engine_build_id: str | None = None
+    upgrade_venv: bool = False
     gguf_path: Path | None = None
     progress_stream: bool = False
     resume_transfer: bool = False

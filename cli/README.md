@@ -34,10 +34,10 @@ uv tool upgrade inferyard
 | `inferyard bundles list\|verify` | List registered task sets in `benchmarks/` or verify a local task set JSON file/directory |
 | `inferyard device-check --json` | Read-only hardware preflight and benchmark-backed starter recommendation (`mlx-lm`, `vllm-metal`, `llama.cpp`, `NInfer`, `PolyStrata`) |
 | `inferyard engine prepare-polystrata` | Automated local PolyStrata setup (supports `--engine-only --prebuilt-source` for pure engine runtime without models, or full setup) |
-| `inferyard engine prepare` / `engine check` | Download, verify, and unpack a pinned engine archive, or verify a local engine / `installation.json` read-only |
+| `inferyard engine prepare` / `engine prepare-venv` / `engine check` | Prepare a managed binary archive or Python venv engine (`mlx-lm` / `vllm`, writing `.inferyard-managed-engine.json`), or verify a local engine / `installation.json` read-only |
 | `inferyard engine detect` / `engine init-installation` | Detect local engine binaries/venvs and generate a validated `installation.json` |
 | `inferyard model acquire` / `model resolve` / `model acquire-polystrata` | Resolve or download pinned HF/ModelScope models (GGUF, `.ninfer`, directory models), or acquire a PolyStrata Strata Pack model using an installed engine (`--output jsonl`) |
-| `inferyard assets scan` | Read-only scan of local model and engine directories |
+| `inferyard assets scan` | Read-only scan of local model and engine directories (including self-contained `installation.json` engines; optional `--include-engine-meta`) |
 | `inferyard serve prepare` | Generate a loopback `serve-plan.json` (`serve_plan` schema) to launch a local OpenAI-compatible model service without creating a benchmark task (`--model`, `--installation \| --engine \| --runtime-receipt`, `--context-size`, `--port`, `--out`, `--json`) |
 | `inferyard service discover` | Read-only discovery of running loopback inference services (`/health`, `/v1/models`) |
 | `inferyard join <CODE>` | Pair this machine with an InferYard Studio mTLS 1.3 Hub using a one-time 6-digit code via zero-IP LAN auto-discovery (with optional `--hub`, `--ca-sha256`, `--code`, `--state-dir`, `--no-autostart`, `--source-hint`) |

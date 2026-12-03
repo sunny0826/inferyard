@@ -52,7 +52,12 @@ def managed_delete_unit(target: Path, workspace: Path) -> Path:
                 break
             if candidate.is_dir() and any(
                 (candidate / receipt).is_file() and not (candidate / receipt).is_symlink()
-                for receipt in ("engine-prepare.json", "runtime-receipt.json", "installation.json")
+                for receipt in (
+                    "engine-prepare.json",
+                    "runtime-receipt.json",
+                    "installation.json",
+                    ".inferyard-managed-engine.json",
+                )
             ):
                 return candidate
     return target
@@ -111,7 +116,12 @@ def _read_json_dict(path: Path) -> dict[str, Any] | None:
 
 def read_managed_engine_family(unit: Path) -> str:
     """Read declared or inferred engine family from a managed engine directory."""
-    for receipt_name in ("installation.json", "runtime-receipt.json", "engine-prepare.json"):
+    for receipt_name in (
+        "installation.json",
+        ".inferyard-managed-engine.json",
+        "runtime-receipt.json",
+        "engine-prepare.json",
+    ):
         doc = _read_json_dict(unit / receipt_name)
         if doc is None:
             continue
@@ -246,7 +256,11 @@ def delete_managed_engine_dir(target: Path, workspace: Path) -> dict | None:
 
     venv_root = resolved / "venv"
     is_venv = has_receipt("installation.json") and venv_root.is_dir() and not venv_root.is_symlink()
-    is_prepared = has_receipt("engine-prepare.json") or has_receipt("runtime-receipt.json")
+    is_prepared = (
+        has_receipt("engine-prepare.json")
+        or has_receipt("runtime-receipt.json")
+        or has_receipt(".inferyard-managed-engine.json")
+    )
     if not is_venv and not is_prepared:
         return None
     for root, directories, files in os.walk(resolved, followlinks=False):

@@ -204,6 +204,18 @@ def find_binary_receipt(
     return None
 
 
+def _read_managed_receipt(directory: Path) -> dict[str, Any]:
+    candidate = directory / ".inferyard-managed-engine.json"
+    if not candidate.is_file() or candidate.is_symlink():
+        return {}
+    doc = _read_json_dict(candidate)
+    if doc.get("definition") != "inferyard-managed-engine.v1":
+        return {}
+    if not str(doc.get("family") or "").strip() or not str(doc.get("install_mode") or "").strip():
+        return {}
+    return doc
+
+
 def extract_binary_engine_meta(
     binary_path: Path,
     entry_path: Path,
@@ -214,11 +226,13 @@ def extract_binary_engine_meta(
     receipt_file = Path(receipt_path) if receipt_path else None
     receipt_doc = _read_json_dict(receipt_file)
     prepare_doc: dict[str, Any] = {}
+    managed_doc: dict[str, Any] = {}
     for parent in (entry_path.parent, entry_path.parent.parent):
         candidate = parent / "engine-prepare.json"
-        if candidate.is_file() and not candidate.is_symlink():
+        if not prepare_doc and candidate.is_file() and not candidate.is_symlink():
             prepare_doc = _read_json_dict(candidate)
-            break
+        if not managed_doc:
+            managed_doc = _read_managed_receipt(parent)
 
     bin_lower = binary_path.name.lower()
     inferred_family = (
@@ -230,23 +244,31 @@ def extract_binary_engine_meta(
     )
     family = str(
         receipt_doc.get("family")
+        or managed_doc.get("family")
         or prepare_doc.get("family")
         or inferred_family
     ).strip()
 
     explicit_release = str(
-        receipt_doc.get("engine_release") or prepare_doc.get("engine_release") or ""
+        receipt_doc.get("engine_release")
+        or prepare_doc.get("engine_release")
+        or managed_doc.get("version")
+        or ""
     ).strip()
     version_sources = [
         str(receipt_doc.get("version") or ""),
         str(prepare_doc.get("version") or ""),
+        str(managed_doc.get("version") or ""),
         *_archive_urls(receipt_doc),
         str(receipt_doc.get("source_url") or receipt_doc.get("engine_source_url") or ""),
         str(prepare_doc.get("source_url") or prepare_doc.get("engine_source_url") or ""),
+        str(managed_doc.get("source_url") or ""),
         entry_path.parent.name,
         entry_path.parent.parent.name,
     ]
-    version = explicit_release or next((v for src in version_sources if (v := _extract_version(src))), None)
+    version = explicit_release or next(
+        (v for src in version_sources if (v := _extract_version(src))), None
+    )
 
     variant_sources = [
         str(receipt_doc.get("mode") or ""),
@@ -257,6 +279,7 @@ def extract_binary_engine_meta(
         *_archive_urls(receipt_doc),
         str(receipt_doc.get("source_url") or receipt_doc.get("engine_source_url") or ""),
         str(prepare_doc.get("source_url") or prepare_doc.get("engine_source_url") or ""),
+        str(managed_doc.get("source_url") or ""),
         entry_path.parent.name,
         entry_path.parent.parent.name,
     ]
@@ -270,7 +293,7 @@ def extract_binary_engine_meta(
     elif version:
         distribution = version
 
-    managed = bool(receipt_file is not None or prepare_doc)
+    managed = bool(receipt_file is not None or prepare_doc or managed_doc)
     deletable = managed and _is_within_roots(binary_path, deletable_roots)
 
     meta: dict[str, Any] = {
@@ -293,19 +316,23 @@ def extract_installation_engine_meta(
     deletable_roots: Sequence[Path] | None = None,
 ) -> dict[str, Any]:
     """Extract optional metadata for an installation.json managed engine."""
-    family = str(installation_doc.get("family") or "").strip()
     inst_dir = inst_path.parent
+    managed_doc = _read_managed_receipt(inst_dir)
+    family = str(installation_doc.get("family") or managed_doc.get("family") or "").strip()
     venv_dir = inst_dir / "venv"
     has_venv = venv_dir.is_dir() and not venv_dir.is_symlink()
-    install_mode = "managed_venv" if has_venv else "binary"
+    managed_mode = str(managed_doc.get("install_mode") or "").strip()
+    install_mode = "managed_venv" if has_venv else (managed_mode or "binary")
 
     version = _read_venv_package_version(venv_dir, family) if has_venv else None
     if not version:
-        raw_ver = installation_doc.get("version")
+        raw_ver = installation_doc.get("version") or managed_doc.get("version")
         if isinstance(raw_ver, str) and raw_ver.strip():
             version = raw_ver.strip()
         else:
-            version = _extract_version(inst_dir.name)
+            version = _extract_version(str(managed_doc.get("source_url") or "")) or _extract_version(
+                inst_dir.name
+            )
 
     variant = _extract_variant(inst_dir.name)
     distribution = f"{version}-{variant}" if (version and variant) else (variant or version)
