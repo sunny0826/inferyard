@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.0.34
+
+- feat(studio): redesign tactile buttons and card layouts across Studio (#368)
+- style(studio): refine content header typography and toolbar button grammar (#367)
+- feat(cli): unify managed engine receipts, prepare-venv command, and assets scan discovery (#366)
+- feat(studio): decouple PolyStrata engine install/upgrade from model downloads (#365)
+- feat(cli): decouple PolyStrata engine-only setup and Strata Pack model acquisition (#364)
+- fix(studio): eliminate layout shifts across shared primitives and screens (#363)
+- fix(cli,studio): restore PolyStrata upgrade imports and surface CLI/output conflict diagnostics (#361)
+- feat(studio): redesign services recent launches list with compact layout and preset management (#362)
+- feat(studio): support both Hugging Face and ModelScope links on model cards (#360)
+- fix(studio): expose LAN endpoint label in AX and restore PolyStrata dropdown option
+- test(studio): align native XCUITest selectors with starter and AX button contracts
+- fix(cli,studio): preserve non-Darwin installation auto offload and Metal mlx-lm UI run
+- fix(cli,studio): address review findings on installation serve plan and card-scoped checks
+- fix(cli,studio): fall back to CPU on no-Metal macOS VMs and align UI model card checks
+
 ## 0.0.33
 
 - feat(studio,cli): polish multi-run batch report UI and complete preview E2E coverage (#356)
