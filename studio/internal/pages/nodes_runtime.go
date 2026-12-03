@@ -17,6 +17,7 @@ func (s *viewState) syncNodeState() {
 	s.nodes.snapshots = s.service.Nodes()
 	s.syncCachedRemoteReportStates()
 	s.syncRemoteSpeedHistory()
+	s.syncRemoteRecentServicesCache()
 	s.nodes.activeID = s.service.ActiveViewNodeID()
 	s.nodes.tunnels = s.service.Tunnels()
 	s.nodes.pairingRequests = s.service.PendingPairingRequests()
@@ -33,6 +34,21 @@ func (s *viewState) syncNodeState() {
 			s.nodes.catalogNodeID = node.Record.NodeID
 		}
 	}
+}
+
+func (s *viewState) syncRemoteRecentServicesCache() {
+	if s.service == nil || s.preview != nil {
+		return
+	}
+	cache := make(map[string][]core.ServicePreset, len(s.nodes.snapshots))
+	for _, snap := range s.nodes.snapshots {
+		id := snap.Record.NodeID
+		if id == "" || id == core.LocalNodeID {
+			continue
+		}
+		cache[id] = s.service.RecentNodeServices(id)
+	}
+	s.nodes.recentServices = cache
 }
 
 func (s *viewState) ingestNodeEvents(events []core.Event) {

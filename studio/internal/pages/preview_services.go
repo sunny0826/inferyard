@@ -130,6 +130,14 @@ func (p *previewSession) savePreviewServicePreset(preset core.ServicePreset) {
 	p.state.upsertRecentServiceLocal(preset)
 }
 
+func (p *previewSession) deletePreviewServicePreset(nodeID string, key core.ServicePresetKey) {
+	p.state.removeRecentPresetsForNodeLocal(nodeID, []core.ServicePresetKey{key})
+}
+
+func (p *previewSession) prunePreviewServicePresets(nodeID string, keys []core.ServicePresetKey) {
+	p.state.removeRecentPresetsForNodeLocal(nodeID, keys)
+}
+
 func (p *previewSession) dismissPreviewExitNotice(id string) {
 	p.state.removeExitedNotice(id)
 }

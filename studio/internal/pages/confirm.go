@@ -21,6 +21,7 @@ const (
 	destructiveDiscardOrphan      destructiveKind = "discard_orphan"
 	destructiveCancelDownload     destructiveKind = "cancel_download"
 	destructiveRemoveInstallation destructiveKind = "remove_installation"
+	destructiveDeletePreset       destructiveKind = "delete_preset"
 )
 
 type destructiveRequest struct {
@@ -240,6 +241,8 @@ func (s *viewState) destructiveTargetValid(request destructiveRequest) bool {
 			return false
 		}
 		return s.downloadDownloading(request.id) && !s.busy
+	case destructiveDeletePreset:
+		return s.pendingDeletePreset != nil && recentPresetUniqueID(*s.pendingDeletePreset) == request.id
 	}
 	return true
 }

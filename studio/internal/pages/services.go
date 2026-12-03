@@ -34,9 +34,7 @@ func (s *viewState) servicesView(c *ui.Context) {
 	})
 
 	if s.hasVisibleRecentServices() {
-		section(c, tr(c, "services.section.recent"), func() {
-			s.recentServicesSection(c)
-		})
+		s.renderRecentServicesBlock(c)
 	}
 
 	if !isRemote {

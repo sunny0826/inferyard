@@ -181,6 +181,8 @@ type viewState struct {
 	serveSupported, serveProbing                                                                            bool
 	standalone                                                                                              standaloneServeState
 	recentServices                                                                                          []core.ServicePreset
+	recentServicesExpanded                                                                                  map[string]bool
+	pendingDeletePreset                                                                                     *core.ServicePreset
 	exitedNotice                                                                                            *core.ServiceExitNotice
 	managedServices                                                                                         []core.EngineState
 	exitedNotices                                                                                           []core.ServiceExitNotice

@@ -237,3 +237,72 @@ func (s *Service) saveServicePreset(preset ServicePreset, allowOverwrite bool) e
 	}
 	return writeServicePresetsFile(targetPath, updated)
 }
+
+// ServicePresetKey identifies a remembered launch preset within a single node scope.
+type ServicePresetKey struct {
+	Model      string
+	Engine     string
+	PresetName string
+}
+
+// DeleteServicePreset removes a remembered local service launch preset if present.
+func (s *Service) DeleteServicePreset(model, engine, presetName string) error {
+	return s.DeleteNodeServicePreset(LocalNodeID, model, engine, presetName)
+}
+
+func (s *Service) deleteNodeServicePresets(nodeID string, keys []ServicePresetKey) (int, error) {
+	if len(keys) == 0 {
+		return 0, nil
+	}
+	wantNode := normalizePresetNodeID(nodeID)
+	targets := make(map[ServicePresetKey]bool, len(keys))
+	for _, k := range keys {
+		norm := ServicePresetKey{
+			Model:      strings.TrimSpace(k.Model),
+			Engine:     strings.TrimSpace(k.Engine),
+			PresetName: strings.TrimSpace(k.PresetName),
+		}
+		if norm.Model == "" || norm.Engine == "" {
+			continue
+		}
+		targets[norm] = true
+	}
+	if len(targets) == 0 {
+		return 0, nil
+	}
+
+	s.presetsMu.Lock()
+	defer s.presetsMu.Unlock()
+	path := s.presetsPath()
+	targetPath, exists, err := resolveServicePresetsPath(path)
+	if err != nil {
+		return 0, err
+	}
+	if !exists {
+		return 0, nil
+	}
+	_, existing, err := loadServicePresets(targetPath, true)
+	if err != nil {
+		return 0, err
+	}
+	kept := make([]ServicePreset, 0, len(existing))
+	removed := 0
+	for _, item := range existing {
+		if normalizePresetNodeID(item.NodeID) == wantNode && targets[ServicePresetKey{
+			Model:      strings.TrimSpace(item.Model),
+			Engine:     strings.TrimSpace(item.Engine),
+			PresetName: strings.TrimSpace(item.PresetName),
+		}] {
+			removed++
+			continue
+		}
+		kept = append(kept, item)
+	}
+	if removed == 0 {
+		return 0, nil
+	}
+	if err := writeServicePresetsFile(targetPath, kept); err != nil {
+		return 0, err
+	}
+	return removed, nil
+}
