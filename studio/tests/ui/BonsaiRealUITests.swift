@@ -135,7 +135,8 @@ final class BonsaiRealUITests: XCTestCase {
         click("停止", timeout: 15)
         click("确认停止", timeout: 15)
         wait("Managed Bonsai service stops cleanly", timeout: 60) {
-            self.anyTextContains("当前没有运行中的受管服务")
+            self.textExists("暂无运行中的受管服务")
+                && self.textExists("暂无运行实例")
                 && !self.textExists("停止中")
                 && !self.anyTextContains("服务停止中")
         }
