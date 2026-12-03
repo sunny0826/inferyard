@@ -70,10 +70,21 @@ inferyard engine prepare-polystrata \
 ```
 
 常用选项：
+- `--engine-only --prebuilt-source <URL|PATH>`（可选 `--prebuilt-expected-sha256`）：仅安装/升级 PolyStrata 运行时源码、独立 `.venv` 依赖与预编译 `strata-poly` 二进制，不下载模型、不要求本机编译链；可直接运行兼容 GGUF 模型
 - `--family` / `--model`（如 `--family qwen36 --model UD-Q4_K_M`）、`--context`
 - `--backend auto|cuda|hip|metal`、`--model-source auto|modelscope|huggingface`、`--gguf-path`（复用本地 GGUF）
 - `--python /path/to/python3.12`（显式指定用于创建 PolyStrata 独立 `.venv` 的 Python 3.10–3.13 解释器，与 CLI 自身的 Python 3.15 解耦）
 - `--proxy-origin http://127.0.0.1:7890`、`--resume`（断点续装）、`--progress-stream`（向 stderr 输出单行 JSON 进度事件）
+
+如需在已安装的 PolyStrata 引擎上独立获取 Strata Pack 模型（如 Qwen3.8 `Q2_0`，通过上游 `--output jsonl` 结构化输出并将 `strata-*.json` 统一落盘至共享 `--data-dir`）：
+
+```bash
+inferyard model acquire-polystrata \
+  --installation bench-ops/engines/polystrata/installation.json \
+  --family qwen \
+  --model Q2_0 \
+  --progress-stream
+```
 
 安装完成后可使用 `inferyard engine check --installation bench-ops/engines/polystrata/installation.json` 核验。
 

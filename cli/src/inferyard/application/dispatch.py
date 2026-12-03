@@ -40,6 +40,10 @@ def default_backend(request: CommandRequest) -> tuple[int, CommandResult]:
         from inferyard.application.model_source import execute
 
         return execute(request)
+    if request.command == "model acquire-polystrata":
+        from inferyard.application.polystrata_model import execute
+
+        return execute(request)
     if request.command == "model resolve":
         from inferyard.application.model_resolve import execute
 

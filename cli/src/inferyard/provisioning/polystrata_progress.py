@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import math
 import re
 
 from inferyard.provisioning.transfer_progress import ProgressEmitter
@@ -180,3 +182,117 @@ def parse_setup_line(
         return current_stage, base_step
 
     return current_stage, current_step
+
+
+def _as_non_negative_int(value: object) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value if value >= 0 else None
+    if isinstance(value, float) and math.isfinite(value) and value >= 0:
+        return int(value)
+    return None
+
+
+def _text_field(payload: dict, *keys: str) -> str:
+    for key in keys:
+        val = payload.get(key)
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+    return ""
+
+
+def parse_setup_jsonl_line(
+    line: str,
+    current_stage: str,
+    current_step: int | None,
+    emitter: ProgressEmitter,
+    *,
+    step_total: int = 3,
+) -> tuple[str, int | None, str | None, bool]:
+    """Parse one `setup.py --output jsonl` line -> (stage, step, error_detail, matched)."""
+    stripped = line.strip()
+    if not stripped.startswith("{"):
+        return current_stage, current_step, None, False
+    try:
+        payload = json.loads(stripped)
+    except ValueError:
+        return current_stage, current_step, None, False
+    if not isinstance(payload, dict) or not isinstance(payload.get("event"), str):
+        return current_stage, current_step, None, False
+
+    event = payload["event"].strip().lower()
+    if event == "progress":
+        done = _as_non_negative_int(payload.get("done_bytes"))
+        if done is None:
+            done = _as_non_negative_int(payload.get("done")) or 0
+        raw_total = _as_non_negative_int(payload.get("total_bytes"))
+        if raw_total is None:
+            raw_total = _as_non_negative_int(payload.get("total"))
+        total = raw_total if raw_total and raw_total > 0 else None
+        pct = min(100.0, (100.0 * done) / total) if total is not None else None
+        label = _text_field(payload, "label", "detail", "file")
+        dl_step = min(step_total, max(2, current_step or 2))
+        emitter.update(
+            "downloading_model",
+            done,
+            total,
+            step=dl_step,
+            step_total=step_total,
+            percent=pct,
+            detail=label or None,
+        )
+        return "downloading_model", dl_step, None, True
+
+    if event == "step":
+        title = _text_field(payload, "title", "detail", "message", "name")
+        lower = title.lower()
+        if "download" in lower or "model" in lower or "pack" in lower:
+            next_stage, next_step = "downloading_model", min(step_total, 2)
+        elif "verify" in lower or "config" in lower or "ready" in lower:
+            next_stage, next_step = "verifying", step_total
+        else:
+            next_stage, next_step = "setup_engine", min(step_total, 2)
+        emitter.update(
+            next_stage,
+            0,
+            None,
+            step=next_step,
+            step_total=step_total,
+            detail=title or None,
+            force=True,
+        )
+        return next_stage, next_step, None, True
+
+    if event == "error":
+        msg = _text_field(payload, "message", "detail", "error", "reason")
+        hint = _text_field(payload, "hint", "next")
+        combined = f"{msg} ({hint})" if msg and hint else (msg or hint or "polystrata_setup_failed")
+        return current_stage, current_step, combined, True
+
+    if event in ("ok", "warning", "done"):
+        detail = _text_field(payload, "message", "detail", "title")
+        if event == "done":
+            emitter.update(
+                "verifying",
+                0,
+                None,
+                step=step_total,
+                step_total=step_total,
+                detail=detail or "PolyStrata setup finished",
+                force=True,
+            )
+            return "verifying", step_total, None, True
+        if detail:
+            emitter.update(
+                current_stage,
+                0,
+                None,
+                step=current_step,
+                step_total=step_total,
+                detail=detail,
+                force=False,
+            )
+        return current_stage, current_step, None, True
+
+    return current_stage, current_step, None, True

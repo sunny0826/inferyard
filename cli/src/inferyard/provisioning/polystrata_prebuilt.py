@@ -1,0 +1,322 @@
+"""Safe acquisition and extraction of prebuilt PolyStrata `strata-poly` binary archives."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path, PurePosixPath
+import shutil
+import tarfile
+import tempfile
+import zipfile
+
+from inferyard.platforms.platform_io import sync_directory
+from inferyard.provisioning.acquire_errors import failure_details
+from inferyard.provisioning.engine_source_download import download_to_stream, run_with_client
+from inferyard.provisioning.polystrata_archive import _copy_and_sha256, resolve_polystrata_source
+from inferyard.provisioning.preparation_io import NewDirectory, PreparationError, linked
+from inferyard.provisioning.runtime_archive import (
+    TAR_ERRORS,
+    normalize_tar_name,
+    resolve_virtual_symlinks,
+    validate_tar_link,
+    zip_entries,
+)
+from inferyard.provisioning.transfer_progress import ProgressEmitter
+
+__all__ = ["install_prebuilt_binary"]
+
+_PREBUILT_ENGINE_BINARIES = frozenset({"strata-poly", "strata-poly.exe", "strata", "strata.exe"})
+_PREBUILT_EXEC_NAMES = frozenset({*_PREBUILT_ENGINE_BINARIES, "strata-vision", "strata-vision.exe"})
+
+
+def _strip_single_root(names: list[str]) -> str | None:
+    if not names or any("/" not in name for name in names):
+        return None
+    roots = {name.split("/", 1)[0] for name in names}
+    return f"{next(iter(roots))}/" if len(roots) == 1 else None
+
+
+def _extract_prebuilt_tar(archive_path: Path, target: Path) -> NewDirectory:
+    try:
+        with tarfile.open(archive_path, "r:gz") as pkg:
+            members = pkg.getmembers()
+    except TAR_ERRORS:
+        raise PreparationError("engine_unpack_failed") from None
+
+    raw_all, raw_files = [], []
+    for member in members:
+        safe = normalize_tar_name(member.name, is_dir=member.isdir())
+        if safe is not None:
+            raw_all.append(safe)
+            if not member.isdir():
+                raw_files.append(safe)
+    prefix = (
+        _strip_single_root(raw_files)
+        if len({n.split("/", 1)[0] for n in raw_all}) == 1
+        else None
+    )
+
+    def strip(name: str | None) -> str | None:
+        if name is None or prefix is None:
+            return name
+        if name == prefix[:-1]:
+            return None
+        return name[len(prefix) :] if name.startswith(prefix) else name
+
+    dirs, non_dirs, files, symlinks = {}, {}, set(), {}
+    for member in members:
+        safe = strip(normalize_tar_name(member.name, is_dir=member.isdir()))
+        if safe is None:
+            continue
+        folded = safe.casefold()
+        if member.isdir():
+            if folded in non_dirs or (folded in dirs and dirs[folded] != safe):
+                raise PreparationError("unsafe_archive_entry")
+            dirs[folded] = safe
+            continue
+        if folded in dirs or folded in non_dirs:
+            raise PreparationError("unsafe_archive_entry")
+        if member.isreg():
+            non_dirs[folded] = safe
+            files.add(safe)
+        elif member.issym():
+            validate_tar_link(safe, member.linkname)
+            non_dirs[folded] = safe
+            symlinks[safe] = member.linkname
+        elif member.islnk():
+            ref = strip(normalize_tar_name(member.linkname, is_dir=False))
+            if ref not in files:
+                raise PreparationError("unsafe_archive_entry")
+            non_dirs[folded] = safe
+            files.add(safe)
+        else:
+            raise PreparationError("unsafe_archive_entry")
+
+    if not any(PurePosixPath(f).name.lower() in _PREBUILT_ENGINE_BINARIES for f in files):
+        raise PreparationError(
+            "polystrata_runtime_invalid",
+            code=2,
+            details=failure_details("setup_engine", "polystrata_runtime_invalid"),
+        )
+    resolve_virtual_symlinks(symlinks)
+
+    output = NewDirectory(target)
+    try:
+        with tarfile.open(archive_path, "r:gz") as pkg:
+            for member in pkg:
+                safe = strip(normalize_tar_name(member.name, is_dir=member.isdir()))
+                if safe is None:
+                    continue
+                if member.isdir():
+                    output.directory(safe)
+                elif member.isreg():
+                    reader = pkg.extractfile(member)
+                    if reader is None:
+                        raise PreparationError("engine_unpack_failed")
+                    with reader, output.stream(safe) as dst:
+                        shutil.copyfileobj(reader, dst, 1024 * 1024)
+                    if os.name != "nt" and (
+                        (member.mode & 0o111)
+                        or PurePosixPath(safe).name.lower() in _PREBUILT_EXEC_NAMES
+                    ):
+                        os.chmod(output.path / safe, 0o755)
+                elif member.islnk():
+                    ref = strip(normalize_tar_name(member.linkname, is_dir=False))
+                    assert ref is not None
+                    with (output.path / ref).open("rb") as src, output.stream(safe) as dst:
+                        shutil.copyfileobj(src, dst, 1024 * 1024)
+                    if os.name != "nt" and os.access(output.path / ref, os.X_OK):
+                        os.chmod(output.path / safe, 0o755)
+                elif member.issym():
+                    rel = PurePosixPath(safe)
+                    if rel.parent != PurePosixPath("."):
+                        output.directory(str(rel.parent))
+                    os.symlink(member.linkname, output.path / safe)
+    except TAR_ERRORS:
+        raise PreparationError("engine_unpack_failed") from None
+    output.check()
+    root_resolved = output.path.resolve(strict=True)
+    for rel_name in symlinks:
+        try:
+            resolved = (output.path / rel_name).resolve(strict=False)
+        except (OSError, RuntimeError):
+            raise PreparationError("unsafe_archive_entry") from None
+        if not resolved.is_relative_to(root_resolved):
+            raise PreparationError("unsafe_archive_entry")
+    return output
+
+
+def _extract_prebuilt_zip(archive_path: Path, target: Path) -> NewDirectory:
+    try:
+        with zipfile.ZipFile(archive_path) as pkg:
+            entries = zip_entries(pkg)
+            prefix = _strip_single_root(list(entries))
+            mapped = {
+                (name[len(prefix) :] if prefix and name.startswith(prefix) else name): info
+                for name, info in entries.items()
+            }
+            if not any(PurePosixPath(k).name.lower() in _PREBUILT_ENGINE_BINARIES for k in mapped):
+                raise PreparationError(
+                    "polystrata_runtime_invalid",
+                    code=2,
+                    details=failure_details("setup_engine", "polystrata_runtime_invalid"),
+                )
+            output = NewDirectory(target)
+            for rel, info in sorted(mapped.items()):
+                with pkg.open(info) as src, output.stream(rel) as dst:
+                    shutil.copyfileobj(src, dst, 1024 * 1024)
+                if os.name != "nt" and (
+                    ((info.external_attr >> 16) & 0o111)
+                    or PurePosixPath(rel).name.lower() in _PREBUILT_EXEC_NAMES
+                ):
+                    os.chmod(output.path / rel, 0o755)
+    except zipfile.BadZipFile:
+        raise PreparationError("engine_unpack_failed") from None
+    return output
+
+
+def _infer_prebuilt_backend(
+    extracted: Path,
+    system: str,
+    requested_backend: str | None,
+    archive_name: str = "",
+) -> str | None:
+    if requested_backend in ("metal", "cuda", "hip"):
+        return requested_backend
+    build_json = extracted / "BUILD.json"
+    if build_json.is_file() and not linked(build_json):
+        try:
+            meta = json.loads(build_json.read_text(encoding="utf-8"))
+        except (OSError, ValueError, UnicodeError):
+            meta = None
+        if isinstance(meta, dict):
+            raw = str(meta.get("backend") or "").strip().lower()
+            if raw in ("metal", "cuda", "hip"):
+                return raw
+            if raw == "rocm":
+                return "hip"
+            if meta.get("cuda"):
+                return "cuda"
+            if meta.get("hip") or meta.get("rocm"):
+                return "hip"
+    lower_name = archive_name.lower()
+    if "hip" in lower_name or "rocm" in lower_name:
+        return "hip"
+    if "cuda" in lower_name:
+        return "cuda"
+    if system == "Darwin" or "macos" in lower_name:
+        return "metal"
+    if system == "Windows" and "strata-poly-windows" in lower_name:
+        return "cuda"
+    return None
+
+
+def _ensure_build_json_backend(extracted: Path, backend: str | None) -> None:
+    if not backend:
+        return
+    build_json = extracted / "BUILD.json"
+    meta: dict = {}
+    if build_json.is_file() and not linked(build_json):
+        try:
+            parsed = json.loads(build_json.read_text(encoding="utf-8"))
+            if isinstance(parsed, dict):
+                meta = parsed
+        except (OSError, ValueError, UnicodeError):
+            meta = {}
+    if not meta.get("backend"):
+        meta["backend"] = backend
+        build_json.write_text(
+            json.dumps(meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        )
+
+
+def install_prebuilt_binary(
+    out_path: Path,
+    *,
+    prebuilt_source: str,
+    expected_sha256: str | None,
+    system: str,
+    requested_backend: str | None,
+    timeout_seconds: float,
+    proxy_origin: str | None,
+    client,
+    emitter: ProgressEmitter,
+) -> tuple[Path, str | None]:
+    """Download/copy, verify, extract, and atomically publish prebuilt strata-poly."""
+    remote_src, local_archive, kind = resolve_polystrata_source(prebuilt_source)
+    term_dir = out_path / "terminal"
+    parent = term_dir if (term_dir.is_dir() and not linked(term_dir)) else out_path
+    target_dir = parent / "engine-poly"
+    if os.path.lexists(target_dir) and (linked(target_dir) or not target_dir.is_dir()):
+        raise PreparationError("output_exists")
+
+    staging = Path(tempfile.mkdtemp(prefix=".polystrata-prebuilt-", dir=parent))
+    try:
+        if local_archive is not None:
+            archive_path = staging / local_archive.name
+            size, digest = _copy_and_sha256(local_archive, archive_path)
+            if expected_sha256 is not None and digest != expected_sha256:
+                raise PreparationError(
+                    "engine_checksum_mismatch",
+                    details=failure_details("verify", "engine_checksum_mismatch"),
+                )
+            emitter.update(
+                "setup_engine",
+                size,
+                size,
+                step=3,
+                step_total=4,
+                percent=100.0,
+                detail="extracting prebuilt strata-poly",
+                force=True,
+            )
+        else:
+            assert remote_src is not None
+            archive_path = staging / remote_src.filename
+
+            def _fetch(active_client):
+                with archive_path.open("wb") as stream:
+                    download_to_stream(
+                        active_client,
+                        remote_src.download_url,
+                        stream,
+                        expected_sha256=expected_sha256,
+                        emitter=emitter,
+                        download_stage="setup_engine",
+                        verify_stage="setup_engine",
+                        step=3,
+                        step_total=4,
+                        detail="downloading prebuilt strata-poly",
+                    )
+                    stream.flush()
+                    os.fsync(stream.fileno())
+
+            run_with_client(timeout_seconds, client, _fetch, proxy_origin=proxy_origin)
+
+        extracted_dir = staging / "extracted"
+        output = (
+            _extract_prebuilt_tar(archive_path, extracted_dir)
+            if kind == "tar_gz"
+            else _extract_prebuilt_zip(archive_path, extracted_dir)
+        )
+        effective_backend = _infer_prebuilt_backend(
+            output.path, system, requested_backend, archive_name=archive_path.name
+        )
+        _ensure_build_json_backend(output.path, effective_backend)
+        sync_directory(output.path)
+
+        backup = staging / "previous"
+        had_prev = os.path.lexists(target_dir)
+        if had_prev:
+            os.rename(target_dir, backup)
+        try:
+            os.rename(output.path, target_dir)
+        except OSError:
+            if had_prev and os.path.lexists(backup) and not os.path.lexists(target_dir):
+                os.rename(backup, target_dir)
+            raise PreparationError("io_error", 4) from None
+        sync_directory(parent)
+        return target_dir, effective_backend
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)

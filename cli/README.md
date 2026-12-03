@@ -33,10 +33,10 @@ uv tool upgrade inferyard
 | `inferyard init --out DIR` | Export a starter workspace and task sets (default catalog task sets, or repeatable `--bundle <name\|path>` for registered or local JSON task sets) |
 | `inferyard bundles list\|verify` | List registered task sets in `benchmarks/` or verify a local task set JSON file/directory |
 | `inferyard device-check --json` | Read-only hardware preflight and benchmark-backed starter recommendation (`mlx-lm`, `vllm-metal`, `llama.cpp`, `NInfer`, `PolyStrata`) |
-| `inferyard engine prepare-polystrata` | Automated local PolyStrata setup (preflight, isolated Python 3.10–3.13 `.venv`, runtime, model, `installation.json`) |
+| `inferyard engine prepare-polystrata` | Automated local PolyStrata setup (supports `--engine-only --prebuilt-source` for pure engine runtime without models, or full setup) |
 | `inferyard engine prepare` / `engine check` | Download, verify, and unpack a pinned engine archive, or verify a local engine / `installation.json` read-only |
 | `inferyard engine detect` / `engine init-installation` | Detect local engine binaries/venvs and generate a validated `installation.json` |
-| `inferyard model acquire` / `model resolve` | Resolve or download pinned Hugging Face / ModelScope models (single/multi-shard GGUF, `.ninfer` containers, or directory models, with resume & proxy) |
+| `inferyard model acquire` / `model resolve` / `model acquire-polystrata` | Resolve or download pinned HF/ModelScope models (GGUF, `.ninfer`, directory models), or acquire a PolyStrata Strata Pack model using an installed engine (`--output jsonl`) |
 | `inferyard assets scan` | Read-only scan of local model and engine directories |
 | `inferyard serve prepare` | Generate a loopback `serve-plan.json` (`serve_plan` schema) to launch a local OpenAI-compatible model service without creating a benchmark task (`--model`, `--installation \| --engine \| --runtime-receipt`, `--context-size`, `--port`, `--out`, `--json`) |
 | `inferyard service discover` | Read-only discovery of running loopback inference services (`/health`, `/v1/models`) |
