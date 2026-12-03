@@ -212,7 +212,7 @@ final class PreviewUITests: XCTestCase {
         XCTAssertFalse(text("Linux x64").exists)
         keepScreenshot("Recommendations for this Mac")
         selectTab("推荐")
-        click("一键安装 PolyStrata")
+        click("下载推荐组合")
         click("返回任务")
         let engineTrigger = app.menuButtons["引擎"].firstMatch
         wait("downloaded engine becomes selectable", timeout: 15) {
@@ -221,7 +221,7 @@ final class PreviewUITests: XCTestCase {
         let modelTrigger = app.menuButtons["测评模型"].firstMatch
         expectExists(modelTrigger, timeout: 5)
         XCTAssertFalse(modelTrigger.isEnabled, "Model dropdown must stay disabled until an engine is selected")
-        chooseEngine("PolyStrata · v0.2.20-poly.5")
+        chooseEngine("[GPU · Metal] mlx-lm · 0.32.2")
         wait("downloaded resources unlock benchmark", timeout: 15) {
             self.app.buttons["开始测评"].exists && self.app.buttons["开始测评"].isEnabled
         }
@@ -316,19 +316,20 @@ final class PreviewUITests: XCTestCase {
         expectExists(app.tables["批次运行总览表"], timeout: 5)
 
         click("返回报告列表")
-        expectText("Preview-Model-Q4.gguf 等 7 个模型")
+        expectExists(app.buttons["Preview-Model-Q4.gguf 等 7 个模型"], timeout: 5)
         click("展开其余 2 次运行")
-        expectText("收起运行列表")
+        expectExists(app.buttons["收起运行列表"], timeout: 5)
         keepScreenshot("Reports list multi-model card expanded")
         click("Qwen3.8-Flash-Next-Q2_0 · PolyStrata · 8K · 答案通过 11 / 13")
         expectText("引擎：PolyStrata · GPU · Metal · 8 线程")
     }
 
     private func multiServiceAndExitRecovery() {
-        expectText("Preview-Model-Q4.gguf")
-        expectText("Preview-Small.gguf")
-        expectText("已接管")
-        expectText("局域网开放")
+        expectText("2 个受管服务运行中 · 已占内存 8.5 GiB · 可用内存 25.7 GiB")
+        expectExists(app.buttons["Preview-Model-Q4.gguf"], timeout: 5)
+        expectExists(app.buttons["Preview-Small.gguf"], timeout: 5)
+        expectText("已接管后台进程")
+        expectText("端口 8080 · 32K")
         expectText("PID 51802 · http://127.0.0.1:11434")
         keepScreenshot("Multi-service overview with adopted LAN and external Ollama")
 
@@ -339,6 +340,7 @@ final class PreviewUITests: XCTestCase {
         expectText("HTTP 200 · 延迟 128 ms")
         keepScreenshot("Service usage drawer live probe HTTP 200")
         app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
+        wait("service usage drawer closes", timeout: 5) { !self.app.dialogs["调用示例"].exists }
 
         click("停止 · Preview-Small.gguf")
         click("确认停止")
@@ -348,7 +350,8 @@ final class PreviewUITests: XCTestCase {
 
         selectScene("服务 · 意外退出与最近启动")
         expectText("服务意外退出")
-        expectText("ggml_metal_buffer_init: failed to allocate buffer (out of memory)")
+        expectText("退出码 137")
+        expectText("llama_new_context_with_model: kv_size = 32768\nggml_metal_buffer_init: failed to allocate buffer (out of memory)\nprocess terminated with signal SIGKILL")
         keepScreenshot("Unexpected OOM service exit alert")
         click("用相同参数重启")
         wait("exit notice clears after restart", timeout: 10) {
@@ -370,11 +373,17 @@ final class PreviewUITests: XCTestCase {
         click("通知（4 条未处理）")
         expectText("结果已保存，可查看实时详情或生成报告。")
         keepScreenshot("Notification bell center with 4 items")
-        click("查看并重试")
+        let inboxScroll = app.popovers["通知列表"].scrollViews.firstMatch
+        expectExists(inboxScroll, timeout: 5)
+        let retryButton = inboxScroll.buttons["查看并重试"].firstMatch
+        expectExists(retryButton, timeout: 5)
+        inboxScroll.scroll(byDeltaX: 0, deltaY: -120)
+        wait("notification retry button is hittable", timeout: 5) { retryButton.isHittable }
+        retryButton.click()
         expectTab("引擎")
         click("通知（3 条未处理）")
         click("全部已读")
-        expectText("暂无通知")
+        expectText("暂无未处理通知。")
     }
 
     private func lmStudioBindingFailureKeepsCompletedScope() {

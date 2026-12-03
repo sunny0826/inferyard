@@ -150,7 +150,7 @@ final class EnginesRealUITests: XCTestCase {
             if enabled.contains("polystrata") && !polystrataModel.isEmpty {
                 verifyStandaloneService(
                     label: "polystrata",
-                    modelOption: "\(polystrataModel) · PolyStrata",
+                    modelOption: "\(polystrataModel) · PolyStrata 模型包",
                     enginePrefix: "PolyStrata · ",
                     excludedEngine: "PolyStrata · v0.2.20-poly.4",
                     startTimeout: 360
@@ -168,7 +168,7 @@ final class EnginesRealUITests: XCTestCase {
         } else if enabled.contains("vllm") {
             verifyBenchmarkRun(enginePrefix: "vLLM · ", excludedEngine: "vLLM · 0.31.0+cpu", modelOption: "smollm2-hf · 目录模型", timeout: 420)
         } else if enabled.contains("polystrata") && !polystrataModel.isEmpty {
-            verifyBenchmarkRun(enginePrefix: "PolyStrata · ", excludedEngine: "PolyStrata · v0.2.20-poly.4", modelOption: "\(polystrataModel) · PolyStrata", timeout: 1200)
+            verifyBenchmarkRun(enginePrefix: "PolyStrata · ", excludedEngine: "PolyStrata · v0.2.20-poly.4", modelOption: "\(polystrataModel) · PolyStrata 模型包", timeout: 1200)
         }
     }
 
@@ -364,11 +364,12 @@ final class EnginesRealUITests: XCTestCase {
             dismissFloatingNotificationsIfPresent()
         }
         menu.click()
+        let matchFmt = "(title BEGINSWITH %@ OR (title BEGINSWITH '[' AND title CONTAINS %@))"
         let pred: NSPredicate
         if let excluding, !excluding.isEmpty {
-            pred = NSPredicate(format: "title BEGINSWITH %@ AND title != %@", prefix, excluding)
+            pred = NSPredicate(format: "\(matchFmt) AND title != %@ AND NOT (title ENDSWITH %@)", prefix, "] " + prefix, excluding, "] " + excluding)
         } else {
-            pred = NSPredicate(format: "title BEGINSWITH %@", prefix)
+            pred = NSPredicate(format: matchFmt, prefix, "] " + prefix)
         }
         let item = app.menuItems.matching(pred).firstMatch
         expectExists(item, timeout: 10)
