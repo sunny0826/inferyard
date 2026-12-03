@@ -20,6 +20,7 @@ REASONS = {
     "invalid_input": "参数无效；使用 device-check --help 查看用法",
     "io_error": "本地文件读写失败；检查路径、权限及输出目录是否已存在",
     "internal_error": "工具内部错误",
+    "tool_internal_error": "工具内部错误",
     "evidence_error": "运行数据读取或存储错误",
     "cancelled": "检测已取消",
     "preflight_blocked": "设备环境检查未通过",

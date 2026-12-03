@@ -153,7 +153,7 @@ func (s *Service) downloadOutputLocked(root, explicit, base string) (string, str
 			}
 			path = resolved
 			for _, d := range s.downloads {
-				if d.Task.OutDir == path {
+				if d.Task.State == "downloading" && d.Task.OutDir == path {
 					occupied = true
 					break
 				}
@@ -163,10 +163,13 @@ func (s *Service) downloadOutputLocked(root, explicit, base string) (string, str
 			return name, path, nil
 		}
 		if !auto {
-			if _, err := Resolve(root, name); err != nil {
+			resolved, err := Resolve(root, name)
+			if err != nil {
 				return "", "", Err("invalid_request")
 			}
-			return "", "", Conflict("output_exists")
+			conflictErr := Conflict("output_exists")
+			conflictErr.Details["out_dir"] = resolved
+			return "", "", conflictErr
 		}
 	}
 	return "", "", Err("output_name_exhausted")

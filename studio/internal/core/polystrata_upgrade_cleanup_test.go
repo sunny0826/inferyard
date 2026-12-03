@@ -216,6 +216,9 @@ func TestPolystrataManagedCoexistingVersionsDeletableAndUpgradeAutoCleansOld(t *
 	wait(t, func() bool {
 		for _, d := range upSvc.Downloads() {
 			if d.TaskId == firstTask.TaskId && d.State == "failed" {
+				if d.LogPath != nil {
+					t.Fatalf("failed setup without log file on disk must clear LogPath, got %q", *d.LogPath)
+				}
 				return true
 			}
 		}
@@ -295,5 +298,69 @@ func TestPolystrataManagedCoexistingVersionsDeletableAndUpgradeAutoCleansOld(t *
 	upSvc.cleanupReplacedManagedPolystrataEngine(replacedCustom, newPoly6Inst)
 	if _, err := os.Stat(oldCustomDir); !os.IsNotExist(err) {
 		t.Fatalf("expected oldCustomDir removed once s.orphan cleared and all configs covered, stat err=%v", err)
+	}
+}
+
+func TestDownloadOutputLockedAllowsReuseAfterFailedTaskAndUpgradeAvoidsOutputExists(t *testing.T) {
+	_, base := isolatedHomeAndBase(t)
+	ws := filepath.Join(base, "ws")
+	enginesRoot := filepath.Join(ws, "engines")
+	mustMkdir(t, enginesRoot)
+
+	s := testService(t, assetTestExec)
+	s.mu.Lock()
+	s.settings.WorkspaceRoot = &ws
+	failedOutDir := filepath.Join(enginesRoot, "polystrata-v0.2.20-poly.9")
+	if resolved, err := Resolve(enginesRoot, "polystrata-v0.2.20-poly.9"); err == nil {
+		failedOutDir = resolved
+	}
+	s.downloads = append(s.downloads, &downloadEntry{
+		Task: DownloadTask{
+			Kind:    "polystrata",
+			State:   "failed",
+			OutName: "polystrata-v0.2.20-poly.9",
+			OutDir:  failedOutDir,
+		},
+	})
+	name, dir, apiErr := s.downloadOutputLocked(enginesRoot, "polystrata-v0.2.20-poly.9", "polystrata")
+	s.mu.Unlock()
+	if apiErr != nil || name != "polystrata-v0.2.20-poly.9" || dir != failedOutDir {
+		t.Fatalf("failed task without dir on disk must not block reuse: name=%q dir=%q err=%+v", name, dir, apiErr)
+	}
+
+	// Explicit OutName colliding with an existing directory must return output_exists with out_dir detail.
+	mustMkdir(t, failedOutDir)
+	s.mu.Lock()
+	_, _, conflictErr := s.downloadOutputLocked(enginesRoot, "polystrata-v0.2.20-poly.9", "polystrata")
+	autoName, autoDir, autoErr := s.downloadOutputLocked(enginesRoot, "", "polystrata-v0.2.20-poly.9")
+	s.mu.Unlock()
+	if conflictErr == nil || conflictErr.Code != "conflict" || conflictErr.Details["reason"] != "output_exists" {
+		t.Fatalf("expected output_exists conflict for explicit existing dir, got %+v", conflictErr)
+	}
+	if conflictErr.Details["out_dir"] != failedOutDir {
+		t.Fatalf("expected out_dir=%q in conflict details, got %+v", failedOutDir, conflictErr.Details)
+	}
+	if autoErr != nil || autoName != "polystrata-v0.2.20-poly.9-2" || filepath.Base(autoDir) != "polystrata-v0.2.20-poly.9-2" {
+		t.Fatalf("expected auto preferred base to suffix cleanly on disk collision, got name=%q dir=%q err=%+v", autoName, autoDir, autoErr)
+	}
+
+	// Active downloading task still blocks both explicit and auto allocation.
+	s.mu.Lock()
+	s.downloads = append(s.downloads, &downloadEntry{
+		Task: DownloadTask{
+			Kind:    "polystrata",
+			State:   "downloading",
+			OutName: autoName,
+			OutDir:  autoDir,
+		},
+	})
+	_, _, activeConflict := s.downloadOutputLocked(enginesRoot, autoName, "polystrata")
+	nextName, _, nextErr := s.downloadOutputLocked(enginesRoot, "", "polystrata-v0.2.20-poly.9")
+	s.mu.Unlock()
+	if activeConflict == nil || activeConflict.Details["reason"] != "output_exists" {
+		t.Fatalf("active download must still block explicit outName, got %+v", activeConflict)
+	}
+	if nextErr != nil || nextName != "polystrata-v0.2.20-poly.9-3" {
+		t.Fatalf("expected auto base to skip active download dir, got name=%q err=%+v", nextName, nextErr)
 	}
 }

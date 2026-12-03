@@ -456,3 +456,22 @@ def test_query_version_attaches_sanitized_exit_code_and_stderr_tail(
         "timed_out": True,
         "stderr_tail": "hung in init",
     }
+
+
+def test_entrypoint_internal_error_emits_tool_internal_error_and_redacted_detail(capsys) -> None:
+    def raise_import(_req):
+        raise ImportError(
+            "cannot import helper while using Bearer sk-secret12345678\nand https://u:pw@host/x"
+        )
+
+    code = cli.main(["init", "--out", "/tmp/unused"], handlers={"init": raise_import})
+    captured = capsys.readouterr()
+    assert code == 4
+    payload = json.loads(captured.out)
+    assert payload["limitations"] == ["tool_internal_error"]
+    detail = payload["details"]["detail"]
+    assert detail.startswith("ImportError: cannot import helper")
+    assert "sk-secret12345678" not in detail
+    assert "pw@" not in detail
+    assert "sk-secret12345678" not in captured.err
+    assert "ImportError:" in captured.err

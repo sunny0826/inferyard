@@ -112,8 +112,9 @@ func TestCLIBoundaryErrorCodesHaveBilingualStudioTranslations(t *testing.T) {
 		"preflight_blocked":  {},
 		"evidence_error":     {},
 		"io_error":           {},
-		"cancelled":          {},
-		"internal_error":     {},
+		"cancelled":           {},
+		"internal_error":      {},
+		"tool_internal_error": {},
 	}
 	for _, path := range pyFiles {
 		raw, err := os.ReadFile(path)
