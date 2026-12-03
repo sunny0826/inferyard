@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/dots"
 	"inferyard/studio/internal/icons/remixicon"
 	"inferyard/studio/internal/l10n"
 	"inferyard/studio/internal/remote"
@@ -248,7 +249,7 @@ func (s *viewState) pairingStatusStrip(c *ui.Context, session *remote.PairingSes
 		}
 		applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
 			Padding(t.Density.Tight, t.Density.Stack).Radius(t.Radius.Control), materialSunken).Children(func() {
-			components.Icon(c, remixicon.Activity).Size(15, 15).Shrink(0).TextColor(stateColor(c, stateActive))
+			dotLoader(c, dots.PatternRadar, 16, stateColor(c, stateActive), "")
 			ui.Text(c, trf(c, "nodes.pairing.waiting", "code", session.FormattedCode)).
 				FontSize(t.Type.Caption).FontFeatures("tnum").Grow(1).MinWidth(0).SingleLine()
 			if countdown := formatPairingCountdown(session.ExpiresAt); countdown != "" {

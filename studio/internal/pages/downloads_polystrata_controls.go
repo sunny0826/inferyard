@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/dots"
 	"inferyard/studio/internal/icons/remixicon"
 	"inferyard/studio/internal/l10n"
 )
@@ -92,7 +93,7 @@ func polystrataInstallStatusButton(c *ui.Context, confirmOpen, disabled bool) ui
 				components.Icon(c, remixicon.X).Size(12, 12).TextColor(fg).Role(ui.RoleNone)
 				ui.Text(c, cancelText).Bold().FontSize(t.Type.Caption).TextColor(fg).SingleLine()
 			} else {
-				components.Spinner(c, components.SpinnerRing).Size(12, 12).TextColor(fg).Label(tr(c, "downloads.polystrata.installing_label"))
+				dotLoader(c, dots.PatternSpinner, 12, fg, tr(c, "downloads.polystrata.installing_label"))
 				ui.Text(c, installText).Bold().FontSize(t.Type.Caption).TextColor(fg).SingleLine()
 			}
 		})

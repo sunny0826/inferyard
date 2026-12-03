@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/dots"
 	"inferyard/studio/internal/icons/remixicon"
 	"inferyard/studio/internal/l10n"
 )
@@ -141,48 +142,54 @@ func (s *viewState) usageConnectivitySection(c *ui.Context) {
 		})
 		ui.Column(c.Key("service-usage-test-result")).FillWidth().MinHeight(64).
 			Gap(t.Density.Tight).Transition(sizeHeightTransition(c)).Children(func() {
-			if st.testing {
-				ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-					components.Spinner(c, components.SpinnerRing).Size(14, 14)
-					ui.Text(c, tr(c, "services.usage.test.running")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-				})
+			if !st.testing && st.testResult == nil {
 				return
 			}
-			if st.testResult == nil {
-				return
-			}
-			res := *st.testResult
-			if res.OK {
-				scale := stateScale(c, stateSuccess)
-				ui.Column(c).FillWidth().Gap(t.Density.Hairline).
-					Padding(t.Density.Row).Radius(t.Radius.Control).
-					Background(scale.SubtleBg).Border(1, scale.Border).Children(func() {
-					ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-						components.Icon(c, remixicon.CircleCheck).Size(14, 14).TextColor(scale.Fg)
-						ui.Text(c, trf(c, "services.usage.test.ok", "code", fmt.Sprintf("%d", res.StatusCode), "ms", fmt.Sprintf("%d", res.LatencyMs))).
-							Bold().FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(scale.Fg)
-					})
-					if strings.TrimSpace(res.Reply) != "" {
-						ui.Text(c, trf(c, "services.usage.test.reply", "reply", res.Reply)).
-							FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Selectable()
+			scale := t.Color.Active
+			pat := dots.PatternRadar
+			headline := tr(c, "services.usage.test.running")
+			replyText := ""
+			selectable := false
+			bold := false
+			if !st.testing && st.testResult != nil {
+				res := *st.testResult
+				if res.OK {
+					scale = stateScale(c, stateSuccess)
+					pat = dots.PatternCheck
+					headline = trf(c, "services.usage.test.ok", "code", fmt.Sprintf("%d", res.StatusCode), "ms", fmt.Sprintf("%d", res.LatencyMs))
+					replyText = strings.TrimSpace(res.Reply)
+					bold = true
+				} else {
+					scale = stateScale(c, stateDanger)
+					pat = dots.PatternCross
+					headline = trf(c, "services.usage.test.failed", "error", res.Error)
+					if res.StatusCode > 0 {
+						headline = trf(c, "services.usage.test.failed_status",
+							"code", fmt.Sprintf("%d", res.StatusCode),
+							"ms", fmt.Sprintf("%d", res.LatencyMs),
+							"error", res.Error,
+						)
 					}
-				})
-				return
+					selectable = true
+				}
 			}
-			scale := stateScale(c, stateDanger)
-			msg := trf(c, "services.usage.test.failed", "error", res.Error)
-			if res.StatusCode > 0 {
-				msg = trf(c, "services.usage.test.failed_status",
-					"code", fmt.Sprintf("%d", res.StatusCode),
-					"ms", fmt.Sprintf("%d", res.LatencyMs),
-					"error", res.Error,
-				)
-			}
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight).
+			ui.Column(c.Key(fmt.Sprintf("service-usage-probe-box-%d", st.testSeq))).FillWidth().Gap(t.Density.Hairline).
 				Padding(t.Density.Row).Radius(t.Radius.Control).
 				Background(scale.SubtleBg).Border(1, scale.Border).Children(func() {
-				components.Icon(c, remixicon.CircleAlert).Size(14, 14).TextColor(scale.Fg)
-				ui.Text(c, msg).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(scale.Fg).Grow(1).Selectable()
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+					dotStatusMorph(c, fmt.Sprintf("service-usage-probe-dots-%d", st.testSeq), pat, 18, scale.Fg, "")
+					txt := ui.Text(c, headline).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(scale.Fg).Grow(1)
+					if bold {
+						txt.Bold()
+					}
+					if selectable {
+						txt.Selectable()
+					}
+				})
+				if replyText != "" {
+					ui.Text(c, trf(c, "services.usage.test.reply", "reply", replyText)).
+						FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Selectable()
+				}
 			})
 		})
 	})

@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/dots"
 	"inferyard/studio/internal/icons/remixicon"
 	"inferyard/studio/internal/l10n"
 )
@@ -378,6 +379,16 @@ func (s *viewState) renderSweepSummaryCard(c *ui.Context, rec core.SweepRecord) 
 			progLabel := trf(c, "sweep.result.progress", "finished", finished, "total", total, "remaining", active)
 			applyMaterial(c, ui.Column(c).FillWidth().Gap(t.Density.Tight).Padding(12, t.Card.PaddingX), materialCard).Children(func() {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+					dotMatrix(c, dotMatrixOptions{
+						Key:        "sweep-progress-ring-" + rec.ID,
+						Pattern:    dots.PatternProgressRing,
+						Lattice:    dots.LatticeCircle,
+						Size:       16,
+						Grid:       7,
+						Value:      float64(finished) / float64(total),
+						Color:      stateColor(c, stateActive),
+						Decorative: true,
+					})
 					ui.Text(c, progLabel).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0)
 					ui.Text(c, fmt.Sprintf("%d%%", pct)).Bold().FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(stateColor(c, stateActive)).SingleLine()
 				})

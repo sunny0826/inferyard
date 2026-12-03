@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/dots"
 )
 
 type pendingServicePrep struct {
@@ -80,7 +81,10 @@ func (s *viewState) renderPreparingServiceCard(c *ui.Context, prep pendingServic
 			if ctxStr != "" {
 				inlineBadge(c, ctxStr, stateNeutral, badgeOptions{Size: sizeSM, Style: badgeOutline})
 			}
-			inlineBadge(c, tr(c, "models.serve.badge.preparing"), stateActive, badgeOptions{Size: sizeSM, Style: badgeDot})
+			ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+				dotLoader(c, dots.PatternOrbit, 14, t.Color.Active.Solid, "")
+				inlineBadge(c, tr(c, "models.serve.badge.preparing"), stateActive, badgeOptions{Size: sizeSM, Style: badgeSoft})
+			})
 		})
 		progressBar(c, -1, tr(c, "sidebar.status.service_starting"))
 	})

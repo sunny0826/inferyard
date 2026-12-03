@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/dots"
 	"inferyard/studio/internal/icons/remixicon"
 )
 
@@ -362,7 +363,7 @@ func (s *viewState) renderModelStandalonePrimaryAction(c *ui.Context, m core.Mod
 			Label(prepLabel + " · " + m.Name).
 			Disabled(true)
 		b.Children(func() {
-			components.Spinner(c, components.SpinnerRing).Size(14, 14).TextColor(t.Color.Accent).Label(prepLabel)
+			dotLoader(c, dots.PatternOrbit, 14, t.Color.Accent, prepLabel)
 		})
 		studioTooltip(c, b, prepLabel)
 		return

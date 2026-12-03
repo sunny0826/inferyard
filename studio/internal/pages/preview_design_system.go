@@ -81,6 +81,7 @@ func (p *previewSession) designSystemView(c *ui.Context) {
 				p.dsButtonsCard(c)
 				p.dsSurfacesCard(c)
 				p.dsStatesCard(c)
+				p.dsDotsEngineCard(c)
 				p.dsControlsCard(c)
 				p.dsChartCard(c)
 				p.dsTokensAndContrastCard(c, pal)

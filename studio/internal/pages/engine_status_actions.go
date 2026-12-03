@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/dots"
 	"inferyard/studio/internal/icons/remixicon"
 	"inferyard/studio/internal/l10n"
 )
@@ -159,7 +160,7 @@ func engineHeaderActionButton(c *ui.Context, opts engineHeaderActionOptions) ui.
 			ui.Row(c).AlignItems(ui.Center).Justify(ui.Center).Gap(theme.Space(1.5)).Children(func() {
 				switch {
 				case showSpinner:
-					components.Spinner(c, components.SpinnerRing).Size(12, 12).TextColor(iconFg).Label(trf(c, "engine.action.in_progress", "action", opts.actionLabel))
+					dotLoader(c, dots.PatternSpinner, 12, iconFg, trf(c, "engine.action.in_progress", "action", opts.actionLabel))
 				case opts.action == "stop" && b.IsDisabled():
 					ui.Box(c).Size(6, 6).Radius(t.Radius.Full).Background(iconFg)
 				case opts.action == "stop":

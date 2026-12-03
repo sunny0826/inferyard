@@ -1,0 +1,97 @@
+package pages
+
+import (
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+	"inferyard/studio/internal/dots"
+)
+
+func TestDotMatrixSizingAccessibilityAndReduceMotion(t *testing.T) {
+	var circleBounds, barBounds ui.Rect
+	tt := ui.NewTesterWith(func(c *ui.Context) {
+		ui.Row(c).Gap(8).Children(func() {
+			circle := dotMatrix(c, dotMatrixOptions{
+				Key:     "loader-orbit",
+				Pattern: dots.PatternOrbit,
+				Lattice: dots.LatticeCircle,
+				Size:    24,
+				Grid:    7,
+				Label:   "Loading test",
+			})
+			circleBounds = circle.LayoutBounds()
+			bar := dotMatrix(c, dotMatrixOptions{
+				Key:        "loader-bar",
+				Pattern:    dots.PatternProgress,
+				Lattice:    dots.LatticeBar,
+				Size:       16,
+				Grid:       5,
+				Value:      0.65,
+				Decorative: true,
+			})
+			barBounds = bar.LayoutBounds()
+		})
+	}, 400, 120, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	tt.Frame()
+
+	if circleBounds.W < 23 || circleBounds.W > 25 || circleBounds.H < 23 || circleBounds.H > 25 {
+		t.Fatalf("unexpected circle dotMatrix bounds: %+v", circleBounds)
+	}
+	if barBounds.W <= barBounds.H*2 || barBounds.H < 15 || barBounds.H > 17 {
+		t.Fatalf("unexpected bar dotMatrix bounds: %+v", barBounds)
+	}
+}
+
+func TestDotMatrixStateMorphAndAllShapesRenderCleanly(t *testing.T) {
+	pattern := dots.PatternSpinner
+	color := ui.Hex("#2563eb")
+	var statusBounds ui.Rect
+	tt := ui.NewTester(func(c *ui.Context) {
+		chart := tokens(c).Color.Chart
+		ui.Column(c).Gap(8).Children(func() {
+			st := dotMatrix(c, dotMatrixOptions{
+				Key:     "morph-status",
+				Pattern: pattern,
+				Lattice: dots.LatticeCircle,
+				Size:    20,
+				Grid:    7,
+				Color:   color,
+				Morph:   dots.MorphFly,
+				Label:   "Status indicator",
+			})
+			statusBounds = st.LayoutBounds()
+			ui.Row(c).Gap(4).Children(func() {
+				for _, shape := range dots.AllDotShapes {
+					dotMatrix(c, dotMatrixOptions{
+						Pattern:    dots.PatternSpectrum,
+						Lattice:    dots.LatticeHex,
+						Size:       18,
+						Dot:        shape,
+						Palette:    chart[:4],
+						Decorative: true,
+					})
+				}
+			})
+		})
+	}, 480, 160)
+	tt.Frame()
+
+	if statusBounds.W < 19 || statusBounds.W > 21 {
+		t.Fatalf("unexpected initial morph dotMatrix bounds: %+v", statusBounds)
+	}
+	tt.Advance(100 * time.Millisecond)
+
+	// Switch spinner -> check (triggers fly morph + color transition + success outcome).
+	pattern = dots.PatternCheck
+	color = ui.Hex("#16a34a")
+	tt.Frame()
+	tt.Advance(250 * time.Millisecond)
+	tt.Advance(900 * time.Millisecond)
+
+	// Switch check -> cross (triggers failure outcome).
+	pattern = dots.PatternCross
+	color = ui.Hex("#dc2626")
+	tt.Frame()
+	tt.Advance(1000 * time.Millisecond)
+}

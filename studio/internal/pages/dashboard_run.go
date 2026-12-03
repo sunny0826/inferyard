@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/dots"
 	"inferyard/studio/internal/icons/remixicon"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
@@ -289,7 +290,11 @@ func (w *viewState) runViewWithBar(c *ui.Context, embedBar bool) {
 		}
 		applyMaterial(c, ui.Row(c.Key("run-elapsed-"+task.TaskId)).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
 			Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
-			ambientLifecycleDot(c, t.Color.Active, task.State != "cancelling" && !task.AwaitingService)
+			if task.State != "cancelling" && !task.AwaitingService {
+				dotLoader(c, dots.PatternEqualizer, 14, t.Color.Active.Solid, "")
+			} else {
+				ambientLifecycleDot(c, t.Color.Active, false)
+			}
 			ui.Text(c, label).FontFeatures("tnum")
 			if elapsed != "" {
 				elapsedMinW := elapsedPillMinWidth(c) + tabularSampleWidth(c, "· ", t.Type.Caption, 400)

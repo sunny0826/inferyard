@@ -5,6 +5,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/dots"
 	"inferyard/studio/internal/l10n"
 	"math"
 )
@@ -278,7 +279,7 @@ func quietDangerButton(c *ui.Context, label string) ui.Element {
 }
 
 func activitySpinner(c *ui.Context, label string) ui.Element {
-	return components.Spinner(c, components.SpinnerRing).Label(label)
+	return dotLoader(c, dots.PatternOrbit, 16, tokens(c).Color.Active.Solid, label)
 }
 
 func compactLayout(c *ui.Context) bool {
