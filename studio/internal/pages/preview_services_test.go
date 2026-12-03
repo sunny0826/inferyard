@@ -34,6 +34,10 @@ func TestPreviewMultiServicesUsageProbeAndDiscovery(t *testing.T) {
 			t.Fatalf("missing %q in services_multi scene: %v", want, tt.Texts())
 		}
 	}
+	wantLANCopy := l10n.TR("services.card.copy_endpoint") + " · " + l10n.TRf("services.card.lan_listen", "addr", "0.0.0.0:8080")
+	if _, ok := tt.Find(wantLANCopy); !ok {
+		t.Fatalf("missing LAN-prefixed endpoint copy button %q in accessibility tree", wantLANCopy)
+	}
 
 	// Open sidebar service popover and verify multi-service status summary.
 	click(t, tt, l10n.TRf("sidebar.status.services_running_count", "count", 2))

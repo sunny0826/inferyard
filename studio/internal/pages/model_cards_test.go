@@ -5,6 +5,7 @@ package pages
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
@@ -255,5 +256,76 @@ func TestSplitDownloadableCatalogModelsByPlatform(t *testing.T) {
 		if entry.Platform == "any" || entry.Platform == "windows-amd64" {
 			t.Fatalf("unexpected platform %q in otherPlatform list", entry.Platform)
 		}
+	}
+}
+
+func TestDownloadedModelCardTitleAndDropdownLabel(t *testing.T) {
+	p := newPreviewSession(context.Background())
+	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.task_preparation")))
+	tt := previewTester(p, 1280, 2400)
+	tt.Frame()
+
+	p.state.navigateTo("library", "")
+	p.state.libraryTab = libraryTabModels
+	tt.Frame()
+
+	entry, ok := core.CatalogEntryByID("model-qwen3-0.6b-q8")
+	if !ok {
+		t.Fatal("missing catalog entry model-qwen3-0.6b-q8")
+	}
+	p.startDownload(previewDownload{kind: "model", source: entry.URL})
+	p.advance(5 * time.Second)
+	tt.Frame()
+	if len(p.state.downloads) == 0 || p.state.downloads[0].State != "done" {
+		t.Fatalf("expected simulated download to finish, got %+v", p.state.downloads)
+	}
+
+	wantCardTitle := "Qwen3-0.6B-Q8_0 · Qwen3-0.6B-Q8_0.gguf"
+	assertInstalledModelCardTexts := func(cardTitle, formatBadge string) {
+		t.Helper()
+		cardGroup, found := tt.AccessByRole(ui.RoleGroup, cardTitle)
+		if !found {
+			t.Fatalf("expected RoleGroup card %q in accessibility tree", cardTitle)
+		}
+		b := cardGroup.Bounds
+		inCard := func(r ui.Rect) bool {
+			return r.X >= b.X && r.Y >= b.Y && r.X+r.W <= b.X+b.W && r.Y+r.H <= b.Y+b.H
+		}
+		hasTitle, hasFormat := false, false
+		for _, node := range tt.AccessAll() {
+			if node.Role == ui.RoleText && inCard(node.Bounds) {
+				if node.Name == cardTitle {
+					hasTitle = true
+				}
+				if node.Name == formatBadge {
+					hasFormat = true
+				}
+			}
+		}
+		if !hasTitle || !hasFormat {
+			t.Fatalf("card %q missing scoped texts (hasTitle=%v hasFormat=%v wantFormat=%q)", cardTitle, hasTitle, hasFormat, formatBadge)
+		}
+	}
+	assertInstalledModelCardTexts(wantCardTitle, "GGUF")
+	lastModel := p.state.registry.Models[len(p.state.registry.Models)-1]
+	if got := modelLabel(lastModel); got != wantCardTitle+" · GGUF" {
+		t.Fatalf("modelLabel = %q, want %q", got, wantCardTitle+" · GGUF")
+	}
+
+	p.state.registry.Models = append(p.state.registry.Models, core.ModelAsset{
+		Name:      "Qwen3.6-35B-A3B",
+		Format:    "strata_pack",
+		Path:      "/preview/models/strata-qwen.json",
+		Available: true,
+	})
+	tt.Frame()
+	wantStrataBadge := l10n.T(l10n.LanguageZhHans, "core.engine_catalog.model_format.polystrata_pack")
+	if wantStrataBadge != "PolyStrata 模型包" {
+		t.Fatalf("unexpected zh-Hans strata_pack label %q", wantStrataBadge)
+	}
+	assertInstalledModelCardTexts("Qwen3.6-35B-A3B", core.ModelFormatLabel("strata_pack"))
+	strataModel := p.state.registry.Models[len(p.state.registry.Models)-1]
+	if got := modelLabel(strataModel); got != "Qwen3.6-35B-A3B · PolyStrata" {
+		t.Fatalf("strata modelLabel = %q, want Qwen3.6-35B-A3B · PolyStrata", got)
 	}
 }

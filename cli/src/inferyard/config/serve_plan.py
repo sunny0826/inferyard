@@ -326,6 +326,7 @@ def _prepare_installation(request, model: Path, out: Path, port: int) -> dict:
         raise PreparationError("serve_family_unsupported")
 
     polystrata_config_path = None
+    backend = None
     resolved_model = model
     if family == "polystrata":
         system = platform.system()
@@ -373,6 +374,10 @@ def _prepare_installation(request, model: Path, out: Path, port: int) -> dict:
         metadata = _check_gguf_context(model, request.context_size)
         served = metadata.get("general.name") or model.stem
         model_kind = "gguf"
+        if platform.system() == "Darwin":
+            backend = default_llama_cpp_backend(
+                Path(installation["executable"]), "Darwin"
+            )
     elif family == "ninfer":
         if not model.is_file() or model.suffix.lower() != ".ninfer":
             raise PreparationError("invalid_input")
@@ -396,6 +401,7 @@ def _prepare_installation(request, model: Path, out: Path, port: int) -> dict:
         port,
         polystrata_config=polystrata_config_path,
         standalone=True,
+        backend=backend,
     )
     environment = dict(installation["environment"])
     working_directory = cwd

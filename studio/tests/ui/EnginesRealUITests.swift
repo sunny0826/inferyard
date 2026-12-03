@@ -1,3 +1,4 @@
+import Metal
 import XCTest
 
 @MainActor
@@ -61,16 +62,16 @@ final class EnginesRealUITests: XCTestCase {
         click("模型库")
         expectText("已安装的模型", timeout: 25)
         if enabled.contains("llama-cpp") {
-            expectText("SmolLM2-135M-Instruct-Q4_K_M.gguf · GGUF", timeout: 20)
+            expectInstalledModelCard(title: "SmolLM2-135M-Instruct-Q4_K_M.gguf", format: "GGUF", timeout: 20)
         }
         if enabled.contains("mlx-lm") {
-            expectText("smollm2-mlx · 目录模型", timeout: 20)
+            expectInstalledModelCard(title: "smollm2-mlx", format: "目录模型", timeout: 20)
         }
         if enabled.contains("vllm") {
-            expectText("smollm2-hf · 目录模型", timeout: 20)
+            expectInstalledModelCard(title: "smollm2-hf", format: "目录模型", timeout: 20)
         }
         if enabled.contains("polystrata") && !polystrataModel.isEmpty {
-            expectText("\(polystrataModel) · PolyStrata", timeout: 20)
+            expectInstalledModelCard(title: polystrataModel, format: "PolyStrata 模型包", timeout: 20)
         }
 
         clickSectionSwitch("引擎", timeout: 10)
@@ -158,10 +159,12 @@ final class EnginesRealUITests: XCTestCase {
         }
 
         // 3. Benchmarks: run real zh-svg-pelican benchmark and verify studio.json report view.
-        if enabled.contains("mlx-lm") {
+        if enabled.contains("mlx-lm") && MTLCreateSystemDefaultDevice() != nil {
             verifyBenchmarkRun(enginePrefix: "mlx-lm · ", excludedEngine: "mlx-lm · 0.31.1", modelOption: "smollm2-mlx · 目录模型", timeout: 300)
         } else if enabled.contains("llama-cpp") {
             verifyBenchmarkRun(enginePrefix: "llama-cpp-prism-", excludedEngine: "llama-prism-b10743 · llama-server", modelOption: "SmolLM2-135M-Instruct-Q4_K_M.gguf · GGUF", timeout: 300)
+        } else if enabled.contains("mlx-lm") {
+            verifyBenchmarkRun(enginePrefix: "mlx-lm · ", excludedEngine: "mlx-lm · 0.31.1", modelOption: "smollm2-mlx · 目录模型", timeout: 300)
         } else if enabled.contains("vllm") {
             verifyBenchmarkRun(enginePrefix: "vLLM · ", excludedEngine: "vLLM · 0.31.0+cpu", modelOption: "smollm2-hf · 目录模型", timeout: 420)
         } else if enabled.contains("polystrata") && !polystrataModel.isEmpty {
@@ -361,11 +364,12 @@ final class EnginesRealUITests: XCTestCase {
             dismissFloatingNotificationsIfPresent()
         }
         menu.click()
+        let matchFmt = "(title BEGINSWITH %@ OR (title BEGINSWITH '[' AND title CONTAINS %@))"
         let pred: NSPredicate
         if let excluding, !excluding.isEmpty {
-            pred = NSPredicate(format: "title BEGINSWITH %@ AND title != %@", prefix, excluding)
+            pred = NSPredicate(format: "\(matchFmt) AND title != %@ AND NOT (title ENDSWITH %@)", prefix, "] " + prefix, excluding, "] " + excluding)
         } else {
-            pred = NSPredicate(format: "title BEGINSWITH %@", prefix)
+            pred = NSPredicate(format: matchFmt, prefix, "] " + prefix)
         }
         let item = app.menuItems.matching(pred).firstMatch
         expectExists(item, timeout: 10)
@@ -461,6 +465,15 @@ final class EnginesRealUITests: XCTestCase {
 
     private func expectText(_ value: String, timeout: TimeInterval = 10) {
         wait("Missing text: \(value)", timeout: timeout) { self.textExists(value) }
+    }
+
+    private func expectInstalledModelCard(title: String, format: String, timeout: TimeInterval = 10) {
+        let card = app.groups.matching(NSPredicate(format: "label == %@ OR title == %@", title, title)).firstMatch
+        let titleEl = card.staticTexts.matching(NSPredicate(format: "label == %@ OR value == %@", title, title)).firstMatch
+        let formatEl = card.staticTexts.matching(NSPredicate(format: "label == %@ OR value == %@", format, format)).firstMatch
+        wait("Missing installed model card: \(title) (\(format))", timeout: timeout) {
+            card.exists && titleEl.exists && formatEl.exists
+        }
     }
 
     private func expectExists(_ element: XCUIElement, timeout: TimeInterval) {

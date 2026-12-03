@@ -196,7 +196,7 @@ func (s *viewState) renderRunningServiceCard(c *ui.Context, state core.EngineSta
 				}
 				copyPill := ui.Row(c).AlignSelf(ui.Center).AlignItems(ui.Center).MinHeight(24).Gap(5).
 					Padding(4, 9).Radius(innerR).Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).
-					Role(ui.RoleButton).Focusable().Label(tr(c, "services.card.copy_endpoint"))
+					Role(ui.RoleButton).Focusable().Label(tr(c, "services.card.copy_endpoint") + " · " + pillLabel)
 				studioTooltip(c, copyPill, tr(c, "services.card.copy_endpoint"))
 				if copyPill.Pressed() {
 					copyPill.Background(t.Color.SurfacePressed).Border(1, t.Color.BorderStrong)

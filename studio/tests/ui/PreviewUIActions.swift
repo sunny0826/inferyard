@@ -190,6 +190,15 @@ extension PreviewUITests {
         wait("Missing text: \(text)", timeout: timeout) { element.exists }
     }
 
+    func expectInstalledModelCard(title: String, format: String, timeout: TimeInterval = 10) {
+        let card = app.groups.matching(NSPredicate(format: "label == %@ OR title == %@", title, title)).firstMatch
+        let titleEl = card.staticTexts.matching(NSPredicate(format: "label == %@ OR value == %@", title, title)).firstMatch
+        let formatEl = card.staticTexts.matching(NSPredicate(format: "label == %@ OR value == %@", format, format)).firstMatch
+        wait("Missing installed model card: \(title) (\(format))", timeout: timeout) {
+            card.exists && titleEl.exists && formatEl.exists
+        }
+    }
+
     func expectExists(_ element: XCUIElement, timeout: TimeInterval) {
         wait("Element must exist", timeout: timeout) { element.exists }
     }

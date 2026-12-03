@@ -85,6 +85,10 @@ def _community_plan(monkeypatch, tmp_path: Path, libs: list[str], system: str) -
     monkeypatch.setattr(serve_plan.platform, "system", lambda: system)
     monkeypatch.setattr(device_preflight, "nvidia_snapshot", lambda: {"status": "observed"})
     monkeypatch.setattr(device_gpu, "amd_linux_snapshot", lambda: {"status": "unavailable"})
+    monkeypatch.setattr(
+        "inferyard.config.local_engines.candidate_batch.darwin_confirmed_no_metal",
+        lambda: False,
+    )
     req = SimpleNamespace(
         model_path=model, engine_path=exe, runtime_receipt=None, installation=None,
         context_size=2048, port=48857, out=tmp_path / "out",
@@ -124,6 +128,134 @@ def test_prism_offload_check_accepts_auto_and_all_only_for_gpu_backends():
 def test_community_serve_plan_keeps_metal_layers_pinned(monkeypatch, tmp_path: Path):
     libs = ["libggml-base.dylib", "libggml-metal.dylib"]
     assert _community_plan(monkeypatch, tmp_path, libs, "Darwin") == "99"
+
+
+def test_darwin_virtualized_vm_without_metal_falls_back_to_cpu(monkeypatch, tmp_path: Path):
+    import json
+    from types import SimpleNamespace
+
+    from inferyard.config import serve_plan
+    from inferyard.config.local_engines import launch
+    from inferyard.platforms import device_macos
+
+    eng_dir = tmp_path / "llama-mac"
+    eng_dir.mkdir()
+    exe = eng_dir / "llama-server"
+    exe.write_bytes(b"\xcf\xfa\xed\xfe")
+    (eng_dir / "libggml-metal.dylib").write_bytes(b"dylib")
+    model = tmp_path / "model.gguf"
+    model.write_bytes(b"GGUF")
+    inst_file = tmp_path / "installation.json"
+    inst_file.write_text(
+        json.dumps(
+            {
+                "schema_version": 3,
+                "definition": "local-engine-installation.v1",
+                "family": "llama-cpp",
+                "executable": str(exe),
+                "working_directory": str(eng_dir),
+                "runtime_roots": [str(eng_dir)],
+                "environment": {},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    vm_profiler = json.dumps(
+        {"SPDisplaysDataType": [{"sppci_model": "Apple Paravirtual device"}]}
+    )
+    monkeypatch.setattr(launch.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(serve_plan.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(serve_plan, "_check_gguf_context", lambda _m, _c: {"general.name": "m"})
+    monkeypatch.setattr(
+        device_macos,
+        "query",
+        lambda args, **_kw: ("1", None)
+        if "hw.optional.arm64" in args
+        else (vm_profiler, None),
+    )
+
+    assert default_llama_cpp_backend(exe, "Darwin") == "cpu"
+    assert _infer_llama_cpp_backend(["-ngl", "99"], "Darwin", exe) == "cpu"
+
+    engine_plan = serve_plan.prepare(
+        SimpleNamespace(
+            model_path=model,
+            engine_path=exe,
+            runtime_receipt=None,
+            installation=None,
+            context_size=2048,
+            port=48857,
+            out=tmp_path / "out-engine",
+        )
+    )["argv"]
+    assert engine_plan[engine_plan.index("-ngl") + 1] == "0"
+
+    inst_plan = serve_plan.prepare(
+        SimpleNamespace(
+            model_path=model,
+            engine_path=None,
+            runtime_receipt=None,
+            installation=inst_file,
+            context_size=2048,
+            port=48857,
+            out=tmp_path / "out-inst",
+        )
+    )["argv"]
+    assert inst_plan[inst_plan.index("-ngl") + 1] == "0"
+
+
+def test_windows_vulkan_installation_serve_plan_preserves_auto_offload(
+    monkeypatch, tmp_path: Path
+):
+    import json
+    from types import SimpleNamespace
+
+    from inferyard.config import serve_plan
+    from inferyard.config.local_engines import launch
+
+    eng_dir = tmp_path / "llama-win-vulkan"
+    eng_dir.mkdir()
+    exe = eng_dir / "llama-server.exe"
+    exe.write_bytes(b"MZ")
+    (eng_dir / "ggml.dll").write_bytes(b"dll")
+    (eng_dir / "ggml-vulkan.dll").write_bytes(b"dll")
+    model = tmp_path / "model.gguf"
+    model.write_bytes(b"GGUF")
+    inst_file = tmp_path / "installation.json"
+    inst_file.write_text(
+        json.dumps(
+            {
+                "schema_version": 3,
+                "definition": "local-engine-installation.v1",
+                "family": "llama-cpp",
+                "executable": str(exe),
+                "working_directory": str(eng_dir),
+                "runtime_roots": [str(eng_dir)],
+                "environment": {},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(serve_plan.platform, "system", lambda: "Windows")
+    monkeypatch.setattr(launch.platform, "system", lambda: "Windows")
+    monkeypatch.setattr(serve_plan, "_check_gguf_context", lambda _m, _c: {"general.name": "m"})
+    monkeypatch.setattr(device_preflight, "nvidia_snapshot", lambda: {"status": "unavailable"})
+    monkeypatch.setattr(device_gpu, "amd_windows_snapshot", lambda: {"status": "unavailable"})
+
+    argv = serve_plan.prepare(
+        SimpleNamespace(
+            model_path=model,
+            engine_path=None,
+            runtime_receipt=None,
+            installation=inst_file,
+            context_size=2048,
+            port=48857,
+            out=tmp_path / "out-vulkan",
+        )
+    )["argv"]
+    assert argv[argv.index("-ngl") + 1] == "auto"
 
 
 def test_standalone_startup_uses_auto_only_for_discrete_gpus(monkeypatch):
