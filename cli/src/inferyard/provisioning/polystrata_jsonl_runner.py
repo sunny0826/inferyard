@@ -30,6 +30,17 @@ from inferyard.provisioning.transfer_progress import ProgressEmitter
 
 __all__ = ["run_jsonl_setup"]
 
+_TRUNCATED_NOTICE = "[log truncated at 16 MiB]\n"
+_TRUNCATED_NOTICE_BYTES = len(_TRUNCATED_NOTICE.encode("utf-8"))
+
+
+def _extract_human_error(cleaned: str) -> str | None:
+    stripped = cleaned.strip()
+    if stripped.startswith("[X]"):
+        body = stripped[3:].strip()
+        return body or None
+    return None
+
 
 def run_jsonl_setup(
     inst_root: Path,
@@ -47,8 +58,8 @@ def run_jsonl_setup(
     proxy_origin: str | None,
     timeout_seconds: float,
     emitter: ProgressEmitter,
-) -> None:
-    """Execute `setup.py --yes --no-start --output jsonl` and stream progress & sanitized logs."""
+) -> str | None:
+    """Execute PolyStrata setup.py (JSONL on Linux/Windows, human on macOS) and return run_config."""
     cmd = build_setup_command(
         inst_root,
         venv_py,
@@ -61,7 +72,8 @@ def run_jsonl_setup(
         model_source=model_source,
         gguf_path=gguf_path,
     )
-    cmd.extend(["--output", "jsonl"])
+    if system != "Darwin":
+        cmd.extend(["--output", "jsonl"])
 
     config_dir = inst_root / CONFIG_DIR_NAME
     if os.path.lexists(config_dir) and (linked(config_dir) or not config_dir.is_dir()):
@@ -131,6 +143,10 @@ def run_jsonl_setup(
     current_stage = "downloading_model"
     current_step: int | None = 2
     last_error: str | None = None
+    last_error_meta: dict[str, object] | None = None
+    human_error: str | None = None
+    last_stderr: str | None = None
+    reported_run_config: str | None = None
     log_bytes = 0
     truncated = False
 
@@ -173,7 +189,7 @@ def run_jsonl_setup(
         open_streams = 2
         deadline = time.monotonic() + float(timeout_seconds)
 
-        with log_path.open("w", encoding="utf-8", errors="replace") as log_file:
+        with log_path.open("w", encoding="utf-8", errors="replace", newline="\n") as log_file:
 
             def _write_log(text: str) -> None:
                 nonlocal log_bytes, truncated
@@ -181,33 +197,46 @@ def run_jsonl_setup(
                 if not cleaned:
                     return
                 size = len(cleaned.encode("utf-8")) + 1
-                if log_bytes + size <= _MAX_LOG_BYTES:
+                if log_bytes + size + _TRUNCATED_NOTICE_BYTES <= _MAX_LOG_BYTES:
                     log_file.write(cleaned + "\n")
                     log_file.flush()
                     log_bytes += size
                 elif not truncated:
-                    log_file.write("[log truncated at 16 MiB]\n")
+                    log_file.write(_TRUNCATED_NOTICE)
                     log_file.flush()
+                    log_bytes += _TRUNCATED_NOTICE_BYTES
                     truncated = True
 
             def _handle_line(stream_name: str, raw_line: str) -> None:
-                nonlocal current_stage, current_step, last_error
+                nonlocal current_stage, current_step, last_error, last_error_meta
+                nonlocal human_error, last_stderr, reported_run_config
                 if stream_name == "out":
-                    next_stage, next_step, err_msg, matched = parse_setup_jsonl_line(
+                    parsed = parse_setup_jsonl_line(
                         raw_line, current_stage, current_step, emitter, step_total=3
                     )
-                    current_stage, current_step = next_stage, next_step
-                    if err_msg:
-                        last_error = sanitize_log_line(err_msg)
+                    current_stage, current_step = parsed.stage, parsed.step
+                    if parsed.run_config:
+                        reported_run_config = parsed.run_config
+                    if parsed.error_detail:
+                        last_error = sanitize_log_line(parsed.error_detail)
+                        last_error_meta = parsed.error_meta
                         _write_log(f"[error] {last_error}")
-                    elif not matched:
+                    elif not parsed.matched:
                         cleaned = sanitize_log_line(raw_line)
                         _write_log(cleaned)
+                        if err_line := _extract_human_error(cleaned):
+                            human_error = err_line
                         current_stage, current_step = parse_setup_line(
                             cleaned, current_stage, current_step, emitter
                         )
                 else:
-                    _write_log(raw_line)
+                    cleaned = sanitize_log_line(raw_line)
+                    _write_log(cleaned)
+                    if cleaned:
+                        if err_line := _extract_human_error(cleaned):
+                            human_error = err_line
+                        else:
+                            last_stderr = cleaned
 
             while open_streams > 0:
                 if time.monotonic() > deadline:
@@ -274,11 +303,16 @@ def run_jsonl_setup(
                     pass
 
     if rc != 0:
-        details = {
+        details: dict[str, object] = {
             **failure_details(current_stage, "polystrata_setup_failed"),
             "exit_code": rc,
             "log_path": str(log_path),
         }
-        if last_error:
-            details["detail"] = last_error[:300]
+        detail_msg = last_error or human_error or last_stderr
+        if detail_msg:
+            details["detail"] = detail_msg[:300]
+        if last_error_meta:
+            for k, v in last_error_meta.items():
+                details[k] = sanitize_log_line(v) if isinstance(v, str) else v
         raise PreparationError("polystrata_setup_failed", code=2, details=details)
+    return reported_run_config

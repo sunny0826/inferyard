@@ -31,7 +31,7 @@ from inferyard.provisioning.polystrata_archive import (
     has_extracted_polystrata_files,
     resolve_polystrata_source,
 )
-from inferyard.provisioning.polystrata_prebuilt import install_prebuilt_binary
+from inferyard.provisioning.polystrata_prebuilt import PrebuiltPublish, install_prebuilt_binary
 from inferyard.provisioning.polystrata_preflight import (
     _MIN_MACOS,
     _SUPPORTED_PLATFORMS,
@@ -388,8 +388,9 @@ def prepare_polystrata_engine_only(
     )
 
     effective_backend = backend
+    publish: PrebuiltPublish | None = None
     if prebuilt_source:
-        _, detected_backend = install_prebuilt_binary(
+        publish = install_prebuilt_binary(
             out_path,
             prebuilt_source=prebuilt_source,
             expected_sha256=prebuilt_expected_sha256,
@@ -400,70 +401,72 @@ def prepare_polystrata_engine_only(
             client=client,
             emitter=progress,
         )
-        if detected_backend:
-            effective_backend = detected_backend
+        if publish.backend:
+            effective_backend = publish.backend
 
-    req_file: Path | None = None
-    for cand in (out_path / "terminal" / "requirements.txt", out_path / "requirements.txt"):
-        if cand.is_file() and not linked(cand):
-            req_file = cand
-            break
-    extra_wheels = (
-        CUDA_13_WHEELS if system in ("Linux", "Windows") and effective_backend == "cuda" else ()
-    )
-    uv_exe = (
-        resolved_creator.executable
-        if (resolved_creator and resolved_creator.kind == "uv")
-        else shutil.which("uv")
-    )
-    progress.update(
-        "setup_engine", 0, None, step=3, step_total=4, detail="installing runtime packages", force=True
-    )
-    _install_venv_packages(
-        venv_py,
-        req_file,
-        extra_wheels,
-        uv_executable=uv_exe,
-        proxy_origin=proxy_origin,
-        timeout_seconds=timeout_seconds,
-        env=env,
-        pip_installer=pip_installer,
-    )
-
-    progress.update(
-        "verifying", 0, None, step=4, step_total=4, detail="verifying PolyStrata engine", force=True
-    )
-    verified_py = pick_venv_python(out_path / ".venv", platform_system=system)
-    if verified_py is None:
-        raise PreparationError(
-            "polystrata_venv_missing",
-            code=2,
-            details=failure_details("verifying", "polystrata_venv_missing"),
-        )
     try:
-        binaries = validate_polystrata_layout(out_path, verified_py, platform_system=system)
-        installation = build_installation(
-            "polystrata",
-            verified_py,
-            working_directory=out_path,
-            data_dir=data_path if data_path.is_dir() else None,
+        req_file: Path | None = None
+        for cand in (out_path / "terminal" / "requirements.txt", out_path / "requirements.txt"):
+            if cand.is_file() and not linked(cand):
+                req_file = cand
+                break
+        extra_wheels = (
+            CUDA_13_WHEELS if system in ("Linux", "Windows") and effective_backend == "cuda" else ()
         )
-    except PreflightError as exc:
-        reason = str(exc)
-        raise PreparationError(reason, code=2, details=failure_details("verifying", reason)) from None
+        uv_exe = (
+            resolved_creator.executable
+            if (resolved_creator and resolved_creator.kind == "uv")
+            else shutil.which("uv")
+        )
+        progress.update(
+            "setup_engine", 0, None, step=3, step_total=4, detail="installing runtime packages", force=True
+        )
+        _install_venv_packages(
+            venv_py,
+            req_file,
+            extra_wheels,
+            uv_executable=uv_exe,
+            proxy_origin=proxy_origin,
+            timeout_seconds=timeout_seconds,
+            env=env,
+            pip_installer=pip_installer,
+        )
 
-    installation_path = _write_installation_file(
-        out_path / INSTALLATION_FILE_NAME, installation, resume=resume
-    )
+        progress.update(
+            "verifying", 0, None, step=4, step_total=4, detail="verifying PolyStrata engine", force=True
+        )
+        verified_py = pick_venv_python(out_path / ".venv", platform_system=system)
+        if verified_py is None:
+            raise PreparationError(
+                "polystrata_venv_missing",
+                code=2,
+                details=failure_details("verifying", "polystrata_venv_missing"),
+            )
+        try:
+            binaries = validate_polystrata_layout(out_path, verified_py, platform_system=system)
+            installation = build_installation(
+                "polystrata",
+                verified_py,
+                working_directory=out_path,
+                data_dir=data_path if data_path.is_dir() else None,
+            )
+        except PreflightError as exc:
+            reason = str(exc)
+            raise PreparationError(
+                reason, code=2, details=failure_details("verifying", reason)
+            ) from None
+
+        installation_path = _write_installation_file(
+            out_path / INSTALLATION_FILE_NAME, installation, resume=resume
+        )
+    except BaseException:
+        if publish is not None:
+            publish.rollback()
+        raise
+    if publish is not None:
+        publish.commit()
     progress.update(
-        "verifying",
-        0,
-        None,
-        step=4,
-        step_total=4,
-        percent=100.0,
-        detail="PolyStrata engine verified",
-        force=True,
+        "verifying", 0, None, step=4, step_total=4, percent=100.0, detail="PolyStrata engine verified", force=True
     )
     return {
         "out": str(out_path),

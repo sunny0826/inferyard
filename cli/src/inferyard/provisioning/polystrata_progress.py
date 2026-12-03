@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 import json
 import math
 import re
@@ -202,6 +203,16 @@ def _text_field(payload: dict, *keys: str) -> str:
     return ""
 
 
+@dataclass(frozen=True)
+class JsonlParseResult:
+    stage: str
+    step: int | None
+    matched: bool
+    error_detail: str | None = None
+    error_meta: dict[str, object] | None = None
+    run_config: str | None = None
+
+
 def parse_setup_jsonl_line(
     line: str,
     current_stage: str,
@@ -209,17 +220,17 @@ def parse_setup_jsonl_line(
     emitter: ProgressEmitter,
     *,
     step_total: int = 3,
-) -> tuple[str, int | None, str | None, bool]:
-    """Parse one `setup.py --output jsonl` line -> (stage, step, error_detail, matched)."""
+) -> JsonlParseResult:
+    """Parse one `setup.py --output jsonl` line into structured progress/error/config state."""
     stripped = line.strip()
     if not stripped.startswith("{"):
-        return current_stage, current_step, None, False
+        return JsonlParseResult(current_stage, current_step, False)
     try:
         payload = json.loads(stripped)
     except ValueError:
-        return current_stage, current_step, None, False
+        return JsonlParseResult(current_stage, current_step, False)
     if not isinstance(payload, dict) or not isinstance(payload.get("event"), str):
-        return current_stage, current_step, None, False
+        return JsonlParseResult(current_stage, current_step, False)
 
     event = payload["event"].strip().lower()
     if event == "progress":
@@ -242,7 +253,7 @@ def parse_setup_jsonl_line(
             percent=pct,
             detail=label or None,
         )
-        return "downloading_model", dl_step, None, True
+        return JsonlParseResult("downloading_model", dl_step, True)
 
     if event == "step":
         title = _text_field(payload, "title", "detail", "message", "name")
@@ -262,16 +273,29 @@ def parse_setup_jsonl_line(
             detail=title or None,
             force=True,
         )
-        return next_stage, next_step, None, True
+        return JsonlParseResult(next_stage, next_step, True)
 
     if event == "error":
         msg = _text_field(payload, "message", "detail", "error", "reason")
         hint = _text_field(payload, "hint", "next")
         combined = f"{msg} ({hint})" if msg and hint else (msg or hint or "polystrata_setup_failed")
-        return current_stage, current_step, combined, True
+        meta: dict[str, object] = {}
+        if kind := _text_field(payload, "kind"):
+            meta["error_kind"] = kind
+        if err_path := _text_field(payload, "path"):
+            meta["path"] = err_path
+        if (free_b := _as_non_negative_int(payload.get("free_bytes"))) is not None:
+            meta["free_bytes"] = free_b
+        if (needed_b := _as_non_negative_int(payload.get("needed_bytes"))) is not None:
+            meta["needed_bytes"] = needed_b
+            meta["required_bytes"] = needed_b
+        return JsonlParseResult(
+            current_stage, current_step, True, error_detail=combined, error_meta=meta or None
+        )
 
     if event in ("ok", "warning", "done"):
         detail = _text_field(payload, "message", "detail", "title")
+        run_cfg = _text_field(payload, "run_config") or None if event == "done" else None
         if event == "done":
             emitter.update(
                 "verifying",
@@ -282,7 +306,7 @@ def parse_setup_jsonl_line(
                 detail=detail or "PolyStrata setup finished",
                 force=True,
             )
-            return "verifying", step_total, None, True
+            return JsonlParseResult("verifying", step_total, True, run_config=run_cfg)
         if detail:
             emitter.update(
                 current_stage,
@@ -293,6 +317,6 @@ def parse_setup_jsonl_line(
                 detail=detail,
                 force=False,
             )
-        return current_stage, current_step, None, True
+        return JsonlParseResult(current_stage, current_step, True)
 
-    return current_stage, current_step, None, True
+    return JsonlParseResult(current_stage, current_step, True)

@@ -179,7 +179,7 @@ def test_engine_only_linux_cuda_installs_wheels_and_discovers_lib_dirs(tmp_path:
     assert any(path.endswith("nvidia/cublas/lib") for path in lib_dirs)
 
 
-def test_engine_only_rejects_missing_or_invalid_prebuilt(tmp_path: Path) -> None:
+def test_engine_only_rejects_wrong_platform_and_rolls_back_on_failure(tmp_path: Path) -> None:
     src_tar = _base_source_archive(tmp_path / "src.tar.gz")
     out_missing = tmp_path / "engines" / "missing-prebuilt"
     out_missing.parent.mkdir(parents=True)
@@ -197,30 +197,78 @@ def test_engine_only_rejects_missing_or_invalid_prebuilt(tmp_path: Path) -> None
         )
     assert not out_missing.exists()
 
-    bad_prebuilt = _make_tar_gz(
-        tmp_path / "bad.tar.gz", [("file", "README.md", b"no binary here\n")]
+    # Initial valid Linux engine-only install
+    out = tmp_path / "engines" / "ps-linux-rollback"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    good_linux = _make_tar_gz(
+        tmp_path / "strata-poly-linux-x64-cuda13.tar.gz",
+        [("exec", "strata-poly", b"#!/bin/sh\necho v1\n")],
     )
+    prepare_polystrata_engine_only(
+        out,
+        data_dir=tmp_path / "data-rb",
+        backend="cuda",
+        source=str(src_tar),
+        prebuilt_source=str(good_linux),
+        platform_info=("Linux", "x64"),
+        gpu_probe=lambda _sys: {"devices": [{"vendor": "nvidia", "driver_version": "580.65"}]},
+        disk_usage_fn=_disk_ok,
+        venv_creator=lambda p: _fake_venv_creator(p, system="Linux"),
+        pip_installer=lambda *_a: None,
+    )
+    bin_path = out / "terminal" / "engine-poly" / "strata-poly"
+    assert bin_path.read_bytes() == b"#!/bin/sh\necho v1\n"
+
+    # Passing a Windows zip on Linux --resume must be rejected without touching existing binary.
+    win_zip = _make_zip(tmp_path / "strata-poly-windows-x64.zip", {"strata-poly.exe": b"MZ"})
     with pytest.raises(PreparationError, match="polystrata_runtime_invalid"):
         prepare_polystrata_engine_only(
-            tmp_path / "engines" / "bad-prebuilt",
-            data_dir=tmp_path / "data",
-            backend="metal",
+            out,
+            data_dir=tmp_path / "data-rb",
+            backend="cuda",
             source=str(src_tar),
-            prebuilt_source=str(bad_prebuilt),
-            platform_info=("Darwin", "arm64"),
-            macos_version="15.4",
+            prebuilt_source=str(win_zip),
+            resume=True,
+            platform_info=("Linux", "x64"),
+            gpu_probe=lambda _sys: {"devices": [{"vendor": "nvidia", "driver_version": "580.65"}]},
             disk_usage_fn=_disk_ok,
-            venv_creator=lambda p: _fake_venv_creator(p, system="Darwin"),
+            venv_creator=lambda p: _fake_venv_creator(p, system="Linux"),
             pip_installer=lambda *_a: None,
         )
+    assert bin_path.read_bytes() == b"#!/bin/sh\necho v1\n"
+
+    # Failure during post-publish pip install must roll back to the previous working binary.
+    v2_linux = _make_tar_gz(
+        tmp_path / "strata-poly-linux-x64-cuda13-v2.tar.gz",
+        [("exec", "strata-poly", b"#!/bin/sh\necho v2\n")],
+    )
+
+    def _boom(*_a):
+        raise PreparationError("polystrata_venv_failed", code=2)
+
+    with pytest.raises(PreparationError, match="polystrata_venv_failed"):
+        prepare_polystrata_engine_only(
+            out,
+            data_dir=tmp_path / "data-rb",
+            backend="cuda",
+            source=str(src_tar),
+            prebuilt_source=str(v2_linux),
+            resume=True,
+            platform_info=("Linux", "x64"),
+            gpu_probe=lambda _sys: {"devices": [{"vendor": "nvidia", "driver_version": "580.65"}]},
+            disk_usage_fn=_disk_ok,
+            venv_creator=lambda p: _fake_venv_creator(p, system="Linux"),
+            pip_installer=_boom,
+        )
+    assert bin_path.read_bytes() == b"#!/bin/sh\necho v1\n"
 
 
-def test_acquire_polystrata_model_streams_jsonl_and_canonicalizes_config(tmp_path: Path) -> None:
+def test_acquire_polystrata_model_jsonl_preserves_user_config_and_env(tmp_path: Path) -> None:
     if os.name == "nt":
         pytest.skip("POSIX wrapper python script used for fake venv")
 
     fake_setup = """
-import json, os, sys
+import json, sys
 from pathlib import Path
 
 args = sys.argv[1:]
@@ -237,18 +285,18 @@ exe.write_text("#!/bin/sh\\nexit 0\\n", encoding="utf-8")
 exe.chmod(0o755)
 pack = data_dir / "packs" / "q2_0"
 pack.mkdir(parents=True, exist_ok=True)
-cfg = {
+cfg_path = root / "terminal" / "strata-q2_0.json"
+cfg_path.write_text(json.dumps({
     "exe": str(exe),
     "cwd": str(root / "engine"),
     "args": ["--pack", str(pack), "--max-context", "32768"],
     "model_name": "qwen3.8-flash-next-q2_0",
-}
-(root / "terminal" / "strata-q2_0.json").write_text(json.dumps(cfg), encoding="utf-8")
-print(json.dumps({"schema_version": 1, "event": "done", "message": "installed"}), flush=True)
+}), encoding="utf-8")
+print(json.dumps({"schema_version": 1, "event": "done", "run_config": str(cfg_path)}), flush=True)
 """
     src_tar = _base_source_archive(tmp_path / "src.tar.gz", setup_script=fake_setup)
     prebuilt_tar = _make_tar_gz(
-        tmp_path / "strata-poly.tar.gz",
+        tmp_path / "strata-poly-linux-x64-cuda13.tar.gz",
         [("exec", "strata-poly", b"#!/bin/sh\nexit 0\n"), ("file", "BUILD.json", b'{"version":"0.2.20"}')],
     )
     out = tmp_path / "engines" / "polystrata-v0.2.20-poly.9"
@@ -258,28 +306,29 @@ print(json.dumps({"schema_version": 1, "event": "done", "message": "installed"})
     eng = prepare_polystrata_engine_only(
         out,
         data_dir=data_dir,
-        backend="metal",
+        backend="cuda",
         source=str(src_tar),
         prebuilt_source=str(prebuilt_tar),
-        platform_info=("Darwin", "arm64"),
-        macos_version="15.4",
+        platform_info=("Linux", "x64"),
+        gpu_probe=lambda _sys: {"devices": [{"vendor": "nvidia", "driver_version": "580.65"}]},
         disk_usage_fn=_disk_ok,
-        venv_creator=lambda p: _fake_venv_creator(p, system="Darwin"),
+        venv_creator=lambda p: _fake_venv_creator(p, system="Linux"),
         pip_installer=lambda *_a: None,
     )
+    inst_file = Path(eng["installation_path"])
+    inst_doc = json.loads(inst_file.read_text(encoding="utf-8"))
+    inst_doc["environment"] = {"CUDA_VISIBLE_DEVICES": "0"}
+    inst_file.write_text(json.dumps(inst_doc), encoding="utf-8")
 
-    # Pre-existing earlier config in data_dir must not hijack model_config_path for the new model.
+    # Pre-existing unrelated config + user-customized sampling on target shared config.
     existing_pack = data_dir / "packs" / "aaa"
     existing_pack.mkdir(parents=True, exist_ok=True)
     (data_dir / "strata-aaa.json").write_text(
-        json.dumps(
-            {
-                "exe": str((out / "terminal" / "engine-poly" / "strata-poly").resolve()),
-                "cwd": str(out),
-                "args": ["--pack", str(existing_pack)],
-                "model_name": "existing-aaa",
-            }
-        ),
+        json.dumps({"exe": str((out / "terminal" / "engine-poly" / "strata-poly").resolve()), "cwd": str(out), "args": ["--pack", str(existing_pack)]}),
+        encoding="utf-8",
+    )
+    (data_dir / "strata-q2_0.json").write_text(
+        json.dumps({"exe": str((out / "terminal" / "engine-poly" / "strata-poly").resolve()), "cwd": str(out), "args": [], "sampling": {"temperature": 0.6}, "env": {"USER_OPT": "1"}}),
         encoding="utf-8",
     )
 
@@ -294,8 +343,7 @@ print(json.dumps({"schema_version": 1, "event": "done", "message": "installed"})
             eng["installation_path"],
             family="qwen",
             model="Q2_0",
-            platform_info=("Darwin", "arm64"),
-            xcode_clt_check=lambda: True,
+            platform_info=("Linux", "x64"),
             disk_usage_fn=_disk_low,
         )
 
@@ -304,65 +352,114 @@ print(json.dumps({"schema_version": 1, "event": "done", "message": "installed"})
         family="qwen",
         model="Q2_0",
         context=32768,
-        backend="metal",
+        backend="cuda",
         model_source="modelscope",
         emitter=_CaptureEmitter(enabled=True),
-        platform_info=("Darwin", "arm64"),
-        xcode_clt_check=lambda: True,
+        platform_info=("Linux", "x64"),
         disk_usage_fn=_disk_ok,
     )
 
     expected_cfg = (data_dir / "strata-q2_0.json").resolve()
     assert Path(res["model_config_path"]) == expected_cfg
-    assert expected_cfg.is_file()
     assert not (out / "terminal" / "strata-q2_0.json").exists()
+    merged_cfg = json.loads(expected_cfg.read_text(encoding="utf-8"))
+    assert merged_cfg["sampling"] == {"temperature": 0.6}
+    assert merged_cfg["env"]["USER_OPT"] == "1"
     assert any(
         ev["stage"] == "downloading_model" and ev["downloaded"] == 512 and ev["total"] == 1024
         for ev in emitted
     )
-    refreshed = json.loads(Path(eng["installation_path"]).read_text(encoding="utf-8"))
+    refreshed = json.loads(inst_file.read_text(encoding="utf-8"))
+    assert refreshed["environment"] == {"CUDA_VISIBLE_DEVICES": "0"}
     assert str((out / "engine" / "build-metal").resolve()) in refreshed["runtime_roots"]
 
 
-def test_acquire_polystrata_model_surfaces_jsonl_error_detail(tmp_path: Path) -> None:
+def test_acquire_polystrata_model_error_fields_macos_stderr_and_no_stale_fallback(
+    tmp_path: Path,
+) -> None:
     if os.name == "nt":
         pytest.skip("POSIX wrapper python script used for fake venv")
 
-    fail_setup = """
+    # 1. Linux JSONL structured error fields (kind, path, free_bytes, needed_bytes)
+    linux_fail = """
 import json, sys
-print(json.dumps({"schema_version": 1, "event": "error", "message": "mirror 503", "hint": "retry later"}), flush=True)
+print(json.dumps({"schema_version": 1, "event": "error", "message": "not enough disk", "hint": "free space", "kind": "no_space", "path": "/data", "free_bytes": 100, "needed_bytes": 500}), flush=True)
+sys.exit(1)
+"""
+    out_lin = tmp_path / "engines" / "ps-lin-err"
+    out_lin.parent.mkdir(parents=True)
+    eng_lin = prepare_polystrata_engine_only(
+        out_lin,
+        data_dir=tmp_path / "data-lin-err",
+        backend="cuda",
+        source=str(_base_source_archive(tmp_path / "src-lin.tar.gz", setup_script=linux_fail)),
+        prebuilt_source=str(_make_tar_gz(tmp_path / "p-lin.tar.gz", [("exec", "strata-poly", b"#!/bin/sh\n")])),
+        platform_info=("Linux", "x64"),
+        gpu_probe=lambda _sys: {"devices": [{"vendor": "nvidia", "driver_version": "580.65"}]},
+        disk_usage_fn=_disk_ok,
+        venv_creator=lambda p: _fake_venv_creator(p, system="Linux"),
+        pip_installer=lambda *_a: None,
+    )
+    with pytest.raises(PreparationError) as exc_lin:
+        acquire_polystrata_model(
+            eng_lin["installation_path"], family="qwen", model="Q2_0", platform_info=("Linux", "x64"), disk_usage_fn=_disk_ok
+        )
+    assert exc_lin.value.details["detail"] == "not enough disk (free space)"
+    assert exc_lin.value.details["error_kind"] == "no_space"
+    assert exc_lin.value.details["free_bytes"] == 100
+    assert exc_lin.value.details["needed_bytes"] == 500
+    assert exc_lin.value.details["required_bytes"] == 500
+
+    # 2. macOS omits --output jsonl and captures stderr error detail
+    mac_fail = """
+import sys
+assert "--output" not in sys.argv, sys.argv
+print("fatal: network unreachable", file=sys.stderr, flush=True)
 sys.exit(2)
 """
-    src_tar = _base_source_archive(tmp_path / "src-fail.tar.gz", setup_script=fail_setup)
-    prebuilt_tar = _make_tar_gz(
-        tmp_path / "strata-poly-fail.tar.gz",
-        [("exec", "strata-poly", b"#!/bin/sh\nexit 0\n")],
-    )
-    out = tmp_path / "engines" / "polystrata-fail"
-    out.parent.mkdir(parents=True)
-    eng = prepare_polystrata_engine_only(
-        out,
-        data_dir=tmp_path / "data-fail",
+    out_mac = tmp_path / "engines" / "ps-mac-err"
+    eng_mac = prepare_polystrata_engine_only(
+        out_mac,
+        data_dir=tmp_path / "data-mac-err",
         backend="metal",
-        source=str(src_tar),
-        prebuilt_source=str(prebuilt_tar),
+        source=str(_base_source_archive(tmp_path / "src-mac.tar.gz", setup_script=mac_fail)),
+        prebuilt_source=str(_make_tar_gz(tmp_path / "p-mac.tar.gz", [("exec", "strata-poly", b"#!/bin/sh\n")])),
         platform_info=("Darwin", "arm64"),
         macos_version="15.4",
         disk_usage_fn=_disk_ok,
         venv_creator=lambda p: _fake_venv_creator(p, system="Darwin"),
         pip_installer=lambda *_a: None,
     )
-    with pytest.raises(PreparationError) as exc_info:
+    with pytest.raises(PreparationError) as exc_mac:
         acquire_polystrata_model(
-            eng["installation_path"],
-            family="qwen",
-            model="Q2_0",
-            platform_info=("Darwin", "arm64"),
-            xcode_clt_check=lambda: True,
-            disk_usage_fn=_disk_ok,
+            eng_mac["installation_path"], family="qwen", model="Q2_0", platform_info=("Darwin", "arm64"), xcode_clt_check=lambda: True, disk_usage_fn=_disk_ok
         )
-    assert exc_info.value.reason == "polystrata_setup_failed"
-    assert exc_info.value.details["detail"] == "mirror 503 (retry later)"
+    assert exc_mac.value.details["detail"] == "fatal: network unreachable"
+
+    # 3. Exiting 0 without generating/reporting a config must NOT return an unrelated old config.
+    out_noop = tmp_path / "engines" / "ps-noop"
+    data_noop = tmp_path / "data-noop"
+    eng_noop = prepare_polystrata_engine_only(
+        out_noop,
+        data_dir=data_noop,
+        backend="metal",
+        source=str(_base_source_archive(tmp_path / "src-noop.tar.gz", setup_script="import sys; sys.exit(0)\n")),
+        prebuilt_source=str(_make_tar_gz(tmp_path / "p-noop.tar.gz", [("exec", "strata-poly", b"#!/bin/sh\n")])),
+        platform_info=("Darwin", "arm64"),
+        macos_version="15.4",
+        disk_usage_fn=_disk_ok,
+        venv_creator=lambda p: _fake_venv_creator(p, system="Darwin"),
+        pip_installer=lambda *_a: None,
+    )
+    (data_noop / "packs" / "old").mkdir(parents=True, exist_ok=True)
+    (data_noop / "strata-old.json").write_text(
+        json.dumps({"exe": str((out_noop / "terminal" / "engine-poly" / "strata-poly").resolve()), "cwd": str(out_noop), "args": ["--pack", str(data_noop / "packs" / "old")]}),
+        encoding="utf-8",
+    )
+    with pytest.raises(PreparationError, match="polystrata_config_missing"):
+        acquire_polystrata_model(
+            eng_noop["installation_path"], family="qwen", model="Q2_0", platform_info=("Darwin", "arm64"), xcode_clt_check=lambda: True, disk_usage_fn=_disk_ok
+        )
 
 
 def test_cli_help_exposes_decoupled_polystrata_commands_and_jsonl_parser(capsys) -> None:
@@ -379,10 +476,11 @@ def test_cli_help_exposes_decoupled_polystrata_commands_and_jsonl_parser(capsys)
     assert "--installation" in out2 and "--family" in out2 and "--model" in out2
 
     emitter = ProgressEmitter(enabled=False)
-    stage, step, err, matched = parse_setup_jsonl_line(
-        json.dumps({"schema_version": 1, "event": "error", "message": "disk full"}),
+    parsed = parse_setup_jsonl_line(
+        json.dumps({"schema_version": 1, "event": "error", "message": "disk full", "kind": "no_space"}),
         "downloading_model",
         2,
         emitter,
     )
-    assert matched is True and err == "disk full" and stage == "downloading_model" and step == 2
+    assert parsed.matched is True and parsed.error_detail == "disk full"
+    assert parsed.error_meta == {"error_kind": "no_space"}

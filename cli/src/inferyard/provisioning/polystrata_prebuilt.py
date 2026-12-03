@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -24,10 +25,47 @@ from inferyard.provisioning.runtime_archive import (
 )
 from inferyard.provisioning.transfer_progress import ProgressEmitter
 
-__all__ = ["install_prebuilt_binary"]
+__all__ = ["PrebuiltPublish", "install_prebuilt_binary"]
 
-_PREBUILT_ENGINE_BINARIES = frozenset({"strata-poly", "strata-poly.exe", "strata", "strata.exe"})
-_PREBUILT_EXEC_NAMES = frozenset({*_PREBUILT_ENGINE_BINARIES, "strata-vision", "strata-vision.exe"})
+_WINDOWS_ENGINE_BINARIES = frozenset({"strata-poly.exe", "strata.exe"})
+_POSIX_ENGINE_BINARIES = frozenset({"strata-poly", "strata"})
+_PREBUILT_EXEC_NAMES = frozenset(
+    {*_WINDOWS_ENGINE_BINARIES, *_POSIX_ENGINE_BINARIES, "strata-vision", "strata-vision.exe"}
+)
+
+
+def _allowed_engine_binaries(system: str) -> frozenset[str]:
+    return _WINDOWS_ENGINE_BINARIES if system == "Windows" else _POSIX_ENGINE_BINARIES
+
+
+def _has_platform_engine_binary(paths, system: str) -> bool:
+    allowed = _allowed_engine_binaries(system)
+    return any(
+        PurePosixPath(rel).parent == PurePosixPath(".") and rel.lower() in allowed
+        for rel in paths
+    )
+
+
+@dataclass
+class PrebuiltPublish:
+    target_dir: Path
+    backend: str | None
+    _staging: Path
+    _backup: Path
+    _had_prev: bool
+
+    def commit(self) -> None:
+        shutil.rmtree(self._staging, ignore_errors=True)
+
+    def rollback(self) -> None:
+        try:
+            if os.path.lexists(self.target_dir):
+                shutil.rmtree(self.target_dir, ignore_errors=True)
+            if self._had_prev and os.path.lexists(self._backup):
+                os.rename(self._backup, self.target_dir)
+                sync_directory(self.target_dir.parent)
+        finally:
+            shutil.rmtree(self._staging, ignore_errors=True)
 
 
 def _strip_single_root(names: list[str]) -> str | None:
@@ -37,7 +75,7 @@ def _strip_single_root(names: list[str]) -> str | None:
     return f"{next(iter(roots))}/" if len(roots) == 1 else None
 
 
-def _extract_prebuilt_tar(archive_path: Path, target: Path) -> NewDirectory:
+def _extract_prebuilt_tar(archive_path: Path, target: Path, *, system: str) -> NewDirectory:
     try:
         with tarfile.open(archive_path, "r:gz") as pkg:
             members = pkg.getmembers()
@@ -93,7 +131,16 @@ def _extract_prebuilt_tar(archive_path: Path, target: Path) -> NewDirectory:
         else:
             raise PreparationError("unsafe_archive_entry")
 
-    if not any(PurePosixPath(f).name.lower() in _PREBUILT_ENGINE_BINARIES for f in files):
+    parents: dict[str, str] = {}
+    for name in [*dirs.values(), *non_dirs.values()]:
+        parts = name.split("/")
+        for i in range(1, len(parts)):
+            parent_prefix = "/".join(parts[:i])
+            if parent_prefix.casefold() in non_dirs:
+                raise PreparationError("unsafe_archive_entry")
+            if parents.setdefault(parent_prefix.casefold(), parent_prefix) != parent_prefix:
+                raise PreparationError("unsafe_archive_entry")
+    if not _has_platform_engine_binary(files, system):
         raise PreparationError(
             "polystrata_runtime_invalid",
             code=2,
@@ -147,7 +194,7 @@ def _extract_prebuilt_tar(archive_path: Path, target: Path) -> NewDirectory:
     return output
 
 
-def _extract_prebuilt_zip(archive_path: Path, target: Path) -> NewDirectory:
+def _extract_prebuilt_zip(archive_path: Path, target: Path, *, system: str) -> NewDirectory:
     try:
         with zipfile.ZipFile(archive_path) as pkg:
             entries = zip_entries(pkg)
@@ -156,7 +203,7 @@ def _extract_prebuilt_zip(archive_path: Path, target: Path) -> NewDirectory:
                 (name[len(prefix) :] if prefix and name.startswith(prefix) else name): info
                 for name, info in entries.items()
             }
-            if not any(PurePosixPath(k).name.lower() in _PREBUILT_ENGINE_BINARIES for k in mapped):
+            if not _has_platform_engine_binary(mapped, system):
                 raise PreparationError(
                     "polystrata_runtime_invalid",
                     code=2,
@@ -242,7 +289,7 @@ def install_prebuilt_binary(
     proxy_origin: str | None,
     client,
     emitter: ProgressEmitter,
-) -> tuple[Path, str | None]:
+) -> PrebuiltPublish:
     """Download/copy, verify, extract, and atomically publish prebuilt strata-poly."""
     remote_src, local_archive, kind = resolve_polystrata_source(prebuilt_source)
     term_dir = out_path / "terminal"
@@ -252,6 +299,7 @@ def install_prebuilt_binary(
         raise PreparationError("output_exists")
 
     staging = Path(tempfile.mkdtemp(prefix=".polystrata-prebuilt-", dir=parent))
+    keep_staging = False
     try:
         if local_archive is not None:
             archive_path = staging / local_archive.name
@@ -296,9 +344,9 @@ def install_prebuilt_binary(
 
         extracted_dir = staging / "extracted"
         output = (
-            _extract_prebuilt_tar(archive_path, extracted_dir)
+            _extract_prebuilt_tar(archive_path, extracted_dir, system=system)
             if kind == "tar_gz"
-            else _extract_prebuilt_zip(archive_path, extracted_dir)
+            else _extract_prebuilt_zip(archive_path, extracted_dir, system=system)
         )
         effective_backend = _infer_prebuilt_backend(
             output.path, system, requested_backend, archive_name=archive_path.name
@@ -317,6 +365,8 @@ def install_prebuilt_binary(
                 os.rename(backup, target_dir)
             raise PreparationError("io_error", 4) from None
         sync_directory(parent)
-        return target_dir, effective_backend
+        keep_staging = True
+        return PrebuiltPublish(target_dir, effective_backend, staging, backup, had_prev)
     finally:
-        shutil.rmtree(staging, ignore_errors=True)
+        if not keep_staging:
+            shutil.rmtree(staging, ignore_errors=True)

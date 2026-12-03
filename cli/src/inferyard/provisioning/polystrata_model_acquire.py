@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+import json
 import math
 import os
 from pathlib import Path
@@ -18,6 +19,9 @@ from inferyard.platforms.local_engines.detect_polystrata import (
     find_polystrata_engine_binaries,
     pick_venv_python,
     resolve_polystrata_setup_script,
+)
+from inferyard.platforms.local_engines.installation import (
+    description as installation_description,
 )
 from inferyard.platforms.platform_io import sync_directory
 from inferyard.provisioning.acquire_errors import failure_details
@@ -107,8 +111,48 @@ def _is_strata_pack_target(family: str, model: str, system: str, backend: str | 
     return family.strip().lower() in ("qwen", "coder")
 
 
+def _stat_fingerprint(path: Path) -> tuple[int, int, int] | None:
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    return (st.st_ino, st.st_mtime_ns, st.st_size)
+
+
+def _merge_preserved_config(src: Path, dst: Path) -> bytes:
+    """Carry over user-owned keys (e.g. sampling, extra env) when replacing an existing config."""
+    raw_new = src.read_bytes()
+    if not os.path.lexists(dst) or linked(dst) or not dst.is_file():
+        return raw_new
+    try:
+        old_obj = strict_json_loads(dst.read_text(encoding="utf-8"))
+        new_obj = strict_json_loads(raw_new.decode("utf-8"))
+    except (OSError, ValueError, UnicodeError):
+        return raw_new
+    if not isinstance(old_obj, dict) or not isinstance(new_obj, dict):
+        return raw_new
+    merged = dict(new_obj)
+    changed = False
+    for key, val in old_obj.items():
+        if key not in merged:
+            merged[key] = val
+            changed = True
+    old_env = old_obj.get("env")
+    if isinstance(old_env, dict):
+        new_env = dict(merged.get("env")) if isinstance(merged.get("env"), dict) else {}
+        for k, v in old_env.items():
+            if k not in new_env:
+                new_env[k] = v
+                changed = True
+        if new_env:
+            merged["env"] = new_env
+    if not changed:
+        return raw_new
+    return (json.dumps(merged, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+
+
 def _atomic_copy_config(src: Path, dst: Path) -> Path:
-    data = src.read_bytes()
+    data = _merge_preserved_config(src, dst)
     fd, tmp_name = tempfile.mkstemp(dir=dst.parent, prefix=".strata-cfg-", suffix=".tmp")
     tmp_path = Path(tmp_name)
     try:
@@ -130,9 +174,10 @@ def _atomic_copy_config(src: Path, dst: Path) -> Path:
 def _canonicalize_model_configs(
     inst_root: Path,
     data_path: Path,
-    before_mtimes: dict[str, float],
+    before_stats: dict[str, tuple[int, int, int]],
     *,
     system: str,
+    reported_run_config: str | None = None,
 ) -> tuple[list[str], str | None]:
     """Move newly generated engine-local strata-*.json into shared data_dir."""
     configs = _valid_model_configs(inst_root, data_path, system=system)
@@ -140,17 +185,29 @@ def _canonicalize_model_configs(
         return [], None
     inst_resolved = inst_root.resolve(strict=True)
     data_resolved = data_path.resolve(strict=True)
+
+    reported_resolved: str | None = None
+    if reported_run_config:
+        try:
+            cand = Path(reported_run_config).expanduser()
+            if not cand.is_absolute():
+                cand = inst_resolved / cand
+            if os.path.lexists(cand) and not linked(cand) and cand.is_file():
+                reported_resolved = str(cand.resolve(strict=True))
+        except OSError:
+            reported_resolved = None
+
     moved_pairs: list[tuple[Path, Path]] = []
+    moved_by_src: dict[str, str] = {}
     updated_data_cfgs: list[str] = []
     for raw in configs:
         cfg = Path(raw)
-        try:
-            mtime = cfg.stat().st_mtime
-        except OSError:
+        fp = _stat_fingerprint(cfg)
+        if fp is None:
             continue
-        prev = before_mtimes.get(raw)
-        changed = prev is None or mtime > prev
-        if not changed:
+        prev = before_stats.get(raw)
+        is_reported = reported_resolved is not None and raw == reported_resolved
+        if prev == fp and not is_reported:
             continue
         if cfg.parent == data_resolved or not cfg.is_relative_to(inst_resolved):
             updated_data_cfgs.append(raw)
@@ -160,6 +217,7 @@ def _canonicalize_model_configs(
             continue
         moved_path = _atomic_copy_config(cfg, dest)
         moved_pairs.append((cfg, moved_path))
+        moved_by_src[raw] = str(moved_path)
     if moved_pairs:
         verified = _valid_model_configs(inst_root, data_path, system=system)
         verified_set = set(verified)
@@ -171,10 +229,14 @@ def _canonicalize_model_configs(
                     pass
         configs = _valid_model_configs(inst_root, data_path, system=system)
     config_set = set(configs)
+    if reported_resolved is not None:
+        mapped = moved_by_src.get(reported_resolved, reported_resolved)
+        if mapped in config_set:
+            return configs, mapped
     for cand in (*(str(dst) for _, dst in moved_pairs), *updated_data_cfgs):
         if cand in config_set:
             return configs, cand
-    return configs, (configs[0] if configs else None)
+    return configs, None
 
 
 def acquire_polystrata_model(
@@ -290,15 +352,13 @@ def acquire_polystrata_model(
         )
 
     data_path.mkdir(parents=True, exist_ok=True)
-    before_mtimes: dict[str, float] = {}
+    before_stats: dict[str, tuple[int, int, int]] = {}
     for raw_cfg in _valid_model_configs(inst_root, data_path, system=system):
-        try:
-            before_mtimes[raw_cfg] = Path(raw_cfg).stat().st_mtime
-        except OSError:
-            pass
+        if fp := _stat_fingerprint(Path(raw_cfg)):
+            before_stats[raw_cfg] = fp
 
     log_path = data_path / f".inferyard-model-{_safe_slug(fam, mod)}.log"
-    run_jsonl_setup(
+    reported_run_config = run_jsonl_setup(
         inst_root,
         venv_py,
         data_path,
@@ -319,7 +379,11 @@ def acquire_polystrata_model(
         "verifying", 0, None, step=3, step_total=3, detail="verifying PolyStrata model", force=True
     )
     configs, primary_config = _canonicalize_model_configs(
-        inst_root, data_path, before_mtimes, system=system
+        inst_root,
+        data_path,
+        before_stats,
+        system=system,
+        reported_run_config=reported_run_config,
     )
     if not configs or primary_config is None:
         raise PreparationError(
@@ -334,6 +398,17 @@ def acquire_polystrata_model(
         refreshed = build_installation(
             "polystrata", venv_py, working_directory=inst_root, data_dir=data_path
         )
+        merged = dict(refreshed)
+        existing_env = doc.get("environment")
+        if isinstance(existing_env, dict):
+            merged["environment"] = dict(existing_env)
+        merged_roots = list(refreshed.get("runtime_roots") or [])
+        for existing_root in doc.get("runtime_roots") or []:
+            if isinstance(existing_root, str) and Path(existing_root).is_dir():
+                if existing_root not in merged_roots:
+                    merged_roots.append(existing_root)
+        merged["runtime_roots"] = merged_roots
+        refreshed = installation_description(merged)
     except PreflightError as exc:
         reason = str(exc)
         raise PreparationError(
