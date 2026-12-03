@@ -21,6 +21,10 @@ func (p *previewSession) dispatch(intent previewIntent) {
 		p.startPreviewStandalone(op)
 	case previewSaveServicePreset:
 		p.savePreviewServicePreset(op.preset)
+	case previewDeleteServicePreset:
+		p.deletePreviewServicePreset(op.nodeID, op.key)
+	case previewPruneServicePresets:
+		p.prunePreviewServicePresets(op.nodeID, op.keys)
 	case previewDismissExitNotice:
 		p.dismissPreviewExitNotice(op.id)
 	case previewStopManagedService:

@@ -378,9 +378,7 @@ func (s *viewState) saveServicePresetWithName(req core.StandaloneStartRequest, p
 	}
 	s.serviceParams.saveError = ""
 	s.serviceParams.presetChoice = preset.PresetName
-	if !s.remoteView() {
-		s.recentServices = s.service.RecentServices()
-	}
+	s.refreshActiveRecentServicesCache()
 	s.bumpServiceSnapshotSeq()
 	s.enqueueStatusToast(l10n.TR("services.params.toast.saved"))
 	return true

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/l10n"
 )
 
@@ -294,6 +295,55 @@ func TestPreviewServiceParamsDrawerPresetsPortConflictAndLocalDir(t *testing.T) 
 	tt.Frame()
 	if len(s.tasks) == 0 {
 		t.Fatalf("expected clicking Start Benchmark on LM Studio scene to queue run task: engine=%+v", s.engineState)
+	}
+
+	assertPreviewHomeClean(t, home)
+}
+
+func TestPreviewRecentServicesRemoveConfirmAndPrune(t *testing.T) {
+	home := isolatePreviewHome(t)
+	p := newPreviewSession(context.Background())
+	tt := previewTester(p, 1240, 2200)
+
+	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.service_params_drawer")))
+	tt.Frame()
+	s := p.state
+	s.serviceParams.open = false
+	s.recentServices = append(s.recentServices, core.ServicePreset{
+		Model:         "Deleted-Preview-Model.gguf",
+		Engine:        s.engine,
+		ContextSize:   8192,
+		LastStartedAt: "2026-11-20T08:00:00Z",
+	})
+	tt.Frame()
+	settleMotion(tt)
+
+	// 1. Prune unavailable removes deleted model without disk IO.
+	click(t, tt, l10n.TRf("services.recent.action.prune_unavailable", "count", 1))
+	tt.Frame()
+	if len(s.recentServices) != 3 {
+		t.Fatalf("expected 3 presets after pruning unavailable in preview, got %+v", s.recentServices)
+	}
+
+	// 2. Removing default auto entry succeeds immediately without confirmation modal.
+	click(t, tt, l10n.TR("services.recent.action.remove")+" · Qwen3-14B-Q4_K_M.gguf")
+	tt.Frame()
+	if len(s.recentServices) != 2 || s.pendingDeletePreset != nil {
+		t.Fatalf("expected default recent entry removed immediately in preview: len=%d pending=%+v", len(s.recentServices), s.pendingDeletePreset)
+	}
+
+	// 3. Removing a named preset requires confirmation modal and removes only after confirm.
+	presetName := l10n.TR("preview.preset.long_ctx_q8")
+	click(t, tt, l10n.TR("services.recent.action.delete_preset")+" · Qwen3-14B-Q4_K_M.gguf · "+presetName)
+	tt.Frame()
+	settleMotion(tt)
+	if s.pendingDeletePreset == nil || !tt.HasText(l10n.TR("services.recent.delete_preset.title")) {
+		t.Fatalf("expected confirmation modal for named preset deletion: pending=%+v", s.pendingDeletePreset)
+	}
+	click(t, tt, l10n.TR("services.recent.delete_preset.confirm"))
+	tt.Frame()
+	if len(s.recentServices) != 1 || s.pendingDeletePreset != nil {
+		t.Fatalf("expected named preset deleted after confirmation in preview: len=%d", len(s.recentServices))
 	}
 
 	assertPreviewHomeClean(t, home)

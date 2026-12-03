@@ -47,6 +47,20 @@ type previewSaveServicePreset struct {
 
 func (previewSaveServicePreset) previewIntent() {}
 
+type previewDeleteServicePreset struct {
+	nodeID string
+	key    core.ServicePresetKey
+}
+
+func (previewDeleteServicePreset) previewIntent() {}
+
+type previewPruneServicePresets struct {
+	nodeID string
+	keys   []core.ServicePresetKey
+}
+
+func (previewPruneServicePresets) previewIntent() {}
+
 type previewDismissExitNotice struct{ id string }
 
 func (previewDismissExitNotice) previewIntent() {}

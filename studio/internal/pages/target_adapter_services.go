@@ -56,13 +56,77 @@ func (s *viewState) activeRecentServices() []core.ServicePreset {
 		return s.recentServices
 	}
 	nodeID := s.activeNodeID()
-	if s.service != nil && s.preview == nil {
-		return s.service.RecentNodeServices(nodeID)
-	}
 	if s.nodes.recentServices != nil {
-		return s.nodes.recentServices[nodeID]
+		if cached, ok := s.nodes.recentServices[nodeID]; ok {
+			return cached
+		}
+	}
+	if s.service != nil && s.preview == nil {
+		loaded := s.service.RecentNodeServices(nodeID)
+		if s.nodes.recentServices == nil {
+			s.nodes.recentServices = map[string][]core.ServicePreset{}
+		}
+		s.nodes.recentServices[nodeID] = loaded
+		return loaded
 	}
 	return nil
+}
+
+func (s *viewState) refreshActiveRecentServicesCache() {
+	if s.service == nil || s.preview != nil {
+		return
+	}
+	if !s.remoteView() {
+		s.recentServices = s.service.RecentServices()
+		return
+	}
+	nodeID := s.activeNodeID()
+	if s.nodes.recentServices == nil {
+		s.nodes.recentServices = map[string][]core.ServicePreset{}
+	}
+	s.nodes.recentServices[nodeID] = s.service.RecentNodeServices(nodeID)
+}
+
+func removeMatchingServicePresets(existing []core.ServicePreset, keys []core.ServicePresetKey) ([]core.ServicePreset, int) {
+	if len(existing) == 0 || len(keys) == 0 {
+		return existing, 0
+	}
+	targets := make(map[core.ServicePresetKey]bool, len(keys))
+	for _, k := range keys {
+		targets[core.ServicePresetKey{
+			Model:      strings.TrimSpace(k.Model),
+			Engine:     strings.TrimSpace(k.Engine),
+			PresetName: strings.TrimSpace(k.PresetName),
+		}] = true
+	}
+	kept := make([]core.ServicePreset, 0, len(existing))
+	removed := 0
+	for _, item := range existing {
+		if targets[recentPresetKey(item)] {
+			removed++
+			continue
+		}
+		kept = append(kept, item)
+	}
+	return kept, removed
+}
+
+func (s *viewState) removeRecentPresetsForNodeLocal(nodeID string, keys []core.ServicePresetKey) int {
+	if nodeID == "" || nodeID == core.LocalNodeID {
+		kept, removed := removeMatchingServicePresets(s.recentServices, keys)
+		s.recentServices = kept
+		return removed
+	}
+	if s.nodes.recentServices == nil {
+		return 0
+	}
+	kept, removed := removeMatchingServicePresets(s.nodes.recentServices[nodeID], keys)
+	s.nodes.recentServices[nodeID] = kept
+	return removed
+}
+
+func (s *viewState) removeActiveRecentPresetsLocal(keys []core.ServicePresetKey) int {
+	return s.removeRecentPresetsForNodeLocal(s.activeNodeID(), keys)
 }
 
 func (s *viewState) upsertActiveRecentServiceLocal(preset core.ServicePreset) {

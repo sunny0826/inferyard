@@ -66,6 +66,21 @@ func (s *Service) SaveNodeServicePresetChecked(nodeID string, preset ServicePres
 	return s.SaveServicePresetChecked(preset, allowOverwrite)
 }
 
+// DeleteNodeServicePreset removes a remembered launch preset scoped to nodeID if present.
+func (s *Service) DeleteNodeServicePreset(nodeID, model, engine, presetName string) error {
+	_, err := s.deleteNodeServicePresets(nodeID, []ServicePresetKey{{
+		Model:      model,
+		Engine:     engine,
+		PresetName: presetName,
+	}})
+	return err
+}
+
+// DeleteNodeServicePresets removes matching remembered presets scoped to nodeID in one atomic write.
+func (s *Service) DeleteNodeServicePresets(nodeID string, keys []ServicePresetKey) (int, error) {
+	return s.deleteNodeServicePresets(nodeID, keys)
+}
+
 func resolveRemoteServiceAssets(snap NodeSnapshot, req StandaloneStartRequest) (modelPath, modelName, enginePath, engineName, family, installation, receipt string, apiErr *ApiError) {
 	reg, entries, _ := projectNodeRegistry(snap)
 	wantModel := strings.TrimSpace(req.Model)
