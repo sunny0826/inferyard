@@ -369,6 +369,7 @@ func renderReportRowMetaLine(c *ui.Context, spec reportTableRowSpec) {
 
 		if spec.showSource && spec.sourceName != "" {
 			emitSep()
+			maxNodeW := c.Theme().Rem(11)
 			if spec.isRemote {
 				tipParts := []string{trf(c, "nodes.reports.remote", "node", spec.sourceName)}
 				if spec.verifiedFromRaw {
@@ -380,7 +381,7 @@ func renderReportRowMetaLine(c *ui.Context, spec reportTableRowSpec) {
 					tipParts = append(tipParts, tr(c, "nodes.reports.offline"))
 				}
 				nameColor := t.Color.FgSecondary
-				nodeCluster := ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(4)
+				nodeCluster := ui.Row(c).MinWidth(0).Shrink(1).AlignItems(ui.Center).Gap(4)
 				nodeCluster.Children(func() {
 					dot := ui.Box(c).Size(6, 6).Radius(t.Radius.Full).Shrink(0)
 					if spec.sourceOnline {
@@ -388,16 +389,19 @@ func renderReportRowMetaLine(c *ui.Context, spec reportTableRowSpec) {
 					} else {
 						dot.Border(1.25, t.Color.FgTertiary)
 					}
-					ui.Text(c, spec.sourceName).FontSize(t.Type.Caption).FontWeight(500).TextColor(nameColor).SingleLine()
+					ui.Text(c, spec.sourceName).FontSize(t.Type.Caption).FontWeight(500).TextColor(nameColor).
+						MaxWidth(maxNodeW).MinWidth(0).Shrink(1).SingleLine().TruncateMiddle()
 					if spec.verifiedFromRaw {
-						components.Icon(c, remixicon.CircleCheck).Size(12, 12).TextColor(semanticAccentColor(c, t.Color.Success)).Role(ui.RoleNone)
+						components.Icon(c, remixicon.CircleCheck).Size(12, 12).Shrink(0).TextColor(semanticAccentColor(c, t.Color.Success)).Role(ui.RoleNone)
 					} else {
-						components.Icon(c, remixicon.Info).Size(12, 12).TextColor(t.Color.FgTertiary).Role(ui.RoleNone)
+						components.Icon(c, remixicon.Info).Size(12, 12).Shrink(0).TextColor(t.Color.FgTertiary).Role(ui.RoleNone)
 					}
 				})
 				studioTooltip(c, nodeCluster, strings.Join(tipParts, " · "))
 			} else {
-				ui.Text(c, spec.sourceName).FontSize(t.Type.Caption).FontWeight(500).TextColor(t.Color.FgSecondary).Shrink(0).SingleLine()
+				localEl := ui.Text(c, spec.sourceName).FontSize(t.Type.Caption).FontWeight(500).TextColor(t.Color.FgSecondary).
+					MaxWidth(maxNodeW).MinWidth(0).Shrink(1).SingleLine().TruncateMiddle()
+				reportTruncatedTooltip(c, localEl, spec.sourceName, spec.sourceName, t.Type.Caption, 500)
 			}
 		}
 

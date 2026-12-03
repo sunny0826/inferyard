@@ -444,40 +444,13 @@ func previewReportsBatchesScene(s *viewState) {
 	remoteSweep.Items = []core.SweepItem{s.sweeps[0].Items[0]}
 	remoteSweep.Items[0].RunID = "win-lfm2-run-1"
 	remoteSweep.Items[0].RunPath = `D:\inferyard\results\win-lfm2-run-1`
-	remoteSweep.Items[0].ReportPath = "remote://" + previewWinNodeID + "/rep-win-lfm2-1"
+	remoteSweep.Items[0].ReportPath = core.RemoteReportReference(previewWinNodeID, "rep-win-lfm2-1")
 	s.sweeps = append(s.sweeps, remoteSweep)
 
-	passed, valid := int64(95), int64(120)
-	outTPS := 93.28
-	peakBytes := 5.09 * float64(1<<30)
-	ctx8k := int64(8192)
-	unified = append(unified, core.UnifiedReportSummary{
-		ReportSummary: core.ReportSummary{
-			ReportId:   "rep-win-lfm2-1",
-			Path:       "/preview/cache/remote_reports/" + previewWinNodeID + "/rep-win-lfm2-1",
-			ModifiedAt: previewValue("2026-12-03T11:42:00Z"),
-			RunIds:     []string{"win-lfm2-run-1"},
-			RunSummaries: []core.ReportListRun{{
-				RunID:        "win-lfm2-run-1",
-				Model:        "Lfm2-8B-A1B",
-				BundleLabel:  "zh-core-v2 · 2.0.0-draft",
-				Backend:      "cuda",
-				ContextSize:  &ctx8k,
-				Quality:      core.ReportQuality{StudioCounts: core.ReportCounts{Numerator: &passed, Denominator: &valid}, Complete: true},
-				OutputTPS:    &outTPS,
-				PeakRSSBytes: &peakBytes,
-			}},
-		},
-		ReportRef:       "remote://" + previewWinNodeID + "/rep-win-lfm2-1",
-		NodeID:          previewWinNodeID,
-		NodeName:        "Win-RTX4090",
-		IsRemote:        true,
-		RemoteReportID:  "rep-win-lfm2-1",
-		VerifiedFromRaw: true,
-		Exclusivity:     core.ExclusivityExclusive,
-		SourceOnline:    false,
-		RemoteRunPaths:  []string{`D:\inferyard\results\win-lfm2-run-1`},
-	})
+	unified = append(unified, previewRemoteOfflineCUDAReport(
+		s, previewWinNodeID, "Win-RTX4090", "rep-win-lfm2-1",
+		"win-lfm2-run-1", `D:\inferyard\results\win-lfm2-run-1`,
+	))
 	s.nodes.unifiedReports = unified
 	s.nodes.reportsLoaded = true
 	if os.Getenv("INFERYARD_DEBUG_EXPAND_REPORTS") == "1" {

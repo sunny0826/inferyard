@@ -106,6 +106,23 @@ func TestReportsTableRemoteOfflineSweepRowDeclutteredAndAligned(t *testing.T) {
 		t.Fatal("offline remote report must hide rerun button")
 	}
 
+	// Long (80-char) renamed source machine names must truncate inside the model column without overflowing into actions.
+	longName := "Workstation-NVIDIA-RTX-4090-CUDA-Benchmark-Runner-With-Maximum-Allowed-Node-Name"
+	s.nodes.unifiedReports[0].NodeName = longName
+	tt.Frame()
+	longMainRect, ok := tt.Find("Lfm2-8B-A1B")
+	if !ok {
+		t.Fatalf("missing main row button with long node name")
+	}
+	longBatchRect, ok := tt.Find(l10n.Tf(l10n.LanguageZhHans, "reports.list.open_batch_aria", "id", "rep-win-lfm2-1"))
+	if !ok {
+		t.Fatalf("missing batch button with long node name")
+	}
+	if longMainRect.X+longMainRect.W > longBatchRect.X {
+		t.Fatalf("80-char node name overflowed into actions: main=%+v batch=%+v", longMainRect, longBatchRect)
+	}
+	s.nodes.unifiedReports[0].NodeName = "San3an-win"
+
 	// Report Detail's Data Source section preserves full remote machine + raw verification provenance.
 	rawIdx, err := coreReportFromFixture(t)
 	if err != nil {
@@ -220,10 +237,14 @@ func TestReportsTableCompactModeKeepsMetricsVisible(t *testing.T) {
 			click(t, tt, expandLabel)
 			tt.Frame()
 			settleMotion(tt)
-			for _, want := range []string{"Qwen3-8B-Q4_K_M.gguf", "GPU · CUDA · 16K", "90 / 120", "88.50", "5.20 GiB"} {
+			for _, want := range []string{"Qwen3-8B-Q4_K_M.gguf", "GPU · CUDA", "16K", "90 / 120", "88.50", "5.20 GiB"} {
 				if !tt.HasText(want) {
 					t.Fatalf("mode=%s expanded sub-run dropped %q: %v", tc.name, want, tt.Texts())
 				}
+			}
+			// Mixed-backend sub-run already renders the GPU · CUDA badge; it must not repeat GPU · CUDA in adjacent engine text.
+			if tt.HasText("GPU · CUDA · 16K") {
+				t.Fatalf("mode=%s duplicated backend text beside compute backend badge: %v", tc.name, tt.Texts())
 			}
 		})
 	}

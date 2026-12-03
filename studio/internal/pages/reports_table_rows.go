@@ -287,7 +287,7 @@ func renderReportSubRunRow(
 	speed := reportListRunSpeed(run, allDecode)
 
 	engMeta := strings.TrimSpace(run.Engine)
-	if engMeta == "" {
+	if engMeta == "" && !multiBackend {
 		engMeta = core.ComputeBackendLabel(run.Backend)
 	}
 	if run.ContextSize != nil && *run.ContextSize > 0 {
@@ -386,11 +386,11 @@ func renderReportSubRunRow(
 			reportTruncatedTooltip(c, titleEl, title, title, t.Type.Caption, 500)
 		})
 		ui.Row(c).Width(layout.engineW).Shrink(0).MinWidth(0).AlignItems(ui.Center).Gap(4).Children(func() {
-			if multiBackend {
-				computeBackendBadge(c, run.Backend)
+			hasBadge := multiBackend && computeBackendBadge(c, run.Backend)
+			if engMeta != "" || !hasBadge {
+				ui.Text(c, nonEmptyOrMissing(c, engMeta)).FontSize(t.Type.Caption).FontFeatures("tnum").
+					TextColor(t.Color.FgSecondary).MinWidth(0).Shrink(1).SingleLine().TruncateMiddle()
 			}
-			ui.Text(c, nonEmptyOrMissing(c, engMeta)).FontSize(t.Type.Caption).FontFeatures("tnum").
-				TextColor(t.Color.FgSecondary).MinWidth(0).Shrink(1).SingleLine().TruncateMiddle()
 		})
 		ui.Row(c).Width(layout.passW).Shrink(0).AlignItems(ui.Center).Gap(6).Children(func() {
 			if hasRatio {
