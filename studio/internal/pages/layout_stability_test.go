@@ -80,6 +80,30 @@ func TestLayoutStabilityMorphingButtonEasesAndRespectsReduceMotion(t *testing.T)
 	if !(midW > shortW && midW < longW) {
 		t.Fatalf("expected smooth ease between short and long widths: short=%.1f mid=%.1f long=%.1f", shortW, midW, longW)
 	}
+
+	// Verify ReduceMotion snaps immediately on the very first frame after label change.
+	rmLabel := "Save"
+	ttRM := ui.NewTesterWith(func(c *ui.Context) {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+			morphingLabelButton(c, "morph-rm", components.ButtonPrimary, sizeMD, rmLabel)
+		})
+	}, 640, 200, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	rmShortBtn, ok := ttRM.AccessByRole(ui.RoleButton, rmLabel)
+	if !ok {
+		t.Fatal("expected initial ReduceMotion button")
+	}
+	rmShortW := rmShortBtn.Bounds.W
+
+	rmLabel = "Confirm overwrite preset"
+	ttRM.Frame()
+	rmLongBtn, ok := ttRM.AccessByRole(ui.RoleButton, rmLabel)
+	if !ok {
+		t.Fatal("expected updated ReduceMotion button")
+	}
+	rmImmediateW := rmLongBtn.Bounds.W
+	if !almostEq(rmImmediateW, longW, 1.0) || !(rmImmediateW > rmShortW+20) {
+		t.Fatalf("ReduceMotion did not snap morphingLabelButton immediately: short=%.1f immediate=%.1f expected=%.1f", rmShortW, rmImmediateW, longW)
+	}
 }
 
 func TestLayoutStabilityValidatedFieldReservesErrorLine(t *testing.T) {
@@ -95,12 +119,32 @@ func TestLayoutStabilityValidatedFieldReservesErrorLine(t *testing.T) {
 	}, 640, 300)
 	tt.Frame()
 	yIdle := belowRect.Y
+	inputIdle, ok := tt.AccessByRole(ui.RoleTextField, "Endpoint")
+	if !ok {
+		t.Fatal("expected Endpoint text input")
+	}
+	if inputIdle.Invalid {
+		t.Fatal("expected input to be valid when errMsg is empty")
+	}
+	if inputIdle.Description != "Enter URL" {
+		t.Fatalf("expected input description %q, got %q", "Enter URL", inputIdle.Description)
+	}
 
 	errMsg = "Invalid URL"
 	tt.Frame()
 	tt.Advance(400 * time.Millisecond)
 	tt.Frame()
 	yErr := belowRect.Y
+	inputErr, ok := tt.AccessByRole(ui.RoleTextField, "Endpoint")
+	if !ok {
+		t.Fatal("expected Endpoint text input in error state")
+	}
+	if !inputErr.Invalid {
+		t.Fatal("expected validatedField to mark input control Invalid when error is set")
+	}
+	if inputErr.Description != "Invalid URL" {
+		t.Fatalf("expected input error description %q, got %q", "Invalid URL", inputErr.Description)
+	}
 
 	if !almostEq(yIdle, yErr, 1.0) {
 		t.Fatalf("content below validatedField shifted when error appeared: idleY=%.1f errY=%.1f", yIdle, yErr)
@@ -155,6 +199,58 @@ func TestLayoutStabilityPageTableFillsViewportOnFrameOne(t *testing.T) {
 	}
 	if !almostEq(frame1W, frame2W, 1.0) {
 		t.Fatalf("pageTable width jumped between Frame 1 and Frame 2: f1=%.1f f2=%.1f", frame1W, frame2W)
+	}
+}
+
+func TestLayoutStabilityPageTableNarrowViewportActivatesHorizontalScroll(t *testing.T) {
+	sel := 0
+	var st pageTableState
+	st.Selected = &sel
+	st.Key = func(i int) any { return i }
+	// 800px window with a 232px sidebar leaves ~520px content width for a 672px min-width table.
+	tt := ui.NewTester(func(c *ui.Context) {
+		cols := []ui.TableColumn{
+			{Title: "Case", MinWidth: 160},
+			{Title: "Status", MinWidth: 108},
+			{Title: "Category", MinWidth: 96},
+			{Title: "Quality", MinWidth: 88},
+			{Title: "Duration", MinWidth: 88},
+			{Title: "Error", MinWidth: 132},
+		}
+		ui.Row(c).Fill().Children(func() {
+			ui.Box(c).Width(232).Shrink(0)
+			ui.Column(c).Grow(1).MinWidth(0).Padding(0, 24).Children(func() {
+				pageTable(c, &st, "narrow-cases", cols, 2, func(row, col int) {
+					ui.Text(c, "item").SingleLine()
+				})
+			})
+		})
+	}, 800, 400)
+	// Advance 10ms without any click so cold-start viewport measurement settles automatically.
+	tt.Advance(10 * time.Millisecond)
+	tbl, ok := tt.AccessByRole(ui.RoleTable, "narrow-cases")
+	if !ok {
+		t.Fatal("expected narrow-cases table")
+	}
+	if tbl.Bounds.W < 670 {
+		t.Fatalf("expected narrow pageTable to expand to least width (>=672) inside ScrollBoth, got %.1f", tbl.Bounds.W)
+	}
+}
+
+func TestLayoutStabilityKVViewPreservesNativeTreeRoles(t *testing.T) {
+	data := map[string]any{
+		"exit_code": 1,
+		"nested":    map[string]any{"gpu": "Metal"},
+	}
+	tt := ui.NewTester(func(c *ui.Context) {
+		kvview(c, "kv-test", data)
+	}, 500, 300)
+	tt.Frame()
+	if _, ok := tt.AccessByRole(ui.RoleTree, ""); !ok {
+		t.Fatal("expected kvview to render native ui.RoleTree")
+	}
+	if _, ok := tt.AccessByRole(ui.RoleTreeItem, "nested"); !ok {
+		t.Fatal("expected kvview branch to render native ui.RoleTreeItem")
 	}
 }
 

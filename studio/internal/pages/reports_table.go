@@ -303,12 +303,23 @@ func renderReportCard(
 					})
 					ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
 					moreLabel := trf(c, "reports.list.expand_runs", "count", totalRuns-reportCardCollapsedRunLimit)
+					moreIcon := remixicon.ChevronDown
 					if expanded {
 						moreLabel = tr(c, "reports.list.collapse_runs")
+						moreIcon = remixicon.ChevronUp
 					}
-					ui.Row(c).FillWidth().Justify(ui.Center).Padding(t.Density.Hairline, 0, 0, 0).Children(func() {
-						morphingLabelButton(c, cardKey+"-toggle-runs", components.ButtonGhost, sizeSM, moreLabel).
-							OnClick(toggleExpanded)
+					moreBtn := ui.Row(c.Key(cardKey+"-toggle-runs")).FillWidth().AlignItems(ui.Center).Justify(ui.Center).
+						Gap(t.Density.Tight).Padding(t.Density.Tight+1, t.Density.Tight).Radius(rowRadius).
+						Role(ui.RoleButton).Focusable().Label(moreLabel)
+					if moreBtn.Pressed() {
+						moreBtn.Background(t.Color.SurfacePressed)
+					} else if moreBtn.Hovered() {
+						moreBtn.Background(t.Color.SurfaceHover)
+					}
+					moreBtn.OnClick(toggleExpanded)
+					moreBtn.Children(func() {
+						components.Icon(c, moreIcon).Size(13, 13).TextColor(t.Color.FgSecondary).Role(ui.RoleNone)
+						ui.Text(c, moreLabel).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
 					})
 				}
 			})

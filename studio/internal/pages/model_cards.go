@@ -264,8 +264,9 @@ func (s *viewState) installedModelCard(c *ui.Context, m core.ModelAsset, pending
 		ui.Row(c).FillWidth().Height(24).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 			s.renderModelEvidenceInline(c, m)
 		})
-		collapseReveal(c, "installed-model-standalone-subrow-"+m.Name, s.hasModelStandaloneSubrow(m), 0, func() {
-			s.renderModelStandaloneSubrow(c, m)
+		standaloneSub := s.prepareModelStandaloneSubrow(m)
+		collapseReveal(c, "installed-model-standalone-subrow-"+m.Name, standaloneSub.visible(), 0, func() {
+			s.renderModelStandaloneSubrow(c, m, standaloneSub)
 		})
 
 		ui.Spacer(c)

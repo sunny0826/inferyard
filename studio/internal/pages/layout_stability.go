@@ -8,8 +8,6 @@ import (
 	"github.com/oneo-me/onevra/source/components"
 )
 
-const labelMorphDuration = 240 * time.Millisecond
-
 // collapseTransition returns the shared height-collapse transition backed by
 // motionAccordion tokens. When ReduceMotion is enabled, changes settle at once.
 func collapseTransition(c *ui.Context) ui.ElementTransition {
@@ -185,14 +183,18 @@ func morphingLabelButton(c *ui.Context, key string, variant components.ButtonVar
 		st.changedAt = now
 	}
 
+	k := motionPage
+	tk := k.tokens()
+	morphDur := max(k.dur(tk.Duration), time.Millisecond)
+	fadeDur := max(k.dur(tk.Fade), time.Millisecond)
+
 	reduced := c.Preferences().ReduceMotion
 	w := targetW
 	if !reduced {
-		w = b.AnimateWith("morph-w", targetW, labelMorphDuration, motionEaseOut)
+		w = b.AnimateWith("morph-w", targetW, morphDur, motionEaseOut)
 	}
 	b.Width(w).Justify(ui.Center).AlignItems(ui.Center).Clip()
 
-	fadeDur := 160 * time.Millisecond
 	crossFading := !reduced && st.prevLabel != "" && !st.changedAt.IsZero() && now.Sub(st.changedAt) < fadeDur
 	progress := float32(1)
 	if crossFading {
@@ -226,22 +228,25 @@ func morphingLabelButton(c *ui.Context, key string, variant components.ButtonVar
 
 // stableFieldMessageSlot reserves a permanent single-line slot below a form
 // control (1c): shows hint when present, empty room otherwise, replaced in
-// place by an error message. Multi-line wraps animate height smoothly.
-func stableFieldMessageSlot(c *ui.Context, hint, errMsg string) {
+// place by an error message. Returns the active text element so the owning
+// ui.Field can wire DescribedBy / ErrorMessage without duplicating visible text.
+func stableFieldMessageSlot(c *ui.Context, hint, errMsg string) ui.Element {
 	t := tokens(c)
 	lineH := captionLineHeight(c)
+	var msgEl ui.Element
 	slot := ui.Column(c).FillWidth().MinWidth(0).MinHeight(lineH).
 		Transition(sizeHeightTransition(c))
 	slot.Children(func() {
 		switch {
 		case errMsg != "":
-			ui.Text(c, errMsg).FontSize(t.Type.Caption).TextColor(t.Color.Danger.Fg).Role(ui.RoleAlert)
+			msgEl = ui.Text(c, errMsg).FontSize(t.Type.Caption).TextColor(t.Color.Danger.Fg).Role(ui.RoleAlert)
 		case hint != "":
-			ui.Text(c, hint).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+			msgEl = ui.Text(c, hint).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 		default:
 			ui.Box(c).Height(lineH)
 		}
 	})
+	return msgEl
 }
 
 func elapsedPillMinWidth(c *ui.Context) float32 {

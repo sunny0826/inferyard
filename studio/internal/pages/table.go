@@ -2,6 +2,8 @@ package pages
 
 import (
 	"fmt"
+	"time"
+
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 )
@@ -70,7 +72,14 @@ func pageTable(c *ui.Context, s *pageTableState, label string, columns []ui.Tabl
 	}
 	viewport := components.ScrollView(c, components.ScrollViewOptions{Axes: axes}).FillWidth().MinWidth(0).TrackScroll(&s.scroll)
 	if w := viewport.LayoutBounds().W; w > 0 {
+		prevNeedsH := s.lastViewportW > 0 && s.lastViewportW < least
+		nextNeedsH := w < least
 		s.lastViewportW = w
+		if nextNeedsH != (axes == components.ScrollBoth) || prevNeedsH != nextNeedsH {
+			c.After(time.Millisecond)
+		}
+	} else if s.lastViewportW == 0 {
+		c.After(time.Millisecond)
 	}
 	return viewport.Children(func() {
 		rows := make([]ui.Element, count)

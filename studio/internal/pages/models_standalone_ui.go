@@ -225,76 +225,53 @@ func (s *viewState) renderModelStandaloneBadge(c *ui.Context, m core.ModelAsset)
 	}
 }
 
-func (s *viewState) hasModelStandaloneSubrow(m core.ModelAsset) bool {
-	if !m.Available {
-		return false
-	}
-	rowState, svc, endpoint, logPath, canWebUI := s.standaloneRowState(m)
-	switch rowState {
-	case "preparing", "starting", "running", "stopping":
-		webOK := false
-		if canWebUI {
-			_, webOK, _ = serviceWebUIInfo(svc)
-		}
-		return endpoint != "" || webOK || logPath != ""
-	case "failed":
-		lastErr := s.standalone.lastErrors[m.Name]
-		apiErr := lastErr
-		if apiErr == nil {
-			apiErr = svc.Error
-		}
-		if apiErr != nil {
-			headline, extraLines := resolveErrorBannerCopy(apiErr)
-			if headline != "" || len(extraLines) > 0 {
-				return true
-			}
-		}
-		return logPath != "" || lastErr != nil
-	}
-	return false
+type modelStandaloneSubrow struct {
+	rowState   string
+	svc        core.EngineState
+	endpoint   string
+	logPath    string
+	webURL     string
+	webOK      bool
+	apiErr     *core.ApiError
+	errSummary string
+	hasLastErr bool
 }
 
-func (s *viewState) renderModelStandaloneSubrow(c *ui.Context, m core.ModelAsset) {
-	if !m.Available {
-		return
+func (sub modelStandaloneSubrow) visible() bool {
+	switch sub.rowState {
+	case "preparing", "starting", "running", "stopping":
+		return sub.endpoint != "" || sub.webOK || sub.logPath != ""
+	case "failed":
+		return sub.errSummary != "" || sub.logPath != "" || sub.hasLastErr
+	default:
+		return false
 	}
-	t := tokens(c)
+}
+
+func (s *viewState) prepareModelStandaloneSubrow(m core.ModelAsset) modelStandaloneSubrow {
+	if !m.Available {
+		return modelStandaloneSubrow{}
+	}
 	rowState, svc, endpoint, logPath, canWebUI := s.standaloneRowState(m)
+	sub := modelStandaloneSubrow{
+		rowState: rowState,
+		svc:      svc,
+		endpoint: endpoint,
+		logPath:  logPath,
+	}
 	switch rowState {
 	case "preparing", "starting", "running", "stopping":
-		var webURL string
-		var webOK bool
 		if canWebUI {
-			webURL, webOK, _ = serviceWebUIInfo(svc)
+			sub.webURL, sub.webOK, _ = serviceWebUIInfo(svc)
 		}
-		if endpoint == "" && !webOK && logPath == "" {
-			return
-		}
-		studioTooltipGroup(c, ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
-			if endpoint != "" {
-				ui.Text(c, endpoint).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
-				outlineIconButton(c, remixicon.Copy, tr(c, "engine.action.copy_endpoint")).OnClick(func() {
-					s.copyServiceEndpoint(c, svc)
-				})
-			}
-			if webOK {
-				outlineIconButton(c, remixicon.ExternalLink, tr(c, "engine.action.open_webui")).OnClick(func() {
-					s.openEngineWebUI(c, webURL)
-				})
-			}
-			if logPath != "" {
-				outlineIconButton(c, remixicon.FileText, tr(c, "engine.action.open_log")).OnClick(func() {
-					s.openEngineCardLog(logPath)
-				})
-			}
-		})
 	case "failed":
 		lastErr := s.standalone.lastErrors[m.Name]
+		sub.hasLastErr = lastErr != nil
 		apiErr := lastErr
 		if apiErr == nil {
 			apiErr = svc.Error
 		}
-		errSummary := ""
+		sub.apiErr = apiErr
 		if apiErr != nil {
 			headline, extraLines := resolveErrorBannerCopy(apiErr)
 			parts := make([]string, 0, 1+len(extraLines))
@@ -302,32 +279,59 @@ func (s *viewState) renderModelStandaloneSubrow(c *ui.Context, m core.ModelAsset
 				parts = append(parts, headline)
 			}
 			parts = append(parts, extraLines...)
-			errSummary = strings.Join(parts, " · ")
+			sub.errSummary = strings.Join(parts, " · ")
 		}
-		if errSummary == "" && logPath == "" && lastErr == nil {
-			return
-		}
+	}
+	return sub
+}
+
+func (s *viewState) renderModelStandaloneSubrow(c *ui.Context, m core.ModelAsset, sub modelStandaloneSubrow) {
+	if !sub.visible() {
+		return
+	}
+	t := tokens(c)
+	switch sub.rowState {
+	case "preparing", "starting", "running", "stopping":
+		studioTooltipGroup(c, ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
+			if sub.endpoint != "" {
+				ui.Text(c, sub.endpoint).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
+				outlineIconButton(c, remixicon.Copy, tr(c, "engine.action.copy_endpoint")).OnClick(func() {
+					s.copyServiceEndpoint(c, sub.svc)
+				})
+			}
+			if sub.webOK {
+				outlineIconButton(c, remixicon.ExternalLink, tr(c, "engine.action.open_webui")).OnClick(func() {
+					s.openEngineWebUI(c, sub.webURL)
+				})
+			}
+			if sub.logPath != "" {
+				outlineIconButton(c, remixicon.FileText, tr(c, "engine.action.open_log")).OnClick(func() {
+					s.openEngineCardLog(sub.logPath)
+				})
+			}
+		})
+	case "failed":
 		studioTooltipGroup(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight), func() {
-			if errSummary != "" {
+			if sub.errSummary != "" {
 				components.Icon(c, remixicon.CircleAlert).Size(14, 14).Shrink(0).TextColor(stateColor(c, stateDanger)).Role(ui.RoleNone)
-				txtEl := ui.Text(c, errSummary).FontSize(t.Type.Caption).TextColor(stateColor(c, stateDanger)).Grow(1).MinWidth(0).SingleLine()
-				studioTooltipIfTruncated(c, txtEl, errSummary, errSummary, t.Type.Caption, false)
+				txtEl := ui.Text(c, sub.errSummary).FontSize(t.Type.Caption).TextColor(stateColor(c, stateDanger)).Grow(1).MinWidth(0).SingleLine()
+				studioTooltipIfTruncated(c, txtEl, sub.errSummary, sub.errSummary, t.Type.Caption, false)
 			} else {
 				ui.Box(c).Grow(1)
 			}
-			if logPath != "" {
+			if sub.logPath != "" {
 				cardGhostIconButton(c, remixicon.FileText, tr(c, "engine.action.open_log")).
 					Label(tr(c, "engine.action.open_log") + " · " + m.Name).
-					OnClick(func() { s.openEngineCardLog(logPath) })
+					OnClick(func() { s.openEngineCardLog(sub.logPath) })
 			}
-			if apiErr != nil {
+			if sub.apiErr != nil {
 				dismissLabel := tr(c, "models.serve.action.dismiss_error")
 				cardGhostIconButton(c, remixicon.X, dismissLabel).
 					Label(dismissLabel + " · " + m.Name).
 					OnClick(func() {
 						s.standalone.setLastError(m.Name, nil)
-						if svc.State == "failed" {
-							s.standalone.dismissSvcError(m.Name, svc)
+						if sub.svc.State == "failed" {
+							s.standalone.dismissSvcError(m.Name, sub.svc)
 						}
 					})
 			}

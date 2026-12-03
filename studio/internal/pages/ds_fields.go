@@ -136,14 +136,24 @@ func studioUnderlineTabsWithReclick(c *ui.Context, selected *int, onActiveClick 
 
 func validatedField(c *ui.Context, opts validatedFieldOptions) ui.Element {
 	t := tokens(c)
-	return ui.Field(c, opts.Label, func() {
+	var msgEl ui.Element
+	f := ui.Field(c, opts.Label, func() {
 		ui.Column(c).FillWidth().Gap(t.Density.Tight).Children(func() {
 			if opts.Input != nil {
 				opts.Input()
 			}
-			stableFieldMessageSlot(c, opts.Description, opts.Error)
+			msgEl = stableFieldMessageSlot(c, opts.Description, opts.Error)
 		})
 	})
+	if opts.Error != "" {
+		f.Invalid(true)
+		if msgEl.Valid() {
+			f.ErrorMessage(msgEl)
+		}
+	} else if opts.Description != "" && msgEl.Valid() {
+		f.DescribedBy(msgEl)
+	}
+	return f
 }
 
 func switchField(c *ui.Context, label, description string, on *bool) ui.Element {
