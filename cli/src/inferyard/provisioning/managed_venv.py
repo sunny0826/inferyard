@@ -10,12 +10,13 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from inferyard.platforms.engine_scan_meta import read_venv_package_version
+from inferyard.platforms.engine_scan_meta import has_venv_package, read_venv_package_version
 from inferyard.platforms.platform_io import sync_directory
 from inferyard.provisioning.managed_engine_receipt import (
     MANAGED_VENV_INSTALL_MODE,
     infer_managed_version,
     read_managed_engine_receipt,
+    sanitize_receipt_source_url,
     write_managed_engine_receipt,
 )
 from inferyard.provisioning.preparation_io import PreparationError, linked, new_path
@@ -187,6 +188,11 @@ def prepare_managed_venv(
             cmd.append("--upgrade")
         cmd.extend(["--python", str(venv_py), *wheels, *pkgs])
         run_uv(cmd)
+        if not has_venv_package(venv_dir, family_clean):
+            raise PreparationError(
+                "engine_install_failed",
+                details={"failure_cause": f"engine_package_missing:{family_clean}"},
+            )
 
         emitter.update("registering_engine", 0)
         inst_path = target / "installation.json"
@@ -208,20 +214,21 @@ def prepare_managed_venv(
                 )
 
         fallback_ver = infer_managed_version(
+            family=family_clean,
             explicit=version,
-            source_url=source_url,
             packages=pkgs,
             wheel_urls=wheels,
-            fallback_name=target.name,
         )
         resolved_ver = _refresh_installation_version(
             target, family_clean, fallback_version=fallback_ver
         )
-        effective_source = (source_url or "").strip()
+        effective_source = sanitize_receipt_source_url(source_url)
         if not effective_source and wheels:
-            effective_source = wheels[0]
+            effective_source = sanitize_receipt_source_url(wheels[0])
         if not effective_source and existing_receipt:
-            effective_source = str(existing_receipt.get("source_url") or "").strip()
+            effective_source = sanitize_receipt_source_url(
+                str(existing_receipt.get("source_url") or "")
+            )
         effective_release_id = (release_id or "").strip()
         if not effective_release_id and existing_receipt:
             effective_release_id = str(existing_receipt.get("release_id") or "").strip()

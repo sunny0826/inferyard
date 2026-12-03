@@ -30,7 +30,7 @@
 
 ## 平台避坑
 
-- 通用：新装引擎统一走 `inferyard engine prepare`（二进制）、`inferyard engine prepare-venv`（`mlx-lm` / `vllm`）或 `inferyard engine prepare-polystrata`，自动写齐 `.inferyard-managed-engine.json` 凭证；装完用 `inferyard assets scan --engine-root ... --include-engine-meta` 核验纳管状态。
+- 通用：新装引擎统一走 `inferyard engine prepare`（二进制，写 `.inferyard-managed-engine.json`）、`inferyard engine prepare-venv`（`mlx-lm` / `vllm`，写 `.inferyard-managed-engine.json`）或 `inferyard engine prepare-polystrata`（写 `.inferyard-runtime.json` 与 `installation.json`）；装完用 `inferyard assets scan --engine-root ... --include-engine-meta` 核验纳管状态。
 - Windows：覆盖安装前停 `inferyard.exe` / `llama-server.exe`（文件锁）；16 GB RAM 用 `--no-mmap`。
 - macOS：M-B 改过 `iogpu.wired_limit_mb` 必须恢复 `0`；Studio 48 GiB 上限是 UI 门禁，破壁走 CLI。
 - Linux：模型走 `--source modelscope` + 固定 commit；`--resume` 续传；跑完 `inferyard assets scan`。

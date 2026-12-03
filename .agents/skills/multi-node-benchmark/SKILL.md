@@ -33,7 +33,7 @@ description: "Orchestrate a multi-node batch benchmark from the coordinator mach
 
 1. 按 `references/node-matrices.md` 为每端写一份 `matrix_plan` JSON，模板见 `references/matrix.example.json`；契约用 `inferyard --schema matrix_plan` 查看。
 2. 三端用同一个 `run_id` 前缀和同一个 `expected_version`（等于本机 `inferyard --version`）。
-3. 首次使用某端时，引擎/模型的绝对路径可能未知：先派一个探索会话让节点执行 `inferyard assets scan --engine-root <engines_dir> --models-root <models_dir> --include-engine-meta`、回报路径，再写进计划。路径确定后计划即冻结。若需补装引擎，**必须使用 CLI 正式受管命令**（`inferyard engine prepare` / `inferyard engine prepare-venv` / `inferyard engine prepare-polystrata`）安装到工作区 `engines/` 目录，确保自动写入 `.inferyard-managed-engine.json` 并被 Studio、节点代理与 `assets scan` 统一纳管。
+3. 首次使用某端时，引擎/模型的绝对路径可能未知：先派一个探索会话让节点执行 `inferyard assets scan --engine-root <engines_dir> --models-root <models_dir> --include-engine-meta`、回报路径，再写进计划。路径确定后计划即冻结。若需补装引擎，**必须使用 CLI 正式受管命令**安装到工作区 `engines/` 目录：`inferyard engine prepare` / `inferyard engine prepare-venv`（自动写入 `.inferyard-managed-engine.json`）或 `inferyard engine prepare-polystrata`（自动写入 `.inferyard-runtime.json` 与 `installation.json`），确保被 Studio、节点代理与 `assets scan` 统一纳管。
 4. 派发前先校验：`inferyard mcp` 的 `matrix_validate` 工具（或直接运行 `matrix run` 前的同等检查）确认计划合法、`trial_count` 符合预期、版本一致。
 5. 计划存到 `<run_root>/<run_id>/plans/<node>.matrix.json`，并写 `ledger.json`（节点 → 会话 ID → 状态）。
 

@@ -6,8 +6,9 @@ import json
 import os
 import re
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 
 from inferyard.provisioning.preparation_io import PreparationError, linked
 
@@ -24,12 +25,45 @@ _BUILD_VER_RE = re.compile(r"(?:^|[^a-z0-9])(b\d{3,6})(?:$|[^a-z0-9])", re.IGNOR
 _SEMVER_RE = re.compile(
     r"(?:^|[^a-z0-9])v?(\d+\.\d+\.\d+(?:[.+_-][0-9A-Za-z]+)*)(?:$|[^a-z0-9])"
 )
-_PACKAGE_PIN_RE = re.compile(r"==\s*([0-9A-Za-z._+-]+)")
-_WHEEL_VER_RE = re.compile(r"/[A-Za-z0-9_]+-([0-9][0-9A-Za-z._+-]*?)-")
+_PACKAGE_PIN_RE = re.compile(r"^\s*([A-Za-z0-9_.-]+)(?:\[[^\]]*\])?\s*==\s*([0-9A-Za-z._+-]+)")
+_WHEEL_NAME_RE = re.compile(r"^([A-Za-z0-9_]+)-([0-9][0-9A-Za-z._+-]*?)-")
+_FAMILY_DIST_NAMES = {
+    "mlx-lm": frozenset({"mlx_lm"}),
+    "vllm": frozenset({"vllm"}),
+}
+
+
+def sanitize_receipt_source_url(raw: str | None) -> str:
+    """Strip credentials, query string, and fragment from HTTP(S) URLs before persisting receipts."""
+    text = (raw or "").strip()
+    if not text:
+        return ""
+    parsed = urlsplit(text)
+    if parsed.scheme.lower() not in ("http", "https"):
+        return text
+    host = parsed.hostname or ""
+    if ":" in host:
+        host = f"[{host}]"
+    try:
+        port = parsed.port
+    except ValueError:
+        port = None
+    netloc = f"{host}:{port}" if port is not None else host
+    return urlunsplit((parsed.scheme, netloc, parsed.path, "", ""))
+
+
+def _matches_family_dist(dist_name: str, family: str | None) -> bool:
+    if not family:
+        return True
+    allowed = _FAMILY_DIST_NAMES.get(family.strip().lower())
+    if allowed is None:
+        return True
+    return dist_name.strip().lower().replace("-", "_") in allowed
 
 
 def infer_managed_version(
     *,
+    family: str | None = None,
     explicit: str | None = None,
     source_url: str | None = None,
     packages: list[str] | tuple[str, ...] = (),
@@ -40,7 +74,7 @@ def infer_managed_version(
     if isinstance(explicit, str) and explicit.strip():
         return explicit.strip()
     if isinstance(source_url, str) and source_url.strip():
-        url = source_url.strip()
+        url = sanitize_receipt_source_url(source_url)
         if tag_match := _RELEASE_TAG_RE.search(url):
             tag = tag_match.group(1).strip()
             if tag:
@@ -49,11 +83,25 @@ def infer_managed_version(
             if match := pattern.search(url):
                 return match.group(1)
     for wheel in wheel_urls:
-        if isinstance(wheel, str) and (match := _WHEEL_VER_RE.search(wheel)):
-            return match.group(1)
+        if not isinstance(wheel, str) or not wheel.strip():
+            continue
+        parsed = urlsplit(wheel.strip())
+        wheel_name = (
+            PurePosixPath(parsed.path).name
+            if parsed.scheme.lower() in ("http", "https")
+            else Path(wheel.strip()).name
+        )
+        if (match := _WHEEL_NAME_RE.match(wheel_name)) and _matches_family_dist(
+            match.group(1), family
+        ):
+            return match.group(2)
     for pkg in packages:
-        if isinstance(pkg, str) and (match := _PACKAGE_PIN_RE.search(pkg)):
-            return match.group(1)
+        if (
+            isinstance(pkg, str)
+            and (match := _PACKAGE_PIN_RE.match(pkg))
+            and _matches_family_dist(match.group(1), family)
+        ):
+            return match.group(2)
     if isinstance(fallback_name, str) and fallback_name.strip():
         text = fallback_name.strip()
         for pattern in (_PRISM_VER_RE, _BUILD_VER_RE, _SEMVER_RE):
@@ -111,7 +159,7 @@ def write_managed_engine_receipt(
         "release_id": release_id.strip(),
         "build_id": build_id.strip(),
         "install_mode": install_mode,
-        "source_url": source_url.strip(),
+        "source_url": sanitize_receipt_source_url(source_url),
         "installed_at": timestamp,
     }
     raw = (json.dumps(payload, ensure_ascii=False, indent=2) + "\n").encode("utf-8")

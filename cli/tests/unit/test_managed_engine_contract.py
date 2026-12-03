@@ -121,13 +121,14 @@ def test_prepare_venv_fresh_and_upgrade_writes_unified_receipt(tmp_path: Path, m
     monkeypatch.setattr("inferyard.provisioning.managed_venv.subprocess.run", fake_run)
     monkeypatch.setattr("inferyard.application.engine_detect.execute", _fake_init_installation)
 
+    raw_wheel = "https://user:secret@example.invalid/wheels/vllm_metal-0.31.0-cp312-macosx_arm64.whl?token=topsecret#frag"
     code, res = prepare_venv_app.execute(
         CommandRequest(
             "engine prepare-venv",
             family="vllm",
             out=dest,
             venv_packages=["vllm==0.31.0"],
-            venv_wheel_urls=["https://example.invalid/vllm_metal-0.31.0-cp312-macosx_arm64.whl"],
+            venv_wheel_urls=[raw_wheel],
             venv_python="3.12",
             engine_release_id="vllm-0.31.0",
             engine_build_id="engine-vllm-macos-arm64",
@@ -136,6 +137,7 @@ def test_prepare_venv_fresh_and_upgrade_writes_unified_receipt(tmp_path: Path, m
     assert code == 0
     assert res.status == "prepared"
     assert res.details["version"] == "0.31.0+cpu"
+    assert any(raw_wheel in cmd for cmd in calls)
 
     receipt = read_managed_engine_receipt(dest)
     assert receipt is not None
@@ -145,7 +147,9 @@ def test_prepare_venv_fresh_and_upgrade_writes_unified_receipt(tmp_path: Path, m
     assert receipt["version"] == "0.31.0+cpu"
     assert receipt["release_id"] == "vllm-0.31.0"
     assert receipt["build_id"] == "engine-vllm-macos-arm64"
-    assert receipt["source_url"] == "https://example.invalid/vllm_metal-0.31.0-cp312-macosx_arm64.whl"
+    assert receipt["source_url"] == "https://example.invalid/wheels/vllm_metal-0.31.0-cp312-macosx_arm64.whl"
+    assert "secret" not in (dest / MANAGED_ENGINE_RECEIPT_NAME).read_text(encoding="utf-8")
+    assert "topsecret" not in (dest / MANAGED_ENGINE_RECEIPT_NAME).read_text(encoding="utf-8")
     assert receipt["installed_at"].endswith("Z")
     inst_doc = json.loads((dest / "installation.json").read_text(encoding="utf-8"))
     assert inst_doc["version"] == "0.31.0+cpu"
@@ -218,6 +222,65 @@ def test_prepare_venv_validation_and_partial_cleanup(tmp_path: Path, monkeypatch
     assert res_err.limitations == ("engine_install_failed",)
     assert not dest.exists()
 
+    # Dependency-only wheel (e.g. mlx without mlx-lm) must fail before registration and clean up.
+    dep_only = tmp_path / "engines" / "mlx-dep-only"
+
+    def dep_only_run(cmd, **_kwargs):
+        if cmd[1] == "venv":
+            _make_exec(_venv_py(dep_only))
+        elif cmd[1:3] == ["pip", "install"]:
+            dist = dep_only / "venv" / "lib" / "python3.12" / "site-packages" / "mlx-0.25.0.dist-info"
+            dist.mkdir(parents=True, exist_ok=True)
+            (dist / "METADATA").write_text(
+                "Metadata-Version: 2.1\nName: mlx\nVersion: 0.25.0\n", encoding="utf-8"
+            )
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr("inferyard.provisioning.managed_venv.subprocess.run", dep_only_run)
+    code_dep, res_dep = prepare_venv_app.execute(
+        CommandRequest(
+            "engine prepare-venv",
+            family="mlx-lm",
+            out=dep_only,
+            venv_wheel_urls=["https://example.invalid/mlx-0.25.0-cp312-macosx_arm64.whl"],
+        )
+    )
+    assert code_dep == 2
+    assert res_dep.limitations == ("engine_install_failed",)
+    assert res_dep.details == {"failure_cause": "engine_package_missing:mlx-lm"}
+    assert not dep_only.exists()
+
+    # Upgrade must reject a symlinked install directory without invoking uv.
+    if os.name != "nt":
+        real_dir = tmp_path / "engines" / "real-mlx"
+        real_py = _venv_py(real_dir)
+        _make_exec(real_py)
+        (real_dir / "installation.json").write_text(
+            json.dumps({"family": "mlx-lm", "executable": str(real_py)}), encoding="utf-8"
+        )
+        link_dir = tmp_path / "engines" / "current-mlx"
+        link_dir.symlink_to(real_dir)
+        called = False
+
+        def unexpected_run(cmd, **_kwargs):
+            nonlocal called
+            called = True
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        monkeypatch.setattr("inferyard.provisioning.managed_venv.subprocess.run", unexpected_run)
+        code_sym, res_sym = prepare_venv_app.execute(
+            CommandRequest(
+                "engine prepare-venv",
+                family="mlx-lm",
+                out=link_dir,
+                venv_packages=["mlx-lm"],
+                upgrade_venv=True,
+            )
+        )
+        assert code_sym == 2
+        assert res_sym.limitations == ("invalid_input",)
+        assert called is False
+
 
 def test_node_install_managed_venv_self_heals_missing_receipt_on_upgrade(tmp_path: Path, monkeypatch):
     dest = tmp_path / "engines" / "mlx-lm-0.32.2"
@@ -289,30 +352,44 @@ def test_engine_prepare_writes_managed_receipt_for_llama_and_ninfer_and_blocks_s
     assert ninfer_receipt["version"] == "v0.4.2"
     assert (ninfer_out / "installation.json").is_file()
 
-    # Smuggled receipt inside tar.gz or zip must be rejected.
-    bad_tar_url = "https://example.test/smuggle.tar.gz"
-    bad_tar = _tar_gz(
-        [
-            ("llama-server", b"bin", 0o755),
-            (MANAGED_ENGINE_RECEIPT_NAME, b'{"definition":"inferyard-managed-engine.v1"}', 0o644),
-        ]
-    )
-    with pytest.raises(PreparationError, match="unsafe_archive_entry"):
-        engine_prepare.prepare(
-            bad_tar_url, tmp_path / "bad-tar", client=_FakeClient({bad_tar_url: bad_tar})
+    # Smuggled receipts (top-level or nested inside a wrapper directory) must be rejected.
+    for archive_name, member_path in (
+        ("smuggle.tar.gz", MANAGED_ENGINE_RECEIPT_NAME),
+        ("nested-receipt.tar.gz", f"llama-wrap/{MANAGED_ENGINE_RECEIPT_NAME}"),
+        ("nested-prepare.tar.gz", "llama-wrap/engine-prepare.json"),
+    ):
+        bad_tar_url = f"https://example.test/{archive_name}"
+        bad_tar = _tar_gz(
+            [
+                ("llama-wrap/llama-server", b"bin", 0o755),
+                (member_path, b'{"definition":"inferyard-managed-engine.v1"}', 0o644),
+            ]
         )
+        with pytest.raises(PreparationError, match="unsafe_archive_entry"):
+            engine_prepare.prepare(
+                bad_tar_url,
+                tmp_path / f"bad-{archive_name}",
+                client=_FakeClient({bad_tar_url: bad_tar}),
+            )
 
-    bad_zip_url = "https://example.test/smuggle.zip"
-    bad_zip = _zip_bytes(
-        {
-            "llama-server": b"bin",
-            MANAGED_ENGINE_RECEIPT_NAME: b'{"definition":"inferyard-managed-engine.v1"}',
-        }
-    )
-    with pytest.raises(PreparationError, match="unsafe_archive_entry"):
-        engine_prepare.prepare(
-            bad_zip_url, tmp_path / "bad-zip", client=_FakeClient({bad_zip_url: bad_zip})
+    for archive_name, member_path in (
+        ("smuggle.zip", MANAGED_ENGINE_RECEIPT_NAME),
+        ("nested-receipt.zip", f"llama-wrap/{MANAGED_ENGINE_RECEIPT_NAME}"),
+        ("nested-prepare.zip", "llama-wrap/engine-prepare.json"),
+    ):
+        bad_zip_url = f"https://example.test/{archive_name}"
+        bad_zip = _zip_bytes(
+            {
+                "llama-wrap/llama-server": b"bin",
+                member_path: b'{"definition":"inferyard-managed-engine.v1"}',
+            }
         )
+        with pytest.raises(PreparationError, match="unsafe_archive_entry"):
+            engine_prepare.prepare(
+                bad_zip_url,
+                tmp_path / f"bad-{archive_name}",
+                client=_FakeClient({bad_zip_url: bad_zip}),
+            )
 
 
 def test_cli_assets_scan_discovers_managed_installations_and_respects_meta_flag(

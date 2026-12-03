@@ -287,6 +287,11 @@ def run(argv, **options):
     assert options["check"]
     if argv[1] == "pip":
         assert argv[-1] == "mlx-lm==1.0"
+        from pathlib import Path
+        py = Path(argv[argv.index("--python") + 1])
+        dist = py.parent.parent / "lib" / "python3.12" / "site-packages" / "mlx_lm-1.0.dist-info"
+        dist.mkdir(parents=True, exist_ok=True)
+        (dist / "METADATA").write_text("Metadata-Version: 2.1\\nName: mlx-lm\\nVersion: 1.0\\n", encoding="utf-8")
 subprocess.run = run
 
 def init(request):

@@ -94,6 +94,10 @@ def read_venv_package_version(venv_dir: Path, family: str) -> str | None:
     return _read_venv_package_version(venv_dir, family)
 
 
+def has_venv_package(venv_dir: Path, family: str) -> bool:
+    return bool(_find_venv_dist_infos(venv_dir, family))
+
+
 def is_path_within_roots(path: Path, allowed_roots: Sequence[Path] | None) -> bool:
     return _is_within_roots(path, allowed_roots)
 
@@ -152,10 +156,10 @@ def _read_venv_python_minor(venv_dir: Path) -> str | None:
     return None
 
 
-def _read_venv_package_version(venv_dir: Path, family: str) -> str | None:
+def _find_venv_dist_infos(venv_dir: Path, family: str) -> list[Path]:
     package = _VENV_PACKAGE_BY_FAMILY.get(family.strip().lower())
     if not package or not venv_dir.is_dir() or venv_dir.is_symlink():
-        return None
+        return []
     site_candidates: list[Path] = []
     win_site = venv_dir / "Lib" / "site-packages"
     if win_site.is_dir():
@@ -167,17 +171,23 @@ def _read_venv_package_version(venv_dir: Path, family: str) -> str | None:
             if site.is_dir():
                 site_candidates.append(site)
     normalized = package.replace("-", "_")
+    matches: list[Path] = []
     for site in site_candidates:
         for dist_info in sorted(site.glob("*.dist-info")):
             stem = dist_info.name.removesuffix(".dist-info").lower()
-            if not (stem.startswith(f"{normalized}-") or stem.startswith(f"{package}-")):
-                continue
-            try:
-                version = importlib_metadata.PathDistribution(dist_info).version
-            except (OSError, ValueError, KeyError):
-                continue
-            if isinstance(version, str) and version.strip():
-                return version.strip()
+            if stem.startswith(f"{normalized}-") or stem.startswith(f"{package}-"):
+                matches.append(dist_info)
+    return matches
+
+
+def _read_venv_package_version(venv_dir: Path, family: str) -> str | None:
+    for dist_info in _find_venv_dist_infos(venv_dir, family):
+        try:
+            version = importlib_metadata.PathDistribution(dist_info).version
+        except (OSError, ValueError, KeyError):
+            continue
+        if isinstance(version, str) and version.strip():
+            return version.strip()
     return None
 
 
@@ -205,15 +215,9 @@ def find_binary_receipt(
 
 
 def _read_managed_receipt(directory: Path) -> dict[str, Any]:
-    candidate = directory / ".inferyard-managed-engine.json"
-    if not candidate.is_file() or candidate.is_symlink():
-        return {}
-    doc = _read_json_dict(candidate)
-    if doc.get("definition") != "inferyard-managed-engine.v1":
-        return {}
-    if not str(doc.get("family") or "").strip() or not str(doc.get("install_mode") or "").strip():
-        return {}
-    return doc
+    from inferyard.provisioning.managed_engine_receipt import read_managed_engine_receipt
+
+    return read_managed_engine_receipt(directory) or {}
 
 
 def extract_binary_engine_meta(
