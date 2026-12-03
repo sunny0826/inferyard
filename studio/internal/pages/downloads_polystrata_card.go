@@ -35,21 +35,51 @@ var polystrataPhaseLabelKeys = []string{
 	"downloads.polystrata.phase.model_verify",
 }
 
-func polystrataPhaseLabels(c *ui.Context) []string {
-	out := make([]string, len(polystrataPhaseLabelKeys))
-	for i, key := range polystrataPhaseLabelKeys {
+var polystrataModelPhaseLabelKeys = []string{
+	"downloads.polystrata.phase.preflight",
+	"downloads.polystrata.phase.download_model",
+	"downloads.polystrata.phase.verify",
+}
+
+func polystrataTaskPhaseKeys(task core.DownloadTask) []string {
+	if task.Kind == "polystrata_model" {
+		return polystrataModelPhaseLabelKeys
+	}
+	return polystrataPhaseLabelKeys
+}
+
+func polystrataPhaseLabels(c *ui.Context, task core.DownloadTask) []string {
+	keys := polystrataTaskPhaseKeys(task)
+	out := make([]string, len(keys))
+	for i, key := range keys {
 		out[i] = tr(c, key)
 	}
 	return out
 }
 
 func polystrataPhaseIndex(task core.DownloadTask) int {
+	n := len(polystrataTaskPhaseKeys(task))
 	if task.State == "done" {
-		return len(polystrataPhaseLabelKeys)
+		return n
 	}
-	if task.Step != nil && (task.StepTotal == nil || *task.StepTotal == len(polystrataPhaseLabelKeys)) &&
-		*task.Step >= 1 && *task.Step <= len(polystrataPhaseLabelKeys) {
+	if task.Step != nil && (task.StepTotal == nil || *task.StepTotal == n) &&
+		*task.Step >= 1 && *task.Step <= n {
 		return *task.Step - 1
+	}
+	if task.Kind == "polystrata_model" {
+		switch task.Stage {
+		case "preflight":
+			return 0
+		case "downloading_model", "setup_engine":
+			return 1
+		case "verifying", "verifying_installation":
+			return 2
+		default:
+			if task.Step != nil && *task.Step > 0 {
+				return min(max(*task.Step-1, 0), n-1)
+			}
+			return 0
+		}
 	}
 	switch task.Stage {
 	case "preflight":
@@ -62,7 +92,7 @@ func polystrataPhaseIndex(task core.DownloadTask) int {
 		return 3
 	default:
 		if task.Step != nil && *task.Step > 0 {
-			return min(max(*task.Step-1, 0), len(polystrataPhaseLabelKeys)-1)
+			return min(max(*task.Step-1, 0), n-1)
 		}
 		return 0
 	}
@@ -195,16 +225,20 @@ func (s *viewState) polystrataDownloadTaskCard(c *ui.Context, task core.Download
 	}
 	detailText := strings.TrimSpace(emptyText(task.Detail))
 	logPath := strings.TrimSpace(emptyText(task.LogPath))
+	taskKindLabel := tr(c, "downloads.polystrata.task_kind")
+	if task.Kind == "polystrata_model" {
+		taskKindLabel = tr(c, "downloads.kind.model")
+	}
 	ui.Column(c.Key(task.TaskId)).Children(func() {
 		taskCard(c, taskCardOptions{
-			kind: tr(c, "downloads.polystrata.task_kind"), name: downloadDisplayName(task), state: polystrataStateLabel(task.State), color: color,
+			kind: taskKindLabel, name: downloadDisplayName(task), state: polystrataStateLabel(task.State), color: color,
 			active:      false,
 			metrics:     metrics,
 			headerRight: headerRight,
 			notice: func() {
 				collapseReveal(c, "polystrata-live-progress-"+task.TaskId, task.State == "downloading", t.Density.Stack, func() {
 					phaseProgress(c, phaseProgressOptions{
-						Labels:   polystrataPhaseLabels(c),
+						Labels:   polystrataPhaseLabels(c, task),
 						Current:  polystrataPhaseIndex(task),
 						RowLabel: tr(c, "downloads.polystrata.phase_row_label"),
 					})
@@ -265,9 +299,6 @@ func (s *viewState) polystrataDownloadActions(c *ui.Context, task core.DownloadT
 				_, e := s.service.RetryDownload(task.TaskId)
 				return l10n.TR(retryDoneKey), e
 			})
-		}
-		if outlineButton(c, tr(c, "downloads.polystrata.change_option")).Disabled(s.busy).Clicked() {
-			s.openPolystrataRecoveryDrawer(task)
 		}
 		dismissLabel := tr(c, "downloads.action.dismiss")
 		outlineIconButton(c, remixicon.X, dismissLabel).
@@ -409,38 +440,4 @@ func (s *viewState) applyPolystrataSelection(wantInst, wantModel string) (bool, 
 		s.model = ""
 	}
 	return engineMatched, modelMatched
-}
-
-func (s *viewState) openPolystrataRecoveryDrawer(task core.DownloadTask) {
-	fam, ok := s.engineCatalogRegistry().FamilyByID("polystrata")
-	if !ok || len(fam.Releases) == 0 {
-		return
-	}
-	st := s.ensureDownloadsUI()
-	if src := strings.TrimSpace(task.ModelSource); src != "" {
-		st.setPolystrataModelSource(src)
-	}
-	hostPlatform := s.downloadsHostPlatform()
-	releases := fam.ReleasesForPlatform(hostPlatform, false)
-	if len(releases) == 0 {
-		releases = fam.Releases
-	}
-	rel := resolveEngineRelease(st.selectedRelease[fam.ID], releases)
-	build := pickEngineBuildForPlatform(st, fam.ID, rel, hostPlatform)
-
-	parts := strings.Split(task.DisplayName, " · ")
-	if len(parts) >= 2 && strings.TrimSpace(parts[0]) == "PolyStrata" {
-		wantFamily := strings.TrimSpace(parts[1])
-		wantModel := ""
-		if len(parts) >= 3 {
-			wantModel = strings.TrimSpace(parts[2])
-		}
-		for _, opt := range s.polystrataDrawerOptions(hostPlatform) {
-			if strings.EqualFold(opt.Family, wantFamily) && (wantModel == "" || strings.EqualFold(opt.Size, wantModel)) {
-				st.polystrataDrawerModelID = opt.ModelID
-				break
-			}
-		}
-	}
-	s.openPolystrataConfigDrawer(fam.ID, rel.ID, build.Platform, build.ID)
 }

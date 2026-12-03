@@ -104,6 +104,10 @@ type previewPolystrataSetup struct{ req core.PolystrataSetupRequest }
 
 func (previewPolystrataSetup) previewIntent() {}
 
+type previewPolystrataModel struct{ req core.PolystrataModelRequest }
+
+func (previewPolystrataModel) previewIntent() {}
+
 type previewCancelDownload struct{ id string }
 
 func (previewCancelDownload) previewIntent() {}

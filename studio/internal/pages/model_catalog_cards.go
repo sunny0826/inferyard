@@ -34,6 +34,10 @@ func (s *viewState) catalogModelCard(c *ui.Context, st *downloadsUIState, entry 
 			} else {
 				cardPrimaryIconButton(c, remixicon.Download, tr(c, "downloads.action.download")).
 					Label(trf(c, "downloads.models.download_label", "id", entry.ID)).Disabled(s.busy).OnClick(func() {
+					if entry.Format == "strata_pack" {
+						s.acquirePolystrataModelEntry(entry, st.modelSource)
+						return
+					}
 					s.acquireModelSource(activeURL, "")
 				})
 			}
@@ -75,6 +79,20 @@ func (s *viewState) remoteCatalogModelCard(c *ui.Context, node core.NodeSnapshot
 func splitDownloadableCatalogModels(platform string) (supported, otherPlatform []core.CatalogEntry) {
 	for _, entry := range core.Catalog() {
 		if entry.Kind != core.CatalogModel || !entry.Downloadable() {
+			continue
+		}
+		if entry.Platform == "any" || entry.Platform == platform {
+			supported = append(supported, entry)
+		} else {
+			otherPlatform = append(otherPlatform, entry)
+		}
+	}
+	return supported, otherPlatform
+}
+
+func splitRemoteDownloadableCatalogModels(platform string) (supported, otherPlatform []core.CatalogEntry) {
+	for _, entry := range core.Catalog() {
+		if entry.Kind != core.CatalogModel || !entry.Downloadable() || entry.Format == "strata_pack" {
 			continue
 		}
 		if entry.Platform == "any" || entry.Platform == platform {

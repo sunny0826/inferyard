@@ -158,10 +158,6 @@ func (s *viewState) engineFamilyRow(c *ui.Context, fam core.EngineFamilyCatalog,
 		})
 		studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row), func() {
 			outlineIconButton(c, remixicon.Info, trf(c, "downloads.engines.versions_urls_label", "id", fam.ID)).Label(trf(c, "downloads.engines.versions_urls_label", "id", fam.ID)).OnClick(func() {
-				if fam.ID == "polystrata" {
-					s.openPolystrataConfigDrawer(fam.ID, rel.ID, build.Platform, build.ID)
-					return
-				}
 				st.openEngineDrawer(fam.ID, rel.ID, build.Platform, build.ID)
 			})
 			switch {
@@ -170,7 +166,7 @@ func (s *viewState) engineFamilyRow(c *ui.Context, fam core.EngineFamilyCatalog,
 					primaryIconButton(c, remixicon.Download, trf(c, "downloads.engines.install_label", "id", fam.ID)).Disabled(true)
 				} else {
 					primaryIconButton(c, remixicon.Download, trf(c, "downloads.engines.install_label", "id", fam.ID)).Disabled(s.busy).OnClick(func() {
-						s.openPolystrataConfigDrawer(fam.ID, rel.ID, build.Platform, build.ID)
+						s.acquirePolystrataEngine(rel, build)
 					})
 				}
 			case build.CanManagedVenvInstallOn(hostPlatform):

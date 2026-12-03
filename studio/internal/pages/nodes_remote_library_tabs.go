@@ -106,7 +106,7 @@ func (s *viewState) renderRemoteModelsCatalog(c *ui.Context, node core.NodeSnaps
 	hwSnapshot, _ := parseDeviceSnapshot(node.DeviceSnapshot.Snapshot)
 	hw := nodeHardware(hwSnapshot)
 
-	supported, otherPlatform := splitDownloadableCatalogModels(platform)
+	supported, otherPlatform := splitRemoteDownloadableCatalogModels(platform)
 
 	applyMaterial(c, ui.Column(c.Key("remote-catalog-models")).FillWidth().Gap(t.Density.CardGap).Padding(t.Card.Padding), materialCard).Children(func() {
 		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {

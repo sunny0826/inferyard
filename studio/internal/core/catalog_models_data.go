@@ -64,5 +64,59 @@ func catalogModelEntries() []CatalogEntry {
 			Note: l10n.TR("core.catalog.model.qwen3_0_6b_mlx.note"),
 		},
 	}
-	return append(base, catalogBenchmarkModelEntries()...)
+	return append(append(base, catalogBenchmarkModelEntries()...), catalogStrataPackModelEntries()...)
+}
+
+func catalogStrataPackModelEntries() []CatalogEntry {
+	const polyRepo = "https://github.com/simplexai-labs/PolyStrata"
+	return []CatalogEntry{
+		{
+			ID: "polystrata-qwen38-coder-iq1-m", Kind: CatalogModel, Format: "strata_pack",
+			Title: l10n.TR("core.catalog.model.polystrata_qwen38_coder_iq1_m.title"),
+			Family: "polystrata", Publisher: "PolyStrata", Architecture: "Qwen3.8-MoE", Parameters: "Flash-Next", Quantization: "IQ1_M",
+			RecommendedContext: 32768, MinRAMBytes: 34359738368,
+			HomepageURL:      polyRepo,
+			Summary:          l10n.TR("core.catalog.model.polystrata_qwen38_coder_iq1_m.summary"),
+			Bytes:            58400000000,
+			Platform:         "any",
+			PolystrataFamily: "coder",
+			PolystrataModel:  "IQ1_M",
+		},
+		{
+			ID: "polystrata-qwen38-q2-0", Kind: CatalogModel, Format: "strata_pack",
+			Title: l10n.TR("core.catalog.model.polystrata_qwen38_q2_0.title"),
+			Family: "polystrata", Publisher: "PolyStrata", Architecture: "Qwen3.8-MoE", Parameters: "Flash-Next", Quantization: "Q2_0",
+			RecommendedContext: 32768, MinRAMBytes: 51539607552,
+			HomepageURL:      polyRepo,
+			Summary:          l10n.TR("core.catalog.model.polystrata_qwen38_q2_0.summary"),
+			Bytes:            66400000000,
+			Platform:         "any",
+			PolystrataFamily: "qwen",
+			PolystrataModel:  "Q2_0",
+		},
+		{
+			ID: "polystrata-qwen38-iq3-xxs", Kind: CatalogModel, Format: "strata_pack",
+			Title: l10n.TR("core.catalog.model.polystrata_qwen38_iq3_xxs.title"),
+			Family: "polystrata", Publisher: "PolyStrata", Architecture: "Qwen3.8-MoE", Parameters: "Flash-Next", Quantization: "IQ3_XXS",
+			RecommendedContext: 32768, MinRAMBytes: 64424509440,
+			HomepageURL:      polyRepo,
+			Summary:          l10n.TR("core.catalog.model.polystrata_qwen38_iq3_xxs.summary"),
+			Bytes:            75800000000,
+			Platform:         "any",
+			PolystrataFamily: "qwen",
+			PolystrataModel:  "IQ3_XXS",
+		},
+		{
+			ID: "polystrata-qwen38-iq3-s", Kind: CatalogModel, Format: "strata_pack",
+			Title: l10n.TR("core.catalog.model.polystrata_qwen38_iq3_s.title"),
+			Family: "polystrata", Publisher: "PolyStrata", Architecture: "Qwen3.8-MoE", Parameters: "Flash-Next", Quantization: "IQ3_S",
+			RecommendedContext: 32768, MinRAMBytes: 66571993088,
+			HomepageURL:      polyRepo,
+			Summary:          l10n.TR("core.catalog.model.polystrata_qwen38_iq3_s.summary"),
+			Bytes:            83600000000,
+			Platform:         "any",
+			PolystrataFamily: "qwen",
+			PolystrataModel:  "IQ3_S",
+		},
+	}
 }

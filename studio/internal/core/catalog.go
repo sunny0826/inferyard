@@ -45,6 +45,8 @@ type CatalogEntry struct {
 	RuntimeArchives    []CatalogRuntimeArchive
 	Revision           string
 	Platform           string
+	PolystrataFamily   string
+	PolystrataModel    string
 	Reason             string
 	Note               string
 }
@@ -73,6 +75,9 @@ func (e CatalogEntry) Downloadable() bool {
 	case CatalogEngine:
 		return isSupportedCatalogEngineArchive(e.URL) && validEngineSource(e.URL)
 	case CatalogModel:
+		if e.Format == "strata_pack" {
+			return strings.TrimSpace(e.PolystrataFamily) != "" && strings.TrimSpace(e.PolystrataModel) != ""
+		}
 		return validSource(e.URL) || (e.Format == "directory" && validDirectorySource(e.URL))
 	}
 	return false

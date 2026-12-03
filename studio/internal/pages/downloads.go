@@ -18,7 +18,6 @@ type downloadsUIState struct {
 	drawerStableOnly        bool
 	engineDrawerOpen        bool
 	engineDrawerFamilyID    string
-	polystrataDrawerModelID string
 	modelSource             string
 	polystrataModelSource   string
 	sourceCustomized        bool
@@ -157,7 +156,7 @@ func (s *viewState) downloadPrimaryKind() string {
 	if !assets.engine && !s.downloadActive("engine") && !s.downloadActive("polystrata") {
 		return "engine"
 	}
-	if !assets.model && !s.downloadActive("model") && !s.downloadActive("polystrata") {
+	if !assets.model && !s.downloadActive("model") && !s.downloadActive("polystrata_model") && !s.downloadActive("polystrata") {
 		return "model"
 	}
 	return ""

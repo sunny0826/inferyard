@@ -136,6 +136,14 @@ func TestPolystrataManagedCoexistingVersionsDeletableAndUpgradeAutoCleansOld(t *
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"tag_name": "v0.2.20-poly.6",
 				"html_url": "https://github.com/simplexai-labs/PolyStrata/releases/tag/v0.2.20-poly.6",
+				"assets": []map[string]any{
+					{
+						"name":                 "strata-poly-macos-arm64-abcdef0123456789.tar.gz",
+						"size":                 1441687,
+						"digest":               "sha256:8d71039a152699770d402d32f94925a0b9e00d50479c92689f3ed8d9ff5505b5",
+						"browser_download_url": "https://github.com/simplexai-labs/PolyStrata/releases/download/v0.2.20-poly.6/strata-poly-macos-arm64-abcdef0123456789.tar.gz",
+					},
+				},
 			})
 			return
 		}
@@ -166,6 +174,12 @@ func TestPolystrataManagedCoexistingVersionsDeletableAndUpgradeAutoCleansOld(t *
 			return assetTestExec(ctx, bin, args...)
 		},
 		ExecStream: func(_ context.Context, _ func(string), _ string, args ...string) (inferyard.Execution, error) {
+			if !slices.Contains(args, "--engine-only") || !slices.Contains(args, "--prebuilt-source") {
+				t.Errorf("expected pure-engine upgrade args (--engine-only --prebuilt-source), got %v", args)
+			}
+			if slices.Contains(args, "--family") || slices.Contains(args, "--model") {
+				t.Errorf("pure-engine upgrade must not pass model flags (--family/--model), got %v", args)
+			}
 			n := attempts.Add(1)
 			if n == 1 {
 				return inferyard.Execution{ExitCode: 2, Stdout: []byte(`{"command":"engine prepare-polystrata","status":"failed"}`)}, nil

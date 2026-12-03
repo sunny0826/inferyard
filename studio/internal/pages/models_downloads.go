@@ -137,7 +137,7 @@ func downloadStateColor(c *ui.Context, state string) ui.Color {
 }
 
 func (s *viewState) downloadTaskCard(c *ui.Context, task core.DownloadTask) {
-	if task.Kind == "polystrata" {
+	if task.Kind == "polystrata" || task.Kind == "polystrata_model" {
 		s.polystrataDownloadTaskCard(c, task)
 		return
 	}
@@ -180,7 +180,7 @@ func downloadTaskSamePinnedSource(a, b core.DownloadTask) bool {
 }
 
 func (s *viewState) downloadTaskInCurrentWorkspace(task core.DownloadTask) bool {
-	if task.Kind == "polystrata" {
+	if task.Kind == "polystrata" || task.Kind == "polystrata_model" {
 		return true
 	}
 	root := emptyText(s.settings.Effective.ModelsRoot)
@@ -212,7 +212,8 @@ func (s *viewState) downloadRetryActive(task core.DownloadTask) bool {
 		if other.TaskId == task.TaskId || other.State != "downloading" {
 			continue
 		}
-		if task.Kind == "polystrata" && other.Kind == "polystrata" {
+		if (task.Kind == "polystrata" || task.Kind == "polystrata_model") &&
+			(other.Kind == "polystrata" || other.Kind == "polystrata_model") {
 			return true
 		}
 		if downloadTaskSamePinnedSource(task, other) && s.downloadTaskInCurrentWorkspace(other) {

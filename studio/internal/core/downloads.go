@@ -14,14 +14,16 @@ import (
 )
 
 type downloadEntry struct {
-	Task           DownloadTask
-	cancel         context.CancelFunc
-	tokenEnv       string
-	resume         bool
-	retryOf        string
-	polystrata     *PolystrataSetupRequest
-	dataDir        string
-	replacedEngine *replacedEngineTarget
+	Task            DownloadTask
+	cancel          context.CancelFunc
+	tokenEnv        string
+	resume          bool
+	retryOf         string
+	polystrata      *PolystrataSetupRequest
+	polystrataModel *PolystrataModelRequest
+	followUpModel   *PolystrataModelRequest
+	dataDir         string
+	replacedEngine  *replacedEngineTarget
 }
 
 var outputName = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)

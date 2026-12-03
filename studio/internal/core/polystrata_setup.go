@@ -22,15 +22,19 @@ const (
 )
 
 type PolystrataSetupRequest struct {
-	Family      string `json:"family,omitempty"`
-	Model       string `json:"model,omitempty"`
-	Context     int    `json:"context,omitempty"`
-	Backend     string `json:"backend,omitempty"`
-	ModelSource string `json:"model_source,omitempty"`
-	GGUFPath    string `json:"gguf_path,omitempty"`
-	Source      string `json:"source,omitempty"`
-	OutName     string `json:"out_name,omitempty"`
-	DataDir     string `json:"data_dir,omitempty"`
+	EngineOnly     bool   `json:"engine_only,omitempty"`
+	DisplayVersion string `json:"display_version,omitempty"`
+	Family         string `json:"family,omitempty"`
+	Model          string `json:"model,omitempty"`
+	Context        int    `json:"context,omitempty"`
+	Backend        string `json:"backend,omitempty"`
+	ModelSource    string `json:"model_source,omitempty"`
+	GGUFPath       string `json:"gguf_path,omitempty"`
+	Source         string `json:"source,omitempty"`
+	PrebuiltSource string `json:"prebuilt_source,omitempty"`
+	PrebuiltSHA256 string `json:"prebuilt_sha256,omitempty"`
+	OutName        string `json:"out_name,omitempty"`
+	DataDir        string `json:"data_dir,omitempty"`
 }
 
 func validatePolystrataSetupRequest(req PolystrataSetupRequest) *ApiError {
@@ -46,7 +50,7 @@ func validatePolystrataSetupRequest(req PolystrataSetupRequest) *ApiError {
 	if req.ModelSource != "" && !slices.Contains([]string{"auto", "huggingface", "modelscope"}, req.ModelSource) {
 		return Err("invalid_request")
 	}
-	for _, value := range []string{req.Family, req.Model, req.Source} {
+	for _, value := range []string{req.Family, req.Model, req.Source, req.PrebuiltSource, req.DisplayVersion} {
 		if strings.ContainsAny(value, "\x00\r\n") {
 			return Err("invalid_request")
 		}
@@ -64,11 +68,23 @@ func validatePolystrataSetupRequest(req PolystrataSetupRequest) *ApiError {
 	if req.Source != "" && strings.Contains(req.Source, "://") && !validEngineSource(req.Source) {
 		return Err("invalid_request")
 	}
+	if req.PrebuiltSource != "" && strings.Contains(req.PrebuiltSource, "://") && !validEngineSource(req.PrebuiltSource) {
+		return Err("invalid_request")
+	}
+	if req.PrebuiltSHA256 != "" && !isHex64(req.PrebuiltSHA256) {
+		return Err("invalid_request")
+	}
 	return nil
 }
 
 func polystrataDisplayName(req PolystrataSetupRequest) string {
 	parts := []string{"PolyStrata"}
+	if req.EngineOnly {
+		if v := strings.TrimSpace(req.DisplayVersion); v != "" {
+			parts = append(parts, v)
+		}
+		return strings.Join(parts, " · ")
+	}
 	if strings.TrimSpace(req.Family) != "" {
 		parts = append(parts, strings.TrimSpace(req.Family))
 	}
@@ -82,13 +98,15 @@ func samePolystrataRequest(a, b *PolystrataSetupRequest) bool {
 	if a == nil || b == nil {
 		return a == b
 	}
-	return strings.TrimSpace(a.Family) == strings.TrimSpace(b.Family) &&
+	return a.EngineOnly == b.EngineOnly &&
+		strings.TrimSpace(a.Family) == strings.TrimSpace(b.Family) &&
 		strings.TrimSpace(a.Model) == strings.TrimSpace(b.Model) &&
 		a.Context == b.Context &&
 		strings.TrimSpace(a.Backend) == strings.TrimSpace(b.Backend) &&
 		strings.TrimSpace(a.ModelSource) == strings.TrimSpace(b.ModelSource) &&
 		strings.TrimSpace(a.GGUFPath) == strings.TrimSpace(b.GGUFPath) &&
 		strings.TrimSpace(a.Source) == strings.TrimSpace(b.Source) &&
+		strings.TrimSpace(a.PrebuiltSource) == strings.TrimSpace(b.PrebuiltSource) &&
 		strings.TrimSpace(a.OutName) == strings.TrimSpace(b.OutName) &&
 		strings.TrimSpace(a.DataDir) == strings.TrimSpace(b.DataDir)
 }
@@ -103,15 +121,46 @@ func (s *Service) activePolystrataSetupLocked() (*downloadEntry, bool) {
 }
 
 func (s *Service) CreatePolystrataSetup(req PolystrataSetupRequest) (DownloadTask, *ApiError) {
-	return s.createPolystrataSetup(req, "", nil)
+	preferredBase := ""
+	if req.EngineOnly {
+		ver := strings.TrimSpace(req.DisplayVersion)
+		if ver == "" && (strings.TrimSpace(req.Source) == "" || strings.TrimSpace(req.Source) == polystrataDefaultSourceURL) {
+			ver = polystrataPinnedTag
+			req.DisplayVersion = ver
+		}
+		if ver != "" {
+			preferredBase = sanitizeEngineUpdateOutName("polystrata", ver)
+		}
+	}
+	return s.createPolystrataSetup(req, preferredBase, nil, nil)
 }
 
-func (s *Service) createPolystrataSetup(req PolystrataSetupRequest, preferredBase string, replaced *replacedEngineTarget) (DownloadTask, *ApiError) {
+func (s *Service) createPolystrataSetup(req PolystrataSetupRequest, preferredBase string, replaced *replacedEngineTarget, followUp *PolystrataModelRequest) (DownloadTask, *ApiError) {
+	if req.EngineOnly {
+		if strings.TrimSpace(req.PrebuiltSource) == "" && (strings.TrimSpace(req.Source) == "" || strings.TrimSpace(req.Source) == polystrataDefaultSourceURL) {
+			if spec, ok := defaultPolystrataPrebuilt(CurrentPlatform()); ok {
+				reqBackend := strings.ToLower(strings.TrimSpace(req.Backend))
+				if reqBackend == "" || reqBackend == "auto" || reqBackend == spec.Backend {
+					req.PrebuiltSource = spec.URL
+					req.PrebuiltSHA256 = spec.SHA256
+					if reqBackend == "" {
+						req.Backend = spec.Backend
+					}
+				}
+			}
+		}
+		if strings.TrimSpace(req.PrebuiltSource) == "" {
+			return DownloadTask{}, &ApiError{
+				Code:    "engine_update_manual_required",
+				Message: l10n.TR("core.engine_update.err.manual_required"),
+			}
+		}
+	}
 	if failure := validatePolystrataSetupRequest(req); failure != nil {
 		return DownloadTask{}, failure
 	}
 	u := s.userSettings()
-	if strings.TrimSpace(req.ModelSource) == "" {
+	if !req.EngineOnly && strings.TrimSpace(req.ModelSource) == "" {
 		req.ModelSource = NormalizeDownloadSource(u.DownloadSource)
 	}
 	root, apiErr := s.downloadRoot("engine", u)
@@ -130,6 +179,10 @@ func (s *Service) createPolystrataSetup(req PolystrataSetupRequest, preferredBas
 	if active, found := s.activePolystrataSetupLocked(); found {
 		if samePolystrataRequest(active.polystrata, &req) && filepath.IsAbs(active.Task.OutDir) {
 			if _, err := Resolve(root, active.Task.OutDir); err == nil {
+				if followUp != nil && active.followUpModel == nil {
+					fc := *followUp
+					active.followUpModel = &fc
+				}
 				return clone(active.Task), nil
 			}
 		}
@@ -141,7 +194,7 @@ func (s *Service) createPolystrataSetup(req PolystrataSetupRequest, preferredBas
 	if sourceURL == "" {
 		sourceURL = polystrataDefaultSourceURL
 	}
-	if strings.TrimSpace(req.OutName) == "" && strings.TrimSpace(preferredBase) == "" && replaced == nil {
+	if !req.EngineOnly && strings.TrimSpace(req.OutName) == "" && strings.TrimSpace(preferredBase) == "" && replaced == nil {
 		if existingName, existingDir, ok := existingManagedPolystrataDir(root, u, sourceURL); ok {
 			outName, outDir, resume = existingName, existingDir, true
 		}
@@ -171,6 +224,11 @@ func (s *Service) createPolystrataSetup(req PolystrataSetupRequest, preferredBas
 		}
 	}
 	reqCopy := req
+	var followUpCopy *PolystrataModelRequest
+	if followUp != nil {
+		fc := *followUp
+		followUpCopy = &fc
+	}
 	ctx, cancel := context.WithCancel(s.ctx)
 	d := &downloadEntry{
 		Task: DownloadTask{
@@ -189,6 +247,7 @@ func (s *Service) createPolystrataSetup(req PolystrataSetupRequest, preferredBas
 		cancel:         cancel,
 		resume:         resume,
 		polystrata:     &reqCopy,
+		followUpModel:  followUpCopy,
 		dataDir:        dataDir,
 		replacedEngine: replaced,
 	}
@@ -198,119 +257,6 @@ func (s *Service) createPolystrataSetup(req PolystrataSetupRequest, preferredBas
 	return clone(d.Task), nil
 }
 
-func isRegularNonSymlink(path string) bool {
-	info, err := os.Lstat(path)
-	return err == nil && info.Mode().IsRegular()
-}
-
-func existingPolystrataDataDir(dir string) string {
-	for _, rel := range []string{
-		filepath.Join(".inferyard-config", "polystrata", "settings.json"),
-		filepath.Join(".inferyard-config", "PolyStrata", "settings.json"),
-		"installation.json",
-	} {
-		candidate := filepath.Join(dir, rel)
-		if !isRegularNonSymlink(candidate) {
-			continue
-		}
-		raw, err := os.ReadFile(candidate)
-		if err != nil {
-			continue
-		}
-		var payload struct {
-			DataDir string `json:"data_dir"`
-		}
-		if json.Unmarshal(raw, &payload) != nil {
-			continue
-		}
-		trimmed := strings.TrimSpace(payload.DataDir)
-		if trimmed != "" && filepath.IsAbs(trimmed) {
-			return trimmed
-		}
-	}
-	return ""
-}
-
-func isManagedPolystrataDir(root string, u UserSettings, dir, sourceURL string) bool {
-	if sourceURL != polystrataDefaultSourceURL || len(u.EngineInstallations) == 0 {
-		return false
-	}
-	leafInfo, err := os.Lstat(dir)
-	if err != nil || !leafInfo.IsDir() || leafInfo.Mode()&os.ModeSymlink != 0 {
-		return false
-	}
-	canonicalRoot, err := canonical(root)
-	if err != nil {
-		canonicalRoot = filepath.Clean(root)
-	}
-	targetDir, err := canonical(dir)
-	if err != nil {
-		targetDir = filepath.Clean(dir)
-	}
-	if filepath.Dir(targetDir) != canonicalRoot {
-		return false
-	}
-	registered := false
-	for _, rawInst := range u.EngineInstallations {
-		instPath, err := canonical(rawInst)
-		if err != nil {
-			instPath = filepath.Clean(rawInst)
-		}
-		if filepath.Dir(instPath) == targetDir {
-			registered = true
-			break
-		}
-	}
-	if !registered {
-		return false
-	}
-	dirInfo, err := os.Lstat(targetDir)
-	if err != nil || !dirInfo.IsDir() || dirInfo.Mode()&os.ModeSymlink != 0 {
-		return false
-	}
-	if !hasExtractedPolystrataFiles(targetDir) ||
-		!isRegularNonSymlink(filepath.Join(targetDir, "installation.json")) {
-		return false
-	}
-	receiptPath := filepath.Join(targetDir, ".inferyard-runtime.json")
-	if !isRegularNonSymlink(receiptPath) {
-		return false
-	}
-	rawReceipt, err := os.ReadFile(receiptPath)
-	if err != nil {
-		return false
-	}
-	var receipt struct {
-		Definition    string `json:"definition"`
-		Source        string `json:"source"`
-		ArchiveSHA256 string `json:"archive_sha256"`
-	}
-	if json.Unmarshal(rawReceipt, &receipt) != nil {
-		return false
-	}
-	return receipt.Definition == "polystrata-runtime.v1" &&
-		receipt.Source == sourceURL &&
-		receipt.ArchiveSHA256 == polystrataDefaultSourceSHA256
-}
-
-func existingManagedPolystrataDir(root string, u UserSettings, sourceURL string) (string, string, bool) {
-	if sourceURL != polystrataDefaultSourceURL || len(u.EngineInstallations) == 0 {
-		return "", "", false
-	}
-	for _, rawInst := range u.EngineInstallations {
-		dir := filepath.Dir(rawInst)
-		if !isManagedPolystrataDir(root, u, dir, sourceURL) {
-			continue
-		}
-		canonicalDir, err := canonical(dir)
-		if err != nil {
-			canonicalDir = filepath.Clean(dir)
-		}
-		return filepath.Base(canonicalDir), canonicalDir, true
-	}
-	return "", "", false
-}
-
 func polystrataPrepareArgs(outDir, dataDir string, req *PolystrataSetupRequest, resume bool, proxy string) []string {
 	args := []string{
 		"engine", "prepare-polystrata",
@@ -318,7 +264,18 @@ func polystrataPrepareArgs(outDir, dataDir string, req *PolystrataSetupRequest, 
 		"--data-dir", dataDir,
 		"--progress-stream",
 	}
-	if req != nil {
+	if req != nil && req.EngineOnly {
+		args = append(args, "--engine-only")
+		if v := strings.TrimSpace(req.PrebuiltSource); v != "" {
+			args = append(args, "--prebuilt-source", v)
+		}
+		if v := strings.TrimSpace(req.PrebuiltSHA256); v != "" {
+			args = append(args, "--prebuilt-expected-sha256", v)
+		}
+		if v := strings.TrimSpace(req.Backend); v != "" {
+			args = append(args, "--backend", v)
+		}
+	} else if req != nil {
 		if v := strings.TrimSpace(req.Family); v != "" {
 			args = append(args, "--family", v)
 		}
@@ -431,6 +388,7 @@ func (s *Service) runPolystrataSetup(ctx context.Context, binary string, d *down
 				d.Task.State, d.Task.Error = "failed", regErr
 			}
 			doneOK := d.Task.State == "done"
+			followUp := d.followUpModel
 			taskSnap := clone(d.Task)
 			s.mu.Unlock()
 			s.Bus.Publish("download.state", map[string]any{"task": taskSnap})
@@ -438,6 +396,11 @@ func (s *Service) runPolystrataSetup(ctx context.Context, binary string, d *down
 				go func() {
 					_ = s.RefreshAssets()
 					s.publishEngineUpdatesEvent(false)
+					if followUp != nil {
+						nextReq := *followUp
+						nextReq.Installation = instPath
+						_, _ = s.CreatePolystrataModelAcquire(nextReq)
+					}
 				}()
 			}
 			return

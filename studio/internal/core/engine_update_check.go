@@ -51,9 +51,10 @@ type EngineUpdatesStatus struct {
 }
 
 type remoteReleaseAsset struct {
-	Name  string `json:"name"`
-	URL   string `json:"url"`
-	Bytes int64  `json:"bytes,omitempty"`
+	Name   string `json:"name"`
+	URL    string `json:"url"`
+	Bytes  int64  `json:"bytes,omitempty"`
+	SHA256 string `json:"sha256,omitempty"`
 }
 
 type remoteEngineRelease struct {

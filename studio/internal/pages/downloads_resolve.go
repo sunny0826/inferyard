@@ -95,6 +95,59 @@ func (s *viewState) acquirePolystrataSetup(req core.PolystrataSetupRequest) {
 	})
 }
 
+func polystrataEngineRequestForBuild(rel core.EngineRelease, build core.EnginePlatformBuild) core.PolystrataSetupRequest {
+	req := core.PolystrataSetupRequest{
+		EngineOnly:     true,
+		DisplayVersion: strings.TrimSpace(rel.Version),
+	}
+	for _, art := range build.Artifacts {
+		switch art.Role {
+		case "source":
+			if req.Source == "" {
+				req.Source = strings.TrimSpace(art.URL)
+			}
+		case "engine":
+			if req.PrebuiltSource == "" {
+				req.PrebuiltSource = strings.TrimSpace(art.URL)
+				req.PrebuiltSHA256 = strings.TrimSpace(art.SHA256)
+			}
+		}
+	}
+	if strings.HasPrefix(build.Platform, "darwin/") {
+		req.Backend = "metal"
+	} else {
+		req.Backend = "cuda"
+	}
+	return req
+}
+
+func (s *viewState) acquirePolystrataEngine(rel core.EngineRelease, build core.EnginePlatformBuild) {
+	s.acquirePolystrataSetup(polystrataEngineRequestForBuild(rel, build))
+}
+
+func (s *viewState) acquirePolystrataModel(req core.PolystrataModelRequest) {
+	if s.simulate(previewPolystrataModel{req: req}) {
+		return
+	}
+	s.workDownload(func() (string, *core.ApiError) {
+		_, e := s.service.CreatePolystrataModelAcquire(req)
+		return l10n.TR("downloads.toast.queued"), e
+	})
+}
+
+func (s *viewState) acquirePolystrataModelEntry(entry core.CatalogEntry, modelSource string) {
+	req := core.PolystrataModelRequest{
+		CatalogID:   entry.ID,
+		Title:       modelCatalogTitle(entry),
+		Family:      entry.PolystrataFamily,
+		Model:       entry.PolystrataModel,
+		Context:     int(entry.RecommendedContext),
+		ModelSource: modelSource,
+		TotalBytes:  entry.Bytes,
+	}
+	s.acquirePolystrataModel(req)
+}
+
 func (s *viewState) triggerModelResolve(st *modelResolveState, source, tokenEnv string) {
 	if st.mailbox == nil {
 		st.mailbox = &modelResolveMailbox{}

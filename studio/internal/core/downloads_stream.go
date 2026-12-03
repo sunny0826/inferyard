@@ -282,6 +282,16 @@ func (s *Service) RetryDownload(taskID string) (DownloadTask, *ApiError) {
 		copied := *orig.polystrata
 		polystrataCopy = &copied
 	}
+	var polystrataModelCopy *PolystrataModelRequest
+	if orig.polystrataModel != nil {
+		copied := *orig.polystrataModel
+		polystrataModelCopy = &copied
+	}
+	var followUpCopy *PolystrataModelRequest
+	if orig.followUpModel != nil {
+		copied := *orig.followUpModel
+		followUpCopy = &copied
+	}
 	tokenEnv := orig.tokenEnv
 	prevOutName := orig.Task.OutName
 	prevOutDir := orig.Task.OutDir
@@ -294,6 +304,10 @@ func (s *Service) RetryDownload(taskID string) (DownloadTask, *ApiError) {
 		prevModelSource = strings.TrimSpace(polystrataCopy.ModelSource)
 	}
 	s.mu.Unlock()
+
+	if kind == "polystrata_model" && polystrataModelCopy != nil {
+		return s.CreatePolystrataModelAcquire(*polystrataModelCopy)
+	}
 
 	u := s.userSettings()
 	root, apiErr := s.downloadRoot(kind, u)
@@ -412,12 +426,13 @@ func (s *Service) RetryDownload(taskID string) (DownloadTask, *ApiError) {
 		task.LogPath = ptr(filepath.Join(outDir, ".inferyard-setup.log"))
 	}
 	entry := &downloadEntry{
-		Task:       task,
-		cancel:     cancel,
-		tokenEnv:   tokenEnv,
-		resume:     resume,
-		retryOf:    taskID,
+		Task:           task,
+		cancel:         cancel,
+		tokenEnv:       tokenEnv,
+		resume:         resume,
+		retryOf:        taskID,
 		polystrata:     polystrataCopy,
+		followUpModel:  followUpCopy,
 		dataDir:        prevDataDir,
 		replacedEngine: prevReplacedEngine,
 	}

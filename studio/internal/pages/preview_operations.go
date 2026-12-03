@@ -45,6 +45,8 @@ func (p *previewSession) dispatch(intent previewIntent) {
 		p.startDownload(op)
 	case previewPolystrataSetup:
 		p.startPolystrataSetup(op.req)
+	case previewPolystrataModel:
+		p.startPolystrataModel(op.req)
 	case previewCancelDownload:
 		p.cancelDownload(op.id)
 	case previewRetryDownload:
@@ -94,7 +96,16 @@ func (p *previewSession) retryDownload(id string) {
 					p.startPolystrataSetup(saved)
 					return
 				}
-				p.startPolystrataSetup(previewPolystrataRequestFromTask(task, p.state.defaultPolystrataSetupRequest()))
+				fallback := core.PolystrataSetupRequest{ModelSource: p.state.ensureDownloadsUI().polystrataModelSource}
+				p.startPolystrataSetup(previewPolystrataRequestFromTask(task, fallback))
+				return
+			}
+			if task.Kind == "polystrata_model" {
+				if saved, ok := p.polystrataModelReqs[task.TaskId]; ok {
+					p.startPolystrataModel(saved)
+					return
+				}
+				p.startPolystrataModel(previewPolystrataModelRequestFromTask(task, p.state.ensureDownloadsUI().modelSource))
 				return
 			}
 			op := previewDownload{kind: task.Kind, source: task.SourceUrl, name: task.OutName}
@@ -228,6 +239,8 @@ func (p *previewSession) activateScene() {
 		if task.State == "downloading" {
 			if task.TaskId == "preview-polystrata-model-live" {
 				p.tickPolystrataModelPreview(task.TaskId)
+			} else if task.Kind == "polystrata_model" {
+				p.tickPolystrataModel(task.TaskId, false, 1)
 			} else if task.Kind == "polystrata" {
 				p.tickPolystrataSetup(task.TaskId, false, 1)
 			} else {
