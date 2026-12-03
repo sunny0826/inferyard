@@ -266,6 +266,47 @@ func compactPaginationIconButton(c *ui.Context, icon func() *ui.SVG, label strin
 	)
 }
 
+func spinRefreshAngle(c *ui.Context, b ui.Element, active bool) float32 {
+	state := ui.Local(b, "refresh-icon-spin", func() spinIconState { return spinIconState{} })
+	now := c.Now()
+	if active {
+		if !state.spinning {
+			state.spinning = true
+			state.startedAt = now
+			state.angle = 0
+		}
+		state.stopAt = 0
+	} else if state.spinning && state.stopAt == 0 {
+		turns := math.Max(1, math.Ceil(state.angle/360))
+		state.stopAt = turns * 360
+	}
+	if !state.spinning {
+		return 0
+	}
+	if c.Preferences().ReduceMotion {
+		if !active {
+			state.spinning = false
+			state.angle = 0
+		}
+		return 0
+	}
+	elapsed := now.Sub(state.startedAt).Seconds()
+	deg := elapsed * 600
+	if elapsed < 0.64 && state.stopAt == 360 {
+		p := elapsed / 0.64
+		deg = float64(ui.EaseInOut(float32(p))) * 360
+	}
+	state.angle = deg
+	if state.stopAt > 0 && state.angle >= state.stopAt {
+		state.spinning = false
+		state.angle = 0
+		state.stopAt = 0
+		return 0
+	}
+	c.AnimationFrame()
+	return float32(math.Mod(state.angle, 360))
+}
+
 // refreshIconButton renders a tactile icon-only refresh button with spinning RefreshCw feedback,
 // accessible label, and hover tooltip.
 func refreshIconButton(c *ui.Context, label string, active bool) ui.Element {
@@ -281,44 +322,7 @@ func refreshIconButton(c *ui.Context, label string, active bool) ui.Element {
 		TextColor(t.Color.FgPrimary).
 		Label(label)
 	applyTactileButtonFace(b, face)
-	state := ui.Local(b, "refresh-icon-spin", func() spinIconState { return spinIconState{} })
-	now := c.Now()
-	if active {
-		if !state.spinning {
-			state.spinning = true
-			state.startedAt = now
-			state.angle = 0
-		}
-		state.stopAt = 0
-	} else if state.spinning && state.stopAt == 0 {
-		turns := math.Max(1, math.Ceil(state.angle/360))
-		state.stopAt = turns * 360
-	}
-	angle := float32(0)
-	if state.spinning {
-		if c.Preferences().ReduceMotion {
-			if !active {
-				state.spinning = false
-				state.angle = 0
-			}
-		} else {
-			elapsed := now.Sub(state.startedAt).Seconds()
-			deg := elapsed * 600
-			if elapsed < 0.64 && state.stopAt == 360 {
-				p := elapsed / 0.64
-				deg = float64(ui.EaseInOut(float32(p))) * 360
-			}
-			state.angle = deg
-			if state.stopAt > 0 && state.angle >= state.stopAt {
-				state.spinning = false
-				state.angle = 0
-				state.stopAt = 0
-			} else {
-				angle = float32(math.Mod(state.angle, 360))
-				c.AnimationFrame()
-			}
-		}
-	}
+	angle := spinRefreshAngle(c, b, active)
 	b.Children(func() {
 		icon := components.Icon(c, remixicon.RefreshCw).Size(15, 15).TextColor(t.Color.FgPrimary)
 		if angle != 0 {

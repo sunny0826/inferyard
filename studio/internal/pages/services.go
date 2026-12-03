@@ -372,7 +372,7 @@ func (s *viewState) renderIdleManagedCard(c *ui.Context) {
 		Action: func() {
 			ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 				if s.remoteView() {
-					if primaryActionButton(c, tr(c, "services.page.action.start_model"), false).
+					if leadingIconButton(c, components.ButtonPrimary, remixicon.Plus, tr(c, "services.page.action.start_model")).
 						Disabled(!s.activeNodeOnline() || s.busy).Clicked() {
 						s.openServiceParamsDrawerForNew()
 					}
