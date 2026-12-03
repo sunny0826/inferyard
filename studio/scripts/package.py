@@ -12,6 +12,7 @@ from pathlib import Path
 import release_common as common
 
 LICENSE_SOURCE = Path(__file__).resolve().parents[2] / "LICENSE"
+DOTS_LICENSE_SOURCE = Path(__file__).resolve().parents[1] / "internal" / "dots" / "LICENSE"
 RESOURCES_DIR = Path(__file__).resolve().parents[1] / "resources"
 ICON_PNG_SOURCE = RESOURCES_DIR / "icon.png"
 ICON_ICNS_SOURCE = RESOURCES_DIR / "icon.icns"
@@ -59,6 +60,8 @@ def assemble_distribution(directory: Path, version: str, target: str, binary: Pa
     executable = common.executable_name(target)
     if not LICENSE_SOURCE.is_file():
         raise ValueError("license_missing")
+    if not DOTS_LICENSE_SOURCE.is_file():
+        raise ValueError("dots_license_missing")
     directory.mkdir(parents=True)
     if target.startswith("darwin"):
         if not ICON_ICNS_SOURCE.is_file():
@@ -71,6 +74,7 @@ def assemble_distribution(directory: Path, version: str, target: str, binary: Pa
         shutil.copy2(binary, bundle / "MacOS" / executable)
         shutil.copy2(ICON_ICNS_SOURCE, bundle / "Resources" / "AppIcon.icns")
         shutil.copy2(LICENSE_SOURCE, bundle / "Resources" / "LICENSE")
+        shutil.copy2(DOTS_LICENSE_SOURCE, bundle / "Resources" / "THIRD_PARTY_NOTICES.txt")
         with (bundle / "Info.plist").open("wb") as output:
             plistlib.dump(dict(CFBundleExecutable=executable, CFBundleIdentifier="com.inferyard.studio",
                                CFBundleName="InferYard Studio", CFBundleDisplayName="InferYard Studio",
@@ -83,6 +87,7 @@ def assemble_distribution(directory: Path, version: str, target: str, binary: Pa
         return
     shutil.copy2(binary, directory / executable)
     shutil.copy2(LICENSE_SOURCE, directory / "LICENSE")
+    shutil.copy2(DOTS_LICENSE_SOURCE, directory / "THIRD_PARTY_NOTICES.txt")
     instructions = f"InferYard Studio {version} ({target})\n\n"
     if target.startswith("linux"):
         if not ICON_PNG_SOURCE.is_file():
@@ -155,6 +160,7 @@ SolidCompression=yes
 [Files]
 Source: "{inno_path(distribution / executable)}"; DestDir: "{{app}}"; Flags: ignoreversion
 Source: "{inno_path(distribution / "LICENSE")}"; DestDir: "{{app}}"; Flags: ignoreversion
+Source: "{inno_path(distribution / "THIRD_PARTY_NOTICES.txt")}"; DestDir: "{{app}}"; Flags: ignoreversion
 Source: "{inno_path(distribution / "README.txt")}"; DestDir: "{{app}}"; Flags: ignoreversion
 Source: "{inno_path(distribution / "icon.ico")}"; DestDir: "{{app}}"; Flags: ignoreversion
 

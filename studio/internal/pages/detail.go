@@ -264,11 +264,13 @@ func (s *viewState) inlineDetailCasesCard(c *ui.Context, d *core.RunTaskDetail) 
 			Gap(tok.Density.CardGap).Transition(sizeHeightTransition(c)).Children(func() {
 			if d.Progress == nil {
 				ui.Row(c.Key("inline-detail-waiting-" + d.Task.TaskId)).FillWidth().Wrap().AlignItems(ui.Center).Gap(tok.Density.Row).Children(func() {
-					if isRunning {
-						dotLoader(c, dots.PatternPulse, 14, tok.Color.Active.Solid, "")
-					} else {
-						ambientLifecycleDot(c, tok.Color.Active, false)
-					}
+					ui.Box(c).Size(14, 14).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+						if isRunning {
+							dotLoader(c, dots.PatternPulse, 14, tok.Color.Active.Solid, "")
+						} else {
+							ambientLifecycleDot(c, tok.Color.Active, false)
+						}
+					})
 					ui.Text(c, tr(c, "detail.waiting_progress")).FontSize(tok.Type.Caption).TextColor(tok.Color.FgSecondary)
 				})
 				return
@@ -311,11 +313,13 @@ func (s *viewState) detailProgress(c *ui.Context, d *core.RunTaskDetail) {
 	isRunning := !terminal(d.Task.State) && d.Task.State != "cancelling"
 	if p == nil {
 		ui.Row(c.Key("detail-waiting-elapsed-" + d.Task.TaskId)).FillWidth().Wrap().AlignItems(ui.Center).Gap(tok.Density.Row).Children(func() {
-			if isRunning {
-				dotLoader(c, dots.PatternPulse, 14, tok.Color.Active.Solid, "")
-			} else {
-				ambientLifecycleDot(c, tok.Color.Active, false)
-			}
+			ui.Box(c).Size(14, 14).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+				if isRunning {
+					dotLoader(c, dots.PatternPulse, 14, tok.Color.Active.Solid, "")
+				} else {
+					ambientLifecycleDot(c, tok.Color.Active, false)
+				}
+			})
 			ui.Text(c, tr(c, "detail.waiting_progress")).FontSize(tok.Type.Caption).TextColor(tok.Color.FgSecondary)
 		})
 		progressBar(c, -1, tr(c, "detail.progress_bar_label")).Height(10)

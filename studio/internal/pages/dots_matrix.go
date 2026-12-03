@@ -232,7 +232,15 @@ func dotMatrix(c *ui.Context, opts dotMatrixOptions) ui.Element {
 		if label == "" {
 			label = dotDefaultLabel(c, scene.Outcome)
 		}
-		el.Label(label)
+		if scene.Outcome != dots.OutcomeNone {
+			el.Role(ui.RoleStatus).Label(label)
+		} else {
+			progressVal := -1.0
+			if scene.InputSteps > 1 {
+				progressVal = input
+			}
+			el.Role(ui.RoleProgress).Range(0, 1, progressVal).Label(label)
+		}
 	}
 
 	st := ui.Local(el, "dots-state", func() dotMatrixState { return dotMatrixState{} })

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/dots"
 )
 
@@ -40,6 +41,9 @@ func TestDotMatrixSizingAccessibilityAndReduceMotion(t *testing.T) {
 	}
 	if barBounds.W <= barBounds.H*2 || barBounds.H < 15 || barBounds.H > 17 {
 		t.Fatalf("unexpected bar dotMatrix bounds: %+v", barBounds)
+	}
+	if _, ok := tt.AccessByRole(ui.RoleProgress, "Loading test"); !ok {
+		t.Fatal("expected labeled dotMatrix loader to expose RoleProgress")
 	}
 }
 
@@ -93,5 +97,37 @@ func TestDotMatrixStateMorphAndAllShapesRenderCleanly(t *testing.T) {
 	pattern = dots.PatternCross
 	color = ui.Hex("#dc2626")
 	tt.Frame()
+	if _, ok := tt.AccessByRole(ui.RoleStatus, "Status indicator"); !ok {
+		t.Fatal("expected outcome dotMatrix (cross) to expose RoleStatus")
+	}
 	tt.Advance(1000 * time.Millisecond)
+}
+
+func TestUsageConnectivitySectionExposesStatusLiveRegion(t *testing.T) {
+	s := testState()
+	s.serviceUsage = serviceUsageDrawerState{
+		open:    true,
+		baseURL: "http://127.0.0.1:8080/v1",
+		testing: true,
+		testSeq: 1,
+	}
+	tt := ui.NewTester(func(c *ui.Context) {
+		s.usageConnectivitySection(c)
+	}, 520, 220)
+	tt.Frame()
+
+	s.serviceUsage.testing = false
+	s.serviceUsage.testResult = &core.ServiceTestResult{OK: true, StatusCode: 200, LatencyMs: 42, Reply: "pong"}
+	tt.Frame()
+
+	foundStatus := false
+	for _, acc := range tt.AccessAll() {
+		if acc.Role == ui.RoleStatus && acc.Name != "" {
+			foundStatus = true
+			break
+		}
+	}
+	if !foundStatus {
+		t.Fatal("expected connectivity probe result to expose RoleStatus live region")
+	}
 }

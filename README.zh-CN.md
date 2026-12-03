@@ -95,7 +95,8 @@
 - [KVMem / NInfer](https://github.com/kvmem/kvmem)
 - [LM Studio](https://lmstudio.ai)
 - [MyGo](https://github.com/egoist/mygo) / [onevra](https://github.com/oneo-me/onevra)
+- [Dots Engine](https://dotsengine.dev)
 
 ## 许可证
 
-[MIT](LICENSE)
+[MIT](LICENSE) — 其中 `studio/internal/dots` 移植自 [Dots Engine](https://dotsengine.dev/license)，适用 [MIT + Commons Clause](studio/internal/dots/LICENSE) 条款。

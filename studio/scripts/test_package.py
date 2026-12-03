@@ -56,6 +56,9 @@ class SingleTargetPackageTests(unittest.TestCase):
             self.assertTrue(
                 (staging / "InferYard Studio.app/Contents/Resources/LICENSE").is_file()
             )
+            self.assertTrue(
+                (staging / "InferYard Studio.app/Contents/Resources/THIRD_PARTY_NOTICES.txt").is_file()
+            )
             Path(command[-1]).write_bytes(b"test-dmg")
         elif command[0].endswith("ISCC.exe"):
             archive = out / common.archive_name(common.studio_version(), target)
@@ -111,6 +114,9 @@ class SingleTargetPackageTests(unittest.TestCase):
             )
             self.assertTrue(
                 (dist / "InferYard Studio.app/Contents/Resources/LICENSE").is_file()
+            )
+            self.assertTrue(
+                (dist / "InferYard Studio.app/Contents/Resources/THIRD_PARTY_NOTICES.txt").is_file()
             )
             import plistlib
             plist = plistlib.loads(
@@ -176,6 +182,7 @@ class SingleTargetPackageTests(unittest.TestCase):
             output_dir = str(out.resolve()).replace("/", "\\")
             distribution = out / common.distribution_name(common.studio_version(), "windows-amd64")
             self.assertTrue((distribution / "icon.ico").is_file())
+            self.assertTrue((distribution / "THIRD_PARTY_NOTICES.txt").is_file())
             license_path = str((distribution / "LICENSE").resolve()).replace("/", "\\")
             icon_path = str((distribution / "icon.ico").resolve()).replace("/", "\\")
             self.assertIn(f"OutputDir={output_dir}", script)
@@ -189,6 +196,7 @@ class SingleTargetPackageTests(unittest.TestCase):
             _, out, _ = self.make_build(directory, "linux-amd64")
             name = common.distribution_name(common.studio_version(), "linux-amd64")
             self.assertTrue((out / name / "icon.png").is_file())
+            self.assertTrue((out / name / "THIRD_PARTY_NOTICES.txt").is_file())
 
     def test_rejects_non_release_dirty_or_mismatched_build(self) -> None:
         for info in [dict(tags="ui_debug"), dict(modified="true"), dict(revision=OTHER_SHA)]:

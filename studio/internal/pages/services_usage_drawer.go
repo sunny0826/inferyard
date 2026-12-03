@@ -178,7 +178,7 @@ func (s *viewState) usageConnectivitySection(c *ui.Context) {
 				Background(scale.SubtleBg).Border(1, scale.Border).Children(func() {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 					dotStatusMorph(c, fmt.Sprintf("service-usage-probe-dots-%d", st.testSeq), pat, 18, scale.Fg, "")
-					txt := ui.Text(c, headline).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(scale.Fg).Grow(1)
+					txt := ui.Text(c.Key("service-usage-probe-status"), headline).Role(ui.RoleStatus).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(scale.Fg).Grow(1)
 					if bold {
 						txt.Bold()
 					}

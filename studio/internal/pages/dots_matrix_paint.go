@@ -91,7 +91,7 @@ func paintDotMatrix(p *ui.Painter, r ui.Rect, cfg dotPaintConfig) {
 		side := baseSide * float32(grow)
 		turn := float32(0)
 		if tr.Angle != nil {
-			turn = float32(dots.ValueAt(tr, dots.ChannelAngle, dot, prog, cfg.input) * math.Pi * 2)
+			turn = float32(dots.ValueAt(tr, dots.ChannelAngle, dot, prog, cfg.input) * 360)
 		}
 
 		dotCol := cfg.color

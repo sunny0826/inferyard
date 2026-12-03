@@ -290,11 +290,13 @@ func (w *viewState) runViewWithBar(c *ui.Context, embedBar bool) {
 		}
 		applyMaterial(c, ui.Row(c.Key("run-elapsed-"+task.TaskId)).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
 			Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
-			if task.State != "cancelling" && !task.AwaitingService {
-				dotLoader(c, dots.PatternEqualizer, 14, t.Color.Active.Solid, "")
-			} else {
-				ambientLifecycleDot(c, t.Color.Active, false)
-			}
+			ui.Box(c).Size(14, 14).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+				if task.State != "cancelling" && !task.AwaitingService {
+					dotLoader(c, dots.PatternEqualizer, 14, t.Color.Active.Solid, "")
+				} else {
+					ambientLifecycleDot(c, t.Color.Active, false)
+				}
+			})
 			ui.Text(c, label).FontFeatures("tnum")
 			if elapsed != "" {
 				elapsedMinW := elapsedPillMinWidth(c) + tabularSampleWidth(c, "· ", t.Type.Caption, 400)
