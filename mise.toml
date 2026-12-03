@@ -40,7 +40,7 @@ run = "go test . ./internal/... -count=1"
 description = "Run Studio UI debug preview Go tests (macOS)"
 dir = "studio"
 env = { GOTOOLCHAIN = "go1.27.3", GOPROXY = "https://goproxy.cn,direct", CGO_ENABLED = "0" }
-run = "go test -tags ui_debug . ./internal/pages -count=1"
+run = "go test -tags ui_debug . ./internal/pages -count=1 -timeout 20m"
 
 [tasks."test:studio:e2e"]
 description = "Run Studio Go e2e tests (ensures CLI environment is synced first)"

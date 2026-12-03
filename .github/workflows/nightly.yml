@@ -91,7 +91,7 @@ jobs:
     needs: gate
     if: needs.gate.outputs.should_run == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 25
     env:
       CGO_ENABLED: "0"
       MISE_DISABLE_TOOLS: uv
@@ -113,7 +113,7 @@ jobs:
         working-directory: studio
         run: |
           mise exec -- go test . ./internal/... -count=1
-          mise exec -- go test -tags ui_debug . ./internal/pages -count=1
+          mise exec -- go test -tags ui_debug . ./internal/pages -count=1 -timeout 20m
           mise exec -- go test -tags ui_debug,release . -count=1
           mise exec -- python -m unittest discover -s scripts -p 'test_*.py'
           mise exec -- python -m unittest discover -s ../tools -p 'test_*.py'
@@ -231,7 +231,7 @@ jobs:
     needs: gate
     if: needs.gate.outputs.should_run == 'true'
     runs-on: macos-15
-    timeout-minutes: 50
+    timeout-minutes: 60
     env:
       CGO_ENABLED: "0"
       GOPROXY: "https://proxy.golang.org,direct"
@@ -282,7 +282,7 @@ jobs:
         working-directory: studio
         run: |
           mise exec -- go test . ./internal/... -count=1
-          mise exec -- go test -tags ui_debug . ./internal/pages -count=1
+          mise exec -- go test -tags ui_debug . ./internal/pages -count=1 -timeout 20m
           mise exec -- go test -tags ui_debug,release . -count=1
           mise exec -- python -m unittest discover -s scripts -p 'test_*.py'
           mise exec -- python -m unittest discover -s ../tools -p 'test_*.py'

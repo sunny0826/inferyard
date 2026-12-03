@@ -3,26 +3,58 @@ import XCTest
 @MainActor
 extension PreviewUITests {
     func selectScene(_ label: String) {
-        if currentScene == label {
+        let trigger = app.popUpButtons["模拟场景"]
+        if currentScene == label && trigger.exists && String(describing: trigger.value ?? "") == label {
             click("重置场景")
             return
         }
-        app.popUpButtons["模拟场景"].click()
         let list = app.scrollViews["模拟场景列表"]
-        expectExists(list, timeout: 5)
-        let option = list.staticTexts[label].firstMatch
-        for _ in 0..<16 {
-            let viewport = list.frame
-            let frame = option.frame
-            if !frame.isEmpty && viewport.contains(frame) {
-                option.click()
-                wait("scene selector closes", timeout: 3) { !list.exists }
-                currentScene = label
-                return
+        for attempt in 0..<3 {
+            if !list.exists {
+                trigger.click()
             }
-            list.scroll(byDeltaX: 0, deltaY: frame.midY < viewport.midY ? viewport.height / 2 : -viewport.height / 2)
+            expectExists(list, timeout: 5)
+            // Wait for the menu's 360ms bounce entrance to settle before measuring option frames.
+            RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+            let option = list.staticTexts[label].firstMatch
+            var clicked = false
+            for _ in 0..<16 {
+                let viewport = list.frame.insetBy(dx: 0, dy: 4)
+                let frame = option.frame
+                if !frame.isEmpty && viewport.contains(frame) {
+                    // Move the pointer inside the list first so crossing a half-clipped edge item
+                    // finishes MyGo SelectBase's hover ScrollIntoView before clicking the target row.
+                    option.hover()
+                    RunLoop.current.run(until: Date().addingTimeInterval(0.08))
+                    let settledViewport = list.frame.insetBy(dx: 0, dy: 4)
+                    let settledFrame = option.frame
+                    if !settledFrame.isEmpty && settledViewport.contains(settledFrame) {
+                        option.click()
+                        wait("scene selector closes", timeout: 3) { !list.exists }
+                        clicked = true
+                        break
+                    }
+                }
+                let refViewport = list.frame
+                let refFrame = option.frame
+                list.scroll(byDeltaX: 0, deltaY: refFrame.midY < refViewport.midY ? refViewport.height / 2 : -refViewport.height / 2)
+            }
+            if clicked {
+                let deadline = ProcessInfo.processInfo.systemUptime + 2
+                while ProcessInfo.processInfo.systemUptime < deadline {
+                    if (app.dialogs.firstMatch.exists && !trigger.exists)
+                        || (trigger.exists && String(describing: trigger.value ?? "") == label) {
+                        currentScene = label
+                        return
+                    }
+                    RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+                }
+            }
+            if attempt == 2 {
+                let currentVal = trigger.exists ? String(describing: trigger.value) : "<modal-obscured>"
+                XCTFail("Scene option could not be selected: \(label), current: \(currentVal), option: \(option.frame), list: \(list.frame)")
+            }
         }
-        XCTFail("Scene option could not be scrolled into view: \(label), option: \(option.frame), list: \(list.frame)")
     }
 
     private var contentScrollView: XCUIElement {

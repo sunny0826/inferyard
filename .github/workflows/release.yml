@@ -146,7 +146,7 @@ jobs:
     name: Studio (${{ matrix.target }})
     needs: metadata
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     permissions:
       contents: read
     env:
@@ -188,7 +188,7 @@ jobs:
         run: |
           if [ "$TARGET" != "windows-amd64" ]; then
             mise exec -- go test . ./internal/... -count=1
-            mise exec -- go test -tags ui_debug . ./internal/pages -count=1
+            mise exec -- go test -tags ui_debug . ./internal/pages -count=1 -timeout 20m
           fi
           mise exec -- go test -tags ui_debug,release . -count=1
           mise exec -- python -m unittest discover -s scripts -p 'test_*.py'
