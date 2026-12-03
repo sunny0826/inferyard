@@ -291,7 +291,24 @@ func TestPreviewSceneCoverageRegistry(t *testing.T) {
 			if err != nil {
 				t.Fatalf("read %s: %v", owner.file, err)
 			}
-			swiftRaw = string(raw)
+			var combined strings.Builder
+			combined.Write(raw)
+			extras, err := filepath.Glob(filepath.Join(filepath.Dir(owner.file), "PreviewUI*.swift"))
+			if err != nil {
+				t.Fatalf("glob %s: %v", filepath.Dir(owner.file), err)
+			}
+			for _, extra := range extras {
+				if filepath.Clean(extra) == filepath.Clean(owner.file) {
+					continue
+				}
+				extraRaw, err := os.ReadFile(extra)
+				if err != nil {
+					t.Fatalf("read %s: %v", extra, err)
+				}
+				combined.WriteByte('\n')
+				combined.Write(extraRaw)
+			}
+			swiftRaw = combined.String()
 		}
 		if !strings.Contains(swiftRaw, "func "+owner.symbol+"(") {
 			t.Fatalf("scene %q Swift workflow %q missing in %s", scene.labelKey, owner.symbol, owner.file)
