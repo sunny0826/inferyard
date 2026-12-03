@@ -328,6 +328,8 @@ final class PreviewUITests: XCTestCase {
         expectText("2 个受管服务运行中 · 已占内存 8.5 GiB · 可用内存 25.7 GiB")
         expectExists(app.buttons["Preview-Model-Q4.gguf"], timeout: 5)
         expectExists(app.buttons["Preview-Small.gguf"], timeout: 5)
+        expectExists(app.buttons["复制接口地址 · 局域网 0.0.0.0:8080"], timeout: 5)
+        expectExists(app.buttons["复制接口地址 · 127.0.0.1:48858"], timeout: 5)
         expectText("已接管后台进程")
         expectText("端口 8080 · 32K")
         expectText("PID 51802 · http://127.0.0.1:11434")
