@@ -130,26 +130,25 @@ func (s *viewState) activeDownloads() []core.RemoteDownloadTask {
 }
 
 func (s *viewState) renderActiveDownloadsCard(c *ui.Context) {
+	downloads := s.activeDownloads()
 	if s.remoteView() {
 		node := s.activeNode()
-		if downloads := s.activeDownloads(); len(downloads) > 0 {
+		collapseReveal(c, "active-downloads-card-"+node.Record.NodeID, len(downloads) > 0, 0, func() {
 			s.renderRemoteDownloadsCard(c, node, downloads)
-		}
-		return
-	}
-	downloads := s.activeDownloads()
-	if len(downloads) == 0 {
-		return
-	}
-	t := tokens(c)
-	applyMaterial(c, ui.Column(c.Key("library-downloads-card")).FillWidth().Gap(4).Padding(10, 14), materialCard).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight).Padding(0, 0, 4, 0).Children(func() {
-			ui.Text(c, tr(c, "downloads.section.tasks")).Bold().FontSize(t.Type.Section).TextColor(t.Color.FgPrimary).SingleLine()
-			inlineBadge(c, strconv.Itoa(len(downloads)), stateNeutral, badgeOptions{Style: badgeSoft, Size: sizeSM})
 		})
-		ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
-		ui.Column(c).FillWidth().Children(func() {
-			s.downloadsView(c)
+		return
+	}
+	collapseReveal(c, "active-downloads-card-local", len(downloads) > 0, 0, func() {
+		t := tokens(c)
+		applyMaterial(c, ui.Column(c.Key("library-downloads-card")).FillWidth().Gap(4).Padding(10, 14), materialCard).Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight).Padding(0, 0, 4, 0).Children(func() {
+				ui.Text(c, tr(c, "downloads.section.tasks")).Bold().FontSize(t.Type.Section).TextColor(t.Color.FgPrimary).SingleLine()
+				inlineBadge(c, strconv.Itoa(len(downloads)), stateNeutral, badgeOptions{Style: badgeSoft, Size: sizeSM})
+			})
+			ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
+			ui.Column(c).FillWidth().Children(func() {
+				s.downloadsView(c)
+			})
 		})
 	})
 }

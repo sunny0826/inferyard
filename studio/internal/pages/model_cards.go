@@ -234,7 +234,7 @@ func (s *viewState) installedModelCard(c *ui.Context, m core.ModelAsset, pending
 		// Slot 1: fixed-height header
 		ui.Row(c).FillWidth().MinHeight(46).AlignItems(ui.Start).Gap(t.Density.Row).Children(func() {
 			modelIconBox(c, titleText+" "+s.modelIconHint(m.Name), 40, iconR)
-			ui.Column(c).Grow(1).MinWidth(0).Gap(t.Density.Tight).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(0).Gap(t.Density.Tight).Transition(sizeHeightTransition(c)).Children(func() {
 				titleEl := ui.Text(c, titleText).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine().TruncateMiddle()
 				studioTooltipIfTruncated(c, titleEl, titleText, titleText, t.Type.Body, true)
 				ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
@@ -264,7 +264,9 @@ func (s *viewState) installedModelCard(c *ui.Context, m core.ModelAsset, pending
 		ui.Row(c).FillWidth().Height(24).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 			s.renderModelEvidenceInline(c, m)
 		})
-		s.renderModelStandaloneSubrow(c, m)
+		collapseReveal(c, "installed-model-standalone-subrow-"+m.Name, s.hasModelStandaloneSubrow(m), 0, func() {
+			s.renderModelStandaloneSubrow(c, m)
+		})
 
 		ui.Spacer(c)
 

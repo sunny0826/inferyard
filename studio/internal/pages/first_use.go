@@ -151,9 +151,9 @@ func (s *viewState) taskAssetsView(c *ui.Context) {
 			}
 		})
 	})
-	if hasStarter && s.activeDownloadCount() == 0 {
+	collapseReveal(c, "dashboard-starter-panel", hasStarter && s.activeDownloadCount() == 0, 0, func() {
 		s.renderStarterRecommendationPanel(c, "dashboard")
-	}
+	})
 }
 
 func (s *viewState) activeDownloadCount() int {
@@ -200,20 +200,19 @@ func (s *viewState) downloadResolved(failed core.DownloadTask, failedIndex int) 
 }
 
 func (s *viewState) downloadTaskGuide(c *ui.Context) {
-	if !s.preparingTask() || s.environmentMissing() {
-		return
+	status := ""
+	if s.preparingTask() && !s.environmentMissing() {
+		status = s.downloadGuideStatus()
 	}
-	status := s.downloadGuideStatus()
-	if status == "" {
-		return
-	}
-	t := tokens(c)
-	applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.CardGap).
-		Padding(t.Density.Stack, t.Card.Padding), materialCard).
-		Children(func() {
-			ui.Text(c, status).Grow(1).MinWidth(0).TextColor(t.Color.FgSecondary)
-			outlineIconButton(c, remixicon.ArrowLeft, tr(c, "onboarding.guide.back_dashboard")).Shrink(0).OnClick(func() { s.openBenchmarksFlow() })
-		})
+	collapseReveal(c, "download-task-guide", status != "", 0, func() {
+		t := tokens(c)
+		applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.CardGap).
+			Padding(t.Density.Stack, t.Card.Padding), materialCard).
+			Children(func() {
+				ui.Text(c, status).Grow(1).MinWidth(0).TextColor(t.Color.FgSecondary)
+				outlineIconButton(c, remixicon.ArrowLeft, tr(c, "onboarding.guide.back_dashboard")).Shrink(0).OnClick(func() { s.openBenchmarksFlow() })
+			})
+	})
 }
 
 func (s *viewState) downloadGuideStatus() string {

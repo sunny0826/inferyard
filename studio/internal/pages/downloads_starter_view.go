@@ -16,14 +16,18 @@ func (s *viewState) downloadsStarterCard(c *ui.Context) {
 
 func (s *viewState) downloadsStarterCardInContext(c *ui.Context, contextMode string) {
 	rec := s.starterRecommendation()
-	if !s.hasStarterContent(rec) {
-		return
-	}
-	if !s.starterPanelExpanded() {
-		s.downloadsCompactStarterBar(c, rec)
-		return
-	}
-	s.renderStarterRecommendationPanel(c, contextMode)
+	collapseReveal(c, "downloads-starter-host", s.hasStarterContent(rec), 0, func() {
+		expanded := s.starterPanelExpanded()
+		ui.Column(c.Key("downloads-starter-surface")).FillWidth().MinWidth(0).
+			Transition(sizeHeightTransition(c)).Children(func() {
+			collapseReveal(c, "downloads-starter-compact-reveal", !expanded, 0, func() {
+				s.downloadsCompactStarterBar(c, rec)
+			})
+			collapseReveal(c, "downloads-starter-expanded-reveal", expanded, 0, func() {
+				s.renderStarterRecommendationPanel(c, contextMode)
+			})
+		})
+	})
 }
 
 func (s *viewState) downloadsCompactStarterBar(c *ui.Context, rec core.StarterRecommendation) {
@@ -55,7 +59,7 @@ func (s *viewState) downloadsCompactStarterBar(c *ui.Context, rec core.StarterRe
 					meta = append(meta, trf(c, "downloads.starter.options_total", "count", len(opts)))
 				}
 				if len(meta) > 0 {
-					ui.Text(c, joinParts(meta)).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+					ui.Text(c, joinParts(meta)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
 				}
 			}
 		})
@@ -71,12 +75,31 @@ func (s *viewState) renderStarterRecommendationPanel(c *ui.Context, contextMode 
 	t := tokens(c)
 
 	if s.device.Refreshing && !rec.FromSnapshot {
-		applyMaterial(c, ui.Column(c.Key("downloads-starter-card")).FillWidth().Gap(t.Density.Row).Padding(t.Card.Padding), materialCard).Children(func() {
+		applyMaterial(c, ui.Column(c.Key("downloads-starter-card")).FillWidth().MinHeight(340).Gap(t.Density.CardGap).Padding(t.Card.Padding).Transition(sizeHeightTransition(c)), materialCard).Children(func() {
 			ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
 				heading(c, tr(c, "downloads.starter.heading"), 3)
 				badge(c, tr(c, "downloads.starter.badge.detecting"), stateActive, badgeOptions{Style: badgeSoft, Size: sizeSM})
 			})
 			ui.Text(c, tr(c, "downloads.starter.detecting_desc")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+			applyMaterial(c, ui.Column(c).FillWidth().Padding(t.Density.Inset, t.Density.Stack), materialSunken).Children(func() {
+				components.Skeleton(c, components.SkeletonOptions{Lines: 1, Label: tr(c, "downloads.starter.detecting_desc")})
+			})
+			cols := 2
+			if w, _ := c.Size(); w > 0 && w < 680 {
+				cols = 1
+			}
+			ui.Grid(c.Key("starter-detecting-skeleton-grid")).FillWidth().Columns(cols).Gap(t.Density.Row).Children(func() {
+				for range cols {
+					applyMaterial(c, ui.Column(c).MinWidth(0).MinHeight(148).Gap(t.Density.Row).Padding(t.Density.Stack), materialSunken).
+						Radius(t.Radius.Floating).Children(func() {
+						components.Skeleton(c, components.SkeletonOptions{Lines: 3, Label: tr(c, "downloads.starter.badge.detecting")})
+					})
+				}
+			})
+			ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
+			ui.Row(c).FillWidth().MinHeight(t.Control.MD).AlignItems(ui.Center).Children(func() {
+				components.Skeleton(c, components.SkeletonOptions{Lines: 1, Label: tr(c, "downloads.starter.badge.detecting")})
+			})
 		})
 		return
 	}
@@ -92,7 +115,7 @@ func (s *viewState) renderStarterRecommendationPanel(c *ui.Context, contextMode 
 	hwSummary := s.starterHardwareSummary(rec)
 	showCollapse := contextMode == "downloads" && s.starterDefaultCollapsed()
 
-	applyMaterial(c, ui.Column(c.Key("downloads-starter-card")).FillWidth().Gap(t.Density.CardGap).Padding(t.Card.Padding), materialCard).Children(func() {
+	applyMaterial(c, ui.Column(c.Key("downloads-starter-card")).FillWidth().Gap(t.Density.CardGap).Padding(t.Card.Padding).Transition(sizeHeightTransition(c)), materialCard).Children(func() {
 		if rec.Status == "blocked" && len(opts) == 0 {
 			ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 				ui.Column(c).Grow(1).MinWidth(0).Gap(t.Density.Hairline).Children(func() {
@@ -185,7 +208,7 @@ func (s *viewState) renderStarterRecommendationPanel(c *ui.Context, contextMode 
 		s.renderStarterRecommendedArgsStrip(c, "starter-recommended-args", chosen)
 
 		// Inline macOS Xcode CLT notice when PolyStrata is selected
-		if chosen.Engine == "polystrata" && slices.Contains(rec.Notes, "xcode_clt_missing") {
+		collapseReveal(c, "starter-xcode-clt-reveal", chosen.Engine == "polystrata" && slices.Contains(rec.Notes, "xcode_clt_missing"), 0, func() {
 			applyMaterial(c, ui.Row(c.Key("starter-xcode-clt-hint")).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Padding(t.Density.Inset), materialInset).Children(func() {
 				badge(c, tr(c, "downloads.starter.xcode_badge"), stateWarning, badgeOptions{Style: badgeSoft, Size: sizeSM})
 				ui.Text(c, tr(c, "downloads.starter.xcode_desc")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
@@ -194,17 +217,18 @@ func (s *viewState) renderStarterRecommendationPanel(c *ui.Context, contextMode 
 					s.copyDownloadText(c, tr(c, "downloads.copy_subject.install_cmd"), "xcode-select --install")
 				})
 			})
-		}
+		})
 
 		// Other hardware/environment notes
-		if notes := starterCardNotes(rec.Notes, chosen.Engine == "polystrata"); len(notes) > 0 {
+		notes := starterCardNotes(rec.Notes, chosen.Engine == "polystrata")
+		collapseReveal(c, "starter-notes-reveal", len(notes) > 0, 0, func() {
 			ui.Text(c, trf(c, "downloads.starter.notes_line", "notes", strings.Join(notes, tr(c, "downloads.punctuation.semicolon")))).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-		}
+		})
 
 		// Unified bottom bar: model source selector + primary CTA
 		ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
 		ui.Row(c.Key("starter-action-bar")).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-			ui.Row(c.Key("starter-model-source-row")).Grow(1).MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+			ui.Row(c.Key("starter-model-source-row")).Grow(1).MinWidth(0).MinHeight(t.Control.MD).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 				ui.Text(c, tr(c, "downloads.starter.model_source")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 				if chosen.Engine == "polystrata" {
 					ui.Box(c.Key("starter-source-polystrata")).Children(func() {

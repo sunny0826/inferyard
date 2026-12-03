@@ -119,7 +119,7 @@ func (s *viewState) engineDrawerConfigSection(
 ) {
 	t := tokens(c)
 	ui.Column(c).FillWidth().Gap(t.Density.Row).Children(func() {
-		if showStableToggle {
+		collapseReveal(c, "engine-drawer-stable-"+family.ID, showStableToggle, 0, func() {
 			prev := st.drawerStableOnly
 			components.Checkbox(c, &st.drawerStableOnly, tr(c, "downloads.engine_drawer.stable_only"))
 			if st.drawerStableOnly != prev {
@@ -130,8 +130,8 @@ func (s *viewState) engineDrawerConfigSection(
 					st.selectedBuild[family.ID] = ""
 				}
 			}
-		}
-		if len(releases) > 1 {
+		})
+		collapseReveal(c, "engine-drawer-ver-field-"+family.ID, len(releases) > 1, 0, func() {
 			verLabel := tr(c, "downloads.engine_drawer.select_version")
 			ui.Field(c, verLabel, func() {
 				ui.Box(c.Key("downloads-drawer-ver-" + family.ID)).FillWidth().Children(func() {
@@ -157,8 +157,8 @@ func (s *viewState) engineDrawerConfigSection(
 					}
 				})
 			})
-		}
-		if len(platforms) > 1 {
+		})
+		collapseReveal(c, "engine-drawer-plat-field-"+family.ID, len(platforms) > 1, 0, func() {
 			platFieldLabel := tr(c, "downloads.engine_drawer.select_platform")
 			ui.Field(c, platFieldLabel, func() {
 				ui.Box(c.Key("downloads-drawer-plat-" + family.ID)).FillWidth().Children(func() {
@@ -183,8 +183,8 @@ func (s *viewState) engineDrawerConfigSection(
 					}
 				})
 			})
-		}
-		if len(builds) > 1 {
+		})
+		collapseReveal(c, "engine-drawer-variant-ctrl-"+family.ID, len(builds) > 1, 0, func() {
 			opts := make([]components.NativeSelectOption[string], 0, len(builds))
 			for _, candidate := range builds {
 				label := candidate.Variant
@@ -200,25 +200,26 @@ func (s *viewState) engineDrawerConfigSection(
 			if chosenBuild != build.ID {
 				st.selectedBuild[family.ID] = chosenBuild
 			}
-		}
+		})
 
 		keyValueRow(c, tr(c, "downloads.engine_drawer.field.channel"), core.ChannelLabel(rel.Channel), false)
 		keyValueRow(c, tr(c, "downloads.engine_drawer.field.distribution"), core.DistributionLabel(rel.Distribution), false)
 		keyValueRow(c, tr(c, "downloads.engine_drawer.field.platform"), core.PlatformLabel(build.Platform), false)
-		if build.Variant != "" {
+		collapseReveal(c, "engine-drawer-kv-variant-"+family.ID, build.Variant != "", 0, func() {
 			keyValueRow(c, tr(c, "downloads.engine_drawer.field.variant"), build.Variant, false)
-		}
+		})
 		keyValueRow(c, tr(c, "downloads.engine_drawer.field.acquire_mode"), core.AcquireModeLabel(build.AcquireMode), false)
-		if total := build.TotalBytes(); total > 0 {
+		total := build.TotalBytes()
+		collapseReveal(c, "engine-drawer-kv-size-"+family.ID, total > 0, 0, func() {
 			keyValueRow(c, tr(c, "downloads.engine_drawer.field.total_size"), catalogHumanSize(total), true)
-		}
-		if build.Platform != "any" && build.Platform != hostPlatform {
+		})
+		collapseReveal(c, "engine-drawer-platform-mismatch-"+family.ID, build.Platform != "any" && build.Platform != hostPlatform, 0, func() {
 			noticeBanner(c, noticeBannerOptions{
 				Kind:    stateWarning,
 				Size:    bannerCompact,
 				Message: trf(c, "downloads.engine_drawer.platform_mismatch", "platform", core.PlatformLabel(hostPlatform)),
 			})
-		}
+		})
 	})
 }
 
@@ -317,51 +318,79 @@ func (s *viewState) engineDrawerFooter(
 			})
 			releaseInstalled := s.isCatalogEngineBuildInstalled(family.ID, rel, build, hostPlatform)
 			ui.Box(c).Grow(1)
+			hasCTA := false
+			ctaVariant := components.ButtonPrimary
+			ctaLabel := ""
+			ctaAriaLabel := ""
+			ctaDisabled := false
+			var ctaOnClick func()
+			installAria := trf(c, "downloads.engine_drawer.install_version_label", "id", family.ID)
 			switch {
 			case build.AcquireMode == core.EngineAcquireManagedSetup && (build.Platform == hostPlatform || build.Platform == "any"):
-				ctaLabel := tr(c, "downloads.engine_drawer.install_polystrata")
+				hasCTA = true
+				ctaText := tr(c, "downloads.engine_drawer.install_polystrata")
 				if s.isEngineFamilyInstalled("polystrata") {
-					ctaLabel = tr(c, "downloads.engine_drawer.install_selected_model")
+					ctaText = tr(c, "downloads.engine_drawer.install_selected_model")
 				}
 				if s.downloadActive("polystrata") {
-					primaryButton(c, tr(c, "downloads.action.installing")).Label(trf(c, "downloads.engine_drawer.install_version_label", "id", family.ID)).Disabled(true)
+					ctaLabel, ctaAriaLabel, ctaDisabled = tr(c, "downloads.action.installing"), installAria, true
 				} else if (hasPolystrataOpt && s.isStarterOptionInstalled(polystrataSelected)) || (!hasPolystrataOpt && releaseInstalled) {
-					button(c, tr(c, "downloads.starter.cta.ready")).Disabled(true)
+					ctaVariant, ctaLabel, ctaDisabled = components.ButtonSecondary, tr(c, "downloads.starter.cta.ready"), true
 				} else {
-					primaryButton(c, ctaLabel).Label(trf(c, "downloads.engine_drawer.install_version_label", "id", family.ID)).Disabled(s.busy || !hasPolystrataOpt).OnClick(func() {
+					ctaLabel, ctaAriaLabel, ctaDisabled = ctaText, installAria, s.busy || !hasPolystrataOpt
+					ctaOnClick = func() {
 						if !hasPolystrataOpt {
 							return
 						}
 						req := polystrataRequestForOption(polystrataSelected, st.polystrataModelSource)
 						st.engineDrawerOpen = false
 						s.acquirePolystrataSetup(req)
-					})
+					}
 				}
 			case build.CanManagedVenvInstallOn(hostPlatform):
+				hasCTA = true
+				ctaAriaLabel = installAria
 				if s.isEngineFamilyDownloading(family) {
-					primaryButton(c, tr(c, "downloads.action.installing")).Label(trf(c, "downloads.engine_drawer.install_version_label", "id", family.ID)).Disabled(true)
+					ctaLabel, ctaDisabled = tr(c, "downloads.action.installing"), true
 				} else if releaseInstalled {
-					button(c, tr(c, "downloads.starter.cta.ready")).Label(trf(c, "downloads.engine_drawer.install_version_label", "id", family.ID)).Disabled(true)
+					ctaVariant, ctaLabel, ctaDisabled = components.ButtonSecondary, tr(c, "downloads.starter.cta.ready"), true
 				} else {
-					primaryButton(c, tr(c, "downloads.engine_drawer.install_version")).Label(trf(c, "downloads.engine_drawer.install_version_label", "id", family.ID)).Disabled(s.busy).OnClick(func() {
+					ctaLabel, ctaDisabled = tr(c, "downloads.engine_drawer.install_version"), s.busy
+					ctaOnClick = func() {
 						st.engineDrawerOpen = false
 						s.acquireManagedEngine(family, rel, build)
-					})
+					}
 				}
 			case build.CanDirectDownloadOn(hostPlatform):
+				hasCTA = true
+				ctaAriaLabel = installAria
 				if s.isEngineSourceDownloading(build.PrimaryURL()) {
-					primaryButton(c, tr(c, "downloads.action.downloading")).Label(trf(c, "downloads.engine_drawer.install_version_label", "id", family.ID)).Disabled(true)
+					ctaLabel, ctaDisabled = tr(c, "downloads.action.downloading"), true
 				} else if releaseInstalled {
-					button(c, tr(c, "downloads.starter.cta.ready")).Label(trf(c, "downloads.engine_drawer.install_version_label", "id", family.ID)).Disabled(true)
+					ctaVariant, ctaLabel, ctaDisabled = components.ButtonSecondary, tr(c, "downloads.starter.cta.ready"), true
 				} else {
-					primaryButton(c, tr(c, "downloads.engine_drawer.install_version")).Label(trf(c, "downloads.engine_drawer.install_version_label", "id", family.ID)).Disabled(s.busy).OnClick(func() {
+					ctaLabel, ctaDisabled = tr(c, "downloads.engine_drawer.install_version"), s.busy
+					ctaOnClick = func() {
 						s.acquireEngine(build.PrimaryURL(), "")
-					})
+					}
 				}
 			case build.PrimaryURL() != "":
-				outlineButton(c, tr(c, "downloads.action.open_download_page")).Label(trf(c, "downloads.action.open_download_page_label", "id", family.ID)).OnClick(func() {
+				hasCTA = true
+				ctaVariant = components.ButtonOutline
+				ctaLabel = tr(c, "downloads.action.open_download_page")
+				ctaAriaLabel = trf(c, "downloads.action.open_download_page_label", "id", family.ID)
+				ctaOnClick = func() {
 					s.openDownloadURL(c, family.Name, build.PrimaryURL())
-				})
+				}
+			}
+			if hasCTA {
+				btn := morphingLabelButton(c, "engine-drawer-primary-cta", ctaVariant, sizeMD, ctaLabel).Disabled(ctaDisabled)
+				if ctaAriaLabel != "" {
+					btn.Label(ctaAriaLabel)
+				}
+				if ctaOnClick != nil && btn.Clicked() {
+					ctaOnClick()
+				}
 			}
 		})
 	})

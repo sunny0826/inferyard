@@ -165,6 +165,7 @@ func TestPreviewDownloadsPolystrataAndLibraryEdgeStates(t *testing.T) {
 	click(t, tt, l10n.TR("downloads.polystrata.retry_install"))
 	p.advance(4 * time.Second)
 	tt.Frame()
+	settleMotion(tt)
 	if len(s.registry.Engines) == 0 || len(s.registry.Models) == 0 {
 		t.Fatalf("expected retried PolyStrata setup to register engine and model: engines=%d models=%d", len(s.registry.Engines), len(s.registry.Models))
 	}

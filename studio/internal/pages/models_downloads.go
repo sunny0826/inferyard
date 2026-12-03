@@ -69,12 +69,24 @@ func (s *viewState) downloadsView(c *ui.Context) {
 		return
 	}
 	t := tokens(c)
-	for i, task := range tasks {
-		if i > 0 {
-			ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
+	list := ui.Column(c.Key("downloads-task-list")).FillWidth()
+	items := beginStaggerList(c, list, 0)
+	list.Children(func() {
+		for i, task := range tasks {
+			idx, item := i, task
+			itemKey := item.TaskId
+			if itemKey == "" {
+				itemKey = fmt.Sprintf("idx-%d-%s", idx, item.OutName)
+			}
+			items.item("dl-task-"+itemKey, func() {
+				if idx > 0 {
+					ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
+				}
+				s.downloadTaskCard(c, item)
+			})
 		}
-		s.downloadTaskCard(c, task)
-	}
+		items.end()
+	})
 }
 
 func downloadDisplayName(task core.DownloadTask) string {
@@ -138,6 +150,7 @@ func (s *viewState) downloadTaskCard(c *ui.Context, task core.DownloadTask) {
 	}
 	indeterminate := (task.Kind == "engine" && task.TotalBytes == nil && task.DownloadedBytes == 0 && task.BytesPerSecond == nil && task.Stage == "") || task.Kind == "engine_update"
 	meta := downloadTaskMetaLine(c, task, indeterminate)
+	metaMinW := tabularSampleWidth(c, "999.9 MiB / 999.9 MiB · 99.9 MiB/s", t.Type.Caption, 400)
 	ui.Column(c.Key(task.TaskId)).FillWidth().Gap(6).Padding(7, 0).Children(func() {
 		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 			ui.Text(c, downloadDisplayName(task)).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine()
@@ -145,14 +158,20 @@ func (s *viewState) downloadTaskCard(c *ui.Context, task core.DownloadTask) {
 			inlineBadge(c, stateLabel(task.State), downloadStateKind(task.State), badgeOptions{Style: badgeSoft, Size: sizeSM})
 			ui.Box(c).Grow(1)
 			if meta != "" {
-				ui.Text(c, meta).FontSize(t.Type.ShellLabel).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
+				ui.Row(c).Shrink(0).MinWidth(metaMinW).Justify(ui.End).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, meta).FontSize(t.Type.ShellLabel).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
+				})
 			}
-			s.downloadActions(c, task)
+			ui.Row(c).Shrink(0).MinHeight(t.Control.MD).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+				s.downloadActions(c, task)
+			})
 		})
-		if task.State == "downloading" && task.TotalBytes != nil {
+		collapseReveal(c, "dl-progress-"+task.TaskId, task.State == "downloading" && task.TotalBytes != nil, 0, func() {
 			progressBar(c, progressValue(task.DownloadedBytes, task.TotalBytes), tr(c, "downloads.progress.download_label")).Height(4)
-		}
-		s.downloadErrorView(c, task.Error)
+		})
+		collapseReveal(c, "dl-error-"+task.TaskId, task.Error != nil, 0, func() {
+			s.downloadErrorView(c, task.Error)
+		})
 	})
 }
 

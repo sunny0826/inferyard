@@ -85,19 +85,22 @@ func (s *viewState) standaloneDrawer(c *ui.Context) {
 		ui.Scroll(c.Key("standalone-drawer-scroll")).FillWidth().Grow(1).MinHeight(0).Children(func() {
 			ui.Column(c).FillWidth().Gap(t.Density.CardGap).Children(func() {
 				keyValueRow(c, tr(c, "models.serve.drawer.model"), modelLabel(model), false)
-				if len(engineOptions) == 0 {
-					if s.checks.Checking > 0 {
-						ui.Text(c, trf(c, "dashboard.candidate.verifying_engines", "count", s.checks.Checking)).TextColor(c.Theme().TextMuted)
-					} else if !s.engineVerifyPending {
-						noticeBanner(c, noticeBannerOptions{
-							Kind:    stateWarning,
-							Size:    bannerCompact,
-							Message: tr(c, "models.serve.drawer.no_engine"),
-						})
+				ui.Column(c.Key("standalone-drawer-engine-slot")).FillWidth().MinHeight(62).
+					Transition(sizeHeightTransition(c)).Children(func() {
+					if len(engineOptions) == 0 {
+						if s.checks.Checking > 0 {
+							ui.Text(c, trf(c, "dashboard.candidate.verifying_engines", "count", s.checks.Checking)).TextColor(c.Theme().TextMuted)
+						} else if !s.engineVerifyPending {
+							noticeBanner(c, noticeBannerOptions{
+								Kind:    stateWarning,
+								Size:    bannerCompact,
+								Message: tr(c, "models.serve.drawer.no_engine"),
+							})
+						}
+					} else {
+						selectField(c, tr(c, "models.serve.drawer.engine"), "", &s.standalone.engineName, engineOptions)
 					}
-				} else {
-					selectField(c, tr(c, "models.serve.drawer.engine"), "", &s.standalone.engineName, engineOptions)
-				}
+				})
 
 				ctxOptions := standaloneContextOptions(model)
 				ctxHint := ""
@@ -105,18 +108,19 @@ func (s *viewState) standaloneDrawer(c *ui.Context) {
 					ctxHint = trf(c, "models.serve.drawer.context_limit", "limit", strconv.FormatInt(*model.ContextLength, 10))
 				}
 				selectField(c, tr(c, "models.serve.drawer.context"), ctxHint, &s.standalone.contextPreset, ctxOptions)
-				if s.standalone.contextPreset == standaloneCustomContext {
+				collapseReveal(c, "standalone-drawer-custom-ctx", s.standalone.contextPreset == standaloneCustomContext, 0, func() {
 					field(c, tr(c, "models.serve.drawer.context_custom_label"), &s.standalone.customContext)
-				}
+				})
 
-				if ctxErr != "" {
+				collapseReveal(c, "standalone-drawer-ctx-err", ctxErr != "", 0, func() {
 					noticeBanner(c, noticeBannerOptions{Kind: stateWarning, Size: bannerCompact, Message: ctxErr})
-				}
-				if budget.Known {
+				})
+				collapseReveal(c, "standalone-drawer-mem-budget", budget.Known, 0, func() {
 					s.serviceMemoryBudgetBar(c, budget)
-				} else if memErr != "" {
+				})
+				collapseReveal(c, "standalone-drawer-mem-err", !budget.Known && memErr != "", 0, func() {
 					noticeBanner(c, noticeBannerOptions{Kind: stateWarning, Size: bannerCompact, Message: memErr})
-				}
+				})
 			})
 		})
 
@@ -221,6 +225,35 @@ func (s *viewState) renderModelStandaloneBadge(c *ui.Context, m core.ModelAsset)
 	}
 }
 
+func (s *viewState) hasModelStandaloneSubrow(m core.ModelAsset) bool {
+	if !m.Available {
+		return false
+	}
+	rowState, svc, endpoint, logPath, canWebUI := s.standaloneRowState(m)
+	switch rowState {
+	case "preparing", "starting", "running", "stopping":
+		webOK := false
+		if canWebUI {
+			_, webOK, _ = serviceWebUIInfo(svc)
+		}
+		return endpoint != "" || webOK || logPath != ""
+	case "failed":
+		lastErr := s.standalone.lastErrors[m.Name]
+		apiErr := lastErr
+		if apiErr == nil {
+			apiErr = svc.Error
+		}
+		if apiErr != nil {
+			headline, extraLines := resolveErrorBannerCopy(apiErr)
+			if headline != "" || len(extraLines) > 0 {
+				return true
+			}
+		}
+		return logPath != "" || lastErr != nil
+	}
+	return false
+}
+
 func (s *viewState) renderModelStandaloneSubrow(c *ui.Context, m core.ModelAsset) {
 	if !m.Available {
 		return
@@ -309,6 +342,25 @@ func (s *viewState) renderModelStandalonePrimaryAction(c *ui.Context, m core.Mod
 	rowState, _, _, _, _ := s.standaloneRowState(m)
 	switch rowState {
 	case "preparing":
+		t := tokens(c)
+		rad := max(t.Radius.SM, t.Radius.Control-2)
+		prepLabel := tr(c, "models.serve.badge.preparing")
+		b := ui.ButtonBase(c).
+			Size(28, 28).
+			Shrink(0).
+			Radius(rad).
+			AlignSelf(ui.Center).
+			AlignItems(ui.Center).
+			Justify(ui.Center).
+			Background(t.Color.AccentSubtleBg).
+			Border(1, t.Color.Accent.Alpha(.28)).
+			TextColor(t.Color.Accent).
+			Label(prepLabel + " · " + m.Name).
+			Disabled(true)
+		b.Children(func() {
+			components.Spinner(c, components.SpinnerRing).Size(14, 14).TextColor(t.Color.Accent).Label(prepLabel)
+		})
+		studioTooltip(c, b, prepLabel)
 		return
 	case "starting", "running", "stopping":
 		stopLabel := tr(c, "models.serve.action.stop")

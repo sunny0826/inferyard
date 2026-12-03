@@ -225,7 +225,7 @@ func (s *viewState) downloadErrorView(c *ui.Context, e *core.ApiError) {
 		idx := renderIdx
 		renderIdx++
 		applyMaterial(c, ui.Column(c.Key(fmt.Sprintf("download-blocker-%d-%s", idx, item.code))).FillWidth().Gap(t.Density.Tight).Padding(t.Density.Inset), materialInset).Children(func() {
-			ui.Text(c, text).FontSize(t.Type.Caption).TextColor(stateColor(c, stateDanger))
+			ui.Text(c, text).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(stateColor(c, stateDanger))
 			if item.fixCommand != "" {
 				ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
 					ui.Text(c, item.fixCommand).Grow(1).MinWidth(0).Selectable().FontSize(t.Type.Caption)

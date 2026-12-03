@@ -288,9 +288,9 @@ func (s *viewState) polystrataDrawerSetupSection(c *ui.Context, st *downloadsUIS
 		return starterOption{}, false
 	}
 
-	if !rec.FromSnapshot {
+	collapseReveal(c, "polystrata-drawer-snapshot-fallback", !rec.FromSnapshot, 0, func() {
 		ui.Text(c, trf(c, "downloads.polystrata.drawer.snapshot_fallback", "reason", deviceLabel("device_snapshot_unavailable"))).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-	}
+	})
 
 	chosenID := selected.ModelID
 	ui.Field(c, tr(c, "downloads.polystrata.drawer.field.model"), func() {
@@ -338,7 +338,8 @@ func (s *viewState) polystrataDrawerSetupSection(c *ui.Context, st *downloadsUIS
 				})
 			})
 		})
-		if selected.EstimatedDownloadBytes > 0 || selected.EstimatedRAMBytes > 0 || selected.RecommendedContext > 0 {
+		hasMetrics := selected.EstimatedDownloadBytes > 0 || selected.EstimatedRAMBytes > 0 || selected.RecommendedContext > 0
+		collapseReveal(c, "polystrata-drawer-metrics-strip", hasMetrics, t.Density.Row, func() {
 			ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
 			ui.Row(c).FillWidth().Wrap().Gap(t.Density.Section).Children(func() {
 				if selected.EstimatedDownloadBytes > 0 {
@@ -351,7 +352,7 @@ func (s *viewState) polystrataDrawerSetupSection(c *ui.Context, st *downloadsUIS
 					starterTileMetric(c, tr(c, "downloads.starter.metric.context"), starterContextShort(selected.RecommendedContext))
 				}
 			})
-		}
+		})
 	})
 
 	ui.Row(c.Key("polystrata-drawer-source-row")).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
@@ -367,7 +368,7 @@ func (s *viewState) polystrataDrawerSetupSection(c *ui.Context, st *downloadsUIS
 		}
 	})
 
-	if slices.Contains(rec.Notes, "xcode_clt_missing") {
+	collapseReveal(c, "polystrata-drawer-xcode-clt-reveal", slices.Contains(rec.Notes, "xcode_clt_missing"), 0, func() {
 		applyMaterial(c, ui.Row(c.Key("polystrata-drawer-xcode-clt-hint")).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Padding(t.Density.Inset), materialInset).Children(func() {
 			badge(c, tr(c, "downloads.starter.xcode_badge"), stateWarning, badgeOptions{Style: badgeSoft, Size: sizeSM})
 			ui.Text(c, tr(c, "downloads.starter.xcode_desc")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
@@ -376,7 +377,7 @@ func (s *viewState) polystrataDrawerSetupSection(c *ui.Context, st *downloadsUIS
 				s.copyDownloadText(c, tr(c, "downloads.copy_subject.install_cmd"), "xcode-select --install")
 			})
 		})
-	}
+	})
 
 	return selected, true
 }

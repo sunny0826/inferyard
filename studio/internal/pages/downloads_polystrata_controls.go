@@ -112,75 +112,54 @@ func (s *viewState) polystrataInstallLogSection(c *ui.Context, taskID, logPath s
 		if *open {
 			labelText = tr(c, "downloads.polystrata.log.hide")
 		}
-		toggle := ui.ButtonBase(c).AlignSelf(ui.Start).
-			MinHeight(24).
-			Padding(t.Density.Hairline, t.Density.Tight).
-			Radius(t.Radius.XS).
-			Label(tr(c, "downloads.polystrata.log.view"))
-		fg := t.Color.FgTertiary
-		if *open || toggle.Pressed() || toggle.Hovered() {
-			fg = t.Color.FgSecondary
-		}
-		if toggle.Pressed() {
-			toggle.Background(t.Color.SurfacePressed)
-		} else if toggle.Hovered() {
-			toggle.Background(t.Color.SurfaceHover)
-		}
-		toggle.Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-				chevron := remixicon.ChevronRight
-				if *open {
-					chevron = remixicon.ChevronDown
-				}
-				components.Icon(c, chevron).Size(12, 12).TextColor(fg).Role(ui.RoleNone)
-				ui.Text(c, labelText).FontSize(t.Type.Caption).TextColor(fg).SingleLine()
-			})
-		})
+		toggle := morphingLabelButton(c, "polystrata-log-toggle-"+taskID, components.ButtonGhost, sizeSM, labelText).
+			AlignSelf(ui.Start)
 		if toggle.Clicked() {
 			*open = !*open
 		}
-		if !*open {
-			return
-		}
-		snippet := s.readDownloadLogSnippet(taskID, logPath)
-		ui.Column(c).FillWidth().Gap(t.Density.Tight).
-			Padding(t.Density.Row, t.Density.Stack).
-			Radius(t.Radius.SM).
-			Background(t.Color.Sunken).
-			Border(1, t.Color.BorderSubtle).
-			Children(func() {
-				if snippet == "" {
-					ui.Text(c, tr(c, "downloads.polystrata.log.empty")).FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary)
-					return
-				}
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-					ui.Text(c, filepath.Base(logPath)).FontSize(max(11, t.Type.Caption-1)).TextColor(t.Color.FgTertiary).SingleLine()
-					copyBtn := ui.ButtonBase(c).MinHeight(24).Padding(t.Density.Hairline, t.Density.Tight).Radius(t.Radius.XS).Label(tr(c, "downloads.polystrata.log.copy_label"))
-					copyFg := t.Color.FgTertiary
-					if copyBtn.Pressed() {
-						copyFg = t.Color.FgSecondary
-						copyBtn.Background(t.Color.SurfacePressed)
-					} else if copyBtn.Hovered() {
-						copyFg = t.Color.FgSecondary
-						copyBtn.Background(t.Color.SurfaceHover)
-					}
-					copyBtn.Children(func() {
-						ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-							components.Icon(c, remixicon.Copy).Size(11, 11).TextColor(copyFg).Role(ui.RoleNone)
-							ui.Text(c, tr(c, "downloads.action.copy")).FontSize(max(11, t.Type.Caption-1)).TextColor(copyFg).SingleLine()
-						})
+		collapseReveal(c, "polystrata-live-log-body-"+taskID, *open, 0, func() {
+			snippet := s.readDownloadLogSnippet(taskID, logPath)
+			ui.Column(c).FillWidth().Gap(t.Density.Tight).
+				Padding(t.Density.Row, t.Density.Stack).
+				Radius(t.Radius.SM).
+				Background(t.Color.Sunken).
+				Border(1, t.Color.BorderSubtle).
+				Children(func() {
+					ui.Row(c).FillWidth().MinHeight(24).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+						ui.Text(c, filepath.Base(logPath)).FontSize(max(11, t.Type.Caption-1)).TextColor(t.Color.FgTertiary).SingleLine()
+						if snippet != "" {
+							copyBtn := ui.ButtonBase(c).MinHeight(24).Padding(t.Density.Hairline, t.Density.Tight).Radius(t.Radius.XS).Label(tr(c, "downloads.polystrata.log.copy_label"))
+							copyFg := t.Color.FgTertiary
+							if copyBtn.Pressed() {
+								copyFg = t.Color.FgSecondary
+								copyBtn.Background(t.Color.SurfacePressed)
+							} else if copyBtn.Hovered() {
+								copyFg = t.Color.FgSecondary
+								copyBtn.Background(t.Color.SurfaceHover)
+							}
+							copyBtn.Children(func() {
+								ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+									components.Icon(c, remixicon.Copy).Size(11, 11).TextColor(copyFg).Role(ui.RoleNone)
+									ui.Text(c, tr(c, "downloads.action.copy")).FontSize(max(11, t.Type.Caption-1)).TextColor(copyFg).SingleLine()
+								})
+							})
+							if copyBtn.Clicked() {
+								s.copyDownloadText(c, tr(c, "downloads.copy_subject.install_log"), snippet)
+							}
+						}
 					})
-					if copyBtn.Clicked() {
-						s.copyDownloadText(c, tr(c, "downloads.copy_subject.install_log"), snippet)
-					}
+					ui.Scroll(c).FillWidth().Height(168).Children(func() {
+						if snippet == "" {
+							ui.Text(c, tr(c, "downloads.polystrata.log.empty")).FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary)
+							return
+						}
+						ui.Text(c, snippet).Selectable().
+							FontSize(max(11, t.Type.Caption-0.5)).
+							FontFeatures("tnum").
+							TextColor(t.Color.FgSecondary)
+					})
 				})
-				ui.Scroll(c).FillWidth().MaxHeight(168).Children(func() {
-					ui.Text(c, snippet).Selectable().
-						FontSize(max(11, t.Type.Caption-0.5)).
-						FontFeatures("tnum").
-						TextColor(t.Color.FgSecondary)
-				})
-			})
+		})
 	})
 }
 
