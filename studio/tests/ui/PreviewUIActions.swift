@@ -4,7 +4,7 @@ import XCTest
 extension PreviewUITests {
     func selectScene(_ label: String) {
         let trigger = app.popUpButtons["模拟场景"]
-        if currentScene == label && String(describing: trigger.value ?? "") == label {
+        if currentScene == label && trigger.exists && String(describing: trigger.value ?? "") == label {
             click("重置场景")
             return
         }
@@ -42,7 +42,8 @@ extension PreviewUITests {
             if clicked {
                 let deadline = ProcessInfo.processInfo.systemUptime + 2
                 while ProcessInfo.processInfo.systemUptime < deadline {
-                    if String(describing: trigger.value ?? "") == label {
+                    if (app.dialogs.firstMatch.exists && !trigger.exists)
+                        || (trigger.exists && String(describing: trigger.value ?? "") == label) {
                         currentScene = label
                         return
                     }
@@ -50,7 +51,8 @@ extension PreviewUITests {
                 }
             }
             if attempt == 2 {
-                XCTFail("Scene option could not be selected: \(label), current: \(String(describing: trigger.value)), option: \(option.frame), list: \(list.frame)")
+                let currentVal = trigger.exists ? String(describing: trigger.value) : "<modal-obscured>"
+                XCTFail("Scene option could not be selected: \(label), current: \(currentVal), option: \(option.frame), list: \(list.frame)")
             }
         }
     }
