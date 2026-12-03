@@ -16,7 +16,7 @@ func (s *viewState) renderBenchmarkRecentSection(c *ui.Context, isRemote bool, t
 		historyRuns = s.historyRuns()
 	}
 	ui.Column(c).FillWidth().Gap(t.Density.CardGap).Children(func() {
-		studioTooltipGroup(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row), func() {
+		studioTooltipGroup(c, ui.Row(c).FillWidth().MinHeight(t.Control.MD).AlignItems(ui.Center).Gap(t.Density.Row), func() {
 			heading(c, tr(c, "benchmarks.group.recent"), 3).Grow(1)
 			if !isRemote && len(historyRuns) > 0 {
 				if outlineIconButton(c, remixicon.History, tr(c, "benchmarks.recent.view_all_history")).Clicked() {

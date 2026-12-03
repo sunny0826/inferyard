@@ -30,7 +30,7 @@ func (s *viewState) modelsView(c *ui.Context) {
 			ui.Box(c).Grow(1)
 			s.modelsIconPageActions(c, wizardOpen)
 		})
-		if *wizardOpen {
+		collapseReveal(c, "models-local-engine-wizard", *wizardOpen, 0, func() {
 			mt := tokens(c)
 			applyMaterial(c, ui.Column(c).FillWidth().Gap(mt.Density.CardGap).Padding(mt.Card.Padding), materialCard).Children(func() {
 				studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(mt.Density.Row), func() {
@@ -43,7 +43,7 @@ func (s *viewState) modelsView(c *ui.Context) {
 				})
 				s.localEngineRegistrationView(c)
 			})
-		}
+		})
 		card(c, tr(c, "models.section.installed_models"), func() {
 			modelErr := s.registry.ModelError
 			if s.suppressOutdatedCLIError(modelErr) {

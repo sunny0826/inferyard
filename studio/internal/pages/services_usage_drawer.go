@@ -82,9 +82,18 @@ func (s *viewState) serviceUsageDrawer(c *ui.Context) {
 						}
 					})
 					snippet := buildUsageSnippet(st.tab, st.baseURL, st.model)
-					ui.Column(c).FillWidth().Padding(t.Density.Stack).Radius(t.Radius.Control).
-						Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).Children(func() {
-						ui.Text(c, snippet).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Selectable()
+					tabIdx := 0
+					switch st.tab {
+					case "python":
+						tabIdx = 1
+					case "env":
+						tabIdx = 2
+					}
+					tabPanel(c, "usage-snippet", tabIdx, 0, func() {
+						ui.Column(c).FillWidth().MinHeight(200).Padding(t.Density.Stack).Radius(t.Radius.Control).
+							Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).Children(func() {
+							ui.Text(c, snippet).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Selectable()
+						})
 					})
 				})
 
@@ -130,48 +139,51 @@ func (s *viewState) usageConnectivitySection(c *ui.Context) {
 				s.runServiceConnectivityTest()
 			}
 		})
-		if st.testing {
-			ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-				components.Spinner(c, components.SpinnerRing).Size(14, 14)
-				ui.Text(c, tr(c, "services.usage.test.running")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-			})
-			return
-		}
-		if st.testResult == nil {
-			return
-		}
-		res := *st.testResult
-		if res.OK {
-			scale := stateScale(c, stateSuccess)
-			ui.Column(c).FillWidth().Gap(t.Density.Hairline).
+		ui.Column(c.Key("service-usage-test-result")).FillWidth().MinHeight(64).
+			Gap(t.Density.Tight).Transition(sizeHeightTransition(c)).Children(func() {
+			if st.testing {
+				ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+					components.Spinner(c, components.SpinnerRing).Size(14, 14)
+					ui.Text(c, tr(c, "services.usage.test.running")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+				})
+				return
+			}
+			if st.testResult == nil {
+				return
+			}
+			res := *st.testResult
+			if res.OK {
+				scale := stateScale(c, stateSuccess)
+				ui.Column(c).FillWidth().Gap(t.Density.Hairline).
+					Padding(t.Density.Row).Radius(t.Radius.Control).
+					Background(scale.SubtleBg).Border(1, scale.Border).Children(func() {
+					ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+						components.Icon(c, remixicon.CircleCheck).Size(14, 14).TextColor(scale.Fg)
+						ui.Text(c, trf(c, "services.usage.test.ok", "code", fmt.Sprintf("%d", res.StatusCode), "ms", fmt.Sprintf("%d", res.LatencyMs))).
+							Bold().FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(scale.Fg)
+					})
+					if strings.TrimSpace(res.Reply) != "" {
+						ui.Text(c, trf(c, "services.usage.test.reply", "reply", res.Reply)).
+							FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Selectable()
+					}
+				})
+				return
+			}
+			scale := stateScale(c, stateDanger)
+			msg := trf(c, "services.usage.test.failed", "error", res.Error)
+			if res.StatusCode > 0 {
+				msg = trf(c, "services.usage.test.failed_status",
+					"code", fmt.Sprintf("%d", res.StatusCode),
+					"ms", fmt.Sprintf("%d", res.LatencyMs),
+					"error", res.Error,
+				)
+			}
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight).
 				Padding(t.Density.Row).Radius(t.Radius.Control).
 				Background(scale.SubtleBg).Border(1, scale.Border).Children(func() {
-				ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-					components.Icon(c, remixicon.CircleCheck).Size(14, 14).TextColor(scale.Fg)
-					ui.Text(c, trf(c, "services.usage.test.ok", "code", fmt.Sprintf("%d", res.StatusCode), "ms", fmt.Sprintf("%d", res.LatencyMs))).
-						Bold().FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(scale.Fg)
-				})
-				if strings.TrimSpace(res.Reply) != "" {
-					ui.Text(c, trf(c, "services.usage.test.reply", "reply", res.Reply)).
-						FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Selectable()
-				}
+				components.Icon(c, remixicon.CircleAlert).Size(14, 14).TextColor(scale.Fg)
+				ui.Text(c, msg).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(scale.Fg).Grow(1).Selectable()
 			})
-			return
-		}
-		scale := stateScale(c, stateDanger)
-		msg := trf(c, "services.usage.test.failed", "error", res.Error)
-		if res.StatusCode > 0 {
-			msg = trf(c, "services.usage.test.failed_status",
-				"code", fmt.Sprintf("%d", res.StatusCode),
-				"ms", fmt.Sprintf("%d", res.LatencyMs),
-				"error", res.Error,
-			)
-		}
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight).
-			Padding(t.Density.Row).Radius(t.Radius.Control).
-			Background(scale.SubtleBg).Border(1, scale.Border).Children(func() {
-			components.Icon(c, remixicon.CircleAlert).Size(14, 14).TextColor(scale.Fg)
-			ui.Text(c, msg).FontSize(t.Type.Caption).TextColor(scale.Fg).Grow(1).Selectable()
 		})
 	})
 }

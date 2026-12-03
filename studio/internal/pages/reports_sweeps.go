@@ -239,7 +239,8 @@ func (s *viewState) renderReportSweepCard(c *ui.Context, rec core.SweepRecord, m
 				})
 			})
 			studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row), func() {
-				inlineBadge(c, sweepStateLabelFor(c, rec.State), sweepStateKind(rec.State), badgeOptions{Size: sizeSM, Style: badgeDot})
+				inlineBadge(c, sweepStateLabelFor(c, rec.State), sweepStateKind(rec.State), badgeOptions{Size: sizeSM, Style: badgeDot}).
+					MinWidth(sweepStateBadgeMinWidth(c))
 				if rec.State == core.SweepStateInterrupted && !s.sweepContinueBlocked(rec) {
 					outlineIconButton(c, remixicon.Play, tr(c, "sweep.action.continue")).
 						AlignSelf(ui.Center).
@@ -253,26 +254,28 @@ func (s *viewState) renderReportSweepCard(c *ui.Context, rec core.SweepRecord, m
 			})
 		})
 
-		if rec.State == core.SweepStateRunning && total > 0 {
-			progressBar(c, float64(finished)/float64(total), trf(c, "sweep.result.progress", "finished", finished, "total", total, "remaining", active)).Height(5)
-			return
-		}
-
 		rc := sweepEffectiveRecommendation(rec)
-		if rc == nil {
-			return
-		}
-		if rc.Index != nil {
-			if winner, ok := rec.ItemByIndex(*rc.Index); ok {
-				s.renderReportSweepWinnerStrip(c, rec, winner)
-				return
-			}
-		}
-		applyMaterial(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
-			Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
-			components.Icon(c, remixicon.TriangleAlert).Size(14, 14).Shrink(0).TextColor(stateColor(c, stateWarning))
-			ui.Text(c, tr(c, "sweep.recommend.none_title")+" · "+trf(c, "sweep.recommend.none_message", "tps", reportDecimal(rec.SpeedFloorTPS))).
-				FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0).SingleLine()
+		showProgress := rec.State == core.SweepStateRunning && total > 0
+		collapseReveal(c, "reports-sweep-footer-"+rec.ID, showProgress || rc != nil, 0, func() {
+			ui.Column(c).FillWidth().MinWidth(0).MinHeight(40).Justify(ui.Center).
+				Transition(sizeHeightTransition(c)).Children(func() {
+				if showProgress {
+					progressBar(c, float64(finished)/float64(total), trf(c, "sweep.result.progress", "finished", finished, "total", total, "remaining", active)).Height(5)
+					return
+				}
+				if rc.Index != nil {
+					if winner, ok := rec.ItemByIndex(*rc.Index); ok {
+						s.renderReportSweepWinnerStrip(c, rec, winner)
+						return
+					}
+				}
+				applyMaterial(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
+					Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
+					components.Icon(c, remixicon.TriangleAlert).Size(14, 14).Shrink(0).TextColor(stateColor(c, stateWarning))
+					ui.Text(c, tr(c, "sweep.recommend.none_title")+" · "+trf(c, "sweep.recommend.none_message", "tps", reportDecimal(rec.SpeedFloorTPS))).
+						FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0).SingleLine()
+				})
+			})
 		})
 	})
 }

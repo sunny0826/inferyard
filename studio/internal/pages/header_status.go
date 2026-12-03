@@ -190,53 +190,61 @@ func (s *viewState) sidebarManagedServicesPopover(c *ui.Context, active []core.E
 	t := tokens(c)
 	ui.Column(c).FillWidth().Gap(t.Density.Row).Children(func() {
 		heading(c, trf(c, "sidebar.popover.title", "count", len(active)), 3)
-		for _, svc := range active {
-			key := serviceKey(svc)
-			modelName := s.serviceModelTitle(c, svc)
-			uiURL, canOpen, _ := serviceWebUIInfo(svc)
-			_, hasEndpoint := serviceEndpointDisplay(svc)
-			portText := ""
-			if svc.Port > 0 {
-				portText = fmt.Sprintf(":%d", svc.Port)
+		listHost := ui.Column(c.Key("sidebar-svc-list")).FillWidth().Gap(t.Density.Row)
+		items := beginStaggerList(c, listHost, 0)
+		listHost.Children(func() {
+			for _, svc := range active {
+				svc := svc
+				key := serviceKey(svc)
+				items.item("sidebar-svc-"+key, func() {
+					modelName := s.serviceModelTitle(c, svc)
+					uiURL, canOpen, _ := serviceWebUIInfo(svc)
+					_, hasEndpoint := serviceEndpointDisplay(svc)
+					portText := ""
+					if svc.Port > 0 {
+						portText = fmt.Sprintf(":%d", svc.Port)
+					}
+					applyMaterial(c, ui.Column(c).FillWidth().Padding(t.Density.Row).Gap(t.Density.Tight), materialSunken).Children(func() {
+						ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+							ui.Text(c, modelName).Bold().FontSize(t.Type.Caption).Grow(1).MinWidth(0).SingleLine()
+							if svc.LANAccess {
+								inlineBadge(c, tr(c, "services.card.badge.lan"), stateWarning, badgeOptions{Size: sizeSM})
+							}
+							if portText != "" {
+								ui.Text(c, portText).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
+							}
+						})
+						studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Tight), func() {
+							if canOpen {
+								if outlineIconButton(c, remixicon.ExternalLink, tr(c, "sidebar.popover.web")).
+									Label(tr(c, "sidebar.popover.web") + " · " + modelName).Clicked() {
+									s.openEngineWebUI(c, uiURL)
+								}
+							}
+							if hasEndpoint {
+								if outlineIconButton(c, remixicon.Copy, tr(c, "sidebar.popover.copy")).
+									Label(tr(c, "sidebar.popover.copy") + " · " + modelName).Clicked() {
+									s.copyServiceEndpoint(c, svc)
+								}
+							}
+							ui.Box(c).Grow(1)
+							stopDisabled := !s.serviceStopEnabled(svc, runActive)
+							if dangerIconButton(c, remixicon.Square, tr(c, "sidebar.popover.stop")).
+								Label(tr(c, "sidebar.popover.stop") + " · " + modelName).
+								Disabled(stopDisabled).Clicked() {
+								if svc.ServiceID != "" {
+									s.pendingDestructive = s.destructiveRequestFor(destructiveOption{kind: destructiveStopService, id: svc.ServiceID})
+								} else {
+									s.pendingDestructive = s.destructiveRequestFor(destructiveOption{kind: destructiveStopEngine, id: "header"})
+								}
+								close()
+							}
+						})
+					})
+				})
 			}
-			applyMaterial(c, ui.Column(c.Key("sidebar-svc-"+key)).FillWidth().Padding(t.Density.Row).Gap(t.Density.Tight), materialSunken).Children(func() {
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-					ui.Text(c, modelName).Bold().FontSize(t.Type.Caption).Grow(1).MinWidth(0).SingleLine()
-					if svc.LANAccess {
-						inlineBadge(c, tr(c, "services.card.badge.lan"), stateWarning, badgeOptions{Size: sizeSM})
-					}
-					if portText != "" {
-						ui.Text(c, portText).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
-					}
-				})
-				studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Tight), func() {
-					if canOpen {
-						if outlineIconButton(c, remixicon.ExternalLink, tr(c, "sidebar.popover.web")).
-							Label(tr(c, "sidebar.popover.web") + " · " + modelName).Clicked() {
-							s.openEngineWebUI(c, uiURL)
-						}
-					}
-					if hasEndpoint {
-						if outlineIconButton(c, remixicon.Copy, tr(c, "sidebar.popover.copy")).
-							Label(tr(c, "sidebar.popover.copy") + " · " + modelName).Clicked() {
-							s.copyServiceEndpoint(c, svc)
-						}
-					}
-					ui.Box(c).Grow(1)
-					stopDisabled := !s.serviceStopEnabled(svc, runActive)
-					if dangerIconButton(c, remixicon.Square, tr(c, "sidebar.popover.stop")).
-						Label(tr(c, "sidebar.popover.stop") + " · " + modelName).
-						Disabled(stopDisabled).Clicked() {
-						if svc.ServiceID != "" {
-							s.pendingDestructive = s.destructiveRequestFor(destructiveOption{kind: destructiveStopService, id: svc.ServiceID})
-						} else {
-							s.pendingDestructive = s.destructiveRequestFor(destructiveOption{kind: destructiveStopEngine, id: "header"})
-						}
-						close()
-					}
-				})
-			})
-		}
+			items.end()
+		})
 	})
 }
 
@@ -281,24 +289,30 @@ func (s *viewState) sidebarQueueRow(c *ui.Context) {
 					heading(c, tr(c, "shell.header.task_queue"), 3).Grow(1)
 					inlineBadge(c, label, stateActive, badgeOptions{Size: sizeSM})
 				})
-				ui.Column(c).FillWidth().Gap(t.Density.Tight).Children(func() {
+				queueList := ui.Column(c.Key("sidebar-queue-list")).FillWidth().Gap(t.Density.Tight)
+				qItems := beginStaggerList(c, queueList, 0)
+				queueList.Children(func() {
 					for _, task := range s.tasks {
 						if !terminal(task.State) {
-							name := tr(c, "shell.header.context_speed")
-							if task.Bundle != nil {
-								name = *task.Bundle
-							}
-							dotKind := stateActive
-							if task.Queued || task.State == "queued" {
-								dotKind = stateNeutral
-							}
-							applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
-								Padding(t.Density.Inset, t.Density.Row), materialSunken).Children(func() {
-								ui.Box(c).Size(6, 6).Radius(t.Radius.Full).Shrink(0).Background(stateColor(c, dotKind))
-								ui.Text(c, name+" · "+taskLabelFor(contextLocale(c), task)).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine()
+							task := task
+							qItems.item("sidebar-queue-"+task.TaskId, func() {
+								name := tr(c, "shell.header.context_speed")
+								if task.Bundle != nil {
+									name = *task.Bundle
+								}
+								dotKind := stateActive
+								if task.Queued || task.State == "queued" {
+									dotKind = stateNeutral
+								}
+								applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
+									Padding(t.Density.Inset, t.Density.Row), materialSunken).Children(func() {
+									ui.Box(c).Size(6, 6).Radius(t.Radius.Full).Shrink(0).Background(stateColor(c, dotKind))
+									ui.Text(c, name+" · "+taskLabelFor(contextLocale(c), task)).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine()
+								})
 							})
 						}
 					}
+					qItems.end()
 				})
 				outlineButton(c, tr(c, "sidebar.status.open_benchmarks")).AlignSelf(ui.Start).OnClick(func() {
 					s.navigateTo("benchmarks", "")
@@ -382,6 +396,7 @@ func (s *viewState) sidebarStatusRow(c *ui.Context, sp sidebarStatusSpec) {
 	isOpen := sp.open != nil && *sp.open
 	anchor := ui.Box(c.Key(sp.key)).Size(sidebarFooterIconSize, sidebarFooterIconSize).
 		Radius(t.Radius.Control).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).
+		Transition(collapseTransition(c)).
 		Role(ui.RoleButton).Focusable().Label(aria)
 	activeHover := anchor.Hovered() || anchor.Pressed() || isOpen
 	if sp.highlight {

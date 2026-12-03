@@ -74,6 +74,7 @@ func TestReportViewReadsStudioJSONOnly(t *testing.T) {
 	click(t, tt, "返回报告列表")
 	click(t, tt, "打开报告 · bad")
 	tt.Frame()
+	settleMotion(tt)
 	if !tt.HasText("报告 bad") || !tt.HasText("无法读取") {
 		t.Fatal(tt.Texts())
 	}

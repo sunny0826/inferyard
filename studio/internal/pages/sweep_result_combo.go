@@ -178,10 +178,11 @@ func (s *viewState) renderSweepRecommendation(c *ui.Context, rec core.SweepRecor
 								idxKind = stateActive
 							}
 							inlineBadge(c, fmt.Sprintf("#%d", itCopy.Index+1), idxKind, badgeOptions{Size: sizeSM, Style: badgeOutline})
-							txt := ui.Text(c, desc).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
+							txt := ui.Text(c, desc).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine()
 							if selected {
 								txt.Bold()
 							}
+							studioTooltipIfTruncated(c, txt, desc, desc, t.Type.Caption, selected)
 							ui.Text(c, speedText).Bold().FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(warnScale.Fg).SingleLine()
 						})
 					}
@@ -315,36 +316,36 @@ func (s *viewState) renderSweepComboTables(c *ui.Context, rec core.SweepRecord) 
 		}
 	})
 
-	if len(round2) == 0 {
-		if rec.Combo.PromotedAt == "" && rec.State == core.SweepStateRunning {
-			applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
-				Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
-				components.Icon(c, remixicon.Clock).Size(14, 14).TextColor(t.Color.FgSecondary).Shrink(0)
-				ui.Text(c, tr(c, "sweep.combo.round2_pending")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-			})
-		}
-		return
-	}
+	showRound2Pending := len(round2) == 0 && rec.Combo.PromotedAt == "" && rec.State == core.SweepStateRunning
+	collapseReveal(c, "sweep-combo-r2-pending-"+rec.ID, showRound2Pending, 0, func() {
+		applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
+			Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
+			components.Icon(c, remixicon.Clock).Size(14, 14).TextColor(t.Color.FgSecondary).Shrink(0)
+			ui.Text(c, tr(c, "sweep.combo.round2_pending")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+		})
+	})
 
-	cols2 := append([]ui.TableColumn{
-		{Title: "#", Width: sweepRem(c, idxRem), Fixed: true},
-		{Title: tr(c, "sweep.combo.col.combo"), Width: 0, MinWidth: sweepRem(c, comboMin)},
-		{Title: tr(c, "sweep.combo.col.params"), Width: 0, MinWidth: sweepRem(c, paramMin)},
-	}, sweepMetricColumnsFor(c, rec)...)
-	s.renderSweepTable(c, rec, remixicon.SlidersHorizontal, tr(c, "sweep.combo.round2_title"), round2, cols2, &r.table2, func(it core.SweepItem, col int) {
-		fg := cellColor(it)
-		switch col {
-		case 0:
-			sweepIndexCell(c, rec, it)
-		case 1:
-			ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight + 1).MinWidth(0).Children(func() {
-				modelIconBox(c, s.modelIconHint(it.Request.Model), 18, t.Radius.SM)
-				ui.Text(c, sweepItemCombo(it)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(fg).SingleLine().Grow(1).MinWidth(0)
-			})
-		case 2:
-			ui.Text(c, sweepItemParamSummaryFor(c, rec, it)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(fg).SingleLine()
-		default:
-			s.renderSweepMetricCell(c, rec, it, col-3)
-		}
+	collapseReveal(c, "sweep-combo-r2-table-"+rec.ID, len(round2) > 0, 0, func() {
+		cols2 := append([]ui.TableColumn{
+			{Title: "#", Width: sweepRem(c, idxRem), Fixed: true},
+			{Title: tr(c, "sweep.combo.col.combo"), Width: 0, MinWidth: sweepRem(c, comboMin)},
+			{Title: tr(c, "sweep.combo.col.params"), Width: 0, MinWidth: sweepRem(c, paramMin)},
+		}, sweepMetricColumnsFor(c, rec)...)
+		s.renderSweepTable(c, rec, remixicon.SlidersHorizontal, tr(c, "sweep.combo.round2_title"), round2, cols2, &r.table2, func(it core.SweepItem, col int) {
+			fg := cellColor(it)
+			switch col {
+			case 0:
+				sweepIndexCell(c, rec, it)
+			case 1:
+				ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight + 1).MinWidth(0).Children(func() {
+					modelIconBox(c, s.modelIconHint(it.Request.Model), 18, t.Radius.SM)
+					ui.Text(c, sweepItemCombo(it)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(fg).SingleLine().Grow(1).MinWidth(0)
+				})
+			case 2:
+				ui.Text(c, sweepItemParamSummaryFor(c, rec, it)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(fg).SingleLine()
+			default:
+				s.renderSweepMetricCell(c, rec, it, col-3)
+			}
+		})
 	})
 }

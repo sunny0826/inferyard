@@ -100,13 +100,29 @@ func (s *viewState) customModelURLFold(c *ui.Context, st *downloadsUIState) {
 				}
 				s.acquireModelSource(source, s.tokenEnv)
 			}
-			fieldWithSubmit(c, tr(c, "downloads.models.custom_url_label"), &st.customModelURL, submitCustomModel).
-				Description(tr(c, "downloads.models.custom_url_desc")).
-				Error(customModelURLError(st.customModelURL))
+			validatedField(c, validatedFieldOptions{
+				Label:       tr(c, "downloads.models.custom_url_label"),
+				Description: tr(c, "downloads.models.custom_url_desc"),
+				Error:       customModelURLError(st.customModelURL),
+				Input: func() {
+					el := studioTextBox(c, &st.customModelURL).FillWidth()
+					if el.Submitted() {
+						submitCustomModel()
+					}
+				},
+			})
 			componentFoldKeyed(c, "downloads-custom-model-auth", tr(c, "downloads.models.auth_fold"), func() {
-				fieldWithSubmit(c, tr(c, "downloads.models.token_env_label"), &s.tokenEnv, submitCustomModel).
-					Description(tr(c, "downloads.models.token_env_desc")).
-					Error(tokenNameError(s.tokenEnv))
+				validatedField(c, validatedFieldOptions{
+					Label:       tr(c, "downloads.models.token_env_label"),
+					Description: tr(c, "downloads.models.token_env_desc"),
+					Error:       tokenNameError(s.tokenEnv),
+					Input: func() {
+						el := studioTextBox(c, &s.tokenEnv).FillWidth()
+						if el.Submitted() {
+							submitCustomModel()
+						}
+					},
+				})
 			})
 
 			tokenOK = tokenNameError(s.tokenEnv) == ""
@@ -119,27 +135,33 @@ func (s *viewState) customModelURLFold(c *ui.Context, st *downloadsUIState) {
 				primaryButton(c, tr(c, "downloads.models.download_button")).Label(tr(c, "downloads.models.download_custom_label")).Disabled(s.busy || !urlValid).OnClick(submitCustomModel)
 			})
 
-			switch {
-			case resState.resolving:
-				ui.Text(c, tr(c, "downloads.models.resolving")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-			case resState.errText != "":
-				ui.Text(c, resState.errText).FontSize(t.Type.Caption).TextColor(stateColor(c, stateDanger))
-			case resState.resolved != nil:
-				sizeText := tr(c, "downloads.size.unknown")
-				if resState.resolved.Bytes != nil && *resState.resolved.Bytes > 0 {
-					sizeText = catalogHumanSize(*resState.resolved.Bytes)
-				}
-				applyMaterial(c, ui.Column(c).FillWidth().Gap(t.Density.Tight).Padding(t.Density.Inset), materialInset).Children(func() {
-					ui.Text(c, trf(c, "downloads.models.resolved_revision", "revision", resState.resolved.Revision)).Selectable().FontSize(t.Type.Caption)
-					ui.Text(c, trf(c, "downloads.models.resolved_file", "filename", resState.resolved.Filename, "size", sizeText)).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-						ui.Text(c, trf(c, "downloads.models.resolved_pinned_url", "url", resState.resolved.PinnedURL)).Grow(1).MinWidth(0).Selectable().FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-						outlineIconButton(c, remixicon.Copy, tr(c, "downloads.models.copy_pinned_url")).Shrink(0).OnClick(func() {
-							s.copyDownloadText(c, tr(c, "downloads.copy_subject.pinned_url"), resState.resolved.PinnedURL)
+			hasResolution := resState.resolving || resState.errText != "" || resState.resolved != nil
+			collapseReveal(c, "custom-model-resolution-reveal", hasResolution, 0, func() {
+				ui.Column(c.Key("custom-model-resolution-body")).FillWidth().
+					Transition(sizeHeightTransition(c)).Children(func() {
+					switch {
+					case resState.resolving:
+						ui.Text(c, tr(c, "downloads.models.resolving")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+					case resState.errText != "":
+						ui.Text(c, resState.errText).FontSize(t.Type.Caption).TextColor(stateColor(c, stateDanger))
+					case resState.resolved != nil:
+						sizeText := tr(c, "downloads.size.unknown")
+						if resState.resolved.Bytes != nil && *resState.resolved.Bytes > 0 {
+							sizeText = catalogHumanSize(*resState.resolved.Bytes)
+						}
+						applyMaterial(c, ui.Column(c).FillWidth().Gap(t.Density.Tight).Padding(t.Density.Inset), materialInset).Children(func() {
+							ui.Text(c, trf(c, "downloads.models.resolved_revision", "revision", resState.resolved.Revision)).Selectable().FontSize(t.Type.Caption)
+							ui.Text(c, trf(c, "downloads.models.resolved_file", "filename", resState.resolved.Filename, "size", sizeText)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
+							ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+								ui.Text(c, trf(c, "downloads.models.resolved_pinned_url", "url", resState.resolved.PinnedURL)).Grow(1).MinWidth(0).Selectable().FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+								outlineIconButton(c, remixicon.Copy, tr(c, "downloads.models.copy_pinned_url")).Shrink(0).OnClick(func() {
+									s.copyDownloadText(c, tr(c, "downloads.copy_subject.pinned_url"), resState.resolved.PinnedURL)
+								})
+							})
 						})
-					})
+					}
 				})
-			}
+			})
 		})
 	})
 }

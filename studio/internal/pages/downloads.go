@@ -135,9 +135,9 @@ func (s *viewState) downloadsPageView(c *ui.Context) {
 	})
 	s.downloadTaskGuide(c)
 	s.downloadsStarterCard(c)
-	if len(s.orderedDownloads()) > 0 {
+	collapseReveal(c, "downloads-page-tasks-card", len(s.orderedDownloads()) > 0, 0, func() {
 		card(c, tr(c, "downloads.section.tasks"), func() { s.downloadsView(c) })
-	}
+	})
 	ui.Column(c.Key("downloads-tabs")).FillWidth().Gap(t.Density.Row).Children(func() {
 		studioUnderlineTabs(c, &st.activeTab, tr(c, "downloads.kind.engine"), tr(c, "downloads.kind.model"))
 		tabPanel(c, "downloads", st.activeTab, t.Density.Row, func() {

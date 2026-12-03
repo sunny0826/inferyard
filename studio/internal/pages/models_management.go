@@ -2,6 +2,7 @@ package pages
 
 import (
 	"fmt"
+	"math"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -244,7 +245,7 @@ func (s *viewState) modelStorageAndRootsView(c *ui.Context) {
 			components.Icon(c, remixicon.HardDrive).Size(14, 14).TextColor(t.Color.FgSecondary)
 			ui.Text(c, modelsStorageSummaryText(s.registry)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
 		})
-		if len(extraRoots) > 0 {
+		collapseReveal(c, "model-extra-roots-row", len(extraRoots) > 0, 0, func() {
 			ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
 				for _, rawDir := range extraRoots {
 					dir := rawDir
@@ -280,8 +281,9 @@ func (s *viewState) modelStorageAndRootsView(c *ui.Context) {
 					})
 				}
 			})
-		}
-		if suggestions := s.suggestedModelDirs(); len(suggestions) > 0 {
+		})
+		suggestions := s.suggestedModelDirs()
+		collapseReveal(c, "model-suggested-dirs-row", len(suggestions) > 0, 0, func() {
 			ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 				ui.Text(c, tr(c, "models.roots.suggested")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 				for _, item := range suggestions {
@@ -293,13 +295,32 @@ func (s *viewState) modelStorageAndRootsView(c *ui.Context) {
 						OnClick(func() { s.addExtraModelsRoot(dir.Path) })
 				}
 			})
-		}
+		})
 	})
+}
+
+func engineEligibilityBadgeMinWidth(c *ui.Context) float32 {
+	t := tokens(c)
+	fontSize := c.Theme().Rem(.86)
+	var maxW float32
+	for _, key := range []string{
+		"engine.badge.eligible",
+		"engine.badge.checking",
+		"engine.badge.ineligible",
+		"engine.badge.unknown",
+	} {
+		w, _ := c.MeasureText(0, ui.Span{Text: tr(c, key), Size: fontSize})
+		if w > maxW {
+			maxW = w
+		}
+	}
+	return float32(math.Ceil(float64(maxW))) + 5 + t.Density.Tight + 2
 }
 
 func (s *viewState) installedEngineRow(c *ui.Context, eng core.EngineAsset, pending *pendingAssetDelete) {
 	t := tokens(c)
 	badgeLabel, badgeKind := s.engineBadgeState(eng)
+	eligMinW := engineEligibilityBadgeMinWidth(c)
 	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Stack).
 		Padding(t.Density.Stack, t.Density.Tight).Children(func() {
 		engineIconBox(c, engineFamilyTitle(eng.Family, eng.Name)+" "+eng.Family, 36, t.Radius.Control)
@@ -307,7 +328,7 @@ func (s *viewState) installedEngineRow(c *ui.Context, eng core.EngineAsset, pend
 			ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 				ui.Text(c, eng.Name).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).SingleLine()
 				computeBackendBadge(c, s.engineComputeBackend(eng))
-				inlineBadge(c, badgeLabel, badgeKind, badgeOptions{Style: badgeDot, Size: sizeSM})
+				inlineBadge(c, badgeLabel, badgeKind, badgeOptions{Style: badgeDot, Size: sizeSM}).MinWidth(eligMinW)
 				if eng.Managed {
 					inlineBadge(c, tr(c, "models.engine.badge.managed"), stateSuccess, badgeOptions{Style: badgeOutline, Size: sizeSM})
 				} else {
@@ -321,7 +342,12 @@ func (s *viewState) installedEngineRow(c *ui.Context, eng core.EngineAsset, pend
 			ui.Text(c, s.engineStateLine(eng)).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 		})
 		studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row), func() {
-			s.renderEngineUpdateAction(c, eng)
+			ui.Box(c.Key("eng-update-slot-" + eng.Name)).
+				MinWidth(t.Control.MD).MinHeight(t.Control.MD).
+				AlignItems(ui.Center).Justify(ui.Center).
+				Children(func() {
+					s.renderEngineUpdateAction(c, eng)
+				})
 			if eng.Kind == "local_installation" && !eng.Managed {
 				outlineIconButton(c, remixicon.Unlink, trf(c, "models.action.unlink_engine_label", "name", eng.Name)).Size(t.Control.MD, t.Control.MD).Disabled(s.busy).OnClick(func() {
 					s.removeInstallationWithUndo(eng.Path)

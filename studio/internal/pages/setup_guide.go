@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
@@ -160,19 +161,23 @@ func (s *viewState) effectiveCLIUpgradeMessage(c *ui.Context) string {
 }
 
 func (s *viewState) setupGuide(c *ui.Context) {
+	t := tokens(c)
 	onlyCLIOutdated := s.ready.CLI.Status == "outdated" && s.ready.Workspace.Initialized && s.ready.Results.Exists && s.ready.Models.Exists
 	if onlyCLIOutdated {
 		bound := s.service != nil && s.service.BoundPaths() != nil
 		if !bound && s.cliAutoUpgradeActive() {
 			card(c, tr(c, "onboarding.cli.upgrading_card"), func() {
-				host := ui.Column(c.Key("auto-upgrade-cli")).FillWidth().Gap(tokens(c).Density.Row)
+				host := ui.Column(c.Key("auto-upgrade-cli")).FillWidth().Gap(t.Density.Row)
 				_, elapsed := delayedElapsed(c, host, "auto-upgrade-cli", true)
 				host.Children(func() {
 					ui.Text(c, s.effectiveCLIUpgradeMessage(c)).TextColor(c.Theme().TextMuted)
-					progressBar(c, -1, tr(c, "onboarding.cli.upgrade_progress"))
-					if elapsed >= loadingSlowThreshold {
-						ui.Text(c, tr(c, "onboarding.setup.slow_notice")).TextColor(c.Theme().TextMuted)
-					}
+					ui.Column(c.Key("auto-upgrade-cli-status")).FillWidth().MinHeight(44).Gap(t.Density.Tight).
+						Transition(sizeHeightTransition(c)).Children(func() {
+						progressBar(c, -1, tr(c, "onboarding.cli.upgrade_progress"))
+						if elapsed >= loadingSlowThreshold {
+							ui.Text(c, tr(c, "onboarding.setup.slow_notice")).TextColor(c.Theme().TextMuted)
+						}
+					})
 				})
 			})
 			return
@@ -180,41 +185,46 @@ func (s *viewState) setupGuide(c *ui.Context) {
 		upgrading := s.actionBusy("upgrade-cli")
 		card(c, tr(c, "onboarding.cli.upgrade_card"), func() {
 			ui.Text(c, cliOutdatedSummary(s.ready.CLI.Version)).TextColor(c.Theme().TextMuted)
+			var showProgress bool
+			var elapsed time.Duration
 			if bound {
 				ui.Text(c, tr(c, "onboarding.cli.bound_notice")).TextColor(c.Theme().TextMuted)
 			} else {
-				row := ui.Row(c.Key("upgrade-cli-actions")).Wrap().AlignItems(ui.Center).Gap(tokens(c).Density.Row)
-				showProgress, elapsed := delayedElapsed(c, row, "upgrade-cli", upgrading)
+				row := ui.Row(c.Key("upgrade-cli-actions")).Wrap().AlignItems(ui.Center).Gap(t.Density.Row)
+				showProgress, elapsed = delayedElapsed(c, row, "upgrade-cli", upgrading)
 				row.Children(func() {
 					if primaryActionButton(c, tr(c, "onboarding.cli.upgrade_button"), upgrading).Disabled(s.busy).Clicked() {
 						s.upgradeCLI()
 					}
 					button(c, tr(c, "onboarding.setup.open_settings")).Disabled(s.busy).OnClick(func() { s.openGeneralSettings() })
 				})
+			}
+			ui.Column(c.Key("upgrade-cli-status")).FillWidth().MinHeight(44).Gap(t.Density.Tight).
+				Transition(sizeHeightTransition(c)).Children(func() {
 				if showProgress {
 					progressBar(c, -1, tr(c, "onboarding.cli.upgrade_progress"))
 					if elapsed >= loadingSlowThreshold {
 						ui.Text(c, tr(c, "onboarding.setup.slow_notice")).TextColor(c.Theme().TextMuted)
 					}
 				}
-			}
-			if s.cliInstallStatus != "" {
-				ui.Text(c, s.cliInstallStatus)
-			}
+				if s.cliInstallStatus != "" {
+					ui.Text(c, s.cliInstallStatus)
+				}
+			})
 		})
 		return
 	}
 	card(c, tr(c, "onboarding.setup.title"), func() {
 		ui.Text(c, tr(c, "onboarding.setup.steps_summary")).TextColor(c.Theme().TextMuted)
-		if s.ready.CLI.Status == "outdated" && !s.cliAutoUpgradeActive() && !s.cliUpgradeErrorVisible() {
+		collapseReveal(c, "setup-cli-outdated", s.ready.CLI.Status == "outdated" && !s.cliAutoUpgradeActive() && !s.cliUpgradeErrorVisible(), t.Density.Tight, func() {
 			noticeBanner(c, noticeBannerOptions{
 				Kind:    stateWarning,
 				Size:    bannerCompact,
 				Message: cliOutdatedSummary(s.ready.CLI.Version),
 			})
-		}
+		})
 		preparing := s.actionBusy("prepare-env")
-		row := ui.Row(c.Key("setup-actions")).Wrap().AlignItems(ui.Center).Gap(tokens(c).Density.Row)
+		row := ui.Row(c.Key("setup-actions")).Wrap().AlignItems(ui.Center).Gap(t.Density.Row)
 		showProgress, elapsed := delayedElapsed(c, row, "prepare-env", preparing)
 		row.Children(func() {
 			if primaryActionButton(c, tr(c, "onboarding.setup.prepare_button"), preparing).Disabled(s.busy).Clicked() {
@@ -222,14 +232,17 @@ func (s *viewState) setupGuide(c *ui.Context) {
 			}
 			button(c, tr(c, "onboarding.setup.open_settings")).Disabled(s.busy).OnClick(func() { s.openGeneralSettings() })
 		})
-		if showProgress {
-			progressBar(c, -1, tr(c, "onboarding.setup.progress_label"))
-			if elapsed >= loadingSlowThreshold {
-				ui.Text(c, tr(c, "onboarding.setup.slow_notice")).TextColor(c.Theme().TextMuted)
+		ui.Column(c.Key("setup-progress-status")).FillWidth().MinHeight(44).Gap(t.Density.Tight).
+			Transition(sizeHeightTransition(c)).Children(func() {
+			if showProgress {
+				progressBar(c, -1, tr(c, "onboarding.setup.progress_label"))
+				if elapsed >= loadingSlowThreshold {
+					ui.Text(c, tr(c, "onboarding.setup.slow_notice")).TextColor(c.Theme().TextMuted)
+				}
 			}
-		}
-		if s.cliInstallStatus != "" {
-			ui.Text(c, s.cliInstallStatus)
-		}
+			if s.cliInstallStatus != "" {
+				ui.Text(c, s.cliInstallStatus)
+			}
+		})
 	})
 }

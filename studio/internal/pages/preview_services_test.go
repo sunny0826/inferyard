@@ -53,6 +53,7 @@ func TestPreviewMultiServicesUsageProbeAndDiscovery(t *testing.T) {
 	// Expand second service card (Preview-Small.gguf) and open its Usage Examples drawer.
 	click(t, tt, "Preview-Small.gguf")
 	tt.Frame()
+	settleMotion(tt)
 	usageLabel := l10n.TR("services.card.action.usage") + " · Preview-Small.gguf"
 	click(t, tt, usageLabel)
 	tt.Frame()
@@ -221,6 +222,7 @@ func TestPreviewServiceParamsDrawerPresetsPortConflictAndLocalDir(t *testing.T) 
 	}
 	click(t, tt, l10n.TR("services.params.preset.save_as"))
 	tt.Frame()
+	settleMotion(tt)
 	s.serviceParams.namedPresetDraft = "Fast-Throughput-Preset"
 	tt.Frame()
 	click(t, tt, l10n.TR("services.params.preset.save_confirm"))

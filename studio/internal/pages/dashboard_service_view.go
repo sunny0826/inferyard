@@ -91,50 +91,48 @@ func (w *viewState) serviceViewWithBar(c *ui.Context, embedBar bool) {
 			}
 		}
 	})
-	if w.bindingStale {
+	collapseReveal(c, "service-binding-stale", w.bindingStale, t.Density.Tight, func() {
 		noticeBanner(c, noticeBannerOptions{Kind: stateDanger, Size: bannerCompact, Message: tr(c, "dashboard.service.binding_stale")})
-	}
-	if w.stepFailed() {
+	})
+	collapseReveal(c, "service-step-failed", w.stepFailed(), t.Density.Tight, func() {
 		title := tr(c, "dashboard.service.failed_title")
 		if w.step() == 3 {
 			title = tr(c, "dashboard.service.bind_failed_title")
 		}
 		failureView(c, title, w.activeTaskFailure(),
 			tr(c, "dashboard.service.failed_hint"))
-	}
-	if showLogIcon {
+	})
+	collapseReveal(c, "service-log-diag", showLogIcon, t.Density.Tight, func() {
 		w.engineLogDiagnosticsView(c)
-	}
-	switch w.engineState.State {
-	case "orphaned":
+	})
+	collapseReveal(c, "service-orphaned-block", w.engineState.State == "orphaned", t.Density.Tight, func() {
 		noticeBanner(c, noticeBannerOptions{Kind: stateWarning, Size: bannerCompact, Message: tr(c, "dashboard.service.orphaned_notice")})
 		errorView(c, w.engineState.Error)
 		w.stopOrphanButton(c)
-	case "starting":
+	})
+	collapseReveal(c, "service-starting-block", w.engineState.State == "starting", t.Density.Tight, func() {
 		host := ui.Column(c.Key("engine-starting")).FillWidth().Gap(t.Density.Tight)
 		showBar, elapsed := delayedElapsed(c, host, "engine-starting", true)
 		host.Children(func() {
-			ui.Text(c, trf(c, "dashboard.service.starting", "pid", w.engineState.Pid))
-			if showBar {
-				if embedBar {
-					progressBar(c, -1, tr(c, "dashboard.service.starting_progress"))
-				}
-				if elapsed >= loadingSlowThreshold {
-					ui.Text(c, tr(c, "dashboard.service.starting_slow")).TextColor(t.Color.FgSecondary)
-				}
-			}
+			ui.Text(c, trf(c, "dashboard.service.starting", "pid", w.engineState.Pid)).FontFeatures("tnum")
+			collapseReveal(c, "service-starting-bar", showBar && embedBar, t.Density.Tight, func() {
+				progressBar(c, -1, tr(c, "dashboard.service.starting_progress"))
+			})
+			collapseReveal(c, "service-starting-slow", showBar && elapsed >= loadingSlowThreshold, t.Density.Tight, func() {
+				ui.Text(c, tr(c, "dashboard.service.starting_slow")).TextColor(t.Color.FgSecondary)
+			})
 		})
-	}
+	})
 	candidateReady := w.candidate != "" || w.task.start.candidate != ""
-	if !candidateReady {
+	collapseReveal(c, "service-need-candidate", !candidateReady, t.Density.Tight, func() {
 		ui.Text(c, tr(c, "dashboard.service.need_candidate"))
-	}
-	if w.running() != nil {
+	})
+	collapseReveal(c, "service-locked-run", w.running() != nil, t.Density.Tight, func() {
 		ui.Text(c, tr(c, "dashboard.service.locked_during_run"))
-	}
-	if w.binding {
+	})
+	collapseReveal(c, "service-binding-bundle", w.binding, t.Density.Tight, func() {
 		ui.Text(c, trf(c, "dashboard.service.binding_bundle", "bundle", displayName(w.bindingBundle)))
-	}
+	})
 	componentFoldKeyed(c, "bind-discovered-services", tr(c, "dashboard.service.connect_existing_fold"), func() { w.discoveryBody(c, true) })
 	componentFold(c, tr(c, "dashboard.service.manual_fold"), func() {
 		w.ensureManualProcesses()
@@ -144,7 +142,7 @@ func (w *viewState) serviceViewWithBar(c *ui.Context, embedBar bool) {
 			options = append(options, fmt.Sprintf("%d · %s", p.PID, p.Name))
 		}
 		searchableSelectField(c, tr(c, "dashboard.service.manual_process"), "", tr(c, "dashboard.service.manual_process_placeholder"), tr(c, "dashboard.service.manual_process_empty"), &w.process, options)
-		field(c, tr(c, "dashboard.service.manual_endpoint"), &w.bindEndpoint).Description(tr(c, "dashboard.service.manual_endpoint_desc")).Error(urlError(w.bindEndpoint))
+		monoField(c, tr(c, "dashboard.service.manual_endpoint"), tr(c, "dashboard.service.manual_endpoint_desc"), "", urlError(w.bindEndpoint), &w.bindEndpoint)
 		ui.Row(c).FillWidth().Justify(ui.End).AlignItems(ui.Center).Children(func() {
 			if secondaryActionButton(c, tr(c, "dashboard.service.manual_connect_button"), w.binding).Disabled(w.busy || w.running() != nil || w.process == "" || w.bindEndpoint == "").Clicked() {
 				if urlError(w.bindEndpoint) != "" {
@@ -162,19 +160,12 @@ func (w *viewState) serviceViewWithBar(c *ui.Context, embedBar bool) {
 	showRebind := w.engineState.State == "running" && w.failure != nil
 	ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
 	ui.Row(c).FillWidth().Wrap().Justify(ui.End).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-		startButton := button
-		if startable {
-			startButton = primaryButton
-		}
-		if startButton(c, tr(c, "dashboard.service.start_button")).Disabled(w.busy || !candidateReady || !startable || w.running() != nil).Clicked() {
-			w.startEngine()
+		rebindLabel := tr(c, "dashboard.service.rebind_failed_button")
+		if b := w.bindTarget(); b != nil && b.BoundPath != nil {
+			rebindLabel = tr(c, "dashboard.service.rebind_button")
 		}
 		if showRebind {
-			label := tr(c, "dashboard.service.rebind_failed_button")
-			if b := w.bindTarget(); b != nil && b.BoundPath != nil {
-				label = tr(c, "dashboard.service.rebind_button")
-			}
-			if primaryButton(c, label).Disabled(w.busy || w.running() != nil).Clicked() {
+			if primaryButton(c, rebindLabel).Disabled(w.busy || w.running() != nil).Clicked() {
 				if w.task.stage == "bind" {
 					w.retryBenchmark()
 				} else if w.bindingPhase() {
@@ -185,6 +176,15 @@ func (w *viewState) serviceViewWithBar(c *ui.Context, embedBar bool) {
 					w.executeBindingFor(target, command, e)
 				}
 			}
+		} else {
+			outlineButton(c, rebindLabel).Disabled(true)
+		}
+		startButton := button
+		if startable {
+			startButton = primaryButton
+		}
+		if startButton(c, tr(c, "dashboard.service.start_button")).Disabled(w.busy || !candidateReady || !startable || w.running() != nil).Clicked() {
+			w.startEngine()
 		}
 	})
 }

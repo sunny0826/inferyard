@@ -35,9 +35,9 @@ func (s *viewState) libraryView(c *ui.Context) {
 	}
 
 	host.Children(func() {
-		if isRemote && !node.Online {
+		collapseReveal(c, "library-remote-offline-"+nodeID, isRemote && !node.Online, 0, func() {
 			s.libraryRemoteOfflineStrip(c, node)
-		}
+		})
 		if !isRemote {
 			s.downloadTaskGuide(c)
 		}
@@ -124,16 +124,21 @@ func (s *viewState) libraryTabBar(c *ui.Context, reg core.Registry) {
 					}
 					row.Children(func() {
 						components.Icon(c, tab.icon).Size(15, 15).TextColor(fg)
-						txt := ui.Text(c, tab.label).FontSize(t.Type.Body).TextColor(fg).SingleLine()
-						if active {
-							txt.Bold()
-						}
+						labelW := boldStableWidth(c, tab.label, t.Type.Body)
+						ui.Box(c).MinWidth(labelW).AlignItems(ui.Center).Children(func() {
+							txt := ui.Text(c, tab.label).FontSize(t.Type.Body).TextColor(fg).SingleLine()
+							if active {
+								txt.Bold()
+							}
+						})
 						cntBg, cntFg := t.Color.Sunken, t.Color.FgSecondary
 						if active {
 							cntBg, cntFg = t.Color.AccentSubtleBg, t.Color.FgPrimary
 						}
-						ui.Box(c).AlignSelf(ui.Center).Padding(1, 7).Radius(t.Radius.Full).Background(cntBg).Children(func() {
-							ui.Text(c, fmt.Sprintf("%d", tab.count)).FontSize(c.Theme().Rem(.86)).FontFeatures("tnum").TextColor(cntFg).SingleLine()
+						pillFont := c.Theme().Rem(.86)
+						pillW := tabularSampleWidth(c, "99", max(t.Type.ShellLabel, pillFont), 400) + 14
+						ui.Box(c).AlignSelf(ui.Center).MinWidth(pillW).AlignItems(ui.Center).Justify(ui.Center).Padding(1, 7).Radius(t.Radius.Full).Background(cntBg).Children(func() {
+							ui.Text(c, fmt.Sprintf("%d", tab.count)).FontSize(pillFont).FontFeatures("tnum").TextColor(cntFg).SingleLine()
 						})
 					})
 					barColor := ui.RGBA(0, 0, 0, 0)
@@ -236,7 +241,7 @@ func (s *viewState) libraryEnginesTab(c *ui.Context, isRemote bool, node core.No
 				outlineIconButton(c, btnIcon, btnLabel).OnClick(func() { *wizardOpen = !*wizardOpen })
 			}
 		})
-		if !isRemote && *wizardOpen {
+		collapseReveal(c, "library-local-engine-wizard", !isRemote && *wizardOpen, 0, func() {
 			applyMaterial(c, ui.Column(c).FillWidth().Gap(t.Density.CardGap).Padding(t.Card.Padding), materialInset).Children(func() {
 				studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
 					ui.Row(c).Grow(1).MinWidth(0).Children(func() {
@@ -248,7 +253,7 @@ func (s *viewState) libraryEnginesTab(c *ui.Context, isRemote bool, node core.No
 				})
 				s.localEngineRegistrationView(c)
 			})
-		}
+		})
 		if len(reg.Engines) == 0 {
 			var action func()
 			if !isRemote {
@@ -311,7 +316,12 @@ func (s *viewState) installedRemoteEngineRow(c *ui.Context, node core.NodeSnapsh
 			studioTooltipIfTruncated(c, pathEl, eng.Path, eng.Path, t.Type.Caption, false)
 		})
 		studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row), func() {
-			s.renderEngineUpdateAction(c, eng)
+			ui.Box(c.Key("remote-eng-update-slot-" + eng.Path)).
+				MinWidth(t.Control.MD).MinHeight(t.Control.MD).
+				AlignItems(ui.Center).Justify(ui.Center).
+				Children(func() {
+					s.renderEngineUpdateAction(c, eng)
+				})
 			if eng.Deletable {
 				if dangerIconButton(c, remixicon.Trash, tr(c, "nodes.lib.delete_remote_asset")).
 					Label(tr(c, "nodes.lib.delete_remote_asset") + " · " + eng.Name).

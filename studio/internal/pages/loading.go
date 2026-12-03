@@ -127,26 +127,7 @@ func refreshButton(c *ui.Context, label string, active bool) ui.Element {
 }
 
 func actionButton(c *ui.Context, variant components.ButtonVariant, label string, active bool) ui.Element {
-	t := tokens(c)
-	b := styleButtonSize(c, components.Button(c, "", variant), sizeMD).Label(label)
-	if variant == components.ButtonSecondary {
-		applySecondaryButtonPalette(c, b)
-	}
-	showSpinner := delayedVisible(c, b, "btn-spinner", active)
-	side := buttonIconNone
-	if showSpinner {
-		side = buttonIconLeading
-	}
-	applyButtonOpticalPadding(b, t, sizeMD, side)
-	b.Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight + 2).Children(func() {
-			if showSpinner {
-				components.Spinner(c, components.SpinnerRing).Size(14, 14).Label(trf(c, "common.loading.action_busy", "label", label))
-			}
-			ui.Text(c, label).SingleLine()
-		})
-	})
-	return b
+	return busyHoldButton(c, variant, label, active)
 }
 
 func primaryActionButton(c *ui.Context, label string, active bool) ui.Element {
@@ -159,7 +140,11 @@ func secondaryActionButton(c *ui.Context, label string, active bool) ui.Element 
 
 func skeletonCard(c *ui.Context, title string, lines int, label string) {
 	t := tokens(c)
-	applyMaterial(c, ui.Column(c).MinWidth(0).Gap(t.Density.CardGap).Padding(t.Card.Padding), materialCard).
+	minH := float32(lines*28 + 44)
+	if title != "" {
+		minH += 28
+	}
+	applyMaterial(c, ui.Column(c).MinWidth(0).MinHeight(minH).Gap(t.Density.CardGap).Padding(t.Card.Padding), materialCard).
 		Children(func() {
 			if title != "" {
 				heading(c, title, 2)
@@ -169,14 +154,14 @@ func skeletonCard(c *ui.Context, title string, lines int, label string) {
 }
 
 func pageLoadingSkeleton(c *ui.Context) {
-	skeletonCard(c, "", 3, tr(c, "common.loading.primary_content"))
-	skeletonCard(c, "", 4, tr(c, "common.loading.detail_content"))
+	skeletonCard(c, "", 4, tr(c, "common.loading.primary_content"))
+	skeletonCard(c, "", 5, tr(c, "common.loading.detail_content"))
 }
 
 func detailLoadingSkeleton(c *ui.Context) {
-	skeletonCard(c, tr(c, "common.loading.task_summary_title"), 3, tr(c, "common.loading.task_summary_label"))
-	skeletonCard(c, tr(c, "common.loading.live_progress_title"), 4, tr(c, "common.loading.case_progress_label"))
-	skeletonCard(c, tr(c, "common.loading.resource_chart_title"), 3, tr(c, "common.loading.resource_samples_label"))
+	skeletonCard(c, tr(c, "common.loading.task_summary_title"), 4, tr(c, "common.loading.task_summary_label"))
+	skeletonCard(c, tr(c, "common.loading.live_progress_title"), 6, tr(c, "common.loading.case_progress_label"))
+	skeletonCard(c, tr(c, "common.loading.resource_chart_title"), 5, tr(c, "common.loading.resource_samples_label"))
 }
 
 func (s *viewState) currentClock(c *ui.Context) time.Time {
@@ -213,15 +198,9 @@ func formatElapsedDurationFor(locale string, d time.Duration) string {
 	mins := secs / 60
 	remSecs := secs % 60
 	if mins < 60 {
-		if remSecs == 0 {
-			return l10n.Tf(locale, "common.duration.minutes", "minutes", mins)
-		}
 		return l10n.Tf(locale, "common.duration.minutes_seconds", "minutes", mins, "seconds", remSecs)
 	}
 	hours := mins / 60
 	remMins := mins % 60
-	if remMins == 0 {
-		return l10n.Tf(locale, "common.duration.hours", "hours", hours)
-	}
 	return l10n.Tf(locale, "common.duration.hours_minutes", "hours", hours, "minutes", remMins)
 }

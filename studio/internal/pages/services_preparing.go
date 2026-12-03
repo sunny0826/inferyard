@@ -70,7 +70,7 @@ func (s *viewState) renderPreparingServiceCard(c *ui.Context, prep pendingServic
 	cardKey := core.ServiceIDFor(prep.model, prep.engine)
 	ctxStr := formatContextTokens(prep.contextSize)
 
-	applyMaterial(c, ui.Column(c.Key("preparing-service-card-"+cardKey)).FillWidth().Padding(pad).Gap(t.Density.Row), materialCard).Radius(outerR).Children(func() {
+	applyMaterial(c, ui.Column(c.Key("preparing-service-card-"+cardKey)).FillWidth().MinHeight(140).Padding(pad).Gap(t.Density.Row), materialCard).Radius(outerR).Children(func() {
 		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 			modelIconBox(c, s.modelIconHint(prep.model), 28, innerR)
 			ui.Text(c, prep.model).Bold().FontSize(t.Type.CardTitle).SingleLine()
@@ -84,4 +84,24 @@ func (s *viewState) renderPreparingServiceCard(c *ui.Context, prep pendingServic
 		})
 		progressBar(c, -1, tr(c, "sidebar.status.service_starting"))
 	})
+}
+
+func applyAccentBorderOverlay(el ui.Element, accent ui.Color, radius float32) {
+	el.Border(1, accent).DrawOver(func(p *ui.Painter, r ui.Rect) {
+		inset := ui.Rect{X: r.X + 0.75, Y: r.Y + 0.75, W: max(0, r.W-1.5), H: max(0, r.H-1.5)}
+		p.Stroke(inset, accent, max(0, radius-0.75), 1.5)
+	})
+}
+
+func serviceStateBadgeMinWidth(c *ui.Context) float32 {
+	t := tokens(c)
+	loc := contextLocale(c)
+	fontSize := c.Theme().Rem(.86)
+	var maxW float32
+	for _, st := range []string{"running", "starting", "stopping", "orphaned", "stopped", "failed"} {
+		if w := tabularSampleWidth(c, stateLabelFor(loc, st), fontSize, 400); w > maxW {
+			maxW = w
+		}
+	}
+	return 5 + t.Density.Tight + maxW
 }

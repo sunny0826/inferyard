@@ -77,11 +77,15 @@ func (s *viewState) proxySettingsView(c *ui.Context) {
 		Description: tr(c, "settings.proxy.description"),
 		Dirty:       s.proxyEdited(),
 		Fields: func() {
-			fieldWithSubmit(c, tr(c, "settings.proxy.url_label"), &s.downloadProxy, func() {
-				s.saveProxySettings(c)
-			}).
-				Placeholder("http://127.0.0.1:7890").
-				Error(downloadProxyErrorFor(loc, s.downloadProxy))
+			monoFieldWithSubmit(
+				c,
+				tr(c, "settings.proxy.url_label"),
+				"",
+				"http://127.0.0.1:7890",
+				downloadProxyErrorFor(loc, s.downloadProxy),
+				&s.downloadProxy,
+				func() { s.saveProxySettings(c) },
+			)
 		},
 		Actions: func() {
 			if primaryActionButton(c, tr(c, "settings.proxy.save"), s.actionBusy("save-proxy")).Disabled(!s.canSaveProxy()).Clicked() {

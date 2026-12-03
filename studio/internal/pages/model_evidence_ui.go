@@ -143,12 +143,12 @@ func serviceModelSpeedTile(c *ui.Context, radius float32, label, modelName, engi
 		Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).Gap(2).Children(func() {
 		ui.Text(c, label).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgSecondary).SingleLine()
 		ui.Text(c, modelName).Bold().FontSize(t.Type.Section).TextColor(t.Color.FgPrimary).SingleLine()
-		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+		ui.Row(c).FillWidth().MinHeight(t.Control.SM).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
 			speedText := trf(c, "services.card.metric.speed_value", "tps", fmt.Sprintf("%.1f", rec.TokensPerSecond))
-			ui.Text(c, speedText).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(stateColor(c, stateSuccess)).SingleLine()
+			ui.Text(c, speedText).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(stateColor(c, stateSuccess)).MinWidth(0).SingleLine()
 			if rec.ReportRef != "" && onOpenReport != nil {
 				link := inlineButton(c, components.ButtonGhost, tr(c, "services.card.metric.view_report")).
-					Label(trf(c, "services.card.metric.view_report_label", "model", modelName))
+					Label(trf(c, "services.card.metric.view_report_label", "model", modelName)).Shrink(0)
 				if link.Clicked() {
 					onOpenReport()
 				}

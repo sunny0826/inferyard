@@ -229,12 +229,12 @@ func (s *viewState) applySettings(value core.SettingsResponse) {
 
 func (s *viewState) workspaceField(c *ui.Context) {
 	loc := contextLocale(c)
-	ui.Column(c).Gap(tokens(c).Density.Row).Children(func() {
-		s.pathFieldWithSubmit(c, tr(c, "settings.workspace.label"), &s.workspace, browseWorkspace, func() {
+	desc := directoryStateFor(loc, s.workspace, s.ready.Workspace, emptyText(s.settings.Effective.WorkspaceRoot))
+	errMsg := s.browseError(browseWorkspace.key, settingsPathError(s.workspace, emptyText(s.settings.Effective.WorkspaceRoot)))
+	ui.Column(c).FillWidth().Gap(tokens(c).Density.Row).Children(func() {
+		validatedPathField(c, s, tr(c, "settings.workspace.label"), desc, errMsg, &s.workspace, browseWorkspace, func() {
 			s.saveWorkspaceSettings(c)
-		}).
-			Description(directoryStateFor(loc, s.workspace, s.ready.Workspace, emptyText(s.settings.Effective.WorkspaceRoot))).
-			Error(s.browseError(browseWorkspace.key, settingsPathError(s.workspace, emptyText(s.settings.Effective.WorkspaceRoot))))
+		})
 	})
 }
 

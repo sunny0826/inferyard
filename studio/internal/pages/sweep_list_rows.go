@@ -96,7 +96,8 @@ func (s *viewState) renderSweepListRowWithTask(c *ui.Context, rec core.SweepReco
 						computeBackendBadge(c, s.engineComputeBackendByName(singleEngine))
 					}
 					inlineBadge(c, tr(c, "sweep.tab"), stateNeutral, badgeOptions{Size: sizeSM, Style: badgeOutline})
-					inlineBadge(c, sweepStateLabelFor(c, recCopy.State), sweepStateKind(recCopy.State), badgeOptions{Size: sizeSM, Style: badgeDot})
+					inlineBadge(c, sweepStateLabelFor(c, recCopy.State), sweepStateKind(recCopy.State), badgeOptions{Size: sizeSM, Style: badgeDot}).
+						MinWidth(sweepStateBadgeMinWidth(c))
 					if recCopy.State == core.SweepStateInterrupted && !s.sweepContinueBlocked(recCopy) {
 						if outlineIconButton(c, remixicon.Play, tr(c, "sweep.action.continue")).Disabled(s.busy || s.activeSweepID() != "").Clicked() {
 							s.continueSweep(recCopy.ID, false)
@@ -136,9 +137,6 @@ func sweepRunningItem(rec core.SweepRecord, liveTask *core.RunTask) *core.SweepI
 
 func (s *viewState) renderSweepActiveTrialStrip(c *ui.Context, rec core.SweepRecord, liveTask *core.RunTask, radius float32) {
 	item := sweepRunningItem(rec, liveTask)
-	if liveTask == nil && item == nil {
-		return
-	}
 	t := tokens(c)
 	var effTask core.RunTask
 	if liveTask != nil {
@@ -156,6 +154,16 @@ func (s *viewState) renderSweepActiveTrialStrip(c *ui.Context, rec core.SweepRec
 		}
 		if family == "" {
 			family = cmp.Or(item.Family, rec.Family)
+		}
+	} else {
+		if model == "" && !rec.IsCombo() {
+			model = strings.TrimSpace(rec.Base.Model)
+		}
+		if engine == "" && !rec.IsCombo() {
+			engine = strings.TrimSpace(rec.Base.Engine)
+		}
+		if family == "" {
+			family = rec.Family
 		}
 	}
 	var itemParts []string
@@ -224,9 +232,11 @@ func (s *viewState) renderSweepActiveTrialStrip(c *ui.Context, rec core.SweepRec
 				engineIconBox(c, engHint, 24, iconR)
 				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 					ui.Text(c, headingText).FontSize(t.Type.Caption).Bold().TextColor(t.Color.FgPrimary).SingleLine()
-					if sub != "" {
-						ui.Text(c, sub).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
-					}
+					ui.Box(c).FillWidth().MinHeight(captionLineHeight(c)).Children(func() {
+						if sub != "" {
+							ui.Text(c, sub).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
+						}
+					})
 				})
 				ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
 					computeBackendBadge(c, taskBackend)
@@ -234,18 +244,17 @@ func (s *viewState) renderSweepActiveTrialStrip(c *ui.Context, rec core.SweepRec
 						exclusivityBadge(c, exclusivity)
 					}
 					if statusLabel != "" {
-						inlineBadge(c, statusLabel, statusKind, badgeOptions{Size: sizeSM, Style: badgeDot})
+						inlineBadge(c, statusLabel, statusKind, badgeOptions{Size: sizeSM, Style: badgeDot}).
+							MinWidth(taskStatusBadgeMinWidth(c))
 					}
 				})
 			})
-			if liveProgress >= 0 {
-				progressBar(c, liveProgress, headingText).Height(3)
-			}
+			progressBar(c, liveProgress, headingText).Height(3)
 		})
 	})
 }
 
-func (s *viewState) renderRunningSweeps(c *ui.Context, tasks []core.RunTask, lookup sweepRunLookup) (bool, map[string]bool) {
+func (s *viewState) renderRunningSweeps(c *ui.Context, items *staggerList, tasks []core.RunTask, lookup sweepRunLookup) (bool, map[string]bool) {
 	activeID := s.activeSweepID()
 	found, listedActive := false, false
 	absorbed := map[string]bool{}
@@ -274,30 +283,14 @@ func (s *viewState) renderRunningSweeps(c *ui.Context, tasks []core.RunTask, loo
 		if liveTask != nil {
 			absorbed[liveTask.TaskId] = true
 		}
-		s.renderSweepListRowWithTask(c, rec, liveTask)
+		recCopy, liveCopy := rec, liveTask
+		items.item("sweep-"+recCopy.ID, func() { s.renderSweepListRowWithTask(c, recCopy, liveCopy) })
 	}
 	if activeID != "" && !listedActive && !s.remoteView() {
 		found = true
-		s.renderPreparingSweepRow(c, activeID)
+		items.item("sweep-prep-"+activeID, func() { s.renderPreparingSweepRow(c, activeID) })
 	}
 	return found, absorbed
-}
-
-func (s *viewState) renderInterruptedSweepsSection(c *ui.Context) {
-	var interrupted []core.SweepRecord
-	for _, rec := range s.sweeps {
-		if rec.State == core.SweepStateInterrupted && s.sweepOnActiveNode(rec) {
-			interrupted = append(interrupted, rec)
-		}
-	}
-	if len(interrupted) == 0 {
-		return
-	}
-	section(c, tr(c, "sweep.list.interrupted_group"), func() {
-		for _, rec := range interrupted {
-			s.renderSweepListRow(c, rec)
-		}
-	})
 }
 
 func sweepNeedsQualityBackfill(rec core.SweepRecord) bool {

@@ -91,14 +91,14 @@ func pipelineCard(c *ui.Context, spec pipelineCardOptions) {
 				}
 			})
 		}
-		if len(spec.Steps) > 0 {
+		collapseReveal(c, "pipeline-rail-wrap-"+spec.Key, len(spec.Steps) > 0, 0, func() {
 			pipelineRail(c, spec)
-		}
-		if spec.SubHeader != nil {
+		})
+		collapseReveal(c, "pipeline-subheader-wrap-"+spec.Key, spec.SubHeader != nil, 0, func() {
 			// Concentric radius (design-1): Card surface (20) - padding (12) = Inset (8).
 			applyMaterial(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Section).
 				Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(spec.SubHeader)
-		}
+		})
 		if spec.Body != nil {
 			embedBar := !spec.Progress.Active || len(spec.Steps) == 0
 			ui.Column(c).FillWidth().MinWidth(0).Gap(t.Density.CardGap).Children(func() {
@@ -172,22 +172,39 @@ func pipelineRail(c *ui.Context, spec pipelineCardOptions) {
 	}
 
 	host.Children(func() {
-		// Optically aligned label row (design-2): exact same weights and 4px gap as segments below.
+		// Optically aligned label row (design-2): uses the same damped anim.weights
+		// as the painted segments below so labels glide in lockstep instead of snapping.
+		pctMinW := tabularSampleWidth(c, "100%", t.Type.Caption, 700)
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(4).Children(func() {
 			for i, st := range spec.Steps {
-				ui.Row(c).Grow(targetWeights[i]).MinWidth(0).AlignItems(ui.Center).Gap(4).Children(func() {
+				w := anim.weights[i]
+				if w <= 0 {
+					w = targetWeights[i]
+				}
+				ui.Row(c).Grow(w).MinWidth(0).AlignItems(ui.Center).Gap(4).Children(func() {
+					ui.Box(c).Size(12, 12).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+						switch {
+						case i < spec.Current:
+							components.Icon(c, remixicon.Check).Size(12, 12).TextColor(t.Color.Success.Fg)
+						case i == spec.Current:
+							ambientLifecycleDot(c, activeScale, spec.Progress.Active && !spec.Failed)
+						default:
+							ui.Text(c, fmt.Sprintf("%d", i+1)).FontSize(t.Type.ShellDetail).FontFeatures("tnum").TextColor(t.Color.FgTertiary).SingleLine()
+						}
+					})
 					switch {
 					case i < spec.Current:
-						components.Icon(c, remixicon.Check).Size(12, 12).Shrink(0).TextColor(t.Color.Success.Fg)
 						ui.Text(c, st.Label).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
 					case i == spec.Current:
-						ambientLifecycleDot(c, activeScale, spec.Progress.Active && !spec.Failed)
 						ui.Text(c, st.Label).Bold().FontSize(t.Type.Caption).TextColor(activeScale.Fg).MinWidth(0).SingleLine()
-						if spec.Progress.PercentLabel != "" {
-							ui.Text(c, spec.Progress.PercentLabel).Bold().FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(activeScale.Fg).Shrink(0).SingleLine()
+						if spec.Progress.Active || spec.Progress.PercentLabel != "" {
+							ui.Row(c).MinWidth(pctMinW).Justify(ui.End).Shrink(0).Children(func() {
+								if spec.Progress.PercentLabel != "" {
+									ui.Text(c, spec.Progress.PercentLabel).Bold().FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(activeScale.Fg).SingleLine()
+								}
+							})
 						}
 					default:
-						ui.Text(c, fmt.Sprintf("%d", i+1)).FontSize(t.Type.ShellDetail).FontFeatures("tnum").TextColor(t.Color.FgTertiary).Shrink(0).SingleLine()
 						ui.Text(c, st.Label).FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary).MinWidth(0).SingleLine()
 					}
 				})

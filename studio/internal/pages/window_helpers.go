@@ -37,7 +37,7 @@ func (s *viewState) loadingView(c *ui.Context) {
 		button(c, tr(c, "shell.loading.retry_page")).AlignSelf(ui.Start).OnClick(s.refreshAction)
 		return
 	}
-	host := ui.Column(c.Key("page-loading")).FillWidth().Gap(tokens(c).Density.Section)
+	host := ui.Column(c.Key("page-loading")).FillWidth().MinHeight(360).Gap(tokens(c).Density.Section)
 	show := delayedVisible(c, host, "page-load", !s.loaded || s.hydrating)
 	host.Children(func() {
 		if show {
@@ -57,6 +57,25 @@ func (s *viewState) refreshAction() {
 
 func (s *viewState) header(c *ui.Context, title string) {
 	heading(c, title, 1)
+}
+
+func validatedPathField(c *ui.Context, s *viewState, label, description, errMsg string, value *string, spec browseSpec, onSubmit func()) ui.Element {
+	return validatedField(c, validatedFieldOptions{
+		Label:       label,
+		Description: description,
+		Error:       errMsg,
+		Input: func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(tokens(c).Density.Row).Children(func() {
+				el := studioTextBox(c, value).Grow(1).MinWidth(0)
+				if onSubmit != nil && el.Submitted() {
+					onSubmit()
+				}
+				button(c, tr(c, "browse.button")).Shrink(0).Label(trf(c, "browse.button_label", "label", label)).Disabled(s.busy || !s.canBrowse()).OnClick(func() {
+					s.browsePath(value, spec)
+				})
+			})
+		},
+	})
 }
 
 func field(c *ui.Context, label string, value *string) ui.Element {

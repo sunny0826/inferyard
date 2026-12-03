@@ -100,21 +100,25 @@ func (s *viewState) downloadsModelDrawer(c *ui.Context) {
 						}
 					})
 					ui.Text(c, activeURL).Selectable().FontSize(t.Type.Caption)
-					if !usingMirror && entry.SHA256 != "" {
-						ui.Text(c, trf(c, "downloads.engine_drawer.sha256_value", "sha256", entry.SHA256)).Selectable().FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-					}
+					hasSHA := !usingMirror && entry.SHA256 != ""
+					collapseReveal(c, "model-drawer-sha256-"+entry.ID, hasSHA, 0, func() {
+						ui.Text(c, trf(c, "downloads.engine_drawer.sha256_value", "sha256", entry.SHA256)).Selectable().FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
+					})
 					studioTooltipGroup(c, ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight), func() {
 						outlineIconButton(c, remixicon.Copy, tr(c, "downloads.action.copy_url")).Label(trf(c, "downloads.model_drawer.copy_url_label", "id", entry.ID)).OnClick(func() {
 							s.copyDownloadText(c, tr(c, "downloads.engine_drawer.section.urls"), activeURL)
 						})
-						if !usingMirror && entry.SHA256 != "" {
-							outlineIconButton(c, remixicon.Copy, tr(c, "downloads.action.copy_sha256")).Label(trf(c, "downloads.model_drawer.copy_sha256_label", "id", entry.ID)).OnClick(func() {
-								s.copyDownloadText(c, "SHA-256", entry.SHA256)
-							})
-						}
 						outlineIconButton(c, remixicon.ExternalLink, tr(c, "downloads.action.open_link")).Label(trf(c, "downloads.model_drawer.open_link_label", "id", entry.ID)).OnClick(func() {
 							s.openDownloadURL(c, modelCatalogTitle(entry), activeURL)
 						})
+						if entry.SHA256 != "" {
+							outlineIconButton(c, remixicon.Copy, tr(c, "downloads.action.copy_sha256")).
+								Label(trf(c, "downloads.model_drawer.copy_sha256_label", "id", entry.ID)).
+								Disabled(usingMirror).
+								OnClick(func() {
+									s.copyDownloadText(c, "SHA-256", entry.SHA256)
+								})
+						}
 					})
 				})
 			})
@@ -128,12 +132,20 @@ func (s *viewState) downloadsModelDrawer(c *ui.Context) {
 					})
 				}
 				ui.Box(c).Grow(1)
-				if s.isModelEntryDownloading(entry) {
-					button(c, tr(c, "downloads.action.downloading")).Label(trf(c, "downloads.model_drawer.download_this_label", "id", entry.ID)).Disabled(true)
-				} else {
-					primaryButton(c, tr(c, "downloads.model_drawer.download_this")).Label(trf(c, "downloads.model_drawer.download_this_label", "id", entry.ID)).Disabled(s.busy).OnClick(func() {
-						s.acquireModelSource(activeURL, "")
-					})
+				downloading := s.isModelEntryDownloading(entry)
+				ctaVariant := components.ButtonPrimary
+				ctaLabel := tr(c, "downloads.model_drawer.download_this")
+				ctaDisabled := s.busy
+				if downloading {
+					ctaVariant = components.ButtonSecondary
+					ctaLabel = tr(c, "downloads.action.downloading")
+					ctaDisabled = true
+				}
+				dlBtn := morphingLabelButton(c, "model-drawer-download-cta", ctaVariant, sizeMD, ctaLabel).
+					Label(trf(c, "downloads.model_drawer.download_this_label", "id", entry.ID)).
+					Disabled(ctaDisabled)
+				if !downloading && dlBtn.Clicked() {
+					s.acquireModelSource(activeURL, "")
 				}
 			})
 		})

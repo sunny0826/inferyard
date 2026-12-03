@@ -204,10 +204,13 @@ func (s *viewState) sidebarFooterBar(c *ui.Context) {
 	bar := ui.Row(c.Key("sidebar-footer-bar")).FillWidth().AlignItems(ui.Center).
 		Padding(t.Density.Tight, t.Density.Row, 0, t.Density.Row).Gap(t.Density.Tight)
 	studioTooltipGroup(c, bar, func() {
-		s.sidebarStatusArea(c)
-		ui.Spacer(c)
-		s.notificationBell(c, 0)
-		s.sidebarSettingsIcon(c)
+		ui.ScrollHorizontal(c).Grow(1).Shrink(1).MinWidth(0).AlignItems(ui.Center).Gap(2).Children(func() {
+			s.sidebarStatusArea(c)
+		})
+		ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(2).Children(func() {
+			s.notificationBell(c, 0)
+			s.sidebarSettingsIcon(c)
+		})
 	})
 }
 

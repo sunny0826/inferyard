@@ -103,9 +103,10 @@ func (w *viewState) candidateFields(c *ui.Context) {
 		}
 	})
 	w.recordCandidateSelection()
-	if w.checks.Checking > 0 {
-		ui.Text(c, trf(c, "dashboard.candidate.verifying_engines", "count", w.checks.Checking)).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-	}
+	collapseReveal(c, "candidate-verifying-engines", w.checks.Checking > 0, t.Density.Tight, func() {
+		ui.Text(c, trf(c, "dashboard.candidate.verifying_engines", "count", w.checks.Checking)).
+			FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
+	})
 
 	meta := w.modelMetadata(w.model)
 	speedSelected := w.speed != nil && (w.speed.selected || w.speed.sweep)
@@ -113,7 +114,7 @@ func (w *viewState) candidateFields(c *ui.Context) {
 	if !speedSelected {
 		summary = launchSummaryLine(w)
 	}
-	if meta != "" || summary != "" {
+	collapseReveal(c, "candidate-meta-strip", meta != "" || summary != "", t.Density.Tight, func() {
 		applyMaterial(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
 			Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
 			if w.model != "" {
@@ -129,22 +130,23 @@ func (w *viewState) candidateFields(c *ui.Context) {
 				ui.Text(c, summary).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
 			}
 		})
-	}
+	})
 
 	if w.speedSelection(c) || w.sweepSelection(c) {
 		return
 	}
 	w.bundleSelection(c)
 	w.localSelectionView(c)
-	if notice := lmStudioHandoffNotice(w); notice != "" {
+	handoffNotice := lmStudioHandoffNotice(w)
+	collapseReveal(c, "candidate-lmstudio-handoff", handoffNotice != "", t.Density.Tight, func() {
 		noticeBanner(c, noticeBannerOptions{
 			Kind:    stateInfo,
 			Size:    bannerCompact,
-			Message: notice,
+			Message: handoffNotice,
 		})
-	}
-	createDisabled := w.environmentMissing() || !w.preflightReady() || w.busy || !engineReady || w.model == "" || len(compatModels) == 0 || revoked || len(w.checkedBundles()) == 0 || w.engineState.State == "orphaned" || w.localSelectionError() != ""
-	if revoked {
+	})
+	createDisabled := w.environmentMissing() || !w.preflightReady() || w.busy || !engineReady || w.model == "" || len(compatModels) == 0 || revoked || !hasEligible || len(w.checkedBundles()) == 0 || w.engineState.State == "orphaned" || w.localSelectionError() != ""
+	collapseReveal(c, "candidate-engine-revoked", revoked, t.Density.Tight, func() {
 		el := w.eligibility(w.engine)
 		applyMaterial(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
 			Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
@@ -155,39 +157,37 @@ func (w *viewState) candidateFields(c *ui.Context) {
 				w.navigateTo("library", "")
 			})
 		})
-		createDisabled = true
-	} else if !hasEligible {
-		if w.checks.Checking == 0 && !w.engineVerifyPending {
-			if badName, badEl, ok := w.firstIneligibleEngine(); ok {
-				applyMaterial(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
-					Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
-					statusBadge(c, tr(c, "engine.badge.ineligible"), stateColor(c, stateWarning))
-					ui.Text(c, badName+" · "+human(badEl.Reason)).Grow(1).MinWidth(160)
-					outlineIconButton(c, remixicon.Cpu, tr(c, "dashboard.candidate.view_engines")).OnClick(func() {
+	})
+	showNoEligible := !revoked && !hasEligible && w.checks.Checking == 0 && !w.engineVerifyPending
+	collapseReveal(c, "candidate-no-eligible-engine", showNoEligible, t.Density.Tight, func() {
+		if badName, badEl, ok := w.firstIneligibleEngine(); ok {
+			applyMaterial(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
+				Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
+				statusBadge(c, tr(c, "engine.badge.ineligible"), stateColor(c, stateWarning))
+				ui.Text(c, badName+" · "+human(badEl.Reason)).Grow(1).MinWidth(160)
+				outlineIconButton(c, remixicon.Cpu, tr(c, "dashboard.candidate.view_engines")).OnClick(func() {
+					w.libraryTab = 1
+					w.navigateTo("library", "")
+				})
+			})
+		} else {
+			applyMaterial(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
+				Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
+				components.Icon(c, remixicon.Cpu).Size(14, 14).TextColor(t.Color.FgSecondary)
+				ui.Text(c, tr(c, "dashboard.candidate.no_engines")).Grow(1).MinWidth(160)
+				studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row), func() {
+					outlineIconButton(c, remixicon.Download, tr(c, "onboarding.assets.go_downloads")).OnClick(func() {
 						w.libraryTab = 1
 						w.navigateTo("library", "")
 					})
-				})
-			} else {
-				applyMaterial(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
-					Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
-					components.Icon(c, remixicon.Cpu).Size(14, 14).TextColor(t.Color.FgSecondary)
-					ui.Text(c, tr(c, "dashboard.candidate.no_engines")).Grow(1).MinWidth(160)
-					studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row), func() {
-						outlineIconButton(c, remixicon.Download, tr(c, "onboarding.assets.go_downloads")).OnClick(func() {
-							w.libraryTab = 1
-							w.navigateTo("library", "")
-						})
-						outlineIconButton(c, remixicon.Link, tr(c, "dashboard.candidate.register_engine")).OnClick(func() {
-							w.openLocalEngineWizard("")
-						})
+					outlineIconButton(c, remixicon.Link, tr(c, "dashboard.candidate.register_engine")).OnClick(func() {
+						w.openLocalEngineWizard("")
 					})
 				})
-			}
+			})
 		}
-		createDisabled = true
-	}
-	if engineReady && len(compatModels) == 0 {
+	})
+	collapseReveal(c, "candidate-no-compat-models", engineReady && len(compatModels) == 0, t.Density.Tight, func() {
 		applyMaterial(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
 			Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
 			components.Icon(c, remixicon.Box).Size(14, 14).TextColor(t.Color.FgSecondary)
@@ -197,17 +197,17 @@ func (w *viewState) candidateFields(c *ui.Context) {
 				w.navigateTo("library", "")
 			})
 		})
-	}
-	if w.engineState.State == "orphaned" {
+	})
+	collapseReveal(c, "candidate-orphan-actions", w.engineState.State == "orphaned", t.Density.Tight, func() {
 		w.stopOrphanButton(c)
-	}
-	if macOSBatteryWarning(w.device.Snapshot) {
+	})
+	collapseReveal(c, "candidate-battery-warning", macOSBatteryWarning(w.device.Snapshot), t.Density.Tight, func() {
 		noticeBanner(c, noticeBannerOptions{
 			Kind:    stateWarning,
 			Size:    bannerCompact,
 			Message: tr(c, "dashboard.candidate.macos_battery_warning"),
 		})
-	}
+	})
 	ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
 	ui.Row(c).FillWidth().Justify(ui.End).AlignItems(ui.Center).Children(func() {
 		if primaryButton(c, tr(c, "dashboard.candidate.start")).Disabled(createDisabled).Clicked() {
@@ -222,10 +222,10 @@ func (w *viewState) runView(c *ui.Context) {
 
 func (w *viewState) runViewWithBar(c *ui.Context, embedBar bool) {
 	t := tokens(c)
-	if w.stepFailed() && w.running() == nil && !w.serviceCardVisible() {
+	collapseReveal(c, "run-step-failed", w.stepFailed() && w.running() == nil && !w.serviceCardVisible(), t.Density.Tight, func() {
 		heading(c, tr(c, "dashboard.run.heading"), 3)
 		failureView(c, tr(c, "dashboard.run.incomplete_title"), w.activeTaskFailure(), tr(c, "dashboard.retry.completed_kept"))
-	}
+	})
 	if task := w.running(); task != nil {
 		value := -1.0
 		label := tr(c, "dashboard.run.waiting_progress")
@@ -280,9 +280,9 @@ func (w *viewState) runViewWithBar(c *ui.Context, embedBar bool) {
 		if embedBar {
 			progressBar(c, value, tr(c, "dashboard.run.progress_bar_label"))
 		}
-		if task.State == "cancelling" {
+		collapseReveal(c, "run-cancelling-notice-"+task.TaskId, task.State == "cancelling", t.Density.Tight, func() {
 			ui.Text(c, tr(c, "dashboard.run.cancelling_notice")).FontSize(t.Type.Caption).TextColor(stateColor(c, stateWarning))
-		}
+		})
 		elapsed := ""
 		if task.State != "cancelling" && !task.AwaitingService {
 			elapsed = w.formatTaskElapsed(c, emptyText(task.StartedAt))
@@ -292,14 +292,17 @@ func (w *viewState) runViewWithBar(c *ui.Context, embedBar bool) {
 			ambientLifecycleDot(c, t.Color.Active, task.State != "cancelling" && !task.AwaitingService)
 			ui.Text(c, label).FontFeatures("tnum")
 			if elapsed != "" {
-				ui.Text(c, "· "+elapsed).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
+				elapsedMinW := elapsedPillMinWidth(c) + tabularSampleWidth(c, "· ", t.Type.Caption, 400)
+				ui.Text(c, "· "+elapsed).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).MinWidth(elapsedMinW)
 			}
 			ui.Box(c).Grow(1)
 			if p != nil && p.CurrentCaseId != nil && *p.CurrentCaseId != "" {
 				inlineBadge(c, trf(c, "detail.current_case", "case_id", *p.CurrentCaseId), stateActive, badgeOptions{Size: sizeSM, Style: badgeSoft})
 			}
 			if embedBar && value >= 0 {
-				ui.Text(c, fmt.Sprintf("%.0f%%", value*100)).Bold().FontSize(t.Type.Section).FontFeatures("tnum").TextColor(stateColor(c, stateActive))
+				ui.Row(c).MinWidth(tabularSampleWidth(c, "100%", t.Type.Section, 700)).Justify(ui.End).Children(func() {
+					ui.Text(c, fmt.Sprintf("%.0f%%", value*100)).Bold().FontSize(t.Type.Section).FontFeatures("tnum").TextColor(stateColor(c, stateActive))
+				})
 			}
 		})
 		if cancelConfirmed {

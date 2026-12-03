@@ -101,6 +101,7 @@ func TestPreviewReportMultiRunWorkflowStaysInMemory(t *testing.T) {
 	}
 	click(t, tt, "展开其余 2 次运行")
 	tt.Frame()
+	settleMotion(tt)
 	targetRowLabel := "Qwen3.6-35B-A3B-8bit · vLLM · 32K · 答案通过 12 / 13"
 	if !tt.HasText(targetRowLabel) || !tt.HasText(l10n.TR("reports.list.collapse_runs")) {
 		t.Fatalf("expanding report card did not reveal remaining runs: %v", tt.Texts())

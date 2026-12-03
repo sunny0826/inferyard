@@ -99,7 +99,7 @@ func (s *viewState) caseDetailDrawer(c *ui.Context, modalKey string, open *bool,
 	split := hasPrompt && (hasResponse || showExpected) && winW >= 860
 
 	modalW := min(float32(640), max(float32(360), winW-80))
-	if split {
+	if winW >= 860 {
 		modalW = min(float32(940), max(float32(720), winW-80))
 	}
 	maxModalH := min(float32(680), max(float32(340), winH-96))
@@ -131,7 +131,7 @@ func (s *viewState) caseDetailDrawer(c *ui.Context, modalKey string, open *bool,
 		back.Children(func() {
 			panel := applyShadow(
 				ui.Column(c).Role(ui.RoleDialog).Label(ariaTitle).
-					Width(modalW).MaxWidthPercent(94).MaxHeight(maxModalH).
+					Width(modalW).MaxWidthPercent(94).Height(maxModalH).
 					Padding(0).Gap(0).
 					Background(t.Color.Elevated).
 					Border(1, t.Color.BorderDefault).
@@ -174,35 +174,36 @@ func (s *viewState) caseModalHeader(c *ui.Context, headerTitle string, item case
 					inlineBadge(c, item.QualityText, stateNeutral, badgeOptions{Size: sizeSM, Style: badgeSoft})
 				}
 			})
-			if hasCat || hasDur || hasErr {
-				ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Stack).Children(func() {
-					if hasCat {
-						ui.Row(c).AlignItems(ui.Center).Gap(5).Children(func() {
-							components.Icon(c, remixicon.Layers).Size(12, 12).TextColor(t.Color.FgTertiary).Role(ui.RoleNone)
-							ui.Text(c, item.Category).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).SingleLine()
-						})
-					}
-					if hasDur {
-						ui.Row(c).AlignItems(ui.Center).Gap(5).Children(func() {
-							components.Icon(c, remixicon.Clock).Size(12, 12).TextColor(t.Color.FgTertiary).Role(ui.RoleNone)
-							ui.Text(c, item.DurationText).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
-						})
-					}
-					if hasErr {
-						inlineBadge(c, item.ErrorCategory, stateDanger, badgeOptions{Size: sizeSM, Style: badgeSoft})
-					}
-				})
-			}
+			ui.Row(c).FillWidth().MinHeight(captionLineHeight(c)).Wrap().AlignItems(ui.Center).Gap(t.Density.Stack).Children(func() {
+				if hasCat {
+					ui.Row(c).AlignItems(ui.Center).Gap(5).Children(func() {
+						components.Icon(c, remixicon.Layers).Size(12, 12).TextColor(t.Color.FgTertiary).Role(ui.RoleNone)
+						ui.Text(c, item.Category).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).SingleLine()
+					})
+				}
+				if hasDur {
+					ui.Row(c).AlignItems(ui.Center).Gap(5).Children(func() {
+						components.Icon(c, remixicon.Clock).Size(12, 12).TextColor(t.Color.FgTertiary).Role(ui.RoleNone)
+						ui.Text(c, item.DurationText).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
+					})
+				}
+				if hasErr {
+					inlineBadge(c, item.ErrorCategory, stateDanger, badgeOptions{Size: sizeSM, Style: badgeSoft})
+				}
+			})
 		})
 
 		studioTooltipGroup(c, previewControlsEntrance(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row)), func() {
 			if item.Total > 1 {
+				counterW := tabularSampleWidth(c, fmt.Sprintf("%d / %d", item.Total, item.Total), t.Type.Caption, 400)
 				ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight + 2).Children(func() {
 					if caseModalIconButton(c, components.ButtonOutline, remixicon.ArrowLeft, 13, tr(c, "detail.case_drawer.prev_case"), item.OnPrev == nil).Clicked() && item.OnPrev != nil {
 						item.OnPrev()
 					}
-					ui.Text(c, fmt.Sprintf("%d / %d", item.Index+1, item.Total)).
-						FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
+					ui.Box(c).MinWidth(counterW).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+						ui.Text(c, fmt.Sprintf("%d / %d", item.Index+1, item.Total)).
+							FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
+					})
 					if caseModalIconButton(c, components.ButtonOutline, remixicon.ArrowRight, 13, tr(c, "detail.case_drawer.next_case"), item.OnNext == nil).Clicked() && item.OnNext != nil {
 						item.OnNext()
 					}
@@ -226,7 +227,7 @@ func casePromptMissingKey(isReport bool) string {
 func (s *viewState) caseModalBody(c *ui.Context, item caseDetailItem, hasPrompt, hasResponse, showExpected, split bool, bodyMaxH float32) {
 	t := tokens(c)
 	if !hasPrompt && !hasResponse && !showExpected {
-		ui.Column(c).FillWidth().Padding(t.Density.Page).Children(func() {
+		ui.Column(c).FillWidth().Grow(1).MinHeight(0).Padding(t.Density.Page).Children(func() {
 			infoBanner(c, tr(c, casePromptMissingKey(item.IsReport)))
 		})
 		return
@@ -243,8 +244,7 @@ func (s *viewState) caseModalBody(c *ui.Context, item caseDetailItem, hasPrompt,
 	expectedColor := semanticAccentColor(c, stateScale(c, stateSuccess))
 
 	if split {
-		paneH := estimateSplitPaneHeight(item.Prompt, item.Response, item.ExpectedAnswer, showExpected, bodyMaxH)
-		ui.Row(c).FillWidth().Height(paneH).AlignItems(ui.Stretch).Gap(0).Children(func() {
+		ui.Row(c).FillWidth().Grow(1).MinHeight(0).AlignItems(ui.Stretch).Gap(0).Children(func() {
 			ui.Column(c).Grow(42).MinWidth(0).FillHeight().Background(t.Color.Sunken).Children(func() {
 				s.casePaneHeader(c, remixicon.FileText, t.Color.FgTertiary,
 					tr(c, "detail.case_drawer.prompt_title"), tr(c, "detail.case_drawer.copy_prompt"),
@@ -275,7 +275,7 @@ func (s *viewState) caseModalBody(c *ui.Context, item caseDetailItem, hasPrompt,
 				if showExpected {
 					expectedBox := ui.Column(c).FillWidth().MinHeight(0).Background(t.Color.Sunken)
 					if hasResponse {
-						expectedBox.MaxHeight(max(float32(120), paneH*0.45)).Shrink(0)
+						expectedBox.MaxHeight(max(float32(120), bodyMaxH*0.45)).Shrink(0)
 					} else {
 						expectedBox.Grow(1)
 					}
@@ -295,7 +295,7 @@ func (s *viewState) caseModalBody(c *ui.Context, item caseDetailItem, hasPrompt,
 		return
 	}
 
-	ui.Scroll(c.Key("case-single-scroll-" + item.Key)).FillWidth().MaxHeight(bodyMaxH).Children(func() {
+	ui.Scroll(c.Key("case-single-scroll-" + item.Key)).FillWidth().Grow(1).MinHeight(0).Children(func() {
 		ui.Column(c).FillWidth().Gap(0).Children(func() {
 			if hasPrompt {
 				ui.Column(c).FillWidth().MinHeight(124).Background(t.Color.Sunken).Children(func() {
@@ -339,31 +339,6 @@ func (s *viewState) caseModalBody(c *ui.Context, item caseDetailItem, hasPrompt,
 			}
 		})
 	})
-}
-
-func estimateSplitPaneHeight(prompt, response, expected string, showExpected bool, maxH float32) float32 {
-	lines := func(text string, charsPerLine int) int {
-		if strings.TrimSpace(text) == "" {
-			return 0
-		}
-		n := 0
-		for _, para := range strings.Split(text, "\n") {
-			r := len([]rune(para))
-			n += max(1, (r+charsPerLine-1)/charsPerLine)
-		}
-		return n
-	}
-	leftH := float32(84 + max(1, lines(prompt, 36))*24)
-	rightH := float32(0)
-	if n := lines(response, 52); n > 0 {
-		rightH += float32(84 + n*24)
-	}
-	if showExpected {
-		if n := lines(expected, 52); n > 0 {
-			rightH += float32(84 + n*24)
-		}
-	}
-	return min(maxH, max(float32(168), max(leftH, rightH)))
 }
 
 func (s *viewState) casePaneHeader(c *ui.Context, icon func() *ui.SVG, iconColor ui.Color, label, copyLabel, body string, padLeft, padRight float32) {

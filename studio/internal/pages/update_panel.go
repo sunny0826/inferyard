@@ -46,9 +46,14 @@ func (s *viewState) updateHeaderBadge(c *ui.Context) {
 	theme := c.Theme()
 	t := tokens(c)
 	color := stateColor(c, kind)
-	b := components.Button(c, "", components.ButtonGhost).
+	b := components.Button(c.Key("update-header-badge"), "", components.ButtonGhost).
 		Height(max(float32(32), theme.Rem(2))).Padding(0, t.Density.Row, 0, max(4, t.Density.Row-2)).Radius(t.Radius.Control).
+		Transition(collapseTransition(c)).
 		Label(label)
+	if st.State == core.UpdateDownloading {
+		sample := trf(c, "update.badge.downloading_pct", "pct", 100)
+		b.MinWidth(tabularSampleWidth(c, sample, t.Type.Caption, 400) + theme.Space(4) + t.Density.Tight + t.Density.Row*2)
+	}
 	b.Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
 			el := components.Icon(c, icon).Size(theme.Space(4), theme.Space(4)).TextColor(color)
@@ -70,25 +75,28 @@ func (s *viewState) updateSettingsView(c *ui.Context) {
 	card(c, tr(c, "update.title"), func() {
 		keyValueRow(c, tr(c, "update.current_version"), "v"+strings.TrimPrefix(st.CurrentVersion, "v"), true)
 		statusText, statusKind := updateSettingsStatusFor(contextLocale(c), st)
-		if statusText != "" {
-			ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-				ui.Text(c, statusText).FontSize(t.Type.Caption).TextColor(stateColor(c, statusKind))
-			})
-		}
+		lineH := captionLineHeight(c)
+		ui.Column(c).FillWidth().MinWidth(0).MinHeight(lineH).Justify(ui.Center).
+			Transition(sizeHeightTransition(c)).Children(func() {
+			if statusText != "" {
+				ui.Text(c, statusText).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(stateColor(c, statusKind))
+			}
+		})
 		checkingOrBusy := s.updateRPCBusy || st.State == core.UpdateChecking || st.State == core.UpdateDownloading ||
 			st.State == core.UpdateVerifying || st.State == core.UpdateApplying
+		hasUpdateDetail := st.Release != nil || st.State == core.UpdateReadyToApply || st.State == core.UpdateError
 		ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 			if button(c, tr(c, "update.action.check")).Disabled(checkingOrBusy).Clicked() {
 				s.updateDialogOpen = true
 				s.triggerUpdateCheck()
 			}
-			if st.Release != nil || st.State == core.UpdateReadyToApply || st.State == core.UpdateError {
+			if updateExternalButton(c, tr(c, "update.prompt.view_changelog")).Clicked() {
+				s.openUpdateURL(c, updateChangelogURL(st))
+			}
+			if hasUpdateDetail {
 				if outlineButton(c, tr(c, "update.action.view")).Clicked() {
 					s.updateDialogOpen = true
 				}
-			}
-			if updateExternalButton(c, tr(c, "update.prompt.view_changelog")).Clicked() {
-				s.openUpdateURL(c, updateChangelogURL(st))
 			}
 		})
 	})
@@ -151,9 +159,9 @@ func (s *viewState) updateDialog(c *ui.Context) {
 		DisableEscapeClose:   st.State == core.UpdateApplying,
 	}, func(panel ui.Element) {
 		panel.Width(c.Theme().Space(125)).MaxWidthPercent(92).Children(func() {
-			ui.Column(c).FillWidth().Gap(t.Density.CardGap).Children(func() {
+			ui.Column(c).FillWidth().MinHeight(200).Gap(t.Density.CardGap).Transition(sizeHeightTransition(c)).Children(func() {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-					heading(c, tr(c, "update.title"), 2).Grow(1)
+					heading(c, tr(c, "update.title"), 2).Grow(1).MinWidth(0).SingleLine()
 					if st.Release != nil {
 						badge(c, "v"+strings.TrimPrefix(st.CurrentVersion, "v")+" → v"+st.Release.Version, stateActive, badgeOptions{Size: sizeSM})
 					} else {
@@ -161,12 +169,15 @@ func (s *viewState) updateDialog(c *ui.Context) {
 					}
 				})
 
-				s.updateChangelogCard(c, st)
+				collapseReveal(c, "update-changelog-wrap", updateReleaseURL(st.Release) != "", 0, func() {
+					s.updateChangelogCard(c, st)
+				})
 
 				workloads := s.effectiveUpdateWorkloads()
-				if workloads.Any() && (st.State == core.UpdateAvailable || st.State == core.UpdateDownloading || st.State == core.UpdateVerifying || st.State == core.UpdateReadyToApply) {
+				showWorkloads := workloads.Any() && (st.State == core.UpdateAvailable || st.State == core.UpdateDownloading || st.State == core.UpdateVerifying || st.State == core.UpdateReadyToApply)
+				collapseReveal(c, "update-workloads-wrap", showWorkloads, 0, func() {
 					noticeBanner(c, noticeBannerOptions{Kind: stateWarning, Size: bannerCompact, Icon: remixicon.TriangleAlert, Message: formatUpdateWorkloadWarningFor(loc, workloads)})
-				}
+				})
 
 				switch st.State {
 				case core.UpdateIdle, core.UpdateUpToDate:
@@ -235,12 +246,19 @@ func (s *viewState) updateDialog(c *ui.Context) {
 							s.dismissUpdateReadyPrompt(st)
 						}
 					}, func() {
-						if workloads.Any() {
-							if dangerButton(c, tr(c, "update.action.stop_and_install")).Disabled(s.updateRPCBusy).Clicked() {
-								s.triggerUpdateApply(true)
-							}
-						} else if primaryButton(c, tr(c, "update.action.update_and_restart")).Disabled(s.updateRPCBusy).Clicked() {
-							s.triggerUpdateApply(false)
+						stopAndInstall := workloads.Any()
+						label := tr(c, "update.action.update_and_restart")
+						variant := components.ButtonPrimary
+						if stopAndInstall {
+							label = tr(c, "update.action.stop_and_install")
+							variant = components.ButtonGhost
+						}
+						btn := morphingLabelButton(c, "update-apply-btn", variant, sizeMD, label).Disabled(s.updateRPCBusy)
+						if stopAndInstall {
+							applyUpdateDangerFace(c, btn)
+						}
+						if btn.Clicked() {
+							s.triggerUpdateApply(stopAndInstall)
 						}
 					})
 				case core.UpdateApplying:
@@ -272,8 +290,26 @@ func (s *viewState) updateDialog(c *ui.Context) {
 	})
 }
 
+func applyUpdateDangerFace(c *ui.Context, b ui.Element) {
+	theme := c.Theme()
+	t := tokens(c)
+	danger := t.State.Danger
+	if bp := paletteFor(theme.Dark).buttons; bp.dangerBg.A > 0 && !c.Preferences().HighContrast {
+		b.Background(bp.dangerBg).TextColor(bp.dangerFg).Border(1, bp.dangerBorder)
+		applyDeferredButtonFace(b, t.Radius.Control, bp.dangerHover, bp.dangerPressed, bp.dangerBorder, bp.dangerBorder)
+		return
+	}
+	baseBg := theme.Surface.Mix(danger, .10)
+	hovBg := theme.Surface.Mix(danger, .18)
+	prsBg := theme.Surface.Mix(danger, .28)
+	bdr := danger.Alpha(.7)
+	b.Background(baseBg).TextColor(danger.Mix(theme.Text, .2)).Border(1, bdr)
+	applyDeferredButtonFace(b, t.Radius.Control, hovBg, prsBg, bdr, bdr)
+}
+
 func updateDialogActions(c *ui.Context, secondary, primary func()) {
 	t := tokens(c)
+	ui.Box(c).Grow(1)
 	ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
 	ui.Row(c).FillWidth().Wrap().Justify(ui.End).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 		if secondary != nil {

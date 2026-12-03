@@ -153,7 +153,7 @@ func (s *viewState) renderCatalogModelCard(c *ui.Context, opts catalogModelCardO
 	modelCardShell(c, opts.key, opts.selected, func() {
 		ui.Row(c).FillWidth().MinHeight(46).AlignItems(ui.Start).Gap(t.Density.Row).Children(func() {
 			modelIconBox(c, title+" "+entry.ID+" "+entry.URL, 40, modelCardInnerRadius(t))
-			ui.Column(c).Grow(1).MinWidth(0).Gap(t.Density.Tight).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(0).Gap(t.Density.Tight).Transition(sizeHeightTransition(c)).Children(func() {
 				titleEl := ui.Text(c, title).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine().TruncateMiddle()
 				studioTooltipIfTruncated(c, titleEl, title, title, t.Type.Body, true)
 				ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {

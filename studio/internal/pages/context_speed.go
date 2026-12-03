@@ -193,9 +193,9 @@ func (s *viewState) speedSelection(c *ui.Context) bool {
 			}
 		}
 	}
-	if reason != "" || stopAction != nil {
+	collapseReveal(c, "speed-select-notice", reason != "" || stopAction != nil, 0, func() {
 		noticeBanner(c, noticeBannerOptions{Kind: stateWarning, Size: bannerCompact, Message: reason, Actions: stopAction})
-	}
+	})
 	ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
 	ui.Row(c).FillWidth().Justify(ui.End).AlignItems(ui.Center).Children(func() {
 		if primaryButton(c, tr(c, "speed.action.start")).Disabled(reason != "").Clicked() {
@@ -290,6 +290,17 @@ func speedStageStateKind(stage speedStage) stateKind {
 	}
 }
 
+func speedStageBadgeMinWidth(c *ui.Context) float32 {
+	fontSize := c.Theme().Rem(.86)
+	var maxW float32
+	for _, key := range speedStageKeys {
+		if w := tabularSampleWidth(c, tr(c, key), fontSize, 400); w > maxW {
+			maxW = w
+		}
+	}
+	return maxW + 5 + tokens(c).Density.Tight
+}
+
 func (s *viewState) speedTaskView(c *ui.Context) {
 	t := tokens(c)
 	r := s.speed.current
@@ -329,7 +340,8 @@ func (s *viewState) speedTaskView(c *ui.Context) {
 					ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 						ui.Text(c, fmt.Sprintf("%s · %s · %s", r.model, r.engine, speedContext(r.context))).Bold().FontSize(t.Type.Body).FontFeatures("tnum").TextColor(t.Color.FgPrimary).MinWidth(0)
 						computeBackendBadge(c, s.speedTaskBackend(r))
-						inlineBadge(c, tr(c, speedStageKeys[r.stage]), speedStageStateKind(r.stage), badgeOptions{Size: sizeSM, Style: badgeDot})
+						inlineBadge(c, tr(c, speedStageKeys[r.stage]), speedStageStateKind(r.stage), badgeOptions{Size: sizeSM, Style: badgeDot}).
+							MinWidth(speedStageBadgeMinWidth(c))
 					})
 					ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 						if s.preview != nil {
@@ -345,14 +357,12 @@ func (s *viewState) speedTaskView(c *ui.Context) {
 				})
 				ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 					inlineBadge(c, stepCount, stepKind, badgeOptions{Size: sizeSM})
-					if r.active() {
-						if s.dangerIconDestructiveAction(c, remixicon.Square, destructiveOption{
-							kind: destructiveCancelRun, id: r.id, label: tr(c, "speed.cancel.label"), confirmLabel: tr(c, "speed.cancel.confirm"),
-							prompt:   tr(c, "speed.cancel.prompt"),
-							disabled: r.stage == speedCancelling,
-						}) {
-							s.cancelSpeed()
-						}
+					if s.dangerIconDestructiveAction(c, remixicon.Square, destructiveOption{
+						kind: destructiveCancelRun, id: r.id, label: tr(c, "speed.cancel.label"), confirmLabel: tr(c, "speed.cancel.confirm"),
+						prompt:   tr(c, "speed.cancel.prompt"),
+						disabled: !r.active() || r.stage == speedCancelling,
+					}) {
+						s.cancelSpeed()
 					}
 				})
 			})
@@ -371,9 +381,11 @@ func (s *viewState) speedTaskView(c *ui.Context) {
 			}
 			ui.Row(c.Key("speed-elapsed-" + r.id)).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 				ui.Text(c, trf(c, "speed.task.completed_count", "completed", r.completed)).Bold().FontFeatures("tnum")
-				if elapsed != "" {
-					ui.Text(c, "· "+elapsed).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
-				}
+				ui.Box(c).MinWidth(elapsedPillMinWidth(c)).Children(func() {
+					if elapsed != "" {
+						ui.Text(c, "· "+elapsed).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
+					}
+				})
 				if embedBar {
 					ui.Box(c).Grow(1)
 					ui.Text(c, fmt.Sprintf("%d%%", pct)).Bold().FontSize(t.Type.Section).FontFeatures("tnum").TextColor(stateColor(c, speedStageStateKind(r.stage)))
@@ -384,12 +396,12 @@ func (s *viewState) speedTaskView(c *ui.Context) {
 			}
 			speedSampleSlots(c, r)
 
-			if r.reason != "" {
+			collapseReveal(c, "speed-reason-"+r.id, r.reason != "", 0, func() {
 				noticeBanner(c, noticeBannerOptions{Kind: stateWarning, Size: bannerCompact, Message: r.reason})
-			}
-			if !r.active() {
+			})
+			collapseReveal(c, "speed-actions-"+r.id, !r.active(), t.Density.CardGap, func() {
 				s.speedTaskActions(c, r)
-			}
+			})
 		},
 	})
 }

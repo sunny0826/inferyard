@@ -169,7 +169,8 @@ func (s *viewState) reportView(c *ui.Context) {
 	}
 	id := displayName(report.reference)
 	if report.loading {
-		host := ui.Column(c.Key("report-loading-" + report.reference)).FillWidth().Gap(tokens(c).Density.Section)
+		host := ui.Column(c.Key("report-loading-" + report.reference)).FillWidth().MinHeight(360).
+			Gap(tokens(c).Density.Section).Transition(sizeHeightTransition(c))
 		show := delayedVisible(c, host, "report-load", true)
 		host.Children(func() {
 			if show {

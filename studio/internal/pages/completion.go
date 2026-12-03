@@ -14,38 +14,40 @@ func (s *viewState) completionView(c *ui.Context) {
 	t := tokens(c)
 	runs := s.completionRuns()
 	path := s.completedReportPath()
-	if len(runs) == 0 {
-		ui.Text(c, tr(c, "dashboard.completion.empty")).TextColor(t.Color.FgSecondary)
-		s.completionActions(c, path)
-		return
-	}
-	for _, run := range runs {
-		r := run
-		applyMaterial(c, ui.Column(c.Key("completion-run-"+r.Path)).FillWidth().Gap(t.Density.Stack).Padding(t.Density.Stack), materialSunken).Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-				ui.Text(c, completionRunTitle(r)).Bold().FontSize(t.Type.Body).Grow(1).MinWidth(0).SingleLine()
-				inlineBadge(c, stateLabel(r.Status), historyStatusKind(r.Status), badgeOptions{Size: sizeSM, Style: badgeDot})
+	ui.Column(c.Key("completion-body")).FillWidth().MinWidth(0).MinHeight(120).
+		Gap(t.Density.CardGap).Transition(sizeHeightTransition(c)).Children(func() {
+		if len(runs) == 0 {
+			ui.Text(c, tr(c, "dashboard.completion.empty")).TextColor(t.Color.FgSecondary)
+			return
+		}
+		for _, run := range runs {
+			r := run
+			applyMaterial(c, ui.Column(c.Key("completion-run-"+r.Path)).FillWidth().Gap(t.Density.Stack).Padding(t.Density.Stack), materialSunken).Children(func() {
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+					ui.Text(c, completionRunTitle(r)).Bold().FontSize(t.Type.Body).Grow(1).MinWidth(0).SingleLine()
+					inlineBadge(c, stateLabel(r.Status), historyStatusKind(r.Status), badgeOptions{Size: sizeSM, Style: badgeDot})
+				})
+				cols := 3
+				if compactLayout(c) {
+					cols = 1
+				}
+				ui.Grid(c).FillWidth().Columns(cols).Gap(t.Density.Stack).Children(func() {
+					ui.Column(c).Gap(t.Density.Hairline).Children(func() {
+						ui.Text(c, tr(c, "dashboard.completion.pass_rate")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+						ui.Text(c, runPassRate(r)).Bold().FontFeatures("tnum")
+					})
+					ui.Column(c).Gap(t.Density.Hairline).Children(func() {
+						ui.Text(c, tr(c, "dashboard.completion.duration")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+						ui.Text(c, runDuration(r)).Bold().FontFeatures("tnum")
+					})
+					ui.Column(c).Gap(t.Density.Hairline).Children(func() {
+						ui.Text(c, tr(c, "dashboard.completion.status")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+						ui.Text(c, stateLabel(r.Status)).Bold()
+					})
+				})
 			})
-			cols := 3
-			if compactLayout(c) {
-				cols = 1
-			}
-			ui.Grid(c).FillWidth().Columns(cols).Gap(t.Density.Stack).Children(func() {
-				ui.Column(c).Gap(t.Density.Hairline).Children(func() {
-					ui.Text(c, tr(c, "dashboard.completion.pass_rate")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-					ui.Text(c, runPassRate(r)).Bold().FontFeatures("tnum")
-				})
-				ui.Column(c).Gap(t.Density.Hairline).Children(func() {
-					ui.Text(c, tr(c, "dashboard.completion.duration")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-					ui.Text(c, runDuration(r)).Bold().FontFeatures("tnum")
-				})
-				ui.Column(c).Gap(t.Density.Hairline).Children(func() {
-					ui.Text(c, tr(c, "dashboard.completion.status")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-					ui.Text(c, stateLabel(r.Status)).Bold()
-				})
-			})
-		})
-	}
+		}
+	})
 	s.completionActions(c, path)
 }
 

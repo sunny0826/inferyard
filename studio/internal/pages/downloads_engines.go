@@ -36,25 +36,29 @@ func (s *viewState) downloadsEnginesTab(c *ui.Context) {
 	ui.Column(c.Key("downloads-engines-tab")).FillWidth().Gap(t.Density.Section).Children(func() {
 		applyMaterial(c, ui.Column(c).MinWidth(0).FillWidth().Gap(t.Density.CardGap).Padding(t.Card.Padding), materialCard).Children(func() {
 			heading(c, tr(c, "library.section.catalog_engines"), 2)
-			if len(managed) == 0 {
-				emptyKey := "downloads.engines.none_available"
-				if hasSupportedManaged {
-					emptyKey = "downloads.engines.all_installed"
-				}
-				ui.Text(c, tr(c, emptyKey)).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-				return
-			}
 			ui.Column(c).FillWidth().Children(func() {
-				ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
-				for i, fam := range managed {
-					if i > 0 {
-						ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
+				collapseReveal(c, "downloads-catalog-engines-empty", len(managed) == 0, 0, func() {
+					emptyKey := "downloads.engines.none_available"
+					if hasSupportedManaged {
+						emptyKey = "downloads.engines.all_installed"
 					}
-					hostReleases := fam.ReleasesForPlatform(hostPlatform, false)
-					rel := resolveEngineReleaseForInstall(st.selectedRelease[fam.ID], hostReleases, hostPlatform)
-					build := pickEngineBuildForPlatformPref(st, fam.ID, rel, hostPlatform, s.localPrefersCUDA())
-					s.engineFamilyRow(c, fam, rel, build, hostPlatform)
-				}
+					ui.Text(c, tr(c, emptyKey)).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+				})
+				list := ui.Column(c.Key("downloads-catalog-engines-list")).FillWidth()
+				items := beginStaggerList(c, list, 0)
+				list.Children(func() {
+					for _, fam := range managed {
+						family := fam
+						items.item("cat-eng-"+family.ID, func() {
+							ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
+							hostReleases := family.ReleasesForPlatform(hostPlatform, false)
+							rel := resolveEngineReleaseForInstall(st.selectedRelease[family.ID], hostReleases, hostPlatform)
+							build := pickEngineBuildForPlatformPref(st, family.ID, rel, hostPlatform, s.localPrefersCUDA())
+							s.engineFamilyRow(c, family, rel, build, hostPlatform)
+						})
+					}
+					items.end()
+				})
 			})
 		})
 
@@ -92,11 +96,16 @@ func (s *viewState) downloadsEnginesTab(c *ui.Context) {
 			ui.Column(c).FillWidth().Gap(t.Density.Row).Children(func() {
 				trimmed := strings.TrimSpace(st.customEngineURL)
 				canDownload := !s.busy && trimmed != "" && downloadURLError(trimmed) == ""
-				fieldWithSubmit(c, tr(c, "downloads.engines.custom_url_label"), &st.customEngineURL, func() {
-					if canDownload {
-						s.acquireEngine(trimmed, "")
-					}
-				}).Error(downloadURLError(st.customEngineURL))
+				validatedField(c, validatedFieldOptions{
+					Label: tr(c, "downloads.engines.custom_url_label"),
+					Error: downloadURLError(st.customEngineURL),
+					Input: func() {
+						el := studioTextBox(c, &st.customEngineURL).FillWidth()
+						if el.Submitted() && canDownload {
+							s.acquireEngine(trimmed, "")
+						}
+					},
+				})
 				ui.Row(c).FillWidth().Wrap().Justify(ui.End).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 					primaryButton(c, tr(c, "downloads.engines.download_verify")).Disabled(!canDownload).OnClick(func() {
 						s.acquireEngine(trimmed, "")

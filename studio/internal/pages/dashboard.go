@@ -62,7 +62,7 @@ func (s *viewState) dashboardView(c *ui.Context) {
 		return
 	}
 	if s.newTaskPending {
-		host := ui.Column(c.Key("new-task-pending")).FillWidth()
+		host := ui.Column(c.Key("new-task-pending")).FillWidth().MinHeight(110)
 		show := delayedVisible(c, host, "new-task-pending", true)
 		host.Children(func() {
 			if show {
@@ -82,9 +82,10 @@ func (s *viewState) dashboardView(c *ui.Context) {
 		s.taskAssetsView(c)
 		return
 	}
+	t := tokens(c)
 	s.workflowView(c)
 	s.awaitingLocalServiceView(c)
-	if len(s.task.start.localCandidates) > 0 && s.task.failure != nil && !s.busy {
+	collapseReveal(c, "dashboard-retry-banner", len(s.task.start.localCandidates) > 0 && s.task.failure != nil && !s.busy, t.Density.Tight, func() {
 		noticeBanner(c, noticeBannerOptions{
 			Kind:    stateWarning,
 			Message: tr(c, "dashboard.retry.completed_kept"),
@@ -92,11 +93,14 @@ func (s *viewState) dashboardView(c *ui.Context) {
 				primaryIconButton(c, remixicon.RotateCw, tr(c, "dashboard.retry.button")).OnClick(s.retryBenchmark)
 			},
 		})
-	}
-	for _, task := range s.dashboardTaskNotices() {
-		ui.Text(c, taskLabel(task))
-		errorView(c, task.Error)
-	}
+	})
+	notices := s.dashboardTaskNotices()
+	collapseReveal(c, "dashboard-task-notices", len(notices) > 0, t.Density.Tight, func() {
+		for _, task := range notices {
+			ui.Text(c, taskLabel(task))
+			errorView(c, task.Error)
+		}
+	})
 	s.inlineRunDetailView(c)
 }
 
@@ -247,16 +251,17 @@ func (s *viewState) renderBundleStatusRow(c *ui.Context) {
 	}
 	failed := s.failedBundles()
 	for _, b := range bundles {
+		minW := bundleStatusBadgeMinWidth(c, b.Bundle)
 		if task := s.liveBundleTask(b.Bundle); task != nil {
 			kind := stateActive
 			if task.Queued && task.State == "starting" {
 				kind = stateNeutral
 			}
-			badge(c, b.Bundle+" · "+taskLabel(*task), kind, badgeOptions{Style: badgeDot})
+			badge(c, b.Bundle+" · "+taskLabel(*task), kind, badgeOptions{Style: badgeDot}).MinWidth(minW)
 			continue
 		}
 		if failed[b.Bundle] {
-			badge(c, trf(c, "dashboard.bundle.failed_badge", "bundle", b.Bundle), stateDanger, badgeOptions{Style: badgeDot})
+			badge(c, trf(c, "dashboard.bundle.failed_badge", "bundle", b.Bundle), stateDanger, badgeOptions{Style: badgeDot}).MinWidth(minW)
 			continue
 		}
 		kind := stateNeutral
@@ -266,7 +271,7 @@ func (s *viewState) renderBundleStatusRow(c *ui.Context) {
 		case "run_incomplete":
 			kind = stateWarning
 		}
-		badge(c, b.Bundle+" · "+stateLabel(b.Phase), kind, badgeOptions{Style: badgeDot})
+		badge(c, b.Bundle+" · "+stateLabel(b.Phase), kind, badgeOptions{Style: badgeDot}).MinWidth(minW)
 	}
 }
 
@@ -450,17 +455,17 @@ func (s *viewState) renderStageBody(c *ui.Context, action string, embedBar bool)
 			s.renderPreparingBenchmarkView(c, embedBar)
 			return
 		}
-		if s.task.failure != nil && (s.speed == nil || (!s.speed.selected && !s.speed.sweep)) {
+		collapseReveal(c, "dashboard-configure-failure", s.task.failure != nil && (s.speed == nil || (!s.speed.selected && !s.speed.sweep)), tokens(c).Density.Tight, func() {
 			failureView(c, tr(c, "dashboard.stage.configure_failed"), s.task.failure, tr(c, "dashboard.retry.completed_kept"))
-		}
+		})
 		s.candidateFields(c)
 	case "bind":
 		s.serviceViewWithBar(c, embedBar)
 	case "run", "resume":
-		if s.serviceCardVisible() {
+		collapseReveal(c, "dashboard-run-service-view", s.serviceCardVisible(), tokens(c).Density.CardGap, func() {
 			s.serviceViewWithBar(c, embedBar)
 			ui.Box(c).FillWidth().Height(1).Background(tokens(c).Color.BorderSubtle)
-		}
+		})
 		s.runViewWithBar(c, embedBar)
 	case "report":
 		if s.task.stage != "" {

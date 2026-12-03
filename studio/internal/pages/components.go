@@ -20,13 +20,18 @@ func statusBadge(c *ui.Context, label string, color ui.Color) ui.Element {
 	theme := c.Theme()
 	t := tokens(c)
 	background, foreground := badgeSurfaceColors(theme, color)
-	badge := components.Badge(c, label).
-		Shrink(0).Padding(t.Density.Tight, t.Density.Row).Radius(t.Radius.Full).
-		TextColor(foreground).Background(background)
+	borderColor := ui.Color{}
 	if c.Preferences().HighContrast {
-		badge.Background(theme.Surface).Border(1, color)
+		background = theme.Surface
+		borderColor = color
 	}
-	return badge
+	el := ui.Box(c).Shrink(0).AlignSelf(ui.Start).AlignItems(ui.Center).Justify(ui.Center).
+		Padding(t.Density.Tight, t.Density.Row).Radius(t.Radius.Full).
+		Background(background).Border(1, borderColor).Label(label)
+	el.Children(func() {
+		ui.Text(c, label).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(foreground).SingleLine()
+	})
+	return el
 }
 
 func solidContrastFg(solid ui.Color) ui.Color {
@@ -60,15 +65,20 @@ func phaseProgress(c *ui.Context, o phaseProgressOptions) {
 				ui.Box(c).Height(2).MinWidth(10).MaxWidth(28).Grow(1).Radius(t.Radius.Full).Background(lineColor)
 			}
 			stepNum := fmt.Sprintf("%d", i+1)
+			labelW := boldStableWidth(c, label, t.Type.Caption)
+			stepFontSize := c.Theme().Rem(.86)
 			switch {
 			case i < o.Current:
-				ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+				ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).
+					Padding(3, t.Density.Row, 3, 4).Radius(t.Radius.Full).Border(1, ui.Color{}).Children(func() {
 					ui.Box(c).Size(20, 20).Radius(t.Radius.Full).Shrink(0).
 						Background(t.Color.Success.SubtleBg).Border(1, t.Color.Success.Border).
 						AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 						components.Icon(c, remixicon.Check).Size(12, 12).TextColor(t.Color.Success.Fg)
 					})
-					ui.Text(c, label).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).SingleLine()
+					ui.Box(c).MinWidth(labelW).Children(func() {
+						ui.Text(c, label).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).SingleLine()
+					})
 				})
 			case i == o.Current:
 				scale := t.Color.Active
@@ -80,23 +90,26 @@ func phaseProgress(c *ui.Context, o phaseProgressOptions) {
 					Background(scale.SubtleBg).Border(1, scale.Border).
 					Description(trf(c, "common.phase.current", "label", label))
 				pill.Children(func() {
-					stepFontSize := c.Theme().Rem(.86)
-					ui.Box(c).Size(18, 18).Radius(t.Radius.Full).Shrink(0).
-						Background(scale.Solid).
+					ui.Box(c).Size(20, 20).Radius(t.Radius.Full).Shrink(0).
+						Background(scale.Solid).Border(1, ui.Color{}).
 						AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 						ui.Text(c, stepNum).Bold().FontSize(stepFontSize).FontFeatures("tnum").TextColor(solidContrastFg(scale.Solid)).SingleLine()
 					})
-					ui.Text(c, label).Bold().FontSize(t.Type.Caption).TextColor(scale.Fg).SingleLine()
+					ui.Box(c).MinWidth(labelW).Children(func() {
+						ui.Text(c, label).Bold().FontSize(t.Type.Caption).TextColor(scale.Fg).SingleLine()
+					})
 				})
 			default:
-				ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-					stepFontSize := c.Theme().Rem(.86)
+				ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).
+					Padding(3, t.Density.Row, 3, 4).Radius(t.Radius.Full).Border(1, ui.Color{}).Children(func() {
 					ui.Box(c).Size(20, 20).Radius(t.Radius.Full).Shrink(0).
 						Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).
 						AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 						ui.Text(c, stepNum).FontSize(stepFontSize).FontFeatures("tnum").TextColor(t.Color.FgTertiary).SingleLine()
 					})
-					ui.Text(c, label).FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary).SingleLine()
+					ui.Box(c).MinWidth(labelW).Children(func() {
+						ui.Text(c, label).FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary).SingleLine()
+					})
 				})
 			}
 		}
@@ -158,20 +171,23 @@ func taskCard(c *ui.Context, options taskCardOptions) {
 				columns = 1
 			}
 			ui.Grid(c).Columns(columns).Gap(t.Density.Stack).Children(func() {
+				reasonH := captionLineHeight(c)
 				for _, metric := range options.metrics {
 					ui.Column(c).Gap(t.Density.Tight).Children(func() {
 						ui.Text(c, metric.label).FontSize(t.Type.Caption).TextColor(c.Theme().TextMuted)
 						ui.Text(c, metric.value).Bold().FontSize(t.Type.Metric).FontFeatures("tnum")
-						if metric.reason != "" {
-							ui.Text(c, metric.reason).FontSize(t.Type.Caption).TextColor(c.Theme().TextMuted)
-						}
+						ui.Box(c).MinHeight(reasonH).Children(func() {
+							if metric.reason != "" {
+								ui.Text(c, metric.reason).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(c.Theme().TextMuted)
+							}
+						})
 					})
 				}
 			})
 		}
-		if options.active {
+		collapseReveal(c, "task-card-progress", options.active, 0, func() {
 			progressBar(c, -1, tr(c, "common.task.download_activity")).Height(t.Density.Tight)
-		}
+		})
 		if options.notice != nil {
 			options.notice()
 		}
@@ -263,9 +279,11 @@ func segmentedControl[T comparable](c *ui.Context, name string, selected *T, opt
 					}
 					applyShadow(item.Background(t.Color.Surface).Border(1, border), t.Elevation.XS)
 				} else if !option.Disabled && item.Pressed() {
-					item.Background(t.Color.SurfacePressed)
+					item.Background(t.Color.SurfacePressed).Border(1, ui.Color{})
 				} else if !option.Disabled && item.Hovered() {
-					item.Background(t.Color.Surface.Alpha(.6))
+					item.Background(t.Color.Surface.Alpha(.6)).Border(1, ui.Color{})
+				} else {
+					item.Border(1, ui.Color{})
 				}
 				item.Children(func() {
 					label := ui.Text(c, option.Label).SingleLine()
@@ -370,11 +388,11 @@ func searchableSelectField(c *ui.Context, name, description, placeholder, emptyF
 									picked := opt == *selected
 									item.Children(func() {
 										ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-											mark := "  "
-											if picked {
-												mark = "✓ "
-											}
-											ui.Text(c, mark).TextColor(t.Color.FgPrimary)
+											ui.Box(c).Size(14, 14).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+												if picked {
+													components.Icon(c, remixicon.Check).Size(13, 13).TextColor(t.Color.FgPrimary).Role(ui.RoleNone)
+												}
+											})
 											label := ui.Text(c, opt).SingleLine().Grow(1).MinWidth(0)
 											if picked {
 												label.Bold()

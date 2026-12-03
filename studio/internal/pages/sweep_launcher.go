@@ -12,6 +12,28 @@ import (
 	"inferyard/studio/internal/l10n"
 )
 
+type sweepPreviewCache struct {
+	selectionKey string
+	plan         *core.SweepPlan
+	axes         []core.SweepAxis
+}
+
+func hasAnySweepAxisInput(values map[core.RunParamField]map[string]bool, custom map[core.RunParamField]string) bool {
+	for _, picked := range values {
+		for _, on := range picked {
+			if on {
+				return true
+			}
+		}
+	}
+	for _, raw := range custom {
+		if strings.TrimSpace(raw) != "" {
+			return true
+		}
+	}
+	return false
+}
+
 // sweepSelection renders the launcher when the "best config" tab is active in tune-parameters mode.
 func (s *viewState) sweepSelection(c *ui.Context) bool {
 	if s.speed == nil || !s.speed.sweep || s.sweepState().mode == sweepModeCombo {
@@ -30,8 +52,12 @@ func (s *viewState) sweepSelection(c *ui.Context) bool {
 	if compactLayout(c) {
 		cols = 1
 	}
-	ui.Column(c.Key("sweep-base-box")).FillWidth().
-		Radius(t.Radius.Inset).Background(t.Color.Sunken.Alpha(.45)).Border(1, t.Color.BorderSubtle).Clip().Children(func() {
+	baseBox := ui.Column(c.Key("sweep-base-box")).FillWidth().
+		Radius(t.Radius.Inset).Background(t.Color.Sunken.Alpha(.45)).Border(1, t.Color.BorderSubtle).Clip()
+	previewCache := ui.Local(baseBox, "sweep-preview-cache", func() sweepPreviewCache {
+		return sweepPreviewCache{}
+	})
+	baseBox.Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
 			Padding(t.Density.Row, t.Density.Stack).Background(t.Color.Surface.Alpha(.65)).Children(func() {
 			components.Icon(c, remixicon.Settings).Size(14, 14).TextColor(t.Color.FgSecondary).Shrink(0)
@@ -82,61 +108,98 @@ func (s *viewState) sweepSelection(c *ui.Context) bool {
 	model, hasModel := s.findModelAsset(s.model)
 	renderSweepAxisSection(c, "", tr(c, "sweep.section.axes"), nil, family, l.values, l.customValues, model, hasModel)
 	s.refreshSweepPlan()
-	s.sweepPreview(c)
+	s.sweepPreview(c, previewCache)
 	s.sweepStartRow(c)
 	return true
 }
 
-func (s *viewState) sweepPreview(c *ui.Context) {
+func (s *viewState) sweepPreview(c *ui.Context, cache *sweepPreviewCache) {
 	l := s.sweepState()
 	t := tokens(c)
-	if l.plan == nil || l.planErr != nil {
-		return
+	var plan *core.SweepPlan
+	var axes []core.SweepAxis
+	stale := false
+	hasInput := hasAnySweepAxisInput(l.values, l.customValues)
+	if l.plan != nil && l.planErr == nil && len(l.plan.Items) > 0 {
+		plan = l.plan
+		axes = s.sweepAxes()
+		if cache != nil {
+			cache.selectionKey = l.selectionKey
+			cache.plan = plan
+			cache.axes = axes
+		}
+	} else if l.planErr == nil && hasInput && cache != nil && cache.selectionKey == l.selectionKey && cache.plan != nil && len(cache.plan.Items) > 0 {
+		plan = cache.plan
+		axes = cache.axes
+		stale = true
+	} else if cache != nil && (cache.selectionKey != l.selectionKey || !hasInput) {
+		cache.plan = nil
+		cache.axes = nil
 	}
-	pending := sweepPendingCount(l.plan)
-	summary := trf(c, "sweep.preview.summary", "total", len(l.plan.Items), "pending", pending, "excluded", len(l.plan.Items)-pending)
-	if eta, ok := s.sweepEstimatedDuration(pending); ok {
-		summary += " · " + trf(c, "sweep.preview.eta", "duration", formatDurationFor(contextLocale(c), eta))
-	}
-	axes := s.sweepAxes()
-	renderSweepPlanPreview(c, "sweep-preview", summary, len(l.plan.Items), func(i int) {
-		it := l.plan.Items[i]
-		var parts []string
-		for _, axis := range axes {
-			parts = append(parts, sweepAxisLabelFor(c, axis.Field)+": "+sweepValueSummaryFor(c, axis.Field, it.Values[axis.Field]))
+	collapseReveal(c, "sweep-preview-reveal", plan != nil && len(plan.Items) > 0, 0, func() {
+		pending := sweepPendingCount(plan)
+		summary := trf(c, "sweep.preview.summary", "total", len(plan.Items), "pending", pending, "excluded", len(plan.Items)-pending)
+		if eta, ok := s.sweepEstimatedDuration(pending); ok {
+			summary += " · " + trf(c, "sweep.preview.eta", "duration", formatDurationFor(contextLocale(c), eta))
 		}
-		excluded := it.Status == core.SweepItemExcluded
-		detail := ""
-		if excluded {
-			detail = sweepExcludeLabelFor(c, it.Reason)
-			if it.EstimatedGB != nil && it.AvailableGB != nil {
-				est, avail := formatSweepMemoryPair(*it.EstimatedGB, *it.AvailableGB)
-				detail += " · " + trf(c, "sweep.preview.memory", "estimated", est, "available", avail)
-			}
-		}
-		textColor := t.Color.FgPrimary
-		if excluded {
-			textColor = t.Color.FgTertiary
-		}
-		ui.Row(c.Key(fmt.Sprintf("sweep-row-%d", it.Index))).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
-			Padding(t.Density.Tight, t.Density.Row).Radius(t.Radius.SM).Children(func() {
-			ui.Box(c).Width(28).Shrink(0).Children(func() {
-				ui.Text(c, fmt.Sprintf("#%d", it.Index+1)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgTertiary).SingleLine()
+		render := func() {
+			renderSweepPlanPreview(c, "sweep-preview", summary, len(plan.Items), func(i int) {
+				it := plan.Items[i]
+				var parts []string
+				for _, axis := range axes {
+					parts = append(parts, sweepAxisLabelFor(c, axis.Field)+": "+sweepValueSummaryFor(c, axis.Field, it.Values[axis.Field]))
+				}
+				excluded := it.Status == core.SweepItemExcluded
+				detail := ""
+				if excluded {
+					detail = sweepExcludeLabelFor(c, it.Reason)
+					if it.EstimatedGB != nil && it.AvailableGB != nil {
+						est, avail := formatSweepMemoryPair(*it.EstimatedGB, *it.AvailableGB)
+						detail += " · " + trf(c, "sweep.preview.memory", "estimated", est, "available", avail)
+					}
+				}
+				textColor := t.Color.FgPrimary
+				if excluded {
+					textColor = t.Color.FgTertiary
+				}
+				ui.Row(c.Key(fmt.Sprintf("sweep-row-%d", it.Index))).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
+					Padding(t.Density.Tight, t.Density.Row).Radius(t.Radius.SM).Children(func() {
+					ui.Box(c).Width(28).Shrink(0).Children(func() {
+						ui.Text(c, fmt.Sprintf("#%d", it.Index+1)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgTertiary).SingleLine()
+					})
+					ui.Text(c, strings.Join(parts, " · ")).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(textColor).Grow(1).MinWidth(0)
+					if excluded {
+						inlineBadge(c, detail, stateNeutral, badgeOptions{Size: sizeSM, Style: badgeOutline})
+					} else {
+						inlineBadge(c, tr(c, "sweep.item.status.pending"), stateActive, badgeOptions{Size: sizeSM, Style: badgeDot})
+					}
+				})
 			})
-			ui.Text(c, strings.Join(parts, " · ")).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(textColor).Grow(1).MinWidth(0)
-			if excluded {
-				inlineBadge(c, detail, stateNeutral, badgeOptions{Size: sizeSM, Style: badgeOutline})
-			} else {
-				inlineBadge(c, tr(c, "sweep.item.status.pending"), stateActive, badgeOptions{Size: sizeSM, Style: badgeDot})
-			}
-		})
+		}
+		if stale {
+			ui.Box(c).FillWidth().Opacity(0.55).Children(render)
+			return
+		}
+		render()
 	})
 }
 
 func (s *viewState) sweepStartRow(c *ui.Context) {
 	l := s.sweepState()
 	t := tokens(c)
-	if active := s.activeSweepID(); active != "" {
+	active := s.activeSweepID()
+	reason := ""
+	if active == "" {
+		reason = s.sweepStartBlockReason()
+		if l.mode == sweepModeCombo {
+			reason = s.sweepComboBlockReason()
+		}
+	}
+	showActive := active != ""
+	showConfirm := !showActive && len(l.confirmServices) > 0
+	showReason := !showActive && reason != ""
+
+	collapseReveal(c, "sweep-start-active", showActive, 0, func() {
 		r := s.sweepResultUI()
 		noticeBanner(c, noticeBannerOptions{
 			Kind:    stateInfo,
@@ -153,16 +216,11 @@ func (s *viewState) sweepStartRow(c *ui.Context) {
 				}
 			},
 		})
-		return
-	}
-	reason := s.sweepStartBlockReason()
-	if l.mode == sweepModeCombo {
-		reason = s.sweepComboBlockReason()
-	}
-	if len(l.confirmServices) > 0 {
-		if reason != "" {
-			noticeBanner(c, noticeBannerOptions{Kind: stateWarning, Size: bannerCompact, Message: reason})
-		}
+	})
+	collapseReveal(c, "sweep-start-reason", showReason, 0, func() {
+		noticeBanner(c, noticeBannerOptions{Kind: stateWarning, Size: bannerCompact, Message: reason})
+	})
+	collapseReveal(c, "sweep-start-confirm", showConfirm, 0, func() {
 		noticeBanner(c, noticeBannerOptions{Kind: stateWarning, Size: bannerCompact,
 			Message: trf(c, "sweep.confirm.services", "services", strings.Join(l.confirmServices, ", ")),
 			Actions: func() {
@@ -173,10 +231,9 @@ func (s *viewState) sweepStartRow(c *ui.Context) {
 					s.startSweep(true)
 				}
 			}})
+	})
+	if showActive || showConfirm {
 		return
-	}
-	if reason != "" {
-		noticeBanner(c, noticeBannerOptions{Kind: stateWarning, Size: bannerCompact, Message: reason})
 	}
 	ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
 	ui.Row(c).FillWidth().Justify(ui.End).AlignItems(ui.Center).Children(func() {

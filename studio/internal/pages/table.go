@@ -2,19 +2,44 @@ package pages
 
 import (
 	"fmt"
+	"time"
+
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 )
 
 type pageTableState struct {
-	layout      components.TableState
-	Selected    *int
-	Key         func(int) any
-	Label       func(int) string
-	selectedKey any
-	focus       ui.Handle
-	clicked     bool
-	submitted   bool
+	layout        components.TableState
+	scroll        ui.ScrollState
+	lastViewportW float32
+	Selected      *int
+	Key           func(int) any
+	Label         func(int) string
+	selectedKey   any
+	focus         ui.Handle
+	clicked       bool
+	submitted     bool
+}
+
+func pageTableLeastWidth(c *ui.Context, s *pageTableState, columns []ui.TableColumn) float32 {
+	var least float32
+	minFlex := c.Theme().Space(15)
+	for _, col := range columns {
+		id := col.ID
+		if id == "" {
+			id = col.Title
+		}
+		w := col.Width
+		if v, ok := s.layout.Columns.Widths[id]; ok && !col.Fixed {
+			w = v
+		}
+		if w > 0 {
+			least += w
+		} else {
+			least += max(col.MinWidth, minFlex)
+		}
+	}
+	return least
 }
 
 func (s *pageTableState) Focus(c *ui.Context) { s.focus.Focus(c) }
@@ -35,10 +60,30 @@ func pageTable(c *ui.Context, s *pageTableState, label string, columns []ui.Tabl
 			}
 		}
 	}
-	viewport := components.ScrollView(c, components.ScrollViewOptions{Axes: components.ScrollBoth}).FillWidth().MinWidth(0)
+	least := pageTableLeastWidth(c, s, columns)
+	effectiveW := s.lastViewportW
+	if effectiveW <= 0 {
+		winW, _ := c.Size()
+		effectiveW = winW
+	}
+	axes := components.ScrollVertical
+	if effectiveW > 0 && effectiveW < least {
+		axes = components.ScrollBoth
+	}
+	viewport := components.ScrollView(c, components.ScrollViewOptions{Axes: axes}).FillWidth().MinWidth(0).TrackScroll(&s.scroll)
+	if w := viewport.LayoutBounds().W; w > 0 {
+		prevNeedsH := s.lastViewportW > 0 && s.lastViewportW < least
+		nextNeedsH := w < least
+		s.lastViewportW = w
+		if nextNeedsH != (axes == components.ScrollBoth) || prevNeedsH != nextNeedsH {
+			c.After(time.Millisecond)
+		}
+	} else if s.lastViewportW == 0 {
+		c.After(time.Millisecond)
+	}
 	return viewport.Children(func() {
 		rows := make([]ui.Element, count)
-		components.Table(c, &s.layout, columns, func() {
+		tbl := components.Table(c, &s.layout, columns, func() {
 			for i := range count {
 				key := s.Key(i)
 				rowLabel := fmt.Sprint(key)
@@ -68,7 +113,10 @@ func pageTable(c *ui.Context, s *pageTableState, label string, columns []ui.Tabl
 					s.submitted = true
 				}
 			}
-		}).Width(viewport.LayoutBounds().W).Shrink(0).Label(label)
+		}).Shrink(0).Label(label)
+		if axes == components.ScrollBoth && effectiveW > 0 {
+			tbl.Width(max(effectiveW, least))
+		}
 		if i := selectedRow(s, count); i >= 0 {
 			rows[i].Bind(&s.focus)
 		}

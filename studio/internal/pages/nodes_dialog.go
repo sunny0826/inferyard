@@ -109,9 +109,9 @@ func (s *viewState) addNodeDialog(c *ui.Context) {
 	t := tokens(c)
 	studioDialog(c.Key("add-node-dialog"), &s.nodes.addOpen, components.DialogOptions{Label: tr(c, "nodes.dialog.title")}, func(panel ui.Element) {
 		panel.Width(c.Theme().Space(146)).MaxWidthPercent(92).Children(func() {
-			ui.Column(c).FillWidth().Gap(t.Density.CardGap).Children(func() {
+			ui.Column(c).FillWidth().MinHeight(260).Gap(t.Density.CardGap).Transition(sizeHeightTransition(c)).Children(func() {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-					heading(c, tr(c, "nodes.dialog.title"), 2).Grow(1)
+					heading(c, tr(c, "nodes.dialog.title"), 2).Grow(1).MinWidth(0).SingleLine()
 					if len(s.nodes.pairingRequests) == 0 && pairingSessionActive(s.nodes.pairing) && s.nodes.pairing.FormattedCode != "" {
 						inlineBadge(c, s.nodes.pairing.FormattedCode, stateActive, badgeOptions{Size: sizeSM})
 					}
@@ -137,18 +137,17 @@ func (s *viewState) pairingNodeForm(c *ui.Context) {
 	})
 
 	command := ""
-	if s.nodes.pairMode == 0 {
-		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-			ui.Text(c, tr(c, "nodes.pairing.cli_instructions")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Grow(1).MinWidth(180)
-			if cliCommandNeedsHubPicker(session) {
-				s.pairingNetworkPicker(c, session.Candidates)
-			}
-		})
-		if active {
-			command = resolvedCLICommand(session, s.nodes.pairCandidateIdx)
+	instrText := tr(c, "nodes.pairing.cli_instructions")
+	if s.nodes.pairMode != 0 {
+		instrText = tr(c, "nodes.pairing.install_instructions")
+	}
+	ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+		ui.Text(c, instrText).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Grow(1).MinWidth(180)
+		if s.nodes.pairMode == 0 && cliCommandNeedsHubPicker(session) {
+			s.pairingNetworkPicker(c, session.Candidates)
 		}
-	} else {
-		ui.Text(c, tr(c, "nodes.pairing.install_instructions")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+	})
+	collapseReveal(c, "pairing-os-controls", s.nodes.pairMode != 0, 0, func() {
 		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 			segmentedControl(c, tr(c, "nodes.pairing.os_label"), &s.nodes.pairOS, []components.NativeSelectOption[int]{
 				{Value: 0, Label: "macOS / Linux"},
@@ -159,7 +158,11 @@ func (s *viewState) pairingNodeForm(c *ui.Context) {
 				s.pairingNetworkPicker(c, session.Candidates)
 			}
 		})
-		if active {
+	})
+	if active {
+		if s.nodes.pairMode == 0 {
+			command = resolvedCLICommand(session, s.nodes.pairCandidateIdx)
+		} else {
 			command = resolvedInstallCommand(session, s.nodes.pairOS, s.nodes.pairCandidateIdx)
 		}
 	}
@@ -168,6 +171,7 @@ func (s *viewState) pairingNodeForm(c *ui.Context) {
 	errorView(c, s.nodes.pairingErr)
 	s.pairingStatusStrip(c, session, active)
 
+	ui.Box(c).Grow(1)
 	ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
 	ui.Row(c).FillWidth().Justify(ui.End).Gap(t.Density.Row).Children(func() {
 		if button(c, tr(c, "common.close")).Clicked() {
@@ -181,7 +185,7 @@ func (s *viewState) pairingNetworkPicker(c *ui.Context, candidates []remote.Pair
 	idx := max(0, min(s.nodes.pairCandidateIdx, len(candidates)-1))
 	sel := studioSelect(c.Key("pairing-network-select"), &idx)
 	current := pairingCandidateLabel(c, candidates[idx])
-	sel.Trigger.Label(tr(c, "nodes.pairing.network_label")).Value(current).Children(func() {
+	sel.Trigger.MinWidth(180).Label(tr(c, "nodes.pairing.network_label")).Value(current).Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
 			components.Icon(c, remixicon.Globe).Size(13, 13).TextColor(t.Color.FgSecondary)
 			ui.Text(c, current).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary).SingleLine()
@@ -304,6 +308,7 @@ func (s *viewState) pairingConfirmationCard(c *ui.Context, request remote.Pairin
 		}
 	})
 	errorView(c, s.nodes.pairingErr)
+	ui.Box(c).Grow(1)
 	ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
 	ui.Row(c).FillWidth().Justify(ui.End).Gap(t.Density.Row).Children(func() {
 		if dangerButton(c, tr(c, "nodes.pairing.reject")).Clicked() {
@@ -321,7 +326,7 @@ func (s *viewState) remoteLogDialog(c *ui.Context) {
 		panel.Width(c.Theme().Space(150)).MaxWidthPercent(92).Children(func() {
 			ui.Column(c).FillWidth().Gap(t.Density.CardGap).Children(func() {
 				heading(c, s.nodes.logTitle, 2)
-				applyMaterial(c, ui.Scroll(c).FillWidth().MaxHeight(360), materialSunken).Children(func() {
+				applyMaterial(c, ui.Scroll(c).FillWidth().Height(360), materialSunken).Children(func() {
 					ui.Column(c).FillWidth().Padding(t.Density.Stack).Children(func() {
 						ui.Text(c, s.nodes.logText).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Selectable()
 					})

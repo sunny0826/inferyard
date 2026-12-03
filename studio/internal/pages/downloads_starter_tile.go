@@ -119,106 +119,105 @@ func starterTileMetric(c *ui.Context, label, value string) {
 }
 
 func (s *viewState) renderStarterRecommendedArgsStrip(c *ui.Context, key string, chosen starterOption) {
-	if len(chosen.RecommendedArgs) == 0 {
-		return
-	}
-	t := tokens(c)
-	argsText := strings.Join(chosen.RecommendedArgs, " ")
-	applyMaterial(c, ui.Row(c.Key(key)).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Padding(t.Density.Inset), materialInset).Children(func() {
-		badge(c, tr(c, "downloads.starter.recommended_args"), stateInfo, badgeOptions{Style: badgeSoft, Size: sizeSM})
-		ui.Text(c, argsText).Selectable().FontSize(t.Type.Caption).FontFeatures("tnum").Grow(1).MinWidth(160)
-		outlineButton(c, tr(c, "downloads.action.copy")).Label(tr(c, "downloads.starter.copy_recommended_args_label")).OnClick(func() {
-			s.copyDownloadText(c, tr(c, "downloads.copy_subject.recommended_args"), argsText)
+	collapseReveal(c, key+"-reveal", len(chosen.RecommendedArgs) > 0, 0, func() {
+		t := tokens(c)
+		argsText := strings.Join(chosen.RecommendedArgs, " ")
+		applyMaterial(c, ui.Row(c.Key(key)).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Padding(t.Density.Inset), materialInset).Children(func() {
+			badge(c, tr(c, "downloads.starter.recommended_args"), stateInfo, badgeOptions{Style: badgeSoft, Size: sizeSM})
+			ui.Text(c, argsText).Selectable().FontSize(t.Type.Caption).FontFeatures("tnum").Grow(1).MinWidth(160)
+			outlineButton(c, tr(c, "downloads.action.copy")).Label(tr(c, "downloads.starter.copy_recommended_args_label")).OnClick(func() {
+				s.copyDownloadText(c, tr(c, "downloads.copy_subject.recommended_args"), argsText)
+			})
 		})
 	})
 }
 
 func (s *viewState) starterPrimaryCTA(c *ui.Context, st *downloadsUIState, chosen starterOption, navigateToDownloads bool) {
+	variant := components.ButtonPrimary
+	label := ""
+	disabled := s.busy
+	var onClick func()
+	var fallbackModelURL string
+
 	switch chosen.Engine {
 	case "polystrata":
 		if s.downloadActive("polystrata") {
-			button(c, tr(c, "downloads.action.installing")).Disabled(true)
-			return
-		}
-		if s.isStarterOptionInstalled(chosen) {
-			button(c, tr(c, "downloads.starter.cta.ready")).Disabled(true)
-			return
-		}
-		label := tr(c, "downloads.starter.cta.install_polystrata")
-		if s.isEngineFamilyInstalled("polystrata") {
-			label = tr(c, "downloads.starter.cta.install_polystrata_model")
-		}
-		if primaryButton(c, label).Disabled(s.busy).Clicked() {
-			s.startStarterOption(chosen, navigateToDownloads)
+			variant, label, disabled = components.ButtonSecondary, tr(c, "downloads.action.installing"), true
+		} else if s.isStarterOptionInstalled(chosen) {
+			variant, label, disabled = components.ButtonSecondary, tr(c, "downloads.starter.cta.ready"), true
+		} else {
+			label = tr(c, "downloads.starter.cta.install_polystrata")
+			if s.isEngineFamilyInstalled("polystrata") {
+				label = tr(c, "downloads.starter.cta.install_polystrata_model")
+			}
+			onClick = func() { s.startStarterOption(chosen, navigateToDownloads) }
 		}
 	case "mlx-lm", "vllm":
 		engineInstalled := s.isStarterEngineInstalled(chosen)
 		modelInstalled := s.isStarterModelInstalled(chosen)
 		if engineInstalled && modelInstalled {
-			button(c, tr(c, "downloads.starter.cta.ready")).Disabled(true)
-			return
-		}
-		if fam, _, _, ok := s.starterManagedVenvTarget(chosen.Engine); ok && s.isEngineFamilyDownloading(fam) {
-			button(c, tr(c, "downloads.action.installing")).Disabled(true)
-			return
-		}
-		if entry, ok := core.CatalogEntryByID(chosen.ModelID); ok && s.isModelEntryDownloading(entry) {
-			button(c, tr(c, "downloads.action.downloading")).Disabled(true)
-			return
-		}
-		label := tr(c, "downloads.starter.cta.download_bundle")
-		switch {
-		case engineInstalled:
-			label = tr(c, "downloads.starter.cta.download_model")
-		case modelInstalled:
-			label = tr(c, "downloads.starter.cta.download_engine")
-		}
-		if primaryButton(c, label).Disabled(s.busy).Clicked() {
-			s.startStarterOption(chosen, navigateToDownloads)
+			variant, label, disabled = components.ButtonSecondary, tr(c, "downloads.starter.cta.ready"), true
+		} else if fam, _, _, ok := s.starterManagedVenvTarget(chosen.Engine); ok && s.isEngineFamilyDownloading(fam) {
+			variant, label, disabled = components.ButtonSecondary, tr(c, "downloads.action.installing"), true
+		} else if entry, ok := core.CatalogEntryByID(chosen.ModelID); ok && s.isModelEntryDownloading(entry) {
+			variant, label, disabled = components.ButtonSecondary, tr(c, "downloads.action.downloading"), true
+		} else {
+			label = tr(c, "downloads.starter.cta.download_bundle")
+			switch {
+			case engineInstalled:
+				label = tr(c, "downloads.starter.cta.download_model")
+			case modelInstalled:
+				label = tr(c, "downloads.starter.cta.download_engine")
+			}
+			onClick = func() { s.startStarterOption(chosen, navigateToDownloads) }
 		}
 	default:
 		engineInstalled := s.isStarterEngineInstalled(chosen)
 		modelInstalled := s.isStarterModelInstalled(chosen)
 		if engineInstalled && modelInstalled {
-			button(c, tr(c, "downloads.starter.cta.ready")).Disabled(true)
-			return
+			variant, label, disabled = components.ButtonSecondary, tr(c, "downloads.starter.cta.ready"), true
+			break
 		}
 		hostPlatform := s.downloadsHostPlatform()
 		engineURL := starterDirectEngineURL(s.starterRecommendation(), hostPlatform, chosen)
 		modelURL := starterModelURLForOption(chosen, st.modelSource)
 		switch {
 		case engineInstalled && modelURL != "":
-			if primaryButton(c, tr(c, "downloads.starter.cta.download_model")).Disabled(s.busy).Clicked() {
-				s.startStarterOption(chosen, navigateToDownloads)
-			}
+			label = tr(c, "downloads.starter.cta.download_model")
+			onClick = func() { s.startStarterOption(chosen, navigateToDownloads) }
 		case modelInstalled && engineURL != "":
-			if primaryButton(c, tr(c, "downloads.starter.cta.download_engine")).Disabled(s.busy).Clicked() {
-				s.startStarterOption(chosen, navigateToDownloads)
-			}
+			label = tr(c, "downloads.starter.cta.download_engine")
+			onClick = func() { s.startStarterOption(chosen, navigateToDownloads) }
 		case !engineInstalled && !modelInstalled && engineURL != "" && modelURL != "":
-			if primaryButton(c, tr(c, "downloads.starter.cta.download_bundle")).Disabled(s.busy).Clicked() {
-				s.startStarterOption(chosen, navigateToDownloads)
-			}
+			label = tr(c, "downloads.starter.cta.download_bundle")
+			onClick = func() { s.startStarterOption(chosen, navigateToDownloads) }
 		default:
-			t := tokens(c)
-			ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-				primaryButton(c, tr(c, "downloads.starter.cta.view_engine_install")).OnClick(func() {
-					if navigateToDownloads {
-						s.selected = "library"
-					}
-					famID, relID, buildID := starterDirectDrawerTarget(s.engineCatalogRegistry(), hostPlatform, chosen)
-					st.openEngineDrawer(famID, relID, hostPlatform, buildID)
-				})
-				if !modelInstalled && modelURL != "" {
-					outlineButton(c, tr(c, "downloads.starter.cta.download_model")).Disabled(s.busy).OnClick(func() {
-						if navigateToDownloads {
-							s.setStarterPanelExpanded(false)
-							s.selected = "library"
-						}
-						s.acquireModelSource(modelURL, "")
-					})
+			label = tr(c, "downloads.starter.cta.view_engine_install")
+			disabled = false
+			onClick = func() {
+				if navigateToDownloads {
+					s.selected = "library"
 				}
-			})
+				famID, relID, buildID := starterDirectDrawerTarget(s.engineCatalogRegistry(), hostPlatform, chosen)
+				st.openEngineDrawer(famID, relID, hostPlatform, buildID)
+			}
+			if !modelInstalled && modelURL != "" {
+				fallbackModelURL = modelURL
+			}
 		}
+	}
+
+	btn := morphingLabelButton(c, "starter-primary-cta", variant, sizeMD, label).Disabled(disabled)
+	if onClick != nil && btn.Clicked() {
+		onClick()
+	}
+	if fallbackModelURL != "" {
+		outlineButton(c, tr(c, "downloads.starter.cta.download_model")).Disabled(s.busy).OnClick(func() {
+			if navigateToDownloads {
+				s.setStarterPanelExpanded(false)
+				s.selected = "library"
+			}
+			s.acquireModelSource(fallbackModelURL, "")
+		})
 	}
 }

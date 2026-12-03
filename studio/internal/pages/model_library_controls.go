@@ -117,10 +117,8 @@ func modelCardSearchControl(c *ui.Context, key string, query *string, placeholde
 	ui.Box(c.Key(key)).Width(236).MaxWidthPercent(100).Shrink(0).Children(func() {
 		box := studioTextBox(c, query, components.TextBoxOptions{
 			LeadingIcon: remixicon.Search(),
-		}).FillWidth().Placeholder(placeholder).Label(placeholder)
-		if hasQuery {
-			box.Padding(c.Theme().Space(1.75), 30, c.Theme().Space(1.75), c.Theme().Space(8.5))
-		}
+		}).FillWidth().Placeholder(placeholder).Label(placeholder).
+			Padding(c.Theme().Space(1.75), 30, c.Theme().Space(1.75), c.Theme().Space(8.5))
 		if box.Focused() && *query != "" && box.Shortcut(0, ui.KeyEscape) {
 			*query = ""
 		}
@@ -168,56 +166,55 @@ func modelCardSearchNoMatch(c *ui.Context, onClear func()) {
 
 // modelCardPaginationBar renders fixed-width page controls (motion-13, interactivity-3).
 func modelCardPaginationBar(c *ui.Context, key string, page *int, totalPages, totalCount int) {
-	if totalPages <= 1 {
-		return
-	}
-	t := tokens(c)
-	cur := min(max(0, *page), totalPages-1)
-	*page = cur
-	ui.Row(c.Key(key)).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
-		Padding(t.Density.Tight, 0, 0, 0).Children(func() {
-		ui.Text(c, trf(c, "models.pagination.status", "page", cur+1, "totalPages", totalPages, "count", totalCount)).
-			FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
-		ui.Box(c).Grow(1)
-		studioTooltipGroup(c, ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight), func() {
-			if compactPaginationIconButton(c, remixicon.ArrowLeft, tr(c, "models.pagination.prev")).
-				Label(tr(c, "models.pagination.prev") + " · " + key).
-				Disabled(cur == 0).Clicked() {
-				*page = cur - 1
-			}
-			for i := 0; i < totalPages; i++ {
-				idx := i
-				active := idx == cur
-				btn := ui.Box(c.Key(key+"-p-"+strconv.Itoa(idx))).Width(30).Height(30).
-					Radius(t.Radius.Control).AlignItems(ui.Center).Justify(ui.Center).
-					Role(ui.RoleButton).Focusable().
-					Label(trf(c, "models.pagination.page_btn_label", "page", idx+1) + " · " + key)
-				fg := t.Color.FgSecondary
-				if active {
-					btn.Background(t.Color.AccentSubtleBg).Border(1, t.Color.Accent)
-					fg = t.Color.FgPrimary
-				} else if btn.Pressed() {
-					btn.Background(t.Color.SurfacePressed)
-					fg = t.Color.FgPrimary
-				} else if btn.Hovered() {
-					btn.Background(t.Color.SurfaceHover)
-					fg = t.Color.FgPrimary
+	collapseReveal(c, key+"-wrap", totalPages > 1, 0, func() {
+		t := tokens(c)
+		cur := min(max(0, *page), totalPages-1)
+		*page = cur
+		ui.Row(c.Key(key)).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
+			Padding(t.Density.Tight, 0, 0, 0).Children(func() {
+			ui.Text(c, trf(c, "models.pagination.status", "page", cur+1, "totalPages", totalPages, "count", totalCount)).
+				FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
+			ui.Box(c).Grow(1)
+			studioTooltipGroup(c, ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight), func() {
+				if compactPaginationIconButton(c, remixicon.ArrowLeft, tr(c, "models.pagination.prev")).
+					Label(tr(c, "models.pagination.prev") + " · " + key).
+					Disabled(cur == 0).Clicked() {
+					*page = cur - 1
 				}
-				btn.Children(func() {
-					txt := ui.Text(c, strconv.Itoa(idx+1)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(fg).SingleLine()
+				for i := 0; i < totalPages; i++ {
+					idx := i
+					active := idx == cur
+					btn := ui.Box(c.Key(key + "-p-" + strconv.Itoa(idx))).Width(30).Height(30).
+						Radius(t.Radius.Control).AlignItems(ui.Center).Justify(ui.Center).
+						Role(ui.RoleButton).Focusable().
+						Label(trf(c, "models.pagination.page_btn_label", "page", idx+1) + " · " + key)
+					fg := t.Color.FgSecondary
 					if active {
-						txt.Bold()
+						btn.Background(t.Color.AccentSubtleBg).Border(1, t.Color.Accent)
+						fg = t.Color.FgPrimary
+					} else if btn.Pressed() {
+						btn.Background(t.Color.SurfacePressed)
+						fg = t.Color.FgPrimary
+					} else if btn.Hovered() {
+						btn.Background(t.Color.SurfaceHover)
+						fg = t.Color.FgPrimary
 					}
-				})
-				if btn.Clicked() {
-					*page = idx
+					btn.Children(func() {
+						txt := ui.Text(c, strconv.Itoa(idx+1)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(fg).SingleLine()
+						if active {
+							txt.Bold()
+						}
+					})
+					if btn.Clicked() {
+						*page = idx
+					}
 				}
-			}
-			if compactPaginationIconButton(c, remixicon.ArrowRight, tr(c, "models.pagination.next")).
-				Label(tr(c, "models.pagination.next") + " · " + key).
-				Disabled(cur >= totalPages-1).Clicked() {
-				*page = cur + 1
-			}
+				if compactPaginationIconButton(c, remixicon.ArrowRight, tr(c, "models.pagination.next")).
+					Label(tr(c, "models.pagination.next") + " · " + key).
+					Disabled(cur >= totalPages-1).Clicked() {
+					*page = cur + 1
+				}
+			})
 		})
 	})
 }

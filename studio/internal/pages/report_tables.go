@@ -174,20 +174,24 @@ func (r *reportViewState) requestView(c *ui.Context, run core.ReportRun) {
 	if totalCount > 0 {
 		trailing = func() {
 			studioTooltipGroup(c, ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
-				badgeText := trf(c, "reports.tables.requests.total", "count", totalCount)
+				totalLabel := trf(c, "reports.tables.requests.total", "count", totalCount)
+				badgeText := totalLabel
 				if filteredCount != totalCount {
-					badgeText = fmt.Sprintf("%d / %s", filteredCount, badgeText)
+					badgeText = fmt.Sprintf("%d / %s", filteredCount, totalLabel)
 				}
-				inlineBadge(c, badgeText, stateNeutral, badgeOptions{Size: sizeSM, Style: badgeSoft})
-				if pages > 1 {
-					ui.Text(c, trf(c, "chart.table.page_status", "page", r.requestsPage+1, "totalPages", pages, "count", filteredCount)).
-						FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
-					if outlineIconButton(c, remixicon.ArrowLeft, tr(c, "reports.tables.requests.prev_page")).Disabled(r.requestsPage == 0).Clicked() {
-						r.requestsPage--
-					}
-					if outlineIconButton(c, remixicon.ArrowRight, tr(c, "reports.tables.requests.next_page")).Disabled(r.requestsPage == pages-1).Clicked() {
-						r.requestsPage++
-					}
+				badgeSample := fmt.Sprintf("%d / %s", totalCount, totalLabel)
+				badgeMinW := tabularSampleWidth(c, badgeSample, c.Theme().Rem(.86), 400) + t.Density.Row*2
+				inlineBadge(c, badgeText, stateNeutral, badgeOptions{Size: sizeSM, Style: badgeSoft}).MinWidth(badgeMinW)
+				pageStatus := trf(c, "chart.table.page_status", "page", r.requestsPage+1, "totalPages", pages, "count", filteredCount)
+				pageSample := trf(c, "chart.table.page_status", "page", pages, "totalPages", pages, "count", totalCount)
+				ui.Box(c).MinWidth(tabularSampleWidth(c, pageSample, t.Type.Caption, 400)).Shrink(0).AlignItems(ui.End).Children(func() {
+					ui.Text(c, pageStatus).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
+				})
+				if outlineIconButton(c, remixicon.ArrowLeft, tr(c, "reports.tables.requests.prev_page")).Disabled(pages <= 1 || r.requestsPage == 0).Clicked() {
+					r.requestsPage--
+				}
+				if outlineIconButton(c, remixicon.ArrowRight, tr(c, "reports.tables.requests.next_page")).Disabled(pages <= 1 || r.requestsPage >= pages-1).Clicked() {
+					r.requestsPage++
 				}
 			})
 		}
@@ -232,12 +236,11 @@ func (r *reportViewState) requestView(c *ui.Context, run core.ReportRun) {
 					}
 					segmentedControl(c, tr(c, "reports.tables.col_quality"), &r.requestsFilter, filterOpts)
 				}
-				if activeFilter {
-					outlineIconButton(c, remixicon.X, tr(c, "common.table.clear_filters")).OnClick(func() {
-						r.requestsQuery = ""
-						r.requestsFilter = ""
-					})
-				}
+				ui.Box(c).Grow(1)
+				outlineIconButton(c, remixicon.X, tr(c, "common.table.clear_filters")).Disabled(!activeFilter).OnClick(func() {
+					r.requestsQuery = ""
+					r.requestsFilter = ""
+				})
 			})
 			if r.requestsQuery != prevQuery || r.requestsFilter != prevFilter {
 				r.requestsPage = 0
@@ -247,72 +250,75 @@ func (r *reportViewState) requestView(c *ui.Context, run core.ReportRun) {
 				r.requestsPage = min(max(0, r.requestsPage), pages-1)
 			}
 		}
-		if filteredCount == 0 {
-			emptyGuideCard(c, emptyGuideOptions{
-				Icon:        remixicon.FileSearch,
-				Title:       tr(c, "common.table.no_match_title"),
-				Description: tr(c, "common.table.no_match_desc"),
-				Surface:     emptySunken,
-				Action: func() {
-					ghostButton(c, tr(c, "common.table.clear_filters")).OnClick(func() {
-						r.requestsQuery = ""
-						r.requestsFilter = ""
-						r.requestsPage = 0
-					})
-				},
-			})
-			return
-		}
-		start := r.requestsPage * reportRequestPageSize
-		visible := filtered[start:min(start+reportRequestPageSize, filteredCount)]
-		selectableTable(&r.requests, func(i int) any { return visible[i].origIndex }, func(i int) string { return visible[i].request.CaseID })
-		columns := []ui.TableColumn{
-			{Title: tr(c, "reports.tables.col_case"), MinWidth: c.Theme().Rem(13)},
-			{Title: tr(c, "reports.tables.col_category"), MinWidth: c.Theme().Rem(9)},
-			{Title: tr(c, "reports.tables.col_execution"), MinWidth: c.Theme().Rem(7)},
-			{Title: tr(c, "reports.tables.col_quality"), MinWidth: c.Theme().Rem(7)},
-			{Title: tr(c, "reports.tables.col_latency"), MinWidth: c.Theme().Rem(7)},
-		}
-		applyMaterial(c, ui.Box(c).FillWidth().MinWidth(0).Clip(), materialInset).Children(func() {
-			pageTable(c.Key("report-requests"), &r.requests, tr(c, "reports.tables.requests.aria_label"), columns, len(visible), func(row, col int) {
-				request := visible[row].request
-				switch col {
-				case 0:
-					ui.Text(c, reportText(request.CaseID)).FontFeatures("tnum").SingleLine().Selectable()
-				case 1:
-					catLabel := categoryLabelFor(c, request.CategoryLabel)
-					catColor := t.Color.FgSecondary
-					if catLabel == "" {
-						catColor = t.Color.FgTertiary
-					}
-					ui.Text(c, reportText(catLabel)).TextColor(catColor).SingleLine()
-				case 2:
-					inlineBadge(c, reportText(stateLabelFor(contextLocale(c), request.State)), caseStateKind(request.State), badgeOptions{Size: sizeSM, Style: badgeDot})
-				case 3:
-					qText := reportQualityFor(c, request.Quality)
-					if kind, ok := reportQualityBadgeKind(request.Quality); ok {
-						inlineBadge(c, qText, kind, badgeOptions{Size: sizeSM, Style: badgeSoft})
-					} else {
-						ui.Text(c, qText).FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary).SingleLine()
-					}
-				case 4:
-					latColor := t.Color.FgPrimary
-					if request.LatencyMS == nil {
-						latColor = t.Color.FgTertiary
-					}
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-						ui.Text(c, reportScaled(request.LatencyMS, 1000, "s")).FontFeatures("tnum").TextColor(latColor).Grow(1).MinWidth(0).SingleLine()
-						components.Icon(c, remixicon.ChevronRight).Size(14, 14).Shrink(0).TextColor(t.Color.FgTertiary).Role(ui.RoleNone)
-					})
-				}
-			}).MaxHeight(c.Theme().Space(10)*10 + c.Theme().Space(9))
-		})
-		if r.requests.clicked || r.requests.submitted {
-			if idx := selectedRow(&r.requests, len(visible)); idx >= 0 {
-				r.detailCaseIndex = visible[idx].origIndex
-				r.detailCaseOpen = true
+		ui.Column(c.Key("report-requests-body")).FillWidth().MinWidth(0).MinHeight(240).
+			Transition(sizeHeightTransition(c)).Children(func() {
+			if filteredCount == 0 {
+				emptyGuideCard(c, emptyGuideOptions{
+					Icon:        remixicon.FileSearch,
+					Title:       tr(c, "common.table.no_match_title"),
+					Description: tr(c, "common.table.no_match_desc"),
+					Surface:     emptySunken,
+					Action: func() {
+						ghostButton(c, tr(c, "common.table.clear_filters")).OnClick(func() {
+							r.requestsQuery = ""
+							r.requestsFilter = ""
+							r.requestsPage = 0
+						})
+					},
+				})
+				return
 			}
-		}
+			start := r.requestsPage * reportRequestPageSize
+			visible := filtered[start:min(start+reportRequestPageSize, filteredCount)]
+			selectableTable(&r.requests, func(i int) any { return visible[i].origIndex }, func(i int) string { return visible[i].request.CaseID })
+			columns := []ui.TableColumn{
+				{Title: tr(c, "reports.tables.col_case"), MinWidth: c.Theme().Rem(13)},
+				{Title: tr(c, "reports.tables.col_category"), MinWidth: c.Theme().Rem(9)},
+				{Title: tr(c, "reports.tables.col_execution"), MinWidth: c.Theme().Rem(7)},
+				{Title: tr(c, "reports.tables.col_quality"), MinWidth: c.Theme().Rem(7)},
+				{Title: tr(c, "reports.tables.col_latency"), MinWidth: c.Theme().Rem(7)},
+			}
+			applyMaterial(c, ui.Box(c).FillWidth().MinWidth(0).Clip(), materialInset).Children(func() {
+				pageTable(c.Key("report-requests"), &r.requests, tr(c, "reports.tables.requests.aria_label"), columns, len(visible), func(row, col int) {
+					request := visible[row].request
+					switch col {
+					case 0:
+						ui.Text(c, reportText(request.CaseID)).FontFeatures("tnum").SingleLine().Selectable()
+					case 1:
+						catLabel := categoryLabelFor(c, request.CategoryLabel)
+						catColor := t.Color.FgSecondary
+						if catLabel == "" {
+							catColor = t.Color.FgTertiary
+						}
+						ui.Text(c, reportText(catLabel)).TextColor(catColor).SingleLine()
+					case 2:
+						inlineBadge(c, reportText(stateLabelFor(contextLocale(c), request.State)), caseStateKind(request.State), badgeOptions{Size: sizeSM, Style: badgeDot})
+					case 3:
+						qText := reportQualityFor(c, request.Quality)
+						if kind, ok := reportQualityBadgeKind(request.Quality); ok {
+							inlineBadge(c, qText, kind, badgeOptions{Size: sizeSM, Style: badgeSoft})
+						} else {
+							ui.Text(c, qText).FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary).SingleLine()
+						}
+					case 4:
+						latColor := t.Color.FgPrimary
+						if request.LatencyMS == nil {
+							latColor = t.Color.FgTertiary
+						}
+						ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+							ui.Text(c, reportScaled(request.LatencyMS, 1000, "s")).FontFeatures("tnum").TextColor(latColor).Grow(1).MinWidth(0).SingleLine()
+							components.Icon(c, remixicon.ChevronRight).Size(14, 14).Shrink(0).TextColor(t.Color.FgTertiary).Role(ui.RoleNone)
+						})
+					}
+				}).MaxHeight(c.Theme().Space(10)*10 + c.Theme().Space(9))
+			})
+			if r.requests.clicked || r.requests.submitted {
+				if idx := selectedRow(&r.requests, len(visible)); idx >= 0 {
+					r.detailCaseIndex = visible[idx].origIndex
+					r.detailCaseOpen = true
+				}
+			}
+		})
 	})
 }
 
