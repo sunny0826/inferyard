@@ -118,8 +118,8 @@ func kpiStrip(c *ui.Context, items []kpiStripItem) {
 	}
 	t := tokens(c)
 	cols := len(items)
-	if compactLayout(c) && cols > 2 {
-		cols = 2
+	if w, _ := c.Size(); w > 0 && w < 760 {
+		cols = 1
 	}
 	ui.Grid(c).FillWidth().Columns(cols).Gap(t.Density.CardGap).Children(func() {
 		for _, item := range items {
