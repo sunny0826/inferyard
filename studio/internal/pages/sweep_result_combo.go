@@ -90,17 +90,8 @@ func (s *viewState) focusSweepItem(rec core.SweepRecord, it core.SweepItem, save
 	}
 }
 
-func sweepTableHasSelectedItem(table *pageTableState, items []core.SweepItem, itemIndex int) bool {
-	if table == nil {
-		return false
-	}
-	if table.selectedKey != nil {
-		return table.selectedKey == itemIndex
-	}
-	if table.Selected != nil && *table.Selected >= 0 && *table.Selected < len(items) {
-		return items[*table.Selected].Index == itemIndex
-	}
-	return false
+func sweepTableHasSelectedItem(table *pageTableState, itemIndex int) bool {
+	return table != nil && table.selectedKey != nil && table.selectedKey == itemIndex
 }
 
 func (s *viewState) renderSweepRecommendation(c *ui.Context, rec core.SweepRecord) {
@@ -258,19 +249,6 @@ func (s *viewState) renderSweepNoQualifiedBanner(c *ui.Context, rec core.SweepRe
 	r := s.sweepResultUI()
 	warnScale := stateScale(c, stateWarning)
 	actScale := stateScale(c, stateActive)
-	var round1Items, round2Items []core.SweepItem
-	if rec.IsCombo() {
-		for _, item := range rec.Items {
-			if item.Round == 1 {
-				round1Items = append(round1Items, item)
-			} else {
-				round2Items = append(round2Items, item)
-			}
-		}
-		round1Items = sweepRound1Order(rec, round1Items)
-	} else {
-		round1Items = rec.Items
-	}
 	noticeBanner(c, noticeBannerOptions{
 		Kind:    stateWarning,
 		Size:    bannerCompact,
@@ -288,9 +266,9 @@ func (s *viewState) renderSweepNoQualifiedBanner(c *ui.Context, rec core.SweepRe
 						continue
 					}
 					itCopy := it
-					selected := sweepTableHasSelectedItem(&r.table, round1Items, itCopy.Index)
+					selected := sweepTableHasSelectedItem(&r.table, itCopy.Index)
 					if rec.IsCombo() && itCopy.Round != 1 {
-						selected = sweepTableHasSelectedItem(&r.table2, round2Items, itCopy.Index)
+						selected = sweepTableHasSelectedItem(&r.table2, itCopy.Index)
 					}
 					metaParts := []string{itCopy.Request.Engine}
 					if p := sweepItemParamSummaryFor(c, rec, itCopy); p != "" && len(itCopy.Values) > 0 {
@@ -319,6 +297,7 @@ func (s *viewState) renderSweepNoQualifiedBanner(c *ui.Context, rec core.SweepRe
 					if row.Clicked() {
 						s.focusSweepItem(rec, itCopy, false)
 					}
+					truncatedMeta := false
 					row.Children(func() {
 						idxKind := stateNeutral
 						if selected {
@@ -334,7 +313,9 @@ func (s *viewState) renderSweepNoQualifiedBanner(c *ui.Context, rec core.SweepRe
 							}
 							metaEl := ui.Text(c, "· "+metaText).FontSize(t.Type.Caption).FontFeatures("tnum").
 								TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
-							reportTruncatedTooltip(c, metaEl, metaText, metaText, t.Type.Caption, 400)
+							if isElementTextTruncated(c, metaEl, "· "+metaText, "· "+metaText, t.Type.Caption, 400) {
+								truncatedMeta = true
+							}
 						})
 						if pass.hasValue {
 							ui.Text(c, pass.primary).FontSize(t.Type.Caption).FontFeatures("tnum").
@@ -343,6 +324,9 @@ func (s *viewState) renderSweepNoQualifiedBanner(c *ui.Context, rec core.SweepRe
 						ui.Text(c, speedText).Bold().FontSize(t.Type.Caption).FontFeatures("tnum").
 							TextColor(warnScale.Fg).Shrink(0).SingleLine()
 					})
+					if truncatedMeta {
+						studioTooltip(c, row, itCopy.Request.Model+" · "+metaText)
+					}
 				}
 			})
 		},

@@ -11,15 +11,11 @@ import (
 	"inferyard/studio/internal/l10n"
 )
 
-func sweepCompactLabeledButton(c *ui.Context, icon func() *ui.SVG, shortText, ariaLabel string, active, primary bool) ui.Element {
+func sweepCompactLabeledButton(c *ui.Context, icon func() *ui.SVG, shortText, ariaLabel string, active bool) ui.Element {
 	t := tokens(c)
 	var b ui.Element
 	var fg ui.Color
-	switch {
-	case primary:
-		b = sizedButton(c, components.ButtonPrimary, sizeSM, "")
-		fg = t.Color.FgOnAccent
-	case active:
+	if active {
 		scale := stateScale(c, stateActive)
 		hovBg := scale.SubtleBg.Mix(t.Color.SurfaceHover, .35)
 		prsBg := scale.SubtleBg.Mix(t.Color.SurfacePressed, .5)
@@ -43,7 +39,7 @@ func sweepCompactLabeledButton(c *ui.Context, icon func() *ui.SVG, shortText, ar
 			shadowBlur:     shBlur,
 		})
 		fg = scale.Fg
-	default:
+	} else {
 		b = sizedButton(c, components.ButtonSecondary, sizeSM, "")
 		fg = t.Color.FgPrimary
 	}
@@ -196,7 +192,7 @@ func (s *viewState) renderSweepItemDetail(c *ui.Context, rec core.SweepRecord, i
 						if cmdExpanded {
 							cmdAria = tr(c, "sweep.action.hide_command")
 						}
-						if sweepCompactLabeledButton(c, remixicon.Code, tr(c, "sweep.action.command_short"), actionLabel(cmdAria), cmdExpanded, false).Clicked() {
+						if sweepCompactLabeledButton(c, remixicon.Code, tr(c, "sweep.action.command_short"), actionLabel(cmdAria), cmdExpanded).Clicked() {
 							r.expandedCmd[item.Index] = !cmdExpanded
 						}
 					}
@@ -205,19 +201,19 @@ func (s *viewState) renderSweepItemDetail(c *ui.Context, rec core.SweepRecord, i
 						if logExpanded {
 							logAria = tr(c, "sweep.action.hide_log")
 						}
-						if sweepCompactLabeledButton(c, remixicon.FileText, tr(c, "sweep.action.log_short"), actionLabel(logAria), logExpanded, false).Clicked() {
+						if sweepCompactLabeledButton(c, remixicon.FileText, tr(c, "sweep.action.log_short"), actionLabel(logAria), logExpanded).Clicked() {
 							r.expandedLog[item.Index] = !logExpanded
 						}
 					}
 					if hasReport {
 						repLabel := tr(c, "sweep.action.view_report")
-						if sweepCompactLabeledButton(c, remixicon.Eye, repLabel, actionLabel(repLabel), false, false).Clicked() {
+						if sweepCompactLabeledButton(c, remixicon.Eye, repLabel, actionLabel(repLabel), false).Clicked() {
 							s.openSweepReport(rec.ID, item.ReportPath)
 						}
 					}
 					if canSave {
 						saveLabel := tr(c, "sweep.action.save_preset")
-						if sweepCompactLabeledButton(c, remixicon.FolderPlus, saveLabel, actionLabel(saveLabel), saveOpen, false).Clicked() {
+						if sweepCompactLabeledButton(c, remixicon.FolderPlus, saveLabel, actionLabel(saveLabel), saveOpen).Clicked() {
 							if saveOpen {
 								r.saveItemIndex = -1
 							} else {

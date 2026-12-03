@@ -10,10 +10,40 @@ import (
 	"inferyard/studio/internal/icons/remixicon"
 )
 
-func sweepRowIndexCell(c *ui.Context, rec core.SweepRecord, it core.SweepItem, width float32) {
+func isElementTextTruncated(c *ui.Context, el ui.Element, displayedText, fullText string, fontSize float32, weight int) bool {
+	if fullText == "" || !el.Valid() {
+		return false
+	}
+	if displayedText != fullText {
+		return true
+	}
+	availW := el.LayoutBounds().W
+	if availW <= 0 {
+		availW = el.Bounds().W
+	}
+	if availW <= 0 {
+		return false
+	}
+	natW, _ := c.MeasureText(0, ui.Span{Text: displayedText, Size: fontSize, Weight: weight})
+	return natW > availW+1
+}
+
+func appendTruncatedTip(c *ui.Context, tips *[]string, el ui.Element, text string, fontSize float32, weight int) {
+	if tips == nil || !isElementTextTruncated(c, el, text, text, fontSize, weight) {
+		return
+	}
+	if !slices.Contains(*tips, text) {
+		*tips = append(*tips, text)
+	}
+}
+
+func sweepRowIndexCell(c *ui.Context, rec core.SweepRecord, it core.SweepItem, width float32, asCell bool) {
 	t := tokens(c)
 	label := fmt.Sprintf("#%d", it.Index+1)
 	box := ui.Row(c).AlignItems(ui.Center).Gap(3).Shrink(0)
+	if asCell {
+		box.Role(ui.RoleCell)
+	}
 	if width > 0 {
 		box.Width(width)
 	}
@@ -32,7 +62,16 @@ func sweepRowIndexCell(c *ui.Context, rec core.SweepRecord, it core.SweepItem, w
 	})
 }
 
-func (s *viewState) renderSweepRowIdentityCell(c *ui.Context, rec core.SweepRecord, it core.SweepItem, kind sweepTableKind, promoted []int, excluded bool) {
+func (s *viewState) renderSweepRowIdentityCell(
+	c *ui.Context,
+	rec core.SweepRecord,
+	it core.SweepItem,
+	kind sweepTableKind,
+	promoted []int,
+	excluded bool,
+	asCell bool,
+	rowTips *[]string,
+) {
 	t := tokens(c)
 	titleFg := t.Color.FgPrimary
 	subFg := t.Color.FgSecondary
@@ -43,13 +82,17 @@ func (s *viewState) renderSweepRowIdentityCell(c *ui.Context, rec core.SweepReco
 
 	switch kind {
 	case sweepTableRound1:
-		ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+		cell := ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row)
+		if asCell {
+			cell.Role(ui.RoleCell)
+		}
+		cell.Children(func() {
 			modelIconBox(c, s.modelIconHint(it.Request.Model), 28, t.Radius.SM)
 			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
 				ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(6).Children(func() {
 					mdl := ui.Text(c, it.Request.Model).FontWeight(600).FontSize(t.Type.Body).
 						TextColor(titleFg).MinWidth(0).Shrink(1).SingleLine().TruncateMiddle()
-					reportTruncatedTooltip(c, mdl, it.Request.Model, it.Request.Model, t.Type.Body, 600)
+					appendTruncatedTip(c, rowTips, mdl, it.Request.Model, t.Type.Body, 600)
 					if slices.Contains(promoted, it.Index) {
 						inlineBadge(c, tr(c, "sweep.combo.promoted"), stateSuccess, badgeOptions{Size: sizeSM, Style: badgeOutline})
 					}
@@ -58,23 +101,27 @@ func (s *viewState) renderSweepRowIdentityCell(c *ui.Context, rec core.SweepReco
 					renderBrandEngineIcon(c, s.engineIconHint(it.Request.Engine), 12, subFg)
 					eng := ui.Text(c, it.Request.Engine).FontSize(t.Type.Caption).FontFeatures("tnum").
 						TextColor(subFg).MinWidth(0).Shrink(1).SingleLine().TruncateMiddle()
-					reportTruncatedTooltip(c, eng, it.Request.Engine, it.Request.Engine, t.Type.Caption, 400)
+					appendTruncatedTip(c, rowTips, eng, it.Request.Engine, t.Type.Caption, 400)
 				})
 				if reason := sweepExcludeSummary(c, it); reason != "" {
 					rEl := ui.Text(c, reason).FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary).
 						MinWidth(0).SingleLine().TruncateMiddle()
-					reportTruncatedTooltip(c, rEl, reason, reason, t.Type.Caption, 400)
+					appendTruncatedTip(c, rowTips, rEl, reason, t.Type.Caption, 400)
 				}
 			})
 		})
 
 	case sweepTableRound2:
-		ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+		cell := ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row)
+		if asCell {
+			cell.Role(ui.RoleCell)
+		}
+		cell.Children(func() {
 			modelIconBox(c, s.modelIconHint(it.Request.Model), 28, t.Radius.SM)
 			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
 				mdl := ui.Text(c, it.Request.Model).FontWeight(600).FontSize(t.Type.Body).
 					TextColor(titleFg).MinWidth(0).SingleLine().TruncateMiddle()
-				reportTruncatedTooltip(c, mdl, it.Request.Model, it.Request.Model, t.Type.Body, 600)
+				appendTruncatedTip(c, rowTips, mdl, it.Request.Model, t.Type.Body, 600)
 				ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(5).Children(func() {
 					renderSweepParamChips(c, rec, it, excluded)
 				})
@@ -82,18 +129,22 @@ func (s *viewState) renderSweepRowIdentityCell(c *ui.Context, rec core.SweepReco
 					renderBrandEngineIcon(c, s.engineIconHint(it.Request.Engine), 11, t.Color.FgTertiary)
 					eng := ui.Text(c, it.Request.Engine).FontSize(t.Type.ShellLabel).FontFeatures("tnum").
 						TextColor(t.Color.FgTertiary).MinWidth(0).Shrink(1).SingleLine().TruncateMiddle()
-					reportTruncatedTooltip(c, eng, it.Request.Engine, it.Request.Engine, t.Type.ShellLabel, 400)
+					appendTruncatedTip(c, rowTips, eng, it.Request.Engine, t.Type.ShellLabel, 400)
 				})
 				if reason := sweepExcludeSummary(c, it); reason != "" {
 					rEl := ui.Text(c, reason).FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary).
 						MinWidth(0).SingleLine().TruncateMiddle()
-					reportTruncatedTooltip(c, rEl, reason, reason, t.Type.Caption, 400)
+					appendTruncatedTip(c, rowTips, rEl, reason, t.Type.Caption, 400)
 				}
 			})
 		})
 
 	default:
-		ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
+		cell := ui.Column(c).Grow(1).MinWidth(0).Gap(4)
+		if asCell {
+			cell.Role(ui.RoleCell)
+		}
+		cell.Children(func() {
 			ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(6).Children(func() {
 				renderSweepParamChips(c, rec, it, excluded)
 			})
@@ -104,8 +155,11 @@ func (s *viewState) renderSweepRowIdentityCell(c *ui.Context, rec core.SweepReco
 	}
 }
 
-func renderSweepRowStatusCell(c *ui.Context, rec core.SweepRecord, it core.SweepItem, width float32) {
+func renderSweepRowStatusCell(c *ui.Context, rec core.SweepRecord, it core.SweepItem, width float32, asCell bool) {
 	col := ui.Column(c).Shrink(0).MinWidth(0).Gap(4).AlignItems(ui.Start)
+	if asCell {
+		col.Role(ui.RoleCell)
+	}
 	if width > 0 {
 		col.Width(width)
 	}
@@ -125,7 +179,7 @@ func renderSweepRowStatusCell(c *ui.Context, rec core.SweepRecord, it core.Sweep
 func renderSweepRowPassCell(c *ui.Context, it core.SweepItem, width float32) {
 	t := tokens(c)
 	pass := summarizeSweepPassRate(c, it.Metrics)
-	ui.Column(c).Width(width).Shrink(0).MinWidth(0).Gap(4).Children(func() {
+	ui.Column(c).Role(ui.RoleCell).Width(width).Shrink(0).MinWidth(0).Gap(4).Children(func() {
 		if !pass.hasValue {
 			ui.Text(c, "—").FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary)
 			return
@@ -148,7 +202,7 @@ func renderSweepRowPassCell(c *ui.Context, it core.SweepItem, width float32) {
 func renderSweepRowSpeedCell(c *ui.Context, rec core.SweepRecord, it core.SweepItem, winner bool, width float32) {
 	t := tokens(c)
 	speedStr := formatSweepSpeed(it.Metrics, core.SweepDisplayMetric(rec))
-	ui.Row(c).Width(width).Shrink(0).Justify(ui.End).AlignItems(ui.Center).Children(func() {
+	ui.Row(c).Role(ui.RoleCell).Width(width).Shrink(0).Justify(ui.End).AlignItems(ui.Center).Children(func() {
 		txt := ui.Text(c, speedStr).FontSize(t.Type.Caption).FontFeatures("tnum").SingleLine()
 		switch {
 		case speedStr == "—":
@@ -166,7 +220,7 @@ func renderSweepRowSpeedCell(c *ui.Context, rec core.SweepRecord, it core.SweepI
 func renderSweepRowMemoryCell(c *ui.Context, it core.SweepItem, width float32) {
 	t := tokens(c)
 	memStr := formatSweepPeakMemory(it.Metrics)
-	ui.Row(c).Width(width).Shrink(0).Justify(ui.End).AlignItems(ui.Center).Children(func() {
+	ui.Row(c).Role(ui.RoleCell).Width(width).Shrink(0).Justify(ui.End).AlignItems(ui.Center).Children(func() {
 		fg := t.Color.FgSecondary
 		if memStr == "—" {
 			fg = t.Color.FgTertiary

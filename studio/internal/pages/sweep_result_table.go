@@ -3,6 +3,7 @@ package pages
 import (
 	"fmt"
 	"math"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
@@ -112,7 +113,8 @@ func (s *viewState) renderSweepTableSection(
 		idx := -1
 		table.Selected = &idx
 	}
-	if table.selectedKey == nil && !r.dismissedAutoExpand[kind] && rec.Recommendation == nil && rec.State != core.SweepStateRunning {
+	hasWinner := rec.Recommendation != nil && rec.Recommendation.Index != nil
+	if table.selectedKey == nil && !r.dismissedAutoExpand[kind] && !hasWinner && rec.State != core.SweepStateRunning {
 		for _, it := range items {
 			if it.Status == core.SweepItemFailed {
 				table.selectedKey = it.Index
@@ -140,9 +142,18 @@ func (s *viewState) renderSweepTableSection(
 			if kind == sweepTableRound1 && len(promoted) > 0 {
 				inlineBadge(c, trf(c, "sweep.combo.promoted_count", "count", len(promoted)), stateSuccess, badgeOptions{Size: sizeSM, Style: badgeOutline})
 			}
+			if layout.compact {
+				ui.Spacer(c)
+				ui.Text(c, sweepSpeedTitleFor(c, core.SweepDisplayMetric(rec))).
+					FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).Shrink(0).SingleLine()
+			}
 		})
 
 		tableCard := applyMaterial(c, ui.Column(c).FillWidth().MinWidth(0).Gap(0).Clip(), materialCard)
+		if !layout.compact {
+			tableCard.Role(ui.RoleTable).Label(title)
+		}
+		rowEls := make([]ui.Element, len(items))
 		tableCard.Children(func() {
 			if !layout.compact {
 				renderSweepTableHeader(c, rec, kind, layout)
@@ -152,18 +163,34 @@ func (s *viewState) renderSweepTableSection(
 				if i > 0 {
 					cardDivider(c)
 				}
-				s.renderSweepTableRow(c, rec, it, i, kind, promoted, table, r, layout)
+				rowEls[i] = s.renderSweepTableRow(c, rec, it, i, kind, promoted, table, r, layout)
 			}
 		})
+		for i, rowEl := range rowEls {
+			if !rowEl.Valid() {
+				continue
+			}
+			move := func(j int) {
+				if j >= 0 && j < len(rowEls) && rowEls[j].Valid() {
+					*table.Selected = j
+					table.selectedKey = items[j].Index
+					rowEls[j].Focus().ScrollIntoView()
+				}
+			}
+			rowEl.OnShortcut(0, ui.KeyUp, func() { move(i - 1) }).
+				OnShortcut(0, ui.KeyDown, func() { move(i + 1) }).
+				OnShortcut(0, ui.KeyHome, func() { move(0) }).
+				OnShortcut(0, ui.KeyEnd, func() { move(len(rowEls) - 1) })
+		}
 	})
 }
 
 func renderSweepTableHeader(c *ui.Context, rec core.SweepRecord, kind sweepTableKind, layout sweepTableLayout) {
 	t := tokens(c)
 	hdr := func(text string) ui.Element {
-		return ui.Text(c, text).FontSize(t.Type.ShellLabel).FontWeight(600).TextColor(t.Color.FgTertiary).SingleLine()
+		return ui.Text(c, text).Role(ui.RoleColumnHeader).FontSize(t.Type.ShellLabel).FontWeight(600).TextColor(t.Color.FgTertiary).SingleLine()
 	}
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(layout.colGap).
+	ui.Row(c).Role(ui.RoleRow).FillWidth().AlignItems(ui.Center).Gap(layout.colGap).
 		Padding(8, layout.padX).Background(t.Color.Sunken).Children(func() {
 		hdr("#").Width(layout.idxW).Shrink(0)
 		hdr(sweepTableIdentityColTitle(c, kind)).Grow(1).MinWidth(0)
@@ -189,13 +216,14 @@ func (s *viewState) renderSweepTableRow(
 	table *pageTableState,
 	r *sweepResultState,
 	layout sweepTableLayout,
-) {
+) ui.Element {
 	t := tokens(c)
 	selected := table.Selected != nil && *table.Selected == rowIdx
 	winner := sweepIsRecommendedItem(rec, it.Index)
 	running := it.Status == core.SweepItemRunning
 	excluded := it.Status == core.SweepItemExcluded
 	okScale := stateScale(c, stateSuccess)
+	var rowFocusEl ui.Element
 
 	ui.Column(c.Key(fmt.Sprintf("sweep-row-wrap-%s-%d", rec.ID, it.Index))).FillWidth().MinWidth(0).Gap(0).Children(func() {
 		align := ui.Center
@@ -219,11 +247,12 @@ func (s *viewState) renderSweepTableRow(
 			var mainBtn ui.Element
 			rowKey := fmt.Sprintf("sweep-row-%s-%d", rec.ID, it.Index)
 			if layout.compact {
-				mainBtn = ui.Column(c.Key(rowKey)).Grow(1).MinWidth(0).Gap(6)
+				mainBtn = ui.Column(c.Key(rowKey)).Grow(1).MinWidth(0).Gap(6).Role(ui.RoleButton)
 			} else {
-				mainBtn = ui.Row(c.Key(rowKey)).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(layout.colGap)
+				mainBtn = ui.Row(c.Key(rowKey)).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(layout.colGap).Role(ui.RoleRow)
 			}
-			mainBtn.Role(ui.RoleButton).Focusable().Label(fmt.Sprintf("#%d", it.Index+1)).AccessSelected(selected)
+			mainBtn.Focusable().Label(fmt.Sprintf("#%d", it.Index+1)).AccessSelected(selected)
+			rowFocusEl = mainBtn
 			if selected {
 				mainBtn.Bind(&table.focus)
 			}
@@ -247,23 +276,27 @@ func (s *viewState) renderSweepTableRow(
 				rowBox.Background(t.Color.Active.SubtleBg.Alpha(.32))
 			}
 
+			var rowTips []string
 			mainBtn.Children(func() {
 				if layout.compact {
 					ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(layout.colGap).Children(func() {
-						sweepRowIndexCell(c, rec, it, 0)
-						s.renderSweepRowIdentityCell(c, rec, it, kind, promoted, excluded)
-						renderSweepRowStatusCell(c, rec, it, 0)
+						sweepRowIndexCell(c, rec, it, 0, false)
+						s.renderSweepRowIdentityCell(c, rec, it, kind, promoted, excluded, false, &rowTips)
+						renderSweepRowStatusCell(c, rec, it, 0, false)
 					})
 					renderSweepCompactMetrics(c, rec, it, winner)
 				} else {
-					sweepRowIndexCell(c, rec, it, layout.idxW)
-					s.renderSweepRowIdentityCell(c, rec, it, kind, promoted, excluded)
-					renderSweepRowStatusCell(c, rec, it, layout.statusW)
+					sweepRowIndexCell(c, rec, it, layout.idxW, true)
+					s.renderSweepRowIdentityCell(c, rec, it, kind, promoted, excluded, true, &rowTips)
+					renderSweepRowStatusCell(c, rec, it, layout.statusW, true)
 					renderSweepRowPassCell(c, it, layout.passW)
 					renderSweepRowSpeedCell(c, rec, it, winner, layout.speedW)
 					renderSweepRowMemoryCell(c, it, layout.memW)
 				}
 			})
+			if len(rowTips) > 0 {
+				studioTooltip(c, mainBtn, strings.Join(rowTips, " · "))
+			}
 
 			toggleIcon := remixicon.ChevronDown
 			toggleLabel := trf(c, "sweep.action.expand_row", "index", it.Index+1)
@@ -273,7 +306,7 @@ func (s *viewState) renderSweepTableRow(
 			}
 			toggleBtn := ui.ButtonBase(c.Key(fmt.Sprintf("sweep-row-toggle-%s-%d", rec.ID, it.Index))).
 				Size(layout.toggleW, layout.toggleW).Shrink(0).Radius(t.Radius.Control).
-				AlignItems(ui.Center).Justify(ui.Center).Label(toggleLabel)
+				AlignItems(ui.Center).Justify(ui.Center).Label(toggleLabel).Expanded(selected)
 			if toggleBtn.Pressed() {
 				toggleBtn.Background(t.Color.SurfacePressed)
 			} else if toggleBtn.Hovered() {
@@ -307,4 +340,5 @@ func (s *viewState) renderSweepTableRow(
 			s.renderSweepItemDetail(c, rec, it, r, table, layout)
 		}
 	})
+	return rowFocusEl
 }

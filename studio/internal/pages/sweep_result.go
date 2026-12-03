@@ -127,6 +127,15 @@ func sweepMachineHardwareSummaryFor(loc string, hw core.SweepHardware) string {
 	return strings.Join(parts, " · ")
 }
 
+func sweepMachineHardwareSummaryForRecord(loc string, rec core.SweepRecord) string {
+	hw := rec.Hardware
+	if !rec.IsCombo() && strings.TrimSpace(hw.EngineVersion) != "" &&
+		strings.Contains(strings.ToLower(rec.Base.Engine), strings.ToLower(strings.TrimSpace(hw.EngineVersion))) {
+		hw.EngineVersion = ""
+	}
+	return sweepMachineHardwareSummaryFor(loc, hw)
+}
+
 func sweepHardwareSummary(hw core.SweepHardware) string {
 	return sweepHardwareSummaryFor(l10n.CurrentLocale(), hw)
 }
@@ -305,8 +314,12 @@ func (s *viewState) renderSweepSummaryCard(c *ui.Context, rec core.SweepRecord) 
 		breakdown = trf(c, "sweep.kpi.breakdown_skipped", "failed", failed, "excluded", excluded, "skipped", skipped)
 	}
 
-	machineHW := sweepMachineHardwareSummaryFor(loc, rec.Hardware)
+	machineHW := sweepMachineHardwareSummaryForRecord(loc, rec)
 	fullHW := sweepHardwareSummaryFor(loc, rec.Hardware)
+	if !rec.IsCombo() && strings.TrimSpace(rec.Hardware.EngineVersion) != "" &&
+		strings.Contains(strings.ToLower(rec.Base.Engine), strings.ToLower(strings.TrimSpace(rec.Hardware.EngineVersion))) {
+		fullHW = machineHW
+	}
 
 	ui.Column(c.Key("sweep-summary-"+rec.ID)).FillWidth().MinWidth(0).Gap(t.Density.CardGap).Children(func() {
 		ui.Column(c).FillWidth().MinWidth(0).Gap(5).Padding(0, 2).Children(func() {
