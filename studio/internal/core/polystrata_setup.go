@@ -479,11 +479,11 @@ func (s *Service) runPolystrataSetup(ctx context.Context, binary string, d *down
 			}
 		}
 	}
-	if d.Task.LogPath == nil {
-		candidateLog := filepath.Join(d.Task.OutDir, ".inferyard-setup.log")
-		if info, err := os.Stat(candidateLog); err == nil && info.Mode().IsRegular() {
-			d.Task.LogPath = ptr(candidateLog)
-		}
+	if d.Task.LogPath == nil && d.Task.OutDir != "" {
+		d.Task.LogPath = ptr(filepath.Join(d.Task.OutDir, ".inferyard-setup.log"))
+	}
+	if d.Task.LogPath != nil && !isRegularNonSymlink(*d.Task.LogPath) {
+		d.Task.LogPath = nil
 	}
 	s.finishDownloadLocked(ctx, d, out, execErr, func(inferyard.CommandResult, error) bool {
 		return false

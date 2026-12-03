@@ -216,6 +216,9 @@ func TestPolystrataManagedCoexistingVersionsDeletableAndUpgradeAutoCleansOld(t *
 	wait(t, func() bool {
 		for _, d := range upSvc.Downloads() {
 			if d.TaskId == firstTask.TaskId && d.State == "failed" {
+				if d.LogPath != nil {
+					t.Fatalf("failed setup without log file on disk must clear LogPath, got %q", *d.LogPath)
+				}
 				return true
 			}
 		}

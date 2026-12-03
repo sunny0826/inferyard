@@ -145,18 +145,18 @@ func TestExitErrorStructuredDetailsAndStderrFallback(t *testing.T) {
 			"status":       "error",
 			"completeness": "incomplete",
 			"limitations":  []string{"tool_internal_error"},
-			"details":      map[string]any{"detail": "ImportError: cannot import name '_resolve_virtual_symlinks'"},
+			"details":      map[string]any{"detail": "structured ImportError: cannot import name '_resolve_virtual_symlinks'"},
 		})
 		toolInternal := exitError(inferyard.Execution{
 			ExitCode: 4,
 			Stdout:   toolInternalStdout,
-			Stderr:   []byte("internal tool error: ImportError: cannot import name '_resolve_virtual_symlinks'\n"),
+			Stderr:   []byte("stderr-fallback-only\n"),
 		}, nil)
 		if toolInternal == nil || toolInternal.Code != "cli_error" || len(toolInternal.Limitations) != 1 || toolInternal.Limitations[0] != "tool_internal_error" {
 			t.Fatalf("expected cli_error with tool_internal_error limitation, got %+v", toolInternal)
 		}
-		if !strings.Contains(fmt.Sprint(toolInternal.Details["detail"]), "ImportError:") {
-			t.Fatalf("expected ImportError detail preserved, got %+v", toolInternal.Details)
+		if gotDetail := fmt.Sprint(toolInternal.Details["detail"]); gotDetail != "structured ImportError: cannot import name '_resolve_virtual_symlinks'" {
+			t.Fatalf("expected structured detail to take precedence over stderr fallback, got %q", gotDetail)
 		}
 	})
 

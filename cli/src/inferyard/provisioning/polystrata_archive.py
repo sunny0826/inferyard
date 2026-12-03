@@ -20,8 +20,8 @@ from inferyard.provisioning.engine_source import EngineSource, parse_engine_sour
 from inferyard.provisioning.engine_source_download import download_to_stream, run_with_client
 from inferyard.provisioning.preparation_io import NewDirectory, PreparationError, linked
 from inferyard.provisioning.runtime_archive import (
+    normalize_tar_name,
     resolve_virtual_symlinks,
-    safe_member,
     validate_tar_link,
     zip_entries,
 )
@@ -100,15 +100,6 @@ def _strip_prefix_candidate(names: list[str]) -> str | None:
     return None
 
 
-def _normalize_tar_name(raw_name: str, *, is_dir: bool) -> str | None:
-    name = raw_name
-    while name.startswith("./"):
-        name = name[2:]
-    if is_dir and name in ("", "."):
-        return None
-    return safe_member(name, directory=is_dir)
-
-
 def _extract_polystrata_tar(archive_path: Path, out: Path) -> NewDirectory:
     try:
         with tarfile.open(archive_path, "r:gz") as package:
@@ -119,7 +110,7 @@ def _extract_polystrata_tar(archive_path: Path, out: Path) -> NewDirectory:
     raw_all: list[str] = []
     raw_files: list[str] = []
     for member in members:
-        safe_name = _normalize_tar_name(member.name, is_dir=member.isdir())
+        safe_name = normalize_tar_name(member.name, is_dir=member.isdir())
         if safe_name is not None:
             raw_all.append(safe_name)
             if not member.isdir():
@@ -140,7 +131,7 @@ def _extract_polystrata_tar(archive_path: Path, out: Path) -> NewDirectory:
 
     dirs, non_dirs, files, symlinks = {}, {}, set(), {}
     for member in members:
-        safe_name = strip_name(_normalize_tar_name(member.name, is_dir=member.isdir()))
+        safe_name = strip_name(normalize_tar_name(member.name, is_dir=member.isdir()))
         if safe_name is None:
             continue
         folded = safe_name.casefold()
@@ -161,7 +152,7 @@ def _extract_polystrata_tar(archive_path: Path, out: Path) -> NewDirectory:
             non_dirs[folded] = safe_name
             symlinks[safe_name] = member.linkname
         elif member.islnk():
-            target = strip_name(_normalize_tar_name(member.linkname, is_dir=False))
+            target = strip_name(normalize_tar_name(member.linkname, is_dir=False))
             if target not in files:
                 raise PreparationError("unsafe_archive_entry")
             non_dirs[folded] = safe_name
@@ -177,7 +168,7 @@ def _extract_polystrata_tar(archive_path: Path, out: Path) -> NewDirectory:
     try:
         with tarfile.open(archive_path, "r:gz") as package:
             for member in package:
-                safe_name = strip_name(_normalize_tar_name(member.name, is_dir=member.isdir()))
+                safe_name = strip_name(normalize_tar_name(member.name, is_dir=member.isdir()))
                 if safe_name is None:
                     continue
                 if member.isdir():
@@ -191,7 +182,7 @@ def _extract_polystrata_tar(archive_path: Path, out: Path) -> NewDirectory:
                     if os.name != "nt" and (member.mode & 0o111):
                         os.chmod(output.path / safe_name, 0o755)
                 elif member.islnk():
-                    target = strip_name(_normalize_tar_name(member.linkname, is_dir=False))
+                    target = strip_name(normalize_tar_name(member.linkname, is_dir=False))
                     assert target is not None
                     with (output.path / target).open("rb") as src, output.stream(safe_name) as dst:
                         shutil.copyfileobj(src, dst, 1024 * 1024)
