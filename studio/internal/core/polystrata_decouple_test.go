@@ -329,7 +329,10 @@ func TestPolystrataAMDHostWithEmptyBackendFallsBackToHIP(t *testing.T) {
 	s.settings.WorkspaceRoot = ptr(ws)
 	s.settingsMu.Unlock()
 	s.mu.Lock()
-	s.device.Snapshot = json.RawMessage(`{"hardware":{"gpus":[{"vendor":"amd","name":"Radeon RX 7900 XTX"}]}}`)
+	s.device.Snapshot = json.RawMessage(`{
+		"starter_recommendation": {"definition": "starter-recommendation.v1", "status": "blocked", "reason": "multiple_model_roots_unselected"},
+		"hardware": {"platform": "Linux", "gpu": {"status": "observed", "source": "sysfs_drm", "devices": [{"vendor": "amd", "name": "Radeon RX 7900 XTX"}]}}
+	}`)
 	s.mu.Unlock()
 
 	if _, apiErr := s.CreatePolystrataSetup(PolystrataSetupRequest{EngineOnly: true}); apiErr == nil || apiErr.Code != "engine_update_manual_required" {

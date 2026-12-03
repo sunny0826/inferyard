@@ -170,22 +170,33 @@ func detectPolystrataBackendFromSnapshot(snapshot json.RawMessage) string {
 	}
 	var doc struct {
 		Hardware struct {
-			GPUs []struct {
-				Vendor string `json:"vendor"`
-			} `json:"gpus"`
+			Platform     string `json:"platform"`
+			AppleSilicon bool   `json:"apple_silicon"`
+			GPU          struct {
+				Source  string `json:"source"`
+				Devices []struct {
+					Vendor            string `json:"vendor"`
+					MetalSupported    bool   `json:"metal_supported"`
+					ComputeCapability string `json:"compute_capability"`
+				} `json:"devices"`
+			} `json:"gpu"`
 		} `json:"hardware"`
 	}
 	if json.Unmarshal(trimmed, &doc) != nil {
 		return ""
 	}
+	if strings.EqualFold(strings.TrimSpace(doc.Hardware.Platform), "Darwin") && doc.Hardware.AppleSilicon {
+		return "metal"
+	}
 	hasAMD := false
-	for _, g := range doc.Hardware.GPUs {
-		switch strings.ToLower(strings.TrimSpace(g.Vendor)) {
-		case "apple":
+	for _, g := range doc.Hardware.GPU.Devices {
+		vendor := strings.ToLower(strings.TrimSpace(g.Vendor))
+		switch {
+		case vendor == "apple" || g.MetalSupported:
 			return "metal"
-		case "nvidia":
+		case vendor == "nvidia" || (vendor == "" && (g.ComputeCapability != "" || strings.EqualFold(strings.TrimSpace(doc.Hardware.GPU.Source), "nvidia-smi"))):
 			return "cuda"
-		case "amd":
+		case vendor == "amd":
 			hasAMD = true
 		}
 	}
