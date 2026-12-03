@@ -9,6 +9,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
+	"inferyard/studio/internal/dots"
 	"inferyard/studio/internal/icons/remixicon"
 )
 
@@ -32,14 +33,17 @@ type toastSpec struct {
 	Duration      time.Duration
 	Phase         int
 	CloseOnly     bool
+	FromProgress  bool
 }
 
 type toastRenderData struct {
-	Kind      toastKind
-	Phase     int
-	CreatedAt time.Time
-	Duration  time.Duration
-	ShowClose bool
+	ID           string
+	Kind         toastKind
+	Phase        int
+	CreatedAt    time.Time
+	Duration     time.Duration
+	ShowClose    bool
+	FromProgress bool
 }
 
 type toastCountdownState struct {
@@ -153,8 +157,9 @@ func (s *viewState) resolveProgressToast(id, title, actionLabel string, onAction
 		Title:    strings.TrimSpace(title),
 		Action:   actionLabel,
 		OnAction: onAction,
-		Duration: duration,
-		Phase:    1,
+		Duration:     duration,
+		Phase:        1,
+		FromProgress: true,
 	})
 }
 
@@ -219,11 +224,13 @@ func (s *viewState) flushToasts(c *ui.Context) {
 			Action:   spec.Action,
 			OnAction: onAction,
 			Data: toastRenderData{
-				Kind:      spec.Kind,
-				Phase:     phase,
-				CreatedAt: now,
-				Duration:  timeout,
-				ShowClose: showClose,
+				ID:           spec.ID,
+				Kind:         spec.Kind,
+				Phase:        phase,
+				CreatedAt:    now,
+				Duration:     timeout,
+				ShowClose:    showClose,
+				FromProgress: spec.FromProgress,
 			},
 		})
 	}
@@ -325,15 +332,23 @@ func studioToastIcon(c *ui.Context, host ui.Element, data toastRenderData, pause
 
 	innerRadius := concentricRadius(t.Radius.Floating, t.Density.Row)
 	ui.Box(c).Size(24, 24).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+		if data.Kind == toastKindProgress || (data.Kind == toastKindStatus && data.FromProgress) {
+			bg, fg, pat := t.Color.Active.SubtleBg, t.Color.Active.Fg, dots.PatternOrbit
+			if data.Kind == toastKindStatus {
+				bg, fg, pat = t.Color.Success.SubtleBg, t.Color.Success.Fg, dots.PatternCheck
+			}
+			ui.Box(c.Key("toast-dots-slot-"+data.ID)).
+				Size(24, 24).Radius(innerRadius).AlignItems(ui.Center).Justify(ui.Center).
+				Background(bg).Children(func() {
+				dotStatusMorph(c, "toast-dots-"+data.ID, pat, 16, fg, "")
+			})
+			return
+		}
 		slot := ui.Box(c.Key(fmt.Sprintf("toast-icon-%d-%d", data.Kind, data.Phase))).
 			Size(24, 24).Radius(innerRadius).AlignItems(ui.Center).Justify(ui.Center).
 			Transition(iconTransition)
 
 		switch data.Kind {
-		case toastKindProgress:
-			slot.Background(t.Color.Active.SubtleBg).Children(func() {
-				studioRingSpinner(c, t.Color.Active.Fg, reduced)
-			})
 		case toastKindAction:
 			slot.Background(t.Color.AccentSubtleBg).Children(func() {
 				studioCountdownRing(c, host, data, paused, reduced)
@@ -396,21 +411,6 @@ func studioToastBody(c *ui.Context, parts ui.ToastParts, toast ui.Toast, data to
 				}
 			})
 		}
-	})
-}
-
-func studioRingSpinner(c *ui.Context, color ui.Color, reduced bool) {
-	ui.Box(c).Size(16, 16).Draw(func(p *ui.Painter, r ui.Rect) {
-		cx, cy := r.X+r.W/2, r.Y+r.H/2
-		rad := float32(6)
-		p.Stroke(ui.Rect{X: cx - rad, Y: cy - rad, W: rad * 2, H: rad * 2}, color.Alpha(.22), rad, 1.75)
-		angle := float64(0)
-		if !reduced {
-			p.AnimationFrame()
-			angle = float64(p.Now().UnixMilli()%900) / 900 * 2 * math.Pi
-		}
-		pts := arcPoints(cx, cy, rad, angle, angle+math.Pi*1.15, 18)
-		p.StrokePolyline(pts, 1.75, color)
 	})
 }
 

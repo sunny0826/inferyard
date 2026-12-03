@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/dots"
 	"inferyard/studio/internal/icons/remixicon"
 	"inferyard/studio/internal/l10n"
 )
@@ -90,7 +91,19 @@ func (s *viewState) detailView(c *ui.Context) {
 			ui.Box(c).Size(36, 36).Radius(tok.Radius.Inset).Shrink(0).
 				Background(scale.SubtleBg).Border(1, scale.Border).
 				AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-				components.Icon(c, runTaskIcon(kind)).Size(17, 17).TextColor(semanticAccentColor(c, scale))
+				if active {
+					dotMatrix(c, dotMatrixOptions{
+						Key:        "detail-task-active-" + t.TaskId,
+						Pattern:    dots.PatternEqualizer,
+						Lattice:    dots.LatticeRounded,
+						Size:       20,
+						Grid:       5,
+						Color:      semanticAccentColor(c, scale),
+						Decorative: true,
+					})
+				} else {
+					components.Icon(c, runTaskIcon(kind)).Size(17, 17).TextColor(semanticAccentColor(c, scale))
+				}
 			})
 			ui.Column(c).Grow(1).MinWidth(180).Gap(2).Children(func() {
 				ui.Row(c).Wrap().AlignItems(ui.Center).Gap(tok.Density.Row).Children(func() {
@@ -251,7 +264,13 @@ func (s *viewState) inlineDetailCasesCard(c *ui.Context, d *core.RunTaskDetail) 
 			Gap(tok.Density.CardGap).Transition(sizeHeightTransition(c)).Children(func() {
 			if d.Progress == nil {
 				ui.Row(c.Key("inline-detail-waiting-" + d.Task.TaskId)).FillWidth().Wrap().AlignItems(ui.Center).Gap(tok.Density.Row).Children(func() {
-					ambientLifecycleDot(c, tok.Color.Active, isRunning)
+					ui.Box(c).Size(14, 14).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+						if isRunning {
+							dotLoader(c, dots.PatternPulse, 14, tok.Color.Active.Solid, "")
+						} else {
+							ambientLifecycleDot(c, tok.Color.Active, false)
+						}
+					})
 					ui.Text(c, tr(c, "detail.waiting_progress")).FontSize(tok.Type.Caption).TextColor(tok.Color.FgSecondary)
 				})
 				return
@@ -294,7 +313,13 @@ func (s *viewState) detailProgress(c *ui.Context, d *core.RunTaskDetail) {
 	isRunning := !terminal(d.Task.State) && d.Task.State != "cancelling"
 	if p == nil {
 		ui.Row(c.Key("detail-waiting-elapsed-" + d.Task.TaskId)).FillWidth().Wrap().AlignItems(ui.Center).Gap(tok.Density.Row).Children(func() {
-			ambientLifecycleDot(c, tok.Color.Active, isRunning)
+			ui.Box(c).Size(14, 14).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+				if isRunning {
+					dotLoader(c, dots.PatternPulse, 14, tok.Color.Active.Solid, "")
+				} else {
+					ambientLifecycleDot(c, tok.Color.Active, false)
+				}
+			})
 			ui.Text(c, tr(c, "detail.waiting_progress")).FontSize(tok.Type.Caption).TextColor(tok.Color.FgSecondary)
 		})
 		progressBar(c, -1, tr(c, "detail.progress_bar_label")).Height(10)
@@ -323,9 +348,9 @@ func (s *viewState) detailProgress(c *ui.Context, d *core.RunTaskDetail) {
 	passCount, failCount := countCaseOutcomes(p.Cases)
 	applyMaterial(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(tok.Density.Row).
 		Padding(tok.Density.Row, tok.Density.Stack), materialSunken).Children(func() {
-		ui.Box(c).Size(13, 13).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+		ui.Box(c).Size(14, 14).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 			if isRunning {
-				ambientLifecycleDot(c, tok.Color.Active, true)
+				dotLoader(c, dots.PatternOrbit, 14, tok.Color.Active.Solid, "")
 			} else {
 				components.Icon(c, remixicon.Play).Size(13, 13).TextColor(tok.Color.FgTertiary)
 			}

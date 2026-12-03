@@ -118,7 +118,8 @@ Thanks to the following projects:
 - [KVMem / NInfer](https://github.com/kvmem/kvmem)
 - [LM Studio](https://lmstudio.ai)
 - [MyGo](https://github.com/egoist/mygo) / [onevra](https://github.com/oneo-me/onevra)
+- [Dots Engine](https://dotsengine.dev)
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE) — except `studio/internal/dots`, which is ported from [Dots Engine](https://dotsengine.dev/license) under [MIT with the Commons Clause](studio/internal/dots/LICENSE).

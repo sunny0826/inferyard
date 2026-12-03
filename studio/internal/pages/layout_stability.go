@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
+	"inferyard/studio/internal/dots"
 )
 
 // collapseTransition returns the shared height-collapse transition backed by
@@ -131,10 +132,13 @@ func busyHoldButton(c *ui.Context, variant components.ButtonVariant, label strin
 	applyButtonOpticalPadding(b, t, sizeMD, buttonIconNone)
 	if showSpinner {
 		holdW := max(naturalW, st.idleWidth)
+		spinnerColor := t.Color.FgPrimary
+		if variant == components.ButtonPrimary {
+			spinnerColor = t.Color.FgOnAccent
+		}
 		b.Width(holdW).Justify(ui.Center).AlignItems(ui.Center)
 		b.Children(func() {
-			components.Spinner(c, components.SpinnerRing).Size(14, 14).
-				Label(trf(c, "common.loading.action_busy", "label", label))
+			dotLoader(c, dots.PatternSpinner, 14, spinnerColor, trf(c, "common.loading.action_busy", "label", label))
 		})
 		return b
 	}
