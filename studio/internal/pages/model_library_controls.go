@@ -184,7 +184,7 @@ func modelCardPaginationBar(c *ui.Context, key string, page *int, totalPages, to
 				for i := 0; i < totalPages; i++ {
 					idx := i
 					active := idx == cur
-					btn := ui.Box(c.Key(key+"-p-"+strconv.Itoa(idx))).Width(30).Height(30).
+					btn := ui.Box(c.Key(key + "-p-" + strconv.Itoa(idx))).Width(30).Height(30).
 						Radius(t.Radius.Control).AlignItems(ui.Center).Justify(ui.Center).
 						Role(ui.RoleButton).Focusable().
 						Label(trf(c, "models.pagination.page_btn_label", "page", idx+1) + " · " + key)

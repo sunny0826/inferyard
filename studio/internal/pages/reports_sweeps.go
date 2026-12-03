@@ -280,23 +280,6 @@ func (s *viewState) renderReportSweepCard(c *ui.Context, rec core.SweepRecord, m
 	})
 }
 
-func sweepStateBadgeMinWidth(c *ui.Context) float32 {
-	t := tokens(c)
-	fontSize := c.Theme().Rem(.86)
-	var maxW float32
-	for _, st := range []string{
-		core.SweepStateRunning,
-		core.SweepStateInterrupted,
-		core.SweepStateCompleted,
-		core.SweepStateCancelled,
-	} {
-		if w := tabularSampleWidth(c, sweepStateLabelFor(c, st), fontSize, 400); w > maxW {
-			maxW = w
-		}
-	}
-	return maxW + 5 + t.Density.Tight
-}
-
 func (s *viewState) renderReportSweepWinnerStrip(c *ui.Context, rec core.SweepRecord, winner core.SweepItem) {
 	t := tokens(c)
 	scale := stateScale(c, stateSuccess)

@@ -415,7 +415,7 @@ func (s *viewState) awaitingLocalServiceView(c *ui.Context) {
 			}
 			reused := pid > 0 && s.localPIDUsed(pid)
 			reason := s.handoffDisabledReason(c, pid, reused)
-			ui.Column(c.Key("handoff-status-"+task.TaskId)).FillWidth().MinHeight(38).
+			ui.Column(c.Key("handoff-status-" + task.TaskId)).FillWidth().MinHeight(38).
 				Justify(ui.Center).Transition(sizeHeightTransition(c)).Children(func() {
 				if reused {
 					noticeBanner(c, noticeBannerOptions{Kind: stateWarning, Size: bannerCompact, Message: reason})

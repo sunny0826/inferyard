@@ -38,7 +38,7 @@ func (r *reportViewState) runPicker(c *ui.Context, facets reportBatchFacets) {
 		chosen := r.run
 		selectRun := studioSelect(c.Key("report-run-select"), &chosen)
 		selectRun.Trigger.Width(340).MaxWidthPercent(100).Label(pickerLabel).Value(currentAria).Children(func() {
-			ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Tight+2).Children(func() {
+			ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Tight + 2).Children(func() {
 				ui.Box(c).Size(6, 6).Radius(t.Radius.Full).Shrink(0).Background(reportRunDotColor(c, current))
 				ui.Text(c, fmt.Sprintf("#%d", r.run+1)).FontSize(t.Type.Caption).FontFeatures("tnum").
 					TextColor(t.Color.FgTertiary).Width(c.Theme().Rem(2.1)).SingleLine().Shrink(0)
@@ -256,7 +256,7 @@ func (r *reportViewState) batchOverviewView(c *ui.Context, facets reportBatchFac
 							} else if ratio < 0.5 {
 								barColor = t.Color.Warning.Solid
 							}
-							ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight+2).Children(func() {
+							ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight + 2).Children(func() {
 								ui.Text(c, reportRunScoreSummaryFor(c, run)).FontFeatures("tnum").Shrink(0).SingleLine()
 								reportRatioBar(c, ratio, 34, 4, barColor)
 							})
