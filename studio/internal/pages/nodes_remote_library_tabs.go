@@ -162,7 +162,16 @@ func (s *viewState) renderRemoteModelsCatalog(c *ui.Context, node core.NodeSnaps
 			})
 		}
 		ui.Column(c).FillWidth().Gap(t.Density.Row).Children(func() {
-			fieldWithSubmit(c, tr(c, "nodes.lib.custom_url_label"), &s.nodes.remoteCustomURL, submitRemoteCustom).Error(validation)
+			validatedField(c, validatedFieldOptions{
+				Label: tr(c, "nodes.lib.custom_url_label"),
+				Error: validation,
+				Input: func() {
+					el := studioTextBox(c, &s.nodes.remoteCustomURL).FillWidth()
+					if el.Submitted() {
+						submitRemoteCustom()
+					}
+				},
+			})
 			ui.Row(c).FillWidth().Justify(ui.End).Children(func() {
 				if primaryButton(c, trf(c, "nodes.lib.custom_url_submit", "node", name)).
 					Disabled(!canSubmitCustom).Clicked() {

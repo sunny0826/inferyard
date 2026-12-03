@@ -37,10 +37,11 @@ func (r *reportViewState) runPicker(c *ui.Context, facets reportBatchFacets) {
 		ui.Text(c, pickerLabel).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).SingleLine().Shrink(0).Role(ui.RoleNone)
 		chosen := r.run
 		selectRun := studioSelect(c.Key("report-run-select"), &chosen)
-		selectRun.Trigger.MinWidth(250).MaxWidth(430).Label(pickerLabel).Value(currentAria).Children(func() {
+		selectRun.Trigger.Width(340).MaxWidthPercent(100).Label(pickerLabel).Value(currentAria).Children(func() {
 			ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Tight+2).Children(func() {
 				ui.Box(c).Size(6, 6).Radius(t.Radius.Full).Shrink(0).Background(reportRunDotColor(c, current))
-				ui.Text(c, fmt.Sprintf("#%d", r.run+1)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgTertiary).SingleLine().Shrink(0)
+				ui.Text(c, fmt.Sprintf("#%d", r.run+1)).FontSize(t.Type.Caption).FontFeatures("tnum").
+					TextColor(t.Color.FgTertiary).Width(c.Theme().Rem(2.1)).SingleLine().Shrink(0)
 				ui.Text(c, currentTitle).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
 				if currentMetric != "" {
 					ui.Text(c, currentMetric).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine().Shrink(0)
@@ -134,23 +135,21 @@ func (r *reportViewState) batchOverviewView(c *ui.Context, facets reportBatchFac
 	trailing := func() {
 		studioTooltipGroup(c, ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Row).Shrink(0), func() {
 			inlineBadge(c, trf(c, "reports.list.run_count", "count", len(runs)), stateNeutral, badgeOptions{Size: sizeSM, Style: badgeSoft})
-			if !r.overviewCollapsed {
-				sortAria := tr(c, "reports.batch.sort_aria")
-				currentSortLabel := batchSortOptionLabel(c, r.overviewSort)
-				sel := studioSelect(c.Key("report-batch-sort"), &r.overviewSort)
-				sel.Trigger.Label(sortAria).Value(currentSortLabel).Children(func() {
-					ui.Text(c, currentSortLabel).FontSize(t.Type.Caption).SingleLine()
-				})
-				sel.Popup(func(ui.Element) {
-					for _, mode := range []int{batchOverviewSortDefault, batchOverviewSortQuality, batchOverviewSortSpeed} {
-						optLabel := batchSortOptionLabel(c, mode)
-						sel.Item(mode).Label(optLabel).Children(func() {
-							ui.Text(c, optLabel).SingleLine()
-						})
-					}
-				})
-				sel.Trigger.Changed()
-			}
+			sortAria := tr(c, "reports.batch.sort_aria")
+			currentSortLabel := batchSortOptionLabel(c, r.overviewSort)
+			sel := studioSelect(c.Key("report-batch-sort"), &r.overviewSort)
+			sel.Trigger.MinWidth(140).Disabled(r.overviewCollapsed).Label(sortAria).Value(currentSortLabel).Children(func() {
+				ui.Text(c, currentSortLabel).FontSize(t.Type.Caption).SingleLine()
+			})
+			sel.Popup(func(ui.Element) {
+				for _, mode := range []int{batchOverviewSortDefault, batchOverviewSortQuality, batchOverviewSortSpeed} {
+					optLabel := batchSortOptionLabel(c, mode)
+					sel.Item(mode).Label(optLabel).Children(func() {
+						ui.Text(c, optLabel).SingleLine()
+					})
+				}
+			})
+			sel.Trigger.Changed()
 			toggleIcon := remixicon.ChevronUp
 			toggleLabel := tr(c, "reports.batch.collapse")
 			if r.overviewCollapsed {
@@ -163,9 +162,8 @@ func (r *reportViewState) batchOverviewView(c *ui.Context, facets reportBatchFac
 		})
 	}
 
-	var body func()
-	if !r.overviewCollapsed {
-		body = func() {
+	body := func() {
+		collapseReveal(c, "report-batch-overview-body", !r.overviewCollapsed, 0, func() {
 			ordered := orderedBatchRunIndices(runs, r.overviewSort, facets.allDecodeSpeed)
 			speedColTitle := tr(c, "reports.batch.col_output_tps")
 			if facets.allDecodeSpeed {
@@ -294,7 +292,7 @@ func (r *reportViewState) batchOverviewView(c *ui.Context, facets reportBatchFac
 					r.selectRun(chosen)
 				}
 			}
-		}
+		})
 	}
 	reportSectionCard(c, remixicon.List, tr(c, "reports.batch.title"), trailing, body)
 }

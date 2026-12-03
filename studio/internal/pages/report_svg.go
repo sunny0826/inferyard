@@ -344,7 +344,7 @@ func (s *viewState) reportSVGSection(c *ui.Context, report *reportViewState, run
 				ui.Text(c, pickerLabel).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).SingleLine().Shrink(0)
 				picker := studioSelect(c, &report.svgIndex)
 				current := outputs[report.svgIndex].CaseID
-				picker.Trigger.Label(pickerLabel).Value(current).Children(func() {
+				picker.Trigger.MinWidth(180).Label(pickerLabel).Value(current).Children(func() {
 					ui.Text(c, current).FontSize(t.Type.Caption).SingleLine()
 				})
 				picker.Popup(func(ui.Element) {
@@ -363,21 +363,27 @@ func (s *viewState) reportSVGSection(c *ui.Context, report *reportViewState, run
 		item := outputs[report.svgIndex]
 		applyMaterial(c, ui.Column(c).FillWidth().Gap(t.Density.Tight+1).Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
 			svgItemHeader(c, run, outputs, report.svgIndex)
-			if item.Prompt != "" {
-				ui.Text(c, item.Prompt).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Selectable()
-			}
-		})
-		if item.Status != "ok" || item.SVG == nil {
-			report.releaseSVGStage()
-			noticeBanner(c, noticeBannerOptions{
-				Kind:    stateWarning,
-				Size:    bannerCompact,
-				Message: svgStatusMessage(c, item.Status),
+			ui.Column(c.Key("report-svg-prompt")).FillWidth().MinWidth(0).MinHeight(captionLineHeight(c)).
+				Transition(sizeHeightTransition(c)).Children(func() {
+				if item.Prompt != "" {
+					ui.Text(c, item.Prompt).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Selectable()
+				}
 			})
-			return
-		}
-		if s.ensureSVGStage(report, item) {
-			ui.Box(c).FillWidth().Background(ui.Hex("#ffffff")).Border(1, t.Color.BorderDefault).Radius(t.Radius.Inset).Clip().Children(func() {
+		})
+		validSVG := item.Status == "ok" && item.SVG != nil
+		if !validSVG {
+			report.releaseSVGStage()
+			applyMaterial(c, ui.Box(c.Key("report-svg-stage")).FillWidth().Height(svgStageHeight).
+				AlignItems(ui.Center).Justify(ui.Center).Padding(t.Density.Section), materialSunken).Children(func() {
+				noticeBanner(c, noticeBannerOptions{
+					Kind:    stateWarning,
+					Size:    bannerCompact,
+					Message: svgStatusMessage(c, item.Status),
+				})
+			})
+		} else if s.ensureSVGStage(report, item) {
+			ui.Box(c.Key("report-svg-stage")).FillWidth().Height(svgStageHeight).
+				Background(ui.Hex("#ffffff")).Border(1, t.Color.BorderDefault).Radius(t.Radius.Inset).Clip().Children(func() {
 				ui.WebView(c.Key("report-svg-webview"), report.svgStage.native()).
 					FillWidth().
 					Height(svgStageHeight).
@@ -385,12 +391,17 @@ func (s *viewState) reportSVGSection(c *ui.Context, report *reportViewState, run
 					Label(trf(c, "reports.svg.stage_aria", "case_id", item.CaseID))
 			})
 		} else {
-			infoBanner(c, tr(c, "reports.svg.webview_unavailable"))
+			applyMaterial(c, ui.Box(c.Key("report-svg-stage")).FillWidth().Height(svgStageHeight).
+				AlignItems(ui.Center).Justify(ui.Center).Padding(t.Density.Section), materialSunken).Children(func() {
+				infoBanner(c, tr(c, "reports.svg.webview_unavailable"))
+			})
 		}
-		componentFoldKeyed(c, "svg-source-"+run.Source.RunID+"-"+item.CaseID, tr(c, "reports.svg.source_fold"), func() {
-			applyMaterial(c, components.ScrollView(c, components.ScrollViewOptions{}).FillWidth().MaxHeight(260), materialSunken).Children(func() {
-				ui.Column(c).FillWidth().Padding(t.Density.Stack).Children(func() {
-					ui.Text(c, *item.SVG).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Selectable()
+		collapseReveal(c, "report-svg-source-wrap", validSVG, 0, func() {
+			componentFoldKeyed(c, "svg-source-"+run.Source.RunID+"-"+item.CaseID, tr(c, "reports.svg.source_fold"), func() {
+				applyMaterial(c, components.ScrollView(c, components.ScrollViewOptions{}).FillWidth().MaxHeight(260), materialSunken).Children(func() {
+					ui.Column(c).FillWidth().Padding(t.Density.Stack).Children(func() {
+						ui.Text(c, *item.SVG).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Selectable()
+					})
 				})
 			})
 		})

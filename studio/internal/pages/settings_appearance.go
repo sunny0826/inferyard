@@ -77,7 +77,7 @@ func (s *viewState) appearanceSettingsView(c *ui.Context) {
 	applyMaterial(c, ui.Column(c).FillWidth().MinWidth(0).Gap(t.Density.CardGap).Padding(t.Card.Padding), materialCard).
 		Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-				heading(c, tr(c, "settings.appearance.heading"), 2).Grow(1)
+				heading(c, tr(c, "settings.appearance.heading"), 2).Grow(1).MinWidth(0).SingleLine()
 				if selected == core.ThemeSystem {
 					current := tr(c, "settings.appearance.current_light")
 					if c.Theme().Dark {

@@ -84,25 +84,39 @@ func (s *viewState) reportSourcesDialog(c *ui.Context) {
 			ui.Text(c, tr(c, "reports.dialog.select_runs")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 			runs := s.historyRuns()
 			if s.historyError != nil {
-				errorRecoveryBanner(c, s.historyError, func() {
-					refreshIconButton(c, tr(c, "reports.dialog.retry_load"), false).OnClick(s.refreshAction)
-				})
+				if len(runs) == 0 {
+					ui.Column(c).FillWidth().Grow(1).MinHeight(220).Children(func() {
+						errorRecoveryBanner(c, s.historyError, func() {
+							refreshIconButton(c, tr(c, "reports.dialog.retry_load"), false).OnClick(s.refreshAction)
+						})
+					})
+				} else {
+					errorRecoveryBanner(c, s.historyError, func() {
+						refreshIconButton(c, tr(c, "reports.dialog.retry_load"), false).OnClick(s.refreshAction)
+					})
+				}
 			} else if !s.loaded || s.hydrating {
-				ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+				row := ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row)
+				if len(runs) == 0 {
+					row.Grow(1).MinHeight(220).Justify(ui.Center)
+				}
+				row.Children(func() {
 					activitySpinner(c, tr(c, "reports.dialog.loading"))
 					ui.Text(c, tr(c, "reports.dialog.loading")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 				})
 			} else if len(runs) == 0 {
-				emptyGuideCard(c, emptyGuideOptions{
-					Icon:    remixicon.FileText,
-					Title:   tr(c, "reports.dialog.empty"),
-					Surface: emptySunken,
-					Action: func() {
-						primaryButton(c, tr(c, "reports.action.new_task")).OnClick(func() {
-							s.reportDialogOpen = false
-							s.newBenchmark()
-						})
-					},
+				ui.Column(c).FillWidth().Grow(1).MinHeight(220).Justify(ui.Center).Children(func() {
+					emptyGuideCard(c, emptyGuideOptions{
+						Icon:    remixicon.FileText,
+						Title:   tr(c, "reports.dialog.empty"),
+						Surface: emptySunken,
+						Action: func() {
+							primaryButton(c, tr(c, "reports.action.new_task")).OnClick(func() {
+								s.reportDialogOpen = false
+								s.newBenchmark()
+							})
+						},
+					})
 				})
 			}
 			known := map[any]bool{}

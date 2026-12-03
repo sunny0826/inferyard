@@ -8,31 +8,31 @@ import (
 )
 
 func (s *viewState) nodeCleanupSettingsView(c *ui.Context) {
-	if !s.remoteView() && len(s.nodes.snapshots) <= 1 && !s.hasCachedRemoteReports() {
-		return
-	}
-	t := tokens(c)
-	node := s.activeNode()
-	cleanCurrentDisabled := s.busy || !node.Online || (node.Record.NodeID == core.LocalNodeID && !s.canCleanWorkspaceArtifacts())
-	card(c, tr(c, "nodes.settings.cleanup_title"), func() {
-		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Section).Children(func() {
-			ui.Text(c, trf(c, "nodes.settings.clean_current_desc", "node", nodeDisplayName(node))).
-				FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Grow(1).MinWidth(200)
-			if quietDangerButton(c, tr(c, "nodes.settings.clean_current")).Disabled(cleanCurrentDisabled).Clicked() {
-				if node.Record.NodeID == core.LocalNodeID {
-					s.cleanArtifactsConfirm = true
-				} else {
-					s.nodes.cleanNodeConfirm = true
+	visible := s.remoteView() || len(s.nodes.snapshots) > 1 || s.hasCachedRemoteReports()
+	collapseReveal(c, "settings-node-cleanup", visible, 0, func() {
+		t := tokens(c)
+		node := s.activeNode()
+		cleanCurrentDisabled := s.busy || !node.Online || (node.Record.NodeID == core.LocalNodeID && !s.canCleanWorkspaceArtifacts())
+		card(c, tr(c, "nodes.settings.cleanup_title"), func() {
+			ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Section).Children(func() {
+				ui.Text(c, trf(c, "nodes.settings.clean_current_desc", "node", nodeDisplayName(node))).
+					FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Grow(1).MinWidth(200)
+				if quietDangerButton(c, tr(c, "nodes.settings.clean_current")).Disabled(cleanCurrentDisabled).Clicked() {
+					if node.Record.NodeID == core.LocalNodeID {
+						s.cleanArtifactsConfirm = true
+					} else {
+						s.nodes.cleanNodeConfirm = true
+					}
 				}
-			}
-		})
-		ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
-		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Section).Children(func() {
-			ui.Text(c, tr(c, "nodes.settings.clean_cache_desc")).
-				FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Grow(1).MinWidth(200)
-			if quietDangerButton(c, tr(c, "nodes.settings.clean_cache")).Disabled(s.busy).Clicked() {
-				s.nodes.cleanCacheConfirm = true
-			}
+			})
+			ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
+			ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Section).Children(func() {
+				ui.Text(c, tr(c, "nodes.settings.clean_cache_desc")).
+					FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Grow(1).MinWidth(200)
+				if quietDangerButton(c, tr(c, "nodes.settings.clean_cache")).Disabled(s.busy).Clicked() {
+					s.nodes.cleanCacheConfirm = true
+				}
+			})
 		})
 	})
 }

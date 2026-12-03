@@ -71,7 +71,7 @@ func (s *viewState) languageSettingsView(c *ui.Context) {
 	applyMaterial(c, ui.Column(c).FillWidth().MinWidth(0).Gap(t.Density.CardGap).Padding(t.Card.Padding), materialCard).
 		Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-				heading(c, tr(c, "settings.language.heading"), 2).Grow(1)
+				heading(c, tr(c, "settings.language.heading"), 2).Grow(1).MinWidth(0).SingleLine()
 				if selected == core.LanguageSystem {
 					current := trf(c, "settings.language.current", "language", l10n.ResolvedLanguageName(contextLocale(c)))
 					ui.Text(c, current).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).SingleLine()

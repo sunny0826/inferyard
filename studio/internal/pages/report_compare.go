@@ -45,7 +45,10 @@ func (s *viewState) loadReportComparison() {
 func (s *viewState) reportCompareView(c *ui.Context) {
 	defer s.reportComparePicker(c)
 	if s.nodes.compareLoading {
-		pageLoadingSkeleton(c)
+		ui.Column(c.Key("report-compare-loading")).FillWidth().MinHeight(360).
+			Gap(tokens(c).Density.Section).Transition(sizeHeightTransition(c)).Children(func() {
+			pageLoadingSkeleton(c)
+		})
 		return
 	}
 	if s.nodes.compareErr != nil {

@@ -149,24 +149,24 @@ func (s *viewState) remoteModelDrawer(c *ui.Context, node core.NodeSnapshot, ass
 				})
 				heading(c, tr(c, "downloads.engine_drawer.section.urls"), 3)
 				activeURL, label := modelCatalogSource(entry, s.nodes.remoteModelSource)
+				hasSHA := activeURL == entry.URL && entry.SHA256 != ""
 				applyMaterial(c, ui.Column(c).FillWidth().Gap(t.Density.Tight).Padding(t.Density.Inset), materialInset).Children(func() {
 					ui.Text(c, label).Bold()
 					ui.Text(c, activeURL).Selectable().FontSize(t.Type.Caption)
-					if activeURL == entry.URL && entry.SHA256 != "" {
+					collapseReveal(c, "remote-model-sha-"+entry.ID, hasSHA, 0, func() {
 						ui.Text(c, trf(c, "downloads.engine_drawer.sha256_value", "sha256", entry.SHA256)).
 							Selectable().FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-					}
+					})
 					studioTooltipGroup(c, ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight), func() {
 						outlineIconButton(c, remixicon.Copy, tr(c, "downloads.action.copy_url")).
 							Label(trf(c, "downloads.model_drawer.copy_url_label", "id", entry.ID)).OnClick(func() {
 							s.copyNodeText(c, activeURL)
 						})
-						if activeURL == entry.URL && entry.SHA256 != "" {
-							outlineIconButton(c, remixicon.Copy, tr(c, "downloads.action.copy_sha256")).
-								Label(trf(c, "downloads.model_drawer.copy_sha256_label", "id", entry.ID)).OnClick(func() {
-								s.copyNodeText(c, entry.SHA256)
-							})
-						}
+						outlineIconButton(c, remixicon.Copy, tr(c, "downloads.action.copy_sha256")).
+							Label(trf(c, "downloads.model_drawer.copy_sha256_label", "id", entry.ID)).
+							Disabled(!hasSHA).OnClick(func() {
+							s.copyNodeText(c, entry.SHA256)
+						})
 						outlineIconButton(c, remixicon.ExternalLink, tr(c, "downloads.action.open_link")).
 							Label(trf(c, "downloads.model_drawer.open_link_label", "id", entry.ID)).OnClick(func() {
 							s.openDownloadURL(c, title, activeURL)

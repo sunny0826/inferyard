@@ -242,11 +242,9 @@ func (s *viewState) historyView(c *ui.Context) {
 			if refreshIconButton(c, tr(c, "dashboard.history.refresh"), s.refreshing).Disabled(s.busy).Clicked() {
 				s.refreshAction()
 			}
-			if len(runs) > 0 {
-				if outlineIconButton(c, remixicon.Plus, tr(c, "reports.action.create_from_history")).Clicked() {
-					s.reportDialogOpen = true
-					s.reportDiscardConfirm = false
-				}
+			if outlineIconButton(c, remixicon.Plus, tr(c, "reports.action.create_from_history")).Disabled(len(runs) == 0).Clicked() {
+				s.reportDialogOpen = true
+				s.reportDiscardConfirm = false
 			}
 		},
 		HasActiveFilters: s.historyStatusFilter != "",

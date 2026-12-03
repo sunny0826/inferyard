@@ -54,7 +54,7 @@ func (s *viewState) remoteTunnelBar(c *ui.Context, nodeID string, serviceID stri
 	applyMaterial(c, ui.Column(c).FillWidth().Gap(t.Density.Row).Padding(t.Density.Row, t.Density.Stack).
 		Radius(t.Radius.Inset), materialSunken).Children(func() {
 		labeledSwitchRow(c, tr(c, "nodes.tunnels.map_action"), tr(c, "nodes.tunnels.disabled_desc"), tr(c, "nodes.tunnels.map_action"), &enabled)
-		if tunnel != nil {
+		collapseReveal(c, "remote-tunnel-url-"+nodeID+"-"+serviceID, tunnel != nil, 0, func() {
 			applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
 				Padding(t.Density.Tight, t.Density.Row).Radius(t.Radius.Control), materialControl).Children(func() {
 				urlEl := ui.Text(c, tunnel.LocalURL).FontSize(t.Type.Caption).FontFeatures("tnum").
@@ -64,7 +64,7 @@ func (s *viewState) remoteTunnelBar(c *ui.Context, nodeID string, serviceID stri
 					s.copyTunnelEndpoint(c, tunnel.LocalURL)
 				}
 			})
-		}
+		})
 	})
 	if enabled == before {
 		return

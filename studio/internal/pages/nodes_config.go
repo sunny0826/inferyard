@@ -70,7 +70,8 @@ func (s *viewState) renderNodeConfigDrawer(c *ui.Context) {
 			ui.Column(c).FillWidth().Gap(t.Density.Section).Padding(0, 2, t.Density.Row, 0).Children(func() {
 				studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Tight), func() {
 					inlineBadge(c, s.nodeTransportBadge(c, node), stateNeutral, badgeOptions{Size: sizeSM})
-					inlineBadge(c, statusText, statusKind, badgeOptions{Size: sizeSM, Style: badgeDot})
+					inlineBadge(c, statusText, statusKind, badgeOptions{Size: sizeSM, Style: badgeDot}).
+						MinWidth(nodeStatusBadgeMinWidth(c))
 					if ver := strings.TrimPrefix(strings.TrimSpace(node.Record.CLIVersion), "v"); ver != "" {
 						cliKind := stateNeutral
 						cliLabel := trf(c, "nodes.cli_version", "version", ver)
@@ -108,20 +109,21 @@ func (s *viewState) renderNodeConfigDrawer(c *ui.Context) {
 					s.renderNodeWorkspaceField(c, node)
 				}
 
-				if nodeErr := s.nodeConfigDrawerError(node); nodeErr != nil {
+				nodeErr := s.nodeConfigDrawerError(node)
+				collapseReveal(c, "node-config-err-"+nodeID, nodeErr != nil, 0, func() {
 					errorRecoveryBanner(c, nodeErr, nil)
-				}
+				})
 
-				if !isLocal && !node.Online && !s.nodeUpgrading(node) {
+				collapseReveal(c, "node-config-offline-"+nodeID, !isLocal && !node.Online && !s.nodeUpgrading(node), 0, func() {
 					s.renderOfflineReconnectNotice(c)
-				}
+				})
 
-				if len(hw) > 0 && parseErr == nil {
+				collapseReveal(c, "node-config-hw-"+nodeID, len(hw) > 0 && parseErr == nil, t.Density.Section, func() {
 					s.renderConfigMetricTiles(c, hw)
 					card(c, tr(c, "device.hardware.title"), func() {
 						deviceHardwareRows(c, hw)
 					})
-				}
+				})
 
 				s.renderConnectionMetadataCard(c, node)
 			})
@@ -154,6 +156,23 @@ func (s *viewState) renderNodeConfigDrawer(c *ui.Context) {
 			}
 		})
 	})
+}
+
+func nodeStatusBadgeMinWidth(c *ui.Context) float32 {
+	t := tokens(c)
+	fontSize := c.Theme().Rem(.86)
+	var maxW float32
+	for _, sample := range []string{
+		tr(c, "nodes.status.checking"),
+		tr(c, "nodes.remote.offline"),
+		tr(c, "nodes.remote.online"),
+		trf(c, "nodes.status.online_ms", "ms", 999),
+	} {
+		if w := tabularSampleWidth(c, sample, fontSize, 400); w > maxW {
+			maxW = w
+		}
+	}
+	return maxW + 5 + t.Density.Tight
 }
 
 func (s *viewState) renderOfflineReconnectNotice(c *ui.Context) {

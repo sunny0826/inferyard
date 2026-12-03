@@ -53,7 +53,10 @@ func (s *viewState) renderRemoteDownloadsCard(c *ui.Context, node core.NodeSnaps
 						if label := remoteDownloadStageText(dl); label != "" {
 							progressText = label
 						}
-						ui.Text(c, progressText).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
+						progressMinW := tabularSampleWidth(c, "99.99 GiB / 99.99 GiB · 999.9 MiB/s", t.Type.Caption, 400)
+						ui.Box(c).MinWidth(progressMinW).Shrink(0).AlignItems(ui.End).Children(func() {
+							ui.Text(c, progressText).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
+						})
 						studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Tight), func() {
 							if dl.State == "failed" {
 								updEng := ""
@@ -81,9 +84,9 @@ func (s *viewState) renderRemoteDownloadsCard(c *ui.Context, node core.NodeSnaps
 							}
 						})
 					})
-					if dl.State == "failed" && dl.Error != nil {
+					collapseReveal(c, "remote-dl-err-"+dl.TaskID, dl.State == "failed" && dl.Error != nil, 0, func() {
 						ui.Text(c, remoteDownloadErrorText(dl.Error)).FontSize(t.Type.Caption).TextColor(stateColor(c, stateDanger))
-					}
+					})
 					progressBar(c, ratio, dl.Title)
 				})
 			}
@@ -133,10 +136,16 @@ func (s *viewState) renderRemoteRecommendedTab(c *ui.Context, node core.NodeSnap
 			} else {
 				ui.Box(c).Grow(1)
 			}
+			inFlight := remoteDownloadInFlight(node, req.Title, req.SourceURL)
 			ctaLabel := trf(c, "nodes.lib.rec_cta", "node", name)
-			if remoteDownloadInFlight(node, req.Title, req.SourceURL) {
-				button(c, tr(c, "downloads.action.downloading")).Disabled(true)
-			} else if primaryButton(c, ctaLabel).Disabled(!node.Online || s.busy || req.SourceURL == "" || remoteModelInstalled(assets, req.Title) || remoteModelInstalled(assets, remoteModelURLTitle(req.SourceURL))).Clicked() {
+			ctaVariant := components.ButtonPrimary
+			ctaDisabled := !node.Online || s.busy || req.SourceURL == "" || remoteModelInstalled(assets, req.Title) || remoteModelInstalled(assets, remoteModelURLTitle(req.SourceURL))
+			if inFlight {
+				ctaLabel = tr(c, "downloads.action.downloading")
+				ctaVariant = components.ButtonSecondary
+				ctaDisabled = true
+			}
+			if morphingLabelButton(c, "remote-rec-cta-"+nodeID, ctaVariant, sizeMD, ctaLabel).Disabled(ctaDisabled).Clicked() {
 				s.requestNodeDownload(node, req, nil)
 			}
 		})
