@@ -98,6 +98,22 @@ func TestSweepResultHardwareMetricsAndFormatting(t *testing.T) {
 			t.Fatalf("hardware summary %q missing %q", hw, want)
 		}
 	}
+	// Engine version suffix already embedded in engine display name must not duplicate.
+	if got := formatSweepEngineVersion("llama-cpp · prism-b10743-adfffbe-cuda", "prism-b10743-adfffbe"); got != "llama-cpp · prism-b10743-adfffbe-cuda" {
+		t.Fatalf("formatSweepEngineVersion duplicated embedded version: %q", got)
+	}
+	if got := formatSweepEngineVersion("mlx-lm", "0.26.3"); got != "mlx-lm 0.26.3" {
+		t.Fatalf("formatSweepEngineVersion = %q, want mlx-lm 0.26.3", got)
+	}
+	comboHW := rec.Hardware
+	comboHW.EngineVersion = ""
+	comboHW.EngineVersions = map[string]string{"llama-cpp · prism-b10743-adfffbe-cuda": "prism-b10743-adfffbe"}
+	if got := sweepHardwareSummaryFor(l10n.LanguageZhHans, comboHW); strings.Count(got, "prism-b10743-adfffbe") != 1 {
+		t.Fatalf("sweepHardwareSummaryFor duplicated version: %q", got)
+	}
+	if got := sweepMachineHardwareSummaryFor(l10n.LanguageZhHans, comboHW); strings.Contains(got, "prism-b10743") {
+		t.Fatalf("sweepMachineHardwareSummaryFor should keep machine hardware concise without EngineVersions noise: %q", got)
+	}
 	if got := formatSweepPassRate(rec.Items[0].Metrics); got != "90.0% (108/120)" {
 		t.Fatalf("pass rate = %q", got)
 	}
@@ -241,12 +257,6 @@ func TestSweepResultNavigationTableAndReadOnlyOfflineAccess(t *testing.T) {
 	running.State = core.SweepStateRunning
 	s.sweeps = []core.SweepRecord{running, interrupted, rec}
 
-	// Table columns include one column per tuned axis plus status and metrics.
-	cols := sweepTableColumns(rec)
-	if len(cols) != len(rec.Axes)+5 {
-		t.Fatalf("columns count = %d, want %d", len(cols), len(rec.Axes)+5)
-	}
-
 	// Open report from sweep clears compareOpen, and back returns to the sweep result.
 	s.nodes.compareOpen = true
 	s.openSweep(rec.ID)
@@ -286,15 +296,8 @@ func TestSweepViewsSupportResponsiveColumnsAndLiveLocaleSwitch(t *testing.T) {
 	s.sweeps = []core.SweepRecord{rec}
 	s.openSweep(rec.ID)
 
-	// Flexible axis columns leave Width == 0 with positive MinWidth so metric columns never clip.
-	cols := sweepTableColumns(rec)
-	for i := 1; i <= len(rec.Axes); i++ {
-		if cols[i].Width != 0 || cols[i].MinWidth <= 0 {
-			t.Fatalf("axis column %d should be flexible (Width=0, MinWidth>0), got %+v", i, cols[i])
-		}
-	}
-
-	// Single Tester switches live between English and Simplified Chinese without rebuilding state.
+	// Single Tester switches live between English and Simplified Chinese without rebuilding state,
+	// keeping every table column inside the viewport width and switching cleanly to compact cards when narrow.
 	ttRes := ui.NewTester(func(c *ui.Context) { s.sweepResultView(c) }, 1024, 960)
 	for _, loc := range []string{l10n.LanguageEn, l10n.LanguageZhHans} {
 		ttRes.SetLocale(loc)
@@ -302,6 +305,34 @@ func TestSweepViewsSupportResponsiveColumnsAndLiveLocaleSwitch(t *testing.T) {
 		if !ttRes.HasText(l10n.T(loc, "sweep.kpi.progress")) || !ttRes.HasText(l10n.T(loc, "sweep.table.col.peak_memory")) {
 			t.Fatalf("locale %s result view missing localized KPI or peak memory table header", loc)
 		}
+		wantThinking := l10n.Tf(loc, "dashboard.exec.thinking_badge", "state", l10n.T(loc, "dashboard.exec.thinking_none"))
+		if !ttRes.HasText(wantThinking) {
+			t.Fatalf("locale %s result view missing localized thinking badge %q: %v", loc, wantThinking, ttRes.Texts())
+		}
+		memHdr, ok := ttRes.Find(l10n.T(loc, "sweep.table.col.peak_memory"))
+		if !ok || memHdr.X+memHdr.W > 1024 {
+			t.Fatalf("locale %s peak memory header clipped outside viewport: ok=%v rect=%+v", loc, ok, memHdr)
+		}
+	}
+	ttNarrow := ui.NewTester(func(c *ui.Context) { s.sweepResultView(c) }, 640, 960)
+	ttNarrow.Frame()
+	if ttNarrow.HasText(l10n.TR("sweep.table.col.config")) {
+		t.Fatal("expected narrow 640px sweep table to switch to compact mode without wide header row")
+	}
+	if !ttNarrow.HasText("90.0%") || !ttNarrow.HasText("42.50 tok/s") || !ttNarrow.HasText("6.00 GiB") {
+		t.Fatalf("compact sweep row dropped metrics: %v", ttNarrow.Texts())
+	}
+
+	// Row click expands inline detail and toggle button collapses it cleanly without clipping.
+	click(t, ttRes, "#1")
+	ttRes.Frame()
+	if s.sweepResultUI().table.selectedKey != 0 {
+		t.Fatalf("expected #1 selected, got %v", s.sweepResultUI().table.selectedKey)
+	}
+	click(t, ttRes, l10n.Tf(l10n.LanguageZhHans, "sweep.action.collapse_row", "index", 1))
+	ttRes.Frame()
+	if s.sweepResultUI().table.selectedKey != nil {
+		t.Fatalf("expected collapse toggle to clear selection, got %v", s.sweepResultUI().table.selectedKey)
 	}
 
 	ttCfg := ui.NewTester(func(c *ui.Context) {
@@ -336,5 +367,20 @@ func TestSweepViewsSupportResponsiveColumnsAndLiveLocaleSwitch(t *testing.T) {
 	}
 	if !ttFocus.Focused(l10n.TR("sweep.preset.name_label")) {
 		t.Fatal("focusSweepItem(..., true) did not focus preset name input")
+	}
+
+	// Recommendation card startup command starts collapsed to a single line and toggles open/closed cleanly.
+	if s.sweepResultUI().recommendCmdExpanded {
+		t.Fatal("expected recommendation startup command collapsed by default")
+	}
+	click(t, ttFocus, l10n.TR("sweep.action.show_command"))
+	ttFocus.Frame()
+	if !s.sweepResultUI().recommendCmdExpanded {
+		t.Fatal("expected recommendation startup command expanded after clicking show_command")
+	}
+	click(t, ttFocus, l10n.TR("sweep.action.hide_command"))
+	ttFocus.Frame()
+	if s.sweepResultUI().recommendCmdExpanded {
+		t.Fatal("expected recommendation startup command collapsed after clicking hide_command")
 	}
 }

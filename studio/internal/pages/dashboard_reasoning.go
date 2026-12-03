@@ -6,7 +6,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/l10n"
 )
 
 func reasoningModeFromSettings(v core.SettingsResponse) string {
@@ -29,11 +28,15 @@ func (s *viewState) loadReasoningSettings(v core.SettingsResponse) {
 	}
 }
 
-func reasoningModeSummaryLabel(mode string) string {
+func reasoningModeSummaryLabelFor(c *ui.Context, mode string) string {
 	if core.NormalizeReasoningMode(mode) == core.ReasoningModeOn {
-		return l10n.TR("dashboard.exec.thinking_on")
+		return tr(c, "dashboard.exec.thinking_on")
 	}
-	return l10n.TR("dashboard.exec.thinking_none")
+	return tr(c, "dashboard.exec.thinking_none")
+}
+
+func reasoningModeSummaryLabel(mode string) string {
+	return reasoningModeSummaryLabelFor(nil, mode)
 }
 
 func taskThinkingBadge(c *ui.Context, task core.RunTask) (string, stateKind, bool) {
@@ -43,7 +46,7 @@ func taskThinkingBadge(c *ui.Context, task core.RunTask) (string, stateKind, boo
 		if mode == core.ReasoningModeOn {
 			kind = stateInfo
 		}
-		return trf(c, "dashboard.exec.thinking_badge", "state", reasoningModeSummaryLabel(mode)), kind, true
+		return trf(c, "dashboard.exec.thinking_badge", "state", reasoningModeSummaryLabelFor(c, mode)), kind, true
 	}
 	return "", stateNeutral, false
 }

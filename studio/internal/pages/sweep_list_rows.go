@@ -3,8 +3,6 @@ package pages
 import (
 	"cmp"
 	"fmt"
-	"maps"
-	"slices"
 	"strings"
 	"time"
 
@@ -323,77 +321,6 @@ func preserveSweepQualityBackfill(next *core.SweepRecord, prev core.SweepRecord)
 			cur.Metrics.Rate = &r
 		}
 	}
-}
-
-func sweepHardwareSummary(hw core.SweepHardware) string {
-	return sweepHardwareSummaryFor(l10n.CurrentLocale(), hw)
-}
-
-func sweepHardwareSummaryFor(loc string, hw core.SweepHardware) string {
-	var parts []string
-	if obj, err := parseDeviceSnapshot(hw.Hardware); err == nil && len(obj) > 0 {
-		if nested := obj.object("hardware"); len(nested) > 0 {
-			obj = nested
-		}
-		if cpu := strings.TrimSpace(fmt.Sprint(obj["cpu_model"])); obj["cpu_model"] != nil && cpu != "" {
-			parts = append(parts, cpu)
-		}
-		for _, item := range obj.object("gpu").list("devices") {
-			g := deviceItem(item)
-			name := ""
-			if g["name"] != nil {
-				name = strings.TrimSpace(fmt.Sprint(g["name"]))
-			}
-			vram := ""
-			if b, ok := sweepDeviceBytes(g["memory_total_bytes"]); ok && b > 0 {
-				vram = formatGiB(b) + " GiB"
-			}
-			switch {
-			case name != "" && vram != "":
-				parts = append(parts, fmt.Sprintf("%s (%s)", name, vram))
-			case name != "":
-				parts = append(parts, name)
-			case vram != "":
-				parts = append(parts, l10n.Tf(loc, "sweep.hw.vram", "gib", vram))
-			}
-		}
-		if mem, ok := sweepDeviceBytes(obj["memory_total_bytes"]); ok && mem > 0 {
-			parts = append(parts, l10n.Tf(loc, "sweep.hw.ram", "gib", formatGiB(mem)))
-		}
-		if obj.flag("apple_silicon") {
-			parts = append(parts, l10n.T(loc, "sweep.hw.apple_silicon"))
-		}
-	}
-	if hw.OS != "" || hw.Arch != "" {
-		parts = append(parts, strings.Trim(hw.OS+"/"+hw.Arch, "/"))
-	}
-	if v := strings.TrimSpace(hw.EngineVersion); v != "" {
-		parts = append(parts, l10n.Tf(loc, "sweep.hw.engine_version", "version", v))
-	}
-	for _, name := range slices.Sorted(maps.Keys(hw.EngineVersions)) {
-		if v := strings.TrimSpace(hw.EngineVersions[name]); v != "" {
-			parts = append(parts, name+" "+v)
-		}
-	}
-	if len(parts) == 0 {
-		return "—"
-	}
-	return strings.Join(parts, " · ")
-}
-
-func sweepDeviceBytes(raw any) (int64, bool) {
-	switch v := raw.(type) {
-	case int64:
-		return v, true
-	case float64:
-		return int64(v), true
-	case fmt.Stringer:
-		var n int64
-		if _, err := fmt.Sscan(v.String(), &n); err == nil {
-			return n, true
-		}
-	}
-	return 0, false
 }
 
 func sweepProgressCounts(rec core.SweepRecord) (done, failed, excluded, skipped, active int) {

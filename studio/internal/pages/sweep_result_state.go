@@ -26,6 +26,8 @@ type sweepResultState struct {
 	staleIDs                map[string]bool
 	expandedCmd             map[int]bool
 	expandedLog             map[int]bool
+	dismissedAutoExpand     map[sweepTableKind]bool
+	recommendCmdExpanded    bool
 	revealItemIndex         int
 	saveItemIndex           int
 	saveInputFocus          ui.Handle
@@ -81,6 +83,8 @@ func (s *viewState) openSweep(id string) {
 		r.table, r.table2 = pageTableState{}, pageTableState{}
 		r.expandedCmd = map[int]bool{}
 		r.expandedLog = map[int]bool{}
+		r.dismissedAutoExpand = nil
+		r.recommendCmdExpanded = false
 		r.revealItemIndex = -1
 		r.saveItemIndex = -1
 		r.saveNameDraft = ""
