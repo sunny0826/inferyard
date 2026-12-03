@@ -13,7 +13,7 @@ import (
 
 func (s *viewState) catalogModelCard(c *ui.Context, st *downloadsUIState, entry core.CatalogEntry) {
 	activeURL, activeSourceLabel := modelCatalogSource(entry, st.modelSource)
-	repoURL, repoSource := modelCatalogHomepage(entry, st.modelSource)
+	homepages := modelCatalogHomepages(entry, st.modelSource)
 	downloaded := s.isModelEntryDownloaded(entry)
 	downloading := s.isModelEntryDownloading(entry)
 	selected := st.modelDrawerOpen && st.modelDrawerID == entry.ID
@@ -25,8 +25,7 @@ func (s *viewState) catalogModelCard(c *ui.Context, st *downloadsUIState, entry 
 		downloaded:  downloaded,
 		downloading: downloading,
 		sourceLabel: activeSourceLabel,
-		repoURL:     repoURL,
-		repoSource:  repoSource,
+		homepages:   homepages,
 		onDetails:   func() { st.openModelDrawer(entry.ID) },
 		renderDownloadAction: func() {
 			if downloading {
@@ -44,7 +43,7 @@ func (s *viewState) catalogModelCard(c *ui.Context, st *downloadsUIState, entry 
 
 func (s *viewState) remoteCatalogModelCard(c *ui.Context, node core.NodeSnapshot, assets inferyard.AssetScan, hw deviceObject, entry core.CatalogEntry) {
 	activeURL, activeSourceLabel := modelCatalogSource(entry, s.nodes.remoteModelSource)
-	repoURL, repoSource := modelCatalogHomepage(entry, s.nodes.remoteModelSource)
+	homepages := modelCatalogHomepages(entry, s.nodes.remoteModelSource)
 	title := modelCatalogTitle(entry)
 	installed := remoteCatalogModelInstalled(assets, entry)
 	downloading := remoteDownloadInFlight(node, title, activeURL)
@@ -59,8 +58,7 @@ func (s *viewState) remoteCatalogModelCard(c *ui.Context, node core.NodeSnapshot
 		fitText:     fitText,
 		fitKind:     fitKind,
 		sourceLabel: activeSourceLabel,
-		repoURL:     repoURL,
-		repoSource:  repoSource,
+		homepages:   homepages,
 		onDetails:   func() { s.nodes.remoteModelDetails = entry.ID },
 		renderDownloadAction: func() {
 			dlLabel := tr(c, "nodes.lib.download_to_node")
@@ -90,30 +88,28 @@ func splitDownloadableCatalogModels(platform string) (supported, otherPlatform [
 
 func (s *viewState) otherPlatformModelCard(c *ui.Context, st *downloadsUIState, entry core.CatalogEntry) {
 	_, activeSourceLabel := modelCatalogSource(entry, st.modelSource)
-	repoURL, repoSource := modelCatalogHomepage(entry, st.modelSource)
+	homepages := modelCatalogHomepages(entry, st.modelSource)
 	s.renderCatalogModelCard(c, catalogModelCardOpts{
 		key:         "downloads-other-model-" + entry.ID,
 		entry:       entry,
 		selected:    st.modelDrawerOpen && st.modelDrawerID == entry.ID,
 		otherHost:   true,
 		sourceLabel: activeSourceLabel,
-		repoURL:     repoURL,
-		repoSource:  repoSource,
+		homepages:   homepages,
 		onDetails:   func() { st.openModelDrawer(entry.ID) },
 	})
 }
 
 func (s *viewState) remoteOtherPlatformModelCard(c *ui.Context, entry core.CatalogEntry) {
 	_, activeSourceLabel := modelCatalogSource(entry, s.nodes.remoteModelSource)
-	repoURL, repoSource := modelCatalogHomepage(entry, s.nodes.remoteModelSource)
+	homepages := modelCatalogHomepages(entry, s.nodes.remoteModelSource)
 	s.renderCatalogModelCard(c, catalogModelCardOpts{
 		key:         "remote-other-model-" + entry.ID,
 		entry:       entry,
 		selected:    s.nodes.remoteModelDetails == entry.ID,
 		otherHost:   true,
 		sourceLabel: activeSourceLabel,
-		repoURL:     repoURL,
-		repoSource:  repoSource,
+		homepages:   homepages,
 		onDetails:   func() { s.nodes.remoteModelDetails = entry.ID },
 	})
 }
@@ -128,8 +124,7 @@ type catalogModelCardOpts struct {
 	fitText              string
 	fitKind              stateKind
 	sourceLabel          string
-	repoURL              string
-	repoSource           string
+	homepages            []modelHomepageLink
 	onDetails            func()
 	renderDownloadAction func()
 }
@@ -150,7 +145,10 @@ func (s *viewState) renderCatalogModelCard(c *ui.Context, opts catalogModelCardO
 	if entry.RecommendedContext > 0 {
 		ctxText = starterContextShort(entry.RecommendedContext)
 	}
-	repoSlug := modelCatalogRepoSlug(opts.repoURL)
+	repoSlug := ""
+	if len(opts.homepages) > 0 {
+		repoSlug = modelCatalogRepoSlug(opts.homepages[0].URL)
+	}
 
 	modelCardShell(c, opts.key, opts.selected, func() {
 		ui.Row(c).FillWidth().MinHeight(46).AlignItems(ui.Start).Gap(t.Density.Row).Children(func() {
@@ -211,7 +209,7 @@ func (s *viewState) renderCatalogModelCard(c *ui.Context, opts catalogModelCardO
 
 		ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
 		ui.Row(c).FillWidth().Height(28).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-			s.modelCardHomepageButton(c, title, opts.repoURL, opts.repoSource)
+			s.modelCardHomepageButtons(c, title, opts.homepages)
 			rightText := repoSlug
 			if rightText == "" {
 				rightText = joinParts([]string{entry.Publisher, opts.sourceLabel})

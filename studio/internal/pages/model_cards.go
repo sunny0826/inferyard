@@ -106,20 +106,34 @@ func modelCardLocalSourcePill(c *ui.Context, fullPath string) {
 	})
 }
 
+func (s *viewState) modelCardHomepageButtons(c *ui.Context, title string, links []modelHomepageLink) {
+	if len(links) == 0 {
+		return
+	}
+	t := tokens(c)
+	ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+		for _, link := range links {
+			s.modelCardHomepageButton(c, title, link.URL, link.SourceLabel)
+		}
+	})
+}
+
 func (s *viewState) modelCardHomepageButton(c *ui.Context, title, repoURL, sourceLabel string) {
 	if repoURL == "" {
 		return
 	}
 	t := tokens(c)
 	text := tr(c, "models.card.homepage")
+	label := trf(c, "models.card.homepage_label", "name", title)
 	if sourceLabel != "" {
 		text = sourceLabel
+		label = trf(c, "models.card.homepage_source_label", "source", sourceLabel, "name", title)
 	}
-	tip := trf(c, "models.card.homepage_label", "name", title) + "\n" + repoURL
-	btn := ui.Row(c).Shrink(0).MinHeight(28).AlignItems(ui.Center).Gap(t.Density.Tight).
+	tip := label + "\n" + repoURL
+	btn := ui.Row(c.Key("homepage-"+sourceLabel+"-"+repoURL)).Shrink(0).MinHeight(28).AlignItems(ui.Center).Gap(t.Density.Tight).
 		Padding(0, t.Density.Row).Radius(t.Radius.Control).
 		Role(ui.RoleButton).Focusable().
-		Label(trf(c, "models.card.homepage_label", "name", title))
+		Label(label)
 	fg := t.Color.Accent
 	hovered := btn.Hovered()
 	switch {
@@ -177,7 +191,7 @@ func (s *viewState) installedModelCard(c *ui.Context, m core.ModelAsset, pending
 		titleText = modelLabel(m)
 	}
 	selected := (s.standalone.drawerOpen && s.standalone.modelName == m.Name) || (s.serviceParams.open && s.serviceParams.model == m.Name)
-	repoURL, sourceLabel, catalogMatch := s.installedModelHomepage(m, s.effectiveDownloadSource())
+	homepages, catalogMatch := s.installedModelHomepages(m, s.effectiveDownloadSource())
 	params := ""
 	quant := ""
 	if catalogMatch != nil {
@@ -272,8 +286,8 @@ func (s *viewState) installedModelCard(c *ui.Context, m core.ModelAsset, pending
 		// Slot 5: divider + fixed-height footer
 		ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
 		ui.Row(c).FillWidth().Height(28).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-			if repoURL != "" {
-				s.modelCardHomepageButton(c, titleText, repoURL, sourceLabel)
+			if len(homepages) > 0 {
+				s.modelCardHomepageButtons(c, titleText, homepages)
 			} else {
 				modelCardLocalSourcePill(c, m.Path)
 			}
@@ -290,7 +304,7 @@ func (s *viewState) remoteInstalledModelCard(c *ui.Context, node core.NodeSnapsh
 		name = remotePathBase(m.Path)
 	}
 	selected := s.serviceParams.open && s.serviceParams.model == name
-	repoURL, sourceLabel, catalogMatch := s.remoteInstalledModelHomepage(node, m, s.nodes.remoteModelSource)
+	homepages, catalogMatch := s.remoteInstalledModelHomepages(node, m, s.nodes.remoteModelSource)
 	params := ""
 	quant := ""
 	if catalogMatch != nil {
@@ -370,8 +384,8 @@ func (s *viewState) remoteInstalledModelCard(c *ui.Context, node core.NodeSnapsh
 
 		ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
 		ui.Row(c).FillWidth().Height(28).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-			if repoURL != "" {
-				s.modelCardHomepageButton(c, name, repoURL, sourceLabel)
+			if len(homepages) > 0 {
+				s.modelCardHomepageButtons(c, name, homepages)
 			} else {
 				modelCardLocalSourcePill(c, m.Path)
 			}

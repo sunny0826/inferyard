@@ -121,6 +121,7 @@
   "models.card.dir_popover_label": "Directory & Path · {name}",
   "models.card.homepage": "Homepage",
   "models.card.homepage_label": "Open Model Homepage · {name}",
+  "models.card.homepage_source_label": "Open {source} · {name}",
   "models.card.local_badge_dir": "Local · {dir}",
   "models.card.local_file": "Local asset",
   "models.card.local_summary": "Local {format} weights · Compatible with {engines}",

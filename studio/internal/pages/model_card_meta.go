@@ -77,15 +77,70 @@ func modelSourceHostLabel(rawURL string) string {
 	}
 }
 
-func modelCatalogHomepage(entry core.CatalogEntry, source string) (repoURL, sourceLabel string) {
-	activeURL, activeLabel := modelCatalogSource(entry, source)
+type modelHomepageLink struct {
+	URL         string
+	SourceLabel string
+}
+
+func modelHomepageSourceKey(rawURL string) string {
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	host := strings.ToLower(u.Host)
+	switch {
+	case strings.Contains(host, "huggingface.co"):
+		return core.DownloadSourceHuggingFace
+	case strings.Contains(host, "modelscope.cn"):
+		return core.DownloadSourceModelScope
+	default:
+		return ""
+	}
+}
+
+func appendModelHomepageLink(links []modelHomepageLink, rawURL, sourceLabel string) []modelHomepageLink {
+	cleanURL := strings.TrimSpace(rawURL)
+	if cleanURL == "" {
+		return links
+	}
+	if sourceLabel == "" {
+		sourceLabel = modelSourceHostLabel(cleanURL)
+	}
+	normURL := strings.TrimRight(strings.ToLower(cleanURL), "/")
+	sourceKey := modelHomepageSourceKey(cleanURL)
+	for _, existing := range links {
+		if strings.TrimRight(strings.ToLower(existing.URL), "/") == normURL {
+			return links
+		}
+		if sourceKey != "" && modelHomepageSourceKey(existing.URL) == sourceKey {
+			return links
+		}
+	}
+	return append(links, modelHomepageLink{URL: cleanURL, SourceLabel: sourceLabel})
+}
+
+func modelCatalogHomepages(entry core.CatalogEntry, preferredSource string) []modelHomepageLink {
+	var links []modelHomepageLink
+	activeURL, activeLabel := modelCatalogSource(entry, preferredSource)
 	if repo := modelCatalogRepoURL(activeURL); repo != "" {
-		return repo, activeLabel
+		links = appendModelHomepageLink(links, repo, activeLabel)
 	}
-	if entry.HomepageURL != "" {
-		return entry.HomepageURL, modelSourceHostLabel(entry.HomepageURL)
+	if repo := modelCatalogRepoURL(entry.URL); repo != "" {
+		label := modelSourceHostLabel(repo)
+		if label == "" {
+			label = "Hugging Face"
+		}
+		links = appendModelHomepageLink(links, repo, label)
 	}
-	return "", activeLabel
+	if entry.MirrorURL != "" {
+		if repo := modelCatalogRepoURL(entry.MirrorURL); repo != "" {
+			links = appendModelHomepageLink(links, repo, modelCatalogMirrorLabel(entry))
+		}
+	}
+	if len(links) == 0 && entry.HomepageURL != "" {
+		links = appendModelHomepageLink(links, entry.HomepageURL, modelSourceHostLabel(entry.HomepageURL))
+	}
+	return links
 }
 
 func (s *viewState) matchCatalogEntryForModel(m core.ModelAsset) (core.CatalogEntry, bool) {
@@ -124,14 +179,14 @@ func (s *viewState) matchCatalogEntryForModel(m core.ModelAsset) (core.CatalogEn
 	return core.CatalogEntry{}, false
 }
 
-func (s *viewState) installedModelHomepage(m core.ModelAsset, preferredSource string) (repoURL, sourceLabel string, matched *core.CatalogEntry) {
+func (s *viewState) installedModelHomepages(m core.ModelAsset, preferredSource string) (links []modelHomepageLink, matched *core.CatalogEntry) {
 	if m.SourceURL != "" {
 		if repo := modelCatalogRepoURL(m.SourceURL); repo != "" {
-			if entry, ok := s.matchCatalogEntryForModel(m); ok {
-				e := entry
-				return repo, modelSourceHostLabel(repo), &e
-			}
-			return repo, modelSourceHostLabel(repo), nil
+			links = appendModelHomepageLink(links, repo, modelSourceHostLabel(repo))
+		}
+		if entry, ok := core.CatalogEntryByURL(m.SourceURL); ok {
+			e := entry
+			matched = &e
 		}
 	}
 	for _, task := range s.downloads {
@@ -140,51 +195,70 @@ func (s *viewState) installedModelHomepage(m core.ModelAsset, preferredSource st
 		}
 		for _, src := range []string{task.SourceUrl, task.RequestedSourceUrl} {
 			if repo := modelCatalogRepoURL(src); repo != "" {
-				if entry, ok := core.CatalogEntryByURL(src); ok {
-					e := entry
-					return repo, modelSourceHostLabel(repo), &e
+				links = appendModelHomepageLink(links, repo, modelSourceHostLabel(repo))
+				if matched == nil {
+					if entry, ok := core.CatalogEntryByURL(src); ok {
+						e := entry
+						matched = &e
+					}
 				}
-				return repo, modelSourceHostLabel(repo), nil
 			}
 		}
 	}
-	if entry, ok := s.matchCatalogEntryForModel(m); ok {
-		e := entry
-		repo, label := modelCatalogHomepage(entry, preferredSource)
-		return repo, label, &e
+	if matched == nil {
+		if entry, ok := s.matchCatalogEntryForModel(m); ok {
+			e := entry
+			matched = &e
+		}
 	}
-	return "", "", nil
+	if matched != nil {
+		for _, link := range modelCatalogHomepages(*matched, preferredSource) {
+			links = appendModelHomepageLink(links, link.URL, link.SourceLabel)
+		}
+	}
+	return links, matched
 }
 
-func (s *viewState) remoteInstalledModelHomepage(node core.NodeSnapshot, m core.ModelAsset, preferredSource string) (repoURL, sourceLabel string, matched *core.CatalogEntry) {
+func (s *viewState) remoteInstalledModelHomepages(node core.NodeSnapshot, m core.ModelAsset, preferredSource string) (links []modelHomepageLink, matched *core.CatalogEntry) {
 	if m.SourceURL != "" {
 		if repo := modelCatalogRepoURL(m.SourceURL); repo != "" {
-			if entry, ok := s.matchCatalogEntryForModel(m); ok {
-				e := entry
-				return repo, modelSourceHostLabel(repo), &e
+			links = appendModelHomepageLink(links, repo, modelSourceHostLabel(repo))
+		}
+		if entry, ok := core.CatalogEntryByURL(m.SourceURL); ok {
+			e := entry
+			matched = &e
+		}
+	}
+	if len(links) == 0 {
+		for i := len(node.Downloads) - 1; i >= 0; i-- {
+			task := node.Downloads[i]
+			if task.Kind != "model" || task.State != "done" || !remoteModelAssetMatchesOutPath(m.Path, task.OutPath) {
+				continue
 			}
-			return repo, modelSourceHostLabel(repo), nil
-		}
-	}
-	for i := len(node.Downloads) - 1; i >= 0; i-- {
-		task := node.Downloads[i]
-		if task.Kind != "model" || task.State != "done" || !remoteModelAssetMatchesOutPath(m.Path, task.OutPath) {
-			continue
-		}
-		if repo := modelCatalogRepoURL(task.SourceURL); repo != "" {
-			if entry, ok := core.CatalogEntryByURL(task.SourceURL); ok {
-				e := entry
-				return repo, modelSourceHostLabel(repo), &e
+			if repo := modelCatalogRepoURL(task.SourceURL); repo != "" {
+				links = appendModelHomepageLink(links, repo, modelSourceHostLabel(repo))
+				if matched == nil {
+					if entry, ok := core.CatalogEntryByURL(task.SourceURL); ok {
+						e := entry
+						matched = &e
+					}
+				}
+				break
 			}
-			return repo, modelSourceHostLabel(repo), nil
 		}
 	}
-	if entry, ok := s.matchCatalogEntryForModel(m); ok {
-		e := entry
-		repo, label := modelCatalogHomepage(entry, preferredSource)
-		return repo, label, &e
+	if matched == nil {
+		if entry, ok := s.matchCatalogEntryForModel(m); ok {
+			e := entry
+			matched = &e
+		}
 	}
-	return "", "", nil
+	if matched != nil {
+		for _, link := range modelCatalogHomepages(*matched, preferredSource) {
+			links = appendModelHomepageLink(links, link.URL, link.SourceLabel)
+		}
+	}
+	return links, matched
 }
 
 func remoteModelAssetMatchesOutPath(assetPath, outPath string) bool {

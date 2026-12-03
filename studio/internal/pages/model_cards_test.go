@@ -56,28 +56,52 @@ func TestModelCardsRenderMetadataAndHomepageActions(t *testing.T) {
 	click(t, tt, dirTrigger)
 	tt.Frame()
 
-	// Catalog model homepage click (use search to bring Qwen3-4B onto page 1 deterministically)
+	// Installed catalog model card renders both Hugging Face and ModelScope links
+	installedHF := l10n.TRf("models.card.homepage_source_label", "source", "Hugging Face", "name", "Qwen3-4B-Q4_K_M.gguf")
+	installedMS := l10n.TRf("models.card.homepage_source_label", "source", "ModelScope", "name", "Qwen3-4B-Q4_K_M.gguf")
+	if _, found := tt.AccessByRole(ui.RoleButton, installedHF); !found {
+		t.Fatalf("expected installed model Hugging Face button %q", installedHF)
+	}
+	if _, found := tt.AccessByRole(ui.RoleButton, installedMS); !found {
+		t.Fatalf("expected installed model ModelScope button %q", installedMS)
+	}
+
+	// Catalog model homepage clicks (use search to bring Qwen3-4B onto page 1 deterministically)
 	qwenEntry, ok := core.CatalogEntryByID("model-qwen3-4b-q4km")
 	if !ok {
 		t.Fatal("expected qwen3-4b catalog entry")
 	}
 	p.state.modelLibrary.catalogQuery = "Qwen3-4B"
 	tt.Frame()
-	homepageLabel := l10n.TRf("models.card.homepage_label", "name", modelCatalogTitle(qwenEntry))
-	if _, found := tt.AccessByRole(ui.RoleButton, homepageLabel); !found {
-		t.Fatalf("expected homepage button %q after catalog search", homepageLabel)
+	catalogHF := l10n.TRf("models.card.homepage_source_label", "source", "Hugging Face", "name", modelCatalogTitle(qwenEntry))
+	catalogMS := l10n.TRf("models.card.homepage_source_label", "source", "ModelScope", "name", modelCatalogTitle(qwenEntry))
+	if _, found := tt.AccessByRole(ui.RoleButton, catalogHF); !found {
+		t.Fatalf("expected catalog Hugging Face button %q after search", catalogHF)
 	}
-	click(t, tt, homepageLabel)
+	if _, found := tt.AccessByRole(ui.RoleButton, catalogMS); !found {
+		t.Fatalf("expected catalog ModelScope button %q after search", catalogMS)
+	}
+	click(t, tt, catalogHF)
 	tt.Frame()
 	wantToast := l10n.TRf("downloads.toast.opened_url_preview", "label", modelCatalogTitle(qwenEntry))
 	if !tt.HasText(wantToast) {
-		t.Fatalf("expected homepage click to render preview open toast %q, texts=%v", wantToast, tt.Texts())
+		t.Fatalf("expected Hugging Face click to render preview open toast %q, texts=%v", wantToast, tt.Texts())
+	}
+	click(t, tt, catalogMS)
+	tt.Frame()
+	if !tt.HasText(wantToast) {
+		t.Fatalf("expected ModelScope click to render preview open toast %q, texts=%v", wantToast, tt.Texts())
 	}
 
 	// Local-only unknown model does not fabricate a homepage link
-	customHomepage := l10n.TRf("models.card.homepage_label", "name", "Custom-Local-Llama-8B-Q5_K_M.gguf")
-	if _, found := tt.AccessByRole(ui.RoleButton, customHomepage); found {
-		t.Fatalf("unexpected fabricated homepage button for local-only model: %q", customHomepage)
+	for _, label := range []string{
+		l10n.TRf("models.card.homepage_label", "name", "Custom-Local-Llama-8B-Q5_K_M.gguf"),
+		l10n.TRf("models.card.homepage_source_label", "source", "Hugging Face", "name", "Custom-Local-Llama-8B-Q5_K_M.gguf"),
+		l10n.TRf("models.card.homepage_source_label", "source", "ModelScope", "name", "Custom-Local-Llama-8B-Q5_K_M.gguf"),
+	} {
+		if _, found := tt.AccessByRole(ui.RoleButton, label); found {
+			t.Fatalf("unexpected fabricated homepage button for local-only model: %q", label)
+		}
 	}
 }
 
@@ -116,16 +140,29 @@ func TestModelCatalogHomepageFollowsSource(t *testing.T) {
 	if !ok {
 		t.Fatal("missing catalog entry")
 	}
-	hfURL, hfLabel := modelCatalogHomepage(entry, "huggingface")
-	if hfURL != "https://huggingface.co/Qwen/Qwen3-4B-GGUF" || hfLabel != "Hugging Face" {
-		t.Fatalf("unexpected huggingface homepage: %q (%q)", hfURL, hfLabel)
+	hfLinks := modelCatalogHomepages(entry, "huggingface")
+	if len(hfLinks) != 2 ||
+		hfLinks[0].URL != "https://huggingface.co/Qwen/Qwen3-4B-GGUF" || hfLinks[0].SourceLabel != "Hugging Face" ||
+		hfLinks[1].URL != "https://modelscope.cn/Qwen/Qwen3-4B-GGUF" || hfLinks[1].SourceLabel != "ModelScope" {
+		t.Fatalf("unexpected huggingface-preferred homepages: %+v", hfLinks)
 	}
-	msURL, msLabel := modelCatalogHomepage(entry, "modelscope")
-	if msURL != "https://modelscope.cn/Qwen/Qwen3-4B-GGUF" || msLabel != "ModelScope" {
-		t.Fatalf("unexpected modelscope homepage: %q (%q)", msURL, msLabel)
+	msLinks := modelCatalogHomepages(entry, "modelscope")
+	if len(msLinks) != 2 ||
+		msLinks[0].URL != "https://modelscope.cn/Qwen/Qwen3-4B-GGUF" || msLinks[0].SourceLabel != "ModelScope" ||
+		msLinks[1].URL != "https://huggingface.co/Qwen/Qwen3-4B-GGUF" || msLinks[1].SourceLabel != "Hugging Face" {
+		t.Fatalf("unexpected modelscope-preferred homepages: %+v", msLinks)
 	}
-	if slug := modelCatalogRepoSlug(hfURL); slug != "Qwen/Qwen3-4B-GGUF" {
+	if slug := modelCatalogRepoSlug(hfLinks[0].URL); slug != "Qwen/Qwen3-4B-GGUF" {
 		t.Fatalf("unexpected repo slug: %q", slug)
+	}
+
+	mlxEntry, ok := core.CatalogEntryByID("model-qwen3-0.6b-mlx")
+	if !ok {
+		t.Fatal("missing mlx catalog entry")
+	}
+	mlxLinks := modelCatalogHomepages(mlxEntry, "modelscope")
+	if len(mlxLinks) != 1 || mlxLinks[0].SourceLabel != "Hugging Face" {
+		t.Fatalf("expected single Hugging Face homepage for entry without mirror, got %+v", mlxLinks)
 	}
 }
 
@@ -147,9 +184,23 @@ func TestModelCardMetaHelpersAndSidebarHardwarePopover(t *testing.T) {
 		SourceURL: "https://modelscope.cn/models/acme/My-Custom-GGUF",
 		Path:      "/tmp/models/My-Custom-Model.gguf",
 	}
-	repoURL, sourceLabel, _ := s.installedModelHomepage(custom, "huggingface")
-	if repoURL != "https://modelscope.cn/models/acme/My-Custom-GGUF" || sourceLabel != "ModelScope" {
-		t.Fatalf("installedModelHomepage(SourceURL) = (%q, %q)", repoURL, sourceLabel)
+	links, _ := s.installedModelHomepages(custom, "huggingface")
+	if len(links) != 1 || links[0].URL != "https://modelscope.cn/models/acme/My-Custom-GGUF" || links[0].SourceLabel != "ModelScope" {
+		t.Fatalf("installedModelHomepages(custom SourceURL) = %+v", links)
+	}
+
+	// Installed catalog model with /models/ ModelScope receipt deduplicates ModelScope and appends Hugging Face
+	installedCatalog := core.ModelAsset{
+		Name:      "Qwen3-4B-Q4_K_M.gguf",
+		Format:    "gguf",
+		SourceURL: "https://modelscope.cn/models/Qwen/Qwen3-4B-GGUF",
+		Path:      "/tmp/models/Qwen3-4B-Q4_K_M.gguf",
+	}
+	catalogLinks, matched := s.installedModelHomepages(installedCatalog, "huggingface")
+	if matched == nil || len(catalogLinks) != 2 ||
+		catalogLinks[0].URL != "https://modelscope.cn/models/Qwen/Qwen3-4B-GGUF" || catalogLinks[0].SourceLabel != "ModelScope" ||
+		catalogLinks[1].URL != "https://huggingface.co/Qwen/Qwen3-4B-GGUF" || catalogLinks[1].SourceLabel != "Hugging Face" {
+		t.Fatalf("installedModelHomepages(catalog + SourceURL) = (%+v, %v)", catalogLinks, matched)
 	}
 
 	p := newPreviewSession(context.Background())
@@ -182,8 +233,8 @@ func TestRemoteInstalledModelHomepageIsolation(t *testing.T) {
 		Path:   "/shared/models/custom/Unrelated-Custom.gguf",
 	}
 	node := core.NodeSnapshot{}
-	if repo, _, _ := s.remoteInstalledModelHomepage(node, remoteModel, "huggingface"); repo != "" {
-		t.Fatalf("expected remote homepage not to fall back to local Hub downloads, got %q", repo)
+	if links, _ := s.remoteInstalledModelHomepages(node, remoteModel, "huggingface"); len(links) != 0 {
+		t.Fatalf("expected remote homepage not to fall back to local Hub downloads, got %+v", links)
 	}
 
 	winModel := core.ModelAsset{
@@ -211,9 +262,20 @@ func TestRemoteInstalledModelHomepageIsolation(t *testing.T) {
 			SourceURL: "https://huggingface.co/acme/Failed-Retry/resolve/main/Remote-Custom.gguf",
 		},
 	}
-	repo, label, _ := s.remoteInstalledModelHomepage(node, winModel, "huggingface")
-	if repo != "https://modelscope.cn/models/acme/Remote-Custom-GGUF" || label != "ModelScope" {
-		t.Fatalf("expected latest completed remote node download fallback, got (%q, %q)", repo, label)
+	links, _ := s.remoteInstalledModelHomepages(node, winModel, "huggingface")
+	if len(links) != 1 || links[0].URL != "https://modelscope.cn/models/acme/Remote-Custom-GGUF" || links[0].SourceLabel != "ModelScope" {
+		t.Fatalf("expected latest completed remote node download fallback, got %+v", links)
+	}
+
+	remoteCatalogModel := core.ModelAsset{
+		Name:   "Qwen3-4B-Q4_K_M.gguf",
+		Format: "gguf",
+		Path:   `C:\models\Qwen3-4B-Q4_K_M.gguf`,
+	}
+	remoteCatalogLinks, matched := s.remoteInstalledModelHomepages(node, remoteCatalogModel, "modelscope")
+	if matched == nil || len(remoteCatalogLinks) != 2 ||
+		remoteCatalogLinks[0].SourceLabel != "ModelScope" || remoteCatalogLinks[1].SourceLabel != "Hugging Face" {
+		t.Fatalf("expected remote installed catalog model to include both ModelScope and Hugging Face, got (%+v, %v)", remoteCatalogLinks, matched)
 	}
 }
 
