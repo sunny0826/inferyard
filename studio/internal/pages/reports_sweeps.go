@@ -340,8 +340,32 @@ func (s *viewState) reportSourceView(c *ui.Context, report *reportViewState, run
 				OnClick(func() { s.openSweepFromReports(sweepID, ref) })
 		}
 	}
+	var remoteSummary *core.UnifiedReportSummary
+	if report != nil && strings.TrimSpace(report.reference) != "" {
+		ref := strings.TrimSpace(report.reference)
+		for _, urep := range s.reportSummaries() {
+			if urep.ReportRef == ref && urep.IsRemote {
+				cp := urep
+				remoteSummary = &cp
+				break
+			}
+		}
+	}
 	reportSectionCard(c, remixicon.Server, tr(c, "reports.detail.source.title"), trailing, func() {
 		ui.Column(c).FillWidth().Gap(0).Children(func() {
+			if remoteSummary != nil {
+				parts := []string{unifiedReportNodeName(c, *remoteSummary)}
+				if remoteSummary.VerifiedFromRaw {
+					parts = append(parts, tr(c, "nodes.reports.verified"))
+				} else {
+					parts = append(parts, tr(c, "nodes.reports.unverified"))
+				}
+				if !remoteSummary.SourceOnline {
+					parts = append(parts, tr(c, "nodes.remote.offline"))
+				}
+				reportKVRow(c, tr(c, "reports.detail.source.machine"), strings.Join(parts, " · "), false, false, false)
+				reportKVDivider(c)
+			}
 			reportKVRow(c, tr(c, "reports.detail.source.run"), reportText(run.Source.RunID), true, run.Source.RunID == "", false)
 			if sweepID != "" {
 				reportKVDivider(c)

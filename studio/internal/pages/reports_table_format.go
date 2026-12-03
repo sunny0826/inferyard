@@ -1,7 +1,9 @@
 package pages
 
 import (
+	"fmt"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
@@ -109,6 +111,30 @@ func reportBundleLabel(report core.ReportSummary) string {
 	return ""
 }
 
+func shortReportBundleLabel(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	if head, _, ok := strings.Cut(trimmed, " · "); ok {
+		head = strings.TrimSpace(head)
+		if head != "" {
+			return head
+		}
+	}
+	return trimmed
+}
+
+func joinNonEmptyParts(parts ...string) string {
+	filtered := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if s := strings.TrimSpace(p); s != "" {
+			filtered = append(filtered, s)
+		}
+	}
+	return strings.Join(filtered, " · ")
+}
+
 type reportCardMeta struct {
 	multi        bool
 	sharedBundle bool
@@ -171,4 +197,133 @@ func reportSummaryMultiContext(report core.ReportSummary) bool {
 		}
 	}
 	return len(seen) > 1
+}
+
+type reportAggregateMetrics struct {
+	engine      string
+	engineCount int
+	backend     string
+	contextText string
+	hasPass     bool
+	passText    string
+	passRatio   float64
+	passDot     ui.Color
+	partialPass bool
+	hasSpeed    bool
+	speedValue  string
+	speedLabel  string
+	hasMem      bool
+	memText     string
+	isBest      bool
+}
+
+func summarizeReportRowMetrics(c *ui.Context, report core.ReportSummary) reportAggregateMetrics {
+	t := tokens(c)
+	m := reportAggregateMetrics{passDot: t.Color.BorderStrong}
+	if len(report.RunSummaries) == 0 {
+		return m
+	}
+	allDecode := reportSummaryAllDecode(report)
+	speedMetricKey := "sweep.table.col.throughput"
+	if allDecode {
+		speedMetricKey = "speed.metric.decode"
+	}
+	m.speedLabel = tr(c, speedMetricKey)
+	engines := map[string]bool{}
+	backends := reportSummaryBackends(report)
+	if len(backends) == 1 {
+		m.backend = core.ComputeBackendLabel(backends[0])
+	}
+
+	if len(report.RunSummaries) == 1 {
+		run := report.RunSummaries[0]
+		m.engine = strings.TrimSpace(run.Engine)
+		if m.engine != "" {
+			m.engineCount = 1
+		}
+		if run.ContextSize != nil && *run.ContextSize > 0 {
+			m.contextText = formatContextTokens(*run.ContextSize)
+		}
+		if run.Quality.Numerator != nil && run.Quality.Denominator != nil && *run.Quality.Denominator > 0 {
+			m.hasPass = true
+			m.passRatio = float64(*run.Quality.Numerator) / float64(*run.Quality.Denominator)
+			m.passText = reportRate(run.Quality.StudioCounts)
+			m.partialPass = !run.Quality.Complete
+			m.passDot = reportQualityDotColor(c, run.Quality, m.passRatio)
+		}
+		if speed := reportListRunSpeed(run, allDecode); speed != nil {
+			m.hasSpeed = true
+			m.speedValue = reportDecimal(*speed)
+		}
+		if run.PeakRSSBytes != nil {
+			m.hasMem = true
+			m.memText = fmt.Sprintf("%.2f GiB", *run.PeakRSSBytes/(1<<30))
+		}
+		return m
+	}
+
+	m.isBest = true
+	var bestPassRatio float64 = -1
+	var bestSpeed float64 = -1
+	var maxMem float64 = -1
+	for _, run := range report.RunSummaries {
+		if eng := strings.TrimSpace(run.Engine); eng != "" {
+			if m.engine == "" {
+				m.engine = eng
+			}
+			engines[eng] = true
+		}
+		if run.Quality.Numerator != nil && run.Quality.Denominator != nil && *run.Quality.Denominator > 0 {
+			ratio := float64(*run.Quality.Numerator) / float64(*run.Quality.Denominator)
+			if !m.hasPass || ratio > bestPassRatio {
+				m.hasPass = true
+				bestPassRatio = ratio
+				m.passRatio = ratio
+				m.passText = reportRate(run.Quality.StudioCounts)
+				m.passDot = reportQualityDotColor(c, run.Quality, ratio)
+			}
+		}
+		if speed := reportListRunSpeed(run, allDecode); speed != nil {
+			if !m.hasSpeed || *speed > bestSpeed {
+				m.hasSpeed = true
+				bestSpeed = *speed
+				m.speedValue = reportDecimal(*speed)
+			}
+		}
+		if run.PeakRSSBytes != nil && *run.PeakRSSBytes > maxMem {
+			m.hasMem = true
+			maxMem = *run.PeakRSSBytes
+			m.memText = fmt.Sprintf("%.2f GiB", maxMem/(1<<30))
+		}
+	}
+	m.engineCount = len(engines)
+	return m
+}
+
+func reportQualityDotColor(c *ui.Context, q core.ReportQuality, ratio float64) ui.Color {
+	t := tokens(c)
+	if !q.Complete {
+		return t.Color.Active.Solid
+	}
+	if ratio < 0.5 {
+		return t.Color.Warning.Solid
+	}
+	return t.Color.Success.Solid
+}
+
+func formatReportListTimestamp(raw string) (short, full string) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", ""
+	}
+	parsed, err := time.Parse(time.RFC3339Nano, trimmed)
+	if err != nil {
+		return displayValue(trimmed), displayValue(trimmed)
+	}
+	local := parsed.Local()
+	full = local.Format("2006-01-02 15:04:05")
+	if local.Year() == time.Now().Year() {
+		return local.Format("01-02 15:04"), full
+	}
+	return local.Format("2006-01-02"), full
 }

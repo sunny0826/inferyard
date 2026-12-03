@@ -11,7 +11,7 @@ import (
 	"inferyard/studio/internal/l10n"
 )
 
-func (s *viewState) unifiedReportTableRowWithSweep(c *ui.Context, report core.UnifiedReportSummary, multiSource bool, sweepID string, compact bool) {
+func (s *viewState) unifiedReportTableRowWithSweep(c *ui.Context, report core.UnifiedReportSummary, multiSource bool, sweepID string, layout reportTableLayout) {
 	modelHint := ""
 	if !report.Unreadable {
 		modelHint = s.modelIconHint(reportHeadingFor(c, report.ReportSummary))
@@ -23,38 +23,21 @@ func (s *viewState) unifiedReportTableRowWithSweep(c *ui.Context, report core.Un
 	if !report.IsRemote {
 		exclusivity = s.reportExclusivity(report.ReportId)
 	}
-	showSourceBadges := report.IsRemote || multiSource
-	footerNotice := ""
-	if report.IsRemote && !report.SourceOnline {
-		footerNotice = tr(c, "nodes.reports.offline")
-	}
+	showSource := report.IsRemote || multiSource
 	cardKey := "unified-report-" + report.ReportRef
 	expanded := s.expandedReportCards[cardKey]
-	renderReportTableRow(
-		c,
-		report.ReportSummary,
-		cardKey,
-		modelHint,
-		exclusivity,
-		func() {
-			if sweepID != "" {
-				inlineBadge(c, tr(c, "sweep.history.badge"), stateInfo, badgeOptions{Size: sizeSM})
-			}
-			if !showSourceBadges {
-				return
-			}
-			if report.IsRemote {
-				inlineBadge(c, trf(c, "nodes.reports.remote", "node", report.NodeName), stateInfo, badgeOptions{Size: sizeSM})
-				verifiedKind, verifiedLabel := stateNeutral, tr(c, "nodes.reports.unverified")
-				if report.VerifiedFromRaw {
-					verifiedKind, verifiedLabel = stateSuccess, tr(c, "nodes.reports.verified")
-				}
-				inlineBadge(c, verifiedLabel, verifiedKind, badgeOptions{Size: sizeSM})
-			} else {
-				inlineBadge(c, unifiedReportNodeName(c, report), stateNeutral, badgeOptions{Size: sizeSM})
-			}
-		},
-		func() {
+	renderReportTableRow(c, reportTableRowSpec{
+		report:          report.ReportSummary,
+		rowKey:          cardKey,
+		modelHint:       modelHint,
+		exclusivity:     exclusivity,
+		sweepID:         sweepID,
+		showSource:      showSource,
+		isRemote:        report.IsRemote,
+		sourceName:      unifiedReportNodeName(c, report),
+		sourceOnline:    report.SourceOnline,
+		verifiedFromRaw: report.VerifiedFromRaw,
+		extraActions: func() {
 			if sweepID != "" {
 				outlineIconButton(c, remixicon.SlidersHorizontal, tr(c, "sweep.history.open_batch")).
 					AlignSelf(ui.Center).
@@ -71,18 +54,16 @@ func (s *viewState) unifiedReportTableRowWithSweep(c *ui.Context, report core.Un
 				s.runRemoteReport(report, "rerun")
 			}
 		},
-		footerNotice,
-		func() { s.openReport(report.ReportRef) },
-		func(runIdx int) { s.openReportAtRun(report.ReportRef, runIdx) },
-		expanded,
-		func() {
+		open:    func() { s.openReport(report.ReportRef) },
+		openRun: func(runIdx int) { s.openReportAtRun(report.ReportRef, runIdx) },
+		expanded: expanded,
+		toggleExpanded: func() {
 			if s.expandedReportCards == nil {
 				s.expandedReportCards = map[string]bool{}
 			}
 			s.expandedReportCards[cardKey] = !s.expandedReportCards[cardKey]
 		},
-		compact,
-	)
+	}, layout)
 }
 
 func (s *viewState) runRemoteReport(report core.UnifiedReportSummary, action string) {
