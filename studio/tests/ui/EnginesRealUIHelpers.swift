@@ -75,11 +75,18 @@ extension EnginesRealUITests {
         }
     }
 
+    func expectedBenchmarkBackendBadge(family: String, displayName: String) -> String {
+        if family == "vllm" && displayName.lowercased().contains("+cpu") {
+            return "CPU"
+        }
+        return "GPU · Metal"
+    }
+
     func chooseMenuPrefixOption(
         menuLabel: String,
         prefix: String,
         excluding: String?,
-        expectBackendBadge: String? = nil,
+        expectedBackendBadge: ((String) -> String?)? = nil,
         timeout: TimeInterval
     ) {
         let bracketPrefix = "] " + prefix
@@ -98,30 +105,28 @@ extension EnginesRealUITests {
             )
         }
         let picked = selectPopUpMatchingOption(menuLabel: menuLabel, predicate: pred, timeout: timeout)
-        let expectedValue: String
-        if picked.matchedRow {
-            expectedValue = picked.label
-            if let badge = expectBackendBadge {
-                XCTAssertTrue(
-                    expectedValue.hasPrefix("[\(badge)] \(prefix)"),
-                    "Expected [\(badge)] \(prefix)... in \(menuLabel), got \(expectedValue)"
-                )
-            } else {
-                XCTAssertTrue(
-                    expectedValue.hasPrefix(prefix),
-                    "Expected \(prefix)... in \(menuLabel), got \(expectedValue)"
-                )
-            }
+        let strippedDisplay: String
+        if picked.matchedRow, picked.label.hasPrefix("["), let closeRange = picked.label.range(of: "] ") {
+            strippedDisplay = String(picked.label[closeRange.upperBound...])
         } else {
-            XCTAssertTrue(
-                picked.label.hasPrefix(prefix),
-                "Expected \(prefix)... display text in \(menuLabel), got \(picked.label)"
+            strippedDisplay = picked.label
+        }
+        XCTAssertTrue(
+            strippedDisplay.hasPrefix(prefix),
+            "Expected \(prefix)... display text in \(menuLabel), got \(strippedDisplay)"
+        )
+        let badge = expectedBackendBadge?(strippedDisplay)
+        let expectedValue = badge.map { "[\($0)] \(strippedDisplay)" } ?? strippedDisplay
+        if picked.matchedRow {
+            XCTAssertEqual(
+                picked.label,
+                expectedValue,
+                "Expected popup row label \(expectedValue) in \(menuLabel), got \(picked.label)"
             )
-            expectedValue = expectBackendBadge.map { "[\($0)] \(picked.label)" } ?? picked.label
         }
         if let excluding, !excluding.isEmpty {
             XCTAssertTrue(
-                expectedValue != excluding && !expectedValue.hasSuffix("] \(excluding)"),
+                strippedDisplay != excluding && expectedValue != excluding && !expectedValue.hasSuffix("] \(excluding)"),
                 "Excluded option \(excluding) must not be selected in \(menuLabel): \(expectedValue)"
             )
         }
