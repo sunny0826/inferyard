@@ -466,6 +466,31 @@
   ],
   "fallback_models": [
     {
+      "id": "model-qwen4-35b-a3b-q4km",
+      "engine": "llama-cpp",
+      "title": "Qwen4-35B-A3B-Q4_K_M (GGUF)",
+      "model_format": "gguf",
+      "download_bytes": 36007915136,
+      "min_ram_bytes": 47244640256,
+      "min_disk_bytes": 42949672960,
+      "platforms": {
+        "Darwin": ["metal"]
+      },
+      "recommended_context": 8192,
+      "recommended_args": ["-fa", "on"],
+      "benchmark": {
+        "suite": "zh-core",
+        "passed": 103,
+        "total": 120,
+        "pass_rate": 0.858,
+        "speed_tps": 64.03,
+        "speed_metric": "decode_tps",
+        "peak_mem_bytes": 32970899456,
+        "hardware_label": "Apple M5 Pro 64GB"
+      },
+      "quality_rank": 90
+    },
+    {
       "id": "model-glm-5.3-flash-152e-iq2xxs",
       "engine": "llama-cpp",
       "title": "GLM-5.3-Flash-Coder-RCO-152E-IQ2_XXS (GGUF)",
@@ -489,6 +514,31 @@
         "hardware_label": "Apple M5 Pro 64GB"
       },
       "quality_rank": 89
+    },
+    {
+      "id": "model-qwen4-35b-a3b-ud-q6kxl",
+      "engine": "llama-cpp",
+      "title": "Qwen4-35B-A3B-UD-Q6_K_XL (GGUF)",
+      "model_format": "gguf",
+      "download_bytes": 52211487008,
+      "min_ram_bytes": 55834574848,
+      "min_disk_bytes": 57982058496,
+      "platforms": {
+        "Darwin": ["metal"]
+      },
+      "recommended_context": 8192,
+      "recommended_args": ["-fa", "on"],
+      "benchmark": {
+        "suite": "zh-core",
+        "passed": 103,
+        "total": 120,
+        "pass_rate": 0.858,
+        "speed_tps": 53.27,
+        "speed_metric": "decode_tps",
+        "peak_mem_bytes": 41550069760,
+        "hardware_label": "Apple M5 Pro 64GB"
+      },
+      "quality_rank": 88
     },
     {
       "id": "model-qwen3-8b-q4km",

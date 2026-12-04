@@ -69,6 +69,8 @@ func TestRemoteEngineDownloadUsesTheNodeBuild(t *testing.T) {
 		{"darwin/arm64", "mlx-lm", "mlx-lm-0.32.2", "engine-mlx-lm-macos-arm64"},
 		{"linux/amd64", "llama-cpp", "llama-cpp-prism-b12232", "engine-linux-x64"},
 		{"linux/amd64", "llama-cpp", "llama-cpp-prism-b12232", "engine-linux-cuda-x64"},
+		{"darwin/arm64", "llama-cpp", "llama-cpp-upstream-b12973", "engine-upstream-b12973-macos-arm64"},
+		{"linux/amd64", "llama-cpp", "llama-cpp-upstream-b12973", "engine-upstream-b12973-linux-cuda-x64"},
 		{"linux/amd64", "vllm", "vllm-0.31.0", "engine-vllm-linux-x64"},
 	} {
 		t.Run(fixture.platform+"/"+fixture.build, func(t *testing.T) {

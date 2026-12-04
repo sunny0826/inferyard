@@ -21,6 +21,7 @@ from inferyard.provisioning.linux_cuda_runtime import (
     LINUX_CUDA_12_8_CUBLAS_URL,
     LINUX_CUDA_12_8_CUDART_URL,
     PRISM_LINUX_CUDA_12_8_URL,
+    UPSTREAM_B12973_LINUX_CUDA_12_8_URL,
     normalize_runtime_specs,
 )
 from inferyard.provisioning.model_bundle_download import acquire_directory_model
@@ -371,3 +372,9 @@ def test_prism_linux_cuda_12_8_auto_attaches_default_runtime_wheels_and_upgrade_
         "llama-cpp",
         {"source_url": PRISM_LINUX_CUDA_12_8_URL},
     )
+
+    upstream_specs = normalize_runtime_specs(UPSTREAM_B12973_LINUX_CUDA_12_8_URL)
+    assert [s.source.url for s in upstream_specs] == [
+        LINUX_CUDA_12_8_CUDART_URL,
+        LINUX_CUDA_12_8_CUBLAS_URL,
+    ]

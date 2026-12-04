@@ -173,6 +173,7 @@ func prismLlamaCppProvider() EngineCatalogProvider {
 }
 
 func upstreamLlamaCppProvider() EngineCatalogProvider {
+	b12973URL := "https://github.com/ggml-org/llama.cpp/releases/tag/b12973"
 	v100URL := "https://github.com/ggml-org/llama.cpp/releases/tag/v1.0.0"
 	b11146URL := "https://github.com/ggml-org/llama.cpp/releases/tag/b11146"
 	return StaticEngineProvider{
@@ -186,12 +187,91 @@ func upstreamLlamaCppProvider() EngineCatalogProvider {
 			SupportsWizard: true,
 			Releases: []EngineRelease{
 				{
+					ID:           "llama-cpp-upstream-b12973",
+					Version:      "b12973",
+					Revision:     "b12973-59b716523",
+					Distribution: "ggml-org",
+					Channel:      ReleaseSnapshot,
+					Recommended:  true,
+					ReleaseURL:   b12973URL,
+					Builds: []EnginePlatformBuild{
+						{
+							ID:          "engine-upstream-b12973-macos-arm64",
+							Platform:    "darwin/arm64",
+							Variant:     "Metal / CPU",
+							AcquireMode: EngineAcquireDirect,
+							Artifacts: []EngineArtifact{
+								artifactFromCatalog("engine-upstream-b12973-macos-arm64", "engine", "llama-server", "b12973"),
+							},
+						},
+						{
+							ID:          "engine-upstream-b12973-macos-x64",
+							Platform:    "darwin/amd64",
+							Variant:     "CPU",
+							AcquireMode: EngineAcquireDirect,
+							Artifacts: []EngineArtifact{
+								artifactFromCatalog("engine-upstream-b12973-macos-x64", "engine", "llama-server", "b12973"),
+							},
+						},
+						{
+							ID:          "engine-upstream-b12973-linux-x64",
+							Platform:    "linux/amd64",
+							Variant:     "CPU",
+							AcquireMode: EngineAcquireDirect,
+							Artifacts: []EngineArtifact{
+								artifactFromCatalog("engine-upstream-b12973-linux-x64", "engine", "llama-server", "b12973"),
+							},
+						},
+						{
+							ID:          "engine-upstream-b12973-linux-cuda-x64",
+							Platform:    "linux/amd64",
+							Variant:     "CUDA 12.8",
+							AcquireMode: EngineAcquireDirect,
+							Artifacts: []EngineArtifact{
+								artifactFromCatalog("engine-upstream-b12973-linux-cuda-x64", "engine", "llama-server (CUDA 12.8)", "b12973"),
+								artifactFromCatalog("runtime-linux-cuda-cudart", "runtime", "CUDA 12.8 (cudart)", "12.8.90"),
+								artifactFromCatalog("runtime-linux-cuda-cublas", "runtime", "CUDA 12.8 (cuBLAS)", "12.8.5.5"),
+							},
+							Note: l10n.TR("core.engine_catalog.note.llama_linux_cuda"),
+						},
+						{
+							ID:          "engine-upstream-b12973-linux-arm64",
+							Platform:    "linux/arm64",
+							Variant:     "CPU",
+							AcquireMode: EngineAcquireManualArchive,
+							Artifacts: []EngineArtifact{
+								artifactFromCatalog("engine-upstream-b12973-linux-arm64", "engine", "llama-server", "b12973"),
+							},
+							Note: l10n.TR("core.engine_catalog.note.download_extract_register"),
+						},
+						{
+							ID:          "engine-upstream-b12973-win-x64",
+							Platform:    "windows/amd64",
+							Variant:     "CPU",
+							AcquireMode: EngineAcquireDirect,
+							Artifacts: []EngineArtifact{
+								artifactFromCatalog("engine-upstream-b12973-win-x64", "engine", "llama-server", "b12973"),
+							},
+						},
+						{
+							ID:          "llama-upstream-b12973-win-cuda-x64",
+							Platform:    "windows/amd64",
+							Variant:     "CUDA 12.4",
+							AcquireMode: EngineAcquireExternalPage,
+							Artifacts: []EngineArtifact{
+								{Role: "release_page", Label: l10n.TRf("core.engine_catalog.artifact.release_page", "version", "b12973"), Version: "b12973", URL: b12973URL},
+							},
+							Note: l10n.TR("core.engine_catalog.note.gpu_archive_register"),
+						},
+					},
+				},
+				{
 					ID:           "llama-cpp-upstream-v1.0.0",
 					Version:      "v1.0.0",
 					Revision:     "v1.0.0",
 					Distribution: "ggml-org",
 					Channel:      ReleaseStable,
-					Recommended:  true,
+					Recommended:  false,
 					ReleaseURL:   v100URL,
 					Builds: []EnginePlatformBuild{
 						{

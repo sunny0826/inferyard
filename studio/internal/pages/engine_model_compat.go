@@ -12,6 +12,15 @@ func compatibleBenchmarkEngine(model core.ModelAsset, eng core.EngineAsset) bool
 		return model.Format != "directory" && model.Format != "strata_pack" && model.Format != "ninfer" &&
 			(eng.Family == "" || eng.Family == "llama-cpp") && !core.IsNonPrismLlamaEngine(eng)
 	}
+	if core.IsQwen4GGUF(model) {
+		if model.Format == "directory" || model.Format == "strata_pack" || model.Format == "ninfer" {
+			return false
+		}
+		if eng == (core.EngineAsset{}) {
+			return true
+		}
+		return core.SupportsQwen4LlamaEngine(eng)
+	}
 	if eng.Kind != "local_installation" && eng.Family == "" {
 		return model.Format != "directory" && model.Format != "strata_pack" && model.Format != "ninfer"
 	}

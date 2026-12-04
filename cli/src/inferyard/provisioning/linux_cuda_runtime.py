@@ -26,6 +26,11 @@ PRISM_LINUX_CUDA_12_8_URL = (
     "prism-b12232-f702476/llama-prism-b12232-f702476-bin-linux-cuda-12.8-x64.tar.gz"
 )
 PRISM_LINUX_CUDA_12_8_BYTES = 227998718
+UPSTREAM_B12973_LINUX_CUDA_12_8_URL = (
+    "https://github.com/ggml-org/llama.cpp/releases/download/"
+    "b12973/llama-b12973-bin-ubuntu-cuda-12.8-x64.tar.gz"
+)
+UPSTREAM_B12973_LINUX_CUDA_12_8_BYTES = 229761544
 LINUX_CUDA_12_8_CUDART_URL = (
     "https://files.pythonhosted.org/packages/0d/9b/"
     "a997b638fcd068ad6e4d53b8551a7d30fe8b404d6f1804abf1df69838932/"
@@ -48,9 +53,13 @@ LINUX_CUDA_12_8_CUBLAS_BYTES = 594346061
 
 _KNOWN_ARCHIVE_BYTES: dict[str, int] = {
     PRISM_LINUX_CUDA_12_8_URL: PRISM_LINUX_CUDA_12_8_BYTES,
+    UPSTREAM_B12973_LINUX_CUDA_12_8_URL: UPSTREAM_B12973_LINUX_CUDA_12_8_BYTES,
     LINUX_CUDA_12_8_CUDART_URL: LINUX_CUDA_12_8_CUDART_BYTES,
     LINUX_CUDA_12_8_CUBLAS_URL: LINUX_CUDA_12_8_CUBLAS_BYTES,
 }
+_LINUX_CUDA_12_8_ENGINE_URLS = frozenset(
+    {PRISM_LINUX_CUDA_12_8_URL, UPSTREAM_B12973_LINUX_CUDA_12_8_URL}
+)
 
 
 def known_archive_bytes(url: str) -> int | None:
@@ -79,7 +88,7 @@ def _as_optional_list(value) -> list[str]:
 
 
 def default_linux_cuda_runtime_specs(engine_url: str) -> list[RuntimeArchiveSpec]:
-    if engine_url != PRISM_LINUX_CUDA_12_8_URL:
+    if engine_url not in _LINUX_CUDA_12_8_ENGINE_URLS:
         return []
     return [
         RuntimeArchiveSpec(

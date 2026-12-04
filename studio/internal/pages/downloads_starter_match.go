@@ -70,6 +70,7 @@ func (s *viewState) isStarterEngineInstalled(opt starterOption) bool {
 	modelHay := strings.ToLower(opt.ModelID + " " + opt.ModelTitle)
 	requiresPrism := strings.Contains(modelHay, "ptq1_0") || strings.Contains(modelHay, "pq2_0") ||
 		strings.Contains(modelHay, "ptq1") || strings.Contains(modelHay, "pq2")
+	requiresQwen4 := strings.Contains(modelHay, "qwen4")
 	for _, eng := range s.registry.Engines {
 		isLlama := eng.Family == "llama-cpp" || (eng.Family == "" && strings.Contains(strings.ToLower(eng.Name), "llama"))
 		if !isLlama {
@@ -80,6 +81,10 @@ func (s *viewState) isStarterEngineInstalled(opt starterOption) bool {
 		}
 		check, checked := s.checks.Engines[eng.Name]
 		if checked && check.State == core.EngineCheckIneligible {
+			continue
+		}
+		if requiresQwen4 && !core.SupportsQwen4LlamaEngine(eng) &&
+			!(checked && check.State == core.EngineCheckEligible && core.SupportsQwen4LlamaVersion(check.Release, check.Version)) {
 			continue
 		}
 		if wantBackend == "" || wantBackend == "cpu" {
@@ -243,8 +248,39 @@ func (s *viewState) startStarterManagedVenvOption(opt starterOption, navigateToD
 	}
 }
 
-func starterLlamaCppEngineURL(hostPlatform, backend string) string {
+func starterOptionRequiresQwen4(opt starterOption) bool {
+	return strings.Contains(strings.ToLower(opt.ModelID+" "+opt.ModelTitle), "qwen4")
+}
+
+func starterLlamaCppEngineURL(hostPlatform, backend string, requiresQwen4 bool) string {
 	var id string
+	if requiresQwen4 {
+		switch hostPlatform {
+		case "windows/amd64":
+			if backend != "cuda" {
+				id = "engine-upstream-b12973-win-x64"
+			}
+		case "linux/amd64":
+			if backend == "cuda" {
+				id = "engine-upstream-b12973-linux-cuda-x64"
+			} else {
+				id = "engine-upstream-b12973-linux-x64"
+			}
+		case "darwin/arm64":
+			id = "engine-upstream-b12973-macos-arm64"
+		case "darwin/amd64":
+			id = "engine-upstream-b12973-macos-x64"
+		default:
+			return ""
+		}
+		if id == "" {
+			return ""
+		}
+		if entry, ok := core.CatalogEntryByID(id); ok && entry.Downloadable() {
+			return entry.URL
+		}
+		return ""
+	}
 	switch hostPlatform {
 	case "windows/amd64":
 		if backend == "cuda" {
@@ -303,7 +339,7 @@ func starterDirectEngineURL(rec core.StarterRecommendation, hostPlatform string,
 		}
 		return ""
 	}
-	return starterLlamaCppEngineURL(hostPlatform, opt.Backend)
+	return starterLlamaCppEngineURL(hostPlatform, opt.Backend, starterOptionRequiresQwen4(opt))
 }
 
 func starterDirectDrawerTarget(reg *core.EngineCatalogRegistry, hostPlatform string, opt starterOption) (string, string, string) {
@@ -323,6 +359,25 @@ func starterDirectDrawerTarget(reg *core.EngineCatalogRegistry, hostPlatform str
 		return famID, "", ""
 	}
 	wantBackend := strings.ToLower(strings.TrimSpace(opt.Backend))
+	if famID == "llama-cpp" && starterOptionRequiresQwen4(opt) {
+		for _, rel := range releases {
+			if rel.ID != "llama-cpp-upstream-b12973" {
+				continue
+			}
+			builds := rel.BuildsForPlatform(hostPlatform)
+			if wantBackend != "" {
+				for _, b := range builds {
+					if strings.Contains(strings.ToLower(b.Variant), wantBackend) {
+						return famID, rel.ID, b.ID
+					}
+				}
+			}
+			if len(builds) > 0 {
+				return famID, rel.ID, builds[0].ID
+			}
+			return famID, rel.ID, ""
+		}
+	}
 	if wantBackend != "" {
 		for _, rel := range releases {
 			for _, b := range rel.BuildsForPlatform(hostPlatform) {
