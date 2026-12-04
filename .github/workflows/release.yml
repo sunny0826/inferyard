@@ -159,7 +159,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-15
+          - os: [self-hosted, macOS, ARM64]
             target: darwin-arm64
           - os: windows-2025
             target: windows-amd64
@@ -171,6 +171,7 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@v5.2.4
       - name: Cache Go modules and build cache
+        if: matrix.target != 'darwin-arm64'
         uses: actions/cache@v6
         with:
           path: |
