@@ -364,6 +364,7 @@ func TestContinueSweepRejectsActiveSweepBeforeCancellingLeftoverRuns(t *testing.
 	f := newFakeSweepTarget()
 	f.tasks["leftover-task-1"] = &RunTask{TaskId: "leftover-task-1", State: "running"}
 	rec := sweepRunnerRecord("resumed-while-busy", 1000)
+	rec.NodeID = "node-remote-1"
 	rec.State = SweepStateInterrupted
 	rec.Items[0].Status = SweepItemRunning
 	rec.Items[0].TaskID = "leftover-task-1"

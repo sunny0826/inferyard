@@ -3,7 +3,7 @@
 import asyncio
 import os
 
-from inferyard.errors import EvidenceError
+from inferyard.errors import EvidenceError, PreflightError
 from inferyard.contracts.redaction import Redactor
 from inferyard.evidence.storage import sha256_file
 from inferyard.extensions.complete_trial_control import execute_complete, read_trial_plan
@@ -13,6 +13,7 @@ from inferyard.platforms.identity import static_preflight
 from inferyard.provenance import tool_source_hash
 from inferyard.registry import adapter_factory
 from inferyard.runtime.lock import HostLock
+from inferyard.runtime.service_observation import clean_observed, native
 from inferyard.runtime.trial_runner import TrialDependencies
 
 
@@ -104,12 +105,26 @@ async def live_complete(plan, loaded, out, *, source_identity=None):
                 guard.close()
             if not store.sealed:
                 adapter = adapter_type(config["endpoint"]["url"], secret=secret)
+                drained = False
                 try:
-                    if hasattr(adapter, "wait_ready"):
+                    if native(adapter):
                         await adapter.discover(config)
-                        drained = await adapter.wait_ready(5)
+                        ready = await adapter.wait_ready(5)
                     else:
-                        drained = await adapter.wait_idle(5)
+                        ready = await adapter.wait_idle(5)
+                    if ready:
+                        old_state = lock.state
+                        if old_state and old_state.get("dirty"):
+                            if (
+                                old_state.get("server_pid"),
+                                old_state.get("process_start_ticks"),
+                            ) != (
+                                config["endpoint"].get("server_pid"),
+                                config["endpoint"].get("process_start_ticks"),
+                            ):
+                                raise PreflightError("dirty_service_requires_bound_recovery")
+                        clean_observed(lock, adapter, store)
+                        drained = True
                 except Exception:
                     drained = False
                 finally:
@@ -127,6 +142,4 @@ async def live_complete(plan, loaded, out, *, source_identity=None):
                     },
                 )
                 store.seal()
-                if drained:
-                    lock.clean()
             store.close()

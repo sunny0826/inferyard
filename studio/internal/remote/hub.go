@@ -43,6 +43,14 @@ type hub struct {
 	certHostsKey string
 	serverCert   tls.Certificate
 	discoveryMu  sync.Mutex
+	handshakeTTL time.Duration
+}
+
+func (h *hub) handshakeTimeout() time.Duration {
+	if h.handshakeTTL > 0 {
+		return h.handshakeTTL
+	}
+	return 15 * time.Second
 }
 
 func (h *hub) currentServerCertificate() (*tls.Certificate, error) {
@@ -298,9 +306,10 @@ func (h *hub) handleConnection(conn net.Conn) {
 		return
 	}
 	defer h.untrackPendingConn(tlsConn)
-	handshakeCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	timeout := h.handshakeTimeout()
+	handshakeCtx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	_ = tlsConn.SetDeadline(time.Now().Add(15 * time.Second))
+	_ = tlsConn.SetDeadline(time.Now().Add(timeout))
 	if err := tlsConn.HandshakeContext(handshakeCtx); err != nil {
 		_ = tlsConn.Close()
 		return

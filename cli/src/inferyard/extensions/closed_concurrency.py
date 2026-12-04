@@ -196,10 +196,29 @@ async def run_closed(spec, adapter, emit, *, stop=None, clock=time.monotonic_ns)
 
     tasks = [asyncio.create_task(worker(i)) for i in range(spec["concurrency"])]
     try:
-        _, pending = await asyncio.wait(tasks, timeout=spec["max_wall_seconds"])
+        done, pending = await asyncio.wait(
+            tasks,
+            timeout=spec["max_wall_seconds"],
+            return_when=asyncio.FIRST_EXCEPTION,
+        )
+        first_exc = next(
+            (t.exception() for t in done if not t.cancelled() and t.exception() is not None),
+            None,
+        )
         if pending:
             stop.set()
             await asyncio.gather(*pending, return_exceptions=True)
+        if first_exc is None:
+            first_exc = next(
+                (
+                    t.exception()
+                    for t in tasks
+                    if t.done() and not t.cancelled() and t.exception() is not None
+                ),
+                None,
+            )
+        if first_exc is not None:
+            raise first_exc
     finally:
         for task in tasks:
             if not task.done():

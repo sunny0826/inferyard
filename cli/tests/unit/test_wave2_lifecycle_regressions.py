@@ -185,3 +185,167 @@ def test_node_agent_handshake_flushes_hello_and_pending_events_before_publishing
     frames = [json.loads(chunk.decode("utf-8")) for chunk in written[1:]]
     assert [f["event"] for f in frames] == [protocol.EVENT_HELLO, "job.progress", "job.progress"]
     assert [f["data"]["seq"] for f in frames[1:]] == [1, 2]
+
+
+def test_closed_concurrency_emit_error_stops_siblings_and_propagates():
+    started_cases: list[str] = []
+    wait_idle_calls = 0
+
+    class SlowAdapter:
+        async def slots(self):
+            return [
+                {"id": 0, "is_processing": False},
+                {"id": 1, "is_processing": False},
+            ]
+
+        async def infer(self, case_id, slot):
+            started_cases.append(case_id)
+            await asyncio.sleep(5.0)
+            return {
+                "state": "completed",
+                "protocol_complete": True,
+                "quality_pass": True,
+                "error": None,
+            }
+
+        async def wait_idle(self, slot, timeout):
+            nonlocal wait_idle_calls
+            wait_idle_calls += 1
+            return True
+
+    def failing_emit(kind, row):
+        if kind == "request_started" and row["slot_id"] == 0:
+            raise OSError("disk full")
+
+    spec = {
+        "schema_version": 3,
+        "definition": "closed_concurrency.v1",
+        "concurrency": 2,
+        "server_slots": 2,
+        "case_ids": ["c1", "c2", "c3", "c4"],
+        "timeout_seconds": 5.0,
+        "drain_timeout_seconds": 1.0,
+        "max_wall_seconds": 5.0,
+        "latency_limit_ms": 1000.0,
+        "require_quality": False,
+        "max_dispatch_delay_ns": 1_000_000_000,
+        "max_client_cpu_fraction": 0.5,
+    }
+    with pytest.raises(OSError, match="disk full"):
+        asyncio.run(run_closed(spec, SlowAdapter(), failing_emit))
+    # Sibling slot must be signalled to stop promptly without pulling remaining cases.
+    assert len(started_cases) <= 1
+    assert wait_idle_calls == len(started_cases)
+
+
+@pytest.mark.parametrize(
+    ("family", "want_dirty", "want_drain"),
+    [
+        ("vllm", True, False),
+        ("llama-cpp", False, True),
+    ],
+)
+def test_live_complete_cleanup_reuses_clean_observed_rules(
+    monkeypatch, tmp_path: Path, family: str, want_dirty: bool, want_drain: bool
+):
+    from types import SimpleNamespace
+
+    from inferyard.extensions import complete_control_workflow as ccw
+
+    class FakeLock:
+        def __init__(self):
+            self.state = {"dirty": False}
+            self.local_service = None
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def write(self, state):
+            self.state = dict(state)
+
+        def clean(self):
+            self.state = {"dirty": False}
+
+    class FakeGuard:
+        def __init__(self, *_args, **_kwargs):
+            self.process = SimpleNamespace(exitcode=0, is_alive=lambda: False)
+            self.unsafe = SimpleNamespace(is_set=lambda: False)
+
+        def start(self):
+            return self
+
+        def stopped(self):
+            return False
+
+        def close(self):
+            pass
+
+        def evidence(self):
+            return {"ok": True}
+
+    class FakeLocalAdapter:
+        observation_mode = "native"
+        local_profile = True
+
+        def __init__(self, _url, *, secret=None):
+            self.capability_evidence = None
+            self.queue_ready = False
+            self.native_uncertain = False
+            self.last_state = None
+
+        async def discover(self, _config):
+            self.capability_evidence = {"family": family}
+            return self.capability_evidence
+
+        async def wait_ready(self, _seconds=5):
+            self.queue_ready = True
+            return True
+
+        async def close(self):
+            pass
+
+    fake_lock = FakeLock()
+
+    async def failing_execute(_spec, _trial_plan, _loaded, _store, lock, _guard, **_kwargs):
+        lock.write(
+            {
+                "dirty": True,
+                "dirty_token": "tok-1",
+                "run_id": "run-1",
+                "server_pid": 4321,
+                "process_start_ticks": 99,
+            }
+        )
+        raise RuntimeError("child trial aborted mid-prefill")
+
+    monkeypatch.setattr(ccw, "HostLock", lambda: fake_lock)
+    monkeypatch.setattr(ccw, "IndependentGuard", FakeGuard)
+    monkeypatch.setattr(ccw, "static_preflight", lambda _cfg: ({"host": "test"}, {}))
+    monkeypatch.setattr(ccw, "read_trial_plan", lambda *_args: {"trial": "plan"})
+    monkeypatch.setattr(ccw, "adapter_factory", lambda _name: FakeLocalAdapter)
+    monkeypatch.setattr(ccw, "execute_complete", failing_execute)
+
+    config_dict = {
+        "endpoint": {
+            "url": "http://127.0.0.1:8080",
+            "server_pid": 4321,
+            "process_start_ticks": 99,
+        },
+        "engine": {"adapter": "local-engine", "family": family},
+    }
+    loaded = SimpleNamespace(
+        config=SimpleNamespace(to_dict=lambda: config_dict),
+        bundle=SimpleNamespace(to_dict=lambda: {"bundle_id": "b1"}),
+    )
+    out = tmp_path / f"ext-{family}"
+    with pytest.raises(RuntimeError, match="child trial aborted mid-prefill"):
+        asyncio.run(ccw.live_complete({"spec": {}}, loaded, out, source_identity="src-sha"))
+
+    stop_files = list(out.glob("*/stop.json"))
+    assert len(stop_files) == 1
+    stop_doc = json.loads(stop_files[0].read_text(encoding="utf-8"))
+    assert stop_doc["drain_confirmed"] is want_drain
+    assert bool(fake_lock.state.get("dirty")) is want_dirty
