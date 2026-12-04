@@ -62,6 +62,8 @@ type Service struct {
 	reportMu               sync.Mutex
 	presetsMu              sync.Mutex
 	exclusivityMu          sync.Mutex
+	connProbeMu            sync.Mutex
+	connProbes             map[string]cachedConnProbe
 	settings               UserSettings
 	keepServicesOnShutdown *bool
 	exitNotices            []ServiceExitNotice
@@ -102,7 +104,10 @@ type Service struct {
 	probeMu           sync.Mutex
 	probeExecMu       sync.Mutex
 	serveProbeExecMu  sync.Mutex
+	probeCacheDiskMu  sync.Mutex
 	progressExecMu    sync.Mutex
+	workerPool        *inferyard.WorkerPool
+	probeCachePath    string
 	probeGen          uint64
 	probePath         string
 	probeVersion      string
@@ -144,13 +149,17 @@ func New(ctx context.Context, o Options) (*Service, error) {
 		}
 		o.SettingsPath = filepath.Join(d, "InferYard Studio", "settings.json")
 	}
+	var workerPool *inferyard.WorkerPool
+	var probeCachePath string
 	if o.Execute == nil {
+		workerPool = inferyard.NewWorkerPool()
+		probeCachePath = filepath.Join(filepath.Dir(o.SettingsPath), "cli-probe-cache.json")
 		o.Execute = func(ctx context.Context, path string, args ...string) (inferyard.Execution, error) {
-			return (inferyard.Client{Path: path}).Exec(ctx, args...)
+			return workerPool.Exec(ctx, path, args...)
 		}
 		if o.ExecStream == nil {
 			o.ExecStream = func(ctx context.Context, onLine func(string), path string, args ...string) (inferyard.Execution, error) {
-				return (inferyard.Client{Path: path}).ExecStream(ctx, onLine, args...)
+				return workerPool.ExecStream(ctx, onLine, path, args...)
 			}
 		}
 	}
@@ -167,7 +176,7 @@ func New(ctx context.Context, o Options) (*Service, error) {
 		}
 	}
 	serviceCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	s := &Service{ctx: serviceCtx, cancel: cancel, shutdownDone: make(chan struct{}), queueDone: make(chan struct{}), settingsPath: o.SettingsPath, exec: o.Execute, execStream: o.ExecStream, Bus: NewEventBus(), wake: make(chan struct{}, 1), hostStatePath: o.HostStatePath, engineTimeout: o.EngineStartTimeout, services: map[string]*engineEntry{}, orphanedServices: map[string]*orphanEngine{}, reservedPorts: map[int]bool{}, preparingServices: map[string]preparingService{}, checks: map[string]engineCheckEntry{}, checkInflight: map[string]bool{}, checkSupported: true, checkSem: make(chan struct{}, 2), checkRetry: time.Minute}
+	s := &Service{ctx: serviceCtx, cancel: cancel, shutdownDone: make(chan struct{}), queueDone: make(chan struct{}), settingsPath: o.SettingsPath, exec: o.Execute, execStream: o.ExecStream, workerPool: workerPool, probeCachePath: probeCachePath, Bus: NewEventBus(), wake: make(chan struct{}, 1), hostStatePath: o.HostStatePath, engineTimeout: o.EngineStartTimeout, services: map[string]*engineEntry{}, orphanedServices: map[string]*orphanEngine{}, reservedPorts: map[int]bool{}, preparingServices: map[string]preparingService{}, checks: map[string]engineCheckEntry{}, checkInflight: map[string]bool{}, checkSupported: true, checkSem: make(chan struct{}, 2), checkRetry: time.Minute}
 	s.updater = newUpdateManager(s, o.Update)
 	s.engineUpdater = newEngineUpdateManager(s, o.EngineUpdate)
 	raw, err := os.ReadFile(o.SettingsPath)
@@ -177,6 +186,9 @@ func New(ctx context.Context, o Options) (*Service, error) {
 			log.Print("settings: invalid JSON or field types; using defaults")
 		}
 	} else if !os.IsNotExist(err) {
+		if workerPool != nil {
+			workerPool.Close()
+		}
 		return nil, err
 	}
 	s.paths = o.Paths
@@ -188,9 +200,13 @@ func New(ctx context.Context, o Options) (*Service, error) {
 	nodes, err := newNodeManager(s, o.RemoteHub)
 	if err != nil {
 		cancel()
+		if workerPool != nil {
+			workerPool.Close()
+		}
 		return nil, err
 	}
 	s.nodes = nodes
+	s.loadPersistedProbeCache()
 	s.detectEngineOwner()
 	s.history = RunHistoryResponse{ScannedAt: now(), Batches: []BatchSummary{}, StandaloneRuns: []RunSummary{}}
 	go s.runQueue()

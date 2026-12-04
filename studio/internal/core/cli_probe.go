@@ -163,12 +163,14 @@ func (s *Service) probeCLI(path string) InferyardProbe {
 	p, _ = filepath.Abs(p)
 	st, statErr := os.Stat(p)
 	if cached, ok := s.cachedProbe(p, st, statErr); ok {
+		s.prewarmCLI(p)
 		return cached
 	}
 	s.probeExecMu.Lock()
 	defer s.probeExecMu.Unlock()
 	st, statErr = os.Stat(p)
 	if cached, ok := s.cachedProbe(p, st, statErr); ok {
+		s.prewarmCLI(p)
 		return cached
 	}
 	s.probeMu.Lock()
@@ -195,6 +197,7 @@ func (s *Service) probeCLI(path string) InferyardProbe {
 	}
 	result := InferyardProbe{Path: &p, Version: &v, Source: source, Status: "ok"}
 	s.rememberProbe(gen, p, st, statErr, result)
+	s.prewarmCLI(p)
 	return result
 }
 
@@ -215,8 +218,8 @@ func (s *Service) rememberProbe(gen uint64, p string, st os.FileInfo, statErr er
 		return
 	}
 	s.probeMu.Lock()
-	defer s.probeMu.Unlock()
 	if s.probeGen != gen {
+		s.probeMu.Unlock()
 		return
 	}
 	s.probePath = p
@@ -225,6 +228,8 @@ func (s *Service) rememberProbe(gen uint64, p string, st os.FileInfo, statErr er
 	s.probeModTime = st.ModTime().UnixNano()
 	s.probeCheckedAt = time.Now()
 	s.probeResult = copyProbe(result)
+	s.probeMu.Unlock()
+	s.savePersistedProbeCache()
 }
 
 func (s *Service) CLIGeneration() uint64 {
@@ -276,6 +281,10 @@ func (s *Service) clearProbeCache() {
 	s.serveProbeChecked = time.Time{}
 	s.serveSupported = false
 	s.probeMu.Unlock()
+	s.removePersistedProbeCache()
+	if s.workerPool != nil {
+		s.workerPool.Reset()
+	}
 	s.resetEngineChecks()
 }
 

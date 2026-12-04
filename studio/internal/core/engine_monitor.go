@@ -21,12 +21,21 @@ func (s *Service) monitorEngine(e *engineEntry, endpoint string) {
 	probeInFlight := false
 	startedAt := time.Now()
 	deadline := startedAt.Add(s.engineStartTimeout())
-	probeInterval := 40 * time.Millisecond
+	probeInterval := 5 * time.Millisecond
 	ticker := time.NewTicker(probeInterval)
 	defer ticker.Stop()
 	treeTicker := time.NewTicker(500 * time.Millisecond)
 	defer treeTicker.Stop()
 	var lastMemSample time.Time
+	s.mu.Lock()
+	if e.state.State == "starting" {
+		probeInFlight = true
+		initLocal, initFamily := e.state.Local, e.family
+		go func() {
+			probeCh <- checkEngineHealthContext(probeCtx, health, endpoint, initLocal, initFamily)
+		}()
+	}
+	s.mu.Unlock()
 	finish := func(state string, err *ApiError, keepOwner bool) {
 		treeErr := s.finishEngineTree(e)
 		s.mu.Lock()

@@ -2,13 +2,9 @@ package core
 
 import (
 	"context"
-	"inferyard/studio/internal/evidence"
-	"inferyard/studio/internal/inferyard"
 	"net/url"
-	"os"
 	"path/filepath"
 	"strconv"
-	"time"
 )
 
 type runEntry struct {
@@ -80,6 +76,7 @@ func (s *Service) StartRuns(req StartRunsRequest) ([]RunTask, *ApiError) {
 	s.signal()
 	return out, nil
 }
+
 func (s *Service) Resume(req ResumeRunRequest) (RunTask, *ApiError) {
 	s.settingsMu.Lock()
 	defer s.settingsMu.Unlock()
@@ -101,25 +98,9 @@ func (s *Service) Resume(req ResumeRunRequest) (RunTask, *ApiError) {
 	if e != nil {
 		return RunTask{}, Err("invalid_request")
 	}
-	h, err := s.History()
+	found, err := s.inspectRunForResume(u, path)
 	if err != nil {
 		return RunTask{}, err
-	}
-	var found *RunSummary
-	for _, b := range h.Batches {
-		for _, r := range b.Runs {
-			if r.Path == path {
-				found = ptr(r)
-			}
-		}
-	}
-	for _, r := range h.StandaloneRuns {
-		if r.Path == path {
-			found = ptr(r)
-		}
-	}
-	if found == nil {
-		return RunTask{}, Err("not_found")
 	}
 	if !found.Resumable {
 		return RunTask{}, Conflict("not_resumable")
@@ -153,12 +134,14 @@ func (s *Service) Resume(req ResumeRunRequest) (RunTask, *ApiError) {
 	s.signal()
 	return clone(t.Task), nil
 }
+
 func (s *Service) signal() {
 	select {
 	case s.wake <- struct{}{}:
 	default:
 	}
 }
+
 func (s *Service) state(t *runEntry) {
 	if t.Task.ContextSpeed != nil {
 		if err := saveSpeedTask(t.recordRoot, t.Task); err != nil {
@@ -167,6 +150,7 @@ func (s *Service) state(t *runEntry) {
 	}
 	_ = s.Bus.Publish("run.state", map[string]any{"task": t.Task})
 }
+
 func (s *Service) RunTasks() []RunTask {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -176,6 +160,7 @@ func (s *Service) RunTasks() []RunTask {
 	}
 	return out
 }
+
 func (s *Service) RunDetail(id string) (RunTaskDetail, *ApiError) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -186,6 +171,7 @@ func (s *Service) RunDetail(id string) (RunTaskDetail, *ApiError) {
 	}
 	return RunTaskDetail{}, Err("not_found")
 }
+
 func (s *Service) CancelRun(id string) (RunTask, *ApiError) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -211,6 +197,7 @@ func (s *Service) CancelRun(id string) (RunTask, *ApiError) {
 	}
 	return RunTask{}, Err("not_found")
 }
+
 func (s *Service) runQueue() {
 	defer close(s.queueDone)
 	for {
@@ -245,184 +232,11 @@ func (s *Service) runQueue() {
 		}
 	}
 }
+
 func (s *Service) executeRun(t *runEntry) {
 	if t.Task.ContextSpeed != nil {
 		s.executeContextSpeed(t)
 		return
 	}
-	ctx, cancel := context.WithCancel(s.ctx)
-	defer cancel()
-	s.mu.Lock()
-	t.cancel = cancel
-	if t.Task.State == "cancelling" {
-		cancel()
-	}
-	s.mu.Unlock()
-	if t.local != nil {
-		defer s.cleanupCancelledCandidate(ctx, t)
-		if failure := s.prepareCandidateRun(ctx, t); failure != nil {
-			s.finishCandidatePreparation(t, ctx, failure)
-			return
-		}
-	}
-	before := map[string]bool{}
-	for _, r := range evidence.Index(t.root).Runs {
-		before[r.Path] = true
-	}
-	type result struct {
-		out inferyard.Execution
-		err error
-	}
-	done := make(chan result, 1)
-	execArgs := s.executionArgsWithRecovery(t)
-	exclusivity := s.startRunExclusivity(ctx, t)
-	s.mu.Lock()
-	t.commandActive = true
-	s.mu.Unlock()
-	go func() { out, e := s.exec(ctx, t.binary, execArgs...); done <- result{out, e} }()
-	ticker := time.NewTicker(ProgressInterval)
-	defer ticker.Stop()
-	var a *aggregate
-	var ec, mc evidence.Cursor
-	var tailErr error
-	lastProgress := time.Time{}
-	lastResources := time.Time{}
-	resourcePending := []ResourceSample{}
-	var pending bool
-	poll := func() {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		if t.Task.RunPath == nil {
-			for _, r := range evidence.Index(t.root).Runs {
-				if !before[r.Path] {
-					t.Task.RunPath = ptr(r.Path)
-					t.Task.RunId = ptr(r.ID)
-					if t.Task.State != "cancelling" {
-						t.Task.State = "running"
-					}
-					a = newAggregate(r.Inputs)
-					s.state(t)
-					break
-				}
-			}
-		}
-		if a == nil {
-			return
-		}
-		path := *t.Task.RunPath
-		rows, c, e := evidence.Tail(filepath.Join(path, "events.jsonl"), ec)
-		if e != nil && !os.IsNotExist(e) {
-			tailErr = e
-			cancel()
-			return
-		}
-		ec = c
-		if len(rows) > 0 {
-			a.events(rows)
-			pending = true
-		}
-		rows, c, e = evidence.Tail(filepath.Join(path, "memory.jsonl"), mc)
-		if e != nil && !os.IsNotExist(e) {
-			tailErr = e
-			cancel()
-			return
-		}
-		mc = c
-		prevPhase := str(a.Progress.Phase)
-		points := a.resources(rows)
-		if str(a.Progress.Phase) != prevPhase {
-			pending = true
-		}
-		t.Progress = cloneRunProgress(&a.Progress)
-		if pending && time.Since(lastProgress) >= ProgressInterval {
-			s.Bus.Publish("run.progress", map[string]any{"task_id": t.Task.TaskId, "run_id": t.Task.RunId, "progress": a.Progress})
-			pending = false
-			lastProgress = time.Now()
-		}
-		if len(points) > 0 {
-			t.Resources = appendResources(t.Resources, points)
-			resourcePending = appendResources(resourcePending, points)
-		}
-		if len(resourcePending) > 0 && time.Since(lastResources) >= time.Second {
-			s.Bus.Publish("run.resources", map[string]any{"task_id": t.Task.TaskId, "points": resourcePending})
-			resourcePending = nil
-			lastResources = time.Now()
-		}
-	}
-	var resultValue result
-loop:
-	for {
-		select {
-		case <-ticker.C:
-			poll()
-			exclusivity.poll(ctx, t)
-		case resultValue = <-done:
-			poll()
-			break loop
-		}
-	}
-	if pending {
-		wait := ProgressInterval - time.Since(lastProgress)
-		if wait > 0 {
-			timer := time.NewTimer(wait)
-			select {
-			case <-timer.C:
-			case <-s.ctx.Done():
-				timer.Stop()
-			}
-		}
-		poll()
-	}
-	exclusivity.finish(t)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if len(resourcePending) > 0 {
-		s.Bus.Publish("run.resources", map[string]any{"task_id": t.Task.TaskId, "points": resourcePending})
-	}
-	out, err := resultValue.out, resultValue.err
-	t.commandActive = false
-	t.Task.FinishedAt = ptr(now())
-	r, parseErr := inferyard.Parse(out.Stdout)
-	limits := r.Limitations
-	if limits == nil {
-		limits = []string{}
-	}
-	t.Task.Exit = &RunExit{ExitCode: int64(out.ExitCode), CliStatus: text(r.Status), Completeness: text(r.Completeness), Limitations: limits}
-	if a != nil {
-		t.Task.Exit.StopReason = a.stop
-	}
-	if t.Task.Exit.StopReason == nil {
-		details := document(r.Details)
-		t.Task.Exit.StopReason = text(details["stop_reason"])
-		if t.Task.Exit.StopReason == nil {
-			t.Task.Exit.StopReason = text(details["last_stop_reason"])
-		}
-	}
-	if out.ExitCode == inferyard.ExitIncomplete {
-		t.Task.Exit.Completeness = ptr("incomplete")
-	}
-	switch {
-	case tailErr != nil:
-		t.Task.State = "failed"
-		t.Task.Error = Err("internal_error")
-	case out.ExitCode == inferyard.ExitCancelled || ctx.Err() != nil:
-		t.Task.State = "cancelled"
-		if ctx.Err() != nil {
-			t.Task.Exit.ExitCode = inferyard.ExitCancelled
-		}
-	case err != nil:
-		t.Task.State = "failed"
-		t.Task.Error = Err("internal_error")
-	case out.ExitCode == inferyard.ExitComplete || out.ExitCode == inferyard.ExitIncomplete:
-		if parseErr != nil {
-			t.Task.State = "failed"
-			t.Task.Error = Err("internal_error")
-		} else {
-			t.Task.State = "done"
-		}
-	default:
-		t.Task.State = "failed"
-		t.Task.Error = exitError(out, nil)
-	}
-	s.state(t)
+	s.executeStandardRun(t)
 }

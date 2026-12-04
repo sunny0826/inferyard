@@ -134,24 +134,36 @@ func (s *Service) dropPreparedSweep(claim *sweepClaim, rec *SweepRecord, state s
 
 // prepareSweep tolerates a stale first snapshot, refuses before stopping anything when no combo fits, then replans post-stop.
 func (s *Service) prepareSweep(ctx context.Context, claim *sweepClaim, rec *SweepRecord, prep sweepPrep, stopRunning bool, confirmedStop []string) (SweepRecord, *ApiError) {
-	if _, _, apiErr := prep.plan(); apiErr != nil && apiErr.Code != "sweep_nothing_to_run" && apiErr.Code != "sweep_too_large" {
-		return SweepRecord{}, apiErr
+	_, _, firstPlanErr := prep.plan()
+	if firstPlanErr != nil && firstPlanErr.Code != "sweep_nothing_to_run" && firstPlanErr.Code != "sweep_too_large" {
+		return SweepRecord{}, firstPlanErr
 	}
 	hwCtx, cancel := context.WithTimeout(ctx, 2*sweepHardwareTimeout)
 	defer cancel()
-	if _, apiErr := s.captureSweepHardwareOn(hwCtx, rec.NodeID, prep.engines, time.Now()); apiErr != nil {
+	var firstHW SweepHardware
+	var apiErr *ApiError
+	if firstPlanErr == nil {
+		firstHW, apiErr = s.captureSweepHardwareRecentOn(hwCtx, rec.NodeID, prep.engines)
+	} else {
+		firstHW, apiErr = s.captureSweepHardwareOn(hwCtx, rec.NodeID, prep.engines, time.Now())
+	}
+	if apiErr != nil {
 		return SweepRecord{}, apiErr
 	}
 	if _, _, apiErr := prep.plan(); apiErr != nil {
 		return SweepRecord{}, apiErr
 	}
 	stoppedAt := time.Now()
-	if apiErr := s.clearNodeForSweepOn(ctx, rec.NodeID, claim.id, stopRunning, confirmedStop); apiErr != nil {
+	stoppedAny, apiErr := s.clearNodeForSweepChangedOn(ctx, rec.NodeID, claim.id, stopRunning, confirmedStop)
+	if apiErr != nil {
 		return SweepRecord{}, apiErr
 	}
-	var apiErr *ApiError
-	if rec.Hardware, apiErr = s.captureSweepHardwareOn(hwCtx, rec.NodeID, prep.engines, stoppedAt); apiErr != nil {
-		return SweepRecord{}, apiErr
+	if stoppedAny {
+		if rec.Hardware, apiErr = s.captureSweepHardwareOn(hwCtx, rec.NodeID, prep.engines, stoppedAt); apiErr != nil {
+			return SweepRecord{}, apiErr
+		}
+	} else {
+		rec.Hardware = firstHW
 	}
 	if rec.Family, rec.Items, apiErr = prep.plan(); apiErr != nil {
 		return SweepRecord{}, apiErr

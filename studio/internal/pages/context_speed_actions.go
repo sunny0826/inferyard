@@ -119,6 +119,25 @@ func (s *viewState) syncSpeedTasks(tasks []core.RunTask) {
 	w.history = append(w.history, remoteHistory...)
 }
 
+func (s *viewState) syncLiveSpeedCurrent(tasks []core.RunTask) {
+	if s == nil || s.speed == nil || s.speed.current == nil || s.speed.current.nodeID != "" {
+		return
+	}
+	for _, task := range tasks {
+		if task.ContextSpeed != nil && task.TaskId == s.speed.current.id {
+			prevResult := s.speed.current.result
+			prevSamples := s.speed.current.samples
+			prevSummary := s.speed.current.summary
+			next := speedFromTask(task)
+			if prevResult != nil && next.result == nil {
+				next.result, next.samples, next.summary = prevResult, prevSamples, prevSummary
+			}
+			s.speed.current = next
+			return
+		}
+	}
+}
+
 func applySpeedResult(task *speedTask, result inferyard.ContextSpeedResult) {
 	task.result = &result
 	task.model = result.Metadata.Model.DisplayName

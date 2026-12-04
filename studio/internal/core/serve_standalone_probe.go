@@ -30,6 +30,7 @@ func (s *Service) clearServeSupport() {
 	s.serveProbeChecked = time.Time{}
 	s.serveSupported = false
 	s.probeMu.Unlock()
+	s.savePersistedProbeCache()
 }
 
 func (s *Service) cachedServeSupportLocked(cliPath string, st os.FileInfo) (bool, bool) {
@@ -112,6 +113,7 @@ func (s *Service) checkServeSupported(ctx context.Context, cliPath string) bool 
 	out, err := s.exec(probeCtx, cliPath, "--schema", "serve_plan")
 	supported := err == nil && out.ExitCode == 0 && inferyard.SupportsServePlanSchema(out.Stdout)
 	if probeCtx.Err() == nil && statErr == nil {
+		saved := false
 		s.probeMu.Lock()
 		if s.probeGen == gen {
 			s.serveProbePath = cliPath
@@ -120,8 +122,12 @@ func (s *Service) checkServeSupported(ctx context.Context, cliPath string) bool 
 			s.serveProbeModTime = st.ModTime().UnixNano()
 			s.serveProbeChecked = time.Now()
 			s.serveSupported = supported
+			saved = supported
 		}
 		s.probeMu.Unlock()
+		if saved {
+			s.savePersistedProbeCache()
+		}
 	}
 	return supported
 }
@@ -146,6 +152,7 @@ func (s *Service) resolveServeCLI(ctx context.Context, u UserSettings) (string, 
 			s.serveProbeModTime == st.ModTime().UnixNano()
 		s.probeMu.Unlock()
 		if fingerprintOK {
+			s.prewarmCLI(absPath)
 			return absPath, nil
 		}
 	}

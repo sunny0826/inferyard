@@ -89,6 +89,14 @@ func (t localSweepTarget) StartService(ctx context.Context, sweepID string, req 
 }
 
 func (t localSweepTarget) WaitReady(ctx context.Context, serviceID string) (EngineState, *ApiError) {
+	var wake <-chan struct{}
+	if t.s != nil && t.s.Bus != nil {
+		var unsub func()
+		wake, unsub, _ = t.s.Bus.Subscribe()
+		defer unsub()
+	}
+	ticker := time.NewTicker(200 * time.Millisecond)
+	defer ticker.Stop()
 	for {
 		st, ok := t.s.ManagedService(serviceID)
 		switch {
@@ -105,7 +113,8 @@ func (t localSweepTarget) WaitReady(ctx context.Context, serviceID string) (Engi
 		select {
 		case <-ctx.Done():
 			return st, Err("cancelled")
-		case <-time.After(200 * time.Millisecond):
+		case <-wake:
+		case <-ticker.C:
 		}
 	}
 }

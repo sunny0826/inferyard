@@ -332,11 +332,19 @@ func (s *Service) prepareCandidateRun(ctx context.Context, t *runEntry) (failure
 			return failure
 		}
 		ownedStarted = true
-		for state.State == "starting" || state.State == "stopping" {
-			if !waitCandidateTick(ctx) {
-				return Err("cancelled")
+		if state.State == "starting" || state.State == "stopping" {
+			var wake <-chan struct{}
+			var unsub func()
+			if s.Bus != nil {
+				wake, unsub, _ = s.Bus.Subscribe()
+				defer unsub()
 			}
-			state = s.Engine()
+			for state.State == "starting" || state.State == "stopping" {
+				if !waitEngineEventOrTick(ctx, wake, 100*time.Millisecond) {
+					return Err("cancelled")
+				}
+				state = s.Engine()
+			}
 		}
 		if state.State != "running" {
 			if state.Error != nil {
@@ -404,12 +412,14 @@ func (s *Service) finishCandidatePreparation(t *runEntry, ctx context.Context, f
 	s.state(t)
 }
 
-func waitCandidateTick(ctx context.Context) bool {
-	timer := time.NewTimer(100 * time.Millisecond)
+func waitEngineEventOrTick(ctx context.Context, wake <-chan struct{}, fallback time.Duration) bool {
+	timer := time.NewTimer(fallback)
 	defer timer.Stop()
 	select {
 	case <-ctx.Done():
 		return false
+	case <-wake:
+		return true
 	case <-timer.C:
 		return true
 	}

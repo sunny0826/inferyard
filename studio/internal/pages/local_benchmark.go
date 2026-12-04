@@ -3,6 +3,7 @@ package pages
 import (
 	"context"
 	"inferyard/studio/internal/core"
+	"time"
 )
 
 type startChainResult struct {
@@ -95,6 +96,12 @@ func runLocalBenchmarkFlow(ctx context.Context, backend benchmarkBackend, result
 		for i, name := range names {
 			order[name] = i
 		}
+		var wake <-chan struct{}
+		if svc, ok := backend.(*core.Service); ok && svc != nil && svc.Bus != nil {
+			var unsub func()
+			wake, unsub, _ = svc.Bus.Subscribe()
+			defer unsub()
+		}
 		for {
 			tasks := backend.RunTasks()
 			remaining := len(bindings.localTasks)
@@ -129,7 +136,7 @@ func runLocalBenchmarkFlow(ctx context.Context, backend benchmarkBackend, result
 				}
 				break
 			}
-			if !taskWait(ctx) {
+			if !waitRunEventOrTick(ctx, wake) {
 				return core.Err("cancelled")
 			}
 		}
@@ -143,6 +150,22 @@ func runLocalBenchmarkFlow(ctx context.Context, backend benchmarkBackend, result
 		paths = append(paths, path)
 	}
 	return finishBenchmarkReport(ctx, backend, result.workspace, result.reportsRoot, names, paths, announce, report)
+}
+
+func waitRunEventOrTick(ctx context.Context, wake <-chan struct{}) bool {
+	if wake == nil {
+		return taskWait(ctx)
+	}
+	timer := time.NewTimer(100 * time.Millisecond)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-wake:
+		return true
+	case <-timer.C:
+		return true
+	}
 }
 
 func causeRank(e *core.ApiError) int {

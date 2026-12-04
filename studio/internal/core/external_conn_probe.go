@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -83,13 +84,6 @@ func probePortUsingRunner(ctx context.Context, port int, excludePIDs []int, runn
 	exclude := make(map[int]bool, len(excludePIDs)+4)
 	selfPID := os.Getpid()
 	exclude[selfPID] = true
-	if descendantPIDsFunc != nil {
-		for _, pid := range descendantPIDsFunc(selfPID) {
-			if pid > 0 {
-				exclude[pid] = true
-			}
-		}
-	}
 	for _, pid := range excludePIDs {
 		if pid > 0 {
 			exclude[pid] = true
@@ -97,6 +91,14 @@ func probePortUsingRunner(ctx context.Context, port int, excludePIDs []int, runn
 	}
 
 	clients := parseLsofEstablished(stdout, exclude)
+	if len(clients) > 0 && descendantPIDsFunc != nil && lsofHasUnexcludedPID(stdout, exclude) {
+		for _, pid := range descendantPIDsFunc(selfPID) {
+			if pid > 0 {
+				exclude[pid] = true
+			}
+		}
+		clients = parseLsofEstablished(stdout, exclude)
+	}
 	if len(clients) > 0 {
 		return ExternalConnProbe{
 			Status:  ExclusivityExternal,
@@ -108,8 +110,24 @@ func probePortUsingRunner(ctx context.Context, port int, excludePIDs []int, runn
 	return ExternalConnProbe{Status: ExclusivityExclusive, Port: port}
 }
 
+var lookupLsofOnce = sync.OnceValues(func() (string, error) {
+	return exec.LookPath("lsof")
+})
+
+func lsofHasUnexcludedPID(output []byte, exclude map[int]bool) bool {
+	for _, rawLine := range strings.Split(string(output), "\n") {
+		line := strings.TrimRight(rawLine, "\r")
+		if len(line) >= 2 && line[0] == 'p' {
+			if pid, err := strconv.Atoi(strings.TrimSpace(line[1:])); err == nil && pid > 0 && !exclude[pid] {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func runLsofEstablished(ctx context.Context, port int) ([]byte, []byte, int, error) {
-	lsofPath, err := exec.LookPath("lsof")
+	lsofPath, err := lookupLsofOnce()
 	if err != nil {
 		return nil, nil, -1, err
 	}
@@ -283,7 +301,9 @@ func (s *Service) ProbeServiceConnections(ctx context.Context, serviceID string)
 	if port <= 0 {
 		return ExternalConnProbe{Status: ExclusivityUnknown}
 	}
-	return ProbePortExternalConnections(ctx, port, exclude)
+	res := ProbePortExternalConnections(ctx, port, exclude)
+	s.rememberConnProbe(port, exclude, res)
+	return res
 }
 
 // ProbeEndpointConnections probes external TCP connections on an endpoint URL's port.
@@ -299,7 +319,9 @@ func (s *Service) ProbeEndpointConnections(ctx context.Context, endpoint string,
 			exclude = append(exclude, pid)
 		}
 	}
-	return ProbePortExternalConnections(ctx, port, exclude)
+	res := ProbePortExternalConnections(ctx, port, exclude)
+	s.rememberConnProbe(port, exclude, res)
+	return res
 }
 
 func (s *Service) managedPIDsOnPort(port int) []int {

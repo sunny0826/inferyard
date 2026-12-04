@@ -99,27 +99,49 @@ func (c Client) run(ctx context.Context, onStderrLine func(string), args ...stri
 	cmd := exec.Command(path, args...)
 	cmd.Dir = c.Dir
 	prepareProcess(cmd)
-	if extraPaths := PrependedPaths(ctx); len(extraPaths) > 0 {
-		cmd.Env = MergePrependedPath(os.Environ(), extraPaths)
+	onEvent := EventHandlerFrom(ctx)
+	extraPaths := PrependedPaths(ctx)
+	if len(extraPaths) > 0 || onEvent != nil {
+		env := os.Environ()
+		if len(extraPaths) > 0 {
+			env = MergePrependedPath(env, extraPaths)
+		}
+		if onEvent != nil {
+			env = setEnvKey(env, StderrEventsEnv, "1")
+		}
+		cmd.Env = env
 	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	var pw *io.PipeWriter
 	var scanDone chan struct{}
-	if onStderrLine != nil {
+	if onStderrLine != nil || onEvent != nil {
 		var pr *io.PipeReader
 		pr, pw = io.Pipe()
 		cmd.Stderr = pw
 		scanDone = make(chan struct{})
 		go func() {
 			defer close(scanDone)
-			tee := io.TeeReader(pr, &stderr)
-			scanner := bufio.NewScanner(tee)
-			scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
-			for scanner.Scan() {
-				onStderrLine(scanner.Text())
+			reader := bufio.NewReaderSize(pr, 64*1024)
+			for {
+				line, readErr := reader.ReadBytes('\n')
+				if len(line) > 0 {
+					if isControl, ev, ok := parseStderrControlLine(line); isControl {
+						if ok && onEvent != nil {
+							onEvent(ev)
+						}
+					} else {
+						_, _ = stderr.Write(line)
+						if onStderrLine != nil {
+							onStderrLine(strings.TrimRight(string(line), "\r\n"))
+						}
+					}
+				}
+				if readErr != nil {
+					break
+				}
 			}
-			_, _ = io.Copy(io.Discard, tee)
+			_, _ = io.Copy(io.Discard, pr)
 			_ = pr.Close()
 		}()
 	} else {
@@ -143,14 +165,7 @@ func (c Client) run(ctx context.Context, onStderrLine func(string), args ...stri
 		default:
 			cancelErr = ctx.Err()
 			interruptProcess(cmd)
-			grace := c.GracePeriod
-			if requested, ok := ctx.Value(drainGraceKey{}).(time.Duration); ok && requested > grace {
-				grace = requested
-			}
-			if grace <= 0 {
-				grace = 2 * time.Second
-			}
-			timer := time.NewTimer(grace)
+			timer := time.NewTimer(effectiveDrainGrace(ctx, c.GracePeriod))
 			select {
 			case waitErr = <-done:
 			case <-timer.C:
@@ -164,7 +179,7 @@ func (c Client) run(ctx context.Context, onStderrLine func(string), args ...stri
 		_ = pw.Close()
 		<-scanDone
 	}
-	out.Stdout, out.Stderr = stdout.Bytes(), stderr.Bytes()
+	out.Stdout, out.Stderr = stdout.Bytes(), stripStderrControlBytes(stderr.Bytes())
 	out.ExitCode = cmd.ProcessState.ExitCode()
 	out.Status = MapExitCode(out.ExitCode)
 	if cancelErr != nil {

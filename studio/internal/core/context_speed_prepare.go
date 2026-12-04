@@ -188,26 +188,46 @@ func (s *Service) prepareContextSpeed(ctx context.Context, t *runEntry, req Star
 	var createDetails struct {
 		Description json.RawMessage `json:"description"`
 	}
-	var engine EngineState
+	var startup Startup
 	if json.Unmarshal(created.Details, &createDetails) == nil && len(createDetails.Description) > 0 {
 		desc, descErr := inferyard.ParseCandidateDescriptionDetails(createDetails.Description)
 		if descErr != nil {
 			return Err("cli_error")
 		}
-		engine, e = s.startFromStartup(startupFromDescription(desc), EngineOriginContextSpeed, candidate)
+		startup = startupFromDescription(desc)
 	} else {
-		engine, e = s.startCandidateEngine(candidate, EngineOriginContextSpeed)
+		startup, e = s.Startup(candidate)
+		if e != nil {
+			return e
+		}
 	}
+	if host, curPort, vErr := validateStartup(startup); vErr == nil && curPort > 0 {
+		s.mu.Lock()
+		occupied := s.occupiedPortsLocked()
+		s.mu.Unlock()
+		if freePort, pErr := ChooseFreePortExcluding(host, curPort, occupied); pErr == nil && freePort > 0 && freePort != curPort {
+			if rewritten, ok := rewriteStartupPort(startup, freePort); ok {
+				startup = rewritten
+			}
+		}
+	}
+	engine, e := s.startFromStartup(startup, EngineOriginContextSpeed, candidate)
 	if e != nil {
 		return e
 	}
-	for engine.State == "starting" {
-		select {
-		case <-ctx.Done():
-			return Err("cancelled")
-		case <-time.After(100 * time.Millisecond):
+	if engine.State == "starting" {
+		var wake <-chan struct{}
+		var unsub func()
+		if s.Bus != nil {
+			wake, unsub, _ = s.Bus.Subscribe()
+			defer unsub()
 		}
-		engine = s.Engine()
+		for engine.State == "starting" {
+			if !waitEngineEventOrTick(ctx, wake, 100*time.Millisecond) {
+				return Err("cancelled")
+			}
+			engine = s.Engine()
+		}
 	}
 	if engine.State != "running" {
 		if engine.Error != nil {

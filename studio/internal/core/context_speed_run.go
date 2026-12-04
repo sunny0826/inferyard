@@ -25,6 +25,8 @@ func (s *Service) executeContextSpeed(t *runEntry) {
 	s.state(t)
 	s.mu.Unlock()
 	exclusivity := s.startRunExclusivity(ctx, t)
+	inbox := newLiveEventInbox()
+	execCtx := inferyard.WithEventHandler(inferyard.WithDrainGrace(ctx, 10*time.Second), inbox.push)
 	type response struct {
 		out inferyard.Execution
 		err error
@@ -37,38 +39,66 @@ func (s *Service) executeContextSpeed(t *runEntry) {
 		}
 		eng := s.Engine()
 		execArgs := s.withDirtyRecoveryArgs(t.args, eng.Pid, eng.StartTicks)
-		out, err := s.exec(inferyard.WithDrainGrace(ctx, 10*time.Second), t.binary, execArgs...)
+		out, err := s.exec(execCtx, t.binary, execArgs...)
 		done <- response{out, err}
 	}()
-	ticker := time.NewTicker(ProgressInterval)
+	ticker := time.NewTicker(fallbackTailInterval)
 	defer ticker.Stop()
 	var completed response
 	var ownershipError bool
-waitLoop:
-	for {
-		select {
-		case completed = <-done:
-			break waitLoop
-		case <-ticker.C:
-			exclusivity.poll(ctx, t)
-			runs, e := evidence.ContextSpeedRuns(t.root, t.Task.ContextSpeed.Plan.SHA256, t.Task.ContextSpeed.Plan.TrialIDs)
-			if e != nil {
-				ownershipError = true
-				cancel()
+	var streamed bool
+	applyLiveSealed := func() {
+		for _, ev := range inbox.drain() {
+			if ev.Kind != inferyard.LiveEventBatchTrialSealed || ev.Completed <= 0 {
 				continue
 			}
-			count := 0
-			for _, r := range runs {
-				if r.State == evidence.Sealed {
-					count++
-				}
-			}
+			streamed = true
 			s.mu.Lock()
-			if t.Task.ContextSpeed.Completed != count {
-				t.Task.ContextSpeed.Completed = count
+			if ev.Completed > t.Task.ContextSpeed.Completed {
+				t.Task.ContextSpeed.Completed = ev.Completed
 				s.state(t)
 			}
 			s.mu.Unlock()
+		}
+	}
+	checkDiskRuns := func() {
+		if t.Task.ContextSpeed.Plan == nil {
+			return
+		}
+		runs, e := evidence.ContextSpeedRuns(t.root, t.Task.ContextSpeed.Plan.SHA256, t.Task.ContextSpeed.Plan.TrialIDs)
+		if e != nil {
+			ownershipError = true
+			cancel()
+			return
+		}
+		count := 0
+		for _, r := range runs {
+			if r.State == evidence.Sealed {
+				count++
+			}
+		}
+		s.mu.Lock()
+		if t.Task.ContextSpeed.Completed != count {
+			t.Task.ContextSpeed.Completed = count
+			s.state(t)
+		}
+		s.mu.Unlock()
+	}
+waitLoop:
+	for {
+		select {
+		case <-inbox.wake:
+			applyLiveSealed()
+		case completed = <-done:
+			applyLiveSealed()
+			checkDiskRuns()
+			break waitLoop
+		case <-ticker.C:
+			applyLiveSealed()
+			exclusivity.poll(ctx, t)
+			if !streamed {
+				checkDiskRuns()
+			}
 		}
 	}
 	out, err := completed.out, completed.err

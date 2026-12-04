@@ -36,6 +36,22 @@ func listenPortOnHost(host string, port int) (int, error) {
 	if host == "" || host == "127.0.0.1" || host == "localhost" {
 		return reservePortFunc(port)
 	}
+	if ip := net.ParseIP(host); ip != nil && ip.IsUnspecified() {
+		if port > 0 {
+			if _, err := reservePortFunc(port); err != nil {
+				return 0, err
+			}
+			return listenTCPPort(host, port)
+		}
+		allocated, err := listenTCPPort(host, 0)
+		if err != nil {
+			return 0, err
+		}
+		if _, err := reservePortFunc(allocated); err != nil {
+			return 0, err
+		}
+		return allocated, nil
+	}
 	return listenTCPPort(host, port)
 }
 

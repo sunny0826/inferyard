@@ -440,6 +440,14 @@ func (s *Service) captureSweepHardware(ctx context.Context, engineNames []string
 
 // awaitDeviceRefresh waits until no device check is running.
 func (s *Service) awaitDeviceRefresh(ctx context.Context) (DeviceResponse, *ApiError) {
+	var wake <-chan struct{}
+	if s.Bus != nil {
+		var unsub func()
+		wake, unsub, _ = s.Bus.Subscribe()
+		defer unsub()
+	}
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
 	for {
 		if ctx.Err() != nil {
 			return DeviceResponse{}, sweepContextError(ctx)
@@ -450,7 +458,8 @@ func (s *Service) awaitDeviceRefresh(ctx context.Context) (DeviceResponse, *ApiE
 		select {
 		case <-ctx.Done():
 			return DeviceResponse{}, sweepContextError(ctx)
-		case <-time.After(100 * time.Millisecond):
+		case <-wake:
+		case <-ticker.C:
 		}
 	}
 }

@@ -179,6 +179,14 @@ func checkEngineHealthContext(ctx context.Context, client *http.Client, endpoint
 
 func startingProbeInterval(elapsed time.Duration) time.Duration {
 	switch {
+	case elapsed < 30*time.Millisecond:
+		return 5 * time.Millisecond
+	case elapsed < 100*time.Millisecond:
+		return 10 * time.Millisecond
+	case elapsed < 300*time.Millisecond:
+		return 25 * time.Millisecond
+	case elapsed < time.Second:
+		return 50 * time.Millisecond
 	case elapsed < 5*time.Second:
 		return 150 * time.Millisecond
 	case elapsed < 15*time.Second:
