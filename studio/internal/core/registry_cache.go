@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"inferyard/studio/internal/l10n"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -305,4 +306,63 @@ func nameEntries(entries []registryEntry, engine bool) {
 func (s *Service) RegistryAndEvidence(summaries []ReportSummary, history RunHistoryResponse) (Registry, map[string]ModelEvidenceSummary) {
 	data := s.registry()
 	return s.buildRegistryFromData(data), s.modelBenchmarkEvidenceFromData(summaries, history, data)
+}
+
+func appendDownloadedModelEntries(outDir string, modelsRoot *string, models map[string]int, dest *[]registryEntry) {
+	if modelsRoot == nil {
+		return
+	}
+	if _, err := Resolve(*modelsRoot, outDir); err != nil {
+		return
+	}
+	entries, err := os.ReadDir(outDir)
+	if err != nil {
+		return
+	}
+	for _, file := range entries {
+		ext := strings.ToLower(filepath.Ext(file.Name()))
+		if ext != ".gguf" && ext != ".ninfer" {
+			continue
+		}
+		if ext == ".gguf" && isSecondaryGGUFShard(file.Name()) {
+			continue
+		}
+		path, err := Resolve(outDir, filepath.Join(outDir, file.Name()))
+		if err != nil {
+			continue
+		}
+		if _, found := models[path]; found {
+			continue
+		}
+		info, err := os.Stat(path)
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		size := info.Size()
+		if ext == ".gguf" {
+			if shards := expandSplitGGUFShardsLenient(path); len(shards) > 1 {
+				var total int64
+				for _, shard := range shards {
+					total += shard.size
+				}
+				size = total
+			}
+		}
+		models[path] = len(*dest)
+		*dest = append(*dest, registryEntry{
+			path:   path,
+			source: l10n.TR("core.registry.source.model_download"),
+			model:  ModelAsset{Name: filepath.Base(path), Format: strings.TrimPrefix(ext, "."), SizeBytes: ptr(size), Available: true},
+		})
+	}
+}
+
+func (s *Service) applyVerifiedEngineChecks(entries []registryEntry) {
+	s.checkMu.Lock()
+	defer s.checkMu.Unlock()
+	for i := range entries {
+		if entry, ok := s.checks[entries[i].path]; ok && entry.verified && entry.result.State == EngineCheckEligible {
+			entries[i].engine = EngineWithVerifiedVersion(entries[i].engine, entry.result)
+		}
+	}
 }

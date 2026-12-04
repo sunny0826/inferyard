@@ -94,8 +94,9 @@ func isSupportedCatalogEngineArchive(source string) bool {
 }
 
 const (
-	catalogEngineBase        = "https://github.com/PrismML-Eng/llama.cpp/releases/download/prism-b12232-f702476/"
-	catalogEngineWindowsBase = "https://github.com/PrismML-Eng/llama.cpp/releases/download/prism-b10743-adfffbe/"
+	catalogEngineBase               = "https://github.com/PrismML-Eng/llama.cpp/releases/download/prism-b12232-f702476/"
+	catalogEngineWindowsBase        = "https://github.com/PrismML-Eng/llama.cpp/releases/download/prism-b10743-adfffbe/"
+	catalogEngineUpstreamB12973Base = "https://github.com/ggml-org/llama.cpp/releases/download/b12973/"
 )
 
 func (e CatalogEntry) RunsOnCurrentPlatform() bool {

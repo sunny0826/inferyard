@@ -24,6 +24,16 @@ var polystrataLegacyModelKeys = []string{
 
 var splitGGUFPattern = regexp.MustCompile(`(?i)^(.+)-(\d{5})-of-(\d{5})(\.gguf)$`)
 
+func isSecondaryGGUFShard(name string) bool {
+	m := splitGGUFPattern.FindStringSubmatch(name)
+	if len(m) != 5 {
+		return false
+	}
+	idx, err1 := strconv.Atoi(m[2])
+	tot, err2 := strconv.Atoi(m[3])
+	return err1 == nil && err2 == nil && tot >= 2 && idx > 1 && idx <= tot
+}
+
 type assetFileSize struct {
 	path string
 	size int64

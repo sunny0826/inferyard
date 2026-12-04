@@ -93,7 +93,7 @@ func (s *viewState) localCandidateRequest(bundles []string, reused *core.EngineS
 
 func (s *viewState) compatibleModel(model core.ModelAsset) bool {
 	if eng, ok := s.findEngineAsset(s.engine); ok {
-		return compatibleBenchmarkEngine(model, eng)
+		return s.compatibleBenchmarkEngineForView(model, eng)
 	}
 	return compatibleBenchmarkEngine(model, core.EngineAsset{})
 }

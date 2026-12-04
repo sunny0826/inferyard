@@ -247,36 +247,7 @@ func (s *Service) registry() registryData {
 				data.engines = append(data.engines, entry)
 			}
 		} else if task.Kind == "model" {
-			modelsRoot := s.modelsRoot(u)
-			if modelsRoot == nil {
-				continue
-			}
-			if _, err := Resolve(*modelsRoot, task.OutDir); err != nil {
-				continue
-			}
-			entries, err := os.ReadDir(task.OutDir)
-			if err != nil {
-				continue
-			}
-			for _, file := range entries {
-				ext := strings.ToLower(filepath.Ext(file.Name()))
-				if ext != ".gguf" && ext != ".ninfer" {
-					continue
-				}
-				path, err := Resolve(task.OutDir, filepath.Join(task.OutDir, file.Name()))
-				if err != nil {
-					continue
-				}
-				if _, found := models[path]; found {
-					continue
-				}
-				info, err := os.Stat(path)
-				if err != nil || !info.Mode().IsRegular() {
-					continue
-				}
-				models[path] = len(data.models)
-				data.models = append(data.models, registryEntry{path: path, source: l10n.TR("core.registry.source.model_download"), model: ModelAsset{Name: filepath.Base(path), Format: strings.TrimPrefix(ext, "."), SizeBytes: ptr(info.Size()), Available: true}})
-			}
+			appendDownloadedModelEntries(task.OutDir, s.modelsRoot(u), models, &data.models)
 		}
 	}
 	installations := allKnownEngineInstallations(u, data.wsEngines)
@@ -300,6 +271,7 @@ func (s *Service) registry() registryData {
 	nameEntries(data.models, false)
 	nameEntries(data.engines, true)
 	applyManagedEngineMetadata(data.engines, data.wsEngines)
+	s.applyVerifiedEngineChecks(data.engines)
 	if len(data.engines) > 0 && !data.engines[0].downloaded.IsZero() {
 		data.engines[0].engine.LatestDownload = true
 	}

@@ -410,7 +410,7 @@ func (s *viewState) newSpeedTask(r *speedTask) {
 	model, modelOK := s.findModelAsset(r.selectionModel)
 	if r.selectionModel == "" || r.selectionEngine == "" ||
 		!engOK || !s.isBenchmarkEngineUsable(eng.Name) ||
-		!modelOK || !model.Available || !compatibleBenchmarkEngine(model, eng) {
+		!modelOK || !model.Available || !s.compatibleBenchmarkEngineForView(model, eng) {
 		s.failure = &core.ApiError{Code: "context_speed_assets_unavailable", Message: l10n.TR("speed.error.assets_unavailable")}
 		return
 	}

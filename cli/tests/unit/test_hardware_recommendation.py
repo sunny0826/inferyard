@@ -261,3 +261,21 @@ def test_device_output_human_formats_vllm_metal_and_benchmark_metrics():
     )
     win_text = format_result(win_res, "human")
     assert "推荐启动参数 -fa on -ctk q8_0 -ctv q8_0 --no-mmap" in win_text
+
+
+def test_starter_catalog_includes_benchmarked_qwen4_models_with_safe_args():
+    from inferyard.platforms.polystrata_sizing import load_starter_catalog
+
+    fallback = {m["id"]: m for m in load_starter_catalog()["fallback_models"]}
+    q4 = fallback["model-qwen4-35b-a3b-q4km"]
+    q6 = fallback["model-qwen4-35b-a3b-ud-q6kxl"]
+    assert q4["recommended_args"] == ["-fa", "on"]
+    assert q6["recommended_args"] == ["-fa", "on"]
+    assert "--no-mmap" not in q4["recommended_args"]
+    assert "-ctk" not in q4["recommended_args"]
+    assert q4["benchmark"]["passed"] == 103
+    assert q4["benchmark"]["speed_metric"] == "decode_tps"
+    assert q4["benchmark"]["speed_tps"] == 64.03
+    assert q6["benchmark"]["passed"] == 103
+    assert q6["benchmark"]["speed_tps"] == 53.27
+    assert q4["quality_rank"] > q6["quality_rank"]

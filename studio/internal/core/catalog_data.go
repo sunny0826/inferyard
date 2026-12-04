@@ -77,6 +77,58 @@ func catalogEngineEntries() []CatalogEntry {
 			Reason: l10n.TR("core.catalog.reason.cuda_runtime_prepare"),
 		},
 		{
+			ID: "engine-upstream-b12973-macos-arm64", Kind: CatalogEngine, Title: "llama-server · b12973",
+			Family: "llama-cpp", URL: catalogEngineUpstreamB12973Base + "llama-b12973-bin-macos-arm64.tar.gz",
+			Bytes: 17065928, SHA256: "532a020383a8f6a6431a5ea84bf8c65e5cfa8e6be6a89d1f6ef40d5a283b366e",
+			Revision: "b12973-59b716523", Platform: "darwin/arm64",
+		},
+		{
+			ID: "engine-upstream-b12973-macos-x64", Kind: CatalogEngine, Title: "llama-server · b12973",
+			Family: "llama-cpp", URL: catalogEngineUpstreamB12973Base + "llama-b12973-bin-macos-x64.tar.gz",
+			Bytes: 12778121, SHA256: "2a80b40f2e5aab0fea20d3bd06e9ab3cae88188d15dcc2d5957609b08b2365b3",
+			Revision: "b12973-59b716523", Platform: "darwin/amd64",
+			Reason: l10n.TR("core.catalog.reason.manual_engine_register"),
+		},
+		{
+			ID: "engine-upstream-b12973-linux-x64", Kind: CatalogEngine, Title: "llama-server · b12973",
+			Family: "llama-cpp", URL: catalogEngineUpstreamB12973Base + "llama-b12973-bin-ubuntu-x64.tar.gz",
+			Bytes: 23770836, SHA256: "ab43171d0d7abe93d89c5eb87f4e0979ed1f576a151e60ffda3562d6fd347b04",
+			Revision: "b12973-59b716523", Platform: "linux/amd64",
+		},
+		{
+			ID: "engine-upstream-b12973-linux-cuda-x64", Kind: CatalogEngine, Title: "llama-server · b12973 · CUDA 12.8",
+			Family: "llama-cpp", URL: catalogEngineUpstreamB12973Base + "llama-b12973-bin-ubuntu-cuda-12.8-x64.tar.gz",
+			Bytes: 229761544, SHA256: "82b3f9079add7d141315bb194bd8b2e875b8c00f1960f9e16227be2a38733f36",
+			RuntimeArchives: []CatalogRuntimeArchive{
+				{
+					URL:    "https://files.pythonhosted.org/packages/0d/9b/a997b638fcd068ad6e4d53b8551a7d30fe8b404d6f1804abf1df69838932/nvidia_cuda_runtime_cu12-12.8.90-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+					Bytes:  954765,
+					SHA256: "adade8dcbd0edf427b7204d480d6066d33902cab2a4707dcfc48a2d0fd44ab90",
+				},
+				{
+					URL:    "https://files.pythonhosted.org/packages/8f/b0/343560086301700f0009f8155413771e775e6e2af5bb8d73e2b895c08159/nvidia_cublas_cu12-12.8.5.5-py3-none-manylinux_2_27_x86_64.whl",
+					Bytes:  594346061,
+					SHA256: "9dfc0b26e565683cb15b7e273a0757ea4237948291036710a41e42207eba3e0b",
+				},
+			},
+			Revision: "b12973-59b716523", Platform: "linux/amd64",
+			Note: l10n.TR("core.catalog.engine.linux_cuda.note"),
+		},
+		{
+			ID: "engine-upstream-b12973-linux-arm64", Kind: CatalogEngine, Title: "llama-server · b12973",
+			Family: "llama-cpp", URL: catalogEngineUpstreamB12973Base + "llama-b12973-bin-ubuntu-arm64.tar.gz",
+			Bytes: 19311484, SHA256: "465f5a667489d0f5505cafe40157e19b85d41cc1850cf3cac4d8e5189933d265",
+			Revision: "b12973-59b716523", Platform: "linux/arm64",
+			Reason: l10n.TR("core.catalog.reason.linux_manual_engine"),
+		},
+		{
+			ID: "engine-upstream-b12973-win-x64", Kind: CatalogEngine, Title: "llama-server · b12973",
+			Family: "llama-cpp", URL: catalogEngineUpstreamB12973Base + "llama-b12973-bin-win-cpu-x64.zip",
+			Bytes: 25598826, SHA256: "617e10f8d9ad0029660fa2507c330e2141f98fb29c8712af6f4e4af7a2b3785f",
+			Revision: "b12973-59b716523", Platform: "windows/amd64",
+			Reason: l10n.TR("core.catalog.reason.manual_engine_register"),
+		},
+		{
 			ID: "runtime-linux-cuda-cudart", Kind: CatalogEngine, Title: l10n.TR("core.catalog.runtime.linux_cuda_cudart.title"),
 			Family: "llama-cpp", URL: "https://files.pythonhosted.org/packages/0d/9b/a997b638fcd068ad6e4d53b8551a7d30fe8b404d6f1804abf1df69838932/nvidia_cuda_runtime_cu12-12.8.90-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
 			Bytes: 954765, SHA256: "adade8dcbd0edf427b7204d480d6066d33902cab2a4707dcfc48a2d0fd44ab90",
