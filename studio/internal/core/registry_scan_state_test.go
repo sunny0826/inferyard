@@ -109,3 +109,111 @@ func TestRegistryDownloadBackfillSkipsSecondarySplitGGUFShards(t *testing.T) {
 		t.Fatalf("backfill-only shard size = %v, want 12", reg.Models[0].SizeBytes)
 	}
 }
+
+func TestSweepPlannersUseVerifiedEngineCheckVersionForQwen4(t *testing.T) {
+	s := testService(t, func(context.Context, string, ...string) (inferyard.Execution, error) {
+		return inferyard.Execution{}, nil
+	})
+	ws := t.TempDir()
+	engDir := filepath.Join(ws, "engines", "custom")
+	modelDir := filepath.Join(ws, "models", "qwen4")
+	if err := os.MkdirAll(engDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(modelDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	engBin := filepath.Join(engDir, "llama-server")
+	if err := os.WriteFile(engBin, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	modelPath := filepath.Join(modelDir, "Qwen4-35B-A3B-Q4_K_M.gguf")
+	if err := os.WriteFile(modelPath, []byte("gguf"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	canonBin, err := canonical(engBin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	canonModel, err := canonical(modelPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	size := int64(4)
+	arch := "qwen4exp"
+	s.registryRoots = func(string) []string { return []string{filepath.Join(ws, "engines")} }
+	s.mu.Lock()
+	s.settings.WorkspaceRoot = ptr(ws)
+	s.assets = AssetsState{
+		Parsed: &inferyard.AssetScan{
+			Models: []inferyard.ScannedModel{{
+				Path:         canonModel,
+				Format:       "gguf",
+				SizeBytes:    &size,
+				Architecture: &arch,
+				Available:    true,
+			}},
+		},
+	}
+	s.mu.Unlock()
+	s.checkMu.Lock()
+	s.checks[canonBin] = engineCheckEntry{
+		verified: true,
+		result:   EngineEligibility{State: EngineCheckEligible, Family: "llama-cpp", Release: "b12973-59b716523"},
+	}
+	s.checkMu.Unlock()
+
+	reg := s.Registry()
+	if len(reg.Engines) != 1 || len(reg.Models) != 1 {
+		t.Fatalf("unexpected registry: engines=%+v models=%+v", reg.Engines, reg.Models)
+	}
+	engName, modelName := reg.Engines[0].Name, reg.Models[0].Name
+
+	plan, apiErr := s.PlanSweepOn(LocalNodeID, SweepPlanRequest{
+		Base: StandaloneStartRequest{Model: modelName, Engine: engName, ContextSize: 8192},
+		Axes: []SweepAxis{{Field: RunParamThreads, Values: []string{"4"}}},
+	})
+	if apiErr != nil {
+		t.Fatalf("PlanSweepOn failed: %v", apiErr)
+	}
+	if len(plan.Items) != 1 || plan.Items[0].Status != SweepItemPending {
+		t.Fatalf("PlanSweepOn items = %+v, want 1 pending item", plan.Items)
+	}
+
+	comboReq := SweepComboRequest{
+		Engines:     []string{engName},
+		Models:      []string{modelName},
+		ContextSize: 8192,
+		PromoteK:    1,
+		Round2Axes:  []SweepFamilyAxes{{Family: "llama-cpp", Axes: []SweepAxis{{Field: RunParamThreads, Values: []string{"4"}}}}},
+	}
+	comboPlan, apiErr := s.PlanSweepCombosOn(LocalNodeID, comboReq)
+	if apiErr != nil {
+		t.Fatalf("PlanSweepCombosOn failed: %v", apiErr)
+	}
+	if len(comboPlan.Items) != 1 || comboPlan.Items[0].Status != SweepItemPending {
+		t.Fatalf("PlanSweepCombosOn items = %+v, want 1 pending item", comboPlan.Items)
+	}
+
+	// Negative control: verified older PrismML release must be excluded by both planners.
+	s.checkMu.Lock()
+	s.checks[canonBin] = engineCheckEntry{
+		verified: true,
+		result:   EngineEligibility{State: EngineCheckEligible, Family: "llama-cpp", Release: "prism-b12232-f702476"},
+	}
+	s.checkMu.Unlock()
+
+	plan, apiErr = s.PlanSweepOn(LocalNodeID, SweepPlanRequest{
+		Base: StandaloneStartRequest{Model: modelName, Engine: engName, ContextSize: 8192},
+		Axes: []SweepAxis{{Field: RunParamThreads, Values: []string{"4"}}},
+	})
+	if apiErr != nil {
+		t.Fatalf("PlanSweepOn (negative) failed: %v", apiErr)
+	}
+	if len(plan.Items) != 1 || plan.Items[0].Reason != SweepExcludeIncompatible {
+		t.Fatalf("PlanSweepOn (negative) items = %+v, want format_incompatible", plan.Items)
+	}
+	if _, apiErr := s.PlanSweepCombosOn(LocalNodeID, comboReq); apiErr == nil || apiErr.Code != "sweep_nothing_to_run" {
+		t.Fatalf("PlanSweepCombosOn (negative) err = %v, want sweep_nothing_to_run", apiErr)
+	}
+}
