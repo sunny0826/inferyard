@@ -63,7 +63,7 @@ type warmWorker struct {
 	stdin     io.WriteCloser
 	writeMu   sync.Mutex
 	lines     chan []byte
-	waitCh    chan error
+	doneCh    chan struct{}
 	closeOnce sync.Once
 }
 
@@ -87,10 +87,10 @@ func (w *warmWorker) closeGracefully() {
 		timer := time.NewTimer(workerCloseGrace)
 		defer timer.Stop()
 		select {
-		case <-w.waitCh:
+		case <-w.doneCh:
 		case <-timer.C:
 			killProcess(w.cmd)
-			<-w.waitCh
+			<-w.doneCh
 		}
 	})
 }
@@ -101,7 +101,7 @@ func (w *warmWorker) killAndWait() {
 		_ = w.stdin.Close()
 		w.writeMu.Unlock()
 		killProcess(w.cmd)
-		<-w.waitCh
+		<-w.doneCh
 	})
 }
 
@@ -153,9 +153,12 @@ func (p *WorkerPool) spawnWorker(ctx context.Context, key workerBinKey, gen uint
 		cmd:    cmd,
 		stdin:  stdinPipe,
 		lines:  make(chan []byte, 128),
-		waitCh: make(chan error, 1),
+		doneCh: make(chan struct{}),
 	}
-	go func() { w.waitCh <- cmd.Wait() }()
+	go func() {
+		defer close(w.doneCh)
+		_ = cmd.Wait()
+	}()
 	go func() {
 		defer close(w.lines)
 		reader := bufio.NewReaderSize(stdoutPipe, 64*1024)

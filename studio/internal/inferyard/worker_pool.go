@@ -209,7 +209,7 @@ func (p *WorkerPool) checkoutIdle(key workerBinKey) (*warmWorker, uint64, bool, 
 			continue
 		}
 		select {
-		case <-w.waitCh:
+		case <-w.doneCh:
 			stale = append(stale, w)
 			continue
 		default:
@@ -259,7 +259,7 @@ func (p *WorkerPool) returnIdle(w *warmWorker) {
 		return
 	}
 	select {
-	case <-w.waitCh:
+	case <-w.doneCh:
 		p.mu.Unlock()
 		w.closeGracefully()
 		return

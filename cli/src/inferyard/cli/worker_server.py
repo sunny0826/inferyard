@@ -52,14 +52,10 @@ def _warmup_runtime() -> None:
     if sys.platform == "darwin":
         try:
             from inferyard.platforms.device_macos import apple_gpu_snapshot
-            from inferyard.platforms.engine_fit_macos_listener import warm_listener_scan
-            from inferyard.platforms.power_macos import refresh_native
             from inferyard.platforms.sensors_macos import warm_sensors
 
             apple_gpu_snapshot(unified_memory=True)
             warm_sensors()
-            refresh_native()
-            warm_listener_scan()
         except Exception:
             pass
 
@@ -116,6 +112,12 @@ class _CancelTracker:
                 _thread.interrupt_main()
             elif req_id is not None:
                 self.cancelled_ids.add(req_id)
+
+    def cancel_active(self) -> None:
+        with self.lock:
+            if self.active_id is not None:
+                self.cancelled_ids.add(self.active_id)
+                _thread.interrupt_main()
 
     def begin(self, req_id: object) -> bool:
         with self.lock:
@@ -176,14 +178,7 @@ def _execute_one_request(
                 os.chdir(req_cwd)
             sys.stdout = stdout_buf
             sys.stderr = stderr_writer
-            from contextlib import nullcontext
-
-            busy_ctx = nullcontext()
-            if sys.platform == "darwin":
-                from inferyard.platforms.sensors_macos import foreground_busy
-
-                busy_ctx = foreground_busy()
-            with busy_ctx, live_event_sink(event_cb, worker_mode=True):
+            with live_event_sink(event_cb, worker_mode=True):
                 try:
                     exit_code = _inprocess_main(argv)
                 except SystemExit as exc:
@@ -245,10 +240,6 @@ def _execute_one_request(
                 "stderr": stderr_writer.getvalue(),
             }
         )
-    if sys.platform == "darwin":
-        from inferyard.platforms.sensors_macos import notify_idle_after_request
-
-        notify_idle_after_request()
 
 
 def _serve_stdio() -> int:
@@ -292,6 +283,7 @@ def _serve_stdio() -> int:
         except OSError:
             pass
         finally:
+            tracker.cancel_active()
             exec_queue.put(None)
 
     threading.Thread(target=_reader, name="inferyard-worker-stdin", daemon=True).start()
@@ -360,7 +352,6 @@ def _serve_daemon_socket(sock_path: Path, idle_timeout: float) -> int:
                 conn.settimeout(5.0)
                 write_lock = threading.Lock()
                 tracker = _CancelTracker()
-                exec_box: queue.Queue[dict | None] = queue.Queue()
 
                 def send_conn_frame(
                     frame: dict, _conn: socket.socket = conn, _lk: threading.Lock = write_lock
@@ -423,6 +414,8 @@ def _serve_daemon_socket(sock_path: Path, idle_timeout: float) -> int:
                                 rbuf += chk
                         except (OSError, ValueError):
                             pass
+                        finally:
+                            _tracker.cancel_active()
 
                     threading.Thread(
                         target=_cancel_reader, name="inferyard-daemon-cancel", daemon=True

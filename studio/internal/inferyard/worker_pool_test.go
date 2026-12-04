@@ -368,4 +368,37 @@ func TestWorkerPoolCancelIsolationAndHungKill(t *testing.T) {
 			t.Fatalf("expected hung worker discarded and fresh worker spawned (2 spawns), got %d", spawns)
 		}
 	})
+
+	t.Run("idle worker unexpected exit does not block checkout or close", func(t *testing.T) {
+		spawnLog := filepath.Join(t.TempDir(), "spawns-exit.log")
+		cli := writeHelperCLIWrapper(t, "exit-idle", spawnLog)
+		pool := NewWorkerPool()
+		defer pool.Close()
+
+		if out, err := pool.Exec(context.Background(), cli, "ping"); err != nil || out.ExitCode != 0 {
+			t.Fatalf("initial Exec failed: err=%v out=%+v", err, out)
+		}
+		pool.mu.Lock()
+		var idle *warmWorker
+		for _, w := range pool.idle {
+			if w != nil {
+				idle = w
+			}
+		}
+		pool.mu.Unlock()
+		if idle == nil || idle.cmd.Process == nil {
+			t.Fatal("expected cached idle worker")
+		}
+		_ = idle.cmd.Process.Kill()
+		<-idle.doneCh
+
+		// Checkout discards dead worker without closeGracefully hanging, and spawns fresh worker.
+		out2, err := pool.Exec(context.Background(), cli, "ping")
+		if err != nil || out2.ExitCode != 0 {
+			t.Fatalf("Exec after idle worker death failed: err=%v out=%+v", err, out2)
+		}
+		if spawns := countLinesInFile(spawnLog); spawns != 2 {
+			t.Fatalf("expected dead idle worker replaced (2 spawns), got %d", spawns)
+		}
+	})
 }

@@ -26,6 +26,7 @@ from inferyard.contracts.schema_names import SCHEMA_NAMES
 from inferyard.contracts.schemas import schemas_for
 from inferyard.platforms.identity import hash_file, process_start_ticks
 from inferyard.runtime.live_events import EVENT_STDERR_PREFIX, emit_live_event, live_event_sink
+from inferyard.runtime.lock import HostLock
 
 FIXTURE_CONFIG = Path(__file__).resolve().parents[1] / "fixtures" / "config" / "valid.toml"
 
@@ -34,7 +35,7 @@ INFERYARD_BIN = Path(sys.executable).parent / (
 )
 
 _MOCK_PRISM_SCRIPT = """import json, sys, time
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 port = int(sys.argv[sys.argv.index("--port") + 1])
 model_path = sys.argv[sys.argv.index("--model") + 1]
@@ -76,7 +77,7 @@ class H(BaseHTTPRequestHandler):
             self._reply({"choices": [{"index": 0, "message": {"content": "ok"}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 3, "completion_tokens": 1}})
     def log_message(self, *args):
         pass
-HTTPServer(("127.0.0.1", port), H).serve_forever()
+ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
 """
 
 
@@ -87,6 +88,20 @@ def _wait_for_file(path: Path, timeout: float = 3.0) -> None:
             return
         time.sleep(0.01)
     raise AssertionError(f"Timed out waiting for {path}")
+
+
+def _clean_mock_dirty_lock(mock_pid: int, timeout: float = 2.0) -> None:
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            with HostLock() as lock:
+                if lock.state and lock.state.get("server_pid") == mock_pid:
+                    lock.clean()
+                return
+        except Exception:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.02)
 
 
 def _spawn_bound_mock_service(work_dir: Path) -> tuple[subprocess.Popen, Path]:
@@ -357,6 +372,7 @@ def test_worker_stdio_exec_env_cwd_live_events_cancel_and_reuse(tmp_path: Path) 
         if worker.poll() is None:
             worker.kill()
             worker.wait(timeout=3)
+        _clean_mock_dirty_lock(srv.pid)
 
 
 @pytest.mark.skipif(os.name == "nt", reason="AF_UNIX local warm daemon test")
@@ -371,6 +387,12 @@ def test_local_warm_daemon_hit_cwd_env_and_sigint_cancel(tmp_path: Path) -> None
     }
     env.pop("INFERYARD_NO_DAEMON", None)
     srv, cfg_path = _spawn_bound_mock_service(tmp_path / "d_svc")
+    marker = tmp_path / "d_svc" / "in_apply_template"
+    run_env = {
+        **env,
+        "INFERYARD_TEST_SECRET": "daemon-secret-xyz",
+        "INFERYARD_STDERR_EVENTS": "1",
+    }
     try:
         # 1. First call spawns background warm daemon and succeeds via seamless fallback
         r1 = subprocess.run(
@@ -390,7 +412,7 @@ def test_local_warm_daemon_hit_cwd_env_and_sigint_cancel(tmp_path: Path) -> None
         else:
             pytest.fail("background warm daemon did not bind socket")
 
-        # 2. Second call hits warm daemon with caller cwd & env (`INFERYARD_TEST_SECRET`) + SIGINT -> 130
+        # 2. Second call hits warm daemon with caller cwd & env + SIGINT -> 130
         sub_cwd = tmp_path / "caller_cwd"
         sub_cwd.mkdir()
         r2 = subprocess.run(
@@ -404,25 +426,56 @@ def test_local_warm_daemon_hit_cwd_env_and_sigint_cancel(tmp_path: Path) -> None
         assert json.loads(r2.stdout)["status"] == "prepared"
         assert (sub_cwd / "rel_out" / "preparation.json").is_file()
 
-        thin = subprocess.Popen(
-            [str(INFERYARD_BIN), "run", "--config", str(cfg_path), "--diagnostic"],
-            env={
-                **env,
-                "INFERYARD_TEST_SECRET": "daemon-secret-xyz",
-                "INFERYARD_STDERR_EVENTS": "1",
-            },
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            bufsize=1,
-        )
-        assert thin.stderr is not None
-        while err_line := thin.stderr.readline():
-            if err_line.startswith(EVENT_STDERR_PREFIX) and '"run_created"' in err_line:
-                _wait_for_file(tmp_path / "d_svc" / "in_apply_template")
-                thin.send_signal(signal.SIGINT)
-                break
+        def _start_and_wait_in_flight() -> subprocess.Popen[str]:
+            marker.unlink(missing_ok=True)
+            proc = subprocess.Popen(
+                [str(INFERYARD_BIN), "run", "--config", str(cfg_path), "--diagnostic"],
+                env=run_env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                bufsize=1,
+            )
+            assert proc.stderr is not None
+            while err_line := proc.stderr.readline():
+                if err_line.startswith(EVENT_STDERR_PREFIX) and '"run_created"' in err_line:
+                    _wait_for_file(marker)
+                    return proc
+            raise AssertionError("run did not emit run_created")
+
+        thin = _start_and_wait_in_flight()
+        thin.send_signal(signal.SIGINT)
         assert thin.wait(timeout=5) == 130
+        _clean_mock_dirty_lock(srv.pid, timeout=1.0)
+
+        # 3. SIGTERM -> 143 and abrupt SIGKILL (socket EOF) both release HostLock immediately
+        thin_term = _start_and_wait_in_flight()
+        thin_term.send_signal(signal.SIGTERM)
+        assert thin_term.wait(timeout=5) == 128 + int(signal.SIGTERM)
+        _clean_mock_dirty_lock(srv.pid, timeout=1.0)
+
+        thin_kill = _start_and_wait_in_flight()
+        thin_kill.kill()
+        thin_kill.wait(timeout=5)
+        _clean_mock_dirty_lock(srv.pid, timeout=1.0)
+
+        # 4. Closed stdout pipe (BrokenPipeError on done) exits 0 without re-running locally
+        time.sleep(0.05)
+        r_fd, w_fd = os.pipe()
+        os.close(r_fd)
+        try:
+            epipe_proc = subprocess.run(
+                [str(INFERYARD_BIN), "init", "--out", str(tmp_path / "ws_epipe"), "--bundle", "zh-svg-pelican"],
+                env=env,
+                stdout=w_fd,
+                stderr=subprocess.PIPE,
+                text=True,
+                check=False,
+            )
+        finally:
+            os.close(w_fd)
+        assert epipe_proc.returncode == 0, epipe_proc.stderr
+        assert (tmp_path / "ws_epipe" / "preparation.json").is_file()
     finally:
         srv.terminate()
         srv.wait(timeout=5)
@@ -430,3 +483,4 @@ def test_local_warm_daemon_hit_cwd_env_and_sigint_cancel(tmp_path: Path) -> None
             p.unlink(missing_ok=True)
         time.sleep(0.05)
         shutil.rmtree(short_dir, ignore_errors=True)
+        _clean_mock_dirty_lock(srv.pid)

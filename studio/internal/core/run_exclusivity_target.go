@@ -2,77 +2,11 @@ package core
 
 import (
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
-	"sort"
 	"strings"
-	"time"
 )
-
-const recentConnProbeTTL = 2 * time.Second
-
-type cachedConnProbe struct {
-	probe ExternalConnProbe
-	at    time.Time
-}
-
-func connProbeCacheKey(port int, excludePIDs []int) string {
-	pids := uniquePositivePIDs(excludePIDs)
-	sort.Ints(pids)
-	var b strings.Builder
-	fmt.Fprintf(&b, "%d:", port)
-	for i, pid := range pids {
-		if i > 0 {
-			b.WriteByte(',')
-		}
-		fmt.Fprintf(&b, "%d", pid)
-	}
-	return b.String()
-}
-
-func (s *Service) rememberConnProbe(port int, excludePIDs []int, res ExternalConnProbe) {
-	if s == nil || port <= 0 || (res.Status != ExclusivityExclusive && res.Status != ExclusivityExternal) {
-		return
-	}
-	key := connProbeCacheKey(port, excludePIDs)
-	cp := ExternalConnProbe{
-		Status:  res.Status,
-		Clients: append([]string(nil), res.Clients...),
-		Count:   res.Count,
-		Port:    res.Port,
-	}
-	nowAt := time.Now()
-	s.connProbeMu.Lock()
-	if s.connProbes == nil {
-		s.connProbes = map[string]cachedConnProbe{}
-	}
-	if len(s.connProbes) >= 64 {
-		clear(s.connProbes)
-	}
-	s.connProbes[key] = cachedConnProbe{probe: cp, at: nowAt}
-	s.connProbeMu.Unlock()
-}
-
-func (s *Service) recentConnProbe(port int, excludePIDs []int, maxAge time.Duration) (ExternalConnProbe, time.Time, bool) {
-	if s == nil || port <= 0 || maxAge <= 0 {
-		return ExternalConnProbe{}, time.Time{}, false
-	}
-	key := connProbeCacheKey(port, excludePIDs)
-	s.connProbeMu.Lock()
-	entry, ok := s.connProbes[key]
-	s.connProbeMu.Unlock()
-	if !ok || time.Since(entry.at) > maxAge {
-		return ExternalConnProbe{}, time.Time{}, false
-	}
-	return ExternalConnProbe{
-		Status:  entry.probe.Status,
-		Clients: append([]string(nil), entry.probe.Clients...),
-		Count:   entry.probe.Count,
-		Port:    entry.probe.Port,
-	}, entry.at, true
-}
 
 func (s *Service) resolveRunProbeTarget(t *runEntry) (int, []int) {
 	var port int

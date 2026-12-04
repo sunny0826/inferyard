@@ -59,46 +59,14 @@ def native_policy(ac_online, low_power_mode, power_mode):
 
 
 _CF_CACHE: dict[int, tuple[object, object]] = {}
-_DEFAULT_CDLL_ID: int | None = None
-_RECENT_POWER: tuple[int, tuple[object, object]] | None = None
 
 
 def read_native():
-    """Read AC/battery and the active power profile once. Failure is (None, None)."""
-    import ctypes
-    import time
-
-    global _DEFAULT_CDLL_ID, _RECENT_POWER
-    if _DEFAULT_CDLL_ID is None:
-        _DEFAULT_CDLL_ID = id(ctypes.CDLL)
-    is_default = id(ctypes.CDLL) == _DEFAULT_CDLL_ID
-    if is_default and _RECENT_POWER is not None:
-        now = time.monotonic_ns()
-        if 0 <= now - _RECENT_POWER[0] <= 1_000_000_000:
-            ac, pol = _RECENT_POWER[1]
-            return ac, (dict(pol) if isinstance(pol, dict) else pol)
-    return refresh_native(is_default=is_default)
-
-
-def refresh_native(*, is_default: bool | None = None):
-    import ctypes
-    import time
-
-    global _DEFAULT_CDLL_ID, _RECENT_POWER
-    if is_default is None:
-        if _DEFAULT_CDLL_ID is None:
-            _DEFAULT_CDLL_ID = id(ctypes.CDLL)
-        is_default = id(ctypes.CDLL) == _DEFAULT_CDLL_ID
+    """Read AC/battery and the active power profile live via IOKit (~0.5ms)."""
     try:
-        res = _read_iokit()
+        return _read_iokit()
     except AttributeError, OSError, ValueError:
         return None, None
-    if is_default and res[0] is not None:
-        _RECENT_POWER = (
-            time.monotonic_ns(),
-            (res[0], dict(res[1]) if isinstance(res[1], dict) else res[1]),
-        )
-    return res
 
 
 def _cf():

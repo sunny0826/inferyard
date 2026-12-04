@@ -116,7 +116,7 @@ def validate_runtime_config(config: dict) -> None:
 
 _BUNDLE_DOC_CACHE: dict[tuple[int, int, int, int], tuple[str, Document]] = {}
 _BUNDLE_SHA_CACHE: dict[bytes, tuple[str, Document]] = {}
-_CONFIG_DOC_CACHE: dict[tuple[int, int, int, int], tuple[bytes, Document, str, str]] = {}
+_CONFIG_DOC_CACHE: dict[tuple[str, int, int, int, int], tuple[bytes, Document, str, str]] = {}
 
 
 def _normalize_parsed_config(incoming: dict, source: Path) -> dict:
@@ -174,7 +174,7 @@ def verify_rendered_config(path: str | Path, content: str, expected: dict) -> bo
         return False
     try:
         st = source.stat()
-        st_key = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
+        st_key = (str(source), st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
         config_doc = Document.parse("config", normalized)
         _CONFIG_DOC_CACHE.pop(st_key, None)
         _CONFIG_DOC_CACHE[st_key] = (
@@ -283,7 +283,7 @@ def load_config(path: str | Path) -> LoadedConfig:
     st_key = None
     try:
         st = source.stat()
-        st_key = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
+        st_key = (str(source), st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
     except OSError:
         pass
     if st_key is not None and (cached := _CONFIG_DOC_CACHE.get(st_key)) is not None:
@@ -306,7 +306,7 @@ def load_config(path: str | Path) -> LoadedConfig:
     if st_key is not None:
         try:
             after = source.stat()
-            if (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns) == st_key:
+            if (str(source), after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns) == st_key:
                 _CONFIG_DOC_CACHE.pop(st_key, None)
                 _CONFIG_DOC_CACHE[st_key] = (
                     raw,

@@ -212,9 +212,7 @@ def _host_vm_swap():
         page = ctypes.c_size_t()
         if page_call(host_port, ctypes.byref(page)) != 0 or page.value <= 0:
             return None, None, None, None
-        reclaimable = (
-            int(stats.free_count) + int(stats.inactive_count) + int(stats.speculative_count)
-        ) * int(page.value)
+        reclaimable = (int(stats.free_count) + int(stats.inactive_count)) * int(page.value)
         return int(page.value), int(stats.swapins), int(stats.swapouts), reclaimable
     finally:
         _release_host_port(libc, host_port)
@@ -231,7 +229,7 @@ def _release_host_port(libc, host_port):
 
 
 def vm_available_bytes() -> int | None:
-    """Estimate reclaimable memory (free + inactive + speculative) without spawning vm_stat."""
+    """Estimate reclaimable memory (free + inactive; Darwin free_count includes speculative)."""
     try:
         page_size, _, _, reclaimable = _host_vm_swap()
     except AttributeError, OSError, ValueError:

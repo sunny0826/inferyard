@@ -260,8 +260,6 @@ type runExclusivityTracker struct {
 	status      string
 	lastProbe   time.Time
 	initDone    chan struct{}
-	flushNow    chan struct{}
-	flushOnce   sync.Once
 }
 
 func (s *Service) startRunExclusivity(ctx context.Context, t *runEntry) *runExclusivityTracker {
@@ -285,29 +283,9 @@ func (s *Service) startRunExclusivity(ctx context.Context, t *runEntry) *runExcl
 		s.mu.Unlock()
 		return tr
 	}
-	if cached, at, ok := s.recentConnProbe(port, excludePIDs, recentConnProbeTTL); ok {
-		tr.status = cached.Status
-		tr.lastProbe = at
-		s.mu.Lock()
-		t.Task.Exclusivity = cached.Status
-		s.mu.Unlock()
-		return tr
-	}
 	tr.initDone = make(chan struct{})
-	tr.flushNow = make(chan struct{})
-	deferInitial := isDefaultProbePortFunc()
 	go func() {
 		defer close(tr.initDone)
-		if deferInitial {
-			timer := time.NewTimer(25 * time.Millisecond)
-			select {
-			case <-timer.C:
-			case <-tr.flushNow:
-				timer.Stop()
-			case <-ctx.Done():
-				timer.Stop()
-			}
-		}
 		tr.probeNow(ctx, t)
 	}()
 	return tr
@@ -336,7 +314,6 @@ func (tr *runExclusivityTracker) poll(ctx context.Context, t *runEntry) {
 func (tr *runExclusivityTracker) probeNow(ctx context.Context, t *runEntry) {
 	res := ProbePortExternalConnections(ctx, tr.port, tr.excludePIDs)
 	nowAt := time.Now()
-	tr.service.rememberConnProbe(tr.port, tr.excludePIDs, res)
 	tr.mu.Lock()
 	if tr.status == "" {
 		tr.status = res.Status
@@ -357,9 +334,6 @@ func (tr *runExclusivityTracker) probeNow(ctx context.Context, t *runEntry) {
 func (tr *runExclusivityTracker) finish(t *runEntry) {
 	if tr == nil {
 		return
-	}
-	if tr.flushNow != nil {
-		tr.flushOnce.Do(func() { close(tr.flushNow) })
 	}
 	if tr.initDone != nil {
 		<-tr.initDone

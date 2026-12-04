@@ -106,6 +106,8 @@ def seal_trial(
 ):
     if not single or not store.sealed:
         if safety is not None:
+            if hasattr(safety, "finalize_last"):
+                safety.finalize_last()
             store.observe(
                 "safety_check",
                 {

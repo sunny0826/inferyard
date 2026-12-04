@@ -50,6 +50,7 @@ class SafetyGuard:
             default_sensors = MacSensors
         else:
             default_sensors = LinuxSensors
+        self._skip_boundary_smc = sensors is None and native_macos()
         self.sensors = sensors if sensors is not None else default_sensors()
         self.sensors.sources = [
             s for s in self.sensors.sources if s["metric_name"] == "temperature"
@@ -71,7 +72,11 @@ class SafetyGuard:
         }
 
     def check(self, *, periodic=False):
-        rows = self.sensors.collect("safety", None)
+        rows = (
+            []
+            if (self._skip_boundary_smc and not periodic)
+            else self.sensors.collect("safety", None)
+        )
         self.last = {
             "temperature_samples": rows,
             "environment": None,
@@ -106,6 +111,13 @@ class SafetyGuard:
         if self.policy["check_environment"]:
             if mismatches(self.config["conditions"], environment):
                 raise PreflightError("environment_safety_condition_changed")
+
+    def finalize_last(self):
+        if self._skip_boundary_smc and self.last is not None and not self.last["temperature_samples"]:
+            self.last = {
+                **self.last,
+                "temperature_samples": self.sensors.collect("safety", None),
+            }
 
 
 async def monitor(interval, check, stop):

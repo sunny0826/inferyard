@@ -316,9 +316,7 @@ func (s *Service) ProbeServiceConnections(ctx context.Context, serviceID string)
 	if port <= 0 {
 		return ExternalConnProbe{Status: ExclusivityUnknown}
 	}
-	res := ProbePortExternalConnections(ctx, port, exclude)
-	s.rememberConnProbe(port, exclude, res)
-	return res
+	return ProbePortExternalConnections(ctx, port, exclude)
 }
 
 // ProbeEndpointConnections probes external TCP connections on an endpoint URL's port.
@@ -334,9 +332,7 @@ func (s *Service) ProbeEndpointConnections(ctx context.Context, endpoint string,
 			exclude = append(exclude, pid)
 		}
 	}
-	res := ProbePortExternalConnections(ctx, port, exclude)
-	s.rememberConnProbe(port, exclude, res)
-	return res
+	return ProbePortExternalConnections(ctx, port, exclude)
 }
 
 func (s *Service) managedPIDsOnPort(port int) []int {

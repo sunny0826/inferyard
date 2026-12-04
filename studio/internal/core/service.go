@@ -62,8 +62,6 @@ type Service struct {
 	reportMu               sync.Mutex
 	presetsMu              sync.Mutex
 	exclusivityMu          sync.Mutex
-	connProbeMu            sync.Mutex
-	connProbes             map[string]cachedConnProbe
 	settings               UserSettings
 	keepServicesOnShutdown *bool
 	exitNotices            []ServiceExitNotice

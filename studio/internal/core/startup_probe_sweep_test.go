@@ -100,15 +100,22 @@ func TestPrepareSweepAvoidsDoubleDeviceCheckAndReusesRecentSnapshot(t *testing.T
 	}
 }
 
-func TestAsyncExclusivityNonBlockingAndProbeCacheReuse(t *testing.T) {
+func TestAsyncExclusivityNonBlockingAndNoCrossRunContamination(t *testing.T) {
 	origProbe := probePortFunc
 	defer func() { probePortFunc = origProbe }()
 
 	var probeCalls atomic.Int32
+	var extConnected atomic.Bool
+	extConnected.Store(true)
 	probePortFunc = func(_ context.Context, port int, _ []int) ExternalConnProbe {
-		probeCalls.Add(1)
-		time.Sleep(120 * time.Millisecond)
-		return ExternalConnProbe{Status: ExclusivityExternal, Clients: []string{"ext (PID 9999)"}, Count: 1, Port: port}
+		n := probeCalls.Add(1)
+		if n == 1 {
+			time.Sleep(120 * time.Millisecond)
+		}
+		if extConnected.Load() {
+			return ExternalConnProbe{Status: ExclusivityExternal, Clients: []string{"ext (PID 9999)"}, Count: 1, Port: port}
+		}
+		return ExternalConnProbe{Status: ExclusivityExclusive, Port: port}
 	}
 
 	var execStartedAt atomic.Int64
@@ -146,6 +153,8 @@ func TestAsyncExclusivityNonBlockingAndProbeCacheReuse(t *testing.T) {
 		t.Fatalf("expected async probe result recorded at finish: excl=%q calls=%d", d1.Task.Exclusivity, probeCalls.Load())
 	}
 
+	// External client disconnects before the next run starts: new run must NOT inherit stale External.
+	extConnected.Store(false)
 	tasks2, apiErr := s.StartRuns(StartRunsRequest{ConfigPaths: []string{cfgPath}, AllowSingleBundle: ptr(true)})
 	if apiErr != nil {
 		t.Fatal(apiErr)
@@ -155,8 +164,8 @@ func TestAsyncExclusivityNonBlockingAndProbeCacheReuse(t *testing.T) {
 		return terminal(d.Task.State)
 	})
 	d2, _ := s.RunDetail(tasks2[0].TaskId)
-	if d2.Task.Exclusivity != ExclusivityExternal || probeCalls.Load() != 1 {
-		t.Fatalf("expected 2s probe cache hit with 0 extra probes: excl=%q calls=%d", d2.Task.Exclusivity, probeCalls.Load())
+	if d2.Task.Exclusivity != ExclusivityExclusive || probeCalls.Load() != 2 {
+		t.Fatalf("expected fresh ExclusivityExclusive on second run without cross-run contamination: excl=%q calls=%d", d2.Task.Exclusivity, probeCalls.Load())
 	}
 }
 

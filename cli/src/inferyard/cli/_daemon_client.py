@@ -233,63 +233,114 @@ def try_daemon_exec(argv: list[str] | None = None) -> int | None:
             return None
 
         client.settimeout(None)
-        stream_events = os.environ.get("INFERYARD_STDERR_EVENTS") == "1"
-        req_payload = (
-            json.dumps(
-                {
-                    "id": 1,
-                    "op": "exec",
-                    "argv": args,
-                    "cwd": os.getcwd(),
-                    "env": dict(os.environ),
-                    "stream_events": stream_events,
-                },
-                ensure_ascii=False,
-                separators=(",", ":"),
-            )
-            + "\n"
-        ).encode("utf-8")
+    except (OSError, ValueError):
+        try:
+            client.close()
+        except OSError:
+            pass
+        return None
 
-        prev_sigint = signal.getsignal(signal.SIGINT)
-        cancel_count = 0
-
-        def _forward_sigint(_signum, _frame):
-            nonlocal cancel_count
-            cancel_count += 1
+    def _silence_broken_stream(stream) -> None:
+        try:
+            devnull = os.open(os.devnull, os.O_WRONLY)
             try:
-                client.sendall(b'{"id":1,"op":"cancel"}\n')
-            except OSError:
-                pass
+                os.dup2(devnull, stream.fileno())
+            finally:
+                os.close(devnull)
+        except OSError, AttributeError, ValueError:
+            pass
 
-        signal.signal(signal.SIGINT, _forward_sigint)
+    def _safe_write(stream, text: str) -> None:
+        if not text:
+            return
+        try:
+            stream.write(text)
+            stream.flush()
+        except BrokenPipeError:
+            _silence_broken_stream(stream)
+        except OSError as exc:
+            if exc.errno != errno.EPIPE:
+                raise
+            _silence_broken_stream(stream)
+
+    stream_events = os.environ.get("INFERYARD_STDERR_EVENTS") == "1"
+    req_payload = (
+        json.dumps(
+            {
+                "id": 1,
+                "op": "exec",
+                "argv": args,
+                "cwd": os.getcwd(),
+                "env": dict(os.environ),
+                "stream_events": stream_events,
+            },
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
+        + "\n"
+    ).encode("utf-8")
+
+    intercept_sigs = [signal.SIGINT, signal.SIGTERM]
+    if hasattr(signal, "SIGHUP"):
+        intercept_sigs.append(signal.SIGHUP)
+    prev_handlers = {sig: signal.getsignal(sig) for sig in intercept_sigs}
+    cancel_exit_code: int | None = None
+
+    def _forward_term(signum, _frame):
+        nonlocal cancel_exit_code
+        if cancel_exit_code is None:
+            cancel_exit_code = 128 + int(signum)
+        try:
+            client.sendall(b'{"id":1,"op":"cancel"}\n')
+        except OSError:
+            pass
+
+    for sig in intercept_sigs:
+        signal.signal(sig, _forward_term)
+
+    submitted = False
+    try:
         try:
             client.sendall(req_payload)
-            while True:
-                line = _readline_sock(client, buf)
-                if line is None:
-                    return 130 if cancel_count else None
-                frame = json.loads(line.decode("utf-8", errors="replace"))
-                kind = frame.get("type")
-                if kind == "stderr":
-                    sys.stderr.write(frame.get("line", "") + "\n")
-                    sys.stderr.flush()
-                elif kind == "event" and stream_events:
-                    ev_json = json.dumps(
-                        frame.get("event"), ensure_ascii=False, separators=(",", ":")
-                    )
-                    sys.stderr.write(f"{_STDERR_EVENT_PREFIX}{ev_json}\n")
-                    sys.stderr.flush()
-                elif kind == "done":
-                    out_text = frame.get("stdout", "")
-                    if out_text:
-                        sys.stdout.write(out_text)
-                        sys.stdout.flush()
-                    return int(frame.get("exit_code", 0))
-        finally:
-            signal.signal(signal.SIGINT, prev_sigint)
+            submitted = True
+        except OSError:
+            return cancel_exit_code if cancel_exit_code is not None else None
+
+        while True:
+            line = _readline_sock(client, buf)
+            if line is None:
+                if cancel_exit_code is not None:
+                    return cancel_exit_code
+                _safe_write(sys.stderr, "daemon connection closed before completion\n")
+                return 4
+            frame = json.loads(line.decode("utf-8", errors="replace"))
+            kind = frame.get("type")
+            if kind == "stderr":
+                _safe_write(sys.stderr, frame.get("line", "") + "\n")
+            elif kind == "event" and stream_events:
+                ev_json = json.dumps(
+                    frame.get("event"), ensure_ascii=False, separators=(",", ":")
+                )
+                _safe_write(sys.stderr, f"{_STDERR_EVENT_PREFIX}{ev_json}\n")
+            elif kind == "done":
+                _safe_write(sys.stdout, frame.get("stdout", ""))
+                code = int(frame.get("exit_code", 0))
+                if cancel_exit_code is not None and code == 130:
+                    return cancel_exit_code
+                return code
     except (OSError, ValueError):
-        return None
+        if not submitted:
+            return cancel_exit_code if cancel_exit_code is not None else None
+        if cancel_exit_code is not None:
+            return cancel_exit_code
+        _safe_write(sys.stderr, "daemon communication error after submission\n")
+        return 4
     finally:
+        for sig, prev in prev_handlers.items():
+            try:
+                signal.signal(sig, prev)
+            except (OSError, ValueError):
+                pass
         try:
             client.close()
         except OSError:

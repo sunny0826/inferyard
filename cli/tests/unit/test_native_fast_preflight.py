@@ -197,10 +197,11 @@ def test_darwin_iokit_smc_hint_cache_and_psutil_listener_without_subprocesses(
     assert snap["cpu_model"]
     assert snap["memory_total_bytes"] > 0
     assert snap["mem_available_bytes"] is not None and snap["mem_available_bytes"] > 0
+    assert snap["sources"]["memory_available_bytes"] == "host_statistics64:free+inactive"
     assert snap["apple_gpu"]["status"] == "observed"
     monkeypatch.setattr(device_macos.subprocess, "run", real_subproc)
 
-    # 2. SMC 0600 hint cache creation, reuse, and permission tamper rejection
+    # 2. SMC 0600 hint cache creation, reuse, live timestamps, and permission tamper rejection
     hint_file = tmp_path / "smc-hint.json"
     s1 = sensors_macos.MacSensors(cache_path=hint_file)
     if s1.sources:
@@ -208,8 +209,11 @@ def test_darwin_iokit_smc_hint_cache_and_psutil_listener_without_subprocesses(
         assert stat.S_IMODE(hint_file.lstat().st_mode) == 0o600
         s2 = sensors_macos.MacSensors(cache_path=hint_file)
         assert s2.metadata() == s1.metadata()
-        samples = s2.collect("safety", None)
+        samples = s2.collect("formal", "req-1")
+        samples_next = s2.collect("formal", "req-2")
         assert len(samples) == len(s1.sources)
+        assert samples_next[0]["read_started_ns"] > samples[0]["read_finished_ns"]
+        assert samples_next[0]["request_id"] == "req-2"
 
         # Loosening permissions to 0644 invalidates hint cache and triggers clean re-scan + 0600 rewrite.
         os.chmod(hint_file, 0o644)
@@ -228,3 +232,34 @@ def test_darwin_iokit_smc_hint_cache_and_psutil_listener_without_subprocesses(
         engine_fit_macos_listener.unique_listener(os.getpid(), "127.0.0.1", port)
         with pytest.raises(PreflightError, match="engine_fit_listener_ambiguous_or_changed"):
             engine_fit_macos_listener.unique_listener(os.getpid() + 99999, "127.0.0.1", port)
+
+
+def test_load_config_cache_invalidates_when_parent_directory_renamed(tmp_path: Path) -> None:
+    from inferyard.config.loader import load_config
+
+    fixtures_dir = Path(__file__).resolve().parents[1] / "fixtures"
+    fixture_cfg = fixtures_dir / "config" / "valid.toml"
+    ws_a = tmp_path / "ws_a"
+    ws_a.mkdir()
+    (ws_a / "bundle.json").write_bytes((fixtures_dir / "contracts" / "bundle.valid.json").read_bytes())
+    (ws_a / "model.gguf").write_bytes(b"gguf")
+    (ws_a / "llama-server").write_bytes(b"bin")
+    raw_toml = fixture_cfg.read_text(encoding="utf-8")
+    lines = []
+    in_bundle = False
+    for line in raw_toml.splitlines():
+        if line.startswith("["):
+            in_bundle = line.strip() == "[bundle]"
+        if in_bundle and line.strip().startswith(("id =", "path =")):
+            lines.append('path = "bundle.json"')
+            continue
+        lines.append(line)
+    (ws_a / "config.toml").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    loaded_a = load_config(ws_a / "config.toml")
+    assert loaded_a.config.to_dict()["bundle"]["path"] == str((ws_a / "bundle.json").resolve())
+
+    ws_b = tmp_path / "ws_b"
+    ws_a.rename(ws_b)
+    loaded_b = load_config(ws_b / "config.toml")
+    assert loaded_b.config.to_dict()["bundle"]["path"] == str((ws_b / "bundle.json").resolve())

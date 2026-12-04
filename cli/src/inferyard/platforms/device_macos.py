@@ -292,7 +292,7 @@ def snapshot():
         available = None
     values["mem_available_bytes"] = available
     values["memory_available_is_estimate"] = True
-    sources["memory_available_bytes"] = "vm_stat:free+inactive+speculative"
+    sources["memory_available_bytes"] = "host_statistics64:free+inactive"
     if available is None:
         missing["memory_available_bytes"] = "invalid_output"
 
