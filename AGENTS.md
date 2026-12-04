@@ -65,6 +65,7 @@ first read `.agents/skills/pluvy/SKILL.md` and follow it.
 执行发版或发版预演时，先读取并遵循 `.agents/skills/release/SKILL.md`：
 
 - 入口命令：`mise run release <target>`（默认 `patch`，支持 `minor` / `major` / `X.Y.Z`、`--notes`、`--prepare-only`、`--dry-run`）。
+- `.github/workflows/release.yml` 的 `Studio (darwin-arm64)` 优先使用 `64G` 本地 self-hosted runner（`/Users/xd/actions-runner/run.sh`），未在线时自动回退默认 `macos-15`；正式发版前按需启动，发布完成后关闭（不要常驻）。
 - 必须在干净且已同步 `origin/main` 的 `main` 分支运行；收到用户明确发版指令后，Agent 直接执行 `mise run release <target>` 发布，无需先跑 `--dry-run` 等待二次确认（仅在存在前置阻塞项或用户明确要求预演时停下汇报）。
 - 流程通过仓库所有者 `gh` 账号自动同步 4 处版本号与 `cli/CHANGELOG.md`、提并 squash 合并发布 PR、推送 `vX.Y.Z` tag，由 `.github/workflows/release.yml` 自动拼装 Release Notes 并直接发布正式 GitHub Release 与 PyPI（不产生 bot 提交）。
 
