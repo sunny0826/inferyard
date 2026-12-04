@@ -14,14 +14,18 @@ func (s *Service) monitorEngine(e *engineEntry, endpoint string) {
 	defer e.logFile.Close()
 	waitCh := make(chan error, 1)
 	go func() { waitCh <- e.cmd.Wait() }()
-	health := &http.Client{Timeout: 2 * time.Second}
+	health := &http.Client{
+		Timeout:   2 * time.Second,
+		Transport: &http.Transport{MaxIdleConnsPerHost: 2},
+	}
+	defer health.CloseIdleConnections()
 	probeCtx, cancelProbe := context.WithCancel(context.Background())
 	defer cancelProbe()
 	probeCh := make(chan bool, 1)
 	probeInFlight := false
 	startedAt := time.Now()
 	deadline := startedAt.Add(s.engineStartTimeout())
-	probeInterval := 5 * time.Millisecond
+	probeInterval := time.Millisecond
 	ticker := time.NewTicker(probeInterval)
 	defer ticker.Stop()
 	treeTicker := time.NewTicker(500 * time.Millisecond)

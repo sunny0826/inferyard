@@ -202,7 +202,6 @@ func (p *WorkerPool) checkoutIdle(key workerBinKey) (*warmWorker, uint64, bool, 
 		p.mu.Unlock()
 		return nil, gen, true, false
 	}
-	var chosen *warmWorker
 	kept := p.idle[:0]
 	for _, w := range p.idle {
 		if w.key != key {
@@ -215,11 +214,13 @@ func (p *WorkerPool) checkoutIdle(key workerBinKey) (*warmWorker, uint64, bool, 
 			continue
 		default:
 		}
-		if chosen == nil {
-			chosen = w
-		} else {
-			kept = append(kept, w)
-		}
+		kept = append(kept, w)
+	}
+	var chosen *warmWorker
+	if n := len(kept); n > 0 {
+		chosen = kept[n-1]
+		kept[n-1] = nil
+		kept = kept[:n-1]
 	}
 	p.idle = kept
 	if chosen != nil {

@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"reflect"
 	"runtime"
 	"sort"
 	"strconv"
@@ -49,9 +50,23 @@ func ProbePortExternalConnections(ctx context.Context, port int, excludePIDs []i
 	return probePortFunc(ctx, port, excludePIDs)
 }
 
+func isDefaultProbePortFunc() bool {
+	return probePortFunc != nil &&
+		reflect.ValueOf(probePortFunc).Pointer() == reflect.ValueOf(probePortWithLsof).Pointer() &&
+		lsofRunner != nil &&
+		reflect.ValueOf(lsofRunner).Pointer() == reflect.ValueOf(runLsofEstablished).Pointer()
+}
+
 func probePortWithLsof(ctx context.Context, port int, excludePIDs []int) ExternalConnProbe {
 	if runtime.GOOS == "windows" {
 		return ExternalConnProbe{Status: ExclusivityUnknown, Port: port}
+	}
+	if (ctx == nil || ctx.Err() == nil) &&
+		lsofRunner != nil &&
+		reflect.ValueOf(lsofRunner).Pointer() == reflect.ValueOf(runLsofEstablished).Pointer() {
+		if fast, ok := probeServerPortIdleNative(port, excludePIDs); ok {
+			return fast
+		}
 	}
 	return probePortUsingRunner(ctx, port, excludePIDs, lsofRunner)
 }

@@ -76,7 +76,7 @@ func saveSpeedTask(root string, task RunTask) error {
 	name := f.Name()
 	defer os.Remove(name)
 	_, err = f.Write(raw)
-	if err == nil {
+	if err == nil && terminal(task.State) {
 		err = f.Sync()
 	}
 	if closeErr := f.Close(); err == nil {

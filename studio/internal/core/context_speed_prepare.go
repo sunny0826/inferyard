@@ -48,9 +48,9 @@ func (s *Service) StartContextSpeed(req StartContextSpeedRequest) (RunTask, *Api
 		return RunTask{}, Err("invalid_request")
 	}
 	var speedBackend string
-	for _, eng := range s.Registry().Engines {
-		if eng.Name == req.Engine {
-			speedBackend = NormalizeComputeBackend(eng.Backend)
+	for _, entry := range s.registry().engines {
+		if entry.engine.Name == req.Engine {
+			speedBackend = NormalizeComputeBackend(entry.engine.Backend)
 			break
 		}
 	}
@@ -77,7 +77,7 @@ func (s *Service) StartContextSpeed(req StartContextSpeedRequest) (RunTask, *Api
 	}
 	s.runs = append(s.runs, t)
 	s.speedPreparing.Add(1)
-	s.state(t)
+	_ = s.Bus.Publish("run.state", map[string]any{"task": t.Task})
 	go func() {
 		defer s.speedPreparing.Done()
 		defer cancel()
