@@ -52,8 +52,8 @@ final class BonsaiRealUITests: XCTestCase {
             .split(separator: ",")
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
-        let enginePrefix = env["INFERYARD_BONSAI_UI_ENGINE_PREFIX"] ?? "llama-cpp-prism-"
-        let engineHint = enginePrefix.replacingOccurrences(of: " · ", with: "")
+        let enginePrefix = env["INFERYARD_BONSAI_UI_ENGINE_PREFIX"] ?? "llama.cpp · PrismML · "
+        let engineHint = enginePrefix.hasSuffix(" · ") ? String(enginePrefix.dropLast(3)) : enginePrefix
         let modelOption = "\(chosenModel) · GGUF"
 
         // 1. Library: verify staged Bonsai models and PrismML llama-cpp engine eligibility.

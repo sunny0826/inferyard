@@ -7,7 +7,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -130,10 +132,93 @@ func engineReadableName(enginePath, folder, sourceURL string) string {
 		return ""
 	}
 	bin := filepath.Base(enginePath)
-	if strings.EqualFold(mode, "cuda") || (inCatalog && len(entry.AllRuntimeArchives()) > 0) {
-		return prefix + " · CUDA · " + bin
+	cuda := strings.EqualFold(mode, "cuda") || (inCatalog && len(entry.AllRuntimeArchives()) > 0)
+	if isLlamaServerBinary(bin) {
+		if label, ok := llamaCppReadableLabel(prefix); ok {
+			prefix = label
+			bin = ""
+		}
 	}
-	return prefix + " · " + bin
+	parts := []string{prefix}
+	if cuda {
+		parts = append(parts, "CUDA")
+	}
+	if bin != "" {
+		parts = append(parts, bin)
+	}
+	return strings.Join(parts, " · ")
+}
+
+func isLlamaServerBinary(bin string) bool {
+	return strings.EqualFold(strings.TrimSuffix(strings.ToLower(bin), ".exe"), "llama-server")
+}
+
+var llamaCppBuildPattern = regexp.MustCompile(`^(?:llama-cpp-|llama-)?(?:upstream-)?(prism-)?(b\d+|v\d+(?:\.\d+)*)(?:-[0-9a-f]{7,40})?(?:-\d+)?$`)
+
+// llamaCppReadableLabel unifies llama.cpp release folders (upstream and PrismML
+// fork) into "llama.cpp · [PrismML ·] <build>"; ok is false for other names.
+func llamaCppReadableLabel(folder string) (string, bool) {
+	m := llamaCppBuildPattern.FindStringSubmatch(strings.ToLower(strings.TrimSpace(folder)))
+	if m == nil {
+		return "", false
+	}
+	if m[1] != "" {
+		return "llama.cpp · PrismML · " + m[2], true
+	}
+	return "llama.cpp · " + m[2], true
+}
+
+func llamaCppInstallationDisplayName(instPath, declVersion, executable, workingDir string) string {
+	if exe := strings.TrimSpace(executable); exe != "" {
+		if label := engineReadableName(exe, "", ""); label != "" {
+			return label
+		}
+	}
+	roots := uniqueCleanPaths([]string{filepath.Dir(instPath), strings.TrimSpace(workingDir)})
+	for _, root := range roots {
+		if receipt, ok := readManagedEngineReceipt(root); ok && strings.TrimSpace(receipt.Version) != "" {
+			ver := strings.TrimSpace(receipt.Version)
+			if label, ok := llamaCppReadableLabel(ver); ok {
+				return label
+			}
+			return "llama.cpp · " + ver
+		}
+	}
+	if ver := strings.TrimSpace(declVersion); ver != "" {
+		if label, ok := llamaCppReadableLabel(ver); ok {
+			return label
+		}
+		return "llama.cpp · " + ver
+	}
+	dirs := []string{strings.TrimSpace(workingDir)}
+	if exe := strings.TrimSpace(executable); exe != "" {
+		dirs = append(dirs, filepath.Dir(exe))
+	}
+	if filepath.Base(instPath) == "installation.json" {
+		dirs = append(dirs, filepath.Dir(instPath))
+	}
+	for _, dir := range dirs {
+		if dir == "" {
+			continue
+		}
+		clean := filepath.Clean(dir)
+		slug := filepath.Base(clean)
+		if label, ok := llamaCppReadableLabel(slug); ok {
+			return label
+		}
+		if strings.EqualFold(slug, "bin") {
+			if label, ok := llamaCppReadableLabel(filepath.Base(filepath.Dir(clean))); ok {
+				return label
+			}
+			continue
+		}
+		if slug != "" && slug != "." && slug != string(filepath.Separator) &&
+			!strings.EqualFold(slug, "llama-cpp") && !strings.EqualFold(slug, "llama.cpp") &&
+			!slices.Contains([]string{"engines", "engine", "engine-installations", "venv"}, strings.ToLower(slug)) {
+			return "llama.cpp · " + slug
+		}
+	}
+	return "llama.cpp"
 }
 
 func engineReceipt(enginePath string) string {
@@ -160,9 +245,18 @@ func nameEntries(entries []registryEntry, engine bool) {
 			name = e.displayName
 		}
 		if engine {
-			name = filepath.Base(filepath.Dir(e.path)) + " · " + filepath.Base(e.path)
+			dirName, binName := filepath.Base(filepath.Dir(e.path)), filepath.Base(e.path)
+			name = dirName + " · " + binName
 			if e.installation != "" {
 				name = e.family + " · " + filepath.Base(e.installation)
+			} else if isLlamaServerBinary(binName) {
+				if label, ok := llamaCppReadableLabel(dirName); ok {
+					name = label
+				} else if strings.EqualFold(dirName, "bin") {
+					if label, ok := llamaCppReadableLabel(filepath.Base(filepath.Dir(filepath.Dir(e.path)))); ok {
+						name = label
+					}
+				}
 			}
 			if e.displayName != "" {
 				name = e.displayName
