@@ -148,3 +148,17 @@ func nodeGPUHint(node core.NodeSnapshot, hwLabel string) string {
 	}
 	return strings.TrimSpace(hwLabel)
 }
+
+// distinctNodeGPUHint returns the hardware brand hint only when its icon differs
+// from the node's OS brand icon (avoiding duplicate Apple logos on Apple Silicon).
+func distinctNodeGPUHint(node core.NodeSnapshot, hwLabel string) string {
+	gpuHint := nodeGPUHint(node, hwLabel)
+	gpuSVG, _ := resolveBrandHardwareIcon(gpuHint)
+	if gpuSVG == nil {
+		return ""
+	}
+	if osSVG, _ := resolveBrandOSIcon(nodeOSHint(node)); osSVG != nil && gpuSVG == osSVG {
+		return ""
+	}
+	return gpuHint
+}

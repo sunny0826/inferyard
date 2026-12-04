@@ -275,4 +275,122 @@ func TestRemoteBenchmarksWizardDetailContextSpeedAndOfflineReports(t *testing.T)
 	}
 }
 
+func TestNodeSwitcherPopoverAlignsColumnsAndAvoidsDuplicateLocalLabel(t *testing.T) {
+	previous := core.Version
+	core.Version = "0.0.27"
+	t.Cleanup(func() { core.Version = previous })
+
+	latency := 6
+	s := readyState("library")
+	s.nodes.activeID = core.LocalNodeID
+	s.nodes.snapshots = []core.NodeSnapshot{
+		{
+			Record: core.NodeRecord{
+				NodeID:          core.LocalNodeID,
+				OS:              "darwin",
+				Platform:        "darwin/arm64",
+				HardwareSummary: "Apple M4 · 16GB RAM",
+				CLIVersion:      "0.0.27",
+			},
+			Online: true,
+		},
+		{
+			Record: core.NodeRecord{
+				NodeID:          "node-omarchy",
+				DisplayName:     "omarchy",
+				OS:              "linux",
+				Platform:        "linux/amd64",
+				HardwareSummary: "NVIDIA GeForce MX550 2GB · 39GB RAM",
+				CLIVersion:      "0.0.27",
+			},
+			Online:    true,
+			LatencyMS: &latency,
+		},
+	}
+	s.nodes.reportsLoaded = true
+
+	tt := ui.NewTester(s.view, 1280, 1100)
+	tt.Frame()
+	click(t, tt, l10n.TR("nodes.switcher.list_aria"))
+	tt.Frame()
+	settleMotion(tt)
+
+	localName := l10n.TR("nodes.role.local")
+	localLabelCount := 0
+	for _, txt := range tt.Texts() {
+		if txt == localName {
+			localLabelCount++
+		}
+	}
+	// Once on the sidebar trigger card and once as the local row title; must not repeat in the status column.
+	if localLabelCount != 2 {
+		t.Fatalf("expected %q to appear 2 times (trigger + row title), got %d in %v", localName, localLabelCount, tt.Texts())
+	}
+
+	assertRectAligned := func(label string, a, b ui.Rect) {
+		t.Helper()
+		if a.X != b.X || a.W != b.W {
+			t.Fatalf("%s misaligned between rows: local=%+v remote=%+v", label, a, b)
+		}
+	}
+	findRequired := func(label string) ui.Rect {
+		t.Helper()
+		rect, ok := tt.Find(label)
+		if !ok {
+			t.Fatalf("missing element %q", label)
+		}
+		return rect
+	}
+
+	assertRectAligned("selectBtn",
+		findRequired(l10n.TR("nodes.action.switch")+" · "+localName),
+		findRequired(l10n.TR("nodes.action.switch")+" · omarchy"),
+	)
+	assertRectAligned("checkBtn",
+		findRequired(l10n.TR("nodes.action.check")+" · "+localName),
+		findRequired(l10n.TR("nodes.action.check")+" · omarchy"),
+	)
+	assertRectAligned("configBtn",
+		findRequired(l10n.TR("nodes.action.config")+" · "+localName),
+		findRequired(l10n.TR("nodes.action.config")+" · omarchy"),
+	)
+	remoteName := findRequired("omarchy")
+	remoteHW := findRequired("NVIDIA GeForce MX550 2GB · 39GB RAM")
+	if remoteHW.X != remoteName.X {
+		t.Fatalf("remote row text left edges misaligned: remoteName=%+v remoteHW=%+v", remoteName, remoteHW)
+	}
+
+	// Switch active node to remote so local hardware text appears exclusively inside the popover,
+	// confirming local subtitle aligns with the machine-name column even without a duplicate Apple GPU icon.
+	s.nodes.activeID = "node-omarchy"
+	tt.Frame()
+	localHW := findRequired("Apple M4 · 16GB RAM")
+	localTitle := findRequired(localName)
+	if localHW.X != localTitle.X || localHW.X != remoteName.X {
+		t.Fatalf("local popover text left edges misaligned: localTitle=%+v localHW=%+v remoteName=%+v", localTitle, localHW, remoteName)
+	}
+	s.nodes.activeID = core.LocalNodeID
+	tt.Frame()
+
+	// Renamed local node keeps its role tag, and an outdated remote node's upgrade button keeps all rows aligned.
+	s.nodes.snapshots[0].Record.DisplayName = "Desk Mac"
+	s.nodes.snapshots[1].Record.CLIVersion = "0.0.26"
+	tt.Frame()
+	if !tt.HasText(localName) {
+		t.Fatalf("renamed local node should still display %q role label in popover", localName)
+	}
+	assertRectAligned("selectBtn(with upgrade)",
+		findRequired(l10n.TR("nodes.action.switch")+" · Desk Mac"),
+		findRequired(l10n.TR("nodes.action.switch")+" · omarchy"),
+	)
+	assertRectAligned("checkBtn(with upgrade)",
+		findRequired(l10n.TR("nodes.action.check")+" · Desk Mac"),
+		findRequired(l10n.TR("nodes.action.check")+" · omarchy"),
+	)
+	assertRectAligned("configBtn(with upgrade)",
+		findRequired(l10n.TR("nodes.action.config")+" · Desk Mac"),
+		findRequired(l10n.TR("nodes.action.config")+" · omarchy"),
+	)
+}
+
 
