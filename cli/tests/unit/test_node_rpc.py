@@ -378,7 +378,7 @@ def test_node_rpc_rejects_untrusted_service_plans_and_out_of_root_report_export(
         assert exc.value.code == "invalid_params"
     assert called == []
 
-    for bad_id in ("D:escaped", "C:foo", ".hidden", "../escape", "a:b"):
+    for bad_id in ("D:escaped", "C:foo", ".hidden", "../escape", "a:b", "job-1\n"):
         with pytest.raises(RPCError) as exc:
             asyncio.run(rpc.call("report.export", {"remote_report_id": bad_id}))
         assert exc.value.code == "invalid_params"
