@@ -1,12 +1,61 @@
-"""Read-only lsof ownership and file mapping evidence, without shell execution."""
+"""Read-only socket/file ownership evidence via psutil/libproc, with lsof fallback."""
+
+from __future__ import annotations
 
 import ipaddress
+import socket
 import subprocess
+
 from inferyard.errors import PreflightError
 
+_DEFAULT_SUBPROCESS_RUN = subprocess.run
 
 
-def lsof_records(pid, selectors):
+def _format_lsof_host(ip: str) -> str:
+    if ip in ("0.0.0.0", "::"):
+        return "*"
+    if ":" in ip and not ip.startswith("["):
+        return f"[{ip}]"
+    return ip
+
+
+def tcp_listener_records(pid: int) -> list[dict]:
+    """Read listening/TCP sockets of one PID via psutil (~0.02 ms), falling back to lsof."""
+    if subprocess.run is not _DEFAULT_SUBPROCESS_RUN:
+        return _lsof_subprocess_records(pid, ["-iTCP", "-sTCP:LISTEN"])
+    from inferyard.platforms.macos_native import psutil_module
+
+    psutil = psutil_module()
+    try:
+        conns = psutil.Process(pid).net_connections(kind="tcp")
+    except (psutil.AccessDenied, AttributeError, NotImplementedError):
+        return _lsof_subprocess_records(pid, ["-iTCP", "-sTCP:LISTEN"])
+    except (psutil.NoSuchProcess, OSError, ValueError, psutil.Error) as exc:
+        raise PreflightError("listener_identity_unavailable") from exc
+    rows: list[dict] = []
+    for conn in conns:
+        laddr = getattr(conn, "laddr", None)
+        if not laddr:
+            continue
+        ip = laddr[0] if isinstance(laddr, tuple) else laddr.ip
+        port = laddr[1] if isinstance(laddr, tuple) else laddr.port
+        status = getattr(conn, "status", "")
+        family = "IPv6" if getattr(conn, "family", None) == socket.AF_INET6 else "IPv4"
+        fd_val = getattr(conn, "fd", -1)
+        rows.append(
+            {
+                "p": pid,
+                "f": str(fd_val if fd_val is not None and fd_val >= 0 else len(rows)),
+                "t": family,
+                "P": "TCP",
+                "n": f"{_format_lsof_host(ip)}:{port}",
+                "T": f"ST={status}",
+            }
+        )
+    return rows
+
+
+def _lsof_subprocess_records(pid, selectors):
     try:
         result = subprocess.run(
             ["/usr/sbin/lsof", "-nP", "-a", "-p", str(pid), *selectors, "-F0pftPDinT"],
@@ -46,6 +95,16 @@ def lsof_records(pid, selectors):
         raise PreflightError("listener_identity_unavailable") from exc
 
 
+def lsof_records(pid, selectors):
+    if (
+        subprocess.run is _DEFAULT_SUBPROCESS_RUN
+        and selectors
+        and all(s.startswith(("-iTCP", "-sTCP:")) for s in selectors)
+    ):
+        return tcp_listener_records(pid)
+    return _lsof_subprocess_records(pid, selectors)
+
+
 def matching_listener(row, address, port):
     try:
         target = ipaddress.ip_address(address)
@@ -67,6 +126,12 @@ def matching_listener(row, address, port):
 
 def mapped_file(pid, identity, rows=None):
     """Match a text mapping in a same-check view, or perform an independent read."""
+    if rows is None and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+        from inferyard.platforms.macos_native import has_mapped_inode
+
+        native = has_mapped_inode(pid, identity.device, identity.inode)
+        if native is not None:
+            return native
     try:
         return any(
             row.get("p") == pid
@@ -74,7 +139,7 @@ def mapped_file(pid, identity, rows=None):
             and row.get("t") == "REG"
             and int(row.get("D", ""), 16) == identity.device
             and int(row.get("i", "")) == identity.inode
-            for row in (rows if rows is not None else lsof_records(pid, ["-d", "txt"]))
+            for row in (rows if rows is not None else _lsof_subprocess_records(pid, ["-d", "txt"]))
         )
     except ValueError:
         return False

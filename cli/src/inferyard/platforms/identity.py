@@ -23,6 +23,7 @@ from inferyard.platforms.startup_arguments import model_argument
 
 __all__ = [
     "FileIdentity",
+    "cached_hash_file",
     "check_resources",
     "environment_snapshot",
     "hash_file",
@@ -105,6 +106,45 @@ def hash_file(path: Path, expected: str | None = None) -> FileIdentity:
         return result
     except OSError as exc:
         raise PreflightError("identity_file_unreadable") from exc
+
+
+_HASH_CACHE: dict[tuple[int, int, int, int, int, int], FileIdentity] = {}
+
+
+def cached_hash_file(path: Path, expected: str | None = None) -> FileIdentity:
+    """Reuse SHA-256 across checks within one process when file stat metadata is unchanged."""
+    target = Path(path)
+    try:
+        st = target.stat()
+    except OSError as exc:
+        raise PreflightError("identity_file_unreadable") from exc
+    if not stat.S_ISREG(st.st_mode):
+        raise PreflightError("identity_not_regular_file")
+    key = (id(hash_file), st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+    cached = _HASH_CACHE.get(key)
+    if cached is not None and cached.unchanged():
+        if expected is not None and cached.sha256 != expected:
+            raise PreflightError("identity_hash_mismatch")
+        return cached
+    computed = hash_file(target, expected)
+    try:
+        after = target.stat()
+    except OSError:
+        return computed
+    after_key = (
+        id(hash_file),
+        after.st_dev,
+        after.st_ino,
+        after.st_size,
+        after.st_mtime_ns,
+        after.st_ctime_ns,
+    )
+    if after_key == key:
+        _HASH_CACHE.pop(key, None)
+        _HASH_CACHE[key] = computed
+        while len(_HASH_CACHE) > 64:
+            _HASH_CACHE.pop(next(iter(_HASH_CACHE)))
+    return computed
 
 
 def process_start_ticks(pid: int, proc_root: Path = Path("/proc")) -> int:

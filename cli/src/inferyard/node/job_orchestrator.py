@@ -163,13 +163,8 @@ def _resolve_installation_for_candidate(spec: dict, ops_dir: Path) -> tuple[Path
 def _prepare_candidates_sync(
     spec: dict, ops_dir: Path, results_root: Path, reused_ep: dict | None
 ) -> tuple[list[tuple[str, Path]], int, str]:
-    code, init_res = community.execute(
-        CommandRequest("init", community_bundles=spec["bundles"], out=ops_dir)
-    )
-    if code != 0:
-        raise RuntimeError(
-            init_res.limitations[0] if init_res.limitations else "workspace_init_failed"
-        )
+    (ops_dir / "candidates").mkdir(parents=True, exist_ok=True)
+    (ops_dir / "bound").mkdir(parents=True, exist_ok=True)
     installation_path, family = _resolve_installation_for_candidate(spec, ops_dir)
     if reused_ep is not None:
         port = urlsplit(reused_ep["url"]).port
@@ -181,7 +176,7 @@ def _prepare_candidates_sync(
         server_pid = None
 
     mode = spec["reasoning_mode"]
-    bundle_paths = [ops_dir / "bundles" / f"{bundle_id}.json" for bundle_id in spec["bundles"]]
+    bundle_paths = [Path(bundle_id) for bundle_id in spec["bundles"]]
     out_paths = [ops_dir / "candidates" / bundle_id for bundle_id in spec["bundles"]]
     req = CommandRequest(
         "config create",
@@ -207,6 +202,24 @@ def _prepare_candidates_sync(
         for bundle_id, out_dir in zip(spec["bundles"], out_paths, strict=True)
     ]
     return prepared, port, family
+
+
+def _bind_and_load_sync(candidate_toml: Path, active_ep: dict, bound_dir: Path):
+    b_code, b_res = community.execute(
+        CommandRequest(
+            "config bind",
+            candidate=candidate_toml,
+            server_pid=int(active_ep["server_pid"]),
+            endpoint_url=str(active_ep["url"]),
+            out=bound_dir,
+        )
+    )
+    if b_code != 0:
+        raise RuntimeError(
+            b_res.limitations[0] if b_res.limitations else "candidate_bind_failed"
+        )
+    bound_toml = bound_dir / "config.toml"
+    return bound_toml, load_config(bound_toml)
 
 
 def _build_temp_service_plan(candidate_toml: Path) -> dict:
@@ -319,22 +332,9 @@ async def run_candidate_job(
                     candidate_path=str(candidate_toml),
                 )
                 bound_dir = ops_dir / "bound" / bundle_id
-                b_code, b_res = await asyncio.to_thread(
-                    community.execute,
-                    CommandRequest(
-                        "config bind",
-                        candidate=candidate_toml,
-                        server_pid=int(active_ep["server_pid"]),
-                        endpoint_url=str(active_ep["url"]),
-                        out=bound_dir,
-                    ),
+                bound_toml, loaded = await asyncio.to_thread(
+                    _bind_and_load_sync, candidate_toml, active_ep, bound_dir
                 )
-                if b_code != 0:
-                    raise RuntimeError(
-                        b_res.limitations[0] if b_res.limitations else "candidate_bind_failed"
-                    )
-                bound_toml = bound_dir / "config.toml"
-                loaded = await asyncio.to_thread(load_config, bound_toml)
                 b = backend_from_loaded_config(loaded)
                 await set_stage(
                     "",

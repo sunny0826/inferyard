@@ -135,6 +135,7 @@ class ServiceStartupError(RuntimeError):
 
 
 async def wait_temp_service_ready(supervisor, service_id: str, cancel_marker: Path) -> None:
+    ready_ev = supervisor.ready_event(service_id) if hasattr(supervisor, "ready_event") else None
     while True:
         if cancel_marker.exists():
             raise asyncio.CancelledError
@@ -144,7 +145,13 @@ async def wait_temp_service_ready(supervisor, service_id: str, cancel_marker: Pa
             return
         if status != "starting":
             raise ServiceStartupError(svc_rec)
-        await asyncio.sleep(0.1)
+        if ready_ev is not None:
+            try:
+                await asyncio.wait_for(ready_ev.wait(), timeout=0.05)
+            except TimeoutError:
+                pass
+        else:
+            await asyncio.sleep(0.1)
 
 
 def format_connect_failure(exc: BaseException, *, limit: int = 200) -> str:

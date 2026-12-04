@@ -49,7 +49,16 @@ func refreshMaskFor(events []core.Event, reset bool) refreshMask {
 		case "sweep.updated":
 			mask |= refreshCore | refreshHistory | refreshReports
 		case "run.state":
-			mask |= refreshCore | refreshHistory | refreshProgress
+			var payload struct {
+				Task struct {
+					State string `json:"state"`
+				} `json:"task"`
+			}
+			if json.Unmarshal(event.Data, &payload) == nil && payload.Task.State != "" && !terminal(payload.Task.State) {
+				mask |= refreshCore
+			} else {
+				mask |= refreshCore | refreshHistory | refreshProgress
+			}
 		default:
 			mask |= refreshCore | refreshProgress
 		}

@@ -92,6 +92,11 @@ class Redactor:
             return _copy_clean_containers(value)
         return self._clean_with_secrets(value)
 
+    def contains_secret(self, value) -> bool:
+        if not self.secrets:
+            return False
+        return self._clean_with_secrets(value) != value
+
     def _clean_with_secrets(self, value):
         if isinstance(value, str):
             return self.text(value)

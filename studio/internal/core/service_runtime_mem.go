@@ -33,6 +33,9 @@ func defaultSampleProcessTreeRSSGB(pids []int) *float64 {
 	if len(clean) == 0 {
 		return nil
 	}
+	if gb, ok := sampleProcessTreeRSSNativeGB(clean); ok {
+		return gb
+	}
 	parts := make([]string, len(clean))
 	for i, pid := range clean {
 		parts[i] = strconv.Itoa(pid)

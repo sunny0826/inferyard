@@ -13,6 +13,7 @@ from inferyard.contracts.validation import bundle_invariants, validate_value
 from inferyard.errors import ContractError
 
 DEFAULT_BUNDLES = ("zh-core", "zh-svg-pelican")
+_STRUCTURED_RULE_CACHE: dict[tuple[str, str], None] = {}
 
 
 def content_hash(bundle):
@@ -84,12 +85,32 @@ def _validate_case_semantics(case):
     elif category == "structured":
         _json_tree(rules["json_schema"], schema=True)
         _json_tree(rules["expected"])
-        try:
-            Draft202012Validator.check_schema(rules["json_schema"])
-        except SchemaError as exc:
-            raise ContractError("case.rules.json_schema", "invalid JSON Schema") from exc
-        if not Draft202012Validator(rules["json_schema"]).is_valid(rules["expected"]):
-            raise ContractError("case.rules.expected", "reference violates schema")
+        rule_key = (
+            json.dumps(
+                rules["json_schema"],
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+                allow_nan=False,
+            ),
+            json.dumps(
+                rules["expected"],
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+                allow_nan=False,
+            ),
+        )
+        if rule_key not in _STRUCTURED_RULE_CACHE:
+            try:
+                Draft202012Validator.check_schema(rules["json_schema"])
+            except SchemaError as exc:
+                raise ContractError("case.rules.json_schema", "invalid JSON Schema") from exc
+            if not Draft202012Validator(rules["json_schema"]).is_valid(rules["expected"]):
+                raise ContractError("case.rules.expected", "reference violates schema")
+            _STRUCTURED_RULE_CACHE[rule_key] = None
+            while len(_STRUCTURED_RULE_CACHE) > 256:
+                _STRUCTURED_RULE_CACHE.pop(next(iter(_STRUCTURED_RULE_CACHE)))
         if len(rules["fields"]) != len(set(rules["fields"])):
             raise ContractError("case.rules.fields", "duplicate scored path")
         for path in rules["fields"]:

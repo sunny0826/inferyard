@@ -297,6 +297,7 @@ class FitClient:
             trust_env=False,
             follow_redirects=False,
             transport=transport,
+            **({"verify": False} if transport is None and resolved.startswith("http://") else {}),
         )
 
     async def __aenter__(self):

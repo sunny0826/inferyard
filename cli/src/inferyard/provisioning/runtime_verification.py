@@ -13,6 +13,8 @@ from inferyard.provisioning.runtime_archive import safe_member
 from inferyard.provisioning.runtime_profiles import exact_value, load_profile, output_files
 
 _ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
+_DEFAULT_SUBPROCESS_RUN = subprocess.run
+_VERSION_CACHE: dict[tuple[int, int, int, int, str], dict] = {}
 
 
 def _sanitize_stderr_tail(raw: str | bytes | None, *, limit: int = 512) -> str:
@@ -63,6 +65,16 @@ def verify_files(root, profile, *, metadata=False):
 
 
 def query_version(engine, pattern, *, timeout=30):
+    use_cache = subprocess.run is _DEFAULT_SUBPROCESS_RUN
+    cache_key = None
+    if use_cache:
+        try:
+            st = Path(engine).stat()
+            cache_key = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, str(pattern))
+            if (cached := _VERSION_CACHE.get(cache_key)) is not None:
+                return dict(cached, argv=list(cached["argv"]))
+        except OSError:
+            cache_key = None
     try:
         result = subprocess.run(
             [str(engine), "--version"],
@@ -89,12 +101,18 @@ def query_version(engine, pattern, *, timeout=30):
         raise PreparationError("engine_version_query_failed", 4, details=details)
     if not re.search(pattern, result.stdout + result.stderr):
         raise PreparationError("unsupported_engine_build_requires_adapter_validation")
-    return {
+    out = {
         "argv": ["--version"],
         "returncode": 0,
         "stdout": result.stdout,
         "stderr": result.stderr,
     }
+    if cache_key is not None:
+        _VERSION_CACHE.pop(cache_key, None)
+        _VERSION_CACHE[cache_key] = out
+        while len(_VERSION_CACHE) > 16:
+            _VERSION_CACHE.pop(next(iter(_VERSION_CACHE)))
+    return dict(out, argv=list(out["argv"]))
 
 
 def verify_receipt(path, *, mode=None):

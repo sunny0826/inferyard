@@ -193,6 +193,17 @@ class ResourceSampler(EnvironmentObserver):
             *self.sensors.collect(self.phase, self.request_id),
         ]
 
+    def collect_fast(self, pid, ticks):
+        self.external(pid, ticks)
+        return (
+            self.phase,
+            self.request_id,
+            [
+                *sample_memory(pid, ticks, self.phase, self.request_id, workers=self.workers),
+                *self.counters(pid, ticks),
+            ],
+        )
+
     def idle_cycle_rss(self):
         endpoint = self.config["endpoint"]
         started = self.clock()

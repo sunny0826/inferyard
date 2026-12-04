@@ -130,14 +130,17 @@ def _is_batch(request):
 
 
 async def execute_async(request, dependencies=None):
-    if _is_batch(request):
-        from inferyard.runtime.batch_runner import execute_async as run
+    from inferyard.contracts.validation_cache import ensure_command_validation
 
-        return _batch_result(request, await run(request, dependencies))
-    from inferyard.runtime.runner import execute_async as run
+    with ensure_command_validation():
+        if _is_batch(request):
+            from inferyard.runtime.batch_runner import execute_async as run
 
-    code, outcome = await run(request, dependencies)
-    return code, _run_result(request, outcome)
+            return _batch_result(request, await run(request, dependencies))
+        from inferyard.runtime.runner import execute_async as run
+
+        code, outcome = await run(request, dependencies)
+        return code, _run_result(request, outcome)
 
 
 def _prepare_length(request):

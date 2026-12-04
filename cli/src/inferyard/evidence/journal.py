@@ -11,6 +11,7 @@ from inferyard.evidence.run_inputs import frozen_inputs
 from inferyard.evidence.run_records import RunRecords
 from inferyard.evidence.storage import EvidenceStore, atomic_bytes
 from inferyard.provenance import tool_source_hash
+from inferyard.runtime.live_events import emit_live_event
 
 
 def trial_for(plan, trial_id):
@@ -74,6 +75,8 @@ class TrialJournal(RunRecords, EvidenceStore):
         scoring_context,
         source_identity=None,
         configuration_source=None,
+        pre_encoded_config: bytes | None = None,
+        pre_encoded_bundle: bytes | None = None,
     ):
         source_identity = source_identity or tool_source_hash()
         trial, workload = trial_inputs(
@@ -116,7 +119,7 @@ class TrialJournal(RunRecords, EvidenceStore):
                 or previous["repeat_index"] + 1 != trial["repeat_index"]
             ):
                 raise EvidenceError("repeat_parent_mismatch")
-        if redactor and (redactor.clean(config) != config or redactor.clean(bundle) != bundle):
+        if redactor and (redactor.contains_secret(config) or redactor.contains_secret(bundle)):
             raise EvidenceError("sensitive_frozen_input")
         self.scoring_context = scoring_context
         self.experiment_id = plan["experiment"]["experiment_id"]
@@ -148,7 +151,8 @@ class TrialJournal(RunRecords, EvidenceStore):
             resumed_case_ids=list(resume_case_ids),
             diagnostic=diagnostic,
         )
-        config_bytes, bundle_bytes = json_bytes(config), json_bytes(bundle)
+        config_bytes = pre_encoded_config if pre_encoded_config is not None else json_bytes(config)
+        bundle_bytes = pre_encoded_bundle if pre_encoded_bundle is not None else json_bytes(bundle)
         selection = dict(
             schema_version=SCHEMA_VERSION,
             run_id=self.run_id,
@@ -173,6 +177,7 @@ class TrialJournal(RunRecords, EvidenceStore):
                 },
                 configuration_source,
                 self.redactor,
+                encoded_documents={"config": config_bytes, "bundle": bundle_bytes},
             )
             atomic_bytes(self.path / "inputs.json", json_bytes(inputs))
             self._open_logs(
@@ -191,9 +196,17 @@ class TrialJournal(RunRecords, EvidenceStore):
             raise
         self.selected = selected
         self.scorer_sha256 = selection["scorer_sha256"]
+        emit_live_event(
+            {
+                "kind": "run_created",
+                "run_id": self.run_id,
+                "run_path": str(self.path.resolve()),
+            }
+        )
 
     def _publish_observation(self, row):
-        self._append_encoded("observations.jsonl", json_bytes(row), sync=True)
+        self._append_encoded("observations.jsonl", json_bytes(row), sync=False)
+        self._logs["observations.jsonl"].flush()
 
     def _publish_prepared(self, row):
         self._append_encoded("request-bodies.jsonl", json_bytes(row), sync=True)
@@ -236,6 +249,7 @@ class TrialJournal(RunRecords, EvidenceStore):
             sync=event_type in ("request_started", "request_finished", "score", "run_stopped"),
         )
         self._seq["events.jsonl"] = seq
+        emit_live_event({"kind": "trial_event", "run_id": self.run_id, "row": event})
         return event
 
     def sample(self, sample):
@@ -253,6 +267,7 @@ class TrialJournal(RunRecords, EvidenceStore):
         validate_document("sample", value)
         self._append("memory.jsonl", value)
         self._seq["memory.jsonl"] = seq
+        emit_live_event({"kind": "memory_sample", "run_id": self.run_id, "row": value})
 
     def seal(self, extra=None):
         try:

@@ -1,6 +1,7 @@
 """Independent one-second environment polling and declared resource cadence."""
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import time
 
 from inferyard.platforms.environment_projection import periodic_environment
@@ -18,6 +19,13 @@ async def run_sampler(sampler):
     loop = asyncio.get_running_loop()
     interval = sampler.config["telemetry"]["interval_ms"] / 1000
     due = environment_due = loop.time()
+    sensors = getattr(sampler, "sensors", None)
+    offload = (
+        hasattr(sampler, "collect_fast")
+        and getattr(sampler, "clock", None) is time.monotonic_ns
+        and getattr(sensors, "clock", None) is time.monotonic_ns
+    )
+    executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="iy-sampler") if offload else None
     try:
         while not sampler.stopped:
             actual = loop.time()
@@ -30,20 +38,30 @@ async def run_sampler(sampler):
                 }
                 endpoint = sampler.config["endpoint"]
                 pid, ticks = endpoint["server_pid"], endpoint["process_start_ticks"]
-                for sample in [
-                    *sampler.collect(pid, ticks),
-                    *sampler.gpu_memory_samples(pid, ticks),
-                ]:
-                    sampler.store.sample(sample)
+                if executor is not None:
+                    phase, req_id, fast_rows = sampler.collect_fast(pid, ticks)
+                    gpu_rows = sampler.gpu_memory_samples(pid, ticks)
+                    temp_rows = await loop.run_in_executor(executor, sensors.collect, phase, req_id)
+                    for sample in [*fast_rows, *gpu_rows, *temp_rows]:
+                        sampler.store.sample(sample)
+                else:
+                    for sample in [
+                        *sampler.collect(pid, ticks),
+                        *sampler.gpu_memory_samples(pid, ticks),
+                    ]:
+                        sampler.store.sample(sample)
             if actual >= environment_due:
+                snap_phase = sampler.phase
+                consts = getattr(sampler, "environment_constants", None)
+                env_raw = (
+                    await loop.run_in_executor(executor, lambda c=consts: environment_snapshot(constants=c))
+                    if executor is not None
+                    else environment_snapshot(constants=consts)
+                )
                 observation = {
                     "monotonic_ns": time.monotonic_ns(),
-                    "phase": sampler.phase,
-                    "snapshot": periodic_environment(
-                        environment_snapshot(
-                            constants=getattr(sampler, "environment_constants", None)
-                        )
-                    ),
+                    "phase": snap_phase,
+                    "snapshot": periodic_environment(env_raw),
                 }
                 sampler.store.observation("environment.jsonl", observation)
                 environment_due = advance(environment_due, 1, loop.time())
@@ -57,4 +75,6 @@ async def run_sampler(sampler):
         sampler.failure = exc
         raise
     finally:
+        if executor is not None:
+            executor.shutdown(wait=True)
         sampler.close_gpu_memory()

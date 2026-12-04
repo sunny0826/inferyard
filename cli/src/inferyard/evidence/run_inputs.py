@@ -8,7 +8,7 @@ from inferyard.contracts.validation import validate_document, json_bytes
 from inferyard.errors import ContractError, EvidenceError
 
 
-def frozen_inputs(run_id, documents, configuration_source, redactor):
+def frozen_inputs(run_id, documents, configuration_source, redactor, *, encoded_documents=None):
     source = (
         configuration_source
         if configuration_source is not None
@@ -36,6 +36,7 @@ def frozen_inputs(run_id, documents, configuration_source, redactor):
             }
         elif source["media_type"] is not None:
             raise ValueError
+        pre_encoded = encoded_documents or {}
         envelope = {
             "schema_version": SCHEMA_VERSION,
             "evidence_layout_version": 2,
@@ -43,7 +44,9 @@ def frozen_inputs(run_id, documents, configuration_source, redactor):
             "documents": {
                 name: {
                     "payload": payload,
-                    "sha256": hashlib.sha256(json_bytes(payload)).hexdigest(),
+                    "sha256": hashlib.sha256(
+                        pre_encoded[name] if name in pre_encoded else json_bytes(payload)
+                    ).hexdigest(),
                 }
                 for name, payload in documents.items()
             },

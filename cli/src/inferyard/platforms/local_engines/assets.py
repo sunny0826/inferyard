@@ -1,16 +1,19 @@
 """Lightweight local engine runtime, template, and binding verification without weight hashing."""
 
 import hashlib
+import json
 from pathlib import Path
 
 from inferyard.errors import PreflightError
 from inferyard.contracts.validation import json_bytes, strict_json_loads
-from inferyard.platforms.identity import FileIdentity, hash_file
+from inferyard.platforms.identity import FileIdentity, cached_hash_file
 from inferyard.platforms.local_engines.installation import verify_installation
 
 type JsonScalar = str | int | float | bool | None
 type JsonTree = JsonScalar | list[JsonTree] | dict[str, JsonTree]
 type JsonObject = dict[str, JsonTree]
+
+_BOUND_JSON_CACHE: dict[tuple[int, int, int, int, str], str] = {}
 
 
 def _parse(raw: bytes) -> JsonObject:
@@ -20,8 +23,24 @@ def _parse(raw: bytes) -> JsonObject:
         raise PreflightError("local_engine_json_unreadable") from exc
 
 
+def seed_bound_json_cache(path: Path, expected_sha256: str, canonical_raw: bytes) -> None:
+    try:
+        identity = cached_hash_file(path, expected_sha256)
+        key = (identity.device, identity.inode, identity.size, identity.mtime_ns, identity.sha256)
+        _BOUND_JSON_CACHE.pop(key, None)
+        _BOUND_JSON_CACHE[key] = canonical_raw.decode("utf-8")
+        while len(_BOUND_JSON_CACHE) > 32:
+            _BOUND_JSON_CACHE.pop(next(iter(_BOUND_JSON_CACHE)))
+    except (OSError, UnicodeError, PreflightError):
+        pass
+
+
 def bound_json(path: str | Path, digest: str | None = None) -> tuple[JsonObject, FileIdentity]:
-    identity = hash_file(Path(path), digest)
+    identity = cached_hash_file(Path(path), digest)
+    key = (identity.device, identity.inode, identity.size, identity.mtime_ns, identity.sha256)
+    cached = _BOUND_JSON_CACHE.get(key)
+    if cached is not None:
+        return json.loads(cached), identity
     try:
         raw = Path(path).read_bytes()
     except OSError as exc:
@@ -31,6 +50,10 @@ def bound_json(path: str | Path, digest: str | None = None) -> tuple[JsonObject,
     value = _parse(raw)
     if raw != json_bytes(value):
         raise PreflightError("local_engine_frozen_json_not_canonical")
+    _BOUND_JSON_CACHE.pop(key, None)
+    _BOUND_JSON_CACHE[key] = raw.decode("utf-8")
+    while len(_BOUND_JSON_CACHE) > 32:
+        _BOUND_JSON_CACHE.pop(next(iter(_BOUND_JSON_CACHE)))
     return value, identity
 
 
@@ -43,7 +66,7 @@ def _verify_polystrata_config(config: JsonObject, declaration: JsonObject) -> Fi
 
     engine = config["engine"]
     ps_path = Path(engine["polystrata_config_path"])
-    ps_file = hash_file(ps_path, engine["polystrata_config_sha256"])
+    ps_file = cached_hash_file(ps_path, engine["polystrata_config_sha256"])
     try:
         raw = ps_path.read_bytes()
     except OSError as exc:
@@ -106,7 +129,7 @@ def _inspect(
     if engine["family"] == "polystrata":
         extra_files.append(_verify_polystrata_config(config, declaration))
     _verify_model_path(model)
-    template_file = hash_file(Path(model["template_path"]), model["template_sha256"])
+    template_file = cached_hash_file(Path(model["template_path"]), model["template_sha256"])
     files = [runtime_file, template_file, *extra_files]
     return runtime, runtime_files, files
 
@@ -116,9 +139,10 @@ def assets(config: JsonObject) -> tuple[JsonObject, list[FileIdentity], list[Fil
 
 
 def preflight_assets(config: JsonObject) -> tuple[JsonObject, list[FileIdentity]]:
-    from inferyard.platforms.local_engines.service import validate_binding
+    from inferyard.platforms.local_engines.service import _remember, validate_binding
 
-    runtime, _, files = _inspect(config)
+    runtime, runtime_files, files = _inspect(config)
+    _remember(config, runtime, runtime_files, files)
     endpoint = config["endpoint"]
     binding, binding_file = bound_json(endpoint["binding_path"], endpoint["binding_sha256"])
     validate_binding(binding, config)

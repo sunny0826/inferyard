@@ -11,7 +11,7 @@ from inferyard.errors import PreflightError
 from inferyard.platforms import engine_fit_macos as native
 from inferyard.platforms.identity import (
     FileIdentity,
-    hash_file,
+    cached_hash_file,
     process_start_ticks,
     service_origin,
 )
@@ -20,7 +20,7 @@ from inferyard.platforms.local_engines.installation import check_family_platform
 from inferyard.platforms.local_engines.startup import validate_startup
 from inferyard.platforms.local_engines.workers import observe_workers
 from inferyard.platforms.macos_identity import _listener_identity
-from inferyard.platforms.macos_process import lsof_records
+from inferyard.platforms.macos_process import tcp_listener_records
 
 DEFINITION = "local-engine-binding.v1"
 _CACHE_LIMIT = 8
@@ -133,9 +133,9 @@ def _direct(
         )
         + b"\0"
     )
-    identity = hash_file(executable)
+    identity = cached_hash_file(executable)
     origin, address, port = service_origin(endpoint["url"])
-    rows = lsof_records(pid, [])
+    rows = tcp_listener_records(pid)
     listener = _listener_identity(pid, address, port, rows)
     native.unique_listener(pid, address, port)
     model = Path(config["model"]["local_path"]).resolve(strict=True)
@@ -241,7 +241,7 @@ def _direct_cross_platform(
         )
         + b"\0"
     )
-    identity = hash_file(executable)
+    identity = cached_hash_file(executable)
     origin, address, port = service_origin(endpoint["url"])
     listener = _psutil_listener_identity(psutil, proc, pid, address, port)
     model = Path(config["model"]["local_path"]).resolve(strict=True)
@@ -280,7 +280,7 @@ def _observe_workers_cross_platform(
         _verify_same_user(child_proc, psutil)
         parent = child_proc.ppid()
         start, _, raw, executable, cwd = _psutil_process_state(child, psutil)
-        identity = hash_file(executable)
+        identity = cached_hash_file(executable)
         rows.append(
             {
                 "pid": child,

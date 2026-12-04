@@ -121,34 +121,43 @@ func (s *Service) clearNodeForSweep(ctx context.Context, sweepID string, stopRun
 
 // clearNodeForSweepOn stops confirmed services and verifies the node is idle before the batch starts.
 func (s *Service) clearNodeForSweepOn(ctx context.Context, nodeID, sweepID string, stopRunning bool, confirmedStop []string) *ApiError {
+	_, err := s.clearNodeForSweepChangedOn(ctx, nodeID, sweepID, stopRunning, confirmedStop)
+	return err
+}
+
+func (s *Service) clearNodeForSweepChangedOn(ctx context.Context, nodeID, sweepID string, stopRunning bool, confirmedStop []string) (bool, *ApiError) {
 	busyErr := func(busy []string) *ApiError {
 		e := Conflict("sweep_services_running")
 		e.Details["services"] = busy
 		return e
 	}
+	stoppedAny := false
 	if stopRunning {
 		busy, apiErr := s.sweepNodeBusy(nodeID)
 		if apiErr != nil {
-			return apiErr
+			return false, apiErr
 		}
 		if hasUnconfirmedBusyServices(busy, confirmedStop) {
-			return busyErr(busy)
+			return false, busyErr(busy)
 		}
-		if isLocalNode(nodeID) {
-			apiErr = s.stopActiveServicesAndWait(ctx, sweepID)
-		} else {
-			apiErr = s.stopRemoteServicesForSweep(ctx, nodeID, sweepID)
-		}
-		if apiErr != nil {
-			return apiErr
+		if len(busy) > 0 {
+			if isLocalNode(nodeID) {
+				apiErr = s.stopActiveServicesAndWait(ctx, sweepID)
+			} else {
+				apiErr = s.stopRemoteServicesForSweep(ctx, nodeID, sweepID)
+			}
+			if apiErr != nil {
+				return false, apiErr
+			}
+			stoppedAny = true
 		}
 	}
 	busy, apiErr := s.sweepNodeBusy(nodeID)
 	if apiErr != nil {
-		return apiErr
+		return false, apiErr
 	}
 	if len(busy) > 0 {
-		return busyErr(busy)
+		return false, busyErr(busy)
 	}
-	return nil
+	return stoppedAny, nil
 }

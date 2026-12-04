@@ -5,7 +5,7 @@ import platform
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from inferyard.config.loader import load_config
+from inferyard.config.loader import LoadedConfig, load_config, verify_rendered_config
 from inferyard.config.toml_writer import render
 from inferyard.contracts.endpoint import validate_endpoint
 from inferyard.errors import PreflightError
@@ -33,11 +33,11 @@ def arguments(pid):
     return (Path("/proc") / str(pid) / "cmdline").read_bytes().decode().rstrip("\0").split("\0")
 
 
-def bind(candidate, pid, endpoint, *, ticks=None, argv=None):
+def bind(candidate, pid, endpoint, *, ticks=None, argv=None, loaded: LoadedConfig | None = None):
     validate_endpoint(endpoint)
     if type(pid) is not int or pid <= 0:
         raise PreparationError("invalid_input")
-    config = load_config(candidate).config.to_dict()
+    config = (loaded or load_config(candidate)).config.to_dict()
     read_ticks, read_argv = ticks or process_start_ticks, argv or arguments
     try:
         start = read_ticks(pid)
@@ -65,14 +65,17 @@ def bind(candidate, pid, endpoint, *, ticks=None, argv=None):
 
 
 def prepare(request):
-    candidate_config = load_config(request.candidate).config.to_dict()
+    loaded_candidate = load_config(request.candidate)
+    candidate_config = loaded_candidate.config.to_dict()
     if candidate_config.get("definition") == "local-engine-config.v1":
         from inferyard.config.local_engines.binding import prepare as local_prepare
 
-        return local_prepare(request)
+        return local_prepare(request, loaded=loaded_candidate)
     require_platform(("Linux", "x64"), ("Windows", "x64"), ("Darwin", "arm64"))
     new_path(request.out, (request.candidate,))
-    config, start = bind(request.candidate, request.server_pid, request.endpoint_url)
+    config, start = bind(
+        request.candidate, request.server_pid, request.endpoint_url, loaded=loaded_candidate
+    )
     try:
         content = render(
             config, comment="Bound to an external service; run performs current probes."
@@ -81,7 +84,7 @@ def prepare(request):
         raise PreparationError("serialization_mismatch", 4) from None
     output = NewDirectory(request.out, (request.candidate,))
     out = output.write("config.toml", content.encode())
-    if load_config(out).config.to_dict() != config:
+    if not verify_rendered_config(out, content, config):
         raise PreparationError("serialization_mismatch", 4)
     details = {
         **base_details(output.path),

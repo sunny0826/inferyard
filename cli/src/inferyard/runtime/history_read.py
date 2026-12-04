@@ -17,7 +17,7 @@ from inferyard.contracts.engine_profiles import is_local
 from inferyard.contracts.validation import validate_document
 from inferyard.analysis.ledger import read_run_projection, read_trial
 from inferyard.errors import ContractError, EvidenceError, UnsupportedFormat
-from inferyard.evidence.trial_evidence import TrialEvidence, verify_reference
+from inferyard.evidence.trial_evidence import cached_projection_evidence, verify_reference
 
 
 def _args_without_endpoint(args: list[str]) -> list[str]:
@@ -103,7 +103,7 @@ def _identity_classification(
 
 
 def _read_envelope_identity(path: Path) -> JSONRecord:
-    reads = TrialEvidence(path.resolve(), projection=True)
+    reads = cached_projection_evidence(path.resolve())
     if reads.layout_version != 2:
         raise EvidenceError("identity_fallback_requires_layout2")
     return {"run": reads.input("run"), "selection": reads.input("selection")}
@@ -172,7 +172,7 @@ def _binding(
     path: Path, data: JSONRecord, trial_metadata: JSONRecord, context: HistoryContext
 ) -> tuple[JSONRecord | None, bool, str | None]:
     evidence = (
-        trial_metadata["evidence"] if context.full_verification else TrialEvidence(path, projection=True)
+        trial_metadata["evidence"] if context.full_verification else cached_projection_evidence(path)
     )
     binding = evidence.observation("service_binding", stage="prepare")
     sealed = False

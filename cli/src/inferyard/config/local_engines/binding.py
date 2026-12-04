@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from inferyard.config.loader import load_config
+from inferyard.config.loader import LoadedConfig, load_config, verify_rendered_config
 from inferyard.config.service_binding import arguments as process_arguments
 from inferyard.config.toml_writer import render
 from inferyard.contracts.endpoint import validate_endpoint
@@ -11,7 +11,7 @@ from inferyard.contracts.validation import json_bytes
 from inferyard.errors import PreflightError
 from inferyard.platforms.identity import hash_file, process_start_ticks
 from inferyard.platforms.local_engines import bind_service
-from inferyard.platforms.local_engines.assets import bound_json
+from inferyard.platforms.local_engines.assets import seed_bound_json_cache
 from inferyard.platforms.local_engines.service import validate_binding
 from inferyard.platforms.local_engines.startup import _optional_value
 from inferyard.platforms.startup_arguments import replace_arguments
@@ -54,10 +54,10 @@ def _reconcile_polystrata_sibling_config(config: dict, pid: int, expected_start:
     engine["polystrata_config_path"] = live_cfg_raw
 
 
-def prepare(request):
+def prepare(request, *, loaded: LoadedConfig | None = None):
     validate_endpoint(request.endpoint_url)
     out = new_path(request.out, (request.candidate,))
-    config = load_config(request.candidate).config.to_dict()
+    config = (loaded or load_config(request.candidate)).config.to_dict()
     if type(request.server_pid) is not int or request.server_pid <= 0:
         raise PreparationError("invalid_input")
     start = process_start_ticks(request.server_pid)
@@ -70,19 +70,20 @@ def prepare(request):
     config["endpoint"].pop("binding_sha256", None)
     _reconcile_polystrata_sibling_config(config, request.server_pid, start)
     binding = bind_service(config)
+    binding_raw = json_bytes(binding)
+    binding_sha = sha256(binding_raw)
     config["endpoint"].update(
         binding_path=str(out / "binding.json"),
-        binding_sha256=sha256(json_bytes(binding)),
+        binding_sha256=binding_sha,
     )
     content = render(config)
     output = NewDirectory(request.out, (request.candidate,))
-    output.write("binding.json", json_bytes(binding))
+    binding_target = output.write("binding.json", binding_raw)
     target = output.write("config.toml", content.encode())
-    if load_config(target).config.to_dict() != config:
+    if not verify_rendered_config(target, content, config):
         raise PreparationError("serialization_mismatch", 4)
-    endpoint = config["endpoint"]
-    binding, _ = bound_json(endpoint["binding_path"], endpoint["binding_sha256"])
     validate_binding(binding, config)
+    seed_bound_json_cache(binding_target, binding_sha, binding_raw)
     return finish(
         output,
         "preparation.json",

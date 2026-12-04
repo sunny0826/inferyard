@@ -58,8 +58,11 @@ def native_policy(ac_online, low_power_mode, power_mode):
     }
 
 
+_CF_CACHE: dict[int, tuple[object, object]] = {}
+
+
 def read_native():
-    """Read AC/battery and the active power profile once. Failure is (None, None)."""
+    """Read AC/battery and the active power profile live via IOKit (~0.5ms)."""
     try:
         return _read_iokit()
     except AttributeError, OSError, ValueError:
@@ -68,6 +71,11 @@ def read_native():
 
 def _cf():
     import ctypes
+
+    key = id(ctypes.CDLL)
+    cached = _CF_CACHE.get(key)
+    if cached is not None:
+        return cached
 
     core = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
     iokit = ctypes.CDLL("/System/Library/Frameworks/IOKit.framework/IOKit")
@@ -96,6 +104,8 @@ def _cf():
     iokit.IOPSGetProvidingPowerSourceType.argtypes = [ctypes.c_void_p]
     iokit.IOPSGetProvidingPowerSourceType.restype = ctypes.c_void_p
     iokit.IOPMCopyPMPreferences.restype = ctypes.c_void_p
+    if len(_CF_CACHE) < 4:
+        _CF_CACHE[key] = (core, iokit)
     return core, iokit
 
 

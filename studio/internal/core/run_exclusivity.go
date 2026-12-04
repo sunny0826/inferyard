@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -256,8 +256,10 @@ type runExclusivityTracker struct {
 	service     *Service
 	port        int
 	excludePIDs []int
+	mu          sync.Mutex
 	status      string
 	lastProbe   time.Time
+	initDone    chan struct{}
 }
 
 func (s *Service) startRunExclusivity(ctx context.Context, t *runEntry) *runExclusivityTracker {
@@ -274,22 +276,36 @@ func (s *Service) startRunExclusivity(ctx context.Context, t *runEntry) *runExcl
 		port:        port,
 		excludePIDs: excludePIDs,
 	}
-	if port > 0 {
-		tr.probeNow(ctx, t)
-	} else {
+	if port <= 0 {
 		tr.status = ExclusivityUnknown
 		s.mu.Lock()
 		t.Task.Exclusivity = ExclusivityUnknown
 		s.mu.Unlock()
+		return tr
 	}
+	tr.initDone = make(chan struct{})
+	go func() {
+		defer close(tr.initDone)
+		tr.probeNow(ctx, t)
+	}()
 	return tr
 }
 
 func (tr *runExclusivityTracker) poll(ctx context.Context, t *runEntry) {
-	if tr == nil || tr.port <= 0 || tr.status == ExclusivityExternal {
+	if tr == nil || tr.port <= 0 {
 		return
 	}
-	if !tr.lastProbe.IsZero() && time.Since(tr.lastProbe) < exclusivityPollInterval {
+	if tr.initDone != nil {
+		select {
+		case <-tr.initDone:
+		default:
+			return
+		}
+	}
+	tr.mu.Lock()
+	skip := tr.status == ExclusivityExternal || (!tr.lastProbe.IsZero() && time.Since(tr.lastProbe) < exclusivityPollInterval)
+	tr.mu.Unlock()
+	if skip {
 		return
 	}
 	tr.probeNow(ctx, t)
@@ -297,15 +313,20 @@ func (tr *runExclusivityTracker) poll(ctx context.Context, t *runEntry) {
 
 func (tr *runExclusivityTracker) probeNow(ctx context.Context, t *runEntry) {
 	res := ProbePortExternalConnections(ctx, tr.port, tr.excludePIDs)
-	tr.lastProbe = time.Now()
+	nowAt := time.Now()
+	tr.mu.Lock()
 	if tr.status == "" {
 		tr.status = res.Status
 	} else {
 		tr.status = mergeExclusivityStatus(tr.status, res.Status)
 	}
+	tr.lastProbe = nowAt
+	status := tr.status
+	tr.mu.Unlock()
+
 	tr.service.mu.Lock()
-	if t.Task.Exclusivity != tr.status {
-		t.Task.Exclusivity = tr.status
+	if t.Task.Exclusivity != status {
+		t.Task.Exclusivity = status
 	}
 	tr.service.mu.Unlock()
 }
@@ -314,7 +335,12 @@ func (tr *runExclusivityTracker) finish(t *runEntry) {
 	if tr == nil {
 		return
 	}
+	if tr.initDone != nil {
+		<-tr.initDone
+	}
+	tr.mu.Lock()
 	status := tr.status
+	tr.mu.Unlock()
 	if !validExclusivityStatus(status) {
 		status = ExclusivityUnknown
 	}
@@ -336,141 +362,4 @@ func (tr *runExclusivityTracker) finish(t *runEntry) {
 	for _, id := range batchRunIDs {
 		tr.service.recordRunExclusivity(id, status)
 	}
-}
-
-func (s *Service) resolveRunProbeTarget(t *runEntry) (int, []int) {
-	var port int
-	var pids []int
-	if t.probeEndpoint != "" {
-		port = portFromEndpoint(t.probeEndpoint)
-	}
-	if t.probePID > 0 {
-		pids = append(pids, t.probePID)
-	}
-	if port <= 0 && t.local != nil && t.local.bound != nil {
-		port = portFromEndpoint(t.local.bound.Endpoint)
-		if t.local.bound.Pid > 0 {
-			pids = append(pids, int(t.local.bound.Pid))
-		}
-	}
-	if port <= 0 && t.Task.ConfigPath != nil {
-		cfgPort, cfgPID := readConfigEndpointTarget(*t.Task.ConfigPath)
-		if cfgPort > 0 {
-			port = cfgPort
-		}
-		if cfgPID > 0 {
-			pids = append(pids, cfgPID)
-		}
-	}
-	if port <= 0 && t.Task.ResumeFrom != nil && *t.Task.ResumeFrom != "" {
-		cfgPort, cfgPID := readInputsEndpointTarget(*t.Task.ResumeFrom)
-		if cfgPort > 0 {
-			port = cfgPort
-		}
-		if cfgPID > 0 {
-			pids = append(pids, cfgPID)
-		}
-	}
-	if port <= 0 && t.Task.ContextSpeed != nil {
-		eng := s.Engine()
-		if p := portFromEndpoint(eng.Endpoint); p > 0 {
-			port = p
-		}
-		if eng.Pid > 0 {
-			pids = append(pids, int(eng.Pid))
-		}
-	}
-	if port > 0 {
-		pids = append(pids, s.managedPIDsOnPort(port)...)
-	}
-	return port, pids
-}
-
-func readInputsEndpointTarget(runDir string) (int, int) {
-	if strings.TrimSpace(runDir) == "" {
-		return 0, 0
-	}
-	raw, err := os.ReadFile(filepath.Join(runDir, "inputs.json"))
-	if err != nil {
-		return 0, 0
-	}
-	ep := obj(payload(raw, "config")["endpoint"])
-	if ep == nil {
-		return 0, 0
-	}
-	var serverPID int
-	if p := integer(ep["server_pid"]); p != nil && *p > 0 {
-		serverPID = int(*p)
-	}
-	return portFromEndpoint(str(text(ep["url"]))), serverPID
-}
-
-func readConfigEndpointTarget(configPath string) (int, int) {
-	if configPath == "" {
-		return 0, 0
-	}
-	raw, err := os.ReadFile(configPath)
-	if err != nil {
-		return 0, 0
-	}
-	var endpointURL string
-	var serverPID int
-	section := ""
-	for _, line := range strings.Split(string(raw), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		if strings.HasPrefix(line, "[") {
-			section = strings.Trim(line, "[]")
-			continue
-		}
-		if section != "endpoint" {
-			continue
-		}
-		k, v, ok := strings.Cut(line, "=")
-		if !ok {
-			continue
-		}
-		switch strings.TrimSpace(k) {
-		case "url":
-			_ = json.Unmarshal([]byte(strings.TrimSpace(v)), &endpointURL)
-		case "server_pid":
-			var p int64
-			if json.Unmarshal([]byte(strings.TrimSpace(v)), &p) == nil && p > 0 {
-				serverPID = int(p)
-			}
-		}
-	}
-	return portFromEndpoint(endpointURL), serverPID
-}
-
-func descendantPIDsOf(rootPID int) []int {
-	if runtime.GOOS == "windows" || rootPID <= 0 {
-		return nil
-	}
-	rows, err := engineProcessTable()
-	if err != nil {
-		return nil
-	}
-	children := map[int64][]int64{}
-	for _, r := range rows {
-		children[r.parent] = append(children[r.parent], r.pid)
-	}
-	var out []int
-	queue := []int64{int64(rootPID)}
-	seen := map[int64]bool{int64(rootPID): true}
-	for len(queue) > 0 {
-		cur := queue[0]
-		queue = queue[1:]
-		for _, ch := range children[cur] {
-			if seen[ch] || ch <= 0 {
-				continue
-			}
-			seen[ch] = true
-			out = append(out, int(ch))
-			queue = append(queue, ch)
-		}
-	}
-	return out
 }

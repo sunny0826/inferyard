@@ -52,6 +52,8 @@ class KeyData(c.Structure):
 
 
 class SMC:
+    _SHARED_INFO_CACHE: dict[tuple[int, str], dict] = {}
+
     def __init__(self):
         if sys.platform != "darwin" or c.sizeof(KeyData) != 80:
             raise SMCError("smc_native_abi_unavailable")
@@ -82,6 +84,7 @@ class SMC:
                 raise SMCError("smc_connection_unavailable")
             self.io, self.service, self.connection = io, service, connection.value
             self.entry_id = self.identity()
+            self._info_cache = {}
         except BaseException:
             if connection.value:
                 io.IOServiceClose(connection.value)
@@ -106,9 +109,7 @@ class SMC:
             raise SMCError("smc_identity_unavailable")
         return value.value
 
-    def _rpc(self, request):
-        if self.identity() != self.entry_id:
-            raise SMCError("source_changed")
+    def _rpc_unchecked(self, request):
         response, size = KeyData(), c.c_size_t(c.sizeof(KeyData))
         code = self.io.IOConnectCallStructMethod(
             self.connection,
@@ -120,6 +121,12 @@ class SMC:
         )
         if code or response.result or size.value != c.sizeof(KeyData):
             raise SMCError("smc_read_unavailable")
+        return response
+
+    def _rpc(self, request):
+        if self.identity() != self.entry_id:
+            raise SMCError("source_changed")
+        response = self._rpc_unchecked(request)
         if self.identity() != self.entry_id:
             raise SMCError("source_changed")
         return response
@@ -130,35 +137,65 @@ class SMC:
             raise SMCError("invalid_smc_key")
         return int.from_bytes(key.encode("ascii"), "big")
 
-    def info(self, key):
+    def _info_unchecked(self, key):
+        cached = self._info_cache.get(key)
+        if cached is None:
+            cached = self._SHARED_INFO_CACHE.get((self.entry_id, key))
+            if cached is not None:
+                self._info_cache[key] = cached
+        if cached is not None:
+            return dict(cached)
         request = KeyData(key=self._key(key), command=9)
-        info = self._rpc(request).info
-        return {
+        info = self._rpc_unchecked(request).info
+        result = {
             "size": info.size,
             "type": info.kind.to_bytes(4, "big").decode("ascii"),
             "attributes": info.attributes,
         }
+        self._info_cache[key] = result
+        if len(self._SHARED_INFO_CACHE) < 4096:
+            self._SHARED_INFO_CACHE[(self.entry_id, key)] = result
+        return dict(result)
+
+    def info(self, key):
+        if self.identity() != self.entry_id:
+            raise SMCError("source_changed")
+        result = self._info_unchecked(key)
+        if self.identity() != self.entry_id:
+            raise SMCError("source_changed")
+        return result
 
     def read(self, key):
-        info = self.info(key)
+        if self.identity() != self.entry_id:
+            raise SMCError("source_changed")
+        info = self._info_unchecked(key)
         if not 0 < info["size"] <= 32:
             raise SMCError("invalid_smc_payload_size")
         request = KeyData(key=self._key(key), command=5)
         request.info = KeyInfo(info["size"], self._key(info["type"]), info["attributes"])
-        raw = bytes(self._rpc(request).data[: info["size"]])
+        raw = bytes(self._rpc_unchecked(request).data[: info["size"]])
+        if self.identity() != self.entry_id:
+            raise SMCError("source_changed")
         return info, raw
 
     def keys(self, *, limit=4096):
-        info, raw = self.read("#KEY")
+        if self.identity() != self.entry_id:
+            raise SMCError("source_changed")
+        info = self._info_unchecked("#KEY")
         if info["size"] != 4 or info["type"] != "ui32":
             raise SMCError("smc_key_inventory_invalid")
+        req = KeyData(key=self._key("#KEY"), command=5)
+        req.info = KeyInfo(info["size"], self._key(info["type"]), info["attributes"])
+        raw = bytes(self._rpc_unchecked(req).data[:4])
         count = int.from_bytes(raw, "big")
         if not 0 < count <= limit:
             raise SMCError("smc_key_inventory_limit")
         keys = [
-            self._rpc(KeyData(command=8, index=i)).key.to_bytes(4, "big").decode("ascii")
+            self._rpc_unchecked(KeyData(command=8, index=i)).key.to_bytes(4, "big").decode("ascii")
             for i in range(count)
         ]
+        if self.identity() != self.entry_id:
+            raise SMCError("source_changed")
         if len(set(keys)) != count:
             raise SMCError("smc_key_inventory_duplicate")
         return keys

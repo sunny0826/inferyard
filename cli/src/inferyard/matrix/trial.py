@@ -82,6 +82,11 @@ class NodeTrialExecutor:
         except (ValueError, OSError, RuntimeError) as exc:
             return None, str(exc) or "engine_start_failed"
         service_id = started["service_id"]
+        ready_ev = (
+            self.supervisor.ready_event(service_id)
+            if hasattr(self.supervisor, "ready_event")
+            else None
+        )
         while True:
             record = self.supervisor.services.get(service_id) or {}
             status = record.get("status")
@@ -90,7 +95,13 @@ class NodeTrialExecutor:
             if status != "starting":
                 await self._stop(service_id)
                 return None, str(record.get("error") or "engine_start_failed")
-            await asyncio.sleep(0.2)
+            if ready_ev is not None:
+                try:
+                    await asyncio.wait_for(ready_ev.wait(), timeout=0.2)
+                except TimeoutError:
+                    pass
+            else:
+                await asyncio.sleep(0.2)
 
     async def __call__(self, job_dir: Path, params: dict) -> TrialOutcome:
         from inferyard.application.execution import execute_async

@@ -21,7 +21,7 @@ class RunRecords:
 
     def observe(self, kind, payload, *, stage, key=None):
         self._ensure_writable()
-        cleaned = self.redactor.clean(payload)
+        cleaned = self.redactor.clean(payload) if self.redactor.secrets else payload
         try:
             row = {
                 "schema_version": SCHEMA_VERSION,
@@ -63,7 +63,7 @@ class RunRecords:
 
     def prepare_request(self, request_id, phase, ordinal, body):
         self._ensure_writable()
-        cleaned = self.redactor.clean(body)
+        cleaned = self.redactor.clean(body) if self.redactor.secrets else body
         try:
             row = {
                 "schema_version": SCHEMA_VERSION,

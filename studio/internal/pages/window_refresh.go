@@ -429,6 +429,8 @@ func (s *viewState) applyRefreshBatch(b refreshBatch) bool {
 			s.history = b.history
 		}
 		s.historyError = b.historyError
+	} else {
+		s.syncLiveSpeedCurrent(b.tasks)
 	}
 	if mask&refreshReports != 0 {
 		if b.reportsError == nil {

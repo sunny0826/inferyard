@@ -10,14 +10,16 @@ from inferyard.errors import ContractError, PreflightError
 from inferyard.platforms.identity import sanitized_arguments, stat_file
 from inferyard.platforms.macos_native import (
     boot_id,
+    cached_sysctl_string,
     microseconds,
     psutil_module,
-    query,
     swap_snapshot,
-    sysctl_string,
-    sysctl_text,
 )
-from inferyard.platforms.macos_process import lsof_records, mapped_file, matching_listener
+from inferyard.platforms.macos_process import (
+    mapped_file,
+    matching_listener,
+    tcp_listener_records,
+)
 from inferyard.platforms.platform_io import durability
 from inferyard.platforms.power_macos import read_native
 
@@ -68,7 +70,7 @@ def _listener_identity(pid, address, port, rows):
 
 def verify_listener(pid, address, port):
     before = process_start_ticks(pid)
-    rows = lsof_records(pid, [f"-iTCP:{port}", "-sTCP:LISTEN"])
+    rows = tcp_listener_records(pid)
     if process_start_ticks(pid) != before:
         raise PreflightError("service_process_identity_changed")
     return _listener_identity(pid, address, port, rows)
@@ -141,23 +143,11 @@ def _metal_binding(config, engine, pid, rows, bound_files=None):
 
 
 def metal_capability():
-    from inferyard.platforms.device_macos import displays
+    from inferyard.platforms.device_macos import apple_gpu_snapshot, arm64_capable
 
-    if sysctl_text("hw.optional.arm64") != "1":
+    if arm64_capable() is not True:
         raise PreflightError("metal_device_unavailable")
-    text = query(
-        [
-            "/usr/sbin/system_profiler",
-            "-json",
-            "-detailLevel",
-            "mini",
-            "-timeout",
-            "5",
-            "SPDisplaysDataType",
-        ],
-        timeout=6,
-    )
-    gpu = displays(text, unified_memory=True)
+    gpu = apple_gpu_snapshot(unified_memory=True)
     if gpu["status"] != "observed" or not any(
         row.get("metal_supported") is True and row.get("name", "").startswith("Apple")
         for row in gpu["devices"]
@@ -177,7 +167,7 @@ def verify_process(config, model, engine, address, port, *, bound_files=None):
         actual_exe = Path(process.exe()).stat()
         if (actual_exe.st_dev, actual_exe.st_ino) != (engine.device, engine.inode):
             raise PreflightError("service_binary_mismatch")
-        rows = lsof_records(pid, [])
+        rows = tcp_listener_records(pid)
         if process_start_ticks(pid) != expected:
             raise PreflightError("service_process_identity_changed")
         args = process_arguments(pid)[1:]
@@ -189,7 +179,7 @@ def verify_process(config, model, engine, address, port, *, bound_files=None):
         _model_argument(args, process, model)
         listener = _listener_identity(pid, address, port, rows)
         metal = (
-            _metal_binding(config, engine, pid, rows, bound_files)
+            _metal_binding(config, engine, pid, None, bound_files)
             if config["engine"].get("backend") == "metal"
             else None
         )
@@ -246,7 +236,7 @@ def environment_snapshot(constants=None):
             "cpu_model": (
                 captured.get("cpu_model")
                 if constants is not None
-                else sysctl_string("machdep.cpu.brand_string")
+                else cached_sysctl_string("machdep.cpu.brand_string")
             ),
             "memory_total_bytes": total,
             "logical_cpus": constant_value(constants, "logical_cpus", os.cpu_count),

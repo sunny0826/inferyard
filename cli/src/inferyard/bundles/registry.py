@@ -16,12 +16,16 @@ from inferyard.contracts.context_speed_profile import (
     PROFILE as CONTEXT_SPEED_PROFILE,
 )
 from inferyard.contracts.schemas_tasks import EXECUTION_HINTS
-from inferyard.contracts.validation import strict_json_loads, validate_value
+from inferyard.contracts.validation import Document, strict_json_loads, validate_value
 from inferyard.errors import ContractError
 from inferyard.provisioning.preparation_io import PreparationError
 
 _VALID_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
 _CONTEXT_SPEED_CASE_IDS = frozenset(CONTEXT_SPEED_CASES.values())
+_CATALOG_CACHE: tuple[bytes, dict] | None = None
+_RESOURCE_FILE_CACHE: dict[tuple[int, int, int, int], bytes] = {}
+_RESOLVED_BUNDLE_CACHE: dict[bytes, Document] = {}
+_BUNDLE_ID_ENTRY_CACHE: dict[str, dict | None] = {}
 
 
 def _safe_rel_path(name: str) -> PurePosixPath:
@@ -57,13 +61,28 @@ def _read_resource_bytes(rel_path: str) -> bytes:
     rel = _safe_rel_path(rel_path)
     root = _benchmarks_root()
     try:
-        return root.joinpath(*rel.parts).read_bytes()
+        target = root.joinpath(*rel.parts)
+        if isinstance(target, Path):
+            st = target.stat()
+            st_key = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
+            cached = _RESOURCE_FILE_CACHE.get(st_key)
+            if cached is not None:
+                return cached
+            raw = target.read_bytes()
+            _RESOURCE_FILE_CACHE[st_key] = raw
+            while len(_RESOURCE_FILE_CACHE) > 24:
+                _RESOURCE_FILE_CACHE.pop(next(iter(_RESOURCE_FILE_CACHE)))
+            return raw
+        return target.read_bytes()
     except (OSError, ValueError):
         raise PreparationError("package_resource_invalid", 4) from None
 
 
 def catalog() -> dict:
+    global _CATALOG_CACHE
     raw = _read_resource_bytes("catalog.json")
+    if _CATALOG_CACHE is not None and _CATALOG_CACHE[0] == raw:
+        return _CATALOG_CACHE[1]
     try:
         doc = strict_json_loads(raw.decode("utf-8"))
     except (UnicodeError, ContractError) as exc:
@@ -99,6 +118,7 @@ def catalog() -> dict:
             except ContractError as exc:
                 raise PreparationError("package_resource_invalid", 4) from exc
         seen.add(name)
+    _CATALOG_CACHE = (raw, doc)
     return doc
 
 
@@ -119,14 +139,19 @@ def catalog_entry(name_or_id: str) -> dict | None:
     for entry in catalog_entries():
         if entry["name"] == name_or_id:
             return entry
+    if name_or_id in _BUNDLE_ID_ENTRY_CACHE:
+        return _BUNDLE_ID_ENTRY_CACHE[name_or_id]
     # Fallback match by alias / bundle_id inside registered bundles.
     for entry in catalog_entries():
         try:
-            doc = strict_json_loads(_read_resource_bytes(entry["file"]).decode("utf-8"))
+            raw = _read_resource_bytes(entry["file"])
+            doc = _parse_bundle_doc_cached(raw, "package_resource_invalid", 4).to_dict()
         except (PreparationError, UnicodeError, ContractError):
             continue
         if type(doc) is dict and doc.get("bundle_id") == name_or_id:
+            _BUNDLE_ID_ENTRY_CACHE[name_or_id] = entry
             return entry
+    _BUNDLE_ID_ENTRY_CACHE[name_or_id] = None
     return None
 
 
@@ -149,18 +174,36 @@ def _derive_local_name(path: Path, bundle: dict) -> str:
     raise PreparationError("invalid_input")
 
 
-def resolve_bundle_spec(spec: str) -> tuple[str, bytes, dict]:
-    """Resolve either a registered benchmark name or a local bundle JSON path."""
+def _parse_bundle_doc_cached(raw: bytes, error_reason: str, error_code: int = 2) -> Document:
+    digest = hashlib.sha256(raw).digest()
+    cached = _RESOLVED_BUNDLE_CACHE.get(digest)
+    if cached is not None:
+        return cached
+    try:
+        doc = strict_json_loads(raw.decode("utf-8"))
+        validate_bundle(doc)
+        wrapped = Document.parse("bundle", doc)
+    except (UnicodeError, ContractError, ValueError) as exc:
+        raise PreparationError(error_reason, error_code) from exc
+    _RESOLVED_BUNDLE_CACHE.pop(digest, None)
+    _RESOLVED_BUNDLE_CACHE[digest] = wrapped
+    while len(_RESOLVED_BUNDLE_CACHE) > 16:
+        _RESOLVED_BUNDLE_CACHE.pop(next(iter(_RESOLVED_BUNDLE_CACHE)))
+    return wrapped
+
+
+def _parse_bundle_cached(raw: bytes, error_reason: str, error_code: int = 2) -> dict:
+    return _parse_bundle_doc_cached(raw, error_reason, error_code).to_dict()
+
+
+def resolve_bundle_spec_document(spec: str) -> tuple[str, bytes, Document, dict]:
+    """Resolve a registered benchmark name or local bundle path with cached Document."""
     if not isinstance(spec, str) or not spec.strip():
         raise PreparationError("invalid_input")
     if spec in bundle_names():
         raw = bundle_bytes(spec)
-        try:
-            doc = strict_json_loads(raw.decode("utf-8"))
-            validate_bundle(doc)
-        except (UnicodeError, ContractError, ValueError) as exc:
-            raise PreparationError("package_resource_invalid", 4) from exc
-        return spec, raw, doc
+        wrapped = _parse_bundle_doc_cached(raw, "package_resource_invalid", 4)
+        return spec, raw, wrapped, wrapped.to_dict()
 
     path = Path(spec).expanduser()
     try:
@@ -171,11 +214,17 @@ def resolve_bundle_spec(spec: str) -> tuple[str, bytes, dict]:
         raise PreparationError("invalid_input")
     try:
         raw = resolved.read_bytes()
-        doc = strict_json_loads(raw.decode("utf-8"))
-        validate_bundle(doc)
-    except (OSError, UnicodeError, ContractError, ValueError) as exc:
+    except OSError as exc:
         raise PreparationError("invalid_input") from exc
-    return _derive_local_name(resolved, doc), raw, doc
+    wrapped = _parse_bundle_doc_cached(raw, "invalid_input", 2)
+    doc = wrapped.to_dict()
+    return _derive_local_name(resolved, doc), raw, wrapped, doc
+
+
+def resolve_bundle_spec(spec: str) -> tuple[str, bytes, dict]:
+    """Resolve either a registered benchmark name or a local bundle JSON path."""
+    name, raw, _, doc = resolve_bundle_spec_document(spec)
+    return name, raw, doc
 
 
 def effective_execution_hints(bundle: dict, name: str | None = None) -> dict:

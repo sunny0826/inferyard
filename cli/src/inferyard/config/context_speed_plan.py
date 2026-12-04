@@ -11,13 +11,14 @@ from inferyard.contracts.context_speed_profile import CASES, PROFILE
 from inferyard.config.planning import prepare_plan, write_plan
 from inferyard.config.single_plan import compile_single_plan
 from inferyard.errors import ContractError
-from inferyard.contracts.validation import json_bytes
+from inferyard.contracts.validation import Document, json_bytes
 
 
 def experiment_for(config, bundle):
     context = config["conditions"]["context_size"]
     if context not in CASES:
         raise ContractError("context_speed.profile", "context_unsupported")
+    bundle_dict = bundle.to_dict() if type(bundle) is Document and bundle.kind == "bundle" else bundle
     experiment = deepcopy(compile_single_plan(config, bundle)["experiment"])
     experiment.update(profile=PROFILE, name="Context speed measurement")
     workload = experiment["workloads"][0]
@@ -32,20 +33,21 @@ def experiment_for(config, bundle):
     overhead += config["telemetry"]["baseline_seconds"]
     workload["overhead_budget_seconds"] = overhead
     experiment["budget"].update(max_requests=5, max_wall_seconds=5 * (timeout + overhead))
-    classify_workload_inputs(workload, config, bundle, experiment_profile=PROFILE)
+    classify_workload_inputs(workload, config, bundle_dict, experiment_profile=PROFILE)
     return experiment
 
 
 def freeze(loaded, destination=None):
-    config, bundle = loaded.config.to_dict(), loaded.bundle.to_dict()
+    config = loaded.config.to_dict()
     require_review(loaded.bundle)
-    experiment = experiment_for(config, bundle)
+    experiment = experiment_for(config, loaded.bundle)
     workload = experiment["workloads"][0]
     config["bundle"]["path"] = "bundle.json"
+    config_raw = json_bytes(config)
+    bundle_raw = loaded.bundle.to_bytes()
     with TemporaryDirectory(prefix="inferyard-context-speed-") as temporary:
         root = Path(temporary)
-        for kind, document in (("config", config), ("bundle", bundle)):
-            raw = json_bytes(document)
+        for kind, raw in (("config", config_raw), ("bundle", bundle_raw)):
             name = kind + ".json"
             (root / name).write_bytes(raw)
             workload[kind] = {"path": name, "sha256": hashlib.sha256(raw).hexdigest()}

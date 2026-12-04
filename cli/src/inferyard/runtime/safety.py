@@ -50,6 +50,7 @@ class SafetyGuard:
             default_sensors = MacSensors
         else:
             default_sensors = LinuxSensors
+        self._skip_boundary_smc = sensors is None and native_macos()
         self.sensors = sensors if sensors is not None else default_sensors()
         self.sensors.sources = [
             s for s in self.sensors.sources if s["metric_name"] == "temperature"
@@ -70,8 +71,12 @@ class SafetyGuard:
             "scope": "temperature_environment_and_host_busy_cpu_minus_service_cpu",
         }
 
-    def check(self, *, periodic=False):
-        rows = self.sensors.collect("safety", None)
+    def check(self, *, periodic=False, include_thermal=False):
+        rows = (
+            []
+            if (self._skip_boundary_smc and not periodic and not include_thermal)
+            else self.sensors.collect("safety", None)
+        )
         self.last = {
             "temperature_samples": rows,
             "environment": None,

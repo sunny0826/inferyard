@@ -170,8 +170,16 @@ func (s *Service) noteSweepTask(rec *SweepRecord, it *SweepItem, task RunTask) b
 	return true
 }
 
-// waitSweepRun polls to a terminal task; on cancel it stops the run and keeps whatever RunPath it produced.
+// waitSweepRun awaits a terminal task via event wakeup + fallback ticker; on cancel it stops the run and keeps RunPath.
 func (s *Service) waitSweepRun(ctx context.Context, t sweepTarget, rec *SweepRecord, it *SweepItem) (RunTask, sweepItemOutcome) {
+	var wake <-chan struct{}
+	if s != nil && s.Bus != nil {
+		var unsub func()
+		wake, unsub, _ = s.Bus.Subscribe()
+		defer unsub()
+	}
+	ticker := time.NewTicker(50 * time.Millisecond)
+	defer ticker.Stop()
 	for {
 		task, ok := t.RunTask(it.TaskID)
 		if !ok {
@@ -199,12 +207,21 @@ func (s *Service) waitSweepRun(ctx context.Context, t sweepTarget, rec *SweepRec
 				return final, sweepItemAbort
 			}
 			return final, sweepItemCancelled
-		case <-time.After(500 * time.Millisecond):
+		case <-wake:
+		case <-ticker.C:
 		}
 	}
 }
 
 func (s *Service) awaitSweepRunTerminal(t sweepTarget, taskID string) (RunTask, bool) {
+	var wake <-chan struct{}
+	if s != nil && s.Bus != nil {
+		var unsub func()
+		wake, unsub, _ = s.Bus.Subscribe()
+		defer unsub()
+	}
+	ticker := time.NewTicker(25 * time.Millisecond)
+	defer ticker.Stop()
 	deadline := time.Now().Add(sweepStopTimeout)
 	for {
 		task, ok := t.RunTask(taskID)
@@ -215,7 +232,10 @@ func (s *Service) awaitSweepRunTerminal(t sweepTarget, taskID string) (RunTask, 
 			log.Printf("sweep: run %s did not stop within %s", taskID, sweepStopTimeout)
 			return task, false
 		}
-		time.Sleep(200 * time.Millisecond)
+		select {
+		case <-wake:
+		case <-ticker.C:
+		}
 	}
 }
 

@@ -7,7 +7,7 @@ from pathlib import Path
 
 from inferyard.errors import PreflightError
 from inferyard.platforms import engine_fit_macos as native
-from inferyard.platforms.identity import hash_file
+from inferyard.platforms.identity import cached_hash_file
 
 _POLYSTRATA_MACOS_TELEMETRY_EXE = Path("/usr/sbin/ioreg")
 _POLYSTRATA_MACOS_TELEMETRY_ARGS = ("-l", "-w0", "-r", "-c", "IOAccelerator")
@@ -64,7 +64,7 @@ def _observe_workers_once(
             continue
         states[child] = (parent, state, children)
         pending.extend((item, child) for item in children)
-        identity = hash_file(Path(executable).resolve())
+        identity = cached_hash_file(Path(executable).resolve())
         result.append(
             {
                 "pid": child,

@@ -6,11 +6,8 @@ import sys
 from collections.abc import Callable, Mapping, Sequence
 
 from inferyard.application.types import CommandRequest, CommandResult, Handler
-from inferyard.cli.arguments import ArgumentError, Parser
+from inferyard.cli.arguments import ArgumentError, Parser, parser as default_parser
 from inferyard.cli.device_output import format_result, presentation_context
-from inferyard.cli.metadata import versions
-from inferyard.contracts.schemas import export_schema
-from inferyard.contracts.validation_cache import command_validation
 from inferyard.errors import ContractError, EvidenceError, PreflightError, UnsupportedFormat
 from inferyard.contracts.error_reasons import safe_reason
 from inferyard.contracts.redaction import redact_argv_secrets, redact_sensitive_text
@@ -36,13 +33,23 @@ def run(
     argv = list(sys.argv[1:] if argv is None else argv)
     command, output_format = presentation_context(argv)
     try:
-        args = parser_factory().parse_args(argv)
+        cli_parser = (
+            default_parser(argv) if parser_factory is default_parser else parser_factory()
+        )
+        args = cli_parser.parse_args(argv)
         command = args.command or "unknown"
         output_format = getattr(args, "device_format", "json")
         if args.versions or args.schema:
             if args.command:
                 raise ArgumentError("metadata options cannot be combined with a command")
-            payload = versions() if args.versions else export_schema(args.schema)
+            if args.versions:
+                from inferyard.cli.metadata import versions
+
+                payload = versions()
+            else:
+                from inferyard.contracts.schemas import export_schema
+
+                payload = export_schema(args.schema)
             print(json.dumps(payload, ensure_ascii=False, allow_nan=False))
             return 0
         if args.command is None:
@@ -52,7 +59,17 @@ def run(
             from inferyard.mcp.server import serve
 
             return serve()
-        with command_validation(enabled=command in ("run", "resume", "plan", "probe")):
+        if args.command == "worker":
+            from inferyard.cli.worker_server import serve_worker
+
+            return serve_worker(
+                stdio=bool(getattr(args, "stdio", False)),
+                daemon_sock=getattr(args, "daemon_sock", None),
+                idle_timeout=float(getattr(args, "idle_timeout", 180.0)),
+            )
+        from inferyard.contracts.validation_cache import ensure_command_validation
+
+        with ensure_command_validation():
             request = request_factory(args)
             handler = (handlers or {}).get(request.command)
             if handler is None:

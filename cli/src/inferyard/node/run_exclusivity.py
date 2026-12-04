@@ -47,6 +47,29 @@ def merge(current: str, nxt: str) -> str:
 
 def _tree(pid: int) -> list[psutil.Process]:
     root = psutil.Process(pid)
+    if os.uname().sysname == "Darwin" if hasattr(os, "uname") else False:
+        from inferyard.platforms.macos_native import child_pids
+
+        out = [root]
+        seen = {pid}
+        queue = [pid]
+        used_native = True
+        while queue:
+            cur = queue.pop()
+            kids = child_pids(cur)
+            if kids is None:
+                used_native = False
+                break
+            for k in kids:
+                if k not in seen:
+                    seen.add(k)
+                    queue.append(k)
+                    try:
+                        out.append(psutil.Process(k))
+                    except psutil.NoSuchProcess:
+                        continue
+        if used_native:
+            return out
     return [root, *root.children(recursive=True)]
 
 
@@ -77,18 +100,38 @@ def probe(server_pid: int, port: int) -> str:
     if _tunnel_active.get(port, 0) > 0:
         return EXTERNAL
     try:
-        own = _own_client_ports(port)
         served = []
         for proc in _tree(server_pid):
             try:
                 served.extend(proc.net_connections(kind="tcp"))
             except psutil.NoSuchProcess:
                 continue
-        # A benchmark connection opened after the first listing still shows up in the second.
+        established = [
+            c
+            for c in served
+            if c.status == psutil.CONN_ESTABLISHED and c.raddr and c.laddr.port == port
+        ]
+        if not established:
+            return EXCLUSIVE
+        own = _own_client_ports(port)
+        non_own = [
+            (c.raddr.ip, c.raddr.port)
+            for c in established
+            if not _is_loopback(c.raddr.ip) or c.raddr.port not in own
+        ]
+        if not non_own:
+            return EXCLUSIVE
+        # Re-check server_pid once so an own benchmark socket that closed between served & own is ignored.
+        still_served = []
+        for proc in _tree(server_pid):
+            try:
+                still_served.extend(proc.net_connections(kind="tcp"))
+            except psutil.NoSuchProcess:
+                continue
         own |= _own_client_ports(port)
     except (psutil.Error, OSError):
         return UNKNOWN
-    for c in served:
+    for c in still_served:
         if c.status != psutil.CONN_ESTABLISHED or not c.raddr or c.laddr.port != port:
             continue
         if not _is_loopback(c.raddr.ip) or c.raddr.port not in own:

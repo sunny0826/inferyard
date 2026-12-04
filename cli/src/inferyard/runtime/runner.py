@@ -204,6 +204,8 @@ async def execute_async(request, dependencies: Dependencies | None = None):
         scoring_context=scoring_context,
         source_identity=source_identity,
         configuration_source=configuration_source,
+        pre_encoded_config=loaded.config.to_bytes(),
+        pre_encoded_bundle=loaded.bundle.to_bytes(),
     )
     if parent:
         store.observe(

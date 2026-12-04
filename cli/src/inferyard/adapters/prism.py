@@ -243,6 +243,7 @@ class PrismAdapter:
             timeout=None,
             transport=transport,
             headers={"Authorization": "Bearer " + secret} if secret else {},
+            **({"verify": False} if transport is None and self.origin.startswith("http://") else {}),
         )
         self.last_state = None
         self.capture_arrivals = False
@@ -276,6 +277,8 @@ class PrismAdapter:
 
     async def wait_idle(self, seconds=5, observe=None):
         deadline = asyncio.get_running_loop().time() + seconds
+        backoff = (0.01, 0.02, 0.05, 0.1, 0.25)
+        attempt = 0
         while True:
             remaining = deadline - asyncio.get_running_loop().time()
             if remaining <= 0:
@@ -291,7 +294,9 @@ class PrismAdapter:
             except PreflightError, TimeoutError:
                 if observe:
                     observe("unknown", None)
-            await asyncio.sleep(min(0.25, max(0, deadline - asyncio.get_running_loop().time())))
+            delay = backoff[min(attempt, len(backoff) - 1)]
+            attempt += 1
+            await asyncio.sleep(min(delay, max(0, deadline - asyncio.get_running_loop().time())))
 
     async def token_budget(self, config: dict, prompt: str) -> dict:
         from inferyard.runtime.template_tokens import count_template

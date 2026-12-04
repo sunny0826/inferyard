@@ -48,6 +48,9 @@ func (s *Service) beginShutdown() {
 			s.speedPreparing.Wait()
 			<-s.queueDone
 			s.waitSweepDone()
+			if s.workerPool != nil {
+				s.workerPool.Close()
+			}
 			s.mu.Lock()
 			keepStandalone := EffectiveKeepServicesOnQuitValue(s.settings)
 			if s.keepServicesOnShutdown != nil {
