@@ -3,9 +3,17 @@
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from collections.abc import Sequence
 from pathlib import Path
+
+_REPORT_ID_RE = re.compile(r"^[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}$")
+
+
+def valid_report_id(value: str) -> bool:
+    """Match Studio's remote cache/report identifier rules (no path separators or drive prefixes)."""
+    return bool(_REPORT_ID_RE.match(value)) and value not in (".", "..")
 
 from inferyard.application.types import CommandRequest
 from inferyard.contracts.validation import json_bytes, validate_document

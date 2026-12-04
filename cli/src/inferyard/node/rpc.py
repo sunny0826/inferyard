@@ -19,7 +19,7 @@ from inferyard.node.diagnostics import sanitize_text
 from inferyard.node.engine_ops import find_uv, managed_delete_unit
 from inferyard.node.engine_venv import install_managed_venv
 from inferyard.node.model_roots import ModelRoots
-from inferyard.node.report_export import export_report, list_reports
+from inferyard.node.report_export import export_report, list_reports, valid_report_id
 from inferyard.node.workspace_root import (
     MANAGED_SUBDIRS,
     default_workspace,
@@ -252,9 +252,10 @@ class NodeRPC:
                 params.get("run_path"), params.get("run_paths"), params.get("report_path"),
             )
             caller_inputs = bool(run_path or run_paths or report_path)
+            from_job_records = False
             report_id = params.get("remote_report_id") or params.get("report_id")
             if not caller_inputs and isinstance(report_id, str):
-                if "/" in report_id or "\\" in report_id or report_id in ("", ".", ".."):
+                if not valid_report_id(report_id):
                     raise RPCError("invalid_params", "invalid report_id")
                 candidate_report = self.state_dir / "reports" / report_id
                 if (candidate_report / "studio.json").is_file():
@@ -262,13 +263,13 @@ class NodeRPC:
                 else:
                     resolved = self._resolve_job_run_paths(report_id)
                     if resolved:
-                        run_paths = resolved
+                        run_paths, from_job_records = resolved, True
                     else:
                         report_path = str(candidate_report)
             exported = await asyncio.to_thread(
                 export_report, state_dir=self.state_dir, run_path=run_path, run_paths=run_paths,
                 report_path=report_path, out=params.get("out"),
-                allowed_input_roots=(self.state_dir, self.workspace) if caller_inputs else None,
+                allowed_input_roots=None if from_job_records else (self.state_dir, self.workspace),
                 allowed_output_roots=(self.state_dir / "reports", self.workspace / "reports"),
             )
             if report_path and params.get("out") is None:

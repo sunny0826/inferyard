@@ -198,8 +198,18 @@ func (h *hub) verifyAndBuildDiscoveryOffer(nonce, macHex string) (discoveryOffer
 	if !validDiscoveryNonce(nonce) {
 		return discoveryOffer{}, false
 	}
+	macLower := strings.ToLower(strings.TrimSpace(macHex))
+	probeKey := ""
+	if len(macLower) <= 128 {
+		probeKey = nonce + ":" + macLower
+	}
+	h.discoveryMu.Lock()
+	defer h.discoveryMu.Unlock()
 	active, session, ok := h.activePairingHandle()
 	if !ok {
+		return discoveryOffer{}, false
+	}
+	if h.hasFailedDiscoveryProbe(active, probeKey) {
 		return discoveryOffer{}, false
 	}
 	key, err := discoveryMACKey(session.Code, nonce)
@@ -207,8 +217,11 @@ func (h *hub) verifyAndBuildDiscoveryOffer(nonce, macHex string) (discoveryOffer
 		return discoveryOffer{}, false
 	}
 	wantMAC := discoveryProbeMACWithKey(key, nonce)
-	if !hmac.Equal([]byte(strings.ToLower(strings.TrimSpace(macHex))), []byte(wantMAC)) {
-		h.recordPairingFailure(active)
+	if !hmac.Equal([]byte(macLower), []byte(wantMAC)) {
+		h.recordDiscoveryFailure(active, probeKey)
+		return discoveryOffer{}, false
+	}
+	if !h.isActivePairing(active) {
 		return discoveryOffer{}, false
 	}
 	port := listenerPort(h.Addr())

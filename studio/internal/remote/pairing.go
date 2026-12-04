@@ -17,6 +17,7 @@ const maxPairingFailures = 10
 type activePairing struct {
 	session        PairingSession
 	failedAttempts int
+	failedProbes   map[string]struct{}
 }
 
 type pairingResult struct {
@@ -230,6 +231,54 @@ func (h *hub) activePairingHandle() (*activePairing, PairingSession, bool) {
 	return h.pairing, clonePairingSession(h.pairing.session), true
 }
 
+func (h *hub) isActivePairing(target *activePairing) bool {
+	if target == nil {
+		return false
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.pairing == target && time.Now().Before(target.session.ExpiresAt)
+}
+
+func (h *hub) hasFailedDiscoveryProbe(target *activePairing, probeKey string) bool {
+	if target == nil || probeKey == "" {
+		return false
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	if h.pairing != target || target.failedProbes == nil {
+		return false
+	}
+	_, seen := target.failedProbes[probeKey]
+	return seen
+}
+
+func (h *hub) recordDiscoveryFailure(target *activePairing, probeKey string) {
+	if target == nil {
+		return
+	}
+	h.mu.Lock()
+	if h.pairing != target {
+		h.mu.Unlock()
+		return
+	}
+	if probeKey != "" {
+		if target.failedProbes == nil {
+			target.failedProbes = make(map[string]struct{}, maxPairingFailures)
+		}
+		if _, seen := target.failedProbes[probeKey]; seen {
+			h.mu.Unlock()
+			return
+		}
+		target.failedProbes[probeKey] = struct{}{}
+	}
+	pending := h.incrementPairingFailureLocked(target)
+	h.mu.Unlock()
+	for _, req := range pending {
+		h.resolvePairingError(req, ErrPairingExpired, "pairing_locked")
+	}
+}
+
 func (h *hub) recordPairingFailure(target *activePairing) {
 	if target == nil {
 		return
@@ -239,10 +288,17 @@ func (h *hub) recordPairingFailure(target *activePairing) {
 		h.mu.Unlock()
 		return
 	}
+	pending := h.incrementPairingFailureLocked(target)
+	h.mu.Unlock()
+	for _, req := range pending {
+		h.resolvePairingError(req, ErrPairingExpired, "pairing_locked")
+	}
+}
+
+func (h *hub) incrementPairingFailureLocked(target *activePairing) []*pendingPairing {
 	target.failedAttempts++
 	if target.failedAttempts < maxPairingFailures {
-		h.mu.Unlock()
-		return
+		return nil
 	}
 	code := target.session.Code
 	h.pairing = nil
@@ -253,10 +309,7 @@ func (h *hub) recordPairingFailure(target *activePairing) {
 			delete(h.pairRequests, id)
 		}
 	}
-	h.mu.Unlock()
-	for _, req := range pending {
-		h.resolvePairingError(req, ErrPairingExpired, "pairing_locked")
-	}
+	return pending
 }
 
 func (h *hub) validPairingCode(code string) (time.Time, bool) {

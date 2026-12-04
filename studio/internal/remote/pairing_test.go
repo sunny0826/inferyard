@@ -210,15 +210,28 @@ func TestPairingSessionLocksOutAfterRepeatedInvalidAttempts(t *testing.T) {
 	if session.Code == wrongCode {
 		wrongCode = "000001"
 	}
-	// Mix invalid attempts across HTTP code lookup, /pair-info MAC, and TLS code validation.
-	for i := range maxPairingFailures - 2 {
+	// Repeated broadcasts of the same failed (nonce, MAC) probe from one user typo
+	// must deduplicate to a single attempt instead of immediately locking out the session.
+	const dupNonce = "0123456789abcdef0123456789abcdef"
+	dupMAC := strings.Repeat("0", 64)
+	for range maxPairingFailures + 5 {
+		if _, ok := h.hub.verifyAndBuildDiscoveryOffer(dupNonce, dupMAC); ok {
+			t.Fatal("forged discovery MAC unexpectedly succeeded")
+		}
+	}
+	if _, ok := h.hub.ActivePairingSession(); !ok {
+		t.Fatal("retransmitted identical failed probe unexpectedly locked out pairing session")
+	}
+
+	// Mix invalid attempts across HTTP code lookup, distinct discovery probe, and TLS code validation.
+	for i := range maxPairingFailures - 3 {
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/"+wrongCode, nil))
 		if rec.Code != http.StatusNotFound {
 			t.Fatalf("wrong code attempt %d status = %d", i, rec.Code)
 		}
 	}
-	if _, ok := h.hub.verifyAndBuildDiscoveryOffer("0123456789abcdef0123456789abcdef", strings.Repeat("0", 64)); ok {
+	if _, ok := h.hub.verifyAndBuildDiscoveryOffer("fedcba9876543210fedcba9876543210", dupMAC); ok {
 		t.Fatal("forged discovery MAC unexpectedly succeeded")
 	}
 	if _, ok := h.hub.validPairingCode(wrongCode); ok {
