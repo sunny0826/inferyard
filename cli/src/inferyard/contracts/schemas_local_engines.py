@@ -80,7 +80,7 @@ LOCAL_CONFIG_SCHEMA["properties"]["engine"]["properties"]["tuning"] = obj(
 LOCAL_CONFIG_SCHEMA["properties"]["generation"] = obj(
     {
         "temperature": {"type": "number", "const": 0},
-        "max_tokens": {"type": "integer", "minimum": 1, "maximum": 8192},
+        "max_tokens": {"type": "integer", "minimum": 1, "maximum": 32768},
         "reasoning_mode": enum(*REASONING_MODES),
     },
     required=["temperature", "max_tokens"],

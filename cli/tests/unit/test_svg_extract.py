@@ -137,3 +137,34 @@ def test_inspect_svg_rejects_dtd_non_svg_root_encoding_errors_and_oversized():
     assert result["status"] == "too_large"
     assert result["svg"] is None
     assert result["bytes"] == len(oversized.encode("utf-8"))
+
+
+def test_inspect_svg_normalizes_xml_comment_dashes_without_touching_cdata_or_attrs():
+    raw = (
+        "```SVG\n"
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500" aria-label="keep -- dashes">\n'
+        "  <!-- ---------- FAR CRANK + FOOT ---------- -->\n"
+        "  <!-- trailing dash --->\n"
+        "  <!-- valid comment -->\n"
+        "  <style><![CDATA[/* <!-- -- --> */]]></style>\n"
+        '  <circle cx="10" cy="10" r="5"/>\n'
+        "</svg>\n"
+        "```"
+    )
+    result = inspect_svg_content(raw)
+    assert result["status"] == "ok"
+    assert result["svg"] is not None
+    assert result["bytes"] == len(result["svg"].encode("utf-8"))
+    assert "<!-- - FAR CRANK + FOOT - -->" in result["svg"]
+    assert "<!-- trailing dash - -->" in result["svg"]
+    assert "<!-- valid comment -->" in result["svg"]
+    assert 'aria-label="keep -- dashes"' in result["svg"]
+    assert "<![CDATA[/* <!-- -- --> */]]>" in result["svg"]
+
+    # Valid SVG without double-dash comments stays byte-for-byte identical.
+    clean = '<svg xmlns="http://www.w3.org/2000/svg"><!-- ok --><circle r="4"/></svg>'
+    assert inspect_svg_content(clean)["svg"] == clean
+
+    # Unclosed comment and forbidden declarations remain strictly rejected.
+    assert inspect_svg_content("<svg><!-- unclosed</svg>")["status"] == "malformed"
+    assert inspect_svg_content("<!DOCTYPE svg><!-- -- --><svg/>")["status"] == "malformed"

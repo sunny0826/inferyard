@@ -3,11 +3,43 @@ package pages
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/inferyard"
 )
+
+const (
+	defaultBenchmarkContextSize      int64 = 8192
+	reasoningSVGDefaultContextSize   int64 = 32768
+	polystrataMinReusableContextSize int64 = 4096
+)
+
+func (s *viewState) reasoningSVGBundleSelected() bool {
+	return s != nil &&
+		s.effectiveReasoningMode() == core.ReasoningModeOn &&
+		slices.Contains(s.checkedBundles(), inferyard.DefaultBundlePelican)
+}
+
+func (s *viewState) benchmarkDefaultContext(modelAsset core.ModelAsset, hasModel bool, floor int64) int64 {
+	if !s.reasoningSVGBundleSelected() {
+		return floor
+	}
+	target := reasoningSVGDefaultContextSize
+	if hasModel && modelAsset.ContextLength != nil && *modelAsset.ContextLength > 0 && *modelAsset.ContextLength < target {
+		return max(floor, *modelAsset.ContextLength)
+	}
+	return target
+}
+
+func (s *viewState) minReusableStandaloneContext(family string, modelAsset core.ModelAsset, hasModel bool) int64 {
+	if family == "polystrata" {
+		return s.benchmarkDefaultContext(modelAsset, hasModel, polystrataMinReusableContextSize)
+	}
+	return s.benchmarkDefaultContext(modelAsset, hasModel, defaultBenchmarkContextSize)
+}
 
 func (s *viewState) reusableStandaloneService(modelName, engineName string) (core.EngineState, bool) {
 	if s == nil || modelName == "" || engineName == "" {
@@ -46,11 +78,12 @@ func (s *viewState) reusableStandaloneService(modelName, engineName string) (cor
 	if !modelMatch || !engineMatch {
 		return core.EngineState{}, false
 	}
+	minCtx := s.minReusableStandaloneContext(family, modelAsset, hasModel)
 	if family == "polystrata" {
-		if st.ContextSize > 0 && st.ContextSize < 4096 {
+		if st.ContextSize > 0 && st.ContextSize < minCtx {
 			return core.EngineState{}, false
 		}
-	} else if st.ContextSize < 8192 {
+	} else if st.ContextSize < minCtx {
 		return core.EngineState{}, false
 	}
 	port := st.Port

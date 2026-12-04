@@ -72,12 +72,18 @@ func (w *viewState) selectedModel() *core.ModelAsset {
 	return nil
 }
 
-func prismContextSize(model *core.ModelAsset) int64 {
-	const defaultContext int64 = 4096
-	if model != nil && model.ContextLength != nil && *model.ContextLength > 0 && *model.ContextLength < defaultContext {
-		return *model.ContextLength
+func localSummaryContextSize(w *viewState) int64 {
+	if w == nil {
+		return defaultBenchmarkContextSize
 	}
-	return defaultContext
+	if reused, ok := w.reusableStandaloneService(w.model, w.engine); ok && reused.ContextSize > 0 {
+		return reused.ContextSize
+	}
+	model := w.selectedModel()
+	if model == nil {
+		return w.benchmarkDefaultContext(core.ModelAsset{}, false, defaultBenchmarkContextSize)
+	}
+	return w.benchmarkDefaultContext(*model, true, defaultBenchmarkContextSize)
 }
 
 func prismBackendLabel(w *viewState) string {
@@ -146,6 +152,7 @@ func launchSummaryLine(w *viewState) string {
 			return l10n.TRf(
 				"dashboard.exec.summary_lmstudio",
 				"backend", localBackendLabel(e.Family),
+				"context", localSummaryContextSize(w),
 				"thinking", reasoningModeSummaryLabel(w.effectiveReasoningMode()),
 			)
 		}
@@ -159,13 +166,14 @@ func launchSummaryLine(w *viewState) string {
 		return l10n.TRf(
 			"dashboard.exec.summary_local",
 			"backend", localBackendLabel(e.Family),
+			"context", localSummaryContextSize(w),
 			"thinking", reasoningModeSummaryLabel(w.effectiveReasoningMode()),
 		)
 	}
 	return l10n.TRf(
 		"dashboard.exec.summary_prism",
 		"backend", prismBackendLabel(w),
-		"context", prismContextSize(w.selectedModel()),
+		"context", localSummaryContextSize(w),
 		"thinking", reasoningModeSummaryLabel(w.effectiveReasoningMode()),
 	)
 }

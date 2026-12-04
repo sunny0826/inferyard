@@ -3,7 +3,6 @@
 from copy import deepcopy
 from pathlib import Path
 
-from inferyard.bundles.registry import effective_execution_hints
 from inferyard.config.loader import cache_bundle_document, verify_rendered_config
 from inferyard.config.toml_writer import render
 from inferyard.contracts.engine_profiles import REASONING_MODES
@@ -27,10 +26,14 @@ from inferyard.provisioning.preparation_io import (
 )
 
 from .candidate_batch import (
+    DEFAULT_CONTEXT_SIZE,
     build_candidate_description,
+    default_batch_context,
+    default_bundle_timeout_seconds,
     default_llama_cpp_backend,
     extract_bundle_targets,
     read_model_template,
+    resolve_bundle_max_tokens,
     resolve_engine_source,
 )
 from .launch import startup
@@ -180,23 +183,7 @@ def _infer_llama_cpp_backend(
     return default_llama_cpp_backend(exe_path, system)
 
 
-def _resolve_bundle_max_tokens(
-    bundle: dict,
-    context: int,
-    *,
-    explicit_max_tokens: int | None,
-    resolved_mode: str | None,
-) -> int:
-    if explicit_max_tokens is not None:
-        return explicit_max_tokens
-    hints = effective_execution_hints(bundle)
-    has_svg = any(case.get("category") == "svg" for case in bundle.get("cases", ()))
-    if resolved_mode == "on":
-        target_tokens = hints.get("reasoning_max_tokens") or (8192 if has_svg else 4096)
-        headroom = min(256, context // 2)
-        return min(target_tokens, max(1, context - headroom), 8192)
-    default_tokens = hints.get("default_max_tokens") or (4096 if has_svg else 512)
-    return min(default_tokens, context, 8192)
+_resolve_bundle_max_tokens = resolve_bundle_max_tokens
 
 
 def create(request):
@@ -226,6 +213,20 @@ def create(request):
     environment = environment_snapshot()
     ac_state = environment.get("ac_online")
     resolved_mode = (raw_mode or "off") if family == "polystrata" else raw_mode
+    batch_context = (
+        request.context_size
+        if request.context_size is not None
+        else (
+            DEFAULT_CONTEXT_SIZE
+            if reusing_managed
+            else default_batch_context(targets, resolved_mode, model_input)
+        )
+    )
+    polystrata_context = (
+        request.context_size
+        if request.context_size is not None
+        else (batch_context if batch_context > DEFAULT_CONTEXT_SIZE else None)
+    )
 
     cached_display_name: str | None = None
     cached_template_raw: bytes | None = None
@@ -261,7 +262,7 @@ def create(request):
                 installation,
                 model_input,
                 out,
-                request.context_size,
+                polystrata_context,
                 system=system,
                 served_model=request.served_model,
                 port=port,
@@ -274,7 +275,7 @@ def create(request):
                 polystrata_config_sha256 = sha256(polystrata_config_path.read_bytes())
         else:
             model = model_input
-            context = request.context_size or 8192
+            context = batch_context
             if family == "llama-cpp":
                 backend = (
                     "cpu"
@@ -418,7 +419,9 @@ def create(request):
         if request.prompt_cache is not None:
             config["engine"]["tuning"] = {"prompt_cache": request.prompt_cache}
         config["output"].update(root=str(results), min_available_memory_bytes=1024**3)
-        config["execution"]["timeout_seconds"] = request.timeout_seconds or 600
+        config["execution"]["timeout_seconds"] = (
+            request.timeout_seconds or default_bundle_timeout_seconds(bundle, resolved_mode)
+        )
         config["execution"]["idle_wait_seconds"] = 30
         config["telemetry"]["service_rss_required"] = True
         validate_document("config", config)

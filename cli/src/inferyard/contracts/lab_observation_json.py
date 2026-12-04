@@ -14,6 +14,7 @@ from inferyard.errors import ContractError
 
 PROTOCOL = "lab_observation.v1"
 MAX_RESPONSE_BYTES = 2 * 1024**2
+MAX_GENERATION_WIRE_BYTES = 16 * 1024**2
 MAX_SSE_FRAME_BYTES = 256 * 1024
 MAX_INT = 2**63 - 1
 ACTIVE_PHASES = (
@@ -40,10 +41,10 @@ class LabProtocolError(RuntimeError):
         self.reason = reason
 
 
-def decode_utf8(raw: bytes | bytearray, reason: str) -> str:
+def decode_utf8(raw: bytes | bytearray, reason: str, *, max_bytes: int = MAX_RESPONSE_BYTES) -> str:
     if not isinstance(raw, (bytes, bytearray)):
         raise LabProtocolError(reason)
-    if len(raw) > MAX_RESPONSE_BYTES:
+    if len(raw) > max_bytes:
         raise LabProtocolError(reason)
     try:
         return bytes(raw).decode("utf-8", "strict")

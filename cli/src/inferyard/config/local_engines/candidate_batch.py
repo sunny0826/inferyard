@@ -4,15 +4,18 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from inferyard.bundles.registry import effective_execution_hints
 from inferyard.config.bundle import require_review
 from inferyard.config.community_assets import model_template
 from inferyard.contracts.validation import json_bytes
 from inferyard.errors import PreflightError
+from inferyard.platforms.gguf_metadata import read_metadata
 from inferyard.platforms.local_engines.detect import build_installation
 from inferyard.platforms.local_engines.installation import (
     freeze_installation,
     read_installation,
 )
+from inferyard.platforms.model_assets import read_directory_config_summary
 from inferyard.provisioning.preparation_io import (
     PreparationError,
     new_path,
@@ -22,6 +25,81 @@ from inferyard.provisioning.preparation_io import (
 from inferyard.provisioning.runtime_verification import verify_receipt
 
 from .launch import darwin_confirmed_no_metal, description as launch_description
+
+DEFAULT_CONTEXT_SIZE = 8192
+MAX_GENERATION_TOKENS = 32768
+
+
+def read_model_context_length(model: Path) -> int | None:
+    """Return declared training context length for a GGUF file or HF directory if available."""
+    try:
+        if model.is_file() and model.suffix.lower() == ".gguf":
+            metadata = read_metadata(model)
+            arch = metadata.get("general.architecture")
+            value = metadata.get(f"{arch}.context_length") if isinstance(arch, str) else None
+            return value if type(value) is int and value > 0 else None
+        if model.is_dir():
+            cfg = model / "config.json"
+            if cfg.is_file():
+                _, context_length = read_directory_config_summary(cfg)
+                return (
+                    context_length
+                    if type(context_length) is int and context_length > 0
+                    else None
+                )
+    except (OSError, ValueError, UnicodeError):
+        return None
+    return None
+
+
+def bundle_has_svg(bundle: dict) -> bool:
+    return any(case.get("category") == "svg" for case in bundle.get("cases", ()))
+
+
+def bundle_target_max_tokens(bundle: dict, resolved_mode: str | None) -> int:
+    hints = effective_execution_hints(bundle)
+    has_svg = bundle_has_svg(bundle)
+    if resolved_mode == "on":
+        return hints.get("reasoning_max_tokens") or (MAX_GENERATION_TOKENS if has_svg else 4096)
+    return hints.get("default_max_tokens") or (DEFAULT_CONTEXT_SIZE if has_svg else 512)
+
+
+def resolve_bundle_max_tokens(
+    bundle: dict,
+    context: int,
+    *,
+    explicit_max_tokens: int | None,
+    resolved_mode: str | None,
+) -> int:
+    if explicit_max_tokens is not None:
+        return explicit_max_tokens
+    target_tokens = bundle_target_max_tokens(bundle, resolved_mode)
+    headroom = min(256, context // 2)
+    return min(target_tokens, max(1, context - headroom), MAX_GENERATION_TOKENS)
+
+
+def default_batch_context(
+    targets: list[tuple[Path, dict, Path, bytes | None, object]],
+    resolved_mode: str | None,
+    model_path: Path,
+) -> int:
+    needed = DEFAULT_CONTEXT_SIZE
+    for _, bundle, _, _, _ in targets:
+        target = bundle_target_max_tokens(bundle, resolved_mode)
+        if target > needed:
+            needed = min(target, MAX_GENERATION_TOKENS)
+    if needed <= DEFAULT_CONTEXT_SIZE:
+        return DEFAULT_CONTEXT_SIZE
+    model_ctx = read_model_context_length(model_path)
+    if type(model_ctx) is int and model_ctx > 0:
+        return max(DEFAULT_CONTEXT_SIZE, min(needed, model_ctx))
+    return needed
+
+
+def default_bundle_timeout_seconds(bundle: dict, resolved_mode: str | None) -> int:
+    if resolved_mode == "on" and bundle_has_svg(bundle):
+        return 1200
+    return 600
 
 
 def _read_dir_template(directory: Path) -> bytes | None:

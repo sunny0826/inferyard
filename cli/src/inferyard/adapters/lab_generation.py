@@ -13,7 +13,7 @@ import codecs
 from typing import Any
 
 from inferyard.contracts.lab_observation_json import (
-    MAX_RESPONSE_BYTES,
+    MAX_GENERATION_WIRE_BYTES,
     MAX_SSE_FRAME_BYTES,
     LabProtocolError,
     decode_utf8,
@@ -79,7 +79,7 @@ class GenerationDecoder:
         if not isinstance(raw, (bytes, bytearray)):
             raise LabProtocolError(FRAME_REASON)
         self._raw_total += len(raw)
-        if self._raw_total > MAX_RESPONSE_BYTES:
+        if self._raw_total > MAX_GENERATION_WIRE_BYTES:
             raise LabProtocolError(SIZE_REASON)
         if not self._streaming:
             self._buffer += raw
@@ -126,7 +126,13 @@ class GenerationDecoder:
                 raise LabProtocolError(FINISH_REASON)
         else:
             payload = require_object(
-                parse_json(decode_utf8(bytes(self._buffer), UTF8_REASON), JSON_REASON), JSON_REASON
+                parse_json(
+                    decode_utf8(
+                        bytes(self._buffer), UTF8_REASON, max_bytes=MAX_GENERATION_WIRE_BYTES
+                    ),
+                    JSON_REASON,
+                ),
+                JSON_REASON,
             )
             if payload.get("error") is not None:
                 raise LabProtocolError(ERROR_FRAME_REASON)

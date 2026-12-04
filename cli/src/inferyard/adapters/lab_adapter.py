@@ -12,7 +12,7 @@ import httpx
 from inferyard.adapters.lab_generation import GenerationDecoder
 from inferyard.contracts.engine_timing import capture_timings
 from inferyard.contracts.lab_observation import is_idle, parse_cancel
-from inferyard.contracts.lab_observation_json import LabProtocolError
+from inferyard.contracts.lab_observation_json import MAX_GENERATION_WIRE_BYTES, LabProtocolError
 from inferyard.adapters.lab_parameters import LabParameters
 from inferyard.adapters.lab_transport import LabTransport
 from inferyard.adapters.native_observation import NativeObservation, OpenAIGenerationDecoder
@@ -254,7 +254,7 @@ class LabAdapter(LabParameters, NativeObservation, LabTransport):
                     async for raw in response.aiter_bytes():
                         now = time.monotonic_ns()
                         wire_bytes += len(raw)
-                        if wire_bytes > 2 * 1024**2:
+                        if wire_bytes > MAX_GENERATION_WIRE_BYTES:
                             raise LabProtocolError("lab_generation_size")
                         wire(raw, now)
                         try:

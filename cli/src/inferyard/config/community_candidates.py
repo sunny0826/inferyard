@@ -91,11 +91,11 @@ def resolve_max_tokens(bundle: dict, context_size: int, reasoning_mode: str = "o
     hints = effective_execution_hints(bundle)
     has_svg = any(case.get("category") == "svg" for case in bundle.get("cases", ()))
     if reasoning_mode == "on":
-        default_tokens = hints.get("reasoning_max_tokens") or (8192 if has_svg else 4096)
+        default_tokens = hints.get("reasoning_max_tokens") or (32768 if has_svg else 4096)
     else:
-        default_tokens = hints.get("default_max_tokens") or (4096 if has_svg else 512)
+        default_tokens = hints.get("default_max_tokens") or (8192 if has_svg else 512)
     headroom = min(256, context_size // 2)
-    return min(default_tokens, max(1, context_size - headroom), 8192)
+    return min(default_tokens, max(1, context_size - headroom), 32768)
 
 
 def _direct_model_selection(model_path: Path, results: Path, system: str) -> dict:
