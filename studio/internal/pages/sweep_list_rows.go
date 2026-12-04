@@ -27,7 +27,7 @@ func (s *viewState) renderPreparingSweepRow(c *ui.Context, activeID string) {
 			Subtitle:  tr(c, "sweep.state.preparing"),
 			Trailing: func() {
 				ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-					inlineBadge(c, tr(c, "sweep.state.preparing"), stateActive, badgeOptions{Size: sizeSM, Style: badgeDot})
+					inlineBadge(c, tr(c, "sweep.state.preparing"), stateActive, badgeOptions{Size: sizeSM, Style: badgeDot, Live: true})
 					if outlineIconButton(c, remixicon.Square, tr(c, "sweep.action.cancel")).Disabled(r.cancellingID == activeID).Clicked() {
 						s.cancelSweep(activeID)
 					}

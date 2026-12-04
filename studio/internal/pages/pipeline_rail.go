@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
+	"inferyard/studio/internal/dots"
 	"inferyard/studio/internal/icons/remixicon"
 )
 
@@ -17,6 +18,7 @@ type workflowStepItem struct {
 
 type workflowProgressInfo struct {
 	Active       bool
+	Static       bool    // true keeps progress fill visible while suppressing live animation
 	Value        float64 // 0..1 or <0 for indeterminate
 	PercentLabel string
 	AriaLabel    string
@@ -106,27 +108,9 @@ func pipelineCard(c *ui.Context, spec pipelineCardOptions) {
 	})
 }
 
-// ambientLifecycleDot renders a single persistent 10x10 lifecycle indicator
-// (motion-22): softly pulsing halo while active, steady solid dot while idle or
-// failed, and respecting ReduceMotion (accessibility-2).
-func ambientLifecycleDot(c *ui.Context, scale stateColorScale, pulsing bool) {
-	reduced := c.Preferences().ReduceMotion
-	ui.Box(c).Size(10, 10).Shrink(0).Draw(func(p *ui.Painter, r ui.Rect) {
-		cx, cy := r.X+r.W/2, r.Y+r.H/2
-		if pulsing && !reduced {
-			p.AnimationFrame()
-			phase := float64(p.Now().UnixMilli()%1800) / 1800
-			wave := float32((1 - math.Cos(phase*2*math.Pi)) / 2) // 0 -> 1 -> 0
-			haloR := float32(3.6 + 1.6*wave)
-			haloAlpha := float32(0.32 - 0.18*wave)
-			p.Fill(ui.Rect{X: cx - haloR, Y: cy - haloR, W: haloR * 2, H: haloR * 2}, scale.Solid.Alpha(haloAlpha), haloR)
-		} else if pulsing {
-			haloR := float32(4.6)
-			p.Fill(ui.Rect{X: cx - haloR, Y: cy - haloR, W: haloR * 2, H: haloR * 2}, scale.Solid.Alpha(.22), haloR)
-		}
-		coreR := float32(3.0)
-		p.Fill(ui.Rect{X: cx - coreR, Y: cy - coreR, W: coreR * 2, H: coreR * 2}, scale.Solid, coreR)
-	})
+// staticStatusDot renders a steady 6x6 semantic indicator dot centered in its slot.
+func staticStatusDot(c *ui.Context, color ui.Color) {
+	ui.Box(c).Size(6, 6).Shrink(0).Radius(tokens(c).Radius.Full).Background(color)
 }
 
 // pipelineRail renders optically aligned weighted labels directly above a
@@ -185,7 +169,11 @@ func pipelineRail(c *ui.Context, spec pipelineCardOptions) {
 						case i < spec.Current:
 							components.Icon(c, remixicon.Check).Size(12, 12).TextColor(t.Color.Success.Fg)
 						case i == spec.Current:
-							ambientLifecycleDot(c, activeScale, spec.Progress.Active && !spec.Failed)
+							if spec.Progress.Active && !spec.Progress.Static && !spec.Failed {
+								dotLoader(c, dots.PatternPulse, 12, activeScale.Solid, "")
+							} else {
+								staticStatusDot(c, activeScale.Solid)
+							}
 						default:
 							ui.Text(c, fmt.Sprintf("%d", i+1)).FontSize(t.Type.ShellDetail).FontFeatures("tnum").TextColor(t.Color.FgTertiary).SingleLine()
 						}
@@ -315,7 +303,7 @@ func pipelineRail(c *ui.Context, spec pipelineCardOptions) {
 					} else if spec.Progress.Active {
 						if val < 0 {
 							phase := 0.25
-							if !reduced {
+							if !reduced && !spec.Progress.Static {
 								p.AnimationFrame()
 								phase = float64(now.UnixMilli()%1400) / 1400
 							}
@@ -332,7 +320,7 @@ func pipelineRail(c *ui.Context, spec pipelineCardOptions) {
 								if !highContrast {
 									p.Stroke(fillRect, insetRing, innerR, 1)
 								}
-								if anim.fillValue < 0.995 && !reduced && fillW >= 24 {
+								if anim.fillValue < 0.995 && !reduced && !spec.Progress.Static && fillW >= 24 {
 									p.AnimationFrame()
 									phase := float32(now.UnixMilli()%1800) / 1800
 									bandW := max(18, fillW*0.35)

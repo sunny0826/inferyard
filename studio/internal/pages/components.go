@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
+	"inferyard/studio/internal/dots"
 	"inferyard/studio/internal/icons/remixicon"
 )
 
@@ -90,11 +91,19 @@ func phaseProgress(c *ui.Context, o phaseProgressOptions) {
 					Background(scale.SubtleBg).Border(1, scale.Border).
 					Description(trf(c, "common.phase.current", "label", label))
 				pill.Children(func() {
-					ui.Box(c).Size(20, 20).Radius(t.Radius.Full).Shrink(0).
-						Background(scale.Solid).Border(1, ui.Color{}).
-						AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-						ui.Text(c, stepNum).Bold().FontSize(stepFontSize).FontFeatures("tnum").TextColor(solidContrastFg(scale.Solid)).SingleLine()
-					})
+					if o.Failed {
+						ui.Box(c).Size(20, 20).Radius(t.Radius.Full).Shrink(0).
+							Background(scale.Solid).Border(1, ui.Color{}).
+							AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+							ui.Text(c, stepNum).Bold().FontSize(stepFontSize).FontFeatures("tnum").TextColor(solidContrastFg(scale.Solid)).SingleLine()
+						})
+					} else {
+						ui.Box(c).Size(20, 20).Radius(t.Radius.Full).Shrink(0).
+							Background(scale.SubtleBg).Border(1, scale.Border).
+							AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+							dotLoader(c, dots.PatternSpinner, 14, scale.Fg, "")
+						})
+					}
 					ui.Box(c).MinWidth(labelW).Children(func() {
 						ui.Text(c, label).Bold().FontSize(t.Type.Caption).TextColor(scale.Fg).SingleLine()
 					})

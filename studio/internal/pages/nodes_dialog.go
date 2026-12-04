@@ -294,7 +294,17 @@ func (s *viewState) pairingConfirmationCard(c *ui.Context, request remote.Pairin
 	applyMaterial(c, ui.Column(c).FillWidth().Gap(t.Density.Row).Padding(t.Density.Stack).
 		Radius(t.Radius.Control).Border(1, stateColor(c, stateSuccess)), materialSunken).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-			components.Icon(c, remixicon.Monitor).Size(18, 18).Shrink(0).TextColor(stateColor(c, stateSuccess))
+			dotMatrix(c, dotMatrixOptions{
+				Key:        "pairing-confirm-dots-" + request.RequestID,
+				Pattern:    dots.PatternCheck,
+				Lattice:    dots.LatticeCircle,
+				Size:       18,
+				Grid:       dotStatusGrid(18),
+				Color:      stateColor(c, stateSuccess),
+				Enter:      true,
+				Morph:      dots.MorphFly,
+				Decorative: true,
+			})
 			ui.Text(c, request.Hostname).Bold().FontSize(t.Type.CardTitle).Grow(1).MinWidth(0).SingleLine()
 			inlineBadge(c, request.FormattedCode, stateInfo, badgeOptions{Size: sizeSM})
 		})

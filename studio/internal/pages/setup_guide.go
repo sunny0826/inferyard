@@ -8,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/dots"
 	"inferyard/studio/internal/l10n"
 )
 
@@ -170,7 +171,10 @@ func (s *viewState) setupGuide(c *ui.Context) {
 				host := ui.Column(c.Key("auto-upgrade-cli")).FillWidth().Gap(t.Density.Row)
 				_, elapsed := delayedElapsed(c, host, "auto-upgrade-cli", true)
 				host.Children(func() {
-					ui.Text(c, s.effectiveCLIUpgradeMessage(c)).TextColor(c.Theme().TextMuted)
+					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+						dotLoader(c, dots.PatternOrbit, 14, t.Color.Active.Solid, "")
+						ui.Text(c, s.effectiveCLIUpgradeMessage(c)).TextColor(c.Theme().TextMuted)
+					})
 					ui.Column(c.Key("auto-upgrade-cli-status")).FillWidth().MinHeight(44).Gap(t.Density.Tight).
 						Transition(sizeHeightTransition(c)).Children(func() {
 						progressBar(c, -1, tr(c, "onboarding.cli.upgrade_progress"))
@@ -208,7 +212,12 @@ func (s *viewState) setupGuide(c *ui.Context) {
 					}
 				}
 				if s.cliInstallStatus != "" {
-					ui.Text(c, s.cliInstallStatus)
+					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+						if showProgress {
+							dotLoader(c, dots.PatternOrbit, 14, t.Color.Active.Solid, "")
+						}
+						ui.Text(c, s.cliInstallStatus)
+					})
 				}
 			})
 		})
@@ -241,7 +250,12 @@ func (s *viewState) setupGuide(c *ui.Context) {
 				}
 			}
 			if s.cliInstallStatus != "" {
-				ui.Text(c, s.cliInstallStatus)
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+					if showProgress {
+						dotLoader(c, dots.PatternOrbit, 14, t.Color.Active.Solid, "")
+					}
+					ui.Text(c, s.cliInstallStatus)
+				})
 			}
 		})
 	})

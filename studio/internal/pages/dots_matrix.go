@@ -94,6 +94,10 @@ func dotLoader(c *ui.Context, pattern dots.PatternName, size float32, color ui.C
 }
 
 func dotStatusMorph(c *ui.Context, key string, pattern dots.PatternName, size float32, color ui.Color, label string) ui.Element {
+	return dotProgressMorph(c, key, pattern, 0, size, color, label)
+}
+
+func dotProgressMorph(c *ui.Context, key string, pattern dots.PatternName, value float64, size float32, color ui.Color, label string) ui.Element {
 	return dotMatrix(c, dotMatrixOptions{
 		Key:        key,
 		Pattern:    pattern,
@@ -101,10 +105,18 @@ func dotStatusMorph(c *ui.Context, key string, pattern dots.PatternName, size fl
 		Size:       size,
 		Grid:       dotStatusGrid(size),
 		Color:      color,
+		Value:      value,
 		Morph:      dots.MorphFly,
 		Label:      label,
 		Decorative: label == "",
 	})
+}
+
+func dotProgressRing(c *ui.Context, key string, value float64, size float32, color ui.Color, label string) ui.Element {
+	if math.IsNaN(value) || math.IsInf(value, 0) || value < 0 {
+		return dotProgressMorph(c, key, dots.PatternOrbit, 0, size, color, label)
+	}
+	return dotProgressMorph(c, key, dots.PatternProgressRing, dots.Clamp01(value), size, color, label)
 }
 
 func resolveDotScene(opts dotMatrixOptions) (string, *dots.ScenePattern) {

@@ -26,14 +26,20 @@ func (s *viewState) renderRemoteDownloadsCard(c *ui.Context, node core.NodeSnaps
 					ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
 				}
 				ratio := 0.0
+				dlProgress := -1.0
 				if dl.TotalBytes > 0 {
 					ratio = min(1.0, max(0.0, float64(dl.DownloadedBytes)/float64(dl.TotalBytes)))
+					dlProgress = ratio
 				} else if dl.Percent != nil {
 					ratio = min(1.0, max(0.0, *dl.Percent/100))
+					dlProgress = ratio
 				}
 				srcLabel := remoteDownloadSourceLabel(dl.Source)
 				ui.Column(c.Key("remote-dl-row-"+dl.TaskID)).FillWidth().Gap(6).Padding(7, 0).Children(func() {
 					ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+						if node.Online && dl.State == "downloading" {
+							downloadStageDot(c, "remote-dl-dots-"+dl.TaskID, dl.Stage, dlProgress, 14)
+						}
 						ui.Text(c, dl.Title).Bold().FontSize(t.Type.Body).MinWidth(0).SingleLine()
 						if srcLabel != "" {
 							inlineBadge(c, srcLabel, stateNeutral, badgeOptions{Size: sizeSM})

@@ -1,15 +1,39 @@
 package pages
 
 import (
-	"math"
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/dots"
 	"inferyard/studio/internal/icons/remixicon"
 )
+
+func updateDotSpec(c *ui.Context, st core.UpdateState) (dots.PatternName, float64, ui.Color, bool) {
+	t := tokens(c)
+	switch st.State {
+	case core.UpdateChecking:
+		return dots.PatternRadar, 0, t.Color.Active.Solid, true
+	case core.UpdateDownloading:
+		if v := progressValue(st.DownloadedBytes, st.TotalBytes); v >= 0 {
+			return dots.PatternProgressRing, v, t.Color.Active.Solid, true
+		}
+		return dots.PatternOrbit, 0, t.Color.Active.Solid, true
+	case core.UpdateVerifying:
+		return dots.PatternScan, 0, t.Color.Active.Solid, true
+	case core.UpdateApplying:
+		return dots.PatternOrbit, 0, t.Color.Active.Solid, true
+	case core.UpdateAvailable:
+		return dots.PatternCheck, 0, t.Color.Active.Solid, true
+	case core.UpdateReadyToApply, core.UpdateUpToDate:
+		return dots.PatternCheck, 0, t.Color.Success.Solid, true
+	case core.UpdateError:
+		return dots.PatternCross, 0, t.Color.Danger.Solid, true
+	default:
+		return "", 0, ui.Color{}, false
+	}
+}
 
 func (s *viewState) currentUpdateState() core.UpdateState {
 	st := s.updateState
@@ -56,10 +80,12 @@ func (s *viewState) updateHeaderBadge(c *ui.Context) {
 	}
 	b.Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-			el := components.Icon(c, icon).Size(theme.Space(4), theme.Space(4)).TextColor(color)
-			if animated && !c.Preferences().ReduceMotion {
-				phase := el.Loop("update-activity", 1400*time.Millisecond, ui.Linear)
-				el.Opacity(.65 + .35*float32((math.Sin(float64(phase)*2*math.Pi)+1)/2))
+			if animated {
+				if pat, val, dotCol, ok := updateDotSpec(c, st); ok {
+					dotProgressMorph(c, "update-header-dots", pat, val, 14, dotCol, "")
+				}
+			} else {
+				components.Icon(c, icon).Size(theme.Space(4), theme.Space(4)).TextColor(color)
 			}
 			ui.Text(c, label).FontSize(t.Type.Caption).FontFeatures("tnum").SingleLine().TextColor(color)
 		})
@@ -164,6 +190,20 @@ func (s *viewState) updateDialog(c *ui.Context) {
 		panel.Width(c.Theme().Space(125)).MaxWidthPercent(92).Children(func() {
 			ui.Column(c).FillWidth().MinHeight(200).Gap(t.Density.CardGap).Transition(sizeHeightTransition(c)).Children(func() {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+					if pat, val, dotCol, ok := updateDotSpec(c, st); ok {
+						dotMatrix(c, dotMatrixOptions{
+							Key:        "update-dialog-status-dots",
+							Pattern:    pat,
+							Lattice:    dots.LatticeCircle,
+							Size:       18,
+							Grid:       dotStatusGrid(18),
+							Color:      dotCol,
+							Value:      val,
+							Enter:      true,
+							Morph:      dots.MorphFly,
+							Decorative: true,
+						})
+					}
 					heading(c, tr(c, "update.title"), 2).Grow(1).MinWidth(0).SingleLine()
 					if st.Release != nil {
 						badge(c, "v"+strings.TrimPrefix(st.CurrentVersion, "v")+" → v"+st.Release.Version, stateActive, badgeOptions{Size: sizeSM})

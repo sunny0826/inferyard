@@ -327,7 +327,7 @@ func (s *viewState) ingestCoreEvent(event core.Event) {
 			}
 		case "failed":
 			if s.engineStartToastID != "" {
-				s.dismissToast(s.engineStartToastID)
+				s.failProgressToast(s.engineStartToastID, l10n.TR("engine.toast.start_failed"))
 				s.engineStartToastID = ""
 			}
 			primaryLabel := l10n.TR("sidebar.status.open_services")

@@ -210,6 +210,7 @@
   "reports.throughput.requests_per_sec": "完成请求/秒",
   "reports.throughput.title": "吞吐",
   "reports.title": "报告",
+  "reports.toast.create_failed": "生成报告失败",
   "reports.toast.created": "报告已生成",
   "reports.toast.creating": "正在生成报告…",
   "reports.toast.view_report": "查看报告",

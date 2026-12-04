@@ -197,6 +197,7 @@ func (s *viewState) currentStageProgress(c *ui.Context, action string) workflowP
 		}
 		return workflowProgressInfo{
 			Active:       true,
+			Static:       task.State == "cancelling",
 			Value:        val,
 			PercentLabel: pct,
 			AriaLabel:    tr(c, "dashboard.run.progress_bar_label"),

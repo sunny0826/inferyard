@@ -256,7 +256,7 @@ func (s *viewState) startManagedEngine() {
 		state, e := s.service.StartEngine(candidate)
 		if e != nil {
 			s.engineStartToastID = ""
-			s.dismissToast(toastID)
+			s.failProgressToast(toastID, l10n.TR("engine.toast.start_failed"))
 			return "", e
 		}
 		if state.State == "running" {

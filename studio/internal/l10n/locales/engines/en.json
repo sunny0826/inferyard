@@ -103,6 +103,7 @@
   "engine.toast.endpoint_copy_failed": "Failed to copy service endpoint",
   "engine.toast.no_log_preview": "No local log file in preview mode",
   "engine.toast.ready": "Engine is ready",
+  "engine.toast.start_failed": "Failed to start engine",
   "engine.toast.starting": "Starting engine…",
   "engine.toast.webui_open_failed": "Unable to open engine Web UI",
   "engine.toast.webui_opened": "Opened engine Web UI in browser",

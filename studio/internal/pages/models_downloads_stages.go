@@ -5,8 +5,19 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/dots"
 	"inferyard/studio/internal/l10n"
 )
+
+func downloadStageDot(c *ui.Context, key, stage string, progress float64, size float32) {
+	t := tokens(c)
+	switch stage {
+	case "verifying", "verifying_installation":
+		dotProgressMorph(c, key, dots.PatternScan, 0, size, t.Color.Active.Solid, "")
+	default:
+		dotProgressRing(c, key, progress, size, t.Color.Active.Solid, "")
+	}
+}
 
 func downloadStageLabel(stage string) string {
 	switch stage {

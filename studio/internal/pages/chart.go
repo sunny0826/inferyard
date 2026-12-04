@@ -12,6 +12,7 @@ import (
 	"github.com/oneo-me/onevra/source/components"
 	"github.com/oneo-me/onevra/source/components/chart"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/dots"
 	"inferyard/studio/internal/icons/remixicon"
 )
 
@@ -146,14 +147,11 @@ func latestResourceReading(c *ui.Context, series resourceSeries) string {
 	return ""
 }
 
-func (s *viewState) resourceView(c *ui.Context, samples []core.ResourceSample) {
-	s.resourceViewFor(c, s.detailID, samples)
-}
-
-func (s *viewState) resourceViewFor(c *ui.Context, taskID string, samples []core.ResourceSample) {
+func (s *viewState) resourceViewForTask(c *ui.Context, task core.RunTask, samples []core.ResourceSample) {
+	active := !terminal(task.State) && task.State != "cancelling" && !task.Queued
 	t := tokens(c)
 	applyMaterial(c, ui.Column(c.Key("detail-resource-card")).FillWidth().MinWidth(0).Gap(t.Density.CardGap).Padding(t.Card.Padding), materialCard).Children(func() {
-		series, selected := s.cachedResourceSeries(taskID, samples)
+		series, selected := s.cachedResourceSeries(task.TaskId, samples)
 		sampleCount := len(selected)
 		if len(series) == 0 {
 			sampleCount = len(samples)
@@ -179,7 +177,19 @@ func (s *viewState) resourceViewFor(c *ui.Context, taskID string, samples []core
 				}
 				applyMaterial(c, ui.Row(c).FillWidth().MinHeight(184).AlignItems(ui.Center).Justify(ui.Center).Gap(t.Density.Row).
 					Padding(t.Density.Stack, t.Density.Section), materialSunken).Children(func() {
-					components.Icon(c, remixicon.Activity).Size(14, 14).TextColor(t.Color.FgTertiary)
+					if active && len(samples) == 0 {
+						dotMatrix(c, dotMatrixOptions{
+							Key:        "resource-waiting-dots-" + task.TaskId,
+							Pattern:    dots.PatternHeartbeat,
+							Lattice:    dots.LatticeBar,
+							Size:       18,
+							Grid:       5,
+							Color:      t.Color.Active.Solid,
+							Decorative: true,
+						})
+					} else {
+						components.Icon(c, remixicon.Activity).Size(14, 14).TextColor(t.Color.FgTertiary)
+					}
 					ui.Text(c, emptyMsg).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 				})
 				return
