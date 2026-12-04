@@ -73,7 +73,7 @@ func (s *viewState) renderNodeConfigDrawer(c *ui.Context) {
 					inlineBadge(c, s.nodeTransportBadge(c, node), stateNeutral, badgeOptions{Size: sizeSM})
 					inlineBadge(c, statusText, statusKind, badgeOptions{Size: sizeSM, Style: badgeDot, Live: checking, LivePattern: dots.PatternRadar}).
 						MinWidth(nodeStatusBadgeMinWidth(c))
-					if ver := strings.TrimPrefix(strings.TrimSpace(node.Record.CLIVersion), "v"); ver != "" {
+					if ver := s.nodeCLIVersion(node); ver != "" {
 						cliKind := stateNeutral
 						cliLabel := trf(c, "nodes.cli_version", "version", ver)
 						if s.nodeCLIOutdated(node) {
@@ -319,7 +319,7 @@ func (s *viewState) renderConnectionMetadataCard(c *ui.Context, node core.NodeSn
 		if addr != "" {
 			deviceRow(c, tr(c, "nodes.config.field.endpoint"), addr)
 		}
-		cliVer := strings.TrimPrefix(strings.TrimSpace(node.Record.CLIVersion), "v")
+		cliVer := s.nodeCLIVersion(node)
 		if cliVer != "" {
 			cliVer = "v" + cliVer
 		}

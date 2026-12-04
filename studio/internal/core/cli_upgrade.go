@@ -125,22 +125,34 @@ func (s *Service) recoverAfterCLICompatible(u UserSettings) {
 	s.clearProbeCache()
 	s.evictProgressCache()
 	s.mu.Lock()
-	needRefresh := (s.device.LastError != nil && s.device.LastError.Code == "cli_outdated") ||
-		(s.assets.AssetsError != nil && s.assets.AssetsError.Code == "cli_outdated")
-	if needRefresh {
+	refreshDevice := (s.device.LastError != nil && s.device.LastError.Code == "cli_outdated") || s.device.Refreshing
+	refreshAssets := (s.assets.AssetsError != nil && s.assets.AssetsError.Code == "cli_outdated") || s.assets.AssetsRefreshing
+	if refreshDevice {
 		s.deviceGeneration++
-		s.device.Snapshot = nil
-		s.device.CapturedAt = nil
-		s.device.LastError = nil
+		if s.device.LastError != nil && s.device.LastError.Code == "cli_outdated" {
+			s.device.Snapshot = nil
+			s.device.CapturedAt = nil
+			s.device.LastError = nil
+		}
 		s.device.Refreshing = false
+	}
+	if refreshAssets {
 		s.assetsGen++
-		s.assets = AssetsState{}
+		if s.assets.AssetsError != nil && s.assets.AssetsError.Code == "cli_outdated" {
+			s.assets = AssetsState{}
+		} else {
+			s.assets.AssetsRefreshing = false
+		}
 	}
 	s.mu.Unlock()
 	s.warmCompatibleCLI(s.ctx)
-	if needRefresh && len(s.allModelsRoots(u)) > 0 {
-		s.RefreshAssets()
-		s.RefreshDevice()
+	if len(s.allModelsRoots(u)) > 0 {
+		if refreshAssets {
+			s.RefreshAssets()
+		}
+		if refreshDevice {
+			s.RefreshDevice()
+		}
 	}
 	s.publishCLIUpgradedAndClear()
 }

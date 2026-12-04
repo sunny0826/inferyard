@@ -139,7 +139,16 @@ func (s *Service) probe(u UserSettings) InferyardProbe {
 	if path == "" {
 		path = "inferyard"
 	}
-	return s.probeCLI(path)
+	s.probeMu.Lock()
+	gen := s.probeGen
+	s.probeMu.Unlock()
+	result := s.probeCLI(path)
+	if result.Status == "ok" || result.Status == "outdated" {
+		s.recordObservedCLIVersion(gen, str(result.Version))
+	} else {
+		s.recordObservedCLIVersion(gen, "")
+	}
+	return result
 }
 
 func (s *Service) probeCLI(path string) InferyardProbe {
@@ -227,6 +236,26 @@ func (s *Service) CLIGeneration() uint64 {
 	return s.probeGen
 }
 
+func (s *Service) recordObservedCLIVersion(gen uint64, version string) {
+	if s == nil {
+		return
+	}
+	s.probeMu.Lock()
+	if s.probeGen == gen {
+		s.lastProbeVersion = strings.TrimSpace(version)
+	}
+	s.probeMu.Unlock()
+}
+
+func (s *Service) lastKnownCLIVersion() string {
+	if s == nil {
+		return ""
+	}
+	s.probeMu.Lock()
+	defer s.probeMu.Unlock()
+	return s.lastProbeVersion
+}
+
 func (s *Service) clearProbeCache() {
 	if s == nil {
 		return
@@ -239,6 +268,7 @@ func (s *Service) clearProbeCache() {
 	s.probeModTime = 0
 	s.probeCheckedAt = time.Time{}
 	s.probeResult = InferyardProbe{}
+	s.lastProbeVersion = ""
 	s.serveProbePath = ""
 	s.serveProbeVersion = ""
 	s.serveProbeSize = 0
