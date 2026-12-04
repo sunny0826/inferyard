@@ -333,3 +333,31 @@ func TestBuildTrayMenuLayeredSectionsAndActions(t *testing.T) {
 		t.Fatalf("tunnel submenu callbacks: copy=%d close=%d, want 1/1", tunCopied, tunClosed)
 	}
 }
+
+func TestTrayUpdateStatusDoesNotDestroyTrayWhileMinimizingToTray(t *testing.T) {
+	win := &fakeTrayWindow{visible: true}
+	var icon *fakeTrayIcon
+	c := newTrayController(trayHooks{
+		win: win,
+		createTray: func(onShow, onQuit func()) (TrayIcon, error) {
+			icon = &fakeTrayIcon{}
+			return icon, nil
+		},
+		refreshMenu: func(ic TrayIcon, status TrayEngineStatus, onShow, onQuit func()) {
+			ic.SetMenu(nil)
+		},
+	}, false)
+
+	c.UpdateStatus(TrayEngineStatus{State: TrayEngineRunning, ActiveCount: 1})
+	if icon == nil || icon.destroyed != 0 {
+		t.Fatal("expected active tray icon")
+	}
+	// Simulate window still visible right after MinimizeToTray sets hiddenToTray=true before win.Hide().
+	c.mu.Lock()
+	c.hiddenToTray = true
+	c.mu.Unlock()
+	c.UpdateStatus(TrayEngineStatus{State: TrayEngineIdle})
+	if icon.destroyed != 0 {
+		t.Fatalf("UpdateStatus(idle) destroyed tray while hiddenToTray=true: destroyed=%d", icon.destroyed)
+	}
+}

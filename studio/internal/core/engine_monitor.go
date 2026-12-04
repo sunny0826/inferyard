@@ -40,18 +40,16 @@ func (s *Service) monitorEngine(e *engineEntry, endpoint string) {
 		}()
 	}
 	s.mu.Unlock()
-	finish := func(state string, err *ApiError, keepOwner bool) {
+	finish := func(state string, err *ApiError) {
 		treeErr := s.finishEngineTree(e)
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if treeErr != nil {
 			state, err = "failed", treeErr
 			s.recordOrphanFromEntryLocked(e, err)
-		} else if !keepOwner {
-			if removeErr := removeEngineOwner(e.ownerPath, e.owner); removeErr != nil {
-				state, err = "failed", &ApiError{Code: "engine_owner_remove_failed", Message: l10n.TR("core.engine.err.exited_owner_remove_failed")}
-				s.recordOrphanFromEntryLocked(e, err)
-			}
+		} else if removeErr := removeEngineOwner(e.ownerPath, e.owner); removeErr != nil {
+			state, err = "failed", &ApiError{Code: "engine_owner_remove_failed", Message: l10n.TR("core.engine.err.exited_owner_remove_failed")}
+			s.recordOrphanFromEntryLocked(e, err)
 		}
 		e.state.State, e.state.Error = state, err
 		s.publishEngineLocked(e)
@@ -81,7 +79,7 @@ func (s *Service) monitorEngine(e *engineEntry, endpoint string) {
 				}
 			}
 		}
-		finish("failed", timeoutErr, false)
+		finish("failed", timeoutErr)
 		return true
 	}
 	for {
@@ -92,7 +90,7 @@ func (s *Service) monitorEngine(e *engineEntry, endpoint string) {
 		case <-e.stop:
 			cancelProbe()
 			s.terminateEngine(e, waitCh)
-			finish("stopped", nil, false)
+			finish("stopped", nil)
 			return
 		case waitErr := <-waitCh:
 			cancelProbe()
@@ -101,7 +99,7 @@ func (s *Service) monitorEngine(e *engineEntry, endpoint string) {
 			logPath := e.state.LogPath
 			s.mu.Unlock()
 			if stopping {
-				finish("stopped", nil, false)
+				finish("stopped", nil)
 			} else {
 				var exitCode *int
 				if e.cmd != nil && e.cmd.ProcessState != nil {
@@ -129,8 +127,8 @@ func (s *Service) monitorEngine(e *engineEntry, endpoint string) {
 						}
 					}
 				}
-				persistErr := s.recordUnexpectedStandaloneExit(e, exitCode)
-				finish("failed", exitErr, persistErr != nil)
+				_ = s.recordUnexpectedStandaloneExit(e, exitCode)
+				finish("failed", exitErr)
 			}
 			return
 		case <-treeTicker.C:

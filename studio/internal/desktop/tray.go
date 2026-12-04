@@ -32,6 +32,7 @@ type trayRenderKey struct {
 // TrayController manages the Studio system tray icon and close-to-tray behavior.
 type TrayController struct {
 	hooks         trayHooks
+	nativeMu      sync.Mutex
 	mu            sync.Mutex
 	enabled       bool
 	quitting      bool
@@ -118,8 +119,8 @@ func (c *TrayController) SetEnabled(enabled bool) error {
 		oldTray, oldOff = c.detachTrayLocked()
 	}
 	c.mu.Unlock()
-	destroyDetachedTray(oldTray, oldOff)
 	if !needed {
+		c.destroyTray(oldTray, oldOff)
 		return nil
 	}
 	if err := c.ensureTray(); err != nil {
@@ -147,6 +148,15 @@ func (c *TrayController) detachTrayLocked() (TrayIcon, func()) {
 	c.hasRendered = false
 	c.lastRendered = trayRenderKey{}
 	return oldTray, oldOff
+}
+
+func (c *TrayController) destroyTray(tray TrayIcon, off func()) {
+	if tray == nil && off == nil {
+		return
+	}
+	c.nativeMu.Lock()
+	defer c.nativeMu.Unlock()
+	destroyDetachedTray(tray, off)
 }
 
 func destroyDetachedTray(tray TrayIcon, off func()) {
@@ -207,19 +217,18 @@ func (c *TrayController) UpdateStatus(status TrayEngineStatus) {
 	}
 	c.status = status
 	needed := c.trayNeededLocked()
-	checkCleanup := c.tray != nil && !c.enabled && !c.status.HasActive()
+	checkCleanup := c.tray != nil && !c.enabled && !c.status.HasActive() && !c.hiddenToTray
 	win := c.hooks.win
 	c.mu.Unlock()
 	if checkCleanup && (win == nil || win.IsVisible()) {
 		c.mu.Lock()
 		var oldTray TrayIcon
 		var oldOff func()
-		if !c.closed && !c.enabled && !c.status.HasActive() {
-			c.hiddenToTray = false
+		if !c.closed && !c.enabled && !c.status.HasActive() && !c.hiddenToTray {
 			oldTray, oldOff = c.detachTrayLocked()
 		}
 		c.mu.Unlock()
-		destroyDetachedTray(oldTray, oldOff)
+		c.destroyTray(oldTray, oldOff)
 		return
 	}
 	if needed && c.ensureTray() == nil {
@@ -266,6 +275,8 @@ func (c *TrayController) renderTray() {
 	if c == nil {
 		return
 	}
+	c.nativeMu.Lock()
+	defer c.nativeMu.Unlock()
 	c.mu.Lock()
 	icon, closed := c.tray, c.closed
 	c.mu.Unlock()
@@ -336,7 +347,7 @@ func (c *TrayController) RestoreWindow() {
 		oldTray, oldOff = c.detachTrayLocked()
 	}
 	c.mu.Unlock()
-	destroyDetachedTray(oldTray, oldOff)
+	c.destroyTray(oldTray, oldOff)
 }
 
 func (c *TrayController) Close() {
@@ -356,7 +367,7 @@ func (c *TrayController) Close() {
 	for _, off := range offs {
 		off()
 	}
-	destroyDetachedTray(oldTray, oldOff)
+	c.destroyTray(oldTray, oldOff)
 }
 
 func (c *TrayController) shouldHideOnClose() bool {

@@ -159,7 +159,15 @@ func (s *Service) speedStage(t *runEntry, stage string) {
 	s.state(t)
 }
 
-func (s *Service) prepareContextSpeed(ctx context.Context, t *runEntry, req StartContextSpeedRequest) *ApiError {
+func (s *Service) prepareContextSpeed(ctx context.Context, t *runEntry, req StartContextSpeedRequest) (failure *ApiError) {
+	ownedStarted := false
+	defer func() {
+		if failure != nil && ownedStarted {
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+			defer cancel()
+			_ = s.stopEngineForHandoff(cleanup)
+		}
+	}()
 	model, e := s.resourcePath(req.Model, false)
 	if e != nil {
 		return e
@@ -215,6 +223,7 @@ func (s *Service) prepareContextSpeed(ctx context.Context, t *runEntry, req Star
 	if e != nil {
 		return e
 	}
+	ownedStarted = true
 	if engine.State == "starting" {
 		var wake <-chan struct{}
 		var unsub func()

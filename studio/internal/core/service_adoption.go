@@ -150,16 +150,12 @@ func (s *Service) monitorAdoptedEngine(e *engineEntry) {
 				return
 			}
 			if !alive {
-				persistErr := s.recordUnexpectedStandaloneExit(e, nil)
+				_ = s.recordUnexpectedStandaloneExit(e, nil)
 				s.mu.Lock()
 				var failure *ApiError
-				if persistErr == nil {
-					if removeErr := removeEngineOwner(e.ownerPath, e.owner); removeErr != nil {
-						failure = &ApiError{Code: "engine_owner_remove_failed", Message: l10n.TR("core.engine.err.exited_owner_remove_failed")}
-						s.recordOrphanFromEntryLocked(e, failure)
-					} else {
-						failure = &ApiError{Code: "engine_exited", Message: l10n.TR("core.engine.err.exited")}
-					}
+				if removeErr := removeEngineOwner(e.ownerPath, e.owner); removeErr != nil {
+					failure = &ApiError{Code: "engine_owner_remove_failed", Message: l10n.TR("core.engine.err.exited_owner_remove_failed")}
+					s.recordOrphanFromEntryLocked(e, failure)
 				} else {
 					failure = &ApiError{Code: "engine_exited", Message: l10n.TR("core.engine.err.exited")}
 				}

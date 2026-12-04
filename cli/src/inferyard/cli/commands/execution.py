@@ -21,6 +21,7 @@ def add_commands(commands):
     run.add_argument("--api-key-env")
     resume = commands.add_parser("resume", help="execute only unexecuted cases from a saved run")
     resume.add_argument("--from-run", type=Path, required=True)
+    resume.add_argument("--workload", dest="workload_id")
     resume.add_argument("--endpoint-url")
     resume.add_argument("--server-pid", type=int)
     resume.add_argument("--api-key-env")

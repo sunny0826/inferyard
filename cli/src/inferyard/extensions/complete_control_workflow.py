@@ -105,7 +105,11 @@ async def live_complete(plan, loaded, out, *, source_identity=None):
             if not store.sealed:
                 adapter = adapter_type(config["endpoint"]["url"], secret=secret)
                 try:
-                    drained = await adapter.wait_idle(5)
+                    if hasattr(adapter, "wait_ready"):
+                        await adapter.discover(config)
+                        drained = await adapter.wait_ready(5)
+                    else:
+                        drained = await adapter.wait_idle(5)
                 except Exception:
                     drained = False
                 finally:

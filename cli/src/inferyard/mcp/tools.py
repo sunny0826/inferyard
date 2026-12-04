@@ -82,7 +82,7 @@ def _spawn(argv: list[str], log, token: str) -> subprocess.Popen:
         stdout=log,
         stderr=log,
         close_fds=True,
-        env={**os.environ, START_TOKEN_ENV: token},
+        env={**os.environ, START_TOKEN_ENV: token, "INFERYARD_NO_DAEMON": "1"},
         **options,
     )
 

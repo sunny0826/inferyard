@@ -434,30 +434,32 @@ async def run_trial(
     except Exception:
         code, reason = 4, "tool_internal_error"
     finally:
-        budget_task.cancel()
-        if safety_task is not None:
-            safety_task.cancel()
-        await asyncio.gather(
-            budget_task, *([safety_task] if safety_task else []), return_exceptions=True
-        )
-        code, reason = await finish_trial(
-            store,
-            adapter,
-            sampler,
-            sampler_task,
-            identity,
-            deps.environment,
-            code,
-            reason,
-            lock=lock,
-            locked=locked,
-            safety=safety,
-            started_at=started_at,
-            allowed_seconds=allowed_seconds,
-            single=single,
-        )
-        if restore_signal is not None:
-            restore_signal()
+        try:
+            budget_task.cancel()
+            if safety_task is not None:
+                safety_task.cancel()
+            await asyncio.gather(
+                budget_task, *([safety_task] if safety_task else []), return_exceptions=True
+            )
+            code, reason = await finish_trial(
+                store,
+                adapter,
+                sampler,
+                sampler_task,
+                identity,
+                deps.environment,
+                code,
+                reason,
+                lock=lock,
+                locked=locked,
+                safety=safety,
+                started_at=started_at,
+                allowed_seconds=allowed_seconds,
+                single=single,
+            )
+        finally:
+            if restore_signal is not None:
+                restore_signal()
     if single:
         try:
             summary = read_trial(store.path)["summary"]

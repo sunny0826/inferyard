@@ -176,13 +176,16 @@ async def run_closed(spec, adapter, emit, *, stop=None, clock=time.monotonic_ns)
             finally:
                 task.cancel()
                 cancel.cancel()
-                await asyncio.gather(task, cancel, return_exceptions=True)
+                try:
+                    await asyncio.gather(task, cancel, return_exceptions=True)
+                except asyncio.CancelledError:
+                    pass
                 row["end_ns"] = max(clock(), start + 1)
                 try:
                     row["idle_confirmed"] = await adapter.wait_idle(
                         slot, spec["drain_timeout_seconds"]
                     )
-                except Exception:
+                except BaseException:
                     row["idle_confirmed"] = False
                 if not row["idle_confirmed"]:
                     stop.set()
@@ -193,10 +196,10 @@ async def run_closed(spec, adapter, emit, *, stop=None, clock=time.monotonic_ns)
 
     tasks = [asyncio.create_task(worker(i)) for i in range(spec["concurrency"])]
     try:
-        async with asyncio.timeout(spec["max_wall_seconds"]):
-            await asyncio.gather(*tasks)
-    except TimeoutError:
-        stop.set()
+        _, pending = await asyncio.wait(tasks, timeout=spec["max_wall_seconds"])
+        if pending:
+            stop.set()
+            await asyncio.gather(*pending, return_exceptions=True)
     finally:
         for task in tasks:
             if not task.done():

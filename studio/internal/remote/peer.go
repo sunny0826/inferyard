@@ -116,6 +116,12 @@ func (p *nodePeer) Close() error {
 	return err
 }
 
+const (
+	peerHeartbeatInterval = 30 * time.Second
+	peerReadTimeout       = 90 * time.Second
+	peerWriteTimeout      = 15 * time.Second
+)
+
 func (p *nodePeer) writeFrame(frame wireFrame) error {
 	data, err := encodeWireFrame(frame)
 	if err != nil {
@@ -128,6 +134,7 @@ func (p *nodePeer) writeFrame(frame wireFrame) error {
 		return ErrPeerOffline
 	default:
 	}
+	_ = p.conn.SetWriteDeadline(time.Now().Add(peerWriteTimeout))
 	_, err = p.conn.Write(data)
 	return err
 }
@@ -136,6 +143,7 @@ func (p *nodePeer) readLoop() {
 	go p.heartbeatLoop()
 	defer p.shutdown("connection closed")
 	for {
+		_ = p.conn.SetReadDeadline(time.Now().Add(peerReadTimeout))
 		frame, err := decodeWireLine(p.reader)
 		if err != nil {
 			return
@@ -146,9 +154,13 @@ func (p *nodePeer) readLoop() {
 		if frame.ID != "" && frame.Method == "" && frame.Event == "" {
 			p.pendingMu.Lock()
 			responseCh := p.pending[frame.ID]
+			delete(p.pending, frame.ID)
 			p.pendingMu.Unlock()
 			if responseCh != nil {
-				responseCh <- rpcResponse{result: frame.Result, err: frame.Error}
+				select {
+				case responseCh <- rpcResponse{result: frame.Result, err: frame.Error}:
+				default:
+				}
 			}
 			continue
 		}
@@ -166,7 +178,7 @@ func (p *nodePeer) readLoop() {
 }
 
 func (p *nodePeer) heartbeatLoop() {
-	ticker := time.NewTicker(30 * time.Second)
+	ticker := time.NewTicker(peerHeartbeatInterval)
 	defer ticker.Stop()
 	for {
 		select {

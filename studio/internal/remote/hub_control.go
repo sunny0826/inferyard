@@ -24,6 +24,7 @@ func (h *hub) handleControl(conn *tls.Conn, reader *bufio.Reader) {
 		_ = conn.Close()
 		return
 	}
+	_ = conn.SetDeadline(time.Time{})
 	peer.info.NodeID = nodeID
 	peer.info.RemoteAddr = conn.RemoteAddr().String()
 	if peer.info.Transport == "" {
@@ -42,25 +43,25 @@ func (h *hub) handleControl(conn *tls.Conn, reader *bufio.Reader) {
 	}
 	previous := h.peers[nodeID]
 	h.peers[nodeID] = peer
+	info := peer.Info()
+	h.events.emit(HubEvent{Type: HubEventPeerConnected, NodeID: nodeID, Peer: &info})
 	h.mu.Unlock()
 	if previous != nil {
 		_ = previous.Close()
 	}
-	info := peer.Info()
-	h.events.emit(HubEvent{Type: HubEventPeerConnected, NodeID: nodeID, Peer: &info})
 	peer.readLoop()
 }
 
 func (h *hub) removePeer(peer *nodePeer, reason string) {
+	info := peer.Info()
 	h.mu.Lock()
 	if h.peers[peer.nodeID] != peer {
 		h.mu.Unlock()
 		return
 	}
 	delete(h.peers, peer.nodeID)
-	h.mu.Unlock()
-	info := peer.Info()
 	h.events.emit(HubEvent{Type: HubEventPeerDisconnected, NodeID: peer.nodeID, Peer: &info, Reason: reason})
+	h.mu.Unlock()
 }
 
 func (h *hub) Peers() []NodePeer {
