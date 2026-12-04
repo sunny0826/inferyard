@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.0.35
+
+- docs(changelog): archive 0.0.5-0.0.19 entries (#379)
+- fix(studio): unify llama.cpp engine display names (#375)
+- feat(studio): add brand logo icons across hardware, node, and model/engine selectors (#378)
+- feat(studio): expand Dots Engine indicators across active workflows (#376)
+- fix(studio): prevent installed label from breaking starter card layout
+- fix(studio,ci): resolve nightly preview timeout and macOS UI E2E regressions (#374)
+- feat(studio): port Dots Engine and integrate dot-matrix indicators (#373)
+- style(studio): polish best config result page layout, recommendation card, and tables (#372)
+- fix(studio): refine reports list layout, hover, metadata, and inline expand toggle (#371)
+
 ## 0.0.34
 
 - feat(studio): redesign tactile buttons and card layouts across Studio (#368)
