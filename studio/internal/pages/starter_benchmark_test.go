@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/inferyard"
+	"inferyard/studio/internal/l10n"
 )
 
 func TestStarterDirectEngineURLSelectsNInferGPUVariant(t *testing.T) {
@@ -131,4 +132,115 @@ func TestStarterPanelRendersBenchmarksAndRecommendedArgs(t *testing.T) {
 	if !remoteTT.HasText("-fa on -ctk q8_0 -ctv q8_0 --no-mmap") {
 		t.Fatal("expected remote node recommended tab to render recommended_args")
 	}
+}
+
+func TestStarterOptionRowInstalledStatusPreservesUniformHeightAndBounds(t *testing.T) {
+	opts := []starterOption{
+		{
+			Engine:                 "llama-cpp",
+			Backend:                "cuda",
+			ModelID:                "model-qwen3-8b-q4km",
+			ModelTitle:             "Qwen3-8B-Q4_K_M (GGUF)",
+			ModelFormat:            "gguf",
+			FitLevel:               "fits",
+			Tier:                   "best",
+			RecommendedContext:     8192,
+			EstimatedDownloadBytes: 5027783488,
+			EstimatedRAMBytes:      10737418240,
+			Benchmark:              &core.StarterBenchmark{Passed: 98, Total: 120, PassRate: 0.817, SpeedTPS: 48.3, SpeedMetric: "decode_tps"},
+		},
+		{
+			Engine:                 "llama-cpp",
+			Backend:                "cuda",
+			ModelID:                "model-qwen3.5-9b-ud-q4kxl",
+			ModelTitle:             "Qwen3.5-9B-UD-Q4_K_XL (GGUF)",
+			ModelFormat:            "gguf",
+			FitLevel:               "tight",
+			Tier:                   "balanced",
+			RecommendedContext:     8192,
+			EstimatedDownloadBytes: 5970000000,
+			EstimatedRAMBytes:      12884901888,
+			Benchmark:              &core.StarterBenchmark{Passed: 97, Total: 120, PassRate: 0.808, SpeedTPS: 40.8, SpeedMetric: "decode_tps"},
+		},
+		{
+			Engine:                 "ninfer",
+			Backend:                "cuda",
+			ModelID:                "model-qwen3.5-4b-ninfer",
+			ModelTitle:             "Qwen3.5-4B-MTP (NInfer)",
+			ModelFormat:            "ninfer",
+			FitLevel:               "fits",
+			Tier:                   "lightweight",
+			RecommendedContext:     8192,
+			EstimatedDownloadBytes: 3641012992,
+			EstimatedRAMBytes:      8589934592,
+		},
+	}
+
+	for _, tc := range []struct {
+		locale string
+		width  int
+	}{
+		{"zh-Hans", 1080},
+		{"zh-Hans", 1120},
+		{"en", 1120},
+		{"en", 1050},
+	} {
+		restore := l10n.SetTestLocale(tc.locale)
+		s := readyState("library")
+		hasScore, hasSpeed, speedKey := starterAnyBenchmark(opts)
+		tt := ui.NewTester(func(c *ui.Context) {
+			// Emulate content pane width inside the main window (window width minus 205px sidebar and 48px horizontal padding).
+			ui.Column(c).Width(float32(tc.width - 253)).Gap(10).Children(func() {
+				for i, opt := range opts {
+					installed := i < 2
+					s.starterOptionRow(c, "starter-opt-"+opt.ModelID, opt, i == 0, installed, true, hasScore, hasSpeed, speedKey, nil)
+				}
+			})
+		}, tc.width, 760)
+		tt.SetLocale(tc.locale)
+		tt.Frame()
+		tt.Frame()
+
+		var baseH float32
+		for i, opt := range opts {
+			rowAcc, ok := tt.Access(l10n.TRf("downloads.starter.select_option_label", "id", opt.ModelID))
+			if !ok {
+				restore()
+				t.Fatalf("locale=%s width=%d: missing starter option row %s", tc.locale, tc.width, opt.ModelID)
+			}
+			if i == 0 {
+				baseH = rowAcc.Bounds.H
+			} else if !almostEq(rowAcc.Bounds.H, baseH, 1.0) {
+				restore()
+				t.Fatalf("locale=%s width=%d: row %s height=%.1f differs from first row height=%.1f (installed/fit badge distorted card height)",
+					tc.locale, tc.width, opt.ModelID, rowAcc.Bounds.H, baseH)
+			}
+		}
+
+		// When side-by-side metrics are shown, installed/fit labels must never overlap the right-hand benchmark score column.
+		if !starterRowCompactWidthForTest(tc.width) {
+			scoreRect, ok := tt.Find("97/120 (80.8%)")
+			if !ok {
+				restore()
+				t.Fatalf("locale=%s width=%d: missing score text", tc.locale, tc.width)
+			}
+			fitLabel := deviceLabel("tight")
+			if fitAcc, ok := tt.Access(fitLabel); ok {
+				if fitAcc.Bounds.X+fitAcc.Bounds.W > scoreRect.X {
+					restore()
+					t.Fatalf("locale=%s width=%d: fit status %+v overlaps score column %+v", tc.locale, tc.width, fitAcc.Bounds, scoreRect)
+				}
+			}
+			installedLabel := l10n.TR("downloads.badge.installed")
+			if !tt.HasText(installedLabel) {
+				restore()
+				t.Fatalf("locale=%s width=%d: missing installed label %q", tc.locale, tc.width, installedLabel)
+			}
+		}
+		restore()
+	}
+}
+
+func starterRowCompactWidthForTest(windowWidth int) bool {
+	return windowWidth < 1050 || float32(windowWidth)-379-441 < 250
 }
