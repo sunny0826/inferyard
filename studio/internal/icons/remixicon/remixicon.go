@@ -77,6 +77,7 @@ func RotateCw() *ui.SVG          { return load("restart-line") }
 func Search() *ui.SVG            { return load("search-line") }
 func Server() *ui.SVG            { return load("server-line") }
 func Settings() *ui.SVG          { return load("settings-3-line") }
+func Share() *ui.SVG             { return load("upload-2-line") }
 func SlidersHorizontal() *ui.SVG { return load("equalizer-2-line") }
 func Square() *ui.SVG            { return load("stop-line") }
 func Star() *ui.SVG              { return load("star-line") }

@@ -271,12 +271,31 @@ func (s *viewState) sweepResultPageHeader(c *ui.Context) pageHeaderSpec {
 			inlineBadge(c, sweepStateLabelFor(c, rec.State), sweepStateKind(rec.State), badgeOptions{Size: sizeSM, Style: badgeDot})
 		},
 		actions: func() {
+			hasDoneItem := false
+			for _, it := range rec.Items {
+				if it.Status == core.SweepItemDone && it.Metrics != nil {
+					hasDoneItem = true
+					break
+				}
+			}
+			if hasDoneItem {
+				headerPlainIconButton(c, remixicon.Share, tr(c, "share_card.action.export")).
+					OnClick(func() {
+						s.openShareCard(c, buildSweepShareCard(contextLocale(c), rec))
+					})
+			}
 			switch {
 			case rec.State == core.SweepStateRunning || r.continuingID == rec.ID:
+				if hasDoneItem {
+					headerActionDivider(c)
+				}
 				if headerDangerIconButton(c, remixicon.Square, tr(c, "sweep.action.cancel")).Disabled(r.cancellingID == rec.ID).Clicked() {
 					s.cancelSweep(rec.ID)
 				}
 			case rec.State == core.SweepStateInterrupted:
+				if hasDoneItem {
+					headerActionDivider(c)
+				}
 				if headerPrimaryCTAButton(c, remixicon.Play, tr(c, "sweep.action.continue"), "").Disabled(s.busy || s.activeSweepID() != "" || s.sweepContinueBlocked(rec)).Clicked() {
 					s.continueSweep(rec.ID, false)
 				}
@@ -290,6 +309,14 @@ func (s *viewState) reportsPageHeader(c *ui.Context) pageHeaderSpec {
 		return pageHeaderSpec{
 			title: tr(c, "nodes.compare.title"),
 			actions: func() {
+				if cmpData := s.nodes.comparison; cmpData != nil && !s.nodes.compareLoading && s.nodes.compareErr == nil {
+					headerPlainIconButton(c, remixicon.Share, tr(c, "share_card.action.export")).
+						OnClick(func() {
+							leftName := s.comparisonReportNameFor(c, cmpData.LeftRef)
+							rightName := s.comparisonReportNameFor(c, cmpData.RightRef)
+							s.openShareCard(c, buildCompareShareCard(contextLocale(c), cmpData, leftName, rightName, s.shareCardFallbackHardware()))
+						})
+				}
 				headerPlainIconButton(c, remixicon.Layers, tr(c, "nodes.compare.action")).
 					Disabled(s.nodes.compareLoading || len(s.reportSummaries()) < 2).
 					OnClick(s.openReportComparePicker)
@@ -301,6 +328,12 @@ func (s *viewState) reportsPageHeader(c *ui.Context) pageHeaderSpec {
 		return pageHeaderSpec{
 			title: tr(c, "speed.result.title"),
 			actions: func() {
+				if r.summary != nil || len(r.samples) > 0 {
+					headerPlainIconButton(c, remixicon.Share, tr(c, "share_card.action.export")).
+						OnClick(func() {
+							s.openShareCard(c, buildSpeedShareCard(contextLocale(c), r, s.speed.history, s.shareCardFallbackHardware()))
+						})
+				}
 				headerPlainIconButton(c, remixicon.RotateCw, tr(c, "speed.action.new_with_combo")).
 					Disabled(s.busy).
 					OnClick(func() { s.newSpeedTask(r) })
@@ -311,16 +344,26 @@ func (s *viewState) reportsPageHeader(c *ui.Context) pageHeaderSpec {
 		report := s.openedReport
 		id := displayName(report.reference)
 		title := trf(c, "reports.detail.title_with_id", "id", id)
-		if !report.loading && report.failure == nil && len(report.index.Runs) > 0 {
+		loaded := !report.loading && report.failure == nil && report.index != nil && len(report.index.Runs) > 0
+		if loaded {
 			title = reportModel(report.index.Runs[report.run])
 		}
 		sweepID := s.findSweepIDForOpenedReport()
 		spec := pageHeaderSpec{title: title}
-		if sweepID != "" {
+		if loaded || sweepID != "" {
 			ref := report.reference
 			spec.actions = func() {
-				headerPlainIconButton(c, remixicon.SlidersHorizontal, tr(c, "sweep.history.open_batch")).
-					OnClick(func() { s.openSweepFromReports(sweepID, ref) })
+				if loaded {
+					headerPlainIconButton(c, remixicon.Share, tr(c, "share_card.action.export")).
+						OnClick(func() {
+							spec := buildBatchReportShareCard(contextLocale(c), report.index.Runs, report.run, s.shareCardFallbackHardware())
+							s.openShareCard(c, spec)
+						})
+				}
+				if sweepID != "" {
+					headerPlainIconButton(c, remixicon.SlidersHorizontal, tr(c, "sweep.history.open_batch")).
+						OnClick(func() { s.openSweepFromReports(sweepID, ref) })
+				}
 			}
 		}
 		return spec
