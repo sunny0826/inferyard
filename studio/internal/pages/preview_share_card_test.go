@@ -4,7 +4,6 @@ package pages
 
 import (
 	"context"
-	"os"
 	"testing"
 
 	"inferyard/studio/internal/l10n"
@@ -44,11 +43,5 @@ func TestPreviewShareCardSceneInteractive(t *testing.T) {
 		t.Fatalf("expected preview copy/save actions to trigger status toast feedback")
 	}
 
-	entries, err := os.ReadDir(home)
-	if err != nil {
-		t.Fatalf("read isolated preview home: %v", err)
-	}
-	if len(entries) != 0 {
-		t.Fatalf("share_card preview scene must not write files to disk, found %d entries", len(entries))
-	}
+	assertPreviewHomeClean(t, home)
 }
