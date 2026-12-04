@@ -108,7 +108,15 @@ func (s *viewState) renderRemoveNodeDialog(c *ui.Context) {
 					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 						ui.Text(c, name).Bold().FontSize(t.Type.CardTitle).MinWidth(0).SingleLine()
 						if hw := s.nodeHardwareLabel(c, node); hw != "" {
-							ui.Text(c, hw+" · "+nodeTargetPlatform(node)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
+							gpuHint := nodeGPUHint(node, hw)
+							if svg, _ := resolveBrandHardwareIcon(gpuHint); svg != nil {
+								ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+									renderBrandHardwareIcon(c, gpuHint, 12, remixicon.Cpu, t.Color.FgSecondary)
+									ui.Text(c, hw+" · "+nodeTargetPlatform(node)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0).SingleLine()
+								})
+							} else {
+								ui.Text(c, hw+" · "+nodeTargetPlatform(node)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
+							}
 						}
 					})
 					inlineBadge(c, statusText, statusKind, badgeOptions{Size: sizeSM, Style: badgeDot})

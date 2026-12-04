@@ -187,7 +187,15 @@ func (s *viewState) nodeSwitcher(c *ui.Context) {
 				})
 				ui.Box(c).FillWidth().MinHeight(hwLineH).Children(func() {
 					if hw := s.nodeHardwareLabel(c, active); hw != "" {
-						ui.Text(c, hw).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
+						gpuHint := nodeGPUHint(active, hw)
+						if svg, _ := resolveBrandHardwareIcon(gpuHint); svg != nil {
+							ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+								renderBrandHardwareIcon(c, gpuHint, 12, remixicon.Cpu, t.Color.FgSecondary)
+								ui.Text(c, hw).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0).SingleLine()
+							})
+						} else {
+							ui.Text(c, hw).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
+						}
 					}
 				})
 			})
@@ -333,7 +341,16 @@ func (s *viewState) renderNodeSwitcherRow(c *ui.Context, node core.NodeSnapshot,
 				})
 			})
 			if len(subParts) > 0 {
-				ui.Text(c, strings.Join(subParts, " · ")).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
+				hwText := strings.Join(subParts, " · ")
+				gpuHint := nodeGPUHint(node, hwText)
+				if svg, _ := resolveBrandHardwareIcon(gpuHint); svg != nil {
+					ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+						renderBrandHardwareIcon(c, gpuHint, 12, remixicon.Cpu, t.Color.FgSecondary)
+						ui.Text(c, hwText).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0).SingleLine()
+					})
+				} else {
+					ui.Text(c, hwText).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
+				}
 			}
 		})
 

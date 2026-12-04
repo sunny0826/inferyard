@@ -132,3 +132,19 @@ func nodeOSHint(node core.NodeSnapshot) string {
 	}
 	return ""
 }
+
+func nodeGPUHint(node core.NodeSnapshot, hwLabel string) string {
+	if len(node.DeviceSnapshot.Snapshot) > 0 {
+		if snap, err := parseDeviceSnapshot(node.DeviceSnapshot.Snapshot); err == nil {
+			if hint := hardwarePrimaryBrandHint(snap.object("hardware")); hint != "" {
+				return hint
+			}
+		}
+	}
+	if s := strings.TrimSpace(node.Record.HardwareSummary); s != "" {
+		if svg, _ := resolveBrandHardwareIcon(s); svg != nil {
+			return s
+		}
+	}
+	return strings.TrimSpace(hwLabel)
+}
