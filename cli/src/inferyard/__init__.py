@@ -1,4 +1,4 @@
 """InferYard; no service lifecycle operations on import."""
 
-__version__ = "0.0.36"
+__version__ = "0.0.37"
 SCHEMA_VERSION = 3
