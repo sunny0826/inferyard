@@ -30,7 +30,7 @@ async def finish_trial(
         if not single:
             sampler.set_phase("finalizing")
         sampler.stopped = True
-    if single and sampler_task and not sampler_task.done():
+    if single and code == 130 and sampler_task and not sampler_task.done():
         sampler_task.cancel()
     if sampler_task:
         if single:
@@ -106,8 +106,6 @@ def seal_trial(
 ):
     if not single or not store.sealed:
         if safety is not None:
-            if hasattr(safety, "finalize_last"):
-                safety.finalize_last()
             store.observe(
                 "safety_check",
                 {

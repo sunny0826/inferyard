@@ -71,10 +71,10 @@ class SafetyGuard:
             "scope": "temperature_environment_and_host_busy_cpu_minus_service_cpu",
         }
 
-    def check(self, *, periodic=False):
+    def check(self, *, periodic=False, include_thermal=False):
         rows = (
             []
-            if (self._skip_boundary_smc and not periodic)
+            if (self._skip_boundary_smc and not periodic and not include_thermal)
             else self.sensors.collect("safety", None)
         )
         self.last = {
@@ -111,13 +111,6 @@ class SafetyGuard:
         if self.policy["check_environment"]:
             if mismatches(self.config["conditions"], environment):
                 raise PreflightError("environment_safety_condition_changed")
-
-    def finalize_last(self):
-        if self._skip_boundary_smc and self.last is not None and not self.last["temperature_samples"]:
-            self.last = {
-                **self.last,
-                "temperature_samples": self.sensors.collect("safety", None),
-            }
 
 
 async def monitor(interval, check, stop):

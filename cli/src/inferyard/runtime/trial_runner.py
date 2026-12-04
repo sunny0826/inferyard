@@ -143,7 +143,7 @@ async def run_trial(
     current = deadline.current
     idle_state = InitialIdle() if single else None
 
-    def check_guard(config, files, *, periodic=False, service=True):
+    def check_guard(config, files, *, periodic=False, service=True, thermal=False):
         config = transport_config(config, adapter)
         if single:
             deadline.check()
@@ -164,13 +164,18 @@ async def run_trial(
                 # Incarnation-checked paths verify full binding at preflight and trial seal.
                 raise PreflightError("identity_file_changed")
         if safety is not None:
-            safety.check(periodic=periodic)
+            if thermal and isinstance(safety, SafetyGuard):
+                safety.check(periodic=periodic, include_thermal=True)
+            else:
+                safety.check(periodic=periodic)
 
-    def guard(config, files, *, periodic=False, service=True):
+    def guard(config, files, *, periodic=False, service=True, thermal=False):
         if safety_trace is None:
-            return check_guard(config, files, periodic=periodic, service=service)
+            return check_guard(config, files, periodic=periodic, service=service, thermal=thermal)
         return safety_trace.check(
-            lambda: check_guard(config, files, periodic=periodic, service=service),
+            lambda: check_guard(
+                config, files, periodic=periodic, service=service, thermal=thermal
+            ),
             safety,
             periodic=periodic,
         )
@@ -398,8 +403,12 @@ async def run_trial(
         if hasattr(adapter, "verify_service"):
             # Requests only re-checked process incarnations; prove the full binding still holds.
             await adapter.verify_service(config["execution"]["idle_wait_seconds"])
+            if safety is not None:
+                guard(config, files, service=False, thermal=True)
         elif preflight_prism_bound:
-            guard(config, files, service=True)
+            guard(config, files, service=True, thermal=True)
+        elif safety is not None:
+            guard(config, files, service=False, thermal=True)
     except asyncio.CancelledError:
         code, reason = (
             (3, safety_reason)

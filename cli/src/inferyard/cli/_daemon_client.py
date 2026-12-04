@@ -283,7 +283,7 @@ def try_daemon_exec(argv: list[str] | None = None) -> int | None:
     intercept_sigs = [signal.SIGINT, signal.SIGTERM]
     if hasattr(signal, "SIGHUP"):
         intercept_sigs.append(signal.SIGHUP)
-    prev_handlers = {sig: signal.getsignal(sig) for sig in intercept_sigs}
+    installed_handlers: dict[signal.Signals, object] = {}
     cancel_exit_code: int | None = None
 
     def _forward_term(signum, _frame):
@@ -296,7 +296,10 @@ def try_daemon_exec(argv: list[str] | None = None) -> int | None:
             pass
 
     for sig in intercept_sigs:
-        signal.signal(sig, _forward_term)
+        prev = signal.getsignal(sig)
+        if prev != signal.SIG_IGN:
+            installed_handlers[sig] = prev
+            signal.signal(sig, _forward_term)
 
     submitted = False
     try:
@@ -336,7 +339,7 @@ def try_daemon_exec(argv: list[str] | None = None) -> int | None:
         _safe_write(sys.stderr, "daemon communication error after submission\n")
         return 4
     finally:
-        for sig, prev in prev_handlers.items():
+        for sig, prev in installed_handlers.items():
             try:
                 signal.signal(sig, prev)
             except (OSError, ValueError):

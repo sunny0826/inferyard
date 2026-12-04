@@ -40,10 +40,9 @@ async def run_sampler(sampler):
                 pid, ticks = endpoint["server_pid"], endpoint["process_start_ticks"]
                 if executor is not None:
                     phase, req_id, fast_rows = sampler.collect_fast(pid, ticks)
-                    for sample in [*fast_rows, *sampler.gpu_memory_samples(pid, ticks)]:
-                        sampler.store.sample(sample)
+                    gpu_rows = sampler.gpu_memory_samples(pid, ticks)
                     temp_rows = await loop.run_in_executor(executor, sensors.collect, phase, req_id)
-                    for sample in temp_rows:
+                    for sample in [*fast_rows, *gpu_rows, *temp_rows]:
                         sampler.store.sample(sample)
                 else:
                     for sample in [
