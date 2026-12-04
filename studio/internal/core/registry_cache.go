@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sort"
 	"strings"
@@ -130,10 +131,36 @@ func engineReadableName(enginePath, folder, sourceURL string) string {
 		return ""
 	}
 	bin := filepath.Base(enginePath)
-	if strings.EqualFold(mode, "cuda") || (inCatalog && len(entry.AllRuntimeArchives()) > 0) {
-		return prefix + " · CUDA · " + bin
+	cuda := strings.EqualFold(mode, "cuda") || (inCatalog && len(entry.AllRuntimeArchives()) > 0)
+	if label, ok := llamaCppReadableLabel(prefix); ok {
+		prefix = label
+		if strings.EqualFold(strings.TrimSuffix(bin, ".exe"), "llama-server") {
+			bin = ""
+		}
 	}
-	return prefix + " · " + bin
+	parts := []string{prefix}
+	if cuda {
+		parts = append(parts, "CUDA")
+	}
+	if bin != "" {
+		parts = append(parts, bin)
+	}
+	return strings.Join(parts, " · ")
+}
+
+var llamaCppBuildPattern = regexp.MustCompile(`^(?:llama-cpp-|llama-)?(?:upstream-)?(prism-)?(b\d+|v\d+(?:\.\d+)*)(?:-[0-9a-f]{7,40})?$`)
+
+// llamaCppReadableLabel unifies llama.cpp release folders (upstream and PrismML
+// fork) into "llama.cpp · [PrismML ·] <build>"; ok is false for other names.
+func llamaCppReadableLabel(folder string) (string, bool) {
+	m := llamaCppBuildPattern.FindStringSubmatch(strings.ToLower(strings.TrimSpace(folder)))
+	if m == nil {
+		return "", false
+	}
+	if m[1] != "" {
+		return "llama.cpp · PrismML · " + m[2], true
+	}
+	return "llama.cpp · " + m[2], true
 }
 
 func engineReceipt(enginePath string) string {
