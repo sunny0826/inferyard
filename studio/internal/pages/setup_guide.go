@@ -89,6 +89,22 @@ func (s *viewState) applyCLIRecoverySnapshot(snap cliRecoverySnapshot) {
 	if s.registry.ModelError != nil && s.registry.ModelError.Code == "cli_outdated" {
 		s.registry.ModelError = nil
 	}
+	for i := range s.nodes.snapshots {
+		if s.nodes.snapshots[i].Record.NodeID != core.LocalNodeID {
+			continue
+		}
+		if s.nodes.snapshots[i].DeviceSnapshot.LastError != nil && s.nodes.snapshots[i].DeviceSnapshot.LastError.Code == "cli_outdated" {
+			s.nodes.snapshots[i].DeviceSnapshot.LastError = nil
+		}
+		if s.nodes.snapshots[i].AssetsSnapshot.AssetsError != nil && s.nodes.snapshots[i].AssetsSnapshot.AssetsError.Code == "cli_outdated" {
+			s.nodes.snapshots[i].AssetsSnapshot.AssetsError = nil
+		}
+		if ver := strings.TrimPrefix(strings.TrimSpace(emptyText(snap.ready.CLI.Version)), "v"); ver != "" {
+			s.nodes.snapshots[i].Record.CLIVersion = ver
+		}
+		s.nodes.snapshots[i].CLIUpgrade = snap.cliUpgrade
+		break
+	}
 	if wasNotOK || !s.checks.Supported {
 		s.checks = snap.checks
 	}

@@ -151,8 +151,11 @@ func TestInstallCLIReusesCompatibleAndUpgradesOutdated(t *testing.T) {
 		if got != installed {
 			t.Fatalf("got %q, want %q", got, installed)
 		}
-		if len(calls) < 2 || !strings.Contains(strings.Join(calls[0], " "), "--upgrade --force") || !strings.Contains(strings.Join(calls[0], " "), "inferyard==0.0.9") {
-			t.Fatalf("expected uv tool install --upgrade --force inferyard==0.0.9, got %+v", calls)
+		if len(calls) < 2 || !strings.Contains(strings.Join(calls[0], " "), "--color never --upgrade --force") || !strings.Contains(strings.Join(calls[0], " "), "inferyard==0.0.9") {
+			t.Fatalf("expected uv tool install --color never --upgrade --force inferyard==0.0.9, got %+v", calls)
+		}
+		if !strings.Contains(strings.Join(calls[1], " "), "tool dir --color never --bin") {
+			t.Fatalf("expected uv tool dir --color never --bin, got %+v", calls[1])
 		}
 		if len(statuses) == 0 || !strings.Contains(statuses[0], "0.0.9") {
 			t.Fatalf("expected upgrade status message mentioning target version, got %+v", statuses)
@@ -269,6 +272,87 @@ func TestDownloadUVChecksumMismatch(t *testing.T) {
 	_, e := downloadUV(context.Background(), t.TempDir())
 	if e == nil || e.Code != "install_checksum_failed" {
 		t.Fatalf("err = %+v", e)
+	}
+}
+
+func TestStripInstallColorEnv(t *testing.T) {
+	got := stripInstallColorEnv([]string{
+		"PATH=/usr/bin",
+		"FORCE_COLOR=1",
+		"CLICOLOR_FORCE=1",
+		"CLICOLOR=1",
+		"UV_COLOR=always",
+		"NO_COLOR=0",
+		"HOME=/tmp/test",
+	})
+	env := map[string]string{}
+	for _, entry := range got {
+		k, v, ok := strings.Cut(entry, "=")
+		if ok {
+			env[k] = v
+		}
+	}
+	for _, forbidden := range []string{"FORCE_COLOR", "CLICOLOR_FORCE", "CLICOLOR", "UV_COLOR"} {
+		if _, exists := env[forbidden]; exists {
+			t.Fatalf("expected %s to be stripped, got %v", forbidden, got)
+		}
+	}
+	if env["NO_COLOR"] != "1" {
+		t.Fatalf("expected NO_COLOR=1, got %q (%v)", env["NO_COLOR"], got)
+	}
+	if env["PATH"] != "/usr/bin" || env["HOME"] != "/tmp/test" {
+		t.Fatalf("expected unrelated env preserved, got %v", got)
+	}
+}
+
+func TestRecoverAfterCLICompatibleInvalidatesInFlightRefreshAndUpdatesLocalNodeVersion(t *testing.T) {
+	stubInstall(t)
+	cliBin := fakeCLIFile(t)
+	Version = "0.0.35"
+	t.Cleanup(func() { Version = "dev" })
+
+	currentVer := "0.0.33"
+	s := installService(t, func(_ context.Context, p string, args ...string) (inferyard.Execution, error) {
+		if p == cliBin && len(args) > 0 && args[0] == "--version" {
+			return inferyard.Execution{ExitCode: 0, Stdout: []byte("inferyard " + currentVer + " source=release\n")}, nil
+		}
+		return inferyard.Execution{ExitCode: 4}, nil
+	})
+	s.settings.InferyardPath = ptr(cliBin)
+
+	if r := s.Readiness(); r.CLI.Status != "outdated" || str(r.CLI.Version) != "0.0.33" {
+		t.Fatalf("expected initial outdated 0.0.33, got %+v", r.CLI)
+	}
+	if local := s.localNodeRecord(); local.CLIVersion != "0.0.33" {
+		t.Fatalf("expected local node CLIVersion=0.0.33 (actual probed CLI), got %q", local.CLIVersion)
+	}
+
+	// Simulate in-flight device/assets refreshes started under old CLI before LastError is written.
+	s.mu.Lock()
+	s.device.Refreshing = true
+	s.assets.AssetsRefreshing = true
+	prevDevGen := s.deviceGeneration
+	prevAssetsGen := s.assetsGen
+	s.mu.Unlock()
+
+	currentVer = "0.0.35"
+	s.recoverAfterCLICompatible(s.userSettings())
+
+	s.mu.Lock()
+	devGen := s.deviceGeneration
+	assetsGen := s.assetsGen
+	devRefreshing := s.device.Refreshing
+	assetsRefreshing := s.assets.AssetsRefreshing
+	s.mu.Unlock()
+
+	if devGen <= prevDevGen || assetsGen <= prevAssetsGen {
+		t.Fatalf("expected in-flight refresh generations bumped: dev %d->%d, assets %d->%d", prevDevGen, devGen, prevAssetsGen, assetsGen)
+	}
+	if devRefreshing || assetsRefreshing {
+		t.Fatalf("expected stale refreshing flags cleared when no models root triggers new refresh: dev=%v assets=%v", devRefreshing, assetsRefreshing)
+	}
+	if local := s.localNodeRecord(); local.CLIVersion != "0.0.35" {
+		t.Fatalf("expected local node CLIVersion=0.0.35 after recovery, got %q", local.CLIVersion)
 	}
 }
 

@@ -103,6 +103,18 @@ func (s *viewState) nodeStatusBadge(c *ui.Context, node core.NodeSnapshot) (stri
 	return tr(c, "nodes.remote.online"), stateSuccess
 }
 
+func (s *viewState) nodeCLIVersion(node core.NodeSnapshot) string {
+	if node.Record.NodeID == core.LocalNodeID {
+		if ver := strings.TrimPrefix(strings.TrimSpace(emptyText(s.ready.CLI.Version)), "v"); ver != "" {
+			return ver
+		}
+		if s.ready.CLI.Status != "" {
+			return ""
+		}
+	}
+	return strings.TrimPrefix(strings.TrimSpace(node.Record.CLIVersion), "v")
+}
+
 func (s *viewState) nodeCLIOutdated(node core.NodeSnapshot) bool {
 	if node.Record.NodeID == core.LocalNodeID {
 		return s.ready.CLI.Status == "outdated"
@@ -331,8 +343,8 @@ func (s *viewState) renderNodeSwitcherRow(c *ui.Context, node core.NodeSnapshot,
 						ui.Text(c, trf(c, "nodes.status.latency_short", "ms", *node.LatencyMS)).FontSize(t.Type.ShellLabel).FontFeatures("tnum").TextColor(t.Color.FgTertiary).SingleLine()
 					}
 				})
-				if s.nodeCLIOutdated(node) && node.Record.CLIVersion != "" {
-					inlineBadge(c, "v"+strings.TrimPrefix(node.Record.CLIVersion, "v"), stateWarning, badgeOptions{Size: sizeSM})
+				if ver := s.nodeCLIVersion(node); s.nodeCLIOutdated(node) && ver != "" {
+					inlineBadge(c, "v"+ver, stateWarning, badgeOptions{Size: sizeSM})
 				}
 				ui.Box(c).Size(14, 14).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 					if selected {

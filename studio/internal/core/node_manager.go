@@ -133,7 +133,7 @@ func (s *Service) localNodeRecord() NodeRecord {
 		NodeID: LocalNodeID, DisplayName: s.localNodeName(), Hostname: hostname,
 		OS: goruntime.GOOS, Arch: goruntime.GOARCH,
 		Platform:   goruntime.GOOS + "/" + goruntime.GOARCH,
-		CLIVersion: Version, Transport: NodeTransportLocal, PairedAt: time.Now().UTC(),
+		CLIVersion: s.lastKnownCLIVersion(), Transport: NodeTransportLocal, PairedAt: time.Now().UTC(),
 	}
 }
 
