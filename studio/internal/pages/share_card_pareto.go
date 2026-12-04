@@ -18,9 +18,13 @@ type paretoPoint struct {
 }
 
 func computeParetoPoints(entries []shareCardEntry) []paretoPoint {
+	metric := shareCardBatchSpeedMetric(entries)
+	if metric == "" {
+		return nil
+	}
 	pts := make([]paretoPoint, 0, len(entries))
 	for _, e := range entries {
-		sp, _ := e.primarySpeed()
+		sp := e.speedForMetric(metric)
 		if e.ScorePct == nil || sp == nil || *sp <= 0 {
 			continue
 		}

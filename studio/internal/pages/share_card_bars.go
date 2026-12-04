@@ -17,10 +17,11 @@ type qwenMetricPanel struct {
 }
 
 type singleBarItem struct {
-	Label     string
-	Value     float64
-	HasValue  bool
-	Secondary bool
+	Label      string
+	DisplayVal string
+	Value      float64
+	HasValue   bool
+	Secondary  bool
 }
 
 // topRoundedBarPath builds a rectangle with rounded top corners and a flat bottom edge.
@@ -218,6 +219,21 @@ func drawQwenMetricPanel(c *ui.Context, pal shareCardPalette, panel qwenMetricPa
 					continue
 				}
 				val := *valPtr
+				weight := 550
+				txtCol := pal.muted
+				txtSize := float32(11.5)
+				if entry.Hero {
+					weight = 750
+					txtCol = pal.ink
+					txtSize = 12
+				}
+				valSpan := ui.Span{Text: panel.Format(val), Size: txtSize, Weight: weight, Color: txtCol, Features: "tnum"}
+				vw, vh := p.MeasureText(0, valSpan)
+				if val <= 0 {
+					p.Line(bx, baseY, bx+barW, baseY, 2, pal.rule)
+					p.RichText(bx+(barW-vw)/2, baseY-vh-4, 0, valSpan)
+					continue
+				}
 				hPx := float32(math.Round(max(0, min(1, val/panel.Max)) * float64(barAreaH)))
 				if hPx < 24 {
 					hPx = 24
@@ -233,17 +249,6 @@ func drawQwenMetricPanel(c *ui.Context, pal shareCardPalette, panel qwenMetricPa
 					medTop = max(float32(2), (hPx-medSize)/2)
 				}
 				drawBrandMedallion(p, barRect.X+barRect.W/2, barRect.Y+medTop+medSize/2, medSize, 5, entry.BrandHint, pal)
-
-				weight := 550
-				txtCol := pal.muted
-				txtSize := float32(11.5)
-				if entry.Hero {
-					weight = 750
-					txtCol = pal.ink
-					txtSize = 12
-				}
-				valSpan := ui.Span{Text: panel.Format(val), Size: txtSize, Weight: weight, Color: txtCol, Features: "tnum"}
-				vw, vh := p.MeasureText(0, valSpan)
 				p.RichText(barRect.X+(barRect.W-vw)/2, barRect.Y-vh-4, 0, valSpan)
 			}
 		})
@@ -310,6 +315,19 @@ func drawSingleVerticalBars(
 				p.RichText(cx-dw/2, baseY-dh-6, 0, dash)
 				continue
 			}
+			valText := item.DisplayVal
+			if valText == "" && formatVal != nil {
+				valText = formatVal(item.Value)
+			}
+			valSpan := ui.Span{Text: valText, Size: 13, Weight: 750, Color: pal.ink, Features: "tnum"}
+			if portrait {
+				valSpan.Size = 11.5
+			}
+			vw, vh := p.MeasureText(0, valSpan)
+			if item.Value <= 0 {
+				p.RichText(cx-vw/2, baseY-vh-6, 0, valSpan)
+				continue
+			}
 			hPx := max(float32(10), float32(math.Round(max(0, min(1, item.Value/maxVal))*float64(barAreaH))))
 			barRect := ui.Rect{X: cx - barW/2, Y: baseY - hPx, W: barW, H: hPx}
 			topCol, botCol := pal.singleGrad[0], pal.singleGrad[1]
@@ -317,12 +335,6 @@ func drawSingleVerticalBars(
 				topCol, botCol = pal.bars[1][0], pal.bars[1][1]
 			}
 			drawVerticalGradientBar(p, barRect, 8, topCol, botCol)
-
-			valSpan := ui.Span{Text: formatVal(item.Value), Size: 13, Weight: 750, Color: pal.ink, Features: "tnum"}
-			if portrait {
-				valSpan.Size = 11.5
-			}
-			vw, vh := p.MeasureText(0, valSpan)
 			p.RichText(cx-vw/2, barRect.Y-vh-6, 0, valSpan)
 		}
 	})

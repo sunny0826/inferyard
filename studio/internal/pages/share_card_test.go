@@ -260,7 +260,7 @@ func TestShareCardCompareSweepAndSpeedBuilders(t *testing.T) {
 			Left:        &core.ReportCompareMetrics{Passed: &passedA, Valid: &validA, Rate: &rateA, DecodeTokensPerSecond: &decA},
 			Right:       &core.ReportCompareMetrics{Passed: &passedB, Valid: &validB, Rate: &rateB, DecodeTokensPerSecond: &decB},
 		}},
-	}, "Report A", "Report B", "Apple M5 Pro · 64 GB")
+	})
 	if len(cmpSpec.Entries) != 2 || cmpSpec.DefaultTemplate != shareTemplateQwenGrid {
 		t.Fatalf("unexpected compare spec: %+v", cmpSpec)
 	}
@@ -301,7 +301,7 @@ func TestShareCardCompareSweepAndSpeedBuilders(t *testing.T) {
 		summary: &speedSample{prefill: &pre, decode: &dec, seconds: &sec},
 		samples: []speedSample{{prefill: &pre, decode: &dec, seconds: &sec}},
 	}
-	speedSpec := buildSpeedShareCard(l10n.LanguageZhHans, task, nil, "Apple M5 Pro · 64 GB")
+	speedSpec := buildSpeedShareCard(l10n.LanguageZhHans, task, "Apple M5 Pro · 64 GB")
 	if !speedSpec.IsSpeedCard || len(speedSpec.Entries) != 1 {
 		t.Fatalf("unexpected speed spec: %+v", speedSpec)
 	}

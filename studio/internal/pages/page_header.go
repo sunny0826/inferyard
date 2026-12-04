@@ -312,9 +312,7 @@ func (s *viewState) reportsPageHeader(c *ui.Context) pageHeaderSpec {
 				if cmpData := s.nodes.comparison; cmpData != nil && !s.nodes.compareLoading && s.nodes.compareErr == nil {
 					headerPlainIconButton(c, remixicon.Share, tr(c, "share_card.action.export")).
 						OnClick(func() {
-							leftName := s.comparisonReportNameFor(c, cmpData.LeftRef)
-							rightName := s.comparisonReportNameFor(c, cmpData.RightRef)
-							s.openShareCard(c, buildCompareShareCard(contextLocale(c), cmpData, leftName, rightName, s.shareCardFallbackHardware()))
+							s.openShareCard(c, buildCompareShareCard(contextLocale(c), cmpData))
 						})
 				}
 				headerPlainIconButton(c, remixicon.Layers, tr(c, "nodes.compare.action")).
@@ -331,7 +329,7 @@ func (s *viewState) reportsPageHeader(c *ui.Context) pageHeaderSpec {
 				if r.summary != nil || len(r.samples) > 0 {
 					headerPlainIconButton(c, remixicon.Share, tr(c, "share_card.action.export")).
 						OnClick(func() {
-							s.openShareCard(c, buildSpeedShareCard(contextLocale(c), r, s.speed.history, s.shareCardFallbackHardware()))
+							s.openShareCard(c, buildSpeedShareCard(contextLocale(c), r, s.shareCardHardwareForNode(r.nodeID)))
 						})
 				}
 				headerPlainIconButton(c, remixicon.RotateCw, tr(c, "speed.action.new_with_combo")).
@@ -356,7 +354,13 @@ func (s *viewState) reportsPageHeader(c *ui.Context) pageHeaderSpec {
 				if loaded {
 					headerPlainIconButton(c, remixicon.Share, tr(c, "share_card.action.export")).
 						OnClick(func() {
-							spec := buildBatchReportShareCard(contextLocale(c), report.index.Runs, report.run, s.shareCardFallbackHardware())
+							fallbackHW := ""
+							if nodeID, _, isRemote := remoteReportReferenceParts(ref); isRemote {
+								fallbackHW = s.shareCardHardwareForNode(nodeID)
+							} else {
+								fallbackHW = s.shareCardHardwareForNode(core.LocalNodeID)
+							}
+							spec := buildBatchReportShareCard(contextLocale(c), report.index.Runs, report.run, fallbackHW)
 							s.openShareCard(c, spec)
 						})
 				}

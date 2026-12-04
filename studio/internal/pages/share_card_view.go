@@ -59,6 +59,18 @@ func renderShareCardView(c *ui.Context, spec shareCardSpec, opts shareCardOption
 	})
 }
 
+func shareCardShownCount(spec shareCardSpec, opts shareCardOptions) (shown, total int) {
+	total = len(spec.Entries)
+	switch opts.Template {
+	case shareTemplateQwenGrid:
+		return min(4, total), total
+	case shareTemplateLeaderboard:
+		return min(8, total), total
+	default:
+		return total, total
+	}
+}
+
 func shareCardHardwareText(spec shareCardSpec, opts shareCardOptions, loc string) string {
 	if opts.HideHardware {
 		return l10n.T(loc, "share_card.hardware.hidden")
@@ -104,6 +116,14 @@ func renderShareCardHeader(c *ui.Context, pal shareCardPalette, spec shareCardSp
 					}
 				}
 				ui.Text(c, title).FontWeight(750).FontSize(titleSize).TextColor(pal.ink).SingleLine().TruncateMiddle()
+				if shown, total := shareCardShownCount(spec, opts); shown > 0 && shown < total {
+					note := l10n.Tf(loc, "share_card.subtitle.showing", "shown", shown, "total", total)
+					if sub != "" {
+						sub += " · " + note
+					} else {
+						sub = note
+					}
+				}
 				if sub != "" {
 					ui.Text(c, sub).FontSize(13).TextColor(pal.muted).SingleLine().TruncateMiddle()
 				}
@@ -200,22 +220,26 @@ func buildQwenPanels(loc string, entries []shareCardEntry) []qwenMetricPanel {
 
 	// Append category breakdowns (prioritizing structured output since it is the most discriminative in zh-core).
 	catOrder := []string{}
-	catMeta := map[string]struct {
-		label string
-		total int64
-	}{}
+	type catSummary struct {
+		label      string
+		total      int64
+		mixedTotal bool
+	}
+	catMeta := map[string]*catSummary{}
 	for _, e := range entries {
 		for _, cat := range e.Categories {
-			if _, ok := catMeta[cat.ID]; !ok {
-				catMeta[cat.ID] = struct {
-					label string
-					total int64
-				}{label: cat.Label, total: cat.Total}
+			if cat.Total <= 0 {
+				continue
+			}
+			if existing, ok := catMeta[cat.ID]; !ok {
+				catMeta[cat.ID] = &catSummary{label: cat.Label, total: cat.Total}
 				if cat.ID == "structured" {
 					catOrder = append([]string{cat.ID}, catOrder...)
 				} else {
 					catOrder = append(catOrder, cat.ID)
 				}
+			} else if existing.total != cat.Total {
+				existing.mixedTotal = true
 			}
 		}
 	}
@@ -224,11 +248,23 @@ func buildQwenPanels(loc string, entries []shareCardEntry) []qwenMetricPanel {
 			break
 		}
 		meta := catMeta[cid]
-		tot := float64(max(int64(1), meta.total))
+		if meta.mixedTotal {
+			addIfAny(meta.label, l10n.T(loc, "share_card.unit.score_pct"), 100, 100, []float64{100, 75, 50, 25}, fmtOne, func(e shareCardEntry) *float64 {
+				for _, cat := range e.Categories {
+					if cat.ID == cid && cat.Total > 0 {
+						v := float64(cat.Passed) * 100 / float64(cat.Total)
+						return &v
+					}
+				}
+				return nil
+			})
+			continue
+		}
+		tot := float64(meta.total)
 		ticks := []float64{tot, tot * 0.75, tot * 0.5, tot * 0.25}
 		addIfAny(meta.label, fmt.Sprintf("/ %d", meta.total), tot, tot, ticks, fmtInt, func(e shareCardEntry) *float64 {
 			for _, cat := range e.Categories {
-				if cat.ID == cid {
+				if cat.ID == cid && cat.Total > 0 {
 					v := float64(cat.Passed)
 					return &v
 				}

@@ -106,6 +106,89 @@ func (e shareCardEntry) primarySpeed() (val *float64, metric string) {
 	return nil, ""
 }
 
+func (e shareCardEntry) speedForMetric(metric string) *float64 {
+	switch metric {
+	case "decode":
+		return e.DecodeTPS
+	case "output":
+		return e.OutputTPS
+	default:
+		return nil
+	}
+}
+
+// shareCardBatchSpeedMetric chooses one consistent speed metric across all
+// entries in a chart so decode speed and output throughput are never mixed on
+// the same axis or ranking.
+func shareCardBatchSpeedMetric(entries []shareCardEntry) string {
+	hasAnySpeed := false
+	allDecode := true
+	hasOutput := false
+	for _, e := range entries {
+		if e.DecodeTPS == nil && e.OutputTPS == nil {
+			continue
+		}
+		hasAnySpeed = true
+		if e.DecodeTPS == nil {
+			allDecode = false
+		}
+		if e.OutputTPS != nil {
+			hasOutput = true
+		}
+	}
+	if !hasAnySpeed {
+		return ""
+	}
+	if allDecode {
+		return "decode"
+	}
+	if hasOutput {
+		return "output"
+	}
+	return "decode"
+}
+
+func shareCardCleanModelLabel(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	if strings.ContainsAny(s, `/\`) {
+		s = strings.TrimRight(s, `/\`)
+		if idx := strings.LastIndexAny(s, `/\`); idx >= 0 && idx+1 < len(s) {
+			s = s[idx+1:]
+		}
+	}
+	return s
+}
+
+func shareCardDisambiguateNames(entries []shareCardEntry) {
+	counts := map[string]int{}
+	for _, e := range entries {
+		counts[e.Name]++
+	}
+	seen := map[string]int{}
+	for i := range entries {
+		name := entries[i].Name
+		if counts[name] <= 1 {
+			continue
+		}
+		extra := strings.TrimSpace(entries[i].Subtitle)
+		if extra != "" && extra != name {
+			cand := name + " (" + extra + ")"
+			seen[cand]++
+			if seen[cand] > 1 {
+				entries[i].Name = fmt.Sprintf("%s #%d", cand, seen[cand])
+			} else {
+				entries[i].Name = cand
+			}
+			continue
+		}
+		seen[name]++
+		entries[i].Name = fmt.Sprintf("%s #%d", name, seen[name])
+	}
+}
+
 func shareCardFloatPtr(v float64) *float64 {
 	if math.IsNaN(v) || math.IsInf(v, 0) {
 		return nil
@@ -227,7 +310,7 @@ func shareCardCategoryLabel(loc, id, fallback string) string {
 }
 
 func shareCardEntryFromRun(loc string, run core.ReportRun, preferDecode bool) shareCardEntry {
-	name := reportModel(run)
+	name := shareCardCleanModelLabel(reportModel(run))
 	eng := reportRunEngine(run)
 	backend := strings.TrimSpace(run.Profile.Engine.Backend)
 	var subParts []string
@@ -329,6 +412,7 @@ func buildBatchReportShareCard(loc string, runs []core.ReportRun, selectedIndex 
 		e.Hero = i == selectedIndex
 		entries = append(entries, e)
 	}
+	shareCardDisambiguateNames(entries)
 	// Put selected run first so hero styling always anchors slot 0 in Qwen grid.
 	if selectedIndex > 0 {
 		sel := entries[selectedIndex]

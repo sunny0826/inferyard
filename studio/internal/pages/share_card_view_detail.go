@@ -40,12 +40,13 @@ func renderShareCardSingle(c *ui.Context, pal shareCardPalette, spec shareCardSp
 		}
 	} else {
 		scoreVal, scoreUnit, scoreSub := "—", "", ""
+		hasScoreCounts := entry.Passed != nil && entry.Total != nil && *entry.Total > 0
 		if entry.ScorePct != nil {
 			scoreVal, scoreUnit = fmt.Sprintf("%.1f", *entry.ScorePct), "%"
-		} else if entry.Passed != nil && entry.Total != nil {
+		} else if hasScoreCounts {
 			scoreVal = fmt.Sprintf("%d/%d", *entry.Passed, *entry.Total)
 		}
-		if entry.Passed != nil && entry.Total != nil {
+		if hasScoreCounts {
 			scoreSub = l10n.Tf(loc, "share_card.kpi.passed_of", "passed", *entry.Passed, "total", *entry.Total)
 		}
 
@@ -144,30 +145,48 @@ func renderShareCardSingle(c *ui.Context, pal shareCardPalette, spec shareCardSp
 	}
 
 	if len(entry.Categories) > 0 {
-		maxCat := int64(20)
+		uniformTotal := entry.Categories[0].Total
+		mixed := false
+		for _, cat := range entry.Categories[1:] {
+			if cat.Total != uniformTotal {
+				mixed = true
+				break
+			}
+		}
 		bars := make([]singleBarItem, 0, len(entry.Categories))
 		for _, cat := range entry.Categories {
-			if cat.Total > maxCat {
-				maxCat = cat.Total
+			if cat.Total <= 0 {
+				continue
+			}
+			val := float64(cat.Passed)
+			if mixed {
+				val = float64(cat.Passed) * 100 / float64(cat.Total)
 			}
 			bars = append(bars, singleBarItem{
-				Label:     cat.Label,
-				Value:     float64(cat.Passed),
-				HasValue:  true,
-				Secondary: cat.ID == "structured",
+				Label:      cat.Label,
+				DisplayVal: fmt.Sprintf("%d/%d", cat.Passed, cat.Total),
+				Value:      val,
+				HasValue:   true,
+				Secondary:  cat.ID == "structured",
 			})
 		}
-		tot := float64(maxCat)
-		ticks := []float64{tot, tot * 0.75, tot * 0.5, tot * 0.25, 0}
-		ui.Column(c).FillWidth().Gap(8).Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.End).Justify(ui.SpaceBetween).Children(func() {
-				ui.Text(c, l10n.T(loc, "share_card.section.categories")).FontWeight(700).FontSize(14).TextColor(pal.ink)
-				ui.Text(c, l10n.Tf(loc, "share_card.section.categories_max", "max", maxCat)).FontSize(12).FontFeatures("tnum").TextColor(pal.muted)
+		if len(bars) > 0 {
+			maxScale := float64(uniformTotal)
+			ticks := []float64{maxScale, maxScale * 0.75, maxScale * 0.5, maxScale * 0.25, 0}
+			note := l10n.Tf(loc, "share_card.section.categories_max", "max", uniformTotal)
+			if mixed {
+				maxScale = 100
+				ticks = []float64{100, 75, 50, 25, 0}
+				note = l10n.T(loc, "share_card.section.categories_mixed")
+			}
+			ui.Column(c).FillWidth().Gap(8).Children(func() {
+				ui.Row(c).FillWidth().AlignItems(ui.End).Justify(ui.SpaceBetween).Children(func() {
+					ui.Text(c, l10n.T(loc, "share_card.section.categories")).FontWeight(700).FontSize(14).TextColor(pal.ink)
+					ui.Text(c, note).FontSize(12).FontFeatures("tnum").TextColor(pal.muted)
+				})
+				drawSingleVerticalBars(c, pal, bars, maxScale, ticks, nil, portrait)
 			})
-			drawSingleVerticalBars(c, pal, bars, tot, ticks, func(v float64) string {
-				return fmt.Sprintf("%.0f/%d", v, maxCat)
-			}, portrait)
-		})
+		}
 	}
 }
 
@@ -176,17 +195,11 @@ func renderShareCardLeaderboard(c *ui.Context, pal shareCardPalette, spec shareC
 		return
 	}
 	entries := slices.Clone(spec.Entries)
-	useSpeed := false
-	for _, e := range entries {
-		if sp, _ := e.primarySpeed(); sp != nil && *sp > 0 {
-			useSpeed = true
-			break
-		}
-	}
+	speedMetric := shareCardBatchSpeedMetric(entries)
+	useSpeed := speedMetric != ""
 	valueOf := func(e shareCardEntry) *float64 {
 		if useSpeed {
-			sp, _ := e.primarySpeed()
-			return sp
+			return e.speedForMetric(speedMetric)
 		}
 		return e.ScorePct
 	}
@@ -223,7 +236,7 @@ func renderShareCardLeaderboard(c *ui.Context, pal shareCardPalette, spec shareC
 		for i, entry := range entries {
 			v := valueOf(entry)
 			var ratio float32
-			if v != nil && maxVal > 0 {
+			if v != nil && *v > 0 && maxVal > 0 {
 				ratio = float32(max(0.06, min(1, *v/maxVal)))
 			}
 			slot := 3

@@ -33,8 +33,15 @@ func (s *viewState) activeShareCardSink() shareCardSink {
 	return osShareCardSink{}
 }
 
-func (s *viewState) shareCardFallbackHardware() string {
-	return shareCardHardwareFromDeviceSnapshot(s.activeDevice().Snapshot)
+func (s *viewState) shareCardHardwareForNode(nodeID string) string {
+	nodeID = strings.TrimSpace(nodeID)
+	if nodeID == "" || nodeID == core.LocalNodeID {
+		return shareCardHardwareFromDeviceSnapshot(s.device.Snapshot)
+	}
+	if node, ok := s.findNode(nodeID); ok {
+		return shareCardHardwareFromDeviceSnapshot(node.DeviceSnapshot.Snapshot)
+	}
+	return ""
 }
 
 func (s *viewState) openShareCard(c *ui.Context, spec shareCardSpec) {
@@ -111,20 +118,19 @@ func (s *viewState) triggerShareCardRender() {
 			w, h = img.Bounds().Dx(), img.Bounds().Dy()
 		}
 		s.updateView(func() {
-			cur := s.shareCard
-			if cur == nil || !cur.open || cur.renderSeq != seq {
+			if s.shareCard != st || !st.open || st.renderSeq != seq {
 				return
 			}
-			cur.rendering = false
+			st.rendering = false
 			if err != nil {
-				cur.renderErr = err.Error()
-				cur.pngBytes = nil
-				cur.preview = nil
+				st.renderErr = err.Error()
+				st.pngBytes = nil
+				st.preview = nil
 				return
 			}
-			cur.pngBytes = pngBytes
-			cur.preview = bmp
-			cur.imgW, cur.imgH = w, h
+			st.pngBytes = pngBytes
+			st.preview = bmp
+			st.imgW, st.imgH = w, h
 		})
 	}()
 }
@@ -149,8 +155,8 @@ func (s *viewState) copyShareCardImage(c *ui.Context) {
 	go func() {
 		err := sink.CopyPNG(data)
 		s.updateView(func() {
-			if s.shareCard != nil {
-				s.shareCard.exporting = false
+			if s.shareCard == st {
+				st.exporting = false
 			}
 			if err != nil {
 				s.enqueueErrorToast(l10n.T(loc, "share_card.toast.copy_failed"))
@@ -190,8 +196,8 @@ func (s *viewState) saveShareCardImage(c *ui.Context) {
 	go func() {
 		saved, cancelled, err := sink.SavePNG(win, title, defaultName, data)
 		s.updateView(func() {
-			if s.shareCard != nil {
-				s.shareCard.exporting = false
+			if s.shareCard == st {
+				st.exporting = false
 			}
 			if err != nil {
 				s.enqueueErrorToast(l10n.T(loc, "share_card.toast.save_failed"))

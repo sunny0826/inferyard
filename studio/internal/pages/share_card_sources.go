@@ -12,40 +12,45 @@ import (
 	"inferyard/studio/internal/l10n"
 )
 
-func buildCompareShareCard(loc string, cmp *core.ReportComparison, leftTitle, rightTitle, fallbackHW string) shareCardSpec {
+func buildCompareShareCard(loc string, cmp *core.ReportComparison) shareCardSpec {
 	if cmp == nil {
 		return shareCardSpec{}
 	}
-	left := shareCardEntryFromCompare(leftTitle, cmp.LeftQuality, cmp.LeftBackend, true)
-	right := shareCardEntryFromCompare(rightTitle, cmp.RightQuality, cmp.RightBackend, false)
+	sideA := l10n.T(loc, "share_card.compare.side_a")
+	sideB := l10n.T(loc, "share_card.compare.side_b")
+	left := shareCardEntryFromCompare(sideA, cmp.LeftQuality, cmp.LeftBackend, true)
+	right := shareCardEntryFromCompare(sideB, cmp.RightQuality, cmp.RightBackend, false)
 	if len(cmp.Runs) == 1 {
 		r := cmp.Runs[0]
 		if r.Left != nil {
-			left = shareCardEntryFromCompare(firstNonEmpty(r.LeftModel, r.Model, leftTitle), *r.Left, firstNonEmpty(r.LeftBackend, cmp.LeftBackend), true)
-			left.Subtitle = leftTitle
+			name := shareCardCleanModelLabel(firstNonEmpty(r.LeftModel, r.Model, sideA))
+			left = shareCardEntryFromCompare(name, *r.Left, firstNonEmpty(r.LeftBackend, cmp.LeftBackend), true)
+			left.Subtitle = sideA
 			left.SpeedMetric = r.SpeedMetric
 		}
 		if r.Right != nil {
-			right = shareCardEntryFromCompare(firstNonEmpty(r.RightModel, r.Model, rightTitle), *r.Right, firstNonEmpty(r.RightBackend, cmp.RightBackend), false)
-			right.Subtitle = rightTitle
+			name := shareCardCleanModelLabel(firstNonEmpty(r.RightModel, r.Model, sideB))
+			right = shareCardEntryFromCompare(name, *r.Right, firstNonEmpty(r.RightBackend, cmp.RightBackend), false)
+			right.Subtitle = sideB
 			right.SpeedMetric = r.SpeedMetric
 		}
 		leftCats, rightCats := shareCardCompareCategories(loc, cmp.Cases)
 		left.Categories = leftCats
 		right.Categories = rightCats
 	}
-	title := fmt.Sprintf("%s vs %s", left.Name, right.Name)
+	entries := []shareCardEntry{left, right}
+	shareCardDisambiguateNames(entries)
+	title := fmt.Sprintf("%s vs %s", entries[0].Name, entries[1].Name)
 	return shareCardSpec{
 		Kicker:            l10n.T(loc, "share_card.kicker.compare"),
 		Title:             title,
 		Subtitle:          l10n.T(loc, "share_card.subtitle.compare"),
-		Hardware:          strings.TrimSpace(fallbackHW),
 		DateLabel:         time.Now().Format("2006-01-02"),
 		DefaultTemplate:   shareTemplateQwenGrid,
 		AllowedTemplates:  []shareCardTemplate{shareTemplateQwenGrid, shareTemplateLeaderboard},
 		SelectedIndex:     0,
-		Entries:           []shareCardEntry{left, right},
-		SuggestedFilename: shareCardFilename("inferyard-compare", left.Name+"-vs-"+right.Name),
+		Entries:           entries,
+		SuggestedFilename: shareCardFilename("inferyard-compare", entries[0].Name+"-vs-"+entries[1].Name),
 	}
 }
 
@@ -84,11 +89,23 @@ func shareCardCompareCategories(loc string, cases []core.ReportCompareCase) ([]s
 	order := []string{}
 	buckets := map[string]*acc{}
 	record := func(req *core.ReportRequest, isLeft bool) {
-		if req == nil || req.Quality == nil {
+		if req == nil {
 			return
 		}
-		q := *req.Quality
-		if q != "pass" && q != "fail" {
+		passed := false
+		counted := false
+		if req.Quality != nil {
+			switch *req.Quality {
+			case "pass":
+				passed, counted = true, true
+			case "fail":
+				counted = true
+			}
+		} else if req.State == "failed" {
+			// Match CLI quality denominator: failed executions count in valid denominator.
+			counted = true
+		}
+		if !counted {
 			return
 		}
 		cat := strings.TrimSpace(req.CategoryLabel)
@@ -103,12 +120,12 @@ func shareCardCompareCategories(loc string, cases []core.ReportCompareCase) ([]s
 		}
 		if isLeft {
 			b.lTotal++
-			if q == "pass" {
+			if passed {
 				b.lPass++
 			}
 		} else {
 			b.rTotal++
-			if q == "pass" {
+			if passed {
 				b.rPass++
 			}
 		}
@@ -137,21 +154,25 @@ func buildSweepShareCard(loc string, rec core.SweepRecord) shareCardSpec {
 		if it.Status != core.SweepItemDone || it.Metrics == nil {
 			continue
 		}
-		modelName := firstNonEmpty(it.Request.Model, rec.Base.Model)
+		modelName := shareCardCleanModelLabel(firstNonEmpty(it.Request.Model, rec.Base.Model))
 		paramSummary := strings.TrimSpace(sweepItemParamSummary(rec, it))
+		engineLabel := firstNonEmpty(it.Request.Engine, it.Family, rec.Family)
 		label := modelName
-		sub := firstNonEmpty(paramSummary, it.Request.Engine, rec.Family)
-		if !rec.IsCombo() && paramSummary != "" {
+		sub := firstNonEmpty(paramSummary, engineLabel)
+		if rec.IsCombo() && paramSummary != "" && engineLabel != "" && !strings.Contains(strings.ToLower(paramSummary), strings.ToLower(engineLabel)) {
+			sub = engineLabel + " · " + paramSummary
+		} else if !rec.IsCombo() && paramSummary != "" {
 			label = paramSummary
 			sub = modelName
 		}
 		e := shareCardEntryFromCompare(label, *it.Metrics, "", sweepIsRecommendedItem(rec, it.Index))
 		e.BrandHint = modelName
 		e.Subtitle = sub
-		e.Engine = firstNonEmpty(it.Request.Engine, rec.Family)
+		e.Engine = engineLabel
 		e.SpeedMetric = metric
 		entries = append(entries, e)
 	}
+	shareCardDisambiguateNames(entries)
 	slices.SortStableFunc(entries, func(a, b shareCardEntry) int {
 		if a.Hero != b.Hero {
 			if a.Hero {
@@ -202,68 +223,50 @@ func buildSweepShareCard(loc string, rec core.SweepRecord) shareCardSpec {
 	}
 }
 
-func buildSpeedShareCard(loc string, task *speedTask, history []*speedTask, fallbackHW string) shareCardSpec {
+func buildSpeedShareCard(loc string, task *speedTask, hw string) shareCardSpec {
 	if task == nil {
 		return shareCardSpec{}
 	}
-	makeEntry := func(t *speedTask, hero bool) shareCardEntry {
-		ctx := int64(t.context)
-		e := shareCardEntry{
-			Name:        fmt.Sprintf("%s · %s", t.model, speedContext(t.context)),
-			Subtitle:    strings.TrimSpace(t.engine),
-			BrandHint:   t.model,
-			Engine:      t.engine,
-			Backend:     t.backend,
-			ContextSize: &ctx,
-			Hero:        hero,
-			SpeedMetric: "decode",
-		}
-		if t.summary != nil {
-			e.PrefillTPS = shareCardCloneFloat(t.summary.prefill)
-			e.DecodeTPS = shareCardCloneFloat(t.summary.decode)
-			e.LatencyP50Sec = shareCardCloneFloat(t.summary.seconds)
-		}
-		for i, smp := range t.samples {
-			if smp.decode == nil && smp.prefill == nil {
-				continue
-			}
-			e.SpeedSamples = append(e.SpeedSamples, shareCardSpeedSample{
-				Label:   fmt.Sprintf("#%d", i+1),
-				Prefill: shareCardCloneFloat(smp.prefill),
-				Decode:  shareCardCloneFloat(smp.decode),
-			})
-		}
-		return e
+	ctx := int64(task.context)
+	modelName := shareCardCleanModelLabel(task.model)
+	e := shareCardEntry{
+		Name:        modelName,
+		Subtitle:    fmt.Sprintf("%s · %s", strings.TrimSpace(task.engine), speedContext(task.context)),
+		BrandHint:   modelName,
+		Engine:      task.engine,
+		Backend:     task.backend,
+		ContextSize: &ctx,
+		Hero:        true,
+		SpeedMetric: "decode",
 	}
-
-	entries := []shareCardEntry{makeEntry(task, true)}
-	seenCtx := map[int]bool{task.context: true}
-	for _, h := range history {
-		if h == nil || h.id == task.id || h.summary == nil {
+	if task.summary != nil {
+		e.PrefillTPS = shareCardCloneFloat(task.summary.prefill)
+		e.DecodeTPS = shareCardCloneFloat(task.summary.decode)
+		e.LatencyP50Sec = shareCardCloneFloat(task.summary.seconds)
+	}
+	for i, smp := range task.samples {
+		if smp.decode == nil && smp.prefill == nil {
 			continue
 		}
-		if h.model == task.model && h.engine == task.engine && !seenCtx[h.context] {
-			seenCtx[h.context] = true
-			entries = append(entries, makeEntry(h, false))
-		}
-	}
-	allowed := []shareCardTemplate{shareTemplateSingle}
-	if len(entries) >= 2 {
-		allowed = []shareCardTemplate{shareTemplateSingle, shareTemplateLeaderboard}
+		e.SpeedSamples = append(e.SpeedSamples, shareCardSpeedSample{
+			Label:   fmt.Sprintf("#%d", i+1),
+			Prefill: shareCardCloneFloat(smp.prefill),
+			Decode:  shareCardCloneFloat(smp.decode),
+		})
 	}
 	return shareCardSpec{
 		Kicker:            l10n.T(loc, "share_card.kicker.speed"),
-		Title:             task.model,
-		Subtitle:          fmt.Sprintf("%s · %s", task.engine, speedContext(task.context)),
+		Title:             modelName,
+		Subtitle:          e.Subtitle,
 		BundleLabel:       "zh-context-speed",
-		Hardware:          strings.TrimSpace(fallbackHW),
+		Hardware:          strings.TrimSpace(hw),
 		DateLabel:         shareCardDateFromISO(task.startedAt, ""),
 		DefaultTemplate:   shareTemplateSingle,
-		AllowedTemplates:  allowed,
+		AllowedTemplates:  []shareCardTemplate{shareTemplateSingle},
 		IsSpeedCard:       true,
 		SelectedIndex:     0,
-		Entries:           entries,
-		SuggestedFilename: shareCardFilename("inferyard-speed", task.model),
+		Entries:           []shareCardEntry{e},
+		SuggestedFilename: shareCardFilename("inferyard-speed", modelName),
 	}
 }
 
@@ -284,9 +287,13 @@ func shareCardDateFromISO(primary, fallback string) string {
 }
 
 func shareCardCountParetoPoints(entries []shareCardEntry) int {
+	metric := shareCardBatchSpeedMetric(entries)
+	if metric == "" {
+		return 0
+	}
 	n := 0
 	for _, e := range entries {
-		sp, _ := e.primarySpeed()
+		sp := e.speedForMetric(metric)
 		if e.ScorePct != nil && sp != nil && *sp > 0 {
 			n++
 		}
