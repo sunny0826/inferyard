@@ -10,11 +10,15 @@ GIB = 1024**3
 
 
 def _host_dirty() -> bool:
+    from inferyard.node.dirty_recovery import recovery_fields
     from inferyard.runtime.host_files import decode, read_bytes
     from inferyard.runtime.lock import STATE_PATH
 
     raw = read_bytes(STATE_PATH)
-    return raw is not None and decode(raw).get("dirty") is True
+    if raw is None or decode(raw).get("dirty") is not True:
+        return False
+    # Allow auto-recovery when the recorded dirty service process is already gone.
+    return not recovery_fields({})
 
 
 def _available_ram() -> int:

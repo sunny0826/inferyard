@@ -100,7 +100,7 @@ func (m *updateManager) downloadUpdateWithSeq(ctx context.Context, manual bool, 
 		m.publishLocked()
 		snap := m.cloneStateLocked()
 		m.mu.Unlock()
-		return snap, &updateCheckError{code: m.state.ErrorCode, message: m.state.ErrorMessage}
+		return snap, &updateCheckError{code: snap.ErrorCode, message: snap.ErrorMessage}
 	}
 	if !validateUpdateURL(rel.ChecksumsURL, m.opts.AllowInsecureHTTP) {
 		m.state.State = UpdateError
@@ -109,7 +109,7 @@ func (m *updateManager) downloadUpdateWithSeq(ctx context.Context, manual bool, 
 		m.publishLocked()
 		snap := m.cloneStateLocked()
 		m.mu.Unlock()
-		return snap, &updateCheckError{code: m.state.ErrorCode, message: m.state.ErrorMessage}
+		return snap, &updateCheckError{code: snap.ErrorCode, message: snap.ErrorMessage}
 	}
 
 	m.removeStagedLocked()

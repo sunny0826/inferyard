@@ -176,9 +176,22 @@ class TrialRequests:
             residual_key = key if started_ns is not None else None
             self.sampler.set_phase("residual", residual_key)
             if await self.idle("residual", residual_key):
-                clean_observed(
-                    self.lock, self.adapter, self.store, run_id=self.store.run_id, key=residual_key
-                )
+                if (
+                    self.adapter.last_state is None
+                    and not getattr(self.adapter, "native_uncertain", False)
+                ):
+                    self.lock.clean()
+                else:
+                    try:
+                        clean_observed(
+                            self.lock,
+                            self.adapter,
+                            self.store,
+                            run_id=self.store.run_id,
+                            key=residual_key,
+                        )
+                    except PreflightError:
+                        pass
             raise
         except BaseException:
             generation.cancel()

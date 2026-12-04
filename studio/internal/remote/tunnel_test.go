@@ -151,3 +151,59 @@ func TestTunnelRejectsUnknownStreamAndPortExhaustion(t *testing.T) {
 		t.Fatalf("port exhaustion error = %v", err)
 	}
 }
+
+func TestHubCloseDoesNotDeadlockOnStalledUnauthenticatedPairConnOrDuplicateRPC(t *testing.T) {
+	h := startTestHub(t)
+	// Stalled unauthenticated pairing connection before pairHello.
+	stalled, _ := h.dialTLS(t, nil)
+	_, _ = io.WriteString(stalled, HandshakePairPrefix+"\n")
+
+	// Paired control peer sending duplicate RPC response IDs must not wedge readLoop.
+	paired, certificate := approvePairing(t, h)
+	ctrlConn, _ := h.dialControl(t, certificate, paired.NodeID)
+	peer, ok := h.hub.Peer(paired.NodeID)
+	if !ok {
+		t.Fatal("peer missing")
+	}
+	np := peer.(*nodePeer)
+	np.pendingMu.Lock()
+	ch := make(chan rpcResponse, 1)
+	np.pending["dup-id"] = ch
+	np.pendingMu.Unlock()
+	for range 3 {
+		_ = writeJSONLine(ctrlConn, map[string]any{"id": "dup-id", "ok": true, "result": map[string]any{}})
+	}
+	select {
+	case <-ch:
+	case <-time.After(2 * time.Second):
+		t.Fatal("did not receive first RPC response")
+	}
+
+	closed := make(chan error, 1)
+	go func() { closed <- h.hub.Close() }()
+	select {
+	case err := <-closed:
+		if err != nil {
+			t.Fatalf("hub.Close error = %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("hub.Close deadlocked on stalled connection or duplicate RPC frame")
+	}
+}
+
+func TestPendingTunnelStreamDeliverAfterCloseClosesLateConn(t *testing.T) {
+	p := &pendingTunnelStream{
+		id: "s1", nodeID: "n1",
+		ready: make(chan tunnelAttachment, 1), done: make(chan struct{}),
+	}
+	p.close()
+	c1, c2 := net.Pipe()
+	defer c2.Close()
+	if p.deliver(c1) {
+		t.Fatal("deliver succeeded after close")
+	}
+	buf := make([]byte, 1)
+	if _, err := c2.Read(buf); err == nil {
+		t.Fatal("expected late delivered conn to be closed immediately")
+	}
+}

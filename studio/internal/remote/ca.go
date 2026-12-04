@@ -28,8 +28,14 @@ type certificateAuthority struct {
 	certPEM []byte
 	pool    *x509.CertPool
 
-	mu      sync.RWMutex
-	revoked map[string]bool
+	mu                 sync.RWMutex
+	revoked            map[string]bool
+	allowedAfterRevoke map[string]string
+}
+
+type persistedRevocations struct {
+	Revoked            []string          `json:"revoked"`
+	AllowedAfterRevoke map[string]string `json:"allowed_after_revoke,omitempty"`
 }
 
 type issuedClientCredentials struct {
@@ -49,7 +55,11 @@ func loadCertificateAuthority(dataDir string) (*certificateAuthority, error) {
 	if err := os.Chmod(dir, 0o700); err != nil {
 		return nil, err
 	}
-	ca := &certificateAuthority{dir: dir, revoked: make(map[string]bool)}
+	ca := &certificateAuthority{
+		dir:                dir,
+		revoked:            make(map[string]bool),
+		allowedAfterRevoke: make(map[string]string),
+	}
 	keyPath := filepath.Join(dir, "root-key.pem")
 	certPath := filepath.Join(dir, "root-cert.pem")
 	keyData, keyErr := os.ReadFile(keyPath)
@@ -68,12 +78,24 @@ func loadCertificateAuthority(dataDir string) (*certificateAuthority, error) {
 	}
 	revokedData, err := os.ReadFile(filepath.Join(dir, "revoked.json"))
 	if err == nil {
-		var nodeIDs []string
-		if err := json.Unmarshal(revokedData, &nodeIDs); err != nil {
-			return nil, fmt.Errorf("decode revoked nodes: %w", err)
-		}
-		for _, nodeID := range nodeIDs {
-			ca.revoked[nodeID] = true
+		var structured persistedRevocations
+		if err := json.Unmarshal(revokedData, &structured); err == nil && (structured.Revoked != nil || structured.AllowedAfterRevoke != nil) {
+			for _, nodeID := range structured.Revoked {
+				ca.revoked[nodeID] = true
+			}
+			for nodeID, serial := range structured.AllowedAfterRevoke {
+				if serial != "" {
+					ca.allowedAfterRevoke[nodeID] = serial
+				}
+			}
+		} else {
+			var nodeIDs []string
+			if err := json.Unmarshal(revokedData, &nodeIDs); err != nil {
+				return nil, fmt.Errorf("decode revoked nodes: %w", err)
+			}
+			for _, nodeID := range nodeIDs {
+				ca.revoked[nodeID] = true
+			}
 		}
 	} else if !os.IsNotExist(err) {
 		return nil, err
@@ -226,6 +248,15 @@ func (ca *certificateAuthority) issueNode(nodeID string) (issuedClientCredential
 		return issuedClientCredentials{}, err
 	}
 	digest := sha256.Sum256(der)
+	ca.mu.Lock()
+	if ca.revoked[nodeID] {
+		ca.allowedAfterRevoke[nodeID] = serial.String()
+		if err := ca.persistRevocationsLocked(); err != nil {
+			ca.mu.Unlock()
+			return issuedClientCredentials{}, err
+		}
+	}
+	ca.mu.Unlock()
 	return issuedClientCredentials{
 		NodeID: nodeID, CertPEM: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
 		KeyPEM: pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}), CAPEM: ca.certPEM,
@@ -241,8 +272,9 @@ func (ca *certificateAuthority) verifyPeer(certs []*x509.Certificate) (string, e
 	nodeID := leaf.Subject.CommonName
 	ca.mu.RLock()
 	revoked := ca.revoked[nodeID]
+	allowedSerial := ca.allowedAfterRevoke[nodeID]
 	ca.mu.RUnlock()
-	if revoked || !validNodeID(nodeID) {
+	if !validNodeID(nodeID) || (revoked && (allowedSerial == "" || leaf.SerialNumber == nil || leaf.SerialNumber.String() != allowedSerial)) {
 		return "", fmt.Errorf("node certificate revoked or invalid")
 	}
 	intermediates := x509.NewCertPool()
@@ -261,12 +293,24 @@ func (ca *certificateAuthority) revoke(nodeID string) error {
 	ca.mu.Lock()
 	defer ca.mu.Unlock()
 	ca.revoked[nodeID] = true
+	delete(ca.allowedAfterRevoke, nodeID)
+	return ca.persistRevocationsLocked()
+}
+
+func (ca *certificateAuthority) persistRevocationsLocked() error {
 	nodeIDs := make([]string, 0, len(ca.revoked))
 	for id := range ca.revoked {
 		nodeIDs = append(nodeIDs, id)
 	}
 	slices.Sort(nodeIDs)
-	data, err := json.MarshalIndent(nodeIDs, "", "  ")
+	payload := persistedRevocations{Revoked: nodeIDs}
+	if len(ca.allowedAfterRevoke) > 0 {
+		payload.AllowedAfterRevoke = make(map[string]string, len(ca.allowedAfterRevoke))
+		for id, serial := range ca.allowedAfterRevoke {
+			payload.AllowedAfterRevoke[id] = serial
+		}
+	}
+	data, err := json.MarshalIndent(payload, "", "  ")
 	if err != nil {
 		return err
 	}

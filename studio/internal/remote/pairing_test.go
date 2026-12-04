@@ -247,3 +247,21 @@ func TestPairingSessionLocksOutAfterRepeatedInvalidAttempts(t *testing.T) {
 		t.Fatalf("locked-out session still served join script: status=%d", rec.Code)
 	}
 }
+
+func TestPairingApprovalAfterHandshakeDeadlineSucceeds(t *testing.T) {
+	h := startTestHub(t)
+	h.hub.handshakeTTL = 30 * time.Millisecond
+	_, _, reader, request := h.beginPairingWithTTL(t, 5*time.Second)
+	// Approve after the initial handshake deadline has elapsed, still well within the pairing TTL.
+	time.Sleep(60 * time.Millisecond)
+	credentials, err := h.hub.DecidePairing(PairingDecision{
+		RequestID: request.RequestID, Option: PairingApprove,
+	})
+	if err != nil {
+		t.Fatalf("DecidePairing after handshake deadline: %v", err)
+	}
+	response := decodePairingResponse(t, reader)
+	if !response.OK || response.NodeID != credentials.NodeID {
+		t.Fatalf("slow approval response = %+v, want OK for %s", response, credentials.NodeID)
+	}
+}

@@ -21,6 +21,8 @@ from inferyard.node.workspace_root import load_workspaces
 
 
 UPGRADE_REPLY_TIMEOUT = 10.0
+CONNECT_TIMEOUT = 15.0
+READ_TIMEOUT = 90.0
 
 
 class NodeAgent:
@@ -31,6 +33,9 @@ class NodeAgent:
         self.writer: asyncio.StreamWriter | None = None
         self.write_lock = asyncio.Lock()
         self.pending_events: asyncio.Queue[dict] = asyncio.Queue(maxsize=1024)
+        self._unsent_event: dict | None = None
+        self.connect_timeout = CONNECT_TIMEOUT
+        self.read_timeout = READ_TIMEOUT
         self.supervisor = ServiceSupervisor(
             state_dir,
             allowed_ports=self.config.get("allowed_tunnel_ports", ()),
@@ -70,10 +75,10 @@ class NodeAgent:
         self.pending_events.put_nowait(frame)
 
     async def _send(self, frame: dict) -> None:
-        writer = self.writer
-        if writer is None:
-            raise ConnectionError("control connection is not active")
         async with self.write_lock:
+            writer = self.writer
+            if writer is None:
+                raise ConnectionError("control connection is not active")
             writer.write(protocol.encode_ndjson_frame(frame))
             await writer.drain()
 
@@ -85,20 +90,33 @@ class NodeAgent:
 
     async def run_once(self, hub: str) -> None:
         host, port = parse_hub(hub)
-        reader, writer = await asyncio.open_connection(
-            host,
-            port,
-            ssl=control_context(self.state_dir),
-            server_hostname=host,
-            limit=protocol.MAX_CONTROL_LINE_BYTES + 1,
+        reader, writer = await asyncio.wait_for(
+            asyncio.open_connection(
+                host,
+                port,
+                ssl=control_context(self.state_dir),
+                server_hostname=host,
+                limit=protocol.MAX_CONTROL_LINE_BYTES + 1,
+            ),
+            timeout=self.connect_timeout,
         )
-        self.writer = writer
         try:
-            writer.write(protocol.HANDSHAKE_CONTROL_LINE.encode("ascii"))
-            await writer.drain()
-            await self._send(self._hello())
-            while not self.pending_events.empty():
-                await self._send(self.pending_events.get_nowait())
+            async with self.write_lock:
+                writer.write(protocol.HANDSHAKE_CONTROL_LINE.encode("ascii"))
+                await writer.drain()
+                writer.write(protocol.encode_ndjson_frame(self._hello()))
+                await writer.drain()
+                while self._unsent_event is not None or not self.pending_events.empty():
+                    frame = (
+                        self._unsent_event
+                        if self._unsent_event is not None
+                        else self.pending_events.get_nowait()
+                    )
+                    self._unsent_event = frame
+                    writer.write(protocol.encode_ndjson_frame(frame))
+                    await writer.drain()
+                    self._unsent_event = None
+                self.writer = writer
             while not self.stopping:
                 line = await self._read_line(reader)
                 if not line:
@@ -122,7 +140,9 @@ class NodeAgent:
     async def _read_line(self, reader: asyncio.StreamReader) -> bytes:
         read = asyncio.ensure_future(reader.readline())
         wake = asyncio.ensure_future(self.wake.wait())
-        await asyncio.wait({read, wake}, return_when=asyncio.FIRST_COMPLETED)
+        await asyncio.wait(
+            {read, wake}, timeout=self.read_timeout, return_when=asyncio.FIRST_COMPLETED
+        )
         wake.cancel()
         if read.done():
             return read.result()
@@ -212,6 +232,7 @@ class NodeAgent:
         attempt = 0
         last_warning: tuple[str, str] | None = None
         while not self.stopping:
+            connected_any = False
             for hub in self.hubs:
                 upgrade = self.rpc.upgrade_task
                 if upgrade is not None and not upgrade.done():
@@ -220,10 +241,10 @@ class NodeAgent:
                     break
                 try:
                     await self.run_once(hub)
+                    connected_any = True
                     attempt = 0
                     last_warning = None
-                except (ConnectionError, OSError, ValueError) as exc:
-                    attempt += 1
+                except (ConnectionError, OSError, TimeoutError, ValueError) as exc:
                     if not self.stopping:
                         reason = format_connect_failure(exc)
                         if (hub, reason) != last_warning:
@@ -234,9 +255,13 @@ class NodeAgent:
                             )
                 if self.stopping:
                     break
-                delay = min(60.0, 0.25 * (2 ** min(attempt, 8)))
-                with suppress(TimeoutError):
-                    await asyncio.wait_for(self.wake.wait(), delay)
+            if self.stopping:
+                break
+            if not connected_any:
+                attempt += 1
+            delay = min(60.0, 0.25 * (2 ** min(attempt, 8)))
+            with suppress(TimeoutError):
+                await asyncio.wait_for(self.wake.wait(), delay)
 
     async def close(self, *, stop_services: bool = False) -> None:
         self.stopping = True

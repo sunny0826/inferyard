@@ -72,7 +72,7 @@ func (m *updateManager) applyUpdate(ctx context.Context, confirmStopWorkloads bo
 		m.publishLocked()
 		snap := m.cloneStateLocked()
 		m.mu.Unlock()
-		return snap, &updateCheckError{code: m.state.ErrorCode, message: m.state.ErrorMessage}
+		return snap, &updateCheckError{code: snap.ErrorCode, message: snap.ErrorMessage}
 	}
 
 	actualSHA, hashErr := sha256File(artifact)
@@ -85,7 +85,7 @@ func (m *updateManager) applyUpdate(ctx context.Context, confirmStopWorkloads bo
 		m.publishLocked()
 		snap := m.cloneStateLocked()
 		m.mu.Unlock()
-		return snap, &updateCheckError{code: m.state.ErrorCode, message: m.state.ErrorMessage}
+		return snap, &updateCheckError{code: snap.ErrorCode, message: snap.ErrorMessage}
 	}
 
 	workloads, apiErr, admitted := m.service.beginUpdateApplyAdmission(confirmStopWorkloads)

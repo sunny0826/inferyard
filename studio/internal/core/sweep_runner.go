@@ -218,6 +218,12 @@ func (s *Service) ContinueSweep(ctx context.Context, id string, stopRunning bool
 	if ctx.Err() != nil {
 		return SweepRecord{}, Err("cancelled")
 	}
+	if s.Closing() {
+		return SweepRecord{}, Err("service_closing")
+	}
+	if s.ActiveSweepID() != "" {
+		return SweepRecord{}, Conflict("sweep_active")
+	}
 	s.cancelOwnLeftoverRuns(target, rec)
 	claim, apiErr := s.claimSweepOn(id, rec.NodeID, stopRunning, confirmedStop...)
 	if apiErr != nil {
@@ -225,6 +231,19 @@ func (s *Service) ContinueSweep(ctx context.Context, id string, stopRunning bool
 	}
 	prepCtx, stopPrep := claim.prepareContext(ctx)
 	defer stopPrep()
+	fresh, loadErr := s.LoadSweep(id)
+	if loadErr != nil {
+		s.abortClaim(claim)
+		return SweepRecord{}, loadErr
+	}
+	// Because claimSweepOn already set ActiveSweepID == id, a crash-interrupted batch whose
+	// on-disk state is still "running" loads back as SweepStateRunning here; only terminal
+	// states (completed/cancelled) indicate the batch changed while preflight ran.
+	if fresh.State != SweepStateInterrupted && fresh.State != SweepStateRunning {
+		s.abortClaim(claim)
+		return SweepRecord{}, Conflict("sweep_not_interrupted")
+	}
+	rec = fresh
 	if apiErr := s.clearNodeForSweepOn(prepCtx, rec.NodeID, id, stopRunning, confirmedStop); apiErr != nil {
 		if apiErr.Code == "cancelled" || prepCtx.Err() != nil {
 			s.cancelPreparedContinue(claim, &rec, ctx.Err() != nil, false)

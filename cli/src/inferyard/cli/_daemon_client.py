@@ -21,6 +21,7 @@ _BYPASS_COMMANDS = frozenset(
         "worker",
         "join",
         "agent",
+        "matrix",
         "-h",
         "--help",
         "-V",

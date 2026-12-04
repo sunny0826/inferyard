@@ -11,6 +11,7 @@ type trayHooks struct {
 	win            TrayWindow
 	createTray     func(onShow, onQuit func()) (TrayIcon, error)
 	refreshMenu    func(icon TrayIcon, status TrayEngineStatus, onShow, onQuit func())
+	runOnMain      func(func())
 	focusApp       func()
 	quitApp        func()
 	logf           func(string, ...any)
@@ -32,6 +33,7 @@ type trayRenderKey struct {
 // TrayController manages the Studio system tray icon and close-to-tray behavior.
 type TrayController struct {
 	hooks         trayHooks
+	nativeMu      sync.Mutex
 	mu            sync.Mutex
 	enabled       bool
 	quitting      bool
@@ -118,8 +120,8 @@ func (c *TrayController) SetEnabled(enabled bool) error {
 		oldTray, oldOff = c.detachTrayLocked()
 	}
 	c.mu.Unlock()
-	destroyDetachedTray(oldTray, oldOff)
 	if !needed {
+		c.destroyTray(oldTray, oldOff)
 		return nil
 	}
 	if err := c.ensureTray(); err != nil {
@@ -149,6 +151,25 @@ func (c *TrayController) detachTrayLocked() (TrayIcon, func()) {
 	return oldTray, oldOff
 }
 
+func (c *TrayController) runNative(fn func()) {
+	if c.hooks.runOnMain != nil {
+		c.hooks.runOnMain(fn)
+		return
+	}
+	c.nativeMu.Lock()
+	defer c.nativeMu.Unlock()
+	fn()
+}
+
+func (c *TrayController) destroyTray(tray TrayIcon, off func()) {
+	if tray == nil && off == nil {
+		return
+	}
+	c.runNative(func() {
+		destroyDetachedTray(tray, off)
+	})
+}
+
 func destroyDetachedTray(tray TrayIcon, off func()) {
 	if off != nil {
 		off()
@@ -169,27 +190,48 @@ func (c *TrayController) ensureTray() error {
 	if create == nil {
 		return errors.New("tray unavailable")
 	}
-	created, err := create(c.RestoreWindow, c.quit)
+	var err error
+	ran := false
+	c.runNative(func() {
+		ran = true
+		c.mu.Lock()
+		skip := c.closed || c.tray != nil || !c.trayNeededLocked()
+		c.mu.Unlock()
+		if skip {
+			return
+		}
+		var created TrayIcon
+		created, err = create(c.RestoreWindow, c.quit)
+		if err != nil || created == nil {
+			return
+		}
+		off := created.OnAppearanceChange(c.handleAppearanceChange)
+		c.mu.Lock()
+		if c.closed || c.tray != nil || !c.trayNeededLocked() {
+			c.mu.Unlock()
+			destroyDetachedTray(created, off)
+			return
+		}
+		c.tray = created
+		c.appearanceOff = off
+		c.hasRendered = false
+		c.mu.Unlock()
+	})
+	if !ran {
+		return errors.New("tray unavailable")
+	}
 	if err != nil {
 		if c.hooks.logf != nil {
 			c.hooks.logf("Studio tray: %v", err)
 		}
 		return err
 	}
-	if created == nil {
+	c.mu.Lock()
+	ok := c.tray != nil || c.closed || !c.trayNeededLocked()
+	c.mu.Unlock()
+	if !ok {
 		return errors.New("tray unavailable")
 	}
-	off := created.OnAppearanceChange(c.handleAppearanceChange)
-	c.mu.Lock()
-	if c.closed || c.tray != nil || !c.trayNeededLocked() {
-		c.mu.Unlock()
-		destroyDetachedTray(created, off)
-		return nil
-	}
-	c.tray = created
-	c.appearanceOff = off
-	c.hasRendered = false
-	c.mu.Unlock()
 	return nil
 }
 
@@ -207,19 +249,18 @@ func (c *TrayController) UpdateStatus(status TrayEngineStatus) {
 	}
 	c.status = status
 	needed := c.trayNeededLocked()
-	checkCleanup := c.tray != nil && !c.enabled && !c.status.HasActive()
+	checkCleanup := c.tray != nil && !c.enabled && !c.status.HasActive() && !c.hiddenToTray
 	win := c.hooks.win
 	c.mu.Unlock()
 	if checkCleanup && (win == nil || win.IsVisible()) {
 		c.mu.Lock()
 		var oldTray TrayIcon
 		var oldOff func()
-		if !c.closed && !c.enabled && !c.status.HasActive() {
-			c.hiddenToTray = false
+		if !c.closed && !c.enabled && !c.status.HasActive() && !c.hiddenToTray {
 			oldTray, oldOff = c.detachTrayLocked()
 		}
 		c.mu.Unlock()
-		destroyDetachedTray(oldTray, oldOff)
+		c.destroyTray(oldTray, oldOff)
 		return
 	}
 	if needed && c.ensureTray() == nil {
@@ -266,48 +307,50 @@ func (c *TrayController) renderTray() {
 	if c == nil {
 		return
 	}
-	c.mu.Lock()
-	icon, closed := c.tray, c.closed
-	c.mu.Unlock()
-	if closed || icon == nil {
-		return
-	}
-	dark := icon.Dark()
-	locale := l10n.CurrentLocale()
-
-	c.mu.Lock()
-	if c.closed || c.tray != icon {
+	c.runNative(func() {
+		c.mu.Lock()
+		icon, closed := c.tray, c.closed
 		c.mu.Unlock()
-		return
-	}
-	status := c.status
-	key := trayRenderKey{
-		tray:        icon,
-		fingerprint: trayStatusFingerprint(status),
-		dark:        dark,
-		locale:      locale,
-		localeEpoch: c.localeEpoch,
-	}
-	if c.hasRendered && c.lastRendered == key {
-		c.mu.Unlock()
-		return
-	}
-	c.hasRendered = true
-	c.lastRendered = key
-	icons, refresh := c.icons, c.hooks.refreshMenu
-	c.mu.Unlock()
-
-	if icons != nil {
-		pngBytes, template := icons.forStatus(status, dark)
-		if err := icon.SetIcon(pngBytes, template); err != nil && c.hooks.logf != nil {
-			c.hooks.logf("Studio tray icon: %v", err)
+		if closed || icon == nil {
+			return
 		}
-	}
-	icon.SetTitle("")
-	icon.SetToolTip(trayToolTip(status))
-	if refresh != nil {
-		refresh(icon, status, c.RestoreWindow, c.quit)
-	}
+		dark := icon.Dark()
+		locale := l10n.CurrentLocale()
+
+		c.mu.Lock()
+		if c.closed || c.tray != icon {
+			c.mu.Unlock()
+			return
+		}
+		status := c.status
+		key := trayRenderKey{
+			tray:        icon,
+			fingerprint: trayStatusFingerprint(status),
+			dark:        dark,
+			locale:      locale,
+			localeEpoch: c.localeEpoch,
+		}
+		if c.hasRendered && c.lastRendered == key {
+			c.mu.Unlock()
+			return
+		}
+		c.hasRendered = true
+		c.lastRendered = key
+		icons, refresh := c.icons, c.hooks.refreshMenu
+		c.mu.Unlock()
+
+		if icons != nil {
+			pngBytes, template := icons.forStatus(status, dark)
+			if err := icon.SetIcon(pngBytes, template); err != nil && c.hooks.logf != nil {
+				c.hooks.logf("Studio tray icon: %v", err)
+			}
+		}
+		icon.SetTitle("")
+		icon.SetToolTip(trayToolTip(status))
+		if refresh != nil {
+			refresh(icon, status, c.RestoreWindow, c.quit)
+		}
+	})
 }
 
 func (c *TrayController) RestoreWindow() {
@@ -336,7 +379,7 @@ func (c *TrayController) RestoreWindow() {
 		oldTray, oldOff = c.detachTrayLocked()
 	}
 	c.mu.Unlock()
-	destroyDetachedTray(oldTray, oldOff)
+	c.destroyTray(oldTray, oldOff)
 }
 
 func (c *TrayController) Close() {
@@ -356,7 +399,7 @@ func (c *TrayController) Close() {
 	for _, off := range offs {
 		off()
 	}
-	destroyDetachedTray(oldTray, oldOff)
+	c.destroyTray(oldTray, oldOff)
 }
 
 func (c *TrayController) shouldHideOnClose() bool {

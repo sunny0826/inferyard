@@ -24,10 +24,36 @@ type pendingTunnelStream struct {
 	tunnel *nodeTunnel
 	ready  chan tunnelAttachment
 	done   chan struct{}
-	once   sync.Once
+	mu     sync.Mutex
+	closed bool
 }
 
-func (p *pendingTunnelStream) close() { p.once.Do(func() { close(p.done) }) }
+func (p *pendingTunnelStream) deliver(conn net.Conn) bool {
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		_ = conn.Close()
+		return false
+	}
+	p.closed = true
+	p.ready <- tunnelAttachment{conn: conn}
+	p.mu.Unlock()
+	return true
+}
+
+func (p *pendingTunnelStream) close() {
+	p.mu.Lock()
+	if !p.closed {
+		p.closed = true
+		close(p.done)
+	}
+	p.mu.Unlock()
+	select {
+	case late := <-p.ready:
+		_ = late.conn.Close()
+	default:
+	}
+}
 
 type nodeTunnel struct {
 	hub       *hub
@@ -38,6 +64,7 @@ type nodeTunnel struct {
 	wg        sync.WaitGroup
 
 	mu     sync.Mutex
+	closed bool
 	conns  map[net.Conn]struct{}
 	active atomic.Int64
 }
@@ -206,15 +233,13 @@ func (t *nodeTunnel) handleLocal(local net.Conn) {
 	case <-timer.C:
 	}
 	if remote == nil {
-		select {
-		case late := <-pending.ready:
-			_ = late.conn.Close()
-		default:
-		}
+		pending.close()
 		_ = local.Close()
 		return
 	}
-	t.track(local, remote)
+	if !t.track(local, remote) {
+		return
+	}
 	defer t.untrack(local, remote)
 	copyDone := make(chan struct{}, 2)
 	go func() {
@@ -249,21 +274,25 @@ func (h *hub) handleTunnelStream(conn *tls.Conn, reader *bufio.Reader, streamID 
 		_ = conn.Close()
 		return
 	}
-	attachment := tunnelAttachment{conn: &bufferedConn{Conn: conn, reader: reader}}
-	select {
-	case pending.ready <- attachment:
-	case <-pending.done:
-		_ = conn.Close()
-	}
+	_ = conn.SetDeadline(time.Time{})
+	pending.deliver(&bufferedConn{Conn: conn, reader: reader})
 }
 
-func (t *nodeTunnel) track(conns ...net.Conn) {
+func (t *nodeTunnel) track(conns ...net.Conn) bool {
 	t.mu.Lock()
+	if t.closed {
+		t.mu.Unlock()
+		for _, conn := range conns {
+			_ = conn.Close()
+		}
+		return false
+	}
 	for _, conn := range conns {
 		t.conns[conn] = struct{}{}
 	}
 	t.mu.Unlock()
 	t.active.Add(1)
+	return true
 }
 
 func (t *nodeTunnel) untrack(conns ...net.Conn) {
@@ -282,6 +311,7 @@ func (t *nodeTunnel) close() error {
 		close(t.done)
 		_ = t.listener.Close()
 		t.mu.Lock()
+		t.closed = true
 		for conn := range t.conns {
 			_ = conn.Close()
 		}

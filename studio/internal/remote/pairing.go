@@ -185,7 +185,7 @@ func (h *hub) handlePairing(conn *tls.Conn, reader *bufio.Reader) {
 	h.pairRequests[requestID] = pending
 	h.mu.Unlock()
 	h.events.emit(HubEvent{Type: HubEventPairingRequested, Pairing: &request})
-	_ = conn.SetReadDeadline(expiresAt)
+	_ = conn.SetDeadline(expiresAt)
 	go monitorPairingConnection(conn, pending.disconnected)
 	defer h.cleanupPairingRequest(pending)
 	select {
@@ -325,6 +325,7 @@ func (h *hub) validPairingCode(code string) (time.Time, bool) {
 }
 
 func (h *hub) writePairingResult(conn *tls.Conn, request PairingRequest, result pairingResult) {
+	_ = conn.SetWriteDeadline(time.Now().Add(peerWriteTimeout))
 	if result.err != nil {
 		decision := result.decision
 		if decision == "" {

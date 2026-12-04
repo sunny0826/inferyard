@@ -1,6 +1,7 @@
 package remote
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -31,7 +32,7 @@ func (h *hub) knownHostsPath() string {
 	return filepath.Join(home, ".ssh", "known_hosts")
 }
 
-func (h *hub) hostKeyCallback(parsed ParsedSSHCommand) (ssh.HostKeyCallback, error) {
+func (h *hub) hostKeyCallback(ctx context.Context, parsed ParsedSSHCommand, pauseTimeout func(bool)) (ssh.HostKeyCallback, error) {
 	path := h.knownHostsPath()
 	var knownCallback ssh.HostKeyCallback
 	if _, err := os.Stat(path); err == nil {
@@ -57,6 +58,10 @@ func (h *hub) hostKeyCallback(parsed ParsedSSHCommand) (ssh.HostKeyCallback, err
 				return fmt.Errorf("%w: %w", ErrHostKeyChanged, err)
 			}
 		}
+		if pauseTimeout != nil {
+			pauseTimeout(true)
+			defer pauseTimeout(false)
+		}
 		requestID, err := randomID("hostkey-")
 		if err != nil {
 			return err
@@ -74,10 +79,20 @@ func (h *hub) hostKeyCallback(parsed ParsedSSHCommand) (ssh.HostKeyCallback, err
 		}
 		h.hostRequests[requestID] = pending
 		h.mu.Unlock()
+		defer func() {
+			h.mu.Lock()
+			if h.hostRequests[requestID] == pending {
+				delete(h.hostRequests, requestID)
+			}
+			h.mu.Unlock()
+		}()
 		h.events.emit(HubEvent{Type: HubEventHostKeyRequested, HostKey: &request})
 		select {
 		case err := <-pending.result:
 			return err
+		case <-ctx.Done():
+			h.events.emit(HubEvent{Type: HubEventHostKeyResolved, HostKey: &request, Reason: "cancelled"})
+			return ctx.Err()
 		case <-h.context().Done():
 			return ErrHostKeyRejected
 		}

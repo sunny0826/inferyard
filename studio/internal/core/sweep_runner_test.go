@@ -358,3 +358,30 @@ func TestSweepRecordRejectsLANItemsAndBadReasoning(t *testing.T) {
 		t.Fatal("sweep lock leaked")
 	}
 }
+
+func TestContinueSweepRejectsActiveSweepBeforeCancellingLeftoverRuns(t *testing.T) {
+	env := newSweepStoreEnv(t, "", 1, 0)
+	f := newFakeSweepTarget()
+	f.tasks["leftover-task-1"] = &RunTask{TaskId: "leftover-task-1", State: "running"}
+	rec := sweepRunnerRecord("resumed-while-busy", 1000)
+	rec.NodeID = "node-remote-1"
+	rec.State = SweepStateInterrupted
+	rec.Items[0].Status = SweepItemRunning
+	rec.Items[0].TaskID = "leftover-task-1"
+	env.s.sweepTarget = f
+	if apiErr := env.s.saveSweep(&rec); apiErr != nil {
+		t.Fatal(apiErr)
+	}
+	hold, apiErr := env.s.claimSweep("other-sweep", false)
+	if apiErr != nil {
+		t.Fatal(apiErr)
+	}
+	defer env.s.abortClaim(hold)
+
+	if _, apiErr := env.s.ContinueSweep(context.Background(), "resumed-while-busy", false); apiErr == nil || apiErr.Code != "conflict" {
+		t.Fatalf("expected sweep_active conflict, got %v", apiErr)
+	}
+	if f.tasks["leftover-task-1"].State != "running" {
+		t.Fatalf("ContinueSweep cancelled leftover run while another sweep held the lock: state=%s", f.tasks["leftover-task-1"].State)
+	}
+}

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import os
-import signal
 import sys
 
 from inferyard.application.types import CommandRequest, CommandResult
@@ -19,19 +18,20 @@ def _export(state_dir):
     return export
 
 
-def _cancel_on_sigterm() -> None:
+def _cancel_on_sigterm():
     """Route SIGTERM through task cancellation so owned services are always stopped."""
     if os.name == "nt":
-        return
-    loop, task = asyncio.get_running_loop(), asyncio.current_task()
-    loop.add_signal_handler(signal.SIGTERM, task.cancel)
+        return lambda: None
+    from inferyard.runtime.signals import install_termination_handler
+
+    return install_termination_handler()
 
 
 async def _run(request: CommandRequest):
     from inferyard.matrix.runner import NODE_STATE, MatrixDeps, run_matrix
     from inferyard.matrix.trial import NodeTrialExecutor
 
-    _cancel_on_sigterm()
+    restore_signal = _cancel_on_sigterm()
     state_dir = request.out / NODE_STATE
     state_dir.mkdir(parents=True, exist_ok=True)
     executor = NodeTrialExecutor(state_dir)
@@ -41,7 +41,10 @@ async def _run(request: CommandRequest):
             request.matrix_plan, request.out, MatrixDeps(executor, _export(state_dir))
         )
     finally:
-        await executor.close()
+        try:
+            await executor.close()
+        finally:
+            restore_signal()
 
 
 def execute(request: CommandRequest) -> tuple[int, CommandResult]:

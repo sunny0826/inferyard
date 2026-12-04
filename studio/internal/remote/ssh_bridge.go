@@ -38,7 +38,18 @@ func (h *hub) ConnectSSH(ctx context.Context, req SSHConnectRequest) (SSHSession
 	nodeID := sshNodeID(parsed)
 	password := []byte(req.Password)
 	defer clear(password)
-	hostKeyCallback, err := h.hostKeyCallback(parsed)
+	var activeConn net.Conn
+	pauseTimeout := func(paused bool) {
+		if activeConn == nil {
+			return
+		}
+		if paused {
+			_ = activeConn.SetDeadline(time.Time{})
+		} else {
+			_ = activeConn.SetDeadline(time.Now().Add(20 * time.Second))
+		}
+	}
+	hostKeyCallback, err := h.hostKeyCallback(ctx, parsed, pauseTimeout)
 	if err != nil {
 		return SSHSession{}, err
 	}
@@ -49,15 +60,17 @@ func (h *hub) ConnectSSH(ctx context.Context, req SSHConnectRequest) (SSHSession
 	defer cleanupAuth()
 	config := &ssh.ClientConfig{
 		User: parsed.User, Auth: authMethods, HostKeyCallback: hostKeyCallback,
-		Timeout: 20 * time.Second,
 	}
 	conn, jumpClient, err := h.dialSSH(ctx, parsed, config, password)
 	if err != nil {
 		return SSHSession{}, err
 	}
+	activeConn = conn
+	_ = conn.SetDeadline(time.Now().Add(20 * time.Second))
 	stopCancellation := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	clientConn, channels, requests, err := ssh.NewClientConn(conn, sshAddress(parsed.Host, parsed.Port), config)
 	stopCancellation()
+	_ = conn.SetDeadline(time.Time{})
 	if err != nil {
 		_ = conn.Close()
 		if jumpClient != nil {
@@ -143,7 +156,18 @@ func (h *hub) dialSSH(ctx context.Context, parsed ParsedSSHCommand, config *ssh.
 	if err != nil {
 		return nil, nil, ErrInvalidSSHCommand
 	}
-	jumpHostKey, err := h.hostKeyCallback(jump)
+	var activeJumpConn net.Conn
+	pauseJumpTimeout := func(paused bool) {
+		if activeJumpConn == nil {
+			return
+		}
+		if paused {
+			_ = activeJumpConn.SetDeadline(time.Time{})
+		} else {
+			_ = activeJumpConn.SetDeadline(time.Now().Add(20 * time.Second))
+		}
+	}
+	jumpHostKey, err := h.hostKeyCallback(ctx, jump, pauseJumpTimeout)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -152,14 +176,17 @@ func (h *hub) dialSSH(ctx context.Context, parsed ParsedSSHCommand, config *ssh.
 		return nil, nil, err
 	}
 	defer cleanup()
-	jumpConfig := &ssh.ClientConfig{User: jump.User, Auth: jumpAuth, HostKeyCallback: jumpHostKey, Timeout: 20 * time.Second}
+	jumpConfig := &ssh.ClientConfig{User: jump.User, Auth: jumpAuth, HostKeyCallback: jumpHostKey}
 	jumpConn, err := dialer.DialContext(ctx, "tcp", sshAddress(jump.Host, jump.Port))
 	if err != nil {
 		return nil, nil, err
 	}
+	activeJumpConn = jumpConn
+	_ = jumpConn.SetDeadline(time.Now().Add(20 * time.Second))
 	stop := context.AfterFunc(ctx, func() { _ = jumpConn.Close() })
 	conn, channels, requests, err := ssh.NewClientConn(jumpConn, sshAddress(jump.Host, jump.Port), jumpConfig)
 	stop()
+	_ = jumpConn.SetDeadline(time.Time{})
 	if err != nil {
 		_ = jumpConn.Close()
 		if isSSHAuthFailure(err) {

@@ -26,69 +26,59 @@ async def finish_trial(
     allowed_seconds,
     single=False,
 ):
-    if sampler:
-        if not single:
-            sampler.set_phase("finalizing")
-        sampler.stopped = True
-    if single and code == 130 and sampler_task and not sampler_task.done():
-        sampler_task.cancel()
-    if sampler_task:
-        if single:
-            results = await asyncio.gather(sampler_task, return_exceptions=True)
-            if code == 0 and any(isinstance(result, Exception) for result in results):
-                code, reason = 4, "sampler_failed"
-        else:
-            try:
-                await sampler_task
-            except asyncio.CancelledError:
-                if code == 0 and not (sampler and sampler.stopped):
+    try:
+        if sampler:
+            if not single:
+                sampler.set_phase("finalizing")
+            sampler.stopped = True
+        if single and code == 130 and sampler_task and not sampler_task.done():
+            sampler_task.cancel()
+        if sampler_task:
+            if single:
+                results = await asyncio.gather(sampler_task, return_exceptions=True)
+                if code == 0 and any(isinstance(result, Exception) for result in results):
                     code, reason = 4, "sampler_failed"
+            else:
+                try:
+                    await sampler_task
+                except asyncio.CancelledError:
+                    if code == 0 and not (sampler and sampler.stopped):
+                        code, reason = 4, "sampler_failed"
+                except Exception:
+                    if code == 0:
+                        code, reason = 4, "sampler_failed"
+        if adapter:
+            try:
+                await adapter.close()
             except Exception:
                 if code == 0:
-                    code, reason = 4, "sampler_failed"
-    if adapter:
+                    code, reason = 4, "adapter_cleanup_failed"
         try:
-            await adapter.close()
-        except Exception:
-            if code == 0:
-                code, reason = 4, "adapter_cleanup_failed"
-    if single:
-        try:
-            seal_trial(store, adapter, identity, environment, reason, single=True)
+            if single:
+                seal_trial(store, adapter, identity, environment, reason, single=True)
+            else:
+                seal_trial(
+                    store,
+                    adapter,
+                    identity,
+                    environment,
+                    reason,
+                    safety=safety,
+                    started_at=started_at,
+                    allowed_seconds=allowed_seconds,
+                )
         except (EvidenceError, OSError, ContractError) as exc:
             if code == 0:
                 code, reason = 4, safe_reason(exc, "evidence_io_error")
+    finally:
         try:
             store.close()
-        except EvidenceError as exc:
-            if code == 0:
-                code, reason = 4, safe_reason(exc, "evidence_io_error")
-        if locked:
-            lock.__exit__(None, None, None)
-    else:
-        try:
-            seal_trial(
-                store,
-                adapter,
-                identity,
-                environment,
-                reason,
-                safety=safety,
-                started_at=started_at,
-                allowed_seconds=allowed_seconds,
-            )
-        except (EvidenceError, OSError, ContractError) as exc:
+        except (EvidenceError, OSError) as exc:
             if code == 0:
                 code, reason = 4, safe_reason(exc, "evidence_io_error")
         finally:
-            try:
-                store.close()
-            except EvidenceError as exc:
-                if code == 0:
-                    code, reason = 4, safe_reason(exc, "evidence_io_error")
-            finally:
-                if locked:
-                    lock.__exit__(None, None, None)
+            if locked:
+                lock.__exit__(None, None, None)
     return code, reason
 
 

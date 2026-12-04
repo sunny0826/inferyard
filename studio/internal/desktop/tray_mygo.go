@@ -19,8 +19,9 @@ func NewTrayController(cfg TrayConfig) *TrayController {
 	}
 	icons := newTrayIconSet()
 	hooks := trayHooks{
-		win:      cfg.Window,
-		focusApp: mygo.App.Focus,
+		win:       cfg.Window,
+		runOnMain: mygo.RunOnMain,
+		focusApp:  mygo.App.Focus,
 		quitApp:  quitFn,
 		logf:     cfg.Logf,
 		createTray: func(onShow, onQuit func()) (TrayIcon, error) {

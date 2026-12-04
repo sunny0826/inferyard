@@ -53,6 +53,40 @@ func TestCAPersistsKeyAndRevocations(t *testing.T) {
 			t.Fatalf("key mode = %o", info.Mode().Perm())
 		}
 	}
+
+	// Re-issuing a revoked nodeID (e.g., reconnecting a removed SSH host) must allow the fresh cert
+	// while keeping the older revoked cert permanently rejected, even across CA reload.
+	reissued, err := second.issueNode("node-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reBlock, _ := pemDecode(reissued.CertPEM)
+	reCert, err := x509.ParseCertificate(reBlock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := second.verifyPeer([]*x509.Certificate{reCert}); err != nil {
+		t.Fatalf("reissued cert failed verification: %v", err)
+	}
+	if _, err := second.verifyPeer([]*x509.Certificate{cert}); err == nil {
+		t.Fatal("old revoked cert verified after re-issue")
+	}
+	third, err := loadCertificateAuthority(dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := third.verifyPeer([]*x509.Certificate{reCert}); err != nil {
+		t.Fatalf("reissued cert failed verification after reload: %v", err)
+	}
+	if _, err := third.verifyPeer([]*x509.Certificate{cert}); err == nil {
+		t.Fatal("old revoked cert verified after reload")
+	}
+	if err := third.revoke("node-test"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := third.verifyPeer([]*x509.Certificate{reCert}); err == nil {
+		t.Fatal("re-revoked cert still verified")
+	}
 }
 
 func TestServerCertificateSANs(t *testing.T) {

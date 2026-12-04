@@ -63,6 +63,7 @@ type warmWorker struct {
 	stdin     io.WriteCloser
 	writeMu   sync.Mutex
 	lines     chan []byte
+	stopRead  chan struct{}
 	doneCh    chan struct{}
 	closeOnce sync.Once
 }
@@ -81,6 +82,7 @@ func (w *warmWorker) writeLine(payload any) error {
 
 func (w *warmWorker) closeGracefully() {
 	w.closeOnce.Do(func() {
+		close(w.stopRead)
 		w.writeMu.Lock()
 		_ = w.stdin.Close()
 		w.writeMu.Unlock()
@@ -97,6 +99,7 @@ func (w *warmWorker) closeGracefully() {
 
 func (w *warmWorker) killAndWait() {
 	w.closeOnce.Do(func() {
+		close(w.stopRead)
 		w.writeMu.Lock()
 		_ = w.stdin.Close()
 		w.writeMu.Unlock()
@@ -148,30 +151,35 @@ func (p *WorkerPool) spawnWorker(ctx context.Context, key workerBinKey, gen uint
 		return nil, true, err
 	}
 	w := &warmWorker{
-		key:    key,
-		gen:    gen,
-		cmd:    cmd,
-		stdin:  stdinPipe,
-		lines:  make(chan []byte, 128),
-		doneCh: make(chan struct{}),
+		key:      key,
+		gen:      gen,
+		cmd:      cmd,
+		stdin:    stdinPipe,
+		lines:    make(chan []byte, 128),
+		stopRead: make(chan struct{}),
+		doneCh:   make(chan struct{}),
 	}
 	go func() {
 		defer close(w.doneCh)
-		_ = cmd.Wait()
-	}()
-	go func() {
 		defer close(w.lines)
 		reader := bufio.NewReaderSize(stdoutPipe, 64*1024)
 		for {
 			line, readErr := reader.ReadBytes('\n')
 			if len(line) > 0 {
 				cp := append([]byte(nil), bytes.TrimRight(line, "\r\n")...)
-				w.lines <- cp
+				select {
+				case w.lines <- cp:
+				case <-w.stopRead:
+					_ = stdoutPipe.Close()
+					_ = cmd.Wait()
+					return
+				}
 			}
 			if readErr != nil {
-				return
+				break
 			}
 		}
+		_ = cmd.Wait()
 	}()
 
 	timer := time.NewTimer(p.handshakeTimeout())

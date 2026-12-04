@@ -32,6 +32,7 @@ type hub struct {
 
 	pairing        *activePairing
 	pairRequests   map[string]*pendingPairing
+	pendingConns   map[net.Conn]struct{}
 	peers          map[string]*nodePeer
 	tunnels        map[string]*nodeTunnel
 	pendingStreams map[string]*pendingTunnelStream
@@ -42,6 +43,14 @@ type hub struct {
 	certHostsKey string
 	serverCert   tls.Certificate
 	discoveryMu  sync.Mutex
+	handshakeTTL time.Duration
+}
+
+func (h *hub) handshakeTimeout() time.Duration {
+	if h.handshakeTTL > 0 {
+		return h.handshakeTTL
+	}
+	return 15 * time.Second
 }
 
 func (h *hub) currentServerCertificate() (*tls.Certificate, error) {
@@ -185,8 +194,16 @@ func (h *hub) Close() error {
 	for _, session := range h.sshSessions {
 		sshSessions = append(sshSessions, session)
 	}
+	pendingConns := make([]net.Conn, 0, len(h.pendingConns))
+	for conn := range h.pendingConns {
+		pendingConns = append(pendingConns, conn)
+	}
+	h.pendingConns = nil
 	h.mu.Unlock()
 
+	for _, conn := range pendingConns {
+		_ = conn.Close()
+	}
 	if listener != nil {
 		_ = listener.Close()
 	}
@@ -259,15 +276,40 @@ func (h *hub) CASha256() string { return h.ca.sha256() }
 
 func (h *hub) SubscribeEvents() (<-chan HubEvent, func()) { return h.events.subscribe() }
 
+func (h *hub) trackPendingConn(conn net.Conn) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.closed {
+		return false
+	}
+	if h.pendingConns == nil {
+		h.pendingConns = make(map[net.Conn]struct{})
+	}
+	h.pendingConns[conn] = struct{}{}
+	return true
+}
+
+func (h *hub) untrackPendingConn(conn net.Conn) {
+	h.mu.Lock()
+	delete(h.pendingConns, conn)
+	h.mu.Unlock()
+}
+
 func (h *hub) handleConnection(conn net.Conn) {
 	tlsConn, ok := conn.(*tls.Conn)
 	if !ok {
 		_ = conn.Close()
 		return
 	}
-	handshakeCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	if !h.trackPendingConn(tlsConn) {
+		_ = tlsConn.Close()
+		return
+	}
+	defer h.untrackPendingConn(tlsConn)
+	timeout := h.handshakeTimeout()
+	handshakeCtx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	_ = tlsConn.SetDeadline(time.Now().Add(15 * time.Second))
+	_ = tlsConn.SetDeadline(time.Now().Add(timeout))
 	if err := tlsConn.HandshakeContext(handshakeCtx); err != nil {
 		_ = tlsConn.Close()
 		return
@@ -278,7 +320,6 @@ func (h *hub) handleConnection(conn net.Conn) {
 		_ = tlsConn.Close()
 		return
 	}
-	_ = tlsConn.SetDeadline(time.Time{})
 	switch strings.TrimSpace(string(line)) {
 	case HandshakePairPrefix:
 		h.handlePairing(tlsConn, reader)

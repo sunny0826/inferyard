@@ -273,7 +273,9 @@ func (s *Service) download(ctx context.Context, binary string, d *downloadEntry)
 			}
 			var rate *float64
 			if len(window) > 1 && info.Size() >= window[0].bytes {
-				rate = ptr(float64(info.Size()-window[0].bytes) / at.Sub(window[0].at).Seconds())
+				if dt := at.Sub(window[0].at).Seconds(); dt > 0 {
+					rate = ptr(float64(info.Size()-window[0].bytes) / dt)
+				}
 			}
 			s.mu.Lock()
 			d.Task.FileName = ptr(entry.Name())
@@ -327,6 +329,7 @@ loop:
 
 func (s *Service) finishDownloadLocked(ctx context.Context, d *downloadEntry, out inferyard.Execution, execErr error, apply func(inferyard.CommandResult, error) bool) {
 	d.Task.FinishedAt = ptr(now())
+	d.Task.BytesPerSecond = nil
 	switch {
 	case out.ExitCode == inferyard.ExitCancelled || ctx.Err() != nil:
 		d.Task.State = "cancelled"
