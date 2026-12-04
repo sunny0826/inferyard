@@ -274,8 +274,6 @@ func (s *viewState) sidebarQueueRow(c *ui.Context) {
 		label:     label,
 		ariaLabel: label,
 		badgeText: badgeText,
-		dot:       badgeText == "",
-		dotPulse:  badgeText == "",
 		kind:      stateActive,
 		progress:  -1,
 		leading: func() {

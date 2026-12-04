@@ -304,13 +304,7 @@ func (s *viewState) renderNodeSwitcherRow(c *ui.Context, node core.NodeSnapshot,
 		}
 		selectBtn.Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-				ui.Box(c).Size(12, 12).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-					if checking {
-						dotLoader(c, dots.PatternRadar, 12, stateColor(c, stateActive), "")
-					} else {
-						ui.Box(c).Size(7, 7).Shrink(0).Radius(t.Radius.Full).Background(stateColor(c, dotKind))
-					}
-				})
+				ui.Box(c).Size(7, 7).Shrink(0).Radius(t.Radius.Full).Background(stateColor(c, dotKind))
 				txt := ui.Text(c, name).FontSize(t.Type.Body).Grow(1).MinWidth(0).SingleLine()
 				if selected {
 					txt.Bold()

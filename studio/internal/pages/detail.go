@@ -271,7 +271,7 @@ func (s *viewState) inlineDetailCasesCard(c *ui.Context, d *core.RunTaskDetail) 
 				})
 				return
 			}
-			s.detailCasesTable(c, d.Progress)
+			s.detailCasesTable(c, d.Progress, isRunning)
 		})
 	})
 }
@@ -356,5 +356,5 @@ func (s *viewState) detailProgress(c *ui.Context, d *core.RunTaskDetail) {
 		detailOutcomeBadges(c, passCount, failCount, p.Total)
 	})
 
-	s.detailCasesTable(c, p)
+	s.detailCasesTable(c, p, isRunning)
 }

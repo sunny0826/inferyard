@@ -174,7 +174,7 @@ func (s *viewState) createReportFromPaths(c *ui.Context, paths []string) {
 	s.workAs("create-report", func() (string, *core.ApiError) {
 		report, e := s.service.CreateReport(core.CreateReportRequest{RunPaths: paths})
 		if e != nil {
-			s.updateView(func() { s.dismissToast(toastID) })
+			s.updateView(func() { s.failProgressToast(toastID, l10n.TR("reports.toast.create_failed")) })
 			return "", e
 		}
 		reportID := report.ReportId

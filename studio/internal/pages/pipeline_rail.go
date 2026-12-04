@@ -18,6 +18,7 @@ type workflowStepItem struct {
 
 type workflowProgressInfo struct {
 	Active       bool
+	Static       bool    // true keeps progress fill visible while suppressing live animation
 	Value        float64 // 0..1 or <0 for indeterminate
 	PercentLabel string
 	AriaLabel    string
@@ -168,7 +169,7 @@ func pipelineRail(c *ui.Context, spec pipelineCardOptions) {
 						case i < spec.Current:
 							components.Icon(c, remixicon.Check).Size(12, 12).TextColor(t.Color.Success.Fg)
 						case i == spec.Current:
-							if spec.Progress.Active && !spec.Failed {
+							if spec.Progress.Active && !spec.Progress.Static && !spec.Failed {
 								dotLoader(c, dots.PatternPulse, 12, activeScale.Solid, "")
 							} else {
 								staticStatusDot(c, activeScale.Solid)
@@ -302,7 +303,7 @@ func pipelineRail(c *ui.Context, spec pipelineCardOptions) {
 					} else if spec.Progress.Active {
 						if val < 0 {
 							phase := 0.25
-							if !reduced {
+							if !reduced && !spec.Progress.Static {
 								p.AnimationFrame()
 								phase = float64(now.UnixMilli()%1400) / 1400
 							}
@@ -319,7 +320,7 @@ func pipelineRail(c *ui.Context, spec pipelineCardOptions) {
 								if !highContrast {
 									p.Stroke(fillRect, insetRing, innerR, 1)
 								}
-								if anim.fillValue < 0.995 && !reduced && fillW >= 24 {
+								if anim.fillValue < 0.995 && !reduced && !spec.Progress.Static && fillW >= 24 {
 									p.AnimationFrame()
 									phase := float32(now.UnixMilli()%1800) / 1800
 									bandW := max(18, fillW*0.35)

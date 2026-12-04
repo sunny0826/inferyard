@@ -322,6 +322,7 @@ func (s *viewState) speedTaskView(c *ui.Context) {
 	}
 	prog := workflowProgressInfo{
 		Active:       r.stage != speedDone,
+		Static:       !r.active() || r.stage == speedCancelling,
 		Value:        barValue,
 		PercentLabel: pctLabel,
 		AriaLabel:    tr(c, "speed.task.progress_bar_label"),

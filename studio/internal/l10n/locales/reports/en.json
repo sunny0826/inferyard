@@ -210,6 +210,7 @@
   "reports.throughput.requests_per_sec": "Completed req/s",
   "reports.throughput.title": "Throughput",
   "reports.title": "Reports",
+  "reports.toast.create_failed": "Failed to create report",
   "reports.toast.created": "Report Ready",
   "reports.toast.creating": "Creating report…",
   "reports.toast.view_report": "View Report",

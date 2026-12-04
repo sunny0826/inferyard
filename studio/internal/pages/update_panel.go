@@ -16,7 +16,7 @@ func updateDotSpec(c *ui.Context, st core.UpdateState) (dots.PatternName, float6
 	case core.UpdateChecking:
 		return dots.PatternRadar, 0, t.Color.Active.Solid, true
 	case core.UpdateDownloading:
-		if v := progressValue(st.DownloadedBytes, st.TotalBytes); v >= 0 && st.DownloadedBytes > 0 {
+		if v := progressValue(st.DownloadedBytes, st.TotalBytes); v >= 0 {
 			return dots.PatternProgressRing, v, t.Color.Active.Solid, true
 		}
 		return dots.PatternOrbit, 0, t.Color.Active.Solid, true

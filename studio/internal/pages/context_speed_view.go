@@ -13,15 +13,17 @@ import (
 func speedElapsedRow(c *ui.Context, r *speedTask, elapsed string, pct int, embedBar bool) {
 	t := tokens(c)
 	ui.Row(c.Key("speed-elapsed-" + r.id)).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-		if r.active() && r.stage != speedQueued && r.stage != speedCancelling {
-			pat := dots.PatternOrbit
-			if r.stage == speedMeasuring {
-				pat = dots.PatternEqualizer
-			}
-			ui.Box(c).Size(14, 14).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+		ui.Box(c).Size(14, 14).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+			if r.active() && r.stage != speedQueued && r.stage != speedCancelling {
+				pat := dots.PatternOrbit
+				if r.stage == speedMeasuring {
+					pat = dots.PatternEqualizer
+				}
 				dotLoader(c, pat, 14, t.Color.Active.Solid, "")
-			})
-		}
+			} else {
+				staticStatusDot(c, stateColor(c, speedStageStateKind(r.stage)))
+			}
+		})
 		ui.Text(c, trf(c, "speed.task.completed_count", "completed", r.completed)).Bold().FontFeatures("tnum")
 		ui.Box(c).MinWidth(elapsedPillMinWidth(c)).Children(func() {
 			if elapsed != "" {

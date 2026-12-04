@@ -155,7 +155,7 @@ func (s *viewState) downloadTaskCard(c *ui.Context, task core.DownloadTask) {
 		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 			if task.State == "downloading" {
 				dlProgress := -1.0
-				if !indeterminate && task.TotalBytes != nil && task.DownloadedBytes > 0 {
+				if !indeterminate && task.TotalBytes != nil {
 					dlProgress = progressValue(task.DownloadedBytes, task.TotalBytes)
 				}
 				downloadStageDot(c, "dl-dots-"+task.TaskId, task.Stage, dlProgress, 14)

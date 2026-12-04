@@ -34,7 +34,7 @@ func countCaseOutcomes(cases []core.CaseProgress) (passCount, failCount int) {
 	return passCount, failCount
 }
 
-func (s *viewState) detailCasesTable(c *ui.Context, p *core.RunProgress) {
+func (s *viewState) detailCasesTable(c *ui.Context, p *core.RunProgress, taskRunning bool) {
 	tok := tokens(c)
 	const detailCasePageSize = 50
 	totalCases := len(p.Cases)
@@ -75,7 +75,7 @@ func (s *viewState) detailCasesTable(c *ui.Context, p *core.RunProgress) {
 				ui.Text(c, item.CaseId).FontFeatures("tnum").SingleLine().Selectable()
 				return
 			case 1:
-				live := item.State == "running" || item.State == "starting"
+				live := taskRunning && (item.State == "running" || item.State == "starting")
 				inlineBadge(c, stateLabelFor(loc, item.State), caseStateKind(item.State), badgeOptions{Size: sizeSM, Style: badgeDot, Live: live})
 				return
 			case 2:

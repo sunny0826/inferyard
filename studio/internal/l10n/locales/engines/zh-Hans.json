@@ -103,6 +103,7 @@
   "engine.toast.endpoint_copy_failed": "复制服务地址失败",
   "engine.toast.no_log_preview": "模拟模式无本地日志文件",
   "engine.toast.ready": "引擎已就绪",
+  "engine.toast.start_failed": "开启引擎失败",
   "engine.toast.starting": "正在开启引擎…",
   "engine.toast.webui_open_failed": "无法打开引擎网页",
   "engine.toast.webui_opened": "已在浏览器打开引擎界面",

@@ -114,7 +114,7 @@ func (s *viewState) sidebarRemoteQueueRow(c *ui.Context) {
 		key: "sidebar-remote-queue-status", label: label, ariaLabel: label,
 		badgeText: fmt.Sprintf("%d", len(activeJobs)), kind: stateActive, progress: -1,
 		leading: func() {
-			sidebarQueueLeading(c, running > 0)
+			sidebarQueueLeading(c, node.Online && running > 0)
 		},
 		open: &s.sidebarQueueOpen,
 		pop: func(close func()) {
@@ -125,7 +125,7 @@ func (s *viewState) sidebarRemoteQueueRow(c *ui.Context) {
 					inlineBadge(c, label, stateActive, badgeOptions{Size: sizeSM})
 				})
 				for _, job := range activeJobs {
-					isRunning := !job.Task.Queued && job.Task.State != "queued"
+					isRunning := node.Online && !job.Task.Queued && job.Task.State != "queued"
 					applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
 						Padding(t.Density.Inset, t.Density.Row), materialSunken).Children(func() {
 						queueTaskIndicator(c, isRunning)
