@@ -266,6 +266,7 @@ func (p *previewSession) loadScene(index int) {
 	p.polystrataModelReqs = nil
 	s := previewBase(p.ctx)
 	s.preview, s.shell, s.win = p, p.shell, p.win
+	s.shareCardSink = previewNoopShareCardSink{}
 	p.state = s
 	previewScenes[index].apply(s)
 	p.seedNodeActions()

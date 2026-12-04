@@ -186,6 +186,7 @@ func TestPreviewSceneCoverageRegistry(t *testing.T) {
 		"preview.scene.resources_dense_missing":    {swiftUI, "resourceChartsAndSourceSelection"},
 		"preview.scene.resources_cpu_sensors":      {swiftUI, "resourceChartsAndSourceSelection"},
 		"preview.scene.report_compare_multi":       {"preview_reports_test.go", "TestPreviewReportMultiRunWorkflowStaysInMemory"},
+		"preview.scene.share_card":                 {"preview_share_card_test.go", "TestPreviewShareCardSceneInteractive"},
 		"preview.scene.reports_batches":            {"preview_reports_test.go", "TestPreviewReportMultiRunWorkflowStaysInMemory"},
 		"preview.scene.report_long_missing":        {"preview_reports_test.go", "TestPreviewReportSpecialtyScenesInteractive"},
 		"preview.scene.report_svg_pelican":         {"preview_reports_test.go", "TestPreviewReportSpecialtyScenesInteractive"},

@@ -238,6 +238,8 @@ type viewState struct {
 	shell                                                                                                   *sidebar.Shell
 	win                                                                                                     *mygo.Window
 	openedReport                                                                                            *reportViewState
+	shareCard                                                                                               *shareCardDialogState
+	shareCardSink                                                                                           shareCardSink
 	newSVGStage                                                                                             func() (svgStageView, error)
 	benchmarksTab                                                                                           int
 	historyFromFlow                                                                                         bool

@@ -56,6 +56,7 @@ func TestAllIconsParse(t *testing.T) {
 		{"Search", Search},
 		{"Server", Server},
 		{"Settings", Settings},
+		{"Share", Share},
 		{"SlidersHorizontal", SlidersHorizontal},
 		{"Square", Square},
 		{"Star", Star},

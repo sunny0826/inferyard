@@ -251,6 +251,7 @@ func (s *viewState) contentView(c *ui.Context) {
 	s.cleanWorkspaceArtifactsDialog(c)
 	s.standaloneDialogs(c)
 	s.serviceDrawersAndDialogs(c)
+	s.shareCardDialog(c)
 	s.updateDialog(c)
 	s.updateReadyPrompt(c)
 	s.nodesDialogs(c)
