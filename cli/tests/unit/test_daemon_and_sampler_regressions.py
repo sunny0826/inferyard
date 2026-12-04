@@ -20,12 +20,26 @@ from inferyard.cli._daemon_client import compute_source_fingerprint
 from tests.unit.test_worker_and_daemon import INFERYARD_BIN
 
 
+def _shebang_python(script: Path) -> str:
+    lines = script.read_text(encoding="utf-8", errors="ignore").splitlines()
+    if lines and lines[0].startswith("#!"):
+        tokens = lines[0][2:].strip().split()
+        if tokens:
+            if Path(tokens[0]).name == "env" and len(tokens) > 1:
+                resolved = shutil.which(tokens[1])
+                if resolved:
+                    return resolved
+            elif Path(tokens[0]).name.startswith("python"):
+                return tokens[0]
+    return sys.executable
+
+
 @pytest.mark.skipif(os.name == "nt", reason="POSIX SIGHUP / nohup daemon signal semantics")
 def test_warm_daemon_sighup_cancels_foreground_but_preserves_nohup_sig_ign() -> None:
     # Compute the exact fingerprint for INFERYARD_BIN's shebang interpreter.
     fp = subprocess.check_output(
         [
-            str(INFERYARD_BIN.parent / "python3"),
+            _shebang_python(INFERYARD_BIN),
             "-c",
             "from inferyard.cli._daemon_client import compute_source_fingerprint; print(compute_source_fingerprint())",
         ],
@@ -37,6 +51,7 @@ def test_warm_daemon_sighup_cancels_foreground_but_preserves_nohup_sig_ign() -> 
     daemon_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     sock_path = daemon_dir / f"w-{fp}.sock"
 
+    srv_ready = threading.Event()
     exec_ready = threading.Event()
     stop_srv = threading.Event()
     cancels_seen: list[int] = []
@@ -46,6 +61,7 @@ def test_warm_daemon_sighup_cancels_foreground_but_preserves_nohup_sig_ign() -> 
             srv.bind(str(sock_path))
             srv.listen(4)
             srv.settimeout(0.1)
+            srv_ready.set()
             while not stop_srv.is_set():
                 try:
                     conn, _ = srv.accept()
@@ -73,6 +89,7 @@ def test_warm_daemon_sighup_cancels_foreground_but_preserves_nohup_sig_ign() -> 
 
     srv_thread = threading.Thread(target=_mock_daemon, daemon=True)
     srv_thread.start()
+    assert srv_ready.wait(timeout=3.0)
     env = {
         **os.environ,
         "INFERYARD_USE_DAEMON": "1",
