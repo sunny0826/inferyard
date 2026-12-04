@@ -2,7 +2,6 @@ package pages
 
 import (
 	"encoding/json"
-	"fmt"
 	"strings"
 	"time"
 
@@ -260,7 +259,7 @@ func (s *viewState) renderNodeSwitcherPopoverBody(c *ui.Context, nodes []core.No
 		ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
 		addRow := ui.Row(c.Key("popover-add-node")).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
 			Padding(t.Density.Inset, t.Density.Row).Radius(t.Radius.Control).
-			Role(ui.RoleButton).Focusable().Label(tr(c, "nodes.switcher.add"))
+			Role(ui.RoleButton).Focusable()
 		if addRow.Pressed() {
 			addRow.Background(t.Color.SurfacePressed)
 		} else if addRow.Hovered() {
@@ -271,8 +270,30 @@ func (s *viewState) renderNodeSwitcherPopoverBody(c *ui.Context, nodes []core.No
 			s.openAddNodeDialog()
 		}
 		addRow.Children(func() {
-			components.Icon(c, remixicon.Plus).Size(14, 14).TextColor(t.Color.Accent).Role(ui.RoleNone)
+			ui.Box(c).Size(34, 20).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+				components.Icon(c, remixicon.Plus).Size(14, 14).TextColor(t.Color.Accent).Role(ui.RoleNone)
+			})
 			ui.Text(c, tr(c, "nodes.switcher.add")).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Grow(1).SingleLine()
+		})
+	})
+}
+
+func (s *viewState) renderNodeSwitcherAvatar(c *ui.Context, node core.NodeSnapshot, selected bool, dotKind stateKind) {
+	t := tokens(c)
+	tileBg := t.Color.Sunken
+	iconTint := t.Color.FgSecondary
+	if selected {
+		tileBg = t.Color.Elevated
+		iconTint = t.Color.FgPrimary
+	}
+	ui.Box(c).Size(34, 34).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+		ui.Box(c).Size(32, 32).Radius(t.Radius.Control).Background(tileBg).Border(1, t.Color.BorderSubtle).
+			AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+			renderBrandOSIcon(c, nodeOSHint(node), 16, iconTint)
+		})
+		ui.Box(c).Absolute().Bottom(0).Right(0).Size(10, 10).Radius(t.Radius.Full).Background(t.Color.Elevated).
+			AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+			ui.Box(c).Size(7, 7).Radius(t.Radius.Full).Background(stateColor(c, dotKind))
 		})
 	})
 }
@@ -288,6 +309,22 @@ func (s *viewState) renderNodeSwitcherRow(c *ui.Context, node core.NodeSnapshot,
 		dotKind = stateActive
 	} else if !node.Online {
 		dotKind = stateNeutral
+	}
+
+	statusText := ""
+	statusColor := t.Color.FgTertiary
+	switch {
+	case checking:
+		statusText = tr(c, "nodes.status.checking")
+		statusColor = stateColor(c, stateActive)
+	case isLocal:
+		if name != tr(c, "nodes.role.local") {
+			statusText = tr(c, "nodes.role.local")
+		}
+	case !node.Online:
+		statusText = tr(c, "nodes.remote.offline")
+	case node.LatencyMS != nil:
+		statusText = trf(c, "nodes.status.latency_short", "ms", *node.LatencyMS)
 	}
 
 	subParts := []string{}
@@ -310,7 +347,7 @@ func (s *viewState) renderNodeSwitcherRow(c *ui.Context, node core.NodeSnapshot,
 	row := ui.Row(c.Key("switcher-row-"+nodeID)).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight).
 		Padding(0, t.Density.Row, 0, 0).Radius(t.Radius.Control)
 	row.Children(func() {
-		selectBtn := ui.Column(c.Key("switcher-sel-"+nodeID)).Grow(1).MinWidth(0).Gap(2).
+		selectBtn := ui.Row(c.Key("switcher-sel-"+nodeID)).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).
 			Padding(t.Density.Inset, t.Density.Tight, t.Density.Inset, t.Density.Row).
 			Radius(t.Radius.Control).FocusRingOffset(-2).
 			Role(ui.RoleButton).Focusable().Label(tr(c, "nodes.action.switch") + " · " + name)
@@ -326,52 +363,33 @@ func (s *viewState) renderNodeSwitcherRow(c *ui.Context, node core.NodeSnapshot,
 			s.selectViewNode(nodeID)
 		}
 		selectBtn.Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-				ui.Box(c).Size(7, 7).Shrink(0).Radius(t.Radius.Full).Background(stateColor(c, dotKind))
-				ui.Box(c).Size(14, 14).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-					renderBrandOSIcon(c, nodeOSHint(node), 13, t.Color.FgSecondary)
-				})
-				txt := ui.Text(c, name).FontSize(t.Type.Body).Grow(1).MinWidth(0).SingleLine()
-				if selected {
-					txt.Bold()
-				}
-				if s.nodeCLIOutdated(node) && node.Record.CLIVersion != "" {
-					inlineBadge(c, "v"+strings.TrimPrefix(node.Record.CLIVersion, "v"), stateWarning, badgeOptions{Size: sizeSM})
-				}
-				statusMinW := tabularSampleWidth(c, "999 ms", t.Type.ShellLabel, 400)
-				ui.Box(c).MinWidth(statusMinW).Shrink(0).AlignItems(ui.End).Children(func() {
-					switch {
-					case checking:
-						ui.Text(c, tr(c, "nodes.status.checking")).FontSize(t.Type.ShellLabel).TextColor(stateColor(c, stateActive)).SingleLine()
-					case isLocal:
-						if name != tr(c, "nodes.role.local") {
-							ui.Text(c, tr(c, "nodes.role.local")).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).SingleLine()
-						}
-					case !node.Online:
-						ui.Text(c, tr(c, "nodes.remote.offline")).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).SingleLine()
-					case node.LatencyMS != nil:
-						ui.Text(c, trf(c, "nodes.status.latency_short", "ms", *node.LatencyMS)).FontSize(t.Type.ShellLabel).FontFeatures("tnum").TextColor(t.Color.FgTertiary).SingleLine()
-					}
-				})
-				ui.Box(c).Size(14, 14).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+			s.renderNodeSwitcherAvatar(c, node, selected, dotKind)
+			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+				ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Tight + 2).Children(func() {
+					txt := ui.Text(c, name).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Shrink(1).MinWidth(0).SingleLine()
 					if selected {
-						components.Icon(c, remixicon.Check).Size(13, 13).TextColor(t.Color.Accent).Role(ui.RoleNone)
+						txt.Bold()
+						components.Icon(c, remixicon.Check).Size(14, 14).Shrink(0).TextColor(t.Color.Accent).Role(ui.RoleNone)
+					}
+					if s.nodeCLIOutdated(node) && node.Record.CLIVersion != "" {
+						inlineBadge(c, "v"+strings.TrimPrefix(node.Record.CLIVersion, "v"), stateWarning, badgeOptions{Size: sizeSM})
+					}
+					if statusText != "" {
+						ui.Text(c, statusText).FontSize(t.Type.ShellLabel).FontFeatures("tnum").TextColor(statusColor).Shrink(0).SingleLine()
 					}
 				})
-			})
-			if len(subParts) > 0 {
-				hwText := strings.Join(subParts, " · ")
-				gpuHint := distinctNodeGPUHint(node, hwText)
-				ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-					ui.Box(c).Size(7, 1).Shrink(0)
-					ui.Box(c).Size(14, 14).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-						if gpuHint != "" {
+				if len(subParts) > 0 {
+					hwText := strings.Join(subParts, " · ")
+					if gpuHint := distinctNodeGPUHint(node, hwText); gpuHint != "" {
+						ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
 							renderBrandHardwareIcon(c, gpuHint, 12, remixicon.Cpu, t.Color.FgSecondary)
-						}
-					})
-					ui.Text(c, hwText).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0).SingleLine()
-				})
-			}
+							ui.Text(c, hwText).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0).SingleLine()
+						})
+					} else {
+						ui.Text(c, hwText).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
+					}
+				}
+			})
 		})
 
 		studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(2), func() {
@@ -428,29 +446,5 @@ func (s *viewState) renderNodeSwitcherRow(c *ui.Context, node core.NodeSnapshot,
 				}
 			}
 		})
-	})
-}
-
-func (s *viewState) sidebarTunnelRow(c *ui.Context) {
-	tunnels := s.nodes.tunnels
-	if len(tunnels) == 0 {
-		return
-	}
-	label := trf(c, "nodes.tunnels.status", "count", len(tunnels))
-	s.sidebarStatusRow(c, sidebarStatusSpec{
-		key: "sidebar-tunnel-status", label: label, ariaLabel: label,
-		badgeText: fmt.Sprintf("%d", len(tunnels)), kind: stateActive, highlight: true, progress: -1,
-		leading: func() {
-			components.Icon(c, remixicon.Link).Size(15, 15).TextColor(stateColor(c, stateActive)).Role(ui.RoleNone)
-		},
-		open: &s.nodes.tunnelsOpen,
-		pop: func(close func()) {
-			ui.Column(c).FillWidth().Gap(tokens(c).Density.Row).Children(func() {
-				heading(c, tr(c, "nodes.tunnels.title"), 3)
-				for _, tunnel := range tunnels {
-					s.tunnelRow(c, tunnel)
-				}
-			})
-		},
 	})
 }

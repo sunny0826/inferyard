@@ -4,10 +4,35 @@ import (
 	"fmt"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/icons/remixicon"
 	"inferyard/studio/internal/l10n"
 	"inferyard/studio/internal/remote"
 )
+
+func (s *viewState) sidebarTunnelRow(c *ui.Context) {
+	tunnels := s.nodes.tunnels
+	if len(tunnels) == 0 {
+		return
+	}
+	label := trf(c, "nodes.tunnels.status", "count", len(tunnels))
+	s.sidebarStatusRow(c, sidebarStatusSpec{
+		key: "sidebar-tunnel-status", label: label, ariaLabel: label,
+		badgeText: fmt.Sprintf("%d", len(tunnels)), kind: stateActive, highlight: true, progress: -1,
+		leading: func() {
+			components.Icon(c, remixicon.Link).Size(15, 15).TextColor(stateColor(c, stateActive)).Role(ui.RoleNone)
+		},
+		open: &s.nodes.tunnelsOpen,
+		pop: func(close func()) {
+			ui.Column(c).FillWidth().Gap(tokens(c).Density.Row).Children(func() {
+				heading(c, tr(c, "nodes.tunnels.title"), 3)
+				for _, tunnel := range tunnels {
+					s.tunnelRow(c, tunnel)
+				}
+			})
+		},
+	})
+}
 
 func (s *viewState) tunnelRow(c *ui.Context, tunnel remote.TunnelInfo) {
 	t := tokens(c)
