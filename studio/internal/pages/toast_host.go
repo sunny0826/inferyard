@@ -152,14 +152,24 @@ func (s *viewState) resolveProgressToast(id, title, actionLabel string, onAction
 		duration = 5 * time.Second
 	}
 	s.enqueueToast(toastSpec{
-		ID:       id,
-		Kind:     toastKindStatus,
-		Title:    strings.TrimSpace(title),
-		Action:   actionLabel,
-		OnAction: onAction,
+		ID:           id,
+		Kind:         toastKindStatus,
+		Title:        strings.TrimSpace(title),
+		Action:       actionLabel,
+		OnAction:     onAction,
 		Duration:     duration,
 		Phase:        1,
 		FromProgress: true,
+	})
+}
+
+func (s *viewState) failProgressToast(id, title string) {
+	if id == "" {
+		id = "studio-progress-toast"
+	}
+	s.enqueueToast(toastSpec{
+		ID: id, Kind: toastKindDanger, Title: strings.TrimSpace(title),
+		Duration: 4500 * time.Millisecond, Phase: 1, FromProgress: true,
 	})
 }
 
@@ -332,10 +342,13 @@ func studioToastIcon(c *ui.Context, host ui.Element, data toastRenderData, pause
 
 	innerRadius := concentricRadius(t.Radius.Floating, t.Density.Row)
 	ui.Box(c).Size(24, 24).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-		if data.Kind == toastKindProgress || (data.Kind == toastKindStatus && data.FromProgress) {
+		if data.Kind == toastKindProgress || ((data.Kind == toastKindStatus || data.Kind == toastKindDanger) && data.FromProgress) {
 			bg, fg, pat := t.Color.Active.SubtleBg, t.Color.Active.Fg, dots.PatternOrbit
-			if data.Kind == toastKindStatus {
+			switch data.Kind {
+			case toastKindStatus:
 				bg, fg, pat = t.Color.Success.SubtleBg, t.Color.Success.Fg, dots.PatternCheck
+			case toastKindDanger:
+				bg, fg, pat = t.Color.Danger.SubtleBg, t.Color.Danger.Fg, dots.PatternCross
 			}
 			ui.Box(c.Key("toast-dots-slot-"+data.ID)).
 				Size(24, 24).Radius(innerRadius).AlignItems(ui.Center).Justify(ui.Center).

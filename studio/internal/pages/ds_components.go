@@ -3,6 +3,7 @@ package pages
 import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
+	"inferyard/studio/internal/dots"
 	"inferyard/studio/internal/icons/remixicon"
 )
 
@@ -23,8 +24,10 @@ const (
 )
 
 type badgeOptions struct {
-	Size  controlSize
-	Style badgeStyle
+	Size        controlSize
+	Style       badgeStyle
+	Live        bool
+	LivePattern dots.PatternName
 }
 
 type bannerSize int
@@ -179,11 +182,23 @@ func badge(c *ui.Context, label string, kind stateKind, opts badgeOptions) ui.El
 	if opts.Style == badgeDot {
 		row := ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Tight).Label(label)
 		row.Children(func() {
-			dotSize := float32(6)
-			if opts.Size == sizeSM {
-				dotSize = 5
+			if opts.Live {
+				pat := opts.LivePattern
+				if pat == "" {
+					pat = dots.PatternOrbit
+				}
+				dotSize := float32(14)
+				if opts.Size == sizeSM {
+					dotSize = 12
+				}
+				dotLoader(c, pat, dotSize, scale.Solid, "")
+			} else {
+				dotSize := float32(6)
+				if opts.Size == sizeSM {
+					dotSize = 5
+				}
+				ui.Box(c).Size(dotSize, dotSize).Shrink(0).Radius(t.Radius.Full).Background(scale.Solid)
 			}
-			ui.Box(c).Size(dotSize, dotSize).Shrink(0).Radius(t.Radius.Full).Background(scale.Solid)
 			ui.Text(c, label).FontSize(fontSize).FontFeatures("tnum").TextColor(t.Color.FgPrimary).SingleLine()
 		})
 		return row

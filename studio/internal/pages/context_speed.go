@@ -379,18 +379,7 @@ func (s *viewState) speedTaskView(c *ui.Context) {
 			if r.stage == speedMeasuring {
 				elapsed = s.formatTaskElapsed(c, r.startedAt)
 			}
-			ui.Row(c.Key("speed-elapsed-" + r.id)).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-				ui.Text(c, trf(c, "speed.task.completed_count", "completed", r.completed)).Bold().FontFeatures("tnum")
-				ui.Box(c).MinWidth(elapsedPillMinWidth(c)).Children(func() {
-					if elapsed != "" {
-						ui.Text(c, "· "+elapsed).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
-					}
-				})
-				if embedBar {
-					ui.Box(c).Grow(1)
-					ui.Text(c, fmt.Sprintf("%d%%", pct)).Bold().FontSize(t.Type.Section).FontFeatures("tnum").TextColor(stateColor(c, speedStageStateKind(r.stage)))
-				}
-			})
+			speedElapsedRow(c, r, elapsed, pct, embedBar)
 			if embedBar {
 				progressBar(c, barValue, tr(c, "speed.task.progress_bar_label"))
 			}

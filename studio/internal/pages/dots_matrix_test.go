@@ -131,3 +131,67 @@ func TestUsageConnectivitySectionExposesStatusLiveRegion(t *testing.T) {
 		t.Fatal("expected connectivity probe result to expose RoleStatus live region")
 	}
 }
+
+func TestDotProgressRingLiveBadgeAndMultiStageIntegrations(t *testing.T) {
+	s := testState()
+	s.updateDialogOpen = false
+	s.updateState = core.UpdateState{
+		State:          core.UpdateChecking,
+		CurrentVersion: "0.0.34",
+	}
+	r := &speedTask{id: "spd-1", stage: speedMeasuring, completed: 1}
+	resTask := core.RunTask{TaskId: "run-wait", State: "running"}
+	toastData := toastRenderData{ID: "prog-1", Kind: toastKindProgress, Phase: 0}
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).FillWidth().Gap(8).Children(func() {
+			dotProgressRing(c, "ring-indet", -1, 16, tokens(c).Color.Active.Solid, "Indeterminate")
+			dotProgressRing(c, "ring-det", 0.45, 16, tokens(c).Color.Active.Solid, "Determinate")
+			inlineBadge(c, "Running", stateActive, badgeOptions{Size: sizeSM, Style: badgeDot, Live: true})
+			inlineBadge(c, "Done", stateSuccess, badgeOptions{Size: sizeSM, Style: badgeDot})
+			speedSampleSlots(c, r)
+			s.resourceViewForTask(c, resTask, nil)
+			studioToastIcon(c, ui.Box(c).Size(24, 24), toastData, false, false)
+			s.updateDialog(c)
+		})
+	}, 720, 640)
+	tt.Frame()
+
+	if _, ok := tt.AccessByRole(ui.RoleProgress, "Indeterminate"); !ok {
+		t.Fatal("expected indeterminate dotProgressRing to expose RoleProgress")
+	}
+	if _, ok := tt.AccessByRole(ui.RoleProgress, "Determinate"); !ok {
+		t.Fatal("expected determinate dotProgressRing to expose RoleProgress")
+	}
+
+	// Open update dialog and drive multi-stage morphs plus speed, resource, and toast transitions.
+	s.updateDialogOpen = true
+	tt.Frame()
+	tt.Advance(120 * time.Millisecond)
+
+	total := int64(1000)
+	s.updateState = core.UpdateState{
+		State:           core.UpdateDownloading,
+		CurrentVersion:  "0.0.34",
+		DownloadedBytes: 400,
+		TotalBytes:      &total,
+	}
+	r.completed = 2
+	toastData = toastRenderData{ID: "prog-1", Kind: toastKindDanger, Phase: 1, FromProgress: true}
+	tt.Frame()
+	tt.Advance(120 * time.Millisecond)
+
+	s.updateState.State = core.UpdateVerifying
+	tt.Frame()
+	tt.Advance(120 * time.Millisecond)
+
+	s.updateState.State = core.UpdateReadyToApply
+	tt.Frame()
+	tt.Advance(120 * time.Millisecond)
+
+	s.updateState.State = core.UpdateError
+	s.updateState.ErrorMessage = "checksum mismatch"
+	resTask.State = "completed"
+	tt.Frame()
+	tt.Advance(200 * time.Millisecond)
+}

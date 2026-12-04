@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/dots"
 	"inferyard/studio/internal/icons/remixicon"
 	"inferyard/studio/internal/l10n"
 )
@@ -77,7 +78,7 @@ func (w *viewState) serviceViewWithBar(c *ui.Context, embedBar bool) {
 		case "running":
 			badge(c, trf(c, "dashboard.service.running_badge", "pid", w.engineState.Pid, "endpoint", w.engineState.Endpoint), stateSuccess, badgeOptions{Style: badgeDot})
 		case "stopping":
-			badge(c, tr(c, "dashboard.service.stopping_badge"), stateWarning, badgeOptions{Style: badgeDot})
+			badge(c, tr(c, "dashboard.service.stopping_badge"), stateWarning, badgeOptions{Style: badgeDot, Live: true})
 		}
 		ui.Box(c).Grow(1)
 		if showLogIcon {
@@ -114,7 +115,10 @@ func (w *viewState) serviceViewWithBar(c *ui.Context, embedBar bool) {
 		host := ui.Column(c.Key("engine-starting")).FillWidth().Gap(t.Density.Tight)
 		showBar, elapsed := delayedElapsed(c, host, "engine-starting", true)
 		host.Children(func() {
-			ui.Text(c, trf(c, "dashboard.service.starting", "pid", w.engineState.Pid)).FontFeatures("tnum")
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+				dotLoader(c, dots.PatternOrbit, 14, t.Color.Active.Solid, "")
+				ui.Text(c, trf(c, "dashboard.service.starting", "pid", w.engineState.Pid)).FontFeatures("tnum")
+			})
 			collapseReveal(c, "service-starting-bar", showBar && embedBar, t.Density.Tight, func() {
 				progressBar(c, -1, tr(c, "dashboard.service.starting_progress"))
 			})

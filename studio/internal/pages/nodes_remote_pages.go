@@ -7,9 +7,37 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/dots"
 	"inferyard/studio/internal/icons/remixicon"
 	"inferyard/studio/internal/inferyard"
 )
+
+func sidebarQueueLeading(c *ui.Context, running bool) {
+	col := stateColor(c, stateActive)
+	if running {
+		dotMatrix(c, dotMatrixOptions{
+			Key:        "sidebar-queue-equalizer",
+			Pattern:    dots.PatternEqualizer,
+			Lattice:    dots.LatticeRounded,
+			Size:       15,
+			Grid:       5,
+			Color:      col,
+			Decorative: true,
+		})
+		return
+	}
+	components.Icon(c, remixicon.Activity).Size(15, 15).TextColor(col).Role(ui.RoleNone)
+}
+
+func queueTaskIndicator(c *ui.Context, running bool) {
+	ui.Box(c).Size(12, 12).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+		if running {
+			dotLoader(c, dots.PatternOrbit, 12, stateColor(c, stateActive), "")
+			return
+		}
+		staticStatusDot(c, stateColor(c, stateNeutral))
+	})
+}
 
 func (s *viewState) remoteNodePage(c *ui.Context, page string) {
 	switch page {
@@ -86,7 +114,7 @@ func (s *viewState) sidebarRemoteQueueRow(c *ui.Context) {
 		key: "sidebar-remote-queue-status", label: label, ariaLabel: label,
 		badgeText: fmt.Sprintf("%d", len(activeJobs)), kind: stateActive, progress: -1,
 		leading: func() {
-			components.Icon(c, remixicon.Activity).Size(15, 15).TextColor(stateColor(c, stateActive)).Role(ui.RoleNone)
+			sidebarQueueLeading(c, running > 0)
 		},
 		open: &s.sidebarQueueOpen,
 		pop: func(close func()) {
@@ -97,13 +125,10 @@ func (s *viewState) sidebarRemoteQueueRow(c *ui.Context) {
 					inlineBadge(c, label, stateActive, badgeOptions{Size: sizeSM})
 				})
 				for _, job := range activeJobs {
-					dotKind := stateActive
-					if job.Task.Queued || job.Task.State == "queued" {
-						dotKind = stateNeutral
-					}
+					isRunning := !job.Task.Queued && job.Task.State != "queued"
 					applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
 						Padding(t.Density.Inset, t.Density.Row), materialSunken).Children(func() {
-						ui.Box(c).Size(6, 6).Radius(t.Radius.Full).Shrink(0).Background(stateColor(c, dotKind))
+						queueTaskIndicator(c, isRunning)
 						task := s.effectiveLiveTask(s.enrichTaskForDisplay(job.Task))
 						ui.Text(c, benchmarkTaskTitle(c, task)+" · "+taskLabelFor(contextLocale(c), task)).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine()
 					})

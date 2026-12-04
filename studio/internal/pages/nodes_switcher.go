@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/dots"
 	"inferyard/studio/internal/icons/remixicon"
 )
 
@@ -133,8 +134,9 @@ func (s *viewState) nodeSwitcher(c *ui.Context) {
 	if len(nodes) == 0 {
 		nodes = []core.NodeSnapshot{active}
 	}
+	activeChecking := s.nodeChecking(active.Record.NodeID)
 	dotKind := stateSuccess
-	if s.nodeChecking(active.Record.NodeID) {
+	if activeChecking {
 		dotKind = stateActive
 	} else if !active.Online {
 		dotKind = stateNeutral
@@ -173,7 +175,13 @@ func (s *viewState) nodeSwitcher(c *ui.Context) {
 		trigger.Children(func() {
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-					ui.Box(c).Size(7, 7).Shrink(0).Radius(t.Radius.Full).Background(stateColor(c, dotKind))
+					ui.Box(c).Size(12, 12).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+						if activeChecking {
+							dotLoader(c, dots.PatternRadar, 12, stateColor(c, stateActive), "")
+						} else {
+							ui.Box(c).Size(7, 7).Shrink(0).Radius(t.Radius.Full).Background(stateColor(c, dotKind))
+						}
+					})
 					ui.Text(c, s.nodeName(c, active)).Bold().FontSize(t.Type.Body).Grow(1).MinWidth(0).SingleLine()
 				})
 				ui.Box(c).FillWidth().MinHeight(hwLineH).Children(func() {
@@ -296,7 +304,13 @@ func (s *viewState) renderNodeSwitcherRow(c *ui.Context, node core.NodeSnapshot,
 		}
 		selectBtn.Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-				ui.Box(c).Size(7, 7).Shrink(0).Radius(t.Radius.Full).Background(stateColor(c, dotKind))
+				ui.Box(c).Size(12, 12).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+					if checking {
+						dotLoader(c, dots.PatternRadar, 12, stateColor(c, stateActive), "")
+					} else {
+						ui.Box(c).Size(7, 7).Shrink(0).Radius(t.Radius.Full).Background(stateColor(c, dotKind))
+					}
+				})
 				txt := ui.Text(c, name).FontSize(t.Type.Body).Grow(1).MinWidth(0).SingleLine()
 				if selected {
 					txt.Bold()
@@ -334,11 +348,11 @@ func (s *viewState) renderNodeSwitcherRow(c *ui.Context, node core.NodeSnapshot,
 			checkBtn := components.Button(c, "", components.ButtonGhost).Size(28, 28).Padding(0).Radius(t.Radius.Control).
 				Label(checkLabel + " · " + name).Disabled(checking || s.busy)
 			checkBtn.Children(func() {
-				ic := components.Icon(c, remixicon.RefreshCw).Size(14, 14).TextColor(t.Color.FgSecondary).Role(ui.RoleNone)
-				if checking && !c.Preferences().ReduceMotion {
-					phase := checkBtn.Loop("chk-"+nodeID, 800*time.Millisecond, ui.Linear)
-					ic.Rotate(float32(phase) * 360)
+				if checking {
+					dotLoader(c, dots.PatternRadar, 14, stateColor(c, stateActive), "")
+					return
 				}
+				components.Icon(c, remixicon.RefreshCw).Size(14, 14).TextColor(t.Color.FgSecondary).Role(ui.RoleNone)
 			})
 			studioTooltip(c, checkBtn, checkLabel)
 			if checkBtn.Clicked() {

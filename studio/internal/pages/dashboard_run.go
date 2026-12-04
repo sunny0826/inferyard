@@ -294,7 +294,7 @@ func (w *viewState) runViewWithBar(c *ui.Context, embedBar bool) {
 				if task.State != "cancelling" && !task.AwaitingService {
 					dotLoader(c, dots.PatternEqualizer, 14, t.Color.Active.Solid, "")
 				} else {
-					ambientLifecycleDot(c, t.Color.Active, false)
+					staticStatusDot(c, t.Color.Active.Solid)
 				}
 			})
 			ui.Text(c, label).FontFeatures("tnum")

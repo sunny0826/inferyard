@@ -4,11 +4,36 @@ import (
 	"fmt"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
+	"inferyard/studio/internal/dots"
 	"inferyard/studio/internal/icons/remixicon"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 )
+
+func speedElapsedRow(c *ui.Context, r *speedTask, elapsed string, pct int, embedBar bool) {
+	t := tokens(c)
+	ui.Row(c.Key("speed-elapsed-" + r.id)).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+		if r.active() && r.stage != speedQueued && r.stage != speedCancelling {
+			pat := dots.PatternOrbit
+			if r.stage == speedMeasuring {
+				pat = dots.PatternEqualizer
+			}
+			ui.Box(c).Size(14, 14).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+				dotLoader(c, pat, 14, t.Color.Active.Solid, "")
+			})
+		}
+		ui.Text(c, trf(c, "speed.task.completed_count", "completed", r.completed)).Bold().FontFeatures("tnum")
+		ui.Box(c).MinWidth(elapsedPillMinWidth(c)).Children(func() {
+			if elapsed != "" {
+				ui.Text(c, "· "+elapsed).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
+			}
+		})
+		if embedBar {
+			ui.Box(c).Grow(1)
+			ui.Text(c, fmt.Sprintf("%d%%", pct)).Bold().FontSize(t.Type.Section).FontFeatures("tnum").TextColor(stateColor(c, speedStageStateKind(r.stage)))
+		}
+	})
+}
 
 func speedSampleSlots(c *ui.Context, r *speedTask) {
 	t := tokens(c)
@@ -32,11 +57,13 @@ func speedSampleSlots(c *ui.Context, r *speedTask) {
 			labelW := boldStableWidth(c, slotLabel, t.Type.Caption)
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.Center).Gap(t.Density.Tight).
 				Padding(t.Density.Row).Radius(t.Radius.Control).Background(bg).Border(1, border).Children(func() {
-				ui.Box(c).Size(12, 12).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-					if done {
-						components.Icon(c, remixicon.Check).Size(12, 12).TextColor(fg)
-					} else if active {
-						ui.Box(c).Size(6, 6).Radius(t.Radius.Full).Background(t.Color.Active.Solid)
+				ui.Box(c).Size(14, 14).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+					if done || active {
+						pat, col := dots.PatternEqualizer, t.Color.Active.Solid
+						if done {
+							pat, col = dots.PatternCheck, fg
+						}
+						dotStatusMorph(c, fmt.Sprintf("speed-slot-%s-%d", r.id, idx), pat, 14, col, "")
 					}
 				})
 				ui.Box(c).MinWidth(labelW).AlignItems(ui.Center).Justify(ui.Center).Children(func() {

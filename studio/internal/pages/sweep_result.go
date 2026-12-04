@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/dots"
 	"inferyard/studio/internal/icons/remixicon"
 	"inferyard/studio/internal/l10n"
 )
@@ -321,7 +322,7 @@ func (s *viewState) renderSweepSummaryCard(c *ui.Context, rec core.SweepRecord) 
 		fullHW = machineHW
 	}
 
-	ui.Column(c.Key("sweep-summary-"+rec.ID)).FillWidth().MinWidth(0).Gap(t.Density.CardGap).Children(func() {
+	ui.Column(c.Key("sweep-summary-" + rec.ID)).FillWidth().MinWidth(0).Gap(t.Density.CardGap).Children(func() {
 		ui.Column(c).FillWidth().MinWidth(0).Gap(5).Padding(0, 2).Children(func() {
 			ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 				ui.Text(c, trf(c, "sweep.result.summary_title", "id", sweepShortID(rec.ID))).
@@ -378,6 +379,15 @@ func (s *viewState) renderSweepSummaryCard(c *ui.Context, rec core.SweepRecord) 
 			progLabel := trf(c, "sweep.result.progress", "finished", finished, "total", total, "remaining", active)
 			applyMaterial(c, ui.Column(c).FillWidth().Gap(t.Density.Tight).Padding(12, t.Card.PaddingX), materialCard).Children(func() {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+					dotMatrix(c, dotMatrixOptions{
+						Key:        "sweep-progress-helix-" + rec.ID,
+						Pattern:    dots.PatternHelix,
+						Lattice:    dots.LatticeRounded,
+						Size:       16,
+						Grid:       5,
+						Color:      stateColor(c, stateActive),
+						Decorative: true,
+					})
 					ui.Text(c, progLabel).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0)
 					ui.Text(c, fmt.Sprintf("%d%%", pct)).Bold().FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(stateColor(c, stateActive)).SingleLine()
 				})

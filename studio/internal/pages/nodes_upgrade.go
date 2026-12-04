@@ -2,11 +2,11 @@ package pages
 
 import (
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/dots"
 	"inferyard/studio/internal/icons/remixicon"
 	"inferyard/studio/internal/l10n"
 )
@@ -50,7 +50,22 @@ func (s *viewState) nodeUpgradeIconButton(c *ui.Context, node core.NodeSnapshot)
 	label := s.nodeUpgradeLabel(c, running)
 	a11y := label + " · " + nodeDisplayName(node)
 	if running {
-		refreshIconButton(c, label, true).Label(a11y).Disabled(true)
+		t := tokens(c)
+		face := neutralTactileIconFace(c)
+		b := ui.ButtonBase(c).
+			Size(t.Control.MD, t.Control.MD).
+			Shrink(0).
+			Radius(face.radius).
+			AlignSelf(ui.Start).
+			AlignItems(ui.Center).
+			Justify(ui.Center).
+			Label(a11y).
+			Disabled(true)
+		applyTactileButtonFace(b, face)
+		b.Children(func() {
+			dotLoader(c, dots.PatternOrbit, 14, t.Color.Accent, "")
+		})
+		studioTooltip(c, b, label)
 		return
 	}
 	outlineIconButton(c, remixicon.CircleArrowUp, label).
@@ -65,16 +80,11 @@ func (s *viewState) nodeSwitcherUpgradeButton(c *ui.Context, node core.NodeSnaps
 	}
 	t := tokens(c)
 	label := s.nodeUpgradeLabel(c, running)
-	nodeID := node.Record.NodeID
 	btn := components.Button(c, "", components.ButtonGhost).Size(28, 28).Padding(0).Radius(t.Radius.Control).
 		Label(label + " · " + nodeDisplayName(node)).Disabled(running || s.busy)
 	btn.Children(func() {
 		if running {
-			ic := components.Icon(c, remixicon.RefreshCw).Size(14, 14).TextColor(t.Color.Accent).Role(ui.RoleNone)
-			if !c.Preferences().ReduceMotion {
-				phase := btn.Loop("upg-"+nodeID, 800*time.Millisecond, ui.Linear)
-				ic.Rotate(float32(phase) * 360)
-			}
+			dotLoader(c, dots.PatternOrbit, 14, t.Color.Accent, "")
 			return
 		}
 		components.Icon(c, remixicon.CircleArrowUp).Size(14, 14).TextColor(t.Color.Accent).Role(ui.RoleNone)

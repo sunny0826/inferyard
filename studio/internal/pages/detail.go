@@ -117,11 +117,7 @@ func (s *viewState) detailView(c *ui.Context) {
 					}
 					pill.Children(func() {
 						ui.Box(c).Size(10, 10).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-							if active {
-								ambientLifecycleDot(c, scale, true)
-							} else {
-								ui.Box(c).Size(6, 6).Radius(tok.Radius.Full).Background(scale.Solid)
-							}
+							staticStatusDot(c, scale.Solid)
 						})
 						ui.Text(c, locLabel).FontSize(c.Theme().Rem(.86)).FontFeatures("tnum").TextColor(scale.Fg).SingleLine()
 					})
@@ -174,7 +170,7 @@ func (s *viewState) detailView(c *ui.Context) {
 		})
 	}
 	s.detailProgressCard(c, d)
-	s.resourceViewFor(c, d.Task.TaskId, d.Resources)
+	s.resourceViewForTask(c, d.Task, d.Resources)
 	s.detailCaseDrawer(c, d)
 }
 
@@ -207,7 +203,7 @@ func (s *viewState) inlineRunDetailView(c *ui.Context) {
 	}
 	s.syncViewedDetailTask(d.Task.TaskId)
 	s.inlineDetailCasesCard(c, d)
-	s.resourceViewFor(c, d.Task.TaskId, d.Resources)
+	s.resourceViewForTask(c, d.Task, d.Resources)
 	s.detailCaseDrawer(c, d)
 }
 
@@ -268,7 +264,7 @@ func (s *viewState) inlineDetailCasesCard(c *ui.Context, d *core.RunTaskDetail) 
 						if isRunning {
 							dotLoader(c, dots.PatternPulse, 14, tok.Color.Active.Solid, "")
 						} else {
-							ambientLifecycleDot(c, tok.Color.Active, false)
+							staticStatusDot(c, tok.Color.Active.Solid)
 						}
 					})
 					ui.Text(c, tr(c, "detail.waiting_progress")).FontSize(tok.Type.Caption).TextColor(tok.Color.FgSecondary)
@@ -317,7 +313,7 @@ func (s *viewState) detailProgress(c *ui.Context, d *core.RunTaskDetail) {
 				if isRunning {
 					dotLoader(c, dots.PatternPulse, 14, tok.Color.Active.Solid, "")
 				} else {
-					ambientLifecycleDot(c, tok.Color.Active, false)
+					staticStatusDot(c, tok.Color.Active.Solid)
 				}
 			})
 			ui.Text(c, tr(c, "detail.waiting_progress")).FontSize(tok.Type.Caption).TextColor(tok.Color.FgSecondary)

@@ -279,7 +279,7 @@ func (s *viewState) sidebarQueueRow(c *ui.Context) {
 		kind:      stateActive,
 		progress:  -1,
 		leading: func() {
-			components.Icon(c, remixicon.Activity).Size(15, 15).TextColor(stateColor(c, stateActive)).Role(ui.RoleNone)
+			sidebarQueueLeading(c, q.running > 0 || s.busy)
 		},
 		open: &s.sidebarQueueOpen,
 		pop: func(close func()) {
@@ -300,13 +300,9 @@ func (s *viewState) sidebarQueueRow(c *ui.Context) {
 								if task.Bundle != nil {
 									name = *task.Bundle
 								}
-								dotKind := stateActive
-								if task.Queued || task.State == "queued" {
-									dotKind = stateNeutral
-								}
 								applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
 									Padding(t.Density.Inset, t.Density.Row), materialSunken).Children(func() {
-									ui.Box(c).Size(6, 6).Radius(t.Radius.Full).Shrink(0).Background(stateColor(c, dotKind))
+									queueTaskIndicator(c, !task.Queued && task.State != "queued")
 									ui.Text(c, name+" · "+taskLabelFor(contextLocale(c), task)).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine()
 								})
 							})

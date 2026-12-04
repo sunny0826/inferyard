@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/dots"
 	"inferyard/studio/internal/icons/remixicon"
 	"inferyard/studio/internal/l10n"
 )
@@ -70,7 +71,7 @@ func (s *viewState) renderNodeConfigDrawer(c *ui.Context) {
 			ui.Column(c).FillWidth().Gap(t.Density.Section).Padding(0, 2, t.Density.Row, 0).Children(func() {
 				studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Tight), func() {
 					inlineBadge(c, s.nodeTransportBadge(c, node), stateNeutral, badgeOptions{Size: sizeSM})
-					inlineBadge(c, statusText, statusKind, badgeOptions{Size: sizeSM, Style: badgeDot}).
+					inlineBadge(c, statusText, statusKind, badgeOptions{Size: sizeSM, Style: badgeDot, Live: checking, LivePattern: dots.PatternRadar}).
 						MinWidth(nodeStatusBadgeMinWidth(c))
 					if ver := strings.TrimPrefix(strings.TrimSpace(node.Record.CLIVersion), "v"); ver != "" {
 						cliKind := stateNeutral
@@ -172,7 +173,7 @@ func nodeStatusBadgeMinWidth(c *ui.Context) float32 {
 			maxW = w
 		}
 	}
-	return maxW + 5 + t.Density.Tight
+	return maxW + 12 + t.Density.Tight
 }
 
 func (s *viewState) renderOfflineReconnectNotice(c *ui.Context) {

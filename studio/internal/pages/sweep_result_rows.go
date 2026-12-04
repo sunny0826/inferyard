@@ -164,7 +164,7 @@ func renderSweepRowStatusCell(c *ui.Context, rec core.SweepRecord, it core.Sweep
 		col.Width(width)
 	}
 	col.Children(func() {
-		badge(c, sweepItemStatusLabelFor(c, it.Status), sweepItemStateKind(it.Status), badgeOptions{Size: sizeSM, Style: badgeDot})
+		badge(c, sweepItemStatusLabelFor(c, it.Status), sweepItemStateKind(it.Status), badgeOptions{Size: sizeSM, Style: badgeDot, Live: it.Status == core.SweepItemRunning})
 		if it.Exclusivity == core.ExclusivityExternal {
 			badge(c, tr(c, "sweep.result.interfered"), stateWarning, badgeOptions{Size: sizeSM})
 		}
