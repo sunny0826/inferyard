@@ -148,7 +148,7 @@ func engineReadableName(enginePath, folder, sourceURL string) string {
 	return strings.Join(parts, " · ")
 }
 
-var llamaCppBuildPattern = regexp.MustCompile(`^(?:llama-cpp-|llama-)?(?:upstream-)?(prism-)?(b\d+|v\d+(?:\.\d+)*)(?:-[0-9a-f]{7,40})?$`)
+var llamaCppBuildPattern = regexp.MustCompile(`^(?:llama-cpp-|llama-)?(?:upstream-)?(prism-)?(b\d+|v\d+(?:\.\d+)*)(?:-[0-9a-f]{7,40})?(?:-\d+)?$`)
 
 // llamaCppReadableLabel unifies llama.cpp release folders (upstream and PrismML
 // fork) into "llama.cpp · [PrismML ·] <build>"; ok is false for other names.

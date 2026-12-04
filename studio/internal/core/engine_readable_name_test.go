@@ -9,6 +9,7 @@ func TestLlamaCppReadableLabel(t *testing.T) {
 		"llama-cpp-b6000":                "llama.cpp · b6000",
 		"llama-cpp-upstream-v1.0.0":      "llama.cpp · v1.0.0",
 		"v1.0.0":                         "llama.cpp · v1.0.0",
+		"llama-prism-b10743-2":           "llama.cpp · PrismML · b10743",
 	}
 	for in, want := range cases {
 		got, ok := llamaCppReadableLabel(in)
