@@ -24,6 +24,40 @@ var polystrataLegacyModelKeys = []string{
 
 var splitGGUFPattern = regexp.MustCompile(`(?i)^(.+)-(\d{5})-of-(\d{5})(\.gguf)$`)
 
+func parseGGUFShardFilename(name string) (prefix string, index, total int, ext string, ok bool) {
+	m := splitGGUFPattern.FindStringSubmatch(name)
+	if len(m) != 5 {
+		return "", 0, 0, "", false
+	}
+	idx, err1 := strconv.Atoi(m[2])
+	tot, err2 := strconv.Atoi(m[3])
+	if err1 != nil || err2 != nil || tot < 2 || idx < 1 || idx > tot {
+		return "", 0, 0, "", false
+	}
+	return m[1], idx, tot, m[4], true
+}
+
+func splitGGUFDirSize(dir, prefix, ext string, total int, firstSize int64) int64 {
+	sum := firstSize
+	for i := 2; i <= total; i++ {
+		shardName := prefix + "-" + padShardNumber(i) + "-of-" + padShardNumber(total) + ext
+		info, err := os.Stat(filepath.Join(dir, shardName))
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		sum += info.Size()
+	}
+	return sum
+}
+
+func padShardNumber(n int) string {
+	s := strconv.Itoa(n)
+	if len(s) >= 5 {
+		return s
+	}
+	return strings.Repeat("0", 5-len(s)) + s
+}
+
 type assetFileSize struct {
 	path string
 	size int64

@@ -91,7 +91,7 @@ func (s *viewState) compatibleModelsForStandaloneEngine(engineName string) []cor
 		if !m.Available {
 			continue
 		}
-		if hasEng && !core.CompatibleStandaloneEngine(m, eng) {
+		if hasEng && !s.compatibleStandaloneEngine(m, eng) {
 			continue
 		}
 		out = append(out, m)

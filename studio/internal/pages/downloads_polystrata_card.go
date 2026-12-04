@@ -434,7 +434,7 @@ func (s *viewState) applyPolystrataSelection(wantInst, wantModel string) (bool, 
 		selectedAsset = fallbackAsset
 		modelMatched = true
 	}
-	if selectedModel != "" && compatibleBenchmarkEngine(selectedAsset, selectedAssetEng) {
+	if selectedModel != "" && s.compatibleBenchmarkEngineForView(selectedAsset, selectedAssetEng) {
 		s.model = selectedModel
 	} else {
 		s.model = ""

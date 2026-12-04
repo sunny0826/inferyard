@@ -149,7 +149,7 @@ func (s *viewState) remoteBenchmarkFlowView(c *ui.Context) {
 
 	var engineOpts []components.NativeSelectOption[string]
 	for _, eng := range reg.Engines {
-		if hasModel && !compatibleBenchmarkEngine(selectedModel, eng) {
+		if hasModel && !s.compatibleBenchmarkEngineForView(selectedModel, eng) {
 			continue
 		}
 		label := computeBackendChoiceLabel(eng.Name, s.engineComputeBackend(eng))
@@ -161,7 +161,7 @@ func (s *viewState) remoteBenchmarkFlowView(c *ui.Context) {
 	if len(engineOpts) > 0 && !hasSelectOption(engineOpts, s.engine) {
 		s.engine = engineOpts[0].Value
 		for _, eng := range reg.Engines {
-			if w.selected && eng.Kind != "local_installation" && (!hasModel || compatibleBenchmarkEngine(selectedModel, eng)) {
+			if w.selected && eng.Kind != "local_installation" && (!hasModel || s.compatibleBenchmarkEngineForView(selectedModel, eng)) {
 				s.engine = eng.Name
 				break
 			}

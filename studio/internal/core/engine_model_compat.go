@@ -54,6 +54,9 @@ func IsQwen4GGUF(model ModelAsset) bool {
 	if model.Format == "directory" || model.Format == "strata_pack" || model.Format == "ninfer" {
 		return false
 	}
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(model.Architecture)), "qwen4") {
+		return true
+	}
 	hay := strings.ToLower(model.Name + " " + model.Path)
 	return strings.Contains(hay, "qwen4")
 }
@@ -90,6 +93,19 @@ func SupportsQwen4LlamaVersion(candidates ...string) bool {
 		}
 	}
 	return false
+}
+
+// EngineWithVerifiedVersion enriches an engine with verified engine-check version metadata when its own version is unset.
+func EngineWithVerifiedVersion(eng EngineAsset, el EngineEligibility) EngineAsset {
+	if strings.TrimSpace(eng.Version) != "" || el.State != EngineCheckEligible {
+		return eng
+	}
+	if v := strings.TrimSpace(el.Release); v != "" {
+		eng.Version = v
+	} else if v := strings.TrimSpace(el.Version); v != "" {
+		eng.Version = v
+	}
+	return eng
 }
 
 // SupportsQwen4LlamaEngine reports whether a llama.cpp engine build supports Qwen4 GGUF models.

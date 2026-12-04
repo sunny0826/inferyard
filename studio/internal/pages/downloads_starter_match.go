@@ -83,8 +83,11 @@ func (s *viewState) isStarterEngineInstalled(opt starterOption) bool {
 		if checked && check.State == core.EngineCheckIneligible {
 			continue
 		}
-		if requiresQwen4 && !core.SupportsQwen4LlamaEngine(eng) &&
-			!(checked && check.State == core.EngineCheckEligible && core.SupportsQwen4LlamaVersion(check.Release, check.Version)) {
+		engForCheck := eng
+		if checked {
+			engForCheck = core.EngineWithVerifiedVersion(eng, check)
+		}
+		if requiresQwen4 && !core.SupportsQwen4LlamaEngine(engForCheck) {
 			continue
 		}
 		if wantBackend == "" || wantBackend == "cpu" {
@@ -256,10 +259,6 @@ func starterLlamaCppEngineURL(hostPlatform, backend string, requiresQwen4 bool) 
 	var id string
 	if requiresQwen4 {
 		switch hostPlatform {
-		case "windows/amd64":
-			if backend != "cuda" {
-				id = "engine-upstream-b12973-win-x64"
-			}
 		case "linux/amd64":
 			if backend == "cuda" {
 				id = "engine-upstream-b12973-linux-cuda-x64"
@@ -268,12 +267,7 @@ func starterLlamaCppEngineURL(hostPlatform, backend string, requiresQwen4 bool) 
 			}
 		case "darwin/arm64":
 			id = "engine-upstream-b12973-macos-arm64"
-		case "darwin/amd64":
-			id = "engine-upstream-b12973-macos-x64"
 		default:
-			return ""
-		}
-		if id == "" {
 			return ""
 		}
 		if entry, ok := core.CatalogEntryByID(id); ok && entry.Downloadable() {

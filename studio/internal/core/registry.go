@@ -263,6 +263,13 @@ func (s *Service) registry() registryData {
 				if ext != ".gguf" && ext != ".ninfer" {
 					continue
 				}
+				shardPrefix, shardIdx, shardTotal, shardExt, isShard := "", 0, 0, "", false
+				if ext == ".gguf" {
+					shardPrefix, shardIdx, shardTotal, shardExt, isShard = parseGGUFShardFilename(file.Name())
+					if isShard && shardIdx != 1 {
+						continue
+					}
+				}
 				path, err := Resolve(task.OutDir, filepath.Join(task.OutDir, file.Name()))
 				if err != nil {
 					continue
@@ -274,8 +281,12 @@ func (s *Service) registry() registryData {
 				if err != nil || !info.Mode().IsRegular() {
 					continue
 				}
+				size := info.Size()
+				if isShard {
+					size = splitGGUFDirSize(task.OutDir, shardPrefix, shardExt, shardTotal, size)
+				}
 				models[path] = len(data.models)
-				data.models = append(data.models, registryEntry{path: path, source: l10n.TR("core.registry.source.model_download"), model: ModelAsset{Name: filepath.Base(path), Format: strings.TrimPrefix(ext, "."), SizeBytes: ptr(info.Size()), Available: true}})
+				data.models = append(data.models, registryEntry{path: path, source: l10n.TR("core.registry.source.model_download"), model: ModelAsset{Name: filepath.Base(path), Format: strings.TrimPrefix(ext, "."), SizeBytes: ptr(size), Available: true}})
 			}
 		}
 	}
@@ -470,8 +481,19 @@ func (s *Service) buildRegistryFromData(data registryData) Registry {
 		}
 		result.Models = append(result.Models, m)
 	}
+	verifiedChecks := map[string]EngineEligibility{}
+	s.checkMu.Lock()
+	for _, e := range data.engines {
+		if entry, ok := s.checks[e.path]; ok && entry.verified && entry.result.State == EngineCheckEligible {
+			verifiedChecks[e.path] = entry.result
+		}
+	}
+	s.checkMu.Unlock()
 	for _, e := range data.engines {
 		eng := e.publicEngine()
+		if elig, ok := verifiedChecks[e.path]; ok {
+			eng = EngineWithVerifiedVersion(eng, elig)
+		}
 		eng.Deletable = isEngineAssetDeletable(data.settings, s.paths, e.rawPath, e.path, eng.Kind, eng.Family, data.wsEngines, data.resultsRoot, data.engines)
 		result.Engines = append(result.Engines, eng)
 	}

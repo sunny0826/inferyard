@@ -140,10 +140,11 @@ func TestUpstreamLlamaB12973CatalogAndQwen4Compatibility(t *testing.T) {
 		mode     EngineAcquireMode
 	}{
 		{"engine-upstream-b12973-macos-arm64", "darwin/arm64", EngineAcquireDirect},
-		{"engine-upstream-b12973-macos-x64", "darwin/amd64", EngineAcquireDirect},
+		{"engine-upstream-b12973-macos-x64", "darwin/amd64", EngineAcquireManualArchive},
 		{"engine-upstream-b12973-linux-x64", "linux/amd64", EngineAcquireDirect},
 		{"engine-upstream-b12973-linux-cuda-x64", "linux/amd64", EngineAcquireDirect},
-		{"engine-upstream-b12973-win-x64", "windows/amd64", EngineAcquireDirect},
+		{"engine-upstream-b12973-linux-arm64", "linux/arm64", EngineAcquireManualArchive},
+		{"engine-upstream-b12973-win-x64", "windows/amd64", EngineAcquireManualArchive},
 	} {
 		found := false
 		for _, b := range b12973.Builds {
@@ -156,18 +157,35 @@ func TestUpstreamLlamaB12973CatalogAndQwen4Compatibility(t *testing.T) {
 			t.Errorf("missing expected b12973 build %+v", wantBuild)
 		}
 	}
+	for _, manualID := range []string{"engine-upstream-b12973-macos-x64", "engine-upstream-b12973-win-x64"} {
+		entry, ok := CatalogEntryByID(manualID)
+		if !ok || entry.Downloadable() {
+			t.Errorf("manual archive engine %s must not be marked direct-downloadable: %+v", manualID, entry)
+		}
+	}
 	if got := CatalogEngineForPlatform("darwin", "arm64"); got != "engine-macos-arm64" {
 		t.Fatalf("CatalogEngineForPlatform(darwin/arm64) = %q, want engine-macos-arm64", got)
 	}
 
 	qwen4Q4 := ModelAsset{Name: "Qwen4 35B A3B", Path: "/models/qwen4-35b-a3b-q4km/Qwen4-35B-A3B-Q4_K_M.gguf", Format: "gguf", Architecture: "qwen4exp", Available: true}
 	qwen4Q6 := ModelAsset{Name: "Qwen4-35B-A3B", Path: "/models/qwen4-35b-a3b-ud-q6kxl/Qwen4-35B-A3B-UD-Q6_K_XL-00001-of-00002.gguf", Format: "gguf", Architecture: "qwen4exp", Available: true}
+	qwen4Renamed := ModelAsset{Name: "assistant.gguf", Path: "/Users/me/Models/assistant.gguf", Format: "gguf", Architecture: "qwen4exp", Available: true}
 	qwen38Strata := ModelAsset{Name: "Qwen3.8-Flash-Next GSQ-RCO", Path: "/models/polystrata-data/models/Q2_0/Qwen3.8-Flash-Next-GSQ-RCO-Q2_0-00001-of-00002.gguf", Format: "strata_pack", Architecture: "qwen4exp", Available: true}
-	if !IsQwen4GGUF(qwen4Q4) || !IsQwen4GGUF(qwen4Q6) {
-		t.Fatal("expected Qwen4 GGUF assets to be detected by IsQwen4GGUF")
+	if !IsQwen4GGUF(qwen4Q4) || !IsQwen4GGUF(qwen4Q6) || !IsQwen4GGUF(qwen4Renamed) {
+		t.Fatal("expected Qwen4 GGUF assets (including renamed GGUFs with qwen4exp metadata) to be detected by IsQwen4GGUF")
 	}
 	if IsQwen4GGUF(qwen38Strata) {
 		t.Fatal("PolyStrata Qwen3.8 strata_pack must not be misclassified as Qwen4 GGUF")
+	}
+	enriched := EngineWithVerifiedVersion(
+		EngineAsset{Name: "custom · llama-server", Family: "llama-cpp", Path: "/usr/local/bin/llama-server"},
+		EngineEligibility{State: EngineCheckEligible, Release: "b12973-59b716523"},
+	)
+	if !CompatibleStandaloneEngine(qwen4Renamed, enriched) {
+		t.Fatalf("expected EngineWithVerifiedVersion b12973 to be compatible with renamed Qwen4 GGUF: %+v", enriched)
+	}
+	if CompatibleStandaloneEngine(qwen4Renamed, EngineAsset{Name: "llama-cpp-prism-b12232", Family: "llama-cpp", Version: "prism-b12232-f702476"}) {
+		t.Fatal("expected renamed Qwen4 GGUF to reject PrismML b12232")
 	}
 
 	okEngines := []EngineAsset{

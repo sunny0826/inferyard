@@ -63,12 +63,27 @@ func (s *viewState) isBenchmarkEngineUsable(engName string) bool {
 	return el.State != core.EngineCheckIneligible
 }
 
+func (s *viewState) engineAssetForCompat(eng core.EngineAsset) core.EngineAsset {
+	if s == nil || s.remoteView() || eng.Name == "" {
+		return eng
+	}
+	return core.EngineWithVerifiedVersion(eng, s.eligibility(eng.Name))
+}
+
+func (s *viewState) compatibleStandaloneEngine(model core.ModelAsset, eng core.EngineAsset) bool {
+	return core.CompatibleStandaloneEngine(model, s.engineAssetForCompat(eng))
+}
+
+func (s *viewState) compatibleBenchmarkEngineForView(model core.ModelAsset, eng core.EngineAsset) bool {
+	return compatibleBenchmarkEngine(model, s.engineAssetForCompat(eng))
+}
+
 func (s *viewState) hasCompatibleUsableBenchmarkEngine(model core.ModelAsset) bool {
 	if s == nil {
 		return false
 	}
 	for _, eng := range s.activeRegistry().Engines {
-		if s.isBenchmarkEngineUsable(eng.Name) && compatibleBenchmarkEngine(model, eng) {
+		if s.isBenchmarkEngineUsable(eng.Name) && s.compatibleBenchmarkEngineForView(model, eng) {
 			return true
 		}
 	}
@@ -110,12 +125,12 @@ func (s *viewState) resolveCompatibleEngineForModel(modelName string) string {
 	if s.engine != "" {
 		if currentEng, exists := s.findEngineAsset(s.engine); exists &&
 			s.isBenchmarkEngineUsable(currentEng.Name) &&
-			compatibleBenchmarkEngine(model, currentEng) {
+			s.compatibleBenchmarkEngineForView(model, currentEng) {
 			return currentEng.Name
 		}
 	}
 	for _, eng := range s.activeRegistry().Engines {
-		if s.isBenchmarkEngineUsable(eng.Name) && compatibleBenchmarkEngine(model, eng) {
+		if s.isBenchmarkEngineUsable(eng.Name) && s.compatibleBenchmarkEngineForView(model, eng) {
 			return eng.Name
 		}
 	}
@@ -252,7 +267,7 @@ func (s *viewState) resolveHistoryRerunSelection(r core.RunSummary) (string, str
 			}
 		}
 		if len(familyMatches) == 1 {
-			if matchedModel != nil && compatibleBenchmarkEngine(*matchedModel, familyMatches[0]) {
+			if matchedModel != nil && s.compatibleBenchmarkEngineForView(*matchedModel, familyMatches[0]) {
 				return familyMatches[0].Name, matchedModel.Name
 			}
 			return familyMatches[0].Name, ""
@@ -270,7 +285,7 @@ func (s *viewState) resolveHistoryRerunSelection(r core.RunSummary) (string, str
 		}
 	}
 	if matchedEngine != nil {
-		if matchedModel != nil && compatibleBenchmarkEngine(*matchedModel, *matchedEngine) {
+		if matchedModel != nil && s.compatibleBenchmarkEngineForView(*matchedModel, *matchedEngine) {
 			return matchedEngine.Name, matchedModel.Name
 		}
 		return matchedEngine.Name, ""
@@ -278,7 +293,7 @@ func (s *viewState) resolveHistoryRerunSelection(r core.RunSummary) (string, str
 	if matchedModel != nil {
 		var compat []core.EngineAsset
 		for _, eng := range s.registry.Engines {
-			if s.isBenchmarkEngineUsable(eng.Name) && compatibleBenchmarkEngine(*matchedModel, eng) {
+			if s.isBenchmarkEngineUsable(eng.Name) && s.compatibleBenchmarkEngineForView(*matchedModel, eng) {
 				compat = append(compat, eng)
 			}
 		}

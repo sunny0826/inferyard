@@ -208,10 +208,11 @@ func upstreamLlamaCppProvider() EngineCatalogProvider {
 							ID:          "engine-upstream-b12973-macos-x64",
 							Platform:    "darwin/amd64",
 							Variant:     "CPU",
-							AcquireMode: EngineAcquireDirect,
+							AcquireMode: EngineAcquireManualArchive,
 							Artifacts: []EngineArtifact{
 								artifactFromCatalog("engine-upstream-b12973-macos-x64", "engine", "llama-server", "b12973"),
 							},
+							Note: l10n.TR("core.engine_catalog.note.download_extract_register"),
 						},
 						{
 							ID:          "engine-upstream-b12973-linux-x64",
@@ -248,10 +249,11 @@ func upstreamLlamaCppProvider() EngineCatalogProvider {
 							ID:          "engine-upstream-b12973-win-x64",
 							Platform:    "windows/amd64",
 							Variant:     "CPU",
-							AcquireMode: EngineAcquireDirect,
+							AcquireMode: EngineAcquireManualArchive,
 							Artifacts: []EngineArtifact{
 								artifactFromCatalog("engine-upstream-b12973-win-x64", "engine", "llama-server", "b12973"),
 							},
+							Note: l10n.TR("core.engine_catalog.note.download_extract_register"),
 						},
 						{
 							ID:          "llama-upstream-b12973-win-cuda-x64",

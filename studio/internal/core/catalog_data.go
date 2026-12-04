@@ -87,6 +87,7 @@ func catalogEngineEntries() []CatalogEntry {
 			Family: "llama-cpp", URL: catalogEngineUpstreamB12973Base + "llama-b12973-bin-macos-x64.tar.gz",
 			Bytes: 12778121, SHA256: "2a80b40f2e5aab0fea20d3bd06e9ab3cae88188d15dcc2d5957609b08b2365b3",
 			Revision: "b12973-59b716523", Platform: "darwin/amd64",
+			Reason: l10n.TR("core.catalog.reason.manual_engine_register"),
 		},
 		{
 			ID: "engine-upstream-b12973-linux-x64", Kind: CatalogEngine, Title: "llama-server · b12973",
@@ -125,6 +126,7 @@ func catalogEngineEntries() []CatalogEntry {
 			Family: "llama-cpp", URL: catalogEngineUpstreamB12973Base + "llama-b12973-bin-win-cpu-x64.zip",
 			Bytes: 25598826, SHA256: "617e10f8d9ad0029660fa2507c330e2141f98fb29c8712af6f4e4af7a2b3785f",
 			Revision: "b12973-59b716523", Platform: "windows/amd64",
+			Reason: l10n.TR("core.catalog.reason.manual_engine_register"),
 		},
 		{
 			ID: "runtime-linux-cuda-cudart", Kind: CatalogEngine, Title: l10n.TR("core.catalog.runtime.linux_cuda_cudart.title"),
