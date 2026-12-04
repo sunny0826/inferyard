@@ -140,8 +140,8 @@ func TestEnglishPluralCatalogRulesAndUnitConsistency(t *testing.T) {
 		{"update.workload.downloads_only", []any{"downloads", 2}, "2 download tasks are currently running and must be stopped before installing the update."},
 		{"downloads.starter.options_count_badge", []any{"count", 1}, "1 option"},
 		{"downloads.starter.options_count_badge", []any{"count", 3}, "3 options"},
-		{"downloads.starter.options_total", []any{"count", 1}, "1 preset"},
-		{"downloads.starter.options_total", []any{"count", 2}, "2 presets"},
+		{"downloads.starter.options_total", []any{"count", 1}, "1 option"},
+		{"downloads.starter.options_total", []any{"count", 2}, "2 options"},
 		{"speed.select.spec_summary", []any{"bundle", "zh-context-speed", "samples", 1}, "zh-context-speed · 1 run · 256 output tokens each"},
 		{"speed.select.spec_summary", []any{"bundle", "zh-context-speed", "samples", 5}, "zh-context-speed · 5 runs · 256 output tokens each"},
 	}
@@ -151,8 +151,8 @@ func TestEnglishPluralCatalogRulesAndUnitConsistency(t *testing.T) {
 		}
 	}
 
-	// Hard contract: zh-Hans speed.select.spec_summary stays verbatim.
-	if gotZh := l10n.Tf("zh-Hans", "speed.select.spec_summary", "bundle", "zh-context-speed", "samples", 5); gotZh != "zh-context-speed · 5 次测量 · 每次输出 256 tokens" {
+	// Hard contract: zh-Hans speed.select.spec_summary keeps singular "token" per glossary.
+	if gotZh := l10n.Tf("zh-Hans", "speed.select.spec_summary", "bundle", "zh-context-speed", "samples", 5); gotZh != "zh-context-speed · 5 次测量 · 每次输出 256 token" {
 		t.Fatalf("unexpected zh-Hans speed.select.spec_summary: %q", gotZh)
 	}
 

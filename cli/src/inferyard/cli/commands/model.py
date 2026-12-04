@@ -5,11 +5,12 @@ from pathlib import Path
 
 def add_commands(commands):
     model = commands.add_parser(
-        "model", help="resolve or acquire pinned remote GGUF or directory models"
+        "model", help="resolve or acquire pinned remote GGUF, .ninfer, or directory models"
     )
     actions = model.add_subparsers(required=True)
     acquire = actions.add_parser(
-        "acquire", help="download a pinned Hugging Face or ModelScope GGUF or directory model"
+        "acquire",
+        help="download a pinned Hugging Face or ModelScope GGUF, .ninfer, or directory model",
     )
     acquire.set_defaults(command="model acquire")
     acquire.add_argument("--source", dest="model_source_url", required=True)
@@ -49,7 +50,8 @@ def add_commands(commands):
         help="model format to acquire (default: auto)",
     )
     resolve = actions.add_parser(
-        "resolve", help="resolve one HF/ModelScope GGUF or directory URL to a pinned revision"
+        "resolve",
+        help="resolve one HF/ModelScope GGUF, .ninfer, or directory URL to a pinned revision",
     )
     resolve.set_defaults(command="model resolve")
     resolve.add_argument("--source", dest="model_source_url", required=True)
@@ -77,7 +79,7 @@ def add_commands(commands):
     )
     acquire_ps = actions.add_parser(
         "acquire-polystrata",
-        help="acquire a PolyStrata model (e.g. Strata Pack) using an installed PolyStrata engine",
+        help="acquire a PolyStrata Pack model using an installed PolyStrata engine",
     )
     acquire_ps.set_defaults(command="model acquire-polystrata")
     acquire_ps.add_argument("--installation", type=Path, required=True)

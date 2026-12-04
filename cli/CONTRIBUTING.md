@@ -14,7 +14,7 @@ mise exec -- uv run --frozen python scripts/export_schemas.py --check
 mise exec -- uv run --frozen pytest -n auto -q
 ```
 
-Re-run `scripts/export_schemas.py` (without `--check`) when changing any of the 6 exported external/cross-process schemas (`bundle`, `config_input`, `context_speed_result`, `engine_check`, `manifest`, `studio_report`) in `src/inferyard/contracts/`. Catalogues in `src/inferyard/data/methods.json` and `src/inferyard/data/metrics.json` and community resources in `src/inferyard/data/community/` are maintained directly in-package.
+Re-run `scripts/export_schemas.py` (without `--check`) when changing any of the 9 exported external/cross-process schemas (`bundle`, `config_input`, `context_speed_result`, `engine_check`, `manifest`, `matrix_plan`, `matrix_summary`, `serve_plan`, `studio_report`) in `src/inferyard/contracts/`. Catalogues in `src/inferyard/data/methods.json` and `src/inferyard/data/metrics.json` and community resources in `src/inferyard/data/community/` are maintained directly in-package.
 
 ## Benchmark bundles
 

@@ -36,7 +36,7 @@ inferyard device-check --model /path/to/model.gguf --out bench-ops/preflight/dev
 - 省略 `--bundle` 时导出默认测评题集 `zh-core` 与 `zh-svg-pelican`；显式传入 `--bundle` 可选 `zh-smoke`、`zh-core`、`zh-svg-pelican` 或 `zh-context-speed`。
 - `inferyard init --out` 接受不存在的新目录、已存在的非符号链接空目录，或仅含非符号链接受管子目录（`models`、`engines`、`results`、`reports`）的目录，不覆盖历史产物。
 - 工作区当前阶段可随时用 `inferyard progress --workspace bench-ops` 查询（若结果或报告目录位于工作区外，可附加 `--results DIR` / `--reports DIR`）；已有本地资产可通过 `inferyard assets scan` 只读扫描（同时发现二进制引擎与工作区 `engines/` 内自包含的 `installation.json` 受管引擎，可附加 `--include-engine-meta` 输出规范化的 `family`、`version`、`distribution` 与 `managed` 元数据），正在运行的本机推理服务可通过 `inferyard service discover` 只读发现。
-- `inferyard device-check --json` 同时输出硬件感知首装推荐（`starter_recommendation`）：在满足条件的 Apple Silicon、NVIDIA CUDA 或 AMD ROCm（`hip`）设备上优先推荐 **PolyStrata**，其余环境平滑回退至 `llama.cpp`。
+- `inferyard device-check --json` 同时输出基于实测数据的硬件感知首装推荐（`starter_recommendation`）：按 Apple Silicon、NVIDIA CUDA、AMD ROCm（`hip`）与 CPU / CPU+GPU 混合运行档位综合匹配 `mlx-lm`、`vllm-metal`、`llama.cpp`、`NInfer` 与 `PolyStrata`（Apple Silicon 默认优先推荐 `mlx-lm`）。
 
 ### 模型解析与下载（`model resolve` / `model acquire`）
 
@@ -56,11 +56,11 @@ inferyard model acquire \
   --proxy-origin http://127.0.0.1:7890
 ```
 
-如需私有仓库鉴权，通过 `--token-env ENV_VAR_NAME` 仅传入环境变量名。下载固定版本引擎归档可使用 `inferyard engine acquire` / `inferyard engine prepare`（同样支持 `--proxy-origin`、`--resume`、`--progress-stream`）。其中 `inferyard engine prepare` 支持重复传入 `--runtime-source`（及按顺序一一对应的 `--runtime-expected-sha256`）将多份运行时归档中的共享库提取至引擎同级目录，并自动写入 `.inferyard-managed-engine.json` 受管凭证（可供 Studio 与节点代理直接纳管与卸载）；针对固定版本 Linux `llama.cpp`（PrismML 分支）CUDA 12.8 归档，省略 `--runtime-source` 时会自动绑定固定版本与 SHA256 的 `cudart` + `cuBLAS` 运行时包（Windows `--profile` 模式仍仅接受单份运行时归档）。未显式传入 `--proxy-origin` 时会自动识别环境变量或 Windows 系统代理，并在服务端支持字节范围请求时自动启用 `Range` 并发分片下载。
+如需私有仓库认证，通过 `--token-env ENV_VAR_NAME` 仅传入环境变量名。下载固定版本引擎压缩包可使用 `inferyard engine acquire` / `inferyard engine prepare`（同样支持 `--proxy-origin`、`--resume`、`--progress-stream`）。其中 `inferyard engine prepare` 支持重复传入 `--runtime-source`（及按顺序一一对应的 `--runtime-expected-sha256`）将多份运行时压缩包中的共享库提取至引擎同级目录，并自动写入 `.inferyard-managed-engine.json` 受管凭证（可供 Studio 与远端代理服务直接受管与卸载）；针对固定版本 Linux `llama.cpp`（PrismML 分支）CUDA 12.8 压缩包，省略 `--runtime-source` 时会自动绑定固定版本与 SHA256 的 `cudart` + `cuBLAS` 运行时包（Windows `--profile` 模式仍仅接受单份运行时压缩包）。未显式传入 `--proxy-origin` 时会自动识别环境变量或 Windows 系统代理，并在服务端支持字节范围请求时自动启用 `Range` 并发分片下载。
 
 ### 自动准备受管 Python 引擎虚拟环境（`engine prepare-venv`）
 
-安装或原地升级受管的 `mlx-lm` / `vllm` 虚拟环境引擎时，统一使用 `inferyard engine prepare-venv`（自动创建 `venv/`、生成校验通过的 `installation.json`，并写入 `.inferyard-managed-engine.json` 供 Studio 自动纳管）：
+安装或原地升级受管的 `mlx-lm` / `vLLM` 虚拟环境引擎时，统一使用 `inferyard engine prepare-venv`（自动创建 `venv/`、生成校验通过的 `installation.json`，并写入 `.inferyard-managed-engine.json` 供 Studio 自动受管）：
 
 ```bash
 # 新建受管 mlx-lm 引擎
@@ -95,10 +95,10 @@ inferyard engine prepare-polystrata \
 - `--engine-only --prebuilt-source <URL|PATH>`（可选 `--prebuilt-expected-sha256`）：仅安装/升级 PolyStrata 运行时源码、独立 `.venv` 依赖与预编译 `strata-poly` 二进制，不下载模型、不要求本机编译链；可直接运行兼容 GGUF 模型
 - `--family` / `--model`（如 `--family qwen36 --model UD-Q4_K_M`）、`--context`
 - `--backend auto|cuda|hip|metal`、`--model-source auto|modelscope|huggingface`、`--gguf-path`（复用本地 GGUF）
-- `--python /path/to/python3.12`（显式指定用于创建 PolyStrata 独立 `.venv` 的 Python 3.10–3.13 解释器，与 CLI 自身的 Python 3.15 解耦）
+- `--python /path/to/python3.12`（显式指定用于创建 PolyStrata 独立 `.venv` 的 Python 3.10–3.13 解释器，独立于 CLI 自身的 Python 3.15 环境）
 - `--proxy-origin http://127.0.0.1:7890`、`--resume`（断点续装）、`--progress-stream`（向 stderr 输出单行 JSON 进度事件）
 
-如需在已安装的 PolyStrata 引擎上独立获取 Strata Pack 模型（如 Qwen3.8 `Q2_0`，通过上游 `--output jsonl` 结构化输出并将 `strata-*.json` 统一落盘至共享 `--data-dir`）：
+如需在已安装的 PolyStrata 引擎上独立获取 PolyStrata 模型包（如 Qwen3.8 `Q2_0`，通过上游 `--output jsonl` 结构化输出并将 `strata-*.json` 统一落盘至共享 `--data-dir`）：
 
 ```bash
 inferyard model acquire-polystrata \
@@ -156,13 +156,13 @@ inferyard config create \
   --out bench-ops/candidates/zh-svg-pelican-1
 ```
 
-对于本地引擎（`polystrata`、`llama-cpp`、`mlx-lm`、`vllm`、`lmstudio`）及 `llama.cpp`（PrismML 分支），可通过 `--reasoning-mode {off,on}` 控制是否开启思考模式（开启时会自动上调默认输出 token 上限，PolyStrata 亦会保留模型配置中的思考预算参数）。
+对于各类本地引擎（`PolyStrata`、`llama.cpp`、`mlx-lm`、`vLLM`、`LM Studio` 及 `llama.cpp`（PrismML 分支）），可通过 `--reasoning-mode {off,on}` 控制是否开启思考模式（开启时会自动上调默认输出 token 上限，PolyStrata 亦会保留模型配置中的思考预算参数）。
 
-在 Studio 中，也可通过「模型库 → 引擎 → 注册本地引擎」直接探测、生成或导入已有 `installation.json` 完成登记。
+在 Studio 中，也可通过「模型库 → 引擎 → 添加本地引擎」直接探测、生成或导入已有 `installation.json` 完成关联。
 
 ### Windows x64：使用固定版本 `llama.cpp`（PrismML 分支）压缩包
 
-除上述本地 PolyStrata 自动安装方式外，如使用 `llama.cpp` PrismML 分支固定版本 `prism-b10743-adfffbe` 压缩包，可校验解包后创建测评配置（CUDA 12.4 需额外传入 `--runtime-archive`）：
+除上述本地 PolyStrata 自动安装方式外，如使用 `llama.cpp`（PrismML 分支）固定版本 `prism-b10743-adfffbe` 压缩包，可校验解包后创建测评配置（CUDA 12.4 需额外传入 `--runtime-archive`）：
 
 ```powershell
 # CPU
@@ -247,9 +247,9 @@ inferyard speed-results --batch bench-ops-ctx/results/ctx-64k-batch
 
 按「引擎 × 模型 × 上下文 × 启动参数变体」在单机无人值守批量测评，见 [matrix-run.md](matrix-run.md)。
 
-### 单独启动本地模型服务（无需测评任务）
+### 独立启动本地模型服务（无需测评任务）
 
-仅需拉起本地 OpenAI 兼容模型服务、不建测评任务时，使用 `inferyard serve prepare` 生成本机服务启动配置 `<out>/serve-plan.json`（不计算模型哈希、无需题集或设备检查，上下文长度可设为任意不超过模型上限的正整数）：
+仅需启动本地 OpenAI 兼容模型服务、不建测评任务时，使用 `inferyard serve prepare` 生成本机服务启动配置 `<out>/serve-plan.json`（不计算模型哈希、无需题集或设备检查，上下文长度可设为任意不超过模型上限的正整数）：
 
 ```bash
 # 引擎来源三选一：--installation <dir|installation.json> / --engine <path> / --runtime-receipt <path>
@@ -262,7 +262,7 @@ inferyard serve prepare \
   --json
 ```
 
-该命令会写入 `<out>/serve-plan.json` 并准备引擎所需的配套文件，不会自动拉起进程；保留输出目录，按配置中的 `working_directory`、`environment` 与 `argv` 另行启动服务。查询 `serve_plan` 格式定义：
+该命令会写入 `<out>/serve-plan.json` 并准备引擎所需的配套文件，不会自动启动进程；保留输出目录，按配置中的 `working_directory`、`environment` 与 `argv` 另行启动服务。查询 `serve_plan` 格式定义：
 
 ```bash
 inferyard --schema serve_plan
@@ -270,9 +270,9 @@ inferyard --schema serve_plan
 
 退出码约定：`0` 完成、`2` 输入或身份预检阻断、`3` 运行不完整、`4` IO 或工具错误、`130` 取消。
 
-## 5. 接入远端算力节点（`join` / `agent`）
+## 5. 接入远端机器（`join` / `agent`）
 
-如需将另一台 Windows、Linux 或 macOS 算力机接入本地 [InferYard Studio](../../studio/README.md) 进行远端保真测评与本地端口映射，可在 Studio 左栏点击「添加新机器」复制一行短命令，或在远端普通用户终端手动配对：
+如需将另一台 Windows、Linux 或 macOS 机器接入本地 [InferYard Studio](../../studio/README.md) 进行远端本机测评（避免网络往返干扰计时）与本地端口映射，可在 Studio 左栏点击「添加新机器」复制一行短命令，或在远端普通用户终端手动配对：
 
 ```bash
 # 使用一次性 6 位配对码与 Studio CA 公钥 SPKI SHA-256 指纹配对（支持重复 --hub 传入多候选地址）

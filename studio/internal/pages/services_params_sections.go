@@ -47,7 +47,7 @@ func (s *viewState) renderServiceEngineTuningSection(c *ui.Context) {
 						{Value: "4", Label: tr(c, "services.params.vllm_tp_4")},
 					})
 					selectField(c, tr(c, "services.params.kv_cache_label"), "", &st.vllmKVDtype, []components.NativeSelectOption[string]{
-						{Value: "", Label: "auto"},
+						{Value: "", Label: tr(c, "services.params.opt.engine_default")},
 						{Value: "fp8", Label: tr(c, "services.params.kv_fp8")},
 					})
 					selectField(c, tr(c, "services.params.parallel_label"), "", &st.vllmMaxSeqs, []components.NativeSelectOption[string]{

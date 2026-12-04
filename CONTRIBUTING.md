@@ -15,7 +15,7 @@ Every PR must check whether user-facing copy or documentation needs to be update
 
 - Follow the repository-wide bilingual terminology standard in [report/glossary.md](report/glossary.md) across Studio locales, CLI output, documentation, and benchmark reports. Do not invent competing synonyms or use colloquial hardware/LLM slang.
 - Never hardcode user-facing Chinese or English strings in `studio/` production Go files (`studio/*.go`, `studio/internal/{core,desktop,pages}/*.go`).
-- Add or update keys in the matching domain pair under `studio/internal/l10n/locales/<domain>/{en,zh-Hans}.json` (`common`, `settings`, `notifications`, `core`, `core_catalog`, `core_update`, `dashboard`, `speed`, `errors`, `errors_engines`, `downloads`, `models`, `preview`, `reports`).
+- Add or update keys in the matching domain pair under `studio/internal/l10n/locales/<domain>/{en,zh-Hans}.json` (`common`, `core`, `core_catalog`, `core_update`, `dashboard`, `device`, `downloads`, `engines`, `errors`, `errors_engines`, `models`, `nodes`, `notifications`, `preview`, `reports`, `services`, `services_recent`, `settings`, `share_card`, `speed`, `sweep`).
 - Follow Studio's copy conventions:
   - **Title Case** for short UI labels (buttons, nav items, tabs, card headings, table headers, badges); **Sentence case** for full sentences, descriptions, tooltips, errors, and notifications.
   - Keep copy concise and direct—do not add defensive disclaimers to the UI.
@@ -32,13 +32,13 @@ Check and update the corresponding docs whenever a PR changes user-visible behav
 | Studio pages, UI/navigation conventions, settings, i18n, themes, tray, updates, downloads, or `mise` Studio tasks | `studio/README.md`, `DESIGN.md` (when UI/navigation conventions change), and `README.md` / `README.zh-CN.md` if user-facing |
 | Studio native macOS UI E2E workflows or launch flags | `studio/tests/ui/README.md` |
 | CLI commands, flags, PyPI install/upgrade, `installation.json`, or bundle presets | `cli/README.md`, `cli/README.zh-CN.md`, and `cli/docs/installation.md` |
-| Exported schemas (`bundle`, `config_input`, `context_speed_result`, `engine_check`, `manifest`, `studio_report`) | Run `mise run schemas` (`export_schemas.py`) and check affected docs |
+| Exported schemas (`bundle`, `config_input`, `context_speed_result`, `engine_check`, `manifest`, `matrix_plan`, `matrix_summary`, `serve_plan`, `studio_report`) | Run `mise run schemas` (`export_schemas.py`) and check affected docs |
 | Analysis methods, scoring metrics, or resource telemetry definitions | `cli/docs/reference/methods-matrix.md`, `cli/docs/experiments/metrics.md`, `cli/docs/experiments/metrics-resources.md` |
 | Tooling, `mise.toml` tasks, or release process | `tools/README.md`, `cli/CONTRIBUTING.md`, `AGENTS.md` |
 
 ### 3. Pre-PR Verification Steps
 
-1. Run the fast PR gate (`mise run check:fast`, covering `lint`, `schemas`, `lint:studio`, and the incremental 500-line code file cap), plus targeted unit/preview tests (`mise run test:unit`, `mise run test:studio`, `mise run test:studio:preview`) when touching behavioral or i18n logic. Full CLI/Studio suites and cross-platform E2E run in [nightly.yml](.github/workflows/nightly.yml) and [release.yml](.github/workflows/release.yml).
+1. Run the fast PR gate (`mise run check:fast`, covering `lint`, `lint:copy`, `schemas`, `check:benchmarks`, `lint:studio`, and the incremental 500-line code file cap), plus targeted unit/preview tests (`mise run test:unit`, `mise run test:studio`, `mise run test:studio:preview`) when touching behavioral or i18n logic. Full CLI/Studio suites and cross-platform E2E run in [nightly.yml](.github/workflows/nightly.yml) and [release.yml](.github/workflows/release.yml).
 2. Verify that any updated Studio UI labels match the exact text in `en.json` (for English docs) and `zh-Hans.json` (for Chinese docs).
 3. Verify that all relative links and anchors in edited Markdown files resolve to existing files.
 4. Complete the **Copy (i18n) & Documentation Checklist** in the PR description before requesting review or merging.

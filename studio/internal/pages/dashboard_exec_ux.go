@@ -51,6 +51,8 @@ func localBackendLabel(family string) string {
 		return l10n.TR("dashboard.exec.backend_mlx_metal")
 	case "vllm":
 		return "vLLM"
+	case "ninfer":
+		return "NInfer"
 	case "lmstudio":
 		return "LM Studio"
 	default:

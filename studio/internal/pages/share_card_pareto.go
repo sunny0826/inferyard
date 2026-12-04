@@ -207,7 +207,7 @@ func drawParetoScatterChart(c *ui.Context, pal shareCardPalette, entries []share
 			}
 			subText := fmt.Sprintf("%.1f%% · %.1f tok/s", pt.score, pt.speed)
 			if pt.entry.PeakMemGiB != nil {
-				subText += fmt.Sprintf(" · %.1fG", *pt.entry.PeakMemGiB)
+				subText += fmt.Sprintf(" · %.1f GiB", *pt.entry.PeakMemGiB)
 			}
 			nameSpan := ui.Span{Text: pt.entry.Name, Size: 11.5, Weight: nameW, Color: nameCol}
 			subSpan := ui.Span{Text: subText, Size: 10, Weight: 500, Color: pal.faint, Features: "tnum"}

@@ -54,6 +54,8 @@ jobs:
             git cat-file -e "${base_sha}^{commit}" 2>/dev/null || git fetch --no-tags --depth=1 origin "$base_sha"
             python3 tools/check_file_length.py --base "$base_sha"
           fi
+      - name: Terminology and copy lint
+        run: python3 tools/check_terminology.py
       - uses: jdx/mise-action@v5.2.4
       - name: Cache Go modules and build cache
         uses: actions/cache@v6

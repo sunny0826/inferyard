@@ -257,7 +257,7 @@ func TestPreviewServiceParamsDrawerPresetsPortConflictAndLocalDir(t *testing.T) 
 	}
 
 	// Switch to MLX 14B (fits remaining memory) on occupied port 48857 -> verify engine_port_in_use error.
-	s.serviceParams.engine = "MLX-LM · 0.32.2"
+	s.serviceParams.engine = "mlx-lm · 0.32.2"
 	tt.Frame()
 	s.serviceParams.portText = "48857"
 	tt.Frame()

@@ -1,6 +1,6 @@
-"""Operator-started, local-only MLX-LM diagnostic server (standalone Python 3.12+).
+"""Operator-started, local-only mlx-lm diagnostic server (standalone Python 3.12+).
 
-Run this file in an independently prepared MLX-LM environment. It never downloads
+Run this file in an independently prepared mlx-lm environment. It never downloads
 models or imports inferyard. This is not the upstream mlx_lm.server frontend.
 """
 

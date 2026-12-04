@@ -124,50 +124,50 @@ final class PreviewUITests: XCTestCase {
 
     private func contextSpeedResultAndHistory() {
         prepareSpeed()
-        let context128 = app.radioButtons["128k"]
+        let context128 = app.radioButtons["128K"]
         expectExists(context128, timeout: 3)
         context128.click()
         keepScreenshot("Context speed setup")
-        click("开始专项测评")
+        click("开始长上下文速度")
         expectText("已完成 1 / 5 次测量")
         keepScreenshot("Context speed progress")
         click("查看结果", timeout: 15)
         expectText("有效 5/5 · 中位数")
         expectText("106294")
-        for column in ["模型 / 引擎", "上下文（tokens）", "输入长度（tokens）", "输入处理（s）", "预填充（tok/s）", "解码（tok/s）"] {
+        for column in ["模型 / 引擎", "上下文（token）", "输入长度（token）", "输入耗时（s）", "预填充（tok/s）", "解码（tok/s）"] {
             expectText(column)
         }
         XCTAssertFalse(text("各类任务表现").exists)
-        XCTAssertTrue(text("128k").exists)
+        XCTAssertTrue(text("128K").exists)
         XCTAssertFalse(text("131072").exists)
         keepScreenshot("Context speed result")
         expandFold("查看逐次测量")
-        let measurements = app.tables["专项逐次测量"]
+        let measurements = app.tables["长上下文速度逐次测量"]
         expectExists(measurements, timeout: 5)
         click("返回历史任务")
-        let row = app.tables["专项历史表"].tableRows.element(boundBy: 1)
+        let row = app.tables["长上下文速度历史表"].tableRows.element(boundBy: 1)
         expectExists(row, timeout: 5)
         row.click()
-        click("打开专项结果")
+        click("打开长上下文速度结果")
         expectText("有效 5/5 · 中位数")
         click("用此组合新开任务")
         expectText("先停止当前受管服务，再按所选上下文启动新任务。")
         click("停止当前服务")
         expectExists(app.buttons["确认停止当前服务"], timeout: 5)
         click("确认停止当前服务")
-        click("开始专项测评")
+        click("开始长上下文速度")
         expectText("已完成 1 / 5 次测量")
     }
 
     private func contextSpeedFailureMissingAndReadRetry() {
         prepareSpeed()
         app.checkBoxes["下次操作模拟失败"].click()
-        click("开始专项测评")
+        click("开始长上下文速度")
         expectText("engine_start_failed")
         expectText("已完成 0 / 5 次测量")
         click("用此组合新开任务")
-        app.checkBoxes["下次专项模拟缺测"].click()
-        click("开始专项测评")
+        app.checkBoxes["下次长上下文测速模拟缺测"].click()
+        click("开始长上下文速度")
         click("查看结果", timeout: 15)
         expectText("有效 4/5 · 未形成完整汇总")
         expectText("未形成完整汇总，原因见下方诊断详情。")
@@ -177,7 +177,7 @@ final class PreviewUITests: XCTestCase {
         revealInContent(diagnostics)
         diagnostics.click()
         expectText("第 5 次：缺少最终计时记录、部分速度指标缺测")
-        expectText("第 5 次缺测：输入处理：缺少最终计时记录；预填充：缺少最终计时记录；解码：缺少最终计时记录")
+        expectText("第 5 次缺测：输入耗时：缺少最终计时记录；预填充：缺少最终计时记录；解码：缺少最终计时记录")
         for code in ["final_timing_missing", "five_valid_samples_required"] {
             let rawCode = app.descendants(matching: .any).matching(
                 NSPredicate(format: "label CONTAINS %@ OR title CONTAINS %@", code, code)
@@ -186,11 +186,11 @@ final class PreviewUITests: XCTestCase {
         }
         keepScreenshot("Context speed missing timing diagnostics")
         click("返回历史任务")
-        let row = app.tables["专项历史表"].tableRows.element(boundBy: 2)
+        let row = app.tables["长上下文速度历史表"].tableRows.element(boundBy: 2)
         expectExists(row, timeout: 5)
         row.click()
         app.checkBoxes["下次操作模拟失败"].click()
-        click("打开专项结果")
+        click("打开长上下文速度结果")
         expectText("模拟结果读取失败，可重试。")
         keepScreenshot("Context speed read error")
         click("重新读取结果")
@@ -205,14 +205,14 @@ final class PreviewUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "操作失败（")).firstMatch.exists)
         keepScreenshot("First use with no local assets")
         click("前往模型库")
-        expectText("推荐组合")
+        expectText("推荐配置")
         selectTab("引擎")
         expectText("PolyStrata")
         XCTAssertFalse(text("Windows x64").exists)
         XCTAssertFalse(text("Linux x64").exists)
         keepScreenshot("Recommendations for this Mac")
         selectTab("推荐")
-        click("下载推荐组合")
+        click("下载推荐配置")
         click("测评")
         let engineTrigger = app.popUpButtons["引擎"].firstMatch
         wait("downloaded engine becomes selectable", timeout: 15) {
@@ -233,7 +233,7 @@ final class PreviewUITests: XCTestCase {
         click("开始测评")
         expectText("zh-core · 运行中")
         expectText("zh-svg-pelican · 排队中")
-        XCTAssertFalse(text("单次运行不支持断点续跑；请重新运行该配置。").exists)
+        XCTAssertFalse(text("单次运行不支持续测；请重新运行该配置。").exists)
         keepScreenshot("Active benchmark without recovery warning")
         let engine = app.buttons["引擎 · 运行中"]
         expectExists(engine, timeout: 10)

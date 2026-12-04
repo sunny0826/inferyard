@@ -10,7 +10,7 @@ import (
 func previewServiceParamsDrawerScene(s *viewState) {
 	s.selected = "services"
 	llamaEng := "llama.cpp · PrismML Metal"
-	mlxEng := "MLX-LM · 0.32.2"
+	mlxEng := "mlx-lm · 0.32.2"
 	vllmEng := "vLLM · 0.8.5"
 	polyEng := "PolyStrata · v0.2.20"
 

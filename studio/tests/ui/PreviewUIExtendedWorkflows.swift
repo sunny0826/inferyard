@@ -77,12 +77,12 @@ extension PreviewUITests {
         expectText("2 个运行实例")
         expectText("受管内存")
         expectText("8.5")
-        expectText("可用余量")
+        expectText("可用内存")
         expectText("25.7")
         expectExists(app.buttons["Preview-Model-Q4.gguf"], timeout: 5)
         expectExists(app.buttons["Preview-Small.gguf"], timeout: 5)
-        expectExists(app.buttons["复制接口地址 · 局域网 0.0.0.0:8080"], timeout: 5)
-        expectExists(app.buttons["复制接口地址 · 127.0.0.1:48858"], timeout: 5)
+        expectExists(app.buttons["复制服务地址 · 局域网 0.0.0.0:8080"], timeout: 5)
+        expectExists(app.buttons["复制服务地址 · 127.0.0.1:48858"], timeout: 5)
         let adoptedLabel = app.staticTexts.matching(
             NSPredicate(format: "label CONTAINS %@", "已接管后台进程")
         ).firstMatch
@@ -128,7 +128,7 @@ extension PreviewUITests {
         selectScene("通知 · 叠卡横幅与通知中心")
         expectText("报告已生成")
         XCTAssertFalse(text("结果已保存，可查看实时详情或生成报告。").exists)
-        click("通知（4 条未处理）")
+        click("通知（4 条未读）")
         expectText("结果已保存，可查看实时详情或生成报告。")
         keepScreenshot("Notification bell center with 4 items")
         let inboxScroll = app.popovers["通知列表"].scrollViews.firstMatch
@@ -139,9 +139,9 @@ extension PreviewUITests {
         wait("notification retry button is hittable", timeout: 5) { retryButton.isHittable }
         retryButton.click()
         expectTab("引擎")
-        click("通知（3 条未处理）")
+        click("通知（3 条未读）")
         click("全部已读")
-        expectText("暂无未处理通知。")
+        expectText("暂无未读通知。")
     }
 
     func lmStudioBindingFailureKeepsCompletedScope() {

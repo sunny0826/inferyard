@@ -57,7 +57,7 @@ func polystrataPrebuiltArtifact(platform string) (EngineArtifact, bool) {
 	}
 	return EngineArtifact{
 		Role:     "engine",
-		Label:    "strata-poly (" + PlatformLabel(platform) + ")",
+		Label:    "PolyStrata (" + PlatformLabel(platform) + ")",
 		Version:  polystrataPinnedTag,
 		Filename: spec.Filename,
 		URL:      spec.URL,

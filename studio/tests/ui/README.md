@@ -33,13 +33,13 @@ mise run test:studio-ui:polystrata
 
 ## Local real-machine Bonsai 2.5 27B UI E2E (not in CI)
 
-To drive a real production `InferYard Studio.app` window (without `--debug-ui`) end-to-end against an existing local PrismML `llama.cpp` (`>= b12232`) runtime and local Ternary Bonsai 2.5 27B (`PTQ1_0` / `PQ2_0`) GGUF weights without downloading assets or mutating `~/.inferyard`, run from the repository root on an unlocked macOS desktop:
+To drive a real production `InferYard Studio.app` window (without `--debug-ui`) end-to-end against an existing local `llama.cpp` (PrismML Fork) (`>= b12232`) runtime and local Ternary Bonsai 2.5 27B (`PTQ1_0` / `PQ2_0`) GGUF weights without downloading assets or mutating `~/.inferyard`, run from the repository root on an unlocked macOS desktop:
 
 ```sh
 mise run test:studio-ui:bonsai
 ```
 
-`tests/ui/run_bonsai.py` (`BonsaiRealUITests`) auto-discovers PrismML `llama-cpp` (`b12232+`) and local Bonsai 2.5 27B GGUF weights under `~/.inferyard` or Studio `settings.json` (override via `--engine` / `--model` or `INFERYARD_BONSAI_ENGINE` / `INFERYARD_BONSAI_MODEL`), stages them via APFS copy-on-write into an isolated temporary workspace and `HOME`, verifies **Library**, **Services** (standalone launch, live `/v1/chat/completions` probe, real multi-GiB memory reporting, clean stop), and **Benchmarks** (`zh-svg-pelican` -> `studio.json` **View Report**), and asserts that host asset directories and `~/.inferyard` remain untouched. `BonsaiRealUITests` skips automatically during `test:studio-ui` and `test:studio-ui:full`.
+`tests/ui/run_bonsai.py` (`BonsaiRealUITests`) auto-discovers `llama.cpp` (PrismML Fork) (`b12232+`) and local Bonsai 2.5 27B GGUF weights under `~/.inferyard` or Studio `settings.json` (override via `--engine` / `--model` or `INFERYARD_BONSAI_ENGINE` / `INFERYARD_BONSAI_MODEL`), stages them via APFS copy-on-write into an isolated temporary workspace and `HOME`, verifies **Library**, **Services** (standalone launch, live `/v1/chat/completions` probe, real multi-GiB memory reporting, clean stop), and **Benchmarks** (`zh-svg-pelican` -> `studio.json` **View Report**), and asserts that host asset directories and `~/.inferyard` remain untouched. `BonsaiRealUITests` skips automatically during `test:studio-ui` and `test:studio-ui:full`.
 
 ## Real-machine multi-engine one-click upgrade & run UI E2E
 
@@ -57,7 +57,7 @@ mise run test:studio-ui:engines:ci  # Lightweight CI tier: llama-cpp, mlx-lm, vl
 | `llama-cpp` | `prism-b10743-adfffbe` | Direct archive download + replaced binary cleanup | `SmolLM2-135M-Instruct-Q4_K_M.gguf` (~101 MiB) | **Services** (`/v1/chat/completions` HTTP 200) + **Benchmarks** fallback on no-Metal VMs (`zh-svg-pelican` -> `studio.json`) |
 | `mlx-lm` | `0.31.1` (managed venv) | In-place `uv pip install --upgrade` (`EngineUpdateActionVenv`) | `mlx-community/SmolLM2-135M-Instruct-8bit` (~141 MiB) | **Services** (`/v1/chat/completions` HTTP 200) + **Benchmarks** on Metal Macs (`zh-svg-pelican` -> `studio.json`) |
 | `vllm` | `0.31.0+cpu` + `vllm-metal 0.31.0` | Paired macOS arm64 GitHub Release wheels (`EngineUpdateActionVenv`) | `HuggingFaceTB/SmolLM2-135M-Instruct` (~260 MiB) | **Services** (`/v1/chat/completions` HTTP 200) |
-| `polystrata` | Local install downgraded to `v0.2.20-poly.4` | Managed 4-stage `prepare-polystrata` reusing CoW `polystrata-data` | Smallest existing local Strata Pack (`strata-*.json`) | **Services** (`/v1/chat/completions` HTTP 200) |
+| `polystrata` | Local install downgraded to `v0.2.20-poly.4` | Managed 4-stage `prepare-polystrata` reusing CoW `polystrata-data` | Smallest existing local PolyStrata Pack (`strata-*.json`) | **Services** (`/v1/chat/completions` HTTP 200) |
 
 Non-managed catalog entries (`LM Studio` external desktop app) are verified in the **Library -> Engines** catalog view. `test:studio-ui:engines:ci` runs daily in [nightly.yml](../../../.github/workflows/nightly.yml) on `macos-15`, while full `test:studio-ui:engines` (`polystrata` included) stays local-only due to unified memory requirements. `EnginesRealUITests` skips automatically during `test:studio-ui` and `test:studio-ui:full`.
 

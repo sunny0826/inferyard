@@ -264,7 +264,7 @@ func speedContext(tokens int) string {
 	if tokens <= 0 {
 		return "—"
 	}
-	return fmt.Sprintf("%gk", float64(tokens)/1024)
+	return fmt.Sprintf("%gK", float64(tokens)/1024)
 }
 
 func speedNumber(v *float64) string {

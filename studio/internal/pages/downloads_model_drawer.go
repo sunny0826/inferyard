@@ -349,7 +349,7 @@ func modelCatalogEngineLabel(entry core.CatalogEntry) string {
 	case "llama-cpp":
 		lower := strings.ToLower(entry.URL)
 		if strings.Contains(lower, "ptq1_0") || strings.Contains(lower, "pq2_0") {
-			return "llama.cpp (PrismML)"
+			return l10n.TR("downloads.engine.label.llama_prismml")
 		}
 		return "llama.cpp / LM Studio"
 	default:

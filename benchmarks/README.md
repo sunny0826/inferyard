@@ -1,29 +1,29 @@
-# InferYard Benchmarks
+# InferYard Task Sets (`benchmarks/`)
 
-This directory is the single source of truth for all benchmark bundles shipped with InferYard.
-The CLI (`cli/`) and Studio (`studio/`) load bundle metadata and execution hints dynamically
-from this catalog rather than hardcoding bundle IDs in source code.
+This directory is the single source of truth for all benchmark task sets shipped with InferYard (CLI commands and JSON Schema fields retain `bundle`).
+The CLI (`cli/`) and Studio (`studio/`) load task set metadata and execution hints dynamically
+from this catalog rather than hardcoding IDs in source code.
 
 ## Layout
 
-- `catalog.json`: Declares built-in bundle names, file paths, default `init` selection,
+- `catalog.json`: Declares built-in task set names, file paths, default `init` selection,
   display metadata, and default `execution_hints`.
-- `bundles/*.json`: Individual benchmark bundle documents conforming to
+- `bundles/*.json`: Individual task set documents conforming to
   `cli/schemas/bundle.schema.json`.
 
-## Testing a New Bundle Locally
+## Testing a New Task Set Locally
 
-Before adding a bundle to `benchmarks/bundles/`, you can validate and test any standalone JSON file:
+Before adding a task set to `benchmarks/bundles/`, you can validate and test any standalone JSON file:
 
 ```bash
-inferyard bundles verify /path/to/my-bundle.json
-inferyard init --out ./ws-test --bundle /path/to/my-bundle.json
+inferyard bundles verify /path/to/my-task-set.json
+inferyard init --out ./ws-test --bundle /path/to/my-task-set.json
 ```
 
-Standalone bundles can also declare optional `metadata` and `execution_hints` fields directly
-inside the bundle JSON.
+Standalone task sets can also declare optional `metadata` and `execution_hints` fields directly
+inside the JSON document.
 
-## Adding or Updating a Built-in Bundle
+## Adding or Updating a Built-in Task Set
 
 1. Add or edit `benchmarks/bundles/<name>.json`.
 2. Register (or update) its entry in `benchmarks/catalog.json`.

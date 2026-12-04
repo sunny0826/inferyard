@@ -94,8 +94,8 @@ func TestRecentServicesMetadataSiblingPresetAndMissingPrune(t *testing.T) {
 	// Sibling named preset remains visible with tuning chips, relative time, and switch_restart action.
 	for _, want := range []string{
 		"LongCtx-Q8",
-		"KV q8_0",
-		"FA",
+		l10n.TRf("services.recent.chip.kv", "value", "q8_0"),
+		l10n.TR("services.recent.chip.flash_attn"),
 		l10n.TR("services.recent.sibling_running"),
 		l10n.TR("services.recent.badge.model_missing"),
 		l10n.TRf("services.recent.action.prune_unavailable", "count", 1),

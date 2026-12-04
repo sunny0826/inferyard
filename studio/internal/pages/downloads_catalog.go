@@ -17,5 +17,5 @@ func catalogHumanSize(bytes int64) string {
 	case bytes >= 1024:
 		return fmt.Sprintf("%.1f KiB", float64(bytes)/1024)
 	}
-	return fmt.Sprintf("%d bytes", bytes)
+	return fmt.Sprintf("%d B", bytes)
 }
