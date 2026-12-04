@@ -28,6 +28,8 @@ jobs:
       tag: ${{ steps.version.outputs.tag }}
       allow_release: ${{ steps.version.outputs.allow_release }}
       is_tag_push: ${{ steps.version.outputs.is_tag_push }}
+      darwin_runner_json: ${{ steps.darwin_runner.outputs.runner_json }}
+      darwin_is_self_hosted: ${{ steps.darwin_runner.outputs.is_self_hosted }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -82,6 +84,58 @@ jobs:
               out.write(f"tag={expected_tag}\n")
               out.write(f"allow_release={str(allow_release).lower()}\n")
               out.write(f"is_tag_push={str(is_tag_push).lower()}\n")
+          '
+      - name: Select macOS Studio runner
+        id: darwin_runner
+        shell: bash
+        env:
+          RUNNER_STATUS_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
+          MACOS_SELF_HOSTED_RUNNER: ${{ vars.MACOS_SELF_HOSTED_RUNNER }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          python3 -c '
+          import json, os, urllib.request
+          from pathlib import Path
+
+          use_self_hosted = False
+          reason = "default macos-15"
+          token = os.environ.get("RUNNER_STATUS_TOKEN", "").strip()
+          if token:
+              repo = os.environ["REPOSITORY"]
+              url = f"https://api.github.com/repos/{repo}/actions/runners"
+              req = urllib.request.Request(
+                  url,
+                  headers={
+                      "Authorization": f"Bearer {token}",
+                      "Accept": "application/vnd.github+json",
+                      "X-GitHub-Api-Version": "2022-11-28",
+                      "User-Agent": "inferyard-release-workflow",
+                  },
+              )
+              try:
+                  with urllib.request.urlopen(req, timeout=10) as resp:
+                      payload = json.loads(resp.read().decode("utf-8"))
+                  runners = payload.get("runners") or []
+                  online = any(
+                      r.get("name") == "macOS-64G" and r.get("status") == "online"
+                      for r in runners
+                  )
+                  if online:
+                      use_self_hosted = True
+                      reason = "macOS-64G is online (API check)"
+                  else:
+                      reason = "macOS-64G is offline (API check); falling back to macos-15"
+              except Exception as exc:
+                  reason = f"runner API check failed ({exc}); falling back to macos-15"
+          elif os.environ.get("MACOS_SELF_HOSTED_RUNNER", "").strip().lower() == "true":
+              use_self_hosted = True
+              reason = "vars.MACOS_SELF_HOSTED_RUNNER=true"
+
+          runner_json = json.dumps(["self-hosted", "macOS", "ARM64"] if use_self_hosted else "macos-15")
+          print(f"Selected darwin-arm64 runner: {runner_json} ({reason})")
+          with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as out:
+              out.write(f"runner_json={runner_json}\n")
+              out.write(f"is_self_hosted={str(use_self_hosted).lower()}\n")
           '
 
   cli:
@@ -159,7 +213,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: [self-hosted, macOS, ARM64]
+          - os: ${{ fromJSON(needs.metadata.outputs.darwin_runner_json) }}
             target: darwin-arm64
           - os: windows-2025
             target: windows-amd64
@@ -171,7 +225,7 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@v5.2.4
       - name: Cache Go modules and build cache
-        if: matrix.target != 'darwin-arm64'
+        if: ${{ !(matrix.target == 'darwin-arm64' && needs.metadata.outputs.darwin_is_self_hosted == 'true') }}
         uses: actions/cache@v6
         with:
           path: |

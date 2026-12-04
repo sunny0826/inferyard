@@ -15,16 +15,17 @@ description: "Run InferYard's fast PR-compliant release workflow (`mise run rele
 
 ## 标准执行步骤（直接执行发版）
 
-### 1. 启动 `64G` 本地 macOS Runner（按需启停）
+### 1. 启动 `64G` 本地 macOS Runner（按需启停，离线自动回退 `macos-15`）
 
-`.github/workflows/release.yml` 的 `Studio (darwin-arm64)` job 运行在 `64G` 的本地 self-hosted runner（`macOS-64G`，labels: `self-hosted, macOS, ARM64`），以避开 GitHub 托管 macOS runner 的资源瓶颈。
+`.github/workflows/release.yml` 的 `Studio (darwin-arm64)` job 优先使用 `64G` 的本地 self-hosted runner（`macOS-64G`，labels: `self-hosted, macOS, ARM64`），若 `macOS-64G` 未在线则自动回退到默认 `macos-15`。
 
 - **发版前启动**（`--dry-run` / `--prepare-only` 无需启动）：
   - 在 `64G` 机器上（若当前即 `64G` 则直接后台执行；若在其他机器则通过 Lody 在 `64G` 执行）进入 `/Users/xd/actions-runner` 执行 `./run.sh`（不要使用 `svc.sh install` 装为常驻服务）；
   - 启动前先检查是否已有 `/Users/xd/actions-runner/bin/Runner.Listener` 运行，避免重复启动；
-  - 用 `gh api repos/sunny0826/inferyard/actions/runners -q '.runners[] | select(.name=="macOS-64G") | .status'` 确认其状态变为 `online` 后再继续。
+  - 用 `gh api repos/sunny0826/inferyard/actions/runners -q '.runners[] | select(.name=="macOS-64G") | .status'` 确认其状态变为 `online` 后，执行 `gh variable set MACOS_SELF_HOSTED_RUNNER --body true` 启用本地 runner 路由（若仓库已配置只读 `RUNNER_STATUS_TOKEN` secret，`release.yml` 会优先实时探测 `macOS-64G` 在线状态）；
+  - 若 `64G` 离线或无法启动 `run.sh`，确保 `MACOS_SELF_HOSTED_RUNNER` 未设为 `true`（或删除该变量），直接继续执行发版即可自动走默认 `macos-15`。
 - **发布结束后必须关闭**：
-  - 无论 `release.yml` 成功、用户取消还是失败不再重跑，收尾时必须优雅停止本次启动的 `run.sh` / `Runner.Listener`（发送 `SIGINT` 或 `SIGTERM` 并等待退出，勿留后台常驻进程），并复核 `macOS-64G` 回到 `offline`。
+  - 无论 `release.yml` 成功、用户取消还是失败不再重跑，收尾时必须删除 `MACOS_SELF_HOSTED_RUNNER` 变量（`gh variable delete MACOS_SELF_HOSTED_RUNNER`）并优雅停止本次启动的 `run.sh` / `Runner.Listener`（发送 `SIGINT` 或 `SIGTERM` 并等待退出，勿留后台常驻进程），最后复核 `macOS-64G` 回到 `offline`。
 
 ### 2. 确定目标版本并直接执行
 
