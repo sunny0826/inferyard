@@ -158,7 +158,12 @@ final class BonsaiRealUITests: XCTestCase {
         if modelMenu.exists {
             XCTAssertFalse(modelMenu.isEnabled, "Model dropdown must stay disabled until an engine is selected")
         }
-        chooseMenuPrefixOption(menuLabel: "引擎", prefix: enginePrefix, expectBackendBadge: "GPU · Metal", timeout: 20)
+        chooseMenuPrefixOption(
+            menuLabel: "引擎",
+            prefix: enginePrefix,
+            expectBackendBadge: expectedStagedBonsaiBackendBadge(),
+            timeout: 20
+        )
         chooseMenuOption(menuLabel: "测评模型", exactItem: modelOption, timeout: 15)
 
         let zhCore = app.checkBoxes["zh-core"].firstMatch
@@ -274,6 +279,30 @@ final class BonsaiRealUITests: XCTestCase {
         }
     }
 
+    private func expectedStagedBonsaiBackendBadge() -> String {
+        let home = ProcessInfo.processInfo.environment["INFERYARD_BONSAI_UI_HOME"] ?? ""
+        let enginesRoot = URL(fileURLWithPath: home)
+            .deletingLastPathComponent()
+            .appendingPathComponent("workspace/engines", isDirectory: true)
+        let fm = FileManager.default
+        var foundHasMetal: Bool?
+        if let enumerator = fm.enumerator(at: enginesRoot, includingPropertiesForKeys: nil) {
+            for case let fileURL as URL in enumerator where fileURL.lastPathComponent == "llama-server" {
+                let resolved = fileURL.resolvingSymlinksInPath()
+                var isDir: ObjCBool = false
+                guard fm.fileExists(atPath: resolved.path, isDirectory: &isDir), !isDir.boolValue else {
+                    continue
+                }
+                let metalDylib = resolved.deletingLastPathComponent()
+                    .appendingPathComponent("libggml-metal.dylib")
+                foundHasMetal = fm.fileExists(atPath: metalDylib.path)
+                break
+            }
+        }
+        XCTAssertNotNil(foundHasMetal, "Staged Bonsai llama-server binary must exist under \(enginesRoot.path)")
+        return (foundHasMetal == true) ? "GPU · Metal" : "CPU"
+    }
+
     private func chooseMenuPrefixOption(
         menuLabel: String,
         prefix: String,
@@ -286,26 +315,23 @@ final class BonsaiRealUITests: XCTestCase {
             prefix, bracketPrefix, prefix, bracketPrefix
         )
         let picked = selectPopUpMatchingOption(menuLabel: menuLabel, predicate: pred, timeout: timeout)
-        let expectedValue: String
-        if picked.matchedRow {
-            expectedValue = picked.label
-            if let badge = expectBackendBadge {
-                XCTAssertTrue(
-                    expectedValue.hasPrefix("[\(badge)] \(prefix)"),
-                    "Expected [\(badge)] \(prefix)... in \(menuLabel), got \(expectedValue)"
-                )
-            } else {
-                XCTAssertTrue(
-                    expectedValue.hasPrefix(prefix),
-                    "Expected \(prefix)... in \(menuLabel), got \(expectedValue)"
-                )
-            }
+        let strippedDisplay: String
+        if picked.matchedRow, picked.label.hasPrefix("["), let closeRange = picked.label.range(of: "] ") {
+            strippedDisplay = String(picked.label[closeRange.upperBound...])
         } else {
-            XCTAssertTrue(
-                picked.label.hasPrefix(prefix),
-                "Expected \(prefix)... display text in \(menuLabel), got \(picked.label)"
+            strippedDisplay = picked.label
+        }
+        XCTAssertTrue(
+            strippedDisplay.hasPrefix(prefix),
+            "Expected \(prefix)... display text in \(menuLabel), got \(strippedDisplay)"
+        )
+        let expectedValue = expectBackendBadge.map { "[\($0)] \(strippedDisplay)" } ?? strippedDisplay
+        if picked.matchedRow {
+            XCTAssertEqual(
+                picked.label,
+                expectedValue,
+                "Expected popup row label \(expectedValue) in \(menuLabel), got \(picked.label)"
             )
-            expectedValue = expectBackendBadge.map { "[\($0)] \(picked.label)" } ?? picked.label
         }
         let menu = app.popUpButtons[menuLabel].firstMatch
         wait("Menu \(menuLabel) reflects \(expectedValue)", timeout: 5) {
