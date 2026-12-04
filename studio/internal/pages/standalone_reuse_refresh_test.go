@@ -2,6 +2,7 @@ package pages
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"inferyard/studio/internal/core"
@@ -77,6 +78,140 @@ func TestReusableStandaloneServiceSupportsBinaryLlamaServer(t *testing.T) {
 	}
 	if s.guardStandaloneForBenchmark(func() {}) || !s.standalone.benchmarkConfirm {
 		t.Fatal("expected guardStandaloneForBenchmark to open confirmation when handoff is required")
+	}
+}
+
+func TestReusableStandaloneServiceRequires32KForThinkingPelican(t *testing.T) {
+	ctx128k := int64(131072)
+	ctx8k := int64(8192)
+	bigModel := core.ModelAsset{Name: "Qwen4-35B.gguf", Path: "/models/Qwen4-35B.gguf", Format: "gguf", Available: true, ContextLength: &ctx128k}
+	smallModel := core.ModelAsset{Name: "SmolLM-8K.gguf", Path: "/models/SmolLM-8K.gguf", Format: "gguf", Available: true, ContextLength: &ctx8k}
+	localEng := core.EngineAsset{Name: "llama-cpp", Family: "llama-cpp", Kind: "local_installation", Path: "/ws/engines/llama-cpp/installation.json"}
+
+	s := readyState("benchmarks")
+	s.serveSupported = true
+	s.model = bigModel.Name
+	s.engine = localEng.Name
+	s.reasoningMode = core.ReasoningModeOn
+	s.progress = &inferyard.WorkspaceProgress{
+		Bundles: []inferyard.BundleProgress{{Bundle: inferyard.DefaultBundlePelican}},
+	}
+	s.selectedBundles = map[string]bool{inferyard.DefaultBundlePelican: true}
+	s.registry = core.Registry{
+		Models:  []core.ModelAsset{bigModel, smallModel},
+		Engines: []core.EngineAsset{localEng},
+	}
+	s.checks = core.EngineCheckOverview{
+		Supported: true,
+		Engines: map[string]core.EngineEligibility{
+			localEng.Name: {State: core.EngineCheckEligible, Family: "llama-cpp"},
+		},
+	}
+
+	// 8K standalone service must NOT be reused for thinking-on zh-svg-pelican on a 128K model.
+	s.managedServices = []core.EngineState{{
+		ServiceID:   core.ServiceIDFor(bigModel.Name, localEng.Name),
+		State:       "running",
+		Origin:      core.EngineOriginStandalone,
+		Family:      "llama-cpp",
+		EngineName:  localEng.Name,
+		ModelName:   bigModel.Name,
+		Model:       bigModel.Path,
+		Pid:         6150,
+		Port:        48861,
+		ContextSize: 8192,
+	}}
+	if _, ok := s.reusableStandaloneService(bigModel.Name, localEng.Name); ok {
+		t.Fatal("expected 8K standalone service to require handoff for thinking-on zh-svg-pelican")
+	}
+	if got := localSummaryContextSize(s); got != 32768 {
+		t.Fatalf("expected thinking-on pelican summary context 32768, got %d", got)
+	}
+
+	// 32K standalone service IS reused directly.
+	s.managedServices[0].ContextSize = 32768
+	if _, ok := s.reusableStandaloneService(bigModel.Name, localEng.Name); !ok {
+		t.Fatal("expected 32K standalone service to be reused for thinking-on zh-svg-pelican")
+	}
+
+	// Small 8K-context model clamps target back to 8K so 8K service IS reusable.
+	s.model = smallModel.Name
+	s.managedServices[0].ModelName = smallModel.Name
+	s.managedServices[0].Model = smallModel.Path
+	s.managedServices[0].ContextSize = 8192
+	if _, ok := s.reusableStandaloneService(smallModel.Name, localEng.Name); !ok {
+		t.Fatal("expected 8K standalone service to be reused for 8K-context model")
+	}
+	if got := localSummaryContextSize(s); got != 8192 {
+		t.Fatalf("expected 8K-context model summary context 8192, got %d", got)
+	}
+
+	// Turning thinking OFF returns summary context to 8192 on the 128K model.
+	s.model = bigModel.Name
+	s.reasoningMode = core.ReasoningModeOff
+	s.managedServices = nil
+	if got := localSummaryContextSize(s); got != 8192 {
+		t.Fatalf("expected thinking-off summary context 8192, got %d", got)
+	}
+
+	// Managed (non-local_installation) llama-cpp also reports 32768 for thinking-on pelican in launchSummaryLine.
+	managedEng := core.EngineAsset{Name: "llama-cpp · b12977", Family: "llama-cpp", Kind: "", Path: "/ws/engines/llama-cpp-b12977/llama-server"}
+	s.registry.Engines = append(s.registry.Engines, managedEng)
+	s.checks.Engines[managedEng.Name] = core.EngineEligibility{State: core.EngineCheckEligible, Family: "llama-cpp", Mode: "metal"}
+	s.engine = managedEng.Name
+	s.reasoningMode = core.ReasoningModeOn
+	if got := launchSummaryLine(s); !strings.Contains(strings.ReplaceAll(got, ",", ""), "32768") {
+		t.Fatalf("expected managed llama-cpp launch summary to include 32768, got %q", got)
+	}
+	s.reasoningMode = core.ReasoningModeOff
+	if got := launchSummaryLine(s); !strings.Contains(strings.ReplaceAll(got, ",", ""), "8192") {
+		t.Fatalf("expected managed llama-cpp thinking-off launch summary to include 8192, got %q", got)
+	}
+
+	// PolyStrata strata_pack stores launch --max-context (e.g. 8192) in ContextLength, which must NOT
+	// clamp thinking-on pelican down to 8K; and default ContextSize=0 (4K) must not be reused for pelican.
+	polyEng := core.EngineAsset{Name: "PolyStrata · v0.2", Family: "polystrata", Kind: "local_installation", Path: "/ws/engines/polystrata/installation.json"}
+	strataPack := core.ModelAsset{Name: "Qwen4 Pack", Path: "/packs/strata-qwen4.json", Format: "strata_pack", Available: true, ContextLength: &ctx8k}
+	s.registry.Engines = append(s.registry.Engines, polyEng)
+	s.registry.Models = append(s.registry.Models, strataPack)
+	s.checks.Engines[polyEng.Name] = core.EngineEligibility{State: core.EngineCheckEligible, Family: "polystrata"}
+	s.engine = polyEng.Name
+	s.model = strataPack.Name
+	s.reasoningMode = core.ReasoningModeOn
+	s.managedServices = []core.EngineState{{
+		ServiceID:   core.ServiceIDFor(strataPack.Name, polyEng.Name),
+		State:       "running",
+		Origin:      core.EngineOriginStandalone,
+		Family:      "polystrata",
+		EngineName:  polyEng.Name,
+		ModelName:   strataPack.Name,
+		Model:       strataPack.Path,
+		Pid:         6151,
+		Port:        48862,
+		ContextSize: 8192,
+	}}
+	if _, ok := s.reusableStandaloneService(strataPack.Name, polyEng.Name); ok {
+		t.Fatal("expected 8K PolyStrata service to require handoff for thinking-on zh-svg-pelican even when strata_pack ContextLength=8192")
+	}
+	s.reasoningMode = core.ReasoningModeOff
+	s.managedServices[0].ContextSize = 0
+	if _, ok := s.reusableStandaloneService(strataPack.Name, polyEng.Name); ok {
+		t.Fatal("expected default 4K (ContextSize=0) PolyStrata service not to be reused for thinking-off zh-svg-pelican")
+	}
+	s.managedServices[0].ContextSize = 8192
+	if _, ok := s.reusableStandaloneService(strataPack.Name, polyEng.Name); !ok {
+		t.Fatal("expected 8K PolyStrata service to be reused for thinking-off zh-svg-pelican")
+	}
+
+	// LM Studio launch summary must not fabricate a context size controlled by external LM Studio.
+	lmsEng := core.EngineAsset{Name: "LM Studio", Family: "lmstudio", Kind: "local_installation", Path: "/ws/engines/lmstudio/installation.json"}
+	s.registry.Engines = append(s.registry.Engines, lmsEng)
+	s.checks.Engines[lmsEng.Name] = core.EngineEligibility{State: core.EngineCheckEligible, Family: "lmstudio"}
+	s.engine = lmsEng.Name
+	s.model = bigModel.Name
+	s.reasoningMode = core.ReasoningModeOn
+	if got := launchSummaryLine(s); strings.Contains(strings.ReplaceAll(got, ",", ""), "32768") || strings.Contains(strings.ReplaceAll(got, ",", ""), "8192") {
+		t.Fatalf("expected LM Studio launch summary to omit fabricated context, got %q", got)
 	}
 }
 

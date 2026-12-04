@@ -91,11 +91,11 @@ def resolve_max_tokens(bundle: dict, context_size: int, reasoning_mode: str = "o
     hints = effective_execution_hints(bundle)
     has_svg = any(case.get("category") == "svg" for case in bundle.get("cases", ()))
     if reasoning_mode == "on":
-        default_tokens = hints.get("reasoning_max_tokens") or (8192 if has_svg else 4096)
+        default_tokens = hints.get("reasoning_max_tokens") or (32768 if has_svg else 4096)
     else:
-        default_tokens = hints.get("default_max_tokens") or (4096 if has_svg else 512)
+        default_tokens = hints.get("default_max_tokens") or (8192 if has_svg else 512)
     headroom = min(256, context_size // 2)
-    return min(default_tokens, max(1, context_size - headroom), 8192)
+    return min(default_tokens, max(1, context_size - headroom), 32768)
 
 
 def _direct_model_selection(model_path: Path, results: Path, system: str) -> dict:
@@ -199,6 +199,23 @@ def create(request):
         raise PreparationError("invalid_input")
     if request.benchmark_profile == "context-speed" and reasoning_mode == "on":
         raise PreparationError("invalid_input")
+    if request.benchmark_profile != "context-speed":
+        from inferyard.config.local_engines.candidate_batch import (
+            MAX_GENERATION_TOKENS,
+            bundle_target_max_tokens,
+        )
+
+        target_tokens = min(bundle_target_max_tokens(bundle, reasoning_mode), MAX_GENERATION_TOKENS)
+        if target_tokens > selected["context_size"]:
+            arch = metadata.get("general.architecture")
+            raw_ctx = metadata.get(f"{arch}.context_length") if isinstance(arch, str) else None
+            model_ctx = raw_ctx if type(raw_ctx) is int and raw_ctx > 0 else None
+            raised = (
+                max(selected["context_size"], min(target_tokens, model_ctx))
+                if model_ctx is not None
+                else target_tokens
+            )
+            selected = {**selected, "context_size": raised}
     max_tokens = resolve_max_tokens(bundle, selected["context_size"], reasoning_mode=reasoning_mode)
     resolved_bundle_path = (
         (out / f"{bundle['bundle_id']}.json") if bundle_raw is not None else bundle_file.resolve()

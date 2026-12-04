@@ -21,7 +21,7 @@ from importlib.metadata import version
 from pathlib import Path
 
 PROTOCOL = "mlx-lm.v1"
-MAX_TOKENS = 8192
+MAX_TOKENS = 32768
 MAX_BODY_BYTES = 131072
 MAX_OUTPUT_BYTES = 4 * 1024**2
 QUEUE_CAPACITY = 4

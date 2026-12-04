@@ -1650,7 +1650,7 @@
             "max_tokens": {
               "type": "integer",
               "minimum": 1,
-              "maximum": 8192
+              "maximum": 32768
             },
             "reasoning_mode": {
               "type": "string",

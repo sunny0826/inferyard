@@ -10,8 +10,9 @@ _THINK_TOKEN = re.compile(
 )
 _FENCE = re.compile(
     r"^[ \t]*```svg[ \t]*\r?\n(.*?)^[ \t]*```[ \t]*\r?$",
-    re.M | re.S,
+    re.M | re.S | re.I,
 )
+_COMMENT_DASH_RUN = re.compile(r"-{2,}")
 _DOC_START = re.compile(r"^[ \t]*<[?!A-Za-z]", re.M)
 _SVG_OPEN = re.compile(r"<svg(?=[\s>/])")
 _SVG_CLOSE = re.compile(r"</svg\s*>")
@@ -233,6 +234,59 @@ class _NoDTD(ElementTree.TreeBuilder):
         raise ValueError("DTD is prohibited")
 
 
+def _sanitize_xml_comments(svg: str) -> str:
+    """Normalize XML-illegal `--` runs and trailing `-` inside comments outside CDATA and tags."""
+    if "<!--" not in svg:
+        return svg
+    out: list[str] = []
+    pos = 0
+    length = len(svg)
+    changed = False
+    while pos < length:
+        if svg.startswith("<![CDATA[", pos):
+            close = svg.find("]]>", pos + 9)
+            if close < 0:
+                out.append(svg[pos:])
+                break
+            out.append(svg[pos : close + 3])
+            pos = close + 3
+        elif svg.startswith("<!--", pos):
+            close = svg.find("-->", pos + 4)
+            if close < 0:
+                out.append(svg[pos:])
+                break
+            body = svg[pos + 4 : close]
+            sanitized = _COMMENT_DASH_RUN.sub("-", body)
+            if sanitized.endswith("-"):
+                sanitized += " "
+            if sanitized != body:
+                changed = True
+            out.append("<!--" + sanitized + "-->")
+            pos = close + 3
+        elif svg.startswith("<?", pos):
+            close = svg.find("?>", pos + 2)
+            if close < 0:
+                out.append(svg[pos:])
+                break
+            out.append(svg[pos : close + 2])
+            pos = close + 2
+        elif svg[pos] == "<" and pos + 1 < length and svg[pos + 1] not in ("!", "?"):
+            end = _find_tag_end(svg, pos + 1)
+            if end < 0:
+                out.append(svg[pos:])
+                break
+            out.append(svg[pos : end + 1])
+            pos = end + 1
+        else:
+            next_lt = svg.find("<", pos + 1)
+            if next_lt < 0:
+                out.append(svg[pos:])
+                break
+            out.append(svg[pos:next_lt])
+            pos = next_lt
+    return "".join(out) if changed else svg
+
+
 def _validate_svg_xml(raw_bytes: bytes, text: str) -> None:
     if _FORBIDDEN_DECLARATION.search(text):
         raise ValueError("DTD/ENTITY is prohibited")
@@ -242,16 +296,22 @@ def _validate_svg_xml(raw_bytes: bytes, text: str) -> None:
 
 
 def inspect_svg_content(content: str | None) -> dict[str, str | int | None]:
-    """Extract and validate an SVG document without rewriting original markup."""
+    """Extract and validate an SVG document, normalizing non-XML dashes in comments."""
     candidate = extract_svg(content)
     if candidate is None:
         return {"status": "not_found", "svg": None, "bytes": 0}
-    raw_bytes = candidate.encode("utf-8")
+    raw_size = len(candidate.encode("utf-8"))
+    if raw_size > MAX_SVG_BYTES:
+        return {"status": "too_large", "svg": None, "bytes": raw_size}
+    if _FORBIDDEN_DECLARATION.search(candidate):
+        return {"status": "malformed", "svg": None, "bytes": raw_size}
+    normalized = _sanitize_xml_comments(candidate)
+    raw_bytes = normalized.encode("utf-8")
     size = len(raw_bytes)
     if size > MAX_SVG_BYTES:
         return {"status": "too_large", "svg": None, "bytes": size}
     try:
-        _validate_svg_xml(raw_bytes, candidate)
+        _validate_svg_xml(raw_bytes, normalized)
     except (ElementTree.ParseError, ValueError, LookupError):
         return {"status": "malformed", "svg": None, "bytes": size}
-    return {"status": "ok", "svg": candidate, "bytes": size}
+    return {"status": "ok", "svg": normalized, "bytes": size}

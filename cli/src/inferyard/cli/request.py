@@ -121,8 +121,8 @@ def build_request(
             timeout = values.get("timeout_seconds")
             if context is not None and not 1 <= context <= 524288:
                 raise ArgumentError("--context-size must be in 1..524288")
-            if tokens is not None and not 1 <= tokens <= 8192:
-                raise ArgumentError("--max-tokens must be in 1..8192")
+            if tokens is not None and not 1 <= tokens <= 32768:
+                raise ArgumentError("--max-tokens must be in 1..32768")
             if timeout is not None and (not math.isfinite(timeout) or timeout <= 0):
                 raise ArgumentError("--timeout-seconds must be positive and finite")
             if values.get("server_pid") is not None and values["server_pid"] <= 0:

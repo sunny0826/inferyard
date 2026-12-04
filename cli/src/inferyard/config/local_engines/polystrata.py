@@ -14,6 +14,7 @@ from inferyard.platforms.local_engines.detect_polystrata import (
 from inferyard.provisioning.preparation_io import PreparationError, read_json
 
 from .polystrata_assets import discover_polystrata_lib_dirs, discover_polystrata_tokenizer_dir
+from .candidate_batch import raise_context_for_target
 from .polystrata_rebind import rebind_or_keep_polystrata_config
 
 _LEGACY_MODEL_PATH_KEYS = (
@@ -242,6 +243,7 @@ def _resolve_existing_json(
     default_asset_dir: Path | None = None,
     include_vision: bool = True,
     managed_log_path: Path | None = None,
+    min_context: int | None = None,
 ) -> tuple[Path, Path, dict | None, int, Path | None, str, Path | None, str | None]:
     payload = read_json(config_file, "polystrata_config_invalid")
     if not isinstance(payload, dict):
@@ -276,7 +278,14 @@ def _resolve_existing_json(
     )
 
     effective_existing_ctx = existing_ctx if existing_ctx is not None else UPSTREAM_DEFAULT_CONTEXT
-    resolved_context = context_size if context_size is not None else effective_existing_ctx
+    effective_override = context_size
+    if effective_override is None:
+        raised = raise_context_for_target(effective_existing_ctx, min_context, model_asset)
+        if raised > effective_existing_ctx:
+            effective_override = raised
+    resolved_context = (
+        effective_override if effective_override is not None else effective_existing_ctx
+    )
     json_model_name = (
         payload["model_name"].strip()
         if isinstance(payload.get("model_name"), str) and payload["model_name"].strip()
@@ -296,7 +305,7 @@ def _resolve_existing_json(
         model_flag=model_flag,
         existing_ctx=existing_ctx,
         resolved_context=resolved_context,
-        context_size=context_size,
+        context_size=effective_override,
         json_model_name=json_model_name,
         resolved_served=resolved_served,
         served_model=served_model,
@@ -331,6 +340,7 @@ def resolve_polystrata_model(
     port: int,
     include_vision: bool = True,
     managed_log_path: Path | None = None,
+    min_context: int | None = None,
 ) -> tuple[Path, Path, dict | None, int, Path | None, str, str]:
     """Resolve GGUF, strata-*.json, or pack dir -> (asset, cfg, derived, ctx, tok, served, backend)."""
     if model_input.is_file():
@@ -343,7 +353,7 @@ def resolve_polystrata_model(
             if poly_exe is None:
                 raise PreparationError("local_engine_polystrata_engine_missing")
             backend = select_polystrata_backend(installation, system, engine_dir=poly_exe.parent)
-            resolved_context = context_size or 8192
+            resolved_context = context_size or raise_context_for_target(8192, min_context, model_input)
             display_name = metadata.get("general.name") or model_input.stem
             resolved_served = served_model or display_name
             derived: dict = {
@@ -393,6 +403,7 @@ def resolve_polystrata_model(
                 served_model=served_model,
                 include_vision=include_vision,
                 managed_log_path=managed_log_path,
+                min_context=min_context,
             )
             backend = select_polystrata_backend(
                 installation,
@@ -430,6 +441,7 @@ def resolve_polystrata_model(
             default_asset_dir=model_input,
             include_vision=include_vision,
             managed_log_path=managed_log_path,
+            min_context=min_context,
         )
         backend = select_polystrata_backend(
             installation,
