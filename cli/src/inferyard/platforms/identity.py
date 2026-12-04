@@ -210,34 +210,36 @@ def _socket_address(encoded: str, ipv6: bool) -> str:
     return str(ipaddress.ip_address(raw))
 
 
-def _linux_listener_inodes(pid: int, address: str, port: int, proc_root: Path) -> list[str]:
-    ipv6 = ":" in address
-    tables = [("tcp6", True)] if ipv6 else [("tcp", False), ("tcp6", True)]
-    v4_mapped = f"::ffff:{address}" if not ipv6 else None
+def _linux_table_inodes(
+    table: Path, table_v6: bool, allowed: tuple[str, ...], port: int
+) -> list[str]:
     matches: list[str] = []
-    for name, table_v6 in tables:
-        table = proc_root / str(pid) / "net" / name
-        try:
-            lines = table.read_text().splitlines()[1:]
-        except FileNotFoundError:
-            if not ipv6 and table_v6:
-                continue
-            raise
-        allowed = (
-            (address, "::")
-            if ipv6
-            else ((address, "0.0.0.0") if not table_v6 else ("::", v4_mapped))
-        )
-        for line in lines:
-            fields = line.split()
-            encoded, encoded_port = fields[1].split(":")
-            if (
-                fields[3] == "0A"
-                and int(encoded_port, 16) == port
-                and _socket_address(encoded, table_v6) in allowed
-            ):
-                matches.append(fields[9])
+    for line in table.read_text().splitlines()[1:]:
+        fields = line.split()
+        encoded, encoded_port = fields[1].split(":")
+        if (
+            fields[3] == "0A"
+            and int(encoded_port, 16) == port
+            and _socket_address(encoded, table_v6) in allowed
+        ):
+            matches.append(fields[9])
     return matches
+
+
+def _linux_listener_inodes(pid: int, address: str, port: int, proc_root: Path) -> list[str]:
+    net_dir = proc_root / str(pid) / "net"
+    if ":" in address:
+        return _linux_table_inodes(net_dir / "tcp6", True, (address, "::"), port)
+    # Check IPv4 first; if any IPv4 listener exists on this port, an IPv6 [::] socket cannot
+    # accept IPv4 traffic for it and must not satisfy an IPv4 endpoint check.
+    v4 = _linux_table_inodes(net_dir / "tcp", False, (address, "0.0.0.0"), port)
+    if v4:
+        return v4
+    v4_mapped = str(ipaddress.IPv6Address(f"::ffff:{address}"))
+    try:
+        return _linux_table_inodes(net_dir / "tcp6", True, ("::", v4_mapped), port)
+    except FileNotFoundError:
+        return []
 
 
 def verify_listener(pid: int, address: str, port: int, proc_root: Path = Path("/proc")) -> str:
@@ -255,9 +257,9 @@ def verify_listener(pid: int, address: str, port: int, proc_root: Path = Path("/
             for entry in (proc_root / str(pid) / "fd").iterdir()
             if (target := os.readlink(entry)).startswith("socket:[")
         }
-        for inode in _linux_listener_inodes(pid, address, port, proc_root):
-            if inode in owned:
-                return inode
+        matches = _linux_listener_inodes(pid, address, port, proc_root)
+        if matches and all(inode in owned for inode in matches):
+            return matches[0]
     except (OSError, ValueError, IndexError) as exc:
         raise PreflightError("listener_identity_unavailable") from exc
     raise PreflightError("endpoint_pid_mismatch")

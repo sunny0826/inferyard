@@ -3,21 +3,35 @@ package evidence
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
 func TestContextSpeedBatchPathsHandlesSymlinkedRoot(t *testing.T) {
 	realDir := t.TempDir()
-	batchDir := filepath.Join(realDir, "batch-ordinary")
-	planDir := filepath.Join(batchDir, "frozen-plan")
-	if err := os.MkdirAll(planDir, 0o755); err != nil {
+	hash64 := strings.Repeat("a", 64)
+
+	ordinaryDir := filepath.Join(realDir, "batch-ordinary")
+	if err := os.MkdirAll(filepath.Join(ordinaryDir, "frozen-plan"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(batchDir, "batch.json"), []byte(`{"schema_version":3}`), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(ordinaryDir, "batch.json"), []byte(`{"schema_version":3}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	ordinaryPlan := `{"schema_version":3,"plan_sha256":"abc","experiment":{"workloads":[{}]},"trials":[{}]}`
-	if err := os.WriteFile(filepath.Join(planDir, "plan.json"), []byte(ordinaryPlan), 0o600); err != nil {
+	ordinaryPlan := `{"schema_version":3,"plan_sha256":"` + hash64 + `","experiment":{"workloads":[{}]},"trials":[{}]}`
+	if err := os.WriteFile(filepath.Join(ordinaryDir, "frozen-plan", "plan.json"), []byte(ordinaryPlan), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	speedDir := filepath.Join(realDir, "batch-speed")
+	if err := os.MkdirAll(filepath.Join(speedDir, "frozen-plan"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(speedDir, "batch.json"), []byte(`{"schema_version":3}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	speedPlanJSON := `{"schema_version":3,"plan_sha256":"` + hash64 + `","experiment":{"profile":"context-speed.v1","workloads":[{}]},"trials":[{}]}`
+	if err := os.WriteFile(filepath.Join(speedDir, "frozen-plan", "plan.json"), []byte(speedPlanJSON), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -31,7 +45,7 @@ func TestContextSpeedBatchPathsHandlesSymlinkedRoot(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ContextSpeedBatchPaths(symlinkRoot): %v", err)
 	}
-	if len(speedPaths) != 0 {
-		t.Fatalf("ordinary batch under symlinked root misclassified as context-speed: %v", speedPaths)
+	if len(speedPaths) != 1 || filepath.Base(speedPaths[0]) != "batch-speed" {
+		t.Fatalf("ContextSpeedBatchPaths(symlinkRoot) = %v, want only batch-speed", speedPaths)
 	}
 }

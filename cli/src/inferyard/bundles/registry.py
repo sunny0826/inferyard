@@ -274,12 +274,20 @@ def is_context_speed_bundle(bundle: dict, name: str | None = None) -> bool:
     return False
 
 
-def _verify_one(name: str, raw: bytes, source: str, entry: dict | None = None) -> dict:
-    try:
-        doc = strict_json_loads(raw.decode("utf-8"))
-    except (UnicodeError, ContractError) as exc:
-        raise ContractError(f"bundle.{name}", f"invalid JSON: {exc}") from exc
-    validate_bundle(doc)
+def _verify_one(
+    name: str,
+    raw: bytes,
+    source: str,
+    entry: dict | None = None,
+    *,
+    doc: dict | None = None,
+) -> dict:
+    if doc is None:
+        try:
+            doc = strict_json_loads(raw.decode("utf-8"))
+        except (UnicodeError, ContractError) as exc:
+            raise ContractError(f"bundle.{name}", f"invalid JSON: {exc}") from exc
+        validate_bundle(doc)
     cases = doc["cases"]
     categories = sorted({case["category"] for case in cases})
     meta = effective_metadata(doc, name)
@@ -334,7 +342,7 @@ def _verify_local_bundle(path: Path) -> dict:
     except (UnicodeError, ContractError) as exc:
         raise ContractError(f"bundle.{path.stem}", f"invalid JSON: {exc}") from exc
     validate_bundle(doc)
-    return _verify_one(_derive_local_name(path, doc), raw, str(path))
+    return _verify_one(_derive_local_name(path, doc), raw, str(path), doc=doc)
 
 
 def verify_bundles(target: Path | None = None) -> dict:

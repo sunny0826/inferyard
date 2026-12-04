@@ -336,6 +336,14 @@ func (s *viewState) work(fn func() (string, *core.ApiError)) {
 }
 
 func (s *viewState) workAs(action string, fn func() (string, *core.ApiError)) {
+	s.startWorkAs(action, "", fn)
+}
+
+func (s *viewState) workAsForNode(action, targetNode string, fn func() (string, *core.ApiError)) {
+	s.startWorkAs(action, targetNode, fn)
+}
+
+func (s *viewState) startWorkAs(action, targetNode string, fn func() (string, *core.ApiError)) {
 	if s.previewAction() {
 		return
 	}
@@ -354,9 +362,9 @@ func (s *viewState) workAs(action string, fn func() (string, *core.ApiError)) {
 			return
 		}
 		if s.updateWindow != nil {
-			s.updateWindow(func() { s.finishWorkOnPage(originPage, message, e) })
+			s.updateWindow(func() { s.finishWorkOnTarget(originPage, targetNode, message, e) })
 		} else if s.win != nil {
-			s.win.Update(func() { s.finishWorkOnPage(originPage, message, e) })
+			s.win.Update(func() { s.finishWorkOnTarget(originPage, targetNode, message, e) })
 		} else {
 			return
 		}
@@ -371,12 +379,20 @@ func (s *viewState) actionBusy(action string) bool {
 }
 
 func (s *viewState) finishWork(message string, e *core.ApiError) {
-	s.finishWorkOnPage(s.selected, message, e)
+	s.finishWorkOnTarget(s.selected, "", message, e)
 }
 
 func (s *viewState) finishWorkOnPage(originPage, message string, e *core.ApiError) {
+	s.finishWorkOnTarget(originPage, "", message, e)
+}
+
+func (s *viewState) finishWorkOnTarget(originPage, targetNode, message string, e *core.ApiError) {
 	s.busy = false
 	s.busyAction = ""
+	s.pendingToast = ""
+	if targetNode != "" && s.activeNodeID() != targetNode {
+		return
+	}
 	s.failure = e
 	if e != nil {
 		if originPage == "" {
@@ -386,7 +402,6 @@ func (s *viewState) finishWorkOnPage(originPage, message string, e *core.ApiErro
 	} else {
 		s.failurePage = ""
 	}
-	s.pendingToast = ""
 	if e == nil && message != "" {
 		s.enqueueStatusToast(message)
 	}

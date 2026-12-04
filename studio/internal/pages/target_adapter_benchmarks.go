@@ -417,7 +417,7 @@ func (s *viewState) startRemoteCandidateBenchmark() {
 	if startFn == nil {
 		return
 	}
-	s.performRemoteAction("start-remote-candidate", func() (string, *core.ApiError) {
+	s.performRemoteActionForNode("start-remote-candidate", nodeID, func() (string, *core.ApiError) {
 		task, err := startFn(s.nodeContext(), nodeID, req)
 		if err != nil {
 			s.updateView(func() {
@@ -457,7 +457,7 @@ func (s *viewState) startRemoteContextSpeed() {
 	if startFn == nil {
 		return
 	}
-	s.performRemoteAction("start-remote-speed", func() (string, *core.ApiError) {
+	s.performRemoteActionForNode("start-remote-speed", nodeID, func() (string, *core.ApiError) {
 		task, err := startFn(s.nodeContext(), nodeID, req)
 		if err != nil {
 			return "", err

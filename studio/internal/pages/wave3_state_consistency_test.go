@@ -194,3 +194,67 @@ func TestBuildSweepShareCardUsesStrictWeakOrdering(t *testing.T) {
 		t.Fatalf("unexpected sweep share card score ordering: %v", want)
 	}
 }
+
+func TestWorkAsForNodeSuppressesErrorAndToastAfterNodeSwitch(t *testing.T) {
+	s := &viewState{selected: "benchmarks"}
+	s.nodes.snapshots = []core.NodeSnapshot{
+		{Record: core.NodeRecord{NodeID: "node-a"}, Online: true},
+		{Record: core.NodeRecord{NodeID: "node-b"}, Online: true},
+	}
+	s.nodes.activeID = "node-a"
+
+	var uiMu sync.Mutex
+	done := make(chan struct{}, 2)
+	s.updateWindow = func(fn func()) {
+		uiMu.Lock()
+		fn()
+		uiMu.Unlock()
+		done <- struct{}{}
+	}
+	release := make(chan struct{})
+	started := make(chan struct{})
+
+	// 1. Failing action started on node-a, user switches to node-b before it returns.
+	s.workAsForNode("start-remote-candidate", "node-a", func() (string, *core.ApiError) {
+		close(started)
+		<-release
+		return "", core.Err("remote_failed")
+	})
+	<-started
+	uiMu.Lock()
+	s.nodes.activeID = "node-b"
+	uiMu.Unlock()
+	close(release)
+	<-done
+
+	uiMu.Lock()
+	if s.busy || s.failure != nil || s.failurePage != "" {
+		t.Fatalf("node-a failure leaked onto node-b: busy=%v failure=%v page=%q", s.busy, s.failure, s.failurePage)
+	}
+	uiMu.Unlock()
+
+	// 2. Succeeding action started on node-a, user switches to node-b before toast fires.
+	release2 := make(chan struct{})
+	started2 := make(chan struct{})
+	uiMu.Lock()
+	s.nodes.activeID = "node-a"
+	s.pendingToasts = nil
+	uiMu.Unlock()
+	s.workAsForNode("start-remote-candidate", "node-a", func() (string, *core.ApiError) {
+		close(started2)
+		<-release2
+		return "Run started on A", nil
+	})
+	<-started2
+	uiMu.Lock()
+	s.nodes.activeID = "node-b"
+	uiMu.Unlock()
+	close(release2)
+	<-done
+
+	uiMu.Lock()
+	if s.busy || len(s.pendingToasts) != 0 {
+		t.Fatalf("node-a toast leaked onto node-b: busy=%v toasts=%+v", s.busy, s.pendingToasts)
+	}
+	uiMu.Unlock()
+}

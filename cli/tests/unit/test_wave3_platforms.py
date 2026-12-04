@@ -201,6 +201,26 @@ def test_range_worker_rejects_mismatched_total_or_etag():
     assert isinstance(coord.first_error, PreparationError)
     assert sent_headers[0]["If-Range"] == '"v1"'
 
+    coord_etag = _WindowCoordinator(
+        source_url="https://origin.example/model.gguf",
+        initial_direct_url=None,
+        base_headers={},
+        committed_ref=[0],
+        progress=progress,
+        total_bytes=100,
+        expected_etag='"v1"',
+        if_range='"v1"',
+    )
+    _fetch_range_worker(
+        FakeClient({"content-range": "bytes 0-3/100", "etag": '"v2"'}),
+        coord_etag,
+        1,
+        0,
+        3,
+        "download_incomplete",
+    )
+    assert isinstance(coord_etag.first_error, PreparationError)
+
 
 def test_polystrata_missing_terminal_returns_false_without_crash(tmp_path: Path):
     assert has_extracted_polystrata_files(tmp_path) is False
@@ -248,7 +268,7 @@ def test_windows_listener_accepts_dual_stack_v6_wildcard(monkeypatch):
     assert engine_fit_windows._listener(77, "127.0.0.1", 8080) == "windows:tcp:127.0.0.1:8080:pid:77"
 
 
-def test_linux_verify_listener_falls_back_to_dual_stack_tcp6(tmp_path: Path):
+def test_linux_verify_listener_falls_back_to_dual_stack_tcp6_and_rejects_v4_conflict(tmp_path: Path):
     pid_dir = tmp_path / "99"
     (pid_dir / "fd").mkdir(parents=True)
     (pid_dir / "net").mkdir(parents=True)
@@ -261,6 +281,16 @@ def test_linux_verify_listener_falls_back_to_dual_stack_tcp6(tmp_path: Path):
     )
     assert identity.verify_listener(99, "127.0.0.1", 8080, proc_root=tmp_path) == "12345"
     assert engine_fit._listener(99, "127.0.0.1", 8080, tmp_path) == "12345"
+
+    # If another process owns an IPv4 listener on 127.0.0.1:8080, pid's [::]:8080 socket must NOT
+    # verify the IPv4 endpoint.
+    (pid_dir / "net" / "tcp").write_text(
+        "sl local_address rem_address st tx rx tr tm retrnsmt uid timeout inode\n"
+        "0: 0100007F:1F90 00000000:0000 0A 00:00 00:00 0 0 0 99999\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(PreflightError, match="endpoint_pid_mismatch"):
+        identity.verify_listener(99, "127.0.0.1", 8080, proc_root=tmp_path)
 
 
 def test_cached_hash_file_distinguishes_hardlinks(tmp_path: Path):
