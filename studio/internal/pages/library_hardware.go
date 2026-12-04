@@ -4,7 +4,6 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/icons/remixicon"
 )
 
@@ -45,6 +44,11 @@ func (s *viewState) sidebarHardwareRow(c *ui.Context) {
 		}
 	}
 
+	hwHint := hardwarePrimaryBrandHint(snapshot.object("hardware"))
+	if hwHint == "" {
+		hwHint = summary
+	}
+
 	s.sidebarStatusRow(c, sidebarStatusSpec{
 		key:       "sidebar-hardware-status",
 		label:     summary,
@@ -61,7 +65,7 @@ func (s *viewState) sidebarHardwareRow(c *ui.Context) {
 			} else if hovered || s.libraryHwExpanded {
 				iconColor = t.Color.FgPrimary
 			}
-			components.Icon(c, remixicon.Cpu).Size(15, 15).TextColor(iconColor).Role(ui.RoleNone)
+			renderBrandHardwareIcon(c, hwHint, 15, remixicon.Cpu, iconColor)
 		},
 		open: &s.libraryHwExpanded,
 		pop: func(close func()) {
@@ -80,9 +84,13 @@ func (s *viewState) sidebarHardwarePopoverContent(
 	close func(),
 ) {
 	t := tokens(c)
+	hwHint := hardwarePrimaryBrandHint(snapshot.object("hardware"))
+	if hwHint == "" {
+		hwHint = summary
+	}
 	ui.Column(c.Key("library-hw-popover")).FillWidth().Gap(t.Density.Row).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-			components.Icon(c, remixicon.Cpu).Size(15, 15).Shrink(0).TextColor(stateColor(c, stateActive))
+			renderBrandHardwareIcon(c, hwHint, 15, remixicon.Cpu, stateColor(c, stateActive))
 			ui.Text(c, summary).Bold().FontSize(t.Type.Body).FontFeatures("tnum").Grow(1).MinWidth(0).SingleLine()
 			if !isRemote {
 				s.libraryDeviceRefreshButton(c, tr(c, "device.action.refresh"))

@@ -24,7 +24,24 @@ func computeBackendBadge(c *ui.Context, backend string) bool {
 	if label == "" {
 		return false
 	}
-	inlineBadge(c, label, computeBackendStateKind(backend), badgeOptions{Style: badgeSoft, Size: sizeSM})
+	kind := computeBackendStateKind(backend)
+	if svg, _ := resolveBrandBackendIcon(backend); svg == nil {
+		inlineBadge(c, label, kind, badgeOptions{Style: badgeSoft, Size: sizeSM})
+		return true
+	}
+	t := tokens(c)
+	scale := stateScale(c, kind)
+	pill := ui.Row(c).Shrink(0).AlignSelf(ui.Center).AlignItems(ui.Center).Gap(t.Density.Tight).
+		Padding(t.Density.Tight, t.Density.Row).Radius(t.Radius.Full).Label(label)
+	if c.Preferences().HighContrast {
+		pill.Background(t.Color.Surface).Border(1, scale.Border)
+	} else {
+		pill.Background(scale.SubtleBg).Border(1, ui.Color{})
+	}
+	pill.Children(func() {
+		renderBrandBackendIcon(c, backend, 12, scale.Fg)
+		ui.Text(c, label).FontSize(c.Theme().Rem(.86)).FontFeatures("tnum").TextColor(scale.Fg).SingleLine()
+	})
 	return true
 }
 

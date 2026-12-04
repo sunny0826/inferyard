@@ -104,11 +104,7 @@ func (s *viewState) renderRemoveNodeDialog(c *ui.Context) {
 
 				applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
 					Padding(t.Density.Stack).Radius(t.Radius.Control).Border(1, t.Color.BorderSubtle), materialSunken).Children(func() {
-					icon := remixicon.Monitor
-					if strings.EqualFold(node.Record.OS, "linux") || node.Record.Transport == core.NodeTransportSSH {
-						icon = remixicon.Server
-					}
-					components.Icon(c, icon).Size(18, 18).Shrink(0).TextColor(t.Color.FgSecondary).Role(ui.RoleNone)
+					renderBrandOSIcon(c, nodeOSHint(node), 18, t.Color.FgSecondary)
 					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 						ui.Text(c, name).Bold().FontSize(t.Type.CardTitle).MinWidth(0).SingleLine()
 						if hw := s.nodeHardwareLabel(c, node); hw != "" {

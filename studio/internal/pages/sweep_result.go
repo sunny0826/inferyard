@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/dots"
 	"inferyard/studio/internal/icons/remixicon"
@@ -345,7 +344,7 @@ func (s *viewState) renderSweepSummaryCard(c *ui.Context, rec core.SweepRecord) 
 				}
 			})
 			ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(6).Children(func() {
-				components.Icon(c, remixicon.Cpu).Size(13, 13).TextColor(t.Color.FgTertiary).Shrink(0).Role(ui.RoleNone)
+				renderBrandHardwareIcon(c, fullHW+" "+machineHW, 14, remixicon.Cpu, t.Color.FgTertiary)
 				hwEl := ui.Text(c, machineHW).FontSize(t.Type.Caption).FontFeatures("tnum").
 					TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0).SingleLine().Selectable()
 				reportTruncatedTooltip(c, hwEl, machineHW, fullHW, t.Type.Caption, 400)

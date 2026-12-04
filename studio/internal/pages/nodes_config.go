@@ -246,11 +246,50 @@ func (s *viewState) renderConfigMetricTiles(c *ui.Context, hw deviceObject) {
 	}
 	diskFree := deviceMeasurementFor(c, hw, "disk_free_bytes", true)
 
+	cpuHint := cpuModel
+	if hw.flag("apple_silicon") {
+		cpuHint = "apple " + cpuHint
+	}
+	gpuHint := gpuTitle
+	if len(devices) > 0 && (deviceItem(devices[0]).flag("metal_supported") || hw.flag("apple_silicon")) {
+		gpuHint = "apple " + gpuHint
+	}
+
 	ui.Grid(c).Columns(cols).Gap(t.Density.Row).Children(func() {
-		serviceMetricTile(c, t.Radius.Inset, tr(c, "nodes.config.tile.cpu"), cpuModel, cpuSub, false)
-		serviceMetricTile(c, t.Radius.Inset, tr(c, "nodes.config.tile.gpu"), gpuTitle, gpuSub, true)
+		var cpuIcon, gpuIcon func()
+		if svg, _ := resolveBrandHardwareIcon(cpuHint); svg != nil {
+			cpuIcon = func() { renderBrandHardwareIcon(c, cpuHint, 15, remixicon.Cpu, t.Color.FgPrimary) }
+		}
+		if svg, _ := resolveBrandHardwareIcon(gpuHint); svg != nil {
+			gpuIcon = func() { renderBrandHardwareIcon(c, gpuHint, 15, remixicon.Cpu, t.Color.FgPrimary) }
+		}
+		serviceMetricTileWithIcon(c, t.Radius.Inset, tr(c, "nodes.config.tile.cpu"), cpuModel, cpuSub, false, cpuIcon)
+		serviceMetricTileWithIcon(c, t.Radius.Inset, tr(c, "nodes.config.tile.gpu"), gpuTitle, gpuSub, true, gpuIcon)
 		serviceMetricTile(c, t.Radius.Inset, tr(c, "nodes.config.tile.memory"), memTotal, memSub, true)
 		serviceMetricTile(c, t.Radius.Inset, tr(c, "nodes.config.tile.disk"), diskFree, "", true)
+	})
+}
+
+func serviceMetricTileWithIcon(c *ui.Context, radius float32, label, value, sub string, tabular bool, icon func()) {
+	if icon == nil {
+		serviceMetricTile(c, radius, label, value, sub, tabular)
+		return
+	}
+	t := tokens(c)
+	cardInsetWell(c, ui.Column(c).FillWidth().Padding(10, 14).Gap(3)).Radius(radius).Children(func() {
+		ui.Text(c, label).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).SingleLine()
+		ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Tight + 2).Children(func() {
+			ui.Box(c).Size(16, 16).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(icon)
+			v := ui.Text(c, value).FontWeight(600).FontSize(t.Type.Section).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine()
+			if tabular {
+				v.FontFeatures("tnum")
+			}
+		})
+		ui.Row(c).FillWidth().MinHeight(t.Control.SM).AlignItems(ui.Center).Children(func() {
+			if sub != "" {
+				ui.Text(c, sub).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
+			}
+		})
 	})
 }
 
@@ -265,7 +304,13 @@ func (s *viewState) renderConnectionMetadataCard(c *ui.Context, node core.NodeSn
 	card(c, tr(c, "nodes.config.section.conn"), func() {
 		deviceRow(c, tr(c, "nodes.config.field.hostname"), valOrMissing(node.Record.Hostname))
 		deviceRow(c, tr(c, "nodes.config.field.node_id"), valOrMissing(node.Record.NodeID))
-		deviceRow(c, tr(c, "nodes.config.field.platform"), valOrMissing(nodeTargetPlatform(node)))
+		platform := nodeTargetPlatform(node)
+		var osIcon func()
+		if osHint := nodeOSHint(node); osHint != "" {
+			t := tokens(c)
+			osIcon = func() { renderBrandOSIcon(c, osHint, 14, t.Color.FgPrimary) }
+		}
+		deviceRowWithIcon(c, tr(c, "nodes.config.field.platform"), valOrMissing(platform), osIcon)
 		deviceRow(c, tr(c, "nodes.config.field.transport"), s.nodeTransportBadge(c, node))
 		addr := node.Record.LastRemoteAddr
 		if addr == "" && node.Record.SSHCommandSafe != "" {

@@ -85,7 +85,9 @@ func (s *viewState) standaloneDrawer(c *ui.Context) {
 
 		ui.Scroll(c.Key("standalone-drawer-scroll")).FillWidth().Grow(1).MinHeight(0).Children(func() {
 			ui.Column(c).FillWidth().Gap(t.Density.CardGap).Children(func() {
-				keyValueRow(c, tr(c, "models.serve.drawer.model"), modelLabel(model), false)
+				keyValueRowWithIcon(c, tr(c, "models.serve.drawer.model"), modelLabel(model), false, func() {
+					renderBrandModelIcon(c, modelLabel(model)+" "+s.modelIconHint(model.Name), 15)
+				})
 				ui.Column(c.Key("standalone-drawer-engine-slot")).FillWidth().MinHeight(62).
 					Transition(sizeHeightTransition(c)).Children(func() {
 					if len(engineOptions) == 0 {
@@ -99,7 +101,7 @@ func (s *viewState) standaloneDrawer(c *ui.Context) {
 							})
 						}
 					} else {
-						selectField(c, tr(c, "models.serve.drawer.engine"), "", &s.standalone.engineName, engineOptions)
+						s.engineSelectField(c, "standalone-drawer-engine-select", tr(c, "models.serve.drawer.engine"), "", &s.standalone.engineName, engineOptions)
 					}
 				})
 

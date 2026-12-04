@@ -213,8 +213,12 @@ func (s *viewState) renderServiceParamsCascade(c *ui.Context, engineOpts []compo
 	}
 	cascade.Children(func() {
 		if st.mode == serviceParamsModeRunning {
-			keyValueRow(c, tr(c, "services.params.engine_label"), st.engine, false)
-			keyValueRow(c, tr(c, "services.params.model_label"), st.model, false)
+			keyValueRowWithIcon(c, tr(c, "services.params.engine_label"), st.engine, false, func() {
+				renderBrandEngineIcon(c, s.engineIconHint(st.engine), 15, t.Color.FgPrimary)
+			})
+			keyValueRowWithIcon(c, tr(c, "services.params.model_label"), st.model, false, func() {
+				renderBrandModelIcon(c, s.modelIconHint(st.model), 15)
+			})
 			return
 		}
 
@@ -247,7 +251,7 @@ func (s *viewState) renderServiceParamsCascade(c *ui.Context, engineOpts []compo
 			}
 		}
 		prevEngine := st.engine
-		selectField(c, tr(c, "services.params.engine_label"), formatHint, &st.engine, engineOpts)
+		s.engineSelectField(c, "service-params-engine-select", tr(c, "services.params.engine_label"), formatHint, &st.engine, engineOpts)
 		if st.engine != prevEngine {
 			family = s.serviceParamsEngineFamily(st.engine)
 			formatHint = tr(c, serviceParamsFormatKeyForFamily(family))
@@ -255,7 +259,9 @@ func (s *viewState) renderServiceParamsCascade(c *ui.Context, engineOpts []compo
 
 		// Step 2: Model filtered by selected Engine
 		if st.mode == serviceParamsModePreset {
-			keyValueRow(c, tr(c, "services.params.model_label"), st.model, false)
+			keyValueRowWithIcon(c, tr(c, "services.params.model_label"), st.model, false, func() {
+				renderBrandModelIcon(c, s.modelIconHint(st.model), 15)
+			})
 			return
 		}
 
@@ -291,7 +297,7 @@ func (s *viewState) renderServiceParamsCascade(c *ui.Context, engineOpts []compo
 				modelHintParts = append(modelHintParts, meta)
 			}
 		}
-		selectField(c, tr(c, "services.params.model_label"), joinParts(modelHintParts), &st.model, modelOpts)
+		s.modelSelectField(c, "service-params-model-select", tr(c, "services.params.model_label"), joinParts(modelHintParts), &st.model, modelOpts)
 	})
 }
 

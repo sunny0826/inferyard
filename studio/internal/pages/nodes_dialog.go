@@ -305,6 +305,7 @@ func (s *viewState) pairingConfirmationCard(c *ui.Context, request remote.Pairin
 				Morph:      dots.MorphFly,
 				Decorative: true,
 			})
+			renderBrandOSIcon(c, request.OS, 16, t.Color.FgPrimary)
 			ui.Text(c, request.Hostname).Bold().FontSize(t.Type.CardTitle).Grow(1).MinWidth(0).SingleLine()
 			inlineBadge(c, request.FormattedCode, stateInfo, badgeOptions{Size: sizeSM})
 		})

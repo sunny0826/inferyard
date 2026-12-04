@@ -80,7 +80,7 @@ func (w *viewState) candidateFields(c *ui.Context) {
 		if len(engineOptions) == 0 {
 			disabledSelectField(c, tr(c, "dashboard.candidate.engine"), engineHint, tr(c, "dashboard.candidate.select_engine"))
 		} else {
-			selectField(c, tr(c, "dashboard.candidate.engine"), engineHint, &w.engine, engineOptions)
+			w.engineSelectField(c, "candidate-engine-select", tr(c, "dashboard.candidate.engine"), engineHint, &w.engine, engineOptions)
 		}
 		if w.engine != prevEngine {
 			w.skipAutoModelAdopt = false
@@ -100,7 +100,7 @@ func (w *viewState) candidateFields(c *ui.Context) {
 			for _, m := range compatModels {
 				modelOptions = append(modelOptions, components.NativeSelectOption[string]{Value: m.Name, Label: modelLabel(m)})
 			}
-			selectField(c, tr(c, "dashboard.candidate.model"), "", &w.model, modelOptions)
+			w.modelSelectField(c, "candidate-model-select", tr(c, "dashboard.candidate.model"), "", &w.model, modelOptions)
 		}
 	})
 	w.recordCandidateSelection()
