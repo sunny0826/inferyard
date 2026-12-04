@@ -96,9 +96,29 @@ def normalize_pair_code(raw: str) -> str:
     return cleaned
 
 
+_DISCOVERY_SCRYPT_N = 32768
+_DISCOVERY_SCRYPT_R = 8
+_DISCOVERY_SCRYPT_P = 1
+_DISCOVERY_SCRYPT_MAXMEM = 64 * 1024 * 1024
+_DISCOVERY_SCRYPT_DKLEN = 32
+
+
+def _discovery_mac_key(code: str, nonce: str) -> bytes:
+    """Derive a memory-hard key from a 6-digit pairing code and per-probe nonce."""
+    return hashlib.scrypt(
+        normalize_pair_code(code).encode("ascii"),
+        salt=f"inferyard:discover:v1:{nonce}".encode("ascii"),
+        n=_DISCOVERY_SCRYPT_N,
+        r=_DISCOVERY_SCRYPT_R,
+        p=_DISCOVERY_SCRYPT_P,
+        maxmem=_DISCOVERY_SCRYPT_MAXMEM,
+        dklen=_DISCOVERY_SCRYPT_DKLEN,
+    )
+
+
 def discovery_probe_mac(code: str, nonce: str) -> str:
-    """Compute HMAC-SHA256 authenticating a LAN discovery probe for ``code``."""
-    key = normalize_pair_code(code).encode("ascii")
+    """Compute scrypt-keyed HMAC-SHA256 authenticating a LAN discovery probe for ``code``."""
+    key = _discovery_mac_key(code, nonce)
     msg = f"discover:{nonce}".encode("ascii")
     return hmac.new(key, msg, hashlib.sha256).hexdigest()
 
@@ -106,8 +126,8 @@ def discovery_probe_mac(code: str, nonce: str) -> str:
 def discovery_offer_mac(
     code: str, nonce: str, ca_sha256: str, hub_addrs: Sequence[str]
 ) -> str:
-    """Compute HMAC-SHA256 authenticating a Studio Hub discovery offer."""
-    key = normalize_pair_code(code).encode("ascii")
+    """Compute scrypt-keyed HMAC-SHA256 authenticating a Studio Hub discovery offer."""
+    key = _discovery_mac_key(code, nonce)
     joined = ",".join(hub_addrs)
     msg = f"offer:{nonce}:{ca_sha256.strip().lower()}:{joined}".encode("ascii")
     return hmac.new(key, msg, hashlib.sha256).hexdigest()

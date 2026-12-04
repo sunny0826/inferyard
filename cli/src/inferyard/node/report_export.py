@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from collections.abc import Sequence
 from pathlib import Path
 
 from inferyard.application.types import CommandRequest
@@ -127,6 +128,18 @@ def _classify_run_paths(paths: list[str]) -> tuple[list[str], list[str]]:
     return resumable, rerunnable
 
 
+def _require_within_roots(path: Path, roots: Sequence[Path] | None, *, label: str) -> Path:
+    resolved = path.resolve()
+    if roots is None:
+        return resolved
+    canonical_roots = tuple(root.resolve() for root in roots)
+    if not any(
+        resolved != root and resolved.is_relative_to(root) for root in canonical_roots
+    ):
+        raise ValueError(f"{label}_outside_allowed_roots")
+    return resolved
+
+
 def export_report(
     *,
     state_dir: Path,
@@ -134,14 +147,24 @@ def export_report(
     run_paths: list[str] | None = None,
     report_path: str | None = None,
     out: str | None = None,
+    allowed_input_roots: Sequence[Path] | None = None,
+    allowed_output_roots: Sequence[Path] | None = None,
 ) -> dict:
-    raw_inputs = [Path(p).resolve() for p in (run_paths or ([run_path] if run_path else []))]
+    raw_inputs = [
+        _require_within_roots(Path(p), allowed_input_roots, label="run_path")
+        for p in (run_paths or ([run_path] if run_path else []))
+    ]
     if bool(raw_inputs) == bool(report_path):
         raise ValueError("exactly one run_path/run_paths or report_path is required")
+    resolved_report = (
+        _require_within_roots(Path(report_path), allowed_input_roots, label="report_path")
+        if report_path
+        else None
+    )
     verified_from_raw = bool(raw_inputs)
     if not verified_from_raw and out is None:
-        source = Path(report_path).resolve()
-        document, report_file = _read_existing(source)
+        assert resolved_report is not None
+        document, report_file = _read_existing(resolved_report)
         validate_document("studio_report", document)
         source_paths = [
             path
@@ -159,14 +182,14 @@ def export_report(
             "rerunnable_run_paths": rerunnable,
         }
     destination = (
-        Path(out).absolute()
+        _require_within_roots(Path(out), allowed_output_roots, label="out")
         if out
         else state_dir / "reports" / f"export-{uuid.uuid4().hex}"
     )
     document = (
         _write_raw(raw_inputs, destination)
         if verified_from_raw
-        else _write_existing(Path(report_path).resolve(), destination)
+        else _write_existing(resolved_report or Path(), destination)
     )
     validate_document("studio_report", document)
     source_paths = (

@@ -7,7 +7,10 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -163,4 +166,71 @@ func TestHubRefreshesServerCertificateWhenCandidateHostsChange(t *testing.T) {
 		t.Fatalf("dynamic SAN TLS dial failed: %v", err)
 	}
 	_ = conn.Close()
+}
+
+func TestDiscoveryScryptMACVectorMatchesPython(t *testing.T) {
+	const (
+		code      = "839204"
+		nonce     = "0123456789abcdef0123456789abcdef"
+		wantProbe = "7b2c584702bf9ef5754785c2cdd215600c0375c9549b1c55b7f8ef5bf42e2556"
+		wantOffer = "783ee45a6c5d15203db64f0528ffab40b3459d0b625af6ea3efd825d96e69ea0"
+	)
+	ca := strings.Repeat("aa", 32)
+	if got := discoveryProbeMAC(code, nonce); got != wantProbe {
+		t.Fatalf("discoveryProbeMAC = %q, want %q", got, wantProbe)
+	}
+	if got := discoveryOfferMAC(code, nonce, ca, []string{"192.168.1.10:48860"}); got != wantOffer {
+		t.Fatalf("discoveryOfferMAC = %q, want %q", got, wantOffer)
+	}
+}
+
+func TestPairingSessionLocksOutAfterRepeatedInvalidAttempts(t *testing.T) {
+	h := startTestHub(t)
+	session, err := h.hub.StartPairingSession(context.Background(), PairingSessionOptions{TTL: time.Minute})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(session.CLICommand, "--ca-sha256 "+session.CASha256) {
+		t.Fatalf("explicit --hub CLICommand must pin --ca-sha256, got %q", session.CLICommand)
+	}
+	handler := h.hub.joinHTTPHandler()
+	// Non-code probes such as /favicon.ico must not lock out a valid pairing session.
+	for range maxPairingFailures + 2 {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/favicon.ico", nil))
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("favicon status = %d", rec.Code)
+		}
+	}
+	if _, ok := h.hub.ActivePairingSession(); !ok {
+		t.Fatal("malformed HTTP path unexpectedly invalidated pairing session")
+	}
+
+	wrongCode := "000000"
+	if session.Code == wrongCode {
+		wrongCode = "000001"
+	}
+	// Mix invalid attempts across HTTP code lookup, /pair-info MAC, and TLS code validation.
+	for i := range maxPairingFailures - 2 {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/"+wrongCode, nil))
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("wrong code attempt %d status = %d", i, rec.Code)
+		}
+	}
+	if _, ok := h.hub.verifyAndBuildDiscoveryOffer("0123456789abcdef0123456789abcdef", strings.Repeat("0", 64)); ok {
+		t.Fatal("forged discovery MAC unexpectedly succeeded")
+	}
+	if _, ok := h.hub.validPairingCode(wrongCode); ok {
+		t.Fatal("wrong TLS pairing code unexpectedly succeeded")
+	}
+	// The 10th failed attempt must invalidate the active pairing session completely.
+	if _, ok := h.hub.ActivePairingSession(); ok {
+		t.Fatal("pairing session stayed active after exceeding maxPairingFailures")
+	}
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/"+session.Code, nil))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("locked-out session still served join script: status=%d", rec.Code)
+	}
 }

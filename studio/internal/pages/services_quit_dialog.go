@@ -10,6 +10,7 @@ import (
 type quitServiceDialogState struct {
 	open        bool
 	quitApp     bool
+	appQuitting bool
 	bypassClose bool
 	closeWindow func()
 	quitAppFn   func()
@@ -45,7 +46,10 @@ func (s *viewState) shouldShowQuitServiceDialog() bool {
 	if s.quitDialog.bypassClose {
 		return false
 	}
-	if s.minimizeToTray && !s.trayUnavailable {
+	if (s.ctx != nil && s.ctx.Err() != nil) || (s.service != nil && s.service.Closing()) {
+		return false
+	}
+	if s.minimizeToTray && !s.trayUnavailable && !s.quitDialog.appQuitting {
 		return false
 	}
 	return s.standaloneServiceRunning()
@@ -59,7 +63,7 @@ func (s *viewState) handleWindowClose(e *mygo.CloseEvent) {
 		e.PreventDefault()
 	}
 	s.quitDialog.open = true
-	s.quitDialog.quitApp = false
+	s.quitDialog.quitApp = s.quitDialog.appQuitting
 	s.restoreAndFocusWindow()
 }
 
@@ -135,6 +139,7 @@ func (s *viewState) quitServiceDialog(c *ui.Context) {
 					if button(c, tr(c, "services.quit_dialog.cancel")).Clicked() {
 						s.quitDialog.open = false
 						s.quitDialog.quitApp = false
+						s.quitDialog.appQuitting = false
 					}
 					if dangerButton(c, tr(c, "services.quit_dialog.stop_all_and_quit")).Clicked() {
 						s.confirmQuitWithServicePolicy(false)

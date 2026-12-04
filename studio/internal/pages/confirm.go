@@ -219,14 +219,14 @@ func (s *viewState) destructiveTargetValid(request destructiveRequest) bool {
 		return request.matchesEngine(s.currentEngine())
 	case destructiveStopService:
 		svc, ok := s.findManagedServiceByID(request.id)
-		return ok && (svc.State == "starting" || svc.State == "running") && s.idleForEngineStop()
+		return ok && s.serviceStopEnabled(svc, s.activeQueueActivity().active())
 	case destructiveStopStandalone:
 		m, ok := s.findModelAsset(request.id)
 		if !ok {
 			return false
 		}
 		rowState, _, _, _, _ := s.standaloneRowState(m)
-		return (rowState == "starting" || rowState == "running") && s.idleForEngineStop()
+		return s.serviceStopEnabled(core.EngineState{State: rowState}, s.activeQueueActivity().active())
 	case destructiveStopOrphan, destructiveDiscardOrphan:
 		return (s.engineState.State == "orphaned" || s.hasOrphanService(request.id)) && s.idleForEngineStop()
 	case destructiveCancelDownload:
@@ -328,9 +328,12 @@ func (s *viewState) cancelRunTask(id string) (core.RunTask, *core.ApiError) {
 }
 
 func (s *viewState) taskStillRunning(id string) bool {
-	for i := range s.tasks {
-		if s.tasks[i].TaskId == id {
-			return !terminal(s.tasks[i].State) && s.tasks[i].State != "cancelling"
+	if s.remoteView() && !s.activeNodeOnline() {
+		return false
+	}
+	for _, task := range s.activeBenchmarkTasks() {
+		if task.TaskId == id {
+			return !terminal(task.State) && task.State != "cancelling"
 		}
 	}
 	return false

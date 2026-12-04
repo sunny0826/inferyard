@@ -82,8 +82,16 @@ func New(ctx context.Context, service *core.Service, page string, hooks ...Windo
 			w.Invalidate()
 		}
 	})
+	offBeforeQuit := mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
+		s.quitDialog.appQuitting = true
+	})
+	offQuitCanceled := mygo.App.OnQuitCanceled(func() {
+		s.quitDialog.appQuitting = false
+	})
 	offClose := w.OnClose(s.handleWindowClose)
 	w.OnClosed(func() {
+		offBeforeQuit()
+		offQuitCanceled()
 		offClose()
 		offHide()
 		offShow()

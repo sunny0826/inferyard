@@ -2,6 +2,16 @@ package core
 
 import "context"
 
+// Closing reports whether Service shutdown has already started.
+func (s *Service) Closing() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.closing
+}
+
 // SetKeepServicesOnShutdown overrides whether standalone services stay running during Shutdown.
 func (s *Service) SetKeepServicesOnShutdown(keep bool) {
 	s.mu.Lock()
