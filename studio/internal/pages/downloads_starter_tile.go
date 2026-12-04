@@ -24,9 +24,31 @@ func starterAnyBenchmark(opts []starterOption) (hasScore, hasSpeed bool, speedKe
 	return hasScore, hasSpeed, speedKey
 }
 
+func starterRowCompact(c *ui.Context, onCanvas, showScoreCol, showSpeedCol bool) bool {
+	if compactLayout(c) {
+		return true
+	}
+	width, _ := c.Size()
+	if width <= 0 {
+		return false
+	}
+	metricsW := float32(223)
+	if showScoreCol {
+		metricsW += 114
+	}
+	if showSpeedCol {
+		metricsW += 104
+	}
+	chromeW := float32(379) // sidebar + page/card padding + radio/icon + gap
+	if !onCanvas {
+		chromeW += 36
+	}
+	return width-chromeW-metricsW < 250
+}
+
 func (s *viewState) starterOptionRow(c *ui.Context, key string, opt starterOption, selected, installed, onCanvas, showScoreCol, showSpeedCol bool, defaultSpeedKey string, onSelect func()) {
 	t := tokens(c)
-	compact := compactLayout(c)
+	compact := starterRowCompact(c, onCanvas, showScoreCol, showSpeedCol)
 	rad := t.Radius.Surface
 	padY, padX := float32(13), t.Card.PaddingX
 	if !onCanvas {
@@ -97,22 +119,34 @@ func (s *viewState) starterOptionRow(c *ui.Context, key string, opt starterOptio
 
 				modelIconBox(c, opt.ModelTitle+" "+opt.Family+" "+opt.ModelID, 36, t.Radius.Control)
 
-				ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-					ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(6).Children(func() {
-						ui.Text(c, starterOptionTitle(opt)).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).SingleLine()
-						badge(c, starterTierLabel(opt.Tier), starterTierState(opt.Tier), badgeOptions{Style: badgeSoft, Size: sizeSM})
-						if opt.FitLevel != "" && opt.FitLevel != "fits" {
-							badge(c, deviceLabel(opt.FitLevel), starterFitState(opt.FitLevel), badgeOptions{Style: badgeOutline, Size: sizeSM})
-						}
-						if installed {
-							badge(c, tr(c, "downloads.badge.installed"), stateSuccess, badgeOptions{Style: badgeSoft, Size: sizeSM})
-						}
+				hasFit := opt.FitLevel != "" && opt.FitLevel != "fits"
+				showSummary := summary != ""
+				if showSummary && !compact && installed && hasFit {
+					if w, _ := c.Size(); w > 0 && w < 1160 {
+						showSummary = false
+					}
+				}
+
+				ui.Column(c).Grow(1).MinWidth(0).ClipX().Gap(3).Children(func() {
+					ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(6).Children(func() {
+						title := starterOptionTitle(opt)
+						titleEl := ui.Text(c, title).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine().TruncateMiddle()
+						studioTooltipIfTruncated(c, titleEl, title, title, t.Type.Body, true)
+						inlineBadge(c, starterTierLabel(opt.Tier), starterTierState(opt.Tier), badgeOptions{Style: badgeSoft, Size: sizeSM})
 					})
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(5).Children(func() {
+					ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(5).Children(func() {
 						renderBrandEngineIcon(c, opt.Engine, 12, t.Color.FgSecondary)
-						ui.Text(c, engineMeta).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Shrink(0).SingleLine()
-						if summary != "" {
-							ui.Text(c, "· "+summary).FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary).Grow(1).MinWidth(0).SingleLine()
+						engineEl := ui.Text(c, engineMeta).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
+						studioTooltipIfTruncated(c, engineEl, engineMeta, engineMeta, t.Type.Caption, false)
+						if installed {
+							starterInlineStatus(c, tr(c, "downloads.badge.installed"), stateSuccess)
+						}
+						if hasFit {
+							starterInlineStatus(c, deviceLabel(opt.FitLevel), starterFitState(opt.FitLevel))
+						}
+						if showSummary {
+							summaryEl := ui.Text(c, "· "+summary).FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary).Grow(1).Basis(0).MinWidth(0).SingleLine()
+							studioTooltipIfTruncated(c, summaryEl, summary, summary, t.Type.Caption, false)
 						}
 					})
 				})
@@ -128,6 +162,15 @@ func (s *viewState) starterOptionRow(c *ui.Context, key string, opt starterOptio
 			cardDivider(c)
 			renderStarterTileMetrics(c, opt)
 		}
+	})
+}
+
+func starterInlineStatus(c *ui.Context, label string, kind stateKind) {
+	t := tokens(c)
+	scale := stateScale(c, kind)
+	ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(4).Padding(0, 0, 0, 3).Label(label).Children(func() {
+		ui.Box(c).Size(5, 5).Shrink(0).Radius(t.Radius.Full).Background(scale.Solid)
+		ui.Text(c, label).FontSize(t.Type.Caption).FontWeight(500).TextColor(scale.Fg).SingleLine()
 	})
 }
 
@@ -222,7 +265,7 @@ func (s *viewState) renderStarterRecommendedArgsStrip(c *ui.Context, key string,
 		t := tokens(c)
 		argsText := strings.Join(chosen.RecommendedArgs, " ")
 		applyMaterial(c, ui.Row(c.Key(key)).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Padding(t.Density.Inset), materialInset).Children(func() {
-			badge(c, tr(c, "downloads.starter.recommended_args"), stateInfo, badgeOptions{Style: badgeSoft, Size: sizeSM})
+			inlineBadge(c, tr(c, "downloads.starter.recommended_args"), stateInfo, badgeOptions{Style: badgeSoft, Size: sizeSM})
 			ui.Text(c, argsText).Selectable().FontSize(t.Type.Caption).FontFeatures("tnum").Grow(1).MinWidth(160)
 			outlineButton(c, tr(c, "downloads.action.copy")).Label(tr(c, "downloads.starter.copy_recommended_args_label")).OnClick(func() {
 				s.copyDownloadText(c, tr(c, "downloads.copy_subject.recommended_args"), argsText)
