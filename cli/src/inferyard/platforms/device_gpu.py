@@ -11,15 +11,23 @@ import platform
 import re
 import shutil
 import subprocess
-import sys
+import time
+from copy import deepcopy
 from pathlib import Path
+
+from inferyard.platforms.device_gpu_windows import (
+    amd_windows_snapshot as _win_amd_snapshot,
+    parse_windows_amd_adapters as _win_parse_amd,
+    windows_cpu_features as _windows_cpu_features,
+)
 
 _NVIDIA_BASE_QUERY = (
     "index,name,driver_version,memory.total,memory.free,utilization.gpu,temperature.gpu,power.draw"
 )
 _NVIDIA_EXTENDED_QUERY = _NVIDIA_BASE_QUERY + ",compute_cap"
 _COMPUTE_CAP_RE = re.compile(r"^\d+\.\d+$")
-_WINDOWS_AVX_FEATURE_MIN_BUILD = 19041  # Windows 10 2004 (PF_AVX2 / PF_AVX512F)
+_NVIDIA_TTL_SECONDS = 5.0
+_NVIDIA_CACHE: tuple[tuple[int, int, str | None], float, dict] | None = None
 
 # Common discrete AMD PCI device IDs mapped to ROCm/HIP gfx architecture families.
 _AMD_PCI_ARCH = {
@@ -114,10 +122,7 @@ def _parse_nvidia_rows(stdout: str, *, expect_compute_cap: bool) -> list[dict]:
     return devices
 
 
-def nvidia_snapshot() -> dict:
-    executable = shutil.which("nvidia-smi")
-    if executable is None:
-        return {"status": "unavailable", "reason": "nvidia_smi_not_found", "devices": []}
+def _query_nvidia_smi(executable: str) -> dict:
     try:
         result = subprocess.run(
             [executable, "--query-gpu=" + _NVIDIA_EXTENDED_QUERY, "--format=csv,noheader,nounits"],
@@ -144,6 +149,21 @@ def nvidia_snapshot() -> dict:
         return {"status": "unavailable", "reason": "probe_timeout", "devices": []}
     except OSError, UnicodeError, ValueError, OverflowError:
         return {"status": "unavailable", "reason": "nvidia_driver_query_failed", "devices": []}
+
+
+def nvidia_snapshot() -> dict:
+    global _NVIDIA_CACHE
+    executable = shutil.which("nvidia-smi")
+    key = (id(subprocess.run), id(shutil.which), executable)
+    now = time.monotonic()
+    if _NVIDIA_CACHE is not None and _NVIDIA_CACHE[0] == key and (now - _NVIDIA_CACHE[1]) < _NVIDIA_TTL_SECONDS:
+        return deepcopy(_NVIDIA_CACHE[2])
+    if executable is None:
+        res = {"status": "unavailable", "reason": "nvidia_smi_not_found", "devices": []}
+    else:
+        res = _query_nvidia_smi(executable)
+    _NVIDIA_CACHE = (key, now, res)
+    return deepcopy(res)
 
 
 def _positive_int(raw: str | None) -> int | None:
@@ -291,89 +311,30 @@ def amd_linux_snapshot(
 
 
 def _parse_windows_amd_adapters(stdout: str) -> list[dict]:
-    if not stdout.strip():
-        return []
-    raw = json.loads(stdout)
-    rows = raw if isinstance(raw, list) else [raw] if isinstance(raw, dict) else []
-    devices: list[dict] = []
-    for idx, row in enumerate(rows):
-        if not isinstance(row, dict):
-            continue
-        name = str(row.get("Name") or "").strip()
-        pnp = str(row.get("PNPDeviceID") or "").upper()
-        lower = name.lower()
-        if "VEN_1002" not in pnp and "amd" not in lower and "radeon" not in lower:
-            continue
-        driver = str(row.get("DriverVersion") or "").strip() or None
-        pci_match = re.search(r"DEV_([0-9A-F]{4})", pnp)
-        pci_id = f"0x{pci_match.group(1).lower()}" if pci_match else None
-        arch_family = _AMD_PCI_ARCH.get(pci_id) if pci_id else None
-        missing = {
-            "memory_total_bytes": "windows_wmi_32bit_cap",
-            "memory_free_bytes": "not_measured",
-        }
-        if driver is None:
-            missing["driver_version"] = "not_reported"
-        if pci_id is None:
-            missing["pci_device_id"] = "not_reported"
-        if arch_family is None:
-            missing["arch_family"] = "not_reported"
-        devices.append(
-            {
-                "index": idx,
-                "vendor": "amd",
-                "name": name or "AMD Radeon GPU",
-                "driver_version": driver,
-                "pci_device_id": pci_id,
-                "arch_family": arch_family,
-                "memory_kind": "unmeasured",
-                "memory_total_bytes": None,
-                "memory_free_bytes": None,
-                "missing": missing,
-            }
-        )
-    return devices
+    return _win_parse_amd(stdout, _AMD_PCI_ARCH)
 
 
-def amd_windows_snapshot() -> dict:
-    powershell = shutil.which("powershell") or shutil.which("pwsh")
-    if powershell is None:
-        return {"status": "unavailable", "reason": "powershell_not_found", "devices": []}
-    script = (
-        "Get-CimInstance Win32_VideoController | "
-        "Select-Object Name,DriverVersion,AdapterRAM,PNPDeviceID | "
-        "ConvertTo-Json -Compress"
+def amd_windows_snapshot(*, winreg_mod=None, allow_powershell: bool = True) -> dict:
+    return _win_amd_snapshot(
+        _AMD_PCI_ARCH, winreg_mod=winreg_mod, allow_powershell=allow_powershell
     )
-    try:
-        result = subprocess.run(
-            [powershell, "-NoProfile", "-NonInteractive", "-Command", script],
-            capture_output=True,
-            text=True,
-            timeout=6,
-            creationflags=_no_window_flags(),
-        )
-        if result.returncode:
-            return {"status": "unavailable", "reason": "windows_gpu_query_failed", "devices": []}
-        devices = _parse_windows_amd_adapters(result.stdout)
-        if not devices:
-            return {"status": "unavailable", "reason": "no_amd_devices", "devices": []}
-        return {"status": "observed", "source": "win32_video_controller", "devices": devices}
-    except subprocess.TimeoutExpired:
-        return {"status": "unavailable", "reason": "probe_timeout", "devices": []}
-    except (OSError, UnicodeError, ValueError, TypeError):
-        return {"status": "unavailable", "reason": "windows_gpu_query_failed", "devices": []}
+
+
+_DEFAULT_AMD_WINDOWS = amd_windows_snapshot
 
 
 def detect_gpus(system: str) -> dict:
     nv = nvidia_snapshot()
-    amd = (
-        amd_linux_snapshot()
-        if system == "Linux"
-        else amd_windows_snapshot()
-        if system == "Windows"
-        else {"status": "unavailable", "reason": "unsupported_platform", "devices": []}
-    )
     nv_ok = nv.get("status") == "observed" and bool(nv.get("devices"))
+    if system == "Linux":
+        amd = amd_linux_snapshot()
+    elif system == "Windows":
+        if amd_windows_snapshot is _DEFAULT_AMD_WINDOWS:
+            amd = amd_windows_snapshot(allow_powershell=not nv_ok)
+        else:
+            amd = amd_windows_snapshot()
+    else:
+        amd = {"status": "unavailable", "reason": "unsupported_platform", "devices": []}
     amd_ok = amd.get("status") == "observed" and bool(amd.get("devices"))
     if nv_ok and amd_ok:
         return {
@@ -431,58 +392,18 @@ def _macos_cpu_features() -> tuple[dict, str, dict]:
             "platform.machine",
             {"avx2": "not_applicable_arm64", "avx512": "not_applicable_arm64"},
         )
+    from inferyard.platforms.macos_native import cached_sysctl_int
+
     features: dict[str, bool | None] = {}
     missing: dict[str, str] = {}
     for name, key in (("avx2", "hw.optional.avx2_0"), ("avx512", "hw.optional.avx512f")):
-        try:
-            res = subprocess.run(
-                ["/usr/sbin/sysctl", "-n", key], capture_output=True, text=True, timeout=2
-            )
-            val = res.stdout.strip()
-            if res.returncode == 0 and val in ("0", "1"):
-                features[name] = val == "1"
-            else:
-                features[name] = None
-                missing[name] = "not_reported"
-        except (OSError, subprocess.TimeoutExpired):
+        val = cached_sysctl_int(key)
+        if val in (0, 1):
+            features[name] = val == 1
+        else:
             features[name] = None
-            missing[name] = "query_failed"
+            missing[name] = "not_reported"
     return features, "sysctl:hw.optional", missing
-
-
-def _windows_build_number() -> int | None:
-    getter = getattr(sys, "getwindowsversion", None)
-    if getter is None:
-        return None
-    try:
-        build = getattr(getter(), "build", None)
-        return build if isinstance(build, int) and build > 0 else None
-    except OSError:
-        return None
-
-
-def _windows_cpu_features() -> tuple[dict, str, dict]:
-    build = _windows_build_number()
-    if build is None or build < _WINDOWS_AVX_FEATURE_MIN_BUILD:
-        reason = "unsupported_windows_build" if build is not None else "windows_build_unavailable"
-        return (
-            {"avx2": None, "avx512": None},
-            "kernel32:IsProcessorFeaturePresent",
-            {"avx2": reason, "avx512": reason},
-        )
-    try:
-        import ctypes
-
-        kernel32 = ctypes.windll.kernel32
-        avx2 = bool(kernel32.IsProcessorFeaturePresent(40))
-        avx512 = bool(kernel32.IsProcessorFeaturePresent(41))
-        return {"avx2": avx2, "avx512": avx512}, "kernel32:IsProcessorFeaturePresent", {}
-    except (AttributeError, OSError):
-        return (
-            {"avx2": None, "avx512": None},
-            "kernel32:IsProcessorFeaturePresent",
-            {"avx2": "query_failed", "avx512": "query_failed"},
-        )
 
 
 def cpu_features_snapshot(system: str) -> tuple[dict, str, dict]:

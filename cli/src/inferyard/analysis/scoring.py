@@ -7,8 +7,6 @@ import unicodedata
 from copy import deepcopy
 from decimal import MAX_EMAX, MIN_EMIN, Decimal, DecimalException, localcontext
 
-from jsonschema import Draft202012Validator
-
 from inferyard import SCHEMA_VERSION
 from inferyard.analysis.scoring_rules import score_rules
 from inferyard.contracts.bundle import pointer, validate_case
@@ -235,11 +233,12 @@ class ScoringContext:
                 continue
             validate_case(case)
             frozen = deepcopy(case)
-            validator = (
-                Draft202012Validator(frozen["rules"]["json_schema"])
-                if frozen["category"] == "structured"
-                else None
-            )
+            if frozen["category"] == "structured":
+                from jsonschema import Draft202012Validator
+
+                validator = Draft202012Validator(frozen["rules"]["json_schema"])
+            else:
+                validator = None
             self._cases[cid] = frozen, validator
 
     def score(self, case_id, answer, policy, version=SCORER_VERSION):

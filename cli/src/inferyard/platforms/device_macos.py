@@ -1,6 +1,7 @@
 """Bounded, read-only macOS device queries; persist only public hardware fields."""
 
 from pathlib import Path
+import platform
 import re
 import subprocess
 
@@ -21,6 +22,14 @@ def query(arguments, *, timeout=2):
         return None, "probe_timeout"
     except OSError, UnicodeError:
         return None, "query_failed"
+
+
+_DEFAULT_QUERY = query
+_XCODE_CLT_CACHE: tuple[bool | None, str | None] | None = None
+
+
+def is_default_query() -> bool:
+    return query is _DEFAULT_QUERY
 
 
 def _number(value):
@@ -116,17 +125,75 @@ def displays(text, *, unified_memory):
         return {"status": "unavailable", "reason": "invalid_output", "devices": []}
 
 
+def arm64_capable() -> bool | None:
+    if not is_default_query():
+        text, reason = query(["/usr/sbin/sysctl", "-n", "hw.optional.arm64"])
+        if reason is not None or text not in ("0", "1"):
+            return None
+        return text == "1"
+    from inferyard.platforms.macos_native import cached_sysctl_int
+
+    val = cached_sysctl_int("hw.optional.arm64")
+    if val in (0, 1):
+        return val == 1
+    text, reason = query(["/usr/sbin/sysctl", "-n", "hw.optional.arm64"])
+    return (text == "1") if reason is None and text in ("0", "1") else None
+
+
+def apple_gpu_snapshot(*, unified_memory: bool) -> dict:
+    if is_default_query():
+        from inferyard.platforms.macos_gpu_iokit import iokit_displays
+
+        native = iokit_displays(unified_memory=unified_memory)
+        if native is not None:
+            return native
+    text, reason = query(
+        [
+            "/usr/sbin/system_profiler",
+            "-json",
+            "-detailLevel",
+            "mini",
+            "-timeout",
+            "5",
+            "SPDisplaysDataType",
+        ],
+        timeout=6,
+    )
+    if reason:
+        return {"status": "unavailable", "reason": reason, "devices": []}
+    return displays(text, unified_memory=unified_memory)
+
+
 def xcode_clt_installed() -> tuple[bool | None, str | None]:
     """Read-only check whether Apple Xcode Command Line Tools are installed."""
+    global _XCODE_CLT_CACHE
+    if is_default_query() and _XCODE_CLT_CACHE is not None:
+        return _XCODE_CLT_CACHE
+    if is_default_query():
+        for candidate in (
+            Path("/var/db/xcode_select_link"),
+            Path("/Library/Developer/CommandLineTools"),
+            Path("/Applications/Xcode.app/Contents/Developer"),
+        ):
+            try:
+                if candidate.is_dir() and (candidate / "usr" / "bin").is_dir():
+                    _XCODE_CLT_CACHE = (True, None)
+                    return _XCODE_CLT_CACHE
+            except OSError:
+                continue
     text, reason = query(["/usr/bin/xcode-select", "-p"])
     if reason is None:
-        return (True, None) if bool(text) and Path(text).is_dir() else (False, "xcode_clt_missing")
-    if reason == "query_failed":
-        return False, "xcode_clt_missing"
-    return None, reason
+        res = (True, None) if bool(text) and Path(text).is_dir() else (False, "xcode_clt_missing")
+    elif reason == "query_failed":
+        res = (False, "xcode_clt_missing")
+    else:
+        res = (None, reason)
+    if is_default_query():
+        _XCODE_CLT_CACHE = res
+    return res
 
 
-def snapshot():
+def _snapshot_via_query():
     values, sources, missing = {}, {}, {}
     fields = {
         "cpu_model": "machdep.cpu.brand_string",
@@ -170,23 +237,72 @@ def snapshot():
     sources["ac_online"] = "pmset:batt"
     if values["ac_online"] is None:
         missing["ac_online"] = reason or "not_reported"
-    text, reason = query(
-        [
-            "/usr/sbin/system_profiler",
-            "-json",
-            "-detailLevel",
-            "mini",
-            "-timeout",
-            "5",
-            "SPDisplaysDataType",
-        ],
-        timeout=6,
+    values["apple_gpu"] = apple_gpu_snapshot(unified_memory=values["apple_silicon"] is True)
+    clt_ok, clt_reason = xcode_clt_installed()
+    values["xcode_clt_installed"] = clt_ok
+    sources["xcode_clt_installed"] = "xcode-select:-p"
+    if clt_ok is None and clt_reason:
+        missing["xcode_clt_installed"] = clt_reason
+    return {**values, "sources": sources, "missing": missing}
+
+
+def snapshot():
+    if not is_default_query():
+        return _snapshot_via_query()
+    from inferyard.platforms.macos_native import (
+        cached_sysctl_int,
+        cached_sysctl_string,
+        vm_available_bytes,
     )
-    values["apple_gpu"] = (
-        {"status": "unavailable", "reason": reason, "devices": []}
-        if reason
-        else displays(text, unified_memory=values["apple_silicon"] is True)
-    )
+    from inferyard.platforms.power_macos import read_native
+
+    values, sources, missing = {}, {}, {}
+    cpu_model = cached_sysctl_string("machdep.cpu.brand_string")
+    values["cpu_model"] = cpu_model
+    sources["cpu_model"] = "sysctl:machdep.cpu.brand_string"
+    if cpu_model is None:
+        missing["cpu_model"] = "not_reported"
+
+    for field, key in (
+        ("logical_cpus", "hw.logicalcpu"),
+        ("physical_cpus", "hw.physicalcpu"),
+        ("memory_total_bytes", "hw.memsize"),
+    ):
+        num = cached_sysctl_int(key)
+        values[field] = num if type(num) is int and num > 0 else None
+        sources[field] = "sysctl:" + key
+        if values[field] is None:
+            missing[field] = "not_reported"
+
+    arm = cached_sysctl_int("hw.optional.arm64")
+    values["apple_silicon"] = (arm == 1) if arm in (0, 1) else None
+    sources["apple_silicon"] = "sysctl:hw.optional.arm64"
+    if values["apple_silicon"] is None:
+        missing["apple_silicon"] = "not_reported"
+
+    os_ver = platform.mac_ver()[0] or cached_sysctl_string("kern.osproductversion")
+    values["os_version"] = os_ver or None
+    sources["os_version"] = "sw_vers:productVersion"
+    if values["os_version"] is None:
+        missing["os_version"] = "not_reported"
+
+    available = vm_available_bytes()
+    total = values["memory_total_bytes"]
+    if available is not None and total is not None and available > total:
+        available = None
+    values["mem_available_bytes"] = available
+    values["memory_available_is_estimate"] = True
+    sources["memory_available_bytes"] = "vm_stat:free+inactive+speculative"
+    if available is None:
+        missing["memory_available_bytes"] = "invalid_output"
+
+    ac_online, _ = read_native()
+    values["ac_online"] = ac_online
+    sources["ac_online"] = "iokit:IOPSCopyPowerSourcesInfo"
+    if ac_online is None:
+        missing["ac_online"] = "not_reported"
+
+    values["apple_gpu"] = apple_gpu_snapshot(unified_memory=values["apple_silicon"] is True)
     clt_ok, clt_reason = xcode_clt_installed()
     values["xcode_clt_installed"] = clt_ok
     sources["xcode_clt_installed"] = "xcode-select:-p"

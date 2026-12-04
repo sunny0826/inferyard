@@ -42,6 +42,7 @@ uv tool upgrade inferyard
 | `inferyard plan` | 预览（`--dry-run`）或冻结离线实验计划（支持 `--preset context-speed` 用于长上下文速度测试） |
 | `inferyard matrix run` | 按 `matrix_plan` JSON 在本机无人值守执行 引擎 × 模型 × 上下文长度 × 参数变体 矩阵（`--plan`、`--out`）：逐组主机预检、可选冒烟检查、自动起停服务、生成已核验的 `studio.json` 与 `matrix-summary.json`；使用同一 `--out` 重跑即可续测 |
 | `inferyard mcp` | 通过 MCP（stdio）向本机 agent 提供矩阵工具（`schema`、`matrix_validate`、`matrix_start`、`matrix_status`）；`matrix_start` 在后台运行，客户端退出不影响测评，见 [docs/matrix-run.md](docs/matrix-run.md) |
+| `inferyard worker --stdio` | 运行基于 stdio 的常驻预热 CLI 工作进程（供 Studio `WorkerPool` 复用）或自动过期的本机私有 Unix 套接字热守护进程（`--daemon-sock`） |
 | `inferyard probe` / `run` / `resume` | 探测已绑定服务、执行单次/计划测评，或续测未执行用例 |
 | `inferyard verify` / `report` / `speed-results` | 离线核验封存 run、合并生成 `studio.json` 报告，或读取已核验的长上下文速度批次结果 |
 | `inferyard compare` / `compare-engines` | 离线对比冻结测评证据或跨引擎对比批次 |

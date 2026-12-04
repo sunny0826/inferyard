@@ -113,13 +113,11 @@ def validate_runtime_config(config: dict) -> None:
         raise ContractError("config.generation.max_tokens", "exceeds total context size")
 
 
-def load_config(path: str | Path) -> LoadedConfig:
-    source = Path(path).resolve()
-    raw = read_document(source)
-    try:
-        incoming = tomllib.loads(raw.decode("utf-8"))
-    except (tomllib.TOMLDecodeError, UnicodeError) as exc:
-        raise ContractError("config", "invalid UTF-8 TOML syntax") from exc
+_BUNDLE_DOC_CACHE: dict[tuple[int, int, int, int], tuple[str, Document]] = {}
+_CONFIG_DOC_CACHE: dict[tuple[int, int, int, int], tuple[bytes, Document, str, str]] = {}
+
+
+def _normalize_parsed_config(incoming: dict, source: Path) -> dict:
     from inferyard.evidence.formats import require_input
 
     require_input(incoming, "config")
@@ -159,15 +157,86 @@ def load_config(path: str | Path) -> LoadedConfig:
         normalized["evidence"][key] = [
             str((source.parent / value).resolve()) for value in normalized["evidence"][key]
         ]
-    bundle_raw = read_document(Path(normalized["bundle"]["path"]))
+    return normalized
+
+
+def verify_rendered_config(path: str | Path, content: str, expected: dict) -> bool:
+    """Verify rendered TOML normalizes identically to expected without re-parsing the bundle JSON."""
+    source = Path(path).resolve()
+    try:
+        incoming = tomllib.loads(content)
+        normalized = _normalize_parsed_config(incoming, source)
+    except (tomllib.TOMLDecodeError, UnicodeError, ContractError):
+        return False
+    return normalized == expected
+
+
+def _load_bundle_document(bundle_path: Path) -> tuple[str, Document]:
+    from inferyard.evidence.formats import require_input
+
+    st = bundle_path.stat()
+    cache_key = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
+    cached = _BUNDLE_DOC_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
+    bundle_raw = read_document(bundle_path)
     try:
         bundle_data = strict_json_loads(bundle_raw.decode("utf-8"))
     except UnicodeError as exc:
         raise ContractError("bundle", "invalid UTF-8") from exc
     require_input(bundle_data, "bundle")
-    bundle = Document.parse("bundle", bundle_data)
-    if bundle_data["version"] != normalized["bundle"]["version"]:
+    doc = Document.parse("bundle", bundle_data)
+    version = str(bundle_data["version"])
+    try:
+        after = bundle_path.stat()
+        if (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns) == cache_key:
+            _BUNDLE_DOC_CACHE.pop(cache_key, None)
+            _BUNDLE_DOC_CACHE[cache_key] = (version, doc)
+            while len(_BUNDLE_DOC_CACHE) > 8:
+                _BUNDLE_DOC_CACHE.pop(next(iter(_BUNDLE_DOC_CACHE)))
+    except OSError:
+        pass
+    return version, doc
+
+
+def load_config(path: str | Path) -> LoadedConfig:
+    source = Path(path).resolve()
+    st_key = None
+    try:
+        st = source.stat()
+        st_key = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
+    except OSError:
+        pass
+    if st_key is not None and (cached := _CONFIG_DOC_CACHE.get(st_key)) is not None:
+        raw, config_doc, bundle_path_str, expected_bundle_ver = cached
+        bundle_version, bundle = _load_bundle_document(Path(bundle_path_str))
+        if bundle_version != expected_bundle_ver:
+            raise ContractError("config.bundle.version", "does not match corpus version")
+        return LoadedConfig(source, config_doc, bundle, raw, "application/toml")
+
+    raw = read_document(source)
+    try:
+        incoming = tomllib.loads(raw.decode("utf-8"))
+    except (tomllib.TOMLDecodeError, UnicodeError) as exc:
+        raise ContractError("config", "invalid UTF-8 TOML syntax") from exc
+    normalized = _normalize_parsed_config(incoming, source)
+    bundle_version, bundle = _load_bundle_document(Path(normalized["bundle"]["path"]))
+    if bundle_version != normalized["bundle"]["version"]:
         raise ContractError("config.bundle.version", "does not match corpus version")
-    return LoadedConfig(
-        source, Document.parse("config", normalized), bundle, raw, "application/toml"
-    )
+    config_doc = Document.parse("config", normalized)
+    if st_key is not None:
+        try:
+            after = source.stat()
+            if (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns) == st_key:
+                _CONFIG_DOC_CACHE.pop(st_key, None)
+                _CONFIG_DOC_CACHE[st_key] = (
+                    raw,
+                    config_doc,
+                    normalized["bundle"]["path"],
+                    normalized["bundle"]["version"],
+                )
+                while len(_CONFIG_DOC_CACHE) > 16:
+                    _CONFIG_DOC_CACHE.pop(next(iter(_CONFIG_DOC_CACHE)))
+        except OSError:
+            pass
+    return LoadedConfig(source, config_doc, bundle, raw, "application/toml")

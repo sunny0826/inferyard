@@ -47,6 +47,29 @@ def merge(current: str, nxt: str) -> str:
 
 def _tree(pid: int) -> list[psutil.Process]:
     root = psutil.Process(pid)
+    if os.uname().sysname == "Darwin" if hasattr(os, "uname") else False:
+        from inferyard.platforms.macos_native import child_pids
+
+        out = [root]
+        seen = {pid}
+        queue = [pid]
+        used_native = True
+        while queue:
+            cur = queue.pop()
+            kids = child_pids(cur)
+            if kids is None:
+                used_native = False
+                break
+            for k in kids:
+                if k not in seen:
+                    seen.add(k)
+                    queue.append(k)
+                    try:
+                        out.append(psutil.Process(k))
+                    except psutil.NoSuchProcess:
+                        continue
+        if used_native:
+            return out
     return [root, *root.children(recursive=True)]
 
 

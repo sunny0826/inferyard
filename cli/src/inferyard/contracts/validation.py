@@ -90,8 +90,22 @@ def _compile_kind_dispatch(alternatives, branches):
     return dispatch
 
 
+def _allowed_union_types(alt: dict) -> tuple[type, ...] | None:
+    if "oneOf" in alt or "anyOf" in alt or "type" not in alt:
+        return None
+    kinds = alt["type"]
+    kinds = (kinds,) if isinstance(kinds, str) else kinds
+    return tuple(
+        t for k in kinds for t in ((int, float) if k == "number" else (_JSON_TYPES[k],))
+    )
+
+
 def _compile_union(spec, alternatives, nodes):
     branches = tuple(_compile(branch, nodes) for branch in alternatives)
+    typed_branches = tuple(
+        (_allowed_union_types(alt), branch)
+        for alt, branch in zip(alternatives, branches, strict=True)
+    )
     kind_dispatch = _compile_kind_dispatch(alternatives, branches)
     discriminators = []
     for discriminator in ("event_type", "category"):
@@ -110,7 +124,10 @@ def _compile_union(spec, alternatives, nodes):
     one_of = "oneOf" in spec
 
     def validate(value, path):
-        if type(value) is dict:
+        vtype = type(value)
+        if vtype is float and not math.isfinite(value):
+            raise ContractError(path, "does not match the allowed types or variants")
+        if vtype is dict:
             for discriminator, enums, dispatch in discriminators:
                 if discriminator not in value:
                     continue
@@ -124,7 +141,7 @@ def _compile_union(spec, alternatives, nodes):
                         if selected in values
                     ]
                 if len(matches) == 1:
-                    validate_value(value, matches[0], path)
+                    matches[0](value, path)
                     return
                 if not matches:
                     raise ContractError(_field(path, discriminator), "unsupported enum value")
@@ -133,16 +150,20 @@ def _compile_union(spec, alternatives, nodes):
                 selected_branch = kind_dispatch.get(selected_kind)
                 if selected_branch is not None:
                     try:
-                        validate_value(value, selected_branch, path)
+                        selected_branch(value, path)
                     except ContractError:
                         pass
                     else:
                         return
         successes = 0
-        for branch in branches:
+        for allowed, branch in typed_branches:
+            if allowed is not None and vtype not in allowed:
+                continue
             try:
-                validate_value(value, branch, path)
+                branch(value, path)
                 successes += 1
+                if not one_of:
+                    return
             except ContractError:
                 pass
         if not successes or (one_of and successes != 1):
@@ -174,6 +195,8 @@ def _compile_node(spec, nodes):
     additional = spec.get("additionalProperties")
     if isinstance(additional, dict):
         additional = _compile(additional, nodes)
+    additional_fn = additional if callable(additional) else None
+    reject_additional = additional is False
 
     def validate(value, path):
         value_type = type(value)
@@ -206,7 +229,7 @@ def _compile_node(spec, nodes):
                 raise ContractError(path, "too many items")
             if items is not None:
                 for index, item in enumerate(value):
-                    validate_value(item, items, f"{path}[{index}]")
+                    items(item, f"{path}[{index}]")
         if value_type is dict:
             if len(value) < min_properties:
                 raise ContractError(path, "too few fields")
@@ -218,11 +241,11 @@ def _compile_node(spec, nodes):
                     raise ContractError(path, "field names must be strings")
                 child = properties.get(key)
                 if child is not None:
-                    validate_value(item, child[0], path + child[1])
-                elif additional is False:
+                    child[0](item, path + child[1])
+                elif reject_additional:
                     raise ContractError(_field(path, key), "unknown field")
-                elif callable(additional):
-                    validate_value(item, additional, _field(path, key))
+                elif additional_fn is not None:
+                    additional_fn(item, _field(path, key))
 
     return validate
 

@@ -19,11 +19,16 @@ from inferyard.analysis.ledger import read_trial
 from inferyard.contracts.redaction import Redactor
 from inferyard.evidence.storage import read_json
 from inferyard.evidence.token_budgets import collect_budgets
-from inferyard.platforms.identity import memory_available
+from inferyard.platforms.identity import memory_available, process_start_ticks, static_preflight
 from inferyard.platforms.resources import ResourceSampler
 from inferyard.registry import WINDOWS_BATCH_ADAPTERS, adapter_factory
 from inferyard.runtime.request_execution import TrialRequests
-from inferyard.runtime.runner import Dependencies, read_configuration_source, transport_config
+from inferyard.runtime.runner import (
+    Dependencies,
+    _guard as _default_guard,
+    read_configuration_source,
+    transport_config,
+)
 from inferyard.runtime.safety import SafetyGuard, monitor
 from inferyard.runtime.safety_trace import SafetyTrace
 from inferyard.runtime.service_observation import observation_manifest
@@ -143,10 +148,10 @@ async def run_trial(
         if memory_available() < budget["min_available_memory_bytes"]:
             raise PreflightError("memory_safety_budget_reached")
         if not (is_local(config) and periodic):
-            if service or not is_local(config):
+            if service:
                 deps.guard(config, files)
             elif not all(item.unchanged() for item in files):
-                # The local adapter verifies the bound service at each request boundary.
+                # Incarnation-checked paths verify full binding at preflight and trial seal.
                 raise PreflightError("identity_file_changed")
         if safety is not None:
             safety.check(periodic=periodic)
@@ -201,6 +206,36 @@ async def run_trial(
             diagnostic=diagnostic or (single and profile.kind != "run"),
             policy=plan["experiment"].get("environment_admission"),
         )
+        from inferyard.platforms.identity import verify_process as _orig_verify_process
+        from inferyard.runtime import runner as _runner_mod
+
+        preflight_local_bound = (
+            is_local(config)
+            and deps.preflight is static_preflight
+            and deps.guard is _default_guard
+            and isinstance(identity.get("process"), dict)
+            and "pid" in identity["process"]
+        )
+        preflight_prism_bound = (
+            not is_local(config)
+            and deps.preflight is static_preflight
+            and deps.guard is _default_guard
+            and _runner_mod.verify_process is _orig_verify_process
+            and isinstance(identity.get("process"), dict)
+            and "pid" in identity["process"]
+        )
+
+        def _confirm_local_incarnation() -> None:
+            proc_info = identity["process"]
+            for row in (proc_info, *proc_info.get("workers", ())):
+                if process_start_ticks(row["pid"]) != row["start_ticks"]:
+                    raise PreflightError("local_engine_bound_service_changed")
+
+        def _confirm_prism_incarnation() -> None:
+            proc_info = identity["process"]
+            if process_start_ticks(proc_info["pid"]) != proc_info["start_ticks"]:
+                raise PreflightError("service_process_identity_changed")
+
         policy = None if single else plan["experiment"].get("safety")
         if is_local(config):
             from inferyard.runtime.local_profile import safety_policy
@@ -211,7 +246,14 @@ async def run_trial(
             safety_trace = SafetyTrace(store, policy["interval_seconds"])
             store.observe("safety_policy", safety.metadata(), stage="prepare")
         if not single or is_local(config):
-            guard(config, files)
+            if preflight_local_bound:
+                _confirm_local_incarnation()
+                guard(config, files, service=False)
+            elif preflight_prism_bound:
+                _confirm_prism_incarnation()
+                guard(config, files, service=False)
+            else:
+                guard(config, files)
         if policy is not None:
             safety_task = asyncio.create_task(
                 monitor(
@@ -229,11 +271,23 @@ async def run_trial(
         store.observe("environment", identity["environment"], stage="start")
         if is_local(config):
             from inferyard.runtime.local_host import admit
-            from inferyard.runtime.lock import process_start_ticks
+            from inferyard.runtime.lock import process_start_ticks as lock_start_ticks
 
-            admit(lock, config, bundle, identity, process_start_ticks)
+            admit(lock, config, bundle, identity, lock_start_ticks)
         adapter = deps.adapter(identity["origin"], secret=secret)
-        guard(config, files)
+        if preflight_local_bound and hasattr(adapter, "seed_verified_binding"):
+            from inferyard.platforms.local_engines import verify_bound_service
+
+            if getattr(adapter, "_verify_binding", None) is verify_bound_service:
+                adapter.seed_verified_binding(config, identity["process"])
+        if preflight_local_bound:
+            _confirm_local_incarnation()
+            guard(config, files, service=False)
+        elif preflight_prism_bound:
+            _confirm_prism_incarnation()
+            guard(config, files, service=False)
+        else:
+            guard(config, files)
         if single:
             deadline.check()
         else:
@@ -283,6 +337,12 @@ async def run_trial(
         sampler = deps.sampler(store, config)
         sampler.use_start_environment(identity["environment"])
         sampler_task = asyncio.create_task(sampler.run())
+        def request_guard(cfg, fls, *, service=True):
+            if preflight_prism_bound and service:
+                _confirm_prism_incarnation()
+                return guard(cfg, fls, service=False)
+            return guard(cfg, fls, service=service)
+
         execution = TrialRequests(
             store,
             config,
@@ -291,7 +351,7 @@ async def run_trial(
             sampler,
             sampler_task,
             lock,
-            guard,
+            request_guard,
             files,
             scorer=deps.scorer,
         )
@@ -328,6 +388,8 @@ async def run_trial(
         if hasattr(adapter, "verify_service"):
             # Requests only re-checked process incarnations; prove the full binding still holds.
             await adapter.verify_service(config["execution"]["idle_wait_seconds"])
+        elif preflight_prism_bound:
+            guard(config, files, service=True)
     except asyncio.CancelledError:
         code, reason = (
             (3, safety_reason)

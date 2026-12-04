@@ -21,17 +21,33 @@ def planned_inputs(config, selected, *, kind="run"):
 
 
 async def collect_budgets(adapter, config, bundle, selected, *, kind="run"):
+    import asyncio
+
     cases = {c["case_id"]: c for c in bundle["cases"]}
-    entries = []
-    for phase, cid in planned_inputs(config, selected, kind=kind):
-        prompt = cases[cid]["prompt"] if cid is not None else config["execution"][phase + "_prompt"]
-        entries.append(
+    planned = planned_inputs(config, selected, kind=kind)
+    if len(planned) <= 1 or getattr(adapter, "local_profile", False):
+        entries = [
             {
                 "phase": phase,
                 "case_id": cid,
-                "budget": await adapter.token_budget(config, prompt),
+                "budget": await adapter.token_budget(
+                    config,
+                    cases[cid]["prompt"] if cid is not None else config["execution"][phase + "_prompt"],
+                ),
             }
-        )
+            for phase, cid in planned
+        ]
+        return {"definition": DEFINITION, "entries": entries}
+
+    sem = asyncio.Semaphore(12)
+
+    async def _one(phase, cid):
+        prompt = cases[cid]["prompt"] if cid is not None else config["execution"][phase + "_prompt"]
+        async with sem:
+            budget = await adapter.token_budget(config, prompt)
+        return {"phase": phase, "case_id": cid, "budget": budget}
+
+    entries = list(await asyncio.gather(*(_one(phase, cid) for phase, cid in planned)))
     return {"definition": DEFINITION, "entries": entries}
 
 

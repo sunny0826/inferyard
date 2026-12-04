@@ -4,7 +4,7 @@ from pathlib import Path
 
 from inferyard.config.bundle import require_review
 from inferyard.config.community_assets import libraries, model_template
-from inferyard.config.loader import load_config
+from inferyard.config.loader import verify_rendered_config
 from inferyard.provisioning.preparation_io import (
     NewDirectory,
     PreparationError,
@@ -259,7 +259,7 @@ def create(request):
     if system == "Darwin":
         output.json("engine-sha256.json", library_map)
     candidate = output.write("candidate.toml", content.encode())
-    if load_config(candidate).config.to_dict() != config:
+    if not verify_rendered_config(candidate, content, config):
         raise PreparationError("serialization_mismatch", 4)
     from inferyard.config.local_engines.description_legacy import describe as describe_legacy
 

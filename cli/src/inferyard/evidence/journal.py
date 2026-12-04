@@ -11,6 +11,7 @@ from inferyard.evidence.run_inputs import frozen_inputs
 from inferyard.evidence.run_records import RunRecords
 from inferyard.evidence.storage import EvidenceStore, atomic_bytes
 from inferyard.provenance import tool_source_hash
+from inferyard.runtime.live_events import emit_live_event
 
 
 def trial_for(plan, trial_id):
@@ -191,6 +192,13 @@ class TrialJournal(RunRecords, EvidenceStore):
             raise
         self.selected = selected
         self.scorer_sha256 = selection["scorer_sha256"]
+        emit_live_event(
+            {
+                "kind": "run_created",
+                "run_id": self.run_id,
+                "run_path": str(self.path.resolve()),
+            }
+        )
 
     def _publish_observation(self, row):
         self._append_encoded("observations.jsonl", json_bytes(row), sync=True)
@@ -236,6 +244,7 @@ class TrialJournal(RunRecords, EvidenceStore):
             sync=event_type in ("request_started", "request_finished", "score", "run_stopped"),
         )
         self._seq["events.jsonl"] = seq
+        emit_live_event({"kind": "trial_event", "run_id": self.run_id, "row": event})
         return event
 
     def sample(self, sample):
@@ -253,6 +262,7 @@ class TrialJournal(RunRecords, EvidenceStore):
         validate_document("sample", value)
         self._append("memory.jsonl", value)
         self._seq["memory.jsonl"] = seq
+        emit_live_event({"kind": "memory_sample", "run_id": self.run_id, "row": value})
 
     def seal(self, extra=None):
         try:

@@ -7,6 +7,7 @@ from pathlib import Path
 
 CASES = [
     ["--help"],
+    ["--version"],
     ["--versions"],
     ["--schema", "sample"],
     ["verify", "--help"],
@@ -37,6 +38,7 @@ CASES = [
     ["--schema", "serve_plan"],
     ["matrix", "--help"],
     ["matrix", "run", "--help"],
+    ["worker", "--help"],
     ["--schema", "matrix_plan"],
     ["--schema", "matrix_summary"],
     ["engine", "check", "--help"],
@@ -108,6 +110,9 @@ for arguments in CASES:
         continue
     if code != 0 or err.getvalue():
         failures.append(" ".join([*arguments, str(code), err.getvalue()]))
+    elif arguments == ["--version"]:
+        if not out.getvalue().startswith("inferyard "):
+            failures.append(" ".join([*arguments, "invalid_version_stdout"]))
     elif "--help" not in arguments and not isinstance(json.loads(out.getvalue()), dict):
         failures.append(" ".join([*arguments, "non_dict_json"]))
 

@@ -4,7 +4,7 @@ from copy import deepcopy
 from pathlib import Path
 
 from inferyard.bundles.registry import effective_execution_hints
-from inferyard.config.loader import load_config
+from inferyard.config.loader import verify_rendered_config
 from inferyard.config.toml_writer import render
 from inferyard.contracts.engine_profiles import REASONING_MODES
 from inferyard.contracts.schemas_config import CONFIG_DEFAULTS
@@ -276,8 +276,13 @@ def create(request):
             model = model_input
             context = request.context_size or 8192
             if family == "llama-cpp":
-                backend = inferred_mode or default_llama_cpp_backend(
-                    Path(installation["executable"]), system
+                backend = (
+                    "cpu"
+                    if reusing_managed and inferred_mode is None
+                    else (
+                        inferred_mode
+                        or default_llama_cpp_backend(Path(installation["executable"]), system)
+                    )
                 )
             else:
                 backend = "metal" if system == "Darwin" else "cpu"
@@ -438,7 +443,7 @@ def create(request):
                 polystrata_log_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             output.write("strata-candidate.json", json_bytes(derived_polystrata_config))
         candidate = output.write("candidate.toml", content.encode())
-        if load_config(candidate).config.to_dict() != config:
+        if not verify_rendered_config(candidate, content, config):
             raise PreparationError("serialization_mismatch", 4)
 
         item_details = {

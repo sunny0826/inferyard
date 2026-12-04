@@ -333,8 +333,10 @@ async def wait_for_service_ready(
     timeout: float = DEFAULT_READY_TIMEOUT,
     interval: float = DEFAULT_PROBE_INTERVAL,
 ) -> tuple[bool, str, str]:
-    """Poll loopback HTTP readiness until ready, exited, or timed out."""
+    """Poll loopback HTTP readiness with fast exponential backoff until ready, exited, or timed out."""
     deadline = time.monotonic() + max(timeout, 0.05)
+    backoff = (0.005, 0.01, 0.025, 0.05, 0.2)
+    attempt = 0
     while True:
         if not is_alive():
             return False, "", "exited"
@@ -351,7 +353,9 @@ async def wait_for_service_ready(
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             return False, "", "timeout"
-        await asyncio.sleep(min(interval, remaining))
+        step = min(backoff[min(attempt, len(backoff) - 1)], interval)
+        attempt += 1
+        await asyncio.sleep(min(step, remaining))
 
 
 def _sample_nvidia_vram_bytes(pids: set[int]) -> int:
@@ -380,8 +384,10 @@ def _sample_nvidia_vram_bytes(pids: set[int]) -> int:
     return total
 
 
-def sample_process_tree_memory(pid: int, start_ticks: int) -> int | None:
-    """Return total RSS + discrete GPU VRAM bytes for the verified process tree."""
+def sample_process_tree_memory(
+    pid: int, start_ticks: int, *, include_vram: bool = True
+) -> int | None:
+    """Return total RSS (+ discrete GPU VRAM when include_vram=True) for the verified process tree."""
     if type(pid) is not int or type(start_ticks) is not int:
         return None
     try:
@@ -403,7 +409,7 @@ def sample_process_tree_memory(pid: int, start_ticks: int) -> int | None:
             continue
     if not measured:
         return None
-    return total + _sample_nvidia_vram_bytes(pids)
+    return total + (_sample_nvidia_vram_bytes(pids) if include_vram else 0)
 
 
 def find_binary_runtime_receipt(engine_binary: Path) -> Path | None:

@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from inferyard.config.loader import load_config
+from inferyard.config.loader import LoadedConfig, load_config, verify_rendered_config
 from inferyard.config.service_binding import arguments as process_arguments
 from inferyard.config.toml_writer import render
 from inferyard.contracts.endpoint import validate_endpoint
@@ -54,10 +54,10 @@ def _reconcile_polystrata_sibling_config(config: dict, pid: int, expected_start:
     engine["polystrata_config_path"] = live_cfg_raw
 
 
-def prepare(request):
+def prepare(request, *, loaded: LoadedConfig | None = None):
     validate_endpoint(request.endpoint_url)
     out = new_path(request.out, (request.candidate,))
-    config = load_config(request.candidate).config.to_dict()
+    config = (loaded or load_config(request.candidate)).config.to_dict()
     if type(request.server_pid) is not int or request.server_pid <= 0:
         raise PreparationError("invalid_input")
     start = process_start_ticks(request.server_pid)
@@ -78,7 +78,7 @@ def prepare(request):
     output = NewDirectory(request.out, (request.candidate,))
     output.write("binding.json", json_bytes(binding))
     target = output.write("config.toml", content.encode())
-    if load_config(target).config.to_dict() != config:
+    if not verify_rendered_config(target, content, config):
         raise PreparationError("serialization_mismatch", 4)
     endpoint = config["endpoint"]
     binding, _ = bound_json(endpoint["binding_path"], endpoint["binding_sha256"])

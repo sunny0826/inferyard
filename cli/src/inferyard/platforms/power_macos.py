@@ -58,16 +58,44 @@ def native_policy(ac_online, low_power_mode, power_mode):
     }
 
 
+_CF_CACHE: dict[int, tuple[object, object]] = {}
+_DEFAULT_CDLL_ID: int | None = None
+_RECENT_POWER: tuple[int, tuple[object, object]] | None = None
+
+
 def read_native():
     """Read AC/battery and the active power profile once. Failure is (None, None)."""
+    import ctypes
+    import time
+
+    global _DEFAULT_CDLL_ID, _RECENT_POWER
+    if _DEFAULT_CDLL_ID is None:
+        _DEFAULT_CDLL_ID = id(ctypes.CDLL)
+    is_default = id(ctypes.CDLL) == _DEFAULT_CDLL_ID
+    if is_default and _RECENT_POWER is not None:
+        now = time.monotonic_ns()
+        if 0 <= now - _RECENT_POWER[0] <= 150_000_000:
+            ac, pol = _RECENT_POWER[1]
+            return ac, (dict(pol) if isinstance(pol, dict) else pol)
     try:
-        return _read_iokit()
+        res = _read_iokit()
     except AttributeError, OSError, ValueError:
         return None, None
+    if is_default and res[0] is not None:
+        _RECENT_POWER = (
+            time.monotonic_ns(),
+            (res[0], dict(res[1]) if isinstance(res[1], dict) else res[1]),
+        )
+    return res
 
 
 def _cf():
     import ctypes
+
+    key = id(ctypes.CDLL)
+    cached = _CF_CACHE.get(key)
+    if cached is not None:
+        return cached
 
     core = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
     iokit = ctypes.CDLL("/System/Library/Frameworks/IOKit.framework/IOKit")
@@ -96,6 +124,8 @@ def _cf():
     iokit.IOPSGetProvidingPowerSourceType.argtypes = [ctypes.c_void_p]
     iokit.IOPSGetProvidingPowerSourceType.restype = ctypes.c_void_p
     iokit.IOPMCopyPMPreferences.restype = ctypes.c_void_p
+    if len(_CF_CACHE) < 4:
+        _CF_CACHE[key] = (core, iokit)
     return core, iokit
 
 

@@ -45,6 +45,7 @@ uv tool upgrade inferyard
 | `inferyard plan` | Preview (`--dry-run`) or freeze an experiment plan, including `--preset context-speed` for `zh-context-speed` |
 | `inferyard matrix run` | Run an unattended engine × model × context × flag-variant matrix on this machine from a `matrix_plan` JSON (`--plan`, `--out`): per-trial host preflight, optional smoke gate, service start/stop, verified `studio.json`, and `matrix-summary.json`; rerun with the same `--out` to resume |
 | `inferyard mcp` | Serve matrix tools (`schema`, `matrix_validate`, `matrix_start`, `matrix_status`) to a local agent over MCP stdio; `matrix_start` runs in the background and survives the client — see [docs/matrix-run.md](docs/matrix-run.md) |
+| `inferyard worker --stdio` | Run a persistent pre-warmed CLI worker over stdio (used by Studio `WorkerPool`) or an auto-expiring local Unix-socket daemon (`--daemon-sock`) |
 | `inferyard probe` / `run` / `resume` | Probe a bound service, run a serial or planned benchmark, or resume unexecuted cases |
 | `inferyard verify` / `report` / `speed-results` | Verify sealed runs offline, build a combined `studio.json` report, or read verified context-speed batch results |
 | `inferyard compare` / `compare-engines` | Compare frozen trial evidence or multi-block engine comparison batches offline |

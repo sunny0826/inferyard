@@ -13,38 +13,46 @@ def darwin_confirmed_no_metal() -> bool:
     if platform.system() != "Darwin":
         return False
     from inferyard.contracts.validation import strict_json_loads
-    from inferyard.platforms.device_macos import displays, query
+    from inferyard.platforms import device_macos
 
-    arm64, arm_reason = query(["/usr/sbin/sysctl", "-n", "hw.optional.arm64"])
-    if arm_reason is not None or arm64 not in ("0", "1"):
+    arm64 = device_macos.arm64_capable()
+    if arm64 is None:
         return False
-    if arm64 == "0":
+    if arm64 is False:
         return True
-    raw, reason = query(
-        [
-            "/usr/sbin/system_profiler",
-            "-json",
-            "-detailLevel",
-            "mini",
-            "-timeout",
-            "5",
-            "SPDisplaysDataType",
-        ],
-        timeout=6,
-    )
-    if reason is not None or not raw:
-        return False
-    try:
-        data = strict_json_loads(raw)
-    except (TypeError, ValueError):
-        return False
-    if not isinstance(data, dict) or not isinstance(data.get("SPDisplaysDataType"), list):
-        return False
-    gpu = displays(raw, unified_memory=True)
-    return not any(
-        d.get("metal_supported") is True and str(d.get("name") or "").startswith("Apple")
-        for d in gpu.get("devices", ())
-    )
+    if not device_macos.is_default_query():
+        raw, reason = device_macos.query(
+            [
+                "/usr/sbin/system_profiler",
+                "-json",
+                "-detailLevel",
+                "mini",
+                "-timeout",
+                "5",
+                "SPDisplaysDataType",
+            ],
+            timeout=6,
+        )
+        if reason is not None or not raw:
+            return False
+        try:
+            data = strict_json_loads(raw)
+        except (TypeError, ValueError):
+            return False
+        if not isinstance(data, dict) or not isinstance(data.get("SPDisplaysDataType"), list):
+            return False
+        gpu = device_macos.displays(raw, unified_memory=True)
+        return not any(
+            d.get("metal_supported") is True and str(d.get("name") or "").startswith("Apple")
+            for d in gpu.get("devices", ())
+        )
+    gpu = device_macos.apple_gpu_snapshot(unified_memory=True)
+    if gpu.get("status") == "observed":
+        return not any(
+            d.get("metal_supported") is True and str(d.get("name") or "").startswith("Apple")
+            for d in gpu.get("devices", ())
+        )
+    return gpu.get("reason") == "no_accelerator_devices"
 
 
 def startup(

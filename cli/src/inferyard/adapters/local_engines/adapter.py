@@ -47,6 +47,7 @@ class LocalEngineAdapter(LabAdapter):
         self.queue_ready = False
         # Full binding verified for this service; requests only re-check incarnations.
         self._verified = False
+        self._seeded_from_preflight = False
 
     @staticmethod
     def request_body(config, prompt, *, stream=True):
@@ -91,8 +92,15 @@ class LocalEngineAdapter(LabAdapter):
         """Fully verify once per run; per-request checks only prove the same incarnations."""
         if self._verified:
             self._same_incarnation()
-        else:
-            await self._bound(deadline)
+            return self._service_binding
+        return await self._bound(deadline)
+
+    def seed_verified_binding(self, config, service_binding):
+        """Adopt the full binding already verified during static_preflight."""
+        self._config = deepcopy(config)
+        self._service_binding = deepcopy(service_binding)
+        self._verified = True
+        self._seeded_from_preflight = True
 
     async def verify_service(self, seconds):
         """Full end-of-run verification: catches changes start ticks cannot (tree, mappings)."""
@@ -123,45 +131,36 @@ class LocalEngineAdapter(LabAdapter):
         store["/status"] = {**record, "body": json.dumps(observed, sort_keys=True)}
         return observed
 
+    @staticmethod
+    def _record_body(path, record, matrix):
+        matrix[path] = record
+        if record["available"] is not True:
+            raise PreflightError("local_engine_observation_unavailable")
+        return record["body"]
+
     async def discover(self, config):
+        if self._config is not None and config != self._config:
+            self._verified = False
+            self._seeded_from_preflight = False
         self._config = deepcopy(config)
         family = config["engine"]["family"]
         self.timing_definition = SERVER_DEFINITION if family == "llama-cpp" else None
         deadline = time.monotonic() + config["execution"]["idle_wait_seconds"]
         matrix = {}
+        verify_step = self._confirm_bound if self._seeded_from_preflight else self._bound
         try:
-            binding = await self._bound(deadline)
+            binding = await verify_step(deadline)
             if family == "lmstudio" and self._observer is None:
                 self._observer = LMStudioObserver(binding)
-            models(
-                await self._endpoint("/v1/models", deadline, matrix),
-                config["engine"]["served_model"],
-                family=family,
-            )
             if family == "lmstudio":
+                models(
+                    await self._endpoint("/v1/models", deadline, matrix),
+                    config["engine"]["served_model"],
+                    family=family,
+                )
                 async with asyncio.timeout_at(deadline):
                     payload = await self._observer.inspect()
                 properties = service(family, payload, config)
-            elif family == "polystrata":
-                health = parse_json_body(await self._endpoint("/health", deadline, matrix))
-                payload = parse_json_body(
-                    await self._endpoint(VERSION_PATHS[family], deadline, matrix)
-                )
-                properties = service(family, payload, config, health=health)
-            else:
-                payload = parse_json_body(
-                    await self._endpoint(VERSION_PATHS[family], deadline, matrix)
-                )
-                properties = service(family, payload, config)
-            if family == "polystrata":
-                prom = await self.inspect_endpoint("/metrics/prometheus", deadline=deadline)
-                matrix["/metrics/prometheus"] = prom
-                if prom["available"] is not True:
-                    sanitized = await self._polystrata_status(deadline, matrix)
-                    queue(family, config["engine"]["served_model"], None, sanitized)
-            elif family != "lmstudio":
-                await self._endpoint("/metrics", deadline, matrix)
-            else:
                 async with asyncio.timeout_at(deadline):
                     normalized = queue(
                         family, config["engine"]["served_model"], None, await self._observer.idle()
@@ -172,7 +171,42 @@ class LocalEngineAdapter(LabAdapter):
                     "status_code": None,
                     "body": json.dumps(normalized, sort_keys=True),
                 }
-            await self._bound(deadline)
+            elif family == "polystrata":
+                ver_path = VERSION_PATHS[family]
+                r_models, r_health, r_ver, prom = await asyncio.gather(
+                    self.inspect_endpoint("/v1/models", deadline=deadline),
+                    self.inspect_endpoint("/health", deadline=deadline),
+                    self.inspect_endpoint(ver_path, deadline=deadline),
+                    self.inspect_endpoint("/metrics/prometheus", deadline=deadline),
+                )
+                models(
+                    self._record_body("/v1/models", r_models, matrix),
+                    config["engine"]["served_model"],
+                    family=family,
+                )
+                health = parse_json_body(self._record_body("/health", r_health, matrix))
+                payload = parse_json_body(self._record_body(ver_path, r_ver, matrix))
+                properties = service(family, payload, config, health=health)
+                matrix["/metrics/prometheus"] = prom
+                if prom["available"] is not True:
+                    sanitized = await self._polystrata_status(deadline, matrix)
+                    queue(family, config["engine"]["served_model"], None, sanitized)
+            else:
+                ver_path = VERSION_PATHS[family]
+                r_models, r_ver, r_metrics = await asyncio.gather(
+                    self.inspect_endpoint("/v1/models", deadline=deadline),
+                    self.inspect_endpoint(ver_path, deadline=deadline),
+                    self.inspect_endpoint("/metrics", deadline=deadline),
+                )
+                models(
+                    self._record_body("/v1/models", r_models, matrix),
+                    config["engine"]["served_model"],
+                    family=family,
+                )
+                payload = parse_json_body(self._record_body(ver_path, r_ver, matrix))
+                properties = service(family, payload, config)
+                self._record_body("/metrics", r_metrics, matrix)
+            await verify_step(deadline)
         except (FitTransportError, TimeoutError) as exc:
             raise PreflightError("local_engine_discovery_failed:" + str(exc)) from exc
         self.capability_evidence = {

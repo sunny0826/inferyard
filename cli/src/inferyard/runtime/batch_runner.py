@@ -28,7 +28,7 @@ from inferyard.runtime.batch_state import (
     remaining_budget,
     require_replaced_service,
 )
-
+from inferyard.runtime.live_events import emit_live_event
 from inferyard.runtime.trial_runner import TrialDependencies, run_trial
 
 __all__ = ["history"]
@@ -288,6 +288,13 @@ async def execute_async(
             )
             data["path"] = path
             runs.append(data)
+            emit_live_event(
+                {
+                    "kind": "batch_trial_sealed",
+                    "trial_id": trial["trial_id"],
+                    "completed": len(runs),
+                }
+            )
             scoring_partial = (
                 code == 3
                 and data["summary"]["scope_complete"]

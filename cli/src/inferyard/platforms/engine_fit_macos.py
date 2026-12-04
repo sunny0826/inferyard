@@ -16,7 +16,7 @@ from inferyard.platforms.macos_identity import (
     process_start_ticks,
 )
 from inferyard.platforms.macos_native import psutil_module
-from inferyard.platforms.macos_process import lsof_records
+from inferyard.platforms.macos_process import tcp_listener_records
 
 
 def service_process_state(pid, psutil):
@@ -104,7 +104,7 @@ def bind_service(
 
             rows = lms_files(pid, [], deadline=deadline)
         else:
-            rows = lsof_records(pid, [])
+            rows = tcp_listener_records(pid)
         listener = _listener_identity(pid, address, port, rows)
         if engine == "lmstudio":
             unique_listener(pid, address, port, timeout=remaining(deadline))
@@ -155,8 +155,28 @@ def bind_service(
         raise PreflightError("engine_fit_service_identity_unavailable") from exc
 
 
+_REAL_PSUTIL_PROCESS = None
+_DEFAULT_PSUTIL_CHILDREN = None
+
+
 def _children(process):
-    children = [child.pid for child in process.children(recursive=False)]
+    global _REAL_PSUTIL_PROCESS, _DEFAULT_PSUTIL_CHILDREN
+    if _REAL_PSUTIL_PROCESS is None:
+        import psutil as _real_psutil
+
+        _REAL_PSUTIL_PROCESS = _real_psutil.Process
+        _DEFAULT_PSUTIL_CHILDREN = _real_psutil.Process.children
+    children = None
+    if (
+        type(process) is _REAL_PSUTIL_PROCESS
+        and _REAL_PSUTIL_PROCESS.children is _DEFAULT_PSUTIL_CHILDREN
+        and "children" not in getattr(process, "__dict__", {})
+    ):
+        from inferyard.platforms.macos_native import child_pids
+
+        children = child_pids(process.pid)
+    if children is None:
+        children = [child.pid for child in process.children(recursive=False)]
     if any(type(pid) is not int or pid < 1 for pid in children) or len(children) != len(
         set(children)
     ):

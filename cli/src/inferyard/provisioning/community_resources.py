@@ -3,10 +3,15 @@
 from importlib.resources import files
 from pathlib import PurePosixPath
 
-from inferyard.bundles.registry import bundle_bytes, bundle_names
 from inferyard.provisioning.preparation_io import PreparationError
 
-BUNDLES = bundle_names()
+
+def __getattr__(name: str):
+    if name == "BUNDLES":
+        from inferyard.bundles.registry import bundle_names
+
+        return bundle_names()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def resource_bytes(name):
@@ -21,6 +26,8 @@ def resource_bytes(name):
     ):
         raise PreparationError("package_resource_invalid", 4)
     if len(rel.parts) == 2 and rel.parts[0] == "bundles" and rel.parts[1].endswith(".json"):
+        from inferyard.bundles.registry import bundle_bytes
+
         return bundle_bytes(rel.parts[1].removesuffix(".json"))
     root = files("inferyard").joinpath("data/community")
     try:
