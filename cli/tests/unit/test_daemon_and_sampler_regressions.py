@@ -175,6 +175,20 @@ def test_daemon_fingerprint_isolates_pythonpath_and_sitecustomize(
     fp_deleted = compute_source_fingerprint()
     assert fp_deleted not in {fp_clean, fp_a1, fp_a2}
 
+    shared = tmp_path / "shared"
+    cwd_one = tmp_path / "cwd-one"
+    cwd_two = tmp_path / "cwd-two"
+    shared.mkdir()
+    cwd_one.mkdir()
+    cwd_two.mkdir()
+    (cwd_two / "sitecustomize.py").write_text("# cwd hook\n", encoding="utf-8")
+    monkeypatch.setenv("PYTHONPATH", f"{shared}{os.pathsep}")
+    monkeypatch.chdir(cwd_one)
+    fp_cwd_one = compute_source_fingerprint()
+    monkeypatch.chdir(cwd_two)
+    fp_cwd_two = compute_source_fingerprint()
+    assert fp_cwd_one != fp_cwd_two
+
 
 def test_iokit_displays_treats_paravirtual_gpu_metal_plugin_as_unreported(
     monkeypatch: pytest.MonkeyPatch,

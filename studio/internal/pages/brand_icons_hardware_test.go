@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 )
 
@@ -117,18 +116,22 @@ func TestDistinctNodeGPUHintSkipsDuplicateOSBrand(t *testing.T) {
 }
 
 func TestRichAndDisabledSelectAccessibilityRoles(t *testing.T) {
-	s := &viewState{}
+	s := &viewState{
+		checks: core.EngineCheckOverview{
+			Supported: true,
+			Engines: map[string]core.EngineEligibility{
+				"mlx-lm · 0.32.2": {State: core.EngineCheckEligible, Family: "mlx-lm"},
+			},
+		},
+	}
 	s.registry.Engines = []core.EngineAsset{{
 		Name:    "mlx-lm · 0.32.2",
 		Family:  "mlx-lm",
 		Backend: "metal",
 	}}
 	selectedEngine := ""
-	options := []components.NativeSelectOption[string]{
-		{Value: "", Label: "请选择引擎"},
-		{Value: "mlx-lm · 0.32.2", Label: "[GPU · Metal] mlx-lm · 0.32.2"},
-	}
 	tt := ui.NewTester(func(c *ui.Context) {
+		options, _, _ := s.engineChoices(c)
 		ui.Column(c).Fill().Padding(16).Children(func() {
 			s.engineSelectField(
 				c,
@@ -174,5 +177,9 @@ func TestRichAndDisabledSelectAccessibilityRoles(t *testing.T) {
 	}
 	if selectedEngine != "mlx-lm · 0.32.2" {
 		t.Fatalf("selectedEngine = %q, want %q", selectedEngine, "mlx-lm · 0.32.2")
+	}
+	engBtnAfter, ok := tt.AccessByRole(ui.RolePopUpButton, "引擎")
+	if !ok || engBtnAfter.Value != wantItem {
+		t.Fatalf("expected trigger Value %q after choosing option, got ok=%v node=%+v", wantItem, ok, engBtnAfter)
 	}
 }

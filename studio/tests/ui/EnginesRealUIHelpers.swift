@@ -53,6 +53,10 @@ extension EnginesRealUITests {
     func chooseMenuOption(menuLabel: String, exactItem: String, timeout: TimeInterval) {
         let pred = NSPredicate(format: "label == %@ OR title == %@", exactItem, exactItem)
         selectPopUpMatchingOption(menuLabel: menuLabel, predicate: pred, timeout: timeout)
+        let menu = app.popUpButtons[menuLabel].firstMatch
+        wait("Menu \(menuLabel) reflects \(exactItem)", timeout: 5) {
+            menu.exists && String(describing: menu.value ?? "") == exactItem
+        }
     }
 
     func chooseMenuPrefixOption(

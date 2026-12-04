@@ -183,6 +183,9 @@ extension PreviewUITests {
         }
         item.click()
         wait(closeDescription, timeout: 5) { !list.exists }
+        wait("\(fieldLabel) reflects selected value \(optionLabel)", timeout: 5) {
+            trigger.exists && String(describing: trigger.value ?? "") == optionLabel
+        }
     }
 
     /// chooseEngine picks one entry from the task page's 引擎 dropdown, which

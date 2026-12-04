@@ -52,10 +52,8 @@ def _pythonpath_signature() -> str:
     if not py_path and not no_user and not safe_path:
         return ""
     parts = [f"pp={py_path}", f"nu={no_user}", f"sp={safe_path}"]
-    for raw_entry in py_path.split(os.pathsep):
-        if not raw_entry:
-            continue
-        entry_abs = os.path.abspath(raw_entry)
+    for raw_entry in py_path.split(os.pathsep) if py_path else ():
+        entry_abs = os.path.abspath(raw_entry) if raw_entry else os.getcwd()
         try:
             dir_st = os.stat(entry_abs)
             parts.append(f"d:{entry_abs}:{dir_st.st_dev}:{dir_st.st_ino}")
