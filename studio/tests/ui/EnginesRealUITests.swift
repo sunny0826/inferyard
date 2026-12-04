@@ -221,6 +221,7 @@ final class EnginesRealUITests: XCTestCase {
             menuLabel: "引擎",
             prefix: enginePrefix,
             excluding: excludedEngine,
+            expectBackendBadge: nil,
             timeout: 20
         )
         chooseMenuOption(menuLabel: "模型", exactItem: modelOption, timeout: 15)
@@ -291,6 +292,7 @@ final class EnginesRealUITests: XCTestCase {
             menuLabel: "引擎",
             prefix: enginePrefix,
             excluding: excludedEngine,
+            expectBackendBadge: MTLCreateSystemDefaultDevice() != nil ? "GPU · Metal" : "CPU",
             timeout: 20
         )
         chooseMenuOption(menuLabel: "测评模型", exactItem: modelOption, timeout: 15)

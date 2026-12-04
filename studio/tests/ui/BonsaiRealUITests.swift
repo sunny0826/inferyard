@@ -158,7 +158,7 @@ final class BonsaiRealUITests: XCTestCase {
         if modelMenu.exists {
             XCTAssertFalse(modelMenu.isEnabled, "Model dropdown must stay disabled until an engine is selected")
         }
-        chooseMenuPrefixOption(menuLabel: "引擎", prefix: enginePrefix, timeout: 20)
+        chooseMenuPrefixOption(menuLabel: "引擎", prefix: enginePrefix, expectBackendBadge: "GPU · Metal", timeout: 20)
         chooseMenuOption(menuLabel: "测评模型", exactItem: modelOption, timeout: 15)
 
         let zhCore = app.checkBoxes["zh-core"].firstMatch
@@ -203,7 +203,12 @@ final class BonsaiRealUITests: XCTestCase {
         keepScreenshot("5-Benchmark-Bonsai-Report")
     }
 
-    private func selectPopUpMatchingOption(menuLabel: String, predicate: NSPredicate, timeout: TimeInterval) {
+    @discardableResult
+    private func selectPopUpMatchingOption(
+        menuLabel: String,
+        predicate: NSPredicate,
+        timeout: TimeInterval
+    ) -> (matchedRow: Bool, label: String) {
         let menu = app.popUpButtons[menuLabel].firstMatch
         wait("Menu \(menuLabel) exists and is enabled", timeout: timeout) {
             menu.exists && menu.isEnabled
@@ -219,13 +224,16 @@ final class BonsaiRealUITests: XCTestCase {
         let rowItem = list.tableRows.matching(predicate).firstMatch
         let textItem = list.staticTexts.matching(predicate).firstMatch
         var item = rowItem
+        var matchedRow = true
         wait("Menu \(menuLabel) option matching \(predicate) exists", timeout: 10) {
             if rowItem.exists {
                 item = rowItem
+                matchedRow = true
                 return true
             }
             if textItem.exists {
                 item = textItem
+                matchedRow = false
                 return true
             }
             return false
@@ -245,26 +253,64 @@ final class BonsaiRealUITests: XCTestCase {
             if frame.isEmpty || viewport.isEmpty { break }
             list.scroll(byDeltaX: 0, deltaY: frame.midY < viewport.midY ? viewport.height / 2 : -viewport.height / 2)
         }
+        let pickedLabel: String
+        if matchedRow {
+            pickedLabel = item.label.isEmpty ? item.title : item.label
+        } else {
+            pickedLabel = item.label.isEmpty ? String(describing: item.value ?? "") : item.label
+        }
+        XCTAssertFalse(pickedLabel.isEmpty, "Selected option in \(menuLabel) must expose a non-empty label")
         item.click()
         wait("Menu \(menuLabel) closes", timeout: 5) { !list.exists }
+        return (matchedRow, pickedLabel)
     }
 
     private func chooseMenuOption(menuLabel: String, exactItem: String, timeout: TimeInterval) {
         let pred = NSPredicate(format: "label == %@ OR title == %@", exactItem, exactItem)
-        selectPopUpMatchingOption(menuLabel: menuLabel, predicate: pred, timeout: timeout)
+        _ = selectPopUpMatchingOption(menuLabel: menuLabel, predicate: pred, timeout: timeout)
         let menu = app.popUpButtons[menuLabel].firstMatch
         wait("Menu \(menuLabel) reflects \(exactItem)", timeout: 5) {
             menu.exists && String(describing: menu.value ?? "") == exactItem
         }
     }
 
-    private func chooseMenuPrefixOption(menuLabel: String, prefix: String, timeout: TimeInterval) {
+    private func chooseMenuPrefixOption(
+        menuLabel: String,
+        prefix: String,
+        expectBackendBadge: String? = nil,
+        timeout: TimeInterval
+    ) {
         let bracketPrefix = "] " + prefix
         let pred = NSPredicate(
             format: "label BEGINSWITH %@ OR (label BEGINSWITH '[' AND label CONTAINS %@) OR title BEGINSWITH %@ OR (title BEGINSWITH '[' AND title CONTAINS %@)",
             prefix, bracketPrefix, prefix, bracketPrefix
         )
-        selectPopUpMatchingOption(menuLabel: menuLabel, predicate: pred, timeout: timeout)
+        let picked = selectPopUpMatchingOption(menuLabel: menuLabel, predicate: pred, timeout: timeout)
+        let expectedValue: String
+        if picked.matchedRow {
+            expectedValue = picked.label
+            if let badge = expectBackendBadge {
+                XCTAssertTrue(
+                    expectedValue.hasPrefix("[\(badge)] \(prefix)"),
+                    "Expected [\(badge)] \(prefix)... in \(menuLabel), got \(expectedValue)"
+                )
+            } else {
+                XCTAssertTrue(
+                    expectedValue.hasPrefix(prefix),
+                    "Expected \(prefix)... in \(menuLabel), got \(expectedValue)"
+                )
+            }
+        } else {
+            XCTAssertTrue(
+                picked.label.hasPrefix(prefix),
+                "Expected \(prefix)... display text in \(menuLabel), got \(picked.label)"
+            )
+            expectedValue = expectBackendBadge.map { "[\($0)] \(picked.label)" } ?? picked.label
+        }
+        let menu = app.popUpButtons[menuLabel].firstMatch
+        wait("Menu \(menuLabel) reflects \(expectedValue)", timeout: 5) {
+            menu.exists && String(describing: menu.value ?? "") == expectedValue
+        }
     }
 
     private func buttonMatching(_ label: String) -> XCUIElement {

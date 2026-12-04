@@ -160,19 +160,36 @@ final class PolystrataRealUITests: XCTestCase {
         let polyRow = engineList.tableRows.matching(polyPred).firstMatch
         let polyText = engineList.staticTexts.matching(polyPred).firstMatch
         var polyItem = polyRow
+        var matchedRow = true
         wait("PolyStrata engine menu item appears", timeout: 10) {
             if polyRow.exists {
                 polyItem = polyRow
+                matchedRow = true
                 return true
             }
             if polyText.exists {
                 polyItem = polyText
+                matchedRow = false
                 return true
             }
             return false
         }
+        let pickedLabel: String
+        if matchedRow {
+            pickedLabel = polyItem.label.isEmpty ? polyItem.title : polyItem.label
+        } else {
+            pickedLabel = polyItem.label.isEmpty ? String(describing: polyItem.value ?? "") : polyItem.label
+        }
+        let expectedPolyValue = matchedRow ? pickedLabel : "[GPU · Metal] \(pickedLabel)"
+        XCTAssertTrue(
+            expectedPolyValue.hasPrefix("[GPU · Metal] ") && expectedPolyValue.localizedCaseInsensitiveContains("PolyStrata"),
+            "Expected [GPU · Metal] PolyStrata option in 引擎, got \(expectedPolyValue)"
+        )
         polyItem.click()
         wait("Engine popup list closes", timeout: 5) { !engineList.exists }
+        wait("Engine dropdown reflects \(expectedPolyValue)", timeout: 5) {
+            engineTrigger.exists && String(describing: engineTrigger.value ?? "") == expectedPolyValue
+        }
         wait("Benchmark configuration stage is ready", timeout: 60) {
             startBtn.exists && startBtn.isEnabled
         }
