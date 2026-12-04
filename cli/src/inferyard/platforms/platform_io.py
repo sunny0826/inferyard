@@ -15,16 +15,20 @@ def filesystem_path(path):
     return path
 
 
-def resolved_within(path, root):
-    def plain(value):
-        value = str(filesystem_path(value).resolve())
-        if value.startswith("\\\\?\\UNC\\"):
-            value = "\\\\" + value[8:]
-        elif value.startswith("\\\\?\\"):
-            value = value[4:]
-        return Path(value)
+def plain_path(path):
+    """Strip Windows extended-length prefixes for path comparisons without altering I/O opens."""
+    value = str(path)
+    if value.startswith("\\\\?\\UNC\\"):
+        return Path("\\\\" + value[8:])
+    if value.startswith("\\\\?\\"):
+        return Path(value[4:])
+    return Path(value)
 
-    return plain(path).is_relative_to(plain(root))
+
+def resolved_within(path, root):
+    return plain_path(filesystem_path(path).resolve()).is_relative_to(
+        plain_path(filesystem_path(root).resolve())
+    )
 
 
 def open_nofollow(path, flags, mode=0o600):

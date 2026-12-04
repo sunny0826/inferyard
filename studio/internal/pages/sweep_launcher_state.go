@@ -264,7 +264,8 @@ func (s *viewState) refreshSweepPlan() {
 		return
 	}
 	base := s.sweepBaseRequest()
-	if core.HasForbiddenStandaloneExtraArgs(base.ExtraArgs) {
+	if (s.remoteView() && core.HasForbiddenRemoteExtraArgs(base.ExtraArgs)) ||
+		(!s.remoteView() && core.HasForbiddenStandaloneExtraArgs(base.ExtraArgs)) {
 		clearPlan()
 		return
 	}

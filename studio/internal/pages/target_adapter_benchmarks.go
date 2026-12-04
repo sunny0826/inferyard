@@ -417,16 +417,23 @@ func (s *viewState) startRemoteCandidateBenchmark() {
 	if startFn == nil {
 		return
 	}
-	s.performRemoteAction("start-remote-candidate", func() (string, *core.ApiError) {
+	s.performRemoteActionForNode("start-remote-candidate", nodeID, func() (string, *core.ApiError) {
 		task, err := startFn(s.nodeContext(), nodeID, req)
 		if err != nil {
-			s.updateView(func() { s.task.failure = err })
+			s.updateView(func() {
+				if s.activeNodeID() == nodeID {
+					s.task.failure = err
+				}
+			})
 			return "", err
 		}
 		s.updateView(func() {
+			s.syncNodeState()
+			if s.activeNodeID() != nodeID {
+				return
+			}
 			s.task.failure = nil
 			s.benchFlowOpen = false
-			s.syncNodeState()
 			if task.TaskId != "" {
 				s.selectRemoteTask(task.TaskId)
 			}
@@ -450,13 +457,16 @@ func (s *viewState) startRemoteContextSpeed() {
 	if startFn == nil {
 		return
 	}
-	s.performRemoteAction("start-remote-speed", func() (string, *core.ApiError) {
+	s.performRemoteActionForNode("start-remote-speed", nodeID, func() (string, *core.ApiError) {
 		task, err := startFn(s.nodeContext(), nodeID, req)
 		if err != nil {
 			return "", err
 		}
 		s.updateView(func() {
 			s.syncNodeState()
+			if s.activeNodeID() != nodeID {
+				return
+			}
 			cur := speedFromTask(task)
 			cur.nodeID = nodeID
 			w.current = cur

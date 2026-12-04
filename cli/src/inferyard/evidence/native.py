@@ -101,11 +101,11 @@ def verify_native(root, config, bundle, events, observation, *, reads=None):
             identifier = data["client_request_id"]
             if key not in decoders:
                 raise EvidenceError("native_wire_without_start")
-            if key not in usages:
+            if key not in usages or "id" not in usages[key]:
                 if identifier in ids:
                     raise EvidenceError("native_client_id_reused")
                 ids.add(identifier)
-                usages[key] = {"id": identifier}
+                usages.setdefault(key, {})["id"] = identifier
             if usages[key]["id"] != identifier:
                 raise EvidenceError("native_wire_client_id_changed")
             try:

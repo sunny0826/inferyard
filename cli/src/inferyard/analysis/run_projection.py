@@ -74,6 +74,7 @@ def _events(root, reads, retained, tails):
     except OSError as exc:
         raise EvidenceError("corrupt_jsonl_evidence") from exc
     reads.hashes["events.jsonl"] = digest.hexdigest()
+    reads.sizes["events.jsonl"] = size
     if corrupt:
         info = (reads.manifest or {}).get("files", {}).get("events.jsonl")
         if info and (info["sha256"] != digest.hexdigest() or info["bytes"] != size):

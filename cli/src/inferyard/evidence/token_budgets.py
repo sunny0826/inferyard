@@ -106,7 +106,10 @@ def read_budgets(root, config, selected, *, kind="run", manifest=None, reads=Non
 
 
 def probe_budget(value):
-    return entries_v2(value)[0]["budget"]
+    for entry in entries_v2(value):
+        if entry["phase"] == "probe":
+            return entry["budget"]
+    raise EvidenceError("token_budget_inventory_mismatch")
 
 
 def formal_budgets(value, selected):

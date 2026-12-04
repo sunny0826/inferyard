@@ -69,10 +69,22 @@ def query_version(engine, pattern, *, timeout=30):
     cache_key = None
     if use_cache:
         try:
-            st = Path(engine).stat()
-            cache_key = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, str(pattern))
-            if (cached := _VERSION_CACHE.get(cache_key)) is not None:
-                return dict(cached, argv=list(cached["argv"]))
+            engine_path = Path(engine)
+            resolved_engine = str(engine_path.resolve())
+            resolved_cwd = str(engine_path.parent.resolve())
+            st = engine_path.stat()
+            if st.st_ino != 0:
+                cache_key = (
+                    resolved_engine,
+                    resolved_cwd,
+                    st.st_dev,
+                    st.st_ino,
+                    st.st_size,
+                    st.st_mtime_ns,
+                    str(pattern),
+                )
+                if (cached := _VERSION_CACHE.get(cache_key)) is not None:
+                    return dict(cached, argv=list(cached["argv"]))
         except OSError:
             cache_key = None
     try:

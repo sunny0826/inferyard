@@ -1,7 +1,6 @@
 """Read-only identities and scoped resources for diagnostic engine comparisons."""
 
 import hashlib
-import ipaddress
 import os
 import platform
 import re
@@ -11,7 +10,13 @@ from pathlib import Path
 
 from inferyard.errors import ContractError, PreflightError
 from inferyard.contracts.validation import json_bytes
-from inferyard.platforms.identity import memory_available, process_start_ticks, service_origin, verify_listener
+from inferyard.platforms.identity import (
+    _linux_listener_inodes,
+    memory_available,
+    process_start_ticks,
+    service_origin,
+    verify_listener,
+)
 
 
 def file_stamp(value):
@@ -270,26 +275,13 @@ def _startup_model(engine, arguments):
 
 def _listener(pid, address, port, proc_root):
     inode = verify_listener(pid, address, port, proc_root)
-    ipv6 = ":" in address
-    table = proc_root / str(pid) / "net" / ("tcp6" if ipv6 else "tcp")
-    matches = []
-    for line in table.read_text().splitlines()[1:]:
-        fields = line.split()
-        encoded, encoded_port = fields[1].split(":")
-        raw = bytes.fromhex(encoded)
-        raw = b"".join(raw[i : i + 4][::-1] for i in range(0, 16, 4)) if ipv6 else raw[::-1]
-        host = str(ipaddress.ip_address(raw))
-        if (
-            fields[3] == "0A"
-            and int(encoded_port, 16) == port
-            and host
-            in (
-                address,
-                "::" if ipv6 else "0.0.0.0",
-            )
-        ):
-            matches.append(fields[9])
-    if matches != [inode]:
+    owned = {
+        target[8:-1]
+        for entry in (proc_root / str(pid) / "fd").iterdir()
+        if (target := os.readlink(entry)).startswith("socket:[")
+    }
+    matches = _linux_listener_inodes(pid, address, port, proc_root)
+    if not matches or inode not in matches or any(m not in owned for m in matches):
         raise PreflightError("engine_fit_listener_ambiguous_or_changed")
     return inode
 

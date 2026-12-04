@@ -48,6 +48,15 @@ func (s *viewState) performRemoteAction(action string, fn func() (string, *core.
 	s.workAs(action, fn)
 }
 
+func (s *viewState) performRemoteActionForNode(action, nodeID string, fn func() (string, *core.ApiError)) {
+	if s.preview != nil {
+		message, err := fn()
+		s.finishWorkOnTarget(s.selected, nodeID, message, err)
+		return
+	}
+	s.workAsForNode(action, nodeID, fn)
+}
+
 func (s *viewState) startRemoteService(node core.NodeSnapshot) {
 	req, ok := parseRemoteServiceRequest(s.nodes.serviceModel, s.nodes.serviceEngine, s.nodes.serviceContext, s.nodes.servicePort)
 	if !ok || !node.Online || s.busy {

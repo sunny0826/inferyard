@@ -242,7 +242,12 @@ def load_performance_evidence_v3(
             )
         ):
             qualified_assessment = assessment
-    if sha256_file(local_file(target, "manifest.json")) != reference["manifest_sha256"]:
+    manifest_path = local_file(target, "manifest.json")
+    expected_manifest = reference.get("manifest_sha256")
+    if expected_manifest is None:
+        if manifest_path.exists():
+            raise EvidenceError("performance_target_changed_during_read")
+    elif not manifest_path.is_file() or sha256_file(manifest_path) != expected_manifest:
         raise EvidenceError("performance_target_changed_during_read")
     return {
         "eligible": total["eligible"],

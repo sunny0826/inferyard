@@ -227,13 +227,20 @@ def resolve_bundle_spec(spec: str) -> tuple[str, bytes, dict]:
     return name, raw, doc
 
 
+def _matching_catalog_entry(bundle: dict, name: str | None = None) -> dict | None:
+    bundle_id = bundle.get("bundle_id") if isinstance(bundle, dict) else None
+    if isinstance(bundle_id, str):
+        return catalog_entry(bundle_id)
+    if isinstance(name, str):
+        return catalog_entry(name)
+    return None
+
+
 def effective_execution_hints(bundle: dict, name: str | None = None) -> dict:
     hints: dict = {}
-    lookup = name or (bundle.get("bundle_id") if isinstance(bundle, dict) else None)
-    if isinstance(lookup, str):
-        entry = catalog_entry(lookup)
-        if entry and isinstance(entry.get("execution_hints"), dict):
-            hints.update(entry["execution_hints"])
+    entry = _matching_catalog_entry(bundle, name)
+    if entry and isinstance(entry.get("execution_hints"), dict):
+        hints.update(entry["execution_hints"])
     inline = bundle.get("execution_hints") if isinstance(bundle, dict) else None
     if isinstance(inline, dict):
         hints.update(inline)
@@ -242,13 +249,11 @@ def effective_execution_hints(bundle: dict, name: str | None = None) -> dict:
 
 def effective_metadata(bundle: dict, name: str | None = None) -> dict:
     meta: dict = {}
-    lookup = name or (bundle.get("bundle_id") if isinstance(bundle, dict) else None)
-    if isinstance(lookup, str):
-        entry = catalog_entry(lookup)
-        if entry:
-            for key in ("display_name", "description", "tags"):
-                if key in entry:
-                    meta[key] = entry[key]
+    entry = _matching_catalog_entry(bundle, name)
+    if entry:
+        for key in ("display_name", "description", "tags"):
+            if key in entry:
+                meta[key] = entry[key]
     inline = bundle.get("metadata") if isinstance(bundle, dict) else None
     if isinstance(inline, dict):
         meta.update(inline)
@@ -269,12 +274,20 @@ def is_context_speed_bundle(bundle: dict, name: str | None = None) -> bool:
     return False
 
 
-def _verify_one(name: str, raw: bytes, source: str, entry: dict | None = None) -> dict:
-    try:
-        doc = strict_json_loads(raw.decode("utf-8"))
-    except (UnicodeError, ContractError) as exc:
-        raise ContractError(f"bundle.{name}", f"invalid JSON: {exc}") from exc
-    validate_bundle(doc)
+def _verify_one(
+    name: str,
+    raw: bytes,
+    source: str,
+    entry: dict | None = None,
+    *,
+    doc: dict | None = None,
+) -> dict:
+    if doc is None:
+        try:
+            doc = strict_json_loads(raw.decode("utf-8"))
+        except (UnicodeError, ContractError) as exc:
+            raise ContractError(f"bundle.{name}", f"invalid JSON: {exc}") from exc
+        validate_bundle(doc)
     cases = doc["cases"]
     categories = sorted({case["category"] for case in cases})
     meta = effective_metadata(doc, name)
@@ -322,26 +335,26 @@ def list_bundles() -> dict:
     }
 
 
+def _verify_local_bundle(path: Path) -> dict:
+    raw = path.read_bytes()
+    try:
+        doc = strict_json_loads(raw.decode("utf-8"))
+    except (UnicodeError, ContractError) as exc:
+        raise ContractError(f"bundle.{path.stem}", f"invalid JSON: {exc}") from exc
+    validate_bundle(doc)
+    return _verify_one(_derive_local_name(path, doc), raw, str(path), doc=doc)
+
+
 def verify_bundles(target: Path | None = None) -> dict:
     if target is not None:
         resolved = target.expanduser().resolve(strict=True)
         if resolved.is_file():
-            raw = resolved.read_bytes()
-            doc = strict_json_loads(raw.decode("utf-8"))
-            validate_bundle(doc)
-            name = _derive_local_name(resolved, doc)
-            return {"verified": True, "items": [_verify_one(name, raw, str(resolved))]}
+            return {"verified": True, "items": [_verify_local_bundle(resolved)]}
         if resolved.is_dir():
             files_found = sorted(resolved.glob("*.json"))
             if not files_found:
                 raise ContractError("bundles.verify", "no bundle JSON files found")
-            items = []
-            for path in files_found:
-                raw = path.read_bytes()
-                doc = strict_json_loads(raw.decode("utf-8"))
-                validate_bundle(doc)
-                items.append(_verify_one(_derive_local_name(path, doc), raw, str(path)))
-            return {"verified": True, "items": items}
+            return {"verified": True, "items": [_verify_local_bundle(p) for p in files_found]}
         raise ContractError("bundles.verify", "target must be a file or directory")
 
     entries = catalog_entries()

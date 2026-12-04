@@ -80,9 +80,15 @@ func (s *viewState) startBenchmarkForManagedService(svc core.EngineState) {
 		return
 	}
 	s.probingReuse = true
+	s.probeReuseSeq++
+	seq := s.probeReuseSeq
+	originNode := s.activeNodeID()
 	go func() {
 		probe := s.service.ProbeServiceConnections(s.ctx, serviceID)
 		s.runOnUI(func() {
+			if seq != s.probeReuseSeq || s.activeNodeID() != originNode {
+				return
+			}
 			s.probingReuse = false
 			finish(probe)
 		})
@@ -133,9 +139,15 @@ func (s *viewState) startBenchmarkForDiscoveredService(service inferyard.Discove
 		return
 	}
 	s.probingReuse = true
+	s.probeReuseSeq++
+	seq := s.probeReuseSeq
+	originNode := s.activeNodeID()
 	go func() {
 		probe := probeEndpoint()
 		s.runOnUI(func() {
+			if seq != s.probeReuseSeq || s.activeNodeID() != originNode {
+				return
+			}
 			s.probingReuse = false
 			finish(probe)
 		})

@@ -5,7 +5,7 @@ from xml.etree import ElementTree
 
 MAX_SVG_BYTES = 512 * 1024
 _THINK_TOKEN = re.compile(
-    r"<!--|<!\[CDATA\[|<think(?:\s[^>]*)?>|</think\s*>",
+    r"<!--|(?-i:<!\[CDATA\[)|<think(?:\s[^>]*)?>|</think\s*>",
     re.I,
 )
 _FENCE = re.compile(

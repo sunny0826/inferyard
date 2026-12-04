@@ -56,10 +56,16 @@ func (s *viewState) probeReusableStandaloneBeforeStart(svc core.EngineState, nam
 		return false
 	}
 	s.probingReuse = true
+	s.probeReuseSeq++
+	seq := s.probeReuseSeq
+	originNode := s.activeNodeID()
 	s.task = benchmarkTask{stage: "prepare_candidate", bundles: slices.Clone(names)}
 	go func() {
 		probe := s.service.ProbeServiceConnections(s.ctx, svc.ServiceID)
 		s.runOnUI(func() {
+			if seq != s.probeReuseSeq || s.activeNodeID() != originNode {
+				return
+			}
 			s.probingReuse = false
 			if probe.Status == core.ExclusivityExternal {
 				openExternalDialog(probe)

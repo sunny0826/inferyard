@@ -40,7 +40,7 @@ def _listener(pid, address, port):
             matches.append(row)
         elif family == socket.AF_INET and row.family == socket.AF_INET6 and row.laddr.ip == "::":
             matches.append(row)
-    if len(matches) != 1 or matches[0].pid != pid or matches[0].family != family:
+    if not matches or any(row.pid != pid for row in matches):
         raise PreflightError("endpoint_pid_mismatch")
     return f"windows:tcp:{address}:{port}:pid:{pid}"
 

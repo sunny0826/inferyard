@@ -6,7 +6,13 @@ MEMORY_METRICS = {"service_rss": max, "system_mem_available": min}
 
 def memory_view(samples):
     """Reduce memory samples without chart coordinates or cross-source pooling."""
-    rows = [sample for sample in samples if sample["metric_name"] in MEMORY_METRICS]
+    rows = [
+        sample
+        for sample in samples
+        if sample["metric_name"] in MEMORY_METRICS
+        and sample.get("phase") != "residual"
+        and not str(sample.get("source") or "").endswith(":cycle_confirmed_idle")
+    ]
     result = {metric: {} for metric in MEMORY_METRICS}
     if not rows:
         return {**result, "reason": "resource_samples_missing"}

@@ -108,31 +108,39 @@ def hash_file(path: Path, expected: str | None = None) -> FileIdentity:
         raise PreflightError("identity_file_unreadable") from exc
 
 
-_HASH_CACHE: dict[tuple[int, int, int, int, int, int], FileIdentity] = {}
+_HASH_CACHE: dict[tuple[int, str, int, int, int, int, int], FileIdentity] = {}
 
 
 def cached_hash_file(path: Path, expected: str | None = None) -> FileIdentity:
     """Reuse SHA-256 across checks within one process when file stat metadata is unchanged."""
     target = Path(path)
     try:
+        resolved = str(target.resolve())
         st = target.stat()
     except OSError as exc:
         raise PreflightError("identity_file_unreadable") from exc
     if not stat.S_ISREG(st.st_mode):
         raise PreflightError("identity_not_regular_file")
-    key = (id(hash_file), st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
-    cached = _HASH_CACHE.get(key)
+    key = (
+        (id(hash_file), resolved, st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+        if st.st_ino != 0
+        else None
+    )
+    cached = _HASH_CACHE.get(key) if key is not None else None
     if cached is not None and cached.unchanged():
         if expected is not None and cached.sha256 != expected:
             raise PreflightError("identity_hash_mismatch")
         return cached
     computed = hash_file(target, expected)
+    if key is None:
+        return computed
     try:
         after = target.stat()
     except OSError:
         return computed
     after_key = (
         id(hash_file),
+        resolved,
         after.st_dev,
         after.st_ino,
         after.st_size,
@@ -202,6 +210,38 @@ def _socket_address(encoded: str, ipv6: bool) -> str:
     return str(ipaddress.ip_address(raw))
 
 
+def _linux_table_inodes(
+    table: Path, table_v6: bool, allowed: tuple[str, ...], port: int
+) -> list[str]:
+    matches: list[str] = []
+    for line in table.read_text().splitlines()[1:]:
+        fields = line.split()
+        encoded, encoded_port = fields[1].split(":")
+        if (
+            fields[3] == "0A"
+            and int(encoded_port, 16) == port
+            and _socket_address(encoded, table_v6) in allowed
+        ):
+            matches.append(fields[9])
+    return matches
+
+
+def _linux_listener_inodes(pid: int, address: str, port: int, proc_root: Path) -> list[str]:
+    net_dir = proc_root / str(pid) / "net"
+    if ":" in address:
+        return _linux_table_inodes(net_dir / "tcp6", True, (address, "::"), port)
+    # Check IPv4 first; if any IPv4 listener exists on this port, an IPv6 [::] socket cannot
+    # accept IPv4 traffic for it and must not satisfy an IPv4 endpoint check.
+    v4 = _linux_table_inodes(net_dir / "tcp", False, (address, "0.0.0.0"), port)
+    if v4:
+        return v4
+    v4_mapped = str(ipaddress.IPv6Address(f"::ffff:{address}"))
+    try:
+        return _linux_table_inodes(net_dir / "tcp6", True, ("::", v4_mapped), port)
+    except FileNotFoundError:
+        return []
+
+
 def verify_listener(pid: int, address: str, port: int, proc_root: Path = Path("/proc")) -> str:
     if platform.system() == "Darwin" and proc_root == Path("/proc"):
         from inferyard.platforms.macos_identity import verify_listener as macos_listener
@@ -217,19 +257,9 @@ def verify_listener(pid: int, address: str, port: int, proc_root: Path = Path("/
             for entry in (proc_root / str(pid) / "fd").iterdir()
             if (target := os.readlink(entry)).startswith("socket:[")
         }
-        ipv6 = ":" in address
-        table = proc_root / str(pid) / "net" / ("tcp6" if ipv6 else "tcp")
-        for line in table.read_text().splitlines()[1:]:
-            fields = line.split()
-            encoded, encoded_port = fields[1].split(":")
-            host = _socket_address(encoded, ipv6)
-            if (
-                fields[3] == "0A"
-                and int(encoded_port, 16) == port
-                and host in (address, "::" if ipv6 else "0.0.0.0")
-                and fields[9] in owned
-            ):
-                return fields[9]
+        matches = _linux_listener_inodes(pid, address, port, proc_root)
+        if matches and all(inode in owned for inode in matches):
+            return matches[0]
     except (OSError, ValueError, IndexError) as exc:
         raise PreflightError("listener_identity_unavailable") from exc
     raise PreflightError("endpoint_pid_mismatch")

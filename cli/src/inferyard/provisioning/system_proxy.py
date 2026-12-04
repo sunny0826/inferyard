@@ -172,6 +172,13 @@ def _token_to_mount_patterns(token: str) -> tuple[str, ...]:
         end = token.find("]")
         if end <= 1:
             return ()
+        inner = token[1:end]
+        if "%" in inner:
+            return ()
+        try:
+            ipaddress.IPv6Address(inner)
+        except ValueError:
+            return ()
         host_lit = token[: end + 1].lower()
         rest = token[end + 1 :]
         if not rest:

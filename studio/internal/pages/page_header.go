@@ -177,7 +177,7 @@ func (s *viewState) benchmarksPageHeader(c *ui.Context) pageHeaderSpec {
 		return s.benchmarksListPageHeader(c)
 	}
 	if s.newTaskPending {
-		if s.speed != nil && s.speed.current != nil {
+		if s.localSpeedCurrent() != nil {
 			return pageHeaderSpec{title: tr(c, "speed.title")}
 		}
 		return pageHeaderSpec{title: tr(c, "dashboard.title")}
@@ -190,7 +190,7 @@ func (s *viewState) benchmarksPageHeader(c *ui.Context) pageHeaderSpec {
 	}
 	if s.benchFlowOpen {
 		title := tr(c, "dashboard.title")
-		if s.speed != nil && s.speed.current != nil {
+		if s.localSpeedCurrent() != nil {
 			title = tr(c, "speed.title")
 		}
 		return pageHeaderSpec{

@@ -163,11 +163,31 @@ func (s *viewState) benchmarksTasksTabView(c *ui.Context) {
 	s.renderBenchmarkRecentSection(c, isRemote, tasks, lookup)
 }
 
+func (s *viewState) localSpeedCurrent() *speedTask {
+	if s == nil || s.speed == nil || s.speed.current == nil || s.speed.current.nodeID != "" {
+		return nil
+	}
+	return s.speed.current
+}
+
+func (s *viewState) activeSpeedCurrent() *speedTask {
+	if s == nil || s.speed == nil || s.speed.current == nil {
+		return nil
+	}
+	if s.remoteView() {
+		if s.speed.current.nodeID != s.activeNodeID() {
+			return nil
+		}
+		return s.speed.current
+	}
+	return s.localSpeedCurrent()
+}
+
 func (s *viewState) unlistedCurrentSpeedTask() (core.RunTask, bool) {
-	if s.speed == nil || s.speed.current == nil || !s.speed.current.active() {
+	cur := s.localSpeedCurrent()
+	if cur == nil || !cur.active() {
 		return core.RunTask{}, false
 	}
-	cur := s.speed.current
 	for _, task := range s.tasks {
 		if task.TaskId == cur.id {
 			return core.RunTask{}, false
@@ -177,7 +197,7 @@ func (s *viewState) unlistedCurrentSpeedTask() (core.RunTask, bool) {
 }
 
 func (s *viewState) shouldRenderActiveFlowRow() bool {
-	if s.speed != nil && s.speed.current != nil {
+	if s.localSpeedCurrent() != nil {
 		return false
 	}
 	if s.binding {
@@ -196,9 +216,9 @@ func (s *viewState) shouldRenderActiveFlowRow() bool {
 
 func (s *viewState) hasActiveBenchmarkFlow() bool {
 	if s.remoteView() {
-		return s.speed != nil && s.speed.current != nil && s.speed.current.nodeID == s.activeNodeID()
+		return s.activeSpeedCurrent() != nil
 	}
-	if s.speed != nil && s.speed.current != nil {
+	if s.localSpeedCurrent() != nil {
 		return true
 	}
 	if s.binding || s.running() != nil {

@@ -86,10 +86,8 @@ class _DarwinProcBSDInfo(ctypes.Structure):
 def _process_identity_macos(pid: int) -> tuple[str, str] | None:
     try:
         os.kill(pid, 0)
-    except ProcessLookupError:
+    except (ProcessLookupError, PermissionError):
         return None
-    except PermissionError as exc:
-        raise DevError(f"Cannot inspect process {pid}: permission denied") from exc
     lib = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True)
     info = _DarwinProcBSDInfo()
     info_size = ctypes.sizeof(info)
@@ -102,11 +100,11 @@ def _process_identity_macos(pid: int) -> tuple[str, str] | None:
     )
     if got != info_size:
         err = ctypes.get_errno()
-        if err == errno.ESRCH:
+        if err in (errno.ESRCH, errno.EPERM, errno.EACCES):
             return None
         try:
             os.kill(pid, 0)
-        except ProcessLookupError:
+        except (ProcessLookupError, PermissionError):
             return None
         raise DevError(f"Cannot query kernel process info for PID {pid} (errno {err})")
     if info.status == 5:  # SZOMB
@@ -115,7 +113,7 @@ def _process_identity_macos(pid: int) -> tuple[str, str] | None:
     size = lib.proc_pidpath(ctypes.c_int(pid), buf, ctypes.c_uint32(len(buf)))
     if size <= 0:
         err = ctypes.get_errno()
-        if err == errno.ESRCH:
+        if err in (errno.ESRCH, errno.EPERM, errno.EACCES):
             return None
         raise DevError(f"Cannot resolve executable path for PID {pid} (errno {err})")
     exe = normalize_exe_path(buf.value.decode("utf-8", errors="strict"))
@@ -128,7 +126,7 @@ def _process_identity_linux(pid: int) -> tuple[str, str] | None:
     try:
         exe = normalize_exe_path(os.readlink(proc / "exe"))
         stat = (proc / "stat").read_text(encoding="utf-8")
-    except (FileNotFoundError, ProcessLookupError):
+    except (FileNotFoundError, ProcessLookupError, PermissionError):
         return None
     except OSError as exc:
         raise DevError(f"Cannot inspect process {pid}: {exc}") from exc
@@ -138,20 +136,30 @@ def _process_identity_linux(pid: int) -> tuple[str, str] | None:
     fields = stat[end_comm + 2 :].split()
     if len(fields) < 20:
         raise DevError(f"Incomplete /proc/{pid}/stat")
+    if fields[0] == "Z":
+        return None
     return exe, fields[19]
 
 
 def _process_identity_windows(pid: int) -> tuple[str, str] | None:
     process_query_limited = 0x1000
+    error_access_denied = 5
     error_invalid_parameter = 87
+    still_active = 259
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     handle = kernel32.OpenProcess(process_query_limited, False, pid)
     if not handle:
         err = ctypes.get_last_error()
-        if err == error_invalid_parameter:
+        if err in (error_invalid_parameter, error_access_denied):
             return None
         raise DevError(f"Cannot open process {pid} (winerr {err})")
     try:
+        exit_code = ctypes.c_uint32(0)
+        if (
+            kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code))
+            and exit_code.value != still_active
+        ):
+            return None
         buf = ctypes.create_unicode_buffer(4096)
         size = ctypes.c_uint32(len(buf))
         if not kernel32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(size)):

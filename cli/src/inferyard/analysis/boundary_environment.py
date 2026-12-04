@@ -71,6 +71,10 @@ def qualify_boundary_environment(root, data, sealed, *, reads=None):
         reasons.add("request_execution_scope_incomplete")
     for request in requests:
         key = request["request_id"]
+        if not isinstance(key, str) or not key:
+            label = request.get("case_id") or "not_executed"
+            reasons.add("boundary_window_incomplete:" + str(label))
+            continue
         pair = by_request.get(key, [])
         left, right = request.get("t_send_ns"), request.get("t_terminal_ns")
         if (

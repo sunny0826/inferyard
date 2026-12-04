@@ -8,13 +8,25 @@ import stat
 from collections.abc import Iterable
 from pathlib import Path
 
+from inferyard.platforms.platform_io import is_reparse
+
 SEALED_EVIDENCE_MARKERS = frozenset(
     {"manifest.json", "events.jsonl", "studio.json", "run-result.json"}
 )
 
 
-def _canonical_allowed_roots(allowed_roots: Iterable[str | Path]) -> list[Path]:
-    roots: list[Path] = []
+def _is_link_or_reparse(path: Path, info: os.stat_result | None = None) -> bool:
+    if info is None:
+        info = path.lstat()
+    if stat.S_ISLNK(info.st_mode) or is_reparse(info):
+        return True
+    is_junction = getattr(os.path, "isjunction", None)
+    return bool(callable(is_junction) and is_junction(path))
+
+
+def _allowed_root_pairs(allowed_roots: Iterable[str | Path]) -> list[tuple[Path, Path]]:
+    pairs: list[tuple[Path, Path]] = []
+    seen: set[Path] = set()
     for raw in allowed_roots:
         if not raw or "\x00" in str(raw):
             continue
@@ -28,9 +40,34 @@ def _canonical_allowed_roots(allowed_roots: Iterable[str | Path]) -> list[Path]:
             resolved = candidate.resolve(strict=True)
         except OSError:
             continue
-        if resolved.is_dir():
-            roots.append(resolved)
-    return list(dict.fromkeys(roots))
+        if resolved.is_dir() and resolved not in seen:
+            seen.add(resolved)
+            pairs.append((Path(os.path.normpath(text)), resolved))
+    return pairs
+
+
+def _check_no_link_ancestors(target: Path, matching_roots: list[tuple[Path, Path]]) -> None:
+    norm_target = Path(os.path.normpath(str(target)))
+    for raw_root, resolved_root in matching_roots:
+        base = (
+            resolved_root
+            if norm_target.is_relative_to(resolved_root)
+            else raw_root
+            if norm_target.is_relative_to(raw_root)
+            else None
+        )
+        if base is None:
+            continue
+        current = base
+        for part in norm_target.relative_to(base).parts:
+            current = current / part
+            try:
+                if _is_link_or_reparse(current):
+                    raise ValueError("asset_delete_symlink_refused")
+            except OSError as exc:
+                raise ValueError("asset_delete_not_found") from exc
+        return
+    raise ValueError("asset_delete_symlink_refused")
 
 
 def _canonical_protected_roots(protected_roots: Iterable[str | Path]) -> list[Path]:
@@ -71,12 +108,12 @@ def _scan_delete_bytes(resolved_target: Path, target_lstat: os.stat_result) -> i
     ):
         current = Path(dirpath)
         for dirname in dirnames:
-            if (current / dirname).is_symlink():
+            if _is_link_or_reparse(current / dirname):
                 raise ValueError("asset_delete_symlink_refused")
         for filename in filenames:
             entry = current / filename
             entry_lstat = entry.lstat()
-            if stat.S_ISLNK(entry_lstat.st_mode):
+            if _is_link_or_reparse(entry, entry_lstat):
                 raise ValueError("asset_delete_symlink_refused")
             if filename in SEALED_EVIDENCE_MARKERS:
                 raise ValueError("asset_delete_protected_evidence")
@@ -106,7 +143,7 @@ def delete_asset_safely(
     except OSError as exc:
         raise ValueError("asset_delete_not_found") from exc
 
-    if stat.S_ISLNK(target_lstat.st_mode):
+    if _is_link_or_reparse(target, target_lstat):
         raise ValueError("asset_delete_symlink_refused")
 
     try:
@@ -114,12 +151,14 @@ def delete_asset_safely(
     except OSError as exc:
         raise ValueError("asset_delete_not_found") from exc
 
-    canonical_allowed = _canonical_allowed_roots(allowed_roots)
-    if not any(
-        resolved_target != root and resolved_target.is_relative_to(root)
-        for root in canonical_allowed
-    ):
+    matching_roots = [
+        pair
+        for pair in _allowed_root_pairs(allowed_roots)
+        if resolved_target != pair[1] and resolved_target.is_relative_to(pair[1])
+    ]
+    if not matching_roots:
         raise ValueError("asset_delete_outside_allowed_roots")
+    _check_no_link_ancestors(target, matching_roots)
 
     for prot in _canonical_protected_roots(protected_roots):
         if (

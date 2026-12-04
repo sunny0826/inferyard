@@ -128,7 +128,7 @@ class GenerationDecoder:
             payload = require_object(
                 parse_json(decode_utf8(bytes(self._buffer), UTF8_REASON), JSON_REASON), JSON_REASON
             )
-            if "error" in payload:
+            if payload.get("error") is not None:
                 raise LabProtocolError(ERROR_FRAME_REASON)
             self._check_ids(payload)
             choices = payload.get("choices")
@@ -140,7 +140,7 @@ class GenerationDecoder:
             self._accept_message(message, observed_ns)
             finish = choice.get("finish_reason")
             self._finish_reason = require_str_enum(finish, _FINISH_REASONS, FINISH_REASON)
-            if "usage" in payload:
+            if payload.get("usage") is not None:
                 self._merge_usage(require_object(payload["usage"], USAGE_REASON))
             self._t_terminal_ns = observed_ns
         self._complete = True
@@ -181,7 +181,7 @@ class GenerationDecoder:
             self._t_terminal_ns = observed_ns
             return
         chunk = require_object(parse_json(payload, JSON_REASON), JSON_REASON)
-        if "error" in chunk:
+        if chunk.get("error") is not None:
             raise LabProtocolError(ERROR_FRAME_REASON)
         self._check_ids(chunk)
         choices = chunk.get("choices")
@@ -243,10 +243,10 @@ class GenerationDecoder:
         self._merge_counter(usage, "prompt_tokens")
         self._merge_counter(usage, "completion_tokens")
         self._merge_counter(usage, "total_tokens")
-        if "prompt_tokens_details" in usage:
+        if usage.get("prompt_tokens_details") is not None:
             details = require_object(usage["prompt_tokens_details"], USAGE_REASON)
             self._merge_counter(details, "cached_tokens")
-        if "completion_tokens_details" in usage:
+        if usage.get("completion_tokens_details") is not None:
             details = require_object(usage["completion_tokens_details"], USAGE_REASON)
             self._merge_counter(details, "reasoning_tokens")
         prompt = self._usage.get("prompt_tokens")
@@ -267,7 +267,7 @@ class GenerationDecoder:
             raise LabProtocolError(USAGE_REASON)
 
     def _merge_counter(self, source: dict, key: str) -> None:
-        if key not in source:
+        if key not in source or source[key] is None:
             return
         value = require_int(source[key], USAGE_REASON)
         reported = self._usage.get(key)

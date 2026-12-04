@@ -133,6 +133,9 @@ class _WindowCoordinator:
         base_headers: dict[str, str],
         committed_ref: list[int],
         progress: ProgressContext,
+        total_bytes: int | None = None,
+        expected_etag: str | None = None,
+        if_range: str | None = None,
     ) -> None:
         self.cond = threading.Condition()
         self.stop_event = threading.Event()
@@ -141,6 +144,9 @@ class _WindowCoordinator:
         self._direct_url = initial_direct_url
         self.base_headers = dict(base_headers)
         self.cdn_headers = {k: v for k, v in base_headers.items() if k.lower() != "authorization"}
+        self.total_bytes = total_bytes
+        self.expected_etag = expected_etag
+        self.if_range = if_range
         self.committed_ref = committed_ref
         self._buffered_bytes = 0
         self._in_flight: dict[int, int] = {}
@@ -278,6 +284,8 @@ def _fetch_range_worker(
             use_cdn = bool(direct and origin_of(direct) != coord.source_origin)
             req_headers = dict(coord.cdn_headers if use_cdn else coord.base_headers)
             req_headers["Range"] = f"bytes={start}-{end}"
+            if coord.if_range:
+                req_headers["If-Range"] = coord.if_range
             try:
                 with client.stream("GET", target_url, headers=req_headers) as resp:
                     if direct and resp.status_code in (401, 403) and not refreshed_auth:
@@ -300,11 +308,17 @@ def _fetch_range_worker(
                             details=failure_details("download_body", cause),
                         )
                     ensure_identity_encoding(resp.headers, incomplete_reason)
-                    ok, resp_end, _ = parse_bounded_content_range(resp.headers, start, end)
-                    if not ok or resp_end != end:
+                    ok, resp_end, resp_total = parse_bounded_content_range(resp.headers, start, end)
+                    resp_etag = header_value(resp.headers, "etag")
+                    bad_total = (
+                        coord.total_bytes is not None
+                        and resp_total is not None
+                        and resp_total != coord.total_bytes
+                    )
+                    bad_etag = bool(coord.expected_etag and resp_etag and resp_etag != coord.expected_etag)
+                    if not ok or resp_end != end or bad_total or bad_etag:
                         raise PreparationError(
-                            incomplete_reason,
-                            details=failure_details("download_body", "transfer_error"),
+                            incomplete_reason, details=failure_details("download_body", "transfer_error")
                         )
                     if target_url == coord.source_url:
                         coord.set_direct_url(str(resp.url))
@@ -357,12 +371,22 @@ def run_parallel_window(
 
     resolved_first = str(opened_first.url) if getattr(opened_first, "url", None) else None
     initial_direct = resolved_first if resolved_first and resolved_first != url else None
+    first_headers = getattr(opened_first, "headers", None) or {}
+    first_etag = header_value(first_headers, "etag")
+    if_range = (
+        first_etag
+        if first_etag and not first_etag.startswith("W/")
+        else header_value(first_headers, "last-modified")
+    )
     coord = _WindowCoordinator(
         source_url=url,
         initial_direct_url=initial_direct,
         base_headers=base_headers,
         committed_ref=committed_ref,
         progress=progress,
+        total_bytes=total_bytes,
+        expected_etag=first_etag,
+        if_range=if_range,
     )
     with coord.cond:
         coord.emit_locked()
@@ -382,13 +406,7 @@ def run_parallel_window(
                 raise
             coord.reset_in_flight(0)
             _fetch_range_worker(
-                client,
-                coord,
-                0,
-                offset,
-                first_end,
-                incomplete_reason,
-                initial_attempt=1,
+                client, coord, 0, offset, first_end, incomplete_reason, initial_attempt=1
             )
             first_payload = coord.pop_ready_chunk(0)
         assert first_payload is not None
@@ -430,13 +448,7 @@ def run_parallel_window(
                 raise
             coord.reset_in_flight(0)
             _fetch_range_worker(
-                client,
-                coord,
-                0,
-                offset,
-                first_end,
-                incomplete_reason,
-                initial_attempt=1,
+                client, coord, 0, offset, first_end, incomplete_reason, initial_attempt=1
             )
             first_payload = coord.pop_ready_chunk(0)
         if first_payload is None:

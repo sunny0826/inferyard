@@ -7,6 +7,7 @@ tick. The sampling loop never blocks on the subprocess.
 
 from __future__ import annotations
 
+import math
 import shutil
 import subprocess
 import time
@@ -42,7 +43,7 @@ def parse_compute_apps(stdout: str, pids: set[int]) -> tuple[int | None, str | N
         except ValueError:
             # WDDM drivers report per-process usage as [N/A]; a partial sum would mislead.
             return None, "per_process_memory_unavailable"
-        if mib < 0:
+        if not math.isfinite(mib) or mib < 0:
             return None, "invalid_memory_value"
         total += int(mib * MIB)
     return total, None

@@ -347,7 +347,7 @@ func (s *viewState) newTaskEntryHintFor(locale string) string {
 	case s.roundWorkActive():
 		return l10n.T(locale, "shell.nav.new_task_hint.round_active")
 	case canonicalPageID(s.selected) == "benchmarks" && s.benchFlowOpen && s.detailID == "" && s.resumeSource == nil &&
-		(s.speed == nil || s.speed.current == nil) && s.preparingTask():
+		s.activeSpeedCurrent() == nil && s.preparingTask():
 		return l10n.T(locale, "shell.nav.new_task_hint.already_preparing")
 	}
 	return ""
@@ -360,7 +360,7 @@ func (s *viewState) roundWorkActive() bool {
 	if s.engineState.Origin != core.EngineOriginStandalone && (s.engineState.State == "starting" || s.engineState.State == "stopping") {
 		return true
 	}
-	if s.speed != nil && s.speed.current != nil && s.speed.current.active() {
+	if cur := s.localSpeedCurrent(); cur != nil && cur.active() {
 		return true
 	}
 	switch s.task.stage {

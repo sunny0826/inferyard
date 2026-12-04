@@ -3,7 +3,7 @@
 import asyncio
 from pathlib import Path
 
-from inferyard.contracts.environment_admission import mismatches
+from inferyard.contracts.environment_admission import admission
 from inferyard.errors import PreflightError
 from inferyard.platforms.external_cpu import native_macos
 from inferyard.platforms.resources_linux import read_cpu
@@ -38,9 +38,19 @@ class ExternalCpu:
 
 
 class SafetyGuard:
-    def __init__(self, policy, config, environment, *, sensors=None, sys_root=Path("/sys")):
+    def __init__(
+        self,
+        policy,
+        config,
+        environment,
+        *,
+        sensors=None,
+        sys_root=Path("/sys"),
+        environment_admission=None,
+    ):
         self.policy, self.config, self.environment = policy, config, environment
         self.sys_root = sys_root
+        self.environment_admission = environment_admission
         external_type = ExternalCpu
         if native_macos():
             from inferyard.platforms.external_cpu_macos import ExternalCpu as MacExternalCpu
@@ -109,7 +119,11 @@ class SafetyGuard:
         if external is not None and external > self.policy["max_external_cpu_percent"]:
             raise PreflightError("external_cpu_safety_threshold_reached")
         if self.policy["check_environment"]:
-            if mismatches(self.config["conditions"], environment):
+            if admission(
+                self.config["conditions"],
+                environment,
+                policy=self.environment_admission,
+            )["blockers"]:
                 raise PreflightError("environment_safety_condition_changed")
 
 
