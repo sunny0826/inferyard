@@ -2,8 +2,8 @@ import XCTest
 
 @MainActor
 extension EnginesRealUITests {
-    func chooseMenuOption(menuLabel: String, exactItem: String, timeout: TimeInterval) {
-        let menu = app.menuButtons[menuLabel].firstMatch
+    private func selectPopUpMatchingOption(menuLabel: String, predicate: NSPredicate, timeout: TimeInterval) {
+        let menu = app.popUpButtons[menuLabel].firstMatch
         wait("Menu \(menuLabel) exists and is enabled", timeout: timeout) {
             menu.exists && menu.isEnabled
         }
@@ -11,10 +11,48 @@ extension EnginesRealUITests {
         if !menu.isHittable {
             dismissFloatingNotificationsIfPresent()
         }
-        menu.click()
-        let item = app.menuItems[exactItem].firstMatch
-        expectExists(item, timeout: 10)
+        let list = app.scrollViews[menuLabel].firstMatch
+        if !list.exists {
+            menu.click()
+        }
+        expectExists(list, timeout: 10)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+        let rowItem = list.tableRows.matching(predicate).firstMatch
+        let textItem = list.staticTexts.matching(predicate).firstMatch
+        var item = rowItem
+        wait("Menu \(menuLabel) option matching \(predicate) exists", timeout: 10) {
+            if rowItem.exists {
+                item = rowItem
+                return true
+            }
+            if textItem.exists {
+                item = textItem
+                return true
+            }
+            return false
+        }
+        for _ in 0..<12 {
+            let viewport = list.frame
+            let frame = item.frame
+            if !frame.isEmpty && !viewport.isEmpty && frame.minY >= viewport.minY - 1 && frame.maxY <= viewport.maxY + 1 {
+                item.hover()
+                RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+                let settledViewport = list.frame
+                let settledFrame = item.frame
+                if !settledFrame.isEmpty && settledFrame.minY >= settledViewport.minY - 1 && settledFrame.maxY <= settledViewport.maxY + 1 {
+                    break
+                }
+            }
+            if frame.isEmpty || viewport.isEmpty { break }
+            list.scroll(byDeltaX: 0, deltaY: frame.midY < viewport.midY ? viewport.height / 2 : -viewport.height / 2)
+        }
         item.click()
+        wait("Menu \(menuLabel) closes", timeout: 5) { !list.exists }
+    }
+
+    func chooseMenuOption(menuLabel: String, exactItem: String, timeout: TimeInterval) {
+        let pred = NSPredicate(format: "label == %@ OR title == %@", exactItem, exactItem)
+        selectPopUpMatchingOption(menuLabel: menuLabel, predicate: pred, timeout: timeout)
     }
 
     func chooseMenuPrefixOption(
@@ -23,25 +61,22 @@ extension EnginesRealUITests {
         excluding: String?,
         timeout: TimeInterval
     ) {
-        let menu = app.menuButtons[menuLabel].firstMatch
-        wait("Menu \(menuLabel) exists and is enabled", timeout: timeout) {
-            menu.exists && menu.isEnabled
-        }
-        revealIfNeeded(menu)
-        if !menu.isHittable {
-            dismissFloatingNotificationsIfPresent()
-        }
-        menu.click()
-        let matchFmt = "(title BEGINSWITH %@ OR (title BEGINSWITH '[' AND title CONTAINS %@))"
+        let bracketPrefix = "] " + prefix
         let pred: NSPredicate
         if let excluding, !excluding.isEmpty {
-            pred = NSPredicate(format: "\(matchFmt) AND title != %@ AND NOT (title ENDSWITH %@)", prefix, "] " + prefix, excluding, "] " + excluding)
+            let bracketExcl = "] " + excluding
+            pred = NSPredicate(
+                format: "((label BEGINSWITH %@ OR (label BEGINSWITH '[' AND label CONTAINS %@)) AND label != %@ AND NOT (label ENDSWITH %@)) OR ((title BEGINSWITH %@ OR (title BEGINSWITH '[' AND title CONTAINS %@)) AND title != %@ AND NOT (title ENDSWITH %@))",
+                prefix, bracketPrefix, excluding, bracketExcl,
+                prefix, bracketPrefix, excluding, bracketExcl
+            )
         } else {
-            pred = NSPredicate(format: matchFmt, prefix, "] " + prefix)
+            pred = NSPredicate(
+                format: "label BEGINSWITH %@ OR (label BEGINSWITH '[' AND label CONTAINS %@) OR title BEGINSWITH %@ OR (title BEGINSWITH '[' AND title CONTAINS %@)",
+                prefix, bracketPrefix, prefix, bracketPrefix
+            )
         }
-        let item = app.menuItems.matching(pred).firstMatch
-        expectExists(item, timeout: 10)
-        item.click()
+        selectPopUpMatchingOption(menuLabel: menuLabel, predicate: pred, timeout: timeout)
     }
 
     func buttonMatching(_ label: String) -> XCUIElement {

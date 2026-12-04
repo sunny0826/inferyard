@@ -279,7 +279,7 @@ final class EnginesRealUITests: XCTestCase {
     ) {
         click("测评")
         let newBenchBtn = buttonMatching("新建测评")
-        let engineMenu = app.menuButtons["引擎"].firstMatch
+        let engineMenu = app.popUpButtons["引擎"].firstMatch
         wait("Benchmarks page renders", timeout: 20) {
             newBenchBtn.exists || engineMenu.exists
         }

@@ -118,11 +118,11 @@ extension PreviewUITests {
 
     func prepare() {
         click("准备环境")
-        let engineTrigger = app.menuButtons["引擎"].firstMatch
+        let engineTrigger = app.popUpButtons["引擎"].firstMatch
         wait("engine becomes selectable", timeout: 10) {
             engineTrigger.exists && engineTrigger.isEnabled
         }
-        let modelTrigger = app.menuButtons["测评模型"].firstMatch
+        let modelTrigger = app.popUpButtons["测评模型"].firstMatch
         expectExists(modelTrigger, timeout: 5)
         XCTAssertFalse(modelTrigger.isEnabled, "Model dropdown must stay disabled until an engine is selected")
         chooseEngine("preview-engine · llama-server")
@@ -132,35 +132,74 @@ extension PreviewUITests {
         }
     }
 
+    private func chooseRichSelectOption(fieldLabel: String, optionLabel: String, closeDescription: String) {
+        let trigger = app.popUpButtons[fieldLabel].firstMatch
+        expectExists(trigger, timeout: 10)
+        revealInContent(trigger)
+        let list = app.scrollViews[fieldLabel].firstMatch
+        if !list.exists {
+            trigger.click()
+        }
+        expectExists(list, timeout: 5)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+        let displayLabel: String = {
+            guard optionLabel.hasPrefix("["), let closeRange = optionLabel.range(of: "] ") else {
+                return optionLabel
+            }
+            return String(optionLabel[closeRange.upperBound...])
+        }()
+        let rowItem = list.tableRows.matching(
+            NSPredicate(format: "label == %@ OR title == %@", optionLabel, optionLabel)
+        ).firstMatch
+        let textItem = list.staticTexts.matching(
+            NSPredicate(format: "label == %@ OR value == %@", displayLabel, displayLabel)
+        ).firstMatch
+        var item = rowItem
+        wait("rich select option \(optionLabel) exists", timeout: 5) {
+            if rowItem.exists {
+                item = rowItem
+                return true
+            }
+            if textItem.exists {
+                item = textItem
+                return true
+            }
+            return false
+        }
+        for _ in 0..<12 {
+            let viewport = list.frame
+            let frame = item.frame
+            if !frame.isEmpty && !viewport.isEmpty && frame.minY >= viewport.minY - 1 && frame.maxY <= viewport.maxY + 1 {
+                item.hover()
+                RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+                let settledViewport = list.frame
+                let settledFrame = item.frame
+                if !settledFrame.isEmpty && settledFrame.minY >= settledViewport.minY - 1 && settledFrame.maxY <= settledViewport.maxY + 1 {
+                    break
+                }
+            }
+            if frame.isEmpty || viewport.isEmpty { break }
+            list.scroll(byDeltaX: 0, deltaY: frame.midY < viewport.midY ? viewport.height / 2 : -viewport.height / 2)
+        }
+        item.click()
+        wait(closeDescription, timeout: 5) { !list.exists }
+    }
+
     /// chooseEngine picks one entry from the task page's 引擎 dropdown, which
     /// unlocks and filters 测评模型 to compatible models.
     func chooseEngine(_ label: String) {
-        let trigger = app.menuButtons["引擎"].firstMatch
-        expectExists(trigger, timeout: 10)
-        revealInContent(trigger)
-        trigger.click()
-        let item = app.menuItems[label].firstMatch
-        expectExists(item, timeout: 5)
-        item.click()
-        wait("engine selection closes", timeout: 5) { !item.exists }
+        chooseRichSelectOption(fieldLabel: "引擎", optionLabel: label, closeDescription: "engine selection closes")
     }
 
     /// chooseModel picks one entry from the task page's 测评模型 dropdown.
     /// Requires a usable engine to be selected first.
     func chooseModel(_ label: String) {
-        let trigger = app.menuButtons["测评模型"].firstMatch
-        expectExists(trigger, timeout: 10)
-        revealInContent(trigger)
-        trigger.click()
-        let item = app.menuItems[label].firstMatch
-        expectExists(item, timeout: 5)
-        item.click()
-        wait("model selection closes", timeout: 5) { !item.exists }
+        chooseRichSelectOption(fieldLabel: "测评模型", optionLabel: label, closeDescription: "model selection closes")
     }
 
     func openMenu(_ label: String) {
-        let button = app.menuButtons[label].firstMatch
-        wait("menu button \(label) is enabled", timeout: 5) { button.exists && button.isEnabled }
+        let button = app.popUpButtons[label].firstMatch
+        wait("popup button \(label) is enabled", timeout: 5) { button.exists && button.isEnabled }
         button.click()
     }
 

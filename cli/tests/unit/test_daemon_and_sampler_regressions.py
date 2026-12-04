@@ -149,3 +149,162 @@ def test_darwin_safety_guard_include_thermal_records_live_smc_samples() -> None:
     assert guard.last is not None and guard.last["temperature_samples"] == []
     guard.check(periodic=False, include_thermal=True)
     assert len(guard.last["temperature_samples"]) > 0
+
+
+def test_daemon_fingerprint_isolates_pythonpath_and_sitecustomize(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("PYTHONPATH", raising=False)
+    monkeypatch.delenv("PYTHONNOUSERSITE", raising=False)
+    monkeypatch.delenv("PYTHONSAFEPATH", raising=False)
+    fp_clean = compute_source_fingerprint()
+
+    host_a = tmp_path / "host-a"
+    host_a.mkdir()
+    hook_a = host_a / "sitecustomize.py"
+    hook_a.write_text("# v1\n", encoding="utf-8")
+    monkeypatch.setenv("PYTHONPATH", str(host_a))
+    fp_a1 = compute_source_fingerprint()
+    assert fp_a1 != fp_clean
+
+    hook_a.write_text("# v2-longer-payload\n", encoding="utf-8")
+    fp_a2 = compute_source_fingerprint()
+    assert fp_a2 not in {fp_clean, fp_a1}
+
+    shutil.rmtree(host_a)
+    fp_deleted = compute_source_fingerprint()
+    assert fp_deleted not in {fp_clean, fp_a1, fp_a2}
+
+
+def test_iokit_displays_treats_paravirtual_gpu_metal_plugin_as_unreported(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+
+    from inferyard.platforms import macos_gpu_iokit
+
+    rows = [
+        {
+            "model": "Paravirtual device",
+            "IOClass": "AppleParavirtGPU",
+            "MetalPluginName": "AppleParavirtGPUMetalIOGPUFamily",
+            "gpu-core-count": None,
+        },
+        {
+            "model": "Apple M4 Pro",
+            "IOClass": "AGXAcceleratorG16S",
+            "MetalPluginName": "AGXMetalG16S",
+            "gpu-core-count": 20,
+        },
+    ]
+
+    class _FakeIOKit:
+        def __init__(self) -> None:
+            self._idx = 0
+
+        def IOServiceMatching(self, _name: bytes) -> int:
+            return 1
+
+        def IOServiceGetMatchingServices(self, _port: int, _match: int, it_ptr) -> int:
+            it_ptr._obj.value = 10
+            return 0
+
+        def IOIteratorNext(self, _it: int) -> int:
+            if self._idx >= len(rows):
+                return 0
+            self._idx += 1
+            return self._idx
+
+        def IOObjectRelease(self, _obj: int) -> int:
+            return 0
+
+    monkeypatch.setattr(macos_gpu_iokit, "_GPU_CACHE", {})
+    monkeypatch.setattr(
+        macos_gpu_iokit, "_load_frameworks", lambda: (SimpleNamespace(), _FakeIOKit())
+    )
+    monkeypatch.setattr(
+        macos_gpu_iokit,
+        "_search_property",
+        lambda _core, _iokit, entry, prop: rows[entry - 1].get(prop),
+    )
+
+    observed = macos_gpu_iokit.iokit_displays(unified_memory=True)
+    assert observed is not None and observed["status"] == "observed"
+    paravirt, real_m4 = observed["devices"]
+    assert paravirt["metal_supported"] is None
+    assert paravirt["missing"].get("metal_supported") == "not_reported"
+    assert real_m4["metal_supported"] is True
+    assert "metal_supported" not in real_m4["missing"]
+
+
+def test_job_context_speed_preserves_run_limitation_over_empty_batch_read_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asyncio
+
+    from inferyard.application.types import CommandResult
+    from inferyard.node import job_context_speed
+
+    cand = tmp_path / "candidate.toml"
+    cand.write_text("", encoding="utf-8")
+    plan_file = tmp_path / "plan.json"
+    plan_file.write_text("{}", encoding="utf-8")
+
+    monkeypatch.setattr(
+        job_context_speed, "_prepare_speed_candidate_sync", lambda *_a: (cand, 48857)
+    )
+    monkeypatch.setattr(job_context_speed, "_build_speed_service_plan", lambda _c: {})
+    monkeypatch.setattr(job_context_speed, "wait_temp_service_ready", lambda *_a: asyncio.sleep(0))
+    monkeypatch.setattr(job_context_speed, "process_start_ticks", lambda _pid: 12345)
+    monkeypatch.setattr(job_context_speed, "_bind_and_plan_speed_sync", lambda *_a: plan_file)
+
+    class _FakeSupervisor:
+        def __init__(self) -> None:
+            self.services = {"svc-1": {"status": "running"}}
+
+        async def start(self, _req: dict) -> dict:
+            return {"service_id": "svc-1"}
+
+        def endpoint(self, _sid: str) -> dict:
+            return {"server_pid": 999, "process_start_ticks": 12345, "url": "http://127.0.0.1:48857"}
+
+        async def stop(self, sid: str) -> None:
+            self.services[sid]["status"] = "stopped"
+
+    async def _failing_executor(_req):
+        return 2, CommandResult(
+            "run", "blocked", "incomplete", limitations=("metal_device_unavailable",)
+        )
+
+    job_dir = tmp_path / "job"
+    spec = {
+        "model_name": "m",
+        "engine_name": "e",
+        "model_path": "/tmp/m.gguf",
+        "engine_path": "/tmp/llama-server",
+        "context_size": 65536,
+    }
+    record = job_context_speed.build_initial_speed_record(
+        "job-1",
+        job_dir,
+        spec,
+        queued=False,
+    )
+
+    async def _noop_event(*_a) -> None:
+        return None
+
+    asyncio.run(
+        job_context_speed.run_context_speed_job(
+            job_dir=job_dir,
+            spec=spec,
+            record=record,
+            supervisor=_FakeSupervisor(),
+            executor=_failing_executor,
+            exec_lock=asyncio.Lock(),
+            save_fn=lambda _r: None,
+            event_fn=_noop_event,
+        )
+    )
+    assert record["state"] == "failed"
+    assert record["error"]["code"] == "metal_device_unavailable"

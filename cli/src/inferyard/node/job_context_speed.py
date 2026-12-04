@@ -450,7 +450,9 @@ async def run_context_speed_job(
                 return
 
             err_code = "context_speed_failed"
-            if details and isinstance(details.get("error"), dict):
+            if code != 0 and result.limitations:
+                err_code = str(result.limitations[0])
+            elif details and isinstance(details.get("error"), dict):
                 err_code = str(details["error"].get("code") or err_code)
             elif result.limitations:
                 err_code = str(result.limitations[0])

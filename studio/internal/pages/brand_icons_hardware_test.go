@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 )
 
@@ -112,5 +113,66 @@ func TestDistinctNodeGPUHintSkipsDuplicateOSBrand(t *testing.T) {
 	}
 	if got := distinctNodeGPUHint(macAMD, macAMD.Record.HardwareSummary); got == "" {
 		t.Fatal("distinctNodeGPUHint on Intel Mac with AMD GPU returned empty, want AMD hint")
+	}
+}
+
+func TestRichAndDisabledSelectAccessibilityRoles(t *testing.T) {
+	s := &viewState{}
+	s.registry.Engines = []core.EngineAsset{{
+		Name:    "mlx-lm · 0.32.2",
+		Family:  "mlx-lm",
+		Backend: "metal",
+	}}
+	selectedEngine := ""
+	options := []components.NativeSelectOption[string]{
+		{Value: "", Label: "请选择引擎"},
+		{Value: "mlx-lm · 0.32.2", Label: "[GPU · Metal] mlx-lm · 0.32.2"},
+	}
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Padding(16).Children(func() {
+			s.engineSelectField(
+				c,
+				"test-engine-select",
+				"引擎",
+				"",
+				&selectedEngine,
+				options,
+			)
+			disabledSelectField(c, "测评模型", "", "请先选择引擎")
+		})
+	}, 640, 480)
+	tt.Frame()
+
+	engBtn, ok := tt.AccessByRole(ui.RolePopUpButton, "引擎")
+	if !ok || engBtn.Disabled {
+		t.Fatalf("expected enabled RolePopUpButton for 引擎, got ok=%v node=%+v", ok, engBtn)
+	}
+	modBtn, ok := tt.AccessByRole(ui.RolePopUpButton, "测评模型")
+	if !ok || !modBtn.Disabled || modBtn.Value != "请先选择引擎" {
+		t.Fatalf("expected disabled RolePopUpButton for 测评模型, got ok=%v node=%+v", ok, modBtn)
+	}
+	if _, menuFound := tt.AccessByRole(ui.RoleMenuButton, "测评模型"); menuFound {
+		t.Fatal("disabledSelectField must expose RolePopUpButton, not RoleMenuButton")
+	}
+
+	if err := tt.Click("引擎"); err != nil {
+		t.Fatalf("Click(引擎): %v", err)
+	}
+	if _, scrollFound := tt.AccessByRole(ui.RoleScroll, "引擎"); !scrollFound {
+		t.Fatal("expected popup ScrollView labeled 引擎 when open")
+	}
+	wantItem := "[GPU · Metal] mlx-lm · 0.32.2"
+	optNode, itemFound := tt.AccessByRole(ui.RoleOption, wantItem)
+	if !itemFound || optNode.Disabled {
+		t.Fatalf("expected enabled RoleOption %q inside rich select popup, got ok=%v node=%+v", wantItem, itemFound, optNode)
+	}
+	if !tt.HasText("mlx-lm · 0.32.2") {
+		t.Fatalf("expected stripped display text %q inside rich select popup", "mlx-lm · 0.32.2")
+	}
+	if err := tt.Click(wantItem); err != nil {
+		t.Fatalf("Click(%q): %v", wantItem, err)
+	}
+	if selectedEngine != "mlx-lm · 0.32.2" {
+		t.Fatalf("selectedEngine = %q, want %q", selectedEngine, "mlx-lm · 0.32.2")
 	}
 }

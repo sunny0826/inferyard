@@ -45,6 +45,33 @@ def should_use_daemon(argv: list[str]) -> bool:
     return "-h" not in argv and "--help" not in argv
 
 
+def _pythonpath_signature() -> str:
+    py_path = os.environ.get("PYTHONPATH", "")
+    no_user = os.environ.get("PYTHONNOUSERSITE", "")
+    safe_path = os.environ.get("PYTHONSAFEPATH", "")
+    if not py_path and not no_user and not safe_path:
+        return ""
+    parts = [f"pp={py_path}", f"nu={no_user}", f"sp={safe_path}"]
+    for raw_entry in py_path.split(os.pathsep):
+        if not raw_entry:
+            continue
+        entry_abs = os.path.abspath(raw_entry)
+        try:
+            dir_st = os.stat(entry_abs)
+            parts.append(f"d:{entry_abs}:{dir_st.st_dev}:{dir_st.st_ino}")
+        except OSError:
+            parts.append(f"d:{entry_abs}:missing")
+            continue
+        for hook in ("sitecustomize.py", "usercustomize.py"):
+            hook_path = os.path.join(entry_abs, hook)
+            try:
+                hst = os.stat(hook_path)
+                parts.append(f"h:{hook}:{hst.st_ino}:{hst.st_size}:{hst.st_mtime_ns}")
+            except OSError:
+                continue
+    return "|".join(parts)
+
+
 def compute_source_fingerprint(pkg_root: str | None = None) -> str:
     """Compute a fast (<1.2 ms) fingerprint over sys.executable + inferyard .py count & mtimes."""
     root = os.path.abspath(
@@ -85,9 +112,10 @@ def compute_source_fingerprint(pkg_root: str | None = None) -> str:
         except OSError:
             continue
 
+    env_sig = _pythonpath_signature()
     summary = (
         f"{sys.executable}|{root}|{exe_sig[0]}:{exe_sig[1]}:{exe_sig[2]}:"
-        f"{count}:{max_mtime}:{total_size}:{order_independent_mix}"
+        f"{count}:{max_mtime}:{total_size}:{order_independent_mix}|{env_sig}"
     ).encode("utf-8")
     hi = zlib.crc32(summary)
     lo = zlib.crc32(summary, 0x9E3779B9)
@@ -151,7 +179,19 @@ def _spawn_daemon_background(sock_path: str) -> None:
         clean_env = {
             k: v
             for k, v in os.environ.items()
-            if k in ("PATH", "HOME", "TMPDIR", "USER", "LANG", "LC_ALL", "PYTHONPATH", "VIRTUAL_ENV")
+            if k
+            in (
+                "PATH",
+                "HOME",
+                "TMPDIR",
+                "USER",
+                "LANG",
+                "LC_ALL",
+                "PYTHONPATH",
+                "PYTHONNOUSERSITE",
+                "PYTHONSAFEPATH",
+                "VIRTUAL_ENV",
+            )
         }
         subprocess.Popen(
             [
