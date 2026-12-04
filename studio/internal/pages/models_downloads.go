@@ -153,6 +153,12 @@ func (s *viewState) downloadTaskCard(c *ui.Context, task core.DownloadTask) {
 	metaMinW := tabularSampleWidth(c, "999.9 MiB / 999.9 MiB · 99.9 MiB/s", t.Type.Caption, 400)
 	ui.Column(c.Key(task.TaskId)).FillWidth().Gap(6).Padding(7, 0).Children(func() {
 		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+			dlName := downloadDisplayName(task)
+			if task.Kind == "engine" || task.Kind == "engine_update" {
+				engineIconBox(c, dlName, 22, t.Radius.XS)
+			} else {
+				modelIconBox(c, dlName+" "+task.OutName, 22, t.Radius.XS)
+			}
 			if task.State == "downloading" {
 				dlProgress := -1.0
 				if !indeterminate && task.TotalBytes != nil {
@@ -160,7 +166,7 @@ func (s *viewState) downloadTaskCard(c *ui.Context, task core.DownloadTask) {
 				}
 				downloadStageDot(c, "dl-dots-"+task.TaskId, task.Stage, dlProgress, 14)
 			}
-			ui.Text(c, downloadDisplayName(task)).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine()
+			ui.Text(c, dlName).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine()
 			inlineBadge(c, kind, stateNeutral, badgeOptions{Style: badgeOutline, Size: sizeSM})
 			inlineBadge(c, stateLabel(task.State), downloadStateKind(task.State), badgeOptions{Style: badgeSoft, Size: sizeSM})
 			ui.Box(c).Grow(1)

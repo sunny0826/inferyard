@@ -47,6 +47,8 @@ func (s *viewState) downloadsCompactStarterBar(c *ui.Context, rec core.StarterRe
 			} else if len(opts) > 0 {
 				top := opts[0]
 				badge(c, tr(c, "downloads.starter.badge.hw_recommended"), stateActive, badgeOptions{Style: badgeSoft, Size: sizeSM})
+				renderBrandEngineIcon(c, top.Engine, 14, t.Color.FgPrimary)
+				renderBrandModelIcon(c, top.ModelTitle+" "+top.Family+" "+top.ModelID, 14)
 				ui.Text(c, starterEngineDisplayLabel(top.Engine, top.Backend)+" · "+starterOptionTitle(top)).Bold().SingleLine()
 				meta := []string{}
 				if score := starterBenchmarkScoreText(top.Benchmark); score != "" {
@@ -175,7 +177,7 @@ func (s *viewState) renderStarterRecommendationPanel(c *ui.Context, contextMode 
 		if hwSummary != "" && !onCanvas {
 			applyMaterial(c, ui.Row(c.Key("starter-hardware-strip")).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Padding(t.Density.Inset, t.Density.Stack), materialSunken).Children(func() {
 				ui.Row(c).Grow(1).MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-					components.Icon(c, remixicon.Cpu).Size(14, 14).TextColor(t.Color.FgSecondary)
+					renderBrandHardwareIcon(c, hwSummary, 14, remixicon.Cpu, t.Color.FgSecondary)
 					ui.Text(c, trf(c, "downloads.starter.hw_line", "summary", hwSummary)).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).FontFeatures("tnum")
 				})
 				ghostButton(c, tr(c, "downloads.starter.device_details")).OnClick(func() {

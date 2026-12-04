@@ -112,6 +112,26 @@ var brandLongCatSVG []byte
 //go:embed brand_icons/modelscope-color.svg
 var brandModelScopeSVG []byte
 
+// Hardware, GPU, and OS brand icons.
+
+//go:embed brand_icons/apple.svg
+var brandAppleSVG []byte
+
+//go:embed brand_icons/windows-color.svg
+var brandWindowsSVG []byte
+
+//go:embed brand_icons/linux.svg
+var brandLinuxSVG []byte
+
+//go:embed brand_icons/amd.svg
+var brandAMDSVG []byte
+
+//go:embed brand_icons/intel-color.svg
+var brandIntelSVG []byte
+
+//go:embed brand_icons/vulkan-color.svg
+var brandVulkanSVG []byte
+
 var (
 	svgBrandLlamaCpp   = ui.MustParseSVG(brandLlamaCppSVG)
 	svgBrandPolyStrata = ui.MustParseSVG(brandPolyStrataSVG)
@@ -148,4 +168,11 @@ var (
 	svgBrandLing        = ui.MustParseSVG(brandLingSVG)
 	svgBrandLongCat     = ui.MustParseSVG(brandLongCatSVG)
 	svgBrandModelScope  = ui.MustParseSVG(brandModelScopeSVG)
+
+	svgBrandApple   = ui.MustParseSVG(brandAppleSVG)
+	svgBrandWindows = ui.MustParseSVG(brandWindowsSVG)
+	svgBrandLinux   = ui.MustParseSVG(brandLinuxSVG)
+	svgBrandAMD     = ui.MustParseSVG(brandAMDSVG)
+	svgBrandIntel   = ui.MustParseSVG(brandIntelSVG)
+	svgBrandVulkan  = ui.MustParseSVG(brandVulkanSVG)
 )

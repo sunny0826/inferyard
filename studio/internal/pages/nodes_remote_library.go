@@ -37,6 +37,11 @@ func (s *viewState) renderRemoteDownloadsCard(c *ui.Context, node core.NodeSnaps
 				srcLabel := remoteDownloadSourceLabel(dl.Source)
 				ui.Column(c.Key("remote-dl-row-"+dl.TaskID)).FillWidth().Gap(6).Padding(7, 0).Children(func() {
 					ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+						if dl.Kind == "engine" || dl.Kind == "engine_update" {
+							engineIconBox(c, dl.Title, 22, t.Radius.XS)
+						} else {
+							modelIconBox(c, dl.Title, 22, t.Radius.XS)
+						}
 						if node.Online && dl.State == "downloading" {
 							downloadStageDot(c, "remote-dl-dots-"+dl.TaskID, dl.Stage, dlProgress, 14)
 						}

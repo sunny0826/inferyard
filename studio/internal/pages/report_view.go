@@ -290,13 +290,17 @@ func reportSectionCard(c *ui.Context, icon func() *ui.SVG, title string, trailin
 }
 
 func reportKVRow(c *ui.Context, label, value string, tabular, muted, emphasize bool) {
+	reportKVRowWithIcon(c, label, value, tabular, muted, emphasize, nil)
+}
+
+func reportKVRowWithIcon(c *ui.Context, label, value string, tabular, muted, emphasize bool, icon func()) {
 	t := tokens(c)
 	ariaLabel := trf(c, "device.row.aria_label", "label", label, "value", value)
 	valColor := t.Color.FgPrimary
 	if muted || value == "" || value == "—" {
 		valColor = t.Color.FgTertiary
 	}
-	renderVal := func() {
+	renderText := func() {
 		el := ui.Text(c, value).TextColor(valColor).Selectable().Label(ariaLabel)
 		if tabular {
 			el.FontFeatures("tnum")
@@ -304,6 +308,16 @@ func reportKVRow(c *ui.Context, label, value string, tabular, muted, emphasize b
 		if emphasize && !muted && value != "—" {
 			el.Bold()
 		}
+	}
+	renderVal := func() {
+		if icon == nil {
+			renderText()
+			return
+		}
+		ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight + 2).Children(func() {
+			icon()
+			renderText()
+		})
 	}
 	if compactLayout(c) {
 		ui.Column(c).FillWidth().Gap(2).Padding(t.Density.Tight, 0).Children(func() {
@@ -408,14 +422,30 @@ func reportProfileView(c *ui.Context, run core.ReportRun) {
 			if run.Threads != nil {
 				engineVal = trf(c, "reports.detail.profile.engine_value", "engine", reportText(engine), "backend", reportText(backend), "threads", reportNumber(run.Threads))
 			}
-			reportKVRow(c, tr(c, "reports.detail.profile.engine"), engineVal, true, false, false)
+			t := tokens(c)
+			var engIcon func()
+			if strings.TrimSpace(engine) != "" {
+				engName := engine
+				engBackend := run.Profile.Engine.Backend
+				engIcon = func() {
+					renderBrandEngineIcon(c, engName, 14, t.Color.FgPrimary)
+					renderBrandBackendIcon(c, engBackend, 13, t.Color.FgPrimary)
+				}
+			}
+			reportKVRowWithIcon(c, tr(c, "reports.detail.profile.engine"), engineVal, true, false, false, engIcon)
 			if run.ContextSize != nil && *run.ContextSize > 0 {
 				reportKVDivider(c)
 				reportKVRow(c, tr(c, "reports.detail.profile.context"), formatContextTokens(*run.ContextSize), true, false, false)
 			}
 			reportKVDivider(c)
 			machine := run.Profile.Machine
-			reportKVRow(c, tr(c, "reports.detail.profile.machine"), trf(c, "reports.detail.profile.machine_value", "cpu", reportText(emptyText(machine.CPU)), "cores", reportNumber(machine.LogicalCPUs), "memory", reportScaled(machine.MemoryTotalBytes, 1<<30, "GiB")), true, false, false)
+			var machineIcon func()
+			if cpuName := emptyText(machine.CPU); cpuName != "" {
+				if svg, _ := resolveBrandHardwareIcon(cpuName); svg != nil {
+					machineIcon = func() { renderBrandHardwareIcon(c, cpuName, 14, remixicon.Cpu, t.Color.FgPrimary) }
+				}
+			}
+			reportKVRowWithIcon(c, tr(c, "reports.detail.profile.machine"), trf(c, "reports.detail.profile.machine_value", "cpu", reportText(emptyText(machine.CPU)), "cores", reportNumber(machine.LogicalCPUs), "memory", reportScaled(machine.MemoryTotalBytes, 1<<30, "GiB")), true, false, false, machineIcon)
 			reportKVDivider(c)
 			reportKVRow(c, tr(c, "reports.detail.profile.bundle"), reportText(run.Facets.BundleLabel), false, run.Facets.BundleLabel == "", false)
 		})

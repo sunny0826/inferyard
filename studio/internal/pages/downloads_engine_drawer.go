@@ -130,14 +130,21 @@ func (s *viewState) engineDrawerConfigSection(
 					chosenPlat := activePlatform
 					sel := studioSelect(c, &chosenPlat)
 					sel.Trigger.FillWidth().MinWidth(0).Label(platFieldLabel).Value(core.PlatformLabel(activePlatform)).Children(func() {
-						ui.Text(c, core.PlatformLabel(activePlatform)).SingleLine()
+						ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+							renderBrandOSIcon(c, activePlatform, 14, t.Color.FgPrimary)
+							ui.Text(c, core.PlatformLabel(activePlatform)).SingleLine()
+						})
 					})
 					sel.Popup(func(ui.Element) {
 						components.ScrollView(c, components.ScrollViewOptions{}).Label(tr(c, "downloads.engine_drawer.platform_list")).MaxHeight(220).Children(func() {
 							for _, plat := range platforms {
+								plat := plat
 								platLabel := core.PlatformLabel(plat)
 								sel.Item(plat).Label(platLabel).Children(func() {
-									ui.Text(c, platLabel).SingleLine()
+									ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+										renderBrandOSIcon(c, plat, 14, t.Color.FgPrimary)
+										ui.Text(c, platLabel).SingleLine()
+									})
 								})
 							}
 						})
@@ -169,9 +176,17 @@ func (s *viewState) engineDrawerConfigSection(
 
 		keyValueRow(c, tr(c, "downloads.engine_drawer.field.channel"), core.ChannelLabel(rel.Channel), false)
 		keyValueRow(c, tr(c, "downloads.engine_drawer.field.distribution"), core.DistributionLabel(rel.Distribution), false)
-		keyValueRow(c, tr(c, "downloads.engine_drawer.field.platform"), core.PlatformLabel(build.Platform), false)
+		keyValueRowWithIcon(c, tr(c, "downloads.engine_drawer.field.platform"), core.PlatformLabel(build.Platform), false, func() {
+			renderBrandOSIcon(c, build.Platform, 14, t.Color.FgPrimary)
+		})
 		collapseReveal(c, "engine-drawer-kv-variant-"+family.ID, build.Variant != "", 0, func() {
-			keyValueRow(c, tr(c, "downloads.engine_drawer.field.variant"), build.Variant, false)
+			if svg, _ := resolveBrandBackendIcon(build.Variant); svg != nil {
+				keyValueRowWithIcon(c, tr(c, "downloads.engine_drawer.field.variant"), build.Variant, false, func() {
+					renderBrandBackendIcon(c, build.Variant, 14, t.Color.FgPrimary)
+				})
+			} else {
+				keyValueRow(c, tr(c, "downloads.engine_drawer.field.variant"), build.Variant, false)
+			}
 		})
 		keyValueRow(c, tr(c, "downloads.engine_drawer.field.acquire_mode"), core.AcquireModeLabel(build.AcquireMode), false)
 		total := build.TotalBytes()

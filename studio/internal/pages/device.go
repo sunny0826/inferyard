@@ -8,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/icons/remixicon"
 	"inferyard/studio/internal/l10n"
 )
 
@@ -85,12 +86,26 @@ func deviceMeasurementFor(c *ui.Context, v deviceObject, key string, capacity bo
 	return value
 }
 func deviceRow(c *ui.Context, label, value string) {
+	deviceRowWithIcon(c, label, value, nil)
+}
+
+func deviceRowWithIcon(c *ui.Context, label, value string, icon func()) {
 	t := tokens(c)
 	ariaLabel := trf(c, "device.row.aria_label", "label", label, "value", value)
+	renderValue := func() {
+		if icon == nil {
+			ui.Text(c, value).Grow(1).MinWidth(0).FontFeatures("tnum").Selectable().Label(ariaLabel)
+			return
+		}
+		ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Tight + 2).Children(func() {
+			ui.Box(c).Size(15, 15).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(icon)
+			ui.Text(c, value).Grow(1).MinWidth(0).FontFeatures("tnum").Selectable().Label(ariaLabel)
+		})
+	}
 	if compactLayout(c) {
 		ui.Column(c).Gap(t.Density.Tight).Children(func() {
 			ui.Text(c, label).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-			ui.Text(c, value).FontFeatures("tnum").Selectable().Label(ariaLabel)
+			renderValue()
 		})
 		return
 	}
@@ -98,7 +113,7 @@ func deviceRow(c *ui.Context, label, value string) {
 		ui.Box(c).Width(c.Theme().Rem(10)).Shrink(0).Padding(2, 0, 0, 0).Children(func() {
 			ui.Text(c, label).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 		})
-		ui.Text(c, value).Grow(1).MinWidth(0).FontFeatures("tnum").Selectable().Label(ariaLabel)
+		renderValue()
 	})
 }
 func (s *viewState) refreshDevice() {
@@ -138,7 +153,17 @@ func deviceHardware(c *ui.Context, hw deviceObject) {
 }
 
 func deviceHardwareRows(c *ui.Context, hw deviceObject) {
-	deviceRow(c, tr(c, "device.hardware.cpu"), trf(c, "device.hardware.cpu_value", "model", deviceMeasurementFor(c, hw, "cpu_model", false), "cores", deviceMeasurementFor(c, hw, "logical_cpus", false)))
+	t := tokens(c)
+	cpuModel := deviceMeasurementFor(c, hw, "cpu_model", false)
+	cpuHint := cpuModel
+	if hw.flag("apple_silicon") {
+		cpuHint = "apple " + cpuHint
+	}
+	var cpuIcon func()
+	if svg, _ := resolveBrandHardwareIcon(cpuHint); svg != nil {
+		cpuIcon = func() { renderBrandHardwareIcon(c, cpuHint, 14, remixicon.Cpu, t.Color.FgPrimary) }
+	}
+	deviceRowWithIcon(c, tr(c, "device.hardware.cpu"), trf(c, "device.hardware.cpu_value", "model", cpuModel, "cores", deviceMeasurementFor(c, hw, "logical_cpus", false)), cpuIcon)
 	if hw["physical_cpus"] != nil {
 		deviceRow(c, tr(c, "device.hardware.physical_cores"), deviceMeasurementFor(c, hw, "physical_cpus", false))
 	}
@@ -149,14 +174,17 @@ func deviceHardwareRows(c *ui.Context, hw deviceObject) {
 	for i, item := range devices {
 		v := deviceItem(item)
 		name := v.valueFor(c, "name")
+		gpuHint := name
 		if arch := strings.TrimSpace(fmt.Sprint(v["arch_family"])); v["arch_family"] != nil && arch != "" {
 			name += " · " + arch
+			gpuHint += " " + arch
 		}
 		if v["cores"] != nil {
 			name += " · " + trf(c, "device.hardware.gpu_cores", "cores", v.valueFor(c, "cores"))
 		}
 		if v.flag("metal_supported") {
 			name += " · " + tr(c, "device.hardware.metal_supported")
+			gpuHint += " apple metal"
 		}
 		if drv := strings.TrimSpace(fmt.Sprint(v["driver_version"])); v["driver_version"] != nil && drv != "" {
 			name += " · " + trf(c, "device.hardware.driver_version", "version", drv)
@@ -165,7 +193,12 @@ func deviceHardwareRows(c *ui.Context, hw deviceObject) {
 		if len(devices) > 1 {
 			label = fmt.Sprintf("GPU %d", i+1)
 		}
-		deviceRow(c, label, name)
+		var gpuIcon func()
+		if svg, _ := resolveBrandHardwareIcon(gpuHint); svg != nil {
+			hintCopy := gpuHint
+			gpuIcon = func() { renderBrandHardwareIcon(c, hintCopy, 14, remixicon.Cpu, t.Color.FgPrimary) }
+		}
+		deviceRowWithIcon(c, label, name, gpuIcon)
 		deviceRow(c, trf(c, "device.hardware.gpu_vram", "label", label), deviceMeasurementFor(c, v, "memory_total_bytes", true))
 	}
 	if len(devices) == 0 {
@@ -196,10 +229,12 @@ func deviceHardwareRows(c *ui.Context, hw deviceObject) {
 		deviceRow(c, tr(c, "device.hardware.power"), power)
 	}
 	architecture := hw.valueFor(c, "architecture")
+	var archIcon func()
 	if hw.flag("apple_silicon") {
 		architecture = trf(c, "device.hardware.architecture_apple_silicon", "arch", architecture)
+		archIcon = func() { renderBrandHardwareIcon(c, "apple", 14, remixicon.Cpu, t.Color.FgPrimary) }
 	}
-	deviceRow(c, tr(c, "device.hardware.architecture"), architecture)
+	deviceRowWithIcon(c, tr(c, "device.hardware.architecture"), architecture, archIcon)
 }
 
 func emptyGPUReasonLabel(c *ui.Context, gpu deviceObject) string {

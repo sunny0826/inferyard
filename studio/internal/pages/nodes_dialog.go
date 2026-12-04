@@ -305,11 +305,19 @@ func (s *viewState) pairingConfirmationCard(c *ui.Context, request remote.Pairin
 				Morph:      dots.MorphFly,
 				Decorative: true,
 			})
+			renderBrandOSIcon(c, request.OS, 16, t.Color.FgPrimary)
 			ui.Text(c, request.Hostname).Bold().FontSize(t.Type.CardTitle).Grow(1).MinWidth(0).SingleLine()
 			inlineBadge(c, request.FormattedCode, stateInfo, badgeOptions{Size: sizeSM})
 		})
 		if meta != "" {
-			ui.Text(c, meta).FontSize(t.Type.Caption)
+			if svg, _ := resolveBrandHardwareIcon(hardware); svg != nil {
+				ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+					renderBrandHardwareIcon(c, hardware, 13, remixicon.Cpu, t.Color.FgSecondary)
+					ui.Text(c, meta).FontSize(t.Type.Caption).Grow(1).MinWidth(0)
+				})
+			} else {
+				ui.Text(c, meta).FontSize(t.Type.Caption)
+			}
 		}
 		ui.Text(c, sourceText).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
 	})

@@ -84,7 +84,12 @@ func (s *viewState) renderSingleExitedNoticeCard(c *ui.Context, notice core.Serv
 		} else if notice.DetectedAt != "" {
 			metaParts = append(metaParts, trf(c, "services.exited.detected_at", "time", formatTimestampShort(notice.DetectedAt)))
 		}
-		ui.Text(c, joinParts(metaParts)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary)
+		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Tight + 2).Children(func() {
+			if strings.TrimSpace(notice.Model) != "" {
+				renderBrandModelIcon(c, s.modelIconHint(notice.Model), 14)
+			}
+			ui.Text(c, joinParts(metaParts)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary)
+		})
 
 		if notice.WhileAway {
 			ui.Text(c, tr(c, "services.exited.while_away_desc")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)

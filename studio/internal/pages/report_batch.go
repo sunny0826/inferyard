@@ -42,6 +42,7 @@ func (r *reportViewState) runPicker(c *ui.Context, facets reportBatchFacets) {
 				ui.Box(c).Size(6, 6).Radius(t.Radius.Full).Shrink(0).Background(reportRunDotColor(c, current))
 				ui.Text(c, fmt.Sprintf("#%d", r.run+1)).FontSize(t.Type.Caption).FontFeatures("tnum").
 					TextColor(t.Color.FgTertiary).Width(c.Theme().Rem(2.1)).SingleLine().Shrink(0)
+				renderBrandModelIcon(c, reportModel(current), 14)
 				ui.Text(c, currentTitle).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
 				if currentMetric != "" {
 					ui.Text(c, currentMetric).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine().Shrink(0)
@@ -78,6 +79,9 @@ func (r *reportViewState) runPicker(c *ui.Context, facets reportBatchFacets) {
 									ui.Box(c).Size(6, 6).Radius(t.Radius.Full).Shrink(0).Background(reportRunDotColor(c, run))
 									ui.Text(c, fmt.Sprintf("#%d", i+1)).FontSize(t.Type.Caption).FontFeatures("tnum").
 										TextColor(t.Color.FgTertiary).Width(c.Theme().Rem(2.1)).Shrink(0).SingleLine()
+									ui.Box(c).Size(16, 16).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+										renderBrandModelIcon(c, reportModel(run), 15)
+									})
 									ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
 										titleEl := ui.Text(c, reportModel(run)).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).SingleLine().TruncateMiddle()
 										if selected {
@@ -211,19 +215,26 @@ func (r *reportViewState) batchOverviewView(c *ui.Context, facets reportBatchFac
 							ui.Text(c, fmt.Sprintf("#%d", idx+1)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
 						})
 					case 1:
-						modelName := reportModel(run)
+						baseModel := reportModel(run)
+						modelName := baseModel
 						if facets.comboCounts[reportRunComboKey(run)] > 1 {
 							if ts := shortRunIDTime(run.Source.RunID); ts != "" {
 								modelName += " · " + ts
 							}
 						}
-						el := ui.Text(c, modelName).SingleLine().TruncateMiddle()
-						if active {
-							el.Bold()
-						}
-						studioTooltipIfTruncated(c, el, modelName, modelName, t.Type.Body, active)
+						ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Tight + 2).Children(func() {
+							ui.Box(c).Size(15, 15).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+								renderBrandModelIcon(c, baseModel, 14)
+							})
+							el := ui.Text(c, modelName).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
+							if active {
+								el.Bold()
+							}
+							studioTooltipIfTruncated(c, el, modelName, modelName, t.Type.Body, active)
+						})
 					case 2:
-						eng := reportRunEngine(run)
+						rawEng := reportRunEngine(run)
+						eng := rawEng
 						if eng == "" {
 							eng = core.ComputeBackendLabel(run.Profile.Engine.Backend)
 						}
@@ -238,7 +249,14 @@ func (r *reportViewState) batchOverviewView(c *ui.Context, facets reportBatchFac
 						if eng == "" {
 							eng, colFg = "—", t.Color.FgTertiary
 						}
-						ui.Text(c, eng).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(colFg).SingleLine()
+						if rawEng != "" {
+							ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+								renderBrandEngineIcon(c, rawEng, 13, colFg)
+								ui.Text(c, eng).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(colFg).SingleLine()
+							})
+						} else {
+							ui.Text(c, eng).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(colFg).SingleLine()
+						}
 					case bundleCol:
 						b := reportText(run.Facets.BundleLabel)
 						colFg := t.Color.FgSecondary

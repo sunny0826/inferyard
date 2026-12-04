@@ -200,11 +200,11 @@ func (s *viewState) remoteBenchmarkFlowView(c *ui.Context) {
 			if s.sweepModeSwitch(c) {
 				return
 			}
-			selectField(c, tr(c, "services.params.model_label"), s.activeModelMetadata(s.model), &s.model, modelOpts)
+			s.modelSelectField(c, "remote-benchmark-model-select", tr(c, "services.params.model_label"), s.activeModelMetadata(s.model), &s.model, modelOpts)
 			if len(engineOpts) == 0 {
 				noticeBanner(c, noticeBannerOptions{Kind: stateWarning, Size: bannerCompact, Message: tr(c, "models.serve.drawer.no_engine")})
 			} else {
-				selectField(c, tr(c, "services.params.engine_label"), "", &s.engine, engineOpts)
+				s.engineSelectField(c, "remote-benchmark-engine-select", tr(c, "services.params.engine_label"), "", &s.engine, engineOpts)
 			}
 			if s.sweepSelection(c) {
 				return
