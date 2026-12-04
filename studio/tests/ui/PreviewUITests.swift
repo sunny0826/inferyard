@@ -214,11 +214,11 @@ final class PreviewUITests: XCTestCase {
         selectTab("推荐")
         click("下载推荐组合")
         click("测评")
-        let engineTrigger = app.menuButtons["引擎"].firstMatch
+        let engineTrigger = app.popUpButtons["引擎"].firstMatch
         wait("downloaded engine becomes selectable", timeout: 15) {
             engineTrigger.exists && engineTrigger.isEnabled
         }
-        let modelTrigger = app.menuButtons["测评模型"].firstMatch
+        let modelTrigger = app.popUpButtons["测评模型"].firstMatch
         expectExists(modelTrigger, timeout: 5)
         XCTAssertFalse(modelTrigger.isEnabled, "Model dropdown must stay disabled until an engine is selected")
         chooseEngine("[GPU · Metal] mlx-lm · 0.32.2")

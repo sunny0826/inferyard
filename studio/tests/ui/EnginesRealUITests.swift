@@ -160,15 +160,15 @@ final class EnginesRealUITests: XCTestCase {
 
         // 3. Benchmarks: run real zh-svg-pelican benchmark and verify studio.json report view.
         if enabled.contains("mlx-lm") && MTLCreateSystemDefaultDevice() != nil {
-            verifyBenchmarkRun(enginePrefix: "mlx-lm · ", excludedEngine: "mlx-lm · 0.31.1", modelOption: "smollm2-mlx · 目录模型", timeout: 300)
+            verifyBenchmarkRun(family: "mlx-lm", enginePrefix: "mlx-lm · ", excludedEngine: "mlx-lm · 0.31.1", modelOption: "smollm2-mlx · 目录模型", timeout: 300)
         } else if enabled.contains("llama-cpp") {
-            verifyBenchmarkRun(enginePrefix: "llama.cpp · PrismML · ", excludedEngine: "llama.cpp · PrismML · b10743", modelOption: "SmolLM2-135M-Instruct-Q4_K_M.gguf · GGUF", timeout: 300)
+            verifyBenchmarkRun(family: "llama-cpp", enginePrefix: "llama.cpp · PrismML · ", excludedEngine: "llama.cpp · PrismML · b10743", modelOption: "SmolLM2-135M-Instruct-Q4_K_M.gguf · GGUF", timeout: 300)
         } else if enabled.contains("mlx-lm") {
-            verifyBenchmarkRun(enginePrefix: "mlx-lm · ", excludedEngine: "mlx-lm · 0.31.1", modelOption: "smollm2-mlx · 目录模型", timeout: 300)
+            verifyBenchmarkRun(family: "mlx-lm", enginePrefix: "mlx-lm · ", excludedEngine: "mlx-lm · 0.31.1", modelOption: "smollm2-mlx · 目录模型", timeout: 300)
         } else if enabled.contains("vllm") {
-            verifyBenchmarkRun(enginePrefix: "vLLM · ", excludedEngine: "vLLM · 0.31.0+cpu", modelOption: "smollm2-hf · 目录模型", timeout: 420)
+            verifyBenchmarkRun(family: "vllm", enginePrefix: "vLLM · ", excludedEngine: "vLLM · 0.31.0+cpu", modelOption: "smollm2-hf · 目录模型", timeout: 420)
         } else if enabled.contains("polystrata") && !polystrataModel.isEmpty {
-            verifyBenchmarkRun(enginePrefix: "PolyStrata · ", excludedEngine: "PolyStrata · v0.2.20-poly.4", modelOption: "\(polystrataModel) · PolyStrata", timeout: 1200)
+            verifyBenchmarkRun(family: "polystrata", enginePrefix: "PolyStrata · ", excludedEngine: "PolyStrata · v0.2.20-poly.4", modelOption: "\(polystrataModel) · PolyStrata", timeout: 1200)
         }
     }
 
@@ -221,6 +221,7 @@ final class EnginesRealUITests: XCTestCase {
             menuLabel: "引擎",
             prefix: enginePrefix,
             excluding: excludedEngine,
+            expectedBackendBadge: nil,
             timeout: 20
         )
         chooseMenuOption(menuLabel: "模型", exactItem: modelOption, timeout: 15)
@@ -272,6 +273,7 @@ final class EnginesRealUITests: XCTestCase {
     }
 
     private func verifyBenchmarkRun(
+        family: String,
         enginePrefix: String,
         excludedEngine: String?,
         modelOption: String,
@@ -279,7 +281,7 @@ final class EnginesRealUITests: XCTestCase {
     ) {
         click("测评")
         let newBenchBtn = buttonMatching("新建测评")
-        let engineMenu = app.menuButtons["引擎"].firstMatch
+        let engineMenu = app.popUpButtons["引擎"].firstMatch
         wait("Benchmarks page renders", timeout: 20) {
             newBenchBtn.exists || engineMenu.exists
         }
@@ -291,6 +293,9 @@ final class EnginesRealUITests: XCTestCase {
             menuLabel: "引擎",
             prefix: enginePrefix,
             excluding: excludedEngine,
+            expectedBackendBadge: { [self] display in
+                self.expectedBenchmarkBackendBadge(family: family, displayName: display)
+            },
             timeout: 20
         )
         chooseMenuOption(menuLabel: "测评模型", exactItem: modelOption, timeout: 15)

@@ -231,17 +231,17 @@ func selectField[T comparable](c *ui.Context, name, description string, selected
 func disabledSelectField(c *ui.Context, name, description, placeholder string) {
 	f := ui.Field(c, name, func() {
 		t := tokens(c)
-		empty := ""
-		parts := components.NativeSelect[string](c, &empty, nil)
-		parts.Trigger.
-			FillWidth().MinWidth(0).
-			MinHeight(t.Control.MD).
-			Padding(t.Density.Tight, c.Theme().Space(6), t.Density.Tight, t.Density.Stack).
-			Radius(t.Radius.Control).
-			Label(name).Value(placeholder).
-			Children(func() {
-				components.Text(c, placeholder).TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
-			})
+		ui.Box(c).FillWidth().Disabled(true).Children(func() {
+			empty := ""
+			parts := studioSelect(c, &empty)
+			parts.Trigger.
+				Disabled(true).
+				FillWidth().MinWidth(0).
+				Label(name).Value(placeholder).
+				Children(func() {
+					components.Text(c, placeholder).TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
+				})
+		})
 	})
 	if description != "" {
 		f.Description(description)

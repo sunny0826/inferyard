@@ -2,8 +2,13 @@ import XCTest
 
 @MainActor
 extension EnginesRealUITests {
-    func chooseMenuOption(menuLabel: String, exactItem: String, timeout: TimeInterval) {
-        let menu = app.menuButtons[menuLabel].firstMatch
+    @discardableResult
+    private func selectPopUpMatchingOption(
+        menuLabel: String,
+        predicate: NSPredicate,
+        timeout: TimeInterval
+    ) -> (matchedRow: Bool, label: String) {
+        let menu = app.popUpButtons[menuLabel].firstMatch
         wait("Menu \(menuLabel) exists and is enabled", timeout: timeout) {
             menu.exists && menu.isEnabled
         }
@@ -11,37 +16,166 @@ extension EnginesRealUITests {
         if !menu.isHittable {
             dismissFloatingNotificationsIfPresent()
         }
-        menu.click()
-        let item = app.menuItems[exactItem].firstMatch
-        expectExists(item, timeout: 10)
+        let list = app.scrollViews[menuLabel].firstMatch
+        if !list.exists {
+            menu.click()
+        }
+        expectExists(list, timeout: 10)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+        let rowItem = list.tableRows.matching(predicate).firstMatch
+        let textItem = list.staticTexts.matching(predicate).firstMatch
+        var item = rowItem
+        var matchedRow = true
+        wait("Menu \(menuLabel) option matching \(predicate) exists", timeout: 10) {
+            if rowItem.exists {
+                item = rowItem
+                matchedRow = true
+                return true
+            }
+            if textItem.exists {
+                item = textItem
+                matchedRow = false
+                return true
+            }
+            return false
+        }
+        for _ in 0..<12 {
+            let viewport = list.frame
+            let frame = item.frame
+            if !frame.isEmpty && !viewport.isEmpty && frame.minY >= viewport.minY - 1 && frame.maxY <= viewport.maxY + 1 {
+                item.hover()
+                RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+                let settledViewport = list.frame
+                let settledFrame = item.frame
+                if !settledFrame.isEmpty && settledFrame.minY >= settledViewport.minY - 1 && settledFrame.maxY <= settledViewport.maxY + 1 {
+                    break
+                }
+            }
+            if frame.isEmpty || viewport.isEmpty { break }
+            list.scroll(byDeltaX: 0, deltaY: frame.midY < viewport.midY ? viewport.height / 2 : -viewport.height / 2)
+        }
+        let pickedLabel: String
+        if matchedRow {
+            pickedLabel = item.label.isEmpty ? item.title : item.label
+        } else {
+            pickedLabel = item.label.isEmpty ? String(describing: item.value ?? "") : item.label
+        }
+        XCTAssertFalse(pickedLabel.isEmpty, "Selected option in \(menuLabel) must expose a non-empty label")
         item.click()
+        wait("Menu \(menuLabel) closes", timeout: 5) { !list.exists }
+        return (matchedRow, pickedLabel)
+    }
+
+    func chooseMenuOption(menuLabel: String, exactItem: String, timeout: TimeInterval) {
+        let pred = NSPredicate(format: "label == %@ OR title == %@", exactItem, exactItem)
+        _ = selectPopUpMatchingOption(menuLabel: menuLabel, predicate: pred, timeout: timeout)
+        let menu = app.popUpButtons[menuLabel].firstMatch
+        wait("Menu \(menuLabel) reflects \(exactItem)", timeout: 5) {
+            menu.exists && String(describing: menu.value ?? "") == exactItem
+        }
+    }
+
+    func expectedBenchmarkBackendBadge(family: String, displayName: String) -> String {
+        if family == "vllm" && displayName.lowercased().contains("+cpu") {
+            return "CPU"
+        }
+        if family == "llama-cpp" {
+            let home = ProcessInfo.processInfo.environment["INFERYARD_ENGINES_UI_HOME"] ?? ""
+            let enginesRoot = URL(fileURLWithPath: home)
+                .deletingLastPathComponent()
+                .appendingPathComponent("workspace/engines", isDirectory: true)
+            let fm = FileManager.default
+            var foundHasMetal: Bool?
+            if let children = try? fm.contentsOfDirectory(
+                at: enginesRoot,
+                includingPropertiesForKeys: [.isDirectoryKey],
+                options: [.skipsHiddenFiles]
+            ) {
+                for child in children.sorted(by: { $0.lastPathComponent < $1.lastPathComponent })
+                where child.lastPathComponent.hasPrefix("llama-cpp") {
+                    let receiptURL = child.appendingPathComponent(".inferyard-managed-engine.json")
+                    guard let data = try? Data(contentsOf: receiptURL),
+                          let doc = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                          (doc["install_mode"] as? String) == "binary",
+                          let ver = doc["version"] as? String,
+                          !ver.isEmpty,
+                          !ver.contains("b10743") else {
+                        continue
+                    }
+                    if let enumerator = fm.enumerator(at: child, includingPropertiesForKeys: nil) {
+                        for case let fileURL as URL in enumerator where fileURL.lastPathComponent == "llama-server" {
+                            let resolved = fileURL.resolvingSymlinksInPath()
+                            var isDir: ObjCBool = false
+                            guard fm.fileExists(atPath: resolved.path, isDirectory: &isDir), !isDir.boolValue else {
+                                continue
+                            }
+                            let metalDylib = resolved.deletingLastPathComponent()
+                                .appendingPathComponent("libggml-metal.dylib")
+                            foundHasMetal = fm.fileExists(atPath: metalDylib.path)
+                            break
+                        }
+                    }
+                    if foundHasMetal != nil { break }
+                }
+            }
+            XCTAssertNotNil(foundHasMetal, "Upgraded llama-server binary must exist under \(enginesRoot.path)")
+            return (foundHasMetal == true) ? "GPU · Metal" : "CPU"
+        }
+        return "GPU · Metal"
     }
 
     func chooseMenuPrefixOption(
         menuLabel: String,
         prefix: String,
         excluding: String?,
+        expectedBackendBadge: ((String) -> String?)? = nil,
         timeout: TimeInterval
     ) {
-        let menu = app.menuButtons[menuLabel].firstMatch
-        wait("Menu \(menuLabel) exists and is enabled", timeout: timeout) {
-            menu.exists && menu.isEnabled
-        }
-        revealIfNeeded(menu)
-        if !menu.isHittable {
-            dismissFloatingNotificationsIfPresent()
-        }
-        menu.click()
-        let matchFmt = "(title BEGINSWITH %@ OR (title BEGINSWITH '[' AND title CONTAINS %@))"
+        let bracketPrefix = "] " + prefix
         let pred: NSPredicate
         if let excluding, !excluding.isEmpty {
-            pred = NSPredicate(format: "\(matchFmt) AND title != %@ AND NOT (title ENDSWITH %@)", prefix, "] " + prefix, excluding, "] " + excluding)
+            let bracketExcl = "] " + excluding
+            pred = NSPredicate(
+                format: "((label BEGINSWITH %@ OR (label BEGINSWITH '[' AND label CONTAINS %@)) AND label != %@ AND NOT (label ENDSWITH %@)) OR ((title BEGINSWITH %@ OR (title BEGINSWITH '[' AND title CONTAINS %@)) AND title != %@ AND NOT (title ENDSWITH %@))",
+                prefix, bracketPrefix, excluding, bracketExcl,
+                prefix, bracketPrefix, excluding, bracketExcl
+            )
         } else {
-            pred = NSPredicate(format: matchFmt, prefix, "] " + prefix)
+            pred = NSPredicate(
+                format: "label BEGINSWITH %@ OR (label BEGINSWITH '[' AND label CONTAINS %@) OR title BEGINSWITH %@ OR (title BEGINSWITH '[' AND title CONTAINS %@)",
+                prefix, bracketPrefix, prefix, bracketPrefix
+            )
         }
-        let item = app.menuItems.matching(pred).firstMatch
-        expectExists(item, timeout: 10)
-        item.click()
+        let picked = selectPopUpMatchingOption(menuLabel: menuLabel, predicate: pred, timeout: timeout)
+        let strippedDisplay: String
+        if picked.matchedRow, picked.label.hasPrefix("["), let closeRange = picked.label.range(of: "] ") {
+            strippedDisplay = String(picked.label[closeRange.upperBound...])
+        } else {
+            strippedDisplay = picked.label
+        }
+        XCTAssertTrue(
+            strippedDisplay.hasPrefix(prefix),
+            "Expected \(prefix)... display text in \(menuLabel), got \(strippedDisplay)"
+        )
+        let badge = expectedBackendBadge?(strippedDisplay)
+        let expectedValue = badge.map { "[\($0)] \(strippedDisplay)" } ?? strippedDisplay
+        if picked.matchedRow {
+            XCTAssertEqual(
+                picked.label,
+                expectedValue,
+                "Expected popup row label \(expectedValue) in \(menuLabel), got \(picked.label)"
+            )
+        }
+        if let excluding, !excluding.isEmpty {
+            XCTAssertTrue(
+                strippedDisplay != excluding && expectedValue != excluding && !expectedValue.hasSuffix("] \(excluding)"),
+                "Excluded option \(excluding) must not be selected in \(menuLabel): \(expectedValue)"
+            )
+        }
+        let menu = app.popUpButtons[menuLabel].firstMatch
+        wait("Menu \(menuLabel) reflects \(expectedValue)", timeout: 5) {
+            menu.exists && String(describing: menu.value ?? "") == expectedValue
+        }
     }
 
     func buttonMatching(_ label: String) -> XCUIElement {

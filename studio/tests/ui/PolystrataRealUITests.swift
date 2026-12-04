@@ -139,20 +139,57 @@ final class PolystrataRealUITests: XCTestCase {
         if newBenchBtn.exists {
             click("新建测评", timeout: 15)
         }
-        let engineTrigger = app.menuButtons["引擎"].firstMatch
+        let engineTrigger = app.popUpButtons["引擎"].firstMatch
         wait("Engine dropdown is ready", timeout: 60) {
             engineTrigger.exists && engineTrigger.isEnabled
         }
-        let modelTrigger = app.menuButtons["测评模型"].firstMatch
+        let modelTrigger = app.popUpButtons["测评模型"].firstMatch
         if modelTrigger.exists {
             XCTAssertFalse(modelTrigger.isEnabled, "Model dropdown must stay disabled until an engine is selected")
         }
-        engineTrigger.click()
-        let polyItem = app.menuItems.matching(
-            NSPredicate(format: "title CONTAINS[c] %@ OR label CONTAINS[c] %@", "PolyStrata", "PolyStrata")
-        ).firstMatch
-        wait("PolyStrata engine menu item appears", timeout: 10) { polyItem.exists }
+        let engineList = app.scrollViews["引擎"].firstMatch
+        if !engineList.exists {
+            engineTrigger.click()
+        }
+        wait("Engine popup list opens", timeout: 10) { engineList.exists }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+        let polyPred = NSPredicate(
+            format: "label CONTAINS[c] %@ OR title CONTAINS[c] %@ OR value CONTAINS[c] %@",
+            "PolyStrata", "PolyStrata", "PolyStrata"
+        )
+        let polyRow = engineList.tableRows.matching(polyPred).firstMatch
+        let polyText = engineList.staticTexts.matching(polyPred).firstMatch
+        var polyItem = polyRow
+        var matchedRow = true
+        wait("PolyStrata engine menu item appears", timeout: 10) {
+            if polyRow.exists {
+                polyItem = polyRow
+                matchedRow = true
+                return true
+            }
+            if polyText.exists {
+                polyItem = polyText
+                matchedRow = false
+                return true
+            }
+            return false
+        }
+        let pickedLabel: String
+        if matchedRow {
+            pickedLabel = polyItem.label.isEmpty ? polyItem.title : polyItem.label
+        } else {
+            pickedLabel = polyItem.label.isEmpty ? String(describing: polyItem.value ?? "") : polyItem.label
+        }
+        let expectedPolyValue = matchedRow ? pickedLabel : "[GPU · Metal] \(pickedLabel)"
+        XCTAssertTrue(
+            expectedPolyValue.hasPrefix("[GPU · Metal] ") && expectedPolyValue.localizedCaseInsensitiveContains("PolyStrata"),
+            "Expected [GPU · Metal] PolyStrata option in 引擎, got \(expectedPolyValue)"
+        )
         polyItem.click()
+        wait("Engine popup list closes", timeout: 5) { !engineList.exists }
+        wait("Engine dropdown reflects \(expectedPolyValue)", timeout: 5) {
+            engineTrigger.exists && String(describing: engineTrigger.value ?? "") == expectedPolyValue
+        }
         wait("Benchmark configuration stage is ready", timeout: 60) {
             startBtn.exists && startBtn.isEnabled
         }

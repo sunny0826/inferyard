@@ -141,7 +141,10 @@ def iokit_displays(*, unified_memory: bool) -> dict | None:
                 if not name:
                     continue
                 cores = cores_raw if isinstance(cores_raw, int) and cores_raw > 0 else None
-                if "paravirtual" in name.lower() and not metal_plugin:
+                if any(
+                    "paravirt" in str(val or "").lower()
+                    for val in (name, io_class, metal_plugin)
+                ):
                     supported = None
                 else:
                     supported = bool(isinstance(metal_plugin, str) and metal_plugin.strip())
