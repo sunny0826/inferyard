@@ -92,6 +92,7 @@ func installationEntries(paths []string) []registryEntry {
 		var display struct {
 			Family           string `json:"family"`
 			Version          string `json:"version"`
+			Executable       string `json:"executable"`
 			WorkingDirectory string `json:"working_directory"`
 		}
 		if rawBytes, err := installationBytes(path); err == nil && json.Unmarshal(rawBytes, &display) == nil &&
@@ -99,6 +100,8 @@ func installationEntries(paths []string) []registryEntry {
 			family = display.Family
 			if family == "polystrata" {
 				displayName = polystrataInstallationDisplayName(path, display.WorkingDirectory)
+			} else if family == "llama-cpp" {
+				displayName = llamaCppInstallationDisplayName(path, display.Version, display.Executable, display.WorkingDirectory)
 			} else if filepath.Base(path) == "installation.json" {
 				displayName = localInstallationDisplayName(path, family, display.Version, display.WorkingDirectory)
 			}

@@ -89,7 +89,7 @@ final class EnginesRealUITests: XCTestCase {
         click("检查引擎更新", timeout: 30)
 
         let updateTargets: [(family: String, engineName: String, timeout: TimeInterval)] = [
-            ("llama-cpp", "llama-prism-b10743 · llama-server", 300),
+            ("llama-cpp", "llama.cpp · PrismML · b10743", 300),
             ("mlx-lm", "mlx-lm · 0.31.1", 300),
             ("vllm", "vLLM · 0.31.0+cpu", 600),
             ("polystrata", "PolyStrata · v0.2.20-poly.4", 900),
@@ -124,8 +124,8 @@ final class EnginesRealUITests: XCTestCase {
                 verifyStandaloneService(
                     label: "llama-cpp",
                     modelOption: "SmolLM2-135M-Instruct-Q4_K_M.gguf · GGUF",
-                    enginePrefix: "llama-cpp-prism-",
-                    excludedEngine: "llama-prism-b10743 · llama-server",
+                    enginePrefix: "llama.cpp · PrismML · ",
+                    excludedEngine: "llama.cpp · PrismML · b10743",
                     startTimeout: 120
                 )
             }
@@ -162,7 +162,7 @@ final class EnginesRealUITests: XCTestCase {
         if enabled.contains("mlx-lm") && MTLCreateSystemDefaultDevice() != nil {
             verifyBenchmarkRun(enginePrefix: "mlx-lm · ", excludedEngine: "mlx-lm · 0.31.1", modelOption: "smollm2-mlx · 目录模型", timeout: 300)
         } else if enabled.contains("llama-cpp") {
-            verifyBenchmarkRun(enginePrefix: "llama-cpp-prism-", excludedEngine: "llama-prism-b10743 · llama-server", modelOption: "SmolLM2-135M-Instruct-Q4_K_M.gguf · GGUF", timeout: 300)
+            verifyBenchmarkRun(enginePrefix: "llama.cpp · PrismML · ", excludedEngine: "llama.cpp · PrismML · b10743", modelOption: "SmolLM2-135M-Instruct-Q4_K_M.gguf · GGUF", timeout: 300)
         } else if enabled.contains("mlx-lm") {
             verifyBenchmarkRun(enginePrefix: "mlx-lm · ", excludedEngine: "mlx-lm · 0.31.1", modelOption: "smollm2-mlx · 目录模型", timeout: 300)
         } else if enabled.contains("vllm") {
@@ -191,7 +191,9 @@ final class EnginesRealUITests: XCTestCase {
                 return true
             }
             if family == "llama-cpp" {
-                return self.anyTextContains("llama-cpp-prism-")
+                return self.anyTextContains("llama.cpp · PrismML · ")
+                    && !self.textExists(engineName)
+                    && self.textExists("已核验")
             }
             return self.textExists("已核验")
         }

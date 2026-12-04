@@ -167,7 +167,23 @@ def _engine_root_dir(bin_path: Path) -> Path:
     return bin_path.parent
 
 
+_LLAMA_CPP_BUILD_RE = re.compile(
+    r"^(?:llama-cpp-|llama-)?(?:upstream-)?(prism-)?(b\d+|v\d+(?:\.\d+)*)"
+    r"(?:-[0-9a-f]{7,40})?(?:-\d+)?$"
+)
+
+
+def _llama_cpp_readable_label(folder: str) -> str | None:
+    match = _LLAMA_CPP_BUILD_RE.match(folder.strip().lower())
+    if match is None:
+        return None
+    if match.group(1):
+        return f"llama.cpp · PrismML · {match.group(2)}"
+    return f"llama.cpp · {match.group(2)}"
+
+
 def _resolve_engine_prefix(engine_dir: Path, engine_bin: Path) -> str:
+    folder = ""
     for root in (engine_bin.parent, engine_bin.parent.parent):
         prep = root / "engine-prepare.json"
         if prep.is_file():
@@ -175,12 +191,19 @@ def _resolve_engine_prefix(engine_dir: Path, engine_bin: Path) -> str:
                 doc = json.loads(prep.read_text(encoding="utf-8"))
                 out_raw = str(doc.get("out") or "").strip()
                 if out_raw:
-                    return f"{Path(out_raw).name} · "
+                    folder = Path(out_raw).name
+                    break
             except (OSError, json.JSONDecodeError):
                 pass
-    if engine_dir.name.lower().startswith("llama-cpp-prism-"):
-        return f"{engine_dir.name} · "
-    return f"{engine_bin.parent.name} · "
+    if not folder:
+        folder = (
+            engine_dir.name
+            if engine_dir.name.lower().startswith("llama-cpp-prism-")
+            else engine_bin.parent.name
+        )
+    if label := _llama_cpp_readable_label(folder):
+        return label
+    return f"{folder} · "
 
 
 def resolve_local_bonsai_engine(
