@@ -61,6 +61,21 @@ func applyInstallProxyEnv(environ []string, proxy string) []string {
 	)
 }
 
+func stripInstallColorEnv(environ []string) []string {
+	filtered := make([]string, 0, len(environ)+1)
+	for _, entry := range environ {
+		k, _, ok := strings.Cut(entry, "=")
+		if ok {
+			switch strings.ToUpper(k) {
+			case "FORCE_COLOR", "CLICOLOR_FORCE", "CLICOLOR", "UV_COLOR", "NO_COLOR":
+				continue
+			}
+		}
+		filtered = append(filtered, entry)
+	}
+	return append(filtered, "NO_COLOR=1")
+}
+
 func defaultInstallHTTPDo(req *http.Request) (*http.Response, error) {
 	if proxy := installProxyFromContext(req.Context()); proxy != "" {
 		if proxyURL, err := url.Parse(proxy); err == nil {
@@ -80,7 +95,7 @@ var (
 	installStat          = os.Stat
 	installCommandOutput = func(ctx context.Context, path string, args ...string) ([]byte, error) {
 		cmd := exec.CommandContext(ctx, path, args...)
-		cmd.Env = applyInstallProxyEnv(os.Environ(), effectiveSubprocessProxy(installProxyFromContext(ctx)))
+		cmd.Env = stripInstallColorEnv(applyInstallProxyEnv(os.Environ(), effectiveSubprocessProxy(installProxyFromContext(ctx))))
 		return cmd.CombinedOutput()
 	}
 )
@@ -311,7 +326,7 @@ func (s *Service) installCLILocked(ctx context.Context, onStatus func(string)) (
 	}
 	installCtx, cancel := context.WithTimeout(ctx, 15*time.Minute)
 	defer cancel()
-	out, err := installCommandOutput(installCtx, uv, "tool", "install", "--upgrade", "--force", "--managed-python", "--python", installPython, "inferyard=="+targetVersion)
+	out, err := installCommandOutput(installCtx, uv, "tool", "install", "--color", "never", "--upgrade", "--force", "--managed-python", "--python", installPython, "inferyard=="+targetVersion)
 	if err != nil {
 		code := "install_failed"
 		errMsg := l10n.TR("core.install.err.auto_install_failed")
@@ -327,7 +342,7 @@ func (s *Service) installCLILocked(ctx context.Context, onStatus func(string)) (
 		}
 		return "", &ApiError{Code: code, Message: errMsg, Details: details}
 	}
-	binOut, err := installCommandOutput(ctx, uv, "tool", "dir", "--bin")
+	binOut, err := installCommandOutput(ctx, uv, "tool", "dir", "--color", "never", "--bin")
 	if err != nil {
 		return "", &ApiError{Code: "install_failed", Message: l10n.TR("core.install.err.locate_result_failed")}
 	}

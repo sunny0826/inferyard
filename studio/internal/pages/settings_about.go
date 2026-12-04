@@ -66,16 +66,30 @@ func aboutFieldValue(locale, value string) string {
 	return value
 }
 
-func aboutInfoRows(locale string, info core.BuildInfo) []aboutInfoRow {
+func formatAboutCLIVersion(locale string, cli core.InferyardProbe) string {
+	if ver := formatAboutVersion(emptyText(cli.Version)); ver != "" {
+		if cli.Status == "outdated" {
+			return l10n.Tf(locale, "settings.about.cli_outdated", "version", ver)
+		}
+		return ver
+	}
+	if cli.Status == "not_found" || cli.Status == "not_executable" {
+		return l10n.T(locale, "settings.about.cli_not_installed")
+	}
+	return l10n.T(locale, "settings.about.unknown")
+}
+
+func aboutInfoRows(locale string, info core.BuildInfo, cli core.InferyardProbe) []aboutInfoRow {
 	return []aboutInfoRow{
 		{label: l10n.T(locale, "settings.about.version"), value: aboutFieldValue(locale, formatAboutVersion(info.Version))},
+		{label: l10n.T(locale, "settings.about.cli_version"), value: formatAboutCLIVersion(locale, cli)},
 		{label: l10n.T(locale, "settings.about.build_time"), value: aboutFieldValue(locale, formatAboutBuildTime(info.BuildTime))},
 		{label: l10n.T(locale, "settings.about.git_commit"), value: aboutFieldValue(locale, formatAboutCommit(info.GitCommit, info.Dirty))},
 	}
 }
 
-func formatAboutCopyText(locale string, info core.BuildInfo) string {
-	rows := aboutInfoRows(locale, info)
+func formatAboutCopyText(locale string, info core.BuildInfo, cli core.InferyardProbe) string {
+	rows := aboutInfoRows(locale, info, cli)
 	lines := make([]string, 0, len(rows)+1)
 	lines = append(lines, fmt.Sprintf("InferYard Studio (%s/%s)", runtime.GOOS, runtime.GOARCH))
 	for _, row := range rows {
@@ -84,12 +98,12 @@ func formatAboutCopyText(locale string, info core.BuildInfo) string {
 	return strings.Join(lines, "\n")
 }
 
-func (s *viewState) copyAboutInfo(c *ui.Context, info core.BuildInfo) {
+func (s *viewState) copyAboutInfo(c *ui.Context, info core.BuildInfo, cli core.InferyardProbe) {
 	if s.preview != nil {
 		s.enqueueStatusToast(tr(c, "settings.about.toast.copied_preview"))
 		return
 	}
-	text := formatAboutCopyText(contextLocale(c), info)
+	text := formatAboutCopyText(contextLocale(c), info, cli)
 	c.WriteClipboardThen(text, func(err error) {
 		if err != nil {
 			s.enqueueErrorToast(l10n.TR("settings.about.toast.copy_failed"))
@@ -101,13 +115,14 @@ func (s *viewState) copyAboutInfo(c *ui.Context, info core.BuildInfo) {
 
 func (s *viewState) aboutSettingsView(c *ui.Context) {
 	info := s.aboutBuildInfo()
-	rows := aboutInfoRows(contextLocale(c), info)
+	cli := s.ready.CLI
+	rows := aboutInfoRows(contextLocale(c), info, cli)
 	t := tokens(c)
 	applyMaterial(c, ui.Column(c).FillWidth().Gap(t.Density.CardGap).Padding(t.Card.Padding), materialCard).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 			heading(c, tr(c, "settings.about.title"), 2).Grow(1)
 			if outlineIconButton(c, remixicon.Copy, tr(c, "settings.about.copy")).Clicked() {
-				s.copyAboutInfo(c, info)
+				s.copyAboutInfo(c, info, cli)
 			}
 		})
 		for _, row := range rows {

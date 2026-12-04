@@ -101,18 +101,22 @@ func TestPageScrollUsesIndependentTabKeys(t *testing.T) {
 }
 
 func TestFormatAboutCopyTextIncludesStudioPlatformHeader(t *testing.T) {
+	cliVer := "0.0.25"
 	got := formatAboutCopyText("en", core.BuildInfo{
 		Version:   "0.0.25",
 		BuildTime: "2026-11-30T00:00:00Z",
 		GitCommit: "abcdef1",
+	}, core.InferyardProbe{
+		Status:  "ok",
+		Version: &cliVer,
 	})
 	wantHeader := fmt.Sprintf("InferYard Studio (%s/%s)", runtime.GOOS, runtime.GOARCH)
 	lines := strings.Split(got, "\n")
-	if len(lines) < 4 || lines[0] != wantHeader {
-		t.Fatalf("expected first line %q, got:\n%s", wantHeader, got)
+	if len(lines) < 5 || lines[0] != wantHeader {
+		t.Fatalf("expected first line %q with 5+ lines, got:\n%s", wantHeader, got)
 	}
-	if !strings.Contains(got, "v0.0.25") || !strings.Contains(got, "abcdef1") {
-		t.Fatalf("expected build metadata in copy text, got:\n%s", got)
+	if !strings.Contains(got, "Version: v0.0.25") || !strings.Contains(got, "CLI Version: v0.0.25") || !strings.Contains(got, "abcdef1") {
+		t.Fatalf("expected build and CLI metadata in copy text, got:\n%s", got)
 	}
 }
 

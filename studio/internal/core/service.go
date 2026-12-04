@@ -110,6 +110,7 @@ type Service struct {
 	probeModTime      int64
 	probeCheckedAt    time.Time
 	probeResult       InferyardProbe
+	lastProbeVersion  string
 	serveProbePath    string
 	serveProbeVersion string
 	serveProbeSize    int64

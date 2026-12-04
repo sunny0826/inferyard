@@ -60,12 +60,12 @@ func (s *viewState) bootstrap() {
 	}
 	settingsEpoch := s.settingsSequence()
 	cliGen := s.service.CLIGeneration()
+	cliUpgrade := s.service.CLIUpgradeStatus()
 	ready := s.service.Readiness()
 	settings := s.service.Settings()
 	device, tasks, downloads := s.service.Device(), s.service.RunTasks(), s.service.Downloads()
 	sweeps, sweepsSkipped, sweepsErr := s.service.ListSweepsStatus()
 	updateState := s.service.UpdateStatus()
-	cliUpgrade := s.service.CLIUpgradeStatus()
 	engineUpdateStatus := s.service.EngineUpdateStatus()
 	registry := s.service.Registry()
 	checks := s.service.EngineChecks()
