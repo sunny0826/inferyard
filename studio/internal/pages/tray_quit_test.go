@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"context"
 	"testing"
 
 	"github.com/egoist/mygo"
@@ -130,5 +131,53 @@ func TestNavigateFromTraySwitchesRemoteViewToLocalAndGuardsUnsavedSettings(t *te
 	s.pendingNavAction()
 	if switchedNode != core.LocalNodeID || s.nodes.activeID != core.LocalNodeID || s.selected != "benchmarks" {
 		t.Fatalf("expected deferred action to switch to local benchmarks, got switched=%q active=%q page=%q", switchedNode, s.nodes.activeID, s.selected)
+	}
+}
+
+func TestHandleWindowCloseBypassesDialogOnSignalCancelAndServiceShutdown(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	s := readyState("services")
+	s.ctx = ctx
+	s.managedServices = []core.EngineState{{
+		ServiceID: "svc-1",
+		Origin:    core.EngineOriginStandalone,
+		State:     "running",
+		ModelName: "Qwen3-8B",
+	}}
+	cancel()
+	s.handleWindowClose(&mygo.CloseEvent{})
+	if s.quitDialog.open {
+		t.Fatal("cancelled context (SIGTERM/SIGINT) must bypass quit confirmation dialog")
+	}
+
+	svc, err := core.New(context.Background(), core.Options{SettingsPath: t.TempDir() + "/settings.json"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Shutdown(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	s2 := readyState("services")
+	s2.service = svc
+	s2.managedServices = s.managedServices
+	s2.handleWindowClose(&mygo.CloseEvent{})
+	if s2.quitDialog.open {
+		t.Fatal("closing service (e.g. self-update restart) must bypass quit confirmation dialog")
+	}
+}
+
+func TestAppQuitWithMinimizeToTrayStillShowsQuitDialogWhenStandaloneRunning(t *testing.T) {
+	s := readyState("services")
+	s.minimizeToTray = true
+	s.quitDialog.appQuitting = true
+	s.managedServices = []core.EngineState{{
+		ServiceID: "svc-1",
+		Origin:    core.EngineOriginStandalone,
+		State:     "running",
+		ModelName: "Qwen3-8B",
+	}}
+	s.handleWindowClose(&mygo.CloseEvent{})
+	if !s.quitDialog.open || !s.quitDialog.quitApp {
+		t.Fatalf("expected Cmd+Q with minimizeToTray to open quitApp dialog, got open=%v quitApp=%v", s.quitDialog.open, s.quitDialog.quitApp)
 	}
 }

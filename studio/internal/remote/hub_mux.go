@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/crypto/scrypt"
 )
 
 type peekConn struct {
@@ -140,17 +142,44 @@ type discoveryOffer struct {
 	MAC       string   `json:"mac"`
 }
 
-func discoveryProbeMAC(code, nonce string) string {
-	mac := hmac.New(sha256.New, []byte(code))
+const (
+	discoveryScryptN     = 32768
+	discoveryScryptR     = 8
+	discoveryScryptP     = 1
+	discoveryScryptDkLen = 32
+)
+
+func discoveryMACKey(code, nonce string) ([]byte, error) {
+	return scrypt.Key([]byte(code), []byte("inferyard:discover:v1:"+nonce), discoveryScryptN, discoveryScryptR, discoveryScryptP, discoveryScryptDkLen)
+}
+
+func discoveryProbeMACWithKey(key []byte, nonce string) string {
+	mac := hmac.New(sha256.New, key)
 	_, _ = mac.Write([]byte("discover:" + nonce))
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
-func discoveryOfferMAC(code, nonce, caSha256 string, hubAddrs []string) string {
-	mac := hmac.New(sha256.New, []byte(code))
+func discoveryOfferMACWithKey(key []byte, nonce, caSha256 string, hubAddrs []string) string {
+	mac := hmac.New(sha256.New, key)
 	msg := fmt.Sprintf("offer:%s:%s:%s", nonce, strings.ToLower(strings.TrimSpace(caSha256)), strings.Join(hubAddrs, ","))
 	_, _ = mac.Write([]byte(msg))
 	return hex.EncodeToString(mac.Sum(nil))
+}
+
+func discoveryProbeMAC(code, nonce string) string {
+	key, err := discoveryMACKey(code, nonce)
+	if err != nil {
+		return ""
+	}
+	return discoveryProbeMACWithKey(key, nonce)
+}
+
+func discoveryOfferMAC(code, nonce, caSha256 string, hubAddrs []string) string {
+	key, err := discoveryMACKey(code, nonce)
+	if err != nil {
+		return ""
+	}
+	return discoveryOfferMACWithKey(key, nonce, caSha256, hubAddrs)
 }
 
 func validDiscoveryNonce(nonce string) bool {
@@ -169,12 +198,30 @@ func (h *hub) verifyAndBuildDiscoveryOffer(nonce, macHex string) (discoveryOffer
 	if !validDiscoveryNonce(nonce) {
 		return discoveryOffer{}, false
 	}
-	session, ok := h.ActivePairingSession()
+	macLower := strings.ToLower(strings.TrimSpace(macHex))
+	probeKey := ""
+	if len(macLower) <= 128 {
+		probeKey = nonce + ":" + macLower
+	}
+	h.discoveryMu.Lock()
+	defer h.discoveryMu.Unlock()
+	active, session, ok := h.activePairingHandle()
 	if !ok {
 		return discoveryOffer{}, false
 	}
-	wantMAC := discoveryProbeMAC(session.Code, nonce)
-	if !hmac.Equal([]byte(strings.ToLower(strings.TrimSpace(macHex))), []byte(wantMAC)) {
+	if h.hasFailedDiscoveryProbe(active, probeKey) {
+		return discoveryOffer{}, false
+	}
+	key, err := discoveryMACKey(session.Code, nonce)
+	if err != nil {
+		return discoveryOffer{}, false
+	}
+	wantMAC := discoveryProbeMACWithKey(key, nonce)
+	if !hmac.Equal([]byte(macLower), []byte(wantMAC)) {
+		h.recordDiscoveryFailure(active, probeKey)
+		return discoveryOffer{}, false
+	}
+	if !h.isActivePairing(active) {
 		return discoveryOffer{}, false
 	}
 	port := listenerPort(h.Addr())
@@ -189,7 +236,7 @@ func (h *hub) verifyAndBuildDiscoveryOffer(nonce, macHex string) (discoveryOffer
 		HubPort:  port,
 		HubAddrs: addrs,
 		CASha256: caSha,
-		MAC:      discoveryOfferMAC(session.Code, nonce, caSha, addrs),
+		MAC:      discoveryOfferMACWithKey(key, nonce, caSha, addrs),
 	}, true
 }
 

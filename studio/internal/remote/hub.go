@@ -41,6 +41,7 @@ type hub struct {
 	certMu       sync.Mutex
 	certHostsKey string
 	serverCert   tls.Certificate
+	discoveryMu  sync.Mutex
 }
 
 func (h *hub) currentServerCertificate() (*tls.Certificate, error) {

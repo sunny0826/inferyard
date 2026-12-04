@@ -2,7 +2,6 @@ package core
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"inferyard/studio/internal/l10n"
@@ -14,7 +13,6 @@ import (
 	"regexp"
 	"runtime"
 	"sort"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -122,48 +120,7 @@ func (b *boundedProcessOutput) Write(p []byte) (int, error) {
 	return b.Buffer.Write(p)
 }
 
-func engineProcessTable() ([]engineProcessRow, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "/bin/ps", "-axo", "pid=,ppid=,pgid=")
-	var output boundedProcessOutput
-	cmd.Stdout = &output
-	if err := cmd.Run(); err != nil {
-		return nil, err
-	}
-	var rows []engineProcessRow
-	for _, line := range strings.Split(output.String(), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) == 0 {
-			continue
-		}
-		if len(fields) != 3 {
-			return nil, os.ErrInvalid
-		}
-		values := [3]int64{}
-		for i, field := range fields {
-			n, err := strconv.ParseInt(field, 10, 64)
-			if err != nil || n < 0 {
-				return nil, os.ErrInvalid
-			}
-			values[i] = n
-		}
-		rows = append(rows, engineProcessRow{values[0], values[1], values[2]})
-	}
-	return rows, nil
-}
-
-var engineProcessGroupReader = func(pid int64) (int64, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "/bin/ps", "-p", strconv.FormatInt(pid, 10), "-o", "pgid=")
-	var output boundedProcessOutput
-	cmd.Stdout = &output
-	if err := cmd.Run(); err != nil {
-		return 0, err
-	}
-	return strconv.ParseInt(strings.TrimSpace(output.String()), 10, 64)
-}
+var engineProcessGroupReader = readEngineProcessGroup
 
 func (s *Service) confirmEngineGroupMember(p engineProcessIdentity, group int64) error {
 	actual, err := engineProcessGroupReader(p.PID)
@@ -264,7 +221,7 @@ func (s *Service) refreshEngineTreeMode(owner *engineOwner, path string, allowEx
 			if row.pid == owner.PID {
 				continue
 			}
-			sameGroup := row.group == owner.ProcessGroup
+			sameGroup := row.group > 0 && row.group == owner.ProcessGroup
 			parentTicks, childOfLive := liveParents[row.parent]
 			if !sameGroup && !childOfLive {
 				continue

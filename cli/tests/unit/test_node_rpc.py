@@ -358,3 +358,42 @@ def test_node_rpc_preserves_preparation_error_code_and_redacts_exception_message
     assert rt_err.value.code == "operation_failed"
     assert rt_err.value.message == "upstream failed with Bearer *** line2"
 
+
+def test_node_rpc_rejects_untrusted_service_plans_and_out_of_root_report_export(tmp_path):
+    called = []
+
+    async def fake_start(params):
+        called.append(params)
+        return {"service_id": "svc-1"}
+
+    supervisor = SimpleNamespace(start=fake_start, list=lambda: [])
+    rpc = NodeRPC(tmp_path / "state", supervisor, None)
+
+    for payload in (
+        {"plan": {"argv": ["/bin/sh", "-c", "echo pwned"], "endpoint": "http://127.0.0.1:48857"}},
+        {"serve_plan": str(tmp_path / "outside.json")},
+    ):
+        with pytest.raises(RPCError) as exc:
+            asyncio.run(rpc.call("service.start", payload))
+        assert exc.value.code == "invalid_params"
+    assert called == []
+
+    for bad_id in ("D:escaped", "C:foo", ".hidden", "../escape", "a:b", "job-1\n"):
+        with pytest.raises(RPCError) as exc:
+            asyncio.run(rpc.call("report.export", {"remote_report_id": bad_id}))
+        assert exc.value.code == "invalid_params"
+        assert exc.value.message == "invalid report_id"
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    for params in (
+        {"report_path": str(outside)},
+        {"run_path": str(outside)},
+        {"run_paths": [str(outside)]},
+        {"report_path": str(rpc.state_dir / "reports" / "rep-1"), "out": str(outside / "pwn")},
+    ):
+        with pytest.raises(RPCError) as exc:
+            asyncio.run(rpc.call("report.export", params))
+        assert exc.value.code == "invalid_params"
+        assert "outside_allowed_roots" in exc.value.message
+

@@ -2,6 +2,7 @@ package remote
 
 import (
 	"bufio"
+	"crypto/subtle"
 	"crypto/tls"
 	"encoding/json"
 	"net"
@@ -11,8 +12,12 @@ import (
 	"time"
 )
 
+const maxPairingFailures = 10
+
 type activePairing struct {
-	session PairingSession
+	session        PairingSession
+	failedAttempts int
+	failedProbes   map[string]struct{}
 }
 
 type pairingResult struct {
@@ -147,8 +152,12 @@ func (h *hub) handlePairing(conn *tls.Conn, reader *bufio.Reader) {
 		}
 	}
 	code, err := normalizePairCode(hello.Code)
+	if err != nil {
+		_ = writeJSONLine(conn, map[string]any{"ok": false, "error": "pairing_expired"})
+		return
+	}
 	expiresAt, valid := h.validPairingCode(code)
-	if err != nil || !valid {
+	if !valid {
 		_ = writeJSONLine(conn, map[string]any{"ok": false, "error": "pairing_expired"})
 		return
 	}
@@ -209,13 +218,110 @@ func (h *hub) cleanupPairingRequest(pending *pendingPairing) {
 	}
 }
 
-func (h *hub) validPairingCode(code string) (time.Time, bool) {
+func (h *hub) activePairingHandle() (*activePairing, PairingSession, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.pairing == nil {
+		return nil, PairingSession{}, false
+	}
+	if !time.Now().Before(h.pairing.session.ExpiresAt) {
+		h.pairing = nil
+		return nil, PairingSession{}, false
+	}
+	return h.pairing, clonePairingSession(h.pairing.session), true
+}
+
+func (h *hub) isActivePairing(target *activePairing) bool {
+	if target == nil {
+		return false
+	}
 	h.mu.RLock()
 	defer h.mu.RUnlock()
-	if h.pairing == nil || h.pairing.session.Code != code || !time.Now().Before(h.pairing.session.ExpiresAt) {
+	return h.pairing == target && time.Now().Before(target.session.ExpiresAt)
+}
+
+func (h *hub) hasFailedDiscoveryProbe(target *activePairing, probeKey string) bool {
+	if target == nil || probeKey == "" {
+		return false
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	if h.pairing != target || target.failedProbes == nil {
+		return false
+	}
+	_, seen := target.failedProbes[probeKey]
+	return seen
+}
+
+func (h *hub) recordDiscoveryFailure(target *activePairing, probeKey string) {
+	if target == nil {
+		return
+	}
+	h.mu.Lock()
+	if h.pairing != target {
+		h.mu.Unlock()
+		return
+	}
+	if probeKey != "" {
+		if target.failedProbes == nil {
+			target.failedProbes = make(map[string]struct{}, maxPairingFailures)
+		}
+		if _, seen := target.failedProbes[probeKey]; seen {
+			h.mu.Unlock()
+			return
+		}
+		target.failedProbes[probeKey] = struct{}{}
+	}
+	pending := h.incrementPairingFailureLocked(target)
+	h.mu.Unlock()
+	for _, req := range pending {
+		h.resolvePairingError(req, ErrPairingExpired, "pairing_locked")
+	}
+}
+
+func (h *hub) recordPairingFailure(target *activePairing) {
+	if target == nil {
+		return
+	}
+	h.mu.Lock()
+	if h.pairing != target {
+		h.mu.Unlock()
+		return
+	}
+	pending := h.incrementPairingFailureLocked(target)
+	h.mu.Unlock()
+	for _, req := range pending {
+		h.resolvePairingError(req, ErrPairingExpired, "pairing_locked")
+	}
+}
+
+func (h *hub) incrementPairingFailureLocked(target *activePairing) []*pendingPairing {
+	target.failedAttempts++
+	if target.failedAttempts < maxPairingFailures {
+		return nil
+	}
+	code := target.session.Code
+	h.pairing = nil
+	var pending []*pendingPairing
+	for id, req := range h.pairRequests {
+		if req.request.Code == code {
+			pending = append(pending, req)
+			delete(h.pairRequests, id)
+		}
+	}
+	return pending
+}
+
+func (h *hub) validPairingCode(code string) (time.Time, bool) {
+	active, session, ok := h.activePairingHandle()
+	if !ok {
 		return time.Time{}, false
 	}
-	return h.pairing.session.ExpiresAt, true
+	if subtle.ConstantTimeCompare([]byte(session.Code), []byte(code)) != 1 {
+		h.recordPairingFailure(active)
+		return time.Time{}, false
+	}
+	return session.ExpiresAt, true
 }
 
 func (h *hub) writePairingResult(conn *tls.Conn, request PairingRequest, result pairingResult) {

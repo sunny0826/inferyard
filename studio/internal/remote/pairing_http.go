@@ -1,6 +1,7 @@
 package remote
 
 import (
+	"crypto/subtle"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -8,7 +9,6 @@ import (
 	"os"
 	"slices"
 	"strings"
-	"time"
 )
 
 func listenerPort(addr string) int {
@@ -279,15 +279,13 @@ func (h *hub) joinHTTPHandler() http.Handler {
 			writer.WriteHeader(http.StatusNotFound)
 			return
 		}
-		h.mu.RLock()
-		active := h.pairing
-		valid := active != nil && active.session.Code == normalized && time.Now().Before(active.session.ExpiresAt)
-		var session PairingSession
-		if valid {
-			session = clonePairingSession(active.session)
+		active, session, ok := h.activePairingHandle()
+		if !ok {
+			writer.WriteHeader(http.StatusNotFound)
+			return
 		}
-		h.mu.RUnlock()
-		if !valid {
+		if subtle.ConstantTimeCompare([]byte(session.Code), []byte(normalized)) != 1 {
+			h.recordPairingFailure(active)
 			writer.WriteHeader(http.StatusNotFound)
 			return
 		}
