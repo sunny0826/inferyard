@@ -41,7 +41,7 @@
   "share_card.compare.side_a": "报告 A",
   "share_card.compare.side_b": "报告 B",
   "share_card.footer.brand": "InferYard 测评",
-  "share_card.hardware.hidden": "本地设备 · 硬件已隐藏",
+  "share_card.hardware.hidden": "硬件已隐藏",
   "share_card.metric.score": "综合得分",
   "share_card.metric.decode_speed": "解码速度",
   "share_card.metric.output_throughput": "输出吞吐",

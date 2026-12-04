@@ -41,7 +41,7 @@
   "share_card.compare.side_a": "Report A",
   "share_card.compare.side_b": "Report B",
   "share_card.footer.brand": "InferYard Benchmark",
-  "share_card.hardware.hidden": "Local Device · Hardware Hidden",
+  "share_card.hardware.hidden": "Hardware Hidden",
   "share_card.metric.score": "Score",
   "share_card.metric.decode_speed": "Decode Speed",
   "share_card.metric.output_throughput": "Output Throughput",

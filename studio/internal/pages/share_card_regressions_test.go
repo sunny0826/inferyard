@@ -101,6 +101,15 @@ func TestShareCardPreservesCategoryDenominatorsAndUnscoredDash(t *testing.T) {
 	if ttUnscored.HasText("0/0") || ttUnscored.HasText("0 / 0") {
 		t.Fatalf("unscored 0/0 report must render dash instead of 0/0: %v", ttUnscored.Texts())
 	}
+	ttLeader := ui.NewTesterWith(func(c *ui.Context) {
+		renderShareCardView(c, unscoredSpec, shareCardOptions{Template: shareTemplateLeaderboard, Accent: core.AccentCobalt, HideHardware: true, Locale: l10n.LanguageZhHans}, nil)
+	}, 1120, 900, ui.TesterOptions{})
+	if ttLeader.HasText("0/0") {
+		t.Fatalf("leaderboard must omit 0/0 for unscored entries: %v", ttLeader.Texts())
+	}
+	if ttLeader.HasText("本地设备") {
+		t.Fatalf("hidden hardware label must remain source-neutral, got: %v", ttLeader.Texts())
+	}
 }
 
 func TestShareCardNeverMixesDecodeAndOutputSpeed(t *testing.T) {

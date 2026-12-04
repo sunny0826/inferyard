@@ -256,7 +256,7 @@ func renderShareCardLeaderboard(c *ui.Context, pal shareCardPalette, spec shareC
 				}
 			}
 			var subParts []string
-			if useSpeed && entry.Passed != nil && entry.Total != nil {
+			if useSpeed && entry.Passed != nil && entry.Total != nil && *entry.Total > 0 {
 				subParts = append(subParts, fmt.Sprintf("%d/%d", *entry.Passed, *entry.Total))
 			} else if useSpeed && entry.ScorePct != nil {
 				subParts = append(subParts, fmt.Sprintf("%.1f%%", *entry.ScorePct))
