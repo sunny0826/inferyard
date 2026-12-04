@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.36
+
+- feat(cli,studio): add llama.cpp b12973 and onboard Qwen4-35B-A3B catalog models (#383)
+- fix(studio): redesign node switcher popover rows and align action columns (#382)
+- fix(studio): drop cross-generation refresh batches and refine CLI status display
+- fix(studio): strip uv color env, close CLI upgrade sync races, and display CLI version
+
 ## 0.0.35
 
 - docs(changelog): archive 0.0.5-0.0.19 entries (#379)
