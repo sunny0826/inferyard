@@ -385,3 +385,22 @@ func TestContinueSweepRejectsActiveSweepBeforeCancellingLeftoverRuns(t *testing.
 		t.Fatalf("ContinueSweep cancelled leftover run while another sweep held the lock: state=%s", f.tasks["leftover-task-1"].State)
 	}
 }
+
+func TestActiveSweepBlocksWorkspaceCleanupAndAssetDeletion(t *testing.T) {
+	env := newSweepStoreEnv(t, "", 1, 0)
+	hold, apiErr := env.s.claimSweep("active-sweep-1", false)
+	if apiErr != nil {
+		t.Fatal(apiErr)
+	}
+	defer env.s.abortClaim(hold)
+
+	if _, err := env.s.CleanWorkspaceArtifacts(); err == nil || err.Code != "run_active" {
+		t.Fatalf("expected run_active during active sweep cleanup, got %v", err)
+	}
+	env.s.mu.Lock()
+	busy := env.s.assetWorkspaceBusyLocked()
+	env.s.mu.Unlock()
+	if !busy {
+		t.Fatal("assetWorkspaceBusyLocked must be true while activeSweep is set")
+	}
+}

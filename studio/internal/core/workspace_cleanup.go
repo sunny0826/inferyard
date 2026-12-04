@@ -18,7 +18,7 @@ func (s *Service) CleanWorkspaceArtifacts() (WorkspaceCleanupResult, *ApiError) 
 		s.mu.Unlock()
 		return WorkspaceCleanupResult{}, Err("service_closing")
 	}
-	if s.orphan != nil || len(s.orphanedServices) > 0 || len(s.preparingServices) > 0 || s.deletingAssets > 0 || s.runsActiveLocked() {
+	if s.orphan != nil || len(s.orphanedServices) > 0 || len(s.preparingServices) > 0 || s.deletingAssets > 0 || s.activeSweep != "" || s.runsActiveLocked() {
 		s.mu.Unlock()
 		return WorkspaceCleanupResult{}, Err("run_active")
 	}

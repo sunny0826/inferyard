@@ -180,10 +180,22 @@ func buildSweepShareCard(loc string, rec core.SweepRecord) shareCardSpec {
 			}
 			return 1
 		}
-		as, _ := a.primarySpeed()
-		bs, _ := b.primarySpeed()
+		if (a.ScorePct != nil) != (b.ScorePct != nil) {
+			if a.ScorePct != nil {
+				return -1
+			}
+			return 1
+		}
 		if a.ScorePct != nil && b.ScorePct != nil && *a.ScorePct != *b.ScorePct {
 			return cmp.Compare(*b.ScorePct, *a.ScorePct)
+		}
+		as, _ := a.primarySpeed()
+		bs, _ := b.primarySpeed()
+		if (as != nil) != (bs != nil) {
+			if as != nil {
+				return -1
+			}
+			return 1
 		}
 		if as != nil && bs != nil {
 			return cmp.Compare(*bs, *as)

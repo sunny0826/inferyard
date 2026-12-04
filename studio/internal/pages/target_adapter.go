@@ -309,6 +309,25 @@ func (s *viewState) resetTargetTransientSelections() {
 	s.nodes.serviceModel, s.nodes.serviceEngine, s.nodes.serviceContext, s.nodes.servicePort = "", "", "", ""
 	s.nodes.benchmarkFormOpen = false
 	s.nodes.benchmarkConfigs = ""
+	s.nodes.cleanNodeConfirm = false
+	s.nodes.logOpen = false
+	s.nodes.logReqSeq++
+	s.cleanArtifactsConfirm = false
+	s.serviceParams.open = false
+	s.serviceUsage.open = false
+	s.extCheckDialog = extConnCheckDialogState{}
+	s.standalone.drawerOpen = false
+	s.pendingDeletePreset = nil
+	s.pendingDestructive = destructiveRequest{}
+	s.resumeSource = nil
+	s.probeReuseSeq++
+	s.probingReuse = false
+	if s.sweep != nil {
+		s.sweep.confirmServices = nil
+	}
+	if s.speed != nil && s.speed.current != nil && !s.speed.current.active() {
+		s.speed.current = nil
+	}
 	s.closeOpenedReport()
 	s.nodes.compareOpen = false
 	s.benchFlowOpen = false

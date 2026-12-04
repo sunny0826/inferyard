@@ -8,9 +8,22 @@ from inferyard.analysis.repetition_metrics import repetition_metrics
 from inferyard.config.plan_inputs import read_frozen_plan
 from inferyard.errors import EvidenceError
 from inferyard.contracts.validation import json_bytes
-from inferyard.evidence.storage import atomic_bytes, local_file, read_json, sha256_file
+from inferyard.evidence.storage import (
+    atomic_bytes,
+    local_file,
+    new_output,
+    read_json,
+    sha256_file,
+)
 from inferyard.provenance import tool_source_hash
 from inferyard.runtime.batch_state import history
+
+
+def _run_manifest_sha256(run_data):
+    manifest_path = run_data["path"] / "manifest.json"
+    if not run_data.get("manifest_sealed") or not manifest_path.is_file():
+        raise EvidenceError("original_evidence_unsealed")
+    return sha256_file(manifest_path)
 
 
 def write_repetition_summary(root, out):
@@ -27,7 +40,7 @@ def write_repetition_summary(root, out):
         {
             "run_id": d["run"]["run_id"],
             "path": str(d["path"].relative_to(root)),
-            "manifest_sha256": sha256_file(d["path"] / "manifest.json"),
+            "manifest_sha256": _run_manifest_sha256(d),
             "events_sha256": d["events_sha256"],
         }
         for d in runs
@@ -58,7 +71,7 @@ def write_repetition_summary(root, out):
         for group in groups
         if any(group["run_ids"])
     ]
-    out.mkdir(parents=True, exist_ok=False)
+    new_output(out, [root])
     atomic_bytes(out / "repetition-summary.json", summary_bytes)
     atomic_bytes(out / "plan.json", plan_bytes)
     for name, analysis in zip(result["analysis_files"], analyses, strict=True):
@@ -88,7 +101,7 @@ def verify_repetition_summary(out):
         {
             "run_id": d["run"]["run_id"],
             "path": str(d["path"].relative_to(root)),
-            "manifest_sha256": sha256_file(d["path"] / "manifest.json"),
+            "manifest_sha256": _run_manifest_sha256(d),
             "events_sha256": d["events_sha256"],
         }
         for d in runs

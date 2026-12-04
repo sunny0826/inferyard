@@ -31,10 +31,14 @@ def make_analysis(group, runs, versions, evidence, *, producer=None):
         scorer_digest = ScoringContext().identity(next(iter(scoring_versions)))
     from inferyard.evidence.storage import sha256_file
 
-    sources = [
-        {"run_id": d["run"]["run_id"], "manifest_sha256": sha256_file(d["path"] / "manifest.json")}
-        for d in selected
-    ]
+    sources = []
+    for d in selected:
+        manifest_path = d["path"] / "manifest.json"
+        if not d.get("manifest_sealed") or not manifest_path.is_file():
+            raise EvidenceError("original_evidence_unsealed")
+        sources.append(
+            {"run_id": d["run"]["run_id"], "manifest_sha256": sha256_file(manifest_path)}
+        )
     identity = hashlib.sha256(
         json_bytes({"group": group, "sources": sources, "tool": producer or tool_source_hash()})
     ).hexdigest()

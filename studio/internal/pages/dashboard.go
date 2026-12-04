@@ -57,7 +57,7 @@ func (w *viewState) step() int {
 }
 
 func (s *viewState) dashboardView(c *ui.Context) {
-	if s.speed != nil && s.speed.current != nil {
+	if s.activeSpeedCurrent() != nil {
 		s.speedTaskView(c)
 		return
 	}

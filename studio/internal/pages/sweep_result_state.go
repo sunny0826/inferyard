@@ -281,11 +281,15 @@ func (s *viewState) saveSweepItemAsPreset(rec core.SweepRecord, it core.SweepIte
 	if trimmed == "" {
 		return false, false, l10n.TR("sweep.preset.err_empty")
 	}
+	nodeID := cmp.Or(strings.TrimSpace(rec.NodeID), core.LocalNodeID)
 	cleanedExtra, cleanOK := core.SanitizeExtraArgs(it.Request.ExtraArgs)
-	if !cleanOK || core.HasForbiddenStandaloneExtraArgs(cleanedExtra) {
+	forbiddenExtra := core.HasForbiddenStandaloneExtraArgs(cleanedExtra)
+	if !sweepNodeEqual(nodeID, core.LocalNodeID) {
+		forbiddenExtra = core.HasForbiddenRemoteExtraArgs(cleanedExtra)
+	}
+	if !cleanOK || forbiddenExtra {
 		return false, false, l10n.TR("sweep.preset.err_forbidden_args")
 	}
-	nodeID := cmp.Or(strings.TrimSpace(rec.NodeID), core.LocalNodeID)
 	preset := core.ServicePreset{
 		NodeID:      nodeID,
 		PresetName:  trimmed,
@@ -326,6 +330,11 @@ func (s *viewState) saveSweepItemAsPreset(rec core.SweepRecord, it core.SweepIte
 	}
 	if sweepNodeEqual(nodeID, core.LocalNodeID) {
 		s.recentServices = s.service.RecentServices()
+	} else {
+		if s.nodes.recentServices == nil {
+			s.nodes.recentServices = map[string][]core.ServicePreset{}
+		}
+		s.nodes.recentServices[nodeID] = s.service.RecentNodeServices(nodeID)
 	}
 	s.bumpServiceSnapshotSeq()
 	s.enqueueStatusToast(l10n.TR("services.params.toast.saved"))

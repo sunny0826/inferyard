@@ -216,10 +216,14 @@ def _compare_ordered(ordered: list[JSONRecord], blockers: list[str]) -> JSONReco
         pairs, excluded = _pair_requests(
             a, b, blockers, mismatches, cache_evidence, cross_format, unmatched
         )
-        medians = {
-            metric: [_median(p[side][metric] for p in pairs) for side in (0, 1)]
-            for metric in METRICS
-        }
+        medians = {}
+        for metric in METRICS:
+            joint = [
+                (p[0][metric], p[1][metric])
+                for p in pairs
+                if p[0][metric] is not None and p[1][metric] is not None
+            ]
+            medians[metric] = [_median(item[side] for item in joint) for side in (0, 1)]
         block_rows.append(
             {
                 "block": index + 1,

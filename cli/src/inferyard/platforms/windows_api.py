@@ -21,7 +21,7 @@ def _error():
 
 
 def _long_path(path):
-    value = str(path.absolute())
+    value = os.path.abspath(str(path))
     if value.startswith("\\\\?\\"):
         return value
     if value.startswith("\\\\"):

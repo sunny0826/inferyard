@@ -258,6 +258,8 @@ async def run_trial(
             policy = safety_policy(plan, config)
         if policy is not None:
             safety = getattr(deps, "safety", SafetyGuard)(policy, config, deps.environment)
+            if isinstance(safety, SafetyGuard):
+                safety.environment_admission = plan["experiment"].get("environment_admission")
             safety_trace = SafetyTrace(store, policy["interval_seconds"])
             store.observe("safety_policy", safety.metadata(), stage="prepare")
         if not single or is_local(config):

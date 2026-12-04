@@ -316,7 +316,11 @@ func (s *viewState) renderServiceParamsPresetBar(c *ui.Context, req core.Standal
 		}
 		presetOpts = append(presetOpts, components.NativeSelectOption[string]{Value: name, Label: name})
 	}
-	if !hasSelectOption(presetOpts, st.presetChoice) {
+	if choice := strings.TrimSpace(st.presetChoice); choice != "" && !hasSelectOption(presetOpts, choice) {
+		// Preserve an unsynced or externally deleted named preset instead of silently rebinding to Default.
+		presetOpts = append(presetOpts, components.NativeSelectOption[string]{Value: choice, Label: choice})
+		st.presetChoice = choice
+	} else if !hasSelectOption(presetOpts, st.presetChoice) {
 		st.presetChoice = ""
 	}
 

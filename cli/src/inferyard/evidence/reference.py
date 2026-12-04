@@ -6,6 +6,7 @@ from inferyard.contracts.schemas_evidence_reference import EVIDENCE_REFERENCE
 from inferyard.contracts.validation import validate_value
 from inferyard.errors import ContractError, EvidenceError
 from inferyard.evidence.storage import local_file, sha256_file
+from inferyard.platforms.platform_io import plain_path
 
 
 def verify_reference(root, ref, *, reads=None, readers=None):
@@ -17,13 +18,20 @@ def verify_reference(root, ref, *, reads=None, readers=None):
         validate_artifact_reference(ref, "evidence_reference.path")
     except ContractError as exc:
         raise EvidenceError("invalid_evidence_reference") from exc
-    path = local_file(Path(root).resolve(), ref["path"])
-    if reads is not None and (reads.root != Path(root).resolve() or reads.projection):
+    resolved_root = plain_path(Path(root).resolve())
+    path = local_file(resolved_root, ref["path"])
+    plain_target = plain_path(path)
+    reads_root = plain_path(reads.root) if reads is not None else None
+    if reads is not None and (reads_root != resolved_root or reads.projection):
         raise EvidenceError("invalid_evidence_reference")
     member = ref.get("member")
     if member is None:
         try:
-            name = path.relative_to(reads.root).as_posix() if reads is not None else None
+            name = (
+                plain_target.relative_to(reads_root).as_posix()
+                if reads_root is not None
+                else None
+            )
             digest = reads.hashes.get(name) if reads is not None else None
             digest = digest if digest is not None else sha256_file(path)
         except OSError as exc:
@@ -36,19 +44,19 @@ def verify_reference(root, ref, *, reads=None, readers=None):
         "observation": "observations.jsonl",
         "request": "request-bodies.jsonl",
     }[member["kind"]]
-    if path.name != expected_name:
+    if plain_target.name != expected_name:
         raise EvidenceError("evidence_reference_member_container_mismatch")
-    if reads is not None and (reads.root != path.parent or reads.projection):
+    if reads is not None and (reads_root != plain_target.parent or reads.projection):
         raise EvidenceError("invalid_evidence_reference")
     evidence = reads
     if evidence is None:
         if readers is None:
-            evidence = TrialEvidence(path.parent)
+            evidence = TrialEvidence(plain_target.parent)
         else:
-            if path.parent not in readers:
-                readers[path.parent] = TrialEvidence(path.parent)
-            evidence = readers[path.parent]
-    if evidence.root != path.parent or evidence.projection:
+            if plain_target.parent not in readers:
+                readers[plain_target.parent] = TrialEvidence(plain_target.parent)
+            evidence = readers[plain_target.parent]
+    if plain_path(evidence.root) != plain_target.parent or evidence.projection:
         raise EvidenceError("invalid_evidence_reference")
     if evidence.layout_version != 2:
         raise EvidenceError("evidence_reference_member_container_mismatch")

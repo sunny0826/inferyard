@@ -27,7 +27,9 @@ _CACHE_LIMIT = 8
 
 type Stamp = tuple[int, int, int, int, int]
 type StampGroup = tuple[tuple[tuple[str, Stamp], ...], tuple[tuple[str, Stamp], ...]]
-type AssetKey = tuple[str, str, str, str, str, str]
+type AssetKey = tuple[
+    str, str, str, str, str, str, str, str, str, int, tuple[tuple[str, str], ...]
+]
 type CachedAssets = tuple[JsonObject, list[FileIdentity], list[FileIdentity], StampGroup]
 
 _ASSET_CACHE: dict[AssetKey, CachedAssets] = {}
@@ -35,13 +37,19 @@ _ASSET_CACHE: dict[AssetKey, CachedAssets] = {}
 
 def _asset_key(config: JsonObject) -> AssetKey:
     engine, model = config["engine"], config["model"]
+    env = engine.get("environment") or {}
     return (
+        engine["family"],
         engine["installation_path"],
         engine["installation_sha256"],
+        str(engine.get("polystrata_config_path") or ""),
+        str(engine.get("polystrata_config_sha256") or ""),
         model["local_path"],
         model["kind"],
         model["template_path"],
         model["template_sha256"],
+        int(config.get("conditions", {}).get("context_size") or 0),
+        tuple(sorted((str(k), str(v)) for k, v in env.items())),
     )
 
 
@@ -213,7 +221,7 @@ def _psutil_listener_identity(
             and conn.laddr.port == port
             and conn.laddr.ip in wildcards
         ]
-        if len(matches) != 1 or getattr(matches[0], "pid", None) != pid:
+        if not matches or any(getattr(conn, "pid", None) != pid for conn in matches):
             raise PreflightError("local_engine_listener_mismatch")
         return f"tcp://{address}:{port}/pid:{pid}"
     raise PreflightError("local_engine_listener_unverifiable")

@@ -169,13 +169,13 @@ class OpenAIGenerationDecoder(GenerationDecoder):
 
     def _accept_message(self, message, now):
         message = dict(message)
-        if "reasoning_content" in message and "reasoning" not in message:
+        if "reasoning_content" in message and message.get("reasoning") is None:
             message["reasoning"] = message["reasoning_content"]
         return super()._accept_message(message, now)
 
     def _accept_chunk_choice(self, choice, now):
         choice = dict(choice)
         delta = choice.get("delta")
-        if isinstance(delta, dict) and "reasoning_content" in delta and "reasoning" not in delta:
+        if isinstance(delta, dict) and "reasoning_content" in delta and delta.get("reasoning") is None:
             choice["delta"] = {**delta, "reasoning": delta["reasoning_content"]}
         return super()._accept_chunk_choice(choice, now)

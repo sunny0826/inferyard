@@ -276,8 +276,8 @@ def _print_recovery_hint(ctx: ReleaseContext) -> None:
         )
     elif ctx.branch_name:
         print(
-            f"Recovery: local branch {ctx.branch_name} may still exist.\n"
-            f"  git status && git checkout main && git branch -D {ctx.branch_name}",
+            f"Recovery: local branch {ctx.branch_name} may still exist with uncommitted edits.\n"
+            f"  git status && git restore --staged --worktree . && git checkout main && git branch -D {ctx.branch_name}",
             file=sys.stderr,
         )
 
@@ -336,10 +336,10 @@ def run_release(args: argparse.Namespace, *, root: Path = ROOT, ctx: ReleaseCont
     """Execute or preview the InferYard release flow."""
     ctx = ctx or ReleaseContext()
     current = resolve_current_version(root)
-    tag = latest_version_tag(root, current)
-    bullets = format_changelog_bullets(collect_commit_subjects(root, tag), args.notes)
 
     if args.target is None:
+        tag = latest_version_tag(root, current)
+        bullets = format_changelog_bullets(collect_commit_subjects(root, tag), args.notes)
         print(f"Current version: {current} (latest tag: {tag or 'none'})")
         print(f"Pending commits since {tag or 'start'}: {len(bullets)}")
         print("\nUsage:\n  mise run release patch\n  mise run release patch --dry-run\n  mise run release 0.1.0 --prepare-only")
@@ -347,6 +347,8 @@ def run_release(args: argparse.Namespace, *, root: Path = ROOT, ctx: ReleaseCont
 
     next_version = compute_next_version(current, args.target)
     warnings = preflight_git_and_gh(root, next_version, require_gh=not args.prepare_only, dry_run=args.dry_run)
+    tag = latest_version_tag(root, current)
+    bullets = format_changelog_bullets(collect_commit_subjects(root, tag), args.notes)
     if args.dry_run:
         _print_dry_run(current, next_version, bullets, warnings, args)
         return 0

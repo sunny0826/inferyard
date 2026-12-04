@@ -14,6 +14,8 @@ func remoteNodeHasActiveJob(node core.NodeSnapshot) bool {
 }
 
 func (s *viewState) openRemoteServiceLog(nodeID string, service core.EngineState) {
+	s.nodes.logReqSeq++
+	seq := s.nodes.logReqSeq
 	s.nodes.logTitle = s.serviceModelTitle(nil, service)
 	s.nodes.logText = tr(nil, "reports.list.loading")
 	s.nodes.logOpen = true
@@ -39,6 +41,9 @@ func (s *viewState) openRemoteServiceLog(nodeID string, service core.EngineState
 	go func() {
 		logs, err := fetch(nodeID, service.ServiceID)
 		s.updateView(func() {
+			if !s.nodes.logOpen || s.nodes.logReqSeq != seq || s.activeNodeID() != nodeID {
+				return
+			}
 			if err != nil {
 				s.nodes.logText = err.Message
 				return

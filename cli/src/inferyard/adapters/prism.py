@@ -18,10 +18,7 @@ from inferyard.contracts.validation import strict_json_loads
 from inferyard.errors import ContractError, EvidenceError, PreflightError
 from inferyard.contracts.redaction import Redactor
 from inferyard.contracts.template_identity import (
-    PRISM_BUILD,
-    PRISM_TEMPLATE_PROFILE,
-    matches_prism_build,
-    matches_template,
+    PRISM_BUILD, PRISM_TEMPLATE_PROFILE, matches_prism_build, matches_template,
 )
 from inferyard.platforms.identity import resolve_loopback_origin
 
@@ -332,10 +329,16 @@ class PrismAdapter:
         args = config["engine"]["startup_args"]
 
         def option(*names):
-            for i, argument in enumerate(args):
-                if argument in names and i + 1 < len(args):
-                    return args[i + 1]
-            return None
+            value, i = None, 0
+            while i < len(args):
+                arg = args[i]
+                if arg in names:
+                    value, i = (args[i + 1] if i + 1 < len(args) else None), i + 2
+                    continue
+                if any(arg.startswith(n + "=") for n in names):
+                    value = arg.split("=", 1)[1]
+                i += 1
+            return value
 
         check_gpu_offload(config["engine"]["backend"], option("-ngl", "--gpu-layers", "--n-gpu-layers"))
         for actual, expected in (

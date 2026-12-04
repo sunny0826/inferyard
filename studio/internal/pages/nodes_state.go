@@ -82,6 +82,7 @@ type nodeViewState struct {
 	cleanNodeConfirm       bool
 	cleanCacheConfirm      bool
 	logOpen                bool
+	logReqSeq              uint64
 	logTitle               string
 	logText                string
 	serviceFormOpen        bool

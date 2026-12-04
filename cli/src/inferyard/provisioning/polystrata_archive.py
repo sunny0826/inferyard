@@ -245,9 +245,13 @@ def has_extracted_polystrata_files(out: Path) -> bool:
     ):
         return True
     term = out / "terminal"
+    try:
+        term_lstat = term.lstat()
+    except OSError:
+        return False
     return (
         not linked(term)
-        and term.is_dir()
+        and stat.S_ISDIR(term_lstat.st_mode)
         and _is_regular_non_symlink(term / "setup.py")
         and _is_regular_non_symlink(term / "serve" / "server.py")
     )

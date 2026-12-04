@@ -19,6 +19,7 @@ func (q queueActivity) active() bool { return q.running+q.waiting > 0 }
 func (s *viewState) queueActivity() queueActivity {
 	q := queueActivity{}
 	speedListed := false
+	localSpeed := s.localSpeedCurrent()
 	for _, task := range s.tasks {
 		if terminal(task.State) {
 			continue
@@ -28,12 +29,12 @@ func (s *viewState) queueActivity() queueActivity {
 		} else {
 			q.running++
 		}
-		if s.speed != nil && s.speed.current != nil && task.TaskId == s.speed.current.id {
+		if localSpeed != nil && task.TaskId == localSpeed.id {
 			speedListed = true
 		}
 	}
-	if !speedListed && s.speed != nil && s.speed.current != nil && s.speed.current.active() {
-		if s.speed.current.stage == speedQueued {
+	if !speedListed && localSpeed != nil && localSpeed.active() {
+		if localSpeed.stage == speedQueued {
 			q.waiting++
 		} else {
 			q.running++

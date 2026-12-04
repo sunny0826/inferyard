@@ -99,6 +99,7 @@ func New(ctx context.Context, service *core.Service, page string, hooks ...Windo
 		offLocale()
 		cancel()
 		s.waitMinimizeToTrayPersist()
+		s.waitKeepServicesPersist()
 	})
 	wake, off, cursor := service.Bus.Subscribe()
 	go func() {
@@ -278,6 +279,7 @@ type viewState struct {
 	historyError, reportsError, detailError                                                                 *core.ApiError
 	loaded, hydrating, busy, settingsLoaded                                                                 bool
 	probingReuse, stoppingForHandoff                                                                        bool
+	probeReuseSeq                                                                                           uint64
 	busyAction                                                                                              string
 	windowTitle                                                                                             string
 	pendingToast                                                                                            string

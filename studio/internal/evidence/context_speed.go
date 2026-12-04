@@ -11,6 +11,10 @@ import (
 func ContextSpeedBatchPaths(root string) ([]string, error) {
 	paths := []string{}
 	root = filepath.Clean(root)
+	resolvedRoot := root
+	if r, rErr := filepath.EvalSymlinks(root); rErr == nil {
+		resolvedRoot = r
+	}
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if os.IsNotExist(err) {
 			return nil
@@ -42,7 +46,7 @@ func ContextSpeedBatchPaths(root string) ([]string, error) {
 			paths = append(paths, path)
 			return filepath.SkipDir
 		}
-		rel, e := filepath.Rel(root, resolved)
+		rel, e := filepath.Rel(resolvedRoot, resolved)
 		if e != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			paths = append(paths, path)
 			return filepath.SkipDir

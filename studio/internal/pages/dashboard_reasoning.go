@@ -77,8 +77,9 @@ func (s *viewState) reasoningModeView(c *ui.Context) {
 }
 
 func (s *viewState) changeReasoningMode(mode string) {
+	prev := s.effectiveReasoningMode()
 	next := core.NormalizeReasoningMode(mode)
-	if next == s.effectiveReasoningMode() {
+	if next == prev {
 		return
 	}
 	s.reasoningMode = next
@@ -104,11 +105,12 @@ func (s *viewState) changeReasoningMode(mode string) {
 
 	originPage := s.selected
 	if startWorker {
-		go s.runReasoningModePersistWorker(originPage)
+		go s.runReasoningModePersistWorker(originPage, prev)
 	}
 }
 
-func (s *viewState) runReasoningModePersistWorker(originPage string) {
+func (s *viewState) runReasoningModePersistWorker(originPage, initialPrev string) {
+	lastConfirmed := initialPrev
 	for {
 		s.reasoningModeMu.Lock()
 		mode := s.reasoningModeWanted
@@ -124,6 +126,9 @@ func (s *viewState) runReasoningModePersistWorker(originPage string) {
 
 		raw, _ := json.Marshal(mode)
 		value, apiErr := s.service.UpdateSettings(map[string]json.RawMessage{"reasoning_mode": raw})
+		if apiErr == nil {
+			lastConfirmed = reasoningModeFromSettings(value)
+		}
 
 		s.reasoningModeMu.Lock()
 		latest := seq == s.reasoningModeWantedSeq
@@ -133,11 +138,22 @@ func (s *viewState) runReasoningModePersistWorker(originPage string) {
 		s.reasoningModeMu.Unlock()
 
 		if latest {
+			confirmed := lastConfirmed
 			s.runOnUI(func() {
+				s.reasoningModeMu.Lock()
+				stillLatest := seq == s.reasoningModeWantedSeq
+				s.reasoningModeMu.Unlock()
+				if !stillLatest {
+					return
+				}
 				s.reasoningModeSaving = false
 				if apiErr != nil {
+					s.reasoningMode = confirmed
+					s.settings.Settings.ReasoningMode = confirmed
+					s.settings.Effective.ReasoningMode = confirmed
 					s.failure = apiErr
 					s.failurePage = originPage
+					s.bumpSettingsEpoch()
 					return
 				}
 				resolved := reasoningModeFromSettings(value)

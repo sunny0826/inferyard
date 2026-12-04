@@ -306,6 +306,11 @@ _PROJECTION_STAMP_FILES = (
     "inputs.json",
     "observations.jsonl",
     "events.jsonl",
+    "memory.jsonl",
+    "environment.jsonl",
+    "schedule.jsonl",
+    "external-cpu.jsonl",
+    "request-bodies.jsonl",
 )
 
 
