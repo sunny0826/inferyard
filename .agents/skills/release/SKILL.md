@@ -19,7 +19,7 @@ description: "Run InferYard's fast PR-compliant release workflow (`mise run rele
 
 默认目标为 `patch`，也可由用户指定 `minor`、`major` 或 `X.Y.Z`（若用户输入带 `v` 前缀如 `v0.0.11`，传参时去掉 `v`）。
 
-收到用户明确发版请求后，**无需先展示 `--dry-run` 预览或二次确认**，直接在仓库根目录执行：
+收到用户明确发版请求后，**无需先展示 `--dry-run` 预览或二次确认**。若当前位于干净的 `main` 分支且仅纯快进落后于 `origin/main`（无本地独有提交或分叉），先直接执行 `git pull --ff-only` 同步，再在仓库根目录执行：
 
 ```sh
 mise run release <target>
@@ -39,7 +39,7 @@ mise run release <target>
 若前置检查命中以下任一情况，立即停止并报告阻塞项，**不得擅自 `git reset`、`git stash`、丢弃未提交改动或强推**：
 - 当前不在 `main` 分支
 - 工作区存在未提交改动
-- 本地 `main` 与 `origin/main` 未对齐
+- 本地 `main` 与 `origin/main` 存在分叉或本地独有提交（无法通过 `git pull --ff-only` 纯快进同步）
 - 目标 tag `vX.Y.Z` 或分支 `chore/release-vX.Y.Z` 已存在
 - 本地 `gh` 未登录仓库所有者账号
 
