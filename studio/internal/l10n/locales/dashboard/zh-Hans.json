@@ -63,7 +63,7 @@
   "dashboard.exec.polystrata_cuda": "PolyStrata（CUDA 加速）",
   "dashboard.exec.polystrata_hip": "PolyStrata（HIP (ROCm) 加速）",
   "dashboard.exec.polystrata_metal": "PolyStrata（Metal 加速）",
-  "dashboard.exec.summary_lmstudio": "运行条件：{backend} · 上下文 {context} · 思考模式：{thinking} · 使用外部服务地址",
+  "dashboard.exec.summary_lmstudio": "运行条件：{backend} · 思考模式：{thinking} · 使用外部服务地址",
   "dashboard.exec.summary_local": "运行条件：{backend} · 上下文 {context} · 思考模式：{thinking}",
   "dashboard.exec.summary_polystrata": "运行条件：{backend}",
   "dashboard.exec.summary_polystrata_thinking": "运行条件：{backend} · 思考模式：{thinking}",

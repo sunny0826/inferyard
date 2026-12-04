@@ -27,6 +27,7 @@ from inferyard.provisioning.preparation_io import (
 
 from .candidate_batch import (
     DEFAULT_CONTEXT_SIZE,
+    batch_target_max_tokens,
     build_candidate_description,
     default_batch_context,
     default_bundle_timeout_seconds,
@@ -222,10 +223,8 @@ def create(request):
             else default_batch_context(targets, resolved_mode, model_input)
         )
     )
-    polystrata_context = (
-        request.context_size
-        if request.context_size is not None
-        else (batch_context if batch_context > DEFAULT_CONTEXT_SIZE else None)
+    polystrata_min_context = (
+        None if request.context_size is not None or reusing_managed else batch_target_max_tokens(targets, resolved_mode)
     )
 
     cached_display_name: str | None = None
@@ -262,12 +261,13 @@ def create(request):
                 installation,
                 model_input,
                 out,
-                polystrata_context,
+                request.context_size,
                 system=system,
                 served_model=request.served_model,
                 port=port,
                 include_vision=False,
                 managed_log_path=polystrata_log_path,
+                min_context=polystrata_min_context,
             )
             if derived_polystrata_config is not None:
                 polystrata_config_sha256 = sha256(json_bytes(derived_polystrata_config))

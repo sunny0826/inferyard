@@ -62,11 +62,15 @@ func TestStandaloneReuseAndLaunchSummaryProperties(t *testing.T) {
 			kind = "local_installation"
 			engPath = "/ws/engines/" + family + "/installation.json"
 		}
+		modelFormat := "gguf"
+		if family == "polystrata" {
+			modelFormat = "strata_pack"
+		}
 		eng := core.EngineAsset{Name: "eng-" + family, Family: family, Kind: kind, Path: engPath}
 		model := core.ModelAsset{
 			Name:          "TestModel.gguf",
 			Path:          "/models/TestModel.gguf",
-			Format:        "gguf",
+			Format:        modelFormat,
 			Available:     true,
 			ContextLength: modelCtxPtr,
 		}
@@ -112,16 +116,26 @@ func TestStandaloneReuseAndLaunchSummaryProperties(t *testing.T) {
 		}
 
 		// Reference CLI/Studio context policy:
-		// thinking ON + pelican -> clamp(32768, [floor, modelCtx]) if modelCtx > 0 else 32768; otherwise floor.
+		// thinking ON + pelican -> 32768; thinking OFF + pelican -> 8192; otherwise floor.
+		// Non-strata_pack models clamp upward targets to model.ContextLength when known.
 		wantReasoningSVG := mode == core.ReasoningModeOn && hasPelican
 		expectedForFloor := func(floor int64) int64 {
-			if !wantReasoningSVG {
+			var target int64
+			switch {
+			case wantReasoningSVG:
+				target = reasoningSVGDefaultContextSize
+			case hasPelican:
+				target = defaultBenchmarkContextSize
+			default:
 				return floor
 			}
-			if modelCtxPtr != nil && *modelCtxPtr > 0 && *modelCtxPtr < reasoningSVGDefaultContextSize {
+			if target <= floor {
+				return floor
+			}
+			if modelFormat != "strata_pack" && modelCtxPtr != nil && *modelCtxPtr > 0 && *modelCtxPtr < target {
 				return max(floor, *modelCtxPtr)
 			}
-			return reasoningSVGDefaultContextSize
+			return target
 		}
 
 		wantMinReuse := expectedForFloor(defaultBenchmarkContextSize)
@@ -136,16 +150,18 @@ func TestStandaloneReuseAndLaunchSummaryProperties(t *testing.T) {
 
 		reused, ok := s.reusableStandaloneService(model.Name, eng.Name)
 		nonReusableFamily := family == "lmstudio" || family == "mlx-lm" || family == "ninfer"
-		wantReusable := hasService && !nonReusableFamily &&
-			((family == "polystrata" && (serviceCtx == 0 || serviceCtx >= wantMinReuse)) ||
-				(family != "polystrata" && serviceCtx >= wantMinReuse))
+		effectiveSvcCtx := serviceCtx
+		if family == "polystrata" && effectiveSvcCtx <= 0 {
+			effectiveSvcCtx = polystrataMinReusableContextSize
+		}
+		wantReusable := hasService && !nonReusableFamily && effectiveSvcCtx >= wantMinReuse
 		if ok != wantReusable {
 			t.Logf("reusable mismatch: ok=%v want=%v (family=%s serviceCtx=%d minReuse=%d)",
 				ok, wantReusable, family, serviceCtx, wantMinReuse)
 			return false
 		}
-		if ok && family != "polystrata" && reused.ContextSize < wantMinReuse {
-			t.Logf("reused service context %d < min %d", reused.ContextSize, wantMinReuse)
+		if ok && effectiveSvcCtx < wantMinReuse {
+			t.Logf("reused service effective context %d < min %d", effectiveSvcCtx, wantMinReuse)
 			return false
 		}
 
@@ -160,11 +176,17 @@ func TestStandaloneReuseAndLaunchSummaryProperties(t *testing.T) {
 			return false
 		}
 
-		// Launch summary line for non-polystrata engines must embed the resolved context size.
-		if family != "polystrata" {
-			line := launchSummaryLine(s)
-			stripped := strings.ReplaceAll(line, ",", "")
-			wantToken := strconv.FormatInt(wantSummaryCtx, 10)
+		// Launch summary line embeds the resolved context for InferYard-controlled engines,
+		// and omits fabricated context for external LM Studio.
+		line := launchSummaryLine(s)
+		stripped := strings.ReplaceAll(line, ",", "")
+		wantToken := strconv.FormatInt(wantSummaryCtx, 10)
+		if family == "lmstudio" {
+			if strings.Contains(stripped, "32768") || strings.Contains(stripped, "8192") {
+				t.Logf("LM Studio launchSummaryLine %q must not fabricate context", line)
+				return false
+			}
+		} else if family != "polystrata" {
 			if !strings.Contains(stripped, wantToken) {
 				t.Logf("launchSummaryLine %q missing resolved context %s (family=%s local=%v)",
 					line, wantToken, family, localInst)

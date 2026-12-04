@@ -152,7 +152,6 @@ func launchSummaryLine(w *viewState) string {
 			return l10n.TRf(
 				"dashboard.exec.summary_lmstudio",
 				"backend", localBackendLabel(e.Family),
-				"context", localSummaryContextSize(w),
 				"thinking", reasoningModeSummaryLabel(w.effectiveReasoningMode()),
 			)
 		}

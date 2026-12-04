@@ -227,18 +227,27 @@ def test_generation_decoder_streaming_is_chunk_boundary_invariant(
 def test_generation_decoder_wire_limit_is_chunk_size_invariant(
     over_by: int, chunk_size: int
 ) -> None:
-    """Total wire bytes exceeding MAX_GENERATION_WIRE_BYTES always raise lab_generation_size."""
-    comment_line = b":" + b"x" * 1022 + b"\n"  # 1024 B comment line, never trips per-frame limit
+    """Short blank-line-delimited SSE frames succeed up to 16 MiB and fail at 16 MiB + 1 B."""
+    # Each 1024 B frame ends with a blank line so _dispatch_frame resets _frame_bytes every frame,
+    # isolating the 16 MiB total stream limit from the 256 KiB per-frame limit.
+    frame = b":" + b"x" * 1021 + b"\n\n"
+    assert len(frame) == 1024
+    assert MAX_GENERATION_WIRE_BYTES % len(frame) == 0
+
     decoder = GenerationDecoder(_REQ_ID, _INST_ID, streaming=True, t_send_ns=1)
-    remaining = MAX_GENERATION_WIRE_BYTES + over_by
+    remaining = MAX_GENERATION_WIRE_BYTES
     t_ns = 1
+    while remaining > 0:
+        step = min(chunk_size, remaining)
+        # Align each chunk to an arbitrary byte offset inside the repeated 1024 B frame stream.
+        offset = (MAX_GENERATION_WIRE_BYTES - remaining) % len(frame)
+        repeats = (offset + step + len(frame) - 1) // len(frame)
+        block = (frame * repeats)[offset : offset + step]
+        t_ns += 1
+        decoder.feed(block, observed_ns=t_ns)
+        remaining -= len(block)
+    assert decoder._raw_total == MAX_GENERATION_WIRE_BYTES
+
     with pytest.raises(LabProtocolError) as exc_info:
-        while remaining > 0:
-            step = min(chunk_size, remaining)
-            full_lines = step // len(comment_line)
-            rem = step % len(comment_line)
-            block = comment_line * full_lines + (b":" + b"y" * max(0, rem - 2) + b"\n" if rem >= 2 else b"\n" * rem)
-            t_ns += 1
-            decoder.feed(block, observed_ns=t_ns)
-            remaining -= len(block)
+        decoder.feed(b"\n" * over_by, observed_ns=t_ns + 1)
     assert exc_info.value.reason == SIZE_REASON

@@ -17,18 +17,29 @@ const (
 	polystrataMinReusableContextSize int64 = 4096
 )
 
+func (s *viewState) svgBundleSelected() bool {
+	return s != nil && slices.Contains(s.checkedBundles(), inferyard.DefaultBundlePelican)
+}
+
 func (s *viewState) reasoningSVGBundleSelected() bool {
-	return s != nil &&
-		s.effectiveReasoningMode() == core.ReasoningModeOn &&
-		slices.Contains(s.checkedBundles(), inferyard.DefaultBundlePelican)
+	return s.svgBundleSelected() && s.effectiveReasoningMode() == core.ReasoningModeOn
 }
 
 func (s *viewState) benchmarkDefaultContext(modelAsset core.ModelAsset, hasModel bool, floor int64) int64 {
-	if !s.reasoningSVGBundleSelected() {
+	var target int64
+	switch {
+	case s.reasoningSVGBundleSelected():
+		target = reasoningSVGDefaultContextSize
+	case s.svgBundleSelected():
+		target = defaultBenchmarkContextSize
+	default:
 		return floor
 	}
-	target := reasoningSVGDefaultContextSize
-	if hasModel && modelAsset.ContextLength != nil && *modelAsset.ContextLength > 0 && *modelAsset.ContextLength < target {
+	if target <= floor {
+		return floor
+	}
+	// For strata_pack, ContextLength holds the pack's launch --max-context rather than a training cap.
+	if hasModel && modelAsset.Format != "strata_pack" && modelAsset.ContextLength != nil && *modelAsset.ContextLength > 0 && *modelAsset.ContextLength < target {
 		return max(floor, *modelAsset.ContextLength)
 	}
 	return target
@@ -80,7 +91,11 @@ func (s *viewState) reusableStandaloneService(modelName, engineName string) (cor
 	}
 	minCtx := s.minReusableStandaloneContext(family, modelAsset, hasModel)
 	if family == "polystrata" {
-		if st.ContextSize > 0 && st.ContextSize < minCtx {
+		effectiveCtx := st.ContextSize
+		if effectiveCtx <= 0 {
+			effectiveCtx = polystrataMinReusableContextSize
+		}
+		if effectiveCtx < minCtx {
 			return core.EngineState{}, false
 		}
 	} else if st.ContextSize < minCtx {

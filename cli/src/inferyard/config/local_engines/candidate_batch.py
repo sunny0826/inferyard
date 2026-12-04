@@ -78,22 +78,38 @@ def resolve_bundle_max_tokens(
     return min(target_tokens, max(1, context - headroom), MAX_GENERATION_TOKENS)
 
 
+def batch_target_max_tokens(
+    targets: list[tuple[Path, dict, Path, bytes | None, object]],
+    resolved_mode: str | None,
+) -> int:
+    return max(
+        (
+            min(bundle_target_max_tokens(bundle, resolved_mode), MAX_GENERATION_TOKENS)
+            for _, bundle, _, _, _ in targets
+        ),
+        default=0,
+    )
+
+
+def raise_context_for_target(base_ctx: int, target_tokens: int | None, model_path: Path) -> int:
+    """Raise base_ctx up to target_tokens when needed, clamped by model context_length if known."""
+    if target_tokens is None or target_tokens <= base_ctx:
+        return base_ctx
+    needed = min(target_tokens, MAX_GENERATION_TOKENS)
+    model_ctx = read_model_context_length(model_path)
+    if type(model_ctx) is int and model_ctx > 0:
+        return max(base_ctx, min(needed, model_ctx))
+    return needed
+
+
 def default_batch_context(
     targets: list[tuple[Path, dict, Path, bytes | None, object]],
     resolved_mode: str | None,
     model_path: Path,
 ) -> int:
-    needed = DEFAULT_CONTEXT_SIZE
-    for _, bundle, _, _, _ in targets:
-        target = bundle_target_max_tokens(bundle, resolved_mode)
-        if target > needed:
-            needed = min(target, MAX_GENERATION_TOKENS)
-    if needed <= DEFAULT_CONTEXT_SIZE:
-        return DEFAULT_CONTEXT_SIZE
-    model_ctx = read_model_context_length(model_path)
-    if type(model_ctx) is int and model_ctx > 0:
-        return max(DEFAULT_CONTEXT_SIZE, min(needed, model_ctx))
-    return needed
+    return raise_context_for_target(
+        DEFAULT_CONTEXT_SIZE, batch_target_max_tokens(targets, resolved_mode), model_path
+    )
 
 
 def default_bundle_timeout_seconds(bundle: dict, resolved_mode: str | None) -> int:

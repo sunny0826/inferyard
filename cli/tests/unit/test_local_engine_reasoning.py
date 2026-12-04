@@ -22,13 +22,13 @@ from inferyard.application.types import CommandRequest
 from inferyard.provisioning import preparation_io
 
 
-def _write_gguf(path: Path, *, context_length: int | None) -> Path:
+def _write_gguf(path: Path, *, context_length: int | None, arch: str = "qwen3") -> Path:
     meta: dict[str, str | int] = {
-        "general.architecture": "qwen3",
+        "general.architecture": arch,
         "tokenizer.chat_template": "{{ messages }}",
     }
     if context_length is not None:
-        meta["qwen3.context_length"] = context_length
+        meta[f"{arch}.context_length"] = context_length
     parts = [struct.pack("<4sIQQ", b"GGUF", 3, 1, len(meta))]
     for key, val in meta.items():
         kb = key.encode("utf-8")
@@ -259,3 +259,201 @@ def test_cli_request_and_mlx_server_accept_32k_max_tokens(tmp_path: Path) -> Non
     assert mlx_mod.validate_request(base_body, "m") == ("hi", 32512)
     with pytest.raises(ValueError, match="invalid_request"):
         mlx_mod.validate_request({**base_body, "max_tokens": 32769}, "m")
+
+
+def test_polystrata_strata_json_raises_context_for_pelican_without_downgrading(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Real strata-*.json configs raise context for pelican (8K off / 32K on) without downgrading."""
+    from types import SimpleNamespace
+
+    from inferyard.contracts.validation import json_bytes
+    from inferyard.platforms.local_engines.detect import build_installation
+
+    monkeypatch.setattr(preparation_io, "native_platform", lambda: ("Linux", "x64"))
+    monkeypatch.setattr(
+        "inferyard.config.local_engines.candidate.environment_snapshot",
+        lambda: {"ac_online": True, "platform": "Linux"},
+    )
+
+    root = tmp_path / "polystrata"
+    (root / "serve").mkdir(parents=True)
+    (root / "serve" / "server.py").write_text("print('strata')\n", encoding="utf-8")
+    (root / "setup.py").write_text("print('setup')\n", encoding="utf-8")
+    venv_dir = root / ".venv"
+    venv_dir.mkdir()
+    (venv_dir / "pyvenv.cfg").write_text("home = /usr/bin\n", encoding="utf-8")
+    py_exe = venv_dir / "bin" / "python"
+    py_exe.parent.mkdir(parents=True)
+    py_exe.write_bytes(b"#!/bin/sh\n")
+    py_exe.chmod(0o755)
+    poly_exe = root / "engine-poly" / "strata-poly"
+    poly_exe.parent.mkdir(parents=True)
+    poly_exe.write_bytes(b"synthetic-engine")
+    poly_exe.chmod(0o755)
+    (poly_exe.parent / "BUILD.json").write_text('{"backend": "cpu"}', encoding="utf-8")
+    (root / "data").mkdir()
+
+    inst_path = tmp_path / "installation.json"
+    inst_path.write_bytes(json_bytes(build_installation("polystrata", py_exe, working_directory=root)))
+
+    gguf_128k = _write_gguf(
+        tmp_path / "models" / "qwen35-128k.gguf", context_length=131072, arch="qwen35moe"
+    )
+    gguf_8k = _write_gguf(
+        tmp_path / "models" / "qwen35-8k.gguf", context_length=8192, arch="qwen35moe"
+    )
+
+    def write_pack(name: str, gguf: Path, max_ctx: int | None) -> Path:
+        args = ["--model", str(gguf)]
+        if max_ctx is not None:
+            args.extend(["--max-context", str(max_ctx)])
+        pack = tmp_path / "packs" / name
+        pack.parent.mkdir(parents=True, exist_ok=True)
+        pack.write_text(
+            json.dumps({"exe": str(poly_exe), "args": args, "cwd": str(root), "model_name": name}),
+            encoding="utf-8",
+        )
+        return pack
+
+    pack_no_ctx = write_pack("strata-default.json", gguf_128k, None)
+    pack_8k_big = write_pack("strata-8k-big.json", gguf_128k, 8192)
+    pack_16k_big = write_pack("strata-16k-big.json", gguf_128k, 16384)
+    pack_8k_small = write_pack("strata-8k-small.json", gguf_8k, 8192)
+
+    results = tmp_path / "results"
+    results.mkdir()
+    (tmp_path / "cands").mkdir()
+
+    def make(pack: Path, bundle: str, mode: str | None, out_name: str):
+        req = SimpleNamespace(
+            installation=inst_path,
+            runtime_receipt=None,
+            engine_path=None,
+            model_path=pack,
+            bundle_path=Path(bundle),
+            bundle_paths=[Path(bundle)],
+            out=tmp_path / "cands" / out_name,
+            out_paths=[tmp_path / "cands" / out_name],
+            output_root=results,
+            context_size=None,
+            served_model=None,
+            port=48890,
+            server_pid=None,
+            model_repo=None,
+            model_revision=None,
+            max_tokens=None,
+            timeout_seconds=None,
+            prompt_cache=None,
+            reasoning_mode=mode,
+            backend=None,
+        )
+        res = local_candidate.create(req)
+        assert res["candidate"], res
+        out_dir = tmp_path / "cands" / out_name
+        cfg = load_config(out_dir / "candidate.toml").config.to_dict()
+        derived_file = out_dir / "strata-candidate.json"
+        derived = (
+            json.loads(derived_file.read_text(encoding="utf-8")) if derived_file.is_file() else None
+        )
+        return cfg, derived
+
+    cfg_core, _ = make(pack_no_ctx, "zh-core", "off", "core-off")
+    assert cfg_core["conditions"]["context_size"] == 4096
+
+    cfg_pel_off, derived_pel_off = make(pack_no_ctx, "zh-svg-pelican", "off", "pel-off-default")
+    assert cfg_pel_off["conditions"]["context_size"] == 8192
+    assert cfg_pel_off["generation"]["max_tokens"] == 7936
+    assert derived_pel_off is not None
+    assert derived_pel_off["args"][derived_pel_off["args"].index("--max-context") + 1] == "8192"
+
+    cfg_pel_16k, _ = make(pack_16k_big, "zh-svg-pelican", "off", "pel-off-16k")
+    assert cfg_pel_16k["conditions"]["context_size"] == 16384
+    assert cfg_pel_16k["generation"]["max_tokens"] == 8192
+
+    cfg_pel_on, derived_pel_on = make(pack_8k_big, "zh-svg-pelican", "on", "pel-on-big")
+    assert cfg_pel_on["conditions"]["context_size"] == 32768
+    assert cfg_pel_on["generation"]["max_tokens"] == 32512
+    assert derived_pel_on is not None
+    assert derived_pel_on["args"][derived_pel_on["args"].index("--max-context") + 1] == "32768"
+
+    cfg_pel_small, _ = make(pack_8k_small, "zh-svg-pelican", "on", "pel-on-small")
+    assert cfg_pel_small["conditions"]["context_size"] == 8192
+    assert cfg_pel_small["generation"]["max_tokens"] == 7936
+
+
+def test_community_preflight_entry_raises_context_for_thinking_pelican(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Public config create --preflight entry raises llama-server -c and max_tokens for pelican."""
+    from inferyard.application.community import execute as execute_community
+    from inferyard.config import community_candidates as cc
+
+    eng_dir = tmp_path / "engines"
+    eng_dir.mkdir()
+    engine = eng_dir / "llama-server"
+    engine.write_text("#!/bin/sh\necho 'version: 10743 (adfffbe41)'\n", encoding="utf-8")
+    engine.chmod(0o755)
+    (eng_dir / "libggml-metal.dylib").write_bytes(b"metal")
+    (eng_dir / "libggml.dylib").write_bytes(b"core")
+
+    model_128k = _write_gguf(tmp_path / "models" / "Qwen4-128K.gguf", context_length=131072)
+    model_8k = _write_gguf(tmp_path / "models" / "Small-8K.gguf", context_length=8192)
+    results = tmp_path / "results"
+    results.mkdir()
+    (tmp_path / "out").mkdir()
+    preflight = tmp_path / "device-preflight.json"
+    preflight.write_text("{}", encoding="utf-8")
+
+    monkeypatch.setattr(cc, "require_platform", lambda *args: ("Darwin", "arm64"))
+    monkeypatch.setattr(
+        cc, "query_version", lambda *args: {"stdout": "version: 10743 (adfffbe41)\n", "stderr": ""}
+    )
+    monkeypatch.setattr(
+        "inferyard.platforms.identity.environment_snapshot",
+        lambda: {"ac_online": True, "profile": "unknown", "platform": "Darwin"},
+    )
+
+    def run_preflight(model: Path, out_name: str, mode: str) -> dict:
+        selected = {
+            "model_path": str(model),
+            "model_name": model.name,
+            "mode": "metal",
+            "gpu_index": None,
+            "gpu_name": "Apple M5",
+            "estimated_gpu_memory_bytes": None,
+            "min_available_memory_bytes": 1024**3,
+            "min_disk_bytes": 5 * 1024**3,
+            "context_size": 8192,
+            "threads": 4,
+            "reason": "unified_memory_fit_estimate",
+        }
+        monkeypatch.setattr(cc, "selected_preflight", lambda *args: dict(selected))
+        monkeypatch.setattr(cc, "fresh_macos", lambda sel, res: dict(sel))
+        out_dir = tmp_path / "out" / out_name
+        code, res = execute_community(
+            CommandRequest(
+                "config create",
+                preflight=preflight,
+                engine_path=engine,
+                bundle_path=Path("zh-svg-pelican"),
+                output_root=results,
+                out=out_dir,
+                port=48891,
+                reasoning_mode=mode,
+            )
+        )
+        assert code == 0, res
+        return load_config(out_dir / "candidate.toml").config.to_dict()
+
+    cfg_big = run_preflight(model_128k, "big-on", "on")
+    assert cfg_big["conditions"]["context_size"] == 32768
+    assert cfg_big["generation"]["max_tokens"] == 32512
+    argv = cfg_big["engine"]["startup_args"]
+    assert argv[argv.index("-c") + 1] == "32768"
+
+    cfg_small = run_preflight(model_8k, "small-on", "on")
+    assert cfg_small["conditions"]["context_size"] == 8192
+    assert cfg_small["generation"]["max_tokens"] == 7936
+    argv_small = cfg_small["engine"]["startup_args"]
+    assert argv_small[argv_small.index("-c") + 1] == "8192"

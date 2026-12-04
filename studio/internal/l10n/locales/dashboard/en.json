@@ -63,7 +63,7 @@
   "dashboard.exec.polystrata_cuda": "PolyStrata (CUDA Acceleration)",
   "dashboard.exec.polystrata_hip": "PolyStrata (HIP (ROCm) Acceleration)",
   "dashboard.exec.polystrata_metal": "PolyStrata (Metal Acceleration)",
-  "dashboard.exec.summary_lmstudio": "Runtime: {backend} · Context {context} · Thinking: {thinking} · External service endpoint",
+  "dashboard.exec.summary_lmstudio": "Runtime: {backend} · Thinking: {thinking} · External service endpoint",
   "dashboard.exec.summary_local": "Runtime: {backend} · Context {context} · Thinking: {thinking}",
   "dashboard.exec.summary_polystrata": "Runtime: {backend}",
   "dashboard.exec.summary_polystrata_thinking": "Runtime: {backend} · Thinking: {thinking}",
