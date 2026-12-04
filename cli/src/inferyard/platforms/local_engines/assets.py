@@ -1,6 +1,7 @@
 """Lightweight local engine runtime, template, and binding verification without weight hashing."""
 
 import hashlib
+import json
 from pathlib import Path
 
 from inferyard.errors import PreflightError
@@ -12,6 +13,8 @@ type JsonScalar = str | int | float | bool | None
 type JsonTree = JsonScalar | list[JsonTree] | dict[str, JsonTree]
 type JsonObject = dict[str, JsonTree]
 
+_BOUND_JSON_CACHE: dict[tuple[int, int, int, int, str], str] = {}
+
 
 def _parse(raw: bytes) -> JsonObject:
     try:
@@ -20,8 +23,24 @@ def _parse(raw: bytes) -> JsonObject:
         raise PreflightError("local_engine_json_unreadable") from exc
 
 
+def seed_bound_json_cache(path: Path, expected_sha256: str, canonical_raw: bytes) -> None:
+    try:
+        identity = cached_hash_file(path, expected_sha256)
+        key = (identity.device, identity.inode, identity.size, identity.mtime_ns, identity.sha256)
+        _BOUND_JSON_CACHE.pop(key, None)
+        _BOUND_JSON_CACHE[key] = canonical_raw.decode("utf-8")
+        while len(_BOUND_JSON_CACHE) > 32:
+            _BOUND_JSON_CACHE.pop(next(iter(_BOUND_JSON_CACHE)))
+    except (OSError, UnicodeError, PreflightError):
+        pass
+
+
 def bound_json(path: str | Path, digest: str | None = None) -> tuple[JsonObject, FileIdentity]:
     identity = cached_hash_file(Path(path), digest)
+    key = (identity.device, identity.inode, identity.size, identity.mtime_ns, identity.sha256)
+    cached = _BOUND_JSON_CACHE.get(key)
+    if cached is not None:
+        return json.loads(cached), identity
     try:
         raw = Path(path).read_bytes()
     except OSError as exc:
@@ -31,6 +50,10 @@ def bound_json(path: str | Path, digest: str | None = None) -> tuple[JsonObject,
     value = _parse(raw)
     if raw != json_bytes(value):
         raise PreflightError("local_engine_frozen_json_not_canonical")
+    _BOUND_JSON_CACHE.pop(key, None)
+    _BOUND_JSON_CACHE[key] = raw.decode("utf-8")
+    while len(_BOUND_JSON_CACHE) > 32:
+        _BOUND_JSON_CACHE.pop(next(iter(_BOUND_JSON_CACHE)))
     return value, identity
 
 

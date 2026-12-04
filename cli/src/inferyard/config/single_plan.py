@@ -6,7 +6,7 @@ import uuid
 from inferyard import SCHEMA_VERSION
 from inferyard.contracts.scoring_version import SCORER_VERSION
 from inferyard.config.planning import compile_plan
-from inferyard.contracts.validation import validated_dict, json_bytes
+from inferyard.contracts.validation import Document, validated_dict, json_bytes
 
 
 def local_safety(safety):
@@ -15,8 +15,22 @@ def local_safety(safety):
 
 def compile_single_plan(config, bundle, *, experiment_id=None):
     """Freeze an in-memory single workload before any service request is sent."""
+    config_sha = (
+        config.sha256()
+        if type(config) is Document and config.kind == "config"
+        else None
+    )
+    bundle_sha = (
+        bundle.sha256()
+        if type(bundle) is Document and bundle.kind == "bundle"
+        else None
+    )
     config = validated_dict("config", config)
     bundle = validated_dict("bundle", bundle)
+    if config_sha is None:
+        config_sha = hashlib.sha256(json_bytes(config)).hexdigest()
+    if bundle_sha is None:
+        bundle_sha = hashlib.sha256(json_bytes(bundle)).hexdigest()
     count = len(bundle["cases"])
     timeout = config["execution"]["timeout_seconds"]
     auxiliary = 2 + config["execution"]["warmup_count"]
@@ -30,11 +44,11 @@ def compile_single_plan(config, bundle, *, experiment_id=None):
         "purpose": "performance" if bundle.get("task_protocol") == "performance" else "quality",
         "config": {
             "path": "config.frozen.json",
-            "sha256": hashlib.sha256(json_bytes(config)).hexdigest(),
+            "sha256": config_sha,
         },
         "bundle": {
             "path": "bundle.json",
-            "sha256": hashlib.sha256(json_bytes(bundle)).hexdigest(),
+            "sha256": bundle_sha,
         },
         "protocol": {"kind": "fixed", "case_ids": [c["case_id"] for c in bundle["cases"]]},
         "repeats": 1,

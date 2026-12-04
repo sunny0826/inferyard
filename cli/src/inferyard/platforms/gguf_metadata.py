@@ -18,10 +18,21 @@ FORMATS = {
     12: "d",
 }
 LIMIT = 64 * 1024**2
+_METADATA_CACHE: dict[tuple[int, int, int, int, tuple[str, ...]], dict] = {}
 
 
 def read_metadata(path, *, extra_keys=()):
     path = Path(path)
+    extra_tuple = tuple(extra_keys)
+    cache_key = None
+    try:
+        st = path.stat()
+        if stat_key := (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, extra_tuple):
+            if (cached := _METADATA_CACHE.get(stat_key)) is not None:
+                return dict(cached)
+            cache_key = stat_key
+    except OSError:
+        cache_key = None
     with path.open("rb") as stream:
         size = os.fstat(stream.fileno()).st_size
 
@@ -95,4 +106,9 @@ def read_metadata(path, *, extra_keys=()):
             result = value(kind, keep)
             if keep:
                 metadata[key] = result
+        if cache_key is not None:
+            _METADATA_CACHE.pop(cache_key, None)
+            _METADATA_CACHE[cache_key] = dict(metadata)
+            while len(_METADATA_CACHE) > 16:
+                _METADATA_CACHE.pop(next(iter(_METADATA_CACHE)))
         return metadata

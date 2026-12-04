@@ -8,7 +8,7 @@ from inferyard.contracts.local_environment import validate_installation_environm
 from inferyard.contracts.schemas_local_engines import INSTALLATION
 from inferyard.contracts.validation import strict_json_loads, validate_value
 from inferyard.errors import PreflightError
-from inferyard.platforms.identity import hash_file
+from inferyard.platforms.identity import cached_hash_file
 
 RUNTIME = "local-engine-runtime.v1"
 
@@ -105,7 +105,7 @@ def _freeze(value):
         if declaration["family"] == "polystrata":
             _verify_polystrata_layout(declaration)
         exe_resolved = Path(declaration["executable"]).resolve(strict=True)
-        identity = hash_file(exe_resolved)
+        identity = cached_hash_file(exe_resolved)
         roots = [
             {
                 "path": str(exe_resolved),

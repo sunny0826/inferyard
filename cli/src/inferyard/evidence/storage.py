@@ -148,7 +148,8 @@ class EvidenceStore:
 
     def snapshot(self, name: str, value) -> None:
         self._ensure_writable()
-        atomic_bytes(local_file(self.path, name), json_bytes(self.redactor.clean(value)))
+        cleaned = self.redactor.clean(value) if self.redactor.secrets else value
+        atomic_bytes(local_file(self.path, name), json_bytes(cleaned))
 
     def text_snapshot(self, name: str, value: str) -> None:
         self._ensure_writable()
@@ -167,7 +168,8 @@ class EvidenceStore:
     def _append(self, name: str, value, *, sync=False):
         self._ensure_writable()
         try:
-            content = json_bytes(self.redactor.clean(value))
+            cleaned = self.redactor.clean(value) if self.redactor.secrets else value
+            content = json_bytes(cleaned)
         except ValueError as exc:
             self._write_error = EvidenceError("evidence_append_failed")
             raise self._write_error from exc

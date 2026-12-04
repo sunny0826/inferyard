@@ -2,8 +2,10 @@
 
 import asyncio
 import codecs
+import ssl
 import time
 import uuid
+from functools import cache
 
 import httpx
 
@@ -20,6 +22,11 @@ from inferyard.contracts.redaction import Redactor
 from inferyard.platforms.identity import resolve_loopback_origin
 
 
+@cache
+def _shared_ssl_context() -> ssl.SSLContext:
+    return ssl.create_default_context()
+
+
 class LabAdapter(LabParameters, NativeObservation, LabTransport):
     halt_on_failed = True
     idle_source = "/lab/v1/lifecycle"
@@ -30,14 +37,19 @@ class LabAdapter(LabParameters, NativeObservation, LabTransport):
     def __init__(self, origin, *, secret=None, transport=None):
         self.origin, _, _ = resolve_loopback_origin(origin)
         self.redactor = Redactor([secret] if secret else [])
-        self.client = httpx.AsyncClient(
-            base_url=self.origin,
-            trust_env=False,
-            follow_redirects=False,
-            timeout=None,
-            transport=transport,
-            headers={"Authorization": "Bearer " + secret} if secret else {},
-        )
+        client_kwargs = {
+            "base_url": self.origin,
+            "trust_env": False,
+            "follow_redirects": False,
+            "timeout": None,
+            "transport": transport,
+            "headers": {"Authorization": "Bearer " + secret} if secret else {},
+        }
+        if transport is None:
+            client_kwargs["verify"] = (
+                False if self.origin.startswith("http://") else _shared_ssl_context()
+            )
+        self.client = httpx.AsyncClient(**client_kwargs)
         self.binding = self.tracker = self.last_state = None
         self.pending_request = None
         self.capture_arrivals = False

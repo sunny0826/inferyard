@@ -7,6 +7,7 @@ from pathlib import Path
 
 from inferyard.config.loader import (
     LoadedConfig,
+    bundle_document_for_sha,
     path_fields,
     read_document,
     validate_runtime_config,
@@ -122,10 +123,37 @@ def validate_workload_inputs(workload, config, bundle, *, experiment_profile=Non
         raise ContractError("experiment.workloads.purpose", "performance corpus has no quality")
 
 
-def read_frozen_plan(path):
+_FROZEN_PLAN_CACHE: dict[
+    tuple[str, int, int, int, int],
+    tuple[
+        tuple[tuple[Path, tuple[int, int, int, int]], ...],
+        Document,
+        dict[str, LoadedConfig],
+        dict[str, bytes],
+    ],
+] = {}
+
+
+def _file_stamp(target: Path) -> tuple[int, int, int, int] | None:
+    try:
+        st = target.stat()
+        return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
+    except OSError:
+        return None
+
+
+def read_frozen_plan_with_artifacts(path) -> tuple[dict, dict[str, LoadedConfig], dict[str, bytes]]:
     """Verify all frozen inputs without accessing the original source directory."""
-    root = path.parent.resolve()
-    plan = strict_json_loads(read_document(path).decode())
+    plan_file = Path(path).resolve()
+    plan_st = _file_stamp(plan_file)
+    cache_key = (str(plan_file), *plan_st) if plan_st is not None else None
+    if cache_key is not None and (cached := _FROZEN_PLAN_CACHE.get(cache_key)) is not None:
+        stamps, plan_doc, cached_loaded, cached_artifacts = cached
+        if all(_file_stamp(p) == expected for p, expected in stamps):
+            return plan_doc.to_dict(), dict(cached_loaded), dict(cached_artifacts)
+
+    root = plan_file.parent
+    plan = strict_json_loads(read_document(plan_file).decode())
     if type(plan) is not dict or type(plan.get("schema_version")) is not int:
         raise EvidenceError("invalid_artifact_version")
     if "plan_sha256" in plan:
@@ -156,22 +184,31 @@ def read_frozen_plan(path):
         raise EvidenceError("plan_trials_differ_from_frozen_expansion")
     workloads = {w["workload_id"]: w for w in plan["experiment"]["workloads"]}
     loaded = {}
+    artifacts: dict[str, bytes] = {}
+    tracked_files: dict[Path, None] = {}
     position_families = {}
     bundle_documents: dict[str, Document] = {}
     from inferyard.contracts.position_cases import register_position_families
 
     for binding in plan["runtime_bindings"]:
         workload = workloads[binding["workload_id"]]
-        _, raw = source_bytes(root, workload["config"])
-        _, bundle_raw = source_bytes(root, workload["bundle"])
+        cfg_file, raw = source_bytes(root, workload["config"])
+        bnd_file, bundle_raw = source_bytes(root, workload["bundle"])
+        artifacts[workload["config"]["path"]] = raw
+        artifacts[workload["bundle"]["path"]] = bundle_raw
+        tracked_files[cfg_file.resolve()] = None
+        tracked_files[bnd_file.resolve()] = None
         bundle_sha = workload["bundle"]["sha256"]
-        document = bundle_documents.get(bundle_sha)
+        document = bundle_documents.get(bundle_sha) or bundle_document_for_sha(bundle_sha)
         if document is None:
             bundle = strict_json_loads(bundle_raw.decode())
             require_core(bundle, "bundle")
-            document = bundle_documents[bundle_sha] = Document.parse("bundle", bundle)
+            document = Document.parse("bundle", bundle)
+        bundle_documents[bundle_sha] = document
         bundle = document.to_dict()
-        _, snapshot_raw = source_bytes(root, binding["config"])
+        snap_file, snapshot_raw = source_bytes(root, binding["config"])
+        artifacts[binding["config"]["path"]] = snapshot_raw
+        tracked_files[snap_file.resolve()] = None
         snapshot = strict_json_loads(snapshot_raw.decode())
         expected = normalized_config(
             raw, workload["config"]["path"], binding["source_directory"], workload["bundle"]["path"]
@@ -202,4 +239,30 @@ def read_frozen_plan(path):
             if workload["config"]["path"].endswith(".toml")
             else "application/json",
         )
+
+    if cache_key is not None and _file_stamp(plan_file) == plan_st:
+        stamps = []
+        all_ok = True
+        for tf in tracked_files:
+            ts = _file_stamp(tf)
+            if ts is None:
+                all_ok = False
+                break
+            stamps.append((tf, ts))
+        if all_ok:
+            plan_doc = Document.parse("plan", plan)
+            _FROZEN_PLAN_CACHE.pop(cache_key, None)
+            _FROZEN_PLAN_CACHE[cache_key] = (
+                tuple(stamps),
+                plan_doc,
+                dict(loaded),
+                dict(artifacts),
+            )
+            while len(_FROZEN_PLAN_CACHE) > 16:
+                _FROZEN_PLAN_CACHE.pop(next(iter(_FROZEN_PLAN_CACHE)))
+    return plan, loaded, artifacts
+
+
+def read_frozen_plan(path):
+    plan, loaded, _ = read_frozen_plan_with_artifacts(path)
     return plan, loaded

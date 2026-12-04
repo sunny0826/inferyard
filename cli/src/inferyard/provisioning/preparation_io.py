@@ -79,10 +79,10 @@ def stat_record(path):
 
 
 def asset_identity(path):
-    from inferyard.platforms.identity import hash_file
+    from inferyard.platforms.identity import cached_hash_file
 
     try:
-        return hash_file(Path(path))
+        return cached_hash_file(Path(path))
     except PreflightError as exc:
         if isinstance(exc.__cause__, OSError):
             raise exc.__cause__ from None

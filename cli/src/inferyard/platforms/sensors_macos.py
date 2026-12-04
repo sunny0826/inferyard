@@ -7,8 +7,10 @@ import math
 import os
 import stat
 import struct
+import threading
 import time
 import uuid
+from contextlib import contextmanager
 from copy import deepcopy
 from pathlib import Path
 
@@ -16,8 +18,122 @@ from inferyard.platforms.macos_native import boot_id, cached_sysctl_int
 from inferyard.platforms.platform_io import open_nofollow
 from inferyard.platforms.smc_macos import SMC, SMCError
 
+_COALESCE_NS = 2_000_000_000
+_REFRESHER_LEASE_NS = 30_000_000_000
+_REFRESHER_INTERVAL_S = 0.6
+
 _INVENTORY_CACHE: dict[tuple[int, int], tuple[list[dict], list[dict]]] = {}
 _RECENT_READINGS: dict[tuple[int, tuple[str, ...]], tuple[int, list[float]]] = {}
+_REFRESH_LOCK = threading.Lock()
+_REFRESH_WAKE = threading.Event()
+_REFRESH_ACTIVE = False
+_REFRESH_TARGET: tuple[int, tuple[dict, ...]] | None = None
+_LAST_DEMAND_NS = 0
+_FOREGROUND_BUSY = 0
+
+
+@contextmanager
+def foreground_busy():
+    global _FOREGROUND_BUSY
+    with _REFRESH_LOCK:
+        _FOREGROUND_BUSY += 1
+    try:
+        yield
+    finally:
+        with _REFRESH_LOCK:
+            _FOREGROUND_BUSY = max(0, _FOREGROUND_BUSY - 1)
+
+
+def notify_idle_after_request() -> None:
+    with _REFRESH_LOCK:
+        if _FOREGROUND_BUSY > 0 or _REFRESH_TARGET is None or not _REFRESH_ACTIVE:
+            return
+        entry_id, sources = _REFRESH_TARGET
+    key_tuple = tuple(s["identity"]["key"] for s in sources)
+    recent = _RECENT_READINGS.get((entry_id, key_tuple))
+    if recent is None or time.monotonic_ns() - recent[0] >= 250_000_000:
+        _REFRESH_WAKE.set()
+
+
+def _read_batch_values(client: SMC, sources: tuple[dict, ...]) -> tuple[int, list[float]] | None:
+    from inferyard.platforms.smc_macos import KeyData, KeyInfo
+
+    if client.identity() != client.entry_id:
+        return None
+    values: list[float] = []
+    for source in sources:
+        ident = source["identity"]
+        if client.entry_id != ident["registry_entry_id"]:
+            return None
+        key = ident["key"]
+        info = client._info_cache.get(key) or client._info_unchecked(key)
+        if not 0 < info["size"] <= 32 or {"registry_entry_id": client.entry_id, "key": key, **info} != ident:
+            return None
+        req = KeyData(key=client._key(key), command=5)
+        req.info = KeyInfo(info["size"], client._key(info["type"]), info["attributes"])
+        raw = bytes(client._rpc_unchecked(req).data[: info["size"]])
+        val = struct.unpack("<f", raw)[0]
+        if not math.isfinite(val) or not -273.15 <= val <= 200:
+            return None
+        values.append(val)
+    finished_ns = time.monotonic_ns()
+    if client.identity() != client.entry_id:
+        return None
+    return finished_ns, values
+
+
+def _smc_refresh_worker() -> None:
+    global _REFRESH_ACTIVE
+    bg_client: SMC | None = None
+    try:
+        from inferyard.platforms.engine_fit_macos_listener import warm_listener_scan
+        from inferyard.platforms.power_macos import refresh_native
+
+        while True:
+            _REFRESH_WAKE.wait(timeout=_REFRESHER_INTERVAL_S)
+            _REFRESH_WAKE.clear()
+            with _REFRESH_LOCK:
+                if time.monotonic_ns() - _LAST_DEMAND_NS > _REFRESHER_LEASE_NS or _REFRESH_TARGET is None:
+                    _REFRESH_ACTIVE = False
+                    return
+                if _FOREGROUND_BUSY > 0:
+                    continue
+                entry_id, sources = _REFRESH_TARGET
+            try:
+                if bg_client is None or bg_client.entry_id != entry_id:
+                    bg_client = SMC()
+                if bg_client.entry_id == entry_id:
+                    res = _read_batch_values(bg_client, sources)
+                    if res is not None:
+                        key_tuple = tuple(s["identity"]["key"] for s in sources)
+                        _RECENT_READINGS[(entry_id, key_tuple)] = res
+                refresh_native()
+                warm_listener_scan()
+            except Exception:
+                bg_client = None
+    finally:
+        with _REFRESH_LOCK:
+            _REFRESH_ACTIVE = False
+
+
+def _touch_refresher(entry_id: int, sources: list[dict]) -> None:
+    global _LAST_DEMAND_NS, _REFRESH_ACTIVE, _REFRESH_TARGET
+    if not sources:
+        return
+    now_ns = time.monotonic_ns()
+    with _REFRESH_LOCK:
+        _LAST_DEMAND_NS = now_ns
+        _REFRESH_TARGET = (entry_id, tuple(sources))
+        if not _REFRESH_ACTIVE:
+            _REFRESH_ACTIVE = True
+            threading.Thread(target=_smc_refresh_worker, name="inferyard-smc-refresh", daemon=True).start()
+
+
+def warm_sensors() -> None:
+    s = MacSensors()
+    if s.sources:
+        s.collect("warmup", None)
+        _touch_refresher(s.client.entry_id, s.sources)
 
 
 def _smc_cache_path() -> Path | None:
@@ -249,9 +365,10 @@ class MacSensors:
             else None
         )
         if coalesce_key is not None:
+            _touch_refresher(self.client.entry_id, self.sources)
             recent = _RECENT_READINGS.get(coalesce_key)
             now_ns = self.clock()
-            if recent is not None and 0 <= now_ns - recent[0] <= 150_000_000:
+            if recent is not None and 0 <= now_ns - recent[0] <= _COALESCE_NS:
                 return [
                     {
                         "collector": "macos-smc.v1",

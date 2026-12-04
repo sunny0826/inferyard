@@ -74,9 +74,21 @@ def read_native():
     is_default = id(ctypes.CDLL) == _DEFAULT_CDLL_ID
     if is_default and _RECENT_POWER is not None:
         now = time.monotonic_ns()
-        if 0 <= now - _RECENT_POWER[0] <= 150_000_000:
+        if 0 <= now - _RECENT_POWER[0] <= 1_000_000_000:
             ac, pol = _RECENT_POWER[1]
             return ac, (dict(pol) if isinstance(pol, dict) else pol)
+    return refresh_native(is_default=is_default)
+
+
+def refresh_native(*, is_default: bool | None = None):
+    import ctypes
+    import time
+
+    global _DEFAULT_CDLL_ID, _RECENT_POWER
+    if is_default is None:
+        if _DEFAULT_CDLL_ID is None:
+            _DEFAULT_CDLL_ID = id(ctypes.CDLL)
+        is_default = id(ctypes.CDLL) == _DEFAULT_CDLL_ID
     try:
         res = _read_iokit()
     except AttributeError, OSError, ValueError:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import re
@@ -108,7 +109,7 @@ def _compile_union(spec, alternatives, nodes):
     )
     kind_dispatch = _compile_kind_dispatch(alternatives, branches)
     discriminators = []
-    for discriminator in ("event_type", "category"):
+    for discriminator in ("event_type", "category", "metric_name"):
         enums = tuple(
             branch.get("properties", {}).get(discriminator, {}).get("enum", [])
             for branch in alternatives
@@ -361,7 +362,7 @@ def _rate_invariants(rate: dict, path: str) -> None:
 
 
 def validate_document(kind: str, data: Any) -> None:
-    from inferyard.contracts.validation_cache import validation_key
+    from inferyard.contracts.validation_cache import record_validated, validation_key
 
     cache, key = validation_key(kind, data)
     if cache is not None and key in cache:
@@ -395,8 +396,7 @@ def validate_document(kind: str, data: Any) -> None:
     from inferyard.contracts.contracts_experiment import validate_semantics
 
     validate_semantics(kind, data)
-    if cache is not None:
-        cache.add(key)
+    record_validated(cache, key)
 
 
 def strict_json_loads(text: str) -> Any:
@@ -458,6 +458,12 @@ class Document:
 
     def to_dict(self) -> dict:
         return json.loads(self._json)
+
+    def to_bytes(self) -> bytes:
+        return (self._json + "\n").encode("utf-8")
+
+    def sha256(self) -> str:
+        return hashlib.sha256(self.to_bytes()).hexdigest()
 
 
 def validated_dict(kind: str, data: Any) -> dict:

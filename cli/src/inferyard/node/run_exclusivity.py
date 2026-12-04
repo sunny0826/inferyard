@@ -100,18 +100,38 @@ def probe(server_pid: int, port: int) -> str:
     if _tunnel_active.get(port, 0) > 0:
         return EXTERNAL
     try:
-        own = _own_client_ports(port)
         served = []
         for proc in _tree(server_pid):
             try:
                 served.extend(proc.net_connections(kind="tcp"))
             except psutil.NoSuchProcess:
                 continue
-        # A benchmark connection opened after the first listing still shows up in the second.
+        established = [
+            c
+            for c in served
+            if c.status == psutil.CONN_ESTABLISHED and c.raddr and c.laddr.port == port
+        ]
+        if not established:
+            return EXCLUSIVE
+        own = _own_client_ports(port)
+        non_own = [
+            (c.raddr.ip, c.raddr.port)
+            for c in established
+            if not _is_loopback(c.raddr.ip) or c.raddr.port not in own
+        ]
+        if not non_own:
+            return EXCLUSIVE
+        # Re-check server_pid once so an own benchmark socket that closed between served & own is ignored.
+        still_served = []
+        for proc in _tree(server_pid):
+            try:
+                still_served.extend(proc.net_connections(kind="tcp"))
+            except psutil.NoSuchProcess:
+                continue
         own |= _own_client_ports(port)
     except (psutil.Error, OSError):
         return UNKNOWN
-    for c in served:
+    for c in still_served:
         if c.status != psutil.CONN_ESTABLISHED or not c.raddr or c.laddr.port != port:
             continue
         if not _is_loopback(c.raddr.ip) or c.raddr.port not in own:

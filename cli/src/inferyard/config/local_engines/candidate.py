@@ -4,7 +4,7 @@ from copy import deepcopy
 from pathlib import Path
 
 from inferyard.bundles.registry import effective_execution_hints
-from inferyard.config.loader import verify_rendered_config
+from inferyard.config.loader import cache_bundle_document, verify_rendered_config
 from inferyard.config.toml_writer import render
 from inferyard.contracts.engine_profiles import REASONING_MODES
 from inferyard.contracts.schemas_config import CONFIG_DEFAULTS
@@ -235,7 +235,7 @@ def create(request):
     prepared_candidates: list[dict] = []
     first_details: dict | None = None
 
-    for bundle_resolved, bundle, out, bundle_raw in targets:
+    for bundle_resolved, bundle, out, bundle_raw, bundle_wrapper in targets:
         polystrata_config_path = None
         polystrata_config_sha256 = None
         derived_polystrata_config = None
@@ -435,7 +435,8 @@ def create(request):
         )
         output = NewDirectory(out, dir_inputs)
         if bundle_raw is not None:
-            output.write(bundle_resolved.name, bundle_raw)
+            written_bundle = output.write(bundle_resolved.name, bundle_raw)
+            cache_bundle_document(written_bundle, str(bundle["version"]), bundle_wrapper)
         output.write("installation.json", runtime_bytes)
         output.write("chat-template.jinja", raw_template)
         if derived_polystrata_config is not None:

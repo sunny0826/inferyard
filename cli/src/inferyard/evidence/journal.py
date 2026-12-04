@@ -75,6 +75,8 @@ class TrialJournal(RunRecords, EvidenceStore):
         scoring_context,
         source_identity=None,
         configuration_source=None,
+        pre_encoded_config: bytes | None = None,
+        pre_encoded_bundle: bytes | None = None,
     ):
         source_identity = source_identity or tool_source_hash()
         trial, workload = trial_inputs(
@@ -117,7 +119,7 @@ class TrialJournal(RunRecords, EvidenceStore):
                 or previous["repeat_index"] + 1 != trial["repeat_index"]
             ):
                 raise EvidenceError("repeat_parent_mismatch")
-        if redactor and (redactor.clean(config) != config or redactor.clean(bundle) != bundle):
+        if redactor and (redactor.contains_secret(config) or redactor.contains_secret(bundle)):
             raise EvidenceError("sensitive_frozen_input")
         self.scoring_context = scoring_context
         self.experiment_id = plan["experiment"]["experiment_id"]
@@ -149,7 +151,8 @@ class TrialJournal(RunRecords, EvidenceStore):
             resumed_case_ids=list(resume_case_ids),
             diagnostic=diagnostic,
         )
-        config_bytes, bundle_bytes = json_bytes(config), json_bytes(bundle)
+        config_bytes = pre_encoded_config if pre_encoded_config is not None else json_bytes(config)
+        bundle_bytes = pre_encoded_bundle if pre_encoded_bundle is not None else json_bytes(bundle)
         selection = dict(
             schema_version=SCHEMA_VERSION,
             run_id=self.run_id,
@@ -174,6 +177,7 @@ class TrialJournal(RunRecords, EvidenceStore):
                 },
                 configuration_source,
                 self.redactor,
+                encoded_documents={"config": config_bytes, "bundle": bundle_bytes},
             )
             atomic_bytes(self.path / "inputs.json", json_bytes(inputs))
             self._open_logs(
@@ -201,7 +205,8 @@ class TrialJournal(RunRecords, EvidenceStore):
         )
 
     def _publish_observation(self, row):
-        self._append_encoded("observations.jsonl", json_bytes(row), sync=True)
+        self._append_encoded("observations.jsonl", json_bytes(row), sync=False)
+        self._logs["observations.jsonl"].flush()
 
     def _publish_prepared(self, row):
         self._append_encoded("request-bodies.jsonl", json_bytes(row), sync=True)

@@ -137,7 +137,9 @@ def resolve_engine_source(request) -> tuple[dict, dict, str | None, Path]:
 
 def extract_bundle_targets(
     request, engine_locator: Path, model_path: Path, results: Path
-) -> list[tuple[Path, dict, Path, bytes | None]]:
+) -> list[tuple[Path, dict, Path, bytes | None, object]]:
+    from inferyard.config.loader import load_local_bundle_cached
+
     raw_bundles = getattr(request, "bundle_paths", None)
     raw_outs = getattr(request, "out_paths", None)
     bundles = list(raw_bundles) if raw_bundles else ([request.bundle_path] if request.bundle_path else [])
@@ -147,34 +149,36 @@ def extract_bundle_targets(
 
     resolved_outs: set[Path] = set()
     seen_bundles: set[str] = set()
-    targets: list[tuple[Path, dict, Path, bytes | None]] = []
+    targets: list[tuple[Path, dict, Path, bytes | None, object]] = []
     for bundle_path, raw_out in zip(bundles, outs, strict=True):
         if bundle_path is None or raw_out is None:
             raise PreparationError("invalid_input")
         is_registered = not bundle_path.is_absolute() and not bundle_path.exists()
         bundle_raw: bytes | None = None
         if is_registered:
-            from inferyard.bundles.registry import resolve_bundle_spec
+            from inferyard.bundles.registry import resolve_bundle_spec_document
 
-            reg_name, bundle_raw, bundle_doc = resolve_bundle_spec(str(bundle_path))
+            reg_name, bundle_raw, bundle_wrapper, bundle_doc = resolve_bundle_spec_document(
+                str(bundle_path)
+            )
             bundle_key = f"registered:{reg_name}"
             out = new_path(raw_out, (engine_locator, model_path))
             resolved_bundle = out / f"{bundle_doc['bundle_id']}.json"
+            require_review(bundle_wrapper)
         else:
             out = new_path(raw_out, (engine_locator, model_path, bundle_path))
             resolved_bundle = bundle_path.resolve()
             bundle_key = str(resolved_bundle)
-            bundle_doc = read_json(bundle_path)
+            bundle_wrapper, bundle_doc = load_local_bundle_cached(bundle_path)
         if out in resolved_outs:
             raise PreparationError("output_exists")
         if results.is_relative_to(out):
             raise PreparationError("invalid_input")
         if bundle_key in seen_bundles:
             raise PreparationError("invalid_input")
-        require_review(bundle_doc)
         resolved_outs.add(out)
         seen_bundles.add(bundle_key)
-        targets.append((resolved_bundle, bundle_doc, out, bundle_raw))
+        targets.append((resolved_bundle, bundle_doc, out, bundle_raw, bundle_wrapper))
     return targets
 
 

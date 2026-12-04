@@ -67,9 +67,9 @@ def run(
                 daemon_sock=getattr(args, "daemon_sock", None),
                 idle_timeout=float(getattr(args, "idle_timeout", 180.0)),
             )
-        from inferyard.contracts.validation_cache import command_validation
+        from inferyard.contracts.validation_cache import ensure_command_validation
 
-        with command_validation(enabled=command in ("run", "resume", "plan", "probe")):
+        with ensure_command_validation():
             request = request_factory(args)
             handler = (handlers or {}).get(request.command)
             if handler is None:

@@ -21,26 +21,56 @@ from pathlib import Path
 def _warmup_runtime() -> None:
     """Eagerly load heavy runtime modules, compiled schemas, and static OS hardware caches."""
     import asyncio  # noqa: F401
+    import httpcore  # noqa: F401
     import httpx  # noqa: F401
     import psutil  # noqa: F401
 
     from inferyard.adapters.local_engines import LocalEngineAdapter  # noqa: F401
     from inferyard.adapters.prism import PrismAdapter  # noqa: F401
+    from inferyard.analysis import ledger, run_projection, scoring  # noqa: F401
+    from inferyard.bundles.registry import catalog  # noqa: F401
+    from inferyard.config import (  # noqa: F401
+        community_candidates,
+        context_speed_plan,
+        loader,
+        planning,
+        service_binding,
+    )
+    from inferyard.config.local_engines import binding, candidate  # noqa: F401
     from inferyard.contracts.validation import _compiled_nodes
+    from inferyard.platforms.local_engines import service as local_service  # noqa: F401
     from inferyard.provenance import tool_source_hash
-    from inferyard.runtime import batch_runner, runner, trial_runner  # noqa: F401
+    from inferyard.reporting import studio_report  # noqa: F401
+    from inferyard.runtime import batch_runner, history_read, runner, trial_runner  # noqa: F401
 
     _compiled_nodes()
     tool_source_hash()
+    try:
+        catalog()
+    except Exception:
+        pass
     if sys.platform == "darwin":
         try:
             from inferyard.platforms.device_macos import apple_gpu_snapshot
-            from inferyard.platforms.sensors_macos import MacSensors
+            from inferyard.platforms.engine_fit_macos_listener import warm_listener_scan
+            from inferyard.platforms.power_macos import refresh_native
+            from inferyard.platforms.sensors_macos import warm_sensors
 
             apple_gpu_snapshot(unified_memory=True)
-            MacSensors()
+            warm_sensors()
+            refresh_native()
+            warm_listener_scan()
         except Exception:
             pass
+
+
+def _sync_environ(target: dict[str, str]) -> None:
+    current = os.environ
+    for key in [k for k in current if k not in target]:
+        del current[key]
+    for key, val in target.items():
+        if current.get(key) != val:
+            current[key] = val
 
 
 class _LiveStderrWriter(io.TextIOBase):
@@ -141,13 +171,19 @@ def _execute_one_request(
             exit_code = 130
         else:
             if isinstance(req_env, dict):
-                os.environ.clear()
-                os.environ.update({str(k): str(v) for k, v in req_env.items()})
+                _sync_environ({str(k): str(v) for k, v in req_env.items()})
             if isinstance(req_cwd, str) and req_cwd:
                 os.chdir(req_cwd)
             sys.stdout = stdout_buf
             sys.stderr = stderr_writer
-            with live_event_sink(event_cb, worker_mode=True):
+            from contextlib import nullcontext
+
+            busy_ctx = nullcontext()
+            if sys.platform == "darwin":
+                from inferyard.platforms.sensors_macos import foreground_busy
+
+                busy_ctx = foreground_busy()
+            with busy_ctx, live_event_sink(event_cb, worker_mode=True):
                 try:
                     exit_code = _inprocess_main(argv)
                 except SystemExit as exc:
@@ -172,15 +208,13 @@ def _execute_one_request(
         try:
             sys.stdout = real_stdout
             sys.stderr = real_stderr
-            os.environ.clear()
-            os.environ.update(saved_env)
+            _sync_environ(saved_env)
             os.chdir(saved_cwd)
         except KeyboardInterrupt:
             exit_code = 130
             sys.stdout = real_stdout
             sys.stderr = real_stderr
-            os.environ.clear()
-            os.environ.update(saved_env)
+            _sync_environ(saved_env)
             try:
                 os.chdir(saved_cwd)
             except OSError:
@@ -211,6 +245,10 @@ def _execute_one_request(
                 "stderr": stderr_writer.getvalue(),
             }
         )
+    if sys.platform == "darwin":
+        from inferyard.platforms.sensors_macos import notify_idle_after_request
+
+        notify_idle_after_request()
 
 
 def _serve_stdio() -> int:
@@ -339,47 +377,56 @@ def _serve_daemon_socket(sock_path: Path, idle_timeout: float) -> int:
 
                 send_conn_frame({"inferyard_worker": 1, "pid": os.getpid()})
 
-                def _conn_reader(
-                    _conn: socket.socket = conn,
-                    _box: queue.Queue[dict | None] = exec_box,
-                    _tracker: _CancelTracker = tracker,
-                ) -> None:
-                    buf = b""
-                    got_exec = False
-                    try:
-                        _conn.settimeout(None)
-                        while True:
-                            chunk = _conn.recv(65536)
-                            if not chunk:
-                                break
-                            buf += chunk
-                            while b"\n" in buf:
-                                line, buf = buf.split(b"\n", 1)
-                                text = line.strip().decode("utf-8", errors="replace")
-                                if not text:
-                                    continue
-                                msg = json.loads(text)
-                                if not isinstance(msg, dict):
-                                    continue
-                                if msg.get("op") == "exec" and not got_exec:
-                                    got_exec = True
-                                    _box.put(msg)
-                                elif msg.get("op") == "cancel":
-                                    _tracker.request_cancel(msg.get("id"))
-                    except (OSError, ValueError):
-                        pass
-                    finally:
-                        if not got_exec:
-                            _box.put(None)
-
-                threading.Thread(
-                    target=_conn_reader, name="inferyard-daemon-conn", daemon=True
-                ).start()
+                buf = b""
+                req: dict | None = None
                 try:
-                    req = exec_box.get(timeout=5.0)
-                except queue.Empty:
+                    while req is None:
+                        chunk = conn.recv(65536)
+                        if not chunk:
+                            break
+                        buf += chunk
+                        while b"\n" in buf:
+                            line, buf = buf.split(b"\n", 1)
+                            text = line.strip().decode("utf-8", errors="replace")
+                            if not text:
+                                continue
+                            msg = json.loads(text)
+                            if isinstance(msg, dict):
+                                if msg.get("op") == "exec" and req is None:
+                                    req = msg
+                                elif msg.get("op") == "cancel":
+                                    tracker.request_cancel(msg.get("id"))
+                except (OSError, ValueError):
                     req = None
+
                 if req is not None:
+                    def _cancel_reader(
+                        _conn: socket.socket = conn,
+                        _init_buf: bytes = buf,
+                        _tracker: _CancelTracker = tracker,
+                    ) -> None:
+                        rbuf = _init_buf
+                        try:
+                            _conn.settimeout(None)
+                            while True:
+                                while b"\n" in rbuf:
+                                    ln, rbuf = rbuf.split(b"\n", 1)
+                                    txt = ln.strip().decode("utf-8", errors="replace")
+                                    if not txt:
+                                        continue
+                                    m = json.loads(txt)
+                                    if isinstance(m, dict) and m.get("op") == "cancel":
+                                        _tracker.request_cancel(m.get("id"))
+                                chk = _conn.recv(4096)
+                                if not chk:
+                                    break
+                                rbuf += chk
+                        except (OSError, ValueError):
+                            pass
+
+                    threading.Thread(
+                        target=_cancel_reader, name="inferyard-daemon-cancel", daemon=True
+                    ).start()
                     _execute_one_request(req, send_conn_frame, tracker, real_stdout, real_stderr)
                 last_active = time.monotonic()
     finally:

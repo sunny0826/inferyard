@@ -134,9 +134,9 @@ def _inputs(root, reads, limits):
     return documents, limits, trial, workload
 
 
-def read_trial(root: Path, *, metadata=None):
+def read_trial(root: Path, *, metadata=None, _reads=None):
     root = root.resolve()
-    reads = TrialEvidence(root)
+    reads = TrialEvidence(root, _reads=_reads)
     preload_inputs(reads)
     events, event_tails = reads.jsonl("events.jsonl")
     samples, sample_tails = reads.jsonl("memory.jsonl")

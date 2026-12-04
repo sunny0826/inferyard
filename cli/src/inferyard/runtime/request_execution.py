@@ -118,6 +118,8 @@ class TrialRequests:
                         "model": body["model"],
                         "messages_sha256": messages_sha256(
                             self.store.redactor.clean(body["messages"])
+                            if self.store.redactor.secrets
+                            else body["messages"]
                         ),
                         "stream": stream,
                         "generation": self.config["generation"],
@@ -214,7 +216,7 @@ class TrialRequests:
         self.sampler.set_phase("scoring", key)
         score = None
         if case is not None and terminal["execution_state"] == "completed":
-            if self.adapter.last_state.redacted or self.store.redactor.clean(case) != case:
+            if self.adapter.last_state.redacted or self.store.redactor.contains_secret(case):
                 score = self.scoring.missing(case["category"], "redacted_scoring_input")
             else:
                 try:

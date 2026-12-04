@@ -130,14 +130,32 @@ def _is_batch(request):
 
 
 async def execute_async(request, dependencies=None):
-    if _is_batch(request):
-        from inferyard.runtime.batch_runner import execute_async as run
+    import sys as _sys
+    from contextlib import nullcontext
 
-        return _batch_result(request, await run(request, dependencies))
-    from inferyard.runtime.runner import execute_async as run
+    from inferyard.contracts.validation_cache import ensure_command_validation
 
-    code, outcome = await run(request, dependencies)
-    return code, _run_result(request, outcome)
+    busy_ctx = nullcontext()
+    notify_idle = None
+    if _sys.platform == "darwin":
+        from inferyard.platforms.sensors_macos import foreground_busy, notify_idle_after_request
+
+        busy_ctx = foreground_busy()
+        notify_idle = notify_idle_after_request
+
+    try:
+        with busy_ctx, ensure_command_validation():
+            if _is_batch(request):
+                from inferyard.runtime.batch_runner import execute_async as run
+
+                return _batch_result(request, await run(request, dependencies))
+            from inferyard.runtime.runner import execute_async as run
+
+            code, outcome = await run(request, dependencies)
+            return code, _run_result(request, outcome)
+    finally:
+        if notify_idle is not None:
+            notify_idle()
 
 
 def _prepare_length(request):

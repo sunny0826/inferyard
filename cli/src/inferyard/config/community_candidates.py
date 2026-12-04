@@ -4,7 +4,11 @@ from pathlib import Path
 
 from inferyard.config.bundle import require_review
 from inferyard.config.community_assets import libraries, model_template
-from inferyard.config.loader import verify_rendered_config
+from inferyard.config.loader import (
+    cache_bundle_document,
+    load_local_bundle_cached,
+    verify_rendered_config,
+)
 from inferyard.provisioning.preparation_io import (
     NewDirectory,
     PreparationError,
@@ -133,12 +137,13 @@ def create(request):
         raise PreparationError("invalid_input")
     bundle_file = request.bundle_path
     bundle_raw = None
+    bundle_wrapper = None
     if not bundle_file.is_absolute() and not bundle_file.exists():
-        from inferyard.bundles.registry import resolve_bundle_spec
+        from inferyard.bundles.registry import resolve_bundle_spec_document
 
-        _, bundle_raw, bundle = resolve_bundle_spec(str(bundle_file))
+        _, bundle_raw, bundle_wrapper, bundle = resolve_bundle_spec_document(str(bundle_file))
     else:
-        bundle = read_json(bundle_file)
+        bundle_wrapper = None
     inputs = (
         request.preflight,
         bundle_file if bundle_raw is None else None,
@@ -156,7 +161,10 @@ def create(request):
         selected = _direct_model_selection(request.model_path.resolve(strict=True), results, system)
     else:
         selected = selected_preflight(request.preflight, system)
-    require_review(bundle)
+    if bundle_wrapper is not None:
+        require_review(bundle_wrapper)
+    else:
+        bundle_wrapper, bundle = load_local_bundle_cached(bundle_file)
     if system == "Darwin":
         if not direct_mode:
             selected = fresh_macos(selected, results)
@@ -244,7 +252,7 @@ def create(request):
         apply_recipe(config, metadata, request.context_size)
         from inferyard.config.context_speed_plan import experiment_for
 
-        experiment_for(config, bundle)
+        experiment_for(config, bundle_wrapper or bundle)
     validate_document("config", config)
     try:
         content = render(config)
@@ -252,7 +260,9 @@ def create(request):
         raise PreparationError("serialization_mismatch", 4) from None
     output = NewDirectory(request.out, (*inputs, model.path))
     if bundle_raw is not None:
-        output.write(f"{bundle['bundle_id']}.json", bundle_raw)
+        written_bundle = output.write(f"{bundle['bundle_id']}.json", bundle_raw)
+        if bundle_wrapper is not None:
+            cache_bundle_document(written_bundle, str(bundle["version"]), bundle_wrapper)
     output.write("chat-template.jinja", template_raw)
     if hash_file(template_path).sha256 != sha256(template_raw):
         raise PreparationError("serialization_mismatch", 4)

@@ -9,13 +9,17 @@ from urllib.parse import urlsplit
 from inferyard import SCHEMA_VERSION
 from inferyard.contracts.comparison_types import JSONRecord
 from inferyard.config.loader import LoadedConfig, validate_runtime_config
-from inferyard.config.plan_inputs import read_frozen_plan, source_bytes
+from inferyard.config.plan_inputs import (
+    read_frozen_plan,
+    read_frozen_plan_with_artifacts,
+    source_bytes,
+)
 from inferyard.platforms.startup_arguments import replace_arguments
 from inferyard.contracts.engine_profiles import is_local
 from inferyard.contracts.validation import Document, json_bytes
 from inferyard.errors import ContractError, EvidenceError, PreflightError, UnsupportedFormat
 from inferyard.evidence.storage import atomic_bytes, read_json
-from inferyard.evidence.trial_evidence import TrialEvidence, verify_reference
+from inferyard.evidence.trial_evidence import cached_projection_evidence, verify_reference
 from inferyard.provenance import tool_source_hash
 from inferyard.platforms.identity import hash_file, process_start_ticks
 
@@ -64,18 +68,18 @@ def _create_batch(
 ) -> tuple[JSONRecord, dict[str, LoadedConfig]]:
     if source is None:
         raise EvidenceError("batch_source_plan_required")
-    plan, _ = read_frozen_plan(source)
+    plan, source_loaded, artifacts = read_frozen_plan_with_artifacts(source)
     if root.exists() and any(root.iterdir()):
         raise EvidenceError("new_batch_requires_empty_output_directory")
     root.mkdir(parents=True, exist_ok=True)
-    frozen = root / "frozen-plan"
+    frozen = (root / "frozen-plan").resolve()
     frozen.mkdir()
     references = [w[k] for w in plan["experiment"]["workloads"] for k in ("config", "bundle")]
     references += [b["config"] for b in plan["runtime_bindings"]]
-    artifacts = {}
     for ref in references:
-        _, raw = source_bytes(source.parent, ref)
-        artifacts[ref["path"]] = raw
+        if ref["path"] not in artifacts:
+            _, raw = source_bytes(source.parent, ref)
+            artifacts[ref["path"]] = raw
     for name, raw in artifacts.items():
         path = frozen / name
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -93,7 +97,22 @@ def _create_batch(
             )
         ),
     )
-    return read_frozen_plan(frozen / "plan.json")
+    workloads = {w["workload_id"]: w for w in plan["experiment"]["workloads"]}
+    rebound_loaded: dict[str, LoadedConfig] = {}
+    for binding in plan["runtime_bindings"]:
+        wid = binding["workload_id"]
+        workload = workloads[wid]
+        src_item = source_loaded[wid]
+        cfg = src_item.config.to_dict()
+        cfg["bundle"]["path"] = str(frozen / workload["bundle"]["path"])
+        rebound_loaded[wid] = LoadedConfig(
+            frozen / binding["config"]["path"],
+            Document.parse("config", cfg),
+            src_item.bundle,
+            source_data=src_item.source_data,
+            source_media_type=src_item.source_media_type,
+        )
+    return plan, rebound_loaded
 
 
 def open_batch(
@@ -174,7 +193,7 @@ def require_replaced_service(previous, config, *, serial_continuation=False):
 def remaining_budget(plan, runs):
     spent = 0
     for data in runs:
-        evidence = TrialEvidence(data["path"], projection=True)
+        evidence = cached_projection_evidence(data["path"])
         trial = next(t for t in plan["trials"] if t["trial_id"] == data["run"]["trial_id"])
         if evidence.manifest is None:
             spent += trial["total_budget_seconds"]

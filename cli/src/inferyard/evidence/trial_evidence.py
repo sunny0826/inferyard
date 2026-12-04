@@ -17,10 +17,10 @@ from inferyard.evidence.trial_reads import TrialReads
 
 
 class TrialEvidence:
-    def __init__(self, root, projection=False):
+    def __init__(self, root, projection=False, *, _reads=None):
         self.root = Path(root).resolve()
         self.projection = projection
-        self._reads = TrialReads(self.root)
+        self._reads = _reads if _reads is not None else TrialReads(self.root)
         self.manifest = self._reads.manifest
         if "manifest.json" in self._reads.errors:
             raise self._reads.errors["manifest.json"]
@@ -298,3 +298,51 @@ class TrialEvidence:
             for name in ("environment.jsonl", "schedule.jsonl", "external-cpu.jsonl"):
                 if name in manifest_files:
                     self.jsonl(name)
+
+
+_PROJECTION_CACHE: dict[tuple, TrialEvidence] = {}
+_PROJECTION_STAMP_FILES = (
+    "manifest.json",
+    "inputs.json",
+    "observations.jsonl",
+    "events.jsonl",
+)
+
+
+def _projection_stamps(root: Path) -> tuple | None:
+    stamps = []
+    try:
+        for name in _PROJECTION_STAMP_FILES:
+            target = root / name
+            if target.is_symlink():
+                return None
+            try:
+                st = target.stat()
+                stamps.append((name, st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns))
+            except FileNotFoundError:
+                stamps.append((name, None))
+    except OSError:
+        return None
+    return tuple(stamps)
+
+
+def cached_projection_evidence(root) -> TrialEvidence:
+    resolved = Path(root).resolve()
+    stamps = _projection_stamps(resolved)
+    cache_key = (str(resolved), stamps) if stamps is not None else None
+    if cache_key is not None and (cached := _PROJECTION_CACHE.get(cache_key)) is not None:
+        return cached
+    ev = TrialEvidence(resolved, projection=True)
+    if (
+        cache_key is not None
+        and ev.layout_version == 2
+        and isinstance(ev.manifest, dict)
+        and ev.manifest.get("sealed") is True
+        and not ev.errors
+        and _projection_stamps(resolved) == stamps
+    ):
+        _PROJECTION_CACHE.pop(cache_key, None)
+        _PROJECTION_CACHE[cache_key] = ev
+        while len(_PROJECTION_CACHE) > 32:
+            _PROJECTION_CACHE.pop(next(iter(_PROJECTION_CACHE)))
+    return ev

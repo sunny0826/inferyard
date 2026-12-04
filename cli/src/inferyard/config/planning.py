@@ -10,7 +10,12 @@ from pathlib import Path
 
 from inferyard import SCHEMA_VERSION
 from inferyard.contracts.position_cases import register_position_families
-from inferyard.config.loader import load_config, read_document, validate_runtime_config
+from inferyard.config.loader import (
+    bundle_document_for_sha,
+    load_config,
+    read_document,
+    validate_runtime_config,
+)
 from inferyard.config.plan_inputs import (
     runtime_snapshot,
     source_bytes,
@@ -132,6 +137,8 @@ def prepare_plan(source: Path, *, source_directory: Path | None = None):
             if path.suffix == ".toml" and kind == "config":
                 config = load_config(path)
                 loaded[kind] = config.config.to_dict()
+            elif kind == "bundle" and (cached_bdoc := bundle_document_for_sha(reference["sha256"])) is not None:
+                loaded[kind] = cached_bdoc.to_dict()
             else:
                 try:
                     loaded[kind] = strict_json_loads(content.decode())
@@ -151,7 +158,14 @@ def prepare_plan(source: Path, *, source_directory: Path | None = None):
         register_position_families(workload, bundle, position_families)
         config_path = source.parent / workload["config"]["path"]
         corpus_path = (config_path.parent / config["bundle"]["path"]).resolve()
-        if hashlib.sha256(read_document(corpus_path)).hexdigest() != workload["bundle"]["sha256"]:
+        from inferyard.errors import PreflightError
+        from inferyard.platforms.identity import cached_hash_file
+
+        try:
+            corpus_sha = cached_hash_file(corpus_path).sha256
+        except PreflightError:
+            corpus_sha = hashlib.sha256(read_document(corpus_path)).hexdigest()
+        if corpus_sha != workload["bundle"]["sha256"]:
             raise ContractError("experiment.workloads.bundle", "config and bundle content differ")
         origin = (
             source_directory.resolve()

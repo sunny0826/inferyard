@@ -13,7 +13,7 @@ from inferyard.evidence.lab import verify_lab
 from inferyard.evidence.request_snapshots import require_current_sources
 from inferyard.evidence.service_drain import service_drain
 from inferyard.evidence.storage import local_file
-from inferyard.evidence.trial_evidence import TrialEvidence
+from inferyard.evidence.trial_evidence import TrialEvidence, cached_projection_evidence
 from inferyard.analysis.trial_summary import trial_summary
 
 
@@ -98,7 +98,7 @@ def read_run_projection(root):
     from inferyard.analysis.ledger import _inputs, preload_inputs
 
     root = root.resolve()
-    reads = TrialEvidence(root, projection=True)
+    reads = cached_projection_evidence(root)
     preload_inputs(reads)
     limits = _manifest(root, reads)
     files = reads.manifest["files"] if reads.manifest is not None else {}
@@ -108,7 +108,7 @@ def read_run_projection(root):
         from inferyard.analysis.ledger import read_trial
 
         metadata = {}
-        data = read_trial(root, metadata=metadata)
+        data = read_trial(root, metadata=metadata, _reads=reads._reads)
         return {
             **data,
             "identity": metadata["identity"],

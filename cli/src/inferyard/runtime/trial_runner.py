@@ -110,7 +110,16 @@ async def run_trial(
         validate_workload_inputs(
             workload, config, bundle, experiment_profile=plan["experiment"].get("profile")
         )
-        store = getattr(deps, "journal", TrialJournal)(
+        journal_cls = getattr(deps, "journal", TrialJournal)
+        journal_extra = (
+            {
+                "pre_encoded_config": loaded.config.to_bytes(),
+                "pre_encoded_bundle": loaded.bundle.to_bytes(),
+            }
+            if journal_cls is TrialJournal
+            else {}
+        )
+        store = journal_cls(
             output_root,
             plan,
             trial_id,
@@ -123,6 +132,7 @@ async def run_trial(
             scoring_context=scoring_context or ScoringContext(),
             source_identity=source_identity,
             configuration_source=configuration_source,
+            **journal_extra,
         )
     lock, locked = host_lock or deps.lock(), False
     adapter = sampler = sampler_task = execution = None

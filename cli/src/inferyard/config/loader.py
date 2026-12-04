@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import tomllib
 from copy import deepcopy
 from dataclasses import dataclass
@@ -114,6 +115,7 @@ def validate_runtime_config(config: dict) -> None:
 
 
 _BUNDLE_DOC_CACHE: dict[tuple[int, int, int, int], tuple[str, Document]] = {}
+_BUNDLE_SHA_CACHE: dict[bytes, tuple[str, Document]] = {}
 _CONFIG_DOC_CACHE: dict[tuple[int, int, int, int], tuple[bytes, Document, str, str]] = {}
 
 
@@ -168,10 +170,28 @@ def verify_rendered_config(path: str | Path, content: str, expected: dict) -> bo
         normalized = _normalize_parsed_config(incoming, source)
     except (tomllib.TOMLDecodeError, UnicodeError, ContractError):
         return False
-    return normalized == expected
+    if normalized != expected:
+        return False
+    try:
+        st = source.stat()
+        st_key = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
+        config_doc = Document.parse("config", normalized)
+        _CONFIG_DOC_CACHE.pop(st_key, None)
+        _CONFIG_DOC_CACHE[st_key] = (
+            content.encode("utf-8"),
+            config_doc,
+            normalized["bundle"]["path"],
+            normalized["bundle"]["version"],
+        )
+        while len(_CONFIG_DOC_CACHE) > 16:
+            _CONFIG_DOC_CACHE.pop(next(iter(_CONFIG_DOC_CACHE)))
+    except (OSError, ContractError):
+        pass
+    return True
 
 
 def _load_bundle_document(bundle_path: Path) -> tuple[str, Document]:
+    from inferyard.bundles.registry import _RESOLVED_BUNDLE_CACHE
     from inferyard.evidence.formats import require_input
 
     st = bundle_path.stat()
@@ -180,23 +200,82 @@ def _load_bundle_document(bundle_path: Path) -> tuple[str, Document]:
     if cached is not None:
         return cached
     bundle_raw = read_document(bundle_path)
-    try:
-        bundle_data = strict_json_loads(bundle_raw.decode("utf-8"))
-    except UnicodeError as exc:
-        raise ContractError("bundle", "invalid UTF-8") from exc
-    require_input(bundle_data, "bundle")
-    doc = Document.parse("bundle", bundle_data)
-    version = str(bundle_data["version"])
+    digest = hashlib.sha256(bundle_raw).digest()
+    sha_cached = _BUNDLE_SHA_CACHE.get(digest)
+    if sha_cached is not None:
+        version, doc = sha_cached
+    elif (reg_doc := _RESOLVED_BUNDLE_CACHE.get(digest)) is not None:
+        version = str(reg_doc.to_dict()["version"])
+        doc = reg_doc
+        _BUNDLE_SHA_CACHE[digest] = (version, doc)
+    else:
+        try:
+            bundle_data = strict_json_loads(bundle_raw.decode("utf-8"))
+        except UnicodeError as exc:
+            raise ContractError("bundle", "invalid UTF-8") from exc
+        require_input(bundle_data, "bundle")
+        doc = Document.parse("bundle", bundle_data)
+        version = str(bundle_data["version"])
+        _BUNDLE_SHA_CACHE.pop(digest, None)
+        _BUNDLE_SHA_CACHE[digest] = (version, doc)
+        while len(_BUNDLE_SHA_CACHE) > 16:
+            _BUNDLE_SHA_CACHE.pop(next(iter(_BUNDLE_SHA_CACHE)))
     try:
         after = bundle_path.stat()
         if (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns) == cache_key:
             _BUNDLE_DOC_CACHE.pop(cache_key, None)
             _BUNDLE_DOC_CACHE[cache_key] = (version, doc)
-            while len(_BUNDLE_DOC_CACHE) > 8:
+            while len(_BUNDLE_DOC_CACHE) > 24:
                 _BUNDLE_DOC_CACHE.pop(next(iter(_BUNDLE_DOC_CACHE)))
     except OSError:
         pass
     return version, doc
+
+
+def cache_bundle_document(bundle_path: Path, version: str, doc: Document) -> None:
+    try:
+        st = bundle_path.stat()
+        cache_key = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
+        _BUNDLE_DOC_CACHE.pop(cache_key, None)
+        _BUNDLE_DOC_CACHE[cache_key] = (version, doc)
+        while len(_BUNDLE_DOC_CACHE) > 24:
+            _BUNDLE_DOC_CACHE.pop(next(iter(_BUNDLE_DOC_CACHE)))
+        canon_digest = hashlib.sha256(doc.to_bytes()).digest()
+        _BUNDLE_SHA_CACHE.pop(canon_digest, None)
+        _BUNDLE_SHA_CACHE[canon_digest] = (version, doc)
+        while len(_BUNDLE_SHA_CACHE) > 16:
+            _BUNDLE_SHA_CACHE.pop(next(iter(_BUNDLE_SHA_CACHE)))
+    except OSError:
+        pass
+
+
+def bundle_document_for_sha(sha_hex: str) -> Document | None:
+    from inferyard.bundles.registry import _RESOLVED_BUNDLE_CACHE
+
+    try:
+        digest = bytes.fromhex(sha_hex)
+    except ValueError:
+        return None
+    if (hit := _BUNDLE_SHA_CACHE.get(digest)) is not None:
+        return hit[1]
+    return _RESOLVED_BUNDLE_CACHE.get(digest)
+
+
+def load_local_bundle_cached(path: Path) -> tuple[Document, dict]:
+    from inferyard.config.bundle import require_review
+    from inferyard.provisioning.preparation_io import read_json as prep_read_json
+
+    st = path.stat()
+    cache_key = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
+    if (cached := _BUNDLE_DOC_CACHE.get(cache_key)) is not None:
+        doc = cached[1]
+        return doc, doc.to_dict()
+    bundle_dict = prep_read_json(path)
+    require_review(bundle_dict)
+    doc = Document.parse("bundle", bundle_dict)
+    version = str(bundle_dict["version"])
+    cache_bundle_document(path, version, doc)
+    return doc, bundle_dict
 
 
 def load_config(path: str | Path) -> LoadedConfig:
