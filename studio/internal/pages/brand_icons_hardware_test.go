@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+	"inferyard/studio/internal/core"
 )
 
 func TestResolveBrandOSIcon(t *testing.T) {
@@ -73,5 +74,43 @@ func TestResolveBrandBackendIcon(t *testing.T) {
 		if got != tc.want || mono != tc.monochrome {
 			t.Errorf("resolveBrandBackendIcon(%q) = (%v, %v), want (%v, %v)", tc.backend, got, mono, tc.want, tc.monochrome)
 		}
+	}
+}
+
+func TestDistinctNodeGPUHintSkipsDuplicateOSBrand(t *testing.T) {
+	macM4 := core.NodeSnapshot{
+		Record: core.NodeRecord{
+			NodeID:          core.LocalNodeID,
+			OS:              "darwin",
+			Platform:        "darwin/arm64",
+			HardwareSummary: "Apple M4 · 16GB RAM",
+		},
+	}
+	if got := distinctNodeGPUHint(macM4, macM4.Record.HardwareSummary); got != "" {
+		t.Fatalf("distinctNodeGPUHint on Apple Silicon macOS = %q, want empty", got)
+	}
+
+	linuxNvidia := core.NodeSnapshot{
+		Record: core.NodeRecord{
+			NodeID:          "node-omarchy",
+			OS:              "linux",
+			Platform:        "linux/amd64",
+			HardwareSummary: "NVIDIA GeForce MX550 2GB · 39GB RAM",
+		},
+	}
+	if got := distinctNodeGPUHint(linuxNvidia, linuxNvidia.Record.HardwareSummary); got == "" {
+		t.Fatal("distinctNodeGPUHint on Linux NVIDIA returned empty, want NVIDIA hint")
+	}
+
+	macAMD := core.NodeSnapshot{
+		Record: core.NodeRecord{
+			NodeID:          "node-intel-mac",
+			OS:              "darwin",
+			Platform:        "darwin/amd64",
+			HardwareSummary: "AMD Radeon Pro 5500M · 32GB RAM",
+		},
+	}
+	if got := distinctNodeGPUHint(macAMD, macAMD.Record.HardwareSummary); got == "" {
+		t.Fatal("distinctNodeGPUHint on Intel Mac with AMD GPU returned empty, want AMD hint")
 	}
 }
