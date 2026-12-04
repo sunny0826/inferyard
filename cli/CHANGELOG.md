@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.37
+
+- perf(cli/studio): accelerate benchmark task startup over 100x (#387)
+- feat(studio): add benchmark image export with 4 publication chart styles (#386)
+- docs(release): auto fast-forward clean main before releasing (#385)
+
 ## 0.0.36
 
 - feat(cli,studio): add llama.cpp b12973 and onboard Qwen4-35B-A3B catalog models (#383)
