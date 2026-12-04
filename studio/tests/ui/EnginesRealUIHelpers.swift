@@ -79,6 +79,48 @@ extension EnginesRealUITests {
         if family == "vllm" && displayName.lowercased().contains("+cpu") {
             return "CPU"
         }
+        if family == "llama-cpp" {
+            let home = ProcessInfo.processInfo.environment["INFERYARD_ENGINES_UI_HOME"] ?? ""
+            let enginesRoot = URL(fileURLWithPath: home)
+                .deletingLastPathComponent()
+                .appendingPathComponent("workspace/engines", isDirectory: true)
+            let fm = FileManager.default
+            var foundHasMetal: Bool?
+            if let children = try? fm.contentsOfDirectory(
+                at: enginesRoot,
+                includingPropertiesForKeys: [.isDirectoryKey],
+                options: [.skipsHiddenFiles]
+            ) {
+                for child in children.sorted(by: { $0.lastPathComponent < $1.lastPathComponent })
+                where child.lastPathComponent.hasPrefix("llama-cpp") {
+                    let receiptURL = child.appendingPathComponent(".inferyard-managed-engine.json")
+                    guard let data = try? Data(contentsOf: receiptURL),
+                          let doc = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                          (doc["install_mode"] as? String) == "binary",
+                          let ver = doc["version"] as? String,
+                          !ver.isEmpty,
+                          !ver.contains("b10743") else {
+                        continue
+                    }
+                    if let enumerator = fm.enumerator(at: child, includingPropertiesForKeys: nil) {
+                        for case let fileURL as URL in enumerator where fileURL.lastPathComponent == "llama-server" {
+                            let resolved = fileURL.resolvingSymlinksInPath()
+                            var isDir: ObjCBool = false
+                            guard fm.fileExists(atPath: resolved.path, isDirectory: &isDir), !isDir.boolValue else {
+                                continue
+                            }
+                            let metalDylib = resolved.deletingLastPathComponent()
+                                .appendingPathComponent("libggml-metal.dylib")
+                            foundHasMetal = fm.fileExists(atPath: metalDylib.path)
+                            break
+                        }
+                    }
+                    if foundHasMetal != nil { break }
+                }
+            }
+            XCTAssertNotNil(foundHasMetal, "Upgraded llama-server binary must exist under \(enginesRoot.path)")
+            return (foundHasMetal == true) ? "GPU · Metal" : "CPU"
+        }
         return "GPU · Metal"
     }
 
