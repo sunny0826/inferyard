@@ -36,7 +36,7 @@ def add_commands(commands):
         action="store_const",
         const="json",
         dest="device_format",
-        help="Agent output; alias for --format json",
+        help="Machine-readable JSON output; alias for --format json",
     )
     catalogue = commands.add_parser("catalogue", help="list methods or proposed metric definitions")
     catalogue.add_argument(

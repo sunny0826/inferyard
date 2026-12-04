@@ -22,7 +22,7 @@
   "services.recent.time.yesterday": "Yesterday",
   "services.recent.disabled.preparing": "Starting this model…",
   "services.recent.disabled.memory_insufficient": "Insufficient memory (needs {est} GiB, {remaining} GiB left). Adjust params to lower context length or quantize KV cache.",
-  "services.recent.disabled.node_offline": "Node is offline",
+  "services.recent.disabled.node_offline": "Machine is offline",
   "services.recent.disabled.unavailable": "Service launch unavailable",
   "services.recent.delete_preset.title": "Delete Saved Preset",
   "services.recent.delete_preset.confirm": "Delete",
@@ -30,5 +30,9 @@
   "services.recent.toast.removed": "Removed recent launch entry.",
   "services.recent.toast.preset_deleted": "Deleted saved preset.",
   "services.recent.toast.remove_failed": "Failed to remove launch entry.",
-  "services.recent.toast.pruned_unavailable": "Cleaned {count, plural, one {{count} unavailable entry} other {{count} unavailable entries}}."
+  "services.recent.toast.pruned_unavailable": "Cleaned {count, plural, one {{count} unavailable entry} other {{count} unavailable entries}}.",
+  "services.recent.chip.kv": "KV {value}",
+  "services.recent.chip.tp": "{count}-GPU TP",
+  "services.recent.chip.max_tokens": "Max {count}",
+  "services.recent.chip.flash_attn": "Flash Attention"
 }

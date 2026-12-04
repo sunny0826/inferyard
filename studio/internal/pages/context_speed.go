@@ -171,9 +171,9 @@ func (s *viewState) speedSelection(c *ui.Context) bool {
 	}
 	t := tokens(c)
 	segmentedField(c, tr(c, "speed.select.context_tier"), "", &w.context, []components.NativeSelectOption[int]{
-		{Value: inferyard.ContextSpeed64K, Label: "64k"},
-		{Value: inferyard.ContextSpeed128K, Label: "128k"},
-		{Value: inferyard.ContextSpeed256K, Label: "256k"},
+		{Value: inferyard.ContextSpeed64K, Label: "64K"},
+		{Value: inferyard.ContextSpeed128K, Label: "128K"},
+		{Value: inferyard.ContextSpeed256K, Label: "256K"},
 	})
 	applyMaterial(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
 		Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {

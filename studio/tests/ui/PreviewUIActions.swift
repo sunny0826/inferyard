@@ -98,15 +98,15 @@ extension PreviewUITests {
     /// set's description.
     func expectBundleLabels() {
         expectText("测评题集")
-        expectText("· 中文基础能力")
-        expectText("· SVG 绘图专项")
+        expectText("· 中文综合能力")
+        expectText("· SVG 动画绘图测评题集")
     }
 
     /// prepareSpeed chooses the specialty benchmark, a segmented switch that
     /// stays one click away instead of a dropdown.
     func prepareSpeed() {
         selectTab("长上下文速度")
-        expectText("zh-context-speed · 5 次测量 · 每次输出 256 tokens")
+        expectText("zh-context-speed · 5 次测量 · 每次输出 256 token")
     }
 
     /// expectFirstUseGuide checks the preparation card's milestones and its

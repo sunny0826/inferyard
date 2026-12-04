@@ -5,8 +5,8 @@ English | [中文](README.zh-CN.md)
 `inferyard` is the command-line execution subproject of
 [InferYard Studio](../README.md). Studio provides the desktop interface and
 manages model services; it invokes `inferyard` to run frozen task sets against
-local models, record answer, latency, and resource evidence, and project the
-`studio.json` report displayed in Studio. Quality, latency, and memory are
+local models, record answer, request latency, and resource evidence, and project the
+`studio.json` report displayed in Studio. Quality, request latency, and memory are
 reported separately; when comparison preconditions are not met, the CLI explains
 why instead of producing a single composite score.
 
@@ -34,9 +34,9 @@ uv tool upgrade inferyard
 | `inferyard bundles list\|verify` | List registered task sets in `benchmarks/` or verify a local task set JSON file/directory |
 | `inferyard device-check --json` | Read-only hardware preflight and benchmark-backed starter recommendation (`mlx-lm`, `vllm-metal`, `llama.cpp`, `NInfer`, `PolyStrata`) |
 | `inferyard engine prepare-polystrata` | Automated local PolyStrata setup (supports `--engine-only --prebuilt-source` for pure engine runtime without models, or full setup) |
-| `inferyard engine prepare` / `engine prepare-venv` / `engine check` | Prepare a managed binary archive or Python venv engine (`mlx-lm` / `vllm`, writing `.inferyard-managed-engine.json`), or verify a local engine / `installation.json` read-only |
+| `inferyard engine prepare` / `engine prepare-venv` / `engine check` | Prepare a managed binary archive or Python venv engine (`mlx-lm` / `vLLM`, writing `.inferyard-managed-engine.json`), or verify a local engine / `installation.json` read-only |
 | `inferyard engine detect` / `engine init-installation` | Detect local engine binaries/venvs and generate a validated `installation.json` |
-| `inferyard model acquire` / `model resolve` / `model acquire-polystrata` | Resolve or download pinned HF/ModelScope models (GGUF, `.ninfer`, directory models), or acquire a PolyStrata Strata Pack model using an installed engine (`--output jsonl`) |
+| `inferyard model acquire` / `model resolve` / `model acquire-polystrata` | Resolve or download pinned HF/ModelScope models (GGUF, `.ninfer`, directory models), or acquire a PolyStrata Pack model using an installed engine (`--output jsonl`) |
 | `inferyard assets scan` | Read-only scan of local model and engine directories (including self-contained `installation.json` engines; optional `--include-engine-meta`) |
 | `inferyard serve prepare` | Generate a loopback `serve-plan.json` (`serve_plan` schema) to launch a local OpenAI-compatible model service without creating a benchmark task (`--model`, `--installation \| --engine \| --runtime-receipt`, `--context-size`, `--port`, `--out`, `--json`) |
 | `inferyard service discover` | Read-only discovery of running loopback inference services (`/health`, `/v1/models`) |
@@ -47,7 +47,7 @@ uv tool upgrade inferyard
 | `inferyard mcp` | Serve matrix tools (`schema`, `matrix_validate`, `matrix_start`, `matrix_status`) to a local agent over MCP stdio; `matrix_start` runs in the background and survives the client — see [docs/matrix-run.md](docs/matrix-run.md) |
 | `inferyard worker --stdio` | Run a persistent pre-warmed CLI worker over stdio (used by Studio `WorkerPool`) or an auto-expiring local Unix-socket daemon (`--daemon-sock`) |
 | `inferyard probe` / `run` / `resume` | Probe a bound service, run a serial or planned benchmark, or resume unexecuted cases |
-| `inferyard verify` / `report` / `speed-results` | Verify sealed runs offline, build a combined `studio.json` report, or read verified context-speed batch results |
+| `inferyard verify` / `report` / `speed-results` | Verify sealed runs offline, build a combined `studio.json` report, or read verified long-context speed batch results |
 | `inferyard compare` / `compare-engines` | Compare frozen trial evidence or multi-block engine comparison batches offline |
 | `inferyard --schema <kind>` / `--versions` | Export active JSON Schemas (`schema_version = 3`) or runtime/dependency versions |
 
@@ -58,7 +58,7 @@ uv tool upgrade inferyard
 3. Run `zh-core` and `zh-svg-pelican` separately, verify each raw run, and generate one combined report. If the `zh-core` run is already complete, add only the missing `zh-svg-pelican` run.
 4. Open `studio.json` in Studio. For handoff, copy the sealed runs along with the report (or produce a redacted evidence bundle with `inferyard public package`).
 
-The desktop workflow starts on the [Studio Tasks page](../studio/README.md#pages-and-first-launch). Studio can reuse an existing CLI, automatically upgrade it after Studio updates, and manage services it starts.
+The desktop workflow starts on the [Studio Services page](../studio/README.md#pages-and-first-launch). Studio can reuse an existing CLI, automatically upgrade it after Studio updates, and manage services it starts.
 
 ## Read more
 

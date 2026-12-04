@@ -14,7 +14,7 @@
   "preflight": {"min_available_ram_gib": 8.5, "min_free_vram_gib": 7.0, "forbid_processes": ["llama-server"]},
   "groups": [{
     "id": "W-1",
-    "engines": [{"name": "Prism CUDA 12.4", "path": "D:/inferyard/engines/prism-cuda-12.4", "family": "llama-cpp"}],
+    "engines": [{"name": "llama.cpp (PrismML Fork, CUDA 12.4)", "path": "D:/inferyard/engines/prism-cuda-12.4", "family": "llama-cpp"}],
     "models": [{"name": "Qwen3-8B-Q4_K_M", "path": "D:/inferyard/models/Qwen3-8B-Q4_K_M.gguf"}],
     "context_sizes": [8192, 16384],
     "variants": [
@@ -30,11 +30,11 @@
 inferyard matrix run --plan matrix.json --out bench-matrix/win-20261202
 ```
 
-- 每个 trial 前检查 HostLock、残留进程与内存/显存门槛（组内 `preflight` 覆盖全局值）；不达标即整体停止，退出码 `2`。
-- 配置 `smoke` 时，每个「引擎 × 模型」组合先跑冒烟题集，通过率低于门槛则该组合的正式 trial 记为 `smoke_blocked`。
-- `engines[].path` 支持 `installation.json`、引擎目录、`llama-server` 可执行文件或 `runtime-receipt.json`；变体参数不得覆盖模型、监听地址、端口与上下文。
-- 产物：`<out>/report/studio.json`（逐 run 原始证据核验后生成）、`<out>/matrix-summary.json`（`matrix_summary` 契约，缺测保持 `null`）。退出码 `0` 全部完成，`3` 有 trial 失败或被冒烟拦截。
-- 中断后用同一 `--plan` 与 `--out` 重跑即续跑：已结束的 trial 不重跑，被中断的 trial 在新 `attempt-N` 目录重跑；计划内容变化会被拒绝。
+- 每组试验（trial）前检查主机测评锁、残留进程与可用内存/显存门槛（组内 `preflight` 覆盖全局值）；不达标即整体停止，退出码 `2`。
+- 配置 `smoke` 时，每个「引擎 × 模型」组合先跑快速检查题集（`zh-smoke`），通过率低于门槛则该组合的正式试验记为 `smoke_blocked`。
+- `engines[].path` 支持 `installation.json`、引擎目录、`llama-server` 可执行文件或 `runtime-receipt.json`；变体参数不得覆盖模型、监听地址、端口与上下文长度。
+- 产物：`<out>/report/studio.json`（逐次运行原始证据核验后生成）、`<out>/matrix-summary.json`（`matrix_summary` 契约，缺测保持 `null`）。退出码 `0` 全部完成，`3` 有试验失败或被快速检查拦截。
+- 中断后用同一 `--plan` 与 `--out` 重跑即续测：已结束的试验不重跑，被中断的试验在新 `attempt-N` 目录重跑；计划内容变化会被拒绝。
 - 同一 `--out` 同时只允许一个 `matrix run`；重复启动返回 `matrix_already_running`（退出码 `2`）。
 
 ## 通过 MCP 驱动（`inferyard mcp`）

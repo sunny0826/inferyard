@@ -10,7 +10,7 @@ def add_commands(commands):
         "engine", help="acquire one pinned engine archive or verify a local engine read-only"
     )
     actions = engine.add_subparsers(required=True)
-    acquire = actions.add_parser("acquire", help="download one engine file like curl -O")
+    acquire = actions.add_parser("acquire", help="download one engine file from a URL")
     acquire.set_defaults(command="engine acquire")
     acquire.add_argument("--source", dest="engine_source_url", required=True)
     acquire.add_argument("--out", type=Path, required=True)

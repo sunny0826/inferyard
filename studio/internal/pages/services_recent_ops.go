@@ -163,21 +163,21 @@ func (s *viewState) recentPresetTuningChips(c *ui.Context, family string, preset
 	switch strings.TrimSpace(family) {
 	case "vllm":
 		if p.KVCacheDtype != "" {
-			appendChip("KV " + p.KVCacheDtype)
+			appendChip(trf(c, "services.recent.chip.kv", "value", p.KVCacheDtype))
 		}
 		if p.TensorParallel != "" && p.TensorParallel != "1" {
-			appendChip("TP " + p.TensorParallel)
+			appendChip(trf(c, "services.recent.chip.tp", "count", p.TensorParallel))
 		}
 		if p.MaxNumSeqs != "" {
 			appendChip(trf(c, "services.recent.chip.parallel", "count", p.MaxNumSeqs))
 		}
 	case "mlx-lm":
 		if p.MaxTokens != "" {
-			appendChip("max " + p.MaxTokens)
+			appendChip(trf(c, "services.recent.chip.max_tokens", "count", p.MaxTokens))
 		}
 	default:
 		if p.KVCacheType != "" && p.KVCacheType != "f16" {
-			appendChip("KV " + p.KVCacheType)
+			appendChip(trf(c, "services.recent.chip.kv", "value", p.KVCacheType))
 		}
 		if p.ParallelSlots != "" && p.ParallelSlots != "1" {
 			appendChip(trf(c, "services.recent.chip.parallel", "count", p.ParallelSlots))
@@ -190,7 +190,7 @@ func (s *viewState) recentPresetTuningChips(c *ui.Context, family string, preset
 			}
 		}
 		if p.FlashAttn == "on" {
-			appendChip("FA")
+			appendChip(tr(c, "services.recent.chip.flash_attn"))
 		}
 	}
 	return chips

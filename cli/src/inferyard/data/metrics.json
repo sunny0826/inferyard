@@ -10,7 +10,7 @@
       "layer": "experiment",
       "source": "request_ledger",
       "window": "frozen_protocol_and_declared_statistic",
-      "applicability": "终态事件；不完整仅作已执行部分观察，不算整包差值",
+      "applicability": "终态事件；不完整仅作已执行部分观察，不算整个测评题集差值",
       "required_capabilities": [
         "request_ledger"
       ],
@@ -86,7 +86,7 @@
       "layer": "experiment",
       "source": "versioned_scorer",
       "window": "frozen_protocol_and_declared_statistic",
-      "applicability": "评分器、题包、答案处理版本；失败纳入分母；另给每轮值",
+      "applicability": "评分器、测评题集、答案处理版本；失败纳入分母；另给每轮值",
       "required_capabilities": [
         "versioned_scorer"
       ],
@@ -270,7 +270,7 @@
     {
       "schema_version": 3,
       "metric_id": "L03",
-      "name": "E2E分布",
+      "name": "请求耗时（E2E 分布）",
       "definition_version": "phase2.v1",
       "unit": "ms",
       "layer": "request",
@@ -295,11 +295,11 @@
       "layer": "request",
       "source": "stream_events",
       "window": "frozen_protocol_and_declared_statistic",
-      "applicability": "使用同次请求 usage，记录范围；非 decode 速度，不做跨 tokenizer 排名；缺计数为 null",
+      "applicability": "使用同次请求 usage，记录范围；非解码速度，不做跨 tokenizer 排名；缺计数为 null",
       "required_capabilities": [
         "stream_events"
       ],
-      "aggregation": "端点输出 token 数/E2E 秒，token/s",
+      "aggregation": "端点输出 token 数/E2E 秒，tok/s",
       "comparison_policy": "same_definition_source_window_and_complete_frozen_protocol",
       "implementation_status": "implemented",
       "scope": "core",
@@ -337,7 +337,7 @@
       "required_capabilities": [
         "verified_engine_timings"
       ],
-      "aggregation": "实际未缓存处理输入 token 数/prefill 秒",
+      "aggregation": "实际未缓存处理输入 token 数/预填充秒",
       "comparison_policy": "same_definition_source_window_and_complete_frozen_protocol",
       "implementation_status": "implemented",
       "scope": "core",
@@ -356,7 +356,7 @@
       "required_capabilities": [
         "verified_engine_timings"
       ],
-      "aggregation": "引擎定义的生成 token 数/decode 秒",
+      "aggregation": "引擎定义的生成 token 数/解码秒",
       "comparison_policy": "same_definition_source_window_and_complete_frozen_protocol",
       "implementation_status": "implemented",
       "scope": "core",
@@ -371,7 +371,7 @@
       "layer": "request",
       "source": "stream_events",
       "window": "frozen_protocol_and_declared_statistic",
-      "applicability": "仅 `compare-engines` 计算；输出 token ≤1 或无 tc 为 null；含首内容后的全部输出与测量开销，不是引擎 decode 速度或 ITL",
+      "applicability": "仅 `compare-engines` 计算；输出 token ≤1 或无 tc 为 null；含首内容后的全部输出与测量开销，不是引擎解码速度或 ITL",
       "required_capabilities": [
         "stream_events"
       ],
@@ -660,7 +660,7 @@
       "required_capabilities": [
         "trial_and_window_ledger"
       ],
-      "aggregation": "每 case 各轮 pass/fail；全 k 轮通过题数/预定做满 k 轮的去重 case 数；未完整 k 轮则整包值 null",
+      "aggregation": "每 case 各轮 pass/fail；全 k 轮通过题数/预定做满 k 轮的去重 case 数；未完整 k 轮则整体值 null",
       "comparison_policy": "same_definition_source_window_and_complete_frozen_protocol",
       "implementation_status": "implemented",
       "scope": "core",
@@ -846,11 +846,11 @@
       "layer": "experiment",
       "source": "endpoint_usage_batch_window",
       "window": "frozen_protocol_and_declared_statistic",
-      "applicability": "Σ(应计 C 的 `usage.completion_tokens`)/同一批次秒数，token/s；无应计 C 或任一应计 C 缺计数为 null，缺计数记 excluded，不补零",
+      "applicability": "Σ(应计 C 的 `usage.completion_tokens`)/同一批次秒数，tok/s；无应计 C 或任一应计 C 缺计数为 null，缺计数记 excluded，不补零",
       "required_capabilities": [
         "endpoint_usage_batch_window"
       ],
-      "aggregation": "Σ(应计 C 的 `usage.completion_tokens`)/同一批次秒数，token/s；无应计 C 或任一应计 C 缺计数为 null，缺计数记 excluded，不补零",
+      "aggregation": "Σ(应计 C 的 `usage.completion_tokens`)/同一批次秒数，tok/s；无应计 C 或任一应计 C 缺计数为 null，缺计数记 excluded，不补零",
       "comparison_policy": "same_definition_source_window_and_complete_frozen_protocol",
       "implementation_status": "implemented",
       "scope": "conditional",

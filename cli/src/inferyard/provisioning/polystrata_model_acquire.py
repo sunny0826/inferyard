@@ -309,7 +309,7 @@ def acquire_polystrata_model(
                         "code": "polystrata_xcode_clt_missing",
                         "message": (
                             "Xcode Command Line Tools are required to build PolyStrata "
-                            "Strata Pack engine on macOS."
+                            "PolyStrata Pack engine on macOS."
                         ),
                         "fix_command": "xcode-select --install",
                     }

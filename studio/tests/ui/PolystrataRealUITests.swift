@@ -79,7 +79,7 @@ final class PolystrataRealUITests: XCTestCase {
             NSPredicate(format: "title == %@ OR label == %@ OR label == %@", "服务运行中", "服务运行中", "引擎 · 运行中")
         ).firstMatch
         wait("Managed PolyStrata service finishes loading and reaches running state", timeout: 300) {
-            if self.textExists("受管服务启动失败") || self.textExists("服务意外退出") || self.textExists("服务异常退出") {
+            if self.textExists("受管服务启动失败") || self.textExists("服务意外退出") || self.textExists("服务启动失败") {
                 XCTFail("Managed PolyStrata service failed to start")
                 return true
             }

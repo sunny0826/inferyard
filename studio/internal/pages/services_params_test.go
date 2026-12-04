@@ -20,7 +20,7 @@ func TestServiceParamsEngineFirstCascadeTiersRoundTripAndNamedPresets(t *testing
 		registry: core.Registry{
 			Engines: []core.EngineAsset{
 				{Name: "llama.cpp · Metal", Family: "llama-cpp", Distribution: "PrismML", Path: "/engines/llama-server"},
-				{Name: "MLX-LM · 0.32", Family: "mlx-lm", Kind: "local_installation", Path: "/engines/mlx.json"},
+				{Name: "mlx-lm · 0.32", Family: "mlx-lm", Kind: "local_installation", Path: "/engines/mlx.json"},
 				{Name: "vLLM · 0.8", Family: "vllm", Kind: "local_installation", Path: "/engines/vllm.json"},
 				{Name: "PolyStrata · 0.2", Family: "polystrata", Kind: "local_installation", Path: "/engines/poly.json"},
 			},
@@ -33,7 +33,7 @@ func TestServiceParamsEngineFirstCascadeTiersRoundTripAndNamedPresets(t *testing
 			Supported: true,
 			Engines: map[string]core.EngineEligibility{
 				"llama.cpp · Metal": {State: core.EngineCheckEligible, Family: "llama-cpp"},
-				"MLX-LM · 0.32":     {State: core.EngineCheckEligible, Family: "mlx-lm"},
+				"mlx-lm · 0.32":     {State: core.EngineCheckEligible, Family: "mlx-lm"},
 				"vLLM · 0.8":        {State: core.EngineCheckEligible, Family: "vllm"},
 				"PolyStrata · 0.2":  {State: core.EngineCheckEligible, Family: "polystrata"},
 			},
@@ -55,7 +55,7 @@ func TestServiceParamsEngineFirstCascadeTiersRoundTripAndNamedPresets(t *testing
 	tt.Frame()
 
 	// 2. Switching engine to MLX-LM automatically filters compatible models to directory format.
-	s.serviceParams.engine = "MLX-LM · 0.32"
+	s.serviceParams.engine = "mlx-lm · 0.32"
 	tt.Frame()
 	if s.serviceParams.model != "Qwen2.5-7B-Instruct" {
 		t.Fatalf("expected model to auto-switch to compatible directory model, got %q", s.serviceParams.model)
@@ -192,9 +192,9 @@ func TestServiceParamsEngineFirstCascadeTiersRoundTripAndNamedPresets(t *testing
 		Engine:      "llama.cpp · Metal",
 		ContextSize: 65536,
 	})
-	s.serviceParams.engine = "MLX-LM · 0.32"
+	s.serviceParams.engine = "mlx-lm · 0.32"
 	tt.Frame()
-	if s.serviceParams.engine == "MLX-LM · 0.32" {
+	if s.serviceParams.engine == "mlx-lm · 0.32" {
 		t.Fatalf("expected preset mode to reject incompatible MLX-LM engine for GGUF model, got %q", s.serviceParams.engine)
 	}
 }

@@ -90,7 +90,7 @@ final class BonsaiRealUITests: XCTestCase {
         let runningSidebarStatus = buttonMatching("服务运行中")
         let runningEngineStatus = buttonMatching("引擎 · 运行中")
         wait("Managed Bonsai service reaches running state", timeout: 180) {
-            if self.textExists("受管服务启动失败") || self.textExists("服务意外退出") || self.textExists("服务异常退出") {
+            if self.textExists("受管服务启动失败") || self.textExists("服务意外退出") || self.textExists("服务启动失败") {
                 XCTFail("Managed Bonsai service failed to start")
                 return true
             }

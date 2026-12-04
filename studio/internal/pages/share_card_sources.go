@@ -231,7 +231,7 @@ func buildSweepShareCard(loc string, rec core.SweepRecord) shareCardSpec {
 		AllowedTemplates:  allowed,
 		SelectedIndex:     0,
 		Entries:           entries,
-		SuggestedFilename: shareCardFilename("inferyard-sweep", title),
+		SuggestedFilename: shareCardFilename("inferyard-best-config", title),
 	}
 }
 

@@ -48,7 +48,9 @@ Use `patch`, `minor`, `major`, or an explicit `X.Y.Z` version. Pass `--notes "..
 
 ```sh
 mise run check:fast
+mise run lint:copy
 python tools/check_file_length.py --base origin/main
 ```
 
-`check_file_length.py` blocks new code files over 500 lines, existing code files crossing 500 lines, and net line growth on legacy >500-line code files (configuration files are excluded).
+- `check_terminology.py` (`mise run lint:copy`) enforces the bilingual terminology and anti-jargon rules in [report/glossary.md](../report/glossary.md) across Studio `l10n` catalogs, Studio production Go files, benchmark reports, docs, and CLI bundled catalogs/help strings.
+- `check_file_length.py` blocks new code files over 500 lines, existing code files crossing 500 lines, and net line growth on legacy >500-line code files (configuration files are excluded).

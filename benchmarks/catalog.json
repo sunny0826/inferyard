@@ -46,8 +46,8 @@
         "en": "Long-Context Speed"
       },
       "description": {
-        "zh-Hans": "64k / 128k / 256k 固定档位的预填充与解码速度测评",
-        "en": "Prefill and decode speed benchmark at fixed 64k / 128k / 256k contexts"
+        "zh-Hans": "64K / 128K / 256K 固定档位的预填充与解码速度测评",
+        "en": "Prefill and decode speed benchmark at fixed 64K / 128K / 256K contexts"
       },
       "tags": ["performance", "context-speed"],
       "execution_hints": {
@@ -60,12 +60,12 @@
       "file": "bundles/zh-smoke.json",
       "default": false,
       "display_name": {
-        "zh-Hans": "中文冒烟测试",
-        "en": "Chinese Smoke"
+        "zh-Hans": "快速检查",
+        "en": "Quick Check"
       },
       "description": {
-        "zh-Hans": "用于快速验证执行链路与评分器的轻量题集",
-        "en": "Lightweight bundle for fast pipeline and scorer smoke checks"
+        "zh-Hans": "用于快速核验执行链路与评分器的轻量测评题集",
+        "en": "Lightweight task set for quick execution and scoring checks"
       },
       "tags": ["quality", "smoke"],
       "execution_hints": {

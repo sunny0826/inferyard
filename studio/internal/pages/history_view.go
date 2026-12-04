@@ -81,7 +81,7 @@ func (s *viewState) filterHistoryRuns(runs []core.RunSummary) []core.RunSummary 
 		if q != "" {
 			sweepTag := ""
 			if sid := lookup.sweepIDForRun(r); sid != "" {
-				sweepTag = "sweep " + sid
+				sweepTag = "sweep " + l10n.TR("sweep.history.badge") + " " + sid
 			}
 			haystack := strings.ToLower(strings.Join([]string{
 				r.RunId,

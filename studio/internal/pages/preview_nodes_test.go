@@ -18,7 +18,7 @@ func TestPreviewNodeScenesStayInMemory(t *testing.T) {
 	p := newPreviewSession(context.Background())
 	tt := previewTester(p, 1200, 2200)
 
-	p.loadScene(previewSceneIndex(t, "节点 · 免 IP 快速配对"))
+	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.nodes_pairing")))
 	tt.Frame()
 	if len(p.state.nodes.snapshots) != 3 || !tt.HasText("inferyard join 839-204") || p.state.service != nil {
 		t.Fatalf("pairing scene missing zero-IP command or nodes: %+v texts=%v", p.state.nodes, tt.Texts())
@@ -29,7 +29,7 @@ func TestPreviewNodeScenesStayInMemory(t *testing.T) {
 		t.Fatalf("expected copied zero-IP CLI command, got %q", p.state.nodes.copiedCommand)
 	}
 
-	p.loadScene(previewSceneIndex(t, "节点 · 首次安装与跨网段配对"))
+	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.nodes_pairing_install")))
 	tt.Frame()
 	settleMotion(tt)
 	if !tt.HasText("curl -fsSL http://192.168.1.25:48860/839204 | sh") || !tt.HasText("局域网 · 192.168.1.25") {
@@ -41,14 +41,14 @@ func TestPreviewNodeScenesStayInMemory(t *testing.T) {
 		t.Fatalf("switching pairing OS to Windows did not update bootstrap command: os=%d texts=%v", p.state.nodes.pairOS, tt.Texts())
 	}
 
-	p.loadScene(previewSceneIndex(t, "节点 · 配对确认卡"))
+	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.nodes_pairing_confirm")))
 	tt.Frame()
 	click(t, tt, "确认接入并进入该机器")
 	if p.state.nodes.activeID != previewWinNodeID || p.state.nodes.addOpen {
 		t.Fatalf("pairing approval did not open approved node: active=%q open=%v", p.state.nodes.activeID, p.state.nodes.addOpen)
 	}
 
-	p.loadScene(previewSceneIndex(t, "节点 · 远端服务与本地映射"))
+	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.nodes_remote_services")))
 	tt.Frame()
 	if !tt.HasText("http://127.0.0.1:18001/v1") || len(p.state.nodes.tunnels) != 2 {
 		t.Fatalf("remote tunnels missing: %v", tt.Texts())
@@ -111,7 +111,7 @@ func TestPreviewNodeScenesStayInMemory(t *testing.T) {
 
 func TestPreviewNodeDecisionHooksReceiveExplicitOptions(t *testing.T) {
 	p := newPreviewSession(context.Background())
-	p.loadScene(previewSceneIndex(t, "节点 · 配对确认卡"))
+	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.nodes_pairing_confirm")))
 	var pairing remote.PairingDecision
 	p.state.nodes.decidePairingFn = func(decision remote.PairingDecision) (core.NodeRecord, *core.ApiError) {
 		pairing = decision
@@ -130,7 +130,7 @@ func TestPreviewSwitcherPopoverManagementAndRemoteLibrary(t *testing.T) {
 	p := newPreviewSession(context.Background())
 	tt := previewTester(p, 1280, 1400)
 
-	p.loadScene(previewSceneIndex(t, "节点 · 远端模型库（推荐与下载）"))
+	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.nodes_remote_library")))
 	tt.Frame()
 
 	// Primary navigation must NOT contain duplicate "机器" button.
@@ -175,7 +175,7 @@ func TestPreviewSwitcherPopoverManagementAndRemoteLibrary(t *testing.T) {
 	if !p.state.nodes.switcherOpen || !tt.HasText("已接入机器") || !tt.HasText("3/4 在线") {
 		t.Fatalf("expected rich switcher popover open with 4 machines: open=%v texts=%v", p.state.nodes.switcherOpen, tt.Texts())
 	}
-	if _, hasLocalDelete := tt.AccessByRole(ui.RoleButton, "删除机器 · Mac M3 Max"); hasLocalDelete {
+	if _, hasLocalDelete := tt.AccessByRole(ui.RoleButton, l10n.TR("nodes.action.remove")+" · Mac M3 Max"); hasLocalDelete {
 		t.Fatal("local machine must not expose delete button in switcher popover")
 	}
 
@@ -208,12 +208,12 @@ func TestPreviewSwitcherPopoverManagementAndRemoteLibrary(t *testing.T) {
 	}
 
 	// Remove active machine (Win-RTX4090) from popover -> warns about active tunnel and falls back to Local.
-	click(t, tt, "删除机器 · Win-RTX4090")
+	click(t, tt, l10n.TR("nodes.action.remove")+" · Win-RTX4090")
 	tt.Frame()
 	if !p.state.nodes.removeOpen || !tt.HasText("将立即断开 1 个活跃的本地映射端口。") {
 		t.Fatalf("expected remove dialog with tunnel impact: %v", tt.Texts())
 	}
-	click(t, tt, "确认删除")
+	click(t, tt, l10n.TR("nodes.remove.confirm"))
 	tt.Frame()
 	if p.state.nodes.activeID != core.LocalNodeID || len(p.state.nodes.tunnels) != 0 || len(p.state.nodes.snapshots) != 3 {
 		t.Fatalf("expected removing active node to close tunnel and fall back to local: active=%q tunnels=%d nodes=%d",
@@ -241,7 +241,7 @@ func TestPreviewSwitcherPopoverManagementAndRemoteLibrary(t *testing.T) {
 func TestPreviewRemoteDownloadCanRetryAndCancelInMemory(t *testing.T) {
 	home := isolatePreviewHome(t)
 	p := newPreviewSession(context.Background())
-	p.loadScene(previewSceneIndex(t, "节点 · 远端模型库（推荐与下载）"))
+	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.nodes_remote_library")))
 	s := p.state
 	node := s.activeNode()
 	req, ok := remoteCustomModelRequest("https://huggingface.co/Qwen/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q8_0.gguf", core.DownloadSourceModelScope)
@@ -283,7 +283,7 @@ func TestPreviewRemoteUnifiedEngineUpdateServicesAndBenchmarks(t *testing.T) {
 	tt := previewTester(p, 1280, 1600)
 
 	// 1. Remote Library -> Engines tab shows update badge & performs one-click upgrade in memory.
-	p.loadScene(previewSceneIndex(t, "节点 · 远端模型库（推荐与下载）"))
+	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.nodes_remote_library")))
 	tt.Frame()
 	click(t, tt, l10n.TR("library.tab.engines"))
 	tt.Frame()
