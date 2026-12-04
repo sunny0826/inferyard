@@ -73,7 +73,7 @@ func formatAboutCLIVersion(locale string, cli core.InferyardProbe) string {
 		}
 		return ver
 	}
-	if cli.Status == "not_found" || cli.Status == "not_executable" {
+	if cli.Status == "not_found" {
 		return l10n.T(locale, "settings.about.cli_not_installed")
 	}
 	return l10n.T(locale, "settings.about.unknown")

@@ -354,7 +354,7 @@ type refreshBatch struct {
 }
 
 func (s *viewState) applyRefreshBatch(b refreshBatch) bool {
-	if !s.refreshBatchCurrent(b.epoch) || b.cliGen < s.appliedCLIGen {
+	if !s.refreshBatchCurrent(b.epoch) || b.cliGen < s.appliedCLIGen || (s.service != nil && b.cliGen < s.service.CLIGeneration()) {
 		return false
 	}
 	if b.cliGen > s.appliedCLIGen {

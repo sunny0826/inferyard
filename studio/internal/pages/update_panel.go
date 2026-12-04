@@ -102,7 +102,7 @@ func (s *viewState) updateSettingCLIStatus(c *ui.Context) (string, stateKind, bo
 		}
 		return trf(c, "update.cli_version", "version", ver), stateNeutral, false
 	}
-	if s.ready.CLI.Status == "not_found" || s.ready.CLI.Status == "not_executable" {
+	if s.ready.CLI.Status == "not_found" {
 		return tr(c, "update.cli_not_installed"), stateWarning, true
 	}
 	return "", stateNeutral, false
