@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,23 +16,68 @@ import (
 )
 
 type Env struct {
-	Workspace string
-	Results   string
-	Models    string
-	Settings  string
-	CLIPath   string
-	Recorder  *Recorder
-	Options   core.Options
+	Workspace  string
+	Results    string
+	Models     string
+	Settings   string
+	CLIPath    string
+	PythonPath string
+	Recorder   *Recorder
+	Options    core.Options
 }
 
 //go:embed cli_bootstrap.py
 var cliBootstrap []byte
+
+// allowParallel opts isolated E2E tests into parallel execution unless the caller pinned
+// a single shared INFERYARD_E2E_ROOT directory for post-run inspection.
+func allowParallel(t *testing.T) {
+	t.Helper()
+	if strings.TrimSpace(os.Getenv("INFERYARD_E2E_ROOT")) == "" {
+		t.Parallel()
+	}
+}
+
+func withEnvOverride(environ []string, key, value string) []string {
+	out := make([]string, 0, len(environ)+1)
+	replaced := false
+	for _, kv := range environ {
+		k, _, ok := strings.Cut(kv, "=")
+		if ok && (k == key || (runtime.GOOS == "windows" && strings.EqualFold(k, key))) {
+			if !replaced {
+				out = append(out, key+"="+value)
+				replaced = true
+			}
+			continue
+		}
+		out = append(out, kv)
+	}
+	if !replaced {
+		out = append(out, key+"="+value)
+	}
+	return out
+}
+
+func (e *Env) Command(name string, args ...string) *exec.Cmd {
+	cmd := exec.Command(name, args...)
+	cmd.Env = withEnvOverride(os.Environ(), "PYTHONPATH", e.PythonPath)
+	return cmd
+}
+
+func (e *Env) CommandContext(ctx context.Context, name string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Env = withEnvOverride(os.Environ(), "PYTHONPATH", e.PythonPath)
+	return cmd
+}
 
 func NewEnv(t *testing.T, cliPath string) *Env {
 	t.Helper()
 	root := t.TempDir()
 	if keep := os.Getenv("INFERYARD_E2E_ROOT"); keep != "" {
 		root = keep
+		if _, sub, isSubtest := strings.Cut(t.Name(), "/"); isSubtest && sub != "" {
+			root = filepath.Join(keep, strings.ReplaceAll(sub, "/", "_"))
+		}
 		if err := os.MkdirAll(root, 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -50,17 +96,20 @@ func NewEnv(t *testing.T, cliPath string) *Env {
 	if inherited := os.Getenv("PYTHONPATH"); inherited != "" {
 		pythonPath += string(os.PathListSeparator) + inherited
 	}
-	t.Setenv("PYTHONPATH", pythonPath)
 	workspace := filepath.Join(root, "workspace")
 	env := &Env{
-		Workspace: workspace,
-		Results:   filepath.Join(workspace, "results"),
-		Models:    filepath.Join(workspace, "models"),
-		Settings:  filepath.Join(root, "settings.json"),
-		CLIPath:   cliPath,
+		Workspace:  workspace,
+		Results:    filepath.Join(workspace, "results"),
+		Models:     filepath.Join(workspace, "models"),
+		Settings:   filepath.Join(root, "settings.json"),
+		CLIPath:    cliPath,
+		PythonPath: pythonPath,
 	}
 	real := func(ctx context.Context, path string, args ...string) (inferyard.Execution, error) {
-		return (inferyard.Client{Path: path}).Exec(ctx, args...)
+		return (inferyard.Client{
+			Path: path,
+			Env:  []string{"PYTHONPATH=" + pythonPath},
+		}).Exec(ctx, args...)
 	}
 	env.Recorder = NewRecorder(t, filepath.Join(root, "transcript"), real)
 	env.Options = core.Options{

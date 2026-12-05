@@ -14,6 +14,7 @@ import (
 )
 
 func TestRemoteNodeUnifiedUXLifecycle(t *testing.T) {
+	allowParallel(t)
 	cliPath := ResolveCLI(t)
 	env := NewEnv(t, cliPath)
 	ctx := context.Background()
@@ -69,7 +70,7 @@ func TestRemoteNodeUnifiedUXLifecycle(t *testing.T) {
 	}
 
 	// 1. Pair & connect real Python NodeAgent to Go Hub + core.Service.
-	nodeID := pairLoopbackNode(t, svc, hub, cliPath, stateDir)
+	nodeID := pairLoopbackNode(t, env, svc, hub, cliPath, stateDir)
 	agentCmd, cancelAgent, agentOut := startLoopbackNodeAgent(t, cliPath, stateDir, hub.Addr(), agentHostDir)
 	defer func() {
 		cancelAgent()

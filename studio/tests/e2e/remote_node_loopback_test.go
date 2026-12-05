@@ -24,6 +24,7 @@ import (
 )
 
 func TestRemoteNodeGoHubPythonAgentLoopback(t *testing.T) {
+	allowParallel(t)
 	cliPath := ResolveCLI(t)
 	env := NewEnv(t, cliPath)
 	hubDir := filepath.Join(t.TempDir(), "hub")
@@ -74,7 +75,7 @@ func TestRemoteNodeGoHubPythonAgentLoopback(t *testing.T) {
 	joinDone := make(chan error, 1)
 	var joinOut []byte
 	go func() {
-		cmd := exec.Command(cliPath, "join",
+		cmd := env.Command(cliPath, "join",
 			session.FormattedCode,
 			"--discover-port", udpPort,
 			"--state-dir", stateDir,
@@ -128,7 +129,7 @@ func TestRemoteNodeGoHubPythonAgentLoopback(t *testing.T) {
 
 	// 4. Launch real Python `inferyard agent run` and wait for mTLS peer online.
 	agentCtx, cancelAgent := context.WithCancel(context.Background())
-	agentCmd := exec.CommandContext(agentCtx, cliPath, "agent", "run",
+	agentCmd := env.CommandContext(agentCtx, cliPath, "agent", "run",
 		"--state-dir", stateDir,
 		"--hub", hub.Addr(),
 	)
@@ -218,7 +219,7 @@ func TestRemoteNodeGoHubPythonAgentLoopback(t *testing.T) {
 	fbDone := make(chan error, 1)
 	var fbOut []byte
 	go func() {
-		cmd := exec.Command(cliPath, "join",
+		cmd := env.Command(cliPath, "join",
 			fbSession.FormattedCode,
 			"--hub", fallbackHub.Addr(),
 			"--state-dir", fbStateDir,

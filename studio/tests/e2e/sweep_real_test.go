@@ -6,7 +6,6 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -53,10 +52,9 @@ func setupLocalNodeFakeWorkspace(t *testing.T, modelFiles []string) (*Env, *core
 	t.Helper()
 	cli := ResolveCLI(t)
 	env := NewEnv(t, cli)
-	t.Setenv("INFERYARD_E2E_NODE_FAKE", "1")
 	ctx := context.Background()
 
-	if out, err := exec.Command(cli, "init", "--out", env.Workspace).CombinedOutput(); err != nil {
+	if out, err := env.Command(cli, "init", "--out", env.Workspace).CombinedOutput(); err != nil {
 		t.Fatalf("inferyard init failed: %v\n%s", err, string(out))
 	}
 	if err := os.MkdirAll(env.Models, 0o755); err != nil {
@@ -73,12 +71,8 @@ func setupLocalNodeFakeWorkspace(t *testing.T, modelFiles []string) (*Env, *core
 	if runtime.GOOS == "windows" {
 		exeName = "llama-server.exe"
 	}
-	testBin, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
 	engBin := filepath.Join(env.Workspace, "engines", "fake-llama", exeName)
-	copyExecutableFile(t, testBin, engBin)
+	stageFakeEngineBinary(t, engBin, "node")
 
 	svc, err := core.New(ctx, env.Options)
 	if err != nil {
@@ -158,7 +152,19 @@ func waitSweepTerminal(t *testing.T, svc *core.Service, sweepID string, timeout 
 // INV-SWEEP-01: Parameter grid exclusion, real execution, recommendation, preset save,
 // crash recovery via ContinueSweep without re-running completed items, and 2-round combo funnel.
 func TestSweepRealLifecycleComboAndCrashResume(t *testing.T) {
-	env, svc, engineName, models := setupLocalNodeFakeWorkspace(t, []string{"Fake-Alpha.gguf", "Fake-Beta.gguf"})
+	allowParallel(t)
+	t.Run("GridAndCrashResume", func(t *testing.T) {
+		allowParallel(t)
+		runSweepGridAndCrashResume(t)
+	})
+	t.Run("ComboFunnel", func(t *testing.T) {
+		allowParallel(t)
+		runSweepComboFunnel(t)
+	})
+}
+
+func runSweepGridAndCrashResume(t *testing.T) {
+	env, svc, engineName, models := setupLocalNodeFakeWorkspace(t, []string{"Fake-Alpha.gguf"})
 	ctx := context.Background()
 
 	// 1. Parameter grid: FlashAttn [on, off] x KVCacheType [f16, q8_0] -> 3 runnable + 1 invalid_combo.
@@ -281,9 +287,14 @@ func TestSweepRealLifecycleComboAndCrashResume(t *testing.T) {
 	if afterResume.Items[1].Status != core.SweepItemDone || afterResume.Items[1].RunID == "" {
 		t.Fatalf("ContinueSweep did not complete pending item 1: %+v", afterResume.Items[1])
 	}
+}
 
-	// 3. Two-round Combo funnel: 1 engine x 2 models -> promote top-1 -> round-2 FlashAttn [on, off].
-	comboStart, apiErr := svc2.StartSweep(ctx, core.SweepStartRequest{
+func runSweepComboFunnel(t *testing.T) {
+	_, svc, engineName, models := setupLocalNodeFakeWorkspace(t, []string{"Fake-Alpha.gguf", "Fake-Beta.gguf"})
+	ctx := context.Background()
+
+	// Two-round Combo funnel: 1 engine x 2 models -> promote top-1 -> round-2 FlashAttn [on, off].
+	comboStart, apiErr := svc.StartSweep(ctx, core.SweepStartRequest{
 		Combo: &core.SweepComboRequest{
 			Engines:     []string{engineName},
 			Models:      models,
@@ -302,7 +313,7 @@ func TestSweepRealLifecycleComboAndCrashResume(t *testing.T) {
 	if apiErr != nil {
 		t.Fatalf("StartSweep combo: %+v", apiErr)
 	}
-	comboFinal := waitSweepTerminal(t, svc2, comboStart.ID, 3*time.Minute)
+	comboFinal := waitSweepTerminal(t, svc, comboStart.ID, 3*time.Minute)
 	if comboFinal.State != core.SweepStateCompleted {
 		t.Fatalf("combo sweep state = %s, want completed; items=%+v", comboFinal.State, comboFinal.Items)
 	}
@@ -343,6 +354,7 @@ func waitAssetsReady(t *testing.T, svc *core.Service) {
 
 // INV-SWEEP-01 (remote): Real loopback Go Hub <-> Python NodeAgent remote sweep execution & synced report.
 func TestRemoteNodeSweepLifecycle(t *testing.T) {
+	allowParallel(t)
 	cliPath := ResolveCLI(t)
 	env := NewEnv(t, cliPath)
 	ctx := context.Background()
@@ -396,7 +408,7 @@ func TestRemoteNodeSweepLifecycle(t *testing.T) {
 		t.Fatalf("UpdateSettings: %+v", apiErr)
 	}
 
-	nodeID := pairLoopbackNode(t, svc, hub, cliPath, stateDir)
+	nodeID := pairLoopbackNode(t, env, svc, hub, cliPath, stateDir)
 	agentCmd, cancelAgent, agentOut := startLoopbackNodeAgent(t, cliPath, stateDir, hub.Addr(), agentHostDir)
 	defer func() {
 		cancelAgent()

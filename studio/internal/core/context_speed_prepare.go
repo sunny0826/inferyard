@@ -209,17 +209,30 @@ func (s *Service) prepareContextSpeed(ctx context.Context, t *runEntry, req Star
 			return e
 		}
 	}
-	if host, curPort, vErr := validateStartup(startup); vErr == nil && curPort > 0 {
-		s.mu.Lock()
-		occupied := s.occupiedPortsLocked()
-		s.mu.Unlock()
-		if freePort, pErr := ChooseFreePortExcluding(host, curPort, occupied); pErr == nil && freePort > 0 && freePort != curPort {
-			if rewritten, ok := rewriteStartupPort(startup, freePort); ok {
-				startup = rewritten
+	var engine EngineState
+	exclude := map[int]bool{}
+	for attempt := range 8 {
+		if host, curPort, vErr := validateStartup(startup); vErr == nil && curPort > 0 {
+			s.mu.Lock()
+			for p := range s.occupiedPortsLocked() {
+				exclude[p] = true
+			}
+			s.mu.Unlock()
+			addProcessReservedPorts(exclude)
+			if freePort, pErr := ChooseFreePortExcluding(host, curPort, exclude); pErr == nil && freePort > 0 && freePort != curPort {
+				if rewritten, ok := rewriteStartupPort(startup, freePort); ok {
+					startup = rewritten
+				}
 			}
 		}
+		engine, e = s.startFromStartup(startup, EngineOriginContextSpeed, candidate)
+		if e == nil || e.Code != "engine_port_in_use" || attempt == 7 {
+			break
+		}
+		if _, failedPort, vErr := validateStartup(startup); vErr == nil && failedPort > 0 {
+			exclude[failedPort] = true
+		}
 	}
-	engine, e := s.startFromStartup(startup, EngineOriginContextSpeed, candidate)
 	if e != nil {
 		return e
 	}

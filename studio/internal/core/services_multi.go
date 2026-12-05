@@ -402,6 +402,11 @@ func (s *Service) startManagedServiceLocked(startup Startup, slug, serviceID str
 	if (port != reservedPort && s.reservedPorts[port]) || s.activePortInUseLocked(port) {
 		return EngineState{}, portInUseError(port)
 	}
+	ownedProcessPort, releasePort, portErr := acquireProcessPortForStart(port, reservedPort)
+	if portErr != nil {
+		return EngineState{}, portErr
+	}
+	defer func() { releasePort() }()
 
 	endpoint := "http://" + net.JoinHostPort(bindHost, strconv.Itoa(port))
 	listen, err := net.Listen("tcp", net.JoinHostPort(bindHost, strconv.Itoa(port)))
@@ -438,8 +443,9 @@ func (s *Service) startManagedServiceLocked(startup Startup, slug, serviceID str
 		executable = filepath.Base(startup.Path)
 	}
 	entry := &engineEntry{
-		family:  startup.Family,
-		cmd:     cmd,
+		family:      startup.Family,
+		processPort: ownedProcessPort,
+		cmd:         cmd,
 		logFile: logFile,
 		stop:    make(chan struct{}),
 		detach:  make(chan struct{}),
@@ -487,6 +493,7 @@ func (s *Service) startManagedServiceLocked(startup Startup, slug, serviceID str
 		return EngineState{}, failure
 	}
 	s.services[serviceID] = entry
+	releasePort = func() {}
 	s.publishEngineLocked(entry)
 	go s.monitorEngine(entry, endpoint)
 	return clone(entry.state), nil

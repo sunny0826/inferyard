@@ -69,6 +69,7 @@ func ParseVersion(data []byte) (string, string, error) {
 type Client struct {
 	Path        string
 	Dir         string
+	Env         []string
 	GracePeriod time.Duration
 }
 type Execution struct {
@@ -101,10 +102,15 @@ func (c Client) run(ctx context.Context, onStderrLine func(string), args ...stri
 	prepareProcess(cmd)
 	onEvent := EventHandlerFrom(ctx)
 	extraPaths := PrependedPaths(ctx)
-	if len(extraPaths) > 0 || onEvent != nil {
+	if len(extraPaths) > 0 || onEvent != nil || len(c.Env) > 0 {
 		env := os.Environ()
 		if len(extraPaths) > 0 {
 			env = MergePrependedPath(env, extraPaths)
+		}
+		for _, kv := range c.Env {
+			if k, v, ok := strings.Cut(kv, "="); ok && k != "" {
+				env = setEnvKey(env, k, v)
+			}
 		}
 		if onEvent != nil {
 			env = setEnvKey(env, StderrEventsEnv, "1")

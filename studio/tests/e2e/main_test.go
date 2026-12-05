@@ -7,16 +7,45 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 )
 
+const fakeEngineModeMarker = ".inferyard-fake-mode"
+
+func fakeModeBesideExecutable() string {
+	exe, err := os.Executable()
+	if err != nil || exe == "" {
+		return ""
+	}
+	raw, err := os.ReadFile(filepath.Join(filepath.Dir(exe), fakeEngineModeMarker))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(raw))
+}
+
+func stageFakeEngineBinary(t *testing.T, dst, mode string) {
+	t.Helper()
+	testBin, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	copyExecutableFile(t, testBin, dst)
+	markerPath := filepath.Join(filepath.Dir(dst), fakeEngineModeMarker)
+	if err := os.WriteFile(markerPath, []byte(mode+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestMain(m *testing.M) {
 	args := os.Args[1:]
-	if os.Getenv("INFERYARD_E2E_NODE_FAKE") == "1" {
+	sidecarMode := fakeModeBesideExecutable()
+	if sidecarMode == "node" || os.Getenv("INFERYARD_E2E_NODE_FAKE") == "1" {
 		serveNodeFakeEngine(args)
 		return
 	}
-	if os.Getenv("INFERYARD_E2E_STANDALONE_FAKE") == "1" {
+	if sidecarMode == "standalone" || os.Getenv("INFERYARD_E2E_STANDALONE_FAKE") == "1" {
 		serveStandaloneFakeEngine(args)
 		return
 	}

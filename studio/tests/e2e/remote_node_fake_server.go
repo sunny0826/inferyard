@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -21,7 +22,14 @@ import (
 	"inferyard/studio/internal/remote"
 )
 
-func pairLoopbackNode(t *testing.T, svc *core.Service, hub remote.Hub, cliPath, stateDir string) string {
+var loopbackAgentPortCounter atomic.Int32
+
+func nextLoopbackAgentPortStart() int {
+	slot := int(loopbackAgentPortCounter.Add(1)-1) % 90
+	return 52100 + slot*100
+}
+
+func pairLoopbackNode(t *testing.T, env *Env, svc *core.Service, hub remote.Hub, cliPath, stateDir string) string {
 	t.Helper()
 	session, apiErr := svc.StartNodePairing(context.Background(), remote.PairingSessionOptions{})
 	if apiErr != nil {
@@ -35,7 +43,7 @@ func pairLoopbackNode(t *testing.T, svc *core.Service, hub remote.Hub, cliPath, 
 	joinDone := make(chan error, 1)
 	var joinOut []byte
 	go func() {
-		cmd := exec.Command(cliPath, "join", session.FormattedCode, "--discover-port", udpPort, "--state-dir", stateDir, "--no-autostart")
+		cmd := env.Command(cliPath, "join", session.FormattedCode, "--discover-port", udpPort, "--state-dir", stateDir, "--no-autostart")
 		joinOut, err = cmd.CombinedOutput()
 		joinDone <- err
 	}()
@@ -67,16 +75,9 @@ func startLoopbackNodeAgent(t *testing.T, cliPath, stateDir, hubAddr, agentHostD
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	cmd := exec.CommandContext(ctx, cliPath, "agent", "run", "--state-dir", stateDir, "--hub", hubAddr)
-	var filtered []string
-	for _, kv := range os.Environ() {
-		if !strings.HasPrefix(kv, "PYTHONPATH=") {
-			filtered = append(filtered, kv)
-		}
-	}
-	cmd.Env = append(filtered,
-		"PYTHONPATH="+agentHostDir,
-		"INFERYARD_E2E_NODE_FAKE=1",
-	)
+	cmd.Env = withEnvOverride(os.Environ(), "PYTHONPATH", agentHostDir)
+	cmd.Env = withEnvOverride(cmd.Env, "INFERYARD_E2E_NODE_FAKE", "1")
+	cmd.Env = withEnvOverride(cmd.Env, "INFERYARD_E2E_PORT_START", strconv.Itoa(nextLoopbackAgentPortStart()))
 	out := &syncBuffer{}
 	cmd.Stdout = out
 	cmd.Stderr = out

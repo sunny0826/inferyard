@@ -71,6 +71,7 @@ func waitTaskTerminal(t *testing.T, svc *core.Service, taskID string, timeout ti
 // INV-SVC-03: Concurrent standalone services bind distinct ports, survive restart under
 // KeepServicesOnQuit, get adopted with matching PID/port, and stop independently without orphans.
 func TestStandaloneMultiServiceAndAdoption(t *testing.T) {
+	allowParallel(t)
 	env, svc1, engineName, models := setupLocalNodeFakeWorkspace(t, []string{"Multi-A.gguf", "Multi-B.gguf"})
 	ctx := context.Background()
 
@@ -216,6 +217,7 @@ func runSingleSVGBenchmark(t *testing.T, svc *core.Service, engineName, modelNam
 // INV-RPT-02: CreateReport merges real sealed runs into studio.json v3 and CompareReports
 // aligns runs, computes speed ratio, and preserves nil for missing quality metrics.
 func TestReportCreateAndCompareRealCLI(t *testing.T) {
+	allowParallel(t)
 	_, svc, engineName, models := setupLocalNodeFakeWorkspace(t, []string{"Report-Model.gguf"})
 	ctx := context.Background()
 
@@ -276,6 +278,7 @@ func TestReportCreateAndCompareRealCLI(t *testing.T) {
 // INV-DIRTY-01: Studio refuses to auto-bypass a dirty host while the recorded old process is
 // still alive, and auto-recovers via --recovery-confirm/--recovery-note once it is dead.
 func TestDirtyHostRecoveryRealCLI(t *testing.T) {
+	allowParallel(t)
 	env, svc, engineName, models := setupLocalNodeFakeWorkspace(t, []string{"Dirty-A.gguf", "Dirty-B.gguf"})
 	ctx := context.Background()
 
