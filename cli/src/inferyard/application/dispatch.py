@@ -60,6 +60,10 @@ def default_backend(request: CommandRequest) -> tuple[int, CommandResult]:
         from inferyard.application.polystrata_prepare import execute
 
         return execute(request)
+    if request.command == "engine prepare-strata":
+        from inferyard.application.strata_prepare import execute
+
+        return execute(request)
     if request.command == "engine prepare-venv":
         from inferyard.application.engine_prepare_venv import execute
 

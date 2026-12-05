@@ -99,6 +99,15 @@ func hasPolystrataRuntimeReceipt(dir string) bool {
 }
 
 func managedPolystrataInstallDir(rawInstPath, canonInstPath, wsEnginesRoot string, resultsRoot *string) (string, bool) {
+	if !hasPolystrataRuntimeReceipt(filepath.Dir(strings.TrimSpace(canonInstPath))) {
+		return "", false
+	}
+	return managedEngineInstallDir(rawInstPath, canonInstPath, wsEnginesRoot, resultsRoot)
+}
+
+// managedEngineInstallDir validates that an installation manifest sits in a versioned directory
+// directly under the workspace engines root; callers add their own receipt requirement.
+func managedEngineInstallDir(rawInstPath, canonInstPath, wsEnginesRoot string, resultsRoot *string) (string, bool) {
 	if strings.TrimSpace(wsEnginesRoot) == "" || canonInstPath == "" || !filepath.IsAbs(canonInstPath) {
 		return "", false
 	}
@@ -121,9 +130,6 @@ func managedPolystrataInstallDir(rawInstPath, canonInstPath, wsEnginesRoot strin
 		return "", false
 	}
 	if overlapsResultsRoot(installDir, resultsRoot) || overlapsResultsRoot(canonInstPath, resultsRoot) {
-		return "", false
-	}
-	if !hasPolystrataRuntimeReceipt(installDir) {
 		return "", false
 	}
 	return installDir, true
@@ -230,6 +236,10 @@ func isManagedPolystrataModelDeletable(rawPath, canonPath string, scope polystra
 func isEngineAssetDeletable(u UserSettings, paths *BoundPaths, rawPath, canonPath, kind, family, wsEnginesRoot string, resultsRoot *string, engines []registryEntry) bool {
 	if kind != "local_installation" {
 		return isEngineDeletable(rawPath, canonPath, kind, wsEnginesRoot, resultsRoot)
+	}
+	if family == "strata" {
+		installDir, ok := managedStrataInstallDir(rawPath, canonPath, wsEnginesRoot, resultsRoot)
+		return ok && !managedVenvHasExternalDependents(installDir, canonPath, engines)
 	}
 	if family != "polystrata" {
 		installDir, _, ok := managedVenvInstallDir(rawPath, canonPath, wsEnginesRoot, resultsRoot)

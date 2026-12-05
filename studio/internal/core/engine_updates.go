@@ -30,6 +30,7 @@ type EngineUpdateInfo struct {
 	DownloadURL      string             `json:"download_url,omitempty"`
 	PrebuiltURL      string             `json:"prebuilt_url,omitempty"`
 	PrebuiltSHA256   string             `json:"prebuilt_sha256,omitempty"`
+	ArchiveSHA256    string             `json:"archive_sha256,omitempty"`
 	WheelURLs        []string           `json:"wheel_urls,omitempty"`
 	AssetName        string             `json:"asset_name,omitempty"`
 	AssetBytes       int64              `json:"asset_bytes,omitempty"`
@@ -142,6 +143,11 @@ func readInstallationVersion(instPath string) string {
 			if ver := readPolystrataReceiptVersion(root); ver != "" {
 				return ver
 			}
+		}
+	}
+	if decl.Family == "strata" {
+		if ver := strataInstalledVersion(roots); ver != "" {
+			return ver
 		}
 	}
 	subpaths := polystrataBuildJSONSubpaths()
@@ -300,6 +306,12 @@ func evaluateEngineUpdates(
 			pyMinor = "12"
 		}
 		downloadURL, assetName, assetBytes, releaseURL := catalogDirectArtifactFor(family, releaseID, platform, wantCUDA)
+		archiveSHA256 := ""
+		if familyID == "strata" {
+			if art, ok := strataTerminalArtifact(platform); ok {
+				archiveSHA256 = art.SHA256
+			}
+		}
 		prebuiltURL, prebuiltSHA256 := "", ""
 		installedBackend := ""
 		if familyID == "polystrata" {
@@ -385,6 +397,10 @@ func evaluateEngineUpdates(
 							} else {
 								prebuiltURL, prebuiltSHA256 = "", ""
 							}
+						} else if familyID == "strata" {
+							if asset, hasAsset := matchStrataTerminalAsset(rem.Assets, platform); hasAsset {
+								downloadURL, assetName, assetBytes, archiveSHA256 = asset.URL, asset.Name, asset.Bytes, asset.SHA256
+							}
 						}
 					}
 					break
@@ -396,7 +412,8 @@ func evaluateEngineUpdates(
 			Engine: name, Family: familyID, InstalledVersion: installed, LatestVersion: latest,
 			ReleaseID: releaseID, ReleaseVersion: latest, ReleaseURL: releaseURL,
 			DownloadURL: downloadURL, PrebuiltURL: prebuiltURL, PrebuiltSHA256: prebuiltSHA256,
-			WheelURLs: wheelURLs, AssetName: assetName,
+			ArchiveSHA256: archiveSHA256,
+			WheelURLs:     wheelURLs, AssetName: assetName,
 			AssetBytes: assetBytes, Distribution: dist, Variant: variant, Source: source, HasUpdate: hasUpdate,
 		}
 		info.Action, info.HintCommand = resolveEngineUpdateAction(info, entry, hasEntry, platform, remoteNode)
@@ -463,7 +480,12 @@ func resolveEngineUpdateAction(info EngineUpdateInfo, entry registryEntry, hasEn
 			return EngineUpdateActionVenv, ""
 		}
 		return EngineUpdateActionDrawer, ""
-	case "lmstudio", "strata":
+	case "strata":
+		if !remoteNode && strings.TrimSpace(info.DownloadURL) != "" && isHex64(info.ArchiveSHA256) {
+			return EngineUpdateActionManaged, ""
+		}
+		return EngineUpdateActionDrawer, ""
+	case "lmstudio":
 		return EngineUpdateActionExternal, ""
 	default:
 		return EngineUpdateActionDrawer, ""

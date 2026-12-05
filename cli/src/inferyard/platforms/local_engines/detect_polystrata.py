@@ -112,9 +112,13 @@ def find_polystrata_engine_binaries(
 
 
 def validate_polystrata_layout(
-    root: Path, executable: Path, *, platform_system: str | None = None
+    root: Path,
+    executable: Path,
+    *,
+    platform_system: str | None = None,
+    require_engine: bool = True,
 ) -> dict[str, Path]:
-    """Validate PolyStrata root, venv Python, and at least one usable engine binary."""
+    """Validate the layout and its Python; Strata downloads its engine on first launch, so only PolyStrata requires one now."""
     system = platform_system or platform.system()
     if resolve_polystrata_server_script(root) is None:
         raise PreflightError("local_engine_polystrata_server_missing")
@@ -123,7 +127,7 @@ def validate_polystrata_layout(
     if not _is_usable_binary(executable, system):
         raise PreflightError("local_engine_executable_invalid")
     binaries = find_polystrata_engine_binaries(root, platform_system=system)
-    if not binaries:
+    if not binaries and require_engine:
         raise PreflightError("local_engine_polystrata_engine_missing")
     return binaries
 
@@ -365,11 +369,11 @@ def probe_polystrata_root(
     python_exec = pick_venv_python(venv_dir, preferred=preferred_python)
     if python_exec is None:
         return False
+    family = polystrata_installation_family(resolved)
     try:
-        validate_polystrata_layout(resolved, python_exec)
+        validate_polystrata_layout(resolved, python_exec, require_engine=family != "strata")
     except PreflightError:
         return False
-    family = polystrata_installation_family(resolved)
     dedupe_key = (family, str(resolved))
     if dedupe_key in seen:
         return True

@@ -152,10 +152,10 @@ func (s *viewState) downloadsPageView(c *ui.Context) {
 
 func (s *viewState) downloadPrimaryKind() string {
 	assets := s.availableTaskAssets()
-	if !assets.engine && !s.downloadActive("engine") && !s.downloadActive("polystrata") {
+	if !assets.engine && !s.downloadActive("engine") && !s.downloadActive("polystrata") && !s.downloadActive(core.ManagedStrataInstallMode) {
 		return "engine"
 	}
-	if !assets.model && !s.downloadActive("model") && !s.downloadActive("polystrata_model") && !s.downloadActive("polystrata") {
+	if !assets.model && !s.downloadActive("model") && !s.downloadActive("polystrata_model") && !s.downloadActive("polystrata") && !s.downloadActive(core.ManagedStrataInstallMode) {
 		return "model"
 	}
 	return ""

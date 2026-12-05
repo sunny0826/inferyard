@@ -1,5 +1,6 @@
 """Offline archive member validation and safe extraction helpers."""
 
+from collections.abc import Callable
 import gzip
 import hashlib
 import os
@@ -21,6 +22,14 @@ NINFER_BINARIES = (
 )
 ENGINE_BINARIES = ("llama-server", "llama-server.exe", *NINFER_BINARIES)
 TAR_ERRORS = (tarfile.TarError, gzip.BadGzipFile, EOFError, zlib.error)
+
+
+LayoutCheck = Callable[[set[str] | dict[str, zipfile.ZipInfo]], bool]
+
+
+def has_strata_terminal_layout(entries: set[str] | dict[str, zipfile.ZipInfo]) -> bool:
+    """The official Strata Terminal archive ships bin/strata and serve/server.py at its root."""
+    return ("bin/strata" in entries or "bin/strata.exe" in entries) and "serve/server.py" in entries
 
 
 def safe_member(name, *, directory=False):

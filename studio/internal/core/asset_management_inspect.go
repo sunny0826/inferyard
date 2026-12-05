@@ -334,6 +334,9 @@ func (s *Service) inspectDeleteEngineAsset(u UserSettings, paths *BoundPaths, re
 		if !eng.Deletable {
 			return AssetDeleteInfo{}, errAssetNotDeletable()
 		}
+		if eng.Kind == "local_installation" && eng.InstallMode == ManagedStrataInstallMode {
+			return s.inspectManagedDirEngineDelete(u, paths, eng, managedStrataScope, managedStrataInstallDirResolver)
+		}
 		if eng.Kind == "local_installation" && (eng.InstallMode == managedEngineVenvInstallMode || (eng.InstallMode == "binary" && eng.Family == "ninfer")) {
 			return s.inspectManagedVenvEngineDelete(u, paths, eng)
 		}

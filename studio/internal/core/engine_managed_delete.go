@@ -17,6 +17,9 @@ func (s *Service) deleteManagedLocalInstallationEngine(name string, eng EngineAs
 	if eng.Family == "polystrata" {
 		return s.deleteManagedPolystrataEngine(name, eng, expectedTarget, expectedFP)
 	}
+	if eng.Family == "strata" {
+		return s.deleteManagedStrataEngine(eng, expectedTarget, expectedFP)
+	}
 	if eng.InstallMode == managedEngineVenvInstallMode || (eng.InstallMode == "binary" && eng.Family == "ninfer") {
 		return s.deleteManagedVenvEngine(eng, expectedTarget, expectedFP)
 	}
@@ -180,8 +183,14 @@ func verifyManagedVenvTreeSafe(root string) error {
 }
 
 func (s *Service) inspectManagedVenvEngineDelete(u UserSettings, paths *BoundPaths, eng EngineAsset) (AssetDeleteInfo, *ApiError) {
+	return s.inspectManagedDirEngineDelete(u, paths, eng, managedVenvScope, managedVenvInstallDirResolver)
+}
+
+func (s *Service) inspectManagedDirEngineDelete(
+	u UserSettings, paths *BoundPaths, eng EngineAsset, scope string, resolve managedInstallDirResolver,
+) (AssetDeleteInfo, *ApiError) {
 	rawPath := s.findAssetRawPath("engine", eng.Name, eng.Path)
-	installDir, _, ok := managedVenvInstallDir(rawPath, eng.Path, workspaceEnginesRoot(u, paths), derivedResultsRoot(u, paths))
+	installDir, ok := resolve(u, paths, rawPath, eng.Path)
 	if !ok {
 		return AssetDeleteInfo{}, errAssetNotDeletable()
 	}
@@ -192,19 +201,42 @@ func (s *Service) inspectManagedVenvEngineDelete(u UserSettings, paths *BoundPat
 	if managedVenvHasExternalDependents(installDir, eng.Path, s.registry().engines) {
 		return AssetDeleteInfo{}, errAssetNotDeletable()
 	}
-	raw := fmt.Sprintf("managed_venv_engine|%s|true|%d|%s", installDir, reclaimable, manifestHash)
+	raw := fmt.Sprintf("%s|%s|true|%d|%s", scope, installDir, reclaimable, manifestHash)
 	sum := sha256.Sum256([]byte(raw))
 	return AssetDeleteInfo{
 		Kind: "engine", Name: eng.Name, TargetPath: installDir,
 		Fingerprint:      hex.EncodeToString(sum[:]),
-		ReclaimableBytes: ptr(reclaimable), Scope: "managed_venv_engine",
+		ReclaimableBytes: ptr(reclaimable), Scope: scope,
 	}, nil
 }
 
 var removeStagedManagedEngineDir = os.RemoveAll
 
+type managedInstallDirResolver func(u UserSettings, paths *BoundPaths, rawPath, canonPath string) (string, bool)
+
+const (
+	managedVenvScope   = "managed_venv_engine"
+	managedStrataScope = "managed_strata_engine"
+)
+
+func managedVenvInstallDirResolver(u UserSettings, paths *BoundPaths, rawPath, canonPath string) (string, bool) {
+	installDir, _, ok := managedVenvInstallDir(rawPath, canonPath, workspaceEnginesRoot(u, paths), derivedResultsRoot(u, paths))
+	return installDir, ok
+}
+
+func managedStrataInstallDirResolver(u UserSettings, paths *BoundPaths, rawPath, canonPath string) (string, bool) {
+	return managedStrataInstallDir(rawPath, canonPath, workspaceEnginesRoot(u, paths), derivedResultsRoot(u, paths))
+}
+
 func (s *Service) deleteManagedVenvEngine(eng EngineAsset, expectedTarget, expectedFP string) *ApiError {
-	failure := s.runDeleteManagedVenvEngine(eng, expectedTarget, expectedFP)
+	return s.finishDeleteManagedDirEngine(s.runDeleteManagedDirEngine(eng, expectedTarget, expectedFP, managedVenvScope, managedVenvInstallDirResolver))
+}
+
+func (s *Service) deleteManagedStrataEngine(eng EngineAsset, expectedTarget, expectedFP string) *ApiError {
+	return s.finishDeleteManagedDirEngine(s.runDeleteManagedDirEngine(eng, expectedTarget, expectedFP, managedStrataScope, managedStrataInstallDirResolver))
+}
+
+func (s *Service) finishDeleteManagedDirEngine(failure *ApiError) *ApiError {
 	if failure == nil {
 		s.VerifyEngines()
 		_ = s.RefreshAssets()
@@ -214,6 +246,12 @@ func (s *Service) deleteManagedVenvEngine(eng EngineAsset, expectedTarget, expec
 }
 
 func (s *Service) runDeleteManagedVenvEngine(eng EngineAsset, expectedTarget, expectedFP string) *ApiError {
+	return s.runDeleteManagedDirEngine(eng, expectedTarget, expectedFP, managedVenvScope, managedVenvInstallDirResolver)
+}
+
+func (s *Service) runDeleteManagedDirEngine(
+	eng EngineAsset, expectedTarget, expectedFP, scope string, resolve managedInstallDirResolver,
+) *ApiError {
 	rawPath := s.findAssetRawPath("engine", eng.Name, eng.Path)
 	s.settingsMu.Lock()
 	defer s.settingsMu.Unlock()
@@ -231,13 +269,12 @@ func (s *Service) runDeleteManagedVenvEngine(eng EngineAsset, expectedTarget, ex
 		s.mu.Unlock()
 	}()
 
-	wsEngines := workspaceEnginesRoot(u, paths)
-	installDir, _, ok := managedVenvInstallDir(rawPath, eng.Path, wsEngines, derivedResultsRoot(u, paths))
+	installDir, ok := resolve(u, paths, rawPath, eng.Path)
 	if !ok || managedVenvHasExternalDependents(installDir, eng.Path, s.registry().engines) || verifyManagedVenvTreeSafe(installDir) != nil {
 		return errAssetNotDeletable()
 	}
 	if expectedTarget != "" && (!sameFileOrPath(installDir, expectedTarget) ||
-		expectedFP != "" && standardAssetDeleteFingerprint("managed_venv_engine", installDir) != expectedFP) {
+		expectedFP != "" && standardAssetDeleteFingerprint(scope, installDir) != expectedFP) {
 		return deleteTargetChangedError()
 	}
 	removeRaw := map[string]bool{}

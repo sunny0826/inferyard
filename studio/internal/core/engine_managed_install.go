@@ -370,7 +370,7 @@ func discoverManagedEngineInstallations(root string) []string {
 			continue
 		}
 		receipt, managed := readManagedEngineReceipt(dir)
-		if managed && (receipt.InstallMode == managedEngineVenvInstallMode || receipt.Family == "ninfer") || hasPolystrataRuntimeReceipt(dir) {
+		if managed && (receipt.InstallMode == managedEngineVenvInstallMode || receipt.Family == "ninfer") || hasPolystrataRuntimeReceipt(dir) || hasStrataRuntimeReceipt(dir) {
 			out = append(out, path)
 		}
 	}

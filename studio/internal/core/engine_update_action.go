@@ -224,6 +224,28 @@ func (s *Service) UpdateEngine(engineName string) (DownloadTask, *ApiError) {
 		return s.createEngineDownloadTask(info.DownloadURL, "", preferredBase, displayName, info.AssetBytes, replaced)
 
 	case EngineUpdateActionManaged:
+		if info.Family == "strata" {
+			if strings.TrimSpace(info.DownloadURL) == "" || !isHex64(info.ArchiveSHA256) {
+				return DownloadTask{}, &ApiError{
+					Code:    "engine_update_manual_required",
+					Message: l10n.TR("core.engine_update.err.manual_required"),
+				}
+			}
+			var dataDir string
+			var replaced *replacedEngineTarget
+			if hasEntry && entry.installation != "" {
+				_, declDataDir := readPolystrataInstallDirs(entry.installation)
+				dataDir = strings.TrimSpace(declDataDir)
+				replaced = s.resolveReplacedManagedStrataTarget(name, entry)
+			}
+			return s.createStrataSetup(StrataSetupRequest{
+				DisplayVersion: info.LatestVersion,
+				TerminalURL:    info.DownloadURL,
+				TerminalSHA256: info.ArchiveSHA256,
+				FeedURL:        strataFeedURL(info.DownloadURL),
+				DataDir:        dataDir,
+			}, replaced, "")
+		}
 		if strings.TrimSpace(info.DownloadURL) == "" || strings.TrimSpace(info.PrebuiltURL) == "" {
 			return DownloadTask{}, &ApiError{
 				Code:    "engine_update_manual_required",

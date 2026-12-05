@@ -226,6 +226,9 @@ func (s *viewState) polystrataDownloadTaskCard(c *ui.Context, task core.Download
 	detailText := strings.TrimSpace(emptyText(task.Detail))
 	logPath := strings.TrimSpace(emptyText(task.LogPath))
 	taskKindLabel := tr(c, "downloads.polystrata.task_kind")
+	if task.Kind == core.ManagedStrataInstallMode {
+		taskKindLabel = tr(c, "downloads.strata.task_kind")
+	}
 	if task.Kind == "polystrata_model" {
 		taskKindLabel = tr(c, "downloads.kind.model")
 	}
@@ -265,7 +268,9 @@ func (s *viewState) polystrataDownloadTaskCard(c *ui.Context, task core.Download
 				collapseReveal(c, "polystrata-error-"+task.TaskId, task.Error != nil, 0, func() {
 					s.downloadErrorView(c, task.Error)
 				})
-				s.polystrataRuntimeProxyGuidance(c, task)
+				if task.Kind != core.ManagedStrataInstallMode {
+					s.polystrataRuntimeProxyGuidance(c, task)
+				}
 			},
 			actions: actions,
 		})

@@ -259,6 +259,7 @@
   "downloads.toast.open_url_failed": "Unable to open link",
   "downloads.toast.opened_url": "Opened {label} in browser",
   "downloads.toast.opened_url_preview": "Opened {label} in browser (simulated)",
+  "downloads.strata.task_kind": "Strata Managed Install",
   "downloads.toast.polystrata_started": "Started PolyStrata guided install",
   "downloads.toast.queued": "Added to download queue",
   "downloads.toast.recreated": "Download task recreated",

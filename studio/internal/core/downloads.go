@@ -21,6 +21,7 @@ type downloadEntry struct {
 	retryOf         string
 	polystrata      *PolystrataSetupRequest
 	polystrataModel *PolystrataModelRequest
+	strata         *StrataSetupRequest
 	followUpModel   *PolystrataModelRequest
 	dataDir         string
 	replacedEngine  *replacedEngineTarget

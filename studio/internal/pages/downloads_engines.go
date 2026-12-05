@@ -160,11 +160,11 @@ func (s *viewState) engineFamilyRow(c *ui.Context, fam core.EngineFamilyCatalog,
 			})
 			switch {
 			case build.AcquireMode == core.EngineAcquireManagedSetup && (build.Platform == hostPlatform || build.Platform == "any"):
-				if s.downloadActive("polystrata") || releaseInstalled {
+				if s.downloadActive("polystrata") || s.downloadActive(core.ManagedStrataInstallMode) || releaseInstalled {
 					primaryIconButton(c, remixicon.Download, trf(c, "downloads.engines.install_label", "id", fam.ID)).Disabled(true)
 				} else {
 					primaryIconButton(c, remixicon.Download, trf(c, "downloads.engines.install_label", "id", fam.ID)).Disabled(s.busy).OnClick(func() {
-						s.acquirePolystrataEngine(rel, build)
+						s.acquireManagedSetupEngine(fam, rel, build)
 					})
 				}
 			case build.CanManagedVenvInstallOn(hostPlatform):

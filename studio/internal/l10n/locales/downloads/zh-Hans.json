@@ -259,6 +259,7 @@
   "downloads.toast.open_url_failed": "无法打开链接",
   "downloads.toast.opened_url": "已在浏览器打开 {label}",
   "downloads.toast.opened_url_preview": "已在浏览器打开 {label}（模拟）",
+  "downloads.strata.task_kind": "Strata 托管安装",
   "downloads.toast.polystrata_started": "已开始 PolyStrata 引导安装",
   "downloads.toast.queued": "已加入下载队列",
   "downloads.toast.recreated": "已重新创建下载任务",

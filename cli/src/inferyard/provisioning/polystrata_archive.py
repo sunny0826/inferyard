@@ -20,6 +20,7 @@ from inferyard.provisioning.engine_source import EngineSource, parse_engine_sour
 from inferyard.provisioning.engine_source_download import download_to_stream, run_with_client
 from inferyard.provisioning.preparation_io import NewDirectory, PreparationError, linked
 from inferyard.provisioning.runtime_archive import (
+    LayoutCheck,
     normalize_tar_name,
     resolve_virtual_symlinks,
     validate_tar_link,
@@ -100,7 +101,7 @@ def _strip_prefix_candidate(names: list[str]) -> str | None:
     return None
 
 
-def _extract_polystrata_tar(archive_path: Path, out: Path) -> NewDirectory:
+def _extract_polystrata_tar(archive_path: Path, out: Path, *, has_layout: LayoutCheck = _has_archive_layout) -> NewDirectory:
     try:
         with tarfile.open(archive_path, "r:gz") as package:
             members = package.getmembers()
@@ -160,7 +161,7 @@ def _extract_polystrata_tar(archive_path: Path, out: Path) -> NewDirectory:
         else:
             raise PreparationError("unsafe_archive_entry")
 
-    if not _has_archive_layout(files):
+    if not has_layout(files):
         raise PreparationError("polystrata_runtime_invalid")
     resolve_virtual_symlinks(symlinks)
 
@@ -207,7 +208,7 @@ def _extract_polystrata_tar(archive_path: Path, out: Path) -> NewDirectory:
     return output
 
 
-def _extract_polystrata_zip(archive_path: Path, out: Path) -> NewDirectory:
+def _extract_polystrata_zip(archive_path: Path, out: Path, *, has_layout: LayoutCheck = _has_archive_layout) -> NewDirectory:
     try:
         with zipfile.ZipFile(archive_path) as package:
             entries = zip_entries(package)
@@ -218,7 +219,7 @@ def _extract_polystrata_zip(archive_path: Path, out: Path) -> NewDirectory:
                 if rel.casefold() in _RESERVED_ARCHIVE_NAMES:
                     raise PreparationError("unsafe_archive_entry")
                 mapped[rel] = info
-            if not _has_archive_layout(mapped):
+            if not has_layout(mapped):
                 raise PreparationError("polystrata_runtime_invalid")
             output = NewDirectory(out)
             for rel, info in sorted(mapped.items()):

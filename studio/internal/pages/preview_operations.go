@@ -45,6 +45,8 @@ func (p *previewSession) dispatch(intent previewIntent) {
 		p.startDownload(op)
 	case previewPolystrataSetup:
 		p.startPolystrataSetup(op.req)
+	case previewStrataSetup:
+		p.startStrataSetup(op.req)
 	case previewPolystrataModel:
 		p.startPolystrataModel(op.req)
 	case previewCancelDownload:

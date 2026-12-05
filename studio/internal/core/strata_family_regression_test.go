@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -30,7 +31,10 @@ func TestStrataUpdateTargetsAndEvaluation(t *testing.T) {
 		map[string]string{"Strata": "v0.2.25"},
 		EngineCheckOverview{},
 		map[string]remoteEngineRelease{
-			"strata": {Version: "v0.2.26", Distribution: "Niko1221"},
+			"strata": {
+				Version: "v0.2.26", Distribution: "Niko1221",
+				Assets: []remoteReleaseAsset{{Name: "strata-control-0.1.74-macos-arm64.tar.gz", URL: strataCatalogDownload + "strata-control-0.1.74-macos-arm64.tar.gz", SHA256: strings.Repeat("b", 64)}},
+			},
 		},
 		"darwin/arm64",
 		false,
@@ -40,8 +44,8 @@ func TestStrataUpdateTargetsAndEvaluation(t *testing.T) {
 	if !info.HasUpdate || info.Family != "strata" || info.LatestVersion != "v0.2.26" {
 		t.Fatalf("Strata update was not evaluated: %+v", info)
 	}
-	if info.Action != EngineUpdateActionExternal {
-		t.Fatalf("Strata update action = %q", info.Action)
+	if info.Action != EngineUpdateActionManaged || !strings.HasSuffix(info.DownloadURL, "strata-control-0.1.74-macos-arm64.tar.gz") || !isHex64(info.ArchiveSHA256) {
+		t.Fatalf("Strata update must resolve to a managed Terminal upgrade: %+v", info)
 	}
 }
 

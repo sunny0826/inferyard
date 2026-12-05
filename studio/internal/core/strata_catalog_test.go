@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-func TestStrataCatalogUsesOfficialDownloadsNotPolystrata(t *testing.T) {
+func TestStrataCatalogIsManagedLikePolystrata(t *testing.T) {
 	catalog := DefaultEngineCatalog()
 	family, ok := catalog.FamilyByID("strata")
 	if !ok {
@@ -17,37 +17,38 @@ func TestStrataCatalogUsesOfficialDownloadsNotPolystrata(t *testing.T) {
 	if family.HomepageURL != "https://github.com/Niko1221/Strata" || family.ReleasesURL != "https://github.com/Niko1221/Strata/releases" {
 		t.Fatalf("unexpected Strata source: %+v", family)
 	}
-	if family.Name != "Strata" || family.ModelFormat != "strata" || family.ExternalApp != true {
-		t.Fatalf("unexpected Strata identity: %+v", family)
+	if family.Name != "Strata" || family.ModelFormat != "strata" || family.ExternalApp {
+		t.Fatalf("Strata must be a managed engine family, not an external app: %+v", family)
 	}
 	if !family.SupportsWizard {
 		t.Fatal("Strata catalog entry cannot open the local engine wizard")
 	}
 	for _, platform := range []string{"darwin/arm64", "linux/amd64", "windows/amd64"} {
 		builds := family.Releases[0].BuildsForPlatform(platform)
-		if len(builds) != 1 || builds[0].AcquireMode != EngineAcquireExternalPage {
-			t.Fatalf("missing official build for %s: %+v", platform, builds)
+		if len(builds) != 1 || builds[0].AcquireMode != EngineAcquireManagedSetup {
+			t.Fatalf("missing managed build for %s: %+v", platform, builds)
 		}
 		artifacts := builds[0].Artifacts
-		if len(artifacts) != 2 || artifacts[0].Bytes <= 0 || len(artifacts[0].SHA256) != 64 {
-			t.Fatalf("invalid official artifact for %s: %+v", platform, artifacts)
+		if len(artifacts) != 2 || artifacts[0].Role != "engine" || artifacts[1].Role != "update_feed" {
+			t.Fatalf("expected terminal + feed artifacts for %s: %+v", platform, artifacts)
 		}
-		if !strings.HasPrefix(artifacts[0].URL, strataCatalogDownload) || !strings.HasSuffix(artifacts[1].URL, "strata-feed.json") {
-			t.Fatalf("unexpected official URLs for %s: %+v", platform, artifacts)
+		terminal := artifacts[0]
+		if terminal.Bytes <= 0 || len(terminal.SHA256) != 64 || !strings.HasPrefix(terminal.URL, strataCatalogDownload) {
+			t.Fatalf("invalid official Terminal artifact for %s: %+v", platform, terminal)
 		}
-		if strings.Contains(strings.ToLower(builds[0].InstallCommand), "simplexai") {
-			t.Fatalf("PolyStrata source leaked into Strata build: %s", builds[0].InstallCommand)
+		if !strings.HasSuffix(artifacts[1].URL, "strata-feed.json") {
+			t.Fatalf("unexpected feed artifact for %s: %+v", platform, artifacts[1])
 		}
-		if !strings.Contains(builds[0].InstallCommand, "STRATA_FEED=https://github.com/Niko1221/Strata/releases/download/v0.2.26") {
-			t.Fatalf("install command does not pin the v0.2.26 feed: %s", builds[0].InstallCommand)
+		if strings.Contains(strings.ToLower(builds[0].InstallCommand), "simplexai") || !strings.Contains(builds[0].InstallCommand, "prepare-strata") {
+			t.Fatalf("install command must use the managed Strata installer: %s", builds[0].InstallCommand)
 		}
-		if artifacts[1].Bytes != 56863 {
-			t.Fatalf("strata-feed.json bytes = %d, want 56863", artifacts[1].Bytes)
+		if pinned, ok := strataTerminalArtifact(platform); !ok || pinned.SHA256 != terminal.SHA256 {
+			t.Fatalf("pinned Terminal artifact mismatch for %s", platform)
 		}
 	}
 }
 
-func TestStrataUpdateFetchUsesNikoRepositoryAndExternalAction(t *testing.T) {
+func TestStrataUpdateFetchUsesNikoRepositoryAndManagedAction(t *testing.T) {
 	var path string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path = r.URL.Path
@@ -63,9 +64,24 @@ func TestStrataUpdateFetchUsesNikoRepositoryAndExternalAction(t *testing.T) {
 	if path != "/repos/Niko1221/Strata/releases/latest" || rel.Family != "strata" || rel.Distribution != "Niko1221" || rel.Version != "v0.2.26" {
 		t.Fatalf("unexpected release: path=%s release=%+v", path, rel)
 	}
-	action, _ := resolveEngineUpdateAction(EngineUpdateInfo{Family: "strata", HasUpdate: true}, registryEntry{}, false, "", false)
-	if action != EngineUpdateActionExternal {
+	terminal := "https://github.com/Niko1221/Strata/releases/download/v0.2.27/strata-control-0.1.75-macos-arm64.tar.gz"
+	action, _ := resolveEngineUpdateAction(EngineUpdateInfo{Family: "strata", HasUpdate: true, DownloadURL: terminal, ArchiveSHA256: strings.Repeat("a", 64)}, registryEntry{}, false, "darwin/arm64", false)
+	if action != EngineUpdateActionManaged {
 		t.Fatalf("Strata update action = %s", action)
+	}
+	if action, _ := resolveEngineUpdateAction(EngineUpdateInfo{Family: "strata", HasUpdate: true, DownloadURL: terminal}, registryEntry{}, false, "darwin/arm64", false); action != EngineUpdateActionDrawer {
+		t.Fatalf("Strata update without a verified archive digest must fall back to drawer, got %s", action)
+	}
+	if strataFeedURL(terminal) != "https://github.com/Niko1221/Strata/releases/download/v0.2.27" {
+		t.Fatalf("unexpected feed folder: %s", strataFeedURL(terminal))
+	}
+	asset, ok := matchStrataTerminalAsset([]remoteReleaseAsset{
+		{Name: "Strata-0.2.27-macos-arm64.dmg", URL: "x"},
+		{Name: "strata-control-0.1.75-macos-arm64.tar.gz", URL: terminal, SHA256: strings.Repeat("a", 64)},
+		{Name: "strata-control-0.1.75.1-linux-x86_64.tar.gz", URL: "y"},
+	}, "darwin/arm64")
+	if !ok || asset.URL != terminal {
+		t.Fatalf("Strata Terminal asset not matched: %+v", asset)
 	}
 }
 
