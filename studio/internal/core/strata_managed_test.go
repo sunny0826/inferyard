@@ -128,3 +128,25 @@ func TestStrataManagedEngineDeleteInspectAndRun(t *testing.T) {
 		t.Fatalf("installation still registered after delete: %+v", insts)
 	}
 }
+
+func TestManagedEngineDeleteTreatsDataDirInsideInstallAsDependency(t *testing.T) {
+	installDir := t.TempDir()
+	other := t.TempDir()
+	declaration, _ := json.Marshal(map[string]any{
+		"executable":        filepath.Join(other, "python", "bin", "python"),
+		"working_directory": other,
+		"runtime_roots":     []string{other},
+		"data_dir":          filepath.Join(installDir, "Strata-data"),
+	})
+	instPath := filepath.Join(other, "installation.json")
+	if err := os.WriteFile(instPath, declaration, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	engines := []registryEntry{
+		{path: instPath, installation: instPath, family: "polystrata"},
+		{path: filepath.Join(installDir, "installation.json"), installation: filepath.Join(installDir, "installation.json")},
+	}
+	if !managedVenvHasExternalDependents(installDir, engines[1].path, engines) {
+		t.Fatal("another installation whose data_dir lives inside the install dir must block deletion")
+	}
+}

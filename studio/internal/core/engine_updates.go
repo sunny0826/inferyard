@@ -398,6 +398,9 @@ func evaluateEngineUpdates(
 								prebuiltURL, prebuiltSHA256 = "", ""
 							}
 						} else if familyID == "strata" {
+							// Only a release that ships a Terminal archive for this platform is a one-click upgrade;
+							// a tag seen without its assets (for example after GitHub rate limiting) must not reuse the old archive.
+							archiveSHA256 = ""
 							if asset, hasAsset := matchStrataTerminalAsset(rem.Assets, platform); hasAsset {
 								downloadURL, assetName, assetBytes, archiveSHA256 = asset.URL, asset.Name, asset.Bytes, asset.SHA256
 							}

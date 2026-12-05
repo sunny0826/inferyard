@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- feat(cli,studio): make Strata a managed engine like PolyStrata (`engine prepare-strata`, managed install/upgrade/uninstall, release-version tracking)
+- feat(cli,studio): make Strata a managed engine like PolyStrata (`engine prepare-strata` installs the Terminal and q4_lite engine component from the signed feed; managed install/upgrade/uninstall, release-version tracking)
 
 ## 0.0.38
 

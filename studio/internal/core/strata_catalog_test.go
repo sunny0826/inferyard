@@ -75,13 +75,15 @@ func TestStrataUpdateFetchUsesNikoRepositoryAndManagedAction(t *testing.T) {
 	if strataFeedURL(terminal) != "https://github.com/Niko1221/Strata/releases/download/v0.2.27" {
 		t.Fatalf("unexpected feed folder: %s", strataFeedURL(terminal))
 	}
+	older := "https://github.com/Niko1221/Strata/releases/download/v0.2.27/strata-control-0.1.75-macos-arm64.tar.gz"
 	asset, ok := matchStrataTerminalAsset([]remoteReleaseAsset{
 		{Name: "Strata-0.2.27-macos-arm64.dmg", URL: "x"},
-		{Name: "strata-control-0.1.75-macos-arm64.tar.gz", URL: terminal, SHA256: strings.Repeat("a", 64)},
+		{Name: "strata-control-0.1.75-macos-arm64.tar.gz", URL: older, SHA256: strings.Repeat("a", 64)},
 		{Name: "strata-control-0.1.75.1-linux-x86_64.tar.gz", URL: "y"},
+		{Name: "strata-control-0.1.75.1-macos-arm64.tar.gz", URL: terminal, SHA256: strings.Repeat("b", 64)},
 	}, "darwin/arm64")
 	if !ok || asset.URL != terminal {
-		t.Fatalf("Strata Terminal asset not matched: %+v", asset)
+		t.Fatalf("the newest Terminal build for the platform must win: %+v", asset)
 	}
 }
 

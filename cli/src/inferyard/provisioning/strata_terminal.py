@@ -25,8 +25,8 @@ from inferyard.provisioning.strata_terminal_pinned import (
 )
 from inferyard.provisioning.strata_terminal_archive import (
     acquire_terminal,
-    check_feed,
     file_sha256,
+    install_shape_engine,
     preflight,
     resolve_terminal,
     terminal_dir,
@@ -61,9 +61,7 @@ def _platform_key(platform_info: tuple[str, str] | None) -> str:
     system, machine = (
         platform_info if platform_info is not None else (platform.system(), platform.machine())
     )
-    arch = {"amd64": "x64", "x86_64": "x64", "arm64": "arm64", "aarch64": "arm64"}.get(
-        machine, machine
-    )
+    arch = {"x86_64": "amd64", "aarch64": "arm64"}.get(machine.lower(), machine.lower())
     return f"{system.lower()}/{arch}"
 
 
@@ -104,6 +102,7 @@ def prepare_strata(
     platform_info: tuple[str, str] | None = None,
     disk_usage_fn=shutil.disk_usage,
     sign_runner=None,
+    engine: bool = True,
 ) -> dict:
     """Install the official Strata Terminal into `out/terminal/<version>` and register it."""
     expected_sha256 = validate_sha256(expected_sha256)
@@ -129,6 +128,9 @@ def prepare_strata(
         expected_sha256 = pinned[1]["sha256"]
         if release_version is None:
             release_version = STRATA_PINNED_RELEASE
+    elif remote is not None and expected_sha256 is None:
+        # A custom remote archive is unpacked and its launcher is executed for the feed check.
+        raise PreparationError("invalid_input")
     source_name = remote.filename if remote is not None else local_archive.name
     if terminal_version is None:
         terminal_version = parse_terminal_version(source_name)
@@ -224,20 +226,21 @@ def prepare_strata(
             proxy_origin=proxy_origin,
             client=client,
             emitter=progress,
+            feed=feed_url,
+            sign_runner=sign_runner,
         )
 
-    progress.update(
-        "setup_engine",
-        0,
-        None,
-        step=3,
-        step_total=4,
-        detail="checking release signature",
-        force=True,
-    )
     terminal_path = terminal_dir(out_path, terminal_version)
-    if not reused:
-        check_feed(terminal_path, feed_url, timeout_seconds=timeout_seconds, runner=sign_runner)
+    engine_component = None
+    if engine:
+        progress.update(
+            "setup_engine", 0, None, step=3, step_total=4,
+            detail="installing Strata engine component", force=True,
+        )
+        engine_component = install_shape_engine(
+            out_path, feed=feed_url, platform_key=platform_key, timeout_seconds=timeout_seconds,
+            proxy_origin=proxy_origin, client=client, emitter=progress,
+        )
 
     if os.path.lexists(data_path) and (linked(data_path) or not data_path.is_dir()):
         raise PreparationError("invalid_input")
@@ -300,6 +303,7 @@ def prepare_strata(
         "terminal_version": terminal_version,
         "engine_only": True,
         "resumed": bool(reused),
+        "engine_component": engine_component,
         "ready_to_run": True,
         "model_requests_sent": 0,
     }

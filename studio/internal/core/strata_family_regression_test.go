@@ -47,6 +47,19 @@ func TestStrataUpdateTargetsAndEvaluation(t *testing.T) {
 	if info.Action != EngineUpdateActionManaged || !strings.HasSuffix(info.DownloadURL, "strata-control-0.1.74-macos-arm64.tar.gz") || !isHex64(info.ArchiveSHA256) {
 		t.Fatalf("Strata update must resolve to a managed Terminal upgrade: %+v", info)
 	}
+	// A newer tag whose release assets are unavailable must not reuse the installed archive for a one-click upgrade.
+	bare := evaluateEngineUpdates(
+		[]registryEntry{entry},
+		map[string]string{"Strata": "v0.2.25"},
+		EngineCheckOverview{},
+		map[string]remoteEngineRelease{"strata": {Version: "v0.2.27", Distribution: "Niko1221"}},
+		"darwin/arm64",
+		false,
+		"12",
+	)["Strata"]
+	if bare.HasUpdate && (bare.Action != EngineUpdateActionDrawer || isHex64(bare.ArchiveSHA256)) {
+		t.Fatalf("tag without Terminal assets must fall back to a manual update: %+v", bare)
+	}
 }
 
 func TestInitAndRegisterLocalEngineAcceptsStrata(t *testing.T) {

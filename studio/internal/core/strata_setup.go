@@ -255,10 +255,6 @@ func (s *Service) runStrataSetup(ctx context.Context, binary string, d *download
 			if c, err := canonical(instPath); err == nil {
 				instPath = c
 			}
-			if regErr == nil {
-				s.cleanupReplacedManagedStrataEngine(d.replacedEngine, instPath)
-				s.VerifyEngines()
-			}
 			s.mu.Lock()
 			d.Task.FinishedAt = ptr(now())
 			d.Task.InstallationPath = ptr(instPath)
@@ -276,6 +272,10 @@ func (s *Service) runStrataSetup(ctx context.Context, binary string, d *download
 			s.Bus.Publish("download.state", map[string]any{"task": taskSnap})
 			if doneOK {
 				go func() {
+					// The old version is removed only after this task leaves the downloading state,
+					// so the workspace-busy guard in the delete path no longer sees the upgrade itself.
+					s.cleanupReplacedManagedStrataEngine(d.replacedEngine, instPath)
+					s.VerifyEngines()
 					_ = s.RefreshAssets()
 					s.publishEngineUpdatesEvent(false)
 				}()
@@ -370,22 +370,35 @@ func matchStrataTerminalAsset(assets []remoteReleaseAsset, platform string) (rem
 		"linux/amd64":   {"linux-x86_64"},
 		"windows/amd64": {"windows-x86_64"},
 	}
+	var best *remoteReleaseAsset
 	for _, a := range assets {
 		name := strings.ToLower(strings.TrimSpace(a.Name))
 		if name == "" {
 			name = strings.ToLower(path.Base(strings.TrimSpace(a.URL)))
 		}
-		if !strings.HasPrefix(name, "strata-control-") {
+		if !strings.HasPrefix(name, "strata-control-") || !(strings.HasSuffix(name, ".tar.gz") || strings.HasSuffix(name, ".zip")) {
 			continue
 		}
-		if !strings.HasSuffix(name, ".tar.gz") && !strings.HasSuffix(name, ".zip") {
+		if !slices.ContainsFunc(markers[strings.TrimSpace(platform)], func(marker string) bool { return strings.Contains(name, marker) }) {
 			continue
 		}
-		if slices.ContainsFunc(markers[strings.TrimSpace(platform)], func(marker string) bool { return strings.Contains(name, marker) }) {
-			return a, true
+		// One release can ship several Terminal builds per platform; the newest wins, as install-manifest.txt does.
+		if best == nil {
+			best = &a
+		} else if cmp, ok := compareEngineVersions(strataAssetTerminalVersion(a.Name), strataAssetTerminalVersion(best.Name)); ok && cmp > 0 {
+			best = &a
 		}
 	}
-	return remoteReleaseAsset{}, false
+	if best == nil {
+		return remoteReleaseAsset{}, false
+	}
+	return *best, true
+}
+
+// strataAssetTerminalVersion extracts "0.1.74.1" from a Terminal archive name for ordering.
+func strataAssetTerminalVersion(name string) string {
+	rest := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(name)), "strata-control-")
+	return strings.SplitN(rest, "-", 2)[0]
 }
 
 func (s *Service) resolveReplacedManagedStrataTarget(name string, entry registryEntry) *replacedEngineTarget {
@@ -424,7 +437,7 @@ func (s *Service) cleanupReplacedManagedStrataEngine(replaced *replacedEngineTar
 	if managedVenvHasExternalDependents(replaced.dir, replaced.entry.path, s.registry().engines) {
 		return
 	}
-	_ = s.runDeleteManagedDirEngine(replaced.entry.engine, "", "", managedStrataScope, managedStrataInstallDirResolver)
+	_ = s.runDeleteManagedDirEngine(replaced.entry.engine, "", "", managedStrataScope, managedStrataInstallDirResolver, true)
 	if s.engineUpdater != nil && replaced.exePath != "" {
 		s.engineUpdater.clearBinaryVersion(replaced.exePath)
 	}

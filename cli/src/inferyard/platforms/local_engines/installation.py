@@ -90,7 +90,6 @@ def _verify_polystrata_layout(declaration: dict) -> None:
     validate_polystrata_layout(
         Path(declaration["working_directory"]),
         Path(declaration["executable"]),
-        require_engine=declaration["family"] != "strata",
     )
 
 

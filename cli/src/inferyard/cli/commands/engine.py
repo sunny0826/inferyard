@@ -161,6 +161,12 @@ def add_commands(commands):
         help="Strata release tag the Terminal belongs to",
     )
     prepare_strata.add_argument(
+        "--skip-engine",
+        dest="strata_skip_engine",
+        action="store_true",
+        help="install only the Terminal without the q4_lite engine component",
+    )
+    prepare_strata.add_argument(
         "--proxy-origin",
         dest="proxy_origin",
         help="explicit http(s) proxy origin (scheme://host[:port])",

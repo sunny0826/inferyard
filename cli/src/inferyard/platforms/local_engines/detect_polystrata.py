@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import platform
+import re
 from pathlib import Path
 
 from inferyard.errors import PreflightError
@@ -112,13 +113,9 @@ def find_polystrata_engine_binaries(
 
 
 def validate_polystrata_layout(
-    root: Path,
-    executable: Path,
-    *,
-    platform_system: str | None = None,
-    require_engine: bool = True,
+    root: Path, executable: Path, *, platform_system: str | None = None
 ) -> dict[str, Path]:
-    """Validate the layout and its Python; Strata downloads its engine on first launch, so only PolyStrata requires one now."""
+    """Validate PolyStrata root, venv Python, and at least one usable engine binary."""
     system = platform_system or platform.system()
     if resolve_polystrata_server_script(root) is None:
         raise PreflightError("local_engine_polystrata_server_missing")
@@ -127,7 +124,7 @@ def validate_polystrata_layout(
     if not _is_usable_binary(executable, system):
         raise PreflightError("local_engine_executable_invalid")
     binaries = find_polystrata_engine_binaries(root, platform_system=system)
-    if not binaries and require_engine:
+    if not binaries:
         raise PreflightError("local_engine_polystrata_engine_missing")
     return binaries
 
@@ -329,6 +326,15 @@ def infer_polystrata_root(executable: Path) -> Path | None:
     return None
 
 
+_STRATA_RELEASE_DIR = re.compile(r"^strata-v(\d+(?:\.\d+)+)$", re.IGNORECASE)
+
+
+def strata_release_from_dir(root: Path) -> str | None:
+    """The Strata release tag a versioned install directory name carries; None when it cannot be confirmed."""
+    match = _STRATA_RELEASE_DIR.fullmatch(root.name)
+    return f"v{match.group(1)}" if match else None
+
+
 def polystrata_installation_family(root: Path) -> str:
     if (
         versioned_terminal(root) is not None
@@ -369,16 +375,16 @@ def probe_polystrata_root(
     python_exec = pick_venv_python(venv_dir, preferred=preferred_python)
     if python_exec is None:
         return False
-    family = polystrata_installation_family(resolved)
     try:
-        validate_polystrata_layout(resolved, python_exec, require_engine=family != "strata")
+        validate_polystrata_layout(resolved, python_exec)
     except PreflightError:
         return False
+    family = polystrata_installation_family(resolved)
     dedupe_key = (family, str(resolved))
     if dedupe_key in seen:
         return True
     seen.add(dedupe_key)
-    version = read_build_version(resolved)
+    version = read_build_version(resolved) if family == "polystrata" else strata_release_from_dir(resolved)
     data_dir = _default_data_dir(resolved)
     configs = polystrata_model_configs(resolved, data_dir)
     label = (

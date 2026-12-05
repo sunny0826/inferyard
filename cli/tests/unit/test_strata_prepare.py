@@ -62,6 +62,7 @@ def test_prepare_strata_installs_terminal_receipt_and_installation(tmp_path: Pat
         release_version="v0.2.26",
         data_dir=tmp_path / "Strata-data",
         platform_info=_MACOS,
+        engine=False,
     )
     assert details["version"] == "v0.2.26" and details["terminal_version"] == "0.1.74"
     assert details["engine_only"] is True and details["ready_to_run"] is True
@@ -75,17 +76,12 @@ def test_prepare_strata_installs_terminal_receipt_and_installation(tmp_path: Pat
     receipt = json.loads((out / ".inferyard-runtime.json").read_text(encoding="utf-8"))
     assert receipt["definition"] == STRATA_RUNTIME_RECEIPT_DEFINITION
     assert receipt["terminal_version"] == "0.1.74" and len(receipt["archive_sha256"]) == 64
-    # A fresh Terminal has no engine component yet; Strata fetches it on first launch.
+    # A Terminal without its engine component cannot serve; managed installs add it from the signed feed.
     from inferyard.errors import PreflightError
     from inferyard.platforms.local_engines.detect_polystrata import validate_polystrata_layout
-    from inferyard.platforms.local_engines.installation import freeze_installation
 
-    frozen = freeze_installation(installation)
-    assert frozen["installation"]["family"] == "strata"
     with pytest.raises(PreflightError) as strict:
-        validate_polystrata_layout(
-            terminal, terminal / "python" / "bin" / "python", require_engine=True
-        )
+        validate_polystrata_layout(terminal, terminal / "python" / "bin" / "python")
     assert str(strict.value) == "local_engine_polystrata_engine_missing"
 
 
@@ -97,7 +93,7 @@ def test_prepare_strata_blocks_on_feed_signature_failure_and_leaves_no_registrat
     )
     out = tmp_path / "engines" / "strata-v0.2.26"
     with pytest.raises(PreparationError) as exc:
-        prepare_strata(out, terminal=str(archive), platform_info=_MACOS)
+        prepare_strata(out, terminal=str(archive), platform_info=_MACOS, engine=False)
     assert exc.value.reason == "strata_feed_signature_invalid"
     assert exc.value.details["failure_stage"] == "verifying"
     assert not (out / "installation.json").exists()
@@ -115,19 +111,19 @@ def test_prepare_strata_rejects_checksum_and_platform(tmp_path: Path) -> None:
         )
     assert checksum.value.reason == "engine_checksum_mismatch"
     with pytest.raises(PreparationError) as platform:
-        prepare_strata(tmp_path / "b", terminal=str(archive), platform_info=("Darwin", "x86_64"))
+        prepare_strata(tmp_path / "b", terminal=str(archive), platform_info=("Darwin", "x86_64"), engine=False)
     assert platform.value.reason == "local_engine_platform_unsupported"
 
 
 def test_prepare_strata_resume_reuses_matching_terminal(tmp_path: Path) -> None:
     archive = _terminal_archive(tmp_path / "strata-control-0.1.74-macos-arm64.tar.gz")
     out = tmp_path / "engines" / "strata-v0.2.26"
-    first = prepare_strata(out, terminal=str(archive), platform_info=_MACOS)
+    first = prepare_strata(out, terminal=str(archive), platform_info=_MACOS, engine=False)
     assert first["resumed"] is False
     with pytest.raises(PreparationError) as exists:
-        prepare_strata(out, terminal=str(archive), platform_info=_MACOS)
+        prepare_strata(out, terminal=str(archive), platform_info=_MACOS, engine=False)
     assert exists.value.reason == "output_exists"
-    again = prepare_strata(out, terminal=str(archive), resume=True, platform_info=_MACOS)
+    again = prepare_strata(out, terminal=str(archive), resume=True, platform_info=_MACOS, engine=False)
     assert again["resumed"] is True
     assert again["installation_path"] == first["installation_path"]
 
@@ -145,6 +141,7 @@ def test_cli_prepare_strata_reports_prepared_and_blocks(tmp_path: Path, capsys) 
             str(archive),
             "--release-version",
             "v0.2.26",
+            "--skip-engine",
         ]
     )
     result = json.loads(capsys.readouterr().out)
@@ -163,3 +160,40 @@ def test_cli_prepare_strata_reports_prepared_and_blocks(tmp_path: Path, capsys) 
     )
     assert blocked == 2
     assert json.loads(capsys.readouterr().out)["limitations"] == ["output_exists"]
+
+
+def test_platform_keys_match_pinned_archives_and_feed_selection() -> None:
+    from inferyard.provisioning.strata_terminal import _platform_key
+    from inferyard.provisioning.strata_terminal_pinned import select_shape_engine_package
+
+    assert _platform_key(("Linux", "x86_64")) == "linux/amd64"
+    assert _platform_key(("Windows", "AMD64")) == "windows/amd64"
+    assert _platform_key(("Darwin", "arm64")) == "darwin/arm64"
+    feed = {
+        "shape_engines": {
+            "packages": [
+                {"shape": "q4_lite", "platform": "linux-x86_64", "backend": "cuda", "url": "a-cuda-cuda12.tar.gz"},
+                {"shape": "q4_lite", "platform": "linux-x86_64", "backend": "cuda", "url": "b-cuda-cuda13.tar.gz"},
+            ]
+        }
+    }
+    assert select_shape_engine_package(feed, "linux/amd64")["url"] == "b-cuda-cuda13.tar.gz"
+    assert select_shape_engine_package(feed, "linux/arm64") is None
+
+
+def test_custom_remote_terminal_requires_a_trusted_digest(tmp_path: Path) -> None:
+    with pytest.raises(PreparationError) as exc:
+        prepare_strata(
+            tmp_path / "a",
+            terminal="https://example.invalid/strata-control-0.1.74-macos-arm64.tar.gz",
+            platform_info=_MACOS,
+            engine=False,
+        )
+    assert exc.value.reason == "invalid_input"
+
+
+def test_detect_reports_release_version_for_versioned_strata_dirs(tmp_path: Path) -> None:
+    from inferyard.platforms.local_engines.detect_polystrata import strata_release_from_dir
+
+    assert strata_release_from_dir(tmp_path / "strata-v0.2.26") == "v0.2.26"
+    assert strata_release_from_dir(tmp_path / "strata") is None

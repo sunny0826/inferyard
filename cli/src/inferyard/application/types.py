@@ -127,6 +127,7 @@ class CommandRequest:
     polystrata_prebuilt_expected_sha256: str | None = None
     strata_feed: str | None = None
     strata_release_version: str | None = None
+    strata_skip_engine: bool = False
     venv_packages: list[str] | None = None
     venv_wheel_urls: list[str] | None = None
     venv_python: str | None = None
