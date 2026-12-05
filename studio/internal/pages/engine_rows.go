@@ -2,6 +2,7 @@ package pages
 
 import (
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -27,38 +28,55 @@ func engineTrackKey(family, name, version, distribution, backend string) string 
 	return key
 }
 
-// engineVersionScheme groups versions by the format they parse as, so rows that
-// cannot be compared against each other keep a stable relative order.
-func engineVersionScheme(version string) int {
+// engineVersionShape groups versions by the format they parse as, so rows whose
+// versions cannot be compared against each other keep a fixed relative order.
+// Prerelease labels contribute their per-segment kind (numeric vs literal), because
+// two different literal labels such as "alpha" and "beta" are not safely ordered
+// against each other, while two versions sharing a shape always compare cleanly.
+func engineVersionShape(version string) string {
 	trimmed := strings.TrimSpace(version)
 	if trimmed == "" {
-		return 3
+		return "9-empty"
 	}
 	if _, ok := core.CompareEngineVersions(trimmed, trimmed); !ok {
-		return 2
+		return "8-unparseable"
 	}
-	if _, ok := core.CompareEngineVersions(trimmed, "v0.0.0"); ok {
-		return 0
+	if _, ok := core.CompareEngineVersions(trimmed, "v0.0.0"); !ok {
+		return "2-build"
 	}
-	return 1
+	idx := strings.Index(trimmed, "-")
+	if idx < 0 {
+		return "1-semver"
+	}
+	var shape strings.Builder
+	shape.WriteString("1-semver")
+	for _, part := range strings.Split(strings.ToLower(trimmed[idx+1:]), ".") {
+		if _, err := strconv.Atoi(part); err == nil {
+			shape.WriteString(".n")
+			continue
+		}
+		shape.WriteString(".l:" + part)
+	}
+	return shape.String()
 }
 
 // orderedEngineRows keeps engines of one family adjacent and lists the newest
 // version of each track first, so side-by-side llama.cpp builds stay readable.
-// Rows are ordered by track, then version scheme, then version, then name, which
-// keeps the ordering transitive even when version formats are mixed.
+// Rows are ordered by track, then version shape, then version, then name; version
+// comparison only happens inside one shape, where it is always decidable, so the
+// ordering stays transitive.
 func orderedEngineRows(engines []core.EngineAsset) []core.EngineAsset {
 	type row struct {
-		eng    core.EngineAsset
-		track  string
-		scheme int
+		eng   core.EngineAsset
+		track string
+		shape string
 	}
 	rows := make([]row, len(engines))
 	for i, eng := range engines {
 		rows[i] = row{
-			eng:    eng,
-			track:  engineTrackKey(eng.Family, eng.Name, eng.Version, eng.Distribution, eng.Backend),
-			scheme: engineVersionScheme(eng.Version),
+			eng:   eng,
+			track: engineTrackKey(eng.Family, eng.Name, eng.Version, eng.Distribution, eng.Backend),
+			shape: engineVersionShape(eng.Version),
 		}
 	}
 	sort.SliceStable(rows, func(i, j int) bool {
@@ -66,8 +84,8 @@ func orderedEngineRows(engines []core.EngineAsset) []core.EngineAsset {
 		if a.track != b.track {
 			return a.track < b.track
 		}
-		if a.scheme != b.scheme {
-			return a.scheme < b.scheme
+		if a.shape != b.shape {
+			return a.shape < b.shape
 		}
 		if cmp, ok := core.CompareEngineVersions(a.eng.Version, b.eng.Version); ok && cmp != 0 {
 			return cmp > 0

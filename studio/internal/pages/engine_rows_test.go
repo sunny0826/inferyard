@@ -69,7 +69,7 @@ func TestOrderedEngineRowsIsTransitiveWithMixedVersionSchemes(t *testing.T) {
 		{Name: "C", Family: "llama-cpp", Version: "b2000", Distribution: "ggml-org", Backend: "cpu"},
 	}
 	want := []string{"B", "C", "A"}
-	for _, perm := range [][]int{{0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0}} {
+	for _, perm := range permutations(3) {
 		input := make([]core.EngineAsset, len(perm))
 		for i, idx := range perm {
 			input[i] = engines[idx]
@@ -81,4 +81,49 @@ func TestOrderedEngineRowsIsTransitiveWithMixedVersionSchemes(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestOrderedEngineRowsIsTransitiveAcrossPrereleaseLabels(t *testing.T) {
+	engines := []core.EngineAsset{
+		{Name: "A", Family: "llama-cpp", Version: "v1.0.0-alpha.1", Distribution: "ggml-org", Backend: "cpu"},
+		{Name: "B", Family: "llama-cpp", Version: "v1.0.0-beta.1", Distribution: "ggml-org", Backend: "cpu"},
+		{Name: "C", Family: "llama-cpp", Version: "v1.0.0-alpha.2", Distribution: "ggml-org", Backend: "cpu"},
+	}
+	// alpha and beta are different literal labels, so they form separate groups
+	// ordered by label; inside the alpha group alpha.2 sorts above alpha.1.
+	want := []string{"C", "A", "B"}
+	for _, perm := range permutations(3) {
+		input := make([]core.EngineAsset, len(perm))
+		for i, idx := range perm {
+			input[i] = engines[idx]
+		}
+		got := orderedEngineRows(input)
+		for i, name := range want {
+			if got[i].Name != name {
+				t.Fatalf("input order %v: row[%d] = %q, want %q (all: %+v)", perm, i, got[i].Name, name, got)
+			}
+		}
+	}
+}
+
+func permutations(n int) [][]int {
+	var out [][]int
+	idx := make([]int, n)
+	for i := range idx {
+		idx[i] = i
+	}
+	var recurse func(start int)
+	recurse = func(start int) {
+		if start == n-1 {
+			out = append(out, append([]int(nil), idx...))
+			return
+		}
+		for i := start; i < n; i++ {
+			idx[start], idx[i] = idx[i], idx[start]
+			recurse(start + 1)
+			idx[start], idx[i] = idx[i], idx[start]
+		}
+	}
+	recurse(0)
+	return out
 }
