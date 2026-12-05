@@ -230,11 +230,11 @@ func managedStrataInstallDirResolver(u UserSettings, paths *BoundPaths, rawPath,
 }
 
 func (s *Service) deleteManagedVenvEngine(eng EngineAsset, expectedTarget, expectedFP string) *ApiError {
-	return s.finishDeleteManagedDirEngine(s.runDeleteManagedDirEngine(eng, expectedTarget, expectedFP, managedVenvScope, managedVenvInstallDirResolver, false))
+	return s.finishDeleteManagedDirEngine(s.runDeleteManagedDirEngine(eng, expectedTarget, expectedFP, managedVenvScope, managedVenvInstallDirResolver))
 }
 
 func (s *Service) deleteManagedStrataEngine(eng EngineAsset, expectedTarget, expectedFP string) *ApiError {
-	return s.finishDeleteManagedDirEngine(s.runDeleteManagedDirEngine(eng, expectedTarget, expectedFP, managedStrataScope, managedStrataInstallDirResolver, false))
+	return s.finishDeleteManagedDirEngine(s.runDeleteManagedDirEngine(eng, expectedTarget, expectedFP, managedStrataScope, managedStrataInstallDirResolver))
 }
 
 func (s *Service) finishDeleteManagedDirEngine(failure *ApiError) *ApiError {
@@ -247,20 +247,17 @@ func (s *Service) finishDeleteManagedDirEngine(failure *ApiError) *ApiError {
 }
 
 func (s *Service) runDeleteManagedVenvEngine(eng EngineAsset, expectedTarget, expectedFP string) *ApiError {
-	return s.runDeleteManagedDirEngine(eng, expectedTarget, expectedFP, managedVenvScope, managedVenvInstallDirResolver, false)
+	return s.runDeleteManagedDirEngine(eng, expectedTarget, expectedFP, managedVenvScope, managedVenvInstallDirResolver)
 }
 
-// fromUpgrade lets the managed-setup task that just finished retire the version it replaced;
-// every other guard (dependents, running services, sweeps) still applies.
 func (s *Service) runDeleteManagedDirEngine(
 	eng EngineAsset, expectedTarget, expectedFP, scope string, resolve managedInstallDirResolver,
-	fromUpgrade bool,
 ) *ApiError {
 	rawPath := s.findAssetRawPath("engine", eng.Name, eng.Path)
 	s.settingsMu.Lock()
 	defer s.settingsMu.Unlock()
 	s.mu.Lock()
-	if !fromUpgrade && s.assetWorkspaceBusyLocked() {
+	if s.assetWorkspaceBusyLocked() {
 		s.mu.Unlock()
 		return workspaceBusyError()
 	}

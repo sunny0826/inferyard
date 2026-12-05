@@ -82,7 +82,7 @@ func TestStrataUpdateFetchUsesNikoRepositoryAndManagedAction(t *testing.T) {
 		{Name: "strata-control-0.1.75.1-linux-x86_64.tar.gz", URL: "y"},
 		{Name: "strata-control-0.1.75.1-macos-arm64.tar.gz", URL: terminal, SHA256: strings.Repeat("b", 64)},
 	}, "darwin/arm64")
-	if !ok || asset.URL != terminal {
+	if !ok || asset.URL != terminal || asset.SHA256 != strings.Repeat("b", 64) {
 		t.Fatalf("the newest Terminal build for the platform must win: %+v", asset)
 	}
 }

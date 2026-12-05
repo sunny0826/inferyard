@@ -146,9 +146,8 @@ func readInstallationVersion(instPath string) string {
 		}
 	}
 	if decl.Family == "strata" {
-		if ver := strataInstalledVersion(roots); ver != "" {
-			return ver
-		}
+		// The engine component BUILD.json carries a Terminal build number, not the Strata release.
+		return strataInstalledVersion(roots)
 	}
 	subpaths := polystrataBuildJSONSubpaths()
 	for _, root := range roots {

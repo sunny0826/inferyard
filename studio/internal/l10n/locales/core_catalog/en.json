@@ -115,7 +115,7 @@
   "core.engine_catalog.note.script_or_release_register": "Run the install script or download from the release page, then register the local engine.",
   "core.engine_catalog.note.strata_linux": "Installs the official Strata Terminal and its CUDA 13 engine component with bundled Python.",
   "core.engine_catalog.note.strata_macos": "Installs the official Strata Terminal and its Metal engine component with bundled Python on Apple Silicon.",
-  "core.engine_catalog.note.strata_win": "Installs the official Strata Terminal with its bundled Python; NVIDIA engines are fetched on first launch.",
+  "core.engine_catalog.note.strata_win": "Installs the official Strata Terminal and its CUDA 13 engine component with bundled Python.",
   "core.engine_catalog.variant.strata_linux": "Linux x86_64",
   "core.engine_catalog.variant.strata_macos": "macOS arm64",
   "core.engine_catalog.variant.strata_windows": "Windows x86_64",

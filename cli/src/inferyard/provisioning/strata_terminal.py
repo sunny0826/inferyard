@@ -31,6 +31,7 @@ from inferyard.provisioning.strata_terminal_archive import (
     resolve_terminal,
     terminal_dir,
     terminal_python,
+    write_strata_receipt,
 )
 from inferyard.provisioning.http_client import validate_proxy_origin
 from inferyard.provisioning.polystrata_archive import INSTALLATION_FILE_NAME, RUNTIME_RECEIPT_NAME
@@ -231,6 +232,20 @@ def prepare_strata(
         )
 
     terminal_path = terminal_dir(out_path, terminal_version)
+    receipt_path = out_path / RUNTIME_RECEIPT_NAME
+    write_strata_receipt(
+        receipt_path,
+        {
+            "definition": STRATA_RUNTIME_RECEIPT_DEFINITION,
+            "source": source_id,
+            "archive_sha256": archive_digest,
+            "feed": feed_url,
+            "release_version": release_version or terminal_version,
+            "terminal_version": terminal_version,
+        },
+        overwrite=resume,
+    )
+
     engine_component = None
     if engine:
         progress.update(
@@ -238,8 +253,9 @@ def prepare_strata(
             detail="installing Strata engine component", force=True,
         )
         engine_component = install_shape_engine(
-            out_path, feed=feed_url, platform_key=platform_key, timeout_seconds=timeout_seconds,
-            proxy_origin=proxy_origin, client=client, emitter=progress,
+            out_path, terminal=terminal_path,
+            python_exec=terminal_python(terminal_path, system=system),
+            feed=feed_url, timeout_seconds=timeout_seconds,
         )
 
     if os.path.lexists(data_path) and (linked(data_path) or not data_path.is_dir()):
@@ -262,25 +278,6 @@ def prepare_strata(
             reason, code=2, details=failure_details("verifying", reason)
         ) from None
 
-    receipt_path = out_path / RUNTIME_RECEIPT_NAME
-    receipt = {
-        "definition": STRATA_RUNTIME_RECEIPT_DEFINITION,
-        "source": source_id,
-        "archive_sha256": archive_digest,
-        "feed": feed_url,
-        "release_version": release_version or terminal_version,
-        "terminal_version": terminal_version,
-    }
-    try:
-        if os.path.lexists(receipt_path) and (linked(receipt_path) or not resume):
-            raise PreparationError("output_exists")
-        receipt_path.write_bytes(json_bytes(receipt))
-        os.chmod(receipt_path, 0o600)
-    except OSError:
-        raise PreparationError(
-            "io_error", 4, details=failure_details("disk_write", "io_error")
-        ) from None
-    sync_directory(out_path)
     installation_path = _write_installation_file(
         out_path / INSTALLATION_FILE_NAME, installation, resume=resume
     )
@@ -303,8 +300,8 @@ def prepare_strata(
         "terminal_version": terminal_version,
         "engine_only": True,
         "resumed": bool(reused),
-        "engine_component": engine_component,
-        "ready_to_run": True,
+        "engine_component": str(engine_component) if engine_component else None,
+        "ready_to_run": engine_component is not None,
         "model_requests_sent": 0,
     }
 

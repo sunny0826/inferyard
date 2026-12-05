@@ -65,7 +65,8 @@ def test_prepare_strata_installs_terminal_receipt_and_installation(tmp_path: Pat
         engine=False,
     )
     assert details["version"] == "v0.2.26" and details["terminal_version"] == "0.1.74"
-    assert details["engine_only"] is True and details["ready_to_run"] is True
+    assert details["engine_only"] is True
+    assert details["ready_to_run"] is False  # engine=False: no engine component, so it cannot serve yet
     terminal = out / "terminal" / "0.1.74"
     assert (terminal / "bin" / "strata").is_file()
     assert os.readlink(out / "terminal" / "current") == "0.1.74"
@@ -163,22 +164,15 @@ def test_cli_prepare_strata_reports_prepared_and_blocks(tmp_path: Path, capsys) 
 
 
 def test_platform_keys_match_pinned_archives_and_feed_selection() -> None:
+    from inferyard.provisioning.runtime_archive import has_strata_terminal_layout
     from inferyard.provisioning.strata_terminal import _platform_key
-    from inferyard.provisioning.strata_terminal_pinned import select_shape_engine_package
 
     assert _platform_key(("Linux", "x86_64")) == "linux/amd64"
     assert _platform_key(("Windows", "AMD64")) == "windows/amd64"
     assert _platform_key(("Darwin", "arm64")) == "darwin/arm64"
-    feed = {
-        "shape_engines": {
-            "packages": [
-                {"shape": "q4_lite", "platform": "linux-x86_64", "backend": "cuda", "url": "a-cuda-cuda12.tar.gz"},
-                {"shape": "q4_lite", "platform": "linux-x86_64", "backend": "cuda", "url": "b-cuda-cuda13.tar.gz"},
-            ]
-        }
-    }
-    assert select_shape_engine_package(feed, "linux/amd64")["url"] == "b-cuda-cuda13.tar.gz"
-    assert select_shape_engine_package(feed, "linux/arm64") is None
+    # The official Windows Terminal ships bin/strata.cmd, not strata.exe.
+    assert has_strata_terminal_layout({"bin/strata.cmd", "serve/server.py"})
+    assert not has_strata_terminal_layout({"bin/strata.cmd"})
 
 
 def test_custom_remote_terminal_requires_a_trusted_digest(tmp_path: Path) -> None:

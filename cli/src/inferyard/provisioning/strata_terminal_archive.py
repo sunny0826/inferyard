@@ -3,13 +3,11 @@
 from __future__ import annotations
 
 import hashlib
-import io
 import math
 import os
 from pathlib import Path
 import platform
 import shutil
-import re
 import stat
 import subprocess
 import tempfile
@@ -26,21 +24,15 @@ from inferyard.provisioning.engine_source_download import (
 )
 from inferyard.provisioning.http_client import validate_proxy_origin
 from inferyard.provisioning.polystrata_preflight_checks import GIB, _disk_free_bytes
-from inferyard.provisioning.strata_terminal_pinned import (
-    MIN_DISK_HEADROOM,
-    STRATA_TERMINAL_ARCHIVES,
-    default_strata_terminal,
-    select_shape_engine_package,
-)
+from inferyard.provisioning.strata_terminal_pinned import MIN_DISK_HEADROOM, default_strata_terminal
 from inferyard.provisioning.polystrata_archive import (
     _copy_and_sha256,
     _extract_polystrata_tar,
     _extract_polystrata_zip,
 )
-from inferyard.contracts.validation import strict_json_loads
 from inferyard.platforms.local_engines.strata_layout import q4_lite_engine_dirs
 from inferyard.provisioning.polystrata_preflight import sanitize_log_line
-from inferyard.provisioning.preparation_io import PreparationError
+from inferyard.provisioning.preparation_io import PreparationError, json_bytes, linked
 from inferyard.provisioning.runtime_archive import has_strata_terminal_layout
 from inferyard.provisioning.transfer_progress import ProgressEmitter
 
@@ -219,73 +211,68 @@ def publish_terminal(
     return final
 
 
-def _has_shape_engine_layout(entries) -> bool:
-    return "BUILD.json" in entries and ("strata" in entries or "strata.exe" in entries)
+_ENSURE_SHAPE_SCRIPT = (
+    "import sys\n"
+    "from strata_control import shape_engine\n"
+    "exe = shape_engine.ensure(sys.argv[1], sys.argv[2], components=sys.argv[3])\n"
+    "sys.exit(0 if exe else 3)\n"
+)
 
 
 def install_shape_engine(
     out_path: Path,
     *,
+    terminal: Path,
+    python_exec: Path,
     feed: str,
-    platform_key: str,
     timeout_seconds: float,
-    proxy_origin: str | None,
-    client,
-    emitter: ProgressEmitter,
-) -> dict | None:
-    """Install the q4_lite engine component named by the signed feed; serve prepare needs it before launch."""
+) -> Path | None:
+    """Install the q4_lite engine component through the Terminal's own `shape_engine.ensure`.
+
+    That is the entry setup and `strata launch` use: it picks the package for this PC's GPU from the
+    signed feed, verifies the archive, package signature, and file hashes, and keeps it only after a
+    test start. InferYard needs the component before launch because `serve prepare` resolves it.
+    """
     if any(q4_lite_engine_dirs(out_path)):
         return None
-
-    def _run(active_client):
-        buffer = io.BytesIO()
-        download_to_stream(
-            active_client, f"{feed}/strata-feed.json", buffer, emitter=emitter,
-            download_stage="setup_engine", verify_stage="setup_engine", step=3, step_total=4,
-            detail="reading Strata release feed",
+    components = out_path / "components"
+    components.mkdir(parents=True, exist_ok=True)
+    env = dict(os.environ, STRATA_COMPONENTS_DIR=str(components))
+    env["PYTHONPATH"] = str(terminal) + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+    try:
+        result = subprocess.run(
+            [str(python_exec), "-c", _ENSURE_SHAPE_SCRIPT, "q4_lite", feed, str(components)],
+            cwd=str(terminal),
+            env=env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=float(timeout_seconds),
+            check=False,
         )
-        package = select_shape_engine_package(strict_json_loads(buffer.getvalue().decode("utf-8")), platform_key)
-        missing = PreparationError(
-            "strata_engine_package_missing", code=2,
-            details=failure_details("setup_engine", "strata_engine_package_missing"),
-        )
-        if package is None:
-            raise missing
-        name = str(package.get("url", ""))
-        source = parse_engine_source(name if "://" in name else f"{feed}/{name}")
-        digest_expected = package.get("sha256")
-        if not isinstance(digest_expected, str) or not re.fullmatch(r"[0-9a-f]{64}", digest_expected):
-            raise missing
-        staging = Path(tempfile.mkdtemp(prefix=".strata-engine-", dir=out_path))
-        try:
-            archive = staging / source.filename
-            with archive.open("wb") as stream:
-                _, digest = download_to_stream(
-                    active_client, source.download_url, stream, expected_sha256=digest_expected,
-                    emitter=emitter, download_stage="setup_engine", verify_stage="setup_engine",
-                    step=3, step_total=4, detail="downloading Strata engine component",
-                )
-                stream.flush()
-                os.fsync(stream.fileno())
-            engine_root = out_path / "components" / "shapes" / "q4_lite" / "engine"
-            engine_root.mkdir(parents=True, exist_ok=True)
-            target = engine_root / source.filename.removesuffix(".tar.gz").removeprefix("strata-q4-lite-")
-            if os.path.lexists(target):
-                raise PreparationError("output_exists")
-            extracted = staging / "extracted"
-            output = (
-                _extract_polystrata_tar(archive, extracted, has_layout=_has_shape_engine_layout)
-                if source.filename.endswith(".tar.gz")
-                else _extract_polystrata_zip(archive, extracted, has_layout=_has_shape_engine_layout)
-            )
-            sync_directory(output.path)
-            os.rename(output.path, target)
-            sync_directory(engine_root)
-            return {"path": str(target), "sha256": digest, "url": source.url}
-        finally:
-            shutil.rmtree(staging, ignore_errors=True)
+    except (OSError, subprocess.TimeoutExpired):
+        raise PreparationError(
+            "strata_engine_install_failed", code=2,
+            details=failure_details("setup_engine", "strata_engine_install_failed"),
+        ) from None
+    if result.returncode != 0:
+        details = failure_details("setup_engine", "strata_engine_install_failed")
+        tail = sanitize_log_line(redact_sensitive_text((result.stdout or result.stderr or "").strip()))[-300:]
+        if tail:
+            details["detail"] = tail
+        raise PreparationError("strata_engine_install_failed", code=2, details=details)
+    return next(iter(q4_lite_engine_dirs(out_path)), None)
 
-    return run_with_client(timeout_seconds, client, _run, proxy_origin=proxy_origin)
+
+def write_strata_receipt(path: Path, receipt: dict, *, overwrite: bool) -> None:
+    """Write the runtime receipt; on resume an existing regular receipt is replaced."""
+    try:
+        if os.path.lexists(path) and (linked(path) or not overwrite):
+            raise PreparationError("output_exists")
+        path.write_bytes(json_bytes(receipt))
+        os.chmod(path, 0o600)
+    except OSError:
+        raise PreparationError("io_error", 4, details=failure_details("disk_write", "io_error")) from None
 
 
 def terminal_python(terminal: Path, *, system: str) -> Path:

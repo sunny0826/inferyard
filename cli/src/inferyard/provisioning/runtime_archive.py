@@ -29,7 +29,7 @@ LayoutCheck = Callable[[set[str] | dict[str, zipfile.ZipInfo]], bool]
 
 def has_strata_terminal_layout(entries: set[str] | dict[str, zipfile.ZipInfo]) -> bool:
     """The official Strata Terminal archive ships bin/strata and serve/server.py at its root."""
-    return ("bin/strata" in entries or "bin/strata.exe" in entries) and "serve/server.py" in entries
+    return ("bin/strata" in entries or "bin/strata.exe" in entries or "bin/strata.cmd" in entries) and "serve/server.py" in entries
 
 
 def safe_member(name, *, directory=False):

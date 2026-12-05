@@ -29,32 +29,6 @@ STRATA_TERMINAL_ARCHIVES: dict[str, dict] = {
     },
 }
 
-# (feed platform, backend) for the q4_lite engine component that Qwen4 launch configs reference.
-STRATA_SHAPE_ENGINE_TARGETS: dict[str, tuple[str, str]] = {
-    "darwin/arm64": ("macos-arm64", "metal"),
-    "linux/amd64": ("linux-x86_64", "cuda"),
-    "windows/amd64": ("windows-x86_64", "cuda"),
-}
-
-
-def select_shape_engine_package(feed: dict, platform_key: str) -> dict | None:
-    """Pick the q4_lite engine package for a platform; CUDA defaults to the cuda13 build."""
-    target = STRATA_SHAPE_ENGINE_TARGETS.get(platform_key)
-    if target is None:
-        return None
-    feed_platform, backend = target
-    packages = feed.get("shape_engines", {}).get("packages", [])
-    matches = [
-        p for p in packages
-        if isinstance(p, dict) and p.get("shape") == "q4_lite"
-        and p.get("platform") == feed_platform and p.get("backend") == backend
-    ]
-    if not matches:
-        return None
-    preferred = [p for p in matches if "-cuda-cuda13" in str(p.get("url", ""))]
-    return (preferred or matches)[0]
-
-
 def default_strata_terminal(platform_key: str) -> tuple[str, dict] | None:
     """Return (URL, spec) for the pinned official Terminal archive on a platform."""
     spec = STRATA_TERMINAL_ARCHIVES.get(platform_key)
