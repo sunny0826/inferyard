@@ -1,13 +1,15 @@
 # Native preview UI e2e
 
-Builds Studio with `ui_debug` and drives one native macOS `--debug-ui` window via XCUITest against simulated data (no model service, downloads, or user settings writes). Tests pin `MYGO_LOCALE=zh-Hans` by default in the launch environment so accessibility label matching remains deterministic regardless of the host macOS locale.
+Builds Studio with `ui_debug` and drives one native macOS `--debug-ui` window via XCUITest against simulated data (no model service, downloads, or user settings writes). Tests pin `MYGO_LOCALE=zh-Hans` by default in the launch environment so accessibility label matching remains deterministic regardless of the host macOS locale, and pass `INFERYARD_DEBUG_CLOCK_SCALE=2` (honored only in `ui_debug && !release` builds, clamped to `[1, 20]`) to accelerate simulated preview timers.
 
 From the repository root (requires an unlocked, logged-in macOS desktop session with full Xcode):
 
 ```sh
-mise run test:studio-ui       # Daily: 5 core workflows
-mise run test:studio-ui:full  # Full: all 10 workflows (5 daily + 5 full-only; also run by CI)
+mise run test:studio-ui       # Daily: 8 core workflows
+mise run test:studio-ui:full  # Full: all 17 workflows (8 daily + 9 full-only; also run by CI)
 ```
+
+Workflow coverage spans preparation to report, cancellation, Context Speed (success/history/missing-timing/retry), first-use recommendations, dense resource charts, multi-model batch reports, multi-service/exit recovery, updates/notifications, LM Studio manual binding, CLI outdated upgrade & long-report pagination, Best Config / Sweep (parameter grid, combo funnel, recommended preset save), Service parameters/presets & orphan recovery, Library extra roots & engine updates, cross-machine report comparison / SVG showcase / Share Card export, Remote Nodes (pairing, tunnels/logs, remote library, config drawer), and Settings (appearance, About diagnostics, live `en` <-> `zh-Hans` switching).
 
 Watch for the macOS automation authorization prompt on first launch and keep the desktop unlocked throughout the run. Artifacts (`run.json`, `xcodebuild.log`, `Results.xcresult`) are written to a new `studio/build/ui-e2e/run-*` directory.
 

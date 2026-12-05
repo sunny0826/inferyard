@@ -4,9 +4,32 @@ package pages
 
 import (
 	"fmt"
+	"math"
+	"os"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 )
+
+const maxPreviewClockScale = 20.0
+
+// previewClockScale reads INFERYARD_DEBUG_CLOCK_SCALE (ui_debug && !release only),
+// clamping valid values to [1, 20] so native UI tests can accelerate simulated waits.
+func previewClockScale() float64 {
+	raw := strings.TrimSpace(os.Getenv("INFERYARD_DEBUG_CLOCK_SCALE"))
+	if raw == "" {
+		return 1.0
+	}
+	v, err := strconv.ParseFloat(raw, 64)
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v <= 1.0 {
+		return 1.0
+	}
+	if v > maxPreviewClockScale {
+		return maxPreviewClockScale
+	}
+	return v
+}
 
 type previewEvent struct {
 	at         time.Duration
@@ -63,7 +86,12 @@ func (p *previewSession) advance(delta time.Duration) {
 }
 
 func (p *previewSession) runClock() {
-	ticker := time.NewTicker(100 * time.Millisecond)
+	scale := previewClockScale()
+	interval := 100 * time.Millisecond
+	if scale > 1.0 {
+		interval = 25 * time.Millisecond
+	}
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
 		select {
@@ -74,7 +102,11 @@ func (p *previewSession) runClock() {
 				if p.ctx.Err() != nil || !now.After(p.lastTick) {
 					return
 				}
-				p.advance(now.Sub(p.lastTick))
+				elapsed := now.Sub(p.lastTick)
+				if scale > 1.0 {
+					elapsed = time.Duration(float64(elapsed) * scale)
+				}
+				p.advance(elapsed)
 				p.lastTick = now
 			})
 		}
