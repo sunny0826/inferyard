@@ -146,7 +146,7 @@
       "id": "INV-HIST-01",
       "domain": "benchmarks_and_evidence",
       "tier": "L1",
-      "summary": "Studio history pagination, long-report inspection, and CLI outdated upgrade retry preserve completed run history.",
+      "summary": "CLI outdated upgrade failure/retry recovery and long-report case table pagination work cleanly across Studio preview and native UI.",
       "entrypoints": [
         "mise:test:studio:all",
         "mise:test:studio-ui:full"
@@ -170,7 +170,7 @@
       "entrypoints": [
         "mise:test",
         "mise:test:studio:e2e",
-        "mise:test:studio-ui"
+        "mise:test:studio-ui:full"
       ],
       "evidence": [
         {
@@ -194,7 +194,7 @@
       "id": "INV-SPEED-02",
       "domain": "context_speed",
       "tier": "L1",
-      "summary": "Cross-platform 64K context speed boundary E2E runs consistently across macOS, Linux, and Windows.",
+      "summary": "Public 64K CLI context speed fixture runs on macOS, Linux, and Windows; fresh-workspace Studio 64K launch runs on macOS and Windows (Linux skips the community candidate).",
       "entrypoints": [
         "mise:test:studio:e2e",
         "workflow:.github/workflows/nightly.yml::studio-e2e"
@@ -376,14 +376,15 @@
       "entrypoints": [
         "mise:test:studio",
         "mise:test:studio:all",
-        "mise:regress:local"
+        "mise:regress:local",
+        "workflow:.github/workflows/nightly.yml::macos-suite"
       ],
       "evidence": [
         {
           "file": "studio/internal/core/external_conn_probe_darwin_test.go",
           "symbols": [
             "TestDarwinExternalConnProbeRealLibprocAndLsof",
-            "TestProbePortUsingRunnerErrorsAndLANPeer"
+            "TestDarwinExternalConnProbeErrorsAndLANPeer"
           ]
         }
       ]
@@ -668,7 +669,7 @@
       "id": "INV-NODE-05",
       "domain": "remote_nodes_and_tunnels",
       "tier": "L2",
-      "summary": "Physical multi-OS LAN broadcast discovery, Hyper-V interface filtering, and real remote host lifecycles pass across 64G, omarchy, and San3an-win.",
+      "summary": "Real-machine LAN zero-IP UDP broadcast discovery and Hyper-V virtual interface filtering pass on local multi-NIC hosts.",
       "entrypoints": [
         "mise:test:studio:e2e:lan",
         "mise:regress:hardware"
@@ -680,7 +681,18 @@
             "TestRemoteNodeHostInterfacesAndHyperVFilter",
             "TestRemoteNodeLANRealBroadcast"
           ]
-        },
+        }
+      ]
+    },
+    {
+      "id": "INV-NODE-06",
+      "domain": "remote_nodes_and_tunnels",
+      "tier": "L2",
+      "summary": "Physical cross-OS remote host pairing, engine install, inference, and report sync lifecycle pass across 64G, omarchy, and San3an-win (INFERYARD_LINUX_E2E=1).",
+      "entrypoints": [
+        "skill:.agents/skills/multi-platform-e2e/SKILL.md"
+      ],
+      "evidence": [
         {
           "file": "studio/tests/e2e/remote_node_linux_real_test.go",
           "symbols": ["TestRemoteNodeLinuxReal"]

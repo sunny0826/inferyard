@@ -28,6 +28,8 @@ on:
       - "LICENSE"
       - "mise.toml"
       - ".github/workflows/package-check.yml"
+      - ".github/workflows/nightly.yml"
+      - ".github/workflows/release.yml"
   pull_request:
     paths:
       - "README.md"
@@ -55,6 +57,8 @@ on:
       - "LICENSE"
       - "mise.toml"
       - ".github/workflows/package-check.yml"
+      - ".github/workflows/nightly.yml"
+      - ".github/workflows/release.yml"
   workflow_dispatch:
 permissions:
   contents: read

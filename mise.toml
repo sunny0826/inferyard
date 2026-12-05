@@ -74,7 +74,7 @@ description = "Run real-machine cross-host LAN zero-IP broadcast & Hyper-V inter
 depends = ["cli:sync"]
 dir = "studio"
 env = { GOTOOLCHAIN = "go1.27.3", GOPROXY = "https://goproxy.cn,direct", CGO_ENABLED = "0", INFERYARD_LAN_E2E = "1" }
-run = "go test -v -timeout 10m ./tests/e2e/ -run 'TestRemoteNodeHostInterfacesAndHyperVFilter|TestRemoteNodeLANRealBroadcast' -count=1"
+run = 'go test -v -timeout 10m ./tests/e2e/ -run "TestRemoteNodeHostInterfacesAndHyperVFilter|TestRemoteNodeLANRealBroadcast" -count=1'
 
 [tasks.lint]
 description = "Run CLI and repo-wide Python static/type lint"
@@ -103,7 +103,7 @@ run = "python tools/check_file_length.py --base origin/main"
 
 [tasks."test:tools"]
 description = "Run repository tooling, release, terminology, and INV-* regression manifest self-tests"
-run = "python -m unittest discover -s tools -p 'test_*.py'"
+run = "python -m unittest discover -s tools"
 
 [tasks."regress:fast"]
 description = "Run L0 fast regression gate (PR checks + tooling and INV-* manifest validation)"

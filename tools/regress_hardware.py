@@ -148,6 +148,8 @@ def select_suites(
 ) -> tuple[list[HardwareSuite], list[HardwareSuite]]:
     if only:
         requested = _parse_only(only)
+        if not requested:
+            raise ValueError("--only requires at least one suite name")
         unknown = [name for name in requested if name not in SUITE_BY_NAME]
         if unknown:
             known = ", ".join(SUITE_BY_NAME)

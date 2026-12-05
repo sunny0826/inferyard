@@ -191,7 +191,7 @@ func TestDarwinExternalConnProbeRealLibprocAndLsof(t *testing.T) {
 	}
 }
 
-func TestProbePortUsingRunnerErrorsAndLANPeer(t *testing.T) {
+func TestDarwinExternalConnProbeErrorsAndLANPeer(t *testing.T) {
 	if got := ProbePortExternalConnections(context.Background(), 0, nil); got.Status != ExclusivityUnknown {
 		t.Fatalf("invalid port 0 must report unknown, got %+v", got)
 	}

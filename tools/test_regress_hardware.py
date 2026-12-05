@@ -58,6 +58,13 @@ class RegressHardwareTests(unittest.TestCase):
         self.assertEqual(rc, 2)
         self.assertIn("requires platform (darwin)", err_os.getvalue())
 
+        for empty_arg in ("", " , "):
+            err_empty = io.StringIO()
+            with contextlib.redirect_stderr(err_empty):
+                rc = regress_hardware.main(["--only", empty_arg], host_platform="darwin")
+            self.assertEqual(rc, 2)
+            self.assertIn("at least one suite name", err_empty.getvalue())
+
     def test_fail_fast_and_keep_going_execution(self) -> None:
         executed: list[str] = []
 
