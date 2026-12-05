@@ -149,6 +149,45 @@ func TestEngineSemverCoreComparesNumerically(t *testing.T) {
 	}
 }
 
+func TestOrderedEngineRowsHandlesUppercasePrefixAndShorterPrerelease(t *testing.T) {
+	cases := []struct {
+		name    string
+		engines []core.EngineAsset
+		want    []string
+	}{
+		{
+			name: "uppercase V prefix",
+			engines: []core.EngineAsset{
+				{Name: "A", Family: "llama-cpp", Version: "v1.0.0", Distribution: "ggml-org", Backend: "cpu"},
+				{Name: "B", Family: "llama-cpp", Version: "V2.0.0", Distribution: "ggml-org", Backend: "cpu"},
+			},
+			want: []string{"B", "A"},
+		},
+		{
+			name: "shorter prerelease label",
+			engines: []core.EngineAsset{
+				{Name: "A", Family: "llama-cpp", Version: "v1.0.0-rc", Distribution: "ggml-org", Backend: "cpu"},
+				{Name: "B", Family: "llama-cpp", Version: "v1.0.0-rc.1", Distribution: "ggml-org", Backend: "cpu"},
+			},
+			want: []string{"B", "A"},
+		},
+	}
+	for _, tc := range cases {
+		for _, perm := range permutations(len(tc.engines)) {
+			input := make([]core.EngineAsset, len(perm))
+			for i, idx := range perm {
+				input[i] = tc.engines[idx]
+			}
+			got := orderedEngineRows(input)
+			for i, name := range tc.want {
+				if got[i].Name != name {
+					t.Fatalf("%s: input order %v: row[%d] = %q, want %q (all: %+v)", tc.name, perm, i, got[i].Name, name, got)
+				}
+			}
+		}
+	}
+}
+
 func permutations(n int) [][]int {
 	var out [][]int
 	idx := make([]int, n)

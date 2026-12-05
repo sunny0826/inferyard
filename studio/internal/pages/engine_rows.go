@@ -67,7 +67,7 @@ func engineVersionShape(version string) string {
 
 // semverCorePattern captures the numeric core of a semantic version so display
 // ordering can compare it before any prerelease label is considered.
-var semverCorePattern = regexp.MustCompile(`^v?(\d+)\.(\d+)(?:\.(\d+))?`)
+var semverCorePattern = regexp.MustCompile(`(?i)^v?(\d+)\.(\d+)(?:\.(\d+))?`)
 
 // engineSemverCore returns the numeric core of a semantic version.
 func engineSemverCore(version string) ([3]int, bool) {
@@ -103,11 +103,12 @@ func compareSemverCore(a, b [3]int) int {
 
 // orderedEngineRows keeps engines of one family adjacent and lists the newest
 // version of each track first, so side-by-side llama.cpp builds stay readable.
-// Rows are ordered by track, then semantic core, then version shape, then
-// version, then name. The core is compared first so a newer release is never
-// buried below an older one just because their prerelease labels differ, and
-// version comparison only happens inside one shape, where it is always decidable,
-// so the ordering stays transitive.
+// Rows are ordered by track, then semantic core, then the shared version
+// comparison, then version shape, then name. Comparing the core first keeps a
+// newer release above an older one regardless of labels, and the shared
+// comparison still decides pairs the core leaves equal (for example "rc" against
+// "rc.1"). Shape only breaks the remaining ties, where versions are not
+// comparable at all, so the ordering stays transitive.
 func orderedEngineRows(engines []core.EngineAsset) []core.EngineAsset {
 	type row struct {
 		eng     core.EngineAsset
@@ -144,11 +145,11 @@ func orderedEngineRows(engines []core.EngineAsset) []core.EngineAsset {
 				return cmp > 0
 			}
 		}
-		if a.shape != b.shape {
-			return a.shape < b.shape
-		}
 		if cmp, ok := core.CompareEngineVersions(a.eng.Version, b.eng.Version); ok && cmp != 0 {
 			return cmp > 0
+		}
+		if a.shape != b.shape {
+			return a.shape < b.shape
 		}
 		return a.eng.Name < b.eng.Name
 	})
