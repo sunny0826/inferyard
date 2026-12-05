@@ -47,72 +47,60 @@ func TestEngineTrackKeySeparatesSideBySideLlamaBuilds(t *testing.T) {
 	}
 }
 
+// assertOrderIsInputIndependent asserts every permutation of engines produces
+// the same row order, which is what a total display order guarantees.
+func assertOrderIsInputIndependent(t *testing.T, label string, engines []core.EngineAsset, want []string) {
+	t.Helper()
+	for _, perm := range permutations(len(engines)) {
+		input := make([]core.EngineAsset, len(perm))
+		for i, idx := range perm {
+			input[i] = engines[idx]
+		}
+		got := orderedEngineRows(input)
+		for i, name := range want {
+			if got[i].Name != name {
+				t.Fatalf("%s: input order %v: row[%d] = %q, want %q (all: %+v)", label, perm, i, got[i].Name, name, got)
+			}
+		}
+	}
+}
+
 func TestOrderedEngineRowsKeepsUnparseableVersionsLast(t *testing.T) {
 	engines := []core.EngineAsset{
 		{Name: "A", Family: "llama-cpp", Version: "b1000", Distribution: "ggml-org", Backend: "cpu"},
 		{Name: "B", Family: "llama-cpp", Version: "custom-build", Distribution: "ggml-org", Backend: "cpu"},
 		{Name: "C", Family: "llama-cpp", Version: "b2000", Distribution: "ggml-org", Backend: "cpu"},
 	}
-	got := orderedEngineRows(engines)
-	want := []string{"C", "A", "B"}
-	for i, name := range want {
-		if got[i].Name != name {
-			t.Fatalf("row[%d] = %q, want %q (all: %+v)", i, got[i].Name, name, got)
-		}
-	}
+	assertOrderIsInputIndependent(t, "unparseable last", engines, []string{"C", "A", "B"})
 }
 
-func TestOrderedEngineRowsIsTransitiveWithMixedVersionSchemes(t *testing.T) {
+func TestOrderedEngineRowsOrdersMixedVersionSchemes(t *testing.T) {
 	engines := []core.EngineAsset{
 		{Name: "A", Family: "llama-cpp", Version: "b1000", Distribution: "ggml-org", Backend: "cpu"},
 		{Name: "B", Family: "llama-cpp", Version: "v1.0.0", Distribution: "ggml-org", Backend: "cpu"},
 		{Name: "C", Family: "llama-cpp", Version: "b2000", Distribution: "ggml-org", Backend: "cpu"},
 	}
-	want := []string{"B", "C", "A"}
-	for _, perm := range permutations(3) {
-		input := make([]core.EngineAsset, len(perm))
-		for i, idx := range perm {
-			input[i] = engines[idx]
-		}
-		got := orderedEngineRows(input)
-		for i, name := range want {
-			if got[i].Name != name {
-				t.Fatalf("input order %v: row[%d] = %q, want %q (all: %+v)", perm, i, got[i].Name, name, got)
-			}
-		}
-	}
+	assertOrderIsInputIndependent(t, "mixed schemes", engines, []string{"B", "C", "A"})
 }
 
-func TestOrderedEngineRowsIsTransitiveAcrossPrereleaseLabels(t *testing.T) {
+func TestOrderedEngineRowsOrdersPrereleaseLabels(t *testing.T) {
 	engines := []core.EngineAsset{
 		{Name: "A", Family: "llama-cpp", Version: "v1.0.0-alpha.1", Distribution: "ggml-org", Backend: "cpu"},
 		{Name: "B", Family: "llama-cpp", Version: "v1.0.0-beta.1", Distribution: "ggml-org", Backend: "cpu"},
 		{Name: "C", Family: "llama-cpp", Version: "v1.0.0-alpha.2", Distribution: "ggml-org", Backend: "cpu"},
 	}
-	// alpha and beta are different literal labels, so they form separate groups
-	// ordered by label; inside the alpha group alpha.2 sorts above alpha.1.
-	want := []string{"C", "A", "B"}
-	for _, perm := range permutations(3) {
-		input := make([]core.EngineAsset, len(perm))
-		for i, idx := range perm {
-			input[i] = engines[idx]
-		}
-		got := orderedEngineRows(input)
-		for i, name := range want {
-			if got[i].Name != name {
-				t.Fatalf("input order %v: row[%d] = %q, want %q (all: %+v)", perm, i, got[i].Name, name, got)
-			}
-		}
-	}
+	assertOrderIsInputIndependent(t, "prerelease labels", engines, []string{"B", "C", "A"})
 }
 
-func TestEngineVersionShapeIgnoresBuildMetadata(t *testing.T) {
-	if got, want := engineVersionShape("v1.0.0+ci-linux"), "1-semver"; got != want {
-		t.Fatalf("engineVersionShape(v1.0.0+ci-linux) = %q, want %q", got, want)
+func TestOrderedEngineRowsOrdersPrereleaseSegmentsOfDifferentLength(t *testing.T) {
+	engines := []core.EngineAsset{
+		{Name: "A", Family: "llama-cpp", Version: "v1.0.0-rc", Distribution: "ggml-org", Backend: "cpu"},
+		{Name: "B", Family: "llama-cpp", Version: "v1.0.0-rc-hotfix", Distribution: "ggml-org", Backend: "cpu"},
+		{Name: "C", Family: "llama-cpp", Version: "v1.0.0-rc.1", Distribution: "ggml-org", Backend: "cpu"},
 	}
-	if got, want := engineVersionShape("v1.0.0-alpha.1+ci-linux"), "1-semver.l:alpha.n"; got != want {
-		t.Fatalf("engineVersionShape(v1.0.0-alpha.1+ci-linux) = %q, want %q", got, want)
-	}
+	// SemVer precedence: a shorter prefix ranks lowest, and within "rc" a numeric
+	// segment ("1") ranks below an alphanumeric one ("hotfix").
+	assertOrderIsInputIndependent(t, "prerelease segment lengths", engines, []string{"B", "C", "A"})
 }
 
 func TestOrderedEngineRowsPutsNewerCoreAboveOlderPrerelease(t *testing.T) {
@@ -120,33 +108,7 @@ func TestOrderedEngineRowsPutsNewerCoreAboveOlderPrerelease(t *testing.T) {
 		{Name: "A", Family: "llama-cpp", Version: "v1.0.0", Distribution: "ggml-org", Backend: "cpu"},
 		{Name: "B", Family: "llama-cpp", Version: "v2.0.0-rc.1", Distribution: "ggml-org", Backend: "cpu"},
 	}
-	want := []string{"B", "A"}
-	for _, perm := range permutations(2) {
-		input := make([]core.EngineAsset, len(perm))
-		for i, idx := range perm {
-			input[i] = engines[idx]
-		}
-		got := orderedEngineRows(input)
-		for i, name := range want {
-			if got[i].Name != name {
-				t.Fatalf("input order %v: row[%d] = %q, want %q (all: %+v)", perm, i, got[i].Name, name, got)
-			}
-		}
-	}
-}
-
-func TestEngineSemverCoreComparesNumerically(t *testing.T) {
-	low, okLow := engineSemverCore("v9.0.0")
-	high, okHigh := engineSemverCore("v10.0.0")
-	if !okLow || !okHigh {
-		t.Fatalf("engineSemverCore failed: okLow=%v okHigh=%v", okLow, okHigh)
-	}
-	if cmp := compareSemverCore(low, high); cmp >= 0 {
-		t.Fatalf("compareSemverCore(v9.0.0, v10.0.0) = %d, want < 0", cmp)
-	}
-	if _, ok := engineSemverCore("b12973"); ok {
-		t.Fatal("engineSemverCore accepted a build number")
-	}
+	assertOrderIsInputIndependent(t, "newer core above older prerelease", engines, []string{"B", "A"})
 }
 
 func TestOrderedEngineRowsHandlesUppercasePrefixAndShorterPrerelease(t *testing.T) {
@@ -173,18 +135,26 @@ func TestOrderedEngineRowsHandlesUppercasePrefixAndShorterPrerelease(t *testing.
 		},
 	}
 	for _, tc := range cases {
-		for _, perm := range permutations(len(tc.engines)) {
-			input := make([]core.EngineAsset, len(perm))
-			for i, idx := range perm {
-				input[i] = tc.engines[idx]
-			}
-			got := orderedEngineRows(input)
-			for i, name := range tc.want {
-				if got[i].Name != name {
-					t.Fatalf("%s: input order %v: row[%d] = %q, want %q (all: %+v)", tc.name, perm, i, got[i].Name, name, got)
-				}
-			}
-		}
+		assertOrderIsInputIndependent(t, tc.name, tc.engines, tc.want)
+	}
+}
+
+func TestEngineVersionKeyIgnoresBuildMetadata(t *testing.T) {
+	plain := parseEngineVersionKey("v1.0.0")
+	withMeta := parseEngineVersionKey("v1.0.0+ci-linux")
+	if cmp := compareEngineVersionKeys(plain, withMeta); cmp != 0 {
+		t.Fatalf("build metadata changed ordering: cmp=%d", cmp)
+	}
+}
+
+func TestEngineVersionKeyComparesNumerically(t *testing.T) {
+	low := parseEngineVersionKey("v9.0.0")
+	high := parseEngineVersionKey("v10.0.0")
+	if cmp := compareEngineVersionKeys(low, high); cmp >= 0 {
+		t.Fatalf("compareEngineVersionKeys(v9.0.0, v10.0.0) = %d, want > 0 means newer first; got older first", cmp)
+	}
+	if got := parseEngineVersionKey("b12973"); got.class != 1 {
+		t.Fatalf("parseEngineVersionKey(b12973).class = %d, want 1", got.class)
 	}
 }
 

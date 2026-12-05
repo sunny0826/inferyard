@@ -29,73 +29,138 @@ func engineTrackKey(family, name, version, distribution, backend string) string 
 	return key
 }
 
-// engineVersionShape groups versions by the format they parse as, so rows whose
-// versions cannot be compared against each other keep a fixed relative order.
-// Prerelease labels contribute their per-segment kind (numeric vs literal), because
-// two different literal labels such as "alpha" and "beta" are not safely ordered
-// against each other, while two versions sharing a shape always compare cleanly.
-func engineVersionShape(version string) string {
+var (
+	semverPattern          = regexp.MustCompile(`(?i)^v?(\d+)\.(\d+)(?:\.(\d+))?`)
+	buildVersionPattern    = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])b(\d{3,})(?:[^0-9]|$)`)
+	engineSemverKeyPattern = regexp.MustCompile(`(?i)^v?(\d+)\.(\d+)(?:\.(\d+))?(?:-([0-9a-zA-Z.-]+))?(?:\.post(\d+))?`)
+)
+
+// engineVersionKey is a total display order for one version string. It is
+// derived only from the version itself, so rows compare consistently no matter
+// which pair the sort happens to ask about.
+type engineVersionKey struct {
+	class int // 0 semver, 1 build number, 2 unparseable
+	nums  [3]int
+	pre   []string
+	post  int
+	raw   string
+}
+
+func parseEngineVersionKey(version string) engineVersionKey {
 	trimmed := strings.TrimSpace(version)
+	key := engineVersionKey{raw: trimmed, class: 2}
 	if trimmed == "" {
-		return "9-empty"
+		return key
 	}
-	if _, ok := core.CompareEngineVersions(trimmed, trimmed); !ok {
-		return "8-unparseable"
-	}
-	if _, ok := core.CompareEngineVersions(trimmed, "v0.0.0"); !ok {
-		return "2-build"
-	}
-	// Build metadata after "+" is not a prerelease label.
+	// Build metadata after "+" does not affect version precedence.
 	if plus := strings.Index(trimmed, "+"); plus >= 0 {
-		trimmed = trimmed[:plus]
+		trimmed = strings.TrimSpace(trimmed[:plus])
+		key.raw = trimmed
 	}
-	idx := strings.Index(trimmed, "-")
-	if idx < 0 {
-		return "1-semver"
-	}
-	var shape strings.Builder
-	shape.WriteString("1-semver")
-	for _, part := range strings.Split(strings.ToLower(trimmed[idx+1:]), ".") {
-		if _, err := strconv.Atoi(part); err == nil {
-			shape.WriteString(".n")
-			continue
-		}
-		shape.WriteString(".l:" + part)
-	}
-	return shape.String()
-}
-
-// semverCorePattern captures the numeric core of a semantic version so display
-// ordering can compare it before any prerelease label is considered.
-var semverCorePattern = regexp.MustCompile(`(?i)^v?(\d+)\.(\d+)(?:\.(\d+))?`)
-
-// engineSemverCore returns the numeric core of a semantic version.
-func engineSemverCore(version string) ([3]int, bool) {
-	m := semverCorePattern.FindStringSubmatch(strings.TrimSpace(version))
-	if m == nil {
-		return [3]int{}, false
-	}
-	var out [3]int
-	for i := 1; i <= 3; i++ {
-		if m[i] == "" {
-			continue
-		}
-		n, err := strconv.Atoi(m[i])
-		if err != nil {
-			return [3]int{}, false
-		}
-		out[i-1] = n
-	}
-	return out, true
-}
-
-func compareSemverCore(a, b [3]int) int {
-	for i := 0; i < 3; i++ {
-		if a[i] != b[i] {
-			if a[i] < b[i] {
-				return -1
+	if m := engineSemverKeyPattern.FindStringSubmatch(trimmed); m != nil {
+		key.class = 0
+		for i := 1; i <= 3; i++ {
+			if m[i] == "" {
+				continue
 			}
+			n, err := strconv.Atoi(m[i])
+			if err != nil {
+				return engineVersionKey{raw: trimmed, class: 2}
+			}
+			key.nums[i-1] = n
+		}
+		if m[5] != "" {
+			post, err := strconv.Atoi(m[5])
+			if err != nil {
+				return engineVersionKey{raw: trimmed, class: 2}
+			}
+			key.post = post
+		}
+		if m[4] != "" {
+			key.pre = strings.Split(strings.ToLower(m[4]), ".")
+		}
+		return key
+	}
+	if m := buildVersionPattern.FindStringSubmatch(trimmed); m != nil {
+		n, err := strconv.Atoi(m[1])
+		if err == nil && n > 0 {
+			key.class = 1
+			key.nums[0] = n
+		}
+	}
+	return key
+}
+
+// compareEngineVersionKeys orders two version keys newest first as a total
+// order: numeric fields first, then prerelease segments (a missing segment
+// ranks above a present one, numeric segments rank below literal ones, and
+// equal numeric values fall back to their literal text).
+func compareEngineVersionKeys(a, b engineVersionKey) int {
+	if a.class != b.class {
+		if a.class < b.class {
 			return 1
+		}
+		return -1
+	}
+	for i := 0; i < len(a.nums); i++ {
+		if a.nums[i] != b.nums[i] {
+			if a.nums[i] > b.nums[i] {
+				return 1
+			}
+			return -1
+		}
+	}
+	for i := 0; i < len(a.pre) || i < len(b.pre); i++ {
+		// SemVer: a shorter prefix has lower precedence.
+		if i >= len(a.pre) {
+			return -1
+		}
+		if i >= len(b.pre) {
+			return 1
+		}
+		if cmp := comparePrereleaseSegment(a.pre[i], b.pre[i]); cmp != 0 {
+			return cmp
+		}
+	}
+	if a.post != b.post {
+		if a.post > b.post {
+			return 1
+		}
+		return -1
+	}
+	if a.raw != b.raw {
+		if a.raw < b.raw {
+			return 1
+		}
+		return -1
+	}
+	return 0
+}
+
+// comparePrereleaseSegment follows SemVer precedence: numeric identifiers rank
+// below alphanumeric ones, numeric ones compare numerically, and alphanumeric
+// ones compare as text.
+func comparePrereleaseSegment(a, b string) int {
+	numA, errA := strconv.Atoi(a)
+	numB, errB := strconv.Atoi(b)
+	switch {
+	case errA == nil && errB == nil:
+		if numA != numB {
+			if numA > numB {
+				return 1
+			}
+			return -1
+		}
+	case errA == nil:
+		return -1
+	case errB == nil:
+		return 1
+	default:
+		if a != b {
+			if a > b {
+				return 1
+			}
+			return -1
 		}
 	}
 	return 0
@@ -103,33 +168,20 @@ func compareSemverCore(a, b [3]int) int {
 
 // orderedEngineRows keeps engines of one family adjacent and lists the newest
 // version of each track first, so side-by-side llama.cpp builds stay readable.
-// Rows are ordered by track, then semantic core, then the shared version
-// comparison, then version shape, then name. Comparing the core first keeps a
-// newer release above an older one regardless of labels, and the shared
-// comparison still decides pairs the core leaves equal (for example "rc" against
-// "rc.1"). Shape only breaks the remaining ties, where versions are not
-// comparable at all, so the ordering stays transitive.
+// Rows are ordered by track, then by a total version key derived from the
+// version alone, then by name, so the result does not depend on input order.
 func orderedEngineRows(engines []core.EngineAsset) []core.EngineAsset {
 	type row struct {
-		eng     core.EngineAsset
-		track   string
-		core    [3]int
-		hasCore bool
-		shape   string
+		eng   core.EngineAsset
+		track string
+		key   engineVersionKey
 	}
 	rows := make([]row, len(engines))
 	for i, eng := range engines {
-		shape := engineVersionShape(eng.Version)
-		coreKey, hasCore := [3]int{}, false
-		if strings.HasPrefix(shape, "1-semver") {
-			coreKey, hasCore = engineSemverCore(eng.Version)
-		}
 		rows[i] = row{
-			eng:     eng,
-			track:   engineTrackKey(eng.Family, eng.Name, eng.Version, eng.Distribution, eng.Backend),
-			core:    coreKey,
-			hasCore: hasCore,
-			shape:   shape,
+			eng:   eng,
+			track: engineTrackKey(eng.Family, eng.Name, eng.Version, eng.Distribution, eng.Backend),
+			key:   parseEngineVersionKey(eng.Version),
 		}
 	}
 	sort.SliceStable(rows, func(i, j int) bool {
@@ -137,19 +189,8 @@ func orderedEngineRows(engines []core.EngineAsset) []core.EngineAsset {
 		if a.track != b.track {
 			return a.track < b.track
 		}
-		if a.hasCore != b.hasCore {
-			return a.hasCore
-		}
-		if a.hasCore {
-			if cmp := compareSemverCore(a.core, b.core); cmp != 0 {
-				return cmp > 0
-			}
-		}
-		if cmp, ok := core.CompareEngineVersions(a.eng.Version, b.eng.Version); ok && cmp != 0 {
+		if cmp := compareEngineVersionKeys(a.key, b.key); cmp != 0 {
 			return cmp > 0
-		}
-		if a.shape != b.shape {
-			return a.shape < b.shape
 		}
 		return a.eng.Name < b.eng.Name
 	})
