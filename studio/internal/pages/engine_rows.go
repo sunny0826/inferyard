@@ -18,70 +18,67 @@ func engineTrackKey(family, name, version, distribution, backend string) string 
 		familyID = strings.ToLower(strings.TrimSpace(name))
 	}
 	key := familyID
-	if isPrismEngineText(name, version, distribution) {
+	if core.IsPrismLlamaEngine(name, version, distribution) {
 		key += ":prism"
 	}
-	switch strings.ToLower(strings.TrimSpace(backend)) {
-	case "cuda":
-		key += ":cuda"
-	case "metal":
-		key += ":metal"
-	case "cpu":
-		key += ":cpu"
+	if b := strings.ToLower(strings.TrimSpace(backend)); b != "" {
+		key += ":" + b
 	}
 	return key
 }
 
-func isPrismEngineText(values ...string) bool {
-	for _, value := range values {
-		if strings.Contains(strings.ToLower(value), "prism") {
-			return true
-		}
+// engineVersionScheme groups versions by the format they parse as, so rows that
+// cannot be compared against each other keep a stable relative order.
+func engineVersionScheme(version string) int {
+	trimmed := strings.TrimSpace(version)
+	if trimmed == "" {
+		return 3
 	}
-	return false
+	if _, ok := core.CompareEngineVersions(trimmed, trimmed); !ok {
+		return 2
+	}
+	if _, ok := core.CompareEngineVersions(trimmed, "v0.0.0"); ok {
+		return 0
+	}
+	return 1
 }
 
 // orderedEngineRows keeps engines of one family adjacent and lists the newest
 // version of each track first, so side-by-side llama.cpp builds stay readable.
-// Versions that cannot be parsed sort after comparable ones, which keeps the
-// ordering transitive.
+// Rows are ordered by track, then version scheme, then version, then name, which
+// keeps the ordering transitive even when version formats are mixed.
 func orderedEngineRows(engines []core.EngineAsset) []core.EngineAsset {
-	out := append([]core.EngineAsset(nil), engines...)
-	type sortKey struct {
-		track     string
-		version   string
-		parseable bool
+	type row struct {
+		eng    core.EngineAsset
+		track  string
+		scheme int
 	}
-	keys := make([]sortKey, len(out))
-	for i, eng := range out {
-		keys[i].track = engineTrackKey(eng.Family, eng.Name, eng.Version, eng.Distribution, eng.Backend)
-		keys[i].version = eng.Version
-		_, keys[i].parseable = core.CompareEngineVersions(eng.Version, eng.Version)
+	rows := make([]row, len(engines))
+	for i, eng := range engines {
+		rows[i] = row{
+			eng:    eng,
+			track:  engineTrackKey(eng.Family, eng.Name, eng.Version, eng.Distribution, eng.Backend),
+			scheme: engineVersionScheme(eng.Version),
+		}
 	}
-	order := make([]int, len(out))
-	for i := range order {
-		order[i] = i
-	}
-	sort.SliceStable(order, func(x, y int) bool {
-		a, b := keys[order[x]], keys[order[y]]
+	sort.SliceStable(rows, func(i, j int) bool {
+		a, b := rows[i], rows[j]
 		if a.track != b.track {
 			return a.track < b.track
 		}
-		if a.parseable != b.parseable {
-			return a.parseable
+		if a.scheme != b.scheme {
+			return a.scheme < b.scheme
 		}
-		if a.parseable {
-			if cmp, ok := core.CompareEngineVersions(a.version, b.version); ok && cmp != 0 {
-				return cmp > 0
-			}
+		if cmp, ok := core.CompareEngineVersions(a.eng.Version, b.eng.Version); ok && cmp != 0 {
+			return cmp > 0
 		}
-		return out[order[x]].Name < out[order[y]].Name
+		return a.eng.Name < b.eng.Name
 	})
-	sorted := make([]core.EngineAsset, len(out))
-	for i, idx := range order {
-		sorted[i] = out[idx]
+	out := make([]core.EngineAsset, len(rows))
+	for i, r := range rows {
+		out[i] = r.eng
 	}
-	return sorted
+	return out
 }
 
 func (s *viewState) engineHomepageURL(eng core.EngineAsset) string {

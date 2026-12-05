@@ -61,3 +61,24 @@ func TestOrderedEngineRowsKeepsUnparseableVersionsLast(t *testing.T) {
 		}
 	}
 }
+
+func TestOrderedEngineRowsIsTransitiveWithMixedVersionSchemes(t *testing.T) {
+	engines := []core.EngineAsset{
+		{Name: "A", Family: "llama-cpp", Version: "b1000", Distribution: "ggml-org", Backend: "cpu"},
+		{Name: "B", Family: "llama-cpp", Version: "v1.0.0", Distribution: "ggml-org", Backend: "cpu"},
+		{Name: "C", Family: "llama-cpp", Version: "b2000", Distribution: "ggml-org", Backend: "cpu"},
+	}
+	want := []string{"B", "C", "A"}
+	for _, perm := range [][]int{{0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0}} {
+		input := make([]core.EngineAsset, len(perm))
+		for i, idx := range perm {
+			input[i] = engines[idx]
+		}
+		got := orderedEngineRows(input)
+		for i, name := range want {
+			if got[i].Name != name {
+				t.Fatalf("input order %v: row[%d] = %q, want %q (all: %+v)", perm, i, got[i].Name, name, got)
+			}
+		}
+	}
+}
