@@ -1,4 +1,4 @@
-"""Independent PolyStrata Strata Pack model acquisition via `setup.py --output jsonl`."""
+"""Independent PolyStrata Pack model acquisition via `setup.py --output jsonl`."""
 
 from __future__ import annotations
 
@@ -258,7 +258,7 @@ def acquire_polystrata_model(
     disk_usage_fn=shutil.disk_usage,
     env: dict[str, str] | None = None,
 ) -> dict:
-    """Acquire a PolyStrata model (e.g. Strata Pack) using an already-installed engine."""
+    """Acquire a PolyStrata model (e.g. PolyStrata Pack) using an already-installed engine."""
     validate_proxy_origin(proxy_origin)
     if (
         isinstance(timeout_seconds, bool)

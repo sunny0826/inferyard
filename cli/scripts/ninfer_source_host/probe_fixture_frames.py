@@ -1,4 +1,4 @@
-"""诊断夹具的身份帧。只做严格 JSON，不启动子进程，不调用 WinAPI。"""
+"""诊断探测的身份帧。只做严格 JSON，不启动子进程，不调用 WinAPI。"""
 
 from __future__ import annotations
 
