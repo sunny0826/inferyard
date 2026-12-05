@@ -44,6 +44,10 @@ func engineVersionShape(version string) string {
 	if _, ok := core.CompareEngineVersions(trimmed, "v0.0.0"); !ok {
 		return "2-build"
 	}
+	// Build metadata after "+" is not a prerelease label.
+	if plus := strings.Index(trimmed, "+"); plus >= 0 {
+		trimmed = trimmed[:plus]
+	}
 	idx := strings.Index(trimmed, "-")
 	if idx < 0 {
 		return "1-semver"

@@ -106,6 +106,15 @@ func TestOrderedEngineRowsIsTransitiveAcrossPrereleaseLabels(t *testing.T) {
 	}
 }
 
+func TestEngineVersionShapeIgnoresBuildMetadata(t *testing.T) {
+	if got, want := engineVersionShape("v1.0.0+ci-linux"), "1-semver"; got != want {
+		t.Fatalf("engineVersionShape(v1.0.0+ci-linux) = %q, want %q", got, want)
+	}
+	if got, want := engineVersionShape("v1.0.0-alpha.1+ci-linux"), "1-semver.l:alpha.n"; got != want {
+		t.Fatalf("engineVersionShape(v1.0.0-alpha.1+ci-linux) = %q, want %q", got, want)
+	}
+}
+
 func permutations(n int) [][]int {
 	var out [][]int
 	idx := make([]int, n)
