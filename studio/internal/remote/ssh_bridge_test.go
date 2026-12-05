@@ -160,7 +160,7 @@ func TestProxyJumpDoesNotReceiveTargetPassword(t *testing.T) {
 	h := startTestHub(t)
 	parsed := ParsedSSHCommand{
 		User: "root", Host: "target.example.com", Port: 22,
-		ProxyJump: fmt.Sprintf("-i %s -p %d root@127.0.0.1", keyPath, listenerPort(server.addr())),
+		ProxyJump: fmt.Sprintf("-i '%s' -p %d root@127.0.0.1", keyPath, listenerPort(server.addr())),
 	}
 	result := make(chan error, 1)
 	go func() {

@@ -95,7 +95,7 @@ func candidateText(value string) bool {
 	return strings.TrimSpace(value) != "" && !strings.ContainsAny(value, "\x00\r\n")
 }
 func candidatePath(value string) bool {
-	return candidateText(value) && (filepath.IsAbs(value) || candidateWindowsPath.MatchString(value))
+	return candidateText(value) && (filepath.IsAbs(value) || strings.HasPrefix(value, "/") || candidateWindowsPath.MatchString(value))
 }
 
 func candidateObject(raw []byte, required, optional []string) (map[string]json.RawMessage, bool) {
