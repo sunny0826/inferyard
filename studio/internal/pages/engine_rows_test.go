@@ -158,6 +158,22 @@ func TestEngineVersionKeyComparesNumerically(t *testing.T) {
 	}
 }
 
+func TestOrderedEngineRowsRanksReleaseAboveItsPrerelease(t *testing.T) {
+	engines := []core.EngineAsset{
+		{Name: "A", Family: "llama-cpp", Version: "v1.0.0-rc.1", Distribution: "ggml-org", Backend: "cpu"},
+		{Name: "B", Family: "llama-cpp", Version: "v1.0.0", Distribution: "ggml-org", Backend: "cpu"},
+	}
+	assertOrderIsInputIndependent(t, "release above its prerelease", engines, []string{"B", "A"})
+}
+
+func TestOrderedEngineRowsOrdersPep440Candidates(t *testing.T) {
+	engines := []core.EngineAsset{
+		{Name: "A", Family: "mlx-lm", Version: "0.32.2rc1", Backend: "metal"},
+		{Name: "B", Family: "mlx-lm", Version: "0.32.2rc2", Backend: "metal"},
+	}
+	assertOrderIsInputIndependent(t, "pep440 candidates", engines, []string{"B", "A"})
+}
+
 func permutations(n int) [][]int {
 	var out [][]int
 	idx := make([]int, n)

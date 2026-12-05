@@ -30,9 +30,10 @@ func engineTrackKey(family, name, version, distribution, backend string) string 
 }
 
 var (
-	semverPattern          = regexp.MustCompile(`(?i)^v?(\d+)\.(\d+)(?:\.(\d+))?`)
 	buildVersionPattern    = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])b(\d{3,})(?:[^0-9]|$)`)
-	engineSemverKeyPattern = regexp.MustCompile(`(?i)^v?(\d+)\.(\d+)(?:\.(\d+))?(?:-([0-9a-zA-Z.-]+))?(?:\.post(\d+))?`)
+	engineSemverKeyPattern = regexp.MustCompile(`(?i)^v?(\d+)\.(\d+)(?:\.(\d+))?(?:-([0-9a-zA-Z.-]+))?(?:\.post(\d+))?$`)
+	// PEP 440 style release candidates used by Python packages, e.g. 0.32.2rc1.
+	pep440CandidatePattern = regexp.MustCompile(`(?i)^v?(\d+)\.(\d+)(?:\.(\d+))?(?:(a|b|rc)(\d+))$`)
 )
 
 // engineVersionKey is a total display order for one version string. It is
@@ -56,6 +57,26 @@ func parseEngineVersionKey(version string) engineVersionKey {
 	if plus := strings.Index(trimmed, "+"); plus >= 0 {
 		trimmed = strings.TrimSpace(trimmed[:plus])
 		key.raw = trimmed
+	}
+	if m := pep440CandidatePattern.FindStringSubmatch(trimmed); m != nil {
+		key.class = 0
+		for i := 1; i <= 3; i++ {
+			if m[i] == "" {
+				continue
+			}
+			n, err := strconv.Atoi(m[i])
+			if err != nil {
+				return engineVersionKey{raw: trimmed, class: 2}
+			}
+			key.nums[i-1] = n
+		}
+		n, err := strconv.Atoi(m[5])
+		if err != nil {
+			return engineVersionKey{raw: trimmed, class: 2}
+		}
+		// PEP 440 orders a < b < rc, then by candidate number.
+		key.pre = []string{strings.ToLower(m[4]), strconv.Itoa(n)}
+		return key
 	}
 	if m := engineSemverKeyPattern.FindStringSubmatch(trimmed); m != nil {
 		key.class = 0
@@ -92,9 +113,10 @@ func parseEngineVersionKey(version string) engineVersionKey {
 }
 
 // compareEngineVersionKeys orders two version keys newest first as a total
-// order: numeric fields first, then prerelease segments (a missing segment
-// ranks above a present one, numeric segments rank below literal ones, and
-// equal numeric values fall back to their literal text).
+// order: numeric fields first, then prerelease segments. A release outranks any
+// prerelease of the same base version; between two prereleases a shorter prefix
+// has lower precedence, numeric segments rank below alphanumeric ones, numeric
+// segments compare numerically and alphanumeric ones as text.
 func compareEngineVersionKeys(a, b engineVersionKey) int {
 	if a.class != b.class {
 		if a.class < b.class {
@@ -110,17 +132,25 @@ func compareEngineVersionKeys(a, b engineVersionKey) int {
 			return -1
 		}
 	}
-	for i := 0; i < len(a.pre) || i < len(b.pre); i++ {
-		// SemVer: a shorter prefix has lower precedence.
-		if i >= len(a.pre) {
+	// A release without a prerelease label outranks a prerelease of the same base.
+	if len(a.pre) == 0 || len(b.pre) == 0 {
+		if len(a.pre) != len(b.pre) {
+			if len(a.pre) == 0 {
+				return 1
+			}
 			return -1
 		}
-		if i >= len(b.pre) {
-			return 1
-		}
+	}
+	for i := 0; i < len(a.pre) && i < len(b.pre); i++ {
 		if cmp := comparePrereleaseSegment(a.pre[i], b.pre[i]); cmp != 0 {
 			return cmp
 		}
+	}
+	if len(a.pre) != len(b.pre) {
+		if len(a.pre) < len(b.pre) {
+			return -1
+		}
+		return 1
 	}
 	if a.post != b.post {
 		if a.post > b.post {
