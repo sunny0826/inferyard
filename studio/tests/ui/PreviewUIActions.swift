@@ -57,7 +57,7 @@ extension PreviewUITests {
         }
     }
 
-    private var contentScrollView: XCUIElement {
+    var contentScrollView: XCUIElement {
         let scrollViews = app.windows["InferYard Studio · UI 调试"].children(matching: .scrollView)
         let candidates = scrollViews.allElementsBoundByIndex.filter { $0.exists && !$0.frame.isEmpty }
         return candidates.max(by: { $0.frame.width < $1.frame.width }) ?? scrollViews.firstMatch
@@ -265,6 +265,34 @@ extension PreviewUITests {
     func expectText(_ text: String, timeout: TimeInterval = 10) {
         let element = self.text(text)
         wait("Missing text: \(text)", timeout: timeout) { element.exists }
+    }
+
+    func expectTextContaining(_ substring: String, timeout: TimeInterval = 10) {
+        let element = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", substring, substring)
+        ).firstMatch
+        wait("Missing text containing: \(substring)", timeout: timeout) { element.exists }
+    }
+
+    /// selectSegment clicks a segmented control option (exposed by MyGo as AXRadioButton, AXTab, or AXButton).
+    func selectSegment(_ name: String, in scope: XCUIElement? = nil, reveal: Bool = false, timeout: TimeInterval = 5) {
+        let root = scope ?? app!
+        let predicate = NSPredicate(format: "title == %@ OR label == %@", name, name)
+        let radio = root.radioButtons.matching(predicate).firstMatch
+        let tab = root.tabs.matching(predicate).firstMatch
+        let btn = root.buttons.matching(predicate).firstMatch
+        var found = radio
+        wait("Missing segment: \(name)", timeout: timeout) {
+            if radio.exists { found = radio; return true }
+            if tab.exists { found = tab; return true }
+            if btn.exists { found = btn; return true }
+            return false
+        }
+        if reveal && !found.isHittable {
+            revealInContent(found)
+        }
+        wait("Segment \(name) is hittable", timeout: timeout) { found.exists && found.isHittable }
+        found.click()
     }
 
     func expectInstalledModelCard(title: String, format: String, timeout: TimeInterval = 10) {

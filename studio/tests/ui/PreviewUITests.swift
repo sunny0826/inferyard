@@ -16,6 +16,7 @@ final class PreviewUITests: XCTestCase {
         app = XCUIApplication()
         app.launchArguments = ["--debug-ui"]
         app.launchEnvironment["MYGO_LOCALE"] = "zh-Hans"
+        app.launchEnvironment["INFERYARD_DEBUG_CLOCK_SCALE"] = "2"
         app.launch()
         expectExists(app.windows["InferYard Studio · UI 调试"], timeout: 10)
         positionPreviewWindowForCapture(app.windows["InferYard Studio · UI 调试"])
@@ -49,6 +50,13 @@ final class PreviewUITests: XCTestCase {
             ("MultiServiceAndExitRecovery", "服务 · 多服务并行与外部发现", true, multiServiceAndExitRecovery),
             ("UpdateAndNotifications", "更新 · 发现新版本", false, updateAndNotifications),
             ("LMStudioBindingFailureKeepsCompletedScope", "测评 · LM Studio 手动绑定", false, lmStudioBindingFailureKeepsCompletedScope),
+            ("CLIOutdatedUpgradeAndLongReportPagination", "测评 · CLI 版本过旧与升级", false, cliOutdatedUpgradeAndLongReportPagination),
+            ("SweepConfigComboAndRecommendedPreset", "最佳配置 · 调参数", true, sweepConfigComboAndRecommendedPreset),
+            ("ServiceParamsPresetsAndOrphanRecovery", "服务 · 启动模型服务弹窗（先引擎后模型）", false, serviceParamsPresetsAndOrphanRecovery),
+            ("LibraryExtraRootsEdgeStatesAndEngineUpdate", "模型库 · 失效资产与引擎校验异常", false, libraryExtraRootsEdgeStatesAndEngineUpdate),
+            ("ReportCompareCreateSVGAndShareCard", "报告 · 跨机同屏并排对比", true, reportCompareCreateSVGAndShareCard),
+            ("RemoteNodesPairingServicesLibraryAndConfig", "机器 · 免 IP 快速配对", true, remoteNodesPairingServicesLibraryAndConfig),
+            ("SettingsAppearanceLiveLanguageAndAbout", "测评 · 待运行", false, settingsAppearanceLiveLanguageAndAbout),
         ]
         let selected = workflows.filter { suite == "full" || $0.daily }
         let coverage = XCTAttachment(string: "Suite: \(suite)\n" + selected.map(\.name).joined(separator: "\n"))
