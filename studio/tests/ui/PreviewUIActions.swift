@@ -267,15 +267,20 @@ extension PreviewUITests {
         wait("Missing text: \(text)", timeout: timeout) { element.exists }
     }
 
-    func expectTextContaining(_ substring: String, timeout: TimeInterval = 10) {
-        let element = app.descendants(matching: .any).matching(
+    func textContaining(_ substring: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(
             NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", substring, substring)
         ).firstMatch
+    }
+
+    func expectTextContaining(_ substring: String, timeout: TimeInterval = 10) {
+        let element = textContaining(substring)
         wait("Missing text containing: \(substring)", timeout: timeout) { element.exists }
     }
 
     /// selectSegment clicks a segmented control option (exposed by MyGo as AXRadioButton, AXTab, or AXButton).
-    func selectSegment(_ name: String, in scope: XCUIElement? = nil, reveal: Bool = false, timeout: TimeInterval = 5) {
+    @discardableResult
+    func selectSegment(_ name: String, in scope: XCUIElement? = nil, reveal: Bool = false, timeout: TimeInterval = 5) -> XCUIElement {
         let root = scope ?? app!
         let predicate = NSPredicate(format: "title == %@ OR label == %@", name, name)
         let radio = root.radioButtons.matching(predicate).firstMatch
@@ -293,6 +298,7 @@ extension PreviewUITests {
         }
         wait("Segment \(name) is hittable", timeout: timeout) { found.exists && found.isHittable }
         found.click()
+        return found
     }
 
     func expectInstalledModelCard(title: String, format: String, timeout: TimeInterval = 10) {

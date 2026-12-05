@@ -88,7 +88,7 @@ def main() -> int:
         "--suite",
         choices=("daily", "full"),
         default="daily",
-        help="daily: 5 key workflows (default); full: all 10 workflows",
+        help="daily: 8 key workflows (default); full: all 17 workflows",
     )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(

@@ -188,8 +188,8 @@ func TestStartAutoCLIUpgradeRetriesAndSurfacesFailureBanner(t *testing.T) {
 	}
 }
 
-// INV-UPD-01: Compatible CLI discovered mid-retry aborts further retries and clears stale cli_outdated errors.
-func TestStartAutoCLIUpgradeRecoversWhenCLIBecomesCompatibleMidRetry(t *testing.T) {
+// INV-UPD-01: Compatible CLI discovered right after a failed attempt aborts retries and clears stale cli_outdated errors.
+func TestStartAutoCLIUpgradeRecoversWhenCLIBecomesCompatibleAfterAttempt(t *testing.T) {
 	svc, _, currentVer := setupCLIUpgradeTestService(t, "0.0.1")
 	svc.mu.Lock()
 	svc.device.LastError = &ApiError{Code: "cli_outdated", Message: "outdated"}

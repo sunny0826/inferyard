@@ -61,12 +61,11 @@ extension PreviewUITests {
         selectScene("机器 · 首次安装与跨网段配对")
         expectTextContaining("curl -fsSL http://192.168.1.25:48860/839204 | sh")
         selectSegment("Windows")
-        expectTextContaining("irm http://192.168.1.25:48860/839204 | iex")
+        let winCmd = textContaining("irm http://192.168.1.25:48860/839204 | iex")
+        expectExists(winCmd, timeout: 5)
         keepScreenshot("Remote nodes Windows install bootstrap command")
         app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
-        wait("install pairing modal closes", timeout: 5) {
-            !self.text("irm http://192.168.1.25:48860/839204 | iex").exists
-        }
+        wait("install pairing modal closes", timeout: 5) { !winCmd.exists }
 
         selectScene("机器 · 配对确认卡")
         click("确认接入并进入该机器")
@@ -77,12 +76,11 @@ extension PreviewUITests {
         selectScene("机器 · 远端服务与本地映射")
         expectTextContaining("http://127.0.0.1:18001/v1")
         click("日志")
-        expectTextContaining("preview logs for qwen-win")
+        let logEntry = textContaining("preview logs for qwen-win")
+        expectExists(logEntry, timeout: 5)
         keepScreenshot("Remote services with local tunnel and log viewer")
         app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
-        wait("remote log drawer closes", timeout: 5) {
-            !self.text("preview logs for qwen-win").exists
-        }
+        wait("remote log drawer closes", timeout: 5) { !logEntry.exists }
 
         selectScene("机器 · 远端模型库（推荐与下载）")
         expectExists(app.buttons["选择推荐方案 · polystrata-qwen38-coder-iq1-m"], timeout: 5)
@@ -95,13 +93,16 @@ extension PreviewUITests {
         expectExists(nameField, timeout: 5)
         nameField.click()
         nameField.typeText("-v2")
-        expectExists(app.buttons["保存名称"], timeout: 5)
+        let saveNameBtn = app.buttons["保存名称"].firstMatch
+        expectExists(saveNameBtn, timeout: 5)
         keepScreenshot("Remote node configuration drawer")
         click("保存名称")
-        app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
-        wait("node config drawer closes", timeout: 5) {
-            !self.app.buttons["保存名称"].exists
+        wait("renamed node persisted and save button disables", timeout: 5) {
+            saveNameBtn.exists && !saveNameBtn.isEnabled
         }
+        expectTextContaining("-v2", timeout: 5)
+        app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
+        wait("node config drawer closes", timeout: 5) { !saveNameBtn.exists }
     }
 
     /// #17: Settings appearance, About diagnostics copy, and live en <-> zh-Hans language switching
@@ -109,12 +110,19 @@ extension PreviewUITests {
     func settingsAppearanceLiveLanguageAndAbout() {
         click("设置")
         expectTab("通用")
-        selectSegment("深色", in: contentScrollView, reveal: true)
-        selectSegment("浅色", in: contentScrollView, reveal: true)
+        let darkSeg = selectSegment("深色", in: contentScrollView, reveal: true)
+        wait("Dark theme segment becomes selected", timeout: 5) {
+            darkSeg.isSelected || String(describing: darkSeg.value ?? "") == "1"
+        }
+        let lightSeg = selectSegment("浅色", in: contentScrollView, reveal: true)
+        wait("Light theme segment becomes selected", timeout: 5) {
+            lightSeg.isSelected || String(describing: lightSeg.value ?? "") == "1"
+        }
 
         selectTab("关于")
         expectText("关于 InferYard Studio")
         click("复制版本信息")
+        expectText("已复制版本信息（模拟）", timeout: 5)
         keepScreenshot("Settings about tab with diagnostics")
 
         selectTab("通用")

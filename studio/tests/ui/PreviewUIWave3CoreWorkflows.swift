@@ -7,8 +7,9 @@ extension PreviewUITests {
         expectText("CLI 需要升级")
         app.checkBoxes["下次操作模拟失败"].click()
         click("升级 CLI")
-        // Failed upgrade must leave upgrade CTA available for retry.
-        expectExists(app.buttons["升级 CLI"], timeout: 10)
+        // Wait for simulated upgrade failure feedback before retrying.
+        expectTextContaining("CLI 自动升级失败", timeout: 10)
+        expectExists(app.buttons["升级 CLI"], timeout: 5)
         keepScreenshot("CLI outdated upgrade failed and retryable")
         click("升级 CLI")
         wait("CLI upgrade banner clears after retry succeeds", timeout: 10) {
@@ -75,6 +76,10 @@ extension PreviewUITests {
         wait("service starts and closes params drawer", timeout: 10) {
             !self.app.buttons["启动服务"].exists
         }
+        // Verify the started service card actually reaches running state on the Services page.
+        expectText("1 个运行实例", timeout: 10)
+        expectExists(app.buttons["Qwen3-14B-Q4_K_M.gguf"], timeout: 5)
+        expectExists(app.buttons["停止"], timeout: 10)
 
         // Orphaned service recovery on Services page.
         selectScene("服务 · 遗留服务恢复")
@@ -104,8 +109,13 @@ extension PreviewUITests {
         selectTab("引擎")
         expectText("不可用")
         click("检查引擎更新")
+        let updateButton = app.buttons["更新 preview-engine · llama-server"].firstMatch
+        expectExists(updateButton, timeout: 10)
         click("更新 preview-engine · llama-server", timeout: 10)
-        expectTextContaining("b11146", timeout: 10)
+        wait("engine update button clears once HasUpdate becomes false", timeout: 10) {
+            !updateButton.exists
+        }
+        expectTextContaining("b11146", timeout: 5)
         keepScreenshot("Library engine updated to b11146")
     }
 }
