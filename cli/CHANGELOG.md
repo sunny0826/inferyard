@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- feat(cli,studio): make Strata a managed engine like PolyStrata (`engine prepare-strata` installs the Terminal and, through the Terminal's own installer, the q4_lite engine component for this GPU; managed install/upgrade/uninstall, release-version tracking)
+
 ## 0.0.38
 
 - feat(cli,studio,report): split Strata engine family, add official Strata catalog/updates, and publish Qwen4-35B-A3B macOS benchmarks (#397)

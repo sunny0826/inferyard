@@ -76,7 +76,7 @@ func (s *Service) applyTransferProgress(d *downloadEntry, ev transferProgressLin
 	s.mu.Lock()
 	stageChanged := ev.Stage != "" && ev.Stage != d.Task.Stage
 	stepChanged := ev.Step != nil && (d.Task.Step == nil || *ev.Step != *d.Task.Step)
-	if d.Task.Kind == "polystrata" {
+	if d.Task.Kind == "polystrata" || d.Task.Kind == ManagedStrataInstallMode {
 		if stageChanged || stepChanged {
 			if ev.Percent == nil {
 				d.Task.Percent = nil
@@ -223,7 +223,7 @@ func inspectResumeDirectory(dir string) (bool, int64) {
 }
 
 func (s *Service) downloadRoot(kind string, u UserSettings) (string, *ApiError) {
-	if kind == "engine" || kind == "polystrata" {
+	if kind == "engine" || kind == "polystrata" || kind == ManagedStrataInstallMode {
 		var root string
 		var err error
 		if s.paths != nil {
@@ -275,6 +275,15 @@ func (s *Service) RetryDownload(taskID string) (DownloadTask, *ApiError) {
 		return DownloadTask{}, apiErr
 	}
 	kind := orig.Task.Kind
+	if kind == ManagedStrataInstallMode {
+		var req StrataSetupRequest
+		if orig.strata != nil {
+			req = *orig.strata
+		}
+		replaced, resumeDir := orig.replacedEngine, orig.Task.OutDir
+		s.mu.Unlock()
+		return s.createStrataSetup(req, replaced, resumeDir)
+	}
 	sourceURL := orig.Task.SourceUrl
 	requestedSourceURL := orig.Task.RequestedSourceUrl
 	var polystrataCopy *PolystrataSetupRequest

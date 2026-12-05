@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import platform
+import re
 from pathlib import Path
 
 from inferyard.errors import PreflightError
@@ -325,6 +326,15 @@ def infer_polystrata_root(executable: Path) -> Path | None:
     return None
 
 
+_STRATA_RELEASE_DIR = re.compile(r"^strata-v(\d+(?:\.\d+)+)$", re.IGNORECASE)
+
+
+def strata_release_from_dir(root: Path) -> str | None:
+    """The Strata release tag a versioned install directory name carries; None when it cannot be confirmed."""
+    match = _STRATA_RELEASE_DIR.fullmatch(root.name)
+    return f"v{match.group(1)}" if match else None
+
+
 def polystrata_installation_family(root: Path) -> str:
     if (
         versioned_terminal(root) is not None
@@ -374,7 +384,7 @@ def probe_polystrata_root(
     if dedupe_key in seen:
         return True
     seen.add(dedupe_key)
-    version = read_build_version(resolved)
+    version = read_build_version(resolved) if family == "polystrata" else strata_release_from_dir(resolved)
     data_dir = _default_data_dir(resolved)
     configs = polystrata_model_configs(resolved, data_dir)
     label = (

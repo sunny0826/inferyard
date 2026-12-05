@@ -225,7 +225,7 @@ func (p *previewSession) tickDownload(id string, fail bool, tick int) {
 func (p *previewSession) installDownloadedAsset(task *core.DownloadTask) {
 	s := p.state
 	outRoot := emptyText(s.settings.Effective.ModelsRoot)
-	if task.Kind == "engine" || task.Kind == "engine_install" || task.Kind == "polystrata" {
+	if task.Kind == "engine" || task.Kind == "engine_install" || task.Kind == "polystrata" || task.Kind == core.ManagedStrataInstallMode {
 		if ws := emptyText(s.settings.Effective.WorkspaceRoot); ws != "" {
 			outRoot = filepath.Join(ws, "engines")
 		} else {
@@ -233,6 +233,10 @@ func (p *previewSession) installDownloadedAsset(task *core.DownloadTask) {
 		}
 	}
 	if !previewTaskInRoot(outRoot, *task) {
+		return
+	}
+	if task.Kind == core.ManagedStrataInstallMode {
+		p.installStrataAsset(task)
 		return
 	}
 	if task.Kind == "polystrata" {

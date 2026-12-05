@@ -45,8 +45,8 @@ func (s *viewState) orderedDownloads() []core.DownloadTask {
 		if a.priority != b.priority {
 			return cmp.Compare(a.priority, b.priority)
 		}
-		aEngine := a.task.Kind == "engine" || a.task.Kind == "polystrata" || a.task.Kind == "engine_update"
-		bEngine := b.task.Kind == "engine" || b.task.Kind == "polystrata" || b.task.Kind == "engine_update"
+		aEngine := a.task.Kind == "engine" || a.task.Kind == "polystrata" || a.task.Kind == core.ManagedStrataInstallMode || a.task.Kind == "engine_update"
+		bEngine := b.task.Kind == "engine" || b.task.Kind == "polystrata" || b.task.Kind == core.ManagedStrataInstallMode || b.task.Kind == "engine_update"
 		if aEngine && !bEngine {
 			return -1
 		}
@@ -137,7 +137,7 @@ func downloadStateColor(c *ui.Context, state string) ui.Color {
 }
 
 func (s *viewState) downloadTaskCard(c *ui.Context, task core.DownloadTask) {
-	if task.Kind == "polystrata" || task.Kind == "polystrata_model" {
+	if task.Kind == "polystrata" || task.Kind == "polystrata_model" || task.Kind == core.ManagedStrataInstallMode {
 		s.polystrataDownloadTaskCard(c, task)
 		return
 	}

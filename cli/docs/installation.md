@@ -131,6 +131,8 @@ inferyard engine init-installation \
 
 CLI 将 `Niko1221/Strata` 登记为独立的 `strata` 家族，`simplexai-labs/PolyStrata` 保持为 `polystrata`；初始化 Strata 安装时使用 `--family strata`，两者共享 OpenAI 兼容测评与进程绑定实现，但下载源与资产归类互不复用。
 
+Strata 的托管安装使用 `inferyard engine prepare-strata --out <dir>`：CLI 下载官方 Terminal 包并校验 SHA-256，解压到 `<dir>/terminal/<version>`，用 `strata update --check` 核验签名 feed，再调用 Terminal 自带的 `shape_engine.ensure`（setup 与 `strata launch` 使用的同一入口）按本机显卡从该签名 feed 安装 Qwen4 配置引用的 `q4_lite` 引擎组件，最后写入 `installation.json`。`--skip-engine` 可只装 Terminal；自定义 `--terminal` 远程包必须同时提供 `--expected-sha256`。
+
 Strata v0.2.26 的独立安装可直接将 `terminal/<version>/python/bin/python3` 传给 `--executable`；`working_directory` 与 `terminal/<version>`、`components/shapes/q4_lite/engine/<version-platform>` 运行时目录会自动识别。Qwen4-35B-A3B 的 `--model` 应传上游 setup/launch 生成的 `strata-qwen4-35b-a3b-*.json`，不要直接传原始 `.strata` 或未经 prepared 配置的 GGUF；配置派生会保留 Effort、Loop、MTP 及其资产路径。未显式传 `--reasoning-mode` 时继承配置中的 Effort；显式 `on/off` 分别映射为 `high/none`，Qwen4 不接受与规范 `model_name` 不同的 `--served-model` 别名。
 
 生成的 `installation.json` 示例（支持标准 `venv`、`uv`、`conda` 环境及自定义非敏感环境变量，如 `HF_ENDPOINT`、`CUDA_VISIBLE_DEVICES`）：

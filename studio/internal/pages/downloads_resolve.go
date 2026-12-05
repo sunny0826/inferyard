@@ -2,6 +2,7 @@ package pages
 
 import (
 	"context"
+	"path"
 	"strings"
 	"sync"
 
@@ -123,6 +124,42 @@ func polystrataEngineRequestForBuild(rel core.EngineRelease, build core.EnginePl
 
 func (s *viewState) acquirePolystrataEngine(rel core.EngineRelease, build core.EnginePlatformBuild) {
 	s.acquirePolystrataSetup(polystrataEngineRequestForBuild(rel, build))
+}
+
+// acquireManagedSetupEngine routes a managed_setup catalog build to its family-specific installer.
+func (s *viewState) acquireManagedSetupEngine(family core.EngineFamilyCatalog, rel core.EngineRelease, build core.EnginePlatformBuild) {
+	if family.ID == inferyard.StrataFamily {
+		s.acquireStrataEngine(rel, build)
+		return
+	}
+	s.acquirePolystrataEngine(rel, build)
+}
+
+func strataEngineRequestForBuild(rel core.EngineRelease, build core.EnginePlatformBuild) core.StrataSetupRequest {
+	req := core.StrataSetupRequest{DisplayVersion: strings.TrimSpace(rel.Version)}
+	for _, art := range build.Artifacts {
+		switch art.Role {
+		case "engine":
+			req.TerminalURL = strings.TrimSpace(art.URL)
+			req.TerminalSHA256 = strings.TrimSpace(art.SHA256)
+		case "update_feed":
+			if dir, _ := path.Split(strings.TrimSpace(art.URL)); dir != "" {
+				req.FeedURL = strings.TrimSuffix(dir, "/")
+			}
+		}
+	}
+	return req
+}
+
+func (s *viewState) acquireStrataEngine(rel core.EngineRelease, build core.EnginePlatformBuild) {
+	req := strataEngineRequestForBuild(rel, build)
+	if s.simulate(previewStrataSetup{req: req}) {
+		return
+	}
+	s.workDownload(func() (string, *core.ApiError) {
+		_, e := s.service.CreateStrataSetup(req, nil)
+		return l10n.TR("downloads.toast.queued"), e
+	})
 }
 
 func (s *viewState) acquirePolystrataModel(req core.PolystrataModelRequest) {

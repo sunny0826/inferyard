@@ -338,7 +338,7 @@ func (s *viewState) hasStarterContent(rec core.StarterRecommendation) bool {
 
 func (s *viewState) starterDefaultCollapsed() bool {
 	assets := s.availableTaskAssets()
-	return assets.engine || assets.model || s.downloadActive("engine") || s.downloadActive("model") || s.downloadActive("polystrata") || s.downloadActive("polystrata_model") || s.hasUnresolvedDownloadTask()
+	return assets.engine || assets.model || s.downloadActive("engine") || s.downloadActive("model") || s.downloadActive("polystrata") || s.downloadActive(core.ManagedStrataInstallMode) || s.downloadActive("polystrata_model") || s.hasUnresolvedDownloadTask()
 }
 
 func (s *viewState) starterPanelExpanded() bool {

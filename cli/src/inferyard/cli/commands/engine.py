@@ -141,6 +141,55 @@ def add_commands(commands):
         default=3600,
         help="positive finite timeout in seconds for network and setup operations (default: 3600)",
     )
+    prepare_strata = actions.add_parser(
+        "prepare-strata",
+        help="install the official Strata Terminal with checksum, signed-feed check, and installation.json",
+    )
+    prepare_strata.set_defaults(command="engine prepare-strata")
+    prepare_strata.add_argument("--out", type=Path, required=True)
+    prepare_strata.add_argument("--data-dir", dest="data_dir", type=Path)
+    prepare_strata.add_argument(
+        "--terminal", dest="engine_source_url", help="Strata Terminal archive URL or local path"
+    )
+    prepare_strata.add_argument("--expected-sha256")
+    prepare_strata.add_argument(
+        "--feed", dest="strata_feed", help="signed Strata release feed folder URL"
+    )
+    prepare_strata.add_argument(
+        "--release-version",
+        dest="strata_release_version",
+        help="Strata release tag the Terminal belongs to",
+    )
+    prepare_strata.add_argument(
+        "--skip-engine",
+        dest="strata_skip_engine",
+        action="store_true",
+        help="install only the Terminal without the q4_lite engine component",
+    )
+    prepare_strata.add_argument(
+        "--proxy-origin",
+        dest="proxy_origin",
+        help="explicit http(s) proxy origin (scheme://host[:port])",
+    )
+    prepare_strata.add_argument(
+        "--resume",
+        dest="resume_transfer",
+        action="store_true",
+        help="reuse an extracted Terminal that matches the expected checksum",
+    )
+    prepare_strata.add_argument(
+        "--progress-stream",
+        dest="progress_stream",
+        action="store_true",
+        help="emit single-line JSON transfer progress events on stderr",
+    )
+    prepare_strata.add_argument(
+        "--timeout-seconds",
+        dest="engine_timeout_seconds",
+        type=float,
+        default=3600,
+        help="positive finite timeout in seconds for network and setup operations (default: 3600)",
+    )
     prepare_venv = actions.add_parser(
         "prepare-venv",
         help="create or upgrade a managed Python venv engine with installation.json and receipt",

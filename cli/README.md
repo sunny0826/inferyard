@@ -34,6 +34,7 @@ uv tool upgrade inferyard
 | `inferyard bundles list\|verify` | List registered task sets in `benchmarks/` or verify a local task set JSON file/directory |
 | `inferyard device-check --json` | Read-only hardware preflight and benchmark-backed starter recommendation (`mlx-lm`, `vllm-metal`, `llama.cpp`, `NInfer`, `PolyStrata`) |
 | `inferyard engine prepare-polystrata` | Automated local PolyStrata setup (supports `--engine-only --prebuilt-source` for pure engine runtime without models, or full setup) |
+| `inferyard engine prepare-strata` | Install the official Strata Terminal and q4_lite engine component with SHA-256 verification, signed-feed check, and `installation.json` (no model downloads) |
 | `inferyard engine prepare` / `engine prepare-venv` / `engine check` | Prepare a managed binary archive or Python venv engine (`mlx-lm` / `vLLM`, writing `.inferyard-managed-engine.json`), or verify a local engine / `installation.json` read-only |
 | `inferyard engine detect` / `engine init-installation` | Detect local engine binaries/venvs and generate a validated `installation.json` |
 | `inferyard model acquire` / `model resolve` / `model acquire-polystrata` | Resolve or download pinned HF/ModelScope models (GGUF, `.ninfer`, directory models), or acquire a PolyStrata Pack model using an installed engine (`--output jsonl`) |

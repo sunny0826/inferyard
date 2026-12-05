@@ -307,7 +307,7 @@ func (s *viewState) engineDrawerFooter(
 			case build.AcquireMode == core.EngineAcquireManagedSetup && (build.Platform == hostPlatform || build.Platform == "any"):
 				hasCTA = true
 				ctaAriaLabel = installAria
-				if s.downloadActive("polystrata") {
+				if s.downloadActive("polystrata") || s.downloadActive(core.ManagedStrataInstallMode) {
 					ctaLabel, ctaDisabled = tr(c, "downloads.action.installing"), true
 				} else if releaseInstalled {
 					ctaVariant, ctaLabel, ctaDisabled = components.ButtonSecondary, tr(c, "downloads.starter.cta.ready"), true
@@ -315,7 +315,7 @@ func (s *viewState) engineDrawerFooter(
 					ctaLabel, ctaDisabled = tr(c, "downloads.engine_drawer.install_version"), s.busy
 					ctaOnClick = func() {
 						st.engineDrawerOpen = false
-						s.acquirePolystrataEngine(rel, build)
+						s.acquireManagedSetupEngine(family, rel, build)
 					}
 				}
 			case build.CanManagedVenvInstallOn(hostPlatform):

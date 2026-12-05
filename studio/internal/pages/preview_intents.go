@@ -104,6 +104,10 @@ type previewPolystrataSetup struct{ req core.PolystrataSetupRequest }
 
 func (previewPolystrataSetup) previewIntent() {}
 
+type previewStrataSetup struct{ req core.StrataSetupRequest }
+
+func (previewStrataSetup) previewIntent() {}
+
 type previewPolystrataModel struct{ req core.PolystrataModelRequest }
 
 func (previewPolystrataModel) previewIntent() {}

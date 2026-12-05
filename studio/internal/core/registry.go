@@ -367,6 +367,14 @@ func applyManagedEngineMetadata(entries []registryEntry, wsEnginesRoot string) {
 			entry.engine.InstallMode = "polystrata"
 			continue
 		}
+		if entry.installation != "" && hasStrataRuntimeReceipt(filepath.Dir(entry.path)) {
+			entry.engine.Managed = true
+			entry.engine.InstallMode = ManagedStrataInstallMode
+			if receipt, ok := readStrataRuntimeReceipt(filepath.Dir(entry.path)); ok && strings.TrimSpace(receipt.ReleaseVersion) != "" {
+				entry.engine.Version = strings.TrimSpace(receipt.ReleaseVersion)
+			}
+			continue
+		}
 		if entry.engine.Kind != "local_installation" && insideWorkspace(entry.path) {
 			entry.engine.Managed = true
 			entry.engine.InstallMode = "binary"
