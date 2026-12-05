@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -64,29 +65,84 @@ func engineVersionShape(version string) string {
 	return shape.String()
 }
 
+// semverCorePattern captures the numeric core of a semantic version so display
+// ordering can compare it before any prerelease label is considered.
+var semverCorePattern = regexp.MustCompile(`^v?(\d+)\.(\d+)(?:\.(\d+))?`)
+
+// engineSemverCore returns the numeric core of a semantic version.
+func engineSemverCore(version string) ([3]int, bool) {
+	m := semverCorePattern.FindStringSubmatch(strings.TrimSpace(version))
+	if m == nil {
+		return [3]int{}, false
+	}
+	var out [3]int
+	for i := 1; i <= 3; i++ {
+		if m[i] == "" {
+			continue
+		}
+		n, err := strconv.Atoi(m[i])
+		if err != nil {
+			return [3]int{}, false
+		}
+		out[i-1] = n
+	}
+	return out, true
+}
+
+func compareSemverCore(a, b [3]int) int {
+	for i := 0; i < 3; i++ {
+		if a[i] != b[i] {
+			if a[i] < b[i] {
+				return -1
+			}
+			return 1
+		}
+	}
+	return 0
+}
+
 // orderedEngineRows keeps engines of one family adjacent and lists the newest
 // version of each track first, so side-by-side llama.cpp builds stay readable.
-// Rows are ordered by track, then version shape, then version, then name; version
-// comparison only happens inside one shape, where it is always decidable, so the
-// ordering stays transitive.
+// Rows are ordered by track, then semantic core, then version shape, then
+// version, then name. The core is compared first so a newer release is never
+// buried below an older one just because their prerelease labels differ, and
+// version comparison only happens inside one shape, where it is always decidable,
+// so the ordering stays transitive.
 func orderedEngineRows(engines []core.EngineAsset) []core.EngineAsset {
 	type row struct {
-		eng   core.EngineAsset
-		track string
-		shape string
+		eng     core.EngineAsset
+		track   string
+		core    [3]int
+		hasCore bool
+		shape   string
 	}
 	rows := make([]row, len(engines))
 	for i, eng := range engines {
+		shape := engineVersionShape(eng.Version)
+		coreKey, hasCore := [3]int{}, false
+		if strings.HasPrefix(shape, "1-semver") {
+			coreKey, hasCore = engineSemverCore(eng.Version)
+		}
 		rows[i] = row{
-			eng:   eng,
-			track: engineTrackKey(eng.Family, eng.Name, eng.Version, eng.Distribution, eng.Backend),
-			shape: engineVersionShape(eng.Version),
+			eng:     eng,
+			track:   engineTrackKey(eng.Family, eng.Name, eng.Version, eng.Distribution, eng.Backend),
+			core:    coreKey,
+			hasCore: hasCore,
+			shape:   shape,
 		}
 	}
 	sort.SliceStable(rows, func(i, j int) bool {
 		a, b := rows[i], rows[j]
 		if a.track != b.track {
 			return a.track < b.track
+		}
+		if a.hasCore != b.hasCore {
+			return a.hasCore
+		}
+		if a.hasCore {
+			if cmp := compareSemverCore(a.core, b.core); cmp != 0 {
+				return cmp > 0
+			}
 		}
 		if a.shape != b.shape {
 			return a.shape < b.shape

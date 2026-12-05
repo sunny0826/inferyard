@@ -115,6 +115,40 @@ func TestEngineVersionShapeIgnoresBuildMetadata(t *testing.T) {
 	}
 }
 
+func TestOrderedEngineRowsPutsNewerCoreAboveOlderPrerelease(t *testing.T) {
+	engines := []core.EngineAsset{
+		{Name: "A", Family: "llama-cpp", Version: "v1.0.0", Distribution: "ggml-org", Backend: "cpu"},
+		{Name: "B", Family: "llama-cpp", Version: "v2.0.0-rc.1", Distribution: "ggml-org", Backend: "cpu"},
+	}
+	want := []string{"B", "A"}
+	for _, perm := range permutations(2) {
+		input := make([]core.EngineAsset, len(perm))
+		for i, idx := range perm {
+			input[i] = engines[idx]
+		}
+		got := orderedEngineRows(input)
+		for i, name := range want {
+			if got[i].Name != name {
+				t.Fatalf("input order %v: row[%d] = %q, want %q (all: %+v)", perm, i, got[i].Name, name, got)
+			}
+		}
+	}
+}
+
+func TestEngineSemverCoreComparesNumerically(t *testing.T) {
+	low, okLow := engineSemverCore("v9.0.0")
+	high, okHigh := engineSemverCore("v10.0.0")
+	if !okLow || !okHigh {
+		t.Fatalf("engineSemverCore failed: okLow=%v okHigh=%v", okLow, okHigh)
+	}
+	if cmp := compareSemverCore(low, high); cmp >= 0 {
+		t.Fatalf("compareSemverCore(v9.0.0, v10.0.0) = %d, want < 0", cmp)
+	}
+	if _, ok := engineSemverCore("b12973"); ok {
+		t.Fatal("engineSemverCore accepted a build number")
+	}
+}
+
 func permutations(n int) [][]int {
 	var out [][]int
 	idx := make([]int, n)
