@@ -1,4 +1,4 @@
-"""Stage46 诊断夹具。run_fixture 在被保管的直接 worker 内执行，不再启动子进程。"""
+"""Stage46 诊断探测程序。run_fixture 在被保管的直接 worker 内执行，不再启动子进程。"""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ __all__ = ["main", "run_fixture"]
 
 
 def run_fixture(mode: str, request: dict, *, io_api=None, native_api=None) -> int:
-    """直接执行一个夹具。公共签名不变；注入时钟只能通过私有 _run_fixture。"""
+    """直接执行单次诊断探测。公共签名不变；注入时钟只能通过私有 _run_fixture。"""
     code, _frame = _run_fixture(mode, request, io_api=io_api, native_api=native_api, now_ticks=None)
     return code
 

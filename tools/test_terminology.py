@@ -99,6 +99,7 @@ class CheckTerminologyTests(unittest.TestCase):
                         ensure_ascii=False,
                     ),
                     "README.zh-CN.md": "这里允许显式豁免：评测 <!-- terminology-ok -->\n",
+                    "cli/scripts/sample_probe.py": '"""测试夹具。"""\n',
                 },
             )
             violations = ct.check_repo(root)
@@ -106,6 +107,7 @@ class CheckTerminologyTests(unittest.TestCase):
             self.assertIn("no-stale-nav", joined)
             self.assertIn("polystrata-pack-name", joined)
             self.assertIn("no-colloquial-slang", joined)
+            self.assertIn("sample_probe.py:1: [no-colloquial-slang] matched '夹具'", joined)
             self.assertIn("rate-unit-no-singular-token-per-sec", joined)
             self.assertIn("zh-singular-token", joined)
             self.assertIn("glossary-self-consistency", joined)

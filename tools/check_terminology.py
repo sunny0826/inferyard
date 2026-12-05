@@ -81,9 +81,9 @@ RULES: tuple[Rule, ...] = (
     ),
     Rule(
         "no-colloquial-slang",
-        _rx(r"爆显存|炸显存|吐字|跑分|降智|满血|残血|阉割|翻车|劝退|拉胯|拉跨|侧车\s*MTP|掉\s*\d+\s*题"),
-        "avoid colloquial hardware/LLM slang in copy, docs, and reports (report/glossary.md)",
-        frozenset({"l10n_zh", "docs", "reports", "data"}),
+        _rx(r"爆显存|炸显存|吐字|跑分|降智|满血|残血|阉割|翻车|劝退|拉胯|拉跨|侧车\s*MTP|掉\s*\d+\s*题|夹具"),
+        "avoid colloquial hardware/LLM slang and translationese jargon ('夹具') in copy, docs, code, and reports (report/glossary.md)",
+        frozenset({"l10n_zh", "docs", "reports", "data", "cli_py", "studio_go"}),
     ),
     Rule(
         "no-dense-zh",
@@ -390,14 +390,11 @@ def check_repo(root: Path) -> list[str]:
         if p.is_file():
             violations.extend(_check_data_json(root, p, skip_keys=skip_keys))
 
-    # 5. CLI command help & standalone server help strings
+    # 5. CLI Python sources & scripts
     cli_py_paths: list[Path] = []
-    cmd_dir = root / "cli" / "src" / "inferyard" / "cli" / "commands"
-    if cmd_dir.is_dir():
-        cli_py_paths.extend(sorted(cmd_dir.glob("*.py")))
-    mlx_srv = root / "cli" / "src" / "inferyard" / "data" / "engine_fit" / "mlx_server.py"
-    if mlx_srv.is_file():
-        cli_py_paths.append(mlx_srv)
+    for py_dir in (root / "cli" / "src", root / "cli" / "scripts"):
+        if py_dir.is_dir():
+            cli_py_paths.extend(sorted(py_dir.rglob("*.py")))
     for p in cli_py_paths:
         rel = p.relative_to(root).as_posix()
         violations.extend(_check_text(rel, p.read_text(encoding="utf-8"), {"cli_py"}))

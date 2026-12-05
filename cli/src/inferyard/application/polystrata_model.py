@@ -1,4 +1,4 @@
-"""Application handler for independent PolyStrata model (Strata Pack) acquisition."""
+"""Application handler for independent PolyStrata model (PolyStrata Pack) acquisition."""
 
 from __future__ import annotations
 

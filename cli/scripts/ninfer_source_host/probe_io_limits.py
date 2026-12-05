@@ -1,4 +1,4 @@
-"""Stage46 文件夹具常量。导入本模块不加载 WinDLL，也不创建 Windows 目录。"""
+"""Stage46 文件探测常量。导入本模块不加载 WinDLL，也不创建 Windows 目录。"""
 
 from __future__ import annotations
 
