@@ -215,6 +215,13 @@ def test_qwen4_metal_config_create_preserves_loop_and_sidecars(
         encoding="utf-8",
     )
 
+    alias_request = _request(
+        installation, config, tmp_path / "alias-rejected", tmp_path / "results",
+        reasoning_mode=None, served_model="benchmark-alias",
+    )
+    with pytest.raises(PreparationError, match="polystrata_served_model_alias_unsupported"):
+        create(alias_request)
+
     result = create(
         _request(
             installation,
@@ -222,13 +229,13 @@ def test_qwen4_metal_config_create_preserves_loop_and_sidecars(
             tmp_path / "candidate",
             tmp_path / "results",
             reasoning_mode=None,
-            served_model="benchmark-alias",
+            served_model="qwen4-35b-a3b-compact",
         )
     )
     candidate = load_config(result["candidate"]).config.to_dict()
     derived = json.loads(Path(result["polystrata_config"]).read_text(encoding="utf-8"))
     assert candidate["model"]["kind"] == "gguf"
-    assert candidate["engine"]["served_model"] == "benchmark-alias"
+    assert candidate["engine"]["served_model"] == "qwen4-35b-a3b-compact"
     assert candidate["engine"]["environment"]["STRATA_COMPONENTS_DIR"] == str(
         root / "components"
     )
@@ -236,7 +243,7 @@ def test_qwen4_metal_config_create_preserves_loop_and_sidecars(
     assert candidate["generation"]["max_tokens"] == 4096
     assert derived["model_name"] == "qwen4-35b-a3b-compact"
     assert derived["exe"] == "component:strata-q4-lite"
-    assert derived["aliases"] == ["benchmark-alias"]
+    assert "aliases" not in derived
     assert derived["effort"] == "high"
     assert derived["qwen4_loop"] == str(loop)
     assert derived["qwen4_mtp"] == str(mtp)

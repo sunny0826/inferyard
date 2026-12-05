@@ -37,23 +37,18 @@ def models(raw, served_model, *, family=None):
     if family == "polystrata":
         primary = [item for item in listing if "alias_of" not in item]
         aliases = [item for item in listing if "alias_of" in item]
-        canonical = primary[0].get("id") if len(primary) == 1 else None
-        alias_ids = {item.get("id") for item in aliases}
-        requested_alias = [item for item in aliases if item.get("id") == served_model]
         if (
-            not isinstance(canonical, str)
-            or not canonical.strip()
+            len(primary) != 1
+            or primary[0].get("id") != served_model
             or any(
                 not isinstance(item.get("id"), str)
                 or not item["id"].strip()
-                or item.get("alias_of") != canonical
+                or item.get("alias_of") != served_model
                 for item in aliases
             )
-            or len(alias_ids) != len(aliases)
-            or (served_model != canonical and len(requested_alias) != 1)
         ):
             raise FitTransportError("served_model_unverified")
-        return canonical
+        return
     if len(listing) != 1 or listing[0].get("id") != served_model:
         raise FitTransportError("served_model_unverified")
 
@@ -74,15 +69,14 @@ def _polystrata_context(payload):
     return None
 
 
-def _polystrata_service(payload, config, health, canonical_model=None):
+def _polystrata_service(payload, config, health):
     served = config["engine"]["served_model"]
-    canonical = canonical_model or served
     expected_ctx = config["conditions"]["context_size"]
     if not isinstance(health, dict) or health.get("service") != "strata":
         raise FitTransportError("polystrata_service_unverified")
     if health.get("loaded") is not True:
         raise FitTransportError("polystrata_model_not_loaded")
-    if "model" in health and health.get("model") != canonical:
+    if "model" in health and health.get("model") != served:
         raise FitTransportError("served_model_unverified")
     if (
         "max_context" in health
@@ -95,7 +89,7 @@ def _polystrata_service(payload, config, health, canonical_model=None):
         raise FitTransportError("polystrata_service_unverified")
     if "loaded" in payload and payload.get("loaded") is not True:
         raise FitTransportError("polystrata_model_not_loaded")
-    if payload.get("model") != canonical:
+    if payload.get("model") != served:
         raise FitTransportError("served_model_unverified")
     reported_ctx = _polystrata_context(payload)
     if reported_ctx is None or reported_ctx != expected_ctx:
@@ -132,10 +126,10 @@ def sanitize_polystrata_status(raw_body: str) -> dict:
     return sanitized
 
 
-def service(family, payload, config, *, sources=None, health=None, canonical_model=None):
+def service(family, payload, config, *, sources=None, health=None):
     served = config["engine"]["served_model"]
     if family == "polystrata":
-        return _polystrata_service(payload, config, health, canonical_model)
+        return _polystrata_service(payload, config, health)
     if family == "lmstudio":
         return observer_service(payload, served, FitTransportError)
     if family == "llama-cpp":

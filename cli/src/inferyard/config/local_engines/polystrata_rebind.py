@@ -381,19 +381,7 @@ def rebind_or_keep_polystrata_config(
         else str(target_exe)
     )
     derived["cwd"] = str(inst_root)
-    derived["model_name"] = json_model_name or resolved_served
-    if served_model and json_model_name and served_model != json_model_name:
-        raw_aliases = payload.get("aliases")
-        aliases = (
-            [item.strip() for item in raw_aliases.split(",") if item.strip()]
-            if isinstance(raw_aliases, str)
-            else [str(item) for item in raw_aliases if str(item).strip()]
-            if isinstance(raw_aliases, list)
-            else []
-        )
-        if served_model not in aliases:
-            aliases.append(served_model)
-        derived["aliases"] = aliases
+    derived["model_name"] = resolved_served
     if not include_vision:
         derived.pop("vision", None)
     elif rebound_vision is not None:

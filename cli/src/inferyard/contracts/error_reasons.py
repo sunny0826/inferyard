@@ -98,6 +98,7 @@ SAFE_REASONS_C = frozenset(
         "polystrata_gguf_architecture_unsupported",
         "polystrata_model_not_loaded",
         "polystrata_model_unsupported",
+        "polystrata_served_model_alias_unsupported",
         "polystrata_plaintext_credential_rejected",
         "polystrata_service_unverified",
         "polystrata_status_invalid",

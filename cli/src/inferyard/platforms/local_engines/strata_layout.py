@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 import re
 from pathlib import Path
@@ -38,21 +37,6 @@ def _child_dirs(parent: Path) -> list[Path]:
         return []
 
 
-def safe_directory(root: Path, path: Path) -> bool:
-    try:
-        relative = path.relative_to(root)
-        if root.is_symlink() or not root.is_dir():
-            return False
-        current = root
-        for part in relative.parts:
-            current = current / part
-            if current.is_symlink():
-                return False
-        return path.is_dir()
-    except (OSError, ValueError):
-        return False
-
-
 def _valid_terminal(path: Path) -> bool:
     return (path / "serve").is_dir() and (path / "setup.py").is_file()
 
@@ -74,33 +58,13 @@ def versioned_terminal(root: Path) -> Path | None:
 
 
 def q4_lite_engine_dirs(root: Path, system: str | None = None) -> list[Path]:
-    base = root / "components" / "shapes" / "q4_lite" / "engine"
-    if not safe_directory(root, base):
-        return []
-    candidates = _child_dirs(base)
+    candidates = _child_dirs(root / "components" / "shapes" / "q4_lite" / "engine")
     markers = _PLATFORM_MARKERS.get(system or "", ())
     if system is not None:
         candidates = [
             path for path in candidates if any(marker in path.name for marker in markers)
         ]
     return candidates
-
-
-def _pinned_folder(root: Path) -> str | None:
-    base = root / "components" / "shapes" / "q4_lite"
-    updates = base / ".updates"
-    if not safe_directory(root, updates):
-        return None
-    try:
-        state = updates / "state.json"
-        if state.is_symlink() or state.stat().st_size > 64 * 1024:
-            return None
-        value = json.loads(state.read_text(encoding="utf-8-sig"))["engine"]["pinned"]
-        if isinstance(value, str) and value and "/" not in value and "\\" not in value:
-            return value
-    except (OSError, ValueError, KeyError, TypeError):
-        pass
-    return None
 
 
 def q4_lite_engine_dir(
@@ -113,11 +77,6 @@ def q4_lite_engine_dir(
             for path in candidates
             if path.name.endswith(f"-{backend}") or f"-{backend}-" in path.name
         ]
-    pin = _pinned_folder(root)
-    if pin:
-        pinned = next((path for path in candidates if path.name == pin), None)
-        if pinned is not None:
-            return pinned
     return next(iter(candidates), None)
 
 

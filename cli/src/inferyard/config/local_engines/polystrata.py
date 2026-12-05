@@ -17,7 +17,7 @@ from .polystrata_credentials import check_no_plaintext_credentials
 from .polystrata_config import select_polystrata_config
 from .candidate_batch import raise_context_for_target
 from .polystrata_rebind import rebind_or_keep_polystrata_config
-from .strata_qwen4 import validate_qwen4_assets
+from .strata_qwen4 import is_qwen4_payload, validate_qwen4_assets
 
 _LEGACY_MODEL_PATH_KEYS = (
     "gguf",
@@ -35,7 +35,7 @@ _SAFE_DERIVED_KEYS = (
     "split_skip_if_fits", "lib_dirs", "cuda", "tool_call_recovery", "sampling", "vision", "env",
     "reasoning_budget_tokens", "reasoning_close_retry", "reasoning_loop_recovery",
     "effort_position", "anthropic_thinking",
-    "arch", "effort", "thinking", "reasoning_effort", "drafting", "shape_title", "aliases",
+    "arch", "effort", "thinking", "reasoning_effort", "drafting", "shape_title",
     "qwen4_mtp", "qwen4_mtp_mode", "qwen4_mtp_spec", "qwen4_loop", "loop_direct_t1",
 )
 UPSTREAM_DEFAULT_CONTEXT = 4096
@@ -255,6 +255,13 @@ def _resolve_existing_json(
         if isinstance(payload.get("model_name"), str) and payload["model_name"].strip()
         else None
     )
+    if (
+        served_model
+        and json_model_name
+        and served_model != json_model_name
+        and is_qwen4_payload(payload)
+    ):
+        raise PreparationError("polystrata_served_model_alias_unsupported")
     resolved_served = served_model or json_model_name or "inferyard-local-model"
 
     derived_path, derived_payload, target_exe = rebind_or_keep_polystrata_config(

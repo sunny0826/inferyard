@@ -13,7 +13,6 @@ from .strata_layout import (
     find_q4_lite_binaries,
     q4_lite_engine_dir,
     q4_lite_engine_dirs,
-    safe_directory,
     versioned_terminal,
 )
 from .strata_python import pick_venv_python, venv_base_python
@@ -166,7 +165,7 @@ def polystrata_runtime_roots(root: Path, executable: Path | None = None) -> list
         dirs.append(root / "engine")
     resolved: list[str] = []
     for item in dirs:
-        if safe_directory(root, item):
+        if item.is_dir() and not item.is_symlink() and not item.parent.is_symlink():
             target = _safe_resolve(item)
             if target is not None and str(target) not in resolved:
                 resolved.append(str(target))

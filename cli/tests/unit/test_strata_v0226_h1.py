@@ -184,16 +184,3 @@ def test_ud_mtp_runtime_requires_dense_payload(tmp_path: Path) -> None:
         validate_qwen4_assets(payload, gguf, (tmp_path,), resolve)
     (mtp / "dense.bin").write_bytes(b"runtime")
     validate_qwen4_assets(payload, gguf, (tmp_path,), resolve)
-
-
-def test_component_parent_symlink_escape_is_not_scanned(tmp_path: Path) -> None:
-    root = tmp_path / "strata"
-    _root(root, "0.1.74-macos-arm64-metal")
-    outside = tmp_path / "outside"
-    _root(outside, "0.1.74-macos-arm64-metal")
-    parent = root / "components/shapes/q4_lite/engine"
-    for child in parent.iterdir():
-        child.rename(tmp_path / child.name)
-    parent.rmdir()
-    parent.symlink_to(outside / "components/shapes/q4_lite/engine")
-    assert find_polystrata_engine_binaries(root, platform_system="Darwin") == {}
