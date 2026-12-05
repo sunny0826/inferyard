@@ -109,7 +109,7 @@ func TestStarterPanelRendersBenchmarksAndRecommendedArgs(t *testing.T) {
 		}
 	}`)
 
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := testUI(func(c *ui.Context) {
 		s.downloadsStarterCardInContext(c, "library")
 	}, 960, 800)
 	tt.Frame()
@@ -125,7 +125,7 @@ func TestStarterPanelRendersBenchmarksAndRecommendedArgs(t *testing.T) {
 		Record: core.NodeRecord{NodeID: "node-win", DisplayName: "WinNode"},
 		Online: true,
 	}
-	remoteTT := ui.NewTester(func(c *ui.Context) {
+	remoteTT := testUI(func(c *ui.Context) {
 		s.renderRemoteRecommendedTab(c, node, inferyard.AssetScan{}, opts)
 	}, 960, 800)
 	remoteTT.Frame()
@@ -188,7 +188,7 @@ func TestStarterOptionRowInstalledStatusPreservesUniformHeightAndBounds(t *testi
 		restore := l10n.SetTestLocale(tc.locale)
 		s := readyState("library")
 		hasScore, hasSpeed, speedKey := starterAnyBenchmark(opts)
-		tt := ui.NewTester(func(c *ui.Context) {
+		tt := testUI(func(c *ui.Context) {
 			// Emulate content pane width inside the main window (window width minus 205px sidebar and 48px horizontal padding).
 			ui.Column(c).Width(float32(tc.width - 253)).Gap(10).Children(func() {
 				for i, opt := range opts {

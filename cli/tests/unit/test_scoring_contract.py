@@ -98,3 +98,14 @@ def test_classification_macro_f1_includes_invalid_and_failed_answers():
     assert metrics["Q08"]["value"] == pytest.approx(2 / 3)
     assert metrics["Q08"]["sample_count"] == 4
     assert metrics["Q01"]["classification"]["rate"]["value"] == 0.5
+
+
+def test_zh_smoke_all_40_reference_answers_pass_and_blank_answers_fail():
+    cases = BUNDLE["cases"]
+    assert len(cases) == 40
+    passed = [scored(task, task["reference_answer"]) for task in cases]
+    metrics_pass = summarize_quality(cases, passed, complete=True)
+    assert metrics_pass["Q01"]["instruction"]["rate"]["value"] == 1.0
+    assert metrics_pass["Q01"]["extraction"]["rate"]["value"] == 1.0
+    failed = [scored(task, "") for task in cases]
+    assert all(row["score"]["quality_state"] == "fail" for row in failed)

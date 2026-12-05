@@ -334,7 +334,7 @@ func TestShareCardDialogFollowsStudioAccentAndExportsViaSink(t *testing.T) {
 
 	// Switch Studio accent and verify the dialog automatically re-syncs on next frame.
 	setActiveAccent(core.AccentTerracotta)
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := testUI(func(c *ui.Context) {
 		ui.Themed(c, studioTheme(c)).Fill().Children(func() {
 			s.shareCardDialog(c)
 		})
@@ -379,7 +379,7 @@ func TestShareCardHeaderActionAcrossReportSurfaces(t *testing.T) {
 			index:     &core.ReportIndex{Runs: sampleBatchRuns()},
 		},
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := testUI(func(c *ui.Context) {
 		ui.Themed(c, studioTheme(c)).Fill().Children(func() {
 			s.shellContentTitle(c, nil)
 		})
@@ -409,7 +409,7 @@ func TestShareCardHeaderActionAcrossReportSurfaces(t *testing.T) {
 			},
 		},
 	}
-	tt2 := ui.NewTester(func(c *ui.Context) {
+	tt2 := testUI(func(c *ui.Context) {
 		ui.Themed(c, studioTheme(c)).Fill().Children(func() {
 			s2.shellContentTitle(c, nil)
 		})
@@ -436,7 +436,7 @@ func TestShareCardHeaderActionAcrossReportSurfaces(t *testing.T) {
 			},
 		},
 	}
-	tt3 := ui.NewTester(func(c *ui.Context) {
+	tt3 := testUI(func(c *ui.Context) {
 		ui.Themed(c, studioTheme(c)).Fill().Children(func() {
 			s3.shellContentTitle(c, nil)
 		})
@@ -464,7 +464,7 @@ func TestShareCardHeaderActionAcrossReportSurfaces(t *testing.T) {
 		}},
 		sweepResult: &sweepResultState{openedID: "sw-1"},
 	}
-	tt4 := ui.NewTester(func(c *ui.Context) {
+	tt4 := testUI(func(c *ui.Context) {
 		ui.Themed(c, studioTheme(c)).Fill().Children(func() {
 			s4.shellContentTitle(c, nil)
 		})

@@ -62,7 +62,7 @@ func assertPreviewHomeClean(t *testing.T, home string) {
 }
 
 func previewTester(p *previewSession, width, height int) *ui.Tester {
-	return ui.NewTester(func(c *ui.Context) {
+	return testUI(func(c *ui.Context) {
 		c.SetTheme(p.themeFor(c))
 		opts := p.shellOptions()
 		ui.Row(c).Fill().Children(func() {

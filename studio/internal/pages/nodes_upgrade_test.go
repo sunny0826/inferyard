@@ -78,7 +78,7 @@ func TestNodeUpgradeIconButtonsMatchSurroundingStyles(t *testing.T) {
 		return core.NodeRecord{NodeID: nodeID, CLIVersion: "0.0.26"}, nil
 	}
 
-	tt := ui.NewTester(s.view, 1280, 1100)
+	tt := testUI(s.view, 1280, 1100)
 	tt.Frame()
 	click(t, tt, l10n.TR("nodes.switcher.list_aria"))
 	tt.Frame()

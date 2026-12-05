@@ -60,7 +60,7 @@ func TestSweepResultCancelDuringBusyErrorEvictionAndReportRetry(t *testing.T) {
 	if len(s.sweeps) != 0 {
 		t.Fatalf("stale sweep remained cached after LoadSweep failure: %d", len(s.sweeps))
 	}
-	ttErr := ui.NewTester(func(c *ui.Context) { s.sweepResultView(c) }, 1280, 900)
+	ttErr := testUI(func(c *ui.Context) { s.sweepResultView(c) }, 1280, 900)
 	ttErr.Frame()
 
 	// Corrupt presets file fails cleanly on save without touching disk contents.

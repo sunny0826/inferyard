@@ -44,7 +44,7 @@ func TestNodeManagementUsesSharedProductionOverlays(t *testing.T) {
 		return nil
 	}
 
-	tt := ui.NewTester(s.view, 1280, 1100)
+	tt := testUI(s.view, 1280, 1100)
 	tt.Frame()
 	click(t, tt, l10n.TR("nodes.switcher.list_aria"))
 	tt.Frame()
@@ -144,7 +144,7 @@ func TestRemoteLibraryReadsSnapshotsAcrossThreeTabs(t *testing.T) {
 			},
 		},
 	}
-	tt := ui.NewTester(s.view, 1280, 1800)
+	tt := testUI(s.view, 1280, 1800)
 	tt.Frame()
 	if !tt.HasText("Remote recommendation") || !tt.HasText("Remote transfer") {
 		t.Fatal("recommended tab did not render the active machine's snapshot and download")
@@ -221,7 +221,7 @@ func TestRemoteBenchmarksWizardDetailContextSpeedAndOfflineReports(t *testing.T)
 		}, nil
 	}
 
-	tt := ui.NewTester(s.view, 1280, 1500)
+	tt := testUI(s.view, 1280, 1500)
 	tt.Frame()
 
 	// 1. Open unified New Benchmark wizard on remote node and launch candidate_run -> enters unified detailView.

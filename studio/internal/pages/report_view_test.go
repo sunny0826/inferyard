@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/inferyard"
 )
@@ -60,7 +59,7 @@ func TestReportViewReadsStudioJSONOnly(t *testing.T) {
 	if _, e := service.ReportIndex("legacy"); e == nil || e.Code != "unsupported_report_format" {
 		t.Fatal("legacy report did not explain its unsupported format", e)
 	}
-	tt := ui.NewTester(s.view, 1120, 1200)
+	tt := testUI(s.view, 1120, 1200)
 	if !tt.HasText("Fixture Model Q4") || !tt.HasText("无法读取") || tt.HasText("legacy") {
 		t.Fatal(tt.Texts())
 	}

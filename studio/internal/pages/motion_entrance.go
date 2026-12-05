@@ -28,7 +28,7 @@ const (
 // the debug tuner replays its kind. A running entrance is never restarted
 // by a rebuild, so an interrupting close leaves from where it is.
 func (e entrance) play(c *ui.Context, el ui.Element) ui.Element {
-	if !el.Valid() {
+	if !el.Valid() || motionInstant {
 		return el
 	}
 	reduced := c.Preferences().ReduceMotion
@@ -73,6 +73,9 @@ func (e entrance) play(c *ui.Context, el ui.Element) ui.Element {
 // toward m, from wherever its entrance had got to. Layout changes while it
 // is shown do not animate.
 func exitTransition(k motionKind, m ui.Motion) ui.ElementTransition {
+	if motionInstant {
+		return ui.ElementTransition{}
+	}
 	return ui.ElementTransition{
 		Duration:     k.dur(k.tokens().Exit),
 		Ease:         motionEaseIn,
@@ -181,7 +184,7 @@ func requestRecede() { recedeDemand = true }
 func applyRecede(c *ui.Context, root ui.Element) {
 	want := recedeDemand
 	recedeDemand = false
-	if !root.Valid() {
+	if !root.Valid() || motionInstant {
 		return
 	}
 	target := float32(0)
@@ -206,6 +209,9 @@ func applyRecede(c *ui.Context, root ui.Element) {
 // (its warm handoff) and makes it leave quickly; tooltipEntrance brings it
 // in the first frame it shows.
 func tooltipTransition(reduced bool) ui.ElementTransition {
+	if motionInstant {
+		return ui.ElementTransition{}
+	}
 	k := motionTooltip
 	return ui.ElementTransition{
 		Duration:     k.dur(k.tokens().Duration),

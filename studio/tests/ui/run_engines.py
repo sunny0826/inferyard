@@ -42,10 +42,10 @@ __all__ = [
 ]
 
 
-def xcode_command(output: Path, derived_data: Path) -> list[str]:
+def xcode_command(output: Path, derived_data: Path, *, test_without_building: bool = False) -> list[str]:
     return [
         "xcodebuild",
-        "test",
+        "test-without-building" if test_without_building else "test",
         "-project",
         str(Path(__file__).parent / "PreviewUI.xcodeproj"),
         "-scheme",
@@ -168,6 +168,11 @@ def main() -> int:
     parser.add_argument("--cache-dir", type=Path, default=Path("build/engines-ui-cache"))
     parser.add_argument("--output-root", type=Path, default=Path("build/engines-ui-e2e"))
     parser.add_argument("--derived-data", type=Path, default=None)
+    parser.add_argument(
+        "--test-without-building",
+        action="store_true",
+        help="run xcodebuild test-without-building against an already-built --derived-data cache",
+    )
     parser.add_argument("--keep-workspace", action="store_true")
     args = parser.parse_args()
 
@@ -243,7 +248,9 @@ def main() -> int:
         with log.open("w", encoding="utf-8") as stream:
             started = time.perf_counter()
             result = subprocess.run(
-                xcode_command(output, derived_data),
+                xcode_command(
+                    output, derived_data, test_without_building=args.test_without_building
+                ),
                 stdout=stream,
                 stderr=subprocess.STDOUT,
                 check=False,

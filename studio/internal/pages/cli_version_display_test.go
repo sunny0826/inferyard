@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/l10n"
 )
@@ -51,7 +50,7 @@ func TestSettingsDisplaysCLIVersionInGeneralAndAbout(t *testing.T) {
 		return core.BuildInfo{Version: "0.0.35", BuildTime: "2026-12-04T02:47:55Z", GitCommit: "606074dc"}
 	}
 
-	tt := ui.NewTester(s.contentView, 1120, 800)
+	tt := testUI(s.contentView, 1120, 800)
 	tt.Frame()
 	if !tt.HasText("· CLI v0.0.36") || tt.HasText("· CLI v0.0.35") {
 		t.Fatalf("expected Software Update row to show probed CLI v0.0.36 distinct from Studio v0.0.35, texts=%v", tt.Texts())

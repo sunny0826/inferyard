@@ -192,7 +192,7 @@ func TestToastDangerAndWarningStylesInsteadOfSuccessCheckmark(t *testing.T) {
 
 	var dangerBg, statusBg ui.Color
 	var dangerGlyphPtr, checkGlyphPtr uintptr
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := testUI(func(c *ui.Context) {
 		tok := tokens(c)
 		dbg, dfg, dIcon := toastIconColorsAndGlyph(tok, toastKindDanger)
 		sbg, _, sIcon := toastIconColorsAndGlyph(tok, toastKindStatus)
@@ -243,7 +243,7 @@ func TestWorkAsBindsFailurePageToOriginAndNotificationsClearNeedsDecision(t *tes
 		t.Fatalf("expected failurePage bound to origin 'services', got %q", s.failurePage)
 	}
 
-	tt := ui.NewTester(s.view, 1120, 800)
+	tt := testUI(s.view, 1120, 800)
 	tt.Frame()
 	if _, ok := tt.Find(human("engine_port_in_use")); ok {
 		t.Fatal("expected origin-bound 'services' error banner NOT to slap onto 'reports' page")
@@ -345,7 +345,7 @@ func TestBannerDiagnosticsStandaloneCardErrorNodeErrorAndDownloadDismiss(t *test
 		},
 	}
 
-	tt := ui.NewTester(s.view, 1280, 960)
+	tt := testUI(s.view, 1280, 960)
 	tt.Frame()
 	settleMotion(tt)
 
@@ -401,7 +401,7 @@ func TestFailedManagedCardSweepDetailAndDismissibleBanners(t *testing.T) {
 			Message: "CUDA error: out of memory",
 		},
 	}
-	ttSvc := ui.NewTester(svcState.view, 1120, 800)
+	ttSvc := testUI(svcState.view, 1120, 800)
 	ttSvc.Frame()
 	if _, ok := ttSvc.Find(l10n.TR("services.failed.title")); !ok {
 		t.Fatal("expected failed managed card title")
@@ -441,7 +441,7 @@ func TestFailedManagedCardSweepDetailAndDismissibleBanners(t *testing.T) {
 		readError: "corrupt result",
 		readErr:   &core.ApiError{Code: "context_speed_unreadable", Message: "truncated json"},
 	}
-	ttSpd := ui.NewTester(spdState.view, 1120, 800)
+	ttSpd := testUI(spdState.view, 1120, 800)
 	ttSpd.Frame()
 	if _, ok := ttSpd.AccessByRole(ui.RoleButton, l10n.TR("speed.action.retry_read")); !ok {
 		t.Fatal("expected retry button on speed readError banner when id is non-empty")
@@ -479,7 +479,7 @@ func TestFailedManagedCardSweepDetailAndDismissibleBanners(t *testing.T) {
 	}
 	swpState.sweeps = []core.SweepRecord{rec}
 	swpState.sweepResultUI().openedID = rec.ID
-	ttSwp := ui.NewTester(func(c *ui.Context) { swpState.sweepResultView(c) }, 1120, 800)
+	ttSwp := testUI(func(c *ui.Context) { swpState.sweepResultView(c) }, 1120, 800)
 	ttSwp.Frame()
 	for _, want := range []string{
 		conflictReasonLabel("cli_binding_failed"),

@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"inferyard/studio/internal/inferyard"
+	"io"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -162,6 +164,68 @@ func freePort(t *testing.T) int {
 	}
 	defer func() { _ = listen.Close() }()
 	return listen.Addr().(*net.TCPAddr).Port
+}
+
+// writeFakeEngineHelper places an executable llama-server binary in dir that
+// re-executes this test binary's ENGINE_HELPER mode across Unix and Windows.
+func writeFakeEngineHelper(t *testing.T, dir string) string {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	helperBin, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS == "windows" {
+		dst := filepath.Join(dir, "llama-server.exe")
+		in, err := os.Open(helperBin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = in.Close() }()
+		out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.Copy(out, in); err != nil {
+			_ = out.Close()
+			t.Fatal(err)
+		}
+		if err := out.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return dst
+	}
+	dst := filepath.Join(dir, "llama-server")
+	script := "#!/bin/sh\nexec " + strconv.Quote(helperBin) + " \"$@\"\n"
+	if err := os.WriteFile(dst, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return dst
+}
+
+func writeDummyCLI(t *testing.T) string {
+	t.Helper()
+	name := "inferyard"
+	if runtime.GOOS == "windows" {
+		name = "inferyard.exe"
+	}
+	p := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(p, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func requireSymlink(t *testing.T, oldname, newname string) {
+	t.Helper()
+	if err := os.Symlink(oldname, newname); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("symlink unsupported on windows: %v", err)
+		}
+		t.Fatal(err)
+	}
 }
 
 func engineFixtureDescription(args []string) (inferyard.Execution, bool) {

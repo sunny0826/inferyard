@@ -30,9 +30,12 @@ def prepare_home(output: Path, e2e_root: Path, cli: Path) -> tuple[Path, Path]:
     return home, workspace
 
 
-def xcode_command(output: Path, derived_data: Path) -> list[str]:
+def xcode_command(
+    output: Path, derived_data: Path, *, test_without_building: bool = False
+) -> list[str]:
     return [
-        "xcodebuild", "test",
+        "xcodebuild",
+        "test-without-building" if test_without_building else "test",
         "-project", str(Path(__file__).parent / "PreviewUI.xcodeproj"),
         "-scheme", "PreviewUI",
         "-destination", "platform=macOS",
@@ -90,6 +93,11 @@ def main() -> int:
         default=None,
         help="shared build cache outside --output-root (default: ui-derived-data beside it)",
     )
+    parser.add_argument(
+        "--test-without-building",
+        action="store_true",
+        help="run xcodebuild test-without-building against an already-built --derived-data cache",
+    )
     args = parser.parse_args()
     if sys.platform != "darwin":
         parser.error("production UI smoke requires macOS, a logged-in desktop, and Xcode")
@@ -117,7 +125,12 @@ def main() -> int:
         TEST_RUNNER_INFERYARD_RELEASE_HOME=str(home),
         TEST_RUNNER_INFERYARD_RELEASE_WORKSPACE=str(workspace),
     )
-    return execute(xcode_command(output, derived_data), env, output, reports[0])
+    return execute(
+        xcode_command(output, derived_data, test_without_building=args.test_without_building),
+        env,
+        output,
+        reports[0],
+    )
 
 
 if __name__ == "__main__":

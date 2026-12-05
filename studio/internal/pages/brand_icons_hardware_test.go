@@ -130,7 +130,7 @@ func TestRichAndDisabledSelectAccessibilityRoles(t *testing.T) {
 		Backend: "metal",
 	}}
 	selectedEngine := ""
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := testUI(func(c *ui.Context) {
 		options, _, _ := s.engineChoices(c)
 		ui.Column(c).Fill().Padding(16).Children(func() {
 			s.engineSelectField(

@@ -10,7 +10,7 @@ import (
 )
 
 func renderContentWithHeader(s *viewState, width, height int, headerHeight *float32) *ui.Tester {
-	return ui.NewTester(func(c *ui.Context) {
+	return testUI(func(c *ui.Context) {
 		c.SetTheme(studioTheme(c))
 		*headerHeight = sidebar.HeaderHeight(c)
 		ui.Box(c).Fill().Children(func() {
@@ -29,7 +29,7 @@ func TestDrawerTitleHasNoHeaderHeightTopGap(t *testing.T) {
 	var headerHeight float32
 	var cardPad float32
 
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := testUI(func(c *ui.Context) {
 		c.SetTheme(studioTheme(c))
 		headerHeight = sidebar.HeaderHeight(c)
 		cardPad = tokens(c).Card.Padding
@@ -156,7 +156,7 @@ func TestMainHeaderContainsTitleAndActionButtons(t *testing.T) {
 			}
 
 			// Scrollable contentView alone must not render a duplicate page-level H1 heading.
-			bodyOnly := ui.NewTester(func(c *ui.Context) {
+			bodyOnly := testUI(func(c *ui.Context) {
 				c.SetTheme(studioTheme(c))
 				s.contentView(c)
 			}, 1120, 800)

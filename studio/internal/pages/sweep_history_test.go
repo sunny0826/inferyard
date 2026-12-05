@@ -151,7 +151,7 @@ func TestSweepHistoryLookupSearchAndNavigation(t *testing.T) {
 
 	// Render History table, History drawer, Recent task/report/history rows, and sweepsError fallback cleanly.
 	s.benchmarksTab = benchmarksTabHistory
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := testUI(func(c *ui.Context) {
 		s.historyView(c)
 		s.historyOverlays(c)
 		s.renderBenchmarkTaskRow(c, core.RunTask{TaskId: "task-sweep-0", State: "done", RunPath: &runPath, RunId: &runID})
@@ -180,7 +180,7 @@ func TestSweepHistoryBadgeEnterActivatesSweepNotDrawer(t *testing.T) {
 	}}}
 	s.benchmarksTab = benchmarksTabHistory
 
-	tt := ui.NewTester(func(c *ui.Context) { s.historyView(c) }, 1280, 900)
+	tt := testUI(func(c *ui.Context) { s.historyView(c) }, 1280, 900)
 	tt.Frame()
 	focusedBadge := false
 	for range 30 {
@@ -208,7 +208,7 @@ func TestSweepHistoryBadgeEnterActivatesSweepNotDrawer(t *testing.T) {
 	}
 	s.nodes.activeID = "remote-1"
 	remoteTask := core.RunTask{TaskId: "remote-task-1", State: "done", Kind: "run"}
-	ttRemote := ui.NewTester(func(c *ui.Context) { s.renderBenchmarkTaskRow(c, remoteTask) }, 1000, 300)
+	ttRemote := testUI(func(c *ui.Context) { s.renderBenchmarkTaskRow(c, remoteTask) }, 1000, 300)
 	ttRemote.Frame()
 	ttRemote.ClickAt(120, 40)
 	if s.detailID != "remote-task-1" {

@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
@@ -145,7 +144,7 @@ func TestRemoteServicesUsesUnifiedParamsDrawerAndTunnelBar(t *testing.T) {
 		return core.EngineState{ServiceID: "svc-remote-2", State: "starting", ModelName: req.Model, EngineName: req.Engine}, nil
 	}
 
-	tt := ui.NewTester(s.view, 1280, 1400)
+	tt := testUI(s.view, 1280, 1400)
 	tt.Frame()
 	if !tt.HasText("Qwen3-8B") || !tt.HasText("5.2 GiB · 实测") || !tt.HasText(l10n.TR("nodes.tunnels.map_action")) {
 		t.Fatalf("unified remote service card missing model, runtime memory, or tunnel bar: %v", tt.Texts())

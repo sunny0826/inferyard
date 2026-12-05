@@ -4,7 +4,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/inferyard"
 )
@@ -17,7 +16,7 @@ func TestCompletionKeepsUnscorableCasesInDenominator(t *testing.T) {
 		RunId: "round-1", Path: "/results/round-1", Bundle: ptr("zh-core"), Status: "complete",
 		Score: &core.RunScore{Passed: 3, Valid: 4, Unscorable: 1},
 	}}
-	tt := ui.NewTester(s.completionView, 1120, 1600)
+	tt := testUI(s.completionView, 1120, 1600)
 	if !tt.HasText("3 / 4（1 题不可评分）") {
 		t.Fatalf("unscorable case shrank the denominator: %v", tt.Texts())
 	}
@@ -27,7 +26,7 @@ func TestCompletionKeepsUnscorableCasesInDenominator(t *testing.T) {
 		}
 	}
 	s.selected = "benchmarks"
-	history := ui.NewTester(s.view, 1120, 1600)
+	history := testUI(s.view, 1120, 1600)
 	click(t, history, "运行历史")
 	if !history.HasText("3/4 · 1 题不可评分") {
 		t.Fatalf("history score hid the unscorable case: %v", history.Texts())
@@ -43,7 +42,7 @@ func TestCompletionDoesNotMixInEarlierWorkspaceRuns(t *testing.T) {
 		{RunId: "round-1", Path: "/results/round-1", Bundle: ptr("zh-core"), Status: "complete"},
 		{RunId: "round-2", Path: "/results/round-2", Bundle: ptr("zh-svg-pelican"), Status: "complete"},
 	}
-	tt := ui.NewTester(s.completionView, 1120, 1600)
+	tt := testUI(s.completionView, 1120, 1600)
 	if !tt.HasText("zh-svg-pelican") {
 		t.Fatalf("round scope is wrong: %v", tt.Texts())
 	}

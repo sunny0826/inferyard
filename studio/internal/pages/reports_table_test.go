@@ -61,7 +61,7 @@ func TestReportsTableRemoteOfflineSweepRowDeclutteredAndAligned(t *testing.T) {
 	s.nodes.reportsLoaded = true
 	s.selected = "reports"
 
-	tt := ui.NewTester(func(c *ui.Context) { s.reportsTableView(c) }, 1120, 900)
+	tt := testUI(func(c *ui.Context) { s.reportsTableView(c) }, 1120, 900)
 	tt.Frame()
 
 	// Offline notice & verbose verification banner must not repeat inline on every row.
@@ -129,7 +129,7 @@ func TestReportsTableRemoteOfflineSweepRowDeclutteredAndAligned(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.openedReport = &reportViewState{reference: remoteRep.ReportRef, index: &rawIdx}
-	detailTester := ui.NewTester(func(c *ui.Context) { s.reportView(c) }, 1120, 2200)
+	detailTester := testUI(func(c *ui.Context) { s.reportView(c) }, 1120, 2200)
 	detailTester.Frame()
 	wantSource := "San3an-win · " + l10n.TR("nodes.reports.verified") + " · " + l10n.TR("nodes.remote.offline")
 	if !detailTester.HasText(l10n.TR("reports.detail.source.machine")) || !detailTester.HasText(wantSource) {
@@ -191,7 +191,7 @@ func TestReportsTableCompactModeKeepsMetricsVisible(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			setActiveFontSize(tc.fontSize)
 			s.expandedReportCards = map[string]bool{}
-			tt := ui.NewTester(func(c *ui.Context) {
+			tt := testUI(func(c *ui.Context) {
 				c.SetTheme(studioTheme(c))
 				s.reportsTableView(c)
 			}, tc.width, 1400)

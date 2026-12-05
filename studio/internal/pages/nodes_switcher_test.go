@@ -42,7 +42,7 @@ func TestNodeSwitcherPopoverAlignsColumnsAndAvoidsDuplicateLocalLabel(t *testing
 	}
 	s.nodes.reportsLoaded = true
 
-	tt := ui.NewTester(s.view, 1280, 1100)
+	tt := testUI(s.view, 1280, 1100)
 	tt.Frame()
 	click(t, tt, l10n.TR("nodes.switcher.list_aria"))
 	tt.Frame()
@@ -145,7 +145,7 @@ func TestNodeSwitcherPopoverAlignsColumnsAndAvoidsDuplicateLocalLabel(t *testing
 	if got := countText(localName); got != 2 {
 		t.Fatalf("single-node popover expected %q to appear 2 times (trigger + row title), got %d in %v", localName, got, tt.Texts())
 	}
-	singleTT := ui.NewTester(func(c *ui.Context) {
+	singleTT := testUI(func(c *ui.Context) {
 		panel := ui.Box(c).Width(c.Theme().Space(112))
 		popoverBody(c, panel, func() {
 			s.renderNodeSwitcherPopoverBody(c, s.nodes.snapshots, core.LocalNodeID)

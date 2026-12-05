@@ -260,9 +260,7 @@ func TestSweepStoreRejectsSymlinksInsideWorkspace(t *testing.T) {
 	if err := os.Symlink(other, filepath.Join(env.ws, "sweeps", "linked")); err != nil {
 		t.Skip("symlink unsupported:", err)
 	}
-	if err := os.Symlink(filepath.Join(env.ws, "nowhere"), filepath.Join(env.ws, "sweeps", "dangling")); err != nil {
-		t.Fatal(err)
-	}
+	requireSymlink(t, filepath.Join(env.ws, "nowhere"), filepath.Join(env.ws, "sweeps", "dangling"))
 	for _, id := range []string{"linked", "dangling"} {
 		rec := sweepFixture(id, "2026-11-30T01:00:00Z")
 		if apiErr := env.s.saveSweep(&rec); apiErr == nil {
@@ -277,9 +275,7 @@ func TestSweepStoreRejectsSymlinksInsideWorkspace(t *testing.T) {
 	}
 	inside := newSweepStoreEnv(t, "", 1, 0)
 	mustMkdir(t, filepath.Join(inside.ws, "elsewhere"))
-	if err := os.Symlink(filepath.Join(inside.ws, "elsewhere"), filepath.Join(inside.ws, "sweeps")); err != nil {
-		t.Fatal(err)
-	}
+	requireSymlink(t, filepath.Join(inside.ws, "elsewhere"), filepath.Join(inside.ws, "sweeps"))
 	rec := sweepFixture("z", "2026-11-30T01:00:00Z")
 	if apiErr := inside.s.saveSweep(&rec); apiErr == nil {
 		t.Fatal("saved through sweeps symlink inside workspace")

@@ -86,7 +86,7 @@ func TestSweepLauncherBuildsAxesPlanAndBase(t *testing.T) {
 func TestSweepLauncherRendersAndBlocksUnsupportedEngine(t *testing.T) {
 	s := sweepLauncherState()
 	s.sweepState().values[core.SweepAxisContextSize] = map[string]bool{"8192": true, "16384": true}
-	tt := ui.NewTester(func(c *ui.Context) { s.sweepSelection(c) }, 1280, 1200)
+	tt := testUI(func(c *ui.Context) { s.sweepSelection(c) }, 1280, 1200)
 	tt.Frame()
 	if s.sweepState().plan == nil || len(s.sweepState().plan.Items) != 2 {
 		t.Fatalf("render did not plan: %+v", s.sweepState().plan)
@@ -209,7 +209,7 @@ func TestSweepLauncherOptionsValidationCacheAndETA(t *testing.T) {
 		t.Fatalf("eligible engine blocked: %q", reason)
 	}
 	// Workflow view renders cleanly with sweep tab active (hiding non-zh-core bundles).
-	wf := ui.NewTester(func(c *ui.Context) { s.workflowView(c) }, 1280, 1200)
+	wf := testUI(func(c *ui.Context) { s.workflowView(c) }, 1280, 1200)
 	wf.Frame()
 
 	// History ETA estimation matches real scanner status ("complete"), ModelPath and EngineFamily.
@@ -229,7 +229,7 @@ func TestSweepLauncherOptionsValidationCacheAndETA(t *testing.T) {
 	s.nodes.snapshots = []core.NodeSnapshot{{Record: core.NodeRecord{NodeID: "node-remote-1"}, Online: true}}
 	s.nodes.activeID = "node-remote-1"
 	s.speed.sweep = true
-	tt := ui.NewTester(func(c *ui.Context) { s.speedTypeSwitch(c) }, 800, 200)
+	tt := testUI(func(c *ui.Context) { s.speedTypeSwitch(c) }, 800, 200)
 	tt.Frame()
 	if !s.speed.sweep || s.sweepNodeBlockReason() != "" {
 		t.Fatalf("online remote node lost Best Config: sweep=%v reason=%q", s.speed.sweep, s.sweepNodeBlockReason())

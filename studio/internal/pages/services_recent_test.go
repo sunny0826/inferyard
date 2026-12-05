@@ -4,7 +4,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/l10n"
 )
@@ -88,7 +87,7 @@ func TestRecentServicesMetadataSiblingPresetAndMissingPrune(t *testing.T) {
 		},
 	}
 
-	tt := ui.NewTester(s.view, 1280, 1400)
+	tt := testUI(s.view, 1280, 1400)
 	tt.Frame()
 
 	// Sibling named preset remains visible with tuning chips, relative time, and switch_restart action.
@@ -175,7 +174,7 @@ func TestRecentServicesCollapseThresholdRule(t *testing.T) {
 		})
 	}
 
-	tt := ui.NewTester(s.view, 1280, 1400)
+	tt := testUI(s.view, 1280, 1400)
 	tt.Frame()
 	// Exactly 5 items: never show an awkward "Show 1 more" toggle!
 	if tt.HasText(l10n.TRf("services.recent.action.expand_more", "count", 1)) {

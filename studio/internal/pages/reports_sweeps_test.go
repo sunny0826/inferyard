@@ -141,7 +141,7 @@ func TestReportsPageBatchActionsFilteringAndDetailNavigation(t *testing.T) {
 
 	var backLabel string
 	var backFn func()
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := testUI(func(c *ui.Context) {
 		hdr := s.activePageHeader(c)
 		if hdr.actions != nil {
 			hdr.actions()
@@ -438,7 +438,7 @@ func TestReportsRoundTripContextRemoteNewSweepAndQualityGates(t *testing.T) {
 		{CaseID: "case-unscorable", CategoryLabel: "QA", State: "completed", Quality: &qUnscorable},
 	}
 	s.openedReport = &reportViewState{reference: "incomp", index: &incomp}
-	tt := ui.NewTester(func(c *ui.Context) { s.reportsView(c) }, 1200, 1400)
+	tt := testUI(func(c *ui.Context) { s.reportsView(c) }, 1200, 1400)
 	tt.Frame()
 	if tt.HasText("0%") {
 		t.Fatalf("incomplete quality unexpectedly rendered 0%% category percentage: %v", tt.Texts())
@@ -462,7 +462,7 @@ func TestReportsRoundTripContextRemoteNewSweepAndQualityGates(t *testing.T) {
 	if rs.selected != "benchmarks" || !rs.benchFlowOpen || rs.speed == nil || !rs.speed.sweep || rs.speed.current != nil {
 		t.Fatalf("remote openNewSweepBenchmark state wrong: page=%q flow=%v speed=%+v", rs.selected, rs.benchFlowOpen, rs.speed)
 	}
-	wizTester := ui.NewTester(func(c *ui.Context) { rs.benchmarksView(c) }, 1200, 1400)
+	wizTester := testUI(func(c *ui.Context) { rs.benchmarksView(c) }, 1200, 1400)
 	wizTester.Frame()
 	if !wizTester.HasText(l10n.TR("sweep.action.start")) {
 		t.Fatalf("remote benchmarksView did not render Sweep wizard: %v", wizTester.Texts())
