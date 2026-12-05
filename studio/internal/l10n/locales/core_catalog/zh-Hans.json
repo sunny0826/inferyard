@@ -113,7 +113,7 @@
   "core.engine_catalog.note.polystrata_win": "自动安装预编译 PolyStrata 引擎与独立 Python 环境（需 NVIDIA 驱动 580+）。",
   "core.engine_catalog.note.python_venv_register": "一键安装会创建独立 Python 虚拟环境并自动注册引擎。",
   "core.engine_catalog.note.script_or_release_register": "运行安装脚本或从发布页下载后注册本地引擎。",
-  "core.engine_catalog.note.strata_linux": "安装官方 Strata Terminal、CUDA 13 引擎组件及其内置 Python。",
+  "core.engine_catalog.note.strata_linux": "安装官方 Strata Terminal、与本机 GPU 匹配的引擎组件及其内置 Python。",
   "core.engine_catalog.note.strata_macos": "在 Apple Silicon 上安装官方 Strata Terminal、Metal 引擎组件及其内置 Python。",
   "core.engine_catalog.note.strata_win": "安装官方 Strata Terminal、CUDA 13 引擎组件及其内置 Python。",
   "core.engine_catalog.variant.strata_linux": "Linux x86_64",

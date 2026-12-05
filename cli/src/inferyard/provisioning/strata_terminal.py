@@ -178,6 +178,7 @@ def prepare_strata(
     )
 
     source_id = remote.url if remote is not None else f"local:{local_archive}"
+    receipt = None
     reused = False
     if resume and os.path.lexists(out_path):
         receipt = _read_receipt(out_path)
@@ -240,7 +241,7 @@ def prepare_strata(
             "source": source_id,
             "archive_sha256": archive_digest,
             "feed": feed_url,
-            "release_version": release_version or terminal_version,
+            "release_version": release_version or str((receipt or {}).get("release_version") or ""),
             "terminal_version": terminal_version,
         },
         overwrite=resume,
@@ -255,7 +256,7 @@ def prepare_strata(
         engine_component = install_shape_engine(
             out_path, terminal=terminal_path,
             python_exec=terminal_python(terminal_path, system=system),
-            feed=feed_url, timeout_seconds=timeout_seconds,
+            feed=feed_url, timeout_seconds=timeout_seconds, proxy_origin=proxy_origin,
         )
 
     if os.path.lexists(data_path) and (linked(data_path) or not data_path.is_dir()):
@@ -296,7 +297,7 @@ def prepare_strata(
         "data_dir": str(data_path),
         "installation_path": installation_path,
         "installation": installation,
-        "version": release_version or terminal_version,
+        "version": release_version or str((receipt or {}).get("release_version") or "") or None,
         "terminal_version": terminal_version,
         "engine_only": True,
         "resumed": bool(reused),

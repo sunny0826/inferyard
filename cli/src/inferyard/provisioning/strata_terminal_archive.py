@@ -30,7 +30,6 @@ from inferyard.provisioning.polystrata_archive import (
     _extract_polystrata_tar,
     _extract_polystrata_zip,
 )
-from inferyard.platforms.local_engines.strata_layout import q4_lite_engine_dirs
 from inferyard.provisioning.polystrata_preflight import sanitize_log_line
 from inferyard.provisioning.preparation_io import PreparationError, json_bytes, linked
 from inferyard.provisioning.runtime_archive import has_strata_terminal_layout
@@ -135,7 +134,16 @@ def _link_current(out_path: Path, terminal_version: str, *, system: str) -> None
             pass
 
 
-def check_feed(terminal: Path, feed: str, *, timeout_seconds: float, runner=None) -> None:
+def proxy_environment(proxy_origin: str | None) -> dict[str, str]:
+    """HTTP(S) proxy variables for a child process, from the same explicit origin the CLI downloads use."""
+    if not proxy_origin:
+        return {}
+    validated = validate_proxy_origin(proxy_origin)
+    assert validated is not None
+    return {key: validated for key in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy")}
+
+
+def check_feed(terminal: Path, feed: str, *, timeout_seconds: float, proxy_origin=None, runner=None) -> None:
     names = ("strata.cmd", "strata.exe", "strata") if os.name == "nt" else ("strata",)
     binary = next((terminal / "bin" / name for name in names if (terminal / "bin" / name).is_file()), None)
     if binary is None:
@@ -156,6 +164,7 @@ def check_feed(terminal: Path, feed: str, *, timeout_seconds: float, runner=None
                 text=True,
                 timeout=min(float(timeout_seconds), _SIGN_CHECK_TIMEOUT_SECONDS),
                 check=False,
+                env={**os.environ, **proxy_environment(proxy_origin)},
             )
         except OSError, subprocess.TimeoutExpired:
             raise PreparationError(
@@ -181,6 +190,7 @@ def publish_terminal(
     system: str,
     feed: str,
     timeout_seconds: float,
+    proxy_origin: str | None = None,
     sign_runner=None,
 ) -> Path:
     """Verify the signed feed with the unpacked Terminal before anything lands in the final directory."""
@@ -198,7 +208,9 @@ def publish_terminal(
                 archive_path, extracted, has_layout=has_strata_terminal_layout
             )
         )
-        check_feed(output.path, feed, timeout_seconds=timeout_seconds, runner=sign_runner)
+        check_feed(
+            output.path, feed, timeout_seconds=timeout_seconds, proxy_origin=proxy_origin, runner=sign_runner
+        )
         sync_directory(output.path)
         try:
             os.rename(output.path, final)
@@ -214,8 +226,8 @@ def publish_terminal(
 _ENSURE_SHAPE_SCRIPT = (
     "import sys\n"
     "from strata_control import shape_engine\n"
-    "exe = shape_engine.ensure(sys.argv[1], sys.argv[2], components=sys.argv[3])\n"
-    "sys.exit(0 if exe else 3)\n"
+    "exe = shape_engine.ensure(sys.argv[1], sys.argv[2], components=sys.argv[3], emit=lambda message: None)\n"
+    "print(exe or '')\n"
 )
 
 
@@ -226,19 +238,23 @@ def install_shape_engine(
     python_exec: Path,
     feed: str,
     timeout_seconds: float,
+    proxy_origin: str | None = None,
 ) -> Path | None:
     """Install the q4_lite engine component through the Terminal's own `shape_engine.ensure`.
 
     That is the entry setup and `strata launch` use: it picks the package for this PC's GPU from the
     signed feed, verifies the archive, package signature, and file hashes, and keeps it only after a
     test start. InferYard needs the component before launch because `serve prepare` resolves it.
+    Returns the component directory; an installed component is reused and reported the same way.
     """
-    if any(q4_lite_engine_dirs(out_path)):
-        return None
     components = out_path / "components"
     components.mkdir(parents=True, exist_ok=True)
-    env = dict(os.environ, STRATA_COMPONENTS_DIR=str(components))
-    env["PYTHONPATH"] = str(terminal) + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+    env = {
+        **os.environ,
+        **proxy_environment(proxy_origin),
+        "STRATA_COMPONENTS_DIR": str(components),
+        "PYTHONPATH": str(terminal),
+    }
     try:
         result = subprocess.run(
             [str(python_exec), "-c", _ENSURE_SHAPE_SCRIPT, "q4_lite", feed, str(components)],
@@ -250,18 +266,20 @@ def install_shape_engine(
             timeout=float(timeout_seconds),
             check=False,
         )
-    except (OSError, subprocess.TimeoutExpired):
+    except OSError, subprocess.TimeoutExpired:
         raise PreparationError(
             "strata_engine_install_failed", code=2,
             details=failure_details("setup_engine", "strata_engine_install_failed"),
         ) from None
-    if result.returncode != 0:
+    lines = result.stdout.strip().splitlines()
+    exe = lines[-1].strip() if lines else ""
+    if result.returncode != 0 or not exe:
         details = failure_details("setup_engine", "strata_engine_install_failed")
         tail = sanitize_log_line(redact_sensitive_text((result.stdout or result.stderr or "").strip()))[-300:]
         if tail:
             details["detail"] = tail
         raise PreparationError("strata_engine_install_failed", code=2, details=details)
-    return next(iter(q4_lite_engine_dirs(out_path)), None)
+    return Path(exe).resolve(strict=True).parent
 
 
 def write_strata_receipt(path: Path, receipt: dict, *, overwrite: bool) -> None:
@@ -305,7 +323,7 @@ def acquire_terminal(
     sign_runner=None,
 ) -> str:
     publish = dict(kind=kind, terminal_version=terminal_version, system=system, feed=feed,
-                   timeout_seconds=timeout_seconds, sign_runner=sign_runner)
+                   timeout_seconds=timeout_seconds, proxy_origin=proxy_origin, sign_runner=sign_runner)
     if local_archive is not None:
         staging = Path(tempfile.mkdtemp(prefix=".strata-prepare-", dir=out_path.parent))
         try:

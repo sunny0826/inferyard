@@ -113,7 +113,7 @@
   "core.engine_catalog.note.polystrata_win": "Installs prebuilt PolyStrata with an isolated Python environment (NVIDIA driver 580+).",
   "core.engine_catalog.note.python_venv_register": "One-click install creates a dedicated Python virtual environment and registers the engine automatically.",
   "core.engine_catalog.note.script_or_release_register": "Run the install script or download from the release page, then register the local engine.",
-  "core.engine_catalog.note.strata_linux": "Installs the official Strata Terminal and its CUDA 13 engine component with bundled Python.",
+  "core.engine_catalog.note.strata_linux": "Installs the official Strata Terminal and the engine component matching this GPU with bundled Python.",
   "core.engine_catalog.note.strata_macos": "Installs the official Strata Terminal and its Metal engine component with bundled Python on Apple Silicon.",
   "core.engine_catalog.note.strata_win": "Installs the official Strata Terminal and its CUDA 13 engine component with bundled Python.",
   "core.engine_catalog.variant.strata_linux": "Linux x86_64",

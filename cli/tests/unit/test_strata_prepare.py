@@ -119,7 +119,9 @@ def test_prepare_strata_rejects_checksum_and_platform(tmp_path: Path) -> None:
 def test_prepare_strata_resume_reuses_matching_terminal(tmp_path: Path) -> None:
     archive = _terminal_archive(tmp_path / "strata-control-0.1.74-macos-arm64.tar.gz")
     out = tmp_path / "engines" / "strata-v0.2.26"
-    first = prepare_strata(out, terminal=str(archive), platform_info=_MACOS, engine=False)
+    first = prepare_strata(
+        out, terminal=str(archive), release_version="v0.2.26", platform_info=_MACOS, engine=False
+    )
     assert first["resumed"] is False
     with pytest.raises(PreparationError) as exists:
         prepare_strata(out, terminal=str(archive), platform_info=_MACOS, engine=False)
@@ -127,6 +129,10 @@ def test_prepare_strata_resume_reuses_matching_terminal(tmp_path: Path) -> None:
     again = prepare_strata(out, terminal=str(archive), resume=True, platform_info=_MACOS, engine=False)
     assert again["resumed"] is True
     assert again["installation_path"] == first["installation_path"]
+    # A resume that omits --release-version keeps the release the matching receipt recorded.
+    assert again["version"] == "v0.2.26"
+    receipt = json.loads((out / ".inferyard-runtime.json").read_text(encoding="utf-8"))
+    assert receipt["release_version"] == "v0.2.26"
 
 
 def test_cli_prepare_strata_reports_prepared_and_blocks(tmp_path: Path, capsys) -> None:
@@ -191,3 +197,22 @@ def test_detect_reports_release_version_for_versioned_strata_dirs(tmp_path: Path
 
     assert strata_release_from_dir(tmp_path / "strata-v0.2.26") == "v0.2.26"
     assert strata_release_from_dir(tmp_path / "strata") is None
+
+
+def test_release_version_stays_unknown_without_a_source(tmp_path: Path) -> None:
+    archive = _terminal_archive(tmp_path / "strata-control-0.1.74-macos-arm64.tar.gz")
+    details = prepare_strata(
+        tmp_path / "engines" / "strata-v0.2.26", terminal=str(archive), platform_info=_MACOS, engine=False
+    )
+    # The Terminal build number is not the Strata release; Studio falls back to the directory name.
+    assert details["version"] is None
+    receipt = json.loads(Path(details["installation_path"]).with_name(".inferyard-runtime.json").read_text(encoding="utf-8"))
+    assert receipt["release_version"] == ""
+
+
+def test_terminal_subprocesses_receive_the_explicit_proxy() -> None:
+    from inferyard.provisioning.strata_terminal_archive import proxy_environment
+
+    env = proxy_environment("http://127.0.0.1:7890")
+    assert env == {key: "http://127.0.0.1:7890" for key in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy")}
+    assert proxy_environment(None) == {}
