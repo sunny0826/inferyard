@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"inferyard/studio/internal/inferyard"
 	"io"
 	"net/http"
 	"net/url"
@@ -142,7 +143,7 @@ func checkEngineHealth(client *http.Client, endpoint string, local bool, family 
 
 func checkEngineHealthContext(ctx context.Context, client *http.Client, endpoint string, local bool, family string) bool {
 	endpoint = localHealthEndpoint(endpoint)
-	if family == "polystrata" {
+	if inferyard.IsStrataServerFamily(family) {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint+"/health", nil)
 		if err != nil {
 			return false

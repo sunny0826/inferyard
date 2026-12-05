@@ -2,7 +2,12 @@
 
 from pathlib import Path
 
-from inferyard.contracts.engine_profiles import DIRECTORY_FAMILIES, LOCAL_ADAPTER, LOCAL_CONFIG
+from inferyard.contracts.engine_profiles import (
+    DIRECTORY_FAMILIES,
+    LOCAL_ADAPTER,
+    LOCAL_CONFIG,
+    STRATA_SERVER_FAMILIES,
+)
 from inferyard.contracts.local_environment import is_absolute_path, validate_root_environment
 from inferyard.errors import ContractError
 
@@ -19,8 +24,8 @@ def validate_config(config):
     require(engine["adapter"] == LOCAL_ADAPTER, "config.engine.adapter", "profile mismatch")
     if family in DIRECTORY_FAMILIES:
         allowed_kinds = ("directory",)
-    elif family == "polystrata":
-        allowed_kinds = ("gguf", "directory")
+    elif family in STRATA_SERVER_FAMILIES:
+        allowed_kinds = ("gguf", "directory", "strata")
     else:
         allowed_kinds = ("gguf",)
     require(model["kind"] in allowed_kinds, "config.model.kind", "engine/model kind mismatch")
@@ -30,14 +35,19 @@ def validate_config(config):
         "single GGUF required",
     )
     require(
-        (family == "polystrata") == ("polystrata_config_path" in engine),
-        "config.engine.polystrata_config_path",
-        "polystrata_config_path is required for polystrata only",
+        model["kind"] != "strata" or Path(model["local_path"]).suffix.lower() == ".strata",
+        "config.model.local_path",
+        "single Strata model required",
     )
     require(
-        (family == "polystrata") == ("polystrata_config_sha256" in engine),
+        (family in STRATA_SERVER_FAMILIES) == ("polystrata_config_path" in engine),
+        "config.engine.polystrata_config_path",
+        "polystrata_config_path is required for polystrata and strata only",
+    )
+    require(
+        (family in STRATA_SERVER_FAMILIES) == ("polystrata_config_sha256" in engine),
         "config.engine.polystrata_config_sha256",
-        "polystrata_config_sha256 is required for polystrata only",
+        "polystrata_config_sha256 is required for polystrata and strata only",
     )
     if "polystrata_config_path" in engine:
         require(
@@ -46,7 +56,7 @@ def validate_config(config):
             "absolute path required",
         )
     require(
-        family in ("polystrata", "llama-cpp") or engine["backend"] == "metal",
+        family in (*STRATA_SERVER_FAMILIES, "llama-cpp") or engine["backend"] == "metal",
         "config.engine.backend",
         "non-polystrata local profiles require metal backend",
     )

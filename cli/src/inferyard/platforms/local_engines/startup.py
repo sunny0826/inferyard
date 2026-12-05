@@ -3,7 +3,7 @@
 from importlib.resources import files
 from pathlib import Path
 
-from inferyard.contracts.engine_profiles import DIRECTORY_FAMILIES
+from inferyard.contracts.engine_profiles import DIRECTORY_FAMILIES, STRATA_SERVER_FAMILIES
 from inferyard.contracts.local_environment import parse_absolute_path
 from inferyard.errors import PreflightError
 from inferyard.platforms.engine_fit_entrypoints import _options, reject_credential_arguments
@@ -66,7 +66,7 @@ def _value(arguments, names):
 
 def validate_parameters(config, arguments):
     family = config["engine"]["family"]
-    if family == "polystrata":
+    if family in STRATA_SERVER_FAMILIES:
         return
     context_flags = {
         "llama-cpp": {"-c", "--ctx-size"},
@@ -82,7 +82,7 @@ def _executable_matches(family: str, actual: Path, declared: Path) -> bool:
     resolved_declared = declared.resolve()
     if actual == resolved_declared:
         return True
-    if family in DIRECTORY_FAMILIES or family == "polystrata":
+    if family in DIRECTORY_FAMILIES or family in STRATA_SERVER_FAMILIES:
         from inferyard.platforms.local_engines.detect_polystrata import venv_base_python
 
         base_py = venv_base_python(declared)
@@ -97,7 +97,7 @@ def validate_startup(config, declaration, arguments, executable, cwd):
     engine = config["engine"]
     if (
         (
-            engine["family"] != "polystrata"
+            engine["family"] not in STRATA_SERVER_FAMILIES
             and engine["working_directory"] != declaration["working_directory"]
         )
         or str(cwd) != str(Path(engine["working_directory"]).resolve())
@@ -142,7 +142,7 @@ def validate_arguments(config, *, bootstrap_path=None):
     engine = config["engine"]
     family = engine["family"]
     args = list(engine["startup_args"])
-    if family == "polystrata":
+    if family in STRATA_SERVER_FAMILIES:
         if len(args) < 3:
             raise PreflightError("local_engine_entrypoint_mismatch")
         server_path = parse_absolute_path(args[0])

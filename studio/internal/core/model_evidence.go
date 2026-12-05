@@ -56,6 +56,8 @@ func normalizeEvidenceEngine(raw string) (key, display string) {
 		return "", ""
 	case lower == "polystrata" || strings.Contains(lower, "polystrata") || strings.Contains(lower, "strata-poly"):
 		return "polystrata", "PolyStrata"
+	case lower == "strata" || strings.Contains(lower, "strata-q4-lite") || strings.Contains(lower, "strata-v"):
+		return "strata", "Strata"
 	case lower == "ninfer" || strings.Contains(lower, "ninfer"):
 		return "ninfer", "NInfer"
 	case lower == "kvmem" || strings.Contains(lower, "kvmem"):
@@ -86,6 +88,8 @@ func engineFromReportProfile(eng ReportEngine) (key, display string) {
 		switch {
 		case strings.Contains(bin, "polystrata") || strings.Contains(bin, "strata-poly"):
 			return "polystrata", "PolyStrata"
+		case strings.Contains(bin, "strata-q4-lite") || strings.Contains(bin, "strata-v") || strings.Contains(bin, "/strata/"):
+			return "strata", "Strata"
 		case strings.Contains(bin, "ninfer"):
 			return "ninfer", "NInfer"
 		case strings.Contains(bin, "kvmem"):

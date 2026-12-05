@@ -8,13 +8,16 @@ DIAGNOSTIC_ENGINES = (
     "lmstudio",
     "ollama",
     "polystrata",
+    "strata",
 )
 LOCAL_ADAPTER = "local_openai_v1"
 LOCAL_CONFIG = "local-engine-config.v1"
 LOCAL_OBSERVATION = "local-engine-observation.v1"
-LOCAL_FAMILIES = ("llama-cpp", "mlx-lm", "vllm", "lmstudio", "polystrata", "ninfer")
+LOCAL_FAMILIES = ("llama-cpp", "mlx-lm", "vllm", "lmstudio", "polystrata", "strata", "ninfer")
+STRATA_SERVER_FAMILIES = ("polystrata", "strata")
 DIRECTORY_FAMILIES = ("mlx-lm", "vllm")
 POLYSTRATA_SUPPORTED_GGUF_ARCHS = (
+    "qwen4exp",
     "qwen35moe",
     "gemma4",
     "lfm2moe",

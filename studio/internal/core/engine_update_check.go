@@ -236,6 +236,8 @@ func (s *Service) collectInstalledUpstreamTargets(ctx context.Context, probeBina
 			seen[key] = engineCheckUpstreamTarget{key: key, family: family, distribution: dist, platform: platform}
 		case "polystrata":
 			seen["polystrata"] = engineCheckUpstreamTarget{key: "polystrata", family: "polystrata", distribution: "simplexai-labs", platform: platform}
+		case "strata":
+			seen["strata"] = engineCheckUpstreamTarget{key: "strata", family: "strata", distribution: "Niko1221", platform: platform}
 		case "mlx-lm":
 			seen["mlx-lm"] = engineCheckUpstreamTarget{key: "mlx-lm", family: "mlx-lm", distribution: "PyPI", platform: platform}
 		case "vllm":

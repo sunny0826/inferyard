@@ -87,6 +87,7 @@
   "err.polystrata.python_unsupported": "No compatible Python (3.10–3.13, 3.12 recommended) or uv found. Install one and retry.",
   "err.polystrata.python_venv_missing": "Current Python is missing venv / ensurepip modules and cannot create a PolyStrata virtual environment.",
   "err.polystrata.runtime_invalid": "PolyStrata runtime environment is invalid. Reinstall or repair it.",
+  "err.polystrata.served_model_alias_unsupported": "Qwen4 requires --served-model to match the upstream model_name; custom aliases are not supported.",
   "err.polystrata.service_unverified": "PolyStrata service failed verification.",
   "err.polystrata.setup_active": "PolyStrata installation is already in progress. Please wait.",
   "err.polystrata.setup_cancelled": "PolyStrata installation was cancelled.",

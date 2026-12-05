@@ -15,7 +15,8 @@ from inferyard.adapters.local_engines.protocol import (
     sanitize_polystrata_status,
     service,
 )
-from inferyard.contracts.engine_timing import SERVER_DEFINITION
+from inferyard.contracts.engine_profiles import STRATA_SERVER_FAMILIES
+from inferyard.contracts.engine_timing import SERVER_DEFINITION, STRATA_DEFINITION
 from inferyard.contracts.engine_tuning import prompt_cache_disabled
 from inferyard.errors import PreflightError
 from inferyard.platforms.engine_fit_lmstudio import LMStudioObserver
@@ -60,10 +61,20 @@ class LocalEngineAdapter(LabAdapter):
             **({"stream_options": {"include_usage": True}} if stream else {}),
             **({"cache_prompt": False} if prompt_cache_disabled(config) else {}),
         }
-        if config["engine"]["family"] == "polystrata":
-            body["reasoning_effort"] = (
-                "medium" if config["generation"].get("reasoning_mode") == "on" else "none"
-            )
+        if config["engine"]["family"] in STRATA_SERVER_FAMILIES:
+            model = config.get("model", {})
+            identity = " ".join(
+                (
+                    config["engine"]["served_model"],
+                    model.get("display_name", ""),
+                    model.get("local_path", ""),
+                )
+            ).lower()
+            native_qwen4 = "qwen4-35b-a3b" in identity
+            reasoning_mode = config["generation"].get("reasoning_mode")
+            if reasoning_mode is not None:
+                effort = "high" if native_qwen4 else "medium"
+                body["reasoning_effort"] = effort if reasoning_mode == "on" else "none"
         elif "reasoning_mode" in config["generation"]:
             body["chat_template_kwargs"] = {
                 "enable_thinking": config["generation"]["reasoning_mode"] == "on"
@@ -144,7 +155,11 @@ class LocalEngineAdapter(LabAdapter):
             self._seeded_from_preflight = False
         self._config = deepcopy(config)
         family = config["engine"]["family"]
-        self.timing_definition = SERVER_DEFINITION if family == "llama-cpp" else None
+        self.timing_definition = {
+            "llama-cpp": SERVER_DEFINITION,
+            "polystrata": STRATA_DEFINITION,
+            "strata": STRATA_DEFINITION,
+        }.get(family)
         deadline = time.monotonic() + config["execution"]["idle_wait_seconds"]
         matrix = {}
         verify_step = self._confirm_bound if self._seeded_from_preflight else self._bound
@@ -171,7 +186,7 @@ class LocalEngineAdapter(LabAdapter):
                     "status_code": None,
                     "body": json.dumps(normalized, sort_keys=True),
                 }
-            elif family == "polystrata":
+            elif family in STRATA_SERVER_FAMILIES:
                 ver_path = VERSION_PATHS[family]
                 r_models, r_health, r_ver, prom = await asyncio.gather(
                     self.inspect_endpoint("/v1/models", deadline=deadline),
@@ -274,7 +289,7 @@ class LocalEngineAdapter(LabAdapter):
                     "lms:ps"
                     if family == "lmstudio"
                     else "/metrics/prometheus"
-                    if family == "polystrata"
+                    if family in STRATA_SERVER_FAMILIES
                     else "/metrics"
                 ),
                 "raw_metrics": None,
@@ -286,7 +301,7 @@ class LocalEngineAdapter(LabAdapter):
                 if family == "lmstudio":
                     async with asyncio.timeout_at(deadline):
                         observed = await self._observer.idle()
-                elif family == "polystrata":
+                elif family in STRATA_SERVER_FAMILIES:
                     prom = await self.inspect_endpoint("/metrics/prometheus", deadline=deadline)
                     signals["/metrics/prometheus"] = prom
                     if prom["available"] is True:

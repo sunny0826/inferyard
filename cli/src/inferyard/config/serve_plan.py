@@ -16,7 +16,11 @@ from inferyard.config.local_engines.polystrata import (
     inspect_polystrata_payload,
     resolve_polystrata_model,
 )
-from inferyard.contracts.engine_profiles import DIRECTORY_FAMILIES, LOCAL_ADAPTER
+from inferyard.contracts.engine_profiles import (
+    DIRECTORY_FAMILIES,
+    LOCAL_ADAPTER,
+    STRATA_SERVER_FAMILIES,
+)
 from inferyard.contracts.validation import json_bytes, strict_json_loads, validate_document
 from inferyard.errors import PreflightError
 from inferyard.platforms.gguf_metadata import read_metadata
@@ -328,7 +332,7 @@ def _prepare_installation(request, model: Path, out: Path, port: int) -> dict:
     polystrata_config_path = None
     backend = None
     resolved_model = model
-    if family == "polystrata":
+    if family in STRATA_SERVER_FAMILIES:
         system = platform.system()
         (
             asset,

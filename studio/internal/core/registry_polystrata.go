@@ -2,6 +2,7 @@ package core
 
 import (
 	"encoding/json"
+	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 	"os"
 	"path/filepath"
@@ -315,7 +316,7 @@ func scanPolystrataModelConfigs(installPaths, extraDataDirs []string) ([]registr
 			WorkingDirectory string `json:"working_directory"`
 			DataDir          string `json:"data_dir"`
 		}
-		if json.Unmarshal(raw, &decl) != nil || decl.Family != "polystrata" {
+		if json.Unmarshal(raw, &decl) != nil || !inferyard.IsStrataServerFamily(decl.Family) {
 			continue
 		}
 		addDataDir(decl.DataDir)
@@ -338,7 +339,7 @@ func scanPolystrataModelConfigs(installPaths, extraDataDirs []string) ([]registr
 func polystrataConfigSearchDirs(workingDir, dataDir string) []string {
 	dirs := []string{}
 	if workingDir != "" {
-		dirs = append(dirs, workingDir)
+		dirs = append(dirs, workingDir, filepath.Join(workingDir, "install"))
 		termDir := filepath.Join(workingDir, "terminal")
 		if info, err := os.Lstat(termDir); err == nil && info.Mode()&os.ModeSymlink == 0 && info.IsDir() {
 			dirs = append(dirs, termDir)

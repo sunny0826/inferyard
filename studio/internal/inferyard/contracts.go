@@ -13,6 +13,7 @@ const (
 	ContextSpeedSamples       = 5
 	LocalEngineAdapter        = "local_openai_v1"
 	PolystrataFamily          = "polystrata"
+	StrataFamily              = "strata"
 )
 
 const (
@@ -21,6 +22,10 @@ const (
 )
 
 var DefaultBundles = []string{DefaultBundleCore, DefaultBundlePelican}
+
+func IsStrataServerFamily(family string) bool {
+	return family == PolystrataFamily || family == StrataFamily
+}
 
 func CanonicalBundleName(id string) string {
 	switch id {

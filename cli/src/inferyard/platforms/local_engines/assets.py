@@ -4,6 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 
+from inferyard.contracts.engine_profiles import STRATA_SERVER_FAMILIES
 from inferyard.errors import PreflightError
 from inferyard.contracts.validation import json_bytes, strict_json_loads
 from inferyard.platforms.identity import FileIdentity, cached_hash_file
@@ -110,7 +111,11 @@ def _verify_model_path(model: JsonObject) -> None:
     except OSError as exc:
         raise PreflightError("local_engine_model_unreadable") from exc
     expected_kind = model["kind"]
-    if (expected_kind == "directory" and not is_dir) or (expected_kind == "gguf" and not is_file):
+    if expected_kind == "directory":
+        valid = is_dir
+    else:
+        valid = is_file
+    if not valid:
         raise PreflightError("local_engine_model_unreadable")
 
 
@@ -126,7 +131,7 @@ def _inspect(
     if engine.get("environment", declaration["environment"]) != declaration["environment"]:
         raise PreflightError("local_engine_environment_mismatch")
     extra_files: list[FileIdentity] = []
-    if engine["family"] == "polystrata":
+    if engine["family"] in STRATA_SERVER_FAMILIES:
         extra_files.append(_verify_polystrata_config(config, declaration))
     _verify_model_path(model)
     template_file = cached_hash_file(Path(model["template_path"]), model["template_sha256"])

@@ -9,6 +9,7 @@ import (
 func DefaultEngineCatalog() *EngineCatalogRegistry {
 	return NewEngineCatalogRegistry(
 		polystrataProvider(),
+		strataProvider(),
 		upstreamLlamaCppProvider(),
 		prismLlamaCppProvider(),
 		mlxLMProvider(),

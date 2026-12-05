@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"fmt"
+	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 	"net"
 	"os"
@@ -57,18 +58,18 @@ type EngineState struct {
 	EstimatedMemoryGB float64   `json:"estimated_memory_gb,omitempty"`
 	RuntimeMemoryGB   *float64  `json:"runtime_memory_gb,omitempty"`
 	ContextSize       int64     `json:"context_size,omitempty"`
-	GPULayers     *int      `json:"gpu_layers,omitempty"`
-	Threads       *int      `json:"threads,omitempty"`
-	ExtraArgs     []string  `json:"extra_args,omitempty"`
-	Command       []string  `json:"command,omitempty"`
-	StartedAt     string    `json:"started_at,omitempty"`
-	WebUIDisabled bool      `json:"webui_disabled,omitempty"`
-	State         string    `json:"state"`
-	Pid           int64     `json:"pid"`
-	Endpoint      string    `json:"endpoint"`
-	LogPath       string    `json:"log_path"`
-	Candidate     string    `json:"candidate"`
-	Error         *ApiError `json:"error,omitempty"`
+	GPULayers         *int      `json:"gpu_layers,omitempty"`
+	Threads           *int      `json:"threads,omitempty"`
+	ExtraArgs         []string  `json:"extra_args,omitempty"`
+	Command           []string  `json:"command,omitempty"`
+	StartedAt         string    `json:"started_at,omitempty"`
+	WebUIDisabled     bool      `json:"webui_disabled,omitempty"`
+	State             string    `json:"state"`
+	Pid               int64     `json:"pid"`
+	Endpoint          string    `json:"endpoint"`
+	LogPath           string    `json:"log_path"`
+	Candidate         string    `json:"candidate"`
+	Error             *ApiError `json:"error,omitempty"`
 }
 
 type engineEntry struct {
@@ -328,7 +329,7 @@ func (s *Service) publishEngineLocked(e *engineEntry) {
 
 func (s *Service) terminateEngine(e *engineEntry, waitCh <-chan error) {
 	s.mu.Lock()
-	canUnload := e.family == "polystrata" && e.wasHealthy && e.state.Endpoint != ""
+	canUnload := inferyard.IsStrataServerFamily(e.family) && e.wasHealthy && e.state.Endpoint != ""
 	endpoint := e.state.Endpoint
 	s.mu.Unlock()
 	if canUnload {

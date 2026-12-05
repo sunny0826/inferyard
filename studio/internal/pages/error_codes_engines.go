@@ -66,6 +66,7 @@ var localEngineErrorKeys = map[string]string{
 	"polystrata_config_model_missing":                     "err.polystrata.config_model_missing",
 	"polystrata_gguf_architecture_unsupported":            "err.polystrata.model_unsupported",
 	"polystrata_model_unsupported":                        "err.polystrata.model_unsupported",
+	"polystrata_served_model_alias_unsupported":           "err.polystrata.served_model_alias_unsupported",
 	"polystrata_plaintext_credential_rejected":            "err.polystrata.plaintext_credential_rejected",
 	"polystrata_credentialed_env_url":                     "err.polystrata.plaintext_credential_rejected",
 	"polystrata_status_invalid":                           "err.polystrata.status_invalid",

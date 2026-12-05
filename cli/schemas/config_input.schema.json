@@ -1428,7 +1428,8 @@
               "type": "string",
               "enum": [
                 "gguf",
-                "directory"
+                "directory",
+                "strata"
               ]
             },
             "local_path": {
@@ -1477,6 +1478,7 @@
                 "vllm",
                 "lmstudio",
                 "polystrata",
+                "strata",
                 "ninfer"
               ]
             },

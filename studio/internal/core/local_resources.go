@@ -96,7 +96,7 @@ func installationEntries(paths []string) []registryEntry {
 			WorkingDirectory string `json:"working_directory"`
 		}
 		if rawBytes, err := installationBytes(path); err == nil && json.Unmarshal(rawBytes, &display) == nil &&
-			slices.Contains([]string{"llama-cpp", "mlx-lm", "vllm", "lmstudio", "polystrata", "ninfer"}, display.Family) {
+			slices.Contains([]string{"llama-cpp", "mlx-lm", "vllm", "lmstudio", "polystrata", "strata", "ninfer"}, display.Family) {
 			family = display.Family
 			if family == "polystrata" {
 				displayName = polystrataInstallationDisplayName(path, display.WorkingDirectory)
@@ -132,6 +132,8 @@ func installationFamilyDisplayName(family string) string {
 		return "LM Studio"
 	case "polystrata":
 		return "PolyStrata"
+	case "strata":
+		return "Strata"
 	case "ninfer":
 		return "NInfer"
 	default:
@@ -369,7 +371,7 @@ func (s *Service) InitAndRegisterLocalEngine(ctx context.Context, req InitLocalE
 		ctx = context.Background()
 	}
 	family := strings.TrimSpace(req.Family)
-	if !slices.Contains([]string{"llama-cpp", "mlx-lm", "vllm", "lmstudio", "polystrata", "ninfer"}, family) {
+	if !slices.Contains([]string{"llama-cpp", "mlx-lm", "vllm", "lmstudio", "polystrata", "strata", "ninfer"}, family) {
 		return SettingsResponse{}, Err("invalid_request")
 	}
 	executable := strings.TrimSpace(req.Executable)
@@ -396,7 +398,7 @@ func (s *Service) InitAndRegisterLocalEngine(ctx context.Context, req InitLocalE
 	}
 	dataDir := strings.TrimSpace(req.DataDir)
 	if dataDir != "" {
-		if family != "polystrata" {
+		if !inferyard.IsStrataServerFamily(family) {
 			return SettingsResponse{}, &ApiError{
 				Code:    "local_engine_data_dir_polystrata_only",
 				Message: l10n.TR("core.local_engine.err.data_dir_polystrata_only"),

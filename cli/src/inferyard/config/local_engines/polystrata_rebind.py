@@ -11,6 +11,7 @@ from inferyard.platforms.local_engines.detect_polystrata import (
     find_polystrata_engine_binaries,
     read_build_backend,
 )
+from inferyard.platforms.local_engines.strata_layout import resolve_q4_lite_reference
 from inferyard.provisioning.preparation_io import PreparationError
 
 from .polystrata_assets import discover_polystrata_lib_dirs
@@ -19,6 +20,8 @@ _PATH_FLAGS = frozenset(
     {
         "--model",
         "--native",
+        "--native-dense-gguf",
+        "--loop-adapter",
         "--pack",
         "--ple-gguf",
         "--embd-gguf",
@@ -63,7 +66,19 @@ def _resolve_target_exe(
 ) -> tuple[Path, bool]:
     exe_raw = payload.get("exe")
     if isinstance(exe_raw, str) and exe_raw.strip():
-        resolved_exe = resolve_ref(exe_raw.strip(), orig_bases)
+        trimmed = exe_raw.strip()
+        if trimmed.startswith("component:strata-q4-lite"):
+            backend = payload.get("backend")
+            component = resolve_q4_lite_reference(
+                inst_root,
+                trimmed,
+                system,
+                backend.strip().lower() if isinstance(backend, str) and backend.strip() else None,
+            )
+            if component is not None and _in_roots(component, runtime_roots):
+                return component, True
+            raise PreparationError("local_engine_polystrata_engine_missing")
+        resolved_exe = resolve_ref(trimmed, orig_bases)
         if resolved_exe is not None and _in_roots(resolved_exe, runtime_roots):
             return resolved_exe, False
     binaries = find_polystrata_engine_binaries(inst_root, platform_system=system)
@@ -359,7 +374,12 @@ def rebind_or_keep_polystrata_config(
         return None, None, target_exe
 
     derived = {k: payload[k] for k in safe_keys if k in payload}
-    derived["exe"] = str(target_exe)
+    logical_exe = payload.get("exe")
+    derived["exe"] = (
+        logical_exe
+        if isinstance(logical_exe, str) and logical_exe.startswith("component:strata-q4-lite")
+        else str(target_exe)
+    )
     derived["cwd"] = str(inst_root)
     derived["model_name"] = resolved_served
     if not include_vision:
@@ -379,12 +399,19 @@ def rebind_or_keep_polystrata_config(
         new_args = list(rewritten_args)
         if model_flag and model_flag.startswith("--"):
             new_args = set_arg_value(new_args, model_flag, str(model_asset))
-        new_args = set_arg_value(new_args, "--max-context", str(resolved_context))
+        context_flag = "--max-ctx" if "--max-ctx" in new_args else "--max-context"
+        new_args = set_arg_value(new_args, context_flag, str(resolved_context))
         derived["args"] = new_args
     else:
         derived["context"] = resolved_context
     if model_flag and model_flag.startswith("key:"):
         derived[model_flag[4:]] = str(model_asset)
+    for key in ("qwen4_mtp", "qwen4_loop"):
+        raw = payload.get(key)
+        if isinstance(raw, str) and raw.strip():
+            resolved = resolve_ref(raw.strip(), orig_bases)
+            if resolved is not None:
+                derived[key] = str(resolved)
     for key in (*legacy_model_keys, *tokenizer_keys):
         val = payload.get(key)
         if isinstance(val, str) and val.strip():

@@ -223,6 +223,7 @@ def test_upstream_pack_config_credential_rejection_and_arch_enforcement(
         )
     )
     loaded = load_config(details["candidate"]).config.to_dict()
+    assert loaded["engine"]["family"] == "polystrata"
     assert loaded["model"]["kind"] == "directory"
     assert loaded["model"]["local_path"] == str(pack_dir.resolve())
     assert loaded["conditions"]["context_size"] == 4096

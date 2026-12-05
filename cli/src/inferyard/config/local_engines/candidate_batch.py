@@ -8,6 +8,7 @@ from inferyard.bundles.registry import effective_execution_hints
 from inferyard.config.bundle import require_review
 from inferyard.config.community_assets import model_template
 from inferyard.contracts.validation import json_bytes
+from inferyard.contracts.engine_profiles import STRATA_SERVER_FAMILIES
 from inferyard.errors import PreflightError
 from inferyard.platforms.gguf_metadata import read_metadata
 from inferyard.platforms.local_engines.detect import build_installation
@@ -28,6 +29,17 @@ from .launch import darwin_confirmed_no_metal, description as launch_description
 
 DEFAULT_CONTEXT_SIZE = 8192
 MAX_GENERATION_TOKENS = 32768
+
+
+def model_kind(model: Path) -> str:
+    try:
+        if model.is_dir():
+            return "directory"
+        if model.is_file() and model.suffix.lower() in (".gguf", ".strata"):
+            return model.suffix.lower()[1:]
+    except OSError as exc:
+        raise PreparationError("local_engine_model_unreadable") from exc
+    raise PreparationError("local_engine_model_unreadable")
 
 
 def read_model_context_length(model: Path) -> int | None:
@@ -102,6 +114,20 @@ def raise_context_for_target(base_ctx: int, target_tokens: int | None, model_pat
     return needed
 
 
+def reasoning_modes(
+    family: str, raw_mode: str | None, model_input: Path
+) -> tuple[str | None, str | None]:
+    if family not in STRATA_SERVER_FAMILIES:
+        return raw_mode, raw_mode
+    inherited = None
+    if raw_mode is None:
+        from .strata_qwen4 import qwen4_prepared_reasoning_mode
+
+        inherited = qwen4_prepared_reasoning_mode(model_input)
+    persisted = raw_mode or (None if inherited is not None else "off")
+    return persisted, raw_mode or inherited or "off"
+
+
 def default_batch_context(
     targets: list[tuple[Path, dict, Path, bytes | None, object]],
     resolved_mode: str | None,
@@ -134,7 +160,7 @@ def _read_dir_template(directory: Path) -> bytes | None:
 
 
 def read_model_template(model: Path, *, fallback_tokenizer: Path | None = None) -> tuple[str, bytes]:
-    if model.is_file():
+    if model.is_file() and model.suffix.lower() == ".gguf":
         metadata, raw = model_template(model)
         return metadata.get("general.name") or model.stem, raw
     search_dirs: list[Path] = [model, model / "tokenizer"]

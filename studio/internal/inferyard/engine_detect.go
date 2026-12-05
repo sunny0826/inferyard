@@ -167,17 +167,17 @@ func parseDetectedEngine(raw json.RawMessage) (DetectedEngine, error) {
 		}
 	}
 	if c.DataDir != nil {
-		if c.Family != PolystrataFamily || !candidatePath(*c.DataDir) {
+		if !IsStrataServerFamily(c.Family) || !candidatePath(*c.DataDir) {
 			return DetectedEngine{}, invalid
 		}
 	}
 	if c.Version != nil {
-		if c.Family != PolystrataFamily || !candidateText(*c.Version) {
+		if !IsStrataServerFamily(c.Family) || !candidateText(*c.Version) {
 			return DetectedEngine{}, invalid
 		}
 	}
 	if _, hasConfigs := fields["model_configs"]; hasConfigs {
-		if c.Family != PolystrataFamily {
+		if !IsStrataServerFamily(c.Family) {
 			return DetectedEngine{}, invalid
 		}
 		for _, cfg := range c.ModelConfigs {

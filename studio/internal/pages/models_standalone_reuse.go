@@ -46,7 +46,7 @@ func (s *viewState) benchmarkDefaultContext(modelAsset core.ModelAsset, hasModel
 }
 
 func (s *viewState) minReusableStandaloneContext(family string, modelAsset core.ModelAsset, hasModel bool) int64 {
-	if family == "polystrata" {
+	if inferyard.IsStrataServerFamily(family) {
 		return s.benchmarkDefaultContext(modelAsset, hasModel, polystrataMinReusableContextSize)
 	}
 	return s.benchmarkDefaultContext(modelAsset, hasModel, defaultBenchmarkContextSize)
@@ -90,7 +90,7 @@ func (s *viewState) reusableStandaloneService(modelName, engineName string) (cor
 		return core.EngineState{}, false
 	}
 	minCtx := s.minReusableStandaloneContext(family, modelAsset, hasModel)
-	if family == "polystrata" {
+	if inferyard.IsStrataServerFamily(family) {
 		effectiveCtx := st.ContextSize
 		if effectiveCtx <= 0 {
 			effectiveCtx = polystrataMinReusableContextSize

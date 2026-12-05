@@ -12,7 +12,10 @@ DEFINITION = "prism.adfffbe41.timings.v1"
 # build. Only L06/L07 accept it without a verified build; cache and context-speed analyses
 # keep requiring the calibrated Prism definition.
 SERVER_DEFINITION = "llama_cpp.server.timings.v1"
-DEFINITIONS = (DEFINITION, SERVER_DEFINITION)
+# Strata's native DONE generation count and decode interval define predicted_per_second.
+# API predicted_n can additionally contain server-inserted template tokens and is not the rate numerator.
+STRATA_DEFINITION = "strata.server.timings.v1"
+DEFINITIONS = (DEFINITION, SERVER_DEFINITION, STRATA_DEFINITION)
 COUNTS = ("cache_n", "prompt_n", "predicted_n")
 DURATIONS = ("prompt_ms", "predicted_ms")
 
@@ -28,19 +31,31 @@ def capture_timings(raw, *, final, definition=DEFINITION):
         )
     if valid:
         values = {key: raw[key] for key in values}
-    return {
+    result = {
         "definition": definition,
         "final": bool(final),
         "speculative": type(raw) is dict and any(k in raw for k in ("draft_n", "draft_n_accepted")),
         "missing_reason": None if valid else "invalid_engine_timings",
         **values,
     }
+    if definition == STRATA_DEFINITION:
+        rate = raw.get("predicted_per_second") if type(raw) is dict else None
+        rate_valid = rate is None or (
+            type(rate) in (int, float) and 0 <= rate <= 1e15 and math.isfinite(rate)
+        )
+        result["predicted_per_second"] = rate if rate_valid else None
+        if not rate_valid:
+            result["missing_reason"] = "invalid_engine_timings"
+    return result
 
 
 def engine_rates(row):
     records = row.get("engine_timings", [])
     final = [r for r in records if r["final"]]
-    server = len(final) == 1 and final[0]["definition"] == SERVER_DEFINITION
+    server = len(final) == 1 and final[0]["definition"] in (
+        SERVER_DEFINITION,
+        STRATA_DEFINITION,
+    )
     reason = None
     if row.get("execution_state") != "completed":
         reason = "request_not_completed"
@@ -56,7 +71,7 @@ def engine_rates(row):
             reason = "engine_timing_definition_unknown"
         elif record["missing_reason"]:
             reason = record["missing_reason"]
-        elif record["speculative"]:
+        elif record["speculative"] and record["definition"] != STRATA_DEFINITION:
             reason = "speculative_timing_scope_unverified"
     result = {}
     for code, count_key, duration_key in (
@@ -64,20 +79,38 @@ def engine_rates(row):
         ("L07", "predicted_n", "predicted_ms"),
     ):
         missing, count, seconds = reason, None, None
+        native_rate = None
+        strata_decode = (
+            code == "L07"
+            and len(final) == 1
+            and final[0]["definition"] == STRATA_DEFINITION
+        )
         if missing is None:
             record = final[0]
-            count = record[count_key] if code == "L06" else max(0, record[count_key] - 1)
             seconds = record[duration_key] / 1000
-            if count == 0:
-                missing = (
-                    "no_uncached_prompt_tokens"
-                    if code == "L06"
-                    else "no_decode_steps_after_first_token"
-                )
-            elif seconds <= 0:
-                missing = "nonpositive_engine_duration"
+            if strata_decode:
+                native_rate = record.get("predicted_per_second")
+                if native_rate is None:
+                    missing = "engine_decode_rate_missing"
+                elif native_rate <= 0:
+                    missing = "nonpositive_engine_decode_rate"
+            else:
+                count = record[count_key]
+                if code == "L07":
+                    count = max(0, count - 1)
+                if count == 0:
+                    missing = (
+                        "no_uncached_prompt_tokens"
+                        if code == "L06"
+                        else "no_decode_steps_after_first_token"
+                    )
+                elif seconds <= 0:
+                    missing = "nonpositive_engine_duration"
+        value = None
+        if missing is None:
+            value = native_rate if strata_decode else count / seconds
         result[code] = {
-            "value": count / seconds if missing is None else None,
+            "value": value,
             "unit": "token/s",
             "reason": missing,
             "source": final[0]["definition"] if len(final) == 1 else DEFINITION,

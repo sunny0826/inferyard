@@ -463,7 +463,7 @@ func resolveEngineUpdateAction(info EngineUpdateInfo, entry registryEntry, hasEn
 			return EngineUpdateActionVenv, ""
 		}
 		return EngineUpdateActionDrawer, ""
-	case "lmstudio":
+	case "lmstudio", "strata":
 		return EngineUpdateActionExternal, ""
 	default:
 		return EngineUpdateActionDrawer, ""

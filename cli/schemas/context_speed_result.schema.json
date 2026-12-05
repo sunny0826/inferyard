@@ -2318,7 +2318,8 @@
                                 "type": "string",
                                 "enum": [
                                   "prism.adfffbe41.timings.v1",
-                                  "llama_cpp.server.timings.v1"
+                                  "llama_cpp.server.timings.v1",
+                                  "strata.server.timings.v1"
                                 ]
                               },
                               "final": {
@@ -2385,6 +2386,17 @@
                                 ]
                               },
                               "predicted_ms": {
+                                "anyOf": [
+                                  {
+                                    "type": "number",
+                                    "minimum": 0
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "predicted_per_second": {
                                 "anyOf": [
                                   {
                                     "type": "number",

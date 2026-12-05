@@ -69,7 +69,7 @@ func loadCachedStandalonePlan(planPath string, modelPath string, eng registryEnt
 			return Startup{}, "", 0, false
 		}
 	}
-	if plan.Family == "polystrata" {
+	if inferyard.IsStrataServerFamily(plan.Family) {
 		cfgPath, _, _ := findConfigArg(plan.Argv[1:])
 		if !polystrataCachedConfigValid(cfgPath, filepath.Dir(planPath)) {
 			return Startup{}, "", 0, false

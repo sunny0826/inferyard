@@ -182,7 +182,11 @@ EVENT_PAYLOADS = {
     ),
     "engine_timings": obj(
         {
-            "definition": enum("prism.adfffbe41.timings.v1", "llama_cpp.server.timings.v1"),
+            "definition": enum(
+                "prism.adfffbe41.timings.v1",
+                "llama_cpp.server.timings.v1",
+                "strata.server.timings.v1",
+            ),
             "final": BOOL,
             "speculative": BOOL,
             "missing_reason": nullable(enum("invalid_engine_timings")),
@@ -190,7 +194,19 @@ EVENT_PAYLOADS = {
             **{
                 k: nullable({"type": "number", "minimum": 0}) for k in ("prompt_ms", "predicted_ms")
             },
-        }
+            "predicted_per_second": nullable({"type": "number", "minimum": 0}),
+        },
+        required=[
+            "definition",
+            "final",
+            "speculative",
+            "missing_reason",
+            "cache_n",
+            "prompt_n",
+            "predicted_n",
+            "prompt_ms",
+            "predicted_ms",
+        ],
     ),
 }
 EVENT = {

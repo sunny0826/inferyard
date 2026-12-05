@@ -10,6 +10,7 @@ from inferyard.contracts.local_environment import (
     validate_installation_environment,
 )
 from inferyard.contracts.validation import validate_value, json_bytes
+from inferyard.contracts.engine_profiles import STRATA_SERVER_FAMILIES
 from inferyard.errors import ContractError, PreflightError
 from inferyard.platforms.local_engines.binding_schema import validate as validate_binding
 from inferyard.platforms.local_engines.runtime_schema import RUNTIME
@@ -39,7 +40,7 @@ def validate_frozen_identity(config, local_identity, *, files):
     _require(declaration["family"] == engine["family"])
     _require(declaration["environment"] == engine["environment"])
     if engine["family"] != "lmstudio":
-        if engine["family"] != "polystrata":
+        if engine["family"] not in STRATA_SERVER_FAMILIES:
             _require(declaration["working_directory"] == engine["working_directory"])
         try:
             validate_arguments(config)
@@ -65,7 +66,7 @@ def validate_frozen_identity(config, local_identity, *, files):
                 not PurePosixPath(row["path"]).is_absolute()
                 and all(part not in ("", ".", "..") for part in row["path"].split("/"))
             )
-    _require(model["kind"] in ("gguf", "directory"))
+    _require(model["kind"] in ("gguf", "directory", "strata"))
     _require(parse_absolute_path(model["local_path"]) is not None)
     inventory = {}
     for item in files:
@@ -83,7 +84,7 @@ def validate_frozen_identity(config, local_identity, *, files):
         _require(hashlib.sha256(content).hexdigest() == expected)
         _require(inventory.get(path) == (expected, len(content)))
     _require(inventory.get(model["template_path"], (None,))[0] == model["template_sha256"])
-    if engine["family"] == "polystrata":
+    if engine["family"] in STRATA_SERVER_FAMILIES:
         _require(
             inventory.get(engine["polystrata_config_path"], (None,))[0]
             == engine["polystrata_config_sha256"]

@@ -5,7 +5,7 @@ from pathlib import Path
 
 from inferyard.config.loader import cache_bundle_document, verify_rendered_config
 from inferyard.config.toml_writer import render
-from inferyard.contracts.engine_profiles import REASONING_MODES
+from inferyard.contracts.engine_profiles import REASONING_MODES, STRATA_SERVER_FAMILIES
 from inferyard.contracts.schemas_config import CONFIG_DEFAULTS
 from inferyard.contracts.validation import json_bytes, validate_document
 from inferyard.errors import PreflightError
@@ -33,7 +33,9 @@ from .candidate_batch import (
     default_bundle_timeout_seconds,
     default_llama_cpp_backend,
     extract_bundle_targets,
+    model_kind,
     read_model_template,
+    reasoning_modes,
     resolve_bundle_max_tokens,
     resolve_engine_source,
 )
@@ -92,10 +94,10 @@ def _adopt_running_managed_service(
         raise PreparationError("local_engine_executable_mismatch")
     args = list(arguments[1:])
     cwd = str(observed_cwd)
-    if family != "polystrata" and cwd != runtime["installation"]["working_directory"]:
+    if family not in STRATA_SERVER_FAMILIES and cwd != runtime["installation"]["working_directory"]:
         runtime["installation"]["working_directory"] = cwd
         installation["working_directory"] = cwd
-    if family == "polystrata":
+    if family in STRATA_SERVER_FAMILIES:
         try:
             raw_cfg = _optional_value(args[1:], {"--config"})
         except PreflightError as exc:
@@ -158,17 +160,6 @@ def _adopt_running_managed_service(
     return args, cwd, adopted_ctx, adopted_served, fallback_tokenizer, None, None
 
 
-def _model_kind(model: Path) -> str:
-    try:
-        if model.is_dir():
-            return "directory"
-        if model.is_file() and model.suffix.lower() == ".gguf":
-            return "gguf"
-    except OSError as exc:
-        raise PreparationError("local_engine_model_unreadable") from exc
-    raise PreparationError("local_engine_model_unreadable")
-
-
 def _infer_llama_cpp_backend(
     args: list[str], system: str, exe_path: Path | None = None
 ) -> str:
@@ -195,7 +186,7 @@ def create(request):
     raw_mode = getattr(request, "reasoning_mode", None)
     if raw_mode is not None and raw_mode not in REASONING_MODES:
         raise PreparationError("invalid_input")
-    if family in ("polystrata", "llama-cpp"):
+    if family in (*STRATA_SERVER_FAMILIES, "llama-cpp"):
         system, _ = require_platform(("Darwin", "arm64"), ("Linux", "x64"), ("Windows", "x64"))
     else:
         system, _ = require_platform(("Darwin", "arm64"))
@@ -213,18 +204,18 @@ def create(request):
     reusing_managed = family != "lmstudio" and request.server_pid is not None
     environment = environment_snapshot()
     ac_state = environment.get("ac_online")
-    resolved_mode = (raw_mode or "off") if family == "polystrata" else raw_mode
+    resolved_mode, budget_mode = reasoning_modes(family, raw_mode, model_input)
     batch_context = (
         request.context_size
         if request.context_size is not None
         else (
             DEFAULT_CONTEXT_SIZE
             if reusing_managed
-            else default_batch_context(targets, resolved_mode, model_input)
+            else default_batch_context(targets, budget_mode, model_input)
         )
     )
     polystrata_min_context = (
-        None if request.context_size is not None or reusing_managed else batch_target_max_tokens(targets, resolved_mode)
+        None if request.context_size is not None or reusing_managed else batch_target_max_tokens(targets, budget_mode)
     )
 
     cached_display_name: str | None = None
@@ -241,7 +232,7 @@ def create(request):
         derived_polystrata_config = None
         polystrata_log_path: Path | None = None
         fallback_tokenizer = None
-        if family == "polystrata":
+        if family in STRATA_SERVER_FAMILIES:
             cand_parent = out.resolve().parent
             log_dir = (
                 cand_parent.parent / "logs"
@@ -311,7 +302,7 @@ def create(request):
                 adopted_ps_path,
                 adopted_ps_sha,
             ) = cached_adopted
-            if family == "polystrata":
+            if family in STRATA_SERVER_FAMILIES:
                 polystrata_config_path = adopted_ps_path
                 polystrata_config_sha256 = adopted_ps_sha
                 derived_polystrata_config = None
@@ -320,7 +311,7 @@ def create(request):
                     args, system, Path(installation["executable"])
                 )
 
-        model_kind = _model_kind(model)
+        resolved_kind = model_kind(model)
         if cached_template_raw is None:
             cached_display_name, cached_template_raw = read_model_template(
                 model, fallback_tokenizer=fallback_tokenizer
@@ -363,7 +354,7 @@ def create(request):
             bundle,
             context,
             explicit_max_tokens=request.max_tokens,
-            resolved_mode=resolved_mode,
+            resolved_mode=budget_mode,
         )
         generation_section = {
             "temperature": 0,
@@ -385,9 +376,11 @@ def create(request):
                 "display_name": display_name,
                 "repo": request.model_repo or "local",
                 "revision": request.model_revision or "local",
-                "kind": model_kind,
+                "kind": resolved_kind,
                 "local_path": str(model),
-                "packing": "GGUF" if model_kind == "gguf" else "directory",
+                "packing": {"gguf": "GGUF", "strata": "Strata"}.get(
+                    resolved_kind, "directory"
+                ),
                 "template_path": str(out / "chat-template.jinja"),
                 "template_sha256": template_sha,
             },
@@ -420,7 +413,7 @@ def create(request):
             config["engine"]["tuning"] = {"prompt_cache": request.prompt_cache}
         config["output"].update(root=str(results), min_available_memory_bytes=1024**3)
         config["execution"]["timeout_seconds"] = (
-            request.timeout_seconds or default_bundle_timeout_seconds(bundle, resolved_mode)
+            request.timeout_seconds or default_bundle_timeout_seconds(bundle, budget_mode)
         )
         config["execution"]["idle_wait_seconds"] = 30
         config["telemetry"]["service_rss_required"] = True

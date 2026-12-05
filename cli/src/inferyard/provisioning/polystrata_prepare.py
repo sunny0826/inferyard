@@ -25,6 +25,7 @@ from inferyard.platforms.local_engines.detect_polystrata import (
     read_build_version,
     validate_polystrata_layout,
 )
+from inferyard.platforms.local_engines.strata_layout import resolve_q4_lite_reference
 from inferyard.platforms.platform_io import sync_directory
 from inferyard.provisioning.acquire_errors import classify_os_error, failure_details
 from inferyard.provisioning.engine_source_download import validate_sha256
@@ -186,9 +187,20 @@ def _valid_model_configs(out: Path, data_dir: Path, *, system: str) -> list[str]
         base_dir = Path(cwd_raw) if isinstance(cwd_raw, str) and cwd_raw.strip() else out
         if not base_dir.is_absolute():
             base_dir = out / base_dir
-        exe_path = Path(exe_raw)
-        if not exe_path.is_absolute():
-            exe_path = base_dir / exe_path
+        backend = data.get("backend")
+        if exe_raw.startswith("component:"):
+            exe_path = resolve_q4_lite_reference(
+                out,
+                exe_raw,
+                system,
+                backend.strip().lower() if isinstance(backend, str) and backend.strip() else None,
+            )
+            if exe_path is None:
+                continue
+        else:
+            exe_path = Path(exe_raw)
+            if not exe_path.is_absolute():
+                exe_path = base_dir / exe_path
         if not _is_usable_exe(exe_path, system):
             continue
         model_asset, _, _, _ = inspect_polystrata_payload(data, path, (out, path.parent, data_dir))

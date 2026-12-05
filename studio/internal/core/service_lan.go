@@ -2,6 +2,7 @@ package core
 
 import (
 	"encoding/json"
+	"inferyard/studio/internal/inferyard"
 	"net"
 	"net/url"
 	"os"
@@ -56,7 +57,7 @@ func applyLANAccess(startup Startup, serveDir string, lanAccess bool) (Startup, 
 		return startup, nil
 	}
 
-	if startup.Family == "polystrata" {
+	if inferyard.IsStrataServerFamily(startup.Family) {
 		if cfgPath, idx, inline := findConfigArg(startup.Args); cfgPath != "" {
 			lanCfgPath, err := writePolystrataLANConfig(cfgPath, serveDir, targetHost)
 			if err != nil {

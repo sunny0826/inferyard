@@ -3,6 +3,7 @@
 from inferyard.adapters.engine_fit import FitTransportError, parse_json_body
 from inferyard.adapters.lab_parameters import values_equal
 from inferyard.adapters.local_engines.protocol import VERSION_PATHS, models, queue, service
+from inferyard.contracts.engine_profiles import STRATA_SERVER_FAMILIES
 from inferyard.errors import EvidenceError, PreflightError
 from inferyard.evidence.trial_evidence import TrialEvidence
 from inferyard.platforms.local_engines import validate_frozen_identity
@@ -45,7 +46,7 @@ def _bound(reads, config):
         if family == "lmstudio"
         else parse_json_body(endpoints[VERSION_PATHS[family]]["body"])
     )
-    health = parse_json_body(endpoints["/health"]["body"]) if family == "polystrata" else None
+    health = parse_json_body(endpoints["/health"]["body"]) if family in STRATA_SERVER_FAMILIES else None
     verified = service(
         family,
         payload,
@@ -70,7 +71,7 @@ def _snapshot(data, config, binding):
         ("lms:ps",)
         if family == "lmstudio"
         else ("/metrics/prometheus", "/status")
-        if family == "polystrata"
+        if family in STRATA_SERVER_FAMILIES
         else ("/metrics",)
     )
     if (
@@ -94,7 +95,7 @@ def _snapshot(data, config, binding):
     if snapshot["missing_reason"] is not None:
         raise EvidenceError("local_engine_queue_missing_reason")
     source = snapshot["source"]
-    if family == "polystrata":
+    if family in STRATA_SERVER_FAMILIES:
         endpoint = data["signals"][source]
         if (
             endpoint["available"] is not True

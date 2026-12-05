@@ -6,6 +6,7 @@ from inferyard.config.loader import LoadedConfig, load_config, verify_rendered_c
 from inferyard.config.service_binding import arguments as process_arguments
 from inferyard.config.toml_writer import render
 from inferyard.contracts.endpoint import validate_endpoint
+from inferyard.contracts.engine_profiles import STRATA_SERVER_FAMILIES
 from inferyard.contracts.local_environment import parse_absolute_path
 from inferyard.contracts.validation import json_bytes
 from inferyard.errors import PreflightError
@@ -27,7 +28,7 @@ from inferyard.provisioning.preparation_io import (
 
 def _reconcile_polystrata_sibling_config(config: dict, pid: int, expected_start: int) -> None:
     engine = config["engine"]
-    if engine.get("family") != "polystrata":
+    if engine.get("family") not in STRATA_SERVER_FAMILIES:
         return
     try:
         live_argv = process_arguments(pid)

@@ -23,6 +23,8 @@ func collectNodeUpstreamTargets(entries []registryEntry, versionByName map[strin
 			seen[key] = engineCheckUpstreamTarget{key: key, family: fam, distribution: dist, platform: platform}
 		case "polystrata":
 			seen["polystrata"] = engineCheckUpstreamTarget{key: "polystrata", family: fam, distribution: "simplexai-labs", platform: platform}
+		case "strata":
+			seen["strata"] = engineCheckUpstreamTarget{key: "strata", family: fam, distribution: "Niko1221", platform: platform}
 		case "mlx-lm":
 			seen["mlx-lm"] = engineCheckUpstreamTarget{key: "mlx-lm", family: fam, distribution: "PyPI", platform: platform}
 		case "vllm":
