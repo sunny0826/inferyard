@@ -23,15 +23,17 @@ func (m *NodeManager) refreshNodeDevice(ctx context.Context, nodeID string, manu
 	if runtime == nil {
 		return DeviceResponse{}, Err("not_found")
 	}
+	runtime.mu.Lock()
 	if manual {
-		runtime.mu.Lock()
 		if runtime.Refreshing {
 			runtime.mu.Unlock()
 			return DeviceResponse{}, Conflict("refresh_in_progress")
 		}
 		runtime.Refreshing = true
-		runtime.mu.Unlock()
 	}
+	runtime.deviceRefreshSeq++
+	refreshSeq := runtime.deviceRefreshSeq
+	runtime.mu.Unlock()
 
 	startedAt := time.Now().UTC()
 	var raw, snapshot json.RawMessage
@@ -40,14 +42,14 @@ func (m *NodeManager) refreshNodeDevice(ctx context.Context, nodeID string, manu
 		if decodeNodePayload(raw, []string{"snapshot", "device"}, &snapshot) != nil || !isDeviceSnapshot(snapshot) {
 			failure = Err("remote_rpc_failed")
 		} else {
-			failure = m.cacheNodeDevice(nodeID, snapshot, startedAt)
+			failure = m.cacheNodeDevice(nodeID, snapshot, startedAt, refreshSeq)
 		}
 	}
 	runtime.mu.Lock()
 	if manual {
 		runtime.Refreshing = false
 	}
-	if !newerNodeSnapshot(runtime.DeviceSnapshot.CapturedAt, startedAt) {
+	if !(refreshSeq < runtime.appliedDeviceSeq || newerNodeSnapshot(runtime.DeviceSnapshot.CapturedAt, startedAt)) {
 		runtime.DeviceSnapshot.LastError = failure
 	}
 	response := clone(runtime.DeviceSnapshot)

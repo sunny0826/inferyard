@@ -4,9 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"inferyard/studio/internal/inferyard"
-	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -80,14 +78,8 @@ func TestCheckEngineArgsWithCLIPreservesErrorDetailsAndFiltersBoilerplate(t *tes
 
 func TestVerifyEnginesSurfacesSanitizedErrorDetailInEligibility(t *testing.T) {
 	var calls atomic.Int32
-	s, workspace, _, engine := setupStandaloneTestService(t, true, &calls, nil)
+	s, _, _, engine := setupStandaloneTestService(t, true, &calls, nil)
 	wait(t, func() bool { return !s.Assets().AssetsRefreshing && !s.Device().Refreshing })
-	if runtime.GOOS == "windows" {
-		receiptPath := filepath.Join(workspace, "engines", "llama-test", ".inferyard-runtime.json")
-		_ = os.WriteFile(receiptPath, []byte(`{"schema_version":1}`), 0o600)
-		_ = s.RefreshAssets()
-		wait(t, func() bool { return !s.Assets().AssetsRefreshing })
-	}
 	origExec := s.exec
 	s.exec = func(ctx context.Context, path string, args ...string) (inferyard.Execution, error) {
 		if len(args) >= 2 && args[0] == "engine" && args[1] == "check" {

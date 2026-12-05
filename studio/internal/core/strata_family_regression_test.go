@@ -64,10 +64,11 @@ func TestStrataUpdateTargetsAndEvaluation(t *testing.T) {
 
 func TestInitAndRegisterLocalEngineAcceptsStrata(t *testing.T) {
 	svc := testService(t, assetTestExec)
+	root := t.TempDir()
 	_, apiErr := svc.InitAndRegisterLocalEngine(context.Background(), InitLocalEngineRequest{
 		Family:     "strata",
-		Executable: "/opt/strata/terminal/0.1.74/python/bin/python",
-		DataDir:    "/opt/strata/Strata-data",
+		Executable: filepath.Join(root, "terminal", "0.1.74", "python", "bin", "python"),
+		DataDir:    filepath.Join(root, "Strata-data"),
 	})
 	if apiErr == nil || apiErr.Code != "engine_init_invalid_response" {
 		t.Fatalf("Strata registration did not reach the CLI boundary: %+v", apiErr)
