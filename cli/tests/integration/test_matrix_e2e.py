@@ -354,6 +354,17 @@ def test_matrix_real_executor_smoke_gate_decode_floor_and_resume(
     assert smoke_by_engine["Bad"]["status"] == "failed"
     assert smoke_by_engine["Bad"]["reason"] == "smoke_below_threshold"
 
+    # Verify cross-group smoke cache reuse: slow-group shares Good x M with pass-group,
+    # so only pass-group and blocked-group may have smoke attempt directories (1 attempt each).
+    smoke_dirs = sorted(p.name for p in (out_dir / "smoke").iterdir() if p.is_dir())
+    assert smoke_dirs == [
+        "blocked-group--e0m0--c4096--base",
+        "pass-group--e0m0--c4096--base",
+    ], smoke_dirs
+    for name in smoke_dirs:
+        attempts = sorted(p.name for p in (out_dir / "smoke" / name).iterdir())
+        assert attempts == ["attempt-1"], (name, attempts)
+
     by_group = {trial["group"]: trial for trial in summary["trials"]}
     assert by_group["pass-group"]["status"] == "done"
     assert by_group["pass-group"]["speed_metric"] == "decode_tokens_per_second"

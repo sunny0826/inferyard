@@ -2,27 +2,32 @@
 
 Invariants covered:
 - INV-DL-01: Mid-stream drop preserves .part without publishing final file; resume sends
-  Range: bytes=<offset>- and atomically verifies SHA-256; tampered digests are rejected
-  and never promote corrupt files.
-- INV-NET-01: Explicit download proxy routes external asset downloads through the proxy,
-  while loopback 127.0.0.1 service probes bypass HTTP_PROXY/HTTPS_PROXY.
+  Range: bytes=<offset>- on the resumed attempt, verifies SHA-256, and atomically publishes
+  the final model and source.json via the production download pipeline; tampered digests are
+  rejected and never promote corrupt files.
+- INV-NET-01: Explicit download proxy overrides env proxy and routes external asset downloads
+  through the explicit proxy, while loopback 127.0.0.1 service probes bypass HTTP_PROXY/HTTPS_PROXY
+  even with NO_PROXY cleared.
 """
 
 from __future__ import annotations
 
 import hashlib
-import os
+import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 import pytest
 
 from inferyard.node.service_probe import probe_served_model_once
 from inferyard.provisioning.http_client import open_http_client
+from inferyard.provisioning.model_source_download import _download as download_model_source
 from inferyard.provisioning.preparation_io import PreparationError
 from inferyard.provisioning.transfer_progress import (
+    ProgressEmitter,
     download_resumable_part,
     open_output_directory,
 )
@@ -75,7 +80,6 @@ class _RangeDropServer:
                     and outer.drop_from_offset is not None
                     and start >= outer.drop_from_offset
                 ):
-                    # Truncate TCP body mid-stream to force incomplete transfer on later chunks.
                     self.wfile.write(chunk[: min(512, max(0, len(chunk) - 1))])
                     self.wfile.flush()
                     self.close_connection = True
@@ -99,7 +103,7 @@ class _RangeDropServer:
 def test_resumable_part_download_survives_midstream_drop_and_verifies_sha256(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """INV-DL-01: Mid-stream drop leaves .part intact; resume completes via Range and matches SHA-256."""
+    """INV-DL-01: Mid-stream drop leaves .part intact; resume uses Range and atomically publishes."""
     import inferyard.provisioning.parallel_range as pr_mod
     import inferyard.provisioning.range_window as rw_mod
 
@@ -111,53 +115,49 @@ def test_resumable_part_download_survives_midstream_drop_and_verifies_sha256(
     expected_sha = hashlib.sha256(payload).hexdigest()
     srv = _RangeDropServer(payload, drop_from_offset=chunk_size)
     out_dir = tmp_path / "dl"
-    part_name = "model.gguf.part"
+    part_path = out_dir / "model.gguf.part"
     final_path = out_dir / "model.gguf"
+    source_record_path = out_dir / "source.json"
+    source = SimpleNamespace(
+        platform="huggingface",
+        repository="org/fake-model",
+        revision="a" * 40,
+        path="model.gguf",
+        download_url=srv.url,
+    )
+    emitter = ProgressEmitter(enabled=False)
     try:
-        output1 = open_output_directory(
-            out_dir, resume=True, allowed_parts={part_name}, final_names={"model.gguf"}
-        )
         with httpx.Client(trust_env=False, timeout=10.0) as client:
             with pytest.raises(httpx.RemoteProtocolError):
-                download_resumable_part(
-                    client,
-                    srv.url,
-                    output1,
-                    part_name,
-                    incomplete_reason="model_acquire_incomplete",
-                    resume=True,
-                    expected_size=len(payload),
-                    expected_sha256=expected_sha,
+                download_model_source(
+                    client, source, out_dir, None, emitter=emitter, resume=True
                 )
-            # First chunk was committed to .part; transfer aborted before publishing final file.
-            persisted = (out_dir / part_name).stat().st_size
+            # First chunk was committed to .part; transfer aborted before publishing final artifacts.
+            persisted = part_path.stat().st_size
             assert persisted == chunk_size
             assert not final_path.exists()
+            assert not source_record_path.exists()
 
-            # Restore server and resume from the persisted .part offset.
+            # Snapshot request log before resume so assertions check ONLY the resumed attempt.
+            before_resume = len(srv.requests)
             srv.fault_active = False
-            output2 = open_output_directory(
-                out_dir, resume=True, allowed_parts={part_name}, final_names={"model.gguf"}
+            result = download_model_source(
+                client, source, out_dir, None, emitter=emitter, resume=True
             )
-            size, digest = download_resumable_part(
-                client,
-                srv.url,
-                output2,
-                part_name,
-                incomplete_reason="model_acquire_incomplete",
-                resume=True,
-                expected_size=len(payload),
-                expected_sha256=expected_sha,
-            )
-            assert size == len(payload)
-            assert digest == expected_sha
-            os.replace(out_dir / part_name, final_path)
+            resume_requests = srv.requests[before_resume:]
+            assert resume_requests, "expected HTTP requests during resumed download"
+            first_method, first_range = resume_requests[0]
+            assert first_method == "GET" and first_range is not None
+            assert first_range.startswith(f"bytes={persisted}-"), resume_requests
+
+            # Production _download must verify SHA-256 and atomically publish model + source.json.
+            assert result["bytes"] == len(payload)
+            assert result["sha256"] == expected_sha
             assert final_path.read_bytes() == payload
-            assert not (out_dir / part_name).exists()
-            assert any(
-                method == "GET" and rng and rng.startswith(f"bytes={persisted}-")
-                for method, rng in srv.requests
-            ), srv.requests
+            assert not part_path.exists()
+            source_doc = json.loads(source_record_path.read_text(encoding="utf-8"))
+            assert source_doc["bytes"] == len(payload)
+            assert source_doc["sha256"] == expected_sha
     finally:
         srv.close()
 
@@ -192,17 +192,10 @@ def test_tampered_sha256_rejected_without_publishing_artifact(tmp_path: Path) ->
         srv.close()
 
 
-def test_proxy_isolation_downloads_use_proxy_while_loopback_probes_bypass(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """INV-NET-01: Download HTTP client honors explicit proxy; loopback service probes bypass HTTP_PROXY."""
-    proxy_hits: list[str] = []
-    loopback_hits: list[str] = []
-
-    class TrapProxyHandler(BaseHTTPRequestHandler):
+def _make_proxy_server(hits: list[str], body: bytes) -> ThreadingHTTPServer:
+    class ProxyHandler(BaseHTTPRequestHandler):
         def do_GET(self):
-            proxy_hits.append(self.path)
-            body = b"via-proxy"
+            hits.append(self.path)
             self.send_response(200)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
@@ -210,6 +203,19 @@ def test_proxy_isolation_downloads_use_proxy_while_loopback_probes_bypass(
 
         def log_message(self, *args):
             return
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), ProxyHandler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv
+
+
+def test_proxy_isolation_downloads_use_explicit_proxy_while_loopback_probes_bypass(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """INV-NET-01: Loopback probe bypasses env proxy with NO_PROXY cleared; explicit proxy wins."""
+    env_proxy_hits: list[str] = []
+    explicit_proxy_hits: list[str] = []
+    loopback_hits: list[str] = []
 
     class LocalServiceHandler(BaseHTTPRequestHandler):
         def do_GET(self):
@@ -224,28 +230,37 @@ def test_proxy_isolation_downloads_use_proxy_while_loopback_probes_bypass(
         def log_message(self, *args):
             return
 
-    proxy_srv = ThreadingHTTPServer(("127.0.0.1", 0), TrapProxyHandler)
+    env_proxy_srv = _make_proxy_server(env_proxy_hits, b"via-env-proxy")
+    explicit_proxy_srv = _make_proxy_server(explicit_proxy_hits, b"via-explicit-proxy")
     local_srv = ThreadingHTTPServer(("127.0.0.1", 0), LocalServiceHandler)
-    threading.Thread(target=proxy_srv.serve_forever, daemon=True).start()
     threading.Thread(target=local_srv.serve_forever, daemon=True).start()
-    proxy_origin = f"http://127.0.0.1:{proxy_srv.server_port}"
+    env_proxy_origin = f"http://127.0.0.1:{env_proxy_srv.server_port}"
+    explicit_proxy_origin = f"http://127.0.0.1:{explicit_proxy_srv.server_port}"
     try:
-        monkeypatch.setenv("HTTP_PROXY", proxy_origin)
-        monkeypatch.setenv("HTTPS_PROXY", proxy_origin)
+        # Remove any host NO_PROXY exemptions so loopback bypass must come from product code.
+        for key in ("NO_PROXY", "no_proxy", "ALL_PROXY", "all_proxy"):
+            monkeypatch.delenv(key, raising=False)
+        for key in ("HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy"):
+            monkeypatch.setenv(key, env_proxy_origin)
 
-        # 1. Loopback service probe MUST bypass HTTP_PROXY and hit 127.0.0.1 directly.
+        # 1. Loopback service probe MUST bypass HTTP_PROXY even when NO_PROXY is unset.
         served = probe_served_model_once(local_srv.server_port, timeout=5.0)
         assert served == "local-model"
         assert "/v1/models" in loopback_hits
-        assert proxy_hits == [], f"loopback probe leaked into HTTP_PROXY: {proxy_hits}"
+        assert env_proxy_hits == [], f"loopback probe leaked into env proxy: {env_proxy_hits}"
 
-        # 2. Download client with explicit proxy_origin MUST route external requests through proxy.
-        with open_http_client(5.0, proxy_origin=proxy_origin) as client:
+        # 2. Explicit proxy_origin MUST route external requests to explicit proxy, NOT env proxy.
+        with open_http_client(5.0, proxy_origin=explicit_proxy_origin) as client:
             resp = client.get("http://example.invalid/weights.gguf")
-            assert resp.status_code == 200 and resp.content == b"via-proxy"
-        assert any("example.invalid/weights.gguf" in p for p in proxy_hits), proxy_hits
+            assert resp.status_code == 200 and resp.content == b"via-explicit-proxy"
+        assert any("example.invalid/weights.gguf" in p for p in explicit_proxy_hits), (
+            explicit_proxy_hits
+        )
+        assert env_proxy_hits == [], f"explicit proxy call leaked into env proxy: {env_proxy_hits}"
     finally:
-        proxy_srv.shutdown()
-        proxy_srv.server_close()
+        env_proxy_srv.shutdown()
+        env_proxy_srv.server_close()
+        explicit_proxy_srv.shutdown()
+        explicit_proxy_srv.server_close()
         local_srv.shutdown()
         local_srv.server_close()

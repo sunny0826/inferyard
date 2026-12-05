@@ -87,7 +87,7 @@ func setupLocalNodeFakeWorkspace(t *testing.T, modelFiles []string) (*Env, *core
 	t.Cleanup(func() {
 		shutCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		_ = svc.Shutdown(shutCtx)
+		_ = svc.ShutdownWithOptions(shutCtx, true)
 	})
 
 	mustJSON := func(v any) json.RawMessage {
@@ -263,7 +263,7 @@ func TestSweepRealLifecycleComboAndCrashResume(t *testing.T) {
 	defer func() {
 		shutCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		_ = svc2.Shutdown(shutCtx)
+		_ = svc2.ShutdownWithOptions(shutCtx, true)
 	}()
 	_ = svc2.RefreshAssets()
 	waitAssetsReady(t, svc2)

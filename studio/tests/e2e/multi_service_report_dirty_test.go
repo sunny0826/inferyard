@@ -84,11 +84,26 @@ func TestStandaloneMultiServiceAndAdoption(t *testing.T) {
 		t.Fatalf("UpdateSettings keep_services_on_quit: %+v", apiErr)
 	}
 
+	var trackedPIDs []int64
+	t.Cleanup(func() {
+		for _, pid := range trackedPIDs {
+			if pid <= 0 {
+				continue
+			}
+			if proc, err := os.FindProcess(int(pid)); err == nil {
+				_ = proc.Kill()
+			}
+		}
+	})
+
 	stA, apiErr := svc1.StartStandalone(ctx, core.StandaloneStartRequest{
 		Model: models[0], Engine: engineName, ContextSize: 4096,
 	})
 	if apiErr != nil {
 		t.Fatalf("StartStandalone A: %+v", apiErr)
+	}
+	if stA.Pid > 0 {
+		trackedPIDs = append(trackedPIDs, stA.Pid)
 	}
 	stB, apiErr := svc1.StartStandalone(ctx, core.StandaloneStartRequest{
 		Model: models[1], Engine: engineName, ContextSize: 4096,
@@ -96,8 +111,12 @@ func TestStandaloneMultiServiceAndAdoption(t *testing.T) {
 	if apiErr != nil {
 		t.Fatalf("StartStandalone B: %+v", apiErr)
 	}
+	if stB.Pid > 0 {
+		trackedPIDs = append(trackedPIDs, stB.Pid)
+	}
 	runA := waitManagedServiceState(t, svc1, stA.ServiceID, "running", 30*time.Second)
 	runB := waitManagedServiceState(t, svc1, stB.ServiceID, "running", 30*time.Second)
+	trackedPIDs = []int64{runA.Pid, runB.Pid}
 	if runA.Pid <= 0 || runB.Pid <= 0 || runA.Pid == runB.Pid {
 		t.Fatalf("expected two distinct live PIDs, got A=%d B=%d", runA.Pid, runB.Pid)
 	}
@@ -121,11 +140,9 @@ func TestStandaloneMultiServiceAndAdoption(t *testing.T) {
 	}
 	defer func() {
 		// Ensure neither engine process leaks even if assertions fail.
-		_, _ = svc2.StopManagedService(runA.ServiceID)
-		_, _ = svc2.StopManagedService(runB.ServiceID)
 		c, done := context.WithTimeout(context.Background(), 15*time.Second)
 		defer done()
-		_ = svc2.Shutdown(c)
+		_ = svc2.ShutdownWithOptions(c, true)
 	}()
 
 	var adopted []core.EngineState
@@ -156,6 +173,7 @@ func TestStandaloneMultiServiceAndAdoption(t *testing.T) {
 		t.Fatalf("StopManagedService A: %+v", apiErr)
 	}
 	waitManagedServiceState(t, svc2, runA.ServiceID, "gone", 15*time.Second)
+	trackedPIDs[0] = 0
 	assertEndpointHTTP(t, runA.Endpoint, false)
 	assertEndpointHTTP(t, runB.Endpoint, true)
 
@@ -163,6 +181,7 @@ func TestStandaloneMultiServiceAndAdoption(t *testing.T) {
 		t.Fatalf("StopManagedService B: %+v", apiErr)
 	}
 	waitManagedServiceState(t, svc2, runB.ServiceID, "gone", 15*time.Second)
+	trackedPIDs[1] = 0
 	assertEndpointHTTP(t, runB.Endpoint, false)
 	if rem := svc2.ManagedServices(); len(rem) != 0 {
 		t.Fatalf("expected 0 remaining services, got %+v", rem)
@@ -206,8 +225,8 @@ func TestReportCreateAndCompareRealCLI(t *testing.T) {
 	if apiErr != nil {
 		t.Fatalf("StartStandalone: %+v", apiErr)
 	}
+	defer func() { _, _ = svc.StopManagedService(st.ServiceID) }()
 	live := waitManagedServiceState(t, svc, st.ServiceID, "running", 30*time.Second)
-	defer func() { _, _ = svc.StopManagedService(live.ServiceID) }()
 
 	t1 := runSingleSVGBenchmark(t, svc, engineName, models[0], live)
 	t2 := runSingleSVGBenchmark(t, svc, engineName, models[0], live)
@@ -266,18 +285,16 @@ func TestDirtyHostRecoveryRealCLI(t *testing.T) {
 	if apiErr != nil {
 		t.Fatalf("StartStandalone A: %+v", apiErr)
 	}
+	defer func() { _, _ = svc.StopManagedService(stA.ServiceID) }()
 	stB, apiErr := svc.StartStandalone(ctx, core.StandaloneStartRequest{
 		Model: models[1], Engine: engineName, ContextSize: 4096,
 	})
 	if apiErr != nil {
 		t.Fatalf("StartStandalone B: %+v", apiErr)
 	}
+	defer func() { _, _ = svc.StopManagedService(stB.ServiceID) }()
 	liveA := waitManagedServiceState(t, svc, stA.ServiceID, "running", 30*time.Second)
 	liveB := waitManagedServiceState(t, svc, stB.ServiceID, "running", 30*time.Second)
-	defer func() {
-		_, _ = svc.StopManagedService(liveA.ServiceID)
-		_, _ = svc.StopManagedService(liveB.ServiceID)
-	}()
 
 	writeDirty := func(token string, target core.EngineState) {
 		raw, err := json.Marshal(map[string]any{
@@ -302,8 +319,13 @@ func TestDirtyHostRecoveryRealCLI(t *testing.T) {
 	// 1. Old dirty process (liveB) is still alive -> Studio must NOT pass --recovery-confirm; CLI must block.
 	writeDirty("tok-still-alive", liveB)
 	blocked := runSingleSVGBenchmark(t, svc, engineName, models[0], liveA)
-	if blocked.State == "done" {
-		t.Fatalf("expected dirty host with alive old process to block run, got done: %+v", blocked)
+	if blocked.State != "failed" {
+		t.Fatalf("expected dirty host with alive old process to fail, got state=%q task=%+v", blocked.State, blocked)
+	}
+	hasDirtyReason := (blocked.Error != nil && slices.Contains(blocked.Error.Limitations, "dirty_service_requires_bound_recovery")) ||
+		(blocked.Exit != nil && slices.Contains(blocked.Exit.Limitations, "dirty_service_requires_bound_recovery"))
+	if !hasDirtyReason {
+		t.Fatalf("expected dirty_service_requires_bound_recovery limitation, got err=%+v exit=%+v", blocked.Error, blocked.Exit)
 	}
 	for _, rec := range env.Recorder.Records() {
 		if slices.Contains(rec.Argv, "--recovery-confirm") {

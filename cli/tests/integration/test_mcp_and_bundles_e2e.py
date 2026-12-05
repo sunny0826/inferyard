@@ -13,6 +13,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -35,13 +36,22 @@ def test_mcp_real_stdio_subprocess_validate_start_lock_and_status(tmp_path: Path
     )
     assert proc.stdin is not None and proc.stdout is not None
 
-    def rpc(req_id: int, method: str, params: dict | None = None) -> dict:
+    def rpc(req_id: int, method: str, params: dict | None = None, *, timeout: float = 15.0) -> dict:
         msg = {"jsonrpc": "2.0", "id": req_id, "method": method}
         if params is not None:
             msg["params"] = params
         proc.stdin.write(json.dumps(msg) + "\n")
         proc.stdin.flush()
-        line = proc.stdout.readline()
+        holder: list[str] = []
+
+        def _read() -> None:
+            holder.append(proc.stdout.readline())
+
+        reader = threading.Thread(target=_read, daemon=True)
+        reader.start()
+        reader.join(timeout=timeout)
+        assert not reader.is_alive(), f"MCP RPC {method!r} timed out after {timeout}s"
+        line = holder[0] if holder else ""
         assert line, (
             f"MCP server exited early (rc={proc.poll()}): "
             f"{proc.stderr.read() if proc.stderr else ''}"
@@ -169,6 +179,7 @@ def test_mcp_real_stdio_subprocess_validate_start_lock_and_status(tmp_path: Path
             proc.wait(timeout=5)
         except subprocess.TimeoutExpired:
             proc.kill()
+            proc.wait(timeout=5)
 
 
 def test_bundles_list_and_verify_custom_bundle_cli(tmp_path: Path) -> None:
