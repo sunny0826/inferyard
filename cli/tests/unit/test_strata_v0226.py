@@ -130,11 +130,12 @@ def test_versioned_strata_installation_is_detected_without_venv(
     }
     found: list[dict] = []
     assert probe_polystrata_root(root, set(), found, preferred_python=python)
+    assert found[0]["family"] == "strata"
     assert found[0]["working_directory"] == str(root)
     assert found[0]["data_dir"] == str(root / "Strata-data")
     assert found[0]["version"] == "0.1.74"
 
-    declaration = build_installation("polystrata", python)
+    declaration = build_installation("strata", python)
     assert declaration["working_directory"] == str(root)
     assert str(engine) in declaration["runtime_roots"] or str(engine.parent) in declaration[
         "runtime_roots"
@@ -149,7 +150,7 @@ def test_qwen4_metal_config_create_preserves_loop_and_sidecars(
     python, _, terminal = _layout(root)
     _executable(terminal / "engine" / "strata", b"legacy-strata")
     installation = tmp_path / "installation.json"
-    installation.write_bytes(json_bytes(build_installation("polystrata", python)))
+    installation.write_bytes(json_bytes(build_installation("strata", python)))
     model_dir = root / "Strata-data" / "models" / "qwen4-35b-a3b"
     experts = model_dir / "Qwen4-35B-A3B-Compact.strata"
     experts.parent.mkdir(parents=True, exist_ok=True)
@@ -234,6 +235,7 @@ def test_qwen4_metal_config_create_preserves_loop_and_sidecars(
     )
     candidate = load_config(result["candidate"]).config.to_dict()
     derived = json.loads(Path(result["polystrata_config"]).read_text(encoding="utf-8"))
+    assert candidate["engine"]["family"] == "strata"
     assert candidate["model"]["kind"] == "gguf"
     assert candidate["engine"]["served_model"] == "qwen4-35b-a3b-compact"
     assert candidate["engine"]["environment"]["STRATA_COMPONENTS_DIR"] == str(
@@ -258,7 +260,6 @@ def test_qwen4_metal_config_create_preserves_loop_and_sidecars(
     with pytest.raises(PreflightError, match="polystrata_config_model_missing"):
         assets(candidate)
 
-
 def test_qwen4_standalone_strata_config_uses_native_context_flag(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -266,7 +267,7 @@ def test_qwen4_standalone_strata_config_uses_native_context_flag(
     root = tmp_path / "strata"
     python, engine, terminal = _layout(root, "0.1.74-linux-x64-cuda")
     installation = tmp_path / "installation.json"
-    installation.write_bytes(json_bytes(build_installation("polystrata", python)))
+    installation.write_bytes(json_bytes(build_installation("strata", python)))
     model_dir = root / "Strata-data" / "models" / "qwen4-35b-a3b"
     model_dir.mkdir(parents=True)
     experts = model_dir / "Qwen4-35B-A3B-Balanced.strata"
@@ -316,7 +317,7 @@ def test_qwen4_reasoning_uses_native_effort_without_loop_overrides() -> None:
         body = LocalEngineAdapter.request_body(
             {
                 "engine": {
-                    "family": "polystrata",
+                    "family": "strata",
                     "served_model": "qwen4-35b-a3b-compact",
                 },
                 "generation": {

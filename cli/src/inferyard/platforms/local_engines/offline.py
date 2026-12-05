@@ -10,6 +10,7 @@ from inferyard.contracts.local_environment import (
     validate_installation_environment,
 )
 from inferyard.contracts.validation import validate_value, json_bytes
+from inferyard.contracts.engine_profiles import STRATA_SERVER_FAMILIES
 from inferyard.errors import ContractError, PreflightError
 from inferyard.platforms.local_engines.binding_schema import validate as validate_binding
 from inferyard.platforms.local_engines.runtime_schema import RUNTIME
@@ -83,7 +84,7 @@ def validate_frozen_identity(config, local_identity, *, files):
         _require(hashlib.sha256(content).hexdigest() == expected)
         _require(inventory.get(path) == (expected, len(content)))
     _require(inventory.get(model["template_path"], (None,))[0] == model["template_sha256"])
-    if engine["family"] == "polystrata":
+    if engine["family"] in STRATA_SERVER_FAMILIES:
         _require(
             inventory.get(engine["polystrata_config_path"], (None,))[0]
             == engine["polystrata_config_sha256"]

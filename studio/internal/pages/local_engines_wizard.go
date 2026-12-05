@@ -96,7 +96,7 @@ func (s *viewState) localEngineWizardView(c *ui.Context) {
 		collapseReveal(c, "wizard-lmstudio-models-root", w.family == "lmstudio", t.Density.Tight, func() {
 			validatedPathField(c, s, tr(c, "engine.wizard.lmstudio_models_root"), "", s.browseError(browseModelsRootDir.key, pathError(w.modelsRoot)), &w.modelsRoot, browseModelsRootDir, submitWizard)
 		})
-		collapseReveal(c, "wizard-polystrata-data-dir", w.family == "polystrata", t.Density.Tight, func() {
+		collapseReveal(c, "wizard-polystrata-data-dir", inferyard.IsStrataServerFamily(w.family), t.Density.Tight, func() {
 			monoFieldWithSubmit(c, tr(c, "engine.wizard.polystrata_data_dir"), tr(c, "engine.wizard.polystrata_data_dir_desc"), "", pathError(w.dataDir), &w.dataDir, submitWizard)
 		})
 		monoFieldWithSubmit(c, tr(c, "engine.wizard.working_dir"), tr(c, "engine.wizard.working_dir_desc"), "", pathError(w.workingDir), &w.workingDir, submitWizard)
@@ -135,7 +135,7 @@ func wizardCanSubmit(w *localEngineWizardState) bool {
 	if strings.TrimSpace(w.workingDir) != "" && pathError(strings.TrimSpace(w.workingDir)) != "" {
 		return false
 	}
-	if w.family == "polystrata" && strings.TrimSpace(w.dataDir) != "" && pathError(strings.TrimSpace(w.dataDir)) != "" {
+	if inferyard.IsStrataServerFamily(w.family) && strings.TrimSpace(w.dataDir) != "" && pathError(strings.TrimSpace(w.dataDir)) != "" {
 		return false
 	}
 	if w.family == "lmstudio" {
@@ -242,7 +242,7 @@ func (s *viewState) initAndRegisterWizardEngine(w *localEngineWizardState) {
 	if w.family == "lmstudio" {
 		req.ModelsRoot = strings.TrimSpace(w.modelsRoot)
 	}
-	if w.family == "polystrata" {
+	if inferyard.IsStrataServerFamily(w.family) {
 		req.DataDir = strings.TrimSpace(w.dataDir)
 	}
 	if w.family == w.candidateFamily && strings.TrimSpace(w.executable) == w.candidateExec {

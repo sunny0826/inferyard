@@ -6,7 +6,7 @@ from importlib.resources import files
 
 from inferyard.adapters.engine_fit import FitTransportError, _idle_metrics, parse_json_body
 from inferyard.adapters.engine_fit_common import common_service, observer_idle, observer_service
-from inferyard.contracts.engine_profiles import LOCAL_FAMILIES
+from inferyard.contracts.engine_profiles import LOCAL_FAMILIES, STRATA_SERVER_FAMILIES
 
 FAMILIES = LOCAL_FAMILIES
 VERSION_PATHS = {
@@ -14,6 +14,7 @@ VERSION_PATHS = {
     "mlx-lm": "/version",
     "vllm": "/version",
     "polystrata": "/v1/status",
+    "strata": "/v1/status",
 }
 _STRATA_LOADED_METRIC = re.compile(
     r"^strata:model_loaded(?:\{[^}]*\})?\s+(\S+)(?:\s+\S+)?$"
@@ -34,7 +35,7 @@ def models(raw, served_model, *, family=None):
     listing = parse_json_body(raw).get("data")
     if not isinstance(listing, list) or not listing or any(not isinstance(item, dict) for item in listing):
         raise FitTransportError("served_model_unverified")
-    if family == "polystrata":
+    if family in STRATA_SERVER_FAMILIES:
         primary = [item for item in listing if "alias_of" not in item]
         aliases = [item for item in listing if "alias_of" in item]
         if (
@@ -128,7 +129,7 @@ def sanitize_polystrata_status(raw_body: str) -> dict:
 
 def service(family, payload, config, *, sources=None, health=None):
     served = config["engine"]["served_model"]
-    if family == "polystrata":
+    if family in STRATA_SERVER_FAMILIES:
         return _polystrata_service(payload, config, health)
     if family == "lmstudio":
         return observer_service(payload, served, FitTransportError)
@@ -174,7 +175,7 @@ def queue(family, served_model, raw_metrics, observation=None):
         if raw_metrics is not None:
             raise FitTransportError("lmstudio_idle_unverified")
         return observer_idle(observation, served_model, FitTransportError)
-    if family == "polystrata":
+    if family in STRATA_SERVER_FAMILIES:
         if raw_metrics is not None:
             if not isinstance(raw_metrics, str):
                 raise FitTransportError("missing_idle_metrics")

@@ -5,6 +5,7 @@ import os
 import time
 from pathlib import Path
 
+from inferyard.contracts.engine_profiles import STRATA_SERVER_FAMILIES
 from inferyard.errors import PreflightError
 from inferyard.platforms import engine_fit_macos as native
 from inferyard.platforms.identity import cached_hash_file
@@ -24,7 +25,7 @@ _POLYSTRATA_TRANSIENT_PREFLIGHT = frozenset(
 
 
 def _is_polystrata_macos_telemetry_probe(family, parent, root_pid, arguments, executable):
-    if family != "polystrata" or parent != root_pid:
+    if family not in STRATA_SERVER_FAMILIES or parent != root_pid:
         return False
     if executable != _POLYSTRATA_MACOS_TELEMETRY_EXE:
         return False
@@ -76,7 +77,7 @@ def _observe_workers_once(
             }
         )
     current_children = native._children(root)
-    if family == "polystrata":
+    if family in STRATA_SERVER_FAMILIES:
         extra_children = current_children - first
         for extra in extra_children:
             proc = psutil.Process(extra)
@@ -120,7 +121,7 @@ def observe_workers(
     family=None,
     **_unused_kwargs,
 ):
-    attempts = _POLYSTRATA_WORKER_RETRY_ATTEMPTS if family == "polystrata" else 1
+    attempts = _POLYSTRATA_WORKER_RETRY_ATTEMPTS if family in STRATA_SERVER_FAMILIES else 1
     transient_psutil = (
         psutil.NoSuchProcess,
         getattr(psutil, "ZombieProcess", psutil.NoSuchProcess),

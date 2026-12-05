@@ -1,6 +1,7 @@
 package core
 
 import (
+	"inferyard/studio/internal/inferyard"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -63,11 +64,11 @@ func (s *Service) adoptStandaloneServiceLocked(workspace, path string, owner eng
 		owner:       owner,
 		pidSnapshot: buildOwnerPIDSnapshot(owner.PID, owner),
 		family:      owner.Family,
-		wasHealthy: healthy,
-		adopted:    true,
-		stop:       make(chan struct{}),
-		detach:     make(chan struct{}),
-		done:       make(chan struct{}),
+		wasHealthy:  healthy,
+		adopted:     true,
+		stop:        make(chan struct{}),
+		detach:      make(chan struct{}),
+		done:        make(chan struct{}),
 		state: EngineState{
 			ServiceID:         serviceID,
 			State:             initialState,
@@ -187,7 +188,7 @@ func (s *Service) monitorAdoptedEngine(e *engineEntry) {
 }
 
 func (s *Service) terminateAdoptedEngine(e *engineEntry) *ApiError {
-	if e.family == "polystrata" && e.wasHealthy && e.state.Endpoint != "" {
+	if inferyard.IsStrataServerFamily(e.family) && e.wasHealthy && e.state.Endpoint != "" {
 		_ = unloadPolystrata(e.state.Endpoint)
 	}
 	if e.owner.Local {

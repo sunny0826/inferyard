@@ -74,7 +74,7 @@ def test_linux_and_windows_official_layouts_and_backend_selection(
     python, engine = _root(windows, "0.1.74-windows-x86_64-cuda", windows=True)
     monkeypatch.setattr("platform.system", lambda: "Windows")
     monkeypatch.setattr("platform.machine", lambda: "AMD64")
-    declaration = build_installation("polystrata", python)
+    declaration = build_installation("strata", python)
     assert declaration["working_directory"] == str(windows)
     assert find_polystrata_engine_binaries(windows, platform_system="Windows") == {
         "strata": engine,

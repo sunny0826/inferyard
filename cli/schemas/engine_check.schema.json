@@ -265,6 +265,7 @@
                             "vllm",
                             "lmstudio",
                             "polystrata",
+                            "strata",
                             "ninfer"
                           ]
                         },
@@ -332,6 +333,7 @@
                               "vllm",
                               "lmstudio",
                               "polystrata",
+                              "strata",
                               "ninfer"
                             ]
                           },
@@ -634,6 +636,7 @@
                           "vllm",
                           "lmstudio",
                           "polystrata",
+                          "strata",
                           "ninfer"
                         ]
                       },
@@ -701,6 +704,7 @@
                             "vllm",
                             "lmstudio",
                             "polystrata",
+                            "strata",
                             "ninfer"
                           ]
                         },

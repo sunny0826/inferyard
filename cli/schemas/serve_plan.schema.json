@@ -50,6 +50,7 @@
         "mlx-lm",
         "vllm",
         "polystrata",
+        "strata",
         "ninfer"
       ]
     },

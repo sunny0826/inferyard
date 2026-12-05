@@ -123,6 +123,8 @@ func (m *engineUpdateManager) fetchUpstreamRelease(ctx context.Context, client *
 			dist = "PrismML"
 		}
 		return m.fetchGitHubRelease(ctx, client, target.key, target.family, dist, repo, false, target.platform, target.pyMinor)
+	case "strata":
+		return m.fetchGitHubRelease(ctx, client, target.key, target.family, "Niko1221", "Niko1221/Strata", true, target.platform, target.pyMinor)
 	case "polystrata":
 		rel, err := m.fetchGitHubRelease(ctx, client, target.key, target.family, "simplexai-labs", "simplexai-labs/PolyStrata", true, target.platform, target.pyMinor)
 		if err != nil {
@@ -376,9 +378,15 @@ func matchLlamaReleaseAsset(assets []remoteReleaseAsset, platform string, wantCU
 	case "linux/amd64":
 		if wantCUDA {
 			return pick(
-				func(n string) bool { return (strings.Contains(n, "ubuntu-x64") || strings.Contains(n, "linux-x64")) && strings.Contains(n, "cuda-12.4") },
-				func(n string) bool { return (strings.Contains(n, "ubuntu-x64") || strings.Contains(n, "linux-x64")) && strings.Contains(n, "cuda-12") },
-				func(n string) bool { return (strings.Contains(n, "ubuntu-x64") || strings.Contains(n, "linux-x64")) && strings.Contains(n, "cuda") },
+				func(n string) bool {
+					return (strings.Contains(n, "ubuntu-x64") || strings.Contains(n, "linux-x64")) && strings.Contains(n, "cuda-12.4")
+				},
+				func(n string) bool {
+					return (strings.Contains(n, "ubuntu-x64") || strings.Contains(n, "linux-x64")) && strings.Contains(n, "cuda-12")
+				},
+				func(n string) bool {
+					return (strings.Contains(n, "ubuntu-x64") || strings.Contains(n, "linux-x64")) && strings.Contains(n, "cuda")
+				},
 			)
 		}
 		return pick(

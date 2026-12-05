@@ -10,7 +10,11 @@ import tempfile
 from pathlib import Path
 
 from inferyard import SCHEMA_VERSION
-from inferyard.contracts.engine_profiles import DIRECTORY_FAMILIES, LOCAL_FAMILIES
+from inferyard.contracts.engine_profiles import (
+    DIRECTORY_FAMILIES,
+    LOCAL_FAMILIES,
+    STRATA_SERVER_FAMILIES,
+)
 from inferyard.errors import PreflightError
 from inferyard.platforms.local_engines.detect_polystrata import (
     collect_polystrata_targets,
@@ -452,7 +456,7 @@ def build_installation(
     if not exe_path.is_file():
         raise PreflightError("local_engine_executable_invalid")
 
-    if family in DIRECTORY_FAMILIES or family == "polystrata":
+    if family in DIRECTORY_FAMILIES or family in STRATA_SERVER_FAMILIES:
         parent_resolved = _safe_resolve(exe_path.parent)
         if parent_resolved is None:
             raise PreflightError("local_engine_locator_missing")
@@ -461,7 +465,7 @@ def build_installation(
         declared_executable = os.path.normpath(str(exe_path))
 
     if working_directory is None:
-        inferred = infer_polystrata_root(exe_path) if family == "polystrata" else None
+        inferred = infer_polystrata_root(exe_path) if family in STRATA_SERVER_FAMILIES else None
         cwd_resolved = inferred if inferred is not None else _safe_resolve(exe_path.parent)
         if cwd_resolved is None or not cwd_resolved.is_dir():
             raise PreflightError("local_engine_cwd_invalid")
@@ -470,7 +474,7 @@ def build_installation(
         cwd_path = _require_existing_path(working_directory, "local_engine_locator_missing")
         if not cwd_path.is_dir():
             raise PreflightError("local_engine_cwd_invalid")
-        if family == "polystrata":
+        if family in STRATA_SERVER_FAMILIES:
             cwd_path = _safe_resolve(normalize_polystrata_root(cwd_path)) or cwd_path
         declared_cwd = os.path.normpath(str(cwd_path))
 
@@ -486,7 +490,7 @@ def build_installation(
             if root_resolved is None or not root_resolved.is_dir():
                 raise PreflightError("local_engine_runtime_root_invalid")
             declared_roots = [str(root_resolved)]
-        elif family == "polystrata":
+        elif family in STRATA_SERVER_FAMILIES:
             declared_roots = polystrata_runtime_roots(Path(declared_cwd), exe_path)
         else:
             resolved_exe = _safe_resolve(exe_path)
@@ -498,7 +502,7 @@ def build_installation(
 
     if (family == "lmstudio") != (models_root is not None):
         raise PreflightError("local_engine_models_root_required_for_lmstudio_only")
-    if data_dir is not None and family != "polystrata":
+    if data_dir is not None and family not in STRATA_SERVER_FAMILIES:
         raise PreflightError("local_engine_data_dir_polystrata_only")
 
     environment: dict[str, str] = {}

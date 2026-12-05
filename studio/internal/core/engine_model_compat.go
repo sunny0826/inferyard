@@ -1,6 +1,7 @@
 package core
 
 import (
+	"inferyard/studio/internal/inferyard"
 	"regexp"
 	"slices"
 	"strconv"
@@ -122,6 +123,9 @@ func CompatibleStandaloneEngine(model ModelAsset, eng EngineAsset) bool {
 		return model.Format == "gguf" && (eng.Family == "" || eng.Family == "llama-cpp") && !IsNonPrismLlamaEngine(eng)
 	}
 	if IsQwen4GGUF(model) {
+		if eng.Family == inferyard.StrataFamily {
+			return model.Format == "gguf" || model.Format == "strata"
+		}
 		return model.Format == "gguf" && SupportsQwen4LlamaEngine(eng)
 	}
 	switch eng.Family {
@@ -129,6 +133,14 @@ func CompatibleStandaloneEngine(model ModelAsset, eng EngineAsset) bool {
 		return false
 	case "", "llama-cpp":
 		return model.Format == "gguf"
+	case "strata":
+		if model.Format == "strata" {
+			return true
+		}
+		if model.Format != "gguf" {
+			return false
+		}
+		return model.Architecture == "" || model.Architecture == "qwen4exp" || slices.Contains(polystrataSupportedGGUFArchs, model.Architecture)
 	case "polystrata":
 		if model.Format == "strata_pack" {
 			return true

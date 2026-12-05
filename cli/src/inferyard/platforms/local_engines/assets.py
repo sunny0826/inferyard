@@ -4,6 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 
+from inferyard.contracts.engine_profiles import STRATA_SERVER_FAMILIES
 from inferyard.errors import PreflightError
 from inferyard.contracts.validation import json_bytes, strict_json_loads
 from inferyard.platforms.identity import FileIdentity, cached_hash_file
@@ -130,7 +131,7 @@ def _inspect(
     if engine.get("environment", declaration["environment"]) != declaration["environment"]:
         raise PreflightError("local_engine_environment_mismatch")
     extra_files: list[FileIdentity] = []
-    if engine["family"] == "polystrata":
+    if engine["family"] in STRATA_SERVER_FAMILIES:
         extra_files.append(_verify_polystrata_config(config, declaration))
     _verify_model_path(model)
     template_file = cached_hash_file(Path(model["template_path"]), model["template_sha256"])

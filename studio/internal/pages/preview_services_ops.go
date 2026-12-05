@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 )
 
@@ -114,7 +115,7 @@ func (p *previewSession) startPreviewStandalone(op previewStandaloneStart) {
 		adapter = "local_openai_v1"
 	}
 	executable := "llama-server"
-	if family == "polystrata" || family == "vllm" {
+	if inferyard.IsStrataServerFamily(family) || family == "vllm" {
 		executable = "python"
 	}
 	serviceID := core.ServiceIDFor(op.model, op.engine)

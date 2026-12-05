@@ -10,7 +10,7 @@ func TestCandidateDescriptionAcceptsLocalStrataHighBudget(t *testing.T) {
 	details := map[string]any{
 		"schema_version": 3,
 		"definition":     "local-engine-description.v2",
-		"family":         "polystrata",
+		"family":         "strata",
 		"launch": map[string]any{
 			"kind": "direct_process", "argv": []string{"/strata/python", "/strata/server.py"},
 			"working_directory": "/strata", "environment": map[string]string{}, "ownership": "operator",

@@ -390,7 +390,7 @@ func (e registryEntry) publicEngine() EngineAsset {
 	if eng.Family == "llama-cpp" || (eng.Family == "" && strings.Contains(strings.ToLower(eng.Name), "llama")) {
 		eng.Distribution = detectLlamaDistribution(e, eng.Version, "")
 	}
-	if eng.Backend == "" && eng.Family == "polystrata" {
+	if eng.Backend == "" && inferyard.IsStrataServerFamily(eng.Family) {
 		if instDir := filepath.Dir(e.installation); e.installation != "" && instDir != "" {
 			eng.Backend = NormalizeComputeBackend(readPolystrataBackend(instDir))
 		}

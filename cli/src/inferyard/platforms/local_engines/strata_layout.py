@@ -6,6 +6,8 @@ import os
 import re
 from pathlib import Path
 
+from inferyard.contracts.engine_profiles import STRATA_SERVER_FAMILIES
+
 _VERSION = re.compile(r"^(\d+(?:\.\d+)*)")
 _PLATFORM_MARKERS = {
     "Darwin": ("-macos-arm64-",),
@@ -81,7 +83,7 @@ def q4_lite_engine_dir(
 
 
 def with_strata_components_environment(installation: dict) -> dict:
-    if installation.get("family") != "polystrata":
+    if installation.get("family") not in STRATA_SERVER_FAMILIES:
         return installation
     root = Path(installation["working_directory"])
     environment = installation.get("environment") or {}

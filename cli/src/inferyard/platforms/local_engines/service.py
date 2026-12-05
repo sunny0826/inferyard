@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from types import ModuleType
 
+from inferyard.contracts.engine_profiles import STRATA_SERVER_FAMILIES
 from inferyard.errors import PreflightError
 from inferyard.platforms import engine_fit_macos as native
 from inferyard.platforms.identity import (
@@ -167,7 +168,7 @@ def _direct(
 
 
 def _require_family_platform(family: str) -> None:
-    if family in ("polystrata", "llama-cpp"):
+    if family in (*STRATA_SERVER_FAMILIES, "llama-cpp"):
         check_family_platform(family)
     else:
         darwin()
@@ -309,7 +310,7 @@ def _bind(
     worker_environment = declaration.get("worker_environment", engine["environment"])
     psutil = native.psutil_module()
     use_darwin_probe = platform.system() == "Darwin" or engine["family"] not in (
-        "polystrata",
+        *STRATA_SERVER_FAMILIES,
         "llama-cpp",
     )
     try:

@@ -8,6 +8,7 @@ from inferyard.bundles.registry import effective_execution_hints
 from inferyard.config.bundle import require_review
 from inferyard.config.community_assets import model_template
 from inferyard.contracts.validation import json_bytes
+from inferyard.contracts.engine_profiles import STRATA_SERVER_FAMILIES
 from inferyard.errors import PreflightError
 from inferyard.platforms.gguf_metadata import read_metadata
 from inferyard.platforms.local_engines.detect import build_installation
@@ -116,7 +117,7 @@ def raise_context_for_target(base_ctx: int, target_tokens: int | None, model_pat
 def reasoning_modes(
     family: str, raw_mode: str | None, model_input: Path
 ) -> tuple[str | None, str | None]:
-    if family != "polystrata":
+    if family not in STRATA_SERVER_FAMILIES:
         return raw_mode, raw_mode
     inherited = None
     if raw_mode is None:

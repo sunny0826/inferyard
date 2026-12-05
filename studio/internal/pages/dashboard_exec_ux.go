@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 )
 
@@ -155,7 +156,7 @@ func launchSummaryLine(w *viewState) string {
 				"thinking", reasoningModeSummaryLabel(w.effectiveReasoningMode()),
 			)
 		}
-		if e.Family == "polystrata" {
+		if inferyard.IsStrataServerFamily(e.Family) {
 			return l10n.TRf(
 				"dashboard.exec.summary_polystrata_thinking",
 				"backend", polystrataBackendLabel(w),

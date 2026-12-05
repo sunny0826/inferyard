@@ -15,6 +15,7 @@ from inferyard.adapters.local_engines.protocol import (
     sanitize_polystrata_status,
     service,
 )
+from inferyard.contracts.engine_profiles import STRATA_SERVER_FAMILIES
 from inferyard.contracts.engine_timing import SERVER_DEFINITION, STRATA_DEFINITION
 from inferyard.contracts.engine_tuning import prompt_cache_disabled
 from inferyard.errors import PreflightError
@@ -60,7 +61,7 @@ class LocalEngineAdapter(LabAdapter):
             **({"stream_options": {"include_usage": True}} if stream else {}),
             **({"cache_prompt": False} if prompt_cache_disabled(config) else {}),
         }
-        if config["engine"]["family"] == "polystrata":
+        if config["engine"]["family"] in STRATA_SERVER_FAMILIES:
             model = config.get("model", {})
             identity = " ".join(
                 (
@@ -157,6 +158,7 @@ class LocalEngineAdapter(LabAdapter):
         self.timing_definition = {
             "llama-cpp": SERVER_DEFINITION,
             "polystrata": STRATA_DEFINITION,
+            "strata": STRATA_DEFINITION,
         }.get(family)
         deadline = time.monotonic() + config["execution"]["idle_wait_seconds"]
         matrix = {}
@@ -184,7 +186,7 @@ class LocalEngineAdapter(LabAdapter):
                     "status_code": None,
                     "body": json.dumps(normalized, sort_keys=True),
                 }
-            elif family == "polystrata":
+            elif family in STRATA_SERVER_FAMILIES:
                 ver_path = VERSION_PATHS[family]
                 r_models, r_health, r_ver, prom = await asyncio.gather(
                     self.inspect_endpoint("/v1/models", deadline=deadline),
@@ -287,7 +289,7 @@ class LocalEngineAdapter(LabAdapter):
                     "lms:ps"
                     if family == "lmstudio"
                     else "/metrics/prometheus"
-                    if family == "polystrata"
+                    if family in STRATA_SERVER_FAMILIES
                     else "/metrics"
                 ),
                 "raw_metrics": None,
@@ -299,7 +301,7 @@ class LocalEngineAdapter(LabAdapter):
                 if family == "lmstudio":
                     async with asyncio.timeout_at(deadline):
                         observed = await self._observer.idle()
-                elif family == "polystrata":
+                elif family in STRATA_SERVER_FAMILIES:
                     prom = await self.inspect_endpoint("/metrics/prometheus", deadline=deadline)
                     signals["/metrics/prometheus"] = prom
                     if prom["available"] is True:

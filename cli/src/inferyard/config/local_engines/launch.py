@@ -4,6 +4,7 @@ import platform
 from importlib.resources import files
 from pathlib import Path
 
+from inferyard.contracts.engine_profiles import STRATA_SERVER_FAMILIES
 from inferyard.platforms.local_engines.detect_polystrata import resolve_polystrata_server_script
 from inferyard.platforms.local_engines.startup import normalize_legacy_startup_args
 from inferyard.provisioning.preparation_io import PreparationError
@@ -70,7 +71,7 @@ def startup(
     family = installation["family"]
     network = ["--host", "127.0.0.1", "--port", str(port)]
     cwd = installation["working_directory"]
-    if family == "polystrata":
+    if family in STRATA_SERVER_FAMILIES:
         if polystrata_config is None:
             raise PreparationError("polystrata_config_required")
         server_py = resolve_polystrata_server_script(Path(cwd)) or (

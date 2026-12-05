@@ -96,7 +96,7 @@ func installationEntries(paths []string) []registryEntry {
 			WorkingDirectory string `json:"working_directory"`
 		}
 		if rawBytes, err := installationBytes(path); err == nil && json.Unmarshal(rawBytes, &display) == nil &&
-			slices.Contains([]string{"llama-cpp", "mlx-lm", "vllm", "lmstudio", "polystrata", "ninfer"}, display.Family) {
+			slices.Contains([]string{"llama-cpp", "mlx-lm", "vllm", "lmstudio", "polystrata", "strata", "ninfer"}, display.Family) {
 			family = display.Family
 			if family == "polystrata" {
 				displayName = polystrataInstallationDisplayName(path, display.WorkingDirectory)
@@ -132,6 +132,8 @@ func installationFamilyDisplayName(family string) string {
 		return "LM Studio"
 	case "polystrata":
 		return "PolyStrata"
+	case "strata":
+		return "Strata"
 	case "ninfer":
 		return "NInfer"
 	default:

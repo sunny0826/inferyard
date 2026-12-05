@@ -266,7 +266,7 @@ func (s *Service) PrepareLocalCandidates(ctx context.Context, req LocalCandidate
 			family = description.Family
 		}
 		modelMatches := description.Assets.Model.Path == model ||
-			(description.Family == "polystrata" && strings.HasSuffix(strings.ToLower(model), ".json") && filepath.IsAbs(description.Assets.Model.Path))
+			(inferyard.IsStrataServerFamily(description.Family) && strings.HasSuffix(strings.ToLower(model), ".json") && filepath.IsAbs(description.Assets.Model.Path))
 		if description.Family != family || !modelMatches || description.Assets.Installation == nil {
 			return nil, Err("candidate_mismatch")
 		}

@@ -150,7 +150,7 @@ func DetectEngineBackend(family, enginePath, name, distribution, variant, platfo
 		if checkLocalFS && enginePath != "" && platform != "" {
 			return "cpu"
 		}
-	case "polystrata":
+	case "polystrata", "strata":
 		if platform == "darwin/arm64" {
 			return "metal"
 		}

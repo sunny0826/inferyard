@@ -27,7 +27,7 @@
 - **原生桌面工作台。** [InferYard Studio](studio/README.md) 基于 Go 与 MyGo 构建原生桌面界面，涵盖以下能力：
   - **多语言界面（i18n）：** 内置英文与简体中文（在「设置 → 语言」中切换「跟随系统」/「English」/「简体中文」，无需重启即时生效；支持 `MYGO_LOCALE` 环境变量覆盖及 macOS 应用包本地化）。
   - **桌面交互与自更新：** 浅色 / 深色 / 跟随系统主题实时可视化预览、5 套可选强调色主题（默认工程钴蓝）与 5 档界面字号调节（更小 / 小 / 默认 / 大 / 更大）、带悬停提示与无障碍标签的图标化操作按钮、支持实时展示后台状态的系统托盘（自适应单色 `IY` 图标与透明镂空状态圆点、悬停提示、覆盖服务 / 测评队列 / 下载任务 / 本地映射端口的分层快捷菜单，以及开启设置后关闭窗口自动最小化到托盘）、可配置的默认模型下载源（默认 ModelScope，支持切换 Hugging Face）、独立作用域的 HTTP(S) 下载代理，以及自动检查 GitHub Releases 更新与一键 SHA-256 校验自更新。
-  - **硬件感知下载与资产管理：** 基于真机实测数据的硬件分档首装推荐（按 Apple Silicon、NVIDIA CUDA、AMD ROCm 与 CPU / CPU+GPU 混合运行档位匹配 `mlx-lm`、`vllm-metal`、`llama.cpp`、`NInfer` 与 `PolyStrata`，直接展示实测 `zh-core` 得分、解码速度 / 输出吞吐与推荐启动参数）、带引擎简介与一键安装的可扩展多引擎目录（`PolyStrata` 预编译独立引擎、`llama.cpp`、`mlx-lm` / `vLLM` 受管 Python 虚拟环境、`NInfer` CUDA 构建、`LM Studio`）、全面管理所有由本项目下载和安装的引擎与模型（区分受管与已关联、支持安全卸载与取消关联）、Hugging Face 与 ModelScope 镜像、自定义 URL 解析（`model resolve`）、多分片 GGUF、`.ninfer` 容器、`PolyStrata 模型包` 与目录模型流式进度下载与断点续传，以及多根目录模型管理与安全磁盘清理。
+  - **硬件感知下载与资产管理：** 基于真机实测数据的硬件分档首装推荐（按 Apple Silicon、NVIDIA CUDA、AMD ROCm 与 CPU / CPU+GPU 混合运行档位匹配 `mlx-lm`、`vllm-metal`、`llama.cpp`、`NInfer` 与 `PolyStrata`，直接展示实测 `zh-core` 得分、解码速度 / 输出吞吐与推荐启动参数）、带引擎简介与一键安装的可扩展多引擎目录（`PolyStrata` 预编译独立引擎、`Strata` 官方安装包与更新源、`llama.cpp`、`mlx-lm` / `vLLM` 受管 Python 虚拟环境、`NInfer` CUDA 构建、`LM Studio`）、全面管理所有由本项目下载和安装的引擎与模型（区分受管与已关联、支持安全卸载与取消关联）、Hugging Face 与 ModelScope 镜像、自定义 URL 解析（`model resolve`）、多分片 GGUF、`.ninfer` 容器、`PolyStrata 模型包` 与目录模型流式进度下载与断点续传，以及多根目录模型管理与安全磁盘清理。
   - **测评编排与实时监控：** 自动检测 CLI 版本并在更新后默认一并自动升级 CLI（要求 `uv >= 0.13.6`，仅在升级失败时展示报错提示条）、常规测评题集、「长上下文速度」（`zh-context-speed`：64K / 128K / 256K）与「最佳配置」测评（本机或已配对的远端机器）：「选组合」先以默认参数跑候选引擎 × 模型，再将表现靠前的前 K 组进入调参轮，并按「速度下限 + 质量优先」推荐（整批都有解码速度时按解码速度，否则按输出吞吐）一套引擎 + 模型 + 参数；「调参数」对单个 `llama.cpp` / `vLLM` 组合跑参数网格（按目标机器在开跑前剔除格式不兼容、无效组合与内存超限，串行执行与中断继续，远端机器掉线时暂停、恢复后可继续，机器 GPU、内存或引擎版本变化后结果标「硬件已变化，结果可能过期」，运行历史与报告页「优选批次」徽章及「查看最佳配置批次」直达按钮与一键存为预设）、引擎状态卡片与 Web UI 直达链接、实时「资源曲线」、应用内通知收件箱与系统通知，以及支持检索筛选与「最佳配置」批次总览的报告浏览。
   - **多机远端管理、统一工作流与本地端口映射：** 通过同局域网免 IP 配对命令（`inferyard join <配对码>`，内置 Ed25519 mTLS 1.3 Hub、自动发现、显式配对确认与三平台用户态自启）或首次安装 / 跨网段单行命令接入多台 Windows / Linux / macOS 机器；通过侧边栏机器切换浮层与统一「机器配置」抽屉完成本机与远端统一重命名、单机/全量在线延迟探测、离线缓存快照查看与安全移除（可选清理缓存报告），远端机器 CLI 落后于 Studio 时可一键「升级」；远端机器与本机共享一致的四页交互体验：「模型库」三栏（远端直连下载与实时进度/取消、显存适配徽标、远端模型目录管理、按机器设置下载目录（Windows 机器可将引擎与模型放到非 C 盘）、平台过滤引擎安装以及远端引擎更新检测与一键升级）、「服务」（统一的「启动模型服务」参数抽屉、先引擎后模型的兼容筛选与多套命名启动预设、HTTP 就绪探测与实时服务进程内存+显存采样，以及按需映射为本机 `127.0.0.1:1800x/v1` OpenAI 服务地址）、「测评」（统一的「新建测评」向导覆盖常规测评题集与「长上下文速度」，在远端机器本机直接执行避免网络往返干扰计时，实时回传进度与「资源曲线」、支持协作式取消与测速结果离线缓存）以及「报告」（远端测评完成后自动生成并同步 v3 `studio.json` 报告至本地缓存，支持跨机同屏并排对比与一键导出跟随当前主题配色的 4 套 2× Retina 高清测评图 PNG）。
 - **可独立调用的 CLI 子项目。** [CLI 子项目](cli/README.zh-CN.md)（`inferyard`）负责环境检查、主机测评锁、冻结执行、证据封存、离线核验与报告生成，既在 Studio 底层自动运转，也支持终端与脚本直接调用。
@@ -58,9 +58,9 @@
 
 | 平台 | Studio 界面后端 | 测评与采集范围 |
 | --- | --- | --- |
-| macOS（Apple Silicon，12+） | Metal | 单次与批量运行、PolyStrata（Metal）与 `llama.cpp` / `mlx-lm` / `vllm-metal`、CPU/进程内存/换页及 AppleSMC 温度采集 |
-| Windows x64（10/11） | Direct3D 11（支持 WARP 回退） | PolyStrata（CUDA/HIP）、`llama.cpp` 与 `NInfer` 串行文本运行、原生进程身份与内存采集 |
-| Linux x64 | GTK 3 与 OpenGL（支持 CPU 渲染回退） | 单次与批量运行、PolyStrata（CUDA/HIP）与 `llama.cpp` / `vLLM`、CPU/内存采集 |
+| macOS（Apple Silicon，12+） | Metal | 单次与批量运行、PolyStrata / Strata（Metal）与 `llama.cpp` / `mlx-lm` / `vllm-metal`、CPU/进程内存/换页及 AppleSMC 温度采集 |
+| Windows x64（10/11） | Direct3D 11（支持 WARP 回退） | PolyStrata / Strata（CUDA/HIP）、`llama.cpp` 与 `NInfer` 串行文本运行、原生进程身份与内存采集 |
+| Linux x64 | GTK 3 与 OpenGL（支持 CPU 渲染回退） | 单次与批量运行、PolyStrata / Strata（CUDA/HIP）与 `llama.cpp` / `vLLM`、CPU/内存采集 |
 
 表中列出实现范围。自动化原生桌面 UI 验收目前运行在 macOS（Apple Silicon）上，Windows 与 Linux 的原生窗口交互暂未纳入自动化 UI 测试覆盖。各平台准备方式见[安装指南](cli/docs/installation.md)。
 
@@ -89,6 +89,7 @@
 感谢以下项目：
 
 - [PolyStrata](https://github.com/simplexai-labs/PolyStrata)
+- [Strata](https://github.com/Niko1221/Strata)
 - [llama.cpp](https://github.com/ggml-org/llama.cpp) / [PrismML-Eng/llama.cpp](https://github.com/PrismML-Eng/llama.cpp)
 - [mlx-lm](https://github.com/ml-explore/mlx-lm)
 - [vLLM](https://github.com/vllm-project/vllm) / [vllm-metal](https://github.com/vllm-project/vllm-metal)

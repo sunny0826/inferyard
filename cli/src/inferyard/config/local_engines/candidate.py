@@ -5,7 +5,7 @@ from pathlib import Path
 
 from inferyard.config.loader import cache_bundle_document, verify_rendered_config
 from inferyard.config.toml_writer import render
-from inferyard.contracts.engine_profiles import REASONING_MODES
+from inferyard.contracts.engine_profiles import REASONING_MODES, STRATA_SERVER_FAMILIES
 from inferyard.contracts.schemas_config import CONFIG_DEFAULTS
 from inferyard.contracts.validation import json_bytes, validate_document
 from inferyard.errors import PreflightError
@@ -94,10 +94,10 @@ def _adopt_running_managed_service(
         raise PreparationError("local_engine_executable_mismatch")
     args = list(arguments[1:])
     cwd = str(observed_cwd)
-    if family != "polystrata" and cwd != runtime["installation"]["working_directory"]:
+    if family not in STRATA_SERVER_FAMILIES and cwd != runtime["installation"]["working_directory"]:
         runtime["installation"]["working_directory"] = cwd
         installation["working_directory"] = cwd
-    if family == "polystrata":
+    if family in STRATA_SERVER_FAMILIES:
         try:
             raw_cfg = _optional_value(args[1:], {"--config"})
         except PreflightError as exc:
@@ -186,7 +186,7 @@ def create(request):
     raw_mode = getattr(request, "reasoning_mode", None)
     if raw_mode is not None and raw_mode not in REASONING_MODES:
         raise PreparationError("invalid_input")
-    if family in ("polystrata", "llama-cpp"):
+    if family in (*STRATA_SERVER_FAMILIES, "llama-cpp"):
         system, _ = require_platform(("Darwin", "arm64"), ("Linux", "x64"), ("Windows", "x64"))
     else:
         system, _ = require_platform(("Darwin", "arm64"))
@@ -232,7 +232,7 @@ def create(request):
         derived_polystrata_config = None
         polystrata_log_path: Path | None = None
         fallback_tokenizer = None
-        if family == "polystrata":
+        if family in STRATA_SERVER_FAMILIES:
             cand_parent = out.resolve().parent
             log_dir = (
                 cand_parent.parent / "logs"
@@ -302,7 +302,7 @@ def create(request):
                 adopted_ps_path,
                 adopted_ps_sha,
             ) = cached_adopted
-            if family == "polystrata":
+            if family in STRATA_SERVER_FAMILIES:
                 polystrata_config_path = adopted_ps_path
                 polystrata_config_sha256 = adopted_ps_sha
                 derived_polystrata_config = None

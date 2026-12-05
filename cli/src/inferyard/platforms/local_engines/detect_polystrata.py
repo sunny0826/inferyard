@@ -325,6 +325,17 @@ def infer_polystrata_root(executable: Path) -> Path | None:
     return None
 
 
+def polystrata_installation_family(root: Path) -> str:
+    if (
+        versioned_terminal(root) is not None
+        or q4_lite_engine_dirs(root)
+        or (root / "Strata-data").is_dir()
+        or (root / "strata.py").is_file()
+    ):
+        return "strata"
+    return "polystrata"
+
+
 def probe_polystrata_root(
     root_dir: Path,
     seen: set[tuple[str, str]],
@@ -358,7 +369,8 @@ def probe_polystrata_root(
         validate_polystrata_layout(resolved, python_exec)
     except PreflightError:
         return False
-    dedupe_key = ("polystrata", str(resolved))
+    family = polystrata_installation_family(resolved)
+    dedupe_key = (family, str(resolved))
     if dedupe_key in seen:
         return True
     seen.add(dedupe_key)
@@ -366,13 +378,13 @@ def probe_polystrata_root(
     data_dir = _default_data_dir(resolved)
     configs = polystrata_model_configs(resolved, data_dir)
     label = (
-        f"polystrata · {version} ({resolved})"
+        f"{family} · {version} ({resolved})"
         if version
-        else f"polystrata · {resolved.name} ({resolved})"
+        else f"{family} · {resolved.name} ({resolved})"
     )
     out.append(
         {
-            "family": "polystrata",
+            "family": family,
             "executable": str(python_exec),
             "working_directory": str(resolved),
             "runtime_roots": polystrata_runtime_roots(resolved, python_exec),
