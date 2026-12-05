@@ -216,3 +216,15 @@ def test_terminal_subprocesses_receive_the_explicit_proxy() -> None:
     env = proxy_environment("http://127.0.0.1:7890")
     assert env == {key: "http://127.0.0.1:7890" for key in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy")}
     assert proxy_environment(None) == {}
+
+
+def test_resume_with_a_different_archive_does_not_inherit_the_old_release(tmp_path: Path) -> None:
+    old = _terminal_archive(tmp_path / "strata-control-0.1.74-macos-arm64.tar.gz")
+    new = _terminal_archive(tmp_path / "strata-control-0.1.74.2-macos-arm64.tar.gz")
+    out = tmp_path / "engines" / "strata-v0.2.27"
+    prepare_strata(out, terminal=str(old), release_version="v0.2.26", platform_info=_MACOS, engine=False)
+    upgraded = prepare_strata(out, terminal=str(new), resume=True, platform_info=_MACOS, engine=False)
+    assert upgraded["resumed"] is False and upgraded["terminal_version"] == "0.1.74.2"
+    assert upgraded["version"] is None
+    receipt = json.loads((out / ".inferyard-runtime.json").read_text(encoding="utf-8"))
+    assert receipt["release_version"] == "" and receipt["terminal_version"] == "0.1.74.2"

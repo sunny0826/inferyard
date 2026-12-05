@@ -232,6 +232,8 @@ def prepare_strata(
             sign_runner=sign_runner,
         )
 
+    # Only a reused Terminal may inherit the release its receipt recorded; a different archive is a new install.
+    effective_release = release_version or (str(receipt.get("release_version") or "") if reused and receipt else "")
     terminal_path = terminal_dir(out_path, terminal_version)
     receipt_path = out_path / RUNTIME_RECEIPT_NAME
     write_strata_receipt(
@@ -241,7 +243,7 @@ def prepare_strata(
             "source": source_id,
             "archive_sha256": archive_digest,
             "feed": feed_url,
-            "release_version": release_version or str((receipt or {}).get("release_version") or ""),
+            "release_version": effective_release,
             "terminal_version": terminal_version,
         },
         overwrite=resume,
@@ -297,7 +299,7 @@ def prepare_strata(
         "data_dir": str(data_path),
         "installation_path": installation_path,
         "installation": installation,
-        "version": release_version or str((receipt or {}).get("release_version") or "") or None,
+        "version": effective_release or None,
         "terminal_version": terminal_version,
         "engine_only": True,
         "resumed": bool(reused),
