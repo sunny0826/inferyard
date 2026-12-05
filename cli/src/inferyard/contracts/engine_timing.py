@@ -12,7 +12,10 @@ DEFINITION = "prism.adfffbe41.timings.v1"
 # build. Only L06/L07 accept it without a verified build; cache and context-speed analyses
 # keep requiring the calibrated Prism definition.
 SERVER_DEFINITION = "llama_cpp.server.timings.v1"
-DEFINITIONS = (DEFINITION, SERVER_DEFINITION)
+# Strata counts accepted output tokens (including reasoning) over its native decode interval;
+# rejected MTP drafts cost time but are not output tokens, so L07 uses predicted_n directly.
+STRATA_DEFINITION = "strata.server.timings.v1"
+DEFINITIONS = (DEFINITION, SERVER_DEFINITION, STRATA_DEFINITION)
 COUNTS = ("cache_n", "prompt_n", "predicted_n")
 DURATIONS = ("prompt_ms", "predicted_ms")
 
@@ -40,7 +43,10 @@ def capture_timings(raw, *, final, definition=DEFINITION):
 def engine_rates(row):
     records = row.get("engine_timings", [])
     final = [r for r in records if r["final"]]
-    server = len(final) == 1 and final[0]["definition"] == SERVER_DEFINITION
+    server = len(final) == 1 and final[0]["definition"] in (
+        SERVER_DEFINITION,
+        STRATA_DEFINITION,
+    )
     reason = None
     if row.get("execution_state") != "completed":
         reason = "request_not_completed"
@@ -56,7 +62,7 @@ def engine_rates(row):
             reason = "engine_timing_definition_unknown"
         elif record["missing_reason"]:
             reason = record["missing_reason"]
-        elif record["speculative"]:
+        elif record["speculative"] and record["definition"] != STRATA_DEFINITION:
             reason = "speculative_timing_scope_unverified"
     result = {}
     for code, count_key, duration_key in (
@@ -66,7 +72,9 @@ def engine_rates(row):
         missing, count, seconds = reason, None, None
         if missing is None:
             record = final[0]
-            count = record[count_key] if code == "L06" else max(0, record[count_key] - 1)
+            count = record[count_key]
+            if code == "L07" and record["definition"] != STRATA_DEFINITION:
+                count = max(0, count - 1)
             seconds = record[duration_key] / 1000
             if count == 0:
                 missing = (

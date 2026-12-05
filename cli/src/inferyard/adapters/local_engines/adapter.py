@@ -15,7 +15,7 @@ from inferyard.adapters.local_engines.protocol import (
     sanitize_polystrata_status,
     service,
 )
-from inferyard.contracts.engine_timing import SERVER_DEFINITION
+from inferyard.contracts.engine_timing import SERVER_DEFINITION, STRATA_DEFINITION
 from inferyard.contracts.engine_tuning import prompt_cache_disabled
 from inferyard.errors import PreflightError
 from inferyard.platforms.engine_fit_lmstudio import LMStudioObserver
@@ -61,9 +61,11 @@ class LocalEngineAdapter(LabAdapter):
             **({"cache_prompt": False} if prompt_cache_disabled(config) else {}),
         }
         if config["engine"]["family"] == "polystrata":
-            body["reasoning_effort"] = (
-                "medium" if config["generation"].get("reasoning_mode") == "on" else "none"
-            )
+            served = config["engine"]["served_model"].lower()
+            native_qwen4 = served.startswith("qwen4-35b-a3b")
+            reasoning_on = config["generation"].get("reasoning_mode") == "on"
+            effort = "high" if native_qwen4 else "medium"
+            body["reasoning_effort"] = effort if reasoning_on else "none"
         elif "reasoning_mode" in config["generation"]:
             body["chat_template_kwargs"] = {
                 "enable_thinking": config["generation"]["reasoning_mode"] == "on"
@@ -144,7 +146,10 @@ class LocalEngineAdapter(LabAdapter):
             self._seeded_from_preflight = False
         self._config = deepcopy(config)
         family = config["engine"]["family"]
-        self.timing_definition = SERVER_DEFINITION if family == "llama-cpp" else None
+        self.timing_definition = {
+            "llama-cpp": SERVER_DEFINITION,
+            "polystrata": STRATA_DEFINITION,
+        }.get(family)
         deadline = time.monotonic() + config["execution"]["idle_wait_seconds"]
         matrix = {}
         verify_step = self._confirm_bound if self._seeded_from_preflight else self._bound

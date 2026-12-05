@@ -1428,7 +1428,8 @@
               "type": "string",
               "enum": [
                 "gguf",
-                "directory"
+                "directory",
+                "strata"
               ]
             },
             "local_path": {

@@ -52,7 +52,7 @@ LOCAL_CONFIG_SCHEMA["properties"]["model"] = obj(
         "display_name": LABEL,
         "repo": LABEL,
         "revision": LABEL,
-        "kind": enum("gguf", "directory"),
+        "kind": enum("gguf", "directory", "strata"),
         "local_path": LABEL,
         "packing": LABEL,
         "template_path": LABEL,

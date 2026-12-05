@@ -5,7 +5,6 @@ from __future__ import annotations
 from pathlib import Path
 
 from inferyard.contracts.engine_profiles import POLYSTRATA_SUPPORTED_GGUF_ARCHS
-from inferyard.contracts.local_environment import _SECRET_KEY_PATTERN, has_embedded_url_credentials
 from inferyard.platforms.gguf_metadata import read_metadata
 from inferyard.platforms.local_engines.detect_polystrata import (
     find_polystrata_engine_binaries,
@@ -14,8 +13,10 @@ from inferyard.platforms.local_engines.detect_polystrata import (
 from inferyard.provisioning.preparation_io import PreparationError, read_json
 
 from .polystrata_assets import discover_polystrata_lib_dirs, discover_polystrata_tokenizer_dir
+from .polystrata_credentials import check_no_plaintext_credentials
 from .candidate_batch import raise_context_for_target
 from .polystrata_rebind import rebind_or_keep_polystrata_config
+from .strata_qwen4 import validate_qwen4_assets
 
 _LEGACY_MODEL_PATH_KEYS = (
     "gguf",
@@ -33,6 +34,8 @@ _SAFE_DERIVED_KEYS = (
     "split_skip_if_fits", "lib_dirs", "cuda", "tool_call_recovery", "sampling", "vision", "env",
     "reasoning_budget_tokens", "reasoning_close_retry", "reasoning_loop_recovery",
     "effort_position", "anthropic_thinking",
+    "arch", "effort", "thinking", "reasoning_effort", "drafting", "shape_title",
+    "qwen4_mtp", "qwen4_mtp_mode", "qwen4_mtp_spec", "qwen4_loop", "loop_direct_t1",
 )
 UPSTREAM_DEFAULT_CONTEXT = 4096
 
@@ -57,50 +60,6 @@ def _check_gguf_arch(gguf_path: Path) -> dict:
     if not isinstance(arch, str) or arch not in POLYSTRATA_SUPPORTED_GGUF_ARCHS:
         raise PreparationError("polystrata_gguf_architecture_unsupported")
     return metadata
-
-
-def _has_secret_mapping(mapping: dict) -> bool:
-    for key, val in mapping.items():
-        upper = str(key).upper()
-        text_val = str(val)
-        if (
-            (_SECRET_KEY_PATTERN.search(upper) is not None or "AUTHORIZATION" in upper)
-            and text_val.strip()
-        ) or has_embedded_url_credentials(text_val):
-            return True
-    return False
-
-
-def check_no_plaintext_credentials(payload: dict) -> None:
-    """Reject plaintext credentials in PolyStrata JSON configs (use env vars instead)."""
-    api_key = payload.get("api_key")
-    if isinstance(api_key, str) and api_key.strip():
-        raise PreparationError("polystrata_plaintext_credential_rejected")
-    if api_key not in (None, ""):
-        raise PreparationError("polystrata_plaintext_credential_rejected")
-    args = payload.get("args")
-    if isinstance(args, list):
-        for item in args:
-            if isinstance(item, str) and item.split("=", 1)[0].lower() in (
-                "--api-key",
-                "--api-key-file",
-                "--token",
-                "--hf-token",
-            ):
-                raise PreparationError("polystrata_plaintext_credential_rejected")
-    env = payload.get("env")
-    if isinstance(env, dict) and _has_secret_mapping(env):
-        raise PreparationError("polystrata_plaintext_credential_rejected")
-    for mcp_key in ("mcp_servers", "mcpServers"):
-        mcp = payload.get(mcp_key)
-        if isinstance(mcp, dict):
-            for entry in mcp.values():
-                if not isinstance(entry, dict):
-                    continue
-                for subkey in ("headers", "env"):
-                    sub = entry.get(subkey)
-                    if isinstance(sub, dict) and _has_secret_mapping(sub):
-                        raise PreparationError("polystrata_plaintext_credential_rejected")
 
 
 def _extract_arg_value(args: list, flag: str) -> tuple[int | None, str | None]:
@@ -195,6 +154,8 @@ def inspect_polystrata_payload(
                     break
 
     _, raw_ctx = _extract_arg_value(args, "--max-context")
+    if raw_ctx is None:
+        _, raw_ctx = _extract_arg_value(args, "--max-ctx")
     existing_ctx: int | None = None
     if raw_ctx is not None:
         try:
@@ -216,6 +177,8 @@ def inspect_polystrata_payload(
             if resolved is not None:
                 fallback_tokenizer = resolved
                 break
+    if check_credentials and model_asset is not None:
+        validate_qwen4_assets(payload, model_asset, base_tuple, _resolve_ref)
     return model_asset, existing_ctx, model_flag, fallback_tokenizer
 
 
@@ -347,6 +310,8 @@ def resolve_polystrata_model(
         suffix = model_input.suffix.lower()
         if suffix == ".gguf":
             metadata = _check_gguf_arch(model_input)
+            if metadata.get("general.architecture") == "qwen4exp":
+                raise PreparationError("polystrata_config_required")
             root = Path(installation["working_directory"])
             binaries = find_polystrata_engine_binaries(root, platform_system=system)
             poly_exe = binaries.get("poly")
@@ -412,6 +377,8 @@ def resolve_polystrata_model(
                 explicit_backend=explicit_backend,
             )
             return asset, cfg_path, derived, ctx, tok, resolved_served, backend
+        if suffix == ".strata":
+            raise PreparationError("polystrata_config_required")
         raise PreparationError("polystrata_model_unsupported")
 
     if model_input.is_dir():

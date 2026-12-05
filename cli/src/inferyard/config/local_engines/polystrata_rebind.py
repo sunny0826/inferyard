@@ -19,6 +19,8 @@ _PATH_FLAGS = frozenset(
     {
         "--model",
         "--native",
+        "--native-dense-gguf",
+        "--loop-adapter",
         "--pack",
         "--ple-gguf",
         "--embd-gguf",
@@ -63,7 +65,17 @@ def _resolve_target_exe(
 ) -> tuple[Path, bool]:
     exe_raw = payload.get("exe")
     if isinstance(exe_raw, str) and exe_raw.strip():
-        resolved_exe = resolve_ref(exe_raw.strip(), orig_bases)
+        trimmed = exe_raw.strip()
+        if trimmed == "component:strata-q4-lite" or trimmed.startswith(
+            "component:strata-q4-lite/"
+        ):
+            role = "strata_q4" if trimmed.endswith("/strata-q4-lite") else "strata"
+            binaries = find_polystrata_engine_binaries(inst_root, platform_system=system)
+            component = binaries.get(role)
+            if component is not None and _in_roots(component, runtime_roots):
+                return component, True
+            raise PreparationError("local_engine_polystrata_engine_missing")
+        resolved_exe = resolve_ref(trimmed, orig_bases)
         if resolved_exe is not None and _in_roots(resolved_exe, runtime_roots):
             return resolved_exe, False
     binaries = find_polystrata_engine_binaries(inst_root, platform_system=system)
@@ -379,12 +391,19 @@ def rebind_or_keep_polystrata_config(
         new_args = list(rewritten_args)
         if model_flag and model_flag.startswith("--"):
             new_args = set_arg_value(new_args, model_flag, str(model_asset))
-        new_args = set_arg_value(new_args, "--max-context", str(resolved_context))
+        context_flag = "--max-ctx" if "--max-ctx" in new_args else "--max-context"
+        new_args = set_arg_value(new_args, context_flag, str(resolved_context))
         derived["args"] = new_args
     else:
         derived["context"] = resolved_context
     if model_flag and model_flag.startswith("key:"):
         derived[model_flag[4:]] = str(model_asset)
+    for key in ("qwen4_mtp", "qwen4_loop"):
+        raw = payload.get(key)
+        if isinstance(raw, str) and raw.strip():
+            resolved = resolve_ref(raw.strip(), orig_bases)
+            if resolved is not None:
+                derived[key] = str(resolved)
     for key in (*legacy_model_keys, *tokenizer_keys):
         val = payload.get(key)
         if isinstance(val, str) and val.strip():

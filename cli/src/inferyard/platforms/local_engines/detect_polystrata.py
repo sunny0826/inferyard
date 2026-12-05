@@ -9,24 +9,34 @@ from pathlib import Path
 
 from inferyard.errors import PreflightError
 
+from .strata_layout import (
+    find_q4_lite_binaries,
+    q4_lite_engine_dir,
+    versioned_terminal,
+)
+
 POLYSTRATA_ENGINE_DIRS = ("engine", "engine-poly", "build-metal")
 POLYSTRATA_BUILD_JSON_NAMES = ("BUILD.json", "BUILD-poly.json", "BUILD-q36.json")
 _MAX_BUILD_JSON_BYTES = 64 * 1024
 
 
 def resolve_polystrata_setup_script(root: Path) -> Path | None:
-    """Return the PolyStrata setup.py entrypoint across 0.2.16+ (terminal/) and 0.1.x layouts."""
-    for rel in (Path("terminal") / "setup.py", Path("setup.py")):
-        cand = root / rel
+    """Return the setup.py entrypoint across versioned Terminal and legacy layouts."""
+    candidates = [root / "terminal" / "setup.py", root / "setup.py"]
+    if terminal := versioned_terminal(root):
+        candidates.insert(0, terminal / "setup.py")
+    for cand in candidates:
         if cand.is_file() and not cand.is_symlink() and not cand.parent.is_symlink():
             return cand
     return None
 
 
 def resolve_polystrata_server_script(root: Path) -> Path | None:
-    """Return the PolyStrata serve/server.py entrypoint across 0.2.16+ and 0.1.x layouts."""
-    for rel in (Path("terminal") / "serve" / "server.py", Path("serve") / "server.py"):
-        cand = root / rel
+    """Return the serve/server.py entrypoint across versioned Terminal and legacy layouts."""
+    candidates = [root / "terminal" / "serve" / "server.py", root / "serve" / "server.py"]
+    if terminal := versioned_terminal(root):
+        candidates.insert(0, terminal / "serve" / "server.py")
+    for cand in candidates:
         if cand.is_file() and not cand.is_symlink() and not cand.parent.is_symlink():
             return cand
     return None
@@ -123,6 +133,8 @@ def find_polystrata_engine_binaries(
                 if resolved is not None:
                     found[role] = resolved
                     break
+    for role, candidate in find_q4_lite_binaries(root, system).items():
+        found.setdefault(role, candidate)
     return found
 
 
@@ -188,6 +200,13 @@ def polystrata_runtime_roots(root: Path, executable: Path | None = None) -> list
         dirs.append(root / ".venv")
     elif (root / "terminal" / ".venv" / "pyvenv.cfg").is_file():
         dirs.append(root / "terminal" / ".venv")
+    if terminal := versioned_terminal(root):
+        dirs.extend(
+            terminal / name
+            for name in ("serve", "tools", "strata_control", "strata_cli", "python")
+        )
+    if q4_engine := q4_lite_engine_dir(root, platform.system()):
+        dirs.append(q4_engine)
     dirs.extend(
         (
             root / "terminal" / "engine",
@@ -219,6 +238,8 @@ def _read_build_json(root: Path, *, engine_dir: Path | None = None) -> dict | No
     search_dirs: list[Path] = []
     if engine_dir is not None:
         search_dirs.append(engine_dir)
+    if q4_engine := q4_lite_engine_dir(root, platform.system()):
+        search_dirs.append(q4_engine)
     search_dirs.extend(
         (
             root / "terminal" / "engine-poly",
@@ -271,7 +292,12 @@ def read_build_backend(root: Path, *, engine_dir: Path | None = None) -> str | N
 
 
 def _default_data_dir(root: Path) -> Path | None:
-    for candidate in (root / "data", root.parent / "PolyStrata-data"):
+    for candidate in (
+        root / "Strata-data",
+        root / "data",
+        root.parent / "Strata-data",
+        root.parent / "PolyStrata-data",
+    ):
         if candidate.is_dir() and not candidate.is_symlink():
             resolved = _safe_resolve(candidate)
             if resolved is not None:
@@ -282,7 +308,7 @@ def _default_data_dir(root: Path) -> Path | None:
 def polystrata_model_configs(root: Path, data_dir: Path | None = None) -> list[str]:
     """List strata-*.json files inside a PolyStrata root and optional data directory."""
     search_dirs: list[Path] = [root]
-    term_dir = root / "terminal"
+    term_dir = versioned_terminal(root) or root / "terminal"
     if term_dir.is_dir() and not term_dir.is_symlink():
         search_dirs.append(term_dir)
     if data_dir is not None and data_dir.is_dir():
@@ -327,7 +353,9 @@ def is_polystrata_root(directory: Path) -> bool:
 
 
 def normalize_polystrata_root(directory: Path) -> Path:
-    """Collapse <repo>/terminal to <repo> when <repo> is a 0.2.16+ PolyStrata root."""
+    """Collapse Terminal directories to the distribution root."""
+    if directory.parent.name == "terminal" and is_polystrata_root(directory.parent.parent):
+        return directory.parent.parent
     if directory.name == "terminal" and is_polystrata_root(directory.parent):
         return directory.parent
     return directory
@@ -369,6 +397,9 @@ def probe_polystrata_root(
         resolved / "terminal" / ".venv",
         resolved / "terminal" / "venv",
     ]
+    if terminal := versioned_terminal(resolved):
+        env_candidates.insert(0, terminal / "python")
+        env_candidates.append(terminal / ".venv")
     if conda_prefix := os.environ.get("CONDA_PREFIX"):
         env_candidates.append(Path(conda_prefix))
     venv_dir = next((d for d in env_candidates if _is_polystrata_python_env(d)), None)
@@ -463,4 +494,6 @@ def collect_polystrata_targets(
     for child in _matching_children(home / ".inferyard" / "engine", "polystrata"):
         targets.append((child, None))
     targets.extend([(home / "PolyStrata", None), (home / "polystrata", None)])
+    for child in _matching_children(home / ".local" / "share", "strata"):
+        targets.append((child, None))
     return targets

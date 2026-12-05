@@ -20,7 +20,7 @@ def validate_config(config):
     if family in DIRECTORY_FAMILIES:
         allowed_kinds = ("directory",)
     elif family == "polystrata":
-        allowed_kinds = ("gguf", "directory")
+        allowed_kinds = ("gguf", "directory", "strata")
     else:
         allowed_kinds = ("gguf",)
     require(model["kind"] in allowed_kinds, "config.model.kind", "engine/model kind mismatch")
@@ -28,6 +28,11 @@ def validate_config(config):
         model["kind"] != "gguf" or Path(model["local_path"]).suffix.lower() == ".gguf",
         "config.model.local_path",
         "single GGUF required",
+    )
+    require(
+        model["kind"] != "strata" or Path(model["local_path"]).suffix.lower() == ".strata",
+        "config.model.local_path",
+        "single Strata model required",
     )
     require(
         (family == "polystrata") == ("polystrata_config_path" in engine),

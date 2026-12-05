@@ -6,7 +6,7 @@ import json
 import httpx
 
 from inferyard.adapters.local_engines.adapter import LocalEngineAdapter
-from inferyard.contracts.engine_timing import SERVER_DEFINITION
+from inferyard.contracts.engine_timing import SERVER_DEFINITION, STRATA_DEFINITION
 
 TIMINGS = {"cache_n": 0, "prompt_n": 28, "prompt_ms": 400.0, "predicted_n": 11, "predicted_ms": 250.0}
 
@@ -41,6 +41,12 @@ def _events(definition):
 def test_llama_cpp_records_final_server_timings():
     (record,) = _events(SERVER_DEFINITION)
     assert record["definition"] == SERVER_DEFINITION and record["final"] is True
+    assert record["predicted_n"] == 11 and record["missing_reason"] is None
+
+
+def test_strata_records_final_server_timings():
+    (record,) = _events(STRATA_DEFINITION)
+    assert record["definition"] == STRATA_DEFINITION and record["final"] is True
     assert record["predicted_n"] == 11 and record["missing_reason"] is None
 
 

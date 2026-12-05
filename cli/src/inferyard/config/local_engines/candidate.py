@@ -33,6 +33,7 @@ from .candidate_batch import (
     default_bundle_timeout_seconds,
     default_llama_cpp_backend,
     extract_bundle_targets,
+    model_kind,
     read_model_template,
     resolve_bundle_max_tokens,
     resolve_engine_source,
@@ -156,17 +157,6 @@ def _adopt_running_managed_service(
         obs_served.strip() if obs_served is not None and obs_served.strip() else served
     )
     return args, cwd, adopted_ctx, adopted_served, fallback_tokenizer, None, None
-
-
-def _model_kind(model: Path) -> str:
-    try:
-        if model.is_dir():
-            return "directory"
-        if model.is_file() and model.suffix.lower() == ".gguf":
-            return "gguf"
-    except OSError as exc:
-        raise PreparationError("local_engine_model_unreadable") from exc
-    raise PreparationError("local_engine_model_unreadable")
 
 
 def _infer_llama_cpp_backend(
@@ -320,7 +310,7 @@ def create(request):
                     args, system, Path(installation["executable"])
                 )
 
-        model_kind = _model_kind(model)
+        resolved_kind = model_kind(model)
         if cached_template_raw is None:
             cached_display_name, cached_template_raw = read_model_template(
                 model, fallback_tokenizer=fallback_tokenizer
@@ -385,9 +375,11 @@ def create(request):
                 "display_name": display_name,
                 "repo": request.model_repo or "local",
                 "revision": request.model_revision or "local",
-                "kind": model_kind,
+                "kind": resolved_kind,
                 "local_path": str(model),
-                "packing": "GGUF" if model_kind == "gguf" else "directory",
+                "packing": {"gguf": "GGUF", "strata": "Strata"}.get(
+                    resolved_kind, "directory"
+                ),
                 "template_path": str(out / "chat-template.jinja"),
                 "template_sha256": template_sha,
             },

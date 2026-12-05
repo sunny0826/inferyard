@@ -110,7 +110,11 @@ def _verify_model_path(model: JsonObject) -> None:
     except OSError as exc:
         raise PreflightError("local_engine_model_unreadable") from exc
     expected_kind = model["kind"]
-    if (expected_kind == "directory" and not is_dir) or (expected_kind == "gguf" and not is_file):
+    if expected_kind == "directory":
+        valid = is_dir
+    else:
+        valid = is_file
+    if not valid:
         raise PreflightError("local_engine_model_unreadable")
 
 

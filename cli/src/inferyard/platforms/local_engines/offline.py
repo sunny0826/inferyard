@@ -65,7 +65,7 @@ def validate_frozen_identity(config, local_identity, *, files):
                 not PurePosixPath(row["path"]).is_absolute()
                 and all(part not in ("", ".", "..") for part in row["path"].split("/"))
             )
-    _require(model["kind"] in ("gguf", "directory"))
+    _require(model["kind"] in ("gguf", "directory", "strata"))
     _require(parse_absolute_path(model["local_path"]) is not None)
     inventory = {}
     for item in files:

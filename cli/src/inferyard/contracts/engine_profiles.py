@@ -15,6 +15,7 @@ LOCAL_OBSERVATION = "local-engine-observation.v1"
 LOCAL_FAMILIES = ("llama-cpp", "mlx-lm", "vllm", "lmstudio", "polystrata", "ninfer")
 DIRECTORY_FAMILIES = ("mlx-lm", "vllm")
 POLYSTRATA_SUPPORTED_GGUF_ARCHS = (
+    "qwen4exp",
     "qwen35moe",
     "gemma4",
     "lfm2moe",
