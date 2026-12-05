@@ -214,6 +214,10 @@ func (s *viewState) renderEngineUpdateBadge(c *ui.Context, eng core.EngineAsset)
 	if !ok || !upd.HasUpdate || upd.LatestInstalled || strings.TrimSpace(upd.LatestVersion) == "" {
 		return
 	}
+	if s.activeEngineUpdateTaskActive(eng, upd) {
+		inlineBadge(c, tr(c, "models.engine.action.updating"), stateActive, badgeOptions{Size: sizeSM, Live: true})
+		return
+	}
 	inlineBadge(c, trf(c, "models.engine.update_available", "version", upd.LatestVersion), stateInfo, badgeOptions{Size: sizeSM})
 }
 
@@ -222,10 +226,16 @@ func (s *viewState) renderEngineUpdateAction(c *ui.Context, eng core.EngineAsset
 	if !ok || !upd.HasUpdate || upd.LatestInstalled || strings.TrimSpace(upd.LatestVersion) == "" {
 		return
 	}
+	updateLabel := trf(c, "models.engine.action.update_label", "name", eng.Name)
+	targetLabel := updateLabel
+	if target := strings.TrimSpace(upd.LatestVersion); target != "" {
+		targetLabel = trf(c, "models.engine.action.update_to_label", "name", eng.Name, "version", target)
+	}
 	if s.activeEngineUpdateTaskActive(eng, upd) {
 		ui.Box(c).Label(tr(c, "models.engine.action.updating")).Children(func() {
 			outlineIconButton(c, remixicon.CircleArrowUp, tr(c, "models.engine.action.updating")).
-				Label(trf(c, "models.engine.action.update_label", "name", eng.Name)).
+				Label(updateLabel).
+				Description(targetLabel).
 				Disabled(true)
 		})
 		return
@@ -233,7 +243,8 @@ func (s *viewState) renderEngineUpdateAction(c *ui.Context, eng core.EngineAsset
 	if upd.CanOneClickUpdate() {
 		ui.Box(c).Label(tr(c, "models.engine.action.one_click_update")).Children(func() {
 			btn := primaryIconButton(c, remixicon.CircleArrowUp, tr(c, "models.engine.action.one_click_update")).
-				Label(trf(c, "models.engine.action.update_label", "name", eng.Name)).
+				Label(updateLabel).
+				Description(targetLabel).
 				Disabled(s.busy || !s.activeNodeOnline())
 			if btn.Clicked() {
 				s.updateActiveEngine(eng, upd)
@@ -243,7 +254,8 @@ func (s *viewState) renderEngineUpdateAction(c *ui.Context, eng core.EngineAsset
 	}
 	ui.Box(c).Label(tr(c, "models.engine.action.update")).Children(func() {
 		btn := outlineIconButton(c, remixicon.ExternalLink, tr(c, "models.engine.action.update")).
-			Label(trf(c, "models.engine.action.update_label", "name", eng.Name)).
+			Label(updateLabel).
+			Description(targetLabel).
 			Disabled(s.busy || !s.activeNodeOnline())
 		if btn.Clicked() {
 			if strings.TrimSpace(upd.HintCommand) != "" {

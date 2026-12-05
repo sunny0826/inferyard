@@ -76,6 +76,7 @@
   "downloads.engines.none_available": "No engines available for this platform.",
   "downloads.engines.open_website": "Open Website",
   "downloads.engines.open_website_label": "Open Website · {id}",
+  "downloads.engines.homepage_label": "Open Engine Homepage · {id}",
   "downloads.engines.other_platform_fold": "Other Platform Engines ({count})",
   "downloads.engines.versions_urls": "Versions & URLs",
   "downloads.engines.versions_urls_label": "Versions & URLs · {id}",

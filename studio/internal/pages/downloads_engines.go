@@ -158,6 +158,12 @@ func (s *viewState) engineFamilyRow(c *ui.Context, fam core.EngineFamilyCatalog,
 			outlineIconButton(c, remixicon.Info, trf(c, "downloads.engines.versions_urls_label", "id", fam.ID)).Label(trf(c, "downloads.engines.versions_urls_label", "id", fam.ID)).OnClick(func() {
 				st.openEngineDrawer(fam.ID, rel.ID, build.Platform, build.ID)
 			})
+			if homepage := strings.TrimSpace(fam.HomepageURL); homepage != "" {
+				label := trf(c, "downloads.engines.homepage_label", "id", fam.ID)
+				outlineIconButton(c, remixicon.Globe, label).Label(label).OnClick(func() {
+					s.openDownloadURL(c, fam.Name, homepage)
+				})
+			}
 			switch {
 			case build.AcquireMode == core.EngineAcquireManagedSetup && (build.Platform == hostPlatform || build.Platform == "any"):
 				if s.downloadActive("polystrata") || s.downloadActive(core.ManagedStrataInstallMode) || releaseInstalled {

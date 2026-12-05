@@ -99,7 +99,7 @@ func (s *viewState) modelsView(c *ui.Context) {
 			}
 			ui.Text(c, s.engineFit()).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
 			ui.Column(c).FillWidth().Children(func() {
-				for i, engine := range s.registry.Engines {
+				for i, engine := range orderedEngineRows(s.registry.Engines) {
 					if i > 0 {
 						ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
 					}
