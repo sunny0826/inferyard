@@ -64,26 +64,32 @@ func deviceBytesWithMissing(value any, missing string) string {
 	return fmt.Sprintf("%d B", v)
 }
 func deviceMeasurement(v deviceObject, key string, capacity bool) string {
-	missing := l10n.TR("device.missing")
+	return deviceMeasurementWith(v, key, capacity, l10n.TR("device.missing"), deviceLabel)
+}
+func deviceMeasurementFor(c *ui.Context, v deviceObject, key string, capacity bool) string {
+	return deviceMeasurementWith(v, key, capacity, tr(c, "device.missing"), func(code string) string {
+		return deviceLabelFor(c, code)
+	})
+}
+func deviceMeasurementWith(v deviceObject, key string, capacity bool, missing string, label func(string) string) string {
 	value := v.valueWithMissing(key, missing)
 	if capacity {
 		value = deviceBytesWithMissing(v[key], missing)
 	}
 	if value == missing && v.object("missing")[key] != nil {
-		value += " — " + v.object("missing").label(key)
+		reason := strings.TrimSpace(v.object("missing").valueWithMissing(key, ""))
+		if reason == "shared_host_memory" {
+			return label(reason)
+		}
+		value += " — " + label(reason)
 	}
 	return value
 }
-func deviceMeasurementFor(c *ui.Context, v deviceObject, key string, capacity bool) string {
-	missing := tr(c, "device.missing")
-	value := v.valueWithMissing(key, missing)
-	if capacity {
-		value = deviceBytesWithMissing(v[key], missing)
+func deviceGPUVRAMFor(c *ui.Context, v deviceObject) string {
+	if v["memory_total_bytes"] == nil && strings.TrimSpace(v.valueWithMissing("memory_kind", "")) == "shared_host" {
+		return tr(c, "device.label.shared_host_memory")
 	}
-	if value == missing && v.object("missing")[key] != nil {
-		value += " — " + v.object("missing").labelFor(c, key)
-	}
-	return value
+	return deviceMeasurementFor(c, v, "memory_total_bytes", true)
 }
 func deviceRow(c *ui.Context, label, value string) {
 	deviceRowWithIcon(c, label, value, nil)
@@ -199,7 +205,7 @@ func deviceHardwareRows(c *ui.Context, hw deviceObject) {
 			gpuIcon = func() { renderBrandHardwareIcon(c, hintCopy, 14, remixicon.Cpu, t.Color.FgPrimary) }
 		}
 		deviceRowWithIcon(c, label, name, gpuIcon)
-		deviceRow(c, trf(c, "device.hardware.gpu_vram", "label", label), deviceMeasurementFor(c, v, "memory_total_bytes", true))
+		deviceRow(c, trf(c, "device.hardware.gpu_vram", "label", label), deviceGPUVRAMFor(c, v))
 	}
 	if len(devices) == 0 {
 		value := emptyGPUReasonLabel(c, gpu)
