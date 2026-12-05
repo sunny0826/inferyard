@@ -36,7 +36,9 @@ def _bound(reads, config):
         raise EvidenceError("local_engine_capability_binding_mismatch")
     endpoints = capability["endpoints"]
     family = config["engine"]["family"]
-    models(endpoints["/v1/models"]["body"], config["engine"]["served_model"], family=family)
+    canonical_model = models(
+        endpoints["/v1/models"]["body"], config["engine"]["served_model"], family=family
+    )
     props = reads.observation("service_properties")
     if family == "lmstudio":
         queue(family, config["engine"]["served_model"], None, parse_json_body(endpoints["lms:ps"]["body"]))
@@ -52,6 +54,7 @@ def _bound(reads, config):
         config,
         sources=None,
         health=health,
+        canonical_model=canonical_model,
     )
     if not values_equal(props, {"service": verified, "observation": capability}):
         raise EvidenceError("local_engine_service_evidence_mismatch")

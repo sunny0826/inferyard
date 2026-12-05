@@ -146,7 +146,7 @@ def test_qwen4_metal_config_create_preserves_loop_and_sidecars(
 ) -> None:
     _prepare_platform(monkeypatch, "Darwin")
     root = tmp_path / "strata"
-    python, engine, terminal = _layout(root)
+    python, _, terminal = _layout(root)
     _executable(terminal / "engine" / "strata", b"legacy-strata")
     installation = tmp_path / "installation.json"
     installation.write_bytes(json_bytes(build_installation("polystrata", python)))
@@ -175,11 +175,10 @@ def test_qwen4_metal_config_create_preserves_loop_and_sidecars(
     (metal / "profile.bin").write_bytes(b"profile")
     mtp = metal / "mtp" / "rt"
     mtp.mkdir(parents=True)
-    (mtp / "dense.bin").write_bytes(b"mtp-runtime")
     (mtp.parent / "mtp-q2_0.gguf").write_bytes(b"mtp-gguf")
     loop = model_dir / "Qwen4-35B-A3B-Loop.safetensors"
     loop.write_bytes(b"loop")
-    config = root / "strata-qwen4-35b-a3b-compact.json"
+    config = root / "strata-qwen4-35b-a3b-compact.JSON"
     config.write_text(
         json.dumps(
             {
@@ -230,20 +229,24 @@ def test_qwen4_metal_config_create_preserves_loop_and_sidecars(
     derived = json.loads(Path(result["polystrata_config"]).read_text(encoding="utf-8"))
     assert candidate["model"]["kind"] == "gguf"
     assert candidate["engine"]["served_model"] == "benchmark-alias"
+    assert candidate["engine"]["environment"]["STRATA_COMPONENTS_DIR"] == str(
+        root / "components"
+    )
     assert "reasoning_mode" not in candidate["generation"]
     assert candidate["generation"]["max_tokens"] == 4096
     assert derived["model_name"] == "qwen4-35b-a3b-compact"
-    assert derived["exe"] == str(engine)
+    assert derived["exe"] == "component:strata-q4-lite"
     assert derived["aliases"] == ["benchmark-alias"]
     assert derived["effort"] == "high"
     assert derived["qwen4_loop"] == str(loop)
     assert derived["qwen4_mtp"] == str(mtp)
     assert derived["args"][derived["args"].index("--max-context") + 1] == "16384"
     assets(candidate)
-    (mtp / "dense.bin").unlink()
+    mtp_gguf = mtp.parent / "mtp-q2_0.gguf"
+    mtp_gguf.unlink()
     with pytest.raises(PreflightError, match="polystrata_config_model_missing"):
         assets(candidate)
-    (mtp / "dense.bin").write_bytes(b"mtp-runtime")
+    mtp_gguf.write_bytes(b"mtp-gguf")
     ple.unlink()
     with pytest.raises(PreflightError, match="polystrata_config_model_missing"):
         assets(candidate)
@@ -266,7 +269,7 @@ def test_qwen4_standalone_strata_config_uses_native_context_flag(
     tokenizer = model_dir / "tokenizer"
     tokenizer.mkdir()
     (tokenizer / "chat_template.jinja").write_text("{{ messages }}", encoding="utf-8")
-    config = root / "strata-qwen4-35b-a3b-balanced.json"
+    config = root / "strata.json"
     config.write_text(
         json.dumps(
             {
@@ -290,13 +293,13 @@ def test_qwen4_standalone_strata_config_uses_native_context_flag(
     )
 
     result = create(
-        _request(installation, config, tmp_path / "candidate", tmp_path / "results")
+        _request(installation, root, tmp_path / "candidate", tmp_path / "results")
     )
     candidate = load_config(result["candidate"]).config.to_dict()
     derived = json.loads(Path(result["polystrata_config"]).read_text(encoding="utf-8"))
     assert candidate["model"]["kind"] == "strata"
     assert candidate["model"]["packing"] == "Strata"
-    assert derived["exe"] == str(engine.parent / "strata-q4-lite")
+    assert derived["exe"] == "component:strata-q4-lite/strata-q4-lite"
     assert derived["args"][derived["args"].index("--max-ctx") + 1] == "16384"
     assert "--max-context" not in derived["args"]
 

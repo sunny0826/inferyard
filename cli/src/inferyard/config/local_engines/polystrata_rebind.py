@@ -374,7 +374,12 @@ def rebind_or_keep_polystrata_config(
         return None, None, target_exe
 
     derived = {k: payload[k] for k in safe_keys if k in payload}
-    derived["exe"] = str(target_exe)
+    logical_exe = payload.get("exe")
+    derived["exe"] = (
+        logical_exe
+        if isinstance(logical_exe, str) and logical_exe.startswith("component:strata-q4-lite")
+        else str(target_exe)
+    )
     derived["cwd"] = str(inst_root)
     derived["model_name"] = json_model_name or resolved_served
     if served_model and json_model_name and served_model != json_model_name:

@@ -192,14 +192,16 @@ class LocalEngineAdapter(LabAdapter):
                     self.inspect_endpoint(ver_path, deadline=deadline),
                     self.inspect_endpoint("/metrics/prometheus", deadline=deadline),
                 )
-                models(
+                canonical_model = models(
                     self._record_body("/v1/models", r_models, matrix),
                     config["engine"]["served_model"],
                     family=family,
                 )
                 health = parse_json_body(self._record_body("/health", r_health, matrix))
                 payload = parse_json_body(self._record_body(ver_path, r_ver, matrix))
-                properties = service(family, payload, config, health=health)
+                properties = service(
+                    family, payload, config, health=health, canonical_model=canonical_model
+                )
                 matrix["/metrics/prometheus"] = prom
                 if prom["available"] is not True:
                     sanitized = await self._polystrata_status(deadline, matrix)

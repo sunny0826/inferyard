@@ -9,6 +9,7 @@ from inferyard.contracts.schemas_local_engines import INSTALLATION
 from inferyard.contracts.validation import strict_json_loads, validate_value
 from inferyard.errors import PreflightError
 from inferyard.platforms.identity import cached_hash_file
+from inferyard.platforms.local_engines.strata_layout import with_strata_components_environment
 
 RUNTIME = "local-engine-runtime.v1"
 
@@ -77,6 +78,7 @@ def description(value):
             raise PreflightError("local_engine_data_dir_polystrata_only")
         if not Path(result["data_dir"]).is_dir():
             raise PreflightError("local_engine_data_dir_invalid")
+    result = with_strata_components_environment(result)
     validate_installation_environment(result)
     return result
 

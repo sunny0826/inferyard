@@ -325,7 +325,7 @@ func validCandidateParameters(fields map[string]json.RawMessage, local bool, fam
 		if family == PolystrataFamily {
 			maxCtx = 524288
 		}
-		if *temperature != 0 || *maxTokens > 8192 || *contextSize > maxCtx {
+		if *temperature != 0 || *maxTokens > 32768 || *contextSize > maxCtx {
 			return false
 		}
 		genFields, ok := candidateObject(fields["generation"], []string{"temperature", "max_tokens"}, []string{"reasoning_mode"})

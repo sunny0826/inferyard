@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-func TestCandidateDescriptionAcceptsLocalStrataModel(t *testing.T) {
+func TestCandidateDescriptionAcceptsLocalStrataHighBudget(t *testing.T) {
 	hash := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	details := map[string]any{
 		"schema_version": 3,
@@ -20,7 +20,7 @@ func TestCandidateDescriptionAcceptsLocalStrataModel(t *testing.T) {
 			"model":        map[string]any{"path": "/models/Qwen4.strata", "kind": "strata"},
 			"template":     map[string]any{"path": "/candidate/chat-template.jinja", "sha256": hash},
 		},
-		"generation": map[string]any{"temperature": 0, "max_tokens": 4096},
+		"generation": map[string]any{"temperature": 0, "max_tokens": 32512, "reasoning_mode": "on"},
 		"conditions": map[string]any{"context_size": 32768},
 		"endpoint":   map[string]any{"url": "http://127.0.0.1:48857", "server_pid": 1, "process_start_ticks": 1},
 		"safety":     map[string]any{"interval_seconds": 1, "check_environment": false},
@@ -35,7 +35,7 @@ func TestCandidateDescriptionAcceptsLocalStrataModel(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CLI local-engine-description.v2 with strata model was rejected: %v", err)
 	}
-	if parsed.Assets.Model.Kind != "strata" {
-		t.Fatalf("model kind = %q", parsed.Assets.Model.Kind)
+	if parsed.Assets.Model.Kind != "strata" || parsed.Generation.MaxTokens != 32512 {
+		t.Fatalf("high-budget strata candidate was not preserved: %+v", parsed)
 	}
 }

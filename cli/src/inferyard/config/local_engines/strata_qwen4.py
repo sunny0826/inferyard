@@ -8,6 +8,8 @@ from pathlib import Path
 from inferyard.platforms.gguf_metadata import read_metadata
 from inferyard.provisioning.preparation_io import PreparationError, read_json
 
+from .polystrata_config import select_polystrata_config
+
 QWEN4_ARCH = "qwen4exp_q4_lite"
 QWEN4_GGUF_ARCH = "qwen4exp"
 QWEN4_MODEL_PREFIX = "qwen4-35b-a3b-"
@@ -23,10 +25,7 @@ def is_qwen4_payload(payload: dict) -> bool:
 
 def qwen4_prepared_reasoning_mode(model_input: Path) -> str | None:
     """Return the budget mode implied by a prepared config without overriding its Effort."""
-    config = model_input if model_input.is_file() and model_input.suffix == ".json" else None
-    if model_input.is_dir():
-        matches = sorted(model_input.glob("strata-*.json"))
-        config = matches[0] if len(matches) == 1 else None
+    config = select_polystrata_config(model_input)
     if config is None:
         return None
     try:
@@ -108,11 +107,12 @@ def _validate_mtp_payload(payload: dict, path: Path) -> None:
     if path.is_file():
         valid = path.stat().st_size > 0
     elif path.is_dir():
-        dense = path / "dense.bin"
-        valid = dense.is_file() and dense.stat().st_size > 0
         if _tier(payload) is not None:
             gguf = path.parent / "mtp-q2_0.gguf"
-            valid = valid and gguf.is_file() and gguf.stat().st_size > 0
+            valid = gguf.is_file() and gguf.stat().st_size > 0
+        else:
+            dense = path / "dense.bin"
+            valid = dense.is_file() and dense.stat().st_size > 0
     else:
         valid = False
     if not valid:

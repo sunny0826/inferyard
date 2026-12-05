@@ -14,6 +14,7 @@ from inferyard.provisioning.preparation_io import PreparationError, read_json
 
 from .polystrata_assets import discover_polystrata_lib_dirs, discover_polystrata_tokenizer_dir
 from .polystrata_credentials import check_no_plaintext_credentials
+from .polystrata_config import select_polystrata_config
 from .candidate_batch import raise_context_for_target
 from .polystrata_rebind import rebind_or_keep_polystrata_config
 from .strata_qwen4 import validate_qwen4_assets
@@ -306,6 +307,36 @@ def resolve_polystrata_model(
     min_context: int | None = None,
 ) -> tuple[Path, Path, dict | None, int, Path | None, str, str]:
     """Resolve GGUF, strata-*.json, or pack dir -> (asset, cfg, derived, ctx, tok, served, backend)."""
+    config_file = select_polystrata_config(model_input)
+    if config_file is not None:
+        (
+            asset,
+            cfg_path,
+            derived,
+            ctx,
+            tok,
+            resolved_served,
+            exe_dir,
+            explicit_backend,
+        ) = _resolve_existing_json(
+            installation,
+            config_file,
+            out_dir,
+            context_size,
+            system=system,
+            served_model=served_model,
+            default_asset_dir=model_input if model_input.is_dir() else None,
+            include_vision=include_vision,
+            managed_log_path=managed_log_path,
+            min_context=min_context,
+        )
+        backend = select_polystrata_backend(
+            installation,
+            system,
+            engine_dir=exe_dir,
+            explicit_backend=explicit_backend,
+        )
+        return asset, cfg_path, derived, ctx, tok, resolved_served, backend
     if model_input.is_file():
         suffix = model_input.suffix.lower()
         if suffix == ".gguf":
@@ -349,74 +380,12 @@ def resolve_polystrata_model(
                 resolved_served,
                 backend,
             )
-        if suffix == ".json":
-            (
-                asset,
-                cfg_path,
-                derived,
-                ctx,
-                tok,
-                resolved_served,
-                exe_dir,
-                explicit_backend,
-            ) = _resolve_existing_json(
-                installation,
-                model_input,
-                out_dir,
-                context_size,
-                system=system,
-                served_model=served_model,
-                include_vision=include_vision,
-                managed_log_path=managed_log_path,
-                min_context=min_context,
-            )
-            backend = select_polystrata_backend(
-                installation,
-                system,
-                engine_dir=exe_dir,
-                explicit_backend=explicit_backend,
-            )
-            return asset, cfg_path, derived, ctx, tok, resolved_served, backend
         if suffix == ".strata":
             raise PreparationError("polystrata_config_required")
         raise PreparationError("polystrata_model_unsupported")
 
     if model_input.is_dir():
-        matches = sorted(
-            p
-            for p in model_input.iterdir()
-            if p.is_file() and p.name.startswith("strata") and p.suffix == ".json"
-        )
-        if len(matches) != 1:
-            raise PreparationError("polystrata_config_required")
-        (
-            asset,
-            cfg_path,
-            derived,
-            ctx,
-            tok,
-            resolved_served,
-            exe_dir,
-            explicit_backend,
-        ) = _resolve_existing_json(
-            installation,
-            matches[0].resolve(strict=True),
-            out_dir,
-            context_size,
-            system=system,
-            served_model=served_model,
-            default_asset_dir=model_input,
-            include_vision=include_vision,
-            managed_log_path=managed_log_path,
-            min_context=min_context,
-        )
-        backend = select_polystrata_backend(
-            installation,
-            system,
-            engine_dir=exe_dir,
-            explicit_backend=explicit_backend,
-        )
-        return asset, cfg_path, derived, ctx, tok, resolved_served, backend
+        raise PreparationError("polystrata_config_required")
 
     raise PreparationError("polystrata_model_unsupported")
 
