@@ -1,0 +1,917 @@
+{
+  "schema_version": 1,
+  "description": "InferYard product and logic regression invariant manifest (INV-*). Every entry maps a real product invariant to verifiable mise tasks, CI workflow jobs, and concrete test symbols.",
+  "tiers": {
+    "L0": "PR-equivalent fast compile, lint, copy/terminology, schema, benchmark, file-length, and manifest self-checks (mise run regress:fast).",
+    "L1": "Full local deterministic cross-stack regression: CLI pytest, Studio Go unit+preview, and Studio real-CLI boundary E2E (mise run regress:local) plus macOS simulated UI workflows.",
+    "L2": "Opt-in real-hardware, live network, and physical multi-node E2E suites (mise run regress:hardware and .agents/skills/multi-platform-e2e/SKILL.md).",
+    "L3": "Packaging, release build boundary, and artifact publication verification (.github/workflows/release.yml)."
+  },
+  "invariants": [
+    {
+      "id": "INV-SCHEMA-01",
+      "domain": "schemas_and_bundles",
+      "tier": "L0",
+      "summary": "All 9 exported cross-process JSON schemas and bundled benchmark catalogs stay synchronized with code contracts.",
+      "entrypoints": [
+        "mise:schemas",
+        "mise:check:benchmarks",
+        "workflow:.github/workflows/package-check.yml::check"
+      ],
+      "evidence": [
+        {
+          "file": "cli/scripts/export_schemas.py",
+          "symbols": ["main"]
+        },
+        {
+          "file": "cli/tests/unit/test_scoring_contract.py",
+          "symbols": ["test_zh_smoke_all_40_reference_answers_pass_and_blank_answers_fail"]
+        }
+      ]
+    },
+    {
+      "id": "INV-SCORE-01",
+      "domain": "schemas_and_bundles",
+      "tier": "L1",
+      "summary": "Deterministic rule-based scoring, SVG extraction, and missing metrics stay null without zero-filling or judge models.",
+      "entrypoints": [
+        "mise:test:unit",
+        "mise:test",
+        "mise:regress:local"
+      ],
+      "evidence": [
+        {
+          "file": "cli/tests/unit/test_scoring_contract.py",
+          "symbols": [
+            "test_numeric_tolerance_and_hostile_exponents",
+            "test_parse_failure_and_partial_correct_fields_keep_denominators",
+            "test_failed_partial_answer_never_passes_quality",
+            "test_classification_macro_f1_includes_invalid_and_failed_answers",
+            "test_zh_smoke_all_40_reference_answers_pass_and_blank_answers_fail"
+          ]
+        },
+        {
+          "file": "cli/tests/integration/test_native_usage_null.py",
+          "symbols": ["test_cli_stream_usage"]
+        }
+      ]
+    },
+    {
+      "id": "INV-BUNDLE-02",
+      "domain": "schemas_and_bundles",
+      "tier": "L1",
+      "summary": "bundles list and custom external bundle verify validate schema and semantics end-to-end via CLI.",
+      "entrypoints": [
+        "mise:test",
+        "mise:regress:local"
+      ],
+      "evidence": [
+        {
+          "file": "cli/tests/integration/test_mcp_and_bundles_e2e.py",
+          "symbols": ["test_bundles_list_and_verify_custom_bundle_cli"]
+        }
+      ]
+    },
+    {
+      "id": "INV-RUN-01",
+      "domain": "benchmarks_and_evidence",
+      "tier": "L1",
+      "summary": "Real CLI init -> create/bind -> run -> report seals raw evidence and produces valid studio.json v3.",
+      "entrypoints": [
+        "mise:test",
+        "mise:test:studio:e2e",
+        "mise:regress:local"
+      ],
+      "evidence": [
+        {
+          "file": "cli/tests/integration/test_local_engine_runtime.py",
+          "symbols": ["test_formal_local_run_seals_and_renders_offline"]
+        },
+        {
+          "file": "studio/tests/e2e/chain_test.go",
+          "symbols": ["TestChainBindRunReport"]
+        }
+      ]
+    },
+    {
+      "id": "INV-EVID-01",
+      "domain": "benchmarks_and_evidence",
+      "tier": "L1",
+      "summary": "Sealed runs verify, rescore, and export offline, reject tampered artifacts, and redact echoed credentials.",
+      "entrypoints": [
+        "mise:test",
+        "mise:regress:local"
+      ],
+      "evidence": [
+        {
+          "file": "cli/tests/integration/test_cli_verification_workflow.py",
+          "symbols": ["test_canonical_artifact_workflow_is_offline_and_rejects_retired_presentation"]
+        },
+        {
+          "file": "cli/tests/integration/test_local_engine_runtime.py",
+          "symbols": ["test_sealed_queue_tampering_rejected_before_report"]
+        },
+        {
+          "file": "cli/tests/integration/test_runner.py",
+          "symbols": ["test_credential_echo_all_artifacts_redacted_and_not_scored"]
+        },
+        {
+          "file": "cli/tests/integration/test_public_package.py",
+          "symbols": ["test_public_summary_omits_private_text_and_preserves_denominators"]
+        }
+      ]
+    },
+    {
+      "id": "INV-DIRTY-01",
+      "domain": "benchmarks_and_evidence",
+      "tier": "L1",
+      "summary": "Dirty host state blocks new runs while an active residual process exists and requires explicit bound recovery once cleared.",
+      "entrypoints": [
+        "mise:test",
+        "mise:test:studio:e2e",
+        "mise:regress:local"
+      ],
+      "evidence": [
+        {
+          "file": "cli/tests/integration/test_local_engine_runtime.py",
+          "symbols": ["test_uncertain_generation_stays_dirty_even_with_zero_queue"]
+        },
+        {
+          "file": "studio/tests/e2e/multi_service_report_dirty_test.go",
+          "symbols": ["TestDirtyHostRecoveryRealCLI"]
+        }
+      ]
+    },
+    {
+      "id": "INV-HIST-01",
+      "domain": "benchmarks_and_evidence",
+      "tier": "L1",
+      "summary": "CLI outdated upgrade failure/retry recovery and long-report case table pagination work cleanly across Studio preview and native UI.",
+      "entrypoints": [
+        "mise:test:studio:all",
+        "mise:test:studio-ui:full"
+      ],
+      "evidence": [
+        {
+          "file": "studio/internal/pages/preview_updates_notifs_test.go",
+          "symbols": ["TestPreviewUpdateLifecycleAndCLIOutdatedRecovery"]
+        },
+        {
+          "file": "studio/tests/ui/PreviewUIWave3CoreWorkflows.swift",
+          "symbols": ["cliOutdatedUpgradeAndLongReportPagination"]
+        }
+      ]
+    },
+    {
+      "id": "INV-SPEED-01",
+      "domain": "context_speed",
+      "tier": "L1",
+      "summary": "Context speed runs record measurement gaps cleanly and surface localized failure diagnostics with read retry.",
+      "entrypoints": [
+        "mise:test",
+        "mise:test:studio:e2e",
+        "mise:test:studio-ui:full"
+      ],
+      "evidence": [
+        {
+          "file": "cli/tests/integration/test_context_speed_cli.py",
+          "symbols": ["test_public_five_trials_and_readonly_results"]
+        },
+        {
+          "file": "cli/tests/integration/test_context_speed_results.py",
+          "symbols": ["test_measurement_gaps"]
+        },
+        {
+          "file": "studio/tests/ui/PreviewUITests.swift",
+          "symbols": [
+            "contextSpeedResultAndHistory",
+            "contextSpeedFailureMissingAndReadRetry"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "INV-SPEED-02",
+      "domain": "context_speed",
+      "tier": "L1",
+      "summary": "Public 64K CLI context speed fixture runs on macOS, Linux, and Windows; fresh-workspace Studio 64K launch runs on macOS and Windows (Linux skips the community candidate).",
+      "entrypoints": [
+        "mise:test:studio:e2e",
+        "workflow:.github/workflows/nightly.yml::studio-e2e"
+      ],
+      "evidence": [
+        {
+          "file": "studio/tests/e2e/context_speed_test.go",
+          "symbols": [
+            "TestContextSpeedPublicCLI",
+            "TestStartContextSpeed64KFreshWorkspace"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "INV-MATRIX-01",
+      "domain": "matrix_and_sweep",
+      "tier": "L1",
+      "summary": "CLI matrix run enforces smoke gate, cross-group smoke cache reuse, L07 decode speed floor, forbidden args, and idempotent resume.",
+      "entrypoints": [
+        "mise:test",
+        "mise:regress:local"
+      ],
+      "evidence": [
+        {
+          "file": "cli/tests/integration/test_matrix_e2e.py",
+          "symbols": ["test_matrix_real_executor_smoke_gate_decode_floor_and_resume"]
+        }
+      ]
+    },
+    {
+      "id": "INV-MCP-01",
+      "domain": "matrix_and_sweep",
+      "tier": "L1",
+      "summary": "inferyard mcp stdio JSON-RPC server enforces single-run lock guard and reports detached matrix status.",
+      "entrypoints": [
+        "mise:test",
+        "mise:regress:local"
+      ],
+      "evidence": [
+        {
+          "file": "cli/tests/integration/test_mcp_and_bundles_e2e.py",
+          "symbols": ["test_mcp_real_stdio_subprocess_validate_start_lock_and_status"]
+        }
+      ]
+    },
+    {
+      "id": "INV-SWEEP-01",
+      "domain": "matrix_and_sweep",
+      "tier": "L1",
+      "summary": "Studio real-CLI Sweep covers grid pruning, 2-round Combo promotion, crash recovery without re-running completed items, preset overwrite guard, and remote sweep sync.",
+      "entrypoints": [
+        "mise:test:studio:e2e",
+        "mise:regress:local"
+      ],
+      "evidence": [
+        {
+          "file": "studio/tests/e2e/sweep_real_test.go",
+          "symbols": [
+            "TestSweepRealLifecycleComboAndCrashResume",
+            "TestRemoteNodeSweepLifecycle"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "INV-SWEEP-02",
+      "domain": "matrix_and_sweep",
+      "tier": "L1",
+      "summary": "Studio Sweep UI supports Grid/Combo configuration, invalid-combo pruning, recommended summary, and saving named presets.",
+      "entrypoints": [
+        "mise:test:studio:all",
+        "mise:test:studio-ui:full"
+      ],
+      "evidence": [
+        {
+          "file": "studio/internal/pages/preview_sweep_test.go",
+          "symbols": ["TestPreviewSweepScenesRenderAndStayInMemory"]
+        },
+        {
+          "file": "studio/tests/ui/PreviewUIWave3CoreWorkflows.swift",
+          "symbols": ["sweepConfigComboAndRecommendedPreset"]
+        }
+      ]
+    },
+    {
+      "id": "INV-SVC-01",
+      "domain": "local_services_and_ownership",
+      "tier": "L1",
+      "summary": "Standalone service lifecycle verifies PID ownership, rejects symlink roots/changed executables, and never auto-restarts crashed services.",
+      "entrypoints": [
+        "mise:test:studio:all",
+        "mise:test:studio:e2e",
+        "mise:regress:local"
+      ],
+      "evidence": [
+        {
+          "file": "studio/internal/core/serve_standalone_test.go",
+          "symbols": ["TestStartStandaloneRejectsSymlinkServeRootAndInstallationExecutableChange"]
+        },
+        {
+          "file": "studio/tests/e2e/standalone_test.go",
+          "symbols": ["TestStandaloneServeLifecycle"]
+        }
+      ]
+    },
+    {
+      "id": "INV-SVC-02",
+      "domain": "local_services_and_ownership",
+      "tier": "L1",
+      "summary": "Multi-service cards probe live usage and present exited/OOM recovery actions accurately.",
+      "entrypoints": [
+        "mise:test:studio:all",
+        "mise:test:studio-ui:full"
+      ],
+      "evidence": [
+        {
+          "file": "studio/internal/pages/preview_services_test.go",
+          "symbols": [
+            "TestPreviewMultiServicesUsageProbeAndDiscovery",
+            "TestPreviewServiceExitedAndOrphanRecovery"
+          ]
+        },
+        {
+          "file": "studio/tests/ui/PreviewUIExtendedWorkflows.swift",
+          "symbols": ["multiServiceAndExitRecovery"]
+        }
+      ]
+    },
+    {
+      "id": "INV-SVC-03",
+      "domain": "local_services_and_ownership",
+      "tier": "L1",
+      "summary": "Concurrent standalone services isolate ownership, survive Studio restart via adoption, and stop independently without orphan leakage.",
+      "entrypoints": [
+        "mise:test:studio:all",
+        "mise:test:studio:e2e",
+        "mise:regress:local"
+      ],
+      "evidence": [
+        {
+          "file": "studio/internal/core/services_multi_test.go",
+          "symbols": [
+            "TestMultiServiceParallelStartIndependentOwnersAndStop",
+            "TestMultiServiceShutdownKeepAndReopenMixedAdoptAndExitedWhileAway"
+          ]
+        },
+        {
+          "file": "studio/tests/e2e/multi_service_report_dirty_test.go",
+          "symbols": ["TestStandaloneMultiServiceAndAdoption"]
+        }
+      ]
+    },
+    {
+      "id": "INV-SVC-04",
+      "domain": "local_services_and_ownership",
+      "tier": "L1",
+      "summary": "Service parameters drawer, named presets, and orphan recovery update running service state cleanly.",
+      "entrypoints": [
+        "mise:test:studio:all",
+        "mise:test:studio-ui:full"
+      ],
+      "evidence": [
+        {
+          "file": "studio/internal/pages/preview_services_test.go",
+          "symbols": ["TestPreviewServiceParamsDrawerPresetsPortConflictAndLocalDir"]
+        },
+        {
+          "file": "studio/tests/ui/PreviewUIWave3CoreWorkflows.swift",
+          "symbols": ["serviceParamsPresetsAndOrphanRecovery"]
+        }
+      ]
+    },
+    {
+      "id": "INV-SVC-05",
+      "domain": "local_services_and_ownership",
+      "tier": "L1",
+      "summary": "macOS native libproc and lsof exclusivity probes distinguish idle ports, external client PIDs/LAN peers, and Studio descendants without false exclusive results on failure.",
+      "entrypoints": [
+        "mise:test:studio",
+        "mise:test:studio:all",
+        "mise:regress:local",
+        "workflow:.github/workflows/nightly.yml::macos-suite"
+      ],
+      "evidence": [
+        {
+          "file": "studio/internal/core/external_conn_probe_darwin_test.go",
+          "symbols": [
+            "TestDarwinExternalConnProbeRealLibprocAndLsof",
+            "TestDarwinExternalConnProbeErrorsAndLANPeer"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "INV-ENG-01",
+      "domain": "engines_and_models",
+      "tier": "L2",
+      "summary": "Real macOS local engines (llama-cpp, mlx-lm, vllm) complete one-click upgrade, re-check, and live inference execution.",
+      "entrypoints": [
+        "mise:test:studio-ui:engines:ci",
+        "mise:test:studio-ui:engines",
+        "mise:regress:hardware"
+      ],
+      "evidence": [
+        {
+          "file": "studio/tests/ui/EnginesRealUITests.swift",
+          "symbols": ["testAllSupportedEnginesUpgradeAndRun"]
+        }
+      ]
+    },
+    {
+      "id": "INV-ENG-02",
+      "domain": "engines_and_models",
+      "tier": "L2",
+      "summary": "Heavy engines (PolyStrata 4-stage and Bonsai 2.5 27B) execute isolated real-machine lifecycles without polluting host directories.",
+      "entrypoints": [
+        "mise:test:studio:e2e:polystrata",
+        "mise:test:studio:e2e:bonsai",
+        "mise:test:studio-ui:polystrata",
+        "mise:test:studio-ui:bonsai",
+        "mise:regress:hardware"
+      ],
+      "evidence": [
+        {
+          "file": "studio/tests/e2e/polystrata_real_test.go",
+          "symbols": ["TestPolystrataRealLifecycle"]
+        },
+        {
+          "file": "studio/tests/e2e/bonsai_real_test.go",
+          "symbols": ["TestBonsaiRealLifecycle"]
+        },
+        {
+          "file": "studio/tests/ui/PolystrataRealUITests.swift",
+          "symbols": ["testRealPolystrataStudioLifecycle"]
+        },
+        {
+          "file": "studio/tests/ui/BonsaiRealUITests.swift",
+          "symbols": ["testRealBonsaiStudioLifecycle"]
+        }
+      ]
+    },
+    {
+      "id": "INV-DL-01",
+      "domain": "engines_and_models",
+      "tier": "L1",
+      "summary": "Resumable HTTP Range downloads recover .part files across mid-stream disconnects, verify SHA-256 before atomic publish, and reject tampered payloads.",
+      "entrypoints": [
+        "mise:test",
+        "mise:regress:local"
+      ],
+      "evidence": [
+        {
+          "file": "cli/tests/integration/test_provisioning_and_proxy_e2e.py",
+          "symbols": [
+            "test_resumable_part_download_survives_midstream_drop_and_verifies_sha256",
+            "test_tampered_sha256_rejected_without_publishing_artifact"
+          ]
+        },
+        {
+          "file": "cli/tests/unit/test_node_downloads.py",
+          "symbols": [
+            "test_cancelling_stops_blocked_transfer_and_respects_resume",
+            "test_resume_download_removes_corrupted_output_on_checksum_mismatch"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "INV-LIB-01",
+      "domain": "engines_and_models",
+      "tier": "L1",
+      "summary": "Library separates managed vs external roots, enforces engine eligibility/cleanup guards, and performs one-click engine updates.",
+      "entrypoints": [
+        "mise:test:studio:all",
+        "mise:test:studio-ui:full"
+      ],
+      "evidence": [
+        {
+          "file": "studio/internal/core/workspace_cleanup_test.go",
+          "symbols": [
+            "TestCleanWorkspaceArtifactsRemovesArtifactsAndPreservesAssets",
+            "TestCleanWorkspaceArtifactsRejectsRegisteredEngineOverlap"
+          ]
+        },
+        {
+          "file": "studio/tests/ui/PreviewUIWave3CoreWorkflows.swift",
+          "symbols": ["libraryExtraRootsEdgeStatesAndEngineUpdate"]
+        }
+      ]
+    },
+    {
+      "id": "INV-DL-02",
+      "domain": "engines_and_models",
+      "tier": "L2",
+      "summary": "Public Hugging Face and ModelScope URL pinning/resolution and real small-model acquisition work end-to-end on live networks.",
+      "entrypoints": [
+        "mise:test",
+        "mise:test:studio:all",
+        "mise:regress:hardware",
+        "workflow:.github/workflows/nightly.yml::model-e2e"
+      ],
+      "evidence": [
+        {
+          "file": "cli/tests/unit/test_node_downloads.py",
+          "symbols": ["test_model_worker_resolves_repositories_and_accepts_pinned_direct_links"]
+        },
+        {
+          "file": "studio/internal/core/catalog_test.go",
+          "symbols": ["TestCatalogModelURLsArePinned"]
+        },
+        {
+          "file": "studio/tests/ui/EnginesRealUITests.swift",
+          "symbols": ["testAllSupportedEnginesUpgradeAndRun"]
+        }
+      ]
+    },
+    {
+      "id": "INV-RPT-01",
+      "domain": "reports_compare_and_share",
+      "tier": "L1",
+      "summary": "Multi-run batch reports aggregate, filter, switch, and expand rows accurately across Studio preview and native UI.",
+      "entrypoints": [
+        "mise:test:studio:all",
+        "mise:test:studio-ui:full"
+      ],
+      "evidence": [
+        {
+          "file": "studio/internal/pages/preview_reports_test.go",
+          "symbols": [
+            "TestPreviewReportMultiRunWorkflowStaysInMemory",
+            "TestPreviewReportSpecialtyScenesInteractive"
+          ]
+        },
+        {
+          "file": "studio/tests/ui/PreviewUIExtendedWorkflows.swift",
+          "symbols": ["batchReportSelectorAndOverview"]
+        }
+      ]
+    },
+    {
+      "id": "INV-RPT-02",
+      "domain": "reports_compare_and_share",
+      "tier": "L1",
+      "summary": "Real-CLI CreateReport and CompareReports preserve null missing quality metrics and remain readable offline.",
+      "entrypoints": [
+        "mise:test:studio:e2e",
+        "mise:regress:local"
+      ],
+      "evidence": [
+        {
+          "file": "studio/tests/e2e/multi_service_report_dirty_test.go",
+          "symbols": ["TestReportCreateAndCompareRealCLI"]
+        }
+      ]
+    },
+    {
+      "id": "INV-RPT-03",
+      "domain": "reports_compare_and_share",
+      "tier": "L1",
+      "summary": "Studio Compare, Create-from-history, SVG source preview, and Share Card export work end-to-end.",
+      "entrypoints": [
+        "mise:test:studio:all",
+        "mise:test:studio-ui:full"
+      ],
+      "evidence": [
+        {
+          "file": "studio/internal/pages/preview_share_card_test.go",
+          "symbols": ["TestPreviewShareCardSceneInteractive"]
+        },
+        {
+          "file": "studio/tests/ui/PreviewUIWave3ReportsNodesSettings.swift",
+          "symbols": ["reportCompareCreateSVGAndShareCard"]
+        }
+      ]
+    },
+    {
+      "id": "INV-NODE-01",
+      "domain": "remote_nodes_and_tunnels",
+      "tier": "L1",
+      "summary": "Go Hub <-> Python NodeAgent loopback pairing, mTLS control/RPC, bidirectional SSE tunnel, and offline remote report sync work cleanly.",
+      "entrypoints": [
+        "mise:test",
+        "mise:test:studio:e2e",
+        "mise:regress:local"
+      ],
+      "evidence": [
+        {
+          "file": "cli/tests/integration/test_node_agent.py",
+          "symbols": [
+            "test_mtls_control_ping_and_rpc",
+            "test_tunnel_bidirectional_sse_bytes_and_port_rejection"
+          ]
+        },
+        {
+          "file": "cli/tests/integration/test_node_pairing.py",
+          "symbols": [
+            "test_pairing_approval_persists_restricted_credentials",
+            "test_zero_ip_udp_discovery_joins_with_code_only"
+          ]
+        },
+        {
+          "file": "studio/tests/e2e/remote_node_loopback_test.go",
+          "symbols": ["TestRemoteNodeGoHubPythonAgentLoopback"]
+        },
+        {
+          "file": "studio/tests/e2e/remote_node_unified_ux_test.go",
+          "symbols": ["TestRemoteNodeUnifiedUXLifecycle"]
+        }
+      ]
+    },
+    {
+      "id": "INV-NODE-02",
+      "domain": "remote_nodes_and_tunnels",
+      "tier": "L2",
+      "summary": "Pairing code TTL expires after 5 minutes idle, disables copy, and recovers cleanly on refresh.",
+      "entrypoints": [
+        "mise:test:studio-ui:pairing-expiry",
+        "mise:regress:hardware"
+      ],
+      "evidence": [
+        {
+          "file": "studio/tests/ui/PairingExpiryRealUITests.swift",
+          "symbols": ["testRealPairingDialogIdleAcrossFiveMinuteExpiry"]
+        }
+      ]
+    },
+    {
+      "id": "INV-NODE-03",
+      "domain": "remote_nodes_and_tunnels",
+      "tier": "L1",
+      "summary": "Remote node UI covers pairing, OS command toggle, approval, tunnel/logs, remote library, and config rename consistently with local UX.",
+      "entrypoints": [
+        "mise:test:studio:all",
+        "mise:test:studio-ui:full"
+      ],
+      "evidence": [
+        {
+          "file": "studio/internal/pages/preview_nodes_test.go",
+          "symbols": [
+            "TestPreviewSwitcherPopoverManagementAndRemoteLibrary",
+            "TestPreviewRemoteUnifiedEngineUpdateServicesAndBenchmarks"
+          ]
+        },
+        {
+          "file": "studio/tests/ui/PreviewUIWave3ReportsNodesSettings.swift",
+          "symbols": ["remoteNodesPairingServicesLibraryAndConfig"]
+        }
+      ]
+    },
+    {
+      "id": "INV-NODE-04",
+      "domain": "remote_nodes_and_tunnels",
+      "tier": "L1",
+      "summary": "Remote NodeAgent refuses CLI upgrades while a job is active, reconnects after control drop, and renders platform autostart manifests without host side effects.",
+      "entrypoints": [
+        "mise:test",
+        "mise:regress:local"
+      ],
+      "evidence": [
+        {
+          "file": "cli/tests/integration/test_node_agent_lifecycle_e2e.py",
+          "symbols": [
+            "test_node_cli_upgrade_refuses_while_job_active_over_mtls",
+            "test_node_agent_reconnects_after_control_drop_and_flushes_rpc",
+            "test_autostart_manifests_render_all_platforms_without_host_side_effects"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "INV-NODE-05",
+      "domain": "remote_nodes_and_tunnels",
+      "tier": "L2",
+      "summary": "Real-machine LAN zero-IP UDP broadcast discovery and Hyper-V virtual interface filtering pass on local multi-NIC hosts.",
+      "entrypoints": [
+        "mise:test:studio:e2e:lan",
+        "mise:regress:hardware"
+      ],
+      "evidence": [
+        {
+          "file": "studio/tests/e2e/remote_node_lan_real_test.go",
+          "symbols": [
+            "TestRemoteNodeHostInterfacesAndHyperVFilter",
+            "TestRemoteNodeLANRealBroadcast"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "INV-NODE-06",
+      "domain": "remote_nodes_and_tunnels",
+      "tier": "L2",
+      "summary": "Real linux/amd64 remote node (e.g. omarchy) pairing and engine install pass under INFERYARD_LINUX_E2E=1; full serve, benchmark, report-sync, and CLI upgrade stages additionally require INFERYARD_LINUX_E2E_FULL=1 and INFERYARD_LINUX_UPGRADE_TARGET (Windows real-node runs stay manual via multi-platform-e2e).",
+      "entrypoints": [
+        "skill:.agents/skills/multi-platform-e2e/SKILL.md"
+      ],
+      "evidence": [
+        {
+          "file": "studio/tests/e2e/remote_node_linux_real_test.go",
+          "symbols": ["TestRemoteNodeLinuxReal"]
+        }
+      ]
+    },
+    {
+      "id": "INV-I18N-01",
+      "domain": "settings_i18n_and_proxy",
+      "tier": "L0",
+      "summary": "Studio en/zh-Hans catalogs maintain 100% key and placeholder parity, zero hardcoded CJK in Go prod code, and repository-wide glossary compliance.",
+      "entrypoints": [
+        "mise:lint:copy",
+        "mise:lint:studio",
+        "mise:regress:fast"
+      ],
+      "evidence": [
+        {
+          "file": "studio/internal/l10n/l10n_test.go",
+          "symbols": [
+            "TestCatalogKeyAndPlaceholderParity",
+            "TestNoCJKOrFullwidthInEnglishCatalog",
+            "TestNoHardcodedCJKInStudioProdCode",
+            "TestAllReferencedKeysExistInCatalog"
+          ]
+        },
+        {
+          "file": "tools/test_terminology.py",
+          "symbols": ["test_clean_real_repo_passes"]
+        }
+      ]
+    },
+    {
+      "id": "INV-SET-01",
+      "domain": "settings_i18n_and_proxy",
+      "tier": "L1",
+      "summary": "Settings theme selection, About diagnostics copy, and live en <-> zh-Hans switching apply immediately without leaked i18n keys.",
+      "entrypoints": [
+        "mise:test:studio:all",
+        "mise:test:studio-ui:full"
+      ],
+      "evidence": [
+        {
+          "file": "studio/internal/pages/preview_test.go",
+          "symbols": ["TestPreviewScenesAllLoadAndSaveSettingsPreservesProxy"]
+        },
+        {
+          "file": "studio/tests/ui/PreviewUIWave3ReportsNodesSettings.swift",
+          "symbols": ["settingsAppearanceLiveLanguageAndAbout"]
+        }
+      ]
+    },
+    {
+      "id": "INV-NET-01",
+      "domain": "settings_i18n_and_proxy",
+      "tier": "L1",
+      "summary": "External downloads route through explicit download proxies while loopback health probes bypass proxies even with NO_PROXY cleared.",
+      "entrypoints": [
+        "mise:test",
+        "mise:test:studio:all",
+        "mise:regress:local"
+      ],
+      "evidence": [
+        {
+          "file": "cli/tests/integration/test_provisioning_and_proxy_e2e.py",
+          "symbols": ["test_proxy_isolation_downloads_use_explicit_proxy_while_loopback_probes_bypass"]
+        },
+        {
+          "file": "studio/internal/core/system_proxy_test.go",
+          "symbols": ["TestSystemFallbackProxyFuncNoProxyAndSubprocessCleanup"]
+        }
+      ]
+    },
+    {
+      "id": "INV-DESK-01",
+      "domain": "desktop_tray_and_updates",
+      "tier": "L1",
+      "summary": "Desktop tray menu state, progress quantization, and notification inbox reflect live workloads without deadlocks.",
+      "entrypoints": [
+        "mise:test:studio:all",
+        "mise:test:studio-ui:full"
+      ],
+      "evidence": [
+        {
+          "file": "studio/internal/desktop/tray_test.go",
+          "symbols": [
+            "TestBuildTrayMenuLayeredSectionsAndActions",
+            "TestTrayBackgroundUpdateDoesNotDeadlockWithAppearanceCallback"
+          ]
+        },
+        {
+          "file": "studio/internal/desktop/tray_bridge_test.go",
+          "symbols": [
+            "TestProjectTrayServicesActionsAndBenchmarkLock",
+            "TestConcurrentRunningServiceAndExitedAlertCoexist"
+          ]
+        },
+        {
+          "file": "studio/internal/pages/preview_updates_notifs_test.go",
+          "symbols": ["TestPreviewNotificationsCenterAndDesignSystem"]
+        },
+        {
+          "file": "studio/tests/ui/PreviewUIExtendedWorkflows.swift",
+          "symbols": ["updateAndNotifications"]
+        }
+      ]
+    },
+    {
+      "id": "INV-UPD-01",
+      "domain": "desktop_tray_and_updates",
+      "tier": "L1",
+      "summary": "Studio self-update rejects tampered SHA-256 checksums/active workloads, and auto CLI upgrade retries, surfaces failure banners, or clears stale errors on recovery.",
+      "entrypoints": [
+        "mise:test:studio:all",
+        "mise:regress:local"
+      ],
+      "evidence": [
+        {
+          "file": "studio/internal/core/update_test.go",
+          "symbols": ["TestUpdateDownloadVerifyChecksumRejectionCancelAndRetry"]
+        },
+        {
+          "file": "studio/internal/core/update_guard_test.go",
+          "symbols": ["TestUpdateAdmissionFreezeCancelGuardPreApplyVerifyAndWindowsRecovery"]
+        },
+        {
+          "file": "studio/internal/core/cli_upgrade_test.go",
+          "symbols": [
+            "TestStartAutoCLIUpgradeTriggersOnOutdatedAndPublishesReset",
+            "TestStartAutoCLIUpgradeRetriesAndSurfacesFailureBanner",
+            "TestStartAutoCLIUpgradeRecoversWhenCLIBecomesCompatibleAfterAttempt",
+            "TestUpgradeCLIShortCircuitsWhenAlreadyCompatible"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "INV-PLAT-01",
+      "domain": "cross_platform_ci",
+      "tier": "L1",
+      "summary": "Windows Studio Go tests and CLI pytest run cleanly without Unix-permission failures on Nightly Windows runners.",
+      "entrypoints": [
+        "workflow:.github/workflows/nightly.yml::cli-tests",
+        "workflow:.github/workflows/nightly.yml::studio-tests",
+        "workflow:.github/workflows/nightly.yml::studio-e2e"
+      ],
+      "evidence": [
+        {
+          "file": "cli/tests/integration/test_windows_platform.py",
+          "symbols": ["test_wrong_native_identity_blocks"]
+        },
+        {
+          "file": "studio/internal/core/node_test.go",
+          "symbols": ["TestNodeStoreHasNoSecretsAndFiltersCorruption"]
+        },
+        {
+          "file": "studio/internal/core/sweep_store_test.go",
+          "symbols": ["TestSweepRecordRoundTripAndList"]
+        }
+      ]
+    },
+    {
+      "id": "INV-PLAT-02",
+      "domain": "cross_platform_ci",
+      "tier": "L1",
+      "summary": "Linux Nightly runs Studio E2E and Linux VM model-e2e, and macOS Nightly runs full 17-workflow UI plus production ReleaseUITests smoke.",
+      "entrypoints": [
+        "workflow:.github/workflows/nightly.yml::studio-e2e",
+        "workflow:.github/workflows/nightly.yml::model-e2e",
+        "workflow:.github/workflows/nightly.yml::macos-suite"
+      ],
+      "evidence": [
+        {
+          "file": "cli/tests/packaging/ci_model_e2e.py",
+          "symbols": ["main"]
+        },
+        {
+          "file": "cli/tests/packaging/linux_candidate.py",
+          "symbols": ["prepare_linux_candidate"]
+        },
+        {
+          "file": "studio/tests/ui/ReleaseUITests.swift",
+          "symbols": ["testProductionPagesAndRealReport"]
+        },
+        {
+          "file": "studio/tests/ui/test_run_release.py",
+          "symbols": ["test_release_runner_supports_test_without_building"]
+        }
+      ]
+    },
+    {
+      "id": "INV-REL-01",
+      "domain": "packaging_and_release",
+      "tier": "L3",
+      "summary": "Release builds exclude --debug-ui and --dev-* flags, enforce version and release manifest integrity, and verify cross-OS artifacts.",
+      "entrypoints": [
+        "mise:lint:studio",
+        "mise:test:tools",
+        "workflow:.github/workflows/release.yml::cli",
+        "workflow:.github/workflows/release.yml::studio"
+      ],
+      "evidence": [
+        {
+          "file": "studio/options_release_test.go",
+          "symbols": ["TestReleaseDoesNotExposeDebugUI"]
+        },
+        {
+          "file": "studio/dev_mode_release_test.go",
+          "symbols": ["TestReleaseDoesNotExposeDevelopmentFlags"]
+        },
+        {
+          "file": "tools/test_release.py",
+          "symbols": ["test_guardrails_reject_dirty_non_main_existing_tag_and_merge_mismatch"]
+        },
+        {
+          "file": "tools/test_release_manifest.py",
+          "symbols": ["test_build_release_manifest_requires_checksums"]
+        }
+      ]
+    }
+  ]
+}

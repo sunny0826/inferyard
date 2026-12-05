@@ -38,7 +38,7 @@ Check and update the corresponding docs whenever a PR changes user-visible behav
 
 ### 3. Pre-PR Verification Steps
 
-1. Run the fast PR gate (`mise run check:fast`, covering `lint`, `lint:copy`, `schemas`, `check:benchmarks`, `lint:studio`, and the incremental 500-line code file cap), plus targeted unit/preview tests (`mise run test:unit`, `mise run test:studio`, `mise run test:studio:preview`) when touching behavioral or i18n logic. Full CLI/Studio suites and cross-platform E2E run in [nightly.yml](.github/workflows/nightly.yml) and [release.yml](.github/workflows/release.yml).
+1. Run the fast L0 regression gate (`mise run regress:fast`, covering `check:fast` plus tooling and `tools/regression_manifest.json` `INV-*` symbol validation). For cross-stack local verification, run `mise run regress:local` (L0 gate + full CLI `pytest` + single-pass Studio Go unit/preview + Studio real-CLI E2E), or targeted suites (`mise run test:unit`, `mise run test:studio:all`). Heavy real-hardware suites live under `mise run regress:hardware -- --list`, and full cross-platform matrices run in [nightly.yml](.github/workflows/nightly.yml) and [release.yml](.github/workflows/release.yml).
 2. Verify that any updated Studio UI labels match the exact text in `en.json` (for English docs) and `zh-Hans.json` (for Chinese docs).
 3. Verify that all relative links and anchors in edited Markdown files resolve to existing files.
 4. Complete the **Copy (i18n) & Documentation Checklist** in the PR description before requesting review or merging.

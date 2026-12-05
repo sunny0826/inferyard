@@ -25,9 +25,15 @@ mise exec -- uv run --frozen pytest -n auto -q
 mise exec -- uv run --frozen ruff check src tests scripts
 mise exec -- uv run --frozen python scripts/export_schemas.py --check
 
-# Studio（在仓库根执行 mise tasks；test:studio / test:studio:preview 当前在 macOS 运行，Windows internal/core 单测存在既有权限位限制；test:studio:e2e 跨平台运行并先同步本仓库 CLI）
+# 统一回归入口（在仓库根执行；INV-* 覆盖清单见 tools/regression_manifest.json）
+mise run regress:fast       # L0：PR 级门禁 + 工具与 INV-* 清单自检
+mise run regress:local      # L1：L0 + CLI 全量 pytest + Studio 单遍单测/预览 + Studio 真 CLI E2E
+mise run regress:hardware -- --list  # L2：按需本机真机与 macOS 原生 UI 套件
+
+# Studio（在仓库根执行 mise tasks；test:studio:all 单遍覆盖单测与 ui_debug 预览；test:studio:e2e 跨平台运行并先同步本仓库 CLI）
 mise run test:studio
 mise run test:studio:preview
+mise run test:studio:all
 mise run test:studio:e2e
 
 # macOS 原生 UI E2E（需已登录桌面与完整 Xcode，在仓库根执行）
