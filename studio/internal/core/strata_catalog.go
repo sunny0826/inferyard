@@ -1,6 +1,9 @@
 package core
 
-import "inferyard/studio/internal/l10n"
+import (
+	"inferyard/studio/internal/l10n"
+	"strings"
+)
 
 const (
 	strataCatalogVersion  = "v0.2.26"
@@ -35,11 +38,12 @@ func strataProvider() EngineCatalogProvider {
 	)
 	feed := strataCatalogArtifact(
 		"update_feed", "core.engine_catalog.artifact.strata_feed",
-		"strata-feed.json", 57141,
+		"strata-feed.json", 56863,
 		"b9b8479f77d4ece0be52cac0b979999350dea402e5a1e268745b1fcf3e1b1054",
 	)
-	unixInstall := "curl -fsSL " + strataCatalogDownload + "install.sh | bash"
-	windowsInstall := "powershell -ExecutionPolicy Bypass -Command \"iwr -useb " + strataCatalogDownload + "install.ps1 | iex\""
+	feedURL := strings.TrimSuffix(strataCatalogDownload, "/")
+	unixInstall := "STRATA_FEED=" + feedURL + " curl -fsSL " + strataCatalogDownload + "install.sh | bash"
+	windowsInstall := "powershell -ExecutionPolicy Bypass -Command \"$env:STRATA_FEED=" + feedURL + "; iwr -useb " + strataCatalogDownload + "install.ps1 | iex\""
 	return StaticEngineProvider{
 		Family: EngineFamilyCatalog{
 			ID:             "strata",
@@ -48,7 +52,7 @@ func strataProvider() EngineCatalogProvider {
 			ModelFormat:    "strata",
 			HomepageURL:    strataCatalogHomepage,
 			ReleasesURL:    strataCatalogReleases,
-			SupportsWizard: false,
+			SupportsWizard: true,
 			ExternalApp:    true,
 			Releases: []EngineRelease{
 				{

@@ -5,6 +5,7 @@ import (
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/icons/remixicon"
+	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 )
 
@@ -12,7 +13,7 @@ func (s *viewState) renderServiceEngineTuningSection(c *ui.Context) {
 	t := tokens(c)
 	st := &s.serviceParams
 	family := s.serviceParamsEngineFamily(st.engine)
-	collapseReveal(c, "service-engine-tuning", family != "polystrata", t.Density.Row, func() {
+	collapseReveal(c, "service-engine-tuning", !inferyard.IsStrataServerFamily(family), t.Density.Row, func() {
 		cols := 2
 		if compactLayout(c) {
 			cols = 1

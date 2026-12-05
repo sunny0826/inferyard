@@ -39,8 +39,10 @@ func (s *viewState) serviceParamsEngineFamily(engineName string) string {
 		return "vllm"
 	case strings.Contains(lower, "mlx"):
 		return "mlx-lm"
-	case strings.Contains(lower, "polystrata") || strings.Contains(lower, "strata"):
+	case strings.Contains(lower, "polystrata"):
 		return "polystrata"
+	case strings.Contains(lower, "strata"):
+		return "strata"
 	default:
 		return "llama-cpp"
 	}
@@ -54,6 +56,8 @@ func serviceParamsFormatKeyForFamily(family string) string {
 		return "services.params.format.hf"
 	case "polystrata":
 		return "services.params.format.polystrata"
+	case "strata":
+		return "services.params.format.strata"
 	default:
 		return "services.params.format.gguf"
 	}

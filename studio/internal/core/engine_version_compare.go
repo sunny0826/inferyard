@@ -186,6 +186,8 @@ func normalizeCatalogFamilyID(candidates ...string) string {
 			return "llama-cpp"
 		case lower == "polystrata" || strings.Contains(lower, "polystrata"):
 			return "polystrata"
+		case lower == "strata" || strings.Contains(lower, "strata"):
+			return "strata"
 		case lower == "mlx-lm" || lower == "mlx_lm" || strings.Contains(lower, "mlx"):
 			return "mlx-lm"
 		case lower == "vllm" || strings.Contains(lower, "vllm"):

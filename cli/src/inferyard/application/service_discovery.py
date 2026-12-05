@@ -11,7 +11,7 @@ from inferyard.platforms.service_discovery import DiscoveryError, collect_listen
 _HEALTH_MAX_BYTES = 64 * 1024
 
 
-def _polystrata_health_metadata(payload: bytes) -> dict | None:
+def _strata_health_metadata(payload: bytes) -> dict | None:
     try:
         value = strict_json_loads(payload.decode("utf-8"))
     except ContractError, ValueError, UnicodeError:
@@ -25,7 +25,6 @@ def _polystrata_health_metadata(payload: bytes) -> dict | None:
         else None
     )
     return {
-        "engine_family": "polystrata",
         "loaded": loaded,
         "max_context": max_ctx,
     }
@@ -46,7 +45,7 @@ def _get(client, url, *, models=False):
                     if len(payload) > _HEALTH_MAX_BYTES:
                         oversized = True
                         break
-                meta = None if oversized else _polystrata_health_metadata(bytes(payload))
+                meta = None if oversized else _strata_health_metadata(bytes(payload))
                 return category, meta, None
             if category != "2xx":
                 return category, None, f"models_http_{category}"

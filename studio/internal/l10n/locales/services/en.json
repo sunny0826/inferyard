@@ -109,6 +109,7 @@
   "services.params.format.mlx": "MLX directory models",
   "services.params.format.hf": "HF / Safetensors models",
   "services.params.format.polystrata": "PolyStrata Pack / supported GGUF",
+  "services.params.format.strata": "Strata prepared config / supported GGUF",
   "services.params.compat_models_one": "1 compatible model",
   "services.params.compat_models_many": "{count} compatible models",
   "services.params.no_compat_models": "No installed models match this engine ({format}). Download or add a compatible model in Library.",

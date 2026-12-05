@@ -322,7 +322,7 @@ func validCandidateParameters(fields map[string]json.RawMessage, local bool, fam
 	}
 	if local {
 		maxCtx := int64(32768)
-		if family == PolystrataFamily {
+		if IsStrataServerFamily(family) {
 			maxCtx = 524288
 		}
 		if *temperature != 0 || *maxTokens > 32768 || *contextSize > maxCtx {

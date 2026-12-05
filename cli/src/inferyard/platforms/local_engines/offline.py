@@ -40,7 +40,7 @@ def validate_frozen_identity(config, local_identity, *, files):
     _require(declaration["family"] == engine["family"])
     _require(declaration["environment"] == engine["environment"])
     if engine["family"] != "lmstudio":
-        if engine["family"] != "polystrata":
+        if engine["family"] not in STRATA_SERVER_FAMILIES:
             _require(declaration["working_directory"] == engine["working_directory"])
         try:
             validate_arguments(config)

@@ -42,12 +42,12 @@ def validate_config(config):
     require(
         (family in STRATA_SERVER_FAMILIES) == ("polystrata_config_path" in engine),
         "config.engine.polystrata_config_path",
-        "polystrata_config_path is required for polystrata only",
+        "polystrata_config_path is required for polystrata and strata only",
     )
     require(
         (family in STRATA_SERVER_FAMILIES) == ("polystrata_config_sha256" in engine),
         "config.engine.polystrata_config_sha256",
-        "polystrata_config_sha256 is required for polystrata only",
+        "polystrata_config_sha256 is required for polystrata and strata only",
     )
     if "polystrata_config_path" in engine:
         require(

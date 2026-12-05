@@ -29,6 +29,7 @@ type localEngineWizardState struct {
 }
 
 var localEngineFamilyOptions = []components.NativeSelectOption[string]{
+	{Value: "strata", Label: "Strata"},
 	{Value: "polystrata", Label: "PolyStrata"},
 	{Value: "llama-cpp", Label: "llama.cpp"},
 	{Value: "mlx-lm", Label: "mlx-lm"},

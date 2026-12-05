@@ -70,7 +70,7 @@ def _polystrata_context(payload):
     return None
 
 
-def _polystrata_service(payload, config, health):
+def _strata_server_service(family, payload, config, health):
     served = config["engine"]["served_model"]
     expected_ctx = config["conditions"]["context_size"]
     if not isinstance(health, dict) or health.get("service") != "strata":
@@ -101,11 +101,11 @@ def _polystrata_service(payload, config, health):
     ):
         raise FitTransportError("engine_version_unverified")
     return {
-        "engine": "polystrata",
+        "engine": family,
         "version": version.strip(),
         "served_model": served,
         "max_context": reported_ctx,
-        "version_source": VERSION_PATHS["polystrata"],
+        "version_source": VERSION_PATHS[family],
     }
 
 
@@ -130,7 +130,7 @@ def sanitize_polystrata_status(raw_body: str) -> dict:
 def service(family, payload, config, *, sources=None, health=None):
     served = config["engine"]["served_model"]
     if family in STRATA_SERVER_FAMILIES:
-        return _polystrata_service(payload, config, health)
+        return _strata_server_service(family, payload, config, health)
     if family == "lmstudio":
         return observer_service(payload, served, FitTransportError)
     if family == "llama-cpp":

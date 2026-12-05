@@ -97,7 +97,7 @@ def validate_startup(config, declaration, arguments, executable, cwd):
     engine = config["engine"]
     if (
         (
-            engine["family"] != "polystrata"
+            engine["family"] not in STRATA_SERVER_FAMILIES
             and engine["working_directory"] != declaration["working_directory"]
         )
         or str(cwd) != str(Path(engine["working_directory"]).resolve())

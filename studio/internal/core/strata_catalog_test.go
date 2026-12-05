@@ -20,6 +20,9 @@ func TestStrataCatalogUsesOfficialDownloadsNotPolystrata(t *testing.T) {
 	if family.Name != "Strata" || family.ModelFormat != "strata" || family.ExternalApp != true {
 		t.Fatalf("unexpected Strata identity: %+v", family)
 	}
+	if !family.SupportsWizard {
+		t.Fatal("Strata catalog entry cannot open the local engine wizard")
+	}
 	for _, platform := range []string{"darwin/arm64", "linux/amd64", "windows/amd64"} {
 		builds := family.Releases[0].BuildsForPlatform(platform)
 		if len(builds) != 1 || builds[0].AcquireMode != EngineAcquireExternalPage {
@@ -34,6 +37,12 @@ func TestStrataCatalogUsesOfficialDownloadsNotPolystrata(t *testing.T) {
 		}
 		if strings.Contains(strings.ToLower(builds[0].InstallCommand), "simplexai") {
 			t.Fatalf("PolyStrata source leaked into Strata build: %s", builds[0].InstallCommand)
+		}
+		if !strings.Contains(builds[0].InstallCommand, "STRATA_FEED=https://github.com/Niko1221/Strata/releases/download/v0.2.26") {
+			t.Fatalf("install command does not pin the v0.2.26 feed: %s", builds[0].InstallCommand)
+		}
+		if artifacts[1].Bytes != 56863 {
+			t.Fatalf("strata-feed.json bytes = %d, want 56863", artifacts[1].Bytes)
 		}
 	}
 }

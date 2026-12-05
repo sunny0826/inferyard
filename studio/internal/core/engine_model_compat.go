@@ -134,7 +134,7 @@ func CompatibleStandaloneEngine(model ModelAsset, eng EngineAsset) bool {
 	case "", "llama-cpp":
 		return model.Format == "gguf"
 	case "strata":
-		if model.Format == "strata" {
+		if model.Format == "strata" || model.Format == "strata_pack" {
 			return true
 		}
 		if model.Format != "gguf" {

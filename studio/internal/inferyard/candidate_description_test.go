@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-func TestCandidateDescriptionAcceptsLocalStrataHighBudget(t *testing.T) {
+func TestCandidateDescriptionAcceptsLocalStrataHighBudgetAndContext(t *testing.T) {
 	hash := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	details := map[string]any{
 		"schema_version": 3,
@@ -21,7 +21,7 @@ func TestCandidateDescriptionAcceptsLocalStrataHighBudget(t *testing.T) {
 			"template":     map[string]any{"path": "/candidate/chat-template.jinja", "sha256": hash},
 		},
 		"generation": map[string]any{"temperature": 0, "max_tokens": 32512, "reasoning_mode": "on"},
-		"conditions": map[string]any{"context_size": 32768},
+		"conditions": map[string]any{"context_size": 131072},
 		"endpoint":   map[string]any{"url": "http://127.0.0.1:48857", "server_pid": 1, "process_start_ticks": 1},
 		"safety":     map[string]any{"interval_seconds": 1, "check_environment": false},
 		"bound":      false, "effective_parameters": nil, "effective_template": nil,
