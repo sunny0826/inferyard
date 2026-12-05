@@ -7,6 +7,11 @@ import re
 from pathlib import Path
 
 _VERSION = re.compile(r"^(\d+(?:\.\d+)*)")
+_PLATFORM_MARKERS = {
+    "Darwin": ("-macos-arm64-",),
+    "Linux": ("-linux-x86_64-", "-linux-x64-"),
+    "Windows": ("-windows-x86_64-", "-windows-x64-"),
+}
 
 
 def _version_key(path: Path) -> tuple[tuple[int, ...], str]:
@@ -32,22 +37,46 @@ def _child_dirs(parent: Path) -> list[Path]:
         return []
 
 
+def _valid_terminal(path: Path) -> bool:
+    return (path / "serve").is_dir() and (path / "setup.py").is_file()
+
+
 def versioned_terminal(root: Path) -> Path | None:
-    for candidate in _child_dirs(root / "terminal"):
-        if (candidate / "serve").is_dir() and (candidate / "setup.py").is_file():
+    base = root / "terminal"
+    current = base / "current"
+    if current.is_symlink():
+        try:
+            resolved = current.resolve(strict=True)
+            if resolved.parent == base.resolve(strict=True) and _valid_terminal(resolved):
+                return resolved
+        except OSError:
+            pass
+    for candidate in _child_dirs(base):
+        if _valid_terminal(candidate):
             return candidate
     return None
 
 
-def q4_lite_engine_dir(root: Path, system: str | None = None) -> Path | None:
+def q4_lite_engine_dirs(root: Path, system: str | None = None) -> list[Path]:
     candidates = _child_dirs(root / "components" / "shapes" / "q4_lite" / "engine")
+    markers = _PLATFORM_MARKERS.get(system or "", ())
     if system is not None:
-        marker = {
-            "Darwin": "-macos-arm64-",
-            "Linux": "-linux-x64-",
-            "Windows": "-windows-x64-",
-        }.get(system)
-        candidates = [path for path in candidates if marker and marker in path.name]
+        candidates = [
+            path for path in candidates if any(marker in path.name for marker in markers)
+        ]
+    return candidates
+
+
+def q4_lite_engine_dir(
+    root: Path, system: str | None = None, backend: str | None = None
+) -> Path | None:
+    candidates = q4_lite_engine_dirs(root, system)
+    if backend:
+        candidates = [
+            path
+            for path in candidates
+            if path.name.endswith(f"-{backend}") or f"-{backend}-" in path.name
+        ]
     return next(iter(candidates), None)
 
 
@@ -57,8 +86,10 @@ def _usable(path: Path, system: str) -> bool:
     )
 
 
-def find_q4_lite_binaries(root: Path, system: str) -> dict[str, Path]:
-    directory = q4_lite_engine_dir(root, system)
+def find_q4_lite_binaries(
+    root: Path, system: str, backend: str | None = None
+) -> dict[str, Path]:
+    directory = q4_lite_engine_dir(root, system, backend)
     if directory is None:
         return {}
     suffix = ".exe" if system == "Windows" else ""
@@ -68,3 +99,16 @@ def find_q4_lite_binaries(root: Path, system: str) -> dict[str, Path]:
         if _usable(candidate, system):
             found[role] = candidate.resolve(strict=True)
     return found
+
+
+def resolve_q4_lite_reference(
+    root: Path, reference: str, system: str, backend: str | None = None
+) -> Path | None:
+    if reference == "component:strata-q4-lite":
+        role = "strata"
+    elif reference == "component:strata-q4-lite/strata-q4-lite":
+        role = "strata_q4"
+    else:
+        return None
+    effective_backend = backend or ("metal" if system == "Darwin" else "cuda")
+    return find_q4_lite_binaries(root, system, effective_backend).get(role)

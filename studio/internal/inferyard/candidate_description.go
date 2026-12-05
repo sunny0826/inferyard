@@ -275,7 +275,7 @@ func validCandidateAssets(raw []byte, assets CandidateAssets, local bool) bool {
 	if local {
 		a := assets.Installation
 		return a != nil && discoveryFields(fields["installation"], "path", "sha256", "declaration_sha256") && candidatePath(a.Path) && candidateHash(a.SHA256) && candidateHash(a.DeclarationSHA256) &&
-			slices.Contains([]string{"gguf", "directory"}, assets.Model.Kind)
+			slices.Contains([]string{"gguf", "directory", "strata"}, assets.Model.Kind)
 	}
 	return assets.Engine != nil && discoveryFields(fields["engine"], "path", "sha256") && candidatePath(assets.Engine.Path) && candidateHash(assets.Engine.SHA256) && slices.Contains([]string{"gguf", "ninfer"}, assets.Model.Kind)
 }

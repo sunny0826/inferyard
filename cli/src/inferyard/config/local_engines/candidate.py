@@ -35,6 +35,7 @@ from .candidate_batch import (
     extract_bundle_targets,
     model_kind,
     read_model_template,
+    reasoning_modes,
     resolve_bundle_max_tokens,
     resolve_engine_source,
 )
@@ -203,18 +204,18 @@ def create(request):
     reusing_managed = family != "lmstudio" and request.server_pid is not None
     environment = environment_snapshot()
     ac_state = environment.get("ac_online")
-    resolved_mode = (raw_mode or "off") if family == "polystrata" else raw_mode
+    resolved_mode, budget_mode = reasoning_modes(family, raw_mode, model_input)
     batch_context = (
         request.context_size
         if request.context_size is not None
         else (
             DEFAULT_CONTEXT_SIZE
             if reusing_managed
-            else default_batch_context(targets, resolved_mode, model_input)
+            else default_batch_context(targets, budget_mode, model_input)
         )
     )
     polystrata_min_context = (
-        None if request.context_size is not None or reusing_managed else batch_target_max_tokens(targets, resolved_mode)
+        None if request.context_size is not None or reusing_managed else batch_target_max_tokens(targets, budget_mode)
     )
 
     cached_display_name: str | None = None
@@ -353,7 +354,7 @@ def create(request):
             bundle,
             context,
             explicit_max_tokens=request.max_tokens,
-            resolved_mode=resolved_mode,
+            resolved_mode=budget_mode,
         )
         generation_section = {
             "temperature": 0,
@@ -412,7 +413,7 @@ def create(request):
             config["engine"]["tuning"] = {"prompt_cache": request.prompt_cache}
         config["output"].update(root=str(results), min_available_memory_bytes=1024**3)
         config["execution"]["timeout_seconds"] = (
-            request.timeout_seconds or default_bundle_timeout_seconds(bundle, resolved_mode)
+            request.timeout_seconds or default_bundle_timeout_seconds(bundle, budget_mode)
         )
         config["execution"]["idle_wait_seconds"] = 30
         config["telemetry"]["service_rss_required"] = True

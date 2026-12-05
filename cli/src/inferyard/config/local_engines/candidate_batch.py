@@ -113,6 +113,20 @@ def raise_context_for_target(base_ctx: int, target_tokens: int | None, model_pat
     return needed
 
 
+def reasoning_modes(
+    family: str, raw_mode: str | None, model_input: Path
+) -> tuple[str | None, str | None]:
+    if family != "polystrata":
+        return raw_mode, raw_mode
+    inherited = None
+    if raw_mode is None:
+        from .strata_qwen4 import qwen4_prepared_reasoning_mode
+
+        inherited = qwen4_prepared_reasoning_mode(model_input)
+    persisted = raw_mode or (None if inherited is not None else "off")
+    return persisted, raw_mode or inherited or "off"
+
+
 def default_batch_context(
     targets: list[tuple[Path, dict, Path, bytes | None, object]],
     resolved_mode: str | None,

@@ -82,6 +82,8 @@ def _request(
     results: Path,
     *,
     context: int = 16384,
+    reasoning_mode: str | None = "on",
+    served_model: str | None = None,
 ) -> SimpleNamespace:
     return SimpleNamespace(
         installation=installation,
@@ -92,7 +94,7 @@ def _request(
         out_paths=[out],
         output_root=results,
         context_size=context,
-        served_model=None,
+        served_model=served_model,
         port=48857,
         server_pid=None,
         model_repo=None,
@@ -100,7 +102,7 @@ def _request(
         max_tokens=None,
         timeout_seconds=None,
         prompt_cache=None,
-        reasoning_mode="on",
+        reasoning_mode=reasoning_mode,
         backend=None,
     )
 
@@ -114,7 +116,10 @@ def _prepare_platform(monkeypatch: pytest.MonkeyPatch, system: str) -> None:
     )
 
 
-def test_versioned_strata_installation_is_detected_without_venv(tmp_path: Path) -> None:
+def test_versioned_strata_installation_is_detected_without_venv(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _prepare_platform(monkeypatch, "Darwin")
     root = tmp_path / "strata-v0.2.26"
     python, engine, terminal = _layout(root)
 
@@ -141,7 +146,8 @@ def test_qwen4_metal_config_create_preserves_loop_and_sidecars(
 ) -> None:
     _prepare_platform(monkeypatch, "Darwin")
     root = tmp_path / "strata"
-    python, _, terminal = _layout(root)
+    python, engine, terminal = _layout(root)
+    _executable(terminal / "engine" / "strata", b"legacy-strata")
     installation = tmp_path / "installation.json"
     installation.write_bytes(json_bytes(build_installation("polystrata", python)))
     model_dir = root / "Strata-data" / "models" / "qwen4-35b-a3b"
@@ -162,13 +168,15 @@ def test_qwen4_metal_config_create_preserves_loop_and_sidecars(
             "general.architecture": "qwen4exp",
             "qwen4exp.context_length": 262144,
             "qwen4exp.strata_experts": str(experts),
-            "qwen4exp.strata_tier": "Compact",
+            "qwen4exp.strata_tier": "compact",
             "tokenizer.chat_template": "{{ messages }}",
         },
     )
     (metal / "profile.bin").write_bytes(b"profile")
     mtp = metal / "mtp" / "rt"
     mtp.mkdir(parents=True)
+    (mtp / "dense.bin").write_bytes(b"mtp-runtime")
+    (mtp.parent / "mtp-q2_0.gguf").write_bytes(b"mtp-gguf")
     loop = model_dir / "Qwen4-35B-A3B-Loop.safetensors"
     loop.write_bytes(b"loop")
     config = root / "strata-qwen4-35b-a3b-compact.json"
@@ -209,17 +217,33 @@ def test_qwen4_metal_config_create_preserves_loop_and_sidecars(
     )
 
     result = create(
-        _request(installation, config, tmp_path / "candidate", tmp_path / "results")
+        _request(
+            installation,
+            config,
+            tmp_path / "candidate",
+            tmp_path / "results",
+            reasoning_mode=None,
+            served_model="benchmark-alias",
+        )
     )
     candidate = load_config(result["candidate"]).config.to_dict()
     derived = json.loads(Path(result["polystrata_config"]).read_text(encoding="utf-8"))
     assert candidate["model"]["kind"] == "gguf"
+    assert candidate["engine"]["served_model"] == "benchmark-alias"
+    assert "reasoning_mode" not in candidate["generation"]
     assert candidate["generation"]["max_tokens"] == 4096
+    assert derived["model_name"] == "qwen4-35b-a3b-compact"
+    assert derived["exe"] == str(engine)
+    assert derived["aliases"] == ["benchmark-alias"]
     assert derived["effort"] == "high"
     assert derived["qwen4_loop"] == str(loop)
     assert derived["qwen4_mtp"] == str(mtp)
     assert derived["args"][derived["args"].index("--max-context") + 1] == "16384"
     assets(candidate)
+    (mtp / "dense.bin").unlink()
+    with pytest.raises(PreflightError, match="polystrata_config_model_missing"):
+        assets(candidate)
+    (mtp / "dense.bin").write_bytes(b"mtp-runtime")
     ple.unlink()
     with pytest.raises(PreflightError, match="polystrata_config_model_missing"):
         assets(candidate)
@@ -297,6 +321,19 @@ def test_qwen4_reasoning_uses_native_effort_without_loop_overrides() -> None:
         assert body["reasoning_effort"] == effort
         assert "chat_template_kwargs" not in body
         assert not {"loop_passes", "loop_cd_omega", "loop_cd_thinking"} & body.keys()
+    inherited = LocalEngineAdapter.request_body(
+        {
+            "engine": {
+                "family": "polystrata",
+                "served_model": "qwen4-35b-a3b-compact",
+            },
+            "generation": {"temperature": 0, "max_tokens": 4096},
+        },
+        "hello",
+        stream=False,
+    )
+    assert "reasoning_effort" not in inherited
+    assert "chat_template_kwargs" not in inherited
 
 
 def test_strata_final_timings_include_accepted_output_with_mtp() -> None:
@@ -305,8 +342,9 @@ def test_strata_final_timings_include_accepted_output_with_mtp() -> None:
         "cache_n": 0,
         "prompt_n": 80,
         "prompt_ms": 400.0,
-        "predicted_n": 11,
+        "predicted_n": 101,
         "predicted_ms": 500.0,
+        "predicted_per_second": 17.5,
         "draft_n": 20,
         "draft_n_accepted": 8,
     }
@@ -316,7 +354,7 @@ def test_strata_final_timings_include_accepted_output_with_mtp() -> None:
         "engine_timings": [capture_timings(raw, final=True, definition=definition)],
     }
     rates = engine_rates(row)
-    assert rates["L07"]["value"] == 22.0
+    assert rates["L07"]["value"] == 17.5
     assert rates["L07"]["source"] == definition
     assert rates["L06"]["value"] == 200.0
 
@@ -353,7 +391,7 @@ def test_qwen4_asset_validation_rejects_missing_or_mismatched_experts(tmp_path: 
         {
             "general.architecture": "qwen4exp",
             "qwen4exp.strata_experts": str(tmp_path / "missing.strata"),
-            "qwen4exp.strata_tier": "Compact",
+            "qwen4exp.strata_tier": "compact",
         },
     )
     pack = tmp_path / "pack"
@@ -388,7 +426,7 @@ def test_qwen4_asset_validation_rejects_missing_or_mismatched_experts(tmp_path: 
         {
             "general.architecture": "qwen4exp",
             "qwen4exp.strata_experts": str(experts),
-            "qwen4exp.strata_tier": "Balanced",
+            "qwen4exp.strata_tier": "balanced",
         },
     )
     with pytest.raises(PreparationError, match="polystrata_model_unsupported"):
@@ -398,7 +436,7 @@ def test_qwen4_asset_validation_rejects_missing_or_mismatched_experts(tmp_path: 
         {
             "general.architecture": "qwen4exp",
             "qwen4exp.strata_experts": str(experts),
-            "qwen4exp.strata_tier": "Compact",
+            "qwen4exp.strata_tier": "compact",
         },
     )
     payload["args"] = [arg for arg in payload["args"] if arg not in ("--ple-gguf", str(ple))]
@@ -428,3 +466,24 @@ def test_component_selection_uses_platform(tmp_path: Path) -> None:
         "strata": win_engine,
         "strata_q4": win_q4,
     }
+
+
+def test_strata_decode_rate_stays_missing_when_native_rate_is_null() -> None:
+    raw = {
+        "cache_n": 0,
+        "prompt_n": 80,
+        "prompt_ms": 400.0,
+        "predicted_n": 101,
+        "predicted_ms": 500.0,
+        "predicted_per_second": None,
+    }
+    row = {
+        "execution_state": "completed",
+        "engine_build_verified": False,
+        "engine_timings": [
+            capture_timings(raw, final=True, definition="strata.server.timings.v1")
+        ],
+    }
+    result = engine_rates(row)["L07"]
+    assert result["value"] is None
+    assert result["reason"] == "engine_decode_rate_missing"

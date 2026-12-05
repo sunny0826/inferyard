@@ -194,7 +194,19 @@ EVENT_PAYLOADS = {
             **{
                 k: nullable({"type": "number", "minimum": 0}) for k in ("prompt_ms", "predicted_ms")
             },
-        }
+            "predicted_per_second": nullable({"type": "number", "minimum": 0}),
+        },
+        required=[
+            "definition",
+            "final",
+            "speculative",
+            "missing_reason",
+            "cache_n",
+            "prompt_n",
+            "predicted_n",
+            "prompt_ms",
+            "predicted_ms",
+        ],
     ),
 }
 EVENT = {

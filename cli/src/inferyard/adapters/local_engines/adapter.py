@@ -61,11 +61,19 @@ class LocalEngineAdapter(LabAdapter):
             **({"cache_prompt": False} if prompt_cache_disabled(config) else {}),
         }
         if config["engine"]["family"] == "polystrata":
-            served = config["engine"]["served_model"].lower()
-            native_qwen4 = served.startswith("qwen4-35b-a3b")
-            reasoning_on = config["generation"].get("reasoning_mode") == "on"
-            effort = "high" if native_qwen4 else "medium"
-            body["reasoning_effort"] = effort if reasoning_on else "none"
+            model = config.get("model", {})
+            identity = " ".join(
+                (
+                    config["engine"]["served_model"],
+                    model.get("display_name", ""),
+                    model.get("local_path", ""),
+                )
+            ).lower()
+            native_qwen4 = "qwen4-35b-a3b" in identity
+            reasoning_mode = config["generation"].get("reasoning_mode")
+            if reasoning_mode is not None:
+                effort = "high" if native_qwen4 else "medium"
+                body["reasoning_effort"] = effort if reasoning_mode == "on" else "none"
         elif "reasoning_mode" in config["generation"]:
             body["chat_template_kwargs"] = {
                 "enable_thinking": config["generation"]["reasoning_mode"] == "on"

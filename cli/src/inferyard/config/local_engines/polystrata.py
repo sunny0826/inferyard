@@ -34,7 +34,7 @@ _SAFE_DERIVED_KEYS = (
     "split_skip_if_fits", "lib_dirs", "cuda", "tool_call_recovery", "sampling", "vision", "env",
     "reasoning_budget_tokens", "reasoning_close_retry", "reasoning_loop_recovery",
     "effort_position", "anthropic_thinking",
-    "arch", "effort", "thinking", "reasoning_effort", "drafting", "shape_title",
+    "arch", "effort", "thinking", "reasoning_effort", "drafting", "shape_title", "aliases",
     "qwen4_mtp", "qwen4_mtp_mode", "qwen4_mtp_spec", "qwen4_loop", "loop_direct_t1",
 )
 UPSTREAM_DEFAULT_CONTEXT = 4096

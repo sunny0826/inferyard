@@ -129,7 +129,7 @@ inferyard engine init-installation \
   --out bench-ops/engines/mlx-lm/installation.json
 ```
 
-Strata v0.2.26 的独立安装可直接将 `terminal/<version>/python/bin/python3` 传给 `--executable`；`working_directory` 与 `terminal/<version>`、`components/shapes/q4_lite/engine/<version-platform>` 运行时目录会自动识别。Qwen4-35B-A3B 的 `--model` 应传上游 setup/launch 生成的 `strata-qwen4-35b-a3b-*.json`，不要直接传原始 `.strata` 或未经 prepared 配置的 GGUF；配置派生会保留 Effort、Loop、MTP 及其资产路径。
+Strata v0.2.26 的独立安装可直接将 `terminal/<version>/python/bin/python3` 传给 `--executable`；`working_directory` 与 `terminal/<version>`、`components/shapes/q4_lite/engine/<version-platform>` 运行时目录会自动识别。Qwen4-35B-A3B 的 `--model` 应传上游 setup/launch 生成的 `strata-qwen4-35b-a3b-*.json`，不要直接传原始 `.strata` 或未经 prepared 配置的 GGUF；配置派生会保留 Effort、Loop、MTP 及其资产路径。未显式传 `--reasoning-mode` 时继承配置中的 Effort；显式 `on/off` 分别映射为 `high/none`，`--served-model` 作为服务别名保存，不覆盖上游 build 身份。
 
 生成的 `installation.json` 示例（支持标准 `venv`、`uv`、`conda` 环境及自定义非敏感环境变量，如 `HF_ENDPOINT`、`CUDA_VISIBLE_DEVICES`）：
 

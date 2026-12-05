@@ -12,8 +12,10 @@ from inferyard.errors import PreflightError
 from .strata_layout import (
     find_q4_lite_binaries,
     q4_lite_engine_dir,
+    q4_lite_engine_dirs,
     versioned_terminal,
 )
+from .strata_python import pick_venv_python, venv_base_python
 
 POLYSTRATA_ENGINE_DIRS = ("engine", "engine-poly", "build-metal")
 POLYSTRATA_BUILD_JSON_NAMES = ("BUILD.json", "BUILD-poly.json", "BUILD-q36.json")
@@ -57,39 +59,10 @@ def _is_usable_binary(path: Path, system: str) -> bool:
     return os.access(path, os.X_OK)
 
 
-def pick_venv_python(
-    venv_dir: Path,
-    preferred: Path | None = None,
-    *,
-    platform_system: str | None = None,
-) -> Path | None:
-    """Locate an executable Python inside a POSIX (bin/) or Windows (Scripts/) venv."""
-    system = platform_system or platform.system()
-    bin_dir = venv_dir / "bin"
-    scripts_dir = venv_dir / "Scripts"
-    if system == "Windows":
-        search = ((scripts_dir, ("python.exe", "python")),)
-    else:
-        search = ((bin_dir, ("python", "python3")),)
-    allowed_parents = {directory for directory, _ in search}
-    candidates: list[Path] = []
-    if preferred is not None and preferred.parent in allowed_parents:
-        candidates.append(preferred)
-    for directory, names in search:
-        for name in names:
-            candidate = directory / name
-            if candidate not in candidates:
-                candidates.append(candidate)
-    for path in candidates:
-        if _is_usable_binary(path, system):
-            return path
-    return None
-
-
 def find_polystrata_engine_binaries(
-    root: Path, *, platform_system: str | None = None
+    root: Path, *, platform_system: str | None = None, backend: str | None = None
 ) -> dict[str, Path]:
-    """Return discovered native PolyStrata engine executables keyed by 'poly' / 'strata'."""
+    """Return discovered native engine executables keyed by their runtime roles."""
     system = platform_system or platform.system()
     found: dict[str, Path] = {}
     if system == "Windows":
@@ -133,39 +106,9 @@ def find_polystrata_engine_binaries(
                 if resolved is not None:
                     found[role] = resolved
                     break
-    for role, candidate in find_q4_lite_binaries(root, system).items():
+    for role, candidate in find_q4_lite_binaries(root, system, backend).items():
         found.setdefault(role, candidate)
     return found
-
-
-def venv_base_python(executable: Path, *, platform_system: str | None = None) -> Path | None:
-    """Resolve the base CPython interpreter referenced by pyvenv.cfg (needed for Windows venvs)."""
-    system = platform_system or platform.system()
-    cfg_path = executable.parent.parent / "pyvenv.cfg"
-    try:
-        if not cfg_path.is_file():
-            return None
-        home_value = None
-        for line in cfg_path.read_text(encoding="utf-8").splitlines():
-            key, sep, value = line.partition("=")
-            if sep and key.strip().lower() == "home":
-                home_value = value.strip()
-                break
-        if not home_value:
-            return None
-        home_dir = Path(home_value)
-        if not home_dir.is_dir():
-            return None
-        names = ("python.exe", "python") if system == "Windows" else ("python3", "python")
-        for name in names:
-            candidate = home_dir / name
-            if candidate.is_file():
-                resolved = _safe_resolve(candidate)
-                if resolved is not None:
-                    return resolved
-    except (OSError, UnicodeError):
-        return None
-    return None
 
 
 def validate_polystrata_layout(
@@ -205,8 +148,7 @@ def polystrata_runtime_roots(root: Path, executable: Path | None = None) -> list
             terminal / name
             for name in ("serve", "tools", "strata_control", "strata_cli", "python")
         )
-    if q4_engine := q4_lite_engine_dir(root, platform.system()):
-        dirs.append(q4_engine)
+    dirs.extend(q4_lite_engine_dirs(root, platform.system()))
     dirs.extend(
         (
             root / "terminal" / "engine",
@@ -307,7 +249,7 @@ def _default_data_dir(root: Path) -> Path | None:
 
 def polystrata_model_configs(root: Path, data_dir: Path | None = None) -> list[str]:
     """List strata-*.json files inside a PolyStrata root and optional data directory."""
-    search_dirs: list[Path] = [root]
+    search_dirs: list[Path] = [root, root / "install"]
     term_dir = versioned_terminal(root) or root / "terminal"
     if term_dir.is_dir() and not term_dir.is_symlink():
         search_dirs.append(term_dir)
@@ -370,7 +312,11 @@ def _is_polystrata_python_env(directory: Path) -> bool:
 
 
 def infer_polystrata_root(executable: Path) -> Path | None:
-    """Infer PolyStrata working_directory from a .venv or Conda Python executable."""
+    """Infer the distribution root from a venv or bundled Terminal Python."""
+    if executable.parent.name == "python" and executable.name.lower() == "python.exe":
+        candidate = normalize_polystrata_root(executable.parent.parent)
+        if is_polystrata_root(candidate):
+            return _safe_resolve(candidate)
     venv_dir = executable.parent.parent
     if executable.parent.name in ("bin", "Scripts") and _is_polystrata_python_env(venv_dir):
         candidate = normalize_polystrata_root(venv_dir.parent)

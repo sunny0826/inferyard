@@ -2395,6 +2395,17 @@
                                     "type": "null"
                                   }
                                 ]
+                              },
+                              "predicted_per_second": {
+                                "anyOf": [
+                                  {
+                                    "type": "number",
+                                    "minimum": 0
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
                               }
                             },
                             "required": [

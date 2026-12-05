@@ -11,6 +11,7 @@ from inferyard.platforms.local_engines.detect_polystrata import (
     find_polystrata_engine_binaries,
     read_build_backend,
 )
+from inferyard.platforms.local_engines.strata_layout import resolve_q4_lite_reference
 from inferyard.provisioning.preparation_io import PreparationError
 
 from .polystrata_assets import discover_polystrata_lib_dirs
@@ -66,12 +67,14 @@ def _resolve_target_exe(
     exe_raw = payload.get("exe")
     if isinstance(exe_raw, str) and exe_raw.strip():
         trimmed = exe_raw.strip()
-        if trimmed == "component:strata-q4-lite" or trimmed.startswith(
-            "component:strata-q4-lite/"
-        ):
-            role = "strata_q4" if trimmed.endswith("/strata-q4-lite") else "strata"
-            binaries = find_polystrata_engine_binaries(inst_root, platform_system=system)
-            component = binaries.get(role)
+        if trimmed.startswith("component:strata-q4-lite"):
+            backend = payload.get("backend")
+            component = resolve_q4_lite_reference(
+                inst_root,
+                trimmed,
+                system,
+                backend.strip().lower() if isinstance(backend, str) and backend.strip() else None,
+            )
             if component is not None and _in_roots(component, runtime_roots):
                 return component, True
             raise PreparationError("local_engine_polystrata_engine_missing")
@@ -373,7 +376,19 @@ def rebind_or_keep_polystrata_config(
     derived = {k: payload[k] for k in safe_keys if k in payload}
     derived["exe"] = str(target_exe)
     derived["cwd"] = str(inst_root)
-    derived["model_name"] = resolved_served
+    derived["model_name"] = json_model_name or resolved_served
+    if served_model and json_model_name and served_model != json_model_name:
+        raw_aliases = payload.get("aliases")
+        aliases = (
+            [item.strip() for item in raw_aliases.split(",") if item.strip()]
+            if isinstance(raw_aliases, str)
+            else [str(item) for item in raw_aliases if str(item).strip()]
+            if isinstance(raw_aliases, list)
+            else []
+        )
+        if served_model not in aliases:
+            aliases.append(served_model)
+        derived["aliases"] = aliases
     if not include_vision:
         derived.pop("vision", None)
     elif rebound_vision is not None:
