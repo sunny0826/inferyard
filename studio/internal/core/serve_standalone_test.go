@@ -6,6 +6,7 @@ import (
 	"inferyard/studio/internal/inferyard"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -205,12 +206,16 @@ func TestStartStandaloneRejectsSymlinkServeRootAndInstallationExecutableChange(t
 
 	// Two venv python symlinks pointing to the same base interpreter must NOT share cache.
 	instDir := t.TempDir()
-	basePython := filepath.Join(instDir, "base-python")
+	exeSuffix := ""
+	if runtime.GOOS == "windows" {
+		exeSuffix = ".exe"
+	}
+	basePython := filepath.Join(instDir, "base-python"+exeSuffix)
 	if err := os.WriteFile(basePython, []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	venvA := filepath.Join(instDir, "venv-a", "bin", "python")
-	venvB := filepath.Join(instDir, "venv-b", "bin", "python")
+	venvA := filepath.Join(instDir, "venv-a", "bin", "python"+exeSuffix)
+	venvB := filepath.Join(instDir, "venv-b", "bin", "python"+exeSuffix)
 	for _, link := range []string{venvA, venvB} {
 		if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
 			t.Fatal(err)

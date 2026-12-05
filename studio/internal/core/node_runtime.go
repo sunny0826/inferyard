@@ -137,7 +137,7 @@ func setNodeDeviceSnapshot(record *NodeRecord, runtime *RemoteNodeRuntime, snaps
 	runtime.DeviceSnapshot = DeviceResponse{Snapshot: raw, CapturedAt: &captured}
 }
 
-func (m *NodeManager) cacheNodeDevice(nodeID string, snapshot json.RawMessage, startedAt time.Time) *ApiError {
+func (m *NodeManager) cacheNodeDevice(nodeID string, snapshot json.RawMessage, startedAt time.Time, refreshSeq uint64) *ApiError {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	runtime := m.runtimes[nodeID]
@@ -146,9 +146,12 @@ func (m *NodeManager) cacheNodeDevice(nodeID string, snapshot json.RawMessage, s
 	}
 	record := m.records[nodeID]
 	runtime.mu.Lock()
-	if newerNodeSnapshot(runtime.DeviceSnapshot.CapturedAt, startedAt) {
+	if (refreshSeq > 0 && refreshSeq < runtime.appliedDeviceSeq) || newerNodeSnapshot(runtime.DeviceSnapshot.CapturedAt, startedAt) {
 		runtime.mu.Unlock()
 		return nil
+	}
+	if refreshSeq > runtime.appliedDeviceSeq {
+		runtime.appliedDeviceSeq = refreshSeq
 	}
 	setNodeDeviceSnapshot(&record, runtime, snapshot, startedAt.Format(time.RFC3339Nano))
 	runtime.mu.Unlock()
@@ -258,7 +261,7 @@ func (m *NodeManager) handlePeerEvent(event remote.HubEvent) {
 		if decodeNodePayload(event.Payload, []string{"snapshot", "device"}, &snapshot) != nil || !isDeviceSnapshot(snapshot) {
 			return
 		}
-		if m.cacheNodeDevice(event.NodeID, snapshot, time.Now().UTC()) == nil {
+		if m.cacheNodeDevice(event.NodeID, snapshot, time.Now().UTC(), 0) == nil {
 			m.service.Bus.Publish("node.updated", map[string]any{"node_id": event.NodeID, "device": snapshot})
 		}
 	case remote.EventDownloadUpdated:

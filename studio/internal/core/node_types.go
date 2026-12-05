@@ -155,6 +155,8 @@ type RemoteNodeRuntime struct {
 	downloadRefreshQueued bool                                `json:"-"`
 	assetsScanSeq         uint64                              `json:"-"`
 	appliedAssetsSeq      uint64                              `json:"-"`
+	deviceRefreshSeq      uint64                              `json:"-"`
+	appliedDeviceSeq      uint64                              `json:"-"`
 }
 
 type NodeSnapshot struct {

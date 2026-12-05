@@ -196,6 +196,9 @@ func writeFakeEngineHelper(t *testing.T, dir string) string {
 		if err := out.Close(); err != nil {
 			t.Fatal(err)
 		}
+		if err := os.WriteFile(filepath.Join(dir, "runtime-receipt.json"), []byte(`{"schema_version":1,"engine_binary":"llama-server.exe"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
 		return dst
 	}
 	dst := filepath.Join(dir, "llama-server")
