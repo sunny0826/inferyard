@@ -40,17 +40,19 @@ def slice_smoke_bundle(bundle_path: Path, count: int) -> int:
             break
         idx += 1
     doc["cases"] = selected
+    doc["review_records"] = []
     bundle_path.write_text(json.dumps(doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return len(selected)
 
 
-def assert_workspace(bench_work, run_dirs):
+def assert_workspace(bench_work, run_dirs, *, include_safety_checks: bool = False):
     resource_files = {
         "Darwin": RESOURCE_FILES,
         "Linux": RESOURCE_FILES,
         "Windows": (),
     }[platform.system()]
-    run_files = RUN_FILES + resource_files
+    safety_files = ("safety-checks.jsonl",) if include_safety_checks else ()
+    run_files = RUN_FILES + resource_files + safety_files
     files = sorted(
         path.relative_to(bench_work).as_posix() for path in bench_work.rglob("*") if path.is_file()
     )

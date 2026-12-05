@@ -343,8 +343,8 @@ jobs:
         working-directory: studio
         shell: bash
         run: |
-          echo "Repro: cd studio && mise exec -- go test -run 'Darwin|ProcessIdentity|UpdateApply' ./internal/core -count=1"
-          mise exec -- go test -run 'Darwin|ProcessIdentity|UpdateApply' ./internal/core -count=1
+          echo "Repro: cd studio && mise exec -- go test -run 'Darwin|ProcessIdentity|UpdateApply|IsolatesLocalVLLM' ./internal/core -count=1"
+          mise exec -- go test -run 'Darwin|ProcessIdentity|UpdateApply|IsolatesLocalVLLM' ./internal/core -count=1
           mise exec -- go test . -count=1
           mise exec -- go test -tags ui_debug,release . -count=1
       - name: Run Studio boundary e2e

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import tomllib
 from pathlib import Path
 
 
@@ -137,7 +138,19 @@ def prepare_linux_candidate(
                 *source_args,
             ]
         )
-        return out / "candidate.toml"
+        candidate_path = out / "candidate.toml"
+        # Cloud Linux VMs omit ACPI profile/governor/power_supply sysfs nodes.
+        # Mirror Studio E2E's explicit admission policy so preflight accepts the VM
+        # while still recording all observed differences.
+        from inferyard.config.toml_writer import render
+
+        doc = tomllib.loads(candidate_path.read_text(encoding="utf-8"))
+        doc["conditions"]["environment_admission"] = {
+            "definition": "environment-admission.v2",
+            "required_fields": [],
+        }
+        candidate_path.write_text(render(doc), encoding="utf-8")
+        return candidate_path
     assets = bench_ops / "assets" / "local-model"
     cli_fn(
         [

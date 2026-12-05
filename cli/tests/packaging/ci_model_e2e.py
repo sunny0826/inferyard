@@ -103,7 +103,7 @@ def read_candidate(path):
         inst = json.loads(Path(engine["installation_path"]).read_text(encoding="utf-8"))
         binary = inst["installation"]["executable"]
         cwd = cwd or inst["installation"].get("working_directory")
-    return binary, engine["startup_args"], data["endpoint"]["url"], cwd, env
+    return binary, engine["startup_args"], data["endpoint"]["url"], cwd, env, engine.get("adapter")
 
 
 def prepare_runtime(root, preflight, engine_archive, runtime_archive):
@@ -339,7 +339,7 @@ def main():
     if identity != read_candidate(svg_candidate):
         raise SystemExit("candidates disagree on the frozen service identity")
 
-    binary, startup_args, url, service_cwd, service_env = identity
+    binary, startup_args, url, service_cwd, service_env, adapter = identity
     popen_env = {**os.environ, **service_env} if service_env else None
     server_log = (root / "server.log").open("w", encoding="utf-8")
     try:
@@ -365,7 +365,11 @@ def main():
                 ]
             )
             document, studio_sha256 = validate_studio(bench_work / "report")
-            workspace_files = assert_workspace(bench_work, [smoke_dir, svg_dir])
+            workspace_files = assert_workspace(
+                bench_work,
+                [smoke_dir, svg_dir],
+                include_safety_checks=(adapter == "local_openai_v1"),
+            )
             quality = assert_scoring(document, smoke_cases)
         finally:
             service.terminate()

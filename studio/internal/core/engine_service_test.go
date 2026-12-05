@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"inferyard/studio/internal/inferyard"
 	"io"
 	"net"
@@ -221,8 +222,9 @@ func writeDummyCLI(t *testing.T) string {
 func requireSymlink(t *testing.T, oldname, newname string) {
 	t.Helper()
 	if err := os.Symlink(oldname, newname); err != nil {
-		if runtime.GOOS == "windows" {
-			t.Skipf("symlink unsupported on windows: %v", err)
+		if runtime.GOOS == "windows" && (errors.Is(err, os.ErrPermission) ||
+			strings.Contains(strings.ToLower(err.Error()), "required privilege")) {
+			t.Skipf("symlink privilege unavailable on windows: %v", err)
 		}
 		t.Fatal(err)
 	}
