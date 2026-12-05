@@ -9,44 +9,79 @@ import (
 	"inferyard/studio/internal/icons/remixicon"
 )
 
-// engineTrackKey identifies one side-by-side track inside a family (for example
-// llama.cpp upstream vs the PrismML fork, CPU vs CUDA) so several versions of the
-// same engine family sort next to each other without cross-comparing tracks.
-func engineTrackKey(family, name, version, distribution string) string {
+// engineTrackKey identifies one side-by-side track inside a family: the fork
+// (upstream vs PrismML) and the compute backend are encoded once each, so a
+// PrismML CUDA build never shares a track with the PrismML CPU build.
+func engineTrackKey(family, name, version, distribution, backend string) string {
 	familyID := strings.ToLower(strings.TrimSpace(family))
 	if familyID == "" {
 		familyID = strings.ToLower(strings.TrimSpace(name))
 	}
 	key := familyID
-	for _, sample := range []string{name, version, distribution} {
-		lower := strings.ToLower(sample)
-		switch {
-		case strings.Contains(lower, "prism"):
-			key += ":prism"
-		case strings.Contains(lower, "cuda"):
-			key += ":cuda"
-		}
+	if isPrismEngineText(name, version, distribution) {
+		key += ":prism"
+	}
+	switch strings.ToLower(strings.TrimSpace(backend)) {
+	case "cuda":
+		key += ":cuda"
+	case "metal":
+		key += ":metal"
+	case "cpu":
+		key += ":cpu"
 	}
 	return key
 }
 
+func isPrismEngineText(values ...string) bool {
+	for _, value := range values {
+		if strings.Contains(strings.ToLower(value), "prism") {
+			return true
+		}
+	}
+	return false
+}
+
 // orderedEngineRows keeps engines of one family adjacent and lists the newest
 // version of each track first, so side-by-side llama.cpp builds stay readable.
+// Versions that cannot be parsed sort after comparable ones, which keeps the
+// ordering transitive.
 func orderedEngineRows(engines []core.EngineAsset) []core.EngineAsset {
 	out := append([]core.EngineAsset(nil), engines...)
-	sort.SliceStable(out, func(i, j int) bool {
-		a, b := out[i], out[j]
-		trackA := engineTrackKey(a.Family, a.Name, a.Version, a.Distribution)
-		trackB := engineTrackKey(b.Family, b.Name, b.Version, b.Distribution)
-		if trackA != trackB {
-			return trackA < trackB
+	type sortKey struct {
+		track     string
+		version   string
+		parseable bool
+	}
+	keys := make([]sortKey, len(out))
+	for i, eng := range out {
+		keys[i].track = engineTrackKey(eng.Family, eng.Name, eng.Version, eng.Distribution, eng.Backend)
+		keys[i].version = eng.Version
+		_, keys[i].parseable = core.CompareEngineVersions(eng.Version, eng.Version)
+	}
+	order := make([]int, len(out))
+	for i := range order {
+		order[i] = i
+	}
+	sort.SliceStable(order, func(x, y int) bool {
+		a, b := keys[order[x]], keys[order[y]]
+		if a.track != b.track {
+			return a.track < b.track
 		}
-		if cmp, ok := core.CompareEngineVersions(a.Version, b.Version); ok && cmp != 0 {
-			return cmp > 0
+		if a.parseable != b.parseable {
+			return a.parseable
 		}
-		return a.Name < b.Name
+		if a.parseable {
+			if cmp, ok := core.CompareEngineVersions(a.version, b.version); ok && cmp != 0 {
+				return cmp > 0
+			}
+		}
+		return out[order[x]].Name < out[order[y]].Name
 	})
-	return out
+	sorted := make([]core.EngineAsset, len(out))
+	for i, idx := range order {
+		sorted[i] = out[idx]
+	}
+	return sorted
 }
 
 func (s *viewState) engineHomepageURL(eng core.EngineAsset) string {
