@@ -44,13 +44,19 @@ mise run release 0.1.0 --prepare-only  # commit release prep on chore/release-v0
 
 Use `patch`, `minor`, `major`, or an explicit `X.Y.Z` version. Pass `--notes "..."` to override generated commit bullets, `--no-check` to skip local preflight checks, `--wait-pr-checks` to wait for PR workflows before merging, or `--no-watch` to return immediately after pushing the tag.
 
-## Fast PR gate
+## Fast PR gate & unified regression entrypoints
 
 ```sh
 mise run check:fast
+mise run regress:fast
+mise run regress:local
+mise run regress:hardware -- --list
 mise run lint:copy
 python tools/check_file_length.py --base origin/main
 ```
 
 - `check_terminology.py` (`mise run lint:copy`) enforces the bilingual terminology and anti-jargon rules in [report/glossary.md](../report/glossary.md) across Studio `l10n` catalogs, Studio production Go files, benchmark reports, docs, and CLI bundled catalogs/help strings.
 - `check_file_length.py` blocks new code files over 500 lines, existing code files crossing 500 lines, and net line growth on legacy >500-line code files (configuration files are excluded).
+- `regress:fast` (L0) runs `check:fast` plus `test:tools` (`tools/test_*.py`), including `test_regression_manifest.py`, which validates that every `INV-*` invariant in [regression_manifest.json](regression_manifest.json) maps to live `mise.toml` tasks, CI workflow jobs, files, and test symbols.
+- `regress:local` (L1) runs `regress:fast`, full CLI `pytest -n auto`, single-pass Studio Go unit + `ui_debug` preview tests (`test:studio:all`), and Studio real-CLI boundary E2E (`test:studio:e2e`).
+- `regress:hardware` (L2, `regress_hardware.py`) orchestrates opt-in local real-hardware and macOS native UI suites (`--list`, `--dry-run`, `--profile fast|macos-ui|heavy|all`, `--only <suite>`). For cross-OS physical multi-node runs (`64G`, `omarchy`, `San3an-win`), follow `.agents/skills/multi-platform-e2e/SKILL.md`.

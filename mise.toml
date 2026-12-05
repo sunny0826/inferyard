@@ -42,6 +42,12 @@ dir = "studio"
 env = { GOTOOLCHAIN = "go1.27.3", GOPROXY = "https://goproxy.cn,direct", CGO_ENABLED = "0" }
 run = "go test -tags ui_debug . ./internal/pages -count=1 -timeout 10m"
 
+[tasks."test:studio:all"]
+description = "Run Studio Go unit and ui_debug preview tests across all packages in a single pass"
+dir = "studio"
+env = { GOTOOLCHAIN = "go1.27.3", GOPROXY = "https://goproxy.cn,direct", CGO_ENABLED = "0" }
+run = "go test -tags ui_debug . ./internal/... -count=1 -timeout 10m"
+
 [tasks."test:studio:e2e"]
 description = "Run Studio Go e2e tests (ensures CLI environment is synced first)"
 depends = ["cli:sync"]
@@ -94,6 +100,27 @@ run = "uv run --frozen inferyard bundles verify"
 description = "Run PR-equivalent fast compile, lint, copy/terminology, schema, benchmark, and file-length checks"
 depends = ["lint", "lint:copy", "schemas", "check:benchmarks", "lint:studio"]
 run = "python tools/check_file_length.py --base origin/main"
+
+[tasks."test:tools"]
+description = "Run repository tooling, release, terminology, and INV-* regression manifest self-tests"
+run = "python -m unittest discover -s tools -p 'test_*.py'"
+
+[tasks."regress:fast"]
+description = "Run L0 fast regression gate (PR checks + tooling and INV-* manifest validation)"
+depends = ["check:fast", "test:tools"]
+
+[tasks."regress:local"]
+description = "Run L1 local cross-stack regression (L0 gate, CLI pytest, Studio unit+preview, Studio real-CLI E2E)"
+depends = ["regress:fast"]
+run = [
+  "mise run test",
+  "mise run test:studio:all",
+  "mise run test:studio:e2e",
+]
+
+[tasks."regress:hardware"]
+description = "Run opt-in L2 real-hardware regression suites (pass --list, --dry-run, --profile, or --only)"
+run = "python tools/regress_hardware.py"
 
 [tasks.schemas]
 dir = "cli"

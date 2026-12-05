@@ -93,11 +93,11 @@ jobs:
             git cat-file -e "${base_sha}^{commit}" 2>/dev/null || git fetch --no-tags --depth=1 origin "$base_sha"
             python3 tools/check_file_length.py --base "$base_sha"
           fi
-      - name: Terminology and copy lint
+      - name: Terminology, copy, and tooling manifest tests
         working-directory: .
         run: |
           python3 tools/check_terminology.py
-          python3 -m unittest discover -s tools -p 'test_terminology.py'
+          python3 -m unittest discover -s tools -p 'test_*.py'
       - uses: jdx/mise-action@v5.2.4
       - name: Cache uv
         uses: actions/cache@v6
