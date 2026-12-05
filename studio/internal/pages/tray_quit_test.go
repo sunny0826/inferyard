@@ -65,7 +65,7 @@ func TestTrayQuitShowsDialogAndQuitsAppWhenStandaloneRunning(t *testing.T) {
 				t.Fatalf("expected restored window and quitApp dialog, got restored=%d open=%v quitApp=%v", restored, s.quitDialog.open, s.quitDialog.quitApp)
 			}
 
-			tt := ui.NewTester(func(c *ui.Context) { s.quitServiceDialog(c) }, 900, 600)
+			tt := testUI(func(c *ui.Context) { s.quitServiceDialog(c) }, 900, 600)
 			click(t, tt, l10n.TR(keepKey))
 			tt.Frame()
 

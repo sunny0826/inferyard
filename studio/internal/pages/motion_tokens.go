@@ -74,6 +74,10 @@ var motionTokens = defaultMotionTokens()
 // builds never change it.
 var motionPlayback = 1.0
 
+// motionInstant disables entrance, recede, and transition animations during
+// headless functional UI tests; production builds never enable it.
+var motionInstant bool
+
 // motionTuner draws the live tuning panel; only ui_debug builds set it.
 var motionTuner func(c *ui.Context)
 

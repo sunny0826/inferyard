@@ -104,10 +104,27 @@ class TestReleaseRunner(unittest.TestCase):
             ], log_text="")
             self.assertEqual(result, 65)
 
+    def test_release_runner_supports_test_without_building(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            app, e2e_root, cli = self.make_inputs(root)
+            result, launch = self.invoke([
+                "run_release.py",
+                "--app", str(app),
+                "--e2e-root", str(e2e_root),
+                "--cli", str(cli),
+                "--output-root", str(root / "output"),
+                "--test-without-building",
+            ])
+            self.assertEqual(result, 0)
+            command = launch.call_args.args[0]
+            self.assertEqual(command[:2], ["xcodebuild", "test-without-building"])
+
 
 _TEST_METHODS = (
     TestReleaseRunner.test_release_runner_isolates_home_and_binds_e2e_report,
     TestReleaseRunner.test_missing_pass_receipt_is_rejected,
+    TestReleaseRunner.test_release_runner_supports_test_without_building,
 )
 
 

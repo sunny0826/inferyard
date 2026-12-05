@@ -181,9 +181,7 @@ func TestCleanWorkspaceArtifactsRejectsSymlinkEscape(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(outside, "keep.txt"), []byte("keep"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(outside, filepath.Join(ws, "results")); err != nil {
-		t.Fatal(err)
-	}
+	requireSymlink(t, outside, filepath.Join(ws, "results"))
 
 	svc, err := New(context.Background(), Options{SettingsPath: filepath.Join(root, "settings.json")})
 	if err != nil {

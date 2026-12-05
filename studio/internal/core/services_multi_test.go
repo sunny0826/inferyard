@@ -25,23 +25,9 @@ func setupMultiServiceTestEnv(t *testing.T, modelSizes map[string]int64, hwSnaps
 		t.Fatal(err)
 	}
 
-	helperBin, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
 	engineDir := filepath.Join(enginesDir, "llama-multi")
-	if err := os.MkdirAll(engineDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	engineBin := filepath.Join(engineDir, "llama-server")
-	script := "#!/bin/sh\nexec " + strconv.Quote(helperBin) + " \"$@\"\n"
-	if err := os.WriteFile(engineBin, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	fakeCLI := filepath.Join(t.TempDir(), "inferyard")
-	if err := os.WriteFile(fakeCLI, []byte("#!/bin/sh\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	engineBin := writeFakeEngineHelper(t, engineDir)
+	fakeCLI := writeDummyCLI(t)
 	rawSettings, _ := json.Marshal(UserSettings{
 		WorkspaceRoot: &workspace,
 		InferyardPath: &fakeCLI,

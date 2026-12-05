@@ -16,7 +16,7 @@ func TestSweepComboLauncherPlansPairsAndPerFamilyRound2(t *testing.T) {
 	if l.mode != sweepModeCombo {
 		t.Fatalf("best-config tab should open on combo mode, got %q", l.mode)
 	}
-	tt := ui.NewTester(func(c *ui.Context) { s.sweepModeSwitch(c) }, 1280, 1400)
+	tt := testUI(func(c *ui.Context) { s.sweepModeSwitch(c) }, 1280, 1400)
 	tt.Frame()
 	if reason := s.sweepComboBlockReason(); reason == "" {
 		t.Fatal("start allowed with nothing picked")

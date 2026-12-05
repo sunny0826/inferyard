@@ -22,7 +22,7 @@ func TestStopConfirmationDoesNotStopReplacement(t *testing.T) {
 		stops++
 		return s.engineState, nil
 	}
-	tt := ui.NewTester(func(c *ui.Context) { ui.Column(c).Children(func() { s.serviceView(c) }) }, 1120, 1200)
+	tt := testUI(func(c *ui.Context) { ui.Column(c).Children(func() { s.serviceView(c) }) }, 1120, 1200)
 	click(t, tt, "停止服务")
 	tt.Frame()
 	s.engineState = core.EngineState{State: "running", Pid: 43, StartTicks: 222}

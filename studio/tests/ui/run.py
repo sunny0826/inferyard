@@ -38,6 +38,43 @@ def resolve_derived_data(output_root: Path, override: Path | None) -> Path:
     return output_root.resolve().parent / "ui-derived-data"
 
 
+def xcode_action_command(
+    derived_data: Path,
+    *,
+    action: str,
+    output: Path | None = None,
+) -> list[str]:
+    command = [
+        "xcodebuild",
+        action,
+        "-project",
+        str(Path(__file__).parent / "PreviewUI.xcodeproj"),
+        "-scheme",
+        "PreviewUI",
+        "-destination",
+        "platform=macOS",
+        "-derivedDataPath",
+        str(derived_data),
+    ]
+    if action != "build-for-testing":
+        assert output is not None
+        command.extend(
+            [
+                "-resultBundlePath",
+                str(output / "Results.xcresult"),
+                "-parallel-testing-enabled",
+                "NO",
+                "-test-timeouts-enabled",
+                "YES",
+                "-default-test-execution-time-allowance",
+                "600",
+                "-maximum-test-execution-time-allowance",
+                "600",
+            ]
+        )
+    return command
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output-root", type=Path, default=Path("build/ui-e2e"))
@@ -53,48 +90,51 @@ def main() -> int:
         default="daily",
         help="daily: 5 key workflows (default); full: all 10 workflows",
     )
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--build-only",
+        action="store_true",
+        help="run xcodebuild build-for-testing once so subsequent UI runs can use --test-without-building",
+    )
+    mode.add_argument(
+        "--test-without-building",
+        action="store_true",
+        help="run xcodebuild test-without-building against an already-built --derived-data cache",
+    )
     args = parser.parse_args()
     if sys.platform != "darwin":
         parser.error("native UI e2e requires macOS, a logged-in desktop session, and Xcode")
-    try:
-        require_unlocked_desktop()
-    except (
-        OSError,
-        TypeError,
-        ValueError,
-        plistlib.InvalidFileException,
-        subprocess.SubprocessError,
-    ) as exc:
-        parser.error(f"desktop preflight failed: {exc}")
+    if not args.build_only:
+        try:
+            require_unlocked_desktop()
+        except (
+            OSError,
+            TypeError,
+            ValueError,
+            plistlib.InvalidFileException,
+            subprocess.SubprocessError,
+        ) as exc:
+            parser.error(f"desktop preflight failed: {exc}")
     args.output_root.mkdir(parents=True, exist_ok=True)
-    output = Path(tempfile.mkdtemp(prefix="run-", dir=args.output_root.resolve()))
     derived_data = resolve_derived_data(args.output_root, args.derived_data)
     derived_data.mkdir(parents=True, exist_ok=True)
+    if args.build_only:
+        print(f"UI e2e build-for-testing derived data: {derived_data}", flush=True)
+        started = time.perf_counter()
+        result = subprocess.run(
+            xcode_action_command(derived_data, action="build-for-testing"),
+            check=False,
+        )
+        elapsed = time.perf_counter() - started
+        status = "passed" if result.returncode == 0 else "failed"
+        print(f"UI e2e build-for-testing {status}: {elapsed:.1f}s", flush=True)
+        return result.returncode
+    output = Path(tempfile.mkdtemp(prefix="run-", dir=args.output_root.resolve()))
     print(f"UI e2e artifacts: {output}", flush=True)
     print(f"UI e2e derived data: {derived_data}", flush=True)
     print(f"UI e2e suite: {args.suite}", flush=True)
-    command = [
-        "xcodebuild",
-        "test",
-        "-project",
-        str(Path(__file__).parent / "PreviewUI.xcodeproj"),
-        "-scheme",
-        "PreviewUI",
-        "-destination",
-        "platform=macOS",
-        "-derivedDataPath",
-        str(derived_data),
-        "-resultBundlePath",
-        str(output / "Results.xcresult"),
-        "-parallel-testing-enabled",
-        "NO",
-        "-test-timeouts-enabled",
-        "YES",
-        "-default-test-execution-time-allowance",
-        "600",
-        "-maximum-test-execution-time-allowance",
-        "600",
-    ]
+    action = "test-without-building" if args.test_without_building else "test"
+    command = xcode_action_command(derived_data, action=action, output=output)
     log = output / "xcodebuild.log"
     env = dict(os.environ, TEST_RUNNER_INFERYARD_UI_SUITE=args.suite)
     with log.open("w") as stream:

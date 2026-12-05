@@ -133,7 +133,7 @@ func TestBenchmarksListRemoteSweepFoldingAndWindowsTitles(t *testing.T) {
 		},
 	}
 
-	tt := ui.NewTester(func(c *ui.Context) { s.benchmarksListView(c) }, 1200, 900)
+	tt := testUI(func(c *ui.Context) { s.benchmarksListView(c) }, 1200, 900)
 	tt.Frame()
 
 	// Active sweep child trial is folded into the sweep card with model/engine, live case count, and running state.
@@ -194,7 +194,7 @@ func TestBenchmarkTaskTitleNeverShowsRawWindowsPath(t *testing.T) {
 	winPath := `C:\Users\AI\.inferyard\node\jobs\aa4a86d9\results\20261201-215627-zh-core`
 	bundle := core.SweepBundle
 	var gotWithModel, gotWithEngine, gotPathOnly string
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := testUI(func(c *ui.Context) {
 		gotWithModel = benchmarkTaskTitle(c, core.RunTask{
 			Kind: "run", ModelName: "Qwen3-8B.gguf", EngineName: "llama-cuda", Bundle: &bundle, RunPath: &winPath,
 		})

@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/l10n"
 )
@@ -49,7 +48,7 @@ func TestStandaloneModelCardDismissesSvcErrorAndShowsSubsequentFailures(t *testi
 		Error:      &core.ApiError{Code: "engine_exited", Message: "CUDA error: illegal memory access"},
 	}
 
-	tt := ui.NewTester(s.view, 1280, 960)
+	tt := testUI(s.view, 1280, 960)
 	tt.Frame()
 	settleMotion(tt)
 
@@ -140,7 +139,7 @@ func TestLaunchStandaloneRequestBindsFailurePageToOrigin(t *testing.T) {
 		t.Fatalf("expected failurePage bound to origin 'library', got %q", s.failurePage)
 	}
 
-	tt := ui.NewTester(s.view, 1120, 800)
+	tt := testUI(s.view, 1120, 800)
 	tt.Frame()
 	if s.failure != nil {
 		t.Fatal("expected origin-bound 'library' failure banner to clear instead of rendering on 'reports'")
@@ -179,7 +178,7 @@ func TestEngineStateLineRendersLocalizedReasonAndErrorDetail(t *testing.T) {
 		t.Fatalf("expected underlying library error in engineStateLine, got %q", stateLine)
 	}
 
-	tt := ui.NewTester(s.view, 1280, 960)
+	tt := testUI(s.view, 1280, 960)
 	tt.Frame()
 	if _, ok := tt.Find(stateLine); !ok {
 		t.Fatalf("expected models page engine card subtitle to render %q", stateLine)

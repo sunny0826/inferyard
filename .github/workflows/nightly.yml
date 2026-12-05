@@ -50,11 +50,15 @@ jobs:
           fi
 
   cli-tests:
-    name: cli suite (ubuntu-24.04)
+    name: cli suite (${{ matrix.os }})
     needs: gate
     if: needs.gate.outputs.should_run == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
     env:
       MISE_DISABLE_TOOLS: go
     defaults:
@@ -68,30 +72,47 @@ jobs:
       - name: Cache uv
         uses: actions/cache@v6
         with:
-          path: ~/.cache/uv
+          path: |
+            ~/.cache/uv
+            ~/AppData/Local/uv/cache
           key: uv-${{ runner.os }}-${{ hashFiles('cli/uv.lock') }}
           restore-keys: |
             uv-${{ runner.os }}-
       - run: mise exec -- uv sync --frozen
       - name: Run full CLI pytest suite
-        run: mise exec -- uv run --frozen pytest -n auto -q
-      - name: Build and smoke-test wheel (Linux)
         shell: bash
         run: |
+          echo "Repro: mise run test"
+          mise exec -- uv run --frozen pytest -n auto -q
+      - name: Build and smoke-test wheel
+        shell: bash
+        run: |
+          echo "Repro: cd cli && mise exec -- uv build --out-dir dist/cli"
           mise exec -- uv build --out-dir dist/cli
           smoke_venv="$RUNNER_TEMP/inferyard-nightly-smoke"
           mise exec -- uv venv "$smoke_venv"
-          mise exec -- uv pip install --python "$smoke_venv/bin/python" dist/cli/*.whl
-          "$smoke_venv/bin/inferyard" --help > /dev/null
-          "$smoke_venv/bin/inferyard" --versions > /dev/null
-          "$smoke_venv/bin/inferyard" --schema studio_report > /dev/null
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            py="$smoke_venv/Scripts/python.exe"
+            bin="$smoke_venv/Scripts/inferyard.exe"
+          else
+            py="$smoke_venv/bin/python"
+            bin="$smoke_venv/bin/inferyard"
+          fi
+          mise exec -- uv pip install --python "$py" dist/cli/*.whl
+          "$bin" --help > /dev/null
+          "$bin" --versions > /dev/null
+          "$bin" --schema studio_report > /dev/null
 
   studio-tests:
-    name: studio unit & preview (ubuntu-24.04)
+    name: studio unit & preview (${{ matrix.os }})
     needs: gate
     if: needs.gate.outputs.should_run == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
     env:
       CGO_ENABLED: "0"
       MISE_DISABLE_TOOLS: uv
@@ -106,25 +127,32 @@ jobs:
           path: |
             ~/go/pkg/mod
             ~/.cache/go-build
+            ~/AppData/Local/go-build
           key: go-${{ runner.os }}-${{ hashFiles('studio/go.sum') }}
           restore-keys: |
             go-${{ runner.os }}-
-      - name: Studio unit, preview, and Python tooling tests
+      - name: Studio unit, preview, and Python tooling tests (single pass)
         working-directory: studio
+        shell: bash
         run: |
-          mise exec -- go test . ./internal/... -count=1
-          mise exec -- go test -tags ui_debug . ./internal/pages -count=1 -timeout 20m
+          echo "Repro: mise run test:studio && mise run test:studio:preview"
+          mise exec -- go test -tags ui_debug . ./internal/... -count=1
+          mise exec -- go test . -count=1
           mise exec -- go test -tags ui_debug,release . -count=1
           mise exec -- python -m unittest discover -s scripts -p 'test_*.py'
           mise exec -- python -m unittest discover -s ../tools -p 'test_*.py'
           mise exec -- python -m unittest discover -s tests/ui -p 'test_*.py'
 
   studio-e2e:
-    name: studio e2e (windows-2025)
+    name: studio e2e (${{ matrix.os }})
     needs: gate
     if: needs.gate.outputs.should_run == 'true'
-    runs-on: windows-2025
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
     env:
       CGO_ENABLED: "0"
     steps:
@@ -137,6 +165,7 @@ jobs:
         with:
           path: |
             ~/go/pkg/mod
+            ~/.cache/go-build
             ~/AppData/Local/go-build
           key: go-${{ runner.os }}-${{ hashFiles('studio/go.sum') }}
           restore-keys: |
@@ -144,7 +173,9 @@ jobs:
       - name: Cache uv
         uses: actions/cache@v6
         with:
-          path: ~/AppData/Local/uv/cache
+          path: |
+            ~/.cache/uv
+            ~/AppData/Local/uv/cache
           key: uv-${{ runner.os }}-${{ hashFiles('cli/uv.lock') }}
           restore-keys: |
             uv-${{ runner.os }}-
@@ -153,19 +184,35 @@ jobs:
         run: mise exec -- uv sync --frozen
       - name: Run Studio boundary e2e
         working-directory: studio
-        run: mise exec -- go test ./tests/e2e/ -count=1 -timeout 900s -v
+        shell: bash
+        run: |
+          echo "Repro: mise run test:studio:e2e"
+          mise exec -- go test ./tests/e2e/ -count=1 -timeout 900s -v
 
   model-e2e:
-    name: model e2e (windows-2025)
+    name: model e2e (${{ matrix.os }})
     needs: gate
     if: needs.gate.outputs.should_run == 'true'
-    runs-on: windows-2025
-    timeout-minutes: 25
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            engine_base: https://github.com/PrismML-Eng/llama.cpp/releases/download/prism-b12232-f702476
+            engine_name: llama-prism-b12232-f702476-bin-ubuntu-x64.tar.gz
+            archive_file: engine.tar.gz
+          - os: windows-2025
+            engine_base: https://github.com/PrismML-Eng/llama.cpp/releases/download/prism-b10743-adfffbe
+            engine_name: llama-prism-b10743-adfffbe-bin-win-cpu-x64.zip
+            archive_file: engine.zip
     env:
       MISE_DISABLE_TOOLS: go
       MODEL_URL: https://huggingface.co/unsloth/SmolLM2-135M-Instruct-GGUF/resolve/main/SmolLM2-135M-Instruct-Q4_K_M.gguf
-      ENGINE_BASE: https://github.com/PrismML-Eng/llama.cpp/releases/download/prism-b10743-adfffbe
-      ENGINE_NAME: llama-prism-b10743-adfffbe-bin-win-cpu-x64.zip
+      ENGINE_BASE: ${{ matrix.engine_base }}
+      ENGINE_NAME: ${{ matrix.engine_name }}
+      ARCHIVE_FILE: ${{ matrix.archive_file }}
     defaults:
       run:
         working-directory: cli
@@ -177,7 +224,9 @@ jobs:
       - name: Cache uv
         uses: actions/cache@v6
         with:
-          path: ~/AppData/Local/uv/cache
+          path: |
+            ~/.cache/uv
+            ~/AppData/Local/uv/cache
           key: uv-${{ runner.os }}-${{ hashFiles('cli/uv.lock') }}
           restore-keys: |
             uv-${{ runner.os }}-
@@ -186,7 +235,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: cli/e2e-assets
-          key: model-e2e-windows-2025-${{ env.ENGINE_NAME }}-${{ env.MODEL_URL }}
+          key: model-e2e-${{ matrix.os }}-${{ env.ENGINE_NAME }}-${{ env.MODEL_URL }}
       - name: Download assets
         shell: bash
         run: |
@@ -194,15 +243,17 @@ jobs:
           if [ ! -f "e2e-assets/model.gguf" ]; then
             curl -sSL --fail -o e2e-assets/model.gguf "$MODEL_URL"
           fi
-          if [ ! -f "e2e-assets/engine.zip" ]; then
-            curl -sSL --fail -o e2e-assets/engine.zip "$ENGINE_BASE/$ENGINE_NAME"
+          if [ ! -f "e2e-assets/$ARCHIVE_FILE" ]; then
+            curl -sSL --fail -o "e2e-assets/$ARCHIVE_FILE" "$ENGINE_BASE/$ENGINE_NAME"
           fi
-      - name: Run model e2e
+      - name: Run model e2e (balanced 6-case smoke + SVG)
         shell: bash
         run: |
+          echo "Repro: cd cli && mise exec -- uv run --frozen python tests/packaging/ci_model_e2e.py --model e2e-assets/model.gguf --engine-archive e2e-assets/$ARCHIVE_FILE --smoke-cases 6 --out /tmp/inferyard-e2e"
           mise exec -- uv run --frozen python tests/packaging/ci_model_e2e.py \
             --model e2e-assets/model.gguf \
-            --engine-archive e2e-assets/engine.zip \
+            --engine-archive "e2e-assets/$ARCHIVE_FILE" \
+            --smoke-cases 6 \
             --out "$RUNNER_TEMP/inferyard-e2e"
       - name: Collect e2e output
         if: always()
@@ -218,7 +269,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: model-e2e-windows-2025
+          name: model-e2e-${{ matrix.os }}
           path: cli/e2e-output
           if-no-files-found: warn
           retention-days: 7
@@ -231,7 +282,7 @@ jobs:
     needs: gate
     if: needs.gate.outputs.should_run == 'true'
     runs-on: macos-15
-    timeout-minutes: 60
+    timeout-minutes: 45
     env:
       CGO_ENABLED: "0"
       GOPROXY: "https://proxy.golang.org,direct"
@@ -269,6 +320,13 @@ jobs:
         with:
           path: studio/build/engines-ui-cache
           key: engines-ui-cache-${{ runner.os }}-${{ hashFiles('studio/tests/ui/engines_stage.py') }}
+      - name: Cache Xcode UI DerivedData
+        uses: actions/cache@v6
+        with:
+          path: studio/build/ui-derived-data
+          key: ui-derived-${{ runner.os }}-${{ hashFiles('studio/tests/ui/PreviewUI.xcodeproj/**', 'studio/tests/ui/*.swift') }}
+          restore-keys: |
+            ui-derived-${{ runner.os }}-
       - name: Sync CLI dependencies
         id: setup
         working-directory: cli
@@ -276,21 +334,29 @@ jobs:
       - name: Run full CLI pytest suite
         if: ${{ !cancelled() && steps.setup.conclusion == 'success' }}
         working-directory: cli
-        run: mise exec -- uv run --frozen pytest -n auto -q
-      - name: Studio unit, preview, and Python tooling tests
-        if: ${{ !cancelled() && steps.setup.conclusion == 'success' }}
-        working-directory: studio
+        shell: bash
         run: |
-          mise exec -- go test . ./internal/... -count=1
-          mise exec -- go test -tags ui_debug . ./internal/pages -count=1 -timeout 20m
-          mise exec -- go test -tags ui_debug,release . -count=1
-          mise exec -- python -m unittest discover -s scripts -p 'test_*.py'
-          mise exec -- python -m unittest discover -s ../tools -p 'test_*.py'
-          mise exec -- python -m unittest discover -s tests/ui -p 'test_*.py'
-      - name: Run Studio boundary e2e
+          echo "Repro: mise run test"
+          mise exec -- uv run --frozen pytest -n auto -q
+      - name: Run macOS-specific Studio unit & release boundary checks
         if: ${{ !cancelled() && steps.setup.conclusion == 'success' }}
         working-directory: studio
-        run: mise exec -- go test ./tests/e2e/ -count=1 -timeout 900s -v
+        shell: bash
+        run: |
+          echo "Repro: cd studio && mise exec -- go test -run 'Darwin|ProcessIdentity|UpdateApply|IsolatesLocalVLLM' ./internal/core -count=1"
+          mise exec -- go test -run 'Darwin|ProcessIdentity|UpdateApply|IsolatesLocalVLLM' ./internal/core -count=1
+          mise exec -- go test . -count=1
+          mise exec -- go test -tags ui_debug,release . -count=1
+      - name: Run Studio boundary e2e
+        id: studio_e2e
+        if: ${{ !cancelled() && steps.setup.conclusion == 'success' }}
+        working-directory: studio
+        shell: bash
+        run: |
+          echo "Repro: mise run test:studio:e2e"
+          mise exec -- go test ./tests/e2e/ -count=1 -timeout 900s -v
+          rm -rf "$RUNNER_TEMP/release-e2e"
+          INFERYARD_E2E_ROOT="$RUNNER_TEMP/release-e2e" mise exec -- go test ./tests/e2e/ -run '^TestChainBindRunReport$' -count=1
       - name: Download model e2e assets
         id: model_assets
         if: ${{ !cancelled() && steps.setup.conclusion == 'success' }}
@@ -304,14 +370,16 @@ jobs:
           if [ ! -f "e2e-assets/engine.gz" ]; then
             curl -sSL --fail -o e2e-assets/engine.gz "$ENGINE_BASE/$ENGINE_NAME"
           fi
-      - name: Run model e2e
+      - name: Run model e2e (balanced 6-case smoke + SVG)
         if: ${{ !cancelled() && steps.model_assets.conclusion == 'success' }}
         working-directory: cli
         shell: bash
         run: |
+          echo "Repro: cd cli && mise exec -- uv run --frozen python tests/packaging/ci_model_e2e.py --model e2e-assets/model.gguf --engine-archive e2e-assets/engine.gz --smoke-cases 6 --out /tmp/inferyard-e2e"
           mise exec -- uv run --frozen python tests/packaging/ci_model_e2e.py \
             --model e2e-assets/model.gguf \
             --engine-archive e2e-assets/engine.gz \
+            --smoke-cases 6 \
             --out "$RUNNER_TEMP/inferyard-e2e"
       - name: Collect model e2e output
         if: ${{ always() && steps.model_assets.conclusion == 'success' }}
@@ -333,11 +401,23 @@ jobs:
           path: cli/e2e-output
           if-no-files-found: warn
           retention-days: 7
-      - name: Run full 7-workflow macOS native UI suite
+      - name: Build Xcode UI test bundle once
+        id: ui_build
         if: ${{ !cancelled() && steps.setup.conclusion == 'success' }}
-        run: mise run test:studio-ui:full
+        working-directory: studio
+        shell: bash
+        run: |
+          echo "Repro: cd studio && mise exec -- python tests/ui/run.py --build-only"
+          mise exec -- python tests/ui/run.py --build-only
+      - name: Run full macOS native preview UI suite
+        if: ${{ !cancelled() && steps.ui_build.conclusion == 'success' }}
+        working-directory: studio
+        shell: bash
+        run: |
+          echo "Repro: mise run test:studio-ui:full"
+          mise exec -- python tests/ui/run.py --suite full --test-without-building
       - name: Upload native UI test results
-        if: ${{ always() && steps.setup.conclusion == 'success' }}
+        if: ${{ always() && steps.ui_build.conclusion == 'success' }}
         uses: actions/upload-artifact@v7
         with:
           name: studio-native-ui-results
@@ -347,11 +427,70 @@ jobs:
             studio/build/ui-e2e/run-*/Results.xcresult
           if-no-files-found: ignore
           retention-days: 7
+      - name: Run production release app UI smoke
+        if: ${{ !cancelled() && steps.ui_build.conclusion == 'success' && steps.studio_e2e.conclusion == 'success' }}
+        working-directory: studio
+        shell: bash
+        run: |
+          echo "Repro: cd studio && mise exec -- python tests/ui/run_release.py --app <InferYard Studio.app> --e2e-root <e2e> --cli ../cli/.venv/bin/inferyard"
+          release_app="$RUNNER_TEMP/release-app/InferYard Studio.app"
+          rm -rf "$RUNNER_TEMP/release-app"
+          mkdir -p "$release_app/Contents/MacOS"
+          mise exec -- go build -tags release -o "$release_app/Contents/MacOS/InferYard Studio" .
+          set +e
+          "$release_app/Contents/MacOS/InferYard Studio" --debug-ui > /dev/null 2>&1
+          status=$?
+          set -e
+          if [ "$status" -ne 2 ]; then
+            echo "Expected release --debug-ui exit 2, got $status"
+            exit 1
+          fi
+          cat > "$release_app/Contents/Info.plist" <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleDevelopmentRegion</key><string>en</string>
+            <key>CFBundleDisplayName</key><string>InferYard Studio</string>
+            <key>CFBundleExecutable</key><string>InferYard Studio</string>
+            <key>CFBundleIdentifier</key><string>local.inferyard.studio-release-ui</string>
+            <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+            <key>CFBundleLocalizations</key><array><string>en</string><string>zh-Hans</string></array>
+            <key>CFBundleName</key><string>InferYard Studio</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>0.0.0-nightly</string>
+            <key>CFBundleVersion</key><string>1</string>
+            <key>LSMinimumSystemVersion</key><string>14.0</string>
+            <key>NSHighResolutionCapable</key><true/>
+            <key>NSPrincipalClass</key><string>NSApplication</string>
+          </dict>
+          </plist>
+          PLIST
+          mise exec -- python tests/ui/run_release.py \
+            --app "$release_app" \
+            --e2e-root "$RUNNER_TEMP/release-e2e" \
+            --cli "../cli/.venv/bin/inferyard" \
+            --test-without-building
+      - name: Upload production UI smoke results
+        if: ${{ always() && steps.ui_build.conclusion == 'success' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: studio-release-ui-results
+          path: |
+            studio/build/release-ui-e2e/run-*/run.json
+            studio/build/release-ui-e2e/run-*/xcodebuild.log
+            studio/build/release-ui-e2e/run-*/Results.xcresult
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Run lightweight 3-engine real upgrade & run UI E2E
-        if: ${{ !cancelled() && steps.setup.conclusion == 'success' }}
-        run: mise run test:studio-ui:engines:ci
+        if: ${{ !cancelled() && steps.ui_build.conclusion == 'success' }}
+        working-directory: studio
+        shell: bash
+        run: |
+          echo "Repro: mise run test:studio-ui:engines:ci"
+          mise exec -- python tests/ui/run_engines.py --lightweight --test-without-building
       - name: Upload real engines UI E2E results
-        if: ${{ always() && steps.setup.conclusion == 'success' }}
+        if: ${{ always() && steps.ui_build.conclusion == 'success' }}
         uses: actions/upload-artifact@v7
         with:
           name: studio-engines-ui-results

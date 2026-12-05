@@ -1,4 +1,6 @@
+import json
 import platform
+from pathlib import Path
 
 RUN_FILES = (
     "environment.jsonl",
@@ -14,13 +16,43 @@ RESOURCE_FILES = ("external-cpu.jsonl", "request-environment.jsonl")
 REPORT_FILES = ("studio.json",)
 
 
-def assert_workspace(bench_work, run_dirs):
+def slice_smoke_bundle(bundle_path: Path, count: int) -> int:
+    """Trim a copied zh-smoke bundle to a balanced representative subset across all categories."""
+    doc = json.loads(bundle_path.read_text(encoding="utf-8"))
+    cases = doc["cases"]
+    if count >= len(cases):
+        return len(cases)
+    if count < 2:
+        raise SystemExit(f"--smoke-cases must be >= 2, got {count}")
+    by_cat: dict[str, list[dict]] = {}
+    for item in cases:
+        by_cat.setdefault(item["category"], []).append(item)
+    categories = sorted(by_cat)
+    selected: list[dict] = []
+    idx = 0
+    while len(selected) < count:
+        progressed = False
+        for cat in categories:
+            if idx < len(by_cat[cat]) and len(selected) < count:
+                selected.append(by_cat[cat][idx])
+                progressed = True
+        if not progressed:
+            break
+        idx += 1
+    doc["cases"] = selected
+    doc["review_records"] = []
+    bundle_path.write_text(json.dumps(doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return len(selected)
+
+
+def assert_workspace(bench_work, run_dirs, *, include_safety_checks: bool = False):
     resource_files = {
         "Darwin": RESOURCE_FILES,
         "Linux": RESOURCE_FILES,
         "Windows": (),
     }[platform.system()]
-    run_files = RUN_FILES + resource_files
+    safety_files = ("safety-checks.jsonl",) if include_safety_checks else ()
+    run_files = RUN_FILES + resource_files + safety_files
     files = sorted(
         path.relative_to(bench_work).as_posix() for path in bench_work.rglob("*") if path.is_file()
     )

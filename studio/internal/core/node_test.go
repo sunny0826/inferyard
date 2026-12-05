@@ -6,6 +6,7 @@ import (
 	"inferyard/studio/internal/remote"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -42,9 +43,11 @@ func TestNodeStoreHasNoSecretsAndFiltersCorruption(t *testing.T) {
 	if !strings.Contains(text, "ssh gpu@example.test") {
 		t.Fatalf("safe SSH target missing: %s", text)
 	}
-	info, err := os.Stat(path)
-	if err != nil || info.Mode().Perm() != 0o600 {
-		t.Fatalf("nodes.json mode = %v, err=%v", info.Mode(), err)
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(path)
+		if err != nil || info.Mode().Perm() != 0o600 {
+			t.Fatalf("nodes.json mode = %v, err=%v", info.Mode(), err)
+		}
 	}
 	if err := os.WriteFile(path, []byte(`{"version":1,"nodes":[{"node_id":"../bad","transport":"mtls"},{"node_id":"node-ok","transport":"mtls"}]}`), 0o600); err != nil {
 		t.Fatal(err)

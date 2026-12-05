@@ -24,7 +24,7 @@ func TestNodeConfigSavesRemoteDownloadDirectory(t *testing.T) {
 	if s.nodes.configWorkspaceDraft != s.nodes.snapshots[0].Record.WorkspaceRoot {
 		t.Fatalf("draft not seeded from node record: %q", s.nodes.configWorkspaceDraft)
 	}
-	tt := ui.NewTester(s.view, 1280, 1100)
+	tt := testUI(s.view, 1280, 1100)
 	tt.Frame()
 	save := l10n.TR("nodes.config.workspace_save")
 	if el, ok := tt.AccessByRole(ui.RoleButton, save); !ok || !el.Disabled {

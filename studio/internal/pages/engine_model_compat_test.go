@@ -60,7 +60,7 @@ func TestMlxLMStandalonePairingAndContextReuse(t *testing.T) {
 
 	// Without a compatible engine for strata_pack, model row Start button disables cleanly with no_engine tooltip.
 	strataModel := core.ModelAsset{Name: "pack-only", Format: "strata_pack", Available: true}
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := testUI(func(c *ui.Context) {
 		s.renderModelStandalonePrimaryAction(c, strataModel)
 	}, 800, 200)
 	tt.Frame()

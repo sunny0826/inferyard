@@ -5,7 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/l10n"
 )
@@ -51,7 +50,7 @@ func TestServiceParamsEngineFirstCascadeTiersRoundTripAndNamedPresets(t *testing
 		t.Fatalf("unexpected initial selection: %+v", s.serviceParams)
 	}
 
-	tt := ui.NewTester(s.view, 1280, 1400)
+	tt := testUI(s.view, 1280, 1400)
 	tt.Frame()
 
 	// 2. Switching engine to MLX-LM automatically filters compatible models to directory format.

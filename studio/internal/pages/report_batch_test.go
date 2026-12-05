@@ -123,7 +123,7 @@ func TestBatchReportRunLabelsOverviewAndNavigation(t *testing.T) {
 		reference: "grand-master-zh-core-1796134535",
 		index:     &core.ReportIndex{SchemaVersion: 3, Kind: inferyard.StudioReportKind, Runs: runs},
 	}
-	tt := ui.NewTester(func(c *ui.Context) { ui.Column(c).Children(func() { s.reportView(c) }) }, 1120, 1800)
+	tt := testUI(func(c *ui.Context) { ui.Column(c).Children(func() { s.reportView(c) }) }, 1120, 1800)
 	for _, want := range []string{"批次运行总览", "qwen3.8-27b-4bit", "mlx-lm · GPU · Metal", "上下文长度"} {
 		if !tt.HasText(want) {
 			t.Fatalf("missing %q in batch report view: %v", want, tt.Texts())
@@ -263,7 +263,7 @@ func TestReportCardSixRunsCollapsesAtFiveAndExpandsSixthRun(t *testing.T) {
 		})
 	}
 	s.reports = []core.ReportSummary{rep}
-	tt := ui.NewTester(func(c *ui.Context) { s.reportsTableView(c) }, 1120, 1400)
+	tt := testUI(func(c *ui.Context) { s.reportsTableView(c) }, 1120, 1400)
 	tt.Frame()
 	if !tt.HasText("展开 6 次运行") || tt.HasText("model-f") {
 		t.Fatalf("expected 6-run row to start collapsed with toggle: %v", tt.Texts())

@@ -109,6 +109,12 @@ func beginStaggerList(c *ui.Context, host ui.Element, gap float32) *staggerList 
 
 // item builds one item of the list under key.
 func (l *staggerList) item(key string, fn func()) {
+	if motionInstant {
+		el := ui.Column(l.c.Key(key)).FillWidth().Gap(l.gap)
+		el.Children(fn)
+		l.n++
+		return
+	}
 	k := motionList
 	tk := k.tokens()
 	tr := ui.ElementTransition{
@@ -153,7 +159,9 @@ func componentFoldKeyed(c *ui.Context, key, title string, fn func()) {
 		if *open {
 			turn = 1
 		}
-		turn = trigger.AnimateTo("motion.chevron", turn, k.curve(tk.Duration, motionEaseOut))
+		if !motionInstant {
+			turn = trigger.AnimateTo("motion.chevron", turn, k.curve(tk.Duration, motionEaseOut))
+		}
 		trigger.Children(func() {
 			components.Text(c, title).SingleLine()
 			foldArrow(c, 90*turn)
@@ -162,12 +170,14 @@ func componentFoldKeyed(c *ui.Context, key, title string, fn func()) {
 			return
 		}
 		panel := ui.Column(c.Key("fold-panel")).FillWidth().
-			Padding(theme.Space(1), 0, theme.Space(1), theme.Space(0.5)).Gap(theme.Space(2)).
-			Transition(ui.ElementTransition{
+			Padding(theme.Space(1), 0, theme.Space(1), theme.Space(0.5)).Gap(theme.Space(2))
+		if !motionInstant {
+			panel.Transition(ui.ElementTransition{
 				Duration: k.dur(tk.Duration), Ease: motionEaseOut,
 				ExitDuration: k.dur(tk.Exit), ExitEase: motionEaseOut,
 				Enter: &ui.Motion{Collapse: true}, Exit: &ui.Motion{Collapse: true, Opacity: 0},
 			})
+		}
 		panel.Children(func() {
 			body := ui.Column(c).FillWidth().Gap(theme.Space(2))
 			entrance{kind: k, y: -float32(tk.Offset), delay: tk.Lag,

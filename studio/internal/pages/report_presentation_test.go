@@ -61,7 +61,7 @@ func TestReportMissingMeasurementsAndEmptyIndex(t *testing.T) {
 	run.Dashboard.SampledMinimumAvailableBytes = nil
 	run.Dashboard.MinimumAvailableReason = ptr("multiple_sources")
 	run.Dashboard.Latency.P50 = nil
-	tt := ui.NewTester(func(c *ui.Context) { ui.Column(c).Children(func() { s.reportView(c) }) }, 1120, 2200)
+	tt := testUI(func(c *ui.Context) { ui.Column(c).Children(func() { s.reportView(c) }) }, 1120, 2200)
 	for _, want := range []string{"缺少资源采样", "最低可用 —", "系统可用内存：多个采样来源，未合并"} {
 		if !tt.HasText(want) {
 			t.Error("missing", want)
@@ -86,7 +86,7 @@ func TestReportCardsKeepRunsSeparateAndNeverZeroFill(t *testing.T) {
 			{RunID: "b", Model: "Model-B", BundleLabel: "zh-svg-pelican"},
 		},
 	}}
-	tt := ui.NewTester(func(c *ui.Context) { ui.Column(c).Children(func() { s.reportsTableView(c) }) }, 1120, 1200)
+	tt := testUI(func(c *ui.Context) { ui.Column(c).Children(func() { s.reportsTableView(c) }) }, 1120, 1200)
 	tt.Frame()
 	if !tt.HasText("2 次运行") || !tt.HasText("展开 2 次运行") {
 		t.Fatalf("missing multi-run summary row: %v", tt.Texts())

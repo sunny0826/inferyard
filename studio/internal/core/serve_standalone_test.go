@@ -34,23 +34,9 @@ func setupStandaloneTestService(
 	if err := os.WriteFile(modelFile, []byte("GGUF"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	helperBin, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
 	engineDir := filepath.Join(enginesDir, "llama-test")
-	if err := os.MkdirAll(engineDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	engineBin := filepath.Join(engineDir, "llama-server")
-	script := "#!/bin/sh\nexec " + strconv.Quote(helperBin) + " \"$@\"\n"
-	if err := os.WriteFile(engineBin, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	fakeCLI := filepath.Join(t.TempDir(), "inferyard")
-	if err := os.WriteFile(fakeCLI, []byte("#!/bin/sh\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	engineBin := writeFakeEngineHelper(t, engineDir)
+	fakeCLI := writeDummyCLI(t)
 	rawSettings, _ := json.Marshal(UserSettings{
 		WorkspaceRoot: &workspace,
 		InferyardPath: &fakeCLI,
@@ -201,9 +187,7 @@ func TestStartStandaloneRejectsSymlinkServeRootAndInstallationExecutableChange(t
 	if err := os.MkdirAll(otherDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(otherDir, filepath.Join(workspace, "serve", slug)); err != nil {
-		t.Fatal(err)
-	}
+	requireSymlink(t, otherDir, filepath.Join(workspace, "serve", slug))
 	if _, apiErr := s.StartStandalone(context.Background(), StandaloneStartRequest{
 		Model: model, Engine: engine, ContextSize: 8192,
 	}); apiErr == nil || apiErr.Code != "invalid_input" {
@@ -212,9 +196,7 @@ func TestStartStandaloneRejectsSymlinkServeRootAndInstallationExecutableChange(t
 	_ = os.RemoveAll(filepath.Join(workspace, "serve"))
 
 	outside := t.TempDir()
-	if err := os.Symlink(outside, filepath.Join(workspace, "serve")); err != nil {
-		t.Fatal(err)
-	}
+	requireSymlink(t, outside, filepath.Join(workspace, "serve"))
 	if _, apiErr := s.StartStandalone(context.Background(), StandaloneStartRequest{
 		Model: model, Engine: engine, ContextSize: 8192,
 	}); apiErr == nil || apiErr.Code != "invalid_input" {
@@ -233,9 +215,7 @@ func TestStartStandaloneRejectsSymlinkServeRootAndInstallationExecutableChange(t
 		if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Symlink(basePython, link); err != nil {
-			t.Fatal(err)
-		}
+		requireSymlink(t, basePython, link)
 	}
 	instPath := filepath.Join(instDir, "installation.json")
 	writeInst := func(exe string) {
@@ -278,9 +258,7 @@ func TestStartStandaloneRejectsSymlinkServeRootAndInstallationExecutableChange(t
 	// Symlinked serve-plan.json must be rejected.
 	writeInst(venvA)
 	linkPlan := filepath.Join(t.TempDir(), "serve-plan.json")
-	if err := os.Symlink(planPath, linkPlan); err != nil {
-		t.Fatal(err)
-	}
+	requireSymlink(t, planPath, linkPlan)
 	if _, _, _, ok := loadCachedStandalonePlan(linkPlan, modelDir, eng, 8192); ok {
 		t.Fatalf("expected symlinked serve-plan.json to be rejected")
 	}

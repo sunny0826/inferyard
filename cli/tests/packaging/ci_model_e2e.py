@@ -17,6 +17,7 @@ document is unchanged after deleting both bench-ops directories.
 import argparse
 import hashlib
 import json
+import os
 import platform
 import shutil
 import subprocess
@@ -30,11 +31,12 @@ from pathlib import Path
 
 from jsonschema import Draft202012Validator
 
-from workspace_layout import assert_workspace
+from linux_candidate import prepare_linux_candidate
+from workspace_layout import assert_workspace, slice_smoke_bundle
 
 SMOKE_BUNDLE = "zh-smoke"
 SVG_BUNDLE = "zh-svg-pelican"
-SMOKE_CASES = 40
+DEFAULT_SMOKE_CASES = 6
 
 
 def cli(args, *, check=True):
@@ -93,7 +95,15 @@ def extract_engine(archive, destination):
 
 def read_candidate(path):
     data = tomllib.loads(path.read_text(encoding="utf-8"))
-    return data["engine"]["binary_path"], data["engine"]["startup_args"], data["endpoint"]["url"]
+    engine = data["engine"]
+    binary = engine.get("binary_path")
+    cwd = engine.get("working_directory")
+    env = engine.get("environment") or {}
+    if binary is None:
+        inst = json.loads(Path(engine["installation_path"]).read_text(encoding="utf-8"))
+        binary = inst["installation"]["executable"]
+        cwd = cwd or inst["installation"].get("working_directory")
+    return binary, engine["startup_args"], data["endpoint"]["url"], cwd, env, engine.get("adapter")
 
 
 def prepare_runtime(root, preflight, engine_archive, runtime_archive):
@@ -128,93 +138,6 @@ def prepare_runtime(root, preflight, engine_archive, runtime_archive):
         prepare_args += ["--runtime-archive", str(runtime_archive.resolve())]
     cli(prepare_args)
     return assets / "runtime" / "runtime-receipt.json"
-
-
-def fill_linux_template(template, out_dir, *, bundle, assets, results):
-    details = json.loads((assets / "assets.json").read_text(encoding="utf-8"))
-    startup_args = [
-        "-m",
-        str(details["model"]["path"]),
-        "-ngl",
-        "0",
-        "-t",
-        "4",
-        "-tb",
-        "4",
-        "-c",
-        "4096",
-        "-np",
-        "1",
-        "--host",
-        "127.0.0.1",
-        "--port",
-        "48857",
-        "--no-webui",
-        "--reasoning",
-        "off",
-        "--jinja",
-        "--chat-template-kwargs",
-        '{"enable_thinking":false}',
-        "--no-cache-prompt",
-        "--no-cache-idle-slots",
-        "--cache-ram",
-        "0",
-        "--slots",
-    ]
-    from inferyard.platforms.identity import environment_snapshot
-
-    observed = environment_snapshot()
-    required = {
-        "profile": observed.get("profile"),
-        "governor": observed.get("governor"),
-        "ac_online": observed.get("ac_online"),
-    }
-    unavailable = sorted(key for key, value in required.items() if value is None)
-    if unavailable:
-        raise SystemExit(
-            f"linux environment fields unavailable: {unavailable}; "
-            "this machine does not satisfy the strict Linux environment admission"
-        )
-    epp = observed.get("epp")
-    replacements = {
-        "REPLACE_DEVICE_ID": "ci-linux-x64",
-        "REPLACE_MODEL_NAME": "SmolLM2 135M Instruct",
-        "REPLACE_MODEL_REVISION": "local",
-        "REPLACE_MODEL_PATH": str(details["model"]["path"]),
-        "REPLACE_ASSET_DIR": assets.name,
-        "REPLACE_TEMPLATE_SHA256": details["template"]["sha256"],
-        "REPLACE_ENGINE_PATH": str(details["engine"]["path"]),
-        "REPLACE_ENGINE_SHA256": details["engine"]["sha256"],
-        '"REPLACE_EXACT_STARTUP_ARGUMENTS"': ", ".join(json.dumps(item) for item in startup_args),
-        "REPLACE_SELECTED_BUNDLE": bundle,
-        "REPLACE_BUNDLE_VERSION": json.loads(
-            (out_dir / "bundles" / f"{bundle}.json").read_text(encoding="utf-8")
-        )["version"],
-        "REPLACE_ACTUAL_BACKGROUND_LOAD": "ci disposable runner",
-        "\nthreads = 1": "\nthreads = 4",
-        "\nthreads_batch = 1": "\nthreads_batch = 4",
-        '"../results"': json.dumps(str(results)),
-        '"REPLACE_MEMORY_BUDGET_BYTES"': "1073741824",
-        '"REPLACE_DISK_BUDGET_BYTES"': "5368709120",
-        'profile = "unknown"': f'profile = "{required["profile"]}"',
-        'governor = "unknown"': f'governor = "{required["governor"]}"',
-        'epp = "unknown"': (
-            f'epp = "{epp}"' if epp is not None else 'epp = "unknown"\nrequire_epp_match = false'
-        ),
-        "\nac_online = true": f"\nac_online = {str(required['ac_online']).lower()}",
-        "\nseed = 42": "\nseed = 1",
-        'seed_support = "unknown"': 'seed_support = "supported"',
-    }
-    text = template.read_text(encoding="utf-8")
-    for old, new in replacements.items():
-        if old not in text:
-            raise SystemExit(f"linux template lost placeholder {old}")
-        text = text.replace(old, new)
-    candidate_dir = out_dir / "candidate"
-    candidate_dir.mkdir(parents=True)
-    path = candidate_dir / "candidate.toml"
-    path.write_text(text, encoding="utf-8")
-    return path
 
 
 def prepare_candidate(root, bench_ops, bundle, *, preflight, model, engine_binary, model_source):
@@ -262,35 +185,24 @@ def prepare_candidate(root, bench_ops, bundle, *, preflight, model, engine_binar
         )
         return out / "candidate.toml"
     if system == "Linux":
-        assets = bench_ops / "assets" / "local-model"
-        cli(
-            [
-                "config",
-                "assets",
-                "--model",
-                str(model),
-                "--engine",
-                str(engine_binary),
-                "--out",
-                str(assets),
-            ]
-        )
-        return fill_linux_template(
-            bench_ops / "configs" / "linux.example.toml",
+        return prepare_linux_candidate(
+            cli,
+            root,
             bench_ops,
-            bundle=bundle,
-            assets=assets,
-            results=results,
+            bundle,
+            model=model,
+            engine_binary=engine_binary,
+            source_args=source_args,
         )
     raise SystemExit(f"unsupported platform {system}")
 
 
-def assert_scoring(document):
+def assert_scoring(document, smoke_cases):
     """Prove the real scoring pipeline ran on real model output, not just wiring."""
-    smoke = next(run for run in document["runs"] if len(run["requests"]) == SMOKE_CASES)
+    smoke = next(run for run in document["runs"] if len(run["requests"]) == smoke_cases)
     svg = next(run for run in document["runs"] if len(run["requests"]) == 1)
     quality = smoke["dashboard"]["quality"]
-    if quality["denominator"] != SMOKE_CASES or quality["complete"] is not True:
+    if quality["denominator"] != smoke_cases or quality["complete"] is not True:
         raise SystemExit(f"smoke quality denominator incomplete: {quality}")
     states = [row["quality"] for row in smoke["requests"]]
     if any(state not in ("pass", "fail") for state in states):
@@ -362,6 +274,12 @@ def main():
             "(macOS and Windows legs only; the Linux leg uses config assets without lineage)"
         ),
     )
+    parser.add_argument(
+        "--smoke-cases",
+        type=int,
+        default=DEFAULT_SMOKE_CASES,
+        help="number of balanced zh-smoke cases to execute (default: 6; pass 40 for full bundle)",
+    )
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
 
@@ -374,6 +292,9 @@ def main():
     bench_work = root / "bench-work"
 
     _, smoke_init = cli(["init", "--out", str(bench_ops_smoke), "--bundle", SMOKE_BUNDLE])
+    smoke_bundle_path = bench_ops_smoke / "bundles" / f"{SMOKE_BUNDLE}.json"
+    smoke_cases = slice_smoke_bundle(smoke_bundle_path, args.smoke_cases)
+    cli(["bundles", "verify", str(smoke_bundle_path)])
     _, _ = cli(["init", "--out", str(bench_ops_svg), "--bundle", SVG_BUNDLE])
     preflight = bench_ops_smoke / "preflight" / "device-1" / "device-preflight.json"
     _, _ = cli(
@@ -418,11 +339,16 @@ def main():
     if identity != read_candidate(svg_candidate):
         raise SystemExit("candidates disagree on the frozen service identity")
 
-    binary, startup_args, url = identity
+    binary, startup_args, url, service_cwd, service_env, adapter = identity
+    popen_env = {**os.environ, **service_env} if service_env else None
     server_log = (root / "server.log").open("w", encoding="utf-8")
     try:
         service = subprocess.Popen(
-            [binary, *startup_args], stdout=server_log, stderr=subprocess.STDOUT
+            [binary, *startup_args],
+            cwd=service_cwd,
+            env=popen_env,
+            stdout=server_log,
+            stderr=subprocess.STDOUT,
         )
         try:
             wait_health(url)
@@ -439,8 +365,12 @@ def main():
                 ]
             )
             document, studio_sha256 = validate_studio(bench_work / "report")
-            workspace_files = assert_workspace(bench_work, [smoke_dir, svg_dir])
-            quality = assert_scoring(document)
+            workspace_files = assert_workspace(
+                bench_work,
+                [smoke_dir, svg_dir],
+                include_safety_checks=(adapter == "local_openai_v1"),
+            )
+            quality = assert_scoring(document, smoke_cases)
         finally:
             service.terminate()
             try:

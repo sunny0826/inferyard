@@ -265,7 +265,7 @@ func TestSweepResultNavigationTableAndReadOnlyOfflineAccess(t *testing.T) {
 		t.Fatalf("openSweepReport state wrong: compare=%v page=%q opened=%v", s.nodes.compareOpen, s.selected, s.openedReport != nil)
 	}
 	var backFn func()
-	ttBack := ui.NewTester(func(c *ui.Context) { _, backFn = s.activeBackAction(c) }, 800, 200)
+	ttBack := testUI(func(c *ui.Context) { _, backFn = s.activeBackAction(c) }, 800, 200)
 	ttBack.Frame()
 	if backFn == nil {
 		t.Fatal("missing sidebar back action from sweep report")
@@ -277,7 +277,7 @@ func TestSweepResultNavigationTableAndReadOnlyOfflineAccess(t *testing.T) {
 
 	// Re-clicking Benchmarks sidebar resets openedSweepID; read-only view still renders when model disk is missing.
 	s.ready.Models.Exists = false
-	ttOffline := ui.NewTester(func(c *ui.Context) { s.benchmarksView(c) }, 1280, 1400)
+	ttOffline := testUI(func(c *ui.Context) { s.benchmarksView(c) }, 1280, 1400)
 	ttOffline.Frame()
 	s.resetActivePage("benchmarks")
 	if s.openedSweepID() != "" {
@@ -298,7 +298,7 @@ func TestSweepViewsSupportResponsiveColumnsAndLiveLocaleSwitch(t *testing.T) {
 
 	// Single Tester switches live between English and Simplified Chinese without rebuilding state,
 	// keeping every table column inside the viewport width and switching cleanly to compact cards when narrow.
-	ttRes := ui.NewTester(func(c *ui.Context) { s.sweepResultView(c) }, 1024, 960)
+	ttRes := testUI(func(c *ui.Context) { s.sweepResultView(c) }, 1024, 960)
 	for _, loc := range []string{l10n.LanguageEn, l10n.LanguageZhHans} {
 		ttRes.SetLocale(loc)
 		ttRes.Frame()
@@ -314,7 +314,7 @@ func TestSweepViewsSupportResponsiveColumnsAndLiveLocaleSwitch(t *testing.T) {
 			t.Fatalf("locale %s peak memory header clipped outside viewport: ok=%v rect=%+v", loc, ok, memHdr)
 		}
 	}
-	ttNarrow := ui.NewTester(func(c *ui.Context) { s.sweepResultView(c) }, 640, 960)
+	ttNarrow := testUI(func(c *ui.Context) { s.sweepResultView(c) }, 640, 960)
 	ttNarrow.Frame()
 	if ttNarrow.HasText(l10n.TR("sweep.table.col.config")) {
 		t.Fatal("expected narrow 640px sweep table to switch to compact mode without wide header row")
@@ -335,7 +335,7 @@ func TestSweepViewsSupportResponsiveColumnsAndLiveLocaleSwitch(t *testing.T) {
 		t.Fatalf("expected collapse toggle to clear selection, got %v", s.sweepResultUI().table.selectedKey)
 	}
 
-	ttCfg := ui.NewTester(func(c *ui.Context) {
+	ttCfg := testUI(func(c *ui.Context) {
 		s.sweepModeSwitch(c)
 		s.sweepSelection(c)
 	}, 1024, 960)
@@ -353,7 +353,7 @@ func TestSweepViewsSupportResponsiveColumnsAndLiveLocaleSwitch(t *testing.T) {
 	doneRec.Recommendation = &reco
 	s.sweeps = []core.SweepRecord{doneRec}
 	s.openSweep(doneRec.ID)
-	ttFocus := ui.NewTester(func(c *ui.Context) {
+	ttFocus := testUI(func(c *ui.Context) {
 		ui.Scroll(c).Fill().Children(func() { s.sweepResultView(c) })
 	}, 1024, 480)
 	ttFocus.Frame()
@@ -404,7 +404,7 @@ func TestSweepResultReviewRegressions(t *testing.T) {
 	comboRec.Recommendation = &core.SweepRecommendation{Index: &winIdx, Reason: core.SweepReasonOnlyQualified}
 	s.sweeps = []core.SweepRecord{comboRec}
 	s.openSweep(comboRec.ID)
-	ttCombo := ui.NewTester(func(c *ui.Context) { s.sweepResultView(c) }, 920, 900)
+	ttCombo := testUI(func(c *ui.Context) { s.sweepResultView(c) }, 920, 900)
 	ttCombo.Frame()
 	ttCombo.Frame()
 	mdlRect, ok := ttCombo.Find(longModel)
@@ -461,7 +461,7 @@ func TestSweepResultReviewRegressions(t *testing.T) {
 	failRec.Recommendation = &core.SweepRecommendation{}
 	failState.sweeps = []core.SweepRecord{failRec}
 	failState.openSweep(failRec.ID)
-	ttFail := ui.NewTester(func(c *ui.Context) { failState.sweepResultView(c) }, 1080, 900)
+	ttFail := testUI(func(c *ui.Context) { failState.sweepResultView(c) }, 1080, 900)
 	ttFail.Frame()
 	if !ttFail.HasText("OOM") {
 		t.Fatalf("completed all-failed batch with non-nil Recommendation did not auto-expand error detail: %v", ttFail.Texts())
@@ -474,7 +474,7 @@ func TestSweepResultReviewRegressions(t *testing.T) {
 	runRec.Recommendation = nil
 	failState.sweeps = []core.SweepRecord{runRec}
 	failState.openSweep(runRec.ID)
-	ttCompact := ui.NewTester(func(c *ui.Context) { failState.sweepResultView(c) }, 640, 900)
+	ttCompact := testUI(func(c *ui.Context) { failState.sweepResultView(c) }, 640, 900)
 	ttCompact.Frame()
 	wantSpeedCol := sweepSpeedTitleFor(nil, core.SweepDisplayMetric(runRec))
 	if !ttCompact.HasText(wantSpeedCol) {
@@ -491,7 +491,7 @@ func TestSweepResultReviewRegressions(t *testing.T) {
 	}
 	failState.sweeps = []core.SweepRecord{singleRec}
 	failState.openSweep(singleRec.ID)
-	ttSingle := ui.NewTester(func(c *ui.Context) { failState.sweepResultView(c) }, 1080, 900)
+	ttSingle := testUI(func(c *ui.Context) { failState.sweepResultView(c) }, 1080, 900)
 	ttSingle.Frame()
 	wantRedundant := l10n.Tf(l10n.LanguageZhHans, "sweep.hw.engine_version", "version", "prism-b10743-adfffbe")
 	if ttSingle.HasText(wantRedundant) {
