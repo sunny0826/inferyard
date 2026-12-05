@@ -266,7 +266,7 @@ func (s *viewState) libraryEnginesTab(c *ui.Context, isRemote bool, node core.No
 			})
 		} else {
 			applyMaterial(c, ui.Column(c).MinWidth(0).FillWidth().Padding(4, t.Card.PaddingX).Gap(0), materialCard).Children(func() {
-				for i, engine := range reg.Engines {
+				for i, engine := range orderedEngineRows(reg.Engines) {
 					if i > 0 {
 						cardDivider(c)
 					}
@@ -318,6 +318,7 @@ func (s *viewState) installedRemoteEngineRow(c *ui.Context, node core.NodeSnapsh
 				Children(func() {
 					s.renderEngineUpdateAction(c, eng)
 				})
+			s.engineHomepageButton(c, eng)
 			if eng.Deletable {
 				if dangerIconButton(c, remixicon.Trash, tr(c, "nodes.lib.delete_remote_asset")).
 					Label(tr(c, "nodes.lib.delete_remote_asset") + " · " + eng.Name).

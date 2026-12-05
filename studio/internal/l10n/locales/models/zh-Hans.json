@@ -112,6 +112,8 @@
   "models.engine.action.one_click_update": "一键更新",
   "models.engine.action.updating": "更新中…",
   "models.engine.action.update_label": "更新 {name}",
+  "models.engine.action.update_to_label": "将 {name} 更新到 {version}",
+  "models.engine.action.homepage_label": "打开引擎主页 · {name}",
   "models.engine.action.check_updates": "检查引擎更新",
   "models.engine.toast.check_up_to_date": "所有引擎已是最新版本",
   "models.engine.toast.check_found": "发现 {count} 个引擎有可用更新",

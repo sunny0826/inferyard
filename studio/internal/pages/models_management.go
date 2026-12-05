@@ -340,7 +340,9 @@ func (s *viewState) installedEngineRow(c *ui.Context, eng core.EngineAsset, pend
 			ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 				ui.Text(c, eng.Name).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).SingleLine()
 				inlineBadge(c, badgeLabel, badgeKind, badgeOptions{Style: badgeDot, Size: sizeSM}).MinWidth(eligMinW)
-				ui.Text(c, strings.Join(metaParts, " · ")).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgTertiary).SingleLine()
+				for _, part := range metaParts {
+					inlineBadge(c, part, stateNeutral, badgeOptions{Style: badgeOutline, Size: sizeSM})
+				}
 				s.renderEngineUpdateBadge(c, eng)
 			})
 			ui.Text(c, s.engineStateLine(eng)).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
@@ -352,6 +354,7 @@ func (s *viewState) installedEngineRow(c *ui.Context, eng core.EngineAsset, pend
 				Children(func() {
 					s.renderEngineUpdateAction(c, eng)
 				})
+			s.engineHomepageButton(c, eng)
 			if eng.Kind == "local_installation" && !eng.Managed {
 				outlineIconButton(c, remixicon.Unlink, trf(c, "models.action.unlink_engine_label", "name", eng.Name)).Size(t.Control.MD, t.Control.MD).Disabled(s.busy).OnClick(func() {
 					s.removeInstallationWithUndo(eng.Path)
