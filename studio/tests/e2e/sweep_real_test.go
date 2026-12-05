@@ -408,7 +408,7 @@ func TestRemoteNodeSweepLifecycle(t *testing.T) {
 		t.Fatalf("UpdateSettings: %+v", apiErr)
 	}
 
-	nodeID := pairLoopbackNode(t, svc, hub, cliPath, stateDir)
+	nodeID := pairLoopbackNode(t, env, svc, hub, cliPath, stateDir)
 	agentCmd, cancelAgent, agentOut := startLoopbackNodeAgent(t, cliPath, stateDir, hub.Addr(), agentHostDir)
 	defer func() {
 		cancelAgent()

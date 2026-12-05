@@ -6,14 +6,19 @@ import (
 	"inferyard/studio/internal/l10n"
 	"net/http"
 	"os/exec"
+	"sync"
 	"time"
 )
 
 func (s *Service) monitorEngine(e *engineEntry, endpoint string) {
 	defer close(e.done)
-	if e.processPort > 0 {
-		defer releaseProcessPort(e.processPort)
+	var releaseOnce sync.Once
+	releasePort := func() {
+		if e.processPort > 0 {
+			releaseOnce.Do(func() { releaseProcessPort(e.processPort) })
+		}
 	}
+	defer releasePort()
 	defer e.logFile.Close()
 	waitCh := make(chan error, 1)
 	go func() { waitCh <- e.cmd.Wait() }()
@@ -55,6 +60,7 @@ func (s *Service) monitorEngine(e *engineEntry, endpoint string) {
 			s.recordOrphanFromEntryLocked(e, err)
 		}
 		e.state.State, e.state.Error = state, err
+		releasePort()
 		s.publishEngineLocked(e)
 	}
 	handleTimeout := func() bool {

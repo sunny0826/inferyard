@@ -3,7 +3,6 @@
 import importlib.util
 import os
 import platform
-import socket
 from pathlib import Path
 
 if importlib.util.find_spec("inferyard") is not None:
@@ -29,23 +28,22 @@ if importlib.util.find_spec("inferyard") is not None:
 
             linux_env_mod.environment_snapshot = _e2e_linux_snapshot
 
-        if os.environ.get("INFERYARD_E2E_EPHEMERAL_PORTS") == "1":
+        port_start_raw = os.environ.get("INFERYARD_E2E_PORT_START", "").strip()
+        if port_start_raw:
             import inferyard.node.service_probe as service_probe
 
-            def _e2e_ephemeral_port(
+            _orig_allocate_port = service_probe.allocate_port
+            _e2e_port_start = int(port_start_raw)
+
+            def _e2e_offset_allocate_port(
                 start: int = 48857, *, reserved=(), lan_access: bool = False
             ) -> int:
-                for _ in range(32):
-                    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
-                        probe.bind(("127.0.0.1", 0))
-                        port = int(probe.getsockname()[1])
-                    if port not in reserved and service_probe.is_port_available(
-                        port, lan_access=lan_access
-                    ):
-                        return port
-                raise OSError("no free ephemeral loopback port")
+                effective = _e2e_port_start if start == 48857 else start
+                return _orig_allocate_port(
+                    start=effective, reserved=reserved, lan_access=lan_access
+                )
 
-            service_probe.allocate_port = _e2e_ephemeral_port
+            service_probe.allocate_port = _e2e_offset_allocate_port
 
         import inferyard.runtime.lock as locking
 

@@ -219,7 +219,7 @@ func TestRemoteNodeGoHubPythonAgentLoopback(t *testing.T) {
 	fbDone := make(chan error, 1)
 	var fbOut []byte
 	go func() {
-		cmd := exec.Command(cliPath, "join",
+		cmd := env.Command(cliPath, "join",
 			fbSession.FormattedCode,
 			"--hub", fallbackHub.Addr(),
 			"--state-dir", fbStateDir,

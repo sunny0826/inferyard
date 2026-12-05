@@ -75,6 +75,9 @@ func NewEnv(t *testing.T, cliPath string) *Env {
 	root := t.TempDir()
 	if keep := os.Getenv("INFERYARD_E2E_ROOT"); keep != "" {
 		root = keep
+		if _, sub, isSubtest := strings.Cut(t.Name(), "/"); isSubtest && sub != "" {
+			root = filepath.Join(keep, strings.ReplaceAll(sub, "/", "_"))
+		}
 		if err := os.MkdirAll(root, 0o700); err != nil {
 			t.Fatal(err)
 		}
