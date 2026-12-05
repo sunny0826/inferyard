@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.0.38
+
+- feat(cli,studio,report): split Strata engine family, add official Strata catalog/updates, and publish Qwen4-35B-A3B macOS benchmarks (#397)
+- fix(studio): display shared system memory without unknown prefix for Apple GPUs (#398)
+- fix(cli,studio): fix zh-svg-pelican budgets, wire limit, and XML comment sanitization (#396)
+- chore(copy,docs,lint): align terminology with glossary and add copy lint gate (#395)
+- fix(cli,studio): resolve macos-15 nightly regressions in IOKit GPU, warm daemon, and rich selects (#394)
+- fix(evidence,platforms,studio): wave 3 evidence integrity, Windows/dual-stack, and UI state fixes (#393)
+- fix(remote,core,cli): wave 2 concurrency, deadlock, race, and lifecycle fixes (#392)
+- fix(remote,core,pages): wave 1 P0 security hardening and blocker fixes (#391)
+
 ## 0.0.37
 
 - perf(cli/studio): accelerate benchmark task startup over 100x (#387)
