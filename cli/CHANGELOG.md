@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.0.39
+
+- feat(studio): distinguish side-by-side engine versions and add homepage links (#405)
+- perf(studio): parallelize Studio boundary E2E (42.5s -> 14.3s) (#406)
+- test(regression): unify L0/L1/L2 entrypoints, INV-* manifest, and macOS exclusivity probe (#404)
+- feat(cli,studio): make Strata a managed engine like PolyStrata (#403)
+- test(studio): Wave 3 native macOS UI workflows (#11-#17), preview clock scale & auto CLI upgrade tests (#402)
+- test: Wave 2 core orchestration & real-boundary E2E regressions (#401)
+- perf(test,ci): accelerate Studio tests 9x and close Windows/Linux Nightly CI gaps (Wave 1) (#400)
+
 ## Unreleased
 
 - feat(cli,studio): make Strata a managed engine like PolyStrata (`engine prepare-strata` installs the Terminal and, through the Terminal's own installer, the q4_lite engine component for this GPU; managed install/upgrade/uninstall, release-version tracking)
