@@ -16,6 +16,9 @@ import (
 )
 
 func TestContextSpeedPublicCLI(t *testing.T) {
+	if strings.TrimSpace(os.Getenv("STUDIO_SPEED_E2E_ROOT")) == "" {
+		allowParallel(t)
+	}
 	uv, err := exec.LookPath("uv")
 	if err != nil {
 		t.Skip("mise uv required for public CLI fixture")
@@ -52,6 +55,7 @@ func TestContextSpeedPublicCLI(t *testing.T) {
 }
 
 func TestStartContextSpeed64KFreshWorkspace(t *testing.T) {
+	allowParallel(t)
 	if runtime.GOOS != "darwin" && runtime.GOOS != "windows" {
 		t.Skip("context-speed community candidate requires darwin/arm64 or windows/x64")
 	}
@@ -69,13 +73,8 @@ func TestStartContextSpeed64KFreshWorkspace(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		setupWindowsCommunityFake(t, env.Workspace)
 	} else {
-		t.Setenv("INFERYARD_E2E_STANDALONE_FAKE", "1")
-		binary, err := os.Executable()
-		if err != nil {
-			t.Fatal(err)
-		}
 		engDir := filepath.Join(env.Workspace, "engines", "fake-llama")
-		copyExecutableFile(t, binary, filepath.Join(engDir, "llama-server"))
+		stageFakeEngineBinary(t, filepath.Join(engDir, "llama-server"), "standalone")
 		if err := os.WriteFile(filepath.Join(engDir, "libggml-metal.dylib"), []byte("metal-stub"), 0o644); err != nil {
 			t.Fatal(err)
 		}

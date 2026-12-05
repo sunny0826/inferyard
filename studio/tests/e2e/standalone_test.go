@@ -203,6 +203,7 @@ func setupWindowsCommunityFake(t *testing.T, workspace string) {
 }
 
 func TestStandaloneServeLifecycle(t *testing.T) {
+	allowParallel(t)
 	cli := ResolveCLI(t)
 	env := NewEnv(t, cli)
 	ctx := context.Background()
@@ -217,12 +218,7 @@ func TestStandaloneServeLifecycle(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		setupWindowsCommunityFake(t, env.Workspace)
 	} else {
-		t.Setenv("INFERYARD_E2E_STANDALONE_FAKE", "1")
-		binary, err := os.Executable()
-		if err != nil {
-			t.Fatal(err)
-		}
-		copyExecutableFile(t, binary, filepath.Join(env.Workspace, "engines", "fake-llama", "llama-server"))
+		stageFakeEngineBinary(t, filepath.Join(env.Workspace, "engines", "fake-llama", "llama-server"), "standalone")
 	}
 
 	service, err := core.New(ctx, env.Options)

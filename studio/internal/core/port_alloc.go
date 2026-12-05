@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net"
 	"strconv"
+	"sync"
 )
 
 // DefaultBenchmarkPort is the default loopback port used for benchmark model services.
@@ -11,6 +12,47 @@ const DefaultBenchmarkPort = 48857
 
 var reservePortFunc = listenLoopbackPort
 var reservePortOnHostFunc = listenPortOnHost
+
+var (
+	processReservedPortsMu sync.Mutex
+	processReservedPorts   = map[int]bool{}
+)
+
+func claimProcessPort(port int) bool {
+	if port <= 0 || port > 65535 {
+		return false
+	}
+	processReservedPortsMu.Lock()
+	defer processReservedPortsMu.Unlock()
+	if processReservedPorts[port] {
+		return false
+	}
+	processReservedPorts[port] = true
+	return true
+}
+
+func releaseProcessPort(port int) {
+	if port <= 0 {
+		return
+	}
+	processReservedPortsMu.Lock()
+	delete(processReservedPorts, port)
+	processReservedPortsMu.Unlock()
+}
+
+func isProcessPortReserved(port int) bool {
+	processReservedPortsMu.Lock()
+	defer processReservedPortsMu.Unlock()
+	return processReservedPorts[port]
+}
+
+func addProcessReservedPorts(exclude map[int]bool) {
+	processReservedPortsMu.Lock()
+	for p := range processReservedPorts {
+		exclude[p] = true
+	}
+	processReservedPortsMu.Unlock()
+}
 
 func listenLoopbackPort(port int) (int, error) {
 	return listenTCPPort("127.0.0.1", port)
@@ -67,8 +109,8 @@ func ChooseFreePortExcluding(host string, preferred int, exclude map[int]bool) (
 	if host == "" {
 		host = "127.0.0.1"
 	}
-	if preferred >= 1 && preferred <= 65535 && !exclude[preferred] {
-		if port, err := reservePortOnHostFunc(host, preferred); err == nil && port > 0 && !exclude[port] {
+	if preferred >= 1 && preferred <= 65535 && !exclude[preferred] && !isProcessPortReserved(preferred) {
+		if port, err := reservePortOnHostFunc(host, preferred); err == nil && port > 0 && !exclude[port] && !isProcessPortReserved(port) {
 			return port, nil
 		}
 	}
@@ -77,7 +119,7 @@ func ChooseFreePortExcluding(host string, preferred int, exclude map[int]bool) (
 		if err != nil {
 			return 0, err
 		}
-		if port > 0 && !exclude[port] {
+		if port > 0 && !exclude[port] && !isProcessPortReserved(port) {
 			return port, nil
 		}
 	}

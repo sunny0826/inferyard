@@ -14,6 +14,7 @@ import (
 )
 
 func TestRemoteNodeUnifiedUXLifecycle(t *testing.T) {
+	allowParallel(t)
 	cliPath := ResolveCLI(t)
 	env := NewEnv(t, cliPath)
 	ctx := context.Background()

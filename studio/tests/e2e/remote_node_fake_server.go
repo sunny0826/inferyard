@@ -67,16 +67,9 @@ func startLoopbackNodeAgent(t *testing.T, cliPath, stateDir, hubAddr, agentHostD
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	cmd := exec.CommandContext(ctx, cliPath, "agent", "run", "--state-dir", stateDir, "--hub", hubAddr)
-	var filtered []string
-	for _, kv := range os.Environ() {
-		if !strings.HasPrefix(kv, "PYTHONPATH=") {
-			filtered = append(filtered, kv)
-		}
-	}
-	cmd.Env = append(filtered,
-		"PYTHONPATH="+agentHostDir,
-		"INFERYARD_E2E_NODE_FAKE=1",
-	)
+	cmd.Env = withEnvOverride(os.Environ(), "PYTHONPATH", agentHostDir)
+	cmd.Env = withEnvOverride(cmd.Env, "INFERYARD_E2E_NODE_FAKE", "1")
+	cmd.Env = withEnvOverride(cmd.Env, "INFERYARD_E2E_EPHEMERAL_PORTS", "1")
 	out := &syncBuffer{}
 	cmd.Stdout = out
 	cmd.Stderr = out

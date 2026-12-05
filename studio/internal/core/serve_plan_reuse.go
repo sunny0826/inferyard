@@ -100,16 +100,50 @@ func rewriteStartupPort(startup Startup, newPort int) (Startup, bool) {
 	return rewritten, true
 }
 
+func acquireProcessPortForStart(port, reservedPort int) (int, func(), *ApiError) {
+	if reservedPort == port && port > 0 {
+		return port, func() {}, nil
+	}
+	if !claimProcessPort(port) {
+		return 0, nil, portInUseError(port)
+	}
+	released := false
+	return port, func() {
+		if !released {
+			released = true
+			releaseProcessPort(port)
+		}
+	}, nil
+}
+
+func (s *Service) releaseReservedPort(port int) {
+	if port <= 0 {
+		return
+	}
+	s.mu.Lock()
+	owned := s.reservedPorts[port]
+	delete(s.reservedPorts, port)
+	s.mu.Unlock()
+	if owned {
+		releaseProcessPort(port)
+	}
+}
+
 func (s *Service) tryReservePort(bindHost string, port int) bool {
 	if port <= 0 || port > 65535 {
+		return false
+	}
+	if !claimProcessPort(port) {
 		return false
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.occupiedPortsLocked()[port] {
+		releaseProcessPort(port)
 		return false
 	}
 	if checkBindPortAvailable(bindHost, port) != nil {
+		releaseProcessPort(port)
 		return false
 	}
 	s.reservedPorts[port] = true
@@ -124,15 +158,20 @@ func (s *Service) reserveStandalonePort(bindHost string, requestedPort int) (int
 		return requestedPort, nil
 	}
 	exclude := map[int]bool{}
-	for range 8 {
+	for range 16 {
 		s.mu.Lock()
 		for p := range s.occupiedPortsLocked() {
 			exclude[p] = true
 		}
 		s.mu.Unlock()
+		addProcessReservedPorts(exclude)
 		port, err := ChooseFreePortExcluding(bindHost, DefaultBenchmarkPort, exclude)
 		if err != nil {
 			return 0, portInUseError(0)
+		}
+		if !claimProcessPort(port) {
+			exclude[port] = true
+			continue
 		}
 		s.mu.Lock()
 		if !s.occupiedPortsLocked()[port] {
@@ -141,6 +180,7 @@ func (s *Service) reserveStandalonePort(bindHost string, requestedPort int) (int
 			return port, nil
 		}
 		s.mu.Unlock()
+		releaseProcessPort(port)
 		exclude[port] = true
 	}
 	return 0, portInUseError(0)

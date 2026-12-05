@@ -77,6 +77,7 @@ type engineEntry struct {
 	owner       engineOwner
 	pidSnapshot []int // protected by Service.mu; immutable slice replaced on tree refresh
 	family      string
+	processPort int
 	wasHealthy  bool
 	adopted     bool
 	cmd         *exec.Cmd
@@ -193,9 +194,15 @@ func (s *Service) startFromStartupLocked(startup Startup, origin, ref string) (E
 		}
 		return clone(s.engine.state), nil
 	}
-	if s.reservedPorts[port] {
+	if s.reservedPorts[port] || !claimProcessPort(port) {
 		return EngineState{}, &ApiError{Code: "engine_port_in_use", Message: l10n.TR("core.engine.err.port_in_use")}
 	}
+	claimedPort := port
+	defer func() {
+		if claimedPort > 0 {
+			releaseProcessPort(claimedPort)
+		}
+	}()
 	endpoint := "http://" + net.JoinHostPort(host, strconv.Itoa(port))
 	listen, err := net.Listen("tcp", net.JoinHostPort(host, strconv.Itoa(port)))
 	if err != nil {
@@ -230,8 +237,9 @@ func (s *Service) startFromStartupLocked(startup Startup, origin, ref string) (E
 		executable = filepath.Base(startup.Path)
 	}
 	entry := &engineEntry{
-		family:  startup.Family,
-		cmd:     cmd,
+		family:      startup.Family,
+		processPort: claimedPort,
+		cmd:         cmd,
 		logFile: logFile,
 		stop:    make(chan struct{}),
 		detach:  make(chan struct{}),
@@ -279,6 +287,7 @@ func (s *Service) startFromStartupLocked(startup Startup, origin, ref string) (E
 		return EngineState{}, failure
 	}
 	s.engine = entry
+	claimedPort = 0
 	s.publishEngineLocked(entry)
 	go s.monitorEngine(entry, endpoint)
 	return clone(entry.state), nil

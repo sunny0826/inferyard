@@ -340,9 +340,7 @@ func (s *Service) launchStandalone(ctx context.Context, req StandaloneStartReque
 	reservedPort := 0
 	defer func() {
 		if reservedPort > 0 {
-			s.mu.Lock()
-			delete(s.reservedPorts, reservedPort)
-			s.mu.Unlock()
+			s.releaseReservedPort(reservedPort)
 		}
 	}()
 
@@ -447,6 +445,16 @@ func (s *Service) launchStandalone(ctx context.Context, req StandaloneStartReque
 	state, apiErr := s.startManagedServiceLocked(startup, slug, serviceID, reservedPort, workspace)
 	if apiErr != nil {
 		return state, Startup{}, apiErr
+	}
+	if reservedPort > 0 {
+		// Process-level port ownership moved to the running engineEntry; clear only Service-local pending state.
+		s.mu.Lock()
+		delete(s.reservedPorts, reservedPort)
+		s.mu.Unlock()
+		if state.Port != reservedPort {
+			releaseProcessPort(reservedPort)
+		}
+		reservedPort = 0
 	}
 
 	s.mu.Lock()

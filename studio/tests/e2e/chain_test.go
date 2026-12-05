@@ -15,6 +15,7 @@ import (
 )
 
 func TestChainBindRunReport(t *testing.T) {
+	allowParallel(t)
 	cli := ResolveCLI(t)
 	env := NewEnv(t, cli)
 	ctx := context.Background()

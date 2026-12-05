@@ -11,6 +11,9 @@ import (
 
 func (s *Service) monitorEngine(e *engineEntry, endpoint string) {
 	defer close(e.done)
+	if e.processPort > 0 {
+		defer releaseProcessPort(e.processPort)
+	}
 	defer e.logFile.Close()
 	waitCh := make(chan error, 1)
 	go func() { waitCh <- e.cmd.Wait() }()
