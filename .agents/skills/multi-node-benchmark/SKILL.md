@@ -92,4 +92,4 @@ lody_session_create:
 - `references/matrix.example.json`：计划模板
 - `references/node-payloads.md`：正式 / 探索派发模板
 - `references/node-matrices.md`：三端矩阵与门槛
-- `cli/docs/matrix-run.md`：命令说明与计划字段
+- `inferyard --schema matrix_plan` / `inferyard matrix run --help`：命令说明与计划字段

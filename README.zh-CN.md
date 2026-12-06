@@ -41,7 +41,7 @@
   ```
 
   启动后在「服务」页选择「准备环境」，再按 [Studio 首次使用说明](studio/README.md#pages-and-first-launch) 依次选择引擎、兼容模型和测评题集。
-- **终端测评**　从[安装与配置准备](cli/docs/installation.md)或 [CLI 说明](cli/README.zh-CN.md)开始。按测评配置参数启动服务，绑定实际 PID 和端点，分别运行测评题集并生成汇总报告。
+- **终端测评**　从 [CLI 说明](cli/README.zh-CN.md)开始。按测评配置参数启动服务，绑定实际 PID 和端点，分别运行测评题集并生成汇总报告。
 
 ## 现有测评题集
 
@@ -62,7 +62,7 @@
 | Windows x64（10/11） | Direct3D 11（支持 WARP 回退） | PolyStrata / Strata（CUDA/HIP）、`llama.cpp` 与 `NInfer` 串行文本运行、原生进程身份与内存采集 |
 | Linux x64 | GTK 3 与 OpenGL（支持 CPU 渲染回退） | 单次与批量运行、PolyStrata / Strata（CUDA/HIP）与 `llama.cpp` / `vLLM`、CPU/内存采集 |
 
-表中列出实现范围。自动化原生桌面 UI 验收目前运行在 macOS（Apple Silicon）上，Windows 与 Linux 的原生窗口交互暂未纳入自动化 UI 测试覆盖。各平台准备方式见[安装指南](cli/docs/installation.md)。
+表中列出实现范围。自动化原生桌面 UI 验收目前运行在 macOS（Apple Silicon）上，Windows 与 Linux 的原生窗口交互暂未纳入自动化 UI 测试覆盖。
 
 ## 设计原则与边界
 
@@ -77,7 +77,6 @@
 | 下载 Studio 安装包 | [GitHub Releases](https://github.com/sunny0826/inferyard/releases/latest) |
 | Studio 各页面说明、多语言与构建方式 | [Studio 说明](studio/README.md) |
 | CLI 子项目与命令行用法 | [CLI 说明](cli/README.zh-CN.md) |
-| CLI 安装与测评配置准备 | [安装指南](cli/docs/installation.md) |
 | 冻结测评题集说明 | [测评题集说明](benchmarks/README.md) |
 | 全仓中英对照术语表 | [术语表](report/glossary.md) |
 | 本地源码开发与调试命令 | [本地开发命令](tools/README.md) |

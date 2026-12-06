@@ -330,13 +330,6 @@ def _collect_doc_paths(root: Path) -> list[tuple[Path, set[str]]]:
         if p.is_file():
             targets.append((p, {"docs"}))
 
-    cli_docs = root / "cli" / "docs"
-    if cli_docs.is_dir():
-        for p in sorted(cli_docs.rglob("*.md")):
-            if "changelog-archive" in p.name:
-                continue
-            targets.append((p, {"docs"}))
-
     report_dir = root / "report"
     if report_dir.is_dir():
         for p in sorted(report_dir.glob("*.md")):

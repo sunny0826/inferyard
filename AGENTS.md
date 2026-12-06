@@ -46,7 +46,7 @@ mise run test:studio-ui:full
 ## 工程原则（以代码为准，避免文档驱动内耗）
 
 - **全仓中英术语统一**：Studio 双语词条（`en` / `zh-Hans`）、CLI 输出、文档与 `report/` 测评报告统一遵循 [report/glossary.md](report/glossary.md)，避免同义词分裂、缩写混用或口语黑话（由 `mise run lint:copy` 与 `mise run check:fast` 校验）；测评报告正文不重复展开术语解释。
-- **代码即真相源**：不强制为功能改动补写 ADR、长篇契约或镜像子系统文档；仅在用户入口（README、安装指南）受影响时同步更新。
+- **代码即真相源**：不强制为功能改动补写 ADR、长篇契约或镜像子系统文档；仅在用户入口（README）受影响时同步更新。
 - **严谨性留在后端与 Schema，不泄漏为 UI 免责文案**：
   - 后端/数据层保持真实严谨：缺测保持 `null`（不补 `0`），不覆盖原始运行目录与证据，保留安全停止与进程所有权检查。
   - Studio UI 只清晰呈现数据、状态和必要操作引导，**不要在界面上平铺防御性免责声明或重复解释底层实现边界**；确需交代的指标口径统一收进折叠区或简短标签。
@@ -80,6 +80,6 @@ first read `.agents/skills/pluvy/SKILL.md` and follow it.
 - 交付改动必须先建分支，不直接提交到 `main`；通过相关检查后保留在本地提交。
 - **每次提交 PR 前必须执行文案与文档检查**（遵循 [CONTRIBUTING.md](CONTRIBUTING.md) 与 [.github/PULL_REQUEST_TEMPLATE.md](.github/PULL_REQUEST_TEMPLATE.md)）：
   - 若改动涉及 Studio 用户可见文本，必须同步更新 `studio/internal/l10n/locales/<domain>/{en,zh-Hans}.json`（禁止硬编码中/英文 UI 字符串），并运行 `mise run test:studio` 与 `mise run test:studio:preview` 校验中英文 key/占位符一致与无硬编码中文回归。
-  - 若改动影响 CLI 命令/参数、Studio 页面/导航规范/设置、安装/运行/发版流程或指标口径，必须同步检查并更新对应文档（`README.md` / `README.zh-CN.md`、`studio/README.md`、`DESIGN.md`、`cli/README*.md`、`cli/docs/*`、`studio/tests/ui/README.md`），并确保相对链接有效；若确无文档影响，在 PR 清单中显式确认。
+  - 若改动影响 CLI 命令/参数、Studio 页面/导航规范/设置、安装/运行/发版流程或指标口径，必须同步检查并更新对应文档（`README.md` / `README.zh-CN.md`、`studio/README.md`、`DESIGN.md`、`cli/README*.md`、`studio/tests/ui/README.md`），并确保相对链接有效；若确无文档影响，在 PR 清单中显式确认。
 - 除执行用户明确下达的发版流程外，未经用户明确同意，不执行 `git push`、创建/合并/关闭 PR 或推送发布 tag。PR 合并使用仓库所有者账号（GitHub 网页或本地 `gh` CLI），不允许 bot 作者提交。
 - 报告变更时简要说明改动内容、实际运行的检查及未验证范围。

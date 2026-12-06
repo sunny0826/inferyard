@@ -42,7 +42,7 @@ uv tool upgrade inferyard
 | `inferyard agent run\|install-autostart\|uninstall-autostart` | 运行常驻 stdlib `ssl` mTLS 1.3 节点代理（控制流 RPC、协作式 `cancel.json` 远端测评、崩溃不自动重启服务监管与按需回环隧道）或安装/卸载用户态静默自启；代理可按 Studio 请求升级自身的 uv tool 安装并原地重启 |
 | `inferyard plan` | 预览（`--dry-run`）或冻结离线实验计划（支持 `--preset context-speed` 用于长上下文速度测试） |
 | `inferyard matrix run` | 按 `matrix_plan` JSON 在本机无人值守执行 引擎 × 模型 × 上下文长度 × 参数变体 矩阵（`--plan`、`--out`）：逐组主机预检、可选快速检查、自动起停服务、生成已核验的 `studio.json` 与 `matrix-summary.json`；使用同一 `--out` 重跑即可续测 |
-| `inferyard mcp` | 通过 MCP（stdio）向本机 agent 提供矩阵工具（`schema`、`matrix_validate`、`matrix_start`、`matrix_status`）；`matrix_start` 在后台运行，客户端退出不影响测评，见 [docs/matrix-run.md](docs/matrix-run.md) |
+| `inferyard mcp` | 通过 MCP（stdio）向本机 agent 提供矩阵工具（`schema`、`matrix_validate`、`matrix_start`、`matrix_status`）；`matrix_start` 在后台运行，客户端退出不影响测评 |
 | `inferyard worker --stdio` | 运行基于 stdio 的常驻预热 CLI 工作进程（供 Studio `WorkerPool` 复用）或自动过期的本机私有 Unix 套接字热守护进程（`--daemon-sock`） |
 | `inferyard probe` / `run` / `resume` | 探测已绑定服务、执行单次/计划测评，或续测未执行用例 |
 | `inferyard verify` / `report` / `speed-results` | 离线核验封存的运行目录、合并生成 `studio.json` 报告，或读取已核验的长上下文速度批次结果 |
@@ -51,8 +51,8 @@ uv tool upgrade inferyard
 
 ## 从终端开始
 
-1. 按[安装指南](docs/installation.md)安装 `inferyard`，创建操作目录并运行设备预检。
-2. 按[平台步骤](docs/installation.md#3-创建测评配置)创建测评配置。在独立终端按配置参数启动模型服务，用实际 PID 和本机端点绑定。
+1. 安装 `inferyard`，初始化工作区（`inferyard init --out DIR`）并运行设备预检（`inferyard device-check --json`）。
+2. 按目标平台创建测评配置，在独立终端按配置参数启动模型服务，并用实际 PID 和本机端点绑定。
 3. 分别运行 `zh-core` 与 `zh-svg-pelican` 测评题集，核验各自的原始运行目录，再生成一份汇总报告。已有完整 `zh-core` 结果时，只补缺少的 `zh-svg-pelican` 运行。
 4. 在 Studio 阅读 `studio.json`。交付时一并复制封存的运行目录和报告（如需脱敏公开证据可使用 `inferyard public package`）。
 
@@ -61,7 +61,6 @@ uv tool upgrade inferyard
 ## 继续阅读
 
 [InferYard Studio](../README.zh-CN.md) · [Studio 说明](../studio/README.md) ·
-[安装指南](docs/installation.md) ·
 [测评题集说明](bundles/README.md) ·
 [贡献指南](CONTRIBUTING.md) · [变更记录](CHANGELOG.md)
 

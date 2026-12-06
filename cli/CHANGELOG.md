@@ -206,4 +206,4 @@
 - feat(studio): refresh design system palettes, accent picker, optical icon buttons, and tiered notices (#259)
 - ci: split fast PR lint/compile gates from heavy Nightly CI (#257)
 
-Earlier releases are archived in [docs/changelog-archive-0.0.5-0.0.19.md](docs/changelog-archive-0.0.5-0.0.19.md) (`0.0.5` – `0.0.19`) and [docs/changelog-archive.md](docs/changelog-archive.md) (`0.0.1` – `0.0.4`).
+Earlier releases (`0.0.1` – `0.0.19`) are recorded in git history.
