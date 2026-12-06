@@ -106,7 +106,7 @@ func (p *previewSession) startRun(bundleIndex int, op previewBenchmark, ids []st
 func (p *previewSession) tickRun(id string, bundleIndex int, op previewBenchmark, ids []string) {
 	delay := 500 * time.Millisecond
 	if detail := p.details[id]; detail != nil && emptyText(detail.Task.Bundle) == inferyard.DefaultBundlePelican {
-		delay = 1500 * time.Millisecond
+		delay = 3000 * time.Millisecond
 	}
 	p.after("task", delay, func() {
 		s, detail := p.state, p.details[id]
@@ -118,7 +118,7 @@ func (p *previewSession) tickRun(id string, bundleIndex int, op previewBenchmark
 			return
 		}
 		bundle, progress := emptyText(detail.Task.Bundle), detail.Progress
-		end := min(progress.Done+10, *progress.Total)
+		end := min(progress.Done+4, *progress.Total)
 		for i := progress.Done; i < end; i++ {
 			progress.Cases = append(progress.Cases, previewSimulatedCase(bundle, i+1))
 		}
