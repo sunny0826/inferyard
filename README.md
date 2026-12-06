@@ -58,7 +58,7 @@ Results stay on your machine. Frozen rules score the quality tasks.
   ```
 
   Open **Services**, choose **Prepare Environment**, then select an engine, a compatible model, and task sets. See the [first-launch guide](studio/README.md#pages-and-first-launch).
-- **Terminal** — Follow the [installation and benchmark config guide](cli/docs/installation.md) (Chinese) or the [CLI guide](cli/README.md). Start the service with the declared arguments, bind its PID and endpoint, run each task set, and generate a combined report.
+- **Terminal** — Follow the [CLI guide](cli/README.md) to install `inferyard`, start a service with the declared arguments, bind its PID and endpoint, run each task set, and generate a combined report.
 
 ## Available task sets
 
@@ -80,7 +80,7 @@ set is reviewed by a person before release; see [task sets](benchmarks/README.md
 | Windows x64 (10/11) | Direct3D 11 (WARP fallback) | PolyStrata / Strata (CUDA/HIP), `llama.cpp`, & `NInfer` serial text runs, native process identity and memory sampling |
 | Linux x64 | GTK 3 and OpenGL (CPU fallback) | Single and batch runs, PolyStrata / Strata (CUDA/HIP) & `llama.cpp` / `vLLM`, CPU/memory sampling |
 
-The table describes implementation scope. Automated native desktop UI verification currently runs on macOS (Apple Silicon); native Windows and Linux window interactions are not yet covered by automated UI tests. See [CLI installation and platform setup](cli/docs/installation.md) (Chinese) for platform setup details.
+The table describes implementation scope. Automated native desktop UI verification currently runs on macOS (Apple Silicon); native Windows and Linux window interactions are not yet covered by automated UI tests.
 
 ## Design principles and boundaries
 
@@ -100,7 +100,6 @@ The table describes implementation scope. Automated native desktop UI verificati
 | Download Studio builds | [GitHub Releases](https://github.com/sunny0826/inferyard/releases/latest) |
 | Studio pages, i18n, and builds | [Studio guide](studio/README.md) |
 | CLI subproject and terminal workflow | [CLI guide](cli/README.md) |
-| CLI installation and benchmark config setup (Chinese) | [Installation guide](cli/docs/installation.md) |
 | Frozen task sets | [Task sets](benchmarks/README.md) |
 | Bilingual terminology glossary | [Glossary](report/glossary.md) |
 | Local monorepo development | [Development commands](tools/README.md) |

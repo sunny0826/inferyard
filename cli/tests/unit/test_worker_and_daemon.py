@@ -291,7 +291,6 @@ def test_worker_stdio_exec_env_cwd_live_events_cancel_and_reuse(tmp_path: Path) 
         hello = json.loads(worker.stdout.readline())
         assert hello == {"inferyard_worker": 1, "pid": worker.pid}
 
-        # 1. Custom cwd resolution
         sub_cwd = tmp_path / "work_a"
         sub_cwd.mkdir()
         worker.stdin.write(
@@ -310,7 +309,6 @@ def test_worker_stdio_exec_env_cwd_live_events_cancel_and_reuse(tmp_path: Path) 
             pass
         assert f1["exit_code"] == 0 and (sub_cwd / "rel_ws" / "preparation.json").is_file()
 
-        # 2. Custom env (`INFERYARD_TEST_SECRET`) + stream_events + mid-flight cancel -> 130
         worker.stdin.write(
             json.dumps(
                 {
@@ -344,7 +342,6 @@ def test_worker_stdio_exec_env_cwd_live_events_cancel_and_reuse(tmp_path: Path) 
         assert "run_created" in seen_kinds and "trial_event" in seen_kinds
         assert done2["exit_code"] == 130
 
-        # 3. Baseline env restored (missing INFERYARD_TEST_SECRET blocks with exit_code=2) & worker reusable
         clean_env = dict(os.environ)
         clean_env.pop("INFERYARD_TEST_SECRET", None)
         worker.stdin.write(
@@ -394,7 +391,6 @@ def test_local_warm_daemon_hit_cwd_env_and_sigint_cancel(tmp_path: Path) -> None
         "INFERYARD_STDERR_EVENTS": "1",
     }
     try:
-        # 1. First call spawns background warm daemon and succeeds via seamless fallback
         r1 = subprocess.run(
             [str(INFERYARD_BIN), "init", "--out", str(tmp_path / "ws1"), "--bundle", "zh-svg-pelican"],
             env=env,
@@ -412,7 +408,6 @@ def test_local_warm_daemon_hit_cwd_env_and_sigint_cancel(tmp_path: Path) -> None
         else:
             pytest.fail("background warm daemon did not bind socket")
 
-        # 2. Second call hits warm daemon with caller cwd & env + SIGINT -> 130
         sub_cwd = tmp_path / "caller_cwd"
         sub_cwd.mkdir()
         r2 = subprocess.run(
@@ -448,7 +443,6 @@ def test_local_warm_daemon_hit_cwd_env_and_sigint_cancel(tmp_path: Path) -> None
         assert thin.wait(timeout=5) == 130
         _clean_mock_dirty_lock(srv.pid, timeout=1.0)
 
-        # 3. SIGTERM -> 143 and abrupt SIGKILL (socket EOF) both release HostLock immediately
         thin_term = _start_and_wait_in_flight()
         thin_term.send_signal(signal.SIGTERM)
         assert thin_term.wait(timeout=5) == 128 + int(signal.SIGTERM)
@@ -459,7 +453,6 @@ def test_local_warm_daemon_hit_cwd_env_and_sigint_cancel(tmp_path: Path) -> None
         thin_kill.wait(timeout=5)
         _clean_mock_dirty_lock(srv.pid, timeout=1.0)
 
-        # 4. Closed stdout pipe (BrokenPipeError on done) exits 0 without re-running locally
         time.sleep(0.05)
         r_fd, w_fd = os.pipe()
         os.close(r_fd)

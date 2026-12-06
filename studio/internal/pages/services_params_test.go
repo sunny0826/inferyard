@@ -39,7 +39,6 @@ func TestServiceParamsEngineFirstCascadeTiersRoundTripAndNamedPresets(t *testing
 		},
 	}
 
-	// 1. All 4 usable standalone engines remain selectable even when a GGUF model was active.
 	s.model = "Qwen3-14B.gguf"
 	s.openServiceParamsDrawerForNew()
 	engOpts := s.availableStandaloneEngineOptions()
@@ -53,14 +52,12 @@ func TestServiceParamsEngineFirstCascadeTiersRoundTripAndNamedPresets(t *testing
 	tt := testUI(s.view, 1280, 1400)
 	tt.Frame()
 
-	// 2. Switching engine to MLX-LM automatically filters compatible models to directory format.
 	s.serviceParams.engine = "mlx-lm · 0.32"
 	tt.Frame()
 	if s.serviceParams.model != "Qwen2.5-7B-Instruct" {
 		t.Fatalf("expected model to auto-switch to compatible directory model, got %q", s.serviceParams.model)
 	}
 
-	// 3. PolyStrata with 0 compatible models clears model and routes Go to Library to libraryTabModels (0).
 	s.serviceParams.engine = "PolyStrata · 0.2"
 	s.libraryTab = libraryTabRecommended
 	tt.Frame()
@@ -74,7 +71,6 @@ func TestServiceParamsEngineFirstCascadeTiersRoundTripAndNamedPresets(t *testing
 		t.Fatalf("expected Go to Library to land on libraryTabModels (%d), got page=%q tab=%d", libraryTabModels, s.selected, s.libraryTab)
 	}
 
-	// 4. Lossless round-trip of non-dropdown extra_args (-fa auto, single -ctk q8_0, --gpu-memory-utilization 0.80).
 	s.selected = "services"
 	s.openServiceParamsDrawerForPreset(core.ServicePreset{
 		Model:       "Qwen3-14B.gguf",
@@ -114,7 +110,6 @@ func TestServiceParamsEngineFirstCascadeTiersRoundTripAndNamedPresets(t *testing
 	if s.serviceParams.vllmTP != "" || s.serviceParams.vllmMemUtil != "" || s.serviceParams.vllmMaxSeqs != "" {
 		t.Fatalf("expected reset defaults to clear all vLLM overrides, got %+v", s.serviceParams)
 	}
-	// Default preview (no custom memory cap) must keep the vLLM Metal-safe default.
 	s.serviceParams.engine = "vLLM · 0.8"
 	s.serviceParams.model = "Qwen2.5-7B-Instruct"
 	s.setServiceContextValue(vllmModel, hasVLLMModel, 32768)
@@ -127,7 +122,6 @@ func TestServiceParamsEngineFirstCascadeTiersRoundTripAndNamedPresets(t *testing
 		t.Fatalf("expected default preview to carry --gpu-memory-utilization 0.40 once, got %q", defCmd)
 	}
 
-	// 5. Switch back to llama.cpp, verify Windows path round-trip, KV memory estimate, conflict warning, and primary flag rejection.
 	s.openServiceParamsDrawerForNew()
 	s.serviceParams.engine = "llama.cpp · Metal"
 	s.serviceParams.model = "Qwen3-14B.gguf"
@@ -165,7 +159,6 @@ func TestServiceParamsEngineFirstCascadeTiersRoundTripAndNamedPresets(t *testing
 		t.Fatalf("expected command preview with -ctk q8_0 and <auto-port>, got %q", cmd)
 	}
 
-	// 6. Named preset editing, running-service drawer reopen, and launching preserve default preset without overwriting it.
 	s.upsertRecentServiceLocal(core.ServicePreset{Model: "Qwen3-14B.gguf", Engine: "llama.cpp · Metal", ContextSize: 8192})
 	if !s.saveServicePresetWithName(req2, "64K Q8") {
 		t.Fatal("expected named preset save to succeed")
@@ -196,7 +189,6 @@ func TestServiceParamsEngineFirstCascadeTiersRoundTripAndNamedPresets(t *testing
 		t.Fatalf("expected exit notice matching named preset to retain presetChoice '64K Q8', got %q", s.serviceParams.presetChoice)
 	}
 
-	// 7. Preset mode blocks incompatible engine selection.
 	s.openServiceParamsDrawerForPreset(core.ServicePreset{
 		PresetName:  "64K Q8",
 		Model:       "Qwen3-14B.gguf",

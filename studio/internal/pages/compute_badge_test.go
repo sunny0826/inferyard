@@ -80,7 +80,6 @@ func TestSpeedTaskPreservesBackendAfterResultLoad(t *testing.T) {
 	if st.backend != "cuda" {
 		t.Fatalf("expected speedFromTask to preserve backend=cuda, got %q", st.backend)
 	}
-	// Simulate applySpeedResult replacing engine with a generic release tag.
 	st.engine = "b12232"
 	s := &viewState{}
 	if got := s.speedTaskBackend(st); got != "cuda" {

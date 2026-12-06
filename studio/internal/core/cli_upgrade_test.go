@@ -107,7 +107,6 @@ func waitCLIUpgradeState(t *testing.T, svc *Service, wantState string, timeout t
 	return st
 }
 
-// INV-UPD-01: Outdated CLI triggers automatic upgrade, updates probe to ok, and publishes sync.reset.
 func TestStartAutoCLIUpgradeTriggersOnOutdatedAndPublishesReset(t *testing.T) {
 	svc, binDir, currentVer := setupCLIUpgradeTestService(t, "0.0.1")
 
@@ -140,7 +139,6 @@ func TestStartAutoCLIUpgradeTriggersOnOutdatedAndPublishesReset(t *testing.T) {
 		t.Fatalf("expected CLI status ok after auto-upgrade, got %+v", p)
 	}
 
-	// Verify sync.reset (cli_upgraded) event was published to notify UI pages.
 	_ = wake
 	events, _, _ := svc.Bus.After(cursor)
 	sawReset := false
@@ -158,7 +156,6 @@ func TestStartAutoCLIUpgradeTriggersOnOutdatedAndPublishesReset(t *testing.T) {
 	}
 }
 
-// INV-UPD-01: Retryable auto-upgrade failure exhausts retries and surfaces CLIUpgradeFailed banner state.
 func TestStartAutoCLIUpgradeRetriesAndSurfacesFailureBanner(t *testing.T) {
 	svc, _, _ := setupCLIUpgradeTestService(t, "0.0.1")
 
@@ -188,7 +185,6 @@ func TestStartAutoCLIUpgradeRetriesAndSurfacesFailureBanner(t *testing.T) {
 	}
 }
 
-// INV-UPD-01: Compatible CLI discovered right after a failed attempt aborts retries and clears stale cli_outdated errors.
 func TestStartAutoCLIUpgradeRecoversWhenCLIBecomesCompatibleAfterAttempt(t *testing.T) {
 	svc, _, currentVer := setupCLIUpgradeTestService(t, "0.0.1")
 	svc.mu.Lock()
@@ -203,7 +199,6 @@ func TestStartAutoCLIUpgradeRecoversWhenCLIBecomesCompatibleAfterAttempt(t *test
 		}
 		if len(args) >= 2 && args[0] == "tool" && args[1] == "install" {
 			installCalls.Add(1)
-			// Simulate external upgrade completing while install returned an error.
 			currentVer.Store("0.20.0")
 			svc.clearProbeCache()
 			return []byte("transient failure"), errors.New("exit status 1")
@@ -227,7 +222,6 @@ func TestStartAutoCLIUpgradeRecoversWhenCLIBecomesCompatibleAfterAttempt(t *test
 	}
 }
 
-// INV-UPD-01: UpgradeCLI short-circuits without spawning uv when CLI is already compatible.
 func TestUpgradeCLIShortCircuitsWhenAlreadyCompatible(t *testing.T) {
 	svc, _, _ := setupCLIUpgradeTestService(t, "0.20.0")
 

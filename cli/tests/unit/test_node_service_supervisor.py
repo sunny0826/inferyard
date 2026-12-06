@@ -387,7 +387,6 @@ def test_prepare_plan_prefers_runtime_receipt_and_engine_prepare_json(tmp_path, 
     model = tmp_path / "model.gguf"
     model.write_bytes(b"GGUF")
 
-    # 1. Directory with runtime-receipt.json passes runtime_receipt so CUDA -ngl 999 is preserved.
     cuda_dir = tmp_path / "cuda-pkg"
     (cuda_dir / "engine").mkdir(parents=True)
     (cuda_dir / "engine" / "llama-server.exe").write_bytes(b"exe")
@@ -413,7 +412,6 @@ def test_prepare_plan_prefers_runtime_receipt_and_engine_prepare_json(tmp_path, 
     assert captured["engine_path"] is None
     assert captured["runtime_receipt"] == receipt
 
-    # 1b. Passing the scanned binary path inside a CUDA package also preserves runtime-receipt.json.
     supervisor._prepare_plan(
         {"engine": str(cuda_dir / "engine" / "llama-server.exe"), "model_path": str(model)},
         tmp_path / "svc1b",
@@ -423,7 +421,6 @@ def test_prepare_plan_prefers_runtime_receipt_and_engine_prepare_json(tmp_path, 
     assert captured["engine_path"] is None
     assert captured["runtime_receipt"] == receipt
 
-    # 2. Directory with engine-prepare.json uses recorded nested binary path.
     nested_dir = tmp_path / "nested-pkg"
     nested_bin = nested_dir / "bin" / "llama-server"
     nested_bin.parent.mkdir(parents=True)

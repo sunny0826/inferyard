@@ -249,7 +249,6 @@ func renderSweepParamChips(c *ui.Context, rec core.SweepRecord, it core.SweepIte
 	}
 }
 
-// sweepResultView renders the live progress and final result page for an opened sweep batch.
 func (s *viewState) sweepResultView(c *ui.Context) {
 	t := tokens(c)
 	r := s.sweepResultUI()

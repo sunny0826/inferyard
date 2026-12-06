@@ -49,7 +49,6 @@ def _benchmarks_root():
             return packaged
     except (OSError, ValueError):
         pass
-    # Editable checkout fallback: <repo>/cli/src/inferyard/bundles/registry.py -> <repo>/benchmarks
     for parent in Path(__file__).resolve().parents:
         candidate = parent / "benchmarks"
         if (candidate / "catalog.json").is_file():
@@ -141,7 +140,6 @@ def catalog_entry(name_or_id: str) -> dict | None:
             return entry
     if name_or_id in _BUNDLE_ID_ENTRY_CACHE:
         return _BUNDLE_ID_ENTRY_CACHE[name_or_id]
-    # Fallback match by alias / bundle_id inside registered bundles.
     for entry in catalog_entries():
         try:
             raw = _read_resource_bytes(entry["file"])
@@ -365,7 +363,6 @@ def verify_bundles(target: Path | None = None) -> dict:
         raw = _read_resource_bytes(entry["file"])
         items.append(_verify_one(entry["name"], raw, entry["file"], entry))
 
-    # When running against a filesystem benchmarks/ directory, ensure no unregistered bundle JSONs.
     root = _benchmarks_root()
     if isinstance(root, Path):
         bundles_dir = root / "bundles"

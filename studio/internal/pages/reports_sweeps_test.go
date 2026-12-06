@@ -119,8 +119,6 @@ func TestReportsPageBatchActionsFilteringAndDetailNavigation(t *testing.T) {
 	s.reports = []core.ReportSummary{localSweepReport.ReportSummary, standaloneReport.ReportSummary}
 	s.selected = "reports"
 
-	// Cross-node unified report lookup matches both local and remote batches even when local node is active,
-	// including remote summaries with pre-allocated nil RunPaths.
 	if got := s.findSweepIDForUnifiedReport(localSweepReport); got != rec.ID {
 		t.Fatalf("localSweepReport matched %q, want %q", got, rec.ID)
 	}
@@ -156,7 +154,6 @@ func TestReportsPageBatchActionsFilteringAndDetailNavigation(t *testing.T) {
 	}, 1280, 1400)
 	tt.Frame()
 
-	// Report cards distinguish Decode vs Output Throughput labels, and batch-attributed cards expose direct batch buttons.
 	wantDecode := l10n.TR("speed.metric.decode") + " 56.20 tok/s"
 	wantThroughput := l10n.TR("sweep.table.col.throughput") + " 12.25 tok/s"
 	if !tt.HasText(wantDecode) || !tt.HasText(wantThroughput) || !tt.HasText("5.00 GiB") || !tt.HasText("llama-server") {
@@ -177,7 +174,6 @@ func TestReportsPageBatchActionsFilteringAndDetailNavigation(t *testing.T) {
 		t.Fatalf("back from batch did not restore reports list: page=%q tab=%d sweep=%q", s.selected, s.reportsTab, s.openedSweepID())
 	}
 
-	// Filtering by source ("sweep" vs "standalone") isolates batch vs standalone reports cleanly.
 	s.reportsUI.sourceFilter = "sweep"
 	tt.Frame()
 	if tt.HasText("Plain-Model.gguf") || !tt.HasText("Win-RTX4090") {
@@ -190,7 +186,6 @@ func TestReportsPageBatchActionsFilteringAndDetailNavigation(t *testing.T) {
 	}
 	s.reportsUI.sourceFilter = ""
 
-	// Header action on Reports list switches to the Best Config batches tab, where batch cards open and return cleanly.
 	click(t, tt, l10n.TR("reports.action.view_batches"))
 	tt.Frame()
 	if s.reportsTab != reportsTabSweeps {
@@ -214,8 +209,6 @@ func TestReportsPageBatchActionsFilteringAndDetailNavigation(t *testing.T) {
 		t.Fatalf("back did not return to sweeps tab: page=%q tab=%d", s.selected, s.reportsTab)
 	}
 
-	// Report Detail view: header button opens associated batch and Back returns directly to the opened report;
-	// Throughput shows Decode Speed; Per-Case Results filter maps selection back to origIndex.
 	var parsed core.ReportIndex
 	s.reportsTab = reportsTabList
 	rawIdx, err := coreReportFromFixture(t)
@@ -322,7 +315,6 @@ func TestReportsCardsAndHeaderGeometryAcrossAllFontSizes(t *testing.T) {
 				t.Fatalf("font=%s width=%d: batch button %+v overlaps open button %+v", spec.id, width, batchRect, openRect)
 			}
 
-			// Verify Report Detail header button alignment and non-overlap against long model title.
 			idxCopy := rawIdx
 			idxCopy.Runs[0].Source.RunID = "run-geom-0"
 			idxCopy.Runs[0].Source.Path = runPath
@@ -370,7 +362,6 @@ func TestReportsRoundTripContextRemoteNewSweepAndQualityGates(t *testing.T) {
 	rec.Items[0].ReportPath = filepath.Join(reportsDir, "trial-1")
 	s.sweeps = []core.SweepRecord{rec}
 
-	// Write a valid 2-run studio.json ("multi-1") and a trial studio.json ("trial-1") to disk.
 	baseRaw := string(reportFixture(t))
 	start := strings.Index(baseRaw, `"runs": [`) + len(`"runs": [`)
 	end := strings.LastIndex(baseRaw, "]")
@@ -388,7 +379,6 @@ func TestReportsRoundTripContextRemoteNewSweepAndQualityGates(t *testing.T) {
 		}
 	}
 
-	// Multi-run report at run=1 -> Batch -> Inner Trial Report -> Back -> Batch -> Back restores multi-1 at run=1.
 	s.openReportAtRun("multi-1", 1)
 	if s.openedReport == nil || s.openedReport.run != 1 {
 		t.Fatalf("openReportAtRun did not select run 1: %+v", s.openedReport)
@@ -398,7 +388,6 @@ func TestReportsRoundTripContextRemoteNewSweepAndQualityGates(t *testing.T) {
 	if s.openedReport == nil || s.openedReport.reference != "trial-1" || s.reportReturnSweepID != rec.ID {
 		t.Fatalf("openSweepReport did not open trial-1 with return sweep: %+v ret=%q", s.openedReport, s.reportReturnSweepID)
 	}
-	// Clicking "Open Batch" on the inner trial report returns to the sweep without clobbering outer returnReportRef.
 	s.openSweepFromReports(rec.ID, "trial-1")
 	if s.selected != "benchmarks" || s.openedSweepID() != rec.ID {
 		t.Fatalf("inner openSweepFromReports did not return to batch: page=%q sweep=%q", s.selected, s.openedSweepID())
@@ -408,8 +397,6 @@ func TestReportsRoundTripContextRemoteNewSweepAndQualityGates(t *testing.T) {
 		t.Fatalf("second back did not restore multi-1 run 1: page=%q opened=%+v", s.selected, s.openedReport)
 	}
 
-	// Resetting Reports via sidebar while on an inner trial report clears reportReturnSweepID,
-	// so reopening the same batch from the Reports list returns to the list rather than multi-1.
 	s.openSweepFromReports(rec.ID, "multi-1")
 	s.openSweepReport(rec.ID, "trial-1")
 	s.selectPage("reports")
@@ -422,7 +409,6 @@ func TestReportsRoundTripContextRemoteNewSweepAndQualityGates(t *testing.T) {
 		t.Fatalf("back after list reopen jumped to stale report: page=%q opened=%+v", s.selected, s.openedReport)
 	}
 
-	// Incomplete quality suppresses category percentage; "fail" vs "unscorable" filters match displayed statuses.
 	incomp := *rawIdx
 	incomp.Runs[0].Dashboard.Quality.Complete = false
 	zero, one := int64(0), int64(1)
@@ -454,7 +440,6 @@ func TestReportsRoundTripContextRemoteNewSweepAndQualityGates(t *testing.T) {
 		t.Fatalf("unscorable filter did not isolate unscorable rows: %v", tt.Texts())
 	}
 
-	// Remote "New Best Config" from Reports clears any finished Context Speed task and renders the Sweep wizard.
 	rs := remoteFormTestState("reports", true)
 	rs.nodes.snapshots[0].AssetsSnapshot.Snapshot = json.RawMessage(`{"definition":"asset-scan.v1","models":[{"path":"/srv/models/Qwen3-8B.gguf","name":"Qwen3-8B","format":"gguf","size_bytes":5368709120,"context_length":131072,"available":true}],"engines":[{"path":"/srv/engines/llama-cpp-b8500/llama-server","family":"llama-cpp","version":"b8500","install_mode":"binary","managed":true,"deletable":true,"modified_ns":2}],"roots":[],"model_requests_sent":0}`)
 	rs.ensureSpeedWorkspace().current = &speedTask{id: "finished-speed", nodeID: "node-a", stage: speedDone}

@@ -72,8 +72,6 @@ func remoteEngineDisplayName(eng inferyard.ScannedEngine, seen map[string]int) s
 	return base
 }
 
-// remoteModelDeletable prefers the node's own verdict (covers previous download
-// directories) and falls back to the primary root for nodes that do not report it.
 func remoteModelDeletable(m inferyard.ScannedModel, primaryRoot string) bool {
 	if m.Deletable != nil {
 		return *m.Deletable
@@ -207,13 +205,11 @@ func projectNodeRegistry(snap NodeSnapshot) (Registry, []registryEntry, map[stri
 	return reg, entries, versionByName
 }
 
-// ProjectNodeRegistry projects a NodeSnapshot into a Registry without requiring a live Service.
 func ProjectNodeRegistry(snap NodeSnapshot) Registry {
 	reg, _, _ := projectNodeRegistry(snap)
 	return reg
 }
 
-// NodeRegistry returns a unified Registry view for local or a paired remote node.
 func (s *Service) NodeRegistry(nodeID string) (Registry, *ApiError) {
 	if nodeID == "" || nodeID == LocalNodeID {
 		return s.Registry(), nil

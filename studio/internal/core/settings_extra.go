@@ -78,7 +78,6 @@ func NormalizeTheme(mode string) string {
 	}
 }
 
-// Theme returns the normalized persisted UI appearance mode without probing the CLI.
 func (s *Service) Theme() string {
 	return NormalizeTheme(s.userSettings().Theme)
 }
@@ -98,7 +97,6 @@ func NormalizeAccent(accent string) string {
 	}
 }
 
-// Accent returns the normalized persisted UI accent palette without probing the CLI.
 func (s *Service) Accent() string {
 	return NormalizeAccent(s.userSettings().Accent)
 }
@@ -127,7 +125,6 @@ func NormalizeFontSize(raw string) string {
 	return FontSizeDefault
 }
 
-// FontSize returns the normalized persisted UI font size preference without probing the CLI.
 func (s *Service) FontSize() string {
 	return NormalizeFontSize(s.userSettings().FontSize)
 }
@@ -147,7 +144,6 @@ func NormalizeLanguage(mode string) string {
 	return l10n.NormalizeLanguage(mode)
 }
 
-// Language returns the normalized persisted UI language preference without probing the CLI.
 func (s *Service) Language() string {
 	return NormalizeLanguage(s.userSettings().Language)
 }
@@ -170,7 +166,6 @@ func NormalizeReasoningMode(raw string) string {
 	return ReasoningModeOff
 }
 
-// ReasoningMode returns the normalized persisted benchmark thinking toggle without probing the CLI.
 func (s *Service) ReasoningMode() string {
 	return NormalizeReasoningMode(s.userSettings().ReasoningMode)
 }
@@ -193,17 +188,14 @@ func NormalizeDownloadSource(raw string) string {
 	return DownloadSourceModelScope
 }
 
-// DownloadSource returns the normalized persisted default model download source without probing the CLI.
 func (s *Service) DownloadSource() string {
 	return NormalizeDownloadSource(s.userSettings().DownloadSource)
 }
 
-// MinimizeToTray returns whether closing the window minimizes to the system tray.
 func (s *Service) MinimizeToTray() bool {
 	return s.userSettings().MinimizeToTray
 }
 
-// EffectiveKeepServicesOnQuitValue resolves the effective keep-services-on-quit setting (defaults to true).
 func EffectiveKeepServicesOnQuitValue(u UserSettings) bool {
 	if u.KeepServicesOnQuit == nil {
 		return true
@@ -211,7 +203,6 @@ func EffectiveKeepServicesOnQuitValue(u UserSettings) bool {
 	return *u.KeepServicesOnQuit
 }
 
-// EffectiveKeepServicesOnQuit returns whether standalone services stay alive when Studio quits.
 func (s *Service) EffectiveKeepServicesOnQuit() bool {
 	return EffectiveKeepServicesOnQuitValue(s.userSettings())
 }

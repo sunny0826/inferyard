@@ -17,6 +17,5 @@
 - [ ] **Documentation**: Checked whether user-facing docs need updates and updated all affected files (or confirmed N/A):
   - [ ] `README.md` & `README.zh-CN.md` (top-level features, quick start, platforms, links)
   - [ ] `studio/README.md`, `DESIGN.md` & `studio/tests/ui/README.md` (Studio pages, UI/navigation guidelines, settings, i18n, UI workflows)
-  - [ ] `cli/README.md`, `cli/README.zh-CN.md` & `cli/docs/installation.md` (CLI commands, installation, `installation.json`)
-  - [ ] `cli/docs/reference/methods-matrix.md` & `cli/docs/experiments/metrics*.md` (methods, metrics, schemas)
+  - [ ] `cli/README.md` & `cli/README.zh-CN.md` (CLI commands, installation, `installation.json`)
   - [ ] No user-facing copy or documentation changes required for this PR

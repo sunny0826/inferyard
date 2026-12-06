@@ -162,9 +162,6 @@ func TestPreviewScenesAllLoadAndSaveSettingsPreservesProxy(t *testing.T) {
 }
 
 func TestPreviewSceneCoverageRegistry(t *testing.T) {
-	// Every scene in previewScenes must map to a dedicated test file and test function symbol,
-	// and the AST body of that exact function (never whole-file substring search) must
-	// explicitly load or select the scene and trigger real UI controls.
 	type sceneOwner struct {
 		file   string
 		symbol string
@@ -267,8 +264,6 @@ func TestPreviewSceneCoverageRegistry(t *testing.T) {
 			if !exists {
 				t.Fatalf("scene %q registered Go test %q missing in %s", scene.labelKey, owner.symbol, owner.file)
 			}
-			// Require a dedicated p.loadScene(...) segment for this exact scene that clicks real UI
-			// controls and asserts state/output before switching to any subsequent scene.
 			segments := strings.Split(body, "p.loadScene(")
 			matchedInteractive := false
 			for _, seg := range segments[1:] {

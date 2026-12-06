@@ -102,7 +102,6 @@ def test_live_process_returns_creation_time(kernel):
 
 
 def test_exited_process_is_reported_as_gone(kernel):
-    # Any caller still holding the terminated process HANDLE keeps OpenProcess succeeding.
     fake = kernel(exit_code=1)
     with pytest.raises(OSError) as excinfo:
         windows_api.process_start(4321)

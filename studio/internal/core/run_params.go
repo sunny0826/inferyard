@@ -13,7 +13,6 @@ const (
 	RunParamsTierCustom     = "custom"
 )
 
-// RunParams is the structured form of a service launch; ExtraArgs keeps every unmanaged token.
 type RunParams struct {
 	ContextSize    int64    `json:"context_size"`
 	GPULayers      *int     `json:"gpu_layers,omitempty"`
@@ -79,12 +78,10 @@ func runParamSpecsForFamily(family string) []runParamSpec {
 	return nil
 }
 
-// ParseRunParams lifts every managed flag of the family regardless of value.
 func ParseRunParams(family string, req StandaloneStartRequest) RunParams {
 	return parseRunParams(family, req, false, func(string, string) bool { return true })
 }
 
-// ParseDrawerRunParams keeps the drawer's per-occurrence lifting of values its controls can show.
 func ParseDrawerRunParams(family string, req StandaloneStartRequest) RunParams {
 	return parseRunParams(family, req, true, func(flag, value string) bool {
 		return slices.Contains(drawerRunParamValues[flag], value)
@@ -138,7 +135,6 @@ func collectRunParamSpansMode(extra []string, specs []runParamSpec, normalizeLon
 	return out
 }
 
-// effectiveRunParamValue returns the group's last value; bare flags mixed with valued ones stay put.
 func effectiveRunParamValue(spans []runParamSpan) (string, bool) {
 	if len(spans) == 0 {
 		return "", false
@@ -234,7 +230,6 @@ func dropFlags(args, names []string) []string {
 	return out
 }
 
-// StripTierManagedArgs drops the flags a tier owns; balanced also owns vLLM tensor parallelism.
 func StripTierManagedArgs(family, tier string, args []string) []string {
 	var names []string
 	switch {
@@ -254,7 +249,6 @@ func StripTierManagedArgs(family, tier string, args []string) []string {
 	return dropFlags(args, names)
 }
 
-// RunParamField names one tunable launch field.
 type RunParamField string
 
 const (
@@ -297,7 +291,6 @@ func runParamFieldSpecs(family string, field RunParamField) []runParamSpec {
 	return nil
 }
 
-// DropShadowedFlags removes ExtraArgs that would override the fields the caller just changed.
 func (p RunParams) DropShadowedFlags(family string, changed ...RunParamField) RunParams {
 	var names []string
 	for _, field := range changed {
@@ -309,7 +302,6 @@ func (p RunParams) DropShadowedFlags(family string, changed ...RunParamField) Ru
 	return p
 }
 
-// ComposeExtraArgs renders set fields first; unmanaged tokens follow and keep engine last-wins priority.
 func (p RunParams) ComposeExtraArgs(family string) []string {
 	var out []string
 	set := func(spec runParamSpec) {
@@ -334,7 +326,6 @@ func (p RunParams) ComposeExtraArgs(family string) []string {
 	return append(out, p.ExtraArgs...)
 }
 
-// Apply writes the params onto base, keeping its identity, port and LAN fields.
 func (p RunParams) Apply(family string, base StandaloneStartRequest) StandaloneStartRequest {
 	base.ContextSize = p.ContextSize
 	base.GPULayers = cloneIntPtr(p.GPULayers)
@@ -343,7 +334,6 @@ func (p RunParams) Apply(family string, base StandaloneStartRequest) StandaloneS
 	return base
 }
 
-// WithTier resets tuning fields to the tier; context, unmanaged args and non-balanced vLLM TP stay.
 func (p RunParams) WithTier(family, tier string) RunParams {
 	out := RunParams{ContextSize: p.ContextSize, GPULayers: p.GPULayers, Threads: p.Threads, ExtraArgs: StripTierManagedArgs(family, tier, p.ExtraArgs)}
 	if family == "vllm" && (tier == RunParamsTierMemory || tier == RunParamsTierThroughput) {
@@ -372,7 +362,6 @@ func (p RunParams) WithTier(family, tier string) RunParams {
 	return out
 }
 
-// RunParamsTierMinContext is the context floor a tier applies before clamping to the model limit.
 func RunParamsTierMinContext(tier string) int64 {
 	switch tier {
 	case RunParamsTierMemory:
@@ -383,7 +372,6 @@ func RunParamsTierMinContext(tier string) int64 {
 	return 0
 }
 
-// InferRunParamsTier reports which tier matches the tuning fields exactly, else custom.
 func InferRunParamsTier(family string, p RunParams) string {
 	if len(p.ExtraArgs) > 0 {
 		return RunParamsTierCustom

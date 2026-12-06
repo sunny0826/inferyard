@@ -5,19 +5,14 @@ import (
 	"github.com/oneo-me/onevra/source/components"
 )
 
-// cardDivider renders a subtle full-width 1px hairline inside a card container.
 func cardDivider(c *ui.Context) ui.Element {
 	return ui.Box(c).FillWidth().Height(1).Background(tokens(c).Color.BorderSubtle)
 }
 
-// cardVerticalDivider renders a subtle 1px vertical hairline between horizontal card columns.
 func cardVerticalDivider(c *ui.Context) ui.Element {
 	return ui.Box(c).Width(1).FillHeight().Shrink(0).Background(tokens(c).Color.BorderSubtle)
 }
 
-// cardInsetWell styles a recessed Sunken data strip or KPI tile inside a Surface card.
-// It omits redundant box borders in normal mode to avoid double-bordered visual clutter,
-// keeping a crisp border only when HighContrast is enabled.
 func cardInsetWell(c *ui.Context, el ui.Element) ui.Element {
 	t := tokens(c)
 	el.Background(t.Color.Sunken).Radius(t.Radius.Inset).NoShadow()
@@ -27,7 +22,6 @@ func cardInsetWell(c *ui.Context, el ui.Element) ui.Element {
 	return el
 }
 
-// cardFooterBar anchors a card's bottom action row beneath a subtle hairline divider.
 func cardFooterBar(c *ui.Context, actions func()) {
 	if actions == nil {
 		return
@@ -39,8 +33,6 @@ func cardFooterBar(c *ui.Context, actions func()) {
 	})
 }
 
-// cardSettingRow renders a clean horizontal setting row inside a card:
-// title + optional description on the left, right-aligned control on the right.
 func cardSettingRow(c *ui.Context, title, description string, control func()) {
 	t := tokens(c)
 	ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Section).Children(func() {
@@ -56,8 +48,6 @@ func cardSettingRow(c *ui.Context, title, description string, control func()) {
 	})
 }
 
-// groupedSection renders an outside section title above one grouped Surface card.
-// Rows inside the card separate cleanly with cardDivider(c) instead of fragmenting into many boxes.
 func groupedSection(c *ui.Context, title string, headerRight func(), body func()) {
 	t := tokens(c)
 	ui.Column(c).FillWidth().Gap(t.Density.Row).Children(func() {
@@ -76,8 +66,6 @@ func groupedSection(c *ui.Context, title string, headerRight func(), body func()
 	})
 }
 
-// dangerSection renders an outside crimson section title above a Surface card with a
-// crisp subtle danger hairline border, isolating destructive actions cleanly at the bottom of a page.
 func dangerSection(c *ui.Context, title string, body func()) {
 	t := tokens(c)
 	ui.Column(c).FillWidth().Gap(t.Density.Row).Children(func() {
@@ -111,7 +99,6 @@ type kpiStripItem struct {
 	BarKind  stateKind
 }
 
-// kpiStrip renders a calm row of lightweight telemetry tiles at the top of operational pages.
 func kpiStrip(c *ui.Context, items []kpiStripItem) {
 	if len(items) == 0 {
 		return
@@ -183,7 +170,6 @@ const (
 	labeledActionQuietDanger
 )
 
-// tactileLabeledButton renders a compact 32px tactile keycap button with a leading icon and short label.
 func tactileLabeledButton(c *ui.Context, tone labeledActionTone, icon func() *ui.SVG, text string) ui.Element {
 	t := tokens(c)
 	var b ui.Element

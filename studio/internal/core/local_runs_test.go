@@ -35,7 +35,6 @@ func TestLocalQueueReusesOwnedEngineWithinGroupAndHandoffsAcrossGroups(t *testin
 				t.Fatal(f.s.Engine())
 			}
 
-			// Starting a new benchmark group must hand off cleanly by terminating the previous group's engine.
 			nextTasks, failure := f.s.StartCandidateRuns(CandidateRunsRequest{
 				Candidates:        []CandidateRun{f.candidates[0]},
 				AllowSingleBundle: true,

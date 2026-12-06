@@ -146,7 +146,6 @@ func readInstallationVersion(instPath string) string {
 		}
 	}
 	if decl.Family == "strata" {
-		// The engine component BUILD.json carries a Terminal build number, not the Strata release.
 		return strataInstalledVersion(roots)
 	}
 	subpaths := polystrataBuildJSONSubpaths()
@@ -198,8 +197,6 @@ func catalogDirectArtifactFor(family EngineFamilyCatalog, releaseID, platform st
 	return "", "", 0, family.ReleasesURL
 }
 
-// EngineUpdates compares locally checked/registered engine versions against cached upstream
-// releases and the built-in engine catalog, reporting update availability and actionable modes.
 func (s *Service) EngineUpdates() map[string]EngineUpdateInfo {
 	checks := s.EngineChecks()
 	reg := s.registry()
@@ -263,7 +260,6 @@ func evaluateEngineUpdates(
 			remoteKey = "llama-cpp:" + dist
 		}
 
-		// 1. Evaluate catalog baseline.
 		var installed, latest, releaseID string
 		var hasUpdate, matched bool
 		for _, cand := range candidates {
@@ -331,7 +327,6 @@ func evaluateEngineUpdates(
 			wheelURLs = catalogManagedWheelURLs(family, releaseID, platform)
 		}
 
-		// 2. Overlay remote upstream release when available and comparable.
 		rem, ok := remote[remoteKey]
 		if familyID == "vllm" {
 			canonKey := vllmCacheKey(platform, pyMinor)
@@ -397,8 +392,6 @@ func evaluateEngineUpdates(
 								prebuiltURL, prebuiltSHA256 = "", ""
 							}
 						} else if familyID == "strata" {
-							// Only a release that ships a Terminal archive for this platform is a one-click upgrade;
-							// a tag seen without its assets (for example after GitHub rate limiting) must not reuse the old archive.
 							archiveSHA256 = ""
 							if asset, hasAsset := matchStrataTerminalAsset(rem.Assets, platform); hasAsset {
 								downloadURL, assetName, assetBytes, archiveSHA256 = asset.URL, asset.Name, asset.Bytes, asset.SHA256

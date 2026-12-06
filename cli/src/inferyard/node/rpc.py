@@ -122,7 +122,7 @@ class NodeRPC:
     def _apply_workspace(self, current: Path, previous: list[Path]) -> None:
         self.workspace = current
         self.previous_workspaces = previous
-        with suppress(OSError):  # an offline drive must not keep the node unmanageable
+        with suppress(OSError):
             (current / "engines").mkdir(parents=True, exist_ok=True)
         self.model_roots.primary = (current / "models").absolute()
         if self.downloads is not None:
@@ -371,7 +371,6 @@ class NodeRPC:
     def _model_scan_roots(self, params: dict) -> list[Path]:
         if "models_roots" in params:
             return [Path(item) for item in params["models_roots"]]
-        # Models in previous download directories stay visible while their drive is online.
         old = [p / "models" for p in self.previous_workspaces if (p / "models").is_dir()]
         return list(dict.fromkeys([*self.model_roots.paths(), *old]))
 

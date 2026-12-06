@@ -169,7 +169,6 @@ func (s *Service) StartStandalone(ctx context.Context, req StandaloneStartReques
 	return state, apiErr
 }
 
-// startStandalone saves the preset only for fresh non-sweep launches; sweepID also passes the sweep lock.
 func (s *Service) startStandalone(ctx context.Context, req StandaloneStartRequest, sweepID string) (EngineState, Startup, *ApiError) {
 	req.Model, req.Engine = strings.TrimSpace(req.Model), strings.TrimSpace(req.Engine)
 	state, startup, apiErr := s.launchStandalone(ctx, req, sweepID)
@@ -250,7 +249,6 @@ func (s *Service) launchStandalone(ctx context.Context, req StandaloneStartReque
 			return EngineState{}, Err("not_found"), true
 		}
 
-		// Atomically validate active/preparing state and reserve memory budget under s.mu before releasing settingsMu.
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if s.closing {
@@ -447,7 +445,6 @@ func (s *Service) launchStandalone(ctx context.Context, req StandaloneStartReque
 		return state, Startup{}, apiErr
 	}
 	if reservedPort > 0 {
-		// Process-level port ownership moved to the running engineEntry; clear only Service-local pending state.
 		s.mu.Lock()
 		delete(s.reservedPorts, reservedPort)
 		s.mu.Unlock()

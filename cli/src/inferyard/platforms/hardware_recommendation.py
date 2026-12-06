@@ -26,7 +26,6 @@ _MIN_NVIDIA_COMPUTE = (7, 5)
 _MIN_NVIDIA_DRIVER_MAJOR = 580
 _MIN_MACOS_METAL = (15, 0)
 _PC_RAM_TOLERANCE = int(1.5 * GIB)
-# Real nvidia-smi reports slightly under nominal GiB (e.g. 8188 MiB on 8 GB, 12227 MiB on 12 GB).
 _VRAM_TIER_TOLERANCE = 512 * 1024**2
 _POLY_RAM_BESIDE_GB = 10.0
 _POLY_RAM_TOLERANCE_GB = 4.0
@@ -198,7 +197,6 @@ def _estimated_ram_bytes(model: dict, backend: str, vram_bytes: int | None) -> i
 def _recommended_context(backend: str, capacity_bytes: int | None) -> int:
     cap = capacity_bytes or 0
     if backend == "metal":
-        # Upstream metal/setup_mac.py: 32768 under 96 GiB, 65536 from 96 GiB.
         return 32768 if cap < 96 * GIB else 65536
     return (
         32768

@@ -142,7 +142,6 @@ func TestDarwinExternalConnProbeRealLibprocAndLsof(t *testing.T) {
 	origDescendants := descendantPIDsFunc
 	t.Cleanup(func() { descendantPIDsFunc = origDescendants })
 
-	// Simulate an unrelated external client by disabling descendant filtering: real lsof must report the peer PID.
 	descendantPIDsFunc = func(int) []int { return nil }
 	ext := ProbePortExternalConnections(context.Background(), port, []int{selfPID})
 	wantPIDToken := fmt.Sprintf("PID %d", cmd.Process.Pid)
@@ -160,7 +159,6 @@ func TestDarwinExternalConnProbeRealLibprocAndLsof(t *testing.T) {
 		t.Fatalf("expected real lsof clients %v to identify %q", ext.Clients, wantPIDToken)
 	}
 
-	// With real descendant filtering restored, Studio's own child process is recognized as non-external.
 	descendantPIDsFunc = origDescendants
 	owned := ProbePortExternalConnections(context.Background(), port, []int{selfPID})
 	if owned.Status != ExclusivityExclusive {

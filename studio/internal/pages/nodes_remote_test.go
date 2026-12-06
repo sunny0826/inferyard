@@ -12,7 +12,6 @@ import (
 )
 
 func TestRemoteLibraryUpgradeRetryDeleteAndDedup(t *testing.T) {
-	// 1. Delete confirmation uses node-reported delete_path when present and keeps raw path for RPC.
 	var pending pendingAssetDelete
 	var dummy viewState
 	dummy.openRemoteDeleteConfirm(&pending, "node-1", "model", "qwen-4b", "/srv/models/qwen-4b/qwen-4b.gguf", "/srv/models/qwen-4b", nil)
@@ -24,7 +23,6 @@ func TestRemoteLibraryUpgradeRetryDeleteAndDedup(t *testing.T) {
 		t.Fatalf("unreceipted model confirm paths = (%q, %q)", pending.path, pending.displayPath)
 	}
 
-	// 2. visibleRemoteDownloads keeps distinct failed variants and hides resolved failures after retry.
 	tasks := []core.RemoteDownloadTask{
 		{TaskID: "t-cpu", Kind: "engine", Title: "llama-cpp b9000", SourceURL: "https://example.invalid/cpu.tar.gz", State: "failed", StartedAt: "2026-01-01T00:00:01Z"},
 		{TaskID: "t-cuda-fail", Kind: "engine", Title: "llama-cpp b9000", SourceURL: "https://example.invalid/cuda.tar.gz", State: "failed", StartedAt: "2026-01-01T00:00:02Z"},
@@ -35,7 +33,6 @@ func TestRemoteLibraryUpgradeRetryDeleteAndDedup(t *testing.T) {
 		t.Fatalf("visibleRemoteDownloads = %+v, want only unresolved t-cpu", visible)
 	}
 
-	// 3. activeEngineUpdateTaskActive isolates independent venv engines of same family.
 	boolTrue := true
 	node := core.NodeSnapshot{
 		Record: core.NodeRecord{NodeID: "node-v", DisplayName: "Linux", OS: "linux", Arch: "amd64"},
@@ -72,13 +69,11 @@ func TestRemoteLibraryUpgradeRetryDeleteAndDedup(t *testing.T) {
 		t.Fatal("expected vllm-b NOT to be disabled by vllm-a update task")
 	}
 
-	// 4. Retry preserves Upgrade/ReplacePath and keeps Resume=false for managed_venv.
 	retryReq, ok := s.nodeDownloadRetryRequest(node, node.Downloads[0])
 	if !ok || !retryReq.Upgrade || retryReq.ReplacePath != "/srv/engines/vllm-a/installation.json" || retryReq.Resume {
 		t.Fatalf("unexpected managed_venv retry request: ok=%v req=%+v", ok, retryReq)
 	}
 
-	// 5. remoteEngineRequestForTarget enforces version upgrade, explicit non-deletable isolation, and variant OutName.
 	nodeLlama := core.NodeSnapshot{
 		Record: core.NodeRecord{NodeID: "node-l", DisplayName: "Win", OS: "windows", Arch: "amd64"},
 		AssetsSnapshot: core.AssetsState{
@@ -98,15 +93,12 @@ func TestRemoteLibraryUpgradeRetryDeleteAndDedup(t *testing.T) {
 	if !isUpgrade || !req.Upgrade || req.ReplacePath != `C:\engines\llama-cuda\llama-server.exe` || targetName == "" || req.OutName != "llama-cpp-b9000-cuda" {
 		t.Fatalf("unexpected CUDA upgrade request: isUpgrade=%v target=%q req=%+v", isUpgrade, targetName, req)
 	}
-	// Downgrade must not be treated as upgrade.
 	if reqDown, _, upDown := remoteEngineRequestForTarget(nodeLlama, fam, relOld, cudaBuild, false, ""); upDown || reqDown.Upgrade || reqDown.ReplacePath != "" {
 		t.Fatalf("downgrade should not trigger upgrade: up=%v req=%+v", upDown, reqDown)
 	}
-	// Explicit non-deletable engine opening drawer must not hijack sibling managed engine.
 	if reqExp, _, upExp := remoteEngineRequestForTarget(nodeLlama, fam, relNew, cudaBuild, true, ""); upExp || reqExp.Upgrade || reqExp.ReplacePath != "" {
 		t.Fatalf("explicit non-deletable target must not auto-replace sibling engine: up=%v req=%+v", upExp, reqExp)
 	}
-	// Exact same version & variant is detected as already installed to prevent duplicate conflict.
 	relSameCUDA := core.EngineRelease{ID: "b8500", Version: "b8500"}
 	if !remoteEngineExactBuildInstalled(nodeLlama, fam, relSameCUDA, cudaBuild) {
 		t.Fatal("expected exact CUDA build b8500 to be detected as installed")

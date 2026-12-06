@@ -265,8 +265,6 @@ func suppressTooltipFor(c *ui.Context, anchor ui.Element) {
 	syncHoverCoordinator(c).suppress(anchor.ID())
 }
 
-// studioTooltipGroup groups adjacent tooltipped triggers (such as a toolbar or action row)
-// so moving across inter-button gaps swaps labels in place without unmounting or flickering.
 func studioTooltipGroup(c *ui.Context, container ui.Element, children func()) ui.Element {
 	if !container.Valid() {
 		if children != nil {
@@ -301,9 +299,6 @@ func studioTooltipGroup(c *ui.Context, container ui.Element, children func()) ui
 	return container
 }
 
-// studioTooltip attaches a Studio label tooltip to anchor with 500ms rest open delay,
-// 0ms warm handoff within 400ms, 140ms/60ms motion, press/Escape dismissal, keyboard focus,
-// touch long-press, and disabled-trigger hover support.
 func studioTooltip(c *ui.Context, anchor ui.Element, text string) ui.Element {
 	if text == "" || !anchor.Valid() {
 		return ui.Element{}
@@ -416,8 +411,6 @@ func renderLabelTipOverlayNode(c *ui.Context, coord *hoverCoordinator, target ui
 	return tip
 }
 
-// studioTooltipIfTruncated attaches a tooltip and keyboard focusability only when
-// displayedText does not contain fullText or overflows el's laid-out width.
 func studioTooltipIfTruncated(c *ui.Context, el ui.Element, displayedText, fullText string, fontSize float32, bold bool) {
 	if fullText == "" || !el.Valid() {
 		return
@@ -447,8 +440,6 @@ func studioTooltipIfTruncated(c *ui.Context, el ui.Element, displayedText, fullT
 	studioTooltip(c, el, fullText)
 }
 
-// withDisabledTooltip wraps a potentially disabled control so both pointer hover (500ms)
-// and keyboard Tab focus (0ms) reach its explanation tooltip without enabling clicks.
 func withDisabledTooltip(c *ui.Context, tip string, render func() ui.Element) ui.Element {
 	if tip == "" {
 		return render()
@@ -468,8 +459,6 @@ func withDisabledTooltip(c *ui.Context, tip string, render func() ui.Element) ui
 	return ctrl
 }
 
-// pointInSafeTriangle reports whether pt lies inside the safe triangle formed by origin
-// and two corners of a target panel's near edge, preventing diagonal crossings from swapping early.
 func pointInSafeTriangle(px, py, ox, oy, ax, ay, bx, by float32) bool {
 	sign := func(x1, y1, x2, y2, x3, y3 float32) float32 {
 		return (x1-x3)*(y2-y3) - (x2-x3)*(y1-y3)

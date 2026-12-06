@@ -23,22 +23,22 @@ type standaloneAttempt struct {
 }
 
 type standaloneServeState struct {
-	drawerOpen       bool
-	modelName        string
-	engineName       string
-	contextPreset    string
-	customContext    string
-	preparing        map[string]bool
+	drawerOpen         bool
+	modelName          string
+	engineName         string
+	contextPreset      string
+	customContext      string
+	preparing          map[string]bool
 	lastModel          string
 	lastParams         map[string]standaloneAttempt
 	lastErrors         map[string]*core.ApiError
 	dismissedSvcErrors map[string]string
 	switchConfirm      bool
-	switchModel      string
-	switchPrefill    bool
-	switchAction     func()
-	benchmarkConfirm bool
-	benchmarkAction  func()
+	switchModel        string
+	switchPrefill      bool
+	switchAction       func()
+	benchmarkConfirm   bool
+	benchmarkAction    func()
 }
 
 func (st *standaloneServeState) isPreparing(model string) bool {
@@ -342,7 +342,6 @@ func (s *viewState) requestStandaloneStart(model core.ModelAsset, prefillLast bo
 	if reason := s.standaloneStartBlockReason(); reason != "" || s.serveProbing || s.standalone.isPreparing(model.Name) {
 		return
 	}
-	// If the same model is already active, do not reopen drawer or stop it.
 	if rowState, _, _, _, _ := s.standaloneRowState(model); rowState == "preparing" || rowState == "starting" || rowState == "running" || rowState == "stopping" {
 		return
 	}

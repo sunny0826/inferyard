@@ -36,7 +36,7 @@
 
 ```text
 【多端探索】<NODE> · <主题>
-目标：<例如：找到 64G 能跑的 GLM-5.3 量化版并试跑 zh-smoke>
+目标：<例如：找到目标 macOS 节点能跑的 GLM-5.3 量化版并试跑 zh-smoke>
 约束：不覆盖全局安装；不自动重启模型服务；不越过 HostLock；结束后停掉自己起的服务。新装受管引擎必须走 `inferyard engine prepare` / `prepare-venv` / `prepare-polystrata` 落盘到工作区 `engines/`，禁止手搓 `uv venv`、手动解压或把外部二进制清单放进 `engines/`。
 产出：结论 + 可直接写进 matrix 计划的 engines/models 条目（绝对路径、family）。
 本轮结果不进正式榜单。
@@ -44,10 +44,10 @@
 
 ## 平台前置步骤
 
-正式轨道只允许一项 matrix 之外的操作：64G 跑 M-B 组时需要调高 GPU 可用内存（matrix 不能 sudo）。
+正式轨道只允许一项 matrix 之外的操作：macOS 64GB 节点跑 M-B 组时需要调高 GPU 可用内存（matrix 不能 sudo）。
 
 | 节点 | 第 2 步之前 | 第 3 步回报之前 |
 | --- | --- | --- |
-| `64G`（仅含 M-B 组的计划） | `sudo sysctl iogpu.wired_limit_mb=57344` | `sudo sysctl iogpu.wired_limit_mb=0` |
+| `<mac-node>`（仅含 M-B 组的计划） | `sudo sysctl iogpu.wired_limit_mb=57344` | `sudo sysctl iogpu.wired_limit_mb=0` |
 
 升级 CLI、停进程、按正式命令安装引擎（`engine prepare` / `prepare-venv` / `prepare-polystrata`）、下载模型、`assets scan` 属于准备工作，用探索模板单独派发，并在正式派发前完成。

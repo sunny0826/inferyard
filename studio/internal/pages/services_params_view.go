@@ -222,7 +222,6 @@ func (s *viewState) renderServiceParamsCascade(c *ui.Context, engineOpts []compo
 			return
 		}
 
-		// Step 1: Engine first
 		if len(engineOpts) == 0 {
 			st.engine = ""
 			if !s.remoteView() && s.checks.Checking > 0 {
@@ -257,7 +256,6 @@ func (s *viewState) renderServiceParamsCascade(c *ui.Context, engineOpts []compo
 			formatHint = tr(c, serviceParamsFormatKeyForFamily(family))
 		}
 
-		// Step 2: Model filtered by selected Engine
 		if st.mode == serviceParamsModePreset {
 			keyValueRowWithIcon(c, tr(c, "services.params.model_label"), st.model, false, func() {
 				renderBrandModelIcon(c, s.modelIconHint(st.model), 15)
@@ -317,7 +315,6 @@ func (s *viewState) renderServiceParamsPresetBar(c *ui.Context, req core.Standal
 		presetOpts = append(presetOpts, components.NativeSelectOption[string]{Value: name, Label: name})
 	}
 	if choice := strings.TrimSpace(st.presetChoice); choice != "" && !hasSelectOption(presetOpts, choice) {
-		// Preserve an unsynced or externally deleted named preset instead of silently rebinding to Default.
 		presetOpts = append(presetOpts, components.NativeSelectOption[string]{Value: choice, Label: choice})
 		st.presetChoice = choice
 	} else if !hasSelectOption(presetOpts, st.presetChoice) {

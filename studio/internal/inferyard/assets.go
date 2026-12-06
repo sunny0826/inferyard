@@ -22,8 +22,7 @@ type ScannedModel struct {
 	ContextLength *int64  `json:"context_length"`
 	Available     bool    `json:"available"`
 	Reason        *string `json:"reason"`
-	// Deletable is reported by nodes for models inside their current or previous download directories.
-	Deletable *bool `json:"deletable,omitempty"`
+	Deletable     *bool   `json:"deletable,omitempty"`
 }
 
 type ScannedEngine struct {

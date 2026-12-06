@@ -77,7 +77,6 @@ def _error(request_id, code: int, message: str) -> dict:
 def serve(stdin=None, stdout=None) -> int:
     stdin = stdin or sys.stdin.buffer
     stdout = stdout or sys.stdout
-    # Keep the protocol stream clean: anything printed by tool code goes to stderr.
     previous, sys.stdout = sys.stdout, sys.stderr
     try:
         for raw in stdin:
@@ -99,7 +98,7 @@ def _serve_line(raw, stdout) -> None:
         return
     try:
         message = json.loads(line)
-        if isinstance(message, list) and message:  # JSON-RPC batch (MCP 2025-03-26)
+        if isinstance(message, list) and message:
             response = [
                 reply
                 for item in message

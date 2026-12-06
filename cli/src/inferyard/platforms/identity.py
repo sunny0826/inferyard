@@ -230,8 +230,6 @@ def _linux_listener_inodes(pid: int, address: str, port: int, proc_root: Path) -
     net_dir = proc_root / str(pid) / "net"
     if ":" in address:
         return _linux_table_inodes(net_dir / "tcp6", True, (address, "::"), port)
-    # Check IPv4 first; if any IPv4 listener exists on this port, an IPv6 [::] socket cannot
-    # accept IPv4 traffic for it and must not satisfy an IPv4 endpoint check.
     v4 = _linux_table_inodes(net_dir / "tcp", False, (address, "0.0.0.0"), port)
     if v4:
         return v4

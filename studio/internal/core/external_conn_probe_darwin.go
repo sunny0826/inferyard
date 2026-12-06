@@ -45,10 +45,6 @@ type darwinProcFDInfo struct {
 	FDType uint32
 }
 
-// probeServerPortIdleNative checks in microseconds via libproc whether the known server
-// process(es) hold a LISTEN socket on port with zero ESTABLISHED client connections.
-// If any ESTABLISHED socket exists or no LISTEN socket is observed on excludePIDs,
-// it returns ok=false so the caller falls back to the full lsof client formatter.
 func probeServerPortIdleNative(port int, excludePIDs []int) (ExternalConnProbe, bool) {
 	if port <= 0 || port > 65535 || len(excludePIDs) == 0 {
 		return ExternalConnProbe{}, false

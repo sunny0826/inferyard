@@ -253,7 +253,6 @@ func sweepNodeEqual(a, b string) bool {
 	return na == nb
 }
 
-// sweepPresetExists checks live persisted presets when service is attached so external writes are never overwritten silently.
 func (s *viewState) sweepPresetExists(nodeID, model, engine, name string) bool {
 	target := strings.TrimSpace(name)
 	if target == "" {
@@ -272,7 +271,6 @@ func (s *viewState) sweepPresetExists(nodeID, model, engine, name string) bool {
 	return false
 }
 
-// saveSweepItemAsPreset persists a completed sweep item as a named preset without overwriting the default preset.
 func (s *viewState) saveSweepItemAsPreset(rec core.SweepRecord, it core.SweepItem, name string, overwriteConfirmed bool) (saved bool, needConfirm bool, errMsg string) {
 	if it.Status != core.SweepItemDone {
 		return false, false, l10n.TR("sweep.preset.err_not_done")
@@ -341,7 +339,6 @@ func (s *viewState) saveSweepItemAsPreset(rec core.SweepRecord, it core.SweepIte
 	return true, false, ""
 }
 
-// cancelSweep invokes CancelSweep independently of s.work so it works even while StartSweep/ContinueSweep holds s.busy.
 func (s *viewState) cancelSweep(id string) {
 	if id == "" {
 		return

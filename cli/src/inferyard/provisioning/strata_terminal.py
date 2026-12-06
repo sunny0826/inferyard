@@ -130,7 +130,6 @@ def prepare_strata(
         if release_version is None:
             release_version = STRATA_PINNED_RELEASE
     elif remote is not None and expected_sha256 is None:
-        # A custom remote archive is unpacked and its launcher is executed for the feed check.
         raise PreparationError("invalid_input")
     source_name = remote.filename if remote is not None else local_archive.name
     if terminal_version is None:
@@ -232,7 +231,6 @@ def prepare_strata(
             sign_runner=sign_runner,
         )
 
-    # Only a reused Terminal may inherit the release its receipt recorded; a different archive is a new install.
     effective_release = release_version or (str(receipt.get("release_version") or "") if reused and receipt else "")
     terminal_path = terminal_dir(out_path, terminal_version)
     receipt_path = out_path / RUNTIME_RECEIPT_NAME

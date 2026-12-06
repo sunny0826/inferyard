@@ -29,17 +29,16 @@ _COMPUTE_CAP_RE = re.compile(r"^\d+\.\d+$")
 _NVIDIA_TTL_SECONDS = 5.0
 _NVIDIA_CACHE: tuple[tuple[int, int, str | None], float, dict] | None = None
 
-# Common discrete AMD PCI device IDs mapped to ROCm/HIP gfx architecture families.
 _AMD_PCI_ARCH = {
-    "0x73bf": "gfx1030",  # RX 6800 / 6800 XT / 6900 XT / 6950 XT
-    "0x73df": "gfx1031",  # RX 6700 XT / 6750 XT
-    "0x744c": "gfx1100",  # RX 7900 XT / 7900 XTX / PRO W7900
-    "0x7448": "gfx1100",  # Radeon PRO W7900
-    "0x747e": "gfx1101",  # RX 7700 XT / 7800 XT
-    "0x7480": "gfx1102",  # RX 7600 / 7600 XT
-    "0x7550": "gfx1201",  # RX 9070 / 9070 XT / AI PRO R9700
-    "0x7590": "gfx1200",  # RX 9060 XT
-    "0x1586": "gfx1151",  # Strix Halo (Radeon 8060S / 8050S)
+    "0x73bf": "gfx1030",
+    "0x73df": "gfx1031",
+    "0x744c": "gfx1100",
+    "0x7448": "gfx1100",
+    "0x747e": "gfx1101",
+    "0x7480": "gfx1102",
+    "0x7550": "gfx1201",
+    "0x7590": "gfx1200",
+    "0x1586": "gfx1151",
 }
 
 

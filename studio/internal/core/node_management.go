@@ -91,7 +91,6 @@ func (s *Service) ProbeNode(ctx context.Context, nodeID string) (NodeProbeResult
 	checkedAt := time.Now().UTC()
 	if pingErr != nil && pingErr.Code == "method_not_found" {
 		if _, peerErr := m.peer(nodeID); peerErr == nil {
-			// Legacy pre-node.ping agent answered on the active mTLS control stream.
 			pingErr = nil
 		}
 	}
@@ -236,7 +235,6 @@ func (s *Service) changeNodeModelRoot(ctx context.Context, nodeID, dirPath, acti
 	return roots, failure
 }
 
-// SetNodeWorkspace moves the node download directory; new engines and models go under it.
 func (s *Service) SetNodeWorkspace(ctx context.Context, nodeID, dirPath string) (NodeModelRoots, *ApiError) {
 	if !validOpaqueRemotePath(dirPath) {
 		return NodeModelRoots{}, Err("invalid_request")

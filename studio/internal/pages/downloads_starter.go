@@ -355,8 +355,6 @@ func (s *viewState) setStarterPanelExpanded(expanded bool) {
 	st.starterExpandedOverride = &v
 }
 
-// starterCardVisible reports whether the expanded recommendation panel with
-// primary install CTA is currently visible on the Downloads page.
 func (s *viewState) starterCardVisible() bool {
 	rec := s.starterRecommendation()
 	if !s.hasStarterContent(rec) {

@@ -48,7 +48,6 @@ func TestDrawerTitleHasNoHeaderHeightTopGap(t *testing.T) {
 	if rect.Y >= headerHeight {
 		t.Fatalf("drawer title Y = %.1f, expected less than header height %.1f (card padding %.1f)", rect.Y, headerHeight, cardPad)
 	}
-	// Title sits inside a 28px header row centered vertically with 1px border + cardPad top padding.
 	maxExpectedY := cardPad + 16
 	if rect.Y > maxExpectedY {
 		t.Fatalf("drawer title Y = %.1f, expected <= %.1f", rect.Y, maxExpectedY)
@@ -155,7 +154,6 @@ func TestMainHeaderContainsTitleAndActionButtons(t *testing.T) {
 				}
 			}
 
-			// Scrollable contentView alone must not render a duplicate page-level H1 heading.
 			bodyOnly := testUI(func(c *ui.Context) {
 				c.SetTheme(studioTheme(c))
 				s.contentView(c)

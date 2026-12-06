@@ -162,8 +162,6 @@ class OpenAIGenerationDecoder(GenerationDecoder):
     timings = None
 
     def _check_ids(self, payload):
-        # Runs on every streamed chunk and non-streamed payload; keep llama-server's latest
-        # `timings` so the adapter can record the final one.
         if isinstance(payload.get("timings"), dict):
             self.timings = payload["timings"]
 

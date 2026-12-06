@@ -54,10 +54,6 @@ final class ReleaseUITests: XCTestCase {
         openRealReport()
     }
 
-    /// openAndCloseHardwareStatus opens the hardware popover from the sidebar
-    /// footer icon button, whose accessibility name is the localized hardware
-    /// title plus the live summary, then closes it again so the popover does not
-    /// cover the sidebar navigation the rest of the smoke test clicks.
     private func openAndCloseHardwareStatus() {
         let hardware = app.buttons.matching(
             NSPredicate(format: "title BEGINSWITH %@ OR label BEGINSWITH %@", "本机硬件 · ", "本机硬件 · ")
@@ -94,11 +90,6 @@ final class ReleaseUITests: XCTestCase {
         wait("Missing text: \(value)", timeout: timeout) { element.exists }
     }
 
-    /// expectTab waits for a page tab. AppKit exposes the tab as a `Tab`
-    /// element whose name is its title, so neither the text matcher (label or
-    /// value) nor app.radioButtons finds it. The tab can render a few frames
-    /// after its page data loads, so both roles are polled until one appears
-    /// instead of choosing a query once.
     private func expectTab(_ name: String, timeout: TimeInterval = 10) {
         let predicate = NSPredicate(format: "title == %@ OR label == %@", name, name)
         let tabElement = app.tabs.matching(predicate).firstMatch

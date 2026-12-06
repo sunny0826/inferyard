@@ -75,7 +75,7 @@ type EngineState struct {
 type engineEntry struct {
 	ownerPath   string
 	owner       engineOwner
-	pidSnapshot []int // protected by Service.mu; immutable slice replaced on tree refresh
+	pidSnapshot []int
 	family      string
 	processPort int
 	wasHealthy  bool
@@ -240,10 +240,10 @@ func (s *Service) startFromStartupLocked(startup Startup, origin, ref string) (E
 		family:      startup.Family,
 		processPort: claimedPort,
 		cmd:         cmd,
-		logFile: logFile,
-		stop:    make(chan struct{}),
-		detach:  make(chan struct{}),
-		done:    make(chan struct{}),
+		logFile:     logFile,
+		stop:        make(chan struct{}),
+		detach:      make(chan struct{}),
+		done:        make(chan struct{}),
 		state: EngineState{
 			State:         "starting",
 			Local:         startup.Local,

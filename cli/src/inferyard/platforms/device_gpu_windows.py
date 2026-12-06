@@ -10,7 +10,7 @@ import subprocess
 import sys
 
 _DISPLAY_CLASS_KEY = r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}"
-_WINDOWS_AVX_FEATURE_MIN_BUILD = 19041  # Windows 10 2004 (PF_AVX2 / PF_AVX512F)
+_WINDOWS_AVX_FEATURE_MIN_BUILD = 19041
 
 
 def _no_window_flags() -> int:

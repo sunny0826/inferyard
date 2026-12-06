@@ -9,9 +9,6 @@ import (
 	"inferyard/studio/internal/core"
 )
 
-// settingsViewState groups the settings, appearance (theme/language/tray)
-// persistence workers, workspace cleanup and software update state. It is
-// embedded anonymously in viewState so the whole package keeps using s.<field>.
 type settingsViewState struct {
 	cleanArtifactsConfirm                 bool
 	cleanArtifactsSeq                     atomic.Uint64

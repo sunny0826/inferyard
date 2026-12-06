@@ -54,7 +54,7 @@ func TestWindowsNodePrismUpstreamReleaseLeavesCatalogReleaseIDEmptyWhenUnbundled
 		"models":     []any{},
 		"engines": []map[string]any{
 			{
-				"path":         `C:\Users\AI\.inferyard\node\workspace\engines\llama-cpp-prism-b10743-cpu\engine\llama-server.exe`,
+				"path":         `C:\Users\tester\.inferyard\node\workspace\engines\llama-cpp-prism-b10743-cpu\engine\llama-server.exe`,
 				"family":       "llama-cpp",
 				"version":      "prism-b10743-adfffbe",
 				"distribution": "prism-b10743-adfffbe-cpu",

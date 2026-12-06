@@ -44,9 +44,6 @@ func (r *linuxRealRun) isIsolatedPath(p string) bool {
 	return cleaned == strings.TrimSuffix(prefix, "/") || strings.HasPrefix(cleaned+"/", prefix)
 }
 
-// cancelEngineInstall starts a direct engine download, waits for live progress, cancels it,
-// and confirms the build is unregistered and its target output directory does not exist
-// (hidden .engine-prepare-* staging dirs are verified on the Linux host).
 func (r *linuxRealRun) cancelEngineInstall() {
 	if !r.fullMode() {
 		return
@@ -153,9 +150,6 @@ func (r *linuxRealRun) cancelEngineInstall() {
 	r.assertRemotePathAbsent("cancel_disk_check_dir", path.Join(enginesDir, outName), "engine")
 }
 
-// lifecycle runs PRD §4 steps 6–10 against the paired node when INFERYARD_LINUX_E2E_FULL=1.
-//   - INFERYARD_LINUX_UPGRADE_MISSING: CLI version absent from node index (default 0.0.99)
-//   - INFERYARD_LINUX_UPGRADE_TARGET: CLI version the node upgrades to (required)
 func (r *linuxRealRun) lifecycle() {
 	if !r.fullMode() {
 		return

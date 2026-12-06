@@ -94,7 +94,6 @@ var localEngineErrorKeys = map[string]string{
 	"polystrata_sibling_migration_risk":                   "err.polystrata.sibling_migration_risk",
 }
 
-// humanLocalEngineCode maps local-engine and PolyStrata error codes to user-facing copy.
 func humanLocalEngineCode(code string) (string, bool) {
 	if key, ok := localEngineErrorKeys[code]; ok {
 		return l10n.TR(key), true

@@ -2,7 +2,6 @@ package dots
 
 import "math"
 
-// SampleContext holds per-dot and per-frame sampling state during track baking.
 type SampleContext struct {
 	T       float64
 	Input   float64
@@ -21,7 +20,6 @@ type SampleContext struct {
 	Frames  int
 }
 
-// NewSampleContext initializes a default SampleContext.
 func NewSampleContext() *SampleContext {
 	return &SampleContext{
 		Unit:   1,
@@ -32,7 +30,6 @@ func NewSampleContext() *SampleContext {
 	}
 }
 
-// AtDot populates dot coordinates on ctx from lattice at index.
 func AtDot(ctx *SampleContext, l *Lattice, index int) {
 	ctx.Lattice = l
 	ctx.Index = index
@@ -45,7 +42,6 @@ func AtDot(ctx *SampleContext, l *Lattice, index int) {
 	ctx.Height = l.Height
 }
 
-// Clamp01 clamps value to [0, 1].
 func Clamp01(v float64) float64 {
 	if v < 0 {
 		return 0
@@ -56,7 +52,6 @@ func Clamp01(v float64) float64 {
 	return v
 }
 
-// SmoothStep performs cubic Hermite interpolation between from and to.
 func SmoothStep(from, to, value float64) float64 {
 	denom := to - from
 	if denom == 0 {
@@ -66,7 +61,6 @@ func SmoothStep(from, to, value float64) float64 {
 	return k * k * (3 - 2*k)
 }
 
-// Wrap wraps value into [0, size).
 func Wrap(value, size float64) float64 {
 	if size == 0 {
 		return 0
@@ -78,12 +72,10 @@ func Wrap(value, size float64) float64 {
 	return r
 }
 
-// Mix linearly interpolates from -> to by k.
 func Mix(from, to, k float64) float64 {
 	return from + (to-from)*k
 }
 
-// Hash is Dots Engine's deterministic pseudo-random hash in [0, 1).
 func Hash(n float64) float64 {
 	x := math.Sin(n*127.1+311.7) * 43758.5453
 	return x - math.Floor(x)
@@ -97,7 +89,6 @@ func noiseFade(k float64) float64 {
 	return 0.5 - math.Cos(math.Pi*k)/2
 }
 
-// Noise evaluates 3D smooth value noise, optionally periodic along z.
 func Noise(x, y, z, period float64) float64 {
 	fx := math.Floor(x)
 	fy := math.Floor(y)
@@ -118,7 +109,6 @@ func Noise(x, y, z, period float64) float64 {
 	return Mix(layer(z0), layer(z1), noiseFade(z-fz))
 }
 
-// EaseName identifies one of the 7 built-in easing curves.
 type EaseName string
 
 const (
@@ -131,10 +121,8 @@ const (
 	EaseSpring  EaseName = "spring"
 )
 
-// EaseFunc maps [0, 1] progress to eased progress.
 type EaseFunc func(k float64) float64
 
-// EaseCurve returns the easing function for name, defaulting to EaseInOut.
 func EaseCurve(name EaseName) EaseFunc {
 	switch name {
 	case EaseLinear:
@@ -170,10 +158,8 @@ func easeInOut(k float64) float64 {
 	return 1 - u*u*u/2
 }
 
-// Stop is a [time, value] keyframe stop.
 type Stop [2]float64
 
-// ValueAtStops interpolates keyframe stops with ease at t.
 func ValueAtStops(stops []Stop, ease EaseFunc, t float64) float64 {
 	if len(stops) == 0 {
 		return 0

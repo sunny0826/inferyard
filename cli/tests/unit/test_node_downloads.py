@@ -27,8 +27,6 @@ ENGINE = {
     "build_id": "build-1",
 }
 
-# The worker still runs the real resolver, provisioners and file publication.
-# Only the outbound HTTP transport is replaced, inside the child process.
 HTTP_WORKER = """
 import httpx
 from inferyard.node import download_manager as downloads

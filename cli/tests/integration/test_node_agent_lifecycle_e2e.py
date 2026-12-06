@@ -59,7 +59,6 @@ def test_node_cli_upgrade_refuses_while_job_active_over_mtls(tmp_path: Path, mon
         )
         port = server.sockets[0].getsockname()[1]
         agent = NodeAgent(make_state(tmp_path, paths, port))
-        # Seed a running job record so the agent treats the node as busy.
         agent.jobs.jobs["job-busy-1"] = {"job_id": "job-busy-1", "state": "running"}
         task = asyncio.create_task(agent.run_once(f"127.0.0.1:{port}"))
         reply = await asyncio.wait_for(rpc_reply, 10)
@@ -94,7 +93,6 @@ def test_node_agent_reconnects_after_control_drop_and_flushes_rpc(
             assert await reader.readline() == HANDSHAKE_CONTROL_LINE.encode()
             _hello = decode_ndjson_frame(await reader.readline())
             if connections == 1:
-                # Abruptly drop first control session to simulate network interruption.
                 writer.close()
                 await writer.wait_closed()
                 return

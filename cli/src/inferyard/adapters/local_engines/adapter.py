@@ -46,7 +46,6 @@ class LocalEngineAdapter(LabAdapter):
         self._service_binding = None
         self._config = None
         self.queue_ready = False
-        # Full binding verified for this service; requests only re-check incarnations.
         self._verified = False
         self._seeded_from_preflight = False
 
@@ -317,7 +316,6 @@ class LocalEngineAdapter(LabAdapter):
                 snapshot["observation"] = queue(
                     family, snapshot["served_model"], snapshot["raw_metrics"], observed
                 )
-                # Verify after the idle read: the same incarnation held the listener for it.
                 if snapshot["observation"]["idle"]:
                     await self._confirm_bound(deadline)
             except asyncio.CancelledError:

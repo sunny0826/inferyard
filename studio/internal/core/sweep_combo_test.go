@@ -181,7 +181,6 @@ func TestStartSweepComboPlansRoundOneOnRealRegistry(t *testing.T) {
 	if got.Items[0].Round != sweepComboRound || got.Items[1].Status != SweepItemExcluded || got.Items[1].Reason != SweepExcludeMemoryExceeded {
 		t.Fatalf("round 1 %+v", got.Items[:2])
 	}
-	// The 4096 value equals round 1's own config, so only 2048 is new in round 2.
 	if len(got.Items) != 3 || got.Items[2].Request.ContextSize != 2048 || !slices.Equal(got.Combo.Promoted, []int{0}) {
 		t.Fatalf("round 2 %+v", got.Items)
 	}

@@ -16,7 +16,6 @@ func TestPreviewLibraryRecommendationsAcrossHardwareProfiles(t *testing.T) {
 	p := newPreviewSession(context.Background())
 	tt := previewTester(p, 1280, 2200)
 
-	// 1. Apple M4 Pro 48GB first-use recommendation -> select vLLM option -> one-click bundle download.
 	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.rec_mac48_first_use")))
 	tt.Frame()
 	s := p.state
@@ -41,7 +40,6 @@ func TestPreviewLibraryRecommendationsAcrossHardwareProfiles(t *testing.T) {
 		t.Fatalf("expected starter bundle download to install engine and model in memory: engines=%d models=%d", len(s.registry.Engines), len(s.registry.Models))
 	}
 
-	// 2. Windows RTX 5090 multi-tier recommendation -> switch starter option tile.
 	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.rec_rtx5090_tiers")))
 	tt.Frame()
 	s = p.state
@@ -55,7 +53,6 @@ func TestPreviewLibraryRecommendationsAcrossHardwareProfiles(t *testing.T) {
 		t.Fatalf("expected starterChoice=1 in rec_rtx5090_tiers, got %d", s.ensureDownloadsUI().starterChoice)
 	}
 
-	// 3. Windows RTX 4070 tight VRAM recommendation on Library Recommended tab -> one-click starter download.
 	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.rec_rtx4070_tight")))
 	tt.Frame()
 	s = p.state
@@ -69,7 +66,6 @@ func TestPreviewLibraryRecommendationsAcrossHardwareProfiles(t *testing.T) {
 		t.Fatalf("expected RTX 4070 starter download to install engine and model in memory: engines=%d models=%d", len(s.registry.Engines), len(s.registry.Models))
 	}
 
-	// 4. Existing assets scene -> collapsed default state + switch starter option & Library Models tab via UI controls.
 	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.rec_existing_collapsed")))
 	tt.Frame()
 	s = p.state
@@ -87,7 +83,6 @@ func TestPreviewLibraryRecommendationsAcrossHardwareProfiles(t *testing.T) {
 		t.Fatalf("expected library.tab.models to display existing models: tab=%d texts=%v", s.libraryTab, tt.Texts())
 	}
 
-	// 5. CPU fallback scene (16GB RAM, no GPU) -> fallback reason banner + switch GGUF CPU starter option.
 	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.rec_cpu_fallback")))
 	tt.Frame()
 	s = p.state
@@ -107,7 +102,6 @@ func TestPreviewLibraryRecommendationsAcrossHardwareProfiles(t *testing.T) {
 		t.Fatalf("expected starterChoice=1 in rec_cpu_fallback, got %d", s.ensureDownloadsUI().starterChoice)
 	}
 
-	// 6. Disk space blocked scene -> blocked state + redetect refreshes to unblocked Mac48 snapshot.
 	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.rec_blocked_disk")))
 	tt.Frame()
 	s = p.state
@@ -129,7 +123,6 @@ func TestPreviewDownloadsPolystrataAndLibraryEdgeStates(t *testing.T) {
 	p := newPreviewSession(context.Background())
 	tt := previewTester(p, 1280, 2200)
 
-	// 1. Active & failed downloads -> cancel active engine download & recreate failed model download.
 	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.downloads_active_failed")))
 	tt.Frame()
 	s := p.state
@@ -151,7 +144,6 @@ func TestPreviewDownloadsPolystrataAndLibraryEdgeStates(t *testing.T) {
 		t.Fatalf("expected recreated model download to install a 3rd model in memory, got %d", len(s.registry.Models))
 	}
 
-	// 2. PolyStrata guided setup & preflight/network errors -> copy fix command, finish active setup, retry failed task -> go benchmark.
 	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.downloads_polystrata_setup")))
 	tt.Frame()
 	s = p.state
@@ -161,7 +153,6 @@ func TestPreviewDownloadsPolystrataAndLibraryEdgeStates(t *testing.T) {
 	click(t, tt, l10n.TRf("downloads.error.copy_fix_cmd_label", "index", "0"))
 	p.advance(3 * time.Second)
 	tt.Frame()
-	// Click real Retry Install button on failed PolyStrata card -> completes and enables "Go Benchmark".
 	click(t, tt, l10n.TR("downloads.polystrata.retry_install"))
 	p.advance(4 * time.Second)
 	tt.Frame()
@@ -175,7 +166,6 @@ func TestPreviewDownloadsPolystrataAndLibraryEdgeStates(t *testing.T) {
 		t.Fatalf("expected go_benchmark to navigate to benchmarks with PolyStrata selected: page=%q engine=%q model=%q", s.selected, s.engine, s.model)
 	}
 
-	// 3. PolyStrata live 61.84 GiB strata_pack download -> byte progress advances on tick, then cancel via UI confirmation.
 	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.downloads_polystrata_model")))
 	tt.Frame()
 	s = p.state
@@ -196,14 +186,12 @@ func TestPreviewDownloadsPolystrataAndLibraryEdgeStates(t *testing.T) {
 		t.Fatalf("expected live PolyStrata download cancelled via UI button, got %+v", s.downloads[0])
 	}
 
-	// 4. Library Edge States -> extra model roots, unavailable external SSD model, ineligible vLLM, one-click engine update.
 	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.library_edge_states")))
 	tt.Frame()
 	s = p.state
 	if !tt.HasText("DeepSeek-R1-Distill-32B-Q4_K_M.gguf") || !tt.HasText("/preview/extra-models") {
 		t.Fatalf("missing external model or extra root chip in library_edge_states: %v", tt.Texts())
 	}
-	// Add suggested LM Studio directory and remove /preview/extra-models.
 	click(t, tt, l10n.TRf("models.roots.add_suggested_label", "label", "LM Studio"))
 	tt.Frame()
 	if !slices.Contains(s.registry.ModelRoots, "/preview/.lmstudio/models") {
@@ -215,7 +203,6 @@ func TestPreviewDownloadsPolystrataAndLibraryEdgeStates(t *testing.T) {
 		t.Fatalf("expected /preview/extra-models removed: %v", s.registry.ModelRoots)
 	}
 
-	// Switch to Engines tab -> check ineligible vLLM reason & execute one-click update on llama.cpp.
 	click(t, tt, l10n.TR("library.tab.engines"))
 	tt.Frame()
 	if !tt.HasText(l10n.TR("engine.badge.ineligible")) || !tt.HasText(human("local_engine_python_venv_required")) {

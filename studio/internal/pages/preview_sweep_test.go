@@ -38,7 +38,6 @@ func TestPreviewSweepScenesRenderAndStayInMemory(t *testing.T) {
 		tt.Frame()
 	}
 
-	// Config scene primary UI button starts an in-memory running sweep.
 	p.loadScene(previewSceneIndex(t, l10n.T(l10n.LanguageZhHans, "preview.scene.sweep_config")))
 	tt.Frame()
 	click(t, tt, l10n.TR("sweep.action.start"))
@@ -47,7 +46,6 @@ func TestPreviewSweepScenesRenderAndStayInMemory(t *testing.T) {
 		t.Fatalf("clicking Start Best Config did not open live batch, got %q", p.state.openedSweepID())
 	}
 
-	// Running scene header Cancel button transitions batch to cancelled + skipped items in memory.
 	p.loadScene(previewSceneIndex(t, l10n.T(l10n.LanguageZhHans, "preview.scene.sweep_running")))
 	tt.Frame()
 	runID := p.state.openedSweepID()
@@ -57,7 +55,6 @@ func TestPreviewSweepScenesRenderAndStayInMemory(t *testing.T) {
 		t.Fatalf("clicking Cancel Sweep did not cancel batch: ok=%v state=%q", ok, rec.State)
 	}
 
-	// Partial-failed scene header Continue button transitions interrupted batch to running in memory.
 	p.loadScene(previewSceneIndex(t, l10n.T(l10n.LanguageZhHans, "preview.scene.sweep_partial_failed")))
 	tt.Frame()
 	partID := p.state.openedSweepID()
@@ -67,7 +64,6 @@ func TestPreviewSweepScenesRenderAndStayInMemory(t *testing.T) {
 		t.Fatalf("clicking Continue Sweep did not resume batch: ok=%v state=%q", ok, rec.State)
 	}
 
-	// Completed scene: click each done row -> View Report -> Back, and save preset via UI controls.
 	p.loadScene(previewSceneIndex(t, l10n.T(l10n.LanguageZhHans, "preview.scene.sweep_completed")))
 	tt.Frame()
 	s := p.state

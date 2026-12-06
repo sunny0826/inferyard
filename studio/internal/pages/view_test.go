@@ -23,10 +23,6 @@ func TestMain(m *testing.M) {
 
 func ptr[T any](v T) *T { return &v }
 
-// testUI constructs a headless tester with ReduceMotion and instant motion so
-// functional UI tests settle in one frame without software-rasterizing entrance
-// fades, recede blur, or continuous dot-matrix loops. Motion/animation tests
-// call ui.NewTester directly.
 func testUI(view func(*ui.Context), width, height int) *ui.Tester {
 	return ui.NewTesterWith(func(c *ui.Context) {
 		prev := motionInstant
@@ -38,8 +34,6 @@ func testUI(view func(*ui.Context), width, height int) *ui.Tester {
 	})
 }
 
-// settleMotion lets entrances finish on the Tester's still clock before a
-// test clicks or measures inside a surface that just opened.
 func settleMotion(tt *ui.Tester) { tt.Advance(time.Second) }
 
 func click(t *testing.T, tt *ui.Tester, label string) {

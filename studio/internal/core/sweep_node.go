@@ -11,12 +11,10 @@ import (
 
 type sweepCallerKey struct{}
 
-// withSweepCaller marks node calls made by the active sweep so the node guard lets them through.
 func withSweepCaller(ctx context.Context, sweepID string) context.Context {
 	return context.WithValue(ctx, sweepCallerKey{}, sweepID)
 }
 
-// nodeSweepGuard rejects node starts, stops and runs while another caller's sweep holds that node.
 func (s *Service) nodeSweepGuard(ctx context.Context, nodeID string) *ApiError {
 	caller, _ := ctx.Value(sweepCallerKey{}).(string)
 	s.mu.Lock()
@@ -29,8 +27,6 @@ func (s *Service) nodeSweepGuard(ctx context.Context, nodeID string) *ApiError {
 
 func isLocalNode(nodeID string) bool { return nodeID == "" || nodeID == LocalNodeID }
 
-// sweepEngineRunnable mirrors the CLI candidate rule: llama.cpp and PolyStrata run on macOS arm64, Linux x64
-// and Windows x64; every other engine family is benchmarked only on macOS arm64.
 func sweepEngineRunnable(family, platform string) bool {
 	switch cmp.Or(family, "llama-cpp") {
 	case "llama-cpp", "polystrata":
@@ -39,7 +35,6 @@ func sweepEngineRunnable(family, platform string) bool {
 	return platform == "" || platform == "darwin/arm64"
 }
 
-// excludeUnrunnable marks pending items whose engine the CLI cannot benchmark on the node's platform.
 func excludeUnrunnable(items []SweepPlanItem, platform string, familyOf func(SweepPlanItem) string) {
 	for i := range items {
 		if items[i].Status == SweepItemPending && !sweepEngineRunnable(familyOf(items[i]), platform) {
@@ -48,7 +43,6 @@ func excludeUnrunnable(items []SweepPlanItem, platform string, familyOf func(Swe
 	}
 }
 
-// remoteSweepBusy lists services and reports whether runs would share a remote node with a sweep.
 func remoteSweepBusy(snap NodeSnapshot) ([]string, bool) {
 	var busy []string
 	for _, svc := range snap.Services {
@@ -61,7 +55,6 @@ func remoteSweepBusy(snap NodeSnapshot) ([]string, bool) {
 	return slices.Compact(busy), runs
 }
 
-// sweepNodeBusy returns the services a sweep on nodeID would share the node with.
 func (s *Service) sweepNodeBusy(nodeID string) ([]string, *ApiError) {
 	if isLocalNode(nodeID) {
 		s.mu.Lock()
@@ -87,7 +80,6 @@ func (s *Service) onlineNode(nodeID string) (NodeSnapshot, *ApiError) {
 	return snap, nil
 }
 
-// sweepPlanSource is what planning needs from a node: its assets and a memory check for one request.
 type sweepPlanSource struct {
 	platform string
 	engines  []EngineAsset
@@ -141,10 +133,6 @@ func (s *Service) sweepPlanSourceFor(nodeID string) (sweepPlanSource, *ApiError)
 	return src, nil
 }
 
-// nodeSweepBudget estimates one request against a remote node running the sweep alone: memory held by the
-// services the batch will stop first is added back for unified and host pools. Nodes report a service's RSS
-// plus VRAM as one number, so on a discrete GPU pool nothing is added back rather than overstating free VRAM.
-// CPU engines budget host RAM; llama.cpp GPU engines with unset layers fit VRAM and spill the rest to RAM.
 func nodeSweepBudget(device []byte, services []EngineState, src sweepPlanSource, r StandaloneStartRequest) ServiceMemoryBudget {
 	m, okModel := src.model(r.Model)
 	e, _ := src.engine(r.Engine)
@@ -251,7 +239,6 @@ func (s *Service) captureSweepHardwareRecentOn(ctx context.Context, nodeID strin
 	return s.captureSweepHardwareOn(ctx, nodeID, engineNames, time.Now())
 }
 
-// captureSweepHardwareOn freezes a fresh hardware snapshot of the target node taken at or after `after`.
 func (s *Service) captureSweepHardwareOn(ctx context.Context, nodeID string, engineNames []string, after time.Time) (SweepHardware, *ApiError) {
 	if isLocalNode(nodeID) {
 		return s.captureSweepHardware(ctx, engineNames, after)
@@ -301,8 +288,6 @@ func (s *Service) captureSweepHardwareOn(ctx context.Context, nodeID string, eng
 	return out, nil
 }
 
-// pinsGPULayers reports whether the effective (last) -ngl in extra args is a fixed value such as "all",
-// which disables llama.cpp's VRAM fit.
 func pinsGPULayers(args []string) bool {
 	spans := collectRunParamSpans(args, []runParamSpec{gpuLayerSpec})[gpuLayerSpec.key]
 	for i := len(spans) - 1; i >= 0; i-- {

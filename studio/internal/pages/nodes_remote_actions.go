@@ -399,7 +399,6 @@ func remoteStarterRequest(opt starterOption, source, platform string) core.NodeD
 	if opt.ModelFormat != "gguf" || opt.Engine != "polystrata" || opt.Size == "" {
 		return req
 	}
-	// These GGUF presets use the same repository and filename on both providers.
 	var repo, filename string
 	switch opt.Family {
 	case "qwen36":

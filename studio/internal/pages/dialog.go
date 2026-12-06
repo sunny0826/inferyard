@@ -6,18 +6,11 @@ import (
 	"github.com/oneo-me/onevra/source/shells/sidebar"
 )
 
-// studioDialogDepth counts the dialog builders running, so a nested layer
-// knows it is nested: MyGo paints an exiting copy under its overlay
-// siblings, so only outermost layers animate out.
 var studioDialogDepth int
 
-// studioDialog is a centred modal layer (preset 2c): the panel springs in
-// from slightly lower and smaller while the content behind recedes.
 func studioDialog(c *ui.Context, open *bool, options components.DialogOptions, build func(panel ui.Element)) ui.Element {
 	var panel ui.Element
 	if !*open {
-		// Keep the overlay root alive so the next opening animates in and a
-		// layer that just closed has a parent for its exit.
 		ui.Overlay(c, func() {})
 		return panel
 	}
@@ -51,8 +44,6 @@ func studioDialog(c *ui.Context, open *bool, options components.DialogOptions, b
 		scrimTr.Exit, panelTr.Exit = nil, nil
 	}
 	ui.Overlay(c, func() {
-		// The dim and the panel layer are separate so the panel can scale
-		// without revealing the dim's edges.
 		ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).
 			Background(ui.RGBA(0, 0, 0, .18)).Transition(scrimTr)
 		back := ui.Column(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).
@@ -70,7 +61,6 @@ func studioDialog(c *ui.Context, open *bool, options components.DialogOptions, b
 				Background(t.Color.Elevated).Border(1, t.Color.BorderDefault).
 				TextColor(t.Color.FgPrimary)
 			panel = applyShadow(panel, t.Elevation.LG)
-			// Register a hit target so blank panel space never dismisses the backdrop.
 			panel.Clicked()
 			panel.Children(func() {
 				if build != nil {

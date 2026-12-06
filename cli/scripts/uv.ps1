@@ -1,4 +1,3 @@
-# Forward uv arguments without requiring PATH changes or environment activation.
 . (Join-Path $PSScriptRoot 'windows-env.ps1')
 if (-not (Test-Path -LiteralPath $benchUv)) {
     throw 'Run scripts/bootstrap-windows.ps1 first.'

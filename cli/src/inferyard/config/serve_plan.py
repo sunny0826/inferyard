@@ -282,7 +282,6 @@ def _prepare_community(request, model: Path, out: Path, port: int) -> dict:
             raise PreparationError("invalid_input")
         system = platform.system()
         backend = default_llama_cpp_backend(executable, system)
-        # Discrete GPUs use "auto" so llama.cpp --fit spills layers to host RAM; Metal stays pinned.
         ngl = "0" if backend == "cpu" else "99" if system == "Darwin" else "auto"
     served = metadata.get("general.name") or model.stem
     argv = [

@@ -134,7 +134,7 @@ func engineHeaderActionButton(c *ui.Context, opts engineHeaderActionOptions) ui.
 				border = bg
 				b.Shadow(0, 1, 3, 0, ui.RGBA(0, 0, 0, .14))
 			}
-		default: // "start"
+		default:
 			if b.IsDisabled() {
 				bg, border, fg = t.Color.Sunken, t.Color.BorderSubtle, t.Color.FgDisabled
 				iconFg = fg

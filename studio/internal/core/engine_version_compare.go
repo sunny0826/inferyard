@@ -62,16 +62,10 @@ func parseSemverVersion(raw string) (parsedSemver, bool) {
 	return parsedSemver{major: major, minor: minor, patch: patch, pre: m[4], post: post}, true
 }
 
-// CompareEngineVersions compares two engine version strings.
-// Returns (-1, true) if installed < latest, (0, true) if equal, (1, true) if installed > latest,
-// and (0, false) if either version cannot be parsed or the two versions use incompatible schemes.
 func CompareEngineVersions(installed, latest string) (int, bool) {
 	return compareEngineVersions(installed, latest)
 }
 
-// compareEngineVersions compares two engine version strings.
-// Returns (-1, true) if installed < latest, (0, true) if equal, (1, true) if installed > latest,
-// and (0, false) if either version cannot be parsed or the two versions use incompatible schemes.
 func compareEngineVersions(installed, latest string) (int, bool) {
 	if a, okA := parseSemverVersion(installed); okA {
 		b, okB := parseSemverVersion(latest)
@@ -163,7 +157,6 @@ func comparePrerelease(a, b string) (int, bool) {
 			}
 			return 1, true
 		}
-		// Different non-numeric prerelease labels (e.g. "alpha" vs "poly") are not safely ordered.
 		return 0, false
 	}
 	if len(partsA) != len(partsB) {
@@ -199,8 +192,6 @@ func normalizeCatalogFamilyID(candidates ...string) string {
 	return ""
 }
 
-// catalogReleasesForUpdate narrows catalog releases to the target platform and
-// distribution so multi-track families such as llama-cpp do not cross-compare.
 func catalogReleasesForUpdate(family EngineFamilyCatalog, dist, platform string) []EngineRelease {
 	releases := family.ReleasesForPlatform(platform, false)
 	if len(releases) == 0 {

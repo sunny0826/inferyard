@@ -56,7 +56,6 @@ final class BonsaiRealUITests: XCTestCase {
         let engineHint = enginePrefix.hasSuffix(" · ") ? String(enginePrefix.dropLast(3)) : enginePrefix
         let modelOption = "\(chosenModel) · GGUF"
 
-        // 1. Library: verify staged Bonsai models and PrismML llama-cpp engine eligibility.
         click("模型库")
         expectText("已安装的模型", timeout: 25)
         for modelFile in allModels {
@@ -73,7 +72,6 @@ final class BonsaiRealUITests: XCTestCase {
         }
         keepScreenshot("1-Library-Bonsai-Verified")
 
-        // 2. Services: launch standalone Bonsai service, probe /v1/chat/completions HTTP 200, stop cleanly.
         click("服务")
         expectText("受管服务", timeout: 15)
         click("启动模型", timeout: 20)
@@ -141,7 +139,6 @@ final class BonsaiRealUITests: XCTestCase {
                 && !self.anyTextContains("服务停止中")
         }
 
-        // 3. Benchmarks: run real zh-svg-pelican benchmark and inspect generated studio.json report.
         click("测评")
         let newBenchBtn = buttonMatching("新建测评")
         let engineMenu = app.popUpButtons["引擎"].firstMatch

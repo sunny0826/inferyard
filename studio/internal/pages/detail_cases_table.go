@@ -142,14 +142,8 @@ func (s *viewState) detailCasesTable(c *ui.Context, p *core.RunProgress, taskRun
 	}
 }
 
-// detailCasesTableMaxHeight caps the live-progress case table so long runs
-// scroll inside the card instead of pushing the resource charts off screen.
 const detailCasesTableMaxHeight float32 = 300
 
-// detailCasesTableHeight sizes the live-progress case table to its rows: the
-// header plus one row per case, keeping a single row when no case has arrived
-// yet, and never growing past detailCasesTableMaxHeight. Row and header
-// heights follow components.Table and components.TableRow.
 func detailCasesTableHeight(theme *ui.Theme, rows int) float32 {
 	rowHeight := theme.Space(8)
 	headerHeight := theme.Space(8) + 1

@@ -12,8 +12,6 @@ import (
 	"time"
 )
 
-// TestSweepRealHardwareSmoke runs a real 2x2 llama.cpp Config Sweep grid on a <=2B GGUF model
-// when explicitly enabled via INFERYARD_SWEEP_SMOKE=1.
 func TestSweepRealHardwareSmoke(t *testing.T) {
 	if os.Getenv("INFERYARD_SWEEP_SMOKE") != "1" {
 		t.Skip("set INFERYARD_SWEEP_SMOKE=1 to run real-hardware Config Sweep smoke test")
@@ -116,7 +114,6 @@ func TestSweepRealHardwareSmoke(t *testing.T) {
 	engineName := reg.Engines[0].Name
 	t.Logf("smoke target: engine=%q model=%q cli=%q", engineName, modelName, cliBin)
 
-	// 2x2 grid: Flash Attention [on, off] x KV Cache Type [f16, q8_0] -> 3 runnable + 1 invalid_combo excluded.
 	req := SweepStartRequest{
 		Base: StandaloneStartRequest{
 			Model:       modelName,
@@ -214,7 +211,6 @@ func TestSweepRealHardwareSmoke(t *testing.T) {
 		t.Fatalf("managed services leaked after sweep: %+v", svc.ManagedServices())
 	}
 
-	// Save the best completed row as a named preset and read it back field-by-field.
 	win := final.Items[bestIdx].Request
 	presetName := "best-" + final.ID[:8]
 	preset := ServicePreset{

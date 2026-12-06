@@ -7,10 +7,8 @@ import (
 	"strings"
 )
 
-// SweepDefaultComboContext is the shared round-1 context, clamped to each model's limit.
 const SweepDefaultComboContext = 8192
 
-// SweepComboRequest is the round-1 engine × model funnel plus the per-family round-2 grid.
 type SweepComboRequest struct {
 	Engines     []string          `json:"engines"`
 	Models      []string          `json:"models"`
@@ -19,7 +17,6 @@ type SweepComboRequest struct {
 	Round2Axes  []SweepFamilyAxes `json:"round2_axes,omitempty"`
 }
 
-// SweepComboPlan previews round 1; Round2Max is the worst-case round-2 size over any top-K promotion.
 type SweepComboPlan struct {
 	Items     []SweepPlanItem `json:"items"`
 	Round2Max int             `json:"round2_max"`
@@ -36,7 +33,6 @@ func uniqueNames(names []string) bool {
 	return len(names) > 0
 }
 
-// NormalizeSweepComboRequest validates inputs and fills defaults for context and K.
 func NormalizeSweepComboRequest(req SweepComboRequest) (SweepComboRequest, *ApiError) {
 	req = clone(req)
 	if !uniqueNames(req.Engines) || !uniqueNames(req.Models) || req.ContextSize < 0 || req.PromoteK < 0 || req.PromoteK > SweepMaxItems {
@@ -78,7 +74,6 @@ func sweepGridSize(axes []SweepAxis) int {
 	return n
 }
 
-// BuildSweepCombos expands engines × models at default parameters; engines and models follow req order.
 func BuildSweepCombos(req SweepComboRequest, engines []EngineAsset, models []ModelAsset) SweepComboPlan {
 	items := make([]SweepPlanItem, 0, len(engines)*len(models))
 	for _, eng := range engines {
@@ -98,7 +93,6 @@ func BuildSweepCombos(req SweepComboRequest, engines []EngineAsset, models []Mod
 	return SweepComboPlan{Items: items}
 }
 
-// FinishSweepComboPlan bounds round 2 by the K largest grids among combos that can still run.
 func FinishSweepComboPlan(req SweepComboRequest, plan *SweepComboPlan) *ApiError {
 	var sizes []int
 	for _, it := range plan.Items {
@@ -120,12 +114,10 @@ func FinishSweepComboPlan(req SweepComboRequest, plan *SweepComboPlan) *ApiError
 	return nil
 }
 
-// PlanSweepCombos plans round 1 on this machine.
 func (s *Service) PlanSweepCombos(req SweepComboRequest) (SweepComboPlan, *ApiError) {
 	return s.PlanSweepCombosOn(LocalNodeID, req)
 }
 
-// PlanSweepCombosOn previews round 1 on a node, excluding incompatible and over-budget combos.
 func (s *Service) PlanSweepCombosOn(nodeID string, req SweepComboRequest) (SweepComboPlan, *ApiError) {
 	req, apiErr := NormalizeSweepComboRequest(req)
 	if apiErr != nil {
@@ -171,7 +163,6 @@ func nextSweepIndex(items []SweepItem) int {
 	return next
 }
 
-// promoteSweep freezes the round-1 top K and appends each one's round-2 grid; it reports whether items were added.
 func (s *Service) promoteSweep(t sweepTarget, rec *SweepRecord) bool {
 	if !rec.IsCombo() || rec.Combo.PromotedAt != "" {
 		return false
@@ -215,7 +206,6 @@ func sweepItemsFromComboPlan(plan SweepComboPlan) []SweepItem {
 	return items
 }
 
-// sweepPrep plans a batch's first items; it is called again after hardware capture and after services stop.
 type sweepPrep struct {
 	engines []string
 	plan    func() (family string, items []SweepItem, apiErr *ApiError)

@@ -241,8 +241,6 @@ func (s *viewState) handleExtConnProbeResult(serviceID, modelName, engineName, e
 		s.openBenchmarksFlow()
 		return
 	}
-	// Pass empty engine so checkMemoryBudget does NOT exclude the currently running service
-	// when estimating whether remaining memory can fit a second dedicated benchmark instance.
 	budget := s.checkMemoryBudget(modelName, "", ctxSize, gpuLayers)
 	s.extCheckDialog = extConnCheckDialogState{
 		open:         true,

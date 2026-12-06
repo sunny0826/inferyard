@@ -30,7 +30,6 @@ func computeParetoPoints(entries []shareCardEntry) []paretoPoint {
 		}
 		pts = append(pts, paretoPoint{entry: e, speed: *sp, score: *e.ScorePct})
 	}
-	// Mark upper-right Pareto frontier: no other point is strictly better in both or equal-and-better.
 	for i := range pts {
 		dominated := false
 		for j := range pts {
@@ -90,7 +89,6 @@ func drawParetoScatterChart(c *ui.Context, pal shareCardPalette, entries []share
 			return r.Y + padT + float32(max(0, min(1, (yMax-v)/(yMax-yMin))))*plotH
 		}
 
-		// Horizontal & vertical reference lines.
 		const ySteps = 5
 		for i := 0; i <= ySteps; i++ {
 			v := yMin + (yMax-yMin)*float64(i)/float64(ySteps)
@@ -111,14 +109,12 @@ func drawParetoScatterChart(c *ui.Context, pal shareCardPalette, entries []share
 			p.RichText(x-lw/2, r.Y+padT+plotH+10, 0, lbl)
 		}
 
-		// Axis titles.
 		yAxisCap := ui.Span{Text: l10n.T(loc, "share_card.axis.score"), Size: 11.5, Weight: 600, Color: pal.muted}
 		p.RichText(r.X+padL+4, r.Y+4, 0, yAxisCap)
 		xAxisCap := ui.Span{Text: l10n.T(loc, "share_card.axis.speed"), Size: 11.5, Weight: 600, Color: pal.muted}
 		xw, _ := p.MeasureText(0, xAxisCap)
 		p.RichText(r.X+padL+(plotW-xw)/2, r.Y+r.H-16, 0, xAxisCap)
 
-		// Pareto frontier line + subtle vertical gradient fill under it.
 		var frontier []paretoPoint
 		for _, pt := range pts {
 			if pt.pareto {
@@ -156,7 +152,6 @@ func drawParetoScatterChart(c *ui.Context, pal shareCardPalette, entries []share
 			p.RichText(fx-tw/2, max(r.Y+padT+4, fy), 0, tag)
 		}
 
-		// Draw nodes and greedy non-overlapping labels.
 		var placed []ui.Rect
 		overlaps := func(cand ui.Rect) bool {
 			for _, other := range placed {
@@ -191,7 +186,6 @@ func drawParetoScatterChart(c *ui.Context, pal shareCardPalette, entries []share
 			placed = append(placed, ui.Rect{X: cx - rad - 3, Y: cy - rad - 3, W: rad*2 + 6, H: rad*2 + 6})
 		}
 
-		// Draw labels after nodes so text always sits cleanly above dots.
 		for _, pt := range pts {
 			cx, cy := sx(pt.speed), sy(pt.score)
 			rad := float32(15)
@@ -239,7 +233,6 @@ func drawParetoScatterChart(c *ui.Context, pal shareCardPalette, entries []share
 			chosen.Y = max(r.Y+padT, min(r.Y+padT+plotH-chosen.H, chosen.Y))
 			placed = append(placed, ui.Rect{X: chosen.X - 3, Y: chosen.Y - 2, W: chosen.W + 6, H: chosen.H + 4})
 
-			// Clean subtle canvas halo behind label so dashed lines never obscure letters.
 			p.Fill(ui.Rect{X: chosen.X - 3, Y: chosen.Y - 2, W: chosen.W + 6, H: chosen.H + 4}, pal.bg.Alpha(0.86), 4)
 			p.RichText(chosen.X, chosen.Y, 180, nameSpan)
 			p.RichText(chosen.X, chosen.Y+nh+1, 180, subSpan)

@@ -13,8 +13,8 @@ func TestBenchmarksListRemoteSweepFoldingAndWindowsTitles(t *testing.T) {
 	s := sweepLauncherState()
 	nodeID := "node-win-4060"
 	bundle := core.SweepBundle
-	winRunPath := `C:\Users\AI\.inferyard\node\jobs\aa4a86d93fe1497f963224805af820d4\results\20261201-215627-zh-core`
-	winStandalonePath := `C:\Users\AI\.inferyard\node\jobs\1111222233334444\results\20261201-214000-zh-core`
+	winRunPath := `C:\Users\tester\.inferyard\node\jobs\aa4a86d93fe1497f963224805af820d4\results\20261201-215627-zh-core`
+	winStandalonePath := `C:\Users\tester\.inferyard\node\jobs\1111222233334444\results\20261201-214000-zh-core`
 	started := "2026-12-01T13:56:27Z"
 	finished := "2026-12-01T13:57:10Z"
 	total := int64(120)
@@ -63,7 +63,7 @@ func TestBenchmarksListRemoteSweepFoldingAndWindowsTitles(t *testing.T) {
 	s.nodes.snapshots = []core.NodeSnapshot{
 		{Record: core.NodeRecord{NodeID: core.LocalNodeID, DisplayName: "Local"}},
 		{
-			Record: core.NodeRecord{NodeID: nodeID, DisplayName: "San3an-win", Platform: "windows/amd64"},
+			Record: core.NodeRecord{NodeID: nodeID, DisplayName: "win-node", Platform: "windows/amd64"},
 			Online: true,
 			Jobs: []core.RemoteNodeJob{
 				{
@@ -136,7 +136,6 @@ func TestBenchmarksListRemoteSweepFoldingAndWindowsTitles(t *testing.T) {
 	tt := testUI(func(c *ui.Context) { s.benchmarksListView(c) }, 1200, 900)
 	tt.Frame()
 
-	// Active sweep child trial is folded into the sweep card with model/engine, live case count, and running state.
 	if !tt.HasText("Qwen3-8B-Q4_K_M.gguf") || !tt.HasText("llama-cuda") {
 		t.Fatal("active sweep card missing nested trial model or engine name")
 	}
@@ -147,20 +146,17 @@ func TestBenchmarksListRemoteSweepFoldingAndWindowsTitles(t *testing.T) {
 		t.Fatal("sweep child tasks should not render as separate sibling rows with Sweep badges on the tasks overview")
 	}
 
-	// Empty Queued section is omitted when nothing is queued.
 	if tt.HasText(l10n.TR("benchmarks.group.queued_empty")) {
 		t.Fatal("empty queued section should be hidden when no tasks are queued")
 	}
 
-	// Completed sweep child trials and raw Windows paths never leak into Recently Completed.
-	if tt.HasText(`C:\Users\AI`) {
+	if tt.HasText(`C:\Users\tester`) {
 		t.Fatal("raw Windows file path leaked into benchmarks list")
 	}
 	if tt.HasText("Qwen3-4B-Q4_K_M.gguf") {
 		t.Fatal("completed sweep child trial should not flood Recently Completed")
 	}
 
-	// Standalone remote completed task shows clean model · bundle title without duplicating its synced report.
 	if !tt.HasText("Gemma3-4B-Q4_K_M.gguf · zh-core") {
 		t.Fatal("standalone remote completed task missing readable model · bundle title")
 	}
@@ -168,7 +164,6 @@ func TestBenchmarksListRemoteSweepFoldingAndWindowsTitles(t *testing.T) {
 		t.Fatal("synced report already represented by standalone remote task or sweep should not be duplicated in Recently Completed")
 	}
 
-	// Clicking the nested active trial opens the live task detail; clicking the sweep header opens the sweep batch.
 	trialLabel := l10n.TRf("sweep.list.current_trial", "item", "Qwen3-8B-Q4_K_M.gguf · llama-cuda")
 	trialInfo, ok := tt.AccessByRole(ui.RoleButton, trialLabel)
 	if !ok {
@@ -191,7 +186,7 @@ func TestBenchmarksListRemoteSweepFoldingAndWindowsTitles(t *testing.T) {
 }
 
 func TestBenchmarkTaskTitleNeverShowsRawWindowsPath(t *testing.T) {
-	winPath := `C:\Users\AI\.inferyard\node\jobs\aa4a86d9\results\20261201-215627-zh-core`
+	winPath := `C:\Users\tester\.inferyard\node\jobs\aa4a86d9\results\20261201-215627-zh-core`
 	bundle := core.SweepBundle
 	var gotWithModel, gotWithEngine, gotPathOnly string
 	tt := testUI(func(c *ui.Context) {

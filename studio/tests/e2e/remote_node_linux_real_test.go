@@ -36,14 +36,6 @@ func requireLinuxE2E(t *testing.T) {
 	}
 }
 
-// TestRemoteNodeLinuxReal pairs a real Linux node with a headless Hub and records each lifecycle stage.
-//
-// Environment:
-//   - INFERYARD_LINUX_HUB_PORT: Hub TCP/UDP port (default 48870, keeps a running Studio on 48860 untouched)
-//   - INFERYARD_LINUX_EVIDENCE_DIR: writes ready.json (join parameters) and evidence.json
-//   - INFERYARD_LINUX_JOIN_TIMEOUT: wait for the node to join and come online (default 20m)
-//   - INFERYARD_LINUX_ENGINE_TIMEOUT: per-engine install timeout (default 30m)
-//   - INFERYARD_E2E_ROOT: persist Hub CA and node records so later runs reuse the paired node
 func TestRemoteNodeLinuxReal(t *testing.T) {
 	requireLinuxE2E(t)
 	if strings.TrimSpace(os.Getenv("INFERYARD_LINUX_E2E_FULL")) == "1" && strings.TrimSpace(os.Getenv("INFERYARD_LINUX_UPGRADE_TARGET")) == "" {

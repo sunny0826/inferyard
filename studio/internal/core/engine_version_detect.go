@@ -25,8 +25,6 @@ type binaryVersionCacheEntry struct {
 	version string
 }
 
-// extractInstalledVersion resolves the installed engine version without spawning subprocesses
-// unless allowProbe is true and static/metadata sources do not yield a version.
 func (s *Service) extractInstalledVersion(ctx context.Context, entry registryEntry, familyID string, allowProbe bool) string {
 	if familyID == "" {
 		familyID = normalizeCatalogFamilyID(entry.engine.Family, entry.family, entry.engine.Name, entry.path)

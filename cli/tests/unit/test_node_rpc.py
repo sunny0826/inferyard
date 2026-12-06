@@ -293,7 +293,6 @@ def test_managed_venv_delete_allows_venv_manifest_but_protects_top_level_evidenc
     inst = vllm_dir / "installation.json"
     inst.write_text(json.dumps({"family": "vllm", "executable": str(vllm_dir / "venv" / "bin" / "python3")}))
 
-    # Protected evidence must stay blocked at top level, venv root, and for non-manifest markers inside site-packages.
     for blocked_file in (
         vllm_dir / "manifest.json",
         vllm_dir / "venv" / "manifest.json",

@@ -29,7 +29,6 @@ func TestMotionCurvesMatchPresets(t *testing.T) {
 	}
 }
 
-// motionScene shows a box that comes in with an entrance while open.
 func motionScene(open *bool) func(c *ui.Context) {
 	return func(c *ui.Context) {
 		ui.Column(c).Fill().AlignItems(ui.Center).Justify(ui.Center).Children(func() {

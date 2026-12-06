@@ -7,8 +7,6 @@ import (
 	"strings"
 )
 
-// NormalizeComputeBackend canonicalizes raw backend/variant strings into one of:
-// "cuda", "metal", "hip", "vulkan", "sycl", "gpu", "cpu", or "".
 func NormalizeComputeBackend(raw string) string {
 	s := strings.ToLower(strings.TrimSpace(raw))
 	if s == "" {
@@ -20,8 +18,6 @@ func NormalizeComputeBackend(raw string) string {
 	case "rocm":
 		return "hip"
 	}
-	// Prefer specific GPU accelerator tokens over CPU when a build supports both
-	// (e.g. "Metal / CPU" or "CPU / CUDA").
 	switch {
 	case strings.Contains(s, "cuda"):
 		return "cuda"
@@ -42,7 +38,6 @@ func NormalizeComputeBackend(raw string) string {
 	}
 }
 
-// ComputeBackendClass returns "gpu", "cpu", or "" for a backend value.
 func ComputeBackendClass(backend string) string {
 	switch NormalizeComputeBackend(backend) {
 	case "cpu":
@@ -54,8 +49,6 @@ func ComputeBackendClass(backend string) string {
 	}
 }
 
-// ComputeBackendList extracts all distinct normalized backends from a single or
-// multi-backend variant string (e.g. "NVIDIA CUDA / AMD HIP" -> ["cuda", "hip"]).
 func ComputeBackendList(raw string) []string {
 	s := strings.TrimSpace(raw)
 	if s == "" {
@@ -82,8 +75,6 @@ func ComputeBackendList(raw string) []string {
 	return out
 }
 
-// ComputeBackendLabel formats a canonical compute badge label:
-// "CPU", "GPU · CUDA", "GPU · Metal", "GPU · HIP", "GPU · Vulkan", "GPU · SYCL", "GPU", or "".
 func ComputeBackendLabel(backend string) string {
 	switch NormalizeComputeBackend(backend) {
 	case "cpu":
@@ -105,7 +96,6 @@ func ComputeBackendLabel(backend string) string {
 	}
 }
 
-// BackendFromEligibility extracts the primary compute backend from an engine eligibility check.
 func BackendFromEligibility(el EngineEligibility) string {
 	if b := NormalizeComputeBackend(el.Mode); b != "" {
 		return b
@@ -118,7 +108,6 @@ func BackendFromEligibility(el EngineEligibility) string {
 	return ""
 }
 
-// DetectEngineBackend infers an engine's compute backend from metadata, path, local libraries, and family/platform.
 func DetectEngineBackend(family, enginePath, name, distribution, variant, platform string, checkLocalFS bool) string {
 	for _, candidate := range []string{variant, distribution, name, enginePath} {
 		if b := NormalizeComputeBackend(candidate); b != "" {
@@ -158,8 +147,6 @@ func DetectEngineBackend(family, enginePath, name, distribution, variant, platfo
 	return ""
 }
 
-// DetectServiceBackend determines the effective compute backend for a running or recent service.
-// When llama.cpp is explicitly configured with gpu_layers == 0, it runs on CPU even on a GPU-capable build.
 func DetectServiceBackend(state EngineState, asset *EngineAsset, el *EngineEligibility) string {
 	if state.GPULayers != nil && *state.GPULayers == 0 && (state.Family == "llama-cpp" || state.Family == "") {
 		return "cpu"
@@ -177,7 +164,6 @@ func DetectServiceBackend(state EngineState, asset *EngineAsset, el *EngineEligi
 	return DetectEngineBackend(state.Family, state.Executable, state.EngineName, "", "", "", false)
 }
 
-// BackendFromConfigTOML reads [engine].backend from a config.toml / candidate.toml file if present.
 func BackendFromConfigTOML(path string) string {
 	if strings.TrimSpace(path) == "" {
 		return ""

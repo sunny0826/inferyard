@@ -16,7 +16,6 @@ func TestPreviewUpdateLifecycleAndCLIOutdatedRecovery(t *testing.T) {
 	p := newPreviewSession(context.Background())
 	tt := previewTester(p, 1240, 2200)
 
-	// 1. Update Available -> start download -> cancel -> one-click download + verify + apply.
 	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.update_available")))
 	tt.Frame()
 	settleMotion(tt)
@@ -40,7 +39,6 @@ func TestPreviewUpdateLifecycleAndCLIOutdatedRecovery(t *testing.T) {
 		t.Fatalf("expected cancel_download to return to UpdateAvailable, got %q", s.updateState.State)
 	}
 
-	// Start one-click update again and advance through download + verify + apply.
 	click(t, tt, l10n.TR("update.action.update_now"))
 	p.advance(5 * time.Second)
 	tt.Frame()
@@ -48,7 +46,6 @@ func TestPreviewUpdateLifecycleAndCLIOutdatedRecovery(t *testing.T) {
 		t.Fatalf("expected one-click update to complete to v%s, got open=%v state=%+v", previewUpdateVersion, s.updateDialogOpen, s.updateState)
 	}
 
-	// 2. Update Downloading scene -> background tick reaches ReadyToApply -> click Update & Restart in dialog.
 	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.update_downloading")))
 	tt.Frame()
 	s = p.state
@@ -67,7 +64,6 @@ func TestPreviewUpdateLifecycleAndCLIOutdatedRecovery(t *testing.T) {
 		t.Fatalf("expected dialog Update & Restart to complete update: open=%v state=%+v", s.updateDialogOpen, s.updateState)
 	}
 
-	// 3. Update Ready floating prompt -> dismiss ("Later"), then reload and apply ("Update & Restart").
 	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.update_ready")))
 	tt.Frame()
 	settleMotion(tt)
@@ -93,7 +89,6 @@ func TestPreviewUpdateLifecycleAndCLIOutdatedRecovery(t *testing.T) {
 		t.Fatalf("expected floating prompt apply to reach UpdateUpToDate, got %+v", s.updateState)
 	}
 
-	// 4. Update Error scene -> fallback package button visible -> Retry recovers to UpToDate.
 	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.update_error")))
 	tt.Frame()
 	settleMotion(tt)
@@ -108,7 +103,6 @@ func TestPreviewUpdateLifecycleAndCLIOutdatedRecovery(t *testing.T) {
 		t.Fatalf("expected retry from update_error to reach UpdateUpToDate, got %+v", s.updateState)
 	}
 
-	// 5. CLI Outdated scene -> simulate failed upgrade then successful CLI recovery.
 	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.cli_outdated")))
 	tt.Frame()
 	s = p.state
@@ -154,7 +148,6 @@ func TestPreviewNotificationsCenterAndDesignSystem(t *testing.T) {
 		t.Fatal("4th center-only notification should not be visible on screen before opening bell")
 	}
 
-	// Open notification bell popover -> verify all 4 items (including center-only history) appear, then handle "View & Retry".
 	click(t, tt, l10n.TRf("notif.bell_unread", "count", 4))
 	tt.Frame()
 	settleMotion(tt)
@@ -167,7 +160,6 @@ func TestPreviewNotificationsCenterAndDesignSystem(t *testing.T) {
 		t.Fatalf("expected view_and_retry to close bell and open library engines: bell=%v unread=%d page=%q tab=%d", nc.bellOpen, nc.unreadCount(), s.selected, s.libraryTab)
 	}
 
-	// Tap front notification card to expand stack -> clear_all dismisses the 2 remaining screen cards, keeping 1 center-only item unread.
 	click(t, tt, l10n.TR("notif.report_created.title"))
 	tt.Frame()
 	click(t, tt, l10n.TR("notif.clear_all"))
@@ -176,7 +168,6 @@ func TestPreviewNotificationsCenterAndDesignSystem(t *testing.T) {
 		t.Fatalf("expected clear_all to dismiss remaining screen cards and keep 1 center-only item unread: screen=%d unread=%d", len(nc.screenItems()), nc.unreadCount())
 	}
 
-	// Re-open bell and mark remaining history read -> unreadCount reaches 0.
 	click(t, tt, l10n.TRf("notif.bell_unread", "count", 1))
 	tt.Frame()
 	settleMotion(tt)
@@ -188,7 +179,6 @@ func TestPreviewNotificationsCenterAndDesignSystem(t *testing.T) {
 	nc.bellOpen = false
 	tt.Frame()
 
-	// Load Design System scene -> switch palette accent chip and jump back to Services.
 	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.design_system")))
 	tt.Frame()
 	if p.state.selected != "design_system" || !tt.HasText(l10n.TR("preview.ds.section.buttons")) {

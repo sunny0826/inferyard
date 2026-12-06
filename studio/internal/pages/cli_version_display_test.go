@@ -62,7 +62,6 @@ func TestSettingsDisplaysCLIVersionInGeneralAndAbout(t *testing.T) {
 		t.Fatalf("expected About tab to show Studio v0.0.35 and CLI v0.0.36, texts=%v", tt.Texts())
 	}
 
-	// Non-executable CLI exists on disk and must not be mislabeled as not installed.
 	s.ready.CLI = core.InferyardProbe{Status: "not_executable"}
 	s.settingsTab = settingsTabGeneral
 	tt.Frame()
@@ -83,7 +82,7 @@ func TestLocalNodeCLIVersionAndRecoverySnapshotSync(t *testing.T) {
 			Record: core.NodeRecord{
 				NodeID:      core.LocalNodeID,
 				DisplayName: "Local Mac",
-				CLIVersion:  "0.0.35", // stale/mismatched record should not override probed version
+				CLIVersion:  "0.0.35",
 				Transport:   core.NodeTransportLocal,
 			},
 			Online: true,
@@ -126,7 +125,6 @@ func TestLocalNodeCLIVersionAndRecoverySnapshotSync(t *testing.T) {
 		t.Fatalf("nodeCLIVersion(local) after recovery = %q, want 0.0.35", got)
 	}
 
-	// Missing local CLI should report empty rather than falling back to Studio version.
 	s.ready.CLI = core.InferyardProbe{Status: "not_found"}
 	if got := s.nodeCLIVersion(local); got != "" {
 		t.Fatalf("nodeCLIVersion(local not_found) = %q, want empty", got)
@@ -158,7 +156,6 @@ func TestApplyRefreshBatchDropsCrossGenerationStaleDevice(t *testing.T) {
 	if currentGen <= staleGen {
 		t.Fatalf("expected CLI generation to advance after CLI path change: before=%d after=%d", staleGen, currentGen)
 	}
-	// UI has not consumed sync.reset yet, so appliedCLIGen still equals staleGen.
 	if s.appliedCLIGen != staleGen {
 		t.Fatalf("expected appliedCLIGen=%d before sync.reset, got %d", staleGen, s.appliedCLIGen)
 	}

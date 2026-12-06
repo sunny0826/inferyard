@@ -216,7 +216,6 @@ func (s *Service) createReport(ctx context.Context, req CreateReportRequest) (Re
 	return r, nil
 }
 
-// lockReports waits for the report lock but gives up when ctx ends.
 func (s *Service) lockReports(ctx context.Context) *ApiError {
 	for !s.reportMu.TryLock() {
 		select {

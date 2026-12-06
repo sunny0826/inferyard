@@ -45,7 +45,7 @@ uv tool upgrade inferyard
 | `inferyard agent run\|install-autostart\|uninstall-autostart` | Run the resident stdlib-`ssl` mTLS 1.3 remote node agent (control RPCs, cooperative `cancel.json` benchmark jobs, no-auto-restart service supervisor, on-demand loopback tunnels) or manage user-level autostart; the agent upgrades its own uv tool install on Studio request and re-execs in place |
 | `inferyard plan` | Preview (`--dry-run`) or freeze an experiment plan, including `--preset context-speed` for `zh-context-speed` |
 | `inferyard matrix run` | Run an unattended engine × model × context × flag-variant matrix on this machine from a `matrix_plan` JSON (`--plan`, `--out`): per-trial host preflight, optional smoke gate, service start/stop, verified `studio.json`, and `matrix-summary.json`; rerun with the same `--out` to resume |
-| `inferyard mcp` | Serve matrix tools (`schema`, `matrix_validate`, `matrix_start`, `matrix_status`) to a local agent over MCP stdio; `matrix_start` runs in the background and survives the client — see [docs/matrix-run.md](docs/matrix-run.md) |
+| `inferyard mcp` | Serve matrix tools (`schema`, `matrix_validate`, `matrix_start`, `matrix_status`) to a local agent over MCP stdio; `matrix_start` runs in the background and survives the client |
 | `inferyard worker --stdio` | Run a persistent pre-warmed CLI worker over stdio (used by Studio `WorkerPool`) or an auto-expiring local Unix-socket daemon (`--daemon-sock`) |
 | `inferyard probe` / `run` / `resume` | Probe a bound service, run a serial or planned benchmark, or resume unexecuted cases |
 | `inferyard verify` / `report` / `speed-results` | Verify sealed runs offline, build a combined `studio.json` report, or read verified long-context speed batch results |
@@ -54,8 +54,8 @@ uv tool upgrade inferyard
 
 ## Start from the terminal
 
-1. Follow the [installation guide (Chinese)](docs/installation.md) to install `inferyard`, initialize the operations directory, and run the device preflight.
-2. [Create a benchmark config for your platform (Chinese)](docs/installation.md#3-创建测评配置). Start the declared model service in another terminal, then bind its actual PID and local endpoint.
+1. Install `inferyard`, initialize a workspace (`inferyard init --out DIR`), and run the device preflight (`inferyard device-check --json`).
+2. Create a benchmark config for your platform, start the declared model service in another terminal, and bind its actual PID and local endpoint.
 3. Run `zh-core` and `zh-svg-pelican` separately, verify each raw run, and generate one combined report. If the `zh-core` run is already complete, add only the missing `zh-svg-pelican` run.
 4. Open `studio.json` in Studio. For handoff, copy the sealed runs along with the report (or produce a redacted evidence bundle with `inferyard public package`).
 
@@ -64,8 +64,7 @@ The desktop workflow starts on the [Studio Services page](../studio/README.md#pa
 ## Read more
 
 [InferYard Studio](../README.md) · [Studio guide](../studio/README.md) ·
-[Installation (Chinese)](docs/installation.md) ·
-[Task sets](bundles/README.md) ·
+[Task sets](../benchmarks/README.md) ·
 [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
 
 Run CLI development commands from `cli/` in this monorepo; root `mise` tasks

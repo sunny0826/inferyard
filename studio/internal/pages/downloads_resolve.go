@@ -126,7 +126,6 @@ func (s *viewState) acquirePolystrataEngine(rel core.EngineRelease, build core.E
 	s.acquirePolystrataSetup(polystrataEngineRequestForBuild(rel, build))
 }
 
-// acquireManagedSetupEngine routes a managed_setup catalog build to its family-specific installer.
 func (s *viewState) acquireManagedSetupEngine(family core.EngineFamilyCatalog, rel core.EngineRelease, build core.EnginePlatformBuild) {
 	if family.ID == inferyard.StrataFamily {
 		s.acquireStrataEngine(rel, build)

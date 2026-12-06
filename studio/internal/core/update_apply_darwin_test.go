@@ -37,7 +37,6 @@ func TestApplyDarwinUpdateSwapAndRollbackBeforeShutdown(t *testing.T) {
 	}
 	appDir, exePath := setupFakeDarwinApp(t, installParent, "InferYard Studio.app", "old-version")
 
-	// Mock DMG runner creates mounted app on hdiutil attach and copies it on ditto.
 	var cmds []string
 	var shutdownCalls, quitCalls int
 	runner := func(_ context.Context, name string, args ...string) ([]byte, error) {
@@ -56,7 +55,6 @@ func TestApplyDarwinUpdateSwapAndRollbackBeforeShutdown(t *testing.T) {
 		return nil, nil
 	}
 
-	// Case 1: Unsupported atomic swap (ENOTSUP) returns update_apply_failed, preserves original .app untouched, cleans staging .new-*, and does NOT call Shutdown/RequestQuit.
 	planFail := platformApplyPlan{
 		ArtifactPath: filepath.Join(stagingDir, "update.dmg"),
 		StagingDir:   stagingDir,
@@ -86,7 +84,6 @@ func TestApplyDarwinUpdateSwapAndRollbackBeforeShutdown(t *testing.T) {
 		t.Fatalf("failed swap left unexpected entries in installParent: err=%v entries=%v", err, entries)
 	}
 
-	// Case 2: Successful atomic swap detaches DMG, replaces .app, cleans staging and old bundle, then calls Shutdown & RequestQuit.
 	cmds = nil
 	if err := os.MkdirAll(stagingDir, 0o700); err != nil {
 		t.Fatal(err)

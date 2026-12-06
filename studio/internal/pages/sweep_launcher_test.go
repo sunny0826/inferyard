@@ -12,7 +12,6 @@ import (
 	"inferyard/studio/internal/inferyard"
 )
 
-// sweepLauncherState opens the launcher in parameter-grid mode; combo tests switch the mode themselves.
 func sweepLauncherState() *viewState {
 	s := sweepLauncherBaseState()
 	s.sweepState().mode = sweepModeParams
@@ -112,7 +111,6 @@ func TestSweepLauncherFixesPresetSwitchTierContextAndManualBase(t *testing.T) {
 	)
 	l := s.sweepState()
 	l.presetChoice = "daily"
-	// Switch to model B without "daily": must fall back to B's default preset (32768), not recommended.
 	s.model = "other.gguf"
 	base := s.sweepBaseRequest()
 	if l.presetChoice != "" || base.ContextSize != 32768 {
@@ -121,12 +119,10 @@ func TestSweepLauncherFixesPresetSwitchTierContextAndManualBase(t *testing.T) {
 	if _, fixed, ok := sweepFixedSlotInfo("llama-cpp", base); !ok || fixed != "-np 4" {
 		t.Fatalf("expected fixed -np 4, got %q ok=%v", fixed, ok)
 	}
-	// Memory tier on 131072-ctx preset must match drawer (32768, not 131072).
 	l.presetChoice, l.tier = "huge", serviceParamsTierMemory
 	if got := s.sweepBaseRequest().ContextSize; got != 32768 {
 		t.Fatalf("memory tier ctx = %d, want 32768", got)
 	}
-	// Manual base args apply to every planned item.
 	l.presetChoice, l.tier = "", ""
 	l.baseContext, l.baseExtraArgs = "6144", "--batch-size 128"
 	l.values[core.RunParamFlashAttn] = map[string]bool{"on": true}
@@ -140,7 +136,6 @@ func TestSweepLauncherFixesPresetSwitchTierContextAndManualBase(t *testing.T) {
 }
 
 func TestSweepLauncherOptionsValidationCacheAndETA(t *testing.T) {
-	// Axis options cover small context models, partial GPU layers, and all vLLM KV dtypes.
 	smallOpts := sweepAxisOptions(core.SweepAxisContextSize, core.ModelAsset{ContextLength: ptrInt64(2048)}, true)
 	if len(smallOpts) != 2 || smallOpts[0].value != "1024" || smallOpts[1].value != "2048" {
 		t.Fatalf("small context options: %+v", smallOpts)
@@ -164,13 +159,11 @@ func TestSweepLauncherOptionsValidationCacheAndETA(t *testing.T) {
 		}
 	}
 
-	// Memory formatting never shows equal values when estimated > available.
 	est, avail := formatSweepMemoryPair(8.04, 8.01)
 	if est != "8.04" || avail != "8.01" {
 		t.Fatalf("formatSweepMemoryPair(8.04, 8.01) = %q, %q", est, avail)
 	}
 
-	// Speed floor validation rejects <=0, NaN, Inf.
 	for _, bad := range []string{"-1", "0", "NaN", "Inf", "-Inf", "abc"} {
 		if _, ok := parseSweepSpeedFloor(bad); ok {
 			t.Fatalf("speed floor %q accepted", bad)
@@ -180,7 +173,6 @@ func TestSweepLauncherOptionsValidationCacheAndETA(t *testing.T) {
 		t.Fatalf("valid speed floor rejected: %v %v", v, ok)
 	}
 
-	// Cache key is deterministic for pointer fields (Threads) and invalidates on hardware snapshot change.
 	s := sweepLauncherState()
 	threads := 8
 	s.recentServices[0].Threads = &threads
@@ -198,7 +190,6 @@ func TestSweepLauncherOptionsValidationCacheAndETA(t *testing.T) {
 		t.Fatal("cache key ignored hardware snapshot update")
 	}
 
-	// Engine in checking state blocks start with checking message, not preflight.
 	s.refreshSweepPlan()
 	s.checks.Engines["llama.cpp"] = core.EngineEligibility{State: core.EngineCheckChecking}
 	if reason := s.sweepStartBlockReason(); reason == "" {
@@ -208,11 +199,9 @@ func TestSweepLauncherOptionsValidationCacheAndETA(t *testing.T) {
 	if reason := s.sweepStartBlockReason(); reason != "" {
 		t.Fatalf("eligible engine blocked: %q", reason)
 	}
-	// Workflow view renders cleanly with sweep tab active (hiding non-zh-core bundles).
 	wf := testUI(func(c *ui.Context) { s.workflowView(c) }, 1280, 1200)
 	wf.Frame()
 
-	// History ETA estimation matches real scanner status ("complete"), ModelPath and EngineFamily.
 	t0 := time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC).Format(time.RFC3339Nano)
 	t1 := time.Date(2026, 11, 30, 10, 2, 0, 0, time.UTC).Format(time.RFC3339Nano)
 	mDisplay, mPath, eAdapter, eFamily, bName := "tiny", "/models/tiny.gguf", "local_openai_v1", "llama-cpp", core.SweepBundle
@@ -225,7 +214,6 @@ func TestSweepLauncherOptionsValidationCacheAndETA(t *testing.T) {
 		t.Fatalf("eta = %v ok=%v, want 6m", eta, ok)
 	}
 
-	// A remote node keeps Best Config available; it is blocked only while the node is offline.
 	s.nodes.snapshots = []core.NodeSnapshot{{Record: core.NodeRecord{NodeID: "node-remote-1"}, Online: true}}
 	s.nodes.activeID = "node-remote-1"
 	s.speed.sweep = true

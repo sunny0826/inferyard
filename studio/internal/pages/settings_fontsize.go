@@ -12,12 +12,8 @@ import (
 )
 
 const (
-	// mainFontSizeFactor preserves the main-branch base font size (t.FontSize * 0.96,
-	// i.e. 12.48px on macOS where MyGo's defaultFontSize is 13px).
 	mainFontSizeFactor = float32(0.96)
-	// fontSizeStepScale spaces the 5 presets evenly so Default matches main (12.48px
-	// on macOS) and Larger (+2 steps) lands at 14.0px.
-	fontSizeStepScale = (14.0/(13.0*mainFontSizeFactor) - 1.0) / 2.0
+	fontSizeStepScale  = (14.0/(13.0*mainFontSizeFactor) - 1.0) / 2.0
 )
 
 type studioFontSizeSpec struct {

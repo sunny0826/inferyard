@@ -104,7 +104,6 @@ func TestUpdateEngineCleansReplacedManagedBinaryDirAndPreservesActiveOrExternal(
 		return svc
 	}
 
-	// Case 1: Idle workspace-managed binary directory is cleaned up after successful update download.
 	ws1 := t.TempDir()
 	oldDir := filepath.Join(ws1, "engines", "llama-cpp-prism-b10743")
 	oldBin := filepath.Join(oldDir, binName)
@@ -149,7 +148,6 @@ func TestUpdateEngineCleansReplacedManagedBinaryDirAndPreservesActiveOrExternal(
 		t.Fatalf("expected new binary receipt with prism-b12232-f702476, got ok=%v receipt=%+v", ok, receipt)
 	}
 
-	// Case 2: Running workspace-managed binary directory is preserved (never deleted while active).
 	ws2 := t.TempDir()
 	activeOldDir := filepath.Join(ws2, "engines", "llama-cpp-prism-b10743")
 	activeOldBin := filepath.Join(activeOldDir, binName)
@@ -185,7 +183,6 @@ func TestUpdateEngineCleansReplacedManagedBinaryDirAndPreservesActiveOrExternal(
 	delete(svc2.services, "svc-active")
 	svc2.mu.Unlock()
 
-	// Case 3: External (non-workspace) engine directory is preserved.
 	ws3 := t.TempDir()
 	extRoot := t.TempDir()
 	extOldDir := filepath.Join(extRoot, "llama-prism-ext")

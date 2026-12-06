@@ -58,9 +58,9 @@ def test_confirms_dirty_marker_for_new_process_once_old_is_gone(tmp_path, monkey
 @pytest.mark.parametrize(
     ("dirty", "endpoint", "live"),
     [
-        (False, NEW, (NEW,)),  # clean lock
-        (True, NEW, (OLD, NEW)),  # crashed service still alive
-        (True, OLD, (OLD,)),  # same process as the dirty run
+        (False, NEW, (NEW,)),
+        (True, NEW, (OLD, NEW)),
+        (True, OLD, (OLD,)),
     ],
 )
 def test_leaves_dirty_marker_alone_otherwise(tmp_path, monkeypatch, dirty, endpoint, live):

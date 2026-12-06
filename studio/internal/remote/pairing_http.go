@@ -79,11 +79,9 @@ func isFilteredCandidateIPv4(ip4 net.IP) bool {
 		ip4.IsLinkLocalUnicast() || ip4.IsLinkLocalMulticast() || ip4.Equal(net.IPv4bcast) {
 		return true
 	}
-	// RFC 2544 benchmarking subnet (198.18.0.0/15), widely used by TUN proxies (e.g. 198.18.0.1 Fake-IP).
 	if ip4[0] == 198 && (ip4[1]&0xfe) == 18 {
 		return true
 	}
-	// RFC 5737 documentation subnets (192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24).
 	if (ip4[0] == 192 && ip4[1] == 0 && ip4[2] == 2) ||
 		(ip4[0] == 198 && ip4[1] == 51 && ip4[2] == 100) ||
 		(ip4[0] == 203 && ip4[1] == 0 && ip4[2] == 113) {

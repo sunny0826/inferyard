@@ -31,7 +31,6 @@ func TestStandaloneReuseAndLaunchSummaryProperties(t *testing.T) {
 		family := families[int(familyIdx)%len(families)]
 		mode := modes[int(modeIdx)%len(modes)]
 
-		// Managed (non-local_installation) engines only apply to llama-cpp.
 		if family != "llama-cpp" {
 			localInst = true
 		}
@@ -115,9 +114,6 @@ func TestStandaloneReuseAndLaunchSummaryProperties(t *testing.T) {
 			}}
 		}
 
-		// Reference CLI/Studio context policy:
-		// thinking ON + pelican -> 32768; thinking OFF + pelican -> 8192; otherwise floor.
-		// Non-strata_pack models clamp upward targets to model.ContextLength when known.
 		wantReasoningSVG := mode == core.ReasoningModeOn && hasPelican
 		expectedForFloor := func(floor int64) int64 {
 			var target int64
@@ -176,8 +172,6 @@ func TestStandaloneReuseAndLaunchSummaryProperties(t *testing.T) {
 			return false
 		}
 
-		// Launch summary line embeds the resolved context for InferYard-controlled engines,
-		// and omits fabricated context for external LM Studio.
 		line := launchSummaryLine(s)
 		stripped := strings.ReplaceAll(line, ",", "")
 		wantToken := strconv.FormatInt(wantSummaryCtx, 10)

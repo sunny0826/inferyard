@@ -429,9 +429,6 @@ func searchableSelectField(c *ui.Context, name, description, placeholder, emptyF
 	}
 }
 
-// popoverMotion is how a popover opens: from below or above its trigger
-// (motionMenu) or beside it (motionSubmenu), and how wide it is, which
-// tones its bounce down.
 type popoverMotion struct {
 	kind  motionKind
 	width float32
@@ -457,8 +454,6 @@ func studioPopover(c *ui.Context, anchor ui.Element, open *bool, motion popoverM
 	})
 }
 
-// popoverBody builds a popover's content in a column that follows the
-// surface a little later (principle e), sliding from the trigger's side.
 func popoverBody(c *ui.Context, panel ui.Element, fn func()) {
 	t := tokens(c)
 	kind := motionMenu

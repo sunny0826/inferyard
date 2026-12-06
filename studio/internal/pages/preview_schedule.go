@@ -14,8 +14,6 @@ import (
 
 const maxPreviewClockScale = 20.0
 
-// previewClockScale reads INFERYARD_DEBUG_CLOCK_SCALE (ui_debug && !release only),
-// clamping valid values to [1, 20] so native UI tests can accelerate simulated waits.
 func previewClockScale() float64 {
 	raw := strings.TrimSpace(os.Getenv("INFERYARD_DEBUG_CLOCK_SCALE"))
 	if raw == "" {

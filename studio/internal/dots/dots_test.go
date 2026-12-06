@@ -75,7 +75,6 @@ func TestAll34PatternsBakeAndIlluminate(t *testing.T) {
 		if tr.Frames < 2 {
 			t.Fatalf("pattern %s baked too few frames: %d", name, tr.Frames)
 		}
-		// Check that at least one dot lights up across sampled times (at input=0.75 for input-driven patterns).
 		input := 0.0
 		if tr.Steps > 1 {
 			input = 0.75
@@ -93,7 +92,6 @@ func TestAll34PatternsBakeAndIlluminate(t *testing.T) {
 		}
 	}
 
-	// Verify outcome semantics and unknown pattern fallback.
 	if PatternOf(PatternCheck).Outcome != OutcomeSuccess || !PatternOf(PatternCheck).Once {
 		t.Fatalf("check pattern must be once+success")
 	}
@@ -147,7 +145,6 @@ func TestAllMorphsSameAndDifferentLattice(t *testing.T) {
 		if !tr.Once || tr.Frames < 2 || len(tr.Hue) != c7.Count*tr.Frames {
 			t.Fatalf("morph %s produced invalid track: %+v", kind, tr)
 		}
-		// Final frame should converge to check's final frame with hue == 1.
 		for dot := 0; dot < c7.Count; dot++ {
 			got := LevelAt(tr, dot, 1.0, 0)
 			want := LevelAt(chk, dot, 1.0, 0)
@@ -160,7 +157,6 @@ func TestAllMorphsSameAndDifferentLattice(t *testing.T) {
 			}
 		}
 
-		// Cross-lattice morph should never panic.
 		cross := MorphTrack(
 			Showing{Track: spin},
 			orbSq,

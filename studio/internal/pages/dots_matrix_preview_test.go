@@ -25,7 +25,6 @@ func TestDesignSystemDotsEngineShowcaseRendersAndMorphs(t *testing.T) {
 	tt.Frame()
 	tt.Advance(240 * time.Millisecond)
 
-	// Switch to dark theme and verify state morphing Working -> Done -> Failed + progress step.
 	dark = true
 	tt.Frame()
 	if err := tt.Click(l10n.TR("preview.ds.dots.state_done")); err != nil {

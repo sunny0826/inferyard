@@ -125,8 +125,6 @@ func TestStartContextSpeed64KFreshWorkspace(t *testing.T) {
 		t.Fatalf("failed to discover fake speed assets: model=%q engine=%q", modelName, engineName)
 	}
 
-	// Wait for background RefreshDevice / RefreshAssets from UpdateSettings to settle,
-	// and ensure CLI probe is warm so we measure only StartContextSpeed's own CLI calls.
 	for time.Now().Before(deadline) {
 		if !service.Device().Refreshing && !service.Registry().Refreshing {
 			break
@@ -145,7 +143,6 @@ func TestStartContextSpeed64KFreshWorkspace(t *testing.T) {
 		t.Fatalf("StartContextSpeed failed: %+v", apiErr)
 	}
 
-	// Wait until prepareContextSpeed finishes binding + planning and enters queued/running.
 	var reachedRunningOrQueued bool
 	var opsDir string
 	waitDeadline := time.Now().Add(45 * time.Second)

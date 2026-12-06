@@ -6,14 +6,11 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// entrance is where an element starts as it comes in. One progress channel
-// (which may overshoot 1) moves its offset and per-axis scale; a second,
-// shorter channel fades it, so it is fully shown before it settles.
 type entrance struct {
 	kind     motionKind
-	x, y     float32 // start offset in DIPs
-	sx, sy   float32 // start scale per axis; 0 means 1
-	fadeFrom float32 // start opacity
+	x, y     float32
+	sx, sy   float32
+	fadeFrom float32
 	move     ui.Animation
 	fade     ui.Animation
 	delay    time.Duration
@@ -24,9 +21,6 @@ const (
 	motionFadeKey     = "motion.o"
 )
 
-// play runs the entrance on el the first frame it shows, and again when
-// the debug tuner replays its kind. A running entrance is never restarted
-// by a rebuild, so an interrupting close leaves from where it is.
 func (e entrance) play(c *ui.Context, el ui.Element) ui.Element {
 	if !el.Valid() || motionInstant {
 		return el
@@ -69,9 +63,6 @@ func (e entrance) play(c *ui.Context, el ui.Element) ui.Element {
 	return el
 }
 
-// exitTransition makes el leave over the kind's exit time on ease-in,
-// toward m, from wherever its entrance had got to. Layout changes while it
-// is shown do not animate.
 func exitTransition(k motionKind, m ui.Motion) ui.ElementTransition {
 	if motionInstant {
 		return ui.ElementTransition{}
@@ -86,7 +77,6 @@ func exitTransition(k motionKind, m ui.Motion) ui.ElementTransition {
 	}
 }
 
-// openSide is the way an attached element opens from its trigger.
 type openSide struct{ dx, dy float32 }
 
 func anchorFractions(a ui.Anchor) (fx, fy float32) {
@@ -107,8 +97,6 @@ func anchorFractions(a ui.Anchor) (fx, fy float32) {
 	return float32(a%3) / 2, float32(a/3) / 2
 }
 
-// attachedSide reads which way the layout opened el from its target,
-// after any flip.
 func attachedSide(el ui.Element) openSide {
 	at, self := el.AttachedAnchors()
 	ax, ay := anchorFractions(at)
@@ -132,16 +120,11 @@ func attachedSide(el ui.Element) openSide {
 	return s
 }
 
-// bounceForWidth shrinks the overshoot of larger surfaces: full bounce up
-// to 240 DIPs wide, about half of it from 420.
 func bounceForWidth(y1 float64, width float32) float64 {
 	f := float64(min(max((480-width)/240, 0.45), 1))
 	return 1 + (y1-1)*f
 }
 
-// attachedEntrance is the squash-and-offset entrance of a popover, menu or
-// side panel opening from its trigger (presets 2a, 2b). side picks the
-// opening axis; the origin sits on the trigger's side via AttachedOrigin.
 func attachedEntrance(c *ui.Context, el ui.Element, kind motionKind, width float32) ui.Element {
 	tk := kind.tokens()
 	side := attachedSide(el)
@@ -163,8 +146,6 @@ func attachedEntrance(c *ui.Context, el ui.Element, kind motionKind, width float
 	return e.play(c, el)
 }
 
-// contentEntrance is principle e: the content of a surface follows it a
-// little later, sliding in from x DIPs and from opacity 0.72.
 func contentEntrance(c *ui.Context, el ui.Element, kind motionKind, x, y float32) ui.Element {
 	tk := kind.tokens()
 	return entrance{
@@ -174,9 +155,6 @@ func contentEntrance(c *ui.Context, el ui.Element, kind motionKind, x, y float32
 	}.play(c, el)
 }
 
-// recede: the content behind an open dialog, preview or drawer shrinks to
-// 0.95 and blurs. Layers ask for it while open; the shell applies it once
-// every layer of the frame has been built.
 var recedeDemand bool
 
 func requestRecede() { recedeDemand = true }
@@ -205,9 +183,6 @@ func applyRecede(c *ui.Context, root ui.Element) {
 	root.Blur(4 * r)
 }
 
-// tooltipTransition keeps a tooltip gliding between neighbouring triggers
-// (its warm handoff) and makes it leave quickly; tooltipEntrance brings it
-// in the first frame it shows.
 func tooltipTransition(reduced bool) ui.ElementTransition {
 	if motionInstant {
 		return ui.ElementTransition{}
@@ -224,8 +199,6 @@ func tooltipTransition(reduced bool) ui.ElementTransition {
 	}
 }
 
-// tooltipEntrance is preset 2f: from the trigger's side, 4 DIPs toward it
-// and a little smaller, without a bounce.
 func tooltipEntrance(c *ui.Context, tip ui.Element) ui.Element {
 	tk := motionTooltip.tokens()
 	side := attachedSide(tip)
@@ -240,7 +213,6 @@ func tooltipEntrance(c *ui.Context, tip ui.Element) ui.Element {
 	}.play(c, tip)
 }
 
-// scrimTransition fades a modal layer's dim in and out with its surface.
 func scrimTransition(k motionKind) ui.ElementTransition {
 	tk := k.tokens()
 	return ui.ElementTransition{
@@ -249,10 +221,6 @@ func scrimTransition(k motionKind) ui.ElementTransition {
 	}
 }
 
-// previewEntrance is preset 2d: a window opened by a click on content
-// grows from the point clicked, clamped inside the window, on a spring.
-// The point is the pointer's in the frame the window first shows; opened
-// from the keyboard, it grows from its centre.
 func previewEntrance(c *ui.Context, panel ui.Element) ui.Element {
 	if !panel.Valid() {
 		return panel
@@ -273,8 +241,6 @@ func previewEntrance(c *ui.Context, panel ui.Element) ui.Element {
 	s := float32(tk.StartScale)
 	b := panel.LayoutBounds()
 	if b.W <= 0 || b.H <= 0 {
-		// Not laid out yet: hold it unseen for a frame, until the point
-		// clicked can be placed on it.
 		panel.Opacity(0)
 		c.Invalidate()
 		return panel
@@ -286,8 +252,6 @@ func previewEntrance(c *ui.Context, panel ui.Element) ui.Element {
 		move: k.spring(tk.Stiffness, tk.Damping), fade: k.curve(tk.Fade, ui.EaseOut)}.play(c, panel)
 }
 
-// previewControlsEntrance brings a preview window's own buttons in after
-// it, from 0.7 on a softer spring.
 func previewControlsEntrance(c *ui.Context, el ui.Element) ui.Element {
 	k := motionPreview
 	tk := k.tokens()
@@ -295,8 +259,6 @@ func previewControlsEntrance(c *ui.Context, el ui.Element) ui.Element {
 		move: k.spring(640, 38), fade: k.curve(tk.Fade, ui.EaseOut)}.play(c, el)
 }
 
-// sheetEntrance slides a drawer in from the right edge of the window, with
-// no overshoot (preset 2j), and back out to it.
 func sheetEntrance(c *ui.Context, panel ui.Element, width float32) ui.Element {
 	k := motionSheet
 	tk := k.tokens()
@@ -305,9 +267,6 @@ func sheetEntrance(c *ui.Context, panel ui.Element, width float32) ui.Element {
 		move: k.curve(tk.Duration, motionEaseOut), fade: k.curve(tk.Fade, ui.EaseOut)}.play(c, panel)
 }
 
-// edgeEntrance is preset 2i: a toast, notification or banner comes from
-// the window edge it lives on (dir -1 for the top, 1 for the bottom), a
-// little smaller, on a spring.
 func edgeEntrance(c *ui.Context, el ui.Element, dir float32) ui.Element {
 	k := motionToast
 	tk := k.tokens()
@@ -316,8 +275,6 @@ func edgeEntrance(c *ui.Context, el ui.Element, dir float32) ui.Element {
 		move: toastSpring(), fade: k.curve(tk.Fade, ui.EaseOut)}.play(c, el)
 }
 
-// toastSpring is the spring toasts come in on, and that the toasts already
-// shown move on as they make room.
 func toastSpring() ui.Animation {
 	tk := motionToast.tokens()
 	return motionToast.spring(tk.Stiffness, tk.Damping)

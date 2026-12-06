@@ -7,7 +7,6 @@ import (
 	"sync"
 )
 
-// DefaultBenchmarkPort is the default loopback port used for benchmark model services.
 const DefaultBenchmarkPort = 48857
 
 var reservePortFunc = listenLoopbackPort
@@ -97,14 +96,10 @@ func listenPortOnHost(host string, port int) (int, error) {
 	return listenTCPPort(host, port)
 }
 
-// ChooseFreeLoopbackPort returns preferred if it can be bound on 127.0.0.1,
-// or falls back to an available ephemeral loopback port when preferred is occupied.
 func ChooseFreeLoopbackPort(preferred int) (int, error) {
 	return ChooseFreePortExcluding("127.0.0.1", preferred, nil)
 }
 
-// ChooseFreePortExcluding returns preferred if it is not in exclude and can be bound on host,
-// otherwise allocates an ephemeral port on host not in exclude.
 func ChooseFreePortExcluding(host string, preferred int, exclude map[int]bool) (int, error) {
 	if host == "" {
 		host = "127.0.0.1"

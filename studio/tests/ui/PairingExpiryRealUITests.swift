@@ -41,7 +41,6 @@ final class PairingExpiryRealUITests: XCTestCase {
         let expiryTimeout = TimeInterval(env["INFERYARD_PAIRING_EXPIRY_TIMEOUT"] ?? "") ?? 340
         let minElapsedSeconds = TimeInterval(env["INFERYARD_PAIRING_MIN_ELAPSED"] ?? "") ?? 285
 
-        // 1. Open Add Remote Node dialog from sidebar `+` button.
         let addButton = app.buttons["添加远端机器"].firstMatch
         expectExists(addButton, timeout: 15)
         wait("Add remote node button enabled", timeout: 10) { addButton.isEnabled }
@@ -70,13 +69,11 @@ final class PairingExpiryRealUITests: XCTestCase {
         let initialCountdown = countdownElem.label
         keepScreenshot("01-pairing-active")
 
-        // 2. Verify countdown ticks down on an idle window without any mouse/keyboard input.
         wait("Pairing countdown must tick down autonomously on idle window", timeout: 10) {
             countdownElem.exists && countdownElem.label != initialCountdown
         }
         keepScreenshot("02-pairing-countdown-ticking")
 
-        // 3. Leave the native window completely idle across the real 5-minute TTL boundary.
         let expiredText = app.descendants(matching: .any).matching(
             NSPredicate(format: "label == %@ OR value == %@", "配对码已过期，请刷新后重试。", "配对码已过期，请刷新后重试。")
         ).firstMatch
@@ -96,7 +93,6 @@ final class PairingExpiryRealUITests: XCTestCase {
         wait("Copy button must disable after expiry", timeout: 5) { !copyButton.isEnabled }
         keepScreenshot("03-pairing-expired")
 
-        // 4. Refresh after expiry and verify a new pairing code + active countdown + install mode.
         let refreshButton = app.buttons["刷新配对码"].firstMatch
         expectExists(refreshButton, timeout: 10)
         refreshButton.click()

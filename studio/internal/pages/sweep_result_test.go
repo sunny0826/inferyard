@@ -91,14 +91,12 @@ func sweepResultFixture() core.SweepRecord {
 
 func TestSweepResultHardwareMetricsAndFormatting(t *testing.T) {
 	rec := sweepResultFixture()
-	// Dual GPU summary lists both cards with GiB units.
 	hw := sweepHardwareSummary(rec.Hardware)
 	for _, want := range []string{"Intel i9", "Intel UHD (2 GiB)", "RTX 4090 (24 GiB)", "36 GiB", "darwin/arm64", "b5123"} {
 		if !strings.Contains(hw, want) {
 			t.Fatalf("hardware summary %q missing %q", hw, want)
 		}
 	}
-	// Engine version suffix already embedded in engine display name must not duplicate.
 	if got := formatSweepEngineVersion("llama-cpp · prism-b10743-adfffbe-cuda", "prism-b10743-adfffbe"); got != "llama-cpp · prism-b10743-adfffbe-cuda" {
 		t.Fatalf("formatSweepEngineVersion duplicated embedded version: %q", got)
 	}
@@ -117,7 +115,6 @@ func TestSweepResultHardwareMetricsAndFormatting(t *testing.T) {
 	if got := formatSweepPassRate(rec.Items[0].Metrics); got != "90.0% (108/120)" {
 		t.Fatalf("pass rate = %q", got)
 	}
-	// Partial scoring and legacy nil QualityComplete show counts only without a final percentage; 0/0 also renders counts.
 	p4, v6, partial := int64(4), int64(6), false
 	if got := formatSweepPassRate(&core.ReportCompareMetrics{Passed: &p4, Valid: &v6, QualityComplete: &partial}); got != "4 / 6" {
 		t.Fatalf("partial pass rate = %q, want 4 / 6", got)
@@ -130,12 +127,10 @@ func TestSweepResultHardwareMetricsAndFormatting(t *testing.T) {
 	if got := formatSweepPassRate(&core.ReportCompareMetrics{Passed: &p0, Valid: &v0, QualityComplete: &doneZero}); got != "0 / 0" {
 		t.Fatalf("0/0 pass rate = %q, want 0 / 0", got)
 	}
-	// Output throughput keeps two decimals like the report page.
 	tps1996 := 19.96
 	if got := formatSweepSpeed(&core.ReportCompareMetrics{OutputTokensPerSecond: &tps1996}, core.SweepSpeedOutput); got != "19.96 tok/s" {
 		t.Fatalf("throughput = %q", got)
 	}
-	// Peak memory uses GiB and preserves explicit 0.00 GiB (only nil is "—").
 	if got := formatSweepPeakMemory(rec.Items[0].Metrics); got != "6.00 GiB" {
 		t.Fatalf("peak memory = %q", got)
 	}
@@ -146,14 +141,12 @@ func TestSweepResultHardwareMetricsAndFormatting(t *testing.T) {
 	if formatSweepPassRate(nil) != "—" || formatSweepSpeed(nil, core.SweepSpeedOutput) != "—" || formatSweepPeakMemory(nil) != "—" {
 		t.Fatal("nil metrics did not render as em-dash")
 	}
-	// Elapsed time uses max(UpdatedAt, item.FinishedAt) so final teardown (4m30s) is included.
 	if got := sweepElapsedText(rec, time.Now); !strings.Contains(got, "4") || !strings.Contains(got, "30") {
 		t.Fatalf("elapsed = %q, expected 4m 30s including final teardown", got)
 	}
 	if got := sweepDefaultPresetName(rec.ID); got != "best-abcdef12" {
 		t.Fatalf("default preset name = %q, want best-abcdef12", got)
 	}
-	// POSIX shell quoting protects glob chars and angle brackets; Windows quotes metacharacters; preview keeps placeholders.
 	if got := formatShellCommand(rec.Items[0].Command, false); !strings.Contains(got, `'qwen[8b]'`) {
 		t.Fatalf("glob arg not quoted in command copy: %q", got)
 	}
@@ -186,7 +179,6 @@ func TestSweepSaveAsPresetRulesExplicitF16AndLiveDuplicateCheck(t *testing.T) {
 	s.recentServices = []core.ServicePreset{defaultPreset}
 	rec := sweepResultFixture()
 
-	// Empty name rejected, non-done rejected, legacy forbidden extra args rejected.
 	if saved, needConfirm, errMsg := s.saveSweepItemAsPreset(rec, rec.Items[0], "   ", false); saved || needConfirm || errMsg == "" {
 		t.Fatalf("empty preset name allowed: saved=%v confirm=%v err=%q", saved, needConfirm, errMsg)
 	}
@@ -199,7 +191,6 @@ func TestSweepSaveAsPresetRulesExplicitF16AndLiveDuplicateCheck(t *testing.T) {
 		t.Fatalf("forbidden legacy extra args saved as preset: saved=%v err=%q", saved, errMsg)
 	}
 
-	// Explicit f16 survives Save as Preset -> service params drawer round-trip without losing -ctk/-ctv f16.
 	f16Item := rec.Items[0]
 	f16Item.Request.ExtraArgs = []string{"-fa", "on", "-ctk", "f16", "-ctv", "f16"}
 	name := sweepDefaultPresetName(rec.ID)
@@ -221,7 +212,6 @@ func TestSweepSaveAsPresetRulesExplicitF16AndLiveDuplicateCheck(t *testing.T) {
 	if errMsg != "" || drawerReq.ContextSize != f16Item.Request.ContextSize || !slices.Equal(drawerReq.ExtraArgs, f16Item.Request.ExtraArgs) {
 		t.Fatalf("explicit f16 lost in drawer round-trip: err=%q got=%+v want=%+v", errMsg, drawerReq.ExtraArgs, f16Item.Request.ExtraArgs)
 	}
-	// Switching KV cache dropdown from explicit f16 to q8_0 replaces it cleanly without trailing -ctk f16.
 	s.serviceParams.kvCacheType = "q8_0"
 	switchedReq, switchedErr := s.parseServiceParamsRequest(modelAsset, hasModel)
 	wantSwitched := []string{"-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0"}
@@ -229,7 +219,6 @@ func TestSweepSaveAsPresetRulesExplicitF16AndLiveDuplicateCheck(t *testing.T) {
 		t.Fatalf("switching f16->q8_0 left stale flags: err=%q got=%+v want=%+v", switchedErr, switchedReq.ExtraArgs, wantSwitched)
 	}
 
-	// Live core.Service duplicate check catches presets saved outside the UI cache.
 	svc, _ := newIsolatedSweepService(t)
 	s.service = svc
 	s.recentServices = nil
@@ -257,7 +246,6 @@ func TestSweepResultNavigationTableAndReadOnlyOfflineAccess(t *testing.T) {
 	running.State = core.SweepStateRunning
 	s.sweeps = []core.SweepRecord{running, interrupted, rec}
 
-	// Open report from sweep clears compareOpen, and back returns to the sweep result.
 	s.nodes.compareOpen = true
 	s.openSweep(rec.ID)
 	s.openSweepReport(rec.ID, rec.Items[0].ReportPath)
@@ -275,7 +263,6 @@ func TestSweepResultNavigationTableAndReadOnlyOfflineAccess(t *testing.T) {
 		t.Fatalf("report back did not return to sweep result: page=%q sweep=%q", s.selected, s.openedSweepID())
 	}
 
-	// Re-clicking Benchmarks sidebar resets openedSweepID; read-only view still renders when model disk is missing.
 	s.ready.Models.Exists = false
 	ttOffline := testUI(func(c *ui.Context) { s.benchmarksView(c) }, 1280, 1400)
 	ttOffline.Frame()
@@ -283,7 +270,6 @@ func TestSweepResultNavigationTableAndReadOnlyOfflineAccess(t *testing.T) {
 	if s.openedSweepID() != "" {
 		t.Fatalf("resetActivePage kept sweep open: %q", s.openedSweepID())
 	}
-	// Read-only fallback under environmentMissing renders saved batches and errors cleanly.
 	s.sweepsError = core.Err("io_error")
 	ttOffline.Frame()
 }
@@ -296,8 +282,6 @@ func TestSweepViewsSupportResponsiveColumnsAndLiveLocaleSwitch(t *testing.T) {
 	s.sweeps = []core.SweepRecord{rec}
 	s.openSweep(rec.ID)
 
-	// Single Tester switches live between English and Simplified Chinese without rebuilding state,
-	// keeping every table column inside the viewport width and switching cleanly to compact cards when narrow.
 	ttRes := testUI(func(c *ui.Context) { s.sweepResultView(c) }, 1024, 960)
 	for _, loc := range []string{l10n.LanguageEn, l10n.LanguageZhHans} {
 		ttRes.SetLocale(loc)
@@ -323,7 +307,6 @@ func TestSweepViewsSupportResponsiveColumnsAndLiveLocaleSwitch(t *testing.T) {
 		t.Fatalf("compact sweep row dropped metrics: %v", ttNarrow.Texts())
 	}
 
-	// Row click expands inline detail and toggle button collapses it cleanly without clipping.
 	click(t, ttRes, "#1")
 	ttRes.Frame()
 	if s.sweepResultUI().table.selectedKey != 0 {
@@ -347,7 +330,6 @@ func TestSweepViewsSupportResponsiveColumnsAndLiveLocaleSwitch(t *testing.T) {
 		}
 	}
 
-	// focusSweepItem schedules a one-shot scroll/focus reveal and focuses preset input when saving.
 	doneRec := sweepResultFixture()
 	reco := core.RecommendSweep(doneRec.Items, doneRec.SpeedFloorTPS)
 	doneRec.Recommendation = &reco
@@ -369,7 +351,6 @@ func TestSweepViewsSupportResponsiveColumnsAndLiveLocaleSwitch(t *testing.T) {
 		t.Fatal("focusSweepItem(..., true) did not focus preset name input")
 	}
 
-	// Recommendation card startup command starts collapsed to a single line and toggles open/closed cleanly.
 	if s.sweepResultUI().recommendCmdExpanded {
 		t.Fatal("expected recommendation startup command collapsed by default")
 	}
@@ -386,7 +367,6 @@ func TestSweepViewsSupportResponsiveColumnsAndLiveLocaleSwitch(t *testing.T) {
 }
 
 func TestSweepResultReviewRegressions(t *testing.T) {
-	// 1. Clicking directly on a truncated model name inside a combo row must still select/expand the row.
 	s := sweepLauncherState()
 	longModel := "Qwen3-8B-Awq-Compatible-Very-Long-Instruct-Checkpoint-Name-Q4_K_M.gguf"
 	longEng := "llama-cpp · prism-b10743-adfffbe-cuda"
@@ -417,7 +397,6 @@ func TestSweepResultReviewRegressions(t *testing.T) {
 		t.Fatalf("clicking truncated model name did not expand row #2: selectedKey=%v", s.sweepResultUI().table.selectedKey)
 	}
 
-	// 2. Wide table exposes table/column-header/row semantics, toggle expanded state, and Up/Down/End/Home navigation.
 	if _, ok := ttCombo.AccessByRole(ui.RoleTable, l10n.TR("sweep.combo.round1_title")); !ok {
 		t.Fatal("wide sweep table missing RoleTable")
 	}
@@ -452,7 +431,6 @@ func TestSweepResultReviewRegressions(t *testing.T) {
 		t.Fatalf("KeyEnd did not jump selection to last row: selectedKey=%v", s.sweepResultUI().table.selectedKey)
 	}
 
-	// 3. Completed all-failed batch with real completeSweep non-nil Recommendation (Index == nil) auto-expands error detail.
 	failState := sweepLauncherState()
 	failRec := sweepResultFixture()
 	failRec.ID = "allfailed000001"
@@ -467,7 +445,6 @@ func TestSweepResultReviewRegressions(t *testing.T) {
 		t.Fatalf("completed all-failed batch with non-nil Recommendation did not auto-expand error detail: %v", ttFail.Texts())
 	}
 
-	// 4. Compact mode displays the active speed metric label in the section header.
 	runRec := sweepResultFixture()
 	runRec.ID = "compactmetric01"
 	runRec.State = core.SweepStateRunning
@@ -481,7 +458,6 @@ func TestSweepResultReviewRegressions(t *testing.T) {
 		t.Fatalf("compact mode missing speed metric label %q: %v", wantSpeedCol, ttCompact.Texts())
 	}
 
-	// 5. Single-engine Tune Parameters batch omits duplicate EngineVersion when Base.Engine already embeds it.
 	singleRec := sweepResultFixture()
 	singleRec.ID = "singleengver001"
 	singleRec.Base.Engine = longEng

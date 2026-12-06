@@ -93,7 +93,6 @@ func TestNamedServicePresetsCoexistAndMergeVLLMFlags(t *testing.T) {
 		t.Fatalf("expected single replaced --gpu-memory-utilization 0.90, got %v", merged.Args)
 	}
 
-	// Verify KV-aware memory budget parity in core.CheckServiceMemoryBudgetForRequest.
 	bRaw := s.CheckServiceMemoryBudgetForRequest(StandaloneStartRequest{
 		Model:       model,
 		Engine:      engine,
@@ -135,7 +134,6 @@ func TestDeleteAndPruneServicePresetsNodeAndNamedIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Deleting default local preset must preserve local named preset and remote node preset.
 	if err := s.DeleteServicePreset(model, engine, ""); err != nil {
 		t.Fatalf("DeleteServicePreset default failed: %v", err)
 	}
@@ -147,7 +145,6 @@ func TestDeleteAndPruneServicePresetsNodeAndNamedIsolation(t *testing.T) {
 		t.Fatalf("expected remote node preset untouched, got %+v", got)
 	}
 
-	// Batch prune removes only matching local entries and returns exact count.
 	removed, err := s.DeleteNodeServicePresets(LocalNodeID, []ServicePresetKey{
 		{Model: "Removed-Model.gguf", Engine: engine, PresetName: ""},
 		{Model: "Nonexistent.gguf", Engine: engine, PresetName: ""},
@@ -163,7 +160,6 @@ func TestDeleteAndPruneServicePresetsNodeAndNamedIsolation(t *testing.T) {
 		t.Fatalf("expected only named preset remaining, got %+v", local)
 	}
 
-	// Deleting named preset succeeds cleanly and leaves file valid.
 	if err := s.DeleteServicePreset(model, engine, "64K Q8"); err != nil {
 		t.Fatalf("DeleteServicePreset named failed: %v", err)
 	}

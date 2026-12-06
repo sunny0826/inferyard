@@ -9,10 +9,6 @@ import (
 	"github.com/oneo-me/onevra/source/components"
 )
 
-// viewSwap is preset 2j: when the view under a host changes, the outgoing
-// one fades out moving away and the incoming one comes in from the way of
-// travel. A host shown for the first time does not animate its view; the
-// container it arrives in carries it.
 type viewSwap struct {
 	dir        float32
 	horizontal bool
@@ -77,8 +73,6 @@ func (s viewSwap) enter(c *ui.Context, el ui.Element) ui.Element {
 	return e.play(c, el)
 }
 
-// tabPanel builds the panel of the selected tab so that switching tabs
-// slides the panels sideways in the direction of travel.
 func tabPanel(c *ui.Context, key string, index int, gap float32, fn func()) {
 	host := ui.Column(c.Key(key + "-panels")).FillWidth()
 	swap := beginViewSwap(host, fmt.Sprint(index), index, true)
@@ -89,10 +83,6 @@ func tabPanel(c *ui.Context, key string, index int, gap float32, fn func()) {
 	})
 }
 
-// staggerList is preset 2h. Items of a list shown for the first time, or
-// filling a list that was empty, rise and fade in one after another; an
-// item added later opens its own height while the others make room, then
-// fades in; a removed one closes its gap.
 type staggerList struct {
 	c     *ui.Context
 	count *int
@@ -107,7 +97,6 @@ func beginStaggerList(c *ui.Context, host ui.Element, gap float32) *staggerList 
 	return &staggerList{c: c, count: count, fresh: fresh, gap: gap}
 }
 
-// item builds one item of the list under key.
 func (l *staggerList) item(key string, fn func()) {
 	if motionInstant {
 		el := ui.Column(l.c.Key(key)).FillWidth().Gap(l.gap)
@@ -142,9 +131,6 @@ func (l *staggerList) end() {
 	}
 }
 
-// componentFoldKeyed is a disclosure whose section opens over 280 ms
-// (preset 2g): what is below moves down with its height, its content
-// follows sliding down, and the arrow turns on the same curve.
 func componentFoldKeyed(c *ui.Context, key, title string, fn func()) {
 	theme := c.Theme()
 	k := motionAccordion

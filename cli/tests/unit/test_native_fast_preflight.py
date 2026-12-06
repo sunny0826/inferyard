@@ -102,7 +102,6 @@ def test_windows_winreg_gpu_probe_avoids_powershell(monkeypatch: pytest.MonkeyPa
     none_amd = win_amd_probe(device_gpu._AMD_PCI_ARCH, winreg_mod=nvidia_only)
     assert none_amd == {"status": "unavailable", "reason": "no_amd_devices", "devices": []}
 
-    # Even if winreg fails, allow_powershell=False (used when nvidia-smi already succeeded) skips PowerShell.
     broken_reg = SimpleNamespace(
         HKEY_LOCAL_MACHINE=1,
         OpenKey=lambda *_a: (_ for _ in ()).throw(OSError("denied")),
@@ -139,7 +138,6 @@ def test_nvidia_snapshot_ttl_cache_deduplicates_subprocess_calls(
     assert calls == 1
     assert first["status"] == "observed"
     assert second == first
-    # Mutating returned dict must not corrupt cached snapshot.
     first["devices"][0]["name"] = "mutated"
     assert device_gpu.nvidia_snapshot()["devices"][0]["name"] == "NVIDIA GeForce RTX 4080"
 
@@ -185,7 +183,6 @@ def test_darwin_iokit_smc_hint_cache_and_psutil_listener_without_subprocesses(
         sensors_macos,
     )
 
-    # 1. IOKit GPU observation without system_profiler subprocess
     macos_gpu_iokit._GPU_CACHE.clear()
     real_subproc = subprocess.run
     monkeypatch.setattr(
@@ -201,7 +198,6 @@ def test_darwin_iokit_smc_hint_cache_and_psutil_listener_without_subprocesses(
     assert snap["apple_gpu"]["status"] == "observed"
     monkeypatch.setattr(device_macos.subprocess, "run", real_subproc)
 
-    # 2. SMC 0600 hint cache creation, reuse, live timestamps, and permission tamper rejection
     hint_file = tmp_path / "smc-hint.json"
     s1 = sensors_macos.MacSensors(cache_path=hint_file)
     if s1.sources:
@@ -215,14 +211,12 @@ def test_darwin_iokit_smc_hint_cache_and_psutil_listener_without_subprocesses(
         assert samples_next[0]["read_started_ns"] > samples[0]["read_finished_ns"]
         assert samples_next[0]["request_id"] == "req-2"
 
-        # Loosening permissions to 0644 invalidates hint cache and triggers clean re-scan + 0600 rewrite.
         os.chmod(hint_file, 0o644)
         assert sensors_macos._load_hint_keys(s1.client.entry_id, 128, cache_path=hint_file) is None
         s3 = sensors_macos.MacSensors(cache_path=hint_file)
         assert s3.metadata() == s1.metadata()
         assert stat.S_IMODE(hint_file.lstat().st_mode) == 0o600
 
-    # 3. psutil listener records & unique_listener without lsof
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as srv:
         srv.bind(("127.0.0.1", 0))
         srv.listen(1)

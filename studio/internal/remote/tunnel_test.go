@@ -154,11 +154,9 @@ func TestTunnelRejectsUnknownStreamAndPortExhaustion(t *testing.T) {
 
 func TestHubCloseDoesNotDeadlockOnStalledUnauthenticatedPairConnOrDuplicateRPC(t *testing.T) {
 	h := startTestHub(t)
-	// Stalled unauthenticated pairing connection before pairHello.
 	stalled, _ := h.dialTLS(t, nil)
 	_, _ = io.WriteString(stalled, HandshakePairPrefix+"\n")
 
-	// Paired control peer sending duplicate RPC response IDs must not wedge readLoop.
 	paired, certificate := approvePairing(t, h)
 	ctrlConn, _ := h.dialControl(t, certificate, paired.NodeID)
 	peer, ok := h.hub.Peer(paired.NodeID)

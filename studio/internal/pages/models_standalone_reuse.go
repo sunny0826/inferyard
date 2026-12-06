@@ -38,7 +38,6 @@ func (s *viewState) benchmarkDefaultContext(modelAsset core.ModelAsset, hasModel
 	if target <= floor {
 		return floor
 	}
-	// For strata_pack, ContextLength holds the pack's launch --max-context rather than a training cap.
 	if hasModel && modelAsset.Format != "strata_pack" && modelAsset.ContextLength != nil && *modelAsset.ContextLength > 0 && *modelAsset.ContextLength < target {
 		return max(floor, *modelAsset.ContextLength)
 	}

@@ -99,18 +99,14 @@ func loadCatalog(fsys fs.FS) (*mygoi18n.Catalog, map[string]map[string]string, e
 	return cat, byLang, nil
 }
 
-// SupportedLanguages returns the BCP 47 tags shipped by Studio (source first).
 func SupportedLanguages() []string {
 	return []string{LanguageEn, LanguageZhHans}
 }
 
-// Catalog returns the loaded MyGo i18n catalog.
 func Catalog() *mygoi18n.Catalog {
 	return catalog
 }
 
-// NormalizeLanguage normalizes a persisted language preference into
-// "system", "en", or "zh-Hans". Unknown values normalize to "system".
 func NormalizeLanguage(value string) string {
 	switch strings.TrimSpace(value) {
 	case "", LanguageSystem, "auto":
@@ -130,8 +126,6 @@ func NormalizeLanguage(value string) string {
 	}
 }
 
-// ParseLanguageSetting validates a user-supplied language setting patch value.
-// Empty string or "system" maps to LanguageSystem.
 func ParseLanguageSetting(value string) (string, bool) {
 	trimmed := strings.TrimSpace(value)
 	if trimmed == "" || trimmed == LanguageSystem {
@@ -148,8 +142,6 @@ func ParseLanguageSetting(value string) (string, bool) {
 	}
 }
 
-// LocaleForSetting converts a persisted language setting into the tag passed
-// to mygo.App.SetLocale ("" means follow system preferred languages).
 func LocaleForSetting(setting string) string {
 	switch NormalizeLanguage(setting) {
 	case LanguageEn:
@@ -161,8 +153,6 @@ func LocaleForSetting(setting string) string {
 	}
 }
 
-// ResolvedLanguageName returns the display name of the resolved UI language in
-// its own or active locale (e.g. "English" or "简体中文").
 func ResolvedLanguageName(locale string) string {
 	resolved := resolveDisplayLocale(locale)
 	switch resolved {
@@ -190,8 +180,6 @@ func resolveDisplayLocale(locale string) string {
 	return LanguageEn
 }
 
-// CurrentLocale returns the active UI locale tag for non-frame callers
-// (core, desktop tray, notifications, async callbacks).
 func CurrentLocale() string {
 	overrideMu.RLock()
 	tag := overrideTag
@@ -205,8 +193,6 @@ func CurrentLocale() string {
 	return LanguageEn
 }
 
-// SetTestLocale overrides CurrentLocale for deterministic unit tests and
-// returns a restore function.
 func SetTestLocale(locale string) func() {
 	overrideMu.Lock()
 	prev := overrideTag
@@ -219,8 +205,6 @@ func SetTestLocale(locale string) func() {
 	}
 }
 
-// T formats a message without arguments for the given locale.
-// If locale is empty, CurrentLocale() is used.
 func T(locale, key string) string {
 	if locale == "" {
 		locale = CurrentLocale()
@@ -228,8 +212,6 @@ func T(locale, key string) string {
 	return catalog.Format(locale, key, nil)
 }
 
-// Tf formats a message with alternating key, value placeholder pairs for the
-// given locale. If locale is empty, CurrentLocale() is used.
 func Tf(locale, key string, kv ...any) string {
 	if locale == "" {
 		locale = CurrentLocale()
@@ -246,12 +228,10 @@ func Tf(locale, key string, kv ...any) string {
 	return catalog.Format(locale, key, args)
 }
 
-// TR formats a message without arguments using CurrentLocale().
 func TR(key string) string {
 	return T("", key)
 }
 
-// TRf formats a message with alternating key, value placeholder pairs using CurrentLocale().
 func TRf(key string, kv ...any) string {
 	return Tf("", key, kv...)
 }

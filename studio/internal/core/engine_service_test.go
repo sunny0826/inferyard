@@ -167,8 +167,6 @@ func freePort(t *testing.T) int {
 	return listen.Addr().(*net.TCPAddr).Port
 }
 
-// writeFakeEngineHelper places an executable llama-server binary in dir that
-// re-executes this test binary's ENGINE_HELPER mode across Unix and Windows.
 func writeFakeEngineHelper(t *testing.T, dir string) string {
 	t.Helper()
 	if err := os.MkdirAll(dir, 0o755); err != nil {

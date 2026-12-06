@@ -112,9 +112,6 @@ func (s *Service) CreatePolystrataModelAcquire(req PolystrataModelRequest) (Down
 		}
 	}
 	if instPath == "" {
-		// No PolyStrata engine installed yet: resolve host GPU backend first so AMD-only hosts
-		// never route to a CUDA prebuilt binary. Use fast prebuilt pure-engine + model chaining
-		// when a matching prebuilt binary exists; otherwise fall back to combined guided setup.
 		reqBackend := strings.ToLower(strings.TrimSpace(req.Backend))
 		if reqBackend == "" || reqBackend == "auto" {
 			if detected := detectPolystrataBackendFromSnapshot(s.Device().Snapshot); detected != "" {

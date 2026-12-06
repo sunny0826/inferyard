@@ -182,7 +182,6 @@ func TestStartStandaloneRejectsSymlinkServeRootAndInstallationExecutableChange(t
 	var calls atomic.Int32
 	s, workspace, model, engine := setupStandaloneTestService(t, true, &calls, nil)
 
-	// In-workspace symlinked <slug> directory is also rejected.
 	slug := standaloneSlug(model, engine, 8192)
 	otherDir := filepath.Join(workspace, "serve", "other-combo")
 	if err := os.MkdirAll(otherDir, 0o700); err != nil {
@@ -204,7 +203,6 @@ func TestStartStandaloneRejectsSymlinkServeRootAndInstallationExecutableChange(t
 		t.Fatalf("expected invalid_input for symlinked serve dir, got %+v", apiErr)
 	}
 
-	// Two venv python symlinks pointing to the same base interpreter must NOT share cache.
 	instDir := t.TempDir()
 	exeSuffix := ""
 	if runtime.GOOS == "windows" {
@@ -260,7 +258,6 @@ func TestStartStandaloneRejectsSymlinkServeRootAndInstallationExecutableChange(t
 	if _, _, _, ok := loadCachedStandalonePlan(planPath, modelDir, eng, 8192); ok {
 		t.Fatalf("expected cached plan to invalidate when switching venvA -> venvB symlink")
 	}
-	// Symlinked serve-plan.json must be rejected.
 	writeInst(venvA)
 	linkPlan := filepath.Join(t.TempDir(), "serve-plan.json")
 	requireSymlink(t, planPath, linkPlan)

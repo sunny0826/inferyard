@@ -38,7 +38,6 @@ func TestMlxLMStandalonePairingAndContextReuse(t *testing.T) {
 		t.Fatalf("expected standalone drawer to select %q, got %+v", mlxEng.Name, s.standalone)
 	}
 
-	// Upstream mlx_lm.server standalone service is not directly reused for formal benchmarks; it triggers handoff instead.
 	s.managedServices = []core.EngineState{{
 		ServiceID:   core.ServiceIDFor(dirModel.Name, mlxEng.Name),
 		State:       "running",
@@ -58,7 +57,6 @@ func TestMlxLMStandalonePairingAndContextReuse(t *testing.T) {
 		t.Fatal("expected active mlx-lm standalone service to trigger benchmark conflict handoff")
 	}
 
-	// Without a compatible engine for strata_pack, model row Start button disables cleanly with no_engine tooltip.
 	strataModel := core.ModelAsset{Name: "pack-only", Format: "strata_pack", Available: true}
 	tt := testUI(func(c *ui.Context) {
 		s.renderModelStandalonePrimaryAction(c, strataModel)

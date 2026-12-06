@@ -16,7 +16,6 @@ const (
 	sweepHardwareTimeout      = 2 * time.Minute
 )
 
-// SweepStartRequest starts a parameter grid (Base + Axes) or, with Combo set, the two-round engine × model funnel.
 type SweepStartRequest struct {
 	Base                  StandaloneStartRequest `json:"base"`
 	Axes                  []SweepAxis            `json:"axes"`
@@ -38,7 +37,6 @@ func (s *Service) sweepTargetFor(nodeID string) sweepTarget {
 	return remoteSweepTarget{s: s, nodeID: nodeID}
 }
 
-// ActiveSweepID returns the batch currently holding the benchmark queue, if any.
 func (s *Service) ActiveSweepID() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -70,7 +68,6 @@ func sweepItemsFromPlan(plan SweepPlan) ([]SweepItem, *ApiError) {
 	return items, nil
 }
 
-// StartSweep validates first, then stops confirmed services, freezes hardware and plans memory on that snapshot.
 func (s *Service) StartSweep(ctx context.Context, req SweepStartRequest) (SweepRecord, *ApiError) {
 	if ctx.Err() != nil {
 		return SweepRecord{}, Err("cancelled")
@@ -125,14 +122,12 @@ func (s *Service) StartSweep(ctx context.Context, req SweepStartRequest) (SweepR
 	return out, nil
 }
 
-// dropPreparedSweep records the final state of a saved batch that will not launch and releases the lock.
 func (s *Service) dropPreparedSweep(claim *sweepClaim, rec *SweepRecord, state string) {
 	rec.State = state
 	s.persistSweep(rec)
 	s.abortClaim(claim)
 }
 
-// prepareSweep tolerates a stale first snapshot, refuses before stopping anything when no combo fits, then replans post-stop.
 func (s *Service) prepareSweep(ctx context.Context, claim *sweepClaim, rec *SweepRecord, prep sweepPrep, stopRunning bool, confirmedStop []string) (SweepRecord, *ApiError) {
 	_, _, firstPlanErr := prep.plan()
 	if firstPlanErr != nil && firstPlanErr.Code != "sweep_nothing_to_run" && firstPlanErr.Code != "sweep_too_large" {
@@ -180,7 +175,6 @@ func (s *Service) prepareSweep(ctx context.Context, claim *sweepClaim, rec *Swee
 	return clone(*rec), nil
 }
 
-// ContinueSweep resumes an interrupted batch, skipping finished items.
 func (s *Service) ContinueSweep(ctx context.Context, id string, stopRunning bool, confirmedStop ...string) (SweepRecord, *ApiError) {
 	if ctx.Err() != nil {
 		return SweepRecord{}, Err("cancelled")
@@ -236,9 +230,6 @@ func (s *Service) ContinueSweep(ctx context.Context, id string, stopRunning bool
 		s.abortClaim(claim)
 		return SweepRecord{}, loadErr
 	}
-	// Because claimSweepOn already set ActiveSweepID == id, a crash-interrupted batch whose
-	// on-disk state is still "running" loads back as SweepStateRunning here; only terminal
-	// states (completed/cancelled) indicate the batch changed while preflight ran.
 	if fresh.State != SweepStateInterrupted && fresh.State != SweepStateRunning {
 		s.abortClaim(claim)
 		return SweepRecord{}, Conflict("sweep_not_interrupted")
@@ -287,7 +278,6 @@ func (s *Service) cancelPreparedContinue(claim *sweepClaim, rec *SweepRecord, ca
 	s.abortClaim(claim)
 }
 
-// CancelSweep stops the active batch, including one still preparing.
 func (s *Service) CancelSweep(id string) *ApiError {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -308,7 +298,6 @@ func (s *Service) launchSweep(c *sweepClaim, rec SweepRecord) {
 	}()
 }
 
-// waitSweepDone blocks shutdown until the batch, preparing or running, has stopped its own service.
 func (s *Service) waitSweepDone() {
 	s.mu.Lock()
 	done := s.sweepDone
@@ -333,7 +322,6 @@ func (s *Service) sweepCancelledByUser() bool {
 	return s.sweepUserCancelled
 }
 
-// runSweep runs items in order; once every item is settled, a combo batch appends its round-2 grid and keeps going.
 func (s *Service) runSweep(ctx context.Context, rec *SweepRecord) {
 	target := s.sweepTargetFor(rec.NodeID)
 	for i := 0; ; i++ {
@@ -353,13 +341,11 @@ func (s *Service) runSweep(ctx context.Context, rec *SweepRecord) {
 		if outcome != sweepItemCancelled && rec.Items[i].Status == SweepItemFailed {
 			switch {
 			case !target.Online():
-				// A node that dropped mid-item pauses the batch; Continue resumes once it is back.
 				rec.Items[i].Error, outcome = Err("node_offline"), sweepItemAbort
 			case rec.Items[i].Error != nil && rec.Items[i].Error.Code == "dirty_service_requires_bound_recovery":
-				// The host lock is still held by a crashed run; later items would fail the same way.
 				rec.Items[i].Status, rec.Items[i].Error, outcome = SweepItemPending, nil, sweepItemAbort
 				if ctx.Err() != nil {
-					outcome = sweepItemCancelled // a cancel accepted while the service stopped still wins
+					outcome = sweepItemCancelled
 				}
 			}
 		}
@@ -383,7 +369,6 @@ func completeSweep(rec *SweepRecord) {
 	rec.Recommendation = &r
 }
 
-// hasOpenSweepItems also counts a combo batch whose round-2 promotion has not been decided yet.
 func hasOpenSweepItems(rec *SweepRecord) bool {
 	if rec.IsCombo() && rec.Combo.PromotedAt == "" {
 		return true
@@ -396,7 +381,6 @@ func hasOpenSweepItems(rec *SweepRecord) bool {
 	return false
 }
 
-// finishCancelledSweep skips the rest on user cancel; on shutdown it keeps "running" so reopen shows interrupted.
 func (s *Service) finishCancelledSweep(rec *SweepRecord, from int) {
 	if !s.sweepCancelledByUser() {
 		if !hasOpenSweepItems(rec) {

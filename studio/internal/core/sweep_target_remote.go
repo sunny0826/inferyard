@@ -13,7 +13,6 @@ const (
 	remoteSweepReportGrace = 60 * time.Second
 )
 
-// remoteSweepTarget runs sweep items on a paired node through its existing service and job RPCs.
 type remoteSweepTarget struct {
 	s      *Service
 	nodeID string
@@ -41,7 +40,6 @@ func (t remoteSweepTarget) PlanItems(base StandaloneStartRequest, axes []SweepAx
 	return plan.Items, apiErr
 }
 
-// StartService returns the argv the node reports it launched; older nodes report none.
 func (t remoteSweepTarget) StartService(ctx context.Context, sweepID string, req StandaloneStartRequest) (EngineState, []string, *ApiError) {
 	st, apiErr := t.s.startRemoteService(withSweepCaller(ctx, sweepID), t.nodeID, req, false)
 	if apiErr != nil || len(st.Command) == 0 || validateEngineArgsCredentials(st.Command) != nil {
@@ -127,15 +125,11 @@ func (t remoteSweepTarget) job(match func(RemoteNodeJob) bool) (RemoteNodeJob, b
 	return RemoteNodeJob{}, false, nil
 }
 
-// RunTask reports a missing task while the node is offline so the runner stops waiting on a stale cache.
 func (t remoteSweepTarget) RunTask(taskID string) (RunTask, bool) {
 	j, ok, apiErr := t.job(func(j RemoteNodeJob) bool { return j.Task.TaskId == taskID })
 	return withRemoteExit(j), ok && apiErr == nil
 }
 
-// withRemoteExit rebuilds the exit block node job records lack: a done job ran with code 0, and its
-// completeness comes from the recorded CLI result. Older nodes omit it; a published report then counts
-// as complete, and an incomplete quality score still keeps the run out of ranking.
 func withRemoteExit(j RemoteNodeJob) RunTask {
 	task := j.Task
 	if task.State != "done" || task.Exit != nil {
@@ -166,7 +160,6 @@ func remoteJobComplete(j RemoteNodeJob) bool {
 	return task.State == "done" && task.Exit != nil && task.Exit.ExitCode == 0 && str(task.Exit.Completeness) == "complete"
 }
 
-// RunComplete trusts only a finished job that already published its report.
 func (t remoteSweepTarget) RunComplete(runPath string) (bool, *ApiError) {
 	j, ok, apiErr := t.job(byRunPath(runPath))
 	if apiErr != nil {
@@ -175,7 +168,6 @@ func (t remoteSweepTarget) RunComplete(runPath string) (bool, *ApiError) {
 	return ok && remoteJobComplete(j) && j.RemoteReportID != "", nil
 }
 
-// Report waits briefly for the job's report id, then imports the remote report into the local cache.
 func (t remoteSweepTarget) Report(ctx context.Context, runPath string) (sweepReport, *ApiError) {
 	deadline := time.Now().Add(remoteSweepReportGrace)
 	var j RemoteNodeJob
@@ -212,7 +204,6 @@ func (t remoteSweepTarget) Report(ctx context.Context, runPath string) (sweepRep
 	return out, nil
 }
 
-// StopService stops the item's service and waits until the node no longer lists it as active.
 func (t remoteSweepTarget) StopService(ctx context.Context, sweepID, serviceID string) *ApiError {
 	if _, apiErr := t.s.StopNodeService(withSweepCaller(ctx, sweepID), t.nodeID, serviceID); apiErr != nil && apiErr.Code != "not_found" {
 		return apiErr
@@ -231,7 +222,6 @@ func (t remoteSweepTarget) StopService(ctx context.Context, sweepID, serviceID s
 	}
 }
 
-// stopRemoteServicesForSweep stops every active service on the node before a batch starts.
 func (s *Service) stopRemoteServicesForSweep(ctx context.Context, nodeID, sweepID string) *ApiError {
 	snap, apiErr := s.onlineNode(nodeID)
 	if apiErr != nil {
@@ -248,8 +238,6 @@ func (s *Service) stopRemoteServicesForSweep(ctx context.Context, nodeID, sweepI
 	return nil
 }
 
-// cancelOwnLeftoverRuns stops runs this batch started that kept going on a node after it dropped, so they
-// neither block Continue as "another run" nor share the node with the resumed batch.
 func (s *Service) cancelOwnLeftoverRuns(t sweepTarget, rec SweepRecord) {
 	if isLocalNode(rec.NodeID) {
 		return

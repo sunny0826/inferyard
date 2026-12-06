@@ -164,7 +164,6 @@ func modelCardSearchNoMatch(c *ui.Context, onClear func()) {
 	})
 }
 
-// modelCardPaginationBar renders fixed-width page controls (motion-13, interactivity-3).
 func modelCardPaginationBar(c *ui.Context, key string, page *int, totalPages, totalCount int) {
 	collapseReveal(c, key+"-wrap", totalPages > 1, 0, func() {
 		t := tokens(c)
@@ -234,9 +233,6 @@ func expandRect(r ui.Rect, pad float32) ui.Rect {
 	return ui.Rect{X: r.X - pad, Y: r.Y - pad, W: r.W + pad*2, H: r.H + pad*2}
 }
 
-// modelCardDirHoverButton renders a bottom-right folder icon with generous hit area (interactivity-3),
-// state-mirroring open/closed folder icon (motion-4), interruptible hover grace (motion-11),
-// concentric popover geometry (design-1), and inline check feedback on path copy (motion-1).
 func (s *viewState) modelCardDirHoverButton(c *ui.Context, key, name, fullPath string, isLocal bool) {
 	if fullPath == "" && s.preview == nil {
 		return

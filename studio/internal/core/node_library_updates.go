@@ -43,7 +43,6 @@ func collectNodeUpstreamTargets(entries []registryEntry, versionByName map[strin
 	return targets
 }
 
-// NodeEngineUpdates computes cached update availability for engines on local or a remote node.
 func (s *Service) NodeEngineUpdates(nodeID string) EngineUpdatesStatus {
 	if nodeID == "" || nodeID == LocalNodeID {
 		return s.EngineUpdateStatus()
@@ -76,7 +75,6 @@ func (s *Service) NodeEngineUpdates(nodeID string) EngineUpdatesStatus {
 	}
 }
 
-// CheckNodeEngineUpdates refreshes upstream releases for a node's installed engines and evaluates updates.
 func (s *Service) CheckNodeEngineUpdates(ctx context.Context, nodeID string) (EngineUpdatesStatus, *ApiError) {
 	if nodeID == "" || nodeID == LocalNodeID {
 		return s.CheckEngineUpdates(ctx)
@@ -221,7 +219,6 @@ func matchCatalogBuildForUpdate(familyID, releaseID, platform, downloadURL strin
 	return "", ""
 }
 
-// BuildNodeEngineUpdateRequest builds a one-click engine upgrade download request for a remote node.
 func (s *Service) BuildNodeEngineUpdateRequest(nodeID, engineName string) (NodeDownloadStartRequest, *ApiError) {
 	if !validNodeID(nodeID) || strings.TrimSpace(engineName) == "" {
 		return NodeDownloadStartRequest{}, Err("invalid_request")
@@ -296,7 +293,6 @@ func (s *Service) BuildNodeEngineUpdateRequest(nodeID, engineName string) (NodeD
 	return req, nil
 }
 
-// UpdateNodeEngine starts a one-click engine upgrade download on a remote node.
 func (s *Service) UpdateNodeEngine(ctx context.Context, nodeID, engineName string) (RemoteDownloadTask, *ApiError) {
 	req, apiErr := s.BuildNodeEngineUpdateRequest(nodeID, engineName)
 	if apiErr != nil {

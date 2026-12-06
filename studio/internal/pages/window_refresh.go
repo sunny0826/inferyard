@@ -45,10 +45,6 @@ func (s *viewState) runRefreshUI(fn func()) {
 	fn()
 }
 
-// bootstrap hydrates fast local state (Readiness, Settings, service snapshot,
-// in-memory tasks/downloads/device, and local Registry) so primary views like
-// Services, Library, and Settings paint immediately without waiting on
-// History/Reports disk scans or progress subprocesses.
 func (s *viewState) bootstrap() {
 	if s.preview != nil || s.service == nil {
 		return

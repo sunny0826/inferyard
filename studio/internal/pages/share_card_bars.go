@@ -24,7 +24,6 @@ type singleBarItem struct {
 	Secondary  bool
 }
 
-// topRoundedBarPath builds a rectangle with rounded top corners and a flat bottom edge.
 func topRoundedBarPath(r ui.Rect, radius float32) *ui.Path {
 	rad := min(radius, r.W/2, r.H)
 	if rad < 0 {
@@ -105,7 +104,6 @@ func niceAxisScale(maxVal float64, minCeil float64) (float64, []float64) {
 	if target <= 100 && minCeil == 100 {
 		return 100, []float64{100, 75, 50, 25}
 	}
-	// Choose a clean tick step (1, 2, 2.5, 5, 10, 15, 20, 25...) so 3 or 4 ticks are always crisp.
 	rawStep := target / 3.0
 	exp := math.Pow(10, math.Floor(math.Log10(rawStep)))
 	norm := rawStep / exp

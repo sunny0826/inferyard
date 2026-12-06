@@ -2,7 +2,6 @@ package core
 
 import "context"
 
-// Closing reports whether Service shutdown has already started.
 func (s *Service) Closing() bool {
 	if s == nil {
 		return false
@@ -12,14 +11,12 @@ func (s *Service) Closing() bool {
 	return s.closing
 }
 
-// SetKeepServicesOnShutdown overrides whether standalone services stay running during Shutdown.
 func (s *Service) SetKeepServicesOnShutdown(keep bool) {
 	s.mu.Lock()
 	s.keepServicesOnShutdown = ptr(keep)
 	s.mu.Unlock()
 }
 
-// ShutdownWithOptions shuts down the service while explicitly choosing whether to stop standalone services.
 func (s *Service) ShutdownWithOptions(ctx context.Context, stopServices bool) error {
 	s.SetKeepServicesOnShutdown(!stopServices)
 	return s.Shutdown(ctx)
@@ -110,7 +107,6 @@ func (s *Service) beginShutdown() {
 
 func (s *Service) admitRunLocked() *ApiError { return s.admitRunForLocked("") }
 
-// sweepBlocksLocked rejects start/stop calls from anyone but the active sweep.
 func (s *Service) sweepBlocksLocked(sweepID string) *ApiError {
 	if s.localSweepBlocksLocked(sweepID) {
 		return Conflict("sweep_active")
@@ -118,12 +114,10 @@ func (s *Service) sweepBlocksLocked(sweepID string) *ApiError {
 	return nil
 }
 
-// localSweepBlocksLocked is true while a sweep on this machine holds the queue and the caller is not that sweep.
 func (s *Service) localSweepBlocksLocked(sweepID string) bool {
 	return s.activeSweep != "" && s.activeSweepNode == LocalNodeID && sweepID != s.activeSweep
 }
 
-// admitRunForLocked lets only the active sweep's own runs through while a sweep holds the queue.
 func (s *Service) admitRunForLocked(sweepID string) *ApiError {
 	if s.localSweepBlocksLocked(sweepID) {
 		return Conflict("sweep_active")

@@ -6,7 +6,6 @@ import (
 )
 
 const (
-	// SweepTieQuestions is the pass-count gap (out of 120 zh-core questions) treated as a tie.
 	SweepTieQuestions    = 2
 	SweepDefaultPromoteK = 3
 	sweepNearestCount    = 3
@@ -17,13 +16,11 @@ const (
 	SweepReasonTieLowerMemory = "tie_lower_memory"
 )
 
-// Speed metrics a batch ranks by, shared with report comparison: engine decode speed or output throughput.
 const (
 	SweepSpeedDecode = CompareSpeedDecode
 	SweepSpeedOutput = CompareSpeedOutput
 )
 
-// SweepRecommendation is the final pick; Index is nil when no combo met the speed floor.
 type SweepRecommendation struct {
 	Index       *int   `json:"index,omitempty"`
 	Reason      string `json:"reason,omitempty"`
@@ -31,14 +28,12 @@ type SweepRecommendation struct {
 	SpeedMetric string `json:"speed_metric,omitempty"`
 }
 
-// SweepRanking orders finished items by item Index: Qualified best first, BelowFloor fastest first.
 type SweepRanking struct {
 	Qualified  []int `json:"qualified"`
 	BelowFloor []int `json:"below_floor"`
 	Unranked   []int `json:"unranked"`
 }
 
-// SweepSpeedMetricFor ranks by decode speed only when every finished item reports it, so a batch never mixes metrics.
 func SweepSpeedMetricFor(items []SweepItem) string {
 	seen := false
 	for _, it := range items {
@@ -56,7 +51,6 @@ func SweepSpeedMetricFor(items []SweepItem) string {
 	return SweepSpeedDecode
 }
 
-// SweepSpeedTPS is the speed the floor applies to under the batch's metric.
 func SweepSpeedTPS(m *ReportCompareMetrics, metric string) *float64 {
 	return CompareSpeed(m, metric)
 }
@@ -84,13 +78,11 @@ func sweepEntry(it SweepItem, metric string) (sweepRankEntry, bool) {
 	return sweepRankEntry{index: it.Index, passed: passed, speed: *speed, memory: *it.Metrics.PeakMemoryBytes}, true
 }
 
-// SweepUnranked reports a finished item that lacks pass count, speed or peak memory and so sits out ranking.
 func SweepUnranked(it SweepItem, metric string) bool {
 	_, ok := sweepEntry(it, metric)
 	return it.Status == SweepItemDone && !ok
 }
 
-// fasterOrLighter breaks a quality tie by speed, then lower peak memory, then plan order.
 func fasterOrLighter(a, b sweepRankEntry) bool {
 	if a.speed != b.speed {
 		return a.speed > b.speed
@@ -101,7 +93,6 @@ func fasterOrLighter(a, b sweepRankEntry) bool {
 	return a.index < b.index
 }
 
-// pickBest applies quality-first with the tie window, returning the winner's position and why it won.
 func pickBest(es []sweepRankEntry) (int, string) {
 	maxPassed := es[0].passed
 	for _, e := range es[1:] {
@@ -131,8 +122,6 @@ func pickBest(es []sweepRankEntry) (int, string) {
 	return best, SweepReasonTieFaster
 }
 
-// SweepDisplayMetric is the metric a result page shows: the saved recommendation's (older records ranked by
-// output throughput), or the live batch metric while the batch has no recommendation yet.
 func SweepDisplayMetric(rec SweepRecord) string {
 	if rec.Recommendation != nil {
 		if rec.Recommendation.SpeedMetric != "" {
@@ -143,12 +132,10 @@ func SweepDisplayMetric(rec SweepRecord) string {
 	return SweepSpeedMetricFor(rec.Items)
 }
 
-// RankSweepItems ranks finished items that include accepts under the batch metric of items.
 func RankSweepItems(items []SweepItem, floor float64, include func(SweepItem) bool) SweepRanking {
 	return RankSweepItemsBy(items, floor, SweepSpeedMetricFor(items), include)
 }
 
-// RankSweepItemsBy ranks under a given metric; items missing pass count, speed or peak memory stay unranked.
 func RankSweepItemsBy(items []SweepItem, floor float64, metric string, include func(SweepItem) bool) SweepRanking {
 	r := SweepRanking{Qualified: []int{}, BelowFloor: []int{}, Unranked: []int{}}
 	var qualified, below []sweepRankEntry
@@ -183,13 +170,11 @@ func RankSweepItemsBy(items []SweepItem, floor float64, metric string, include f
 	return r
 }
 
-// SweepPromotion takes the top k: qualified first, then the combos closest to the floor so tuning can lift them.
 func SweepPromotion(r SweepRanking, k int) []int {
 	all := append(slices.Clone(r.Qualified), r.BelowFloor...)
 	return all[:min(k, len(all))]
 }
 
-// RecommendSweep picks one item across every round, or lists the closest misses when none meets the floor.
 func RecommendSweep(items []SweepItem, floor float64) SweepRecommendation {
 	metric := SweepSpeedMetricFor(items)
 	var qualified []sweepRankEntry

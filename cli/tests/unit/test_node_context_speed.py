@@ -179,7 +179,6 @@ async def _run_context_speed_check(tmp_path: Path) -> None:
         assert started["kind"] == "context_speed"
         assert started["context_speed"]["display_model"] == "Qwen3-8B"
 
-        # Before completion, job.speed_result fails cleanly.
         with pytest.raises(RPCError) as exc_info:
             await rpc.call(METHOD_JOB_SPEED_RESULT, {"job_id": "job-speed-1"})
         assert exc_info.value.code == "invalid_params"
@@ -337,7 +336,6 @@ def test_linux_fallback_candidate_admits_observed_environment(
     conditions = _linux_fallback_conditions(tmp_path, env_snap)
     for field, value in expected.items():
         assert conditions[field] == value, field
-    # Linux never inherits the macOS-only "unknown" exemption.
     assert admission(conditions, env_snap)["blockers"] == []
     if env_snap["profile"] is None:
         assert conditions["environment_admission"] == {

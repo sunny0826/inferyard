@@ -5,7 +5,6 @@ import json
 
 GENERATOR_VERSION = "context-speed-corpus.v2"
 SEED = "inferyard-2026-10-18-context-speed"
-# These are document counts, not token estimates or context-budget guarantees.
 SPECS = (("64k", 65536, 52625, 71), ("128k", 131072, 106294, 144), ("256k", 262144, 213612, 290))
 TOPICS = (
     (
@@ -142,7 +141,6 @@ def record(index):
         f"现场组发现{risk}。记录员将观察与解释分栏，先采用{method}的方法收集材料，"
         f"再决定哪些记录可以并列。该地点与人物均为合成设定，不对应真实调查。\n"
     )
-    # Rotate format independently from topic, so every topic appears in all six forms.
     style = (index // len(TOPICS)) % 6
     if style == 0:
         body = (

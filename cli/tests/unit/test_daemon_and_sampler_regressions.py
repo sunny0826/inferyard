@@ -36,7 +36,6 @@ def _shebang_python(script: Path) -> str:
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX SIGHUP / nohup daemon signal semantics")
 def test_warm_daemon_sighup_cancels_foreground_but_preserves_nohup_sig_ign() -> None:
-    # Compute the exact fingerprint for INFERYARD_BIN's shebang interpreter.
     fp = subprocess.check_output(
         [
             _shebang_python(INFERYARD_BIN),
@@ -98,7 +97,6 @@ def test_warm_daemon_sighup_cancels_foreground_but_preserves_nohup_sig_ign() -> 
     env.pop("INFERYARD_NO_DAEMON", None)
 
     try:
-        # 1. Foreground client with default SIGHUP (SIG_DFL) forwards cancel -> exits 129
         exec_ready.clear()
         fg = subprocess.Popen(
             [str(INFERYARD_BIN), "bundles", "verify"],
@@ -113,7 +111,6 @@ def test_warm_daemon_sighup_cancels_foreground_but_preserves_nohup_sig_ign() -> 
         assert fg.wait(timeout=3.0) == 128 + int(signal.SIGHUP)
         assert len(cancels_seen) == 1
 
-        # 2. nohup client inheriting SIGHUP=SIG_IGN ignores SIGHUP, then cancels on SIGTERM -> 143
         exec_ready.clear()
         bg = subprocess.Popen(
             [str(INFERYARD_BIN), "bundles", "verify"],

@@ -16,7 +16,6 @@ func TestPreviewPolystrataDecoupledEngineAndStrataPackModels(t *testing.T) {
 	p := newPreviewSession(context.Background())
 	tt := previewTester(p, 1280, 2200)
 
-	// Start from an empty library on apple silicon preview host.
 	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.downloads_polystrata_setup")))
 	s := p.state
 	s.downloads = nil
@@ -24,8 +23,6 @@ func TestPreviewPolystrataDecoupledEngineAndStrataPackModels(t *testing.T) {
 	s.registry.Models = nil
 	s.ensureDownloadsUI().hostPlatform = "darwin/arm64"
 
-	// 1. Engines tab: clicking Info opens standard Engine details drawer (no model picker);
-	// clicking Install directly runs pure-engine install without creating any model.
 	s.selected = "library"
 	s.libraryTab = libraryTabEngines
 	tt.Frame()
@@ -51,8 +48,6 @@ func TestPreviewPolystrataDecoupledEngineAndStrataPackModels(t *testing.T) {
 		t.Fatalf("expected pure-engine PolyStrata install not to register any model, got %+v", s.registry.Models)
 	}
 
-	// 2. Models tab: Strata Pack entries appear independently alongside GGUF models;
-	// details drawer exposes `inferyard model acquire-polystrata` and Download queues polystrata_model.
 	s.libraryTab = libraryTabModels
 	s.modelLibrary.catalogQuery = "Qwen3.8-Flash-Next"
 	tt.Frame()
@@ -84,7 +79,6 @@ func TestPreviewPolystrataDecoupledEngineAndStrataPackModels(t *testing.T) {
 		t.Fatalf("expected isModelEntryDownloaded(%s) == true after completion", entry.ID)
 	}
 
-	// 3. Engines tab direct Download icon button starts pure-engine install without opening drawer.
 	s.downloads = nil
 	s.registry.Engines = nil
 	s.registry.Models = nil

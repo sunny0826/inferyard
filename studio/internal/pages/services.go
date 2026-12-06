@@ -223,7 +223,6 @@ func (s *viewState) renderRunningServiceCard(c *ui.Context, state core.EngineSta
 			}
 
 			cardInsetWell(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Stretch).Padding(11, 16).Gap(t.Density.Section)).Radius(innerR).Children(func() {
-				// Column 1: Measured speed & report shortcut
 				ui.Column(c).Grow(1).MinWidth(160).Gap(4).Children(func() {
 					ui.Text(c, tr(c, "services.card.metric.speed")).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).SingleLine()
 					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
@@ -247,7 +246,6 @@ func (s *viewState) renderRunningServiceCard(c *ui.Context, state core.EngineSta
 				if !compactLayout(c) {
 					cardVerticalDivider(c)
 				}
-				// Column 2: Memory footprint + slim ratio bar
 				ui.Column(c).Grow(1).MinWidth(160).Gap(4).Children(func() {
 					ui.Text(c, tr(c, "services.card.metric.memory")).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).SingleLine()
 					ui.Text(c, memVal).FontWeight(600).FontSize(t.Type.Section).FontFeatures("tnum").TextColor(t.Color.FgPrimary).SingleLine()
@@ -271,7 +269,6 @@ func (s *viewState) renderRunningServiceCard(c *ui.Context, state core.EngineSta
 				if !compactLayout(c) {
 					cardVerticalDivider(c)
 				}
-				// Column 3: Port, context & process ownership
 				ui.Column(c).Grow(1).MinWidth(160).Gap(4).Children(func() {
 					ui.Text(c, tr(c, "services.card.metric.runtime")).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).SingleLine()
 					ui.Text(c, portCtxVal).FontWeight(600).FontSize(t.Type.Section).FontFeatures("tnum").TextColor(t.Color.FgPrimary).SingleLine()

@@ -88,14 +88,12 @@ func TestDotMatrixStateMorphAndAllShapesRenderCleanly(t *testing.T) {
 	}
 	tt.Advance(100 * time.Millisecond)
 
-	// Switch spinner -> check (triggers fly morph + color transition + success outcome).
 	pattern = dots.PatternCheck
 	color = ui.Hex("#16a34a")
 	tt.Frame()
 	tt.Advance(250 * time.Millisecond)
 	tt.Advance(900 * time.Millisecond)
 
-	// Switch check -> cross (triggers failure outcome).
 	pattern = dots.PatternCross
 	color = ui.Hex("#dc2626")
 	tt.Frame()

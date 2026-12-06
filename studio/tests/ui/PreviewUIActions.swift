@@ -14,7 +14,6 @@ extension PreviewUITests {
                 trigger.click()
             }
             expectExists(list, timeout: 5)
-            // Wait for the menu's 360ms bounce entrance to settle before measuring option frames.
             RunLoop.current.run(until: Date().addingTimeInterval(0.4))
             let option = list.staticTexts[label].firstMatch
             var clicked = false
@@ -22,8 +21,6 @@ extension PreviewUITests {
                 let viewport = list.frame.insetBy(dx: 0, dy: 4)
                 let frame = option.frame
                 if !frame.isEmpty && viewport.contains(frame) {
-                    // Move the pointer inside the list first so crossing a half-clipped edge item
-                    // finishes MyGo SelectBase's hover ScrollIntoView before clicking the target row.
                     option.hover()
                     RunLoop.current.run(until: Date().addingTimeInterval(0.08))
                     let settledViewport = list.frame.insetBy(dx: 0, dy: 4)
@@ -75,8 +72,6 @@ extension PreviewUITests {
         XCTAssertTrue(element.isHittable, "The control must be operable after scrolling")
     }
 
-    /// expandFold opens a disclosure that is part of the page rather than a
-    /// card, such as the resource sample table.
     func expandFold(_ label: String) {
         let triangle = app.disclosureTriangles[label]
         if triangle.exists {
@@ -94,23 +89,17 @@ extension PreviewUITests {
         add(attachment)
     }
 
-    /// expectBundleLabels checks the labeled evaluation-set group and each
-    /// set's description.
     func expectBundleLabels() {
         expectText("测评题集")
         expectText("· 中文综合能力")
         expectText("· SVG 动画绘图测评题集")
     }
 
-    /// prepareSpeed chooses the specialty benchmark, a segmented switch that
-    /// stays one click away instead of a dropdown.
     func prepareSpeed() {
         selectTab("长上下文速度")
         expectText("zh-context-speed · 5 次测量 · 每次输出 256 token")
     }
 
-    /// expectFirstUseGuide checks the preparation card's milestones and its
-    /// settings shortcut.
     func expectFirstUseGuide() {
         expectText("首次使用流程：1. 准备运行环境 → 2. 获取引擎与模型 → 3. 开始首次测评")
         expectExists(app.buttons["前往设置"], timeout: 5)
@@ -188,14 +177,10 @@ extension PreviewUITests {
         }
     }
 
-    /// chooseEngine picks one entry from the task page's 引擎 dropdown, which
-    /// unlocks and filters 测评模型 to compatible models.
     func chooseEngine(_ label: String) {
         chooseRichSelectOption(fieldLabel: "引擎", optionLabel: label, closeDescription: "engine selection closes")
     }
 
-    /// chooseModel picks one entry from the task page's 测评模型 dropdown.
-    /// Requires a usable engine to be selected first.
     func chooseModel(_ label: String) {
         chooseRichSelectOption(fieldLabel: "测评模型", optionLabel: label, closeDescription: "model selection closes")
     }
@@ -206,9 +191,6 @@ extension PreviewUITests {
         button.click()
     }
 
-    /// poll waits for a condition without failing the test when it times out,
-    /// so callers can probe an optional state and then recover from it. `wait`
-    /// fails the test on timeout and must stay reserved for hard assertions.
     @discardableResult
     func poll(timeout: TimeInterval, condition: () -> Bool) -> Bool {
         let deadline = ProcessInfo.processInfo.systemUptime + timeout
@@ -220,16 +202,6 @@ extension PreviewUITests {
         }
     }
 
-    /// dismissSystemNotificationIfNeeded clears a foreground macOS system
-    /// dialog and hands focus back to the app under test. On CI runners
-    /// `com.apple.UserNotificationCenter` can present a dialog in the middle of
-    /// the screen, which swallows the next synthesized click, so a click that
-    /// was delivered to the app can silently do nothing.
-    ///
-    /// The dialog's buttons expose identifiers such as `action-button-3` rather
-    /// than their localized titles, so identifiers are matched first and the
-    /// localized titles follow. Returns whether a system dialog was found, so
-    /// callers can log the retry.
     @discardableResult
     func dismissSystemNotificationIfNeeded() -> Bool {
         let center = XCUIApplication(bundleIdentifier: "com.apple.UserNotificationCenter")
@@ -280,10 +252,6 @@ extension PreviewUITests {
         button.click()
     }
 
-    /// selectTab chooses a page tab. MyGo exports RoleTab as an AXTabButton, so
-    /// macOS reports a `Tab` element whose name is its title, not a button or a
-    /// radio button. Callers assert the chosen tab's content, which proves the
-    /// choice took effect.
     func selectTab(_ name: String, timeout: TimeInterval = 5) {
         let tab = waitForTab(name, timeout: timeout)
         if !tab.isHittable {
@@ -293,16 +261,10 @@ extension PreviewUITests {
         tab.click()
     }
 
-    /// expectTab waits for a page tab, which expectText cannot find because a
-    /// tab's name is its title and its value is only the chosen flag.
     func expectTab(_ name: String, timeout: TimeInterval = 5) {
         _ = waitForTab(name, timeout: timeout)
     }
 
-    /// waitForTab polls both tab roles until one appears and returns it. A tab
-    /// can render a few frames after its page data loads, so choosing a query
-    /// once would watch the wrong one and time out even after the tab arrived;
-    /// a host may also export the same tab as a radio button.
     @discardableResult
     func waitForTab(_ name: String, timeout: TimeInterval) -> XCUIElement {
         let predicate = NSPredicate(format: "title == %@ OR label == %@", name, name)
@@ -339,7 +301,6 @@ extension PreviewUITests {
         wait("Missing text containing: \(substring)", timeout: timeout) { element.exists }
     }
 
-    /// selectSegment clicks a segmented control option (exposed by MyGo as AXRadioButton, AXTab, or AXButton).
     @discardableResult
     func selectSegment(_ name: String, in scope: XCUIElement? = nil, reveal: Bool = false, timeout: TimeInterval = 5) -> XCUIElement {
         let root = scope ?? app!

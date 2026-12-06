@@ -224,7 +224,6 @@ func TestMultiServiceParallelStartIndependentOwnersAndStop(t *testing.T) {
 		t.Fatalf("expected 2 managed services, got %d: %+v", len(list), list)
 	}
 
-	// Verify services.state event was emitted.
 	replayed, _, _ := s.Bus.Since(cursor)
 	sawServicesEvent := false
 	for _, ev := range replayed {
@@ -237,12 +236,10 @@ func TestMultiServiceParallelStartIndependentOwnersAndStop(t *testing.T) {
 		t.Fatalf("expected services.state event on EventBus, got %+v", replayed)
 	}
 
-	// ServiceLogTail works per service ID.
 	if _, logErr := s.ServiceLogTail(stA.ServiceID, 10); logErr != nil {
 		t.Fatalf("ServiceLogTail(A) failed: %+v", logErr)
 	}
 
-	// Stopping A must leave B running and clean only A's owner file.
 	if _, stopErr := s.StopManagedService(stA.ServiceID); stopErr != nil {
 		t.Fatalf("StopManagedService(A) failed: %+v", stopErr)
 	}
@@ -256,7 +253,6 @@ func TestMultiServiceParallelStartIndependentOwnersAndStop(t *testing.T) {
 		t.Fatalf("expected owner file for B still present: %v", err)
 	}
 
-	// StopAllManagedServices stops B and cleans its owner file.
 	s.StopAllManagedServices()
 	if curB, ok := s.ManagedService(stB.ServiceID); !ok || curB.State != "stopped" {
 		t.Fatalf("expected service B stopped after StopAllManagedServices, got %+v", curB)
@@ -286,7 +282,6 @@ func TestMultiServiceShutdownKeepAndReopenMixedAdoptAndExitedWhileAway(t *testin
 	}
 	stAway = waitManagedServiceState(t, s1, stAway.ServiceID, "running")
 
-	// Default Shutdown keeps both services running and preserves both owner files.
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if shutErr := s1.Shutdown(ctx); shutErr != nil {
@@ -299,7 +294,6 @@ func TestMultiServiceShutdownKeepAndReopenMixedAdoptAndExitedWhileAway(t *testin
 		t.Fatalf("expected away owner preserved: %v", statErr)
 	}
 
-	// Simulate model-away crashing with OOM while Studio is closed.
 	_ = os.WriteFile(stAway.LogPath, []byte("fatal: out of memory\n"), 0o600)
 	if proc, findErr := os.FindProcess(int(stAway.Pid)); findErr == nil {
 		_ = proc.Kill()
@@ -309,7 +303,6 @@ func TestMultiServiceShutdownKeepAndReopenMixedAdoptAndExitedWhileAway(t *testin
 		})
 	}
 
-	// Reopen a new Service on the same workspace.
 	settingsPath := filepath.Join(t.TempDir(), "settings.json")
 	rawSettings, _ := json.Marshal(UserSettings{WorkspaceRoot: &workspace})
 	if writeErr := os.WriteFile(settingsPath, rawSettings, 0o600); writeErr != nil {
@@ -333,12 +326,10 @@ func TestMultiServiceShutdownKeepAndReopenMixedAdoptAndExitedWhileAway(t *testin
 		_ = s2.ShutdownWithOptions(c, true)
 	})
 
-	// Alive service is adopted with LANAccess preserved.
 	adopted, ok := s2.ManagedService(stAlive.ServiceID)
 	if !ok || !adopted.Adopted || adopted.State != "running" || !adopted.LANAccess || adopted.Pid != stAlive.Pid {
 		t.Fatalf("expected adopted running LAN service, got %+v ok=%v", adopted, ok)
 	}
-	// Exited-while-away service produced a notice and cleared its owner file.
 	assertOwnerGone(t, serviceOwnerPath(workspace, stAway.ServiceID))
 	notices := s2.ExitedServiceNotices()
 	if len(notices) != 1 || !notices[0].WhileAway || notices[0].DetectedAt == "" || notices[0].ExitedAt != "" || notices[0].Hint != ExitHintOOM {
@@ -351,7 +342,6 @@ func TestMultiServiceShutdownKeepAndReopenMixedAdoptAndExitedWhileAway(t *testin
 		t.Fatalf("expected 0 exit notices after dismiss, got %+v", s2.ExitedServiceNotices())
 	}
 
-	// ShutdownWithOptions(stopServices=true) terminates the adopted service and clears its owner file.
 	c2, cancel2 := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel2()
 	if shutErr := s2.ShutdownWithOptions(c2, true); shutErr != nil {

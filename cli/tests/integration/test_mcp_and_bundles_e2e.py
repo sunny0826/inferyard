@@ -132,7 +132,6 @@ def test_mcp_real_stdio_subprocess_validate_start_lock_and_status(tmp_path: Path
             encoding="utf-8",
         )
 
-        # Holding the output lock must cause matrix_start to reject duplicates.
         lock_fd = acquire_output_lock(out_dir)
         dup = rpc(
             5,
@@ -148,7 +147,6 @@ def test_mcp_real_stdio_subprocess_validate_start_lock_and_status(tmp_path: Path
         os.close(lock_fd)
         lock_fd = None
 
-        # After releasing the lock, matrix_start launches real detached `matrix run` and settles.
         started = rpc(
             6,
             "tools/call",

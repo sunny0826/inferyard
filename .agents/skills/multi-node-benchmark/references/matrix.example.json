@@ -1,7 +1,7 @@
 {
   "schema_version": 3,
   "run_id": "multi-node-20261202-win",
-  "node": "San3an-win",
+  "node": "win-node",
   "expected_version": "0.0.31",
   "suite": "zh-core",
   "reasoning_mode": "off",

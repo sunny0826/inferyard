@@ -195,7 +195,6 @@ func TestStartTargetServiceLifecycleLogsAndExitNotices(t *testing.T) {
 		t.Fatalf("node preset was not saved after start: ok=%v preset=%+v", ok, preset)
 	}
 
-	// Simulate transition to running with memory_bytes and served_model.
 	runningPayload, _ := json.Marshal(map[string]any{
 		"service_id":   "svc-qwen-1",
 		"status":       "running",
@@ -225,7 +224,6 @@ func TestStartTargetServiceLifecycleLogsAndExitNotices(t *testing.T) {
 		t.Fatalf("TargetServiceLogs failed: logs=%q err=%+v", logs, apiErr)
 	}
 
-	// Simulate unexpected OOM exit notice and dismissal.
 	exitPayload, _ := json.Marshal(map[string]any{
 		"service_id":  "svc-qwen-1",
 		"status":      "exited",

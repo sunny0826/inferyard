@@ -270,7 +270,6 @@ func TestStandaloneServeLifecycle(t *testing.T) {
 		t.Fatalf("failed to discover fake assets in registry: model=%q engine=%q", modelName, engineName)
 	}
 
-	// 1. Start standalone with non-benchmark-tier context size (2048 <= fakeNCtx 4096) without any benchmark task.
 	const wantCtx int64 = 2048
 	state, apiErr := service.StartStandalone(ctx, core.StandaloneStartRequest{
 		Model:       modelName,
@@ -286,7 +285,6 @@ func TestStandaloneServeLifecycle(t *testing.T) {
 	waitEngineRunning(t, service, 30*time.Second)
 	running := service.Engine()
 
-	// Verify /v1/models returns the exact served model alias from CLI argv.
 	resp, err := http.Get(running.Endpoint + "/v1/models")
 	if err != nil {
 		t.Fatalf("GET /v1/models failed: %v", err)
@@ -303,7 +301,6 @@ func TestStandaloneServeLifecycle(t *testing.T) {
 		t.Fatalf("unexpected /v1/models response: status=%d body=%s (want exact id %q)", resp.StatusCode, string(body), DisplayName)
 	}
 
-	// Verify /props reflects the actual -m model path and -c 2048 context size passed by `serve prepare`.
 	propsResp, err := http.Get(running.Endpoint + "/props")
 	if err != nil {
 		t.Fatalf("GET /props failed: %v", err)
@@ -327,7 +324,6 @@ func TestStandaloneServeLifecycle(t *testing.T) {
 		t.Fatalf("fake engine received wrong args: n_ctx=%d (want %d), model=%q (want %q)", props.Settings.NCtx, wantCtx, gotModelPath, wantModelPath)
 	}
 
-	// Verify per-service owner file records origin == "standalone".
 	ownerFile := filepath.Join(env.Workspace, "engine-owners", core.ServiceIDFor(modelName, engineName)+".json")
 	rawOwner, err := os.ReadFile(ownerFile)
 	if err != nil {
@@ -337,7 +333,6 @@ func TestStandaloneServeLifecycle(t *testing.T) {
 		t.Fatalf("owner file missing standalone origin: %s", string(rawOwner))
 	}
 
-	// 2. Stop and verify owner file is removed.
 	if _, stopErr := service.StopEngine(); stopErr != nil {
 		t.Fatalf("StopEngine failed: %+v", stopErr)
 	}
@@ -355,7 +350,6 @@ func TestStandaloneServeLifecycle(t *testing.T) {
 		t.Fatalf("expected owner file removed after stop, err=%v", err)
 	}
 
-	// 3. Second start of the same combination reuses serve-plan.json without re-running `serve prepare`.
 	countServePrepare := func() int {
 		n := 0
 		for _, rec := range env.Recorder.Records() {

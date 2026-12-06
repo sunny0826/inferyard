@@ -12,11 +12,8 @@ Trial 1 会因 `frozen_environment_mismatch` 直接失败。本模块把可观�
 
 from __future__ import annotations
 
-# 云端 Linux VM 缺少 ACPI 电源与 cpufreq 节点时使用的显式准入策略：不要求任何字段，
-# 差异仍由 differences 完整记录。
 UNOBSERVABLE_ADMISSION = {"definition": "environment-admission.v2", "required_fields": []}
 
-# 写入候选配置的条件字段；顺序固定以便测试与渲染稳定。
 _OBSERVED_STRING_FIELDS = ("profile", "governor")
 
 
@@ -59,7 +56,6 @@ def apply_linux_fallback_conditions(config: dict, env_snap: dict) -> None:
         for field in _OBSERVED_STRING_FIELDS:
             conditions[field] = _observed_string(env_snap, field)
     else:
-        # 缺少可观测值时保留 macOS 模板的可用默认值，避免把 None 写进 schema。
         conditions["ac_online"] = _observed_bool(env_snap, "ac_online")
         if conditions["ac_online"] is None:
             conditions["ac_online"] = True

@@ -100,7 +100,6 @@ func matchPolystrataPrebuiltAsset(assets []remoteReleaseAsset, platform, backend
 	plat := strings.TrimSpace(platform)
 	normBackend := strings.ToLower(strings.TrimSpace(backend))
 	if normBackend == "hip" || normBackend == "rocm" {
-		// AMD HIP releases ship separate rdna1/2/3/4/igpu archives; avoid blind arch guessing.
 		return remoteReleaseAsset{}, false
 	}
 	for _, a := range assets {

@@ -22,7 +22,6 @@ func validateStudioThroughput(raw json.RawMessage) error {
 		return err
 	}
 	required := []string{"requests_per_second", "requests_per_second_reason", "output_tokens_per_second", "output_tokens_per_second_reason", "goodput_per_second", "goodput_per_second_reason"}
-	// Decode speed is optional so reports from older nodes still import.
 	decode := []string{"decode_tokens_per_second", "decode_tokens_per_second_reason"}
 	if err := studioClosedOptional(throughput, required, decode); err != nil {
 		return err

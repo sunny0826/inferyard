@@ -6,7 +6,6 @@ import (
 	"sync"
 )
 
-// Mask defines which grid cells belong to a lattice.
 type Mask string
 
 const (
@@ -17,7 +16,6 @@ const (
 	MaskRing    Mask = "ring"
 )
 
-// LatticeName identifies one of the 7 built-in Dots Engine layouts.
 type LatticeName string
 
 const (
@@ -30,7 +28,6 @@ const (
 	LatticeHex     LatticeName = "hex"
 )
 
-// AllLattices lists every named layout in canonical Dots Engine order.
 var AllLattices = []LatticeName{
 	LatticeSquare,
 	LatticeCircle,
@@ -41,7 +38,6 @@ var AllLattices = []LatticeName{
 	LatticeHex,
 }
 
-// LatticeSpec describes a custom dot grid.
 type LatticeSpec struct {
 	Cols int
 	Rows int
@@ -49,7 +45,6 @@ type LatticeSpec struct {
 	Hex  bool
 }
 
-// Lattice holds the precomputed coordinates of every active dot in a grid.
 type Lattice struct {
 	Cols    int
 	Rows    int
@@ -67,7 +62,6 @@ type Lattice struct {
 	Key     string
 }
 
-// Box is the rendered width and height of a lattice at a given height size.
 type Box struct {
 	Width  float64
 	Height float64
@@ -115,7 +109,6 @@ var (
 	latticeCache = map[string]*Lattice{}
 )
 
-// LatticeOf returns a cached Lattice for spec.
 func LatticeOf(spec LatticeSpec) *Lattice {
 	cols := max(1, spec.Cols)
 	rows := max(1, spec.Rows)
@@ -193,8 +186,6 @@ func LatticeOf(spec LatticeSpec) *Lattice {
 	return lat
 }
 
-// SpecForNamed resolves one of the 7 built-in layouts for grid density n.
-// Unknown names fall back to LatticeSquare.
 func SpecForNamed(name LatticeName, n int) LatticeSpec {
 	n = max(1, n)
 	switch name {
@@ -215,12 +206,10 @@ func SpecForNamed(name LatticeName, n int) LatticeSpec {
 	}
 }
 
-// LatticeFor builds or retrieves the lattice for a named layout at density n.
 func LatticeFor(name LatticeName, n int) *Lattice {
 	return LatticeOf(SpecForNamed(name, n))
 }
 
-// DensityFor picks an odd grid density that keeps dot pitch >= 4 DIPs, capped by most.
 func DensityFor(size float64, most int) int {
 	if most <= 0 {
 		most = 9
@@ -235,12 +224,10 @@ func DensityFor(size float64, most int) int {
 	return max(3, min(most, fit))
 }
 
-// PitchOf returns the cell pitch in DIPs for a lattice rendered at height size.
 func PitchOf(l *Lattice, size float64) float64 {
 	return size / (float64(l.Rows-1)*l.RowStep + 1)
 }
 
-// BoxOf returns the DIP dimensions of lattice rendered at height size.
 func BoxOf(l *Lattice, size float64) Box {
 	pitch := PitchOf(l, size)
 	extra := 0.0
@@ -253,7 +240,6 @@ func BoxOf(l *Lattice, size float64) Box {
 	}
 }
 
-// PlaceOf returns normalized [0..1] center coordinates for dot index inside BoxOf.
 func PlaceOf(l *Lattice, index int) (float64, float64) {
 	spanU := l.Width + l.Unit/2
 	spanV := l.Height + l.Unit/2

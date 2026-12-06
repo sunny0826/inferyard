@@ -3,7 +3,7 @@
 
 Wraps existing heavy real-machine and native macOS UI `mise` tasks with platform
 filtering, suite selection, dry-run inspection, and timing summaries. Multi-node
-cross-OS runs across physical machines (`64G`, `omarchy`, `San3an-win`) stay under
+cross-OS runs across physical machines (macOS / Linux / Windows) stay under
 `.agents/skills/multi-platform-e2e/SKILL.md`.
 """
 
@@ -185,7 +185,7 @@ def format_suite_table(current_platform: str) -> str:
             f"  {suite.name:<20} {status:<11} {profs:<22} {suite.task:<30} {suite.description}"
         )
     lines.append(
-        "\nMulti-node physical machine orchestration (64G / omarchy / San3an-win): "
+        "\nMulti-node physical machine orchestration (macOS / Linux / Windows): "
         "see .agents/skills/multi-platform-e2e/SKILL.md"
     )
     return "\n".join(lines)

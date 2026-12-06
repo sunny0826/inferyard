@@ -225,7 +225,6 @@ def run_setup_process(
     env = dict(os.environ)
     env["PYTHONUNBUFFERED"] = "1"
     env["PYTHONUTF8"] = "1"
-    # Isolate PolyStrata's settings.json so setup.py never reads/mutates user-global install lists.
     if os.name == "nt":
         env["APPDATA"] = str(config_dir)
     else:

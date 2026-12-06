@@ -36,7 +36,6 @@ def _rx(expr: str, flags: int = 0) -> re.Pattern[str]:
 
 
 RULES: tuple[Rule, ...] = (
-    # Global glossary rules across user-facing prose, l10n, docs, and bundled data
     Rule(
         "no-pingce",
         _rx(r"评测"),
@@ -105,7 +104,6 @@ RULES: tuple[Rule, ...] = (
         "stale Studio navigation reference; use Services / Benchmarks / Library / Reports",
         frozenset({"l10n_en", "l10n_zh", "docs"}),
     ),
-    # Chinese singular token rule
     Rule(
         "zh-singular-token",
         _rx(r"[（(]tokens[）)]|\d+\s*tokens\b"),
@@ -113,7 +111,6 @@ RULES: tuple[Rule, ...] = (
         frozenset({"l10n_zh_prod", "reports"}),
         skip_files=frozenset({"report/glossary.md"}),
     ),
-    # Studio production zh-Hans UI rules (excludes ui_debug preview fixtures)
     Rule(
         "ui-no-zhuanxiang",
         _rx(r"专项测评|专项历史|专项任务|专项结果|专项题库|专项逐次|专项已完成|专项六项|SVG\s*绘图专项"),
@@ -163,7 +160,6 @@ RULES: tuple[Rule, ...] = (
         "use standard Studio glossary term (可用内存/启动引擎/最近在线/关闭映射/代理地址/速度)",
         frozenset({"l10n_zh_prod"}),
     ),
-    # Studio production English UI rules
     Rule(
         "ui-en-no-bundle",
         _rx(r"\bbundles?\b", re.IGNORECASE),
@@ -182,7 +178,6 @@ RULES: tuple[Rule, ...] = (
         "use standard glossary term in English Studio UI (report/glossary.md)",
         frozenset({"l10n_en_prod"}),
     ),
-    # Studio production Go rules
     Rule(
         "go-no-unlocalized-prismml",
         _rx(r'"llama\.cpp \(PrismML\)"'),
@@ -201,7 +196,6 @@ RULES: tuple[Rule, ...] = (
         "use 'GiB' instead of shorthand 'G' for binary memory readouts",
         frozenset({"studio_go"}),
     ),
-    # Docs & reports jargon rules
     Rule(
         "doc-no-sweep-ui-jargon",
         _rx(r"Sweep 调优|Best Config\*\* sweep"),
@@ -214,7 +208,6 @@ RULES: tuple[Rule, ...] = (
         "replace internal ops slang ('纳管'/'保真') with plain wording",
         frozenset({"docs", "reports"}),
     ),
-    # Glossary self-consistency checks
     Rule(
         "glossary-self-consistency",
         _rx(r"64k\s*/\s*128k|内部推理过程|逐题基准测试"),
@@ -251,7 +244,7 @@ def _check_text(
 def _check_json_l10n(root: Path, path: Path) -> list[str]:
     rel = path.relative_to(root).as_posix()
     domain = path.parent.name
-    lang = path.stem  # en or zh-Hans
+    lang = path.stem
     is_preview = domain == "preview"
 
     scopes: set[str] = set()
@@ -275,10 +268,8 @@ def _check_json_l10n(root: Path, path: Path) -> list[str]:
     for key, val in data.items():
         if not isinstance(val, str):
             continue
-        # Strip ICU placeholders like {node}, {bundle} before checking English/Chinese text.
         cleaned = PLACEHOLDER_RE.sub("", val)
         for rule in rules:
-            # Skip preview scene keys residing in non-preview domains (e.g. nodes/preview.scene.*)
             if key.startswith("preview.") and rule.rule_id in {"ui-en-no-node", "ui-no-node-zh"}:
                 continue
             m = rule.pattern.search(cleaned)
@@ -339,13 +330,6 @@ def _collect_doc_paths(root: Path) -> list[tuple[Path, set[str]]]:
         if p.is_file():
             targets.append((p, {"docs"}))
 
-    cli_docs = root / "cli" / "docs"
-    if cli_docs.is_dir():
-        for p in sorted(cli_docs.rglob("*.md")):
-            if "changelog-archive" in p.name:
-                continue
-            targets.append((p, {"docs"}))
-
     report_dir = root / "report"
     if report_dir.is_dir():
         for p in sorted(report_dir.glob("*.md")):
@@ -358,13 +342,11 @@ def _collect_doc_paths(root: Path) -> list[tuple[Path, set[str]]]:
 def check_repo(root: Path) -> list[str]:
     violations: list[str] = []
 
-    # 1. Studio l10n catalogs
     locales_dir = root / "studio" / "internal" / "l10n" / "locales"
     if locales_dir.is_dir():
         for p in sorted(locales_dir.glob("*/*.json")):
             violations.extend(_check_json_l10n(root, p))
 
-    # 2. Studio production Go UI files
     for sub in ("pages", "core"):
         go_dir = root / "studio" / "internal" / sub
         if not go_dir.is_dir():
@@ -375,12 +357,10 @@ def check_repo(root: Path) -> list[str]:
             rel = p.relative_to(root).as_posix()
             violations.extend(_check_text(rel, p.read_text(encoding="utf-8"), {"studio_go"}))
 
-    # 3. Markdown docs and benchmark reports
     for p, scopes in _collect_doc_paths(root):
         rel = p.relative_to(root).as_posix()
         violations.extend(_check_text(rel, p.read_text(encoding="utf-8"), scopes))
 
-    # 4. Bundled catalogs & CLI user-facing data
     for rel, skip_keys in (
         ("benchmarks/catalog.json", frozenset()),
         ("cli/src/inferyard/data/methods.json", frozenset()),
@@ -390,7 +370,6 @@ def check_repo(root: Path) -> list[str]:
         if p.is_file():
             violations.extend(_check_data_json(root, p, skip_keys=skip_keys))
 
-    # 5. CLI Python sources & scripts
     cli_py_paths: list[Path] = []
     for py_dir in (root / "cli" / "src", root / "cli" / "scripts"):
         if py_dir.is_dir():

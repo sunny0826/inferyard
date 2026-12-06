@@ -100,7 +100,6 @@ def startup(
         ngl = "0" if backend == "cpu" else "99"
         if standalone:
             if ngl != "0" and platform.system() != "Darwin":
-                # Discrete GPUs let llama.cpp --fit spill layers to host RAM; Metal stays pinned.
                 ngl = "auto"
             return [
                 "-m",

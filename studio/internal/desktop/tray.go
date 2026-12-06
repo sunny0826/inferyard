@@ -30,7 +30,6 @@ type trayRenderKey struct {
 	localeEpoch uint64
 }
 
-// TrayController manages the Studio system tray icon and close-to-tray behavior.
 type TrayController struct {
 	hooks         trayHooks
 	nativeMu      sync.Mutex

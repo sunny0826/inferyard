@@ -51,9 +51,6 @@ func isKnownPolystrataArchiveSample(archiveSHA, canonRoot, fullPath string, d fs
 	return copyErr == nil && n == polystrataPinnedSampleBytes && hex.EncodeToString(h.Sum(nil)) == polystrataPinnedSampleSHA256
 }
 
-// isAllowedPolystrataVenvSymlink permits standard python* interpreter symlinks inside a genuine
-// non-symlink .venv/bin or .venv/Scripts directory of a managed PolyStrata runtime (at either
-// root/.venv or root/terminal/.venv), while rejecting unrelated or arbitrary external targets.
 func isAllowedPolystrataVenvSymlink(canonInstallDir, linkPath string, resultsRoot *string) bool {
 	matchedVenv := false
 	for _, venvDir := range []string{

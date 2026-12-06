@@ -111,7 +111,6 @@ def test_vllm_startup_enforces_eager_only_when_cpu_is_confirmed(
     default_args, _ = launch.startup(inst, "/tmp/model", "m", 8192, 48857)
     assert "--enforce-eager" not in default_args
 
-    # Linux CUDA host without nvidia-smi in PATH must preserve vLLM default compilation.
     monkeypatch.setattr(platform, "system", lambda: "Linux")
     monkeypatch.setenv("PATH", "")
     linux_standalone, _ = launch.startup(
@@ -119,7 +118,6 @@ def test_vllm_startup_enforces_eager_only_when_cpu_is_confirmed(
     )
     assert "--enforce-eager" not in linux_standalone
 
-    # Darwin probe failure / timeout must preserve vLLM default compilation.
     monkeypatch.setattr(platform, "system", lambda: "Darwin")
     monkeypatch.setattr(
         device_macos,
@@ -133,7 +131,6 @@ def test_vllm_startup_enforces_eager_only_when_cpu_is_confirmed(
     )
     assert "--enforce-eager" not in timeout_standalone
 
-    # Darwin with real Apple Silicon Metal GPU keeps compilation enabled.
     metal_profiler = json.dumps(
         {
             "SPDisplaysDataType": [
@@ -156,7 +153,6 @@ def test_vllm_startup_enforces_eager_only_when_cpu_is_confirmed(
     )
     assert "--enforce-eager" not in darwin_metal
 
-    # Darwin virtualized VM confirmed without Metal GPU enables --enforce-eager.
     vm_profiler = json.dumps(
         {"SPDisplaysDataType": [{"sppci_model": "Apple Paravirtual device"}]}
     )

@@ -84,8 +84,6 @@ final class PreviewUITests: XCTestCase {
         let downloadedModelLabel = downloadedModel + " · GGUF"
         expectInstalledModelCard(title: downloadedModel, format: "GGUF")
         XCTAssertFalse(app.popUpButtons["模型"].exists, "Models must not offer an inline pair selector")
-        // The sidebar benchmark entry switches to benchmarks without resetting
-        // or confirming; the pair is chosen on the benchmark flow page.
         click("测评")
         chooseModel(downloadedModelLabel)
         XCTAssertFalse(app.buttons["确认开始新任务"].exists, "Task nav must not ask to confirm")
@@ -114,7 +112,6 @@ final class PreviewUITests: XCTestCase {
         expectText("运行历史表")
         click("报告")
         expectTab("测评报告")
-        // MyGo exports a button's name as its accessibility title, never its label.
         let report = app.buttons.matching(NSPredicate(format: "title BEGINSWITH %@", "打开报告 · preview-report-")).firstMatch
         wait("New task must preserve the generated report", timeout: 5) { report.exists }
     }
@@ -124,11 +121,8 @@ final class PreviewUITests: XCTestCase {
         click("取消任务", timeout: 10)
         expectExists(app.buttons["确认取消任务"], timeout: 5)
         keepScreenshot("Cancel asks before discarding the run")
-        // A system notification dialog can swallow the confirming click, which
-        // leaves the modal open and stalls every later step.
         dismissSystemNotificationIfNeeded()
         click("确认取消任务")
-        // Probing must not fail the test: a swallowed click is recoverable here.
         if !poll(timeout: 1.5, condition: { !self.app.buttons["确认取消任务"].exists }) {
             if dismissSystemNotificationIfNeeded() {
                 let note = XCTAttachment(string: "Retried 确认取消任务 after a system dialog stole focus")
@@ -273,8 +267,6 @@ final class PreviewUITests: XCTestCase {
         queue.click()
         expectText("任务队列", timeout: 3)
         keepScreenshot("Task icon opens live queue panel")
-        // Under accelerated debug clocks the queued item can promote or finish during screenshot capture,
-        // changing "测评 1 · 等待 1" to "测评 1" or unmounting the status icon altogether.
         let queueClose = app.buttons.matching(NSPredicate(format: "title BEGINSWITH %@", "测评 ")).firstMatch
         if queueClose.exists && queueClose.isHittable {
             queueClose.click()

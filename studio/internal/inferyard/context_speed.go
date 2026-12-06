@@ -80,8 +80,6 @@ func ParseContextSpeed(raw []byte, exitCode int) (ContextSpeedResult, error) {
 	return value, nil
 }
 
-// ParseContextSpeedDocument validates a raw context_speed_result.v1 JSON document
-// returned directly over node RPC or loaded from Studio's local remote_speed cache.
 func ParseContextSpeedDocument(raw []byte) (ContextSpeedResult, error) {
 	fail := func() (ContextSpeedResult, error) { return ContextSpeedResult{}, errSpeedResult }
 	if !utf8.Valid(raw) {

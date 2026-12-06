@@ -13,7 +13,6 @@ import (
 	"strings"
 )
 
-// AssetDeleteInfo describes the validated target and disk impact of deleting an asset.
 type AssetDeleteInfo struct {
 	Kind              string
 	Name              string
@@ -309,7 +308,6 @@ func isStandardModelProtectedByPolystrata(canonAsset, canonTarget string, target
 	return prot.touchesFile(canonAsset) || prot.touchesFile(canonTarget) || (targetIsDir && prot.touchesDir(canonTarget))
 }
 
-// InspectDeleteAsset previews the deletion scope and reclaimable disk size without mutating state.
 func (s *Service) InspectDeleteAsset(kind, name string) (AssetDeleteInfo, *ApiError) {
 	if (kind != "model" && kind != "engine") || strings.TrimSpace(name) == "" {
 		return AssetDeleteInfo{}, Err("invalid_request")

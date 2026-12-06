@@ -190,7 +190,6 @@ def test_engine_only_rejects_wrong_platform_and_rolls_back_on_failure(tmp_path: 
         )
     assert not out_missing.exists()
 
-    # Apple Silicon must reject Linux ELF strata-poly even though the binary filename matches.
     linux_elf_tar = _make_tar_gz(
         tmp_path / "strata-poly-linux-x64-cuda13.tar.gz", [("exec", "strata-poly", _FAKE_ELF_X64)]
     )
@@ -202,7 +201,6 @@ def test_engine_only_rejects_wrong_platform_and_rolls_back_on_failure(tmp_path: 
             venv_creator=lambda p: _fake_venv_creator(p, system="Darwin"), pip_installer=lambda *_a: None,
         )
 
-    # Initial valid Linux engine-only install + sentinel file in original .venv
     out = tmp_path / "engines" / "ps-linux-rollback"
     prepare_polystrata_engine_only(
         out, data_dir=tmp_path / "data-rb", backend="cuda", source=str(src_tar),
@@ -216,7 +214,6 @@ def test_engine_only_rejects_wrong_platform_and_rolls_back_on_failure(tmp_path: 
     venv_sentinel.write_text("ok", encoding="utf-8")
     assert bin_path.read_bytes() == _FAKE_ELF_X64
 
-    # Windows zip on Linux --resume rejected without touching existing binary or .venv.
     win_zip = _make_zip(tmp_path / "strata-poly-windows-x64.zip", {"strata-poly.exe": _FAKE_PE_X64})
     with pytest.raises(PreparationError, match="polystrata_runtime_invalid"):
         prepare_polystrata_engine_only(
@@ -228,7 +225,6 @@ def test_engine_only_rejects_wrong_platform_and_rolls_back_on_failure(tmp_path: 
         )
     assert bin_path.read_bytes() == _FAKE_ELF_X64 and venv_sentinel.is_file()
 
-    # Post-publish pip failure rolls back BOTH strata-poly binary AND recreated .venv.
     v2_linux = _make_tar_gz(
         tmp_path / "strata-poly-linux-x64-cuda13-v2.tar.gz",
         [("exec", "strata-poly", _FAKE_ELF_X64_V2)],
@@ -307,7 +303,6 @@ print(json.dumps({"schema_version": 1, "event": "done", "run_config": str(cfg_pa
     inst_doc["version"] = "v0.2.20-poly.9"
     inst_file.write_text(json.dumps(inst_doc), encoding="utf-8")
 
-    # Pre-existing unrelated config + UTF-8 BOM target shared config with user sampling/env.
     existing_pack = data_dir / "packs" / "aaa"
     existing_pack.mkdir(parents=True, exist_ok=True)
     (data_dir / "strata-aaa.json").write_text(

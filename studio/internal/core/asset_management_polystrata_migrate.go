@@ -417,7 +417,6 @@ func parseAndResolvePolystrataRefs(cfgPath, declWorkDir, declDataDir string, inc
 
 	cfgDir := filepath.Dir(cfgPath)
 	files, dirs := resolvePolystrataConfigRefsWithBases(cfg.Args, rawMap, cfgDir, polystrataConfigBases(cfg.Cwd, declWorkDir, cfgDir, declDataDir))
-	// CLI inspect_polystrata_payload ignores relative cwd; union non-cwd bases so CLI-resolved weights stay protected too.
 	if includeNonRelCwd {
 		if trimmedCwd := strings.TrimSpace(cfg.Cwd); trimmedCwd != "" && !filepath.IsAbs(trimmedCwd) {
 			cliFiles, cliDirs := resolvePolystrataConfigRefsWithBases(cfg.Args, rawMap, cfgDir, polystrataConfigBases("", declWorkDir, cfgDir, declDataDir))

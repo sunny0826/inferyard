@@ -2,7 +2,6 @@ package dots
 
 import "math"
 
-// DotShape identifies one of the 9 built-in dot shapes.
 type DotShape string
 
 const (
@@ -17,7 +16,6 @@ const (
 	DotDash     DotShape = "dash"
 )
 
-// AllDotShapes lists every supported dot shape in canonical Dots Engine order.
 var AllDotShapes = []DotShape{
 	DotRound,
 	DotSquare,
@@ -30,7 +28,6 @@ var AllDotShapes = []DotShape{
 	DotDash,
 }
 
-// DotFormKind classifies how a dot shape is rasterized.
 type DotFormKind int
 
 const (
@@ -39,7 +36,6 @@ const (
 	DotFormPolygon
 )
 
-// DotForm describes the normalized [0..1] geometry of a dot.
 type DotForm struct {
 	Kind   DotFormKind
 	Corner float64
@@ -48,7 +44,6 @@ type DotForm struct {
 	Points []Point
 }
 
-// DotSpec pairs a DotForm with its cell fill ratio.
 type DotSpec struct {
 	Form DotForm
 	Fill float64
@@ -110,7 +105,6 @@ var dotSpecs = map[DotShape]DotSpec{
 	},
 }
 
-// LookupDot resolves shape to its DotSpec, falling back to DotRound.
 func LookupDot(shape DotShape) (DotShape, DotSpec) {
 	if spec, ok := dotSpecs[shape]; ok {
 		return shape, spec
@@ -118,7 +112,6 @@ func LookupDot(shape DotShape) (DotShape, DotSpec) {
 	return DotRound, dotSpecs[DotRound]
 }
 
-// Visual look constants mirroring dot-matrix-look.ts.
 const (
 	FloorLight      = 0.12
 	FloorDark       = 0.14
@@ -142,7 +135,6 @@ const (
 	BlurMax   = 3.0
 )
 
-// FloorOf returns the base unlit-dot alpha for pitch and theme darkness.
 func FloorOf(pitch float64, dark bool) float64 {
 	small := pitch < FloorSmallPitch
 	if dark {
@@ -157,7 +149,6 @@ func FloorOf(pitch float64, dark bool) float64 {
 	return FloorLight
 }
 
-// SoftenOf returns optional pixel softening radius in DIPs.
 func SoftenOf(shape DotShape, pitch float64) float64 {
 	_, spec := LookupDot(shape)
 	if spec.Form.Kind == DotFormBox && spec.Form.Soft {
@@ -166,7 +157,6 @@ func SoftenOf(shape DotShape, pitch float64) float64 {
 	return 0
 }
 
-// CoreOf returns the hot-core intensity [0..1] for a dot light level.
 func CoreOf(light float64) float64 {
 	if light <= CoreFrom {
 		return 0
@@ -174,12 +164,10 @@ func CoreOf(light float64) float64 {
 	return (light - CoreFrom) / (1 - CoreFrom)
 }
 
-// HaloOf returns the outer glow radius in DIPs.
 func HaloOf(shape DotShape, glow, pitch float64) float64 {
 	return pitch*HaloWideReach*glow*1.5 + SoftenOf(shape, pitch)*3
 }
 
-// PaletteWeight returns the contribution [0..1] of palette entry index at tint.
 func PaletteWeight(count, index int, tint float64) float64 {
 	if count <= 1 {
 		if index == 0 {

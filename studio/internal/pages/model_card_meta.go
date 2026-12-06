@@ -13,7 +13,6 @@ import (
 
 var modelParamSizeRe = regexp.MustCompile(`(?i)(?:^|[-_.\s])(\d+(?:\.\d+)?[BM])(?:$|[-_.\s])`)
 
-// formatModelBrandArch normalizes architecture identifiers to canonical brand casing (typography-4).
 func formatModelBrandArch(arch string) string {
 	trimmed := strings.TrimSpace(arch)
 	if trimmed == "" {

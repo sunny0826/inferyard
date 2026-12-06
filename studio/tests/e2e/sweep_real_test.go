@@ -108,8 +108,6 @@ func setupLocalNodeFakeWorkspace(t *testing.T, modelFiles []string) (*Env, *core
 	for time.Now().Before(deadline) {
 		reg := svc.Registry()
 		if !reg.Refreshing {
-			// Prefer the authoritative local_installation entry: a receipt-less bare binary
-			// in the same directory must never sort ahead of the registered installation.
 			for _, eng := range reg.Engines {
 				if eng.Kind == "local_installation" {
 					engineName = eng.Name
@@ -167,8 +165,6 @@ func waitSweepTerminal(t *testing.T, svc *core.Service, sweepID string, timeout 
 	return core.SweepRecord{}
 }
 
-// INV-SWEEP-01: Parameter grid exclusion, real execution, recommendation, preset save,
-// crash recovery via ContinueSweep without re-running completed items, and 2-round combo funnel.
 func TestSweepRealLifecycleComboAndCrashResume(t *testing.T) {
 	allowParallel(t)
 	t.Run("GridAndCrashResume", func(t *testing.T) {
@@ -185,7 +181,6 @@ func runSweepGridAndCrashResume(t *testing.T) {
 	env, svc, engineName, models := setupLocalNodeFakeWorkspace(t, []string{"Fake-Alpha.gguf"})
 	ctx := context.Background()
 
-	// 1. Parameter grid: FlashAttn [on, off] x KVCacheType [f16, q8_0] -> 3 runnable + 1 invalid_combo.
 	gridReq := core.SweepStartRequest{
 		Base: core.StandaloneStartRequest{
 			Model:       models[0],
@@ -239,7 +234,6 @@ func runSweepGridAndCrashResume(t *testing.T) {
 		t.Fatalf("expected sweep recommendation, got %+v", final.Recommendation)
 	}
 
-	// Save winner as named preset and verify duplicate overwrite protection.
 	winner := final.Items[*final.Recommendation.Index]
 	preset := core.ServicePreset{
 		PresetName:  "sweep-winner",
@@ -255,7 +249,6 @@ func runSweepGridAndCrashResume(t *testing.T) {
 		t.Fatal("expected duplicate preset save without allowOverwrite to fail")
 	}
 
-	// 2. Crash recovery: simulate interrupted sweep (item 0 done, item 1 pending) on fresh core.Service.
 	resumed := final
 	resumed.ID = "sweep-crash-resume-e2e"
 	resumed.State = core.SweepStateInterrupted
@@ -275,7 +268,6 @@ func runSweepGridAndCrashResume(t *testing.T) {
 	}
 	writeJSONFile(t, filepath.Join(resumeDir, "sweep.json"), resumed)
 
-	// Shut down first service instance before restarting fresh core.Service for crash recovery.
 	shut1, cancel1 := context.WithTimeout(ctx, 15*time.Second)
 	_ = svc.Shutdown(shut1)
 	cancel1()
@@ -311,7 +303,6 @@ func runSweepComboFunnel(t *testing.T) {
 	_, svc, engineName, models := setupLocalNodeFakeWorkspace(t, []string{"Fake-Alpha.gguf", "Fake-Beta.gguf"})
 	ctx := context.Background()
 
-	// Two-round Combo funnel: 1 engine x 2 models -> promote top-1 -> round-2 FlashAttn [on, off].
 	comboStart, apiErr := svc.StartSweep(ctx, core.SweepStartRequest{
 		Combo: &core.SweepComboRequest{
 			Engines:     []string{engineName},
@@ -370,7 +361,6 @@ func waitAssetsReady(t *testing.T, svc *core.Service) {
 	t.Fatalf("registry did not populate: %+v", svc.Registry())
 }
 
-// INV-SWEEP-01 (remote): Real loopback Go Hub <-> Python NodeAgent remote sweep execution & synced report.
 func TestRemoteNodeSweepLifecycle(t *testing.T) {
 	allowParallel(t)
 	cliPath := ResolveCLI(t)

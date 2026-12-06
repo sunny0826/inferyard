@@ -54,7 +54,7 @@ type sidebarStatusSpec struct {
 	dotPulse    bool
 	kind        stateKind
 	highlight   bool
-	progress    float64 // < 0 hides mini bar
+	progress    float64
 	popWidth    float32
 	leading     func()
 	leadingWith func(hovered bool)

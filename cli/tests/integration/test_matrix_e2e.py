@@ -251,8 +251,6 @@ def test_matrix_real_executor_smoke_gate_decode_floor_and_resume(
         decode_tps=48.0,
     )
 
-    # Shebang Python scripts report sys.executable as psutil exe(); allow only our two fake
-    # fixtures while keeping every other startup/argv/model/context validation check intact.
     fake_paths = {good_engine.resolve(), bad_engine.resolve()}
     py_exe = Path(sys.executable).resolve()
     orig_exec_matches = local_startup._executable_matches
@@ -265,7 +263,6 @@ def test_matrix_real_executor_smoke_gate_decode_floor_and_resume(
     monkeypatch.setattr(local_startup, "_executable_matches", _match_with_shebang_fixture)
     monkeypatch.setattr(local_candidate, "_executable_matches", _match_with_shebang_fixture)
 
-    # Reject forbidden credential extra_args before touching any engine.
     bad_plan_path = tmp_path / "bad-plan.json"
     bad_plan_path.write_text(
         json.dumps(
@@ -291,7 +288,6 @@ def test_matrix_real_executor_smoke_gate_decode_floor_and_resume(
     with pytest.raises(ContractError):
         load_plan(bad_plan_path)
 
-    # Real plan: smoke gate + speed-floor pass + cached smoke & speed-floor fail + smoke_blocked.
     plan_path = tmp_path / "plan.json"
     plan_path.write_text(
         json.dumps(
@@ -354,8 +350,6 @@ def test_matrix_real_executor_smoke_gate_decode_floor_and_resume(
     assert smoke_by_engine["Bad"]["status"] == "failed"
     assert smoke_by_engine["Bad"]["reason"] == "smoke_below_threshold"
 
-    # Verify cross-group smoke cache reuse: slow-group shares Good x M with pass-group,
-    # so only pass-group and blocked-group may have smoke attempt directories (1 attempt each).
     smoke_dirs = sorted(p.name for p in (out_dir / "smoke").iterdir() if p.is_dir())
     assert smoke_dirs == [
         "blocked-group--e0m0--c4096--base",
@@ -368,7 +362,6 @@ def test_matrix_real_executor_smoke_gate_decode_floor_and_resume(
     by_group = {trial["group"]: trial for trial in summary["trials"]}
     assert by_group["pass-group"]["status"] == "done"
     assert by_group["pass-group"]["speed_metric"] == "decode_tokens_per_second"
-    # L07 decode speed uses (predicted_n - 1) / predicted_seconds = 15 / (16 / 48) = 45.0 tok/s.
     assert by_group["pass-group"]["decode_tokens_per_second"] == pytest.approx(45.0, rel=0.05)
     assert by_group["pass-group"]["below_speed_floor"] is False
 
@@ -385,7 +378,6 @@ def test_matrix_real_executor_smoke_gate_decode_floor_and_resume(
     assert report_doc["schema_version"] == 3 and len(report_doc["runs"]) == 2
     assert (out_dir / "matrix-summary.json").is_file()
 
-    # Idempotent resume: second run on same --out must NOT execute any trial or smoke calls.
     calls: list[str] = []
 
     async def fail_if_called(_job_dir: Path, params: dict):

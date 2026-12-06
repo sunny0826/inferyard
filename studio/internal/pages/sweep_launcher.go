@@ -34,7 +34,6 @@ func hasAnySweepAxisInput(values map[core.RunParamField]map[string]bool, custom 
 	return false
 }
 
-// sweepSelection renders the launcher when the "best config" tab is active in tune-parameters mode.
 func (s *viewState) sweepSelection(c *ui.Context) bool {
 	if s.speed == nil || !s.speed.sweep || s.sweepState().mode == sweepModeCombo {
 		return false
@@ -319,7 +318,6 @@ func (s *viewState) openPreviewSweep(rec core.SweepRecord) {
 	s.enqueueStatusToast(l10n.TR("sweep.toast.started"))
 }
 
-// submitSweep starts a batch, or asks to confirm stopping the services the node is running.
 func (s *viewState) submitSweep(req core.SweepStartRequest) {
 	if s.service == nil {
 		return

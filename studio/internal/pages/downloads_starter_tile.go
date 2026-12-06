@@ -39,7 +39,7 @@ func starterRowCompact(c *ui.Context, onCanvas, showScoreCol, showSpeedCol bool)
 	if showSpeedCol {
 		metricsW += 104
 	}
-	chromeW := float32(379) // sidebar + page/card padding + radio/icon + gap
+	chromeW := float32(379)
 	if !onCanvas {
 		chromeW += 36
 	}
@@ -106,7 +106,6 @@ func (s *viewState) starterOptionRow(c *ui.Context, key string, opt starterOptio
 
 	rowCard.Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Section).Children(func() {
-			// Left: radio + icon + title / tier / engine & summary
 			ui.Row(c).Grow(1).MinWidth(220).AlignItems(ui.Center).Gap(t.Density.Stack).Children(func() {
 				checkCircle := ui.Box(c).Size(18, 18).Radius(t.Radius.Full).AlignItems(ui.Center).Justify(ui.Center).Shrink(0)
 				if selected {
@@ -152,7 +151,6 @@ func (s *viewState) starterOptionRow(c *ui.Context, key string, opt starterOptio
 				})
 			})
 
-			// Right: vertically aligned metric columns extending cleanly to the right edge
 			if !compact {
 				renderStarterRowMetricColumns(c, opt, showScoreCol, showSpeedCol, defaultSpeedKey)
 			}

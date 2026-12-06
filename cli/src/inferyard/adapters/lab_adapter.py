@@ -31,7 +31,6 @@ class LabAdapter(LabParameters, NativeObservation, LabTransport):
     halt_on_failed = True
     idle_source = "/lab/v1/lifecycle"
     engine_id = None
-    # Set to an engine timing definition to record the final engine `timings` of each request.
     timing_definition = None
 
     def __init__(self, origin, *, secret=None, transport=None):

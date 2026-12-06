@@ -327,7 +327,6 @@ func TestRecoverAfterCLICompatibleInvalidatesInFlightRefreshAndUpdatesLocalNodeV
 		t.Fatalf("expected local node CLIVersion=0.0.33 (actual probed CLI), got %q", local.CLIVersion)
 	}
 
-	// Simulate in-flight device/assets refreshes started under old CLI before LastError is written.
 	s.mu.Lock()
 	s.device.Refreshing = true
 	s.assets.AssetsRefreshing = true

@@ -59,8 +59,6 @@ func headerPlainIconButtonBase(c *ui.Context, label string) (ui.Element, float32
 	return b, glyph
 }
 
-// headerPlainIconButton renders a borderless toolbar icon button matching the left
-// sidebar header's plain chrome language, with deferred hover/press tinting.
 func headerPlainIconButton(c *ui.Context, icon func() *ui.SVG, label string) ui.Element {
 	t := tokens(c)
 	b, glyph := headerPlainIconButtonBase(c, label)
@@ -119,8 +117,6 @@ func headerDangerIconButton(c *ui.Context, icon func() *ui.SVG, label string) ui
 	return b
 }
 
-// headerPrimaryCTAButton renders a compact toolbar primary action with an optional
-// leading Remix icon and concise label, keeping full accessible naming and tooltip.
 func headerPrimaryCTAButton(
 	c *ui.Context,
 	icon func() *ui.SVG,

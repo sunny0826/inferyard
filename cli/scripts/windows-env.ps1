@@ -1,4 +1,3 @@
-# Dot-source this file to keep every development write on D:.
 $ErrorActionPreference = 'Stop'
 $benchRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 if ([System.IO.Path]::GetPathRoot($benchRoot) -ne 'D:\') {

@@ -263,8 +263,6 @@ func (s *viewState) contentView(c *ui.Context) {
 	}
 }
 
-// pageOrder ranks pages in sidebar order, so a page change knows which
-// way it travels; settings, in the footer, comes last.
 func pageOrder(page string) int {
 	for i, n := range navigation {
 		if n.id == page {

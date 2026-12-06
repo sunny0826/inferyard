@@ -43,7 +43,6 @@ func (p *previewSession) startStrataSetup(req core.StrataSetupRequest) {
 	p.noticeKey = "preview.notice.polystrata_started"
 }
 
-// installStrataAsset registers a simulated managed Strata install for the preview registry.
 func (p *previewSession) installStrataAsset(task *core.DownloadTask) {
 	s := p.state
 	instPath := emptyText(task.InstallationPath)

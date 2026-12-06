@@ -79,7 +79,6 @@ THROUGHPUT = obj(
         "decode_tokens_per_second": nullable(NONNEGATIVE),
         "decode_tokens_per_second_reason": nullable(LABEL),
     },
-    # Decode speed is optional so reports from older nodes still import.
     [
         "requests_per_second",
         "requests_per_second_reason",

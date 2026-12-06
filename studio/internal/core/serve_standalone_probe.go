@@ -132,9 +132,6 @@ func (s *Service) checkServeSupported(ctx context.Context, cliPath string) bool 
 	return supported
 }
 
-// resolveServeCLI verifies the CLI supports standalone serve; when the binary
-// fingerprint matches a previously confirmed positive probe, it skips spawning
-// CLI subprocesses even after probeTTL expires.
 func (s *Service) resolveServeCLI(ctx context.Context, u UserSettings) (string, *ApiError) {
 	rawPath := s.configuredCLIPath(u)
 	found, err := exec.LookPath(rawPath)

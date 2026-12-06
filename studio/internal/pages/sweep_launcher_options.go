@@ -28,7 +28,6 @@ func isNumericSweepAxis(field core.RunParamField) bool {
 	return false
 }
 
-// parseSweepCustomValues splits comma/whitespace-separated candidates and rejects any invalid token.
 func parseSweepCustomValues(field core.RunParamField, raw string) ([]string, bool) {
 	parts := strings.FieldsFunc(raw, func(r rune) bool {
 		return r == ',' || r == '，' || r == ' ' || r == '\t' || r == '\n' || r == '\r'
@@ -55,7 +54,6 @@ func sweepCustomPlaceholder(field core.RunParamField) string {
 	return ""
 }
 
-// sweepAxisOptions lists the candidate values the launcher offers per tunable field.
 func sweepAxisOptions(field core.RunParamField, model core.ModelAsset, hasModel bool) []sweepAxisOption {
 	return sweepAxisOptionsFor(l10n.CurrentLocale(), field, model, hasModel)
 }
@@ -139,7 +137,6 @@ func parseSweepBaseContext(raw string) (int64, bool) {
 	return n, true
 }
 
-// formatSweepMemoryPair increases decimal precision when rounding would make estimated == available.
 func formatSweepMemoryPair(estimated, available float64) (string, string) {
 	for _, prec := range []int{1, 2, 3, 4} {
 		est := strconv.FormatFloat(estimated, 'f', prec, 64)

@@ -161,7 +161,6 @@ async def run_trial(
             if service:
                 deps.guard(config, files)
             elif not all(item.unchanged() for item in files):
-                # Incarnation-checked paths verify full binding at preflight and trial seal.
                 raise PreflightError("identity_file_changed")
         if safety is not None:
             if thermal and isinstance(safety, SafetyGuard):
@@ -403,7 +402,6 @@ async def run_trial(
                 if diagnostic:
                     code, reason = 3, "diagnostic_run_not_formal"
         if hasattr(adapter, "verify_service"):
-            # Requests only re-checked process incarnations; prove the full binding still holds.
             await adapter.verify_service(config["execution"]["idle_wait_seconds"])
             if safety is not None:
                 guard(config, files, service=False, thermal=True)

@@ -33,7 +33,7 @@ def test_throughput_semantics_require_decode_value_and_reason_together():
         "output_tokens_per_second": 2.0, "output_tokens_per_second_reason": None,
         "goodput_per_second": None, "goodput_per_second_reason": "x",
     }
-    _validate_throughput({"throughput": base}, "run")  # older reports omit both keys
+    _validate_throughput({"throughput": base}, "run")
     _validate_throughput(
         {"throughput": {**base, "decode_tokens_per_second": 3.0,
                         "decode_tokens_per_second_reason": None}}, "run")

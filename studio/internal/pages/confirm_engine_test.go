@@ -49,7 +49,6 @@ func TestRemoteTaskCancelAndRemoteServiceStopConfirmation(t *testing.T) {
 			Task: core.RunTask{TaskId: "job-remote-1", State: "running"},
 		}},
 	}}
-	// Local benchmark running must NOT block stopping a service on an idle remote node.
 	s.tasks = []core.RunTask{{TaskId: "local-run-1", State: "running"}}
 
 	if !s.destructiveTargetValid(destructiveRequest{kind: string(destructiveCancelRun), id: "job-remote-1"}) {
@@ -58,7 +57,6 @@ func TestRemoteTaskCancelAndRemoteServiceStopConfirmation(t *testing.T) {
 	if s.destructiveTargetValid(destructiveRequest{kind: string(destructiveStopService), id: "svc-remote-1"}) {
 		t.Fatal("expected remote service stop to be blocked while remote job is running")
 	}
-	// Once remote job finishes, stopping the remote service must succeed even with a local run active.
 	s.nodes.snapshots[0].Jobs[0].Task.State = "done"
 	if s.destructiveTargetValid(destructiveRequest{kind: string(destructiveCancelRun), id: "job-remote-1"}) {
 		t.Fatal("expected completed remote benchmark task to be invalid for cancel confirmation")
@@ -66,7 +64,6 @@ func TestRemoteTaskCancelAndRemoteServiceStopConfirmation(t *testing.T) {
 	if !s.destructiveTargetValid(destructiveRequest{kind: string(destructiveStopService), id: "svc-remote-1"}) {
 		t.Fatal("expected remote service stop to be allowed while only local benchmark is active")
 	}
-	// Offline remote node must reject both remote cancel and remote service stop.
 	s.nodes.snapshots[0].Jobs[0].Task.State = "running"
 	s.nodes.snapshots[0].Online = false
 	if s.destructiveTargetValid(destructiveRequest{kind: string(destructiveCancelRun), id: "job-remote-1"}) {

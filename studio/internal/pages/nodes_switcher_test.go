@@ -29,8 +29,8 @@ func TestNodeSwitcherPopoverAlignsColumnsAndAvoidsDuplicateLocalLabel(t *testing
 		},
 		{
 			Record: core.NodeRecord{
-				NodeID:          "node-omarchy",
-				DisplayName:     "omarchy",
+				NodeID:          "node-linux",
+				DisplayName:     "linux-node",
 				OS:              "linux",
 				Platform:        "linux/amd64",
 				HardwareSummary: "NVIDIA GeForce MX550 2GB · 39GB RAM",
@@ -58,7 +58,6 @@ func TestNodeSwitcherPopoverAlignsColumnsAndAvoidsDuplicateLocalLabel(t *testing
 		}
 		return count
 	}
-	// Once on the sidebar trigger card and once as the local row title; must not repeat in the status column.
 	if got := countText(localName); got != 2 {
 		t.Fatalf("expected %q to appear 2 times (trigger + row title), got %d in %v", localName, got, tt.Texts())
 	}
@@ -79,17 +78,17 @@ func TestNodeSwitcherPopoverAlignsColumnsAndAvoidsDuplicateLocalLabel(t *testing
 	}
 
 	localSel := findRequired(l10n.TR("nodes.action.switch") + " · " + localName)
-	remoteSel := findRequired(l10n.TR("nodes.action.switch") + " · omarchy")
+	remoteSel := findRequired(l10n.TR("nodes.action.switch") + " · linux-node")
 	assertRectAligned("selectBtn", localSel, remoteSel)
 	assertRectAligned("checkBtn",
 		findRequired(l10n.TR("nodes.action.check")+" · "+localName),
-		findRequired(l10n.TR("nodes.action.check")+" · omarchy"),
+		findRequired(l10n.TR("nodes.action.check")+" · linux-node"),
 	)
 	assertRectAligned("configBtn",
 		findRequired(l10n.TR("nodes.action.config")+" · "+localName),
-		findRequired(l10n.TR("nodes.action.config")+" · omarchy"),
+		findRequired(l10n.TR("nodes.action.config")+" · linux-node"),
 	)
-	remoteName := findRequired("omarchy")
+	remoteName := findRequired("linux-node")
 	remoteHW := findRequired("NVIDIA GeForce MX550 2GB · 39GB RAM")
 	if remoteHW.X <= remoteName.X {
 		t.Fatalf("expected remote GPU icon before hardware text: remoteName=%+v remoteHW=%+v", remoteName, remoteHW)
@@ -104,9 +103,7 @@ func TestNodeSwitcherPopoverAlignsColumnsAndAvoidsDuplicateLocalLabel(t *testing
 	}
 	addText := findRequired(addLabel)
 
-	// Switch active node to remote so local title & hardware appear exclusively inside the popover,
-	// confirming local subtitle aligns with the machine-name column and footer text without a duplicate Apple icon.
-	s.nodes.activeID = "node-omarchy"
+	s.nodes.activeID = "node-linux"
 	tt.Frame()
 	localHW := findRequired("Apple M4 · 16GB RAM")
 	localTitle := findRequired(localName)
@@ -117,7 +114,6 @@ func TestNodeSwitcherPopoverAlignsColumnsAndAvoidsDuplicateLocalLabel(t *testing
 	s.nodes.activeID = core.LocalNodeID
 	tt.Frame()
 
-	// Renamed local node keeps its role tag, and an outdated remote node's upgrade button keeps all rows aligned.
 	s.nodes.snapshots[0].Record.DisplayName = "Desk Mac"
 	s.nodes.snapshots[1].Record.CLIVersion = "0.0.26"
 	tt.Frame()
@@ -126,18 +122,17 @@ func TestNodeSwitcherPopoverAlignsColumnsAndAvoidsDuplicateLocalLabel(t *testing
 	}
 	assertRectAligned("selectBtn(with upgrade)",
 		findRequired(l10n.TR("nodes.action.switch")+" · Desk Mac"),
-		findRequired(l10n.TR("nodes.action.switch")+" · omarchy"),
+		findRequired(l10n.TR("nodes.action.switch")+" · linux-node"),
 	)
 	assertRectAligned("checkBtn(with upgrade)",
 		findRequired(l10n.TR("nodes.action.check")+" · Desk Mac"),
-		findRequired(l10n.TR("nodes.action.check")+" · omarchy"),
+		findRequired(l10n.TR("nodes.action.check")+" · linux-node"),
 	)
 	assertRectAligned("configBtn(with upgrade)",
 		findRequired(l10n.TR("nodes.action.config")+" · Desk Mac"),
-		findRequired(l10n.TR("nodes.action.config")+" · omarchy"),
+		findRequired(l10n.TR("nodes.action.config")+" · linux-node"),
 	)
 
-	// Single-node popover (local selected) keeps local title, local hardware, and add text aligned without duplicate label.
 	s.nodes.snapshots = s.nodes.snapshots[:1]
 	s.nodes.snapshots[0].Record.DisplayName = ""
 	s.nodes.activeID = core.LocalNodeID

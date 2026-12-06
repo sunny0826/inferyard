@@ -2,7 +2,6 @@ package dots
 
 import "math"
 
-// SimulationKind identifies one of the 4 generative simulation fields.
 type SimulationKind string
 
 const (
@@ -12,7 +11,6 @@ const (
 	SimReaction SimulationKind = "reaction"
 )
 
-// SimulationParams holds optional parameters for simulation fields.
 type SimulationParams struct {
 	Seed    *float64
 	Density *float64
@@ -324,7 +322,6 @@ func flockLight(b *simBoard, l *Lattice, params SimulationParams) {
 	}
 }
 
-// Simulate runs a deterministic simulation and returns a seamless [dot*frames+frame] light buffer.
 func Simulate(kind SimulationKind, l *Lattice, frames int, params SimulationParams) []float32 {
 	loop := max(1, frames)
 	join := max(1, int(math.Round(float64(loop)*joinShare)))

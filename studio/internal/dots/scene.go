@@ -1,6 +1,5 @@
 package dots
 
-// SceneRef identifies a runtime variable available to scene expressions.
 type SceneRef string
 
 const (
@@ -21,7 +20,6 @@ const (
 	RefRow    SceneRef = "row"
 )
 
-// Outcome classifies a one-shot result pattern for accessibility announcements.
 type Outcome string
 
 const (
@@ -30,29 +28,27 @@ const (
 	OutcomeFailure Outcome = "failure"
 )
 
-// SceneValue is a declarative scalar expression evaluated per dot/frame.
 type SceneValue struct {
-	Fn     string
-	Const  float64
-	Ref    SceneRef
-	Of     []SceneValue
-	A, B   *SceneValue
-	From   *SceneValue
-	To     *SceneValue
-	K      *SceneValue
-	Low    *SceneValue
-	High   *SceneValue
-	Phase  *SceneValue
-	Offset *SceneValue
+	Fn      string
+	Const   float64
+	Ref     SceneRef
+	Of      []SceneValue
+	A, B    *SceneValue
+	From    *SceneValue
+	To      *SceneValue
+	K       *SceneValue
+	Low     *SceneValue
+	High    *SceneValue
+	Phase   *SceneValue
+	Offset  *SceneValue
 	X, Y, Z *SceneValue
-	Stops  []Stop
-	Ease   EaseName
-	Turns  float64
-	Beats  float64
-	Period float64
+	Stops   []Stop
+	Ease    EaseName
+	Turns   float64
+	Beats   float64
+	Period  float64
 }
 
-// SceneForm is a declarative 2D signed distance field expression.
 type SceneForm struct {
 	Form    string
 	Radius  *SceneValue
@@ -82,7 +78,6 @@ type SceneForm struct {
 	A, B    *SceneForm
 }
 
-// SceneField is a declarative per-dot light/channel field expression.
 type SceneField struct {
 	Op      string
 	Form    *SceneForm
@@ -109,7 +104,6 @@ type SceneField struct {
 	List    []SceneField
 }
 
-// ScenePattern is a complete declarative Dots Engine pattern definition.
 type ScenePattern struct {
 	Key        string
 	DurationMs float64
@@ -123,25 +117,23 @@ type ScenePattern struct {
 	Tint       *SceneField
 }
 
-// Concise expression builders used by patterns.go and custom scenes.
-
-func vConst(n float64) SceneValue           { return SceneValue{Fn: "const", Const: n} }
-func vPtr(v SceneValue) *SceneValue         { return &v }
-func vRef(name SceneRef) SceneValue         { return SceneValue{Fn: "ref", Ref: name} }
-func vAdd(of ...SceneValue) SceneValue      { return SceneValue{Fn: "add", Of: of} }
-func vMul(of ...SceneValue) SceneValue      { return SceneValue{Fn: "mul", Of: of} }
-func vMin(of ...SceneValue) SceneValue      { return SceneValue{Fn: "min", Of: of} }
-func vMax(of ...SceneValue) SceneValue      { return SceneValue{Fn: "max", Of: of} }
-func vSub(a, b SceneValue) SceneValue       { return SceneValue{Fn: "sub", A: &a, B: &b} }
-func vDiv(a, b SceneValue) SceneValue       { return SceneValue{Fn: "div", A: &a, B: &b} }
-func vPow(a, b SceneValue) SceneValue       { return SceneValue{Fn: "pow", A: &a, B: &b} }
-func vMod(a, b SceneValue) SceneValue       { return SceneValue{Fn: "mod", A: &a, B: &b} }
-func vSin(of SceneValue) SceneValue         { return SceneValue{Fn: "sin", Of: []SceneValue{of}} }
-func vCos(of SceneValue) SceneValue         { return SceneValue{Fn: "cos", Of: []SceneValue{of}} }
-func vAbs(of SceneValue) SceneValue         { return SceneValue{Fn: "abs", Of: []SceneValue{of}} }
-func vExp(of SceneValue) SceneValue         { return SceneValue{Fn: "exp", Of: []SceneValue{of}} }
-func vFloor(of SceneValue) SceneValue       { return SceneValue{Fn: "floor", Of: []SceneValue{of}} }
-func vClamp(of SceneValue) SceneValue       { return SceneValue{Fn: "clamp", Of: []SceneValue{of}} }
+func vConst(n float64) SceneValue      { return SceneValue{Fn: "const", Const: n} }
+func vPtr(v SceneValue) *SceneValue    { return &v }
+func vRef(name SceneRef) SceneValue    { return SceneValue{Fn: "ref", Ref: name} }
+func vAdd(of ...SceneValue) SceneValue { return SceneValue{Fn: "add", Of: of} }
+func vMul(of ...SceneValue) SceneValue { return SceneValue{Fn: "mul", Of: of} }
+func vMin(of ...SceneValue) SceneValue { return SceneValue{Fn: "min", Of: of} }
+func vMax(of ...SceneValue) SceneValue { return SceneValue{Fn: "max", Of: of} }
+func vSub(a, b SceneValue) SceneValue  { return SceneValue{Fn: "sub", A: &a, B: &b} }
+func vDiv(a, b SceneValue) SceneValue  { return SceneValue{Fn: "div", A: &a, B: &b} }
+func vPow(a, b SceneValue) SceneValue  { return SceneValue{Fn: "pow", A: &a, B: &b} }
+func vMod(a, b SceneValue) SceneValue  { return SceneValue{Fn: "mod", A: &a, B: &b} }
+func vSin(of SceneValue) SceneValue    { return SceneValue{Fn: "sin", Of: []SceneValue{of}} }
+func vCos(of SceneValue) SceneValue    { return SceneValue{Fn: "cos", Of: []SceneValue{of}} }
+func vAbs(of SceneValue) SceneValue    { return SceneValue{Fn: "abs", Of: []SceneValue{of}} }
+func vExp(of SceneValue) SceneValue    { return SceneValue{Fn: "exp", Of: []SceneValue{of}} }
+func vFloor(of SceneValue) SceneValue  { return SceneValue{Fn: "floor", Of: []SceneValue{of}} }
+func vClamp(of SceneValue) SceneValue  { return SceneValue{Fn: "clamp", Of: []SceneValue{of}} }
 func vEase(name EaseName, of SceneValue) SceneValue {
 	return SceneValue{Fn: "ease", Ease: name, Of: []SceneValue{of}}
 }

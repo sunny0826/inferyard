@@ -18,9 +18,6 @@ const (
 
 var sampleProcessTreeRSSFunc = defaultSampleProcessTreeRSSGB
 
-// sampleProcessTreeRSSGB returns the total resident set size (RSS) in GiB across the
-// given process IDs (rounded to 2 decimal places), or nil if sampling fails, no PIDs
-// are alive, or the platform is unsupported. Missing values are never coerced to 0.
 func sampleProcessTreeRSSGB(pids []int) *float64 {
 	return sampleProcessTreeRSSFunc(pids)
 }
@@ -102,7 +99,6 @@ func uniquePositivePIDs(pids []int) []int {
 	return out
 }
 
-// entryProcessPIDsLocked returns the immutable PID snapshot for e. Caller must hold s.mu.
 func entryProcessPIDsLocked(e *engineEntry) []int {
 	if e == nil {
 		return nil

@@ -107,13 +107,10 @@ def test_valid_svg_is_preserved_and_idempotent(svg: str, data: st.DataObject) ->
     extracted = result["svg"]
     assert isinstance(extracted, str)
     assert result["bytes"] == len(extracted.encode("utf-8"))
-    # Strict XML parsing succeeds and preserves root tag.
     root = ElementTree.fromstring(extracted.encode("utf-8"))
     assert root.tag == "{http://www.w3.org/2000/svg}svg"
-    # CDATA and attribute values survive verbatim.
     if "<![CDATA[" in svg:
         assert "/* <!-- keep -- untouched --> */" in extracted
-    # Idempotence: sanitizing or re-inspecting an already-accepted SVG is a fixed point.
     assert _sanitize_xml_comments(extracted) == extracted
     assert inspect_svg_content(extracted) == result
 
@@ -141,7 +138,6 @@ def test_xml_comments_with_illegal_dashes_always_normalize_to_valid_svg(
     normalized = result["svg"]
     assert isinstance(normalized, str)
     assert result["bytes"] == len(normalized.encode("utf-8"))
-    # Output must parse cleanly with standard XML parser and sanitize to a fixed point.
     root = ElementTree.fromstring(normalized.encode("utf-8"))
     assert root.tag in ("svg", "{http://www.w3.org/2000/svg}svg")
     assert _sanitize_xml_comments(normalized) == normalized

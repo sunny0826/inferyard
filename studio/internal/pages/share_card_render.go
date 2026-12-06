@@ -21,8 +21,6 @@ const (
 	shareCardDefaultRatio         = shareRatioLandscape
 )
 
-// shareCardSink decouples clipboard and native save-file IO from the dialog
-// state machine so unit tests and --debug-ui preview run with zero OS side effects.
 type shareCardSink interface {
 	CopyPNG(pngBytes []byte) error
 	SavePNG(win *mygo.Window, title, defaultName string, pngBytes []byte) (savedPath string, cancelled bool, err error)
@@ -95,8 +93,6 @@ func writeFileAtomic(dest string, data []byte, perm os.FileMode) error {
 	return nil
 }
 
-// renderShareCardPNG rasterizes spec offscreen into a crisp 2x Retina PNG using
-// two-pass layout measurement so variable-height cards never clip or waste space.
 func renderShareCardPNG(spec shareCardSpec, opts shareCardOptions) ([]byte, *image.RGBA, error) {
 	if len(spec.Entries) == 0 {
 		return nil, nil, errors.New("share card has no entries")

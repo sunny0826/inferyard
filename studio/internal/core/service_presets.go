@@ -6,9 +6,6 @@ import (
 	"strings"
 )
 
-// ServicePreset remembers launch parameters for a (NodeID, Model, Engine) combination.
-// An optional PresetName allows saving multiple named profiles per (NodeID, Model, Engine).
-// Local presets keep NodeID empty on disk for backward compatibility.
 type ServicePreset struct {
 	NodeID        string   `json:"node_id,omitempty"`
 	PresetName    string   `json:"preset_name,omitempty"`
@@ -31,7 +28,6 @@ func normalizePresetNodeID(nodeID string) string {
 	return trimmed
 }
 
-// RecentServiceRecord aliases ServicePreset for callers referencing recent launches.
 type RecentServiceRecord = ServicePreset
 
 type servicePresetStore struct {
@@ -47,7 +43,6 @@ func cloneIntPtr(v *int) *int {
 	return &cp
 }
 
-// SanitizeExtraArgs rejects NUL bytes, trims whitespace per token and drops blank tokens.
 func SanitizeExtraArgs(raw []string) ([]string, bool) {
 	if len(raw) == 0 {
 		return nil, true
@@ -71,12 +66,10 @@ func SanitizeExtraArgs(raw []string) ([]string, bool) {
 
 func sanitizeExtraArgs(raw []string) ([]string, bool) { return SanitizeExtraArgs(raw) }
 
-// HasForbiddenStandaloneExtraArgs reports whether args override managed model, host, port or context flags.
 func HasForbiddenStandaloneExtraArgs(args []string) bool {
 	return hasForbiddenExtraArgs(args, true, true, false)
 }
 
-// HasForbiddenRemoteExtraArgs matches remote node CLI validation where -C is lowercased to -c.
 func HasForbiddenRemoteExtraArgs(args []string) bool {
 	return hasForbiddenExtraArgs(args, true, true, true)
 }
@@ -205,7 +198,6 @@ func startupSupportsLlamaFlags(family string) bool {
 	return f == "" || f == "llama-cpp"
 }
 
-// MergeExtraFlags merges extra CLI flags into args, replacing known single-value engine flags in place.
 func MergeExtraFlags(family string, args []string, extra []string) []string {
 	type replaceableSpec struct {
 		names     []string

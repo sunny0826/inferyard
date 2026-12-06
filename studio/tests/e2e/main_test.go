@@ -58,8 +58,6 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// serveStandaloneFakeEngine parses actual argv passed by `serve prepare` (-m, --alias, -c, --host, --port)
-// and reflects them in /v1/models and /props so E2E verifies real CLI argument propagation.
 func serveStandaloneFakeEngine(args []string) {
 	if slices.Contains(args, "--version") {
 		fmt.Println("version: 10743 (adfffbe41)")

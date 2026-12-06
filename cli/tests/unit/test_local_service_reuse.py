@@ -59,7 +59,6 @@ def test_local_host_admit_reuses_clean_service_and_require_gone_guards_dirty(
                 lambda pid: 654321,
             )
 
-    # Dirty lock recovery: admit(B) must not overwrite A's persisted local_service before verify_manual_recovery.
     svc_a = {"pid": 901, "start_ticks": 111, "workers": [{"pid": 902, "start_ticks": 222}]}
     svc_b = {"pid": 903, "start_ticks": 333, "workers": []}
     id_a = {"local_engine": {"binding": {"service": svc_a}}}
@@ -72,7 +71,6 @@ def test_local_host_admit_reuses_clean_service_and_require_gone_guards_dirty(
         dirty_setup.dirty("run-a", ep_a, "req-1")
         token = dirty_setup.state["dirty_token"]
 
-    # Case 1: A's main PID exited, but A's worker (902) is still alive -> recovery rejected & A preserved on disk.
     def _worker_still_alive(pid: int) -> int:
         if pid == 902:
             return 222
@@ -90,7 +88,6 @@ def test_local_host_admit_reuses_clean_service_and_require_gone_guards_dirty(
         assert inspect_after_fail.state["dirty"] is True
         assert inspect_after_fail.state["local_service"]["service"] == svc_a
 
-    # Case 2: Both A and A's worker exited, B is alive -> native clean_observed persists B.
     def _only_b_alive(pid: int) -> int:
         if pid == 903:
             return 333

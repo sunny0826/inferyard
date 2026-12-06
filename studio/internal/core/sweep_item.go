@@ -20,12 +20,10 @@ func failSweepItem(it *SweepItem, apiErr *ApiError) {
 	it.Status, it.Error, it.FinishedAt = SweepItemFailed, apiErr, now()
 }
 
-// redactLogTail redacts the tail as one text so multi-line secrets such as PEM blocks are caught.
 func redactLogTail(lines []string) []string {
 	return extractCleanTailLines(strings.Join(lines, "\n"), len(lines))
 }
 
-// upgradeExclusivity never lets a later, emptier observation downgrade a recorded "external".
 func upgradeExclusivity(current, next string) string {
 	if next == "" {
 		return current
@@ -123,7 +121,6 @@ func (s *Service) runSweepItem(ctx context.Context, t sweepTarget, rec *SweepRec
 	return s.finishSweepReport(ctx, t, rec, it)
 }
 
-// finishSweepReport builds the single-run report; on cancel or shutdown the item stays running with its RunPath.
 func (s *Service) finishSweepReport(ctx context.Context, t sweepTarget, rec *SweepRecord, it *SweepItem) sweepItemOutcome {
 	result, apiErr := t.Report(ctx, it.RunPath)
 	if ctx.Err() != nil {
@@ -143,7 +140,6 @@ func (s *Service) finishSweepReport(ctx context.Context, t sweepTarget, rec *Swe
 	return s.persistOutcome(rec, sweepItemNext)
 }
 
-// resetSweepItemRun clears a partial attempt while retaining prior run identifiers for history attribution.
 func resetSweepItemRun(it *SweepItem) {
 	if it.TaskID != "" && !slices.Contains(it.PriorTaskIDs, it.TaskID) {
 		it.PriorTaskIDs = append(it.PriorTaskIDs, it.TaskID)
@@ -170,7 +166,6 @@ func (s *Service) noteSweepTask(rec *SweepRecord, it *SweepItem, task RunTask) b
 	return true
 }
 
-// waitSweepRun awaits a terminal task via event wakeup + fallback ticker; on cancel it stops the run and keeps RunPath.
 func (s *Service) waitSweepRun(ctx context.Context, t sweepTarget, rec *SweepRecord, it *SweepItem) (RunTask, sweepItemOutcome) {
 	var wake <-chan struct{}
 	if s != nil && s.Bus != nil {
@@ -239,7 +234,6 @@ func (s *Service) awaitSweepRunTerminal(t sweepTarget, taskID string) (RunTask, 
 	}
 }
 
-// stopSweepService stops the item's own service; a process that will not exit fails the item.
 func (s *Service) stopSweepService(t sweepTarget, rec *SweepRecord, it *SweepItem, serviceID string) bool {
 	stopCtx, cancel := context.WithTimeout(context.Background(), sweepStopTimeout)
 	defer cancel()

@@ -224,7 +224,6 @@ func TestRemoteBenchmarksWizardDetailContextSpeedAndOfflineReports(t *testing.T)
 	tt := testUI(s.view, 1280, 1500)
 	tt.Frame()
 
-	// 1. Open unified New Benchmark wizard on remote node and launch candidate_run -> enters unified detailView.
 	click(t, tt, l10n.TR("benchmarks.action.new"))
 	tt.Frame()
 	if !s.benchFlowOpen || !tt.HasText(inferyard.DefaultBundleCore) {
@@ -237,7 +236,6 @@ func TestRemoteBenchmarksWizardDetailContextSpeedAndOfflineReports(t *testing.T)
 		t.Fatalf("remote candidate_run did not enter unified detailView: node=%q req=%+v detailID=%q", gotCandNode, gotCandReq, s.detailID)
 	}
 
-	// 2. Context Speed: managed_venv (vllm) is blocked; binary llama-cpp launches and renders 5-step progress.
 	s.nodes.snapshots[0].Jobs = nil
 	s.openRemoteNewBenchmark()
 	s.speed.selected = true
@@ -258,7 +256,6 @@ func TestRemoteBenchmarksWizardDetailContextSpeedAndOfflineReports(t *testing.T)
 		t.Fatalf("remote Context Speed did not enter speedTaskView with completed=3: req=%+v cur=%+v", gotSpeedReq, s.speed.current)
 	}
 
-	// 3. Offline remote report hides Resume/Rerun buttons, and manual sync button is gone.
 	s.selected = "reports"
 	s.nodes.unifiedReports = []core.UnifiedReportSummary{{
 		ReportSummary: core.ReportSummary{ReportId: "rep-off"},
@@ -274,5 +271,3 @@ func TestRemoteBenchmarksWizardDetailContextSpeedAndOfflineReports(t *testing.T)
 		t.Fatal("offline remote report must hide rerun button")
 	}
 }
-
-

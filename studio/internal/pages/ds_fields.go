@@ -69,8 +69,6 @@ func studioSelect[T comparable](c *ui.Context, selected *T) *studioSelectParts[T
 	return &studioSelectParts[T]{SelectParts: sel, ctx: c}
 }
 
-// studioUnderlineTabs renders an accent-underlined tab strip using cached layout bounds
-// during exit transitions so closing a parent Dialog or Drawer never reads an expired Element.
 func studioUnderlineTabs(c *ui.Context, selected *int, labels ...string) ui.TabsParts {
 	return studioUnderlineTabsWithReclick(c, selected, nil, labels...)
 }

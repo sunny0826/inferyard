@@ -96,7 +96,6 @@ def test_merge_managed_engine_installations_handles_missing_metadata_version_and
 ):
     engines_root = tmp_path / "engines"
 
-    # Case 1: venv METADATA missing Version header falls back to installation.json version.
     venv_dir = engines_root / "mlx-lm-latest"
     venv_py = venv_dir / "venv" / "bin" / "python3"
     _make_executable(venv_py)
@@ -108,8 +107,6 @@ def test_merge_managed_engine_installations_handles_missing_metadata_version_and
         encoding="utf-8",
     )
 
-    # Case 2: installation.json alongside llama-server in directory named llama-b8508-cuda
-    # overrides weak directory-inferred version and recomputes distribution.
     bin_dir = engines_root / "llama-b8508-cuda"
     llama_bin = bin_dir / "llama-server"
     _make_executable(llama_bin)
@@ -118,7 +115,6 @@ def test_merge_managed_engine_installations_handles_missing_metadata_version_and
         encoding="utf-8",
     )
 
-    # Case 3: installation.json pointing to a different executable in same dir is kept separate.
     mixed_dir = engines_root / "mixed-dir"
     mixed_llama = mixed_dir / "llama-server"
     mixed_py = mixed_dir / "venv" / "bin" / "python3"
@@ -192,7 +188,6 @@ def test_merge_does_not_override_receipt_version_from_empty_venv_dir_or_mark_ext
     workspace_engines = tmp_path / "workspace" / "engines"
     external_engines = tmp_path / "external"
 
-    # Case 1: receipt gives b9001, directory is llama-b8508 with an empty venv/ and no version in installation.json.
     inst_dir = workspace_engines / "llama-b8508"
     llama_bin = inst_dir / "llama-server"
     _make_executable(llama_bin)
@@ -204,7 +199,6 @@ def test_merge_does_not_override_receipt_version_from_empty_venv_dir_or_mark_ext
         json.dumps({"family": "llama-cpp", "executable": str(llama_bin)}), encoding="utf-8"
     )
 
-    # Case 2: workspace installation.json symlinks to an external binary -> must stay deletable=False.
     ext_bin = external_engines / "ext-llama" / "llama-server"
     _make_executable(ext_bin)
     link_dir = workspace_engines / "linked-ext"

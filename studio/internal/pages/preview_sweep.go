@@ -418,8 +418,6 @@ func previewReportsBatchesScene(s *viewState) {
 	compare := previewReportSummary("compare-report")
 	s.reports = append(s.reports, compare)
 
-	// Add realistic multi-node reports (including an offline CUDA sweep report without an
-	// explicit engine name) so the preview exercises full table density and remote provenance.
 	seedPreviewNodes(s)
 	s.nodes.activeID = core.LocalNodeID
 	var unified []core.UnifiedReportSummary

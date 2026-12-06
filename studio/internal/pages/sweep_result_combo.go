@@ -24,7 +24,6 @@ func sweepRecordTitle(rec core.SweepRecord) string {
 	return sweepRecordTitleFor(nil, rec)
 }
 
-// sweepItemParamSummary lists the tuned values in family axis order; round-1 combos read as default parameters.
 func sweepItemParamSummaryFor(c *ui.Context, rec core.SweepRecord, it core.SweepItem) string {
 	if len(it.Values) == 0 {
 		if rec.IsCombo() {
@@ -45,7 +44,6 @@ func sweepItemParamSummary(rec core.SweepRecord, it core.SweepItem) string {
 	return sweepItemParamSummaryFor(nil, rec, it)
 }
 
-// sweepRound1Order shows round 1 in ranking order once promotion is frozen, unranked rows after in plan order.
 func sweepRound1Order(rec core.SweepRecord, round1 []core.SweepItem) []core.SweepItem {
 	if rec.Combo.PromotedAt == "" {
 		return round1
@@ -74,7 +72,6 @@ func sweepRound1Order(rec core.SweepRecord, round1 []core.SweepItem) []core.Swee
 
 func sweepItemCombo(it core.SweepItem) string { return it.Request.Engine + " · " + it.Request.Model }
 
-// focusSweepItem selects the item's row and marks its detail panel for one-shot scroll/focus reveal.
 func (s *viewState) focusSweepItem(rec core.SweepRecord, it core.SweepItem, save bool) {
 	r := s.sweepResultUI()
 	table := &r.table
@@ -122,7 +119,6 @@ func (s *viewState) renderSweepRecommendation(c *ui.Context, rec core.SweepRecor
 	applyShadow(cardEl, t.Elevation.XS)
 
 	cardEl.Children(func() {
-		// Tinted semantic header band with recommendation rationale and labeled primary actions.
 		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
 			Padding(10, t.Card.PaddingX).Background(okScale.SubtleBg).Children(func() {
 			ui.Row(c).Grow(1).MinWidth(200).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
@@ -145,7 +141,6 @@ func (s *viewState) renderSweepRecommendation(c *ui.Context, rec core.SweepRecor
 		ui.Box(c).FillWidth().Height(1).Background(okScale.Border.Alpha(.55))
 
 		ui.Column(c).FillWidth().MinWidth(0).Gap(t.Density.Stack).Padding(t.Card.PaddingY, t.Card.PaddingX).Children(func() {
-			// Winner identity block: model hero title + engine pill + individual parameter chips.
 			ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Stack).Children(func() {
 				modelIconBox(c, s.modelIconHint(it.Request.Model), 36, t.Radius.Control)
 				ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
@@ -159,10 +154,8 @@ func (s *viewState) renderSweepRecommendation(c *ui.Context, rec core.SweepRecor
 				})
 			})
 
-			// Equal-width 3-column metrics strip aligned with table column order: Pass Rate | Speed | Peak Memory.
 			s.renderSweepRecommendMetrics(c, rec, it, okScale)
 
-			// Compact single-line collapsible startup command bar with one-click copy and expand.
 			if len(it.Command) > 0 {
 				cmdLine := formatShellCommand(it.Command, strings.EqualFold(rec.Hardware.OS, "windows"))
 				s.renderSweepCollapsibleCommandBar(c, "sweep-recommend-cmd", cmdLine, &r.recommendCmdExpanded)

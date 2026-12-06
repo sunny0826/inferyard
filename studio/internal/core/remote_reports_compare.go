@@ -27,8 +27,7 @@ type ReportCompareRun struct {
 	Left         *ReportCompareMetrics `json:"left"`
 	Right        *ReportCompareMetrics `json:"right"`
 	SpeedupRatio *float64              `json:"speedup_ratio"`
-	// SpeedMetric names the speed both sides and the ratio use: "decode", "output" or "" when neither side pair has one.
-	SpeedMetric string `json:"speed_metric,omitempty"`
+	SpeedMetric  string                `json:"speed_metric,omitempty"`
 }
 
 type ReportCompareCase struct {
@@ -256,13 +255,11 @@ func (s *Service) CompareReports(leftRef, rightRef string) (*ReportComparison, *
 	return comparison, nil
 }
 
-// Speed metrics a report comparison can use.
 const (
 	CompareSpeedDecode = "decode"
 	CompareSpeedOutput = "output"
 )
 
-// CompareSpeed reads the speed a comparison uses for one side under metric ("decode" or "output").
 func CompareSpeed(m *ReportCompareMetrics, metric string) *float64 {
 	switch {
 	case m == nil:
@@ -275,7 +272,6 @@ func CompareSpeed(m *ReportCompareMetrics, metric string) *float64 {
 	return nil
 }
 
-// speedupRatio compares decode speed when both sides report it, else output throughput; never mixed.
 func speedupRatio(left, right *ReportCompareMetrics) (string, *float64) {
 	if left == nil || right == nil {
 		return "", nil

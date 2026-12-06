@@ -63,7 +63,6 @@ func (p *previewSession) dsDotsEngineCard(c *ui.Context) {
 			})
 		})
 
-		// Interactive stateful morph + progress + palette tiles.
 		tileCols := 4
 		if compactLayout(c) {
 			tileCols = 2
@@ -139,7 +138,6 @@ func (p *previewSession) dsDotsEngineCard(c *ui.Context) {
 			})
 		})
 
-		// Built-in loader & activity patterns gallery.
 		showcasePatterns := []struct {
 			pat dots.PatternName
 			lat dots.LatticeName
@@ -179,7 +177,6 @@ func (p *previewSession) dsDotsEngineCard(c *ui.Context) {
 			}
 		})
 
-		// Dot shapes strip (all 9 shapes).
 		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 			ui.Text(c, tr(c, "preview.ds.dots.shapes_label")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 			for _, shape := range dots.AllDotShapes {

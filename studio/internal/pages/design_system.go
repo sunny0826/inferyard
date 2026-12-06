@@ -76,9 +76,6 @@ const (
 	buttonIconTrailing
 )
 
-// applyButtonOpticalPadding preserves Control.SM/MD/LG vertical sizing while
-// tightening horizontal padding on the icon side to compensate for SVG viewBox
-// margin (detail.design: Visual Alignment for Buttons with Icon).
 func applyButtonOpticalPadding(b ui.Element, t designTokens, size controlSize, side buttonIconSide) ui.Element {
 	padY, padX, inset := t.Density.Tight, t.Density.Stack+2, float32(3)
 	switch size {

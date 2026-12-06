@@ -6,8 +6,6 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// Engine brand icons.
-
 //go:embed brand_icons/llamacpp.svg
 var brandLlamaCppSVG []byte
 
@@ -25,8 +23,6 @@ var brandOllamaSVG []byte
 
 //go:embed brand_icons/lmstudio.svg
 var brandLMStudioSVG []byte
-
-// Model family brand icons.
 
 //go:embed brand_icons/qwen-color.svg
 var brandQwenSVG []byte
@@ -111,8 +107,6 @@ var brandLongCatSVG []byte
 
 //go:embed brand_icons/modelscope-color.svg
 var brandModelScopeSVG []byte
-
-// Hardware, GPU, and OS brand icons.
 
 //go:embed brand_icons/apple.svg
 var brandAppleSVG []byte

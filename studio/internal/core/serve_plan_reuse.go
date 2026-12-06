@@ -53,7 +53,6 @@ func loadCachedStandalonePlan(planPath string, modelPath string, eng registryEnt
 	if !ok {
 		return Startup{}, "", 0, false
 	}
-	// Preserve lexical venv Python symlinks for local installations so two venvs sharing a base interpreter do not collide.
 	if wantLocal {
 		if filepath.Clean(plan.Argv[0]) != filepath.Clean(wantExe) {
 			return Startup{}, "", 0, false

@@ -17,8 +17,6 @@ EXTERNAL = "external"
 UNKNOWN = "unknown"
 POLL_INTERVAL = 3.0
 
-# Tunnel streams originate in this process, so socket ownership alone cannot tell them from the
-# benchmark client; any stream to a service port during a run counts as an external client.
 _tunnel_active: Counter[int] = Counter()
 _tunnel_opened: Counter[int] = Counter()
 
@@ -121,7 +119,6 @@ def probe(server_pid: int, port: int) -> str:
         ]
         if not non_own:
             return EXCLUSIVE
-        # Re-check server_pid once so an own benchmark socket that closed between served & own is ignored.
         still_served = []
         for proc in _tree(server_pid):
             try:
@@ -148,7 +145,6 @@ async def watch(
     publish: Callable[[], Awaitable[None]],
 ) -> None:
     """Merge probes into record["exclusivity"] until stop is set; publish only on change."""
-    # Streams already open when the watch starts count as opened during the run.
     opened_before = _tunnel_opened.get(port, 0) - _tunnel_active.get(port, 0)
 
     async def note(status: str) -> None:
@@ -165,7 +161,6 @@ async def watch(
             await asyncio.wait_for(stop.wait(), timeout=POLL_INTERVAL)
         except TimeoutError:
             continue
-        # A tunnel stream that opened and closed since the last probe still counts.
         await note(EXCLUSIVE)
         return
 

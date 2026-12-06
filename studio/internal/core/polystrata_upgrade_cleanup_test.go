@@ -57,7 +57,6 @@ func TestPolystrataManagedCoexistingVersionsDeletableAndUpgradeAutoCleansOld(t *
 	mustWriteFile(t, shard2, bytes.Repeat([]byte("2"), 1024), 0o600)
 	mustWriteFile(t, extraGGUF, bytes.Repeat([]byte("g"), 512), 0o600)
 
-	// Part 1: Coexisting poly.5 + poly.6 with shared dataDir/strata-q2_0.json whose exe/cwd/vision.exe point to poly.5.
 	poly5Dir := filepath.Join(ws, "engines", "polystrata-v0.2.20-poly.5")
 	poly6Dir := filepath.Join(ws, "engines", "polystrata-v0.2.20-poly.6")
 	poly5Inst := setupPolystrataV0220InstallFixture(t, poly5Dir, dataDir, "0.2.20", polystrataDefaultSourceURL, polystrataDefaultSourceSHA256)
@@ -121,7 +120,6 @@ func TestPolystrataManagedCoexistingVersionsDeletableAndUpgradeAutoCleansOld(t *
 		t.Fatalf("must not create redundant strata-q2_0-retained-1.json when surviving model exists")
 	}
 
-	// Part 2: Managed one-click UpdateEngine (including failure -> RetryDownload) auto-cleans old managed dir.
 	_ = os.Remove(sharedCfg)
 	_ = os.RemoveAll(poly6Dir)
 	poly5Inst = setupPolystrataV0220InstallFixture(t, poly5Dir, dataDir, "0.2.20", polystrataDefaultSourceURL, polystrataDefaultSourceSHA256)
@@ -271,8 +269,6 @@ func TestPolystrataManagedCoexistingVersionsDeletableAndUpgradeAutoCleansOld(t *
 		t.Fatalf("uncovered secondary model strata-gemma4.json must migrate to dataDir: %v", err)
 	}
 
-	// Part 3: Auto-cleanup preserves old managed dir when custom external data_dir has an unmigrated secondary config,
-	// or when an orphaned engine recovery entry (s.orphan) is active.
 	extDataDir := filepath.Join(base, "custom-ps-data")
 	extSecondaryGGUF := filepath.Join(extDataDir, "models", "lfm25-Q4_K_M", "lfm25.gguf")
 	mustWriteFile(t, extSecondaryGGUF, bytes.Repeat([]byte("l"), 256), 0o600)
@@ -296,7 +292,6 @@ func TestPolystrataManagedCoexistingVersionsDeletableAndUpgradeAutoCleansOld(t *
 		t.Fatalf("expected oldCustomDir kept when custom external data_dir secondary config cannot migrate: %v", err)
 	}
 
-	// Remove the unmigrated config, set s.orphan -> auto-cleanup must still defer while s.orphan is present.
 	_ = os.Remove(filepath.Join(oldCustomDir, "terminal", "strata-lfm25.json"))
 	upSvc.mu.Lock()
 	upSvc.orphan = &orphanEngine{state: EngineState{State: "orphaned"}}
@@ -341,7 +336,6 @@ func TestDownloadOutputLockedAllowsReuseAfterFailedTaskAndUpgradeAvoidsOutputExi
 		t.Fatalf("failed task without dir on disk must not block reuse: name=%q dir=%q err=%+v", name, dir, apiErr)
 	}
 
-	// Explicit OutName colliding with an existing directory must return output_exists with out_dir detail.
 	mustMkdir(t, failedOutDir)
 	s.mu.Lock()
 	_, _, conflictErr := s.downloadOutputLocked(enginesRoot, "polystrata-v0.2.20-poly.9", "polystrata")
@@ -357,7 +351,6 @@ func TestDownloadOutputLockedAllowsReuseAfterFailedTaskAndUpgradeAvoidsOutputExi
 		t.Fatalf("expected auto preferred base to suffix cleanly on disk collision, got name=%q dir=%q err=%+v", autoName, autoDir, autoErr)
 	}
 
-	// Active downloading task still blocks both explicit and auto allocation.
 	s.mu.Lock()
 	s.downloads = append(s.downloads, &downloadEntry{
 		Task: DownloadTask{

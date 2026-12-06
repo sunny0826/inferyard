@@ -115,7 +115,6 @@ def _select_modules(argv: Sequence[str] | None) -> tuple[str, ...]:
     if first in ("-h", "--help"):
         return _ALL_MODULES
     if first.startswith("-"):
-        # Metadata options (--version, --versions, --schema); if combined with a command, load it.
         for token in argv[1:]:
             if token in _COMMAND_MODULE_MAP:
                 return (_COMMAND_MODULE_MAP[token],)

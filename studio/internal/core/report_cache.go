@@ -94,14 +94,14 @@ func cloneRunProgress(p *RunProgress) *RunProgress {
 		out.Cases = make([]CaseProgress, len(p.Cases))
 		for i, c := range p.Cases {
 			out.Cases[i] = CaseProgress{
-				CaseId:        c.CaseId,
-				PlanIndex:     cloneValPtr(c.PlanIndex),
-				State:         c.State,
-				Category:      cloneValPtr(c.Category),
-				QualityState:  cloneValPtr(c.QualityState),
-				StartedAt:     cloneValPtr(c.StartedAt),
-				FinishedAt:    cloneValPtr(c.FinishedAt),
-				DurationMs:    cloneValPtr(c.DurationMs),
+				CaseId:          c.CaseId,
+				PlanIndex:       cloneValPtr(c.PlanIndex),
+				State:           c.State,
+				Category:        cloneValPtr(c.Category),
+				QualityState:    cloneValPtr(c.QualityState),
+				StartedAt:       cloneValPtr(c.StartedAt),
+				FinishedAt:      cloneValPtr(c.FinishedAt),
+				DurationMs:      cloneValPtr(c.DurationMs),
 				ErrorCategory:   cloneValPtr(c.ErrorCategory),
 				Prompt:          cloneValPtr(c.Prompt),
 				Response:        cloneValPtr(c.Response),
@@ -249,11 +249,11 @@ func cloneStudioReport(r inferyard.StudioReport) inferyard.StudioReport {
 			cp.Requests = make([]inferyard.StudioRequest, len(run.Requests))
 			for j, req := range run.Requests {
 				cp.Requests[j] = inferyard.StudioRequest{
-					CaseID:        req.CaseID,
-					CategoryLabel: req.CategoryLabel,
-					State:         req.State,
-					Quality:       cloneValPtr(req.Quality),
-					LatencyMS:     cloneValPtr(req.LatencyMS),
+					CaseID:          req.CaseID,
+					CategoryLabel:   req.CategoryLabel,
+					State:           req.State,
+					Quality:         cloneValPtr(req.Quality),
+					LatencyMS:       cloneValPtr(req.LatencyMS),
 					Prompt:          cloneValPtr(req.Prompt),
 					Response:        cloneValPtr(req.Response),
 					ReferenceAnswer: cloneValPtr(req.ReferenceAnswer),
@@ -338,8 +338,6 @@ func (s *Service) evictStudioReportCache(cleanPath string) {
 	s.caches.mu.Unlock()
 }
 
-// CachedReportIndex returns a cloned ReportIndex immediately when studio.json is
-// already cached and its file size and modification timestamp are unchanged.
 func (s *Service) CachedReportIndex(reference string) (*ReportIndex, bool) {
 	path, e := s.resolveReportStudioJSON(reference)
 	if e != nil {

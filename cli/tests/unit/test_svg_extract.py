@@ -161,10 +161,8 @@ def test_inspect_svg_normalizes_xml_comment_dashes_without_touching_cdata_or_att
     assert 'aria-label="keep -- dashes"' in result["svg"]
     assert "<![CDATA[/* <!-- -- --> */]]>" in result["svg"]
 
-    # Valid SVG without double-dash comments stays byte-for-byte identical.
     clean = '<svg xmlns="http://www.w3.org/2000/svg"><!-- ok --><circle r="4"/></svg>'
     assert inspect_svg_content(clean)["svg"] == clean
 
-    # Unclosed comment and forbidden declarations remain strictly rejected.
     assert inspect_svg_content("<svg><!-- unclosed</svg>")["status"] == "malformed"
     assert inspect_svg_content("<!DOCTYPE svg><!-- -- --><svg/>")["status"] == "malformed"

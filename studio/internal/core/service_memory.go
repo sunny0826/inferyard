@@ -12,8 +12,6 @@ import (
 
 const bytesPerGiB = 1024.0 * 1024.0 * 1024.0
 
-// ServiceMemoryBudget summarizes available inference memory against active services
-// and an optional target service launch estimate.
 type ServiceMemoryBudget struct {
 	TotalGB     float64 `json:"total_gb"`
 	AvailableGB float64 `json:"available_gb"`
@@ -184,8 +182,6 @@ func parseHardwareMemoryBudget(snapshot json.RawMessage, forceHostMemory bool) h
 	return hardwareMemoryInfo{}
 }
 
-// EstimateModelWeightsAndKVGB splits estimated inference footprint into resident weights + KV cache,
-// applying kvFactor for quantized KV caches and parallel slots.
 func EstimateModelWeightsAndKVGB(sizeBytes int64, contextSize int64, kvFactor float64) (weightsGB, kvGB, totalGB float64, ok bool) {
 	if sizeBytes <= 0 {
 		return 0, 0, 0, false
@@ -207,8 +203,6 @@ func EstimateModelWeightsAndKVGB(sizeBytes int64, contextSize int64, kvFactor fl
 	return weights, kv, total, true
 }
 
-// ExtraArgsKVFactor computes the KV cache memory multiplier from CLI extra_args so UI previews,
-// recent service cards, and StartStandalone share a single memory budget formula.
 func ExtraArgsKVFactor(family string, extraArgs []string) float64 {
 	fam := strings.TrimSpace(family)
 	readFlag := func(names ...string) string {
@@ -265,8 +259,6 @@ func estimateModelMemoryGB(sizeBytes int64, contextSize int64) (float64, bool) {
 	return total, ok
 }
 
-// EffectiveMemoryBytes returns the estimated resident weight footprint when present,
-// falling back to on-disk SizeBytes.
 func (m ModelAsset) EffectiveMemoryBytes() *int64 {
 	if m.ResidentBytes != nil && *m.ResidentBytes > 0 {
 		return m.ResidentBytes
@@ -370,15 +362,11 @@ func (s *Service) activeServicesMemoryForPoolLocked(reg registryData, hw hardwar
 	return roundMemoryGB(usedGB), roundMemoryGB(reflectedUsedGB), roundMemoryGB(excludedReflectedGB)
 }
 
-// CheckServiceMemoryBudget evaluates whether there is enough remaining inference memory
-// to start the requested (model, engine, contextSize) alongside currently running services.
 func (s *Service) CheckServiceMemoryBudget(model, engine string, contextSize int64) ServiceMemoryBudget {
 	reg := s.registry()
 	return s.checkServiceMemoryBudgetWithRegistry(model, engine, contextSize, nil, reg)
 }
 
-// CheckServiceMemoryBudgetForRequest evaluates inference memory budget for a full start request,
-// routing CPU-only launches (gpuLayers == 0) against host memory instead of discrete GPU VRAM.
 func (s *Service) CheckServiceMemoryBudgetForRequest(req StandaloneStartRequest) ServiceMemoryBudget {
 	reg := s.registry()
 	s.mu.Lock()
@@ -448,9 +436,6 @@ func (s *Service) checkServiceMemoryBudgetWithArgsLocked(model, engine string, c
 	}
 }
 
-// ServiceMemoryUsage returns the best available memory usage in GB for a service,
-// distinguishing live measured RSS (measured=true) from a static launch estimate (measured=false).
-// When neither is available, known is false and gb is 0.
 func ServiceMemoryUsage(state EngineState) (gb float64, measured bool, known bool) {
 	if state.RuntimeMemoryGB != nil && *state.RuntimeMemoryGB > 0 {
 		return roundMemoryGB(*state.RuntimeMemoryGB), true, true
@@ -461,8 +446,6 @@ func ServiceMemoryUsage(state EngineState) (gb float64, measured bool, known boo
 	return 0, false, false
 }
 
-// CurrentServiceMemorySummary returns the overall hardware memory ceiling and
-// current estimated usage across all active managed services.
 func (s *Service) CurrentServiceMemorySummary() ServiceMemoryBudget {
 	reg := s.registry()
 	s.mu.Lock()

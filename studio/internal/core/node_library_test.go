@@ -294,7 +294,6 @@ func TestRemoteEngineUpdateIsolationAndEdgeCases(t *testing.T) {
 	if apiErr != nil {
 		t.Fatalf("CheckNodeEngineUpdates node-a failed: %+v", apiErr)
 	}
-	// Updated CPU build must not hide outdated CUDA build, and Linux CUDA must pick CUDA archive & count in UpdatableCount.
 	cudaInfo := statusA.Updates["llama-cpp · b8000-cuda"]
 	if !cudaInfo.HasUpdate || cudaInfo.LatestInstalled || !cudaInfo.CanOneClickUpdate() {
 		t.Fatalf("expected outdated CUDA build to remain updatable: %+v", cudaInfo)
@@ -307,7 +306,7 @@ func TestRemoteEngineUpdateIsolationAndEdgeCases(t *testing.T) {
 	}
 	onlyCPUAndCUDA := map[string]EngineUpdateInfo{
 		"llama-cpp · b99999-cpu": statusA.Updates["llama-cpp · b99999-cpu"],
-		"llama-cpp · b8000-cuda":  statusA.Updates["llama-cpp · b8000-cuda"],
+		"llama-cpp · b8000-cuda": statusA.Updates["llama-cpp · b8000-cuda"],
 	}
 	if got := countUpdatableEngineTargets(onlyCPUAndCUDA); got != 1 {
 		t.Fatalf("expected CPU-latest + CUDA-outdated count=1, got %d", got)
@@ -320,17 +319,14 @@ func TestRemoteEngineUpdateIsolationAndEdgeCases(t *testing.T) {
 	if !strings.HasSuffix(cudaParams.OutName, "-cuda") || !strings.Contains(cudaParams.SourceURL, "cuda") {
 		t.Fatalf("expected -cuda out_name and cuda source_url, got %+v", cudaParams)
 	}
-	// Non-deletable venv must not advertise one-click update.
 	roVllm := statusA.Updates["vllm · 0.6.0"]
 	if roVllm.CanOneClickUpdate() {
 		t.Fatalf("non-deletable venv must not be one-click updatable: %+v", roVllm)
 	}
-	// Remote PolyStrata must not advertise one-click update.
 	psInfo := statusA.Updates["polystrata · 0.1.0"]
 	if psInfo.CanOneClickUpdate() {
 		t.Fatalf("remote polystrata must not be one-click updatable: %+v", psInfo)
 	}
-	// Checking node-a must leave node-b idle with nil CheckedAt.
 	statusB := svc.NodeEngineUpdates("node-b")
 	if statusB.State != EngineUpdateCheckIdle || statusB.CheckedAt != nil {
 		t.Fatalf("node-b update check state polluted by node-a: %+v", statusB)

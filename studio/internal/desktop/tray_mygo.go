@@ -7,7 +7,6 @@ import (
 	"inferyard/studio/internal/l10n"
 )
 
-// NewTrayController binds tray and close-to-tray handling to a MyGo window.
 func NewTrayController(cfg TrayConfig) *TrayController {
 	toolTip := cfg.ToolTip
 	if toolTip == "" {
@@ -22,8 +21,8 @@ func NewTrayController(cfg TrayConfig) *TrayController {
 		win:       cfg.Window,
 		runOnMain: mygo.RunOnMain,
 		focusApp:  mygo.App.Focus,
-		quitApp:  quitFn,
-		logf:     cfg.Logf,
+		quitApp:   quitFn,
+		logf:      cfg.Logf,
 		createTray: func(onShow, onQuit func()) (TrayIcon, error) {
 			idlePNG, idleTemplate := icons.forStatus(TrayEngineStatus{State: TrayEngineIdle}, false)
 			tray, err := mygo.NewTray(mygo.TrayOptions{

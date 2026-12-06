@@ -12,7 +12,6 @@ type sweepHardwareKey struct {
 	GPUs   []string
 }
 
-// hardwareKeyOf keeps only the fields that change a sweep's outcome: GPU models, their VRAM and total memory.
 func hardwareKeyOf(raw json.RawMessage) (sweepHardwareKey, bool) {
 	var doc struct {
 		MemoryTotalBytes int64 `json:"memory_total_bytes"`
@@ -34,8 +33,6 @@ func hardwareKeyOf(raw json.RawMessage) (sweepHardwareKey, bool) {
 	return key, true
 }
 
-// SweepHardwareStale reports whether the node's GPU, VRAM, memory or engine versions differ from the batch snapshot.
-// An unknown current snapshot is not treated as a change.
 func SweepHardwareStale(rec SweepRecord, currentDevice json.RawMessage, engineVersions map[string]string) bool {
 	cur := extractHardware(currentDevice)
 	if cur == nil {
@@ -61,7 +58,6 @@ func SweepHardwareStale(rec SweepRecord, currentDevice json.RawMessage, engineVe
 	return false
 }
 
-// SweepHardwareStale compares a batch with the node's latest known hardware and installed engines.
 func (s *Service) SweepHardwareStale(rec SweepRecord) bool {
 	var device json.RawMessage
 	var engines []EngineAsset

@@ -18,8 +18,8 @@ type workflowStepItem struct {
 
 type workflowProgressInfo struct {
 	Active       bool
-	Static       bool    // true keeps progress fill visible while suppressing live animation
-	Value        float64 // 0..1 or <0 for indeterminate
+	Static       bool
+	Value        float64
 	PercentLabel string
 	AriaLabel    string
 }
@@ -68,9 +68,6 @@ func pipelineStepScale(c *ui.Context, failed bool) stateColorScale {
 	return tokens(c).Color.Active
 }
 
-// pipelineCard renders a unified workflow workspace: optional page-level mode tabs
-// sit cleanly outside on the canvas (matching Library, Reports, and Settings),
-// above a single Surface card whose top PipelineRail connects directly into the workspace.
 func pipelineCard(c *ui.Context, spec pipelineCardOptions) {
 	t := tokens(c)
 	outer := ui.Column(c)
@@ -108,13 +105,10 @@ func pipelineCard(c *ui.Context, spec pipelineCardOptions) {
 	})
 }
 
-// staticStatusDot renders a steady 6x6 semantic indicator dot centered in its slot.
 func staticStatusDot(c *ui.Context, color ui.Color) {
 	ui.Box(c).Size(6, 6).Shrink(0).Radius(tokens(c).Radius.Full).Background(color)
 }
 
-// pipelineRail renders optically aligned weighted labels directly above a
-// Painter-drawn segmented live progress track.
 func pipelineRail(c *ui.Context, spec pipelineCardOptions) {
 	t := tokens(c)
 	n := len(spec.Steps)
@@ -148,14 +142,11 @@ func pipelineRail(c *ui.Context, spec pipelineCardOptions) {
 		anim.hasPointer = false
 	}
 
-	// Step weights smoothly toward target (motion-11 / motion-12 / accessibility-2).
 	if reduced {
 		copy(anim.weights, targetWeights)
 	}
 
 	host.Children(func() {
-		// Optically aligned label row (design-2): uses the same damped anim.weights
-		// as the painted segments below so labels glide in lockstep instead of snapping.
 		pctMinW := tabularSampleWidth(c, "100%", t.Type.Caption, 700)
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(4).Children(func() {
 			for i, st := range spec.Steps {
@@ -210,7 +201,6 @@ func pipelineRail(c *ui.Context, spec pipelineCardOptions) {
 			rail.Role(ui.RoleProgress).Range(0, 1, barVal).Label(barLabel)
 		}
 
-		// Inset ring specular highlight (design-3 / design-10).
 		insetRing := ui.RGBA(255, 255, 255, .18)
 		if dark {
 			insetRing = ui.RGBA(255, 255, 255, .12)
@@ -232,7 +222,6 @@ func pipelineRail(c *ui.Context, spec pipelineCardOptions) {
 				}
 			}
 			anim.lastAt = now
-			// Interruptible exponential damping ~220ms settle (motion-11 / motion-12).
 			alpha := float32(1 - math.Exp(float64(-12*dt)))
 			if reduced {
 				alpha = 1
@@ -332,7 +321,6 @@ func pipelineRail(c *ui.Context, spec pipelineCardOptions) {
 							})
 						}
 					} else {
-						// Waiting / configuring stage: soft fill + leading progress anchor.
 						p.Fill(inner, activeScale.SubtleBg, innerR)
 						anchorW := min(inner.W*0.26, 40)
 						p.Fill(ui.Rect{X: inner.X, Y: inner.Y, W: max(inner.H, anchorW), H: inner.H}, activeScale.Solid, innerR)
@@ -348,11 +336,9 @@ func pipelineRail(c *ui.Context, spec pipelineCardOptions) {
 				x += segW + gap
 			}
 
-			// Bottom divider hairline unifying rail and workspace.
 			lineY := r.Y + r.H - 1
 			p.Fill(ui.Rect{X: r.X, Y: lineY, W: r.W, H: 1}, t.Color.BorderSubtle, 0)
 
-			// Sliding optical connector latch tying active segment to workspace (design-2 / motion-17).
 			if targetPtrX >= 0 {
 				if !anim.hasPointer || reduced {
 					anim.pointerX = targetPtrX
@@ -369,7 +355,6 @@ func pipelineRail(c *ui.Context, spec pipelineCardOptions) {
 				cx := anim.pointerX
 				neckTop := barY + barH + 1
 				neckH := max(2, lineY-neckTop)
-				// Subtle vertical stem + grounded accent foot resting cleanly on the divider.
 				p.Fill(ui.Rect{X: cx - 1, Y: neckTop, W: 2, H: neckH}, activeScale.Solid.Alpha(.45), 1)
 				footW := float32(28)
 				if highContrast {

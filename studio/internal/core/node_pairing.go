@@ -10,7 +10,6 @@ import (
 	"time"
 )
 
-// FormatNodeHardwareSummary normalizes human-readable or legacy JSON hardware_summary strings.
 func FormatNodeHardwareSummary(raw string, snapshot json.RawMessage) string {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed != "" && !strings.HasPrefix(trimmed, "{") {

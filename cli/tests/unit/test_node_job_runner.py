@@ -190,7 +190,6 @@ def test_terminate_tree_leaves_asyncio_child_exit_status_readable():
         ticks = process_start_ticks(proc.pid)
         reason = await asyncio.to_thread(terminate_tree, proc.pid, ticks, graceful_timeout=5)
         assert reason is None
-        # 255 means another thread already reaped the child; asyncio must read the real signal.
         assert await asyncio.wait_for(proc.wait(), timeout=10) == -15
 
     asyncio.run(scenario())
@@ -210,7 +209,7 @@ def test_terminate_tree_escalates_to_sigkill_without_stealing_exit_status():
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
         )
-        await proc.stdout.readline()  # SIGTERM handler installed
+        await proc.stdout.readline()
         ticks = process_start_ticks(proc.pid)
         reason = await asyncio.to_thread(terminate_tree, proc.pid, ticks, graceful_timeout=0.3)
         assert reason == "graceful_stop_timeout"

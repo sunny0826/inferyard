@@ -75,7 +75,6 @@ func TestUpdateEngineVenvInUseGuardAndExecution(t *testing.T) {
 	}
 	engName := reg.Engines[0].Name
 
-	// 1a) Guard: block in-place venv upgrade when legacy StartEngine runs with basename-only Executable & cmd.Path.
 	svc.mu.Lock()
 	svc.engine = &engineEntry{
 		cmd:   &exec.Cmd{Path: pyPath},
@@ -87,7 +86,6 @@ func TestUpdateEngineVenvInUseGuardAndExecution(t *testing.T) {
 	}
 	svc.mu.Lock()
 	svc.engine = nil
-	// 1b) Guard: block in-place venv upgrade while a standalone service uses this engine.
 	svc.services["svc-mlx"] = &engineEntry{
 		cmd:   &exec.Cmd{Path: pyPath},
 		state: EngineState{State: "running", EngineName: engName, Executable: filepath.Base(pyPath)},
@@ -97,7 +95,6 @@ func TestUpdateEngineVenvInUseGuardAndExecution(t *testing.T) {
 		t.Fatalf("expected engine_in_use error when service active, got %+v", apiErr)
 	}
 
-	// 2) Clear active service -> upgrade executes cleanly.
 	svc.mu.Lock()
 	delete(svc.services, "svc-mlx")
 	svc.mu.Unlock()

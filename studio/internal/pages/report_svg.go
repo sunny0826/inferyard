@@ -21,7 +21,6 @@ const (
 	svgStageMaxHTML     = 1024 * 1024
 	svgNamespaceURI     = "http://www.w3.org/2000/svg"
 	svgDefaultNamespace = ` xmlns="http://www.w3.org/2000/svg"`
-	// CLI studio_dashboard.CATEGORIES omits "svg", so studio.json emits raw "svg" as category_label.
 	svgCategoryLabel    = "svg"
 	svgStageFramePrefix = `<!doctype html><html><head><meta charset="utf-8">` +
 		`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline';">` +
@@ -67,7 +66,6 @@ func (m *mygoSVGStage) destroy() {
 
 func parseRootSVGElement(body string) (xml.StartElement, bool, error) {
 	dec := xml.NewDecoder(strings.NewReader(body))
-	// Studio JSON strings are already UTF-8; accept ASCII-compatible XML encoding labels so root namespace inspection still runs.
 	dec.CharsetReader = func(_ string, input io.Reader) (io.Reader, error) { return input, nil }
 	for {
 		tok, err := dec.Token()

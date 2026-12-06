@@ -228,7 +228,6 @@ func TestDeleteManagedPolystrataModelsSharedExternalAndBusyGuards(t *testing.T) 
 	psDir := filepath.Join(ws, "engines", "polystrata-main")
 	psInst := setupPolystrataInstallFixture(t, psDir, dataDir, "v0.1.45-poly.10", true)
 
-	// Exclusive pack dir + exclusive split-GGUF + broken config
 	packExclDir := filepath.Join(dataDir, "packs", "excl")
 	mustWriteFile(t, filepath.Join(packExclDir, "weights.bin"), bytes.Repeat([]byte("a"), 120), 0o600)
 	cfgExclPack := writeStrataConfigFixture(t, filepath.Join(dataDir, "models", "excl", "strata-excl-pack.json"), "Excl Pack", []string{"--pack", packExclDir})
@@ -241,7 +240,6 @@ func TestDeleteManagedPolystrataModelsSharedExternalAndBusyGuards(t *testing.T) 
 
 	cfgBroken := writeStrataConfigFixture(t, filepath.Join(dataDir, "models", "broken", "strata-broken.json"), "Broken Pack", []string{"--model", filepath.Join(dataDir, "models", "broken", "missing.gguf")})
 
-	// Shared assets: pack vs file-inside-pack + cross-shard split-GGUF
 	sharedPackDir := filepath.Join(dataDir, "packs", "shared-pack")
 	sharedPackFile := filepath.Join(sharedPackDir, "weights.gguf")
 	mustWriteFile(t, sharedPackFile, bytes.Repeat([]byte("p"), 512), 0o600)
@@ -255,7 +253,6 @@ func TestDeleteManagedPolystrataModelsSharedExternalAndBusyGuards(t *testing.T) 
 	cfgSplitShA := writeStrataConfigFixture(t, filepath.Join(psDir, "strata-sh-a.json"), "Split Shared A", []string{"--model", shShard1})
 	cfgSplitShB := writeStrataConfigFixture(t, filepath.Join(psDir, "strata-sh-b.json"), "Split Shared B", []string{"--model", shShard2})
 
-	// External GGUFs (one inside modelsRoot outside polystrata-data, one completely outside modelsRoot)
 	extModelInRoot := filepath.Join(modelsRoot, "shared-in-root.gguf")
 	extModelOutside := filepath.Join(base, "outside.gguf")
 	mustWriteFile(t, extModelInRoot, bytes.Repeat([]byte("x"), 64), 0o600)
@@ -279,7 +276,6 @@ func TestDeleteManagedPolystrataModelsSharedExternalAndBusyGuards(t *testing.T) 
 		return ModelAsset{}
 	}
 
-	// Busy guard blocks both model and engine deletion
 	s.mu.Lock()
 	s.downloads = []*downloadEntry{{Task: DownloadTask{TaskId: "dl-1", State: "downloading"}}}
 	s.mu.Unlock()
@@ -304,7 +300,6 @@ func TestDeleteManagedPolystrataModelsSharedExternalAndBusyGuards(t *testing.T) 
 	s.runs = nil
 	s.mu.Unlock()
 
-	// 1. Delete exclusive pack & split-GGUF & broken config
 	for _, cfg := range []string{cfgExclPack, cfgSplitExcl, cfgBroken} {
 		m := findModel(cfg)
 		if !m.Deletable {
@@ -326,7 +321,6 @@ func TestDeleteManagedPolystrataModelsSharedExternalAndBusyGuards(t *testing.T) 
 		}
 	}
 
-	// 2. Shared asset protection
 	sharedCfgInfoA, statErr := os.Stat(cfgSharedPackA)
 	if statErr != nil {
 		t.Fatal(statErr)
@@ -366,7 +360,6 @@ func TestDeleteManagedPolystrataModelsSharedExternalAndBusyGuards(t *testing.T) 
 		t.Fatalf("Config B must remain available while sharing shard 2: %+v", bModel)
 	}
 
-	// 3. External GGUF protection (deletes config only)
 	extModel := findModel(cfgExternal)
 	extInfo, err := s.InspectDeleteAsset("model", extModel.Name)
 	if err != nil || extInfo.Scope != "polystrata_model_config_only" || !extInfo.PreservedExternal {

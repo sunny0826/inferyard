@@ -14,7 +14,6 @@ func TestLANAccessDefaultLoopbackAndExplicitWildcard(t *testing.T) {
 		"model-lan.gguf":   4,
 	}, nil)
 
-	// ExtraArgs trying to bind 0.0.0.0 while LANAccess=false must be rejected.
 	if _, err := s.StartStandaloneEngine(StandaloneStartRequest{
 		Model:       "model-local.gguf",
 		Engine:      engine,
@@ -25,7 +24,6 @@ func TestLANAccessDefaultLoopbackAndExplicitWildcard(t *testing.T) {
 		t.Fatalf("expected engine_host_not_loopback when LANAccess=false, got %+v", err)
 	}
 
-	// Default LANAccess=false binds 127.0.0.1.
 	stLocal, err := s.StartStandaloneEngine(StandaloneStartRequest{
 		Model: "model-local.gguf", Engine: engine, ContextSize: 4096,
 	})
@@ -37,7 +35,6 @@ func TestLANAccessDefaultLoopbackAndExplicitWildcard(t *testing.T) {
 		t.Fatalf("expected loopback endpoint for LANAccess=false, got %+v", stLocal)
 	}
 
-	// Explicit LANAccess=true binds 0.0.0.0, persists to preset and owner, and passes local health check.
 	stLAN, err := s.StartStandaloneEngine(StandaloneStartRequest{
 		Model: "model-lan.gguf", Engine: engine, ContextSize: 4096, LANAccess: true,
 	})
@@ -61,7 +58,6 @@ func TestLANAccessDefaultLoopbackAndExplicitWildcard(t *testing.T) {
 		t.Fatalf("expected LANAccess=true in owner file, got %+v err=%v", owner, unmarshalErr)
 	}
 
-	// PolyStrata config copy does not mutate original template.
 	tmpDir := t.TempDir()
 	origCfg := filepath.Join(tmpDir, "template.json")
 	if writeErr := os.WriteFile(origCfg, []byte(`{"host":"127.0.0.1","port":8080,"model_name":"demo"}`), 0o600); writeErr != nil {

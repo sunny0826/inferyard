@@ -37,7 +37,7 @@ func TestWindowsNVIDIANodePrefersCUDABuildAndKeepsItInstallableAlongsideCPU(t *t
 			Parsed: &inferyard.AssetScan{
 				Engines: []inferyard.ScannedEngine{
 					{
-						Path:         `C:\Users\AI\.inferyard\node\workspace\engines\llama-cpp-prism-b10743-cpu\engine\llama-server.exe`,
+						Path:         `C:\Users\tester\.inferyard\node\workspace\engines\llama-cpp-prism-b10743-cpu\engine\llama-server.exe`,
 						Family:       "llama-cpp",
 						Version:      rel.Version,
 						Distribution: rel.Version + "-cpu",
@@ -60,7 +60,6 @@ func TestWindowsNVIDIANodePrefersCUDABuildAndKeepsItInstallableAlongsideCPU(t *t
 		t.Fatal("expected CUDA build NOT to be marked installed when only CPU build is present")
 	}
 
-	// Explicit user selection in drawer still overrides automatic CUDA preference.
 	st.selectedBuild[fam.ID] = "engine-windows-x64"
 	cpuBuild := pickEngineBuildForPlatformPref(st, fam.ID, rel, "windows/amd64", true)
 	if cpuBuild.ID != "engine-windows-x64" {
@@ -70,7 +69,6 @@ func TestWindowsNVIDIANodePrefersCUDABuildAndKeepsItInstallableAlongsideCPU(t *t
 		t.Fatal("expected CPU build to match installed CPU engine")
 	}
 
-	// CPU-only Windows machine still defaults to CPU build.
 	cpuOnlyNode := core.NodeSnapshot{
 		Record: core.NodeRecord{NodeID: "node-cpu", OS: "windows", Arch: "amd64", HardwareSummary: "Intel Core i7 · 16 GB"},
 	}
@@ -122,13 +120,11 @@ func TestLocalCatalogBuildInstalledDistinguishesWindowsCPUAndCUDA(t *testing.T) 
 		t.Fatal("expected NVIDIA Windows host with only CPU installed to keep llama.cpp catalog row visible for CUDA")
 	}
 
-	// Selecting the already-installed CPU build in the drawer must NOT hide the row while CUDA remains uninstalled.
 	st.selectedBuild[fam.ID] = cpuBuild.ID
 	if !s.shouldShowLocalCatalogFamily(st, fam, winReleases, "windows/amd64") {
 		t.Fatal("expected llama.cpp row to stay visible after selecting installed CPU build while CUDA is uninstalled")
 	}
 
-	// Once both installable builds (CPU + CUDA) are installed, catalog row hides cleanly.
 	s.registry.Engines = append(s.registry.Engines, core.EngineAsset{
 		Name:         "llama-cpp · " + rel.Version + " (CUDA)",
 		Family:       "llama-cpp",
@@ -166,13 +162,13 @@ func TestNodeSwitchResetsRemoteEngineSelectionAndPolystrataCommandTargetsEngines
 		AssetsSnapshot: core.AssetsState{
 			Parsed: &inferyard.AssetScan{
 				Roots: []inferyard.ScannedRoot{
-					{Kind: "engines", Path: `C:\Users\AI\.inferyard\node\workspace\engines`},
+					{Kind: "engines", Path: `C:\Users\tester\.inferyard\node\workspace\engines`},
 				},
 			},
 		},
 	}
 	gotCmd := remoteEngineInstallCommand(winNode, psBuild, "windows/amd64")
-	wantSub := `--out C:\Users\AI\.inferyard\node\workspace\engines\polystrata`
+	wantSub := `--out C:\Users\tester\.inferyard\node\workspace\engines\polystrata`
 	if !strings.Contains(gotCmd, wantSub) {
 		t.Fatalf("remoteEngineInstallCommand = %q, want substring %q", gotCmd, wantSub)
 	}
@@ -203,7 +199,6 @@ func TestErrorBannerTranslatesSafetyBudgetAndSuppressesUnknownLedgerLimitations(
 			t.Fatalf("[%s] expected raw ledger limitations suppressed from inline lines, got %v", locale, lines)
 		}
 
-		// Known blocker codes inside cli_blocked still surface inline.
 		blockedErr := &core.ApiError{
 			Code:        "cli_blocked",
 			Limitations: []string{"ac_power_required"},

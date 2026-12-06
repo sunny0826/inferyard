@@ -175,8 +175,6 @@ func drawThemePreview(p *ui.Painter, r ui.Rect, mode string, frameBorder ui.Colo
 		return
 	}
 	const thumbRadius float32 = 6
-	// Inset the clipped mockup inside the 1px frame stroke so bright fill edges
-	// do not bleed through anti-aliased rounded corners on contrasting surfaces.
 	inner := ui.Rect{X: r.X + 1, Y: r.Y + 1, W: r.W - 2, H: r.H - 2}
 	innerRadius := max(1, thumbRadius-1)
 

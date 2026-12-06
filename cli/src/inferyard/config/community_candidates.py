@@ -271,7 +271,6 @@ def create(request):
 
         experiment_for(config, bundle_wrapper or bundle)
     else:
-        # The bundle's own budget sets the per-request deadline; the 180s default is too short for SVG.
         from inferyard.config.local_engines.candidate_batch import (
             default_bundle_timeout_seconds,
         )

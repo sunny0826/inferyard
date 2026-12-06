@@ -56,20 +56,19 @@ type NodeRemoveOptions struct {
 }
 
 type NodeModelRoots struct {
-	PrimaryRoot string   `json:"primary_root"`
-	ExtraRoots  []string `json:"extra_roots"`
-	// WorkspaceRoot is the node download directory (engines/ and models/ live under it).
-	WorkspaceRoot string `json:"workspace_root,omitempty"`
+	PrimaryRoot   string   `json:"primary_root"`
+	ExtraRoots    []string `json:"extra_roots"`
+	WorkspaceRoot string   `json:"workspace_root,omitempty"`
 }
 
 type RemoteDownloadTask struct {
 	TaskID          string    `json:"task_id"`
-	Kind            string    `json:"kind"` // "model" | "engine"
+	Kind            string    `json:"kind"`
 	Title           string    `json:"title"`
 	Format          string    `json:"format,omitempty"`
-	Source          string    `json:"source,omitempty"` // "huggingface" | "modelscope" | "github"
+	Source          string    `json:"source,omitempty"`
 	SourceURL       string    `json:"source_url,omitempty"`
-	State           string    `json:"state"` // "queued" | "downloading" | "preparing" | "done" | "failed" | "cancelled"
+	State           string    `json:"state"`
 	Stage           string    `json:"stage,omitempty"`
 	DownloadedBytes int64     `json:"downloaded_bytes"`
 	TotalBytes      int64     `json:"total_bytes"`
@@ -88,10 +87,10 @@ type NodeRuntimeArchive struct {
 }
 
 type NodeDownloadStartRequest struct {
-	Kind                  string               `json:"kind"` // "model" | "engine"
+	Kind                  string               `json:"kind"`
 	Title                 string               `json:"title"`
 	Format                string               `json:"format,omitempty"`
-	Source                string               `json:"source,omitempty"` // "huggingface" | "modelscope" | "github"
+	Source                string               `json:"source,omitempty"`
 	SourceURL             string               `json:"source_url,omitempty"`
 	OutName               string               `json:"out_name,omitempty"`
 	TotalBytes            int64                `json:"total_bytes,omitempty"`
@@ -118,8 +117,7 @@ type RemoteNodeJob struct {
 	Progress       *RunProgress     `json:"progress,omitempty"`
 	Resources      []ResourceSample `json:"resources,omitempty"`
 	RemoteReportID string           `json:"remote_report_id,omitempty"`
-	// Completeness is the CLI run result the node recorded; job records carry no exit block.
-	Completeness string `json:"completeness,omitempty"`
+	Completeness   string           `json:"completeness,omitempty"`
 }
 
 type completingRemoteDownload struct {
@@ -222,17 +220,17 @@ func snapshotRemoteRuntime(runtime *RemoteNodeRuntime) NodeSnapshot {
 		jobs[i] = cloneRemoteJob(job)
 	}
 	return NodeSnapshot{
-		Online:         runtime.Online,
-		Refreshing:     runtime.Refreshing,
-		LatencyMS:      clone(runtime.LatencyMS),
-		LastChecked:    clone(runtime.LastChecked),
-		LastProbeErr:   clone(runtime.LastProbeErr),
-		DeviceSnapshot: clone(runtime.DeviceSnapshot),
-		AssetsSnapshot: cloneAssetsState(runtime.AssetsSnapshot),
-		Services:       clone(runtime.Services),
-		ExitNotices:    clone(runtime.ExitNotices),
-		Jobs:           jobs,
-		Downloads:      clone(runtime.Downloads),
+		Online:                runtime.Online,
+		Refreshing:            runtime.Refreshing,
+		LatencyMS:             clone(runtime.LatencyMS),
+		LastChecked:           clone(runtime.LastChecked),
+		LastProbeErr:          clone(runtime.LastProbeErr),
+		DeviceSnapshot:        clone(runtime.DeviceSnapshot),
+		AssetsSnapshot:        cloneAssetsState(runtime.AssetsSnapshot),
+		Services:              clone(runtime.Services),
+		ExitNotices:           clone(runtime.ExitNotices),
+		Jobs:                  jobs,
+		Downloads:             clone(runtime.Downloads),
 		Tunnels:               clone(runtime.Tunnels),
 		CLIUpgrade:            clone(runtime.CLIUpgrade),
 		EngineUpdateState:     runtime.EngineUpdateState,

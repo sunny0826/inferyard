@@ -71,7 +71,9 @@ func TestPrepareSweepAvoidsDoubleDeviceCheckAndReusesRecentSnapshot(t *testing.T
 	s.settings.WorkspaceRoot = &ws
 	s.mu.Unlock()
 	s.RefreshAssets()
-	wait(t, func() bool { return !s.Registry().Refreshing && len(s.Registry().Engines) == 1 && len(s.Registry().Models) == 1 })
+	wait(t, func() bool {
+		return !s.Registry().Refreshing && len(s.Registry().Engines) == 1 && len(s.Registry().Models) == 1
+	})
 	engine := s.Registry().Engines[0].Name
 	s.sweepTarget = newFakeSweepTarget()
 
@@ -153,7 +155,6 @@ func TestAsyncExclusivityNonBlockingAndNoCrossRunContamination(t *testing.T) {
 		t.Fatalf("expected async probe result recorded at finish: excl=%q calls=%d", d1.Task.Exclusivity, probeCalls.Load())
 	}
 
-	// External client disconnects before the next run starts: new run must NOT inherit stale External.
 	extConnected.Store(false)
 	tasks2, apiErr := s.StartRuns(StartRunsRequest{ConfigPaths: []string{cfgPath}, AllowSingleBundle: ptr(true)})
 	if apiErr != nil {

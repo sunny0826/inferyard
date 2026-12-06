@@ -226,15 +226,12 @@ func TestRemoteDownloadCompletionRefreshesAssetsBeforeExposingDone(t *testing.T)
 	}
 	assertNotPrematureDone("download.updated event")
 
-	// A cancel RPC arriving after the node already finished returns state="done";
-	// it must not bypass the in-flight asset scan gate.
 	if _, cancelErr := svc.CancelNodeDownload(ctx, "win", "upgrade-1"); cancelErr != nil {
 		close(releaseScan)
 		t.Fatalf("CancelNodeDownload returned error: %+v", cancelErr)
 	}
 	assertNotPrematureDone("CancelNodeDownload reply")
 
-	// A concurrent download_list sync must also keep state!="done" until the scan finishes.
 	setNodeResponse(peer, remote.MethodNodeDownloadList, map[string]any{
 		"downloads": []RemoteDownloadTask{{TaskID: "upgrade-1", Kind: "engine", State: "done"}},
 	})
@@ -262,8 +259,6 @@ func TestReconnectDownloadListDoneWaitsForAssetRefreshAndRejectsOlderScan(t *tes
 	const staleScan = `{"definition":"asset-scan.v1","models":[],"engines":[{"path":"C:\\ws\\engines\\llama-cpp-b8500\\llama-server.exe","family":"llama-cpp","version":"b8500","distribution":"b8500","install_mode":"binary","managed":true,"deletable":true,"modified_ns":1}],"model_requests_sent":0}`
 	const freshScan = `{"definition":"asset-scan.v1","models":[],"engines":[{"path":"C:\\ws\\engines\\llama-cpp-b9000\\llama-server.exe","family":"llama-cpp","version":"b9000","distribution":"b9000","install_mode":"binary","managed":true,"deletable":true,"modified_ns":2}],"model_requests_sent":0}`
 
-	// 0. Production connect/reconnect: N historical done tasks (including replayed-done) + in-flight task
-	// share 1 scan, expose in-flight tasks before scan finishes, and preserve StartNodeDownload during list fetch.
 	history := []RemoteDownloadTask{
 		{TaskID: "active-in-list", Kind: "model", Title: "in-flight", State: "downloading"},
 		{TaskID: "hist-1", Kind: "model", Title: "m1", State: "done"},
@@ -371,11 +366,12 @@ func TestReconnectDownloadListDoneWaitsForAssetRefreshAndRejectsOlderScan(t *tes
 		t.Fatalf("expected 1 asset scan and 1 device check for connect + replay, got scans=%d devices=%d", gotScans, gotDevices)
 	}
 	initEvents, _, _ := svc.Bus.After(initCursor)
-	if !slices.ContainsFunc(initEvents, func(ev Event) bool { return ev.Type == "node.download.updated" && strings.Contains(string(ev.Data), "hist-1") }) {
+	if !slices.ContainsFunc(initEvents, func(ev Event) bool {
+		return ev.Type == "node.download.updated" && strings.Contains(string(ev.Data), "hist-1")
+	}) {
 		t.Fatal("expected node.download.updated event when list-discovered done tasks commit")
 	}
 
-	// 1. Cancel RPC returning done first (before any download.updated event) independently gates on asset scan.
 	setNodeResponse(peer, remote.MethodNodeDownloadStart, RemoteDownloadTask{TaskID: "cancel-first", Kind: "engine", State: "queued"})
 	setNodeResponse(peer, remote.MethodNodeDownloadCancel, RemoteDownloadTask{TaskID: "cancel-first", Kind: "engine", State: "done"})
 	if _, err := svc.StartNodeDownload(ctx, "win-reconn", NodeDownloadStartRequest{
@@ -402,7 +398,6 @@ func TestReconnectDownloadListDoneWaitsForAssetRefreshAndRejectsOlderScan(t *tes
 		})
 	})
 
-	// 2. Failed post-download asset scan (disconnect) keeps task uncommitted until reconnect scan succeeds.
 	phase.Store(3)
 	setNodeResponse(peer, remote.MethodNodeAssetsScan, json.RawMessage(staleScan))
 	if _, err := svc.RefreshNodeAssets(ctx, "win-reconn"); err != nil {
@@ -436,8 +431,6 @@ func TestReconnectDownloadListDoneWaitsForAssetRefreshAndRejectsOlderScan(t *tes
 	setNodeResponse(peer, remote.MethodNodeDownloadList, map[string]any{
 		"downloads": append(slices.Clone(history), RemoteDownloadTask{TaskID: "offline-done", Kind: "engine", Title: "b9000", State: "done"}),
 	})
-	// Block store persistence with a non-empty directory at storePath: scan succeeds over RPC,
-	// but persistLocked fails, so appliedAssetsSeq must not advance and done must stay uncommitted.
 	storeBackup := svc.nodes.storePath + ".bak"
 	if err := os.Rename(svc.nodes.storePath, storeBackup); err != nil {
 		t.Fatal(err)

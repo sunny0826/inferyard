@@ -111,7 +111,6 @@ func sweepAssetCheckRow(c *ui.Context, key, a11yLabel, title string, checked *bo
 	})
 }
 
-// renderSweepAxisSection draws a compact parameter matrix with toggle chips and inline custom numeric input.
 func renderSweepAxisSection(
 	c *ui.Context,
 	keyPrefix, title string,

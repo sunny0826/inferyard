@@ -54,11 +54,9 @@ func TestShareCardCompareRedactsHostnamesPathsAndHardware(t *testing.T) {
 	if spec.Hardware != "" {
 		t.Fatalf("cross-machine compare card must not fabricate single-device hardware, got %q", spec.Hardware)
 	}
-	// Duplicate model names across sides must be disambiguated using Report A / Report B.
 	if spec.Entries[0].Name == spec.Entries[1].Name {
 		t.Fatalf("duplicate compare model names were not disambiguated: %q", spec.Entries[0].Name)
 	}
-	// Failed executions with nil quality must still count toward category denominator (1/2 on both sides).
 	if len(spec.Entries[0].Categories) != 1 || spec.Entries[0].Categories[0].Passed != 1 || spec.Entries[0].Categories[0].Total != 2 {
 		t.Fatalf("left compare category missed failed request in denominator: %+v", spec.Entries[0].Categories)
 	}
@@ -68,7 +66,6 @@ func TestShareCardCompareRedactsHostnamesPathsAndHardware(t *testing.T) {
 }
 
 func TestShareCardPreservesCategoryDenominatorsAndUnscoredDash(t *testing.T) {
-	// 1. Mixed denominators (3/8 and 4/5) must not be rewritten as /20.
 	p1, d1, p2, d2 := int64(3), int64(8), int64(4), int64(5)
 	run := sampleBatchRuns()[0]
 	run.Dashboard.Categories = []core.ReportCategory{
@@ -86,7 +83,6 @@ func TestShareCardPreservesCategoryDenominatorsAndUnscoredDash(t *testing.T) {
 		t.Fatalf("mixed-denominator single card wrongly claimed max 20: %v", ttMixed.Texts())
 	}
 
-	// 2. Unscored 0/0 report (e.g. zh-svg-pelican) must show "—" and omit "0 / 0".
 	zero := int64(0)
 	unscored := sampleBatchRuns()[0]
 	unscored.Dashboard.Quality = core.ReportQuality{
@@ -123,7 +119,6 @@ func TestShareCardNeverMixesDecodeAndOutputSpeed(t *testing.T) {
 	if got := shareCardBatchSpeedMetric(entries); got != "output" {
 		t.Fatalf("mixed decode/output entries must unify on output, got %q", got)
 	}
-	// Under unified output throughput, RunB (45.0) dominates RunA (37.3) at identical score.
 	pts := computeParetoPoints(entries)
 	for _, pt := range pts {
 		if pt.entry.Name == "RunA" && pt.pareto {
@@ -134,8 +129,6 @@ func TestShareCardNeverMixesDecodeAndOutputSpeed(t *testing.T) {
 		}
 	}
 
-	// If one entry only has decode and another has neither decode nor output, unified metric is decode
-	// and the entry missing decode must be excluded from Pareto points.
 	onlyDecode := []shareCardEntry{
 		{Name: "WithDecode", ScorePct: &scoreA, DecodeTPS: &decA},
 		{Name: "NoSpeed", ScorePct: &scoreB},
@@ -149,7 +142,6 @@ func TestShareCardNeverMixesDecodeAndOutputSpeed(t *testing.T) {
 }
 
 func TestShareCardRemoteHardwareAndAsyncDialogIsolation(t *testing.T) {
-	// 1. Hardware lookup must match source node, never leaking local device onto remote results.
 	s := &viewState{
 		device: core.DeviceResponse{
 			Snapshot: json.RawMessage(`{"hardware":{"cpu_model":"Local M5 Pro","memory_total_bytes":68719476736}}`),
@@ -170,7 +162,6 @@ func TestShareCardRemoteHardwareAndAsyncDialogIsolation(t *testing.T) {
 		t.Fatalf("unknown remote node must not fall back to local hardware, got %q", got)
 	}
 
-	// 2. Real stale async render callback from dialog A must not overwrite reopened dialog B.
 	ch := make(chan func(), 4)
 	s.updateWindow = func(fn func()) { ch <- fn }
 	specA := buildSingleRunShareCard(l10n.LanguageZhHans, sampleBatchRuns()[0], "")
@@ -178,7 +169,7 @@ func TestShareCardRemoteHardwareAndAsyncDialogIsolation(t *testing.T) {
 
 	s.openShareCard(nil, specA)
 	stA := s.shareCard
-	cbA := <-ch // Wait for real goroutine A to finish rendering before invoking callback.
+	cbA := <-ch
 
 	s.closeShareCard()
 	s.openShareCard(nil, specB)
@@ -187,12 +178,10 @@ func TestShareCardRemoteHardwareAndAsyncDialogIsolation(t *testing.T) {
 		t.Fatalf("expected distinct dialog instances with matching initial renderSeq")
 	}
 
-	// Execute stale callback from dialog A while dialog B is still rendering.
 	cbA()
 	if !stB.rendering || stB.pngBytes != nil || stB.preview != nil {
 		t.Fatalf("stale callback from dialog A overwrote dialog B: rendering=%v bytes=%d", stB.rendering, len(stB.pngBytes))
 	}
-	// Now let dialog B's real callback land and verify it populates stB cleanly.
 	cbB := <-ch
 	cbB()
 	if stB.rendering || len(stB.pngBytes) == 0 || stB.preview == nil {

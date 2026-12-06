@@ -42,9 +42,6 @@ func tactileSolidShadow(dark bool) (shadowColor ui.Color, shadowY, shadowBlur fl
 }
 
 func applyTactileButtonFace(b ui.Element, spec tactileButtonFaceSpec) {
-	// Reserve 1px border geometry cleanly while letting Draw own the full tactile face
-	// (outer shadow, fill, inner 1px bevel, and crisp half-pixel border) at paint time
-	// so chained .Disabled(true) always suppresses shadow, bevel, and hover states.
 	b.Background(ui.Color{}).Border(1, ui.Color{}).NoShadow()
 	var (
 		resolved bool

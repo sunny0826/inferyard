@@ -2,22 +2,18 @@ package dots
 
 import "math"
 
-// Point is a 2D coordinate [x, y].
 type Point [2]float64
 
-// AngleOf returns the clockwise angle from 12 o'clock (0, -1).
 func AngleOf(u, v float64) float64 {
 	return math.Atan2(u, -v)
 }
 
-// SdBox evaluates the signed distance to a rounded box of half-extents (w, h) and corner radius r.
 func SdBox(x, y, w, h, r float64) float64 {
 	qx := math.Abs(x) - w + r
 	qy := math.Abs(y) - h + r
 	return math.Hypot(max(qx, 0), max(qy, 0)) + min(max(qx, qy), 0) - r
 }
 
-// SdSegment evaluates the unsigned distance to segment a-b.
 func SdSegment(x, y float64, a, b Point) float64 {
 	px := x - a[0]
 	py := y - a[1]
@@ -40,7 +36,6 @@ func polylineLength(points []Point) float64 {
 	return total
 }
 
-// SdPolyline evaluates distance to the partial polyline up to fraction upTo in [0, 1].
 func SdPolyline(x, y float64, points []Point, upTo float64) float64 {
 	left := polylineLength(points) * Clamp01(upTo)
 	nearest := math.Inf(1)
@@ -59,7 +54,6 @@ func SdPolyline(x, y float64, points []Point, upTo float64) float64 {
 	return nearest
 }
 
-// PointAlong samples a point at normalized distance k along points.
 func PointAlong(points []Point, k float64, closed bool) Point {
 	if len(points) == 0 {
 		return Point{}
@@ -87,7 +81,6 @@ func PointAlong(points []Point, k float64, closed bool) Point {
 	return path[len(path)-1]
 }
 
-// SdArc evaluates distance to a circular arc centered at start with angular sweep.
 func SdArc(x, y, radius, start, sweep float64) float64 {
 	tau := math.Pi * 2
 	half := min(math.Abs(sweep), tau) / 2
@@ -105,7 +98,6 @@ func SdArc(x, y, radius, start, sweep float64) float64 {
 	return math.Hypot(x-math.Sin(end)*radius, y+math.Cos(end)*radius)
 }
 
-// SdPolygon evaluates signed distance to a regular polygon.
 func SdPolygon(x, y float64, sides int, radius float64) float64 {
 	n := max(3, sides)
 	wedge := (math.Pi * 2) / float64(n)
@@ -113,7 +105,6 @@ func SdPolygon(x, y float64, sides int, radius float64) float64 {
 	return math.Hypot(x, y)*math.Cos(angle) - radius*math.Cos(wedge/2)
 }
 
-// SdStar evaluates signed distance to a regular star with tips and inner depth ratio.
 func SdStar(x, y float64, tips int, radius, depth float64) float64 {
 	n := max(2, tips)
 	wedge := (math.Pi * 2) / float64(n)
@@ -130,7 +121,6 @@ func SdStar(x, y float64, tips int, radius, depth float64) float64 {
 	return d
 }
 
-// SmoothMin computes polynomial smooth minimum of a and b with smoothness k.
 func SmoothMin(a, b, k float64) float64 {
 	denom := k
 	if denom == 0 {

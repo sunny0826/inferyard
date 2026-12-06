@@ -21,8 +21,6 @@ var (
 	rePyErrorFallback     = regexp.MustCompile(`\.get\("error"\)\s+or\s+"([a-z0-9_]+)"`)
 )
 
-// Ledger-only degradation tags are recorded in evidence/limitations for auditability
-// and intentionally suppressed from primary user-facing error headlines.
 var suppressedLedgerLimitations = []string{
 	"run_not_finalized",
 	"native_observation_degraded",
@@ -107,11 +105,11 @@ func TestCLIBoundaryErrorCodesHaveBilingualStudioTranslations(t *testing.T) {
 	}
 
 	cliCodes := map[string]struct{}{
-		"unsupported_format": {},
-		"invalid_input":      {},
-		"preflight_blocked":  {},
-		"evidence_error":     {},
-		"io_error":           {},
+		"unsupported_format":  {},
+		"invalid_input":       {},
+		"preflight_blocked":   {},
+		"evidence_error":      {},
+		"io_error":            {},
 		"cancelled":           {},
 		"internal_error":      {},
 		"tool_internal_error": {},

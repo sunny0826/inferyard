@@ -29,8 +29,6 @@ type Env struct {
 //go:embed cli_bootstrap.py
 var cliBootstrap []byte
 
-// allowParallel opts isolated E2E tests into parallel execution unless the caller pinned
-// a single shared INFERYARD_E2E_ROOT directory for post-run inspection.
 func allowParallel(t *testing.T) {
 	t.Helper()
 	if strings.TrimSpace(os.Getenv("INFERYARD_E2E_ROOT")) == "" {

@@ -69,7 +69,6 @@ def save_workspace(state_dir: Path, raw) -> tuple[Path, list[Path]]:
     new = prepare_workspace(raw)
     data = _read(state_dir)
     current = _valid(data.get("path")) or default_workspace(state_dir)
-    # Offline (e.g. unplugged) directories stay in history so their assets return later.
     history = [path for path in (current, *_history(data, current)) if path != new]
     payload = {"path": str(new), "previous": [str(path) for path in dict.fromkeys(history)]}
     _write_private(state_dir / CONFIG_NAME, (json.dumps(payload, indent=2) + "\n").encode())

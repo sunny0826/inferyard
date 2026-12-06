@@ -141,11 +141,9 @@ func (s *viewState) caseDetailDrawer(c *ui.Context, modalKey string, open *bool,
 			)
 			panel.Clicked()
 			panel.Children(func() {
-				// 1. Header: Case ID + Status/Quality + Metadata strip on left; Prev/Next + single Close on right
 				s.caseModalHeader(c, headerTitle, item, func() { *open = false })
 				ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
 
-				// 2. Body: Edge-to-edge split Q&A or focused single-column prompt reaching the bottom radius
 				s.caseModalBody(c, item, hasPrompt, hasResponse, showExpected, split, bodyMaxH)
 			})
 			previewEntrance(c, panel)

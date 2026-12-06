@@ -456,8 +456,6 @@ func (m *NodeManager) updateNodeDownload(nodeID string, task RemoteDownloadTask)
 	}
 }
 
-// An RPC reply may arrive after its progress event. Keep completed tasks and
-// avoid replacing progress with a queued task from the start reply.
 func upsertNodeDownload(runtime *RemoteNodeRuntime, task RemoteDownloadTask) (updated, completed bool) {
 	touch := func() {
 		if runtime.downloadTouched == nil {
