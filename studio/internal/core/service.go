@@ -331,5 +331,7 @@ func (s *Service) persistSettings(u UserSettings, forceCLIRefresh bool) (Setting
 		s.RefreshAssets()
 		s.RefreshDevice()
 	}
-	return s.Settings(), nil
+	res := s.Settings()
+	_ = s.Bus.Publish("settings.updated", res)
+	return res, nil
 }

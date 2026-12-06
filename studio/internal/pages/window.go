@@ -224,6 +224,7 @@ type viewState struct {
 	selected, detailID                                                                                      string
 	uiWorkspace, lastInferencePage, lastBenchmarkPage                                                       string
 	libraryHwExpanded                                                                                       bool
+	overviewHwExpanded                                                                                      bool
 	benchFlowOpen                                                                                           bool
 	sidebarServiceOpen, sidebarQueueOpen, sidebarDownloadOpen                                               bool
 	settings                                                                                                core.SettingsResponse

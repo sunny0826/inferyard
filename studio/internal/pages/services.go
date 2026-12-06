@@ -290,11 +290,11 @@ func (s *viewState) renderOrphanedServiceCard(c *ui.Context, state core.EngineSt
 func (s *viewState) renderFailedManagedCard(c *ui.Context) {
 	state := s.engineState
 	actions := func() {
-		if s.canStartManagedEngine() {
-			primaryIconButton(c, remixicon.RotateCw, tr(c, "services.card.action.retry")).OnClick(s.startManagedEngine)
-		}
 		if state.LogPath != "" {
 			outlineIconButton(c, remixicon.FileText, tr(c, "services.card.action.log")).OnClick(func() { s.openEngineCardLog(state.LogPath) })
+		}
+		if s.canStartManagedEngine() {
+			primaryIconButton(c, remixicon.RotateCw, tr(c, "services.card.action.retry")).OnClick(s.startManagedEngine)
 		}
 	}
 	if state.Error != nil {

@@ -411,6 +411,13 @@ func (s *Service) ActiveNodePairing() (remote.PairingSession, bool) {
 	return s.nodes.hub.ActivePairingSession()
 }
 
+func (s *Service) CancelNodePairing(code string) *ApiError {
+	if s.nodes == nil {
+		return Err("not_found")
+	}
+	return nodeEventError(s.nodes.hub.CancelPairingSession(code))
+}
+
 func (s *Service) PendingPairingRequests() []remote.PairingRequest {
 	if s.nodes == nil {
 		return nil

@@ -19,7 +19,7 @@ func TestResetActivePageClearsTransientStateAndPreservesDirtySelections(t *testi
 		selected: "services", serviceParams: serviceParamsDrawerState{open: true, model: "qwen3"},
 		serviceUsage:   serviceUsageDrawerState{open: true, baseURL: "http://127.0.0.1:8080/v1"},
 		extCheckDialog: extConnCheckDialogState{open: true}, standalone: standaloneServeState{drawerOpen: true, modelName: "qwen3"},
-		downloadsUI: &downloadsUIState{modelDrawerOpen: true, engineDrawerOpen: true}, libraryHwExpanded: true,
+		downloadsUI: &downloadsUIState{modelDrawerOpen: true, engineDrawerOpen: true}, libraryHwExpanded: true, overviewHwExpanded: true,
 		settingsTab: settingsTabAbout, detailID: "task-1", detailCaseID: "case-2",
 		benchmarksTab: benchmarksTabHistory, historyFromFlow: true, historyDetailPath: "/tmp/run-1",
 		benchFlowOpen: true, reportDialogOpen: true,
@@ -30,7 +30,7 @@ func TestResetActivePageClearsTransientStateAndPreservesDirtySelections(t *testi
 		t.Fatal("expected services drawers/dialogs closed")
 	}
 	s.resetActivePage("overview")
-	if s.standalone.drawerOpen || s.downloadsUI.modelDrawerOpen || s.downloadsUI.engineDrawerOpen || s.nodes.remoteModelDetails != "" || s.nodes.remoteEngineDetails != "" || s.libraryHwExpanded || s.nodes.hwExpanded {
+	if s.standalone.drawerOpen || s.downloadsUI.modelDrawerOpen || s.downloadsUI.engineDrawerOpen || s.nodes.remoteModelDetails != "" || s.nodes.remoteEngineDetails != "" || s.libraryHwExpanded || s.overviewHwExpanded || s.nodes.hwExpanded {
 		t.Fatal("expected library drawers and hardware expansions closed")
 	}
 	s.resetActivePage("settings")

@@ -161,27 +161,28 @@ func (s *viewState) renderSweepItemDetail(c *ui.Context, rec core.SweepRecord, i
 					prettyText(c, line).FontSize(t.Type.Caption).TextColor(dangerFg)
 				}
 				if detailText != "" {
-					ui.Column(c).FillWidth().Padding(t.Density.Tight, t.Density.Row).Radius(t.Radius.Control).
-						Background(t.Color.Surface).Border(1, t.Color.BorderSubtle).Children(func() {
-						ui.Text(c, detailText).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Selectable()
-					})
+					if strings.Contains(detailText, "\n") {
+						diagnosticLogBlock(c, fmt.Sprintf("sweep-detail-err-%d", item.Index), "", detailText, true)
+					} else {
+						diagnosticCalloutLine(c, detailText, stateDanger)
+					}
 				}
 			}
 
 			collapseReveal(c, fmt.Sprintf("sweep-cmd-wrap-%d", item.Index), hasCmd && cmdExpanded, 0, func() {
 				s.renderSweepCommandBar(c, fmt.Sprintf("sweep-cmd-%d", item.Index), formatShellCommand(item.Command, isWin), true)
 			})
-			collapseReveal(c, fmt.Sprintf("sweep-log-wrap-%d", item.Index), (hasLog && logExpanded) || errorLogTail != "", 0, func() {
-				ui.Column(c.Key(fmt.Sprintf("sweep-log-%d", item.Index))).FillWidth().Gap(t.Density.Hairline).
-					Padding(t.Density.Row, t.Density.Row+2).Radius(t.Radius.Control).
-					Background(t.Color.Surface).Border(1, t.Color.BorderSubtle).Transition(sizeHeightTransition(c)).Children(func() {
-					if hasLog && logExpanded {
-						secondaryCaption(c, strings.Join(item.LogTail, "\n")).Selectable()
-					} else if errorLogTail != "" {
-						ui.Text(c, tr(c, "services.exited.log_tail")).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgSecondary)
-						ui.Text(c, errorLogTail).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Selectable()
-					}
-				})
+			showLogBlock := (hasLog && logExpanded) || errorLogTail != ""
+			collapseReveal(c, fmt.Sprintf("sweep-log-wrap-%d", item.Index), showLogBlock, 0, func() {
+				logTitle := ""
+				logBody := ""
+				if hasLog && logExpanded {
+					logBody = strings.Join(item.LogTail, "\n")
+				} else if errorLogTail != "" {
+					logTitle = tr(c, "services.exited.log_tail")
+					logBody = errorLogTail
+				}
+				diagnosticLogBlock(c, fmt.Sprintf("sweep-log-%d", item.Index), logTitle, logBody, true)
 			})
 			collapseReveal(c, fmt.Sprintf("sweep-save-wrap-%d", item.Index), saveOpen, 0, func() {
 				s.renderSweepSavePresetForm(c, rec, item, r)

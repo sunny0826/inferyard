@@ -111,10 +111,20 @@ func (s *viewState) overviewLiveServicesBanner(c *ui.Context, active []core.Engi
 	})
 }
 
+func (s *viewState) openOverviewHardwareDetails() {
+	if len(s.activeManagedServices()) == 0 {
+		s.overviewHwExpanded = true
+		return
+	}
+	s.closeSidebarPopoversExcept(&s.libraryHwExpanded)
+	s.libraryHwExpanded = true
+}
+
 func (s *viewState) overviewHardwareStrip(c *ui.Context, isRemote bool, node core.NodeSnapshot) {
 	t := tokens(c)
 	rec, reg, dev := s.activeStarterRecommendation(), s.activeRegistry(), s.activeDevice()
 	snapshot, parseErr := parseDeviceSnapshot(dev.Snapshot)
+	nodeID := s.activeNodeID()
 
 	title := s.starterHardwareSummary(rec)
 	if isRemote {
@@ -127,13 +137,14 @@ func (s *viewState) overviewHardwareStrip(c *ui.Context, isRemote bool, node cor
 	hwHint := cmp.Or(hardwarePrimaryBrandHint(snapshot.object("hardware")), title)
 
 	assets := registryTaskAssets(reg)
+	refreshing := !isRemote && s.device.Refreshing
 	statusText, statusKind := tr(c, "overview.hw.ready_to_pick"), stateInfo
 	switch {
 	case isRemote && !node.Online:
 		statusText, statusKind = tr(c, "nodes.lib.hw_cached"), stateNeutral
 	case assets.engine && assets.model:
 		statusText, statusKind = tr(c, "library.hw.ready"), stateSuccess
-	case !isRemote && s.device.Refreshing:
+	case refreshing:
 		statusText, statusKind = tr(c, "downloads.starter.badge.detecting"), stateActive
 	}
 
@@ -148,31 +159,92 @@ func (s *viewState) overviewHardwareStrip(c *ui.Context, isRemote bool, node cor
 		subParts = append(subParts, tr(c, "overview.hw.empty_hint"))
 	}
 
-	applyMaterial(c, ui.Row(c.Key("overview-hw-strip")).FillWidth().Wrap().AlignItems(ui.Center).
-		Gap(t.Density.Stack).Padding(12, t.Card.PaddingX), materialCard).Children(func() {
-		ui.Box(c).Size(36, 36).Shrink(0).Radius(t.Radius.Control).
-			Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).
-			AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			renderBrandHardwareIcon(c, hwHint, 18, remixicon.Cpu, t.Color.Accent)
+	remoteHW := nodeHardware(snapshot)
+	canExpandDetails := !isRemote || (len(remoteHW) > 0 && parseErr == nil)
+	expanded := canExpandDetails && s.overviewHwExpanded
+	statusStyle := pick(refreshing, badgeDot, badgeSoft)
+
+	applyMaterial(c, ui.Column(c.Key("overview-hw-strip")).FillWidth().Gap(0).
+		Padding(12, t.Card.PaddingX), materialCard).Children(func() {
+		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Stack).Children(func() {
+			ui.Box(c).Size(36, 36).Shrink(0).Radius(t.Radius.Control).
+				Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).
+				AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+				renderBrandHardwareIcon(c, hwHint, 18, remixicon.Cpu, t.Color.Accent)
+			})
+			ui.Column(c).Grow(1).MinWidth(200).Gap(3).Children(func() {
+				hRow(c, t.Density.Row, func() {
+					truncText(c, title, t.Type.Body, 700, t.Color.FgPrimary, true).TruncateMiddle()
+					inlineBadge(c, statusText, statusKind, badgeOptions{Size: sizeSM, Style: statusStyle, Live: refreshing})
+				}).MinWidth(0)
+				truncText(c, strings.Join(subParts, " · "), t.Type.Caption, 400, t.Color.FgSecondary, true)
+			})
+			studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Tight), func() {
+				if isRemote {
+					outlineButton(c, tr(c, "nodes.action.config")).OnClick(func() { s.openNodeConfig(node.Record.NodeID) })
+				}
+				if canExpandDetails {
+					chev := pick(expanded, remixicon.ChevronUp, remixicon.ChevronDown)
+					if trailingIconButton(c, components.ButtonOutline, tr(c, "downloads.starter.device_details"), chev).Expanded(expanded).Clicked() {
+						s.overviewHwExpanded = !s.overviewHwExpanded
+					}
+				}
+			})
 		})
-		ui.Column(c).Grow(1).MinWidth(200).Gap(3).Children(func() {
-			hRow(c, t.Density.Row, func() {
-				truncText(c, title, t.Type.Body, 700, t.Color.FgPrimary, true).Grow(1).TruncateMiddle()
-				inlineBadge(c, statusText, statusKind, badgeOptions{Size: sizeSM, Style: badgeSoft, Live: !isRemote && s.device.Refreshing})
-			}).MinWidth(0)
-			truncText(c, strings.Join(subParts, " · "), t.Type.Caption, 400, t.Color.FgSecondary, true)
-		})
-		studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Tight), func() {
-			if isRemote {
-				outlineButton(c, tr(c, "nodes.action.config")).OnClick(func() { s.openNodeConfig(node.Record.NodeID) })
-			} else {
-				outlineButton(c, tr(c, "downloads.starter.device_details")).OnClick(func() {
-					s.closeSidebarPopoversExcept(&s.libraryHwExpanded)
-					s.libraryHwExpanded = true
-				})
-			}
+
+		collapseReveal(c, "overview-hw-details-"+nodeID, expanded, 0, func() {
+			ui.Column(c).FillWidth().Gap(t.Density.Row).Padding(t.Density.Stack, 0, 0, 0).Children(func() {
+				s.renderOverviewHardwareDetails(c, isRemote, snapshot, remoteHW, parseErr)
+			})
 		})
 	})
+}
+
+func (s *viewState) renderOverviewHardwareDetails(
+	c *ui.Context,
+	isRemote bool,
+	snapshot deviceObject,
+	remoteHW deviceObject,
+	parseErr error,
+) {
+	t := tokens(c)
+	if isRemote {
+		if len(remoteHW) > 0 && parseErr == nil {
+			cardInsetWell(c, ui.Column(c).FillWidth().Padding(t.Density.Stack, t.Density.Section)).Children(func() {
+				deviceHardwareSpecGrid(c, remoteHW)
+			})
+		}
+		return
+	}
+	if snapshot != nil && parseErr == nil {
+		cardInsetWell(c, ui.Column(c).FillWidth().Padding(t.Density.Stack, t.Density.Section)).Children(func() {
+			deviceHardwareSpecGrid(c, snapshot.object("hardware"))
+		})
+	}
+	deviceErr := s.device.LastError
+	if s.suppressOutdatedCLIError(deviceErr) {
+		deviceErr = nil
+	}
+	errorRecoveryBanner(c, deviceErr, func() {
+		s.libraryDeviceRefreshButton(c, tr(c, "common.retry"))
+		if button(c, tr(c, "common.action.go_settings")).Clicked() {
+			s.openGeneralSettings()
+		}
+	})
+	if parseErr != nil {
+		noticeBanner(c, noticeBannerOptions{
+			Kind:    stateDanger,
+			Message: tr(c, "device.error.unreadable_snapshot"),
+			Actions: func() {
+				s.libraryDeviceRefreshButton(c, tr(c, "device.action.recollect"))
+				button(c, tr(c, "device.action.check_settings")).OnClick(func() { s.openGeneralSettings() })
+			},
+		})
+		return
+	}
+	if snapshot == nil && s.device.LastError == nil && !s.device.Refreshing {
+		ui.Text(c, tr(c, "library.hw.summary_uncollected")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+	}
 }
 
 func (s *viewState) overviewPageHeader(c *ui.Context) pageHeaderSpec {

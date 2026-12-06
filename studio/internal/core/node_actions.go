@@ -168,6 +168,33 @@ func (s *Service) startNodeBenchmark(ctx context.Context, nodeID, action string,
 	return tasks, nil
 }
 
+func (s *Service) startNodeBenchmarkConfigs(ctx context.Context, nodeID, action string, req NodeBenchmarkStartRequest) ([]RunTask, *ApiError) {
+	if s.nodes == nil || len(req.ConfigPaths) == 0 {
+		return nil, Err("invalid_request")
+	}
+	for _, path := range req.ConfigPaths {
+		if !validOpaqueRemotePath(path) {
+			return nil, Err("invalid_request")
+		}
+	}
+	return s.startNodeBenchmark(ctx, nodeID, action, req)
+}
+
+func (s *Service) StartNodeBenchmark(ctx context.Context, nodeID string, req NodeBenchmarkStartRequest) ([]RunTask, *ApiError) {
+	return s.startNodeBenchmarkConfigs(ctx, nodeID, "start", req)
+}
+
+func (s *Service) RerunNodeBenchmark(ctx context.Context, nodeID string, req NodeBenchmarkStartRequest) ([]RunTask, *ApiError) {
+	return s.startNodeBenchmarkConfigs(ctx, nodeID, "rerun", req)
+}
+
+func (s *Service) ResumeNodeBenchmark(ctx context.Context, nodeID string, req ResumeRunRequest) ([]RunTask, *ApiError) {
+	if s.nodes == nil || !validOpaqueRemotePath(req.FromRun) {
+		return nil, Err("invalid_request")
+	}
+	return s.startNodeBenchmark(ctx, nodeID, "resume", req)
+}
+
 func (s *Service) CancelNodeBenchmark(ctx context.Context, nodeID, jobID string) (RunTask, *ApiError) {
 	if s.nodes == nil || strings.TrimSpace(jobID) == "" {
 		return RunTask{}, Err("invalid_request")

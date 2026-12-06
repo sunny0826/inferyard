@@ -291,6 +291,48 @@ func isQuietInlineNotice(opts noticeBannerOptions) bool {
 	}
 }
 
+func applyNoticeBannerSurface(c *ui.Context, el ui.Element, kind stateKind, scale stateColorScale, compact, hasDetails bool) ui.Element {
+	t := tokens(c)
+	if hasDetails {
+		el.Padding(t.Card.PaddingY, t.Card.PaddingX).Radius(t.Radius.Surface)
+		if c.Preferences().HighContrast {
+			return el.Background(t.Color.Surface).Border(1.5, scale.Solid)
+		}
+		border := t.Color.BorderDefault
+		if kind == stateDanger || kind == stateWarning {
+			border = scale.Border
+		}
+		return applyShadow(el.Background(t.Color.Surface).Border(t.Card.Edge, border), t.Elevation.XS)
+	}
+	padY, padX := t.Density.Stack, t.Density.Section
+	rad := t.Radius.Inset
+	if compact {
+		padY, padX = t.Density.Row, t.Density.Stack
+		rad = t.Radius.Control
+	}
+	el.Padding(padY, padX).Radius(rad)
+	if c.Preferences().HighContrast {
+		return el.Background(t.Color.Surface).Border(1.5, scale.Solid)
+	}
+	if kind == stateDanger || kind == stateWarning {
+		return el.Background(scale.SubtleBg).Border(1, scale.Border)
+	}
+	return el.Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle)
+}
+
+func noticeIconBadge(c *ui.Context, icon func() *ui.SVG, scale stateColorScale) {
+	t := tokens(c)
+	box := ui.Box(c).Size(28, 28).Shrink(0).Radius(t.Radius.Control).
+		AlignItems(ui.Center).Justify(ui.Center).
+		Background(scale.SubtleBg)
+	if c.Preferences().HighContrast {
+		box.Border(1, scale.Solid)
+	}
+	box.Children(func() {
+		components.Icon(c, icon).Size(15, 15).TextColor(semanticAccentColor(c, scale)).Role(ui.RoleNone)
+	})
+}
+
 func renderNoticeBodyText(c *ui.Context, opts noticeBannerOptions, compact, quietInfo bool) {
 	t := tokens(c)
 	if opts.Title != "" {
@@ -298,11 +340,12 @@ func renderNoticeBodyText(c *ui.Context, opts noticeBannerOptions, compact, quie
 		if compact {
 			size = t.Type.Caption
 		}
-		balancedText(c, opts.Title).Bold().FontSize(size).TextColor(t.Color.FgPrimary)
+		balancedText(c, opts.Title).FontWeight(600).FontSize(size).TextColor(t.Color.FgPrimary)
 	}
 	if opts.Message != "" {
 		size := t.Type.Body
 		msgColor := t.Color.FgPrimary
+		weight := 400
 		if opts.Title != "" {
 			size = t.Type.Caption
 			msgColor = t.Color.FgSecondary
@@ -311,8 +354,13 @@ func renderNoticeBodyText(c *ui.Context, opts noticeBannerOptions, compact, quie
 			msgColor = t.Color.FgSecondary
 		} else if compact {
 			size = t.Type.Caption
+		} else if opts.Details != nil {
+			weight = 500
 		}
-		prettyText(c, opts.Message).FontSize(size).Role(ui.RoleStatus).TextColor(msgColor)
+		el := prettyText(c, opts.Message).FontSize(size).Role(ui.RoleStatus).TextColor(msgColor)
+		if weight != 400 {
+			el.FontWeight(weight)
+		}
 	}
 }
 
@@ -327,6 +375,7 @@ func noticeBanner(c *ui.Context, opts noticeBannerOptions) {
 		icon = defaultStateIcon(opts.Kind)
 	}
 	compact := opts.Size == bannerCompact
+	hasDetails := opts.Details != nil
 
 	bannerCtx := c.Key("notice-banner-" + string(rune('0'+opts.Kind)) + "-" + opts.Title)
 	if isQuietInlineNotice(opts) {
@@ -360,39 +409,47 @@ func noticeBanner(c *ui.Context, opts noticeBannerOptions) {
 		return
 	}
 
-	strip := applyNeutralNoticeStrip(c, ui.Column(bannerCtx).FillWidth().Gap(t.Density.Row).Transition(collapseTransition(c)), scale, compact)
+	outerGap := t.Density.Row
+	if hasDetails {
+		outerGap = t.Density.Stack
+	}
+	strip := applyNoticeBannerSurface(
+		c,
+		ui.Column(bannerCtx).FillWidth().Gap(outerGap).Transition(collapseTransition(c)),
+		opts.Kind, scale, compact, hasDetails,
+	)
 	strip.Children(func() {
-		singleLineCompact := compact && opts.Title == "" && opts.Details == nil
-		rowAlign := ui.Start
-		if singleLineCompact || (opts.Actions != nil && opts.Details == nil) {
-			rowAlign = ui.Center
+		boxedIcon := hasDetails || (!compact && opts.Title != "")
+		headerAlign := ui.Center
+		if !boxedIcon && opts.Title != "" && opts.Actions == nil {
+			headerAlign = ui.Start
 		}
 		gap := t.Density.Stack
 		if compact {
 			gap = t.Density.Row
 		}
-		inlineActions := opts.Actions != nil && opts.Details == nil
-		ui.Row(c).FillWidth().AlignItems(rowAlign).Wrap().Gap(gap).Children(func() {
-			iconTop := float32(0)
-			if rowAlign == ui.Start {
-				iconTop = 2
+		ui.Row(c).FillWidth().AlignItems(headerAlign).Wrap().Gap(gap).Children(func() {
+			if boxedIcon {
+				noticeIconBadge(c, icon, scale)
+			} else {
+				iconTop := float32(0)
+				if headerAlign == ui.Start {
+					iconTop = 2
+				}
+				ui.Box(c).Padding(iconTop, 0, 0, 0).Shrink(0).Children(func() {
+					components.Icon(c, icon).Size(15, 15).TextColor(semanticAccentColor(c, scale)).Role(ui.RoleNone)
+				})
 			}
-			ui.Box(c).Padding(iconTop, 0, 0, 0).Shrink(0).Children(func() {
-				components.Icon(c, icon).Size(15, 15).TextColor(semanticAccentColor(c, scale))
-			})
-			ui.Column(c).Grow(1).MinWidth(180).Gap(t.Density.Tight).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(180).Gap(2).Children(func() {
 				renderNoticeBodyText(c, opts, compact, false)
-				if !inlineActions && opts.Actions != nil {
-					ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(opts.Actions)
-				}
-				if opts.Details != nil {
-					opts.Details()
-				}
 			})
-			if inlineActions {
-				ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(opts.Actions)
+			if opts.Actions != nil {
+				ui.Row(c).Shrink(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight + 2).Children(opts.Actions)
 			}
 		})
+		if opts.Details != nil {
+			ui.Column(c).FillWidth().MinWidth(0).Gap(t.Density.Row + 2).Children(opts.Details)
+		}
 	})
 }
 

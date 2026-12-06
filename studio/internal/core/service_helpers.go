@@ -144,6 +144,8 @@ func (s *Service) RefreshDevice() *ApiError {
 	return nil
 }
 
+func (s *Service) ConfigDir() string { return filepath.Dir(s.settingsPath) }
+
 func terminal(state string) bool { return state == "done" || state == "failed" || state == "cancelled" }
 
 func claimProcessPort(port int) bool {

@@ -28,7 +28,7 @@ func (s *viewState) resolvePageRedirect(page string) string {
 	case "downloads":
 		return pick(s.downloadsUI != nil && s.downloadsUI.activeTab == 0, "engines", "models")
 	case "device":
-		s.libraryHwExpanded = true
+		s.openOverviewHardwareDetails()
 		return "overview"
 	default:
 		return canonicalPageID(raw)
@@ -112,7 +112,7 @@ func (s *viewState) resetActivePage(resolved string) {
 			s.downloadsUI.modelDrawerOpen, s.downloadsUI.engineDrawerOpen = false, false
 		}
 		s.nodes.remoteModelDetails, s.nodes.remoteEngineDetails = "", ""
-		s.libraryHwExpanded, s.nodes.hwExpanded = false, false
+		s.libraryHwExpanded, s.overviewHwExpanded, s.nodes.hwExpanded = false, false, false
 	case "settings":
 		s.settingsTab = settingsTabGeneral
 	}

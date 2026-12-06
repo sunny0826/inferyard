@@ -315,10 +315,7 @@ func (s *viewState) dismissDownloadTask(task core.DownloadTask) {
 }
 
 func renderDownloadLogSnippet(c *ui.Context, caption, body string) {
-	if body = strings.TrimSpace(body); body != "" {
-		t := tokens(c)
-		logTailWell(c, caption, body, t.Density.Tight, t.Density.Row, t.Radius.Control)
-	}
+	diagnosticLogBlock(c, "dl-log-"+caption, caption, body, false)
 }
 
 func (s *viewState) downloadErrorView(c *ui.Context, e *core.ApiError) {

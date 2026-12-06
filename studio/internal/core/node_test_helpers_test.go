@@ -123,6 +123,7 @@ func (h *mockRemoteHub) StartPairingSession(_ context.Context, opts remote.Pairi
 func (h *mockRemoteHub) ActivePairingSession() (remote.PairingSession, bool) {
 	return remote.PairingSession{Code: "123456"}, true
 }
+func (h *mockRemoteHub) CancelPairingSession(string) error               { return nil }
 func (h *mockRemoteHub) PendingPairingRequests() []remote.PairingRequest { return nil }
 func (h *mockRemoteHub) DecidePairing(remote.PairingDecision) (remote.PairedNodeCredentials, error) {
 	return h.paired, nil

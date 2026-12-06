@@ -16,6 +16,7 @@ import (
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/desktop"
 	"inferyard/studio/internal/l10n"
+	"inferyard/studio/internal/mcp"
 	"inferyard/studio/internal/pages"
 )
 
@@ -44,9 +45,16 @@ func runMain() (exitCode int) {
 		return 1
 	}
 	core.Version = version[0][1]
-	mygo.App.SetLanguages(l10n.SupportedLanguages()...)
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
+	if options.mcpMode {
+		if err := mcp.RunStdioBridge(ctx, mcp.BridgeOptions{EndpointPath: options.mcpEndpointFile}, os.Stdin, os.Stdout, os.Stderr); err != nil {
+			log.Print(err)
+			return 1
+		}
+		return 0
+	}
+	mygo.App.SetLanguages(l10n.SupportedLanguages()...)
 	if runDebugUI(ctx, options) {
 		return 0
 	}
@@ -60,8 +68,19 @@ func runMain() (exitCode int) {
 		log.Print(err)
 		return 1
 	}
+	mcpServer, mcpErr := mcp.StartLocalServer(service, mcp.ServerOptions{})
+	if mcpErr != nil {
+		log.Printf("Studio MCP server disabled: %v", mcpErr)
+	}
 	service.StartAutoCLIUpgrade()
 	defer func() {
+		if mcpServer != nil {
+			mcpCloseCtx, mcpStop := context.WithTimeout(context.Background(), 5*time.Second)
+			if err := mcpServer.Close(mcpCloseCtx); err != nil {
+				log.Printf("Studio MCP shutdown: %v", err)
+			}
+			mcpStop()
+		}
 		shutdownCtx, stop := context.WithTimeout(context.Background(), 30*time.Second)
 		defer stop()
 		if err := service.Shutdown(shutdownCtx); err != nil {

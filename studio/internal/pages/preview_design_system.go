@@ -193,6 +193,16 @@ func (p *previewSession) dsStatesAndControlsCard(c *ui.Context) {
 		})
 		noticeBanner(c, noticeBannerOptions{Kind: stateInfo, Size: bannerCompact, Message: tr(c, "preview.ds.banner.info")})
 		noticeBanner(c, noticeBannerOptions{Kind: stateDanger, Title: tr(c, "preview.ds.banner.danger_title"), Message: tr(c, "preview.ds.banner.danger")})
+		errorRecoveryBannerWithHeadline(c, tr(c, "services.failed.title"), "", &core.ApiError{
+			Code:    "engine_exited",
+			Message: tr(c, "core.engine.err.exited"),
+			Details: map[string]any{
+				"log_tail": "strata generate: memory guard: limit 64.0 GiB, available 43.0 GiB\nstrata generate: native_experts.txt: layer 0 blob is 1382400 B but its formats make 884736",
+			},
+		}, func() {
+			outlineIconButton(c, remixicon.FileText, tr(c, "services.card.action.log"))
+			primaryIconButton(c, remixicon.RotateCw, tr(c, "services.card.action.retry"))
+		})
 		progressBar(c, 0.68, tr(c, "preview.ds.progress.active"))
 		monoField(c, tr(c, "preview.ds.control.input"), tr(c, "preview.ds.control.input_hint"), "http://127.0.0.1:48857", "", &p.dsInput)
 		switchField(c, tr(c, "preview.ds.control.switch"), tr(c, "preview.ds.control.switch_desc"), &p.dsSwitch)

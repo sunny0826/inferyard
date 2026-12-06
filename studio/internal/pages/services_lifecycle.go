@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/icons/remixicon"
 	"inferyard/studio/internal/l10n"
@@ -206,24 +205,18 @@ func (s *viewState) renderExitedServiceCard(c *ui.Context) {
 func (s *viewState) renderSingleExitedNoticeCard(c *ui.Context, notice core.ServiceExitNotice, cardKey string, multi bool) {
 	t := tokens(c)
 	scale := stateScale(c, stateDanger)
-	outerR, pad := t.Radius.Surface, t.Card.Padding
-	innerR := concentricRadius(outerR, pad)
+	outerR := t.Radius.Surface
 	modelName := cmp.Or(strings.TrimSpace(notice.Model), tr(c, "engine.card.title"))
 
-	ui.Column(c.Key("service-exited-notice-card-"+cardKey)).FillWidth().Padding(pad).Radius(outerR).Gap(t.Density.Row).
-		Background(scale.SubtleBg).Border(1, scale.Border).Children(func() {
-		hWrap(c, t.Density.Row, func() {
-			components.Icon(c, remixicon.CircleAlert).Size(18, 18).Shrink(0).TextColor(scale.Fg)
-			truncText(c, tr(c, "services.exited.title"), t.Type.CardTitle, 700, scale.Fg, false)
-			if notice.WhileAway {
-				smBadge(c, tr(c, "services.exited.while_away_badge"), stateDanger, badgeSoft)
-			}
-			ui.Box(c).Grow(1)
-			if notice.ExitCode != nil {
-				smBadge(c, trf(c, "services.exited.exit_code", "code", fmt.Sprintf("%d", *notice.ExitCode)), stateDanger, badgeOutline)
-			}
-		})
-
+	cardBox := ui.Column(c.Key("service-exited-notice-card-"+cardKey)).FillWidth().
+		Padding(t.Card.PaddingY, t.Card.PaddingX).Radius(outerR).Gap(t.Density.Stack).
+		Background(t.Color.Surface)
+	if c.Preferences().HighContrast {
+		cardBox.Border(1.5, scale.Solid)
+	} else {
+		applyShadow(cardBox.Border(t.Card.Edge, scale.Border), t.Elevation.XS)
+	}
+	cardBox.Children(func() {
 		timeMeta := ""
 		if notice.ExitedAt != "" {
 			timeMeta = trf(c, "services.exited.exited_at", "time", formatTimestampShort(notice.ExitedAt))
@@ -235,28 +228,39 @@ func (s *viewState) renderSingleExitedNoticeCard(c *ui.Context, notice core.Serv
 			pick(notice.Port > 0, trf(c, "services.recent.port_fixed", "port", fmt.Sprintf("%d", notice.Port)), ""),
 			timeMeta,
 		)
-		hWrap(c, t.Density.Tight+2, func() {
-			if strings.TrimSpace(notice.Model) != "" {
-				renderBrandModelIcon(c, s.modelIconHint(notice.Model), 14)
-			}
-			ui.Text(c, joinParts(metaParts)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary)
+
+		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Stack).Children(func() {
+			noticeIconBadge(c, remixicon.CircleAlert, scale)
+			ui.Column(c).Grow(1).MinWidth(180).Gap(2).Children(func() {
+				hWrap(c, t.Density.Row, func() {
+					truncText(c, tr(c, "services.exited.title"), t.Type.Body, 600, t.Color.FgPrimary, false)
+					if notice.WhileAway {
+						smBadge(c, tr(c, "services.exited.while_away_badge"), stateDanger, badgeSoft)
+					}
+					if notice.ExitCode != nil {
+						smBadge(c, trf(c, "services.exited.exit_code", "code", fmt.Sprintf("%d", *notice.ExitCode)), stateDanger, badgeOutline)
+					}
+				})
+				hWrap(c, t.Density.Tight+2, func() {
+					if strings.TrimSpace(notice.Model) != "" {
+						renderBrandModelIcon(c, s.modelIconHint(notice.Model), 14)
+					}
+					ui.Text(c, joinParts(metaParts)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
+				})
+			})
 		})
 
 		if notice.WhileAway {
 			prettyText(c, tr(c, "services.exited.while_away_desc")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 		}
 		if hintText := serviceExitHintText(c, notice.Hint); hintText != "" {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight).
-				Padding(t.Density.Tight, t.Density.Row).Radius(innerR).
-				Background(t.Color.Sunken).Border(1, scale.Border).Children(func() {
-				components.Icon(c, remixicon.Info).Size(14, 14).Shrink(0).TextColor(scale.Fg)
-				prettyText(c, hintText).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
-			})
+			diagnosticCalloutLine(c, hintText, stateDanger)
 		}
 		if len(notice.LogTail) > 0 {
-			logTailWell(c, tr(c, "services.exited.log_tail"), strings.Join(notice.LogTail, "\n"), t.Density.Row, t.Density.Row, innerR)
+			diagnosticLogBlock(c, "exited-log-"+cardKey, tr(c, "services.exited.log_tail"), strings.Join(notice.LogTail, "\n"), false)
 		}
 
+		cardDivider(c)
 		canLaunch := !s.standalone.isPreparing(notice.Model) && s.activeCanLaunchService()
 		noticeAction := func(render func(*ui.Context, func() *ui.SVG, string) ui.Element, icon func() *ui.SVG, labelKey string, disabled bool, onClick func()) {
 			lbl := tr(c, labelKey)

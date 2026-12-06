@@ -258,15 +258,30 @@ func (l *staggerList) end() {
 }
 
 func componentFoldKeyed(c *ui.Context, key, title string, fn func()) {
+	foldKeyedWith(c, key, title, false, false, fn)
+}
+
+func foldKeyedWith(c *ui.Context, key, title string, compact, withDivider bool, fn func()) {
 	theme := c.Theme()
+	t := tokens(c)
 	k := motionAccordion
 	tk := k.tokens()
 	container := ui.Column(c.Key(key)).Shrink(0)
+	if compact {
+		container.FillWidth()
+	}
 	open := ui.Local(container, "open", func() bool { return false })
 	container.Children(func() {
 		p := ui.CollapsibleBase(c, open)
-		trigger := p.Trigger.AlignSelf(ui.Start).AlignItems(ui.Center).Gap(theme.Space(1)).
-			Padding(theme.Space(1), theme.Space(2), theme.Space(1), theme.Space(0.5)).Radius(theme.Radius)
+		trigger := p.Trigger.AlignSelf(ui.Start).AlignItems(ui.Center)
+		if compact {
+			trigger.Gap(t.Density.Tight).Padding(3, 6, 3, 2).Radius(t.Radius.SM)
+			if trigger.Hovered() {
+				trigger.Background(t.Color.SurfaceHover)
+			}
+		} else {
+			trigger.Gap(theme.Space(1)).Padding(theme.Space(1), theme.Space(2), theme.Space(1), theme.Space(0.5)).Radius(theme.Radius)
+		}
 		turn := float32(0)
 		if *open {
 			turn = 1
@@ -275,14 +290,26 @@ func componentFoldKeyed(c *ui.Context, key, title string, fn func()) {
 			turn = trigger.AnimateTo("motion.chevron", turn, k.curve(tk.Duration, motionEaseOut))
 		}
 		trigger.Children(func() {
-			components.Text(c, title).SingleLine()
+			if compact {
+				fg := t.Color.FgSecondary
+				if trigger.Hovered() || *open {
+					fg = t.Color.FgPrimary
+				}
+				ui.Text(c, title).FontSize(t.Type.Caption).FontWeight(500).TextColor(fg).SingleLine()
+			} else {
+				components.Text(c, title).SingleLine()
+			}
 			foldArrow(c, 90*turn)
 		})
 		if !*open {
 			return
 		}
-		panel := ui.Column(c.Key("fold-panel")).FillWidth().
-			Padding(theme.Space(1), 0, theme.Space(1), theme.Space(0.5)).Gap(theme.Space(2))
+		panel := ui.Column(c.Key("fold-panel")).FillWidth()
+		if compact {
+			panel.Padding(t.Density.Tight, 0, 0, 0).Gap(t.Density.Tight + 2)
+		} else {
+			panel.Padding(theme.Space(1), 0, theme.Space(1), theme.Space(0.5)).Gap(theme.Space(2))
+		}
 		if !motionInstant {
 			panel.Transition(ui.ElementTransition{
 				Duration: k.dur(tk.Duration), Ease: motionEaseOut,
@@ -291,7 +318,15 @@ func componentFoldKeyed(c *ui.Context, key, title string, fn func()) {
 			})
 		}
 		panel.Children(func() {
-			body := ui.Column(c).FillWidth().Gap(theme.Space(2))
+			if withDivider {
+				cardDivider(c)
+			}
+			body := ui.Column(c).FillWidth()
+			if compact {
+				body.Gap(t.Density.Tight + 2).Padding(2, 0, 0, 0)
+			} else {
+				body.Gap(theme.Space(2))
+			}
 			entrance{kind: k, y: -float32(tk.Offset), delay: tk.Lag,
 				move: k.curve(tk.Duration-tk.Lag, motionEaseOut), fade: k.curve(tk.Fade, ui.EaseOut)}.play(c, body)
 			body.Children(fn)

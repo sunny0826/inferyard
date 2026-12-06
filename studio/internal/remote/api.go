@@ -268,6 +268,7 @@ type Hub interface {
 
 	StartPairingSession(ctx context.Context, opts PairingSessionOptions) (PairingSession, error)
 	ActivePairingSession() (PairingSession, bool)
+	CancelPairingSession(code string) error
 	PendingPairingRequests() []PairingRequest
 	DecidePairing(decision PairingDecision) (PairedNodeCredentials, error)
 

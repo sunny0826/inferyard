@@ -171,6 +171,31 @@ func (h *hub) ActivePairingSession() (PairingSession, bool) {
 	return clonePairingSession(h.pairing.session), true
 }
 
+func (h *hub) CancelPairingSession(code string) error {
+	normalized, err := normalizePairCode(code)
+	if err != nil {
+		return err
+	}
+	h.mu.Lock()
+	if h.pairing == nil || h.pairing.session.Code != normalized {
+		h.mu.Unlock()
+		return ErrPairingExpired
+	}
+	h.pairing = nil
+	pendingRequests := make([]*pendingPairing, 0)
+	for id, request := range h.pairRequests {
+		if request.request.Code == normalized {
+			pendingRequests = append(pendingRequests, request)
+			delete(h.pairRequests, id)
+		}
+	}
+	h.mu.Unlock()
+	for _, request := range pendingRequests {
+		h.resolvePairingError(request, ErrPairingExpired, "pairing_expired")
+	}
+	return nil
+}
+
 func (h *hub) PendingPairingRequests() []PairingRequest {
 	h.mu.RLock()
 	defer h.mu.RUnlock()

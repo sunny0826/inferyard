@@ -388,14 +388,3 @@ func miniProgressBar(c *ui.Context, ratio float64, barColor ui.Color, maxW float
 		}
 	})
 }
-
-func logTailWell(c *ui.Context, title, text string, padY, padX, radius float32) {
-	t := tokens(c)
-	ui.Column(c).FillWidth().Gap(t.Density.Hairline).Padding(padY, padX).Radius(radius).
-		Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).Children(func() {
-		if title != "" {
-			ui.Text(c, title).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgSecondary)
-		}
-		ui.Text(c, text).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Selectable()
-	})
-}

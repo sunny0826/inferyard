@@ -353,6 +353,10 @@ func (s *viewState) renderStarterRecommendationPanel(c *ui.Context, contextMode 
 	hwSummary := s.starterHardwareSummary(rec)
 	showCollapse := contextMode == "downloads" && s.starterDefaultCollapsed()
 	openHwPopover := func() {
+		if contextMode == "overview" {
+			s.openOverviewHardwareDetails()
+			return
+		}
 		s.closeSidebarPopoversExcept(&s.libraryHwExpanded)
 		s.libraryHwExpanded = true
 	}
