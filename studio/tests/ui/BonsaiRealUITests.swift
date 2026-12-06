@@ -59,7 +59,7 @@ final class BonsaiRealUITests: StudioUITestCase {
         verifyServiceConnectivity(label: "Bonsai", screenshotName: "3-Services-Bonsai-Connectivity-OK")
 
         let measuredRSSPred = NSPredicate(
-            format: "label MATCHES %@ OR value MATCHES %@",
+            format: "label MATCHES %@ OR title MATCHES %@",
             ".*([3-9]|[1-9][0-9]+)(\\.[0-9]+)? GiB · 实测.*",
             ".*([3-9]|[1-9][0-9]+)(\\.[0-9]+)? GiB · 实测.*"
         )

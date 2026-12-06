@@ -86,7 +86,7 @@ class StudioUITestCase: XCTestCase {
 
     func textContaining(_ substring: String) -> XCUIElement {
         app.descendants(matching: .any)
-            .matching(NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", substring, substring)).firstMatch
+            .matching(NSPredicate(format: "label CONTAINS %@ OR title CONTAINS %@", substring, substring)).firstMatch
     }
 
     func anyTextContains(_ substring: String) -> Bool {
