@@ -1,8 +1,12 @@
 """Small Windows APIs with explicit handle ownership and exact process creation identity."""
 
 import ctypes
+import errno
 import os
 from ctypes import wintypes
+
+_STILL_ACTIVE = 259
+_ERROR_INVALID_PARAMETER = 87
 
 
 def _kernel():
@@ -38,10 +42,22 @@ def process_start(pid):
     get_times = _function(
         library, "GetProcessTimes", [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4
     )
+    get_exit_code = _function(
+        library, "GetExitCodeProcess", [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+    )
     handle = open_process(0x1000, False, pid)
     if not handle:
         raise _error()
     try:
+        # A terminated process stays openable while any caller still holds its HANDLE, so
+        # creation times alone cannot tell a live process from an exited one.
+        exit_code = wintypes.DWORD()
+        if not get_exit_code(handle, ctypes.byref(exit_code)):
+            raise _error()
+        if exit_code.value != _STILL_ACTIVE:
+            raise OSError(
+                errno.ESRCH, "process has exited", None, _ERROR_INVALID_PARAMETER
+            )
         values = [wintypes.FILETIME() for _ in range(4)]
         if not get_times(handle, *(ctypes.byref(value) for value in values)):
             raise _error()

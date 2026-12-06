@@ -1,5 +1,6 @@
 """Read-only Windows process, listener and host identity; no service lifecycle actions."""
 
+import errno
 import os
 import platform
 import socket
@@ -19,9 +20,8 @@ def process_start_ticks(pid):
     try:
         return process_start(pid)
     except OSError as exc:
-        reason = (
-            "service_process_unavailable" if exc.winerror == 87 else "service_identity_unreadable"
-        )
+        exited = getattr(exc, "winerror", None) == 87 or exc.errno == errno.ESRCH
+        reason = "service_process_unavailable" if exited else "service_identity_unreadable"
         raise PreflightError(reason) from exc
 
 

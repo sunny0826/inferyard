@@ -25,6 +25,7 @@ _MACOS = ("Darwin", "arm64")
 def _terminal_archive(path: Path, *, strata_exit: int = 0) -> Path:
     entries = [
         ("exec", "bin/strata", f"#!/bin/sh\nexit {strata_exit}\n"),
+        ("exec", "bin/strata.cmd", f"@exit /b {strata_exit}\r\n"),
         ("file", "serve/server.py", "print('serve')\n"),
         ("file", "setup.py", "print('setup')\n"),
         ("file", "VERSION", "0.1.74\n"),
@@ -69,7 +70,8 @@ def test_prepare_strata_installs_terminal_receipt_and_installation(tmp_path: Pat
     assert details["ready_to_run"] is False  # engine=False: no engine component, so it cannot serve yet
     terminal = out / "terminal" / "0.1.74"
     assert (terminal / "bin" / "strata").is_file()
-    assert os.readlink(out / "terminal" / "current") == "0.1.74"
+    if os.name != "nt":
+        assert os.readlink(out / "terminal" / "current") == "0.1.74"
     installation = json.loads(Path(details["installation_path"]).read_text(encoding="utf-8"))
     assert installation["family"] == "strata"
     assert installation["executable"] == str(terminal / "python" / "bin" / "python")

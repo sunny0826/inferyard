@@ -16,7 +16,7 @@ class ReleaseManifestTest(unittest.TestCase):
             assets = Path(tmp) / "assets"
             assets.mkdir()
             (assets / "inferyard-studio-v0.10.0-darwin-arm64.dmg").write_bytes(b"dmg-data")
-            (assets / "SHA256SUMS").write_text("abc  inferyard-studio-v0.10.0-darwin-arm64.dmg\n", encoding="utf-8")
+            (assets / "SHA256SUMS").write_text("abc  inferyard-studio-v0.10.0-darwin-arm64.dmg\n", encoding="utf-8", newline="\n")
 
             manifest = release_manifest.build_release_manifest(
                 tag="v0.10.0",
@@ -71,9 +71,9 @@ class ReleaseManifestTest(unittest.TestCase):
             root = Path(tmp)
             assets = root / "assets"
             assets.mkdir()
-            (assets / "SHA256SUMS").write_text("deadbeef  file\n", encoding="utf-8")
+            (assets / "SHA256SUMS").write_text("deadbeef  file\n", encoding="utf-8", newline="\n")
             notes = root / "release-notes.md"
-            notes.write_text("Release body\n", encoding="utf-8")
+            notes.write_text("Release body\n", encoding="utf-8", newline="\n")
             out = root / "out" / "latest.json"
 
             code = release_manifest.main(

@@ -175,7 +175,7 @@ def test_engine_only_linux_cuda_installs_wheels_and_discovers_lib_dirs(tmp_path:
         details["installation"], out / "terminal" / "engine-poly" / "strata-poly",
         system="Linux", backend="cuda",
     )
-    assert any(path.endswith("nvidia/cublas/lib") for path in lib_dirs)
+    assert any(Path(path).as_posix().endswith("nvidia/cublas/lib") for path in lib_dirs)
 
 
 def test_engine_only_rejects_wrong_platform_and_rolls_back_on_failure(tmp_path: Path) -> None:
