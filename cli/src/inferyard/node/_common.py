@@ -81,8 +81,12 @@ async def start_temp_service(
         }
     )
     service_id = started["service_id"]
-    await wait_fn(supervisor, service_id, cancel_marker)
-    return service_id, supervisor.endpoint(service_id)
+    try:
+        await wait_fn(supervisor, service_id, cancel_marker)
+        return service_id, supervisor.endpoint(service_id)
+    except BaseException:
+        await stop_temp_service(supervisor, service_id)
+        raise
 
 
 async def stop_temp_service(supervisor, service_id: str | None) -> None:

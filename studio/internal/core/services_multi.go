@@ -133,10 +133,16 @@ func (s *Service) StopManagedService(serviceID string) (EngineState, *ApiError) 
 }
 
 func (s *Service) StopOrphanService(serviceID string) (EngineState, *ApiError) {
+	if strings.TrimSpace(serviceID) == "" {
+		return EngineState{}, Err("invalid_request")
+	}
 	return s.actOnOrphan(serviceID, Err("not_found"), s.stopOrphanEntryLocked)
 }
 
 func (s *Service) DiscardOrphanService(serviceID string) (EngineState, *ApiError) {
+	if strings.TrimSpace(serviceID) == "" {
+		return EngineState{}, Err("invalid_request")
+	}
 	return s.actOnOrphan(serviceID, Err("not_found"), s.discardOrphanEntryLocked)
 }
 

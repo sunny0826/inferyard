@@ -291,9 +291,6 @@ func (s *Service) processTicks(pid int64) (int64, error) {
 
 func (s *Service) actOnOrphan(serviceID string, missingErr *ApiError, fn func(*orphanEngine) (EngineState, *ApiError)) (EngineState, *ApiError) {
 	id := strings.TrimSpace(serviceID)
-	if missingErr != nil && serviceID != "" && id == "" {
-		return EngineState{}, Err("invalid_request")
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closing {

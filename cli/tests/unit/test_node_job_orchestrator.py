@@ -190,3 +190,36 @@ def test_device_host_linux_and_windows_report_physical_cpus(monkeypatch) -> None
     win = device_host._windows()
     assert win["physical_cpus"] == 8 and win["sources"]["physical_cpus"] == "psutil.cpu_count"
     assert "physical_cpus" not in win["missing"]
+
+
+def test_cancel_during_temp_service_loading_stops_started_service(tmp_path: Path) -> None:
+    supervisor = FakeSupervisor()
+    waiting = asyncio.Event()
+
+    async def slow_wait(_sup, _svc_id, _cancel_marker):
+        waiting.set()
+        await asyncio.sleep(60)
+
+    async def scenario() -> None:
+        runner = JobRunner(tmp_path / "state", supervisor=supervisor)
+        with (
+            patch("inferyard.node.job_orchestrator._prepare_candidates_sync", return_value=([("zh-smoke", tmp_path / "c.toml")], 18080, "llama-cpp")),
+            patch("inferyard.node.job_orchestrator._build_temp_service_plan", return_value=fake_service_plan()),
+            patch("inferyard.node.job_orchestrator.wait_temp_service_ready", side_effect=slow_wait),
+        ):
+            await runner.start_request(
+                {
+                    "action": "candidate_run", "job_id": "job-cancel-loading",
+                    "model_path": str(tmp_path / "m.gguf"), "model_name": "m",
+                    "engine_path": str(tmp_path / "llama-server"), "engine_name": "llama",
+                    "bundles": ["zh-smoke"], "context_size": 4096,
+                }
+            )
+            await asyncio.wait_for(waiting.wait(), timeout=5)
+            await runner.cancel("job-cancel-loading")
+            await runner.tasks["job-cancel-loading"]
+            assert runner.progress("job-cancel-loading")["state"] == "cancelled"
+            assert len(supervisor.stopped_ids) == 1
+            assert supervisor.services[supervisor.stopped_ids[0]]["status"] == "stopped"
+
+    asyncio.run(scenario())

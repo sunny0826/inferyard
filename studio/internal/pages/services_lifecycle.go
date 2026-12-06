@@ -27,6 +27,10 @@ func (s *viewState) markStandalonePreparing(req core.StandaloneStartRequest) {
 func (s *viewState) launchOrRestartService(req core.StandaloneStartRequest, restartServiceID string) {
 	originPage := s.selected
 	isRemote := s.remoteView()
+	targetNodeID := ""
+	if isRemote {
+		targetNodeID = s.activeNodeID()
+	}
 	if !isRemote {
 		kvFactor := core.ExtraArgsKVFactor(s.serviceParamsEngineFamily(req.Engine), req.ExtraArgs)
 		budget, _, _ := s.estimateLocalMemoryBudgetWithFactor(req.Model, req.Engine, req.ContextSize, req.GPULayers, kvFactor)
@@ -47,9 +51,19 @@ func (s *viewState) launchOrRestartService(req core.StandaloneStartRequest, rest
 			stopID = existing.ServiceID
 		}
 	}
-	launch := func() { s.launchStandaloneRequestOnPage(originPage, req) }
+	launch := func() {
+		if targetNodeID != "" {
+			s.launchRemoteStandaloneRequestOnPage(originPage, targetNodeID, req)
+			return
+		}
+		s.launchLocalStandaloneRequestOnPage(originPage, req)
+	}
 	if stopID != "" {
 		s.markStandalonePreparing(req)
+		if targetNodeID != "" {
+			s.stopRemoteServiceOnPageThen(originPage, targetNodeID, stopID, launch)
+			return
+		}
 		s.stopManagedServiceOnPageThen(originPage, stopID, launch)
 		return
 	}

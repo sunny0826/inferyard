@@ -181,4 +181,40 @@ func TestRestartRunningServiceBindsFailurePageToOriginAcrossStopAndStart(t *test
 			}
 		}
 	})
+
+	t.Run("remote restart keeps original target node across node switch", func(t *testing.T) {
+		s := readyState("services")
+		s.ctx, s.nodes.activeID = context.Background(), "node-a"
+		s.nodes.snapshots = []core.NodeSnapshot{
+			{
+				Record:   core.NodeRecord{NodeID: "node-a", DisplayName: "Node A"},
+				Online:   true,
+				Services: []core.EngineState{runningStandaloneSvc("svc-a", "Qwen3-8B-Q4_K_M.gguf", "llama-cpp", "", 0, 0)},
+			},
+			{
+				Record: core.NodeRecord{NodeID: "node-b", DisplayName: "Node B"},
+				Online: true,
+			},
+		}
+		drain := withWindowUpdates(s, 4)
+		stopGate := make(chan struct{})
+		var stoppedNode, startedNode string
+		s.nodes.stopTargetServiceFn = func(_ context.Context, nodeID, _ string) (core.EngineState, *core.ApiError) {
+			stoppedNode = nodeID
+			<-stopGate
+			return core.EngineState{State: "stopped"}, nil
+		}
+		s.nodes.startTargetServiceFn = func(_ context.Context, nodeID string, _ core.StandaloneStartRequest) (core.EngineState, *core.ApiError) {
+			startedNode = nodeID
+			return core.EngineState{ServiceID: "svc-a-2", State: "running"}, nil
+		}
+
+		s.launchOrRestartService(req, "svc-a")
+		s.nodes.activeID = "node-b"
+		close(stopGate)
+		drain(t, 2)
+		if stoppedNode != "node-a" || startedNode != "node-a" {
+			t.Fatalf("expected restart stop/start on node-a, got stop=%q start=%q", stoppedNode, startedNode)
+		}
+	})
 }
