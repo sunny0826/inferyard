@@ -154,7 +154,7 @@ func (s *viewState) buildServiceParamsCommandPreview(model core.ModelAsset, hasM
 	var tokens []string
 	switch family {
 	case "vllm":
-		tokens = []string{"python", "-m", "vllm.entrypoints.openai.api_server", "--model", modelArg, "--max-model-len", strconv.FormatInt(ctxVal, 10), "--gpu-memory-utilization", "0.20", "--served-model-name", servedName, "--host", host, "--port", portStr}
+		tokens = []string{"python", "-m", "vllm.entrypoints.openai.api_server", "--model", modelArg, "--max-model-len", strconv.FormatInt(ctxVal, 10), "--gpu-memory-utilization", "0.40", "--served-model-name", servedName, "--host", host, "--port", portStr}
 	case "mlx-lm":
 		tokens = []string{"python", "-m", "mlx_lm.server", "--model", modelArg, "--host", host, "--port", portStr}
 	case "polystrata":

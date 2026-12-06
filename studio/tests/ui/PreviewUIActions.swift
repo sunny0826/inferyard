@@ -206,6 +206,67 @@ extension PreviewUITests {
         button.click()
     }
 
+    /// poll waits for a condition without failing the test when it times out,
+    /// so callers can probe an optional state and then recover from it. `wait`
+    /// fails the test on timeout and must stay reserved for hard assertions.
+    @discardableResult
+    func poll(timeout: TimeInterval, condition: () -> Bool) -> Bool {
+        let deadline = ProcessInfo.processInfo.systemUptime + timeout
+        while true {
+            if condition() { return true }
+            let remaining = deadline - ProcessInfo.processInfo.systemUptime
+            if remaining <= 0 { return false }
+            RunLoop.current.run(until: Date().addingTimeInterval(min(0.1, remaining)))
+        }
+    }
+
+    /// dismissSystemNotificationIfNeeded clears a foreground macOS system
+    /// dialog and hands focus back to the app under test. On CI runners
+    /// `com.apple.UserNotificationCenter` can present a dialog in the middle of
+    /// the screen, which swallows the next synthesized click, so a click that
+    /// was delivered to the app can silently do nothing.
+    ///
+    /// The dialog's buttons expose identifiers such as `action-button-3` rather
+    /// than their localized titles, so identifiers are matched first and the
+    /// localized titles follow. Returns whether a system dialog was found, so
+    /// callers can log the retry.
+    @discardableResult
+    func dismissSystemNotificationIfNeeded() -> Bool {
+        let center = XCUIApplication(bundleIdentifier: "com.apple.UserNotificationCenter")
+        let dialog = center.dialogs.firstMatch
+        let alert = center.alerts.firstMatch
+        guard dialog.exists || alert.exists else { return false }
+        let scopes = [dialog, alert, center]
+        let names = [
+            "action-button-3", "action-button-2", "不允许", "Don’t Allow", "Don't Allow",
+            "关闭", "取消", "稍后", "Close", "Cancel", "Later", "Not Now", "好", "OK",
+            "action-button-1",
+        ]
+        var clicked = false
+        for name in names where !clicked {
+            for scope in scopes {
+                let candidate = scope.buttons[name].firstMatch
+                if candidate.exists && candidate.isHittable {
+                    candidate.click()
+                    clicked = true
+                    break
+                }
+            }
+        }
+        if !clicked {
+            let fallback = (dialog.exists ? dialog : alert).buttons.firstMatch
+            if fallback.exists && fallback.isHittable {
+                fallback.click()
+                clicked = true
+            }
+        }
+        if clicked {
+            poll(timeout: 2.0) { !dialog.exists && !alert.exists }
+        }
+        app.activate()
+        return true
+    }
+
     func click(_ label: String, timeout: TimeInterval = 5) {
         let content = contentScrollView
         let contentButton = content.buttons[label].firstMatch

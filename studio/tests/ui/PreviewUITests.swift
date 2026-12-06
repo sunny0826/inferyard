@@ -124,7 +124,23 @@ final class PreviewUITests: XCTestCase {
         click("取消任务", timeout: 10)
         expectExists(app.buttons["确认取消任务"], timeout: 5)
         keepScreenshot("Cancel asks before discarding the run")
+        // A system notification dialog can swallow the confirming click, which
+        // leaves the modal open and stalls every later step.
+        dismissSystemNotificationIfNeeded()
         click("确认取消任务")
+        // Probing must not fail the test: a swallowed click is recoverable here.
+        if !poll(timeout: 1.5, condition: { !self.app.buttons["确认取消任务"].exists }) {
+            if dismissSystemNotificationIfNeeded() {
+                let note = XCTAttachment(string: "Retried 确认取消任务 after a system dialog stole focus")
+                note.lifetime = .keepAlways
+                add(note)
+            }
+            app.activate()
+            let confirm = app.buttons["确认取消任务"].firstMatch
+            wait("Cancel confirmation is clickable again", timeout: 5) { confirm.exists && confirm.isHittable }
+            confirm.click()
+            wait("Cancel confirmation closes after retry", timeout: 5) { !self.app.buttons["确认取消任务"].exists }
+        }
         click("开始测评", timeout: 10)
         click("查看报告", timeout: 25)
         expectText("各类任务表现")

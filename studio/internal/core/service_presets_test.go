@@ -72,7 +72,7 @@ func TestNamedServicePresetsCoexistAndMergeVLLMFlags(t *testing.T) {
 
 	merged := applyStandaloneArgs(Startup{
 		Family: "vllm",
-		Args:   []string{"-m", "vllm.entrypoints.openai.api_server", "--gpu-memory-utilization", "0.20"},
+		Args:   []string{"-m", "vllm.entrypoints.openai.api_server", "--gpu-memory-utilization", "0.40"},
 	}, StandaloneStartRequest{
 		Model:       model,
 		Engine:      engine,

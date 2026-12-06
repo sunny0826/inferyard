@@ -127,12 +127,12 @@ func TestSweepFlagAliasesAndLegacyLoad(t *testing.T) {
 		t.Fatalf("device-memory-utilization not replaced by grid: err=%v items=%+v", err, devItems)
 	}
 	mixed := []string{"--gpu_memory_utilization", "0.75", "--gpu-memory-utilization", "0.90"}
-	merged := MergeExtraFlags("vllm", []string{"--gpu-memory-utilization", "0.20"}, mixed)
+	merged := MergeExtraFlags("vllm", []string{"--gpu-memory-utilization", "0.40"}, mixed)
 	if got := strings.Join(merged, " "); got != "--gpu-memory-utilization 0.90" {
 		t.Fatalf("MergeExtraFlags mixed order = %q, want 0.90", got)
 	}
 	drawerParsed := ParseDrawerRunParams("vllm", StandaloneStartRequest{ExtraArgs: []string{"--gpu-memory-utilization", "0.75", "--gpu_memory_utilization", "0.85"}})
-	drawerMerged := MergeExtraFlags("vllm", []string{"--gpu-memory-utilization", "0.20"}, drawerParsed.ComposeExtraArgs("vllm"))
+	drawerMerged := MergeExtraFlags("vllm", []string{"--gpu-memory-utilization", "0.40"}, drawerParsed.ComposeExtraArgs("vllm"))
 	if got := strings.Join(drawerMerged, " "); got != "--gpu-memory-utilization 0.85" {
 		t.Fatalf("drawer mixed round-trip = %q, want 0.85", got)
 	}

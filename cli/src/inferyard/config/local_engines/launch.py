@@ -165,7 +165,7 @@ def startup(
             *([] if standalone else ["--max-num-seqs", "1"]),
             *(["--enforce-eager"] if use_eager else []),
             "--gpu-memory-utilization",
-            "0.20",
+            "0.40",
         ]
     else:
         raise PreparationError("local_engine_family_unsupported")
