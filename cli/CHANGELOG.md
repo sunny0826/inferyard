@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.0.40
+
+- feat(studio): redesign Inference/Benchmark workspaces and polish UI stability, controls, and typography (#419)
+- fix(studio): add periodic background update checks, auto-download retry, and macOS system proxy detection (#418)
+- fix(studio): hold preview run completion during cancel confirmation and retry UI stage downloads (#417)
+- fix(studio): serialize sweep file IO and harden macOS UI cancel/paravirt Metal checks (#416)
+- chore: remove source comments, obsolete cli/docs & cli/bundles, and scrub private host details (#415)
+- test(cli,studio): fix unmasked Windows strata CLI test and macOS UI queue/Pelican timeouts (#414)
+- fix(node,studio): Linux fallback admission, asyncio child reaping, sweep load race, engine dedup (#413)
+- fix(cli): apply bundle timeouts and correct Windows exited-process detection (#412)
+- fix(cli,studio): raise default vLLM GPU memory cap and harden macOS native UI selectors (#411)
+- chore(lint,cli): ban translationese '夹具' across code/docs and clean stale docstrings (#410)
+
 ## 0.0.39
 
 - feat(studio): distinguish side-by-side engine versions and add homepage links (#405)
