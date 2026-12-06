@@ -253,11 +253,12 @@ func (s *viewState) installedModelCard(c *ui.Context, m core.ModelAsset, pending
 
 		modelCardSummarySlot(c, summaryText, summaryWarn)
 
-		if _, hasEvidence := s.modelEvidenceFor(m.Name); hasEvidence {
+		_, hasEvidence := s.modelEvidenceFor(m.Name)
+		collapseReveal(c, "installed-model-evidence-"+m.Name, hasEvidence, 0, func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 				s.renderModelEvidenceInline(c, m)
 			})
-		}
+		})
 		standaloneSub := s.prepareModelStandaloneSubrow(m)
 		collapseReveal(c, "installed-model-standalone-subrow-"+m.Name, standaloneSub.visible(), 0, func() {
 			s.renderModelStandaloneSubrow(c, m, standaloneSub)

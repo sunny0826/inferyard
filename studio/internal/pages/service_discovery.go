@@ -250,10 +250,11 @@ func (s *viewState) renderDiscoveredServiceRow(c *ui.Context, service inferyard.
 	t := tokens(c)
 	name := displayName(service.ProcessName)
 	validURL, hasValidURL := validLoopbackURL(endpoint.URL)
-	rowEl := ui.Column(c.Key(fmt.Sprintf("disc-svc-%d-%s", service.PID, endpoint.URL))).FillWidth().Gap(t.Density.Row)
 	innerR := t.Radius.Inset
+	rowEl := ui.Column(c.Key(fmt.Sprintf("disc-svc-%d-%s", service.PID, endpoint.URL))).FillWidth().Gap(t.Density.Row).
+		Padding(8, 10).Radius(innerR)
 	if s.serviceUsage.open && hasValidURL && normalizeOpenAIBaseURL(validURL) == s.serviceUsage.baseURL {
-		rowEl.Padding(8, 10).Radius(innerR).Background(t.Color.Sunken)
+		rowEl.Background(t.Color.Sunken)
 	}
 	rowEl.Children(func() {
 		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {

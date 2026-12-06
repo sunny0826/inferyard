@@ -277,7 +277,8 @@ func (s *viewState) sidebarNavRow(c *ui.Context, id, label string, icon func() *
 			bg, txtFg = sc.SubtleBg, sc.Fg
 		}
 		pillFont := c.Theme().Rem(.78)
-		ui.Box(c).Shrink(0).MinWidth(20).AlignItems(ui.Center).Justify(ui.Center).
+		pillMinW := max(float32(24), tabularSampleWidth(c, "99+", pillFont, 700)+12)
+		ui.Box(c).Shrink(0).MinWidth(pillMinW).AlignItems(ui.Center).Justify(ui.Center).
 			Padding(1, 6).Radius(t.Radius.Full).Background(bg).Children(func() {
 			el := ui.Text(c, countText).FontSize(pillFont).FontFeatures("tnum").TextColor(txtFg).SingleLine()
 			if countLive {
@@ -307,7 +308,7 @@ func (s *viewState) sidebarNavRow(c *ui.Context, id, label string, icon func() *
 			sidebarIconSlot(c, func() {
 				components.Icon(c, icon).Size(15, 15).TextColor(iconFg)
 			})
-			txt := ui.Text(c, label).FontSize(t.Type.Body).TextColor(fg).Grow(1).SingleLine()
+			txt := ui.Text(c, label).FontSize(t.Type.Body).TextColor(fg).Grow(1).MinWidth(0).SingleLine()
 			if active {
 				txt.Bold()
 			}
@@ -339,7 +340,7 @@ func (s *viewState) sidebarNavRow(c *ui.Context, id, label string, icon func() *
 			sidebarIconSlot(c, func() {
 				components.Icon(c, icon).Size(15, 15).TextColor(iconFg)
 			})
-			txt := ui.Text(c, label).FontSize(t.Type.Body).TextColor(fg).Grow(1).SingleLine()
+			txt := ui.Text(c, label).FontSize(t.Type.Body).TextColor(fg).Grow(1).MinWidth(0).SingleLine()
 			if active {
 				txt.Bold()
 			}

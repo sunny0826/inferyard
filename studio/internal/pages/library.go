@@ -116,25 +116,27 @@ func (s *viewState) libraryModelsTab(c *ui.Context, isRemote bool, node core.Nod
 			return
 		}
 		filtered := s.filterInstalledModels(reg.Models, s.modelLibrary.installedQuery)
-		if len(filtered) == 0 {
-			modelCardSearchNoMatch(c, func() { s.modelLibrary.installedQuery = "" })
-			return
-		}
-		cols := modelCardGridColumns(c, len(filtered))
-		pageItems, _, totalPages := paginateModelSlice(filtered, &s.modelLibrary.installedPage, modelCardPageSize(cols))
-		ui.Grid(c.Key("library-installed-models-grid")).FillWidth().Columns(cols).Gap(t.Density.CardGap).Children(func() {
-			if isRemote {
-				assets := nodeAssetScan(node)
-				for _, m := range pageItems {
-					s.remoteInstalledModelCard(c, node, assets, m, pending)
-				}
+		ui.Column(c.Key("library-installed-models-results-"+node.Record.NodeID)).FillWidth().MinHeight(220).Gap(t.Density.CardGap).Transition(sizeHeightTransition(c)).Children(func() {
+			if len(filtered) == 0 {
+				modelCardSearchNoMatch(c, func() { s.modelLibrary.installedQuery = "" })
 				return
 			}
-			for _, model := range pageItems {
-				s.installedModelCard(c, model, pending)
-			}
+			cols := modelCardGridColumns(c, len(filtered))
+			pageItems, _, totalPages := paginateModelSlice(filtered, &s.modelLibrary.installedPage, modelCardPageSize(cols))
+			ui.Grid(c.Key("library-installed-models-grid")).FillWidth().Columns(cols).Gap(t.Density.CardGap).Children(func() {
+				if isRemote {
+					assets := nodeAssetScan(node)
+					for _, m := range pageItems {
+						s.remoteInstalledModelCard(c, node, assets, m, pending)
+					}
+					return
+				}
+				for _, model := range pageItems {
+					s.installedModelCard(c, model, pending)
+				}
+			})
+			modelCardPaginationBar(c, "installed-models-pager", &s.modelLibrary.installedPage, totalPages, len(filtered))
 		})
-		modelCardPaginationBar(c, "installed-models-pager", &s.modelLibrary.installedPage, totalPages, len(filtered))
 	})
 
 	if isRemote {

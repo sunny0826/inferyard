@@ -180,25 +180,27 @@ func badge(c *ui.Context, label string, kind stateKind, opts badgeOptions) ui.El
 		padY, padX = t.Density.Tight, t.Density.Row
 	}
 	if opts.Style == badgeDot {
+		slotSize := float32(14)
+		if opts.Size == sizeSM {
+			slotSize = 12
+		}
 		row := ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Tight).Label(label)
 		row.Children(func() {
-			if opts.Live {
-				pat := opts.LivePattern
-				if pat == "" {
-					pat = dots.PatternOrbit
+			ui.Box(c).Size(slotSize, slotSize).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+				if opts.Live {
+					pat := opts.LivePattern
+					if pat == "" {
+						pat = dots.PatternOrbit
+					}
+					dotLoader(c, pat, slotSize, scale.Solid, "")
+				} else {
+					dotSize := float32(6)
+					if opts.Size == sizeSM {
+						dotSize = 5
+					}
+					ui.Box(c).Size(dotSize, dotSize).Shrink(0).Radius(t.Radius.Full).Background(scale.Solid)
 				}
-				dotSize := float32(14)
-				if opts.Size == sizeSM {
-					dotSize = 12
-				}
-				dotLoader(c, pat, dotSize, scale.Solid, "")
-			} else {
-				dotSize := float32(6)
-				if opts.Size == sizeSM {
-					dotSize = 5
-				}
-				ui.Box(c).Size(dotSize, dotSize).Shrink(0).Radius(t.Radius.Full).Background(scale.Solid)
-			}
+			})
 			ui.Text(c, label).FontSize(fontSize).FontFeatures("tnum").TextColor(t.Color.FgPrimary).SingleLine()
 		})
 		return row
@@ -302,12 +304,13 @@ func noticeBanner(c *ui.Context, opts noticeBannerOptions) {
 	}
 	compact := opts.Size == bannerCompact
 
+	bannerCtx := c.Key("notice-banner-" + string(rune('0'+opts.Kind)) + "-" + opts.Title)
 	if isQuietInlineNotice(opts) {
 		align := ui.Center
 		if opts.Title != "" {
 			align = ui.Start
 		}
-		ui.Row(c).FillWidth().AlignItems(align).Gap(t.Density.Row).Padding(2, 0).
+		ui.Row(bannerCtx).FillWidth().AlignItems(align).Gap(t.Density.Row).Padding(2, 0).
 			Transition(collapseTransition(c)).Children(func() {
 			if opts.Kind == stateSuccess || opts.Icon != nil {
 				topPad := float32(0)
@@ -333,7 +336,7 @@ func noticeBanner(c *ui.Context, opts noticeBannerOptions) {
 		return
 	}
 
-	strip := applyNeutralNoticeStrip(c, ui.Column(c).FillWidth().Gap(t.Density.Row).Transition(collapseTransition(c)), scale, compact)
+	strip := applyNeutralNoticeStrip(c, ui.Column(bannerCtx).FillWidth().Gap(t.Density.Row).Transition(collapseTransition(c)), scale, compact)
 	strip.Children(func() {
 		singleLineCompact := compact && opts.Title == "" && opts.Details == nil
 		rowAlign := ui.Start

@@ -37,11 +37,11 @@ func (s *viewState) loadingView(c *ui.Context) {
 		button(c, tr(c, "shell.loading.retry_page")).AlignSelf(ui.Start).OnClick(s.refreshAction)
 		return
 	}
-	host := ui.Column(c.Key("page-loading")).FillWidth().MinHeight(360).Gap(tokens(c).Density.Section)
+	host := ui.Column(c.Key("page-loading")).FillWidth().MinHeight(360).Gap(tokens(c).Density.Section).Transition(sizeHeightTransition(c))
 	show := delayedVisible(c, host, "page-load", !s.loaded || s.hydrating)
 	host.Children(func() {
 		if show {
-			pageLoadingSkeleton(c)
+			pageLoadingSkeletonFor(c, canonicalPageID(s.selected))
 		}
 	})
 }

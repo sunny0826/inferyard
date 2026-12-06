@@ -137,7 +137,7 @@ func (s *viewState) generalSettingsView(c *ui.Context) {
 			errMsg := s.browseError(browseWorkspace.key, settingsPathError(s.workspace, emptyText(s.settings.Effective.WorkspaceRoot)))
 			wsLabel := tr(c, "settings.workspace.label")
 			ui.Column(c).FillWidth().Gap(t.Density.Row).Children(func() {
-				ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).MinHeight(24).Children(func() {
+				ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).MinHeight(badgeRowMinHeight(c)).Children(func() {
 					ui.Text(c, tr(c, "settings.workspace.title")).FontWeight(600).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
 					if s.workspaceEdited() {
 						badge(c, tr(c, "common.unsaved_changes"), stateWarning, badgeOptions{Style: badgeSoft, Size: sizeSM})
@@ -158,9 +158,7 @@ func (s *viewState) generalSettingsView(c *ui.Context) {
 						s.saveWorkspaceSettings(c)
 					}
 				})
-				if errMsg != "" {
-					ui.Text(c, errMsg).FontSize(t.Type.Caption).TextColor(t.Color.Danger.Fg)
-				}
+				stableFieldMessageSlot(c, "", errMsg)
 			})
 		}
 		cardDivider(c)

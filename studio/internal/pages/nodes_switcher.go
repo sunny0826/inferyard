@@ -377,7 +377,7 @@ func (s *viewState) renderNodeSwitcherRow(c *ui.Context, node core.NodeSnapshot,
 		selectBtn.Children(func() {
 			s.renderNodeSwitcherAvatar(c, node, selected, dotKind)
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Tight + 2).Children(func() {
+				ui.Row(c).FillWidth().MinWidth(0).MinHeight(badgeRowMinHeight(c)).AlignItems(ui.Center).Gap(t.Density.Tight + 2).Children(func() {
 					txt := ui.Text(c, name).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Shrink(1).MinWidth(0).SingleLine()
 					if selected {
 						txt.Bold()
@@ -387,30 +387,34 @@ func (s *viewState) renderNodeSwitcherRow(c *ui.Context, node core.NodeSnapshot,
 						inlineBadge(c, "v"+ver, stateWarning, badgeOptions{Size: sizeSM})
 					}
 					if statusText != "" {
-						ui.Text(c, statusText).FontSize(t.Type.ShellLabel).FontFeatures("tnum").TextColor(statusColor).Shrink(0).SingleLine()
+						statusMinW := tabularSampleWidth(c, tr(c, "nodes.status.checking"), t.Type.ShellLabel, 400)
+						ui.Box(c).MinWidth(statusMinW).Shrink(0).AlignItems(ui.Start).Children(func() {
+							ui.Text(c, statusText).FontSize(t.Type.ShellLabel).FontFeatures("tnum").TextColor(statusColor).SingleLine()
+						})
 					}
 				})
-				if len(subParts) > 0 {
-					hwText := strings.Join(subParts, " · ")
-					if gpuHint := distinctNodeGPUHint(node, hwText); gpuHint != "" {
-						ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+				ui.Row(c).FillWidth().MinWidth(0).MinHeight(captionLineHeight(c)).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+					if len(subParts) > 0 {
+						hwText := strings.Join(subParts, " · ")
+						if gpuHint := distinctNodeGPUHint(node, hwText); gpuHint != "" {
 							renderBrandHardwareIcon(c, gpuHint, 12, remixicon.Cpu, t.Color.FgSecondary)
 							ui.Text(c, hwText).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0).SingleLine()
-						})
-					} else {
-						ui.Text(c, hwText).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
+						} else {
+							ui.Text(c, hwText).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
+						}
 					}
-				}
+				})
 			})
 		})
 
 		studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(2), func() {
 			if slots.hasUpgrade {
-				if visible, _ := s.nodeUpgradeVisible(node); visible {
-					s.nodeSwitcherUpgradeButton(c, node)
-				} else {
-					ui.Box(c).Size(28, 28).Shrink(0)
-				}
+				ui.Box(c.Key("node-upgrade-slot-"+nodeID)).Size(28, 28).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).
+					Transition(collapseTransition(c)).Children(func() {
+					if visible, _ := s.nodeUpgradeVisible(node); visible {
+						s.nodeSwitcherUpgradeButton(c, node)
+					}
+				})
 			}
 
 			checkLabel := tr(c, "nodes.action.check")

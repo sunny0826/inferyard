@@ -132,16 +132,16 @@ func (s *viewState) starterOptionRow(c *ui.Context, key string, opt starterOptio
 						titleEl := ui.Text(c, title).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine().TruncateMiddle()
 						studioTooltipIfTruncated(c, titleEl, title, title, t.Type.Body, true)
 						inlineBadge(c, starterTierLabel(opt.Tier), starterTierState(opt.Tier), badgeOptions{Style: badgeSoft, Size: sizeSM})
-					})
-					ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(5).Children(func() {
-						renderBrandEngineIcon(c, opt.Engine, 12, t.Color.FgSecondary)
-						engineEl := ui.Text(c, engineMeta).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
-						studioTooltipIfTruncated(c, engineEl, engineMeta, engineMeta, t.Type.Caption, false)
 						if _, running := s.findRunningStarterService(opt); running {
 							starterInlineStatus(c, tr(c, "common.state.running"), stateSuccess)
 						} else if installed {
 							starterInlineStatus(c, tr(c, "downloads.badge.installed"), stateSuccess)
 						}
+					})
+					ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(5).Children(func() {
+						renderBrandEngineIcon(c, opt.Engine, 12, t.Color.FgSecondary)
+						engineEl := ui.Text(c, engineMeta).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
+						studioTooltipIfTruncated(c, engineEl, engineMeta, engineMeta, t.Type.Caption, false)
 						if hasFit {
 							starterInlineStatus(c, deviceLabel(opt.FitLevel), starterFitState(opt.FitLevel))
 						}
@@ -281,7 +281,7 @@ func (s *viewState) renderStarterInstalledCTAs(c *ui.Context, chosen starterOpti
 				s.openServiceUsageDrawer(usageURL, s.serviceModelTitle(c, svc), serviceEngineTitle(svc))
 			}
 		}
-		if primaryButton(c, tr(c, "overview.rec.action.view_service")).Clicked() {
+		if morphingLabelButton(c, "starter-primary-cta", components.ButtonPrimary, sizeMD, tr(c, "overview.rec.action.view_service")).Clicked() {
 			s.navigateTo("services", "")
 		}
 		return

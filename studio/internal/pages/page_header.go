@@ -226,11 +226,13 @@ func (s *viewState) benchmarksListPageHeader(c *ui.Context) pageHeaderSpec {
 	}
 	spec.actions = func() {
 		if s.hasActiveBenchmarkFlow() {
-			if headerPlainIconButton(c, remixicon.Play, tr(c, "benchmarks.action.open_flow")).Clicked() {
-				s.benchFlowOpen = true
-				s.benchmarksTab = benchmarksTabTasks
-			}
-			headerActionDivider(c)
+			ui.Row(c.Key("bench-open-flow-action")).AlignItems(ui.Center).Gap(tokens(c).Density.Tight).Transition(collapseTransition(c)).Children(func() {
+				if headerPlainIconButton(c, remixicon.Play, tr(c, "benchmarks.action.open_flow")).Clicked() {
+					s.benchFlowOpen = true
+					s.benchmarksTab = benchmarksTabTasks
+				}
+				headerActionDivider(c)
+			})
 		}
 		label := tr(c, "benchmarks.action.new")
 		if isRemote {
@@ -288,24 +290,21 @@ func (s *viewState) sweepResultPageHeader(c *ui.Context) pageHeaderSpec {
 					break
 				}
 			}
-			if hasDoneItem {
-				headerPlainIconButton(c, remixicon.Share, tr(c, "share_card.action.export")).
-					OnClick(func() {
+			headerPlainIconButton(c, remixicon.Share, tr(c, "share_card.action.export")).
+				Disabled(!hasDoneItem).
+				OnClick(func() {
+					if hasDoneItem {
 						s.openShareCard(c, buildSweepShareCard(contextLocale(c), rec))
-					})
-			}
+					}
+				})
 			switch {
 			case rec.State == core.SweepStateRunning || r.continuingID == rec.ID:
-				if hasDoneItem {
-					headerActionDivider(c)
-				}
+				headerActionDivider(c)
 				if headerDangerIconButton(c, remixicon.Square, tr(c, "sweep.action.cancel")).Disabled(r.cancellingID == rec.ID).Clicked() {
 					s.cancelSweep(rec.ID)
 				}
 			case rec.State == core.SweepStateInterrupted:
-				if hasDoneItem {
-					headerActionDivider(c)
-				}
+				headerActionDivider(c)
 				if headerPrimaryCTAButton(c, remixicon.Play, tr(c, "sweep.action.continue"), "").Disabled(s.busy || s.activeSweepID() != "" || s.sweepContinueBlocked(rec)).Clicked() {
 					s.continueSweep(rec.ID, false)
 				}
@@ -319,12 +318,15 @@ func (s *viewState) reportsPageHeader(c *ui.Context) pageHeaderSpec {
 		return pageHeaderSpec{
 			title: tr(c, "nodes.compare.title"),
 			actions: func() {
-				if cmpData := s.nodes.comparison; cmpData != nil && !s.nodes.compareLoading && s.nodes.compareErr == nil {
-					headerPlainIconButton(c, remixicon.Share, tr(c, "share_card.action.export")).
-						OnClick(func() {
+				cmpData := s.nodes.comparison
+				canShare := cmpData != nil && !s.nodes.compareLoading && s.nodes.compareErr == nil
+				headerPlainIconButton(c, remixicon.Share, tr(c, "share_card.action.export")).
+					Disabled(!canShare).
+					OnClick(func() {
+						if canShare {
 							s.openShareCard(c, buildCompareShareCard(contextLocale(c), cmpData))
-						})
-				}
+						}
+					})
 				headerPlainIconButton(c, remixicon.Layers, tr(c, "nodes.compare.action")).
 					Disabled(s.nodes.compareLoading || len(s.reportSummaries()) < 2).
 					OnClick(s.openReportComparePicker)
@@ -336,12 +338,14 @@ func (s *viewState) reportsPageHeader(c *ui.Context) pageHeaderSpec {
 		return pageHeaderSpec{
 			title: tr(c, "speed.result.title"),
 			actions: func() {
-				if r.summary != nil || len(r.samples) > 0 {
-					headerPlainIconButton(c, remixicon.Share, tr(c, "share_card.action.export")).
-						OnClick(func() {
+				canShare := r.summary != nil || len(r.samples) > 0
+				headerPlainIconButton(c, remixicon.Share, tr(c, "share_card.action.export")).
+					Disabled(!canShare).
+					OnClick(func() {
+						if canShare {
 							s.openShareCard(c, buildSpeedShareCard(contextLocale(c), r, s.shareCardHardwareForNode(r.nodeID)))
-						})
-				}
+						}
+					})
 				headerPlainIconButton(c, remixicon.RotateCw, tr(c, "speed.action.new_with_combo")).
 					Disabled(s.busy).
 					OnClick(func() { s.newSpeedTask(r) })
@@ -357,37 +361,40 @@ func (s *viewState) reportsPageHeader(c *ui.Context) pageHeaderSpec {
 			title = reportModel(report.index.Runs[report.run])
 		}
 		sweepID := s.findSweepIDForOpenedReport()
-		spec := pageHeaderSpec{title: title}
-		if loaded || sweepID != "" {
-			ref := report.reference
-			spec.actions = func() {
-				if loaded {
-					headerPlainIconButton(c, remixicon.Share, tr(c, "share_card.action.export")).
-						OnClick(func() {
-							fallbackHW := ""
-							if nodeID, _, isRemote := remoteReportReferenceParts(ref); isRemote {
-								fallbackHW = s.shareCardHardwareForNode(nodeID)
-							} else {
-								fallbackHW = s.shareCardHardwareForNode(core.LocalNodeID)
-							}
-							spec := buildBatchReportShareCard(contextLocale(c), report.index.Runs, report.run, fallbackHW)
-							s.openShareCard(c, spec)
-						})
-				}
+		ref := report.reference
+		spec := pageHeaderSpec{
+			title: title,
+			actions: func() {
+				headerPlainIconButton(c, remixicon.Share, tr(c, "share_card.action.export")).
+					Disabled(!loaded).
+					OnClick(func() {
+						if !loaded {
+							return
+						}
+						fallbackHW := ""
+						if nodeID, _, isRemote := remoteReportReferenceParts(ref); isRemote {
+							fallbackHW = s.shareCardHardwareForNode(nodeID)
+						} else {
+							fallbackHW = s.shareCardHardwareForNode(core.LocalNodeID)
+						}
+						spec := buildBatchReportShareCard(contextLocale(c), report.index.Runs, report.run, fallbackHW)
+						s.openShareCard(c, spec)
+					})
 				if sweepID != "" {
 					headerPlainIconButton(c, remixicon.SlidersHorizontal, tr(c, "sweep.history.open_batch")).
 						OnClick(func() { s.openSweepFromReports(sweepID, ref) })
 				}
+				var run core.ReportRun
+				canRun := false
 				if loaded {
-					run := report.index.Runs[report.run]
-					if s.canRunReportRun(ref, run) {
-						headerActionDivider(c)
-						if headerPrimaryCTAButton(c, remixicon.Play, tr(c, "reports.action.run_with_config"), "").Clicked() {
-							s.openServiceParamsFromReportRun(ref, run)
-						}
-					}
+					run = report.index.Runs[report.run]
+					canRun = s.canRunReportRun(ref, run)
 				}
-			}
+				headerActionDivider(c)
+				if headerPrimaryCTAButton(c, remixicon.Play, tr(c, "reports.action.run_with_config"), "").Disabled(!canRun).Clicked() && canRun {
+					s.openServiceParamsFromReportRun(ref, run)
+				}
+			},
 		}
 		return spec
 	}
@@ -396,8 +403,10 @@ func (s *viewState) reportsPageHeader(c *ui.Context) pageHeaderSpec {
 	case reportsTabList:
 		spec.actions = func() {
 			if len(s.sweeps) > 0 {
-				headerPlainIconButton(c, remixicon.SlidersHorizontal, tr(c, "reports.action.view_batches")).
-					OnClick(func() { s.reportsTab = reportsTabSweeps })
+				ui.Row(c.Key("reports-view-batches-action")).AlignItems(ui.Center).Transition(collapseTransition(c)).Children(func() {
+					headerPlainIconButton(c, remixicon.SlidersHorizontal, tr(c, "reports.action.view_batches")).
+						OnClick(func() { s.reportsTab = reportsTabSweeps })
+				})
 			}
 			headerPlainIconButton(c, remixicon.Layers, tr(c, "nodes.compare.action")).
 				Disabled(len(s.reportSummaries()) < 2).

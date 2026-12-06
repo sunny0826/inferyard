@@ -38,18 +38,20 @@ func (s *viewState) downloadsModelsTab(c *ui.Context) {
 				return
 			}
 			filtered := filterCatalogModels(supported, s.modelLibrary.catalogQuery)
-			if len(filtered) == 0 {
-				modelCardSearchNoMatch(c, func() { s.modelLibrary.catalogQuery = "" })
-				return
-			}
-			cols := modelCardGridColumns(c, len(filtered))
-			pageItems, _, totalPages := paginateModelSlice(filtered, &s.modelLibrary.catalogPage, modelCardPageSize(cols))
-			ui.Grid(c.Key("downloads-models-grid")).FillWidth().Columns(cols).Gap(t.Density.CardGap).Children(func() {
-				for _, entry := range pageItems {
-					s.catalogModelCard(c, st, entry)
+			ui.Column(c.Key("catalog-models-results")).FillWidth().MinHeight(220).Gap(t.Density.CardGap).Transition(sizeHeightTransition(c)).Children(func() {
+				if len(filtered) == 0 {
+					modelCardSearchNoMatch(c, func() { s.modelLibrary.catalogQuery = "" })
+					return
 				}
+				cols := modelCardGridColumns(c, len(filtered))
+				pageItems, _, totalPages := paginateModelSlice(filtered, &s.modelLibrary.catalogPage, modelCardPageSize(cols))
+				ui.Grid(c.Key("downloads-models-grid")).FillWidth().Columns(cols).Gap(t.Density.CardGap).Children(func() {
+					for _, entry := range pageItems {
+						s.catalogModelCard(c, st, entry)
+					}
+				})
+				modelCardPaginationBar(c, "catalog-models-pager", &s.modelLibrary.catalogPage, totalPages, len(filtered))
 			})
-			modelCardPaginationBar(c, "catalog-models-pager", &s.modelLibrary.catalogPage, totalPages, len(filtered))
 		})
 
 		if len(otherPlatform) > 0 {

@@ -302,11 +302,13 @@ func (s *viewState) renderSweepNoQualifiedBanner(c *ui.Context, rec core.SweepRe
 						inlineBadge(c, fmt.Sprintf("#%d", itCopy.Index+1), idxKind, badgeOptions{Size: sizeSM, Style: badgeOutline})
 						modelIconBox(c, s.modelIconHint(itCopy.Request.Model), 20, t.Radius.SM)
 						ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(6).Children(func() {
-							mdl := ui.Text(c, itCopy.Request.Model).FontWeight(600).FontSize(t.Type.Caption).
-								TextColor(t.Color.FgPrimary).Shrink(0).SingleLine()
-							if selected {
-								mdl.Bold()
-							}
+							ui.Box(c).MinWidth(boldStableWidth(c, itCopy.Request.Model, t.Type.Caption)).Shrink(0).Children(func() {
+								mdl := ui.Text(c, itCopy.Request.Model).FontWeight(600).FontSize(t.Type.Caption).
+									TextColor(t.Color.FgPrimary).SingleLine()
+								if selected {
+									mdl.Bold()
+								}
+							})
 							metaEl := ui.Text(c, "· "+metaText).FontSize(t.Type.Caption).FontFeatures("tnum").
 								TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
 							if isElementTextTruncated(c, metaEl, "· "+metaText, "· "+metaText, t.Type.Caption, 400) {

@@ -136,27 +136,29 @@ func kpiStrip(c *ui.Context, items []kpiStripItem) {
 							TextColor(t.Color.FgTertiary).SingleLine()
 					}
 				})
-				if item.ShowBar {
-					barColor := t.Color.Accent
-					if item.BarKind != stateNeutral {
-						barColor = stateScale(c, item.BarKind).Solid
+				ui.Row(c).FillWidth().MinHeight(captionLineHeight(c)).AlignItems(ui.Center).Children(func() {
+					if item.ShowBar {
+						barColor := t.Color.Accent
+						if item.BarKind != stateNeutral {
+							barColor = stateScale(c, item.BarKind).Solid
+						}
+						ratio := max(0, min(1, item.BarRatio))
+						ui.Box(c).FillWidth().Height(4).Draw(func(p *ui.Painter, r ui.Rect) {
+							if r.W <= 0 || r.H <= 0 {
+								return
+							}
+							rad := r.H / 2
+							p.Fill(r, t.Color.BorderSubtle, rad)
+							if ratio > 0 {
+								fillW := min(r.W, max(r.H, r.W*float32(ratio)))
+								p.Fill(ui.Rect{X: r.X, Y: r.Y, W: fillW, H: r.H}, barColor, rad)
+							}
+						})
+					} else if item.Sub != "" {
+						ui.Text(c, item.Sub).FontSize(t.Type.Caption).FontFeatures("tnum").
+							TextColor(t.Color.FgTertiary).SingleLine()
 					}
-					ratio := max(0, min(1, item.BarRatio))
-					ui.Box(c).FillWidth().Height(4).Draw(func(p *ui.Painter, r ui.Rect) {
-						if r.W <= 0 || r.H <= 0 {
-							return
-						}
-						rad := r.H / 2
-						p.Fill(r, t.Color.BorderSubtle, rad)
-						if ratio > 0 {
-							fillW := min(r.W, max(r.H, r.W*float32(ratio)))
-							p.Fill(ui.Rect{X: r.X, Y: r.Y, W: fillW, H: r.H}, barColor, rad)
-						}
-					})
-				} else if item.Sub != "" {
-					ui.Text(c, item.Sub).FontSize(t.Type.Caption).FontFeatures("tnum").
-						TextColor(t.Color.FgTertiary).SingleLine()
-				}
+				})
 			})
 		}
 	})

@@ -231,14 +231,13 @@ func (s *viewState) sweepStartRow(c *ui.Context) {
 				}
 			}})
 	})
-	if showActive || showConfirm {
-		return
-	}
-	ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
-	ui.Row(c).FillWidth().Justify(ui.End).AlignItems(ui.Center).Children(func() {
-		if leadingIconButton(c, components.ButtonPrimary, remixicon.Play, tr(c, "sweep.action.start")).Disabled(reason != "").Clicked() {
-			s.startSweep(false)
-		}
+	collapseReveal(c, "sweep-start-submit", !showActive && !showConfirm, t.Density.CardGap, func() {
+		ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
+		ui.Row(c).FillWidth().Justify(ui.End).AlignItems(ui.Center).Children(func() {
+			if leadingIconButton(c, components.ButtonPrimary, remixicon.Play, tr(c, "sweep.action.start")).Disabled(reason != "").Clicked() {
+				s.startSweep(false)
+			}
+		})
 	})
 }
 

@@ -293,7 +293,14 @@ func (w *viewState) runViewWithBar(c *ui.Context, embedBar bool) {
 					staticStatusDot(c, t.Color.Active.Solid)
 				}
 			})
-			ui.Text(c, label).FontFeatures("tnum")
+			labelMinW := float32(0)
+			if p != nil && p.Total != nil && *p.Total > 0 {
+				sample := trf(c, "dashboard.run.cases_progress", "done", *p.Total, "total", *p.Total)
+				labelMinW = tabularSampleWidth(c, sample, t.Type.Body, 400)
+			}
+			ui.Box(c).MinWidth(labelMinW).Children(func() {
+				ui.Text(c, label).FontFeatures("tnum").SingleLine()
+			})
 			if elapsed != "" {
 				elapsedMinW := elapsedPillMinWidth(c) + tabularSampleWidth(c, "· ", t.Type.Caption, 400)
 				ui.Text(c, "· "+elapsed).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).MinWidth(elapsedMinW)
@@ -302,9 +309,11 @@ func (w *viewState) runViewWithBar(c *ui.Context, embedBar bool) {
 			if p != nil && p.CurrentCaseId != nil && *p.CurrentCaseId != "" {
 				inlineBadge(c, trf(c, "detail.current_case", "case_id", *p.CurrentCaseId), stateActive, badgeOptions{Size: sizeSM, Style: badgeSoft})
 			}
-			if embedBar && value >= 0 {
+			if embedBar {
 				ui.Row(c).MinWidth(tabularSampleWidth(c, "100%", t.Type.Section, 700)).Justify(ui.End).Children(func() {
-					ui.Text(c, fmt.Sprintf("%.0f%%", value*100)).Bold().FontSize(t.Type.Section).FontFeatures("tnum").TextColor(stateColor(c, stateActive))
+					if value >= 0 {
+						ui.Text(c, fmt.Sprintf("%.0f%%", value*100)).Bold().FontSize(t.Type.Section).FontFeatures("tnum").TextColor(stateColor(c, stateActive))
+					}
 				})
 			}
 		})

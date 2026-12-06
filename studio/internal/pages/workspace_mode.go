@@ -232,18 +232,20 @@ func (s *viewState) workspaceModeSwitcher(c *ui.Context) {
 							iconColor = t.Color.Accent
 						}
 						components.Icon(c, mode.icon).Size(13, 13).Shrink(0).TextColor(iconColor).Role(ui.RoleNone)
-						txt := ui.Text(c, mode.label).FontSize(t.Type.Caption).TextColor(fg).SingleLine()
-						if selected {
-							txt.Bold()
-						}
-						if mode.showDot {
-							dot := ui.Box(c).Size(6, 6).Shrink(0).Radius(t.Radius.Full).Background(stateColor(c, mode.dotKind))
-							if mode.dotPulse && !c.Preferences().ReduceMotion {
-								phase := dot.Loop("ws-dot-"+mode.id, 1400*time.Millisecond, ui.Linear)
-								dot.Opacity(.5 + .5*float32((math.Sin(float64(phase)*2*math.Pi)+1)/2))
+						ui.Box(c).MinWidth(boldStableWidth(c, mode.label, t.Type.Caption)).AlignItems(ui.Center).Children(func() {
+							txt := ui.Text(c, mode.label).FontSize(t.Type.Caption).TextColor(fg).SingleLine()
+							if selected {
+								txt.Bold()
 							}
-						}
+						})
 					})
+					if mode.showDot {
+						dot := ui.Box(c).Absolute().Top(4).Right(5).Size(6, 6).Radius(t.Radius.Full).Background(stateColor(c, mode.dotKind)).PassThrough()
+						if mode.dotPulse && !c.Preferences().ReduceMotion {
+							phase := dot.Loop("ws-dot-"+mode.id, 1400*time.Millisecond, ui.Linear)
+							dot.Opacity(.5 + .5*float32((math.Sin(float64(phase)*2*math.Pi)+1)/2))
+						}
+					}
 				})
 				if item.Clicked() {
 					switched = true

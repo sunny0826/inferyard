@@ -209,64 +209,65 @@ func (s *viewState) engineDrawerArtifactsSection(c *ui.Context, build core.Engin
 	if len(build.Artifacts) == 1 && build.Artifacts[0].Role == "release_page" {
 		sectionTitle = tr(c, "downloads.engine_drawer.section.urls")
 	}
-	heading(c, sectionTitle, 3)
+	ui.Column(c.Key("engine-drawer-artifacts")).FillWidth().Gap(t.Density.Row).Transition(sizeHeightTransition(c)).Children(func() {
+		heading(c, sectionTitle, 3)
 
-	for i, art := range build.Artifacts {
-		index, artifact := i, art
-		title := artifact.Label
-		if title == "" {
-			title = artifact.Filename
-		}
-		applyMaterial(c, ui.Column(c.Key(fmt.Sprintf("downloads-art-%s-%d", build.ID, index))).FillWidth().Gap(t.Density.Tight).Padding(t.Density.Inset), materialInset).Children(func() {
-			ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-				ui.Text(c, title).Bold()
-				if artifact.Bytes > 0 {
-					badge(c, catalogHumanSize(artifact.Bytes), stateNeutral, badgeOptions{Style: badgeOutline, Size: sizeSM})
-				}
-			})
-			ui.Text(c, artifact.URL).Selectable().FontSize(t.Type.Caption)
-			if artifact.Role != "release_page" {
-				shaLine := tr(c, "downloads.engine_drawer.sha256_missing")
-				if sha := strings.TrimSpace(artifact.SHA256); sha != "" {
-					shaLine = trf(c, "downloads.engine_drawer.sha256_value", "sha256", sha)
-				}
-				ui.Text(c, shaLine).Selectable().FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
+		for i, art := range build.Artifacts {
+			index, artifact := i, art
+			title := artifact.Label
+			if title == "" {
+				title = artifact.Filename
 			}
-			studioTooltipGroup(c, ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight), func() {
-				indexStr := strconv.Itoa(index)
-				outlineIconButton(c, remixicon.Copy, tr(c, "downloads.engine_drawer.btn.copy_url")).Label(trf(c, "downloads.engine_drawer.copy_url_label", "buildId", build.ID, "index", indexStr)).OnClick(func() {
-					s.copyDownloadText(c, tr(c, "downloads.engine_drawer.section.urls"), artifact.URL)
+			applyMaterial(c, ui.Column(c.Key(fmt.Sprintf("downloads-art-%s-%d", build.ID, index))).FillWidth().Gap(t.Density.Tight).Padding(t.Density.Inset), materialInset).Children(func() {
+				ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+					ui.Text(c, title).Bold()
+					if artifact.Bytes > 0 {
+						badge(c, catalogHumanSize(artifact.Bytes), stateNeutral, badgeOptions{Style: badgeOutline, Size: sizeSM})
+					}
 				})
-				if sha := strings.TrimSpace(artifact.SHA256); sha != "" {
-					outlineIconButton(c, remixicon.Copy, tr(c, "downloads.engine_drawer.btn.copy_sha256")).Label(trf(c, "downloads.engine_drawer.copy_sha256_label", "buildId", build.ID, "index", indexStr)).OnClick(func() {
-						s.copyDownloadText(c, "SHA-256", sha)
-					})
+				ui.Text(c, artifact.URL).Selectable().FontSize(t.Type.Caption)
+				if artifact.Role != "release_page" {
+					shaLine := tr(c, "downloads.engine_drawer.sha256_missing")
+					if sha := strings.TrimSpace(artifact.SHA256); sha != "" {
+						shaLine = trf(c, "downloads.engine_drawer.sha256_value", "sha256", sha)
+					}
+					ui.Text(c, shaLine).Selectable().FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
 				}
-				outlineIconButton(c, remixicon.ExternalLink, tr(c, "downloads.engine_drawer.btn.open_link")).Label(trf(c, "downloads.engine_drawer.open_link_label", "buildId", build.ID, "index", indexStr)).OnClick(func() {
-					s.openDownloadURL(c, title, artifact.URL)
+				studioTooltipGroup(c, ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight), func() {
+					indexStr := strconv.Itoa(index)
+					outlineIconButton(c, remixicon.Copy, tr(c, "downloads.engine_drawer.btn.copy_url")).Label(trf(c, "downloads.engine_drawer.copy_url_label", "buildId", build.ID, "index", indexStr)).OnClick(func() {
+						s.copyDownloadText(c, tr(c, "downloads.engine_drawer.section.urls"), artifact.URL)
+					})
+					if sha := strings.TrimSpace(artifact.SHA256); sha != "" {
+						outlineIconButton(c, remixicon.Copy, tr(c, "downloads.engine_drawer.btn.copy_sha256")).Label(trf(c, "downloads.engine_drawer.copy_sha256_label", "buildId", build.ID, "index", indexStr)).OnClick(func() {
+							s.copyDownloadText(c, "SHA-256", sha)
+						})
+					}
+					outlineIconButton(c, remixicon.ExternalLink, tr(c, "downloads.engine_drawer.btn.open_link")).Label(trf(c, "downloads.engine_drawer.open_link_label", "buildId", build.ID, "index", indexStr)).OnClick(func() {
+						s.openDownloadURL(c, title, artifact.URL)
+					})
 				})
 			})
-		})
-	}
+		}
+	})
 }
 
 func (s *viewState) engineDrawerInstructionsBlock(c *ui.Context, note, cmd string) {
-	if note == "" && cmd == "" {
-		return
-	}
 	t := tokens(c)
-	heading(c, tr(c, "downloads.engine_drawer.section.instructions"), 3)
-	if note != "" {
-		ui.Text(c, note).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-	}
-	if cmd != "" {
-		applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Padding(t.Density.Inset), materialInset).Children(func() {
-			ui.Text(c, cmd).Grow(1).MinWidth(0).Selectable().FontSize(t.Type.Caption)
-			outlineIconButton(c, remixicon.Copy, tr(c, "downloads.action.copy_cmd")).OnClick(func() {
-				s.copyDownloadText(c, tr(c, "downloads.copy_subject.install_cmd"), cmd)
+	collapseReveal(c, "engine-drawer-instructions", note != "" || cmd != "", t.Density.Row, func() {
+		heading(c, tr(c, "downloads.engine_drawer.section.instructions"), 3)
+		if note != "" {
+			ui.Text(c, note).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+		}
+		if cmd != "" {
+			applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Padding(t.Density.Inset), materialInset).Children(func() {
+				ui.Text(c, cmd).Grow(1).MinWidth(0).Selectable().FontSize(t.Type.Caption)
+				outlineIconButton(c, remixicon.Copy, tr(c, "downloads.action.copy_cmd")).OnClick(func() {
+					s.copyDownloadText(c, tr(c, "downloads.copy_subject.install_cmd"), cmd)
+				})
 			})
-		})
-	}
+		}
+	})
 }
 
 func (s *viewState) engineDrawerFooter(

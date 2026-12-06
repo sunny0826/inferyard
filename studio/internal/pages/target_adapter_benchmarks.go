@@ -110,9 +110,9 @@ func (s *viewState) remoteBenchmarkFlowView(c *ui.Context) {
 	w := s.ensureSpeedWorkspace()
 	s.ensureRemoteDefaultBundles()
 
-	if !node.Online {
+	collapseReveal(c, "remote-bench-offline-"+nodeID, !node.Online, 0, func() {
 		s.libraryRemoteOfflineStrip(c, node)
-	}
+	})
 
 	if w.current != nil && w.current.nodeID == nodeID {
 		s.syncRemoteSpeedCurrent(node)
@@ -292,14 +292,17 @@ func (s *viewState) renderRemoteStandardConfigBody(c *ui.Context, node core.Node
 				checked := s.selectedBundles[bundle.Bundle]
 				tile := ui.Row(c.Key("remote-bundle-" + bundle.Bundle)).FillWidth().AlignItems(ui.Center).
 					Gap(t.Density.Row).Padding(t.Density.Stack).Radius(t.Radius.Control)
-				bg, border, bw := t.Color.Sunken, t.Color.BorderSubtle, float32(1)
+				bg, border := t.Color.Sunken, t.Color.BorderSubtle
 				if checked {
-					bg, border, bw = t.Color.Surface, t.Color.Accent, 1.5
+					bg = t.Color.Surface
 					if c.Theme().Dark {
 						bg = t.Color.Elevated
 					}
+					applyAccentBorderOverlay(tile, t.Color.Accent, t.Radius.Control)
+				} else {
+					tile.Border(1, border)
 				}
-				tile.Background(bg).Border(bw, border)
+				tile.Background(bg)
 				var cbChanged bool
 				tile.Children(func() {
 					cb := components.Checkbox(c, &checked, bundle.Bundle)
@@ -321,9 +324,11 @@ func (s *viewState) renderRemoteStandardConfigBody(c *ui.Context, node core.Node
 	s.benchmarkReasoningView(c)
 
 	selectedBundles := s.remoteSelectedBundleIDs()
-	if len(selectedBundles) == 0 {
-		ui.Text(c, tr(c, "dashboard.candidate.select_bundle_required")).FontSize(t.Type.Caption).TextColor(stateColor(c, stateWarning))
-	}
+	ui.Box(c.Key("remote-bundle-required-slot")).FillWidth().MinHeight(captionLineHeight(c)).Children(func() {
+		if len(selectedBundles) == 0 {
+			ui.Text(c, tr(c, "dashboard.candidate.select_bundle_required")).FontSize(t.Type.Caption).TextColor(stateColor(c, stateWarning))
+		}
+	})
 	canStart := node.Online && !s.busy && !remoteNodeHasActiveJob(node) && hasModel && s.engine != "" && len(selectedBundles) > 0
 	ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
 	ui.Row(c).FillWidth().Justify(ui.End).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
@@ -378,9 +383,9 @@ func (s *viewState) renderRemoteSpeedConfigBody(c *ui.Context, node core.NodeSna
 			FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary)
 	})
 	reason := s.remoteSpeedBlockReason(node, model, hasModel)
-	if reason != "" {
+	collapseReveal(c, "remote-speed-block-reason", reason != "", 0, func() {
 		noticeBanner(c, noticeBannerOptions{Kind: stateWarning, Size: bannerCompact, Message: reason})
-	}
+	})
 	ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
 	ui.Row(c).FillWidth().Justify(ui.End).AlignItems(ui.Center).Children(func() {
 		if primaryActionButton(c, tr(c, "speed.action.start"), s.actionBusy("start-remote-speed")).

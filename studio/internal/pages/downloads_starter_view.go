@@ -76,12 +76,27 @@ func (s *viewState) renderStarterRecommendationPanel(c *ui.Context, contextMode 
 	rec := s.starterRecommendation()
 	t := tokens(c)
 
+	onCanvas := contextMode == "overview" || contextMode == "library"
+
 	if s.device.Refreshing && !rec.FromSnapshot {
-		applyMaterial(c, ui.Column(c.Key("downloads-starter-card")).FillWidth().MinHeight(340).Gap(t.Density.CardGap).Padding(t.Card.Padding).Transition(sizeHeightTransition(c)), materialCard).Children(func() {
+		renderSkeleton := func() {
 			ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
 				heading(c, tr(c, "downloads.starter.heading"), 3)
 				badge(c, tr(c, "downloads.starter.badge.detecting"), stateActive, badgeOptions{Style: badgeSoft, Size: sizeSM})
 			})
+			if onCanvas {
+				ui.Column(c.Key("starter-detecting-skeleton-rows")).FillWidth().Gap(t.Density.Stack).Children(func() {
+					for i := range 3 {
+						applyMaterial(c, ui.Column(c.Key("starter-skel-row-"+string(rune('0'+i)))).FillWidth().MinHeight(68).Justify(ui.Center).Padding(13, t.Card.PaddingX), materialCard).Children(func() {
+							components.Skeleton(c, components.SkeletonOptions{Lines: 2, Label: tr(c, "downloads.starter.badge.detecting")})
+						})
+					}
+				})
+				applyMaterial(c, ui.Row(c.Key("starter-action-bar")).FillWidth().MinHeight(t.Control.MD+24).AlignItems(ui.Center).Padding(12, t.Card.PaddingX), materialCard).Children(func() {
+					components.Skeleton(c, components.SkeletonOptions{Lines: 1, Label: tr(c, "downloads.starter.badge.detecting")})
+				})
+				return
+			}
 			ui.Text(c, tr(c, "downloads.starter.detecting_desc")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 			applyMaterial(c, ui.Column(c).FillWidth().Padding(t.Density.Inset, t.Density.Stack), materialSunken).Children(func() {
 				components.Skeleton(c, components.SkeletonOptions{Lines: 1, Label: tr(c, "downloads.starter.detecting_desc")})
@@ -102,7 +117,12 @@ func (s *viewState) renderStarterRecommendationPanel(c *ui.Context, contextMode 
 			ui.Row(c).FillWidth().MinHeight(t.Control.MD).AlignItems(ui.Center).Children(func() {
 				components.Skeleton(c, components.SkeletonOptions{Lines: 1, Label: tr(c, "downloads.starter.badge.detecting")})
 			})
-		})
+		}
+		if onCanvas {
+			ui.Column(c.Key("downloads-starter-card")).FillWidth().Gap(t.Density.CardGap).Transition(sizeHeightTransition(c)).Children(renderSkeleton)
+		} else {
+			applyMaterial(c, ui.Column(c.Key("downloads-starter-card")).FillWidth().MinHeight(340).Gap(t.Density.CardGap).Padding(t.Card.Padding).Transition(sizeHeightTransition(c)), materialCard).Children(renderSkeleton)
+		}
 		return
 	}
 
@@ -116,7 +136,6 @@ func (s *viewState) renderStarterRecommendationPanel(c *ui.Context, contextMode 
 
 	hwSummary := s.starterHardwareSummary(rec)
 	showCollapse := contextMode == "downloads" && s.starterDefaultCollapsed()
-	onCanvas := contextMode == "overview" || contextMode == "library"
 
 	if rec.Status == "blocked" && len(opts) == 0 {
 		applyMaterial(c, ui.Column(c.Key("downloads-starter-card")).FillWidth().Gap(t.Density.CardGap).Padding(t.Card.PaddingY, t.Card.PaddingX).Transition(sizeHeightTransition(c)), materialCard).Children(func() {
@@ -192,13 +211,13 @@ func (s *viewState) renderStarterRecommendationPanel(c *ui.Context, contextMode 
 			})
 		}
 
-		if rec.Reason != "" && rec.Reason != "polystrata_hardware_fit" && rec.Reason != "benchmark_hardware_fit" {
+		collapseReveal(c, "starter-reason-notice", rec.Reason != "" && rec.Reason != "polystrata_hardware_fit" && rec.Reason != "benchmark_hardware_fit", 0, func() {
 			noticeBanner(c, noticeBannerOptions{
 				Kind:    stateInfo,
 				Size:    bannerCompact,
 				Message: deviceLabel(rec.Reason),
 			})
-		}
+		})
 
 		hasScoreCol, hasSpeedCol, defaultSpeedKey := starterAnyBenchmark(opts)
 		rowGap := t.Density.Row
@@ -235,32 +254,34 @@ func (s *viewState) renderStarterRecommendationPanel(c *ui.Context, contextMode 
 		actionRow := func() {
 			ui.Row(c.Key("starter-model-source-row")).Grow(1).MinWidth(0).MinHeight(t.Control.MD).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 				ui.Text(c, tr(c, "downloads.starter.model_source")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-				if chosen.Engine == "polystrata" {
-					ui.Box(c.Key("starter-source-polystrata")).Children(func() {
-						prev := st.polystrataModelSource
-						segmentedControl(c, tr(c, "downloads.starter.polystrata_source_label"), &st.polystrataModelSource, []components.NativeSelectOption[string]{
-							{Value: "auto", Label: tr(c, "downloads.source.auto")},
-							{Value: "modelscope", Label: "ModelScope"},
-							{Value: "huggingface", Label: "Hugging Face"},
+				ui.Box(c).MinWidth(210).AlignItems(ui.Start).Children(func() {
+					if chosen.Engine == "polystrata" {
+						ui.Box(c.Key("starter-source-polystrata")).Children(func() {
+							prev := st.polystrataModelSource
+							segmentedControl(c, tr(c, "downloads.starter.polystrata_source_label"), &st.polystrataModelSource, []components.NativeSelectOption[string]{
+								{Value: "auto", Label: tr(c, "downloads.source.auto")},
+								{Value: "modelscope", Label: "ModelScope"},
+								{Value: "huggingface", Label: "Hugging Face"},
+							})
+							if st.polystrataModelSource != prev {
+								st.setPolystrataModelSource(st.polystrataModelSource)
+							}
 						})
-						if st.polystrataModelSource != prev {
-							st.setPolystrataModelSource(st.polystrataModelSource)
-						}
-					})
-				} else if !starterOptionHasModelScopeMirror(chosen) {
-					inlineBadge(c, "Hugging Face", stateNeutral, badgeOptions{Style: badgeOutline, Size: sizeSM})
-				} else {
-					ui.Box(c.Key("starter-source-direct")).Children(func() {
-						prev := st.modelSource
-						segmentedControl(c, tr(c, "downloads.starter.direct_source_label"), &st.modelSource, []components.NativeSelectOption[string]{
-							{Value: "huggingface", Label: "Hugging Face"},
-							{Value: "modelscope", Label: "ModelScope"},
+					} else if !starterOptionHasModelScopeMirror(chosen) {
+						inlineBadge(c, "Hugging Face", stateNeutral, badgeOptions{Style: badgeOutline, Size: sizeSM})
+					} else {
+						ui.Box(c.Key("starter-source-direct")).Children(func() {
+							prev := st.modelSource
+							segmentedControl(c, tr(c, "downloads.starter.direct_source_label"), &st.modelSource, []components.NativeSelectOption[string]{
+								{Value: "huggingface", Label: "Hugging Face"},
+								{Value: "modelscope", Label: "ModelScope"},
+							})
+							if st.modelSource != prev {
+								st.setDirectModelSource(st.modelSource)
+							}
 						})
-						if st.modelSource != prev {
-							st.setDirectModelSource(st.modelSource)
-						}
-					})
-				}
+					}
+				})
 			})
 
 			ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
@@ -274,11 +295,11 @@ func (s *viewState) renderStarterRecommendationPanel(c *ui.Context, contextMode 
 		}
 
 		if onCanvas {
-			applyMaterial(c, ui.Row(c.Key("starter-action-bar")).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Padding(12, t.Card.PaddingX), materialCard).
+			applyMaterial(c, ui.Row(c.Key("starter-action-bar")).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Padding(12, t.Card.PaddingX).Transition(sizeHeightTransition(c)), materialCard).
 				Children(actionRow)
 		} else {
 			cardDivider(c)
-			ui.Row(c.Key("starter-action-bar")).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(actionRow)
+			ui.Row(c.Key("starter-action-bar")).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Transition(sizeHeightTransition(c)).Children(actionRow)
 		}
 	}
 

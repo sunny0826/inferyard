@@ -197,12 +197,16 @@ func taskCard(c *ui.Context, options taskCardOptions) {
 		collapseReveal(c, "task-card-progress", options.active, 0, func() {
 			progressBar(c, -1, tr(c, "common.task.download_activity")).Height(t.Density.Tight)
 		})
-		if options.notice != nil {
-			options.notice()
-		}
-		if options.actions != nil {
-			options.actions()
-		}
+		collapseReveal(c, "task-card-notice", options.notice != nil, 0, func() {
+			if options.notice != nil {
+				options.notice()
+			}
+		})
+		collapseReveal(c, "task-card-actions", options.actions != nil, 0, func() {
+			if options.actions != nil {
+				options.actions()
+			}
+		})
 	})
 }
 

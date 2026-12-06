@@ -237,7 +237,7 @@ func (s *viewState) inlineDetailCasesCard(c *ui.Context, d *core.RunTaskDetail) 
 	tok := tokens(c)
 	isRunning := !terminal(d.Task.State) && d.Task.State != "cancelling"
 	applyMaterial(c, ui.Column(c.Key("inline-detail-cases-card-"+d.Task.TaskId)).FillWidth().MinWidth(0).Gap(tok.Density.CardGap).Padding(tok.Card.Padding), materialCard).Children(func() {
-		ui.Row(c).FillWidth().MinHeight(24).Wrap().AlignItems(ui.Center).Gap(tok.Density.Row).Children(func() {
+		ui.Row(c).FillWidth().MinHeight(badgeRowMinHeight(c)).Wrap().AlignItems(ui.Center).Gap(tok.Density.Row).Children(func() {
 			heading(c, tr(c, "detail.live_progress_card"), 2)
 			ui.Box(c).Grow(1)
 			if d.Progress != nil {
@@ -283,7 +283,7 @@ func (s *viewState) detailProgressCard(c *ui.Context, d *core.RunTaskDetail) {
 		elapsed = s.formatTaskElapsed(c, emptyText(d.Task.StartedAt))
 	}
 	applyMaterial(c, ui.Column(c.Key("detail-progress-card-"+d.Task.TaskId)).FillWidth().MinWidth(0).Gap(tok.Density.CardGap).Padding(tok.Card.Padding), materialCard).Children(func() {
-		ui.Row(c).FillWidth().MinHeight(24).Wrap().AlignItems(ui.Center).Gap(tok.Density.Row).Children(func() {
+		ui.Row(c).FillWidth().MinHeight(badgeRowMinHeight(c)).Wrap().AlignItems(ui.Center).Gap(tok.Density.Row).Children(func() {
 			heading(c, tr(c, "detail.live_progress_card"), 2)
 			ui.Box(c).Grow(1)
 			if elapsed != "" {

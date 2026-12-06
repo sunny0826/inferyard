@@ -298,7 +298,7 @@ func speedStageBadgeMinWidth(c *ui.Context) float32 {
 			maxW = w
 		}
 	}
-	return maxW + 5 + tokens(c).Density.Tight
+	return maxW + 12 + tokens(c).Density.Tight
 }
 
 func (s *viewState) speedTaskView(c *ui.Context) {

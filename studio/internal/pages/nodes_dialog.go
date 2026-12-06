@@ -111,7 +111,7 @@ func (s *viewState) addNodeDialog(c *ui.Context) {
 	studioDialog(c.Key("add-node-dialog"), &s.nodes.addOpen, components.DialogOptions{Label: tr(c, "nodes.dialog.title")}, func(panel ui.Element) {
 		panel.Width(c.Theme().Space(146)).MaxWidthPercent(92).Children(func() {
 			ui.Column(c).FillWidth().MinHeight(260).Gap(t.Density.CardGap).Transition(sizeHeightTransition(c)).Children(func() {
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+				ui.Row(c).FillWidth().MinHeight(badgeRowMinHeight(c)).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 					heading(c, tr(c, "nodes.dialog.title"), 2).Grow(1).MinWidth(0).SingleLine()
 					if len(s.nodes.pairingRequests) == 0 && pairingSessionActive(s.nodes.pairing) && s.nodes.pairing.FormattedCode != "" {
 						inlineBadge(c, s.nodes.pairing.FormattedCode, stateActive, badgeOptions{Size: sizeSM})
@@ -142,7 +142,7 @@ func (s *viewState) pairingNodeForm(c *ui.Context) {
 	if s.nodes.pairMode != 0 {
 		instrText = tr(c, "nodes.pairing.install_instructions")
 	}
-	ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+	ui.Row(c).FillWidth().MinHeight(t.Control.MD).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 		ui.Text(c, instrText).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Grow(1).MinWidth(180)
 		if s.nodes.pairMode == 0 && cliCommandNeedsHubPicker(session) {
 			s.pairingNetworkPicker(c, session.Candidates)

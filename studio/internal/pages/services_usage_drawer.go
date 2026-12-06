@@ -91,8 +91,8 @@ func (s *viewState) serviceUsageDrawer(c *ui.Context) {
 						tabIdx = 2
 					}
 					tabPanel(c, "usage-snippet", tabIdx, 0, func() {
-						ui.Column(c).FillWidth().MinHeight(200).Padding(t.Density.Stack).Radius(t.Radius.Control).
-							Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).Children(func() {
+						ui.Column(c).FillWidth().MinHeight(260).Padding(t.Density.Stack).Radius(t.Radius.Control).
+							Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).Transition(sizeHeightTransition(c)).Children(func() {
 							ui.Text(c, snippet).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Selectable()
 						})
 					})

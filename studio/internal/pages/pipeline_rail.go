@@ -75,19 +75,21 @@ func pipelineCard(c *ui.Context, spec pipelineCardOptions) {
 		outer = ui.Column(c.Key(spec.Key))
 	}
 	outer.FillWidth().MinWidth(0).Gap(t.Density.Section).Children(func() {
-		if spec.ModeSwitch != nil {
-			spec.ModeSwitch()
-		}
+		collapseReveal(c, "pipeline-mode-wrap-"+spec.Key, spec.ModeSwitch != nil, 0, func() {
+			if spec.ModeSwitch != nil {
+				spec.ModeSwitch()
+			}
+		})
 		applyMaterial(c, ui.Column(c).FillWidth().MinWidth(0).Gap(t.Density.CardGap).Padding(t.Card.PaddingY, t.Card.PaddingX), materialCard).Children(func() {
 			if spec.Header != nil {
 				spec.Header()
 			}
-			if spec.StepCount != "" && spec.Header == nil && len(spec.Steps) > 0 {
+			collapseReveal(c, "pipeline-stepcount-"+spec.Key, spec.StepCount != "" && spec.Header == nil && len(spec.Steps) > 0, 0, func() {
 				ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 					ui.Text(c, spec.RowLabel).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Grow(1).SingleLine()
 					inlineBadge(c, spec.StepCount, spec.StepKind, badgeOptions{Size: sizeSM})
 				})
-			}
+			})
 			collapseReveal(c, "pipeline-rail-wrap-"+spec.Key, len(spec.Steps) > 0, 0, func() {
 				pipelineRail(c, spec)
 			})
@@ -97,7 +99,7 @@ func pipelineCard(c *ui.Context, spec pipelineCardOptions) {
 			})
 			if spec.Body != nil {
 				embedBar := !spec.Progress.Active || len(spec.Steps) == 0
-				ui.Column(c).FillWidth().MinWidth(0).Gap(t.Density.CardGap).Children(func() {
+				ui.Column(c).FillWidth().MinWidth(0).Gap(t.Density.CardGap).Transition(sizeHeightTransition(c)).Children(func() {
 					spec.Body(embedBar)
 				})
 			}

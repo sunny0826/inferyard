@@ -183,7 +183,8 @@ func (r *reportViewState) requestView(c *ui.Context, run core.ReportRun) {
 				badgeMinW := tabularSampleWidth(c, badgeSample, c.Theme().Rem(.86), 400) + t.Density.Row*2
 				inlineBadge(c, badgeText, stateNeutral, badgeOptions{Size: sizeSM, Style: badgeSoft}).MinWidth(badgeMinW)
 				pageStatus := trf(c, "chart.table.page_status", "page", r.requestsPage+1, "totalPages", pages, "count", filteredCount)
-				pageSample := trf(c, "chart.table.page_status", "page", pages, "totalPages", pages, "count", totalCount)
+				maxPages := max(1, (totalCount+reportRequestPageSize-1)/reportRequestPageSize)
+				pageSample := trf(c, "chart.table.page_status", "page", maxPages, "totalPages", maxPages, "count", totalCount)
 				ui.Box(c).MinWidth(tabularSampleWidth(c, pageSample, t.Type.Caption, 400)).Shrink(0).AlignItems(ui.End).Children(func() {
 					ui.Text(c, pageStatus).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
 				})

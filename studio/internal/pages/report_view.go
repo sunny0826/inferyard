@@ -209,7 +209,7 @@ func (s *viewState) reportView(c *ui.Context) {
 		Padding(t.Card.Padding), materialCard).Children(func() {
 		modelIconBox(c, s.modelIconHint(reportModel(run)), 38, iconR)
 		ui.Column(c).Grow(1).MinWidth(220).Gap(t.Density.Tight).Children(func() {
-			ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+			ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).MinHeight(badgeRowMinHeight(c)).Children(func() {
 				if run.Facets.BundleLabel != "" {
 					inlineBadge(c, reportText(run.Facets.BundleLabel), stateNeutral, badgeOptions{Size: sizeSM, Style: badgeOutline})
 				}
@@ -217,7 +217,6 @@ func (s *viewState) reportView(c *ui.Context) {
 					s.enginePill(c, engineName)
 				}
 				computeBackendBadge(c, run.Profile.Engine.Backend)
-				exclusivityBadge(c, s.reportExclusivity(report.reference))
 				if run.Summary.StopReason != "" {
 					inlineBadge(c, stopReasonLabelFor(c, run.Summary.StopReason), stopReasonStateKind(run.Summary.StopReason), badgeOptions{Size: sizeSM, Style: badgeDot})
 				}
@@ -230,6 +229,7 @@ func (s *viewState) reportView(c *ui.Context) {
 						return
 					}
 				}
+				exclusivityBadge(c, s.reportExclusivity(report.reference))
 			})
 			metaParts := []string{id}
 			if len(report.index.Runs) == 1 {

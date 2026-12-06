@@ -17,7 +17,7 @@ func (s *viewState) renderRecentServicesBlock(c *ui.Context) {
 	}
 	t := tokens(c)
 	ui.Column(c.Key("recent-services-block")).FillWidth().Gap(t.Density.CardGap).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+		ui.Row(c).FillWidth().MinHeight(badgeRowMinHeight(c)).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 			ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 				heading(c, tr(c, "services.section.recent"), 3)
 				if len(entries) > 1 {
@@ -232,10 +232,13 @@ func (s *viewState) renderRecentServiceRow(c *ui.Context, entry recentServiceEnt
 		})
 
 		if !compact && agoLabel != "" {
-			timeEl := ui.Text(c, agoLabel).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgTertiary).SingleLine().Shrink(0)
-			if fullTS != "" {
-				studioTooltip(c, timeEl, fullTS)
-			}
+			agoMinW := max(float32(68), tabularSampleWidth(c, "Yesterday", t.Type.Caption, 400))
+			ui.Box(c).MinWidth(agoMinW).Shrink(0).AlignItems(ui.End).Children(func() {
+				timeEl := ui.Text(c, agoLabel).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgTertiary).SingleLine()
+				if fullTS != "" {
+					studioTooltip(c, timeEl, fullTS)
+				}
+			})
 		}
 
 		studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Tight), func() {

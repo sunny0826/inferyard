@@ -52,6 +52,11 @@ func captionLineHeight(c *ui.Context) float32 {
 	return max(float32(16), float32(math.Ceil(float64(h))))
 }
 
+func badgeRowMinHeight(c *ui.Context) float32 {
+	t := tokens(c)
+	return max(float32(28), captionLineHeight(c)+t.Density.Tight*2+2)
+}
+
 func shellLabelLineHeight(c *ui.Context) float32 {
 	t := tokens(c)
 	_, h := c.MeasureText(0, ui.Span{Text: "Ag", Size: t.Type.ShellLabel})
@@ -222,6 +227,28 @@ func stableFieldMessageSlot(c *ui.Context, hint, errMsg string) ui.Element {
 		}
 	})
 	return msgEl
+}
+
+func selectFieldStableHint[T comparable](c *ui.Context, name, description string, selected *T, options []components.NativeSelectOption[T]) {
+	t := tokens(c)
+	ui.Field(c, name, func() {
+		ui.Column(c).FillWidth().Gap(t.Density.Tight).Children(func() {
+			current := ""
+			for _, option := range options {
+				if option.Value == *selected {
+					current = option.Label
+					break
+				}
+			}
+			components.NativeSelect(c, selected, options).Trigger.
+				FillWidth().MinWidth(0).
+				MinHeight(t.Control.MD).
+				Padding(t.Density.Tight, c.Theme().Space(6), t.Density.Tight, t.Density.Stack).
+				Radius(t.Radius.Control).
+				Label(name).Value(current)
+			stableFieldMessageSlot(c, description, "")
+		})
+	})
 }
 
 func elapsedPillMinWidth(c *ui.Context) float32 {

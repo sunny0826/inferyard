@@ -92,7 +92,7 @@ func (s *viewState) serviceParamsDrawer(c *ui.Context) {
 				}
 				ui.Grid(c).Columns(cols).Gap(t.Density.Row).Children(func() {
 					prevCtx := st.contextPreset
-					selectField(c, tr(c, "services.params.context_label"), ctxHint, &st.contextPreset, ctxOpts)
+					selectFieldStableHint(c, tr(c, "services.params.context_label"), ctxHint, &st.contextPreset, ctxOpts)
 					if st.contextPreset != prevCtx {
 						st.tier = serviceParamsTierCustom
 					}

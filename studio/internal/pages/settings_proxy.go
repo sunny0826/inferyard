@@ -75,7 +75,7 @@ func (s *viewState) proxySettingRows(c *ui.Context) {
 	loc := contextLocale(c)
 	errMsg := downloadProxyErrorFor(loc, s.downloadProxy)
 	ui.Column(c).FillWidth().Gap(t.Density.Row).Children(func() {
-		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).MinHeight(24).Children(func() {
+		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).MinHeight(badgeRowMinHeight(c)).Children(func() {
 			ui.Text(c, tr(c, "settings.proxy.title")).FontWeight(600).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
 			if s.proxyEdited() {
 				badge(c, tr(c, "common.unsaved_changes"), stateWarning, badgeOptions{Style: badgeSoft, Size: sizeSM})
@@ -108,8 +108,6 @@ func (s *viewState) proxySettingRows(c *ui.Context) {
 				s.saveProxySettings(c)
 			}
 		})
-		if errMsg != "" {
-			ui.Text(c, errMsg).FontSize(t.Type.Caption).TextColor(t.Color.Danger.Fg)
-		}
+		stableFieldMessageSlot(c, "", errMsg)
 	})
 }

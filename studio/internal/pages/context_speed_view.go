@@ -25,9 +25,10 @@ func speedElapsedRow(c *ui.Context, r *speedTask, elapsed string, pct int, embed
 			}
 		})
 		ui.Text(c, trf(c, "speed.task.completed_count", "completed", r.completed)).Bold().FontFeatures("tnum")
-		ui.Box(c).MinWidth(elapsedPillMinWidth(c)).Children(func() {
+		elapsedMinW := elapsedPillMinWidth(c) + tabularSampleWidth(c, "· ", t.Type.Caption, 400)
+		ui.Box(c).MinWidth(elapsedMinW).Children(func() {
 			if elapsed != "" {
-				ui.Text(c, "· "+elapsed).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
+				ui.Text(c, "· "+elapsed).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
 			}
 		})
 		if embedBar {

@@ -424,18 +424,22 @@ func shareCardSegmented[T comparable](c *ui.Context, title string, selected *T, 
 			Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).Label(title).Children(func() {
 			for i, opt := range options {
 				active := i == idx
-				item := seg.Segment(i).Grow(1).MinWidth(0).AlignItems(ui.Center).Justify(ui.Center).
+				item := seg.Segment(i).Grow(1).Basis(0).MinWidth(0).AlignItems(ui.Center).Justify(ui.Center).
 					Padding(5, 6).Radius(itemR).Label(opt.Label)
 				if active {
 					applyShadow(item.Background(t.Color.Surface).Border(1, t.Color.BorderSubtle), t.Elevation.XS)
+				} else {
+					item.Border(1, ui.Color{})
 				}
 				item.Children(func() {
-					lbl := ui.Text(c, opt.Label).FontSize(t.Type.Caption).SingleLine()
-					if active {
-						lbl.FontWeight(600).TextColor(t.Color.FgPrimary)
-					} else {
-						lbl.TextColor(t.Color.FgSecondary)
-					}
+					ui.Box(c).MinWidth(boldStableWidth(c, opt.Label, t.Type.Caption)).AlignItems(ui.Center).Children(func() {
+						lbl := ui.Text(c, opt.Label).FontSize(t.Type.Caption).SingleLine()
+						if active {
+							lbl.FontWeight(600).TextColor(t.Color.FgPrimary)
+						} else {
+							lbl.TextColor(t.Color.FgSecondary)
+						}
+					})
 				})
 			}
 		})

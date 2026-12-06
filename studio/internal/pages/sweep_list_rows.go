@@ -104,14 +104,14 @@ func (s *viewState) renderSweepListRowWithTask(c *ui.Context, rec core.SweepReco
 			},
 			OnClick: func() { s.openSweep(recCopy.ID) },
 		})
-		if recCopy.State == core.SweepStateRunning && total > 0 {
-			ui.Box(c).FillWidth().Padding(0, t.Density.Stack, t.Density.Tight, t.Density.Stack).Children(func() {
-				progressBar(c, float64(finished)/float64(total), title).Height(4)
-			})
-		}
-		if recCopy.State == core.SweepStateRunning {
+		collapseReveal(c, "bench-sweep-live-"+recCopy.ID, recCopy.State == core.SweepStateRunning, 0, func() {
+			if total > 0 {
+				ui.Box(c).FillWidth().Padding(0, t.Density.Stack, t.Density.Tight, t.Density.Stack).Children(func() {
+					progressBar(c, float64(finished)/float64(total), title).Height(4)
+				})
+			}
 			s.renderSweepActiveTrialStrip(c, recCopy, liveTask, concentricRadius(rowR, t.Density.Tight))
-		}
+		})
 	})
 }
 
@@ -240,10 +240,13 @@ func (s *viewState) renderSweepActiveTrialStrip(c *ui.Context, rec core.SweepRec
 					if exclusivity != "" {
 						exclusivityBadge(c, exclusivity)
 					}
-					if statusLabel != "" {
-						inlineBadge(c, statusLabel, statusKind, badgeOptions{Size: sizeSM, Style: badgeDot}).
-							MinWidth(taskStatusBadgeMinWidth(c))
-					}
+					ui.Box(c).MinWidth(taskStatusBadgeMinWidth(c)).MinHeight(badgeRowMinHeight(c)).Shrink(0).
+						AlignItems(ui.End).Justify(ui.Center).Children(func() {
+						if statusLabel != "" {
+							inlineBadge(c, statusLabel, statusKind, badgeOptions{Size: sizeSM, Style: badgeDot}).
+								MinWidth(taskStatusBadgeMinWidth(c))
+						}
+					})
 				})
 			})
 			progressBar(c, liveProgress, headingText).Height(3)

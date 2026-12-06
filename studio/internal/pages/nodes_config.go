@@ -69,23 +69,26 @@ func (s *viewState) renderNodeConfigDrawer(c *ui.Context) {
 
 		ui.Scroll(c).Grow(1).MinHeight(0).FillWidth().Children(func() {
 			ui.Column(c).FillWidth().Gap(t.Density.Section).Padding(0, 2, t.Density.Row, 0).Children(func() {
-				studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Tight), func() {
-					inlineBadge(c, s.nodeTransportBadge(c, node), stateNeutral, badgeOptions{Size: sizeSM})
-					inlineBadge(c, statusText, statusKind, badgeOptions{Size: sizeSM, Style: badgeDot, Live: checking, LivePattern: dots.PatternRadar}).
-						MinWidth(nodeStatusBadgeMinWidth(c))
-					if ver := s.nodeCLIVersion(node); ver != "" {
-						cliKind := stateNeutral
-						cliLabel := trf(c, "nodes.cli_version", "version", ver)
-						if s.nodeCLIOutdated(node) {
-							cliKind = stateWarning
-							cliLabel = trf(c, "nodes.cli_outdated", "version", ver)
+				studioTooltipGroup(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight).Transition(sizeHeightTransition(c)), func() {
+					ui.Row(c).Grow(1).MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+						inlineBadge(c, s.nodeTransportBadge(c, node), stateNeutral, badgeOptions{Size: sizeSM})
+						inlineBadge(c, statusText, statusKind, badgeOptions{Size: sizeSM, Style: badgeDot, Live: checking, LivePattern: dots.PatternRadar}).
+							MinWidth(nodeStatusBadgeMinWidth(c))
+						if ver := s.nodeCLIVersion(node); ver != "" {
+							cliKind := stateNeutral
+							cliLabel := trf(c, "nodes.cli_version", "version", ver)
+							if s.nodeCLIOutdated(node) {
+								cliKind = stateWarning
+								cliLabel = trf(c, "nodes.cli_outdated", "version", ver)
+							}
+							inlineBadge(c, cliLabel, cliKind, badgeOptions{Size: sizeSM})
 						}
-						inlineBadge(c, cliLabel, cliKind, badgeOptions{Size: sizeSM})
-					}
-					ui.Box(c).Grow(1)
-					s.nodeUpgradeIconButton(c, node)
-					refreshIconButton(c, tr(c, "nodes.config.refresh"), checking).
-						Disabled(checking).OnClick(func() { s.checkNode(nodeID) })
+					})
+					ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+						s.nodeUpgradeIconButton(c, node)
+						refreshIconButton(c, tr(c, "nodes.config.refresh"), checking).
+							Disabled(checking).OnClick(func() { s.checkNode(nodeID) })
+					})
 				})
 
 				currentName := s.nodeName(c, node)

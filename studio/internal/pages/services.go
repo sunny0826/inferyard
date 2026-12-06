@@ -16,9 +16,9 @@ func (s *viewState) servicesView(c *ui.Context) {
 	node := s.activeNode()
 	needsSetup := !isRemote && s.environmentMissing()
 
-	if isRemote && !node.Online {
+	collapseReveal(c, "services-remote-offline-"+node.Record.NodeID, isRemote && !node.Online, 0, func() {
 		s.libraryRemoteOfflineStrip(c, node)
-	}
+	})
 
 	if needsSetup {
 		ui.Text(c, s.servicesSummaryLine(c)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
@@ -141,7 +141,8 @@ func (s *viewState) renderRunningServiceCard(c *ui.Context, state core.EngineSta
 					ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 						ui.Text(c, modelName).Bold().FontSize(t.Type.CardTitle).MinWidth(0).SingleLine()
 						transitioning := state.State == "starting" || state.State == "stopping"
-						inlineBadge(c, stateLabelFor(contextLocale(c), state.State), engineStateKind(state.State), badgeOptions{Size: sizeSM, Style: badgeDot, Live: transitioning})
+						inlineBadge(c, stateLabelFor(contextLocale(c), state.State), engineStateKind(state.State), badgeOptions{Size: sizeSM, Style: badgeDot, Live: transitioning}).
+							MinWidth(serviceStateBadgeMinWidth(c))
 						if state.LANAccess {
 							inlineBadge(c, tr(c, "services.card.badge.lan"), stateWarning, badgeOptions{Size: sizeSM})
 						}
@@ -225,7 +226,7 @@ func (s *viewState) renderRunningServiceCard(c *ui.Context, state core.EngineSta
 			cardInsetWell(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Stretch).Padding(11, 16).Gap(t.Density.Section)).Radius(innerR).Children(func() {
 				ui.Column(c).Grow(1).MinWidth(160).Gap(4).Children(func() {
 					ui.Text(c, tr(c, "services.card.metric.speed")).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).SingleLine()
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+					ui.Row(c).FillWidth().MinHeight(t.Control.SM).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 						if bestSpeed != nil {
 							speedText := trf(c, "services.card.metric.speed_value", "tps", fmt.Sprintf("%.1f", bestSpeed.TokensPerSecond))
 							ui.Text(c, speedText).FontWeight(600).FontSize(t.Type.Section).FontFeatures("tnum").
@@ -249,22 +250,24 @@ func (s *viewState) renderRunningServiceCard(c *ui.Context, state core.EngineSta
 				ui.Column(c).Grow(1).MinWidth(160).Gap(4).Children(func() {
 					ui.Text(c, tr(c, "services.card.metric.memory")).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).SingleLine()
 					ui.Text(c, memVal).FontWeight(600).FontSize(t.Type.Section).FontFeatures("tnum").TextColor(t.Color.FgPrimary).SingleLine()
-					if memKnown && memSummary.Known && memSummary.AvailableGB > 0 {
-						ratio := max(0, min(1, memGB/memSummary.AvailableGB))
-						barColor := t.Color.Accent
+					showBar := memKnown && memSummary.Known && memSummary.AvailableGB > 0
+					var ratio float64
+					barColor := t.Color.Accent
+					if showBar {
+						ratio = max(0, min(1, memGB/memSummary.AvailableGB))
 						if ratio >= 0.85 {
 							barColor = t.Color.Warning.Solid
 						}
-						ui.Box(c).FillWidth().MaxWidth(180).Height(4).Draw(func(p *ui.Painter, r ui.Rect) {
-							if r.W <= 0 || r.H <= 0 {
-								return
-							}
-							rad := r.H / 2
-							p.Fill(r, t.Color.BorderSubtle, rad)
-							fillW := min(r.W, max(r.H, r.W*float32(ratio)))
-							p.Fill(ui.Rect{X: r.X, Y: r.Y, W: fillW, H: r.H}, barColor, rad)
-						})
 					}
+					ui.Box(c).FillWidth().MaxWidth(180).Height(4).Draw(func(p *ui.Painter, r ui.Rect) {
+						if !showBar || r.W <= 0 || r.H <= 0 {
+							return
+						}
+						rad := r.H / 2
+						p.Fill(r, t.Color.BorderSubtle, rad)
+						fillW := min(r.W, max(r.H, r.W*float32(ratio)))
+						p.Fill(ui.Rect{X: r.X, Y: r.Y, W: fillW, H: r.H}, barColor, rad)
+					})
 				})
 				if !compactLayout(c) {
 					cardVerticalDivider(c)

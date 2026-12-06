@@ -28,11 +28,13 @@ func (s *viewState) overviewView(c *ui.Context) {
 		}
 
 		active := s.activeManagedServices()
-		if len(active) > 0 {
-			s.overviewLiveServicesBanner(c, active)
-		} else {
-			s.overviewHardwareStrip(c, isRemote, node)
-		}
+		ui.Column(c.Key("overview-top-strip-"+nodeID)).FillWidth().MinHeight(64).Transition(sizeHeightTransition(c)).Children(func() {
+			if len(active) > 0 {
+				s.overviewLiveServicesBanner(c, active)
+			} else {
+				s.overviewHardwareStrip(c, isRemote, node)
+			}
+		})
 
 		s.renderExitedServiceCard(c)
 		s.renderActiveDownloadsCard(c)
@@ -107,14 +109,17 @@ func (s *viewState) overviewLiveServicesBanner(c *ui.Context, active []core.Engi
 				ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 					ui.Text(c, modelName).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).SingleLine().TruncateMiddle()
 					transitioning := primary.State == "starting" || primary.State == "stopping"
-					inlineBadge(c, stateLabelFor(contextLocale(c), primary.State), engineStateKind(primary.State), badgeOptions{Size: sizeSM, Style: badgeDot, Live: transitioning})
+					inlineBadge(c, stateLabelFor(contextLocale(c), primary.State), engineStateKind(primary.State), badgeOptions{Size: sizeSM, Style: badgeDot, Live: transitioning}).
+						MinWidth(serviceStateBadgeMinWidth(c))
 					if len(active) > 1 {
 						inlineBadge(c, trf(c, "overview.live.more_count", "count", len(active)-1), stateNeutral, badgeOptions{Size: sizeSM, Style: badgeSoft})
 					}
 				})
-				if len(metaParts) > 0 {
-					ui.Text(c, strings.Join(metaParts, " · ")).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
-				}
+				ui.Box(c).FillWidth().MinHeight(captionLineHeight(c)).Children(func() {
+					if len(metaParts) > 0 {
+						ui.Text(c, strings.Join(metaParts, " · ")).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
+					}
+				})
 			})
 		})
 		studioTooltipGroup(c, ui.Row(c).Shrink(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight), func() {
@@ -123,8 +128,8 @@ func (s *viewState) overviewLiveServicesBanner(c *ui.Context, active []core.Engi
 					s.openEngineWebUI(c, uiURL)
 				}
 			}
-			if hasUsageURL {
-				if tactileLabeledButton(c, labeledActionSecondary, remixicon.Code, tr(c, "services.card.action.usage")).Clicked() {
+			if !s.remoteView() || hasUsageURL {
+				if tactileLabeledButton(c, labeledActionSecondary, remixicon.Code, tr(c, "services.card.action.usage")).Disabled(!hasUsageURL).Clicked() && hasUsageURL {
 					s.openServiceUsageDrawer(usageURL, modelName, engineTitle)
 				}
 			}
@@ -199,8 +204,8 @@ func (s *viewState) overviewHardwareStrip(c *ui.Context, isRemote bool, node cor
 			renderBrandHardwareIcon(c, hwHint, 18, remixicon.Cpu, t.Color.Accent)
 		})
 		ui.Column(c).Grow(1).MinWidth(200).Gap(3).Children(func() {
-			ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-				ui.Text(c, title).Bold().FontSize(t.Type.Body).FontFeatures("tnum").TextColor(t.Color.FgPrimary).SingleLine()
+			ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+				ui.Text(c, title).Bold().FontSize(t.Type.Body).FontFeatures("tnum").TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
 				inlineBadge(c, statusText, statusKind, badgeOptions{Size: sizeSM, Style: badgeSoft, Live: !isRemote && s.device.Refreshing})
 			})
 			ui.Text(c, strings.Join(subParts, " · ")).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()

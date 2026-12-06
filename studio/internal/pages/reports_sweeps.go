@@ -246,6 +246,8 @@ func (s *viewState) renderReportSweepCard(c *ui.Context, rec core.SweepRecord, m
 						AlignSelf(ui.Center).
 						Disabled(s.busy || s.activeSweepID() != "").
 						OnClick(func() { s.continueSweep(rec.ID, false) })
+				} else {
+					ui.Box(c).Size(t.Control.MD, t.Control.MD).Shrink(0)
 				}
 				outlineIconButton(c, remixicon.Eye, tr(c, "sweep.history.open_batch")).
 					AlignSelf(ui.Center).

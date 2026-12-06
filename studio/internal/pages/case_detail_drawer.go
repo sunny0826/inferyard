@@ -160,7 +160,8 @@ func (s *viewState) caseModalHeader(c *ui.Context, headerTitle string, item case
 		Padding(t.Density.Section, t.Density.Page, t.Density.Section-2, t.Density.Page).
 		Background(t.Color.Elevated).Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(t.Density.Tight + 2).Children(func() {
-			ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+			rowMinH := badgeRowMinHeight(c)
+			ui.Row(c).FillWidth().MinHeight(rowMinH).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 				ui.Text(c, headerTitle).Bold().FontSize(c.Theme().Rem(1.25)).FontFeatures("tnum").
 					TextColor(t.Color.FgPrimary).SingleLine().Selectable()
 				if item.StateLabel != "" {
@@ -172,7 +173,7 @@ func (s *viewState) caseModalHeader(c *ui.Context, headerTitle string, item case
 					inlineBadge(c, item.QualityText, stateNeutral, badgeOptions{Size: sizeSM, Style: badgeSoft})
 				}
 			})
-			ui.Row(c).FillWidth().MinHeight(captionLineHeight(c)).Wrap().AlignItems(ui.Center).Gap(t.Density.Stack).Children(func() {
+			ui.Row(c).FillWidth().MinHeight(rowMinH).Wrap().AlignItems(ui.Center).Gap(t.Density.Stack).Children(func() {
 				if hasCat {
 					ui.Row(c).AlignItems(ui.Center).Gap(5).Children(func() {
 						components.Icon(c, remixicon.Layers).Size(12, 12).TextColor(t.Color.FgTertiary).Role(ui.RoleNone)

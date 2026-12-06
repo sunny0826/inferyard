@@ -395,45 +395,50 @@ func (s *viewState) changeInstallation(action, path string) {
 }
 
 func (s *viewState) awaitingLocalServiceView(c *ui.Context) {
+	var awaiting []core.RunTask
 	for _, task := range s.tasks {
-		if !task.AwaitingService || terminal(task.State) {
-			continue
+		if task.AwaitingService && !terminal(task.State) {
+			awaiting = append(awaiting, task)
 		}
-		if s.localBindingTask != task.TaskId {
-			s.localBindingTask, s.localPID, s.handoffFailure = task.TaskId, "", nil
-		}
-		card(c, tr(c, "engine.local.handoff.title"), func() {
-			t := tokens(c)
-			ui.Text(c, trf(c, "engine.local.handoff.prompt", "bundle", emptyText(task.Bundle)))
-			collapseReveal(c, "handoff-failure-"+task.TaskId, s.handoffFailure != nil, t.Density.Tight, func() {
-				failureView(c, tr(c, "engine.local.handoff.failed_title"), s.handoffFailure, tr(c, "engine.local.handoff.retry_hint"))
-			})
-			s.localServicePicker(c, tr(c, "engine.local.handoff.new_pid"), tr(c, "engine.local.handoff.endpoint"))
-			pid, err := strconv.ParseInt(s.localPID, 10, 64)
-			if err != nil {
-				pid = 0
+	}
+	collapseReveal(c, "awaiting-local-service", len(awaiting) > 0, tokens(c).Density.CardGap, func() {
+		for _, task := range awaiting {
+			if s.localBindingTask != task.TaskId {
+				s.localBindingTask, s.localPID, s.handoffFailure = task.TaskId, "", nil
 			}
-			reused := pid > 0 && s.localPIDUsed(pid)
-			reason := s.handoffDisabledReason(c, pid, reused)
-			ui.Column(c.Key("handoff-status-" + task.TaskId)).FillWidth().MinHeight(38).
-				Justify(ui.Center).Transition(sizeHeightTransition(c)).Children(func() {
-				if reused {
-					noticeBanner(c, noticeBannerOptions{Kind: stateWarning, Size: bannerCompact, Message: reason})
-				} else if reason != "" {
-					ui.Text(c, reason).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+			card(c, tr(c, "engine.local.handoff.title"), func() {
+				t := tokens(c)
+				ui.Text(c, trf(c, "engine.local.handoff.prompt", "bundle", emptyText(task.Bundle)))
+				collapseReveal(c, "handoff-failure-"+task.TaskId, s.handoffFailure != nil, t.Density.Tight, func() {
+					failureView(c, tr(c, "engine.local.handoff.failed_title"), s.handoffFailure, tr(c, "engine.local.handoff.retry_hint"))
+				})
+				s.localServicePicker(c, tr(c, "engine.local.handoff.new_pid"), tr(c, "engine.local.handoff.endpoint"))
+				pid, err := strconv.ParseInt(s.localPID, 10, 64)
+				if err != nil {
+					pid = 0
 				}
-			})
-			ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
-			ui.Row(c).FillWidth().Justify(ui.End).AlignItems(ui.Center).Children(func() {
-				withDisabledTooltip(c, reason, func() ui.Element {
-					return primaryButton(c, tr(c, "engine.local.handoff.connect_continue")).Disabled(reason != "").OnClick(func() {
-						s.connectHandoffService(task.TaskId, pid)
+				reused := pid > 0 && s.localPIDUsed(pid)
+				reason := s.handoffDisabledReason(c, pid, reused)
+				ui.Column(c.Key("handoff-status-" + task.TaskId)).FillWidth().MinHeight(38).
+					Justify(ui.Center).Transition(sizeHeightTransition(c)).Children(func() {
+					if reused {
+						noticeBanner(c, noticeBannerOptions{Kind: stateWarning, Size: bannerCompact, Message: reason})
+					} else if reason != "" {
+						ui.Text(c, reason).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+					}
+				})
+				ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
+				ui.Row(c).FillWidth().Justify(ui.End).AlignItems(ui.Center).Children(func() {
+					withDisabledTooltip(c, reason, func() ui.Element {
+						return primaryButton(c, tr(c, "engine.local.handoff.connect_continue")).Disabled(reason != "").OnClick(func() {
+							s.connectHandoffService(task.TaskId, pid)
+						})
 					})
 				})
 			})
-		})
-		ui.Text(c, trf(c, "engine.local.handoff.waiting", "taskId", task.TaskId)).TextColor(c.Theme().TextMuted)
-	}
+			ui.Text(c, trf(c, "engine.local.handoff.waiting", "taskId", task.TaskId)).TextColor(c.Theme().TextMuted)
+		}
+	})
 }
 
 func (s *viewState) connectHandoffService(taskID string, pid int64) {
