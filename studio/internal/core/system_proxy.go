@@ -260,20 +260,12 @@ func detectSystemDownloadProxyConfig() osDownloadProxyConfig {
 	return osDownloadProxyConfig{}
 }
 
-func detectSystemDownloadProxy() string {
-	return detectSystemDownloadProxyConfig().Origin
-}
-
 func effectiveSubprocessProxyConfig(explicit string) osDownloadProxyConfig {
 	trimmed := strings.TrimSpace(explicit)
 	if trimmed != "" && ValidateDownloadProxy(trimmed) {
 		return osDownloadProxyConfig{Origin: trimmed}
 	}
 	return detectSystemDownloadProxyConfig()
-}
-
-func effectiveSubprocessProxy(explicit string) string {
-	return effectiveSubprocessProxyConfig(explicit).Origin
 }
 
 func sanitizeSubprocessNoProxy(rules []string) []string {
@@ -311,10 +303,10 @@ func matchesNoProxy(target *url.URL, getenv func(string) string) bool {
 	if raw == "" {
 		return false
 	}
-	return matchesNoProxyList(target, strings.Split(raw, ","))
+	return matchesNoProxyList(target, strings.Split(raw, ","), false)
 }
 
-func matchesNoProxyList(target *url.URL, rules []string) bool {
+func matchesNoProxyList(target *url.URL, rules []string, exactBareHost bool) bool {
 	if target == nil {
 		return true
 	}
@@ -374,8 +366,10 @@ func matchesNoProxyList(target *url.URL, rules []string) bool {
 			}
 			continue
 		}
-		if ruleHost != "" && (host == ruleHost || strings.HasSuffix(host, "."+ruleHost)) {
-			return true
+		if ruleHost != "" {
+			if host == ruleHost || (!exactBareHost && strings.HasSuffix(host, "."+ruleHost)) {
+				return true
+			}
 		}
 	}
 	return false
@@ -386,7 +380,7 @@ func systemFallbackProxyFunc(req *http.Request) (*url.URL, error) {
 		return nil, nil
 	}
 	cfg := detectSystemDownloadProxyConfig()
-	if cfg.Origin == "" || matchesNoProxyList(req.URL, cfg.Bypass) {
+	if cfg.Origin == "" || matchesNoProxyList(req.URL, cfg.Bypass, true) {
 		return nil, nil
 	}
 	return url.Parse(cfg.Origin)

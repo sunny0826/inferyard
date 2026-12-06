@@ -173,7 +173,6 @@ func TestSystemFallbackProxyFuncNoProxyAndSubprocessCleanup(t *testing.T) {
 		"http://localhost:8080/health",
 		"https://example.test/archive.zip",
 		"https://direct.example.org/releases/latest",
-		"https://sub.direct.example.org/file.dmg",
 		"http://mybox.local/api",
 		"http://intranet:8080/status",
 		"http://192.168.1.50:8000/v1",
@@ -185,6 +184,42 @@ func TestSystemFallbackProxyFuncNoProxyAndSubprocessCleanup(t *testing.T) {
 			t.Fatalf("systemFallbackProxyFunc(%q) = (%v, %v), want nil", bypassURL, p, err)
 		}
 	}
+
+	// OS ExceptionsList bare hosts are exact matches (subdomains require *.domain), matching Apple CFNetwork.
+	subDirectReq, _ := http.NewRequest(http.MethodGet, "https://sub.direct.example.org/file.dmg", nil)
+	if p, err := systemFallbackProxyFunc(subDirectReq); err != nil || p == nil || p.String() != liveOrigin {
+		_ = ln.Close()
+		t.Fatalf("systemFallbackProxyFunc(sub.direct.example.org) = (%v, %v), want %s", p, err, liveOrigin)
+	}
+
+	// Verify github.com (exact) vs *.github.com (subdomain) routing against api.github.com without env NO_PROXY.
+	t.Setenv("NO_PROXY", "")
+	osDownloadProxyReader = func() osDownloadProxyConfig {
+		return osDownloadProxyConfig{Origin: liveOrigin, Bypass: []string{"github.com"}}
+	}
+	apiGHReq, _ := http.NewRequest(http.MethodGet, "https://api.github.com/repos/sunny0826/inferyard/releases/latest", nil)
+	if p, err := systemFallbackProxyFunc(ghReq); err != nil || p != nil {
+		_ = ln.Close()
+		t.Fatalf("systemFallbackProxyFunc(github.com with exact bypass) = (%v, %v), want nil", p, err)
+	}
+	if p, err := systemFallbackProxyFunc(apiGHReq); err != nil || p == nil || p.String() != liveOrigin {
+		_ = ln.Close()
+		t.Fatalf("systemFallbackProxyFunc(api.github.com with exact github.com bypass) = (%v, %v), want %s", p, err, liveOrigin)
+	}
+	osDownloadProxyReader = func() osDownloadProxyConfig {
+		return osDownloadProxyConfig{Origin: liveOrigin, Bypass: []string{"*.github.com"}}
+	}
+	if p, err := systemFallbackProxyFunc(apiGHReq); err != nil || p != nil {
+		_ = ln.Close()
+		t.Fatalf("systemFallbackProxyFunc(api.github.com with *.github.com bypass) = (%v, %v), want nil", p, err)
+	}
+	osDownloadProxyReader = func() osDownloadProxyConfig {
+		return osDownloadProxyConfig{
+			Origin: liveOrigin,
+			Bypass: []string{"*.local", "direct.example.org", "<local>", "192.168.*"},
+		}
+	}
+	t.Setenv("NO_PROXY", ".github.com,modelscope.cn:443,10.0.0.0/8")
 
 	subEnv := applyInstallProxyConfigEnv([]string{"PATH=/usr/bin", "NO_PROXY=existing.internal"}, effectiveSubprocessProxyConfig(""))
 	gotNoProxy := ""
