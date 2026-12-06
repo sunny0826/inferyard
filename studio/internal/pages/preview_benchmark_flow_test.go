@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 )
 
@@ -31,10 +32,15 @@ func TestPreviewBenchmarkRunningFailedSpeedAndResources(t *testing.T) {
 	click(t, tt, l10n.TR("common.confirm.cancel_run.label"))
 	tt.Frame()
 	settleMotion(tt)
-	p.advance(12 * time.Second)
+	pausedTask := s.running()
+	if pausedTask == nil || s.runProgress == nil {
+		t.Fatalf("expected active run when cancel confirmation opened: task=%+v progress=%+v", pausedTask, s.runProgress)
+	}
+	pausedTaskID, pausedDone := pausedTask.TaskId, s.runProgress.Done
+	p.advance(20 * time.Second)
 	tt.Frame()
-	if s.running() == nil {
-		t.Fatal("preview benchmark completed while cancel confirmation dialog was open")
+	if active := s.running(); active == nil || active.TaskId != pausedTaskID || s.runProgress == nil || s.runProgress.Done != pausedDone {
+		t.Fatalf("preview benchmark advanced or completed while cancel confirmation dialog was open: active=%+v wantTask=%q progress=%+v wantDone=%d", active, pausedTaskID, s.runProgress, pausedDone)
 	}
 	click(t, tt, l10n.TR("common.confirm.cancel_run.confirm"))
 	p.advance(time.Second)
@@ -82,5 +88,54 @@ func TestPreviewBenchmarkRunningFailedSpeedAndResources(t *testing.T) {
 		t.Fatal("expected back_history to return to speed history table")
 	}
 
+	assertPreviewHomeClean(t, home)
+}
+
+func TestPreviewBenchmarkTwoBundleInspectionWindow(t *testing.T) {
+	home, p, tt := newPreviewEnv(t, 1240, 2200)
+
+	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.task_ready")))
+	tt.Frame()
+	s := p.state
+	click(t, tt, l10n.TR("dashboard.candidate.start"))
+	p.advance(1200 * time.Millisecond)
+	tt.Frame()
+	queueWaitingLabel := l10n.TRf("sidebar.status.queue_running_waiting", "running", 1, "waiting", 1)
+	if active := s.running(); active == nil || emptyText(active.Bundle) != inferyard.DefaultBundleCore {
+		t.Fatalf("expected %s running after startup, got %+v", inferyard.DefaultBundleCore, active)
+	}
+	if q := s.queueActivity(); q != (queueActivity{running: 1, waiting: 1}) {
+		t.Fatalf("expected 1 running + 1 waiting after startup, got %+v", q)
+	}
+	requireFind(t, tt, queueWaitingLabel)
+
+	// Stay on zh-core across 10s virtual (5s wall clock at 2x) so native UI engine/queue
+	// popover inspection never races bundle promotion.
+	p.advance(10 * time.Second)
+	tt.Frame()
+	if active := s.running(); active == nil || emptyText(active.Bundle) != inferyard.DefaultBundleCore {
+		t.Fatalf("expected %s still running after 10s virtual inspection window, got %+v", inferyard.DefaultBundleCore, active)
+	}
+	if q := s.queueActivity(); q != (queueActivity{running: 1, waiting: 1}) {
+		t.Fatalf("expected queued pelican preserved during inspection window, got %+v", q)
+	}
+	requireFind(t, tt, queueWaitingLabel)
+
+	// After zh-core finishes at 15s virtual, zh-svg-pelican remains active across a 2s virtual
+	// (1s wall clock at 2x) observation window before completing and producing the report.
+	p.advance(7 * time.Second)
+	tt.Frame()
+	if active := s.running(); active == nil || emptyText(active.Bundle) != inferyard.DefaultBundlePelican {
+		t.Fatalf("expected %s running after %s completes, got %+v", inferyard.DefaultBundlePelican, inferyard.DefaultBundleCore, active)
+	}
+	if q := s.queueActivity(); q != (queueActivity{running: 1, waiting: 0}) {
+		t.Fatalf("expected pelican sole active task, got %+v", q)
+	}
+
+	p.advance(3 * time.Second)
+	tt.Frame()
+	if s.running() != nil || s.busy || s.task.report == "" {
+		t.Fatalf("expected benchmark completed with report, got running=%+v busy=%v report=%q", s.running(), s.busy, s.task.report)
+	}
 	assertPreviewHomeClean(t, home)
 }
