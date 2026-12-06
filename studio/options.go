@@ -7,15 +7,20 @@ import (
 )
 
 type startupOptions struct {
-	debugUI    bool
-	devProfile string
-	devAssets  string
-	devCLI     string
-	devLabel   string
-	devStatus  string
+	debugUI         bool
+	mcpMode         bool
+	mcpEndpointFile string
+	devProfile      string
+	devAssets       string
+	devCLI          string
+	devLabel        string
+	devStatus       string
 }
 
 func parseOptions(args []string, output io.Writer) (startupOptions, error) {
+	if len(args) > 0 && args[0] == "mcp" {
+		return parseMCPOptions(args[1:], output)
+	}
 	var options startupOptions
 	flags := flag.NewFlagSet("inferyard-studio", flag.ContinueOnError)
 	flags.SetOutput(output)
@@ -46,6 +51,20 @@ func parseOptions(args []string, output io.Writer) (startupOptions, error) {
 	}
 	if emptyDevStatus {
 		return options, fmt.Errorf("--dev-status path must not be empty")
+	}
+	return options, nil
+}
+
+func parseMCPOptions(args []string, output io.Writer) (startupOptions, error) {
+	options := startupOptions{mcpMode: true}
+	flags := flag.NewFlagSet("inferyard-studio mcp", flag.ContinueOnError)
+	flags.SetOutput(output)
+	flags.StringVar(&options.mcpEndpointFile, "endpoint-file", "", "Path to running Studio mcp-endpoint.json (overrides default discovery)")
+	if err := flags.Parse(args); err != nil {
+		return options, err
+	}
+	if flags.NArg() != 0 {
+		return options, fmt.Errorf("unexpected argument: %s", flags.Arg(0))
 	}
 	return options, nil
 }

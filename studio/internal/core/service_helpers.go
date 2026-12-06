@@ -2,6 +2,8 @@ package core
 
 import (
 	"encoding/json"
+	"path/filepath"
+
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 )
@@ -160,5 +162,7 @@ func (s *Service) RefreshDevice() *ApiError {
 	}()
 	return nil
 }
+
+func (s *Service) ConfigDir() string { return filepath.Dir(s.settingsPath) }
 
 func terminal(state string) bool { return state == "done" || state == "failed" || state == "cancelled" }

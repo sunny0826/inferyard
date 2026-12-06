@@ -31,7 +31,7 @@ func refreshMaskFor(events []core.Event, reset bool) refreshMask {
 			return refreshAll
 		case "update.state", "cli.upgrade", "services.memory", "engine.updates", "run.progress", "run.resources", "download.progress", "engine.check":
 			continue
-		case "services.state", "engine.state", "service.exited", "service.exit_notice_cleared":
+		case "settings.updated", "services.state", "engine.state", "service.exited", "service.exit_notice_cleared":
 			mask |= refreshCore
 		case "device.updated", "assets.updated":
 			mask |= refreshCore | refreshRegistry | refreshEngineVfy

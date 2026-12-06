@@ -30,6 +30,28 @@ xattr -dr com.apple.quarantine /Applications/InferYard\ Studio.app
 | **Reports** *(Benchmark)* | Unified **Benchmark Reports**, **Long-Context Speed**, and **Best Config** tabs: local and auto-synced remote v3 `studio.json` reports, multi-run **Batch Overview**, **Cross-Machine Report Comparison**, 2× Retina PNG **Export Benchmark Image**, sandboxed animated SVG showcase, searchable **Per-Case Results**, and **Run with Config** bridge back to **Services** |
 | **Settings** *(sidebar footer)* | **General** tab (**Appearance** `Light` / `Dark` / `Follow System`, 5 accent themes, 5 font size presets, **Language** `Follow System` / `English` / `简体中文`, **System Tray** & **Keep local services running when closing Studio**, unified **Workspace Directory** and artifact cleanup, **Default Download Source**, scoped HTTP(S) proxy, and **Software Update**) and **About** tab (app/CLI versions, build info, diagnostics copy) |
 
+## Local MCP server
+
+When InferYard Studio runs normally (not in `--debug-ui` preview mode), it hosts a local Model Context Protocol (MCP) server bound strictly to `127.0.0.1` on an ephemeral port and writes a `0600` discovery file `mcp-endpoint.json` beside `settings.json` (containing the loopback URL and a random per-launch Bearer token). Requests require the matching `Authorization: Bearer <token>` header, reject non-loopback `Host` headers, and reject any browser `Origin` header.
+
+Two connection modes share the same running `core.Service` instance so changes stay live in the Studio UI, paired remote nodes remain connected, and long-running tasks outlive MCP client sessions:
+
+- **Stdio bridge (recommended for desktop agents):** Run the same Studio binary with the `mcp` subcommand:
+
+  ```sh
+  # macOS (installed .app)
+  /Applications/InferYard\ Studio.app/Contents/MacOS/inferyard-studio mcp
+
+  # Local build or custom discovery file
+  ./build/inferyard-studio mcp --endpoint-file /path/to/mcp-endpoint.json
+  ```
+
+  The bridge reads `mcp-endpoint.json` (or `INFERYARD_STUDIO_MCP_ENDPOINT`), reconnects automatically if Studio restarts, and keeps `initialize`/`ping`/`tools/list` responsive with an explicit `studio_not_running` error on tool calls when Studio is closed.
+
+- **Local Streamable HTTP:** Read `url` and `token` from `mcp-endpoint.json` and send JSON-RPC 2.0 `POST` requests to `/mcp` with `Authorization: Bearer <token>`.
+
+Exposed tool groups cover Studio status/settings/events, local and remote assets/engines/downloads, model services/logs/presets, standard/long-context/Best Config sweeps, reports and comparisons, and remote node pairing/SSH/tunnels. Destructive tools (`asset_delete`, `workspace_cleanup`, `node_remove`, `services_stop_all`) require explicit `confirm: true`, and credentials are referenced only by environment variable name (`token_env` / `password_env`).
+
 ## Internationalization (i18n)
 
 Studio ships with full **English** (`en`) and **Simplified Chinese** (`zh-Hans`) catalogs powered by `mygo/i18n` and embedded JSON resources in `studio/internal/l10n`:
