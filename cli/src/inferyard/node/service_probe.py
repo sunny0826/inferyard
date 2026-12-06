@@ -81,6 +81,27 @@ def _postorder(process: psutil.Process) -> list[psutil.Process]:
     return result
 
 
+def _await_exit(procs: list, timeout: float) -> list:
+    """等待退出并返回超时仍存活者；本进程直接子进程只轮询，绝不 wait() 抢走 asyncio 的 reap。"""
+    own, pending, others = os.name != "nt", [], []
+    for proc in procs:
+        try:
+            (pending if own and proc.ppid() == os.getpid() else others).append(proc)
+        except psutil.Error: pass
+    if others:
+        pending += psutil.wait_procs(others, timeout=timeout)[1]
+    deadline = time.monotonic() + timeout
+    while pending and time.monotonic() < deadline:
+        time.sleep(0.02)
+        for proc in pending[:]:
+            try:
+                if not proc.is_running() or proc.status() == psutil.STATUS_ZOMBIE:
+                    pending.remove(proc)
+            except psutil.Error:
+                pending.remove(proc)
+    return pending
+
+
 def terminate_tree(pid: int, start_ticks: int, *, graceful_timeout: float = 5) -> str | None:
     """Terminate only the verified root, then ensure all descendants are also terminated."""
     try:
@@ -93,9 +114,7 @@ def terminate_tree(pid: int, start_ticks: int, *, graceful_timeout: float = 5) -
     forced_reason = None
     try:
         root.terminate()
-        root.wait(timeout=graceful_timeout)
-    except psutil.TimeoutExpired:
-        forced_reason = "graceful_stop_timeout"
+        forced_reason = "graceful_stop_timeout" if _await_exit([root], graceful_timeout) else None
     except psutil.NoSuchProcess:
         pass
     # Collect any surviving descendants even if root exited gracefully.
@@ -118,8 +137,7 @@ def terminate_tree(pid: int, start_ticks: int, *, graceful_timeout: float = 5) -
                 proc.kill() if forced_reason else proc.terminate()
             except (psutil.NoSuchProcess, OSError):
                 continue
-        _, alive = psutil.wait_procs(survivors, timeout=2 if forced_reason else 1)
-        for proc in alive:
+        for proc in _await_exit(survivors, 2 if forced_reason else 1):
             try:
                 proc.kill()
             except (psutil.NoSuchProcess, OSError):

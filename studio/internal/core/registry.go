@@ -261,6 +261,7 @@ func (s *Service) registry() registryData {
 	data.models = deduplicatePolystrataModels(data.models, psScope)
 	applyModelSourceReceipts(data.models)
 	data.engines = append(data.engines, installationEntries(installations)...)
+	data.engines = dropInstalledBareBinaries(data.engines, installations)
 	sort.SliceStable(data.engines, func(i, j int) bool {
 		a, b := data.engines[i], data.engines[j]
 		if !a.downloaded.Equal(b.downloaded) {

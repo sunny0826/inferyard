@@ -25,6 +25,7 @@ from inferyard.contracts.context_speed_profile import BUNDLE_ID, CASES
 from inferyard.contracts.node_protocol import CANCEL_MARKER_FILENAME, EVENT_JOB_UPDATED
 from inferyard.contracts.validation import validate_document
 from inferyard.node.diagnostics import ServiceStartupError, wait_temp_service_ready
+from inferyard.node.linux_fallback_conditions import apply_linux_fallback_conditions
 from inferyard.node.service_probe import (
     allocate_port,
     find_binary_runtime_receipt,
@@ -199,6 +200,7 @@ def _create_fallback_prism_candidate(
     )
     if system == "Linux":
         config["device"]["id"] = "LAB-LINUX-001"
+        apply_linux_fallback_conditions(config, env_snap)
     elif system == "Windows":
         config["device"]["id"] = "LAB-WINDOWS-001"
     apply_recipe(config, metadata, context_size)
