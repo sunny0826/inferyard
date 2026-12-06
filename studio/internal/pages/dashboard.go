@@ -447,7 +447,7 @@ func (s *viewState) renderStageBody(c *ui.Context, action string, embedBar bool)
 		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(tokens(c).Density.Row).Children(func() {
 			ui.Text(c, tr(c, "dashboard.device_check.running")).Grow(1).MinWidth(0)
 			outlineIconButton(c, remixicon.Cpu, tr(c, "dashboard.device_check.open_device")).OnClick(func() {
-				s.libraryHwExpanded = true
+				s.openOverviewHardwareDetails()
 				s.navigateTo("overview", "")
 			})
 		})

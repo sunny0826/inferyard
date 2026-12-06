@@ -34,7 +34,7 @@ func (s *viewState) resolvePageRedirect(page string) string {
 		}
 		return "models"
 	case "device":
-		s.libraryHwExpanded = true
+		s.openOverviewHardwareDetails()
 		return "overview"
 	default:
 		return canonicalPageID(raw)
@@ -137,6 +137,7 @@ func (s *viewState) resetActivePage(resolved string) {
 		s.nodes.remoteModelDetails = ""
 		s.nodes.remoteEngineDetails = ""
 		s.libraryHwExpanded = false
+		s.overviewHwExpanded = false
 		s.nodes.hwExpanded = false
 	case "settings":
 		s.settingsTab = settingsTabGeneral

@@ -317,6 +317,7 @@ func (s *viewState) resetTargetTransientSelections() {
 	s.serviceUsage.open = false
 	s.extCheckDialog = extConnCheckDialogState{}
 	s.standalone.drawerOpen = false
+	s.overviewHwExpanded = false
 	s.pendingDeletePreset = nil
 	s.pendingDestructive = destructiveRequest{}
 	s.resumeSource = nil
