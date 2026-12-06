@@ -248,9 +248,7 @@ func (s *viewState) announceChanges(c *ui.Context) {
 		}
 	}
 	add(s.failure)
-	if s.cliUpgradeErrorVisible() {
-		add(s.cliUpgrade.Error)
-	}
+	add(s.envErrorForAnnouncement())
 	switch cur {
 	case "services":
 		add(s.engineState.Error)

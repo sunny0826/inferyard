@@ -78,67 +78,7 @@ func (s *viewState) feedback(c *ui.Context) {
 			},
 		})
 	})
-	s.cliUpgradeBanner(c)
-}
-
-func (s *viewState) applyCLIUpgradeState(next core.CLIUpgradeState) {
-	if next.State == "" {
-		return
-	}
-	if s.cliUpgrade.State == "" || next.Seq >= s.cliUpgrade.Seq {
-		s.cliUpgrade = next
-		if next.State != core.CLIUpgradeFailed {
-			s.cliUpgradeDismissedSeq = 0
-		}
-	}
-}
-
-func (s *viewState) cliAutoUpgradeActive() bool {
-	return s.cliUpgrade.State == core.CLIUpgradeChecking || s.cliUpgrade.State == core.CLIUpgradeUpgrading
-}
-
-func (s *viewState) suppressOutdatedCLIError(e *core.ApiError) bool {
-	return e != nil && e.Code == "cli_outdated" && (s.cliAutoUpgradeActive() || s.cliUpgradeErrorVisible())
-}
-
-func (s *viewState) cliUpgradeErrorVisible() bool {
-	if s.cliUpgrade.State != core.CLIUpgradeFailed || s.cliUpgrade.Error == nil {
-		return false
-	}
-	return !(s.cliUpgrade.Seq != 0 && s.cliUpgradeDismissedSeq == s.cliUpgrade.Seq) &&
-		!(s.cliUpgrade.Seq == 0 && s.cliUpgradeDismissedSeq != 0)
-}
-
-func (s *viewState) cliUpgradeErrorMessage(c *ui.Context, e *core.ApiError) string {
-	if e == nil {
-		return ""
-	}
-	if e.Code == "cli_upgrade_failed" {
-		return tr(c, "core.install.err.auto_upgrade_failed")
-	}
-	return trf(c, "onboarding.cli.auto_upgrade_failed", "error", resolveErrorHeadlineText(e))
-}
-
-func (s *viewState) cliUpgradeBanner(c *ui.Context) {
-	t := tokens(c)
-	showErr := s.cliUpgradeErrorVisible()
-	collapseReveal(c, "cli-upgrade-error-banner", showErr, t.Density.Tight, func() {
-		headline := s.cliUpgradeErrorMessage(c, s.cliUpgrade.Error)
-		errorRecoveryBannerWithHeadline(c, "", headline, s.cliUpgrade.Error, func() {
-			upgrading := s.actionBusy("upgrade-cli") || s.cliAutoUpgradeActive()
-			primaryActionButton(c, tr(c, "common.retry"), upgrading).Disabled(s.busy || upgrading).OnClick(s.upgradeCLI)
-			if s.selected != "settings" {
-				button(c, tr(c, "common.action.go_settings")).Disabled(s.busy).OnClick(s.openGeneralSettings)
-			}
-			ghostButton(c, tr(c, "dashboard.feedback.close")).OnClick(func() {
-				s.cliUpgradeDismissedSeq = pick(s.cliUpgrade.Seq != 0, s.cliUpgrade.Seq, uint64(1))
-			})
-		})
-	})
-	bound := s.service != nil && s.service.BoundPaths() != nil
-	curPage := canonicalPageID(s.selected)
-	showOutdated := !showErr && bound && s.loaded && s.ready.CLI.Status == "outdated" && !((curPage == "benchmarks" && s.detailID == "") || curPage == "services")
-	compactNoticeReveal(c, "cli-outdated-banner", showOutdated, t.Density.Tight, stateWarning, cliOutdatedSummary(s.ready.CLI.Version))
+	s.environmentStrip(c)
 }
 
 func (s *viewState) engineFailureKey() string {
@@ -366,7 +306,7 @@ func refreshMaskFor(events []core.Event, reset bool) refreshMask {
 		switch event.Type {
 		case "sync.reset":
 			return refreshAll
-		case "update.state", "cli.upgrade", "services.memory", "engine.updates", "run.progress", "run.resources", "download.progress", "engine.check":
+		case "update.state", "env.state", "services.memory", "engine.updates", "run.progress", "run.resources", "download.progress", "engine.check":
 		case "settings.updated", "services.state", "engine.state", "service.exited", "service.exit_notice_cleared":
 			mask |= refreshCore
 		case "device.updated", "assets.updated":

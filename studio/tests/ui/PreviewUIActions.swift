@@ -88,8 +88,9 @@ extension PreviewUITests {
     }
 
     func expectFirstUseGuide() {
-        expectText("首次使用流程：1. 准备运行环境 → 2. 获取引擎与模型 → 3. 开始首次测评")
-        expectExists(app.buttons["前往设置"], timeout: 5)
+        expectText("运行环境尚未就绪")
+        expectExists(app.buttons["配置"], timeout: 5)
+        expectExists(app.buttons["准备环境"], timeout: 5)
     }
 
     func prepare() {

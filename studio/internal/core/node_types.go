@@ -14,7 +14,20 @@ const (
 	NodeTransportLocal = "local"
 	NodeTransportMTLS  = "mtls"
 	NodeTransportSSH   = "ssh_reverse"
+
+	CLIUpgradeIdle      = "idle"
+	CLIUpgradeChecking  = "checking"
+	CLIUpgradeUpgrading = "upgrading"
+	CLIUpgradeFailed    = "failed"
 )
+
+type CLIUpgradeState struct {
+	Seq           uint64    `json:"seq,omitempty"`
+	State         string    `json:"state"`
+	TargetVersion string    `json:"target_version,omitempty"`
+	Message       string    `json:"message,omitempty"`
+	Error         *ApiError `json:"error,omitempty"`
+}
 
 type NodeRecord struct {
 	NodeID                 string          `json:"node_id"`

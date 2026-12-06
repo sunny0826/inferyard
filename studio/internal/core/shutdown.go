@@ -53,6 +53,7 @@ func (s *Service) beginShutdown() {
 		}
 		s.cancel()
 		s.mu.Unlock()
+		s.CancelEnvironmentSetup()
 		s.closeNodesOnShutdown()
 		go func() {
 			s.speedPreparing.Wait()

@@ -14,16 +14,11 @@ import (
 func (s *viewState) overviewView(c *ui.Context) {
 	t := tokens(c)
 	isRemote, node, nodeID := s.remoteView(), s.activeNode(), s.activeNodeID()
-	needsSetup := !isRemote && s.environmentMissing()
 
 	ui.Column(c.Key("overview-page-host-" + nodeID)).FillWidth().Gap(t.Density.Section).Children(func() {
 		collapseReveal(c, "overview-remote-offline-"+nodeID, isRemote && !node.Online, 0, func() {
 			s.libraryRemoteOfflineStrip(c, node)
 		})
-		if needsSetup {
-			s.setupGuide(c)
-			return
-		}
 		active := s.activeManagedServices()
 		ui.Column(c.Key("overview-top-strip-" + nodeID)).FillWidth().MinHeight(64).Transition(sizeHeightTransition(c)).Children(func() {
 			if len(active) > 0 {
@@ -252,9 +247,6 @@ func (s *viewState) overviewPageHeader(c *ui.Context) pageHeaderSpec {
 	spec := pageHeaderSpec{title: tr(c, "nav.overview")}
 	if isRemote {
 		spec.badges = s.remoteNodeHeaderBadges(c, node)
-	}
-	if !isRemote && s.environmentMissing() {
-		return spec
 	}
 	spec.actions = func() {
 		if isRemote {

@@ -57,7 +57,7 @@ Results stay on your machine. Frozen rules score the quality tasks.
   xattr -dr com.apple.quarantine /Applications/InferYard\ Studio.app
   ```
 
-  Open **Overview**, choose **Prepare Environment**, pick a hardware-recommended engine + model combo to download and run locally, or switch to the **Benchmark** workspace to evaluate and compare models. See the [first-launch guide](studio/README.md#pages-and-first-launch).
+  Open Studio (**Overview**): the local runtime environment (`uv >= 0.13.6`, `inferyard`, workspace directories, and hardware check) prepares automatically in a non-blocking strip at the top (with inline workspace/source/proxy controls and cancel/retry), while you can browse recommendations, switch to paired remote machines, or jump straight to the **Benchmark** workspace once ready. See the [first-launch guide](studio/README.md#pages-and-first-launch).
 - **Terminal** — Follow the [CLI guide](cli/README.md) to install `inferyard`, start a service with the declared arguments, bind its PID and endpoint, run each task set, and generate a combined report.
 
 ## Available task sets

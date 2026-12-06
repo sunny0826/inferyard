@@ -102,9 +102,6 @@ func (s *viewState) servicesPageHeader(c *ui.Context) pageHeaderSpec {
 	if isRemote {
 		spec.badges = s.remoteNodeHeaderBadges(c, node)
 	}
-	if !isRemote && s.environmentMissing() {
-		return spec
-	}
 	spec.actions = func() {
 		canOpenLauncher, blockedTipKey := s.activeLauncherStatus()
 		blockedTip := ""
@@ -162,10 +159,7 @@ func (s *viewState) benchmarksPageHeader(c *ui.Context) pageHeaderSpec {
 	if !s.benchFlowOpen && s.openedSweepID() != "" {
 		return s.sweepResultPageHeader(c)
 	}
-	if s.environmentMissing() {
-		return pageHeaderSpec{title: tr(c, "nav.benchmarks")}
-	}
-	if s.benchFlowOpen {
+	if s.benchFlowOpen && !s.environmentMissing() {
 		return pageHeaderSpec{
 			title: s.localBenchFlowTitle(c),
 			actions: func() {
@@ -183,18 +177,7 @@ func (s *viewState) localBenchFlowTitle(c *ui.Context) string {
 }
 
 func (s *viewState) headerNewBenchmarkCTA(c *ui.Context, label string, onLocal, onRemote func()) {
-	var tip string
-	onClick := onLocal
-	if s.remoteView() {
-		onClick = onRemote
-		if !s.activeNode().Online {
-			tip = tr(c, "nodes.remote.offline")
-		} else if s.busy {
-			tip = tr(c, "models.action.blocked.busy")
-		}
-	} else {
-		tip = s.newTaskEntryHintFor(contextLocale(c))
-	}
+	tip, onClick := s.benchmarkCreateAction(contextLocale(c), onLocal, onRemote)
 	if tip == "" {
 		headerPrimaryCTAButton(c, remixicon.Plus, label, "").OnClick(onClick)
 		return

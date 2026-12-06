@@ -160,7 +160,7 @@ func (p *previewSession) applyUpdate(confirmStop bool) {
 		if s.ready.CLI.Status != "not_found" {
 			s.ready.CLI.Status, s.ready.CLI.Version = "ok", previewValue(ver)
 		}
-		s.cliUpgrade, s.updateDialogOpen = core.CLIUpgradeState{State: core.CLIUpgradeIdle}, false
+		s.envState, s.updateDialogOpen = core.EnvironmentState{Seq: s.envState.Seq + 1, Phase: core.EnvPhaseReady, TargetVersion: ver}, false
 		s.enqueueStatusToast(l10n.TRf("preview.update.toast.completed", "version", ver))
 	})
 }

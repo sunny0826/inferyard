@@ -212,11 +212,11 @@ func (s *viewState) ingestCoreEvent(event core.Event) {
 		}](event.Data); ok {
 			s.applyUpdateState(p.Update)
 		}
-	case "cli.upgrade":
+	case "env.state":
 		if p, ok := decodeEventData[struct {
-			CLIUpgrade core.CLIUpgradeState `json:"cli_upgrade"`
+			Environment core.EnvironmentState `json:"environment"`
 		}](event.Data); ok {
-			s.applyCLIUpgradeState(p.CLIUpgrade)
+			s.applyEnvironmentState(p.Environment)
 		}
 	case "engine.updates":
 		if p, ok := decodeEventData[struct {

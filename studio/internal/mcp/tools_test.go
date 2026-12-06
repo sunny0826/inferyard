@@ -53,8 +53,12 @@ func TestSystemSettingsAndEventsTools(t *testing.T) {
 	if isErr {
 		t.Fatalf("studio_status failed: %v", status)
 	}
-	if status["status"] == nil || status["readiness"] == nil {
+	if status["status"] == nil || status["readiness"] == nil || status["environment"] == nil {
 		t.Fatalf("unexpected studio_status payload: %v", status)
+	}
+	cancelled, isErr := callTool(t, h, "studio_provision", map[string]any{"action": "cancel"})
+	if isErr || cancelled["action"] != "cancel" || cancelled["environment"] == nil {
+		t.Fatalf("studio_provision cancel failed: %v (isErr=%v)", cancelled, isErr)
 	}
 
 	// Update settings via patch and read back.

@@ -188,7 +188,7 @@ type viewState struct {
 	announcedPage, promptPage                                                                               string
 	announcedErrors                                                                                         map[string]bool
 	refreshing                                                                                              bool
-	initDir, engine, process, bindEndpoint, candidate, cliInstallStatus, refreshFailure, refreshFailureCode string
+	initDir, engine, process, bindEndpoint, candidate, refreshFailure, refreshFailureCode string
 	openDialog                                                                                              func(mygo.OpenDialogOptions) ([]string, error)
 	cancelRun                                                                                               func(string) (core.RunTask, *core.ApiError)
 	stopEngineAPI                                                                                           func() (core.EngineState, *core.ApiError)

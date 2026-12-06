@@ -221,6 +221,23 @@ func (s *Service) localNodeRecord() NodeRecord {
 	}
 }
 
+func envStateToCLIUpgrade(env EnvironmentState) CLIUpgradeState {
+	st := CLIUpgradeState{Seq: env.Seq, State: CLIUpgradeIdle, TargetVersion: env.TargetVersion}
+	for _, step := range env.Steps {
+		if step.ID != StepCLI {
+			continue
+		}
+		switch step.Status {
+		case StepRunning:
+			st.State, st.Message = CLIUpgradeUpgrading, step.Detail
+		case StepFailed:
+			st.State, st.Error = CLIUpgradeFailed, clone(step.Error)
+		}
+		break
+	}
+	return st
+}
+
 func (s *Service) localNodeSnapshot() NodeSnapshot {
 	tasks := s.RunTasks()
 	jobs := make([]RemoteNodeJob, len(tasks))
@@ -231,7 +248,7 @@ func (s *Service) localNodeSnapshot() NodeSnapshot {
 	return NodeSnapshot{
 		Record: s.localNodeRecord(), Online: true, Refreshing: device.Refreshing || assets.AssetsRefreshing,
 		DeviceSnapshot: device, AssetsSnapshot: assets, Services: s.ManagedServices(),
-		ExitNotices: s.ExitedServiceNotices(), Jobs: jobs, Tunnels: []remote.TunnelInfo{}, CLIUpgrade: s.CLIUpgradeStatus(),
+		ExitNotices: s.ExitedServiceNotices(), Jobs: jobs, Tunnels: []remote.TunnelInfo{}, CLIUpgrade: envStateToCLIUpgrade(s.EnvironmentStatus()),
 	}
 }
 

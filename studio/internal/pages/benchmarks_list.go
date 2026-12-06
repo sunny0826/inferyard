@@ -36,13 +36,8 @@ func (s *viewState) benchmarksView(c *ui.Context) {
 		s.sweepResultView(c)
 		return
 	}
-	if s.environmentMissing() {
-		s.setupGuide(c)
-		s.renderReadOnlySweepsFallback(c)
-		return
-	}
 	defer s.historyOverlays(c)
-	if s.benchFlowOpen {
+	if s.benchFlowOpen && !s.environmentMissing() {
 		s.dashboardView(c)
 		return
 	}

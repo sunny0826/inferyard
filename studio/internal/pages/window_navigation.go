@@ -278,12 +278,30 @@ func (s *viewState) sidebarNavRow(c *ui.Context, id, label string, icon func() *
 	})
 }
 
+func (s *viewState) benchmarkCreateAction(locale string, onLocal, onRemote func()) (string, func()) {
+	if s.remoteView() {
+		if !s.activeNode().Online {
+			return l10n.T(locale, "nodes.remote.offline"), onRemote
+		}
+		if s.busy {
+			return l10n.T(locale, "models.action.blocked.busy"), onRemote
+		}
+		return "", onRemote
+	}
+	return s.newTaskEntryHintFor(locale), onLocal
+}
+
 func (s *viewState) newTaskPlusButton(c *ui.Context) {
-	hint, label := s.newTaskEntryHintFor(contextLocale(c)), tr(c, "shell.nav.new_task")
+	onRemote := func() {
+		s.openRemoteNewBenchmark()
+		s.navigateTo("benchmarks", "")
+	}
+	hint, onCreate := s.benchmarkCreateAction(contextLocale(c), s.newBenchmark, onRemote)
+	label := tr(c, "shell.nav.new_task")
 	if hint == "" {
 		if iconButton(c, remixicon.Plus, label, components.IconButtonCompact).Size(24, 24).Padding(0).AlignSelf(ui.Center).Clicked() &&
-			!s.guardLeaveSettings("benchmarks", func() { s.newBenchmark() }) {
-			s.newBenchmark()
+			!s.guardLeaveSettings("benchmarks", onCreate) {
+			onCreate()
 		}
 		return
 	}

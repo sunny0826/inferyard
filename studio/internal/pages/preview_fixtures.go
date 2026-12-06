@@ -74,6 +74,12 @@ func previewPreparation(s *viewState) {
 	s.progress, s.history, s.downloads, s.reports = nil, core.RunHistoryResponse{}, nil, nil
 	s.ready.CLI.Status, s.serveSupported, s.model, s.engine = "not_found", false, "", ""
 	s.ready.Workspace.Initialized, s.ready.Results.Exists, s.ready.Models.Exists = false, false, false
+	s.envState = core.EnvironmentState{
+		Seq:           1,
+		Phase:         core.EnvPhaseIdle,
+		TargetVersion: previewAppVersion,
+		Steps:         previewEnvSteps(core.StepPending, core.StepPending, core.StepPending, core.StepPending, emptyText(s.ready.Workspace.Path), "", "", nil, nil),
+	}
 }
 
 func previewCLIOutdatedScene(s *viewState) {
@@ -81,7 +87,12 @@ func previewCLIOutdatedScene(s *viewState) {
 	s.ready.CLI = core.InferyardProbe{Status: "outdated", Version: previewValue("0.0.12"), Source: "path"}
 	s.ready.Workspace.Exists, s.ready.Workspace.Initialized = true, true
 	s.ready.Results.Exists, s.ready.Models.Exists = true, true
-	s.cliUpgrade = core.CLIUpgradeState{State: core.CLIUpgradeIdle}
+	s.envState = core.EnvironmentState{
+		Seq:           1,
+		Phase:         core.EnvPhaseIdle,
+		TargetVersion: previewAppVersion,
+		Steps:         previewEnvSteps(core.StepDone, core.StepPending, core.StepDone, core.StepDone, emptyText(s.ready.Workspace.Path), "v0.0.12", "", nil, nil),
+	}
 }
 
 func previewBase(ctx context.Context) *viewState {

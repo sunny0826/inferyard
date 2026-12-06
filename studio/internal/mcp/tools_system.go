@@ -82,9 +82,9 @@ func systemTools() []Tool {
 		{
 			Meta: ToolMeta{
 				Name:        "studio_provision",
-				Description: "Provision Studio workspace/environment, install CLI, or upgrade CLI.",
+				Description: "Ensure the local Studio environment is ready (directories, CLI, workspace init, hardware scan) or cancel an active setup.",
 				InputSchema: objSchema(map[string]any{
-					"action": enumProp("Provisioning action to perform.", "provision", "install_cli", "upgrade_cli"),
+					"action": enumProp("Environment setup action to perform.", "ensure", "cancel"),
 				}, "action"),
 				Annotations: writeAnnotations("Provision Studio", false, true),
 			},
@@ -111,7 +111,7 @@ func handleStudioStatus(_ context.Context, svc *core.Service, _ json.RawMessage)
 	return map[string]any{
 		"status":          svc.Status(),
 		"readiness":       svc.Readiness(),
-		"cli_upgrade":     svc.CLIUpgradeStatus(),
+		"environment":     svc.EnvironmentStatus(),
 		"active_sweep_id": svc.ActiveSweepID(),
 		"bound_paths":     svc.BoundPaths(),
 	}, nil
@@ -259,26 +259,17 @@ func handleStudioProvision(ctx context.Context, svc *core.Service, raw json.RawM
 		return nil, err
 	}
 	switch args.Action {
-	case "provision":
-		resp, apiE := svc.Provision()
+	case "ensure":
+		state, apiE := svc.EnsureEnvironment(ctx)
 		if apiE != nil {
 			return nil, apiErr(apiE)
 		}
-		return resp, nil
-	case "install_cli":
-		path, apiE := svc.InstallCLI(ctx, nil)
-		if apiE != nil {
-			return nil, apiErr(apiE)
-		}
-		return map[string]any{"action": "install_cli", "cli_path": path}, nil
-	case "upgrade_cli":
-		path, apiE := svc.UpgradeCLI(ctx, nil)
-		if apiE != nil {
-			return nil, apiErr(apiE)
-		}
-		return map[string]any{"action": "upgrade_cli", "cli_path": path}, nil
+		return map[string]any{"action": "ensure", "environment": state}, nil
+	case "cancel":
+		state := svc.CancelEnvironmentSetup()
+		return map[string]any{"action": "cancel", "environment": state}, nil
 	default:
-		return nil, newToolError("invalid_request", "action must be provision, install_cli, or upgrade_cli")
+		return nil, newToolError("invalid_request", "action must be ensure or cancel")
 	}
 }
 
