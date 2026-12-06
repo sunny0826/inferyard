@@ -29,6 +29,88 @@ func TestParseWindowsProxyServer(t *testing.T) {
 	}
 }
 
+func TestParseDarwinScutilProxy(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{
+			name: "prefers https over http and ignores socks and exceptions",
+			raw: `<dictionary> {
+  ExceptionsList : <array> {
+    0 : 127.0.0.1
+    1 : *.local
+  }
+  HTTPEnable : 1
+  HTTPPort : 7890
+  HTTPProxy : 127.0.0.1
+  HTTPSEnable : 1
+  HTTPSPort : 7897
+  HTTPSProxy : 127.0.0.1
+  SOCKSEnable : 1
+  SOCKSPort : 7898
+  SOCKSProxy : 127.0.0.1
+}`,
+			want: "http://127.0.0.1:7897",
+		},
+		{
+			name: "falls back to http when https disabled",
+			raw: `<dictionary> {
+  HTTPEnable : 1
+  HTTPPort : 7890
+  HTTPProxy : 127.0.0.1
+  HTTPSEnable : 0
+  HTTPSPort : 7897
+  HTTPSProxy : 127.0.0.1
+}`,
+			want: "http://127.0.0.1:7890",
+		},
+		{
+			name: "ignores socks-only config",
+			raw: `<dictionary> {
+  HTTPEnable : 0
+  HTTPSEnable : 0
+  SOCKSEnable : 1
+  SOCKSPort : 1080
+  SOCKSProxy : 127.0.0.1
+}`,
+			want: "",
+		},
+		{
+			name: "supports ipv6 host",
+			raw: `<dictionary> {
+  HTTPSEnable : 1
+  HTTPSPort : 7897
+  HTTPSProxy : ::1
+}`,
+			want: "http://[::1]:7897",
+		},
+		{
+			name: "ignores nested dictionary keys",
+			raw: `<dictionary> {
+  Nested : <dictionary> {
+    HTTPSEnable : 1
+    HTTPSPort : 7897
+    HTTPSProxy : 127.0.0.1
+  }
+  HTTPEnable : 0
+}`,
+			want: "",
+		},
+		{
+			name: "empty output",
+			raw:  "",
+			want: "",
+		},
+	}
+	for _, tc := range cases {
+		if got := parseDarwinScutilProxy(tc.raw); got != tc.want {
+			t.Errorf("%s: parseDarwinScutilProxy = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
 func TestSystemFallbackProxyFuncNoProxyAndSubprocessCleanup(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

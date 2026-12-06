@@ -26,11 +26,15 @@ const (
 )
 
 const (
-	defaultUpdateAPIURL         = "https://updates.guoxudong.io/latest.json"
-	defaultFallbackUpdateAPIURL = "https://api.github.com/repos/sunny0826/inferyard/releases/latest"
-	DefaultReleasesURL          = "https://github.com/sunny0826/inferyard/releases"
-	defaultUpdateStartupDelay   = 2 * time.Second
-	defaultUpdateCheckTimeout   = 10 * time.Second
+	defaultUpdateAPIURL           = "https://updates.guoxudong.io/latest.json"
+	defaultFallbackUpdateAPIURL   = "https://api.github.com/repos/sunny0826/inferyard/releases/latest"
+	DefaultReleasesURL            = "https://github.com/sunny0826/inferyard/releases"
+	defaultUpdateStartupDelay     = 2 * time.Second
+	defaultUpdateCheckTimeout     = 10 * time.Second
+	defaultUpdateCheckInterval    = 4 * time.Hour
+	defaultUpdateCheckRetryDelay  = 15 * time.Minute
+	defaultAutoDownloadRetryDelay = 30 * time.Second
+	defaultAutoDownloadMaxRetries = 2
 )
 
 var ErrUpdateWorkloadActive = errors.New("active workloads must be confirmed before applying update")
@@ -101,23 +105,27 @@ type platformApplyPlan struct {
 }
 
 type UpdateOptions struct {
-	APIURL            string
-	FallbackAPIURL    string
-	CurrentVersion    string
-	GOOS              string
-	GOARCH            string
-	StartupDelay      time.Duration
-	CheckTimeout      time.Duration
-	StagingRoot       string
-	AllowInsecureHTTP bool
-	HTTPClient        *http.Client
-	ExecutablePath    func() (string, error)
-	InspectTarget     func() updateInstallTarget
-	ApplyFunc         func(context.Context, platformApplyPlan) error
-	CommandRunner     func(context.Context, string, ...string) ([]byte, error)
-	RequestQuit         func()
-	SkipRelaunch        bool
-	DisableAutoDownload bool
+	APIURL                 string
+	FallbackAPIURL         string
+	CurrentVersion         string
+	GOOS                   string
+	GOARCH                 string
+	StartupDelay           time.Duration
+	CheckTimeout           time.Duration
+	StagingRoot            string
+	AllowInsecureHTTP      bool
+	HTTPClient             *http.Client
+	ExecutablePath         func() (string, error)
+	InspectTarget          func() updateInstallTarget
+	ApplyFunc              func(context.Context, platformApplyPlan) error
+	CommandRunner          func(context.Context, string, ...string) ([]byte, error)
+	RequestQuit            func()
+	SkipRelaunch           bool
+	DisableAutoDownload    bool
+	CheckInterval          time.Duration
+	CheckRetryDelay        time.Duration
+	AutoDownloadRetryDelay time.Duration
+	AutoDownloadMaxRetries int
 }
 
 type updateManager struct {
@@ -126,6 +134,7 @@ type updateManager struct {
 	mu                    sync.Mutex
 	state                 UpdateState
 	opSeq                 uint64
+	checkSeq              uint64
 	cancel                context.CancelFunc
 	startupOnce           sync.Once
 	stagedDir             string
@@ -133,6 +142,7 @@ type updateManager struct {
 	stagedSHA256          string
 	applyInFlight         bool
 	preserveStagingOnExit bool
+	userCancelledVersion  string
 	requestQuit           func()
 }
 
@@ -154,6 +164,18 @@ func newUpdateManager(s *Service, opts UpdateOptions) *updateManager {
 	}
 	if opts.CheckTimeout == 0 {
 		opts.CheckTimeout = defaultUpdateCheckTimeout
+	}
+	if opts.CheckInterval == 0 {
+		opts.CheckInterval = defaultUpdateCheckInterval
+	}
+	if opts.CheckRetryDelay == 0 {
+		opts.CheckRetryDelay = defaultUpdateCheckRetryDelay
+	}
+	if opts.AutoDownloadRetryDelay == 0 {
+		opts.AutoDownloadRetryDelay = defaultAutoDownloadRetryDelay
+	}
+	if opts.AutoDownloadMaxRetries == 0 {
+		opts.AutoDownloadMaxRetries = defaultAutoDownloadMaxRetries
 	}
 	if opts.ExecutablePath == nil {
 		opts.ExecutablePath = os.Executable
@@ -348,21 +370,6 @@ func (s *Service) UpdateStatus() UpdateState {
 	return snap
 }
 
-func (m *updateManager) maybeAutoDownload(ctx context.Context, st UpdateState, async bool) {
-	if m.opts.DisableAutoDownload || st.State != UpdateAvailable || !st.CanSelfUpdate ||
-		st.Release == nil || st.Release.AssetURL == "" || st.Release.ChecksumsURL == "" {
-		return
-	}
-	run := func() {
-		_, _ = m.downloadUpdateWithSeq(ctx, false, st.Seq)
-	}
-	if async {
-		go run()
-		return
-	}
-	run()
-}
-
 func (s *Service) StartBackgroundUpdateCheck() {
 	if s == nil || s.updater == nil {
 		return
@@ -372,31 +379,7 @@ func (s *Service) StartBackgroundUpdateCheck() {
 		if m.consumePendingApplyError() {
 			return
 		}
-		delay := m.opts.StartupDelay
-		go func() {
-			if delay > 0 {
-				timer := time.NewTimer(delay)
-				defer timer.Stop()
-				select {
-				case <-s.ctx.Done():
-					return
-				case <-timer.C:
-				}
-			}
-			if s.ctx.Err() != nil {
-				return
-			}
-			m.mu.Lock()
-			if m.state.State != UpdateIdle {
-				m.mu.Unlock()
-				return
-			}
-			m.mu.Unlock()
-			st, err := m.checkForUpdate(s.ctx, false)
-			if err == nil {
-				m.maybeAutoDownload(s.ctx, st, false)
-			}
-		}()
+		go m.runBackgroundLoop(s.ctx)
 	})
 }
 

@@ -84,6 +84,65 @@ func parseWindowsProxyServer(raw string) string {
 	return normalizeCandidateProxyOrigin(chosen)
 }
 
+func formatProxyHostPort(host, port string) string {
+	h := strings.TrimSpace(host)
+	p := strings.TrimSpace(port)
+	if h == "" {
+		return ""
+	}
+	if strings.Contains(h, "://") {
+		return normalizeCandidateProxyOrigin(h)
+	}
+	if p != "" && p != "0" {
+		return normalizeCandidateProxyOrigin(net.JoinHostPort(strings.Trim(h, "[]"), p))
+	}
+	if strings.Contains(h, ":") && !strings.HasPrefix(h, "[") {
+		h = "[" + h + "]"
+	}
+	return normalizeCandidateProxyOrigin(h)
+}
+
+func parseDarwinScutilProxy(raw string) string {
+	fields := map[string]string{}
+	depth := 0
+	for _, line := range strings.Split(raw, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+		if strings.HasPrefix(trimmed, "}") {
+			if depth > 0 {
+				depth--
+			}
+			continue
+		}
+		opens := strings.HasSuffix(trimmed, "{")
+		if depth == 1 && !opens {
+			if idx := strings.IndexByte(trimmed, ':'); idx > 0 {
+				key := strings.TrimSpace(trimmed[:idx])
+				val := strings.TrimSpace(trimmed[idx+1:])
+				if key != "" && val != "" {
+					fields[key] = val
+				}
+			}
+		}
+		if opens {
+			depth++
+		}
+	}
+	if fields["HTTPSEnable"] == "1" {
+		if origin := formatProxyHostPort(fields["HTTPSProxy"], fields["HTTPSPort"]); origin != "" {
+			return origin
+		}
+	}
+	if fields["HTTPEnable"] == "1" {
+		if origin := formatProxyHostPort(fields["HTTPProxy"], fields["HTTPPort"]); origin != "" {
+			return origin
+		}
+	}
+	return ""
+}
+
 func detectEnvDownloadProxy(getenv func(string) string) string {
 	for _, key := range envProxyKeys {
 		raw := getenv(key)
