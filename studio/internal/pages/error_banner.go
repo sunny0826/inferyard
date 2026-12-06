@@ -233,74 +233,23 @@ func diagnosticMetaRow(c *ui.Context, label string, content func()) {
 }
 
 func diagnosticDetailsFold(c *ui.Context, e *core.ApiError, restDetails map[string]any) {
-	t := tokens(c)
-	k := motionAccordion
-	tk := k.tokens()
-	container := ui.Column(c.Key("error-details-" + e.Code)).FillWidth().Shrink(0)
-	open := ui.Local(container, "open", func() bool { return false })
-	container.Children(func() {
-		p := ui.CollapsibleBase(c, open)
-		trigger := p.Trigger.AlignSelf(ui.Start).AlignItems(ui.Center).Gap(t.Density.Tight).
-			Padding(3, 6, 3, 2).Radius(t.Radius.SM)
-		fg := t.Color.FgSecondary
-		if trigger.Hovered() || *open {
-			fg = t.Color.FgPrimary
-		}
-		if trigger.Hovered() {
-			trigger.Background(t.Color.SurfaceHover)
-		}
-		turn := float32(0)
-		if *open {
-			turn = 1
-		}
-		if !motionInstant {
-			turn = trigger.AnimateTo("motion.chevron", turn, k.curve(tk.Duration, motionEaseOut))
-		}
-		trigger.Children(func() {
-			ui.Text(c, tr(c, "common.error.details")).FontSize(t.Type.Caption).FontWeight(500).TextColor(fg).SingleLine()
-			foldArrow(c, 90*turn)
-		})
-		if !*open {
-			return
-		}
-		panel := ui.Column(c.Key("fold-panel")).FillWidth().
-			Padding(t.Density.Tight, 0, 0, 0).Gap(t.Density.Tight + 2)
-		if !motionInstant {
-			panel.Transition(ui.ElementTransition{
-				Duration: k.dur(tk.Duration), Ease: motionEaseOut,
-				ExitDuration: k.dur(tk.Exit), ExitEase: motionEaseOut,
-				Enter: &ui.Motion{Collapse: true}, Exit: &ui.Motion{Collapse: true, Opacity: 0},
+	foldKeyedWith(c, "error-details-"+e.Code, tr(c, "common.error.details"), true, true, func() {
+		if e.Code != "" {
+			diagnosticMetaRow(c, tr(c, "common.error.code_label"), func() {
+				diagnosticCodeChip(c, e.Code)
 			})
 		}
-		panel.Children(func() {
-			cardDivider(c)
-			body := ui.Column(c).FillWidth().Gap(t.Density.Tight + 2).Padding(2, 0, 0, 0)
-			entrance{
-				kind:  k,
-				y:     -float32(tk.Offset),
-				delay: tk.Lag,
-				move:  k.curve(tk.Duration-tk.Lag, motionEaseOut),
-				fade:  k.curve(tk.Fade, ui.EaseOut),
-			}.play(c, body)
-			body.Children(func() {
-				if e.Code != "" {
-					diagnosticMetaRow(c, tr(c, "common.error.code_label"), func() {
-						diagnosticCodeChip(c, e.Code)
-					})
-				}
-				if len(e.Limitations) > 0 {
-					diagnosticMetaRow(c, tr(c, "common.error.limitations_label"), func() {
-						for _, item := range e.Limitations {
-							if v := strings.TrimSpace(item); v != "" {
-								diagnosticCodeChip(c, v)
-							}
-						}
-					})
-				}
-				if len(restDetails) > 0 {
-					kvview(c, "kv-error-details", restDetails)
+		if len(e.Limitations) > 0 {
+			diagnosticMetaRow(c, tr(c, "common.error.limitations_label"), func() {
+				for _, item := range e.Limitations {
+					if v := strings.TrimSpace(item); v != "" {
+						diagnosticCodeChip(c, v)
+					}
 				}
 			})
-		})
+		}
+		if len(restDetails) > 0 {
+			kvview(c, "kv-error-details", restDetails)
+		}
 	})
 }

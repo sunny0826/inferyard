@@ -18,7 +18,7 @@ func TestErrorRecoveryBannerHeaderAlignmentAndDiagnosticsFold(t *testing.T) {
 	defer restore()
 
 	longLog := strings.Join([]string{
-		"...rsation-cache-mib 2048 --max-context 8192 --mmap-experts --vision --conversation-cache-min-tokens 1024 --draft-costs /Users/xd/.config/strata/draft-costs/qwen3.8-flash-next-q2_0-602a536dbf83.costs --draft-costs-key engine file 5369792 bytes",
+		"...rsation-cache-mib 2048 --max-context 8192 --mmap-experts --vision --conversation-cache-min-tokens 1024 --draft-costs config/strata/draft-costs/preview-model-q2_0-sample.costs --draft-costs-key engine file 5369792 bytes",
 		"strata generate: memory guard: limit 64.0 GiB (source: meminfo), current 21.0 GiB, reclaimable cache credited 0.0 GiB; available 43.0 GiB (MemAvailable 43.0 GiB), floor 2560 MiB",
 		"strata generate: native_experts.txt: layer 0 blob is 1382400 B but its formats make 884736",
 	}, "\n")
@@ -197,6 +197,10 @@ func TestDiagnosticLogBlockBoundsVeryLongLogHeight(t *testing.T) {
 	for i := range 60 {
 		lines = append(lines, "strata generate: line "+strings.Repeat("x", 24)+" #"+string(rune('A'+(i%26))))
 	}
+	const tailSentinel = "strata generate: final-tail-line-sentinel"
+	lines = append(lines, tailSentinel)
+	fullLog := strings.Join(lines, "\n")
+
 	s := readyState("services")
 	s.engineState = core.EngineState{
 		State:   "failed",
@@ -205,7 +209,7 @@ func TestDiagnosticLogBlockBoundsVeryLongLogHeight(t *testing.T) {
 			Code:    "engine_exited",
 			Message: l10n.TR("core.engine.err.exited"),
 			Details: map[string]any{
-				"log_tail": strings.Join(lines, "\n"),
+				"log_tail": fullLog,
 			},
 		},
 	}
@@ -224,6 +228,20 @@ func TestDiagnosticLogBlockBoundsVeryLongLogHeight(t *testing.T) {
 	}
 	if span := detailsRect.Y - titleRect.Y; span > 360 {
 		t.Fatalf("expected long log tail to stay bounded inside scroll container, got vertical span %.1fpx", span)
+	}
+	if _, ok := tt.Find(fullLog); !ok {
+		t.Fatal("expected full long log including tail sentinel to remain present inside scroll viewport")
+	}
+
+	// Verify minimum window width (800px), largest font scale, dark mode, and high contrast render cleanly without overflow.
+	tt.SetSize(800, 720)
+	tt.SetDark(true)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true, HighContrast: true, TextScale: 1.15})
+	tt.Frame()
+	settleMotion(tt)
+	copyInfo, ok := tt.AccessByRole(ui.RoleButton, l10n.TR("common.error.copy_diagnostics"))
+	if !ok || copyInfo.Bounds.X+copyInfo.Bounds.W > 800 {
+		t.Fatalf("expected copy diagnostics button visible within 800px window, ok=%v bounds=%+v", ok, copyInfo.Bounds)
 	}
 }
 
