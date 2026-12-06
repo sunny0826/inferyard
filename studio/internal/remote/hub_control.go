@@ -19,6 +19,17 @@ func (h *hub) handleControl(conn *tls.Conn, reader *bufio.Reader) {
 		_ = conn.Close()
 		return
 	}
+	var helloMeta struct {
+		VerifyOnly bool `json:"verify_only"`
+	}
+	if err := json.Unmarshal(frame.Data, &helloMeta); err != nil {
+		_ = conn.Close()
+		return
+	}
+	if helloMeta.VerifyOnly {
+		h.handleVerifyControl(conn, reader)
+		return
+	}
 	peer := newNodePeer(h, nodeID, conn, reader)
 	if err := json.Unmarshal(frame.Data, &peer.info); err != nil {
 		_ = conn.Close()
@@ -47,6 +58,20 @@ func (h *hub) handleControl(conn *tls.Conn, reader *bufio.Reader) {
 		_ = previous.Close()
 	}
 	peer.readLoop()
+}
+
+func (h *hub) handleVerifyControl(conn *tls.Conn, reader *bufio.Reader) {
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(peerWriteTimeout))
+	frame, err := decodeWireLine(reader)
+	if err != nil || frame.Event != EventPing {
+		return
+	}
+	data, err := encodeWireFrame(wireFrame{Event: EventPong, Data: frame.Data})
+	if err != nil {
+		return
+	}
+	_, _ = conn.Write(data)
 }
 
 func (h *hub) removePeer(peer *nodePeer, reason string) {

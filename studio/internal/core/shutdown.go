@@ -6,6 +6,16 @@ import (
 	"strings"
 )
 
+func (s *Service) beginExec() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.execClosed {
+		return false
+	}
+	s.execWG.Add(1)
+	return true
+}
+
 func (s *Service) Closing() bool {
 	if s == nil {
 		return false
@@ -59,6 +69,10 @@ func (s *Service) beginShutdown() {
 			s.speedPreparing.Wait()
 			<-s.queueDone
 			s.waitSweepDone()
+			s.mu.Lock()
+			s.execClosed = true
+			s.mu.Unlock()
+			s.execWG.Wait()
 			if s.workerPool != nil {
 				s.workerPool.Close()
 			}

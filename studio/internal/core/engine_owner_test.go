@@ -115,6 +115,7 @@ func TestOrphanExplicitStopAndRecheck(t *testing.T) {
 }
 
 func TestConfigureEngineProcessInheritsHostEnvAndStripsLoaderInjection(t *testing.T) {
+	workingDir := t.TempDir()
 	for k, v := range map[string]string{
 		"HF_ENDPOINT": "https://hf-mirror.com", "TOKENIZERS_PARALLELISM": "false",
 		"MODEL_METADATA": `{"homepage":"https://models.example","contact":"ops@example.org"}`,
@@ -127,7 +128,7 @@ func TestConfigureEngineProcessInheritsHostEnvAndStripsLoaderInjection(t *testin
 	}
 	cmd := exec.Command("/bin/echo")
 	must(t, configureEngineProcess(cmd, Startup{
-		Local: true, WorkingDirectory: t.TempDir(),
+		Local: true, WorkingDirectory: workingDir,
 		Environment: map[string]string{"CUDA_VISIBLE_DEVICES": "0", "DYLD_INSERT_LIBRARIES": "/tmp/override.dylib"},
 	}))
 	for _, want := range []string{

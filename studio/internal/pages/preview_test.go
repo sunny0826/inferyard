@@ -295,3 +295,41 @@ func TestPreviewSceneCoverageRegistry(t *testing.T) {
 		t.Fatalf("interactiveSuites count (%d) != previewScenes count (%d); prune stale entries", len(interactiveSuites), len(previewScenes))
 	}
 }
+
+func TestPreviewAdvanceReportsChangeOnlyWhenWorkFires(t *testing.T) {
+	p := newPreviewSession(context.Background())
+	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.sweep_config")))
+	if p.advance(50 * time.Millisecond) {
+		t.Fatal("idle advance with no scheduled events must report no UI change")
+	}
+	ran := false
+	p.after("test", 100*time.Millisecond, func() { ran = true })
+	if p.advance(50 * time.Millisecond) {
+		t.Fatal("advance before scheduled event is due must report no UI change")
+	}
+	if !p.advance(50*time.Millisecond) || !ran {
+		t.Fatal("advance when scheduled event fires must report UI change")
+	}
+	if p.advance(50 * time.Millisecond) {
+		t.Fatal("subsequent idle advance must report no UI change")
+	}
+
+	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.nodes_config_drawer")))
+	for step := range 6 {
+		if p.advance(20 * time.Second) {
+			t.Fatalf("hidden online nodes crossing age buckets must not trigger redraw at step %d", step)
+		}
+	}
+
+	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.nodes_remote_services")))
+	p.state.openNodeConfig(previewWinNodeID)
+	if p.advance(20 * time.Second) {
+		t.Fatal("idle advance staying within same relative-age minute bucket must report no UI change")
+	}
+	if !p.advance(20 * time.Second) {
+		t.Fatal("idle advance crossing visible drawer node last-seen minute boundary must request redraw")
+	}
+	if p.advance(20 * time.Second) {
+		t.Fatal("subsequent idle advance staying in 1-minute bucket must report no UI change")
+	}
+}
