@@ -110,6 +110,89 @@ func TestRegistryDownloadBackfillSkipsSecondarySplitGGUFShards(t *testing.T) {
 	}
 }
 
+func TestRegistryDropsBareBinaryAlreadyCoveredByInstallation(t *testing.T) {
+	s := testService(t, func(context.Context, string, ...string) (inferyard.Execution, error) {
+		return inferyard.Execution{}, nil
+	})
+	ws := t.TempDir()
+	engDir := filepath.Join(ws, "engines", "fake-llama")
+	if err := os.MkdirAll(engDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	engBin := filepath.Join(engDir, "llama-server")
+	if err := os.WriteFile(engBin, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	instPath := filepath.Join(ws, "engine-installations", "llama-cpp-fake-llama.json")
+	if err := os.MkdirAll(filepath.Dir(instPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	decl, _ := json.Marshal(map[string]any{
+		"family": "llama-cpp", "version": "b9000", "executable": engBin,
+	})
+	if err := os.WriteFile(instPath, decl, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	canonBin, err := canonical(engBin)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The bare binary alone is a receipt-less scan entry.
+	bare := []registryEntry{{path: canonBin, source: "engines"}}
+	if got := dropInstalledBareBinaries(bare, []string{instPath}); len(got) != 0 {
+		t.Fatalf("bare binary duplicating an installation survived: %+v", got)
+	}
+	// A binary with a managed receipt, or one no installation declares, is kept.
+	receipted := []registryEntry{{path: canonBin, source: "engines", receipt: canonBin + "/runtime-receipt.json"}}
+	if got := dropInstalledBareBinaries(receipted, []string{instPath}); len(got) != 1 {
+		t.Fatalf("receipted binary was dropped: %+v", got)
+	}
+	other := filepath.Join(ws, "engines", "other", "llama-server")
+	if err := os.MkdirAll(filepath.Dir(other), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(other, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	canonOther, err := canonical(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := dropInstalledBareBinaries([]registryEntry{{path: canonOther}}, []string{instPath}); len(got) != 1 {
+		t.Fatalf("unrelated binary was dropped: %+v", got)
+	}
+
+	// installation entries carry an observed modification time so they sort with scanned binaries.
+	entries := installationEntries([]string{instPath})
+	canonInst, err := canonical(instPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].installation != canonInst || entries[0].modified.IsZero() {
+		t.Fatalf("installation entry = %+v, want canonical path with observed modified time", entries)
+	}
+
+	// End to end: the registry keeps only the authoritative local_installation entry.
+	if err := os.RemoveAll(filepath.Dir(other)); err != nil {
+		t.Fatal(err)
+	}
+	s.registryRoots = func(string) []string { return []string{filepath.Join(ws, "engines")} }
+	s.mu.Lock()
+	s.settings.WorkspaceRoot = ptr(ws)
+	s.settings.EngineInstallations = []string{instPath}
+	s.assets = AssetsState{Parsed: &inferyard.AssetScan{}}
+	s.mu.Unlock()
+
+	reg := s.Registry()
+	if len(reg.Engines) != 1 {
+		t.Fatalf("engines = %+v, want only the local_installation entry", reg.Engines)
+	}
+	if reg.Engines[0].Kind != "local_installation" {
+		t.Fatalf("engine kind = %q, want local_installation", reg.Engines[0].Kind)
+	}
+}
+
 func TestSweepPlannersUseVerifiedEngineCheckVersionForQwen4(t *testing.T) {
 	s := testService(t, func(context.Context, string, ...string) (inferyard.Execution, error) {
 		return inferyard.Execution{}, nil

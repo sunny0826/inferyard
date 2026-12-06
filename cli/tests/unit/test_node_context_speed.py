@@ -1,13 +1,19 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
+import platform
+import struct
+import tomllib
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
-from inferyard.application.types import CommandResult
+from inferyard.application import community
+from inferyard.application.types import CommandRequest, CommandResult
+from inferyard.contracts.environment_admission import admission
 from inferyard.contracts.node_protocol import EVENT_JOB_UPDATED, METHOD_JOB_SPEED_RESULT
 from inferyard.node.job_context_speed import validate_context_speed_params
 from inferyard.node.job_runner import JobRunner
@@ -196,3 +202,147 @@ async def _run_context_speed_check(tmp_path: Path) -> None:
 
         fetched = await rpc.call(METHOD_JOB_SPEED_RESULT, {"job_id": "job-speed-1"})
         assert fetched == synthetic_speed_result
+
+
+def _fake_gguf(display_name: str, ctx_len: int) -> bytes:
+    buf = bytearray(b"GGUF")
+    buf += struct.pack("<IQ", 3, 1)
+    kvs = [
+        ("general.name", 8, display_name, 0),
+        ("general.architecture", 8, "llama", 0),
+        ("llama.context_length", 4, "", ctx_len),
+        ("tokenizer.chat_template", 8, "{{ messages }}", 0),
+    ]
+    buf += struct.pack("<Q", len(kvs))
+    for key, kind, text, num in kvs:
+        buf += struct.pack("<Q", len(key)) + key.encode()
+        buf += struct.pack("<I", kind)
+        if kind == 8:
+            buf += struct.pack("<Q", len(text)) + text.encode()
+        else:
+            buf += struct.pack("<I", num)
+    return bytes(buf)
+
+
+def _linux_fallback_conditions(tmp_path: Path, env_snap: dict) -> dict:
+    """Build a real Linux fallback candidate and return its persisted conditions table."""
+    from inferyard.node import job_context_speed
+
+    ops_dir = tmp_path / "ops"
+    code, _ = community.execute(
+        CommandRequest("init", community_bundle="zh-context-speed", out=ops_dir)
+    )
+    assert code == 0
+    model = tmp_path / "Fake.gguf"
+    model.write_bytes(_fake_gguf("Fake", 262144))
+    engine = tmp_path / "llama-server"
+    engine.write_text("#!/bin/sh\necho 'version: b9000'\n", encoding="utf-8")
+    engine.chmod(0o755)
+    preflight = ops_dir / "preflight" / "selected" / "device-preflight.json"
+    preflight.parent.mkdir(parents=True, exist_ok=True)
+    preflight.write_text(
+        json.dumps(
+            {
+                "details": {
+                    "hardware": {"platform": "Linux"},
+                    "recommendation": {
+                        "status": "recommended",
+                        "selected": {
+                            "model_path": str(model),
+                            "threads": 4,
+                            "context_size": 262144,
+                            "min_available_memory_bytes": 1024**3,
+                            "min_disk_bytes": 5 * 1024**3,
+                            "mode": "cpu",
+                        },
+                    },
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    with (
+        patch.object(job_context_speed, "environment_snapshot", lambda: env_snap),
+        patch.object(platform, "system", lambda: "Linux"),
+    ):
+        candidate = job_context_speed._create_fallback_prism_candidate(
+            ops_dir=ops_dir,
+            preflight_json=preflight,
+            bundle_json=ops_dir / "bundles" / "zh-context-speed.json",
+            results_dir=tmp_path / "results",
+            cand_dir=ops_dir / "candidates" / "selected",
+            engine_bin=engine,
+            context_size=262144,
+            port=48857,
+        )
+    return tomllib.loads(candidate.read_text(encoding="utf-8"))["conditions"]
+
+
+@pytest.mark.parametrize(
+    ("env_snap", "expected"),
+    [
+        (
+            {
+                "platform": "Linux",
+                "ac_online": True,
+                "profile": "performance",
+                "governor": "performance",
+                "epp": "performance",
+            },
+            {
+                "ac_online": True,
+                "profile": "performance",
+                "governor": "performance",
+                "epp": "performance",
+                "require_epp_match": True,
+            },
+        ),
+        (
+            {
+                "platform": "Linux",
+                "ac_online": True,
+                "profile": "performance",
+                "governor": "performance",
+                "epp": None,
+            },
+            {
+                "ac_online": True,
+                "profile": "performance",
+                "governor": "performance",
+                "epp": "unknown",
+                "require_epp_match": False,
+            },
+        ),
+        (
+            {
+                "platform": "Linux",
+                "ac_online": None,
+                "profile": None,
+                "governor": None,
+                "epp": None,
+            },
+            {
+                "profile": "unknown",
+                "governor": "unknown",
+                "epp": "unknown",
+                "require_epp_match": False,
+            },
+        ),
+    ],
+    ids=["full-sensors", "no-epp", "cloud-vm-without-sensors"],
+)
+def test_linux_fallback_candidate_admits_observed_environment(
+    tmp_path: Path, env_snap: dict, expected: dict
+) -> None:
+    conditions = _linux_fallback_conditions(tmp_path, env_snap)
+    for field, value in expected.items():
+        assert conditions[field] == value, field
+    # Linux never inherits the macOS-only "unknown" exemption.
+    assert admission(conditions, env_snap)["blockers"] == []
+    if env_snap["profile"] is None:
+        assert conditions["environment_admission"] == {
+            "definition": "environment-admission.v2",
+            "required_fields": [],
+        }
+    else:
+        assert "environment_admission" not in conditions

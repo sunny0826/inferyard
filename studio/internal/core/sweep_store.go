@@ -272,10 +272,43 @@ func (s *Service) LoadSweep(id string) (SweepRecord, *ApiError) {
 }
 
 func (s *Service) loadSweep(id string, backfillMetrics bool) (SweepRecord, *ApiError) {
+	return s.loadSweepInterleaved(id, backfillMetrics, nil)
+}
+
+// loadSweepInterleaved reads one batch; interleave runs after the first read so tests can
+// reproduce a batch that writes its terminal state and releases the lock mid-load.
+func (s *Service) loadSweepInterleaved(id string, backfillMetrics bool, interleave func()) (SweepRecord, *ApiError) {
 	path, apiErr := s.sweepPath(id)
 	if apiErr != nil {
 		return SweepRecord{}, apiErr
 	}
+	// Sample the active lock before reading: a batch that releases it while we read has
+	// already written its terminal state, so a stale "running" must not become interrupted.
+	wasActive := s.ActiveSweepID() == id
+	rec, apiErr := readSweepRecord(path, id)
+	if apiErr != nil {
+		return SweepRecord{}, apiErr
+	}
+	if interleave != nil {
+		interleave()
+	}
+	if rec.State == SweepStateRunning && s.ActiveSweepID() != id {
+		if wasActive {
+			if reread, err := readSweepRecord(path, id); err == nil {
+				rec = reread
+			}
+		}
+		if rec.State == SweepStateRunning && s.ActiveSweepID() != id {
+			rec.State = SweepStateInterrupted
+		}
+	}
+	if backfillMetrics {
+		s.backfillSweepQualityComplete(&rec)
+	}
+	return rec, nil
+}
+
+func readSweepRecord(path, id string) (SweepRecord, *ApiError) {
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return SweepRecord{}, Err("not_found")
@@ -286,12 +319,6 @@ func (s *Service) loadSweep(id string, backfillMetrics bool) (SweepRecord, *ApiE
 	var rec SweepRecord
 	if json.Unmarshal(raw, &rec) != nil || !validSweepRecord(rec, id) {
 		return SweepRecord{}, Err("sweep_corrupt")
-	}
-	if rec.State == SweepStateRunning && s.ActiveSweepID() != id {
-		rec.State = SweepStateInterrupted
-	}
-	if backfillMetrics {
-		s.backfillSweepQualityComplete(&rec)
 	}
 	return rec, nil
 }

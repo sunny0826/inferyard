@@ -108,7 +108,15 @@ func setupLocalNodeFakeWorkspace(t *testing.T, modelFiles []string) (*Env, *core
 	for time.Now().Before(deadline) {
 		reg := svc.Registry()
 		if !reg.Refreshing {
-			if len(reg.Engines) > 0 {
+			// Prefer the authoritative local_installation entry: a receipt-less bare binary
+			// in the same directory must never sort ahead of the registered installation.
+			for _, eng := range reg.Engines {
+				if eng.Kind == "local_installation" {
+					engineName = eng.Name
+					break
+				}
+			}
+			if engineName == "" && len(reg.Engines) > 0 {
 				engineName = reg.Engines[0].Name
 			}
 			matched := 0
@@ -122,6 +130,16 @@ func setupLocalNodeFakeWorkspace(t *testing.T, modelFiles []string) (*Env, *core
 				}
 			}
 			if engineName != "" && matched == len(modelFiles) {
+				for i, eng := range reg.Engines {
+					if eng.Kind != "local_installation" {
+						continue
+					}
+					for j := 0; j < i; j++ {
+						if reg.Engines[j].Kind == "legacy_binary" {
+							t.Fatalf("bare binary %q sorted ahead of local_installation %q: %+v", reg.Engines[j].Name, eng.Name, reg.Engines)
+						}
+					}
+				}
 				return env, svc, engineName, discovered
 			}
 		}

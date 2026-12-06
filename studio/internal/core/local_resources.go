@@ -115,9 +115,20 @@ func installationEntries(paths []string) []registryEntry {
 			family:       family,
 			displayName:  displayName,
 			source:       l10n.TR("core.registry.source.local_installation"),
+			modified:     installationModified(path),
 		})
 	}
 	return entries
+}
+
+// installationModified keeps installation entries sortable against scanned binaries,
+// whose modification time is always observed from disk.
+func installationModified(path string) time.Time {
+	info, err := os.Stat(path)
+	if err != nil {
+		return time.Time{}
+	}
+	return info.ModTime()
 }
 
 func installationFamilyDisplayName(family string) string {

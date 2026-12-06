@@ -1,5 +1,6 @@
 import asyncio
 import json
+import sys
 from dataclasses import replace
 
 import pytest
@@ -8,6 +9,8 @@ from inferyard.application.types import CommandResult
 from inferyard.config.loader import load_config
 from inferyard.contracts.validation import Document
 from inferyard.node.job_runner import JobRunner
+from inferyard.node.service_probe import terminate_tree
+from inferyard.platforms.identity import process_start_ticks
 
 
 class Supervisor:
@@ -152,3 +155,48 @@ def test_restarted_runner_reconciles_interrupted_running_job(tmp_path):
     loaded = runner.progress("orphan-run")
     assert loaded["state"] == loaded["status"] == "failed"
     assert loaded["error"]["code"] == "agent_restarted"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX child watcher reap ownership")
+def test_terminate_tree_leaves_asyncio_child_exit_status_readable():
+    """A background terminate_tree must not reap the service process before asyncio does."""
+
+    async def scenario():
+        proc = await asyncio.create_subprocess_exec(
+            sys.executable,
+            "-c",
+            "import time; time.sleep(60)",
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        ticks = process_start_ticks(proc.pid)
+        reason = await asyncio.to_thread(terminate_tree, proc.pid, ticks, graceful_timeout=5)
+        assert reason is None
+        # 255 means another thread already reaped the child; asyncio must read the real signal.
+        assert await asyncio.wait_for(proc.wait(), timeout=10) == -15
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX child watcher reap ownership")
+def test_terminate_tree_escalates_to_sigkill_without_stealing_exit_status():
+    async def scenario():
+        proc = await asyncio.create_subprocess_exec(
+            sys.executable,
+            "-c",
+            "import signal, sys, time\n"
+            "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+            "print('ready', flush=True)\n"
+            "time.sleep(60)\n",
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        await proc.stdout.readline()  # SIGTERM handler installed
+        ticks = process_start_ticks(proc.pid)
+        reason = await asyncio.to_thread(terminate_tree, proc.pid, ticks, graceful_timeout=0.3)
+        assert reason == "graceful_stop_timeout"
+        assert await asyncio.wait_for(proc.wait(), timeout=10) == -9
+
+    asyncio.run(scenario())
