@@ -107,10 +107,12 @@ type Service struct {
 	serveSupported                                                          bool
 	updater                                                                 *updateManager
 	engineUpdater                                                           *engineUpdateManager
-	cliInstallMu, cliUpgradeMu                                              sync.Mutex
-	cliUpgrade                                                              CLIUpgradeState
-	cliUpgradeCancel                                                        context.CancelFunc
-	cliUpgradeOnce                                                          sync.Once
+	cliInstallMu, envMu                                                     sync.Mutex
+	envState                                                                EnvironmentState
+	envCancel                                                               context.CancelFunc
+	envRunID                                                                uint64
+	envAutoOnce                                                             sync.Once
+	envAutoEnabled                                                          bool
 	caches                                                                  serviceCaches
 	nodes                                                                   *NodeManager
 }
@@ -229,16 +231,21 @@ func (s *Service) Settings() SettingsResponse {
 
 func (s *Service) UpdateSettings(patch map[string]json.RawMessage) (SettingsResponse, *ApiError) {
 	s.settingsMu.Lock()
-	defer s.settingsMu.Unlock()
 	for k := range patch {
 		if !isAllowedSettingKey(k, false) {
+			s.settingsMu.Unlock()
 			return SettingsResponse{}, Err("invalid_request")
 		}
 		if s.paths != nil && !isAllowedSettingKey(k, true) {
+			s.settingsMu.Unlock()
 			return SettingsResponse{}, Conflict("paths_bound")
 		}
 	}
 	u := s.userSettings()
+	prevWorkspace := str(workspaceRoot(u))
+	prevCLI := str(u.InferyardPath)
+	prevSource := NormalizeDownloadSource(u.DownloadSource)
+	prevProxy := str(u.DownloadProxy)
 	for _, k := range []string{"workspace_root", "inferyard_path"} {
 		v, ok := patch[k]
 		if !ok {
@@ -246,6 +253,7 @@ func (s *Service) UpdateSettings(patch map[string]json.RawMessage) (SettingsResp
 		}
 		var p *string
 		if json.Unmarshal(v, &p) != nil || (p == nil && k != "inferyard_path") || (p != nil && (!filepath.IsAbs(*p) || strings.ContainsRune(*p, 0))) {
+			s.settingsMu.Unlock()
 			return SettingsResponse{}, Err("invalid_request")
 		}
 		if k == "workspace_root" {
@@ -257,11 +265,20 @@ func (s *Service) UpdateSettings(patch map[string]json.RawMessage) (SettingsResp
 	for _, k := range []string{"extra_models_roots", "download_source", "download_proxy", "theme", "accent", "font_size", "language", "reasoning_mode", "minimize_to_tray", "keep_services_on_quit"} {
 		if v, ok := patch[k]; ok {
 			if _, apiErr := s.applySettingsPatchExtra(&u, k, v); apiErr != nil {
+				s.settingsMu.Unlock()
 				return SettingsResponse{}, apiErr
 			}
 		}
 	}
-	return s.saveSettings(u)
+	res, apiErr := s.saveSettings(u)
+	wsChanged := str(workspaceRoot(u)) != prevWorkspace
+	cliChanged := str(u.InferyardPath) != prevCLI
+	netChanged := NormalizeDownloadSource(u.DownloadSource) != prevSource || str(u.DownloadProxy) != prevProxy
+	s.settingsMu.Unlock()
+	if apiErr == nil {
+		s.onEnvironmentSettingsChanged(wsChanged, cliChanged, netChanged)
+	}
+	return res, apiErr
 }
 
 func (s *Service) saveSettings(u UserSettings) (SettingsResponse, *ApiError) {
@@ -318,7 +335,9 @@ func (s *Service) persistSettings(u UserSettings, forceCLIRefresh bool) (Setting
 		s.evictProgressCache()
 		if !forceCLIRefresh && s.probe(u).Status == "ok" {
 			s.warmCompatibleCLI(s.ctx)
-			s.publishCLIUpgradedAndClear()
+			if s.Bus != nil {
+				_ = s.Bus.Publish("sync.reset", map[string]string{"reason": "cli_upgraded"})
+			}
 		}
 	}
 	if workspaceChanged {

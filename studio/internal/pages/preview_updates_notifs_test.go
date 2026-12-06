@@ -53,21 +53,31 @@ func TestPreviewUpdateLifecycleAndCLIOutdatedRecovery(t *testing.T) {
 	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.cli_outdated")))
 	tt.Frame()
 	s = p.state
-	if s.ready.CLI.Status != "outdated" || !tt.HasText(l10n.TR("onboarding.cli.upgrade_card")) {
-		t.Fatalf("expected CLI outdated card: status=%q", s.ready.CLI.Status)
+	if s.ready.CLI.Status != "outdated" || !tt.HasText(l10n.TR("env.strip.idle_title")) {
+		t.Fatalf("expected environment strip for outdated CLI: status=%q", s.ready.CLI.Status)
 	}
 	p.failNext = true
-	click(t, tt, l10n.TR("onboarding.cli.upgrade_button"))
+	click(t, tt, l10n.TR("env.action.start_setup"))
 	p.advance(time.Second)
 	tt.Frame()
-	if s.cliUpgrade.State != core.CLIUpgradeFailed || s.ready.CLI.Status != "outdated" {
-		t.Fatalf("expected CLIUpgradeFailed when failNext=true, got %+v", s.cliUpgrade)
+	if s.envState.Phase != core.EnvPhaseFailed || s.ready.CLI.Status != "outdated" {
+		t.Fatalf("expected EnvPhaseFailed when failNext=true, got %+v", s.envState)
 	}
-	click(t, tt, l10n.TR("onboarding.cli.upgrade_button"))
+	click(t, tt, l10n.TR("common.retry"))
+	tt.Frame()
+	if s.envState.Phase != core.EnvPhaseRunning {
+		t.Fatalf("expected EnvPhaseRunning immediately after retry, got %+v", s.envState)
+	}
+	click(t, tt, l10n.TR("common.cancel"))
+	tt.Frame()
+	if s.envState.Phase != core.EnvPhaseCancelled {
+		t.Fatalf("expected EnvPhaseCancelled after cancel, got %+v", s.envState)
+	}
+	click(t, tt, l10n.TR("env.action.resume_setup"))
 	p.advance(2 * time.Second)
 	tt.Frame()
-	if s.ready.CLI.Status != "ok" || !s.serveSupported {
-		t.Fatalf("expected CLI upgraded to ok: ready=%+v serve=%v", s.ready.CLI, s.serveSupported)
+	if s.ready.CLI.Status != "ok" || !s.serveSupported || s.envState.Phase != core.EnvPhaseReady {
+		t.Fatalf("expected CLI upgraded to ok and env ready: ready=%+v serve=%v env=%+v", s.ready.CLI, s.serveSupported, s.envState)
 	}
 	assertPreviewHomeClean(t, home)
 }

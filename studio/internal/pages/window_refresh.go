@@ -49,7 +49,7 @@ func (s *viewState) bootstrap() {
 	if s.ctx == nil || s.ctx.Err() != nil {
 		return
 	}
-	settingsEpoch, cliGen, cliUpgrade := s.settingsSequence(), s.service.CLIGeneration(), s.service.CLIUpgradeStatus()
+	settingsEpoch, cliGen, envState := s.settingsSequence(), s.service.CLIGeneration(), s.service.EnvironmentStatus()
 	ready, settings := s.service.Readiness(), s.service.Settings()
 	device, tasks, downloads := s.service.Device(), s.service.RunTasks(), s.service.Downloads()
 	sweeps, sweepsSkipped, sweepsErr := s.service.ListSweepsStatus()
@@ -76,7 +76,7 @@ func (s *viewState) bootstrap() {
 		s.registry, s.checks = registry, checks
 		s.applyServiceStateSnapshot(svcSnap)
 		s.applyUpdateState(updateState)
-		s.applyCLIUpgradeState(cliUpgrade)
+		s.applyEnvironmentState(envState)
 		s.applyEngineUpdateStatus(engineUpdateStatus.Updates, engineUpdateStatus)
 		if s.initDir == "" {
 			s.initDir = emptyText(ready.Workspace.Path)
@@ -152,7 +152,7 @@ func (s *viewState) refreshMask(mask refreshMask) {
 	if !s.bgRefresh.initialized || s.bgRefresh.rootsKey != rootsKey || s.bgRefresh.cleanSeq != cleanSeq {
 		s.bgRefresh = bgRefreshCache{rootsKey: rootsKey, cleanSeq: cleanSeq, initialized: true}
 	}
-	updateState, cliUpgrade := s.service.UpdateStatus(), s.service.CLIUpgradeStatus()
+	updateState, envState := s.service.UpdateStatus(), s.service.EnvironmentStatus()
 	engineUpdateStatus, ready := s.service.EngineUpdateStatus(), s.service.Readiness()
 
 	var speedTasks []core.RunTask
@@ -219,7 +219,7 @@ func (s *viewState) refreshMask(mask refreshMask) {
 			id: id, detail: detail, detailError: de, settings: settings,
 			history: history, reports: reports, unifiedReports: unifiedReports, historyError: he, reportsError: re,
 			ready: ready, progress: progress, progressError: pe, dashboard: dashboard, registry: registry,
-			updateState: updateState, cliUpgrade: cliUpgrade, serveSupported: serveSupported,
+			updateState: updateState, envState: envState, serveSupported: serveSupported,
 			serviceSnap: svcSnap, hasEvidence: hasEvidence, modelEvidence: modelEvidence,
 			reportExclusivities: reportExclusivities, engineUpdates: engineUpdateStatus.Updates, engineUpdateStatus: engineUpdateStatus,
 		}
@@ -276,7 +276,7 @@ type refreshBatch struct {
 	dashboard                  dashboardSnapshot
 	registry                   core.Registry
 	updateState                core.UpdateState
-	cliUpgrade                 core.CLIUpgradeState
+	envState                   core.EnvironmentState
 	serveSupported             bool
 	serviceSnap                serviceStateSnapshot
 	hasEvidence                bool
@@ -405,7 +405,7 @@ func (s *viewState) applyRefreshBatch(b refreshBatch) bool {
 	s.serveSupported, s.serveProbing = b.serveSupported, false
 	s.applyServiceStateSnapshot(b.serviceSnap)
 	s.applyUpdateState(b.updateState)
-	s.applyCLIUpgradeState(b.cliUpgrade)
+	s.applyEnvironmentState(b.envState)
 	if mask&(refreshHistory|refreshReports) == (refreshHistory | refreshReports) {
 		s.hydrating = false
 	}

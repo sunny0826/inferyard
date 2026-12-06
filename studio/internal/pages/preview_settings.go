@@ -12,33 +12,97 @@ import (
 	"inferyard/studio/internal/l10n"
 )
 
+func previewEnvSteps(dirs, cli, ws, dev core.SetupStepStatus, wsPath, cliVer, detail string, prog *float64, cliErr *core.ApiError) []core.SetupStep {
+	return []core.SetupStep{
+		{ID: core.StepDirectories, Status: dirs, Summary: wsPath},
+		{ID: core.StepCLI, Status: cli, Summary: cliVer, Detail: detail, Progress: prog, Error: cliErr},
+		{ID: core.StepWorkspace, Status: ws},
+		{ID: core.StepDeviceScan, Status: dev},
+	}
+}
+
 func (p *previewSession) prepareEnvironment() {
 	s := p.state
-	if s.busy {
+	if s.envState.Phase == core.EnvPhaseRunning {
 		return
 	}
 	fail, wasOutdated := p.takeFailure(), s.ready.CLI.Status == "outdated"
-	s.busy, s.cliInstallStatus, s.busyAction = true, l10n.TR("preview.status.preparing_env"), "prepare-env"
-	if wasOutdated {
-		s.busyAction = "upgrade-cli"
-	}
+	wsPath := emptyText(s.ready.Workspace.Path)
+	prog := 0.45
+	s.applyEnvironmentState(core.EnvironmentState{
+		Seq:           s.envState.Seq + 1,
+		Phase:         core.EnvPhaseRunning,
+		Trigger:       "manual",
+		TargetVersion: previewAppVersion,
+		Cancelable:    true,
+		Steps: previewEnvSteps(
+			core.StepDone, core.StepRunning,
+			pick(s.ready.Workspace.Initialized, core.StepDone, core.StepPending),
+			core.StepPending,
+			wsPath, "", l10n.TR("preview.status.preparing_env"), &prog, nil,
+		),
+	})
 	p.after("environment", 600*time.Millisecond, func() {
-		s.busy, s.busyAction, s.cliInstallStatus = false, "", ""
+		if s.envState.Phase != core.EnvPhaseRunning {
+			return
+		}
 		if fail {
-			s.failure = core.Err("install_failed")
-			if wasOutdated {
-				s.cliUpgrade = core.CLIUpgradeState{Seq: s.cliUpgrade.Seq + 1, State: core.CLIUpgradeFailed, TargetVersion: previewAppVersion, Error: s.failure}
+			errCode := pick(wasOutdated, "cli_upgrade_failed", "install_failed")
+			apiErr := &core.ApiError{
+				Code:    errCode,
+				Message: l10n.TR(pick(wasOutdated, "core.install.err.auto_upgrade_failed", "core.install.err.auto_install_failed")),
+				Details: map[string]any{"log_tail": "error: failed to download package from index (preview simulated)"},
 			}
+			s.applyEnvironmentState(core.EnvironmentState{
+				Seq:           s.envState.Seq + 1,
+				Phase:         core.EnvPhaseFailed,
+				Trigger:       "manual",
+				TargetVersion: previewAppVersion,
+				Steps: previewEnvSteps(
+					core.StepDone, core.StepFailed,
+					pick(s.ready.Workspace.Initialized, core.StepDone, core.StepPending),
+					core.StepPending,
+					wsPath, "", "", nil, apiErr,
+				),
+				Error: apiErr,
+			})
 			return
 		}
 		s.ready.CLI.Status, s.ready.CLI.Version, s.serveSupported = "ok", previewValue(previewAppVersion), true
-		s.cliUpgrade = core.CLIUpgradeState{State: core.CLIUpgradeIdle}
 		s.ready.Workspace.Exists, s.ready.Workspace.Initialized = true, true
 		s.ready.Results.Exists, s.ready.Models.Exists = true, true
+		s.applyEnvironmentState(core.EnvironmentState{
+			Seq:           s.envState.Seq + 1,
+			Phase:         core.EnvPhaseReady,
+			Trigger:       "manual",
+			TargetVersion: previewAppVersion,
+			Steps:         previewEnvSteps(core.StepDone, core.StepDone, core.StepDone, core.StepDone, wsPath, "v"+previewAppVersion, "", nil, nil),
+		})
 		s.progress = previewBase(p.ctx).progress
 		s.progress.Workspace = s.workspace
 		s.progress.NextAction, s.progress.DevicePreflight.Status, s.task.stage = "device_check", "missing", "prepare_candidate"
 		p.checkDevice()
+	})
+}
+
+func (p *previewSession) cancelEnvironment() {
+	s := p.state
+	p.cancelEvents("environment")
+	if s.envState.Phase != core.EnvPhaseRunning {
+		return
+	}
+	steps := append([]core.SetupStep(nil), s.envState.Steps...)
+	for i := range steps {
+		if steps[i].Status == core.StepRunning {
+			steps[i].Status, steps[i].Detail, steps[i].Progress = core.StepPending, "", nil
+		}
+	}
+	s.applyEnvironmentState(core.EnvironmentState{
+		Seq:           s.envState.Seq + 1,
+		Phase:         core.EnvPhaseCancelled,
+		Trigger:       s.envState.Trigger,
+		TargetVersion: previewAppVersion,
+		Steps:         steps,
 	})
 }
 

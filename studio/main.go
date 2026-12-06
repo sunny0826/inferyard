@@ -72,7 +72,7 @@ func runMain() (exitCode int) {
 	if mcpErr != nil {
 		log.Printf("Studio MCP server disabled: %v", mcpErr)
 	}
-	service.StartAutoCLIUpgrade()
+	service.StartAutoEnvironmentSetup()
 	defer func() {
 		if mcpServer != nil {
 			mcpCloseCtx, mcpStop := context.WithTimeout(context.Background(), 5*time.Second)

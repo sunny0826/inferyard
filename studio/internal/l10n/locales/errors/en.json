@@ -13,7 +13,7 @@
   "err.cli_blocked": "CLI refused to execute. Check the reported limitations.",
   "err.cli_error": "CLI execution failed. Check the error details and run status below, then retry.",
   "err.cli_outdated": "CLI version is outdated or missing required commands. Upgrade the CLI and retry.",
-  "err.cli_unavailable": "CLI is not ready. Click Prepare Environment on Benchmarks to install it or check your local PATH.",
+  "err.cli_unavailable": "CLI is not ready. Retry from the environment strip at the top or check your local PATH.",
   "err.cmake_missing": "CMake (3.24 or later) is missing. Please install it first.",
   "err.conflict": "Operation conflicts with the current state. Refresh progress and retry.",
   "err.connection_error": "Network connection failed or was interrupted. Check network and proxy settings, then retry.",

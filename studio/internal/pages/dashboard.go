@@ -72,10 +72,6 @@ func (s *viewState) dashboardView(c *ui.Context) {
 		})
 		return
 	}
-	if s.environmentMissing() {
-		s.setupGuide(c)
-		return
-	}
 	if s.needsTaskAssets() {
 		s.taskAssetsView(c)
 		return
@@ -99,10 +95,6 @@ func (s *viewState) dashboardView(c *ui.Context) {
 		}
 	})
 	s.inlineRunDetailView(c)
-}
-
-func (s *viewState) environmentMissing() bool {
-	return s.ready.CLI.Status != "ok" || !s.ready.Workspace.Initialized || !s.ready.Results.Exists || !s.ready.Models.Exists
 }
 
 func workflowStepMeta(current, total int, failed bool) (string, stateKind) {

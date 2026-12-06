@@ -13,7 +13,7 @@
   "err.cli_blocked": "CLI 拒绝执行，请检查限制原因。",
   "err.cli_error": "CLI 执行失败，请检查下方错误详情与运行状态后重试。",
   "err.cli_outdated": "CLI 版本过旧或缺少所需命令，请升级 CLI 后重试。",
-  "err.cli_unavailable": "CLI 尚未就绪，请在测评页点击「准备环境」自动安装或检查本机 PATH。",
+  "err.cli_unavailable": "CLI 尚未就绪，可在页面顶部的环境状态条点击重试或检查本机 PATH。",
   "err.cmake_missing": "缺少 CMake（需 3.24 及以上版本），请先安装。",
   "err.conflict": "操作与当前状态冲突，请刷新进度后重试。",
   "err.connection_error": "网络连接失败或中断，请检查网络及代理配置后重试。",

@@ -61,7 +61,7 @@ type sidebarStatusSpec struct {
 
 func (s *viewState) closeSidebarPopoversExcept(keep *bool) {
 	for _, flag := range []*bool{
-		&s.libraryHwExpanded, &s.sidebarServiceOpen, &s.sidebarQueueOpen,
+		&s.sidebarEnvOpen, &s.libraryHwExpanded, &s.sidebarServiceOpen, &s.sidebarQueueOpen,
 		&s.sidebarDownloadOpen, &s.nodes.tunnelsOpen, &s.notifications().bellOpen,
 	} {
 		if flag != keep {
@@ -71,6 +71,7 @@ func (s *viewState) closeSidebarPopoversExcept(keep *bool) {
 }
 
 func (s *viewState) sidebarStatusArea(c *ui.Context) {
+	s.sidebarEnvironmentRow(c)
 	s.sidebarHardwareRow(c)
 	s.sidebarServiceRow(c)
 	s.sidebarQueueRow(c)

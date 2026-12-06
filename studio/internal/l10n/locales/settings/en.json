@@ -41,7 +41,7 @@
   "settings.dev_paths.title": "Development · Fixed Paths",
   "settings.dev_paths.workspace": "Workspace",
   "settings.dev_paths.results": "Results",
-  "settings.workspace.description": "Results, models, engines, and reports are stored inside the workspace directory. Click Prepare Environment on Services after saving to initialize it.",
+  "settings.workspace.description": "Results, models, engines, and reports are stored inside the workspace directory. Saving initializes it automatically.",
   "settings.workspace.label": "Workspace Directory",
   "settings.workspace.saved": "Workspace directory saved.",
   "settings.workspace.cleanup.action": "Clean Benchmark Artifacts",

@@ -12,6 +12,7 @@ type previewStep uint8
 
 const (
 	previewPrepareEnvironment previewStep = iota
+	previewCancelEnvironment
 	previewCheckDevice
 	previewStartEngine
 	previewStopEngine

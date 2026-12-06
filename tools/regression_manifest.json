@@ -819,12 +819,12 @@
           "symbols": ["TestUpdateAdmissionFreezeCancelGuardPreApplyVerifyAndWindowsRecovery"]
         },
         {
-          "file": "studio/internal/core/cli_upgrade_test.go",
+          "file": "studio/internal/core/environment_test.go",
           "symbols": [
-            "TestStartAutoCLIUpgradeTriggersOnOutdatedAndPublishesReset",
-            "TestStartAutoCLIUpgradeRetriesAndSurfacesFailureBanner",
-            "TestStartAutoCLIUpgradeRecoversWhenCLIBecomesCompatibleAfterAttempt",
-            "TestUpgradeCLIShortCircuitsWhenAlreadyCompatible"
+            "TestStartAutoEnvironmentSetupFullFirstRun",
+            "TestStartAutoEnvironmentSetupRetriesAndMarksFailedStep",
+            "TestStartAutoEnvironmentSetupRecoversMidRetry",
+            "TestCancelEnvironmentSetupCancelsInFlightInstall"
           ]
         }
       ]

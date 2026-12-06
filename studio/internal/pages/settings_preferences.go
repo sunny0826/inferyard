@@ -442,10 +442,13 @@ type settingsViewState struct {
 	minimizeToTrayNow                     func() error
 	restoreFromTray                       func()
 	keepServicesPersist                   settingPersister[bool]
-	updateState                           core.UpdateState
-	cliUpgrade                            core.CLIUpgradeState
-	cliUpgradeDismissedSeq                uint64
-	updateDialogOpen                      bool
+	updateState                       core.UpdateState
+	envState                          core.EnvironmentState
+	envConfigOpen                     bool
+	envEverRunning                    bool
+	envReadyToastSeq                  uint64
+	sidebarEnvOpen                    bool
+	updateDialogOpen                  bool
 	updateRPCBusy                         bool
 	updateReadyPromptDismissedVersion     string
 	updateCheckFn                         func(context.Context) (core.UpdateState, error)

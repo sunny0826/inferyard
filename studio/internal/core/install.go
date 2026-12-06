@@ -1,16 +1,8 @@
 package core
 
 import (
-	"archive/tar"
-	"archive/zip"
-	"bytes"
-	"compress/gzip"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"inferyard/studio/internal/l10n"
-	"io"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,10 +12,49 @@ import (
 )
 
 const (
-	installPython = "3.15.2"
-	uvRelease     = "0.13.6"
-	maxFetchBytes = 64 << 20
+	installPython       = "3.15.2"
+	uvRelease           = "0.13.6"
+	maxFetchBytes       = 64 << 20
+	cnPyPIDefaultIndex  = "https://mirrors.aliyun.com/pypi/simple/"
+	officialPyPIIndex   = "https://pypi.org/simple/"
 )
+
+type installProgress struct {
+	Message  string
+	Progress *float64
+}
+
+type installDownloadSourceCtxKey struct{}
+
+func withInstallDownloadSource(ctx context.Context, source string) context.Context {
+	return context.WithValue(ctx, installDownloadSourceCtxKey{}, NormalizeDownloadSource(source))
+}
+
+func installDownloadSourceFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	v, _ := ctx.Value(installDownloadSourceCtxKey{}).(string)
+	return v
+}
+
+func applyInstallMirrorEnv(environ []string, source, explicitProxy string) []string {
+	if NormalizeDownloadSource(source) != DownloadSourceModelScope || strings.TrimSpace(explicitProxy) != "" {
+		return environ
+	}
+	for _, entry := range environ {
+		if k, v, ok := strings.Cut(entry, "="); ok && strings.TrimSpace(v) != "" {
+			switch strings.ToUpper(k) {
+			case "UV_DEFAULT_INDEX", "UV_INDEX_URL", "UV_INDEX":
+				return environ
+			}
+		}
+	}
+	return append(environ,
+		"UV_DEFAULT_INDEX="+cnPyPIDefaultIndex,
+		"UV_EXTRA_INDEX_URL="+officialPyPIIndex,
+	)
+}
 
 var (
 	installHTTPDo        = defaultInstallHTTPDo
@@ -31,7 +62,9 @@ var (
 	installStat          = os.Stat
 	installCommandOutput = func(ctx context.Context, path string, args ...string) ([]byte, error) {
 		cmd := exec.CommandContext(ctx, path, args...)
-		cmd.Env = stripInstallColorEnv(applyInstallProxyConfigEnv(os.Environ(), effectiveSubprocessProxyConfig(installProxyFromContext(ctx))))
+		proxy := installProxyFromContext(ctx)
+		env := stripInstallColorEnv(applyInstallProxyConfigEnv(os.Environ(), effectiveSubprocessProxyConfig(proxy)))
+		cmd.Env = applyInstallMirrorEnv(env, installDownloadSourceFromContext(ctx), proxy)
 		return cmd.CombinedOutput()
 	}
 )
@@ -178,14 +211,28 @@ func (s *Service) inspectCLIForInstall(u UserSettings) (string, *InferyardProbe)
 func (s *Service) InstallCLI(ctx context.Context, onStatus func(string)) (string, *ApiError) {
 	s.cliInstallMu.Lock()
 	defer s.cliInstallMu.Unlock()
-	path, apiErr := s.installCLILocked(ctx, onStatus)
+	var onProgress func(installProgress)
+	if onStatus != nil {
+		onProgress = func(p installProgress) {
+			if p.Message != "" {
+				onStatus(p.Message)
+			}
+		}
+	}
+	path, apiErr := s.installCLILocked(ctx, onProgress)
 	if apiErr == nil {
 		s.finishDirectCLIInstall(ctx)
 	}
 	return path, apiErr
 }
 
-func (s *Service) installCLILocked(ctx context.Context, onStatus func(string)) (string, *ApiError) {
+func (s *Service) installCLILocked(ctx context.Context, onProgress func(installProgress)) (string, *ApiError) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if ctx.Err() != nil {
+		return "", Err("cancelled")
+	}
 	if s.paths != nil {
 		p := s.probe(s.userSettings())
 		if p.Status == "outdated" {
@@ -196,44 +243,60 @@ func (s *Service) installCLILocked(ctx context.Context, onStatus func(string)) (
 		}
 		return s.paths.CLI, nil
 	}
-	report := func(message string) {
-		if onStatus != nil {
-			onStatus(message)
+	report := func(message string, progress *float64) {
+		if onProgress != nil {
+			onProgress(installProgress{Message: message, Progress: progress})
 		}
 	}
+	reportMsg := func(message string) { report(message, nil) }
 	toolsDir := filepath.Join(filepath.Dir(s.settingsPath), "tools")
 	initialSettings := s.userSettings()
 	ctx = withInstallProxy(ctx, str(initialSettings.DownloadProxy))
+	ctx = withInstallDownloadSource(ctx, initialSettings.DownloadSource)
 	initialCLIPath := str(initialSettings.InferyardPath)
 	reusable, outdated := s.inspectCLIForInstall(initialSettings)
 	if reusable != "" {
-		return s.finishInstall(ctx, initialCLIPath, reusable, report)
+		return s.finishInstall(ctx, initialCLIPath, reusable, reportMsg)
 	}
 	targetVersion := strings.TrimPrefix(strings.TrimSpace(Version), "v")
 	if _, ok := parseSemver(targetVersion); !ok {
 		return "", &ApiError{Code: "install_version_unknown", Message: l10n.TR("core.install.err.version_unknown")}
 	}
 	uv, sawIncompatibleUV := findCompatibleUV(ctx, toolsDir)
+	if ctx.Err() != nil {
+		return "", Err("cancelled")
+	}
 	if uv == "" {
+		baseMsg := l10n.TR("core.install.status.uv_missing_downloading")
 		if sawIncompatibleUV {
-			report(l10n.TR("core.install.status.uv_outdated_downloading"))
-		} else {
-			report(l10n.TR("core.install.status.uv_missing_downloading"))
+			baseMsg = l10n.TR("core.install.status.uv_outdated_downloading")
 		}
+		report(baseMsg, nil)
 		var e *ApiError
-		if uv, e = downloadUV(ctx, toolsDir); e != nil {
+		if uv, e = downloadUVProgress(ctx, toolsDir, func(done, total int64) {
+			if total > 0 {
+				frac := min(1.0, max(0.0, float64(done)/float64(total)))
+				report(baseMsg, &frac)
+			}
+		}); e != nil {
+			if ctx.Err() != nil {
+				return "", Err("cancelled")
+			}
 			return "", e
 		}
 	}
 	if outdated != nil {
-		report(l10n.TRf("core.install.status.upgrading_cli", "version", targetVersion))
+		reportMsg(l10n.TRf("core.install.status.upgrading_cli", "version", targetVersion))
 	} else {
-		report(l10n.TRf("core.install.status.installing_cli", "version", targetVersion))
+		reportMsg(l10n.TRf("core.install.status.installing_cli", "version", targetVersion))
 	}
 	installCtx, cancel := context.WithTimeout(ctx, 15*time.Minute)
 	defer cancel()
 	out, err := installCommandOutput(installCtx, uv, "tool", "install", "--color", "never", "--upgrade", "--force", "--managed-python", "--python", installPython, "inferyard=="+targetVersion)
 	if err != nil {
+		if ctx.Err() != nil {
+			return "", Err("cancelled")
+		}
 		code, errMsg := "install_failed", l10n.TR("core.install.err.auto_install_failed")
 		if outdated != nil {
 			code, errMsg = "cli_upgrade_failed", l10n.TR("core.install.err.auto_upgrade_failed")
@@ -248,6 +311,9 @@ func (s *Service) installCLILocked(ctx context.Context, onStatus func(string)) (
 	}
 	binOut, err := installCommandOutput(ctx, uv, "tool", "dir", "--color", "never", "--bin")
 	if err != nil {
+		if ctx.Err() != nil {
+			return "", Err("cancelled")
+		}
 		return "", &ApiError{Code: "install_failed", Message: l10n.TR("core.install.err.locate_result_failed")}
 	}
 	installed := filepath.Join(strings.TrimSpace(string(binOut)), cliBinaryName())
@@ -261,7 +327,7 @@ func (s *Service) installCLILocked(ctx context.Context, onStatus func(string)) (
 		}
 		return "", &ApiError{Code: "install_failed", Message: l10n.TR("core.install.err.post_install_broken")}
 	}
-	return s.finishInstall(ctx, initialCLIPath, installed, report)
+	return s.finishInstall(ctx, initialCLIPath, installed, reportMsg)
 }
 
 func (s *Service) saveInstalledCLIPathIfCurrent(ctx context.Context, initialPath, installed string) (string, *ApiError) {
@@ -293,155 +359,4 @@ func (s *Service) finishInstall(ctx context.Context, initialPath, path string, o
 		onStatus(l10n.TRf("core.install.status.cli_ready", "path", savedPath))
 	}
 	return savedPath, nil
-}
-
-func uvAsset() (string, *ApiError) {
-	assets := map[string]string{
-		"darwin/arm64": "uv-aarch64-apple-darwin.tar.gz", "darwin/amd64": "uv-x86_64-apple-darwin.tar.gz",
-		"linux/amd64": "uv-x86_64-unknown-linux-gnu.tar.gz", "linux/arm64": "uv-aarch64-unknown-linux-gnu.tar.gz",
-		"windows/amd64": "uv-x86_64-pc-windows-msvc.zip",
-	}
-	plat := runtime.GOOS + "/" + runtime.GOARCH
-	if name, ok := assets[plat]; ok {
-		return name, nil
-	}
-	return "", &ApiError{Code: "install_unsupported", Message: l10n.TR("core.install.err.unsupported_platform"), Limitations: []string{"platform:" + plat}}
-}
-
-func httpGet(ctx context.Context, rawURL string) (*http.Response, *ApiError) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
-	if err != nil {
-		return nil, Err("internal_error")
-	}
-	resp, err := installHTTPDo(req)
-	if err != nil {
-		return nil, &ApiError{Code: "download_failed", Message: l10n.TR("core.install.err.download_failed"), Details: map[string]any{"url": rawURL, "error": err.Error()}}
-	}
-	if resp.StatusCode != http.StatusOK {
-		resp.Body.Close()
-		return nil, &ApiError{Code: "download_failed", Message: l10n.TR("core.install.err.download_failed"), Details: map[string]any{"url": rawURL, "status": resp.StatusCode}}
-	}
-	return resp, nil
-}
-
-func fetchURL(ctx context.Context, rawURL string) ([]byte, *ApiError) {
-	resp, e := httpGet(ctx, rawURL)
-	if e != nil {
-		return nil, e
-	}
-	defer resp.Body.Close()
-	if resp.ContentLength > maxFetchBytes {
-		return nil, &ApiError{Code: "download_too_large", Message: l10n.TR("core.install.err.download_too_large"), Details: map[string]any{"url": rawURL, "content_length": resp.ContentLength}}
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxFetchBytes+1))
-	if err != nil {
-		return nil, &ApiError{Code: "download_failed", Message: l10n.TR("core.install.err.download_interrupted"), Details: map[string]any{"url": rawURL}}
-	}
-	if len(body) > maxFetchBytes {
-		return nil, &ApiError{Code: "download_too_large", Message: l10n.TR("core.install.err.download_too_large"), Details: map[string]any{"url": rawURL}}
-	}
-	return body, nil
-}
-
-func downloadUV(ctx context.Context, toolsDir string) (string, *ApiError) {
-	asset, e := uvAsset()
-	if e != nil {
-		return "", e
-	}
-	base := "https://github.com/astral-sh/uv/releases/download/" + uvRelease + "/"
-	archive, e := fetchURL(ctx, base+asset)
-	if e != nil {
-		return "", e
-	}
-	sumText, e := fetchURL(ctx, base+asset+".sha256")
-	if e != nil {
-		return "", e
-	}
-	want := strings.Fields(string(sumText))
-	if len(want) == 0 {
-		return "", &ApiError{Code: "install_checksum_failed", Message: l10n.TR("core.install.err.checksum_file_invalid")}
-	}
-	sum := sha256.Sum256(archive)
-	if !strings.EqualFold(want[0], hex.EncodeToString(sum[:])) {
-		return "", &ApiError{Code: "install_checksum_failed", Message: l10n.TR("core.install.err.checksum_mismatch")}
-	}
-	if os.MkdirAll(toolsDir, 0700) != nil {
-		return "", Err("internal_error")
-	}
-	target := filepath.Join(toolsDir, uvBinaryName())
-	if strings.HasSuffix(asset, ".zip") {
-		e = unpackUVZip(archive, target)
-	} else {
-		e = unpackUVTarGz(archive, target)
-	}
-	if e != nil {
-		return "", e
-	}
-	if os.Chmod(target, 0755) != nil {
-		return "", Err("internal_error")
-	}
-	return target, nil
-}
-
-func unpackUVTarGz(archive []byte, target string) *ApiError {
-	zr, err := gzip.NewReader(bytes.NewReader(archive))
-	if err != nil {
-		return &ApiError{Code: "install_unpack_failed", Message: l10n.TR("core.install.err.archive_corrupted")}
-	}
-	defer zr.Close()
-	tr := tar.NewReader(zr)
-	for {
-		h, err := tr.Next()
-		if err == io.EOF {
-			return &ApiError{Code: "install_unpack_failed", Message: l10n.TR("core.install.err.uv_binary_missing")}
-		}
-		if err != nil {
-			return &ApiError{Code: "install_unpack_failed", Message: l10n.TR("core.install.err.archive_corrupted")}
-		}
-		if filepath.Base(h.Name) == uvBinaryName() && h.Typeflag == tar.TypeReg {
-			return writeBinary(tr, target)
-		}
-	}
-}
-
-func unpackUVZip(archive []byte, target string) *ApiError {
-	zr, err := zip.NewReader(bytes.NewReader(archive), int64(len(archive)))
-	if err != nil {
-		return &ApiError{Code: "install_unpack_failed", Message: l10n.TR("core.install.err.archive_corrupted")}
-	}
-	for _, f := range zr.File {
-		if filepath.Base(f.Name) != uvBinaryName() {
-			continue
-		}
-		rc, err := f.Open()
-		if err != nil {
-			return &ApiError{Code: "install_unpack_failed", Message: l10n.TR("core.install.err.archive_corrupted")}
-		}
-		defer rc.Close()
-		return writeBinary(rc, target)
-	}
-	return &ApiError{Code: "install_unpack_failed", Message: l10n.TR("core.install.err.uv_binary_missing")}
-}
-
-func writeBinary(src io.Reader, target string) *ApiError {
-	return writeBinaryTo(src, target, "install_unpack_failed", l10n.TR("core.install.err.write_tools_failed"))
-}
-
-func writeBinaryTo(src io.Reader, target, code, message string) *ApiError {
-	tmp := target + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0755)
-	if err != nil {
-		return Err("internal_error")
-	}
-	_, copyErr := io.Copy(f, src)
-	closeErr := f.Close()
-	if copyErr != nil || closeErr != nil {
-		os.Remove(tmp)
-		return &ApiError{Code: code, Message: message}
-	}
-	if os.Rename(tmp, target) != nil {
-		os.Remove(tmp)
-		return Err("internal_error")
-	}
-	return nil
 }

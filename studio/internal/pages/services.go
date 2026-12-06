@@ -19,11 +19,6 @@ func (s *viewState) servicesView(c *ui.Context) {
 	collapseReveal(c, "services-remote-offline-"+node.Record.NodeID, isRemote && !node.Online, 0, func() {
 		s.libraryRemoteOfflineStrip(c, node)
 	})
-	if !isRemote && s.environmentMissing() {
-		captionNum(c, s.servicesSummaryLine(c))
-		s.setupGuide(c)
-		return
-	}
 
 	s.renderServicesKPIStrip(c)
 	s.renderExitedServiceCard(c)

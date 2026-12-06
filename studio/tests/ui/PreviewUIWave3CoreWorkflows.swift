@@ -3,15 +3,15 @@ import XCTest
 @MainActor
 extension PreviewUITests {
     func cliOutdatedUpgradeAndLongReportPagination() {
-        expectText("CLI 需要升级")
+        expectText("运行环境尚未就绪")
         app.checkBoxes["下次操作模拟失败"].click()
-        click("升级 CLI")
-        expectTextContaining("CLI 自动升级失败", timeout: 10)
-        expectExists(app.buttons["升级 CLI"], timeout: 5)
-        keepScreenshot("CLI outdated upgrade failed and retryable")
-        click("升级 CLI")
-        wait("CLI upgrade banner clears after retry succeeds", timeout: 10) {
-            !self.text("CLI 需要升级").exists
+        click("准备环境")
+        expectText("运行环境准备未完成", timeout: 10)
+        expectExists(app.buttons["重试"], timeout: 5)
+        keepScreenshot("Environment strip failed and retryable")
+        click("重试")
+        wait("environment strip clears after retry succeeds", timeout: 10) {
+            !self.text("运行环境准备未完成").exists && !self.text("运行环境尚未就绪").exists
         }
 
         selectScene("报告 · 长表与缺测")

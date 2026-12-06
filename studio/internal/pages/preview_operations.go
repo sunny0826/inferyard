@@ -147,6 +147,8 @@ func (p *previewSession) dispatchStep(op previewStep) {
 	switch op {
 	case previewPrepareEnvironment:
 		p.prepareEnvironment()
+	case previewCancelEnvironment:
+		p.cancelEnvironment()
 	case previewCheckDevice:
 		p.checkDevice()
 	case previewStartEngine, previewRetryBenchmark:
