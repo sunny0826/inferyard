@@ -83,22 +83,26 @@ func kvLabelWidth(c *ui.Context) float32 {
 	return min(base, 200)
 }
 
-func buttonHorizontalPad(t designTokens, size controlSize) float32 {
+func buttonHorizontalPad(_ designTokens, size controlSize) float32 {
+	base := tactileButtonBaseLabelSize
 	switch size {
 	case sizeSM:
-		return t.Density.Row + 2
+		base = 12
 	case sizeLG:
-		return t.Density.Section + 2
-	default:
-		return t.Density.Stack + 2
+		base = 16
 	}
+	return tactileButtonMetricsForLabel(base).PaddingX
 }
 
-func buttonFontSize(t designTokens, size controlSize) float32 {
-	if size == sizeSM {
-		return t.Type.Caption
+func buttonFontSize(_ designTokens, size controlSize) float32 {
+	switch size {
+	case sizeSM:
+		return 12
+	case sizeLG:
+		return 16
+	default:
+		return tactileButtonBaseLabelSize
 	}
-	return t.Type.Body
 }
 
 type busyHoldButtonState struct {
@@ -107,7 +111,7 @@ type busyHoldButtonState struct {
 }
 
 func busyHoldButton(c *ui.Context, variant components.ButtonVariant, label string, active bool) ui.Element {
-	t := tokens(c)
+	m := tactileButtonMetricsFor(c, sizeMD)
 	b := applyButtonVariantStyle(c, styleButtonSize(c, components.Button(c, "", variant), sizeMD), variant, sizeMD).Label(label)
 	showSpinner := delayedVisible(c, b, "btn-spinner", active)
 	st := ui.Local(b, "busy-hold-w", func() busyHoldButtonState {
@@ -117,28 +121,25 @@ func busyHoldButton(c *ui.Context, variant components.ButtonVariant, label strin
 		st.lastLabel = label
 		st.idleWidth = 0
 	}
-	textW, _ := c.MeasureText(0, ui.Span{Text: label, Size: t.Type.Body, Weight: 500})
-	naturalW := float32(math.Ceil(float64(textW))) + buttonHorizontalPad(t, sizeMD)*2 + 2
+	textW, _ := c.MeasureText(0, ui.Span{Text: label, Size: m.LabelSize, Weight: 600})
+	naturalW := float32(math.Ceil(float64(textW))) + m.PaddingX*2 + m.Border*2
 	if !showSpinner {
 		if measured := b.LayoutBounds().W; measured > 0 {
 			st.idleWidth = measured
 		}
 	}
-	applyButtonOpticalPadding(b, t, sizeMD, buttonIconNone)
+	applyButtonOpticalPaddingWithMetrics(b, m, buttonIconNone)
 	if showSpinner {
 		holdW := max(naturalW, st.idleWidth)
-		spinnerColor := t.Color.FgPrimary
-		if variant == components.ButtonPrimary {
-			spinnerColor = t.Color.FgOnAccent
-		}
+		spinnerColor := tactileButtonTokensFor(variant, c.Theme().Dark).Rest.Label
 		b.Width(holdW).Justify(ui.Center).AlignItems(ui.Center)
 		b.Children(func() {
-			dotLoader(c, dots.PatternSpinner, 14, spinnerColor, trf(c, "common.loading.action_busy", "label", label))
+			dotLoader(c, dots.PatternSpinner, m.IconSize, spinnerColor, trf(c, "common.loading.action_busy", "label", label))
 		})
 		return b
 	}
 	b.Children(func() {
-		ui.Text(c, label).SingleLine()
+		ui.Text(c, label).FontSize(m.LabelSize).FontWeight(600).SingleLine()
 	})
 	return b
 }
@@ -150,12 +151,10 @@ type morphingButtonState struct {
 }
 
 func morphingLabelButton(c *ui.Context, key string, variant components.ButtonVariant, size controlSize, label string) ui.Element {
-	t := tokens(c)
+	m := tactileButtonMetricsFor(c, size)
 	b := applyButtonVariantStyle(c, styleButtonSize(c, components.Button(c.Key(key), "", variant), size), variant, size).Label(label)
-	fontSize := buttonFontSize(t, size)
-	padX := buttonHorizontalPad(t, size)
-	textW, _ := c.MeasureText(0, ui.Span{Text: label, Size: fontSize, Weight: 500})
-	targetW := float32(math.Ceil(float64(textW))) + padX*2 + 2
+	textW, _ := c.MeasureText(0, ui.Span{Text: label, Size: m.LabelSize, Weight: 600})
+	targetW := float32(math.Ceil(float64(textW))) + m.PaddingX*2 + m.Border*2
 
 	st := ui.Local(b, "morph-label", func() morphingButtonState {
 		return morphingButtonState{curLabel: label}
@@ -198,10 +197,10 @@ func morphingLabelButton(c *ui.Context, key string, variant components.ButtonVar
 			if crossFading {
 				ui.Box(c).Absolute().Left(0).Right(0).Top(0).Bottom(0).
 					AlignItems(ui.Center).Justify(ui.Center).Opacity(1 - progress).PassThrough().Children(func() {
-					ui.Text(c, st.prevLabel).FontSize(fontSize).SingleLine()
+					ui.Text(c, st.prevLabel).FontSize(m.LabelSize).FontWeight(600).SingleLine()
 				})
 			}
-			cur := ui.Text(c, label).FontSize(fontSize).SingleLine()
+			cur := ui.Text(c, label).FontSize(m.LabelSize).FontWeight(600).SingleLine()
 			if crossFading {
 				cur.Opacity(progress)
 			}

@@ -276,12 +276,12 @@ func renderReportExpandToggleButton(c *ui.Context, spec reportTableRowSpec, tota
 	}
 	var btn ui.Element
 	if spec.expanded && !c.Preferences().HighContrast {
-		face := neutralTactileIconFace(c)
-		face.restBg = t.Color.AccentSelection
-		face.hoverBg = t.Color.AccentSelection
-		face.restBorder = t.Color.Accent.Alpha(.38)
-		face.hoverBorder = t.Color.Accent.Alpha(.55)
-		btn = studioSquareIconButton(c, toggleIcon, toggleLabel, face, t.Color.Accent)
+		vt := tactileLightTintedTokens(
+			t.Color.AccentSelection, t.Color.AccentSelection, t.Color.SurfacePressed,
+			t.Color.Accent.Alpha(.38), t.Color.Accent.Alpha(.55), t.Color.Accent.Alpha(.65),
+			t.Color.Accent, c.Theme().Dark,
+		)
+		btn = studioSquareIconButton(c, toggleIcon, toggleLabel, vt)
 	} else {
 		btn = outlineIconButton(c, toggleIcon, toggleLabel)
 	}

@@ -167,15 +167,20 @@ func (p *previewSession) dsChartCard(c *ui.Context) {
 func (p *previewSession) dsTokensAndContrastCard(c *ui.Context, pal paletteColors) {
 	t := tokens(c)
 	rim := swatchRim(c)
+	dark := c.Theme().Dark
+	priTok := tactilePrimaryTokens(dark)
+	secTok := tactileSecondaryTokens(dark)
+	terTok := tactileTertiaryTokens(dark)
 	checks := []struct {
 		labelKey string
 		fg, bg   ui.Color
 	}{
 		{"preview.ds.contrast.body", t.Color.FgPrimary, t.Color.Surface},
 		{"preview.ds.contrast.muted", t.Color.FgSecondary, t.Color.Surface},
-		{"preview.ds.contrast.primary_btn", t.Color.FgOnAccent, t.Color.Accent},
-		{"preview.ds.contrast.primary_hover", t.Color.FgOnAccent, t.Color.AccentHover},
-		{"preview.ds.contrast.secondary_btn", t.Color.FgPrimary, pal.buttons.secondaryBg},
+		{"preview.ds.contrast.primary_btn", priTok.Rest.Label, priTok.Rest.FaceFrom},
+		{"preview.ds.contrast.primary_hover", priTok.Hover.Label, priTok.Hover.FaceFrom},
+		{"preview.ds.contrast.secondary_btn", secTok.Rest.Label, secTok.Rest.FaceTo},
+		{"preview.ds.contrast.tertiary_btn", terTok.Rest.Label, terTok.Rest.FaceTo},
 		{"preview.ds.contrast.danger_btn", pal.buttons.dangerFg, pal.buttons.dangerBg},
 		{"preview.ds.contrast.danger_solid", ui.Hex("#ffffff"), pal.buttons.dangerSolid},
 		{"preview.ds.contrast.success_badge", t.Color.Success.Fg, t.Color.Success.SubtleBg},

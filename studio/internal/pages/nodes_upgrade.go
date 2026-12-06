@@ -51,17 +51,16 @@ func (s *viewState) nodeUpgradeIconButton(c *ui.Context, node core.NodeSnapshot)
 	a11y := label + " · " + nodeDisplayName(node)
 	if running {
 		t := tokens(c)
-		face := neutralTactileIconFace(c)
+		m := studioSquareIconMetrics(t)
 		b := ui.ButtonBase(c).
 			Size(t.Control.MD, t.Control.MD).
 			Shrink(0).
-			Radius(face.radius).
 			AlignSelf(ui.Start).
 			AlignItems(ui.Center).
 			Justify(ui.Center).
 			Label(a11y).
 			Disabled(true)
-		applyTactileButtonFace(b, face)
+		applyTactileButtonMaterial(c, b, neutralTactileIconFace(c), m)
 		b.Children(func() {
 			dotLoader(c, dots.PatternOrbit, 14, t.Color.Accent, "")
 		})

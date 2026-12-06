@@ -8,95 +8,45 @@ import (
 	"inferyard/studio/internal/icons/remixicon"
 )
 
+func studioSquareIconMetrics(t designTokens) tactileButtonMetrics {
+	return tactileButtonMetricsForLabel(t.Control.MD * tactileButtonBaseLabelSize / 40)
+}
+
 func studioSquareIconButton(
 	c *ui.Context,
 	icon func() *ui.SVG,
 	label string,
-	face tactileButtonFaceSpec,
-	fg ui.Color,
+	vt tactileVariantTokens,
 ) ui.Element {
 	t := tokens(c)
+	m := studioSquareIconMetrics(t)
 	b := ui.ButtonBase(c).
 		Size(t.Control.MD, t.Control.MD).
 		Shrink(0).
-		Radius(face.radius).
 		AlignSelf(ui.Start).
 		AlignItems(ui.Center).
-		Justify(ui.Center).
-		TextColor(fg)
+		Justify(ui.Center)
 	if label != "" {
 		b.Label(label)
 		studioTooltip(c, b, label)
 	}
-	applyTactileButtonFace(b, face)
+	fg, _, _, _ := applyTactileButtonMaterial(c, b, vt, m)
 	b.Children(func() {
 		components.Icon(c, icon).Size(15, 15).TextColor(fg).Role(ui.RoleNone)
 	})
 	return b
 }
 
-func neutralTactileIconFace(c *ui.Context) tactileButtonFaceSpec {
-	t := tokens(c)
-	dark := c.Theme().Dark
-	bp := paletteFor(dark).buttons
-	restBg, hovBg, prsBg := t.Color.Surface, t.Color.SurfaceHover, t.Color.SurfacePressed
-	restBdr, hovBdr := t.Color.BorderDefault, t.Color.BorderStrong
-	if bp.secondaryBg.A > 0 && !c.Preferences().HighContrast {
-		restBg, hovBg, prsBg = bp.secondaryBg, bp.secondaryHover, bp.secondaryPressed
-		restBdr = bp.secondaryBorder
-		if bp.secondaryBorderHover.A > 0 {
-			hovBdr = bp.secondaryBorderHover
-		}
-	}
-	topHi, botLip, shCol, shY, shBlur := tactileNeutralDepth(dark)
-	if c.Preferences().HighContrast {
-		topHi, botLip, shCol = ui.Color{}, ui.Color{}, ui.Color{}
-	}
-	return tactileButtonFaceSpec{
-		radius:         t.Radius.Control,
-		restBg:         restBg,
-		hoverBg:        hovBg,
-		pressedBg:      prsBg,
-		disabledBg:     t.Color.Canvas.Mix(t.Color.Surface, .5),
-		restBorder:     restBdr,
-		hoverBorder:    hovBdr,
-		pressedBorder:  hovBdr,
-		disabledBorder: t.Color.BorderSubtle,
-		topHighlight:   topHi,
-		bottomLip:      botLip,
-		shadowColor:    shCol,
-		shadowY:        shY,
-		shadowBlur:     shBlur,
-	}
+func neutralTactileIconFace(c *ui.Context) tactileVariantTokens {
+	return tactileSecondaryTokens(c.Theme().Dark)
 }
 
 func outlineIconButton(c *ui.Context, icon func() *ui.SVG, label string) ui.Element {
-	return studioSquareIconButton(c, icon, label, neutralTactileIconFace(c), tokens(c).Color.FgPrimary)
+	return studioSquareIconButton(c, icon, label, neutralTactileIconFace(c))
 }
 
 func primaryIconButton(c *ui.Context, icon func() *ui.SVG, label string) ui.Element {
-	t := tokens(c)
-	dark := c.Theme().Dark
-	restBdr, topHi, botLip := solidButtonRim(t.Color.Accent)
-	hovBdr, _, _ := solidButtonRim(t.Color.AccentHover)
-	prsBdr, _, _ := solidButtonRim(t.Color.AccentPressed)
-	shCol, shY, shBlur := tactileSolidShadow(dark)
-	return studioSquareIconButton(c, icon, label, tactileButtonFaceSpec{
-		radius:         t.Radius.Control,
-		restBg:         t.Color.Accent,
-		hoverBg:        t.Color.AccentHover,
-		pressedBg:      t.Color.AccentPressed,
-		disabledBg:     t.Color.Accent,
-		restBorder:     restBdr,
-		hoverBorder:    hovBdr,
-		pressedBorder:  prsBdr,
-		disabledBorder: t.Color.Accent,
-		topHighlight:   topHi,
-		bottomLip:      botLip,
-		shadowColor:    shCol,
-		shadowY:        shY,
-		shadowBlur:     shBlur,
-	}, t.Color.FgOnAccent)
+	return studioSquareIconButton(c, icon, label, tactilePrimaryTokens(c.Theme().Dark))
 }
 
 func dangerIconButton(c *ui.Context, icon func() *ui.SVG, label string) ui.Element {
@@ -104,31 +54,32 @@ func dangerIconButton(c *ui.Context, icon func() *ui.SVG, label string) ui.Eleme
 	t := tokens(c)
 	danger := t.State.Danger
 	bp := paletteFor(theme.Dark).buttons
-	face := neutralTactileIconFace(c)
+	baseSec := tactileSecondaryTokens(theme.Dark)
 	fg := danger.Mix(theme.Text, .18)
-	face.hoverBg = theme.Surface.Mix(danger, .10)
-	face.pressedBg = theme.Surface.Mix(danger, .18)
-	face.hoverBorder = danger.Alpha(.45)
-	face.pressedBorder = danger.Alpha(.62)
+	hovBg := theme.Surface.Mix(danger, .10)
+	prsBg := theme.Surface.Mix(danger, .18)
+	hovBorder := danger.Alpha(.45)
+	prsBorder := danger.Alpha(.62)
 	if bp.dangerFg.A > 0 && !c.Preferences().HighContrast {
 		fg = bp.dangerFg
 		if bp.dangerBg.A > 0 {
-			face.hoverBg = bp.dangerBg
+			hovBg = bp.dangerBg
 		}
 		if bp.dangerPressed.A > 0 {
-			face.pressedBg = bp.dangerPressed
+			prsBg = bp.dangerPressed
 		}
 		if bp.dangerBorder.A > 0 {
-			face.hoverBorder = bp.dangerBorder
-			face.pressedBorder = bp.dangerBorder
+			hovBorder = bp.dangerBorder
+			prsBorder = bp.dangerBorder
 		}
 	}
+	vt := tactileLightTintedTokens(baseSec.Rest.FaceTo, hovBg, prsBg, baseSec.Rest.Edge, hovBorder, prsBorder, fg, theme.Dark)
+	vt.Rest.FaceFrom = baseSec.Rest.FaceFrom
+	vt.Rest.FaceTo = baseSec.Rest.FaceTo
 	if c.Preferences().HighContrast {
-		face.restBorder = danger
-		face.hoverBorder = danger
-		face.pressedBorder = danger
+		vt.Rest.Edge, vt.Hover.Edge, vt.Pressed.Edge = danger, danger, danger
 	}
-	return studioSquareIconButton(c, icon, label, face, fg)
+	return studioSquareIconButton(c, icon, label, vt)
 }
 
 func cardSquareIconButton(
@@ -299,20 +250,18 @@ func spinRefreshAngle(c *ui.Context, b ui.Element, active bool) float32 {
 
 func refreshIconButton(c *ui.Context, label string, active bool) ui.Element {
 	t := tokens(c)
-	face := neutralTactileIconFace(c)
+	m := studioSquareIconMetrics(t)
 	b := ui.ButtonBase(c).
 		Size(t.Control.MD, t.Control.MD).
 		Shrink(0).
-		Radius(face.radius).
 		AlignSelf(ui.Start).
 		AlignItems(ui.Center).
 		Justify(ui.Center).
-		TextColor(t.Color.FgPrimary).
 		Label(label)
-	applyTactileButtonFace(b, face)
+	fg, _, _, _ := applyTactileButtonMaterial(c, b, neutralTactileIconFace(c), m)
 	angle := spinRefreshAngle(c, b, active)
 	b.Children(func() {
-		icon := components.Icon(c, remixicon.RefreshCw).Size(15, 15).TextColor(t.Color.FgPrimary)
+		icon := components.Icon(c, remixicon.RefreshCw).Size(15, 15).TextColor(fg)
 		if angle != 0 {
 			icon.Rotate(angle)
 		}

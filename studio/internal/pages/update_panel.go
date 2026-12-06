@@ -167,14 +167,14 @@ func (s *viewState) updateSettingRow(c *ui.Context) {
 }
 
 func updateExternalButton(c *ui.Context, label string) ui.Element {
-	t := tokens(c)
+	m := tactileButtonMetricsFor(c, sizeMD)
 	b := outlineButton(c, "").Label(label).Cursor(ui.CursorPointer)
-	applyButtonOpticalPadding(b, t, sizeMD, buttonIconTrailing)
+	applyButtonOpticalPaddingWithMetrics(b, m, buttonIconTrailing)
 	b.Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight + 2).Children(func() {
-			ui.Text(c, label).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).SingleLine()
-			ui.Box(c).Size(14, 14).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-				components.Icon(c, remixicon.ArrowUpRight).Size(13, 13).TextColor(t.Color.FgSecondary).Role(ui.RoleNone)
+		ui.Row(c).AlignItems(ui.Center).Gap(m.IconGap).Children(func() {
+			ui.Text(c, label).FontSize(m.LabelSize).FontWeight(600).SingleLine()
+			ui.Box(c).Size(m.IconSize, m.IconSize).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+				components.Icon(c, remixicon.ArrowUpRight).Size(m.ArrowSize, m.ArrowSize).Role(ui.RoleNone)
 			})
 		})
 	})

@@ -127,7 +127,7 @@ func headerPrimaryCTAButton(
 ) ui.Element {
 	t := tokens(c)
 	sz := headerControlSize(c)
-	rad := max(t.Radius.SM, t.Radius.Control-1)
+	m := tactileButtonMetricsForLabel(sz * tactileButtonBaseLabelSize / 40)
 	padLeft := float32(10)
 	if icon != nil {
 		padLeft = 8
@@ -139,21 +139,18 @@ func headerPrimaryCTAButton(
 	b := ui.ButtonBase(c).
 		Height(sz).
 		Shrink(0).
-		Radius(rad).
 		Padding(0, 10, 0, padLeft).
 		AlignSelf(ui.Center).
 		AlignItems(ui.Center).
 		Justify(ui.Center).
-		Background(t.Color.Accent).
-		TextColor(t.Color.FgOnAccent).
 		Label(a11y)
-	applyDeferredButtonFace(b, rad, t.Color.AccentHover, t.Color.AccentPressed, ui.Color{}, ui.Color{})
+	fg, _, _, _ := applyTactileButtonMaterial(c, b, tactilePrimaryTokens(c.Theme().Dark), m)
 	b.Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(5).Children(func() {
 			if icon != nil {
-				components.Icon(c, icon).Size(14, 14).TextColor(t.Color.FgOnAccent).Role(ui.RoleNone)
+				components.Icon(c, icon).Size(14, 14).TextColor(fg).Role(ui.RoleNone)
 			}
-			ui.Text(c, visibleLabel).FontSize(t.Type.Caption).FontWeight(500).SingleLine().TextColor(t.Color.FgOnAccent)
+			ui.Text(c, visibleLabel).FontSize(t.Type.Caption).FontWeight(600).SingleLine().TextColor(fg)
 		})
 	})
 	if accessibleLabel != "" && accessibleLabel != visibleLabel {

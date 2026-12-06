@@ -63,89 +63,104 @@ type emptyStateOptions struct {
 	Action      func()
 }
 
-func buttonRadiusForSize(t designTokens, size controlSize) float32 {
-	if size == sizeSM {
-		return t.Radius.SM
+func buttonRadiusForSize(_ designTokens, size controlSize) float32 {
+	base := tactileButtonBaseLabelSize
+	switch size {
+	case sizeSM:
+		base = 12
+	case sizeLG:
+		base = 16
 	}
-	return t.Radius.Control
+	return tactileButtonMetricsForLabel(base).Radius
 }
 
 func styleButtonSize(c *ui.Context, b ui.Element, size controlSize) ui.Element {
-	t := tokens(c)
-	b.Shrink(0).Radius(buttonRadiusForSize(t, size)).MaxWidthPercent(100).AlignSelf(ui.Start).FontWeight(500)
-	switch size {
-	case sizeSM:
-		return b.MinHeight(t.Control.SM).Padding(t.Density.Hairline, t.Density.Row+2).FontSize(t.Type.Caption)
-	case sizeLG:
-		return b.MinHeight(t.Control.LG).Padding(t.Density.Row, t.Density.Section+2).FontSize(t.Type.Body)
-	default:
-		return b.MinHeight(t.Control.MD).Padding(t.Density.Tight, t.Density.Stack+2)
-	}
+	m := tactileButtonMetricsFor(c, size)
+	return b.Shrink(0).
+		MinHeight(m.Height).
+		Padding(0, m.PaddingX).
+		Radius(m.Radius).
+		MaxWidthPercent(100).
+		AlignSelf(ui.Start).
+		FontSize(m.LabelSize).
+		FontWeight(600)
 }
 
 func applyButtonVariantStyle(c *ui.Context, b ui.Element, variant components.ButtonVariant, size controlSize) ui.Element {
-	t := tokens(c)
-	dark := c.Theme().Dark
-	rad := buttonRadiusForSize(t, size)
-	switch variant {
-	case components.ButtonPrimary:
-		restBdr, topHi, botLip := solidButtonRim(t.Color.Accent)
-		hovBdr, _, _ := solidButtonRim(t.Color.AccentHover)
-		prsBdr, _, _ := solidButtonRim(t.Color.AccentPressed)
-		shCol, shY, shBlur := tactileSolidShadow(dark)
-		b.TextColor(t.Color.FgOnAccent)
-		applyTactileButtonFace(b, tactileButtonFaceSpec{
-			radius:         rad,
-			restBg:         t.Color.Accent,
-			hoverBg:        t.Color.AccentHover,
-			pressedBg:      t.Color.AccentPressed,
-			disabledBg:     t.Color.Accent,
-			restBorder:     restBdr,
-			hoverBorder:    hovBdr,
-			pressedBorder:  prsBdr,
-			disabledBorder: t.Color.Accent,
-			topHighlight:   topHi,
-			bottomLip:      botLip,
-			shadowColor:    shCol,
-			shadowY:        shY,
-			shadowBlur:     shBlur,
-		})
-	case components.ButtonSecondary:
-		applySecondaryButtonPalette(c, b, rad)
-	case components.ButtonOutline:
-		if !c.Preferences().HighContrast {
-			b.TextColor(t.Color.FgPrimary)
-			applyTactileButtonFace(b, tactileButtonFaceSpec{
-				radius:         rad,
-				restBg:         ui.Color{},
-				hoverBg:        t.Color.SurfaceHover,
-				pressedBg:      t.Color.SurfacePressed,
-				disabledBg:     ui.Color{},
-				restBorder:     t.Color.BorderDefault,
-				hoverBorder:    t.Color.BorderStrong,
-				pressedBorder:  t.Color.BorderStrong,
-				disabledBorder: t.Color.BorderSubtle,
-			})
-		}
-	case components.ButtonGhost:
-		if !c.Preferences().HighContrast {
-			b.TextColor(t.Color.FgPrimary)
-			applyTactileButtonFace(b, tactileButtonFaceSpec{
-				radius:    rad,
-				hoverBg:   t.Color.SurfaceHover,
-				pressedBg: t.Color.SurfacePressed,
-			})
-		}
+	m := tactileButtonMetricsFor(c, size)
+	vt := tactileButtonTokensFor(variant, c.Theme().Dark)
+	applyTactileButtonMaterial(c, b, vt, m)
+	if variant == components.ButtonLink {
+		b.Padding(0, m.ArrowNudgeX+2*m.U, 0, 2*m.U).Cursor(ui.CursorPointer)
 	}
 	return b
+}
+
+func renderTactileTextButtonContent(
+	c *ui.Context,
+	b ui.Element,
+	m tactileButtonMetrics,
+	label string,
+	leadingIcon func() *ui.SVG,
+	labelColor, underlineColor ui.Color,
+	hovered, pressed bool,
+) {
+	nudgeTarget := float32(0)
+	if hovered || pressed {
+		nudgeTarget = m.ArrowNudgeX
+	}
+	nudgeX := b.AnimateTo("tactile-arrow-x", nudgeTarget, ui.Animation{
+		Duration: scaledButtonDuration(buttonTransformDuration),
+		Ease:     motionEaseOut,
+	})
+	ulThick := m.UnderlineThickness
+	ulCol := underlineColor
+	b.Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Gap(m.ArrowGap).Children(func() {
+			if leadingIcon != nil {
+				ui.Box(c).Size(m.IconSize, m.IconSize).Shrink(0).
+					Padding(0, 0, m.UnderlineOffset, 0).
+					AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+					components.Icon(c, leadingIcon).Size(m.IconSize, m.IconSize).TextColor(labelColor).Role(ui.RoleNone)
+				})
+			}
+			labelWrap := ui.Box(c).Padding(0, 0, m.UnderlineOffset, 0)
+			labelWrap.Draw(func(p *ui.Painter, r ui.Rect) {
+				if ulCol.A > 0 && r.W > 0 {
+					y := r.Y + r.H - ulThick
+					p.Fill(ui.Rect{X: r.X, Y: y, W: r.W, H: ulThick}, ulCol, 0)
+				}
+			})
+			labelWrap.Children(func() {
+				ui.Text(c, label).FontSize(m.LabelSize).FontWeight(600).TextColor(labelColor).SingleLine()
+			})
+			arrowSlot := ui.Box(c).Size(m.ArrowSize, m.ArrowSize).Shrink(0).
+				Margin(0, 0, m.UnderlineOffset, 0).
+				AlignItems(ui.Center).Justify(ui.Center)
+			if nudgeX != 0 {
+				arrowSlot.Translate(nudgeX, 0)
+			}
+			arrowSlot.Children(func() {
+				components.Icon(c, remixicon.ArrowRight).Size(m.ArrowSize, m.ArrowSize).TextColor(labelColor).Role(ui.RoleNone)
+			})
+		})
+	})
 }
 
 func outlineButton(c *ui.Context, label string) ui.Element {
 	return sizedButton(c, components.ButtonOutline, sizeMD, label)
 }
 
+func tertiaryButton(c *ui.Context, label string) ui.Element {
+	return sizedButton(c, components.ButtonOutline, sizeMD, label)
+}
+
 func ghostButton(c *ui.Context, label string) ui.Element {
 	return sizedButton(c, components.ButtonGhost, sizeMD, label)
+}
+
+func textButton(c *ui.Context, label string) ui.Element {
+	return sizedButton(c, components.ButtonLink, sizeMD, label)
 }
 
 func iconButton(c *ui.Context, icon func() *ui.SVG, label string, style components.IconButtonStyle) ui.Element {
@@ -166,6 +181,20 @@ func iconButton(c *ui.Context, icon func() *ui.SVG, label string, style componen
 }
 
 func sizedButton(c *ui.Context, variant components.ButtonVariant, size controlSize, label string) ui.Element {
+	if variant == components.ButtonLink {
+		m := tactileButtonMetricsFor(c, size)
+		vt := tactileButtonTokensFor(variant, c.Theme().Dark)
+		b := styleButtonSize(c, ui.ButtonBase(c).Role(ui.RoleButton).Cursor(ui.CursorPointer), size).
+			Padding(0, m.ArrowNudgeX+2*m.U, 0, 2*m.U)
+		if label != "" {
+			b.Label(label)
+		}
+		labelColor, underlineColor, hovered, pressed := applyTactileButtonMaterial(c, b, vt, m)
+		if label != "" {
+			renderTactileTextButtonContent(c, b, m, label, nil, labelColor, underlineColor, hovered, pressed)
+		}
+		return b
+	}
 	b := styleButtonSize(c, components.Button(c, label, variant), size)
 	return applyButtonVariantStyle(c, b, variant, size)
 }
