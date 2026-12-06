@@ -76,6 +76,18 @@ def test_unknown_cli_flags_allowed_and_credential_flags_blocked(tmp_path: Path) 
         validate_arguments(cfg_cred)
 
 
+def test_vllm_startup_defaults_to_040_gpu_memory_utilization() -> None:
+    from inferyard.config.local_engines import launch
+
+    inst = {"family": "vllm", "working_directory": "/tmp"}
+    for backend in ("cpu", "metal"):
+        args, _ = launch.startup(inst, "/tmp/model", "m", 8192, 48857, backend=backend)
+        assert args.count("--gpu-memory-utilization") == 1, args
+        assert args[args.index("--gpu-memory-utilization") + 1] == "0.40", args
+    default_args, _ = launch.startup(inst, "/tmp/model", "m", 8192, 48857)
+    assert default_args[default_args.index("--gpu-memory-utilization") + 1] == "0.40"
+
+
 def test_vllm_startup_enforces_eager_only_when_cpu_is_confirmed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

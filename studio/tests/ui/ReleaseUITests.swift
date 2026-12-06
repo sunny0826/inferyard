@@ -39,8 +39,7 @@ final class ReleaseUITests: XCTestCase {
         click("模型库")
         expectText("已安装的模型")
         expectExists(app.buttons["下载设置"], timeout: 10)
-        click("硬件详情")
-        expectExists(app.buttons["刷新设备"], timeout: 10)
+        openAndCloseHardwareStatus()
         click("服务")
         expectText("受管服务")
         click("设置")
@@ -53,6 +52,22 @@ final class ReleaseUITests: XCTestCase {
         keepScreenshot("Production settings")
         click("报告")
         openRealReport()
+    }
+
+    /// openAndCloseHardwareStatus opens the hardware popover from the sidebar
+    /// footer icon button, whose accessibility name is the localized hardware
+    /// title plus the live summary, then closes it again so the popover does not
+    /// cover the sidebar navigation the rest of the smoke test clicks.
+    private func openAndCloseHardwareStatus() {
+        let hardware = app.buttons.matching(
+            NSPredicate(format: "title BEGINSWITH %@ OR label BEGINSWITH %@", "本机硬件 · ", "本机硬件 · ")
+        ).firstMatch
+        expectExists(hardware, timeout: 10)
+        wait("Hardware status button is enabled", timeout: 10) { hardware.isEnabled && hardware.isHittable }
+        hardware.click()
+        expectExists(app.buttons["刷新设备"], timeout: 10)
+        hardware.click()
+        wait("Hardware popover closes", timeout: 10) { !self.app.buttons["刷新设备"].exists }
     }
 
     private func openRealReport() {

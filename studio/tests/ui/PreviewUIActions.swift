@@ -206,6 +206,35 @@ extension PreviewUITests {
         button.click()
     }
 
+    /// dismissSystemNotificationIfNeeded clears a foreground macOS system
+    /// dialog and hands focus back to the app under test. On CI runners
+    /// `com.apple.UserNotificationCenter` can present a dialog in the middle of
+    /// the screen, which swallows the next synthesized click, so a click that
+    /// was delivered to the app can silently do nothing.
+    ///
+    /// Returns whether a system dialog was found, so callers can log the retry.
+    @discardableResult
+    func dismissSystemNotificationIfNeeded() -> Bool {
+        let center = XCUIApplication(bundleIdentifier: "com.apple.UserNotificationCenter")
+        let dialog = center.dialogs.firstMatch
+        let alert = center.alerts.firstMatch
+        guard dialog.exists || alert.exists else { return false }
+        for label in ["关闭", "取消", "稍后", "Close", "Cancel", "Later", "Not Now"] {
+            let candidate = center.buttons[label].firstMatch
+            if candidate.exists && candidate.isHittable {
+                candidate.click()
+                break
+            }
+        }
+        let deadline = ProcessInfo.processInfo.systemUptime + 3
+        while ProcessInfo.processInfo.systemUptime < deadline {
+            if !dialog.exists && !alert.exists { break }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        }
+        app.activate()
+        return true
+    }
+
     func click(_ label: String, timeout: TimeInterval = 5) {
         let content = contentScrollView
         let contentButton = content.buttons[label].firstMatch

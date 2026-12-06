@@ -114,6 +114,18 @@ func TestServiceParamsEngineFirstCascadeTiersRoundTripAndNamedPresets(t *testing
 	if s.serviceParams.vllmTP != "" || s.serviceParams.vllmMemUtil != "" || s.serviceParams.vllmMaxSeqs != "" {
 		t.Fatalf("expected reset defaults to clear all vLLM overrides, got %+v", s.serviceParams)
 	}
+	// Default preview (no custom memory cap) must keep the vLLM Metal-safe default.
+	s.serviceParams.engine = "vLLM · 0.8"
+	s.serviceParams.model = "Qwen2.5-7B-Instruct"
+	s.setServiceContextValue(vllmModel, hasVLLMModel, 32768)
+	defReq, defErr := s.parseServiceParamsRequest(vllmModel, hasVLLMModel)
+	if defErr != "" {
+		t.Fatalf("unexpected default vLLM parse error: %q", defErr)
+	}
+	defCmd := s.buildServiceParamsCommandPreview(vllmModel, hasVLLMModel, defReq)
+	if strings.Count(defCmd, "--gpu-memory-utilization") != 1 || !strings.Contains(defCmd, "--gpu-memory-utilization 0.40") {
+		t.Fatalf("expected default preview to carry --gpu-memory-utilization 0.40 once, got %q", defCmd)
+	}
 
 	// 5. Switch back to llama.cpp, verify Windows path round-trip, KV memory estimate, conflict warning, and primary flag rejection.
 	s.openServiceParamsDrawerForNew()
