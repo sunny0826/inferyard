@@ -3,6 +3,7 @@ package pages
 import (
 	"testing"
 
+	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 )
 
@@ -41,5 +42,31 @@ func TestStrataWizardAndServiceSelection(t *testing.T) {
 	models := s.compatibleModelsForStandaloneEngine(engine.Name)
 	if len(models) != 1 || models[0].Name != model.Name {
 		t.Fatalf("Strata service selector omitted prepared config: %+v", models)
+	}
+}
+
+func TestStrataAndPolyStrataBrandIcons(t *testing.T) {
+	cases := []struct {
+		name  string
+		dark  bool
+		want  *ui.SVG
+		color bool
+	}{
+		{"strata", false, svgBrandStrataLight, true},
+		{"strata", true, svgBrandStrataDark, true},
+		{"Strata · v0.2.26", false, svgBrandStrataLight, true},
+		{"Strata · v0.2.26", true, svgBrandStrataDark, true},
+		{"polystrata", false, svgBrandPolyStrata, true},
+		{"polystrata", true, svgBrandPolyStrata, true},
+		{"PolyStrata · 0.1.0", false, svgBrandPolyStrata, true},
+	}
+	for _, tc := range cases {
+		got, color := resolveBrandEngineIcon(tc.name, tc.dark)
+		if got != tc.want || color != tc.color {
+			t.Errorf("resolveBrandEngineIcon(%q, dark=%v) = (%v, %v), want (%v, %v)", tc.name, tc.dark, got, color, tc.want, tc.color)
+		}
+	}
+	if got := engineFamilyTitle("strata", "polystrata_server"); got != "Strata" {
+		t.Fatalf("engineFamilyTitle(strata) = %q, want %q", got, "Strata")
 	}
 }
