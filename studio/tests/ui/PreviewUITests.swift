@@ -121,6 +121,12 @@ final class PreviewUITests: XCTestCase {
         click("开始测评")
         dismissSystemNotificationIfNeeded()
         click("取消任务", timeout: 10)
+        if !poll(timeout: 1.5, condition: { self.app.buttons["确认取消任务"].exists }) {
+            dismissSystemNotificationIfNeeded()
+            if !app.buttons["确认取消任务"].exists && app.buttons["取消任务"].exists {
+                click("取消任务", timeout: 10)
+            }
+        }
         expectExists(app.buttons["确认取消任务"], timeout: 5)
         keepScreenshot("Cancel asks before discarding the run")
         if dismissSystemNotificationIfNeeded() || !app.buttons["确认取消任务"].exists {
