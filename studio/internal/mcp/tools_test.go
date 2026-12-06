@@ -77,35 +77,56 @@ func TestSystemSettingsAndEventsTools(t *testing.T) {
 		t.Fatalf("settings did not persist: %v", effective)
 	}
 
-	// EventBus recent + incremental polling.
-	_ = svc.Bus.Publish("mcp.test.one", map[string]any{"n": 1})
-	_ = svc.Bus.Publish("mcp.test.two", map[string]any{"n": 2})
+	// Settings update must emit settings.updated so idle GUI windows refresh live.
+	settingsEvResp, isErr := callTool(t, h, "studio_events", map[string]any{"limit": 20})
+	if isErr {
+		t.Fatalf("studio_events after settings update failed: %v", settingsEvResp)
+	}
+	foundSettingsEvent := false
+	for _, item := range settingsEvResp["events"].([]any) {
+		if item.(map[string]any)["type"] == "settings.updated" {
+			foundSettingsEvent = true
+			break
+		}
+	}
+	if !foundSettingsEvent {
+		t.Fatalf("expected settings.updated event after studio_settings_update, got %v", settingsEvResp)
+	}
 
+	// EventBus recent + incremental pagination (must never skip events when count > limit).
+	_ = svc.Bus.Publish("mcp.test.one", map[string]any{"n": 1})
 	evResp, isErr := callTool(t, h, "studio_events", map[string]any{"limit": 10})
 	if isErr {
 		t.Fatalf("studio_events failed: %v", evResp)
 	}
-	events := evResp["events"].([]any)
-	if len(events) < 2 {
-		t.Fatalf("expected at least 2 recent events, got %d", len(events))
-	}
 	latestID := evResp["latest_id"].(string)
 
+	_ = svc.Bus.Publish("mcp.test.two", map[string]any{"n": 2})
 	_ = svc.Bus.Publish("mcp.test.three", map[string]any{"n": 3})
-	incResp, isErr := callTool(t, h, "studio_events", map[string]any{"after_id": latestID})
+	_ = svc.Bus.Publish("mcp.test.four", map[string]any{"n": 4})
+
+	page1, isErr := callTool(t, h, "studio_events", map[string]any{"after_id": latestID, "limit": 2})
 	if isErr {
-		t.Fatalf("incremental studio_events failed: %v", incResp)
+		t.Fatalf("page 1 incremental studio_events failed: %v", page1)
 	}
-	if incResp["resync"] != false {
-		t.Fatalf("expected resync=false for exact string cursor, got %v", incResp)
+	if page1["resync"] != false || page1["has_more"] != true {
+		t.Fatalf("expected resync=false and has_more=true on page 1, got %v", page1)
 	}
-	incEvents := incResp["events"].([]any)
-	if len(incEvents) != 1 {
-		t.Fatalf("expected 1 incremental event, got %d (%v)", len(incEvents), incResp)
+	p1Events := page1["events"].([]any)
+	if len(p1Events) != 2 || p1Events[0].(map[string]any)["type"] != "mcp.test.two" || p1Events[1].(map[string]any)["type"] != "mcp.test.three" {
+		t.Fatalf("unexpected page 1 events: %v", p1Events)
 	}
-	first := incEvents[0].(map[string]any)
-	if first["type"] != "mcp.test.three" {
-		t.Fatalf("unexpected incremental event type: %v", first["type"])
+
+	page2, isErr := callTool(t, h, "studio_events", map[string]any{"after_id": page1["latest_id"].(string), "limit": 2})
+	if isErr {
+		t.Fatalf("page 2 incremental studio_events failed: %v", page2)
+	}
+	if page2["resync"] != false || page2["has_more"] != false {
+		t.Fatalf("expected resync=false and has_more=false on page 2, got %v", page2)
+	}
+	p2Events := page2["events"].([]any)
+	if len(p2Events) != 1 || p2Events[0].(map[string]any)["type"] != "mcp.test.four" {
+		t.Fatalf("unexpected page 2 events: %v", p2Events)
 	}
 }
 

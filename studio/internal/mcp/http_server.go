@@ -161,6 +161,11 @@ func (s *LocalServer) handleMCP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *LocalServer) handlePost(w http.ResponseWriter, r *http.Request) {
+	reqProto := strings.TrimSpace(r.Header.Get("MCP-Protocol-Version"))
+	if reqProto != "" && !isSupportedProtocolVersion(reqProto) {
+		http.Error(w, "unsupported MCP-Protocol-Version", http.StatusBadRequest)
+		return
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxRPCBodyBytes)
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
@@ -173,12 +178,11 @@ func (s *LocalServer) handlePost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reply, isInit, negotiated := s.handler.HandlePayload(r.Context(), body)
-	if isInit {
-		if sessionID, genErr := generateToken(); genErr == nil {
-			w.Header().Set("Mcp-Session-Id", sessionID[:32])
-		}
+	respProto := negotiated
+	if !isInit && reqProto != "" {
+		respProto = reqProto
 	}
-	w.Header().Set("MCP-Protocol-Version", negotiated)
+	w.Header().Set("MCP-Protocol-Version", respProto)
 	if len(reply) == 0 {
 		w.WriteHeader(http.StatusAccepted)
 		return

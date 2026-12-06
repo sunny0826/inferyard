@@ -243,3 +243,133 @@ func TestEndpointRejectsSymlink(t *testing.T) {
 		t.Fatal("expected ReadEndpointRecord to reject symlink")
 	}
 }
+
+func TestProtocolVersionPersistenceAndBridgeEdgeCases(t *testing.T) {
+	svc := newTestCoreService(t)
+	endpointPath := filepath.Join(t.TempDir(), "mcp-endpoint.json")
+	srv, err := StartLocalServer(svc, ServerOptions{EndpointPath: endpointPath})
+	if err != nil {
+		t.Fatalf("StartLocalServer: %v", err)
+	}
+	defer func() { _ = srv.Close(context.Background()) }()
+
+	// Unsupported MCP-Protocol-Version header is rejected with 400.
+	rec := srv.Endpoint()
+	client := &http.Client{Transport: &http.Transport{Proxy: nil}}
+	badVerReq, _ := http.NewRequest(http.MethodPost, rec.URL, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"}`))
+	badVerReq.Header.Set("Authorization", "Bearer "+rec.Token)
+	badVerReq.Header.Set("MCP-Protocol-Version", "1999-01-01")
+	badResp, err := client.Do(badVerReq)
+	if err != nil {
+		t.Fatalf("bad version POST: %v", err)
+	}
+	badResp.Body.Close()
+	if badResp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 for unsupported protocol version, got %d", badResp.StatusCode)
+	}
+
+	// Negotiating 2025-03-26 persists across subsequent bridge calls.
+	bridge, err := NewStdioBridge(BridgeOptions{EndpointPath: endpointPath})
+	if err != nil {
+		t.Fatalf("NewStdioBridge: %v", err)
+	}
+	_ = bridge.Dispatch(context.Background(), []byte(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}`))
+	_ = bridge.Dispatch(context.Background(), []byte(`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`))
+	bridge.mu.Lock()
+	gotVer := bridge.protocolVer
+	bridge.mu.Unlock()
+	if gotVer != "2025-03-26" {
+		t.Fatalf("expected bridge protocolVer to stay 2025-03-26, got %q", gotVer)
+	}
+
+	// Online 413 error is surfaced as JSON-RPC error, not studio_not_running.
+	hugePayload := []byte(`{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"studio_status","arguments":{"pad":"` + strings.Repeat("a", maxRPCBodyBytes+1024) + `"}}}`)
+	reply413 := bridge.Dispatch(context.Background(), hugePayload)
+	if strings.Contains(string(reply413), "studio_not_running") || !strings.Contains(string(reply413), "413") {
+		t.Fatalf("expected online 413 JSON-RPC error, got %s", string(reply413))
+	}
+
+	// Response exceeding bridge limit returns valid JSON-RPC error with matching ID instead of truncated JSON.
+	bridge.maxRespBytes = 64
+	oversized := bridge.Dispatch(context.Background(), []byte(`{"jsonrpc":"2.0","id":42,"method":"tools/list"}`))
+	var oversizedResp rpcResponse
+	if err := json.Unmarshal(oversized, &oversizedResp); err != nil {
+		t.Fatalf("oversized response must be valid JSON, got %v (%s)", err, string(oversized))
+	}
+	if oversizedResp.Error == nil || string(oversizedResp.ID) != "42" {
+		t.Fatalf("expected JSON-RPC error with id=42, got %s", string(oversized))
+	}
+}
+
+func TestStdioBridgeConcurrentDispatchDoesNotDeadlock(t *testing.T) {
+	svc := newTestCoreService(t)
+	endpointPath := filepath.Join(t.TempDir(), "mcp-endpoint.json")
+	srv, err := StartLocalServer(svc, ServerOptions{EndpointPath: endpointPath})
+	if err != nil {
+		t.Fatalf("StartLocalServer: %v", err)
+	}
+	defer func() { _ = srv.Close(context.Background()) }()
+
+	started := make(chan struct{})
+	unblock := make(chan struct{})
+	srv.handler.index["test_wait_confirm"] = Tool{
+		Meta: ToolMeta{Name: "test_wait_confirm", Description: "blocks until confirmed", InputSchema: objSchema(nil)},
+		Handler: func(ctx context.Context, _ *core.Service, _ json.RawMessage) (any, error) {
+			close(started)
+			select {
+			case <-unblock:
+				return map[string]any{"confirmed": true}, nil
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		},
+	}
+	srv.handler.index["test_send_confirm"] = Tool{
+		Meta: ToolMeta{Name: "test_send_confirm", Description: "unblocks waiting tool", InputSchema: objSchema(nil)},
+		Handler: func(_ context.Context, _ *core.Service, _ json.RawMessage) (any, error) {
+			close(unblock)
+			return map[string]any{"unblocked": true}, nil
+		},
+	}
+
+	bridge, err := NewStdioBridge(BridgeOptions{EndpointPath: endpointPath})
+	if err != nil {
+		t.Fatalf("NewStdioBridge: %v", err)
+	}
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("os.Pipe: %v", err)
+	}
+	defer pr.Close()
+	var stdout, stderr bytes.Buffer
+	done := make(chan error, 1)
+	go func() {
+		done <- bridge.Serve(context.Background(), pr, &stdout, &stderr)
+	}()
+
+	_, _ = pw.WriteString("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"test_wait_confirm\"}}\n")
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("first request did not reach handler")
+	}
+	// Second request on the exact same stdio stream must proceed while first is still waiting.
+	_, _ = pw.WriteString("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"test_send_confirm\"}}\n")
+	_ = pw.Close()
+
+	select {
+	case serveErr := <-done:
+		if serveErr != nil {
+			t.Fatalf("Serve failed: %v", serveErr)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("StdioBridge deadlocked on concurrent request")
+	}
+	lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("expected 2 JSON-RPC responses, got %d: %s", len(lines), stdout.String())
+	}
+	if !strings.Contains(stdout.String(), `"confirmed":true`) || !strings.Contains(stdout.String(), `"unblocked":true`) {
+		t.Fatalf("missing expected concurrent results: %s", stdout.String())
+	}
+}

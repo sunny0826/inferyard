@@ -24,6 +24,15 @@ var supportedProtocolVersions = []string{
 	"2024-11-05",
 }
 
+func isSupportedProtocolVersion(version string) bool {
+	for _, candidate := range supportedProtocolVersions {
+		if version == candidate {
+			return true
+		}
+	}
+	return false
+}
+
 type rpcRequest struct {
 	JSONRPC string          `json:"jsonrpc"`
 	ID      json.RawMessage `json:"id,omitempty"`
@@ -244,17 +253,15 @@ func (h *Handler) handleToolCall(ctx context.Context, rawParams json.RawMessage)
 	if err != nil {
 		return toolErrorResult(&ToolError{Code: "internal_error", Message: "failed to encode tool result"}), nil
 	}
-	var structured any
-	if err := json.Unmarshal(encoded, &structured); err == nil {
-		if _, isObj := structured.(map[string]any); isObj {
-			return map[string]any{
-				"content":           []map[string]any{{"type": "text", "text": string(encoded)}},
-				"structuredContent": structured,
-			}, nil
-		}
+	trimmed := bytes.TrimSpace(encoded)
+	if len(trimmed) > 0 && trimmed[0] == '{' {
+		return map[string]any{
+			"content":           []map[string]any{{"type": "text", "text": string(trimmed)}},
+			"structuredContent": json.RawMessage(trimmed),
+		}, nil
 	}
 	return map[string]any{
-		"content": []map[string]any{{"type": "text", "text": string(encoded)}},
+		"content": []map[string]any{{"type": "text", "text": string(trimmed)}},
 	}, nil
 }
 

@@ -1,9 +1,12 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"testing"
+
+	"inferyard/studio/internal/core"
 )
 
 func TestProtocolInitializeAndNegotiation(t *testing.T) {
@@ -127,5 +130,21 @@ func TestProtocolErrorsAndBatch(t *testing.T) {
 	}
 	if len(batchResp) != 2 {
 		t.Fatalf("expected 2 responses in batch (notification omitted), got %d", len(batchResp))
+	}
+}
+
+func TestStructuredContentPreserves64BitIntegers(t *testing.T) {
+	const exactNS = "1796553443533469123"
+	h := NewHandler(nil)
+	h.service = newTestCoreService(t)
+	h.index["test_big_int"] = Tool{
+		Meta: ToolMeta{Name: "test_big_int", Description: "test", InputSchema: objSchema(nil)},
+		Handler: func(_ context.Context, _ *core.Service, _ json.RawMessage) (any, error) {
+			return map[string]any{"st_mtime_ns": int64(1796553443533469123)}, nil
+		},
+	}
+	raw, _, _ := h.HandlePayload(context.Background(), []byte(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"test_big_int"}}`))
+	if !bytes.Contains(raw, []byte(`"structuredContent":{"st_mtime_ns":`+exactNS+`}`)) {
+		t.Fatalf("structuredContent lost 64-bit integer precision: %s", string(raw))
 	}
 }

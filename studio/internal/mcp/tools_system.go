@@ -189,13 +189,20 @@ func handleStudioEvents(_ context.Context, svc *core.Service, raw json.RawMessag
 			return nil, newToolError("invalid_request", "after_id must be an unsigned integer or decimal string")
 		}
 		events, resync, latest := svc.Bus.After(afterVal)
+		hasMore := false
+		pageCursor := latest
 		if len(events) > limit {
-			events = events[len(events)-limit:]
+			events = events[:limit]
+			hasMore = true
+			pageCursor = events[len(events)-1].ID
+		} else if len(events) > 0 {
+			pageCursor = events[len(events)-1].ID
 		}
 		return map[string]any{
 			"events":    toWire(events),
 			"resync":    resync,
-			"latest_id": strconv.FormatUint(latest, 10),
+			"has_more":  hasMore,
+			"latest_id": strconv.FormatUint(pageCursor, 10),
 		}, nil
 	}
 	events, latest := svc.Bus.Recent(limit)

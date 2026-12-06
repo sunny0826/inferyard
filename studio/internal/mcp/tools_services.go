@@ -89,9 +89,8 @@ func serviceTools() []Tool {
 		{
 			Meta: ToolMeta{
 				Name:        "services_stop_all",
-				Description: "Stop all active local managed services. Destructive: requires confirm=true.",
+				Description: "Stop all active local services and wait for exit, respecting active benchmark and sweep guards. Destructive: requires confirm=true.",
 				InputSchema: objSchema(map[string]any{
-					"wait":    boolProp("When true (default), wait for active services to exit."),
 					"confirm": boolProp("Must be true to stop all running local services."),
 				}, "confirm"),
 				Annotations: destructiveAnnotations("Stop All Local Services", false),
@@ -326,8 +325,7 @@ func handleServiceStop(ctx context.Context, svc *core.Service, raw json.RawMessa
 
 func handleServicesStopAll(ctx context.Context, svc *core.Service, raw json.RawMessage) (any, error) {
 	args, err := decodeArgs[struct {
-		Wait    *bool `json:"wait"`
-		Confirm bool  `json:"confirm"`
+		Confirm bool `json:"confirm"`
 	}](raw)
 	if err != nil {
 		return nil, err
@@ -335,14 +333,10 @@ func handleServicesStopAll(ctx context.Context, svc *core.Service, raw json.RawM
 	if err := requireConfirm(args.Confirm, "services_stop_all"); err != nil {
 		return nil, err
 	}
-	if args.Wait == nil || *args.Wait {
-		if apiE := svc.StopActiveServicesAndWait(ctx); apiE != nil {
-			return nil, apiErr(apiE)
-		}
-		return map[string]any{"stopped": true, "waited": true}, nil
+	if apiE := svc.StopActiveServicesAndWait(ctx); apiE != nil {
+		return nil, apiErr(apiE)
 	}
-	svc.StopAllManagedServices()
-	return map[string]any{"stopped": true, "waited": false}, nil
+	return map[string]any{"stopped": true}, nil
 }
 
 func handleServiceLogs(ctx context.Context, svc *core.Service, raw json.RawMessage) (any, error) {
