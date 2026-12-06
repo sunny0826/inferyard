@@ -119,6 +119,10 @@ func (p *previewSession) tickRun(id string, bundleIndex int, op previewBenchmark
 		if detail == nil || detail.Task.State != "running" {
 			return
 		}
+		if s.pendingDestructive.kind == string(destructiveCancelRun) && (s.pendingDestructive.id == id || slices.Contains(ids, s.pendingDestructive.id)) {
+			p.tickRun(id, bundleIndex, op, ids)
+			return
+		}
 		bundle := emptyText(detail.Task.Bundle)
 		progress := detail.Progress
 		end := min(progress.Done+10, *progress.Total)

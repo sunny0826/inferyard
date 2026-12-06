@@ -98,3 +98,38 @@ func TestPreviewBenchmarkRunningFailedSpeedAndResources(t *testing.T) {
 
 	assertPreviewHomeClean(t, home)
 }
+
+func TestPreviewCancelConfirmationHoldsBenchmarkCompletion(t *testing.T) {
+	home := isolatePreviewHome(t)
+	p := newPreviewSession(context.Background())
+	tt := previewTester(p, 1240, 2200)
+
+	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.task_ready")))
+	tt.Frame()
+	click(t, tt, l10n.TR("dashboard.candidate.start"))
+	p.advance(2 * time.Second)
+	tt.Frame()
+	if p.state.running() == nil {
+		t.Fatal("expected active preview run before opening cancel confirmation")
+	}
+
+	click(t, tt, l10n.TR("common.confirm.cancel_run.label"))
+	tt.Frame()
+	settleMotion(tt)
+	p.advance(12 * time.Second)
+	tt.Frame()
+	if p.state.running() == nil {
+		t.Fatal("preview benchmark completed while cancel confirmation dialog was open")
+	}
+	click(t, tt, l10n.TR("common.confirm.cancel_run.confirm"))
+	p.advance(time.Second)
+	tt.Frame()
+	if p.state.running() != nil {
+		t.Fatalf("expected run cancelled after confirming, got %+v", p.state.running())
+	}
+	if !tt.HasText(l10n.TR("dashboard.candidate.start")) {
+		t.Fatal("expected Start Benchmark button restored after cancelling run")
+	}
+
+	assertPreviewHomeClean(t, home)
+}

@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import shutil
 import subprocess
+import time
+import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
@@ -107,10 +110,18 @@ def _find_uv() -> str:
 def _download_file(url: str, dst: Path) -> None:
     dst.parent.mkdir(parents=True, exist_ok=True)
     tmp = dst.with_name(f".{dst.name}.tmp")
-    req = urllib.request.Request(url, headers={"User-Agent": "inferyard-ui-e2e/1.0"})
-    with urllib.request.urlopen(req, timeout=180) as resp, tmp.open("wb") as out:
-        shutil.copyfileobj(resp, out)
-    tmp.replace(dst)
+    for attempt in range(5):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "inferyard-ui-e2e/1.0"})
+            with urllib.request.urlopen(req, timeout=180) as resp, tmp.open("wb") as out:
+                shutil.copyfileobj(resp, out)
+            tmp.replace(dst)
+            return
+        except (urllib.error.URLError, http.client.HTTPException, OSError):
+            tmp.unlink(missing_ok=True)
+            if attempt == 4:
+                raise
+            time.sleep(min(2**attempt, 8))
 
 
 def ensure_cached_llama_assets(cache_dir: Path, cli: Path, cli_env: dict[str, str]) -> tuple[Path, Path]:
