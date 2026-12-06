@@ -87,17 +87,18 @@ def _await_exit(procs: list, timeout: float) -> list:
     for proc in procs:
         try:
             (pending if own and proc.ppid() == os.getpid() else others).append(proc)
-        except psutil.Error:
-            pass
+        except psutil.Error: pass
     if others:
         pending += psutil.wait_procs(others, timeout=timeout)[1]
     deadline = time.monotonic() + timeout
     while pending and time.monotonic() < deadline:
         time.sleep(0.02)
-        try:
-            pending = [p for p in pending if p.is_running() and p.status() != psutil.STATUS_ZOMBIE]
-        except psutil.Error:
-            break
+        for proc in pending[:]:
+            try:
+                if not proc.is_running() or proc.status() == psutil.STATUS_ZOMBIE:
+                    pending.remove(proc)
+            except psutil.Error:
+                pending.remove(proc)
     return pending
 
 

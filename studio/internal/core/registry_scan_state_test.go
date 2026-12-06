@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"inferyard/studio/internal/inferyard"
@@ -142,6 +143,14 @@ func TestRegistryDropsBareBinaryAlreadyCoveredByInstallation(t *testing.T) {
 	bare := []registryEntry{{path: canonBin, source: "engines"}}
 	if got := dropInstalledBareBinaries(bare, []string{instPath}); len(got) != 0 {
 		t.Fatalf("bare binary duplicating an installation survived: %+v", got)
+	}
+	caseAlias := strings.ToUpper(canonBin)
+	if _, err := os.Stat(caseAlias); err == nil {
+		if got := dropInstalledBareBinaries([]registryEntry{{path: caseAlias}}, []string{instPath}); len(got) != 0 {
+			t.Fatalf("case-aliased bare binary duplicating an installation survived: %+v", got)
+		}
+	} else if !os.IsNotExist(err) {
+		t.Fatal(err)
 	}
 	// A binary with a managed receipt, or one no installation declares, is kept.
 	receipted := []registryEntry{{path: canonBin, source: "engines", receipt: canonBin + "/runtime-receipt.json"}}

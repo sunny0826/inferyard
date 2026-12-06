@@ -1,15 +1,17 @@
 import asyncio
 import json
+import os
 import sys
 from dataclasses import replace
 
+import psutil
 import pytest
 
 from inferyard.application.types import CommandResult
 from inferyard.config.loader import load_config
 from inferyard.contracts.validation import Document
 from inferyard.node.job_runner import JobRunner
-from inferyard.node.service_probe import terminate_tree
+from inferyard.node.service_probe import _await_exit, terminate_tree
 from inferyard.platforms.identity import process_start_ticks
 
 
@@ -155,6 +157,21 @@ def test_restarted_runner_reconciles_interrupted_running_job(tmp_path):
     loaded = runner.progress("orphan-run")
     assert loaded["state"] == loaded["status"] == "failed"
     assert loaded["error"]["code"] == "agent_restarted"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX child watcher reap ownership")
+def test_await_exit_drops_child_reaped_between_running_and_status():
+    class ReapedChild:
+        def ppid(self):
+            return os.getpid()
+
+        def is_running(self):
+            return True
+
+        def status(self):
+            raise psutil.NoSuchProcess(os.getpid())
+
+    assert _await_exit([ReapedChild()], 1.0) == []
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX child watcher reap ownership")

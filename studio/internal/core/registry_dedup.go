@@ -8,8 +8,8 @@ import (
 
 // installationExecutables lists the canonical executables declared by every known
 // installation.json, so a bare binary scan entry pointing at one of them can be dropped.
-func installationExecutables(paths []string) map[string]bool {
-	out := map[string]bool{}
+func installationExecutables(paths []string) []string {
+	var out []string
 	for _, raw := range paths {
 		rawBytes, err := installationBytes(raw)
 		if err != nil {
@@ -25,8 +25,8 @@ func installationExecutables(paths []string) map[string]bool {
 		if !filepath.IsAbs(exe) {
 			exe = filepath.Join(filepath.Dir(raw), exe)
 		}
-		if resolved, err := canonical(exe); err == nil {
-			out[resolved] = true
+		if resolved, err := canonical(exe); err == nil && !containsSameDirEntry(out, resolved) {
+			out = append(out, resolved)
 		}
 	}
 	return out
@@ -45,7 +45,7 @@ func dropInstalledBareBinaries(entries []registryEntry, installations []string) 
 	}
 	out := make([]registryEntry, 0, len(entries))
 	for _, entry := range entries {
-		if entry.installation == "" && entry.receipt == "" && executables[entry.path] {
+		if entry.installation == "" && entry.receipt == "" && containsSameDirEntry(executables, entry.path) {
 			continue
 		}
 		out = append(out, entry)
