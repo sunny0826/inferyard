@@ -34,11 +34,8 @@ func sameDirectoryEntry(a, b string) bool {
 	if ca == cb {
 		return true
 	}
-	if !sameFileOrPath(ca, cb) {
-		return false
-	}
 	dirA, dirB := filepath.Dir(ca), filepath.Dir(cb)
-	if !sameFileOrPath(dirA, dirB) {
+	if !sameFileOrPath(ca, cb) || !sameFileOrPath(dirA, dirB) {
 		return false
 	}
 	baseA, baseB := filepath.Base(ca), filepath.Base(cb)
@@ -66,34 +63,27 @@ func containsSameDirEntry(list []string, target string) bool {
 }
 
 func appendUniqueAssetFile(files *[]assetFileSize, candidate assetFileSize) {
-	if slices.ContainsFunc(*files, func(existing assetFileSize) bool { return sameDirectoryEntry(existing.path, candidate.path) }) {
-		return
+	if !slices.ContainsFunc(*files, func(existing assetFileSize) bool { return sameDirectoryEntry(existing.path, candidate.path) }) {
+		*files = append(*files, candidate)
 	}
-	*files = append(*files, candidate)
 }
 
-func findOwningPolystrataDecl(u UserSettings, paths *BoundPaths, wsEnginesRoot, canonCfgPath string) (string, string) {
+func findOwningPolystrataDecl(u UserSettings, paths *BoundPaths, wsEnginesRoot, canonCfgPath string) (workDir, dataDir string) {
 	cfgDir := filepath.Dir(canonCfgPath)
-	var workDir, dataDir string
-	walkPolystrataSearchDirs(
-		allKnownEngineInstallations(u, wsEnginesRoot),
-		defaultManagedPolystrataDataDirs(u, paths, wsEnginesRoot),
-		false,
+	walkPolystrataSearchDirs(allKnownEngineInstallations(u, wsEnginesRoot), defaultManagedPolystrataDataDirs(u, paths, wsEnginesRoot), false,
 		func(dir, wd, dd string) bool {
 			if canonDir, cerr := canonical(dir); cerr == nil && sameFileOrPath(canonDir, cfgDir) {
 				workDir, dataDir = wd, dd
 				return false
 			}
 			return true
-		},
-	)
+		})
 	return workDir, dataDir
 }
 
 func collectOtherPolystrataProtectedRefs(u UserSettings, paths *BoundPaths, wsEnginesRoot, targetCanonCfg string) protectedPolystrataRefs {
 	prot := protectedPolystrataRefs{}
-	seenDirs := map[string]bool{}
-	seenFiles := map[string]bool{}
+	seenDirs, seenFiles := map[string]bool{}, map[string]bool{}
 	recordFile := func(p string) {
 		if seenFiles[p] {
 			return
@@ -104,40 +94,37 @@ func collectOtherPolystrataProtectedRefs(u UserSettings, paths *BoundPaths, wsEn
 			prot.fileInfos = append(prot.fileInfos, info)
 		}
 	}
-
-	skip := func(p string) bool { return targetCanonCfg != "" && sameDirectoryEntry(p, targetCanonCfg) }
-	onUnreadable := func() bool { prot.unreadable = true; return true }
-	onConfig := func(full, resolved, workDir, dataDir string) bool {
-		for _, cfgEntry := range []string{resolved, filepath.Clean(full)} {
-			if !containsSameDirEntry(prot.cfgs, cfgEntry) {
-				prot.cfgs = append(prot.cfgs, cfgEntry)
-			}
-			recordFile(cfgEntry)
-		}
-		files, dirs, ok := resolvePolystrataConfigRefsProtected(resolved, workDir, dataDir)
-		if !ok {
-			prot.unreadable = true
-			return true
-		}
-		for _, f := range files {
-			recordFile(f.path)
-		}
-		for _, d := range dirs {
-			if !seenDirs[d] {
-				seenDirs[d] = true
-				prot.dirs = append(prot.dirs, d)
-			}
-			for _, f := range collectNonSymlinkDirFiles(d, 6) {
-				recordFile(f.path)
-			}
-		}
-		return true
-	}
-
 	walkPolystrataConfigFiles(
 		allKnownEngineInstallations(u, wsEnginesRoot),
 		defaultManagedPolystrataDataDirs(u, paths, wsEnginesRoot),
-		skip, onUnreadable, onConfig,
+		func(p string) bool { return targetCanonCfg != "" && sameDirectoryEntry(p, targetCanonCfg) },
+		func() bool { prot.unreadable = true; return true },
+		func(full, resolved, workDir, dataDir string) bool {
+			for _, cfgEntry := range []string{resolved, filepath.Clean(full)} {
+				if !containsSameDirEntry(prot.cfgs, cfgEntry) {
+					prot.cfgs = append(prot.cfgs, cfgEntry)
+				}
+				recordFile(cfgEntry)
+			}
+			files, dirs, ok := resolvePolystrataConfigRefsProtected(resolved, workDir, dataDir)
+			if !ok {
+				prot.unreadable = true
+				return true
+			}
+			for _, f := range files {
+				recordFile(f.path)
+			}
+			for _, d := range dirs {
+				if !seenDirs[d] {
+					seenDirs[d] = true
+					prot.dirs = append(prot.dirs, d)
+				}
+				for _, f := range collectNonSymlinkDirFiles(d, 6) {
+					recordFile(f.path)
+				}
+			}
+			return true
+		},
 	)
 	return prot
 }
@@ -146,28 +133,23 @@ func (p protectedPolystrataRefs) touchesFile(path string) bool {
 	if p.unreadable || slices.ContainsFunc(p.files, func(pf string) bool { return sameFileOrPath(pf, path) }) {
 		return true
 	}
-	if info, err := os.Lstat(path); err == nil {
-		if slices.ContainsFunc(p.fileInfos, func(pfInfo os.FileInfo) bool { return os.SameFile(info, pfInfo) }) {
-			return true
-		}
+	if info, err := os.Lstat(path); err == nil &&
+		slices.ContainsFunc(p.fileInfos, func(pfInfo os.FileInfo) bool { return os.SameFile(info, pfInfo) }) {
+		return true
 	}
 	return slices.ContainsFunc(p.dirs, func(pd string) bool { return pathWithinDirSameFS(pd, path) })
 }
 
 func (p protectedPolystrataRefs) touchesDir(dir string) bool {
-	if p.unreadable {
-		return true
-	}
-	return slices.ContainsFunc(p.cfgs, func(c string) bool { return pathWithinDirSameFS(dir, c) }) ||
+	return p.unreadable ||
+		slices.ContainsFunc(p.cfgs, func(c string) bool { return pathWithinDirSameFS(dir, c) }) ||
 		slices.ContainsFunc(p.dirs, func(pd string) bool { return touchesSameOrWithin(dir, pd) || pathWithinDirSameFS(pd, dir) }) ||
 		slices.ContainsFunc(p.files, func(pf string) bool { return pathWithinDirSameFS(dir, pf) })
 }
 
 func isProtectedPolystrataContainer(canonDir string, managedDataDirs []string) bool {
 	return slices.ContainsFunc(managedDataDirs, func(dd string) bool {
-		return sameFileOrPath(canonDir, dd) ||
-			sameFileOrPath(canonDir, filepath.Join(dd, "models")) ||
-			sameFileOrPath(canonDir, filepath.Join(dd, "packs"))
+		return sameFileOrPath(canonDir, dd) || sameFileOrPath(canonDir, filepath.Join(dd, "models")) || sameFileOrPath(canonDir, filepath.Join(dd, "packs"))
 	})
 }
 
@@ -224,7 +206,6 @@ func planPolystrataModelDelete(u UserSettings, paths *BoundPaths, wsEnginesRoot,
 	}
 
 	cfgInsideDeletedDir := slices.ContainsFunc(plan.dirs, func(d string) bool { return pathWithinDirSameFS(d, canonCfgPath) })
-
 	for _, f := range targetFiles {
 		if slices.ContainsFunc(plan.dirs, func(d string) bool { return pathWithinDirSameFS(d, f.path) }) {
 			continue
@@ -269,9 +250,8 @@ func pruneEmptyPolystrataDataDirs(startDirs, managedDataDirs, protectedPaths []s
 }
 
 type stagedDeleteTarget struct {
-	orig   string
-	staged string
-	isDir  bool
+	orig, staged string
+	isDir        bool
 }
 
 func stagePolystrataDeleteTargets(targets []stagedDeleteTarget) ([]stagedDeleteTarget, error) {
@@ -287,7 +267,7 @@ func stagePolystrataDeleteTargets(targets []stagedDeleteTarget) ([]stagedDeleteT
 			rollback()
 			return nil, err
 		}
-		staged = append(staged, stagedDeleteTarget{orig: t.orig, staged: stagedPath, isDir: t.isDir})
+		staged = append(staged, stagedDeleteTarget{t.orig, stagedPath, t.isDir})
 		if t.isDir {
 			if err := checkDirTreeWritable(stagedPath); err != nil {
 				rollback()
@@ -320,8 +300,7 @@ func (s *Service) runDeleteManagedPolystrataModel(rawCfgPath, canonCfgPath, expe
 	if err != nil {
 		return false, err
 	}
-	if expectedTarget != "" && (!sameFileOrPath(plan.configPath, expectedTarget) ||
-		(expectedFP != "" && polystrataModelDeleteFingerprint(plan) != expectedFP)) {
+	if expectedTarget != "" && (!sameFileOrPath(plan.configPath, expectedTarget) || (expectedFP != "" && polystrataModelDeleteFingerprint(plan) != expectedFP)) {
 		return false, deleteTargetChangedError()
 	}
 
@@ -347,11 +326,9 @@ func (s *Service) runDeleteManagedPolystrataModel(rawCfgPath, canonCfgPath, expe
 	var removeErr error
 	var pruneDirs, removedOrigs []string
 	for _, entry := range staged {
-		var rmErr error
+		rmErr := os.Remove(entry.staged)
 		if entry.isDir {
 			rmErr = os.RemoveAll(entry.staged)
-		} else {
-			rmErr = os.Remove(entry.staged)
 		}
 		if rmErr != nil && !os.IsNotExist(rmErr) {
 			if removeErr == nil {

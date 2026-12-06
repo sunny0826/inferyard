@@ -40,10 +40,7 @@ func nodeUsesWindowsPaths(node core.NodeSnapshot) bool {
 }
 
 func nodeModelDirPlaceholder(node core.NodeSnapshot) string {
-	if nodeUsesWindowsPaths(node) {
-		return `E:\LLM-Models`
-	}
-	return "/data/llm-models"
+	return pick(nodeUsesWindowsPaths(node), `E:\LLM-Models`, "/data/llm-models")
 }
 
 func nodeModelDirAbsolute(node core.NodeSnapshot, dir string) bool {
@@ -101,31 +98,20 @@ func (s *viewState) renderRemoveNodeDialog(c *ui.Context) {
 			cachedCount := s.nodeCachedReportCount(nodeID)
 			isActiveView := s.activeNode().Record.NodeID == nodeID
 
-			ui.Column(c).FillWidth().Gap(t.Density.CardGap).Children(func() {
+			vStack(c, t.Density.CardGap, func() {
 				heading(c, tr(c, "nodes.remove.title"), 2)
 
 				applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
 					Padding(t.Density.Stack).Radius(t.Radius.Control).Border(1, t.Color.BorderSubtle), materialSunken).Children(func() {
 					renderBrandOSIcon(c, nodeOSHint(node), 18, t.Color.FgSecondary)
-					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-						nameEl := ui.Text(c, name).Bold().FontSize(t.Type.CardTitle).MinWidth(0).SingleLine()
-						studioTooltipIfTruncated(c, nameEl, name, name, t.Type.CardTitle, true)
+					vGrow(c, 2, func() {
+						truncText(c, name, t.Type.CardTitle, 700, t.Color.FgPrimary, false)
 						if hw := s.nodeHardwareLabel(c, node); hw != "" {
 							hwPlatform := hw + " · " + nodeTargetPlatform(node)
-							gpuHint := nodeGPUHint(node, hw)
-							if svg, _ := resolveBrandHardwareIcon(gpuHint); svg != nil {
-								ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-									renderBrandHardwareIcon(c, gpuHint, 12, remixicon.Cpu, t.Color.FgSecondary)
-									hwEl := ui.Text(c, hwPlatform).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0).SingleLine()
-									studioTooltipIfTruncated(c, hwEl, hwPlatform, hwPlatform, t.Type.Caption, false)
-								})
-							} else {
-								hwEl := ui.Text(c, hwPlatform).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
-								studioTooltipIfTruncated(c, hwEl, hwPlatform, hwPlatform, t.Type.Caption, false)
-							}
+							renderHardwareCaptionLine(c, nodeGPUHint(node, hw), hwPlatform, true)
 						}
 					})
-					inlineBadge(c, statusText, statusKind, badgeOptions{Size: sizeSM, Style: badgeDot})
+					smBadge(c, statusText, statusKind, badgeDot)
 				})
 
 				prettyText(c, tr(c, "nodes.remove.desc")).FontSize(t.Type.Body).TextColor(t.Color.FgSecondary)
@@ -133,7 +119,7 @@ func (s *viewState) renderRemoveNodeDialog(c *ui.Context) {
 				if tunnelCount > 0 || isActiveView {
 					scale := stateScale(c, stateWarning)
 					impactRow := func(icon func() *ui.SVG, text string) {
-						ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+						hCenter(c, t.Density.Tight, func() {
 							components.Icon(c, icon).Size(14, 14).Shrink(0).TextColor(semanticAccentColor(c, scale)).Role(ui.RoleNone)
 							prettyText(c, text).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
 						})
@@ -153,14 +139,14 @@ func (s *viewState) renderRemoveNodeDialog(c *ui.Context) {
 				}
 
 				cardDivider(c)
-				ui.Row(c).FillWidth().Justify(ui.End).Gap(t.Density.Row).Children(func() {
-					if button(c, tr(c, "common.cancel")).Disabled(s.busy).Clicked() {
+				dialogActionsRow(c, func() {
+					button(c, tr(c, "common.cancel")).Disabled(s.busy).OnClick(func() {
 						s.nodes.removeOpen = false
 						s.nodes.removeTargetID = ""
-					}
-					if dangerButton(c, tr(c, "nodes.remove.confirm")).Disabled(s.busy).Clicked() {
+					})
+					dangerButton(c, tr(c, "nodes.remove.confirm")).Disabled(s.busy).OnClick(func() {
 						s.confirmRemoveNode(nodeID, s.nodes.removeCleanCache)
-					}
+					})
 				})
 			})
 		})
@@ -183,28 +169,21 @@ func (s *viewState) renderAddRemoteDirDialog(c *ui.Context) {
 				return
 			}
 			trimmed := strings.TrimSpace(s.nodes.addDirDraft)
-			ui.Column(c).FillWidth().Gap(t.Density.CardGap).Children(func() {
+			vStack(c, t.Density.CardGap, func() {
 				heading(c, title, 2)
 				prettyText(c, tr(c, "nodes.lib.add_dir_desc")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-				label := tr(c, "nodes.lib.add_dir_label")
 				validPath := nodeModelDirAbsolute(node, trimmed)
-				validation := ""
-				if trimmed != "" && !validPath {
-					validation = tr(c, "nodes.lib.path_absolute")
-				}
-				monoFieldWithSubmit(c, label, "", nodeModelDirPlaceholder(node), validation, &s.nodes.addDirDraft, func() {
+				validation := pick(trimmed != "" && !validPath, tr(c, "nodes.lib.path_absolute"), "")
+				monoFieldWithSubmit(c, tr(c, "nodes.lib.add_dir_label"), "", nodeModelDirPlaceholder(node), validation, &s.nodes.addDirDraft, func() {
 					if !s.busy && node.Online && validPath {
 						s.changeNodeModelRoot(node, trimmed, false)
 					}
 				})
 				cardDivider(c)
-				ui.Row(c).FillWidth().Justify(ui.End).Gap(t.Density.Row).Children(func() {
-					if button(c, tr(c, "common.cancel")).Disabled(s.busy).Clicked() {
-						s.nodes.addDirOpen = false
-					}
-					if primaryButton(c, tr(c, "nodes.lib.add_dir_confirm")).Disabled(s.busy || !node.Online || !validPath).Clicked() {
-						s.changeNodeModelRoot(node, trimmed, false)
-					}
+				dialogActionsRow(c, func() {
+					button(c, tr(c, "common.cancel")).Disabled(s.busy).OnClick(func() { s.nodes.addDirOpen = false })
+					primaryButton(c, tr(c, "nodes.lib.add_dir_confirm")).Disabled(s.busy || !node.Online || !validPath).
+						OnClick(func() { s.changeNodeModelRoot(node, trimmed, false) })
 				})
 			})
 		})
@@ -261,10 +240,7 @@ func (s *viewState) nodeUpgradeVisible(node core.NodeSnapshot) (visible bool, ru
 }
 
 func (s *viewState) nodeUpgradeLabel(c *ui.Context, running bool) string {
-	if running {
-		return tr(c, "nodes.upgrade.running")
-	}
-	return tr(c, "nodes.upgrade.action")
+	return tr(c, pick(running, "nodes.upgrade.running", "nodes.upgrade.action"))
 }
 
 func (s *viewState) nodeUpgradeIconButton(c *ui.Context, node core.NodeSnapshot) {
@@ -284,8 +260,7 @@ func (s *viewState) nodeUpgradeIconButton(c *ui.Context, node core.NodeSnapshot)
 		return
 	}
 	outlineIconButton(c, remixicon.CircleArrowUp, label).
-		Label(a11y).Disabled(s.busy).
-		OnClick(func() { s.upgradeRemoteNode(node) })
+		Label(a11y).Disabled(s.busy).OnClick(func() { s.upgradeRemoteNode(node) })
 }
 
 func (s *viewState) nodeSwitcherUpgradeButton(c *ui.Context, node core.NodeSnapshot) {
@@ -295,19 +270,13 @@ func (s *viewState) nodeSwitcherUpgradeButton(c *ui.Context, node core.NodeSnaps
 	}
 	t := tokens(c)
 	label := s.nodeUpgradeLabel(c, running)
-	btn := components.Button(c, "", components.ButtonGhost).Size(28, 28).Padding(0).Radius(t.Radius.Control).
-		Label(label + " · " + nodeDisplayName(node)).Disabled(running || s.busy)
-	btn.Children(func() {
+	nodeSwitcherGhostBtn(c, label, nodeDisplayName(node), running || s.busy, func() {
 		if running {
 			dotLoader(c, dots.PatternOrbit, 14, t.Color.Accent, "")
 			return
 		}
 		components.Icon(c, remixicon.CircleArrowUp).Size(14, 14).TextColor(t.Color.Accent).Role(ui.RoleNone)
-	})
-	studioTooltip(c, btn, label)
-	if btn.Clicked() {
-		s.upgradeRemoteNode(node)
-	}
+	}).OnClick(func() { s.upgradeRemoteNode(node) })
 }
 
 func (s *viewState) upgradeRemoteNode(node core.NodeSnapshot) {

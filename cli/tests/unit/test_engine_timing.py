@@ -49,3 +49,31 @@ def test_llama_server_timings_need_no_calibrated_build():
     prism = row()
     prism["engine_build_verified"] = False
     assert engine_rates(prism)["L07"]["reason"] == "engine_build_unverified"
+
+
+def test_dashboard_decode_median_missing_and_throughput_schema():
+    import pytest
+
+    from inferyard.contracts.engine_timing import SERVER_DEFINITION
+    from inferyard.contracts.schemas_studio_report import _validate_throughput
+    from inferyard.errors import ContractError
+    from inferyard.reporting.studio_dashboard import _decode
+
+    def _drow(predicted_n, predicted_ms, *, state="completed"):
+        raw = {"cache_n": 0, "prompt_n": 10, "prompt_ms": 100.0, "predicted_n": predicted_n, "predicted_ms": predicted_ms}
+        return {"execution_state": state, "engine_build_verified": False, "engine_timings": [capture_timings(raw, final=True, definition=SERVER_DEFINITION)]}
+
+    assert _decode([_drow(11, 1000.0), _drow(21, 1000.0), _drow(31, 1000.0), _drow(5, 1.0, state="failed")]) == (20.0, None)
+    assert _decode([{"execution_state": "completed"}, {"execution_state": "completed"}]) == (None, "evidence_missing")
+    assert _decode([]) == (None, "no_completed_requests")
+
+    base = {
+        "requests_per_second": 1.0, "requests_per_second_reason": None,
+        "output_tokens_per_second": 2.0, "output_tokens_per_second_reason": None,
+        "goodput_per_second": None, "goodput_per_second_reason": "x",
+    }
+    _validate_throughput({"throughput": base}, "run")
+    _validate_throughput({"throughput": {**base, "decode_tokens_per_second": 3.0, "decode_tokens_per_second_reason": None}}, "run")
+    for partial in ({"decode_tokens_per_second": 3.0}, {"decode_tokens_per_second_reason": "x"}):
+        with pytest.raises(ContractError):
+            _validate_throughput({"throughput": {**base, **partial}}, "run")

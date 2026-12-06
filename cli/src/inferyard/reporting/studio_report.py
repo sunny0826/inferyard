@@ -41,8 +41,7 @@ def profile_view(data):
     config, engine = data["config"], data["config"]["engine"]
     env = data.get("environment_start") or {}
     engine_doc = {
-        "binary_path": _text(engine.get("binary_path")),
-        "adapter": engine["adapter"],
+        "binary_path": _text(engine.get("binary_path")), "adapter": engine["adapter"],
         "backend": engine["backend"],
     }
     if (family := _text(engine.get("family"))) is not None:
@@ -61,8 +60,7 @@ def profile_view(data):
 def _svg_outputs(data, prompts):
     return [
         {
-            "case_id": req["case_id"],
-            "prompt": prompts.get(req["case_id"], req["case_id"]),
+            "case_id": req["case_id"], "prompt": prompts.get(req["case_id"], req["case_id"]),
             **inspect_svg_content(req.get("content")),
         }
         for req in data["requests"]

@@ -4,23 +4,18 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from inferyard.contracts.cache_execution import PROTOCOL as CACHE_PROTOCOL
+from inferyard.contracts.engine_profiles import CACHE_PROTOCOL
 from inferyard.contracts.engine_timing import DEFINITION as ENGINE_TIMING_DEF
 from inferyard.contracts.json_digest import digest, is_hex, is_nonneg_int
-from inferyard.contracts.model_lineage import validate_records
+from inferyard.contracts.local_engines import validate_records
 from inferyard.errors import ContractError
-from inferyard.evidence.lineage_files import verify_lineage_files
+from inferyard.evidence.reference import verify_lineage_files
 
 _LEGACY_IDENTITY_ROLES = ("measurement", "scoring", "presentation")
 _LOCATION_FLAGS = frozenset({"-m", "--model", "--host", "--port", "-a", "--alias"})
 _BASE_FIELDS = (
-    "base_repo",
-    "base_revision",
-    "base_artifacts",
-    "tokenizer_sha256",
-    "conversion_tool_sha256",
-    "conversion_recipe_sha256",
-    "quantization_tool_sha256",
+    "base_repo", "base_revision", "base_artifacts", "tokenizer_sha256", "conversion_tool_sha256",
+    "conversion_recipe_sha256", "quantization_tool_sha256",
 )
 
 

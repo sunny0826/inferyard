@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"cmp"
 	"fmt"
 	"time"
 
@@ -70,19 +71,13 @@ type notificationCenter struct {
 }
 
 func (nc *notificationCenter) collapseStack() {
-	nc.tappedExpanded = false
-	nc.hoverExpanded = false
-	nc.engagedInExpanded = false
-	nc.graceStartedAt = time.Time{}
+	nc.tappedExpanded, nc.hoverExpanded, nc.engagedInExpanded, nc.graceStartedAt = false, false, false, time.Time{}
 }
 
 func (nc *notificationCenter) resetStackExpansion() {
 	nc.collapseStack()
-	nc.hoverSuppressed = false
-	nc.wasStackHovered = false
-	nc.wasStackFocused = false
-	nc.hoverEnteredAt = time.Time{}
-	nc.focusEnteredAt = time.Time{}
+	nc.hoverSuppressed, nc.wasStackHovered, nc.wasStackFocused = false, false, false
+	nc.hoverEnteredAt, nc.focusEnteredAt = time.Time{}, time.Time{}
 }
 
 func (s *viewState) notifications() *notificationCenter {
@@ -100,31 +95,18 @@ func (s *viewState) pushNotification(n studioNotification) {
 	if n.Key != "" {
 		for _, existing := range nc.items {
 			if existing.Key == n.Key && !existing.Handled {
-				existing.Title = n.Title
-				existing.Body = n.Body
-				existing.Kind = n.Kind
-				existing.CreatedAt = n.CreatedAt
-				existing.AutoDismissAfter = n.AutoDismissAfter
-				existing.NeedsDecision = n.NeedsDecision
-				existing.Primary = n.Primary
-				existing.Secondary = n.Secondary
-				existing.VisibleOnScreen = true
-				existing.Read = false
-				existing.Announced = false
-				existing.screenElapsed = 0
-				existing.screenLastTick = time.Time{}
+				existing.Title, existing.Body, existing.Kind, existing.CreatedAt = n.Title, n.Body, n.Kind, n.CreatedAt
+				existing.AutoDismissAfter, existing.NeedsDecision, existing.Primary, existing.Secondary = n.AutoDismissAfter, n.NeedsDecision, n.Primary, n.Secondary
+				existing.VisibleOnScreen, existing.Read, existing.Announced = true, false, false
+				existing.screenElapsed, existing.screenLastTick = 0, time.Time{}
 				s.syncWindowTitle()
 				return
 			}
 		}
 	}
 	nc.nextID++
-	if n.ID == "" {
-		n.ID = fmt.Sprintf("notif-%d", nc.nextID)
-	}
-	n.VisibleOnScreen = true
-	n.screenElapsed = 0
-	n.screenLastTick = time.Time{}
+	n.ID = cmp.Or(n.ID, fmt.Sprintf("notif-%d", nc.nextID))
+	n.VisibleOnScreen, n.screenElapsed, n.screenLastTick = true, 0, time.Time{}
 	nc.items = append([]*studioNotification{&n}, nc.items...)
 	if len(nc.items) > 40 {
 		nc.items = nc.items[:40]
@@ -133,15 +115,11 @@ func (s *viewState) pushNotification(n studioNotification) {
 }
 
 func markNotificationDone(item *studioNotification) {
-	item.VisibleOnScreen = false
-	item.screenLastTick = time.Time{}
-	item.Read = true
-	item.Handled = true
+	item.VisibleOnScreen, item.screenLastTick, item.Read, item.Handled = false, time.Time{}, true, true
 }
 
 func (s *viewState) dismissNotification(id string) {
-	nc := s.notifications()
-	for _, item := range nc.items {
+	for _, item := range s.notifications().items {
 		if item.ID == id {
 			markNotificationDone(item)
 			break
@@ -177,8 +155,7 @@ func (nc *notificationCenter) advanceScreenTimers(now time.Time, maxVisible int,
 	visible := screen
 	var hidden []*studioNotification
 	if len(visible) > maxVisible {
-		hidden = visible[maxVisible:]
-		visible = visible[:maxVisible]
+		hidden, visible = visible[maxVisible:], visible[:maxVisible]
 	}
 	for _, item := range hidden {
 		if !nc.screenPaused && !item.screenLastTick.IsZero() {
@@ -209,17 +186,14 @@ func (nc *notificationCenter) advanceScreenTimers(now time.Time, maxVisible int,
 
 	nc.screenPaused = false
 	for _, item := range visible {
-		if item.screenLastTick.IsZero() {
-			item.screenLastTick = now
-		} else {
+		if !item.screenLastTick.IsZero() {
 			if delta := now.Sub(item.screenLastTick); delta > 0 {
 				item.screenElapsed += delta
 			}
-			item.screenLastTick = now
 		}
+		item.screenLastTick = now
 		if item.screenElapsed >= item.screenDuration() {
-			item.VisibleOnScreen = false
-			item.screenLastTick = time.Time{}
+			item.VisibleOnScreen, item.screenLastTick = false, time.Time{}
 		}
 	}
 
@@ -238,8 +212,7 @@ func (nc *notificationCenter) advanceScreenTimers(now time.Time, maxVisible int,
 		}
 		rem := item.screenDuration() - item.screenElapsed
 		if rem <= 0 {
-			item.VisibleOnScreen = false
-			item.screenLastTick = time.Time{}
+			item.VisibleOnScreen, item.screenLastTick = false, time.Time{}
 			continue
 		}
 		if nextWake == 0 || rem < nextWake {
@@ -279,16 +252,10 @@ func (nc *notificationCenter) unreadCount() int {
 	return count
 }
 
-func (s *viewState) baseWindowTitle() string {
-	if s.windowTitle != "" {
-		return s.windowTitle
-	}
-	return "InferYard Studio"
-}
+func (s *viewState) baseWindowTitle() string { return cmp.Or(s.windowTitle, "InferYard Studio") }
 
 func (s *viewState) syncWindowTitle() {
-	nc := s.notifications()
-	title := s.baseWindowTitle()
+	nc, title := s.notifications(), s.baseWindowTitle()
 	if s.preview == nil {
 		if n := nc.unreadCount(); n > 0 {
 			title = fmt.Sprintf("(%d) %s", n, title)
@@ -323,14 +290,9 @@ func (s *viewState) shouldSuppressOSNotification(event core.Event) bool {
 }
 
 func (s *viewState) notificationBell(c *ui.Context, maxCanvasWidth float32) {
-	t := tokens(c)
-	theme := c.Theme()
-	nc := s.notifications()
+	t, theme, nc := tokens(c), c.Theme(), s.notifications()
 	unread := nc.unreadCount()
-	label := tr(c, "notif.title")
-	if unread > 0 {
-		label = trf(c, "notif.bell_unread", "count", unread)
-	}
+	label := pick(unread > 0, trf(c, "notif.bell_unread", "count", unread), tr(c, "notif.title"))
 	c.Key("notification-bell")
 	ui.Column(c).Shrink(0).Children(func() {
 		anchor := ui.ButtonBase(c).Size(sidebarFooterIconSize, sidebarFooterIconSize).
@@ -354,16 +316,10 @@ func (s *viewState) notificationBell(c *ui.Context, maxCanvasWidth float32) {
 			}
 		})
 		anchor.Children(func() {
-			iconColor := t.Color.FgSecondary
-			if unread > 0 || nc.bellOpen || anchor.Hovered() {
-				iconColor = t.Color.FgPrimary
-			}
+			iconColor := pick(unread > 0 || nc.bellOpen || anchor.Hovered(), t.Color.FgPrimary, t.Color.FgSecondary)
 			components.Icon(c, remixicon.Bell).Size(15, 15).TextColor(iconColor).Role(ui.RoleNone)
 			if unread > 0 {
-				countText := fmt.Sprintf("%d", unread)
-				if unread > 99 {
-					countText = "99+"
-				}
+				countText := pick(unread > 99, "99+", fmt.Sprintf("%d", unread))
 				badgeBg := paletteFor(theme.Dark).buttons.dangerSolid
 				if badgeBg.A == 0 {
 					badgeBg = t.Color.Danger.Solid
@@ -388,28 +344,22 @@ func (s *viewState) notificationBell(c *ui.Context, maxCanvasWidth float32) {
 		}
 		studioPopover(c, anchor, &nc.bellOpen, popoverMotion{kind: motionSubmenu, width: popWidth}, func(panel ui.Element) {
 			panel.AttachTo(anchor, ui.AnchorTopRight, ui.AnchorBottomLeft).
-				Margin(0, 0, 0, t.Density.Stack).
-				Padding(0).Gap(0).
+				Margin(0, 0, 0, t.Density.Stack).Padding(0).Gap(0).
 				Width(popWidth).MaxWidthPercent(100).Label(tr(c, "notif.list_label"))
-			popoverBody(c, panel, func() {
-				s.notificationInboxPanel(c)
-			})
+			popoverBody(c, panel, func() { s.notificationInboxPanel(c) })
 		})
 	})
 }
 
 func (s *viewState) notificationInboxPanel(c *ui.Context) {
-	t := tokens(c)
-	inbox := s.notifications().inboxItems()
+	t, inbox := tokens(c), s.notifications().inboxItems()
 	ui.Column(c.Key("notif-inbox-panel")).FillWidth().MinHeight(140).Transition(sizeHeightTransition(c)).Children(func() {
-		ui.Row(c).FillWidth().MinHeight(t.Control.SM).AlignItems(ui.Center).Gap(t.Density.Row).
-			Padding(t.Density.Stack, t.Density.Section).Children(func() {
-			ui.Text(c, tr(c, "notif.title")).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).
-				Role(ui.RoleHeading).Level(3).Grow(1).SingleLine()
-			if len(inbox) > 0 && inlineButton(c, components.ButtonGhost, tr(c, "notif.mark_all_read")).Clicked() {
-				s.markAllNotificationsRead()
+		hRow(c, t.Density.Row, func() {
+			ui.Text(c, tr(c, "notif.title")).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Role(ui.RoleHeading).Level(3).Grow(1).SingleLine()
+			if len(inbox) > 0 {
+				inlineButton(c, components.ButtonGhost, tr(c, "notif.mark_all_read")).OnClick(s.markAllNotificationsRead)
 			}
-		})
+		}).MinHeight(t.Control.SM).Padding(t.Density.Stack, t.Density.Section)
 		cardDivider(c)
 		if len(inbox) == 0 {
 			ui.Column(c).FillWidth().AlignItems(ui.Center).Justify(ui.Center).
@@ -418,7 +368,7 @@ func (s *viewState) notificationInboxPanel(c *ui.Context) {
 					AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 					components.Icon(c, remixicon.Bell).Size(16, 16).TextColor(t.Color.FgTertiary).Role(ui.RoleNone)
 				})
-				ui.Text(c, tr(c, "notif.empty")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+				secondaryCaption(c, tr(c, "notif.empty"))
 			})
 			return
 		}
@@ -428,7 +378,6 @@ func (s *viewState) notificationInboxPanel(c *ui.Context) {
 			items := beginStaggerList(c, listHost, 0)
 			listHost.Children(func() {
 				for _, item := range inbox {
-					item := item
 					items.item("inbox-"+item.ID, func() {
 						ui.Box(c).FillWidth().Padding(t.Density.Stack).Radius(inboxCardRadius).
 							Background(t.Color.Surface).Border(1, t.Color.BorderSubtle).Children(func() {
@@ -446,8 +395,7 @@ func relativeNotificationTimeFor(locale string, at time.Time) string {
 	if at.IsZero() {
 		return l10n.T(locale, "notif.time.just_now")
 	}
-	diff := time.Since(at)
-	switch {
+	switch diff := time.Since(at); {
 	case diff < time.Minute:
 		return l10n.T(locale, "notif.time.just_now")
 	case diff < time.Hour:

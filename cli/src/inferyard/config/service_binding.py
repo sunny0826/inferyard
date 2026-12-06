@@ -11,12 +11,7 @@ from inferyard.contracts.endpoint import validate_endpoint
 from inferyard.errors import PreflightError
 from inferyard.platforms.startup_arguments import replace_arguments
 from inferyard.provisioning.preparation_io import (
-    NewDirectory,
-    PreparationError,
-    base_details,
-    finish,
-    new_path,
-    require_platform,
+    NewDirectory, PreparationError, base_details, finish, new_path, require_platform,
 )
 from inferyard.platforms.identity import process_start_ticks, sanitized_arguments
 
@@ -87,12 +82,9 @@ def prepare(request):
     if not verify_rendered_config(out, content, config):
         raise PreparationError("serialization_mismatch", 4)
     details = {
-        **base_details(output.path),
-        "config": str(out),
-        "candidate": str(request.candidate.resolve()),
-        "pid": request.server_pid,
-        "start_ticks": start,
-        "endpoint": request.endpoint_url,
+        **base_details(output.path), "config": str(out),
+        "candidate": str(request.candidate.resolve()), "pid": request.server_pid,
+        "start_ticks": start, "endpoint": request.endpoint_url,
         "preparation": str(output.path / "preparation.json"),
     }
     return finish(output, "preparation.json", "config_binding.v1", details)

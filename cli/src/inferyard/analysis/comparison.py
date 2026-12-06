@@ -3,19 +3,11 @@
 import math
 
 from inferyard.analysis.comparison_helpers import (
-    _get,
-    _known,
-    cache_qualification,
-    comparable_arguments,
-    legacy_role_identities,
-    quantization_qualification,
-    strip_flags,
-    trial_workload,
+    _get, _known, cache_qualification, comparable_arguments, legacy_role_identities,
+    quantization_qualification, strip_flags, trial_workload,
 )
-from inferyard.contracts.engine_comparison import LEGACY_ENGINE_FIELDS, allowed_differences, engine_blockers
-from inferyard.contracts.engine_profiles import is_local
-from inferyard.contracts.format_versions import require_version
-from inferyard.contracts.power_policy import valid_power_policy
+from inferyard.contracts.engine_profiles import LEGACY_ENGINE_FIELDS, allowed_differences, engine_blockers, is_local
+from inferyard.contracts.json_digest import require_version, valid_power_policy
 from inferyard.errors import EvidenceError
 
 FACTORS = {
@@ -26,40 +18,21 @@ FACTORS = {
     "quantization": ("model.packing", ("-m", "--model")),
 }
 _COMMON_IDENTITY_PATHS = (
-    "config.device",
-    "config.engine.adapter",
-    "config.engine.release",
-    "config.engine.binary_sha256",
-    "config.engine.backend",
-    "identity.runtime_library_hashes",
-    "environment_start.platform",
-    "environment_start.architecture",
-    "environment_start.cpu_model",
+    "config.device", "config.engine.adapter", "config.engine.release",
+    "config.engine.binary_sha256", "config.engine.backend", "identity.runtime_library_hashes",
+    "environment_start.platform", "environment_start.architecture", "environment_start.cpu_model",
     "environment_start.kernel",
 )
 _LOCAL_PATHS = (
-    "config.definition",
-    "config.engine.family",
-    "config.engine.installation_sha256",
-    "config.model.kind",
-    "config.model.local_path",
+    "config.definition", "config.engine.family", "config.engine.installation_sha256",
+    "config.model.kind", "config.model.local_path",
 )
 _EFFECTIVE_KEYS = (
-    "seed",
-    "temperature",
-    "top_k",
-    "top_p",
-    "min_p",
-    "presence_penalty",
-    "repeat_penalty",
+    "seed", "temperature", "top_k", "top_p", "min_p", "presence_penalty", "repeat_penalty",
     "max_tokens",
 )
 _WORKLOAD_KEYS = (
-    "purpose",
-    "protocol",
-    "input_target_tokens",
-    "output_budget_tokens",
-    "timeout_seconds",
+    "purpose", "protocol", "input_target_tokens", "output_budget_tokens", "timeout_seconds",
 )
 
 
@@ -121,41 +94,22 @@ def compare_trials(left, right, *, mode=None, performance_evidence=None, definit
     if quantization_gate is not None:
         check("same_base_quantization", "verified" if quantization_gate["eligible"] else None, "verified")
 
-    check(
-        "safety_policy",
-        *[
-            {k: "disabled" if v is None else v for k, v in d["plan"]["experiment"].get("safety", {}).items()}
-            or "disabled"
-            for d in (left, right)
-        ],
-    )
-    check(
-        "performance_environment_policy",
-        *[d["plan"]["experiment"].get("performance_environment", "not_frozen") for d in (left, right)],
-        impact="performance",
-    )
-    check(
-        "capacity_stop_policy",
-        *[d["plan"]["experiment"].get("capacity_stop", "disabled") for d in (left, right)],
-    )
+    check("safety_policy", *[{k: "disabled" if v is None else v for k, v in d["plan"]["experiment"].get("safety", {}).items()} or "disabled" for d in (left, right)])
+    check("performance_environment_policy", *[d["plan"]["experiment"].get("performance_environment", "not_frozen") for d in (left, right)], impact="performance")
+    check("capacity_stop_policy", *[d["plan"]["experiment"].get("capacity_stop", "disabled") for d in (left, right)])
     resource_policies = [d["plan"]["experiment"].get("resource_comparison") for d in (left, right)]
     if any(p is not None for p in resource_policies):
         check("resource_window_policy", *resource_policies, impact="performance")
 
     id_paths = (
-        ("run.tool_version", "run.definition_versions", "run.tool_source_sha256",
-         "selection.bundle_sha256", "selection.scorer_sha256", "selection.case_ids")
-        if legacy_v3
-        else ("run.tool_version", "run.definition_versions", "selection.bundle_sha256", "selection.case_ids")
+        ("run.tool_version", "run.definition_versions", "run.tool_source_sha256", "selection.bundle_sha256", "selection.scorer_sha256", "selection.case_ids")
+        if legacy_v3 else ("run.tool_version", "run.definition_versions", "selection.bundle_sha256", "selection.case_ids")
     )
     for path in (*id_paths, *_COMMON_IDENTITY_PATHS):
         if legacy_v3 and path == "run.tool_source_sha256" and any("implementation_identity" in d["run"] for d in (left, right)):
             identities = [legacy_role_identities(d["run"].get("implementation_identity")) for d in (left, right)]
             if not all("implementation_identity" in d["run"] for d in (left, right)):
-                check(
-                    "run.identity_scheme",
-                    *["implementation_identity" if "implementation_identity" in d["run"] else "tool_source_sha256" for d in (left, right)],
-                )
+                check("run.identity_scheme", *["implementation_identity" if "implementation_identity" in d["run"] else "tool_source_sha256" for d in (left, right)])
             else:
                 for role in ("measurement", "scoring"):
                     check(f"run.implementation_identity.{role}", *[i[role] for i in identities])
@@ -168,15 +122,9 @@ def compare_trials(left, right, *, mode=None, performance_evidence=None, definit
         for path in _LOCAL_PATHS:
             check(path, _get(left, path), _get(right, path))
     for key in ("repo", "revision", "local_path", "packing", "template_sha256"):
-        if local_profile and key == "local_path":
-            continue
-        path = f"config.model.{key}"
-        check(
-            path,
-            _get(left, path),
-            _get(right, path),
-            allowed=chosen == "model" or (quantization and key in ("repo", "revision", "local_path", "packing")),
-        )
+        if not (local_profile and key == "local_path"):
+            path = f"config.model.{key}"
+            check(path, _get(left, path), _get(right, path), allowed=chosen == "model" or (quantization and key in ("repo", "revision", "local_path", "packing")))
     darwin = all(d.get("environment_start", {}).get("platform") == "Darwin" for d in (left, right))
     for section in ("generation", "execution", "conditions", "telemetry"):
         a, b = left["config"][section], right["config"][section]
@@ -184,23 +132,12 @@ def compare_trials(left, right, *, mode=None, performance_evidence=None, definit
             if section == "conditions" and darwin and key in ("governor", "epp", "require_epp_match"):
                 continue
             path = f"{section}.{key}"
-            impact = (
-                "performance"
-                if section == "telemetry" or key in ("ac_online", "profile", "governor", "epp", "background_load")
-                else "common"
-            )
+            impact = "performance" if section == "telemetry" or key in ("ac_online", "profile", "governor", "epp", "background_load") else "common"
             values = (a.get(key), b.get(key))
             if section == "conditions" and key == "macos_power_policy":
-                values = tuple(
-                    {**v, "power_mode": "not_supported"} if valid_power_policy(v) and not v["power_mode_supported"] else v
-                    for v in values
-                )
+                values = tuple({**v, "power_mode": "not_supported"} if valid_power_policy(v) and not v["power_mode_supported"] else v for v in values)
             check(f"config.{path}", *values, allowed=path == allowed_path, impact=impact)
-    check(
-        "config.engine.startup_args",
-        normalized_args(left["config"]["engine"]["startup_args"], excluded_args),
-        normalized_args(right["config"]["engine"]["startup_args"], excluded_args),
-    )
+    check("config.engine.startup_args", normalized_args(left["config"]["engine"]["startup_args"], excluded_args), normalized_args(right["config"]["engine"]["startup_args"], excluded_args))
 
     side_workloads = []
     for data, side in ((left, "left"), (right, "right")):
@@ -289,8 +226,7 @@ def compare_trials(left, right, *, mode=None, performance_evidence=None, definit
     result["calibration_status"] = (
         [
             {
-                "status": "qualified" if p["eligible"] else "limited",
-                "reasons": p["reasons"],
+                "status": "qualified" if p["eligible"] else "limited", "reasons": p["reasons"],
                 "incremental_diagnostic": p.get("incremental_diagnostic"),
             }
             for p in performance_evidence
@@ -322,14 +258,11 @@ def quality_differences(left, right, eligible):
         )
         rows.append(
             {
-                "metric_id": key[0],
-                "statistic": key[1],
-                "category": key[2],
+                "metric_id": key[0], "statistic": key[1], "category": key[2],
                 "left": first["value"] if first else None,
                 "right": second["value"] if second else None,
                 "difference": second["value"] - first["value"] if allowed else None,
-                "eligible": allowed,
-                "unit": first["unit"] if same else None,
+                "eligible": allowed, "unit": first["unit"] if same else None,
             }
         )
     return rows

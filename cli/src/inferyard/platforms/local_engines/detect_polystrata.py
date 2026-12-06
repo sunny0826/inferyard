@@ -11,19 +11,8 @@ from pathlib import Path
 from inferyard.errors import PreflightError
 
 from .strata_layout import (
-    find_q4_lite_binaries,
-    q4_lite_engine_dir,
-    q4_lite_engine_dirs,
-    versioned_terminal,
-)
-from .strata_python import (
-    _usable as _is_usable_binary,
-)
-from .strata_python import (
-    child_dirs,
-    pick_venv_python,
-    safe_resolve,
-    venv_base_python,
+    _usable as _is_usable_binary, child_dirs, find_q4_lite_binaries, pick_venv_python,
+    q4_lite_engine_dir, q4_lite_engine_dirs, safe_resolve, venv_base_python, versioned_terminal,
 )
 
 __all__ = [
@@ -310,8 +299,7 @@ def collect_polystrata_targets(extra_paths: tuple | list, home: Path, cwd: Path)
     if env_root := os.environ.get("POLYSTRATA_ROOT"):
         targets.append((Path(env_root), None))
     for parent, prefix in (
-        (cwd / "engines", "polystrata"),
-        (home / ".inferyard" / "engine", "polystrata"),
+        (cwd / "engines", "polystrata"), (home / ".inferyard" / "engine", "polystrata"),
         (home / ".local" / "share", "strata"),
     ):
         targets.extend((child, None) for child in child_dirs(parent, prefix=prefix))

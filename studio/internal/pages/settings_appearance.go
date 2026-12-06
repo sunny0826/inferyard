@@ -54,25 +54,22 @@ func (s *viewState) themeFor(c *ui.Context) *ui.Theme {
 func (s *viewState) loadThemeSettings(v core.SettingsResponse) {
 	s.loadAccentSettings(v)
 	s.loadFontSizeSettings(v)
-	if s.themePersist.saving {
-		return
+	if !s.themePersist.saving {
+		s.themeMode = themeFromSettings(v)
+		s.syncNativeThemeIfNeeded()
 	}
-	s.themeMode = themeFromSettings(v)
-	s.syncNativeThemeIfNeeded()
 }
 
 func (s *viewState) loadAccentSettings(v core.SettingsResponse) {
-	if s.accentPersist.saving {
-		return
+	if !s.accentPersist.saving {
+		s.accentMode = accentFromSettings(v)
+		setActiveAccent(s.accentMode)
 	}
-	s.accentMode = accentFromSettings(v)
-	setActiveAccent(s.accentMode)
 }
 
 func (s *viewState) appearanceSettingRows(c *ui.Context) {
 	t := tokens(c)
-	selected := normalizeThemeMode(s.themeMode)
-	idx := 0
+	selected, idx := normalizeThemeMode(s.themeMode), 0
 	for i, opt := range appearanceOptions {
 		if opt.value == selected {
 			idx = i
@@ -80,15 +77,11 @@ func (s *viewState) appearanceSettingRows(c *ui.Context) {
 		}
 	}
 
-	ui.Column(c).FillWidth().MinWidth(0).Gap(t.Density.CardGap).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+	vStack(c, t.Density.CardGap, func() {
+		hRow(c, t.Density.Row, func() {
 			ui.Text(c, tr(c, "common.appearance")).FontWeight(600).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine()
 			if selected == core.ThemeSystem {
-				current := tr(c, "settings.appearance.current_light")
-				if c.Theme().Dark {
-					current = tr(c, "settings.appearance.current_dark")
-				}
-				ui.Text(c, current).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).SingleLine()
+				secondaryCaption(c, tr(c, pick(c.Theme().Dark, "settings.appearance.current_dark", "settings.appearance.current_light"))).SingleLine()
 			}
 		})
 
@@ -98,8 +91,7 @@ func (s *viewState) appearanceSettingRows(c *ui.Context) {
 				for i, opt := range appearanceOptions {
 					s.appearanceOptionTile(c, seg.Segment(i), opt, i == idx)
 				}
-			}).
-			FillEqually()
+			}).FillEqually()
 		if seg.Track.Changed() && idx >= 0 && idx < len(appearanceOptions) {
 			s.changeThemeMode(appearanceOptions[idx].value)
 		}
@@ -108,30 +100,20 @@ func (s *viewState) appearanceSettingRows(c *ui.Context) {
 		s.accentColorRow(c)
 		cardDivider(c)
 		s.fontSizeRow(c)
-	})
+	}).MinWidth(0)
 }
 
 func (s *viewState) appearanceOptionTile(c *ui.Context, item ui.Element, opt appearanceOption, active bool) {
 	t := tokens(c)
 	optLabel := tr(c, opt.labelKey)
-	bg := t.Color.Sunken
-	border := t.Color.BorderSubtle
-	if c.Preferences().HighContrast {
-		border = t.Color.BorderDefault
-	}
+	bg, border := t.Color.Sunken, pick(c.Preferences().HighContrast, t.Color.BorderDefault, t.Color.BorderSubtle)
 	if active {
-		bg = t.Color.Surface
-		if c.Theme().Dark {
-			bg = t.Color.Elevated
-		}
-		border = t.Color.Accent
+		bg, border = pick(c.Theme().Dark, t.Color.Elevated, t.Color.Surface), t.Color.Accent
 	} else if item.Hovered() {
-		bg = t.Color.SurfaceHover
-		border = t.Color.BorderStrong
+		bg, border = t.Color.SurfaceHover, t.Color.BorderStrong
 	}
 
-	item.MinWidth(0).Padding(t.Density.Row).Radius(t.Radius.Floating).
-		Background(bg).Label(optLabel)
+	item.MinWidth(0).Padding(t.Density.Row).Radius(t.Radius.Floating).Background(bg).Label(optLabel)
 	if active {
 		applyAccentBorderOverlay(item, t.Color.Accent, t.Radius.Floating)
 		applyShadow(item, t.Elevation.XS)
@@ -139,25 +121,17 @@ func (s *viewState) appearanceOptionTile(c *ui.Context, item ui.Element, opt app
 		item.Border(1, border)
 	}
 
-	iconColor := t.Color.FgSecondary
-	if active {
-		iconColor = t.Color.FgPrimary
-	}
-
 	item.Children(func() {
-		ui.Column(c).FillWidth().Gap(t.Density.Row).Children(func() {
+		vStack(c, t.Density.Row, func() {
 			appearancePreviewThumb(c, opt.value, t.Color.BorderDefault)
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Padding(0, 2).Children(func() {
-				components.Icon(c, opt.icon).Size(14, 14).TextColor(iconColor)
-				label := ui.Text(c, optLabel).SingleLine()
+			hRow(c, 6, func() {
+				components.Icon(c, opt.icon).Size(14, 14).TextColor(pick(active, t.Color.FgPrimary, t.Color.FgSecondary))
+				label := ui.Text(c, optLabel).SingleLine().TextColor(pick(active, t.Color.FgPrimary, t.Color.FgSecondary))
 				if active {
-					label.Bold().TextColor(t.Color.FgPrimary)
-				} else {
-					label.TextColor(t.Color.FgSecondary)
+					label.Bold()
 				}
 				ui.Spacer(c)
-				checkCircle := ui.Box(c).Size(16, 16).Radius(t.Radius.Full).
-					AlignItems(ui.Center).Justify(ui.Center)
+				checkCircle := ui.Box(c).Size(16, 16).Radius(t.Radius.Full).AlignItems(ui.Center).Justify(ui.Center)
 				if active {
 					checkCircle.Background(t.Color.Accent).Children(func() {
 						components.Icon(c, remixicon.Check).Size(10, 10).TextColor(t.Color.FgOnAccent)
@@ -165,7 +139,7 @@ func (s *viewState) appearanceOptionTile(c *ui.Context, item ui.Element, opt app
 				} else {
 					checkCircle.Border(1.5, t.Color.BorderStrong)
 				}
-			})
+			}).Padding(0, 2)
 		})
 	})
 }
@@ -208,29 +182,22 @@ func drawThemePreview(p *ui.Painter, r ui.Rect, mode string, frameBorder ui.Colo
 
 func drawStudioMockup(p *ui.Painter, r ui.Rect, pal paletteColors) {
 	p.Fill(r, pal.background, 0)
-
 	sideW := max(28, r.W*0.24)
 	p.Fill(ui.Rect{X: r.X, Y: r.Y, W: sideW, H: r.H}, pal.sunken, 0)
 	p.Fill(ui.Rect{X: r.X + sideW, Y: r.Y, W: 1, H: r.H}, pal.border, 0)
-
 	for i := range 3 {
 		p.Fill(ui.Rect{X: r.X + 7 + float32(i)*6, Y: r.Y + 7, W: 3.5, H: 3.5}, pal.borderStrong, 1.75)
 	}
-
 	navY := r.Y + 17
 	p.Fill(ui.Rect{X: r.X + 6, Y: navY, W: sideW - 12, H: 8}, pal.accent, 3)
 	p.Fill(ui.Rect{X: r.X + 6, Y: navY + 13, W: (sideW - 14) * 0.85, H: 4}, pal.borderStrong, 2)
 	p.Fill(ui.Rect{X: r.X + 6, Y: navY + 21, W: (sideW - 14) * 0.70, H: 4}, pal.borderStrong, 2)
 
-	contentX := r.X + sideW + 1
-	contentW := r.W - sideW - 1
 	const pad float32 = 8
-	cx := contentX + pad
-	cw := contentW - 2*pad
+	cx, cw := r.X+sideW+1+pad, r.W-sideW-1-2*pad
 	if cw <= 16 {
 		return
 	}
-
 	p.Fill(ui.Rect{X: cx, Y: r.Y + 7, W: min(44, cw*0.32), H: 4.5}, pal.text.Alpha(.82), 2)
 
 	cardY := r.Y + 16
@@ -243,8 +210,7 @@ func drawStudioMockup(p *ui.Painter, r ui.Rect, pal paletteColors) {
 	p.Fill(ui.Rect{X: cx + cw - 24, Y: cardY + 7, W: 17, H: 10}, pal.accent, 4)
 
 	kpiY := cardY + cardH + 5
-	kpiH := r.Y + r.H - pad - kpiY
-	kpiW := (cw - 6) / 2
+	kpiH, kpiW := r.Y+r.H-pad-kpiY, (cw-6)/2
 	if kpiH < 12 || kpiW <= 10 {
 		return
 	}
@@ -262,33 +228,22 @@ func drawStudioMockup(p *ui.Painter, r ui.Rect, pal paletteColors) {
 func (s *viewState) accentColorRow(c *ui.Context) {
 	t := tokens(c)
 	selected := core.NormalizeAccent(s.accentMode)
-	spec := studioAccentSpecFor(selected)
-	dark := c.Theme().Dark
-	rimAlpha := float32(.12)
-	if dark {
-		rimAlpha = .20
-	}
-	rim := t.Color.FgPrimary.Alpha(rimAlpha)
+	spec, dark := studioAccentSpecFor(selected), c.Theme().Dark
+	rim := t.Color.FgPrimary.Alpha(pick(dark, float32(.20), float32(.12)))
 
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Wrap().Gap(t.Density.Row).Padding(t.Density.Tight, 0, 0, 0).Children(func() {
+	hWrap(c, t.Density.Row, func() {
 		ui.Column(c).Grow(1).MinWidth(140).Gap(2).Children(func() {
 			ui.Text(c, tr(c, "settings.appearance.accent_label")).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary)
-			ui.Text(c, tr(c, spec.labelKey)).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+			secondaryCaption(c, tr(c, spec.labelKey))
 		})
-
 		chosen := selected
 		studioTooltipGroup(c, ui.Box(c), func() {
 			ui.RadioGroup(c, func() {
-				for _, candidate := range studioAccentSpecs {
-					candidate := candidate
-					active := candidate.id == chosen
-					swatchColor := candidate.light.accent
-					if dark {
-						swatchColor = candidate.dark.accent
-					}
-					label := tr(c, candidate.labelKey)
-
-					ring := ui.RadioBase(c.Key("accent-"+candidate.id), &chosen, candidate.id).Size(30, 30).Radius(t.Radius.Full).
+				for _, cand := range studioAccentSpecs {
+					active := cand.id == chosen
+					swatchColor := pick(dark, cand.dark.accent, cand.light.accent)
+					label := tr(c, cand.labelKey)
+					ring := ui.RadioBase(c.Key("accent-"+cand.id), &chosen, cand.id).Size(30, 30).Radius(t.Radius.Full).
 						AlignItems(ui.Center).Justify(ui.Center).Label(label)
 					switch {
 					case active:
@@ -308,7 +263,7 @@ func (s *viewState) accentColorRow(c *ui.Context) {
 		if chosen != selected {
 			s.changeAccentMode(chosen)
 		}
-	})
+	}).Padding(t.Density.Tight, 0, 0, 0)
 }
 
 func (s *viewState) changeThemeMode(mode string) {
@@ -319,17 +274,11 @@ func (s *viewState) changeThemeMode(mode string) {
 	s.themeMode = next
 	s.syncNativeThemeIfNeeded()
 	s.themePersist.persist(s, settingPersistSpec[string]{
-		key:           "theme",
-		value:         next,
-		clearSettings: true,
+		key: "theme", value: next, clearSettings: true,
 		commit: func(saved core.SettingsResponse) {
-			s.settings.Settings.Theme = saved.Settings.Theme
-			s.settings.Effective.Theme = themeFromSettings(saved)
+			s.settings.Settings.Theme, s.settings.Effective.Theme = saved.Settings.Theme, themeFromSettings(saved)
 		},
-		apply: func(resp core.SettingsResponse) {
-			s.themeMode = themeFromSettings(resp)
-			s.syncNativeThemeIfNeeded()
-		},
+		apply: func(resp core.SettingsResponse) { s.themeMode = themeFromSettings(resp); s.syncNativeThemeIfNeeded() },
 		rollback: func(*core.SettingsResponse, string) {
 			s.themeMode = themeFromSettings(s.settings)
 			s.syncNativeThemeIfNeeded()
@@ -345,12 +294,9 @@ func (s *viewState) changeAccentMode(accent string) {
 	s.accentMode = next
 	setActiveAccent(next)
 	s.accentPersist.persist(s, settingPersistSpec[string]{
-		key:           "accent",
-		value:         next,
-		clearSettings: true,
+		key: "accent", value: next, clearSettings: true,
 		commit: func(saved core.SettingsResponse) {
-			s.settings.Settings.Accent = saved.Settings.Accent
-			s.settings.Effective.Accent = accentFromSettings(saved)
+			s.settings.Settings.Accent, s.settings.Effective.Accent = saved.Settings.Accent, accentFromSettings(saved)
 		},
 		apply: func(resp core.SettingsResponse) {
 			s.accentMode = accentFromSettings(resp)

@@ -62,8 +62,7 @@ func detailRunPathRow(c *ui.Context, key, runPathRaw string) {
 			Padding(tok.Density.Row, tok.Density.Stack), materialSunken).Children(func() {
 			components.Icon(c, remixicon.Folder).Size(14, 14).TextColor(tok.Color.FgSecondary).Shrink(0)
 			disp := trf(c, "detail.run_dir", "path", runPathRaw)
-			pathEl := ui.Text(c, disp).
-				FontSize(tok.Type.Caption).TextColor(tok.Color.FgSecondary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle().Selectable()
+			pathEl := ui.Text(c, disp).FontSize(tok.Type.Caption).TextColor(tok.Color.FgSecondary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle().Selectable()
 			studioTooltipIfTruncated(c, pathEl, disp, runPathRaw, tok.Type.Caption, false)
 		})
 	})
@@ -114,26 +113,21 @@ func (s *viewState) detailView(c *ui.Context) {
 	active := !terminal(t.State) && t.State != "cancelling" && !t.Queued
 	var cancelConfirmed bool
 	applyMaterial(c, ui.Column(c.Key("detail-task-card")).FillWidth().MinWidth(0).Gap(tok.Density.CardGap).Padding(tok.Card.Padding), materialCard).Children(func() {
-		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(tok.Density.Stack).Children(func() {
+		hWrap(c, tok.Density.Stack, func() {
 			ui.Box(c).Size(36, 36).Radius(tok.Radius.Inset).Shrink(0).
 				Background(scale.SubtleBg).Border(1, scale.Border).
 				AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 				if active {
 					dotMatrix(c, dotMatrixOptions{
-						Key:        "detail-task-active-" + t.TaskId,
-						Pattern:    dots.PatternEqualizer,
-						Lattice:    dots.LatticeRounded,
-						Size:       20,
-						Grid:       5,
-						Color:      semanticAccentColor(c, scale),
-						Decorative: true,
+						Key: "detail-task-active-" + t.TaskId, Pattern: dots.PatternEqualizer, Lattice: dots.LatticeRounded,
+						Size: 20, Grid: 5, Color: semanticAccentColor(c, scale), Decorative: true,
 					})
 				} else {
 					components.Icon(c, runTaskIcon(kind)).Size(17, 17).TextColor(semanticAccentColor(c, scale))
 				}
 			})
 			ui.Column(c).Grow(1).MinWidth(180).Gap(2).Children(func() {
-				ui.Row(c).Wrap().AlignItems(ui.Center).Gap(tok.Density.Row).Children(func() {
+				hWrapCenter(c, tok.Density.Row, func() {
 					heading(c, benchmarkTaskTitle(c, t), 2)
 					locLabel := taskLabelFor(contextLocale(c), t)
 					pill := ui.Row(c).Shrink(0).AlignSelf(ui.Center).AlignItems(ui.Center).Gap(tok.Density.Tight).
@@ -143,13 +137,11 @@ func (s *viewState) detailView(c *ui.Context) {
 						pill.Background(tok.Color.Surface).Border(1, scale.Border)
 					}
 					pill.Children(func() {
-						ui.Box(c).Size(10, 10).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-							staticStatusDot(c, scale.Solid)
-						})
+						ui.Box(c).Size(10, 10).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() { staticStatusDot(c, scale.Solid) })
 						ui.Text(c, locLabel).FontSize(c.Theme().Rem(.86)).FontFeatures("tnum").TextColor(scale.Fg).SingleLine()
 					})
 				})
-				ui.Text(c, t.TaskId).FontSize(tok.Type.Caption).FontFeatures("tnum").TextColor(tok.Color.FgSecondary).SingleLine().Selectable()
+				captionNum(c, t.TaskId).SingleLine().Selectable()
 			})
 			wholeRound := !s.remoteView() && s.task.stage != ""
 			cancelOption := destructiveOption{
@@ -164,9 +156,7 @@ func (s *viewState) detailView(c *ui.Context) {
 			}
 		})
 		detailRunPathRow(c, "detail-run-path-"+t.TaskId, emptyText(t.RunPath))
-		collapseReveal(c, "detail-task-error-"+t.TaskId, t.Error != nil, 0, func() {
-			errorView(c, t.Error)
-		})
+		collapseReveal(c, "detail-task-error-"+t.TaskId, t.Error != nil, 0, func() { errorView(c, t.Error) })
 	})
 	if cancelConfirmed {
 		if s.remoteView() {
@@ -207,10 +197,7 @@ func (s *viewState) activeRunDetailSnapshot() *core.RunTaskDetail {
 			return d
 		}
 	}
-	return &core.RunTaskDetail{
-		Task:     *task,
-		Progress: s.runProgress,
-	}
+	return &core.RunTaskDetail{Task: *task, Progress: s.runProgress}
 }
 
 func (s *viewState) inlineRunDetailView(c *ui.Context) {
@@ -232,36 +219,26 @@ func detailOutcomeBadges(c *ui.Context, passCount, failCount int, total *int64) 
 		sampleMax = int(*total)
 	}
 	passKey := "pass"
-	passPrefix := reportQualityFor(c, &passKey)
-	failPrefix := stateLabelFor(contextLocale(c), "failed")
+	passPrefix, failPrefix := reportQualityFor(c, &passKey), stateLabelFor(contextLocale(c), "failed")
 	padX := t.Density.Row*2 + 2
 	passMinW := tabularSampleWidth(c, fmt.Sprintf("%s %d", passPrefix, sampleMax), badgeFont, 400) + padX
 	failMinW := tabularSampleWidth(c, fmt.Sprintf("%s %d", failPrefix, sampleMax), badgeFont, 400) + padX
-
-	passKind := stateNeutral
-	if passCount > 0 {
-		passKind = stateSuccess
-	}
-	failKind := stateNeutral
-	if failCount > 0 {
-		failKind = stateDanger
-	}
-	inlineBadge(c, fmt.Sprintf("%s %d", passPrefix, passCount), passKind, badgeOptions{Size: sizeSM, Style: badgeSoft}).MinWidth(passMinW)
-	inlineBadge(c, fmt.Sprintf("%s %d", failPrefix, failCount), failKind, badgeOptions{Size: sizeSM, Style: badgeSoft}).MinWidth(failMinW)
+	smBadge(c, fmt.Sprintf("%s %d", passPrefix, passCount), pick(passCount > 0, stateSuccess, stateNeutral), badgeSoft).MinWidth(passMinW)
+	smBadge(c, fmt.Sprintf("%s %d", failPrefix, failCount), pick(failCount > 0, stateDanger, stateNeutral), badgeSoft).MinWidth(failMinW)
 }
 
 func (s *viewState) inlineDetailCasesCard(c *ui.Context, d *core.RunTaskDetail) {
 	tok := tokens(c)
 	isRunning := !terminal(d.Task.State) && d.Task.State != "cancelling"
 	applyMaterial(c, ui.Column(c.Key("inline-detail-cases-card-"+d.Task.TaskId)).FillWidth().MinWidth(0).Gap(tok.Density.CardGap).Padding(tok.Card.Padding), materialCard).Children(func() {
-		ui.Row(c).FillWidth().MinHeight(badgeRowMinHeight(c)).Wrap().AlignItems(ui.Center).Gap(tok.Density.Row).Children(func() {
+		hWrap(c, tok.Density.Row, func() {
 			heading(c, tr(c, "common.loading.live_progress_title"), 2)
 			ui.Box(c).Grow(1)
 			if d.Progress != nil {
 				passCount, failCount := countCaseOutcomes(d.Progress.Cases)
 				detailOutcomeBadges(c, passCount, failCount, d.Progress.Total)
 			}
-		})
+		}).MinHeight(badgeRowMinHeight(c))
 		detailRunPathRow(c, "inline-detail-run-path-"+d.Task.TaskId, emptyText(d.Task.RunPath))
 		ui.Column(c.Key("inline-detail-progress-body-" + d.Task.TaskId)).FillWidth().MinWidth(0).
 			Gap(tok.Density.CardGap).Transition(sizeHeightTransition(c)).Children(func() {
@@ -281,7 +258,7 @@ func (s *viewState) detailProgressCard(c *ui.Context, d *core.RunTaskDetail) {
 		elapsed = s.formatTaskElapsed(c, emptyText(d.Task.StartedAt))
 	}
 	applyMaterial(c, ui.Column(c.Key("detail-progress-card-"+d.Task.TaskId)).FillWidth().MinWidth(0).Gap(tok.Density.CardGap).Padding(tok.Card.Padding), materialCard).Children(func() {
-		ui.Row(c).FillWidth().MinHeight(badgeRowMinHeight(c)).Wrap().AlignItems(ui.Center).Gap(tok.Density.Row).Children(func() {
+		hWrap(c, tok.Density.Row, func() {
 			heading(c, tr(c, "common.loading.live_progress_title"), 2)
 			ui.Box(c).Grow(1)
 			if elapsed != "" {
@@ -293,7 +270,7 @@ func (s *viewState) detailProgressCard(c *ui.Context, d *core.RunTaskDetail) {
 					})
 				})
 			}
-		})
+		}).MinHeight(badgeRowMinHeight(c))
 		ui.Column(c.Key("detail-progress-body-" + d.Task.TaskId)).FillWidth().MinWidth(0).
 			Gap(tok.Density.CardGap).Transition(sizeHeightTransition(c)).Children(func() {
 			s.detailProgress(c, d)
@@ -302,16 +279,14 @@ func (s *viewState) detailProgressCard(c *ui.Context, d *core.RunTaskDetail) {
 }
 
 func (s *viewState) detailProgress(c *ui.Context, d *core.RunTaskDetail) {
-	tok := tokens(c)
-	p := d.Progress
+	tok, p := tokens(c), d.Progress
 	isRunning := !terminal(d.Task.State) && d.Task.State != "cancelling"
 	if p == nil {
 		detailWaitingProgressRow(c, "detail-waiting-elapsed-"+d.Task.TaskId, isRunning)
 		progressBar(c, -1, tr(c, "detail.progress_bar_label")).Height(10)
 		return
 	}
-	headline := progressHeadline(p)
-	val := progressValue(p.Done, p.Total)
+	headline, val := progressHeadline(p), progressValue(p.Done, p.Total)
 	_, metricLineH := c.MeasureText(0, ui.Span{Text: "100.0%", Size: tok.Type.Metric, Weight: 700, Features: "tnum"})
 	headlineMinH := max(float32(28), float32(math.Ceil(float64(metricLineH))))
 	pctMinW := tabularSampleWidth(c, "100.0%", tok.Type.Metric, 700)
@@ -320,10 +295,7 @@ func (s *viewState) detailProgress(c *ui.Context, d *core.RunTaskDetail) {
 		ui.Box(c).Grow(1)
 		ui.Row(c).MinWidth(pctMinW).Justify(ui.End).Shrink(0).Children(func() {
 			if val >= 0 {
-				pctColor := stateColor(c, stateActive)
-				if val >= 1 {
-					pctColor = stateColor(c, stateSuccess)
-				}
+				pctColor := stateColor(c, pick(val >= 1, stateSuccess, stateActive))
 				ui.Text(c, fmt.Sprintf("%.1f%%", val*100)).Bold().FontSize(tok.Type.Metric).FontFeatures("tnum").TextColor(pctColor).SingleLine()
 			}
 		})
@@ -340,12 +312,141 @@ func (s *viewState) detailProgress(c *ui.Context, d *core.RunTaskDetail) {
 				components.Icon(c, remixicon.Play).Size(13, 13).TextColor(tok.Color.FgTertiary)
 			}
 		})
-		curCase := trf(c, "detail.current_case", "case_id", reportText(emptyText(p.CurrentCaseId)))
-		curCaseEl := ui.Text(c, curCase).
-			FontSize(tok.Type.Caption).FontFeatures("tnum").TextColor(tok.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine()
-		studioTooltipIfTruncated(c, curCaseEl, curCase, curCase, tok.Type.Caption, false)
+		truncText(c, trf(c, "detail.current_case", "case_id", reportText(emptyText(p.CurrentCaseId))), tok.Type.Caption, 400, tok.Color.FgPrimary, true).Grow(1)
 		detailOutcomeBadges(c, passCount, failCount, p.Total)
 	})
 
 	s.detailCasesTable(c, p, isRunning)
+}
+
+func caseStateKind(state string) stateKind {
+	switch state {
+	case "done", "complete", "completed":
+		return stateSuccess
+	case "running", "starting":
+		return stateActive
+	case "failed":
+		return stateDanger
+	case "cancelled":
+		return stateWarning
+	default:
+		return stateNeutral
+	}
+}
+
+func countCaseOutcomes(cases []core.CaseProgress) (passCount, failCount int) {
+	for _, item := range cases {
+		if item.State == "failed" {
+			failCount++
+		} else if q := emptyText(item.QualityState); q == "pass" || q == "passed" {
+			passCount++
+		}
+	}
+	return passCount, failCount
+}
+
+func (s *viewState) detailCasesTable(c *ui.Context, p *core.RunProgress, taskRunning bool) {
+	tok := tokens(c)
+	const detailCasePageSize = 50
+	visibleCases, page, pages := paginateSlice(p.Cases, &s.casesTablePage, detailCasePageSize)
+	collapseReveal(c, "detail-cases-pagination", pages > 1, 0, func() {
+		renderPagerBar(c, &s.casesTablePage, pages,
+			trf(c, "detail.table.page_status", "page", page+1, "totalPages", pages, "count", len(p.Cases)),
+			tr(c, "common.pagination.prev_cases"), tr(c, "common.pagination.next_cases"), tok.Control.MD)
+	})
+	columns := []ui.TableColumn{
+		{Title: tr(c, "common.col.case"), MinWidth: 160},
+		{Title: tr(c, "common.status"), MinWidth: 108},
+		{Title: tr(c, "common.col.category"), MinWidth: 96},
+		{Title: tr(c, "common.col.quality"), MinWidth: 88},
+		{Title: tr(c, "common.duration"), MinWidth: 88},
+		{Title: tr(c, "detail.col.error_category"), MinWidth: 132},
+	}
+	selectableTable(&s.casesTable, func(i int) any { return visibleCases[i].CaseId }, func(i int) string { return visibleCases[i].CaseId })
+	tableLabel, loc := tr(c, "detail.cases_table_label"), contextLocale(c)
+	rowCellMinH := max(float32(36)-c.Theme().Space(3), captionLineHeight(c)+tok.Density.Tight*2+2)
+	insetTableBox(c, "detail-cases-inset", true, func() {
+		tbl := pageTable(c, &s.casesTable, tableLabel, columns, len(visibleCases), func(row, col int) {
+			item := visibleCases[row]
+			switch col {
+			case 0:
+				ui.Text(c, item.CaseId).FontFeatures("tnum").SingleLine().Selectable()
+			case 1:
+				live := taskRunning && (item.State == "running" || item.State == "starting")
+				inlineBadge(c, stateLabelFor(loc, item.State), caseStateKind(item.State), badgeOptions{Size: sizeSM, Style: badgeDot, Live: live})
+			case 2:
+				rawCat := ""
+				if item.Category != nil {
+					rawCat = categoryLabelFor(c, *item.Category)
+				}
+				ui.Text(c, pick(rawCat != "", rawCat, "—")).TextColor(pick(rawCat != "", tok.Color.FgSecondary, tok.Color.FgTertiary)).SingleLine().Selectable()
+			case 3:
+				qText := caseQualityFor(c, item)
+				ui.Row(c).MinHeight(rowCellMinH).AlignItems(ui.Center).Children(func() {
+					switch emptyText(item.QualityState) {
+					case "pass", "passed":
+						smBadge(c, qText, stateSuccess, badgeSoft)
+					case "fail", "failed":
+						smBadge(c, qText, stateDanger, badgeSoft)
+					case "unscorable":
+						smBadge(c, qText, stateWarning, badgeSoft)
+					default:
+						tertiaryCaption(c, qText).SingleLine().Selectable()
+					}
+				})
+			case 4:
+				ui.Text(c, formatDurationMs(item.DurationMs)).FontFeatures("tnum").
+					TextColor(pick(item.DurationMs != nil, tok.Color.FgPrimary, tok.Color.FgTertiary)).SingleLine().Selectable()
+			case 5:
+				errText := caseErrorCategoryFor(c, item)
+				errColor := pick(item.ErrorCategory != nil && *item.ErrorCategory != "", stateScale(c, stateDanger).Fg, tok.Color.FgTertiary)
+				hRow(c, tok.Density.Tight, func() {
+					ui.Text(c, errText).TextColor(errColor).Grow(1).MinWidth(0).SingleLine().Selectable()
+					components.Icon(c, remixicon.ChevronRight).Size(14, 14).Shrink(0).TextColor(tok.Color.FgTertiary).Role(ui.RoleNone)
+				})
+			}
+		}).Label(tableLabel)
+		tbl.Height(pick(len(visibleCases) == 0, detailCasesTableHeight(c.Theme(), 0), detailCasesTableMaxHeight))
+	})
+	if s.casesTable.clicked || s.casesTable.submitted {
+		if idx := selectedRow(&s.casesTable, len(visibleCases)); idx >= 0 {
+			s.detailCaseID = visibleCases[idx].CaseId
+		}
+	}
+}
+
+const detailCasesTableMaxHeight float32 = 300
+
+func detailCasesTableHeight(theme *ui.Theme, rows int) float32 {
+	return min(theme.Space(8)+1+theme.Space(8)*float32(max(1, rows)), detailCasesTableMaxHeight)
+}
+
+func progressHeadline(p *core.RunProgress) string {
+	label := l10n.TRf("dashboard.run.cases_progress", "done", p.Done, "total", progressTotal(p.Total))
+	if phase := emptyText(p.Phase); phase != "" {
+		return stateLabel(phase) + " · " + label
+	}
+	return label
+}
+
+func caseQuality(item core.CaseProgress) string { return caseQualityFor(nil, item) }
+
+func caseQualityFor(c *ui.Context, item core.CaseProgress) string {
+	if item.QualityState == nil || *item.QualityState == "" {
+		return "—"
+	}
+	return reportQualityFor(c, item.QualityState)
+}
+
+func caseErrorCategoryFor(_ *ui.Context, item core.CaseProgress) string {
+	return optionalTextFor(nil, item.ErrorCategory)
+}
+
+func optionalText(value *string) string { return optionalTextFor(nil, value) }
+
+func optionalTextFor(_ *ui.Context, value *string) string {
+	if value == nil || *value == "" {
+		return "—"
+	}
+	return *value
 }

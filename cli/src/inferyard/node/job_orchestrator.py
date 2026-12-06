@@ -12,23 +12,14 @@ from urllib.parse import urlsplit
 from inferyard.application import community, engine_detect
 from inferyard.application.types import CommandRequest
 from inferyard.config.loader import load_config
-from inferyard.contracts.compute_backend import backend_from_loaded_config
+from inferyard.contracts.engine_profiles import backend_from_loaded_config
 from inferyard.contracts.node_protocol import (
-    CANCEL_MARKER_FILENAME,
-    EVENT_JOB_PROGRESS,
-    EVENT_JOB_UPDATED,
+    CANCEL_MARKER_FILENAME, EVENT_JOB_PROGRESS, EVENT_JOB_UPDATED,
 )
 from inferyard.node import dirty_recovery, service_probe
 from inferyard.node._common import (
-    bind_candidate_sync,
-    build_initial_job_record,
-    build_temp_service_plan,
-    format_job_error,
-    now_iso,
-    run_polling_task,
-    start_temp_service,
-    stop_temp_service,
-    verify_service_identity,
+    bind_candidate_sync, build_initial_job_record, build_temp_service_plan, format_job_error,
+    now_iso, run_polling_task, start_temp_service, stop_temp_service, verify_service_identity,
     write_atomic_json,
 )
 from inferyard.node.diagnostics import wait_temp_service_ready
@@ -48,16 +39,11 @@ def build_initial_candidate_record(job_id: str, spec: dict, *, queued: bool) -> 
         "run",
         queued=queued,
         extra={
-            "bundle": spec["bundles"][0],
-            "bundles": list(spec["bundles"]),
-            "model_name": spec["model_name"],
-            "engine_name": spec["engine_name"],
-            "engine_family": spec["engine_family"],
-            "backend": spec.get("backend") or "",
+            "bundle": spec["bundles"][0], "bundles": list(spec["bundles"]),
+            "model_name": spec["model_name"], "engine_name": spec["engine_name"],
+            "engine_family": spec["engine_family"], "backend": spec.get("backend") or "",
             "reasoning_mode": spec["reasoning_mode"] or "",
-            "exclusivity": spec["initial_exclusivity"],
-            "run_id": None,
-            "remote_report_id": None,
+            "exclusivity": spec["initial_exclusivity"], "run_id": None, "remote_report_id": None,
         },
     )
 
@@ -302,8 +288,7 @@ async def run_candidate_job(
             write_atomic_json(report_dir / "provenance.json", {
                 "verified_from_raw": bool(exported.get("verified_from_raw")),
                 "verification": exported.get("verification", "raw_evidence"),
-                "run_paths": completed_runs,
-                "exclusivity": str(record.get("exclusivity") or ""),
+                "run_paths": completed_runs, "exclusivity": str(record.get("exclusivity") or ""),
             })
             await set_stage(
                 "", state="done", status="done", code=0, finished_at=now_iso(),

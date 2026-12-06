@@ -2,46 +2,45 @@ package core
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 )
 
+const (
+	polystrataPinnedTag          = "v0.2.20-poly.5"
+	polystrataLegacyPinnedTag    = "v0.1.45-poly.10"
+	polystrataLegacyPinnedCommit = "3e1642161198c50ff1abed4046f4e4f476099dbb"
+)
+
+var polystrataArchiveTagPattern = regexp.MustCompile(`(?i)/archive/(?:refs/tags/)?([^/]+?)(?:\.tar\.gz|\.tgz|\.zip)$`)
+
 type polystrataPrebuiltSpec struct {
-	Platform string
-	Backend  string
-	Filename string
-	URL      string
-	Bytes    int64
-	SHA256   string
+	Platform, Backend, Filename, URL, SHA256 string
+	Bytes                                    int64
 }
 
 var polystrataPinnedPrebuilts = map[string]polystrataPrebuiltSpec{
 	"darwin/arm64": {
-		Platform: "darwin/arm64",
-		Backend:  "metal",
-		Filename: "strata-poly-macos-arm64-f05645dc3b8f77a0.tar.gz",
-		URL:      "https://github.com/simplexai-labs/PolyStrata/releases/download/v0.2.20-poly.5/strata-poly-macos-arm64-f05645dc3b8f77a0.tar.gz",
-		Bytes:    1221526,
-		SHA256:   "8d71039a152699770d402d32f94925a0b9e00d50479c92689f3ed8d9ff5505b5",
+		Platform: "darwin/arm64", Backend: "metal", Filename: "strata-poly-macos-arm64-f05645dc3b8f77a0.tar.gz",
+		URL:   "https://github.com/simplexai-labs/PolyStrata/releases/download/v0.2.20-poly.5/strata-poly-macos-arm64-f05645dc3b8f77a0.tar.gz",
+		Bytes: 1221526, SHA256: "8d71039a152699770d402d32f94925a0b9e00d50479c92689f3ed8d9ff5505b5",
 	},
 	"linux/amd64": {
-		Platform: "linux/amd64",
-		Backend:  "cuda",
-		Filename: "strata-poly-linux-x64-cuda13-f05645dc3b8f77a0.tar.gz",
-		URL:      "https://github.com/simplexai-labs/PolyStrata/releases/download/v0.2.20-poly.5/strata-poly-linux-x64-cuda13-f05645dc3b8f77a0.tar.gz",
-		Bytes:    81212258,
-		SHA256:   "780bf3d2314dae06e9f42d459e7dfe2a2e476a0459a766fc8ac2410932df98bc",
+		Platform: "linux/amd64", Backend: "cuda", Filename: "strata-poly-linux-x64-cuda13-f05645dc3b8f77a0.tar.gz",
+		URL:   "https://github.com/simplexai-labs/PolyStrata/releases/download/v0.2.20-poly.5/strata-poly-linux-x64-cuda13-f05645dc3b8f77a0.tar.gz",
+		Bytes: 81212258, SHA256: "780bf3d2314dae06e9f42d459e7dfe2a2e476a0459a766fc8ac2410932df98bc",
 	},
 	"windows/amd64": {
-		Platform: "windows/amd64",
-		Backend:  "cuda",
-		Filename: "strata-poly-windows-x64-adf95bbb55348db7.zip",
-		URL:      "https://github.com/simplexai-labs/PolyStrata/releases/download/v0.2.20-poly.5/strata-poly-windows-x64-adf95bbb55348db7.zip",
-		Bytes:    81166456,
-		SHA256:   "e019563d6945737b75228b6e04d5cde5a33730c7ebfbd791a0d8f368688f5724",
+		Platform: "windows/amd64", Backend: "cuda", Filename: "strata-poly-windows-x64-adf95bbb55348db7.zip",
+		URL:   "https://github.com/simplexai-labs/PolyStrata/releases/download/v0.2.20-poly.5/strata-poly-windows-x64-adf95bbb55348db7.zip",
+		Bytes: 81166456, SHA256: "e019563d6945737b75228b6e04d5cde5a33730c7ebfbd791a0d8f368688f5724",
 	},
 }
 
@@ -56,31 +55,9 @@ func polystrataPrebuiltArtifact(platform string) (EngineArtifact, bool) {
 		return EngineArtifact{}, false
 	}
 	return EngineArtifact{
-		Role:     "engine",
-		Label:    "PolyStrata (" + PlatformLabel(platform) + ")",
-		Version:  polystrataPinnedTag,
-		Filename: spec.Filename,
-		URL:      spec.URL,
-		Bytes:    spec.Bytes,
-		SHA256:   spec.SHA256,
+		Role: "engine", Label: "PolyStrata (" + PlatformLabel(platform) + ")", Version: polystrataPinnedTag,
+		Filename: spec.Filename, URL: spec.URL, Bytes: spec.Bytes, SHA256: spec.SHA256,
 	}, true
-}
-
-func parseGitHubAssetSHA256(digest string) string {
-	trimmed := strings.TrimSpace(strings.ToLower(digest))
-	if !strings.HasPrefix(trimmed, "sha256:") {
-		return ""
-	}
-	hexPart := strings.TrimPrefix(trimmed, "sha256:")
-	if len(hexPart) != 64 {
-		return ""
-	}
-	for _, r := range hexPart {
-		if !((r >= '0' && r <= '9') || (r >= 'a' && r <= 'f')) {
-			return ""
-		}
-	}
-	return hexPart
 }
 
 func isHex64(value string) bool {
@@ -96,36 +73,35 @@ func isHex64(value string) bool {
 	return true
 }
 
+func parseGitHubAssetSHA256(digest string) string {
+	if hexPart, ok := strings.CutPrefix(strings.TrimSpace(strings.ToLower(digest)), "sha256:"); ok && isHex64(hexPart) {
+		return hexPart
+	}
+	return ""
+}
+
 func matchPolystrataPrebuiltAsset(assets []remoteReleaseAsset, platform, backend string) (remoteReleaseAsset, bool) {
-	plat := strings.TrimSpace(platform)
-	normBackend := strings.ToLower(strings.TrimSpace(backend))
+	plat, normBackend := strings.TrimSpace(platform), strings.ToLower(strings.TrimSpace(backend))
 	if normBackend == "hip" || normBackend == "rocm" {
 		return remoteReleaseAsset{}, false
 	}
 	for _, a := range assets {
-		name := strings.ToLower(strings.TrimSpace(a.Name))
-		if name == "" {
-			name = strings.ToLower(path.Base(strings.TrimSpace(a.URL)))
-		}
+		name := strings.ToLower(cmp.Or(strings.TrimSpace(a.Name), path.Base(strings.TrimSpace(a.URL))))
 		if !strings.HasPrefix(name, "strata-poly-") || strings.TrimSpace(a.URL) == "" {
 			continue
 		}
+		isTar := strings.HasSuffix(name, ".tar.gz") || strings.HasSuffix(name, ".tgz")
 		switch plat {
 		case "darwin/arm64":
-			if strings.HasPrefix(name, "strata-poly-macos-arm64-") &&
-				(strings.HasSuffix(name, ".tar.gz") || strings.HasSuffix(name, ".tgz")) {
+			if strings.HasPrefix(name, "strata-poly-macos-arm64-") && isTar {
 				return a, true
 			}
 		case "linux/amd64":
-			if strings.HasPrefix(name, "strata-poly-linux-x64-cuda") &&
-				!strings.Contains(name, "-hip-") && !strings.Contains(name, "-rocm-") &&
-				(strings.HasSuffix(name, ".tar.gz") || strings.HasSuffix(name, ".tgz")) {
+			if strings.HasPrefix(name, "strata-poly-linux-x64-cuda") && !containsAnySub(name, "-hip-", "-rocm-") && isTar {
 				return a, true
 			}
 		case "windows/amd64":
-			if strings.HasPrefix(name, "strata-poly-windows-x64-") &&
-				!strings.Contains(name, "-hip-") && !strings.Contains(name, "-rocm-") &&
-				strings.HasSuffix(name, ".zip") {
+			if strings.HasPrefix(name, "strata-poly-windows-x64-") && !containsAnySub(name, "-hip-", "-rocm-") && strings.HasSuffix(name, ".zip") {
 				return a, true
 			}
 		}
@@ -140,26 +116,27 @@ func remotePolystrataHasPrebuiltDigest(rel remoteEngineRelease, platform string)
 
 func detectPolystrataBackendFromSnapshot(snapshot json.RawMessage) string {
 	if rec, ok := ParseStarterRecommendation(snapshot); ok {
+		valid := func(b string) string {
+			if b = strings.ToLower(strings.TrimSpace(b)); b == "metal" || b == "cuda" || b == "hip" {
+				return b
+			}
+			return ""
+		}
 		if rec.Engine == "polystrata" {
-			if b := strings.ToLower(strings.TrimSpace(rec.Backend)); b == "metal" || b == "cuda" || b == "hip" {
+			if b := valid(rec.Backend); b != "" {
 				return b
 			}
 		}
 		for _, alt := range rec.Alternatives {
 			if alt.Engine == "polystrata" {
-				if b := strings.ToLower(strings.TrimSpace(alt.Backend)); b == "metal" || b == "cuda" || b == "hip" {
+				if b := valid(alt.Backend); b != "" {
 					return b
 				}
 			}
 		}
 		if rec.GPU != nil {
-			switch strings.ToLower(strings.TrimSpace(rec.GPU.Vendor)) {
-			case "apple":
-				return "metal"
-			case "nvidia":
-				return "cuda"
-			case "amd":
-				return "hip"
+			if b, ok := map[string]string{"apple": "metal", "nvidia": "cuda", "amd": "hip"}[strings.ToLower(strings.TrimSpace(rec.GPU.Vendor))]; ok {
+				return b
 			}
 		}
 	}
@@ -227,56 +204,31 @@ func existingPolystrataDataDir(dir string) string {
 		var payload struct {
 			DataDir string `json:"data_dir"`
 		}
-		if json.Unmarshal(raw, &payload) != nil {
-			continue
-		}
-		trimmed := strings.TrimSpace(payload.DataDir)
-		if trimmed != "" && filepath.IsAbs(trimmed) {
-			return trimmed
+		if json.Unmarshal(raw, &payload) == nil {
+			if trimmed := strings.TrimSpace(payload.DataDir); trimmed != "" && filepath.IsAbs(trimmed) {
+				return trimmed
+			}
 		}
 	}
 	return ""
 }
 
 func isManagedPolystrataDir(root string, u UserSettings, dir, sourceURL string) bool {
-	if sourceURL != polystrataDefaultSourceURL || len(u.EngineInstallations) == 0 {
+	if sourceURL != polystrataDefaultSourceURL || len(u.EngineInstallations) == 0 || !isNonSymlinkDir(dir) {
 		return false
 	}
-	leafInfo, err := os.Lstat(dir)
-	if err != nil || !leafInfo.IsDir() || leafInfo.Mode()&os.ModeSymlink != 0 {
-		return false
-	}
-	canonicalRoot, err := canonical(root)
-	if err != nil {
-		canonicalRoot = filepath.Clean(root)
-	}
-	targetDir, err := canonical(dir)
-	if err != nil {
-		targetDir = filepath.Clean(dir)
-	}
-	if filepath.Dir(targetDir) != canonicalRoot {
+	canonicalRoot, targetDir := cleanOrCanonical(root), cleanOrCanonical(dir)
+	if filepath.Dir(targetDir) != canonicalRoot || !isNonSymlinkDir(targetDir) {
 		return false
 	}
 	registered := false
 	for _, rawInst := range u.EngineInstallations {
-		instPath, err := canonical(rawInst)
-		if err != nil {
-			instPath = filepath.Clean(rawInst)
-		}
-		if filepath.Dir(instPath) == targetDir {
+		if filepath.Dir(cleanOrCanonical(rawInst)) == targetDir {
 			registered = true
 			break
 		}
 	}
-	if !registered {
-		return false
-	}
-	dirInfo, err := os.Lstat(targetDir)
-	if err != nil || !dirInfo.IsDir() || dirInfo.Mode()&os.ModeSymlink != 0 {
-		return false
-	}
-	if !hasExtractedPolystrataFiles(targetDir) ||
-		!isRegularNonSymlink(filepath.Join(targetDir, "installation.json")) {
+	if !registered || !hasExtractedPolystrataFiles(targetDir) || !isRegularNonSymlink(filepath.Join(targetDir, "installation.json")) {
 		return false
 	}
 	receiptPath := filepath.Join(targetDir, ".inferyard-runtime.json")
@@ -292,12 +244,8 @@ func isManagedPolystrataDir(root string, u UserSettings, dir, sourceURL string) 
 		Source        string `json:"source"`
 		ArchiveSHA256 string `json:"archive_sha256"`
 	}
-	if json.Unmarshal(rawReceipt, &receipt) != nil {
-		return false
-	}
-	return receipt.Definition == "polystrata-runtime.v1" &&
-		receipt.Source == sourceURL &&
-		receipt.ArchiveSHA256 == polystrataDefaultSourceSHA256
+	return json.Unmarshal(rawReceipt, &receipt) == nil && receipt.Definition == polystrataRuntimeDefinition &&
+		receipt.Source == sourceURL && receipt.ArchiveSHA256 == polystrataDefaultSourceSHA256
 }
 
 func existingManagedPolystrataDir(root string, u UserSettings, sourceURL string) (string, string, bool) {
@@ -305,15 +253,135 @@ func existingManagedPolystrataDir(root string, u UserSettings, sourceURL string)
 		return "", "", false
 	}
 	for _, rawInst := range u.EngineInstallations {
-		dir := filepath.Dir(rawInst)
-		if !isManagedPolystrataDir(root, u, dir, sourceURL) {
-			continue
+		if dir := filepath.Dir(rawInst); isManagedPolystrataDir(root, u, dir, sourceURL) {
+			canonicalDir := cleanOrCanonical(dir)
+			return filepath.Base(canonicalDir), canonicalDir, true
 		}
-		canonicalDir, err := canonical(dir)
-		if err != nil {
-			canonicalDir = filepath.Clean(dir)
-		}
-		return filepath.Base(canonicalDir), canonicalDir, true
 	}
 	return "", "", false
+}
+
+func hasExtractedPolystrataFiles(dir string) bool {
+	hasPair := func(d string) bool {
+		return isRegularNonSymlink(filepath.Join(d, "setup.py")) && isRegularNonSymlink(filepath.Join(d, "serve", "server.py"))
+	}
+	if hasPair(dir) {
+		return true
+	}
+	termDir := filepath.Join(dir, "terminal")
+	return isNonSymlinkDir(termDir) && hasPair(termDir)
+}
+
+func polystrataBuildJSONSubpaths() []string {
+	dirs := []string{
+		filepath.Join("terminal", "engine-poly"), filepath.Join("terminal", "engine"),
+		filepath.Join("terminal", "engine-cuda12"), filepath.Join("engine", "build-metal"),
+		"engine-poly", "engine", "build-metal", "",
+	}
+	names := []string{"BUILD.json", "BUILD-poly.json", "BUILD-q36.json"}
+	out := make([]string, 0, len(dirs)*len(names))
+	for _, d := range dirs {
+		for _, n := range names {
+			out = append(out, filepath.Join(d, n))
+		}
+	}
+	return out
+}
+
+func readPolystrataReceiptVersion(dir string) string {
+	receiptPath := filepath.Join(dir, ".inferyard-runtime.json")
+	if !isRegularNonSymlink(receiptPath) {
+		return ""
+	}
+	raw, err := os.ReadFile(receiptPath)
+	if err != nil {
+		return ""
+	}
+	var doc struct {
+		Definition string `json:"definition"`
+		Source     string `json:"source"`
+	}
+	if json.Unmarshal(raw, &doc) != nil || doc.Definition != polystrataRuntimeDefinition {
+		return ""
+	}
+	src := strings.TrimSpace(doc.Source)
+	switch {
+	case src == "":
+		return ""
+	case src == polystrataDefaultSourceURL || strings.Contains(src, polystrataPinnedCommit):
+		return polystrataPinnedTag
+	case strings.Contains(src, polystrataLegacyPinnedCommit):
+		return polystrataLegacyPinnedTag
+	}
+	if m := polystrataArchiveTagPattern.FindStringSubmatch(src); len(m) >= 2 {
+		if tag := strings.TrimSpace(m[1]); func() bool { _, ok := parseSemverVersion(tag); return ok }() {
+			return tag
+		}
+	}
+	return ""
+}
+
+func strataTerminalArtifact(platform string) (EngineArtifact, bool) {
+	family, ok := DefaultEngineCatalog().FamilyByID("strata")
+	if !ok {
+		return EngineArtifact{}, false
+	}
+	for _, rel := range family.Releases {
+		for _, build := range rel.BuildsForPlatform(platform) {
+			for _, artifact := range build.Artifacts {
+				if artifact.Role == "engine" {
+					return artifact, true
+				}
+			}
+		}
+	}
+	return EngineArtifact{}, false
+}
+
+func matchStrataTerminalAsset(assets []remoteReleaseAsset, platform string) (remoteReleaseAsset, bool) {
+	markers := map[string][]string{
+		"darwin/arm64": {"macos-arm64"}, "linux/amd64": {"linux-x86_64"}, "windows/amd64": {"windows-x86_64"},
+	}
+	var best *remoteReleaseAsset
+	for _, a := range assets {
+		name := strings.ToLower(cmp.Or(strings.TrimSpace(a.Name), path.Base(strings.TrimSpace(a.URL))))
+		if !strings.HasPrefix(name, "strata-control-") || !(strings.HasSuffix(name, ".tar.gz") || strings.HasSuffix(name, ".zip")) {
+			continue
+		}
+		if !slices.ContainsFunc(markers[strings.TrimSpace(platform)], func(m string) bool { return strings.Contains(name, m) }) {
+			continue
+		}
+		if best == nil || newerStrataAsset(a, *best) {
+			best = &a
+		}
+	}
+	if best == nil {
+		return remoteReleaseAsset{}, false
+	}
+	return *best, true
+}
+
+func newerStrataAsset(candidate, current remoteReleaseAsset) bool {
+	parse := func(name string) []int {
+		rest := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(name)), "strata-control-")
+		var out []int
+		for part := range strings.SplitSeq(strings.SplitN(rest, "-", 2)[0], ".") {
+			n, err := strconv.Atoi(part)
+			if err != nil {
+				return nil
+			}
+			out = append(out, n)
+		}
+		return out
+	}
+	a, b := parse(candidate.Name), parse(current.Name)
+	if a == nil || b == nil {
+		return false
+	}
+	for i := range min(len(a), len(b)) {
+		if a[i] != b[i] {
+			return a[i] > b[i]
+		}
+	}
+	return len(a) > len(b)
 }

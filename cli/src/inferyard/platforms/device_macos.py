@@ -26,8 +26,7 @@ def query(arguments, *, timeout=2):
 _DEFAULT_QUERY = query
 _XCODE_CLT_CACHE: tuple[bool | None, str | None] | None = None
 _CLT_CANDIDATES = (
-    Path("/var/db/xcode_select_link"),
-    Path("/Library/Developer/CommandLineTools"),
+    Path("/var/db/xcode_select_link"), Path("/Library/Developer/CommandLineTools"),
     Path("/Applications/Xcode.app/Contents/Developer"),
 )
 
@@ -166,10 +165,8 @@ def _record(values: dict, sources: dict, missing: dict, field: str, value, sourc
 def _snapshot_via_query():
     values, sources, missing = {}, {}, {}
     fields = (
-        ("cpu_model", "machdep.cpu.brand_string"),
-        ("logical_cpus", "hw.logicalcpu"),
-        ("physical_cpus", "hw.physicalcpu"),
-        ("memory_total_bytes", "hw.memsize"),
+        ("cpu_model", "machdep.cpu.brand_string"), ("logical_cpus", "hw.logicalcpu"),
+        ("physical_cpus", "hw.physicalcpu"), ("memory_total_bytes", "hw.memsize"),
         ("apple_silicon", "hw.optional.arm64"),
     )
     for field, key in fields:
@@ -199,7 +196,7 @@ def snapshot():
     if not is_default_query():
         return _snapshot_via_query()
     from inferyard.platforms.macos_native import cached_sysctl_int, cached_sysctl_string, vm_available_bytes
-    from inferyard.platforms.power_macos import read_native
+    from inferyard.platforms.macos_identity import read_native_power as read_native
 
     values, sources, missing = {}, {}, {}
     _record(
@@ -207,8 +204,7 @@ def snapshot():
         cached_sysctl_string("machdep.cpu.brand_string"), "sysctl:machdep.cpu.brand_string", "not_reported",
     )
     for field, key in (
-        ("logical_cpus", "hw.logicalcpu"),
-        ("physical_cpus", "hw.physicalcpu"),
+        ("logical_cpus", "hw.logicalcpu"), ("physical_cpus", "hw.physicalcpu"),
         ("memory_total_bytes", "hw.memsize"),
     ):
         num = cached_sysctl_int(key)

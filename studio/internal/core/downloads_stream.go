@@ -27,10 +27,7 @@ func parseTransferProgress(line string) (transferProgressLine, bool) {
 		return transferProgressLine{}, false
 	}
 	var ev transferProgressLine
-	if err := json.Unmarshal([]byte(trimmed), &ev); err != nil || ev.Event != "transfer.progress" {
-		return transferProgressLine{}, false
-	}
-	if ev.DownloadedBytes != nil && *ev.DownloadedBytes < 0 {
+	if err := json.Unmarshal([]byte(trimmed), &ev); err != nil || ev.Event != "transfer.progress" || (ev.DownloadedBytes != nil && *ev.DownloadedBytes < 0) {
 		return transferProgressLine{}, false
 	}
 	if ev.TotalBytes != nil && *ev.TotalBytes <= 0 {
@@ -46,11 +43,12 @@ func parseTransferProgress(line string) (transferProgressLine, bool) {
 		ev.StepTotal = nil
 	}
 	if ev.Percent != nil {
-		if math.IsNaN(*ev.Percent) || math.IsInf(*ev.Percent, 0) {
+		switch {
+		case math.IsNaN(*ev.Percent) || math.IsInf(*ev.Percent, 0):
 			ev.Percent = nil
-		} else if *ev.Percent < 0 {
+		case *ev.Percent < 0:
 			ev.Percent = ptr(0.0)
-		} else if *ev.Percent > 100 {
+		case *ev.Percent > 100:
 			ev.Percent = ptr(100.0)
 		}
 	}
@@ -68,9 +66,10 @@ func (s *Service) newStderrProgressHandler(d *downloadEntry, streamSeen *atomic.
 
 func (s *Service) applyTransferProgress(d *downloadEntry, ev transferProgressLine) {
 	s.mu.Lock()
-	stageChanged := ev.Stage != "" && ev.Stage != d.Task.Stage
-	stepChanged := ev.Step != nil && (d.Task.Step == nil || *ev.Step != *d.Task.Step)
+	defer s.mu.Unlock()
 	if d.Task.Kind == "polystrata" || d.Task.Kind == ManagedStrataInstallMode {
+		stageChanged := ev.Stage != "" && ev.Stage != d.Task.Stage
+		stepChanged := ev.Step != nil && (d.Task.Step == nil || *ev.Step != *d.Task.Step)
 		if stageChanged || stepChanged {
 			if ev.Percent == nil {
 				d.Task.Percent = nil
@@ -91,8 +90,7 @@ func (s *Service) applyTransferProgress(d *downloadEntry, ev transferProgressLin
 					d.Task.BytesPerSecond = nil
 				}
 			}
-			if ev.Percent == nil && ((ev.Detail != nil && strings.HasPrefix(strings.TrimSpace(*ev.Detail), "Step ")) ||
-				(ev.Stage == "downloading_model" && ev.TotalBytes == nil)) {
+			if ev.Percent == nil && ((ev.Detail != nil && strings.HasPrefix(strings.TrimSpace(*ev.Detail), "Step ")) || (ev.Stage == "downloading_model" && ev.TotalBytes == nil)) {
 				d.Task.Percent = nil
 			}
 		}
@@ -134,12 +132,8 @@ func (s *Service) applyTransferProgress(d *downloadEntry, ev transferProgressLin
 		}
 	}
 	payload := map[string]any{
-		"task_id":          d.Task.TaskId,
-		"stage":            d.Task.Stage,
-		"downloaded_bytes": d.Task.DownloadedBytes,
-		"total_bytes":      d.Task.TotalBytes,
-		"bytes_per_second": d.Task.BytesPerSecond,
-		"utc":              now(),
+		"task_id": d.Task.TaskId, "stage": d.Task.Stage, "downloaded_bytes": d.Task.DownloadedBytes,
+		"total_bytes": d.Task.TotalBytes, "bytes_per_second": d.Task.BytesPerSecond, "utc": now(),
 	}
 	if d.Task.Step != nil {
 		payload["step"] = *d.Task.Step
@@ -154,7 +148,6 @@ func (s *Service) applyTransferProgress(d *downloadEntry, ev transferProgressLin
 		payload["detail"] = *d.Task.Detail
 	}
 	s.Bus.Publish("download.progress", payload)
-	s.mu.Unlock()
 }
 
 func detectPartFileName(dir string) string {
@@ -163,8 +156,7 @@ func detectPartFileName(dir string) string {
 		return ""
 	}
 	for _, entry := range entries {
-		name := entry.Name()
-		if strings.HasSuffix(name, ".part") && !strings.HasSuffix(name, ".json.part") {
+		if name := entry.Name(); strings.HasSuffix(name, ".part") && !strings.HasSuffix(name, ".json.part") {
 			return name
 		}
 	}
@@ -251,11 +243,11 @@ func (s *Service) prepareDownloadEnv(kind string) (UserSettings, string, string,
 	if apiErr != nil {
 		return u, "", "", apiErr
 	}
-	p := s.probe(u)
-	if p.Status != "ok" {
+	if p := s.probe(u); p.Status != "ok" {
 		return u, "", "", cliProbeError(p)
+	} else {
+		return u, root, *p.Path, nil
 	}
-	return u, root, *p.Path, nil
 }
 
 func (s *Service) registerDownloadLocked(d *downloadEntry) DownloadTask {
@@ -331,9 +323,8 @@ func (s *Service) resolveOutputWithRetryLocked(root, kind string, u UserSettings
 				if kind == "polystrata" {
 					if hasDone {
 						canReuse = isManagedPolystrataDir(root, u, resolvedPrev, sourceURL)
-					} else {
-						info, statErr := os.Lstat(resolvedPrev)
-						canReuse = os.IsNotExist(statErr) || (statErr == nil && info.Mode()&os.ModeSymlink == 0 && info.IsDir())
+					} else if info, statErr := os.Lstat(resolvedPrev); os.IsNotExist(statErr) || (statErr == nil && info.Mode()&os.ModeSymlink == 0 && info.IsDir()) {
+						canReuse = true
 					}
 				} else if !hasDone {
 					canReuse, partBytes = inspectResumeDirectory(resolvedPrev)
@@ -369,21 +360,14 @@ func (s *Service) RetryDownload(taskID string) (DownloadTask, *ApiError) {
 		s.mu.Unlock()
 		return DownloadTask{}, apiErr
 	}
-	taskCopy := clone(orig.Task)
-	strataCopy := clone(orig.strata)
-	polystrataCopy := clone(orig.polystrata)
-	polystrataModelCopy := clone(orig.polystrataModel)
-	followUpCopy := clone(orig.followUpModel)
+	taskCopy, strataCopy, polystrataCopy := clone(orig.Task), clone(orig.strata), clone(orig.polystrata)
+	polystrataModelCopy, followUpCopy := clone(orig.polystrataModel), clone(orig.followUpModel)
 	tokenEnv, dataDir, replaced := orig.tokenEnv, orig.dataDir, orig.replacedEngine
 	s.mu.Unlock()
 
 	retry := &downloadRetrySpec{
-		retryOf:     taskID,
-		prevOutName: taskCopy.OutName,
-		prevOutDir:  taskCopy.OutDir,
-		displayName: taskCopy.DisplayName,
-		totalBytes:  taskCopy.TotalBytes,
-		dataDir:     dataDir,
+		retryOf: taskID, prevOutName: taskCopy.OutName, prevOutDir: taskCopy.OutDir,
+		displayName: taskCopy.DisplayName, totalBytes: taskCopy.TotalBytes, dataDir: dataDir,
 		modelSource: strings.TrimSpace(taskCopy.ModelSource),
 	}
 	switch taskCopy.Kind {

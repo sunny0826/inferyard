@@ -10,15 +10,16 @@ import (
 	"inferyard/studio/internal/inferyard"
 )
 
+type discoveredEntry struct {
+	service  inferyard.DiscoveredService
+	endpoint inferyard.DiscoveredEndpoint
+}
+
 func (s *viewState) refreshDiscovery() {
-	if s.simulate(previewRefreshDiscovery) {
+	if s.simulate(previewRefreshDiscovery) || s.discovering {
 		return
 	}
-	if s.discovering {
-		return
-	}
-	s.engineState = s.service.Engine()
-	s.discovering = true
+	s.engineState, s.discovering = s.service.Engine(), true
 	cliKey := s.discoveryCLI
 	go func() {
 		result, e := s.service.Discover(s.ctx)
@@ -31,15 +32,12 @@ func (s *viewState) refreshDiscovery() {
 				s.refreshDiscovery()
 				return
 			}
-			s.discovery, s.discoveryError = result, e
-			s.discovering, s.discoveryLoaded = false, true
+			s.discovery, s.discoveryError, s.discovering, s.discoveryLoaded = result, e, false, true
 		})
 	}()
 }
 
-func (s *viewState) managedServiceActive() bool {
-	return len(s.activeManagedServices()) > 0
-}
+func (s *viewState) managedServiceActive() bool { return len(s.activeManagedServices()) > 0 }
 
 func (s *viewState) managedEndpoint(service inferyard.DiscoveredService, endpoint inferyard.DiscoveredEndpoint) bool {
 	if endpoint.AmbiguousListener {
@@ -49,14 +47,30 @@ func (s *viewState) managedEndpoint(service inferyard.DiscoveredService, endpoin
 		if st.Pid <= 0 || service.PID != st.Pid {
 			continue
 		}
-		if st.Endpoint != "" && endpoint.URL == st.Endpoint {
-			return true
-		}
-		if localURL, ok := serviceLocalURL(st); ok && endpoint.URL == localURL {
+		if (st.Endpoint != "" && endpoint.URL == st.Endpoint) || func() bool { u, ok := serviceLocalURL(st); return ok && endpoint.URL == u }() {
 			return true
 		}
 	}
 	return false
+}
+
+func (s *viewState) externalDiscoveredEntries() []discoveredEntry {
+	var entries []discoveredEntry
+	for _, service := range s.discovery.Services {
+		for _, endpoint := range service.Endpoints {
+			if endpoint.Models != nil && !s.managedEndpoint(service, endpoint) {
+				entries = append(entries, discoveredEntry{service: service, endpoint: endpoint})
+			}
+		}
+	}
+	return entries
+}
+
+func (s *viewState) discoveryEmptyMessage(c *ui.Context) string {
+	if !s.discoveryLoaded {
+		return tr(c, "engine.discovery.not_loaded")
+	}
+	return tr(c, pick(s.managedServiceActive(), "engine.discovery.none_other_found", "engine.discovery.none_found"))
 }
 
 func (s *viewState) managedServiceView(c *ui.Context) {
@@ -92,22 +106,15 @@ func (s *viewState) managedServiceView(c *ui.Context) {
 	if s.managedServiceActive() {
 		studioTooltipGroup(c, ui.Row(c).Wrap().AlignItems(ui.Center).Gap(tokens(c).Density.Row), func() {
 			if _, ok := validLoopbackURL(state.Endpoint); ok {
-				outlineIconButton(c, remixicon.Copy, tr(c, "engine.action.copy_endpoint")).OnClick(func() {
-					s.copyEngineEndpoint(c, state.Endpoint)
-				})
+				outlineIconButton(c, remixicon.Copy, tr(c, "engine.action.copy_endpoint")).OnClick(func() { s.copyEngineEndpoint(c, state.Endpoint) })
 			}
 			if _, canOpen, _ := engineWebUIInfo(state); canOpen {
-				outlineIconButton(c, remixicon.ExternalLink, tr(c, "common.action.open_web_ui")).OnClick(func() {
-					s.openEngineWebUI(c, state.Endpoint)
-				})
+				outlineIconButton(c, remixicon.ExternalLink, tr(c, "common.action.open_web_ui")).OnClick(func() { s.openEngineWebUI(c, state.Endpoint) })
 			}
 			if state.LogPath != "" {
-				outlineIconButton(c, remixicon.FileText, tr(c, "common.action.open_log")).OnClick(func() {
-					s.openEngineCardLog(state.LogPath)
-				})
+				outlineIconButton(c, remixicon.FileText, tr(c, "common.action.open_log")).OnClick(func() { s.openEngineCardLog(state.LogPath) })
 			}
-			runActive := s.roundWorkActive()
-			dangerIconButton(c, remixicon.Square, tr(c, "common.stop")).Disabled(state.State == "stopping" || runActive || s.busy).OnClick(s.stopStandaloneService)
+			dangerIconButton(c, remixicon.Square, tr(c, "common.stop")).Disabled(state.State == "stopping" || s.roundWorkActive() || s.busy).OnClick(s.stopStandaloneService)
 		})
 	}
 }
@@ -119,48 +126,26 @@ func (s *viewState) discoveryBody(c *ui.Context, bindable bool) {
 		refreshIconButton(c, tr(c, "engine.discovery.refresh"), s.discovering).Disabled(s.discovering || s.busy).OnClick(s.refreshDiscovery)
 	}
 	errorView(c, s.discoveryError)
-	compatible := 0
-	for _, service := range s.discovery.Services {
-		for _, endpoint := range service.Endpoints {
-			if endpoint.Models != nil && !s.managedEndpoint(service, endpoint) {
-				compatible++
-			}
-		}
-	}
-	if compatible > 0 {
+	entries := s.externalDiscoveredEntries()
+	if len(entries) > 0 {
 		studioTooltipGroup(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row), func() {
 			ui.Box(c).Grow(1)
 			refreshBtn()
 		})
 		componentFold(c, tr(c, "engine.discovery.compatible_fold"), func() {
-			for _, service := range s.discovery.Services {
-				for _, endpoint := range service.Endpoints {
-					if endpoint.Models != nil && !s.managedEndpoint(service, endpoint) {
-						s.compatibleEndpointView(c, service, endpoint, bindable)
-					}
-				}
+			for _, entry := range entries {
+				s.compatibleEndpointView(c, entry.service, entry.endpoint, bindable)
 			}
 		})
-	} else {
-		studioTooltipGroup(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row), func() {
-			slot := ui.Box(c).Grow(1).MinWidth(0).MinHeight(captionLineHeight(c))
-			if s.discoveryError == nil {
-				message := tr(c, "engine.discovery.not_loaded")
-				if s.discoveryLoaded {
-					message = tr(c, "engine.discovery.none_found")
-					if s.managedServiceActive() {
-						message = tr(c, "engine.discovery.none_other_found")
-					}
-				}
-				slot.Children(func() {
-					if !s.discovering {
-						ui.Text(c, message).TextColor(t.Color.FgSecondary)
-					}
-				})
-			}
-			refreshBtn()
-		})
+		return
 	}
+	studioTooltipGroup(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row), func() {
+		slot := ui.Box(c).Grow(1).MinWidth(0).MinHeight(captionLineHeight(c))
+		if s.discoveryError == nil && !s.discovering {
+			slot.Children(func() { ui.Text(c, s.discoveryEmptyMessage(c)).TextColor(t.Color.FgSecondary) })
+		}
+		refreshBtn()
+	})
 }
 
 func (s *viewState) compatibleEndpointView(c *ui.Context, service inferyard.DiscoveredService, endpoint inferyard.DiscoveredEndpoint, bindable bool) {
@@ -184,95 +169,66 @@ func (s *viewState) compatibleEndpointView(c *ui.Context, service inferyard.Disc
 			}
 		})
 		if bindable {
-			button(c, tr(c, "engine.discovery.bind")).Disabled(s.busy || s.discovering || !s.bindingPhase()).OnClick(func() {
-				s.bindDiscovered(service.PID, endpoint.URL)
-			})
+			button(c, tr(c, "engine.discovery.bind")).Disabled(s.busy || s.discovering || !s.bindingPhase()).
+				OnClick(func() { s.bindDiscovered(service.PID, endpoint.URL) })
 		}
 	})
 }
 
 func (s *viewState) discoveredServicesSection(c *ui.Context) {
 	t := tokens(c)
-	collapseReveal(c, "discovered-svc-err", s.discoveryError != nil, t.Density.Tight, func() {
-		errorView(c, s.discoveryError)
-	})
-	type discoveredEntry struct {
-		service  inferyard.DiscoveredService
-		endpoint inferyard.DiscoveredEndpoint
-	}
-	var entries []discoveredEntry
-	for _, service := range s.discovery.Services {
-		for _, endpoint := range service.Endpoints {
-			if endpoint.Models != nil && !s.managedEndpoint(service, endpoint) {
-				entries = append(entries, discoveredEntry{service: service, endpoint: endpoint})
-			}
-		}
-	}
+	collapseReveal(c, "discovered-svc-err", s.discoveryError != nil, t.Density.Tight, func() { errorView(c, s.discoveryError) })
+	entries := s.externalDiscoveredEntries()
 	collapseReveal(c, "discovered-svc-list", len(entries) > 0, t.Density.CardGap, func() {
-		applyMaterial(c, ui.Column(c.Key("discovered-svc-group")).FillWidth().Padding(14, t.Card.PaddingX).Gap(t.Density.Stack), materialCard).
-			Children(func() {
-				for idx, entry := range entries {
-					if idx > 0 {
-						cardDivider(c)
-					}
-					s.renderDiscoveredServiceRow(c, entry.service, entry.endpoint)
+		applyMaterial(c, ui.Column(c.Key("discovered-svc-group")).FillWidth().Padding(14, t.Card.PaddingX).Gap(t.Density.Stack), materialCard).Children(func() {
+			for idx, entry := range entries {
+				if idx > 0 {
+					cardDivider(c)
 				}
-			})
+				s.renderDiscoveredServiceRow(c, entry.service, entry.endpoint)
+			}
+		})
 	})
 	collapseReveal(c, "discovered-svc-empty", len(entries) == 0 && s.discoveryError == nil, t.Density.Tight, func() {
 		ui.Box(c).FillWidth().MinHeight(captionLineHeight(c)).Children(func() {
 			if !s.discovering {
-				message := tr(c, "engine.discovery.not_loaded")
-				if s.discoveryLoaded {
-					message = tr(c, "engine.discovery.none_found")
-					if s.managedServiceActive() {
-						message = tr(c, "engine.discovery.none_other_found")
-					}
-				}
-				ui.Text(c, message).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+				secondaryCaption(c, s.discoveryEmptyMessage(c))
 			}
 		})
 	})
 }
 
 func (s *viewState) renderDiscoveredServiceRow(c *ui.Context, service inferyard.DiscoveredService, endpoint inferyard.DiscoveredEndpoint) {
-	t := tokens(c)
-	name := displayName(service.ProcessName)
+	t, name := tokens(c), displayName(service.ProcessName)
 	validURL, hasValidURL := validLoopbackURL(endpoint.URL)
 	innerR := t.Radius.Inset
-	rowEl := ui.Column(c.Key(fmt.Sprintf("disc-svc-%d-%s", service.PID, endpoint.URL))).FillWidth().Gap(t.Density.Row).
-		Padding(8, 10).Radius(innerR)
+	rowEl := ui.Column(c.Key(fmt.Sprintf("disc-svc-%d-%s", service.PID, endpoint.URL))).FillWidth().Gap(t.Density.Row).Padding(8, 10).Radius(innerR)
 	if s.serviceUsage.open && hasValidURL && normalizeOpenAIBaseURL(validURL) == s.serviceUsage.baseURL {
 		rowEl.Background(t.Color.Sunken)
 	}
 	rowEl.Children(func() {
-		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+		hWrap(c, t.Density.Row, func() {
 			engineIconBox(c, name, 32, innerR)
 			ui.Column(c).Grow(1).MinWidth(180).Gap(2).Children(func() {
-				ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+				hWrapCenter(c, t.Density.Row, func() {
 					ui.Text(c, name).Bold().FontSize(t.Type.Section).SingleLine()
-					ui.Text(c, tr(c, "services.discovered.external_badge")+" · "+trf(c, "common.models_count", "count", len(endpoint.Models))).
-						FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary).SingleLine()
+					tertiaryCaption(c, tr(c, "services.discovered.external_badge")+" · "+trf(c, "common.models_count", "count", len(endpoint.Models))).SingleLine()
 				})
-				ui.Text(c, fmt.Sprintf("PID %d · %s", service.PID, endpoint.URL)).
-					FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
+				captionNum(c, fmt.Sprintf("PID %d · %s", service.PID, endpoint.URL))
 			})
 			studioTooltipGroup(c, ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Row), func() {
 				if hasValidURL {
-					if outlineIconButton(c, remixicon.Copy, tr(c, "common.copy_url")).Clicked() {
-						s.copyEngineEndpoint(c, validURL)
-					}
-					if tactileLabeledButton(c, labeledActionSecondary, remixicon.Code, tr(c, "common.usage_examples")).Clicked() {
+					outlineIconButton(c, remixicon.Copy, tr(c, "common.copy_url")).OnClick(func() { s.copyEngineEndpoint(c, validURL) })
+					tactileLabeledButton(c, labeledActionSecondary, remixicon.Code, tr(c, "common.usage_examples")).OnClick(func() {
 						targetModel := name
 						if len(endpoint.Models) > 0 && strings.TrimSpace(endpoint.Models[0]) != "" {
 							targetModel = endpoint.Models[0]
 						}
 						s.openServiceUsageDrawer(validURL, targetModel, name)
-					}
+					})
 				}
-				if tactileLabeledButton(c, labeledActionSecondary, remixicon.Gauge, tr(c, "services.discovered.benchmark")).Disabled(s.probingReuse || s.busy).Clicked() {
-					s.startBenchmarkForDiscoveredService(service, endpoint)
-				}
+				tactileLabeledButton(c, labeledActionSecondary, remixicon.Gauge, tr(c, "services.discovered.benchmark")).
+					Disabled(s.probingReuse || s.busy).OnClick(func() { s.startBenchmarkForDiscoveredService(service, endpoint) })
 			})
 		})
 		collapseReveal(c, fmt.Sprintf("disc-ambig-%d-%s", service.PID, endpoint.URL), endpoint.AmbiguousListener, t.Density.Tight, func() {

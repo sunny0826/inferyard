@@ -1,77 +1,60 @@
 package pages
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
-	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/l10n"
 	"net"
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/oneo-me/onevra/source/components"
+	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/icons/remixicon"
+	"inferyard/studio/internal/l10n"
 )
 
 func (s *viewState) markStandalonePreparing(req core.StandaloneStartRequest) {
-	s.standalone.drawerOpen = false
-	s.serviceParams.open = false
+	s.standalone.drawerOpen, s.serviceParams.open = false, false
 	s.standalone.setPreparing(req.Model, true)
 	s.standalone.lastModel = req.Model
-	if s.standalone.lastParams == nil {
-		s.standalone.lastParams = map[string]standaloneAttempt{}
-	}
-	s.standalone.lastParams[req.Model] = standaloneAttempt{engine: req.Engine, context: req.ContextSize}
+	setMap(&s.standalone.lastParams, req.Model, standaloneAttempt{engine: req.Engine, context: req.ContextSize})
 	s.standalone.setLastError(req.Model, nil)
 }
 
 func (s *viewState) launchOrRestartService(req core.StandaloneStartRequest, restartServiceID string) {
 	originPage := s.selected
-	if s.remoteView() {
-		nodeID := s.activeNodeID()
-		if restartServiceID != "" {
-			s.markStandalonePreparing(req)
-			s.stopRemoteServiceOnPageThen(originPage, nodeID, restartServiceID, func() {
-				s.launchRemoteStandaloneRequestOnPage(originPage, nodeID, req)
-			})
+	isRemote := s.remoteView()
+	if !isRemote {
+		kvFactor := core.ExtraArgsKVFactor(s.serviceParamsEngineFamily(req.Engine), req.ExtraArgs)
+		budget, _, _ := s.estimateLocalMemoryBudgetWithFactor(req.Model, req.Engine, req.ContextSize, req.GPULayers, kvFactor)
+		if budget.Known && !budget.Enough {
+			s.failure = &core.ApiError{
+				Code: "insufficient_memory",
+				Message: l10n.TRf("core.engine.err.insufficient_memory",
+					"required", fmt.Sprintf("%.1f", budget.EstimatedGB),
+					"remaining", fmt.Sprintf("%.1f", budget.RemainingGB)),
+			}
+			s.failurePage = originPage
 			return
 		}
+	}
+	stopID := restartServiceID
+	if stopID == "" {
 		if existing, ok := s.findRunningServiceByModelEngine(req.Model, req.Engine); ok {
-			s.markStandalonePreparing(req)
-			s.stopRemoteServiceOnPageThen(originPage, nodeID, existing.ServiceID, func() {
-				s.launchRemoteStandaloneRequestOnPage(originPage, nodeID, req)
-			})
-			return
+			stopID = existing.ServiceID
 		}
-		s.launchRemoteStandaloneRequestOnPage(originPage, nodeID, req)
-		return
 	}
-	kvFactor := core.ExtraArgsKVFactor(s.serviceParamsEngineFamily(req.Engine), req.ExtraArgs)
-	budget, _, _ := s.estimateLocalMemoryBudgetWithFactor(req.Model, req.Engine, req.ContextSize, req.GPULayers, kvFactor)
-	if budget.Known && !budget.Enough {
-		s.failure = &core.ApiError{
-			Code: "insufficient_memory",
-			Message: l10n.TRf("core.engine.err.insufficient_memory",
-				"required", fmt.Sprintf("%.1f", budget.EstimatedGB),
-				"remaining", fmt.Sprintf("%.1f", budget.RemainingGB),
-			),
-		}
-		s.failurePage = originPage
-		return
-	}
-	if restartServiceID != "" {
+	launch := func() { s.launchStandaloneRequestOnPage(originPage, req) }
+	if stopID != "" {
 		s.markStandalonePreparing(req)
-		s.stopManagedServiceOnPageThen(originPage, restartServiceID, func() {
-			s.launchLocalStandaloneRequestOnPage(originPage, req)
-		})
+		s.stopManagedServiceOnPageThen(originPage, stopID, launch)
 		return
 	}
-	if existing, ok := s.findRunningServiceByModelEngine(req.Model, req.Engine); ok {
-		s.markStandalonePreparing(req)
-		s.stopManagedServiceOnPageThen(originPage, existing.ServiceID, func() {
-			s.launchLocalStandaloneRequestOnPage(originPage, req)
-		})
-		return
-	}
-	s.launchLocalStandaloneRequestOnPage(originPage, req)
+	launch()
 }
 
 func (s *viewState) launchStandaloneRequest(req core.StandaloneStartRequest) {
@@ -89,15 +72,10 @@ func (s *viewState) launchStandaloneRequestOnPage(originPage string, req core.St
 func (s *viewState) launchLocalStandaloneRequestOnPage(originPage string, req core.StandaloneStartRequest) {
 	s.markStandalonePreparing(req)
 	if s.simulate(previewStandaloneStart{
-		presetName:  strings.TrimSpace(req.PresetName),
-		model:       req.Model,
-		engine:      req.Engine,
-		contextSize: req.ContextSize,
-		port:        req.Port,
-		lanAccess:   req.LANAccess,
-		gpuLayers:   cloneIntPtrUI(req.GPULayers),
-		threads:     cloneIntPtrUI(req.Threads),
-		extraArgs:   append([]string(nil), req.ExtraArgs...),
+		presetName: strings.TrimSpace(req.PresetName), model: req.Model, engine: req.Engine,
+		contextSize: req.ContextSize, port: req.Port, lanAccess: req.LANAccess,
+		gpuLayers: cloneIntPtrUI(req.GPULayers), threads: cloneIntPtrUI(req.Threads),
+		extraArgs: append([]string(nil), req.ExtraArgs...),
 	}) {
 		return
 	}
@@ -116,8 +94,7 @@ func (s *viewState) launchLocalStandaloneRequestOnPage(originPage string, req co
 			s.applyServiceStateSnapshot(snap)
 			if apiErr != nil {
 				s.standalone.setLastError(req.Model, apiErr)
-				s.failure = apiErr
-				s.failurePage = originPage
+				s.failure, s.failurePage = apiErr, originPage
 				return
 			}
 			s.standalone.setLastError(req.Model, nil)
@@ -158,17 +135,13 @@ func (s *viewState) stopManagedServiceOnPageThen(originPage, serviceID string, a
 		if parentCtx.Err() != nil {
 			return
 		}
-		if apiErr != nil {
-			s.runOnUI(func() {
-				s.standalone.preparing = nil
-				s.failure = apiErr
-				s.failurePage = originPage
-			})
-			return
-		}
 		s.runOnUI(func() {
-			s.managedServices = s.service.ManagedServices()
-			s.engineState = s.service.Engine()
+			if apiErr != nil {
+				s.standalone.preparing = nil
+				s.failure, s.failurePage = apiErr, originPage
+				return
+			}
+			s.managedServices, s.engineState = s.service.ManagedServices(), s.service.Engine()
 			if after != nil {
 				after()
 			}
@@ -182,9 +155,7 @@ func engineLocked(state string) bool {
 
 func (s *viewState) eligibility(name string) core.EngineEligibility {
 	e := s.checks.Engines[name]
-	if e.State == "" {
-		e.State = core.EngineCheckUnknown
-	}
+	e.State = cmp.Or(e.State, core.EngineCheckUnknown)
 	return e
 }
 
@@ -203,24 +174,203 @@ func (s *viewState) preflightReady() bool {
 }
 
 func (s *viewState) stopEnabled(active, runActive bool) bool {
-	if !active || runActive || s.busy || s.newTaskPending {
-		return false
-	}
-	return s.engineState.State == "starting" || s.engineState.State == "running"
+	return active && !runActive && !s.busy && !s.newTaskPending && (s.engineState.State == "starting" || s.engineState.State == "running")
 }
 
 func isLoopbackURL(raw string) bool {
 	if u, err := url.Parse(raw); err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.User == nil && u.RawQuery == "" && u.Fragment == "" {
-		if host := u.Hostname(); host == "localhost" || net.ParseIP(host).IsLoopback() {
-			return true
-		}
+		host := u.Hostname()
+		return host == "localhost" || net.ParseIP(host).IsLoopback()
 	}
 	return false
 }
 
 func loopbackEndpoint(raw string) string {
-	if isLoopbackURL(raw) {
-		return raw
+	return pick(isLoopbackURL(raw), raw, l10n.TR("engine.endpoint.non_local"))
+}
+
+func (s *viewState) renderExitedServiceCard(c *ui.Context) {
+	notices := s.effectiveExitedNotices()
+	t := tokens(c)
+	collapseReveal(c, "services-exited-notices", len(notices) > 0, t.Density.CardGap, func() {
+		multi := len(notices) > 1
+		staggerColumn(c, "services-exited-list", t.Density.CardGap, func(items *staggerList) {
+			for idx, notice := range notices {
+				key := cmp.Or(notice.ID, fmt.Sprintf("idx-%d", idx))
+				items.item("exited-notice-"+key, func() { s.renderSingleExitedNoticeCard(c, notice, key, multi) })
+			}
+		})
+	})
+}
+
+func (s *viewState) renderSingleExitedNoticeCard(c *ui.Context, notice core.ServiceExitNotice, cardKey string, multi bool) {
+	t := tokens(c)
+	scale := stateScale(c, stateDanger)
+	outerR, pad := t.Radius.Surface, t.Card.Padding
+	innerR := concentricRadius(outerR, pad)
+	modelName := cmp.Or(strings.TrimSpace(notice.Model), tr(c, "engine.card.title"))
+
+	ui.Column(c.Key("service-exited-notice-card-"+cardKey)).FillWidth().Padding(pad).Radius(outerR).Gap(t.Density.Row).
+		Background(scale.SubtleBg).Border(1, scale.Border).Children(func() {
+		hWrap(c, t.Density.Row, func() {
+			components.Icon(c, remixicon.CircleAlert).Size(18, 18).Shrink(0).TextColor(scale.Fg)
+			truncText(c, tr(c, "services.exited.title"), t.Type.CardTitle, 700, scale.Fg, false)
+			if notice.WhileAway {
+				smBadge(c, tr(c, "services.exited.while_away_badge"), stateDanger, badgeSoft)
+			}
+			ui.Box(c).Grow(1)
+			if notice.ExitCode != nil {
+				smBadge(c, trf(c, "services.exited.exit_code", "code", fmt.Sprintf("%d", *notice.ExitCode)), stateDanger, badgeOutline)
+			}
+		})
+
+		timeMeta := ""
+		if notice.ExitedAt != "" {
+			timeMeta = trf(c, "services.exited.exited_at", "time", formatTimestampShort(notice.ExitedAt))
+		} else if notice.DetectedAt != "" {
+			timeMeta = trf(c, "services.exited.detected_at", "time", formatTimestampShort(notice.DetectedAt))
+		}
+		metaParts := appendNonEmpty([]string{modelName},
+			strings.TrimSpace(notice.Engine),
+			pick(notice.Port > 0, trf(c, "services.recent.port_fixed", "port", fmt.Sprintf("%d", notice.Port)), ""),
+			timeMeta,
+		)
+		hWrap(c, t.Density.Tight+2, func() {
+			if strings.TrimSpace(notice.Model) != "" {
+				renderBrandModelIcon(c, s.modelIconHint(notice.Model), 14)
+			}
+			ui.Text(c, joinParts(metaParts)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary)
+		})
+
+		if notice.WhileAway {
+			prettyText(c, tr(c, "services.exited.while_away_desc")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+		}
+		if hintText := serviceExitHintText(c, notice.Hint); hintText != "" {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight).
+				Padding(t.Density.Tight, t.Density.Row).Radius(innerR).
+				Background(t.Color.Sunken).Border(1, scale.Border).Children(func() {
+				components.Icon(c, remixicon.Info).Size(14, 14).Shrink(0).TextColor(scale.Fg)
+				prettyText(c, hintText).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
+			})
+		}
+		if len(notice.LogTail) > 0 {
+			logTailWell(c, tr(c, "services.exited.log_tail"), strings.Join(notice.LogTail, "\n"), t.Density.Row, t.Density.Row, innerR)
+		}
+
+		canLaunch := !s.standalone.isPreparing(notice.Model) && s.activeCanLaunchService()
+		noticeAction := func(render func(*ui.Context, func() *ui.SVG, string) ui.Element, icon func() *ui.SVG, labelKey string, disabled bool, onClick func()) {
+			lbl := tr(c, labelKey)
+			btn := render(c, icon, lbl).Disabled(disabled)
+			if multi {
+				btn.Label(lbl + " · " + modelName)
+			}
+			btn.OnClick(onClick)
+		}
+		studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
+			noticeAction(primaryIconButton, remixicon.RotateCw, "services.exited.action.restart_same", !canLaunch || notice.Model == "" || notice.Engine == "", func() { s.restartFromExitNotice(notice) })
+			noticeAction(outlineIconButton, remixicon.SlidersHorizontal, "services.exited.action.adjust_params", !canLaunch, func() { s.openServiceParamsDrawerFromExitNotice(notice) })
+			if !s.remoteView() {
+				noticeAction(outlineIconButton, remixicon.FileText, "services.exited.action.view_log", strings.TrimSpace(notice.LogPath) == "", func() { s.openEngineCardLog(notice.LogPath) })
+			}
+			ui.Box(c).Grow(1)
+			noticeAction(outlineIconButton, remixicon.X, "services.exited.action.dismiss", false, func() { s.dismissExitedServiceNoticeByID(notice.ID) })
+		})
+	})
+}
+
+func serviceExitHintText(c *ui.Context, hint string) string {
+	trimmed := strings.TrimSpace(hint)
+	return pick(trimmed == core.ExitHintOOM, tr(c, "core.service.exit_hint.oom"), trimmed)
+}
+
+func (s *viewState) resolveExitNoticePresetName(notice core.ServiceExitNotice) string {
+	if name := strings.TrimSpace(notice.PresetName); name != "" {
+		return name
 	}
-	return l10n.TR("engine.endpoint.non_local")
+	st := core.EngineState{
+		ContextSize: notice.ContextSize, LANAccess: notice.LANAccess,
+		GPULayers: notice.GPULayers, Threads: notice.Threads, ExtraArgs: notice.ExtraArgs,
+	}
+	for _, p := range s.lookupServicePresets(notice.Model, notice.Engine) {
+		if presetMatchesServiceState(p, st, notice.RequestedPort) {
+			return p.PresetName
+		}
+	}
+	return ""
+}
+
+func (s *viewState) restartFromExitNotice(notice core.ServiceExitNotice) {
+	s.launchOrRestartService(core.StandaloneStartRequest{
+		PresetName: s.resolveExitNoticePresetName(notice), Model: notice.Model, Engine: notice.Engine,
+		ContextSize: defaultServiceContextSize(notice.ContextSize), Port: notice.RequestedPort,
+		LANAccess: notice.LANAccess, GPULayers: cloneIntPtrUI(notice.GPULayers),
+		Threads: cloneIntPtrUI(notice.Threads), ExtraArgs: append([]string(nil), notice.ExtraArgs...),
+	}, "")
+}
+
+func (s *viewState) dismissExitedServiceNoticeByID(id string) {
+	if s.remoteView() {
+		s.dismissRemoteExitNotice(s.activeNodeID(), id)
+		return
+	}
+	if id != "" {
+		setMap(&s.dismissingNoticeIDs, id, true)
+	} else {
+		s.dismissingAllNotices = true
+	}
+	s.removeExitedNotice(id)
+	s.bumpServiceSnapshotSeq()
+	clearDismissing := func() {
+		if id != "" {
+			delete(s.dismissingNoticeIDs, id)
+		} else {
+			s.dismissingAllNotices = false
+		}
+	}
+	if s.simulate(previewDismissExitNotice{id: id}) || s.service == nil {
+		clearDismissing()
+		return
+	}
+	originPage := s.selected
+	go func() {
+		var dismissErr error
+		if id != "" {
+			dismissErr = s.service.DismissExitedServiceNoticeByID(id)
+		} else {
+			dismissErr = s.service.DismissExitedServiceNotice()
+		}
+		var restored []core.ServiceExitNotice
+		if dismissErr != nil {
+			restored = s.service.ExitedServiceNotices()
+		}
+		s.runOnUI(func() {
+			clearDismissing()
+			if dismissErr != nil {
+				s.syncExitedNotices(restored)
+				var apiErr *core.ApiError
+				if !errors.As(dismissErr, &apiErr) || apiErr == nil {
+					apiErr = core.Err("internal_error")
+				}
+				s.failure, s.failurePage = apiErr, originPage
+				return
+			}
+			s.bumpServiceSnapshotSeq()
+		})
+	}()
+}
+
+func cloneIntPtrUI(v *int) *int {
+	if v == nil {
+		return nil
+	}
+	cp := *v
+	return &cp
+}
+
+func formatTimestampShort(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if len(trimmed) >= 19 && strings.Contains(trimmed, "T") {
+		return strings.ReplaceAll(trimmed[:19], "T", " ")
+	}
+	return trimmed
 }

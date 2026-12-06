@@ -16,10 +16,10 @@ var studioReportFixture []byte
 
 func studioDocument(t *testing.T, raw []byte) map[string]any {
 	t.Helper()
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.UseNumber()
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
 	var doc map[string]any
-	if err := decoder.Decode(&doc); err != nil {
+	if err := dec.Decode(&doc); err != nil {
 		t.Fatal(err)
 	}
 	return doc
@@ -48,50 +48,24 @@ func studioBytes(t *testing.T, doc any) []byte {
 }
 
 func TestParseStudioReportRejectsInvariantViolations(t *testing.T) {
+	dash := func(doc map[string]any) map[string]any { return studioRun(t, doc)["dashboard"].(map[string]any) }
 	cases := map[string]func(map[string]any){
-		"duplicate run": func(doc map[string]any) {
-			doc["runs"] = append(doc["runs"].([]any), studioRun(t, doc))
+		"duplicate run": func(d map[string]any) { d["runs"] = append(d["runs"].([]any), studioRun(t, d)) },
+		"completion above denominator": func(d map[string]any) {
+			studioRun(t, d)["summary"].(map[string]any)["completion_rate"].(map[string]any)["numerator"] = 4
 		},
-		"completion above denominator": func(doc map[string]any) {
-			rate := studioRun(t, doc)["summary"].(map[string]any)["completion_rate"].(map[string]any)
-			rate["numerator"] = 4
+		"quality not the category sum":      func(d map[string]any) { dash(d)["quality"].(map[string]any)["numerator"] = 2 },
+		"quality reason with complete":      func(d map[string]any) { dash(d)["quality"].(map[string]any)["complete"] = true },
+		"incomplete quality without reason": func(d map[string]any) { dash(d)["quality"].(map[string]any)["reason"] = nil },
+		"latency counts skip a request":     func(d map[string]any) { dash(d)["latency"].(map[string]any)["excluded"] = 0 },
+		"p95 below twenty samples":          func(d map[string]any) { dash(d)["latency"].(map[string]any)["p95"] = 1000 },
+		"unordered latency":                 func(d map[string]any) { dash(d)["latency"].(map[string]any)["min"] = 5000 },
+		"empty latency with quantiles": func(d map[string]any) {
+			l := dash(d)["latency"].(map[string]any)
+			l["sample_count"], l["excluded"], l["min"], l["p50"], l["max"] = 0, 3, 842, 842, 1204
 		},
-		"quality not the category sum": func(doc map[string]any) {
-			quality := studioRun(t, doc)["dashboard"].(map[string]any)["quality"].(map[string]any)
-			quality["numerator"] = 2
-		},
-		"quality reason with complete": func(doc map[string]any) {
-			quality := studioRun(t, doc)["dashboard"].(map[string]any)["quality"].(map[string]any)
-			quality["complete"] = true
-		},
-		"incomplete quality without reason": func(doc map[string]any) {
-			quality := studioRun(t, doc)["dashboard"].(map[string]any)["quality"].(map[string]any)
-			quality["reason"] = nil
-		},
-		"latency counts skip a request": func(doc map[string]any) {
-			latency := studioRun(t, doc)["dashboard"].(map[string]any)["latency"].(map[string]any)
-			latency["excluded"] = 0
-		},
-		"p95 below twenty samples": func(doc map[string]any) {
-			latency := studioRun(t, doc)["dashboard"].(map[string]any)["latency"].(map[string]any)
-			latency["p95"] = 1000
-		},
-		"unordered latency": func(doc map[string]any) {
-			latency := studioRun(t, doc)["dashboard"].(map[string]any)["latency"].(map[string]any)
-			latency["min"] = 5000
-		},
-		"empty latency with quantiles": func(doc map[string]any) {
-			latency := studioRun(t, doc)["dashboard"].(map[string]any)["latency"].(map[string]any)
-			latency["sample_count"], latency["excluded"], latency["min"], latency["p50"], latency["max"] = 0, 3, 842, 842, 1204
-		},
-		"missing memory without reason": func(doc map[string]any) {
-			dashboard := studioRun(t, doc)["dashboard"].(map[string]any)
-			dashboard["sampled_peak_rss_reason"] = nil
-		},
-		"present memory with reason": func(doc map[string]any) {
-			dashboard := studioRun(t, doc)["dashboard"].(map[string]any)
-			dashboard["sampled_peak_rss_bytes"] = json.Number("1024")
-		},
+		"missing memory without reason": func(d map[string]any) { dash(d)["sampled_peak_rss_reason"] = nil },
+		"present memory with reason":    func(d map[string]any) { dash(d)["sampled_peak_rss_bytes"] = json.Number("1024") },
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -106,10 +80,50 @@ func TestParseStudioReportRejectsInvariantViolations(t *testing.T) {
 
 func TestStudioReportParserMatchesExportedSchema(t *testing.T) {
 	schema := compileStudioSchema(t)
-	for name, raw := range studioSchemaSamples(t) {
+	withSections := studioDocumentWithSections(t)
+	samples := map[string]json.RawMessage{"valid fixture": studioReportFixture, "valid optional sections": withSections}
+	dashPath := func(keys ...string) []string { return append([]string{"runs", "0", "dashboard"}, keys...) }
+	for _, probe := range []struct {
+		name     string
+		path     []string
+		value    json.RawMessage
+		sections bool
+	}{
+		{"unknown run field", []string{"runs", "0", "extra"}, json.RawMessage("1"), false},
+		{"missing facets", []string{"runs", "0", "facets"}, nil, false},
+		{"null model", []string{"runs", "0", "model"}, json.RawMessage("null"), false},
+		{"bool threads", []string{"runs", "0", "threads"}, json.RawMessage("true"), false},
+		{"zero context_size", []string{"runs", "0", "context_size"}, json.RawMessage("0"), true},
+		{"bool context_size", []string{"runs", "0", "context_size"}, json.RawMessage("true"), true},
+		{"null context_size", []string{"runs", "0", "context_size"}, json.RawMessage("null"), true},
+		{"empty engine family", []string{"runs", "0", "profile", "engine", "family"}, json.RawMessage(`""`), true},
+		{"null engine family", []string{"runs", "0", "profile", "engine", "family"}, json.RawMessage("null"), true},
+		{"bad backend", []string{"runs", "0", "profile", "engine", "backend"}, json.RawMessage(`"gpu"`), false},
+		{"bad state", []string{"runs", "0", "requests", "0", "state"}, json.RawMessage(`"unknown"`), false},
+		{"unknown root field", []string{"extra"}, json.RawMessage("1"), false},
+		{"unknown throughput field", dashPath("throughput", "excluded_count"), json.RawMessage("0"), true},
+		{"missing throughput reason", dashPath("throughput", "goodput_per_second_reason"), nil, true},
+		{"decode speed without reason", dashPath("throughput", "decode_tokens_per_second_reason"), nil, true},
+		{"null throughput section", dashPath("throughput"), json.RawMessage("null"), false},
+		{"unknown interval field", dashPath("output_block_intervals", "excluded_interval_count"), json.RawMessage("0"), true},
+		{"fractional interval count", dashPath("output_block_intervals", "interval_count"), json.RawMessage("1.5"), true},
+		{"empty svg outputs", []string{"runs", "0", "svg_outputs"}, json.RawMessage("[]"), false},
+		{"null svg outputs", []string{"runs", "0", "svg_outputs"}, json.RawMessage("null"), false},
+		{"bad svg status", []string{"runs", "0", "svg_outputs", "0", "status"}, json.RawMessage(`"pending"`), true},
+		{"unknown svg field", []string{"runs", "0", "svg_outputs", "0", "extra"}, json.RawMessage("1"), true},
+		{"ok svg null payload", []string{"runs", "0", "svg_outputs", "0", "svg"}, json.RawMessage("null"), true},
+		{"not_found svg nonzero bytes", []string{"runs", "0", "svg_outputs", "0"}, json.RawMessage(`{"case_id":"svg-pelican-01","prompt":"p","status":"not_found","svg":null,"bytes":1}`), true},
+		{"too_large svg within limit", []string{"runs", "0", "svg_outputs", "0"}, json.RawMessage(`{"case_id":"svg-pelican-01","prompt":"p","status":"too_large","svg":null,"bytes":1}`), true},
+	} {
+		base := studioReportFixture
+		if probe.sections {
+			base = withSections
+		}
+		samples[probe.name] = studioPatch(t, base, probe.path, probe.value)
+	}
+	for name, raw := range samples {
 		t.Run(name, func(t *testing.T) {
-			generic := studioDocument(t, raw)
-			schemaErr := schema.Validate(generic)
+			schemaErr := schema.Validate(studioDocument(t, raw))
 			_, parseErr := ParseStudioReport(raw)
 			if (schemaErr == nil) != (parseErr == nil) {
 				t.Fatalf("schema err=%v parser err=%v", schemaErr, parseErr)
@@ -118,52 +132,9 @@ func TestStudioReportParserMatchesExportedSchema(t *testing.T) {
 	}
 }
 
-func studioSchemaSamples(t *testing.T) map[string]json.RawMessage {
-	t.Helper()
-	samples := map[string]json.RawMessage{
-		"valid fixture":           studioReportFixture,
-		"valid optional sections": studioDocumentWithSections(t),
-	}
-	for _, probe := range studioSchemaMutations() {
-		samples[probe.name] = probe.document(t)
-	}
-	return samples
-}
-
-func studioSchemaMutations() []studioProbe {
-	return []studioProbe{
-		{"unknown run field", []string{"runs", "0", "extra"}, studioRaw("1"), false},
-		{"missing facets", []string{"runs", "0", "facets"}, nil, false},
-		{"null model", []string{"runs", "0", "model"}, studioRaw("null"), false},
-		{"bool threads", []string{"runs", "0", "threads"}, studioRaw("true"), false},
-		{"zero context_size", []string{"runs", "0", "context_size"}, studioRaw("0"), true},
-		{"bool context_size", []string{"runs", "0", "context_size"}, studioRaw("true"), true},
-		{"null context_size", []string{"runs", "0", "context_size"}, studioRaw("null"), true},
-		{"empty engine family", []string{"runs", "0", "profile", "engine", "family"}, studioRaw(`""`), true},
-		{"null engine family", []string{"runs", "0", "profile", "engine", "family"}, studioRaw("null"), true},
-		{"bad backend", []string{"runs", "0", "profile", "engine", "backend"}, studioRaw(`"gpu"`), false},
-		{"bad state", []string{"runs", "0", "requests", "0", "state"}, studioRaw(`"unknown"`), false},
-		{"unknown root field", []string{"extra"}, studioRaw("1"), false},
-		{"unknown throughput field", studioDashboardPath("throughput", "excluded_count"), studioRaw("0"), true},
-		{"missing throughput reason", studioDashboardPath("throughput", "goodput_per_second_reason"), nil, true},
-		{"decode speed without reason", studioDashboardPath("throughput", "decode_tokens_per_second_reason"), nil, true},
-		{"null throughput section", studioDashboardPath("throughput"), studioRaw("null"), false},
-		{"unknown interval field", studioDashboardPath("output_block_intervals", "excluded_interval_count"), studioRaw("0"), true},
-		{"fractional interval count", studioDashboardPath("output_block_intervals", "interval_count"), studioRaw("1.5"), true},
-		{"empty svg outputs", []string{"runs", "0", "svg_outputs"}, studioRaw("[]"), false},
-		{"null svg outputs", []string{"runs", "0", "svg_outputs"}, studioRaw("null"), false},
-		{"bad svg status", []string{"runs", "0", "svg_outputs", "0", "status"}, studioRaw(`"pending"`), true},
-		{"unknown svg field", []string{"runs", "0", "svg_outputs", "0", "extra"}, studioRaw("1"), true},
-		{"ok svg null payload", []string{"runs", "0", "svg_outputs", "0", "svg"}, studioRaw("null"), true},
-		{"not_found svg nonzero bytes", []string{"runs", "0", "svg_outputs", "0"}, studioRaw(`{"case_id":"svg-pelican-01","prompt":"p","status":"not_found","svg":null,"bytes":1}`), true},
-		{"too_large svg within limit", []string{"runs", "0", "svg_outputs", "0"}, studioRaw(`{"case_id":"svg-pelican-01","prompt":"p","status":"too_large","svg":null,"bytes":1}`), true},
-	}
-}
-
 func compileStudioSchema(t *testing.T) *jsonschema.Schema {
 	t.Helper()
-	path := "../../../cli/schemas/studio_report.schema.json"
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile("../../../cli/schemas/studio_report.schema.json")
 	if os.IsNotExist(err) {
 		t.Skip("repository schema not available")
 	}
@@ -185,124 +156,122 @@ func compileStudioSchema(t *testing.T) *jsonschema.Schema {
 	return compiled
 }
 
-func studioRaw(value string) json.RawMessage {
-	return json.RawMessage(value)
-}
-
-func studioRawObject(t *testing.T, raw json.RawMessage) map[string]json.RawMessage {
-	t.Helper()
-	var obj map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &obj); err != nil {
-		t.Fatalf("decode studio fixture object: %v", err)
-	}
-	return obj
-}
-
-func studioRawArray(t *testing.T, raw json.RawMessage) []json.RawMessage {
-	t.Helper()
-	var items []json.RawMessage
-	if err := json.Unmarshal(raw, &items); err != nil {
-		t.Fatalf("decode studio fixture array: %v", err)
-	}
-	return items
-}
-
 func studioPatch(t *testing.T, raw json.RawMessage, path []string, value json.RawMessage) json.RawMessage {
 	t.Helper()
-	patched := studioRewrite(t, raw, path, value)
+	var rewrite func(json.RawMessage, []string) json.RawMessage
+	rewrite = func(cur json.RawMessage, p []string) json.RawMessage {
+		if len(p) == 0 {
+			return value
+		}
+		if idx, err := strconv.Atoi(p[0]); err == nil {
+			var items []json.RawMessage
+			if err := json.Unmarshal(cur, &items); err != nil || idx < 0 || idx >= len(items) {
+				t.Fatalf("studio fixture array error idx=%d err=%v", idx, err)
+			}
+			items[idx] = rewrite(items[idx], p[1:])
+			return studioBytes(t, items)
+		}
+		var obj map[string]json.RawMessage
+		if err := json.Unmarshal(cur, &obj); err != nil {
+			t.Fatalf("decode studio fixture object: %v", err)
+		}
+		if child := rewrite(obj[p[0]], p[1:]); child == nil {
+			delete(obj, p[0])
+		} else {
+			obj[p[0]] = child
+		}
+		return studioBytes(t, obj)
+	}
+	patched := rewrite(raw, path)
 	if patched == nil {
 		t.Fatal("studio fixture root cannot be deleted")
 	}
 	return patched
 }
 
-func studioRewrite(t *testing.T, raw json.RawMessage, path []string, value json.RawMessage) json.RawMessage {
-	t.Helper()
-	if len(path) == 0 {
-		return value
-	}
-	if index, err := strconv.Atoi(path[0]); err == nil {
-		items := studioRawArray(t, raw)
-		if index < 0 || index >= len(items) {
-			t.Fatalf("studio fixture index %d out of range", index)
-		}
-		items[index] = studioRewrite(t, items[index], path[1:], value)
-		return studioBytes(t, items)
-	}
-	obj := studioRawObject(t, raw)
-	child := studioRewrite(t, obj[path[0]], path[1:], value)
-	if child == nil {
-		delete(obj, path[0])
-		return studioBytes(t, obj)
-	}
-	obj[path[0]] = child
-	return studioBytes(t, obj)
-}
-
-func studioDashboardPath(keys ...string) []string {
-	return append([]string{"runs", "0", "dashboard"}, keys...)
-}
-
-type studioProbe struct {
-	name     string
-	path     []string
-	value    json.RawMessage
-	sections bool
-}
-
-func (probe studioProbe) document(t *testing.T) json.RawMessage {
-	t.Helper()
-	if !probe.sections {
-		return studioPatch(t, studioReportFixture, probe.path, probe.value)
-	}
-	return studioPatch(t, studioDocumentWithSections(t), probe.path, probe.value)
-}
-
-func studioThroughputSection() map[string]json.RawMessage {
-	return map[string]json.RawMessage{
-		"requests_per_second":             studioRaw("0.25"),
-		"requests_per_second_reason":      studioRaw("null"),
-		"output_tokens_per_second":        studioRaw("12.5"),
-		"output_tokens_per_second_reason": studioRaw("null"),
-		"goodput_per_second":              studioRaw("0"),
-		"goodput_per_second_reason":       studioRaw("null"),
-		"decode_tokens_per_second":        studioRaw("31.9"),
-		"decode_tokens_per_second_reason": studioRaw("null"),
-	}
-}
-
-func studioIntervalsSection() map[string]json.RawMessage {
-	return map[string]json.RawMessage{
-		"interval_count": studioRaw("25"),
-		"request_count":  studioRaw("3"),
-		"min":            studioRaw("0"),
-		"p50":            studioRaw("120.5"),
-		"p95":            studioRaw("400"),
-		"p95_reason":     studioRaw("null"),
-		"max":            studioRaw("900.25"),
-		"reason":         studioRaw("null"),
-	}
-}
-
-func studioSVGOutputsSection() []map[string]json.RawMessage {
-	svg := `<svg xmlns="http://www.w3.org/2000/svg"><circle r="4"/></svg>`
-	encoded, _ := json.Marshal(svg)
-	return []map[string]json.RawMessage{
-		{
-			"case_id": studioRaw(`"svg-pelican-01"`),
-			"prompt":  studioRaw(`"Generate an animated SVG of a pelican riding a bicycle"`),
-			"status":  studioRaw(`"ok"`),
-			"svg":     encoded,
-			"bytes":   studioRaw(strconv.Itoa(len(svg))),
-		},
-	}
-}
-
 func studioDocumentWithSections(t *testing.T) json.RawMessage {
 	t.Helper()
-	raw := studioPatch(t, studioReportFixture, studioDashboardPath("throughput"), studioBytes(t, studioThroughputSection()))
-	raw = studioPatch(t, raw, studioDashboardPath("output_block_intervals"), studioBytes(t, studioIntervalsSection()))
-	raw = studioPatch(t, raw, []string{"runs", "0", "context_size"}, studioRaw("8192"))
-	raw = studioPatch(t, raw, []string{"runs", "0", "profile", "engine", "family"}, studioRaw(`"mlx-lm"`))
-	return studioPatch(t, raw, []string{"runs", "0", "svg_outputs"}, studioBytes(t, studioSVGOutputsSection()))
+	svg := `<svg xmlns="http://www.w3.org/2000/svg"><circle r="4"/></svg>`
+	encodedSVG, _ := json.Marshal(svg)
+	raw := studioPatch(t, studioReportFixture, []string{"runs", "0", "dashboard", "throughput"}, json.RawMessage(`{"requests_per_second":0.25,"requests_per_second_reason":null,"output_tokens_per_second":12.5,"output_tokens_per_second_reason":null,"goodput_per_second":0,"goodput_per_second_reason":null,"decode_tokens_per_second":31.9,"decode_tokens_per_second_reason":null}`))
+	raw = studioPatch(t, raw, []string{"runs", "0", "dashboard", "output_block_intervals"}, json.RawMessage(`{"interval_count":25,"request_count":3,"min":0,"p50":120.5,"p95":400,"p95_reason":null,"max":900.25,"reason":null}`))
+	raw = studioPatch(t, raw, []string{"runs", "0", "context_size"}, json.RawMessage("8192"))
+	raw = studioPatch(t, raw, []string{"runs", "0", "profile", "engine", "family"}, json.RawMessage(`"mlx-lm"`))
+	return studioPatch(t, raw, []string{"runs", "0", "svg_outputs"}, studioBytes(t, []map[string]any{{
+		"case_id": "svg-pelican-01", "prompt": "Generate an animated SVG of a pelican riding a bicycle",
+		"status": "ok", "svg": json.RawMessage(encodedSVG), "bytes": len(svg),
+	}}))
+}
+
+func TestParseAssetScanEngineMetadata(t *testing.T) {
+	scan, err := ParseAssetScan([]byte(`{"definition":"asset-scan.v1","models":[],"model_requests_sent":0,"engines":[{` +
+		`"path":"/opt/engines/llama-cpp-b8508/llama-server","receipt":"/opt/engines/llama-cpp-b8508/engine-prepare.json",` +
+		`"family":"llama-cpp","version":"b8508","distribution":"b8508-cuda","install_mode":"binary","managed":true,"deletable":true,"modified_ns":1764400000000000000}]}`))
+	if err != nil || len(scan.Engines) != 1 {
+		t.Fatalf("ParseAssetScan = %+v, %v", scan, err)
+	}
+	eng := scan.Engines[0]
+	if eng.Family != "llama-cpp" || eng.Version != "b8508" || eng.Distribution != "b8508-cuda" || eng.InstallMode != "binary" ||
+		eng.Managed == nil || !*eng.Managed || eng.Deletable == nil || !*eng.Deletable {
+		t.Fatalf("unexpected engine metadata: %+v", eng)
+	}
+}
+
+func TestParseAssetScanEngineBackwardCompatible(t *testing.T) {
+	scan, err := ParseAssetScan([]byte(`{"definition":"asset-scan.v1","models":[],"model_requests_sent":0,"engines":[{"path":"/usr/local/bin/llama-server","receipt":null,"modified_ns":123}]}`))
+	if err != nil || len(scan.Engines) != 1 || scan.Engines[0].Managed != nil {
+		t.Fatalf("unexpected legacy engine decode: %+v, %v", scan, err)
+	}
+}
+
+func TestParseAssetScanModelDeletable(t *testing.T) {
+	scan, err := ParseAssetScan([]byte(`{"definition":"asset-scan.v1","engines":[],"model_requests_sent":0,"models":[` +
+		`{"path":"C:\\old\\models\\a.gguf","format":"gguf","available":true,"deletable":true},` +
+		`{"path":"E:\\linked\\b.gguf","format":"gguf","available":true,"deletable":false},` +
+		`{"path":"D:\\AI\\models\\c.gguf","format":"gguf","available":true}]}`))
+	if err != nil || len(scan.Models) != 3 {
+		t.Fatalf("ParseAssetScan = %+v, %v", scan, err)
+	}
+	if m := scan.Models; m[0].Deletable == nil || !*m[0].Deletable || m[1].Deletable == nil || *m[1].Deletable || m[2].Deletable != nil {
+		t.Fatalf("unexpected deletable values: %+v", m)
+	}
+	if _, err := ParseAssetScan([]byte(`{"definition":"asset-scan.v1","engines":[],"model_requests_sent":0,"models":[{"path":"/m/a.gguf","format":"gguf","available":true,"deletable":null}]}`)); err == nil {
+		t.Fatal("null deletable accepted")
+	}
+}
+
+func TestCandidateDescriptionAcceptsLocalStrataHighBudgetAndContext(t *testing.T) {
+	hash := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	raw := studioBytes(t, map[string]any{
+		"schema_version": 3, "definition": "local-engine-description.v2", "family": "strata",
+		"launch": map[string]any{
+			"kind": "direct_process", "argv": []string{"/strata/python", "/strata/server.py"},
+			"working_directory": "/strata", "environment": map[string]string{}, "ownership": "operator",
+		},
+		"assets": map[string]any{
+			"installation": map[string]any{"path": "/candidate/installation.json", "sha256": hash, "declaration_sha256": hash},
+			"model":        map[string]any{"path": "/models/Qwen4.strata", "kind": "strata"},
+			"template":     map[string]any{"path": "/candidate/chat-template.jinja", "sha256": hash},
+		},
+		"generation": map[string]any{"temperature": 0, "max_tokens": 32512, "reasoning_mode": "on"},
+		"conditions": map[string]any{"context_size": 131072},
+		"endpoint":   map[string]any{"url": "http://127.0.0.1:48857", "server_pid": 1, "process_start_ticks": 1},
+		"safety":     map[string]any{"interval_seconds": 1, "check_environment": false},
+		"bound":      false, "effective_parameters": nil, "effective_template": nil,
+		"effective_unknown_reason": "requires_live_engine_observation", "model_requests_sent": 0,
+	})
+	parsed, err := ParseCandidateDescriptionDetails(raw)
+	if err != nil || parsed.Assets.Model.Kind != "strata" || parsed.Generation.MaxTokens != 32512 {
+		t.Fatalf("high-budget strata candidate rejected/altered: %+v err=%v", parsed, err)
+	}
+}
+
+func TestParseEngineDetectAcceptsCompleteStrataCandidate(t *testing.T) {
+	parsed, err := ParseEngineDetect([]byte(`{"definition":"local-engine-detect.v1","model_requests_sent":0,"candidates":[{` +
+		`"family":"strata","executable":"/opt/strata/terminal/0.1.74/python/bin/python","working_directory":"/opt/strata",` +
+		`"runtime_roots":["/opt/strata/terminal/0.1.74"],"models_root":null,"data_dir":"/opt/strata/Strata-data",` +
+		`"version":"0.1.74","model_configs":["/opt/strata/install/strata-qwen4-35b-a3b-compact.json"],"label":"strata · 0.1.74"}]}`))
+	if err != nil || len(parsed.Candidates) != 1 || parsed.Candidates[0].Family != StrataFamily || len(parsed.Candidates[0].ModelConfigs) != 1 {
+		t.Fatalf("unexpected Strata detection result: %+v err=%v", parsed, err)
+	}
 }

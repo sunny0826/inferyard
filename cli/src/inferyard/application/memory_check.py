@@ -2,8 +2,8 @@
 
 import os
 import platform
-from datetime import UTC, datetime
 
+from inferyard._io import now_iso
 from inferyard.application.types import CommandResult
 from inferyard.contracts.memory_check import validate_memory_check
 from inferyard.contracts.validation import json_bytes
@@ -13,8 +13,7 @@ from inferyard.evidence.storage import atomic_bytes
 DEADLINE_SECONDS = 5
 MAX_PROCESSES = 4096
 LIMITATIONS = (
-    "rss_sum_is_not_releasable_memory",
-    "application_membership_may_be_incomplete",
+    "rss_sum_is_not_releasable_memory", "application_membership_may_be_incomplete",
     "embedded_or_unrecognized_agents_cannot_be_identified",
     "review_requires_user_check_of_work_tasks_and_connections",
     "snapshot_is_not_atomic_or_authorization_to_close",
@@ -32,10 +31,10 @@ def inspect_memory(protect_pids=(), *, collector=None, uid=None):
     windows = platform.system() == "Windows" and uid is None
     if windows:
         from inferyard.application.memory_decisions import project_windows, windows_missing
-        from inferyard.platforms.memory_windows import collect
+        from inferyard.platforms.memory_worker import collect_windows as collect
     else:
         from inferyard.application.memory_decisions import project
-        from inferyard.platforms.memory_macos import collect
+        from inferyard.platforms.memory_worker import collect_macos as collect
 
     snapshot = (collector or collect)(deadline_seconds=DEADLINE_SECONDS, max_processes=MAX_PROCESSES)
     if windows:
@@ -60,16 +59,13 @@ def inspect_memory(protect_pids=(), *, collector=None, uid=None):
         "schema_version": 3,
         "kind": "memory_check.windows.v1" if windows else "memory_check.v1",
         "platform": "Windows" if windows else "Darwin",
-        "captured_at": datetime.now(UTC).isoformat(),
+        "captured_at": now_iso(),
         "collection_ns": snapshot["collection_ns"],
         "memory_total": snapshot["memory_total"],
         "memory_available": snapshot["memory_available"],
         "coverage": {
-            "total_pids": snapshot["total_pids"],
-            "observed": len(processes),
-            "missing": missing,
-            "unobserved": unobserved,
-            "complete": complete,
+            "total_pids": snapshot["total_pids"], "observed": len(processes), "missing": missing,
+            "unobserved": unobserved, "complete": complete,
             "truncation_reason": snapshot["truncation_reason"],
         },
         "budget": {"deadline_seconds": DEADLINE_SECONDS, "max_processes": MAX_PROCESSES},
@@ -91,10 +87,8 @@ def execute(request):
         atomic_bytes(request.out / "memory-check.json", json_bytes(report))
     complete = report["coverage"]["complete"]
     return (0 if complete else 3), CommandResult(
-        request.command,
-        "inspected" if complete else "partial",
+        request.command, "inspected" if complete else "partial",
         "complete" if complete else "incomplete",
         evidence_dir=str(request.out) if request.out else None,
-        limitations=tuple(report["limitations"]),
-        details=report,
+        limitations=tuple(report["limitations"]), details=report,
     )

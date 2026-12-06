@@ -214,14 +214,8 @@ def verify_listener(pid: int, address: str, port: int, proc_root: Path = Path("/
 
 
 def verify_process(
-    config: dict,
-    model: FileIdentity,
-    engine: FileIdentity,
-    address: str,
-    port: int,
-    proc_root: Path = Path("/proc"),
-    *,
-    bound_files=None,
+    config: dict, model: FileIdentity, engine: FileIdentity, address: str, port: int,
+    proc_root: Path = Path("/proc"), *, bound_files=None,
 ) -> dict:
     if is_local(config):
         from inferyard.platforms.local_engines import verify_bound_service
@@ -370,11 +364,7 @@ def static_preflight(
     if not all(item.unchanged() for item in identities):
         raise PreflightError("identity_file_changed")
     return {
-        **local_identity,
-        "origin": origin,
-        "process": process,
-        "environment": environment,
-        "verification": "verified",
-        "environment_admission": environment_admission,
+        **local_identity, "origin": origin, "process": process, "environment": environment,
+        "verification": "verified", "environment_admission": environment_admission,
         "device_preflight": {"hardware": {"disk_free_bytes": disk_free}},
     }, identities

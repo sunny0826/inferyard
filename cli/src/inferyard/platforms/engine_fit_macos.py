@@ -1,26 +1,22 @@
-"""Read-only Darwin engine identity and stable observed process-tree resources."""
+"""Read-only Darwin engine identity, LM Studio model-file verification, and process-tree resources."""
 
 import os
+import re
 import time
 from pathlib import Path
 
 from inferyard.errors import ContractError, PreflightError
 from inferyard.platforms.engine_fit_macos_listener import unique_listener
 from inferyard.platforms.engine_fit_observer_io import (
-    build_resource_snapshot,
-    collect_psutil_tree,
-    format_service_binding,
-    psutil_process_row,
+    TOTAL_TIMEOUT, build_resource_snapshot, collect_psutil_tree, format_service_binding,
+    psutil_process_row, read_process, remaining,
 )
 from inferyard.platforms.identity import service_origin
 from inferyard.platforms.macos_identity import (
-    _listener_identity,
-    memory_available,
-    process_arguments,
-    process_start_ticks,
+    _listener_identity, memory_available, process_arguments, process_start_ticks,
 )
 from inferyard.platforms.macos_native import psutil_module
-from inferyard.platforms.macos_process import tcp_listener_records
+from inferyard.platforms.macos_process import parse_lsof_records, tcp_listener_records
 
 _MACOS_SCOPE = {
     "processes": "bound_pid_and_observed_live_descendants_via_psutil_Process_children",
@@ -31,6 +27,87 @@ _MACOS_SCOPE = {
 }
 _REAL_PSUTIL_PROCESS = None
 _DEFAULT_PSUTIL_CHILDREN = None
+_LMS_MAX_PROCESSES = 8
+
+
+def _lms_lsof_records(pid, selectors, *, deadline):
+    code, output, errors = read_process(
+        ["/usr/sbin/lsof", "-nP", "-a", "-p", str(pid), *selectors, "-F0pftPDinT"],
+        deadline=deadline, limit=1024 * 1024, prefix="engine_fit_lms_files", capture_stderr=True,
+    )
+    try:
+        if code not in (0, 1) or errors.strip() or (code == 1 and output.strip()):
+            raise ValueError
+        return parse_lsof_records(output.decode("utf-8"), strict_pid_fd=True)
+    except (UnicodeError, ValueError) as exc:
+        raise PreflightError("engine_fit_lms_model_file_unavailable") from exc
+
+
+def _lms_identity(pid, psutil):
+    start, process = process_start_ticks(pid), psutil.Process(pid)
+    parent, uids, children = process.ppid(), tuple(process.uids()), [c.pid for c in process.children(recursive=False)]
+    if (
+        type(parent) is not int or parent < 0 or len(uids) != 3
+        or any(type(uid) is not int or uid != os.getuid() for uid in uids)
+        or any(type(c) is not int or c < 1 for c in children) or len(set(children)) != len(children)
+        or process.status() in (psutil.STATUS_ZOMBIE, psutil.STATUS_DEAD)
+    ):
+        raise PreflightError("engine_fit_lms_file_owner_unverified")
+    if process_start_ticks(pid) != start or process.ppid() != parent:
+        raise PreflightError("engine_fit_lms_file_owner_changed")
+    return start, parent, uids, frozenset(children)
+
+
+def _lms_tree(pid, start, psutil, deadline):
+    result, pending = {}, [(pid, None)]
+    while pending:
+        remaining(deadline)
+        current, parent = pending.pop()
+        if current in result or len(result) >= _LMS_MAX_PROCESSES:
+            raise PreflightError("engine_fit_lms_file_owner_unverified")
+        row = _lms_identity(current, psutil)
+        if (parent is None and row[0] != start) or (parent is not None and row[1] != parent):
+            raise PreflightError("engine_fit_lms_file_owner_changed")
+        result[current] = row
+        pending.extend((child, current) for child in row[3])
+    return result
+
+
+def _is_reg_fd(row, pid):
+    fd = row.get("f")
+    return (
+        type(row.get("p")) is int and row["p"] == pid and row.get("t") == "REG"
+        and isinstance(fd, str) and (fd == "txt" or re.fullmatch(r"[0-9]+", fd) is not None)
+    )
+
+
+def _verify_lms_model_file(pid, start, model, *, psutil=None, deadline=None):
+    from inferyard.platforms.engine_fit import file_stamp
+
+    psutil = psutil or psutil_module()
+    deadline = deadline if deadline is not None else time.monotonic() + TOTAL_TIMEOUT
+    try:
+        model = Path(model)
+        before, tree, found = model.stat(), _lms_tree(pid, start, psutil, deadline), False
+        for owner in tree:
+            remaining(deadline)
+            for row in _lms_lsof_records(owner, [], deadline=deadline):
+                if not _is_reg_fd(row, owner):
+                    continue
+                try:
+                    matched = int(row.get("D", ""), 16) == before.st_dev and int(row.get("i", "")) == before.st_ino
+                except ValueError, TypeError:
+                    matched = False
+                if matched:
+                    found = True
+                elif isinstance(name := row.get("n"), str) and name.lower().endswith(".gguf"):
+                    raise PreflightError("engine_fit_lms_additional_gguf_observed")
+        if _lms_tree(pid, start, psutil, deadline) != tree or file_stamp(model.stat()) != file_stamp(before):
+            raise PreflightError("engine_fit_lms_file_owner_changed")
+        if not found:
+            raise PreflightError("engine_fit_lms_model_file_not_observed")
+    except (OSError, ValueError, psutil.Error) as exc:
+        raise PreflightError("engine_fit_lms_model_file_unavailable") from exc
 
 
 def service_process_state(pid, psutil):
@@ -81,12 +158,9 @@ def bind_service(engine, model_path, pid, url, *, lms_path=None, models_root=Non
         model_stat, before = model.stat(), executable.stat()
         digest, _size = stable_file_digest(executable)
         if engine == "lmstudio":
-            from inferyard.platforms.engine_fit_lmstudio_files import lsof_records as lms_files, verify_model_file
-            from inferyard.platforms.engine_fit_observer_io import remaining
-
-            listener = _listener_identity(pid, address, port, lms_files(pid, [], deadline=deadline))
+            listener = _listener_identity(pid, address, port, _lms_lsof_records(pid, [], deadline=deadline))
             unique_listener(pid, address, port, timeout=remaining(deadline))
-            verify_model_file(pid, start, model, psutil=psutil, deadline=deadline)
+            _verify_lms_model_file(pid, start, model, psutil=psutil, deadline=deadline)
         else:
             listener = _listener_identity(pid, address, port, tcp_listener_records(pid))
             unique_listener(pid, address, port)

@@ -18,9 +18,7 @@ import (
 func (h *testHub) beginPairingWithTTL(t *testing.T, ttl time.Duration) (PairingSession, *tls.Conn, *bufio.Reader, PairingRequest) {
 	t.Helper()
 	session, err := h.hub.StartPairingSession(context.Background(), PairingSessionOptions{TTL: ttl})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must(t, err)
 	conn, reader, request := h.requestPairing(t, session, "gpu-node")
 	return session, conn, reader, request
 }
@@ -28,15 +26,12 @@ func (h *testHub) beginPairingWithTTL(t *testing.T, ttl time.Duration) (PairingS
 func (h *testHub) requestPairing(t *testing.T, session PairingSession, hostname string) (*tls.Conn, *bufio.Reader, PairingRequest) {
 	t.Helper()
 	conn, reader := h.dialTLS(t, nil)
-	if _, err := io.WriteString(conn, HandshakePairPrefix+"\n"); err != nil {
-		t.Fatal(err)
-	}
-	if err := writeJSONLine(conn, pairHello{
+	_, err := io.WriteString(conn, HandshakePairPrefix+"\n")
+	must(t, err)
+	must(t, writeJSONLine(conn, pairHello{
 		Code: session.Code, Hostname: hostname, OS: "linux", Arch: "amd64",
 		Platform: "linux/amd64", CLIVersion: "1.2.3", HardwareSummary: "Test GPU",
-	}); err != nil {
-		t.Fatal(err)
-	}
+	}))
 	request := h.waitEvent(t, HubEventPairingRequested).Pairing
 	if request == nil {
 		t.Fatal("missing pairing request")
@@ -50,69 +45,53 @@ func TestPairingApprovalRechecksExpiry(t *testing.T) {
 	h.hub.mu.Lock()
 	h.hub.pairing.session.ExpiresAt = time.Now().Add(-time.Second)
 	h.hub.mu.Unlock()
-	if _, err := h.hub.DecidePairing(PairingDecision{
-		RequestID: request.RequestID, Option: PairingApprove,
-	}); !errors.Is(err, ErrPairingExpired) {
+	if _, err := h.hub.DecidePairing(PairingDecision{RequestID: request.RequestID, Option: PairingApprove}); !errors.Is(err, ErrPairingExpired) {
 		t.Fatalf("approval error = %v", err)
 	}
-	response := decodePairingResponse(t, reader)
-	if response.OK || response.Error != "pair_rejected" {
-		t.Fatalf("expired approval response = %+v", response)
+	if resp := decodePairingResponse(t, reader); resp.OK || resp.Error != "pair_rejected" {
+		t.Fatalf("expired approval response = %+v", resp)
 	}
-	if requests := h.hub.PendingPairingRequests(); len(requests) != 0 {
-		t.Fatalf("expired request remained pending: %+v", requests)
+	if reqs := h.hub.PendingPairingRequests(); len(reqs) != 0 {
+		t.Fatalf("expired request remained pending: %+v", reqs)
 	}
 }
 
 func TestPairingApprovalConsumesCodeForOtherRequests(t *testing.T) {
 	h := startTestHub(t)
 	session, err := h.hub.StartPairingSession(context.Background(), PairingSessionOptions{TTL: time.Minute})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must(t, err)
 	_, firstReader, first := h.requestPairing(t, session, "gpu-one")
 	_, secondReader, second := h.requestPairing(t, session, "gpu-two")
-	credentials, err := h.hub.DecidePairing(PairingDecision{RequestID: first.RequestID, Option: PairingApprove})
-	if err != nil {
-		t.Fatal(err)
+	creds, err := h.hub.DecidePairing(PairingDecision{RequestID: first.RequestID, Option: PairingApprove})
+	must(t, err)
+	if resp := decodePairingResponse(t, firstReader); !resp.OK || resp.NodeID != creds.NodeID {
+		t.Fatalf("first response = %+v", resp)
 	}
-	firstResponse := decodePairingResponse(t, firstReader)
-	if !firstResponse.OK || firstResponse.NodeID != credentials.NodeID {
-		t.Fatalf("first response = %+v", firstResponse)
+	if resp := decodePairingResponse(t, secondReader); resp.OK || resp.Error != "pair_rejected" {
+		t.Fatalf("second response = %+v", resp)
 	}
-	secondResponse := decodePairingResponse(t, secondReader)
-	if secondResponse.OK || secondResponse.Error != "pair_rejected" {
-		t.Fatalf("second response = %+v", secondResponse)
-	}
-	if _, err := h.hub.DecidePairing(PairingDecision{
-		RequestID: second.RequestID, Option: PairingApprove,
-	}); !errors.Is(err, ErrPairingExpired) {
+	if _, err := h.hub.DecidePairing(PairingDecision{RequestID: second.RequestID, Option: PairingApprove}); !errors.Is(err, ErrPairingExpired) {
 		t.Fatalf("second approval error = %v", err)
 	}
 	if _, ok := h.hub.ActivePairingSession(); ok {
 		t.Fatal("approved pairing code remained active")
 	}
-	if requests := h.hub.PendingPairingRequests(); len(requests) != 0 {
-		t.Fatalf("duplicate requests remained pending: %+v", requests)
+	if reqs := h.hub.PendingPairingRequests(); len(reqs) != 0 {
+		t.Fatalf("duplicate requests remained pending: %+v", reqs)
 	}
 }
 
 func TestPairingDisconnectRemovesPendingRequest(t *testing.T) {
 	h := startTestHub(t)
 	_, conn, _, request := h.beginPairing(t)
-	if err := conn.Close(); err != nil {
-		t.Fatal(err)
+	must(t, conn.Close())
+	if ev := h.waitEvent(t, HubEventPairingResolved); ev.Pairing == nil || ev.Pairing.RequestID != request.RequestID || ev.Reason != "peer_disconnected" {
+		t.Fatalf("disconnect event = %+v", ev)
 	}
-	event := h.waitEvent(t, HubEventPairingResolved)
-	if event.Pairing == nil || event.Pairing.RequestID != request.RequestID || event.Reason != "peer_disconnected" {
-		t.Fatalf("disconnect event = %+v", event)
+	if reqs := h.hub.PendingPairingRequests(); len(reqs) != 0 {
+		t.Fatalf("disconnected request remained pending: %+v", reqs)
 	}
-	if requests := h.hub.PendingPairingRequests(); len(requests) != 0 {
-		t.Fatalf("disconnected request remained pending: %+v", requests)
-	}
-	if _, err := h.hub.DecidePairing(PairingDecision{
-		RequestID: request.RequestID, Option: PairingApprove,
-	}); !errors.Is(err, ErrPairingExpired) {
+	if _, err := h.hub.DecidePairing(PairingDecision{RequestID: request.RequestID, Option: PairingApprove}); !errors.Is(err, ErrPairingExpired) {
 		t.Fatalf("disconnected approval error = %v", err)
 	}
 }
@@ -127,30 +106,24 @@ func TestCandidateHostsFiltersTUNVirtualBridgeLinkLocalDownAndNormalizesMDNS(t *
 		{name: "vEthernet (Default Switch)", flags: net.FlagUp, addrs: []string{"172.28.16.1/20"}},
 		{name: "vEthernet (External Switch)", flags: net.FlagUp, addrs: []string{"192.168.1.105/24"}},
 		{name: "en0", flags: net.FlagUp, addrs: []string{
-			"198.18.0.1/30",
-			"198.19.10.2/24",
-			"169.254.12.34/16",
-			"192.0.2.10/24",
-			"192.168.1.105/24",
-			"192.168.1.105/24",
-			"100.101.2.3/32",
-			"8.8.4.4/32",
-			"fe80::1/64",
+			"198.18.0.1/30", "198.19.10.2/24", "169.254.12.34/16", "192.0.2.10/24",
+			"192.168.1.105/24", "192.168.1.105/24", "100.101.2.3/32", "8.8.4.4/32", "fe80::1/64",
 		}},
 	}
-	got := collectCandidateHosts(ifaces, "dev-mac.local.")
-	want := []string{"100.101.2.3", "192.168.1.105", "8.8.4.4", "dev-mac.local"}
-	if !slices.Equal(got, want) {
-		t.Fatalf("collectCandidateHosts(macOS) = %v, want %v", got, want)
-	}
-	if gotLinux := collectCandidateHosts(nil, "linux-box"); !slices.Equal(gotLinux, []string{"linux-box.local"}) {
-		t.Fatalf("collectCandidateHosts(linux) = %v", gotLinux)
-	}
-	if gotFQDN := collectCandidateHosts(nil, "gpu01.corp.internal"); !slices.Equal(gotFQDN, []string{"gpu01.corp.internal"}) {
-		t.Fatalf("collectCandidateHosts(fqdn) = %v", gotFQDN)
-	}
-	if gotEmpty := collectCandidateHosts(nil, ""); !slices.Equal(gotEmpty, []string{"127.0.0.1"}) {
-		t.Fatalf("collectCandidateHosts(empty) = %v", gotEmpty)
+	for _, tc := range []struct {
+		name   string
+		ifaces []candidateInterface
+		host   string
+		want   []string
+	}{
+		{"macOS", ifaces, "dev-mac.local.", []string{"100.101.2.3", "192.168.1.105", "8.8.4.4", "dev-mac.local"}},
+		{"linux", nil, "linux-box", []string{"linux-box.local"}},
+		{"fqdn", nil, "gpu01.corp.internal", []string{"gpu01.corp.internal"}},
+		{"empty", nil, "", []string{"127.0.0.1"}},
+	} {
+		if got := collectCandidateHosts(tc.ifaces, tc.host); !slices.Equal(got, tc.want) {
+			t.Fatalf("collectCandidateHosts(%s) = %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }
 
@@ -162,9 +135,7 @@ func TestHubRefreshesServerCertificateWhenCandidateHostsChange(t *testing.T) {
 	conn, err := tls.Dial("tcp", h.hub.Addr(), &tls.Config{
 		MinVersion: tls.VersionTLS13, RootCAs: h.hub.ca.pool, ServerName: "gpu-dynamic.local",
 	})
-	if err != nil {
-		t.Fatalf("dynamic SAN TLS dial failed: %v", err)
-	}
+	must(t, err)
 	_ = conn.Close()
 }
 
@@ -175,11 +146,10 @@ func TestDiscoveryScryptMACVectorMatchesPython(t *testing.T) {
 		wantProbe = "7b2c584702bf9ef5754785c2cdd215600c0375c9549b1c55b7f8ef5bf42e2556"
 		wantOffer = "783ee45a6c5d15203db64f0528ffab40b3459d0b625af6ea3efd825d96e69ea0"
 	)
-	ca := strings.Repeat("aa", 32)
 	if got := discoveryProbeMAC(code, nonce); got != wantProbe {
 		t.Fatalf("discoveryProbeMAC = %q, want %q", got, wantProbe)
 	}
-	if got := discoveryOfferMAC(code, nonce, ca, []string{"192.168.1.10:48860"}); got != wantOffer {
+	if got := discoveryOfferMAC(code, nonce, strings.Repeat("aa", 32), []string{"192.168.1.10:48860"}); got != wantOffer {
 		t.Fatalf("discoveryOfferMAC = %q, want %q", got, wantOffer)
 	}
 }
@@ -187,19 +157,21 @@ func TestDiscoveryScryptMACVectorMatchesPython(t *testing.T) {
 func TestPairingSessionLocksOutAfterRepeatedInvalidAttempts(t *testing.T) {
 	h := startTestHub(t)
 	session, err := h.hub.StartPairingSession(context.Background(), PairingSessionOptions{TTL: time.Minute})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must(t, err)
 	if !strings.Contains(session.CLICommand, "--ca-sha256 "+session.CASha256) {
 		t.Fatalf("explicit --hub CLICommand must pin --ca-sha256, got %q", session.CLICommand)
 	}
 	handler := h.hub.joinHTTPHandler()
-	for range maxPairingFailures + 2 {
+	hit404 := func(path string) {
+		t.Helper()
 		rec := httptest.NewRecorder()
-		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/favicon.ico", nil))
+		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
 		if rec.Code != http.StatusNotFound {
-			t.Fatalf("favicon status = %d", rec.Code)
+			t.Fatalf("GET %s status = %d, want 404", path, rec.Code)
 		}
+	}
+	for range maxPairingFailures + 2 {
+		hit404("/favicon.ico")
 	}
 	if _, ok := h.hub.ActivePairingSession(); !ok {
 		t.Fatal("malformed HTTP path unexpectedly invalidated pairing session")
@@ -209,10 +181,9 @@ func TestPairingSessionLocksOutAfterRepeatedInvalidAttempts(t *testing.T) {
 	if session.Code == wrongCode {
 		wrongCode = "000001"
 	}
-	const dupNonce = "0123456789abcdef0123456789abcdef"
 	dupMAC := strings.Repeat("0", 64)
 	for range maxPairingFailures + 5 {
-		if _, ok := h.hub.verifyAndBuildDiscoveryOffer(dupNonce, dupMAC); ok {
+		if _, ok := h.hub.verifyAndBuildDiscoveryOffer("0123456789abcdef0123456789abcdef", dupMAC); ok {
 			t.Fatal("forged discovery MAC unexpectedly succeeded")
 		}
 	}
@@ -220,12 +191,8 @@ func TestPairingSessionLocksOutAfterRepeatedInvalidAttempts(t *testing.T) {
 		t.Fatal("retransmitted identical failed probe unexpectedly locked out pairing session")
 	}
 
-	for i := range maxPairingFailures - 3 {
-		rec := httptest.NewRecorder()
-		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/"+wrongCode, nil))
-		if rec.Code != http.StatusNotFound {
-			t.Fatalf("wrong code attempt %d status = %d", i, rec.Code)
-		}
+	for range maxPairingFailures - 3 {
+		hit404("/" + wrongCode)
 	}
 	if _, ok := h.hub.verifyAndBuildDiscoveryOffer("fedcba9876543210fedcba9876543210", dupMAC); ok {
 		t.Fatal("forged discovery MAC unexpectedly succeeded")
@@ -236,11 +203,7 @@ func TestPairingSessionLocksOutAfterRepeatedInvalidAttempts(t *testing.T) {
 	if _, ok := h.hub.ActivePairingSession(); ok {
 		t.Fatal("pairing session stayed active after exceeding maxPairingFailures")
 	}
-	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/"+session.Code, nil))
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("locked-out session still served join script: status=%d", rec.Code)
-	}
+	hit404("/" + session.Code)
 }
 
 func TestPairingApprovalAfterHandshakeDeadlineSucceeds(t *testing.T) {
@@ -248,14 +211,9 @@ func TestPairingApprovalAfterHandshakeDeadlineSucceeds(t *testing.T) {
 	h.hub.handshakeTTL = 30 * time.Millisecond
 	_, _, reader, request := h.beginPairingWithTTL(t, 5*time.Second)
 	time.Sleep(60 * time.Millisecond)
-	credentials, err := h.hub.DecidePairing(PairingDecision{
-		RequestID: request.RequestID, Option: PairingApprove,
-	})
-	if err != nil {
-		t.Fatalf("DecidePairing after handshake deadline: %v", err)
-	}
-	response := decodePairingResponse(t, reader)
-	if !response.OK || response.NodeID != credentials.NodeID {
-		t.Fatalf("slow approval response = %+v, want OK for %s", response, credentials.NodeID)
+	creds, err := h.hub.DecidePairing(PairingDecision{RequestID: request.RequestID, Option: PairingApprove})
+	must(t, err)
+	if resp := decodePairingResponse(t, reader); !resp.OK || resp.NodeID != creds.NodeID {
+		t.Fatalf("slow approval response = %+v, want OK for %s", resp, creds.NodeID)
 	}
 }

@@ -2,7 +2,7 @@
 
 from collections import Counter
 
-from inferyard.analysis.trial_summary import rate
+from inferyard.analysis.run_projection import rate
 from inferyard.contracts.json_digest import require_contract
 from inferyard.contracts.validation import validate_document
 

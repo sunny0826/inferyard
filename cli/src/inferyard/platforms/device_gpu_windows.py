@@ -47,15 +47,9 @@ def build_windows_amd_devices(rows: list[dict], amd_pci_arch: dict[str, str]) ->
         }
         devices.append(
             {
-                "index": idx,
-                "vendor": "amd",
-                "name": name or "AMD Radeon GPU",
-                "driver_version": driver,
-                "pci_device_id": pci_id,
-                "arch_family": arch_family,
-                "memory_kind": "unmeasured",
-                "memory_total_bytes": None,
-                "memory_free_bytes": None,
+                "index": idx, "vendor": "amd", "name": name or "AMD Radeon GPU",
+                "driver_version": driver, "pci_device_id": pci_id, "arch_family": arch_family,
+                "memory_kind": "unmeasured", "memory_total_bytes": None, "memory_free_bytes": None,
                 "missing": missing,
             }
         )

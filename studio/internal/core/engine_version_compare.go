@@ -2,15 +2,19 @@ package core
 
 import (
 	"cmp"
+	"context"
 	"fmt"
+	"net/http"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 )
 
 var (
-	buildVersionPattern  = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])b(\d{3,})(?:[^0-9]|$)`)
-	semverVersionPattern = regexp.MustCompile(`(?i)^v?(\d+)\.(\d+)(?:\.(\d+))?(?:-([0-9a-zA-Z.-]+))?(?:\.post(\d+))?(?:\+[0-9a-zA-Z.-]+)?$`)
+	buildVersionPattern      = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])b(\d{3,})(?:[^0-9]|$)`)
+	semverVersionPattern     = regexp.MustCompile(`(?i)^v?(\d+)\.(\d+)(?:\.(\d+))?(?:-([0-9a-zA-Z.-]+))?(?:\.post(\d+))?(?:\+[0-9a-zA-Z.-]+)?$`)
+	pythonSiteVersionPattern = regexp.MustCompile(`(?i)python3\.(\d+)`)
 )
 
 type parsedSemver struct {
@@ -21,9 +25,7 @@ type parsedSemver struct {
 
 type semver = parsedSemver
 
-func (v parsedSemver) string() string {
-	return fmt.Sprintf("%d.%d.%d", v.major, v.minor, v.patch)
-}
+func (v parsedSemver) string() string { return fmt.Sprintf("%d.%d.%d", v.major, v.minor, v.patch) }
 
 func parseSemver(raw string) (semver, bool) {
 	trimmed := strings.TrimPrefix(strings.TrimSpace(raw), "v")
@@ -38,13 +40,7 @@ func parseSemver(raw string) (semver, bool) {
 }
 
 func compareSemver(a, b semver) int {
-	if c := cmp.Compare(a.major, b.major); c != 0 {
-		return c
-	}
-	if c := cmp.Compare(a.minor, b.minor); c != 0 {
-		return c
-	}
-	return cmp.Compare(a.patch, b.patch)
+	return cmp.Or(cmp.Compare(a.major, b.major), cmp.Compare(a.minor, b.minor), cmp.Compare(a.patch, b.patch))
 }
 
 func parseBuildVersion(raw string) (int, bool) {
@@ -60,18 +56,11 @@ func parseBuildVersion(raw string) (int, bool) {
 		return 0, false
 	}
 	n, err := strconv.Atoi(m[1])
-	if err != nil || n <= 0 {
-		return 0, false
-	}
-	return n, true
+	return n, err == nil && n > 0
 }
 
 func parseSemverVersion(raw string) (parsedSemver, bool) {
-	s := strings.TrimSpace(raw)
-	if s == "" {
-		return parsedSemver{}, false
-	}
-	m := semverVersionPattern.FindStringSubmatch(s)
+	m := semverVersionPattern.FindStringSubmatch(strings.TrimSpace(raw))
 	if len(m) < 3 {
 		return parsedSemver{}, false
 	}
@@ -91,19 +80,27 @@ func parseSemverVersion(raw string) (parsedSemver, bool) {
 	return parsedSemver{major: major, minor: minor, patch: patch, pre: m[4], post: post}, true
 }
 
+func isKnownEngineVersion(s string) bool {
+	if _, ok := parseSemverVersion(s); ok {
+		return true
+	}
+	_, ok := parseBuildVersion(s)
+	return ok
+}
+
 func CompareEngineVersions(installed, latest string) (int, bool) {
 	return compareEngineVersions(installed, latest)
 }
 
 func compareEngineVersions(installed, latest string) (int, bool) {
-	if a, okA := parseSemverVersion(installed); okA {
+	if a, ok := parseSemverVersion(installed); ok {
 		b, okB := parseSemverVersion(latest)
 		if !okB {
 			return 0, false
 		}
 		return compareEngineSemver(a, b)
 	}
-	if a, okA := parseBuildVersion(installed); okA {
+	if a, ok := parseBuildVersion(installed); ok {
 		b, okB := parseBuildVersion(latest)
 		if !okB {
 			return 0, false
@@ -132,8 +129,7 @@ func compareEngineSemver(a, b parsedSemver) (int, bool) {
 }
 
 func comparePrerelease(a, b string) (int, bool) {
-	partsA := strings.Split(strings.ToLower(a), ".")
-	partsB := strings.Split(strings.ToLower(b), ".")
+	partsA, partsB := strings.Split(strings.ToLower(a), "."), strings.Split(strings.ToLower(b), ".")
 	for i := range min(len(partsA), len(partsB)) {
 		if partsA[i] == partsB[i] {
 			continue
@@ -155,17 +151,17 @@ func normalizeCatalogFamilyID(candidates ...string) string {
 			continue
 		}
 		switch {
-		case lower == "llama-cpp" || lower == "llama.cpp" || lower == "llama_cpp" || strings.Contains(lower, "llama-server") || strings.Contains(lower, "llama"):
+		case lower == "llama-cpp" || lower == "llama.cpp" || lower == "llama_cpp" || strings.Contains(lower, "llama"):
 			return "llama-cpp"
-		case lower == "polystrata" || strings.Contains(lower, "polystrata"):
+		case strings.Contains(lower, "polystrata"):
 			return "polystrata"
-		case lower == "strata" || strings.Contains(lower, "strata"):
+		case strings.Contains(lower, "strata"):
 			return "strata"
-		case lower == "mlx-lm" || lower == "mlx_lm" || strings.Contains(lower, "mlx"):
+		case strings.Contains(lower, "mlx"):
 			return "mlx-lm"
-		case lower == "vllm" || strings.Contains(lower, "vllm"):
+		case strings.Contains(lower, "vllm"):
 			return "vllm"
-		case lower == "lmstudio" || lower == "lm studio" || lower == "lm-studio" || strings.Contains(lower, "lmstudio"):
+		case lower == "lm studio" || lower == "lm-studio" || strings.Contains(lower, "lmstudio"):
 			return "lmstudio"
 		}
 	}
@@ -191,4 +187,249 @@ func catalogReleasesForUpdate(family EngineFamilyCatalog, dist, platform string)
 		return matched
 	}
 	return releases
+}
+
+func defaultPyMinor(raw string) (string, int) {
+	s := cmp.Or(strings.TrimSpace(raw), "12")
+	n, err := strconv.Atoi(s)
+	if err != nil || n <= 0 {
+		n = 12
+	}
+	return s, n
+}
+
+func vllmCacheKey(platform, pyMinor string) string {
+	if platform == "darwin/arm64" {
+		s, _ := defaultPyMinor(pyMinor)
+		return "vllm:darwin/arm64:cp3" + s
+	}
+	return "vllm:pypi"
+}
+
+func parsePythonMinor(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if !strings.HasPrefix(trimmed, "3.") {
+		return ""
+	}
+	rest := strings.TrimPrefix(trimmed, "3.")
+	if idx := strings.IndexByte(rest, '.'); idx > 0 {
+		rest = rest[:idx]
+	}
+	if rest == "" {
+		return ""
+	}
+	for _, r := range rest {
+		if r < '0' || r > '9' {
+			return ""
+		}
+	}
+	return rest
+}
+
+func abi3WheelCompatible(lowerName string, targetMinor int) bool {
+	idx := strings.Index(lowerName, "-abi3-")
+	if idx < 0 {
+		return false
+	}
+	prefix := lowerName[:idx]
+	cpIdx := strings.LastIndex(prefix, "cp3")
+	if cpIdx < 0 {
+		return false
+	}
+	n, err := strconv.Atoi(prefix[cpIdx+3:])
+	return err == nil && n > 0 && n <= targetMinor
+}
+
+func wheelsMatchPythonMinor(urls []string, pyMinor string) bool {
+	if len(urls) == 0 {
+		return false
+	}
+	minorStr, targetMinor := defaultPyMinor(pyMinor)
+	cpDash, cpDot := "cp3"+minorStr+"-", "cp3"+minorStr+"."
+	for _, u := range urls {
+		lower := strings.ToLower(strings.TrimSpace(u))
+		if !strings.Contains(lower, cpDash) && !strings.Contains(lower, cpDot) && !abi3WheelCompatible(lower, targetMinor) {
+			return false
+		}
+	}
+	return true
+}
+
+func remoteLlamaDistribution(entry registryEntry, version string) string {
+	for _, s := range []string{version, entry.engine.Version, entry.engine.Distribution, entry.path} {
+		if strings.Contains(strings.ToLower(s), "prism") {
+			return "PrismML"
+		}
+	}
+	return "ggml-org"
+}
+
+func engineUpdateGroupKey(name string, info EngineUpdateInfo) string {
+	k := cmp.Or(info.Family, info.Engine)
+	if info.Distribution != "" {
+		k += ":" + info.Distribution
+	}
+	if info.Variant != "" {
+		k += ":" + info.Variant
+	}
+	if info.Action == EngineUpdateActionVenv {
+		k += ":venv:" + name
+	}
+	return k
+}
+
+func engineUpdateAtLatest(info EngineUpdateInfo) bool {
+	if strings.TrimSpace(info.InstalledVersion) == "" || strings.TrimSpace(info.LatestVersion) == "" {
+		return false
+	}
+	c, ok := compareEngineVersions(info.InstalledVersion, info.LatestVersion)
+	return ok && c >= 0
+}
+
+func countUpdatableEngineTargets(updates map[string]EngineUpdateInfo) int {
+	if len(updates) == 0 {
+		return 0
+	}
+	type groupState struct{ hasUpdate, hasCurrent bool }
+	groups := map[string]groupState{}
+	for name, info := range updates {
+		key := engineUpdateGroupKey(name, info)
+		st := groups[key]
+		if info.HasUpdate {
+			st.hasUpdate = true
+		} else if engineUpdateAtLatest(info) {
+			st.hasCurrent = true
+		}
+		groups[key] = st
+	}
+	count := 0
+	for _, st := range groups {
+		if st.hasUpdate && !st.hasCurrent {
+			count++
+		}
+	}
+	return count
+}
+
+func markSideBySideLatestInstalled(updates map[string]EngineUpdateInfo) {
+	covered := map[string]bool{}
+	for name, info := range updates {
+		if !info.HasUpdate && engineUpdateAtLatest(info) {
+			covered[engineUpdateGroupKey(name, info)] = true
+		}
+	}
+	for name, info := range updates {
+		if info.HasUpdate && info.Action != EngineUpdateActionVenv && covered[engineUpdateGroupKey(name, info)] {
+			info.LatestInstalled, info.Action = true, EngineUpdateActionNone
+			updates[name] = info
+		}
+	}
+}
+
+func mergeRemoteEngineRelease(prev remoteEngineRelease, hasPrev bool, next remoteEngineRelease) remoteEngineRelease {
+	if !hasPrev || !strings.EqualFold(strings.TrimSpace(prev.Version), strings.TrimSpace(next.Version)) || len(prev.Assets) == 0 {
+		return next
+	}
+	seen := make(map[string]struct{}, len(next.Assets))
+	merged := make([]remoteReleaseAsset, 0, len(next.Assets)+len(prev.Assets))
+	add := func(list []remoteReleaseAsset, dedup bool) {
+		for _, a := range list {
+			if a.URL != "" {
+				if dedup {
+					if _, ok := seen[a.URL]; ok {
+						continue
+					}
+				}
+				seen[a.URL] = struct{}{}
+			}
+			merged = append(merged, a)
+		}
+	}
+	add(next.Assets, false)
+	add(prev.Assets, true)
+	next.Assets = merged
+	return next
+}
+
+func catalogManagedWheelURLs(family EngineFamilyCatalog, releaseID, platform string) []string {
+	for _, rel := range family.Releases {
+		if releaseID != "" && rel.ID != releaseID {
+			continue
+		}
+		for _, b := range rel.Builds {
+			if b.CanManagedVenvInstallOn(platform) && b.ManagedSpec != nil && len(b.ManagedSpec.WheelURLs) > 0 {
+				return append([]string(nil), b.ManagedSpec.WheelURLs...)
+			}
+		}
+	}
+	return nil
+}
+
+func (s *Service) detectInstalledVenvPythonMinor(familyID string) string {
+	for _, entry := range s.registry().engines {
+		if normalizeCatalogFamilyID(entry.engine.Family, entry.family, entry.engine.Name, entry.path) != familyID {
+			continue
+		}
+		if venvRoot := venvRootFromEntry(entry); venvRoot != "" {
+			for _, siteDir := range venvSitePackagesDirs(venvRoot) {
+				if m := pythonSiteVersionPattern.FindStringSubmatch(filepath.ToSlash(siteDir)); len(m) >= 2 && m[1] != "" {
+					return m[1]
+				}
+			}
+		}
+	}
+	return "12"
+}
+
+func matchMacOSVLLMWheel(assets []remoteReleaseAsset, wantMetal bool, pyMinor string) (remoteReleaseAsset, bool) {
+	minorStr, targetMinor := defaultPyMinor(pyMinor)
+	prefix := "vllm-"
+	if wantMetal {
+		prefix = "vllm_metal-"
+	}
+	cpTag := "cp3" + minorStr + "-"
+	var exactCP, abi3 []remoteReleaseAsset
+	for _, a := range assets {
+		lower := strings.ToLower(strings.TrimSpace(a.Name))
+		if !strings.HasPrefix(lower, prefix) || !strings.Contains(lower, "macosx_") || !strings.HasSuffix(lower, "_arm64.whl") {
+			continue
+		}
+		if strings.Contains(lower, cpTag) {
+			exactCP = append(exactCP, a)
+		} else if abi3WheelCompatible(lower, targetMinor) {
+			abi3 = append(abi3, a)
+		}
+	}
+	if len(exactCP) > 0 {
+		return exactCP[0], true
+	}
+	if len(abi3) > 0 {
+		return abi3[0], true
+	}
+	return remoteReleaseAsset{}, false
+}
+
+func (m *engineUpdateManager) fetchDarwinVLLMRelease(ctx context.Context, client *http.Client, key, pyMinor string) (remoteEngineRelease, error) {
+	minorStr, _ := defaultPyMinor(pyMinor)
+	vllmRel, err := m.fetchGitHubRelease(ctx, client, key, "vllm", "GitHub", "vllm-project/vllm", false, "darwin/arm64", minorStr)
+	if err != nil {
+		return remoteEngineRelease{}, err
+	}
+	metalRel, err := m.fetchGitHubRelease(ctx, client, key+":metal", "vllm", "GitHub", "vllm-project/vllm-metal", false, "darwin/arm64", minorStr)
+	if err != nil {
+		return remoteEngineRelease{}, err
+	}
+	vVer := strings.TrimPrefix(strings.TrimSpace(vllmRel.Version), "v")
+	mVer := strings.TrimPrefix(strings.TrimSpace(metalRel.Version), "v")
+	if vVer == "" || !strings.EqualFold(vVer, mVer) {
+		return remoteEngineRelease{}, fmt.Errorf("vllm (%s) and vllm-metal (%s) tag mismatch", vllmRel.Version, metalRel.Version)
+	}
+	coreWheel, okCore := matchMacOSVLLMWheel(vllmRel.Assets, false, minorStr)
+	metalWheel, okMetal := matchMacOSVLLMWheel(metalRel.Assets, true, minorStr)
+	if !okCore || !okMetal {
+		return remoteEngineRelease{}, fmt.Errorf("missing macOS arm64 wheels for vllm %s (cp3%s)", vllmRel.Version, minorStr)
+	}
+	vllmRel.Distribution = "GitHub"
+	vllmRel.WheelURLs = []string{coreWheel.URL, metalWheel.URL}
+	return vllmRel, nil
 }

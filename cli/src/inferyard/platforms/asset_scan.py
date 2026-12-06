@@ -13,9 +13,7 @@ from pathlib import Path
 from inferyard.platforms.engine_scan_meta import ENGINE_BINARY_NAMES, ENGINE_SCAN_DEPTH, scan_engine_root
 from inferyard.platforms.gguf_metadata import read_metadata
 from inferyard.platforms.model_assets import (
-    has_directory_chat_template,
-    model_asset_from_info,
-    read_directory_config_summary,
+    has_directory_chat_template, model_asset_from_info, read_directory_config_summary,
     safe_resolve_text as _safe_resolve_text,
 )
 from inferyard.platforms.ninfer_metadata import inspect_ninfer_file, ninfer_asset_from_info

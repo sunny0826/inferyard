@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"inferyard/studio/internal/l10n"
 	"net/url"
 	"path"
@@ -16,33 +17,15 @@ const (
 )
 
 var strataPinnedTerminals = map[string]EngineArtifact{
-	"darwin/arm64": {
-		Role: "engine", Version: StrataCatalogVersion,
-		Filename: "strata-control-0.1.74-macos-arm64.tar.gz", Bytes: 43619808,
-		SHA256: "2af3bf02d75b07cbc6f9ec0cea8fac41ffafb486ee0f50b91d7567affb8b1bc9",
-	},
-	"linux/amd64": {
-		Role: "engine", Version: StrataCatalogVersion,
-		Filename: "strata-control-0.1.74.1-linux-x86_64.tar.gz", Bytes: 96458643,
-		SHA256: "62de4006570bc270df2aae22432e78506812d99f9cfd2062d8d7d6798b12f7bd",
-	},
-	"windows/amd64": {
-		Role: "engine", Version: StrataCatalogVersion,
-		Filename: "strata-control-0.1.74.1-windows-x86_64.zip", Bytes: 63424306,
-		SHA256: "ffc4848e65bacccc64487c9a1e0db330e5406edf2dfc8371828b916585f8cc68",
-	},
+	"darwin/arm64":  {Role: "engine", Version: StrataCatalogVersion, Filename: "strata-control-0.1.74-macos-arm64.tar.gz", Bytes: 43619808, SHA256: "2af3bf02d75b07cbc6f9ec0cea8fac41ffafb486ee0f50b91d7567affb8b1bc9"},
+	"linux/amd64":   {Role: "engine", Version: StrataCatalogVersion, Filename: "strata-control-0.1.74.1-linux-x86_64.tar.gz", Bytes: 96458643, SHA256: "62de4006570bc270df2aae22432e78506812d99f9cfd2062d8d7d6798b12f7bd"},
+	"windows/amd64": {Role: "engine", Version: StrataCatalogVersion, Filename: "strata-control-0.1.74.1-windows-x86_64.zip", Bytes: 63424306, SHA256: "ffc4848e65bacccc64487c9a1e0db330e5406edf2dfc8371828b916585f8cc68"},
 }
 
 func DefaultEngineCatalog() *EngineCatalogRegistry {
 	return NewEngineCatalogRegistry(
-		polystrataProvider(),
-		strataProvider(),
-		upstreamLlamaCppProvider(),
-		prismLlamaCppProvider(),
-		mlxLMProvider(),
-		vllmProvider(),
-		ninferProvider(),
-		lmStudioProvider(),
+		polystrataProvider(), strataProvider(), upstreamLlamaCppProvider(), prismLlamaCppProvider(),
+		mlxLMProvider(), vllmProvider(), ninferProvider(), lmStudioProvider(),
 	)
 }
 
@@ -59,20 +42,16 @@ func urlFilename(rawURL string) string {
 	if err != nil || u.Path == "" {
 		return ""
 	}
-	base := path.Base(u.Path)
-	if base == "." || base == "/" {
-		return ""
+	if base := path.Base(u.Path); base != "." && base != "/" {
+		return base
 	}
-	return base
+	return ""
 }
 
 func artifactFromCatalog(id, role, label, version string) EngineArtifact {
 	entry := catalogEntryOrPanic(id)
-	if version == "" {
-		version = entry.Revision
-	}
 	return EngineArtifact{
-		Role: role, Label: label, Version: version,
+		Role: role, Label: label, Version: cmp.Or(version, entry.Revision),
 		Filename: urlFilename(entry.URL), URL: entry.URL, Bytes: entry.Bytes, SHA256: entry.SHA256,
 	}
 }
@@ -86,10 +65,9 @@ func trOpt(key string) string {
 
 func catalogBuild(id, platform, variant string, mode EngineAcquireMode, label, version, noteKey string, extra ...EngineArtifact) EnginePlatformBuild {
 	entry := catalogEntryOrPanic(id)
-	arts := append([]EngineArtifact{artifactFromCatalog(id, "engine", label, version)}, extra...)
 	return EnginePlatformBuild{
-		ID: id, Platform: platform, Variant: variant, AcquireMode: mode,
-		Profile: entry.Profile, Artifacts: arts, Note: trOpt(noteKey),
+		ID: id, Platform: platform, Variant: variant, AcquireMode: mode, Profile: entry.Profile,
+		Artifacts: append([]EngineArtifact{artifactFromCatalog(id, "engine", label, version)}, extra...), Note: trOpt(noteKey),
 	}
 }
 
@@ -97,8 +75,7 @@ func releasePageBuild(id, platform, variant, version, releaseURL, installCmd, no
 	return EnginePlatformBuild{
 		ID: id, Platform: platform, Variant: variant, AcquireMode: EngineAcquireExternalPage,
 		Artifacts:      []EngineArtifact{{Role: "release_page", Label: l10n.TRf("core.engine_catalog.artifact.release_page", "version", version), Version: version, URL: releaseURL}},
-		InstallCommand: installCmd,
-		Note:           trOpt(noteKey),
+		InstallCommand: installCmd, Note: trOpt(noteKey),
 	}
 }
 
@@ -206,10 +183,7 @@ func polystrataProvider() EngineCatalogProvider {
 		if spec, ok := defaultPolystrataPrebuilt(platform); ok {
 			cmd += " --prebuilt-source " + spec.URL
 		}
-		return EnginePlatformBuild{
-			ID: id, Platform: platform, Variant: variant, AcquireMode: EngineAcquireManagedSetup,
-			Artifacts: arts, InstallCommand: cmd, Note: l10n.TR(noteKey),
-		}
+		return EnginePlatformBuild{ID: id, Platform: platform, Variant: variant, AcquireMode: EngineAcquireManagedSetup, Artifacts: arts, InstallCommand: cmd, Note: l10n.TR(noteKey)}
 	}
 	return StaticEngineProvider{Family: EngineFamilyCatalog{
 		ID: "polystrata", Name: "PolyStrata", Description: l10n.TR("core.engine_catalog.description.polystrata"),
@@ -231,8 +205,7 @@ func polystrataProvider() EngineCatalogProvider {
 func strataTerminalBuild(platform, variantKey, noteKey string) EnginePlatformBuild {
 	var artifacts []EngineArtifact
 	if artifact, ok := strataPinnedTerminals[platform]; ok {
-		artifact.Label = l10n.TR("core.engine_catalog.artifact.strata_terminal")
-		artifact.URL = strataCatalogDownload + artifact.Filename
+		artifact.Label, artifact.URL = l10n.TR("core.engine_catalog.artifact.strata_terminal"), strataCatalogDownload+artifact.Filename
 		artifacts = []EngineArtifact{
 			artifact,
 			{Role: "update_feed", Label: l10n.TR("core.engine_catalog.artifact.strata_feed"), Version: StrataCatalogVersion, Filename: "strata-feed.json", URL: strataCatalogDownload + "strata-feed.json"},
@@ -271,10 +244,7 @@ func mlxLMProvider() EngineCatalogProvider {
 			Channel: ReleaseStable, Recommended: true, ReleaseURL: "https://pypi.org/project/mlx-lm/0.32.2/",
 			Builds: []EnginePlatformBuild{{
 				ID: "engine-mlx-lm-macos-arm64", Platform: "darwin/arm64", Variant: "Python venv", AcquireMode: EngineAcquireManagedVenv,
-				Artifacts: []EngineArtifact{
-					artifactFromCatalog("engine-mlx-lm", "engine", "mlx-lm", "0.32.2"),
-					artifactFromCatalog("runtime-mlx", "runtime", "mlx", "0.32.4"),
-				},
+				Artifacts:      []EngineArtifact{artifactFromCatalog("engine-mlx-lm", "engine", "mlx-lm", "0.32.2"), artifactFromCatalog("runtime-mlx", "runtime", "mlx", "0.32.4")},
 				ManagedSpec:    &EngineManagedVenvSpec{Python: "3.12", WheelURLs: []string{catalogEntryOrPanic("engine-mlx-lm").URL, catalogEntryOrPanic("runtime-mlx").URL}},
 				InstallCommand: "uv venv ~/.venvs/mlx-lm --python 3.12 && uv pip install --python ~/.venvs/mlx-lm/bin/python mlx-lm==0.32.2 mlx==0.32.4",
 				Note:           l10n.TR("core.engine_catalog.note.python_venv_register"),
@@ -297,22 +267,13 @@ func vllmProvider() EngineCatalogProvider {
 			Builds: []EnginePlatformBuild{
 				{
 					ID: "engine-vllm-macos-arm64", Platform: "darwin/arm64", Variant: "CPU + vllm-metal", AcquireMode: EngineAcquireManagedVenv,
-					Artifacts: []EngineArtifact{
-						artifactFromCatalog("engine-vllm", "engine", "vLLM (CPU)", "v0.31.0"),
-						artifactFromCatalog("engine-vllm-metal", "plugin", "vllm-metal", "0.31.0"),
-					},
+					Artifacts:      []EngineArtifact{artifactFromCatalog("engine-vllm", "engine", "vLLM (CPU)", "v0.31.0"), artifactFromCatalog("engine-vllm-metal", "plugin", "vllm-metal", "0.31.0")},
 					ManagedSpec:    &EngineManagedVenvSpec{Python: "3.12", WheelURLs: []string{catalogEntryOrPanic("engine-vllm").URL, catalogEntryOrPanic("engine-vllm-metal").URL}},
 					InstallCommand: "uv venv ~/.venvs/vllm --python 3.12 && uv pip install --python ~/.venvs/vllm/bin/python vllm-0.31.0+cpu-cp312-cp312-macosx_11_0_arm64.whl vllm_metal-0.31.0-cp312-cp312-macosx_15_0_arm64.whl",
 					Note:           l10n.TR("core.engine_catalog.note.python_venv_register"),
 				},
-				{
-					ID: "engine-vllm-linux-x64", Platform: "linux/amd64", Variant: "CUDA", AcquireMode: EngineAcquireManagedVenv,
-					Artifacts: relArt, ManagedSpec: &EngineManagedVenvSpec{Python: "3.12", Packages: []string{"vllm==0.31.0"}}, InstallCommand: linuxCmd,
-				},
-				{
-					ID: "engine-vllm-linux-arm64", Platform: "linux/arm64", Variant: "CUDA / CPU", AcquireMode: EngineAcquireExternalPage,
-					Artifacts: relArt, InstallCommand: linuxCmd,
-				},
+				{ID: "engine-vllm-linux-x64", Platform: "linux/amd64", Variant: "CUDA", AcquireMode: EngineAcquireManagedVenv, Artifacts: relArt, ManagedSpec: &EngineManagedVenvSpec{Python: "3.12", Packages: []string{"vllm==0.31.0"}}, InstallCommand: linuxCmd},
+				{ID: "engine-vllm-linux-arm64", Platform: "linux/arm64", Variant: "CUDA / CPU", AcquireMode: EngineAcquireExternalPage, Artifacts: relArt, InstallCommand: linuxCmd},
 			},
 		}},
 	}}
@@ -320,13 +281,10 @@ func vllmProvider() EngineCatalogProvider {
 
 func ninferProvider() EngineCatalogProvider {
 	builds := make([]EnginePlatformBuild, 0, 4)
-	for _, g := range []struct{ series, sm string }{
-		{"40", "sm_89"}, {"50", "sm_120"}, {"30", "sm_86"}, {"20", "sm_75"},
-	} {
+	for _, g := range []struct{ series, sm string }{{"40", "sm_89"}, {"50", "sm_120"}, {"30", "sm_86"}, {"20", "sm_75"}} {
 		builds = append(builds, catalogBuild(
-			"engine-ninfer-win-cuda-rtx"+g.series+"-x64", "windows/amd64",
-			"CUDA 13.2 · RTX "+g.series+" ("+g.sm+")", EngineAcquireDirect,
-			"ninfer-kvmem-server (RTX "+g.series+")", "0.19.ninfer1", "core.engine_catalog.note.ninfer_win_cuda",
+			"engine-ninfer-win-cuda-rtx"+g.series+"-x64", "windows/amd64", "CUDA 13.2 · RTX "+g.series+" ("+g.sm+")",
+			EngineAcquireDirect, "ninfer-kvmem-server (RTX "+g.series+")", "0.19.ninfer1", "core.engine_catalog.note.ninfer_win_cuda",
 		))
 	}
 	return StaticEngineProvider{Family: EngineFamilyCatalog{
@@ -335,19 +293,16 @@ func ninferProvider() EngineCatalogProvider {
 		ReleasesURL: "https://github.com/kvmem/kvmem/releases", SupportsWizard: true,
 		Releases: []EngineRelease{{
 			ID: "ninfer-0.19.ninfer1", Version: "0.19.ninfer1", Revision: "v0.19.1", Distribution: "KVMem",
-			Channel: ReleaseStable, Recommended: true, ReleaseURL: "https://github.com/kvmem/kvmem/releases/tag/v0.19.1",
-			Builds: builds,
+			Channel: ReleaseStable, Recommended: true, ReleaseURL: "https://github.com/kvmem/kvmem/releases/tag/v0.19.1", Builds: builds,
 		}},
 	}}
 }
 
 func lmStudioProvider() EngineCatalogProvider {
-	entry := catalogEntryOrPanic("engine-lmstudio")
-	latest := l10n.TR("core.engine_catalog.channel.latest")
+	entry, latest := catalogEntryOrPanic("engine-lmstudio"), l10n.TR("core.engine_catalog.channel.latest")
 	return StaticEngineProvider{Family: EngineFamilyCatalog{
 		ID: "lmstudio", Name: "LM Studio", Description: l10n.TR("core.engine_catalog.description.lmstudio"),
-		ModelFormat: "gguf", HomepageURL: "https://lmstudio.ai", ReleasesURL: entry.URL,
-		SupportsWizard: true, ExternalApp: true,
+		ModelFormat: "gguf", HomepageURL: "https://lmstudio.ai", ReleasesURL: entry.URL, SupportsWizard: true, ExternalApp: true,
 		Releases: []EngineRelease{{
 			ID: "lmstudio-official", Version: latest, Revision: "official", Distribution: "LM Studio",
 			Channel: ReleaseStable, Recommended: true, ReleaseURL: entry.URL,

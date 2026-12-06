@@ -14,20 +14,17 @@ import threading
 import time
 from typing import Literal
 
+from inferyard._io import taskkill_tree
 from inferyard.platforms.local_engines.detect_polystrata import resolve_polystrata_setup_script
-from inferyard.provisioning.acquire_errors import classify_os_error, failure_details
 from inferyard.provisioning.http_client import proxy_env_dict
 from inferyard.provisioning.polystrata_archive import CONFIG_DIR_NAME, SETUP_LOG_NAME
 from inferyard.provisioning.polystrata_preflight import sanitize_log_line
 from inferyard.provisioning.polystrata_progress import parse_setup_jsonl_line, parse_setup_line
-from inferyard.provisioning.preparation_io import PreparationError, linked
+from inferyard.provisioning.preparation_io import PreparationError, classify_os_error, failure_details, linked
 from inferyard.provisioning.transfer_progress import ProgressEmitter
 
 __all__ = [
-    "build_setup_command",
-    "parse_setup_line",
-    "run_jsonl_setup",
-    "run_setup_process",
+    "build_setup_command", "parse_setup_line", "run_jsonl_setup", "run_setup_process",
     "terminate_process_group",
 ]
 
@@ -37,25 +34,19 @@ _TRUNCATED_NOTICE_BYTES = len(_TRUNCATED_NOTICE.encode("utf-8"))
 _MODELSCOPE_NO_PROXY_HOSTS = ("modelscope.cn", ".modelscope.cn")
 
 
-def _merge_no_proxy(
-    existing_upper: str | None, existing_lower: str | None, additions: tuple[str, ...]
-) -> str:
+def _merge_no_proxy(existing_upper: str | None, existing_lower: str | None, additions: tuple[str, ...]) -> str:
     active = existing_lower if existing_lower is not None else existing_upper
     if active is not None and active.strip() == "*":
         return "*"
-    merged: list[str] = []
-    seen: set[str] = set()
-    for is_upper, raw in ((True, existing_upper), (False, existing_lower)):
-        for part in (raw or "").split(","):
-            token = part.strip()
-            if token and not (is_upper and existing_lower is not None and token == "*"):
-                if (key := token.casefold()) not in seen:
-                    seen.add(key)
-                    merged.append(token)
-    for host in additions:
-        if (key := host.casefold()) not in seen:
+    merged, seen = [], set()
+    tokens = [
+        tok for is_up, raw in ((True, existing_upper), (False, existing_lower))
+        for part in (raw or "").split(",") if (tok := part.strip()) and not (is_up and existing_lower is not None and tok == "*")
+    ]
+    for item in (*tokens, *additions):
+        if (key := item.casefold()) not in seen:
             seen.add(key)
-            merged.append(host)
+            merged.append(item)
     return ",".join(merged)
 
 
@@ -89,13 +80,7 @@ def _ignore_oserror(fn: Callable[[], object]) -> None:
 def terminate_process_group(proc: subprocess.Popen, pgid: int | None = None) -> None:
     if os.name == "nt":
         if proc.poll() is None:
-            try:
-                subprocess.run(
-                    ["taskkill", "/T", "/F", "/PID", str(proc.pid)],
-                    stdin=subprocess.DEVNULL, capture_output=True, timeout=5, check=False,
-                )
-            except (OSError, subprocess.SubprocessError):
-                pass
+            taskkill_tree(proc.pid)
             _ignore_oserror(proc.kill)
     else:
         group_id = pgid
@@ -157,10 +142,8 @@ def _prepare_setup_env(
         raise PreparationError("output_exists")
     config_dir.mkdir(parents=True, exist_ok=True)
     env = {
-        **os.environ,
-        "PYTHONUNBUFFERED": "1",
-        "PYTHONUTF8": "1",
-        ("APPDATA" if os.name == "nt" else "XDG_CONFIG_HOME"): str(config_dir),
+        **os.environ, "PYTHONUNBUFFERED": "1", "PYTHONUTF8": "1",
+        "APPDATA" if os.name == "nt" else "XDG_CONFIG_HOME": str(config_dir),
     }
     if model_source:
         env["STRATA_SOURCE"] = model_source
@@ -215,9 +198,8 @@ def _split_buffer(buf: str) -> tuple[list[str], str]:
 def _run_setup(
     root: Path, venv_python: Path, data_dir: Path, log_path: Path, *,
     mode: Literal["text", "jsonl"], system: str, family: str | None, model: str | None,
-    context: int | None, backend: str | None, model_source: str | None,
-    gguf_path: Path | None, proxy_origin: str | None, timeout_seconds: float,
-    emitter: ProgressEmitter,
+    context: int | None, backend: str | None, model_source: str | None, gguf_path: Path | None,
+    proxy_origin: str | None, timeout_seconds: float, emitter: ProgressEmitter,
 ) -> str | None:
     cmd = build_setup_command(
         root, venv_python, data_dir, system=system, family=family, model=model,
@@ -377,32 +359,12 @@ def _run_setup(
     return reported_run_config
 
 
-def run_setup_process(
-    out: Path, venv_python: Path, data_dir: Path, *,
-    system: str, family: str | None, model: str | None, context: int | None,
-    backend: str | None, model_source: str | None, gguf_path: Path | None,
-    proxy_origin: str | None, timeout_seconds: float, emitter: ProgressEmitter,
-) -> Path:
+def run_setup_process(out: Path, venv_python: Path, data_dir: Path, **kw) -> Path:
     log_path = out / SETUP_LOG_NAME
-    _run_setup(
-        out, venv_python, data_dir, log_path, mode="text", system=system, family=family,
-        model=model, context=context, backend=backend, model_source=model_source,
-        gguf_path=gguf_path, proxy_origin=proxy_origin, timeout_seconds=timeout_seconds,
-        emitter=emitter,
-    )
+    _run_setup(out, venv_python, data_dir, log_path, mode="text", **kw)
     return log_path
 
 
-def run_jsonl_setup(
-    inst_root: Path, venv_py: Path, data_path: Path, log_path: Path, *,
-    system: str, family: str, model: str, context: int | None, backend: str | None,
-    model_source: str | None, gguf_path: Path | None, proxy_origin: str | None,
-    timeout_seconds: float, emitter: ProgressEmitter,
-) -> str | None:
+def run_jsonl_setup(inst_root: Path, venv_py: Path, data_path: Path, log_path: Path, **kw) -> str | None:
     """Execute PolyStrata setup.py (JSONL on Linux/Windows, human on macOS) and return run_config."""
-    return _run_setup(
-        inst_root, venv_py, data_path, log_path, mode="jsonl", system=system, family=family,
-        model=model, context=context, backend=backend, model_source=model_source,
-        gguf_path=gguf_path, proxy_origin=proxy_origin, timeout_seconds=timeout_seconds,
-        emitter=emitter,
-    )
+    return _run_setup(inst_root, venv_py, data_path, log_path, mode="jsonl", **kw)

@@ -6,15 +6,8 @@ import codecs
 from typing import Any
 
 from inferyard.contracts.lab_observation_json import (
-    MAX_GENERATION_WIRE_BYTES,
-    MAX_SSE_FRAME_BYTES,
-    LabProtocolError,
-    decode_utf8,
-    parse_json,
-    require_id32,
-    require_int,
-    require_object,
-    require_str_enum,
+    MAX_GENERATION_WIRE_BYTES, MAX_SSE_FRAME_BYTES, LabProtocolError, decode_utf8, parse_json,
+    require_id32, require_int, require_object, require_str_enum,
 )
 
 __all__ = ["GenerationDecoder", "LabProtocolError"]

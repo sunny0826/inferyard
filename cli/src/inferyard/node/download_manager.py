@@ -16,6 +16,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote, urlsplit
 from uuid import uuid4
 
+from inferyard._io import taskkill_tree
 from inferyard.contracts import node_protocol as protocol
 from inferyard.node._common import now_iso as _timestamp
 from inferyard.node.engine_ops import cleanup_replaced_engine, plan_engine_download
@@ -105,11 +106,7 @@ async def _stop_worker(process: asyncio.subprocess.Process) -> None:
     if process.returncode is not None:
         return
     if os.name == "nt":
-        with suppress(OSError, subprocess.SubprocessError):
-            await asyncio.to_thread(
-                subprocess.run, ["taskkill", "/T", "/F", "/PID", str(process.pid)],
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5, check=False,
-            )
+        await asyncio.to_thread(taskkill_tree, process.pid)
         with suppress(ProcessLookupError):
             process.kill()
     else:

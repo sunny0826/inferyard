@@ -24,10 +24,7 @@ func (s *viewState) nodesDialogs(c *ui.Context) {
 }
 
 func pairingSessionActive(session *remote.PairingSession) bool {
-	if session == nil {
-		return false
-	}
-	return session.ExpiresAt.IsZero() || time.Now().Before(session.ExpiresAt)
+	return session != nil && (session.ExpiresAt.IsZero() || time.Now().Before(session.ExpiresAt))
 }
 
 var pairingNetworkKeys = map[string]string{
@@ -66,11 +63,8 @@ func resolvedCLICommand(session *remote.PairingSession, candidateIdx int) string
 	if cmd := strings.TrimSpace(session.CLICommand); cmd != "" {
 		return cmd
 	}
-	if session.FormattedCode != "" {
-		return "inferyard join " + session.FormattedCode
-	}
-	if session.Code != "" {
-		return "inferyard join " + session.Code
+	if code := pick(session.FormattedCode != "", session.FormattedCode, session.Code); code != "" {
+		return "inferyard join " + code
 	}
 	return ""
 }
@@ -80,16 +74,10 @@ func resolvedInstallCommand(session *remote.PairingSession, pairOS int, candidat
 		return ""
 	}
 	if len(session.Candidates) > 0 {
-		idx := max(0, min(candidateIdx, len(session.Candidates)-1))
-		if pairOS == 1 {
-			return session.Candidates[idx].WindowsCommand
-		}
-		return session.Candidates[idx].UnixCommand
+		cand := session.Candidates[max(0, min(candidateIdx, len(session.Candidates)-1))]
+		return pick(pairOS == 1, cand.WindowsCommand, cand.UnixCommand)
 	}
-	if pairOS == 1 {
-		return session.WindowsCommand
-	}
-	return session.UnixCommand
+	return pick(pairOS == 1, session.WindowsCommand, session.UnixCommand)
 }
 
 func formatPairingCountdown(expiresAt time.Time) string {
@@ -104,19 +92,19 @@ func (s *viewState) addNodeDialog(c *ui.Context) {
 	t := tokens(c)
 	studioDialog(c.Key("add-node-dialog"), &s.nodes.addOpen, components.DialogOptions{Label: tr(c, "nodes.dialog.title")}, func(panel ui.Element) {
 		panel.Width(c.Theme().Space(146)).MaxWidthPercent(92).Children(func() {
-			ui.Column(c).FillWidth().MinHeight(260).Gap(t.Density.CardGap).Transition(sizeHeightTransition(c)).Children(func() {
-				ui.Row(c).FillWidth().MinHeight(badgeRowMinHeight(c)).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+			vStack(c, t.Density.CardGap, func() {
+				hRow(c, t.Density.Row, func() {
 					heading(c, tr(c, "nodes.dialog.title"), 2).Grow(1).MinWidth(0).SingleLine()
 					if len(s.nodes.pairingRequests) == 0 && pairingSessionActive(s.nodes.pairing) && s.nodes.pairing.FormattedCode != "" {
-						inlineBadge(c, s.nodes.pairing.FormattedCode, stateActive, badgeOptions{Size: sizeSM})
+						smBadge(c, s.nodes.pairing.FormattedCode, stateActive, badgeSoft)
 					}
-				})
+				}).MinHeight(badgeRowMinHeight(c))
 				if len(s.nodes.pairingRequests) > 0 {
 					s.pairingConfirmationCard(c, s.nodes.pairingRequests[0])
 					return
 				}
 				s.pairingNodeForm(c)
-			})
+			}).MinHeight(260).Transition(sizeHeightTransition(c))
 		})
 	})
 }
@@ -131,20 +119,16 @@ func (s *viewState) pairingNodeForm(c *ui.Context) {
 		{Value: 1, Label: tr(c, "nodes.pairing.mode_install")},
 	})
 
-	command := ""
-	instrText := tr(c, "nodes.pairing.cli_instructions")
-	if s.nodes.pairMode != 0 {
-		instrText = tr(c, "nodes.pairing.install_instructions")
-	}
-	ui.Row(c).FillWidth().MinHeight(t.Control.MD).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+	instrText := tr(c, pick(s.nodes.pairMode == 0, "nodes.pairing.cli_instructions", "nodes.pairing.install_instructions"))
+	hWrap(c, t.Density.Row, func() {
 		prettyText(c, instrText).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Grow(1).MinWidth(180)
 		if s.nodes.pairMode == 0 && cliCommandNeedsHubPicker(session) {
 			s.pairingNetworkPicker(c, session.Candidates)
 		}
-	})
+	}).MinHeight(t.Control.MD)
 	collapseReveal(c, "pairing-os-controls", s.nodes.pairMode != 0, 0, func() {
-		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-			ui.Text(c, tr(c, "nodes.pairing.os_label")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).SingleLine().Role(ui.RoleNone)
+		hWrap(c, t.Density.Row, func() {
+			secondaryCaption(c, tr(c, "nodes.pairing.os_label")).SingleLine().Role(ui.RoleNone)
 			segmentedControl(c, tr(c, "nodes.pairing.os_label"), &s.nodes.pairOS, []components.NativeSelectOption[int]{
 				{Value: 0, Label: "macOS / Linux"},
 				{Value: 1, Label: "Windows"},
@@ -155,6 +139,7 @@ func (s *viewState) pairingNodeForm(c *ui.Context) {
 			}
 		})
 	})
+	command := ""
 	if active {
 		if s.nodes.pairMode == 0 {
 			command = resolvedCLICommand(session, s.nodes.pairCandidateIdx)
@@ -169,10 +154,8 @@ func (s *viewState) pairingNodeForm(c *ui.Context) {
 
 	ui.Box(c).Grow(1)
 	cardDivider(c)
-	ui.Row(c).FillWidth().Justify(ui.End).Gap(t.Density.Row).Children(func() {
-		if button(c, tr(c, "common.close")).Clicked() {
-			s.nodes.addOpen = false
-		}
+	dialogActionsRow(c, func() {
+		button(c, tr(c, "common.close")).OnClick(func() { s.nodes.addOpen = false })
 	})
 }
 
@@ -180,28 +163,25 @@ func (s *viewState) pairingNetworkPicker(c *ui.Context, candidates []remote.Pair
 	t := tokens(c)
 	idx := max(0, min(s.nodes.pairCandidateIdx, len(candidates)-1))
 	pickerLabel := tr(c, "nodes.pairing.network_label")
-	ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight + 2).Shrink(0).Children(func() {
-		ui.Text(c, pickerLabel).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).SingleLine().Role(ui.RoleNone)
+	hShrink(c, t.Density.Tight+2, func() {
+		secondaryCaption(c, pickerLabel).SingleLine().Role(ui.RoleNone)
 		sel := studioSelect(c.Key("pairing-network-select"), &idx)
 		current := pairingCandidateLabel(c, candidates[idx])
 		var curTxt ui.Element
 		sel.Trigger.MinWidth(180).Label(pickerLabel).Value(current).Children(func() {
-			ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+			hRow(c, t.Density.Tight, func() {
 				components.Icon(c, remixicon.Globe).Size(13, 13).Shrink(0).TextColor(t.Color.FgSecondary).Role(ui.RoleNone)
 				curTxt = ui.Text(c, current).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine()
-			})
+			}).MinWidth(0)
 		})
 		tooltipOnParentIfTruncated(c, sel.Trigger, curTxt, current, current, t.Type.Caption, 400)
 		sel.Popup(func(ui.Element) {
 			components.ScrollView(c, components.ScrollViewOptions{}).Label(pickerLabel).MaxHeight(220).Children(func() {
 				for i, cand := range candidates {
 					label := pairingCandidateLabel(c, cand)
-					active := i == idx
 					item := sel.Item(i).Label(label)
 					var optTxt ui.Element
-					item.Children(func() {
-						optTxt = studioSelectItemRowEl(c, label, active, false)
-					})
+					item.Children(func() { optTxt = studioSelectItemRowEl(c, label, i == idx, false) })
 					tooltipOnParentIfTruncated(c, item, optTxt, label, label, t.Type.Body, 400)
 				}
 			})
@@ -219,16 +199,11 @@ func (s *viewState) nodeCopyCommandStrip(c *ui.Context, command, copyTipKey stri
 	if copied {
 		c.After(remCopy + 10*time.Millisecond)
 	}
-	copyIcon := remixicon.Copy
-	if copied {
-		copyIcon = remixicon.Check
-	}
+	copyIcon := pick(copied, remixicon.Check, remixicon.Copy)
 	applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
 		Padding(padY, t.Density.Stack).Radius(t.Radius.Control).Border(1, t.Color.BorderSubtle), materialSunken).Children(func() {
-		cmdDisplay, cmdColor := command, t.Color.FgPrimary
-		if cmdDisplay == "" {
-			cmdDisplay, cmdColor = "—", t.Color.FgTertiary
-		}
+		cmdDisplay := pick(command != "", command, "—")
+		cmdColor := pick(command != "", t.Color.FgPrimary, t.Color.FgTertiary)
 		val := ui.Text(c, cmdDisplay).FontSize(t.Type.Body).FontFeatures("tnum").
 			TextColor(cmdColor).Grow(1).MinWidth(0).SingleLine().Selectable()
 		if truncateMiddle {
@@ -237,9 +212,7 @@ func (s *viewState) nodeCopyCommandStrip(c *ui.Context, command, copyTipKey stri
 		if command != "" {
 			studioTooltipIfTruncated(c, val, cmdDisplay, command, t.Type.Body, false)
 		}
-		if outlineIconButton(c, copyIcon, tr(c, copyTipKey)).Disabled(command == "").Clicked() {
-			s.copyNodeText(c, command)
-		}
+		outlineIconButton(c, copyIcon, tr(c, copyTipKey)).Disabled(command == "").OnClick(func() { s.copyNodeText(c, command) })
 	})
 }
 
@@ -263,18 +236,15 @@ func (s *viewState) pairingStatusStrip(c *ui.Context, session *remote.PairingSes
 		if active && session != nil {
 			dotLoader(c, dots.PatternRadar, 16, stateColor(c, stateActive), "")
 			waitText := trf(c, "nodes.pairing.waiting", "code", session.FormattedCode)
-			waitEl := ui.Text(c, waitText).FontSize(t.Type.Caption).FontFeatures("tnum").Grow(1).MinWidth(0).SingleLine()
-			studioTooltipIfTruncated(c, waitEl, waitText, waitText, t.Type.Caption, false)
+			truncText(c, waitText, t.Type.Caption, 400, t.Color.FgPrimary, true).Grow(1)
 			if countdown := formatPairingCountdown(session.ExpiresAt); countdown != "" {
-				ui.Text(c, countdown).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).Shrink(0).SingleLine()
+				captionNum(c, countdown).Shrink(0).SingleLine()
 			}
 		} else {
 			components.Icon(c, remixicon.Clock).Size(15, 15).Shrink(0).TextColor(stateColor(c, stateWarning))
 			prettyText(c, tr(c, "nodes.pairing.expired")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0)
 		}
-		if outlineIconButton(c, remixicon.RefreshCw, tr(c, "nodes.pairing.refresh")).Clicked() {
-			s.refreshNodePairing()
-		}
+		outlineIconButton(c, remixicon.RefreshCw, tr(c, "nodes.pairing.refresh")).OnClick(s.refreshNodePairing)
 	})
 }
 
@@ -285,14 +255,7 @@ func (s *viewState) pairingConfirmationCard(c *ui.Context, request remote.Pairin
 		s.nodes.approveDisplayName = request.Hostname
 	}
 	hardware := core.FormatNodeHardwareSummary(request.HardwareSummary, request.DeviceSnapshot)
-	meta := strings.TrimSpace(request.OS + " " + request.Arch)
-	if hardware != "" {
-		if meta != "" {
-			meta += " · " + hardware
-		} else {
-			meta = hardware
-		}
-	}
+	meta := joinParts(appendNonEmpty(nil, strings.TrimSpace(request.OS+" "+request.Arch), hardware))
 	sourceText := trf(c, "nodes.pairing.source_ip_only", "ip", request.SourceIP)
 	if strings.TrimSpace(request.SourceHint) != "" {
 		sourceText = trf(c, "nodes.pairing.source", "ip", request.SourceIP, "network", request.SourceHint)
@@ -300,34 +263,27 @@ func (s *viewState) pairingConfirmationCard(c *ui.Context, request remote.Pairin
 
 	applyMaterial(c, ui.Column(c).FillWidth().Gap(t.Density.Row).Padding(t.Density.Stack).
 		Radius(t.Radius.Control).Border(1, stateColor(c, stateSuccess)), materialSunken).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+		hRow(c, t.Density.Row, func() {
 			dotMatrix(c, dotMatrixOptions{
-				Key:        "pairing-confirm-dots-" + request.RequestID,
-				Pattern:    dots.PatternCheck,
-				Lattice:    dots.LatticeCircle,
-				Size:       18,
-				Grid:       dotStatusGrid(18),
-				Color:      stateColor(c, stateSuccess),
-				Enter:      true,
-				Morph:      dots.MorphFly,
-				Decorative: true,
+				Key: "pairing-confirm-dots-" + request.RequestID, Pattern: dots.PatternCheck,
+				Lattice: dots.LatticeCircle, Size: 18, Grid: dotStatusGrid(18),
+				Color: stateColor(c, stateSuccess), Enter: true, Morph: dots.MorphFly, Decorative: true,
 			})
 			renderBrandOSIcon(c, request.OS, 16, t.Color.FgPrimary)
-			hostEl := ui.Text(c, request.Hostname).Bold().FontSize(t.Type.CardTitle).Grow(1).MinWidth(0).SingleLine()
-			studioTooltipIfTruncated(c, hostEl, request.Hostname, request.Hostname, t.Type.CardTitle, true)
-			inlineBadge(c, request.FormattedCode, stateInfo, badgeOptions{Size: sizeSM})
+			truncText(c, request.Hostname, t.Type.CardTitle, 700, t.Color.FgPrimary, false).Grow(1)
+			smBadge(c, request.FormattedCode, stateInfo, badgeSoft)
 		})
 		if meta != "" {
 			if svg, _ := resolveBrandHardwareIcon(hardware); svg != nil {
-				ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+				hRow(c, t.Density.Tight, func() {
 					renderBrandHardwareIcon(c, hardware, 13, remixicon.Cpu, t.Color.FgSecondary)
 					ui.Text(c, meta).FontSize(t.Type.Caption).FontFeatures("tnum").Grow(1).MinWidth(0)
-				})
+				}).MinWidth(0)
 			} else {
 				ui.Text(c, meta).FontSize(t.Type.Caption).FontFeatures("tnum")
 			}
 		}
-		ui.Text(c, sourceText).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
+		captionNum(c, sourceText)
 	})
 	monoFieldWithSubmit(c, tr(c, "nodes.pairing.display_name"), "", tr(c, "nodes.pairing.display_name_placeholder"), "", &s.nodes.approveDisplayName, func() {
 		if !s.busy {
@@ -337,13 +293,9 @@ func (s *viewState) pairingConfirmationCard(c *ui.Context, request remote.Pairin
 	errorView(c, s.nodes.pairingErr)
 	ui.Box(c).Grow(1)
 	cardDivider(c)
-	ui.Row(c).FillWidth().Justify(ui.End).Gap(t.Density.Row).Children(func() {
-		if dangerButton(c, tr(c, "nodes.pairing.reject")).Clicked() {
-			s.submitPairingDecision(request, remote.PairingReject)
-		}
-		if primaryButton(c, tr(c, "nodes.pairing.approve")).Clicked() {
-			s.submitPairingDecision(request, remote.PairingApprove)
-		}
+	dialogActionsRow(c, func() {
+		dangerButton(c, tr(c, "nodes.pairing.reject")).OnClick(func() { s.submitPairingDecision(request, remote.PairingReject) })
+		primaryButton(c, tr(c, "nodes.pairing.approve")).OnClick(func() { s.submitPairingDecision(request, remote.PairingApprove) })
 	})
 }
 
@@ -351,7 +303,7 @@ func (s *viewState) remoteLogDialog(c *ui.Context) {
 	t := tokens(c)
 	studioDialog(c.Key("remote-log-dialog"), &s.nodes.logOpen, components.DialogOptions{Label: s.nodes.logTitle}, func(panel ui.Element) {
 		panel.Width(c.Theme().Space(150)).MaxWidthPercent(92).Children(func() {
-			ui.Column(c).FillWidth().Gap(t.Density.CardGap).Children(func() {
+			vStack(c, t.Density.CardGap, func() {
 				heading(c, s.nodes.logTitle, 2)
 				applyMaterial(c, ui.Scroll(c).FillWidth().Height(360), materialSunken).Children(func() {
 					ui.Column(c).FillWidth().Padding(t.Density.Stack).Children(func() {
@@ -359,13 +311,9 @@ func (s *viewState) remoteLogDialog(c *ui.Context) {
 					})
 				})
 				cardDivider(c)
-				ui.Row(c).FillWidth().Justify(ui.End).Gap(t.Density.Row).Children(func() {
-					if outlineButton(c, tr(c, "common.copy")).Disabled(s.nodes.logText == "").Clicked() {
-						s.copyNodeText(c, s.nodes.logText)
-					}
-					if button(c, tr(c, "common.close")).Clicked() {
-						s.nodes.logOpen = false
-					}
+				dialogActionsRow(c, func() {
+					outlineButton(c, tr(c, "common.copy")).Disabled(s.nodes.logText == "").OnClick(func() { s.copyNodeText(c, s.nodes.logText) })
+					button(c, tr(c, "common.close")).OnClick(func() { s.nodes.logOpen = false })
 				})
 			})
 		})

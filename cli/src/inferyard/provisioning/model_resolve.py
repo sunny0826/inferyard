@@ -9,26 +9,17 @@ import httpx
 
 from inferyard.contracts.validation import strict_json_loads
 from inferyard.errors import ContractError
-from inferyard.provisioning.acquire_errors import classify_http_status, failure_details
+from inferyard.provisioning.preparation_io import (
+    classify_http_status, failure_details, PreparationError,
+)
 from inferyard.provisioning.http_client import (
-    build_http_timeout,
-    origin_of,
-    run_with_http_client,
-    validate_proxy_origin,
+    build_http_timeout, origin_of, run_with_http_client, validate_proxy_origin,
 )
 from inferyard.provisioning.model_source import (
-    OWNER_REPO,
-    PLATFORMS,
-    REVISION,
-    build_tree_api_url,
-    decode_validated_path_parts,
-    extract_modelscope_files,
-    extract_tree_item_size,
-    parse_directory_source,
-    parse_source,
+    OWNER_REPO, PLATFORMS, REVISION, build_tree_api_url, decode_validated_path_parts,
+    extract_modelscope_files, extract_tree_item_size, parse_directory_source, parse_source,
     read_token_env,
 )
-from inferyard.provisioning.preparation_io import PreparationError
 from inferyard.provisioning.transfer_progress import parse_content_length
 
 _RESOLVE_FAILED = "model_resolve_failed"
@@ -112,8 +103,7 @@ def parse_resolvable_source(raw_url: str, *, kind: str = "auto") -> ResolvableMo
         ):
             raise ValueError
         if "?" in raw_url and parse_qsl(parsed.query, keep_blank_values=True) not in (
-            [("download", "true")],
-            [("download", "1")],
+            [("download", "true")], [("download", "1")],
         ):
             raise ValueError
         decoded = decode_validated_path_parts(parsed.path.split("/"), min_len=3)
@@ -259,34 +249,22 @@ def _resolve_with_client(client: httpx.Client, parsed: ResolvableModelSource, to
         suffix = f"/{quote(parsed.path, safe='/')}" if parsed.path else ""
         src = parse_directory_source(f"https://{parsed.host}/{parsed.repository}/tree/{revision}{suffix}")
         return {
-            "definition": "model-resolve.v1",
-            "kind": "directory",
-            "platform": src.platform,
-            "repository": src.repository,
-            "revision": src.revision,
-            "path": src.subpath,
-            "pinned_url": src.pinned_url,
-            "download_url": src.pinned_url,
+            "definition": "model-resolve.v1", "kind": "directory", "platform": src.platform,
+            "repository": src.repository, "revision": src.revision, "path": src.subpath,
+            "pinned_url": src.pinned_url, "download_url": src.pinned_url,
             "filename": (src.subpath or src.repository).rsplit("/", 1)[-1],
             "bytes": _probe_directory_bytes(client, parsed, revision, api_headers),
-            "already_pinned": already_pinned,
-            "model_requests_sent": 0,
+            "already_pinned": already_pinned, "model_requests_sent": 0,
         }
 
     pinned_url = f"https://{parsed.host}/{parsed.repository}/blob/{revision}/{quote(parsed.path, safe='/')}"
     src = parse_source(pinned_url)
     return {
-        "definition": "model-resolve.v1",
-        "platform": src.platform,
-        "repository": src.repository,
-        "revision": src.revision,
-        "path": src.path,
-        "pinned_url": pinned_url,
-        "download_url": src.download_url,
-        "filename": src.path.rsplit("/", 1)[-1],
+        "definition": "model-resolve.v1", "platform": src.platform, "repository": src.repository,
+        "revision": src.revision, "path": src.path, "pinned_url": pinned_url,
+        "download_url": src.download_url, "filename": src.path.rsplit("/", 1)[-1],
         "bytes": _probe_download_bytes(client, src.download_url, head_headers),
-        "already_pinned": already_pinned,
-        "model_requests_sent": 0,
+        "already_pinned": already_pinned, "model_requests_sent": 0,
     }
 
 

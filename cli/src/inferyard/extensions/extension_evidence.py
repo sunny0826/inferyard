@@ -1,8 +1,8 @@
 """Separate sealed extension packets and offline reports; never forge serial trials."""
 
 import time
-from datetime import UTC, datetime
 
+from inferyard._io import now_iso
 from inferyard.contracts.json_digest import digest
 from inferyard.contracts.schemas import IDENTIFIER, LABEL, NAT, POS, obj
 from inferyard.contracts.validation import validate_document, validate_value
@@ -29,7 +29,7 @@ class ExtensionJournal(EvidenceStore):
             "definition": "extension_event.v1", "run_id": self.run_id, "seq": seq, "clock_id": self.clock_id,
             "phase": phase, "event_type": event_type, "request_id": request_id, "data": data,
             "monotonic_ns": time.monotonic_ns() if monotonic_ns is None else monotonic_ns,
-            "utc": datetime.now(UTC).isoformat(),
+            "utc": now_iso(),
         }
         validate_value(value, _EVENT_SPEC, "extension_event")
         self._append("events.jsonl", value, sync=event_type in _SYNC_EVENTS)

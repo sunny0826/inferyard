@@ -1,10 +1,25 @@
 package core
 
 import (
+	"cmp"
+	"inferyard/studio/internal/inferyard"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"slices"
+	"strconv"
 	"strings"
+)
+
+const qwen4MinLlamaBuild = 12969
+
+var (
+	llamaReportedBuildPattern  = regexp.MustCompile(`(?i)\bbuild\s+(\d{4,})\b`)
+	embeddedSemverTokenPattern = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])v?(\d+\.\d+(?:\.\d+)?)(?:[^0-9]|$)`)
+	polystrataSupportedGGUFArchs = []string{
+		"qwen35moe", "gemma4", "lfm2moe", "flint", "glm5-next", "glm5next", "deepseek4", "kolibri1", "clover_moe",
+	}
 )
 
 func NormalizeComputeBackend(raw string) string {
@@ -54,18 +69,14 @@ func ComputeBackendList(raw string) []string {
 	if s == "" {
 		return nil
 	}
-	parts := strings.FieldsFunc(s, func(r rune) bool {
-		return r == '/' || r == ',' || r == '|' || r == '+'
-	})
+	parts := strings.FieldsFunc(s, func(r rune) bool { return r == '/' || r == ',' || r == '|' || r == '+' })
 	seen := map[string]bool{}
 	var out []string
 	for _, part := range parts {
-		b := NormalizeComputeBackend(part)
-		if b == "" || seen[b] {
-			continue
+		if b := NormalizeComputeBackend(part); b != "" && !seen[b] {
+			seen[b] = true
+			out = append(out, b)
 		}
-		seen[b] = true
-		out = append(out, b)
 	}
 	if len(out) == 0 {
 		if b := NormalizeComputeBackend(s); b != "" {
@@ -76,24 +87,10 @@ func ComputeBackendList(raw string) []string {
 }
 
 func ComputeBackendLabel(backend string) string {
-	switch NormalizeComputeBackend(backend) {
-	case "cpu":
-		return "CPU"
-	case "cuda":
-		return "GPU · CUDA"
-	case "metal":
-		return "GPU · Metal"
-	case "hip":
-		return "GPU · HIP"
-	case "vulkan":
-		return "GPU · Vulkan"
-	case "sycl":
-		return "GPU · SYCL"
-	case "gpu":
-		return "GPU"
-	default:
-		return ""
-	}
+	return map[string]string{
+		"cpu": "CPU", "cuda": "GPU · CUDA", "metal": "GPU · Metal", "hip": "GPU · HIP",
+		"vulkan": "GPU · Vulkan", "sycl": "GPU · SYCL", "gpu": "GPU",
+	}[NormalizeComputeBackend(backend)]
 }
 
 func BackendFromEligibility(el EngineEligibility) string {
@@ -122,14 +119,9 @@ func DetectEngineBackend(family, enginePath, name, distribution, variant, platfo
 	if platform == "" && checkLocalFS {
 		platform = runtime.GOOS + "/" + runtime.GOARCH
 	}
-	fam := strings.ToLower(strings.TrimSpace(family))
-	switch fam {
+	switch strings.ToLower(strings.TrimSpace(family)) {
 	case "mlx-lm":
 		return "metal"
-	case "vllm":
-		if platform == "darwin/arm64" {
-			return "metal"
-		}
 	case "ninfer":
 		return "cuda"
 	case "llama-cpp":
@@ -139,7 +131,7 @@ func DetectEngineBackend(family, enginePath, name, distribution, variant, platfo
 		if checkLocalFS && enginePath != "" && platform != "" {
 			return "cpu"
 		}
-	case "polystrata", "strata":
+	case "vllm", "polystrata", "strata":
 		if platform == "darwin/arm64" {
 			return "metal"
 		}
@@ -189,19 +181,16 @@ func BackendFromConfigTOML(path string) string {
 		if !ok || strings.TrimSpace(k) != "backend" {
 			continue
 		}
-		v = strings.TrimSpace(v)
 		if idx := strings.IndexByte(v, '#'); idx >= 0 {
-			v = strings.TrimSpace(v[:idx])
+			v = v[:idx]
 		}
-		v = strings.Trim(v, `"'`)
-		return NormalizeComputeBackend(v)
+		return NormalizeComputeBackend(strings.Trim(strings.TrimSpace(v), `"'`))
 	}
 	return ""
 }
 
 func detectBackendFromLocalDir(enginePath string) string {
-	dir := filepath.Dir(enginePath)
-	entries, err := os.ReadDir(dir)
+	entries, err := os.ReadDir(filepath.Dir(enginePath))
 	if err != nil {
 		return ""
 	}
@@ -230,17 +219,14 @@ func detectBackendFromLocalDir(enginePath string) string {
 }
 
 func hasWordToken(s, token string) bool {
-	start := 0
-	for {
+	for start := 0; ; {
 		idx := strings.Index(s[start:], token)
 		if idx < 0 {
 			return false
 		}
 		pos := start + idx
-		leftOK := pos == 0 || !isASCIIAlphaNum(s[pos-1])
 		end := pos + len(token)
-		rightOK := end == len(s) || !isASCIIAlphaNum(s[end])
-		if leftOK && rightOK {
+		if (pos == 0 || !isASCIIAlphaNum(s[pos-1])) && (end == len(s) || !isASCIIAlphaNum(s[end])) {
 			return true
 		}
 		start = pos + 1
@@ -249,4 +235,105 @@ func hasWordToken(s, token string) bool {
 
 func isASCIIAlphaNum(b byte) bool {
 	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
+}
+
+func IsPrismOnlyGGUF(model ModelAsset) bool {
+	if model.Format == "directory" || model.Format == "strata_pack" || model.Format == "ninfer" {
+		return false
+	}
+	hay := strings.ToLower(model.Name + " " + model.Path)
+	return strings.Contains(hay, "ptq1_0") || strings.Contains(hay, "pq2_0")
+}
+
+func IsNonPrismLlamaEngine(eng EngineAsset) bool {
+	if strings.EqualFold(eng.Distribution, "PrismML") {
+		return false
+	}
+	if strings.EqualFold(eng.Distribution, "ggml-org") {
+		return true
+	}
+	if strings.Contains(strings.ToLower(eng.Name+" "+eng.Path+" "+eng.Version), "prism") {
+		return false
+	}
+	return eng.Kind == "local_installation" || strings.TrimSpace(eng.Version) != ""
+}
+
+func IsQwen4GGUF(model ModelAsset) bool {
+	if model.Format == "directory" || model.Format == "strata_pack" || model.Format == "ninfer" {
+		return false
+	}
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(model.Architecture)), "qwen4") ||
+		strings.Contains(strings.ToLower(model.Name+" "+model.Path), "qwen4")
+}
+
+func llamaVersionSupportsQwen4(raw string) (supported bool, known bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return false, false
+	}
+	if n, ok := parseBuildVersion(s); ok {
+		return n >= qwen4MinLlamaBuild, true
+	}
+	if m := llamaReportedBuildPattern.FindStringSubmatch(s); len(m) == 2 {
+		if n, err := strconv.Atoi(m[1]); err == nil && n > 0 {
+			return n >= qwen4MinLlamaBuild, true
+		}
+	}
+	if sv, ok := parseSemverVersion(s); ok {
+		return sv.major > 1 || (sv.major == 1 && sv.minor >= 2), true
+	}
+	if m := embeddedSemverTokenPattern.FindStringSubmatch(s); len(m) == 2 {
+		if sv, ok := parseSemverVersion(m[1]); ok {
+			return sv.major > 1 || (sv.major == 1 && sv.minor >= 2), true
+		}
+	}
+	return false, false
+}
+
+func SupportsQwen4LlamaVersion(candidates ...string) bool {
+	for _, cand := range candidates {
+		if supported, known := llamaVersionSupportsQwen4(cand); known {
+			return supported
+		}
+	}
+	return false
+}
+
+func EngineWithVerifiedVersion(eng EngineAsset, el EngineEligibility) EngineAsset {
+	if strings.TrimSpace(eng.Version) == "" && el.State == EngineCheckEligible {
+		eng.Version = cmp.Or(strings.TrimSpace(el.Release), strings.TrimSpace(el.Version))
+	}
+	return eng
+}
+
+func SupportsQwen4LlamaEngine(eng EngineAsset) bool {
+	return (eng.Family == "" || eng.Family == "llama-cpp") && SupportsQwen4LlamaVersion(eng.Version, eng.Name, eng.Path)
+}
+
+func CompatibleStandaloneEngine(model ModelAsset, eng EngineAsset) bool {
+	if IsPrismOnlyGGUF(model) {
+		return model.Format == "gguf" && (eng.Family == "" || eng.Family == "llama-cpp") && !IsNonPrismLlamaEngine(eng)
+	}
+	if IsQwen4GGUF(model) {
+		if eng.Family == inferyard.StrataFamily {
+			return model.Format == "gguf" || model.Format == "strata"
+		}
+		return model.Format == "gguf" && SupportsQwen4LlamaEngine(eng)
+	}
+	switch eng.Family {
+	case "", "llama-cpp":
+		return model.Format == "gguf"
+	case "strata":
+		return model.Format == "strata" || model.Format == "strata_pack" ||
+			(model.Format == "gguf" && (model.Architecture == "" || model.Architecture == "qwen4exp" || slices.Contains(polystrataSupportedGGUFArchs, model.Architecture)))
+	case "polystrata":
+		return model.Format == "strata_pack" ||
+			(model.Format == "gguf" && (model.Architecture == "" || slices.Contains(polystrataSupportedGGUFArchs, model.Architecture)))
+	case "mlx-lm", "vllm":
+		return model.Format == "directory"
+	case "ninfer":
+		return model.Format == "ninfer"
+	default:
+		return false
+	}
 }

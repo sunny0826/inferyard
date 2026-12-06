@@ -2,35 +2,33 @@ package pages
 
 import (
 	"fmt"
+	"path"
+	"path/filepath"
+	"strings"
+	"time"
+
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/icons/remixicon"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
-	"path"
-	"path/filepath"
-	"strings"
-	"time"
 )
 
 func stateBanner(c *ui.Context, kind stateKind, icon func() *ui.SVG, fn func(foreground ui.Color)) {
 	t := tokens(c)
 	scale := stateScale(c, kind)
-	strip := applyNeutralNoticeStrip(c, ui.Column(c.Key("state-banner-"+string(rune('0'+kind)))).FillWidth().Gap(t.Density.Tight).Transition(collapseTransition(c)), scale, false)
-	strip.Children(func() {
+	applyNeutralNoticeStrip(c, ui.Column(c.Key("state-banner-"+string(rune('0'+kind)))).FillWidth().Gap(t.Density.Tight).Transition(collapseTransition(c)), scale, false).Children(func() {
 		ui.Row(c).AlignItems(ui.Start).Gap(t.Density.Stack).Children(func() {
 			ui.Box(c).Padding(2, 0, 0, 0).Shrink(0).Children(func() {
 				components.Icon(c, icon).Size(15, 15).TextColor(semanticAccentColor(c, scale))
 			})
-			ui.Column(c).Grow(1).MinWidth(0).Gap(t.Density.Tight).Children(func() { fn(t.Color.FgPrimary) })
+			vGrow(c, t.Density.Tight, func() { fn(t.Color.FgPrimary) })
 		})
 	})
 }
 
-func errorView(c *ui.Context, e *core.ApiError) {
-	errorRecoveryBanner(c, e, nil)
-}
+func errorView(c *ui.Context, e *core.ApiError) { errorRecoveryBanner(c, e, nil) }
 
 var conflictReasonAliases = map[string]string{
 	"run_active":             "common.conflict.run_or_engine_active",
@@ -41,9 +39,7 @@ var conflictReasonAliases = map[string]string{
 	"sweep_not_interrupted":  "sweep.conflict.not_interrupted",
 }
 
-func conflictReasonLabel(reason string) string {
-	return conflictReasonLabelFor("", reason)
-}
+func conflictReasonLabel(reason string) string { return conflictReasonLabelFor("", reason) }
 
 func conflictReasonLabelFor(locale, reason string) string {
 	if key, ok := conflictReasonAliases[reason]; ok {
@@ -64,9 +60,7 @@ func warningBanner(c *ui.Context, message string) {
 	})
 }
 
-func taskLabel(t core.RunTask) string {
-	return taskLabelFor("", t)
-}
+func taskLabel(t core.RunTask) string { return taskLabelFor("", t) }
 
 func taskLabelFor(locale string, t core.RunTask) string {
 	if !terminal(t.State) && t.PreparationStage != "" {
@@ -94,9 +88,7 @@ func taskLabelFor(locale string, t core.RunTask) string {
 	return stateLabelFor(locale, t.State)
 }
 
-func stateLabel(v string) string {
-	return stateLabelFor("", v)
-}
+func stateLabel(v string) string { return stateLabelFor("", v) }
 
 func stateLabelFor(locale, v string) string {
 	if v == "" {
@@ -107,9 +99,9 @@ func stateLabelFor(locale, v string) string {
 	}
 	return v
 }
+
 func (s *viewState) historyRuns() []core.RunSummary {
-	runs := []core.RunSummary{}
-	seen := map[string]bool{}
+	runs, seen := []core.RunSummary{}, map[string]bool{}
 	add := func(r core.RunSummary) {
 		if !seen[r.Path] {
 			seen[r.Path] = true
@@ -172,8 +164,7 @@ func formatBytes(value *int64) string {
 	if value == nil {
 		return l10n.TR("common.missing")
 	}
-	v := *value
-	switch {
+	switch v := *value; {
 	case v >= 1073741824 || v <= -1073741824:
 		return fmt.Sprintf("%.2f GiB", float64(v)/1073741824)
 	case v >= 1048576 || v <= -1048576:
@@ -194,10 +185,7 @@ func formatDurationMs(value *float64) string {
 }
 
 func formatTimestamp(raw string) string {
-	if raw == "" {
-		return ""
-	}
-	if parsed, err := time.Parse(time.RFC3339Nano, raw); err == nil {
+	if parsed, err := time.Parse(time.RFC3339Nano, raw); raw != "" && err == nil {
 		return parsed.Local().Format("2006-01-02 15:04:05")
 	}
 	return raw
@@ -224,8 +212,7 @@ func computeBackendBadge(c *ui.Context, backend string) bool {
 		inlineBadge(c, label, kind, badgeOptions{Style: badgeSoft, Size: sizeSM})
 		return true
 	}
-	t := tokens(c)
-	scale := stateScale(c, kind)
+	t, scale := tokens(c), stateScale(c, kind)
 	pill := ui.Row(c).Shrink(0).AlignSelf(ui.Center).AlignItems(ui.Center).Gap(t.Density.Tight).
 		Padding(t.Density.Tight, t.Density.Row).Radius(t.Radius.Full).Label(label)
 	if c.Preferences().HighContrast {
@@ -298,8 +285,7 @@ func (s *viewState) serviceComputeBackend(state core.EngineState) string {
 }
 
 func reportSummaryBackends(report core.ReportSummary) []string {
-	seen := map[string]bool{}
-	var out []string
+	seen, out := map[string]bool{}, []string(nil)
 	for _, run := range report.RunSummaries {
 		if b := core.NormalizeComputeBackend(run.Backend); b != "" && !seen[b] {
 			seen[b] = true

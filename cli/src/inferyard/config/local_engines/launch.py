@@ -52,16 +52,8 @@ def darwin_confirmed_no_metal() -> bool:
 
 
 def startup(
-    installation,
-    model,
-    served_model,
-    context,
-    port,
-    service_pid=None,
-    *,
-    polystrata_config=None,
-    standalone=False,
-    backend=None,
+    installation, model, served_model, context, port, service_pid=None, *, polystrata_config=None,
+    standalone=False, backend=None,
 ):
     family = installation["family"]
     network = ["--host", "127.0.0.1", "--port", str(port)]
@@ -113,8 +105,7 @@ def startup(
         args = [
             "--model", str(model), "--max-model-len", str(context),
             *([] if standalone else ["--max-num-seqs", "1"]),
-            *(["--enforce-eager"] if use_eager else []),
-            "--gpu-memory-utilization", "0.40",
+            *(["--enforce-eager"] if use_eager else []), "--gpu-memory-utilization", "0.40",
         ]
     else:
         raise PreparationError("local_engine_family_unsupported")
@@ -124,21 +115,14 @@ def startup(
 def description(config, installation):
     engine = config["engine"]
     common = {
-        "working_directory": engine["working_directory"],
-        "environment": engine["environment"],
+        "working_directory": engine["working_directory"], "environment": engine["environment"],
         "ownership": "operator",
     }
     if engine["family"] == "lmstudio":
         return {
-            "kind": "lmstudio",
-            **common,
-            "lms_executable": installation["executable"],
-            "models_root": installation["models_root"],
-            "background_argv": engine["startup_args"],
-            "served_model": engine["served_model"],
-            "requires_loaded_instance": True,
+            "kind": "lmstudio", **common, "lms_executable": installation["executable"],
+            "models_root": installation["models_root"], "background_argv": engine["startup_args"],
+            "served_model": engine["served_model"], "requires_loaded_instance": True,
         }
-    normalized_args = normalize_legacy_startup_args(
-        engine["family"], list(engine["startup_args"])
-    )
+    normalized_args = normalize_legacy_startup_args(engine["family"], list(engine["startup_args"]))
     return {"kind": "direct_process", **common, "argv": [installation["executable"], *normalized_args]}

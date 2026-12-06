@@ -3,13 +3,86 @@ package core
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"time"
 )
+
+const (
+	ReplayCapacity    = 2048
+	HeartbeatInterval = 15 * time.Second
+	ProgressInterval  = 500 * time.Millisecond
+)
+
+type Event struct {
+	ID   uint64
+	Type string
+	Data json.RawMessage
+}
+
+type EventBus struct {
+	mu   sync.Mutex
+	next uint64
+	ring []Event
+	wake map[chan struct{}]struct{}
+}
+
+func NewEventBus() *EventBus {
+	return &EventBus{next: uint64(time.Now().UnixNano()), wake: map[chan struct{}]struct{}{}}
+}
+
+func (b *EventBus) Publish(kind string, value any) error {
+	data, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.next++
+	b.ring = append(b.ring, Event{b.next, kind, data})
+	if len(b.ring) > ReplayCapacity {
+		copy(b.ring, b.ring[len(b.ring)-ReplayCapacity:])
+		b.ring = b.ring[:ReplayCapacity]
+	}
+	for ch := range b.wake {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
+	}
+	return nil
+}
+
+func (b *EventBus) Subscribe() (<-chan struct{}, func(), uint64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	ch := make(chan struct{}, 1)
+	b.wake[ch] = struct{}{}
+	return ch, func() { b.mu.Lock(); delete(b.wake, ch); b.mu.Unlock() }, b.next
+}
+
+func (b *EventBus) Since(id uint64) ([]Event, bool, uint64) { return b.since(id, true) }
+func (b *EventBus) After(id uint64) ([]Event, bool, uint64) { return b.since(id, false) }
+
+func (b *EventBus) since(id uint64, strict bool) ([]Event, bool, uint64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if id > b.next || (len(b.ring) > 0 && id < b.ring[0].ID && (strict || id+1 < b.ring[0].ID)) || (len(b.ring) == 0 && id != b.next) {
+		return nil, true, b.next
+	}
+	out := []Event{}
+	for _, e := range b.ring {
+		if e.ID > id {
+			out = append(out, e)
+		}
+	}
+	return out, false, b.next
+}
 
 func ptr[T any](v T) *T { return &v }
 
@@ -35,8 +108,7 @@ func uuid() string {
 	if _, err := rand.Read(b[:]); err != nil {
 		panic(err)
 	}
-	b[6] = (b[6] & 15) | 64
-	b[8] = (b[8] & 63) | 128
+	b[6], b[8] = (b[6]&15)|64, (b[8]&63)|128
 	return hex.EncodeToString(b[:])
 }
 
@@ -87,8 +159,7 @@ func deepCloneValue(v reflect.Value) reflect.Value {
 			return reflect.Zero(v.Type())
 		}
 		dst := reflect.MakeMapWithSize(v.Type(), v.Len())
-		it := v.MapRange()
-		for it.Next() {
+		for it := v.MapRange(); it.Next(); {
 			dst.SetMapIndex(deepCloneValue(it.Key()), deepCloneValue(it.Value()))
 		}
 		return dst
@@ -96,8 +167,7 @@ func deepCloneValue(v reflect.Value) reflect.Value {
 		dst := reflect.New(v.Type()).Elem()
 		dst.Set(v)
 		for i := range v.NumField() {
-			f := dst.Field(i)
-			if f.CanSet() && needsDeepClone(f.Kind()) {
+			if f := dst.Field(i); f.CanSet() && needsDeepClone(f.Kind()) {
 				f.Set(deepCloneValue(v.Field(i)))
 			}
 		}
@@ -144,10 +214,7 @@ func writeFileTempCommit(dir, destPath string, payload []byte, mode os.FileMode,
 		return err
 	}
 	tmpPath := tmp.Name()
-	cleanup := func() {
-		_ = tmp.Close()
-		_ = os.Remove(tmpPath)
-	}
+	cleanup := func() { _ = tmp.Close(); _ = os.Remove(tmpPath) }
 	if mode != 0 {
 		if err := tmp.Chmod(mode); err != nil {
 			cleanup()
@@ -195,8 +262,7 @@ func Resolve(root, path string) (string, error) {
 	if e != nil {
 		return "", e
 	}
-	rel, e := filepath.Rel(root, path)
-	if e != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+	if rel, err := filepath.Rel(root, path); err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return "", errors.New("outside root")
 	}
 	return path, nil
@@ -204,20 +270,15 @@ func Resolve(root, path string) (string, error) {
 
 func canonical(p string) (string, error) {
 	p = filepath.Clean(p)
-	resolved, e := filepath.EvalSymlinks(p)
-	if e == nil {
+	if resolved, e := filepath.EvalSymlinks(p); e == nil {
 		return resolved, nil
-	}
-	if !os.IsNotExist(e) {
+	} else if !os.IsNotExist(e) {
 		return "", e
-	}
-	parent := filepath.Dir(p)
-	if parent == p {
+	} else if parent := filepath.Dir(p); parent == p {
 		return "", e
+	} else if r, pe := canonical(parent); pe != nil {
+		return "", pe
+	} else {
+		return filepath.Join(r, filepath.Base(p)), nil
 	}
-	r, e := canonical(parent)
-	if e != nil {
-		return "", e
-	}
-	return filepath.Join(r, filepath.Base(p)), nil
 }

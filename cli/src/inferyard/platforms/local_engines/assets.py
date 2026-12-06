@@ -64,8 +64,7 @@ def bound_json(path: str | Path, digest: str | None = None) -> tuple[JsonObject,
 
 def _verify_polystrata_config(config: JsonObject, declaration: JsonObject) -> FileIdentity:
     from inferyard.config.local_engines.polystrata import (
-        UPSTREAM_DEFAULT_CONTEXT,
-        inspect_polystrata_payload,
+        UPSTREAM_DEFAULT_CONTEXT, inspect_polystrata_payload,
     )
     from inferyard.provisioning.preparation_io import PreparationError
 

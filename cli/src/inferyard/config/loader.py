@@ -16,22 +16,13 @@ from inferyard.errors import ContractError
 
 MAX_DOCUMENT_BYTES = 16 * 1024 * 1024
 PATH_FIELDS = (
-    ("model", "local_path"),
-    ("model", "template_path"),
-    ("engine", "binary_path"),
-    ("engine", "runtime_library_manifest"),
-    ("bundle", "path"),
-    ("output", "root"),
+    ("model", "local_path"), ("model", "template_path"), ("engine", "binary_path"),
+    ("engine", "runtime_library_manifest"), ("bundle", "path"), ("output", "root"),
 )
 _LOCAL_PATH_FIELDS = (
-    ("model", "local_path"),
-    ("model", "template_path"),
-    ("engine", "installation_path"),
-    ("engine", "working_directory"),
-    ("engine", "polystrata_config_path"),
-    ("endpoint", "binding_path"),
-    ("bundle", "path"),
-    ("output", "root"),
+    ("model", "local_path"), ("model", "template_path"), ("engine", "installation_path"),
+    ("engine", "working_directory"), ("engine", "polystrata_config_path"),
+    ("endpoint", "binding_path"), ("bundle", "path"), ("output", "root"),
 )
 _BUNDLE_DOC_CACHE: dict[tuple[int, int, int, int], tuple[str, Document]] = {}
 _BUNDLE_SHA_CACHE: dict[bytes, tuple[str, Document]] = {}
@@ -93,8 +84,8 @@ class LoadedConfig:
 
 def validate_runtime_config(config: dict) -> None:
     """Apply credential and capacity rules to TOML and frozen JSON alike."""
-    from inferyard.contracts.local_environment import has_embedded_url_credentials
-    from inferyard.evidence.formats import require_input
+    from inferyard.contracts.local_engines import has_embedded_url_credentials
+    from inferyard.evidence.storage import require_input
 
     require_input(config, "config")
     validate_document("config", config)
@@ -116,7 +107,7 @@ def validate_runtime_config(config: dict) -> None:
 def normalize_config_dict(
     incoming: dict, base_dir: Path, *, apply_defaults: bool = True, skip_win_abs_on_windows: bool = False
 ) -> dict:
-    from inferyard.evidence.formats import require_input
+    from inferyard.evidence.storage import require_input
 
     normalized = deepcopy(incoming)
     if apply_defaults:
@@ -164,7 +155,7 @@ def verify_rendered_config(path: str | Path, content: str, expected: dict) -> bo
 
 def _load_bundle_document(bundle_path: Path) -> tuple[str, Document]:
     from inferyard.bundles.registry import _RESOLVED_BUNDLE_CACHE
-    from inferyard.evidence.formats import require_input
+    from inferyard.evidence.storage import require_input
 
     st = bundle_path.stat()
     cache_key = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)

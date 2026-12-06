@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"cmp"
 	"fmt"
 	"strings"
 
@@ -14,35 +15,29 @@ func (s *viewState) servicesView(c *ui.Context) {
 	t := tokens(c)
 	isRemote := s.remoteView()
 	node := s.activeNode()
-	needsSetup := !isRemote && s.environmentMissing()
 
 	collapseReveal(c, "services-remote-offline-"+node.Record.NodeID, isRemote && !node.Online, 0, func() {
 		s.libraryRemoteOfflineStrip(c, node)
 	})
-
-	if needsSetup {
-		ui.Text(c, s.servicesSummaryLine(c)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
+	if !isRemote && s.environmentMissing() {
+		captionNum(c, s.servicesSummaryLine(c))
 		s.setupGuide(c)
 		return
 	}
 
 	s.renderServicesKPIStrip(c)
 	s.renderExitedServiceCard(c)
-
-	section(c, tr(c, "services.section.managed"), func() {
-		s.managedServiceSection(c)
-	})
-
+	section(c, tr(c, "services.section.managed"), func() { s.managedServiceSection(c) })
 	collapseReveal(c, "services-recent-section", s.hasVisibleRecentServices(), t.Density.CardGap, func() {
 		s.renderRecentServicesBlock(c)
 	})
 
 	if !isRemote {
-		ui.Column(c).FillWidth().Gap(t.Density.Row).Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Padding(0, 2).Children(func() {
+		vStack(c, t.Density.Row, func() {
+			hRow(c, t.Density.Row, func() {
 				heading(c, tr(c, "services.section.discovered"), 3).Grow(1).MinWidth(0)
 				refreshIconButton(c, tr(c, "engine.discovery.refresh"), s.discovering).Disabled(s.discovering || s.busy).OnClick(s.refreshDiscovery)
-			})
+			}).Padding(0, 2)
 			s.discoveredServicesSection(c)
 		})
 	}
@@ -52,18 +47,12 @@ func (s *viewState) managedServiceSection(c *ui.Context) {
 	services := s.effectiveManagedServices()
 	preparing := s.pendingStandalonePreparations()
 	gap := tokens(c).Density.CardGap
-	ui.Column(c.Key("managed-service-section-body")).FillWidth().Gap(gap).
-		Transition(sizeHeightTransition(c)).Children(func() {
+	vStack(c.Key("managed-service-section-body"), gap, func() {
 		if len(services) > 0 || len(preparing) > 0 {
 			multi := len(services)+len(preparing) > 1
-			list := ui.Column(c.Key("managed-service-list")).FillWidth().Gap(gap)
-			items := beginStaggerList(c, list, gap)
-			list.Children(func() {
+			staggerColumn(c, "managed-service-list", gap, func(items *staggerList) {
 				for idx, svc := range services {
-					key := "svc-" + svc.ServiceID
-					if svc.ServiceID == "" {
-						key = fmt.Sprintf("svc-at-%d", idx)
-					}
+					key := pick(svc.ServiceID != "", "svc-"+svc.ServiceID, fmt.Sprintf("svc-at-%d", idx))
 					items.item(key, func() {
 						if svc.State == "orphaned" {
 							s.renderOrphanedServiceCard(c, svc)
@@ -73,12 +62,9 @@ func (s *viewState) managedServiceSection(c *ui.Context) {
 					})
 				}
 				for _, prep := range preparing {
-					items.item("prep-"+prep.engine+"|"+prep.model, func() {
-						s.renderPreparingServiceCard(c, prep)
-					})
+					items.item("prep-"+prep.engine+"|"+prep.model, func() { s.renderPreparingServiceCard(c, prep) })
 				}
 			})
-			items.end()
 			return
 		}
 		if !s.remoteView() && s.engineState.State == "failed" {
@@ -86,19 +72,15 @@ func (s *viewState) managedServiceSection(c *ui.Context) {
 			return
 		}
 		s.renderIdleManagedCard(c)
-	})
+	}).Transition(sizeHeightTransition(c))
 }
 
 func (s *viewState) renderRunningServiceCard(c *ui.Context, state core.EngineState, idx int, multi bool) {
 	t := tokens(c)
-	outerR := t.Radius.Surface
-	pad := t.Card.Padding
-	innerR := concentricRadius(outerR, pad)
-
+	outerR, innerR := t.Radius.Surface, concentricRadius(t.Radius.Surface, t.Card.Padding)
 	svcKey := serviceKey(state)
 	expanded := s.isServiceExpanded(svcKey, idx)
-	modelName := s.serviceModelTitle(c, state)
-	engineTitle := serviceEngineTitle(state)
+	modelName, engineTitle := s.serviceModelTitle(c, state), serviceEngineTitle(state)
 	ctxStr := formatContextTokens(state.ContextSize)
 	if ctxStr == "" && !multi && !s.remoteView() && s.startup.ContextSize > 0 {
 		ctxStr = formatContextTokens(s.startup.ContextSize)
@@ -122,63 +104,48 @@ func (s *viewState) renderRunningServiceCard(c *ui.Context, state core.EngineSta
 		applyAccentBorderOverlay(cardBox, t.Color.Accent, outerR)
 	}
 	cardBox.Children(func() {
-		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+		hWrap(c, t.Density.Row, func() {
 			toggleRow := ui.Row(c.Key("toggle-"+svcKey)).Grow(1).MinWidth(200).AlignItems(ui.Center).Gap(t.Density.Stack).
 				Padding(2, 4).Radius(t.Radius.XS).Role(ui.RoleButton).Focusable().Expanded(expanded).Label(modelName)
 			applyHoverPressBg(toggleRow, ui.Color{}, t.Color.SurfaceHover, t.Color.SurfacePressed, false)
-			if toggleRow.Clicked() {
-				s.toggleServiceExpanded(svcKey, idx)
-			}
+			toggleRow.OnClick(func() { s.toggleServiceExpanded(svcKey, idx) })
 			var nameEl, engEl, metaEl ui.Element
 			var metaLine string
 			toggleRow.Children(func() {
 				chevronBox(c, expanded)
 				modelIconBox(c, s.modelIconHint(modelName)+" "+state.Model, 32, innerR)
-				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-					ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+				vGrow(c, 2, func() {
+					hWrap(c, t.Density.Row, func() {
 						nameEl = ui.Text(c, modelName).Bold().FontSize(t.Type.CardTitle).MinWidth(0).SingleLine()
 						transitioning := state.State == "starting" || state.State == "stopping"
 						inlineBadge(c, stateLabelFor(contextLocale(c), state.State), engineStateKind(state.State), badgeOptions{Size: sizeSM, Style: badgeDot, Live: transitioning}).
 							MinWidth(serviceStateBadgeMinWidth(c))
 						if state.LANAccess {
-							inlineBadge(c, tr(c, "services.card.badge.lan"), stateWarning, badgeOptions{Size: sizeSM})
+							smBadge(c, tr(c, "services.card.badge.lan"), stateWarning, badgeSoft)
 						}
-					})
-					var metaParts []string
-					if backend := strings.TrimSpace(core.ComputeBackendLabel(s.serviceComputeBackend(state))); backend != "" {
-						metaParts = append(metaParts, backend)
-					}
-					if ctxStr != "" {
-						metaParts = append(metaParts, ctxStr)
-					}
-					if state.Pid > 0 {
-						metaParts = append(metaParts, fmt.Sprintf("PID %d", state.Pid))
-					}
-					if state.Adopted {
-						metaParts = append(metaParts, tr(c, "services.card.badge.adopted"))
-					}
-					ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(6).Children(func() {
+					}).MinWidth(0)
+					metaParts := appendNonEmpty(nil,
+						strings.TrimSpace(core.ComputeBackendLabel(s.serviceComputeBackend(state))),
+						ctxStr,
+						pick(state.Pid > 0, fmt.Sprintf("PID %d", state.Pid), ""),
+						pick(state.Adopted, tr(c, "services.card.badge.adopted"), ""),
+					)
+					hWrap(c, 6, func() {
 						if engineTitle != "" {
 							renderBrandEngineIcon(c, state.Family+" "+state.Adapter+" "+s.engineIconHint(engineTitle)+" "+state.Executable, 12, t.Color.FgSecondary)
-							engEl = ui.Text(c, engineTitle).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
+							engEl = secondaryCaption(c, engineTitle).MinWidth(0).SingleLine()
 						}
 						if len(metaParts) > 0 {
-							prefix := ""
-							if engineTitle != "" {
-								prefix = "· "
-							}
-							metaLine = prefix + strings.Join(metaParts, " · ")
-							metaEl = ui.Text(c, metaLine).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
+							metaLine = pick(engineTitle != "", "· ", "") + strings.Join(metaParts, " · ")
+							metaEl = captionNum(c, metaLine).MinWidth(0).SingleLine()
 						}
-					})
+					}).MinWidth(0)
 				})
 			})
 			var tips []string
-			if isElementTextTruncated(c, nameEl, modelName, modelName, t.Type.CardTitle, 700) {
-				tips = append(tips, modelName)
-			}
-			if engineTitle != "" && isElementTextTruncated(c, engEl, engineTitle, engineTitle, t.Type.Caption, 400) {
-				tips = append(tips, engineTitle)
+			appendTruncatedTip(c, &tips, nameEl, modelName, t.Type.CardTitle, 700)
+			if engineTitle != "" {
+				appendTruncatedTip(c, &tips, engEl, engineTitle, t.Type.Caption, 400)
 			}
 			if metaLine != "" && isElementTextTruncated(c, metaEl, metaLine, metaLine, t.Type.Caption, 400) {
 				tips = append(tips, strings.TrimPrefix(metaLine, "· "))
@@ -188,130 +155,103 @@ func (s *viewState) renderRunningServiceCard(c *ui.Context, state core.EngineSta
 			}
 			if hasEndpoint {
 				shortAddr := strings.TrimPrefix(strings.TrimPrefix(displayURL, "http://"), "https://")
-				pillLabel := shortAddr
-				if state.LANAccess {
-					pillLabel = trf(c, "services.card.lan_listen", "addr", shortAddr)
-				}
+				pillLabel := pick(state.LANAccess, trf(c, "services.card.lan_listen", "addr", shortAddr), shortAddr)
 				copyPill := ui.Row(c).AlignSelf(ui.Center).AlignItems(ui.Center).MinHeight(26).Gap(6).
-					Padding(4, 10).Radius(innerR).Role(ui.RoleButton).Focusable().Label(tr(c, "services.card.copy_endpoint") + " · " + pillLabel)
+					Padding(4, 10).Radius(innerR).Role(ui.RoleButton).Focusable().
+					Label(tr(c, "services.card.copy_endpoint") + " · " + pillLabel).
+					OnClick(func() { s.copyServiceEndpoint(c, state) })
 				studioTooltip(c, copyPill, tr(c, "services.card.copy_endpoint"))
 				applyHoverPressBg(copyPill, t.Color.Sunken, t.Color.SurfaceHover, t.Color.SurfacePressed, false).
 					Border(1, hoverPressColor(copyPill, t.Color.BorderSubtle, t.Color.BorderDefault, t.Color.BorderStrong, false))
-				if copyPill.Clicked() {
-					s.copyServiceEndpoint(c, state)
-				}
 				copyPill.Children(func() {
-					ui.Text(c, pillLabel).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
+					captionNum(c, pillLabel).SingleLine()
 					components.Icon(c, remixicon.Copy).Size(12, 12).Shrink(0).TextColor(t.Color.FgTertiary)
 				})
 			}
 		})
 
 		collapseReveal(c, "svc-body-"+svcKey, expanded, t.Density.Stack, func() {
-			memVal := serviceMemoryDisplay(c, state)
-			memGB, _, memKnown := core.ServiceMemoryUsage(state)
-			memSummary := s.currentMemorySummary()
-			bestSpeed, _ := s.bestSpeedForService(state)
-			var portCtxParts []string
-			if state.Port > 0 {
-				portCtxParts = append(portCtxParts, trf(c, "services.recent.port_fixed", "port", fmt.Sprintf("%d", state.Port)))
-			}
-			if ctxStr != "" {
-				portCtxParts = append(portCtxParts, ctxStr)
-			}
-			portCtxVal := nonEmptyOrMissing(c, joinParts(portCtxParts))
-			sourceSub := tr(c, "services.card.source.managed")
-			if s.remoteView() {
-				sourceSub = s.nodeName(c, s.activeNode())
-			} else if state.Adopted {
-				sourceSub = tr(c, "services.card.source.adopted")
-			}
-			if state.Pid > 0 {
-				sourceSub = fmt.Sprintf("PID %d · %s", state.Pid, sourceSub)
-			}
-
-			cardInsetWell(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Stretch).Padding(11, 16).Gap(t.Density.Section)).Radius(innerR).Children(func() {
-				ui.Column(c).Grow(1).MinWidth(160).Gap(4).Children(func() {
-					ui.Text(c, tr(c, "services.card.metric.speed")).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).SingleLine()
-					ui.Row(c).FillWidth().MinHeight(t.Control.SM).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-						if bestSpeed != nil {
-							speedText := trf(c, "services.card.metric.speed_value", "tps", fmt.Sprintf("%.1f", bestSpeed.TokensPerSecond))
-							speedEl := ui.Text(c, speedText).FontWeight(600).FontSize(t.Type.Section).FontFeatures("tnum").
-								TextColor(stateColor(c, stateSuccess)).MinWidth(0).SingleLine()
-							studioTooltipIfTruncated(c, speedEl, speedText, speedText, t.Type.Section, true)
-							if bestSpeed.ReportRef != "" {
-								ref := bestSpeed.ReportRef
-								link := inlineButton(c, components.ButtonGhost, tr(c, "services.card.metric.view_report")).
-									Label(trf(c, "services.card.metric.view_report_label", "model", modelName)).Shrink(0)
-								if link.Clicked() {
-									s.openReport(ref)
-								}
-							}
-						} else {
-							unm := tr(c, "services.card.metric.speed_unmeasured")
-							unmEl := ui.Text(c, unm).FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary).MinWidth(0).SingleLine()
-							studioTooltipIfTruncated(c, unmEl, unm, unm, t.Type.Caption, false)
-						}
-					})
-				})
-				if !compactLayout(c) {
-					cardVerticalDivider(c)
-				}
-				ui.Column(c).Grow(1).MinWidth(160).Gap(4).Children(func() {
-					ui.Text(c, tr(c, "services.card.metric.memory")).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).SingleLine()
-					memEl := ui.Text(c, memVal).FontWeight(600).FontSize(t.Type.Section).FontFeatures("tnum").TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine()
-					studioTooltipIfTruncated(c, memEl, memVal, memVal, t.Type.Section, true)
-					showBar := memKnown && memSummary.Known && memSummary.AvailableGB > 0
-					var ratio float64
-					barColor := t.Color.Accent
-					if showBar {
-						ratio = max(0, min(1, memGB/memSummary.AvailableGB))
-						if ratio >= 0.85 {
-							barColor = t.Color.Warning.Solid
-						}
-					}
-					ui.Box(c).FillWidth().MaxWidth(180).Height(4).Draw(func(p *ui.Painter, r ui.Rect) {
-						if !showBar || r.W <= 0 || r.H <= 0 {
-							return
-						}
-						rad := r.H / 2
-						p.Fill(r, t.Color.BorderSubtle, rad)
-						fillW := min(r.W, max(r.H, r.W*float32(ratio)))
-						p.Fill(ui.Rect{X: r.X, Y: r.Y, W: fillW, H: r.H}, barColor, rad)
-					})
-				})
-				if !compactLayout(c) {
-					cardVerticalDivider(c)
-				}
-				ui.Column(c).Grow(1).MinWidth(160).Gap(4).Children(func() {
-					ui.Text(c, tr(c, "services.card.metric.runtime")).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).SingleLine()
-					portEl := ui.Text(c, portCtxVal).FontWeight(600).FontSize(t.Type.Section).FontFeatures("tnum").TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine()
-					studioTooltipIfTruncated(c, portEl, portCtxVal, portCtxVal, t.Type.Section, true)
-					srcEl := ui.Text(c, sourceSub).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
-					studioTooltipIfTruncated(c, srcEl, sourceSub, sourceSub, t.Type.Caption, false)
-				})
-			})
-
+			s.renderRunningServiceMetricsWell(c, state, modelName, ctxStr, innerR)
 			collapseReveal(c, "svc-progress-"+svcKey, state.State == "starting" || state.State == "stopping", t.Density.Tight, func() {
 				progressBar(c, -1, tr(c, "engine.status.transitioning"))
 			})
-
 			cardDivider(c)
 			s.renderServiceCardActionsAndTunnel(c, state, modelName, engineTitle, multi)
 		})
 	})
 }
 
+func (s *viewState) renderRunningServiceMetricsWell(c *ui.Context, state core.EngineState, modelName, ctxStr string, innerR float32) {
+	t := tokens(c)
+	memVal := serviceMemoryDisplay(c, state)
+	memGB, _, memKnown := core.ServiceMemoryUsage(state)
+	memSummary := s.currentMemorySummary()
+	bestSpeed, _ := s.bestSpeedForService(state)
+	portCtxParts := appendNonEmpty(nil,
+		pick(state.Port > 0, trf(c, "services.recent.port_fixed", "port", fmt.Sprintf("%d", state.Port)), ""),
+		ctxStr,
+	)
+	portCtxVal := nonEmptyOrMissing(c, joinParts(portCtxParts))
+	sourceSub := pick(s.remoteView(), s.nodeName(c, s.activeNode()),
+		pick(state.Adopted, tr(c, "services.card.source.adopted"), tr(c, "services.card.source.managed")))
+	if state.Pid > 0 {
+		sourceSub = fmt.Sprintf("PID %d · %s", state.Pid, sourceSub)
+	}
+
+	metricCol := func(labelKey string, body func()) {
+		ui.Column(c).Grow(1).MinWidth(160).Gap(4).Children(func() {
+			ui.Text(c, tr(c, labelKey)).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).SingleLine()
+			body()
+		})
+	}
+	vDiv := func() {
+		if !compactLayout(c) {
+			cardVerticalDivider(c)
+		}
+	}
+
+	cardInsetWell(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Stretch).Padding(11, 16).Gap(t.Density.Section)).Radius(innerR).Children(func() {
+		metricCol("services.card.metric.speed", func() {
+			hRow(c, t.Density.Row, func() {
+				if bestSpeed != nil {
+					speedText := trf(c, "services.card.metric.speed_value", "tps", fmt.Sprintf("%.1f", bestSpeed.TokensPerSecond))
+					truncText(c, speedText, t.Type.Section, 600, stateColor(c, stateSuccess), true)
+					if bestSpeed.ReportRef != "" {
+						ref := bestSpeed.ReportRef
+						inlineButton(c, components.ButtonGhost, tr(c, "services.card.metric.view_report")).
+							Label(trf(c, "services.card.metric.view_report_label", "model", modelName)).Shrink(0).
+							OnClick(func() { s.openReport(ref) })
+					}
+				} else {
+					truncText(c, tr(c, "services.card.metric.speed_unmeasured"), t.Type.Caption, 400, t.Color.FgTertiary, false)
+				}
+			}).MinHeight(t.Control.SM)
+		})
+		vDiv()
+		metricCol("services.card.metric.memory", func() {
+			truncText(c, memVal, t.Type.Section, 600, t.Color.FgPrimary, true)
+			if memKnown && memSummary.Known && memSummary.AvailableGB > 0 {
+				ratio := max(0, min(1, memGB/memSummary.AvailableGB))
+				miniProgressBar(c, ratio, pick(ratio >= 0.85, t.Color.Warning.Solid, t.Color.Accent), 180)
+			} else {
+				ui.Box(c).FillWidth().MaxWidth(180).Height(4)
+			}
+		})
+		vDiv()
+		metricCol("services.card.metric.runtime", func() {
+			truncText(c, portCtxVal, t.Type.Section, 600, t.Color.FgPrimary, true)
+			truncText(c, sourceSub, t.Type.Caption, 400, t.Color.FgSecondary, true)
+		})
+	})
+}
+
 func (s *viewState) renderOrphanedServiceCard(c *ui.Context, state core.EngineState) {
 	t := tokens(c)
-	svcKey := serviceKey(state)
 	noticeBanner(c, noticeBannerOptions{
-		Kind:    stateWarning,
-		Icon:    remixicon.CircleAlert,
-		Title:   tr(c, "services.orphan.title"),
-		Message: tr(c, "engine.service.orphan_notice"),
+		Kind: stateWarning, Icon: remixicon.CircleAlert,
+		Title: tr(c, "services.orphan.title"), Message: tr(c, "engine.service.orphan_notice"),
 		Details: func() {
-			ui.Column(c.Key("orphan-details-" + svcKey)).FillWidth().Gap(t.Density.Tight).Children(func() {
+			vStack(c.Key("orphan-details-"+serviceKey(state)), t.Density.Tight, func() {
 				if state.ModelName != "" {
 					keyValueRow(c, tr(c, "common.model"), state.ModelName, false)
 				} else if state.Candidate != "" {
@@ -326,26 +266,23 @@ func (s *viewState) renderOrphanedServiceCard(c *ui.Context, state core.EngineSt
 			})
 		},
 		Actions: func() {
-			if state.ServiceID != "" {
-				if s.destructiveDialog(c, destructiveOption{
-					kind: destructiveStopOrphan, id: state.ServiceID,
-					label: tr(c, "engine.orphan.stop"), confirmLabel: tr(c, "engine.orphan.stop_confirm"),
-					prompt: tr(c, "engine.orphan.stop_prompt"), disabled: s.busy || s.running() != nil,
-				}) {
-					s.stopOrphanServiceByID(state.ServiceID)
-				}
-				if orphanRecordRecoverable(state) {
-					if s.destructiveDialog(c, destructiveOption{
-						kind: destructiveDiscardOrphan, id: state.ServiceID,
-						label: tr(c, "engine.orphan.discard"), confirmLabel: tr(c, "engine.orphan.discard_confirm"),
-						prompt: tr(c, "engine.orphan.discard_prompt"), disabled: s.busy || s.running() != nil,
-					}) {
-						s.discardOrphanServiceByID(state.ServiceID)
-					}
-				}
+			if state.ServiceID == "" {
+				s.stopOrphanButton(c)
 				return
 			}
-			s.stopOrphanButton(c)
+			disabled := s.busy || s.running() != nil
+			if s.destructiveDialog(c, destructiveOption{
+				kind: destructiveStopOrphan, id: state.ServiceID, disabled: disabled,
+				label: tr(c, "engine.orphan.stop"), confirmLabel: tr(c, "engine.orphan.stop_confirm"), prompt: tr(c, "engine.orphan.stop_prompt"),
+			}) {
+				s.stopOrphanServiceByID(state.ServiceID)
+			}
+			if orphanRecordRecoverable(state) && s.destructiveDialog(c, destructiveOption{
+				kind: destructiveDiscardOrphan, id: state.ServiceID, disabled: disabled,
+				label: tr(c, "engine.orphan.discard"), confirmLabel: tr(c, "engine.orphan.discard_confirm"), prompt: tr(c, "engine.orphan.discard_prompt"),
+			}) {
+				s.discardOrphanServiceByID(state.ServiceID)
+			}
 		},
 	})
 }
@@ -354,54 +291,36 @@ func (s *viewState) renderFailedManagedCard(c *ui.Context) {
 	state := s.engineState
 	actions := func() {
 		if s.canStartManagedEngine() {
-			if primaryIconButton(c, remixicon.RotateCw, tr(c, "services.card.action.retry")).Clicked() {
-				s.startManagedEngine()
-			}
+			primaryIconButton(c, remixicon.RotateCw, tr(c, "services.card.action.retry")).OnClick(s.startManagedEngine)
 		}
 		if state.LogPath != "" {
-			if outlineIconButton(c, remixicon.FileText, tr(c, "services.card.action.log")).Clicked() {
-				s.openEngineCardLog(state.LogPath)
-			}
+			outlineIconButton(c, remixicon.FileText, tr(c, "services.card.action.log")).OnClick(func() { s.openEngineCardLog(state.LogPath) })
 		}
 	}
 	if state.Error != nil {
 		errorRecoveryBannerWithHeadline(c, tr(c, "services.failed.title"), "", state.Error, actions)
 		return
 	}
-	noticeBanner(c, noticeBannerOptions{
-		Kind:    stateDanger,
-		Icon:    remixicon.CircleAlert,
-		Title:   tr(c, "services.failed.title"),
-		Actions: actions,
-	})
+	noticeBanner(c, noticeBannerOptions{Kind: stateDanger, Icon: remixicon.CircleAlert, Title: tr(c, "services.failed.title"), Actions: actions})
 }
 
 func (s *viewState) renderIdleManagedCard(c *ui.Context) {
-	t := tokens(c)
 	emptyGuideCard(c, emptyGuideOptions{
-		Icon:        remixicon.Server,
-		Title:       tr(c, "services.empty.title"),
-		Description: tr(c, "services.empty.desc"),
-		Surface:     emptySunken,
+		Icon: remixicon.Server, Title: tr(c, "services.empty.title"), Description: tr(c, "services.empty.desc"), Surface: emptySunken,
 		Action: func() {
-			ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+			hWrapCenter(c, tokens(c).Density.Row, func() {
 				if s.remoteView() {
-					if leadingIconButton(c, components.ButtonPrimary, remixicon.Plus, tr(c, "common.action.start_model")).
-						Disabled(!s.activeNodeOnline() || s.busy).Clicked() {
-						s.openServiceParamsDrawerForNew()
-					}
+					leadingIconButton(c, components.ButtonPrimary, remixicon.Plus, tr(c, "common.action.start_model")).
+						Disabled(!s.activeNodeOnline() || s.busy).OnClick(s.openServiceParamsDrawerForNew)
 				} else if s.canStartManagedEngine() {
-					if primaryActionButton(c, tr(c, "common.action.start_service"), s.actionBusy("start-engine")).Disabled(s.busy).Clicked() {
-						s.startManagedEngine()
-					}
+					primaryActionButton(c, tr(c, "common.action.start_service"), s.actionBusy("start-engine")).
+						Disabled(s.busy).OnClick(s.startManagedEngine)
 				}
-				if button(c, tr(c, "overview.action.view_recommendations")).Clicked() {
-					s.navigateTo("overview", "")
-				}
-				if button(c, tr(c, "common.action.open_models")).Clicked() {
-					s.navigateTo("models", "")
-				}
+				button(c, tr(c, "overview.action.view_recommendations")).OnClick(func() { s.navigateTo("overview", "") })
+				button(c, tr(c, "common.action.open_models")).OnClick(func() { s.navigateTo("models", "") })
 			})
 		},
 	})
 }
+
+func defaultServiceContextSize(v int64) int64 { return cmp.Or(v, int64(8192)) }

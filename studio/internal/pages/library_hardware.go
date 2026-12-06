@@ -1,7 +1,9 @@
 package pages
 
 import (
+	"cmp"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -13,16 +15,11 @@ import (
 
 func (s *viewState) sidebarHardwareRow(c *ui.Context) {
 	t := tokens(c)
-	isRemote := s.remoteView()
-	node := s.activeNode()
-	reg := s.activeRegistry()
-	dev := s.activeDevice()
+	isRemote, node, reg, dev := s.remoteView(), s.activeNode(), s.activeRegistry(), s.activeDevice()
 	snapshot, parseError := parseDeviceSnapshot(dev.Snapshot)
 	summary := s.hardwareCompactSummary(c, snapshot, parseError)
 	if isRemote {
-		if label := s.nodeHardwareLabel(c, node); label != "" {
-			summary = label
-		}
+		summary = cmp.Or(s.nodeHardwareLabel(c, node), summary)
 		if reg.DiskFreeBytes != nil {
 			summary += " · " + trf(c, "nodes.lib.hw_disk_free", "disk", formatDownloadBytes(*reg.DiskFreeBytes))
 		}
@@ -31,37 +28,17 @@ func (s *viewState) sidebarHardwareRow(c *ui.Context) {
 	scanned := !reg.ScanIncomplete && reg.ModelError == nil
 	badges := libraryHardwareBadges(isRemote && !node.Online, scanned, registryTaskAssets(reg))
 
-	dot := false
-	kind := stateSuccess
-	highlight := false
+	dot, kind, highlight := false, stateSuccess, false
 	if parseError != nil || (!isRemote && s.device.LastError != nil && !s.suppressOutdatedCLIError(s.device.LastError)) {
-		dot = true
-		kind = stateDanger
-		highlight = true
-	} else {
-		for _, b := range badges {
-			if b.kind == stateWarning {
-				dot = true
-				kind = stateWarning
-				break
-			}
-		}
+		dot, kind, highlight = true, stateDanger, true
+	} else if slices.ContainsFunc(badges, func(b hardwareBadge) bool { return b.kind == stateWarning }) {
+		dot, kind = true, stateWarning
 	}
 
-	hwHint := hardwarePrimaryBrandHint(snapshot.object("hardware"))
-	if hwHint == "" {
-		hwHint = summary
-	}
-
+	hwHint := cmp.Or(hardwarePrimaryBrandHint(snapshot.object("hardware")), summary)
 	s.sidebarStatusRow(c, sidebarStatusSpec{
-		key:       "sidebar-hardware-status",
-		label:     summary,
-		ariaLabel: tr(c, "library.hw.title") + " · " + summary,
-		dot:       dot,
-		kind:      kind,
-		highlight: highlight,
-		progress:  -1,
-		popWidth:  c.Theme().Space(96),
+		key: "sidebar-hardware-status", label: summary, ariaLabel: tr(c, "library.hw.title") + " · " + summary,
+		dot: dot, kind: kind, highlight: highlight, progress: -1, popWidth: c.Theme().Space(96),
 		leadingWith: func(hovered bool) {
 			iconColor := t.Color.FgSecondary
 			if highlight {
@@ -78,22 +55,11 @@ func (s *viewState) sidebarHardwareRow(c *ui.Context) {
 	})
 }
 
-func (s *viewState) sidebarHardwarePopoverContent(
-	c *ui.Context,
-	isRemote bool,
-	snapshot deviceObject,
-	parseError error,
-	summary string,
-	badges []hardwareBadge,
-	close func(),
-) {
+func (s *viewState) sidebarHardwarePopoverContent(c *ui.Context, isRemote bool, snapshot deviceObject, parseError error, summary string, badges []hardwareBadge, close func()) {
 	t := tokens(c)
-	hwHint := hardwarePrimaryBrandHint(snapshot.object("hardware"))
-	if hwHint == "" {
-		hwHint = summary
-	}
+	hwHint := cmp.Or(hardwarePrimaryBrandHint(snapshot.object("hardware")), summary)
 	ui.Column(c.Key("library-hw-popover")).FillWidth().Gap(t.Density.Row).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+		hRow(c, t.Density.Row, func() {
 			renderBrandHardwareIcon(c, hwHint, 15, remixicon.Cpu, stateColor(c, stateActive))
 			ui.Text(c, summary).Bold().FontSize(t.Type.Body).FontFeatures("tnum").Grow(1).MinWidth(0).SingleLine()
 			if !isRemote {
@@ -102,13 +68,10 @@ func (s *viewState) sidebarHardwarePopoverContent(
 		})
 		ui.Row(c.Key("library-hw-badges")).FillWidth().MinHeight(t.Control.MD).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
 			for _, b := range badges {
-				inlineBadge(c, tr(c, b.key), b.kind, badgeOptions{Size: sizeSM})
+				smBadge(c, tr(c, b.key), b.kind, badgeSoft)
 				if b.action != "" {
 					targetPage := b.page
-					ghostButton(c, tr(c, b.action)).OnClick(func() {
-						s.navigateTo(targetPage, "")
-						close()
-					})
+					ghostButton(c, tr(c, b.action)).OnClick(func() { s.navigateTo(targetPage, ""); close() })
 				}
 			}
 		})
@@ -131,8 +94,7 @@ func (s *viewState) hardwareCompactSummary(c *ui.Context, snapshot deviceObject,
 	if snapshot == nil || parseError != nil {
 		return tr(c, "library.hw.title")
 	}
-	hw := snapshot.object("hardware")
-	missing := tr(c, "common.unknown")
+	hw, missing := snapshot.object("hardware"), tr(c, "common.unknown")
 	var parts []string
 	if cpu := deviceMeasurementFor(c, hw, "cpu_model", false); cpu != "" && cpu != missing {
 		parts = append(parts, cpu)
@@ -140,10 +102,7 @@ func (s *viewState) hardwareCompactSummary(c *ui.Context, snapshot deviceObject,
 	if mem := deviceBytesFor(c, hw["memory_total_bytes"]); mem != "" && mem != missing {
 		parts = append(parts, mem)
 	}
-	if len(parts) == 0 {
-		return tr(c, "library.hw.title")
-	}
-	return strings.Join(parts, " · ")
+	return cmp.Or(strings.Join(parts, " · "), tr(c, "library.hw.title"))
 }
 
 func (s *viewState) libraryHardwareDetails(c *ui.Context, snapshot deviceObject, parseError error) {
@@ -159,24 +118,20 @@ func (s *viewState) libraryHardwareDetails(c *ui.Context, snapshot deviceObject,
 	}
 	errorRecoveryBanner(c, deviceErr, func() {
 		s.libraryDeviceRefreshButton(c, tr(c, "common.retry"))
-		if button(c, tr(c, "common.action.go_settings")).Clicked() {
-			s.openGeneralSettings()
-		}
+		button(c, tr(c, "common.action.go_settings")).OnClick(s.openGeneralSettings)
 	})
 	if parseError != nil {
 		noticeBanner(c, noticeBannerOptions{
-			Kind:    stateDanger,
-			Message: tr(c, "device.error.unreadable_snapshot"),
+			Kind: stateDanger, Message: tr(c, "device.error.unreadable_snapshot"),
 			Actions: func() {
 				s.libraryDeviceRefreshButton(c, tr(c, "device.action.recollect"))
-				button(c, tr(c, "device.action.check_settings")).OnClick(func() { s.openGeneralSettings() })
+				button(c, tr(c, "device.action.check_settings")).OnClick(s.openGeneralSettings)
 			},
 		})
 		return
 	}
 	if snapshot == nil && s.device.LastError == nil && !s.device.Refreshing {
-		t := tokens(c)
-		ui.Text(c, tr(c, "library.hw.summary_uncollected")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+		secondaryCaption(c, tr(c, "library.hw.summary_uncollected"))
 	}
 }
 
@@ -212,14 +167,13 @@ func libraryHardwareBadges(offline, scanned bool, assets taskAssets) []hardwareB
 
 var environmentName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
-func quote(s string) string          { return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'" }
+func quote(s string) string           { return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'" }
 func joinParts(parts []string) string { return strings.Join(parts, " · ") }
 
 func modelTaskAction(c *ui.Context, s *viewState, model core.ModelAsset) {
 	if !model.Available {
 		return
 	}
-	label := tr(c, "models.action.benchmark_with_model")
 	var reason string
 	switch {
 	case s.environmentMissing():
@@ -229,7 +183,7 @@ func modelTaskAction(c *ui.Context, s *viewState, model core.ModelAsset) {
 	case s.roundWorkActive():
 		reason = tr(c, "models.action.benchmark_blocked_hint")
 	}
-	if modelRowButtonClicked(c, cardGhostIconButton, remixicon.Gauge, label, model.Name, reason) {
+	if modelRowButtonClicked(c, cardGhostIconButton, remixicon.Gauge, tr(c, "models.action.benchmark_with_model"), model.Name, reason) {
 		if eng := s.resolveCompatibleEngineForModel(model.Name); eng != "" {
 			s.newBenchmarkWithSelection(eng, model.Name)
 		} else {
@@ -239,8 +193,7 @@ func modelTaskAction(c *ui.Context, s *viewState, model core.ModelAsset) {
 }
 
 func modelRowButtonClicked(c *ui.Context, render func(*ui.Context, func() *ui.SVG, string) ui.Element, icon func() *ui.SVG, label, modelName, reason string) bool {
-	name := label + " · " + modelName
-	renderButton := func() ui.Element { return render(c, icon, "").Label(name) }
+	renderButton := func() ui.Element { return render(c, icon, "").Label(label + " · " + modelName) }
 	if reason != "" {
 		iconButtonWithTooltip(c, reason, func() ui.Element { return renderButton().Disabled(true) })
 		return false
@@ -264,17 +217,12 @@ func (s *viewState) engineBadgeState(engine core.EngineAsset) (string, stateKind
 }
 
 func (s *viewState) engineStateLine(engine core.EngineAsset) string {
-	var parts []string
-	if engine.Family != "" {
-		parts = append(parts, engine.Family)
-	}
+	parts := appendNonEmpty(nil, engine.Family)
 	declLabel := l10n.TR("engine.detail.installation_decl")
 	if engine.Kind == "local_installation" && !strings.Contains(engine.Source, declLabel) {
 		parts = append(parts, declLabel)
 	}
-	if engine.Source != "" {
-		parts = append(parts, engine.Source)
-	}
+	parts = appendNonEmpty(parts, engine.Source)
 	el := s.eligibility(engine.Name)
 	switch el.State {
 	case core.EngineCheckEligible:
@@ -317,10 +265,8 @@ func (s *viewState) engineFit() string {
 			ineligible++
 		}
 	}
-	if s.checks.Checking > 0 {
-		return l10n.TRf("engine.fit.checking", "eligible", strconv.Itoa(eligible), "ineligible", strconv.Itoa(ineligible))
-	}
-	return l10n.TRf("engine.fit.summary", "eligible", strconv.Itoa(eligible), "ineligible", strconv.Itoa(ineligible))
+	key := pick(s.checks.Checking > 0, "engine.fit.checking", "engine.fit.summary")
+	return l10n.TRf(key, "eligible", strconv.Itoa(eligible), "ineligible", strconv.Itoa(ineligible))
 }
 
 func (s *viewState) refreshAssetsAction() {

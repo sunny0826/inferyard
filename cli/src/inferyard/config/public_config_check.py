@@ -1,18 +1,12 @@
 """Offline declared configuration match; runtime preflight is still required."""
 
-from inferyard.config.public_recipe import fingerprint
-from inferyard.config.startup_portability import portable_startup
+from inferyard.config.public_recipe import fingerprint, portable_startup
 from inferyard.errors import EvidenceError
 from inferyard.evidence.storage import local_file, read_json
 
 REQUIRED = {
-    "generation.stop",
-    "execution.probe_prompt",
-    "execution.warmup_prompt",
-    "conditions.background_load",
-    "conditions.profile",
-    "conditions.governor",
-    "conditions.epp",
+    "generation.stop", "execution.probe_prompt", "execution.warmup_prompt",
+    "conditions.background_load", "conditions.profile", "conditions.governor", "conditions.epp",
 }
 
 
@@ -32,8 +26,7 @@ def check_config(root, loaded):
     ):
         check(name, config[section][key], candidate["identities"][name])
     check(
-        "bundle_sha256",
-        fingerprint(loaded.bundle.to_dict()),
+        "bundle_sha256", fingerprint(loaded.bundle.to_dict()),
         candidate["identities"]["bundle_sha256"],
     )
     for section in ("generation", "conditions"):
@@ -58,7 +51,6 @@ def check_config(root, loaded):
         "runtime_verified": False,
         "ready_to_run": False,
         "limitations": [
-            "freeze_plan_and_runtime_preflight_required",
-            "device_equivalence_not_verified",
+            "freeze_plan_and_runtime_preflight_required", "device_equivalence_not_verified",
         ],
     }

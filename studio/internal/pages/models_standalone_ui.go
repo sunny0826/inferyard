@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"cmp"
 	"strconv"
 	"strings"
 
@@ -14,30 +15,19 @@ import (
 func standaloneSvcErrorSig(svc core.EngineState) string {
 	var errCode, errMsg, errDetail string
 	if svc.Error != nil {
-		errCode = svc.Error.Code
-		errMsg = svc.Error.Message
+		errCode, errMsg = svc.Error.Code, svc.Error.Message
 		errDetail = stringDetail(svc.Error.Details, "detail") + "|" + stringDetail(svc.Error.Details, "log_tail")
 	}
 	return strings.Join([]string{
-		svc.ServiceID,
-		svc.StartedAt,
-		strconv.FormatInt(svc.StartTicks, 10),
-		strconv.FormatInt(svc.Pid, 10),
-		svc.LogPath,
-		errCode,
-		errMsg,
-		errDetail,
+		svc.ServiceID, svc.StartedAt, strconv.FormatInt(svc.StartTicks, 10),
+		strconv.FormatInt(svc.Pid, 10), svc.LogPath, errCode, errMsg, errDetail,
 	}, "|")
 }
 
 func (st *standaloneServeState) dismissSvcError(model string, svc core.EngineState) {
-	if model == "" {
-		return
+	if model != "" {
+		setMap(&st.dismissedSvcErrors, model, standaloneSvcErrorSig(svc))
 	}
-	if st.dismissedSvcErrors == nil {
-		st.dismissedSvcErrors = map[string]string{}
-	}
-	st.dismissedSvcErrors[model] = standaloneSvcErrorSig(svc)
 }
 
 func (st *standaloneServeState) isSvcErrorDismissed(model string, svc core.EngineState) bool {
@@ -49,9 +39,7 @@ func (st *standaloneServeState) isSvcErrorDismissed(model string, svc core.Engin
 }
 
 func (s *viewState) standaloneDrawer(c *ui.Context) {
-	drawer(c, &s.standalone.drawerOpen, drawerOptions{
-		Title: tr(c, "common.action.start_model_service"),
-	}, func(_ ui.Element) {
+	drawer(c, &s.standalone.drawerOpen, drawerOptions{Title: tr(c, "common.action.start_model_service")}, func(_ ui.Element) {
 		model, ok := s.findModelAsset(s.standalone.modelName)
 		if !ok {
 			s.standalone.drawerOpen = false
@@ -63,24 +51,17 @@ func (s *viewState) standaloneDrawer(c *ui.Context) {
 			s.standalone.engineName = s.defaultStandaloneEngine(model, engineOptions)
 		}
 		ctxVal, ctxErr := s.resolvedStandaloneContext(model)
-		budgetCtx := ctxVal
-		if budgetCtx <= 0 {
-			budgetCtx = 8192
-		}
-		budget := s.checkMemoryBudget(model.Name, s.standalone.engineName, budgetCtx, nil)
+		budget := s.checkMemoryBudget(model.Name, s.standalone.engineName, pick(ctxVal > 0, ctxVal, int64(8192)), nil)
 		memErr := ""
 		if !budget.Known {
 			memErr = s.standaloneMemoryShortfall(model)
 		}
-
-		memEnough := !budget.Known || budget.Enough
-		canStart := len(engineOptions) > 0 && s.standalone.engineName != "" && ctxErr == "" && memEnough && memErr == "" && !s.busy && !s.standalone.isPreparing(model.Name)
+		canStart := len(engineOptions) > 0 && s.standalone.engineName != "" && ctxErr == "" && (!budget.Known || budget.Enough) && memErr == "" && !s.busy && !s.standalone.isPreparing(model.Name)
 		drawerScrollScaffold(c, "standalone-drawer-scroll", func() {
 			keyValueRowWithIcon(c, tr(c, "common.model"), modelLabel(model), false, func() {
 				renderBrandModelIcon(c, modelLabel(model)+" "+s.modelIconHint(model.Name), 15)
 			})
-			ui.Column(c.Key("standalone-drawer-engine-slot")).FillWidth().MinHeight(62).
-				Transition(sizeHeightTransition(c)).Children(func() {
+			ui.Column(c.Key("standalone-drawer-engine-slot")).FillWidth().MinHeight(62).Transition(sizeHeightTransition(c)).Children(func() {
 				if len(engineOptions) == 0 {
 					if s.checks.Checking > 0 {
 						ui.Text(c, trf(c, "dashboard.candidate.verifying_engines", "count", s.checks.Checking)).TextColor(c.Theme().TextMuted)
@@ -91,28 +72,22 @@ func (s *viewState) standaloneDrawer(c *ui.Context) {
 					s.engineSelectField(c, "standalone-drawer-engine-select", tr(c, "common.engine"), "", &s.standalone.engineName, engineOptions)
 				}
 			})
-
-			ctxOptions := standaloneContextOptions(model)
 			ctxHint := ""
 			if model.ContextLength != nil && *model.ContextLength > 0 {
 				ctxHint = trf(c, "models.serve.drawer.context_limit", "limit", strconv.FormatInt(*model.ContextLength, 10))
 			}
-			selectFieldStableHint(c, tr(c, "common.context_length"), ctxHint, &s.standalone.contextPreset, ctxOptions)
+			selectFieldStableHint(c, tr(c, "common.context_length"), ctxHint, &s.standalone.contextPreset, standaloneContextOptions(model))
 			collapseReveal(c, "standalone-drawer-custom-ctx", s.standalone.contextPreset == standaloneCustomContext, 0, func() {
 				field(c, tr(c, "models.serve.drawer.context_custom_label"), &s.standalone.customContext)
 			})
 			compactNoticeReveal(c, "standalone-drawer-ctx-err", ctxErr != "", 0, stateWarning, ctxErr)
-			collapseReveal(c, "standalone-drawer-mem-budget", budget.Known, 0, func() {
-				s.serviceMemoryBudgetBar(c, budget)
-			})
+			collapseReveal(c, "standalone-drawer-mem-budget", budget.Known, 0, func() { s.serviceMemoryBudgetBar(c, budget) })
 			compactNoticeReveal(c, "standalone-drawer-mem-err", !budget.Known && memErr != "", 0, stateWarning, memErr)
 		}, func() {
-			button(c, tr(c, "common.cancel")).OnClick(func() {
-				s.standalone.drawerOpen = false
-			})
-			if primaryButton(c, tr(c, "common.action.start_model")).Disabled(!canStart).Clicked() {
+			button(c, tr(c, "common.cancel")).OnClick(func() { s.standalone.drawerOpen = false })
+			primaryButton(c, tr(c, "common.action.start_model")).Disabled(!canStart).OnClick(func() {
 				s.launchStandalone(model.Name, s.standalone.engineName, ctxVal)
-			}
+			})
 		})
 	})
 }
@@ -120,11 +95,10 @@ func (s *viewState) standaloneDrawer(c *ui.Context) {
 func (s *viewState) standaloneDialogs(c *ui.Context) {
 	c.Key("standalone-switch-dialog")
 	switchTitle := tr(c, "models.serve.switch.title")
-	switchRes := confirmAlertDialog(c, &s.standalone.switchConfirm, switchTitle, switchTitle, trf(c, "models.serve.switch.message", "model", s.standalone.switchModel), tr(c, "models.serve.action.switch_confirm"), "", false)
-	if switchRes == components.DialogConfirmed || switchRes == components.DialogCancelled {
+	if res := confirmAlertDialog(c, &s.standalone.switchConfirm, switchTitle, switchTitle, trf(c, "models.serve.switch.message", "model", s.standalone.switchModel), tr(c, "models.serve.action.switch_confirm"), "", false); res == components.DialogConfirmed || res == components.DialogCancelled {
 		targetName, prefill, action := s.standalone.switchModel, s.standalone.switchPrefill, s.standalone.switchAction
 		s.standalone.switchConfirm, s.standalone.switchModel, s.standalone.switchPrefill, s.standalone.switchAction = false, "", false, nil
-		if switchRes == components.DialogConfirmed {
+		if res == components.DialogConfirmed {
 			if action == nil {
 				action = func() {
 					if target, ok := s.findModelAsset(targetName); ok {
@@ -138,18 +112,16 @@ func (s *viewState) standaloneDialogs(c *ui.Context) {
 
 	c.Key("standalone-benchmark-handoff-dialog")
 	activeCount := len(s.activeStandaloneServices())
-	titleKey, msgKey, confirmKey := "models.serve.handoff.title", "models.serve.handoff.message", "models.serve.handoff.confirm"
-	handoffMsg := tr(c, msgKey)
+	titleKey, confirmKey, handoffMsg := "models.serve.handoff.title", "models.serve.handoff.confirm", tr(c, "models.serve.handoff.message")
 	if activeCount > 1 {
-		titleKey, msgKey, confirmKey = "models.serve.handoff.multi_title", "models.serve.handoff.multi_message", "models.serve.handoff.multi_confirm"
-		handoffMsg = trf(c, msgKey, "count", strconv.Itoa(activeCount))
+		titleKey, confirmKey = "models.serve.handoff.multi_title", "models.serve.handoff.multi_confirm"
+		handoffMsg = trf(c, "models.serve.handoff.multi_message", "count", strconv.Itoa(activeCount))
 	}
 	handoffTitle := tr(c, titleKey)
-	handoffRes := confirmAlertDialog(c, &s.standalone.benchmarkConfirm, handoffTitle, handoffTitle, handoffMsg, tr(c, confirmKey), "", false)
-	if handoffRes == components.DialogConfirmed || handoffRes == components.DialogCancelled {
+	if res := confirmAlertDialog(c, &s.standalone.benchmarkConfirm, handoffTitle, handoffTitle, handoffMsg, tr(c, confirmKey), "", false); res == components.DialogConfirmed || res == components.DialogCancelled {
 		next := s.standalone.benchmarkAction
 		s.standalone.benchmarkConfirm, s.standalone.benchmarkAction = false, nil
-		if handoffRes == components.DialogConfirmed {
+		if res == components.DialogConfirmed {
 			s.stopActiveServiceThen(next)
 		}
 	}
@@ -160,29 +132,19 @@ func (s *viewState) renderModelStandaloneBadge(c *ui.Context, m core.ModelAsset)
 		inlineBadge(c, tr(c, "common.unavailable"), stateWarning, badgeOptions{Style: badgeDot, Size: sizeSM})
 		return
 	}
-	rowState, _, _, _, _ := s.standaloneRowState(m)
-	switch rowState {
+	switch rowState, _, _, _, _ := s.standaloneRowState(m); rowState {
 	case "preparing", "starting", "running", "stopping":
-		kind := stateActive
-		if rowState == "running" {
-			kind = stateSuccess
-		}
-		inlineBadge(c, tr(c, "models.serve.badge."+rowState), kind, badgeOptions{Style: badgeDot, Size: sizeSM})
+		inlineBadge(c, tr(c, "models.serve.badge."+rowState), pick(rowState == "running", stateSuccess, stateActive), badgeOptions{Style: badgeDot, Size: sizeSM})
 	case "failed":
 		inlineBadge(c, tr(c, "models.serve.badge.failed"), stateDanger, badgeOptions{Style: badgeDot, Size: sizeSM})
 	}
 }
 
 type modelStandaloneSubrow struct {
-	rowState   string
-	svc        core.EngineState
-	endpoint   string
-	logPath    string
-	webURL     string
-	webOK      bool
-	apiErr     *core.ApiError
-	errSummary string
-	hasLastErr bool
+	rowState, endpoint, logPath, webURL, errSummary string
+	svc                                             core.EngineState
+	webOK, hasLastErr                               bool
+	apiErr                                          *core.ApiError
 }
 
 func (sub modelStandaloneSubrow) visible() bool {
@@ -201,12 +163,7 @@ func (s *viewState) prepareModelStandaloneSubrow(m core.ModelAsset) modelStandal
 		return modelStandaloneSubrow{}
 	}
 	rowState, svc, endpoint, logPath, canWebUI := s.standaloneRowState(m)
-	sub := modelStandaloneSubrow{
-		rowState: rowState,
-		svc:      svc,
-		endpoint: endpoint,
-		logPath:  logPath,
-	}
+	sub := modelStandaloneSubrow{rowState: rowState, svc: svc, endpoint: endpoint, logPath: logPath}
 	switch rowState {
 	case "preparing", "starting", "running", "stopping":
 		if canWebUI {
@@ -215,13 +172,9 @@ func (s *viewState) prepareModelStandaloneSubrow(m core.ModelAsset) modelStandal
 	case "failed":
 		lastErr := s.standalone.lastErrors[m.Name]
 		sub.hasLastErr = lastErr != nil
-		apiErr := lastErr
-		if apiErr == nil {
-			apiErr = svc.Error
-		}
-		sub.apiErr = apiErr
-		if apiErr != nil {
-			sub.errSummary = apiErrorSummary(apiErr)
+		sub.apiErr = pick(lastErr != nil, lastErr, svc.Error)
+		if sub.apiErr != nil {
+			sub.errSummary = apiErrorSummary(sub.apiErr)
 		}
 	}
 	return sub
@@ -236,20 +189,14 @@ func (s *viewState) renderModelStandaloneSubrow(c *ui.Context, m core.ModelAsset
 	case "preparing", "starting", "running", "stopping":
 		studioTooltipGroup(c, ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
 			if sub.endpoint != "" {
-				ui.Text(c, sub.endpoint).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
-				outlineIconButton(c, remixicon.Copy, tr(c, "engine.action.copy_endpoint")).OnClick(func() {
-					s.copyServiceEndpoint(c, sub.svc)
-				})
+				captionNum(c, sub.endpoint).SingleLine()
+				outlineIconButton(c, remixicon.Copy, tr(c, "engine.action.copy_endpoint")).OnClick(func() { s.copyServiceEndpoint(c, sub.svc) })
 			}
 			if sub.webOK {
-				outlineIconButton(c, remixicon.ExternalLink, tr(c, "common.action.open_web_ui")).OnClick(func() {
-					s.openEngineWebUI(c, sub.webURL)
-				})
+				outlineIconButton(c, remixicon.ExternalLink, tr(c, "common.action.open_web_ui")).OnClick(func() { s.openEngineWebUI(c, sub.webURL) })
 			}
 			if sub.logPath != "" {
-				outlineIconButton(c, remixicon.FileText, tr(c, "common.action.open_log")).OnClick(func() {
-					s.openEngineCardLog(sub.logPath)
-				})
+				outlineIconButton(c, remixicon.FileText, tr(c, "common.action.open_log")).OnClick(func() { s.openEngineCardLog(sub.logPath) })
 			}
 		})
 	case "failed":
@@ -268,14 +215,12 @@ func (s *viewState) renderModelStandaloneSubrow(c *ui.Context, m core.ModelAsset
 			}
 			if sub.apiErr != nil {
 				dismissLabel := tr(c, "models.serve.action.dismiss_error")
-				cardGhostIconButton(c, remixicon.X, dismissLabel).
-					Label(dismissLabel + " · " + m.Name).
-					OnClick(func() {
-						s.standalone.setLastError(m.Name, nil)
-						if sub.svc.State == "failed" {
-							s.standalone.dismissSvcError(m.Name, sub.svc)
-						}
-					})
+				cardGhostIconButton(c, remixicon.X, dismissLabel).Label(dismissLabel + " · " + m.Name).OnClick(func() {
+					s.standalone.setLastError(m.Name, nil)
+					if sub.svc.State == "failed" {
+						s.standalone.dismissSvcError(m.Name, sub.svc)
+					}
+				})
 			}
 		})
 	}
@@ -288,48 +233,25 @@ func (s *viewState) renderModelStandalonePrimaryAction(c *ui.Context, m core.Mod
 	rowState, _, _, _, _ := s.standaloneRowState(m)
 	switch rowState {
 	case "preparing":
-		t := tokens(c)
-		rad := max(t.Radius.SM, t.Radius.Control-2)
-		prepLabel := tr(c, "models.serve.badge.preparing")
-		b := ui.ButtonBase(c).
-			Size(28, 28).
-			Shrink(0).
-			Radius(rad).
-			AlignSelf(ui.Center).
-			AlignItems(ui.Center).
-			Justify(ui.Center).
-			Background(t.Color.AccentSubtleBg).
-			Border(1, t.Color.Accent.Alpha(.28)).
-			TextColor(t.Color.Accent).
-			Label(prepLabel + " · " + m.Name).
-			Disabled(true)
-		b.Children(func() {
-			dotLoader(c, dots.PatternOrbit, 14, t.Color.Accent, prepLabel)
-		})
+		t, prepLabel := tokens(c), tr(c, "models.serve.badge.preparing")
+		b := ui.ButtonBase(c).Size(28, 28).Shrink(0).Radius(max(t.Radius.SM, t.Radius.Control-2)).
+			AlignSelf(ui.Center).AlignItems(ui.Center).Justify(ui.Center).
+			Background(t.Color.AccentSubtleBg).Border(1, t.Color.Accent.Alpha(.28)).TextColor(t.Color.Accent).
+			Label(prepLabel + " · " + m.Name).Disabled(true)
+		b.Children(func() { dotLoader(c, dots.PatternOrbit, 14, t.Color.Accent, prepLabel) })
 		studioTooltip(c, b, prepLabel)
 		return
 	case "starting", "running", "stopping":
-		stopLabel := tr(c, "common.stop")
-		var reason string
-		if rowState == "stopping" {
-			reason = tr(c, "models.serve.badge.stopping")
-		} else if s.busy {
-			reason = tr(c, "models.action.blocked.busy")
-		}
-		if modelRowButtonClicked(c, cardActiveDangerIconButton, remixicon.Square, stopLabel, m.Name, reason) {
+		reason := pick(rowState == "stopping", tr(c, "models.serve.badge.stopping"), pick(s.busy, tr(c, "models.action.blocked.busy"), ""))
+		if modelRowButtonClicked(c, cardActiveDangerIconButton, remixicon.Square, tr(c, "common.stop"), m.Name, reason) {
 			s.pendingDestructive = destructiveRequest{kind: string(destructiveStopStandalone), id: m.Name}
 		}
 		return
 	}
-	label := tr(c, "common.start")
-	render := cardPrimaryIconButton
-	icon := remixicon.Play
 	retry := rowState == "failed"
-	if retry {
-		label = tr(c, "common.retry")
-		render = cardGhostIconButton
-		icon = remixicon.RotateCw
-	}
+	label := tr(c, pick(retry, "common.retry", "common.start"))
+	render := pick(retry, cardGhostIconButton, cardPrimaryIconButton)
+	icon := pick(retry, remixicon.RotateCw, remixicon.Play)
 	reason := s.standaloneStartBlockReason()
 	if reason == "" && s.serveProbing {
 		reason = tr(c, "models.serve.blocked.probing")
@@ -343,20 +265,13 @@ func (s *viewState) renderModelStandalonePrimaryAction(c *ui.Context, m core.Mod
 }
 
 func (s *viewState) standaloneStopDialog(c *ui.Context) {
-	targetModel := ""
-	if destructiveKind(s.pendingDestructive.kind) == destructiveStopStandalone {
-		targetModel = s.pendingDestructive.id
-	}
+	targetModel := pick(destructiveKind(s.pendingDestructive.kind) == destructiveStopStandalone, s.pendingDestructive.id, "")
 	var targetID string
-	displayModel := targetModel
-	disabled := !s.idleForEngineStop()
+	displayModel, disabled := targetModel, !s.idleForEngineStop()
 	if targetModel != "" {
 		if m, ok := s.findModelAsset(targetModel); ok {
 			rowState, svc, _, _, _ := s.standaloneRowState(m)
-			targetID = svc.ServiceID
-			if title := s.serviceModelTitle(c, svc); title != "" {
-				displayModel = title
-			}
+			targetID, displayModel = svc.ServiceID, cmp.Or(s.serviceModelTitle(c, svc), displayModel)
 			if rowState != "starting" && rowState != "running" {
 				disabled = true
 			}
@@ -365,12 +280,9 @@ func (s *viewState) standaloneStopDialog(c *ui.Context) {
 		}
 	}
 	if s.destructiveDialogModal(c, destructiveOption{
-		kind:         destructiveStopStandalone,
-		id:           targetModel,
-		label:        tr(c, "common.confirm.stop_engine.label"),
+		kind: destructiveStopStandalone, id: targetModel, label: tr(c, "common.confirm.stop_engine.label"),
 		confirmLabel: tr(c, "services.card.stop_confirm_action"),
-		prompt:       trf(c, "services.card.stop_confirm_prompt", "model", displayModel),
-		disabled:     disabled,
+		prompt:       trf(c, "services.card.stop_confirm_prompt", "model", displayModel), disabled: disabled,
 	}) {
 		if targetID != "" {
 			s.stopManagedServiceByID(targetID)

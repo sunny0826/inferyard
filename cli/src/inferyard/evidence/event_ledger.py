@@ -4,7 +4,7 @@ from inferyard import SCHEMA_VERSION
 from inferyard.contracts.lab_observation import is_idle
 from inferyard.contracts.validation import validate_document
 from inferyard.errors import ContractError, EvidenceError
-from inferyard.evidence.formats import require_core
+from inferyard.evidence.storage import require_core
 
 PROJECTION_EVENTS = frozenset(
     "request_started request_finished score duration_started duration_closed run_stopped idle_observed native_observed".split()

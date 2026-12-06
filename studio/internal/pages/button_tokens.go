@@ -160,11 +160,15 @@ var (
 	}
 )
 
-func tactilePrimaryTokens(dark bool) tactileVariantTokens   { return tactilePrimaryTable[darkIdx(dark)] }
-func tactileSecondaryTokens(dark bool) tactileVariantTokens { return tactileSecondaryTable[darkIdx(dark)] }
-func tactileTertiaryTokens(dark bool) tactileVariantTokens  { return tactileTertiaryTable[darkIdx(dark)] }
-func tactileGhostTokens(dark bool) tactileVariantTokens     { return tactileGhostTable[darkIdx(dark)] }
-func tactileTextTokens(dark bool) tactileVariantTokens      { return tactileTextTable[darkIdx(dark)] }
+func tactilePrimaryTokens(dark bool) tactileVariantTokens { return tactilePrimaryTable[darkIdx(dark)] }
+func tactileSecondaryTokens(dark bool) tactileVariantTokens {
+	return tactileSecondaryTable[darkIdx(dark)]
+}
+func tactileTertiaryTokens(dark bool) tactileVariantTokens {
+	return tactileTertiaryTable[darkIdx(dark)]
+}
+func tactileGhostTokens(dark bool) tactileVariantTokens { return tactileGhostTable[darkIdx(dark)] }
+func tactileTextTokens(dark bool) tactileVariantTokens  { return tactileTextTable[darkIdx(dark)] }
 
 func tactileButtonTokensFor(variant components.ButtonVariant, dark bool) tactileVariantTokens {
 	switch variant {

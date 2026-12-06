@@ -1,15 +1,12 @@
 package core
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
-
 	"inferyard/studio/internal/inferyard"
 	"os"
 	"path/filepath"
-
+	"runtime/debug"
 	"testing"
 	"time"
 )
@@ -19,34 +16,30 @@ func testService(t *testing.T, execute Executor) *Service {
 	ctx, c := context.WithCancel(context.Background())
 	t.Cleanup(c)
 	s, e := New(ctx, Options{SettingsPath: filepath.Join(t.TempDir(), "settings.json"), Execute: execute, HostStatePath: filepath.Join(t.TempDir(), "host.json")})
-	if e != nil {
-		t.Fatal(e)
-	}
+	must(t, e)
 	s.settings.InferyardPath = ptr(os.Args[0])
 	return s
 }
+
 func version(args []string) (inferyard.Execution, bool) {
-	if args[0] == "--version" {
+	if len(args) > 0 && args[0] == "--version" {
 		return inferyard.Execution{ExitCode: 0, Stdout: []byte("inferyard 1.0 source=release\n")}, true
 	}
 	return inferyard.Execution{}, false
 }
+
 func result(code int) inferyard.Execution {
 	return inferyard.Execution{ExitCode: code, Stdout: []byte(`{"command":"run","status":"complete","completeness":"complete","limitations":[]}`)}
 }
+
 func config(t *testing.T, root, bundle string) string {
 	t.Helper()
 	p := filepath.Join(t.TempDir(), "config.toml")
-	bundleRaw, _ := json.Marshal(map[string]string{"bundle_id": bundle})
-	if e := os.WriteFile(filepath.Join(filepath.Dir(p), bundle+".json"), bundleRaw, 0600); e != nil {
-		t.Fatal(e)
-	}
-	e := os.WriteFile(p, []byte(fmt.Sprintf("[output]\nroot = %q\n[bundle]\npath = %q\n[endpoint]\nserver_pid = 1\nprocess_start_ticks = 1\n", root, bundle+".json")), 0600)
-	if e != nil {
-		t.Fatal(e)
-	}
+	mustWriteJSON(t, filepath.Join(filepath.Dir(p), bundle+".json"), map[string]string{"bundle_id": bundle}, 0o600)
+	mustWriteFile(t, p, []byte(fmt.Sprintf("[output]\nroot = %q\n[bundle]\npath = %q\n[endpoint]\nserver_pid = 1\nprocess_start_ticks = 1\n", root, bundle+".json")), 0o600)
 	return p
 }
+
 func wait(t *testing.T, f func() bool) {
 	t.Helper()
 	end := time.Now().Add(5 * time.Second)
@@ -58,6 +51,22 @@ func wait(t *testing.T, f func() bool) {
 	}
 	t.Fatal("timed out")
 }
+
+func writeStudioReport(t *testing.T, dir, runID, runPath string) {
+	t.Helper()
+	writeMutatedStudioReport(t, dir, func(_, run map[string]any) {
+		source := run["source"].(map[string]any)
+		source["run_id"], source["path"] = runID, runPath
+	})
+}
+
+func mustResolve(t *testing.T, root, path string) string {
+	t.Helper()
+	p, e := Resolve(root, path)
+	must(t, e)
+	return p
+}
+
 func TestQueueCancellationAndExitMapping(t *testing.T) {
 	started := make(chan struct{}, 1)
 	s := testService(t, func(ctx context.Context, _ string, args ...string) (inferyard.Execution, error) {
@@ -72,21 +81,15 @@ func TestQueueCancellationAndExitMapping(t *testing.T) {
 	root := filepath.Join(ws, "results")
 	s.settings.WorkspaceRoot = &ws
 	tasks, e := s.StartRuns(StartRunsRequest{ConfigPaths: []string{config(t, root, "a"), config(t, root, "b")}})
-	if e != nil {
-		t.Fatal(e)
-	}
+	mustAPI(t, e)
 	<-started
-	queued, e := s.CancelRun(tasks[1].TaskId)
-	if e != nil || queued.State != "cancelled" || queued.Exit != nil || queued.FinishedAt == nil {
+	if queued, e := s.CancelRun(tasks[1].TaskId); e != nil || queued.State != "cancelled" || queued.Exit != nil || queued.FinishedAt == nil {
 		t.Fatalf("queued cancellation: %+v %v", queued, e)
 	}
 	_, e = s.CancelRun(tasks[0].TaskId)
-	if e != nil {
-		t.Fatal(e)
-	}
+	mustAPI(t, e)
 	wait(t, func() bool { v, _ := s.RunDetail(tasks[0].TaskId); return v.Task.State == "cancelled" })
-	v, _ := s.RunDetail(tasks[0].TaskId)
-	if v.Task.Exit.ExitCode != 130 {
+	if v, _ := s.RunDetail(tasks[0].TaskId); v.Task.Exit.ExitCode != 130 {
 		t.Fatal(v)
 	}
 	select {
@@ -97,6 +100,7 @@ func TestQueueCancellationAndExitMapping(t *testing.T) {
 	if _, e = s.CancelRun(tasks[0].TaskId); e == nil || e.Details["reason"] != "invalid_state" {
 		t.Fatal(e)
 	}
+	wantStates := map[int]string{0: "done", 2: "failed", 3: "done", 4: "failed", 130: "cancelled"}
 	for _, code := range []int{0, 2, 3, 4, 130} {
 		t.Run(fmt.Sprint(code), func(t *testing.T) {
 			s := testService(t, func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
@@ -106,19 +110,12 @@ func TestQueueCancellationAndExitMapping(t *testing.T) {
 				return result(code), nil
 			})
 			ws := t.TempDir()
-			root := filepath.Join(ws, "results")
 			s.settings.WorkspaceRoot = &ws
-			ts, e := s.StartRuns(StartRunsRequest{ConfigPaths: []string{config(t, root, "a")}, AllowSingleBundle: ptr(true)})
-			if e != nil {
-				t.Fatal(e)
-			}
+			ts, e := s.StartRuns(StartRunsRequest{ConfigPaths: []string{config(t, filepath.Join(ws, "results"), "a")}, AllowSingleBundle: ptr(true)})
+			mustAPI(t, e)
 			wait(t, func() bool { v, _ := s.RunDetail(ts[0].TaskId); return terminal(v.Task.State) })
 			v, _ := s.RunDetail(ts[0].TaskId)
-			want := map[int]string{0: "done", 2: "failed", 3: "done", 4: "failed", 130: "cancelled"}[code]
-			if v.Task.State != want {
-				t.Fatal(v)
-			}
-			if code == 3 && str(v.Task.Exit.Completeness) != "incomplete" {
+			if v.Task.State != wantStates[code] || (code == 3 && str(v.Task.Exit.Completeness) != "incomplete") {
 				t.Fatal(v)
 			}
 		})
@@ -126,8 +123,7 @@ func TestQueueCancellationAndExitMapping(t *testing.T) {
 }
 
 func TestContainmentAndSourceValidation(t *testing.T) {
-	root := t.TempDir()
-	outside := t.TempDir()
+	root, outside := t.TempDir(), t.TempDir()
 	if _, e := Resolve(root, "../escape"); e == nil {
 		t.Fatal("escape")
 	}
@@ -146,26 +142,24 @@ func TestContainmentAndSourceValidation(t *testing.T) {
 		}
 	}
 }
+
 func TestReportCreationAndResumeValidation(t *testing.T) {
 	s := testService(t, func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
 		if v, ok := version(args); ok {
 			return v, nil
 		}
 		dir := args[len(args)-1]
-		os.MkdirAll(dir, 0700)
+		mustMkdir(t, dir)
 		writeStudioReport(t, dir, "fixture-run", args[2])
 		return result(0), nil
 	})
 	ws := t.TempDir()
 	root := filepath.Join(ws, "results")
 	run := filepath.Join(root, "run")
-	os.MkdirAll(run, 0700)
 	for _, name := range []string{"inputs.json", "events.jsonl"} {
 		raw, e := os.ReadFile(filepath.Join("../evidence/testdata/run", name))
-		if e != nil {
-			t.Fatal(e)
-		}
-		os.WriteFile(filepath.Join(run, name), raw, 0600)
+		must(t, e)
+		mustWriteFile(t, filepath.Join(run, name), raw, 0o600)
 	}
 	s.settings.WorkspaceRoot = &ws
 	if _, e := s.Resume(ResumeRunRequest{FromRun: run}); e == nil || e.Details["reason"] != "not_resumable" {
@@ -175,52 +169,60 @@ func TestReportCreationAndResumeValidation(t *testing.T) {
 		t.Fatal(e)
 	}
 	r, e := s.CreateReport(CreateReportRequest{[]string{run}})
-	if e != nil {
-		t.Fatal(e)
-	}
+	mustAPI(t, e)
 	if r.RunIds[0] != "fixture-run" || str(r.RunPaths[0]) != mustResolve(t, root, run) {
 		t.Fatal(r)
 	}
-	r2, e := s.CreateReport(CreateReportRequest{[]string{run}})
-	if e != nil || r2.ReportId == r.ReportId {
+	if r2, e := s.CreateReport(CreateReportRequest{[]string{run}}); e != nil || r2.ReportId == r.ReportId {
 		t.Fatal(r2, e)
 	}
-	os.RemoveAll(run)
-	_, rs, e := s.Reports()
-	if e != nil || len(rs) != 2 || rs[0].RunPaths[0] != nil {
+	_ = os.RemoveAll(run)
+	if _, rs, e := s.Reports(); e != nil || len(rs) != 2 || rs[0].RunPaths[0] != nil {
 		t.Fatal(rs, e)
 	}
 }
 
-func writeStudioReport(t *testing.T, dir, runID, runPath string) {
-	t.Helper()
-	raw, e := os.ReadFile("../inferyard/testdata/studio-report.json")
-	if e != nil {
-		t.Fatal(e)
+func TestCurrentBuildInfoPrefersInjectedValues(t *testing.T) {
+	origVer, origTime, origCommit, origRead := Version, BuildTime, GitCommit, readBuildInfo
+	t.Cleanup(func() { Version, BuildTime, GitCommit, readBuildInfo = origVer, origTime, origCommit, origRead })
+	Version, BuildTime, GitCommit = "0.0.14", "2026-11-25T03:30:00Z", "1234567890abcdef1234567890abcdef12345678"
+	readBuildInfo = func() (*debug.BuildInfo, bool) {
+		return &debug.BuildInfo{Settings: []debug.BuildSetting{
+			{Key: "vcs.revision", Value: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+			{Key: "vcs.modified", Value: "true"},
+		}}, true
 	}
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.UseNumber()
-	var doc map[string]any
-	if e := decoder.Decode(&doc); e != nil {
-		t.Fatal(e)
-	}
-	run := doc["runs"].([]any)[0].(map[string]any)
-	source := run["source"].(map[string]any)
-	source["run_id"], source["path"] = runID, runPath
-	data, e := json.Marshal(doc)
-	if e != nil {
-		t.Fatal(e)
-	}
-	if e := os.WriteFile(filepath.Join(dir, "studio.json"), data, 0600); e != nil {
-		t.Fatal(e)
+	if got := CurrentBuildInfo(); got.Version != "0.0.14" || got.BuildTime != "2026-11-25T03:30:00Z" ||
+		got.GitCommit != "1234567890abcdef1234567890abcdef12345678" || got.Dirty {
+		t.Fatalf("unexpected injected build info: %+v", got)
 	}
 }
 
-func mustResolve(t *testing.T, root, path string) string {
-	t.Helper()
-	p, e := Resolve(root, path)
-	if e != nil {
-		t.Fatal(e)
+func TestCurrentBuildInfoFallsBackToVCSAndPreservesMissingBuildTime(t *testing.T) {
+	origVer, origTime, origCommit, origRead := Version, BuildTime, GitCommit, readBuildInfo
+	t.Cleanup(func() { Version, BuildTime, GitCommit, readBuildInfo = origVer, origTime, origCommit, origRead })
+	Version, BuildTime, GitCommit = "0.0.14", "", ""
+	readBuildInfo = func() (*debug.BuildInfo, bool) {
+		return &debug.BuildInfo{Settings: []debug.BuildSetting{
+			{Key: "vcs.revision", Value: "abcdef0123456789abcdef0123456789abcdef01"},
+			{Key: "vcs.time", Value: "2026-11-20T00:00:00Z"},
+			{Key: "vcs.modified", Value: "true"},
+		}}, true
 	}
-	return p
+	if got := CurrentBuildInfo(); got.Version != "0.0.14" || got.BuildTime != "" ||
+		got.GitCommit != "abcdef0123456789abcdef0123456789abcdef01" || !got.Dirty {
+		t.Fatalf("unexpected VCS fallback: %+v", got)
+	}
+}
+
+func TestContextSpeedZeroBatchExcludedFromOrdinaryHistory(t *testing.T) {
+	s := testService(t, nil)
+	ws := t.TempDir()
+	s.settings.WorkspaceRoot = &ws
+	batch := filepath.Join(ws, "results", "zero-speed")
+	mustWriteFile(t, filepath.Join(batch, "batch.json"), []byte(`{}`), 0o600)
+	mustWriteFile(t, filepath.Join(batch, "frozen-plan", "plan.json"), []byte(`{"experiment":{"profile":"context-speed.v1"}}`), 0o600)
+	if history, e := s.scan(s.userSettings()); e != nil || len(history.Batches) != 0 || len(history.StandaloneRuns) != 0 {
+		t.Fatalf("specialist leaked into ordinary history %+v %v", history, e)
+	}
 }

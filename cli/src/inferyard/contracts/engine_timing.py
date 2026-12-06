@@ -18,11 +18,10 @@ def capture_timings(raw, *, final, definition=DEFINITION):
         and all(is_finite(raw.get(k)) and 0 <= raw[k] <= 1e15 for k in DURATIONS)
     )
     result = {
-        "definition": definition,
-        "final": bool(final),
+        "definition": definition, "final": bool(final),
         "speculative": is_dict and any(k in raw for k in ("draft_n", "draft_n_accepted")),
         "missing_reason": None if valid else "invalid_engine_timings",
-        **({k: raw[k] if valid else None for k in (*COUNTS, *DURATIONS)}),
+        **{k: raw[k] if valid else None for k in (*COUNTS, *DURATIONS)},
     }
     if definition == STRATA_DEFINITION:
         rate = raw.get("predicted_per_second") if is_dict else None

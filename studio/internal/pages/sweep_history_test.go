@@ -1,7 +1,13 @@
 package pages
 
 import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
@@ -11,105 +17,75 @@ import (
 func TestSweepHistoryLookupSearchAndNavigation(t *testing.T) {
 	s := sweepLauncherState()
 	rec := sweepResultFixture()
-	rec.Items[0].TaskID = "task-sweep-0"
-	rec.Items[0].RunID = "run-sweep-0"
-	rec.Items[0].RunPath = "/ws/results/run-sweep-0"
-	rec.Items[0].PriorRunIDs = []string{"run-prior-0"}
-	rec.Items[0].PriorRunPaths = []string{"/ws/results/run-prior-0"}
+	rec.Items[0].TaskID, rec.Items[0].RunID, rec.Items[0].RunPath = "task-sweep-0", "run-sweep-0", "/ws/results/run-sweep-0"
+	rec.Items[0].PriorRunIDs, rec.Items[0].PriorRunPaths = []string{"run-prior-0"}, []string{"/ws/results/run-prior-0"}
 	older := rec
-	older.ID = "older000011112222"
-	older.Items = []core.SweepItem{rec.Items[0]}
-	older.Items[0].TaskID = "task-older-0"
-	older.Items[0].RunPath = "/ws/results/older-run-0"
-	older.Items[0].PriorRunIDs = nil
-	older.Items[0].PriorRunPaths = nil
-	older.Items[0].ReportPath = "/ws/reports/rep-older"
+	older.ID, older.Items = "older000011112222", []core.SweepItem{rec.Items[0]}
+	older.Items[0].TaskID, older.Items[0].RunPath, older.Items[0].ReportPath = "task-older-0", "/ws/results/older-run-0", "/ws/reports/rep-older"
+	older.Items[0].PriorRunIDs, older.Items[0].PriorRunPaths = nil, nil
 	s.sweeps = []core.SweepRecord{rec, older}
 
-	modelName := "tiny.gguf"
-	bundle := core.SweepBundle
-	engine := "llama.cpp"
-	sweepRun := core.RunSummary{
-		RunId: "run-sweep-0", Path: "/ws/results/run-sweep-0",
-		ModelName: &modelName, Engine: &engine, Bundle: &bundle, Status: "complete", Sealed: true,
+	mkRun := func(id, path, status string, sealed bool) core.RunSummary {
+		return core.RunSummary{
+			RunId: id, Path: path, ModelName: ptr("tiny.gguf"), Engine: ptr("llama.cpp"),
+			Bundle: ptr(core.SweepBundle), Status: status, Sealed: sealed,
+		}
 	}
-	priorAttemptRun := core.RunSummary{
-		RunId: "run-prior-0", Path: "/ws/results/run-prior-0",
-		ModelName: &modelName, Engine: &engine, Bundle: &bundle, Status: "partial",
-	}
-	olderPathRun := core.RunSummary{
-		RunId: "run-sweep-0", Path: "/ws/results/older-run-0",
-		ModelName: &modelName, Engine: &engine, Bundle: &bundle, Status: "complete",
-	}
-	movedAmbiguousRun := core.RunSummary{
-		RunId: "run-sweep-0", Path: "/ws/results/moved-elsewhere",
-		ModelName: &modelName, Engine: &engine, Bundle: &bundle, Status: "complete",
-	}
-	plainRun := core.RunSummary{
-		RunId: "run-normal-1", Path: "/ws/results/run-normal-1",
-		ModelName: &modelName, Engine: &engine, Bundle: &bundle, Status: "complete",
-	}
+	sweepRun := mkRun("run-sweep-0", "/ws/results/run-sweep-0", "complete", true)
+	priorAttemptRun := mkRun("run-prior-0", "/ws/results/run-prior-0", "partial", false)
+	olderPathRun := mkRun("run-sweep-0", "/ws/results/older-run-0", "complete", false)
+	movedAmbiguousRun := mkRun("run-sweep-0", "/ws/results/moved-elsewhere", "complete", false)
+	plainRun := mkRun("run-normal-1", "/ws/results/run-normal-1", "complete", false)
 	s.history = core.RunHistoryResponse{StandaloneRuns: []core.RunSummary{sweepRun, priorAttemptRun, olderPathRun, plainRun}}
 
-	if got := s.findSweepIDForRun(sweepRun); got != rec.ID {
-		t.Fatalf("sweepRun matched %q, want %q", got, rec.ID)
-	}
-	if got := s.findSweepIDForRun(priorAttemptRun); got != rec.ID {
-		t.Fatalf("priorAttemptRun matched %q, want %q", got, rec.ID)
-	}
-	if got := s.findSweepIDForRun(olderPathRun); got != older.ID {
-		t.Fatalf("olderPathRun matched %q, want %q", got, older.ID)
-	}
-	if got := s.findSweepIDForRun(movedAmbiguousRun); got != "" {
-		t.Fatalf("ambiguous moved RunID matched %q, want empty", got)
-	}
-	if got := s.findSweepIDForRun(plainRun); got != "" {
-		t.Fatalf("plainRun matched %q, want empty", got)
+	for _, tc := range []struct {
+		name string
+		run  core.RunSummary
+		want string
+	}{
+		{"sweepRun", sweepRun, rec.ID},
+		{"priorAttemptRun", priorAttemptRun, rec.ID},
+		{"olderPathRun", olderPathRun, older.ID},
+		{"movedAmbiguousRun", movedAmbiguousRun, ""},
+		{"plainRun", plainRun, ""},
+	} {
+		if got := s.findSweepIDForRun(tc.run); got != tc.want {
+			t.Fatalf("%s matched %q, want %q", tc.name, got, tc.want)
+		}
 	}
 
-	runPath := sweepRun.Path
-	runID := sweepRun.RunId
+	runPath, runID, olderPath, plainPath := sweepRun.Path, sweepRun.RunId, olderPathRun.Path, plainRun.Path
 	if got := s.findSweepIDForTask(core.RunTask{TaskId: "task-sweep-0", RunPath: &runPath, RunId: &runID}); got != rec.ID {
 		t.Fatalf("task matched %q, want %q", got, rec.ID)
 	}
-	if got := s.findSweepIDForReport(core.ReportSummary{ReportId: "rep-0", Path: rec.Items[0].ReportPath, RunPaths: []*string{&runPath}}); got != rec.ID {
-		t.Fatalf("single-sweep report matched %q, want %q", got, rec.ID)
-	}
-	olderPath := olderPathRun.Path
-	if got := s.findSweepIDForReport(core.ReportSummary{ReportId: "rep-mix", Path: "/ws/reports/rep-mix", RunPaths: []*string{&runPath, &olderPath}}); got != "" {
-		t.Fatalf("mixed-batch report matched %q, want empty", got)
-	}
-	if got := s.findSweepIDForReport(core.ReportSummary{
-		ReportId: "rep-mix-missing-path", Path: "/ws/reports/rep-mix-missing-path",
-		RunIds: []string{sweepRun.RunId, "run-other-batch"}, RunPaths: []*string{&runPath, nil},
-	}); got != "" {
-		t.Fatalf("mixed report with missing path matched %q, want empty", got)
-	}
-	plainPath := plainRun.Path
-	if got := s.findSweepIDForReport(core.ReportSummary{
-		ReportId: "rep-mix-plain", Path: "/ws/reports/rep-mix-plain",
-		RunIds: []string{sweepRun.RunId, plainRun.RunId}, RunPaths: []*string{&runPath, &plainPath},
-	}); got != "" {
-		t.Fatalf("sweep+standalone report matched %q, want empty", got)
+	for _, tc := range []struct {
+		name string
+		rep  core.ReportSummary
+		want string
+	}{
+		{"single-sweep", core.ReportSummary{ReportId: "rep-0", Path: rec.Items[0].ReportPath, RunPaths: []*string{&runPath}}, rec.ID},
+		{"mixed-batch", core.ReportSummary{ReportId: "rep-mix", Path: "/ws/reports/rep-mix", RunPaths: []*string{&runPath, &olderPath}}, ""},
+		{"mixed-missing-path", core.ReportSummary{ReportId: "rep-mix-missing-path", Path: "/ws/reports/rep-mix-missing-path", RunIds: []string{runID, "run-other-batch"}, RunPaths: []*string{&runPath, nil}}, ""},
+		{"sweep+plain", core.ReportSummary{ReportId: "rep-mix-plain", Path: "/ws/reports/rep-mix-plain", RunIds: []string{runID, plainRun.RunId}, RunPaths: []*string{&runPath, &plainPath}}, ""},
+	} {
+		if got := s.findSweepIDForReport(tc.rep); got != tc.want {
+			t.Fatalf("%s report matched %q, want %q", tc.name, got, tc.want)
+		}
 	}
 	if sid, ambiguous := s.sweepAttributionForRun(movedAmbiguousRun); sid != "" || !ambiguous {
 		t.Fatalf("movedAmbiguousRun attribution = (%q, %v), want ('', true)", sid, ambiguous)
 	}
-	s.sweeps = []core.SweepRecord{rec}
-	s.sweepsPartial = true
+
+	s.sweeps, s.sweepsPartial = []core.SweepRecord{rec}, true
 	if got := s.findSweepIDForRun(olderPathRun); got != "" {
 		t.Fatalf("partial index misattributed olderPathRun via RunID fallback to %q", got)
 	}
 	if got := s.findSweepIDForRun(sweepRun); got != rec.ID {
 		t.Fatalf("exact path match should still work under sweepsPartial: got %q", got)
 	}
-	s.sweeps = []core.SweepRecord{rec, older}
-	s.sweepsPartial = false
+	s.sweeps, s.sweepsPartial = []core.SweepRecord{rec, older}, false
 
-	s.nodes.snapshots = []core.NodeSnapshot{
-		{Record: core.NodeRecord{NodeID: core.LocalNodeID}},
-		{Record: core.NodeRecord{NodeID: "remote-1"}},
-	}
+	s.nodes.snapshots = twoNodeSnapshots("", "remote-1", "", true)
 	s.nodes.activeID = "remote-1"
 	if got := s.findSweepIDForRun(sweepRun); got != "" {
 		t.Fatalf("remote view matched local sweep %q", got)
@@ -117,19 +93,16 @@ func TestSweepHistoryLookupSearchAndNavigation(t *testing.T) {
 	s.nodes.activeID = core.LocalNodeID
 
 	s.historyQuery = "sweep"
-	filtered := s.filterHistoryRuns(s.historyRuns())
-	if len(filtered) != 3 {
+	if filtered := s.filterHistoryRuns(s.historyRuns()); len(filtered) != 3 {
 		t.Fatalf("query 'sweep' returned %d runs, want 3", len(filtered))
 	}
 	s.historyQuery = sweepShortID(older.ID)
-	filtered = s.filterHistoryRuns(s.historyRuns())
-	if len(filtered) != 1 || filtered[0].Path != olderPathRun.Path {
+	if filtered := s.filterHistoryRuns(s.historyRuns()); len(filtered) != 1 || filtered[0].Path != olderPathRun.Path {
 		t.Fatalf("query short ID returned %+v", filtered)
 	}
 	s.historyQuery = ""
 
-	s.benchmarksTab = benchmarksTabHistory
-	s.historyDetailPath = sweepRun.Path
+	s.benchmarksTab, s.historyDetailPath = benchmarksTabHistory, sweepRun.Path
 	s.openSweepFromHistory(rec.ID, true)
 	if s.historyDetailPath != "" || s.openedSweepID() != rec.ID || s.selected != "benchmarks" {
 		t.Fatalf("openSweepFromHistory state wrong: detail=%q sweep=%q page=%q", s.historyDetailPath, s.openedSweepID(), s.selected)
@@ -153,21 +126,18 @@ func TestSweepHistoryLookupSearchAndNavigation(t *testing.T) {
 	tt.Frame()
 	s.historyDetailPath = sweepRun.Path
 	tt.Frame()
-	s.sweeps = nil
-	s.sweepsError = core.Err("io_error")
+	s.sweeps, s.sweepsError = nil, core.Err("io_error")
 	tt.Frame()
 }
 
 func TestSweepHistoryBadgeEnterActivatesSweepNotDrawer(t *testing.T) {
 	s := sweepLauncherState()
 	rec := sweepResultFixture()
-	rec.Items[0].RunID = "run-sweep-kb"
-	rec.Items[0].RunPath = "/ws/results/run-sweep-kb"
+	rec.Items[0].RunID, rec.Items[0].RunPath = "run-sweep-kb", "/ws/results/run-sweep-kb"
 	s.sweeps = []core.SweepRecord{rec}
-	modelName, bundle, engine := "tiny.gguf", core.SweepBundle, "llama.cpp"
 	s.history = core.RunHistoryResponse{StandaloneRuns: []core.RunSummary{{
 		RunId: "run-sweep-kb", Path: "/ws/results/run-sweep-kb",
-		ModelName: &modelName, Engine: &engine, Bundle: &bundle, Status: "complete",
+		ModelName: ptr("tiny.gguf"), Engine: ptr("llama.cpp"), Bundle: ptr(core.SweepBundle), Status: "complete",
 	}}}
 	s.benchmarksTab = benchmarksTabHistory
 
@@ -185,23 +155,115 @@ func TestSweepHistoryBadgeEnterActivatesSweepNotDrawer(t *testing.T) {
 		t.Fatal("could not focus Sweep badge button via Tab")
 	}
 	tt.Key(0, ui.KeyEnter)
-	if s.openedSweepID() != rec.ID {
-		t.Fatalf("Enter on focused Sweep badge did not open sweep %q, got %q (drawer=%q)", rec.ID, s.openedSweepID(), s.historyDetailPath)
-	}
-	if s.historyDetailPath != "" {
-		t.Fatalf("Enter on focused Sweep badge unexpectedly opened history drawer %q", s.historyDetailPath)
+	if s.openedSweepID() != rec.ID || s.historyDetailPath != "" {
+		t.Fatalf("Enter on Sweep badge: sweep=%q drawer=%q, want %q and empty", s.openedSweepID(), s.historyDetailPath, rec.ID)
 	}
 
-	s.nodes.snapshots = []core.NodeSnapshot{
-		{Record: core.NodeRecord{NodeID: core.LocalNodeID}},
-		{Record: core.NodeRecord{NodeID: "remote-1"}},
-	}
+	s.nodes.snapshots = twoNodeSnapshots("", "remote-1", "", true)
 	s.nodes.activeID = "remote-1"
-	remoteTask := core.RunTask{TaskId: "remote-task-1", State: "done", Kind: "run"}
-	ttRemote := testUI(func(c *ui.Context) { s.renderBenchmarkTaskRow(c, remoteTask) }, 1000, 300)
+	ttRemote := testUI(func(c *ui.Context) {
+		s.renderBenchmarkTaskRow(c, core.RunTask{TaskId: "remote-task-1", State: "done", Kind: "run"})
+	}, 1000, 300)
 	ttRemote.Frame()
 	ttRemote.ClickAt(120, 40)
 	if s.detailID != "remote-task-1" {
 		t.Fatalf("remote task click blocked by local openedSweepID: detailID=%q", s.detailID)
+	}
+}
+
+func TestSweepResultCancelDuringBusyErrorEvictionAndReportRetry(t *testing.T) {
+	svc, dir := newTestService(t, core.UserSettings{}, nil)
+	s := sweepLauncherState()
+	s.service = svc
+	rec := sweepResultFixture()
+	s.sweeps = []core.SweepRecord{rec}
+
+	s.busy = true
+	s.sweepResultUI().cancellingID = ""
+	s.cancelSweep(rec.ID)
+	for deadline := time.Now().Add(2 * time.Second); s.sweepResultUI().cancellingID != "" && time.Now().Before(deadline); {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if s.sweepResultUI().cancellingID != "" {
+		t.Fatal("cancelSweep did not run/finish while s.busy was true")
+	}
+
+	s.openSweep(rec.ID)
+	if s.sweepResult.loadError == nil || len(s.sweeps) != 0 {
+		t.Fatalf("expected loadError and evicted stale sweep: err=%v len=%d", s.sweepResult.loadError, len(s.sweeps))
+	}
+	testUI(func(c *ui.Context) { s.sweepResultView(c) }, 1280, 900).Frame()
+
+	writeTestFile(t, filepath.Join(dir, "service-presets.json"), []byte("{bad"))
+	if saved, confirm, errMsg := s.saveSweepItemAsPreset(rec, rec.Items[0], "best-abcdef12", false); saved || confirm || errMsg == "" {
+		t.Fatalf("corrupt preset file should fail cleanly: saved=%v confirm=%v err=%q", saved, confirm, errMsg)
+	}
+
+	s.sweeps = []core.SweepRecord{rec}
+	s.openSweepReport(rec.ID, rec.Items[0].ReportPath)
+	if s.reportReturnSweepID != rec.ID {
+		t.Fatalf("reportReturnSweepID = %q, want %q", s.reportReturnSweepID, rec.ID)
+	}
+	s.retryOpenedReport()
+	if s.reportReturnSweepID != rec.ID {
+		t.Fatalf("report retry dropped reportReturnSweepID: %q", s.reportReturnSweepID)
+	}
+
+	contCtx, contCancel := context.WithCancel(context.Background())
+	s.sweepResultUI().continuingID, s.sweepResultUI().continueCancel = rec.ID, contCancel
+	s.failure = nil
+	s.cancelSweep(rec.ID)
+	if contCtx.Err() == nil || s.failure != nil {
+		t.Fatalf("cancelSweep during continue: ctxErr=%v failure=%v", contCtx.Err(), s.failure)
+	}
+
+	s.ctx = context.Background()
+	diskRec := rec
+	diskRec.Items = []core.SweepItem{rec.Items[0]}
+	rawRec, _ := json.Marshal(diskRec)
+	writeTestFile(t, filepath.Join(dir, "sweeps", diskRec.ID, "sweep.json"), rawRec)
+	s.openSweep(diskRec.ID)
+	s.applyRefreshBatch(refreshBatch{epoch: s.settingsSequence(), cliGen: s.appliedCLIGen, sweeps: []core.SweepRecord{}})
+	if s.sweepResultUI().loadError != nil {
+		t.Fatalf("unexpected loadError after stale list refresh: %v", s.sweepResultUI().loadError)
+	}
+	if _, ok := s.findSweepRecord(diskRec.ID); !ok {
+		t.Fatal("reloaded sweep discarded after stale list refresh")
+	}
+
+	ps := sweepLauncherState()
+	ps.serviceParams.model, ps.serviceParams.engine, ps.serviceParams.portText, ps.serviceParams.extraArgsText = "tiny.gguf", "llama.cpp", "8080", `--alias "<model>"`
+	modelAsset, hasModel := ps.findModelAsset("tiny.gguf")
+	if previewCmd := ps.buildServiceParamsCommandPreview(modelAsset, hasModel, core.StandaloneStartRequest{Model: "tiny.gguf", Engine: "llama.cpp", ContextSize: 4096, Port: 8080}); !strings.Contains(previewCmd, `--alias '<model>'`) {
+		t.Fatalf("literal <model> arg left unquoted in POSIX preview: %q", previewCmd)
+	}
+
+	repDir := filepath.Join(dir, "reports", "rep-recover")
+	rawRep, err := os.ReadFile("../inferyard/testdata/studio-report.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var repDoc map[string]any
+	if err := json.Unmarshal(rawRep, &repDoc); err != nil {
+		t.Fatal(err)
+	}
+	repRun := repDoc["runs"].([]any)[0].(map[string]any)
+	repRun["source"].(map[string]any)["run_id"] = "run-recover"
+	repQ := repRun["dashboard"].(map[string]any)["quality"].(map[string]any)
+	repQ["complete"], repQ["reason"] = true, nil
+	repBytes, _ := json.Marshal(repDoc)
+	writeTestFile(t, filepath.Join(repDir, "studio.json"), repBytes)
+
+	legacyRec := diskRec
+	legacyRec.ID = "legacyrecover1"
+	legacyRec.Items[0].RunID, legacyRec.Items[0].ReportPath = "run-recover", repDir
+	legacyRec.Items[0].Metrics = &core.ReportCompareMetrics{Passed: ptr(int64(9)), Valid: ptr(int64(10))}
+	legacyBytes, _ := json.Marshal(legacyRec)
+	writeTestFile(t, filepath.Join(dir, "sweeps", legacyRec.ID, "sweep.json"), legacyBytes)
+	s.openSweep(legacyRec.ID)
+	s.sweeps, s.sweepResultUI().loadError = nil, core.Err("io_error")
+	s.applyRefreshBatch(refreshBatch{epoch: s.settingsSequence(), cliGen: s.appliedCLIGen, sweeps: []core.SweepRecord{legacyRec}})
+	if recovered, ok := s.findSweepRecord(legacyRec.ID); !ok || recovered.Items[0].Metrics == nil || recovered.Items[0].Metrics.QualityComplete == nil || !*recovered.Items[0].Metrics.QualityComplete {
+		t.Fatalf("legacy sweep did not re-backfill QualityComplete: ok=%v metrics=%+v", ok, recovered.Items[0].Metrics)
 	}
 }

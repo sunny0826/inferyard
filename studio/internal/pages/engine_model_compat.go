@@ -2,33 +2,29 @@ package pages
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"inferyard/studio/internal/core"
 )
 
+func isGGUFLikeModel(model core.ModelAsset) bool {
+	return model.Format != "directory" && model.Format != "strata_pack" && model.Format != "ninfer"
+}
+
 func compatibleBenchmarkEngine(model core.ModelAsset, eng core.EngineAsset) bool {
 	if core.IsPrismOnlyGGUF(model) {
-		return model.Format != "directory" && model.Format != "strata_pack" && model.Format != "ninfer" &&
-			(eng.Family == "" || eng.Family == "llama-cpp") && !core.IsNonPrismLlamaEngine(eng)
+		return isGGUFLikeModel(model) && (eng.Family == "" || eng.Family == "llama-cpp") && !core.IsNonPrismLlamaEngine(eng)
 	}
 	if core.IsQwen4GGUF(model) {
-		if model.Format == "directory" || model.Format == "strata_pack" || model.Format == "ninfer" {
-			return false
-		}
-		if eng == (core.EngineAsset{}) {
-			return true
-		}
-		return core.SupportsQwen4LlamaEngine(eng)
+		return isGGUFLikeModel(model) && (eng == (core.EngineAsset{}) || core.SupportsQwen4LlamaEngine(eng))
 	}
 	if eng.Kind != "local_installation" && eng.Family == "" {
-		return model.Format != "directory" && model.Format != "strata_pack" && model.Format != "ninfer"
+		return isGGUFLikeModel(model)
 	}
 	switch eng.Family {
-	case "lmstudio":
-		return model.Format != "directory" && model.Format != "strata_pack" && model.Format != "ninfer"
-	case "", "llama-cpp":
-		return model.Format != "directory" && model.Format != "strata_pack" && model.Format != "ninfer"
+	case "", "llama-cpp", "lmstudio":
+		return isGGUFLikeModel(model)
 	case "ninfer":
 		return false
 	default:
@@ -57,10 +53,7 @@ func (s *viewState) isBenchmarkEngineUsable(engName string) bool {
 		return ok
 	}
 	el := s.eligibility(engName)
-	if s.checks.Supported {
-		return el.State == core.EngineCheckEligible
-	}
-	return el.State != core.EngineCheckIneligible
+	return pick(s.checks.Supported, el.State == core.EngineCheckEligible, el.State != core.EngineCheckIneligible)
 }
 
 func (s *viewState) engineAssetForCompat(eng core.EngineAsset) core.EngineAsset {
@@ -82,10 +75,8 @@ func (s *viewState) hasSelectedUsableEngine() bool {
 	if s == nil || s.engine == "" {
 		return false
 	}
-	if _, ok := s.findEngineAsset(s.engine); !ok {
-		return false
-	}
-	return s.isBenchmarkEngineUsable(s.engine)
+	_, ok := s.findEngineAsset(s.engine)
+	return ok && s.isBenchmarkEngineUsable(s.engine)
 }
 
 func (s *viewState) compatibleModelsForSelectedEngine() []core.ModelAsset {
@@ -111,10 +102,8 @@ func (s *viewState) resolveCompatibleEngineForModel(modelName string) string {
 		return ""
 	}
 	if s.engine != "" {
-		if currentEng, exists := s.findEngineAsset(s.engine); exists &&
-			s.isBenchmarkEngineUsable(currentEng.Name) &&
-			s.compatibleBenchmarkEngineForView(model, currentEng) {
-			return currentEng.Name
+		if eng, exists := s.findEngineAsset(s.engine); exists && s.isBenchmarkEngineUsable(eng.Name) && s.compatibleBenchmarkEngineForView(model, eng) {
+			return eng.Name
 		}
 	}
 	for _, eng := range s.activeRegistry().Engines {
@@ -123,6 +112,14 @@ func (s *viewState) resolveCompatibleEngineForModel(modelName string) string {
 		}
 	}
 	return ""
+}
+
+func (s *viewState) clearIncompatibleModel() {
+	if s.model != "" {
+		if m, ok := s.findModelAsset(s.model); !ok || !m.Available || !s.compatibleModel(m) {
+			s.model = ""
+		}
+	}
 }
 
 func (s *viewState) reconcileCandidateSelection() {
@@ -137,10 +134,8 @@ func (s *viewState) reconcileCandidateSelection() {
 	if !s.hasSelectedUsableEngine() {
 		if s.engine == "" || s.eligibility(s.engine).State == core.EngineCheckIneligible {
 			s.model = ""
-		} else if s.model != "" {
-			if m, ok := s.findModelAsset(s.model); !ok || !m.Available || !s.compatibleModel(m) {
-				s.model = ""
-			}
+		} else {
+			s.clearIncompatibleModel()
 		}
 		return
 	}
@@ -148,11 +143,7 @@ func (s *viewState) reconcileCandidateSelection() {
 		s.reconcileModelOnEngineChange(s.lastCandidateEngine)
 		return
 	}
-	if s.model != "" {
-		if m, ok := s.findModelAsset(s.model); !ok || !m.Available || !s.compatibleModel(m) {
-			s.model = ""
-		}
-	}
+	s.clearIncompatibleModel()
 }
 
 func (s *viewState) reconcileModelOnEngineChange(prevEngine string) {
@@ -166,17 +157,8 @@ func (s *viewState) reconcileModelOnEngineChange(prevEngine string) {
 		return
 	}
 	compat := s.compatibleModelsForSelectedEngine()
-	if s.model != "" {
-		matched := false
-		for _, m := range compat {
-			if m.Name == s.model {
-				matched = true
-				break
-			}
-		}
-		if !matched {
-			s.model = ""
-		}
+	if s.model != "" && !slices.ContainsFunc(compat, func(m core.ModelAsset) bool { return m.Name == s.model }) {
+		s.model = ""
 	}
 	if s.model == "" && !s.skipAutoModelAdopt && len(compat) == 1 {
 		s.model = compat[0].Name
@@ -187,17 +169,11 @@ func historyEngineMatches(e core.EngineAsset, wantEngine string) bool {
 	if e.Name == wantEngine || e.Family == wantEngine || (e.Path != "" && filepath.Base(e.Path) == filepath.Base(wantEngine)) {
 		return true
 	}
-	if wantEngine == "prism_llama_server_v1" || strings.HasPrefix(wantEngine, "llama_cpp_") {
-		return e.Family == "" || e.Family == "llama-cpp"
-	}
-	return false
+	return (wantEngine == "prism_llama_server_v1" || strings.HasPrefix(wantEngine, "llama_cpp_")) && (e.Family == "" || e.Family == "llama-cpp")
 }
 
 func pathEqualsOrContains(dirOrFile, target string) bool {
-	if dirOrFile == "" || target == "" {
-		return false
-	}
-	return target == dirOrFile || strings.HasPrefix(target, dirOrFile+string(filepath.Separator))
+	return dirOrFile != "" && target != "" && (target == dirOrFile || strings.HasPrefix(target, dirOrFile+string(filepath.Separator)))
 }
 
 func (s *viewState) resolveHistoryRerunSelection(r core.RunSummary) (string, string) {
@@ -208,23 +184,16 @@ func (s *viewState) resolveHistoryRerunSelection(r core.RunSummary) (string, str
 	wantPath := cleanMatchPath(emptyText(r.ModelPath))
 	if wantPath != "" {
 		for i := range s.registry.Models {
-			m := &s.registry.Models[i]
-			if m.Available && m.Path != "" && cleanMatchPath(m.Path) == wantPath {
+			if m := &s.registry.Models[i]; m.Available && m.Path != "" && cleanMatchPath(m.Path) == wantPath {
 				matchedModel = m
 				break
 			}
 		}
 	}
-	wantModel := strings.TrimSpace(emptyText(r.ModelName))
-	wantServed := strings.TrimSpace(emptyText(r.ServedModel))
+	wantModel, wantServed := strings.TrimSpace(emptyText(r.ModelName)), strings.TrimSpace(emptyText(r.ServedModel))
 	if matchedModel == nil && (wantModel != "" || wantServed != "") {
 		for i := range s.registry.Models {
-			m := &s.registry.Models[i]
-			if !m.Available {
-				continue
-			}
-			if (wantModel != "" && (m.Name == wantModel || (m.Path != "" && filepath.Base(m.Path) == wantModel))) ||
-				(wantServed != "" && m.Name == wantServed) {
+			if m := &s.registry.Models[i]; m.Available && ((wantModel != "" && (m.Name == wantModel || (m.Path != "" && filepath.Base(m.Path) == wantModel))) || (wantServed != "" && m.Name == wantServed)) {
 				matchedModel = m
 				break
 			}
@@ -233,19 +202,17 @@ func (s *viewState) resolveHistoryRerunSelection(r core.RunSummary) (string, str
 	if matchedModel == nil && wantPath != "" {
 		for i := range s.registry.Models {
 			m := &s.registry.Models[i]
-			if !m.Available || m.Format != "strata_pack" {
-				continue
-			}
-			for _, cp := range m.CoveredPaths {
-				if pathEqualsOrContains(wantPath, cleanMatchPath(cp)) {
-					matchedModel = m
-					break
-				}
-			}
-			if matchedModel != nil {
+			if m.Available && m.Format == "strata_pack" && slices.ContainsFunc(m.CoveredPaths, func(cp string) bool { return pathEqualsOrContains(wantPath, cleanMatchPath(cp)) }) {
+				matchedModel = m
 				break
 			}
 		}
+	}
+	pair := func(eng core.EngineAsset) (string, string) {
+		if matchedModel != nil && s.compatibleBenchmarkEngineForView(*matchedModel, eng) {
+			return eng.Name, matchedModel.Name
+		}
+		return eng.Name, ""
 	}
 	if wantFamily := strings.TrimSpace(emptyText(r.EngineFamily)); wantFamily != "" {
 		var familyMatches []core.EngineAsset
@@ -255,28 +222,16 @@ func (s *viewState) resolveHistoryRerunSelection(r core.RunSummary) (string, str
 			}
 		}
 		if len(familyMatches) == 1 {
-			if matchedModel != nil && s.compatibleBenchmarkEngineForView(*matchedModel, familyMatches[0]) {
-				return familyMatches[0].Name, matchedModel.Name
-			}
-			return familyMatches[0].Name, ""
+			return pair(familyMatches[0])
 		}
 		return "", ""
 	}
-	var matchedEngine *core.EngineAsset
 	if wantEngine := strings.TrimSpace(emptyText(r.Engine)); wantEngine != "" {
-		for i := range s.registry.Engines {
-			e := &s.registry.Engines[i]
-			if s.isBenchmarkEngineUsable(e.Name) && historyEngineMatches(*e, wantEngine) {
-				matchedEngine = e
-				break
+		for _, e := range s.registry.Engines {
+			if s.isBenchmarkEngineUsable(e.Name) && historyEngineMatches(e, wantEngine) {
+				return pair(e)
 			}
 		}
-	}
-	if matchedEngine != nil {
-		if matchedModel != nil && s.compatibleBenchmarkEngineForView(*matchedModel, *matchedEngine) {
-			return matchedEngine.Name, matchedModel.Name
-		}
-		return matchedEngine.Name, ""
 	}
 	if matchedModel != nil {
 		var compat []core.EngineAsset
@@ -293,9 +248,7 @@ func (s *viewState) resolveHistoryRerunSelection(r core.RunSummary) (string, str
 }
 
 func (s *viewState) recordCandidateSelection() {
-	if s == nil {
-		return
+	if s != nil {
+		s.lastCandidateEngine, s.lastCandidateInit = s.engine, true
 	}
-	s.lastCandidateEngine = s.engine
-	s.lastCandidateInit = true
 }

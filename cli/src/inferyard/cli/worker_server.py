@@ -34,13 +34,7 @@ def _warmup_runtime() -> None:
     from inferyard.adapters.prism import PrismAdapter  # noqa: F401
     from inferyard.analysis import ledger, run_projection, scoring  # noqa: F401
     from inferyard.bundles.registry import catalog  # noqa: F401
-    from inferyard.config import (  # noqa: F401
-        community_candidates,
-        context_speed_plan,
-        loader,
-        planning,
-        service_binding,
-    )
+    from inferyard.config import community_candidates, context_speed_plan, loader, planning, service_binding  # noqa: F401
     from inferyard.config.local_engines import binding, candidate  # noqa: F401
     from inferyard.contracts.validation import _compiled_nodes
     from inferyard.platforms.local_engines import service as local_service  # noqa: F401
@@ -138,10 +132,7 @@ class _CancelTracker:
 
 
 def _execute_one_request(
-    req: dict,
-    write_frame: Callable[[dict], None],
-    tracker: _CancelTracker,
-    real_stdout,
+    req: dict, write_frame: Callable[[dict], None], tracker: _CancelTracker, real_stdout,
     real_stderr,
 ) -> None:
     from inferyard.cli import _inprocess_main
@@ -154,14 +145,8 @@ def _execute_one_request(
     stream_events = bool(req.get("stream_events", False))
 
     stdout_buf = io.StringIO()
-    stderr_writer = _LiveStderrWriter(
-        lambda line: write_frame({"id": req_id, "type": "stderr", "line": line})
-    )
-    event_cb = (
-        (lambda ev: write_frame({"id": req_id, "type": "event", "event": ev}))
-        if stream_events
-        else None
-    )
+    stderr_writer = _LiveStderrWriter(lambda line: write_frame({"id": req_id, "type": "stderr", "line": line}))
+    event_cb = (lambda ev: write_frame({"id": req_id, "type": "event", "event": ev})) if stream_events else None
     saved_env, saved_cwd, exit_code = dict(os.environ), os.getcwd(), 0
 
     def _restore() -> None:
@@ -184,10 +169,8 @@ def _execute_one_request(
                 try:
                     exit_code = _inprocess_main(argv)
                 except SystemExit as exc:
-                    if exc.code is None:
-                        exit_code = 0
-                    elif isinstance(exc.code, int):
-                        exit_code = exc.code
+                    if exc.code is None or isinstance(exc.code, int):
+                        exit_code = 0 if exc.code is None else exc.code
                     else:
                         stderr_writer.write(f"{exc.code}\n")
                         exit_code = 2
@@ -211,15 +194,7 @@ def _execute_one_request(
             exit_code = 130
 
     def _send_done(code: int) -> None:
-        write_frame(
-            {
-                "id": req_id,
-                "type": "done",
-                "exit_code": code,
-                "stdout": stdout_buf.getvalue(),
-                "stderr": stderr_writer.getvalue(),
-            }
-        )
+        write_frame({"id": req_id, "type": "done", "exit_code": code, "stdout": stdout_buf.getvalue(), "stderr": stderr_writer.getvalue()})
 
     try:
         stderr_writer.flush_trailing()
@@ -275,9 +250,7 @@ def _serve_stdio() -> int:
         _execute_one_request(item, write_frame, tracker, real_stdout, real_stderr)
 
 
-def _iter_socket_messages(
-    conn: socket.socket, buf: bytearray, chunk_size: int
-) -> Iterator[dict]:
+def _iter_socket_messages(conn: socket.socket, buf: bytearray, chunk_size: int) -> Iterator[dict]:
     while True:
         while b"\n" in buf:
             idx = buf.index(b"\n")
@@ -362,8 +335,7 @@ def _serve_daemon_socket(sock_path: Path, idle_timeout: float) -> int:
 
                 if req is not None:
                     def _cancel_reader(
-                        _conn: socket.socket = conn,
-                        _buf: bytearray = buf,
+                        _conn: socket.socket = conn, _buf: bytearray = buf,
                         _tracker: _CancelTracker = tracker,
                     ) -> None:
                         try:

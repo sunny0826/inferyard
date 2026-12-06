@@ -1,7 +1,14 @@
 package core
 
 import (
+	"cmp"
+	"math"
 	"strings"
+)
+
+const (
+	CompareSpeedDecode = "decode"
+	CompareSpeedOutput = "output"
 )
 
 type ReportCompareMetrics struct {
@@ -55,14 +62,11 @@ type ReportComparison struct {
 func metricsForReportRun(run ReportRun) ReportCompareMetrics {
 	complete := run.Dashboard.Quality.Complete
 	metrics := ReportCompareMetrics{
-		Passed: run.Dashboard.Quality.Numerator, Valid: run.Dashboard.Quality.Denominator,
-		QualityComplete: &complete,
-		LatencyP50Ms:    run.Dashboard.Latency.P50, LatencyP95Ms: run.Dashboard.Latency.P95,
-		PeakMemoryBytes: run.Dashboard.SampledPeakRSSBytes,
+		Passed: run.Dashboard.Quality.Numerator, Valid: run.Dashboard.Quality.Denominator, QualityComplete: &complete,
+		LatencyP50Ms: run.Dashboard.Latency.P50, LatencyP95Ms: run.Dashboard.Latency.P95, PeakMemoryBytes: run.Dashboard.SampledPeakRSSBytes,
 	}
 	if complete && metrics.Passed != nil && metrics.Valid != nil && *metrics.Valid > 0 {
-		rate := float64(*metrics.Passed) / float64(*metrics.Valid)
-		metrics.Rate = &rate
+		metrics.Rate = ptr(float64(*metrics.Passed) / float64(*metrics.Valid))
 	}
 	if run.Dashboard.Throughput != nil {
 		metrics.DecodeTokensPerSecond = run.Dashboard.Throughput.DecodeTokensPerSecond
@@ -92,8 +96,7 @@ func aggregateReportQuality(runs []ReportRun) ReportCompareMetrics {
 		out.Valid = &valid
 	}
 	if hasPassed && hasValid && valid > 0 {
-		rate := float64(passed) / float64(valid)
-		out.Rate = &rate
+		out.Rate = ptr(float64(passed) / float64(valid))
 	}
 	return out
 }
@@ -111,42 +114,33 @@ func (s *Service) reportForCompare(reference string) (*ReportIndex, *ApiError) {
 
 func compareReportCases(left, right *ReportRun) []ReportCompareCase {
 	var leftRequests, rightRequests []ReportRequest
-	leftRunID, rightRunID, runID := "", "", ""
+	var leftRunID, rightRunID, runID string
 	if left != nil {
 		leftRequests, leftRunID, runID = left.Requests, left.Source.RunID, left.Source.RunID
 	}
 	if right != nil {
 		rightRequests, rightRunID = right.Requests, right.Source.RunID
-		if runID == "" {
-			runID = rightRunID
-		}
+		runID = cmp.Or(runID, rightRunID)
 	}
 	rightByCase := map[string][]int{}
 	for i := range rightRequests {
 		caseID := rightRequests[i].CaseID
 		rightByCase[caseID] = append(rightByCase[caseID], i)
 	}
-	matched := make([]bool, len(rightRequests))
-	occurrences := map[string]int{}
-	out := []ReportCompareCase{}
-	appendCase := func(caseID string, leftRequest, rightRequest *ReportRequest) {
-		out = append(out, ReportCompareCase{
-			RunID: runID, CaseID: caseID, LeftRunID: leftRunID, RightRunID: rightRunID,
-			Left: clone(leftRequest), Right: clone(rightRequest),
-		})
+	matched, occurrences, out := make([]bool, len(rightRequests)), map[string]int{}, []ReportCompareCase{}
+	appendCase := func(caseID string, l, r *ReportRequest) {
+		out = append(out, ReportCompareCase{RunID: runID, CaseID: caseID, LeftRunID: leftRunID, RightRunID: rightRunID, Left: clone(l), Right: clone(r)})
 	}
 	for i := range leftRequests {
-		request := &leftRequests[i]
-		occurrence := occurrences[request.CaseID]
-		occurrences[request.CaseID]++
+		req := &leftRequests[i]
+		occ := occurrences[req.CaseID]
+		occurrences[req.CaseID]++
 		var other *ReportRequest
-		indices := rightByCase[request.CaseID]
-		if occurrence < len(indices) {
-			index := indices[occurrence]
-			other = &rightRequests[index]
-			matched[index] = true
+		if indices := rightByCase[req.CaseID]; occ < len(indices) {
+			idx := indices[occ]
+			other, matched[idx] = &rightRequests[idx], true
 		}
-		appendCase(request.CaseID, request, other)
+		appendCase(req.CaseID, req, other)
 	}
 	for i := range rightRequests {
 		if !matched[i] {
@@ -157,8 +151,7 @@ func compareReportCases(left, right *ReportRun) []ReportCompareCase {
 }
 
 type reportRunPair struct {
-	left  *ReportRun
-	right *ReportRun
+	left, right *ReportRun
 }
 
 func reportRunComparisonKey(run ReportRun) string {
@@ -172,12 +165,10 @@ func pairReportRuns(left, right []ReportRun) []reportRunPair {
 	rightUsed := make([]bool, len(right))
 	pairs := make([]reportRunPair, 0, len(left)+len(right))
 	for i := range left {
-		pair := reportRunPair{left: &left[i]}
-		key := reportRunComparisonKey(left[i])
+		pair, key := reportRunPair{left: &left[i]}, reportRunComparisonKey(left[i])
 		for j := range right {
 			if !rightUsed[j] && reportRunComparisonKey(right[j]) == key {
-				pair.right = &right[j]
-				rightUsed[j] = true
+				pair.right, rightUsed[j] = &right[j], true
 				break
 			}
 		}
@@ -209,9 +200,7 @@ func (s *Service) CompareReports(leftRef, rightRef string) (*ReportComparison, *
 		if backend == "" {
 			return
 		}
-		if *primary == "" {
-			*primary = backend
-		}
+		*primary = cmp.Or(*primary, backend)
 		if !seen[backend] {
 			seen[backend] = true
 			*list = append(*list, backend)
@@ -231,9 +220,7 @@ func (s *Service) CompareReports(leftRef, rightRef string) (*ReportComparison, *
 			pair.Right, pair.RightRunID, pair.RightModel = &metrics, runs.right.Source.RunID, runs.right.Model
 			pair.RightBackend = NormalizeComputeBackend(runs.right.Profile.Engine.Backend)
 			recordBackend(pair.RightBackend, &comparison.RightBackend, &comparison.RightBackends, rightSeen)
-			if pair.Model == "" {
-				pair.Model = runs.right.Model
-			}
+			pair.Model = cmp.Or(pair.Model, runs.right.Model)
 		}
 		pair.SpeedMetric, pair.SpeedupRatio = speedupRatio(pair.Left, pair.Right)
 		comparison.Runs = append(comparison.Runs, pair)
@@ -242,18 +229,14 @@ func (s *Service) CompareReports(leftRef, rightRef string) (*ReportComparison, *
 	return comparison, nil
 }
 
-const (
-	CompareSpeedDecode = "decode"
-	CompareSpeedOutput = "output"
-)
-
 func CompareSpeed(m *ReportCompareMetrics, metric string) *float64 {
-	switch {
-	case m == nil:
+	if m == nil {
 		return nil
-	case metric == CompareSpeedDecode:
+	}
+	switch metric {
+	case CompareSpeedDecode:
 		return m.DecodeTokensPerSecond
-	case metric == CompareSpeedOutput:
+	case CompareSpeedOutput:
 		return m.OutputTokensPerSecond
 	}
 	return nil
@@ -268,9 +251,52 @@ func speedupRatio(left, right *ReportCompareMetrics) (string, *float64) {
 			if *l <= 0 {
 				return metric, nil
 			}
-			ratio := *r / *l
-			return metric, &ratio
+			return metric, ptr(*r / *l)
 		}
 	}
 	return "", nil
+}
+
+func normalizeRemoteModelEvidenceKey(model string) string {
+	val := strings.TrimSpace(model)
+	if val == "" {
+		return ""
+	}
+	if idx := strings.LastIndexAny(val, "/\\"); idx >= 0 {
+		val = val[idx+1:]
+	}
+	return strings.TrimSuffix(strings.ToLower(strings.TrimSpace(val)), ".gguf")
+}
+
+func (s *Service) remoteModelBenchmarkEvidence(nodeID string) map[string]ModelEvidenceSummary {
+	summaries, apiErr := s.remoteReportSummaries(nodeID)
+	if apiErr != nil {
+		return map[string]ModelEvidenceSummary{}
+	}
+	buckets := map[string]*modelEvidenceBucket{}
+	for _, summary := range summaries {
+		report, reportErr := s.RemoteReportIndex(nodeID, summary.RemoteReportID)
+		if reportErr != nil || report == nil {
+			continue
+		}
+		for _, run := range report.Runs {
+			if run.Dashboard.Throughput == nil || run.Dashboard.Throughput.OutputTokensPerSecond == nil {
+				continue
+			}
+			tps := *run.Dashboard.Throughput.OutputTokensPerSecond
+			if tps <= 0 || math.IsNaN(tps) || math.IsInf(tps, 0) {
+				continue
+			}
+			modelKey := normalizeRemoteModelEvidenceKey(run.Model)
+			engineKey, engineDisplay := engineFromReportProfile(run.Profile.Engine)
+			if modelKey == "" || engineKey == "" {
+				continue
+			}
+			recordModelEvidence(buckets, modelKey, run.Model, engineKey, EngineSpeedRecord{
+				Engine: engineDisplay, TokensPerSecond: tps, ReportRef: summary.ReportRef,
+				Exclusivity: ExclusivityUnknown, CreatedAt: str(summary.ModifiedAt),
+			})
+		}
+	}
+	return finalizeModelEvidenceBuckets(buckets)
 }

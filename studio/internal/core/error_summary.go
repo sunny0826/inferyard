@@ -22,6 +22,16 @@ var (
 	cliFlagSecretRe     = regexp.MustCompile(`(?i)(--(?:api-key|api-key-file|token|hf-token|password)|-hft)(\s+|=)(?:"(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?|\S+)`)
 	urlUserInfoRe       = regexp.MustCompile(`(https?://)([^/\s@]+@)`)
 	envSecretAssignRe   = regexp.MustCompile(`(?i)\b([A-Z0-9_]*(?:API_KEY|TOKEN|SECRET|PASSWORD)[A-Z0-9_]*)\s*=\s*(?:"(?:\\[\s\S]|[^"\\])*"?|'(?:\\[\s\S]|[^'\\])*'?|\S+)`)
+
+	cliBoilerplateStderrLines = map[string]bool{
+		"preflight blocked; verify configuration, identity and service readiness": true,
+		"evidence integrity or storage error":                                     true,
+		"local input/output error; check file accessibility":                      true,
+		"internal tool error":                                                     true,
+		"cancelled":                                                               true,
+	}
+	cliSanitizedStringKeys = []string{"failure_stage", "failure_cause", "field", "reason", "detail", "stderr_tail", "cleanup_warning", "artifact", "log_path"}
+	cliScalarKeys          = []string{"requested_context_size", "max_context_size", "saved_version", "exit_code", "timed_out"}
 )
 
 func stripRawC1Sequences(s string) string {
@@ -47,9 +57,9 @@ func stripRawC1Sequences(s string) string {
 			}
 			if j < len(s) && s[j] >= 0x40 && s[j] <= 0x7e {
 				i = j + 1
-				continue
+			} else {
+				i++
 			}
-			i++
 			continue
 		}
 		if s[i] == 0x9d {
@@ -75,11 +85,7 @@ func stripRawC1Sequences(s string) string {
 }
 
 func stripControlChars(s string) string {
-	s = stripRawC1Sequences(s)
-	s = oscEscapeRe.ReplaceAllString(s, "")
-	s = ansiEscapeRe.ReplaceAllString(s, "")
-	s = strings.ReplaceAll(s, "\r\n", "\n")
-	s = strings.ReplaceAll(s, "\r", "\n")
+	s = strings.ReplaceAll(strings.ReplaceAll(ansiEscapeRe.ReplaceAllString(oscEscapeRe.ReplaceAllString(stripRawC1Sequences(s), ""), ""), "\r\n", "\n"), "\r", "\n")
 	var b strings.Builder
 	b.Grow(len(s))
 	for _, r := range s {
@@ -97,8 +103,7 @@ func redactSensitiveText(s string) string {
 	s = cliFlagSecretRe.ReplaceAllString(s, "${1}${2}[REDACTED]")
 	s = urlUserInfoRe.ReplaceAllString(s, "${1}[REDACTED]@")
 	s = envSecretAssignRe.ReplaceAllString(s, "${1}=[REDACTED]")
-	s = tokenPrefixRe.ReplaceAllString(s, "[REDACTED]")
-	return s
+	return tokenPrefixRe.ReplaceAllString(s, "[REDACTED]")
 }
 
 func truncateUTF8Bytes(s string, maxBytes int) string {
@@ -136,18 +141,15 @@ func sanitizeErrorDetail(raw string) string {
 	if cleaned == "" {
 		return ""
 	}
-	redacted := strings.TrimSpace(redactSensitiveText(cleaned))
-	return truncateUTF8Bytes(redacted, maxErrorDetailBytes)
+	return truncateUTF8Bytes(strings.TrimSpace(redactSensitiveText(cleaned)), maxErrorDetailBytes)
 }
 
 func extractCleanTailLines(raw string, maxLines int) []string {
 	if maxLines <= 0 {
 		return nil
 	}
-	cleaned := redactSensitiveText(stripControlChars(raw))
-	rawLines := strings.Split(cleaned, "\n")
-	lines := make([]string, 0, len(rawLines))
-	for _, line := range rawLines {
+	var lines []string
+	for line := range strings.SplitSeq(redactSensitiveText(stripControlChars(raw)), "\n") {
 		if trimmed := strings.TrimSpace(line); trimmed != "" {
 			lines = append(lines, trimmed)
 		}
@@ -168,7 +170,7 @@ func summarizeLogTailLines(raw string, maxLines int) []string {
 	}
 	bounded := truncateUTF8TailBytes(strings.Join(lines, "\n"), maxErrorDetailBytes)
 	out := make([]string, 0, len(lines))
-	for _, line := range strings.Split(bounded, "\n") {
+	for line := range strings.SplitSeq(bounded, "\n") {
 		if trimmed := strings.TrimSpace(line); trimmed != "" {
 			out = append(out, trimmed)
 		}
@@ -180,43 +182,11 @@ func summarizeLogTail(raw string, maxLines int) string {
 	return strings.Join(summarizeLogTailLines(raw, maxLines), "\n")
 }
 
-var cliBoilerplateStderrLines = map[string]bool{
-	"preflight blocked; verify configuration, identity and service readiness": true,
-	"evidence integrity or storage error":                                     true,
-	"local input/output error; check file accessibility":                      true,
-	"internal tool error":                                                     true,
-	"cancelled":                                                               true,
-}
-
-var cliSanitizedStringKeys = []string{
-	"failure_stage",
-	"failure_cause",
-	"field",
-	"reason",
-	"detail",
-	"stderr_tail",
-	"cleanup_warning",
-	"artifact",
-	"log_path",
-}
-
-var cliScalarKeys = []string{
-	"requested_context_size",
-	"max_context_size",
-	"saved_version",
-	"exit_code",
-	"timed_out",
-}
-
-func summarizeStderr(stderr []byte) string {
-	return summarizeStderrFiltered(stderr, false)
-}
+func summarizeStderr(stderr []byte) string { return summarizeStderrFiltered(stderr, false) }
 
 func summarizeStderrFiltered(stderr []byte, stripBoilerplate bool) string {
-	cleaned := redactSensitiveText(stripControlChars(string(stderr)))
-	rawLines := strings.Split(cleaned, "\n")
-	lines := make([]string, 0, len(rawLines))
-	for _, line := range rawLines {
+	var lines []string
+	for line := range strings.SplitSeq(redactSensitiveText(stripControlChars(string(stderr))), "\n") {
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" {
 			continue
@@ -233,21 +203,16 @@ func summarizeStderrFiltered(stderr []byte, stripBoilerplate bool) string {
 	if len(lines) == 1 {
 		return truncateUTF8TailBytes(lines[0], maxErrorDetailBytes)
 	}
-	var joined string
-	if len(lines) <= 4 {
-		joined = strings.Join(lines, "\n")
-	} else {
+	joined := strings.Join(lines, "\n")
+	if len(lines) > 4 {
 		joined = strings.Join([]string{lines[0], lines[1], "...", lines[len(lines)-2], lines[len(lines)-1]}, "\n")
 	}
 	if len(joined) <= maxErrorDetailBytes {
 		return joined
 	}
-	tailBudget := (maxErrorDetailBytes * 3) / 5
-	tailPart := truncateUTF8TailBytes(lines[len(lines)-1], tailBudget)
+	tailPart := truncateUTF8TailBytes(lines[len(lines)-1], (maxErrorDetailBytes*3)/5)
 	const sep = "\n...\n"
-	headBudget := maxErrorDetailBytes - len(tailPart) - len(sep)
-	headPart := truncateUTF8Bytes(lines[0], headBudget)
-	return headPart + sep + tailPart
+	return truncateUTF8Bytes(lines[0], maxErrorDetailBytes-len(tailPart)-len(sep)) + sep + tailPart
 }
 
 func sanitizeCLIDetails(raw json.RawMessage) map[string]any {
@@ -273,11 +238,7 @@ func sanitizeCLIDetails(raw json.RawMessage) map[string]any {
 			if !math.IsNaN(v) && !math.IsInf(v, 0) {
 				sanitized[key] = v
 			}
-		case int:
-			sanitized[key] = v
-		case int64:
-			sanitized[key] = v
-		case bool:
+		case int, int64, bool:
 			sanitized[key] = v
 		case string:
 			if clean := sanitizeErrorDetail(v); clean != "" {
@@ -288,15 +249,17 @@ func sanitizeCLIDetails(raw json.RawMessage) map[string]any {
 	field, _ := sanitized["field"].(string)
 	reason, _ := sanitized["reason"].(string)
 	stderrTail, _ := sanitized["stderr_tail"].(string)
-	detail, _ := sanitized["detail"].(string)
-	if field != "" && reason != "" && detail == "" {
-		if synth := sanitizeErrorDetail(field + ": " + reason); synth != "" {
-			sanitized["detail"] = synth
+	if detail, _ := sanitized["detail"].(string); detail == "" {
+		switch {
+		case field != "" && reason != "":
+			if synth := sanitizeErrorDetail(field + ": " + reason); synth != "" {
+				sanitized["detail"] = synth
+			}
+		case reason != "":
+			sanitized["detail"] = reason
+		case stderrTail != "":
+			sanitized["detail"] = stderrTail
 		}
-	} else if reason != "" && detail == "" {
-		sanitized["detail"] = reason
-	} else if stderrTail != "" && detail == "" {
-		sanitized["detail"] = stderrTail
 	}
 	if len(sanitized) == 0 {
 		return nil

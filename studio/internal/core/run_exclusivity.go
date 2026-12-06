@@ -1,10 +1,12 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -25,8 +27,7 @@ func validExclusivityStatus(status string) bool {
 }
 
 func normalizeInitialExclusivity(raw string) string {
-	s := strings.TrimSpace(raw)
-	if s == ExclusivityExternal {
+	if strings.TrimSpace(raw) == ExclusivityExternal {
 		return ExclusivityExternal
 	}
 	return ""
@@ -42,9 +43,6 @@ func mergeExclusivityStatus(current, next string) string {
 		}
 		return ExclusivityUnknown
 	}
-	if current == ExclusivityUnknown || next == ExclusivityUnknown {
-		return ExclusivityUnknown
-	}
 	if current == ExclusivityExclusive && next == ExclusivityExclusive {
 		return ExclusivityExclusive
 	}
@@ -52,18 +50,14 @@ func mergeExclusivityStatus(current, next string) string {
 }
 
 func (s *Service) exclusivityFilePath() string {
-	w := workspaceRoot(s.userSettings())
-	if w == nil || strings.TrimSpace(*w) == "" {
-		return ""
+	if w := workspaceRoot(s.userSettings()); w != nil && strings.TrimSpace(*w) != "" {
+		return filepath.Join(*w, exclusivitySidecarName)
 	}
-	return filepath.Join(*w, exclusivitySidecarName)
+	return ""
 }
 
 func readExclusivityStore(path string) exclusivityStore {
-	store := exclusivityStore{
-		Runs:    map[string]string{},
-		Reports: map[string]string{},
-	}
+	store := exclusivityStore{Runs: map[string]string{}, Reports: map[string]string{}}
 	if path == "" {
 		return store
 	}
@@ -84,51 +78,39 @@ func readExclusivityStore(path string) exclusivityStore {
 	return store
 }
 
-func writeExclusivityStore(path string, store exclusivityStore) error {
+func (s *Service) updateExclusivityStore(fn func(*exclusivityStore) bool) {
+	path := s.exclusivityFilePath()
 	if path == "" {
-		return nil
+		return
 	}
-	raw, err := json.MarshalIndent(store, "", "  ")
-	if err != nil {
-		return err
+	s.exclusivityMu.Lock()
+	defer s.exclusivityMu.Unlock()
+	store := readExclusivityStore(path)
+	if !fn(&store) {
+		return
 	}
-	return writeFileAtomicPath(path, raw, 0o700, 0)
+	if raw, err := json.MarshalIndent(store, "", "  "); err == nil {
+		_ = writeFileAtomicPath(path, raw, 0o700, 0)
+	}
 }
 
 func (s *Service) recordRunExclusivity(runID, status string) {
-	id := strings.TrimSpace(runID)
-	if id == "" || !validExclusivityStatus(status) {
-		return
+	if id := strings.TrimSpace(runID); id != "" && validExclusivityStatus(status) {
+		s.updateExclusivityStore(func(st *exclusivityStore) bool { st.Runs[id] = status; return true })
 	}
-	path := s.exclusivityFilePath()
-	if path == "" {
-		return
-	}
-	s.exclusivityMu.Lock()
-	defer s.exclusivityMu.Unlock()
-	store := readExclusivityStore(path)
-	store.Runs[id] = status
-	_ = writeExclusivityStore(path, store)
 }
 
 func (s *Service) recordReportExclusivity(reportID string, runIDs []string) {
-	id := strings.TrimSpace(reportID)
-	if id == "" || len(runIDs) == 0 {
-		return
+	if id := strings.TrimSpace(reportID); id != "" && len(runIDs) > 0 {
+		s.updateExclusivityStore(func(st *exclusivityStore) bool {
+			status := aggregateRunExclusivity(st.Runs, runIDs)
+			if status == ExclusivityUnknown {
+				return false
+			}
+			st.Reports[id] = status
+			return true
+		})
 	}
-	path := s.exclusivityFilePath()
-	if path == "" {
-		return
-	}
-	s.exclusivityMu.Lock()
-	defer s.exclusivityMu.Unlock()
-	store := readExclusivityStore(path)
-	status := aggregateRunExclusivity(store.Runs, runIDs)
-	if status == ExclusivityUnknown {
-		return
-	}
-	store.Reports[id] = status
-	_ = writeExclusivityStore(path, store)
 }
 
 func aggregateRunExclusivity(runs map[string]string, runIDs []string) string {
@@ -143,10 +125,14 @@ func aggregateRunExclusivity(runs map[string]string, runIDs []string) string {
 		}
 		status = mergeExclusivityStatus(status, st)
 	}
-	if status == "" {
-		return ExclusivityUnknown
-	}
-	return status
+	return cmp.Or(status, ExclusivityUnknown)
+}
+
+func (s *Service) loadExclusivityStore() exclusivityStore {
+	path := s.exclusivityFilePath()
+	s.exclusivityMu.Lock()
+	defer s.exclusivityMu.Unlock()
+	return readExclusivityStore(path)
 }
 
 func (s *Service) ReportExclusivity(reportRef string) string {
@@ -154,21 +140,11 @@ func (s *Service) ReportExclusivity(reportRef string) string {
 	if ref == "" {
 		return ExclusivityUnknown
 	}
-	path := s.exclusivityFilePath()
-	s.exclusivityMu.Lock()
-	store := readExclusivityStore(path)
-	s.exclusivityMu.Unlock()
-
-	if st, ok := store.Reports[ref]; ok && validExclusivityStatus(st) {
-		return st
-	}
-	if base := filepath.Base(ref); base != "" && base != "." && base != "/" {
-		if st, ok := store.Reports[base]; ok && validExclusivityStatus(st) {
+	store := s.loadExclusivityStore()
+	for _, st := range []string{store.Reports[ref], store.Reports[filepath.Base(ref)], store.Runs[ref]} {
+		if validExclusivityStatus(st) {
 			return st
 		}
-	}
-	if st, ok := store.Runs[ref]; ok && validExclusivityStatus(st) {
-		return st
 	}
 	if report, err := s.ReportIndex(ref); err == nil && report != nil && len(report.Runs) > 0 {
 		ids := make([]string, 0, len(report.Runs))
@@ -187,10 +163,7 @@ func (s *Service) ReportExclusivities(reports []ReportSummary) map[string]string
 	if len(reports) == 0 {
 		return out
 	}
-	path := s.exclusivityFilePath()
-	s.exclusivityMu.Lock()
-	store := readExclusivityStore(path)
-	s.exclusivityMu.Unlock()
+	store := s.loadExclusivityStore()
 	for _, rep := range reports {
 		id := strings.TrimSpace(rep.ReportId)
 		if id == "" {
@@ -233,11 +206,7 @@ func (s *Service) startRunExclusivity(ctx context.Context, t *runEntry) *runExcl
 		return tr
 	}
 	port, excludePIDs := s.resolveRunProbeTarget(t)
-	tr := &runExclusivityTracker{
-		service:     s,
-		port:        port,
-		excludePIDs: excludePIDs,
-	}
+	tr := &runExclusivityTracker{service: s, port: port, excludePIDs: excludePIDs}
 	if port <= 0 {
 		tr.status = ExclusivityUnknown
 		s.mu.Lock()
@@ -267,10 +236,9 @@ func (tr *runExclusivityTracker) poll(ctx context.Context, t *runEntry) {
 	tr.mu.Lock()
 	skip := tr.status == ExclusivityExternal || (!tr.lastProbe.IsZero() && time.Since(tr.lastProbe) < exclusivityPollInterval)
 	tr.mu.Unlock()
-	if skip {
-		return
+	if !skip {
+		tr.probeNow(ctx, t)
 	}
-	tr.probeNow(ctx, t)
 }
 
 func (tr *runExclusivityTracker) probeNow(ctx context.Context, t *runEntry) {
@@ -287,9 +255,7 @@ func (tr *runExclusivityTracker) probeNow(ctx context.Context, t *runEntry) {
 	tr.mu.Unlock()
 
 	tr.service.mu.Lock()
-	if t.Task.Exclusivity != status {
-		t.Task.Exclusivity = status
-	}
+	t.Task.Exclusivity = status
 	tr.service.mu.Unlock()
 }
 
@@ -324,4 +290,106 @@ func (tr *runExclusivityTracker) finish(t *runEntry) {
 	for _, id := range batchRunIDs {
 		tr.service.recordRunExclusivity(id, status)
 	}
+}
+
+func (s *Service) resolveRunProbeTarget(t *runEntry) (int, []int) {
+	var port int
+	var pids []int
+	add := func(p, pid int) {
+		if port <= 0 && p > 0 {
+			port = p
+		}
+		if pid > 0 {
+			pids = append(pids, pid)
+		}
+	}
+	if t.probeEndpoint != "" {
+		add(portFromEndpoint(t.probeEndpoint), t.probePID)
+	} else if t.probePID > 0 {
+		pids = append(pids, t.probePID)
+	}
+	if port <= 0 && t.local != nil && t.local.bound != nil {
+		add(portFromEndpoint(t.local.bound.Endpoint), int(t.local.bound.Pid))
+	}
+	if port <= 0 && t.Task.ConfigPath != nil {
+		add(readConfigEndpointTarget(*t.Task.ConfigPath))
+	}
+	if port <= 0 && t.Task.ResumeFrom != nil && *t.Task.ResumeFrom != "" {
+		add(readInputsEndpointTarget(*t.Task.ResumeFrom))
+	}
+	if port <= 0 && t.Task.ContextSpeed != nil {
+		eng := s.Engine()
+		add(portFromEndpoint(eng.Endpoint), int(eng.Pid))
+	}
+	if port > 0 {
+		pids = append(pids, s.managedPIDsOnPort(port)...)
+	}
+	return port, pids
+}
+
+func readInputsEndpointTarget(runDir string) (int, int) {
+	if strings.TrimSpace(runDir) == "" {
+		return 0, 0
+	}
+	raw, err := os.ReadFile(filepath.Join(runDir, "inputs.json"))
+	if err != nil {
+		return 0, 0
+	}
+	ep := obj(payload(raw, "config")["endpoint"])
+	if ep == nil {
+		return 0, 0
+	}
+	var serverPID int
+	if p := integer(ep["server_pid"]); p != nil && *p > 0 {
+		serverPID = int(*p)
+	}
+	return portFromEndpoint(str(text(ep["url"]))), serverPID
+}
+
+func readConfigEndpointTarget(configPath string) (int, int) {
+	if configPath == "" {
+		return 0, 0
+	}
+	raw, err := os.ReadFile(configPath)
+	if err != nil {
+		return 0, 0
+	}
+	fields, _ := scanTOMLFields(raw)
+	var endpointURL string
+	var p int64
+	_ = json.Unmarshal(fields["endpoint.url"], &endpointURL)
+	_ = json.Unmarshal(fields["endpoint.server_pid"], &p)
+	if p < 0 {
+		p = 0
+	}
+	return portFromEndpoint(endpointURL), int(p)
+}
+
+func descendantPIDsOf(rootPID int) []int {
+	if runtime.GOOS == "windows" || rootPID <= 0 {
+		return nil
+	}
+	rows, err := engineProcessTable()
+	if err != nil {
+		return nil
+	}
+	children := map[int64][]int64{}
+	for _, r := range rows {
+		children[r.parent] = append(children[r.parent], r.pid)
+	}
+	var out []int
+	queue := []int64{int64(rootPID)}
+	seen := map[int64]bool{int64(rootPID): true}
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		for _, ch := range children[cur] {
+			if !seen[ch] && ch > 0 {
+				seen[ch] = true
+				out = append(out, int(ch))
+				queue = append(queue, ch)
+			}
+		}
+	}
+	return out
 }

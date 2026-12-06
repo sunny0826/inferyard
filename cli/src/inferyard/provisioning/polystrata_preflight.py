@@ -10,37 +10,24 @@ import re
 import shutil
 import subprocess
 
+from inferyard._io import parse_version as _parse_version
 from inferyard.platforms.device_gpu import cpu_features_snapshot, detect_gpus
 from inferyard.platforms.local_engines.detect_polystrata import (
-    find_polystrata_engine_binaries,
-    pick_venv_python,
+    find_polystrata_engine_binaries, pick_venv_python,
 )
 from inferyard.provisioning.http_client import validate_proxy_origin
 from inferyard.provisioning.polystrata_archive import has_extracted_polystrata_files
 from inferyard.provisioning.polystrata_preflight_checks import (
-    _DEFAULT_RUNTIME_DISK_BYTES,
-    _RESUME_RUNTIME_DISK_BYTES,
-    GIB,
-    _check_credentialed_env_urls,
-    _detect_sibling_migration_risk,
-    _disk_free_bytes,
-    _estimate_model_disk_bytes,
-    _resolve_macos_gguf_choice,
-    _validate_gguf_path,
-    disk_blocker,
-    make_blocker,
+    _DEFAULT_RUNTIME_DISK_BYTES, _RESUME_RUNTIME_DISK_BYTES, GIB, _check_credentialed_env_urls,
+    _detect_sibling_migration_risk, _disk_free_bytes, _estimate_model_disk_bytes,
+    _resolve_macos_gguf_choice, _validate_gguf_path, disk_blocker, make_blocker,
     raise_preflight_blockers,
 )
 from inferyard.provisioning.polystrata_python import (
-    is_supported_python_version,
-    probe_python_version,
-    resolve_polystrata_venv_creator,
+    is_supported_python_version, probe_python_version, resolve_polystrata_venv_creator,
 )
 from inferyard.provisioning.preparation_io import (
-    PreparationError,
-    linked,
-    native_platform,
-    validate_positive_timeout,
+    PreparationError, linked, native_platform, validate_positive_timeout,
 )
 
 _MIN_MACOS = (15, 0)
@@ -54,7 +41,6 @@ _LINUX_SOURCE_BUILD_FAMILIES = frozenset(
         "tiel", "minicpmv", "clover", "ornith122", "deepseek", "kolibri",
     }
 )
-_VERSION_PART_RE = re.compile(r"\d+")
 _NVCC_VER_RE = re.compile(r"release\s+(\d+)\.(\d+)", re.IGNORECASE)
 _ANSI_RE = re.compile(r"\x1b(?:\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))")
 _LOG_REDACTIONS = (
@@ -78,13 +64,6 @@ def sanitize_log_line(line: str) -> str:
     for pattern, repl in _LOG_REDACTIONS:
         cleaned = pattern.sub(repl, cleaned)
     return "".join(ch for ch in cleaned if ch == "\t" or (ord(ch) >= 32 and ord(ch) != 127))
-
-
-def _parse_version(raw: str | None) -> tuple[int, ...] | None:
-    if not isinstance(raw, str) or not raw.strip():
-        return None
-    parts = _VERSION_PART_RE.findall(raw.strip())
-    return tuple(int(part) for part in parts[:3]) if parts else None
 
 
 def _default_xcode_clt_check() -> bool:
@@ -140,10 +119,7 @@ def _default_linux_build_tools_check(
 
 
 def _check_gpu_and_build_tools(
-    system: str,
-    backend: str | None,
-    family: str | None,
-    gpu_probe: Callable[[str], dict] | None,
+    system: str, backend: str | None, family: str | None, gpu_probe: Callable[[str], dict] | None,
     build_tools_check: Callable[[bool], list[str]] | None,
 ) -> list[dict]:
     if system not in ("Linux", "Windows"):
@@ -196,29 +172,17 @@ def _check_gpu_and_build_tools(
 
 
 def run_polystrata_preflight(
-    out: Path,
-    data_dir: Path,
-    *,
-    engine_only: bool = False,
-    prebuilt_source: str | None = None,
-    family: str | None = None,
-    model: str | None = None,
-    context: int | None = None,
-    backend: str | None = None,
-    model_source: str | None = None,
-    gguf_path: Path | None = None,
-    proxy_origin: str | None = None,
-    timeout_seconds: float = 3600,
-    resume: bool = False,
-    platform_info: tuple[str, str] | None = None,
-    macos_version: str | None = None,
+    out: Path, data_dir: Path, *, engine_only: bool = False, prebuilt_source: str | None = None,
+    family: str | None = None, model: str | None = None, context: int | None = None,
+    backend: str | None = None, model_source: str | None = None, gguf_path: Path | None = None,
+    proxy_origin: str | None = None, timeout_seconds: float = 3600, resume: bool = False,
+    platform_info: tuple[str, str] | None = None, macos_version: str | None = None,
     xcode_clt_check: Callable[[], bool] | None = None,
     linux_venv_check: Callable[[str], bool] | None = None,
     gpu_probe: Callable[[str], dict] | None = None,
     build_tools_check: Callable[[bool], list[str]] | None = None,
     cpu_features_probe: Callable[[str], tuple[dict, str, dict]] | None = None,
-    disk_usage_fn=shutil.disk_usage,
-    venv_python: str | None = None,
+    disk_usage_fn=shutil.disk_usage, venv_python: str | None = None,
     env: dict[str, str] | None = None,
 ) -> dict:
     """Validate prerequisites read-only; raise PreparationError with structured blockers on failure."""
@@ -334,10 +298,7 @@ def run_polystrata_preflight(
 
     blockers.extend(
         _check_gpu_and_build_tools(
-            system,
-            backend,
-            None if engine_only else resolved_family,
-            gpu_probe,
+            system, backend, None if engine_only else resolved_family, gpu_probe,
             (lambda _n: []) if engine_only else build_tools_check,
         )
     )
@@ -358,9 +319,7 @@ def run_polystrata_preflight(
             )
         raise_preflight_blockers(blockers)
         return {
-            "platform": system,
-            "architecture": arch,
-            "venv_creator_obj": resolved_creator,
+            "platform": system, "architecture": arch, "venv_creator_obj": resolved_creator,
             "reuse_existing_venv": reusable_venv,
         }
 
@@ -410,16 +369,11 @@ def run_polystrata_preflight(
 
     raise_preflight_blockers(blockers)
     return {
-        "platform": system,
-        "architecture": arch,
-        "resolved_family": resolved_family,
+        "platform": system, "architecture": arch, "resolved_family": resolved_family,
         "resolved_model": resolved_model,
         "venv_creator": resolved_creator.to_dict() if resolved_creator else None,
-        "reuse_existing_venv": reusable_venv,
-        "out_free_bytes": out_free,
-        "data_free_bytes": data_free,
-        "runtime_required_bytes": runtime_needed,
-        "model_required_bytes": model_needed,
-        "disk_estimate_exact": disk_estimate_exact,
+        "reuse_existing_venv": reusable_venv, "out_free_bytes": out_free,
+        "data_free_bytes": data_free, "runtime_required_bytes": runtime_needed,
+        "model_required_bytes": model_needed, "disk_estimate_exact": disk_estimate_exact,
         "blockers": [],
     }

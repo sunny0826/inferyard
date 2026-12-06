@@ -3,25 +3,14 @@
 from pathlib import Path
 
 from inferyard.provisioning.http_client import (
-    build_http_timeout,
-    origin_of,
-    run_with_http_client,
-    validate_proxy_origin,
+    build_http_timeout, origin_of, run_with_http_client, validate_proxy_origin,
 )
 from inferyard.provisioning.model_source import (
-    DEFINITION_V3,
-    PARSER,
-    parse_gguf_shard_filename,
-    parse_source,
-    read_token_env,
+    DEFINITION_V3, PARSER, parse_gguf_shard_filename, parse_source, read_token_env,
 )
 from inferyard.provisioning.preparation_io import PreparationError, new_path, utc_now_iso
 from inferyard.provisioning.transfer_progress import (
-    ProgressEmitter,
-    cleanup_parts,
-    download_resumable_part,
-    open_output_directory,
-    publish_file,
+    ProgressEmitter, cleanup_parts, download_resumable_part, open_output_directory, publish_file,
 )
 
 INCOMPLETE = "model_acquire_incomplete"
@@ -37,15 +26,9 @@ def _token(name):
 
 def _record(source, size, digest):
     return {
-        "definition": DEFINITION_V3,
-        "parser": PARSER,
-        "platform": source.platform,
-        "repository": source.repository,
-        "revision": source.revision,
-        "path": source.path,
-        "bytes": size,
-        "sha256": digest,
-        "retrieved_at": utc_now_iso(),
+        "definition": DEFINITION_V3, "parser": PARSER, "platform": source.platform,
+        "repository": source.repository, "revision": source.revision, "path": source.path,
+        "bytes": size, "sha256": digest, "retrieved_at": utc_now_iso(),
     }
 
 
@@ -53,9 +36,7 @@ def _download(client, source, out, token, *, emitter, resume):
     name = source.path.rsplit("/", 1)[-1]
     temporary = name + ".part"
     output = open_output_directory(
-        out,
-        resume=resume,
-        allowed_parts={temporary, "source.json.part"},
+        out, resume=resume, allowed_parts={temporary, "source.json.part"},
         final_names={name, "source.json"},
     )
     headers = {"Accept-Encoding": "identity"}
@@ -63,15 +44,8 @@ def _download(client, source, out, token, *, emitter, resume):
         headers["Authorization"] = f"Bearer {token}"
     try:
         size, digest = download_resumable_part(
-            client,
-            source.download_url,
-            output,
-            temporary,
-            incomplete_reason=INCOMPLETE,
-            headers=headers,
-            resume=resume,
-            require_nonempty=True,
-            emitter=emitter,
+            client, source.download_url, output, temporary, incomplete_reason=INCOMPLETE,
+            headers=headers, resume=resume, require_nonempty=True, emitter=emitter,
         )
         emitter.update("preparing", size, size)
         publish_file(output.path, temporary, name)
@@ -83,27 +57,15 @@ def _download(client, source, out, token, *, emitter, resume):
         )
         raise
     return {
-        "out": str(output.path),
-        "model": str(output.path / name),
-        "source_record": str(output.path / "source.json"),
-        "bytes": size,
-        "sha256": digest,
-        "ready_to_run": False,
-        "model_requests_sent": 0,
+        "out": str(output.path), "model": str(output.path / name),
+        "source_record": str(output.path / "source.json"), "bytes": size, "sha256": digest,
+        "ready_to_run": False, "model_requests_sent": 0,
     }
 
 
 def acquire(
-    url,
-    out,
-    token_env=None,
-    *,
-    kind="auto",
-    timeout_seconds=1800,
-    client=None,
-    progress_stream=False,
-    resume=False,
-    proxy_origin=None,
+    url, out, token_env=None, *, kind="auto", timeout_seconds=1800, client=None,
+    progress_stream=False, resume=False, proxy_origin=None,
 ):
     if kind not in ("auto", "gguf", "ninfer", "directory"):
         raise PreparationError("invalid_model_source")
@@ -136,11 +98,8 @@ def acquire(
     emitter = ProgressEmitter(enabled=progress_stream)
     auth_origin = origin_of(source.download_url) if token is not None else None
     return run_with_http_client(
-        timeout_seconds,
-        client,
+        timeout_seconds, client,
         lambda active: _download(active, source, out, token, emitter=emitter, resume=resume),
-        proxy_origin=proxy_origin,
-        auth_origin=auth_origin,
-        timeout_factory=_timeout,
+        proxy_origin=proxy_origin, auth_origin=auth_origin, timeout_factory=_timeout,
         http_error_reason=INCOMPLETE,
     )

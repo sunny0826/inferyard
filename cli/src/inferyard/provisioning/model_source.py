@@ -8,8 +8,7 @@ from datetime import datetime
 from urllib.parse import quote, unquote, urlencode, urlsplit
 
 from inferyard.platforms.asset_scan import parse_gguf_shard_filename
-from inferyard.provisioning.acquire_errors import failure_details
-from inferyard.provisioning.preparation_io import PreparationError, read_json
+from inferyard.provisioning.preparation_io import failure_details, PreparationError, read_json
 
 DEFINITION = "remote_model_source.v1"
 DEFINITION_V2 = "remote_model_source.v2"
@@ -31,9 +30,7 @@ def build_file_download_url(platform: str, repository: str, revision: str, file_
     return f"https://modelscope.cn/api/v1/models/{repository}/repo?{query}"
 
 
-def build_tree_api_url(
-    platform: str, repository: str, revision: str, subpath: str = ""
-) -> str:
+def build_tree_api_url(platform: str, repository: str, revision: str, subpath: str = "") -> str:
     if platform == "huggingface":
         suffix = f"/{quote(subpath, safe='/')}" if subpath else ""
         return f"https://huggingface.co/api/models/{repository}/tree/{revision}{suffix}?recursive=true"
@@ -236,28 +233,10 @@ def source_declaration(record_path, model, *, repo=None, revision=None):
 
 
 __all__ = [
-    "BUDGET_KEYS",
-    "DEFINITION",
-    "DEFINITION_V2",
-    "DEFINITION_V3",
-    "ENVIRONMENT_NAME",
-    "MISMATCH",
-    "ModelDirectorySource",
-    "ModelSource",
-    "OWNER_REPO",
-    "PARSER",
-    "PLATFORMS",
-    "REVISION",
-    "SHA256",
-    "build_file_download_url",
-    "build_tree_api_url",
-    "decode_validated_path_parts",
-    "extract_modelscope_files",
-    "extract_tree_item_size",
-    "parse_directory_source",
-    "parse_gguf_shard_filename",
-    "parse_source",
-    "read_token_env",
-    "source_declaration",
+    "BUDGET_KEYS", "DEFINITION", "DEFINITION_V2", "DEFINITION_V3", "ENVIRONMENT_NAME", "MISMATCH",
+    "ModelDirectorySource", "ModelSource", "OWNER_REPO", "PARSER", "PLATFORMS", "REVISION",
+    "SHA256", "build_file_download_url", "build_tree_api_url", "decode_validated_path_parts",
+    "extract_modelscope_files", "extract_tree_item_size", "parse_directory_source",
+    "parse_gguf_shard_filename", "parse_source", "read_token_env", "source_declaration",
     "validate_token_env",
 ]

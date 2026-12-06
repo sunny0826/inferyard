@@ -4,15 +4,13 @@ import hashlib
 import os
 from pathlib import PurePosixPath
 
-from inferyard.contracts.local_environment import (
-    is_absolute_path,
-    parse_absolute_path,
-    validate_installation_environment,
+from inferyard.contracts.local_engines import (
+    is_absolute_path, parse_absolute_path, validate_installation_environment,
 )
 from inferyard.contracts.validation import validate_value, json_bytes
 from inferyard.contracts.engine_profiles import STRATA_SERVER_FAMILIES
 from inferyard.errors import ContractError, PreflightError
-from inferyard.platforms.local_engines.binding_schema import RUNTIME, validate as validate_binding
+from inferyard.platforms.local_engines.installation import RUNTIME_SCHEMA as RUNTIME, validate_binding
 from inferyard.platforms.local_engines.startup import validate_arguments
 
 

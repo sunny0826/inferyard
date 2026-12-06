@@ -2,6 +2,7 @@ package pages
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -12,26 +13,20 @@ import (
 
 func (s *viewState) completionView(c *ui.Context) {
 	t := tokens(c)
-	runs := s.completionRuns()
-	path := s.completedReportPath()
+	runs, path := s.completionRuns(), s.completedReportPath()
 	ui.Column(c.Key("completion-body")).FillWidth().MinWidth(0).MinHeight(120).
 		Gap(t.Density.CardGap).Transition(sizeHeightTransition(c)).Children(func() {
 		if len(runs) == 0 {
 			ui.Text(c, tr(c, "dashboard.completion.empty")).TextColor(t.Color.FgSecondary)
 			return
 		}
-		for _, run := range runs {
-			r := run
+		for _, r := range runs {
 			applyMaterial(c, ui.Column(c.Key("completion-run-"+r.Path)).FillWidth().Gap(t.Density.Stack).Padding(t.Density.Stack), materialSunken).Children(func() {
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+				hRow(c, t.Density.Row, func() {
 					ui.Text(c, completionRunTitle(r)).Bold().FontSize(t.Type.Body).Grow(1).MinWidth(0).SingleLine()
-					inlineBadge(c, stateLabel(r.Status), historyStatusKind(r.Status), badgeOptions{Size: sizeSM, Style: badgeDot})
+					smBadge(c, stateLabel(r.Status), historyStatusKind(r.Status), badgeDot)
 				})
-				cols := 3
-				if compactLayout(c) {
-					cols = 1
-				}
-				ui.Grid(c).FillWidth().Columns(cols).Gap(t.Density.Stack).Children(func() {
+				ui.Grid(c).FillWidth().Columns(pick(compactLayout(c), 1, 3)).Gap(t.Density.Stack).Children(func() {
 					for _, cell := range []struct {
 						label, value string
 						tnum         bool
@@ -41,7 +36,7 @@ func (s *viewState) completionView(c *ui.Context) {
 						{tr(c, "common.status"), stateLabel(r.Status), false},
 					} {
 						ui.Column(c).Gap(t.Density.Hairline).Children(func() {
-							ui.Text(c, cell.label).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+							secondaryCaption(c, cell.label)
 							val := ui.Text(c, cell.value).Bold()
 							if cell.tnum {
 								val.FontFeatures("tnum")
@@ -56,18 +51,13 @@ func (s *viewState) completionView(c *ui.Context) {
 }
 
 func (s *viewState) completionActions(c *ui.Context, path string) {
-	t := tokens(c)
 	cardDivider(c)
-	studioTooltipGroup(c, ui.Row(c).FillWidth().Justify(ui.End).Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
-		if outlineIconButton(c, remixicon.RotateCw, tr(c, "dashboard.completion.run_again")).Clicked() {
-			s.newBenchmark()
-		}
+	studioTooltipGroup(c, ui.Row(c).FillWidth().Justify(ui.End).Wrap().AlignItems(ui.Center).Gap(tokens(c).Density.Row), func() {
+		outlineIconButton(c, remixicon.RotateCw, tr(c, "dashboard.completion.run_again")).OnClick(s.newBenchmark)
 		if path != "" {
-			if primaryIconButton(c, remixicon.Eye, tr(c, "common.action.view_report")).Clicked() {
-				s.openReport(path)
-			}
-		} else if primaryIconButton(c, remixicon.Eye, tr(c, "dashboard.completion.view_reports")).Clicked() {
-			s.selected = "reports"
+			primaryIconButton(c, remixicon.Eye, tr(c, "common.action.view_report")).OnClick(func() { s.openReport(path) })
+		} else {
+			primaryIconButton(c, remixicon.Eye, tr(c, "dashboard.completion.view_reports")).OnClick(func() { s.selected = "reports" })
 		}
 	})
 }
@@ -107,7 +97,7 @@ func (s *viewState) completionRuns() []core.RunSummary {
 func completionRunTitle(run core.RunSummary) string {
 	name := text(run.Bundle)
 	if model := emptyText(run.ModelName); model != "" {
-		name = model + " · " + name
+		return model + " · " + name
 	}
 	return name
 }
@@ -165,28 +155,22 @@ func formatDurationFor(loc string, d time.Duration) string {
 		return l10n.Tf(loc, "common.duration.seconds", "seconds", fmt.Sprintf("%.2f", d.Seconds()))
 	}
 	d = d.Round(time.Second)
-	hours := int(d / time.Hour)
-	minutes := int(d/time.Minute) % 60
-	seconds := int(d/time.Second) % 60
+	hours, minutes, seconds := int(d/time.Hour), int(d/time.Minute)%60, int(d/time.Second)%60
 	if hours > 0 {
 		return l10n.Tf(loc, "common.duration.hours_minutes", "hours", hours, "minutes", minutes)
 	}
 	return l10n.Tf(loc, "common.duration.minutes_seconds", "minutes", minutes, "seconds", seconds)
 }
 
-type taskAssets struct {
-	model  bool
-	engine bool
-}
+type taskAssets struct{ model, engine bool }
 
 func (s *viewState) availableTaskAssets() taskAssets { return registryTaskAssets(s.registry) }
 
 func registryTaskAssets(reg core.Registry) taskAssets {
-	assets := taskAssets{engine: len(reg.Engines) > 0}
-	for _, model := range reg.Models {
-		assets.model = assets.model || model.Available
+	return taskAssets{
+		engine: len(reg.Engines) > 0,
+		model:  slices.ContainsFunc(reg.Models, func(m core.ModelAsset) bool { return m.Available }),
 	}
-	return assets
 }
 
 func (s *viewState) selectedModelPath() string {
@@ -197,25 +181,15 @@ func (s *viewState) selectedModelPath() string {
 }
 
 func (s *viewState) reconcileSelectedModel(prevModelPath string) bool {
-	if s.model == "" {
+	if s.model == "" || slices.ContainsFunc(s.registry.Models, func(m core.ModelAsset) bool { return m.Name == s.model && m.Available }) {
 		return false
-	}
-	for _, model := range s.registry.Models {
-		if model.Name == s.model && model.Available {
-			return false
-		}
 	}
 	if prevModelPath != "" {
 		var matches []string
 		for _, model := range s.registry.Models {
-			if !model.Available || model.Format != "strata_pack" {
-				continue
-			}
-			for _, covered := range model.CoveredPaths {
-				if cleanMatchPath(covered) == prevModelPath {
-					matches = append(matches, model.Name)
-					break
-				}
+			if model.Available && model.Format == "strata_pack" &&
+				slices.ContainsFunc(model.CoveredPaths, func(p string) bool { return cleanMatchPath(p) == prevModelPath }) {
+				matches = append(matches, model.Name)
 			}
 		}
 		if len(matches) == 1 {
@@ -245,12 +219,10 @@ func (s *viewState) needsTaskAssets() bool {
 }
 
 func (s *viewState) taskAssetsView(c *ui.Context) {
-	assets := s.availableTaskAssets()
-	rec := s.starterRecommendation()
+	assets, rec, t := s.availableTaskAssets(), s.starterRecommendation(), tokens(c)
 	hasStarter := s.hasStarterContent(rec)
-	t := tokens(c)
 	card(c, tr(c, "onboarding.assets.title"), func() {
-		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+		hWrap(c, t.Density.Row, func() {
 			for _, asset := range []struct {
 				kind, label string
 				available   bool
@@ -261,13 +233,10 @@ func (s *viewState) taskAssetsView(c *ui.Context) {
 				status, kind := tr(c, "onboarding.assets.pending"), stateNeutral
 				if asset.available {
 					status, kind = tr(c, "onboarding.assets.found"), stateSuccess
-				} else {
-					for _, task := range s.downloads {
-						if (task.Kind == asset.kind || task.Kind == "polystrata") && task.State == "downloading" {
-							status, kind = tr(c, "common.state.downloading"), stateActive
-							break
-						}
-					}
+				} else if slices.ContainsFunc(s.downloads, func(d core.DownloadTask) bool {
+					return (d.Kind == asset.kind || d.Kind == "polystrata") && d.State == "downloading"
+				}) {
+					status, kind = tr(c, "common.state.downloading"), stateActive
 				}
 				badge(c, asset.label+" · "+status, kind, badgeOptions{Style: badgeDot})
 			}
@@ -278,15 +247,12 @@ func (s *viewState) taskAssetsView(c *ui.Context) {
 		errorView(c, s.registry.ModelError)
 		shown := map[string]bool{}
 		for _, bundle := range s.taskBundles() {
-			reason := emptyText(bundle.BlockedReason)
-			if reason != "" && reason != "no_local_model" && !shown[reason] {
+			if reason := emptyText(bundle.BlockedReason); reason != "" && reason != "no_local_model" && !shown[reason] {
 				compactNotice(c, stateDanger, human(reason))
 				shown[reason] = true
 			}
 		}
-		collapseReveal(c, "onboarding-stop-orphan", s.engineState.State == "orphaned", 0, func() {
-			s.stopOrphanButton(c)
-		})
+		collapseReveal(c, "onboarding-stop-orphan", s.engineState.State == "orphaned", 0, func() { s.stopOrphanButton(c) })
 		cardDivider(c)
 		studioTooltipGroup(c, ui.Row(c).FillWidth().Justify(ui.End).Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
 			outlineIconButton(c, remixicon.FolderOpen, tr(c, "onboarding.assets.use_existing")).OnClick(func() {
@@ -340,9 +306,8 @@ func (s *viewState) downloadResolved(failed core.DownloadTask, failedIndex int) 
 
 func (s *viewState) liveBundleTask(bundle string) *core.RunTask {
 	for i := range s.tasks {
-		task := &s.tasks[i]
-		if task.Kind != "context_speed" && !terminal(task.State) && emptyText(task.Bundle) == bundle {
-			return task
+		if t := &s.tasks[i]; t.Kind != "context_speed" && !terminal(t.State) && emptyText(t.Bundle) == bundle {
+			return t
 		}
 	}
 	return nil

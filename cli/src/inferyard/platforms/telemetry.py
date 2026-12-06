@@ -15,17 +15,9 @@ from inferyard.platforms.identity import environment_snapshot, memory_available,
 
 def memory_sample(phase, request_id, metric_name, value, source, started, finished, pid, ticks, reason):
     return {
-        "phase": phase,
-        "request_id": request_id,
-        "metric_name": metric_name,
-        "value": value,
-        "unit": "bytes",
-        "source": source,
-        "read_started_ns": started,
-        "read_finished_ns": finished,
-        "server_pid": pid,
-        "process_start_ticks": ticks,
-        "missing_reason": reason,
+        "phase": phase, "request_id": request_id, "metric_name": metric_name, "value": value,
+        "unit": "bytes", "source": source, "read_started_ns": started, "read_finished_ns": finished,
+        "server_pid": pid, "process_start_ticks": ticks, "missing_reason": reason,
     }
 
 
@@ -91,10 +83,7 @@ def _read_single_rss(
 
 
 def read_rss(
-    pid: int,
-    start_ticks: int,
-    proc_root=Path("/proc"),
-    *,
+    pid: int, start_ticks: int, proc_root=Path("/proc"), *,
     workers: tuple[tuple[int, int], ...] = (),
 ) -> tuple[int | None, str | None]:
     total = 0
@@ -107,12 +96,7 @@ def read_rss(
 
 
 def sample_memory(
-    pid,
-    start_ticks,
-    phase,
-    request_id,
-    proc_root=Path("/proc"),
-    *,
+    pid, start_ticks, phase, request_id, proc_root=Path("/proc"), *,
     workers: tuple[tuple[int, int], ...] = (),
 ) -> list[dict]:
     windows = os.name == "nt" and proc_root == Path("/proc")
@@ -209,7 +193,7 @@ class Sampler:
         return sample_memory(pid, ticks, self.phase, self.request_id, workers=self.workers)
 
     async def run(self):
-        from inferyard.platforms.environment_schedule import advance
+        from inferyard.platforms.environment_observer import advance
 
         loop = asyncio.get_running_loop()
         interval = self.config["telemetry"]["interval_ms"] / 1000
@@ -218,8 +202,7 @@ class Sampler:
             while not self.stopped:
                 actual = loop.time()
                 schedule = {
-                    "scheduled_ns": int(due * 1e9),
-                    "actual_ns": int(actual * 1e9),
+                    "scheduled_ns": int(due * 1e9), "actual_ns": int(actual * 1e9),
                     "late_ns": int(max(0, actual - due) * 1e9),
                 }
                 endpoint = self.config["endpoint"]

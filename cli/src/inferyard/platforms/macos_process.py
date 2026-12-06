@@ -21,12 +21,9 @@ def _format_lsof_host(ip: str) -> str:
 
 def socket_record(pid: int, fd_val: int, family_code: int, ip: str, port: int, status: str) -> dict:
     return {
-        "p": int(pid),
-        "f": str(fd_val),
-        "t": "IPv6" if family_code == int(socket.AF_INET6) else "IPv4",
-        "P": "TCP",
-        "n": f"{_format_lsof_host(ip)}:{port}",
-        "T": f"ST={status}",
+        "p": int(pid), "f": str(fd_val),
+        "t": "IPv6" if family_code == int(socket.AF_INET6) else "IPv4", "P": "TCP",
+        "n": f"{_format_lsof_host(ip)}:{port}", "T": f"ST={status}",
     }
 
 
@@ -83,12 +80,8 @@ def tcp_listener_records(pid: int) -> list[dict]:
         fd_val = getattr(conn, "fd", -1)
         rows.append(
             socket_record(
-                pid,
-                fd_val if fd_val is not None and fd_val >= 0 else len(rows),
-                getattr(conn, "family", socket.AF_INET),
-                ip,
-                port,
-                getattr(conn, "status", ""),
+                pid, fd_val if fd_val is not None and fd_val >= 0 else len(rows),
+                getattr(conn, "family", socket.AF_INET), ip, port, getattr(conn, "status", ""),
             )
         )
     return rows
@@ -98,9 +91,7 @@ def _lsof_subprocess_records(pid, selectors):
     try:
         result = subprocess.run(
             ["/usr/sbin/lsof", "-nP", "-a", "-p", str(pid), *selectors, "-F0pftPDinT"],
-            capture_output=True,
-            text=True,
-            timeout=2,
+            capture_output=True, text=True, timeout=2,
         )
         if (
             result.returncode not in (0, 1)

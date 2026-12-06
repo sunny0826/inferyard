@@ -33,12 +33,8 @@ def agent_command(state_dir: Path, *, windows: bool = False) -> list[str]:
 def launch_agent(state_dir: Path) -> dict:
     log = str(state_dir / "agent.log")
     return {
-        "Label": "io.inferyard.agent",
-        "ProgramArguments": agent_command(state_dir),
-        "RunAtLoad": True,
-        "KeepAlive": True,
-        "ProcessType": "Background",
-        "StandardOutPath": log,
+        "Label": "io.inferyard.agent", "ProgramArguments": agent_command(state_dir),
+        "RunAtLoad": True, "KeepAlive": True, "ProcessType": "Background", "StandardOutPath": log,
         "StandardErrorPath": log,
     }
 
@@ -107,12 +103,8 @@ def _start_windows_background(state_dir: Path) -> int | None:
                 return pair[0]
     with (state_dir / "agent.log").open("ab") as output:
         process = subprocess.Popen(
-            agent_command(state_dir, windows=True),
-            cwd=str(state_dir),
-            stdin=subprocess.DEVNULL,
-            stdout=output,
-            stderr=subprocess.STDOUT,
-            close_fds=True,
+            agent_command(state_dir, windows=True), cwd=str(state_dir), stdin=subprocess.DEVNULL,
+            stdout=output, stderr=subprocess.STDOUT, close_fds=True,
             creationflags=WINDOWS_BACKGROUND_FLAGS,
         )
     try:
@@ -135,14 +127,8 @@ def _stop_windows_background(state_dir: Path) -> None:
 
 class AutostartManager:
     def __init__(
-        self,
-        state_dir: Path,
-        *,
-        system: str | None = None,
-        runner=subprocess.run,
-        directories: dict[str, Path] | None = None,
-        registry_key: str | None = None,
-        spawner=None,
+        self, state_dir: Path, *, system: str | None = None, runner=subprocess.run,
+        directories: dict[str, Path] | None = None, registry_key: str | None = None, spawner=None,
     ):
         self.state_dir = state_dir
         self.system = system or platform.system()

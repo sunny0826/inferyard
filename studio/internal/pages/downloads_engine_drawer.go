@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"cmp"
 	"fmt"
 	"strconv"
 	"strings"
@@ -31,24 +32,20 @@ func (s *viewState) downloadsEngineDrawer(c *ui.Context) {
 	builds := rel.BuildsForPlatform(activePlatform)
 	build := pickEngineBuildForIDPref(st.selectedBuild[family.ID], builds, activePlatform == hostPlatform && s.localPrefersCUDA())
 
-	drawer(c, &st.engineDrawerOpen, drawerOptions{
-		Label: drawerTitle,
-		Title: family.Name,
-		Width: c.Theme().Space(145),
-	}, func(ui.Element) {
+	drawer(c, &st.engineDrawerOpen, drawerOptions{Label: drawerTitle, Title: family.Name, Width: c.Theme().Space(145)}, func(ui.Element) {
 		t := tokens(c)
 		drawerScrollScaffold(c, "downloads-engine-drawer-scroll", func() {
 			if family.Description != "" {
 				prettyText(c, family.Description).FontSize(t.Type.Body).TextColor(t.Color.FgSecondary)
 			}
-			ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-				inlineBadge(c, core.ModelFormatLabel(family.ModelFormat), stateNeutral, badgeOptions{Style: badgeOutline, Size: sizeSM})
+			hWrapCenter(c, t.Density.Tight, func() {
+				smBadge(c, core.ModelFormatLabel(family.ModelFormat), stateNeutral, badgeOutline)
 				if rel.Version != "" {
-					inlineBadge(c, rel.Version, stateNeutral, badgeOptions{Style: badgeSoft, Size: sizeSM})
+					smBadge(c, rel.Version, stateNeutral, badgeSoft)
 				}
-				inlineBadge(c, core.ChannelLabel(rel.Channel), engineChannelState(rel.Channel), badgeOptions{Style: badgeSoft, Size: sizeSM})
+				smBadge(c, core.ChannelLabel(rel.Channel), engineChannelState(rel.Channel), badgeSoft)
 				if build.Variant != "" {
-					inlineBadge(c, build.Variant, stateNeutral, badgeOptions{Style: badgeOutline, Size: sizeSM})
+					smBadge(c, build.Variant, stateNeutral, badgeOutline)
 				}
 			})
 			prettyText(c, trf(c, "downloads.platform.supported_line", "platforms", enginePlatformSummary(rel))).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
@@ -60,27 +57,14 @@ func (s *viewState) downloadsEngineDrawer(c *ui.Context) {
 	})
 }
 
-func (s *viewState) engineDrawerConfigSection(
-	c *ui.Context,
-	st *downloadsUIState,
-	family core.EngineFamilyCatalog,
-	releases []core.EngineRelease,
-	rel core.EngineRelease,
-	platforms []string,
-	activePlatform string,
-	builds []core.EnginePlatformBuild,
-	build core.EnginePlatformBuild,
-	hostPlatform string,
-	showStableToggle bool,
-) {
+func (s *viewState) engineDrawerConfigSection(c *ui.Context, st *downloadsUIState, family core.EngineFamilyCatalog, releases []core.EngineRelease, rel core.EngineRelease, platforms []string, activePlatform string, builds []core.EnginePlatformBuild, build core.EnginePlatformBuild, hostPlatform string, showStableToggle bool) {
 	t := tokens(c)
-	ui.Column(c).FillWidth().Gap(t.Density.Row).Children(func() {
+	vStack(c, t.Density.Row, func() {
 		collapseReveal(c, "engine-drawer-stable-"+family.ID, showStableToggle, 0, func() {
 			prev := st.drawerStableOnly
 			components.Switch(c, &st.drawerStableOnly, tr(c, "downloads.engine_drawer.stable_only"))
 			if st.drawerStableOnly != prev {
-				nextRel := resolveEngineRelease(st.selectedRelease[family.ID], filterEngineReleases(family.Releases, st.drawerStableOnly))
-				if nextRel.ID != st.selectedRelease[family.ID] {
+				if nextRel := resolveEngineRelease(st.selectedRelease[family.ID], filterEngineReleases(family.Releases, st.drawerStableOnly)); nextRel.ID != st.selectedRelease[family.ID] {
 					st.selectedRelease[family.ID], st.selectedBuild[family.ID] = nextRel.ID, ""
 				}
 			}
@@ -100,13 +84,7 @@ func (s *viewState) engineDrawerConfigSection(
 			opts := make([]richSelectOption[string], len(platforms))
 			for i, plat := range platforms {
 				p := plat
-				opts[i] = richSelectOption[string]{
-					Value: p,
-					Label: core.PlatformLabel(p),
-					Leading: func() {
-						renderBrandOSIcon(c, p, 14, t.Color.FgPrimary)
-					},
-				}
+				opts[i] = richSelectOption[string]{Value: p, Label: core.PlatformLabel(p), Leading: func() { renderBrandOSIcon(c, p, 14, t.Color.FgPrimary) }}
 			}
 			chosenPlat := activePlatform
 			richSelectField(c, "downloads-drawer-plat-"+family.ID, tr(c, "downloads.engine_drawer.select_platform"), "", &chosenPlat, opts)
@@ -117,10 +95,8 @@ func (s *viewState) engineDrawerConfigSection(
 		collapseReveal(c, "engine-drawer-variant-ctrl-"+family.ID, len(builds) > 1, 0, func() {
 			opts := make([]components.NativeSelectOption[string], len(builds))
 			for i, cand := range builds {
-				label := cand.Variant
-				if label == "" {
-					label = cand.ID
-				} else if core.ComputeBackendClass(label) == "gpu" && !strings.Contains(strings.ToLower(label), "gpu") {
+				label := cmp.Or(cand.Variant, cand.ID)
+				if cand.Variant != "" && core.ComputeBackendClass(label) == "gpu" && !strings.Contains(strings.ToLower(label), "gpu") {
 					label = "GPU · " + label
 				}
 				opts[i] = components.NativeSelectOption[string]{Value: cand.ID, Label: label}
@@ -134,14 +110,10 @@ func (s *viewState) engineDrawerConfigSection(
 
 		keyValueRow(c, tr(c, "downloads.engine_drawer.field.channel"), core.ChannelLabel(rel.Channel), false)
 		keyValueRow(c, tr(c, "downloads.engine_drawer.field.distribution"), core.DistributionLabel(rel.Distribution), false)
-		keyValueRowWithIcon(c, tr(c, "downloads.engine_drawer.field.platform"), core.PlatformLabel(build.Platform), false, func() {
-			renderBrandOSIcon(c, build.Platform, 14, t.Color.FgPrimary)
-		})
+		keyValueRowWithIcon(c, tr(c, "downloads.engine_drawer.field.platform"), core.PlatformLabel(build.Platform), false, func() { renderBrandOSIcon(c, build.Platform, 14, t.Color.FgPrimary) })
 		collapseReveal(c, "engine-drawer-kv-variant-"+family.ID, build.Variant != "", 0, func() {
 			if svg, _ := resolveBrandBackendIcon(build.Variant); svg != nil {
-				keyValueRowWithIcon(c, tr(c, "downloads.engine_drawer.field.variant"), build.Variant, false, func() {
-					renderBrandBackendIcon(c, build.Variant, 14, t.Color.FgPrimary)
-				})
+				keyValueRowWithIcon(c, tr(c, "downloads.engine_drawer.field.variant"), build.Variant, false, func() { renderBrandBackendIcon(c, build.Variant, 14, t.Color.FgPrimary) })
 			} else {
 				keyValueRow(c, tr(c, "downloads.engine_drawer.field.variant"), build.Variant, false)
 			}
@@ -157,20 +129,13 @@ func (s *viewState) engineDrawerConfigSection(
 
 func (s *viewState) engineDrawerArtifactsSection(c *ui.Context, build core.EnginePlatformBuild) {
 	t := tokens(c)
-	sectionTitle := tr(c, "downloads.engine_drawer.section.files")
-	if len(build.Artifacts) == 1 && build.Artifacts[0].Role == "release_page" {
-		sectionTitle = tr(c, "downloads.engine_drawer.section.urls")
-	}
-	ui.Column(c.Key("engine-drawer-artifacts")).FillWidth().Gap(t.Density.Row).Transition(sizeHeightTransition(c)).Children(func() {
+	sectionTitle := tr(c, pick(len(build.Artifacts) == 1 && build.Artifacts[0].Role == "release_page", "downloads.engine_drawer.section.urls", "downloads.engine_drawer.section.files"))
+	vStack(c.Key("engine-drawer-artifacts"), t.Density.Row, func() {
 		heading(c, sectionTitle, 3)
-		for i, art := range build.Artifacts {
-			index, artifact := i, art
-			title := artifact.Label
-			if title == "" {
-				title = artifact.Filename
-			}
+		for index, artifact := range build.Artifacts {
+			title := cmp.Or(artifact.Label, artifact.Filename)
 			applyMaterial(c, ui.Column(c.Key(fmt.Sprintf("downloads-art-%s-%d", build.ID, index))).FillWidth().Gap(t.Density.Tight).Padding(t.Density.Inset), materialInset).Children(func() {
-				ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+				hWrap(c, t.Density.Tight, func() {
 					balancedText(c, title).Bold()
 					if artifact.Bytes > 0 {
 						badge(c, catalogHumanSize(artifact.Bytes), stateNeutral, badgeOptions{Style: badgeOutline, Size: sizeSM})
@@ -178,32 +143,26 @@ func (s *viewState) engineDrawerArtifactsSection(c *ui.Context, build core.Engin
 				})
 				ui.Text(c, artifact.URL).Selectable().FontSize(t.Type.Caption)
 				if artifact.Role != "release_page" {
-					shaLine, hasSHA := tr(c, "downloads.engine_drawer.sha256_missing"), false
-					if sha := strings.TrimSpace(artifact.SHA256); sha != "" {
-						shaLine, hasSHA = trf(c, "downloads.engine_drawer.sha256_value", "sha256", sha), true
-					}
-					shaEl := ui.Text(c, shaLine).Selectable().FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-					if hasSHA {
+					sha := strings.TrimSpace(artifact.SHA256)
+					shaEl := secondaryCaption(c, pick(sha != "", trf(c, "downloads.engine_drawer.sha256_value", "sha256", sha), tr(c, "downloads.engine_drawer.sha256_missing"))).Selectable()
+					if sha != "" {
 						shaEl.FontFeatures("tnum")
 					}
 				}
 				studioTooltipGroup(c, ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight), func() {
 					indexStr := strconv.Itoa(index)
-					outlineIconButton(c, remixicon.Copy, tr(c, "common.copy_url")).Label(trf(c, "downloads.engine_drawer.copy_url_label", "buildId", build.ID, "index", indexStr)).OnClick(func() {
-						s.copyDownloadText(c, tr(c, "downloads.engine_drawer.section.urls"), artifact.URL)
-					})
+					outlineIconButton(c, remixicon.Copy, tr(c, "common.copy_url")).Label(trf(c, "downloads.engine_drawer.copy_url_label", "buildId", build.ID, "index", indexStr)).
+						OnClick(func() { s.copyDownloadText(c, tr(c, "downloads.engine_drawer.section.urls"), artifact.URL) })
 					if sha := strings.TrimSpace(artifact.SHA256); sha != "" {
-						outlineIconButton(c, remixicon.Copy, tr(c, "downloads.action.copy_sha256")).Label(trf(c, "downloads.engine_drawer.copy_sha256_label", "buildId", build.ID, "index", indexStr)).OnClick(func() {
-							s.copyDownloadText(c, "SHA-256", sha)
-						})
+						outlineIconButton(c, remixicon.Copy, tr(c, "downloads.action.copy_sha256")).Label(trf(c, "downloads.engine_drawer.copy_sha256_label", "buildId", build.ID, "index", indexStr)).
+							OnClick(func() { s.copyDownloadText(c, "SHA-256", sha) })
 					}
-					outlineIconButton(c, remixicon.ExternalLink, tr(c, "downloads.engine_drawer.btn.open_link")).Label(trf(c, "downloads.engine_drawer.open_link_label", "buildId", build.ID, "index", indexStr)).OnClick(func() {
-						s.openDownloadURL(c, title, artifact.URL)
-					})
+					outlineIconButton(c, remixicon.ExternalLink, tr(c, "downloads.engine_drawer.btn.open_link")).Label(trf(c, "downloads.engine_drawer.open_link_label", "buildId", build.ID, "index", indexStr)).
+						OnClick(func() { s.openDownloadURL(c, title, artifact.URL) })
 				})
 			})
 		}
-	})
+	}).Transition(sizeHeightTransition(c))
 }
 
 func (s *viewState) engineDrawerInstructionsBlock(c *ui.Context, note, cmd string) {
@@ -224,19 +183,12 @@ func (s *viewState) engineDrawerInstructionsBlock(c *ui.Context, note, cmd strin
 	})
 }
 
-func (s *viewState) engineDrawerFooter(
-	c *ui.Context,
-	st *downloadsUIState,
-	family core.EngineFamilyCatalog,
-	rel core.EngineRelease,
-	build core.EnginePlatformBuild,
-	hostPlatform string,
-) {
+func (s *viewState) engineDrawerFooter(c *ui.Context, st *downloadsUIState, family core.EngineFamilyCatalog, rel core.EngineRelease, build core.EnginePlatformBuild, hostPlatform string) {
 	t := tokens(c)
-	ui.Column(c.Key("downloads-engine-drawer-footer")).FillWidth().Shrink(0).Gap(t.Density.Row).Children(func() {
+	vStack(c.Key("downloads-engine-drawer-footer"), t.Density.Row, func() {
 		cardDivider(c)
-		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-			ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+		hWrap(c, t.Density.Row, func() {
+			hWrapCenter(c, t.Density.Tight, func() {
 				if family.SupportsWizard {
 					outlineButton(c, tr(c, "common.action.register_local_engine")).Label(trf(c, "downloads.engine_drawer.register_local_label", "id", family.ID)).OnClick(func() {
 						st.engineDrawerOpen = false
@@ -244,9 +196,7 @@ func (s *viewState) engineDrawerFooter(
 					})
 				}
 				if relURL := engineReleaseLink(family, rel); relURL != "" && relURL != build.PrimaryURL() {
-					ghostButton(c, tr(c, "downloads.engine_drawer.open_release_page")).OnClick(func() {
-						s.openDownloadURL(c, family.Name+" "+rel.Version, relURL)
-					})
+					ghostButton(c, tr(c, "downloads.engine_drawer.open_release_page")).OnClick(func() { s.openDownloadURL(c, family.Name+" "+rel.Version, relURL) })
 				}
 			})
 			releaseInstalled := s.isCatalogEngineBuildInstalled(family.ID, rel, build, hostPlatform)
@@ -277,13 +227,9 @@ func (s *viewState) engineDrawerFooter(
 					s.acquireManagedEngine(family, rel, build)
 				})
 			case build.CanDirectDownloadOn(hostPlatform):
-				setInstallCTA(s.isEngineSourceDownloading(build.PrimaryURL()), "downloads.action.downloading", func() {
-					s.acquireEngine(build.PrimaryURL(), "")
-				})
+				setInstallCTA(s.isEngineSourceDownloading(build.PrimaryURL()), "downloads.action.downloading", func() { s.acquireEngine(build.PrimaryURL(), "") })
 			case build.PrimaryURL() != "":
-				ctaVariant = components.ButtonOutline
-				ctaLabel = tr(c, "downloads.action.open_download_page")
-				ctaAriaLabel = trf(c, "downloads.action.open_download_page_label", "id", family.ID)
+				ctaVariant, ctaLabel, ctaAriaLabel = components.ButtonOutline, tr(c, "downloads.action.open_download_page"), trf(c, "downloads.action.open_download_page_label", "id", family.ID)
 				ctaOnClick = func() { s.openDownloadURL(c, family.Name, build.PrimaryURL()) }
 			}
 			if ctaLabel != "" {
@@ -296,7 +242,7 @@ func (s *viewState) engineDrawerFooter(
 				}
 			}
 		})
-	})
+	}).Shrink(0)
 }
 
 func engineChannelMix(releases []core.EngineRelease) (hasStable, hasNonStable bool) {
@@ -320,10 +266,7 @@ func filterEngineReleases(releases []core.EngineRelease, stableOnly bool) []core
 			out = append(out, rel)
 		}
 	}
-	if len(out) == 0 {
-		return releases
-	}
-	return out
+	return pick(len(out) == 0, releases, out)
 }
 
 func resolveEngineRelease(wantID string, releases []core.EngineRelease) core.EngineRelease {

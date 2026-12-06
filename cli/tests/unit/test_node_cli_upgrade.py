@@ -1,29 +1,20 @@
 import asyncio
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 import pytest
 
+from inferyard.application import dispatcher
+from inferyard.application.types import CommandRequest
+from inferyard.node import agent as agent_module
 from inferyard.node import cli_upgrade
 from inferyard.node.agent import NodeAgent
 from inferyard.node.rpc import NodeRPC, RPCError
+from tests.factories import FakeJobs, FakeSupervisor, write_executable
 
-
-class _Supervisor:
-    def __init__(self, status=None):
-        self.status = status
-
-    def list(self):
-        return [{"service_id": "s", "status": self.status}] if self.status else []
-
-
-class _Jobs:
-    def __init__(self, active=False):
-        self.active = active
-
-    def has_active_jobs(self):
-        return self.active
+_UPG_REQ = {"id": "1", "method": "node.cli_upgrade", "params": {"version": "0.0.28"}}
 
 
 def _runner(tool_dir: Path, calls: list, *, fail: str | None = None):
@@ -38,6 +29,18 @@ def _runner(tool_dir: Path, calls: list, *, fail: str | None = None):
     return run
 
 
+def _blocking_upgrade(monkeypatch, release: threading.Event):
+    def upgrade(params, **_kwargs):
+        release.wait(5)
+        return {"state": "restarting", "version": params["version"]}
+
+    monkeypatch.setattr(cli_upgrade, "upgrade_cli", upgrade)
+
+
+def _patch_agent_hub(monkeypatch):
+    monkeypatch.setattr("inferyard.node.agent.load_config", lambda _: {"hub_addrs": ["localhost:1"]})
+
+
 def test_upgrade_installs_target_version_with_hub_proxy(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "prefix", str(tmp_path / "inferyard"))
     monkeypatch.setenv("CLICOLOR_FORCE", "1")
@@ -45,28 +48,16 @@ def test_upgrade_installs_target_version_with_hub_proxy(tmp_path, monkeypatch):
     calls = []
     result = cli_upgrade.upgrade_cli(
         {"version": "0.0.28", "proxy_origin": "http://127.0.0.1:7890"},
-        runner=_runner(tmp_path, calls),
-        uv_finder=lambda: "/usr/bin/uv",
+        runner=_runner(tmp_path, calls), uv_finder=lambda: "/usr/bin/uv",
     )
     assert result == {"state": "restarting", "version": "0.0.28"}
     install, env = calls[-1]
-    assert install == [
-        "/usr/bin/uv",
-        "tool",
-        "install",
-        "--color",
-        "never",
-        "--python",
-        "3.15",
-        "--upgrade",
-        "inferyard==0.0.28",
-    ]
+    assert install == ["/usr/bin/uv", "tool", "install", "--color", "never", "--python", "3.15", "--upgrade", "inferyard==0.0.28"]
     assert env["HTTPS_PROXY"] == env["HTTP_PROXY"] == "http://127.0.0.1:7890"
-    assert env["NO_COLOR"] == "1"
-    assert "CLICOLOR_FORCE" not in env and "FORCE_COLOR" not in env
+    assert env["NO_COLOR"] == "1" and "CLICOLOR_FORCE" not in env and "FORCE_COLOR" not in env
 
 
-def test_upgrade_refuses_agents_outside_the_uv_tool_env(tmp_path, monkeypatch):
+def test_upgrade_refuses_outside_uv_tool_env_and_prefers_joined_uv(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "prefix", str(tmp_path / "venv"))
     calls = []
     with pytest.raises(RPCError) as failure:
@@ -74,35 +65,24 @@ def test_upgrade_refuses_agents_outside_the_uv_tool_env(tmp_path, monkeypatch):
     assert failure.value.code == "cli_upgrade_unsupported"
     assert [cmd for cmd, _ in calls] == [["uv", "tool", "dir", "--color", "never"]]
 
-
-def test_upgrade_prefers_the_uv_selected_at_join(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "prefix", str(tmp_path / "inferyard"))
-    joined = tmp_path / "bin" / "uv"
-    joined.parent.mkdir()
-    joined.write_text("#!/bin/sh\n", encoding="utf-8")
-    joined.chmod(0o755)
-    calls = []
+    joined = write_executable(tmp_path / "bin" / "uv", "#!/bin/sh\n")
+    calls2 = []
     cli_upgrade.upgrade_cli(
-        {"version": "0.0.28"},
-        uv_path=str(joined),
-        runner=_runner(tmp_path, calls),
+        {"version": "0.0.28"}, uv_path=str(joined), runner=_runner(tmp_path, calls2),
         uv_finder=lambda: pytest.fail("must use the joined uv"),
     )
-    assert {cmd[0] for cmd, _ in calls} == {str(joined)}
+    assert {cmd[0] for cmd, _ in calls2} == {str(joined)}
 
 
 def test_upgrade_failure_reports_uv_error_and_rejects_bad_input(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "prefix", str(tmp_path / "inferyard"))
     with pytest.raises(RPCError) as failure:
         cli_upgrade.upgrade_cli(
-            {"version": "9.9.9"},
-            runner=_runner(tmp_path, [], fail="No solution found for inferyard==9.9.9"),
+            {"version": "9.9.9"}, runner=_runner(tmp_path, [], fail="No solution found for inferyard==9.9.9"),
             uv_finder=lambda: "uv",
         )
-    assert (failure.value.code, failure.value.message) == (
-        "cli_upgrade_failed",
-        "No solution found for inferyard==9.9.9",
-    )
+    assert (failure.value.code, failure.value.message) == ("cli_upgrade_failed", "No solution found for inferyard==9.9.9")
     with pytest.raises(RPCError) as missing:
         cli_upgrade.upgrade_cli({"version": "0.0.28"}, uv_finder=lambda: None)
     assert (missing.value.code, missing.value.message) == ("cli_upgrade_failed", "uv_not_found")
@@ -112,23 +92,20 @@ def test_upgrade_failure_reports_uv_error_and_rejects_bad_input(tmp_path, monkey
 
 
 @pytest.mark.parametrize(
-    ("supervisor", "jobs"),
-    [(_Supervisor("running"), _Jobs()), (_Supervisor("stopping"), _Jobs()), (_Supervisor(), _Jobs(True))],
+    ("status", "active"),
+    [("running", False), ("stopping", False), (None, True)],
 )
-def test_upgrade_rpc_rejects_busy_nodes(tmp_path, monkeypatch, supervisor, jobs):
+def test_upgrade_rpc_rejects_busy_nodes(tmp_path, monkeypatch, status, active):
     monkeypatch.setattr(cli_upgrade, "upgrade_cli", lambda *_a, **_k: pytest.fail("must not upgrade"))
-    rpc = NodeRPC(tmp_path, supervisor, jobs)
+    rpc = NodeRPC(tmp_path, FakeSupervisor(status=status), FakeJobs(active))
     with pytest.raises(RPCError) as busy:
         asyncio.run(rpc.call("node.cli_upgrade", {"version": "0.0.28"}))
-    assert busy.value.code == "run_active"
-    assert rpc.restart_requested is False
+    assert busy.value.code == "run_active" and rpc.restart_requested is False
 
 
 def test_agent_stops_after_answering_a_successful_upgrade(tmp_path, monkeypatch):
-    monkeypatch.setattr("inferyard.node.agent.load_config", lambda _: {"hub_addrs": ["localhost:1"]})
-    monkeypatch.setattr(
-        cli_upgrade, "upgrade_cli", lambda params, **_k: {"state": "restarting", "version": params["version"]}
-    )
+    _patch_agent_hub(monkeypatch)
+    monkeypatch.setattr(cli_upgrade, "upgrade_cli", lambda params, **_k: {"state": "restarting", "version": params["version"]})
 
     class Writer:
         def __init__(self):
@@ -148,7 +125,7 @@ def test_agent_stops_after_answering_a_successful_upgrade(tmp_path, monkeypatch)
         writer = Writer()
         agent.writer = writer
         try:
-            await agent._answer({"id": "1", "method": "node.cli_upgrade", "params": {"version": "0.0.28"}})
+            await agent._answer(_UPG_REQ)
             assert b'"ok": true' in writer.frames[-1] or b'"ok":true' in writer.frames[-1]
             assert agent.stopping and writer.closed and agent.rpc.restart_requested
         finally:
@@ -159,9 +136,6 @@ def test_agent_stops_after_answering_a_successful_upgrade(tmp_path, monkeypatch)
 
 @pytest.mark.parametrize("restart", [False, True])
 def test_agent_run_reexecs_itself_only_after_upgrade(tmp_path, monkeypatch, restart):
-    from inferyard.application import dispatcher
-    from inferyard.application.types import CommandRequest
-
     async def fake_run_agent(_state_dir, hubs=None):
         return restart
 
@@ -169,28 +143,17 @@ def test_agent_run_reexecs_itself_only_after_upgrade(tmp_path, monkeypatch, rest
     monkeypatch.setattr("inferyard.node.agent.run_agent", fake_run_agent)
     monkeypatch.setattr(dispatcher.os, "execv", lambda path, argv: execs.append((path, argv)))
     monkeypatch.setattr(sys, "orig_argv", [sys.executable, "-m", "inferyard", "agent", "run"])
-    request = CommandRequest("agent run", state_dir=tmp_path)
-    dispatcher.execute(request)
+    dispatcher.execute(CommandRequest("agent run", state_dir=tmp_path))
     assert execs == ([(sys.executable, [sys.executable, "-m", "inferyard", "agent", "run"])] if restart else [])
-
-
-def _blocking_upgrade(monkeypatch, release):
-    def upgrade(params, **_kwargs):
-        release.wait(5)
-        return {"state": "restarting", "version": params["version"]}
-
-    monkeypatch.setattr(cli_upgrade, "upgrade_cli", upgrade)
 
 
 @pytest.mark.parametrize("method", ["node.download_start", "job.start", "service.start", "node.cli_upgrade"])
 def test_upgrade_in_progress_blocks_new_work(tmp_path, monkeypatch, method):
-    import threading
-
     release = threading.Event()
     _blocking_upgrade(monkeypatch, release)
 
     async def run():
-        rpc = NodeRPC(tmp_path, _Supervisor(), _Jobs())
+        rpc = NodeRPC(tmp_path, FakeSupervisor(), FakeJobs())
         upgrade = asyncio.ensure_future(rpc.call("node.cli_upgrade", {"version": "0.0.28"}))
         await asyncio.sleep(0.05)
         try:
@@ -206,18 +169,14 @@ def test_upgrade_in_progress_blocks_new_work(tmp_path, monkeypatch, method):
 
 
 def test_agent_restarts_when_upgrade_finishes_after_disconnect(tmp_path, monkeypatch):
-    import threading
-
-    monkeypatch.setattr("inferyard.node.agent.load_config", lambda _: {"hub_addrs": ["localhost:1"]})
+    _patch_agent_hub(monkeypatch)
     release = threading.Event()
     _blocking_upgrade(monkeypatch, release)
 
     async def run():
         agent = NodeAgent(tmp_path)
         try:
-            answer = asyncio.ensure_future(
-                agent._answer({"id": "1", "method": "node.cli_upgrade", "params": {"version": "0.0.28"}})
-            )
+            answer = asyncio.ensure_future(agent._answer(_UPG_REQ))
             await asyncio.sleep(0.05)
             answer.cancel()
             await asyncio.gather(answer, return_exceptions=True)
@@ -243,7 +202,7 @@ def test_successful_upgrade_keeps_node_exclusive_until_restart_and_failure_relea
     monkeypatch.setattr(cli_upgrade, "upgrade_cli", upgrade)
 
     async def run():
-        rpc = NodeRPC(tmp_path, _Supervisor(), _Jobs())
+        rpc = NodeRPC(tmp_path, FakeSupervisor(), FakeJobs())
         with pytest.raises(RPCError):
             await rpc.call("node.cli_upgrade", {"version": "0.0.28"})
         assert not rpc.restart_requested
@@ -255,19 +214,23 @@ def test_successful_upgrade_keeps_node_exclusive_until_restart_and_failure_relea
     asyncio.run(run())
 
 
-def test_agent_restarts_when_the_upgrade_reply_cannot_be_sent(tmp_path, monkeypatch):
-    monkeypatch.setattr("inferyard.node.agent.load_config", lambda _: {"hub_addrs": ["localhost:1"]})
-    monkeypatch.setattr(cli_upgrade, "upgrade_cli", lambda params, **_k: {"state": "restarting"})
+@pytest.mark.parametrize("mode", ["broken_send", "stalled_send"])
+def test_agent_restarts_when_upgrade_reply_fails_or_stalls(tmp_path, monkeypatch, mode):
+    _patch_agent_hub(monkeypatch)
+    monkeypatch.setattr(agent_module, "UPGRADE_REPLY_TIMEOUT", 0.05)
+    monkeypatch.setattr(cli_upgrade, "upgrade_cli", lambda _p, **_k: {"state": "restarting"})
 
     async def run():
         agent = NodeAgent(tmp_path)
 
-        async def broken_send(_frame):
-            raise ConnectionError("gone")
+        async def send(_frame):
+            if mode == "broken_send":
+                raise ConnectionError("gone")
+            await asyncio.sleep(60)
 
-        agent._send = broken_send
+        agent._send = send
         try:
-            await agent._answer({"id": "1", "method": "node.cli_upgrade", "params": {"version": "0.0.28"}})
+            await asyncio.wait_for(agent._answer(_UPG_REQ), 5)
             assert agent.stopping and agent.wake.is_set()
         finally:
             await agent.close()
@@ -276,7 +239,7 @@ def test_agent_restarts_when_the_upgrade_reply_cannot_be_sent(tmp_path, monkeypa
 
 
 def test_agent_waits_for_a_pending_upgrade_before_reconnecting(tmp_path, monkeypatch):
-    monkeypatch.setattr("inferyard.node.agent.load_config", lambda _: {"hub_addrs": ["localhost:1"]})
+    _patch_agent_hub(monkeypatch)
 
     async def run():
         agent = NodeAgent(tmp_path)
@@ -286,8 +249,7 @@ def test_agent_waits_for_a_pending_upgrade_before_reconnecting(tmp_path, monkeyp
             connects.append(hub)
 
         agent.run_once = run_once
-        loop = asyncio.get_running_loop()
-        upgrade = loop.create_future()
+        upgrade = asyncio.get_running_loop().create_future()
         agent.rpc.upgrade_task = upgrade
         upgrade.add_done_callback(agent.rpc._upgrade_finished)
         upgrade.add_done_callback(agent._restart_if_upgraded)
@@ -303,9 +265,7 @@ def test_agent_waits_for_a_pending_upgrade_before_reconnecting(tmp_path, monkeyp
 
 
 def test_only_the_request_that_started_the_upgrade_restarts_the_agent(tmp_path, monkeypatch):
-    import threading
-
-    monkeypatch.setattr("inferyard.node.agent.load_config", lambda _: {"hub_addrs": ["localhost:1"]})
+    _patch_agent_hub(monkeypatch)
     release = threading.Event()
     _blocking_upgrade(monkeypatch, release)
 
@@ -319,11 +279,9 @@ def test_only_the_request_that_started_the_upgrade_restarts_the_agent(tmp_path, 
 
         agent._send = send
         try:
-            first = asyncio.ensure_future(
-                agent._answer({"id": "1", "method": "node.cli_upgrade", "params": {"version": "0.0.28"}})
-            )
+            first = asyncio.ensure_future(agent._answer(_UPG_REQ))
             await asyncio.sleep(0.05)
-            await agent._answer({"id": "2", "method": "node.cli_upgrade", "params": {"version": "0.0.28"}})
+            await agent._answer({**_UPG_REQ, "id": "2"})
             assert sent[-1]["error"]["code"] == "upgrade_in_progress" and not agent.stopping
             release.set()
             await first
@@ -334,35 +292,8 @@ def test_only_the_request_that_started_the_upgrade_restarts_the_agent(tmp_path, 
     asyncio.run(run())
 
 
-def test_agent_restarts_when_the_upgrade_reply_stalls(tmp_path, monkeypatch):
-    from inferyard.node import agent as agent_module
-
-    monkeypatch.setattr("inferyard.node.agent.load_config", lambda _: {"hub_addrs": ["localhost:1"]})
-    monkeypatch.setattr(agent_module, "UPGRADE_REPLY_TIMEOUT", 0.05)
-    monkeypatch.setattr(cli_upgrade, "upgrade_cli", lambda params, **_k: {"state": "restarting"})
-
-    async def run():
-        agent = NodeAgent(tmp_path)
-
-        async def stalled(_frame):
-            await asyncio.sleep(60)
-
-        agent._send = stalled
-        try:
-            await asyncio.wait_for(
-                agent._answer({"id": "1", "method": "node.cli_upgrade", "params": {"version": "0.0.28"}}), 5
-            )
-            assert agent.stopping and agent.wake.is_set()
-        finally:
-            await agent.close()
-
-    asyncio.run(run())
-
-
 def test_failed_request_does_not_restart_for_a_later_successful_retry(tmp_path, monkeypatch):
-    import threading
-
-    monkeypatch.setattr("inferyard.node.agent.load_config", lambda _: {"hub_addrs": ["localhost:1"]})
+    _patch_agent_hub(monkeypatch)
     outcomes = iter(["fail", "ok"])
     release_retry = threading.Event()
 
@@ -376,9 +307,7 @@ def test_failed_request_does_not_restart_for_a_later_successful_retry(tmp_path, 
 
     async def run():
         agent = NodeAgent(tmp_path)
-        sent = []
-        first_reply_blocked = asyncio.Event()
-        unblock_first = asyncio.Event()
+        sent, first_reply_blocked, unblock_first = [], asyncio.Event(), asyncio.Event()
 
         async def send(frame):
             if frame["id"] == "1":
@@ -389,13 +318,9 @@ def test_failed_request_does_not_restart_for_a_later_successful_retry(tmp_path, 
 
         agent._send = send
         try:
-            first = asyncio.ensure_future(
-                agent._answer({"id": "1", "method": "node.cli_upgrade", "params": {"version": "0.0.28"}})
-            )
+            first = asyncio.ensure_future(agent._answer(_UPG_REQ))
             await first_reply_blocked.wait()
-            retry = asyncio.ensure_future(
-                agent._answer({"id": "2", "method": "node.cli_upgrade", "params": {"version": "0.0.28"}})
-            )
+            retry = asyncio.ensure_future(agent._answer({**_UPG_REQ, "id": "2"}))
             await asyncio.sleep(0.05)
             unblock_first.set()
             await first

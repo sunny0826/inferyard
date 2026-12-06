@@ -1,13 +1,17 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"inferyard/studio/internal/inferyard"
+	"net"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -38,9 +42,24 @@ type Startup struct {
 	Threads           *int              `json:"threads,omitempty"`
 	ExtraArgs         []string          `json:"extra_args,omitempty"`
 }
+
 type ProcessCandidate struct {
 	PID  int64  `json:"pid"`
 	Name string `json:"name"`
+}
+
+type DirectoryReadiness struct {
+	Path        *string `json:"path"`
+	Configured  bool    `json:"configured"`
+	Exists      bool    `json:"exists"`
+	Initialized bool    `json:"initialized"`
+}
+
+type Readiness struct {
+	CLI       InferyardProbe     `json:"cli"`
+	Workspace DirectoryReadiness `json:"workspace"`
+	Results   DirectoryReadiness `json:"results"`
+	Models    DirectoryReadiness `json:"models"`
 }
 
 func (s *Service) Startup(candidate string) (Startup, *ApiError) {
@@ -61,23 +80,12 @@ func (s *Service) StartupCached(candidate string) (Startup, *ApiError) {
 
 func startupFromDescription(description inferyard.CandidateDescription) Startup {
 	launch := description.Launch
-	modelPath := description.Assets.Model.Path
-	if modelPath == "" {
-		modelPath = launch.ServedModel
-	}
 	result := Startup{
-		Kind:             launch.Kind,
-		Family:           description.Family,
-		Adapter:          description.Adapter,
-		Local:            description.Definition == "local-engine-description.v2",
-		WorkingDirectory: str(launch.WorkingDirectory),
-		Environment:      launch.Environment,
-		Endpoint:         description.Endpoint.URL,
-		ModelPath:        modelPath,
-		ModelKind:        description.Assets.Model.Kind,
-		ServedModel:      strings.TrimSpace(launch.ServedModel),
-		ContextSize:      description.Conditions.ContextSize,
-		Args:             []string{},
+		Kind: launch.Kind, Family: description.Family, Adapter: description.Adapter,
+		Local: description.Definition == "local-engine-description.v2", WorkingDirectory: str(launch.WorkingDirectory),
+		Environment: launch.Environment, Endpoint: description.Endpoint.URL,
+		ModelPath: cmp.Or(description.Assets.Model.Path, launch.ServedModel), ModelKind: description.Assets.Model.Kind,
+		ServedModel: strings.TrimSpace(launch.ServedModel), ContextSize: description.Conditions.ContextSize, Args: []string{},
 	}
 	if launch.Kind == "direct_process" {
 		result.Path, result.Args = launch.Argv[0], launch.Argv[1:]
@@ -85,35 +93,31 @@ func startupFromDescription(description inferyard.CandidateDescription) Startup 
 	if result.ServedModel == "" {
 		result.ServedModel = extractServedModelFromArgs(result.Args)
 	}
-	for _, arg := range result.Args {
-		if arg == "--no-webui" || strings.HasPrefix(arg, "--no-webui=") {
-			result.WebUIDisabled = true
-			break
-		}
-	}
+	result.WebUIDisabled = slices.ContainsFunc(result.Args, func(arg string) bool {
+		return arg == "--no-webui" || strings.HasPrefix(arg, "--no-webui=")
+	})
 	return result
 }
 
 func extractServedModelFromArgs(args []string) string {
-	served := ""
-	configPath := ""
+	var served, configPath string
 	for i := 0; i < len(args); i++ {
-		key, value, inline := strings.Cut(args[i], "=")
+		key, val, inline := strings.Cut(args[i], "=")
 		switch key {
 		case "--alias", "-a", "--served-model-name", "--model-id":
 			if !inline && i+1 < len(args) {
-				value = args[i+1]
 				i++
+				val = args[i]
 			}
-			if trimmed := strings.TrimSpace(value); trimmed != "" {
+			if trimmed := strings.TrimSpace(val); trimmed != "" {
 				served = trimmed
 			}
 		case "--config":
 			if !inline && i+1 < len(args) {
-				value = args[i+1]
 				i++
+				val = args[i]
 			}
-			if trimmed := strings.TrimSpace(value); trimmed != "" {
+			if trimmed := strings.TrimSpace(val); trimmed != "" {
 				configPath = trimmed
 			}
 		}
@@ -144,6 +148,7 @@ func extractServedModelFromConfig(path string) string {
 	}
 	return strings.TrimSpace(cfg.ModelName)
 }
+
 func (s *Service) Processes(ctx context.Context) ([]ProcessCandidate, *ApiError) {
 	result := []ProcessCandidate{}
 	if runtime.GOOS == "windows" {
@@ -163,21 +168,264 @@ func (s *Service) Processes(ctx context.Context) ([]ProcessCandidate, *ApiError)
 				result = append(result, ProcessCandidate{p.ID, p.Name})
 			}
 		}
-	} else {
-		raw, err := exec.CommandContext(ctx, "ps", "-axo", "pid=,comm=").Output()
-		if err != nil {
-			return nil, Err("internal_error")
+		return result, nil
+	}
+	raw, err := exec.CommandContext(ctx, "ps", "-axo", "pid=,comm=").Output()
+	if err != nil {
+		return nil, Err("internal_error")
+	}
+	for line := range strings.SplitSeq(string(raw), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			continue
 		}
-		for _, line := range strings.Split(string(raw), "\n") {
-			fields := strings.Fields(line)
-			if len(fields) < 2 {
-				continue
-			}
-			pid, err := strconv.ParseInt(fields[0], 10, 64)
-			if err == nil && pid > 0 {
-				result = append(result, ProcessCandidate{pid, filepath.Base(strings.Join(fields[1:], " "))})
-			}
+		if pid, err := strconv.ParseInt(fields[0], 10, 64); err == nil && pid > 0 {
+			result = append(result, ProcessCandidate{pid, filepath.Base(strings.Join(fields[1:], " "))})
 		}
 	}
 	return result, nil
+}
+
+func startupAddress(args []string) (string, int) {
+	host, port := "", 0
+	for i, arg := range args {
+		key, val, inline := strings.Cut(arg, "=")
+		if !inline && i+1 < len(args) {
+			val = args[i+1]
+		}
+		switch key {
+		case "--host":
+			host = val
+		case "--port":
+			port, _ = strconv.Atoi(val)
+		}
+	}
+	return host, port
+}
+
+func explicitPortArg(args []string) (port int, explicit, valid bool) {
+	for i, arg := range args {
+		key, val, inline := strings.Cut(arg, "=")
+		if key != "--port" {
+			continue
+		}
+		explicit = true
+		if !inline {
+			if i+1 >= len(args) {
+				return 0, true, false
+			}
+			val = args[i+1]
+		}
+		p, err := strconv.Atoi(val)
+		if err != nil || p <= 0 || p > 65535 {
+			return 0, true, false
+		}
+		port, valid = p, true
+	}
+	return port, explicit, valid
+}
+
+func validateEngineArgsCredentials(args []string) *ApiError {
+	for _, arg := range args {
+		option, val, _ := strings.Cut(strings.ToLower(strings.TrimSpace(arg)), "=")
+		switch option {
+		case "--api-key", "--api-key-file", "--password", "--token", "-hft", "--hf-token":
+			return Err("engine_credentials_forbidden")
+		}
+		if strings.HasPrefix(option, "sk-") || strings.HasPrefix(val, "sk-") || hasEmbeddedURLCredentials(arg) {
+			return Err("engine_credentials_forbidden")
+		}
+	}
+	return nil
+}
+
+func isAllowedBindHost(host string, lanAccess bool) bool {
+	if host == "127.0.0.1" || host == "::1" || host == "localhost" {
+		return true
+	}
+	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		return true
+	}
+	return lanAccess && (host == "0.0.0.0" || host == "::")
+}
+
+func validateStartup(startup Startup) (string, int, *ApiError) {
+	if startup.Kind == "lmstudio" {
+		return "", 0, Err("local_engine_external_binding_required")
+	}
+	if apiErr := validateEngineArgsCredentials(startup.Args); apiErr != nil {
+		return "", 0, apiErr
+	}
+	host, port := startupAddress(startup.Args)
+	if startup.Local {
+		if startup.Kind != "direct_process" {
+			return "", 0, Err("local_engine_external_binding_required")
+		}
+		u, err := url.Parse(startup.Endpoint)
+		if err != nil || u.Scheme != "http" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+			return "", 0, Err("engine_host_not_loopback")
+		}
+		host = u.Hostname()
+		port, _ = strconv.Atoi(u.Port())
+		if !isAllowedBindHost(host, startup.LANAccess) {
+			return "", 0, Err("engine_host_not_loopback")
+		}
+		if st, err := os.Stat(startup.WorkingDirectory); !filepath.IsAbs(startup.WorkingDirectory) || err != nil || !st.IsDir() {
+			return "", 0, Err("engine_working_directory_invalid")
+		}
+		for k, v := range startup.Environment {
+			if k == "" || strings.ContainsAny(k, "=\x00") || strings.ContainsRune(v, 0) || (k == "HOME" && v != os.Getenv("HOME")) {
+				return "", 0, Err("engine_environment_invalid")
+			}
+		}
+	}
+	if !isAllowedBindHost(host, startup.LANAccess) {
+		return "", 0, Err("engine_host_not_loopback")
+	}
+	for i, arg := range startup.Args {
+		key, val, inline := strings.Cut(arg, "=")
+		if key != "--host" {
+			continue
+		}
+		if !inline && i+1 < len(startup.Args) {
+			val = startup.Args[i+1]
+		}
+		if !isAllowedBindHost(val, startup.LANAccess) {
+			return "", 0, Err("engine_host_not_loopback")
+		}
+	}
+	if port <= 0 || port > 65535 {
+		return "", 0, Err("invalid_request")
+	}
+	if st, err := os.Stat(startup.Path); err != nil || !st.Mode().IsRegular() || !filepath.IsAbs(startup.Path) {
+		return "", 0, Err("engine_not_executable")
+	}
+	if _, err := exec.LookPath(startup.Path); err != nil {
+		return "", 0, Err("engine_not_executable")
+	}
+	return host, port, nil
+}
+
+func inferyardBaseDir() (string, bool) {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return "", false
+	}
+	return filepath.Join(home, ".inferyard"), true
+}
+
+func workspaceRoot(u UserSettings) *string {
+	if u.WorkspaceRoot != nil {
+		return u.WorkspaceRoot
+	}
+	if base, ok := inferyardBaseDir(); ok {
+		return ptr(filepath.Join(base, "workspace"))
+	}
+	return nil
+}
+
+func derivedWorkspaceSubdir(override string, u UserSettings, sub string) *string {
+	if strings.TrimSpace(override) != "" {
+		return ptr(filepath.Clean(override))
+	}
+	if u.WorkspaceRoot == nil || strings.TrimSpace(*u.WorkspaceRoot) == "" {
+		return nil
+	}
+	return ptr(filepath.Join(filepath.Clean(*u.WorkspaceRoot), sub))
+}
+
+func derivedResultsRoot(u UserSettings, paths *BoundPaths) *string {
+	override := ""
+	if paths != nil {
+		override = paths.Results
+	}
+	return derivedWorkspaceSubdir(override, u, "results")
+}
+
+func derivedModelsRoot(u UserSettings, paths *BoundPaths) *string {
+	override := ""
+	if paths != nil {
+		override = paths.Models
+	}
+	return derivedWorkspaceSubdir(override, u, "models")
+}
+
+func derivedReportsRoot(u UserSettings, paths *BoundPaths) *string {
+	if paths != nil && strings.TrimSpace(paths.Workspace) != "" {
+		return ptr(filepath.Join(filepath.Clean(paths.Workspace), "reports"))
+	}
+	return derivedWorkspaceSubdir("", u, "reports")
+}
+
+func (s *Service) resultsRoot(u UserSettings) *string { return derivedResultsRoot(u, s.paths) }
+func (s *Service) modelsRoot(u UserSettings) *string  { return derivedModelsRoot(u, s.paths) }
+func (s *Service) reportsRoot(u UserSettings) *string { return derivedReportsRoot(u, s.paths) }
+
+func directoryReadiness(path *string, configured bool) DirectoryReadiness {
+	r := DirectoryReadiness{Path: path, Configured: configured}
+	if path != nil {
+		st, err := os.Stat(*path)
+		r.Exists = err == nil && st.IsDir()
+	}
+	return r
+}
+
+func isInitializedWorkspace(wsPath string) bool {
+	if strings.TrimSpace(wsPath) == "" {
+		return false
+	}
+	raw, err := os.ReadFile(filepath.Join(wsPath, "preparation.json"))
+	if err != nil {
+		return false
+	}
+	var prep struct {
+		Kind string `json:"kind"`
+	}
+	return json.Unmarshal(raw, &prep) == nil && prep.Kind == "community_init.v1"
+}
+
+func (s *Service) Readiness() Readiness {
+	u := s.userSettings()
+	w := directoryReadiness(workspaceRoot(u), u.WorkspaceRoot != nil)
+	if w.Exists {
+		w.Initialized = isInitializedWorkspace(*w.Path)
+	}
+	results, models := s.resultsRoot(u), s.modelsRoot(u)
+	return Readiness{
+		CLI: s.probe(u), Workspace: w,
+		Results: directoryReadiness(results, results != nil),
+		Models:  directoryReadiness(models, models != nil),
+	}
+}
+
+func (s *Service) FirstRun() bool    { return firstRun(s.userSettings()) }
+func firstRun(u UserSettings) bool   { return u.WorkspaceRoot == nil }
+
+func (s *Service) Provision() (SettingsResponse, *ApiError) {
+	s.settingsMu.Lock()
+	defer s.settingsMu.Unlock()
+	u := s.userSettings()
+	if s.paths == nil {
+		if u.WorkspaceRoot = workspaceRoot(u); u.WorkspaceRoot == nil {
+			return SettingsResponse{}, Err("internal_error")
+		}
+	}
+	results, models := s.resultsRoot(u), s.modelsRoot(u)
+	if results == nil || models == nil {
+		return SettingsResponse{}, Err("internal_error")
+	}
+	dirs := []string{*results, *models}
+	if engines := workspaceEnginesRoot(u, s.paths); engines != "" {
+		dirs = append(dirs, engines)
+	}
+	for _, path := range dirs {
+		if os.MkdirAll(path, 0700) != nil {
+			return SettingsResponse{}, Err("internal_error")
+		}
+	}
+	result, err := s.saveSettings(u)
+	if err == nil {
+		s.Bus.Publish("sync.reset", map[string]string{"reason": "settings_changed"})
+	}
+	return result, err
 }

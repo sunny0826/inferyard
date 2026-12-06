@@ -9,31 +9,22 @@ import subprocess
 import tempfile
 
 from inferyard.contracts.redaction import redact_sensitive_text
-from inferyard.platforms.local_engines.strata_python import pick_venv_python
+from inferyard.platforms.local_engines.strata_layout import pick_venv_python
 from inferyard.platforms.platform_io import sync_directory
-from inferyard.provisioning.acquire_errors import failure_details
+from inferyard.provisioning.preparation_io import (
+    failure_details, PreparationError, json_bytes, linked, sha256_file, validate_positive_timeout,
+)
 from inferyard.provisioning.engine_source import EngineSource
 from inferyard.provisioning.http_client import proxy_env_dict, validate_proxy_origin
 from inferyard.provisioning.polystrata_archive import extract_polystrata_archive, stage_archive_file
 from inferyard.provisioning.polystrata_preflight import sanitize_log_line
 from inferyard.provisioning.polystrata_preflight_checks import (
-    GIB,
-    _disk_free_bytes,
-    disk_blocker,
-    raise_preflight_blockers,
-)
-from inferyard.provisioning.preparation_io import (
-    PreparationError,
-    json_bytes,
-    linked,
-    sha256_file,
-    validate_positive_timeout,
+    GIB, _disk_free_bytes, disk_blocker, raise_preflight_blockers,
 )
 from inferyard.provisioning.runtime_archive import (
-    has_strata_terminal_layout,
-    resolve_archive_source,
+    has_strata_terminal_layout, resolve_archive_source,
 )
-from inferyard.provisioning.strata_terminal_pinned import MIN_DISK_HEADROOM, default_strata_terminal
+from inferyard.provisioning.strata_terminal import MIN_DISK_HEADROOM, default_strata_terminal
 from inferyard.provisioning.transfer_progress import ProgressEmitter
 
 _SIGN_CHECK_TIMEOUT_SECONDS = 120.0
@@ -41,14 +32,8 @@ file_sha256 = sha256_file
 proxy_environment = proxy_env_dict
 
 __all__ = [
-    "acquire_terminal",
-    "preflight",
-    "file_sha256",
-    "install_shape_engine",
-    "proxy_environment",
-    "resolve_terminal",
-    "terminal_dir",
-    "terminal_python",
+    "acquire_terminal", "preflight", "file_sha256", "install_shape_engine", "proxy_environment",
+    "resolve_terminal", "terminal_dir", "terminal_python",
 ]
 
 
@@ -172,9 +157,7 @@ def install_shape_engine(
     components = out_path / "components"
     components.mkdir(parents=True, exist_ok=True)
     env = {
-        **os.environ,
-        **proxy_environment(proxy_origin),
-        "STRATA_COMPONENTS_DIR": str(components),
+        **os.environ, **proxy_environment(proxy_origin), "STRATA_COMPONENTS_DIR": str(components),
         "PYTHONPATH": str(terminal),
     }
     try:
@@ -221,9 +204,8 @@ def acquire_terminal(
         archive_path, _, digest = stage_archive_file(
             staging, remote_source=remote, local_archive=local_archive,
             expected_sha256=expected_sha256, timeout_seconds=timeout_seconds,
-            proxy_origin=proxy_origin, client=client, emitter=emitter,
-            stage="downloading_runtime", step=2, step_total=4,
-            download_detail="downloading Strata Terminal",
+            proxy_origin=proxy_origin, client=client, emitter=emitter, stage="downloading_runtime",
+            step=2, step_total=4, download_detail="downloading Strata Terminal",
             local_detail="extracting local archive", local_reported_bytes=archive_bytes,
         )
         if local_archive is None:

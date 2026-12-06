@@ -140,16 +140,17 @@ func (s *Service) finishSweepReport(ctx context.Context, t sweepTarget, rec *Swe
 	return s.persistOutcome(rec, sweepItemNext)
 }
 
+func appendUniqueString(dst []string, val string) []string {
+	if val != "" && !slices.Contains(dst, val) {
+		return append(dst, val)
+	}
+	return dst
+}
+
 func resetSweepItemRun(it *SweepItem) {
-	if it.TaskID != "" && !slices.Contains(it.PriorTaskIDs, it.TaskID) {
-		it.PriorTaskIDs = append(it.PriorTaskIDs, it.TaskID)
-	}
-	if it.RunID != "" && !slices.Contains(it.PriorRunIDs, it.RunID) {
-		it.PriorRunIDs = append(it.PriorRunIDs, it.RunID)
-	}
-	if it.RunPath != "" && !slices.Contains(it.PriorRunPaths, it.RunPath) {
-		it.PriorRunPaths = append(it.PriorRunPaths, it.RunPath)
-	}
+	it.PriorTaskIDs = appendUniqueString(it.PriorTaskIDs, it.TaskID)
+	it.PriorRunIDs = appendUniqueString(it.PriorRunIDs, it.RunID)
+	it.PriorRunPaths = appendUniqueString(it.PriorRunPaths, it.RunPath)
 	it.Error, it.LogTail, it.Metrics = nil, nil, nil
 	it.Command, it.ServiceID, it.TaskID, it.RunID, it.RunPath, it.ReportPath, it.Exclusivity = nil, "", "", "", "", "", ""
 }
@@ -167,12 +168,8 @@ func (s *Service) noteSweepTask(rec *SweepRecord, it *SweepItem, task RunTask) b
 }
 
 func (s *Service) waitSweepRun(ctx context.Context, t sweepTarget, rec *SweepRecord, it *SweepItem) (RunTask, sweepItemOutcome) {
-	var wake <-chan struct{}
-	if s != nil && s.Bus != nil {
-		var unsub func()
-		wake, unsub, _ = s.Bus.Subscribe()
-		defer unsub()
-	}
+	wake, unsub := s.subscribeBusWake()
+	defer unsub()
 	ticker := time.NewTicker(50 * time.Millisecond)
 	defer ticker.Stop()
 	for {
@@ -209,12 +206,8 @@ func (s *Service) waitSweepRun(ctx context.Context, t sweepTarget, rec *SweepRec
 }
 
 func (s *Service) awaitSweepRunTerminal(t sweepTarget, taskID string) (RunTask, bool) {
-	var wake <-chan struct{}
-	if s != nil && s.Bus != nil {
-		var unsub func()
-		wake, unsub, _ = s.Bus.Subscribe()
-		defer unsub()
-	}
+	wake, unsub := s.subscribeBusWake()
+	defer unsub()
 	ticker := time.NewTicker(25 * time.Millisecond)
 	defer ticker.Stop()
 	deadline := time.Now().Add(sweepStopTimeout)

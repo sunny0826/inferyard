@@ -4,11 +4,7 @@ from pathlib import PureWindowsPath
 
 from inferyard.contracts.json_digest import check_contracts, require_contract
 from inferyard.contracts.lab_observation import (
-    LabProtocolError,
-    is_idle,
-    parse_cancel,
-    parse_lifecycle,
-    parse_request,
+    LabProtocolError, is_idle, parse_cancel, parse_lifecycle, parse_request,
 )
 from inferyard.contracts.validation import json_bytes
 from inferyard.errors import ContractError

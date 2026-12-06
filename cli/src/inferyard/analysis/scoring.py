@@ -10,7 +10,7 @@ from decimal import MAX_EMAX, MIN_EMIN, Decimal, DecimalException, localcontext
 
 from inferyard import SCHEMA_VERSION
 from inferyard.contracts.bundle import pointer, validate_case
-from inferyard.contracts.scoring_version import SCORER_VERSION
+from inferyard.contracts.json_digest import SCORER_VERSION
 from inferyard.contracts.validation import strict_json_loads, validate_document
 from inferyard.errors import ContractError, EvidenceError
 
@@ -54,33 +54,19 @@ def _display(value):
 
 def _rule(name, expected, observed, passed):
     return {
-        "rule": name,
-        "expected": _display(expected),
-        "observed": _display(observed),
-        "passed": bool(passed),
-        "reason": "matched" if passed else "not_matched",
+        "rule": name, "expected": _display(expected), "observed": _display(observed),
+        "passed": bool(passed), "reason": "matched" if passed else "not_matched",
     }
 
 
 def _empty(category, identity):
     return {
-        "schema_version": SCHEMA_VERSION,
-        "category": category,
-        "scorer_id": f"{category}.{SCORER_VERSION}",
-        "scorer_version": SCORER_VERSION,
-        "scorer_sha256": identity,
-        "quality_state": "fail",
-        "format_ok": None,
-        "content_ok": False,
-        "rule_results": [],
-        "explanation": "required_rule_failed",
-        "reason": None,
-        "json_parse_ok": None,
-        "schema_ok": None,
-        "field_results": [],
-        "constraint_results": [],
-        "expected_label": None,
-        "predicted_label": None,
+        "schema_version": SCHEMA_VERSION, "category": category,
+        "scorer_id": f"{category}.{SCORER_VERSION}", "scorer_version": SCORER_VERSION,
+        "scorer_sha256": identity, "quality_state": "fail", "format_ok": None, "content_ok": False,
+        "rule_results": [], "explanation": "required_rule_failed", "reason": None,
+        "json_parse_ok": None, "schema_ok": None, "field_results": [], "constraint_results": [],
+        "expected_label": None, "predicted_label": None,
     }
 
 
@@ -120,12 +106,9 @@ def _score_rules(case, answer, policy, result):
             content_ok = all(r["passed"] for r in rules)
     passed = all(r["passed"] for r in rules)
     result.update(
-        quality_state="pass" if passed else "fail",
-        format_ok=format_ok,
-        content_ok=content_ok,
+        quality_state="pass" if passed else "fail", format_ok=format_ok, content_ok=content_ok,
         rule_results=rules,
-        explanation="all_required_rules_matched" if passed else "required_rule_failed",
-        reason=None,
+        explanation="all_required_rules_matched" if passed else "required_rule_failed", reason=None,
     )
     if case["category"] == "instruction":
         result["constraint_results"] = [{"rule": r["rule"], "passed": r["passed"]} for r in rules if r["rule"] != "nonempty_final_answer"]
@@ -221,8 +204,7 @@ def _score_prepared(case, answer, policy, identity, validator):
         _structured(case, answer, result, validator) if cat == "structured" else SCORERS[cat](case, answer, result)
         passed = bool(result["rule_results"]) and all(r["passed"] for r in result["rule_results"])
         result.update(
-            quality_state="pass" if passed else "fail",
-            content_ok=passed,
+            quality_state="pass" if passed else "fail", content_ok=passed,
             explanation="all_required_rules_matched" if passed else "required_rule_failed",
         )
     return result

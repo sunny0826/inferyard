@@ -9,15 +9,10 @@ from copy import deepcopy
 from inferyard.adapters.engine_fit import FitTransportError, parse_json_body
 from inferyard.adapters.lab_adapter import LabAdapter
 from inferyard.adapters.local_engines.protocol import (
-    VERSION_PATHS,
-    models,
-    queue,
-    sanitize_polystrata_status,
-    service,
+    VERSION_PATHS, models, queue, sanitize_polystrata_status, service,
 )
-from inferyard.contracts.engine_profiles import STRATA_SERVER_FAMILIES
+from inferyard.contracts.engine_profiles import STRATA_SERVER_FAMILIES, prompt_cache_disabled
 from inferyard.contracts.engine_timing import SERVER_DEFINITION, STRATA_DEFINITION
-from inferyard.contracts.engine_tuning import prompt_cache_disabled
 from inferyard.errors import PreflightError
 from inferyard.platforms.engine_fit_lmstudio import LMStudioObserver
 from inferyard.platforms.identity import process_start_ticks

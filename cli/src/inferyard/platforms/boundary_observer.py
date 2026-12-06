@@ -51,13 +51,9 @@ class BoundaryGuard:
         self.store.observation(
             "request-environment.jsonl",
             {
-                "phase": phase,
-                "request_id": request_id,
-                "boundary": boundary,
-                "read_started_ns": started,
-                "read_finished_ns": time.monotonic_ns(),
-                "environment": environment,
-                "cpu": cpu,
+                "phase": phase, "request_id": request_id, "boundary": boundary,
+                "read_started_ns": started, "read_finished_ns": time.monotonic_ns(),
+                "environment": environment, "cpu": cpu,
             },
         )
 
@@ -71,8 +67,7 @@ class BoundaryOnlySampler(Sampler):
         store.observe(
             "collector",
             {
-                "schema_version": SCHEMA_VERSION,
-                "collector": "boundary-only.v1",
+                "schema_version": SCHEMA_VERSION, "collector": "boundary-only.v1",
                 "scope": "outside_request_guards_only_no_periodic_collection",
             },
             stage="prepare",

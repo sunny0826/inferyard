@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"math"
 	"slices"
 	"strconv"
@@ -8,13 +9,11 @@ import (
 )
 
 const (
-	SweepMaxItems = 24
-
-	SweepAxisContextSize RunParamField = "context_size"
-
-	SweepItemPending  = "pending"
-	SweepItemExcluded = "excluded"
-
+	SweepMaxItems              = 24
+	SweepDefaultComboContext   = 8192
+	SweepAxisContextSize       RunParamField = "context_size"
+	SweepItemPending           = "pending"
+	SweepItemExcluded          = "excluded"
 	SweepExcludeInvalidCombo   = "invalid_combo"
 	SweepExcludeIncompatible   = "format_incompatible"
 	SweepExcludeContextLimit   = "context_exceeds_model"
@@ -49,6 +48,21 @@ type SweepPlan struct {
 	Items  []SweepPlanItem `json:"items"`
 }
 
+type SweepComboRequest struct {
+	Engines     []string          `json:"engines"`
+	Models      []string          `json:"models"`
+	ContextSize int64             `json:"context_size,omitempty"`
+	PromoteK    int               `json:"promote_k,omitempty"`
+	Round2Axes  []SweepFamilyAxes `json:"round2_axes,omitempty"`
+}
+
+type SweepComboPlan struct {
+	Items     []SweepPlanItem `json:"items"`
+	Round2Max int             `json:"round2_max"`
+}
+
+var vllmFP8CacheDtypes = []string{"fp8", "fp8_e4m3", "fp8_e5m2"}
+
 func SweepAxesForFamily(family string) []RunParamField {
 	switch {
 	case isLlamaFamily(family):
@@ -70,11 +84,7 @@ func SweepValueKey(field RunParamField, v string) string {
 	return v
 }
 
-func sweepValueKey(field RunParamField, v string) string { return SweepValueKey(field, v) }
-
 func isFloatCacheType(v string) bool { return v == "f32" || v == "f16" || v == "bf16" }
-
-var vllmFP8CacheDtypes = []string{"fp8", "fp8_e4m3", "fp8_e5m2"}
 
 func syncLeftoverGPULayers(p *RunParams) {
 	spans := collectRunParamSpans(p.ExtraArgs, []runParamSpec{gpuLayerSpec})[gpuLayerSpec.key]
@@ -134,8 +144,6 @@ func ValidSweepValue(field RunParamField, v string) bool {
 	return false
 }
 
-func validSweepValue(field RunParamField, v string) bool { return ValidSweepValue(field, v) }
-
 func setSweepValue(p *RunParams, field RunParamField, v string) {
 	switch field {
 	case SweepAxisContextSize:
@@ -173,13 +181,13 @@ func validateSweepAxes(family string, axes []SweepAxis) (int, *ApiError) {
 		seen[axis.Field] = true
 		uniq := map[string]bool{}
 		for _, v := range axis.Values {
-			if !validSweepValue(axis.Field, v) || uniq[sweepValueKey(axis.Field, v)] {
+			key := SweepValueKey(axis.Field, v)
+			if !ValidSweepValue(axis.Field, v) || uniq[key] {
 				return 0, Err("invalid_input")
 			}
-			uniq[sweepValueKey(axis.Field, v)] = true
+			uniq[key] = true
 		}
-		total *= len(axis.Values)
-		if total > SweepMaxItems {
+		if total *= len(axis.Values); total > SweepMaxItems {
 			return 0, Err("sweep_too_large")
 		}
 	}
@@ -208,9 +216,7 @@ func BuildSweepItems(family string, base StandaloneStartRequest, axes []SweepAxi
 	}
 	items := make([]SweepPlanItem, 0, total)
 	for i := range total {
-		values := map[RunParamField]string{}
-		p := baseParams
-		rest := i
+		values, p, rest := map[RunParamField]string{}, baseParams, i
 		for a := len(axes) - 1; a >= 0; a-- {
 			v := axes[a].Values[rest%len(axes[a].Values)]
 			rest /= len(axes[a].Values)
@@ -255,8 +261,7 @@ func (s *Service) PlanSweepOn(nodeID string, req SweepPlanRequest) (SweepPlan, *
 	if !ok {
 		return SweepPlan{}, Err("not_found")
 	}
-	family := engine.Family
-	items, apiErr := BuildSweepItems(family, req.Base, req.Axes, model.ContextLength)
+	items, apiErr := BuildSweepItems(engine.Family, req.Base, req.Axes, model.ContextLength)
 	if apiErr != nil {
 		return SweepPlan{}, apiErr
 	}
@@ -267,9 +272,9 @@ func (s *Service) PlanSweepOn(nodeID string, req SweepPlanRequest) (SweepPlan, *
 			}
 		}
 	}
-	excludeUnrunnable(items, src.platform, func(SweepPlanItem) string { return family })
+	excludeUnrunnable(items, src.platform, func(SweepPlanItem) string { return engine.Family })
 	excludeOverBudget(items, src.budget)
-	return SweepPlan{Family: family, Items: items}, nil
+	return SweepPlan{Family: engine.Family, Items: items}, nil
 }
 
 func excludeOverBudget(items []SweepPlanItem, budgetFor func(StandaloneStartRequest) ServiceMemoryBudget) {
@@ -299,4 +304,121 @@ func findRegistryEntry(entries []registryEntry, name string) (registryEntry, boo
 		}
 	}
 	return registryEntry{}, false
+}
+
+func uniqueNames(names []string) bool {
+	seen := map[string]bool{}
+	for _, n := range names {
+		if strings.TrimSpace(n) == "" || seen[n] {
+			return false
+		}
+		seen[n] = true
+	}
+	return len(names) > 0
+}
+
+func NormalizeSweepComboRequest(req SweepComboRequest) (SweepComboRequest, *ApiError) {
+	req = clone(req)
+	if !uniqueNames(req.Engines) || !uniqueNames(req.Models) || req.ContextSize < 0 || req.PromoteK < 0 || req.PromoteK > SweepMaxItems {
+		return req, Err("invalid_input")
+	}
+	if len(req.Engines)*len(req.Models) > SweepMaxItems {
+		return req, Err("sweep_too_large")
+	}
+	req.ContextSize = cmp.Or(req.ContextSize, SweepDefaultComboContext)
+	req.PromoteK = cmp.Or(req.PromoteK, SweepDefaultPromoteK)
+	seen := map[string]bool{}
+	for _, fa := range req.Round2Axes {
+		if seen[fa.Family] {
+			return req, Err("invalid_input")
+		}
+		seen[fa.Family] = true
+		if _, apiErr := validateSweepAxes(fa.Family, fa.Axes); apiErr != nil {
+			return req, apiErr
+		}
+	}
+	return req, nil
+}
+
+func sweepGridSize(axes []SweepAxis) int {
+	if len(axes) == 0 {
+		return 0
+	}
+	n := 1
+	for _, a := range axes {
+		n *= len(a.Values)
+	}
+	return n
+}
+
+func BuildSweepCombos(req SweepComboRequest, engines []EngineAsset, models []ModelAsset) SweepComboPlan {
+	items := make([]SweepPlanItem, 0, len(engines)*len(models))
+	for _, eng := range engines {
+		for _, m := range models {
+			ctx := req.ContextSize
+			if m.ContextLength != nil && *m.ContextLength > 0 {
+				ctx = min(ctx, *m.ContextLength)
+			}
+			it := SweepPlanItem{Index: len(items), Family: cmp.Or(eng.Family, "llama-cpp"), Status: SweepItemPending,
+				Request: StandaloneStartRequest{Model: m.Name, Engine: eng.Name, ContextSize: ctx}}
+			if !CompatibleStandaloneEngine(m, eng) {
+				it.Status, it.Reason = SweepItemExcluded, SweepExcludeIncompatible
+			}
+			items = append(items, it)
+		}
+	}
+	return SweepComboPlan{Items: items}
+}
+
+func FinishSweepComboPlan(req SweepComboRequest, plan *SweepComboPlan) *ApiError {
+	var sizes []int
+	c := SweepCombo{Round2Axes: req.Round2Axes}
+	for _, it := range plan.Items {
+		if it.Status == SweepItemPending {
+			sizes = append(sizes, sweepGridSize(c.round2Axes(it.Family)))
+		}
+	}
+	slices.SortFunc(sizes, func(a, b int) int { return b - a })
+	plan.Round2Max = 0
+	for _, n := range sizes[:min(req.PromoteK, len(sizes))] {
+		plan.Round2Max += n
+	}
+	if len(sizes) == 0 {
+		return Err("sweep_nothing_to_run")
+	}
+	if plan.Round2Max > SweepMaxItems {
+		return Err("sweep_too_large")
+	}
+	return nil
+}
+
+func (s *Service) PlanSweepCombosOn(nodeID string, req SweepComboRequest) (SweepComboPlan, *ApiError) {
+	req, apiErr := NormalizeSweepComboRequest(req)
+	if apiErr != nil {
+		return SweepComboPlan{}, apiErr
+	}
+	src, apiErr := s.sweepPlanSourceFor(nodeID)
+	if apiErr != nil {
+		return SweepComboPlan{}, apiErr
+	}
+	engines := make([]EngineAsset, 0, len(req.Engines))
+	for _, name := range req.Engines {
+		e, ok := src.engine(name)
+		if !ok {
+			return SweepComboPlan{}, Err("not_found")
+		}
+		engines = append(engines, e)
+	}
+	models := make([]ModelAsset, 0, len(req.Models))
+	for _, name := range req.Models {
+		m, ok := src.model(name)
+		if !ok {
+			return SweepComboPlan{}, Err("not_found")
+		}
+		models = append(models, m)
+	}
+	plan := BuildSweepCombos(req, engines, models)
+	excludeUnrunnable(plan.Items, src.platform, func(it SweepPlanItem) string { return it.Family })
+	excludeOverBudget(plan.Items, src.budget)
+	return plan, FinishSweepComboPlan(req, &plan)
 }

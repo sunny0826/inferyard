@@ -16,10 +16,7 @@ from copy import deepcopy
 from pathlib import Path
 
 from inferyard.platforms.device_gpu_windows import (
-    amd_windows_snapshot as _win_amd_snapshot,
-)
-from inferyard.platforms.device_gpu_windows import (
-    windows_cpu_features as _windows_cpu_features,
+    amd_windows_snapshot as _win_amd_snapshot, windows_cpu_features as _windows_cpu_features,
 )
 
 _NVIDIA_BASE_QUERY = (
@@ -104,18 +101,12 @@ def _parse_nvidia_rows(stdout: str, *, expect_compute_cap: bool) -> list[dict]:
 
         devices.append(
             {
-                "index": index,
-                "vendor": "nvidia",
-                "name": values[1],
-                "driver_version": values[2],
-                "compute_capability": compute_cap,
-                "memory_kind": "dedicated",
-                "memory_total_bytes": total,
-                "memory_free_bytes": free,
+                "index": index, "vendor": "nvidia", "name": values[1], "driver_version": values[2],
+                "compute_capability": compute_cap, "memory_kind": "dedicated",
+                "memory_total_bytes": total, "memory_free_bytes": free,
                 "utilization_percent": number(values[5], "utilization_percent"),
                 "temperature_c": number(values[6], "temperature_c"),
-                "power_w": number(values[7], "power_w"),
-                "missing": missing,
+                "power_w": number(values[7], "power_w"), "missing": missing,
             }
         )
     if not devices:
@@ -132,8 +123,7 @@ def _query_nvidia_smi(executable: str) -> dict:
             )
             if result.returncode == 0:
                 return {
-                    "status": "observed",
-                    "source": "nvidia-smi",
+                    "status": "observed", "source": "nvidia-smi",
                     "devices": _parse_nvidia_rows(result.stdout, expect_compute_cap=expect_cap),
                 }
         raise ValueError("nvidia_driver_query_failed")
@@ -223,25 +213,19 @@ def amd_linux_snapshot(
         missing = {
             k: "not_reported"
             for k, v in (
-                ("pci_device_id", pci_id),
-                ("memory_total_bytes", total),
-                ("memory_free_bytes", free),
-                ("arch_family", arch_family),
+                ("pci_device_id", pci_id), ("memory_total_bytes", total),
+                ("memory_free_bytes", free), ("arch_family", arch_family),
             )
             if v is None
         }
         product_name = (resolved_rocm.get(pci_bus) if pci_bus else None) or _read_text(dev / "product_name")
         devices.append(
             {
-                "index": int(card.name[4:]),
-                "vendor": "amd",
+                "index": int(card.name[4:]), "vendor": "amd",
                 "name": product_name or (f"AMD Radeon ({pci_id})" if pci_id else "AMD Radeon GPU"),
-                "pci_device_id": pci_id,
-                "arch_family": arch_family,
+                "pci_device_id": pci_id, "arch_family": arch_family,
                 "memory_kind": "dedicated" if total is not None else "unmeasured",
-                "memory_total_bytes": total,
-                "memory_free_bytes": free,
-                "missing": missing,
+                "memory_total_bytes": total, "memory_free_bytes": free, "missing": missing,
             }
         )
     return {"status": "observed", "source": "sysfs_drm", "devices": devices} if devices else _unavail("no_amd_devices")

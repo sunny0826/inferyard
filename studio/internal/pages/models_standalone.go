@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -23,22 +24,16 @@ type standaloneAttempt struct {
 }
 
 type standaloneServeState struct {
-	drawerOpen         bool
-	modelName          string
-	engineName         string
-	contextPreset      string
-	customContext      string
-	preparing          map[string]bool
-	lastModel          string
-	lastParams         map[string]standaloneAttempt
-	lastErrors         map[string]*core.ApiError
-	dismissedSvcErrors map[string]string
-	switchConfirm      bool
-	switchModel        string
-	switchPrefill      bool
-	switchAction       func()
-	benchmarkConfirm   bool
-	benchmarkAction    func()
+	drawerOpen                                          bool
+	modelName, engineName, contextPreset, customContext string
+	preparing                                           map[string]bool
+	lastModel                                           string
+	lastParams                                          map[string]standaloneAttempt
+	lastErrors                                          map[string]*core.ApiError
+	dismissedSvcErrors                                  map[string]string
+	switchConfirm, switchPrefill, benchmarkConfirm      bool
+	switchModel                                         string
+	switchAction, benchmarkAction                       func()
 }
 
 func (st *standaloneServeState) isPreparing(model string) bool {
@@ -50,10 +45,7 @@ func (st *standaloneServeState) setPreparing(model string, active bool) {
 		return
 	}
 	if active {
-		if st.preparing == nil {
-			st.preparing = map[string]bool{}
-		}
-		st.preparing[model] = true
+		setMap(&st.preparing, model, true)
 		delete(st.dismissedSvcErrors, model)
 		return
 	}
@@ -68,10 +60,7 @@ func (st *standaloneServeState) setLastError(model string, err *core.ApiError) {
 		delete(st.lastErrors, model)
 		return
 	}
-	if st.lastErrors == nil {
-		st.lastErrors = map[string]*core.ApiError{}
-	}
-	st.lastErrors[model] = err
+	setMap(&st.lastErrors, model, err)
 }
 
 func engineOriginLabel(origin string) string {
@@ -86,18 +75,13 @@ func engineOriginLabel(origin string) string {
 }
 
 func (s *viewState) standaloneEngineOptions(model core.ModelAsset) []components.NativeSelectOption[string] {
-	options := []components.NativeSelectOption[string]{}
-	isRemote := s.remoteView()
+	options, isRemote := []components.NativeSelectOption[string]{}, s.remoteView()
 	for _, eng := range s.activeRegistry().Engines {
-		if !s.compatibleStandaloneEngine(model, eng) {
-			continue
-		}
-		if !isRemote && s.eligibility(eng.Name).State != core.EngineCheckEligible {
+		if !s.compatibleStandaloneEngine(model, eng) || (!isRemote && s.eligibility(eng.Name).State != core.EngineCheckEligible) {
 			continue
 		}
 		options = append(options, components.NativeSelectOption[string]{
-			Value: eng.Name,
-			Label: computeBackendChoiceLabel(eng.Name, s.engineComputeBackend(eng)),
+			Value: eng.Name, Label: computeBackendChoiceLabel(eng.Name, s.engineComputeBackend(eng)),
 		})
 	}
 	return options
@@ -134,21 +118,16 @@ func (s *viewState) recommendedStandaloneContext(model core.ModelAsset) int64 {
 	var rec int64
 	if model.Path != "" {
 		if snap, err := parseDeviceSnapshot(s.activeDevice().Snapshot); err == nil && snap != nil {
-			if r := snap.object("recommendation"); r != nil {
-				if sel, ok := r["selected"].(map[string]any); ok {
-					selPath, _ := sel["model_path"].(string)
-					if selPath != "" && cleanMatchPath(selPath) == cleanMatchPath(model.Path) {
-						if v, ok := snapshotInt64(sel["context_size"]); ok && v > 0 {
-							rec = v
-						}
+			if sel, ok := snap.object("recommendation")["selected"].(map[string]any); ok {
+				if selPath, _ := sel["model_path"].(string); selPath != "" && cleanMatchPath(selPath) == cleanMatchPath(model.Path) {
+					if v, ok := snapshotInt64(sel["context_size"]); ok && v > 0 {
+						rec = v
 					}
 				}
 			}
 		}
 	}
-	if rec <= 0 {
-		rec = 8192
-	}
+	rec = cmp.Or(rec, int64(8192))
 	if model.ContextLength != nil && *model.ContextLength > 0 && rec > *model.ContextLength {
 		rec = *model.ContextLength
 	}
@@ -161,16 +140,9 @@ func standaloneContextOptions(model core.ModelAsset) []components.NativeSelectOp
 		if model.ContextLength != nil && *model.ContextLength > 0 && v > *model.ContextLength {
 			continue
 		}
-		options = append(options, components.NativeSelectOption[string]{
-			Value: strconv.FormatInt(v, 10),
-			Label: formatContextTokens(v),
-		})
+		options = append(options, components.NativeSelectOption[string]{Value: strconv.FormatInt(v, 10), Label: formatContextTokens(v)})
 	}
-	options = append(options, components.NativeSelectOption[string]{
-		Value: standaloneCustomContext,
-		Label: l10n.TR("common.custom"),
-	})
-	return options
+	return append(options, components.NativeSelectOption[string]{Value: standaloneCustomContext, Label: l10n.TR("common.custom")})
 }
 
 func (s *viewState) standaloneMemoryShortfall(model core.ModelAsset) string {
@@ -182,22 +154,11 @@ func (s *viewState) standaloneMemoryShortfall(model core.ModelAsset) string {
 	if err != nil || snap == nil {
 		return ""
 	}
-	hw := snap.object("hardware")
-	if hw == nil {
+	avail, ok := snapshotInt64(snap.object("hardware")["memory_available_bytes"])
+	if !ok || avail <= 0 || *memBytes <= avail {
 		return ""
 	}
-	avail, ok := snapshotInt64(hw["memory_available_bytes"])
-	if !ok || avail <= 0 {
-		return ""
-	}
-	if *memBytes > avail {
-		return l10n.TRf(
-			"models.serve.drawer.insufficient_memory",
-			"avail", fmt.Sprintf("%.1f GiB", float64(avail)/(1<<30)),
-			"size", fmt.Sprintf("%.1f GiB", float64(*memBytes)/(1<<30)),
-		)
-	}
-	return ""
+	return l10n.TRf("models.serve.drawer.insufficient_memory", "avail", fmt.Sprintf("%.1f GiB", float64(avail)/(1<<30)), "size", fmt.Sprintf("%.1f GiB", float64(*memBytes)/(1<<30)))
 }
 
 func (s *viewState) findModelAsset(name string) (core.ModelAsset, bool) {
@@ -213,16 +174,10 @@ func standaloneServiceMatchesModel(st core.EngineState, m core.ModelAsset) bool 
 	if st.Origin != core.EngineOriginStandalone {
 		return false
 	}
-	if m.Name != "" && st.ModelName != "" && st.ModelName == m.Name {
-		return true
-	}
-	if m.Name != "" && st.EngineName != "" && st.ServiceID != "" && st.ServiceID == core.ServiceIDFor(m.Name, st.EngineName) {
-		return true
-	}
-	if m.Path != "" && st.Model != "" && cleanMatchPath(st.Model) == cleanMatchPath(m.Path) {
-		return true
-	}
-	return m.Name != "" && st.Model == m.Name
+	return (m.Name != "" && st.ModelName == m.Name) ||
+		(m.Name != "" && st.EngineName != "" && st.ServiceID != "" && st.ServiceID == core.ServiceIDFor(m.Name, st.EngineName)) ||
+		(m.Path != "" && st.Model != "" && cleanMatchPath(st.Model) == cleanMatchPath(m.Path)) ||
+		(m.Name != "" && st.Model == m.Name)
 }
 
 func (s *viewState) standaloneRowState(m core.ModelAsset) (state string, svc core.EngineState, endpoint string, logPath string, canWebUI bool) {
@@ -233,8 +188,7 @@ func (s *viewState) standaloneRowState(m core.ModelAsset) (state string, svc cor
 		if !standaloneServiceMatchesModel(st, m) {
 			continue
 		}
-		switch st.State {
-		case "starting", "running", "stopping":
+		if st.State == "starting" || st.State == "running" || st.State == "stopping" {
 			ep, _ := serviceEndpointDisplay(st)
 			_, ok, _ := serviceWebUIInfo(st)
 			return st.State, st, ep, st.LogPath, ok
@@ -250,40 +204,38 @@ func (s *viewState) standaloneRowState(m core.ModelAsset) (state string, svc cor
 }
 
 func (s *viewState) standaloneStartBlockReason() string {
-	if s.environmentMissing() {
+	switch {
+	case s.environmentMissing():
 		if s.ready.CLI.Status == "outdated" && s.ready.Workspace.Initialized && s.ready.Results.Exists && s.ready.Models.Exists {
 			return l10n.TR("models.serve.blocked.cli_outdated")
 		}
 		return l10n.TR("models.serve.blocked.env_missing")
-	}
-	if s.busy {
+	case s.busy:
 		return l10n.TR("models.action.blocked.busy")
-	}
-	if s.roundWorkActive() {
+	case s.roundWorkActive():
 		return l10n.TR("models.serve.blocked.run_active")
-	}
-	if s.engineState.State == "orphaned" || s.hasOrphanService("") {
+	case s.engineState.State == "orphaned" || s.hasOrphanService(""):
 		return l10n.TR("models.serve.blocked.orphaned")
-	}
-	if !s.serveSupported && !s.serveProbing {
+	case !s.serveSupported && !s.serveProbing:
 		return l10n.TR("models.serve.blocked.cli_outdated")
+	default:
+		return ""
 	}
-	return ""
 }
 
 func (s *viewState) openStandaloneDrawer(model core.ModelAsset, prefillLast bool) {
 	s.verifyTaskEngines()
-	options := s.standaloneEngineOptions(model)
-	rec := s.recommendedStandaloneContext(model)
+	options, rec := s.standaloneEngineOptions(model), s.recommendedStandaloneContext(model)
 	attempt, hasAttempt := s.standalone.lastParams[model.Name]
-	if prefillLast && hasAttempt && attempt.context > 0 {
-		if model.ContextLength == nil || *model.ContextLength <= 0 || attempt.context <= *model.ContextLength {
-			rec = attempt.context
-		}
+	fitsLimit := func(v int64) bool {
+		return model.ContextLength == nil || *model.ContextLength <= 0 || v <= *model.ContextLength
+	}
+	if prefillLast && hasAttempt && attempt.context > 0 && fitsLimit(attempt.context) {
+		rec = attempt.context
 	}
 	preset := standaloneCustomContext
 	for _, v := range standaloneContextPresets {
-		if v == rec && (model.ContextLength == nil || *model.ContextLength <= 0 || v <= *model.ContextLength) {
+		if v == rec && fitsLimit(v) {
 			preset = strconv.FormatInt(v, 10)
 			break
 		}
@@ -292,11 +244,8 @@ func (s *viewState) openStandaloneDrawer(model core.ModelAsset, prefillLast bool
 	if prefillLast && hasAttempt && attempt.engine != "" && hasSelectOption(options, attempt.engine) {
 		selectedEngine = attempt.engine
 	}
-	s.standalone.drawerOpen = true
-	s.standalone.modelName = model.Name
-	s.standalone.engineName = selectedEngine
-	s.standalone.contextPreset = preset
-	s.standalone.customContext = strconv.FormatInt(rec, 10)
+	s.standalone.drawerOpen, s.standalone.modelName, s.standalone.engineName = true, model.Name, selectedEngine
+	s.standalone.contextPreset, s.standalone.customContext = preset, strconv.FormatInt(rec, 10)
 }
 
 func (s *viewState) headerStandaloneModel() (core.ModelAsset, bool) {
@@ -322,14 +271,13 @@ func (s *viewState) openStandaloneFromHeader(prefillLast bool) {
 			s.requestStandaloneStart(target, prefillLast)
 		}
 	}
-	if s.guardLeaveSettings("models", openNow) {
-		return
+	if !s.guardLeaveSettings("models", openNow) {
+		openNow()
 	}
-	openNow()
 }
 
 func (s *viewState) requestStandaloneStart(model core.ModelAsset, prefillLast bool) {
-	if reason := s.standaloneStartBlockReason(); reason != "" || s.serveProbing || s.standalone.isPreparing(model.Name) {
+	if s.standaloneStartBlockReason() != "" || s.serveProbing || s.standalone.isPreparing(model.Name) {
 		return
 	}
 	if rowState, _, _, _, _ := s.standaloneRowState(model); rowState == "preparing" || rowState == "starting" || rowState == "running" || rowState == "stopping" {
@@ -339,10 +287,7 @@ func (s *viewState) requestStandaloneStart(model core.ModelAsset, prefillLast bo
 }
 
 func (s *viewState) resolvedStandaloneContext(model core.ModelAsset) (int64, string) {
-	raw := s.standalone.contextPreset
-	if raw == standaloneCustomContext {
-		raw = strings.TrimSpace(s.standalone.customContext)
-	}
+	raw := pick(s.standalone.contextPreset == standaloneCustomContext, strings.TrimSpace(s.standalone.customContext), s.standalone.contextPreset)
 	val, err := strconv.ParseInt(raw, 10, 64)
 	if err != nil || val <= 0 || (model.ContextLength != nil && *model.ContextLength > 0 && val > *model.ContextLength) {
 		if model.ContextLength != nil && *model.ContextLength > 0 {
@@ -354,18 +299,11 @@ func (s *viewState) resolvedStandaloneContext(model core.ModelAsset) (int64, str
 }
 
 func (s *viewState) launchStandalone(modelName, engineName string, contextSize int64) {
-	s.launchStandaloneRequest(core.StandaloneStartRequest{
-		Model:       modelName,
-		Engine:      engineName,
-		ContextSize: contextSize,
-	})
+	s.launchStandaloneRequest(core.StandaloneStartRequest{Model: modelName, Engine: engineName, ContextSize: contextSize})
 }
 
 func (s *viewState) stopStandaloneService() {
-	if s.simulate(previewStopEngine) {
-		return
-	}
-	if s.service == nil {
+	if s.simulate(previewStopEngine) || s.service == nil {
 		return
 	}
 	s.enqueueStatusToast(l10n.TR("models.serve.toast.stopping"))
@@ -405,8 +343,7 @@ func (s *viewState) stopActiveServiceThen(after func()) {
 				s.failure, s.failurePage = apiErr, originPage
 				return
 			}
-			s.managedServices = s.service.ManagedServices()
-			s.engineState = s.service.Engine()
+			s.managedServices, s.engineState = s.service.ManagedServices(), s.service.Engine()
 			if after != nil {
 				after()
 			}

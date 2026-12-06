@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"cmp"
 	"encoding/json"
 	"strings"
 
@@ -125,10 +126,7 @@ func (s *viewState) ingestCoreEvent(event core.Event) {
 			s.lastManualReportID = ""
 			return
 		}
-		body := l10n.TR("notif.report_created.body")
-		if reportID != "" {
-			body = l10n.TRf("notif.report_created.body_id", "id", reportID)
-		}
+		body := pick(reportID != "", l10n.TRf("notif.report_created.body_id", "id", reportID), l10n.TR("notif.report_created.body"))
 		s.pushActionNotification("report:"+reportID, l10n.TR("common.report_ready"), body, stateSuccess, false, l10n.TR("common.action.view_report"), func() {
 			if reportID != "" {
 				s.openReport(reportID)
@@ -152,7 +150,7 @@ func (s *viewState) ingestCoreEvent(event core.Event) {
 		name := l10n.TR("desktop.notif.run.name_default")
 		if task.Kind == "context_speed" {
 			name = l10n.TR("common.context_speed")
-		} else if task.Bundle != nil && strings.TrimSpace(*task.Bundle) != "" {
+		} else if b := strings.TrimSpace(emptyText(task.Bundle)); b != "" {
 			name = l10n.TRf("desktop.notif.run.name_bundle", "bundle", *task.Bundle)
 		}
 		switch task.State {
@@ -202,11 +200,9 @@ func (s *viewState) ingestCoreEvent(event core.Event) {
 				s.failProgressToast(s.engineStartToastID, l10n.TR("engine.toast.start_failed"))
 				s.engineStartToastID = ""
 			}
-			label, target := l10n.TR("sidebar.status.open_services"), "services"
-			if p.Engine.Origin == core.EngineOriginStandalone && s.engineState.State != "failed" && len(s.exitedNotices) == 0 && len(s.standalone.lastErrors) > 0 {
-				label, target = l10n.TR("common.action.open_models"), "models"
-			}
-			s.pushNavNotification("engine:failed", l10n.TR("desktop.notif.engine.failed.title"), l10n.TR("notif.engine.failed.body"), stateDanger, true, label, target)
+			toModels := p.Engine.Origin == core.EngineOriginStandalone && s.engineState.State != "failed" && len(s.exitedNotices) == 0 && len(s.standalone.lastErrors) > 0
+			s.pushNavNotification("engine:failed", l10n.TR("desktop.notif.engine.failed.title"), l10n.TR("notif.engine.failed.body"), stateDanger, true,
+				l10n.TR(pick(toModels, "common.action.open_models", "sidebar.status.open_services")), pick(toModels, "models", "services"))
 		case "orphaned":
 			s.pushNavNotification("engine:orphaned", l10n.TR("desktop.notif.engine.orphaned.title"), l10n.TR("notif.engine.orphaned.body"), stateWarning, true, l10n.TR("notif.action.resolve"), "services")
 		}
@@ -245,44 +241,30 @@ func (s *viewState) ingestDownloadStateEvent(task core.DownloadTask) {
 		return
 	}
 	failed := task.State == "failed"
-	kind, key := stateSuccess, "dl:"+task.TaskId+":"+task.State
-	if failed {
-		kind = stateDanger
-	}
+	kind, key := pick(failed, stateDanger, stateSuccess), "dl:"+task.TaskId+":"+task.State
 	switch task.Kind {
 	case "engine_update":
-		target := strings.TrimSpace(task.DisplayName)
-		if target == "" {
-			target = strings.TrimSpace(task.OutName)
-		}
-		if failed {
-			s.pushNavNotification(key, l10n.TR("notif.engine_update.failed.title"), l10n.TRf("notif.engine_update.failed.body", "target", target), kind, true, l10n.TR("notif.action.view_engines"), "engines")
-		} else {
-			s.pushNavNotification(key, l10n.TR("notif.engine_update.done.title"), l10n.TRf("notif.engine_update.done.body", "target", target), kind, false, l10n.TR("notif.action.view_engines"), "engines")
-		}
+		target := cmp.Or(strings.TrimSpace(task.DisplayName), strings.TrimSpace(task.OutName))
+		titleKey := pick(failed, "notif.engine_update.failed.title", "notif.engine_update.done.title")
+		bodyKey := pick(failed, "notif.engine_update.failed.body", "notif.engine_update.done.body")
+		s.pushNavNotification(key, l10n.TR(titleKey), l10n.TRf(bodyKey, "target", target), kind, failed, l10n.TR("notif.action.view_engines"), "engines")
 	case "polystrata":
-		label := strings.TrimSpace(task.DisplayName)
-		if label == "" {
-			label = "PolyStrata"
-		}
+		label := cmp.Or(strings.TrimSpace(task.DisplayName), "PolyStrata")
 		if failed {
 			s.pushNavNotification(key, l10n.TR("desktop.notif.download.polystrata.failed.title"), l10n.TRf("notif.download.polystrata.failed.body", "label", label), kind, true, l10n.TR("notif.action.view_and_retry"), "engines")
 		} else {
 			s.pushActionNotification(key, l10n.TR("desktop.notif.download.polystrata.done.title"), l10n.TRf("notif.download.polystrata.done.body", "label", label), kind, false, l10n.TR("notif.action.go_benchmark"), func() { s.startBenchmarkFromPolystrataTask(task) })
 		}
 	default:
-		kindLabel, targetPage := l10n.TR("common.model"), "models"
-		if task.Kind == "engine" || task.Kind == "engine_install" {
-			kindLabel, targetPage = l10n.TR("common.engine"), "engines"
-		}
+		isEngine := task.Kind == "engine" || task.Kind == "engine_install"
+		kindLabel, targetPage := l10n.TR(pick(isEngine, "common.engine", "common.model")), pick(isEngine, "engines", "models")
 		target := kindLabel
 		if strings.TrimSpace(task.OutName) != "" {
 			target = l10n.TRf("desktop.notif.download.target", "kind", kindLabel, "name", task.OutName)
 		}
-		if failed {
-			s.pushNavNotification(key, l10n.TRf("desktop.notif.download.failed.title", "kind", kindLabel), l10n.TRf("notif.download.failed.body", "target", target), kind, true, l10n.TR("notif.action.view_and_retry"), targetPage)
-		} else {
-			s.pushNavNotification(key, l10n.TRf("desktop.notif.download.done.title", "kind", kindLabel), l10n.TRf("notif.download.done.body", "target", target), kind, false, l10n.TR("common.action.open_models"), targetPage)
-		}
+		titleKey := pick(failed, "desktop.notif.download.failed.title", "desktop.notif.download.done.title")
+		bodyKey := pick(failed, "notif.download.failed.body", "notif.download.done.body")
+		actKey := pick(failed, "notif.action.view_and_retry", "common.action.open_models")
+		s.pushNavNotification(key, l10n.TRf(titleKey, "kind", kindLabel), l10n.TRf(bodyKey, "target", target), kind, failed, l10n.TR(actKey), targetPage)
 	}
 }

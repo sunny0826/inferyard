@@ -31,19 +31,33 @@ func deleteTargetChangedError() *ApiError {
 	return err
 }
 
+func dirDiskUsageNoSymlinks(root string) int64 {
+	var total int64
+	_ = filepath.WalkDir(root, func(_ string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil || d.Type()&os.ModeSymlink != 0 {
+			if d != nil && d.Type()&os.ModeSymlink != 0 && d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.Type().IsRegular() {
+			if info, err := d.Info(); err == nil {
+				total += info.Size()
+			}
+		}
+		return nil
+	})
+	return total
+}
+
 func reclaimableDiskBytes(dirs, files []string) int64 {
 	var uniqueDirs []string
 	for _, d := range dirs {
-		if strings.TrimSpace(d) == "" {
+		if strings.TrimSpace(d) == "" || slices.ContainsFunc(uniqueDirs, func(prev string) bool { return touchesSameOrWithin(prev, d) }) {
 			continue
 		}
-		if slices.ContainsFunc(uniqueDirs, func(prev string) bool { return touchesSameOrWithin(prev, d) }) {
-			continue
-		}
-		uniqueDirs = slices.DeleteFunc(uniqueDirs, func(prev string) bool { return pathWithinDirSameFS(d, prev) })
-		uniqueDirs = append(uniqueDirs, d)
+		uniqueDirs = append(slices.DeleteFunc(uniqueDirs, func(prev string) bool { return pathWithinDirSameFS(d, prev) }), d)
 	}
-
 	counter := newInodeByteCounter()
 	for _, d := range uniqueDirs {
 		_ = filepath.WalkDir(d, func(path string, entry fs.DirEntry, walkErr error) error {
@@ -61,12 +75,9 @@ func reclaimableDiskBytes(dirs, files []string) int64 {
 			return nil
 		})
 	}
-
 	var seenFiles []string
 	for _, f := range files {
-		if strings.TrimSpace(f) == "" ||
-			slices.ContainsFunc(uniqueDirs, func(d string) bool { return pathWithinDirSameFS(d, f) }) ||
-			containsSameDirEntry(seenFiles, f) {
+		if strings.TrimSpace(f) == "" || slices.ContainsFunc(uniqueDirs, func(d string) bool { return pathWithinDirSameFS(d, f) }) || containsSameDirEntry(seenFiles, f) {
 			continue
 		}
 		seenFiles = append(seenFiles, f)
@@ -85,10 +96,7 @@ func fileStatToken(path string) string {
 	return fmt.Sprintf("%t|%d|%d", info.Mode()&os.ModeSymlink != 0, info.Size(), info.ModTime().UnixNano())
 }
 
-func dirTreeManifestHash(root string) string {
-	_, manifestHash, _ := inspectDirTree(root)
-	return manifestHash
-}
+func dirTreeManifestHash(root string) string { _, h, _ := inspectDirTree(root); return h }
 
 func sha256HexString(raw string) string {
 	sum := sha256.Sum256([]byte(raw))
@@ -104,8 +112,7 @@ func standardAssetDeleteSummary(kind, canonTarget string) (string, *int64) {
 	var sizePtr *int64
 	if info.IsDir() {
 		reclaimable, manifestHash, _ := inspectDirTree(canonTarget)
-		contentSig = fmt.Sprintf("%d|%s", reclaimable, manifestHash)
-		sizePtr = ptr(reclaimable)
+		contentSig, sizePtr = fmt.Sprintf("%d|%s", reclaimable, manifestHash), ptr(reclaimable)
 	} else {
 		reclaimable := reclaimableDiskBytes(nil, []string{canonTarget})
 		contentSig = fmt.Sprintf("%d|%d|%d", reclaimable, info.Size(), info.ModTime().UnixNano())
@@ -127,8 +134,7 @@ func polystrataEngineDeleteSummary(installDir, canonInstPath string) (string, in
 	if err != nil {
 		return "", reclaimable
 	}
-	raw := fmt.Sprintf("%s|%s|%d|%d|%s", installDir, canonInstPath, reclaimable, info.ModTime().UnixNano(), manifestHash)
-	return sha256HexString(raw), reclaimable
+	return sha256HexString(fmt.Sprintf("%s|%s|%d|%d|%s", installDir, canonInstPath, reclaimable, info.ModTime().UnixNano(), manifestHash)), reclaimable
 }
 
 func polystrataEngineDeleteFingerprint(installDir, canonInstPath string) string {
@@ -137,20 +143,18 @@ func polystrataEngineDeleteFingerprint(installDir, canonInstPath string) string 
 }
 
 func polystrataModelDeleteFingerprint(plan polystrataModelDeletePlan) string {
-	dirEntries := slices.Clone(plan.dirs)
+	dirEntries, fileEntries := slices.Clone(plan.dirs), slices.Clone(plan.files)
 	slices.Sort(dirEntries)
 	for i, d := range dirEntries {
 		dirEntries[i] = d + ":" + dirTreeManifestHash(d)
 	}
-	fileEntries := slices.Clone(plan.files)
 	slices.Sort(fileEntries)
 	for i, f := range fileEntries {
 		fileEntries[i] = f + ":" + fileStatToken(f)
 	}
 	raw := fmt.Sprintf("%s:%s|%d|%s|%s|%t|%t",
 		plan.configPath, fileStatToken(plan.configPath), plan.reclaimableBytes,
-		strings.Join(dirEntries, ","), strings.Join(fileEntries, ","),
-		plan.preservedShared, plan.preservedExternal)
+		strings.Join(dirEntries, ","), strings.Join(fileEntries, ","), plan.preservedShared, plan.preservedExternal)
 	return sha256HexString(raw)
 }
 
@@ -203,17 +207,16 @@ func isStandardModelProtectedByPolystrata(canonAsset, canonTarget string, target
 	if isProtectedPolystrataContainer(canonAsset, protectedDataDirs) || isProtectedPolystrataContainer(canonTarget, protectedDataDirs) {
 		return true
 	}
-	for _, dd := range protectedDataDirs {
-		if sameFileOrPath(canonAsset, dd) || sameFileOrPath(canonTarget, dd) || (targetIsDir && pathWithinDirSameFS(canonTarget, dd)) {
-			return true
-		}
+	if slices.ContainsFunc(protectedDataDirs, func(dd string) bool {
+		return sameFileOrPath(canonAsset, dd) || sameFileOrPath(canonTarget, dd) || (targetIsDir && pathWithinDirSameFS(canonTarget, dd))
+	}) {
+		return true
 	}
 	return prot.touchesFile(canonAsset) || prot.touchesFile(canonTarget) || (targetIsDir && prot.touchesDir(canonTarget))
 }
 
 func resolveModelDeleteTargetProtected(modelPath, format string, modelRoots, protectedDataDirs []string, prot protectedPolystrataRefs) (string, bool) {
-	target := modelPath
-	targetIsDir := format == "directory"
+	target, targetIsDir := modelPath, format == "directory"
 	if info, err := os.Lstat(modelPath); err == nil {
 		targetIsDir = info.IsDir()
 		if matchedRoot, ok := strictlyInsideAnyRoot(modelPath, modelRoots); ok {
@@ -258,9 +261,7 @@ func registryStorageMetrics(u UserSettings, paths *BoundPaths, modelRoots []stri
 					total += f.size
 				}
 			}
-			continue
-		}
-		if entry.model.SizeBytes != nil && *entry.model.SizeBytes > 0 {
+		} else if entry.model.SizeBytes != nil && *entry.model.SizeBytes > 0 {
 			total += *entry.model.SizeBytes
 		}
 	}
@@ -311,12 +312,10 @@ func (s *Service) InspectDeleteAsset(kind, name string) (AssetDeleteInfo, *ApiEr
 	s.mu.Lock()
 	u, paths := clone(s.settings), s.paths
 	s.mu.Unlock()
-
-	reg := s.Registry()
 	if kind == "engine" {
-		return s.inspectDeleteEngineAsset(u, paths, reg, name)
+		return s.inspectDeleteEngineAsset(u, paths, s.Registry(), name)
 	}
-	return s.inspectDeleteModelAsset(u, paths, reg, name)
+	return s.inspectDeleteModelAsset(u, paths, s.Registry(), name)
 }
 
 func (s *Service) inspectDeleteEngineAsset(u UserSettings, paths *BoundPaths, reg Registry, name string) (AssetDeleteInfo, *ApiError) {
@@ -353,10 +352,7 @@ func (s *Service) inspectDeleteEngineAsset(u UserSettings, paths *BoundPaths, re
 			}
 		}
 		fp, sizePtr := standardAssetDeleteSummary("engine", target)
-		return AssetDeleteInfo{
-			Kind: "engine", Name: name, TargetPath: target, Fingerprint: fp,
-			ReclaimableBytes: sizePtr, Scope: "standard",
-		}, nil
+		return AssetDeleteInfo{Kind: "engine", Name: name, TargetPath: target, Fingerprint: fp, ReclaimableBytes: sizePtr, Scope: "standard"}, nil
 	}
 	return AssetDeleteInfo{}, Err("not_found")
 }
@@ -384,22 +380,18 @@ func (s *Service) inspectDeleteModelAsset(u UserSettings, paths *BoundPaths, reg
 				Scope: scope, PreservedShared: plan.preservedShared, PreservedExternal: plan.preservedExternal,
 			}, nil
 		}
-		sizePtr := clone(m.SizeBytes)
 		wsEngines := workspaceEnginesRoot(u, paths)
-		protectedDataDirs := protectedPolystrataDataDirs(u, paths, wsEngines)
-		prot := collectOtherPolystrataProtectedRefs(u, paths, wsEngines, "")
-		target, protected := resolveModelDeleteTargetProtected(m.Path, m.Format, activeModelRoots(u, paths), protectedDataDirs, prot)
+		target, protected := resolveModelDeleteTargetProtected(m.Path, m.Format, activeModelRoots(u, paths),
+			protectedPolystrataDataDirs(u, paths, wsEngines), collectOtherPolystrataProtectedRefs(u, paths, wsEngines, ""))
 		if protected {
 			return AssetDeleteInfo{}, errAssetNotDeletable()
 		}
 		fp, computedSize := standardAssetDeleteSummary("model", target)
+		sizePtr := clone(m.SizeBytes)
 		if computedSize != nil {
 			sizePtr = computedSize
 		}
-		return AssetDeleteInfo{
-			Kind: "model", Name: name, TargetPath: target, Fingerprint: fp,
-			ReclaimableBytes: sizePtr, Scope: "standard",
-		}, nil
+		return AssetDeleteInfo{Kind: "model", Name: name, TargetPath: target, Fingerprint: fp, ReclaimableBytes: sizePtr, Scope: "standard"}, nil
 	}
 	return AssetDeleteInfo{}, Err("not_found")
 }

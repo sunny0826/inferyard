@@ -342,11 +342,8 @@ class FitClient:
         if not is_finite(timeout_seconds) or timeout_seconds <= 0:
             raise FitTransportError("invalid_timeout")
         payload = {
-            "model": self.served_model,
-            "messages": [{"role": "user", "content": prompt}],
-            "max_tokens": max_tokens,
-            "temperature": 0,
-            "stream": True,
+            "model": self.served_model, "messages": [{"role": "user", "content": prompt}],
+            "max_tokens": max_tokens, "temperature": 0, "stream": True,
             "stream_options": {"include_usage": True},
         }
         state = _StreamState(time.monotonic_ns())

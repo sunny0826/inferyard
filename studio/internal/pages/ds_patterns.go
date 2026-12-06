@@ -141,17 +141,10 @@ func errorRecoveryBannerWithHeadline(c *ui.Context, title, customHeadline string
 					prettyText(c, msg).TextColor(scale.Fg)
 				}
 				if detailText != "" {
-					ui.Column(c).FillWidth().Padding(t.Density.Tight, t.Density.Row).Radius(t.Radius.Control).
-						Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).Children(func() {
-						ui.Text(c, detailText).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Selectable()
-					})
+					logTailWell(c, "", detailText, t.Density.Tight, t.Density.Row, t.Radius.Control)
 				}
 				if logTailText != "" {
-					ui.Column(c).FillWidth().Gap(t.Density.Hairline).Padding(t.Density.Tight, t.Density.Row).Radius(t.Radius.Control).
-						Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).Children(func() {
-						ui.Text(c, tr(c, "services.exited.log_tail")).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgSecondary)
-						ui.Text(c, logTailText).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Selectable()
-					})
+					logTailWell(c, tr(c, "services.exited.log_tail"), logTailText, t.Density.Tight, t.Density.Row, t.Radius.Control)
 				}
 				var restDetails map[string]any
 				if len(e.Details) > 0 {

@@ -3,12 +3,13 @@ package pages
 import (
 	"cmp"
 	"fmt"
+	"strings"
+
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/icons/remixicon"
 	"inferyard/studio/internal/l10n"
-	"strings"
 )
 
 func (s *viewState) loadReportComparison() {
@@ -24,20 +25,15 @@ func (s *viewState) loadReportComparison() {
 	if compare == nil {
 		return
 	}
-	s.nodes.comparePickerOpen = false
-	s.nodes.compareOpen = true
-	s.nodes.compareLoading = true
-	s.nodes.compareErr = nil
+	s.nodes.comparePickerOpen, s.nodes.compareOpen, s.nodes.compareLoading, s.nodes.compareErr = false, true, true, nil
 	if s.preview != nil {
-		comparison, err := compare(left, right)
-		s.nodes.comparison, s.nodes.compareErr, s.nodes.compareLoading = comparison, err, false
+		s.nodes.comparison, s.nodes.compareErr = compare(left, right)
+		s.nodes.compareLoading = false
 		return
 	}
 	s.workAs("compare-reports", func() (string, *core.ApiError) {
 		comparison, err := compare(left, right)
-		s.updateView(func() {
-			s.nodes.comparison, s.nodes.compareErr, s.nodes.compareLoading = comparison, err, false
-		})
+		s.updateView(func() { s.nodes.comparison, s.nodes.compareErr, s.nodes.compareLoading = comparison, err, false })
 		return "", err
 	})
 }
@@ -45,8 +41,7 @@ func (s *viewState) loadReportComparison() {
 func (s *viewState) reportCompareView(c *ui.Context) {
 	defer s.reportComparePicker(c)
 	if s.nodes.compareLoading {
-		ui.Column(c.Key("report-compare-loading")).FillWidth().MinHeight(360).
-			Gap(tokens(c).Density.Section).Transition(sizeHeightTransition(c)).Children(func() {
+		ui.Column(c.Key("report-compare-loading")).FillWidth().MinHeight(360).Gap(tokens(c).Density.Section).Transition(sizeHeightTransition(c)).Children(func() {
 			pageLoadingSkeleton(c)
 		})
 		return
@@ -59,8 +54,7 @@ func (s *viewState) reportCompareView(c *ui.Context) {
 	if comparison == nil {
 		return
 	}
-	leftHeader := s.comparisonReportNameFor(c, comparison.LeftRef)
-	rightHeader := s.comparisonReportNameFor(c, comparison.RightRef)
+	leftHeader, rightHeader := s.comparisonReportNameFor(c, comparison.LeftRef), s.comparisonReportNameFor(c, comparison.RightRef)
 	s.compareQualitySummary(c, comparison, leftHeader, rightHeader)
 	for _, run := range comparison.Runs {
 		s.compareRunCard(c, run, leftHeader, rightHeader)
@@ -69,15 +63,11 @@ func (s *viewState) reportCompareView(c *ui.Context) {
 }
 
 func compareColumnWidth(c *ui.Context) float32 {
-	if compactLayout(c) {
-		return c.Theme().Space(36)
-	}
-	return c.Theme().Space(48)
+	return c.Theme().Space(pick(compactLayout(c), float32(36), float32(48)))
 }
 
 func compareThreeColRow(c *ui.Context, leading, left, right func()) {
-	t := tokens(c)
-	colW := compareColumnWidth(c)
+	t, colW := tokens(c), compareColumnWidth(c)
 	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Stack).Padding(t.Density.Tight+1, 0).Children(func() {
 		ui.Box(c).Grow(1).MinWidth(0).Children(leading)
 		ui.Box(c).Width(colW).Shrink(0).AlignItems(ui.End).Children(left)
@@ -90,8 +80,7 @@ func compareHeaderStrip(c *ui.Context, titleEl func(), leftHeader, rightHeader s
 }
 
 func compareHeaderStripWithBackends(c *ui.Context, titleEl func(), leftHeader, rightHeader string, leftBackends, rightBackends []string) {
-	t := tokens(c)
-	colW := compareColumnWidth(c)
+	t, colW := tokens(c), compareColumnWidth(c)
 	renderSide := func(header string, backends []string) {
 		ui.Column(c).Width(colW).Shrink(0).AlignItems(ui.End).Gap(2).Children(func() {
 			el := ui.Text(c, header).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).MaxWidth(colW).SingleLine().TruncateMiddle()
@@ -105,11 +94,11 @@ func compareHeaderStripWithBackends(c *ui.Context, titleEl func(), leftHeader, r
 			}
 		})
 	}
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Stack).Children(func() {
+	hCenter(c, t.Density.Stack, func() {
 		ui.Box(c).Grow(1).MinWidth(0).Children(titleEl)
 		renderSide(leftHeader, leftBackends)
 		renderSide(rightHeader, rightBackends)
-	})
+	}).FillWidth()
 }
 
 func singleBackendSlice(b string) []string {
@@ -129,80 +118,67 @@ func (s *viewState) compareQualitySummary(c *ui.Context, comparison *core.Report
 	if len(rightBackends) == 0 {
 		rightBackends = singleBackendSlice(comparison.RightBackend)
 	}
-	applyMaterial(c, ui.Column(c).FillWidth().MinWidth(0).Gap(t.Density.Row).Padding(t.Card.Padding), materialCard).Children(func() {
-		compareHeaderStripWithBackends(c, func() {
-			heading(c, tr(c, "nodes.compare.quality"), 2)
-		}, leftHeader, rightHeader, leftBackends, rightBackends)
+	cardColumn(c, t.Density.Row, func() {
+		compareHeaderStripWithBackends(c, func() { heading(c, tr(c, "nodes.compare.quality"), 2) }, leftHeader, rightHeader, leftBackends, rightBackends)
 		reportKVDivider(c)
 		renderQuality := func(m core.ReportCompareMetrics) func() {
 			return func() {
 				val := formatCompareQuality(m)
-				col := t.Color.FgPrimary
-				if val == compareMissing {
-					col = t.Color.FgTertiary
-				}
-				ui.Text(c, val).Bold().FontSize(t.Type.Metric).FontFeatures("tnum").TextColor(col).SingleLine()
+				ui.Text(c, val).Bold().FontSize(t.Type.Metric).FontFeatures("tnum").TextColor(pick(val == compareMissing, t.Color.FgTertiary, t.Color.FgPrimary)).SingleLine()
 			}
 		}
-		compareThreeColRow(c,
-			func() { secondaryCaption(c, tr(c, "nodes.compare.quality")).SingleLine() },
-			renderQuality(comparison.LeftQuality),
-			renderQuality(comparison.RightQuality),
-		)
+		compareThreeColRow(c, func() { secondaryCaption(c, tr(c, "nodes.compare.quality")).SingleLine() }, renderQuality(comparison.LeftQuality), renderQuality(comparison.RightQuality))
 	})
 }
 
 func (s *viewState) compareRunCard(c *ui.Context, run core.ReportCompareRun, leftHeader, rightHeader string) {
 	t := tokens(c)
-	applyMaterial(c, ui.Column(c).FillWidth().MinWidth(0).Gap(t.Density.Tight).Padding(t.Card.Padding), materialCard).Children(func() {
+	cardColumn(c, t.Density.Tight, func() {
 		compareHeaderStripWithBackends(c, func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Row).MinWidth(0).Children(func() {
+			hCenter(c, t.Density.Row, func() {
 				modelIconBox(c, s.modelIconHint(run.Model), 28, t.Radius.Inset)
 				modelEl := ui.Text(c, run.Model).Bold().FontSize(t.Type.CardTitle).MinWidth(0).SingleLine().TruncateMiddle()
 				studioTooltipIfTruncated(c, modelEl, run.Model, run.Model, t.Type.CardTitle, true)
-			})
+			}).MinWidth(0)
 		}, leftHeader, rightHeader, singleBackendSlice(run.LeftBackend), singleBackendSlice(run.RightBackend))
 		speedMetric := cmp.Or(run.SpeedMetric, core.CompareSpeedOutput)
 		speedKey, ratioKey := compareSpeedKeys(speedMetric)
-		speedLabel, ratioLabel := tr(c, speedKey), tr(c, ratioKey)
 		rightRatio := compareMissing
 		if run.SpeedupRatio != nil {
 			rightRatio = trf(c, "nodes.compare.ratio", "ratio", fmt.Sprintf("%.2f", *run.SpeedupRatio))
 		}
-		rows := [][3]string{
+		for _, row := range [][3]string{
 			{tr(c, "nodes.compare.models"), compareSideModel(run.Left != nil, run.LeftModel, run.Model), compareSideModel(run.Right != nil, run.RightModel, run.Model)},
 			{tr(c, "nodes.compare.quality"), formatCompareQuality(ptrMetrics(run.Left)), formatCompareQuality(ptrMetrics(run.Right))},
 			{tr(c, "nodes.compare.latency_p50"), formatCompareNumber(metricValue(run.Left, "latency_p50"), "ms"), formatCompareNumber(metricValue(run.Right, "latency_p50"), "ms")},
 			{tr(c, "nodes.compare.latency_p95"), formatCompareNumber(metricValue(run.Left, "latency_p95"), "ms"), formatCompareNumber(metricValue(run.Right, "latency_p95"), "ms")},
-			{speedLabel, formatCompareNumber(core.CompareSpeed(run.Left, speedMetric), "tok/s"), formatCompareNumber(core.CompareSpeed(run.Right, speedMetric), "tok/s")},
-			{ratioLabel, compareMissing, rightRatio},
+			{tr(c, speedKey), formatCompareNumber(core.CompareSpeed(run.Left, speedMetric), "tok/s"), formatCompareNumber(core.CompareSpeed(run.Right, speedMetric), "tok/s")},
+			{tr(c, ratioKey), compareMissing, rightRatio},
 			{tr(c, "nodes.compare.memory"), formatCompareBytes(metricValue(run.Left, "memory")), formatCompareBytes(metricValue(run.Right, "memory"))},
-		}
-		for _, row := range rows {
+		} {
 			reportKVDivider(c)
 			compareMetricRow(c, row[0], row[1], row[2])
 		}
 	})
 }
 
+func renderCompareValueCell(c *ui.Context, val string, fontSize float32, selectable bool) {
+	t, colW := tokens(c), compareColumnWidth(c)
+	el := ui.Text(c, val).FontSize(fontSize).FontFeatures("tnum").TextColor(pick(val == compareMissing, t.Color.FgTertiary, t.Color.FgPrimary)).MaxWidth(colW).SingleLine().TruncateMiddle()
+	if selectable {
+		el.Selectable()
+	}
+	if val != compareMissing {
+		studioTooltipIfTruncated(c, el, val, val, fontSize, false)
+	}
+}
+
 func compareMetricRow(c *ui.Context, label, left, right string) {
 	t := tokens(c)
-	colW := compareColumnWidth(c)
-	renderCell := func(val string) {
-		col := t.Color.FgPrimary
-		if val == compareMissing {
-			col = t.Color.FgTertiary
-		}
-		el := ui.Text(c, val).FontSize(t.Type.Body).FontFeatures("tnum").TextColor(col).
-			MaxWidth(colW).SingleLine().TruncateMiddle().Selectable()
-		if val != compareMissing {
-			studioTooltipIfTruncated(c, el, val, val, t.Type.Body, false)
-		}
-	}
 	compareThreeColRow(c,
-		func() { ui.Text(c, label).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).SingleLine() },
-		func() { renderCell(left) },
-		func() { renderCell(right) },
+		func() { secondaryCaption(c, label).SingleLine() },
+		func() { renderCompareValueCell(c, left, t.Type.Body, true) },
+		func() { renderCompareValueCell(c, right, t.Type.Body, true) },
 	)
 }
 
@@ -211,26 +187,13 @@ func (s *viewState) compareCasesCard(c *ui.Context, cases []core.ReportCompareCa
 		return
 	}
 	t := tokens(c)
-	colW := compareColumnWidth(c)
-	applyMaterial(c, ui.Column(c).FillWidth().MinWidth(0).Gap(t.Density.Tight).Padding(t.Card.Padding), materialCard).Children(func() {
+	cardColumn(c, t.Density.Tight, func() {
 		compareHeaderStrip(c, func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+			hCenter(c, t.Density.Row, func() {
 				components.Icon(c, remixicon.FileText).Size(15, 15).Shrink(0).TextColor(t.Color.FgSecondary)
 				heading(c, tr(c, "nodes.compare.cases"), 2)
 			})
 		}, leftHeader, rightHeader)
-		renderCaseCell := func(val string) func() {
-			return func() {
-				col := t.Color.FgPrimary
-				if val == compareMissing {
-					col = t.Color.FgTertiary
-				}
-				el := ui.Text(c, val).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(col).MaxWidth(colW).SingleLine().TruncateMiddle()
-				if val != compareMissing {
-					studioTooltipIfTruncated(c, el, val, val, t.Type.Caption, false)
-				}
-			}
-		}
 		for _, item := range cases {
 			reportKVDivider(c)
 			compareThreeColRow(c,
@@ -238,8 +201,8 @@ func (s *viewState) compareCasesCard(c *ui.Context, cases []core.ReportCompareCa
 					caseEl := ui.Text(c, item.CaseID).FontSize(t.Type.Caption).FontFeatures("tnum").SingleLine().TruncateMiddle()
 					studioTooltipIfTruncated(c, caseEl, item.CaseID, item.CaseID, t.Type.Caption, false)
 				},
-				renderCaseCell(compareRequestSummaryFor(c, item.Left)),
-				renderCaseCell(compareRequestSummaryFor(c, item.Right)),
+				func() { renderCompareValueCell(c, compareRequestSummaryFor(c, item.Left), t.Type.Caption, false) },
+				func() { renderCompareValueCell(c, compareRequestSummaryFor(c, item.Right), t.Type.Caption, false) },
 			)
 		}
 	})
@@ -278,10 +241,7 @@ func metricValue(metrics *core.ReportCompareMetrics, name string) *float64 {
 }
 
 func compareSideModel(present bool, model, fallback string) string {
-	if !present {
-		return compareMissing
-	}
-	return compareModelName(model, fallback)
+	return pick(present, compareModelName(model, fallback), compareMissing)
 }
 
 func compareModelName(model, fallback string) string {
@@ -326,7 +286,7 @@ func compareRequestSummaryFor(c *ui.Context, request *core.ReportRequest) string
 	if request == nil {
 		return compareMissing
 	}
-	parts := []string{}
+	var parts []string
 	if request.Quality != nil && strings.TrimSpace(*request.Quality) != "" {
 		parts = append(parts, reportQualityFor(c, request.Quality))
 	} else if request.State != "" {
@@ -335,8 +295,5 @@ func compareRequestSummaryFor(c *ui.Context, request *core.ReportRequest) string
 	if request.LatencyMS != nil {
 		parts = append(parts, fmt.Sprintf("%.0f ms", *request.LatencyMS))
 	}
-	if len(parts) == 0 {
-		return compareMissing
-	}
-	return strings.Join(parts, " · ")
+	return cmp.Or(strings.Join(parts, " · "), compareMissing)
 }

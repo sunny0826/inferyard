@@ -1,0 +1,148 @@
+package e2e
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"inferyard/studio/internal/core"
+)
+
+func mustJSON(v any) json.RawMessage {
+	data, _ := json.Marshal(v)
+	return data
+}
+
+func llamaServerBinaryName() string {
+	if runtime.GOOS == "windows" {
+		return "llama-server.exe"
+	}
+	return "llama-server"
+}
+
+func freePortInt(t *testing.T) int {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	return ln.Addr().(*net.TCPAddr).Port
+}
+
+func newTestService(t *testing.T, env *Env, shutdownTimeout time.Duration, forceStop bool) *core.Service {
+	t.Helper()
+	svc, err := core.New(context.Background(), env.Options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		shutCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+		defer cancel()
+		if forceStop {
+			_ = svc.ShutdownWithOptions(shutCtx, true)
+		} else {
+			_ = svc.Shutdown(shutCtx)
+		}
+	})
+	return svc
+}
+
+func updateSettings(t *testing.T, svc *core.Service, fields map[string]any) {
+	t.Helper()
+	patch := make(map[string]json.RawMessage, len(fields))
+	for k, v := range fields {
+		patch[k] = mustJSON(v)
+	}
+	if _, apiErr := svc.UpdateSettings(patch); apiErr != nil {
+		t.Fatalf("UpdateSettings(%v): %+v", fields, apiErr)
+	}
+}
+
+func waitUntil(t *testing.T, timeout, interval time.Duration, desc string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if cond() {
+			return
+		}
+		time.Sleep(interval)
+	}
+	t.Fatalf("timed out after %s: %s", timeout, desc)
+}
+
+func waitEngineStopped(t *testing.T, svc *core.Service, timeout time.Duration) {
+	t.Helper()
+	waitUntil(t, timeout, 100*time.Millisecond, "engine did not stop", func() bool {
+		return svc.Engine().State == "stopped"
+	})
+}
+
+func waitManagedServiceStopped(t *testing.T, service *core.Service, serviceID string, timeout time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		st, ok := service.ManagedService(serviceID)
+		if (!ok || st.State == "stopped") && len(service.ManagedServices()) == 0 {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	st, _ := service.ManagedService(serviceID)
+	t.Fatalf("managed service %s did not stop in time: state=%+v active=%+v", serviceID, st, service.ManagedServices())
+}
+
+func countServePrepare(recorder *Recorder) int {
+	n := 0
+	for _, rec := range recorder.Records() {
+		if len(rec.Argv) >= 3 && rec.Argv[1] == "serve" && rec.Argv[2] == "prepare" {
+			n++
+		}
+	}
+	return n
+}
+
+func httpGetBody(t *testing.T, rawURL string) (int, []byte) {
+	t.Helper()
+	resp, err := http.Get(rawURL)
+	if err != nil {
+		t.Fatalf("GET %s failed: %v", rawURL, err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	return resp.StatusCode, body
+}
+
+func evalPath(p string) string {
+	if resolved, err := filepath.EvalSymlinks(p); err == nil && resolved != "" {
+		return resolved
+	}
+	return p
+}
+
+func discoverFakeAssets(t *testing.T, svc *core.Service, matchModel func(core.ModelAsset) bool) (string, string) {
+	t.Helper()
+	var modelName, engineName string
+	waitUntil(t, 30*time.Second, 100*time.Millisecond, "discover fake assets in registry", func() bool {
+		reg := svc.Registry()
+		for _, m := range reg.Models {
+			if m.Available && matchModel(m) {
+				modelName = m.Name
+			}
+		}
+		for _, e := range reg.Engines {
+			if strings.Contains(e.Path, "fake-llama") || strings.Contains(e.Name, "fake-llama") {
+				engineName = e.Name
+			}
+		}
+		return modelName != "" && engineName != ""
+	})
+	return modelName, engineName
+}

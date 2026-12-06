@@ -44,10 +44,7 @@ type sweepResultState struct {
 func (s *viewState) sweepResultUI() *sweepResultState {
 	if s.sweepResult == nil {
 		s.sweepResult = &sweepResultState{
-			expandedCmd:     map[int]bool{},
-			expandedLog:     map[int]bool{},
-			revealItemIndex: -1,
-			saveItemIndex:   -1,
+			expandedCmd: map[int]bool{}, expandedLog: map[int]bool{}, revealItemIndex: -1, saveItemIndex: -1,
 		}
 	}
 	if s.sweepResult.expandedCmd == nil {
@@ -75,16 +72,14 @@ func (r *sweepResultState) clearSave() {
 }
 
 func (s *viewState) openSweep(id string) {
-	id = strings.TrimSpace(id)
-	if id == "" {
+	if id = strings.TrimSpace(id); id == "" {
 		return
 	}
 	r := s.sweepResultUI()
 	if r.openedID != id {
-		r.openedID = id
+		r.openedID, r.loadError = id, nil
 		r.clearReturn()
 		r.clearSave()
-		r.loadError = nil
 		r.table, r.table2 = pageTableState{}, pageTableState{}
 		r.expandedCmd, r.expandedLog = map[int]bool{}, map[int]bool{}
 		r.dismissedAutoExpand, r.recommendCmdExpanded, r.revealItemIndex = nil, false, -1
@@ -92,17 +87,12 @@ func (s *viewState) openSweep(id string) {
 			r.continueConfirmID, r.continueConfirmServices = "", nil
 		}
 	}
-	s.selected = "benchmarks"
-	s.benchFlowOpen = false
-	s.benchmarksTab = benchmarksTabTasks
+	s.selected, s.benchFlowOpen, s.benchmarksTab = "benchmarks", false, benchmarksTabTasks
 	if s.service != nil && s.preview == nil {
 		_, wasCached := s.findSweepRecord(id)
 		if rec, apiErr := s.service.LoadSweep(id); apiErr == nil {
 			r.loadError = nil
-			if r.staleIDs == nil {
-				r.staleIDs = map[string]bool{}
-			}
-			r.staleIDs[id] = rec.State != core.SweepStateRunning && s.service.SweepHardwareStale(rec)
+			setMap(&r.staleIDs, id, rec.State != core.SweepStateRunning && s.service.SweepHardwareStale(rec))
 			s.upsertSweepRecord(rec)
 		} else {
 			r.loadError = apiErr
@@ -115,52 +105,37 @@ func (s *viewState) openSweep(id string) {
 }
 
 func (s *viewState) removeSweepRecord(id string) {
-	out := s.sweeps[:0]
-	for _, rec := range s.sweeps {
-		if rec.ID != id {
-			out = append(out, rec)
-		}
-	}
-	s.sweeps = out
+	s.sweeps = slices.DeleteFunc(s.sweeps, func(rec core.SweepRecord) bool { return rec.ID == id })
 }
 
 func (s *viewState) openSweepReport(sweepID, reportPath string) {
-	if reportPath == "" {
-		return
+	if reportPath != "" {
+		s.openReport(reportPath)
+		s.reportReturnSweepID = sweepID
 	}
-	s.openReport(reportPath)
-	s.reportReturnSweepID = sweepID
 }
 
 func (s *viewState) openSweepFromReports(sweepID, returnReportRef string) {
-	id := strings.TrimSpace(sweepID)
+	id, ref := strings.TrimSpace(sweepID), strings.TrimSpace(returnReportRef)
 	if id == "" {
 		return
 	}
-	if s.openedReport != nil && strings.TrimSpace(returnReportRef) != "" && s.reportReturnSweepID == id {
+	if s.openedReport != nil && ref != "" && s.reportReturnSweepID == id {
 		s.reportReturnSweepID = ""
 		s.closeOpenedReport()
 		s.openSweep(id)
 		return
 	}
-	prevTab := s.reportsTab
-	prevRun := 0
-	if s.openedReport != nil && s.openedReport.reference == strings.TrimSpace(returnReportRef) {
+	prevTab, prevRun := s.reportsTab, 0
+	if s.openedReport != nil && s.openedReport.reference == ref {
 		prevRun = s.openedReport.run
 	}
-	s.reportDialogOpen = false
-	s.nodes.compareOpen = false
-	s.nodes.comparePickerOpen = false
-	s.historyDetailPath = ""
-	s.reportReturnSweepID = ""
+	s.reportDialogOpen, s.nodes.compareOpen, s.nodes.comparePickerOpen = false, false, false
+	s.historyDetailPath, s.reportReturnSweepID = "", ""
 	s.closeOpenedReport()
 	s.openSweep(id)
 	r := s.sweepResultUI()
-	r.returnToHistory = false
-	r.returnToReports = true
-	r.returnReportsTab = prevTab
-	r.returnReportRef = strings.TrimSpace(returnReportRef)
-	r.returnReportRun = prevRun
+	r.returnToHistory, r.returnToReports, r.returnReportsTab, r.returnReportRef, r.returnReportRun = false, true, prevTab, ref, prevRun
 }
 
 func (s *viewState) closeSweep() {
@@ -174,8 +149,7 @@ func (s *viewState) closeSweep() {
 	}
 	r.clearReturn()
 	r.clearSave()
-	r.openedID, r.loadError = "", nil
-	s.historyDetailPath = ""
+	r.openedID, r.loadError, s.historyDetailPath = "", nil, ""
 	if returnToReports {
 		s.reportsTab = returnReportsTab
 		if returnReportRef != "" {
@@ -197,10 +171,7 @@ func (s *viewState) upsertSweepRecord(rec core.SweepRecord) {
 		}
 	}
 	s.sweeps = append(s.sweeps, rec)
-	created := func(r core.SweepRecord) time.Time {
-		t, _ := time.Parse(time.RFC3339Nano, r.CreatedAt)
-		return t
-	}
+	created := func(r core.SweepRecord) time.Time { t, _ := time.Parse(time.RFC3339Nano, r.CreatedAt); return t }
 	sort.SliceStable(s.sweeps, func(i, j int) bool { return created(s.sweeps[i]).After(created(s.sweeps[j])) })
 }
 
@@ -215,30 +186,16 @@ func (s *viewState) findSweepRecord(id string) (core.SweepRecord, bool) {
 
 func sweepShortID(id string) string {
 	id = strings.TrimSpace(id)
-	if len(id) > 8 {
-		return id[:8]
-	}
-	return id
+	return pick(len(id) > 8, id[:min(8, len(id))], id)
 }
 
 func sweepDefaultPresetName(sweepID string) string {
 	short := sweepShortID(sweepID)
-	if short == "" {
-		return "best-config"
-	}
-	return "best-" + short
+	return pick(short == "", "best-config", "best-"+short)
 }
 
 func sweepNodeEqual(a, b string) bool {
-	na := strings.TrimSpace(a)
-	nb := strings.TrimSpace(b)
-	if na == "" {
-		na = core.LocalNodeID
-	}
-	if nb == "" {
-		nb = core.LocalNodeID
-	}
-	return na == nb
+	return cmp.Or(strings.TrimSpace(a), core.LocalNodeID) == cmp.Or(strings.TrimSpace(b), core.LocalNodeID)
 }
 
 func (s *viewState) sweepPresetExists(nodeID, model, engine, name string) bool {
@@ -248,8 +205,7 @@ func (s *viewState) sweepPresetExists(nodeID, model, engine, name string) bool {
 	}
 	presets := s.lookupServicePresets(model, engine)
 	if s.service != nil && s.preview == nil {
-		nid := cmp.Or(strings.TrimSpace(nodeID), core.LocalNodeID)
-		presets = s.service.RecentNodeServices(nid)
+		presets = s.service.RecentNodeServices(cmp.Or(strings.TrimSpace(nodeID), core.LocalNodeID))
 	}
 	for _, p := range presets {
 		if p.Model == model && p.Engine == engine && strings.TrimSpace(p.PresetName) == target && sweepNodeEqual(p.NodeID, nodeID) {
@@ -269,22 +225,14 @@ func (s *viewState) saveSweepItemAsPreset(rec core.SweepRecord, it core.SweepIte
 	}
 	nodeID := cmp.Or(strings.TrimSpace(rec.NodeID), core.LocalNodeID)
 	cleanedExtra, cleanOK := core.SanitizeExtraArgs(it.Request.ExtraArgs)
-	forbiddenExtra := core.HasForbiddenStandaloneExtraArgs(cleanedExtra)
-	if !sweepNodeEqual(nodeID, core.LocalNodeID) {
-		forbiddenExtra = core.HasForbiddenRemoteExtraArgs(cleanedExtra)
-	}
+	forbiddenExtra := pick(sweepNodeEqual(nodeID, core.LocalNodeID), core.HasForbiddenStandaloneExtraArgs(cleanedExtra), core.HasForbiddenRemoteExtraArgs(cleanedExtra))
 	if !cleanOK || forbiddenExtra {
 		return false, false, l10n.TR("sweep.preset.err_forbidden_args")
 	}
 	preset := core.ServicePreset{
-		NodeID:      nodeID,
-		PresetName:  trimmed,
-		Model:       it.Request.Model,
-		Engine:      it.Request.Engine,
-		ContextSize: it.Request.ContextSize,
-		GPULayers:   cloneIntPtrUI(it.Request.GPULayers),
-		Threads:     cloneIntPtrUI(it.Request.Threads),
-		ExtraArgs:   append([]string(nil), cleanedExtra...),
+		NodeID: nodeID, PresetName: trimmed, Model: it.Request.Model, Engine: it.Request.Engine,
+		ContextSize: it.Request.ContextSize, GPULayers: cloneIntPtrUI(it.Request.GPULayers),
+		Threads: cloneIntPtrUI(it.Request.Threads), ExtraArgs: append([]string(nil), cleanedExtra...),
 	}
 	if s.preview != nil || s.service == nil {
 		if s.sweepPresetExists(nodeID, it.Request.Model, it.Request.Engine, trimmed) && !overwriteConfirmed {
@@ -309,10 +257,7 @@ func (s *viewState) saveSweepItemAsPreset(rec core.SweepRecord, it core.SweepIte
 	if sweepNodeEqual(nodeID, core.LocalNodeID) {
 		s.recentServices = s.service.RecentServices()
 	} else {
-		if s.nodes.recentServices == nil {
-			s.nodes.recentServices = map[string][]core.ServicePreset{}
-		}
-		s.nodes.recentServices[nodeID] = s.service.RecentNodeServices(nodeID)
+		setMap(&s.nodes.recentServices, nodeID, s.service.RecentNodeServices(nodeID))
 	}
 	s.bumpServiceSnapshotSeq()
 	s.enqueueStatusToast(l10n.TR("services.params.toast.saved"))
@@ -341,26 +286,21 @@ func (s *viewState) cancelSweep(id string) {
 	}
 	r := s.sweepResultUI()
 	r.cancellingID = id
-	wasContinuing := false
-	if r.continuingID == id && r.continueCancel != nil {
+	wasContinuing := r.continuingID == id && r.continueCancel != nil
+	if wasContinuing {
 		r.continueCancel()
-		wasContinuing = true
 	}
 	run := func() {
 		e := s.service.CancelSweep(id)
 		if e != nil && e.Code == "not_found" && wasContinuing {
 			e = nil
 		}
-		var latest core.SweepRecord
-		var hasLatest bool
-		if rec, loadErr := s.service.LoadSweep(id); loadErr == nil {
-			latest, hasLatest = rec, true
-		}
+		latest, loadErr := s.service.LoadSweep(id)
 		s.updateView(func() {
 			if r.cancellingID == id {
 				r.cancellingID = ""
 			}
-			if hasLatest {
+			if loadErr == nil {
 				s.upsertSweepRecord(latest)
 			}
 			if e != nil {
@@ -394,8 +334,7 @@ func (s *viewState) continueSweep(id string, stopRunning bool) {
 				}
 			}
 			r := s.sweepResultUI()
-			r.continueConfirmID = ""
-			r.continueConfirmServices = nil
+			r.continueConfirmID, r.continueConfirmServices = "", nil
 			s.upsertSweepRecord(rec)
 			s.openSweep(rec.ID)
 			s.enqueueStatusToast(l10n.TR("sweep.toast.continued"))
@@ -409,23 +348,20 @@ func (s *viewState) continueSweep(id string, stopRunning bool) {
 	var confirmed []string
 	if stopRunning && r.continueConfirmID == id {
 		confirmed = slices.Clone(r.continueConfirmServices)
-		r.continueConfirmID = ""
-		r.continueConfirmServices = nil
+		r.continueConfirmID, r.continueConfirmServices = "", nil
 	}
 	baseCtx := s.ctx
 	if baseCtx == nil {
 		baseCtx = context.Background()
 	}
 	continueCtx, cancel := context.WithCancel(baseCtx)
-	r.continuingID = id
-	r.continueCancel = cancel
+	r.continuingID, r.continueCancel = id, cancel
 	s.work(func() (string, *core.ApiError) {
 		defer func() {
 			cancel()
 			s.updateView(func() {
 				if r.continuingID == id {
-					r.continuingID = ""
-					r.continueCancel = nil
+					r.continuingID, r.continueCancel = "", nil
 				}
 			})
 		}()
@@ -436,16 +372,14 @@ func (s *viewState) continueSweep(id string, stopRunning bool) {
 		if e != nil && e.Code == "conflict" && e.Details["reason"] == "sweep_services_running" {
 			services, _ := e.Details["services"].([]string)
 			s.updateView(func() {
-				r.continueConfirmID = id
-				r.continueConfirmServices = slices.Clone(services)
+				r.continueConfirmID, r.continueConfirmServices = id, slices.Clone(services)
 				s.openSweep(id)
 			})
 			return "", nil
 		}
 		if e == nil {
 			s.updateView(func() {
-				r.continueConfirmID = ""
-				r.continueConfirmServices = nil
+				r.continueConfirmID, r.continueConfirmServices = "", nil
 				s.upsertSweepRecord(rec)
 				s.openSweep(rec.ID)
 			})

@@ -8,15 +8,9 @@ import shutil
 
 from inferyard.contracts.validation import strict_json_loads
 from inferyard.platforms.polystrata_sizing import (
-    DEFAULT_RUNTIME_DISK_BYTES,
-    GGUF_WORK_DISK_BYTES,
-    GIB as GIB,
-    MIB as MIB,
-    RESUME_RUNTIME_DISK_BYTES,
-    load_starter_catalog,
-    polystrata_fallback_model_disk_bytes,
-    polystrata_min_model_disk_bytes,
-    polystrata_model_disk_bytes,
+    DEFAULT_RUNTIME_DISK_BYTES, GGUF_WORK_DISK_BYTES, GIB as GIB, MIB as MIB,
+    RESUME_RUNTIME_DISK_BYTES, load_starter_catalog, polystrata_fallback_model_disk_bytes,
+    polystrata_min_model_disk_bytes, polystrata_model_disk_bytes,
 )
 from inferyard.provisioning.preparation_io import PreparationError, linked
 
@@ -51,9 +45,7 @@ def raise_preflight_blockers(blockers: list[dict]) -> None:
         primary,
         code=2,
         details={
-            "stage": "preflight",
-            "failure_stage": "preflight",
-            "failure_cause": primary,
+            "stage": "preflight", "failure_stage": "preflight", "failure_cause": primary,
             "blockers": blockers,
         },
     )

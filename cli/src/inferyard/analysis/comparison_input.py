@@ -46,8 +46,7 @@ def comparison_input(root, *, bind_unsealed=False, metadata=None):
     verify_metric_references(root, data["summary"]["metric_observations"], reads=metadata["evidence"])
     data.update({k: metadata[k] for k in ("identity", "environment_start", "first_event_utc")})
     ref = {
-        "run_id": data["run"]["run_id"],
-        "path": str(root.resolve()),
+        "run_id": data["run"]["run_id"], "path": str(root.resolve()),
         "manifest_sha256": metadata["manifest_sha256"],
     }
     if bind_unsealed and ref["manifest_sha256"] is None:

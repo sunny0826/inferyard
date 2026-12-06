@@ -65,7 +65,7 @@ def _write_existing(source: Path, out: Path) -> dict:
 
 
 def _write_raw(sources: list[Path], out: Path) -> dict:
-    from inferyard.application.raw_verification import execute
+    from inferyard.application.verification import execute_raw as execute
     from inferyard.reporting.studio_report import write_studio_report
 
     for source in sources:
@@ -123,12 +123,8 @@ def _require_within_roots(path: Path, roots: Sequence[Path] | None, *, label: st
 
 
 def export_report(
-    *,
-    state_dir: Path,
-    run_path: str | None = None,
-    run_paths: list[str] | None = None,
-    report_path: str | None = None,
-    out: str | None = None,
+    *, state_dir: Path, run_path: str | None = None, run_paths: list[str] | None = None,
+    report_path: str | None = None, out: str | None = None,
     allowed_input_roots: Sequence[Path] | None = None,
     allowed_output_roots: Sequence[Path] | None = None,
 ) -> dict:
@@ -159,11 +155,8 @@ def export_report(
     )
     resumable, rerunnable = _classify_run_paths(source_paths)
     return {
-        "path": str(report_file),
-        "report": document,
-        "verified_from_raw": verified_from_raw,
+        "path": str(report_file), "report": document, "verified_from_raw": verified_from_raw,
         "verification": "raw_evidence" if verified_from_raw else "schema_only",
-        "remote_run_paths": source_paths,
-        "resumable_run_paths": resumable,
+        "remote_run_paths": source_paths, "resumable_run_paths": resumable,
         "rerunnable_run_paths": rerunnable,
     }

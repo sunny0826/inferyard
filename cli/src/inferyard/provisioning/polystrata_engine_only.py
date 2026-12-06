@@ -7,21 +7,16 @@ from pathlib import Path
 import shutil
 
 from inferyard.platforms.local_engines.detect_polystrata import (
-    read_build_backend,
-    read_build_version,
+    read_build_backend, read_build_version,
 )
-from inferyard.provisioning.engine_source_download import validate_sha256
+from inferyard.provisioning.engine_source import validate_sha256
 from inferyard.provisioning.polystrata_archive import INSTALLATION_FILE_NAME, acquire_runtime_tree
 from inferyard.provisioning.polystrata_prebuilt import (
-    DirectoryBackup,
-    PrebuiltPublish,
-    install_prebuilt_binary,
+    DirectoryBackup, PrebuiltPublish, install_prebuilt_binary,
 )
 from inferyard.provisioning.polystrata_preflight import run_polystrata_preflight
 from inferyard.provisioning.polystrata_prepare import (
-    _ensure_polystrata_venv,
-    _resolve_prepare_setup,
-    _run_venv_subprocess,
+    _ensure_polystrata_venv, _resolve_prepare_setup, _run_venv_subprocess,
     _verify_polystrata_installation,
 )
 from inferyard.provisioning.preparation_io import linked, write_installation_file
@@ -81,9 +76,8 @@ def prepare_polystrata_engine_only(
     pf = run_polystrata_preflight(
         out_path, data_path, engine_only=True, prebuilt_source=prebuilt_source, backend=backend,
         proxy_origin=proxy_origin, timeout_seconds=timeout_seconds, resume=resume,
-        platform_info=platform_info, macos_version=macos_version,
-        linux_venv_check=linux_venv_check, gpu_probe=gpu_probe, disk_usage_fn=disk_usage_fn,
-        venv_python=venv_python, env=env,
+        platform_info=platform_info, macos_version=macos_version, linux_venv_check=linux_venv_check,
+        gpu_probe=gpu_probe, disk_usage_fn=disk_usage_fn, venv_python=venv_python, env=env,
     )
     system, arch = pf["platform"], pf["architecture"]
     resolved_creator, reusable_venv = pf["venv_creator_obj"], bool(pf["reuse_existing_venv"])
@@ -168,15 +162,9 @@ def prepare_polystrata_engine_only(
         detail="PolyStrata engine verified", force=True,
     )
     return {
-        "out": str(out_path),
-        "data_dir": str(data_path),
-        "installation_path": installation_path,
-        "installation": installation,
-        "version": read_build_version(out_path),
-        "backend": read_build_backend(out_path) or effective_backend,
-        "engine_only": True,
+        "out": str(out_path), "data_dir": str(data_path), "installation_path": installation_path,
+        "installation": installation, "version": read_build_version(out_path),
+        "backend": read_build_backend(out_path) or effective_backend, "engine_only": True,
         "binaries": {role: str(path) for role, path in binaries.items()},
-        "resumed": bool(resume and reused_runtime),
-        "ready_to_run": True,
-        "model_requests_sent": 0,
+        "resumed": bool(resume and reused_runtime), "ready_to_run": True, "model_requests_sent": 0,
     }

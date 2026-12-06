@@ -26,12 +26,9 @@ def read_process(command, *, deadline, limit, prefix, capture_stderr=False):
     remaining(deadline, prefix=prefix)
     try:
         with subprocess.Popen(
-            command,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
+            command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE if capture_stderr else subprocess.DEVNULL,
-            env={**os.environ, "NO_COLOR": "1"},
-            start_new_session=True,
+            env={**os.environ, "NO_COLOR": "1"}, start_new_session=True,
         ) as process:
             try:
                 output, errors = bytearray(), bytearray()

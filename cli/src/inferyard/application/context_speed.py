@@ -41,17 +41,14 @@ def execute(request):
 
         plan = freeze(request.config, None if request.dry_run else request.out)
         return 0, CommandResult(
-            "plan",
-            "previewed" if request.dry_run else "frozen",
-            "complete",
+            "plan", "previewed" if request.dry_run else "frozen", "complete",
             evidence_dir=None if request.dry_run else str(request.out),
-            limitations=tuple(plan["limitations"]),
-            details=plan,
+            limitations=tuple(plan["limitations"]), details=plan,
         )
     try:
         from inferyard.analysis.context_speed import project
         from inferyard.analysis.ledger import plan_progress
-        from inferyard.application.raw_verification import execute as verify
+        from inferyard.application.verification import execute_raw as verify
 
         verify(replace(request, run=request.batch), "batch")
         plan, loaded, runs = read_inputs(request.batch)
@@ -63,10 +60,8 @@ def execute(request):
         )
         code = 0 if complete else 3
         result = CommandResult(
-            "speed-results",
-            "finished" if complete else "partial",
-            "complete" if complete else "incomplete",
-            evidence_dir=str(request.batch),
+            "speed-results", "finished" if complete else "partial",
+            "complete" if complete else "incomplete", evidence_dir=str(request.batch),
             details=details,
         )
     except NotSpeed:
@@ -86,9 +81,7 @@ def error(code, reason):
         "speed-results",
         "error",
         details={
-            "schema_version": 3,
-            "kind": "context_speed_result.v1",
-            "read_state": "error",
+            "schema_version": 3, "kind": "context_speed_result.v1", "read_state": "error",
             "error": {"code": reason, "source_path": None},
         },
     )

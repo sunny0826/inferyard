@@ -3,19 +3,16 @@
 from collections import Counter
 
 from inferyard.analysis.observations import Observations
-from inferyard.contracts.fixed_output import enabled
+from inferyard.contracts.local_engines import fixed_output_enabled as enabled
 from inferyard.contracts.json_digest import is_nonneg_int
 
 _NATURAL_LIMITS = [
-    "natural_stop_protocol",
-    "early_eos_is_not_execution_failure",
+    "natural_stop_protocol", "early_eos_is_not_execution_failure",
     "token_scope_and_performance_comparison_pending",
 ]
 _STRICT_LIMITS = [
-    "strict_fixed_length_protocol",
-    "target_equals_frozen_output_budget",
-    "sampled_completion_tokens_not_visible_text_tokens",
-    "performance_comparison_pending",
+    "strict_fixed_length_protocol", "target_equals_frozen_output_budget",
+    "sampled_completion_tokens_not_visible_text_tokens", "performance_comparison_pending",
 ]
 
 
@@ -38,11 +35,8 @@ def target_rate(rows, target, complete):
     )
     return {
         "value": reached / len(valid) if complete and valid and known else None,
-        "count": len(valid),
-        "numerator": reached if known else None,
-        "denominator": len(valid),
-        "excluded": len(rows) - len(valid),
-        "reason": "incomplete_or_terminal_output_count_unknown",
+        "count": len(valid), "numerator": reached if known else None, "denominator": len(valid),
+        "excluded": len(rows) - len(valid), "reason": "incomplete_or_terminal_output_count_unknown",
     }
 
 
@@ -66,21 +60,18 @@ def output_budget_observations(run, workload, cases, requests, evidence, *, comp
         reasons = Counter(r.get("raw_finish_reason") or "unreported" for r in valid)
         for reason, count in sorted(reasons.items()):
             add(
-                "finish_reason_rate", count / den, category,
-                count=den, numerator=count, denominator=den, excluded=excl,
-                source=f"length_case_ledger:finish={reason}",
+                "finish_reason_rate", count / den, category, count=den, numerator=count,
+                denominator=den, excluded=excl, source=f"length_case_ledger:finish={reason}",
             )
         if not reasons:
             add(
-                "finish_reason_rate", None, category,
-                count=0, numerator=0, denominator=0, excluded=excl,
-                reason="no_valid_executed_requests",
+                "finish_reason_rate", None, category, count=0, numerator=0, denominator=0,
+                excluded=excl, reason="no_valid_executed_requests",
             )
         exhausted = sum(r.get("budget_exhausted") is True for r in valid)
         known_ends = all(type(r.get("budget_exhausted")) is bool for r in valid)
         add(
-            "output_budget_exhaustion_rate",
-            exhausted / den if den and known_ends else None,
+            "output_budget_exhaustion_rate", exhausted / den if den and known_ends else None,
             category, count=den, numerator=exhausted if known_ends else None,
             denominator=den if known_ends else None, excluded=excl,
             reason="terminal_budget_state_unknown",

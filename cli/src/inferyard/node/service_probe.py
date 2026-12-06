@@ -134,9 +134,7 @@ def _is_ipv4_loopback_host(host: str) -> bool:
 
 def _has_embedded_url_credentials(arg: str) -> bool:
     parts = [arg, arg.split("=", 1)[1]] if "=" in arg else [arg]
-    return any(
-        "://" in c and bool((p := urlsplit(c)).username or p.password) for c in parts
-    )
+    return any("://" in c and bool((p := urlsplit(c)).username or p.password) for c in parts)
 
 
 def _validate_host_args(args: list[str], *, lan_access: bool) -> None:
@@ -215,15 +213,8 @@ def _rewrite_polystrata_lan_config(argv: list[str], service_dir: Path, target_ho
 
 
 def apply_service_params(
-    argv: list[str],
-    *,
-    family: str,
-    lan_access: bool,
-    gpu_layers: int | None,
-    threads: int | None,
-    extra_args: list[str],
-    port: int,
-    service_dir: Path,
+    argv: list[str], *, family: str, lan_access: bool, gpu_layers: int | None, threads: int | None,
+    extra_args: list[str], port: int, service_dir: Path,
 ) -> tuple[list[str], str]:
     """Apply validated runtime parameters to argv and compute the advertised endpoint URL."""
     if not isinstance(lan_access, bool):
@@ -300,10 +291,7 @@ def probe_service_once(port: int, *, timeout: float = 1.5) -> tuple[bool, str]:
 
 
 async def wait_for_service_ready(
-    port: int,
-    *,
-    is_alive: Callable[[], bool],
-    timeout: float = DEFAULT_READY_TIMEOUT,
+    port: int, *, is_alive: Callable[[], bool], timeout: float = DEFAULT_READY_TIMEOUT,
     interval: float = DEFAULT_PROBE_INTERVAL,
 ) -> tuple[bool, str, str]:
     """Poll loopback HTTP readiness with fast exponential backoff until ready, exited, or timed out."""
@@ -420,12 +408,8 @@ def prepare_service_plan(params: dict, service_dir: Path, port: int) -> dict:
                 runtime_receipt, engine_path = found, None
     ctx = params.get("context_size")
     return prepare(CommandRequest(
-        "serve prepare",
-        model_path=Path(params.get("model_path") or params["model"]),
-        installation=installation,
-        engine_path=None if installation is not None else engine_path,
-        runtime_receipt=runtime_receipt,
-        context_size=8192 if ctx is None else ctx,
-        port=port,
+        "serve prepare", model_path=Path(params.get("model_path") or params["model"]),
+        installation=installation, engine_path=None if installation is not None else engine_path,
+        runtime_receipt=runtime_receipt, context_size=8192 if ctx is None else ctx, port=port,
         out=service_dir,
     ))

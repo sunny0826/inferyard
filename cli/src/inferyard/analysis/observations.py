@@ -20,26 +20,9 @@ class Observations:
         self.items = []
 
     def add(
-        self,
-        code,
-        statistic,
-        value,
-        *,
-        category=None,
-        error_category=None,
-        request=None,
-        count=0,
-        excluded=0,
-        numerator=None,
-        denominator=None,
-        reason=None,
-        source=None,
-        limits=(),
-        comparison=True,
-        interval=None,
-        not_applicable=False,
-        unit=None,
-        coverage=None,
+        self, code, statistic, value, *, category=None, error_category=None, request=None, count=0,
+        excluded=0, numerator=None, denominator=None, reason=None, source=None, limits=(),
+        comparison=True, interval=None, not_applicable=False, unit=None, coverage=None,
     ):
         defn = self.definitions[code]
         limitations = list(limits)
@@ -60,8 +43,7 @@ class Observations:
             "trial_id": self.run["trial_id"],
             "request_id": request,
             "group": {
-                "workload_id": self.workload_id,
-                "category": category,
+                "workload_id": self.workload_id, "category": category,
                 "error_category": error_category,
             },
             "statistic": statistic,
@@ -102,9 +84,8 @@ def execution_observations(output, rows, category):
     ]
     for code, stat, num, err in rates:
         output.add(
-            code, stat, num / den if den else None,
-            category=category, error_category=err, count=den, excluded=excl,
-            numerator=num, denominator=den, reason="zero_denominator",
+            code, stat, num / den if den else None, category=category, error_category=err,
+            count=den, excluded=excl, numerator=num, denominator=den, reason="zero_denominator",
         )
 
 
@@ -130,17 +111,15 @@ def quality_observations(output, cases, rows, category):
     q_limits = {"Q02": ["denominator_is_constraints"], "Q05": ["denominator_is_frozen_fields"]}
     for code, rate in rates.items():
         output.add(
-            code, "pass_rate", rate["value"],
-            category=category, count=valid, excluded=len(rows) - valid,
-            numerator=rate["numerator"], denominator=rate["denominator"],
-            reason=rate["reason"], limits=q_limits.get(code, []),
+            code, "pass_rate", rate["value"], category=category, count=valid,
+            excluded=len(rows) - valid, numerator=rate["numerator"],
+            denominator=rate["denominator"], reason=rate["reason"], limits=q_limits.get(code, []),
         )
     if category == "classification":
         m = quality["Q08"]
         output.add(
-            "Q08", "macro_f1", m["value"],
-            category=category, count=m["sample_count"], excluded=len(rows) - valid,
-            reason=m["reason"],
+            "Q08", "macro_f1", m["value"], category=category, count=m["sample_count"],
+            excluded=len(rows) - valid, reason=m["reason"],
             limits=["fixed_labels_zero_division_zero", "confusion_matrix_in_quality_summary"],
         )
 

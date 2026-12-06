@@ -232,3 +232,23 @@ func studioAlertDialogStyled(c *ui.Context, open *bool, options components.Alert
 	}
 	return result
 }
+
+func alertDialogScaffold(c *ui.Context, key string, open *bool, title string, widthSpaces float32, body, actions func()) {
+	if !*open {
+		studioDialog(c, open, components.DialogOptions{Label: title}, nil)
+		return
+	}
+	t := tokens(c)
+	studioDialog(c.Key(key), open, components.DialogOptions{Label: title}, func(panel ui.Element) {
+		panel.Role(ui.RoleAlertDialog).Width(c.Theme().Space(widthSpaces)).MaxWidthPercent(92).Children(func() {
+			vStack(c, t.Density.CardGap, func() {
+				heading(c, title, 2)
+				if body != nil {
+					body()
+				}
+				cardDivider(c)
+				dialogActionsRow(c, actions)
+			})
+		})
+	})
+}

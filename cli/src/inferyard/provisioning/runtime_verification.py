@@ -33,9 +33,7 @@ def _sanitize_stderr_tail(raw: str | bytes | None, *, limit: int = 512) -> str:
         return ""
     text = raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else str(raw)
     text = _ANSI_ESCAPE.sub("", text.replace("\r\n", "\n").replace("\r", "\n"))
-    cleaned = "".join(
-        ch for ch in text if ch in ("\n", "\t") or unicodedata.category(ch) != "Cc"
-    )
+    cleaned = "".join(ch for ch in text if ch in ("\n", "\t") or unicodedata.category(ch) != "Cc")
     cleaned = redact_sensitive_text(cleaned).strip()
     return cleaned[-limit:] if len(cleaned) > limit else cleaned
 
@@ -91,15 +89,9 @@ def query_version(engine, pattern, *, timeout=30):
             cache_key = None
     try:
         result = subprocess.run(
-            [str(engine), "--version"],
-            cwd=Path(engine).parent,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout,
-            check=False,
-            **({"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}),
+            [str(engine), "--version"], cwd=Path(engine).parent, capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=timeout, check=False,
+            **{"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {},
         )
     except subprocess.TimeoutExpired as exc:
         tail = _sanitize_stderr_tail(exc.stderr)
@@ -136,11 +128,8 @@ def validate_receipt_document(path, *, mode=None) -> tuple[dict, Path]:
         raise PreparationError("runtime_receipt_invalid")
     profile, digest = load_profile(receipt["profile"])
     constant = {
-        "kind": "community_runtime_receipt.v1",
-        "schema_version": 3,
-        "profile_sha256": digest,
-        "model_requests_sent": 0,
-        "ready_to_run": False,
+        "kind": "community_runtime_receipt.v1", "schema_version": 3, "profile_sha256": digest,
+        "model_requests_sent": 0, "ready_to_run": False,
         "engine_sha256": profile["libraries"]["llama-server.exe"],
         **{key: profile[key] for key in _PROFILE_COPY_KEYS},
     }

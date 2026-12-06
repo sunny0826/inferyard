@@ -79,22 +79,18 @@ def repetition_metrics(plan, runs):
             "run_ids": [d["run"]["run_id"] if d else None for d in selected],
             "cases": cases,
             "S03": {
-                "numerator": num if q_ready else None,
-                "denominator": len(q_cases),
+                "numerator": num if q_ready else None, "denominator": len(q_cases),
                 "value": num / len(q_cases) if q_ready else None,
                 "reason": None if q_ready else "incomplete_or_unscorable_repeat_group",
             },
             "S04": {
                 "trial_medians_ms": medians,
-                "range_ms": max(ordered) - min(ordered) if ordered else None,
-                "iqr_ms": iqr,
+                "range_ms": max(ordered) - min(ordered) if ordered else None, "iqr_ms": iqr,
                 "reason": None if ordered else "incomplete_or_unmatched_completed_cases",
-                "quantile_definition": "nearest_rank",
-                "comparison_eligible": False,
+                "quantile_definition": "nearest_rank", "comparison_eligible": False,
             },
             "limitations": sorted(set(reasons + [
-                "repeats_are_not_independent_cases",
-                "observed_variation_not_population_confidence",
+                "repeats_are_not_independent_cases", "observed_variation_not_population_confidence",
                 "environment_comparison_gate_pending",
             ])),
         })
@@ -129,32 +125,15 @@ def make_analysis(group, runs, versions, evidence, *, producer=None):
 
     def add(code, stat, val, *, unit, count, reason=None, numerator=None, denominator=None, source="frozen_repeat_ledger", excluded=0):
         item = {
-            "schema_version": SCHEMA_VERSION,
-            "metric_id": code,
-            "definition_version": "phase2.v1",
-            "analysis_id": aid,
-            "source_run_ids": ids,
-            "run_id": None,
-            "trial_id": None,
-            "request_id": None,
+            "schema_version": SCHEMA_VERSION, "metric_id": code, "definition_version": "phase2.v1",
+            "analysis_id": aid, "source_run_ids": ids, "run_id": None, "trial_id": None, "request_id": None,
             "group": {"workload_id": group["workload_id"], "category": None, "error_category": None},
-            "statistic": stat,
-            "value": val,
-            "unit": unit,
-            "layer": "experiment",
-            "source": source,
+            "statistic": stat, "value": val, "unit": unit, "layer": "experiment", "source": source,
             "status": "missing" if val is None else "derived",
             "missing_reason": (reason or "incomplete_repeat_evidence") if val is None else None,
-            "sample_count": count,
-            "numerator": numerator,
-            "denominator": denominator,
-            "excluded": excluded,
-            "sampled_start_ns": None,
-            "sampled_end_ns": None,
-            "coverage_ratio": None,
-            "comparison_eligible": False,
-            "limitations": [*group["limitations"], "cross_run_no_shared_monotonic_interval"],
-            "evidence_refs": evidence,
+            "sample_count": count, "numerator": numerator, "denominator": denominator, "excluded": excluded,
+            "sampled_start_ns": None, "sampled_end_ns": None, "coverage_ratio": None, "comparison_eligible": False,
+            "limitations": [*group["limitations"], "cross_run_no_shared_monotonic_interval"], "evidence_refs": evidence,
         }
         validate_document("metric_observation", item)
         metrics.append(item)
@@ -162,9 +141,8 @@ def make_analysis(group, runs, versions, evidence, *, producer=None):
     q, perf = group["S03"], group["S04"]
     add(
         "S03", "all_planned_repeats_pass_rate", q["value"], unit="ratio",
-        count=q["denominator"] if q["value"] is not None else 0,
-        numerator=q["numerator"], denominator=q["denominator"] if q["numerator"] is not None else None,
-        reason=q["reason"],
+        count=q["denominator"] if q["value"] is not None else 0, numerator=q["numerator"],
+        denominator=q["denominator"] if q["numerator"] is not None else None, reason=q["reason"],
     )
     observed = sum(v is not None for v in perf["trial_medians_ms"])
     for stat, key in (("trial_median_range", "range_ms"), ("trial_median_iqr", "iqr_ms")):
@@ -179,17 +157,11 @@ def make_analysis(group, runs, versions, evidence, *, producer=None):
                 source=f"frozen_repeat_ledger:case={case['case_id']}:repeat={i}", reason=perf["reason"],
             )
     result = {
-        "schema_version": SCHEMA_VERSION,
-        "analysis_id": aid,
-        "source_runs": sources,
-        "parent_analysis_id": None,
-        "reason": "frozen_repetition_summary",
-        "definition_versions": versions,
-        "scorer_id": versions["scoring"],
-        "scorer_sha256": scorer_digest,
-        "answer_policy_sha256": next(iter(policies)),
-        "metrics": metrics,
-        "limitations": group["limitations"],
+        "schema_version": SCHEMA_VERSION, "analysis_id": aid, "source_runs": sources,
+        "parent_analysis_id": None, "reason": "frozen_repetition_summary",
+        "definition_versions": versions, "scorer_id": versions["scoring"],
+        "scorer_sha256": scorer_digest, "answer_policy_sha256": next(iter(policies)),
+        "metrics": metrics, "limitations": group["limitations"],
     }
     validate_document("analysis", result)
     return result

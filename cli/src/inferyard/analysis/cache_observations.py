@@ -1,13 +1,12 @@
 """Observed prompt reuse counts, separate from requested policy and qualification."""
 
-from inferyard.contracts.cache_execution import request_value
+from inferyard.contracts.engine_profiles import request_value
 from inferyard.contracts.engine_timing import DEFINITION
 from inferyard.contracts.json_digest import is_nonneg_int
 
 LIMITATIONS = [
     "includes_probe_and_warmup_history_not_independent_cases",
-    "no_os_cache_or_causal_speedup_claim",
-    "counts_are_engine_reported_not_retokenized_text",
+    "no_os_cache_or_causal_speedup_claim", "counts_are_engine_reported_not_retokenized_text",
 ]
 
 
@@ -28,13 +27,11 @@ def observe(records, state, build_verified, requested):
     )
     cached = rec["cache_n"] if reason is None else None
     return {
-        "requested_reuse": requested,
-        "cached_prompt_tokens": cached,
+        "requested_reuse": requested, "cached_prompt_tokens": cached,
         "processed_prompt_tokens": rec["prompt_n"] if reason is None else None,
         "reuse_observed": cached > 0 if cached is not None else None,
         "policy_consistent": (requested or cached == 0) if cached is not None else None,
-        "missing_reason": reason,
-        "source": DEFINITION,
+        "missing_reason": reason, "source": DEFINITION,
     }
 
 
@@ -59,11 +56,8 @@ def cache_series(events, config, requests, *, build_verified):
     enabled = config["conditions"]["cache_policy"] == "enabled"
     rows.extend(
         {
-            "ordinal": None,
-            "request_id": req["request_id"],
-            "phase": "formal",
-            "case_id": req["case_id"],
-            "execution_state": "not_executed",
+            "ordinal": None, "request_id": req["request_id"], "phase": "formal",
+            "case_id": req["case_id"], "execution_state": "not_executed",
             **observe([], "not_executed", build_verified, enabled),
         }
         for req in requests

@@ -133,26 +133,10 @@ func kpiStrip(c *ui.Context, items []kpiStripItem) {
 				})
 				ui.Row(c).FillWidth().MinHeight(captionLineHeight(c)).AlignItems(ui.Center).Children(func() {
 					if item.ShowBar {
-						barColor := t.Color.Accent
-						if item.BarKind != stateNeutral {
-							barColor = stateScale(c, item.BarKind).Solid
-						}
-						ratio := max(0, min(1, item.BarRatio))
-						ui.Box(c).FillWidth().Height(4).Draw(func(p *ui.Painter, r ui.Rect) {
-							if r.W <= 0 || r.H <= 0 {
-								return
-							}
-							rad := r.H / 2
-							p.Fill(r, t.Color.BorderSubtle, rad)
-							if ratio > 0 {
-								fillW := min(r.W, max(r.H, r.W*float32(ratio)))
-								p.Fill(ui.Rect{X: r.X, Y: r.Y, W: fillW, H: r.H}, barColor, rad)
-							}
-						})
+						barColor := pick(item.BarKind != stateNeutral, stateScale(c, item.BarKind).Solid, t.Color.Accent)
+						miniProgressBar(c, item.BarRatio, barColor, 0)
 					} else if item.Sub != "" {
-						subEl := ui.Text(c, item.Sub).FontSize(t.Type.Caption).FontFeatures("tnum").
-							TextColor(t.Color.FgTertiary).MinWidth(0).SingleLine()
-						studioTooltipIfTruncated(c, subEl, item.Sub, item.Sub, t.Type.Caption, false)
+						truncText(c, item.Sub, t.Type.Caption, 400, t.Color.FgTertiary, true)
 					}
 				})
 			})
@@ -284,4 +268,134 @@ func fitCanvasSingleLine(p *ui.Painter, span ui.Span, maxW float32) (ui.Span, fl
 		}
 	}
 	return best, bestW
+}
+
+func pick[T any](cond bool, a, b T) T {
+	if cond {
+		return a
+	}
+	return b
+}
+
+func appendNonEmpty(dst []string, items ...string) []string {
+	for _, s := range items {
+		if s != "" {
+			dst = append(dst, s)
+		}
+	}
+	return dst
+}
+
+func setMap[K comparable, V any](m *map[K]V, k K, v V) {
+	if *m == nil {
+		*m = map[K]V{}
+	}
+	(*m)[k] = v
+}
+
+func vStack(c *ui.Context, gap float32, fn func()) ui.Element {
+	return ui.Column(c).FillWidth().Gap(gap).Children(fn)
+}
+
+func vGrow(c *ui.Context, gap float32, fn func()) ui.Element {
+	return ui.Column(c).Grow(1).MinWidth(0).Gap(gap).Children(fn)
+}
+
+func hRow(c *ui.Context, gap float32, fn func()) ui.Element {
+	return ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(gap).Children(fn)
+}
+
+func hWrap(c *ui.Context, gap float32, fn func()) ui.Element {
+	return ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(gap).Children(fn)
+}
+
+func hCenter(c *ui.Context, gap float32, fn func()) ui.Element {
+	return ui.Row(c).AlignItems(ui.Center).Gap(gap).Children(fn)
+}
+
+func hShrink(c *ui.Context, gap float32, fn func()) ui.Element {
+	return ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(gap).Children(fn)
+}
+
+func hWrapCenter(c *ui.Context, gap float32, fn func()) ui.Element {
+	return ui.Row(c).Wrap().AlignItems(ui.Center).Gap(gap).Children(fn)
+}
+
+func dialogActionsRow(c *ui.Context, fn func()) ui.Element {
+	return ui.Row(c).FillWidth().Wrap().Justify(ui.End).AlignItems(ui.Center).Gap(tokens(c).Density.Row).Children(fn)
+}
+
+func staggerColumn(c *ui.Context, key string, gap float32, fn func(*staggerList)) {
+	list := ui.Column(c.Key(key)).FillWidth().Gap(gap)
+	items := beginStaggerList(c, list, gap)
+	list.Children(func() { fn(items) })
+	items.end()
+}
+
+func cardColumn(c *ui.Context, gap float32, fn func()) ui.Element {
+	t := tokens(c)
+	return applyMaterial(c, ui.Column(c).FillWidth().MinWidth(0).Gap(gap).Padding(t.Card.Padding), materialCard).Children(fn)
+}
+
+func sunkenColumn(c *ui.Context, padY, padX, gap float32, fn func()) ui.Element {
+	t := tokens(c)
+	return ui.Column(c).FillWidth().Gap(gap).Padding(padY, padX).Radius(t.Radius.Control).
+		Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).Children(fn)
+}
+
+func smBadge(c *ui.Context, label string, kind stateKind, style badgeStyle) ui.Element {
+	return inlineBadge(c, label, kind, badgeOptions{Size: sizeSM, Style: style})
+}
+
+func captionNum(c *ui.Context, text string) ui.Element {
+	return secondaryCaption(c, text).FontFeatures("tnum")
+}
+
+func mutedNum(c *ui.Context, text string) ui.Element {
+	return tertiaryCaption(c, text).FontFeatures("tnum")
+}
+
+func truncText(c *ui.Context, text string, size float32, weight int, color ui.Color, tabular bool) ui.Element {
+	el := ui.Text(c, text).FontSize(size).TextColor(color).MinWidth(0).SingleLine()
+	if weight >= 700 {
+		el.Bold()
+	} else if weight > 0 && weight != 400 {
+		el.FontWeight(weight)
+	}
+	if tabular {
+		el.FontFeatures("tnum")
+	}
+	studioTooltipIfTruncated(c, el, text, text, size, weight >= 600)
+	return el
+}
+
+func miniProgressBar(c *ui.Context, ratio float64, barColor ui.Color, maxW float32) ui.Element {
+	t := tokens(c)
+	clamped := max(0, min(1, ratio))
+	box := ui.Box(c).FillWidth().Height(4)
+	if maxW > 0 {
+		box.MaxWidth(maxW)
+	}
+	return box.Draw(func(p *ui.Painter, r ui.Rect) {
+		if r.W <= 0 || r.H <= 0 {
+			return
+		}
+		rad := r.H / 2
+		p.Fill(r, t.Color.BorderSubtle, rad)
+		if clamped > 0 {
+			fillW := min(r.W, max(r.H, r.W*float32(clamped)))
+			p.Fill(ui.Rect{X: r.X, Y: r.Y, W: fillW, H: r.H}, barColor, rad)
+		}
+	})
+}
+
+func logTailWell(c *ui.Context, title, text string, padY, padX, radius float32) {
+	t := tokens(c)
+	ui.Column(c).FillWidth().Gap(t.Density.Hairline).Padding(padY, padX).Radius(radius).
+		Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).Children(func() {
+		if title != "" {
+			ui.Text(c, title).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgSecondary)
+		}
+		ui.Text(c, text).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Selectable()
+	})
 }

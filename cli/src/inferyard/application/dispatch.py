@@ -8,11 +8,8 @@ from inferyard.application.types import CommandRequest, CommandResult
 from inferyard.errors import ContractError, PreflightError
 
 _ALIASES = {
-    "probe": "check",
-    "public package": "public-package",
-    "public plan": "public-plan",
-    "extension freeze": "extension-freeze",
-    "extension run": "extension-run",
+    "probe": "check", "public package": "public-package", "public plan": "public-plan",
+    "extension freeze": "extension-freeze", "extension run": "extension-run",
     "extension replay": "extension-replay",
 }
 

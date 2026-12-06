@@ -33,12 +33,7 @@ async def _pump(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> N
 
 
 async def open_tunnel(
-    *,
-    state_dir: Path,
-    hub: str,
-    stream_id: str,
-    target_port: int,
-    service_id: str | None,
+    *, state_dir: Path, hub: str, stream_id: str, target_port: int, service_id: str | None,
     supervisor,
 ) -> None:
     if not supervisor.allows_port(target_port, service_id):
@@ -48,10 +43,7 @@ async def open_tunnel(
     local_reader, local_writer = await asyncio.open_connection("127.0.0.1", target_port)
     try:
         hub_reader, hub_writer = await asyncio.open_connection(
-            host,
-            port,
-            ssl=control_context(state_dir),
-            server_hostname=host,
+            host, port, ssl=control_context(state_dir), server_hostname=host,
             limit=MAX_CONTROL_LINE_BYTES + 1,
         )
     except BaseException:
@@ -62,10 +54,7 @@ async def open_tunnel(
         with tunnel_stream(target_port):
             hub_writer.write(handshake.encode("ascii"))
             await hub_writer.drain()
-            await asyncio.gather(
-                _pump(local_reader, hub_writer),
-                _pump(hub_reader, local_writer),
-            )
+            await asyncio.gather(_pump(local_reader, hub_writer), _pump(hub_reader, local_writer))
     finally:
         for writer in (local_writer, hub_writer):
             writer.close()

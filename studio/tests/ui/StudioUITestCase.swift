@@ -1,0 +1,448 @@
+import XCTest
+
+@MainActor
+class StudioUITestCase: XCTestCase {
+    var app: XCUIApplication!
+
+    var mainWindow: XCUIElement {
+        app.windows.matching(NSPredicate(format: "title CONTAINS %@", "InferYard Studio")).firstMatch
+    }
+
+    var screenshotWindow: XCUIElement { mainWindow }
+    var failureScreenshotName: String { "Failed Studio window" }
+    var defaultPollInterval: TimeInterval { 0.2 }
+    var defaultClickTimeout: TimeInterval { 15 }
+
+    func launchStudioApp(
+        appEnvKey: String,
+        homeEnvKey: String,
+        skipReason: String,
+        pythonPathEnvKey: String? = nil,
+        extraEnvKeys: [String] = [],
+        activate: Bool = true,
+        windowTimeout: TimeInterval = 20,
+        exactWindowTitle: String? = nil
+    ) throws {
+        continueAfterFailure = false
+        let env = ProcessInfo.processInfo.environment
+        guard let appPath = env[appEnvKey], let home = env[homeEnvKey],
+              !appPath.isEmpty, !home.isEmpty else {
+            throw XCTSkip(skipReason)
+        }
+        app = XCUIApplication(url: URL(fileURLWithPath: appPath))
+        app.launchEnvironment["HOME"] = home
+        app.launchEnvironment["MYGO_LOCALE"] = "zh-Hans"
+        if let pythonPathEnvKey, let pythonPath = env[pythonPathEnvKey], !pythonPath.isEmpty {
+            app.launchEnvironment["PYTHONPATH"] = pythonPath
+        }
+        for key in extraEnvKeys {
+            if let value = env[key], !value.isEmpty { app.launchEnvironment[key] = value }
+        }
+        app.launch()
+        if activate { app.activate() }
+        expectExists(exactWindowTitle.map { app.windows[$0] } ?? mainWindow, timeout: windowTimeout)
+        XCTAssertFalse(app.windows["InferYard Studio · UI 调试"].exists)
+    }
+
+    override func tearDownWithError() throws {
+        guard let app, app.state != .notRunning else { return }
+        if let testRun, testRun.totalFailureCount > 0 {
+            if screenshotWindow.exists { keepScreenshot(failureScreenshotName) }
+            let tree = XCTAttachment(string: app.debugDescription)
+            tree.name = "Accessibility tree"
+            tree.lifetime = .keepAlways
+            add(tree)
+        }
+        app.terminate()
+    }
+
+    @discardableResult
+    func poll(timeout: TimeInterval, pollInterval: TimeInterval? = nil, condition: () -> Bool) -> Bool {
+        let interval = pollInterval ?? defaultPollInterval
+        let deadline = ProcessInfo.processInfo.systemUptime + timeout
+        while true {
+            if condition() { return true }
+            let remaining = deadline - ProcessInfo.processInfo.systemUptime
+            if remaining <= 0 { return false }
+            RunLoop.current.run(until: Date().addingTimeInterval(min(interval, remaining)))
+        }
+    }
+
+    func wait(_ description: String, timeout: TimeInterval, pollInterval: TimeInterval? = nil, condition: @escaping () -> Bool) {
+        if !poll(timeout: timeout, pollInterval: pollInterval, condition: condition) {
+            XCTFail(description)
+        }
+    }
+
+    func expectExists(_ element: XCUIElement, timeout: TimeInterval) {
+        wait("Element must exist: \(element)", timeout: timeout) { element.exists }
+    }
+
+    func text(_ value: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label == %@ OR value == %@", value, value)).firstMatch
+    }
+
+    func textExists(_ value: String) -> Bool { text(value).exists }
+
+    func textContaining(_ substring: String) -> XCUIElement {
+        app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", substring, substring)).firstMatch
+    }
+
+    func anyTextContains(_ substring: String) -> Bool {
+        app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS[c] %@ OR title CONTAINS[c] %@", substring, substring))
+            .firstMatch.exists
+    }
+
+    func descendantStartingWith(_ prefix: String) -> XCUIElement {
+        app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label BEGINSWITH %@ OR title BEGINSWITH %@", prefix, prefix)).firstMatch
+    }
+
+    func expectText(_ value: String, timeout: TimeInterval = 10) {
+        let element = text(value)
+        wait("Missing text: \(value)", timeout: timeout) { element.exists }
+    }
+
+    func expectTextContaining(_ substring: String, timeout: TimeInterval = 10) {
+        let element = textContaining(substring)
+        wait("Missing text containing: \(substring)", timeout: timeout) { element.exists }
+    }
+
+    func buttonMatching(_ label: String) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "title == %@ OR label == %@", label, label)).firstMatch
+    }
+
+    func expectInstalledModelCard(title: String, format: String, timeout: TimeInterval = 10) {
+        let card = app.groups.matching(NSPredicate(format: "label == %@ OR title == %@", title, title)).firstMatch
+        let titleEl = card.staticTexts.matching(NSPredicate(format: "label == %@ OR value == %@", title, title)).firstMatch
+        let formatEl = card.staticTexts.matching(NSPredicate(format: "label == %@ OR value == %@", format, format)).firstMatch
+        wait("Missing installed model card: \(title) (\(format))", timeout: timeout) {
+            card.exists && titleEl.exists && formatEl.exists
+        }
+    }
+
+    func keepScreenshot(_ name: String) {
+        guard screenshotWindow.exists else { return }
+        let attachment = XCTAttachment(screenshot: screenshotWindow.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    func dismissFloatingNotificationsIfPresent(maxAttempts: Int = 4) {
+        let pred = NSPredicate(format: "title BEGINSWITH %@ OR label BEGINSWITH %@", "关闭通知：", "关闭通知：")
+        for _ in 0..<maxAttempts {
+            let btn = app.buttons.matching(pred).firstMatch
+            guard btn.exists && btn.isHittable else { break }
+            btn.click()
+        }
+    }
+
+    func closeDrawer(closeLabel: String, markerText: String) {
+        let closeBtn = buttonMatching(closeLabel)
+        if closeBtn.exists && closeBtn.isHittable { closeBtn.click() } else { app.typeKey(.escape, modifierFlags: []) }
+        wait("Drawer closes (\(markerText))", timeout: 10) { !self.textExists(markerText) }
+    }
+
+    func revealIfNeeded(_ element: XCUIElement) {
+        let scroll = mainWindow.children(matching: .scrollView).element(boundBy: 1)
+        guard scroll.exists else { return }
+        for _ in 0..<6 {
+            let viewport = scroll.frame, frame = element.frame
+            if frame.isEmpty || viewport.isEmpty || (frame.minY >= viewport.minY && frame.maxY <= viewport.maxY) { return }
+            let delta = frame.maxY > viewport.maxY ? viewport.maxY - frame.maxY : viewport.minY - frame.minY
+            scroll.scroll(byDeltaX: 0, deltaY: delta.rounded(.awayFromZero))
+        }
+    }
+
+    func revealBeforeClick(_ element: XCUIElement) { revealIfNeeded(element) }
+
+    func click(_ label: String, timeout: TimeInterval? = nil) {
+        let button = buttonMatching(label)
+        wait("Button \(label) exists, is enabled, and becomes hittable", timeout: timeout ?? defaultClickTimeout) {
+            guard button.exists && button.isEnabled else { return false }
+            self.revealIfNeeded(button)
+            if button.isHittable { return true }
+            self.dismissFloatingNotificationsIfPresent()
+            return button.isHittable
+        }
+        button.click()
+    }
+
+    func clickSectionSwitch(_ name: String, timeout: TimeInterval = 10) {
+        let titleOrLabel = NSPredicate(format: "title == %@ OR label == %@", name, name)
+        let textPred = NSPredicate(format: "label == %@ OR value == %@", name, name)
+        let candidates = [
+            app.tabs.matching(titleOrLabel).firstMatch,
+            app.buttons.matching(titleOrLabel).firstMatch,
+            app.radioButtons.matching(titleOrLabel).firstMatch,
+            app.otherElements.matching(titleOrLabel).firstMatch,
+            app.staticTexts.matching(textPred).firstMatch,
+        ]
+        var target = candidates[0]
+        wait("Section switch \(name) exists", timeout: timeout) {
+            for candidate in candidates where candidate.exists {
+                self.revealIfNeeded(candidate)
+                if !candidate.isHittable { self.dismissFloatingNotificationsIfPresent() }
+                if candidate.isHittable { target = candidate; return true }
+            }
+            return false
+        }
+        target.click()
+    }
+
+    @discardableResult
+    func waitForTab(_ name: String, timeout: TimeInterval) -> XCUIElement {
+        let pred = NSPredicate(format: "title == %@ OR label == %@", name, name)
+        let tabEl = app.tabs.matching(pred).firstMatch, radioEl = app.radioButtons.matching(pred).firstMatch
+        var found = tabEl
+        wait("Missing tab: \(name)", timeout: timeout) {
+            if tabEl.exists { found = tabEl; return true }
+            if radioEl.exists { found = radioEl; return true }
+            return false
+        }
+        return found
+    }
+
+    func expectTab(_ name: String, timeout: TimeInterval = 5) { _ = waitForTab(name, timeout: timeout) }
+
+    func selectTab(_ name: String, timeout: TimeInterval = 5) {
+        let tab = waitForTab(name, timeout: timeout)
+        if !tab.isHittable { revealBeforeClick(tab) }
+        wait("Tab \(name) is hittable", timeout: timeout) { tab.exists && tab.isHittable }
+        tab.click()
+    }
+
+    @discardableResult
+    func selectSegment(_ name: String, in scope: XCUIElement? = nil, reveal: Bool = false, timeout: TimeInterval = 5) -> XCUIElement {
+        let root = scope ?? app!
+        let pred = NSPredicate(format: "title == %@ OR label == %@", name, name)
+        let candidates = [root.radioButtons.matching(pred).firstMatch, root.tabs.matching(pred).firstMatch, root.buttons.matching(pred).firstMatch]
+        var found = candidates[0]
+        wait("Missing segment: \(name)", timeout: timeout) {
+            for candidate in candidates where candidate.exists { found = candidate; return true }
+            return false
+        }
+        if reveal && !found.isHittable { revealBeforeClick(found) }
+        wait("Segment \(name) is hittable", timeout: timeout) { found.exists && found.isHittable }
+        found.click()
+        return found
+    }
+
+    func switchWorkspace(_ name: String, timeout: TimeInterval = 5) { _ = selectSegment(name, timeout: timeout) }
+
+    func scrollItemIntoList(_ item: XCUIElement, in list: XCUIElement, maxScrolls: Int = 12) {
+        for _ in 0..<maxScrolls {
+            let viewport = list.frame, frame = item.frame
+            if frame.isEmpty || viewport.isEmpty { return }
+            if frame.minY >= viewport.minY - 1 && frame.maxY <= viewport.maxY + 1 {
+                item.hover()
+                RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+                let sv = list.frame, sf = item.frame
+                if !sf.isEmpty && sf.minY >= sv.minY - 1 && sf.maxY <= sv.maxY + 1 { return }
+            }
+            list.scroll(byDeltaX: 0, deltaY: frame.midY < viewport.midY ? viewport.height / 2 : -viewport.height / 2)
+        }
+    }
+
+    @discardableResult
+    func selectPopUpMatchingOption(
+        menuLabel: String,
+        predicate: NSPredicate,
+        textPredicate: NSPredicate? = nil,
+        timeout: TimeInterval = 20,
+        closeDescription: String? = nil,
+        assertNonEmptyLabel: Bool = true
+    ) -> (matchedRow: Bool, label: String) {
+        let menu = app.popUpButtons[menuLabel].firstMatch
+        wait("Menu \(menuLabel) exists and is enabled", timeout: timeout) { menu.exists && menu.isEnabled }
+        revealBeforeClick(menu)
+        if !menu.isHittable { dismissFloatingNotificationsIfPresent() }
+        let list = app.scrollViews[menuLabel].firstMatch
+        if !list.exists { menu.click() }
+        expectExists(list, timeout: 10)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+        let rowItem = list.tableRows.matching(predicate).firstMatch
+        let textItem = list.staticTexts.matching(textPredicate ?? predicate).firstMatch
+        var item = rowItem
+        var matchedRow = true
+        wait("Menu \(menuLabel) option matching \(predicate) exists", timeout: 10) {
+            if rowItem.exists { item = rowItem; matchedRow = true; return true }
+            if textItem.exists { item = textItem; matchedRow = false; return true }
+            return false
+        }
+        scrollItemIntoList(item, in: list)
+        let pickedLabel = matchedRow
+            ? (item.label.isEmpty ? item.title : item.label)
+            : (item.label.isEmpty ? String(describing: item.value ?? "") : item.label)
+        if assertNonEmptyLabel {
+            XCTAssertFalse(pickedLabel.isEmpty, "Selected option in \(menuLabel) must expose a non-empty label")
+        }
+        item.click()
+        wait(closeDescription ?? "Menu \(menuLabel) closes", timeout: 5) { !list.exists }
+        return (matchedRow, pickedLabel)
+    }
+
+    func chooseMenuOption(menuLabel: String, exactItem: String, timeout: TimeInterval = 20) {
+        let pred = NSPredicate(format: "label == %@ OR title == %@", exactItem, exactItem)
+        _ = selectPopUpMatchingOption(menuLabel: menuLabel, predicate: pred, timeout: timeout)
+        let menu = app.popUpButtons[menuLabel].firstMatch
+        wait("Menu \(menuLabel) reflects \(exactItem)", timeout: 5) {
+            menu.exists && String(describing: menu.value ?? "") == exactItem
+        }
+    }
+
+    func chooseMenuPrefixOption(
+        menuLabel: String,
+        prefix: String,
+        excluding: String? = nil,
+        expectedBackendBadge: ((String) -> String?)? = nil,
+        timeout: TimeInterval = 20
+    ) {
+        let bracketPrefix = "] " + prefix
+        let pred: NSPredicate
+        if let excluding, !excluding.isEmpty {
+            let bracketExcl = "] " + excluding
+            pred = NSPredicate(
+                format: "((label BEGINSWITH %@ OR (label BEGINSWITH '[' AND label CONTAINS %@)) AND label != %@ AND NOT (label ENDSWITH %@)) OR ((title BEGINSWITH %@ OR (title BEGINSWITH '[' AND title CONTAINS %@)) AND title != %@ AND NOT (title ENDSWITH %@))",
+                prefix, bracketPrefix, excluding, bracketExcl, prefix, bracketPrefix, excluding, bracketExcl
+            )
+        } else {
+            pred = NSPredicate(
+                format: "label BEGINSWITH %@ OR (label BEGINSWITH '[' AND label CONTAINS %@) OR title BEGINSWITH %@ OR (title BEGINSWITH '[' AND title CONTAINS %@)",
+                prefix, bracketPrefix, prefix, bracketPrefix
+            )
+        }
+        let picked = selectPopUpMatchingOption(menuLabel: menuLabel, predicate: pred, timeout: timeout)
+        let strippedDisplay: String = (picked.matchedRow && picked.label.hasPrefix("["))
+            ? (picked.label.range(of: "] ").map { String(picked.label[$0.upperBound...]) } ?? picked.label)
+            : picked.label
+        XCTAssertTrue(strippedDisplay.hasPrefix(prefix), "Expected \(prefix)... display text in \(menuLabel), got \(strippedDisplay)")
+        let expectedValue = expectedBackendBadge?(strippedDisplay).map { "[\($0)] \(strippedDisplay)" } ?? strippedDisplay
+        if picked.matchedRow {
+            XCTAssertEqual(picked.label, expectedValue, "Expected popup row label \(expectedValue) in \(menuLabel), got \(picked.label)")
+        }
+        if let excluding, !excluding.isEmpty {
+            XCTAssertTrue(
+                strippedDisplay != excluding && expectedValue != excluding && !expectedValue.hasSuffix("] \(excluding)"),
+                "Excluded option \(excluding) must not be selected in \(menuLabel): \(expectedValue)"
+            )
+        }
+        let menu = app.popUpButtons[menuLabel].firstMatch
+        wait("Menu \(menuLabel) reflects \(expectedValue)", timeout: 5) {
+            menu.exists && String(describing: menu.value ?? "") == expectedValue
+        }
+    }
+
+    func waitForManagedServiceRunning(label: String, timeout: TimeInterval) {
+        let sidebarBtn = buttonMatching("服务运行中"), engineBtn = buttonMatching("引擎 · 运行中")
+        wait("Managed \(label) service reaches running state", timeout: timeout) {
+            if self.textExists("受管服务启动失败") || self.textExists("服务意外退出") || self.textExists("服务启动失败") {
+                XCTFail("Managed \(label) service failed to start")
+                return true
+            }
+            return (sidebarBtn.exists || engineBtn.exists || self.anyTextContains("服务运行中"))
+                && !self.textExists("启动中") && !self.anyTextContains("服务启动中")
+        }
+    }
+
+    func verifyServiceConnectivity(label: String, screenshotName: String? = nil, timeout: TimeInterval = 120) {
+        click("调用示例", timeout: 15)
+        expectText("连通性测试", timeout: 10)
+        click("发一条测试请求", timeout: 15)
+        let okLine = descendantStartingWith("HTTP 200 · 延迟 "), replyLine = descendantStartingWith("回复：")
+        wait("Connectivity test on \(label) returns HTTP 200 and non-empty reply", timeout: timeout) {
+            if self.anyTextContains("请求失败：") {
+                XCTFail("Connectivity test failed on running \(label) service")
+                return true
+            }
+            guard okLine.exists && replyLine.exists else { return false }
+            let raw = replyLine.label.isEmpty ? replyLine.title : replyLine.label
+            return !raw.replacingOccurrences(of: "回复：", with: "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        if let screenshotName { keepScreenshot(screenshotName) }
+        closeDrawer(closeLabel: "关闭调用示例", markerText: "连通性测试")
+    }
+
+    func stopManagedService(label: String, timeout: TimeInterval = 60) {
+        click("停止", timeout: 15)
+        click("确认停止", timeout: 15)
+        wait("Managed \(label) service stops cleanly", timeout: timeout) {
+            self.textExists("暂无运行中的受管服务") && self.textExists("暂无运行实例")
+                && !self.textExists("停止中") && !self.anyTextContains("服务停止中")
+        }
+    }
+
+    func openBenchmarkSetup(engineReadyTimeout: TimeInterval = 30, expectModelInitiallyDisabled: Bool = false) {
+        clickSectionSwitch("测评工作区", timeout: 10)
+        let newBenchBtn = buttonMatching("新建测评"), engineMenu = app.popUpButtons["引擎"].firstMatch, startBtn = buttonMatching("开始测评")
+        wait("Benchmarks page renders", timeout: 20) { newBenchBtn.exists || engineMenu.exists || startBtn.exists }
+        if newBenchBtn.exists { click("新建测评", timeout: 15) }
+        wait("Engine dropdown is ready", timeout: engineReadyTimeout) { engineMenu.exists && engineMenu.isEnabled }
+        if expectModelInitiallyDisabled {
+            let modelMenu = app.popUpButtons["测评模型"].firstMatch
+            if modelMenu.exists { XCTAssertFalse(modelMenu.isEnabled, "Model dropdown must stay disabled until an engine is selected") }
+        }
+    }
+
+    func selectOnlyPelicanBundle() {
+        let zhCore = app.checkBoxes["zh-core"].firstMatch, zhPelican = app.checkBoxes["zh-svg-pelican"].firstMatch
+        expectExists(zhCore, timeout: 10)
+        expectExists(zhPelican, timeout: 10)
+        if String(describing: zhCore.value ?? "") == "1" {
+            wait("zh-core checkbox becomes hittable", timeout: 10) {
+                self.revealIfNeeded(zhCore)
+                if zhCore.isHittable { return true }
+                self.dismissFloatingNotificationsIfPresent()
+                return zhCore.isHittable
+            }
+            zhCore.click()
+        }
+        wait("Only zh-svg-pelican remains selected", timeout: 5) {
+            String(describing: zhCore.value ?? "") == "0" && String(describing: zhPelican.value ?? "") == "1"
+        }
+    }
+
+    func runBenchmarkAndVerifyReport(
+        label: String,
+        timeout: TimeInterval,
+        stageFailures: [String] = [],
+        configuredScreenshotName: String = "4-Benchmark-Configured",
+        reportScreenshotName: String = "5-Benchmark-Report"
+    ) {
+        let startBtn = buttonMatching("开始测评")
+        wait("Start Benchmark button is enabled", timeout: 20) { startBtn.exists && startBtn.isEnabled }
+        keepScreenshot(configuredScreenshotName)
+        click("开始测评", timeout: 15)
+        let abortedLine = descendantStartingWith("当前任务已中止："), viewReportBtn = app.buttons["查看报告"].firstMatch
+        wait("Real \(label) benchmark finishes and exposes View Report", timeout: timeout) {
+            if abortedLine.exists {
+                XCTFail("Real \(label) benchmark aborted: \(abortedLine.label.isEmpty ? abortedLine.title : abortedLine.label)")
+                return true
+            }
+            for heading in stageFailures where self.textExists(heading) {
+                XCTFail("Real \(label) benchmark failed at stage heading: \(heading)")
+                return true
+            }
+            return viewReportBtn.exists && viewReportBtn.isEnabled
+        }
+        click("查看报告", timeout: 20)
+        expectText("各类任务表现", timeout: 30)
+        expectExists(app.buttons["返回报告列表"].firstMatch, timeout: 15)
+        keepScreenshot(reportScreenshotName)
+    }
+
+    func findLlamaServerHasMetal(under root: URL) -> Bool? {
+        let fm = FileManager.default
+        guard let enumerator = fm.enumerator(at: root, includingPropertiesForKeys: nil) else { return nil }
+        for case let fileURL as URL in enumerator where fileURL.lastPathComponent == "llama-server" {
+            let resolved = fileURL.resolvingSymlinksInPath()
+            var isDir: ObjCBool = false
+            guard fm.fileExists(atPath: resolved.path, isDirectory: &isDir), !isDir.boolValue else { continue }
+            return fm.fileExists(atPath: resolved.deletingLastPathComponent().appendingPathComponent("libggml-metal.dylib").path)
+        }
+        return nil
+    }
+}

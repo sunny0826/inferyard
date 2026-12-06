@@ -34,8 +34,7 @@ func (s *Service) extractInstalledVersion(ctx context.Context, entry registryEnt
 			return ver
 		}
 	}
-	switch familyID {
-	case "mlx-lm", "vllm":
+	if familyID == "mlx-lm" || familyID == "vllm" {
 		if ver := readVenvPackageVersion(entry, familyID); ver != "" {
 			return ver
 		}
@@ -44,8 +43,7 @@ func (s *Service) extractInstalledVersion(ctx context.Context, entry registryEnt
 		return ver
 	}
 	if familyID == "llama-cpp" {
-		binPath := resolveEngineExecutablePath(entry)
-		if binPath != "" {
+		if binPath := resolveEngineExecutablePath(entry); binPath != "" {
 			if cached, ok := s.cachedBinaryVersion(binPath); ok {
 				return cached
 			}
@@ -63,8 +61,8 @@ func resolveEngineExecutablePath(entry registryEntry) string {
 			return filepath.Clean(strings.TrimSpace(decl.Executable))
 		}
 	}
-	if strings.TrimSpace(entry.path) != "" {
-		return filepath.Clean(strings.TrimSpace(entry.path))
+	if p := strings.TrimSpace(entry.path); p != "" {
+		return filepath.Clean(p)
 	}
 	return ""
 }
@@ -83,51 +81,37 @@ func readLlamaPrepareSourceVersion(entry registryEntry) string {
 		var doc struct {
 			SourceURL string `json:"source_url"`
 		}
-		if json.Unmarshal(raw, &doc) != nil || strings.TrimSpace(doc.SourceURL) == "" {
-			continue
-		}
-		if tag := extractTagFromReleaseURL(doc.SourceURL); tag != "" {
-			return tag
+		if json.Unmarshal(raw, &doc) == nil && strings.TrimSpace(doc.SourceURL) != "" {
+			if tag := extractTagFromReleaseURL(doc.SourceURL); tag != "" {
+				return tag
+			}
 		}
 	}
 	return ""
 }
 
 func extractTagFromReleaseURL(rawURL string) string {
-	m := urlReleaseTagPattern.FindStringSubmatch(strings.TrimSpace(rawURL))
-	if len(m) < 2 {
-		return ""
-	}
-	tag := strings.TrimSpace(m[1])
-	if _, ok := parseSemverVersion(tag); ok {
-		return tag
-	}
-	if _, ok := parseBuildVersion(tag); ok {
-		return tag
+	if m := urlReleaseTagPattern.FindStringSubmatch(strings.TrimSpace(rawURL)); len(m) >= 2 {
+		if tag := strings.TrimSpace(m[1]); isKnownEngineVersion(tag) {
+			return tag
+		}
 	}
 	return ""
 }
 
 func readVenvPackageVersion(entry registryEntry, familyID string) string {
 	venvRoot := venvRootFromEntry(entry)
-	if venvRoot == "" {
-		return ""
-	}
 	pkgNames := venvDistributionNames(familyID)
-	if len(pkgNames) == 0 {
+	if venvRoot == "" || len(pkgNames) == 0 {
 		return ""
 	}
-	siteDirs := venvSitePackagesDirs(venvRoot)
-	for _, siteDir := range siteDirs {
+	for _, siteDir := range venvSitePackagesDirs(venvRoot) {
 		entries, err := os.ReadDir(siteDir)
 		if err != nil {
 			continue
 		}
 		for _, de := range entries {
-			if !de.IsDir() || !strings.HasSuffix(strings.ToLower(de.Name()), ".dist-info") {
-				continue
-			}
-			if !distInfoMatches(de.Name(), pkgNames) {
+			if !de.IsDir() || !strings.HasSuffix(strings.ToLower(de.Name()), ".dist-info") || !distInfoMatches(de.Name(), pkgNames) {
 				continue
 			}
 			if ver := parseDistInfoMetadataVersion(filepath.Join(siteDir, de.Name(), "METADATA")); ver != "" {
@@ -150,21 +134,16 @@ func venvDistributionNames(familyID string) []string {
 }
 
 func venvPackageInstallName(familyID string) string {
-	switch familyID {
-	case "mlx-lm":
-		return "mlx-lm"
-	case "vllm":
-		return "vllm"
-	default:
-		return ""
+	if familyID == "mlx-lm" || familyID == "vllm" {
+		return familyID
 	}
+	return ""
 }
 
 func distInfoMatches(dirName string, names []string) bool {
 	lower := strings.ToLower(dirName)
 	for _, name := range names {
-		prefix := strings.ToLower(name) + "-"
-		if strings.HasPrefix(lower, prefix) {
+		if strings.HasPrefix(lower, strings.ToLower(name)+"-") {
 			return true
 		}
 	}
@@ -196,8 +175,7 @@ func venvRootFromEntry(entry registryEntry) string {
 		return ""
 	}
 	binDir := filepath.Dir(exe)
-	base := strings.ToLower(filepath.Base(binDir))
-	if base == "bin" || base == "scripts" {
+	if base := strings.ToLower(filepath.Base(binDir)); base == "bin" || base == "scripts" {
 		return filepath.Dir(binDir)
 	}
 	return ""
@@ -208,24 +186,16 @@ func venvPythonPath(entry registryEntry) string {
 	if venvRoot == "" {
 		return ""
 	}
-	candidates := []string{
-		filepath.Join(venvRoot, "bin", "python"),
-		filepath.Join(venvRoot, "bin", "python3"),
-	}
+	candidates := []string{filepath.Join(venvRoot, "bin", "python"), filepath.Join(venvRoot, "bin", "python3")}
 	if runtime.GOOS == "windows" {
-		candidates = []string{
-			filepath.Join(venvRoot, "Scripts", "python.exe"),
-			filepath.Join(venvRoot, "python.exe"),
-		}
+		candidates = []string{filepath.Join(venvRoot, "Scripts", "python.exe"), filepath.Join(venvRoot, "python.exe")}
 	}
 	for _, cand := range candidates {
 		if info, err := os.Stat(cand); err == nil && !info.IsDir() {
 			return cand
 		}
 	}
-	exe := resolveEngineExecutablePath(entry)
-	lower := strings.ToLower(filepath.Base(exe))
-	if strings.HasPrefix(lower, "python") {
+	if exe := resolveEngineExecutablePath(entry); strings.HasPrefix(strings.ToLower(filepath.Base(exe)), "python") {
 		return exe
 	}
 	return ""
@@ -233,20 +203,16 @@ func venvPythonPath(entry registryEntry) string {
 
 func venvSitePackagesDirs(venvRoot string) []string {
 	var dirs []string
-	winSite := filepath.Join(venvRoot, "Lib", "site-packages")
-	if info, err := os.Stat(winSite); err == nil && info.IsDir() {
-		dirs = append(dirs, winSite)
-	}
-	matches, _ := filepath.Glob(filepath.Join(venvRoot, "lib", "python*", "site-packages"))
-	for _, match := range matches {
-		if info, err := os.Stat(match); err == nil && info.IsDir() {
-			dirs = append(dirs, match)
+	addIfDir := func(p string) {
+		if info, err := os.Stat(p); err == nil && info.IsDir() {
+			dirs = append(dirs, p)
 		}
 	}
-	lib64Matches, _ := filepath.Glob(filepath.Join(venvRoot, "lib64", "python*", "site-packages"))
-	for _, match := range lib64Matches {
-		if info, err := os.Stat(match); err == nil && info.IsDir() {
-			dirs = append(dirs, match)
+	addIfDir(filepath.Join(venvRoot, "Lib", "site-packages"))
+	for _, libDir := range []string{"lib", "lib64"} {
+		matches, _ := filepath.Glob(filepath.Join(venvRoot, libDir, "python*", "site-packages"))
+		for _, m := range matches {
+			addIfDir(m)
 		}
 	}
 	return uniqueCleanPaths(dirs)
@@ -271,10 +237,7 @@ func (s *Service) cachedBinaryVersion(binPath string) (string, bool) {
 	s.engineUpdater.mu.Lock()
 	defer s.engineUpdater.mu.Unlock()
 	entry, ok := s.engineUpdater.binaryVersions[binPath]
-	if !ok || entry.key != fp {
-		return "", false
-	}
-	return entry.version, true
+	return entry.version, ok && entry.key == fp
 }
 
 func (s *Service) probeLlamaServerVersion(ctx context.Context, binPath string) string {
@@ -287,8 +250,7 @@ func (s *Service) probeLlamaServerVersion(ctx context.Context, binPath string) s
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(probeCtx, binPath, "--version")
-	raw, _ := cmd.CombinedOutput()
+	raw, _ := exec.CommandContext(probeCtx, binPath, "--version").CombinedOutput()
 	ver := parseLlamaServerVersionOutput(string(raw))
 	if s != nil && s.engineUpdater != nil {
 		s.engineUpdater.mu.Lock()
@@ -313,18 +275,13 @@ func parseLlamaServerVersionOutput(output string) string {
 				}
 			}
 		}
-		if m := llamaServerVersionLinePattern.FindStringSubmatch(trimmed); len(m) >= 2 {
-			return "b" + m[1]
-		}
-		if m := llamaServerBuildNumberPattern.FindStringSubmatch(trimmed); len(m) >= 2 {
-			return "b" + m[1]
+		for _, re := range []*regexp.Regexp{llamaServerVersionLinePattern, llamaServerBuildNumberPattern} {
+			if m := re.FindStringSubmatch(trimmed); len(m) >= 2 {
+				return "b" + m[1]
+			}
 		}
 		for _, field := range strings.Fields(trimmed) {
-			clean := strings.Trim(field, "(),;:")
-			if _, ok := parseSemverVersion(clean); ok {
-				return clean
-			}
-			if _, ok := parseBuildVersion(clean); ok {
+			if clean := strings.Trim(field, "(),;:"); isKnownEngineVersion(clean) {
 				return clean
 			}
 		}
@@ -342,9 +299,7 @@ func isHomebrewEnginePath(binPath string) bool {
 	}
 	for _, cand := range candidates {
 		slash := filepath.ToSlash(strings.ToLower(cand))
-		if strings.HasPrefix(slash, "/opt/homebrew/") ||
-			strings.Contains(slash, "/cellar/llama.cpp/") ||
-			strings.Contains(slash, "/homebrew/cellar/") {
+		if strings.HasPrefix(slash, "/opt/homebrew/") || containsAnySub(slash, "/cellar/llama.cpp/", "/homebrew/cellar/") {
 			return true
 		}
 	}
@@ -352,26 +307,16 @@ func isHomebrewEnginePath(binPath string) bool {
 }
 
 func detectLlamaDistribution(entry registryEntry, installedVersion, eligRelease string) string {
-	for _, sample := range []string{
-		installedVersion,
-		eligRelease,
-		entry.engine.Name,
-		entry.displayName,
-		entry.path,
-		entry.receipt,
-	} {
+	for _, sample := range []string{installedVersion, eligRelease, entry.engine.Name, entry.displayName, entry.path, entry.receipt} {
 		if strings.Contains(strings.ToLower(sample), "prism") {
 			return "PrismML"
 		}
 	}
-	binPath := resolveEngineExecutablePath(entry)
-	if binPath != "" {
+	if binPath := resolveEngineExecutablePath(entry); binPath != "" {
 		dir := filepath.Dir(binPath)
 		for _, root := range uniqueCleanPaths([]string{dir, filepath.Dir(dir)}) {
-			if raw, err := os.ReadFile(filepath.Join(root, "engine-prepare.json")); err == nil {
-				if strings.Contains(strings.ToLower(string(raw)), "prismml") {
-					return "PrismML"
-				}
+			if raw, err := os.ReadFile(filepath.Join(root, "engine-prepare.json")); err == nil && strings.Contains(strings.ToLower(string(raw)), "prismml") {
+				return "PrismML"
 			}
 		}
 	}
@@ -379,8 +324,7 @@ func detectLlamaDistribution(entry registryEntry, installedVersion, eligRelease 
 }
 
 func isCUDAEngineEntry(entry registryEntry) bool {
-	if strings.Contains(strings.ToLower(entry.displayName), "cuda") ||
-		strings.Contains(strings.ToLower(entry.engine.Name), "cuda") {
+	if strings.Contains(strings.ToLower(entry.displayName), "cuda") || strings.Contains(strings.ToLower(entry.engine.Name), "cuda") {
 		return true
 	}
 	if entry.receipt != "" {
@@ -388,9 +332,7 @@ func isCUDAEngineEntry(entry registryEntry) bool {
 			var doc struct {
 				Mode string `json:"mode"`
 			}
-			if json.Unmarshal(raw, &doc) == nil && strings.EqualFold(strings.TrimSpace(doc.Mode), "cuda") {
-				return true
-			}
+			return json.Unmarshal(raw, &doc) == nil && strings.EqualFold(strings.TrimSpace(doc.Mode), "cuda")
 		}
 	}
 	return false

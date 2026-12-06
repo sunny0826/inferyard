@@ -3,18 +3,9 @@
 from pathlib import Path
 
 from inferyard.analysis.engine_fit_artifacts import (
-    DEFINITION,
-    LEGACY_V2_DEFINITION,
-    decode_json_bytes,
-    load_manifest,
-    manifest_document,
-    manifest_present,
-    observations,
-    read_entry,
-    require_directory,
-    sha256_hex,
+    DEFINITION, LEGACY_V2_DEFINITION, decode_json_bytes, load_manifest, manifest_document,
+    manifest_present, observations, read_entry, require_directory, sha256_hex, request_counts,
 )
-from inferyard.analysis.engine_fit_checkpoint import request_counts
 from inferyard.analysis.engine_fit_validation import fields, require, validate_run
 from inferyard.config.engine_fit import request_rows, validate_plan
 from inferyard.contracts.validation import json_bytes
@@ -22,8 +13,7 @@ from inferyard.errors import ContractError, EvidenceError, UnsupportedFormat
 from inferyard.evidence.storage import atomic_bytes
 
 LIMITATIONS = [
-    "diagnostic_only_no_performance_qualification",
-    "client_timing_not_engine_compute_time",
+    "diagnostic_only_no_performance_qualification", "client_timing_not_engine_compute_time",
     "endpoint_reported_tokens_not_independently_measured",
     "process_tree_rss_may_double_count_shared_pages_not_gpu_memory",
     "model_binding_does_not_prove_gpu_weight_residency",
@@ -56,12 +46,8 @@ def read_partial(root):
         run = decode_json_bytes(read_entry(root, "run.json"))
     validate_run(plan, run, rows)
     return {
-        "kind": "engine_fit_run",
-        "plan": plan,
-        "run": run,
-        "requests": rows,
-        "integrity": "unsealed",
-        "verified": False,
+        "kind": "engine_fit_run", "plan": plan, "run": run, "requests": rows,
+        "integrity": "unsealed", "verified": False,
         "limitations": ["unsealed_checkpoint_not_final_run", "resources_only_as_saved"],
     }
 
@@ -108,9 +94,7 @@ def _comparison(runs, source_hashes):
         ],
         "sides": [
             {
-                "source_index": index,
-                "run": data["run"],
-                "requests": data["requests"],
+                "source_index": index, "run": data["run"], "requests": data["requests"],
                 "observations": observations(data),
             }
             for index, data in enumerate(runs)

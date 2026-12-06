@@ -106,10 +106,7 @@ class PreparedRequests:
                         if key in entries or ordinal <= previous:
                             raise EvidenceError("duplicate_or_misordered_prepared_request")
                         entries[key] = (
-                            size,
-                            length,
-                            hashlib.sha256(line).hexdigest(),
-                            record["phase"],
+                            size, length, hashlib.sha256(line).hexdigest(), record["phase"],
                             record["body_sha256"],
                         )
                         previous = ordinal

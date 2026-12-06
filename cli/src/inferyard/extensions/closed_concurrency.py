@@ -38,9 +38,7 @@ class ClientCapacity:
         self.task.cancel()
         await asyncio.gather(self.task, return_exceptions=True)
         return {
-            "begin_ns": self.begin,
-            "end_ns": time.monotonic_ns(),
-            "client_pid": os.getpid(),
+            "begin_ns": self.begin, "end_ns": time.monotonic_ns(), "client_pid": os.getpid(),
             "process_start_ticks": process_start_ticks(os.getpid()),
             "clock_id": read_boot_id() + ":CLOCK_MONOTONIC",
             "process_cpu_ns": time.process_time_ns() - self.cpu_begin,

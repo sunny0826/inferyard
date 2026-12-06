@@ -2,6 +2,7 @@ package core
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -41,9 +42,7 @@ func parseSHA256Sums(content, targetName string) (string, bool) {
 		if _, err := hex.DecodeString(sum); err != nil {
 			continue
 		}
-		name := strings.TrimPrefix(fields[1], "*")
-		name = strings.TrimPrefix(name, "./")
-		if name == targetName {
+		if strings.TrimPrefix(strings.TrimPrefix(fields[1], "*"), "./") == targetName {
 			return sum, true
 		}
 	}
@@ -56,12 +55,11 @@ func (m *updateManager) downloadUpdate(ctx context.Context, manual bool) (Update
 
 func (m *updateManager) downloadUpdateWithSeq(ctx context.Context, manual bool, expectedSeq uint64) (UpdateState, error) {
 	ctx = m.defaultCtx(ctx)
-
 	m.mu.Lock()
 	if m.applyInFlight {
 		snap := m.cloneStateLocked()
 		m.mu.Unlock()
-		return snap, &updateCheckError{code: "update_busy", message: l10n.TR("core.update.err.busy")}
+		return snap, newUpdateErr("update_busy", "core.update.err.busy")
 	}
 	if expectedSeq != 0 && (m.state.Seq != expectedSeq || m.state.State != UpdateAvailable) {
 		snap := m.cloneStateLocked()
@@ -79,12 +77,12 @@ func (m *updateManager) downloadUpdateWithSeq(ctx context.Context, manual bool, 
 	case UpdateChecking, UpdateDownloading, UpdateVerifying, UpdateApplying:
 		snap := m.cloneStateLocked()
 		m.mu.Unlock()
-		return snap, &updateCheckError{code: "update_busy", message: l10n.TR("core.update.err.busy")}
+		return snap, newUpdateErr("update_busy", "core.update.err.busy")
 	}
 	if m.state.Release == nil {
 		snap := m.cloneStateLocked()
 		m.mu.Unlock()
-		return snap, &updateCheckError{code: "update_not_available", message: l10n.TR("core.update.err.not_available")}
+		return snap, newUpdateErr("update_not_available", "core.update.err.not_available")
 	}
 	rel := *m.state.Release
 	if rel.AssetName == "" || !validateUpdateURL(rel.AssetURL, m.opts.AllowInsecureHTTP) {
@@ -112,32 +110,20 @@ func (m *updateManager) downloadUpdateWithSeq(ctx context.Context, manual bool, 
 	opCtx, cancel := context.WithCancel(ctx)
 	m.cancel = cancel
 	currentVer := m.currentVersionLocked()
-	m.state.State = UpdateDownloading
-	m.state.DownloadedBytes = 0
-	if rel.AssetSize > 0 {
-		m.state.TotalBytes = ptr(rel.AssetSize)
-	} else {
-		m.state.TotalBytes = nil
-	}
-	m.state.BytesPerSecond = nil
-	m.state.ErrorCode = ""
-	m.state.ErrorMessage = ""
+	m.state.State, m.state.DownloadedBytes, m.state.TotalBytes = UpdateDownloading, 0, optPositiveInt64(rel.AssetSize)
+	m.state.BytesPerSecond, m.state.ErrorCode, m.state.ErrorMessage = nil, "", ""
 	m.publishLocked()
 	m.mu.Unlock()
 	defer cancel()
 
-	proxy := ""
-	if m.service != nil {
-		proxy = m.service.downloadProxy()
-	}
-
+	proxy := m.proxy()
 	baseDir, err := m.stagingBaseDir()
 	if err != nil {
-		return m.failDownload(seq, opCtx, "", manual, &updateCheckError{code: "update_staging_failed", message: l10n.TR("core.update.err.staging_dir_failed"), cause: err})
+		return m.failDownload(seq, opCtx, "", manual, newUpdateErr("update_staging_failed", "core.update.err.staging_dir_failed", err))
 	}
 	stagingDir, err := os.MkdirTemp(baseDir, "update-v"+rel.Version+"-*")
 	if err != nil {
-		return m.failDownload(seq, opCtx, "", manual, &updateCheckError{code: "update_staging_failed", message: l10n.TR("core.update.err.staging_dir_failed"), cause: err})
+		return m.failDownload(seq, opCtx, "", manual, newUpdateErr("update_staging_failed", "core.update.err.staging_dir_failed", err))
 	}
 
 	m.mu.Lock()
@@ -150,9 +136,7 @@ func (m *updateManager) downloadUpdateWithSeq(ctx context.Context, manual bool, 
 	m.stagedDir = stagingDir
 	m.mu.Unlock()
 
-	partPath := filepath.Join(stagingDir, rel.AssetName+".part")
-	finalPath := filepath.Join(stagingDir, rel.AssetName)
-
+	partPath, finalPath := filepath.Join(stagingDir, rel.AssetName+".part"), filepath.Join(stagingDir, rel.AssetName)
 	downloaded, actualSum, dlErr := m.streamDownloadArtifact(opCtx, seq, rel, currentVer, proxy, partPath)
 	if dlErr != nil {
 		return m.failDownload(seq, opCtx, stagingDir, manual, dlErr)
@@ -165,12 +149,10 @@ func (m *updateManager) downloadUpdateWithSeq(ctx context.Context, manual bool, 
 		_ = os.RemoveAll(stagingDir)
 		return snap, context.Canceled
 	}
-	m.state.State = UpdateVerifying
-	m.state.DownloadedBytes = downloaded
+	m.state.State, m.state.DownloadedBytes, m.state.BytesPerSecond = UpdateVerifying, downloaded, nil
 	if downloaded > 0 {
 		m.state.TotalBytes = ptr(downloaded)
 	}
-	m.state.BytesPerSecond = nil
 	m.publishLocked()
 	m.mu.Unlock()
 
@@ -178,36 +160,23 @@ func (m *updateManager) downloadUpdateWithSeq(ctx context.Context, manual bool, 
 	if err != nil {
 		return m.failDownload(seq, opCtx, stagingDir, manual, err)
 	}
-
 	if err := os.Rename(partPath, finalPath); err != nil {
-		return m.failDownload(seq, opCtx, stagingDir, manual, &updateCheckError{
-			code:    "update_staging_failed",
-			message: l10n.TR("core.update.err.staging_finalize_failed"),
-			cause:   err,
-		})
+		return m.failDownload(seq, opCtx, stagingDir, manual, newUpdateErr("update_staging_failed", "core.update.err.staging_finalize_failed", err))
 	}
 
 	var workloads UpdateActiveWorkloads
 	if m.service != nil {
 		workloads = m.service.ActiveUpdateWorkloads()
 	}
-
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if seq != m.opSeq {
 		_ = os.RemoveAll(stagingDir)
 		return m.cloneStateLocked(), context.Canceled
 	}
-	m.cancel = nil
-	m.stagedArtifact = finalPath
-	m.stagedSHA256 = expectedHex
-	m.state.State = UpdateReadyToApply
-	m.state.DownloadedBytes = downloaded
-	m.state.TotalBytes = ptr(downloaded)
-	m.state.BytesPerSecond = nil
-	m.state.ErrorCode = ""
-	m.state.ErrorMessage = ""
-	m.state.Workloads = workloads
+	m.cancel, m.stagedArtifact, m.stagedSHA256 = nil, finalPath, expectedHex
+	m.state.State, m.state.DownloadedBytes, m.state.TotalBytes = UpdateReadyToApply, downloaded, ptr(downloaded)
+	m.state.BytesPerSecond, m.state.ErrorCode, m.state.ErrorMessage, m.state.Workloads = nil, "", "", workloads
 	m.publishLocked()
 	return m.cloneStateLocked(), nil
 }
@@ -219,7 +188,7 @@ func (m *updateManager) doUpdateGET(ctx context.Context, rawURL, currentVer, pro
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
-		return nil, &updateCheckError{code: errCode, message: l10n.TR(reqKey), cause: err}
+		return nil, newUpdateErr(errCode, reqKey, err)
 	}
 	req.Header.Set("User-Agent", "InferYard-Studio/"+strings.TrimPrefix(currentVer, "v"))
 	resp, err := client.Do(req)
@@ -227,7 +196,7 @@ func (m *updateManager) doUpdateGET(ctx context.Context, rawURL, currentVer, pro
 		if errors.Is(err, context.Canceled) || ctx.Err() != nil {
 			return nil, context.Canceled
 		}
-		return nil, &updateCheckError{code: errCode, message: l10n.TR(netKey), cause: err}
+		return nil, newUpdateErr(errCode, netKey, err)
 	}
 	if resp.StatusCode != http.StatusOK {
 		_ = resp.Body.Close()
@@ -244,12 +213,7 @@ func (m *updateManager) streamDownloadArtifact(ctx context.Context, seq uint64, 
 	}
 	defer resp.Body.Close()
 
-	var totalBytes *int64
-	if resp.ContentLength > 0 {
-		totalBytes = ptr(resp.ContentLength)
-	} else if rel.AssetSize > 0 {
-		totalBytes = ptr(rel.AssetSize)
-	}
+	totalBytes := optPositiveInt64(cmp.Or(max(resp.ContentLength, 0), rel.AssetSize))
 	if totalBytes != nil {
 		m.mu.Lock()
 		if seq == m.opSeq {
@@ -261,16 +225,14 @@ func (m *updateManager) streamDownloadArtifact(ctx context.Context, seq uint64, 
 
 	f, err := os.OpenFile(partPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
-		return 0, "", &updateCheckError{code: "update_staging_failed", message: l10n.TR("core.update.err.temp_file_open_failed"), cause: err}
+		return 0, "", newUpdateErr("update_staging_failed", "core.update.err.temp_file_open_failed", err)
 	}
 	defer f.Close()
 
-	hasher := sha256.New()
-	buf := make([]byte, 32*1024)
+	hasher, buf := sha256.New(), make([]byte, 32*1024)
 	var downloaded int64
 	started := time.Now()
 	lastEmit := started
-
 	for {
 		if ctx.Err() != nil {
 			return downloaded, "", context.Canceled
@@ -278,25 +240,21 @@ func (m *updateManager) streamDownloadArtifact(ctx context.Context, seq uint64, 
 		n, readErr := resp.Body.Read(buf)
 		if n > 0 {
 			if _, writeErr := f.Write(buf[:n]); writeErr != nil {
-				return downloaded, "", &updateCheckError{code: "update_staging_failed", message: l10n.TR("core.update.err.temp_file_write_failed"), cause: writeErr}
+				return downloaded, "", newUpdateErr("update_staging_failed", "core.update.err.temp_file_write_failed", writeErr)
 			}
 			_, _ = hasher.Write(buf[:n])
 			downloaded += int64(n)
-
-			nowTime := time.Now()
-			if nowTime.Sub(lastEmit) >= updateProgressInterval {
-				elapsed := nowTime.Sub(started).Seconds()
+			if nowTime := time.Now(); nowTime.Sub(lastEmit) >= updateProgressInterval {
 				var rate *float64
-				if elapsed > 0.05 {
+				if elapsed := nowTime.Sub(started).Seconds(); elapsed > 0.05 {
 					rate = ptr(float64(downloaded) / elapsed)
 				}
 				m.mu.Lock()
 				if seq == m.opSeq {
-					m.state.DownloadedBytes = downloaded
+					m.state.DownloadedBytes, m.state.BytesPerSecond = downloaded, rate
 					if totalBytes != nil {
 						m.state.TotalBytes = ptr(*totalBytes)
 					}
-					m.state.BytesPerSecond = rate
 					m.publishLocked()
 				}
 				m.mu.Unlock()
@@ -310,12 +268,11 @@ func (m *updateManager) streamDownloadArtifact(ctx context.Context, seq uint64, 
 			if errors.Is(readErr, context.Canceled) || ctx.Err() != nil {
 				return downloaded, "", context.Canceled
 			}
-			return downloaded, "", &updateCheckError{code: "update_download_failed", message: l10n.TR("core.update.err.download_interrupted"), cause: readErr}
+			return downloaded, "", newUpdateErr("update_download_failed", "core.update.err.download_interrupted", readErr)
 		}
 	}
-
 	if err := f.Sync(); err != nil {
-		return downloaded, "", &updateCheckError{code: "update_staging_failed", message: l10n.TR("core.update.err.temp_file_sync_failed"), cause: err}
+		return downloaded, "", newUpdateErr("update_staging_failed", "core.update.err.temp_file_sync_failed", err)
 	}
 	return downloaded, hex.EncodeToString(hasher.Sum(nil)), nil
 }
@@ -332,14 +289,14 @@ func (m *updateManager) verifyArtifactChecksum(ctx context.Context, rel UpdateRe
 		if errors.Is(err, context.Canceled) || ctx.Err() != nil {
 			return "", context.Canceled
 		}
-		return "", &updateCheckError{code: "update_verify_failed", message: l10n.TR("core.update.err.verify_read_failed"), cause: err}
+		return "", newUpdateErr("update_verify_failed", "core.update.err.verify_read_failed", err)
 	}
 	expectedHex, ok := parseSHA256Sums(string(raw), rel.AssetName)
 	if !ok {
-		return "", &updateCheckError{code: "update_checksum_missing", message: l10n.TR("core.update.err.checksum_missing")}
+		return "", newUpdateErr("update_checksum_missing", "core.update.err.checksum_missing")
 	}
 	if subtle.ConstantTimeCompare([]byte(strings.ToLower(actualHex)), []byte(expectedHex)) != 1 {
-		return "", &updateCheckError{code: "update_checksum_mismatch", message: l10n.TR("core.update.err.download_checksum_mismatch")}
+		return "", newUpdateErr("update_checksum_mismatch", "core.update.err.download_checksum_mismatch")
 	}
 	return expectedHex, nil
 }
@@ -358,24 +315,15 @@ func sha256File(path string) (string, error) {
 }
 
 func (m *updateManager) resetToAvailableOrIdleLocked(recordCancel bool) {
-	m.state.DownloadedBytes = 0
-	m.state.BytesPerSecond = nil
-	m.state.ErrorCode = ""
-	m.state.ErrorMessage = ""
+	m.state.DownloadedBytes, m.state.BytesPerSecond, m.state.ErrorCode, m.state.ErrorMessage = 0, nil, "", ""
 	if m.state.Release != nil {
 		if recordCancel {
 			m.userCancelledVersion = m.state.Release.Version
 		}
-		m.state.State = UpdateAvailable
-		if m.state.Release.AssetSize > 0 {
-			m.state.TotalBytes = ptr(m.state.Release.AssetSize)
-		} else {
-			m.state.TotalBytes = nil
-		}
-	} else {
-		m.state.State = UpdateIdle
-		m.state.TotalBytes = nil
+		m.state.State, m.state.TotalBytes = UpdateAvailable, optPositiveInt64(m.state.Release.AssetSize)
+		return
 	}
+	m.state.State, m.state.TotalBytes = UpdateIdle, nil
 }
 
 func (m *updateManager) failDownload(seq uint64, ctx context.Context, stagingDir string, manual bool, err error) (UpdateState, error) {
@@ -389,20 +337,17 @@ func (m *updateManager) failDownload(seq uint64, ctx context.Context, stagingDir
 	}
 	m.cancel = nil
 	m.removeStagedLocked()
-
 	if !manual || errors.Is(err, context.Canceled) || ctx.Err() != nil {
 		m.resetToAvailableOrIdleLocked(false)
 		m.publishLocked()
 		return m.cloneStateLocked(), err
 	}
-
 	var ce *updateCheckError
 	code, msg := "update_download_failed", l10n.TR("core.update.err.download_failed")
 	if errors.As(err, &ce) {
 		code, msg = ce.code, ce.message
 	}
-	m.state.DownloadedBytes = 0
-	m.state.BytesPerSecond = nil
+	m.state.DownloadedBytes, m.state.BytesPerSecond = 0, nil
 	snap, _ := m.setErrorLocked(code, msg)
 	return snap, err
 }

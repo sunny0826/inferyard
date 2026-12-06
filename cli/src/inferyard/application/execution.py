@@ -22,7 +22,7 @@ def _backend_details_from_inputs(inputs: dict | None) -> dict:
     raw = engine.get("backend") if isinstance(engine, dict) else None
     if not isinstance(raw, str) or not raw.strip():
         return {}
-    from inferyard.contracts.compute_backend import compute_backend_label
+    from inferyard.contracts.engine_profiles import compute_backend_label
 
     backend = raw.strip().lower()
     return {"compute_backend": backend, "compute_backend_label": compute_backend_label(backend)}
@@ -93,13 +93,9 @@ def _batch_result(request, outcome):
     if outcome.comparison_stop is not None:
         details["comparison_stop"] = outcome.comparison_stop
     return code, CommandResult(
-        request.command,
-        outcome.state,
-        "complete" if complete else "incomplete",
-        latest["run"]["run_id"] if latest else None,
-        str(outcome.root),
-        () if complete else ("experiment_incomplete",),
-        details,
+        request.command, outcome.state, "complete" if complete else "incomplete",
+        latest["run"]["run_id"] if latest else None, str(outcome.root),
+        () if complete else ("experiment_incomplete",), details,
     )
 
 

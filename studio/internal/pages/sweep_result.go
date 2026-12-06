@@ -61,16 +61,12 @@ func sweepBelowFloor(rec core.SweepRecord, it core.SweepItem) bool {
 }
 
 func formatSweepEngineVersion(name, version string) string {
-	name = strings.TrimSpace(name)
-	version = strings.TrimSpace(version)
-	if version == "" {
+	name, version = strings.TrimSpace(name), strings.TrimSpace(version)
+	if version == "" || (name != "" && strings.Contains(strings.ToLower(name), strings.ToLower(version))) {
 		return name
 	}
 	if name == "" {
 		return version
-	}
-	if strings.Contains(strings.ToLower(name), strings.ToLower(version)) {
-		return name
 	}
 	return name + " " + version
 }
@@ -81,15 +77,12 @@ func sweepMachineHardwareParts(loc string, hw core.SweepHardware) []string {
 		if nested := obj.object("hardware"); len(nested) > 0 {
 			obj = nested
 		}
-		if cpu := strings.TrimSpace(fmt.Sprint(obj["cpu_model"])); obj["cpu_model"] != nil && cpu != "" {
-			parts = append(parts, cpu)
+		if obj["cpu_model"] != nil {
+			parts = appendNonEmpty(parts, strings.TrimSpace(fmt.Sprint(obj["cpu_model"])))
 		}
 		for _, item := range obj.object("gpu").list("devices") {
 			g := deviceItem(item)
-			name := ""
-			if g["name"] != nil {
-				name = strings.TrimSpace(fmt.Sprint(g["name"]))
-			}
+			name := pick(g["name"] != nil, strings.TrimSpace(fmt.Sprint(g["name"])), "")
 			vram := ""
 			if b, ok := sweepDeviceBytes(g["memory_total_bytes"]); ok && b > 0 {
 				vram = formatGiB(b) + " GiB"
@@ -120,11 +113,7 @@ func sweepMachineHardwareParts(loc string, hw core.SweepHardware) []string {
 }
 
 func sweepMachineHardwareSummaryFor(loc string, hw core.SweepHardware) string {
-	parts := sweepMachineHardwareParts(loc, hw)
-	if len(parts) == 0 {
-		return "—"
-	}
-	return strings.Join(parts, " · ")
+	return cmp.Or(strings.Join(sweepMachineHardwareParts(loc, hw), " · "), "—")
 }
 
 func sweepMachineHardwareSummaryForRecord(loc string, rec core.SweepRecord) string {
@@ -147,10 +136,7 @@ func sweepHardwareSummaryFor(loc string, hw core.SweepHardware) string {
 			parts = append(parts, formatSweepEngineVersion(name, v))
 		}
 	}
-	if len(parts) == 0 {
-		return "—"
-	}
-	return strings.Join(parts, " · ")
+	return cmp.Or(strings.Join(parts, " · "), "—")
 }
 
 func sweepDeviceBytes(raw any) (int64, bool) {
@@ -169,12 +155,10 @@ func sweepDeviceBytes(raw any) (int64, bool) {
 }
 
 type sweepPassRateDisplay struct {
-	hasValue bool
-	complete bool
-	primary  string
-	counts   string
-	ratio    float64
-	dot      ui.Color
+	hasValue, complete bool
+	primary, counts    string
+	ratio              float64
+	dot                ui.Color
 }
 
 func summarizeSweepPassRate(c *ui.Context, m *core.ReportCompareMetrics) sweepPassRateDisplay {
@@ -186,25 +170,17 @@ func summarizeSweepPassRate(c *ui.Context, m *core.ReportCompareMetrics) sweepPa
 	out.hasValue = true
 	if m.QualityComplete != nil && *m.QualityComplete && m.Passed != nil && m.Valid != nil && *m.Valid > 0 {
 		ratio := float64(*m.Passed) / float64(*m.Valid)
-		out.complete = true
-		out.ratio = max(0, min(1, ratio))
-		out.primary = fmt.Sprintf("%.1f%%", ratio*100)
-		out.counts = fmt.Sprintf("%d/%d", *m.Passed, *m.Valid)
-		if ratio < 0.5 {
-			out.dot = t.Color.Warning.Solid
-		} else {
-			out.dot = t.Color.Success.Solid
-		}
+		out.complete, out.ratio = true, max(0, min(1, ratio))
+		out.primary, out.counts = fmt.Sprintf("%.1f%%", ratio*100), fmt.Sprintf("%d/%d", *m.Passed, *m.Valid)
+		out.dot = pick(ratio < 0.5, t.Color.Warning.Solid, t.Color.Success.Solid)
 		return out
 	}
-	out.primary = reportNumber(m.Passed) + " / " + reportNumber(m.Valid)
-	out.dot = t.Color.Active.Solid
+	out.primary, out.dot = reportNumber(m.Passed)+" / "+reportNumber(m.Valid), t.Color.Active.Solid
 	return out
 }
 
 type sweepParamPair struct {
-	label string
-	value string
+	label, value string
 }
 
 func sweepParamPairsFor(c *ui.Context, rec core.SweepRecord, it core.SweepItem) []sweepParamPair {
@@ -214,10 +190,7 @@ func sweepParamPairsFor(c *ui.Context, rec core.SweepRecord, it core.SweepItem) 
 	var pairs []sweepParamPair
 	for _, field := range core.SweepAxesForFamily(cmp.Or(it.Family, rec.Family)) {
 		if v, ok := it.Values[field]; ok {
-			pairs = append(pairs, sweepParamPair{
-				label: sweepAxisLabelFor(c, field),
-				value: sweepValueSummaryFor(c, field, v),
-			})
+			pairs = append(pairs, sweepParamPair{sweepAxisLabelFor(c, field), sweepValueSummaryFor(c, field, v)})
 		}
 	}
 	return pairs
@@ -228,30 +201,23 @@ func renderSweepParamChips(c *ui.Context, rec core.SweepRecord, it core.SweepIte
 	pairs := sweepParamPairsFor(c, rec, it)
 	if len(pairs) == 0 {
 		if rec.IsCombo() {
-			inlineBadge(c, tr(c, "sweep.combo.default_params"), stateNeutral, badgeOptions{Size: sizeSM, Style: badgeOutline})
+			smBadge(c, tr(c, "sweep.combo.default_params"), stateNeutral, badgeOutline)
 		}
 		return
 	}
+	valFg := pick(muted, t.Color.FgTertiary, t.Color.FgPrimary)
+	chipSz := c.Theme().Rem(.84)
 	for _, pair := range pairs {
-		chipBg := t.Color.Sunken
-		border := t.Color.BorderSubtle
-		keyFg := t.Color.FgTertiary
-		valFg := t.Color.FgPrimary
-		if muted {
-			valFg = t.Color.FgTertiary
-		}
 		ui.Row(c).Shrink(0).AlignSelf(ui.Center).AlignItems(ui.Center).Gap(4).
-			Padding(2, 7).Radius(t.Radius.SM).
-			Background(chipBg).Border(1, border).Children(func() {
-			ui.Text(c, pair.label).FontSize(c.Theme().Rem(.84)).TextColor(keyFg).SingleLine()
-			ui.Text(c, pair.value).FontWeight(600).FontSize(c.Theme().Rem(.84)).FontFeatures("tnum").TextColor(valFg).SingleLine()
+			Padding(2, 7).Radius(t.Radius.SM).Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).Children(func() {
+			ui.Text(c, pair.label).FontSize(chipSz).TextColor(t.Color.FgTertiary).SingleLine()
+			ui.Text(c, pair.value).FontWeight(600).FontSize(chipSz).FontFeatures("tnum").TextColor(valFg).SingleLine()
 		})
 	}
 }
 
 func (s *viewState) sweepResultView(c *ui.Context) {
-	t := tokens(c)
-	r := s.sweepResultUI()
+	t, r := tokens(c), s.sweepResultUI()
 	if r.loadError != nil {
 		errorView(c, r.loadError)
 		return
@@ -271,48 +237,37 @@ func (s *viewState) sweepResultView(c *ui.Context) {
 	if hasRecommend && rec.Recommendation.Index != nil {
 		_, hasRecommend = rec.ItemByIndex(*rec.Recommendation.Index)
 	}
-	ui.Column(c.Key("sweep-result-" + rec.ID)).FillWidth().MinWidth(0).Gap(t.Density.Section).Children(func() {
+	vStack(c.Key("sweep-result-"+rec.ID), t.Density.Section, func() {
 		collapseReveal(c, "sweep-continue-confirm-"+rec.ID, showContinueConfirm, 0, func() {
 			noticeBanner(c, noticeBannerOptions{
-				Kind:    stateWarning,
-				Size:    bannerCompact,
+				Kind: stateWarning, Size: bannerCompact,
 				Message: trf(c, "sweep.confirm.services", "services", strings.Join(r.continueConfirmServices, ", ")),
 				Actions: func() {
-					if outlineButton(c, tr(c, "common.cancel")).Clicked() {
-						r.continueConfirmID = ""
-						r.continueConfirmServices = nil
-					}
-					if primaryButton(c, tr(c, "sweep.confirm.stop_and_continue")).Disabled(s.busy || s.activeSweepID() != "" || s.sweepContinueBlocked(rec)).Clicked() {
-						s.continueSweep(rec.ID, true)
-					}
+					outlineButton(c, tr(c, "common.cancel")).OnClick(func() { r.continueConfirmID, r.continueConfirmServices = "", nil })
+					primaryButton(c, tr(c, "sweep.confirm.stop_and_continue")).
+						Disabled(s.busy || s.activeSweepID() != "" || s.sweepContinueBlocked(rec)).
+						OnClick(func() { s.continueSweep(rec.ID, true) })
 				},
 			})
 		})
-
 		s.renderSweepSummaryCard(c, rec)
-		collapseReveal(c, "sweep-recommend-"+rec.ID, hasRecommend, 0, func() {
-			s.renderSweepRecommendation(c, rec)
-		})
+		collapseReveal(c, "sweep-recommend-"+rec.ID, hasRecommend, 0, func() { s.renderSweepRecommendation(c, rec) })
 		if rec.IsCombo() {
 			s.renderSweepComboTables(c, rec)
 			return
 		}
 		s.renderSweepItemsTable(c, rec)
-	})
+	}).MinWidth(0)
 }
 
 func (s *viewState) renderSweepSummaryCard(c *ui.Context, rec core.SweepRecord) {
-	t := tokens(c)
-	loc := contextLocale(c)
+	t, loc := tokens(c), contextLocale(c)
 	done, failed, excluded, skipped, active := sweepProgressCounts(rec)
-	total := len(rec.Items)
-	finished := done + failed + excluded + skipped
-
+	total, finished := len(rec.Items), done+failed+excluded+skipped
 	breakdown := trf(c, "sweep.kpi.breakdown", "failed", failed, "excluded", excluded)
 	if skipped > 0 {
 		breakdown = trf(c, "sweep.kpi.breakdown_skipped", "failed", failed, "excluded", excluded, "skipped", skipped)
 	}
-
 	machineHW := sweepMachineHardwareSummaryForRecord(loc, rec)
 	fullHW := sweepHardwareSummaryFor(loc, rec.Hardware)
 	if !rec.IsCombo() && strings.TrimSpace(rec.Hardware.EngineVersion) != "" &&
@@ -320,71 +275,46 @@ func (s *viewState) renderSweepSummaryCard(c *ui.Context, rec core.SweepRecord) 
 		fullHW = machineHW
 	}
 
-	ui.Column(c.Key("sweep-summary-" + rec.ID)).FillWidth().MinWidth(0).Gap(t.Density.CardGap).Children(func() {
-		ui.Column(c).FillWidth().MinWidth(0).Gap(5).Padding(0, 2).Children(func() {
-			ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+	vStack(c.Key("sweep-summary-"+rec.ID), t.Density.CardGap, func() {
+		vStack(c, 5, func() {
+			hWrap(c, t.Density.Row, func() {
 				ui.Text(c, trf(c, "sweep.result.summary_title", "id", sweepShortID(rec.ID))).
 					FontWeight(600).FontSize(t.Type.Body).FontFeatures("tnum").TextColor(t.Color.FgPrimary).SingleLine()
 				if !rec.IsCombo() && strings.TrimSpace(rec.Base.Engine) != "" {
 					s.enginePill(c, rec.Base.Engine)
 				}
 				if strings.TrimSpace(rec.Bundle) != "" {
-					inlineBadge(c, trf(c, "sweep.bundle.summary", "bundle", rec.Bundle), stateNeutral, badgeOptions{Size: sizeSM, Style: badgeOutline})
+					smBadge(c, trf(c, "sweep.bundle.summary", "bundle", rec.Bundle), stateNeutral, badgeOutline)
 				}
 				if rec.ReasoningMode != "" {
-					thinkKind := stateNeutral
-					if core.NormalizeReasoningMode(rec.ReasoningMode) == core.ReasoningModeOn {
-						thinkKind = stateInfo
-					}
-					inlineBadge(c, trf(c, "dashboard.exec.thinking_badge", "state", reasoningModeSummaryLabelFor(c, rec.ReasoningMode)), thinkKind, badgeOptions{Size: sizeSM, Style: badgeSoft})
+					thinkKind := pick(core.NormalizeReasoningMode(rec.ReasoningMode) == core.ReasoningModeOn, stateInfo, stateNeutral)
+					smBadge(c, trf(c, "dashboard.exec.thinking_badge", "state", reasoningModeSummaryLabelFor(c, rec.ReasoningMode)), thinkKind, badgeSoft)
 				}
 				if s.sweepResultUI().staleIDs[rec.ID] {
-					inlineBadge(c, tr(c, "sweep.result.stale"), stateWarning, badgeOptions{Size: sizeSM})
+					smBadge(c, tr(c, "sweep.result.stale"), stateWarning, badgeSoft)
 				}
 			})
-			ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(6).Children(func() {
+			hRow(c, 6, func() {
 				renderBrandHardwareIcon(c, fullHW+" "+machineHW, 14, remixicon.Cpu, t.Color.FgTertiary)
-				hwEl := ui.Text(c, machineHW).FontSize(t.Type.Caption).FontFeatures("tnum").
-					TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0).SingleLine().Selectable()
+				hwEl := captionNum(c, machineHW).Grow(1).MinWidth(0).SingleLine().Selectable()
 				reportTruncatedTooltip(c, hwEl, machineHW, fullHW, t.Type.Caption, 400)
-			})
-		})
+			}).MinWidth(0)
+		}).MinWidth(0).Padding(0, 2)
 
 		kpiStrip(c, []kpiStripItem{
-			{
-				Icon:  remixicon.CircleCheck,
-				Label: tr(c, "sweep.kpi.progress"),
-				Value: fmt.Sprintf("%d / %d", done, total),
-				Sub:   breakdown,
-			},
-			{
-				Icon:  remixicon.Gauge,
-				Label: tr(c, "sweep.kpi.speed_floor"),
-				Value: "≥ " + reportDecimal(rec.SpeedFloorTPS),
-				Unit:  "tok/s",
-				Sub:   sweepSpeedTitleFor(c, core.SweepDisplayMetric(rec)),
-			},
-			{
-				Icon:  remixicon.Clock,
-				Label: tr(c, "sweep.kpi.elapsed"),
-				Value: sweepElapsedTextFor(loc, rec, time.Now),
-				Sub:   sweepStateLabelFor(c, rec.State),
-			},
+			{Icon: remixicon.CircleCheck, Label: tr(c, "sweep.kpi.progress"), Value: fmt.Sprintf("%d / %d", done, total), Sub: breakdown},
+			{Icon: remixicon.Gauge, Label: tr(c, "sweep.kpi.speed_floor"), Value: "≥ " + reportDecimal(rec.SpeedFloorTPS), Unit: "tok/s", Sub: sweepSpeedTitleFor(c, core.SweepDisplayMetric(rec))},
+			{Icon: remixicon.Clock, Label: tr(c, "sweep.kpi.elapsed"), Value: sweepElapsedTextFor(loc, rec, time.Now), Sub: sweepStateLabelFor(c, rec.State)},
 		})
 
 		collapseReveal(c, "sweep-summary-progress-"+rec.ID, rec.State == core.SweepStateRunning && total > 0, 0, func() {
 			pct := finished * 100 / total
 			progLabel := trf(c, "sweep.result.progress", "finished", finished, "total", total, "remaining", active)
 			applyMaterial(c, ui.Column(c).FillWidth().Gap(t.Density.Tight).Padding(12, t.Card.PaddingX), materialCard).Children(func() {
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+				hRow(c, t.Density.Row, func() {
 					dotMatrix(c, dotMatrixOptions{
-						Key:        "sweep-progress-helix-" + rec.ID,
-						Pattern:    dots.PatternHelix,
-						Lattice:    dots.LatticeRounded,
-						Size:       16,
-						Grid:       5,
-						Color:      stateColor(c, stateActive),
-						Decorative: true,
+						Key: "sweep-progress-helix-" + rec.ID, Pattern: dots.PatternHelix, Lattice: dots.LatticeRounded,
+						Size: 16, Grid: 5, Color: stateColor(c, stateActive), Decorative: true,
 					})
 					prettyText(c, progLabel).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0)
 					ui.Text(c, fmt.Sprintf("%d%%", pct)).Bold().FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(stateColor(c, stateActive)).Shrink(0).SingleLine()
@@ -392,7 +322,7 @@ func (s *viewState) renderSweepSummaryCard(c *ui.Context, rec core.SweepRecord) 
 				progressBar(c, float64(finished)/float64(total), progLabel)
 			})
 		})
-	})
+	}).MinWidth(0)
 }
 
 func (s *viewState) renderSweepItemsTable(c *ui.Context, rec core.SweepRecord) {

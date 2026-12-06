@@ -1,19 +1,86 @@
 """Append-only trial evidence; never reopen or mutate a prior run."""
 
 import base64
-import hashlib
 import time
-from datetime import UTC, datetime
 
 from inferyard import SCHEMA_VERSION, __version__
+from inferyard._io import now_iso, sha256_bytes
+from inferyard.contracts.engine_profiles import observes_before_idle
+from inferyard.contracts.json_digest import digest
 from inferyard.contracts.validation import json_bytes, validate_document
 from inferyard.errors import ContractError, EvidenceError
-from inferyard.evidence.run_records import RunRecords
+from inferyard.evidence.observations import MULTI_STAGE, validate_query
 from inferyard.evidence.storage import EvidenceStore, atomic_bytes
 from inferyard.provenance import tool_source_hash
 from inferyard.runtime.live_events import emit_live_event
 
 _LAYOUT2_LOGS = ("observations.jsonl", "request-bodies.jsonl", "events.jsonl", "memory.jsonl", "environment.jsonl", "schedule.jsonl")
+
+
+class RunRecords:
+    def _initialize_records(self, config):
+        self._record_adapter = config["engine"]["adapter"]
+        self._observation_slots, self._observation_seq = {}, 0
+        self._prepared_requests, self._prepared_ordinal = {}, 0
+
+    def observe(self, kind, payload, *, stage, key=None):
+        self._ensure_writable()
+        cleaned = self.redactor.clean(payload) if self.redactor.secrets else payload
+        try:
+            row = {
+                "schema_version": SCHEMA_VERSION, "evidence_layout_version": 2,
+                "run_id": self.run_id, "trial_id": self.trial_id, "seq": self._observation_seq + 1,
+                "kind": kind, "stage": stage, "key": key, "clock_id": self.clock_id,
+                "monotonic_ns": time.monotonic_ns(), "utc": now_iso(),
+                "payload": cleaned, "payload_sha256": digest(cleaned),
+            }
+            validate_document("observation_record", row)
+        except (ValueError, ContractError) as exc:
+            raise EvidenceError("invalid_observation_record") from exc
+        if kind == "service_properties" and stage != ("pre_idle" if observes_before_idle(self._record_adapter) else "post_idle"):
+            raise EvidenceError("service_properties_stage_mismatch")
+        slot = (kind, stage if kind in MULTI_STAGE else None, key)
+        if slot in self._observation_slots:
+            raise EvidenceError("duplicate_observation_slot")
+        self._publish_observation(row)
+        self._observation_slots[slot], self._observation_seq = stage, row["seq"]
+
+    def has_observation(self, kind, *, stage=None, key=None):
+        validate_query(kind, stage, key)
+        slot = (kind, stage if kind in MULTI_STAGE else None, key)
+        if stage is None and kind in MULTI_STAGE:
+            return any(saved[0] == kind and saved[2] == key for saved in self._observation_slots)
+        return slot in self._observation_slots and (stage is None or self._observation_slots[slot] == stage)
+
+    def prepare_request(self, request_id, phase, ordinal, body):
+        self._ensure_writable()
+        cleaned = self.redactor.clean(body) if self.redactor.secrets else body
+        try:
+            row = {
+                "schema_version": SCHEMA_VERSION, "evidence_layout_version": 2,
+                "run_id": self.run_id, "trial_id": self.trial_id, "request_id": request_id,
+                "phase": phase, "ordinal": ordinal, "body": cleaned, "body_sha256": digest(cleaned),
+            }
+            validate_document("prepared_request", row)
+        except (ValueError, ContractError) as exc:
+            raise EvidenceError("invalid_prepared_request") from exc
+        if request_id in self._prepared_requests or ordinal <= self._prepared_ordinal:
+            raise EvidenceError("duplicate_or_misordered_prepared_request")
+        self._publish_prepared(row)
+        self._prepared_requests[request_id] = (phase, ordinal, digest(cleaned["messages"]))
+        self._prepared_ordinal = ordinal
+
+    def _check_prepared_start(self, phase, request_id, body):
+        prepared = self._prepared_requests.get(request_id)
+        if prepared is None:
+            raise EvidenceError("request_snapshot_missing")
+        if prepared[0] != phase:
+            raise EvidenceError("request_body_identity_mismatch")
+        messages_hash = body.get("messages_sha256")
+        if messages_hash is None and "messages" in body:
+            messages_hash = digest(self.redactor.clean(body["messages"]))
+        if prepared[2] != messages_hash:
+            raise EvidenceError("request_messages_hash_mismatch")
 
 
 def frozen_inputs(run_id, documents, configuration_source, redactor, *, encoded_documents=None):
@@ -30,21 +97,18 @@ def frozen_inputs(run_id, documents, configuration_source, redactor, *, encoded_
             encoded = {
                 "media_type": source["media_type"], "encoding": "base64",
                 "content": base64.b64encode(raw).decode("ascii"),
-                "sha256": hashlib.sha256(raw).hexdigest(), "bytes": len(raw),
+                "sha256": sha256_bytes(raw), "bytes": len(raw),
             }
         elif source["media_type"] is not None:
             raise ValueError
         pre = encoded_documents or {}
         envelope = {
-            "schema_version": SCHEMA_VERSION,
-            "evidence_layout_version": 2,
-            "run_id": run_id,
+            "schema_version": SCHEMA_VERSION, "evidence_layout_version": 2, "run_id": run_id,
             "documents": {
-                n: {"payload": p, "sha256": hashlib.sha256(pre[n] if n in pre else json_bytes(p)).hexdigest()}
+                n: {"payload": p, "sha256": sha256_bytes(pre[n] if n in pre else json_bytes(p))}
                 for n, p in documents.items()
             },
-            "configuration_source": encoded,
-            "configuration_source_missing_reason": source["missing_reason"],
+            "configuration_source": encoded, "configuration_source_missing_reason": source["missing_reason"],
         }
         validate_document("inputs", envelope)
     except (ValueError, UnicodeError, ContractError) as exc:
@@ -74,11 +138,9 @@ def trial_inputs(plan, trial_id, config, bundle, *, resume_case_ids=(), parent=N
 
 class TrialJournal(RunRecords, EvidenceStore):
     def __init__(
-        self,
-        root, plan, trial_id, config, bundle, *,
-        redactor=None, parent=None, resume_case_ids=(), diagnostic=False, run_id=None,
-        kind="run", execution_mode="experiment", rerun_parent=None, scoring_context,
-        source_identity=None, configuration_source=None,
+        self, root, plan, trial_id, config, bundle, *, redactor=None, parent=None,
+        resume_case_ids=(), diagnostic=False, run_id=None, kind="run", execution_mode="experiment",
+        rerun_parent=None, scoring_context, source_identity=None, configuration_source=None,
         pre_encoded_config: bytes | None = None, pre_encoded_bundle: bytes | None = None,
     ):
         source_identity = source_identity or tool_source_hash()
@@ -126,8 +188,8 @@ class TrialJournal(RunRecords, EvidenceStore):
         selection = {
             "schema_version": SCHEMA_VERSION, "run_id": self.run_id, "trial_id": trial_id, "case_ids": selected,
             "scorer_sha256": self.scoring_context.identity(),
-            "config_sha256": hashlib.sha256(config_bytes).hexdigest(),
-            "bundle_sha256": hashlib.sha256(bundle_bytes).hexdigest(),
+            "config_sha256": sha256_bytes(config_bytes),
+            "bundle_sha256": sha256_bytes(bundle_bytes),
             "parent_events_sha256": ancestor["events_sha256"] if ancestor else None,
         }
         try:
@@ -176,7 +238,7 @@ class TrialJournal(RunRecords, EvidenceStore):
             "experiment_id": self.experiment_id, "trial_id": self.trial_id,
             "seq": seq, "phase": phase, "request_id": request_id,
             "monotonic_ns": time.monotonic_ns() if monotonic_ns is None else monotonic_ns,
-            "clock_id": self.clock_id, "utc": datetime.now(UTC).isoformat(),
+            "clock_id": self.clock_id, "utc": now_iso(),
             "event_type": event_type, "data": data,
         }
         validate_document("event", event)

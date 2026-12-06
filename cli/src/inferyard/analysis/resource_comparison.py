@@ -4,41 +4,31 @@ from inferyard.analysis.resource_observations import sample_time, select_samples
 from inferyard.contracts.validation import json_bytes
 
 NAMES = {
-    "C01": "system_mem_available",
-    "C02": "service_rss",
-    "C03": "service_rss",
-    "C04": "service_cpu_ticks",
-    "C05": "service_cpu_ticks",
-    "C07": "temperature",
+    "C01": "system_mem_available", "C02": "service_rss", "C03": "service_rss",
+    "C04": "service_cpu_ticks", "C05": "service_cpu_ticks", "C07": "temperature",
     "C08": "frequency",
 }
 SOURCES = {
-    "system_mem_available": "/proc/meminfo:MemAvailable",
-    "service_rss": "/proc/<pid>/status:VmRSS",
-    "service_cpu_ticks": "/proc/<pid>/stat:utime+stime",
-    "system_swap_in": "/proc/vmstat:pswpin",
+    "system_mem_available": "/proc/meminfo:MemAvailable", "service_rss": "/proc/<pid>/status:VmRSS",
+    "service_cpu_ticks": "/proc/<pid>/stat:utime+stime", "system_swap_in": "/proc/vmstat:pswpin",
     "system_swap_out": "/proc/vmstat:pswpout",
 }
 MACOS_SOURCES = {
     "system_mem_available": "psutil:virtual_memory:available",
     "service_rss": "psutil:Process.memory_info:rss",
     "service_cpu_ticks": "psutil:Process.cpu_times:user+system",
-    "system_swap_in": "host_statistics64:swapins",
-    "system_swap_out": "host_statistics64:swapouts",
+    "system_swap_in": "host_statistics64:swapins", "system_swap_out": "host_statistics64:swapouts",
 }
 MACOS_SWAP_SOURCES = {
     "system_swap_in": frozenset({"vm_stat:Swapins", "host_statistics64:swapins"}),
     "system_swap_out": frozenset({"vm_stat:Swapouts", "host_statistics64:swapouts"}),
 }
 STATISTICS = {
-    "C01": {"observed_min"},
-    "C02": {"observed_peak"},
-    "C03": {"peak_minus_idle_baseline"},
+    "C01": {"observed_min"}, "C02": {"observed_peak"}, "C03": {"peak_minus_idle_baseline"},
     "C04": {"observed_cpu_seconds", "full_request_cpu_seconds"},
     "C05": {"observed_single_core_percent"},
     "C06": {f"{n}{s}" for n in ("system_swap_in", "system_swap_out") for s in ("_pages", "_bytes")},
-    "C07": {"observed_max"},
-    "C08": {"observed_min", "observed_max"},
+    "C07": {"observed_max"}, "C08": {"observed_min", "observed_max"},
 }
 
 
@@ -185,13 +175,8 @@ def window(data, row, metric, policy):
     if stat == "full_request_cpu_seconds" and coverage != 1:
         reasons.append("resource_full_request_boundaries_not_covered")
     return {
-        "reasons": sorted(set(reasons)),
-        "identity": identity,
-        "offsets": offsets,
-        "coverage": coverage,
-        "samples": len(selected),
-        "excluded": excluded,
-        "max_gap_ns": max_gap,
+        "reasons": sorted(set(reasons)), "identity": identity, "offsets": offsets,
+        "coverage": coverage, "samples": len(selected), "excluded": excluded, "max_gap_ns": max_gap,
     }
 
 

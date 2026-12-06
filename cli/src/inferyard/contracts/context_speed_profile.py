@@ -8,17 +8,9 @@ BUNDLE_VERSION = "2026.10.1"
 BUNDLE_CONTENT_SHA256 = "a92e8b9f9e108071d979efc598c3ed55a047220a893b9a8c85525357e6d31407"
 CASES = {65536: "context-speed-64k", 131072: "context-speed-128k", 262144: "context-speed-256k"}
 GENERATION = {
-    "temperature": 0,
-    "top_p": 1,
-    "top_k": 1,
-    "min_p": 0,
-    "presence_penalty": 0,
-    "repeat_penalty": 1,
-    "seed": 0,
-    "seed_support": "supported",
-    "reasoning_mode": "off",
-    "max_tokens": 256,
-    "stop": [],
+    "temperature": 0, "top_p": 1, "top_k": 1, "min_p": 0, "presence_penalty": 0,
+    "repeat_penalty": 1, "seed": 0, "seed_support": "supported", "reasoning_mode": "off",
+    "max_tokens": 256, "stop": [],
 }
 
 

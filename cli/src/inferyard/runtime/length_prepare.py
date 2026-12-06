@@ -1,10 +1,11 @@
 """Operator-bound length preparation and bounded measured search; management calls only."""
 
 import asyncio
-import hashlib
 from dataclasses import asdict
 
-from inferyard.contracts.length_spec import validate_spec
+from jsonschema import Draft202012Validator
+
+from inferyard._io import sha256_bytes
 from inferyard.contracts.validation import json_bytes
 from inferyard.errors import EvidenceError, PreflightError
 from inferyard.evidence.storage import atomic_bytes, new_output, read_json, sha256_file
@@ -12,7 +13,54 @@ from inferyard.provenance import tool_source_hash
 from inferyard.registry import adapter_factory
 from inferyard.runtime.batch_state import bind_service
 from inferyard.runtime.runner import Dependencies, resolve_secret, transport_config
-from inferyard.runtime.template_tokens import count_template
+
+SPEC = {
+    "type": "object", "additionalProperties": False,
+    "required": "prefix suffix padding_unit target_tokens tolerance_tokens max_repetitions max_probes max_characters max_wall_seconds".split(),
+    "properties": {
+        **{k: {"type": "string", "maxLength": 65536} for k in ("prefix", "suffix", "padding_unit")},
+        "target_tokens": {"type": "integer", "minimum": 1, "maximum": 1000000},
+        "tolerance_tokens": {"type": "integer", "minimum": 0, "maximum": 100000},
+        "max_repetitions": {"type": "integer", "minimum": 0, "maximum": 100000},
+        "max_probes": {"type": "integer", "minimum": 1, "maximum": 256},
+        "max_characters": {"type": "integer", "minimum": 1, "maximum": 65536},
+        "max_wall_seconds": {"type": "integer", "minimum": 1, "maximum": 600},
+    },
+}
+
+
+def validate_spec(spec):
+    if not Draft202012Validator(SPEC).is_valid(spec):
+        raise EvidenceError("length_spec_invalid")
+    if not spec["padding_unit"] or spec["tolerance_tokens"] >= spec["target_tokens"]:
+        raise EvidenceError("length_spec_invalid_padding_or_tolerance")
+    if len(spec["prefix"]) + len(spec["suffix"]) > spec["max_characters"]:
+        raise EvidenceError("length_base_text_exceeds_character_budget")
+
+
+async def count_template(adapter, config, prompt):
+    from inferyard.adapters.requests import request_body
+
+    if hasattr(adapter, "count_template"):
+        return await adapter.count_template(config, prompt)
+    body = request_body(config, prompt, stream=False)
+    template = await adapter.management(
+        "/apply-template",
+        {"messages": body["messages"], "add_generation_prompt": True, "chat_template_kwargs": body["chat_template_kwargs"]},
+    )
+    if not isinstance(template, dict) or not isinstance(template.get("prompt"), str):
+        raise PreflightError("template_render_unverified")
+    tokens = await adapter.management(
+        "/tokenize", {"content": template["prompt"], "add_special": True, "parse_special": True}
+    )
+    ids = tokens.get("tokens") if isinstance(tokens, dict) else None
+    if not isinstance(ids, list) or any(type(t) is not int or t < 0 for t in ids):
+        raise PreflightError("token_count_unverified")
+    return {
+        "input_tokens": len(ids), "output_budget": config["generation"]["max_tokens"],
+        "template_prompt_sha256": sha256_bytes(template["prompt"].encode()),
+        "source": "apply-template+tokenize:add_special,parse_special", "verification": "verified",
+    }
 
 
 async def fit_length(spec, counter, *, observe=lambda record: None):
@@ -34,8 +82,7 @@ async def fit_length(spec, counter, *, observe=lambda record: None):
         if type(count) is not int or count < 0 or measurement.get("verification") != "verified":
             raise EvidenceError("length_counter_unverified")
         record = {
-            "repetitions": candidate,
-            "prompt_sha256": hashlib.sha256(prompt.encode()).hexdigest(),
+            "repetitions": candidate, "prompt_sha256": sha256_bytes(prompt.encode()),
             "measurement": measurement,
         }
         trace.append(record)
@@ -49,10 +96,7 @@ async def fit_length(spec, counter, *, observe=lambda record: None):
             high = candidate
             candidate = (low + high) // 2
     return {
-        "status": "search_exhausted",
-        "prompt": None,
-        "selected": None,
-        "probes": trace,
+        "status": "search_exhausted", "prompt": None, "selected": None, "probes": trace,
         "reason": "bounded_search_did_not_find_match_not_proof_of_impossibility",
     }
 
@@ -86,10 +130,8 @@ async def prepare(request, dependencies=None):
                 raise PreflightError("length_preparation_service_not_idle")
             new_output(request.out, [request.length_spec, request.config.source])
             for name, value in (
-                ("spec.json", spec),
-                ("config.frozen.json", config),
-                ("service-binding.json", binding),
-                ("service.props.json", props),
+                ("spec.json", spec), ("config.frozen.json", config),
+                ("service-binding.json", binding), ("service.props.json", props),
                 ("identity.json", {**identity, "files": [asdict(f) for f in files]}),
             ):
                 atomic_bytes(request.out / name, json_bytes(value))
@@ -110,9 +152,7 @@ async def prepare(request, dependencies=None):
                     result = await fit_length(spec, count, observe=observe)
             except TimeoutError:
                 result = {
-                    "status": "wall_budget_exhausted",
-                    "prompt": None,
-                    "selected": None,
+                    "status": "wall_budget_exhausted", "prompt": None, "selected": None,
                     "probes": trace,
                 }
             prompt = result.pop("prompt")
@@ -122,8 +162,7 @@ async def prepare(request, dependencies=None):
                 tool_source_sha256=tool_source_hash(),
                 scope="model_specific_performance_text_not_shared_quality_corpus",
                 limitations=[
-                    "preparation_not_benchmark",
-                    "requires_frozen_plan_and_runtime_recheck",
+                    "preparation_not_benchmark", "requires_frozen_plan_and_runtime_recheck",
                 ],
             )
             atomic_bytes(request.out / "result.json", json_bytes(result))

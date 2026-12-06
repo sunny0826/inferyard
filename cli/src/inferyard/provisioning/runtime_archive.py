@@ -19,10 +19,7 @@ from inferyard.provisioning.engine_source import EngineSource, parse_engine_sour
 from inferyard.provisioning.preparation_io import NewDirectory, PreparationError
 
 NINFER_BINARIES = (
-    "ninfer-kvmem-server",
-    "ninfer-kvmem-server.exe",
-    "ninfer-serve",
-    "ninfer-serve.exe",
+    "ninfer-kvmem-server", "ninfer-kvmem-server.exe", "ninfer-serve", "ninfer-serve.exe",
 )
 ENGINE_BINARIES = ("llama-server", "llama-server.exe", *NINFER_BINARIES)
 TAR_ERRORS = (tarfile.TarError, gzip.BadGzipFile, EOFError, zlib.error)
@@ -218,8 +215,7 @@ def resolve_virtual_symlinks(symlinks):
 
 
 def _scan_tar(
-    archive_path: Path | str, *,
-    strip_prefix_fn: Callable[[list[str]], str | None] | None = None,
+    archive_path: Path | str, *, strip_prefix_fn: Callable[[list[str]], str | None] | None = None,
     is_reserved: Callable[[str], bool] | None = None,
 ) -> tuple[set[str], set[str], str | None]:
     try:

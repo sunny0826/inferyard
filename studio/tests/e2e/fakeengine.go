@@ -5,7 +5,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"net"
 	"os"
 	"path/filepath"
 	"testing"
@@ -15,6 +14,7 @@ const (
 	fakeBuildInfo = "b10743-adfffbe41"
 	fakeAnswer    = "假引擎固定应答"
 	fakeNCtx      = 4096
+	DisplayName   = "Fake E2E Model"
 )
 
 type FakeAssets struct {
@@ -26,8 +26,6 @@ type FakeAssets struct {
 	ModelSHA256    string
 	TemplateSHA256 string
 }
-
-const DisplayName = "Fake E2E Model"
 
 func DefaultGeneration() map[string]any {
 	return map[string]any{
@@ -48,10 +46,7 @@ func StartupArgs(modelPath, paramsPath, port string) []string {
 
 func writeFakeAssets(t *testing.T) *FakeAssets {
 	t.Helper()
-	dir := t.TempDir()
-	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
-		dir = resolved
-	}
+	dir := evalPath(t.TempDir())
 	assets := &FakeAssets{
 		Dir:      dir,
 		Model:    filepath.Join(dir, "fake-model.gguf"),
@@ -98,12 +93,7 @@ func sha256Of(data []byte) []byte {
 
 func freePort(t *testing.T) string {
 	t.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer listener.Close()
-	return fmt.Sprint(listener.Addr().(*net.TCPAddr).Port)
+	return fmt.Sprint(freePortInt(t))
 }
 
 func writeJSONFile(t *testing.T, path string, value any) {

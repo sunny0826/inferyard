@@ -57,7 +57,7 @@ def model_asset_manifest(path, *, definition=MODEL_ASSETS_DEFINITION):
 
     path = Path(path)
     if path.is_dir():
-        from inferyard.contracts.format_versions import require_version
+        from inferyard.contracts.json_digest import require_version
 
         if definition is None:
             raise UnsupportedFormat("model-assets", "unversioned", (MODEL_ASSETS_DEFINITION,))

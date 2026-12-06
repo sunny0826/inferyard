@@ -5,16 +5,14 @@ from collections import defaultdict
 from inferyard.analysis.comparison import quality_differences
 from inferyard.analysis.comparison_helpers import trial_workload, verified_tokenizer_equal
 from inferyard.analysis.environment import fields
-from inferyard.contracts.format_versions import require_version
-from inferyard.contracts.json_digest import is_finite
+from inferyard.contracts.json_digest import require_version, is_finite
 from inferyard.contracts.validation import json_bytes
 
 _BLOCK_GAP_LIMITS = [
     "block_gaps_require_separate_predeclared_per_statistic_absolute_ms_tolerance",
     "equal_observed_channel_sequences_do_not_prove_equal_text_chunk_boundaries",
     "block_intervals_are_not_token_itl_or_independent_request_samples",
-    "first_event_and_engine_rate_qualification_remain_separate",
-    "resource_windows_remain_gated",
+    "first_event_and_engine_rate_qualification_remain_separate", "resource_windows_remain_gated",
     "no_automatic_winner_causal_claim_or_population_confidence",
     "source_observation_eligibility_is_not_rewritten",
 ]
@@ -51,18 +49,12 @@ def _cohort(data, category, case, *, exact_case=False):
 def _perf_row(key, a, b, *, allowed, reasons, extra=None):
     code, statistic, category, case, source = key
     row = {
-        "metric_id": code,
-        "statistic": statistic,
-        "category": category,
-        "case_id": case,
-        "source": source,
-        "unit": a["unit"] if a else b["unit"] if b else None,
+        "metric_id": code, "statistic": statistic, "category": category, "case_id": case,
+        "source": source, "unit": a["unit"] if a else b["unit"] if b else None,
         "left": a["value"] if a and is_finite(a["value"]) else None,
         "right": b["value"] if b and is_finite(b["value"]) else None,
-        "difference": b["value"] - a["value"] if allowed else None,
-        "eligible": allowed,
-        "reasons": reasons,
-        "left_limits": a.get("limitations", []) if a else [],
+        "difference": b["value"] - a["value"] if allowed else None, "eligible": allowed,
+        "reasons": reasons, "left_limits": a.get("limitations", []) if a else [],
         "right_limits": b.get("limitations", []) if b else [],
     }
     if extra:
@@ -131,7 +123,7 @@ def performance_comparison(left, right, comparison, evidence, *, definition="pha
             if source != ("verified_engine_timings" if case is None else DEFINITION):
                 local.append("engine_timing_source_not_verified")
         elif code == "L05" and block_gap_mode:
-            from inferyard.analysis.block_overhead import pair_reasons
+            from inferyard.analysis.engine_overhead import block_pair_reasons as pair_reasons
 
             cohorts = [_cohort(d, category, case, exact_case=True) for d in (left, right)]
             local.extend(pair_reasons(statistic, [s.get(statistic, {}) for s in block_gaps], cohorts))
@@ -165,7 +157,7 @@ def performance_comparison(left, right, comparison, evidence, *, definition="pha
                 else len(cohort)
             )
             if code == "L05" and block_gap_mode:
-                from inferyard.analysis.block_overhead import projection
+                from inferyard.analysis.engine_overhead import block_gap_projection as projection
 
                 expected_count = projection(cohort[0])["gap_count"] if len(cohort) == 1 else None
             if (
@@ -209,12 +201,9 @@ def performance_comparison(left, right, comparison, evidence, *, definition="pha
         ]
     )
     return {
-        "definition": mode_def,
-        "prerequisites_eligible": not reasons,
-        "eligible": any(r["eligible"] for r in rows),
-        "blockers": sorted(set(reasons)),
-        "differences": rows,
-        "scope": "per_metric_descriptive_right_minus_left",
+        "definition": mode_def, "prerequisites_eligible": not reasons,
+        "eligible": any(r["eligible"] for r in rows), "blockers": sorted(set(reasons)),
+        "differences": rows, "scope": "per_metric_descriptive_right_minus_left",
         "limitations": limits,
     }
 
@@ -266,11 +255,7 @@ def _observed_performance(left, right, comparison):
             continue
         rows.append(
             _perf_row(
-                key,
-                a,
-                b,
-                allowed=False,
-                reasons=["performance_evidence_not_supplied"],
+                key, a, b, allowed=False, reasons=["performance_evidence_not_supplied"],
                 extra={"sample_counts": [a.get("sample_count"), b.get("sample_count")]},
             )
         )
@@ -299,29 +284,24 @@ def observed_differences(left, right, comparison):
     comp_ok = task_match and proto_match and tool_match and measurement and denom_match and all(c["value"] is not None for c in comp)
     qual_ok = task_match and proto_match and tool_match and scoring and denom_match and complete
     checks = [
-        ("task_content_mismatch", task_match),
-        ("task_protocol_mismatch", proto_match),
+        ("task_content_mismatch", task_match), ("task_protocol_mismatch", proto_match),
         ("denominator_mismatch", denom_match),
         *([] if legacy_v3 else [("tool_version_mismatch", tool_match)]),
-        ("measurement_definition_mismatch", measurement),
-        ("scoring_identity_mismatch", scoring),
+        ("measurement_definition_mismatch", measurement), ("scoring_identity_mismatch", scoring),
         ("quality_incomplete", complete),
     ]
     return {
         "scope": "observed_samples_only_no_causal_attribution",
         "sample_scope": [
             {
-                "run_id": d["run"]["run_id"],
-                "case_ids": d["selection"]["case_ids"],
-                "counts": d["summary"]["counts"],
-                "completeness": d["summary"]["completeness"],
+                "run_id": d["run"]["run_id"], "case_ids": d["selection"]["case_ids"],
+                "counts": d["summary"]["counts"], "completeness": d["summary"]["completeness"],
             }
             for d in pair
         ],
         "condition_differences": [c for c in comparison["conditions"] if c["status"] != "same"],
         "completion_rate": {
-            "left": comp[0]["value"],
-            "right": comp[1]["value"],
+            "left": comp[0]["value"], "right": comp[1]["value"],
             "difference": comp[1]["value"] - comp[0]["value"] if comp_ok else None,
         },
         "quality": quality_differences(left, right, qual_ok),

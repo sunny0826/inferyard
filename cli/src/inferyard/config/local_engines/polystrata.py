@@ -5,30 +5,54 @@ from __future__ import annotations
 from pathlib import Path
 
 from inferyard.contracts.engine_profiles import POLYSTRATA_SUPPORTED_GGUF_ARCHS
+from inferyard.contracts.local_engines import _SECRET_KEY_PATTERN, has_embedded_url_credentials
 from inferyard.platforms.gguf_metadata import read_metadata
 from inferyard.platforms.local_engines.detect_polystrata import (
-    find_polystrata_engine_binaries,
-    read_build_backend,
+    find_polystrata_engine_binaries, read_build_backend,
 )
 from inferyard.provisioning.preparation_io import PreparationError, read_json
 
 from .candidate_batch import raise_context_for_target
-from .polystrata_assets import discover_polystrata_lib_dirs, discover_polystrata_tokenizer_dir
-from .polystrata_config import (
-    LEGACY_MODEL_PATH_KEYS as _LEGACY_MODEL_PATH_KEYS,
-    TOKENIZER_PATH_KEYS as _TOKENIZER_PATH_KEYS,
-    extract_arg_value as _extract_arg_value,
-    fallback_config_dir_asset,
-    ordered_bases,
-    polystrata_bases,
-    resolve_ref as _resolve_ref,
-    select_polystrata_config,
+from .polystrata_assets import (
+    LEGACY_MODEL_PATH_KEYS as _LEGACY_MODEL_PATH_KEYS, TOKENIZER_PATH_KEYS as _TOKENIZER_PATH_KEYS,
+    discover_polystrata_lib_dirs, discover_polystrata_tokenizer_dir,
+    extract_arg_value as _extract_arg_value, fallback_config_dir_asset, ordered_bases,
+    polystrata_bases, resolve_ref as _resolve_ref, select_polystrata_config,
 )
-from .polystrata_credentials import check_no_plaintext_credentials
 from .polystrata_rebind import rebind_or_keep_polystrata_config
 from .strata_qwen4 import is_qwen4_payload, validate_qwen4_assets
 
 UPSTREAM_DEFAULT_CONTEXT = 4096
+_SECRET_FLAGS = frozenset({"--api-key", "--api-key-file", "--token", "--hf-token"})
+
+
+def _has_secret_mapping(mapping: dict) -> bool:
+    return any(
+        ((_SECRET_KEY_PATTERN.search(str(k).upper()) is not None or "AUTHORIZATION" in str(k).upper()) and str(v).strip())
+        or has_embedded_url_credentials(str(v))
+        for k, v in mapping.items()
+    )
+
+
+def check_no_plaintext_credentials(payload: dict) -> None:
+    """Reject plaintext credentials in PolyStrata JSON configs (use env vars instead)."""
+    api_key = payload.get("api_key")
+    if (isinstance(api_key, str) and api_key.strip()) or api_key not in (None, ""):
+        raise PreparationError("polystrata_plaintext_credential_rejected")
+    if isinstance(args := payload.get("args"), list) and any(
+        isinstance(x, str) and x.split("=", 1)[0].lower() in _SECRET_FLAGS for x in args
+    ):
+        raise PreparationError("polystrata_plaintext_credential_rejected")
+    if isinstance(env := payload.get("env"), dict) and _has_secret_mapping(env):
+        raise PreparationError("polystrata_plaintext_credential_rejected")
+    for mcp_key in ("mcp_servers", "mcpServers"):
+        if isinstance(mcp := payload.get(mcp_key), dict):
+            for entry in mcp.values():
+                if isinstance(entry, dict) and any(
+                    isinstance(sub := entry.get(k), dict) and _has_secret_mapping(sub)
+                    for k in ("headers", "env")
+                ):
+                    raise PreparationError("polystrata_plaintext_credential_rejected")
 
 
 def _check_gguf_arch(gguf_path: Path) -> dict:

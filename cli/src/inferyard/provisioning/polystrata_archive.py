@@ -11,22 +11,16 @@ import zipfile
 
 from inferyard.contracts.validation import strict_json_loads
 from inferyard.platforms.platform_io import sync_directory
-from inferyard.provisioning.acquire_errors import failure_details
-from inferyard.provisioning.engine_source import EngineSource
-from inferyard.provisioning.engine_source_download import download_to_stream, run_with_client
-from inferyard.provisioning.preparation_io import NewDirectory, PreparationError, linked
+from inferyard.provisioning.preparation_io import (
+    failure_details, NewDirectory, PreparationError, linked,
+)
+from inferyard.provisioning.engine_source import EngineSource, download_to_stream, run_with_client
 from inferyard.provisioning.runtime_archive import (
-    LayoutCheck,
-    copy_and_sha256,
-    extract_safe_tar,
-    extract_safe_zip,
-    resolve_archive_source,
+    LayoutCheck, copy_and_sha256, extract_safe_tar, extract_safe_zip, resolve_archive_source,
     strip_single_root,
 )
 from inferyard.provisioning.transfer_progress import (
-    ProgressEmitter,
-    download_resumable_part,
-    open_output_directory,
+    ProgressEmitter, download_resumable_part, open_output_directory,
 )
 
 POLYSTRATA_PINNED_TAG = "v0.2.20-poly.5"
@@ -309,9 +303,8 @@ def acquire_runtime_tree(
             else:
                 _, archive_digest = _stream_to_file(
                     active_client, remote_source.download_url, archive_path,
-                    expected_sha256=expected_sha256, emitter=emitter,
-                    stage="downloading_runtime", step=2, step_total=4,
-                    detail="downloading PolyStrata runtime",
+                    expected_sha256=expected_sha256, emitter=emitter, stage="downloading_runtime",
+                    step=2, step_total=4, detail="downloading PolyStrata runtime",
                 )
             size = archive_path.stat().st_size
             emitter.update(

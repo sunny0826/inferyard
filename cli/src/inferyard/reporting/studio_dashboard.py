@@ -64,9 +64,7 @@ def _memory(memory, metric):
 
 
 def _throughput(summary, requests):
-    obs = {
-        (m["metric_id"], m["statistic"]): m for m in summary.get("metric_observations", [])
-    }
+    obs = {(m["metric_id"], m["statistic"]): m for m in summary.get("metric_observations", [])}
     rows = {}
     for code, key in (
         ("N01", "requests_per_second"),

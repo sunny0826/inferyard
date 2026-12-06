@@ -15,10 +15,8 @@ _STATIC_CACHE: dict[str, object] = {}
 _BOOT_ID_CACHE: dict[int, str] = {}
 _LIBPROC_FNS: dict[str, object] = {}
 _GPU_VENDORS = (
-    ("apple", ("apple", "agx")),
-    ("amd", ("amd", "radeon", "0x1002")),
-    ("intel", ("intel", "0x8086")),
-    ("nvidia", ("nvidia", "geforce", "0x10de")),
+    ("apple", ("apple", "agx")), ("amd", ("amd", "radeon", "0x1002")),
+    ("intel", ("intel", "0x8086")), ("nvidia", ("nvidia", "geforce", "0x10de")),
 )
 
 
@@ -51,12 +49,10 @@ def load_cf_iokit(cf_sigs: dict, iokit_sigs: dict):
     import ctypes
 
     core = bind_signatures(
-        ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation"),
-        cf_sigs,
+        ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation"), cf_sigs,
     )
     iokit = bind_signatures(
-        ctypes.CDLL("/System/Library/Frameworks/IOKit.framework/IOKit"),
-        iokit_sigs,
+        ctypes.CDLL("/System/Library/Frameworks/IOKit.framework/IOKit"), iokit_sigs,
     )
     return core, iokit
 
@@ -95,14 +91,9 @@ def apple_display_device(
     if supported is None:
         missing["metal_supported"] = "not_reported"
     return {
-        "vendor": vendor,
-        "name": name,
-        "cores": cores,
-        "metal_supported": supported,
+        "vendor": vendor, "name": name, "cores": cores, "metal_supported": supported,
         "memory_kind": "shared_host" if unified_memory else "unmeasured",
-        "memory_total_bytes": None,
-        "memory_free_bytes": None,
-        "missing": missing,
+        "memory_total_bytes": None, "memory_free_bytes": None, "missing": missing,
     }
 
 
@@ -114,10 +105,7 @@ def _sysctl_raw(key: str, buf_size: int) -> bytes | None:
     libc = ctypes.CDLL(None, use_errno=True)
     call = libc.sysctlbyname
     call.argtypes = [
-        ctypes.c_char_p,
-        ctypes.c_void_p,
-        ctypes.POINTER(ctypes.c_size_t),
-        ctypes.c_void_p,
+        ctypes.c_char_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_size_t), ctypes.c_void_p,
         ctypes.c_size_t,
     ]
     call.restype = ctypes.c_int
@@ -237,9 +225,7 @@ def vm_available_bytes() -> int | None:
 
 def swap_snapshot():
     result = {
-        "pswpin": None,
-        "pswpout": None,
-        "page_size_bytes": None,
+        "pswpin": None, "pswpout": None, "page_size_bytes": None,
         "source": {"pswpin": SWAP_IN_SOURCE, "pswpout": SWAP_OUT_SOURCE},
     }
     try:

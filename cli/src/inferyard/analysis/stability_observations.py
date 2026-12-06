@@ -13,14 +13,11 @@ IDLE_SOURCE = "/proc/<pid>/status:VmRSS:cycle_confirmed_idle"
 IDLE_MACOS_SOURCE = "psutil:Process.memory_info:rss:cycle_confirmed_idle"
 N03_LIMITS = ("throughput_comparison_gate_pending",)
 _S01_LIMITS = [
-    "send_time_cohort_full_terminal_latency",
-    "paired_by_case_not_pooled_composition",
-    "window_interval_is_send_cohort_not_terminal_cutoff",
-    "drift_is_not_causal_throttling_evidence",
+    "send_time_cohort_full_terminal_latency", "paired_by_case_not_pooled_composition",
+    "window_interval_is_send_cohort_not_terminal_cutoff", "drift_is_not_causal_throttling_evidence",
 ]
 _S02_LIMITS = [
-    "same_probe_cycle_confirmed_idle",
-    "not_evidence_of_memory_leak",
+    "same_probe_cycle_confirmed_idle", "not_evidence_of_memory_leak",
     "cache_and_retained_pools_not_excluded",
 ]
 
@@ -54,11 +51,10 @@ def latency_drift_observations(run, workload_id, duration, cases, evidence, *, c
                 )
             valid = group["valid_executed"]
             output.add(
-                "S01", "cohort_failure_rate", group["failed"] / valid if valid and observed else None,
-                category=cat, unit="ratio", source=src, count=valid,
-                numerator=group["failed"] if observed else None,
-                denominator=valid if observed else None,
-                excluded=group["started"] - valid,
+                "S01", "cohort_failure_rate",
+                group["failed"] / valid if valid and observed else None, category=cat, unit="ratio",
+                source=src, count=valid, numerator=group["failed"] if observed else None,
+                denominator=valid if observed else None, excluded=group["started"] - valid,
                 reason="window_observation_incomplete" if not observed else "zero_denominator",
                 comparison=False, limits=["failure_denominator_completed_plus_failed"],
             )
@@ -145,8 +141,7 @@ def inter_token_observations(
     missing = Counter("arrival_capture_missing" if r == "evidence_missing" else r for r in reasons if r is not None)
     failed = sum(r["execution_state"] == "failed" for r in requests)
     limits = [
-        "sample_unit_is_block_interval_not_request",
-        "not_token_itl",
+        "sample_unit_is_block_interval_not_request", "not_token_itl",
         *(["arrival_timestamps_batched"] if any(v == 0 for v in intervals) else []),
         *([f"missing:failed:{failed}"] if failed else []),
         *(f"missing:{k}:{c}" for k, c in sorted(missing.items())),

@@ -6,31 +6,14 @@ from copy import deepcopy
 from typing import Any
 
 from inferyard.contracts.lab_observation_json import (
-    ACTIVE_PHASES,
-    ENGINES,
-    MODEL_KINDS,
-    PHASE_RANK,
-    PROTOCOL,
-    RANK_RELEASED,
-    LabProtocolError,
-    load_strict,
-    require_bool,
-    require_exact_keys,
-    require_id32,
-    require_int,
-    require_object,
-    require_sha256,
-    require_str_enum,
+    ACTIVE_PHASES, ENGINES, MODEL_KINDS, PHASE_RANK, PROTOCOL, RANK_RELEASED, LabProtocolError,
+    load_strict, require_bool, require_exact_keys, require_id32, require_int, require_object,
+    require_sha256, require_str_enum,
 )
 
 __all__ = [
-    "LabProtocolError",
-    "ObservationTracker",
-    "is_idle",
-    "parse_cancel",
-    "parse_identity",
-    "parse_lifecycle",
-    "parse_request",
+    "LabProtocolError", "ObservationTracker", "is_idle", "parse_cancel", "parse_identity",
+    "parse_lifecycle", "parse_request",
 ]
 
 IDENTITY_REASON = "lab_invalid_identity"

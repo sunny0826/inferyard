@@ -1,34 +1,47 @@
 package core
 
 import (
+	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
 )
 
+const (
+	polystrataPinnedSampleBytes  = int64(9150)
+	polystrataPinnedSampleSHA256 = "27c7f41b753d89d170cd2d1ed7af449e3cf1e8794c6ca6bb937a6ec3734540e5"
+)
+
+var polystrataKnownSampleRelPaths = []string{
+	"bench/results/2026-10-09-community-gfx1151-ud-iq4xs-0.1.41/raw/events.jsonl",
+	"docs/bench-results/2026-10-09-community-gfx1151-ud-iq4xs-0.1.41/raw/events.jsonl",
+	"terminal/bench/results/2026-10-09-community-gfx1151-ud-iq4xs-0.1.41/raw/events.jsonl",
+}
+
 func expandPolystrataAssetDir(canonDir string) string {
 	if !strings.EqualFold(filepath.Base(canonDir), "rt") {
 		return canonDir
 	}
 	parent := filepath.Dir(canonDir)
-	if !strings.EqualFold(filepath.Base(parent), "mtp") || isSymlinkPath(parent) {
-		return canonDir
-	}
-	if isRegularNonSymlink(filepath.Join(parent, "mtp-manifest.json")) || isNonSymlinkDir(filepath.Join(parent, "tensors")) {
+	if strings.EqualFold(filepath.Base(parent), "mtp") && !isSymlinkPath(parent) &&
+		(isRegularNonSymlink(filepath.Join(parent, "mtp-manifest.json")) || isNonSymlinkDir(filepath.Join(parent, "tensors"))) {
 		return parent
 	}
 	return canonDir
 }
 
 func validatePolystrataAssets(refs []string, cfgDir string, bases []string) ([]assetFileSize, []string, bool) {
-	fileSizes := map[string]int64{}
-	dirSeen := map[string]bool{}
-	resolvedDirs := []string{}
+	fileSizes, dirSeen, resolvedDirs := map[string]int64{}, map[string]bool{}, []string{}
 	if len(refs) == 0 {
 		if !hasPackFallbackMarker(cfgDir) {
 			return nil, nil, false
@@ -48,8 +61,7 @@ func validatePolystrataAssets(refs []string, cfgDir string, bases []string) ([]a
 				return nil, nil, false
 			}
 			if isDir {
-				canonPath = expandPolystrataAssetDir(canonPath)
-				if !dirSeen[canonPath] {
+				if canonPath = expandPolystrataAssetDir(canonPath); !dirSeen[canonPath] {
 					dirSeen[canonPath] = true
 					resolvedDirs = append(resolvedDirs, canonPath)
 					for _, f := range collectNonSymlinkDirFiles(canonPath, 6) {
@@ -122,34 +134,25 @@ func estimatePolystrataResidentBytes(args, bases []string, assetFiles []assetFil
 			} else {
 				resident += f.size
 			}
-			continue
-		}
-		if slices.ContainsFunc(packDirs, func(d string) bool { return pathWithinDirSameFS(d, f.path) }) {
+		} else if slices.ContainsFunc(packDirs, func(d string) bool { return pathWithinDirSameFS(d, f.path) }) {
 			resident += f.size
-			continue
-		}
-		if mmapExperts && strings.HasSuffix(lowerName, ".gguf") {
+		} else if mmapExperts && strings.HasSuffix(lowerName, ".gguf") {
 			resident += (f.size + 4) / 5
-			continue
+		} else {
+			resident += f.size
 		}
-		resident += f.size
 	}
 	return resident
 }
 
 func polystrataConfigBases(cwd, workDir, cfgDir, dataDir string) []string {
-	candidates := []string{}
+	var candidates []string
 	if trimmedCwd := strings.TrimSpace(cwd); trimmedCwd != "" {
-		cwdCandidate := trimmedCwd
-		if !filepath.IsAbs(cwdCandidate) {
-			base := strings.TrimSpace(workDir)
-			if base == "" {
-				base = cfgDir
-			}
-			cwdCandidate = filepath.Join(base, cwdCandidate)
+		if !filepath.IsAbs(trimmedCwd) {
+			trimmedCwd = filepath.Join(cmp.Or(strings.TrimSpace(workDir), cfgDir), trimmedCwd)
 		}
-		if info, err := os.Stat(cwdCandidate); err == nil && info.IsDir() {
-			candidates = append(candidates, cwdCandidate)
+		if info, err := os.Stat(trimmedCwd); err == nil && info.IsDir() {
+			candidates = append(candidates, trimmedCwd)
 		}
 	}
 	for _, dir := range []string{workDir, cfgDir, dataDir} {
@@ -163,7 +166,7 @@ func polystrataConfigBases(cwd, workDir, cfgDir, dataDir string) []string {
 }
 
 func extractPolystrataAssetRefs(args []string, rawMap map[string]any) []string {
-	refs := []string{}
+	var refs []string
 	for _, flag := range []string{"--model", "--native", "--pack", "--ple-gguf", "--embd-gguf", "--draft-model", "--mmproj"} {
 		refs = append(refs, extractAllStrataArgValues(args, flag)...)
 	}
@@ -193,9 +196,8 @@ func extractAllStrataArgValues(args []string, flag string) []string {
 			if val := strings.TrimSpace(args[i+1]); val != "" {
 				out = append(out, val)
 			}
-		}
-		if strings.HasPrefix(item, prefix) {
-			if val := strings.TrimSpace(strings.TrimPrefix(item, prefix)); val != "" {
+		} else if after, ok := strings.CutPrefix(item, prefix); ok {
+			if val := strings.TrimSpace(after); val != "" {
 				out = append(out, val)
 			}
 		}
@@ -204,16 +206,14 @@ func extractAllStrataArgValues(args []string, flag string) []string {
 }
 
 func extractStrataArgValue(args []string, flag string) (string, bool) {
-	vals := extractAllStrataArgValues(args, flag)
-	if len(vals) == 0 {
-		return "", false
+	if vals := extractAllStrataArgValues(args, flag); len(vals) > 0 {
+		return vals[0], true
 	}
-	return vals[0], true
+	return "", false
 }
 
 func hasPackFallbackMarker(dir string) bool {
-	return isRegularNonSymlink(filepath.Join(dir, "tokenizer_config.json")) ||
-		isRegularNonSymlink(filepath.Join(dir, "chat_template.jinja"))
+	return isRegularNonSymlink(filepath.Join(dir, "tokenizer_config.json")) || isRegularNonSymlink(filepath.Join(dir, "chat_template.jinja"))
 }
 
 func resolvePolystrataAssetRef(raw string, bases []string) (string, bool, bool) {
@@ -227,10 +227,7 @@ func resolvePolystrataAssetRef(raw string, bases []string) (string, bool, bool) 
 			return "", false, false
 		}
 		canon, err := canonical(candidate)
-		if err != nil {
-			return "", false, false
-		}
-		return canon, info.IsDir(), true
+		return canon, info.IsDir(), err == nil
 	}
 	if filepath.IsAbs(ref) {
 		return check(ref)
@@ -247,6 +244,11 @@ func expandSplitGGUFShards(canonPath string) ([]assetFileSize, bool) {
 	return expandSplitGGUFShardsMode(canonPath, true)
 }
 
+func expandSplitGGUFShardsLenient(canonPath string) []assetFileSize {
+	shards, _ := expandSplitGGUFShardsMode(canonPath, false)
+	return shards
+}
+
 func expandSplitGGUFShardsMode(canonPath string, strict bool) ([]assetFileSize, bool) {
 	if m := splitGGUFPattern.FindStringSubmatch(filepath.Base(canonPath)); m != nil {
 		index, err1 := strconv.Atoi(m[2])
@@ -257,8 +259,7 @@ func expandSplitGGUFShardsMode(canonPath string, strict bool) ([]assetFileSize, 
 					return nil, false
 				}
 			} else {
-				dir := filepath.Dir(canonPath)
-				shards := make([]assetFileSize, 0, total)
+				dir, shards := filepath.Dir(canonPath), make([]assetFileSize, 0, total)
 				for i := 1; i <= total; i++ {
 					shardPath := filepath.Join(dir, fmt.Sprintf("%s-%05d-of-%05d%s", m[1], i, total, m[4]))
 					info, err := os.Lstat(shardPath)
@@ -268,11 +269,11 @@ func expandSplitGGUFShardsMode(canonPath string, strict bool) ([]assetFileSize, 
 						}
 						continue
 					}
-					canonShard := cleanOrCanonical(shardPath)
+					item := assetFileSize{path: cleanOrCanonical(shardPath), size: info.Size()}
 					if strict {
-						shards = append(shards, assetFileSize{path: canonShard, size: info.Size()})
+						shards = append(shards, item)
 					} else {
-						appendUniqueAssetFile(&shards, assetFileSize{path: canonShard, size: info.Size()})
+						appendUniqueAssetFile(&shards, item)
 					}
 				}
 				return shards, true
@@ -291,6 +292,31 @@ func expandSplitGGUFShardsMode(canonPath string, strict bool) ([]assetFileSize, 
 		return nil, false
 	}
 	return []assetFileSize{{path: canonPath, size: info.Size()}}, true
+}
+
+func collectBrokenSplitGGUFShards(ref string, bases []string) []assetFileSize {
+	baseName := filepath.Base(ref)
+	if !splitGGUFPattern.MatchString(baseName) {
+		return nil
+	}
+	var candidateDirs []string
+	if filepath.IsAbs(ref) {
+		candidateDirs = []string{filepath.Dir(ref)}
+	} else {
+		relDir := filepath.Dir(ref)
+		for _, b := range bases {
+			candidateDirs = append(candidateDirs, filepath.Join(b, relDir))
+		}
+	}
+	var shards []assetFileSize
+	for _, dir := range candidateDirs {
+		if canonDir, ok := canonicalNonSymlinkDir(dir); ok {
+			for _, sh := range expandSplitGGUFShardsLenient(filepath.Join(canonDir, baseName)) {
+				appendUniqueAssetFile(&shards, sh)
+			}
+		}
+	}
+	return shards
 }
 
 func collectNonSymlinkDirFiles(root string, maxDepth int) []assetFileSize {
@@ -327,4 +353,115 @@ func collectNonSymlinkDirFiles(root string, maxDepth int) []assetFileSize {
 		return nil
 	})
 	return files
+}
+
+func isKnownPolystrataArchiveSample(archiveSHA, canonRoot, fullPath string, d fs.DirEntry) bool {
+	if archiveSHA == "" || !d.Type().IsRegular() {
+		return false
+	}
+	rel, err := filepath.Rel(canonRoot, fullPath)
+	if err != nil || !slices.Contains(polystrataKnownSampleRelPaths, filepath.ToSlash(rel)) {
+		return false
+	}
+	if info, err := d.Info(); err != nil || info.Size() != polystrataPinnedSampleBytes {
+		return false
+	}
+	f, err := os.Open(fullPath)
+	if err != nil {
+		return false
+	}
+	h := sha256.New()
+	n, copyErr := io.Copy(h, io.LimitReader(f, polystrataPinnedSampleBytes+1))
+	_ = f.Close()
+	return copyErr == nil && n == polystrataPinnedSampleBytes && hex.EncodeToString(h.Sum(nil)) == polystrataPinnedSampleSHA256
+}
+
+func isAllowedPolystrataVenvSymlink(canonInstallDir, linkPath string, resultsRoot *string) bool {
+	matchedVenv := false
+	for _, venvDir := range []string{filepath.Join(canonInstallDir, ".venv"), filepath.Join(canonInstallDir, "terminal", ".venv")} {
+		if outer := filepath.Dir(venvDir); outer != canonInstallDir && !isNonSymlinkDir(outer) {
+			continue
+		}
+		if !isNonSymlinkDir(venvDir) || !isRegularNonSymlink(filepath.Join(venvDir, "pyvenv.cfg")) {
+			continue
+		}
+		parent := filepath.Dir(linkPath)
+		if (parent == filepath.Join(venvDir, "bin") || parent == filepath.Join(venvDir, "Scripts")) && isNonSymlinkDir(parent) {
+			matchedVenv = true
+			break
+		}
+	}
+	if !matchedVenv || !polystrataVenvPythonName.MatchString(filepath.Base(linkPath)) {
+		return false
+	}
+	resolved, err := filepath.EvalSymlinks(linkPath)
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			return false
+		}
+		rawTarget, rerr := os.Readlink(linkPath)
+		if rerr != nil {
+			return false
+		}
+		targetBase := filepath.Base(rawTarget)
+		return polystrataPythonTargetName.MatchString(targetBase) && !isSealedEvidenceMarker(targetBase)
+	}
+	if isSealedEvidenceMarker(filepath.Base(resolved)) || overlapsResultsRoot(resolved, resultsRoot) {
+		return false
+	}
+	info, statErr := os.Stat(resolved)
+	return statErr == nil && info.Mode().IsRegular() && polystrataPythonTargetName.MatchString(filepath.Base(resolved))
+}
+
+func verifyPolystrataRuntimeTreeSafe(canonInstallDir string, resultsRoot *string) error {
+	canonRoot, err := canonical(canonInstallDir)
+	if err != nil {
+		return errUnsafeAssetTree
+	}
+	archiveSHA, _ := readPolystrataRuntimeReceiptSHA256(canonRoot)
+	return filepath.WalkDir(canonRoot, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if !d.IsDir() && isSealedEvidenceMarker(d.Name()) {
+			if d.Type()&os.ModeSymlink == 0 && isKnownPolystrataArchiveSample(archiveSHA, canonRoot, path, d) {
+				return nil
+			}
+			return errUnsafeAssetTree
+		}
+		if d.Type()&os.ModeSymlink != 0 && !isAllowedPolystrataVenvSymlink(canonRoot, path, resultsRoot) {
+			resolved, linkErr := filepath.EvalSymlinks(path)
+			if linkErr != nil || !withinCanonicalDir(canonRoot, resolved) || isSealedEvidenceMarker(filepath.Base(resolved)) || overlapsResultsRoot(resolved, resultsRoot) {
+				return errUnsafeAssetTree
+			}
+		}
+		return nil
+	})
+}
+
+func checkDirTreeWritable(root string) error {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.IsDir() {
+			info, statErr := os.Lstat(path)
+			if statErr != nil {
+				return statErr
+			}
+			if info.Mode().Perm()&0o300 != 0o300 {
+				return errUnsafeAssetTree
+			}
+		}
+		return nil
+	})
 }

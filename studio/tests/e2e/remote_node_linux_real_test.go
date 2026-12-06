@@ -63,16 +63,10 @@ func TestRemoteNodeLinuxReal(t *testing.T) {
 	if err := os.MkdirAll(env.Workspace, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	settingsRaw, err := json.MarshalIndent(map[string]string{
+	writeJSONFile(t, env.Settings, map[string]string{
 		"inferyard_path": cliPath,
 		"workspace_root": env.Workspace,
-	}, "", "  ")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(env.Settings, append(settingsRaw, '\n'), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	})
 
 	hubDir := filepath.Join(t.TempDir(), "hub")
 	if root := strings.TrimSpace(os.Getenv("INFERYARD_E2E_ROOT")); root != "" {
@@ -85,15 +79,7 @@ func TestRemoteNodeLinuxReal(t *testing.T) {
 		t.Fatal(err)
 	}
 	env.Options.RemoteHub = hub
-	svc, err := core.New(context.Background(), env.Options)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		_ = svc.Shutdown(ctx)
-	})
+	svc := newTestService(t, env, 10*time.Second, false)
 	effective := svc.Settings().Effective
 	if effective.WorkspaceRoot == nil || filepath.Clean(*effective.WorkspaceRoot) != filepath.Clean(env.Workspace) {
 		t.Fatalf("isolated workspace_root did not take effect: got %v want %q", effective.WorkspaceRoot, env.Workspace)

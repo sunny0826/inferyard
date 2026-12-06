@@ -3,82 +3,48 @@
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import subprocess
 import sys
 import tempfile
-import time
 from pathlib import Path
 
-from run import require_unlocked_desktop, resolve_derived_data
+from ui_runner_common import (
+    execute_xcode_suite,
+    preflight_desktop,
+    require_unlocked_desktop,
+    resolve_derived_data,
+    write_studio_settings,
+    xcode_command as _xcode_command,
+)
+
+PASS_MARKER = "Test Case '-[PreviewUITests.ReleaseUITests testProductionPagesAndRealReport]' passed"
 
 
 def prepare_home(output: Path, e2e_root: Path, cli: Path) -> tuple[Path, Path]:
-    home = output / "home"
-    settings_dir = home / "Library/Application Support/InferYard Studio"
-    settings_dir.mkdir(parents=True)
-    settings_dir.chmod(0o700)
-    workspace = e2e_root / "workspace"
-    settings = {
-        "inferyard_path": str(cli),
-        "workspace_root": str(workspace),
-    }
-    settings_path = settings_dir / "settings.json"
-    settings_path.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
-    settings_path.chmod(0o600)
+    home, workspace = output / "home", e2e_root / "workspace"
+    write_studio_settings(home, cli, workspace)
     return home, workspace
 
 
-def xcode_command(
-    output: Path, derived_data: Path, *, test_without_building: bool = False
-) -> list[str]:
-    return [
-        "xcodebuild",
-        "test-without-building" if test_without_building else "test",
-        "-project", str(Path(__file__).parent / "PreviewUI.xcodeproj"),
-        "-scheme", "PreviewUI",
-        "-destination", "platform=macOS",
-        "-derivedDataPath", str(derived_data),
-        "-resultBundlePath", str(output / "Results.xcresult"),
-        "-parallel-testing-enabled", "NO",
-        "-only-testing:PreviewUITests/ReleaseUITests",
-        "-test-timeouts-enabled", "YES",
-        "-default-test-execution-time-allowance", "300",
-        "-maximum-test-execution-time-allowance", "300",
-    ]
+def xcode_command(output: Path, derived_data: Path, *, test_without_building: bool = False) -> list[str]:
+    return _xcode_command(
+        derived_data,
+        action="test-without-building" if test_without_building else "test",
+        output=output,
+        only_testing="PreviewUITests/ReleaseUITests",
+        timeout=300,
+    )
 
 
 def execute(command: list[str], env: dict[str, str], output: Path, report: Path) -> int:
-    log = output / "xcodebuild.log"
     print(f"Production UI smoke artifacts: {output}", flush=True)
-    with log.open("w") as stream:
-        started = time.perf_counter()
-        result = subprocess.run(
-            command, stdout=stream, stderr=subprocess.STDOUT, check=False, env=env
-        )
-        elapsed = time.perf_counter() - started
-    log_text = log.read_text(errors="replace")
-    exit_code = result.returncode
-    pass_marker = "Test Case '-[PreviewUITests.ReleaseUITests testProductionPagesAndRealReport]' passed"
-    if exit_code == 0 and pass_marker not in log_text:
-        exit_code = 65
-        print("ReleaseUITests did not report a passing result", flush=True)
-    manifest = {
-        "suite": "release",
-        "elapsed_seconds": elapsed,
-        "exit_code": exit_code,
-        "app": env["TEST_RUNNER_INFERYARD_RELEASE_APP"],
-        "report": str(report),
-    }
-    (output / "run.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-    status = "passed" if exit_code == 0 else "failed"
-    print(f"Production UI smoke {status}; build and test: {elapsed:.1f}s", flush=True)
-    if exit_code:
-        lines = log_text.splitlines()
-        failures = [line for line in lines[:-200] if ": error:" in line]
-        print("\n".join([*failures, *lines[-200:]]))
-    return exit_code
+    return execute_xcode_suite(
+        command, env, output, suite="release", label="Production UI smoke",
+        pass_marker=PASS_MARKER, test_name="ReleaseUITests",
+        extra_manifest={"app": env["TEST_RUNNER_INFERYARD_RELEASE_APP"], "report": str(report)},
+        runner=subprocess.run,
+    )
 
 
 def main() -> int:
@@ -87,17 +53,8 @@ def main() -> int:
     parser.add_argument("--e2e-root", type=Path, required=True)
     parser.add_argument("--cli", type=Path, required=True)
     parser.add_argument("--output-root", type=Path, default=Path("build/release-ui-e2e"))
-    parser.add_argument(
-        "--derived-data",
-        type=Path,
-        default=None,
-        help="shared build cache outside --output-root (default: ui-derived-data beside it)",
-    )
-    parser.add_argument(
-        "--test-without-building",
-        action="store_true",
-        help="run xcodebuild test-without-building against an already-built --derived-data cache",
-    )
+    parser.add_argument("--derived-data", type=Path, default=None, help="shared build cache outside --output-root")
+    parser.add_argument("--test-without-building", action="store_true", help="skip xcodebuild build step")
     args = parser.parse_args()
     if sys.platform != "darwin":
         parser.error("production UI smoke requires macOS, a logged-in desktop, and Xcode")
@@ -109,10 +66,7 @@ def main() -> int:
     reports = sorted(e2e_root.glob("workspace/reports/*/studio.json"))
     if len(reports) != 1:
         parser.error(f"expected one real E2E studio.json, found {len(reports)}")
-    try:
-        require_unlocked_desktop()
-    except (OSError, ValueError, subprocess.SubprocessError) as exc:
-        parser.error(f"desktop preflight failed: {exc}")
+    preflight_desktop(parser, require_unlocked_desktop)
 
     args.output_root.mkdir(parents=True, exist_ok=True)
     output = Path(tempfile.mkdtemp(prefix="run-", dir=args.output_root.resolve()))
@@ -125,12 +79,7 @@ def main() -> int:
         TEST_RUNNER_INFERYARD_RELEASE_HOME=str(home),
         TEST_RUNNER_INFERYARD_RELEASE_WORKSPACE=str(workspace),
     )
-    return execute(
-        xcode_command(output, derived_data, test_without_building=args.test_without_building),
-        env,
-        output,
-        reports[0],
-    )
+    return execute(xcode_command(output, derived_data, test_without_building=args.test_without_building), env, output, reports[0])
 
 
 if __name__ == "__main__":

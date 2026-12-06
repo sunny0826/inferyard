@@ -14,29 +14,24 @@ import (
 
 func waitManagedServiceState(t *testing.T, svc *core.Service, serviceID, wantState string, timeout time.Duration) core.EngineState {
 	t.Helper()
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
+	var found core.EngineState
+	waitUntil(t, timeout, 100*time.Millisecond, "service "+serviceID+" state "+wantState, func() bool {
 		st, ok := svc.ManagedService(serviceID)
+		found = st
 		if wantState == "gone" {
-			if !ok || st.State == "stopped" {
-				return st
-			}
-		} else if ok && st.State == wantState {
-			return st
-		} else if ok && st.State == "failed" {
+			return !ok || st.State == "stopped"
+		}
+		if ok && st.State == "failed" {
 			t.Fatalf("service %s failed: %+v", serviceID, st.Error)
 		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	st, _ := svc.ManagedService(serviceID)
-	t.Fatalf("service %s did not reach %q (got %+v)", serviceID, wantState, st)
-	return core.EngineState{}
+		return ok && st.State == wantState
+	})
+	return found
 }
 
 func assertEndpointHTTP(t *testing.T, endpoint string, wantAlive bool) {
 	t.Helper()
-	client := &http.Client{Timeout: 2 * time.Second}
-	resp, err := client.Get(endpoint + "/v1/models")
+	resp, err := (&http.Client{Timeout: 2 * time.Second}).Get(endpoint + "/v1/models")
 	if wantAlive {
 		if err != nil || resp.StatusCode != http.StatusOK {
 			t.Fatalf("expected %s alive, err=%v resp=%v", endpoint, err, resp)
@@ -52,116 +47,77 @@ func assertEndpointHTTP(t *testing.T, endpoint string, wantAlive bool) {
 
 func waitTaskTerminal(t *testing.T, svc *core.Service, taskID string, timeout time.Duration) core.RunTask {
 	t.Helper()
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
+	var found core.RunTask
+	waitUntil(t, timeout, 100*time.Millisecond, "run task "+taskID+" terminal", func() bool {
 		for _, task := range svc.RunTasks() {
-			if task.TaskId == taskID {
-				switch task.State {
-				case "done", "failed", "cancelled":
-					return task
-				}
+			if task.TaskId == taskID && (task.State == "done" || task.State == "failed" || task.State == "cancelled") {
+				found = task
+				return true
 			}
 		}
-		time.Sleep(100 * time.Millisecond)
+		return false
+	})
+	return found
+}
+
+func startStandaloneOrFail(t *testing.T, svc *core.Service, model, engine string) core.EngineState {
+	t.Helper()
+	st, apiErr := svc.StartStandalone(context.Background(), core.StandaloneStartRequest{
+		Model: model, Engine: engine, ContextSize: 4096,
+	})
+	if apiErr != nil {
+		t.Fatalf("StartStandalone(%s): %+v", model, apiErr)
 	}
-	t.Fatalf("run task %s timed out", taskID)
-	return core.RunTask{}
+	return st
 }
 
 func TestStandaloneMultiServiceAndAdoption(t *testing.T) {
 	allowParallel(t)
 	env, svc1, engineName, models := setupLocalNodeFakeWorkspace(t, []string{"Multi-A.gguf", "Multi-B.gguf"})
-	ctx := context.Background()
-
-	mustJSON := func(v any) json.RawMessage {
-		raw, _ := json.Marshal(v)
-		return raw
-	}
-	if _, apiErr := svc1.UpdateSettings(map[string]json.RawMessage{
-		"keep_services_on_quit": mustJSON(true),
-	}); apiErr != nil {
-		t.Fatalf("UpdateSettings keep_services_on_quit: %+v", apiErr)
-	}
+	updateSettings(t, svc1, map[string]any{"keep_services_on_quit": true})
 
 	var trackedPIDs []int64
 	t.Cleanup(func() {
 		for _, pid := range trackedPIDs {
-			if pid <= 0 {
-				continue
-			}
-			if proc, err := os.FindProcess(int(pid)); err == nil {
-				_ = proc.Kill()
+			if pid > 0 {
+				if proc, err := os.FindProcess(int(pid)); err == nil {
+					_ = proc.Kill()
+				}
 			}
 		}
 	})
 
-	stA, apiErr := svc1.StartStandalone(ctx, core.StandaloneStartRequest{
-		Model: models[0], Engine: engineName, ContextSize: 4096,
-	})
-	if apiErr != nil {
-		t.Fatalf("StartStandalone A: %+v", apiErr)
-	}
-	if stA.Pid > 0 {
-		trackedPIDs = append(trackedPIDs, stA.Pid)
-	}
-	stB, apiErr := svc1.StartStandalone(ctx, core.StandaloneStartRequest{
-		Model: models[1], Engine: engineName, ContextSize: 4096,
-	})
-	if apiErr != nil {
-		t.Fatalf("StartStandalone B: %+v", apiErr)
-	}
-	if stB.Pid > 0 {
-		trackedPIDs = append(trackedPIDs, stB.Pid)
-	}
+	stA := startStandaloneOrFail(t, svc1, models[0], engineName)
+	stB := startStandaloneOrFail(t, svc1, models[1], engineName)
+	trackedPIDs = []int64{stA.Pid, stB.Pid}
 	runA := waitManagedServiceState(t, svc1, stA.ServiceID, "running", 30*time.Second)
 	runB := waitManagedServiceState(t, svc1, stB.ServiceID, "running", 30*time.Second)
 	trackedPIDs = []int64{runA.Pid, runB.Pid}
-	if runA.Pid <= 0 || runB.Pid <= 0 || runA.Pid == runB.Pid {
-		t.Fatalf("expected two distinct live PIDs, got A=%d B=%d", runA.Pid, runB.Pid)
-	}
-	if runA.Port <= 0 || runB.Port <= 0 || runA.Port == runB.Port {
-		t.Fatalf("expected two distinct live ports, got A=%d B=%d", runA.Port, runB.Port)
+	if runA.Pid <= 0 || runB.Pid <= 0 || runA.Pid == runB.Pid || runA.Port <= 0 || runB.Port <= 0 || runA.Port == runB.Port {
+		t.Fatalf("expected distinct live PIDs/ports, got A=%+v B=%+v", runA, runB)
 	}
 	assertEndpointHTTP(t, runA.Endpoint, true)
 	assertEndpointHTTP(t, runB.Endpoint, true)
 
-	shutCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	shutCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	_ = svc1.Shutdown(shutCtx)
 	cancel()
 	assertEndpointHTTP(t, runA.Endpoint, true)
 	assertEndpointHTTP(t, runB.Endpoint, true)
 
-	svc2, err := core.New(ctx, env.Options)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		c, done := context.WithTimeout(context.Background(), 15*time.Second)
-		defer done()
-		_ = svc2.ShutdownWithOptions(c, true)
-	}()
-
+	svc2 := newTestService(t, env, 15*time.Second, true)
 	var adopted []core.EngineState
-	deadline := time.Now().Add(15 * time.Second)
-	for time.Now().Before(deadline) {
+	waitUntil(t, 15*time.Second, 100*time.Millisecond, "2 adopted services after restart", func() bool {
 		adopted = svc2.ManagedServices()
-		if len(adopted) == 2 {
-			break
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	if len(adopted) != 2 {
-		t.Fatalf("expected 2 adopted services after restart, got %+v", adopted)
-	}
+		return len(adopted) == 2
+	})
 	gotByID := map[string]core.EngineState{}
 	for _, st := range adopted {
 		gotByID[st.ServiceID] = st
 	}
-	if gotByID[runA.ServiceID].Pid != runA.Pid || gotByID[runA.ServiceID].Port != runA.Port {
-		t.Fatalf("adopted service A mismatch: got=%+v want pid=%d port=%d", gotByID[runA.ServiceID], runA.Pid, runA.Port)
-	}
-	if gotByID[runB.ServiceID].Pid != runB.Pid || gotByID[runB.ServiceID].Port != runB.Port {
-		t.Fatalf("adopted service B mismatch: got=%+v want pid=%d port=%d", gotByID[runB.ServiceID], runB.Pid, runB.Port)
+	if gotByID[runA.ServiceID].Pid != runA.Pid || gotByID[runA.ServiceID].Port != runA.Port ||
+		gotByID[runB.ServiceID].Pid != runB.Pid || gotByID[runB.ServiceID].Port != runB.Port {
+		t.Fatalf("adopted services mismatch: got=%+v want A=%+v B=%+v", gotByID, runA, runB)
 	}
 
 	if _, apiErr := svc2.StopManagedService(runA.ServiceID); apiErr != nil {
@@ -186,21 +142,15 @@ func TestStandaloneMultiServiceAndAdoption(t *testing.T) {
 func runSingleSVGBenchmark(t *testing.T, svc *core.Service, engineName, modelName string, live core.EngineState) core.RunTask {
 	t.Helper()
 	cands, apiErr := svc.PrepareLocalCandidates(context.Background(), core.LocalCandidateRequest{
-		ModelName:     modelName,
-		EngineName:    engineName,
-		Bundles:       []string{"zh-svg-pelican"},
-		ServicePID:    live.Pid,
-		Endpoint:      live.Endpoint,
-		ReasoningMode: core.ReasoningModeOff,
+		ModelName: modelName, EngineName: engineName, Bundles: []string{"zh-svg-pelican"},
+		ServicePID: live.Pid, Endpoint: live.Endpoint, ReasoningMode: core.ReasoningModeOff,
 	})
 	if apiErr != nil {
 		t.Fatalf("PrepareLocalCandidates: %+v", apiErr)
 	}
 	existing := live
 	tasks, apiErr := svc.StartCandidateRuns(core.CandidateRunsRequest{
-		Candidates:        cands,
-		AllowSingleBundle: true,
-		ExistingService:   &existing,
+		Candidates: cands, AllowSingleBundle: true, ExistingService: &existing,
 	})
 	if apiErr != nil || len(tasks) != 1 {
 		t.Fatalf("StartCandidateRuns: tasks=%+v err=%+v", tasks, apiErr)
@@ -211,14 +161,8 @@ func runSingleSVGBenchmark(t *testing.T, svc *core.Service, engineName, modelNam
 func TestReportCreateAndCompareRealCLI(t *testing.T) {
 	allowParallel(t)
 	_, svc, engineName, models := setupLocalNodeFakeWorkspace(t, []string{"Report-Model.gguf"})
-	ctx := context.Background()
 
-	st, apiErr := svc.StartStandalone(ctx, core.StandaloneStartRequest{
-		Model: models[0], Engine: engineName, ContextSize: 4096,
-	})
-	if apiErr != nil {
-		t.Fatalf("StartStandalone: %+v", apiErr)
-	}
+	st := startStandaloneOrFail(t, svc, models[0], engineName)
 	defer func() { _, _ = svc.StopManagedService(st.ServiceID) }()
 	live := waitManagedServiceState(t, svc, st.ServiceID, "running", 30*time.Second)
 
@@ -228,18 +172,12 @@ func TestReportCreateAndCompareRealCLI(t *testing.T) {
 		t.Fatalf("expected 2 completed runs, got t1=%+v t2=%+v", t1, t2)
 	}
 
-	combined, apiErr := svc.CreateReport(core.CreateReportRequest{
-		RunPaths: []string{*t1.RunPath, *t2.RunPath},
-	})
-	if apiErr != nil {
-		t.Fatalf("CreateReport combined: %+v", apiErr)
+	combined, apiErr := svc.CreateReport(core.CreateReportRequest{RunPaths: []string{*t1.RunPath, *t2.RunPath}})
+	if apiErr != nil || len(combined.RunIds) != 2 || combined.Unreadable {
+		t.Fatalf("CreateReport combined: summary=%+v err=%+v", combined, apiErr)
 	}
-	if len(combined.RunIds) != 2 || combined.Unreadable {
-		t.Fatalf("unexpected combined report summary: %+v", combined)
-	}
-	idx, apiErr := svc.ReportIndex(combined.Path)
-	if apiErr != nil || idx == nil || len(idx.Runs) != 2 {
-		t.Fatalf("ReportIndex combined: idx=%+v err=%+v", idx, apiErr)
+	if idx, iErr := svc.ReportIndex(combined.Path); iErr != nil || idx == nil || len(idx.Runs) != 2 {
+		t.Fatalf("ReportIndex combined: idx=%+v err=%+v", idx, iErr)
 	}
 
 	rep1, apiErr := svc.CreateReport(core.CreateReportRequest{RunPaths: []string{*t1.RunPath}})
@@ -251,61 +189,34 @@ func TestReportCreateAndCompareRealCLI(t *testing.T) {
 		t.Fatalf("CreateReport rep2: %+v", apiErr)
 	}
 	cmp, apiErr := svc.CompareReports(rep1.Path, rep2.Path)
-	if apiErr != nil {
-		t.Fatalf("CompareReports: %+v", apiErr)
-	}
-	if len(cmp.Runs) != 1 || cmp.Runs[0].Left == nil || cmp.Runs[0].Right == nil {
-		t.Fatalf("unexpected CompareReports runs: %+v", cmp.Runs)
+	if apiErr != nil || len(cmp.Runs) != 1 || cmp.Runs[0].Left == nil || cmp.Runs[0].Right == nil {
+		t.Fatalf("CompareReports: cmp=%+v err=%+v", cmp, apiErr)
 	}
 	if cmp.Runs[0].SpeedMetric == "" || cmp.Runs[0].SpeedupRatio == nil || *cmp.Runs[0].SpeedupRatio <= 0 {
 		t.Fatalf("expected positive speedup ratio, got %+v", cmp.Runs[0])
 	}
 	if cmp.Runs[0].Left.Rate != nil || cmp.Runs[0].Right.Rate != nil {
-		t.Fatalf("expected nil quality pass rate for SVG-only runs, got left=%v right=%v",
-			cmp.Runs[0].Left.Rate, cmp.Runs[0].Right.Rate)
+		t.Fatalf("expected nil quality pass rate for SVG-only runs, got left=%v right=%v", cmp.Runs[0].Left.Rate, cmp.Runs[0].Right.Rate)
 	}
 }
 
 func TestDirtyHostRecoveryRealCLI(t *testing.T) {
 	allowParallel(t)
 	env, svc, engineName, models := setupLocalNodeFakeWorkspace(t, []string{"Dirty-A.gguf", "Dirty-B.gguf"})
-	ctx := context.Background()
 
-	stA, apiErr := svc.StartStandalone(ctx, core.StandaloneStartRequest{
-		Model: models[0], Engine: engineName, ContextSize: 4096,
-	})
-	if apiErr != nil {
-		t.Fatalf("StartStandalone A: %+v", apiErr)
-	}
+	stA := startStandaloneOrFail(t, svc, models[0], engineName)
 	defer func() { _, _ = svc.StopManagedService(stA.ServiceID) }()
-	stB, apiErr := svc.StartStandalone(ctx, core.StandaloneStartRequest{
-		Model: models[1], Engine: engineName, ContextSize: 4096,
-	})
-	if apiErr != nil {
-		t.Fatalf("StartStandalone B: %+v", apiErr)
-	}
+	stB := startStandaloneOrFail(t, svc, models[1], engineName)
 	defer func() { _, _ = svc.StopManagedService(stB.ServiceID) }()
 	liveA := waitManagedServiceState(t, svc, stA.ServiceID, "running", 30*time.Second)
 	liveB := waitManagedServiceState(t, svc, stB.ServiceID, "running", 30*time.Second)
 
 	writeDirty := func(token string, target core.EngineState) {
-		raw, err := json.Marshal(map[string]any{
-			"schema_version":      1,
-			"dirty":               true,
-			"dirty_token":         token,
-			"run_id":              "run-prior-dirty",
-			"kind":                "run",
-			"endpoint":            target.Endpoint,
-			"server_pid":          target.Pid,
-			"process_start_ticks": target.StartTicks,
-			"request_id":          "req-1",
+		writeJSONFile(t, env.Options.HostStatePath, map[string]any{
+			"schema_version": 1, "dirty": true, "dirty_token": token,
+			"run_id": "run-prior-dirty", "kind": "run", "endpoint": target.Endpoint,
+			"server_pid": target.Pid, "process_start_ticks": target.StartTicks, "request_id": "req-1",
 		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(env.Options.HostStatePath, raw, 0o600); err != nil {
-			t.Fatal(err)
-		}
 	}
 
 	writeDirty("tok-still-alive", liveB)

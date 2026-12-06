@@ -6,8 +6,9 @@ from pathlib import Path
 from inferyard.analysis.comparison_helpers import comparable_arguments, legacy_role_identities
 from inferyard.analysis.environment import fields
 from inferyard.errors import EvidenceError
-from inferyard.evidence.source_locations import resolve_source
-from inferyard.evidence.storage import local_file, read_json, read_jsonl, sha256_file
+from inferyard.evidence.storage import (
+    resolve_source, local_file, read_json, read_jsonl, sha256_file,
+)
 from inferyard.evidence.trial_evidence import TrialEvidence
 from inferyard.extensions.extension_evidence import verify_packet
 from inferyard.runtime.overhead_binding import workload_identity
@@ -143,8 +144,7 @@ def load_total_applicability(overhead, target, *, data, source_roots=(), legacy_
         "assessment": assessment,
         "source": {**ref, "binding_sha256": sha256_file(path)},
         "limitations": [
-            "same_boot_preceding_calibration_only",
-            "exact_observed_output_work_only",
+            "same_boot_preceding_calibration_only", "exact_observed_output_work_only",
             "baseline_response_preservation_is_not_zero_cost",
             "common_independent_guard_and_dirty_lock_cost_not_estimated",
         ],
@@ -160,8 +160,7 @@ def load_performance_evidence_v3(root, target, *, data, reference, source_roots=
     if (root / "protocol.json").exists():
         assessment = read_overhead(root, target=target, target_data=data, legacy_source_binding=legacy_source_binding)
         incremental = {
-            "status": "passed" if assessment["passed"] else "limited",
-            "assessment": assessment,
+            "status": "passed" if assessment["passed"] else "limited", "assessment": assessment,
             "protocol_sha256": sha256_file(local_file(root, "protocol.json")),
             "trials_sha256": sha256_file(local_file(root, "trials.json")),
         }
@@ -177,13 +176,9 @@ def load_performance_evidence_v3(root, target, *, data, reference, source_roots=
     if (expected is None and manifest_path.exists()) or (expected is not None and (not manifest_path.is_file() or sha256_file(manifest_path) != expected)):
         raise EvidenceError("performance_target_changed_during_read")
     return {
-        "eligible": total["eligible"],
-        "reasons": total["reasons"],
-        "target_run_id": data["run"]["run_id"],
-        "target_manifest_sha256": expected,
-        "tolerance_ratio": total.get("tolerance_ratio"),
-        "source": {"path": str(root.resolve())},
-        "assessment": qualified,
-        "incremental_diagnostic": incremental,
+        "eligible": total["eligible"], "reasons": total["reasons"],
+        "target_run_id": data["run"]["run_id"], "target_manifest_sha256": expected,
+        "tolerance_ratio": total.get("tolerance_ratio"), "source": {"path": str(root.resolve())},
+        "assessment": qualified, "incremental_diagnostic": incremental,
         "total_observer_binding": total,
     }

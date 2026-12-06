@@ -61,8 +61,7 @@ func strataAssetConflictsWithSize(asset core.ModelAsset, wantSize string) bool {
 func (s *viewState) matchStarterEngineIn(reg core.Registry, opt starterOption, checkLocal, matchNamePath bool) (core.EngineAsset, bool) {
 	wantBackend := strings.ToLower(strings.TrimSpace(opt.Backend))
 	modelHay := strings.ToLower(opt.ModelID + " " + opt.ModelTitle)
-	requiresPrism := strings.Contains(modelHay, "ptq1_0") || strings.Contains(modelHay, "pq2_0") ||
-		strings.Contains(modelHay, "ptq1") || strings.Contains(modelHay, "pq2")
+	requiresPrism := hasAnySubstring(modelHay, "ptq1_0", "pq2_0", "ptq1", "pq2")
 	requiresQwen4 := strings.Contains(modelHay, "qwen4")
 
 	for _, eng := range reg.Engines {
@@ -73,10 +72,7 @@ func (s *viewState) matchStarterEngineIn(reg core.Registry, opt starterOption, c
 			}
 			continue
 		}
-		nameHay := strings.ToLower(eng.Name)
-		if matchNamePath {
-			nameHay = strings.ToLower(eng.Name + " " + eng.Path)
-		}
+		nameHay := strings.ToLower(pick(matchNamePath, eng.Name+" "+eng.Path, eng.Name))
 		if eng.Family != "llama-cpp" && !(eng.Family == "" && strings.Contains(nameHay, "llama")) {
 			continue
 		}
@@ -126,8 +122,7 @@ func (s *viewState) isStarterEngineInstalled(opt starterOption) bool {
 
 func (s *viewState) matchStarterModelIn(reg core.Registry, opt starterOption, checkDownloads, allowFuzzyTitle bool) (core.ModelAsset, bool) {
 	if opt.Engine == "polystrata" {
-		fam := strings.ToLower(strings.TrimSpace(emptyText(opt.Family)))
-		size := strings.ToLower(strings.TrimSpace(emptyText(opt.Size)))
+		fam, size := strings.ToLower(strings.TrimSpace(emptyText(opt.Family))), strings.ToLower(strings.TrimSpace(emptyText(opt.Size)))
 		availableStrata := map[string]core.ModelAsset{}
 		for _, m := range reg.Models {
 			if !m.Available || m.Format != "strata_pack" {
@@ -153,11 +148,7 @@ func (s *viewState) matchStarterModelIn(reg core.Registry, opt starterOption, ch
 				continue
 			}
 			seenCfg[cfgPath] = true
-			asset, ok := availableStrata[cfgPath]
-			if !ok || (size != "" && strataAssetConflictsWithSize(asset, size)) {
-				continue
-			}
-			if strataAssetMatches(strings.ToLower(task.DisplayName), fam, size) {
+			if asset, ok := availableStrata[cfgPath]; ok && (size == "" || !strataAssetConflictsWithSize(asset, size)) && strataAssetMatches(strings.ToLower(task.DisplayName), fam, size) {
 				return asset, true
 			}
 		}
@@ -165,30 +156,30 @@ func (s *viewState) matchStarterModelIn(reg core.Registry, opt starterOption, ch
 	}
 
 	if entry, ok := core.CatalogEntryByID(opt.ModelID); ok {
-		if opt.ModelFormat == "directory" || opt.Engine == "mlx-lm" || opt.Engine == "vllm" {
-			if u, err := url.Parse(strings.TrimSpace(entry.URL)); err == nil {
+		if u, err := url.Parse(strings.TrimSpace(entry.URL)); err == nil {
+			if opt.ModelFormat == "directory" || opt.Engine == "mlx-lm" || opt.Engine == "vllm" {
 				if parts := strings.Split(strings.Trim(u.Path, "/"), "/"); len(parts) >= 2 {
-					repoToken := normalizeMatchToken(parts[1])
-					for _, m := range reg.Models {
-						if m.Available && repoToken != "" && strings.Contains(normalizeMatchToken(m.Name+" "+m.Path), repoToken) {
-							return m, true
+					if repoToken := normalizeMatchToken(parts[1]); repoToken != "" {
+						for _, m := range reg.Models {
+							if m.Available && strings.Contains(normalizeMatchToken(m.Name+" "+m.Path), repoToken) {
+								return m, true
+							}
 						}
 					}
 				}
+				if !allowFuzzyTitle {
+					return core.ModelAsset{}, false
+				}
 			}
-			if !allowFuzzyTitle {
-				return core.ModelAsset{}, false
-			}
-		}
-		if u, err := url.Parse(strings.TrimSpace(entry.URL)); err == nil {
-			base := strings.ToLower(strings.TrimSpace(path.Base(u.Path)))
-			if strings.HasSuffix(base, ".gguf") || strings.HasSuffix(base, ".ninfer") {
+			if base := strings.ToLower(strings.TrimSpace(path.Base(u.Path))); strings.HasSuffix(base, ".gguf") || strings.HasSuffix(base, ".ninfer") {
 				for _, m := range reg.Models {
 					if m.Available && (strings.EqualFold(strings.TrimSpace(m.Name), base) || strings.EqualFold(filepath.Base(strings.TrimSpace(m.Path)), base)) {
 						return m, true
 					}
 				}
 			}
+		} else if !allowFuzzyTitle && (opt.ModelFormat == "directory" || opt.Engine == "mlx-lm" || opt.Engine == "vllm") {
+			return core.ModelAsset{}, false
 		}
 	}
 	if !allowFuzzyTitle {
@@ -275,29 +266,20 @@ func starterOptionRequiresQwen4(opt starterOption) bool {
 }
 
 func starterLlamaCppEngineURL(hostPlatform, backend string, requiresQwen4 bool) string {
-	id := ""
+	var id string
 	if requiresQwen4 {
 		switch hostPlatform {
 		case "linux/amd64":
-			id = "engine-upstream-b12973-linux-x64"
-			if backend == "cuda" {
-				id = "engine-upstream-b12973-linux-cuda-x64"
-			}
+			id = pick(backend == "cuda", "engine-upstream-b12973-linux-cuda-x64", "engine-upstream-b12973-linux-x64")
 		case "darwin/arm64":
 			id = "engine-upstream-b12973-macos-arm64"
 		}
 	} else {
 		switch hostPlatform {
 		case "windows/amd64":
-			id = "engine-windows-x64"
-			if backend == "cuda" {
-				id = "engine-windows-cuda-x64"
-			}
+			id = pick(backend == "cuda", "engine-windows-cuda-x64", "engine-windows-x64")
 		case "linux/amd64":
-			id = "engine-linux-x64"
-			if backend == "cuda" {
-				id = "engine-linux-cuda-x64"
-			}
+			id = pick(backend == "cuda", "engine-linux-cuda-x64", "engine-linux-x64")
 		case "darwin/arm64":
 			id = "engine-macos-arm64"
 		case "darwin/amd64":
@@ -318,11 +300,11 @@ func starterNinferEngineIDForGPU(gpu *core.StarterRecommendationGPU) string {
 	switch {
 	case strings.HasPrefix(cc, "12.") || strings.Contains(name, "rtx 50"):
 		return "engine-ninfer-win-cuda-rtx50-x64"
-	case cc == "8.9" || strings.Contains(name, "rtx 40") || strings.Contains(name, "l40") || strings.Contains(name, " l4"):
+	case cc == "8.9" || hasAnySubstring(name, "rtx 40", "l40", " l4"):
 		return "engine-ninfer-win-cuda-rtx40-x64"
-	case cc == "8.6" || cc == "8.0" || strings.Contains(name, "rtx 30") || strings.Contains(name, "a10"):
+	case cc == "8.6" || cc == "8.0" || hasAnySubstring(name, "rtx 30", "a10"):
 		return "engine-ninfer-win-cuda-rtx30-x64"
-	case cc == "7.5" || strings.Contains(name, "rtx 20") || strings.Contains(name, "gtx 16") || strings.Contains(name, "t4"):
+	case cc == "7.5" || hasAnySubstring(name, "rtx 20", "gtx 16", "t4"):
 		return "engine-ninfer-win-cuda-rtx20-x64"
 	default:
 		return ""
@@ -331,11 +313,8 @@ func starterNinferEngineIDForGPU(gpu *core.StarterRecommendationGPU) string {
 
 func starterDirectEngineURL(rec core.StarterRecommendation, hostPlatform string, opt starterOption) string {
 	if opt.Engine == "ninfer" {
-		if hostPlatform != "windows/amd64" {
-			return ""
-		}
-		if id := starterNinferEngineIDForGPU(rec.GPU); id != "" {
-			if entry, ok := core.CatalogEntryByID(id); ok && entry.Downloadable() {
+		if hostPlatform == "windows/amd64" {
+			if entry, ok := core.CatalogEntryByID(starterNinferEngineIDForGPU(rec.GPU)); ok && entry.Downloadable() {
 				return entry.URL
 			}
 		}
@@ -345,10 +324,7 @@ func starterDirectEngineURL(rec core.StarterRecommendation, hostPlatform string,
 }
 
 func starterDirectDrawerTarget(reg *core.EngineCatalogRegistry, hostPlatform string, opt starterOption) (string, string, string) {
-	famID := "llama-cpp"
-	if opt.Engine == "ninfer" {
-		famID = "ninfer"
-	}
+	famID := pick(opt.Engine == "ninfer", "ninfer", "llama-cpp")
 	if reg == nil {
 		return famID, "", ""
 	}

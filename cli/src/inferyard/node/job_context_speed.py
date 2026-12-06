@@ -7,13 +7,12 @@ import platform
 from dataclasses import asdict
 from pathlib import Path
 
-from inferyard.application import community, device
-from inferyard.application import context_speed as context_speed_app
+from inferyard.application import community, device, context_speed as context_speed_app
 from inferyard.application.types import CommandRequest
-from inferyard.config.community_assets import libraries, model_template
-from inferyard.config.community_candidates import resolve_max_tokens, selected_preflight
-from inferyard.config.community_candidates_macos import build_config as build_community_config
-from inferyard.config.context_speed_candidates import apply_recipe
+from inferyard.config.community_workspace import libraries, model_template
+from inferyard.config.community_candidates import (
+    apply_recipe, build_macos_config as build_community_config, resolve_max_tokens, selected_preflight,
+)
 from inferyard.config.context_speed_plan import experiment_for
 from inferyard.config.loader import load_config
 from inferyard.config.toml_writer import render
@@ -21,38 +20,20 @@ from inferyard.contracts.context_speed_profile import BUNDLE_ID, CASES
 from inferyard.contracts.node_protocol import CANCEL_MARKER_FILENAME, EVENT_JOB_UPDATED
 from inferyard.contracts.validation import validate_document
 from inferyard.node._common import (
-    bind_candidate_sync,
-    build_initial_job_record,
-    build_temp_service_plan,
-    format_job_error,
-    now_iso,
-    run_polling_task,
-    set_status,
-    start_temp_service,
-    stop_temp_service,
-    verify_service_identity,
-    write_atomic_json,
+    bind_candidate_sync, build_initial_job_record, build_temp_service_plan, format_job_error,
+    now_iso, run_polling_task, set_status, start_temp_service, stop_temp_service,
+    verify_service_identity, write_atomic_json,
 )
 from inferyard.node.diagnostics import wait_temp_service_ready
 from inferyard.node.service_probe import (
-    allocate_port,
-    find_binary_runtime_receipt,
-    resolve_engine_dir_binary,
+    allocate_port, find_binary_runtime_receipt, resolve_engine_dir_binary,
 )
 from inferyard.platforms.identity import environment_snapshot, process_start_ticks
 from inferyard.provisioning.preparation_io import (
-    NewDirectory,
-    asset_identity,
-    base_details,
-    finish,
-    read_json,
-    sha256,
-    stat_identity,
+    NewDirectory, asset_identity, base_details, finish, read_json, sha256, stat_identity,
 )
 from inferyard.provisioning.runtime_profiles import (
-    LLAMA_SERVER_VERSION_PATTERN,
-    RELEASE,
-    resolve_llama_server_release,
+    LLAMA_SERVER_VERSION_PATTERN, RELEASE, resolve_llama_server_release,
 )
 from inferyard.provisioning.runtime_verification import query_version
 
@@ -68,13 +49,9 @@ def build_initial_speed_record(job_id: str, job_dir: Path, spec: dict, *, queued
         queued=queued,
         extra={
             "context_speed": {
-                "display_model": spec["model_name"],
-                "display_engine": spec["engine_name"],
-                "completed": 0,
-                "model": spec["model_path"],
-                "engine": spec["engine_path"],
-                "context": spec["context_size"],
-                "stage": "preparing",
+                "display_model": spec["model_name"], "display_engine": spec["engine_name"],
+                "completed": 0, "model": spec["model_path"], "engine": spec["engine_path"],
+                "context": spec["context_size"], "stage": "preparing",
                 "operations": str(job_dir / "ops"),
             }
         },
@@ -141,15 +118,8 @@ def _resolve_binary_or_receipt(spec: dict) -> tuple[Path | None, Path | None]:
 
 
 def _create_fallback_prism_candidate(
-    *,
-    ops_dir: Path,
-    preflight_json: Path,
-    bundle_json: Path,
-    results_dir: Path,
-    cand_dir: Path,
-    engine_bin: Path,
-    context_size: int,
-    port: int,
+    *, ops_dir: Path, preflight_json: Path, bundle_json: Path, results_dir: Path, cand_dir: Path,
+    engine_bin: Path, context_size: int, port: int,
 ) -> Path:
     system = platform.system()
     selected, bundle = selected_preflight(preflight_json, system), read_json(bundle_json)

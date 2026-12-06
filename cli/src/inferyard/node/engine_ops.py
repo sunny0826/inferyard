@@ -10,6 +10,7 @@ from typing import Any
 
 import psutil
 
+from inferyard._io import find_uv_executable
 from inferyard.errors import PreflightError
 from inferyard.node._common import check_no_symlink_ancestors, read_json_dict
 from inferyard.node.workspace_root import replace_target_workspace
@@ -21,17 +22,7 @@ from inferyard.provisioning.preparation_io import PreparationError, linked
 
 
 def find_uv() -> str | None:
-    exe = "uv.exe" if os.name == "nt" else "uv"
-    uv_dir = os.environ.get("INFERYARD_UV_DIR")
-    candidates = (
-        Path(uv_dir) / exe if uv_dir else None,
-        Path.home() / ".local" / "share" / "inferyard" / "bin" / exe,
-        Path.home() / ".local" / "bin" / exe,
-    )
-    for candidate in candidates:
-        if candidate is not None and candidate.is_file() and os.access(candidate, os.X_OK):
-            return str(candidate)
-    return shutil.which("uv")
+    return find_uv_executable(include_user_bins=True, verify=False)
 
 
 def _is_plain_file(path: Path) -> bool:
@@ -272,8 +263,7 @@ def _receipt_matches_request(doc: dict[str, Any], params: dict) -> bool:
 def _prepared_runtimes_match(doc: dict[str, Any], source_url: str, params: dict) -> bool:
     try:
         specs = normalize_runtime_specs(
-            source_url,
-            runtime_profile=params.get("runtime_profile"),
+            source_url, runtime_profile=params.get("runtime_profile"),
             runtime_url=params.get("runtime_source_url"),
             runtime_expected_sha256=params.get("runtime_expected_sha256"),
             runtime_sources=params.get("runtime_sources"),
@@ -339,12 +329,7 @@ def _require_engine_idle(target: Path, supervisor: Any, jobs: Any) -> None:
 
 
 def plan_engine_download(
-    params: dict,
-    *,
-    managed: bool,
-    workspaces: list[Path],
-    default_dest: Path,
-    supervisor: Any,
+    params: dict, *, managed: bool, workspaces: list[Path], default_dest: Path, supervisor: Any,
     jobs: Any,
 ) -> EngineDownloadPlan:
     """Validate upgrade/replace_path options and return the target download plan."""

@@ -2,7 +2,6 @@ package core
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"inferyard/studio/internal/inferyard"
 	"os"
@@ -12,43 +11,41 @@ import (
 	"time"
 )
 
+func newOwnerReopenService(t *testing.T, ws string, rec engineOwner, ticks func(int64) (int64, error)) *Service {
+	t.Helper()
+	must(t, writeEngineOwner(ownerPath(ws), rec))
+	settingsPath := filepath.Join(t.TempDir(), "settings.json")
+	mustWriteJSON(t, settingsPath, UserSettings{WorkspaceRoot: &ws}, 0o600)
+	return newTestService(t, Options{
+		SettingsPath: settingsPath, ProcessStartTicks: ticks,
+		Execute: func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
+			if v, ok := version(args); ok {
+				return v, nil
+			}
+			return inferyard.Execution{}, errors.New("unexpected CLI call")
+		},
+	})
+}
+
 func TestShutdownKeepsStandaloneAndReopenAdoptsThenStops(t *testing.T) {
 	t.Setenv("ENGINE_HELPER", "1")
-	port := freePort(t)
-	workspace := t.TempDir()
+	port, workspace := freePort(t), t.TempDir()
 	binary, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
+	must(t, err)
 	s1 := engineService(t, workspace)
-	startup := Startup{
-		Kind:             "direct_process",
-		Path:             binary,
-		Args:             []string{"--host", "127.0.0.1", "--port", strconv.Itoa(port)},
-		Family:           "llama-cpp",
-		Adapter:          "prism_llama_server_v1",
-		WorkingDirectory: filepath.Dir(binary),
-		Endpoint:         "http://127.0.0.1:" + strconv.Itoa(port),
-		ModelPath:        "/models/qwen.gguf",
-		ModelName:        "qwen.gguf",
-		EngineName:       "llama-cpp",
-		ModelKind:        "gguf",
-		ContextSize:      8192,
-	}
-	st1, apiErr := s1.startFromStartup(startup, EngineOriginStandalone, "qwen-llama-8192")
-	if apiErr != nil {
-		t.Fatalf("startFromStartup failed: %+v", apiErr)
-	}
+	st1, apiErr := s1.startFromStartup(Startup{
+		Kind: "direct_process", Path: binary, Args: []string{"--host", "127.0.0.1", "--port", strconv.Itoa(port)},
+		Family: "llama-cpp", Adapter: "prism_llama_server_v1", WorkingDirectory: filepath.Dir(binary),
+		Endpoint: "http://127.0.0.1:" + strconv.Itoa(port), ModelPath: "/models/qwen.gguf", ModelName: "qwen.gguf",
+		EngineName: "llama-cpp", ModelKind: "gguf", ContextSize: 8192,
+	}, EngineOriginStandalone, "qwen-llama-8192")
+	mustAPI(t, apiErr)
 	st1 = pollEngine(t, s1, "running")
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := s1.Shutdown(shutdownCtx); err != nil {
-		t.Fatalf("s1.Shutdown failed: %v", err)
-	}
-	if _, err := os.Stat(ownerPath(workspace)); err != nil {
-		t.Fatalf("expected engine-owner.json preserved on keep-services shutdown: %v", err)
-	}
+	must(t, s1.Shutdown(shutdownCtx))
+	mustExist(t, ownerPath(workspace))
 	if _, err := processStartTicks(st1.Pid); err != nil {
 		t.Fatalf("expected standalone process %d still alive after shutdown: %v", st1.Pid, err)
 	}
@@ -59,151 +56,50 @@ func TestShutdownKeepsStandaloneAndReopenAdoptsThenStops(t *testing.T) {
 		defer c()
 		_ = s2.ShutdownWithOptions(ctx, true)
 	})
-	st2 := s2.Engine()
-	if st2.State != "running" || !st2.Adopted || st2.Pid != st1.Pid || st2.Origin != EngineOriginStandalone {
-		t.Fatalf("expected adopted running standalone service, got %+v", st2)
+	if st2 := s2.Engine(); st2.State != "running" || !st2.Adopted || st2.Pid != st1.Pid || st2.Origin != EngineOriginStandalone ||
+		st2.ModelName != "qwen.gguf" || st2.EngineName != "llama-cpp" || st2.Port != port {
+		t.Fatalf("unexpected adopted standalone service: %+v", st2)
 	}
-	if st2.ModelName != "qwen.gguf" || st2.EngineName != "llama-cpp" || st2.Port != port {
-		t.Fatalf("expected preserved metadata on adoption, got %+v", st2)
-	}
-
-	if _, stopErr := s2.StopEngine(); stopErr != nil {
-		t.Fatalf("StopEngine on adopted service failed: %+v", stopErr)
-	}
+	_, stopErr := s2.StopEngine()
+	mustAPI(t, stopErr)
 	pollEngine(t, s2, "stopped")
 	assertOwnerGone(t, ownerPath(workspace))
-	wait(t, func() bool {
-		_, err := processStartTicks(st1.Pid)
-		return errors.Is(err, os.ErrNotExist)
-	})
+	wait(t, func() bool { _, err := processStartTicks(st1.Pid); return errors.Is(err, os.ErrNotExist) })
 }
 
 func TestAdoptionRefusedWhenIdentityUnreadable(t *testing.T) {
-	workspace := t.TempDir()
-	record := engineOwner{
-		PID:        4242,
-		StartTicks: 123,
-		Origin:     EngineOriginStandalone,
-		Family:     "llama-cpp",
-		Engine:     "llama-cpp",
-		Model:      "/models/qwen.gguf",
-		ModelName:  "qwen.gguf",
-		Endpoint:   "http://127.0.0.1:48857",
-		LogFile:    "engine.log",
-		Candidate:  "qwen-llama-8192",
-	}
-	if err := writeEngineOwner(ownerPath(workspace), record); err != nil {
-		t.Fatal(err)
-	}
-	settingsPath := filepath.Join(t.TempDir(), "settings.json")
-	raw, _ := json.Marshal(UserSettings{WorkspaceRoot: &workspace})
-	if err := os.WriteFile(settingsPath, raw, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	s, err := New(context.Background(), Options{
-		SettingsPath: settingsPath,
-		ProcessStartTicks: func(int64) (int64, error) {
-			return 0, os.ErrPermission
-		},
-		Execute: func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
-			if v, ok := version(args); ok {
-				return v, nil
-			}
-			return inferyard.Execution{}, errors.New("unexpected CLI call")
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = s.Shutdown(context.Background()) })
-
-	got := s.Engine()
-	if got.State != "orphaned" || got.Adopted {
-		t.Fatalf("expected orphaned (refused adoption), got %+v", got)
-	}
-	if got.Error == nil || got.Error.Code != "service_identity_unreadable" {
-		t.Fatalf("expected service_identity_unreadable error, got %+v", got.Error)
+	s := newOwnerReopenService(t, t.TempDir(), engineOwner{
+		PID: 4242, StartTicks: 123, Origin: EngineOriginStandalone, Family: "llama-cpp", Engine: "llama-cpp",
+		Model: "/models/qwen.gguf", ModelName: "qwen.gguf", Endpoint: "http://127.0.0.1:48857", LogFile: "engine.log", Candidate: "qwen-llama-8192",
+	}, func(int64) (int64, error) { return 0, os.ErrPermission })
+	if got := s.Engine(); got.State != "orphaned" || got.Adopted || got.Error == nil || got.Error.Code != "service_identity_unreadable" {
+		t.Fatalf("expected orphaned with service_identity_unreadable, got %+v", got)
 	}
 }
 
 func TestExitedWhileAwayPersistsNoticeWithOOMHintAndDismiss(t *testing.T) {
 	workspace := t.TempDir()
-	logDir := filepath.Join(workspace, "logs")
-	if err := os.MkdirAll(logDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	logFile := "engine-away.log"
-	logContent := "loading model weights\nmetal buffer alloc failed: out of memory\nprocess exiting\n"
-	if err := os.WriteFile(filepath.Join(logDir, logFile), []byte(logContent), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	gpu := 32
-	record := engineOwner{
-		PID:         999999,
-		StartTicks:  123,
-		Origin:      EngineOriginStandalone,
-		Family:      "llama-cpp",
-		Engine:      "llama-cpp",
-		Model:       "/models/big.gguf",
-		ModelName:   "big.gguf",
-		Port:        48999,
-		ContextSize: 32768,
-		GPULayers:   &gpu,
-		Endpoint:    "http://127.0.0.1:48999",
-		LogFile:     logFile,
-		Candidate:   "big-llama-32768",
-	}
-	if err := writeEngineOwner(ownerPath(workspace), record); err != nil {
-		t.Fatal(err)
-	}
-	settingsPath := filepath.Join(t.TempDir(), "settings.json")
-	raw, _ := json.Marshal(UserSettings{WorkspaceRoot: &workspace})
-	if err := os.WriteFile(settingsPath, raw, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	s, err := New(context.Background(), Options{
-		SettingsPath: settingsPath,
-		ProcessStartTicks: func(int64) (int64, error) {
-			return 0, os.ErrNotExist
-		},
-		Execute: func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
-			if v, ok := version(args); ok {
-				return v, nil
-			}
-			return inferyard.Execution{}, errors.New("unexpected CLI call")
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = s.Shutdown(context.Background()) })
+	mustWriteFile(t, filepath.Join(workspace, "logs", "engine-away.log"), []byte("loading model weights\nmetal buffer alloc failed: out of memory\nprocess exiting\n"), 0o600)
+	s := newOwnerReopenService(t, workspace, engineOwner{
+		PID: 999999, StartTicks: 123, Origin: EngineOriginStandalone, Family: "llama-cpp", Engine: "llama-cpp",
+		Model: "/models/big.gguf", ModelName: "big.gguf", Port: 48999, ContextSize: 32768, GPULayers: ptr(32),
+		Endpoint: "http://127.0.0.1:48999", LogFile: "engine-away.log", Candidate: "big-llama-32768",
+	}, func(int64) (int64, error) { return 0, os.ErrNotExist })
 
 	assertOwnerGone(t, ownerPath(workspace))
 	if s.Engine().State != "stopped" {
 		t.Fatalf("expected stopped state after dead standalone cleanup, got %+v", s.Engine())
 	}
-
 	notices := s.ExitedServiceNotices()
 	if len(notices) == 0 {
-		t.Fatalf("expected ServiceExitNotice recorded for exited-while-away standalone service")
+		t.Fatal("expected ServiceExitNotice recorded for exited-while-away standalone service")
 	}
-	notice := notices[0]
-	if !notice.WhileAway || notice.Model != "big.gguf" || notice.Engine != "llama-cpp" || notice.Port != 48999 || notice.ContextSize != 32768 {
-		t.Fatalf("unexpected notice fields: %+v", notice)
+	n := notices[0]
+	if !n.WhileAway || n.Model != "big.gguf" || n.Engine != "llama-cpp" || n.Port != 48999 || n.ContextSize != 32768 ||
+		n.ExitCode != nil || n.ExitedAt != "" || n.DetectedAt == "" || len(n.LogTail) < 2 || n.Hint != ExitHintOOM {
+		t.Fatalf("unexpected notice fields: %+v", n)
 	}
-	if notice.ExitCode != nil {
-		t.Fatalf("expected nil exit_code for exited-while-away, got %v", *notice.ExitCode)
-	}
-	if notice.ExitedAt != "" || notice.DetectedAt == "" {
-		t.Fatalf("expected empty exited_at and non-empty detected_at for while_away, got exited_at=%q detected_at=%q", notice.ExitedAt, notice.DetectedAt)
-	}
-	if len(notice.LogTail) < 2 || notice.Hint != ExitHintOOM {
-		t.Fatalf("expected log tail and OOM reason code hint, got tail=%v hint=%q", notice.LogTail, notice.Hint)
-	}
-
-	if err := s.DismissExitedServiceNotice(); err != nil {
-		t.Fatalf("DismissExitedServiceNotice failed: %v", err)
-	}
+	must(t, s.DismissExitedServiceNotice())
 	if got := s.ExitedServiceNotices(); len(got) != 0 {
 		t.Fatalf("expected no notices after dismiss, got %+v", got)
 	}

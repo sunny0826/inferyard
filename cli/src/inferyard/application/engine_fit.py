@@ -7,7 +7,7 @@ from inferyard.errors import ContractError, PreflightError
 def execute(request):
     command = request.command
     if command == "engine-fit engines":
-        from inferyard.config.engine_fit_capabilities import capabilities
+        from inferyard.config.engine_fit import capabilities
 
         return 0, CommandResult(command, "listed", "complete", details=capabilities())
     if command == "engine-fit plan":
@@ -25,13 +25,9 @@ def execute(request):
         except PreflightError as exc:
             return 2, CommandResult(command, "blocked", limitations=(str(exc),))
         return outcome.code, CommandResult(
-            command,
-            "completed" if outcome.code == 0 else "stopped",
-            outcome.run["completeness"],
-            run_id=outcome.run["run_id"],
-            evidence_dir=str(request.out),
-            limitations=tuple(outcome.run["limitations"]),
-            details=outcome.details,
+            command, "completed" if outcome.code == 0 else "stopped", outcome.run["completeness"],
+            run_id=outcome.run["run_id"], evidence_dir=str(request.out),
+            limitations=tuple(outcome.run["limitations"]), details=outcome.details,
         )
     if command == "engine-fit compare":
         from inferyard.reporting.engine_fit import compare

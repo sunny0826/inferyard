@@ -1,45 +1,39 @@
 package pages
 
 import (
-	"context"
+	"cmp"
 	"errors"
 	"fmt"
+	"strings"
+	"time"
+
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/icons/remixicon"
 	"inferyard/studio/internal/l10n"
-	"strings"
-	"time"
 )
 
 func updateBadgePresentationFor(locale string, st core.UpdateState) (label string, kind stateKind, icon func() *ui.SVG, animated bool) {
+	ver := ""
+	if st.Release != nil {
+		ver = st.Release.Version
+	}
 	switch st.State {
 	case core.UpdateAvailable:
-		ver := ""
-		if st.Release != nil {
-			ver = st.Release.Version
-		}
 		if ver == "" {
 			return l10n.T(locale, "update.badge.available"), stateActive, remixicon.ArrowUp, false
 		}
 		return l10n.Tf(locale, "update.badge.available_version", "version", ver), stateActive, remixicon.ArrowUp, false
 	case core.UpdateDownloading:
 		if st.TotalBytes != nil && *st.TotalBytes > 0 && st.DownloadedBytes >= 0 {
-			pct := float64(st.DownloadedBytes) * 100 / float64(*st.TotalBytes)
-			if pct > 100 {
-				pct = 100
-			}
+			pct := min(100.0, float64(st.DownloadedBytes)*100/float64(*st.TotalBytes))
 			return l10n.Tf(locale, "update.badge.downloading_pct", "pct", fmt.Sprintf("%.0f", pct)), stateActive, remixicon.Download, true
 		}
 		return l10n.T(locale, "update.badge.downloading"), stateActive, remixicon.Download, true
 	case core.UpdateVerifying:
 		return l10n.T(locale, "update.badge.verifying"), stateActive, remixicon.RefreshCw, true
 	case core.UpdateReadyToApply:
-		ver := ""
-		if st.Release != nil {
-			ver = st.Release.Version
-		}
 		if ver == "" {
 			return l10n.T(locale, "update.badge.ready"), stateSuccess, remixicon.Download, false
 		}
@@ -50,10 +44,8 @@ func updateBadgePresentationFor(locale string, st core.UpdateState) (label strin
 		if st.Release != nil {
 			return l10n.T(locale, "update.badge.error"), stateDanger, remixicon.CircleAlert, false
 		}
-		return "", stateNeutral, remixicon.Info, false
-	default:
-		return "", stateNeutral, remixicon.Info, false
 	}
+	return "", stateNeutral, remixicon.Info, false
 }
 
 func updateSettingsStatusFor(locale string, st core.UpdateState) (string, stateKind) {
@@ -62,7 +54,6 @@ func updateSettingsStatusFor(locale string, st core.UpdateState) (string, stateK
 		if st.ManualCheck {
 			return l10n.T(locale, "update.status.checking"), stateActive
 		}
-		return "", stateNeutral
 	case core.UpdateUpToDate:
 		return l10n.T(locale, "update.status.up_to_date"), stateSuccess
 	case core.UpdateAvailable:
@@ -82,29 +73,18 @@ func updateSettingsStatusFor(locale string, st core.UpdateState) (string, stateK
 	case core.UpdateApplying:
 		return l10n.T(locale, "update.status.applying"), stateActive
 	case core.UpdateError:
-		if st.ErrorMessage != "" {
-			return st.ErrorMessage, stateDanger
-		}
-		return l10n.T(locale, "update.status.check_failed"), stateDanger
-	default:
-		return "", stateNeutral
+		return cmp.Or(st.ErrorMessage, l10n.T(locale, "update.status.check_failed")), stateDanger
 	}
+	return "", stateNeutral
 }
 
 func isUpdateCheckError(code string) bool {
 	switch code {
-	case "update_check_failed",
-		"update_network_error",
-		"update_timeout",
-		"update_rate_limited",
-		"update_parse_failed",
-		"update_invalid_proxy",
-		"update_invalid_url",
-		"update_version_invalid":
+	case "update_check_failed", "update_network_error", "update_timeout", "update_rate_limited",
+		"update_parse_failed", "update_invalid_proxy", "update_invalid_url", "update_version_invalid":
 		return true
-	default:
-		return false
 	}
+	return false
 }
 
 func formatUpdateProgress(st core.UpdateState) string {
@@ -133,38 +113,27 @@ func formatUpdateWorkloadWarningFor(locale string, w core.UpdateActiveWorkloads)
 }
 
 func updateReleaseURL(rel *core.UpdateRelease) string {
-	if rel == nil {
-		return ""
-	}
-	raw := strings.TrimSpace(rel.ReleaseURL)
-	if strings.HasPrefix(raw, "https://") {
-		return raw
+	if rel != nil {
+		if raw := strings.TrimSpace(rel.ReleaseURL); strings.HasPrefix(raw, "https://") {
+			return raw
+		}
 	}
 	return ""
 }
 
 func updateChangelogURL(st core.UpdateState) string {
-	if releaseURL := updateReleaseURL(st.Release); releaseURL != "" {
-		return releaseURL
-	}
-	return core.DefaultReleasesURL
+	return cmp.Or(updateReleaseURL(st.Release), core.DefaultReleasesURL)
 }
 
 func formatReleasePublishedDate(raw string) string {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		return ""
+	if parsed, err := time.Parse(time.RFC3339, strings.TrimSpace(raw)); err == nil {
+		return parsed.UTC().Format("2006-01-02")
 	}
-	parsed, err := time.Parse(time.RFC3339, trimmed)
-	if err != nil {
-		return ""
-	}
-	return parsed.UTC().Format("2006-01-02")
+	return ""
 }
 
 func (s *viewState) updateReadyPrompt(c *ui.Context) {
-	st := s.currentUpdateState()
-	ver := ""
+	st, ver := s.currentUpdateState(), ""
 	if st.Release != nil {
 		ver = strings.TrimPrefix(st.Release.Version, "v")
 	}
@@ -180,13 +149,11 @@ func (s *viewState) updateReadyPrompt(c *ui.Context) {
 	promptBtnRadius := concentricRadius(t.Radius.Modal, promptPad)
 	ui.Overlay(c, func() {
 		ui.Box(c.Key("update-ready-prompt-overlay")).Absolute().Left(0).Top(0).Right(0).Bottom(0).PassThrough().
-			AlignItems(ui.End).Justify(ui.End).Padding(t.Density.Section).Children(func() {
+			AlignItems(ui.End).Justify(ui.End).Padding(promptPad).Children(func() {
 			card := applyShadow(
 				ui.Column(c.Key("update-ready-prompt")).Lang(uiLang(c)).
-					Width(340).MaxWidthPercent(90).
-					Padding(promptPad).Gap(t.Density.Stack).Radius(t.Radius.Modal).
-					Background(t.Color.Elevated).
-					Border(1, t.Color.BorderDefault),
+					Width(340).MaxWidthPercent(90).Padding(promptPad).Gap(t.Density.Stack).
+					Radius(t.Radius.Modal).Background(t.Color.Elevated).Border(1, t.Color.BorderDefault),
 				t.Elevation.LG,
 			)
 			card.TransformOrigin(1, 1).Transition(exitTransition(motionToast, ui.Motion{Y: 8, Scale: .96, Opacity: 0}))
@@ -196,42 +163,33 @@ func (s *viewState) updateReadyPrompt(c *ui.Context) {
 			}
 			card.Children(func() {
 				balancedText(c, tr(c, "update.badge.available")).Bold().FontSize(t.Type.CardTitle).TextColor(t.Color.FgPrimary)
-				prettyText(c, trf(c, "update.prompt.ready_body", "version", ver)).
-					FontSize(t.Type.Body).TextColor(t.Color.FgSecondary)
+				prettyText(c, trf(c, "update.prompt.ready_body", "version", ver)).FontSize(t.Type.Body).TextColor(t.Color.FgSecondary)
 				if releaseURL := updateReleaseURL(st.Release); releaseURL != "" {
 					notesLabel := tr(c, "update.prompt.view_changelog")
 					notesBtn := components.Button(c, "", components.ButtonGhost).
 						Shrink(0).MinHeight(24).Padding(t.Density.Hairline, t.Density.Tight).
 						Radius(promptBtnRadius).AlignSelf(ui.Start).Cursor(ui.CursorPointer).Label(notesLabel)
 					notesBtn.Children(func() {
-						ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Hairline).Children(func() {
-							ui.Text(c, notesLabel).FontSize(t.Type.Body).
-								TextColor(t.Color.Info.Fg).Underline().UnderlineOffset(2).SingleLine()
+						hCenter(c, t.Density.Hairline, func() {
+							ui.Text(c, notesLabel).FontSize(t.Type.Body).TextColor(t.Color.Info.Fg).Underline().UnderlineOffset(2).SingleLine()
 							components.Icon(c, remixicon.ArrowUpRight).Size(13, 13).Shrink(0).TextColor(t.Color.Info.Fg).Role(ui.RoleNone)
 						})
 					})
-					if notesBtn.Clicked() {
-						s.openUpdateURL(c, releaseURL)
-					}
+					notesBtn.OnClick(func() { s.openUpdateURL(c, releaseURL) })
 				}
 				ui.Row(c).FillWidth().Justify(ui.End).AlignItems(ui.Center).Gap(t.Density.Stack).Padding(t.Density.Row, 0, 0, 0).Children(func() {
 					laterLabel := tr(c, "update.action.later")
 					laterBtn := styleButtonSize(c, components.Button(c, "", components.ButtonGhost), sizeMD).Radius(promptBtnRadius).Label(laterLabel)
-					laterBtn.Children(func() {
-						ui.Text(c, laterLabel).SingleLine().TextColor(t.Color.FgSecondary)
-					})
-					if laterBtn.Clicked() {
-						s.dismissUpdateReadyPrompt(st)
-					}
-					restartBtn := styleButtonSize(c, components.Button(c, tr(c, "update.action.update_and_restart"), components.ButtonPrimary), sizeMD).
-						Radius(promptBtnRadius).Disabled(s.updateRPCBusy)
-					if restartBtn.Clicked() {
+					laterBtn.Children(func() { ui.Text(c, laterLabel).SingleLine().TextColor(t.Color.FgSecondary) })
+					laterBtn.OnClick(func() { s.dismissUpdateReadyPrompt(st) })
+					styleButtonSize(c, components.Button(c, tr(c, "update.action.update_and_restart"), components.ButtonPrimary), sizeMD).
+						Radius(promptBtnRadius).Disabled(s.updateRPCBusy).OnClick(func() {
 						if s.effectiveUpdateWorkloads().Any() {
 							s.updateDialogOpen = true
 						} else {
 							s.triggerUpdateApply(false)
 						}
-					}
+					})
 				})
 			})
 		})
@@ -250,10 +208,7 @@ func (s *viewState) dismissUpdateReadyPrompt(st core.UpdateState) {
 var openUpdatePathFunc = core.OpenPathInOS
 
 func (s *viewState) applyUpdateState(next core.UpdateState) {
-	if next.State == "" {
-		return
-	}
-	if s.updateState.State == "" || next.Seq >= s.updateState.Seq {
+	if next.State != "" && (s.updateState.State == "" || next.Seq >= s.updateState.Seq) {
 		s.updateState = next
 	}
 }
@@ -273,10 +228,7 @@ func (s *viewState) triggerUpdateCheck() {
 	if checkFn == nil {
 		return
 	}
-	ctx := s.ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := s.nodeContext()
 	s.updateRPCBusy = true
 	go func() {
 		st, _ := checkFn(ctx)
@@ -315,10 +267,7 @@ func (s *viewState) triggerUpdateCancel() {
 }
 
 func (s *viewState) triggerUpdateApply(confirmStop bool) {
-	if s.updateRPCBusy {
-		return
-	}
-	if s.simulate(previewUpdateApply{confirmStopWorkloads: confirmStop}) {
+	if s.updateRPCBusy || s.simulate(previewUpdateApply{confirmStopWorkloads: confirmStop}) {
 		return
 	}
 	applyFn := s.updateApplyFn
@@ -328,10 +277,7 @@ func (s *viewState) triggerUpdateApply(confirmStop bool) {
 	if applyFn == nil {
 		return
 	}
-	ctx := s.ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := s.nodeContext()
 	s.updateRPCBusy = true
 	go func() {
 		st, err := applyFn(ctx, confirmStop)
@@ -346,10 +292,7 @@ func (s *viewState) triggerUpdateApply(confirmStop bool) {
 }
 
 func (s *viewState) triggerUpdateRetry() {
-	if s.updateRPCBusy {
-		return
-	}
-	if s.simulate(previewUpdateRetry{}) {
+	if s.updateRPCBusy || s.simulate(previewUpdateRetry{}) {
 		return
 	}
 	st := s.currentUpdateState()

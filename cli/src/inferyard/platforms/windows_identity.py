@@ -68,9 +68,7 @@ def _cuda_backend(process, engine):
         raise PreflightError("cuda_backend_library_not_loaded")
     return {
         "gpu_backend": {
-            "backend": "cuda",
-            "loaded_library": str(cuda),
-            "source": "process_memory_maps",
+            "backend": "cuda", "loaded_library": str(cuda), "source": "process_memory_maps",
         }
     }
 
@@ -88,8 +86,7 @@ def verify_process(config, model, engine, address, port):
         read_cwd=lambda proc: Path(proc.cwd()),
         check_listener=lambda _proc, pid, _pre: {
             "process_start_source": "GetProcessTimes:creation_FILETIME_100ns_since_1601",
-            "listener_inode": None,
-            "listener_identity": verify_listener(pid, address, port),
+            "listener_inode": None, "listener_identity": verify_listener(pid, address, port),
             "listener_source": "GetExtendedTcpTable:owner_pid",
         },
         after_recheck=(
@@ -113,10 +110,7 @@ def _cpu_model():
 
 
 def environment_snapshot(constants=None):
-    from inferyard.platforms.environment_constants import (
-        base_environment_snapshot,
-        constant_value,
-    )
+    from inferyard.platforms.environment_constants import base_environment_snapshot, constant_value
 
     memory = psutil.virtual_memory()
     battery = psutil.sensors_battery()

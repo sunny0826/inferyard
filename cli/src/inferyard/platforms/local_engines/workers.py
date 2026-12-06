@@ -16,10 +16,8 @@ _POLYSTRATA_WORKER_RETRY_ATTEMPTS = 3
 _POLYSTRATA_WORKER_RETRY_SLEEP_SECONDS = 0.05
 _POLYSTRATA_TRANSIENT_PREFLIGHT = frozenset(
     {
-        "local_engine_worker_tree_changed",
-        "service_process_unavailable",
-        "service_identity_unreadable",
-        "service_process_identity_changed",
+        "local_engine_worker_tree_changed", "service_process_unavailable",
+        "service_identity_unreadable", "service_process_identity_changed",
     }
 )
 
@@ -27,11 +25,8 @@ _POLYSTRATA_TRANSIENT_PREFLIGHT = frozenset(
 def format_worker_row(child: int, parent: int, start: int, raw: bytes, executable: Path, cwd: Path) -> dict:
     identity = cached_hash_file(Path(executable).resolve())
     return {
-        "pid": child,
-        "parent_pid": parent,
-        "start_ticks": start,
-        "executable_sha256": identity.sha256,
-        "argv_sha256": hashlib.sha256(raw).hexdigest(),
+        "pid": child, "parent_pid": parent, "start_ticks": start,
+        "executable_sha256": identity.sha256, "argv_sha256": hashlib.sha256(raw).hexdigest(),
         "cwd_sha256": hashlib.sha256(os.fsencode(cwd)).hexdigest(),
     }
 

@@ -31,16 +31,12 @@ func (s *viewState) resumeDirty() bool {
 }
 
 func (s *viewState) closeResumeDialog() {
-	s.resumeSource = nil
-	s.resumeDiscardConfirm = false
-	s.endpoint = ""
-	s.pid = ""
+	s.resumeSource, s.resumeDiscardConfirm, s.endpoint, s.pid = nil, false, "", ""
 }
 
 func (s *viewState) resumeDialog(c *ui.Context) {
 	open := s.resumeSource != nil
-	dirty := open && s.resumeDirty()
-	dialogOpen := open
+	dirty, dialogOpen := open && s.resumeDirty(), open
 	c.Key("resume-dialog")
 	studioDialog(c, &dialogOpen, components.DialogOptions{
 		Label:                tr(c, "dashboard.resume.dialog_label"),
@@ -58,17 +54,16 @@ func (s *viewState) resumeDialog(c *ui.Context) {
 				monoField(c, tr(c, "dashboard.resume.endpoint_label"), tr(c, "dashboard.resume.endpoint_desc"), "", endpointError, &s.endpoint)
 				monoField(c, tr(c, "dashboard.resume.pid_label"), tr(c, "dashboard.resume.pid_desc"), "", pidError, &s.pid)
 				cardDivider(c)
-				ui.Row(c).FillWidth().Justify(ui.End).Wrap().AlignItems(ui.Center).Gap(tokens(c).Density.CardGap).Children(func() {
-					if outlineButton(c, tr(c, "dashboard.resume.close_button")).Clicked() {
+				dialogActionsRow(c, func() {
+					outlineButton(c, tr(c, "dashboard.resume.close_button")).OnClick(func() {
 						if s.resumeDirty() {
 							s.resumeDiscardConfirm = true
 						} else {
 							dialogOpen = false
 						}
-					}
-					if primaryActionButton(c, tr(c, "dashboard.resume.confirm_button"), s.actionBusy("resume-run")).Disabled(s.busy || s.denied[s.resumeSource.Path]).Clicked() {
-						s.resume()
-					}
+					})
+					primaryActionButton(c, tr(c, "dashboard.resume.confirm_button"), s.actionBusy("resume-run")).
+						Disabled(s.busy || s.denied[s.resumeSource.Path]).OnClick(s.resume)
 				})
 			})
 		})
@@ -86,13 +81,8 @@ func (s *viewState) resumeDialog(c *ui.Context) {
 }
 
 func (s *viewState) resume() {
-	ee, pe := resumeErrors(s.endpoint, s.pid)
-	if ee != "" || pe != "" {
-		message := ee
-		if pe != "" {
-			message = pe
-		}
-		s.submissionFailed(&core.ApiError{Code: "invalid_request", Message: message})
+	if ee, pe := resumeErrors(s.endpoint, s.pid); ee != "" || pe != "" {
+		s.submissionFailed(&core.ApiError{Code: "invalid_request", Message: cmp.Or(pe, ee)})
 		return
 	}
 	if s.simulate(previewStartRun{bundle: emptyText(s.resumeSource.Bundle), resumePath: s.resumeSource.Path}) {
@@ -102,8 +92,7 @@ func (s *viewState) resume() {
 	endpoint, pid := strings.TrimSpace(s.endpoint), strings.TrimSpace(s.pid)
 	if pid != "" {
 		value, _ := strconv.ParseInt(pid, 10, 64)
-		req.EndpointUrl = &endpoint
-		req.ServerPid = &value
+		req.EndpointUrl, req.ServerPid = &endpoint, &value
 	}
 	s.workAs("resume-run", func() (string, *core.ApiError) {
 		task, e := s.service.Resume(req)
@@ -160,22 +149,15 @@ func runScore(r core.RunSummary) string {
 func benchmarkTaskTitle(c *ui.Context, task core.RunTask) string {
 	label := tr(c, "common.context_speed")
 	if speed := task.ContextSpeed; task.Kind == "context_speed" && speed != nil {
-		var parts []string
-		if model := cmp.Or(strings.TrimSpace(speed.DisplayModel), strings.TrimSpace(speed.Model)); model != "" {
-			parts = append(parts, model)
-		}
+		parts := appendNonEmpty(nil, cmp.Or(strings.TrimSpace(speed.DisplayModel), strings.TrimSpace(speed.Model)))
 		if speed.Context > 0 {
 			parts = append(parts, speedContext(speed.Context))
 		}
 		return strings.Join(append(parts, label), " · ")
 	}
-	bundle := strings.TrimSpace(emptyText(task.Bundle))
-	model := strings.TrimSpace(task.ModelName)
+	bundle, model := strings.TrimSpace(emptyText(task.Bundle)), strings.TrimSpace(task.ModelName)
 	if model != "" {
-		if bundle != "" {
-			return model + " · " + bundle
-		}
-		return model
+		return joinParts(appendNonEmpty(nil, model, bundle))
 	}
 	if eng := strings.TrimSpace(task.EngineName); eng != "" && bundle != "" {
 		return eng + " · " + bundle
@@ -199,11 +181,8 @@ func macOSBatteryWarning(raw json.RawMessage) bool {
 		return false
 	}
 	platform, _ := hw["platform"].(string)
-	if platform != "Darwin" {
-		return false
-	}
 	online, ok := hw["ac_online"].(bool)
-	return ok && !online
+	return platform == "Darwin" && ok && !online
 }
 
 func failureView(c *ui.Context, title string, e *core.ApiError, next string) {
@@ -221,10 +200,7 @@ func failureView(c *ui.Context, title string, e *core.ApiError, next string) {
 func localBackendLabel(family string) string {
 	switch family {
 	case "llama-cpp":
-		if runtime.GOOS == "darwin" {
-			return l10n.TR("dashboard.exec.backend_llamacpp_metal")
-		}
-		return "llama.cpp"
+		return pick(runtime.GOOS == "darwin", l10n.TR("dashboard.exec.backend_llamacpp_metal"), "llama.cpp")
 	case "mlx-lm":
 		return l10n.TR("dashboard.exec.backend_mlx_metal")
 	case "":
@@ -250,11 +226,10 @@ func localSummaryContextSize(w *viewState) int64 {
 	if reused, ok := w.reusableStandaloneService(w.model, w.engine); ok && reused.ContextSize > 0 {
 		return reused.ContextSize
 	}
-	model := w.selectedModel()
-	if model == nil {
-		return w.benchmarkDefaultContext(core.ModelAsset{}, false, defaultBenchmarkContextSize)
+	if model := w.selectedModel(); model != nil {
+		return w.benchmarkDefaultContext(*model, true, defaultBenchmarkContextSize)
 	}
-	return w.benchmarkDefaultContext(*model, true, defaultBenchmarkContextSize)
+	return w.benchmarkDefaultContext(core.ModelAsset{}, false, defaultBenchmarkContextSize)
 }
 
 func prismBackendLabel(w *viewState) string {
@@ -307,8 +282,7 @@ func launchSummaryLine(w *viewState) string {
 	if w == nil || w.engine == "" || w.model == "" {
 		return ""
 	}
-	thinking := reasoningModeSummaryLabel(w.effectiveReasoningMode())
-	backend := prismBackendLabel(w)
+	thinking, backend := reasoningModeSummaryLabel(w.effectiveReasoningMode()), prismBackendLabel(w)
 	if e := w.localEngine(); e != nil {
 		if e.Family == "lmstudio" {
 			return l10n.TRf("dashboard.exec.summary_lmstudio", "backend", localBackendLabel(e.Family), "thinking", thinking)
@@ -325,8 +299,7 @@ func lmStudioHandoffNotice(w *viewState) string {
 	if w == nil {
 		return ""
 	}
-	e := w.localEngine()
-	if e == nil || e.Family != "lmstudio" || len(w.checkedBundles()) <= 1 {
+	if e := w.localEngine(); e == nil || e.Family != "lmstudio" || len(w.checkedBundles()) <= 1 {
 		return ""
 	}
 	return l10n.TR("dashboard.exec.lmstudio_handoff")

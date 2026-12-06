@@ -11,11 +11,7 @@ from inferyard.provisioning.preparation_io import PreparationError
 
 
 def install_managed_venv(
-    destination: Path,
-    params: dict,
-    *,
-    progress_stream: bool,
-    upgrade: bool = False,
+    destination: Path, params: dict, *, progress_stream: bool, upgrade: bool = False,
     uv_finder=None,
 ) -> dict:
     from inferyard.node.rpc import RPCError

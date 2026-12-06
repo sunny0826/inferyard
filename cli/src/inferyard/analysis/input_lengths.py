@@ -14,17 +14,13 @@ _DISPLAY_ORDER = ("completed", "failed", "invalid", "cancelled", "not_executed")
 _STATES = tuple(sorted(EXECUTION_STATES, key=_DISPLAY_ORDER.index))
 _RES_KEYS = ("metric_id", "definition_version", "statistic", "unit", "layer", "source")
 _RES_LIMITS = {
-    "distribution_of_per_request_resource_observations",
-    "completed_and_failed_requests_included",
-    "not_whole_cohort_continuous_resource_measurement",
-    "no_cross_source_pooling",
+    "distribution_of_per_request_resource_observations", "completed_and_failed_requests_included",
+    "not_whole_cohort_continuous_resource_measurement", "no_cross_source_pooling",
     "nearest_rank.phase2.v1",
 }
 _POS_LIMITS = [
-    "variants_are_not_independent_questions",
-    "position_is_character_midpoint_in_frozen_body",
-    "no_long_context_comprehension_generalization",
-    "comparison_gate_pending",
+    "variants_are_not_independent_questions", "position_is_character_midpoint_in_frozen_body",
+    "no_long_context_comprehension_generalization", "comparison_gate_pending",
 ]
 
 
@@ -81,20 +77,15 @@ def resource_cohort(requests, observations):
         stats = distribution(values)
         series.append(
             {
-                **dict(zip(_RES_KEYS, key, strict=True)),
-                "valid_executed": len(valid),
-                "observed_requests": len(values),
-                "missing_requests": len(valid) - len(values),
-                "missing_reasons": dict(sorted(reasons.items())),
-                "min": stats["min"],
-                "p50": stats["p50"],
-                "max": stats["max"],
+                **dict(zip(_RES_KEYS, key, strict=True)), "valid_executed": len(valid),
+                "observed_requests": len(values), "missing_requests": len(valid) - len(values),
+                "missing_reasons": dict(sorted(reasons.items())), "min": stats["min"],
+                "p50": stats["p50"], "max": stats["max"],
                 "limitations": sorted(limits | _RES_LIMITS),
             }
         )
     return {
-        "series": series,
-        "status": "available" if series else "missing",
+        "series": series, "status": "available" if series else "missing",
         "missing_reason": None if series else "no_resource_observations_for_valid_requests",
     }
 
@@ -124,8 +115,7 @@ def input_length_summary(run, workload, requests, counts, evidence, *, complete,
     groups, repeated = defaultdict(list), workload["protocol"]["kind"] == "duration"
     limits = [
         "actual_template_token_cohorts_not_theoretical_context_limit",
-        "acceptance_is_not_comprehension",
-        "performance_comparison_pending",
+        "acceptance_is_not_comprehension", "performance_comparison_pending",
         *(["repeated_probes_not_independent_cases"] if repeated else []),
     ]
     for row in requests:
@@ -155,25 +145,19 @@ def input_length_summary(run, workload, requests, counts, evidence, *, complete,
         observed = bool(valid) and complete
         quality_known = observed and not unknown_scores and category not in ("performance", "svg") and not repeated
         row = {
-            "category": category,
-            "actual_input_tokens": actual,
+            "category": category, "actual_input_tokens": actual,
             "input_target_tokens": workload["input_target_tokens"],
             "output_budget_tokens": workload["output_budget_tokens"],
-            "planned": None if repeated else len(rows),
-            "attempts": len(rows),
-            "valid_executed": len(valid),
-            "completed": len(completed),
-            "failed": len(valid) - len(completed),
-            "excluded": len(rows) - len(valid),
+            "planned": None if repeated else len(rows), "attempts": len(rows),
+            "valid_executed": len(valid), "completed": len(completed),
+            "failed": len(valid) - len(completed), "excluded": len(rows) - len(valid),
             "unscorable_completed": unknown_scores,
             "completion_rate": len(completed) / len(valid) if observed else None,
             "quality_rate": passed / len(valid) if quality_known else None,
             "completed_latency_p50_ms": distribution(times)["p50"],
             "request_ids": [r["request_id"] for r in rows],
             "case_template_hashes": {r["case_id"]: counts.get(r["case_id"], {}).get("template_prompt_sha256") for r in rows},
-            "limitations": limits,
-            "resources": resource_cohort(rows, resources),
-            "outcomes": outcome_cohort(rows),
+            "limitations": limits, "resources": resource_cohort(rows, resources), "outcomes": outcome_cohort(rows),
         }
         bins.append(row)
         if actual is None:
@@ -227,12 +211,9 @@ def position_summary(run, workload, requests, counts, evidence, *, complete):
         fractions, positions = position_pattern(rec)
         groups[(rec["family_id"], rec["task_kind"], actual, tuple(positions), row["category"])].append(row)
         variants.append({
-            "case_id": row["case_id"],
-            "family_id": rec["family_id"],
-            "prompt_sha256": rec["prompt_sha256"],
-            "actual_input_tokens": actual,
-            "position_fractions": fractions,
-            "positions": positions,
+            "case_id": row["case_id"], "family_id": rec["family_id"],
+            "prompt_sha256": rec["prompt_sha256"], "actual_input_tokens": actual,
+            "position_fractions": fractions, "positions": positions,
         })
     bins = []
     for (family, task, actual, positions, category), rows in sorted(groups.items(), key=lambda item: str(item[0])):
@@ -255,8 +236,6 @@ def position_summary(run, workload, requests, counts, evidence, *, complete):
         )
     return {
         "family_count": len({r["family_id"] for r in records.values()}),
-        "variant_count": len(records),
-        "variants": variants,
-        "bins": bins,
+        "variant_count": len(records), "variants": variants, "bins": bins,
         "limitations": list(_POS_LIMITS),
     }, output.items

@@ -44,15 +44,10 @@ def _span_coverage(row, selected):
 def counter_delta(row, samples, metric, endpoint):
     selected, excluded, reasons = select_samples(row, samples, metric, endpoint)
     result = {
-        "value": None,
-        "interval": None,
-        "coverage": None,
-        "sample_count": len(selected),
-        "excluded": excluded,
-        "reason": None,
+        "value": None, "interval": None, "coverage": None, "sample_count": len(selected),
+        "excluded": excluded, "reason": None,
         "limitations": ["counter_interval_uses_read_midpoints", "coverage_is_endpoint_span"],
-        "scale": None,
-        "largest_sample_gap_ns": None,
+        "scale": None, "largest_sample_gap_ns": None,
     }
     if row["execution_state"] not in ("completed", "failed"):
         return {**result, "reason": "request_not_validly_executed"}
@@ -79,9 +74,7 @@ def counter_delta(row, samples, metric, endpoint):
         return {**result, "reason": "nonpositive_counter_interval"}
     coverage = (right - left) / (row["t_terminal_ns"] - row["t_send_ns"])
     result.update(
-        value=last["value"] - first["value"],
-        interval=(left, right),
-        coverage=coverage,
+        value=last["value"] - first["value"], interval=(left, right), coverage=coverage,
         scale=first[scale_key],
         largest_sample_gap_ns=max(sample_time(b) - sample_time(a) for a, b in pairs),
     )
@@ -188,8 +181,7 @@ def add_sensor_observations(output, requests, samples):
                         limits=[
                             semantics, "no_throttling_inference",
                             "sampled_extremum_not_instantaneous_peak",
-                            "coverage_is_sample_span_not_continuous_observation",
-                            *reasons,
+                            "coverage_is_sample_span_not_continuous_observation", *reasons,
                         ],
                     )
 
@@ -210,11 +202,8 @@ def build_resource_observations(run, workload_id, requests, samples, config, evi
             )
 
         for code, stat in (
-            ("C01", "observed_min"),
-            ("C02", "observed_peak"),
-            ("C03", "peak_minus_idle_baseline"),
-            ("C04", "observed_cpu_seconds"),
-            ("C05", "observed_single_core_percent"),
+            ("C01", "observed_min"), ("C02", "observed_peak"), ("C03", "peak_minus_idle_baseline"),
+            ("C04", "observed_cpu_seconds"), ("C05", "observed_single_core_percent"),
         ):
             add(code, stat, metrics[code])
         cpu = metrics["C04"]

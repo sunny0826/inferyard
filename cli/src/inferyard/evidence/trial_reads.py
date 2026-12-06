@@ -5,15 +5,13 @@ from pathlib import Path
 
 from inferyard.contracts.validation import strict_json_loads
 from inferyard.errors import ContractError, EvidenceError, UnsupportedFormat
-from inferyard.evidence.formats import require_core
-from inferyard.evidence.request_snapshots import require_current_sources
-from inferyard.evidence.storage import local_file
+from inferyard.evidence.storage import require_core, local_file
+from inferyard.evidence.reference import require_current_sources
 
 SIDECARS = frozenset("environment.end.json environment.jsonl schedule.jsonl external-cpu.jsonl".split())
 INPUT_FILES = {"run": "run.json", "plan": "plan.json", "selection": "selection.json", "config": "config.frozen.json", "bundle": "bundle.json"}
 OBSERVATION_FILES = {
-    ("parent", "prepare"): "parent.json",
-    ("service_binding", "prepare"): "service-binding.json",
+    ("parent", "prepare"): "parent.json", ("service_binding", "prepare"): "service-binding.json",
     ("service_reuse", "prepare"): "service-reuse.json",
     ("safety_policy", "prepare"): "safety-policy.json",
     ("environment", "start"): "environment.start.json",
@@ -23,13 +21,11 @@ OBSERVATION_FILES = {
     ("recovery", "post_idle"): "recovery.json",
     ("token_budgets", "prepare"): "token-budgets.v2.json",
     ("input_target_check", "prepare"): "input-target-check.json",
-    ("collector", "prepare"): "collector.json",
-    ("observer", "prepare"): "observer.json",
+    ("collector", "prepare"): "collector.json", ("observer", "prepare"): "observer.json",
     ("boundary_observer", "prepare"): "boundary-observer.json",
     ("effective_parameters", "ordinary"): "effective-ordinary.json",
     ("effective_parameters", "stream"): "effective-stream.json",
-    ("identity", None): "identity.json",
-    ("safety_check", "finalizing"): "safety-check.json",
+    ("identity", None): "identity.json", ("safety_check", "finalizing"): "safety-check.json",
     ("execution_budget", "finalizing"): "execution-budget.json",
 }
 BASE_FILES = frozenset("inputs.json observations.jsonl request-bodies.jsonl events.jsonl memory.jsonl environment.jsonl schedule.jsonl".split())
@@ -166,8 +162,7 @@ class BaselineEvidence:
 
     _observations = {
         ("environment", "start"): "environment.start.json",
-        ("environment", "end"): "environment.end.json",
-        ("collector", "prepare"): "collector.json",
+        ("environment", "end"): "environment.end.json", ("collector", "prepare"): "collector.json",
         ("boundary_observer", "prepare"): "boundary-observer.json",
     }
     _logs = frozenset("environment.jsonl schedule.jsonl external-cpu.jsonl request-environment.jsonl".split())

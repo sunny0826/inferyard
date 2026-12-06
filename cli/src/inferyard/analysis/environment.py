@@ -2,34 +2,18 @@
 
 from inferyard.contracts.environment_admission import requires_match
 from inferyard.errors import EvidenceError
-from inferyard.evidence.engine_capabilities import observation_sealed
+from inferyard.evidence.trial_evidence import observation_sealed
 from inferyard.evidence.trial_reads import environment_reads
-from inferyard.platforms.cpu_policy import assess as assess_cpu_policies
-from inferyard.platforms.external_cpu import reduce_external_cpu
-from inferyard.platforms.external_cpu_windows import assess_windows
+from inferyard.platforms.linux_environment import assess_cpu_policies
+from inferyard.platforms.external_cpu import assess_windows, reduce_external_cpu
 
 LINUX_FIELDS = (
-    "ac_online",
-    "profile",
-    "governor",
-    "epp",
-    "scaling_driver",
-    "kernel",
-    "architecture",
-    "cpu_model",
-    "logical_cpus",
-    "memory_total_bytes",
+    "ac_online", "profile", "governor", "epp", "scaling_driver", "kernel", "architecture",
+    "cpu_model", "logical_cpus", "memory_total_bytes",
 )
 MACOS_FIELDS = (
-    "platform",
-    "ac_online",
-    "profile",
-    "macos_power_policy",
-    "kernel",
-    "architecture",
-    "cpu_model",
-    "logical_cpus",
-    "memory_total_bytes",
+    "platform", "ac_online", "profile", "macos_power_policy", "kernel", "architecture", "cpu_model",
+    "logical_cpus", "memory_total_bytes",
 )
 FIELDS = LINUX_FIELDS
 
@@ -93,7 +77,7 @@ def assess_environment(start, end, observations, conditions, requests):
         if gap > 2_000_000_000:
             reasons.add("environment_sampling_gap")
     if any(s.get("platform") == "Darwin" for s in snapshots):
-        from inferyard.platforms.power_macos import assess
+        from inferyard.platforms.macos_identity import assess_power_policy as assess
 
         policies = assess([s.get("macos_power_policy") for s in snapshots], conditions)
     else:

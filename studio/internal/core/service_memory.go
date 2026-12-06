@@ -2,15 +2,26 @@ package core
 
 import (
 	"bytes"
+	"cmp"
+	"context"
 	"encoding/json"
 	"math"
+	"os/exec"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 )
 
-const bytesPerGiB = 1024.0 * 1024.0 * 1024.0
+const (
+	bytesPerGiB                     = 1024.0 * 1024.0 * 1024.0
+	defaultRuntimeMemSampleInterval = 4 * time.Second
+	runtimeMemCommandTimeout        = 2 * time.Second
+	kibPerGiB                       = 1024.0 * 1024.0
+)
+
+var sampleProcessTreeRSSFunc = defaultSampleProcessTreeRSSGB
 
 type ServiceMemoryBudget struct {
 	TotalGB     float64 `json:"total_gb"`
@@ -23,14 +34,9 @@ type ServiceMemoryBudget struct {
 }
 
 type hardwareMemoryInfo struct {
-	TotalGB         float64
-	AvailableGB     float64
-	CapGB           float64
-	SnapshotFreeGB  float64
-	HasSnapshotFree bool
-	Unified         bool
-	UsingHostPool   bool
-	Known           bool
+	TotalGB, AvailableGB, CapGB, SnapshotFreeGB float64
+	HasSnapshotFree, Unified, UsingHostPool     bool
+	Known                                       bool
 }
 
 func roundMemoryGB(v float64) float64 {
@@ -40,15 +46,10 @@ func roundMemoryGB(v float64) float64 {
 	return math.Round(v*100) / 100
 }
 
-func isCPUOnlyGPULayers(gpuLayers *int) bool {
-	return gpuLayers != nil && *gpuLayers == 0
-}
+func isCPUOnlyGPULayers(gpuLayers *int) bool { return gpuLayers != nil && *gpuLayers == 0 }
 
 func serviceUsesMemoryPool(hw hardwareMemoryInfo, svcGPULayers *int) bool {
-	if hw.Unified {
-		return true
-	}
-	return isCPUOnlyGPULayers(svcGPULayers) == hw.UsingHostPool
+	return hw.Unified || isCPUOnlyGPULayers(svcGPULayers) == hw.UsingHostPool
 }
 
 func parseMemoryTimestamp(raw string) (time.Time, bool) {
@@ -59,10 +60,8 @@ func parseMemoryTimestamp(raw string) (time.Time, bool) {
 	if ts, err := time.Parse(time.RFC3339Nano, trimmed); err == nil {
 		return ts, true
 	}
-	if ts, err := time.Parse(time.RFC3339, trimmed); err == nil {
-		return ts, true
-	}
-	return time.Time{}, false
+	ts, err := time.Parse(time.RFC3339, trimmed)
+	return ts, err == nil
 }
 
 func serviceReflectedInSnapshot(startedAt string, capturedAt *string) bool {
@@ -70,14 +69,8 @@ func serviceReflectedInSnapshot(startedAt string, capturedAt *string) bool {
 		return false
 	}
 	capTime, okCap := parseMemoryTimestamp(*capturedAt)
-	if !okCap {
-		return false
-	}
 	startTime, okStart := parseMemoryTimestamp(startedAt)
-	if !okStart {
-		return false
-	}
-	return !startTime.After(capTime)
+	return okCap && okStart && !startTime.After(capTime)
 }
 
 func parseHardwareMemoryBudget(snapshot json.RawMessage, forceHostMemory bool) hardwareMemoryInfo {
@@ -99,12 +92,11 @@ func parseHardwareMemoryBudget(snapshot json.RawMessage, forceHostMemory bool) h
 			} `json:"gpu"`
 		} `json:"hardware"`
 	}
-	if err := json.Unmarshal(trimmed, &doc); err != nil {
+	if json.Unmarshal(trimmed, &doc) != nil {
 		return hardwareMemoryInfo{}
 	}
 
-	var discreteVRAMBytes int64
-	var discreteFreeBytes int64
+	var discreteVRAMBytes, discreteFreeBytes int64
 	hasDiscreteFree := false
 	if !doc.Hardware.AppleSilicon {
 		for _, dev := range doc.Hardware.GPU.Devices {
@@ -120,19 +112,17 @@ func parseHardwareMemoryBudget(snapshot json.RawMessage, forceHostMemory bool) h
 			}
 		}
 	}
-	build := func(totalBytes int64, freeBytes int64, hasFree bool, capRatio float64, unified, hostPool bool) hardwareMemoryInfo {
+	build := func(totalBytes, freeBytes int64, hasFree bool, capRatio float64, unified, hostPool bool) hardwareMemoryInfo {
 		total := float64(totalBytes) / bytesPerGiB
 		capGB := total * capRatio
-		avail := capGB
-		var snapFree float64
+		avail, snapFree := capGB, 0.0
 		if hasFree {
 			snapFree = float64(freeBytes) / bytesPerGiB
 			avail = min(avail, snapFree)
 		}
 		return hardwareMemoryInfo{
 			TotalGB: roundMemoryGB(total), AvailableGB: roundMemoryGB(avail), CapGB: roundMemoryGB(capGB),
-			SnapshotFreeGB: roundMemoryGB(snapFree), HasSnapshotFree: hasFree,
-			Unified: unified, UsingHostPool: hostPool, Known: true,
+			SnapshotFreeGB: roundMemoryGB(snapFree), HasSnapshotFree: hasFree, Unified: unified, UsingHostPool: hostPool, Known: true,
 		}
 	}
 	hasDiscreteGPU := !doc.Hardware.AppleSilicon && discreteVRAMBytes > 0
@@ -153,7 +143,7 @@ func parseHardwareMemoryBudget(snapshot json.RawMessage, forceHostMemory bool) h
 	return hardwareMemoryInfo{}
 }
 
-func EstimateModelWeightsAndKVGB(sizeBytes int64, contextSize int64, kvFactor float64) (weightsGB, kvGB, totalGB float64, ok bool) {
+func EstimateModelWeightsAndKVGB(sizeBytes, contextSize int64, kvFactor float64) (weightsGB, kvGB, totalGB float64, ok bool) {
 	if sizeBytes <= 0 {
 		return 0, 0, 0, false
 	}
@@ -165,17 +155,11 @@ func EstimateModelWeightsAndKVGB(sizeBytes int64, contextSize int64, kvFactor fl
 		kvFactor = 1.0
 	}
 	weights := roundMemoryGB(modelGB * 1.15)
-	kvBase := modelGB * 0.08
-	if kvBase < 0.25 {
-		kvBase = 0.25
-	}
-	kv := roundMemoryGB((float64(contextSize) / 8192.0) * kvBase * kvFactor)
-	total := roundMemoryGB(math.Max(0.1, weights+kv))
-	return weights, kv, total, true
+	kv := roundMemoryGB((float64(contextSize) / 8192.0) * max(modelGB*0.08, 0.25) * kvFactor)
+	return weights, kv, roundMemoryGB(max(0.1, weights+kv)), true
 }
 
 func ExtraArgsKVFactor(family string, extraArgs []string) float64 {
-	fam := strings.TrimSpace(family)
 	readFlag := func(names ...string) string {
 		val := ""
 		for i := 0; i < len(extraArgs); i++ {
@@ -186,18 +170,16 @@ func ExtraArgsKVFactor(family string, extraArgs []string) float64 {
 					i++
 					break
 				}
-				if strings.HasPrefix(tok, n+"=") {
-					val = strings.TrimPrefix(tok, n+"=")
+				if after, ok := strings.CutPrefix(tok, n+"="); ok {
+					val = after
 					break
 				}
 			}
 		}
 		return strings.TrimSpace(val)
 	}
-	switch fam {
+	switch strings.TrimSpace(family) {
 	case "", "llama-cpp":
-		ctk := readFlag("-ctk", "--cache-type-k")
-		ctv := readFlag("-ctv", "--cache-type-v")
 		factorFor := func(t string) float64 {
 			switch strings.ToLower(t) {
 			case "q8_0":
@@ -208,13 +190,9 @@ func ExtraArgsKVFactor(family string, extraArgs []string) float64 {
 				return 1.0
 			}
 		}
-		kFactor := factorFor(ctk)
-		vFactor := factorFor(ctv)
-		factor := (kFactor + vFactor) / 2.0
-		if npStr := readFlag("-np", "--parallel"); npStr != "" {
-			if np, err := strconv.Atoi(npStr); err == nil && np > 1 {
-				factor *= 1.0 + math.Min(float64(np-1), 7.0)*0.22
-			}
+		factor := (factorFor(readFlag("-ctk", "--cache-type-k")) + factorFor(readFlag("-ctv", "--cache-type-v"))) / 2.0
+		if np, err := strconv.Atoi(readFlag("-np", "--parallel")); err == nil && np > 1 {
+			factor *= 1.0 + min(float64(np-1), 7.0)*0.22
 		}
 		return factor
 	case "vllm":
@@ -225,7 +203,7 @@ func ExtraArgsKVFactor(family string, extraArgs []string) float64 {
 	return 1.0
 }
 
-func estimateModelMemoryGB(sizeBytes int64, contextSize int64) (float64, bool) {
+func estimateModelMemoryGB(sizeBytes, contextSize int64) (float64, bool) {
 	_, _, total, ok := EstimateModelWeightsAndKVGB(sizeBytes, contextSize, 1.0)
 	return total, ok
 }
@@ -260,10 +238,7 @@ func effectiveAvailableMemoryGB(hw hardwareMemoryInfo, reflectedUsedGB, excluded
 	}
 	avail := hw.CapGB
 	if hw.HasSnapshotFree {
-		snapCeiling := hw.SnapshotFreeGB + reflectedUsedGB + excludedReflectedGB
-		if snapCeiling < avail {
-			avail = snapCeiling
-		}
+		avail = min(avail, hw.SnapshotFreeGB+reflectedUsedGB+excludedReflectedGB)
 	}
 	return roundMemoryGB(avail)
 }
@@ -274,11 +249,7 @@ func (s *Service) activeServicesMemoryForPoolLocked(reg registryData, hw hardwar
 		if e.state.EstimatedMemoryGB > 0 {
 			return e.state.EstimatedMemoryGB
 		}
-		modelKey := e.state.ModelName
-		if modelKey == "" {
-			modelKey = e.state.Model
-		}
-		if sizeBytes, ok := modelSizeBytesFromRegistry(reg, modelKey); ok {
+		if sizeBytes, ok := modelSizeBytesFromRegistry(reg, cmp.Or(e.state.ModelName, e.state.Model)); ok {
 			if est, ok := estimateModelMemoryGB(sizeBytes, e.state.ContextSize); ok {
 				return est
 			}
@@ -290,10 +261,7 @@ func (s *Service) activeServicesMemoryForPoolLocked(reg registryData, hw hardwar
 			return
 		}
 		seen[e] = true
-		if e.state.State != "starting" && e.state.State != "running" {
-			return
-		}
-		if hw.Known && !serviceUsesMemoryPool(hw, e.state.GPULayers) {
+		if (e.state.State != "starting" && e.state.State != "running") || (hw.Known && !serviceUsesMemoryPool(hw, e.state.GPULayers)) {
 			return
 		}
 		usage := entryUsage(e)
@@ -317,13 +285,10 @@ func (s *Service) activeServicesMemoryForPoolLocked(reg registryData, hw hardwar
 	}
 	accumulate(s.engine)
 	for id, prep := range s.preparingServices {
-		if excludeServiceID != "" && id == excludeServiceID {
+		if (excludeServiceID != "" && id == excludeServiceID) || (hw.Known && !serviceUsesMemoryPool(hw, prep.gpuLayers)) {
 			continue
 		}
-		if e, ok := s.services[id]; ok && e != nil && (e.state.State == "starting" || e.state.State == "running") {
-			continue
-		}
-		if hw.Known && !serviceUsesMemoryPool(hw, prep.gpuLayers) {
+		if e := s.services[id]; e != nil && (e.state.State == "starting" || e.state.State == "running") {
 			continue
 		}
 		if prep.estimatedMemoryGB > 0 {
@@ -358,29 +323,24 @@ func engineFamilyFromRegistry(reg registryData, engine string) string {
 }
 
 func (s *Service) checkServiceMemoryBudgetWithArgsLocked(model, engine string, contextSize int64, gpuLayers *int, extraArgs []string, reg registryData) ServiceMemoryBudget {
-	model = strings.TrimSpace(model)
-	engine = strings.TrimSpace(engine)
+	model, engine = strings.TrimSpace(model), strings.TrimSpace(engine)
 	excludeID := ""
 	if model != "" && engine != "" {
 		excludeID = ServiceIDFor(model, engine)
 	}
-
 	hw := parseHardwareMemoryBudget(s.device.Snapshot, isCPUOnlyGPULayers(gpuLayers))
 	used, reflectedUsed, excludedReflected := s.activeServicesMemoryForPoolLocked(reg, hw, excludeID, s.device.CapturedAt)
-
 	availGB := effectiveAvailableMemoryGB(hw, reflectedUsed, excludedReflected)
 	var est float64
 	var estKnown bool
 	if sizeBytes, ok := modelSizeBytesFromRegistry(reg, model); ok {
-		kvFactor := ExtraArgsKVFactor(engineFamilyFromRegistry(reg, engine), extraArgs)
-		_, _, est, estKnown = EstimateModelWeightsAndKVGB(sizeBytes, contextSize, kvFactor)
+		_, _, est, estKnown = EstimateModelWeightsAndKVGB(sizeBytes, contextSize, ExtraArgsKVFactor(engineFamilyFromRegistry(reg, engine), extraArgs))
 	}
-
-	remaining := roundMemoryGB(math.Max(0, availGB-used))
+	remaining := roundMemoryGB(max(0, availGB-used))
 	known := hw.Known && estKnown
 	return ServiceMemoryBudget{
-		TotalGB: hw.TotalGB, AvailableGB: availGB, UsedGB: used, EstimatedGB: est, RemainingGB: remaining,
-		Enough: !known || est <= remaining+1e-6, Known: known,
+		TotalGB: hw.TotalGB, AvailableGB: availGB, UsedGB: used, EstimatedGB: est,
+		RemainingGB: remaining, Enough: !known || est <= remaining+1e-6, Known: known,
 	}
 }
 
@@ -400,22 +360,106 @@ func (s *Service) CurrentServiceMemorySummary() ServiceMemoryBudget {
 	hw := parseHardwareMemoryBudget(s.device.Snapshot, false)
 	used, reflectedUsed, _ := s.activeServicesMemoryForPoolLocked(reg, hw, "", s.device.CapturedAt)
 	s.mu.Unlock()
-
-	availGB := effectiveAvailableMemoryGB(hw, reflectedUsed, 0)
-	remaining := roundMemoryGB(math.Max(0, availGB-used))
 	if !hw.Known {
-		return ServiceMemoryBudget{
-			UsedGB: used,
-			Enough: true,
-			Known:  false,
+		return ServiceMemoryBudget{UsedGB: used, Enough: true}
+	}
+	availGB := effectiveAvailableMemoryGB(hw, reflectedUsed, 0)
+	remaining := roundMemoryGB(max(0, availGB-used))
+	return ServiceMemoryBudget{TotalGB: hw.TotalGB, AvailableGB: availGB, UsedGB: used, RemainingGB: remaining, Enough: remaining > 0, Known: true}
+}
+
+func sampleProcessTreeRSSGB(pids []int) *float64 { return sampleProcessTreeRSSFunc(pids) }
+
+func defaultSampleProcessTreeRSSGB(pids []int) *float64 {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	clean := uniquePositivePIDs(pids)
+	if len(clean) == 0 {
+		return nil
+	}
+	if gb, ok := sampleProcessTreeRSSNativeGB(clean); ok {
+		return gb
+	}
+	parts := make([]string, len(clean))
+	for i, pid := range clean {
+		parts[i] = strconv.Itoa(pid)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), runtimeMemCommandTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "ps", "-o", "rss=", "-p", strings.Join(parts, ","))
+	var out boundedProcessOutput
+	cmd.Stdout = &out
+	_ = cmd.Run()
+	if ctx.Err() != nil {
+		return nil
+	}
+	return parsePSRSSOutputGB(out.Bytes())
+}
+
+func parsePSRSSOutputGB(output []byte) *float64 {
+	var totalKB int64
+	for _, line := range strings.Split(string(output), "\n") {
+		if kb, err := strconv.ParseInt(strings.TrimSpace(line), 10, 64); err == nil && kb > 0 {
+			totalKB += kb
 		}
 	}
-	return ServiceMemoryBudget{
-		TotalGB:     hw.TotalGB,
-		AvailableGB: availGB,
-		UsedGB:      used,
-		RemainingGB: remaining,
-		Enough:      remaining > 0,
-		Known:       true,
+	if totalKB <= 0 {
+		return nil
 	}
+	rounded := max(math.Round((float64(totalKB)/kibPerGiB)*100)/100, 0.01)
+	return &rounded
 }
+
+func uniquePositivePIDs(pids []int) []int {
+	if len(pids) == 0 {
+		return nil
+	}
+	seen := make(map[int]bool, len(pids))
+	out := make([]int, 0, len(pids))
+	for _, pid := range pids {
+		if pid > 0 && !seen[pid] {
+			seen[pid] = true
+			out = append(out, pid)
+		}
+	}
+	return out
+}
+
+func entryProcessPIDsLocked(e *engineEntry) []int {
+	if e == nil {
+		return nil
+	}
+	if len(e.pidSnapshot) > 0 {
+		return e.pidSnapshot
+	}
+	if e.state.Pid > 0 {
+		return []int{int(e.state.Pid)}
+	}
+	return nil
+}
+
+func (s *Service) maybeSampleRuntimeMemory(e *engineEntry, lastSample *time.Time, force bool) {
+	if e == nil || (!force && lastSample != nil && !lastSample.IsZero() && time.Since(*lastSample) < cmp.Or(s.runtimeMemInterval, defaultRuntimeMemSampleInterval)) {
+		return
+	}
+	s.mu.Lock()
+	running, pids := e.state.State == "running", entryProcessPIDsLocked(e)
+	s.mu.Unlock()
+	if !running || len(pids) == 0 {
+		return
+	}
+	sampled := sampleProcessTreeRSSGB(pids)
+	if lastSample != nil {
+		*lastSample = time.Now()
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if e.state.State != "running" || equalFloatPtr(e.state.RuntimeMemoryGB, sampled) {
+		return
+	}
+	e.state.RuntimeMemoryGB = sampled
+	s.Bus.Publish("services.memory", map[string]any{"services": s.managedServicesLocked(), "engine": clone(e.state)})
+}
+
+func equalFloatPtr(a, b *float64) bool { return (a == nil && b == nil) || (a != nil && b != nil && *a == *b) }

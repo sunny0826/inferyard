@@ -28,8 +28,7 @@ func (s *viewState) syncNodeState() {
 	}
 	node := s.activeNode()
 	if node.Record.NodeID != core.LocalNodeID && s.nodes.catalogNodeID != node.Record.NodeID {
-		catalog, err := s.service.EngineCatalogForNode(node.Record.NodeID)
-		if err == nil {
+		if catalog, err := s.service.EngineCatalogForNode(node.Record.NodeID); err == nil {
 			s.nodes.catalog = catalog
 			s.nodes.catalogNodeID = node.Record.NodeID
 		}
@@ -42,11 +41,9 @@ func (s *viewState) syncRemoteRecentServicesCache() {
 	}
 	cache := make(map[string][]core.ServicePreset, len(s.nodes.snapshots))
 	for _, snap := range s.nodes.snapshots {
-		id := snap.Record.NodeID
-		if id == "" || id == core.LocalNodeID {
-			continue
+		if id := snap.Record.NodeID; id != "" && id != core.LocalNodeID {
+			cache[id] = s.service.RecentNodeServices(id)
 		}
-		cache[id] = s.service.RecentNodeServices(id)
 	}
 	s.nodes.recentServices = cache
 }
@@ -59,8 +56,7 @@ func (s *viewState) ingestNodeEvents(events []core.Event) {
 	for _, event := range events {
 		switch event.Type {
 		case "node.pairing_requested":
-			s.nodes.addOpen = true
-			sync = true
+			s.nodes.addOpen, sync = true, true
 		case "node.download.updated":
 			sync = true
 		case "remote_report.imported":
@@ -83,8 +79,7 @@ func (s *viewState) refreshUnifiedReports() {
 	if s.service == nil || s.preview != nil {
 		return
 	}
-	reports, err := s.service.AllReports()
-	if err == nil {
+	if reports, err := s.service.AllReports(); err == nil {
 		s.nodes.unifiedReports = reports
 		s.nodes.reportsLoaded = true
 	}
@@ -191,17 +186,17 @@ func (s *viewState) openServiceTunnel(node core.NodeSnapshot, service core.Engin
 	if service.Port < 1 {
 		return
 	}
-	req := remote.OpenTunnelRequest{
-		NodeID: node.Record.NodeID, NodeName: node.Record.DisplayName,
-		ServiceID: service.ServiceID, ModelName: s.serviceModelTitle(nil, service),
-		EngineName: serviceEngineTitle(service), RemotePort: service.Port,
-	}
 	open := s.nodes.openTunnelFn
 	if open == nil && s.service != nil {
 		open = s.service.OpenNodeTunnel
 	}
 	if open == nil {
 		return
+	}
+	req := remote.OpenTunnelRequest{
+		NodeID: node.Record.NodeID, NodeName: node.Record.DisplayName,
+		ServiceID: service.ServiceID, ModelName: s.serviceModelTitle(nil, service),
+		EngineName: serviceEngineTitle(service), RemotePort: service.Port,
 	}
 	if _, err := open(s.ctx, req); err != nil {
 		s.failure, s.failurePage = err, s.selected
@@ -295,13 +290,8 @@ func (s *viewState) saveNodeName(nodeID string) {
 	})
 }
 
-func (s *viewState) checkNode(nodeID string) {
-	s.probeNodes(nodeID, false)
-}
-
-func (s *viewState) checkAllNodes() {
-	s.probeNodes("", false)
-}
+func (s *viewState) checkNode(nodeID string) { s.probeNodes(nodeID, false) }
+func (s *viewState) checkAllNodes()          { s.probeNodes("", false) }
 
 func (s *viewState) probeNodes(nodeID string, rescan bool) {
 	if s.busy || s.nodes.checkAllBusy || (nodeID == "" && len(s.nodes.checking) != 0) || s.nodeChecking(nodeID) {
@@ -323,10 +313,7 @@ func (s *viewState) probeNodes(nodeID string, rescan bool) {
 	if nodeID == "" {
 		s.nodes.checkAllBusy = true
 	} else {
-		if s.nodes.checking == nil {
-			s.nodes.checking = make(map[string]bool)
-		}
-		s.nodes.checking[nodeID] = true
+		setMap(&s.nodes.checking, nodeID, true)
 	}
 	node, _ := s.findNode(nodeID)
 	run := func() (string, *core.ApiError) {
@@ -386,8 +373,7 @@ func (s *viewState) probeNodes(nodeID string, rescan bool) {
 	if s.nodes.scheduleNodeProbeFn != nil {
 		originPage := s.selected
 		s.nodes.scheduleNodeProbeFn(func() {
-			message, err := run()
-			if err != nil {
+			if message, err := run(); err != nil {
 				s.failure, s.failurePage = err, originPage
 			} else {
 				s.enqueueStatusToast(message)
@@ -416,11 +402,9 @@ func (s *viewState) confirmRemoveNode(nodeID string, cleanCache bool) {
 			return "", err
 		}
 		s.updateView(func() {
-			s.nodes.removeOpen = false
-			s.nodes.removeTargetID = ""
+			s.nodes.removeOpen, s.nodes.removeTargetID = false, ""
 			if s.nodes.configNodeID == nodeID {
-				s.nodes.configOpen = false
-				s.nodes.configNodeID = ""
+				s.nodes.configOpen, s.nodes.configNodeID = false, ""
 			}
 			delete(s.nodes.downloadRequests, nodeID)
 			delete(s.nodes.remoteStarterSelected, nodeID)

@@ -9,63 +9,41 @@ import shutil
 import subprocess
 
 from inferyard.config.local_engines.polystrata import (
-    _check_gguf_arch,
-    _is_poly_config,
-    inspect_polystrata_payload,
+    _check_gguf_arch, _is_poly_config, inspect_polystrata_payload,
 )
 from inferyard.contracts.redaction import redact_sensitive_text
 from inferyard.contracts.validation import strict_json_loads
 from inferyard.errors import PreflightError
 from inferyard.platforms.local_engines.detect import build_installation
 from inferyard.platforms.local_engines.detect_polystrata import (
-    pick_venv_python,
-    polystrata_model_configs,
-    read_build_backend,
-    read_build_version,
+    pick_venv_python, polystrata_model_configs, read_build_backend, read_build_version,
     validate_polystrata_layout,
 )
 from inferyard.platforms.local_engines.strata_layout import resolve_q4_lite_reference
-from inferyard.provisioning.acquire_errors import classify_os_error, failure_details
-from inferyard.provisioning.engine_source_download import validate_sha256
+from inferyard.provisioning.preparation_io import (
+    classify_os_error, failure_details, PreparationError, linked, resolve_output_path,
+    write_installation_file,
+)
+from inferyard.provisioning.engine_source import validate_sha256
 from inferyard.provisioning.http_client import proxy_env_dict
 from inferyard.provisioning.polystrata_archive import (
-    DEFAULT_POLYSTRATA_SOURCE_BYTES,
-    DEFAULT_POLYSTRATA_SOURCE_SHA256,
-    DEFAULT_POLYSTRATA_SOURCE_URL,
-    INSTALLATION_FILE_NAME,
-    POLYSTRATA_PINNED_COMMIT,
-    POLYSTRATA_PINNED_TAG,
-    SETUP_LOG_NAME,
-    acquire_runtime_tree,
-    check_default_polystrata_sha256,
+    DEFAULT_POLYSTRATA_SOURCE_BYTES, DEFAULT_POLYSTRATA_SOURCE_SHA256,
+    DEFAULT_POLYSTRATA_SOURCE_URL, INSTALLATION_FILE_NAME, POLYSTRATA_PINNED_COMMIT,
+    POLYSTRATA_PINNED_TAG, SETUP_LOG_NAME, acquire_runtime_tree, check_default_polystrata_sha256,
     resolve_polystrata_source,
 )
 from inferyard.provisioning.polystrata_preflight import run_polystrata_preflight, sanitize_log_line
 from inferyard.provisioning.polystrata_python import (
-    VenvCreator,
-    build_venv_command,
-    is_supported_python_version,
-    probe_python_version,
+    VenvCreator, build_venv_command, is_supported_python_version, probe_python_version,
     resolve_polystrata_venv_creator,
 )
 from inferyard.provisioning.polystrata_runner import run_setup_process
-from inferyard.provisioning.preparation_io import (
-    PreparationError,
-    linked,
-    resolve_output_path,
-    write_installation_file,
-)
 from inferyard.provisioning.transfer_progress import ProgressEmitter
 
 __all__ = [
-    "DEFAULT_POLYSTRATA_SOURCE_BYTES",
-    "DEFAULT_POLYSTRATA_SOURCE_SHA256",
-    "DEFAULT_POLYSTRATA_SOURCE_URL",
-    "INSTALLATION_FILE_NAME",
-    "POLYSTRATA_PINNED_COMMIT",
-    "POLYSTRATA_PINNED_TAG",
-    "SETUP_LOG_NAME",
-    "prepare_polystrata",
+    "DEFAULT_POLYSTRATA_SOURCE_BYTES", "DEFAULT_POLYSTRATA_SOURCE_SHA256",
+    "DEFAULT_POLYSTRATA_SOURCE_URL", "INSTALLATION_FILE_NAME", "POLYSTRATA_PINNED_COMMIT",
+    "POLYSTRATA_PINNED_TAG", "SETUP_LOG_NAME", "prepare_polystrata",
 ]
 
 _write_installation_file = write_installation_file
@@ -254,12 +232,11 @@ def _resolve_prepare_setup(
 def prepare_polystrata(
     out: str | Path, *, data_dir: str | Path | None = None, family: str | None = None,
     model: str | None = None, context: int | None = None, backend: str | None = None,
-    model_source: str | None = None, gguf_path: str | Path | None = None,
-    source: str | None = None, expected_sha256: str | None = None,
-    proxy_origin: str | None = None, resume: bool = False, progress_stream: bool = False,
-    timeout_seconds: float = 3600, client=None, emitter: ProgressEmitter | None = None,
-    platform_info: tuple[str, str] | None = None, macos_version: str | None = None,
-    xcode_clt_check: Callable[[], bool] | None = None,
+    model_source: str | None = None, gguf_path: str | Path | None = None, source: str | None = None,
+    expected_sha256: str | None = None, proxy_origin: str | None = None, resume: bool = False,
+    progress_stream: bool = False, timeout_seconds: float = 3600, client=None,
+    emitter: ProgressEmitter | None = None, platform_info: tuple[str, str] | None = None,
+    macos_version: str | None = None, xcode_clt_check: Callable[[], bool] | None = None,
     linux_venv_check: Callable[[str], bool] | None = None,
     gpu_probe: Callable[[str], dict] | None = None,
     build_tools_check: Callable[[bool], list[str]] | None = None,
@@ -330,16 +307,9 @@ def prepare_polystrata(
         detail="PolyStrata installation verified", force=True,
     )
     return {
-        "out": str(out_path),
-        "data_dir": str(data_path),
-        "installation_path": installation_path,
-        "installation": installation,
-        "model_config_path": model_configs[0],
-        "model_configs": model_configs,
-        "log_path": str(log_path),
-        "version": read_build_version(out_path),
-        "backend": read_build_backend(out_path),
-        "resumed": bool(resume and reused_runtime),
-        "ready_to_run": True,
-        "model_requests_sent": 0,
+        "out": str(out_path), "data_dir": str(data_path), "installation_path": installation_path,
+        "installation": installation, "model_config_path": model_configs[0],
+        "model_configs": model_configs, "log_path": str(log_path),
+        "version": read_build_version(out_path), "backend": read_build_backend(out_path),
+        "resumed": bool(resume and reused_runtime), "ready_to_run": True, "model_requests_sent": 0,
     }

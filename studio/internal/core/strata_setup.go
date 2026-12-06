@@ -1,15 +1,13 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"inferyard/studio/internal/inferyard"
-	"inferyard/studio/internal/l10n"
 	"os"
-	"path"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -31,6 +29,19 @@ type StrataSetupRequest struct {
 	DataDir        string `json:"data_dir,omitempty"`
 }
 
+type PolystrataModelRequest struct {
+	CatalogID    string `json:"catalog_id,omitempty"`
+	Title        string `json:"title,omitempty"`
+	Family       string `json:"family"`
+	Model        string `json:"model"`
+	Context      int    `json:"context,omitempty"`
+	Backend      string `json:"backend,omitempty"`
+	ModelSource  string `json:"model_source,omitempty"`
+	Installation string `json:"installation,omitempty"`
+	DataDir      string `json:"data_dir,omitempty"`
+	TotalBytes   int64  `json:"total_bytes,omitempty"`
+}
+
 type strataRuntimeReceipt struct {
 	Definition      string `json:"definition"`
 	Source          string `json:"source"`
@@ -43,26 +54,18 @@ type strataRuntimeReceipt struct {
 func strataFeedURL(terminalURL string) string {
 	trimmed := strings.TrimSuffix(strings.TrimSpace(terminalURL), "/")
 	if idx := strings.Index(trimmed, "/releases/download/"); idx > 0 {
-		return trimmed[:idx+len("/releases/download/")] + strings.SplitN(trimmed[idx+len("/releases/download/"):], "/", 2)[0]
+		prefix := idx + len("/releases/download/")
+		return trimmed[:prefix] + strings.SplitN(trimmed[prefix:], "/", 2)[0]
 	}
 	return ""
 }
 
 func validateStrataSetupRequest(req StrataSetupRequest) *ApiError {
-	if req.OutName != "" && !ValidDownloadName(req.OutName) {
-		return Err("invalid_request")
-	}
-	for _, value := range []string{req.DisplayVersion, req.FeedURL} {
-		if strings.ContainsAny(value, "\x00\r\n") {
-			return Err("invalid_request")
-		}
-	}
-	for _, raw := range []string{req.TerminalURL, req.FeedURL} {
-		if raw != "" && !validEngineSource(raw) {
-			return Err("invalid_request")
-		}
-	}
-	if (req.TerminalSHA256 != "" && !isHex64(req.TerminalSHA256)) ||
+	if (req.OutName != "" && !ValidDownloadName(req.OutName)) ||
+		strings.ContainsAny(req.DisplayVersion+req.FeedURL, "\x00\r\n") ||
+		(req.TerminalURL != "" && !validEngineSource(req.TerminalURL)) ||
+		(req.FeedURL != "" && !validEngineSource(req.FeedURL)) ||
+		(req.TerminalSHA256 != "" && !isHex64(req.TerminalSHA256)) ||
 		(req.DataDir != "" && (!filepath.IsAbs(req.DataDir) || strings.ContainsAny(req.DataDir, "\x00\r\n"))) {
 		return Err("invalid_request")
 	}
@@ -104,16 +107,12 @@ func (s *Service) createStrataSetup(req StrataSetupRequest, replaced *replacedEn
 	if strings.TrimSpace(req.TerminalURL) == "" {
 		if artifact, ok := strataTerminalArtifact(CurrentPlatform()); ok {
 			req.TerminalURL, req.TerminalSHA256 = artifact.URL, artifact.SHA256
-			if req.DisplayVersion == "" {
-				req.DisplayVersion = StrataCatalogVersion
-			}
+			req.DisplayVersion = cmp.Or(req.DisplayVersion, StrataCatalogVersion)
 		}
 	}
-	if strings.TrimSpace(req.FeedURL) == "" {
-		req.FeedURL = strataRuntimeFeedURL
-	}
+	req.FeedURL = cmp.Or(strings.TrimSpace(req.FeedURL), strataRuntimeFeedURL)
 	if req.TerminalURL == "" || !isHex64(req.TerminalSHA256) {
-		return DownloadTask{}, &ApiError{Code: "engine_update_manual_required", Message: l10n.TR("core.engine_update.err.manual_required")}
+		return DownloadTask{}, engineUpdateManualRequiredErr()
 	}
 	if failure := validateStrataSetupRequest(req); failure != nil {
 		return DownloadTask{}, failure
@@ -147,11 +146,9 @@ func (s *Service) createStrataSetup(req StrataSetupRequest, replaced *replacedEn
 		return DownloadTask{}, failure
 	}
 	resume := false
-	if strings.TrimSpace(resumeDir) != "" {
-		if info, statErr := os.Lstat(resumeDir); statErr == nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0 {
-			if _, err := Resolve(root, resumeDir); err == nil {
-				outDir, resume = resumeDir, true
-			}
+	if strings.TrimSpace(resumeDir) != "" && isNonSymlinkDir(resumeDir) {
+		if _, err := Resolve(root, resumeDir); err == nil {
+			outDir, resume = resumeDir, true
 		}
 	}
 	dataDir := s.resolveManagedDataDir(u, req.DataDir, outDir, "Strata-data", "Strata-data")
@@ -172,10 +169,8 @@ func strataPrepareArgs(outDir, dataDir string, req *StrataSetupRequest, resume b
 	args := []string{"engine", "prepare-strata", "--out", outDir, "--data-dir", dataDir, "--progress-stream"}
 	if req != nil {
 		for _, pair := range [][2]string{
-			{"--terminal", req.TerminalURL},
-			{"--expected-sha256", req.TerminalSHA256},
-			{"--feed", req.FeedURL},
-			{"--release-version", req.DisplayVersion},
+			{"--terminal", req.TerminalURL}, {"--expected-sha256", req.TerminalSHA256},
+			{"--feed", req.FeedURL}, {"--release-version", req.DisplayVersion},
 		} {
 			if v := strings.TrimSpace(pair[1]); v != "" {
 				args = append(args, pair[0], v)
@@ -195,8 +190,7 @@ func (s *Service) runStrataSetup(ctx context.Context, binary string, d *download
 	defer d.cancel()
 	var streamSeen atomic.Bool
 	args := strataPrepareArgs(d.Task.OutDir, d.dataDir, d.strata, d.resume, s.downloadProxy())
-	execCtx := inferyard.WithDrainGrace(ctx, 8*time.Second)
-	out, execErr := s.execStream(execCtx, s.newStderrProgressHandler(d, &streamSeen), binary, args...)
+	out, execErr := s.execStream(inferyard.WithDrainGrace(ctx, 8*time.Second), s.newStderrProgressHandler(d, &streamSeen), binary, args...)
 	if out.ExitCode == inferyard.ExitComplete && execErr == nil && ctx.Err() == nil {
 		cr, parseErr := inferyard.Parse(out.Stdout)
 		var details struct {
@@ -250,10 +244,7 @@ func strataInstalledVersion(roots []string) string {
 	return ""
 }
 
-func hasStrataRuntimeReceipt(dir string) bool {
-	_, ok := readStrataRuntimeReceipt(dir)
-	return ok
-}
+func hasStrataRuntimeReceipt(dir string) bool { _, ok := readStrataRuntimeReceipt(dir); return ok }
 
 func managedStrataInstallDir(rawInstPath, canonInstPath, wsEnginesRoot string, resultsRoot *string) (string, bool) {
 	if !hasStrataRuntimeReceipt(filepath.Dir(strings.TrimSpace(canonInstPath))) {
@@ -262,72 +253,189 @@ func managedStrataInstallDir(rawInstPath, canonInstPath, wsEnginesRoot string, r
 	return managedEngineInstallDir(rawInstPath, canonInstPath, wsEnginesRoot, resultsRoot)
 }
 
-func strataTerminalArtifact(platform string) (EngineArtifact, bool) {
-	family, ok := DefaultEngineCatalog().FamilyByID("strata")
-	if !ok {
-		return EngineArtifact{}, false
+func validatePolystrataModelRequest(req PolystrataModelRequest) *ApiError {
+	if strings.TrimSpace(req.Family) == "" || strings.TrimSpace(req.Model) == "" {
+		return Err("invalid_request")
 	}
-	for _, rel := range family.Releases {
-		for _, build := range rel.BuildsForPlatform(platform) {
-			for _, artifact := range build.Artifacts {
-				if artifact.Role == "engine" {
-					return artifact, true
-				}
-			}
-		}
-	}
-	return EngineArtifact{}, false
+	return validatePolystrataCommon(req.Context, req.Backend, req.ModelSource,
+		[]string{req.Family, req.Model, req.Title, req.CatalogID}, []string{req.Installation, req.DataDir})
 }
 
-func matchStrataTerminalAsset(assets []remoteReleaseAsset, platform string) (remoteReleaseAsset, bool) {
-	markers := map[string][]string{
-		"darwin/arm64":  {"macos-arm64"},
-		"linux/amd64":   {"linux-x86_64"},
-		"windows/amd64": {"windows-x86_64"},
-	}
-	var best *remoteReleaseAsset
-	for _, a := range assets {
-		name := strings.ToLower(strings.TrimSpace(a.Name))
-		if name == "" {
-			name = strings.ToLower(path.Base(strings.TrimSpace(a.URL)))
-		}
-		if !strings.HasPrefix(name, "strata-control-") || !(strings.HasSuffix(name, ".tar.gz") || strings.HasSuffix(name, ".zip")) {
-			continue
-		}
-		if !slices.ContainsFunc(markers[strings.TrimSpace(platform)], func(marker string) bool { return strings.Contains(name, marker) }) {
-			continue
-		}
-		if best == nil || newerStrataAsset(a, *best) {
-			best = &a
-		}
-	}
-	if best == nil {
-		return remoteReleaseAsset{}, false
-	}
-	return *best, true
+func polystrataModelDisplayName(req PolystrataModelRequest) string {
+	return cmp.Or(strings.TrimSpace(req.Title), "PolyStrata · "+strings.TrimSpace(req.Family)+" · "+strings.TrimSpace(req.Model))
 }
 
-func newerStrataAsset(candidate, current remoteReleaseAsset) bool {
-	parse := func(name string) []int {
-		rest := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(name)), "strata-control-")
-		var out []int
-		for part := range strings.SplitSeq(strings.SplitN(rest, "-", 2)[0], ".") {
-			n, err := strconv.Atoi(part)
-			if err != nil {
-				return nil
-			}
-			out = append(out, n)
-		}
-		return out
-	}
-	a, b := parse(candidate.Name), parse(current.Name)
+func samePolystrataModelRequest(a, b *PolystrataModelRequest) bool {
 	if a == nil || b == nil {
-		return false
+		return a == b
 	}
-	for i := range min(len(a), len(b)) {
-		if a[i] != b[i] {
-			return a[i] > b[i]
+	return strings.EqualFold(strings.TrimSpace(a.Family), strings.TrimSpace(b.Family)) &&
+		strings.EqualFold(strings.TrimSpace(a.Model), strings.TrimSpace(b.Model)) &&
+		strings.TrimSpace(a.Installation) == strings.TrimSpace(b.Installation)
+}
+
+func newPolystrataModelEntry(req PolystrataModelRequest, state, instPath, dataDir string, cancel context.CancelFunc, apiErr *ApiError) *downloadEntry {
+	reqCopy, ts := req, now()
+	var instPtr *string
+	if trimmed := strings.TrimSpace(instPath); trimmed != "" {
+		instPtr = ptr(trimmed)
+	}
+	task := DownloadTask{
+		Kind: "polystrata_model", DisplayName: polystrataModelDisplayName(req), TaskId: uuid(),
+		State: state, Stage: "preflight", ModelSource: strings.TrimSpace(req.ModelSource),
+		SourceUrl: "polystrata://" + strings.TrimSpace(req.Family) + "/" + strings.TrimSpace(req.Model),
+		OutName:   sanitizeEngineUpdateOutName("polystrata", strings.TrimSpace(req.Family)+"-"+strings.TrimSpace(req.Model)),
+		OutDir:    strings.TrimSpace(dataDir), TotalBytes: optPositiveInt64(req.TotalBytes), InstallationPath: instPtr, StartedAt: ts, Error: apiErr,
+	}
+	if apiErr != nil {
+		task.FinishedAt = ptr(ts)
+	}
+	return &downloadEntry{Task: task, cancel: cancel, polystrataModel: &reqCopy, dataDir: strings.TrimSpace(dataDir)}
+}
+
+func (s *Service) findInstalledPolystrataInstallation() (instPath, dataDir string) {
+	reg, checks := s.registry(), s.EngineChecks()
+	var fallbackInst, fallbackData string
+	for _, entry := range reg.engines {
+		if entry.engine.Family != "polystrata" || strings.TrimSpace(entry.installation) == "" {
+			continue
+		}
+		declWorkDir, declDataDir := readPolystrataInstallDirs(entry.installation)
+		resolvedData := strings.TrimSpace(declDataDir)
+		if resolvedData == "" || !filepath.IsAbs(resolvedData) {
+			resolvedData = existingPolystrataDataDir(cmp.Or(strings.TrimSpace(declWorkDir), filepath.Dir(entry.installation)))
+		}
+		if elig, ok := checks.Engines[entry.engine.Name]; ok && elig.State == EngineCheckEligible {
+			return entry.installation, resolvedData
+		}
+		if fallbackInst == "" {
+			fallbackInst, fallbackData = entry.installation, resolvedData
 		}
 	}
-	return len(a) > len(b)
+	return fallbackInst, fallbackData
+}
+
+func (s *Service) CreatePolystrataModelAcquire(req PolystrataModelRequest) (DownloadTask, *ApiError) {
+	if failure := validatePolystrataModelRequest(req); failure != nil {
+		return DownloadTask{}, failure
+	}
+	u := s.userSettings()
+	req.ModelSource = cmp.Or(strings.TrimSpace(req.ModelSource), NormalizeDownloadSource(u.DownloadSource))
+	instPath, dataDir := strings.TrimSpace(req.Installation), strings.TrimSpace(req.DataDir)
+	if instPath == "" {
+		var detectedData string
+		instPath, detectedData = s.findInstalledPolystrataInstallation()
+		dataDir = cmp.Or(dataDir, detectedData)
+	}
+	if instPath == "" {
+		reqBackend := strings.ToLower(strings.TrimSpace(req.Backend))
+		if reqBackend == "" || reqBackend == "auto" {
+			if detected := detectPolystrataBackendFromSnapshot(s.Device().Snapshot); detected != "" {
+				reqBackend, req.Backend = detected, detected
+			}
+		}
+		if spec, ok := defaultPolystrataPrebuilt(CurrentPlatform()); ok && (reqBackend == "" || reqBackend == "auto" || reqBackend == spec.Backend) {
+			reqCopy := req
+			return s.createPolystrataSetup(PolystrataSetupRequest{
+				EngineOnly: true, DisplayVersion: polystrataPinnedTag, Backend: strings.TrimSpace(req.Backend), DataDir: dataDir,
+			}, sanitizeEngineUpdateOutName("polystrata", polystrataPinnedTag), nil, &reqCopy)
+		}
+		return s.createPolystrataSetup(PolystrataSetupRequest{
+			Family: strings.TrimSpace(req.Family), Model: strings.TrimSpace(req.Model),
+			Context: req.Context, Backend: strings.TrimSpace(req.Backend), ModelSource: strings.TrimSpace(req.ModelSource), DataDir: dataDir,
+		}, "", nil, nil)
+	}
+	req.Installation = instPath
+	if dataDir == "" {
+		if _, declData := readPolystrataInstallDirs(instPath); strings.TrimSpace(declData) != "" && filepath.IsAbs(strings.TrimSpace(declData)) {
+			dataDir = strings.TrimSpace(declData)
+		}
+	}
+	dataDir = s.resolveManagedDataDir(u, dataDir, filepath.Dir(instPath), "polystrata-data", "PolyStrata-data")
+	req.DataDir = dataDir
+	p := s.probe(u)
+	if p.Status != "ok" {
+		return DownloadTask{}, cliProbeError(p)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if apiErr := s.admitDownloadLocked(); apiErr != nil {
+		return DownloadTask{}, apiErr
+	}
+	if existing, found := s.activePolystrataSetupLocked(); found {
+		if existing.Task.Kind == "polystrata_model" && samePolystrataModelRequest(existing.polystrataModel, &req) {
+			return clone(existing.Task), nil
+		}
+		return DownloadTask{}, Conflict("polystrata_setup_active")
+	}
+	ctx, cancel := context.WithCancel(s.ctx)
+	d := newPolystrataModelEntry(req, "downloading", instPath, dataDir, cancel, nil)
+	snap := s.registerDownloadLocked(d)
+	go s.runPolystrataModelAcquire(ctx, *p.Path, d)
+	return snap, nil
+}
+
+func (s *Service) recordFailedPolystrataModelTask(req PolystrataModelRequest, apiErr *ApiError) {
+	if apiErr == nil {
+		return
+	}
+	d := newPolystrataModelEntry(req, "failed", req.Installation, req.DataDir, nil, apiErr)
+	s.mu.Lock()
+	s.registerDownloadLocked(d)
+	s.mu.Unlock()
+}
+
+func polystrataModelAcquireArgs(req *PolystrataModelRequest, dataDir, proxy string) []string {
+	args := []string{
+		"model", "acquire-polystrata", "--installation", strings.TrimSpace(req.Installation),
+		"--family", strings.TrimSpace(req.Family), "--model", strings.TrimSpace(req.Model),
+		"--data-dir", dataDir, "--progress-stream",
+	}
+	if req.Context > 0 {
+		args = append(args, "--context", strconv.Itoa(req.Context))
+	}
+	for _, pair := range [][2]string{{"--backend", req.Backend}, {"--model-source", req.ModelSource}, {"--proxy-origin", proxy}} {
+		if v := strings.TrimSpace(pair[1]); v != "" {
+			args = append(args, pair[0], v)
+		}
+	}
+	return args
+}
+
+func (s *Service) runPolystrataModelAcquire(ctx context.Context, binary string, d *downloadEntry) {
+	defer d.cancel()
+	var streamSeen atomic.Bool
+	args := polystrataModelAcquireArgs(d.polystrataModel, d.dataDir, s.downloadProxy())
+	execCtx := inferyard.WithDrainGrace(ctx, 8*time.Second)
+	if uvDir := s.polystrataUVDir(); uvDir != "" {
+		execCtx = inferyard.WithPrependedPath(execCtx, uvDir)
+	}
+	out, execErr := s.execStream(execCtx, s.newStderrProgressHandler(d, &streamSeen), binary, args...)
+	if out.ExitCode == inferyard.ExitComplete && execErr == nil && ctx.Err() == nil {
+		cr, parseErr := inferyard.Parse(out.Stdout)
+		var details struct {
+			InstallationPath string `json:"installation_path"`
+			ModelConfigPath  string `json:"model_config_path"`
+			LogPath          string `json:"log_path"`
+		}
+		if parseErr == nil && json.Unmarshal(cr.Details, &details) == nil && details.ModelConfigPath != "" {
+			cfgPath := cleanOrCanonical(details.ModelConfigPath)
+			instPath := cleanOrCanonical(details.InstallationPath)
+			s.mu.Lock()
+			d.Task.FinishedAt = ptr(now())
+			d.Task.State, d.Task.Stage, d.Task.Percent, d.Task.ModelConfigPath = "done", "", ptr(100.0), ptr(cfgPath)
+			if instPath != "" {
+				d.Task.InstallationPath = ptr(instPath)
+			}
+			if details.LogPath != "" && isRegularNonSymlink(details.LogPath) {
+				d.Task.LogPath = ptr(details.LogPath)
+			}
+			taskSnap := clone(d.Task)
+			s.mu.Unlock()
+			s.Bus.Publish("download.state", map[string]any{"task": taskSnap})
+			go func() { _ = s.RefreshAssets() }()
+			return
+		}
+	}
+	s.finishSetupFailure(ctx, d, out, execErr, "", true)
 }

@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"strings"
@@ -27,67 +28,44 @@ const (
 )
 
 type shareCardCategory struct {
-	ID     string
-	Label  string
-	Passed int64
-	Total  int64
+	ID, Label     string
+	Passed, Total int64
 }
 
 type shareCardSpeedSample struct {
-	Label   string
-	Prefill *float64
-	Decode  *float64
+	Label           string
+	Prefill, Decode *float64
 }
 
 type shareCardEntry struct {
-	Name            string
-	Subtitle        string
-	BrandHint       string
-	Engine          string
-	Backend         string
-	ContextSize     *int64
-	Hero            bool
-	ScorePct        *float64
-	Passed          *int64
-	Total           *int64
-	QualityComplete bool
-	DecodeTPS       *float64
-	OutputTPS       *float64
-	PrefillTPS      *float64
-	SpeedMetric     string
-	PeakMemGiB      *float64
-	MinAvailGiB     *float64
-	LatencyP50Sec   *float64
-	LatencyP95Sec   *float64
-	CompletionNum   *int64
-	CompletionDen   *int64
-	Categories      []shareCardCategory
-	SpeedSamples    []shareCardSpeedSample
+	Name, Subtitle, BrandHint, Engine, Backend string
+	ContextSize                                *int64
+	Hero, QualityComplete                      bool
+	ScorePct, DecodeTPS, OutputTPS, PrefillTPS *float64
+	Passed, Total                              *int64
+	SpeedMetric                                string
+	PeakMemGiB, MinAvailGiB                    *float64
+	LatencyP50Sec, LatencyP95Sec               *float64
+	CompletionNum, CompletionDen               *int64
+	Categories                                 []shareCardCategory
+	SpeedSamples                               []shareCardSpeedSample
 }
 
 type shareCardSpec struct {
-	Kicker            string
-	Title             string
-	Subtitle          string
-	BundleLabel       string
-	Hardware          string
-	DateLabel         string
-	DefaultTemplate   shareCardTemplate
-	AllowedTemplates  []shareCardTemplate
-	IsSpeedCard       bool
-	SelectedIndex     int
-	Entries           []shareCardEntry
-	SuggestedFilename string
+	Kicker, Title, Subtitle, BundleLabel, Hardware, DateLabel, SuggestedFilename string
+	DefaultTemplate                                                              shareCardTemplate
+	AllowedTemplates                                                             []shareCardTemplate
+	IsSpeedCard                                                                  bool
+	SelectedIndex                                                                int
+	Entries                                                                      []shareCardEntry
 }
 
 type shareCardOptions struct {
-	Template     shareCardTemplate
-	Ratio        shareCardRatio
-	ThemeMode    string
-	Accent       string
-	StudioDark   bool
-	HideHardware bool
-	Locale       string
+	Template                 shareCardTemplate
+	Ratio                    shareCardRatio
+	ThemeMode, Accent        string
+	StudioDark, HideHardware bool
+	Locale                   string
 }
 
 func (e shareCardEntry) primarySpeed() (val *float64, metric string) {
@@ -118,9 +96,7 @@ func (e shareCardEntry) speedForMetric(metric string) *float64 {
 }
 
 func shareCardBatchSpeedMetric(entries []shareCardEntry) string {
-	hasAnySpeed := false
-	allDecode := true
-	hasOutput := false
+	hasAnySpeed, allDecode, hasOutput := false, true, false
 	for _, e := range entries {
 		if e.DecodeTPS == nil && e.OutputTPS == nil {
 			continue
@@ -136,20 +112,11 @@ func shareCardBatchSpeedMetric(entries []shareCardEntry) string {
 	if !hasAnySpeed {
 		return ""
 	}
-	if allDecode {
-		return "decode"
-	}
-	if hasOutput {
-		return "output"
-	}
-	return "decode"
+	return pick(allDecode || !hasOutput, "decode", "output")
 }
 
 func shareCardCleanModelLabel(raw string) string {
 	s := strings.TrimSpace(raw)
-	if s == "" {
-		return ""
-	}
 	if strings.ContainsAny(s, `/\`) {
 		s = strings.TrimRight(s, `/\`)
 		if idx := strings.LastIndexAny(s, `/\`); idx >= 0 && idx+1 < len(s) {
@@ -160,25 +127,19 @@ func shareCardCleanModelLabel(raw string) string {
 }
 
 func shareCardDisambiguateNames(entries []shareCardEntry) {
-	counts := map[string]int{}
+	counts, seen := map[string]int{}, map[string]int{}
 	for _, e := range entries {
 		counts[e.Name]++
 	}
-	seen := map[string]int{}
 	for i := range entries {
 		name := entries[i].Name
 		if counts[name] <= 1 {
 			continue
 		}
-		extra := strings.TrimSpace(entries[i].Subtitle)
-		if extra != "" && extra != name {
+		if extra := strings.TrimSpace(entries[i].Subtitle); extra != "" && extra != name {
 			cand := name + " (" + extra + ")"
 			seen[cand]++
-			if seen[cand] > 1 {
-				entries[i].Name = fmt.Sprintf("%s #%d", cand, seen[cand])
-			} else {
-				entries[i].Name = cand
-			}
+			entries[i].Name = pick(seen[cand] > 1, fmt.Sprintf("%s #%d", cand, seen[cand]), cand)
 			continue
 		}
 		seen[name]++
@@ -194,50 +155,36 @@ func shareCardFloatPtr(v float64) *float64 {
 }
 
 func shareCardCloneFloat(v *float64) *float64 {
-	if v == nil || math.IsNaN(*v) || math.IsInf(*v, 0) {
-		return nil
-	}
-	out := *v
-	return &out
-}
-
-func shareCardCloneInt64(v *int64) *int64 {
 	if v == nil {
 		return nil
 	}
-	out := *v
-	return &out
+	return shareCardFloatPtr(*v)
 }
 
+func shareCardCloneInt64(v *int64) *int64 { return cloneBytesPtr(v) }
+
 func shareCardBytesToGiB(v *float64) *float64 {
-	if v == nil || math.IsNaN(*v) || math.IsInf(*v, 0) || *v <= 0 {
+	if v == nil || *v <= 0 {
 		return nil
 	}
 	return shareCardFloatPtr(*v / float64(1<<30))
 }
 
 func shareCardMSToSec(v *float64) *float64 {
-	if v == nil || math.IsNaN(*v) || math.IsInf(*v, 0) || *v < 0 {
+	if v == nil || *v < 0 {
 		return nil
 	}
 	return shareCardFloatPtr(*v / 1000.0)
 }
 
 func shareCardHardwareFromMachine(m core.ReportMachine, fallback string) string {
-	var parts []string
-	if cpu := strings.TrimSpace(emptyText(m.CPU)); cpu != "" {
-		parts = append(parts, cpu)
-	}
+	parts := appendNonEmpty(nil, strings.TrimSpace(emptyText(m.CPU)))
 	if m.MemoryTotalBytes != nil && *m.MemoryTotalBytes > 0 {
-		gb := math.Round(float64(*m.MemoryTotalBytes) / float64(1<<30))
-		if gb > 0 {
+		if gb := math.Round(float64(*m.MemoryTotalBytes) / float64(1<<30)); gb > 0 {
 			parts = append(parts, fmt.Sprintf("%.0f GB", gb))
 		}
 	}
-	if len(parts) > 0 {
-		return strings.Join(parts, " · ")
-	}
-	return strings.TrimSpace(fallback)
+	return cmp.Or(strings.Join(parts, " · "), strings.TrimSpace(fallback))
 }
 
 func shareCardHardwareFromDeviceSnapshot(raw []byte) string {
@@ -249,21 +196,20 @@ func shareCardHardwareFromDeviceSnapshot(raw []byte) string {
 		obj = nested
 	}
 	var parts []string
-	if cpu := strings.TrimSpace(fmt.Sprint(obj["cpu_model"])); obj["cpu_model"] != nil && cpu != "" {
-		parts = append(parts, cpu)
+	if obj["cpu_model"] != nil {
+		parts = appendNonEmpty(parts, strings.TrimSpace(fmt.Sprint(obj["cpu_model"])))
 	}
 	for _, item := range obj.object("gpu").list("devices") {
 		g := deviceItem(item)
-		if name := strings.TrimSpace(fmt.Sprint(g["name"])); g["name"] != nil && name != "" {
-			if len(parts) == 0 || !strings.Contains(strings.ToLower(parts[0]), strings.ToLower(name)) {
+		if g["name"] != nil {
+			if name := strings.TrimSpace(fmt.Sprint(g["name"])); name != "" && (len(parts) == 0 || !strings.Contains(strings.ToLower(parts[0]), strings.ToLower(name))) {
 				parts = append(parts, name)
 				break
 			}
 		}
 	}
 	if mem, ok := sweepDeviceBytes(obj["memory_total_bytes"]); ok && mem > 0 {
-		gb := math.Round(float64(mem) / float64(1<<30))
-		if gb > 0 {
+		if gb := math.Round(float64(mem) / float64(1<<30)); gb > 0 {
 			parts = append(parts, fmt.Sprintf("%.0f GB", gb))
 		}
 	}
@@ -271,9 +217,7 @@ func shareCardHardwareFromDeviceSnapshot(raw []byte) string {
 }
 
 func shareCardDateFromRunID(runID string) string {
-	trimmed := strings.TrimSpace(runID)
-	if idx := strings.IndexByte(trimmed, '-'); idx > 0 {
-		prefix := trimmed[:idx]
+	if prefix, _, ok := strings.Cut(strings.TrimSpace(runID), "-"); ok && prefix != "" {
 		if ts, err := time.Parse("20060102T150405Z", prefix); err == nil {
 			return ts.Local().Format("2006-01-02")
 		}
@@ -296,92 +240,55 @@ func shareCardContextLabel(ctx *int64) string {
 
 func shareCardCategoryLabel(loc, id, fallback string) string {
 	key := "share_card.category." + strings.ToLower(strings.TrimSpace(id))
-	translated := l10n.T(loc, key)
-	if translated != "" && translated != key {
+	if translated := l10n.T(loc, key); translated != "" && translated != key {
 		return translated
 	}
-	if strings.TrimSpace(fallback) != "" {
-		return strings.TrimSpace(fallback)
-	}
-	return strings.TrimSpace(id)
+	return cmp.Or(strings.TrimSpace(fallback), strings.TrimSpace(id))
 }
 
 func shareCardEntryFromRun(loc string, run core.ReportRun, preferDecode bool) shareCardEntry {
-	name := shareCardCleanModelLabel(reportModel(run))
-	eng := reportRunEngine(run)
-	backend := strings.TrimSpace(run.Profile.Engine.Backend)
-	var subParts []string
-	if eng != "" {
-		subParts = append(subParts, eng)
-	}
-	if backend != "" {
-		subParts = append(subParts, strings.ToUpper(backend))
-	}
-	if ctxLabel := shareCardContextLabel(run.ContextSize); ctxLabel != "" {
-		subParts = append(subParts, ctxLabel)
-	}
-
+	name, eng, backend := shareCardCleanModelLabel(reportModel(run)), reportRunEngine(run), strings.TrimSpace(run.Profile.Engine.Backend)
+	subParts := appendNonEmpty(nil, eng, strings.ToUpper(backend), shareCardContextLabel(run.ContextSize))
 	entry := shareCardEntry{
-		Name:            name,
-		Subtitle:        strings.Join(subParts, " · "),
-		BrandHint:       name,
-		Engine:          eng,
-		Backend:         backend,
-		ContextSize:     shareCardCloneInt64(run.ContextSize),
-		Passed:          shareCardCloneInt64(run.Dashboard.Quality.Numerator),
-		Total:           shareCardCloneInt64(run.Dashboard.Quality.Denominator),
-		QualityComplete: run.Dashboard.Quality.Complete,
-		PeakMemGiB:      shareCardBytesToGiB(run.Dashboard.SampledPeakRSSBytes),
-		MinAvailGiB:     shareCardBytesToGiB(run.Dashboard.SampledMinimumAvailableBytes),
-		LatencyP50Sec:   shareCardMSToSec(run.Dashboard.Latency.P50),
-		LatencyP95Sec:   shareCardMSToSec(run.Dashboard.Latency.P95),
-		CompletionNum:   shareCardCloneInt64(run.Summary.CompletionRate.Numerator),
-		CompletionDen:   shareCardCloneInt64(run.Summary.CompletionRate.Denominator),
+		Name: name, Subtitle: strings.Join(subParts, " · "), BrandHint: name, Engine: eng, Backend: backend,
+		ContextSize: shareCardCloneInt64(run.ContextSize), Passed: shareCardCloneInt64(run.Dashboard.Quality.Numerator),
+		Total: shareCardCloneInt64(run.Dashboard.Quality.Denominator), QualityComplete: run.Dashboard.Quality.Complete,
+		PeakMemGiB: shareCardBytesToGiB(run.Dashboard.SampledPeakRSSBytes), MinAvailGiB: shareCardBytesToGiB(run.Dashboard.SampledMinimumAvailableBytes),
+		LatencyP50Sec: shareCardMSToSec(run.Dashboard.Latency.P50), LatencyP95Sec: shareCardMSToSec(run.Dashboard.Latency.P95),
+		CompletionNum: shareCardCloneInt64(run.Summary.CompletionRate.Numerator), CompletionDen: shareCardCloneInt64(run.Summary.CompletionRate.Denominator),
 	}
 	if run.Dashboard.Quality.Complete && entry.Passed != nil && entry.Total != nil && *entry.Total > 0 {
 		entry.ScorePct = shareCardFloatPtr(float64(*entry.Passed) * 100 / float64(*entry.Total))
 	}
 	if tp := run.Dashboard.Throughput; tp != nil {
-		entry.DecodeTPS = shareCardCloneFloat(tp.DecodeTokensPerSecond)
-		entry.OutputTPS = shareCardCloneFloat(tp.OutputTokensPerSecond)
-		if preferDecode && entry.DecodeTPS != nil {
+		entry.DecodeTPS, entry.OutputTPS = shareCardCloneFloat(tp.DecodeTokensPerSecond), shareCardCloneFloat(tp.OutputTokensPerSecond)
+		switch {
+		case preferDecode && entry.DecodeTPS != nil:
 			entry.SpeedMetric = "decode"
-		} else if entry.OutputTPS != nil {
+		case entry.OutputTPS != nil:
 			entry.SpeedMetric = "output"
-		} else if entry.DecodeTPS != nil {
+		case entry.DecodeTPS != nil:
 			entry.SpeedMetric = "decode"
 		}
 	}
 	for _, cat := range run.Dashboard.Categories {
-		if cat.Rate.Numerator == nil || cat.Rate.Denominator == nil || *cat.Rate.Denominator <= 0 {
-			continue
+		if cat.Rate.Numerator != nil && cat.Rate.Denominator != nil && *cat.Rate.Denominator > 0 {
+			entry.Categories = append(entry.Categories, shareCardCategory{
+				ID: cat.ID, Label: shareCardCategoryLabel(loc, cat.ID, cat.Label), Passed: *cat.Rate.Numerator, Total: *cat.Rate.Denominator,
+			})
 		}
-		entry.Categories = append(entry.Categories, shareCardCategory{
-			ID:     cat.ID,
-			Label:  shareCardCategoryLabel(loc, cat.ID, cat.Label),
-			Passed: *cat.Rate.Numerator,
-			Total:  *cat.Rate.Denominator,
-		})
 	}
 	return entry
 }
 
 func buildSingleRunShareCard(loc string, run core.ReportRun, fallbackHW string) shareCardSpec {
-	preferDecode := run.Dashboard.Throughput != nil && run.Dashboard.Throughput.DecodeTokensPerSecond != nil
-	entry := shareCardEntryFromRun(loc, run, preferDecode)
+	entry := shareCardEntryFromRun(loc, run, run.Dashboard.Throughput != nil && run.Dashboard.Throughput.DecodeTokensPerSecond != nil)
 	entry.Hero = true
-	bundle := strings.TrimSpace(run.Facets.BundleLabel)
 	return shareCardSpec{
-		Kicker:            l10n.T(loc, "share_card.kicker.single"),
-		Title:             entry.Name,
-		Subtitle:          entry.Subtitle,
-		BundleLabel:       bundle,
-		Hardware:          shareCardHardwareFromMachine(run.Profile.Machine, fallbackHW),
-		DateLabel:         shareCardDateFromRunID(run.Source.RunID),
-		DefaultTemplate:   shareTemplateSingle,
-		AllowedTemplates:  []shareCardTemplate{shareTemplateSingle},
-		SelectedIndex:     0,
-		Entries:           []shareCardEntry{entry},
+		Kicker: l10n.T(loc, "share_card.kicker.single"), Title: entry.Name, Subtitle: entry.Subtitle,
+		BundleLabel: strings.TrimSpace(run.Facets.BundleLabel), Hardware: shareCardHardwareFromMachine(run.Profile.Machine, fallbackHW),
+		DateLabel: shareCardDateFromRunID(run.Source.RunID), DefaultTemplate: shareTemplateSingle,
+		AllowedTemplates: []shareCardTemplate{shareTemplateSingle}, Entries: []shareCardEntry{entry},
 		SuggestedFilename: shareCardFilename("inferyard", entry.Name),
 	}
 }
@@ -402,8 +309,7 @@ func buildBatchReportShareCard(loc string, runs []core.ReportRun, selectedIndex 
 		e := shareCardEntryFromRun(loc, run, facets.allDecodeSpeed)
 		if !facets.multiModel {
 			if detail := strings.Join(reportRunSubtitleParts(run, facets), " · "); detail != "" {
-				e.Name = detail
-				e.Subtitle = reportModel(run)
+				e.Name, e.Subtitle = detail, reportModel(run)
 			}
 		}
 		e.Hero = i == selectedIndex
@@ -414,25 +320,16 @@ func buildBatchReportShareCard(loc string, runs []core.ReportRun, selectedIndex 
 		sel := entries[selectedIndex]
 		entries = append([]shareCardEntry{sel}, append(entries[:selectedIndex], entries[selectedIndex+1:]...)...)
 	}
-
 	first := runs[selectedIndex]
-	allowed := []shareCardTemplate{shareTemplateQwenGrid, shareTemplateLeaderboard}
+	allowed := []shareCardTemplate{shareTemplateQwenGrid, shareTemplateLeaderboard, shareTemplateSingle}
 	if shareCardCountParetoPoints(entries) >= 2 {
 		allowed = []shareCardTemplate{shareTemplateQwenGrid, shareTemplatePareto, shareTemplateLeaderboard, shareTemplateSingle}
-	} else {
-		allowed = append(allowed, shareTemplateSingle)
 	}
 	return shareCardSpec{
-		Kicker:            l10n.T(loc, "share_card.footer.brand"),
-		Title:             l10n.T(loc, "share_card.title.batch"),
-		Subtitle:          l10n.Tf(loc, "share_card.subtitle.batch", "count", len(runs)),
-		BundleLabel:       strings.TrimSpace(first.Facets.BundleLabel),
-		Hardware:          shareCardHardwareFromMachine(first.Profile.Machine, fallbackHW),
-		DateLabel:         shareCardDateFromRunID(first.Source.RunID),
-		DefaultTemplate:   shareTemplateQwenGrid,
-		AllowedTemplates:  allowed,
-		SelectedIndex:     0,
-		Entries:           entries,
+		Kicker: l10n.T(loc, "share_card.footer.brand"), Title: l10n.T(loc, "share_card.title.batch"),
+		Subtitle: l10n.Tf(loc, "share_card.subtitle.batch", "count", len(runs)), BundleLabel: strings.TrimSpace(first.Facets.BundleLabel),
+		Hardware: shareCardHardwareFromMachine(first.Profile.Machine, fallbackHW), DateLabel: shareCardDateFromRunID(first.Source.RunID),
+		DefaultTemplate: shareTemplateQwenGrid, AllowedTemplates: allowed, Entries: entries,
 		SuggestedFilename: shareCardFilename("inferyard-batch", first.Model),
 	}
 }

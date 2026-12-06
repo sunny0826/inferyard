@@ -17,6 +17,7 @@ import psutil
 
 from inferyard.contracts.node_protocol import EVENT_SERVICE_EXITED, EVENT_SERVICE_UPDATED
 from inferyard.errors import PreflightError
+from inferyard.node._common import now_iso as _timestamp, set_status as _set_status, write_atomic_json
 from inferyard.node.diagnostics import sanitized_log_lines
 from inferyard.node.service_probe import (
     DEFAULT_MEMORY_INTERVAL, DEFAULT_PROBE_INTERVAL, DEFAULT_READY_TIMEOUT,
@@ -24,14 +25,45 @@ from inferyard.node.service_probe import (
     is_port_available, log_tail, prepare_service_plan, probe_served_model_once,
     sample_process_tree_memory, sanitize_extra_args, terminate_tree, wait_for_service_ready,
 )
-from inferyard.node.service_receipts import (
-    build_service_record, load_saved_receipts, save_receipt,
-    set_status as _set_status, timestamp as _timestamp,
-)
 from inferyard.platforms.identity import process_start_ticks
 
 _SERVICE_ID = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 _DEFAULT_SAMPLE_MEMORY = sample_process_tree_memory
+
+
+def _save_receipt(root: Path, record: dict) -> None:
+    write_atomic_json(root / record["service_id"] / "receipt.json", record)
+
+
+def _build_service_record(
+    *, service_id: str, pid: int, start_ticks: int | None, port: int, log_path: Path,
+    endpoint_url: str, plan: dict, params: dict, argv: list[str], lan_access: bool,
+    gpu_layers, threads, extra_args: list[str], command_text: str, timeout_sec: float,
+) -> dict:
+    engine = plan.get("family") or params.get("engine") or params.get("engine_path") or ""
+    engine_path = (
+        params.get("installation") or params.get("runtime_receipt")
+        or params.get("engine_path") or params.get("engine") or (argv[0] if argv else "")
+    )
+    req_port = params.get("port")
+    record = {
+        "service_id": service_id, "pid": pid, "start_ticks": start_ticks, "port": port,
+        "requested_port": req_port if type(req_port) is int and req_port > 0 else 0,
+        "log_path": str(log_path), "started_at": _timestamp(), "finished_at": None,
+        "endpoint_url": endpoint_url, "endpoint": endpoint_url,
+        "model": plan.get("model_path") or params.get("model_path") or params.get("model") or "",
+        "model_name": str(params.get("model_name") or ""), "engine": engine,
+        "engine_name": str(params.get("engine_name") or ""),
+        "engine_path": str(engine_path) if engine_path else "",
+        "family": plan.get("family") or engine, "adapter": plan.get("adapter"),
+        "context_size": plan.get("context_size") or params.get("context_size"),
+        "lan_access": lan_access, "gpu_layers": gpu_layers, "threads": threads,
+        "extra_args": list(extra_args), "command": command_text, "ready_timeout": timeout_sec,
+        "served_model": "", "memory_bytes": None, "exit_code": None, "crashed": False,
+        "forced_termination_reason": None,
+    }
+    _set_status(record, "starting" if start_ticks is not None else "exited")
+    return record
 
 
 def _process_matches(record: dict) -> bool:
@@ -47,17 +79,13 @@ def _process_matches(record: dict) -> bool:
 class ServiceSupervisor:
     def __init__(
         self, state_dir: Path, *, allowed_ports=(), event_sink=None,
-        ready_timeout: float = DEFAULT_READY_TIMEOUT,
-        probe_interval: float = DEFAULT_PROBE_INTERVAL,
+        ready_timeout: float = DEFAULT_READY_TIMEOUT, probe_interval: float = DEFAULT_PROBE_INTERVAL,
         memory_interval: float = DEFAULT_MEMORY_INTERVAL,
     ):
         self.root = state_dir / "services"
         self.root.mkdir(parents=True, exist_ok=True)
-        self.allowed_ports = {int(port) for port in allowed_ports}
-        self.event_sink = event_sink
-        self.ready_timeout, self.probe_interval, self.memory_interval = (
-            float(ready_timeout), float(probe_interval), float(memory_interval)
-        )
+        self.allowed_ports, self.event_sink = {int(p) for p in allowed_ports}, event_sink
+        self.ready_timeout, self.probe_interval, self.memory_interval = float(ready_timeout), float(probe_interval), float(memory_interval)
         self.services: dict[str, dict] = {}
         self.processes: dict[str, asyncio.subprocess.Process] = {}
         self.monitors: dict[str, asyncio.Task] = {}
@@ -68,6 +96,11 @@ class ServiceSupervisor:
         self._reserved_ports: set[int] = set()
         self._load_receipts()
         self.ensure_adopted_monitors()
+
+    def _settle_dead_stopping(self, record: dict) -> None:
+        _set_status(record, "stopped")
+        record.update(crashed=False, finished_at=record.get("finished_at") or _timestamp())
+        self._save(record)
 
     def ready_event(self, service_id: str) -> asyncio.Event:
         ev = self._ready_events.setdefault(service_id, asyncio.Event())
@@ -80,8 +113,7 @@ class ServiceSupervisor:
             ev.set()
 
     def _cancel_probe(self, service_id: str) -> None:
-        probe = self.probes.pop(service_id, None)
-        if probe is not None and not probe.done():
+        if (probe := self.probes.pop(service_id, None)) is not None and not probe.done():
             probe.cancel()
 
     def ensure_adopted_monitors(self) -> None:
@@ -92,9 +124,7 @@ class ServiceSupervisor:
             return
         for sid, record in list(self.services.items()):
             if record.get("status") == "stopping" and sid not in self._stopping and not _process_matches(record):
-                _set_status(record, "stopped")
-                record.update(crashed=False, finished_at=record.get("finished_at") or _timestamp())
-                self._save(record)
+                self._settle_dead_stopping(record)
                 continue
             if sid in self.processes or sid in self.probes or record.get("status") not in ("starting", "running"):
                 continue
@@ -104,13 +134,26 @@ class ServiceSupervisor:
                 self.probes[sid] = loop.create_task(self._watch_adopted(sid))
 
     def _load_receipts(self) -> None:
-        self.services = load_saved_receipts(self.root, _process_matches, self._mark_exited)
+        self.services = {}
+        for path in self.root.glob("*/receipt.json"):
+            try:
+                record = json.loads(path.read_text(encoding="utf-8"))
+                if not isinstance(record.get("service_id"), str):
+                    continue
+                record.setdefault("state", record.get("status"))
+                if record.get("status") == "stopping" and not _process_matches(record):
+                    self._settle_dead_stopping(record)
+                elif record.get("status") in ("starting", "running") and not _process_matches(record):
+                    self._mark_exited(record)
+                self.services[record["service_id"]] = record
+            except (OSError, ValueError):
+                continue
 
     def _mark_exited(self, record: dict) -> None:
         self._finalize_exited(record.get("service_id"), record)
 
     def _save(self, record: dict) -> None:
-        save_receipt(self.root, record)
+        _save_receipt(self.root, record)
 
     async def _event(self, name: str, record: dict) -> None:
         if self.event_sink is not None:
@@ -143,8 +186,7 @@ class ServiceSupervisor:
         if record.get("status") != "running":
             raise ValueError("service_not_running")
         return {
-            "url": f"http://127.0.0.1:{record['port']}",
-            "server_pid": record["pid"],
+            "url": f"http://127.0.0.1:{record['port']}", "server_pid": record["pid"],
             "process_start_ticks": record["start_ticks"],
         }
 
@@ -217,13 +259,9 @@ class ServiceSupervisor:
         try:
             with log_path.open("ab") as output:
                 process = await asyncio.create_subprocess_exec(
-                    *argv,
-                    cwd=plan.get("working_directory") or None,
-                    env=environment,
-                    stdin=asyncio.subprocess.DEVNULL,
-                    stdout=output,
-                    stderr=asyncio.subprocess.STDOUT,
-                    start_new_session=os.name != "nt",
+                    *argv, cwd=plan.get("working_directory") or None, env=environment,
+                    stdin=asyncio.subprocess.DEVNULL, stdout=output,
+                    stderr=asyncio.subprocess.STDOUT, start_new_session=os.name != "nt",
                     creationflags=(0x00000200 | 0x08000000) if os.name == "nt" else 0,
                 )
             try:
@@ -240,7 +278,7 @@ class ServiceSupervisor:
             shutil.rmtree(service_dir, ignore_errors=True)
             raise
 
-        record = build_service_record(
+        record = _build_service_record(
             service_id=service_id, pid=process.pid, start_ticks=start_ticks, port=port,
             log_path=log_path, endpoint_url=endpoint_url, plan=plan, params=params, argv=argv,
             lan_access=lan_access, gpu_layers=gpu_layers, threads=threads, extra_args=extra_args,
@@ -277,32 +315,27 @@ class ServiceSupervisor:
         self._save(record)
         self._notify_settled(service_id or record.get("service_id"))
 
+    async def _save_and_emit(self, record: dict, event: str = EVENT_SERVICE_UPDATED) -> None:
+        self._save(record)
+        await self._event(event, record)
+
     async def _finalize_stopped(self, record: dict, *, exit_code=None) -> None:
         _set_status(record, "stopped")
         extra = {"exit_code": exit_code} if exit_code is not None or "exit_code" not in record else {}
-        record.update(
-            **extra,
-            log_tail=sanitized_log_lines(Path(record["log_path"])),
-            crashed=False,
-            finished_at=_timestamp(),
-        )
-        self._save(record)
-        await self._event(EVENT_SERVICE_UPDATED, record)
+        record.update(**extra, log_tail=sanitized_log_lines(Path(record["log_path"])), crashed=False, finished_at=_timestamp())
+        await self._save_and_emit(record)
 
     async def _sample_running_loop(self, service_id: str, is_alive_fn) -> None:
-        record = self.services[service_id]
-        last_pushed = record.get("memory_bytes")
+        record, last_pushed = self.services[service_id], self.services[service_id].get("memory_bytes")
         while record.get("status") == "running" and is_alive_fn():
             await asyncio.sleep(self.memory_interval)
             if record.get("status") != "running" or not is_alive_fn():
                 break
             changed = False
             if not record.get("served_model"):
-                served = await asyncio.to_thread(probe_served_model_once, record["port"])
-                if served and record.get("status") == "running":
+                if (served := await asyncio.to_thread(probe_served_model_once, record["port"])) and record.get("status") == "running":
                     record["served_model"], changed = served, True
-            mem = await asyncio.to_thread(sample_process_tree_memory, record["pid"], record["start_ticks"])
-            if mem is None:
+            if (mem := await asyncio.to_thread(sample_process_tree_memory, record["pid"], record["start_ticks"])) is None:
                 if not is_alive_fn():
                     break
             else:
@@ -310,36 +343,27 @@ class ServiceSupervisor:
                 if last_pushed is None or abs(mem - last_pushed) >= MEMORY_DELTA_THRESHOLD:
                     last_pushed, changed = mem, True
             if changed:
-                self._save(record)
-                await self._event(EVENT_SERVICE_UPDATED, record)
+                await self._save_and_emit(record)
 
-    async def _run_lifecycle_probe(
-        self, service_id: str, ready_timeout: float, is_alive_fn, *, adopted: bool = False
-    ) -> None:
+    async def _run_lifecycle_probe(self, service_id: str, ready_timeout: float, is_alive_fn, *, adopted: bool = False) -> None:
         record = self.services[service_id]
         try:
             if record.get("status") == "starting":
                 ready, served_model, reason = await wait_for_service_ready(
-                    record["port"],
-                    is_alive=lambda: record.get("status") == "starting" and is_alive_fn(),
-                    timeout=ready_timeout,
-                    interval=self.probe_interval,
+                    record["port"], is_alive=lambda: record.get("status") == "starting" and is_alive_fn(),
+                    timeout=ready_timeout, interval=self.probe_interval,
                 )
                 if not ready:
                     if record.get("status") == "starting" and (reason == "timeout" or adopted):
                         if reason == "timeout":
                             self._timing_out.add(service_id)
                             try:
-                                await asyncio.to_thread(
-                                    terminate_tree, record["pid"], record["start_ticks"], graceful_timeout=2
-                                )
+                                await asyncio.to_thread(terminate_tree, record["pid"], record["start_ticks"], graceful_timeout=2)
                             finally:
                                 self._timing_out.discard(service_id)
                             if record.get("status") in ("stopping", "stopped"):
                                 return
-                        self._finalize_exited(
-                            service_id, record, error="startup_timeout" if reason == "timeout" else None
-                        )
+                        self._finalize_exited(service_id, record, error="startup_timeout" if reason == "timeout" else None)
                         await self._event(EVENT_SERVICE_EXITED, record)
                     return
                 if record.get("status") != "starting":
@@ -355,20 +379,17 @@ class ServiceSupervisor:
                 custom_mem = sample_process_tree_memory is not _DEFAULT_SAMPLE_MEMORY
                 mem = (
                     await asyncio.to_thread(sample_process_tree_memory, record["pid"], record["start_ticks"])
-                    if custom_mem
-                    else sample_process_tree_memory(record["pid"], record["start_ticks"], include_vram=False)
+                    if custom_mem else sample_process_tree_memory(record["pid"], record["start_ticks"], include_vram=False)
                 )
                 if mem is not None:
                     record["memory_bytes"] = mem
-                self._save(record)
                 self._notify_settled(service_id)
-                await self._event(EVENT_SERVICE_UPDATED, record)
+                await self._save_and_emit(record)
                 if not custom_mem and shutil.which("nvidia-smi"):
                     vram_mem = await asyncio.to_thread(sample_process_tree_memory, record["pid"], record["start_ticks"])
                     if vram_mem is not None and record.get("status") == "running" and vram_mem != record.get("memory_bytes"):
                         record["memory_bytes"] = vram_mem
-                        self._save(record)
-                        await self._event(EVENT_SERVICE_UPDATED, record)
+                        await self._save_and_emit(record)
 
             await self._sample_running_loop(service_id, is_alive_fn)
             if adopted and record.get("status") == "running" and not is_alive_fn():

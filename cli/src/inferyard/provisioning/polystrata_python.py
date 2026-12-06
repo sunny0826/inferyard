@@ -12,6 +12,7 @@ import shutil
 import subprocess
 from typing import Literal
 
+from inferyard._io import find_uv_executable
 from inferyard.provisioning.polystrata_preflight_checks import make_blocker
 
 POLYSTRATA_MIN_PYTHON = (3, 10)
@@ -21,8 +22,7 @@ POLYSTRATA_UV_PYTHON = "3.12"
 _PYTHON_CANDIDATE_NAMES = ("python3.12", "python3.11", "python3.13", "python3.10", "python3", "python")
 _VERSION_RE = re.compile(r"^\s*(\d+)\.(\d+)\s*$")
 _NON_LINUX_PYTHON_FIX = {
-    "Darwin": "brew install python@3.12",
-    "Windows": "winget install --id Python.Python.3.12",
+    "Darwin": "brew install python@3.12", "Windows": "winget install --id Python.Python.3.12",
 }
 
 
@@ -37,8 +37,7 @@ class VenvCreator:
 
     def to_dict(self) -> dict:
         return {
-            "kind": self.kind,
-            "executable": self.executable,
+            "kind": self.kind, "executable": self.executable,
             "python_version": list(self.python_version) if self.python_version else None,
             "explicit": self.explicit,
         }
@@ -53,8 +52,7 @@ class VenvCreator:
         )
         return cls(
             kind="uv" if data.get("kind") == "uv" else "python",
-            executable=str(data.get("executable") or ""),
-            python_version=version,
+            executable=str(data.get("executable") or ""), python_version=version,
             explicit=bool(data.get("explicit", False)),
         )
 
@@ -140,26 +138,9 @@ def check_python_venv(python_executable: str) -> bool:
 
 
 def _find_uv(env: dict[str, str] | None, *, search_path: str, system: str) -> str | None:
-    candidates: list[str] = []
-    if search_path and (found := shutil.which("uv", path=search_path)):
-        candidates.append(found)
-    has_tools, tools_dir = _lookup_env(dict(os.environ if env is None else env), "INFERYARD_TOOLS_DIR", system=system)
-    if has_tools and tools_dir and (tools_raw := tools_dir.strip()):
-        if found_tools := shutil.which("uv", path=tools_raw):
-            candidates.append(found_tools)
-        candidates.append(str(Path(tools_raw) / ("uv.exe" if system == "Windows" else "uv")))
-
-    seen: set[str] = set()
-    for raw_cand in candidates:
-        cand_path = Path(raw_cand).absolute()
-        key = os.path.normcase(str(cand_path))
-        if key in seen or not _is_executable_file(cand_path, system=system):
-            continue
-        seen.add(key)
-        res = _run_probe([str(cand_path), "--version"])
-        if res is not None and res.returncode == 0:
-            return str(cand_path)
-    return None
+    eff_env = dict(os.environ if env is None else env)
+    eff_env["PATH"] = search_path
+    return find_uv_executable(env=eff_env, system=system, include_user_bins=False, verify=True)
 
 
 def _discover_local_pythons(*, search_path: str, system: str) -> list[str]:

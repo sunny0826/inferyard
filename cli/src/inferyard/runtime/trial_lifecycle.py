@@ -105,8 +105,7 @@ async def run_duration(protocol, case_order, request, emit, *, clock=time.monoto
             "completed_requests": completed, "closed_ns": clock(),
         })
     return {
-        **state, "reason": reason, "returned_requests": started,
-        "completed_requests": completed,
+        **state, "reason": reason, "returned_requests": started, "completed_requests": completed,
         "window_completed": reason == "duration_elapsed" and clock() >= deadline,
     }
 

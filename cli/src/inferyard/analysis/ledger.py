@@ -4,13 +4,10 @@ from pathlib import Path
 
 from inferyard import SCHEMA_VERSION
 from inferyard.analysis.cache_observations import cache_series
-from inferyard.analysis.duration_ledger import duration_summary
+from inferyard.analysis.run_projection import duration_summary, rate, trial_summary
 from inferyard.analysis.environment import measurement_context
 from inferyard.analysis.input_lengths import (
-    bind_token_counts,
-    check_input_target,
-    input_length_summary,
-    position_summary,
+    bind_token_counts, check_input_target, input_length_summary, position_summary,
 )
 from inferyard.analysis.observations import build_observations
 from inferyard.analysis.output_budget import output_budget_observations
@@ -18,34 +15,27 @@ from inferyard.analysis.performance import summarize_performance
 from inferyard.analysis.quality import summarize_quality
 from inferyard.analysis.resource_observations import build_resource_observations
 from inferyard.analysis.stability_observations import (
-    idle_rss_observations,
-    inter_token_observations,
-    latency_drift_observations,
+    idle_rss_observations, inter_token_observations, latency_drift_observations,
 )
 from inferyard.analysis.throughput_observations import ThroughputInput, throughput_observations
-from inferyard.analysis.trial_summary import rate, trial_summary
 from inferyard.config.plan_inputs import validate_workload_inputs
 from inferyard.contracts.validation import json_bytes, strict_json_loads, validate_document
 from inferyard.errors import ContractError, EvidenceError, UnsupportedFormat
-from inferyard.evidence.engine_capabilities import bound_capabilities, observation_sealed
+from inferyard.evidence.trial_evidence import bound_capabilities, observation_sealed, TrialEvidence
 from inferyard.evidence.event_ledger import reduce_events, service_drain, validate_capacity_stop
 from inferyard.evidence.fixed_output import verify_cache_execution, verify_execution
-from inferyard.evidence.formats import require_core
+from inferyard.evidence.storage import require_core, verify_manifest
 from inferyard.evidence.journal import trial_for
 from inferyard.evidence.lab import verify_lab
-from inferyard.evidence.request_snapshots import require_current_sources, verify_message_snapshots
-from inferyard.evidence.storage import verify_manifest
+from inferyard.evidence.reference import require_current_sources, verify_message_snapshots
 from inferyard.evidence.token_budgets import read_budgets
-from inferyard.evidence.trial_evidence import TrialEvidence
 
 CORE = {"run.json", "plan.json", "selection.json", "config.frozen.json", "bundle.json", "events.jsonl", "memory.jsonl"}
 CORE_LAYOUT2 = {"inputs.json", "observations.jsonl", "request-bodies.jsonl", "events.jsonl", "memory.jsonl", "environment.jsonl", "schedule.jsonl"}
 _INPUT_KINDS = ("run", "plan", "selection", "config", "bundle")
 _NATIVE_LIMITS = (
-    "native_observation_degraded",
-    "engine_internal_drain_unavailable",
-    "effective_parameters_not_verified",
-    "exact_template_budget_unavailable",
+    "native_observation_degraded", "engine_internal_drain_unavailable",
+    "effective_parameters_not_verified", "exact_template_budget_unavailable",
 )
 
 
@@ -148,10 +138,8 @@ def read_trial(root: Path, *, metadata=None, _reads=None):
     limits += event_tails + [f"{n}:{t}" for n, ts in reads.container_tails.items() for t in ts]
     if metadata is not None:
         metadata.update(
-            evidence=reads,
-            first_event_utc=events[0].get("utc") if events else None,
-            manifest=reads.manifest,
-            manifest_sha256=reads.hashes.get("manifest.json"),
+            evidence=reads, first_event_utc=events[0].get("utc") if events else None,
+            manifest=reads.manifest, manifest_sha256=reads.hashes.get("manifest.json"),
             identity=reads.observation("identity") or {},
             environment_start=reads.observation("environment", stage="start") or {},
         )
@@ -309,10 +297,8 @@ def plan_progress(plan, trials):
             raise EvidenceError("invalid_plan_run_history")
         seen.add(run["run_id"])
         by_trial[run["trial_id"]].append({
-            "run_id": run["run_id"],
-            "relation": run["relation"],
-            "completeness": data["summary"]["completeness"],
-            "counts": data["summary"]["counts"],
+            "run_id": run["run_id"], "relation": run["relation"],
+            "completeness": data["summary"]["completeness"], "counts": data["summary"]["counts"],
         })
     return [
         {

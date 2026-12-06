@@ -6,21 +6,14 @@ from copy import deepcopy
 from pathlib import Path
 
 from inferyard.config.loader import (
-    LoadedConfig,
-    bundle_document_for_sha,
-    file_stamp,
-    normalize_config_dict,
-    put_lru,
+    LoadedConfig, bundle_document_for_sha, file_stamp, normalize_config_dict, put_lru,
     read_document,
 )
 from inferyard.contracts.validation import (
-    Document,
-    json_bytes,
-    strict_json_loads,
-    validate_document,
+    Document, json_bytes, strict_json_loads, validate_document,
 )
 from inferyard.errors import ContractError, EvidenceError
-from inferyard.evidence.formats import require_core
+from inferyard.evidence.storage import require_core
 
 _FROZEN_PLAN_CACHE: dict[tuple, tuple] = {}
 
@@ -42,8 +35,7 @@ def runtime_snapshot(workload, raw, source_directory):
     content = json_bytes(config)
     digest = hashlib.sha256(content).hexdigest()
     return dict(
-        workload_id=workload["workload_id"],
-        source_directory=str(source_directory),
+        workload_id=workload["workload_id"], source_directory=str(source_directory),
         config=dict(path=f"runtime-configs/{digest}.json", sha256=digest),
     ), content
 
@@ -60,10 +52,10 @@ def source_bytes(root, reference):
 
 def validate_workload_inputs(workload, config, bundle, *, experiment_profile=None):
     from inferyard.config.context_speed_profile import classify_workload_inputs
-    from inferyard.contracts.cache_execution import validate_inputs as validate_cache
-    from inferyard.contracts.fixed_output import validate_inputs
-    from inferyard.contracts.model_lineage import validate_lineage
-    from inferyard.contracts.position_cases import validate_position_cases
+    from inferyard.contracts.engine_profiles import validate_cache_inputs as validate_cache
+    from inferyard.contracts.local_engines import (
+        validate_fixed_output as validate_inputs, validate_lineage, validate_position_cases,
+    )
 
     classify_workload_inputs(workload, config, bundle, experiment_profile=experiment_profile)
     if config["engine"]["adapter"] in ("kvmem", "ninfer") and (workload["purpose"] != "quality" or workload["protocol"]["kind"] != "fixed"):
@@ -118,7 +110,7 @@ def read_frozen_plan_with_artifacts(path) -> tuple[dict, dict[str, LoadedConfig]
     if not plan["runtime_bindings"]:
         raise EvidenceError("plan_runtime_bindings_missing")
     from inferyard.config.planning import compile_plan
-    from inferyard.contracts.position_cases import register_position_families
+    from inferyard.contracts.local_engines import register_position_families
 
     if plan["trials"] != compile_plan(plan["experiment"])["trials"]:
         raise EvidenceError("plan_trials_differ_from_frozen_expansion")

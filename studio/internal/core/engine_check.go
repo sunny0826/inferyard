@@ -51,10 +51,8 @@ type engineCheckEntry struct {
 }
 
 type engineCheckTarget struct {
-	name, path, receipt, key string
-	installation             string
-	cliPath                  string
-	generation               uint64
+	name, path, receipt, key, installation, cliPath string
+	generation                                      uint64
 }
 
 func engineCheckArgs(path, receipt string) []string {
@@ -65,35 +63,29 @@ func engineCheckArgs(path, receipt string) []string {
 }
 
 func libraryFingerprint(enginePath string) string {
-	entries, err := os.ReadDir(filepath.Dir(enginePath))
+	dir := filepath.Dir(enginePath)
+	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return ""
 	}
-	extension := ".dylib"
-	switch runtime.GOOS {
-	case "windows":
-		extension = ".dll"
-	case "linux":
-		extension = ".so"
+	extension := map[string]string{"windows": ".dll", "linux": ".so"}[runtime.GOOS]
+	if extension == "" {
+		extension = ".dylib"
 	}
-	records := []string{}
+	var records []string
 	for _, entry := range entries {
 		if entry.IsDir() {
 			continue
 		}
 		name := entry.Name()
-		if extension == ".so" {
-			if !strings.Contains(name, ".so") {
-				continue
-			}
-		} else if !strings.HasSuffix(strings.ToLower(name), extension) {
+		if (extension == ".so" && !strings.Contains(name, ".so")) || (extension != ".so" && !strings.HasSuffix(strings.ToLower(name), extension)) {
 			continue
 		}
 		if entry.Type()&os.ModeSymlink != 0 {
-			path := filepath.Join(filepath.Dir(enginePath), name)
-			target, err := os.Readlink(path)
-			record := fmt.Sprintf("%s|link|%s|%v", name, target, err)
-			if info, err := os.Stat(path); err == nil {
+			p := filepath.Join(dir, name)
+			target, linkErr := os.Readlink(p)
+			record := fmt.Sprintf("%s|link|%s|%v", name, target, linkErr)
+			if info, err := os.Stat(p); err == nil {
 				record += fmt.Sprintf("|%d|%d", info.Size(), info.ModTime().UnixNano())
 			} else {
 				record += "|dangling"
@@ -101,11 +93,9 @@ func libraryFingerprint(enginePath string) string {
 			records = append(records, record)
 			continue
 		}
-		info, err := entry.Info()
-		if err != nil || !info.Mode().IsRegular() {
-			continue
+		if info, err := entry.Info(); err == nil && info.Mode().IsRegular() {
+			records = append(records, fmt.Sprintf("%s|%d|%d", name, info.Size(), info.ModTime().UnixNano()))
 		}
-		records = append(records, fmt.Sprintf("%s|%d|%d", name, info.Size(), info.ModTime().UnixNano()))
 	}
 	sort.Strings(records)
 	h := sha256.New()
@@ -163,17 +153,14 @@ func (s *Service) checkEngineArgsWithCLI(ctx context.Context, cliPath string, ar
 	if err != nil {
 		return inferyard.EngineCheck{}, Err("engine_check_invalid_response")
 	}
-	if out.ExitCode == inferyard.ExitBlocked || out.ExitCode == inferyard.ExitCancelled {
-		code := "cli_blocked"
-		if out.ExitCode == inferyard.ExitCancelled {
+	if out.ExitCode == inferyard.ExitBlocked || out.ExitCode == inferyard.ExitCancelled || out.ExitCode == inferyard.ExitToolError {
+		code := "engine_check_error"
+		if out.ExitCode == inferyard.ExitBlocked {
+			code = "cli_blocked"
+		} else if out.ExitCode == inferyard.ExitCancelled {
 			code = "cancelled"
 		}
 		e := Err(code)
-		populateCLIExecutionError(e, &inferyard.CommandResult{Limitations: result.Limitations, Details: result.ErrorDetails}, out.Stderr)
-		return result, e
-	}
-	if out.ExitCode == inferyard.ExitToolError {
-		e := Err("engine_check_error")
 		populateCLIExecutionError(e, &inferyard.CommandResult{Limitations: result.Limitations, Details: result.ErrorDetails}, out.Stderr)
 		return result, e
 	}
@@ -181,8 +168,7 @@ func (s *Service) checkEngineArgsWithCLI(ctx context.Context, cliPath string, ar
 }
 
 func (s *Service) VerifyEngines() {
-	data := s.registry()
-	p := s.probe(s.userSettings())
+	data, p := s.registry(), s.probe(s.userSettings())
 	cliKey := str(p.Path) + "|" + str(p.Version) + "|" + p.Status
 	var todo []engineCheckTarget
 	s.checkMu.Lock()
@@ -191,17 +177,13 @@ func (s *Service) VerifyEngines() {
 	}
 	targets := make([]engineCheckTarget, 0, len(data.engines))
 	for _, e := range data.engines {
-		var key string
+		key := engineCheckKey(e.path, e.receipt, e.modified)
 		if e.installation != "" {
 			key = installationKey(e.installation)
-		} else {
-			key = engineCheckKey(e.path, e.receipt, e.modified)
 		}
 		targets = append(targets, engineCheckTarget{
-			name: e.engine.Name, path: e.path, receipt: e.receipt,
-			installation: e.installation,
-			cliPath:      str(p.Path), generation: s.checkGeneration,
-			key: key,
+			name: e.engine.Name, path: e.path, receipt: e.receipt, installation: e.installation,
+			cliPath: str(p.Path), generation: s.checkGeneration, key: key,
 		})
 	}
 	s.checkNames = targets
@@ -210,17 +192,13 @@ func (s *Service) VerifyEngines() {
 	}
 	if s.checkSupported {
 		for _, t := range targets {
-			entry, ok := s.checks[t.path]
-			if ok && entry.key == t.key {
-				if entry.verified || time.Since(entry.failedAt) < s.checkRetry {
-					continue
-				}
-			}
-			if s.checkInflight[t.path] {
+			if entry, ok := s.checks[t.path]; ok && entry.key == t.key && (entry.verified || time.Since(entry.failedAt) < s.checkRetry) {
 				continue
 			}
-			s.checkInflight[t.path] = true
-			todo = append(todo, t)
+			if !s.checkInflight[t.path] {
+				s.checkInflight[t.path] = true
+				todo = append(todo, t)
+			}
 		}
 	}
 	s.checkMu.Unlock()
@@ -243,8 +221,8 @@ func (s *Service) runEngineCheck(t engineCheckTarget) {
 		return
 	}
 	s.checkMu.Unlock()
-	eligibility := EngineEligibility{State: EngineCheckUnknown, Reason: "engine_check_error"}
-	verified := false
+
+	eligibility, verified := EngineEligibility{State: EngineCheckUnknown, Reason: "engine_check_error"}, false
 	if t.installation == "" && runtime.GOOS == "windows" && t.receipt == "" {
 		eligibility.Reason = "runtime_receipt_missing"
 	} else {
@@ -263,11 +241,9 @@ func (s *Service) runEngineCheck(t engineCheckTarget) {
 		cancel()
 		switch {
 		case e == nil && result.Eligible:
-			eligibility = eligibleFromCheckResult(result, false)
-			verified = true
+			eligibility, verified = eligibleFromCheckResult(result, false), true
 		case e == nil:
-			eligibility = EngineEligibility{State: EngineCheckIneligible, Reason: str(result.Reason), Release: result.ExpectedRelease}
-			verified = true
+			eligibility, verified = EngineEligibility{State: EngineCheckIneligible, Reason: str(result.Reason), Release: result.ExpectedRelease}, true
 		case e.Code == "cli_outdated":
 			eligibility = EngineEligibility{State: EngineCheckUnknown, Reason: "cli_outdated"}
 		default:
@@ -277,9 +253,7 @@ func (s *Service) runEngineCheck(t engineCheckTarget) {
 			}
 		}
 		if t.installation != "" {
-			eligibility.Family = str(result.Family)
-			eligibility.DeclarationSHA256 = result.DeclarationSHA256
-			eligibility.VerificationScope = "installation_runtime_closure_only"
+			eligibility.Family, eligibility.DeclarationSHA256, eligibility.VerificationScope = str(result.Family), result.DeclarationSHA256, "installation_runtime_closure_only"
 		}
 	}
 	s.checkMu.Lock()
@@ -287,11 +261,10 @@ func (s *Service) runEngineCheck(t engineCheckTarget) {
 		s.checkMu.Unlock()
 		return
 	}
+	delete(s.checkInflight, t.path)
 	if eligibility.Reason == "cli_outdated" {
 		s.checkSupported = false
-	}
-	delete(s.checkInflight, t.path)
-	if eligibility.Reason != "cli_outdated" {
+	} else {
 		entry := engineCheckEntry{key: t.key, verified: verified, result: eligibility}
 		if !verified {
 			entry.failedAt = time.Now()
@@ -315,29 +288,19 @@ func engineCheckErrorDetail(e *ApiError) string {
 }
 
 func eligibleFromCheckResult(result inferyard.EngineCheck, installation bool) EngineEligibility {
-	eligibility := EngineEligibility{
-		State:   EngineCheckEligible,
-		Version: str(result.ReportedVersion),
-		Release: result.ExpectedRelease,
-		Mode:    str(result.Mode),
-	}
+	el := EngineEligibility{State: EngineCheckEligible, Version: str(result.ReportedVersion), Release: result.ExpectedRelease, Mode: str(result.Mode)}
 	if result.Modes != nil {
-		eligibility.Modes = map[string]bool{"cpu": result.Modes.CPU, "metal": result.Modes.Metal}
+		el.Modes = map[string]bool{"cpu": result.Modes.CPU, "metal": result.Modes.Metal}
 	}
 	if installation {
-		eligibility.Family = str(result.Family)
-		eligibility.DeclarationSHA256 = result.DeclarationSHA256
-		eligibility.VerificationScope = "installation_runtime_closure_only"
+		el.Family, el.DeclarationSHA256, el.VerificationScope = str(result.Family), result.DeclarationSHA256, "installation_runtime_closure_only"
 	}
-	return eligibility
+	return el
 }
 
 func (s *Service) resetEngineCheckCacheLocked(cliKey string) {
-	s.checkCLI = cliKey
+	s.checkCLI, s.checks, s.checkInflight, s.checkSupported = cliKey, map[string]engineCheckEntry{}, map[string]bool{}, true
 	s.checkGeneration++
-	s.checks = map[string]engineCheckEntry{}
-	s.checkInflight = map[string]bool{}
-	s.checkSupported = true
 }
 
 func (s *Service) captureCheckGeneration(p InferyardProbe) (string, uint64) {
@@ -351,8 +314,7 @@ func (s *Service) captureCheckGeneration(p InferyardProbe) (string, uint64) {
 		s.checkInflight = map[string]bool{}
 	}
 	if s.checkCLI == "" {
-		s.checkCLI = cliKey
-		s.checkSupported = true
+		s.checkCLI, s.checkSupported = cliKey, true
 	} else if s.checkCLI != cliKey {
 		s.resetEngineCheckCacheLocked(cliKey)
 	}
@@ -389,14 +351,12 @@ func (s *Service) EngineChecks() EngineCheckOverview {
 	defer s.checkMu.Unlock()
 	out := EngineCheckOverview{Supported: s.checkSupported, Engines: map[string]EngineEligibility{}}
 	for _, n := range s.checkNames {
-		entry, ok := s.checks[n.path]
-		switch {
-		case ok && entry.key == n.key:
+		if entry, ok := s.checks[n.path]; ok && entry.key == n.key {
 			out.Engines[n.name] = entry.result
-		case s.checkInflight[n.path] || s.checkSupported:
+		} else if s.checkInflight[n.path] || s.checkSupported {
 			out.Engines[n.name] = EngineEligibility{State: EngineCheckChecking}
 			out.Checking++
-		default:
+		} else {
 			out.Engines[n.name] = EngineEligibility{State: EngineCheckUnknown, Reason: "cli_outdated"}
 		}
 	}

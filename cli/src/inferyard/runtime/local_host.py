@@ -29,8 +29,7 @@ def admit(lock, config, bundle, identity, process_start):
     service = identity["local_engine"]["binding"]["service"]
     current = {
         "definition": "local-host-service.v1",
-        "scope_sha256": sha256(json_bytes(scope)).hexdigest(),
-        "service": service,
+        "scope_sha256": sha256(json_bytes(scope)).hexdigest(), "service": service,
     }
     state = getattr(lock, "state", None)
     previous = lock.local_service or (state.get("local_service") if state else None)
@@ -132,13 +131,10 @@ def record_reuse(store, previous, config, lock, *, serial_continuation=False):
     store.observe(
         "service_reuse",
         {
-            "definition": "service-reuse.v1",
-            "previous_run_id": previous["run"]["run_id"],
+            "definition": "service-reuse.v1", "previous_run_id": previous["run"]["run_id"],
             "transition": "same_process" if reused else "replaced_process",
-            "serial_continuation": serial_continuation,
-            "cache_state": "unknown",
-            "warmup_count": config["execution"]["warmup_count"],
-            "fresh_probe_required": True,
+            "serial_continuation": serial_continuation, "cache_state": "unknown",
+            "warmup_count": config["execution"]["warmup_count"], "fresh_probe_required": True,
             "previous_drain": previous.get("service_drain") if reused else None,
         },
         stage="prepare",

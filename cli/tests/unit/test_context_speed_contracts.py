@@ -97,3 +97,17 @@ def test_shared_golden(case):
     else:
         with pytest.raises(ContractError):
             validate_response(case["response"], case["exit_code"])
+
+
+def test_repeatable_bytes_and_checked_in_artifacts() -> None:
+    import json
+
+    from inferyard.config.bundle import require_review
+    from scripts.build_context_speed_bundle import BUNDLE_NAME, MARKDOWN_NAME, REVIEW_NAME, outputs
+
+    first = outputs()
+    assert outputs() == first and set(first) == {BUNDLE_NAME, REVIEW_NAME, MARKDOWN_NAME}
+    approved = json.loads((Path(__file__).resolve().parents[3] / "benchmarks/bundles" / BUNDLE_NAME).read_bytes())
+    require_review(approved)
+    approved["review_records"] = []
+    assert approved == json.loads(first[BUNDLE_NAME])

@@ -8,7 +8,7 @@ from pathlib import Path
 from inferyard.platforms.gguf_metadata import read_metadata
 from inferyard.provisioning.preparation_io import PreparationError, read_json
 
-from .polystrata_config import arg_values, select_polystrata_config
+from .polystrata_assets import arg_values, select_polystrata_config
 
 QWEN4_ARCH = "qwen4exp_q4_lite"
 QWEN4_GGUF_ARCH = "qwen4exp"

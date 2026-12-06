@@ -1,26 +1,27 @@
-"""Read-only local engine detection and validated installation scaffolding."""
+"""Read-only local engine detection and validated installation declarations/writes."""
 
 from __future__ import annotations
 
+import errno
+import json
 import os
 import shutil
+import tempfile
+from contextlib import suppress
 from pathlib import Path
 
+from inferyard import SCHEMA_VERSION
+from inferyard.contracts.engine_profiles import (
+    DIRECTORY_FAMILIES, LOCAL_FAMILIES, STRATA_SERVER_FAMILIES,
+)
+from inferyard.errors import PreflightError
 from inferyard.platforms.local_engines.detect_polystrata import (
-    collect_polystrata_targets,
-    probe_polystrata_root,
+    collect_polystrata_targets, infer_polystrata_root, normalize_polystrata_root,
+    polystrata_runtime_roots, probe_polystrata_root,
 )
-from inferyard.platforms.local_engines.installation_scaffold import (
-    _binary_runtime_roots,
-    build_installation,
-    write_installation,
-)
-from inferyard.platforms.local_engines.strata_python import (
-    child_dirs,
-    is_python_binary_name,
-    pick_venv_python,
-    read_pyvenv_cfg,
-    safe_resolve,
+from inferyard.platforms.local_engines.installation import description
+from inferyard.platforms.local_engines.strata_layout import (
+    child_dirs, is_python_binary_name, pick_venv_python, read_pyvenv_cfg, safe_resolve,
 )
 
 __all__ = ["DETECT_DEFINITION", "build_installation", "detect_local_engines", "write_installation"]
@@ -33,6 +34,133 @@ _TOOL_VENV_ROOTS = (
     ("Library", "Application Support", "pipx", "venvs"), (".venvs",), ("venvs",),
     ("miniconda3", "envs"), ("anaconda3", "envs"), ("miniforge3", "envs"), ("mambaforge", "envs"),
 )
+
+
+def _binary_runtime_roots(executable: Path, resolved: Path) -> list[str]:
+    roots = [str(resolved.parent)]
+    if executable.is_symlink() and resolved.parent.name == "bin":
+        sibling_lib = resolved.parent.parent / "lib"
+        if sibling_lib.is_dir() and not sibling_lib.is_symlink():
+            if (lib_resolved := safe_resolve(sibling_lib)) is not None and str(lib_resolved) not in roots:
+                roots.append(str(lib_resolved))
+    return roots
+
+
+def _require_path(raw: str | Path, *, dir_error: str | None = None) -> Path:
+    path = Path(raw)
+    if not path.is_absolute():
+        raise PreflightError("local_engine_absolute_path_required")
+    if not path.exists():
+        raise PreflightError("local_engine_locator_missing")
+    if dir_error is not None and not path.is_dir():
+        raise PreflightError(dir_error)
+    return path
+
+
+def _write_fd_fsync(fd: int, data: bytes) -> None:
+    with os.fdopen(fd, "wb") as stream:
+        stream.write(data)
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
+def build_installation(
+    family: str, executable: str | Path, *, working_directory: str | Path | None = None,
+    runtime_roots: list[str | Path] | tuple[str | Path, ...] | None = None,
+    models_root: str | Path | None = None, data_dir: str | Path | None = None,
+) -> dict:
+    """Build and validate a local-engine-installation.v1 declaration dict."""
+    if family not in LOCAL_FAMILIES:
+        raise PreflightError("local_engine_direct_family_invalid")
+    if not executable:
+        raise PreflightError("local_engine_locator_missing")
+    exe_path = _require_path(executable)
+    if not exe_path.is_file():
+        raise PreflightError("local_engine_executable_invalid")
+
+    if family in DIRECTORY_FAMILIES or family in STRATA_SERVER_FAMILIES:
+        if (parent_resolved := safe_resolve(exe_path.parent)) is None:
+            raise PreflightError("local_engine_locator_missing")
+        declared_executable = os.path.normpath(str(parent_resolved / exe_path.name))
+    else:
+        declared_executable = os.path.normpath(str(exe_path))
+
+    if working_directory is None:
+        inferred = infer_polystrata_root(exe_path) if family in STRATA_SERVER_FAMILIES else None
+        cwd_resolved = inferred if inferred is not None else safe_resolve(exe_path.parent)
+        if cwd_resolved is None or not cwd_resolved.is_dir():
+            raise PreflightError("local_engine_cwd_invalid")
+        declared_cwd = str(cwd_resolved)
+    else:
+        cwd_path = _require_path(working_directory, dir_error="local_engine_cwd_invalid")
+        if family in STRATA_SERVER_FAMILIES:
+            cwd_path = safe_resolve(normalize_polystrata_root(cwd_path)) or cwd_path
+        declared_cwd = os.path.normpath(str(cwd_path))
+
+    if runtime_roots is not None:
+        declared_roots = [os.path.normpath(str(item)) for item in runtime_roots]
+    elif family in DIRECTORY_FAMILIES:
+        is_venv = (exe_path.parent.parent / "pyvenv.cfg").is_file() or exe_path.parent.name in ("bin", "Scripts")
+        root_resolved = safe_resolve(exe_path.parent.parent if is_venv else exe_path.parent)
+        if root_resolved is None or not root_resolved.is_dir():
+            raise PreflightError("local_engine_runtime_root_invalid")
+        declared_roots = [str(root_resolved)]
+    elif family in STRATA_SERVER_FAMILIES:
+        declared_roots = polystrata_runtime_roots(Path(declared_cwd), exe_path)
+    else:
+        if (resolved_exe := safe_resolve(exe_path)) is None:
+            raise PreflightError("local_engine_locator_missing")
+        declared_roots = _binary_runtime_roots(exe_path, resolved_exe)
+
+    if (family == "lmstudio") != (models_root is not None):
+        raise PreflightError("local_engine_models_root_required_for_lmstudio_only")
+    if data_dir is not None and family not in STRATA_SERVER_FAMILIES:
+        raise PreflightError("local_engine_data_dir_polystrata_only")
+
+    payload: dict = {
+        "schema_version": SCHEMA_VERSION, "definition": "local-engine-installation.v1",
+        "family": family, "executable": declared_executable,
+        "working_directory": declared_cwd, "runtime_roots": declared_roots, "environment": {},
+    }
+    if models_root is not None:
+        payload["models_root"] = os.path.normpath(str(_require_path(models_root, dir_error="local_engine_runtime_root_invalid")))
+    if data_dir is not None:
+        payload["data_dir"] = os.path.normpath(str(_require_path(data_dir, dir_error="local_engine_data_dir_invalid")))
+    return description(payload)
+
+
+def write_installation(out_path: str | Path, payload: dict) -> str:
+    """Atomically write a validated installation declaration to a new path (no overwrite)."""
+    validated = description(payload)
+    target = Path(out_path).absolute()
+    if os.path.lexists(target):
+        raise FileExistsError("output_exists")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    parent = target.parent.resolve(strict=True)
+    if not parent.is_dir():
+        raise NotADirectoryError(parent)
+    final_target = parent / target.name
+    if os.path.lexists(final_target):
+        raise FileExistsError("output_exists")
+    encoded = (json.dumps(validated, ensure_ascii=False, indent=2, allow_nan=False) + "\n").encode("utf-8")
+    fd, tmp_name = tempfile.mkstemp(dir=parent, prefix=".installation-", suffix=".tmp")
+    tmp_path = Path(tmp_name)
+    try:
+        _write_fd_fsync(fd, encoded)
+        os.chmod(tmp_path, 0o600)
+        try:
+            os.link(tmp_path, final_target)
+        except OSError as exc:
+            if exc.errno == errno.EEXIST:
+                raise FileExistsError("output_exists") from exc
+            if exc.errno not in (errno.EXDEV, errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP):
+                raise
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+            _write_fd_fsync(os.open(final_target, flags, 0o600), encoded)
+    finally:
+        with suppress(OSError):
+            tmp_path.unlink(missing_ok=True)
+    return str(final_target)
 
 
 def _is_standalone_executable(path: Path) -> Path | None:
@@ -77,8 +205,7 @@ def _has_package_in_site(site: Path, family: str) -> bool:
         return (site / "mlx_lm" / "__init__.py").is_file() or (site / "mlx_lm.py").is_file()
     if family == "vllm":
         return any(
-            p.is_file()
-            for p in (
+            p.is_file() for p in (
                 site / "vllm" / "entrypoints" / "openai" / "api_server.py",
                 site / "vllm" / "entrypoints" / "openai" / "api_server" / "__init__.py",
                 site / "vllm" / "__init__.py",
@@ -117,13 +244,10 @@ def _probe_python_venv(
         if not any(_has_package_in_site(site, family) for site in sites) or (key := (family, str(resolved))) in seen:
             continue
         seen.add(key)
-        out.append(
-            {
-                "family": family, "executable": str(python_exec), "working_directory": str(resolved),
-                "runtime_roots": [str(resolved)], "models_root": None,
-                "label": f"{family} · {resolved.name} ({resolved})",
-            }
-        )
+        out.append({
+            "family": family, "executable": str(python_exec), "working_directory": str(resolved),
+            "runtime_roots": [str(resolved)], "models_root": None, "label": f"{family} · {resolved.name} ({resolved})",
+        })
 
 
 def _shebang_venv(script_path: Path) -> Path | None:
@@ -183,38 +307,31 @@ def _scan_standalone_family(
         if (resolved := _is_standalone_executable(path)) is None or (key := (family, str(resolved))) in seen:
             continue
         seen.add(key)
-        out.append(
-            {
-                "family": family, "executable": str(resolved), "working_directory": str(resolved.parent),
-                "runtime_roots": _binary_runtime_roots(path, resolved), "models_root": models_root,
-                "label": f"{family} · {resolved}",
-            }
-        )
+        out.append({
+            "family": family, "executable": str(resolved), "working_directory": str(resolved.parent),
+            "runtime_roots": _binary_runtime_roots(path, resolved), "models_root": models_root,
+            "label": f"{family} · {resolved}",
+        })
 
 
 def detect_local_engines(extra_paths=()) -> dict:
     """Probe common macOS/Unix local engine installations read-only."""
     home, cwd, extra_tuple = Path.home(), Path.cwd(), tuple(extra_paths or ())
     extra_llama, extra_lms, extra_venvs = _collect_extra_targets(extra_tuple)
-
     candidates: list[dict] = []
     seen_binaries: set[tuple[str, str]] = set()
     _scan_standalone_family("llama-cpp", [*_STANDARD_LLAMA_PATHS, *extra_llama], "llama-server", seen_binaries, candidates)
-
     lmstudio_models_dir = home / ".lmstudio" / "models"
-    lmstudio_models = str(lmstudio_models_dir.resolve()) if lmstudio_models_dir.is_dir() else None
     _scan_standalone_family(
-        "lmstudio", [home / ".lmstudio" / "bin" / "lms", *extra_lms], "lms",
-        seen_binaries, candidates, models_root=lmstudio_models,
+        "lmstudio", [home / ".lmstudio" / "bin" / "lms", *extra_lms], "lms", seen_binaries, candidates,
+        models_root=str(lmstudio_models_dir.resolve()) if lmstudio_models_dir.is_dir() else None,
     )
-
     venv_targets: list[tuple[Path, Path | None]] = [
         *extra_venvs,
         *((Path(v), None) for k in ("VIRTUAL_ENV", "CONDA_PREFIX") if (v := os.environ.get(k))),
         (cwd / ".venv", None), (cwd / "venv", None),
+        *((child, None) for parts in _TOOL_VENV_ROOTS for child in child_dirs(home.joinpath(*parts))),
     ]
-    for parts in _TOOL_VENV_ROOTS:
-        venv_targets.extend((child, None) for child in child_dirs(home.joinpath(*parts)))
     for tool_cmd in ("mlx_lm.server", "vllm"):
         if cmd_path := shutil.which(tool_cmd):
             cmd = Path(cmd_path)
@@ -222,13 +339,11 @@ def detect_local_engines(extra_paths=()) -> dict:
                 venv_targets.append((cmd.parent.parent, None))
             elif shebang_root := _shebang_venv(cmd):
                 venv_targets.append((shebang_root, None))
-
     seen_venvs: set[tuple[str, str]] = set()
     for venv_dir, preferred in venv_targets:
         _probe_python_venv(venv_dir, seen_venvs, candidates, preferred_python=preferred)
     seen_polystrata: set[tuple[str, str]] = set()
     for ps_root, preferred in collect_polystrata_targets(extra_tuple, home, cwd):
         probe_polystrata_root(ps_root, seen_polystrata, candidates, preferred_python=preferred)
-
     candidates.sort(key=lambda item: (item["family"], item["executable"]))
     return {"definition": DETECT_DEFINITION, "candidates": candidates, "model_requests_sent": 0}

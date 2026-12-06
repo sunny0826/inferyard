@@ -13,8 +13,9 @@ from inferyard.analysis.comparison_input import comparison_input, verify_metric_
 from inferyard.contracts.json_digest import digest
 from inferyard.contracts.validation import json_bytes, validate_document
 from inferyard.errors import EvidenceError
-from inferyard.evidence.formats import require_core
-from inferyard.evidence.storage import atomic_bytes, local_file, new_output, read_json, sha256_file
+from inferyard.evidence.storage import (
+    require_core, atomic_bytes, local_file, new_output, read_json, sha256_file,
+)
 from inferyard.provenance import tool_source_hash
 
 
@@ -47,8 +48,7 @@ def trial_analysis(root, *, producer=None, loaded=None):
         "answer_policy_sha256": digest(data["bundle"]["answer_policy"]),
         "metrics": data["summary"]["metric_observations"],
         "limitations": [
-            "local_export_not_public_redacted_package",
-            "original_scoring_not_rescored",
+            "local_export_not_public_redacted_package", "original_scoring_not_rescored",
         ],
     }
     require_core(analysis, "analysis")
@@ -105,21 +105,14 @@ def formatted_files(analysis):
     writer.writerow(columns)
     writer.writerows([csv_cell(row.get(key)) for key in columns] for row in rows)
     md = [
-        "# Analysis " + markdown_cell(analysis["analysis_id"]),
-        "",
+        "# Analysis " + markdown_cell(analysis["analysis_id"]), "",
         "Missing values are empty; status and missing_reason retain their meaning.",
-        "CSV formula-like text is prefixed with an apostrophe. Numeric values are unchanged.",
-        "",
-        "| " + " | ".join(columns) + " |",
-        "| " + " | ".join("---" for _ in columns) + " |",
-        *(
-            "| " + " | ".join(markdown_cell(row.get(key)) for key in columns) + " |"
-            for row in rows
-        ),
+        "CSV formula-like text is prefixed with an apostrophe. Numeric values are unchanged.", "",
+        "| " + " | ".join(columns) + " |", "| " + " | ".join("---" for _ in columns) + " |",
+        *("| " + " | ".join(markdown_cell(row.get(key)) for key in columns) + " |" for row in rows),
     ]
     return {
-        "analysis.json": json_bytes(analysis),
-        "metrics.csv": stream.getvalue().encode(),
+        "analysis.json": json_bytes(analysis), "metrics.csv": stream.getvalue().encode(),
         "metrics.md": ("\n".join(md) + "\n").encode(),
     }
 
@@ -133,14 +126,12 @@ def write_export(out, *, run=None, analysis_path=None):
         "source": source,
         "files": {name: hashlib.sha256(content).hexdigest() for name, content in files.items()},
         "limitations": [
-            "local_private_export",
-            "no_source_authentication_or_public_redaction",
+            "local_private_export", "no_source_authentication_or_public_redaction",
             "evidence_references_resolve_against_original_source",
         ],
     }
     write_files(
-        out,
-        [run if run is not None else analysis_path.parent],
+        out, [run if run is not None else analysis_path.parent],
         {**files, "export.json": json_bytes(manifest)},
     )
     return manifest
@@ -167,7 +158,6 @@ def verify_export(out):
     if any(local_file(out, name).read_bytes() != content for name, content in files.items()):
         raise EvidenceError("export_recomputation_mismatch")
     return {
-        "verified": True,
-        "analysis_id": analysis["analysis_id"],
+        "verified": True, "analysis_id": analysis["analysis_id"],
         "metric_rows": len(analysis["metrics"]),
     }

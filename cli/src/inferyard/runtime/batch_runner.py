@@ -7,25 +7,17 @@ from pathlib import Path
 
 from inferyard.analysis.ledger import resume_selection
 from inferyard.analysis.scoring import ScoringContext
-from inferyard.contracts.comparison_types import JSONRecord
+from inferyard.contracts.json_digest import JSONRecord
 from inferyard.contracts.validation import Document
 from inferyard.errors import EvidenceError, PreflightError
 from inferyard.evidence.storage import read_json
 from inferyard.provenance import tool_source_hash
 from inferyard.registry import (
-    WINDOWS_BATCH_ADAPTERS,
-    adapter_collector_id,
-    adapter_factory,
-    collector_factory,
-    registered_score,
-    require_execution_support,
+    WINDOWS_BATCH_ADAPTERS, adapter_collector_id, adapter_factory, collector_factory,
+    registered_score, require_execution_support,
 )
 from inferyard.runtime.batch_state import (
-    bind_service,
-    history,
-    open_batch,
-    remaining_budget,
-    require_replaced_service,
+    bind_service, history, open_batch, remaining_budget, require_replaced_service,
 )
 from inferyard.runtime.history_read import HistoryLoadOptions, load_plan_history
 from inferyard.runtime.live_events import emit_live_event
@@ -147,8 +139,7 @@ async def execute_async(request, dependencies: TrialDependencies | None = None) 
                 previous_drain=previous.get("service_drain"),
             )
         binding.update(
-            workload_id=workload_id,
-            note=request.handoff_note,
+            workload_id=workload_id, note=request.handoff_note,
             previous_run_id=previous["run"]["run_id"] if previous else None,
         )
         if dependencies is None:

@@ -2,11 +2,10 @@
 
 from inferyard.analysis.environment import assess_environment
 from inferyard.errors import EvidenceError
-from inferyard.evidence.engine_capabilities import observation_sealed
+from inferyard.evidence.trial_evidence import observation_sealed
 from inferyard.evidence.trial_reads import environment_reads
 from inferyard.platforms.boundary_observer import boundary_contract
-from inferyard.platforms.external_cpu import reduce_external_cpu
-from inferyard.platforms.external_cpu_windows import assess_windows
+from inferyard.platforms.external_cpu import assess_windows, reduce_external_cpu
 
 LIMITATIONS = [
     "bracketing_cpu_average_not_instantaneous_external_load",
@@ -94,11 +93,7 @@ def qualify_boundary_environment(root, data, sealed, *, reads=None):
     )
     reasons.update(environment["reasons"])
     return {
-        "definition": "outside_request_environment_qualification.v1",
-        "eligible": not reasons,
-        "reasons": sorted(reasons),
-        "evidence_refs": evidence,
-        "request_windows": windows,
-        "environment": environment,
-        "limitations": list(LIMITATIONS),
+        "definition": "outside_request_environment_qualification.v1", "eligible": not reasons,
+        "reasons": sorted(reasons), "evidence_refs": evidence, "request_windows": windows,
+        "environment": environment, "limitations": list(LIMITATIONS),
     }

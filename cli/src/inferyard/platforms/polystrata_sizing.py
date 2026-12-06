@@ -59,11 +59,7 @@ def polystrata_model_disk_bytes(
 
 
 def polystrata_total_disk_bytes(
-    entry: dict,
-    *,
-    system: str,
-    gguf_path: Path | None = None,
-    avx512: bool | None = None,
+    entry: dict, *, system: str, gguf_path: Path | None = None, avx512: bool | None = None,
     runtime_bytes: int = DEFAULT_RUNTIME_DISK_BYTES,
 ) -> int:
     """Return total required disk bytes (model data + runtime extraction/venv overhead)."""

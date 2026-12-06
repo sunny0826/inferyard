@@ -16,16 +16,14 @@ import (
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
+func (f roundTripFunc) Do(req *http.Request) (*http.Response, error) { return f(req) }
+
 func fakeCLIFile(t *testing.T) string {
 	t.Helper()
 	p := filepath.Join(t.TempDir(), cliBinaryName())
-	if err := os.WriteFile(p, []byte("#!/bin/sh\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	mustWriteFile(t, p, []byte("#!/bin/sh\n"), 0o755)
 	return p
 }
-
-func (f roundTripFunc) Do(req *http.Request) (*http.Response, error) { return f(req) }
 
 func httpBody(status int, body string) *http.Response {
 	return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body))}
@@ -45,28 +43,55 @@ func stubInstall(t *testing.T) {
 	t.Setenv("USERPROFILE", home)
 }
 
+func stubFakeUV(t *testing.T, onCmd func(path string, args ...string) ([]byte, error)) {
+	t.Helper()
+	stubInstall(t)
+	installLookPath = func(name string) (string, error) {
+		if name == uvBinaryName() {
+			return "/opt/uv/uv", nil
+		}
+		return "", errors.New("not found")
+	}
+	installStat = func(p string) (os.FileInfo, error) {
+		if p == "/opt/uv/uv" {
+			return fakeInfo{}, nil
+		}
+		return os.Stat(p)
+	}
+	installCommandOutput = func(_ context.Context, path string, args ...string) ([]byte, error) {
+		if len(args) == 1 && args[0] == "--version" {
+			return []byte("uv " + uvRelease + "\n"), nil
+		}
+		return onCmd(path, args...)
+	}
+}
+
 func installService(t *testing.T, exec Executor) *Service {
 	t.Helper()
-	s, err := New(context.Background(), Options{
-		SettingsPath: filepath.Join(t.TempDir(), "settings.json"),
-		Execute:      exec,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return s
+	return newTestService(t, Options{Execute: exec})
 }
 
 type fakeInfo struct{}
 
 func (fakeInfo) Name() string       { return "fake" }
 func (fakeInfo) Size() int64        { return 1 }
-func (fakeInfo) Mode() os.FileMode  { return 0755 }
+func (fakeInfo) Mode() os.FileMode  { return 0o755 }
 func (fakeInfo) ModTime() time.Time { return time.Unix(0, 0) }
 func (fakeInfo) IsDir() bool        { return false }
-func (fakeInfo) Sys() interface{}   { return nil }
+func (fakeInfo) Sys() any           { return nil }
 
 func TestInstallCLIReusesCompatibleAndUpgradesOutdated(t *testing.T) {
+	cliVerExec := func(vers map[string]string, fallbackCode int, fallbackErr error) Executor {
+		return func(_ context.Context, p string, args ...string) (inferyard.Execution, error) {
+			if len(args) > 0 && args[0] == "--version" {
+				if v, ok := vers[p]; ok {
+					return inferyard.Execution{ExitCode: 0, Stdout: []byte("inferyard " + v + " source=release\n")}, nil
+				}
+			}
+			return inferyard.Execution{ExitCode: fallbackCode}, fallbackErr
+		}
+	}
+
 	t.Run("reuse compatible without uv", func(t *testing.T) {
 		stubInstall(t)
 		compatible := fakeCLIFile(t)
@@ -76,78 +101,38 @@ func TestInstallCLIReusesCompatibleAndUpgradesOutdated(t *testing.T) {
 			t.Fatal("uv must not run when compatible CLI is present")
 			return nil, nil
 		}
-		Version = "0.0.9"
-		t.Cleanup(func() { Version = "dev" })
-		s := installService(t, func(_ context.Context, p string, args ...string) (inferyard.Execution, error) {
-			if p == compatible && len(args) > 0 && args[0] == "--version" {
-				return inferyard.Execution{ExitCode: 0, Stdout: []byte("inferyard 0.0.9 source=release\n")}, nil
-			}
-			return inferyard.Execution{}, errors.New("unexpected")
-		})
+		withHubVersion(t, "0.0.9")
+		s := installService(t, cliVerExec(map[string]string{compatible: "0.0.9"}, 0, errors.New("unexpected")))
 		s.settings.InferyardPath = ptr(compatible)
 		got, e := s.InstallCLI(context.Background(), nil)
-		if e != nil {
-			t.Fatalf("InstallCLI: %+v", e)
-		}
+		mustAPI(t, e)
 		if got != compatible {
 			t.Fatalf("got %q, want %q", got, compatible)
 		}
 	})
 
 	t.Run("upgrade outdated existing CLI", func(t *testing.T) {
-		stubInstall(t)
-		oldCLI := fakeCLIFile(t)
-		binDir := t.TempDir()
+		oldCLI, binDir := fakeCLIFile(t), t.TempDir()
 		installed := filepath.Join(binDir, cliBinaryName())
-		installLookPath = func(name string) (string, error) {
-			if name == uvBinaryName() {
-				return "/opt/uv/uv", nil
-			}
-			return "", errors.New("not found")
-		}
-		installStat = func(p string) (os.FileInfo, error) {
-			if p == "/opt/uv/uv" {
-				return fakeInfo{}, nil
-			}
-			return os.Stat(p)
-		}
 		var calls [][]string
-		installCommandOutput = func(_ context.Context, path string, args ...string) ([]byte, error) {
-			if len(args) == 1 && args[0] == "--version" {
-				return []byte("uv " + uvRelease + "\n"), nil
-			}
+		stubFakeUV(t, func(path string, args ...string) ([]byte, error) {
 			calls = append(calls, append([]string{path}, args...))
 			if len(args) >= 2 && args[0] == "tool" && args[1] == "install" {
-				if err := os.WriteFile(installed, []byte("new-bin"), 0755); err != nil {
-					t.Fatal(err)
-				}
+				mustWriteFile(t, installed, []byte("new-bin"), 0o755)
 				return []byte("Upgraded"), nil
 			}
 			if len(args) >= 2 && args[0] == "tool" && args[1] == "dir" {
 				return []byte(binDir + "\n"), nil
 			}
 			return nil, errors.New("unexpected command")
-		}
-		Version = "0.0.9"
-		t.Cleanup(func() { Version = "dev" })
-		s := installService(t, func(_ context.Context, p string, args ...string) (inferyard.Execution, error) {
-			if len(args) > 0 && args[0] == "--version" {
-				if p == oldCLI {
-					return inferyard.Execution{ExitCode: 0, Stdout: []byte("inferyard 0.0.3 source=release\n")}, nil
-				}
-				if p == installed {
-					return inferyard.Execution{ExitCode: 0, Stdout: []byte("inferyard 0.0.9 source=release\n")}, nil
-				}
-			}
-			return inferyard.Execution{}, errors.New("unexpected")
 		})
+		withHubVersion(t, "0.0.9")
+		s := installService(t, cliVerExec(map[string]string{oldCLI: "0.0.3", installed: "0.0.9"}, 0, errors.New("unexpected")))
 		s.settings.InferyardPath = ptr(oldCLI)
 
 		var statuses []string
 		got, e := s.InstallCLI(context.Background(), func(msg string) { statuses = append(statuses, msg) })
-		if e != nil {
-			t.Fatalf("InstallCLI upgrade: %+v", e)
-		}
+		mustAPI(t, e)
 		if got != installed {
 			t.Fatalf("got %q, want %q", got, installed)
 		}
@@ -163,102 +148,52 @@ func TestInstallCLIReusesCompatibleAndUpgradesOutdated(t *testing.T) {
 		if textOf(s.Settings().Settings.InferyardPath) != installed {
 			t.Fatalf("settings inferyard_path = %q, want %q", textOf(s.Settings().Settings.InferyardPath), installed)
 		}
-		r := s.Readiness()
-		if r.CLI.Status != "ok" || str(r.CLI.Version) != "0.0.9" {
+		if r := s.Readiness(); r.CLI.Status != "ok" || str(r.CLI.Version) != "0.0.9" {
 			t.Fatalf("Readiness.CLI = %+v, want ok 0.0.9", r.CLI)
 		}
 	})
 
-	t.Run("do not reuse broken existing CLI", func(t *testing.T) {
-		stubInstall(t)
-		broken := filepath.Join(t.TempDir(), cliBinaryName())
-		if err := os.WriteFile(broken, []byte("broken"), 0644); err != nil {
-			t.Fatal(err)
-		}
-		binDir := t.TempDir()
-		installed := filepath.Join(binDir, cliBinaryName())
-		installLookPath = func(name string) (string, error) {
-			if name == uvBinaryName() {
-				return "/opt/uv/uv", nil
-			}
-			return "", errors.New("not found")
-		}
-		installStat = func(p string) (os.FileInfo, error) {
-			if p == "/opt/uv/uv" {
-				return fakeInfo{}, nil
-			}
-			return os.Stat(p)
-		}
-		installCommandOutput = func(_ context.Context, _ string, args ...string) ([]byte, error) {
-			if len(args) == 1 && args[0] == "--version" {
-				return []byte("uv " + uvRelease + "\n"), nil
-			}
-			if len(args) >= 2 && args[0] == "tool" && args[1] == "install" {
-				if err := os.WriteFile(installed, []byte("good"), 0755); err != nil {
-					t.Fatal(err)
+	for _, tc := range []struct {
+		name, postVer, wantErr string
+		withBroken             bool
+	}{
+		{"do not reuse broken existing CLI", "0.0.9", "", true},
+		{"reject post-install still outdated CLI", "0.0.3", "cli_outdated", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			binDir := t.TempDir()
+			installed := filepath.Join(binDir, cliBinaryName())
+			stubFakeUV(t, func(_ string, args ...string) ([]byte, error) {
+				if len(args) >= 2 && args[0] == "tool" && args[1] == "install" {
+					mustWriteFile(t, installed, []byte("bin"), 0o755)
+					return []byte("Installed"), nil
 				}
-				return []byte("Installed"), nil
+				return []byte(binDir + "\n"), nil
+			})
+			withHubVersion(t, "0.0.9")
+			fallbackCode, fallbackErr := 0, errors.New("not found")
+			if tc.withBroken {
+				fallbackCode, fallbackErr = 1, nil
 			}
-			return []byte(binDir + "\n"), nil
-		}
-		Version = "0.0.9"
-		t.Cleanup(func() { Version = "dev" })
-		s := installService(t, func(_ context.Context, p string, args ...string) (inferyard.Execution, error) {
-			if p == installed && len(args) > 0 && args[0] == "--version" {
-				return inferyard.Execution{ExitCode: 0, Stdout: []byte("inferyard 0.0.9 source=release\n")}, nil
+			s := installService(t, cliVerExec(map[string]string{installed: tc.postVer}, fallbackCode, fallbackErr))
+			if tc.withBroken {
+				broken := filepath.Join(t.TempDir(), cliBinaryName())
+				mustWriteFile(t, broken, []byte("broken"), 0o644)
+				s.settings.InferyardPath = ptr(broken)
 			}
-			return inferyard.Execution{ExitCode: 1}, nil
-		})
-		s.settings.InferyardPath = ptr(broken)
-		got, e := s.InstallCLI(context.Background(), nil)
-		if e != nil {
-			t.Fatalf("InstallCLI: %+v", e)
-		}
-		if got != installed {
-			t.Fatalf("expected broken CLI not to be reused; got %q want %q", got, installed)
-		}
-	})
-
-	t.Run("reject post-install still outdated CLI", func(t *testing.T) {
-		stubInstall(t)
-		binDir := t.TempDir()
-		installed := filepath.Join(binDir, cliBinaryName())
-		installLookPath = func(name string) (string, error) {
-			if name == uvBinaryName() {
-				return "/opt/uv/uv", nil
-			}
-			return "", errors.New("not found")
-		}
-		installStat = func(p string) (os.FileInfo, error) {
-			if p == "/opt/uv/uv" {
-				return fakeInfo{}, nil
-			}
-			return os.Stat(p)
-		}
-		installCommandOutput = func(_ context.Context, _ string, args ...string) ([]byte, error) {
-			if len(args) == 1 && args[0] == "--version" {
-				return []byte("uv " + uvRelease + "\n"), nil
-			}
-			if len(args) >= 2 && args[0] == "tool" && args[1] == "install" {
-				if err := os.WriteFile(installed, []byte("stale"), 0755); err != nil {
-					t.Fatal(err)
+			got, e := s.InstallCLI(context.Background(), nil)
+			if tc.wantErr != "" {
+				if e == nil || e.Code != tc.wantErr {
+					t.Fatalf("expected %s, got %+v", tc.wantErr, e)
 				}
-				return []byte("Installed"), nil
+				return
 			}
-			return []byte(binDir + "\n"), nil
-		}
-		Version = "0.0.9"
-		t.Cleanup(func() { Version = "dev" })
-		s := installService(t, func(_ context.Context, p string, args ...string) (inferyard.Execution, error) {
-			if p == installed && len(args) > 0 && args[0] == "--version" {
-				return inferyard.Execution{ExitCode: 0, Stdout: []byte("inferyard 0.0.3 source=release\n")}, nil
+			mustAPI(t, e)
+			if got != installed {
+				t.Fatalf("expected broken CLI not to be reused; got %q want %q", got, installed)
 			}
-			return inferyard.Execution{}, errors.New("not found")
 		})
-		if _, e := s.InstallCLI(context.Background(), nil); e == nil || e.Code != "cli_outdated" {
-			t.Fatalf("expected cli_outdated when post-install CLI is still 0.0.3, got %+v", e)
-		}
-	})
+	}
 }
 
 func TestDownloadUVChecksumMismatch(t *testing.T) {
@@ -269,26 +204,18 @@ func TestDownloadUVChecksumMismatch(t *testing.T) {
 		}
 		return httpBody(200, "payload"), nil
 	}).Do
-	_, e := downloadUV(context.Background(), t.TempDir())
-	if e == nil || e.Code != "install_checksum_failed" {
+	if _, e := downloadUV(context.Background(), t.TempDir()); e == nil || e.Code != "install_checksum_failed" {
 		t.Fatalf("err = %+v", e)
 	}
 }
 
 func TestStripInstallColorEnv(t *testing.T) {
 	got := stripInstallColorEnv([]string{
-		"PATH=/usr/bin",
-		"FORCE_COLOR=1",
-		"CLICOLOR_FORCE=1",
-		"CLICOLOR=1",
-		"UV_COLOR=always",
-		"NO_COLOR=0",
-		"HOME=/tmp/test",
+		"PATH=/usr/bin", "FORCE_COLOR=1", "CLICOLOR_FORCE=1", "CLICOLOR=1", "UV_COLOR=always", "NO_COLOR=0", "HOME=/tmp/test",
 	})
 	env := map[string]string{}
 	for _, entry := range got {
-		k, v, ok := strings.Cut(entry, "=")
-		if ok {
+		if k, v, ok := strings.Cut(entry, "="); ok {
 			env[k] = v
 		}
 	}
@@ -297,19 +224,15 @@ func TestStripInstallColorEnv(t *testing.T) {
 			t.Fatalf("expected %s to be stripped, got %v", forbidden, got)
 		}
 	}
-	if env["NO_COLOR"] != "1" {
-		t.Fatalf("expected NO_COLOR=1, got %q (%v)", env["NO_COLOR"], got)
-	}
-	if env["PATH"] != "/usr/bin" || env["HOME"] != "/tmp/test" {
-		t.Fatalf("expected unrelated env preserved, got %v", got)
+	if env["NO_COLOR"] != "1" || env["PATH"] != "/usr/bin" || env["HOME"] != "/tmp/test" {
+		t.Fatalf("unexpected env: %v", got)
 	}
 }
 
 func TestRecoverAfterCLICompatibleInvalidatesInFlightRefreshAndUpdatesLocalNodeVersion(t *testing.T) {
 	stubInstall(t)
 	cliBin := fakeCLIFile(t)
-	Version = "0.0.35"
-	t.Cleanup(func() { Version = "dev" })
+	withHubVersion(t, "0.0.35")
 
 	currentVer := "0.0.33"
 	s := installService(t, func(_ context.Context, p string, args ...string) (inferyard.Execution, error) {
@@ -324,31 +247,25 @@ func TestRecoverAfterCLICompatibleInvalidatesInFlightRefreshAndUpdatesLocalNodeV
 		t.Fatalf("expected initial outdated 0.0.33, got %+v", r.CLI)
 	}
 	if local := s.localNodeRecord(); local.CLIVersion != "0.0.33" {
-		t.Fatalf("expected local node CLIVersion=0.0.33 (actual probed CLI), got %q", local.CLIVersion)
+		t.Fatalf("expected local node CLIVersion=0.0.33, got %q", local.CLIVersion)
 	}
 
 	s.mu.Lock()
-	s.device.Refreshing = true
-	s.assets.AssetsRefreshing = true
-	prevDevGen := s.deviceGeneration
-	prevAssetsGen := s.assetsGen
+	s.device.Refreshing, s.assets.AssetsRefreshing = true, true
+	prevDevGen, prevAssetsGen := s.deviceGeneration, s.assetsGen
 	s.mu.Unlock()
 
 	currentVer = "0.0.35"
 	s.recoverAfterCLICompatible(s.userSettings())
 
 	s.mu.Lock()
-	devGen := s.deviceGeneration
-	assetsGen := s.assetsGen
-	devRefreshing := s.device.Refreshing
-	assetsRefreshing := s.assets.AssetsRefreshing
+	devGen, assetsGen := s.deviceGeneration, s.assetsGen
+	devRefreshing, assetsRefreshing := s.device.Refreshing, s.assets.AssetsRefreshing
 	s.mu.Unlock()
 
-	if devGen <= prevDevGen || assetsGen <= prevAssetsGen {
-		t.Fatalf("expected in-flight refresh generations bumped: dev %d->%d, assets %d->%d", prevDevGen, devGen, prevAssetsGen, assetsGen)
-	}
-	if devRefreshing || assetsRefreshing {
-		t.Fatalf("expected stale refreshing flags cleared when no models root triggers new refresh: dev=%v assets=%v", devRefreshing, assetsRefreshing)
+	if devGen <= prevDevGen || assetsGen <= prevAssetsGen || devRefreshing || assetsRefreshing {
+		t.Fatalf("expected refresh generations bumped and flags cleared: dev=%d->%d(%v) assets=%d->%d(%v)",
+			prevDevGen, devGen, devRefreshing, prevAssetsGen, assetsGen, assetsRefreshing)
 	}
 	if local := s.localNodeRecord(); local.CLIVersion != "0.0.35" {
 		t.Fatalf("expected local node CLIVersion=0.0.35 after recovery, got %q", local.CLIVersion)

@@ -12,27 +12,21 @@ import (
 )
 
 func (s *viewState) guardLeaveSettings(targetPage string, action func()) bool {
-	target := canonicalPageID(targetPage)
-	if canonicalPageID(s.selected) == "settings" && target != "settings" && s.settingsUnsaved() {
-		s.pendingNavAction = action
-		s.settingsLeaveConfirm = true
+	if canonicalPageID(s.selected) == "settings" && canonicalPageID(targetPage) != "settings" && s.settingsUnsaved() {
+		s.pendingNavAction, s.settingsLeaveConfirm = action, true
 		return true
 	}
 	return false
 }
 
 func (s *viewState) resolvePageRedirect(page string) string {
-	raw := strings.TrimPrefix(strings.TrimSpace(page), "/")
-	switch raw {
+	switch raw := strings.TrimPrefix(strings.TrimSpace(page), "/"); raw {
 	case "dashboard":
 		return "benchmarks"
 	case "library":
 		return "models"
 	case "downloads":
-		if s.downloadsUI != nil && s.downloadsUI.activeTab == 0 {
-			return "engines"
-		}
-		return "models"
+		return pick(s.downloadsUI != nil && s.downloadsUI.activeTab == 0, "engines", "models")
 	case "device":
 		s.libraryHwExpanded = true
 		return "overview"
@@ -50,16 +44,14 @@ func (s *viewState) navigateToNow(page, detail string) {
 		s.openedReport.releaseSVGStage()
 	}
 	s.pendingDestructive = destructiveRequest{}
-	s.selected, s.detailID = resolved, detail
+	s.selected, s.detailID, s.promptPage = resolved, detail, resolved
 	s.rememberPageForWorkspace(resolved)
-	s.promptPage = resolved
 }
 
 func (s *viewState) navigateTo(page, detail string) {
-	if s.guardLeaveSettings(page, func() { s.navigateToNow(page, detail) }) {
-		return
+	if !s.guardLeaveSettings(page, func() { s.navigateToNow(page, detail) }) {
+		s.navigateToNow(page, detail)
 	}
-	s.navigateToNow(page, detail)
 }
 
 func (s *viewState) openGeneralSettings() {
@@ -69,11 +61,7 @@ func (s *viewState) openGeneralSettings() {
 
 func (s *viewState) selectPageNow(id string) {
 	resolved := s.resolvePageRedirect(id)
-	detail := s.detailID
-	if resolved != "benchmarks" {
-		detail = ""
-	}
-	s.navigateToNow(resolved, detail)
+	s.navigateToNow(resolved, pick(resolved == "benchmarks", s.detailID, ""))
 	if (resolved != "overview" && resolved != "models" && resolved != "engines") || s.service == nil {
 		return
 	}
@@ -88,16 +76,12 @@ func (s *viewState) selectPageNow(id string) {
 func (s *viewState) resetActivePage(resolved string) {
 	switch resolved {
 	case "benchmarks":
-		s.detailID = ""
-		s.detailCaseID = ""
+		s.detailID, s.detailCaseID = "", ""
 		if s.sweepResult != nil {
-			s.sweepResult.returnToReports = false
-			s.sweepResult.returnReportRef = ""
+			s.sweepResult.returnToReports, s.sweepResult.returnReportRef = false, ""
 		}
 		s.closeSweep()
-		s.benchmarksTab = benchmarksTabTasks
-		s.historyFromFlow = false
-		s.historyDetailPath = ""
+		s.benchmarksTab, s.historyFromFlow, s.historyDetailPath = benchmarksTabTasks, false, ""
 		if !s.newTaskPending {
 			s.benchFlowOpen = false
 		}
@@ -109,9 +93,7 @@ func (s *viewState) resetActivePage(resolved string) {
 		}
 	case "reports":
 		s.historyDetailPath = ""
-		s.nodes.compareOpen = false
-		s.nodes.comparePickerOpen = false
-		s.nodes.reportSyncOpen = false
+		s.nodes.compareOpen, s.nodes.comparePickerOpen, s.nodes.reportSyncOpen = false, false, false
 		if s.openedReport != nil {
 			s.closeOpenedReport()
 			s.reportsTab = reportsTabList
@@ -123,21 +105,14 @@ func (s *viewState) resetActivePage(resolved string) {
 			s.reportDialogOpen = false
 		}
 	case "services":
-		s.serviceParams.open = false
-		s.serviceUsage.open = false
-		s.extCheckDialog.open = false
+		s.serviceParams.open, s.serviceUsage.open, s.extCheckDialog.open = false, false, false
 	case "overview", "models", "engines":
-		s.standalone.drawerOpen = false
-		s.serviceParams.open = false
-		s.serviceUsage.open = false
+		s.standalone.drawerOpen, s.serviceParams.open, s.serviceUsage.open = false, false, false
 		if s.downloadsUI != nil {
-			s.downloadsUI.modelDrawerOpen = false
-			s.downloadsUI.engineDrawerOpen = false
+			s.downloadsUI.modelDrawerOpen, s.downloadsUI.engineDrawerOpen = false, false
 		}
-		s.nodes.remoteModelDetails = ""
-		s.nodes.remoteEngineDetails = ""
-		s.libraryHwExpanded = false
-		s.nodes.hwExpanded = false
+		s.nodes.remoteModelDetails, s.nodes.remoteEngineDetails = "", ""
+		s.libraryHwExpanded, s.nodes.hwExpanded = false, false
 	case "settings":
 		s.settingsTab = settingsTabGeneral
 	}
@@ -150,35 +125,31 @@ func (s *viewState) selectPage(id string) {
 		s.resetActivePage(resolved)
 		return
 	}
-	if s.guardLeaveSettings(resolved, func() { s.selectPageNow(id) }) {
-		return
+	if !s.guardLeaveSettings(resolved, func() { s.selectPageNow(id) }) {
+		s.selectPageNow(id)
 	}
-	s.selectPageNow(id)
 }
 
-func (s *viewState) leftNav(c *ui.Context) {
-	s.renderLeftNav(c, true)
-}
+func (s *viewState) leftNav(c *ui.Context) { s.renderLeftNav(c, true) }
 
 func (s *viewState) renderLeftNav(c *ui.Context, fillHeight bool) {
 	t := tokens(c)
 	navBody := func() {
-		ui.Column(c).FillWidth().Padding(t.Density.Tight, t.Density.Row).Gap(t.Density.Row).Children(func() {
+		vStack(c, t.Density.Row, func() {
 			s.nodeSwitcher(c)
 			s.workspaceModeSwitcher(c)
 			if s.service != nil {
 				if paths := s.service.BoundPaths(); paths != nil {
-					ui.Column(c).FillWidth().Padding(0, t.Density.Row, t.Density.Tight, t.Density.Row).Gap(t.Density.Hairline).Children(func() {
+					vStack(c, t.Density.Hairline, func() {
 						components.Text(c, tr(c, "shell.nav.dev_env")).Bold().FontSize(t.Type.ShellLabel).Balance()
 						components.Text(c, paths.SourceLabel).FontSize(t.Type.ShellDetail).TextColor(t.Color.FgSecondary)
-					})
+					}).Padding(0, t.Density.Row, t.Density.Tight, t.Density.Row)
 				}
 			}
 			activeWS := s.activeWorkspace()
-			ui.Column(c.Key("nav-list-"+activeWS)).FillWidth().Gap(t.Density.Hairline).
+			ui.Column(c.Key("nav-list-" + activeWS)).FillWidth().Gap(t.Density.Hairline).
 				Role(ui.RoleNavigation).Label(tr(c, "workspace.switcher.aria")).Children(func() {
 				for _, n := range navigationForWorkspace(activeWS) {
-					n := n
 					var trailing func()
 					if n.id == "benchmarks" {
 						trailing = func() { s.newTaskPlusButton(c) }
@@ -187,7 +158,7 @@ func (s *viewState) renderLeftNav(c *ui.Context, fillHeight bool) {
 					s.sidebarNavRow(c, n.id, tr(c, n.labelKey), n.icon, countText, countLive, trailing)
 				}
 			})
-		})
+		}).Padding(t.Density.Tight, t.Density.Row)
 	}
 	root := ui.Column(c).Lang(uiLang(c)).FillWidth().MinWidth(0).Padding(sidebar.HeaderHeight(c), 0, t.Density.Row, 0)
 	if fillHeight {
@@ -211,10 +182,8 @@ func (s *viewState) sidebarFooterBar(c *ui.Context) {
 	bar := ui.Row(c.Key("sidebar-footer-bar")).FillWidth().AlignItems(ui.Center).
 		Padding(t.Density.Tight, t.Density.Row, 0, t.Density.Row).Gap(t.Density.Tight)
 	studioTooltipGroup(c, bar, func() {
-		ui.ScrollHorizontal(c).Grow(1).Shrink(1).MinWidth(0).AlignItems(ui.Center).Gap(2).Children(func() {
-			s.sidebarStatusArea(c)
-		})
-		ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(2).Children(func() {
+		ui.ScrollHorizontal(c).Grow(1).Shrink(1).MinWidth(0).AlignItems(ui.Center).Gap(2).Children(func() { s.sidebarStatusArea(c) })
+		hShrink(c, 2, func() {
 			s.notificationBell(c, 0)
 			s.sidebarSettingsIcon(c)
 		})
@@ -223,12 +192,8 @@ func (s *viewState) sidebarFooterBar(c *ui.Context) {
 
 func (s *viewState) sidebarSettingsIcon(c *ui.Context) {
 	t := tokens(c)
-	label := tr(c, "nav.settings")
-	active := canonicalPageID(s.selected) == "settings"
-	fg := t.Color.FgSecondary
-	if active {
-		fg = t.Color.FgPrimary
-	}
+	label, active := tr(c, "nav.settings"), canonicalPageID(s.selected) == "settings"
+	fg := pick(active, t.Color.FgPrimary, t.Color.FgSecondary)
 	btn := ui.Box(c.Key("nav-settings")).Size(sidebarFooterIconSize, sidebarFooterIconSize).
 		Radius(t.Radius.Control).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).
 		Role(ui.RoleButton).Focusable().AccessSelected(active).Label(label)
@@ -243,28 +208,14 @@ func (s *viewState) sidebarSettingsIcon(c *ui.Context) {
 		s.closeSidebarPopoversExcept(nil)
 		s.selectPage("settings")
 	}
-	btn.Children(func() {
-		components.Icon(c, remixicon.Settings).Size(15, 15).TextColor(fg).Role(ui.RoleNone)
-	})
+	btn.Children(func() { components.Icon(c, remixicon.Settings).Size(15, 15).TextColor(fg).Role(ui.RoleNone) })
 	studioTooltip(c, btn, label)
 }
 
 func (s *viewState) sidebarNavRow(c *ui.Context, id, label string, icon func() *ui.SVG, countText string, countLive bool, trailing func()) {
 	t := tokens(c)
 	active := s.selected != "design_system" && canonicalPageID(s.selected) == id
-	onSelect := func() {
-		s.pendingDestructive = destructiveRequest{}
-		if id == "benchmarks" {
-			s.detailID = ""
-		}
-		s.selectPage(id)
-	}
-	fg := t.Color.FgSecondary
-	iconFg := fg
-	if active {
-		fg = t.Color.FgPrimary
-		iconFg = t.Color.Accent
-	}
+	fg, iconFg := pick(active, t.Color.FgPrimary, t.Color.FgSecondary), pick(active, t.Color.Accent, t.Color.FgSecondary)
 	renderCountPill := func() {
 		if countText == "" {
 			return
@@ -288,32 +239,26 @@ func (s *viewState) sidebarNavRow(c *ui.Context, id, label string, icon func() *
 		if active {
 			bgTarget.Background(t.Color.AccentSelection)
 		} else if btn.Pressed() || btn.Hovered() {
-			bg := t.Color.SurfaceHover
-			if btn.Pressed() {
-				bg = t.Color.SurfacePressed
-			}
-			bgTarget.Background(bg)
+			bgTarget.Background(pick(btn.Pressed(), t.Color.SurfacePressed, t.Color.SurfaceHover))
 			fg, iconFg = t.Color.FgPrimary, t.Color.FgPrimary
 		}
 		if btn.Clicked() {
-			onSelect()
+			s.pendingDestructive = destructiveRequest{}
+			if id == "benchmarks" {
+				s.detailID = ""
+			}
+			s.selectPage(id)
 		}
 		var txt ui.Element
 		btn.Children(func() {
-			sidebarIconSlot(c, func() {
-				components.Icon(c, icon).Size(15, 15).TextColor(iconFg)
-			})
+			sidebarIconSlot(c, func() { components.Icon(c, icon).Size(15, 15).TextColor(iconFg) })
 			txt = ui.Text(c, label).FontSize(t.Type.Body).TextColor(fg).Grow(1).MinWidth(0).SingleLine()
 			if active {
 				txt.Bold()
 			}
 			renderCountPill()
 		})
-		weight := 400
-		if active {
-			weight = 700
-		}
-		tooltipOnParentIfTruncated(c, btn, txt, label, label, t.Type.Body, weight)
+		tooltipOnParentIfTruncated(c, btn, txt, label, label, t.Type.Body, pick(active, 700, 400))
 	}
 	if trailing == nil {
 		row := ui.Row(c.Key("nav-"+id)).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
@@ -334,14 +279,10 @@ func (s *viewState) sidebarNavRow(c *ui.Context, id, label string, icon func() *
 }
 
 func (s *viewState) newTaskPlusButton(c *ui.Context) {
-	hint := s.newTaskEntryHintFor(contextLocale(c))
-	label := tr(c, "shell.nav.new_task")
+	hint, label := s.newTaskEntryHintFor(contextLocale(c)), tr(c, "shell.nav.new_task")
 	if hint == "" {
-		plus := iconButton(c, remixicon.Plus, label, components.IconButtonCompact).Size(24, 24).Padding(0).AlignSelf(ui.Center)
-		if plus.Clicked() {
-			if s.guardLeaveSettings("benchmarks", func() { s.newBenchmark() }) {
-				return
-			}
+		if iconButton(c, remixicon.Plus, label, components.IconButtonCompact).Size(24, 24).Padding(0).AlignSelf(ui.Center).Clicked() &&
+			!s.guardLeaveSettings("benchmarks", func() { s.newBenchmark() }) {
 			s.newBenchmark()
 		}
 		return
@@ -352,9 +293,7 @@ func (s *viewState) newTaskPlusButton(c *ui.Context) {
 	})
 }
 
-func (s *viewState) newTaskEntryHint() string {
-	return s.newTaskEntryHintFor("")
-}
+func (s *viewState) newTaskEntryHint() string { return s.newTaskEntryHintFor("") }
 
 func (s *viewState) newTaskEntryHintFor(locale string) string {
 	switch {

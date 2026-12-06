@@ -11,42 +11,23 @@ from inferyard.contracts.validation import json_bytes, validate_document
 from inferyard.errors import PreflightError
 from inferyard.platforms.identity import environment_snapshot
 from inferyard.platforms.local_engines.startup import (
-    _executable_matches,
-    _optional_value,
-    validate_arguments,
+    _executable_matches, _optional_value, validate_arguments,
 )
 from inferyard.provisioning.preparation_io import (
-    NewDirectory,
-    PreparationError,
-    base_details,
-    finish,
-    read_json,
-    require_platform,
-    sha256,
+    NewDirectory, PreparationError, base_details, finish, read_json, require_platform, sha256,
 )
 
 from .candidate_batch import (
-    DEFAULT_CONTEXT_SIZE,
-    batch_target_max_tokens,
-    build_candidate_description,
-    default_batch_context,
-    default_bundle_timeout_seconds,
-    default_llama_cpp_backend,
-    extract_bundle_targets,
-    model_kind,
-    read_model_template,
-    reasoning_modes,
-    resolve_bundle_max_tokens,
-    resolve_engine_source,
-    validate_port,
+    DEFAULT_CONTEXT_SIZE, batch_target_max_tokens, build_candidate_description,
+    default_batch_context, default_bundle_timeout_seconds, default_llama_cpp_backend,
+    extract_bundle_targets, model_kind, read_model_template, reasoning_modes,
+    resolve_bundle_max_tokens, resolve_engine_source, validate_port,
 )
 from .launch import startup
 from .polystrata import (
-    UPSTREAM_DEFAULT_CONTEXT,
-    inspect_polystrata_payload,
-    resolve_polystrata_model,
+    UPSTREAM_DEFAULT_CONTEXT, inspect_polystrata_payload, resolve_polystrata_model,
 )
-from .polystrata_config import fallback_config_dir_asset, polystrata_bases
+from .polystrata_assets import fallback_config_dir_asset, polystrata_bases
 
 _DEVICE_IDS = {"Darwin": "LAB-MACOS-001", "Linux": "LAB-LINUX-001", "Windows": "LAB-WINDOWS-001"}
 template = read_model_template
@@ -130,7 +111,7 @@ def _adopt_running_managed_service(
 
 
 def _infer_llama_cpp_backend(args: list[str], system: str, exe_path: Path | None = None) -> str:
-    from inferyard.contracts.engine_tuning import llama_arguments
+    from inferyard.contracts.engine_profiles import llama_arguments
 
     ngl_value = llama_arguments(args).get("gpu_layers")
     if ngl_value is not None and ngl_value.strip().lower() in ("0", "none"):
@@ -231,10 +212,8 @@ def create(request):
             device={"id": _DEVICE_IDS.get(system, "LAB-MACOS-001"), "client_position": "same_host_native"},
             bundle={"path": str(bundle_resolved), "version": bundle["version"]},
             model={
-                "display_name": cached_display_name,
-                "repo": request.model_repo or "local",
-                "revision": request.model_revision or "local",
-                "kind": resolved_kind,
+                "display_name": cached_display_name, "repo": request.model_repo or "local",
+                "revision": request.model_revision or "local", "kind": resolved_kind,
                 "local_path": str(model),
                 "packing": {"gguf": "GGUF", "strata": "Strata"}.get(resolved_kind, "directory"),
                 "template_path": str(out / "chat-template.jinja"),
@@ -305,8 +284,7 @@ def create(request):
         prepared_candidates.append({
             "bundle": str(bundle_resolved),
             "bundle_id": str(bundle.get("bundle_id") or bundle_resolved.stem),
-            "out": str(output.path),
-            "candidate": str(candidate),
+            "out": str(output.path), "candidate": str(candidate),
             "description": build_candidate_description(config, runtime, declaration_sha256),
         })
 

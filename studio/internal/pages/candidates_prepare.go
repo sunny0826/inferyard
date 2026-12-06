@@ -2,12 +2,13 @@ package pages
 
 import (
 	"context"
-	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/inferyard"
-	"inferyard/studio/internal/l10n"
 	"os"
 	"path/filepath"
 	"slices"
+
+	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/inferyard"
+	"inferyard/studio/internal/l10n"
 )
 
 func (s *viewState) probeReusableStandaloneBeforeStart(svc core.EngineState, names []string) bool {
@@ -15,33 +16,24 @@ func (s *viewState) probeReusableStandaloneBeforeStart(svc core.EngineState, nam
 	openExternalDialog := func(probe core.ExternalConnProbe) {
 		budget := s.checkMemoryBudget(modelName, "", svc.ContextSize, svc.GPULayers)
 		s.extCheckDialog = extConnCheckDialogState{
-			open:         true,
-			autoStart:    true,
-			serviceID:    svc.ServiceID,
-			modelName:    modelName,
-			engineName:   engineName,
-			endpoint:     svc.Endpoint,
-			contextSize:  svc.ContextSize,
-			gpuLayers:    svc.GPULayers,
-			probe:        probe,
-			memoryBudget: budget,
-			hasBudget:    budget.Known,
+			open: true, autoStart: true, serviceID: svc.ServiceID, modelName: modelName, engineName: engineName,
+			endpoint: svc.Endpoint, contextSize: svc.ContextSize, gpuLayers: svc.GPULayers,
+			probe: probe, memoryBudget: budget, hasBudget: budget.Known,
 		}
 	}
-	if s.probeServiceConnFunc != nil {
-		probe := s.probeServiceConnFunc(s.ctx, svc.ServiceID)
+	checkSync := func(probe core.ExternalConnProbe) bool {
 		if probe.Status == core.ExclusivityExternal {
 			openExternalDialog(probe)
 			return true
 		}
 		return false
 	}
+	if s.probeServiceConnFunc != nil {
+		return checkSync(s.probeServiceConnFunc(s.ctx, svc.ServiceID))
+	}
 	if s.preview != nil {
 		if pm, ok := s.preview.(previewExclusivityMode); ok {
-			if probe := pm.probeServiceConnections(svc); probe.Status == core.ExclusivityExternal {
-				openExternalDialog(probe)
-				return true
-			}
+			return checkSync(pm.probeServiceConnections(svc))
 		}
 		return false
 	}
@@ -49,16 +41,11 @@ func (s *viewState) probeReusableStandaloneBeforeStart(svc core.EngineState, nam
 		return false
 	}
 	if s.win == nil {
-		if probe := s.service.ProbeServiceConnections(s.ctx, svc.ServiceID); probe.Status == core.ExclusivityExternal {
-			openExternalDialog(probe)
-			return true
-		}
-		return false
+		return checkSync(s.service.ProbeServiceConnections(s.ctx, svc.ServiceID))
 	}
 	s.probingReuse = true
 	s.probeReuseSeq++
-	seq := s.probeReuseSeq
-	originNode := s.activeNodeID()
+	seq, originNode := s.probeReuseSeq, s.activeNodeID()
 	s.task = benchmarkTask{stage: "prepare_candidate", bundles: slices.Clone(names)}
 	go func() {
 		probe := s.service.ProbeServiceConnections(s.ctx, svc.ServiceID)
@@ -67,18 +54,29 @@ func (s *viewState) probeReusableStandaloneBeforeStart(svc core.EngineState, nam
 				return
 			}
 			s.probingReuse = false
-			if probe.Status == core.ExclusivityExternal {
-				openExternalDialog(probe)
+			if checkSync(probe) {
 				return
 			}
-			s.pendingExclusivityMode = "reuse"
-			s.pendingExclusivity = ""
-			s.pendingExclusivityModel = modelName
-			s.pendingExclusivityEngine = engineName
+			s.pendingExclusivityMode, s.pendingExclusivity = "reuse", ""
+			s.pendingExclusivityModel, s.pendingExclusivityEngine = modelName, engineName
 			s.startBenchmark()
 		})
 	}()
 	return true
+}
+
+func (s *viewState) finishBenchmarkRunUI(e *core.ApiError) {
+	if s.service != nil {
+		s.tasks = s.service.RunTasks()
+	}
+	s.task.failure = e
+	if e != nil {
+		s.failedBundle = s.task.bindings.failedBundle
+		return
+	}
+	s.resolveProgressToast("benchmark-report-toast", l10n.TR("models.benchmark.report_ready"), l10n.TR("common.action.view_report"), func() {
+		s.navigateTo("reports", "")
+	})
 }
 
 func (s *viewState) startBenchmark() {
@@ -94,26 +92,16 @@ func (s *viewState) startBenchmark() {
 	var reusedService *core.EngineState
 	if !skipStandaloneGuard {
 		if svc, ok := s.reusableStandaloneService(s.model, s.engine); ok {
-			if matchesPending && s.pendingExclusivityMode == "reuse" {
-				skipStandaloneGuard = true
-				reusedService = &svc
-			} else if s.probeReusableStandaloneBeforeStart(svc, names) {
+			if !(matchesPending && s.pendingExclusivityMode == "reuse") && s.probeReusableStandaloneBeforeStart(svc, names) {
 				return
-			} else {
-				skipStandaloneGuard = true
-				reusedService = &svc
 			}
+			skipStandaloneGuard, reusedService = true, &svc
 		}
 	}
-	if !skipStandaloneGuard {
-		if !s.guardStandaloneForBenchmark(func() { s.startBenchmark() }) {
-			return
-		}
+	if !skipStandaloneGuard && !s.guardStandaloneForBenchmark(func() { s.startBenchmark() }) {
+		return
 	}
-	initialExclusivity := ""
-	if matchesPending && s.pendingExclusivityMode == "reuse" {
-		initialExclusivity = s.pendingExclusivity
-	}
+	initialExclusivity := pick(matchesPending && s.pendingExclusivityMode == "reuse", s.pendingExclusivity, "")
 	s.clearPendingExclusivity()
 	s.beginAttempt()
 	if s.simulate(previewBenchmark{model: s.model, engine: s.engine, bundles: names, reusedService: reusedService}) {
@@ -126,8 +114,7 @@ func (s *viewState) startBenchmark() {
 	ctx, cancel := context.WithCancel(s.ctx)
 	s.taskCancel = cancel
 	s.task = benchmarkTask{
-		stage:   "prepare_candidate",
-		bundles: names,
+		stage: "prepare_candidate", bundles: names,
 		bindings: &benchmarkBindings{
 			initialExclusivity: initialExclusivity,
 			isolated:           skipStandaloneGuard && reusedService == nil,
@@ -142,19 +129,7 @@ func (s *viewState) startBenchmark() {
 			s.runOnUI(func() { s.task.start = result })
 			e = s.runBenchmark(ctx, result, names, announce)
 		}
-		s.runOnUI(func() {
-			if s.service != nil {
-				s.tasks = s.service.RunTasks()
-			}
-			s.task.failure = e
-			if e != nil {
-				s.failedBundle = s.task.bindings.failedBundle
-			} else {
-				s.resolveProgressToast("benchmark-report-toast", l10n.TR("models.benchmark.report_ready"), l10n.TR("common.action.view_report"), func() {
-					s.navigateTo("reports", "")
-				})
-			}
-		})
+		s.runOnUI(func() { s.finishBenchmarkRunUI(e) })
 		return "", e
 	})
 }
@@ -185,7 +160,7 @@ func (s *viewState) runBenchmark(ctx context.Context, result startChainResult, n
 	return runBenchmarkFlow(ctx, s.service, result, names, s.task.bindings, announce,
 		func([]string) {},
 		func(paths []string, out string) {
-			s.win.Update(func() { s.task.runs = paths; s.task.report = out; s.task.stage = "done" })
+			s.runOnUI(func() { s.task.runs, s.task.report, s.task.stage = paths, out, "done" })
 		})
 }
 
@@ -208,33 +183,17 @@ func isSealedRunDir(runPath string) bool {
 }
 
 func finishBenchmarkReport(ctx context.Context, backend benchmarkBackend, workspace, reportsRoot string, names, paths []string, announce func(string), report func([]string, string)) *core.ApiError {
-	if len(paths) == 0 || len(paths) != len(names) {
+	if len(paths) == 0 || len(paths) != len(names) || slices.ContainsFunc(paths, func(p string) bool { return !isSealedRunDir(p) }) {
 		return core.Err("run_incomplete")
 	}
-	for _, path := range paths {
-		if !isSealedRunDir(path) {
-			return core.Err("run_incomplete")
-		}
-	}
 	announce("report")
-	var out string
-	var e *core.ApiError
-	if reportsRoot != "" {
-		out, e = core.NextOutput(reportsRoot, "", "summary")
-	} else {
-		out, e = core.NextOutput(workspace, "reports", "summary")
-	}
+	out, e := core.NextOutput(pick(reportsRoot != "", reportsRoot, workspace), pick(reportsRoot != "", "", "reports"), "summary")
 	if e != nil {
 		return e
 	}
-	args := append([]string{"report", "--runs"}, paths...)
-	args = append(args, "--out", out)
-	r, e := backend.WizardExecute(ctx, core.WizardRequest{Command: commandOf(args)})
-	if e != nil {
+	args := append(append([]string{"report", "--runs"}, paths...), "--out", out)
+	if e := runWizardCommand(ctx, backend.WizardExecute, commandOf(args)); e != nil {
 		return e
-	}
-	if r.ExitCode != 0 {
-		return wizardFailure(r)
 	}
 	report(paths, out)
 	return nil
@@ -244,14 +203,14 @@ func selectedProgress(p *inferyard.WorkspaceProgress, names []string) *inferyard
 	if p == nil {
 		return nil
 	}
-	copy := *p
-	copy.Bundles = nil
+	cp := *p
+	cp.Bundles = nil
 	for _, b := range p.Bundles {
 		if slices.Contains(names, b.Bundle) {
-			copy.Bundles = append(copy.Bundles, b)
+			cp.Bundles = append(cp.Bundles, b)
 		}
 	}
-	return &copy
+	return &cp
 }
 
 func benchmarkBindCommand(workspace string, b inferyard.BundleProgress, state core.EngineState) (string, string, *core.ApiError) {
@@ -269,8 +228,12 @@ func benchmarkBindCommand(workspace string, b inferyard.BundleProgress, state co
 	return commandOf(args), out, nil
 }
 
+func (s *viewState) canRetryBenchmark() bool {
+	return !s.busy && (s.task.stage == "bind" || len(s.task.start.localCandidates) > 0) && s.task.failure != nil
+}
+
 func (s *viewState) beginRetry() bool {
-	if s.busy || (s.task.stage != "bind" && len(s.task.start.localCandidates) == 0) || s.task.failure == nil {
+	if !s.canRetryBenchmark() {
 		return false
 	}
 	s.beginAttempt()
@@ -278,7 +241,7 @@ func (s *viewState) beginRetry() bool {
 }
 
 func (s *viewState) retryBenchmark() {
-	if s.busy || (s.task.stage != "bind" && len(s.task.start.localCandidates) == 0) || s.task.failure == nil {
+	if !s.canRetryBenchmark() {
 		return
 	}
 	skipGuard := s.task.bindings != nil && s.task.bindings.isolated
@@ -286,12 +249,10 @@ func (s *viewState) retryBenchmark() {
 		if e := s.selectedEngineAsset(); e != nil && e.Family != "lmstudio" && s.task.start.localRequest != nil {
 			if svc, ok := s.reusableStandaloneService(s.model, s.engine); ok {
 				skipGuard = true
-				s.task.start.localRequest.ServicePID = svc.Pid
-				s.task.start.localRequest.Endpoint = svc.Endpoint
+				s.task.start.localRequest.ServicePID, s.task.start.localRequest.Endpoint = svc.Pid, svc.Endpoint
 				s.task.start.existingService = &core.EngineState{State: "running", Pid: svc.Pid, Endpoint: svc.Endpoint}
 			} else {
-				s.task.start.localRequest.ServicePID = 0
-				s.task.start.localRequest.Endpoint = ""
+				s.task.start.localRequest.ServicePID, s.task.start.localRequest.Endpoint = 0, ""
 				s.task.start.existingService = nil
 			}
 		}
@@ -299,10 +260,7 @@ func (s *viewState) retryBenchmark() {
 	if !skipGuard && !s.guardStandaloneForBenchmark(func() { s.retryBenchmark() }) {
 		return
 	}
-	if s.simulate(previewRetryBenchmark) {
-		return
-	}
-	if !s.beginRetry() {
+	if s.simulate(previewRetryBenchmark) || !s.beginRetry() {
 		return
 	}
 	ctx, cancel := context.WithCancel(s.ctx)
@@ -310,20 +268,8 @@ func (s *viewState) retryBenchmark() {
 	result, names := s.task.start, s.task.bundles
 	s.guideWorkAs("prepare-benchmark", func() (string, *core.ApiError) {
 		defer cancel()
-		e := s.runBenchmark(ctx, result, names, func(stage string) { s.win.Update(func() { s.task.stage = stage }) })
-		s.win.Update(func() {
-			if s.service != nil {
-				s.tasks = s.service.RunTasks()
-			}
-			s.task.failure = e
-			if e != nil {
-				s.failedBundle = s.task.bindings.failedBundle
-			} else {
-				s.resolveProgressToast("benchmark-report-toast", l10n.TR("models.benchmark.report_ready"), l10n.TR("common.action.view_report"), func() {
-					s.navigateTo("reports", "")
-				})
-			}
-		})
+		e := s.runBenchmark(ctx, result, names, func(stage string) { s.runOnUI(func() { s.task.stage = stage }) })
+		s.runOnUI(func() { s.finishBenchmarkRunUI(e) })
 		return "", e
 	})
 }

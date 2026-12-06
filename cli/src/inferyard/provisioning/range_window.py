@@ -11,9 +11,8 @@ from typing import BinaryIO
 
 import httpx
 
-from inferyard.provisioning.acquire_errors import classify_http_status, failure_details
 from inferyard.provisioning.http_client import origin_of
-from inferyard.provisioning.preparation_io import PreparationError
+from inferyard.provisioning.preparation_io import PreparationError, classify_http_status, failure_details
 
 MAX_CHUNK_RETRIES = 2
 IO_SLICE_BYTES = 64 * 1024
@@ -106,18 +105,15 @@ class _WindowCoordinator:
         committed_ref: list[int], progress: ProgressContext, total_bytes: int | None = None,
         expected_etag: str | None = None, if_range: str | None = None,
     ) -> None:
-        self.cond = threading.Condition()
-        self.stop_event = threading.Event()
-        self.source_url, self.source_origin = source_url, origin_of(source_url)
-        self._direct_url = initial_direct_url
+        self.cond, self.stop_event = threading.Condition(), threading.Event()
+        self.source_url, self.source_origin, self._direct_url = source_url, origin_of(source_url), initial_direct_url
         self.base_headers = dict(base_headers)
         self.cdn_headers = {k: v for k, v in base_headers.items() if k.lower() != "authorization"}
         self.total_bytes, self.expected_etag, self.if_range = total_bytes, expected_etag, if_range
-        self.committed_ref = committed_ref
+        self.committed_ref, self._progress = committed_ref, progress
         self._buffered_bytes, self._in_flight, self._max_emitted = 0, {}, committed_ref[0]
         self.completed: dict[int, bytes] = {}
         self.first_error: BaseException | None = None
-        self._progress = progress
 
     def emit_locked(self) -> None:
         raw = self.committed_ref[0] + self._buffered_bytes + sum(self._in_flight.values())

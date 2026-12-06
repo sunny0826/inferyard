@@ -6,22 +6,15 @@ from collections.abc import Callable
 from pathlib import Path
 
 from inferyard.platforms.local_engines.detect_polystrata import (
-    POLYSTRATA_BUILD_JSON_NAMES,
-    _is_usable_binary,
-    find_polystrata_engine_binaries,
+    POLYSTRATA_BUILD_JSON_NAMES, _is_usable_binary, find_polystrata_engine_binaries,
     read_build_backend,
 )
 from inferyard.platforms.local_engines.strata_layout import resolve_q4_lite_reference
 from inferyard.provisioning.preparation_io import PreparationError
 
-from .polystrata_assets import discover_polystrata_lib_dirs
-from .polystrata_config import (
-    LEGACY_MODEL_PATH_KEYS,
-    SAFE_DERIVED_KEYS,
-    TOKENIZER_PATH_KEYS,
-    is_real_dir,
-    resolve_ref as _default_resolve_ref,
-    set_arg_value as _default_set_arg_value,
+from .polystrata_assets import (
+    LEGACY_MODEL_PATH_KEYS, SAFE_DERIVED_KEYS, TOKENIZER_PATH_KEYS, discover_polystrata_lib_dirs,
+    is_real_dir, resolve_ref as _default_resolve_ref, set_arg_value as _default_set_arg_value,
 )
 
 _PATH_FLAGS = frozenset({

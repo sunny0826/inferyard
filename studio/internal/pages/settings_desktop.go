@@ -1,17 +1,19 @@
 package pages
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
+	"runtime"
+	"strings"
+	"time"
+
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/icons/remixicon"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
-	"runtime"
-	"strings"
-	"time"
 )
 
 func (s *viewState) syncMinimizeToTrayIfNeeded() error {
@@ -20,8 +22,7 @@ func (s *viewState) syncMinimizeToTrayIfNeeded() error {
 	}
 	if s.applyMinimizeToTray != nil {
 		if err := s.applyMinimizeToTray(s.minimizeToTray); err != nil {
-			s.minimizeToTray = s.appliedMinimizeToTray
-			s.trayUnavailable = true
+			s.minimizeToTray, s.trayUnavailable = s.appliedMinimizeToTray, true
 			return err
 		}
 		s.trayUnavailable = false
@@ -50,10 +51,7 @@ func (s *viewState) loadTraySettings(v core.SettingsResponse) {
 
 func (s *viewState) traySettingRows(c *ui.Context) {
 	enabled := s.minimizeToTray
-	trayDisabledReason := ""
-	if s.trayUnavailable {
-		trayDisabledReason = tr(c, "settings.tray.unavailable")
-	}
+	trayDisabledReason := pick(s.trayUnavailable, tr(c, "settings.tray.unavailable"), "")
 	labeledSwitchRowDisabled(c, tr(c, "settings.tray.minimize_label"), tr(c, "settings.tray.minimize_desc"), tr(c, "settings.tray.switch_label"), trayDisabledReason, &enabled, s.trayUnavailable)
 	if !s.trayUnavailable && enabled != s.minimizeToTray {
 		s.changeMinimizeToTray(enabled)
@@ -73,22 +71,16 @@ func (s *viewState) changeMinimizeToTray(enabled bool) {
 	if s.applyMinimizeToTray != nil {
 		if err := s.applyMinimizeToTray(enabled); err != nil {
 			s.trayUnavailable = true
-			s.failure = &core.ApiError{Code: "tray_unavailable", Message: l10n.TR("settings.tray.unavailable")}
-			s.failurePage = s.selected
+			s.failure, s.failurePage = &core.ApiError{Code: "tray_unavailable", Message: l10n.TR("settings.tray.unavailable")}, s.selected
 			return
 		}
 		s.trayUnavailable = false
 	}
-	s.minimizeToTray = enabled
-	s.appliedMinimizeToTray = enabled
+	s.minimizeToTray, s.appliedMinimizeToTray = enabled, enabled
 	s.minimizeToTrayPersist.persist(s, settingPersistSpec[bool]{
-		key:           "minimize_to_tray",
-		value:         enabled,
-		flushOnCancel: true,
-		clearSettings: true,
+		key: "minimize_to_tray", value: enabled, flushOnCancel: true, clearSettings: true,
 		commit: func(saved core.SettingsResponse) {
-			s.settings.Settings.MinimizeToTray = saved.Settings.MinimizeToTray
-			s.settings.Effective.MinimizeToTray = saved.Settings.MinimizeToTray
+			s.settings.Settings.MinimizeToTray, s.settings.Effective.MinimizeToTray = saved.Settings.MinimizeToTray, saved.Settings.MinimizeToTray
 		},
 		apply: func(resp core.SettingsResponse) {
 			s.minimizeToTray = resp.Settings.MinimizeToTray
@@ -109,20 +101,12 @@ func (s *viewState) changeKeepServicesOnQuit(enabled bool) {
 	}
 	s.keepServicesOnQuit = enabled
 	s.keepServicesPersist.persist(s, settingPersistSpec[bool]{
-		key:           "keep_services_on_quit",
-		value:         enabled,
-		flushOnCancel: true,
-		clearSettings: true,
+		key: "keep_services_on_quit", value: enabled, flushOnCancel: true, clearSettings: true,
 		commit: func(saved core.SettingsResponse) {
-			s.settings.Settings.KeepServicesOnQuit = saved.Settings.KeepServicesOnQuit
-			s.settings.Effective.KeepServicesOnQuit = saved.Effective.KeepServicesOnQuit
+			s.settings.Settings.KeepServicesOnQuit, s.settings.Effective.KeepServicesOnQuit = saved.Settings.KeepServicesOnQuit, saved.Effective.KeepServicesOnQuit
 		},
-		apply: func(resp core.SettingsResponse) {
-			s.keepServicesOnQuit = resp.Effective.KeepServicesOnQuit
-		},
-		rollback: func(*core.SettingsResponse, bool) {
-			s.keepServicesOnQuit = s.settings.Effective.KeepServicesOnQuit
-		},
+		apply:    func(resp core.SettingsResponse) { s.keepServicesOnQuit = resp.Effective.KeepServicesOnQuit },
+		rollback: func(*core.SettingsResponse, bool) { s.keepServicesOnQuit = s.settings.Effective.KeepServicesOnQuit },
 	})
 }
 
@@ -137,14 +121,12 @@ func (s *viewState) proxyEdited() bool {
 }
 
 func (s *viewState) proxyValid() bool { return downloadProxyErrorFor("", s.downloadProxy) == "" }
-
 func (s *viewState) canSaveProxy() bool {
 	return s.settingsLoaded && !s.busy && s.proxyEdited() && s.proxyValid()
 }
 
 func downloadProxyErrorFor(locale, raw string) string {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed != "" && !core.ValidateDownloadProxy(trimmed) {
+	if trimmed := strings.TrimSpace(raw); trimmed != "" && !core.ValidateDownloadProxy(trimmed) {
 		return l10n.T(locale, "settings.proxy.invalid")
 	}
 	return ""
@@ -171,19 +153,16 @@ func (s *viewState) saveProxySettings(c *ui.Context) {
 func (s *viewState) proxySettingRows(c *ui.Context) {
 	t := tokens(c)
 	errMsg := downloadProxyErrorFor(contextLocale(c), s.downloadProxy)
-	ui.Column(c).FillWidth().Gap(t.Density.Row).Children(func() {
-		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).MinHeight(badgeRowMinHeight(c)).Children(func() {
+	vStack(c, t.Density.Row, func() {
+		hWrap(c, t.Density.Row, func() {
 			balancedText(c, tr(c, "settings.proxy.title")).FontWeight(600).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
 			if s.proxyEdited() {
-				badge(c, tr(c, "common.unsaved_changes"), stateWarning, badgeOptions{Style: badgeSoft, Size: sizeSM})
+				smBadge(c, tr(c, "common.unsaved_changes"), stateWarning, badgeSoft)
 			}
-		})
+		}).MinHeight(badgeRowMinHeight(c))
 		prettyText(c, tr(c, "settings.proxy.description")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-			el := studioTextBox(c, &s.downloadProxy).Grow(1).MinWidth(220).
-				Placeholder("http://127.0.0.1:7890").
-				Label(tr(c, "settings.proxy.url_label"))
-			if el.Submitted() {
+		hWrap(c, t.Density.Row, func() {
+			if studioTextBox(c, &s.downloadProxy).Grow(1).MinWidth(220).Placeholder("http://127.0.0.1:7890").Label(tr(c, "settings.proxy.url_label")).Submitted() {
 				s.saveProxySettings(c)
 			}
 			button(c, tr(c, "settings.proxy.clear")).Shrink(0).Disabled(s.busy || (strings.TrimSpace(s.downloadProxy) == "" && s.settings.Settings.DownloadProxy == nil)).OnClick(func() {
@@ -192,9 +171,7 @@ func (s *viewState) proxySettingRows(c *ui.Context) {
 					s.applySettingsPatch("save-proxy", map[string]json.RawMessage{"download_proxy": json.RawMessage("null")}, tr(c, "settings.proxy.cleared"))
 				}
 			})
-			if primaryActionButton(c, tr(c, "settings.proxy.save"), s.actionBusy("save-proxy")).Shrink(0).Disabled(!s.canSaveProxy()).Clicked() {
-				s.saveProxySettings(c)
-			}
+			primaryActionButton(c, tr(c, "settings.proxy.save"), s.actionBusy("save-proxy")).Shrink(0).Disabled(!s.canSaveProxy()).OnClick(func() { s.saveProxySettings(c) })
 		})
 		stableFieldMessageSlot(c, "", errMsg)
 	})
@@ -203,25 +180,22 @@ func (s *viewState) proxySettingRows(c *ui.Context) {
 func (s *viewState) nodeCleanupDangerRows(c *ui.Context) {
 	visible := s.remoteView() || len(s.nodes.snapshots) > 1 || s.hasCachedRemoteReports()
 	collapseReveal(c, "settings-node-cleanup", visible, 0, func() {
-		t := tokens(c)
 		node := s.activeNode()
 		cleanCurrentDisabled := s.busy || !node.Online || (node.Record.NodeID == core.LocalNodeID && !s.canCleanWorkspaceArtifacts())
-		ui.Column(c).FillWidth().Gap(t.Density.CardGap).Children(func() {
+		vStack(c, tokens(c).Density.CardGap, func() {
 			cardDivider(c)
 			cardSettingRow(c, tr(c, "nodes.settings.cleanup_title"), trf(c, "nodes.settings.clean_current_desc", "node", nodeDisplayName(node)), func() {
-				if quietDangerButton(c, tr(c, "nodes.settings.clean_current")).Disabled(cleanCurrentDisabled).Clicked() {
+				quietDangerButton(c, tr(c, "nodes.settings.clean_current")).Disabled(cleanCurrentDisabled).OnClick(func() {
 					if node.Record.NodeID == core.LocalNodeID {
 						s.cleanArtifactsConfirm = true
 					} else {
 						s.nodes.cleanNodeConfirm = true
 					}
-				}
+				})
 			})
 			cardDivider(c)
 			cardSettingRow(c, tr(c, "nodes.settings.clean_cache_title"), tr(c, "nodes.settings.clean_cache_desc"), func() {
-				if quietDangerButton(c, tr(c, "nodes.settings.clean_cache")).Disabled(s.busy).Clicked() {
-					s.nodes.cleanCacheConfirm = true
-				}
+				quietDangerButton(c, tr(c, "nodes.settings.clean_cache")).Disabled(s.busy).OnClick(func() { s.nodes.cleanCacheConfirm = true })
 			})
 		})
 	})
@@ -289,18 +263,12 @@ func (s *viewState) canCleanWorkspaceArtifacts() bool {
 	if s.service == nil {
 		return false
 	}
-	if s.service.BoundPaths() != nil {
-		return true
-	}
-	return emptyText(s.settings.Effective.WorkspaceRoot) != "" && s.ready.Workspace.Initialized
+	return s.service.BoundPaths() != nil || (emptyText(s.settings.Effective.WorkspaceRoot) != "" && s.ready.Workspace.Initialized)
 }
 
 func (s *viewState) cleanWorkspaceArtifactsButton(c *ui.Context) {
-	if quietDangerButton(c, tr(c, "settings.workspace.cleanup.action")).
-		Disabled(!s.canCleanWorkspaceArtifacts()).
-		Clicked() {
-		s.cleanArtifactsConfirm = true
-	}
+	quietDangerButton(c, tr(c, "settings.workspace.cleanup.action")).Disabled(!s.canCleanWorkspaceArtifacts()).
+		OnClick(func() { s.cleanArtifactsConfirm = true })
 }
 
 func (s *viewState) cleanWorkspaceArtifactsDialog(c *ui.Context) {
@@ -312,10 +280,7 @@ func (s *viewState) cleanWorkspaceArtifactsDialog(c *ui.Context) {
 }
 
 func (s *viewState) cleanWorkspaceArtifacts() {
-	if !s.canCleanWorkspaceArtifacts() {
-		return
-	}
-	if s.simulate(previewCleanWorkspaceArtifacts{}) {
+	if !s.canCleanWorkspaceArtifacts() || s.simulate(previewCleanWorkspaceArtifacts{}) {
 		return
 	}
 	doneMsg := l10n.TR("settings.workspace.cleanup.done")
@@ -329,9 +294,7 @@ func (s *viewState) cleanWorkspaceArtifacts() {
 		if apiErr != nil {
 			return "", apiErr
 		}
-		s.updateView(func() {
-			s.clearCleanedWorkspaceState()
-		})
+		s.updateView(s.clearCleanedWorkspaceState)
 		return doneMsg, nil
 	})
 }
@@ -339,24 +302,13 @@ func (s *viewState) cleanWorkspaceArtifacts() {
 func (s *viewState) clearCleanedWorkspaceState() {
 	s.clearBenchmark()
 	s.speed = &speedWorkspace{context: inferyard.ContextSpeed64K}
-	s.failure = nil
-	s.failurePage = ""
-	s.refreshFailure = ""
-	s.refreshFailureCode = ""
+	s.failure, s.failurePage, s.refreshFailure, s.refreshFailureCode = nil, "", "", ""
 	s.cleanArtifactsSeq.Add(1)
 	s.bumpSettingsEpoch()
-	s.progress = nil
-	s.candidate = ""
-	s.bindingStale = false
-	s.history = core.RunHistoryResponse{}
-	s.historyError = nil
-	s.tasks = nil
-	s.reports = nil
-	s.reportsError = nil
+	s.progress, s.candidate, s.bindingStale = nil, "", false
+	s.history, s.historyError, s.tasks, s.reports, s.reportsError = core.RunHistoryResponse{}, nil, nil, nil, nil
 	s.dropLocalUnifiedReports()
-	s.detail = nil
-	s.detailError = nil
-	s.detailID = ""
+	s.detail, s.detailError, s.detailID = nil, nil, ""
 	s.detailMu.Lock()
 	s.requestedDetail = ""
 	s.detailMu.Unlock()
@@ -373,20 +325,14 @@ func (s *viewState) aboutBuildInfo() core.BuildInfo {
 
 func formatAboutVersion(raw string) string {
 	v := strings.TrimSpace(raw)
-	if v == "" {
-		return ""
-	}
-	if strings.EqualFold(v, "dev") {
-		return "dev"
+	if v == "" || strings.EqualFold(v, "dev") {
+		return strings.ToLower(v)
 	}
 	return "v" + strings.TrimPrefix(v, "v")
 }
 
 func formatAboutBuildTime(raw string) string {
 	v := strings.TrimSpace(raw)
-	if v == "" {
-		return ""
-	}
 	for _, layout := range []string{time.RFC3339Nano, time.RFC3339} {
 		if parsed, err := time.Parse(layout, v); err == nil {
 			return parsed.UTC().Format("2006-01-02 15:04:05 UTC")
@@ -397,25 +343,16 @@ func formatAboutBuildTime(raw string) string {
 
 func formatAboutCommit(commit string, dirty bool) string {
 	v := strings.TrimSpace(commit)
-	if v == "" {
-		return ""
-	}
-	if dirty {
+	if v != "" && dirty {
 		return v + "-dirty"
 	}
 	return v
 }
 
-type aboutInfoRow struct {
-	label string
-	value string
-}
+type aboutInfoRow struct{ label, value string }
 
 func aboutFieldValue(locale, value string) string {
-	if value == "" {
-		return l10n.T(locale, "common.unknown")
-	}
-	return value
+	return cmp.Or(value, l10n.T(locale, "common.unknown"))
 }
 
 func formatAboutCLIVersion(locale string, cli core.InferyardProbe) string {
@@ -425,18 +362,15 @@ func formatAboutCLIVersion(locale string, cli core.InferyardProbe) string {
 		}
 		return ver
 	}
-	if cli.Status == "not_found" {
-		return l10n.T(locale, "common.not_installed")
-	}
-	return l10n.T(locale, "common.unknown")
+	return l10n.T(locale, pick(cli.Status == "not_found", "common.not_installed", "common.unknown"))
 }
 
 func aboutInfoRows(locale string, info core.BuildInfo, cli core.InferyardProbe) []aboutInfoRow {
 	return []aboutInfoRow{
-		{label: l10n.T(locale, "settings.about.version"), value: aboutFieldValue(locale, formatAboutVersion(info.Version))},
-		{label: l10n.T(locale, "common.cli_version_label"), value: formatAboutCLIVersion(locale, cli)},
-		{label: l10n.T(locale, "settings.about.build_time"), value: aboutFieldValue(locale, formatAboutBuildTime(info.BuildTime))},
-		{label: l10n.T(locale, "settings.about.git_commit"), value: aboutFieldValue(locale, formatAboutCommit(info.GitCommit, info.Dirty))},
+		{l10n.T(locale, "settings.about.version"), aboutFieldValue(locale, formatAboutVersion(info.Version))},
+		{l10n.T(locale, "common.cli_version_label"), formatAboutCLIVersion(locale, cli)},
+		{l10n.T(locale, "settings.about.build_time"), aboutFieldValue(locale, formatAboutBuildTime(info.BuildTime))},
+		{l10n.T(locale, "settings.about.git_commit"), aboutFieldValue(locale, formatAboutCommit(info.GitCommit, info.Dirty))},
 	}
 }
 
@@ -455,16 +389,12 @@ func (s *viewState) copyAboutInfo(c *ui.Context, info core.BuildInfo, cli core.I
 }
 
 func (s *viewState) aboutSettingsView(c *ui.Context) {
-	info := s.aboutBuildInfo()
-	cli := s.ready.CLI
-	rows := aboutInfoRows(contextLocale(c), info, cli)
-	t := tokens(c)
-	applyMaterial(c, ui.Column(c).FillWidth().Gap(t.Density.CardGap).Padding(t.Card.Padding), materialCard).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+	info, cli := s.aboutBuildInfo(), s.ready.CLI
+	rows, t := aboutInfoRows(contextLocale(c), info, cli), tokens(c)
+	cardColumn(c, t.Density.CardGap, func() {
+		hRow(c, t.Density.Row, func() {
 			heading(c, tr(c, "settings.about.title"), 2).Grow(1)
-			if outlineIconButton(c, remixicon.Copy, tr(c, "settings.about.copy")).Clicked() {
-				s.copyAboutInfo(c, info, cli)
-			}
+			outlineIconButton(c, remixicon.Copy, tr(c, "settings.about.copy")).OnClick(func() { s.copyAboutInfo(c, info, cli) })
 		})
 		for _, row := range rows {
 			keyValueRow(c, row.label, row.value, true)

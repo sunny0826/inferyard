@@ -1,39 +1,93 @@
 """Prepare unbound platform candidates using the frozen, existing platform recipes."""
 
 from copy import deepcopy
-import hashlib
 from pathlib import Path
 
 from inferyard.config.bundle import require_review
-from inferyard.config.community_assets import libraries, model_template
-from inferyard.config.loader import (
-    cache_bundle_document,
-    load_local_bundle_cached,
-    verify_rendered_config,
-)
+from inferyard.config.community_workspace import libraries, model_template, resolve_candidate_inputs
+from inferyard.config.loader import cache_bundle_document, load_local_bundle_cached, verify_rendered_config
+from inferyard.config.local_engines.binding import describe_legacy
 from inferyard.config.local_engines.candidate_batch import resolve_bundle_max_tokens, validate_port
 from inferyard.config.toml_writer import render
+from inferyard.contracts.context_speed_profile import CASES as _CS_CASES, GENERATION as _CS_GENERATION
 from inferyard.contracts.schemas import CONFIG_DEFAULTS
 from inferyard.contracts.validation import validate_document
+from inferyard.platforms.startup_arguments import replace_arguments
 from inferyard.provisioning.preparation_io import (
-    NewDirectory,
-    PreparationError,
-    asset_identity as hash_file,
-    base_details,
-    finish,
-    new_path,
-    read_json,
-    require_platform,
-    sha256,
-    stat_identity,
+    NewDirectory, PreparationError, asset_identity as hash_file, base_details, finish,
+    new_path, read_json, require_platform, sha256, stat_identity,
 )
 from inferyard.provisioning.runtime_profiles import (
-    LLAMA_SERVER_VERSION_PATTERN,
-    RELEASE,
-    VERSION_PATTERN,
-    resolve_llama_server_release,
+    LLAMA_SERVER_VERSION_PATTERN, RELEASE, VERSION_PATTERN, resolve_llama_server_release,
 )
 from inferyard.provisioning.runtime_verification import query_version, verify_receipt
+
+_GGUF_PACKING = {15: "Q4_K_M", 7: "Q8_0", 0: "F32", 1: "F16"}
+
+
+def build_macos_config(
+    current, model, metadata, template, template_path, manifest_path, engine, release,
+    bundle_path, bundle_version, results, environment, *,
+    repo="local", revision=None, port=48857, max_tokens=512, reasoning_mode="off",
+):
+    return build_community_config(
+        current, model, template, template_path, engine, device_id="LAB-MACOS-001", release=release,
+        manifest_path=manifest_path, display_name=metadata.get("general.name") or Path(model.path).stem,
+        packing=next((n for n in ("PTQ1_0", "PQ2_0") if n in Path(model.path).name), "GGUF"),
+        bundle_path=bundle_path, bundle_version=bundle_version, results=results,
+        generation_overrides={"temperature": 0.7, "top_p": 0.8, "top_k": 20, "presence_penalty": 1.5},
+        background_load="macOS desktop; recheck actual load before freezing a trial",
+        ngl="99" if current["mode"] == "metal" else "0",
+        middle_args=["--chat-template-kwargs", '{"enable_thinking":true}' if reasoning_mode == "on" else '{"enable_thinking":false}'],
+        service_rss_required=True, environment=environment,
+        repo=repo, revision=revision, port=port, max_tokens=max_tokens, reasoning_mode=reasoning_mode,
+    )
+
+
+def build_windows_config(
+    selected, model, metadata, template, template_path, engine, receipt,
+    bundle_path, bundle_version, results, *,
+    repo="local", revision=None, port=48857, max_tokens=512, reasoning_mode="off",
+):
+    mode = selected["mode"]
+    packing = _GGUF_PACKING.get(metadata.get("general.file_type"), "GGUF")
+    return build_community_config(
+        selected, model, template, template_path, engine,
+        device_id="LAB-WINDOWS-GPU-001" if mode == "cuda" else "LAB-WINDOWS-001",
+        release=receipt.get("release", receipt.get("engine_release")),
+        manifest_path=receipt["runtime_library_manifest"],
+        display_name=(metadata.get("general.name") or Path(model.path).stem) + " " + packing,
+        packing=packing, bundle_path=bundle_path, bundle_version=bundle_version, results=results,
+        generation_overrides={"temperature": 0.0, "top_p": 1.0, "top_k": 0, "presence_penalty": 0.0},
+        background_load="Windows desktop, remote display and benchmark operator; existing OS background activity remains; GPU sampling every second",
+        ngl="999" if mode == "cuda" else "0",
+        middle_args=["--log-verbosity", "4"],
+        trailing_args=["--device", "CUDA" + str(selected["gpu_index"])] if mode == "cuda" else [],
+        execution_overrides={
+            "probe_prompt": "请只用中文回答：中国的首都是哪里？只回答城市名。",
+            "warmup_prompt": "请只回答：准备就绪",
+        },
+        evidence_override={"parameter_evidence": [], "service_evidence": []},
+        repo=repo, revision=revision, port=port, max_tokens=max_tokens, reasoning_mode=reasoning_mode,
+    )
+
+
+def apply_recipe(config, metadata, context):
+    maximum = metadata.get(str(metadata.get("general.architecture")) + ".context_length")
+    if type(context) is not int or context not in _CS_CASES:
+        raise PreparationError("context_unsupported")
+    if type(maximum) is not int or maximum <= 0:
+        raise PreparationError("model_context_unsupported")
+    if maximum < context:
+        raise PreparationError(
+            "model_context_unsupported", details={"requested_context_size": context, "max_context_size": maximum}
+        )
+    config["conditions"].update(context_size=context, slots=1, cache_policy="disabled")
+    config["generation"] = deepcopy(_CS_GENERATION)
+    config["execution"].update(repeats=1, concurrency=1, warmup_count=0, order="fixed", require_fresh_process=False)
+    config["engine"]["startup_args"] = replace_arguments(
+        config["engine"]["startup_args"], {"-c": str(context), "--ctx-size": str(context)}
+    )
 
 
 def build_community_config(
@@ -75,7 +129,7 @@ def build_community_config(
             "local_path": model.path,
             "packing": packing,
             "template_path": str(template_path),
-            "template_sha256": hashlib.sha256(template.encode()).hexdigest(),
+            "template_sha256": sha256(template.encode()),
         },
         generation={
             "max_tokens": max_tokens,
@@ -145,10 +199,7 @@ def selected_preflight(path, system):
 
 def _recommend_model(model_path, results):
     from inferyard.platforms.device_preflight import (
-        discover_models,
-        existing_ancestor,
-        hardware_snapshot,
-        recommend,
+        discover_models, existing_ancestor, hardware_snapshot, recommend,
     )
 
     return recommend(hardware_snapshot(existing_ancestor(results)), discover_models([], model_path))
@@ -179,8 +230,6 @@ def _direct_model_selection(model_path: Path, results: Path, system: str) -> dic
 
 
 def create(request):
-    from inferyard.config.workspace_inputs import resolve_candidate_inputs
-
     system, _ = require_platform(("Darwin", "arm64"), ("Windows", "x64"))
     direct_mode = (
         request.workspace is None and request.preflight is None
@@ -251,24 +300,20 @@ def create(request):
     resolved_bundle_path = (out / f"{bundle['bundle_id']}.json") if bundle_raw is not None else bundle_file.resolve()
     shared = dict(repo=repo, revision=revision, port=request.port, max_tokens=max_tokens, reasoning_mode=reasoning_mode)
     if system == "Darwin":
-        from inferyard.config.community_candidates_macos import build_config
         from inferyard.platforms.identity import environment_snapshot
 
-        config = build_config(
+        config = build_macos_config(
             selected, model, metadata, template_raw.decode(), template_path, manifest_path,
             engine, engine_release, resolved_bundle_path, bundle["version"], results,
             environment_snapshot(), **shared,
         )
     else:
-        from inferyard.config.community_candidates_windows import build_config
-
-        config = build_config(
+        config = build_windows_config(
             selected, model, metadata, template_raw.decode(), template_path, engine,
             {"release": RELEASE, "runtime_library_manifest": str(manifest_path)},
             resolved_bundle_path, bundle["version"], results, **shared,
         )
     if request.benchmark_profile == "context-speed":
-        from inferyard.config.context_speed_candidates import apply_recipe
         from inferyard.config.context_speed_plan import experiment_for
 
         apply_recipe(config, metadata, request.context_size)
@@ -295,8 +340,6 @@ def create(request):
     candidate = output.write("candidate.toml", content.encode())
     if not verify_rendered_config(candidate, content, config):
         raise PreparationError("serialization_mismatch", 4)
-    from inferyard.config.local_engines.description_legacy import describe as describe_legacy
-
     details = {
         **base_details(output.path),
         "candidate": str(candidate),

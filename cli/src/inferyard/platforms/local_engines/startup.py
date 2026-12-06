@@ -4,12 +4,10 @@ from importlib.resources import files
 from pathlib import Path
 
 from inferyard.contracts.engine_profiles import DIRECTORY_FAMILIES, STRATA_SERVER_FAMILIES
-from inferyard.contracts.local_environment import parse_absolute_path
+from inferyard.contracts.local_engines import parse_absolute_path
 from inferyard.errors import PreflightError
 from inferyard.platforms.engine_fit_entrypoints import (
-    _options,
-    reject_credential_arguments,
-    skip_python_flags,
+    _options, reject_credential_arguments, skip_python_flags,
 )
 from inferyard.platforms.startup_arguments import argument_values
 

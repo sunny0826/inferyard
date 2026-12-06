@@ -61,7 +61,7 @@ func studioThemeFor(c *ui.Context, dark bool) *ui.Theme {
 	return t
 }
 
-func studioTheme(c *ui.Context) *ui.Theme  { return studioThemeFor(c, c.Theme().Dark) }
+func studioTheme(c *ui.Context) *ui.Theme   { return studioThemeFor(c, c.Theme().Dark) }
 func normalizeThemeMode(mode string) string { return core.NormalizeTheme(mode) }
 
 func resolveStudioTheme(c *ui.Context, mode string) *ui.Theme {
@@ -257,16 +257,16 @@ type studioAccentSpec struct {
 }
 
 type rawPalette struct {
-	s                               [9]string
-	c                               [11]string
-	ch                              [6]string
-	sb                              [5]string
-	db                              [9]string
-	dngBdrA                         float32
-	selHex                          string
-	selA                            float32
-	focHex                          string
-	focA                            float32
+	s       [9]string
+	c       [11]string
+	ch      [6]string
+	sb      [5]string
+	db      [9]string
+	dngBdrA float32
+	selHex  string
+	selA    float32
+	focHex  string
+	focA    float32
 }
 
 func (r rawPalette) build() paletteColors {

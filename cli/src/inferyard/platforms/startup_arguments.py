@@ -4,14 +4,7 @@ from pathlib import Path
 
 from inferyard.errors import PreflightError
 
-_SENSITIVE_OPTIONS = (
-    "--api-key",
-    "--api-key-file",
-    "--password",
-    "--token",
-    "-hft",
-    "--hf-token",
-)
+_SENSITIVE_OPTIONS = ("--api-key", "--api-key-file", "--password", "--token", "-hft", "--hf-token")
 
 
 def argument_values(arguments, options):
@@ -78,21 +71,9 @@ def verify_model_argument(args: list[str], cwd: Path, model) -> None:
 
 
 def verify_process_pipeline(
-    config: dict,
-    model,
-    engine,
-    *,
-    get_start_ticks,
-    open_process,
-    match_exe,
-    read_args,
-    has_slots_debug,
-    read_cwd,
-    check_listener,
-    model_binding: str,
-    error_types: tuple[type[BaseException], ...],
-    pre_args=None,
-    post_listener=None,
+    config: dict, model, engine, *, get_start_ticks, open_process, match_exe, read_args,
+    has_slots_debug, read_cwd, check_listener, model_binding: str,
+    error_types: tuple[type[BaseException], ...], pre_args=None, post_listener=None,
     after_recheck=None,
 ) -> dict:
     """Run the cross-OS read-only process identity verification pipeline."""
@@ -121,14 +102,9 @@ def verify_process_pipeline(
         if after_recheck is not None:
             extra.update(after_recheck(ctx, pid))
         return {
-            "pid": pid,
-            "start_ticks": expected,
-            "binary": "verified",
-            "model_mapping": "not_observed",
-            "model_binding": model_binding,
-            "endpoint": "verified",
-            "startup_args": sanitized,
-            **extra,
+            "pid": pid, "start_ticks": expected, "binary": "verified",
+            "model_mapping": "not_observed", "model_binding": model_binding, "endpoint": "verified",
+            "startup_args": sanitized, **extra,
         }
     except error_types as exc:
         raise PreflightError("service_identity_unreadable") from exc

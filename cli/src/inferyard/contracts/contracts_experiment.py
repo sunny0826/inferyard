@@ -153,7 +153,7 @@ def validate_semantics(kind, data):
         import_module(mod).validate_config(data)
         _environment_admission(data["conditions"], "config.conditions.environment_admission")
         if kind == "config" and "macos_power_policy" in data["conditions"]:
-            from inferyard.contracts.power_policy import valid_power_policy
+            from inferyard.contracts.json_digest import valid_power_policy
 
             require_contract(valid_power_policy(data["conditions"]["macos_power_policy"]), "config.conditions.macos_power_policy", "inconsistent native policy")
         return

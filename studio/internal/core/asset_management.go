@@ -17,20 +17,17 @@ type SuggestedModelDir struct {
 }
 
 func activeModelRoots(u UserSettings, paths *BoundPaths) []string {
-	roots := []string{}
-	seen := map[string]bool{}
+	roots, seen := []string{}, map[string]bool{}
 	add := func(raw string) {
 		trimmed := strings.TrimSpace(raw)
 		if trimmed == "" || strings.ContainsRune(trimmed, 0) {
 			return
 		}
 		clean := filepath.Clean(trimmed)
-		key := cleanOrCanonical(clean)
-		if seen[key] {
-			return
+		if key := cleanOrCanonical(clean); !seen[key] {
+			seen[key] = true
+			roots = append(roots, clean)
 		}
-		seen[key] = true
-		roots = append(roots, clean)
 	}
 	if m := derivedModelsRoot(u, paths); m != nil {
 		add(*m)
@@ -67,11 +64,7 @@ func strictlyInsideAnyRoot(canonPath string, roots []string) (string, bool) {
 		if strings.TrimSpace(root) == "" {
 			continue
 		}
-		canonRoot, err := canonical(root)
-		if err != nil || !filepath.IsAbs(canonRoot) {
-			continue
-		}
-		if canonPath != canonRoot && withinCanonicalDir(canonRoot, canonPath) {
+		if canonRoot, err := canonical(root); err == nil && filepath.IsAbs(canonRoot) && canonPath != canonRoot && withinCanonicalDir(canonRoot, canonPath) {
 			return canonRoot, true
 		}
 	}
@@ -86,19 +79,15 @@ func overlapsResultsRoot(canonTarget string, resultsRoot *string) bool {
 	if err != nil {
 		return true
 	}
-	return canonTarget == canonResults ||
-		withinCanonicalDir(canonResults, canonTarget) ||
-		withinCanonicalDir(canonTarget, canonResults)
+	return canonTarget == canonResults || withinCanonicalDir(canonResults, canonTarget) || withinCanonicalDir(canonTarget, canonResults)
 }
 
 func isPathDeletableUnderRoots(rawPath, canonPath string, roots []string, resultsRoot *string) bool {
 	if isSymlinkPath(rawPath) || isSymlinkPath(canonPath) {
 		return false
 	}
-	if _, ok := strictlyInsideAnyRoot(canonPath, roots); !ok {
-		return false
-	}
-	return !overlapsResultsRoot(canonPath, resultsRoot)
+	_, ok := strictlyInsideAnyRoot(canonPath, roots)
+	return ok && !overlapsResultsRoot(canonPath, resultsRoot)
 }
 
 func isModelDeletable(rawPath, canonPath string, modelRoots []string, resultsRoot *string) bool {
@@ -106,10 +95,8 @@ func isModelDeletable(rawPath, canonPath string, modelRoots []string, resultsRoo
 }
 
 func isEngineDeletable(rawPath, canonPath, kind, wsEnginesRoot string, resultsRoot *string) bool {
-	if kind == "local_installation" || strings.TrimSpace(wsEnginesRoot) == "" {
-		return false
-	}
-	return isPathDeletableUnderRoots(rawPath, canonPath, []string{wsEnginesRoot}, resultsRoot)
+	return kind != "local_installation" && strings.TrimSpace(wsEnginesRoot) != "" &&
+		isPathDeletableUnderRoots(rawPath, canonPath, []string{wsEnginesRoot}, resultsRoot)
 }
 
 func SuggestLocalModelDirs(existing []string) []SuggestedModelDir {
@@ -166,13 +153,13 @@ func (s *Service) RevealAsset(kind, name string) *ApiError {
 	if !info.IsDir() {
 		target = filepath.Dir(assetPath)
 	}
-	if err := OpenPathInOS(target); err != nil {
+	if OpenPathInOS(target) != nil {
 		return Err("internal_error")
 	}
 	return nil
 }
 
-func (s *Service) lookupAsset(kind, name string) (path string, deletable bool) {
+func (s *Service) lookupAsset(kind, name string) (string, bool) {
 	reg := s.Registry()
 	if kind == "model" {
 		for _, m := range reg.Models {
@@ -191,19 +178,13 @@ func (s *Service) lookupAsset(kind, name string) (path string, deletable bool) {
 }
 
 func errAssetNotDeletable() *ApiError {
-	return &ApiError{
-		Code:        "asset_not_deletable",
-		Message:     l10n.TR("core.asset.err.not_deletable"),
-		Limitations: []string{},
-	}
+	return &ApiError{Code: "asset_not_deletable", Message: l10n.TR("core.asset.err.not_deletable"), Limitations: []string{}}
 }
 
 func (s *Service) assetWorkspaceBusyLocked() bool {
 	if s.orphan != nil || len(s.orphanedServices) > 0 || len(s.preparingServices) > 0 ||
-		s.deletingAssets > 0 || s.activeSweep != "" || s.runsActiveLocked() || s.hasActiveManagedServicesLocked() {
-		return true
-	}
-	if s.engine != nil && isActiveServiceState(s.engine.state.State) {
+		s.deletingAssets > 0 || s.activeSweep != "" || s.runsActiveLocked() || s.hasActiveManagedServicesLocked() ||
+		(s.engine != nil && isActiveServiceState(s.engine.state.State)) {
 		return true
 	}
 	for _, d := range s.downloads {
@@ -215,12 +196,7 @@ func (s *Service) assetWorkspaceBusyLocked() bool {
 }
 
 func isSealedEvidenceMarker(name string) bool {
-	switch name {
-	case "manifest.json", "events.jsonl", "studio.json", "run-result.json":
-		return true
-	default:
-		return false
-	}
+	return name == "manifest.json" || name == "events.jsonl" || name == "studio.json" || name == "run-result.json"
 }
 
 func canRemoveSingleGGUFDir(parent, matchedRoot, ggufName string) bool {
@@ -232,11 +208,9 @@ func canRemoveSingleGGUFDir(parent, matchedRoot, ggufName string) bool {
 		return false
 	}
 	for _, entry := range entries {
-		if entry.Type()&os.ModeSymlink != 0 || entry.IsDir() {
-			return false
-		}
 		name := entry.Name()
-		if name != ggufName && name != "source.json" && name != "model-assets.json" && !strings.HasSuffix(name, ".part") {
+		if entry.Type()&os.ModeSymlink != 0 || entry.IsDir() ||
+			(name != ggufName && name != "source.json" && name != "model-assets.json" && !strings.HasSuffix(name, ".part")) {
 			return false
 		}
 	}
@@ -386,12 +360,12 @@ func (s *Service) deleteManagedAssetInternal(kind, name, expectedTargetPath, exp
 
 	var allowedRoots, protectedDataDirs []string
 	var prot protectedPolystrataRefs
+	wsEngines := workspaceEnginesRoot(u, paths)
 	if kind == "model" {
 		allowedRoots = activeModelRoots(u, paths)
-		wsEngines := workspaceEnginesRoot(u, paths)
 		protectedDataDirs = protectedPolystrataDataDirs(u, paths, wsEngines)
 		prot = collectOtherPolystrataProtectedRefs(u, paths, wsEngines, "")
-	} else if wsEngines := workspaceEnginesRoot(u, paths); wsEngines != "" {
+	} else if wsEngines != "" {
 		allowedRoots = []string{wsEngines}
 	}
 	matchedRoot, ok := strictlyInsideAnyRoot(canonAsset, allowedRoots)
@@ -399,13 +373,10 @@ func (s *Service) deleteManagedAssetInternal(kind, name, expectedTargetPath, exp
 		return errAssetNotDeletable()
 	}
 
-	deleteTarget := canonAsset
+	deleteTarget := resolveEngineDeleteTarget(canonAsset, matchedRoot, name, reg.Engines)
 	if kind == "model" {
 		deleteTarget = resolveStandardModelDeleteTarget(canonAsset, matchedRoot, assetInfo.IsDir(), protectedDataDirs)
-	} else {
-		deleteTarget = resolveEngineDeleteTarget(canonAsset, matchedRoot, name, reg.Engines)
 	}
-
 	targetInfo, canonDelete, statErr := statNonSymlinkCanonical(deleteTarget)
 	if statErr != nil {
 		return statErr
@@ -427,11 +398,9 @@ func (s *Service) deleteManagedAssetInternal(kind, name, expectedTargetPath, exp
 		return workspaceBusyError()
 	}
 	s.deletingAssets++
-	var err error
+	err := os.Remove(canonDelete)
 	if targetInfo.IsDir() {
 		err = os.RemoveAll(canonDelete)
-	} else {
-		err = os.Remove(canonDelete)
 	}
 	if err == nil {
 		s.pruneAssetSnapshotLocked(kind, canonDelete)
@@ -444,9 +413,7 @@ func (s *Service) deleteManagedAssetInternal(kind, name, expectedTargetPath, exp
 		}
 		return Err("internal_error")
 	}
-	if refreshErr := s.RefreshAssets(); refreshErr != nil && refreshErr.Code != "conflict" {
-		return nil
-	}
+	_ = s.RefreshAssets()
 	return nil
 }
 
@@ -464,9 +431,7 @@ func (s *Service) pruneAssetSnapshotLocked(kind, canonDelete string) {
 		return c == canonDelete || withinCanonicalDir(canonDelete, c)
 	}
 	if kind == "model" {
-		s.assets.Parsed.Models = slices.DeleteFunc(s.assets.Parsed.Models, func(m inferyard.ScannedModel) bool {
-			return matchesDeleted(m.Path)
-		})
+		s.assets.Parsed.Models = slices.DeleteFunc(s.assets.Parsed.Models, func(m inferyard.ScannedModel) bool { return matchesDeleted(m.Path) })
 		if s.assets.Parsed.TotalModelBytes != nil {
 			var total int64
 			for _, m := range s.assets.Parsed.Models {
@@ -477,9 +442,7 @@ func (s *Service) pruneAssetSnapshotLocked(kind, canonDelete string) {
 			s.assets.Parsed.TotalModelBytes = &total
 		}
 	} else {
-		s.assets.Parsed.Engines = slices.DeleteFunc(s.assets.Parsed.Engines, func(e inferyard.ScannedEngine) bool {
-			return matchesDeleted(e.Path)
-		})
+		s.assets.Parsed.Engines = slices.DeleteFunc(s.assets.Parsed.Engines, func(e inferyard.ScannedEngine) bool { return matchesDeleted(e.Path) })
 	}
 	s.assets.Snapshot = nil
 }

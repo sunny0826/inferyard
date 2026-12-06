@@ -6,21 +6,17 @@ from pathlib import Path
 
 from inferyard import SCHEMA_VERSION
 from inferyard.application.types import CommandRequest, CommandResult
+from inferyard.contracts.json_digest import JSONRecord, validate_batch_envelope
 from inferyard.contracts.validation import strict_json_loads
 from inferyard.errors import ContractError, EvidenceError, UnsupportedFormat
-from inferyard.evidence.storage import local_file, read_json
-from inferyard.evidence.verification_options import VerificationOptions
+from inferyard.evidence.storage import VerificationOptions, local_file, read_json
 
 _MARKERS = {
-    "overhead": {"result.json"},
-    "repeat": {"repetition-summary.json"},
+    "overhead": {"result.json"}, "repeat": {"repetition-summary.json"},
     "rescore": {"rescore.json", "parent-analysis.json", "parent-lineage.json"},
-    "export": {"export.json"},
-    "public": {"candidate.json", "redactions.json", "REPRODUCE.md"},
-    "legacy-report": {"index.json"},
-    "comparison": {"comparison.json"},
-    "engine-comparison": {"engine-comparison.json"},
-    "extension": {"packet.json"},
+    "export": {"export.json"}, "public": {"candidate.json", "redactions.json", "REPRODUCE.md"},
+    "legacy-report": {"index.json"}, "comparison": {"comparison.json"},
+    "engine-comparison": {"engine-comparison.json"}, "extension": {"packet.json"},
 }
 _HANDLERS = {
     "overhead": ("inferyard.application.overhead", "overhead-check"),
@@ -104,7 +100,7 @@ def _identify(root: Path) -> set[str]:
 
 def _legacy_report(root: Path) -> None:
     """Reject a recognizable retired report after checking any exact old seal."""
-    from inferyard.evidence.legacy_presentation_seal import legacy_index_bytes
+    from inferyard.evidence.storage import legacy_index_bytes
 
     raw = legacy_index_bytes(root)
     if raw is None:
@@ -169,8 +165,7 @@ def _public(request: CommandRequest) -> tuple[int, CommandResult]:
     )
     if source_result is not None:
         result = replace(
-            result,
-            details={**(source_result.details or {}), **(result.details or {})},
+            result, details={**(source_result.details or {}), **(result.details or {})},
             limitations=tuple(dict.fromkeys((*source_result.limitations, *result.limitations))),
         )
     return code, result
@@ -196,10 +191,8 @@ def execute(request: CommandRequest) -> tuple[int, CommandResult]:
     options = verification_options(request)
     try:
         if kinds <= {"run", "batch", "plan", "engine-fit"}:
-            from inferyard.application.raw_verification import execute as raw
-
             kind = next(iter(kinds))
-            code, result = raw(request, kind)
+            code, result = execute_raw(request, kind)
             return code, replace(result, details={**(result.details or {}), "artifact_type": kind})
         if kinds == {"studio-report"}:
             raise EvidenceError("studio_report_not_verifiable")
@@ -217,3 +210,66 @@ def execute(request: CommandRequest) -> tuple[int, CommandResult]:
         raise EvidenceError("invalid_verify_artifact") from exc
     except (OSError, UnicodeError) as exc:
         raise EvidenceError("unreadable_verify_artifact") from exc
+
+
+def _raw_trial(data, sealed):
+    return {
+        "verified": sealed, "sealed": sealed, "integrity": "sealed" if sealed else "unsealed",
+        "semantic_validation": True, "execution_completeness": data["summary"]["completeness"],
+        "stop_reason": data["summary"]["stop_reason"], "run_id": data["run"]["run_id"],
+        "summary": data["summary"], "requests": data["requests"],
+    }
+
+
+def _verify_batch(root: Path) -> tuple[JSONRecord, bool]:
+    from inferyard.config.plan_inputs import read_frozen_plan
+    from inferyard.runtime.batch_state import history
+
+    plan, loaded = read_frozen_plan(local_file(root, "frozen-plan/plan.json"))
+    validate_batch_envelope(read_json(local_file(root, "batch.json")), plan["plan_sha256"])
+    local_file(root, "runs")
+    runs = history(root, plan, loaded, allow_tool_change=True, full_verification=True)
+    trials = [_raw_trial(d, d["manifest_sealed"]) for d in runs]
+    complete = bool(trials) and all(t["verified"] for t in trials)
+    missing = sorted({t["trial_id"] for t in plan["trials"]} - {d["run"]["trial_id"] for d in runs})
+    details = {
+        "verified": complete, "sealed": False, "integrity": "frozen_inputs_and_trial_seals",
+        "semantic_validation": True,
+        "execution_completeness": "complete" if not missing and all(t["execution_completeness"] == "complete" for t in trials) else "incomplete",
+        "trials": trials, "planned_trials": len(plan["trials"]), "missing_trials": missing,
+    }
+    return details, complete
+
+
+def execute_raw(request: CommandRequest, kind: str) -> tuple[int, CommandResult]:
+    from inferyard.analysis.ledger import read_trial
+    from inferyard.config.engine_fit import load_plan
+    from inferyard.config.plan_inputs import read_frozen_plan
+
+    root = request.run
+    if kind == "engine-fit":
+        from inferyard.application.engine_fit import execute as fit
+
+        code, result = fit(replace(request, command="engine-fit verify"))
+        return code, replace(result, command=request.command)
+    if kind == "plan":
+        path = root if root.is_file() else local_file(root, "plan.json")
+        marker = read_json(path)
+        if isinstance(marker, dict) and str(marker.get("definition", "")).startswith("engine_fit_plan."):
+            identity = load_plan(path)["plan_id"]
+        else:
+            identity = read_frozen_plan(path)[0]["plan_sha256"]
+        return 0, CommandResult(
+            request.command, "validated", "complete",
+            details={"integrity": "frozen_document", "semantic_validation": True, "plan": identity},
+        )
+    if kind == "run":
+        metadata = {}
+        data = read_trial(root, metadata=metadata)
+        details = _raw_trial(data, metadata["manifest"] is not None)
+        complete = details["verified"]
+    else:
+        details, complete = _verify_batch(root)
+    return 0 if complete else 3, CommandResult(
+        request.command, "verified" if complete else "partial", details["execution_completeness"], details=details
+    )

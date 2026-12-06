@@ -11,10 +11,9 @@ _PC_VRAM_COMFORT_HEADROOM = 1 * GIB
 
 
 def polystrata_fit_level(
-    *, backend: str, engine_core: str, ram_total: int, ram_available: int | None,
-    est_ram: int, disk_free: int, need_disk: int, metal_budget: int | None = None,
-    vram: int | None = None, min_vram: int = 0, beside_gib: float = 0.0,
-    poly_ram_need_gb: float | None = None,
+    *, backend: str, engine_core: str, ram_total: int, ram_available: int | None, est_ram: int,
+    disk_free: int, need_disk: int, metal_budget: int | None = None, vram: int | None = None,
+    min_vram: int = 0, beside_gib: float = 0.0, poly_ram_need_gb: float | None = None,
 ) -> str:
     """Return 'tight' when the model fits only near hardware headroom limits, else 'fits'."""
     if disk_free - need_disk < _POLY_DISK_COMFORT_HEADROOM or (ram_available is not None and ram_available < int(est_ram * 0.6)):
@@ -69,14 +68,12 @@ def select_polystrata_alternatives(chosen: dict, remaining: list[dict], *, limit
     if chosen_core == "strata":
         preds = (
             lambda x: x.get("engine_core") == "strata" and x.get("family") != chosen_family,
-            lambda x: x.get("engine_core") == "strata",
-            lambda x: x.get("family") != chosen_family,
+            lambda x: x.get("engine_core") == "strata", lambda x: x.get("family") != chosen_family,
         )
     elif chosen.get("fit_level") == "tight":
         preds = (
             lambda x: x.get("fit_level") == "fits" and x.get("family") != chosen_family,
-            lambda x: x.get("fit_level") == "fits",
-            lambda x: x.get("family") != chosen_family,
+            lambda x: x.get("fit_level") == "fits", lambda x: x.get("family") != chosen_family,
         )
     else:
         preds = (lambda x: x.get("family") != chosen_family,)

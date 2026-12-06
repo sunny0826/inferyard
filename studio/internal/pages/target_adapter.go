@@ -1,26 +1,22 @@
 package pages
 
 import (
+	"cmp"
 	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 )
 
 func (s *viewState) activeNodeID() string {
-	if s.remoteView() {
-		return s.nodes.activeID
-	}
-	return core.LocalNodeID
+	return pick(s.remoteView(), s.nodes.activeID, core.LocalNodeID)
 }
 
 func (s *viewState) activeNodeOnline() bool {
-	if !s.remoteView() {
-		return true
-	}
-	return s.activeNode().Online
+	return !s.remoteView() || s.activeNode().Online
 }
 
 func (s *viewState) activeRegistry() core.Registry {
@@ -53,10 +49,8 @@ func (s *viewState) activeEngineUpdatesStatus() core.EngineUpdatesStatus {
 	if s.service != nil {
 		return s.service.NodeEngineUpdates(nodeID)
 	}
-	if s.nodes.engineUpdates != nil {
-		if st, ok := s.nodes.engineUpdates[nodeID]; ok {
-			return st
-		}
+	if st, ok := s.nodes.engineUpdates[nodeID]; ok {
+		return st
 	}
 	return core.EngineUpdatesStatus{State: core.EngineUpdateCheckIdle, Updates: map[string]core.EngineUpdateInfo{}}
 }
@@ -72,11 +66,7 @@ func (s *viewState) activeEngineUpdateChecking() bool {
 	if !s.remoteView() {
 		return s.engineUpdateChecking()
 	}
-	nodeID := s.activeNodeID()
-	if s.nodes.engineUpdatesChecking != nil && s.nodes.engineUpdatesChecking[nodeID] {
-		return true
-	}
-	return s.activeEngineUpdatesStatus().State == core.EngineUpdateCheckChecking
+	return s.nodes.engineUpdatesChecking[s.activeNodeID()] || s.activeEngineUpdatesStatus().State == core.EngineUpdateCheckChecking
 }
 
 func (s *viewState) activeDownloads() []core.RemoteDownloadTask {
@@ -92,10 +82,6 @@ func (s *viewState) activeDownloads() []core.RemoteDownloadTask {
 		if s.isDownloadDismissed(dl) {
 			continue
 		}
-		title := dl.DisplayName
-		if title == "" {
-			title = dl.OutName
-		}
 		var total int64
 		if dl.TotalBytes != nil {
 			total = *dl.TotalBytes
@@ -105,18 +91,10 @@ func (s *viewState) activeDownloads() []core.RemoteDownloadTask {
 			speed = *dl.BytesPerSecond
 		}
 		out = append(out, core.RemoteDownloadTask{
-			TaskID:          dl.TaskId,
-			Kind:            dl.Kind,
-			Title:           title,
-			Source:          dl.ModelSource,
-			SourceURL:       dl.SourceUrl,
-			State:           dl.State,
-			DownloadedBytes: dl.DownloadedBytes,
-			TotalBytes:      total,
-			BytesPerSecond:  speed,
-			Percent:         dl.Percent,
-			StartedAt:       dl.StartedAt,
-			FinishedAt:      dl.FinishedAt,
+			TaskID: dl.TaskId, Kind: dl.Kind, Title: cmp.Or(dl.DisplayName, dl.OutName),
+			Source: dl.ModelSource, SourceURL: dl.SourceUrl, State: dl.State,
+			DownloadedBytes: dl.DownloadedBytes, TotalBytes: total, BytesPerSecond: speed,
+			Percent: dl.Percent, StartedAt: dl.StartedAt, FinishedAt: dl.FinishedAt,
 		})
 	}
 	return out
@@ -134,14 +112,12 @@ func (s *viewState) renderActiveDownloadsCard(c *ui.Context) {
 	collapseReveal(c, "active-downloads-card-local", len(downloads) > 0, 0, func() {
 		t := tokens(c)
 		applyMaterial(c, ui.Column(c.Key("library-downloads-card")).FillWidth().Gap(t.Density.Row).Padding(14, t.Card.PaddingX), materialCard).Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+			hRow(c, t.Density.Tight, func() {
 				ui.Text(c, tr(c, "downloads.section.tasks")).Bold().FontSize(t.Type.Section).TextColor(t.Color.FgPrimary).SingleLine()
-				inlineBadge(c, strconv.Itoa(len(downloads)), stateNeutral, badgeOptions{Style: badgeSoft, Size: sizeSM})
+				smBadge(c, strconv.Itoa(len(downloads)), stateNeutral, badgeSoft)
 			})
 			cardDivider(c)
-			ui.Column(c).FillWidth().Children(func() {
-				s.downloadsView(c)
-			})
+			vStack(c, 0, func() { s.downloadsView(c) })
 		})
 	})
 }
@@ -164,8 +140,7 @@ func (s *viewState) activeEngineUpdateTaskActive(eng core.EngineAsset, upd core.
 		return s.engineUpdateTaskActive(eng, upd)
 	}
 	node := s.activeNode()
-	nodeID := node.Record.NodeID
-	targets := s.nodes.engineUpdateTargets[nodeID]
+	targets := s.nodes.engineUpdateTargets[node.Record.NodeID]
 	sameFamilyCount := 0
 	if upd.Action == core.EngineUpdateActionVenv && strings.TrimSpace(eng.Family) != "" {
 		for _, other := range s.activeRegistry().Engines {
@@ -178,13 +153,11 @@ func (s *viewState) activeEngineUpdateTaskActive(eng core.EngineAsset, upd core.
 		if terminal(dl.State) || dl.Kind != "engine" {
 			continue
 		}
-		if targets != nil {
-			if owner, tracked := targets[dl.TaskID]; tracked {
-				if owner == eng.Name {
-					return true
-				}
-				continue
+		if owner, tracked := targets[dl.TaskID]; tracked {
+			if owner == eng.Name {
+				return true
 			}
+			continue
 		}
 		if upd.DownloadURL != "" {
 			if strings.EqualFold(dl.SourceURL, upd.DownloadURL) {
@@ -195,8 +168,7 @@ func (s *viewState) activeEngineUpdateTaskActive(eng core.EngineAsset, upd core.
 		if upd.Action == core.EngineUpdateActionVenv && sameFamilyCount > 1 {
 			continue
 		}
-		wantTitle := strings.TrimSpace(upd.Family + " " + upd.LatestVersion)
-		if wantTitle != "" && strings.EqualFold(strings.TrimSpace(dl.Title), wantTitle) {
+		if wantTitle := strings.TrimSpace(upd.Family + " " + upd.LatestVersion); wantTitle != "" && strings.EqualFold(strings.TrimSpace(dl.Title), wantTitle) {
 			return true
 		}
 	}
@@ -220,20 +192,12 @@ func (s *viewState) checkActiveEngineUpdates() {
 	if checkFn == nil {
 		return
 	}
-	if s.nodes.engineUpdatesChecking == nil {
-		s.nodes.engineUpdatesChecking = map[string]bool{}
-	}
-	s.nodes.engineUpdatesChecking[nodeID] = true
+	setMap(&s.nodes.engineUpdatesChecking, nodeID, true)
 	s.performRemoteAction("check-node-engine-updates", func() (string, *core.ApiError) {
 		status, err := checkFn(s.nodeContext(), nodeID)
 		s.updateView(func() {
-			if s.nodes.engineUpdatesChecking != nil {
-				delete(s.nodes.engineUpdatesChecking, nodeID)
-			}
-			if s.nodes.engineUpdates == nil {
-				s.nodes.engineUpdates = map[string]core.EngineUpdatesStatus{}
-			}
-			s.nodes.engineUpdates[nodeID] = status
+			delete(s.nodes.engineUpdatesChecking, nodeID)
+			setMap(&s.nodes.engineUpdates, nodeID, status)
 		})
 		if err != nil {
 			return "", err
@@ -270,13 +234,7 @@ func (s *viewState) startRemoteEngineUpdateByName(node core.NodeSnapshot, engNam
 		}
 		s.updateView(func() {
 			if task.TaskID != "" {
-				if s.nodes.engineUpdateTargets == nil {
-					s.nodes.engineUpdateTargets = map[string]map[string]string{}
-				}
-				if s.nodes.engineUpdateTargets[nodeID] == nil {
-					s.nodes.engineUpdateTargets[nodeID] = map[string]string{}
-				}
-				s.nodes.engineUpdateTargets[nodeID][task.TaskID] = engName
+				setNestedMap(&s.nodes.engineUpdateTargets, nodeID, task.TaskID, engName)
 			}
 			s.syncNodeState()
 		})
@@ -294,25 +252,14 @@ func (s *viewState) updateActiveEngine(eng core.EngineAsset, upd core.EngineUpda
 
 func (s *viewState) resetTargetTransientSelections() {
 	s.nodes.catalog, s.nodes.catalogNodeID = nil, ""
-	s.nodes.remoteCustomURL = ""
-	s.nodes.remoteModelDetails, s.nodes.remoteEngineDetails, s.nodes.remoteEngineUpgradePath = "", "", ""
+	s.nodes.remoteCustomURL, s.nodes.remoteModelDetails, s.nodes.remoteEngineDetails, s.nodes.remoteEngineUpgradePath = "", "", "", ""
 	s.nodes.remoteEngineUpgradeExplicit = false
 	s.nodes.remoteEngineSelection = downloadsUIState{}
-	s.nodes.serviceFormOpen = false
-	s.nodes.serviceModel, s.nodes.serviceEngine, s.nodes.serviceContext, s.nodes.servicePort = "", "", "", ""
-	s.nodes.benchmarkFormOpen = false
-	s.nodes.benchmarkConfigs = ""
-	s.nodes.cleanNodeConfirm = false
-	s.nodes.logOpen = false
+	s.nodes.serviceFormOpen, s.nodes.benchmarkFormOpen, s.nodes.cleanNodeConfirm, s.nodes.logOpen = false, false, false, false
+	s.nodes.serviceModel, s.nodes.serviceEngine, s.nodes.serviceContext, s.nodes.servicePort, s.nodes.benchmarkConfigs = "", "", "", "", ""
 	s.nodes.logReqSeq++
-	s.cleanArtifactsConfirm = false
-	s.serviceParams.open = false
-	s.serviceUsage.open = false
-	s.extCheckDialog = extConnCheckDialogState{}
-	s.standalone.drawerOpen = false
-	s.pendingDeletePreset = nil
-	s.pendingDestructive = destructiveRequest{}
-	s.resumeSource = nil
+	s.cleanArtifactsConfirm, s.serviceParams.open, s.serviceUsage.open, s.standalone.drawerOpen = false, false, false, false
+	s.extCheckDialog, s.pendingDeletePreset, s.pendingDestructive, s.resumeSource = extConnCheckDialogState{}, nil, destructiveRequest{}, nil
 	s.probeReuseSeq++
 	s.probingReuse = false
 	if s.sweep != nil {
@@ -322,9 +269,7 @@ func (s *viewState) resetTargetTransientSelections() {
 		s.speed.current = nil
 	}
 	s.closeOpenedReport()
-	s.nodes.compareOpen = false
-	s.benchFlowOpen = false
-	s.detailID = ""
+	s.nodes.compareOpen, s.benchFlowOpen, s.detailID = false, false, ""
 }
 
 func sanitizeRemoteOutName(raw string) string {
@@ -359,8 +304,8 @@ func remoteEngineRequestForTarget(node core.NodeSnapshot, family core.EngineFami
 	req := remoteEngineRequest(node, family, release, build)
 	reg := core.ProjectNodeRegistry(node)
 	isNewer := func(installedVer string) bool {
-		cmp, ok := core.CompareEngineVersions(installedVer, release.Version)
-		return ok && cmp < 0
+		c, ok := core.CompareEngineVersions(installedVer, release.Version)
+		return ok && c < 0
 	}
 	if explicitMode {
 		explicit := strings.TrimSpace(explicitReplacePath)
@@ -388,10 +333,148 @@ func remoteEngineRequestForTarget(node core.NodeSnapshot, family core.EngineFami
 func remoteEngineExactBuildInstalled(node core.NodeSnapshot, family core.EngineFamilyCatalog, release core.EngineRelease, build core.EnginePlatformBuild) bool {
 	for _, eng := range core.ProjectNodeRegistry(node).Engines {
 		if remoteEngineMatchesBuild(eng, family.ID, release, build) {
-			if cmp, ok := core.CompareEngineVersions(eng.Version, release.Version); ok && cmp == 0 {
+			if c, ok := core.CompareEngineVersions(eng.Version, release.Version); ok && c == 0 {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+func (s *viewState) syncRemoteSpeedCurrent(node core.NodeSnapshot) {
+	w := s.speed
+	if w == nil || w.current == nil || w.current.nodeID != node.Record.NodeID {
+		return
+	}
+	for _, job := range node.Jobs {
+		if job.Task.TaskId == w.current.id && job.Task.ContextSpeed != nil {
+			updated := speedFromTask(job.Task)
+			updated.nodeID = node.Record.NodeID
+			preserveSpeedResult(w.current, updated)
+			w.current = updated
+			return
+		}
+	}
+}
+
+func (s *viewState) syncRemoteSpeedHistory() {
+	w := s.ensureSpeedWorkspace()
+	var localOnly, remoteItems []*speedTask
+	for _, item := range w.history {
+		if item != nil && item.nodeID == "" {
+			localOnly = append(localOnly, item)
+		}
+	}
+	for _, snap := range s.nodes.snapshots {
+		if snap.Record.NodeID == "" || snap.Record.NodeID == core.LocalNodeID {
+			continue
+		}
+		for _, job := range snap.Jobs {
+			if job.Task.Kind != "context_speed" || job.Task.ContextSpeed == nil {
+				continue
+			}
+			r := speedFromTask(job.Task)
+			r.nodeID = snap.Record.NodeID
+			if w.current != nil && w.current.nodeID == snap.Record.NodeID && w.current.id == r.id {
+				preserveSpeedResult(w.current, r)
+				w.current = r
+			}
+			remoteItems = append(remoteItems, r)
+		}
+	}
+	w.history = append(localOnly, remoteItems...)
+}
+
+func (s *viewState) cancelRemoteBenchmarkJob(actionKey, nodeID, jobID, toastKey string, afterSync func()) {
+	if nodeID == "" || jobID == "" {
+		return
+	}
+	cancelFn := s.nodes.cancelBenchmarkFn
+	if cancelFn == nil && s.service != nil {
+		cancelFn = s.service.CancelNodeBenchmark
+	}
+	if cancelFn == nil {
+		return
+	}
+	s.performRemoteAction(actionKey, func() (string, *core.ApiError) {
+		if _, err := cancelFn(s.nodeContext(), nodeID, jobID); err != nil {
+			return "", err
+		}
+		s.updateView(func() {
+			s.syncNodeState()
+			if afterSync != nil {
+				afterSync()
+			}
+		})
+		return l10n.TR(toastKey), nil
+	})
+}
+
+func (s *viewState) cancelRemoteSpeed(nodeID, id string) {
+	s.cancelRemoteBenchmarkJob("cancel-remote-speed", nodeID, id, "speed.toast.cancel_requested", nil)
+}
+
+func (s *viewState) openRemoteSpeed(nodeID string, task core.RunTask) {
+	r := speedFromTask(task)
+	r.nodeID = nodeID
+	s.openRemoteSpeedTask(r)
+}
+
+func (s *viewState) openRemoteSpeedTask(selected *speedTask) {
+	if selected == nil || selected.nodeID == "" {
+		return
+	}
+	w := s.ensureSpeedWorkspace()
+	s.closeOpenedReport()
+	s.selected, s.reportsTab = "reports", reportsTabSpeed
+	readFn := s.nodes.readContextSpeedFn
+	if readFn == nil && s.service != nil {
+		readFn = s.service.ReadNodeContextSpeed
+	}
+	if readFn == nil {
+		cp := *selected
+		cp.samples, cp.summary, cp.result = nil, nil, nil
+		w.opened = &cp
+		return
+	}
+	nodeID, taskID := selected.nodeID, selected.id
+	s.loadSpeedTaskAsync(selected, s.preview != nil, func() (inferyard.ContextSpeedResult, *core.ApiError) {
+		return readFn(s.nodeContext(), nodeID, taskID)
+	})
+}
+
+func (s *viewState) selectRemoteTask(id string) {
+	s.syncViewedDetailTask(id)
+	s.selected, s.benchFlowOpen, s.detailID = "benchmarks", false, id
+	s.refreshRemoteViewedDetail()
+}
+
+func (s *viewState) refreshRemoteViewedDetail() {
+	if !s.remoteView() || s.detailID == "" {
+		return
+	}
+	nodeID := s.activeNodeID()
+	if s.nodes.nodeRunDetailFn != nil {
+		if d, err := s.nodes.nodeRunDetailFn(nodeID, s.detailID); err == nil {
+			s.detail, s.detailError = &d, nil
+			return
+		}
+	}
+	if s.service != nil && s.preview == nil {
+		if d, err := s.service.NodeRunDetail(nodeID, s.detailID); err == nil {
+			s.detail, s.detailError = &d, nil
+			return
+		}
+	}
+	for _, job := range s.activeNode().Jobs {
+		if job.Task.TaskId == s.detailID {
+			d := core.RunTaskDetail{Task: job.Task, Progress: job.Progress, Resources: job.Resources}
+			s.detail, s.detailError = &d, nil
+			return
+		}
+	}
+}
+
+func (s *viewState) cancelRemoteTaskByID(jobID string) {
+	s.cancelRemoteBenchmarkJob("cancel-remote-job", s.activeNodeID(), jobID, "dashboard.toast.cancel_requested", s.refreshRemoteViewedDetail)
 }

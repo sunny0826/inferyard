@@ -24,24 +24,15 @@ from inferyard.platforms.resources import ResourceSampler
 from inferyard.registry import WINDOWS_BATCH_ADAPTERS, adapter_factory
 from inferyard.runtime.request_execution import TrialRequests
 from inferyard.runtime.runner import (
-    Dependencies,
-    _guard as _default_guard,
-    read_configuration_source,
-    resolve_secret,
+    Dependencies, _guard as _default_guard, read_configuration_source, resolve_secret,
     transport_config,
 )
-from inferyard.runtime.safety import SafetyGuard, monitor
-from inferyard.runtime.safety_trace import SafetyTrace
+from inferyard.runtime.safety import SafetyGuard, SafetyTrace, monitor
 from inferyard.runtime.service_observation import observation_manifest
 from inferyard.runtime.signals import install_termination_handler
 from inferyard.runtime.trial_finalization import finish_trial
 from inferyard.runtime.trial_lifecycle import (
-    InitialIdle,
-    SingleProfile,
-    TrialDeadline,
-    prepare_service,
-    probe_service,
-    run_formal,
+    InitialIdle, SingleProfile, TrialDeadline, prepare_service, probe_service, run_formal,
     warmup_and_baseline,
 )
 
@@ -147,7 +138,6 @@ async def run_trial(
             locked = True
         elif lock.fd is None:
             raise PreflightError("host_lock_not_held")
-        from inferyard.config.environment_binding import run_preflight
         from inferyard.platforms.identity import verify_process as _orig_verify_process
         from inferyard.runtime import runner as _runner_mod
         from inferyard.runtime.local_host import admit, record_reuse, safety_policy
@@ -165,10 +155,11 @@ async def run_trial(
             if service_binding and parent is None and service_binding.get("transition") == "same_process" and lock.state and lock.state.get("dirty"):
                 raise PreflightError("dirty_service_requires_bound_recovery")
 
-        identity, files = run_preflight(
-            deps.preflight, config,
-            diagnostic=diagnostic or (single and profile.kind != "run"),
-            policy=plan["experiment"].get("environment_admission"),
+        diag = diagnostic or (single and profile.kind != "run")
+        identity, files = (
+            deps.preflight(config, diagnostic=diag, environment_policy=plan["experiment"].get("environment_admission"))
+            if deps.preflight is static_preflight
+            else deps.preflight(config)
         )
         local_engine = is_local(config)
         default_preflight = deps.preflight is static_preflight and deps.guard is _default_guard

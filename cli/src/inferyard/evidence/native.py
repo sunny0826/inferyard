@@ -11,14 +11,10 @@ from inferyard.contracts.lab_observation_json import LabProtocolError
 from inferyard.contracts.schemas_observation import OBSERVATION
 from inferyard.contracts.validation import validate_value
 from inferyard.errors import ContractError, EvidenceError
-from inferyard.evidence.engine_capabilities import observation_sealed
-from inferyard.evidence.trial_evidence import TrialEvidence
+from inferyard.evidence.trial_evidence import observation_sealed, TrialEvidence
 
 _USAGE_FIELDS = (
-    "prompt_tokens",
-    "completion_tokens",
-    "cached_tokens",
-    "reasoning_tokens",
+    "prompt_tokens", "completion_tokens", "cached_tokens", "reasoning_tokens",
     "usage_missing_reasons",
 )
 
@@ -50,10 +46,8 @@ def verify_clean_receipts(root, events, client_ids, manifest, *, reads=None, all
         if type(receipt) is not dict:
             raise EvidenceError("native_clean_receipt_binding_mismatch")
         expected = {
-            "run_id": event["run_id"],
-            "request_id": key,
-            "client_request_id": client_ids[key]["id"],
-            "dirty_token": receipt.get("dirty_token"),
+            "run_id": event["run_id"], "request_id": key,
+            "client_request_id": client_ids[key]["id"], "dirty_token": receipt.get("dirty_token"),
             "completion_scope": "client_http",
             "basis": "validated_http_response_and_closed_context",
             "finish_reason": event["data"]["raw_finish_reason"],
@@ -117,8 +111,7 @@ def observation_evidence(root, config, *, reads=None):
     except ContractError as exc:
         raise EvidenceError("engine_observation_invalid") from exc
     if value.get("engine") != config["engine"]["adapter"] or value.get("mode") not in (
-        "lab",
-        "native",
+        "lab", "native",
     ):
         raise EvidenceError("engine_observation_binding_mismatch")
     if is_local(config) and (
@@ -197,14 +190,10 @@ def verify_native(root, config, bundle, events, observation, *, reads=None):
             usages.setdefault(key, {})["usage"] = data
         elif kind == "request_finished" and data["execution_state"] == "completed":
             verify_completed_wire(
-                decoders.get(key),
-                event,
-                data,
-                usages[key].get("usage"),
+                decoders.get(key), event, data, usages[key].get("usage"),
                 invalid_reason="native_completed_invalid_wire",
                 terminal_reason="native_wire_terminal_mismatch",
-                usage_reason="native_usage_evidence_mismatch",
-                catch=True,
+                usage_reason="native_usage_evidence_mismatch", catch=True,
             )
         elif kind in ("idle_observed", "lab_wire"):
             raise EvidenceError("native_evidence_cannot_prove_engine_drain")

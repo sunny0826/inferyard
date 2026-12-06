@@ -1,6 +1,8 @@
 package pages
 
 import (
+	"slices"
+
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/icons/remixicon"
@@ -20,12 +22,8 @@ func (s *viewState) renderShellContentTitle(c *ui.Context, spec pageHeaderSpec, 
 	t := tokens(c)
 	collapsed := s.shell != nil && !s.shell.LeftExpanded()
 	sidePad := max(float32(0), t.Density.Page-16)
-	leftPad := sidePad
-	if collapsed {
-		leftPad = 0
-	}
 	row := ui.Row(c.Key("content-title-bar")).Lang(uiLang(c)).Fill().AlignItems(ui.Center).
-		Padding(0, sidePad, 0, leftPad).Gap(t.Density.Row)
+		Padding(0, sidePad, 0, pick(collapsed, float32(0), sidePad)).Gap(t.Density.Row)
 	studioTooltipGroup(c, row, func() {
 		ui.Row(c).Shrink(1).MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).Clip().Children(func() {
 			if collapsed {
@@ -39,7 +37,7 @@ func (s *viewState) renderShellContentTitle(c *ui.Context, spec pageHeaderSpec, 
 			}
 		})
 		ui.Spacer(c)
-		ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+		hShrink(c, t.Density.Tight, func() {
 			if trailingMeta != nil {
 				trailingMeta(c)
 			}
@@ -57,8 +55,6 @@ func (s *viewState) activePageHeader(c *ui.Context) pageHeaderSpec {
 		return pageHeaderSpec{title: s.loadingPageTitle(c)}
 	}
 	switch page {
-	case "overview":
-		return s.overviewPageHeader(c)
 	case "services":
 		return s.servicesPageHeader(c)
 	case "models":
@@ -77,41 +73,36 @@ func (s *viewState) activePageHeader(c *ui.Context) pageHeaderSpec {
 }
 
 func (s *viewState) loadingPageTitle(c *ui.Context) string {
-	page := canonicalPageID(s.selected)
-	if page == "benchmarks" {
-		if s.detailID != "" {
-			return tr(c, "shell.page.run_detail")
-		}
-		return tr(c, "nav.benchmarks")
-	}
-	if page == "settings" {
+	switch page := canonicalPageID(s.selected); page {
+	case "benchmarks":
+		return tr(c, pick(s.detailID != "", "shell.page.run_detail", "nav.benchmarks"))
+	case "settings":
 		return tr(c, "nav.settings")
-	}
-	for _, n := range navigation {
-		if n.id == page {
-			return tr(c, n.labelKey)
+	default:
+		for _, n := range navigation {
+			if n.id == page {
+				return tr(c, n.labelKey)
+			}
 		}
+		return tr(c, "shell.loading.getting_started")
 	}
-	return tr(c, "shell.loading.getting_started")
 }
 
 func (s *viewState) remoteNodeHeaderBadges(c *ui.Context, node core.NodeSnapshot) func() {
 	return func() {
 		statusText, statusKind := s.nodeStatusBadge(c, node)
-		inlineBadge(c, s.nodeName(c, node), stateNeutral, badgeOptions{Size: sizeSM})
-		inlineBadge(c, statusText, statusKind, badgeOptions{Size: sizeSM, Style: badgeDot})
+		smBadge(c, s.nodeName(c, node), stateNeutral, badgeSoft)
+		smBadge(c, statusText, statusKind, badgeDot)
 	}
 }
 
 func (s *viewState) servicesPageHeader(c *ui.Context) pageHeaderSpec {
-	isRemote := s.remoteView()
-	node := s.activeNode()
-	needsSetup := !isRemote && s.environmentMissing()
+	isRemote, node := s.remoteView(), s.activeNode()
 	spec := pageHeaderSpec{title: tr(c, "nav.services")}
 	if isRemote {
 		spec.badges = s.remoteNodeHeaderBadges(c, node)
 	}
-	if needsSetup {
+	if !isRemote && s.environmentMissing() {
 		return spec
 	}
 	spec.actions = func() {
@@ -120,28 +111,22 @@ func (s *viewState) servicesPageHeader(c *ui.Context) pageHeaderSpec {
 		if blockedTipKey != "" {
 			blockedTip = tr(c, blockedTipKey)
 		}
-		startModelBtn := withDisabledTooltip(c, blockedTip, func() ui.Element {
+		withDisabledTooltip(c, blockedTip, func() ui.Element {
 			return headerPrimaryCTAButton(c, remixicon.Plus, tr(c, "common.action.start_model"), "").
 				Disabled(!canOpenLauncher || (!isRemote && s.serveProbing) || s.busy)
-		})
-		if startModelBtn.Clicked() {
-			s.openServiceParamsDrawerForNew()
-		}
+		}).OnClick(s.openServiceParamsDrawerForNew)
 	}
 	return spec
 }
 
 func (s *viewState) assetPageHeader(c *ui.Context, titleKey string) pageHeaderSpec {
-	isRemote := s.remoteView()
-	node := s.activeNode()
-	reg := s.activeRegistry()
+	isRemote, node, reg := s.remoteView(), s.activeNode(), s.activeRegistry()
 	spec := pageHeaderSpec{title: tr(c, titleKey)}
 	if isRemote {
 		spec.badges = s.remoteNodeHeaderBadges(c, node)
 		spec.actions = func() {
 			checking := s.nodeChecking(node.Record.NodeID)
-			headerRefreshIconButton(c, tr(c, "nodes.lib.rescan"), checking).
-				Disabled(checking || s.busy).
+			headerRefreshIconButton(c, tr(c, "nodes.lib.rescan"), checking).Disabled(checking || s.busy).
 				OnClick(func() { s.probeNodes(node.Record.NodeID, true) })
 			headerPlainIconButton(c, remixicon.Eye, tr(c, "nodes.action.config")).
 				OnClick(func() { s.openNodeConfig(node.Record.NodeID) })
@@ -151,8 +136,7 @@ func (s *viewState) assetPageHeader(c *ui.Context, titleKey string) pageHeaderSp
 	spec.actions = func() {
 		headerRefreshIconButton(c, tr(c, "models.action.rescan"), reg.Refreshing || s.refreshing).
 			Disabled(s.busy || reg.Refreshing || s.refreshing).OnClick(s.refreshAssetsAction)
-		headerPlainIconButton(c, remixicon.Settings, tr(c, "downloads.page.settings")).
-			OnClick(func() { s.openGeneralSettings() })
+		headerPlainIconButton(c, remixicon.Settings, tr(c, "downloads.page.settings")).OnClick(s.openGeneralSettings)
 	}
 	return spec
 }
@@ -164,14 +148,8 @@ func (s *viewState) benchmarksPageHeader(c *ui.Context) pageHeaderSpec {
 	if s.remoteView() {
 		if s.benchFlowOpen {
 			node := s.activeNode()
-			title := tr(c, "dashboard.title")
-			if s.speed != nil && s.speed.current != nil && s.speed.current.nodeID == node.Record.NodeID {
-				title = tr(c, "common.context_speed")
-			}
-			return pageHeaderSpec{
-				title:  title,
-				badges: s.remoteNodeHeaderBadges(c, node),
-			}
+			isSpeed := s.speed != nil && s.speed.current != nil && s.speed.current.nodeID == node.Record.NodeID
+			return pageHeaderSpec{title: tr(c, pick(isSpeed, "common.context_speed", "dashboard.title")), badges: s.remoteNodeHeaderBadges(c, node)}
 		}
 		if s.openedSweepID() != "" {
 			return s.sweepResultPageHeader(c)
@@ -191,11 +169,9 @@ func (s *viewState) benchmarksPageHeader(c *ui.Context) pageHeaderSpec {
 		return pageHeaderSpec{
 			title: s.localBenchFlowTitle(c),
 			actions: func() {
-				if headerPlainIconButton(c, remixicon.History, tr(c, "reports.tab.history")).Clicked() {
-					s.historyFromFlow = true
-					s.benchFlowOpen = false
-					s.benchmarksTab = benchmarksTabHistory
-				}
+				headerPlainIconButton(c, remixicon.History, tr(c, "reports.tab.history")).OnClick(func() {
+					s.historyFromFlow, s.benchFlowOpen, s.benchmarksTab = true, false, benchmarksTabHistory
+				})
 			},
 		}
 	}
@@ -203,10 +179,7 @@ func (s *viewState) benchmarksPageHeader(c *ui.Context) pageHeaderSpec {
 }
 
 func (s *viewState) localBenchFlowTitle(c *ui.Context) string {
-	if s.localSpeedCurrent() != nil {
-		return tr(c, "common.context_speed")
-	}
-	return tr(c, "dashboard.title")
+	return tr(c, pick(s.localSpeedCurrent() != nil, "common.context_speed", "dashboard.title"))
 }
 
 func (s *viewState) headerNewBenchmarkCTA(c *ui.Context, label string, onLocal, onRemote func()) {
@@ -214,7 +187,7 @@ func (s *viewState) headerNewBenchmarkCTA(c *ui.Context, label string, onLocal, 
 	onClick := onLocal
 	if s.remoteView() {
 		onClick = onRemote
-		if node := s.activeNode(); !node.Online {
+		if !s.activeNode().Online {
 			tip = tr(c, "nodes.remote.offline")
 		} else if s.busy {
 			tip = tr(c, "models.action.blocked.busy")
@@ -232,8 +205,7 @@ func (s *viewState) headerNewBenchmarkCTA(c *ui.Context, label string, onLocal, 
 }
 
 func (s *viewState) headerShareCardButton(c *ui.Context, enabled bool, build func() shareCardSpec) {
-	headerPlainIconButton(c, remixicon.Share, tr(c, "share_card.action.export")).
-		Disabled(!enabled).
+	headerPlainIconButton(c, remixicon.Share, tr(c, "share_card.action.export")).Disabled(!enabled).
 		OnClick(func() {
 			if enabled {
 				s.openShareCard(c, build())
@@ -242,19 +214,16 @@ func (s *viewState) headerShareCardButton(c *ui.Context, enabled bool, build fun
 }
 
 func (s *viewState) benchmarksListPageHeader(c *ui.Context) pageHeaderSpec {
-	isRemote := s.remoteView()
-	node := s.activeNode()
 	spec := pageHeaderSpec{title: tr(c, "nav.benchmarks")}
-	if isRemote {
-		spec.badges = s.remoteNodeHeaderBadges(c, node)
+	if s.remoteView() {
+		spec.badges = s.remoteNodeHeaderBadges(c, s.activeNode())
 	}
 	spec.actions = func() {
 		if s.hasActiveBenchmarkFlow() {
 			ui.Row(c.Key("bench-open-flow-action")).AlignItems(ui.Center).Gap(tokens(c).Density.Tight).Transition(collapseTransition(c)).Children(func() {
-				if headerPlainIconButton(c, remixicon.Play, tr(c, "benchmarks.action.open_flow")).Clicked() {
-					s.benchFlowOpen = true
-					s.benchmarksTab = benchmarksTabTasks
-				}
+				headerPlainIconButton(c, remixicon.Play, tr(c, "benchmarks.action.open_flow")).OnClick(func() {
+					s.benchFlowOpen, s.benchmarksTab = true, benchmarksTabTasks
+				})
 				headerActionDivider(c)
 			})
 		}
@@ -265,43 +234,31 @@ func (s *viewState) benchmarksListPageHeader(c *ui.Context) pageHeaderSpec {
 
 func (s *viewState) sweepResultPageHeader(c *ui.Context) pageHeaderSpec {
 	r := s.sweepResultUI()
-	if r.loadError != nil {
-		return pageHeaderSpec{title: tr(c, "sweep.tab")}
-	}
 	rec, ok := s.findSweepRecord(r.openedID)
-	if !ok {
+	if r.loadError != nil || !ok {
 		return pageHeaderSpec{title: tr(c, "sweep.tab")}
 	}
 	return pageHeaderSpec{
 		title: sweepRecordTitleFor(c, rec),
 		badges: func() {
 			if node, ok := s.findNode(rec.NodeID); ok && rec.NodeID != core.LocalNodeID {
-				inlineBadge(c, s.nodeName(c, node), stateNeutral, badgeOptions{Size: sizeSM})
+				smBadge(c, s.nodeName(c, node), stateNeutral, badgeSoft)
 			}
-			inlineBadge(c, sweepStateLabelFor(c, rec.State), sweepStateKind(rec.State), badgeOptions{Size: sizeSM, Style: badgeDot})
+			smBadge(c, sweepStateLabelFor(c, rec.State), sweepStateKind(rec.State), badgeDot)
 		},
 		actions: func() {
-			hasDoneItem := false
-			for _, it := range rec.Items {
-				if it.Status == core.SweepItemDone && it.Metrics != nil {
-					hasDoneItem = true
-					break
-				}
-			}
-			s.headerShareCardButton(c, hasDoneItem, func() shareCardSpec {
-				return buildSweepShareCard(contextLocale(c), rec)
-			})
+			hasDoneItem := slices.ContainsFunc(rec.Items, func(it core.SweepItem) bool { return it.Status == core.SweepItemDone && it.Metrics != nil })
+			s.headerShareCardButton(c, hasDoneItem, func() shareCardSpec { return buildSweepShareCard(contextLocale(c), rec) })
 			switch {
 			case rec.State == core.SweepStateRunning || r.continuingID == rec.ID:
 				headerActionDivider(c)
-				if headerDangerIconButton(c, remixicon.Square, tr(c, "sweep.action.cancel")).Disabled(r.cancellingID == rec.ID).Clicked() {
-					s.cancelSweep(rec.ID)
-				}
+				headerDangerIconButton(c, remixicon.Square, tr(c, "sweep.action.cancel")).Disabled(r.cancellingID == rec.ID).
+					OnClick(func() { s.cancelSweep(rec.ID) })
 			case rec.State == core.SweepStateInterrupted:
 				headerActionDivider(c)
-				if headerPrimaryCTAButton(c, remixicon.Play, tr(c, "sweep.action.continue"), "").Disabled(s.busy || s.activeSweepID() != "" || s.sweepContinueBlocked(rec)).Clicked() {
-					s.continueSweep(rec.ID, false)
-				}
+				headerPrimaryCTAButton(c, remixicon.Play, tr(c, "sweep.action.continue"), "").
+					Disabled(s.busy || s.activeSweepID() != "" || s.sweepContinueBlocked(rec)).
+					OnClick(func() { s.continueSweep(rec.ID, false) })
 			}
 		},
 	}
@@ -313,13 +270,11 @@ func (s *viewState) reportsPageHeader(c *ui.Context) pageHeaderSpec {
 			title: tr(c, "nodes.compare.title"),
 			actions: func() {
 				cmpData := s.nodes.comparison
-				canShare := cmpData != nil && !s.nodes.compareLoading && s.nodes.compareErr == nil
-				s.headerShareCardButton(c, canShare, func() shareCardSpec {
+				s.headerShareCardButton(c, cmpData != nil && !s.nodes.compareLoading && s.nodes.compareErr == nil, func() shareCardSpec {
 					return buildCompareShareCard(contextLocale(c), cmpData)
 				})
 				headerPlainIconButton(c, remixicon.Layers, tr(c, "nodes.compare.action")).
-					Disabled(s.nodes.compareLoading || len(s.reportSummaries()) < 2).
-					OnClick(s.openReportComparePicker)
+					Disabled(s.nodes.compareLoading || len(s.reportSummaries()) < 2).OnClick(s.openReportComparePicker)
 			},
 		}
 	}
@@ -328,27 +283,23 @@ func (s *viewState) reportsPageHeader(c *ui.Context) pageHeaderSpec {
 		return pageHeaderSpec{
 			title: tr(c, "speed.result.title"),
 			actions: func() {
-				canShare := r.summary != nil || len(r.samples) > 0
-				s.headerShareCardButton(c, canShare, func() shareCardSpec {
+				s.headerShareCardButton(c, r.summary != nil || len(r.samples) > 0, func() shareCardSpec {
 					return buildSpeedShareCard(contextLocale(c), r, s.shareCardHardwareForNode(r.nodeID))
 				})
-				headerPlainIconButton(c, remixicon.RotateCw, tr(c, "speed.action.new_with_combo")).
-					Disabled(s.busy).
-					OnClick(func() { s.newSpeedTask(r) })
+				headerPlainIconButton(c, remixicon.RotateCw, tr(c, "speed.action.new_with_combo")).Disabled(s.busy).OnClick(func() { s.newSpeedTask(r) })
 			},
 		}
 	}
 	if s.openedReport != nil {
 		report := s.openedReport
-		id := displayName(report.reference)
-		title := trf(c, "reports.detail.title_with_id", "id", id)
+		ref := report.reference
+		title := trf(c, "reports.detail.title_with_id", "id", displayName(ref))
 		loaded := !report.loading && report.failure == nil && report.index != nil && len(report.index.Runs) > 0
 		if loaded {
 			title = reportModel(report.index.Runs[report.run])
 		}
 		sweepID := s.findSweepIDForOpenedReport()
-		ref := report.reference
-		spec := pageHeaderSpec{
+		return pageHeaderSpec{
 			title: title,
 			actions: func() {
 				s.headerShareCardButton(c, loaded, func() shareCardSpec {
@@ -359,8 +310,7 @@ func (s *viewState) reportsPageHeader(c *ui.Context) pageHeaderSpec {
 					return buildBatchReportShareCard(contextLocale(c), report.index.Runs, report.run, s.shareCardHardwareForNode(nodeID))
 				})
 				if sweepID != "" {
-					headerPlainIconButton(c, remixicon.SlidersHorizontal, tr(c, "sweep.history.open_batch")).
-						OnClick(func() { s.openSweepFromReports(sweepID, ref) })
+					headerPlainIconButton(c, remixicon.SlidersHorizontal, tr(c, "sweep.history.open_batch")).OnClick(func() { s.openSweepFromReports(sweepID, ref) })
 				}
 				var run core.ReportRun
 				canRun := false
@@ -374,7 +324,6 @@ func (s *viewState) reportsPageHeader(c *ui.Context) pageHeaderSpec {
 				}
 			},
 		}
-		return spec
 	}
 	spec := pageHeaderSpec{title: tr(c, "nav.reports")}
 	switch s.reportsTab {
@@ -382,25 +331,17 @@ func (s *viewState) reportsPageHeader(c *ui.Context) pageHeaderSpec {
 		spec.actions = func() {
 			if len(s.sweeps) > 0 {
 				ui.Row(c.Key("reports-view-batches-action")).AlignItems(ui.Center).Transition(collapseTransition(c)).Children(func() {
-					headerPlainIconButton(c, remixicon.SlidersHorizontal, tr(c, "reports.action.view_batches")).
-						OnClick(func() { s.reportsTab = reportsTabSweeps })
+					headerPlainIconButton(c, remixicon.SlidersHorizontal, tr(c, "reports.action.view_batches")).OnClick(func() { s.reportsTab = reportsTabSweeps })
 				})
 			}
-			headerPlainIconButton(c, remixicon.Layers, tr(c, "nodes.compare.action")).
-				Disabled(len(s.reportSummaries()) < 2).
-				OnClick(s.openReportComparePicker)
+			headerPlainIconButton(c, remixicon.Layers, tr(c, "nodes.compare.action")).Disabled(len(s.reportSummaries()) < 2).OnClick(s.openReportComparePicker)
 			headerActionDivider(c)
 			headerPrimaryCTAButton(c, remixicon.Plus, tr(c, "reports.dialog.create"), tr(c, "reports.action.create_from_history")).
-				OnClick(func() {
-					s.reportDialogOpen = true
-					s.reportDiscardConfirm = false
-				})
+				OnClick(func() { s.reportDialogOpen, s.reportDiscardConfirm = true, false })
 		}
 	case reportsTabSweeps:
 		spec.actions = func() {
-			headerRefreshIconButton(c, tr(c, "dashboard.history.refresh"), s.refreshing).
-				Disabled(s.busy).
-				OnClick(s.refreshAction)
+			headerRefreshIconButton(c, tr(c, "dashboard.history.refresh"), s.refreshing).Disabled(s.busy).OnClick(s.refreshAction)
 			headerActionDivider(c)
 			s.headerNewBenchmarkCTA(c, tr(c, "sweep.action.start"), s.openNewSweepBenchmark, s.openNewSweepBenchmark)
 		}

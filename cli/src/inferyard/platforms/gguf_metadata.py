@@ -7,10 +7,7 @@ from pathlib import Path
 FORMATS = {0: "B", 1: "b", 2: "H", 3: "h", 4: "I", 5: "i", 6: "f", 7: "?", 10: "Q", 11: "q", 12: "d"}
 LIMIT = 64 * 1024**2
 _KEEP_KEYS = frozenset({
-    "general.name",
-    "general.architecture",
-    "general.file_type",
-    "tokenizer.chat_template",
+    "general.name", "general.architecture", "general.file_type", "tokenizer.chat_template",
     "tokenizer.chat_template.default",
 })
 _METADATA_CACHE: dict[tuple[int, int, int, int, tuple[str, ...]], dict] = {}

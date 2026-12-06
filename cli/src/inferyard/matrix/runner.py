@@ -8,10 +8,10 @@ import shutil
 import sys
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from pathlib import Path
 
 from inferyard import SCHEMA_VERSION, __version__
+from inferyard._io import atomic_write_json, now_iso as _now
 from inferyard.contracts.validation import validate_document
 from inferyard.matrix.plan import Trial, expand, load_plan
 from inferyard.matrix.preflight import Probes, admit
@@ -46,10 +46,6 @@ class MatrixDeps:
     settle_seconds: float = 5.0
 
 
-def _now() -> str:
-    return datetime.now(UTC).isoformat()
-
-
 def _log(message: str) -> None:
     print(f"[matrix] {message}", file=sys.stderr, flush=True)
 
@@ -59,9 +55,7 @@ def _canonical(value) -> str:
 
 
 def _write_json(path: Path, value) -> None:
-    temporary = path.with_suffix(".tmp")
-    temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    temporary.replace(path)
+    atomic_write_json(path, value, allow_nan=True, mode=None, sync_parent=False)
 
 
 def acquire_output_lock(out: Path, *, wait: float = 0.0) -> int:
@@ -123,12 +117,9 @@ def _open_output(plan: dict, out: Path) -> dict:
 
 def _params(plan: dict, trial: Trial, suite: str) -> dict:
     params = {
-        "model_path": trial.model["path"],
-        "model_name": trial.model["name"],
-        "engine_path": trial.engine["path"],
-        "engine_name": trial.engine["name"],
-        "bundles": [suite],
-        "context_size": trial.context_size,
+        "model_path": trial.model["path"], "model_name": trial.model["name"],
+        "engine_path": trial.engine["path"], "engine_name": trial.engine["name"],
+        "bundles": [suite], "context_size": trial.context_size,
     }
     if trial.engine.get("family"):
         params["engine_family"] = trial.engine["family"]
@@ -157,24 +148,12 @@ def _speed(trial: Trial, metrics: dict) -> tuple[str | None, bool | None]:
 
 def _trial_record(plan: dict, trial: Trial) -> dict:
     return {
-        "trial_id": trial.trial_id,
-        "group": trial.group,
-        "engine": trial.engine["name"],
-        "model": trial.model["name"],
-        "context_size": trial.context_size,
-        "variant": trial.variant,
-        "extra_args": list(trial.extra_args),
-        "suite": plan["suite"],
-        "status": "pending",
-        "reason": None,
-        "passed": None,
-        "total": None,
-        "decode_tokens_per_second": None,
-        "output_tokens_per_second": None,
-        "speed_metric": None,
-        "below_speed_floor": None,
-        "peak_rss_bytes": None,
-        "run_path": None,
+        "trial_id": trial.trial_id, "group": trial.group, "engine": trial.engine["name"],
+        "model": trial.model["name"], "context_size": trial.context_size, "variant": trial.variant,
+        "extra_args": list(trial.extra_args), "suite": plan["suite"], "status": "pending",
+        "reason": None, "passed": None, "total": None, "decode_tokens_per_second": None,
+        "output_tokens_per_second": None, "speed_metric": None, "below_speed_floor": None,
+        "peak_rss_bytes": None, "run_path": None,
     }
 
 
@@ -196,13 +175,8 @@ async def _smoke(plan, trial, out, state, deps) -> dict:
     else:
         status, reason = "passed", None
     record = {
-        "engine": trial.engine["name"],
-        "model": trial.model["name"],
-        "suite": smoke["suite"],
-        "status": status,
-        "reason": reason,
-        "passed": passed,
-        "total": total,
+        "engine": trial.engine["name"], "model": trial.model["name"], "suite": smoke["suite"],
+        "status": status, "reason": reason, "passed": passed, "total": total,
         "run_path": outcome.run_path,
     }
     state["smoke"][trial.pair_key] = record
@@ -245,18 +219,11 @@ async def _run_trial(plan, trial, out, state, deps, record) -> None:
 
 def _summary(plan, state, records, status, blocked_reason, studio_report) -> dict:
     summary = {
-        "schema_version": SCHEMA_VERSION,
-        "run_id": plan["run_id"],
-        "node": plan["node"],
-        "platform": platform.system().lower(),
-        "inferyard_version": __version__,
-        "status": status,
-        "blocked_reason": blocked_reason,
-        "studio_report": studio_report,
-        "started_at": state["started_at"],
-        "finished_at": _now(),
-        "smoke": list(state["smoke"].values()),
-        "trials": records,
+        "schema_version": SCHEMA_VERSION, "run_id": plan["run_id"], "node": plan["node"],
+        "platform": platform.system().lower(), "inferyard_version": __version__, "status": status,
+        "blocked_reason": blocked_reason, "studio_report": studio_report,
+        "started_at": state["started_at"], "finished_at": _now(),
+        "smoke": list(state["smoke"].values()), "trials": records,
     }
     validate_document("matrix_summary", summary)
     return summary

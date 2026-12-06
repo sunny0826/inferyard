@@ -12,31 +12,21 @@ from typing import BinaryIO
 import httpx
 
 from inferyard.provisioning import range_window as _rw
-from inferyard.provisioning.acquire_errors import classify_http_status, failure_details
-from inferyard.provisioning.preparation_io import PreparationError
+from inferyard.provisioning.preparation_io import (
+    classify_http_status, failure_details, PreparationError,
+)
 from inferyard.provisioning.range_window import (
-    ProgressContext,
-    ensure_identity_encoding,
-    header_value,
-    iter_response_raw,
-    parse_bounded_content_range,
-    parse_content_length,
-    parse_exact_content_length,
-    parse_unsatisfied_range_total,
-    run_parallel_window,
+    ProgressContext, ensure_identity_encoding, header_value, iter_response_raw,
+    parse_bounded_content_range, parse_content_length, parse_exact_content_length,
+    parse_unsatisfied_range_total, run_parallel_window,
 )
 
 DEFAULT_CHUNK_BYTES = 4 * 1024 * 1024
 DEFAULT_CONCURRENCY = 6
 
 __all__ = [
-    "DEFAULT_CHUNK_BYTES",
-    "DEFAULT_CONCURRENCY",
-    "can_parallelize",
-    "execute_transfer",
-    "header_value",
-    "parse_bounded_content_range",
-    "parse_content_length",
+    "DEFAULT_CHUNK_BYTES", "DEFAULT_CONCURRENCY", "can_parallelize", "execute_transfer",
+    "header_value", "parse_bounded_content_range", "parse_content_length",
     "parse_unsatisfied_range_total",
 ]
 
@@ -145,8 +135,7 @@ def _stream_single_response(
     resolve_total: Callable[[int | None], int | None],
 ) -> tuple[int, int | None, str | None]:
     body_chunks = _prepare_body_chunks(
-        opened,
-        require_nonempty_before_open=(not resuming_append and resume and offset > 0),
+        opened, require_nonempty_before_open=not resuming_append and resume and offset > 0,
         incomplete_reason=incomplete_reason,
     )
     progress = make_progress(resolve_total(file_total))

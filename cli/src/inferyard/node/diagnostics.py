@@ -30,9 +30,7 @@ def sanitize_text(raw: str | bytes | None, *, limit: int = 512, single_line: boo
         return ""
     text = raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else str(raw)
     text = _ANSI_ESCAPE.sub("", text.replace("\r\n", "\n").replace("\r", "\n"))
-    cleaned = "".join(
-        ch for ch in text if ch in ("\n", "\t") or unicodedata.category(ch) != "Cc"
-    )
+    cleaned = "".join(ch for ch in text if ch in ("\n", "\t") or unicodedata.category(ch) != "Cc")
     cleaned = redact_sensitive_text(cleaned)
     if single_line:
         cleaned = " ".join(cleaned.split())
@@ -53,11 +51,7 @@ def sanitized_log_lines(path: Path, *, max_lines: int = 8) -> list[str]:
 
 
 def extract_subprocess_error(
-    stderr: str | bytes | None,
-    returncode: int,
-    *,
-    max_lines: int = 5,
-    max_chars: int = 512,
+    stderr: str | bytes | None, returncode: int, *, max_lines: int = 5, max_chars: int = 512,
 ) -> str:
     cleaned = sanitize_text(stderr, limit=8192)
     if not cleaned:

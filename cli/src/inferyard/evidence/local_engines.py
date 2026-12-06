@@ -11,15 +11,8 @@ from inferyard.platforms.local_engines.service import validate_binding
 
 _KEYS = frozenset(
     {
-        "definition",
-        "family",
-        "served_model",
-        "binding",
-        "source",
-        "raw_metrics",
-        "observation",
-        "client_uncertain",
-        "missing_reason",
+        "definition", "family", "served_model", "binding", "source", "raw_metrics", "observation",
+        "client_uncertain", "missing_reason",
     }
 )
 

@@ -2,37 +2,23 @@ package pages
 
 import (
 	"context"
-	"encoding/json"
+	"strings"
 	"testing"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 	"inferyard/studio/internal/remote"
 )
 
-func remoteFormTestState(page string, online bool) *viewState {
-	s := readyState(page)
-	s.nodes.activeID = "node-a"
-	s.nodes.snapshots = []core.NodeSnapshot{{
-		Record: core.NodeRecord{NodeID: "node-a", DisplayName: "Linux GPU", Platform: "linux/amd64"}, Online: online,
-	}}
-	s.nodes.reportsLoaded = true
-	return s
-}
-
 func TestNodeManagementUsesSharedProductionOverlays(t *testing.T) {
 	s := remoteFormTestState("overview", true)
-	remoteNode := s.nodes.snapshots[0]
 	s.nodes.snapshots = append([]core.NodeSnapshot{{
 		Record: core.NodeRecord{NodeID: core.LocalNodeID, DisplayName: "Desk Mac"}, Online: true,
-	}}, remoteNode)
+	}}, s.nodes.snapshots[0])
 	s.nodes.tunnels = []remote.TunnelInfo{{NodeID: "node-a", TunnelID: "mapped-service"}}
 	s.nodes.unifiedReports = []core.UnifiedReportSummary{{NodeID: "node-a", IsRemote: true, NodeName: "Linux GPU"}}
-	updates := make(chan func(), 2)
-	s.updateWindow = func(update func()) { updates <- update }
+	drain := withWindowUpdates(s, 2)
 	s.nodes.setActiveNodeFn = func(string) *core.ApiError { return nil }
 	s.nodes.renameNodeFn = func(id, name string) (core.NodeRecord, *core.ApiError) {
 		return core.NodeRecord{NodeID: id, DisplayName: name}, nil
@@ -51,9 +37,7 @@ func TestNodeManagementUsesSharedProductionOverlays(t *testing.T) {
 	if !s.nodes.switcherOpen || !tt.HasText(l10n.TRf("nodes.popover.summary", "online", 2, "total", 2)) {
 		t.Fatal("switcher didn't reflect the current node snapshots")
 	}
-	if _, ok := tt.AccessByRole(ui.RoleButton, l10n.TR("nodes.action.remove")+" · Desk Mac"); ok {
-		t.Fatal("local node offered a remove action")
-	}
+	requireNoRole(t, tt, ui.RoleButton, l10n.TR("nodes.action.remove")+" · Desk Mac")
 
 	for _, target := range []struct{ id, oldName, newName string }{
 		{core.LocalNodeID, "Desk Mac", "Office Mac"},
@@ -72,9 +56,8 @@ func TestNodeManagementUsesSharedProductionOverlays(t *testing.T) {
 		tt.Frame()
 		settleMotion(tt)
 		click(t, tt, l10n.TR("nodes.config.rename_save"))
-		waitNodeViewUpdates(t, updates)
-		node, _ := s.findNode(target.id)
-		if node.Record.DisplayName != target.newName {
+		drain(t, 2)
+		if node, _ := s.findNode(target.id); node.Record.DisplayName != target.newName {
 			t.Fatalf("rename did not update node %s: %q", target.id, node.Record.DisplayName)
 		}
 		s.nodes.configOpen = false
@@ -88,182 +71,261 @@ func TestNodeManagementUsesSharedProductionOverlays(t *testing.T) {
 	tt.Frame()
 	click(t, tt, l10n.TR("nodes.action.remove")+" · Bench GPU")
 	tt.Frame()
-	if !s.nodes.removeOpen || !tt.HasText(l10n.TR("nodes.remove.impact_active")) ||
-		!tt.HasText(l10n.TRf("nodes.remove.impact_tunnels", "count", 1)) {
-		t.Fatal("remove confirmation omitted active view or tunnel impact")
+	if !s.nodes.removeOpen {
+		t.Fatal("remove confirmation did not open")
 	}
+	requireTexts(t, tt, l10n.TR("nodes.remove.impact_active"), l10n.TRf("nodes.remove.impact_tunnels", "count", 1))
 	cacheLabel := l10n.TRf("nodes.remove.clean_reports", "count", 1)
 	if s.nodes.removeCleanCache || !tt.HasText(cacheLabel) {
 		t.Fatal("remove confirmation must offer an unchecked cache option")
 	}
 	click(t, tt, cacheLabel)
 	click(t, tt, l10n.TR("nodes.remove.confirm"))
-	waitNodeViewUpdates(t, updates)
+	drain(t, 2)
 	if removedID != "node-a" || !removal.CleanCachedReports || s.nodes.removeOpen || s.nodes.activeID != core.LocalNodeID {
 		t.Fatalf("remove target=%q, options=%+v, active=%q", removedID, removal, s.nodes.activeID)
 	}
 }
 
-func waitNodeViewUpdates(t *testing.T, updates <-chan func()) {
-	t.Helper()
-	for i := 0; i < 2; i++ {
-		select {
-		case update := <-updates:
-			update()
-		case <-time.After(time.Second):
-			t.Fatal("node action did not finish")
-		}
-	}
-}
-
-func TestRemoteLibraryReadsSnapshotsAcrossThreePages(t *testing.T) {
-	s := remoteFormTestState("overview", true)
-	node := &s.nodes.snapshots[0]
-	node.DeviceSnapshot.Snapshot = json.RawMessage(`{"hardware":{"memory_total_bytes":68719476736,"gpu":{"devices":[{"memory_total_bytes":25769803776}]}},"starter_recommendation":{"definition":"starter-recommendation.v1","status":"recommended","engine":"llama-cpp","model_id":"model-qwen3-4b-q4km","model_title":"Remote recommendation","model_format":"gguf"}}`)
-	node.AssetsSnapshot.Snapshot = json.RawMessage(`{"definition":"asset-scan.v1","models":[{"path":"/srv/models/custom.gguf","name":"Remote installed model","format":"gguf","available":true}],"engines":[{"path":"/srv/engines/llama-server","family":"llama-cpp","version":"b8000","distribution":"b8000-cuda","install_mode":"binary","managed":true,"deletable":true,"modified_ns":0}],"roots":[{"path":"/srv/models","kind":"models","disk_usage_bytes":4000,"disk_free_bytes":999999999}],"model_requests_sent":0}`)
-	node.Downloads = []core.RemoteDownloadTask{{TaskID: "remote-1", Title: "Remote transfer", State: "downloading", DownloadedBytes: 1000, TotalBytes: 2000}}
-	updates := make(chan func(), 2)
-	s.updateWindow = func(update func()) { updates <- update }
-	var requested core.NodeDownloadStartRequest
-	var target string
-	s.nodes.startDownloadFn = func(_ context.Context, id string, req core.NodeDownloadStartRequest) (core.RemoteDownloadTask, *core.ApiError) {
-		target, requested = id, req
-		return core.RemoteDownloadTask{TaskID: "new-transfer", State: "queued"}, nil
-	}
-	s.nodes.engineUpdates = map[string]core.EngineUpdatesStatus{
-		node.Record.NodeID: {
-			State:          core.EngineUpdateCheckReady,
-			UpdatableCount: 1,
-			Updates: map[string]core.EngineUpdateInfo{
-				"llama-cpp · b8000": {
-					Engine: "llama-cpp · b8000", Family: "llama-cpp", InstalledVersion: "b8000",
-					LatestVersion: "b9999", DownloadURL: "https://example.invalid/llama.tar.gz",
-					Action: core.EngineUpdateActionDownload, HasUpdate: true,
-				},
-			},
-		},
-	}
-	tt := testUI(s.view, 1280, 1800)
-	tt.Frame()
-	if !tt.HasText("Remote recommendation") || !tt.HasText("Remote transfer") {
-		t.Fatal("overview page did not render the active machine's snapshot and download")
-	}
-	click(t, tt, l10n.TRf("nodes.lib.rec_cta", "node", node.Record.DisplayName))
-	waitNodeViewUpdates(t, updates)
-	if target != node.Record.NodeID || requested.Kind != "model" || requested.SourceURL == "" || requested.Title != "Remote recommendation" {
-		t.Fatalf("recommended download routed incorrectly: node=%q request=%+v", target, requested)
-	}
-	click(t, tt, l10n.TR("nav.models"))
-	tt.Frame()
-	if s.selected != "models" || !tt.HasText("Remote installed model") || !tt.HasText("/srv/models") || !tt.HasText(l10n.TR("nodes.lib.fit.vram")) {
-		t.Fatal("models page did not render remote storage, models and hardware fit")
-	}
-	click(t, tt, l10n.TR("nav.engines"))
-	tt.Frame()
-	if s.selected != "engines" || !tt.HasText("/srv/engines/llama-server") || !tt.HasText("b8000") || !tt.HasText(core.PlatformLabel("linux/amd64")) {
-		t.Fatal("engines page did not render installed engines, version, and target platform")
-	}
-	if _, hasCheck := tt.AccessByRole(ui.RoleButton, l10n.TR("models.engine.action.check_updates")); !hasCheck {
-		t.Fatal("unified engines page missing check updates button on remote node")
-	}
-}
-
 func TestUnifiedReportSourceBadgeReflectsRenamedLocalMachine(t *testing.T) {
-	renamed := core.UnifiedReportSummary{NodeID: core.LocalNodeID, NodeName: "Office Mac", IsRemote: false}
-	if got := unifiedReportNodeName(nil, renamed); got != "Office Mac" {
+	if got := unifiedReportNodeName(nil, core.UnifiedReportSummary{NodeID: core.LocalNodeID, NodeName: "Office Mac"}); got != "Office Mac" {
 		t.Fatalf("renamed local report source label = %q, want Office Mac", got)
 	}
-	defaultLocal := core.UnifiedReportSummary{NodeID: core.LocalNodeID, NodeName: core.LocalNodeID, IsRemote: false}
-	if got := unifiedReportNodeName(nil, defaultLocal); got != l10n.TR("nodes.role.local") {
+	if got := unifiedReportNodeName(nil, core.UnifiedReportSummary{NodeID: core.LocalNodeID, NodeName: core.LocalNodeID}); got != l10n.TR("nodes.role.local") {
 		t.Fatalf("default local report source label = %q, want %q", got, l10n.TR("nodes.role.local"))
 	}
 }
 
-func TestRemoteBenchmarksWizardDetailContextSpeedAndOfflineReports(t *testing.T) {
-	s := remoteFormTestState("benchmarks", true)
-	node := &s.nodes.snapshots[0]
-	node.AssetsSnapshot.Snapshot = json.RawMessage(`{"definition":"asset-scan.v1","models":[{"path":"/srv/models/Qwen3-8B.gguf","name":"Qwen3-8B","format":"gguf","size_bytes":5368709120,"context_length":131072,"available":true},{"path":"/srv/models/Qwen3-8B-HF","name":"Qwen3-8B-HF","format":"directory","context_length":131072,"available":true}],"engines":[{"path":"/srv/engines/llama-cpp-b8500/llama-server","family":"llama-cpp","version":"b8500","install_mode":"binary","managed":true,"deletable":true,"modified_ns":2},{"path":"/srv/engines/vllm-env/installation.json","family":"vllm","version":"0.8.0","install_mode":"managed_venv","managed":true,"deletable":true,"modified_ns":1}],"roots":[{"path":"/srv/models","kind":"models","disk_usage_bytes":5368709120,"disk_free_bytes":999999999}],"model_requests_sent":0}`)
-	updates := make(chan func(), 4)
-	s.updateWindow = func(update func()) { updates <- update }
-
-	var gotCandNode string
-	var gotCandReq core.RemoteCandidateBenchmarkRequest
-	bundleName := inferyard.DefaultBundleCore
-	total := int64(4)
-	rss := 4294967296.0
-	s.nodes.startCandidateBenchmarkFn = func(_ context.Context, nodeID string, req core.RemoteCandidateBenchmarkRequest) (core.RunTask, *core.ApiError) {
-		gotCandNode, gotCandReq = nodeID, req
-		task := core.RunTask{TaskId: "job-rem-1", Kind: "run", State: "running", Bundle: &bundleName}
-		s.nodes.snapshots[0].Jobs = []core.RemoteNodeJob{{
-			Task:     task,
-			Progress: &core.RunProgress{Done: 2, Total: &total},
-			Resources: []core.ResourceSample{{
-				Source: core.ResourceSource{Metric: "service_rss", Unit: "bytes"},
-				Seq:    1, ReadStartedNs: 10, ReadFinishedNs: 11, Value: &rss,
-			}},
-		}}
-		return task, nil
-	}
-	var gotSpeedReq core.StartContextSpeedRequest
-	s.nodes.startContextSpeedFn = func(_ context.Context, _ string, req core.StartContextSpeedRequest) (core.RunTask, *core.ApiError) {
-		gotSpeedReq = req
-		return core.RunTask{
-			TaskId: "job-spd-1", Kind: "context_speed", State: "running",
-			ContextSpeed: &core.ContextSpeedTask{
-				DisplayModel: req.Model, DisplayEngine: req.Engine,
-				Model: req.Model, Engine: req.Engine, Context: req.Context,
-				Stage: "measuring", Completed: 3,
-			},
-		}, nil
+func TestNodeSwitcherPopoverAlignsColumnsAndAvoidsDuplicateLocalLabel(t *testing.T) {
+	setTestCoreVersion(t, "0.0.27")
+	latency := 6
+	s := readyState("overview")
+	s.nodes.activeID = core.LocalNodeID
+	s.nodes.reportsLoaded = true
+	s.nodes.snapshots = []core.NodeSnapshot{
+		{
+			Record: core.NodeRecord{NodeID: core.LocalNodeID, OS: "darwin", Platform: "darwin/arm64", HardwareSummary: "Apple M4 · 16GB RAM", CLIVersion: "0.0.27"},
+			Online: true,
+		},
+		{
+			Record:    core.NodeRecord{NodeID: "node-linux", DisplayName: "linux-node", OS: "linux", Platform: "linux/amd64", HardwareSummary: "NVIDIA GeForce MX550 2GB · 39GB RAM", CLIVersion: "0.0.27"},
+			Online:    true,
+			LatencyMS: &latency,
+		},
 	}
 
-	tt := testUI(s.view, 1280, 1500)
+	tt := testUI(s.view, 1280, 1100)
 	tt.Frame()
+	click(t, tt, l10n.TR("nodes.switcher.list_aria"))
+	tt.Frame()
+	settleMotion(tt)
 
-	click(t, tt, l10n.TR("benchmarks.action.new"))
-	tt.Frame()
-	if !s.benchFlowOpen || !tt.HasText(inferyard.DefaultBundleCore) {
-		t.Fatalf("unified remote benchmark wizard did not open: %v", tt.Texts())
+	localName := l10n.TR("nodes.role.local")
+	if got := countText(tt, localName); got != 2 {
+		t.Fatalf("expected %q to appear 2 times (trigger + row title), got %d in %v", localName, got, tt.Texts())
 	}
-	click(t, tt, l10n.TR("dashboard.candidate.start"))
-	waitNodeViewUpdates(t, updates)
+	checkColumns := func(suffix, localLabel string) {
+		t.Helper()
+		for _, act := range []struct{ name, key string }{
+			{"selectBtn", "nodes.action.switch"},
+			{"checkBtn", "nodes.action.check"},
+			{"configBtn", "nodes.action.config"},
+		} {
+			assertRectAlignedX(t, act.name+suffix,
+				requireFind(t, tt, l10n.TR(act.key)+" · "+localLabel),
+				requireFind(t, tt, l10n.TR(act.key)+" · linux-node"),
+			)
+		}
+	}
+	checkColumns("", localName)
+
+	remoteName := requireFind(t, tt, "linux-node")
+	if remoteHW := requireFind(t, tt, "NVIDIA GeForce MX550 2GB · 39GB RAM"); remoteHW.X <= remoteName.X {
+		t.Fatalf("expected remote GPU icon before hardware text: remoteName=%+v remoteHW=%+v", remoteName, remoteHW)
+	}
+	latencyRect := requireFind(t, tt, l10n.TRf("nodes.status.latency_short", "ms", latency))
+	if latencyRect.X <= remoteName.X+remoteName.W || latencyRect.X >= remoteName.X+remoteName.W+24 {
+		t.Fatalf("expected latency adjacent to remote name: remoteName=%+v latency=%+v", remoteName, latencyRect)
+	}
+	addLabel := l10n.TR("nodes.switcher.add")
+	requireRole(t, tt, ui.RoleButton, addLabel)
+	addText := requireFind(t, tt, addLabel)
+
+	s.nodes.activeID = "node-linux"
 	tt.Frame()
-	if gotCandNode != "node-a" || gotCandReq.ModelName != "Qwen3-8B" || s.detailID != "job-rem-1" || !tt.HasText("job-rem-1") {
-		t.Fatalf("remote candidate_run did not enter unified detailView: node=%q req=%+v detailID=%q", gotCandNode, gotCandReq, s.detailID)
+	localHW := requireFind(t, tt, "Apple M4 · 16GB RAM")
+	localTitle := requireFind(t, tt, localName)
+	if localTitle.X != localHW.X || localTitle.X != remoteName.X || localTitle.X != addText.X {
+		t.Fatalf("popover text left edges misaligned: localTitle=%+v localHW=%+v remoteName=%+v addText=%+v",
+			localTitle, localHW, remoteName, addText)
 	}
 
-	s.nodes.snapshots[0].Jobs = nil
-	s.openRemoteNewBenchmark()
-	s.speed.selected = true
-	s.speed.typeTab, s.speed.typeTabSeen = 1, 1
-	s.model = "Qwen3-8B-HF"
-	s.engine = "vllm · 0.8.0"
+	s.nodes.activeID = core.LocalNodeID
+	s.nodes.snapshots[0].Record.DisplayName = "Desk Mac"
+	s.nodes.snapshots[1].Record.CLIVersion = "0.0.26"
 	tt.Frame()
-	if !tt.HasText(l10n.TR("speed.block.local_engine")) {
-		t.Fatalf("expected managed_venv engine to be blocked for Context Speed: %v", tt.Texts())
+	requireTexts(t, tt, localName)
+	checkColumns("(with upgrade)", "Desk Mac")
+
+	s.nodes.snapshots = s.nodes.snapshots[:1]
+	s.nodes.snapshots[0].Record.DisplayName = ""
+	tt.Frame()
+	if got := countText(tt, localName); got != 2 {
+		t.Fatalf("single-node popover expected %q 2 times, got %d in %v", localName, got, tt.Texts())
 	}
-	s.model = "Qwen3-8B"
-	s.engine = "llama-cpp · b8500"
+	singleTT := testUI(func(c *ui.Context) {
+		popoverBody(c, ui.Box(c).Width(c.Theme().Space(112)), func() {
+			s.renderNodeSwitcherPopoverBody(c, s.nodes.snapshots, core.LocalNodeID)
+		})
+	}, 600, 500)
+	singleTT.Frame()
+	if got := countText(singleTT, localName); got != 1 {
+		t.Fatalf("single-node popover body expected %q once, got %d in %v", localName, got, singleTT.Texts())
+	}
+	singleTitle := requireFind(t, singleTT, localName)
+	singleHW := requireFind(t, singleTT, "Apple M4 · 16GB RAM")
+	singleAdd := requireFind(t, singleTT, addLabel)
+	if singleTitle.X != singleHW.X || singleTitle.X != singleAdd.X {
+		t.Fatalf("single-node popover misaligned: title=%+v hw=%+v add=%+v", singleTitle, singleHW, singleAdd)
+	}
+}
+
+func TestNodeConfigSavesRemoteDownloadDirectory(t *testing.T) {
+	s := remoteFormTestState("overview", true)
+	s.nodes.snapshots[0].Record.Platform = "windows/amd64"
+	s.nodes.snapshots[0].Record.WorkspaceRoot = `C:\Users\me\.inferyard\node\workspace`
+	drain := withWindowUpdates(s, 2)
+	var gotNode, gotDir string
+	s.nodes.setWorkspaceFn = func(_ context.Context, id, dir string) (core.NodeModelRoots, *core.ApiError) {
+		gotNode, gotDir = id, dir
+		return core.NodeModelRoots{PrimaryRoot: dir + `\models`, WorkspaceRoot: dir}, nil
+	}
+	s.openNodeConfig("node-a")
+	if s.nodes.configWorkspaceDraft != s.nodes.snapshots[0].Record.WorkspaceRoot {
+		t.Fatalf("draft not seeded from node record: %q", s.nodes.configWorkspaceDraft)
+	}
+	tt := testUI(s.view, 1280, 1100)
 	tt.Frame()
-	click(t, tt, l10n.TR("speed.action.start"))
-	waitNodeViewUpdates(t, updates)
+	save := l10n.TR("nodes.config.workspace_save")
+	if el := requireRole(t, tt, ui.RoleButton, save); !el.Disabled {
+		t.Fatal("save enabled without a directory change")
+	}
+	s.nodes.configWorkspaceDraft = "relative"
 	tt.Frame()
-	if gotSpeedReq.Context != inferyard.ContextSpeed64K || s.speed.current == nil || s.speed.current.completed != 3 {
-		t.Fatalf("remote Context Speed did not enter speedTaskView with completed=3: req=%+v cur=%+v", gotSpeedReq, s.speed.current)
+	if el := requireRole(t, tt, ui.RoleButton, save); !el.Disabled {
+		t.Fatal("save enabled for a relative Windows path")
+	}
+	s.nodes.configWorkspaceDraft = `D:\InferYard`
+	tt.Frame()
+	settleMotion(tt)
+	click(t, tt, save)
+	drain(t, 2)
+	rec := s.nodes.snapshots[0].Record
+	if gotNode != "node-a" || gotDir != `D:\InferYard` || rec.WorkspaceRoot != `D:\InferYard` || rec.ModelsRoot != `D:\InferYard\models` {
+		t.Fatalf("workspace save routed incorrectly: node=%q dir=%q record=%+v", gotNode, gotDir, rec)
+	}
+}
+
+func TestNodeUpgradeRunsOnlyForOutdatedOnlineNodes(t *testing.T) {
+	setTestCoreVersion(t, "0.0.27")
+	s := &viewState{}
+	var called []string
+	s.nodes.upgradeNodeFn = func(_ context.Context, nodeID string) (core.NodeRecord, *core.ApiError) {
+		called = append(called, nodeID)
+		return core.NodeRecord{NodeID: nodeID, CLIVersion: "0.0.27"}, nil
+	}
+	node := func(id, ver string, online bool) core.NodeSnapshot {
+		return core.NodeSnapshot{Record: core.NodeRecord{NodeID: id, CLIVersion: ver}, Online: online}
+	}
+	if !s.nodeCLIOutdated(node("a", "0.0.26", true)) || s.nodeCLIOutdated(node("b", "0.0.28", true)) {
+		t.Fatal("outdated check must compare versions, not inequality")
+	}
+	for _, n := range []core.NodeSnapshot{
+		node(core.LocalNodeID, "0.0.26", true),
+		node("offline", "0.0.26", false),
+		node("newer", "0.0.28", true),
+	} {
+		s.upgradeRemoteNode(n)
+	}
+	if len(called) != 0 {
+		t.Fatalf("upgrade must skip offline or newer nodes: %v", called)
+	}
+}
+
+func TestNodeUpgradeErrorsAreLocalizedWithNodeDetail(t *testing.T) {
+	setTestCoreVersion(t, "0.0.27")
+	failed := nodeUpgradeError(&core.ApiError{Code: "cli_upgrade_failed", Message: "No solution found"})
+	if want := l10n.TRf("nodes.lib.dl_error_detail", "reason", l10n.TR("nodes.upgrade.err.failed"), "detail", "No solution found"); failed.Message != want {
+		t.Fatalf("failed message = %q, want %q", failed.Message, want)
+	}
+	if busy := nodeUpgradeError(&core.ApiError{Code: "run_active", Message: "model service is running"}); busy.Message != l10n.TR("nodes.upgrade.err.busy") || busy.Code != "run_active" {
+		t.Fatalf("busy error = %+v", busy)
+	}
+	other := &core.ApiError{Code: "node_offline"}
+	if nodeUpgradeError(other) != other {
+		t.Fatal("unrelated errors pass through")
+	}
+	manual := nodeUpgradeError(&core.ApiError{Code: "method_not_found", Message: "node.cli_upgrade"})
+	if want := l10n.TRf("nodes.upgrade.err.manual", "version", "0.0.27"); manual.Message != want || !strings.Contains(manual.Message, "inferyard==0.0.27") {
+		t.Fatalf("manual upgrade message = %q", manual.Message)
+	}
+}
+
+func TestNodeUpgradeIconButtonsMatchSurroundingStyles(t *testing.T) {
+	setTestCoreVersion(t, "0.0.27")
+	s := readyState("overview")
+	s.nodes.activeID = core.LocalNodeID
+	s.nodes.reportsLoaded = true
+	s.nodes.snapshots = []core.NodeSnapshot{
+		{Record: core.NodeRecord{NodeID: core.LocalNodeID, DisplayName: "Desk Mac", CLIVersion: "0.0.27"}, Online: true},
+		{Record: core.NodeRecord{NodeID: "node-a", DisplayName: "Linux GPU", Platform: "linux/amd64", CLIVersion: "0.0.26"}, Online: true},
+	}
+	drain := withWindowUpdates(s, 4)
+	upgraded := make(chan string, 2)
+	s.nodes.upgradeNodeFn = func(_ context.Context, nodeID string) (core.NodeRecord, *core.ApiError) {
+		upgraded <- nodeID
+		return core.NodeRecord{NodeID: nodeID, CLIVersion: "0.0.26"}, nil
 	}
 
-	s.selected = "reports"
-	s.nodes.unifiedReports = []core.UnifiedReportSummary{{
-		ReportSummary: core.ReportSummary{ReportId: "rep-off"},
-		ReportRef:     "remote://node-a/rep-off",
-		NodeID:        "node-a", NodeName: "Linux GPU",
-		IsRemote: true, SourceOnline: false, CanResume: true, CanRerun: true,
-	}}
+	tt := testUI(s.view, 1280, 1100)
 	tt.Frame()
-	if _, hasSync := tt.AccessByRole(ui.RoleButton, l10n.TR("nodes.reports.sync")); hasSync {
-		t.Fatal("manual report sync button must be removed")
+	click(t, tt, l10n.TR("nodes.switcher.list_aria"))
+	tt.Frame()
+	settleMotion(tt)
+
+	upgradeA11y := l10n.TR("nodes.upgrade.action") + " · Linux GPU"
+	requireRole(t, tt, ui.RoleButton, upgradeA11y)
+	upgRect := requireFind(t, tt, upgradeA11y)
+	chkRect := requireFind(t, tt, l10n.TR("nodes.action.check")+" · Linux GPU")
+	selRect := requireFind(t, tt, l10n.TR("nodes.action.switch")+" · Linux GPU")
+	if upgRect.W != upgRect.H || upgRect.W != chkRect.W || upgRect.H != chkRect.H {
+		t.Fatalf("switcher upgrade button rect %+v must match square sibling %+v", upgRect, chkRect)
 	}
-	if _, hasRerun := tt.AccessByRole(ui.RoleButton, l10n.TR("nodes.reports.rerun")); hasRerun {
-		t.Fatal("offline remote report must hide rerun button")
+	if upgRect.X < selRect.X+selRect.W {
+		t.Fatalf("switcher upgrade button %+v must sit outside select row %+v", upgRect, selRect)
+	}
+
+	click(t, tt, upgradeA11y)
+	drain(t, 2)
+	if got := <-upgraded; got != "node-a" || s.nodes.activeID != core.LocalNodeID {
+		t.Fatalf("switcher upgrade got node=%q active=%q", got, s.nodes.activeID)
+	}
+
+	s.nodes.switcherOpen = false
+	s.openNodeConfig("node-a")
+	tt.Frame()
+	settleMotion(tt)
+
+	requireRole(t, tt, ui.RoleButton, upgradeA11y)
+	cfgUpg := requireFind(t, tt, upgradeA11y)
+	cfgRefresh := requireFind(t, tt, l10n.TR("nodes.config.refresh"))
+	if cfgUpg.W != cfgUpg.H || cfgUpg.W != cfgRefresh.W || cfgUpg.H != cfgRefresh.H || cfgUpg.X >= cfgRefresh.X {
+		t.Fatalf("config upgrade button %+v must match and precede refresh button %+v", cfgUpg, cfgRefresh)
+	}
+
+	click(t, tt, upgradeA11y)
+	drain(t, 2)
+	if got := <-upgraded; got != "node-a" {
+		t.Fatalf("config drawer upgrade triggered node %q, want node-a", got)
 	}
 }

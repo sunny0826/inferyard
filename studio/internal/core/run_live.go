@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"inferyard/studio/internal/evidence"
@@ -23,9 +24,7 @@ type liveEventInbox struct {
 	wake   chan struct{}
 }
 
-func newLiveEventInbox() *liveEventInbox {
-	return &liveEventInbox{wake: make(chan struct{}, 1)}
-}
+func newLiveEventInbox() *liveEventInbox { return &liveEventInbox{wake: make(chan struct{}, 1)} }
 
 func (q *liveEventInbox) push(ev inferyard.LiveEvent) {
 	q.mu.Lock()
@@ -39,24 +38,21 @@ func (q *liveEventInbox) push(ev inferyard.LiveEvent) {
 
 func (q *liveEventInbox) drain() []inferyard.LiveEvent {
 	q.mu.Lock()
+	defer q.mu.Unlock()
 	if len(q.events) == 0 {
-		q.mu.Unlock()
 		return nil
 	}
 	out := q.events
 	q.events = nil
-	q.mu.Unlock()
 	return out
 }
 
 func readDirNames(root string) map[string]bool {
 	out := map[string]bool{}
-	entries, err := os.ReadDir(root)
-	if err != nil {
-		return out
-	}
-	for _, entry := range entries {
-		out[entry.Name()] = true
+	if entries, err := os.ReadDir(root); err == nil {
+		for _, entry := range entries {
+			out[entry.Name()] = true
+		}
 	}
 	return out
 }
@@ -74,11 +70,11 @@ func discoverNewRunOutsideLock(root string, beforeNames map[string]bool) (eviden
 		if run, err := evidence.ReadRun(candidate, ""); err == nil {
 			return run, true
 		}
-		if _, err := os.Lstat(filepath.Join(candidate, "batch.json")); err == nil {
-			if _, err := evidence.ReadRegularJSONObject(filepath.Join(candidate, "batch.json")); err == nil {
+		batchPath := filepath.Join(candidate, "batch.json")
+		if _, err := os.Lstat(batchPath); err == nil {
+			if _, err := evidence.ReadRegularJSONObject(batchPath); err == nil {
 				runsDir := filepath.Join(candidate, "runs")
-				subEntries, subErr := os.ReadDir(runsDir)
-				if subErr == nil {
+				if subEntries, subErr := os.ReadDir(runsDir); subErr == nil {
 					for _, sub := range subEntries {
 						if sub.IsDir() {
 							if run, err := evidence.ReadRun(filepath.Join(runsDir, sub.Name()), candidate); err == nil {
@@ -94,11 +90,8 @@ func discoverNewRunOutsideLock(root string, beforeNames map[string]bool) (eviden
 }
 
 func recordFromRawRow(raw json.RawMessage) (evidence.Record, bool) {
-	if len(raw) == 0 {
-		return evidence.Record{}, false
-	}
 	var rec evidence.Record
-	if err := json.Unmarshal(raw, &rec); err != nil || rec.Seq <= 0 {
+	if len(raw) == 0 || json.Unmarshal(raw, &rec) != nil || rec.Seq <= 0 {
 		return evidence.Record{}, false
 	}
 	rec.Raw = append(json.RawMessage(nil), raw...)
@@ -143,7 +136,6 @@ func (s *Service) executeStandardRun(t *runEntry) {
 	curInterval := fallbackDiscoveryInterval
 	ticker := time.NewTicker(curInterval)
 	defer ticker.Stop()
-
 	var flushTimer *time.Timer
 	var flushCh <-chan time.Time
 	defer func() {
@@ -155,11 +147,10 @@ func (s *Service) executeStandardRun(t *runEntry) {
 	var a *aggregate
 	var ec, mc evidence.Cursor
 	var lastEventSeq, lastMemSeq int64
-	var streamedEvents, streamedMemory bool
+	var streamedEvents, streamedMemory, pending bool
 	var tailErr error
 	var lastProgress, lastResources time.Time
 	var resourcePending []ResourceSample
-	var pending bool
 
 	bindRun := func(runPath, runID string, inputs json.RawMessage) {
 		if a != nil {
@@ -167,8 +158,7 @@ func (s *Service) executeStandardRun(t *runEntry) {
 		}
 		a = newAggregate(inputs)
 		s.mu.Lock()
-		t.Task.RunPath = ptr(runPath)
-		t.Task.RunId = ptr(runID)
+		t.Task.RunPath, t.Task.RunId = ptr(runPath), ptr(runID)
 		if t.Task.State != "cancelling" {
 			t.Task.State = "running"
 		}
@@ -180,52 +170,13 @@ func (s *Service) executeStandardRun(t *runEntry) {
 			ticker.Reset(curInterval)
 		}
 	}
-
-	flushUpdates := func(force bool) {
+	ensureRunBound := func() {
 		if a == nil {
-			return
-		}
-		progSnap := clone(&a.Progress)
-		publishProg := false
-		if pending && (force || lastProgress.IsZero() || time.Since(lastProgress) >= liveProgressInterval) {
-			publishProg = true
-			pending = false
-			lastProgress = time.Now()
-			if flushTimer != nil {
-				flushTimer.Stop()
-				flushCh = nil
+			if newRun, ok := discoverNewRunOutsideLock(t.root, beforeNames); ok {
+				bindRun(newRun.Path, newRun.ID, newRun.Inputs)
 			}
-		} else if pending && flushCh == nil {
-			wait := liveProgressInterval - time.Since(lastProgress)
-			if wait <= 0 {
-				wait = time.Millisecond
-			}
-			if flushTimer == nil {
-				flushTimer = time.NewTimer(wait)
-			} else {
-				flushTimer.Reset(wait)
-			}
-			flushCh = flushTimer.C
-		}
-		var publishRes []ResourceSample
-		if len(resourcePending) > 0 && (force || lastResources.IsZero() || time.Since(lastResources) >= time.Second) {
-			publishRes = resourcePending
-			resourcePending = nil
-			lastResources = time.Now()
-		}
-		s.mu.Lock()
-		t.Progress = progSnap
-		taskID := t.Task.TaskId
-		runID := cloneValPtr(t.Task.RunId)
-		s.mu.Unlock()
-		if publishProg {
-			_ = s.Bus.Publish("run.progress", map[string]any{"task_id": taskID, "run_id": runID, "progress": *progSnap})
-		}
-		if len(publishRes) > 0 {
-			_ = s.Bus.Publish("run.resources", map[string]any{"task_id": taskID, "points": publishRes})
 		}
 	}
-
 	applyPoints := func(points []ResourceSample) {
 		if len(points) == 0 {
 			return
@@ -235,7 +186,50 @@ func (s *Service) executeStandardRun(t *runEntry) {
 		s.mu.Unlock()
 		resourcePending = appendResources(resourcePending, points)
 	}
-
+	applyResourceRows := func(rows []evidence.Record) {
+		prevPhase := str(a.Progress.Phase)
+		pts := a.resources(rows)
+		if str(a.Progress.Phase) != prevPhase {
+			pending = true
+		}
+		applyPoints(pts)
+	}
+	flushUpdates := func(force bool) {
+		if a == nil {
+			return
+		}
+		progSnap := clone(&a.Progress)
+		publishProg := false
+		if pending && (force || lastProgress.IsZero() || time.Since(lastProgress) >= liveProgressInterval) {
+			publishProg, pending, lastProgress = true, false, time.Now()
+			if flushTimer != nil {
+				flushTimer.Stop()
+				flushCh = nil
+			}
+		} else if pending && flushCh == nil {
+			wait := max(liveProgressInterval-time.Since(lastProgress), time.Millisecond)
+			if flushTimer == nil {
+				flushTimer = time.NewTimer(wait)
+			} else {
+				flushTimer.Reset(wait)
+			}
+			flushCh = flushTimer.C
+		}
+		var publishRes []ResourceSample
+		if len(resourcePending) > 0 && (force || lastResources.IsZero() || time.Since(lastResources) >= time.Second) {
+			publishRes, resourcePending, lastResources = resourcePending, nil, time.Now()
+		}
+		s.mu.Lock()
+		t.Progress = progSnap
+		taskID, runID := t.Task.TaskId, cloneValPtr(t.Task.RunId)
+		s.mu.Unlock()
+		if publishProg {
+			_ = s.Bus.Publish("run.progress", map[string]any{"task_id": taskID, "run_id": runID, "progress": *progSnap})
+		}
+		if len(publishRes) > 0 {
+			_ = s.Bus.Publish("run.resources", map[string]any{"task_id": taskID, "points": publishRes})
+		}
+	}
 	processLive := func(force bool) {
 		evs := inbox.drain()
 		if len(evs) == 0 && !force {
@@ -246,56 +240,48 @@ func (s *Service) executeStandardRun(t *runEntry) {
 			case inferyard.LiveEventRunCreated:
 				if a == nil && ev.RunPath != "" {
 					if run, err := evidence.ReadRun(ev.RunPath, ""); err == nil {
-						id := ev.RunID
-						if id == "" {
-							id = run.ID
-						}
-						bindRun(ev.RunPath, id, run.Inputs)
+						bindRun(ev.RunPath, cmp.Or(ev.RunID, run.ID), run.Inputs)
 					}
 				}
 			case inferyard.LiveEventTrialEvent:
-				if a == nil {
-					if newRun, ok := discoverNewRunOutsideLock(t.root, beforeNames); ok {
-						bindRun(newRun.Path, newRun.ID, newRun.Inputs)
-					}
-				}
+				ensureRunBound()
 				if a != nil {
 					if rec, ok := recordFromRawRow(ev.Row); ok && rec.Seq > lastEventSeq {
-						lastEventSeq = rec.Seq
-						streamedEvents = true
+						lastEventSeq, streamedEvents, pending = rec.Seq, true, true
 						a.events([]evidence.Record{rec})
-						pending = true
 					}
 				}
 			case inferyard.LiveEventMemorySample:
-				if a == nil {
-					if newRun, ok := discoverNewRunOutsideLock(t.root, beforeNames); ok {
-						bindRun(newRun.Path, newRun.ID, newRun.Inputs)
-					}
-				}
+				ensureRunBound()
 				if a != nil {
 					if rec, ok := recordFromRawRow(ev.Row); ok && rec.Seq > lastMemSeq {
-						lastMemSeq = rec.Seq
-						streamedMemory = true
-						prevPhase := str(a.Progress.Phase)
-						pts := a.resources([]evidence.Record{rec})
-						if str(a.Progress.Phase) != prevPhase {
-							pending = true
-						}
-						applyPoints(pts)
+						lastMemSeq, streamedMemory = rec.Seq, true
+						applyResourceRows([]evidence.Record{rec})
 					}
 				}
 			}
 		}
 		flushUpdates(force)
 	}
-
-	pollFallback := func(force bool) {
-		if a == nil {
-			if newRun, ok := discoverNewRunOutsideLock(t.root, beforeNames); ok {
-				bindRun(newRun.Path, newRun.ID, newRun.Inputs)
+	tailRows := func(filePath string, cursor *evidence.Cursor, lastSeq *int64) ([]evidence.Record, bool) {
+		rows, c, e := evidence.Tail(filePath, *cursor)
+		if e != nil && !os.IsNotExist(e) {
+			tailErr = e
+			cancel()
+			return nil, false
+		}
+		*cursor = c
+		filtered := rows[:0]
+		for _, r := range rows {
+			if r.Seq > *lastSeq {
+				*lastSeq = r.Seq
+				filtered = append(filtered, r)
 			}
 		}
+		return filtered, true
+	}
+	pollFallback := func(force bool) {
+		ensureRunBound()
 		if a == nil {
 			return
 		}
@@ -306,47 +292,22 @@ func (s *Service) executeStandardRun(t *runEntry) {
 			return
 		}
 		if !streamedEvents {
-			rows, c, e := evidence.Tail(filepath.Join(path, "events.jsonl"), ec)
-			if e != nil && !os.IsNotExist(e) {
-				tailErr = e
-				cancel()
+			rows, ok := tailRows(filepath.Join(path, "events.jsonl"), &ec, &lastEventSeq)
+			if !ok {
 				return
 			}
-			ec = c
-			filtered := rows[:0]
-			for _, r := range rows {
-				if r.Seq > lastEventSeq {
-					lastEventSeq = r.Seq
-					filtered = append(filtered, r)
-				}
-			}
-			if len(filtered) > 0 {
-				a.events(filtered)
+			if len(rows) > 0 {
+				a.events(rows)
 				pending = true
 			}
 		}
 		if !streamedMemory {
-			rows, c, e := evidence.Tail(filepath.Join(path, "memory.jsonl"), mc)
-			if e != nil && !os.IsNotExist(e) {
-				tailErr = e
-				cancel()
+			rows, ok := tailRows(filepath.Join(path, "memory.jsonl"), &mc, &lastMemSeq)
+			if !ok {
 				return
 			}
-			mc = c
-			filtered := rows[:0]
-			for _, r := range rows {
-				if r.Seq > lastMemSeq {
-					lastMemSeq = r.Seq
-					filtered = append(filtered, r)
-				}
-			}
-			if len(filtered) > 0 {
-				prevPhase := str(a.Progress.Phase)
-				pts := a.resources(filtered)
-				if str(a.Progress.Phase) != prevPhase {
-					pending = true
-				}
-				applyPoints(pts)
+			if len(rows) > 0 {
+				applyResourceRows(rows)
 			}
 		}
 		flushUpdates(force)
@@ -382,8 +343,7 @@ loop:
 func (s *Service) finalizeStandardRun(ctx context.Context, t *runEntry, a *aggregate, tailErr error, out inferyard.Execution, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	t.commandActive = false
-	t.Task.FinishedAt = ptr(now())
+	t.commandActive, t.Task.FinishedAt = false, ptr(now())
 	r, parseErr := inferyard.Parse(out.Stdout)
 	limits := r.Limitations
 	if limits == nil {
@@ -405,26 +365,22 @@ func (s *Service) finalizeStandardRun(ctx context.Context, t *runEntry, a *aggre
 	}
 	switch {
 	case tailErr != nil:
-		t.Task.State = "failed"
-		t.Task.Error = Err("internal_error")
+		t.Task.State, t.Task.Error = "failed", Err("internal_error")
 	case out.ExitCode == inferyard.ExitCancelled || ctx.Err() != nil:
 		t.Task.State = "cancelled"
 		if ctx.Err() != nil {
 			t.Task.Exit.ExitCode = inferyard.ExitCancelled
 		}
 	case err != nil:
-		t.Task.State = "failed"
-		t.Task.Error = Err("internal_error")
+		t.Task.State, t.Task.Error = "failed", Err("internal_error")
 	case out.ExitCode == inferyard.ExitComplete || out.ExitCode == inferyard.ExitIncomplete:
 		if parseErr != nil {
-			t.Task.State = "failed"
-			t.Task.Error = Err("internal_error")
+			t.Task.State, t.Task.Error = "failed", Err("internal_error")
 		} else {
 			t.Task.State = "done"
 		}
 	default:
-		t.Task.State = "failed"
-		t.Task.Error = exitError(out, nil)
+		t.Task.State, t.Task.Error = "failed", exitError(out, nil)
 	}
 	s.state(t)
 }

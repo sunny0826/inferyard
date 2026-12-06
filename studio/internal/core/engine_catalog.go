@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"inferyard/studio/internal/l10n"
 	"sort"
 	"strings"
@@ -26,13 +27,8 @@ const (
 )
 
 type EngineArtifact struct {
-	Role     string
-	Label    string
-	Version  string
-	Filename string
-	URL      string
-	Bytes    int64
-	SHA256   string
+	Role, Label, Version, Filename, URL, SHA256 string
+	Bytes                                       int64
 }
 
 type EngineManagedVenvSpec struct {
@@ -42,38 +38,26 @@ type EngineManagedVenvSpec struct {
 }
 
 type EnginePlatformBuild struct {
-	ID             string
-	Platform       string
-	Variant        string
-	AcquireMode    EngineAcquireMode
-	Profile        string
-	Artifacts      []EngineArtifact
-	ManagedSpec    *EngineManagedVenvSpec
-	InstallCommand string
-	Note           string
+	ID, Platform, Variant string
+	AcquireMode           EngineAcquireMode
+	Profile               string
+	Artifacts             []EngineArtifact
+	ManagedSpec           *EngineManagedVenvSpec
+	InstallCommand, Note  string
 }
 
 type EngineRelease struct {
-	ID           string
-	Version      string
-	Revision     string
-	Distribution string
-	Channel      ReleaseChannel
-	Recommended  bool
-	ReleaseURL   string
-	Builds       []EnginePlatformBuild
+	ID, Version, Revision, Distribution string
+	Channel                             ReleaseChannel
+	Recommended                         bool
+	ReleaseURL                          string
+	Builds                              []EnginePlatformBuild
 }
 
 type EngineFamilyCatalog struct {
-	ID             string
-	Name           string
-	Description    string
-	ModelFormat    string
-	HomepageURL    string
-	ReleasesURL    string
-	SupportsWizard bool
-	ExternalApp    bool
-	Releases       []EngineRelease
+	ID, Name, Description, ModelFormat, HomepageURL, ReleasesURL string
+	SupportsWizard, ExternalApp                                  bool
+	Releases                                                     []EngineRelease
 }
 
 type EngineCatalogProvider interface {
@@ -81,9 +65,7 @@ type EngineCatalogProvider interface {
 	Catalog() EngineFamilyCatalog
 }
 
-type StaticEngineProvider struct {
-	Family EngineFamilyCatalog
-}
+type StaticEngineProvider struct{ Family EngineFamilyCatalog }
 
 func (p StaticEngineProvider) FamilyID() string             { return p.Family.ID }
 func (p StaticEngineProvider) Catalog() EngineFamilyCatalog { return clone(p.Family) }
@@ -109,11 +91,9 @@ func (r *EngineCatalogRegistry) Register(provider EngineCatalogProvider) {
 		r.families = map[string]EngineFamilyCatalog{}
 	}
 	incoming := clone(provider.Catalog())
+	incoming.ID = cmp.Or(incoming.ID, provider.FamilyID())
 	if incoming.ID == "" {
-		incoming.ID = provider.FamilyID()
-		if incoming.ID == "" {
-			return
-		}
+		return
 	}
 	existing, ok := r.families[incoming.ID]
 	if !ok {
@@ -121,25 +101,18 @@ func (r *EngineCatalogRegistry) Register(provider EngineCatalogProvider) {
 		r.families[incoming.ID] = incoming
 		return
 	}
-	for _, pair := range [][2]*string{
-		{&existing.Name, &incoming.Name},
-		{&existing.Description, &incoming.Description},
-		{&existing.ModelFormat, &incoming.ModelFormat},
-		{&existing.HomepageURL, &incoming.HomepageURL},
-		{&existing.ReleasesURL, &incoming.ReleasesURL},
-	} {
-		if *pair[0] == "" {
-			*pair[0] = *pair[1]
-		}
-	}
+	existing.Name = cmp.Or(existing.Name, incoming.Name)
+	existing.Description = cmp.Or(existing.Description, incoming.Description)
+	existing.ModelFormat = cmp.Or(existing.ModelFormat, incoming.ModelFormat)
+	existing.HomepageURL = cmp.Or(existing.HomepageURL, incoming.HomepageURL)
+	existing.ReleasesURL = cmp.Or(existing.ReleasesURL, incoming.ReleasesURL)
 	existing.SupportsWizard = existing.SupportsWizard || incoming.SupportsWizard
 	existing.ExternalApp = existing.ExternalApp || incoming.ExternalApp
 	for _, rel := range incoming.Releases {
 		replaced := false
 		for i := range existing.Releases {
 			if existing.Releases[i].ID == rel.ID && rel.ID != "" {
-				existing.Releases[i] = rel
-				replaced = true
+				existing.Releases[i], replaced = rel, true
 				break
 			}
 		}
@@ -177,25 +150,16 @@ func (r *EngineCatalogRegistry) FamilyByID(id string) (EngineFamilyCatalog, bool
 }
 
 func ReleaseChannelRank(ch ReleaseChannel) int {
-	switch ch {
-	case ReleaseStable:
-		return 0
-	case ReleaseLatest:
-		return 1
-	case ReleasePreRelease:
-		return 2
-	case ReleaseSnapshot:
-		return 3
-	default:
-		return 4
+	if rank, ok := map[ReleaseChannel]int{ReleaseStable: 0, ReleaseLatest: 1, ReleasePreRelease: 2, ReleaseSnapshot: 3}[ch]; ok {
+		return rank
 	}
+	return 4
 }
 
 func SortEngineReleases(releases []EngineRelease) []EngineRelease {
 	out := clone(releases)
 	sort.SliceStable(out, func(i, j int) bool {
-		ri, rj := ReleaseChannelRank(out[i].Channel), ReleaseChannelRank(out[j].Channel)
-		if ri != rj {
+		if ri, rj := ReleaseChannelRank(out[i].Channel), ReleaseChannelRank(out[j].Channel); ri != rj {
 			return ri < rj
 		}
 		return out[i].Recommended && !out[j].Recommended
@@ -213,13 +177,11 @@ func (f EngineFamilyCatalog) ReleasesForPlatform(platform string, stableOnly boo
 		if stableOnly && rel.Channel != ReleaseStable && rel.Channel != ReleaseLatest {
 			continue
 		}
-		builds := rel.BuildsForPlatform(platform)
-		if len(builds) == 0 {
-			continue
+		if builds := rel.BuildsForPlatform(platform); len(builds) > 0 {
+			copied := clone(rel)
+			copied.Builds = builds
+			filtered = append(filtered, copied)
 		}
-		copied := clone(rel)
-		copied.Builds = builds
-		filtered = append(filtered, copied)
 	}
 	return SortEngineReleases(filtered)
 }
@@ -228,11 +190,10 @@ func (r EngineRelease) Platforms() []string {
 	var platforms []string
 	seen := make(map[string]bool, len(r.Builds))
 	for _, build := range r.Builds {
-		if build.Platform == "" || seen[build.Platform] {
-			continue
+		if build.Platform != "" && !seen[build.Platform] {
+			seen[build.Platform] = true
+			platforms = append(platforms, build.Platform)
 		}
-		seen[build.Platform] = true
-		platforms = append(platforms, build.Platform)
 	}
 	return platforms
 }
@@ -269,8 +230,7 @@ func (b EnginePlatformBuild) CanDirectDownloadOn(currentPlatform string) bool {
 }
 
 func (b EnginePlatformBuild) CanManagedVenvInstallOn(currentPlatform string) bool {
-	return b.AcquireMode == EngineAcquireManagedVenv && b.ManagedSpec != nil &&
-		(b.Platform == currentPlatform || b.Platform == "any")
+	return b.AcquireMode == EngineAcquireManagedVenv && b.ManagedSpec != nil && (b.Platform == currentPlatform || b.Platform == "any")
 }
 
 func lookupTranslatedLabel[K comparable](m map[K]string, key K, fallback string) string {
@@ -282,27 +242,22 @@ func lookupTranslatedLabel[K comparable](m map[K]string, key K, fallback string)
 
 func ChannelLabel(ch ReleaseChannel) string {
 	return lookupTranslatedLabel(map[ReleaseChannel]string{
-		ReleaseStable:     "core.engine_catalog.channel.stable",
-		ReleaseLatest:     "core.engine_catalog.channel.latest",
-		ReleasePreRelease: "core.engine_catalog.channel.prerelease",
-		ReleaseSnapshot:   "core.engine_catalog.channel.snapshot",
+		ReleaseStable: "core.engine_catalog.channel.stable", ReleaseLatest: "core.engine_catalog.channel.latest",
+		ReleasePreRelease: "core.engine_catalog.channel.prerelease", ReleaseSnapshot: "core.engine_catalog.channel.snapshot",
 	}, ch, string(ch))
 }
 
 func DistributionLabel(dist string) string {
 	return lookupTranslatedLabel(map[string]string{
-		"ggml-org": "core.engine_catalog.distribution.ggml_org",
-		"prismml":  "core.engine_catalog.distribution.prismml",
+		"ggml-org": "core.engine_catalog.distribution.ggml_org", "prismml": "core.engine_catalog.distribution.prismml",
 	}, strings.ToLower(strings.TrimSpace(dist)), dist)
 }
 
 func AcquireModeLabel(mode EngineAcquireMode) string {
 	return lookupTranslatedLabel(map[EngineAcquireMode]string{
-		EngineAcquireDirect:        "core.engine_catalog.acquire.direct",
-		EngineAcquireManagedSetup:  "core.engine_catalog.acquire.managed_setup",
-		EngineAcquireManagedVenv:   "core.engine_catalog.acquire.managed_venv",
-		EngineAcquireManualArchive: "core.engine_catalog.acquire.manual_archive",
-		EngineAcquireExternalPage:  "core.engine_catalog.acquire.external_page",
+		EngineAcquireDirect: "core.engine_catalog.acquire.direct", EngineAcquireManagedSetup: "core.engine_catalog.acquire.managed_setup",
+		EngineAcquireManagedVenv: "core.engine_catalog.acquire.managed_venv", EngineAcquireManualArchive: "core.engine_catalog.acquire.manual_archive",
+		EngineAcquireExternalPage: "core.engine_catalog.acquire.external_page",
 	}, mode, string(mode))
 }
 
@@ -311,9 +266,43 @@ func ModelFormatLabel(format string) string {
 		return "GGUF"
 	}
 	return lookupTranslatedLabel(map[string]string{
-		"directory":   "core.engine_catalog.model_format.directory",
-		"strata_pack": "core.engine_catalog.model_format.polystrata_pack",
-		"strata":      "core.engine_catalog.model_format.strata",
-		"ninfer":      "core.engine_catalog.model_format.ninfer",
+		"directory": "core.engine_catalog.model_format.directory", "strata_pack": "core.engine_catalog.model_format.polystrata_pack",
+		"strata": "core.engine_catalog.model_format.strata", "ninfer": "core.engine_catalog.model_format.ninfer",
 	}, format, format)
+}
+
+func EngineFamilyHomepageURL(family, name, version, distribution string) string {
+	return engineHomepageURL(DefaultEngineCatalog(), family, name, version, distribution)
+}
+
+func engineHomepageURL(catalog *EngineCatalogRegistry, family, name, version, distribution string) string {
+	if catalog == nil {
+		return ""
+	}
+	familyID := strings.ToLower(strings.TrimSpace(family))
+	fam, ok := catalog.FamilyByID(familyID)
+	if !ok {
+		if familyID = normalizeCatalogFamilyID(family, name); familyID == "" {
+			return ""
+		}
+		if fam, ok = catalog.FamilyByID(familyID); !ok {
+			return ""
+		}
+	}
+	if familyID == "llama-cpp" {
+		if IsPrismLlamaEngine(name, version, distribution) {
+			return "https://github.com/PrismML-Eng/llama.cpp"
+		}
+		return "https://github.com/ggml-org/llama.cpp"
+	}
+	return strings.TrimSpace(fam.HomepageURL)
+}
+
+func IsPrismLlamaEngine(name, version, distribution string) bool {
+	for _, sample := range []string{name, version, distribution} {
+		if strings.Contains(strings.ToLower(sample), "prism") {
+			return true
+		}
+	}
+	return false
 }

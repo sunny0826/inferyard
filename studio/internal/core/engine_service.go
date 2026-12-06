@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"inferyard/studio/internal/inferyard"
@@ -136,17 +137,15 @@ func (s *Service) checkStartGuardsLocked(engineName, enginePath string, checkSwe
 	if s.deletingAssets > 0 {
 		return workspaceBusyError()
 	}
-	if engineName != "" || enginePath != "" {
-		if s.isEngineUpgradingLocked(engineName, enginePath) {
-			return engineUpdatingError()
-		}
+	if (engineName != "" || enginePath != "") && s.isEngineUpgradingLocked(engineName, enginePath) {
+		return engineUpdatingError()
 	}
 	return nil
 }
 
 func (s *Service) launchEngineProcessLocked(workspace string, startup Startup, origin, ref, serviceID, bindHost string, port, ownedProcessPort int, ownerFilePath, logName string, portErr *ApiError) (*engineEntry, *ApiError) {
-	endpoint := "http://" + net.JoinHostPort(bindHost, strconv.Itoa(port))
-	listen, err := net.Listen("tcp", net.JoinHostPort(bindHost, strconv.Itoa(port)))
+	addr := net.JoinHostPort(bindHost, strconv.Itoa(port))
+	listen, err := net.Listen("tcp", addr)
 	if err != nil {
 		return nil, portErr
 	}
@@ -179,41 +178,19 @@ func (s *Service) launchEngineProcessLocked(workspace string, startup Startup, o
 		executable = filepath.Base(startup.Path)
 	}
 	entry := &engineEntry{
-		family:      startup.Family,
-		processPort: ownedProcessPort,
-		cmd:         cmd,
-		logFile:     logFile,
-		stop:        make(chan struct{}),
-		detach:      make(chan struct{}),
-		done:        make(chan struct{}),
+		family: startup.Family, processPort: ownedProcessPort, cmd: cmd, logFile: logFile,
+		stop: make(chan struct{}), detach: make(chan struct{}), done: make(chan struct{}),
 		state: EngineState{
-			ServiceID:         serviceID,
-			State:             "starting",
-			Local:             startup.Local,
-			Origin:            origin,
-			Family:            startup.Family,
-			Adapter:           startup.Adapter,
-			Executable:        executable,
-			EngineName:        startup.EngineName,
-			Model:             startup.ModelPath,
-			ModelName:         startup.ModelName,
-			PresetName:        startup.PresetName,
-			ModelKind:         startup.ModelKind,
-			ServedModel:       startup.ServedModel,
-			Port:              port,
-			RequestedPort:     startup.RequestedPort,
-			LANAccess:         startup.LANAccess,
-			EstimatedMemoryGB: startup.EstimatedMemoryGB,
-			ContextSize:       startup.ContextSize,
-			GPULayers:         cloneValPtr(startup.GPULayers),
-			Threads:           cloneValPtr(startup.Threads),
-			ExtraArgs:         append([]string(nil), startup.ExtraArgs...),
-			StartedAt:         now(),
-			WebUIDisabled:     startup.WebUIDisabled,
-			Pid:               int64(cmd.Process.Pid),
-			Endpoint:          endpoint,
-			LogPath:           logPath,
-			Candidate:         ref,
+			ServiceID: serviceID, State: "starting", Local: startup.Local, Origin: origin,
+			Family: startup.Family, Adapter: startup.Adapter, Executable: executable,
+			EngineName: startup.EngineName, Model: startup.ModelPath, ModelName: startup.ModelName,
+			PresetName: startup.PresetName, ModelKind: startup.ModelKind, ServedModel: startup.ServedModel,
+			Port: port, RequestedPort: startup.RequestedPort, LANAccess: startup.LANAccess,
+			EstimatedMemoryGB: startup.EstimatedMemoryGB, ContextSize: startup.ContextSize,
+			GPULayers: cloneValPtr(startup.GPULayers), Threads: cloneValPtr(startup.Threads),
+			ExtraArgs: append([]string(nil), startup.ExtraArgs...), StartedAt: now(),
+			WebUIDisabled: startup.WebUIDisabled, Pid: int64(cmd.Process.Pid),
+			Endpoint: "http://" + addr, LogPath: logPath, Candidate: ref,
 		},
 	}
 	if failure := s.persistEngineOwnerAt(entry, ownerFilePath); failure != nil {
@@ -290,8 +267,7 @@ func (s *Service) startFromStartupLocked(startup Startup, origin, ref string) (E
 	if failure != nil {
 		return EngineState{}, failure
 	}
-	s.engine = entry
-	claimedPort = 0
+	s.engine, claimedPort = entry, 0
 	s.publishEngineLocked(entry)
 	go s.monitorEngine(entry, entry.state.Endpoint)
 	return clone(entry.state), nil
@@ -342,8 +318,7 @@ func (s *Service) publishEngineLocked(e *engineEntry) {
 
 func (s *Service) terminateEngine(e *engineEntry, waitCh <-chan error) {
 	s.mu.Lock()
-	canUnload := inferyard.IsStrataServerFamily(e.family) && e.wasHealthy && e.state.Endpoint != ""
-	endpoint := e.state.Endpoint
+	canUnload, endpoint := inferyard.IsStrataServerFamily(e.family) && e.wasHealthy && e.state.Endpoint != "", e.state.Endpoint
 	s.mu.Unlock()
 	if canUnload {
 		_ = unloadPolystrata(endpoint)
@@ -373,12 +348,7 @@ func signalEngine(e *engineEntry, sig os.Signal) {
 	}
 }
 
-func (s *Service) engineStartTimeout() time.Duration {
-	if s.engineTimeout > 0 {
-		return s.engineTimeout
-	}
-	return 10 * time.Minute
-}
+func (s *Service) engineStartTimeout() time.Duration { return cmp.Or(s.engineTimeout, 10*time.Minute) }
 
 func (s *Service) stopEngineForHandoff(ctx context.Context) *ApiError {
 	s.mu.Lock()

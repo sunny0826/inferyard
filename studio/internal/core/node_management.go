@@ -30,14 +30,13 @@ func (s *Service) RenameNode(nodeID, displayName string) (NodeRecord, *ApiError)
 		previous := m.localDisplayName
 		m.localDisplayName = displayName
 		if m.persistLocked() != nil {
-			m.localDisplayName = previous
-			failure = Err("internal_error")
+			m.localDisplayName, failure = previous, Err("internal_error")
 		}
 		m.mu.Unlock()
 		record = s.localNodeRecord()
 		record.DisplayName = displayName
 	} else {
-		record, failure = m.renameRemoteNode(nodeID, displayName)
+		record, failure = m.updateRecord(nodeID, func(r *NodeRecord) { r.DisplayName = displayName })
 	}
 	if failure != nil {
 		return NodeRecord{}, failure
@@ -45,23 +44,6 @@ func (s *Service) RenameNode(nodeID, displayName string) (NodeRecord, *ApiError)
 	s.Bus.Publish("node.updated", map[string]any{"node_id": nodeID, "record": record})
 	if nodeID != LocalNodeID {
 		s.Bus.Publish("node.tunnel.updated", map[string]any{"node_id": nodeID})
-	}
-	return record, nil
-}
-
-func (m *NodeManager) renameRemoteNode(nodeID, displayName string) (NodeRecord, *ApiError) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	previous, ok := m.records[nodeID]
-	if !ok || previous.Revoked {
-		return NodeRecord{}, Err("not_found")
-	}
-	record := previous
-	record.DisplayName = displayName
-	m.records[nodeID] = record
-	if m.persistLocked() != nil {
-		m.records[nodeID] = previous
-		return NodeRecord{}, Err("internal_error")
 	}
 	return record, nil
 }
@@ -80,7 +62,6 @@ func (s *Service) ProbeNode(ctx context.Context, nodeID string) (NodeProbeResult
 	}
 	pingCtx, cancel := context.WithTimeout(ctx, nodeProbeTimeout)
 	defer cancel()
-
 	var ping struct {
 		OK                 *bool  `json:"ok"`
 		CLIVersion         string `json:"cli_version"`
@@ -88,8 +69,7 @@ func (s *Service) ProbeNode(ctx context.Context, nodeID string) (NodeProbeResult
 	}
 	start := time.Now()
 	pingErr := m.call(pingCtx, nodeID, remote.MethodNodePing, struct{}{}, &ping)
-	latencyMS := max(1, int(time.Since(start).Milliseconds()))
-	checkedAt := time.Now().UTC()
+	latencyMS, checkedAt := max(1, int(time.Since(start).Milliseconds())), time.Now().UTC()
 	if pingErr != nil && pingErr.Code == "method_not_found" {
 		if _, peerErr := m.peer(nodeID); peerErr == nil {
 			pingErr = nil
@@ -101,15 +81,13 @@ func (s *Service) ProbeNode(ctx context.Context, nodeID string) (NodeProbeResult
 	result := NodeProbeResult{NodeID: nodeID, Online: pingErr == nil, CheckedAt: checkedAt, Error: pingErr}
 
 	m.mu.Lock()
-	record := m.records[nodeID]
-	runtime := m.runtimes[nodeID]
-	if runtime == nil || record.Revoked {
+	record, rt := m.records[nodeID], m.runtimes[nodeID]
+	if rt == nil || record.Revoked {
 		m.mu.Unlock()
 		return NodeProbeResult{}, Err("not_found")
 	}
 	if result.Online {
-		result.LatencyMS = &latencyMS
-		record.LastSeenAt = &checkedAt
+		result.LatencyMS, record.LastSeenAt = &latencyMS, &checkedAt
 		if ping.CLIVersion != "" {
 			record.CLIVersion = ping.CLIVersion
 		}
@@ -119,10 +97,9 @@ func (s *Service) ProbeNode(ctx context.Context, nodeID string) (NodeProbeResult
 		m.records[nodeID] = record
 	}
 	result.LastSeenAt = record.LastSeenAt
-	runtime.mu.Lock()
-	runtime.Online, runtime.LastChecked, runtime.LastProbeErr = result.Online, &checkedAt, pingErr
-	runtime.LatencyMS = result.LatencyMS
-	runtime.mu.Unlock()
+	rt.mu.Lock()
+	rt.Online, rt.LastChecked, rt.LastProbeErr, rt.LatencyMS = result.Online, &checkedAt, pingErr, result.LatencyMS
+	rt.mu.Unlock()
 	var persistErr error
 	if result.Online {
 		persistErr = m.persistLocked()
@@ -141,7 +118,7 @@ func (s *Service) ProbeNode(ctx context.Context, nodeID string) (NodeProbeResult
 
 func (s *Service) ProbeAllNodes(ctx context.Context) ([]NodeProbeResult, *ApiError) {
 	m := s.nodes
-	ids := []string{}
+	var ids []string
 	if m != nil {
 		m.mu.RLock()
 		for nodeID, record := range m.records {
@@ -165,7 +142,7 @@ func (s *Service) ProbeAllNodes(ctx context.Context) ([]NodeProbeResult, *ApiErr
 		})
 	}
 	wg.Wait()
-	return slices.DeleteFunc(results, func(result NodeProbeResult) bool { return result.NodeID == "" }), nil
+	return slices.DeleteFunc(results, func(r NodeProbeResult) bool { return r.NodeID == "" }), nil
 }
 
 func (s *Service) RemoveNodeWithOptions(nodeID string, opts NodeRemoveOptions) *ApiError {
@@ -219,37 +196,32 @@ func (s *Service) RemoveNodeModelRoot(ctx context.Context, nodeID, dirPath strin
 	return s.changeNodeModelRoot(ctx, nodeID, dirPath, "remove")
 }
 
-func (s *Service) changeNodeModelRoot(ctx context.Context, nodeID, dirPath, action string) (NodeModelRoots, *ApiError) {
+func (s *Service) setNodeRootsCall(ctx context.Context, nodeID, dirPath, method string, params any, refreshDevice bool) (NodeModelRoots, *ApiError) {
 	if !validOpaqueRemotePath(dirPath) {
 		return NodeModelRoots{}, Err("invalid_request")
 	}
 	if s.nodes == nil {
 		return NodeModelRoots{}, Err("not_found")
 	}
-	params := map[string]string{"action": action, "path": dirPath}
 	var roots NodeModelRoots
-	if err := s.nodes.call(ctx, nodeID, remote.MethodNodeModelRootsSet, params, &roots); err != nil {
+	if err := s.nodes.call(ctx, nodeID, method, params, &roots); err != nil {
 		return NodeModelRoots{}, err
 	}
 	failure := s.nodes.cacheNodeModelRoots(nodeID, roots)
-	_, _ = s.nodes.refreshNodeAssets(ctx, nodeID, false)
+	if refreshDevice {
+		s.nodes.refreshNodeLibraryAssets(ctx, nodeID)
+	} else {
+		_, _ = s.nodes.refreshNodeAssets(ctx, nodeID, false)
+	}
 	return roots, failure
 }
 
+func (s *Service) changeNodeModelRoot(ctx context.Context, nodeID, dirPath, action string) (NodeModelRoots, *ApiError) {
+	return s.setNodeRootsCall(ctx, nodeID, dirPath, remote.MethodNodeModelRootsSet, map[string]string{"action": action, "path": dirPath}, false)
+}
+
 func (s *Service) SetNodeWorkspace(ctx context.Context, nodeID, dirPath string) (NodeModelRoots, *ApiError) {
-	if !validOpaqueRemotePath(dirPath) {
-		return NodeModelRoots{}, Err("invalid_request")
-	}
-	if s.nodes == nil {
-		return NodeModelRoots{}, Err("not_found")
-	}
-	var roots NodeModelRoots
-	if err := s.nodes.call(ctx, nodeID, remote.MethodNodeWorkspaceSet, map[string]string{"path": dirPath}, &roots); err != nil {
-		return NodeModelRoots{}, err
-	}
-	failure := s.nodes.cacheNodeModelRoots(nodeID, roots)
-	s.nodes.refreshNodeLibraryAssets(ctx, nodeID)
-	return roots, failure
+	return s.setNodeRootsCall(ctx, nodeID, dirPath, remote.MethodNodeWorkspaceSet, map[string]string{"path": dirPath}, true)
 }
 
 func (s *Service) StartNodeDownload(ctx context.Context, nodeID string, req NodeDownloadStartRequest) (RemoteDownloadTask, *ApiError) {
@@ -298,8 +270,8 @@ func (m *NodeManager) callNodeDownload(ctx context.Context, nodeID, method strin
 	return task, nil
 }
 
-func hasTerminalRemoteDownloadLocked(runtime *RemoteNodeRuntime, taskID string) bool {
-	for _, existing := range runtime.Downloads {
+func hasTerminalRemoteDownloadLocked(rt *RemoteNodeRuntime, taskID string) bool {
+	for _, existing := range rt.Downloads {
 		if existing.TaskID == taskID {
 			return isTerminalRemoteDownload(existing.State)
 		}
@@ -307,66 +279,59 @@ func hasTerminalRemoteDownloadLocked(runtime *RemoteNodeRuntime, taskID string) 
 	return false
 }
 
-func enqueueRemoteDownloadDoneAtSeqLocked(runtime *RemoteNodeRuntime, task RemoteDownloadTask, minSeq uint64) {
-	if runtime.completingDownloads == nil {
-		runtime.completingDownloads = make(map[string]completingRemoteDownload)
+func enqueueRemoteDownloadDoneAtSeqLocked(rt *RemoteNodeRuntime, task RemoteDownloadTask, minSeq uint64) {
+	if rt.completingDownloads == nil {
+		rt.completingDownloads = make(map[string]completingRemoteDownload)
 	}
-	if prev, exists := runtime.completingDownloads[task.TaskID]; exists {
-		prev.task = task
-		if minSeq < prev.minScanSeq {
-			prev.minScanSeq = minSeq
-		}
-		runtime.completingDownloads[task.TaskID] = prev
+	if prev, exists := rt.completingDownloads[task.TaskID]; exists {
+		prev.task, prev.minScanSeq = task, min(prev.minScanSeq, minSeq)
+		rt.completingDownloads[task.TaskID] = prev
 		return
 	}
-	runtime.completingOrder++
-	runtime.completingDownloads[task.TaskID] = completingRemoteDownload{
-		task: task, minScanSeq: minSeq, order: runtime.completingOrder,
-	}
+	rt.completingOrder++
+	rt.completingDownloads[task.TaskID] = completingRemoteDownload{task: task, minScanSeq: minSeq, order: rt.completingOrder}
 }
 
-func (m *NodeManager) commitCompletedDownloadsLocked(nodeID string, runtime *RemoteNodeRuntime) {
-	if len(runtime.completingDownloads) == 0 {
+func (m *NodeManager) commitCompletedDownloadsLocked(nodeID string, rt *RemoteNodeRuntime) {
+	if len(rt.completingDownloads) == 0 {
 		return
 	}
 	var ready []completingRemoteDownload
-	for id, entry := range runtime.completingDownloads {
-		if entry.minScanSeq <= runtime.appliedAssetsSeq {
+	for id, entry := range rt.completingDownloads {
+		if entry.minScanSeq <= rt.appliedAssetsSeq {
 			ready = append(ready, entry)
-			delete(runtime.completingDownloads, id)
+			delete(rt.completingDownloads, id)
 		}
 	}
 	slices.SortFunc(ready, func(a, b completingRemoteDownload) int { return cmp.Compare(a.order, b.order) })
 	for _, entry := range ready {
-		if updated, _ := upsertNodeDownload(runtime, entry.task); updated {
+		if updated, _ := upsertNodeDownload(rt, entry.task); updated {
 			m.service.Bus.Publish("node.download.updated", map[string]any{"node_id": nodeID, "download": entry.task})
 		}
 	}
 }
 
-func (m *NodeManager) ensureDownloadAssetRefresh(nodeID string, runtime *RemoteNodeRuntime) {
-	runtime.mu.Lock()
-	if runtime.downloadRefreshQueued || runtime.librarySyncPending > 0 || len(runtime.completingDownloads) == 0 {
-		runtime.mu.Unlock()
+func (m *NodeManager) ensureDownloadAssetRefresh(nodeID string, rt *RemoteNodeRuntime) {
+	rt.mu.Lock()
+	if rt.downloadRefreshQueued || rt.librarySyncPending > 0 || len(rt.completingDownloads) == 0 {
+		rt.mu.Unlock()
 		return
 	}
-	runtime.downloadRefreshQueued = true
-	runtime.mu.Unlock()
-
+	rt.downloadRefreshQueued = true
+	rt.mu.Unlock()
 	m.goBackground(func() {
 		for {
 			var wg sync.WaitGroup
 			wg.Go(func() { _, _ = m.refreshNodeDevice(m.service.ctx, nodeID, false) })
 			_, assetsErr := m.refreshNodeAssets(m.service.ctx, nodeID, false)
 			wg.Wait()
-
-			runtime.mu.Lock()
-			if assetsErr != nil || runtime.librarySyncPending > 0 || len(runtime.completingDownloads) == 0 {
-				runtime.downloadRefreshQueued = false
-				runtime.mu.Unlock()
+			rt.mu.Lock()
+			if assetsErr != nil || rt.librarySyncPending > 0 || len(rt.completingDownloads) == 0 {
+				rt.downloadRefreshQueued = false
+				rt.mu.Unlock()
 				return
 			}
-			runtime.mu.Unlock()
+			rt.mu.Unlock()
 		}
 	})
 }
@@ -376,18 +341,18 @@ func (m *NodeManager) ingestRemoteDownload(nodeID string, task RemoteDownloadTas
 		m.updateNodeDownload(nodeID, task)
 		return
 	}
-	runtime := m.runtime(nodeID)
-	if runtime == nil {
+	rt := m.runtime(nodeID)
+	if rt == nil {
 		return
 	}
-	runtime.mu.Lock()
-	if hasTerminalRemoteDownloadLocked(runtime, task.TaskID) {
-		runtime.mu.Unlock()
+	rt.mu.Lock()
+	if hasTerminalRemoteDownloadLocked(rt, task.TaskID) {
+		rt.mu.Unlock()
 		return
 	}
-	enqueueRemoteDownloadDoneAtSeqLocked(runtime, task, runtime.assetsScanSeq+1)
-	runtime.mu.Unlock()
-	m.ensureDownloadAssetRefresh(nodeID, runtime)
+	enqueueRemoteDownloadDoneAtSeqLocked(rt, task, rt.assetsScanSeq+1)
+	rt.mu.Unlock()
+	m.ensureDownloadAssetRefresh(nodeID, rt)
 }
 
 func (s *Service) DeleteNodeAsset(ctx context.Context, nodeID, targetPath, kind string) *ApiError {
@@ -407,4 +372,97 @@ func (s *Service) DeleteNodeAsset(ctx context.Context, nodeID, targetPath, kind 
 	s.nodes.refreshNodeLibraryAssets(ctx, nodeID)
 	s.Bus.Publish("node.updated", map[string]any{"node_id": nodeID})
 	return nil
+}
+
+var (
+	nodeUpgradeCallTimeout      = 20 * time.Minute
+	nodeUpgradeReconnectTimeout = 3 * time.Minute
+	nodeUpgradePollInterval     = 500 * time.Millisecond
+)
+
+func NodeCLIOutdated(nodeVersion, hubVersion string) bool {
+	node, okNode := parseSemver(strings.TrimSpace(nodeVersion))
+	hub, okHub := parseSemver(strings.TrimSpace(hubVersion))
+	return okNode && okHub && compareSemver(node, hub) < 0
+}
+
+func (s *Service) UpgradeNode(ctx context.Context, nodeID string) (NodeRecord, *ApiError) {
+	if s.nodes == nil || !validNodeID(nodeID) {
+		return NodeRecord{}, Err("not_found")
+	}
+	snap, failure := s.onlineNode(nodeID)
+	if failure != nil {
+		return NodeRecord{}, failure
+	}
+	target := strings.TrimPrefix(strings.TrimSpace(Version), "v")
+	if !NodeCLIOutdated(snap.Record.CLIVersion, target) {
+		return NodeRecord{}, Conflict("node_upgrade_not_needed")
+	}
+	params := map[string]string{"version": target}
+	if proxy := str(s.Settings().Effective.DownloadProxy); proxy != "" {
+		params["proxy_origin"] = proxy
+	}
+	callCtx, cancel := context.WithTimeout(ctx, nodeUpgradeCallTimeout)
+	defer cancel()
+	if failure := s.nodes.call(callCtx, nodeID, remote.MethodNodeCLIUpgrade, params, nil); failure != nil && failure.Code != "node_offline" {
+		if failure.Code == "cancelled" && ctx.Err() == nil {
+			return NodeRecord{}, Err("node_upgrade_timeout")
+		}
+		return NodeRecord{}, failure
+	}
+	answered, confirmed := "", ""
+	var confirmedPeer remote.NodePeer
+	deadline := time.Now().Add(nodeUpgradeReconnectTimeout)
+	for time.Now().Before(deadline) {
+		if !sleepContext(ctx, nodeUpgradePollInterval) {
+			return NodeRecord{}, Err("cancelled")
+		}
+		answered = ""
+		if snap, err := s.Node(nodeID); err != nil || !snap.Online {
+			continue
+		}
+		var peer remote.NodePeer
+		if answered, peer = s.pingNodeVersion(ctx, nodeID); answered == target {
+			return s.nodes.recordCLIVersion(nodeID, answered)
+		}
+		if answered != "" {
+			confirmed, confirmedPeer = answered, peer
+		}
+	}
+	if ctx.Err() != nil {
+		return NodeRecord{}, Err("cancelled")
+	}
+	if current, failure := s.nodes.peer(nodeID); failure == nil && confirmed != "" && current == confirmedPeer {
+		if _, failure := s.nodes.recordCLIVersion(nodeID, confirmed); failure != nil {
+			return NodeRecord{}, failure
+		}
+	}
+	if answered != "" {
+		return NodeRecord{}, Err("node_upgrade_version_mismatch")
+	}
+	return NodeRecord{}, Err("node_upgrade_timeout")
+}
+
+func (m *NodeManager) recordCLIVersion(nodeID, version string) (NodeRecord, *ApiError) {
+	record, apiErr := m.updateRecord(nodeID, func(r *NodeRecord) { r.CLIVersion = version })
+	if apiErr == nil || apiErr.Code == "internal_error" {
+		m.service.Bus.Publish("node.updated", map[string]any{"node_id": nodeID})
+	}
+	return record, apiErr
+}
+
+func (s *Service) pingNodeVersion(ctx context.Context, nodeID string) (string, remote.NodePeer) {
+	peer, failure := s.nodes.peer(nodeID)
+	if failure != nil {
+		return "", nil
+	}
+	pingCtx, cancel := context.WithTimeout(ctx, nodeProbeTimeout)
+	defer cancel()
+	var ping struct {
+		CLIVersion string `json:"cli_version"`
+	}
+	if peer.Call(pingCtx, remote.MethodNodePing, struct{}{}, &ping) != nil {
+		return "", peer
+	}
+	return strings.TrimPrefix(ping.CLIVersion, "v"), peer
 }

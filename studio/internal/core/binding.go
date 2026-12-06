@@ -1,12 +1,58 @@
 package core
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"inferyard/studio/internal/inferyard"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 )
+
+func scanTOMLFields(raw []byte, rejectDupKeys ...string) (map[string]json.RawMessage, error) {
+	fields := map[string]json.RawMessage{}
+	section := ""
+	for _, line := range strings.Split(string(raw), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if strings.HasPrefix(line, "[") {
+			section = strings.Trim(line, "[]")
+			continue
+		}
+		k, v, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		key := section + "." + strings.TrimSpace(k)
+		if slices.Contains(rejectDupKeys, key) {
+			if _, exists := fields[key]; exists {
+				return nil, os.ErrInvalid
+			}
+		}
+		fields[key] = json.RawMessage(strings.TrimSpace(v))
+	}
+	return fields, nil
+}
+
+func BindArgs(candidate, out string, pid int64, endpoint string) ([]string, *ApiError) {
+	if candidate == "" || out == "" || pid <= 0 || endpoint == "" {
+		return nil, Err("invalid_request")
+	}
+	return []string{"config", "bind", "--candidate", CandidateFile(candidate), "--pid", strconv.FormatInt(pid, 10), "--endpoint", endpoint, "--out", out}, nil
+}
+
+func CandidateFile(candidate string) string {
+	if filepath.Ext(candidate) == ".toml" {
+		return candidate
+	}
+	return filepath.Join(candidate, "candidate.toml")
+}
 
 func (s *Service) BindingAlive(bound string) (bool, *ApiError) {
 	w := workspaceRoot(s.userSettings())
@@ -20,48 +66,148 @@ func (s *Service) BindingAlive(bound string) (bool, *ApiError) {
 	if st, err := os.Stat(path); err == nil && st.IsDir() {
 		path = filepath.Join(path, "config.toml")
 	}
-	path, err = Resolve(*w, path)
-	if err != nil {
+	if path, err = Resolve(*w, path); err != nil {
 		return false, Err("invalid_request")
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return false, Err("not_found")
 	}
-	section := ""
-	fields := map[string]int64{}
-	for _, line := range strings.Split(string(raw), "\n") {
-		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "[") {
-			section = strings.Trim(line, "[]")
-			continue
-		}
-		if section != "endpoint" {
-			continue
-		}
-		key, value, ok := strings.Cut(line, "=")
-		key = strings.TrimSpace(key)
-		if !ok || (key != "server_pid" && key != "process_start_ticks") {
-			continue
-		}
-		var n int64
-		if _, seen := fields[key]; seen {
-			return false, Err("cli_error")
-		}
-		if json.Unmarshal([]byte(strings.TrimSpace(value)), &n) != nil || n <= 0 {
-			return false, Err("cli_error")
-		}
-		fields[key] = n
-	}
-	if len(fields) != 2 {
+	fields, err := scanTOMLFields(raw, "endpoint.server_pid", "endpoint.process_start_ticks")
+	if err != nil {
 		return false, Err("cli_error")
 	}
-	ticks, err := processStartTicks(fields["server_pid"])
+	var pid, wantTicks int64
+	if json.Unmarshal(fields["endpoint.server_pid"], &pid) != nil || json.Unmarshal(fields["endpoint.process_start_ticks"], &wantTicks) != nil || pid <= 0 || wantTicks <= 0 {
+		return false, Err("cli_error")
+	}
+	ticks, err := processStartTicks(pid)
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}
 	if err != nil {
 		return false, Err("service_identity_unreadable")
 	}
-	return ticks == fields["process_start_ticks"], nil
+	return ticks == wantTicks, nil
+}
+
+func readConfig(path string) (string, string, string, error) {
+	cfgPath, root, bundle, _, _, err := readConfigWithEndpoint(path)
+	return cfgPath, root, bundle, err
+}
+
+func readConfigWithEndpoint(path string) (string, string, string, int64, int64, error) {
+	if !filepath.IsAbs(path) {
+		return "", "", "", 0, 0, os.ErrInvalid
+	}
+	if st, e := os.Stat(path); e == nil && st.IsDir() {
+		path = filepath.Join(path, "config.toml")
+	}
+	path, e := filepath.EvalSymlinks(path)
+	if e != nil {
+		return "", "", "", 0, 0, e
+	}
+	raw, e := os.ReadFile(path)
+	if e != nil {
+		return "", "", "", 0, 0, e
+	}
+	fields, err := scanTOMLFields(raw, "output.root", "bundle.path", "endpoint.server_pid", "endpoint.process_start_ticks")
+	if err != nil {
+		return "", "", "", 0, 0, err
+	}
+	var root, bundle string
+	var pid, ticks int64
+	if json.Unmarshal(fields["output.root"], &root) != nil || json.Unmarshal(fields["bundle.path"], &bundle) != nil ||
+		json.Unmarshal(fields["endpoint.server_pid"], &pid) != nil || json.Unmarshal(fields["endpoint.process_start_ticks"], &ticks) != nil ||
+		pid <= 0 || ticks <= 0 || root == "" || bundle == "" {
+		return "", "", "", 0, 0, os.ErrInvalid
+	}
+	if !filepath.IsAbs(root) {
+		root = filepath.Join(filepath.Dir(path), root)
+	}
+	if !filepath.IsAbs(bundle) {
+		bundle = filepath.Join(filepath.Dir(path), bundle)
+	}
+	bundleRaw, err := os.ReadFile(bundle)
+	if err != nil {
+		return "", "", "", 0, 0, err
+	}
+	var frozen struct {
+		ID string `json:"bundle_id"`
+	}
+	if json.Unmarshal(bundleRaw, &frozen) != nil || frozen.ID == "" {
+		return "", "", "", 0, 0, os.ErrInvalid
+	}
+	bundleName := strings.TrimSuffix(filepath.Base(bundle), ".json")
+	if bundleName == "" || bundleName == filepath.Base(bundle) {
+		bundleName = inferyard.CanonicalBundleName(frozen.ID)
+	}
+	return path, root, bundleName, pid, ticks, nil
+}
+
+func readConfigReasoning(configPath string) string {
+	raw, err := os.ReadFile(configPath)
+	if err != nil {
+		return ""
+	}
+	fields, _ := scanTOMLFields(raw)
+	var val string
+	if json.Unmarshal(fields["generation.reasoning_mode"], &val) == nil {
+		if parsed, ok := ParseReasoningMode(val); ok {
+			return parsed
+		}
+	}
+	return ""
+}
+
+func readFrozenReasoning(runDir string) string {
+	raw, err := os.ReadFile(filepath.Join(runDir, "inputs.json"))
+	if err != nil {
+		return ""
+	}
+	if gen := obj(payload(raw, "config")["generation"]); gen != nil {
+		if parsed, ok := ParseReasoningMode(str(text(gen["reasoning_mode"]))); ok {
+			return parsed
+		}
+	}
+	return ""
+}
+
+func (s *Service) Discover(ctx context.Context) (inferyard.ServiceDiscovery, *ApiError) {
+	p := s.probe(s.userSettings())
+	if p.Status != "ok" {
+		return inferyard.ServiceDiscovery{}, cliProbeError(p)
+	}
+	out, err := s.exec(ctx, *p.Path, "service", "discover")
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, exec.ErrNotFound) {
+			return inferyard.ServiceDiscovery{}, Err("cli_outdated")
+		}
+		return inferyard.ServiceDiscovery{}, Err("service_discovery_error")
+	}
+	if out.ExitCode == 2 {
+		var header struct {
+			Command string `json:"command"`
+		}
+		if json.Unmarshal(out.Stdout, &header) != nil || header.Command != "service discover" {
+			return inferyard.ServiceDiscovery{}, Err("cli_outdated")
+		}
+	}
+	result, err := inferyard.ParseServiceDiscovery(out.Stdout, out.ExitCode)
+	if err != nil {
+		return inferyard.ServiceDiscovery{}, Err("service_discovery_invalid_response")
+	}
+	if out.ExitCode == 2 || out.ExitCode == 130 {
+		code := "cli_blocked"
+		if out.ExitCode == 130 {
+			code = "cancelled"
+		}
+		e := Err(code)
+		e.Limitations = result.Limitations
+		return result, e
+	}
+	if out.ExitCode == 4 {
+		return result, &ApiError{Code: "service_discovery_error", Limitations: result.Limitations}
+	}
+	return result, nil
 }

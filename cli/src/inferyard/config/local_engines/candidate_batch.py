@@ -6,7 +6,7 @@ from pathlib import Path
 
 from inferyard.bundles.registry import effective_execution_hints
 from inferyard.config.bundle import require_review
-from inferyard.config.community_assets import model_template
+from inferyard.config.community_workspace import model_template
 from inferyard.contracts.engine_profiles import STRATA_SERVER_FAMILIES
 from inferyard.errors import PreflightError
 from inferyard.platforms.gguf_metadata import read_metadata
@@ -240,8 +240,7 @@ def build_candidate_description(config: dict, runtime: dict, declaration_sha256:
         "launch": launch_description(config, runtime["installation"]),
         "assets": {
             "installation": {
-                "path": engine["installation_path"],
-                "sha256": engine["installation_sha256"],
+                "path": engine["installation_path"], "sha256": engine["installation_sha256"],
                 "declaration_sha256": declaration_sha256,
             },
             "model": {"path": model["local_path"], "kind": model["kind"]},

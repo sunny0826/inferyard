@@ -14,12 +14,7 @@ MAX_GENERATION_WIRE_BYTES = 16 * 1024**2
 MAX_SSE_FRAME_BYTES = 256 * 1024
 MAX_INT = 2**63 - 1
 ACTIVE_PHASES = (
-    "accepted_waiting",
-    "preparing",
-    "prefilling",
-    "decoding",
-    "output_draining",
-    "releasing",
+    "accepted_waiting", "preparing", "prefilling", "decoding", "output_draining", "releasing",
 )
 PHASE_RANK = {phase: rank for rank, phase in enumerate(ACTIVE_PHASES)}
 RANK_RELEASED = len(ACTIVE_PHASES)

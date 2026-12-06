@@ -13,6 +13,33 @@ import (
 
 const fakeEngineModeMarker = ".inferyard-fake-mode"
 
+type fakeServerOpts struct {
+	host, port, modelPath, alias, tmplFile string
+	nCtx                                   int64
+}
+
+func parseFakeServerOpts(args []string, defaultPort string, defaultCtx int64) fakeServerOpts {
+	o := fakeServerOpts{host: "127.0.0.1", port: defaultPort, nCtx: defaultCtx}
+	for i := 0; i+1 < len(args); i++ {
+		switch args[i] {
+		case "--host":
+			o.host, i = args[i+1], i+1
+		case "--port":
+			o.port, i = args[i+1], i+1
+		case "-m", "--model":
+			o.modelPath, i = args[i+1], i+1
+		case "--alias", "--served-model-name":
+			o.alias, i = args[i+1], i+1
+		case "-c", "--ctx-size", "--context-length", "--max-model-len":
+			o.nCtx, _ = strconv.ParseInt(args[i+1], 10, 64)
+			i++
+		case "--chat-template-file":
+			o.tmplFile, i = args[i+1], i+1
+		}
+	}
+	return o
+}
+
 func fakeModeBesideExecutable() string {
 	exe, err := os.Executable()
 	if err != nil || exe == "" {
@@ -32,8 +59,7 @@ func stageFakeEngineBinary(t *testing.T, dst, mode string) {
 		t.Fatal(err)
 	}
 	copyExecutableFile(t, testBin, dst)
-	markerPath := filepath.Join(filepath.Dir(dst), fakeEngineModeMarker)
-	if err := os.WriteFile(markerPath, []byte(mode+"\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(filepath.Dir(dst), fakeEngineModeMarker), []byte(mode+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -63,53 +89,24 @@ func serveStandaloneFakeEngine(args []string) {
 		fmt.Println("version: 10743 (adfffbe41)")
 		os.Exit(0)
 	}
-	host, port, modelPath, alias := "127.0.0.1", "", "", ""
-	var nCtx int64
-	for i := 0; i < len(args); i++ {
-		if i+1 >= len(args) {
-			break
-		}
-		switch args[i] {
-		case "--host":
-			host = args[i+1]
-			i++
-		case "--port":
-			port = args[i+1]
-			i++
-		case "-m", "--model":
-			modelPath = args[i+1]
-			i++
-		case "--alias", "--served-model-name":
-			alias = args[i+1]
-			i++
-		case "-c", "--ctx-size", "--context-length", "--max-model-len":
-			nCtx, _ = strconv.ParseInt(args[i+1], 10, 64)
-			i++
-		}
+	o := parseFakeServerOpts(args, "", 0)
+	if o.alias == "" && o.modelPath != "" {
+		o.alias = filepath.Base(o.modelPath)
 	}
-	if alias == "" && modelPath != "" {
-		alias = filepath.Base(modelPath)
-	}
-	if port == "" || modelPath == "" || nCtx <= 0 {
+	if o.port == "" || o.modelPath == "" || o.nCtx <= 0 {
 		os.Exit(2)
 	}
 	mux := http.NewServeMux()
-	mux.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	})
+	mux.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.HandleFunc("/v1/models", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, map[string]any{"data": []map[string]any{
-			{"id": alias, "object": "model"},
-		}})
+		writeJSON(w, map[string]any{"data": []map[string]any{{"id": o.alias, "object": "model"}}})
 	})
 	mux.HandleFunc("/props", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, map[string]any{
-			"model_path": modelPath,
-			"default_generation_settings": map[string]any{
-				"n_ctx": nCtx,
-			},
+			"model_path":                  o.modelPath,
+			"default_generation_settings": map[string]any{"n_ctx": o.nCtx},
 		})
 	})
-	_ = http.ListenAndServe(host+":"+port, mux)
+	_ = http.ListenAndServe(o.host+":"+o.port, mux)
 	os.Exit(1)
 }

@@ -9,8 +9,7 @@ from urllib.parse import urlsplit
 from inferyard import SCHEMA_VERSION
 from inferyard.config.loader import LoadedConfig, validate_runtime_config
 from inferyard.config.plan_inputs import read_frozen_plan, read_frozen_plan_with_artifacts, source_bytes
-from inferyard.contracts.batch_envelope import validate_batch_envelope
-from inferyard.contracts.comparison_types import JSONRecord
+from inferyard.contracts.json_digest import validate_batch_envelope, JSONRecord
 from inferyard.contracts.engine_profiles import is_local
 from inferyard.contracts.validation import Document, json_bytes
 from inferyard.errors import ContractError, EvidenceError, PreflightError, UnsupportedFormat
@@ -115,8 +114,7 @@ def bind_service(loaded, endpoint_url=None, server_pid=None, api_key_env=None, s
     binding = {
         "schema_version": SCHEMA_VERSION,
         "source": "operator_binding" if endpoint_url else "frozen_configuration",
-        "previous_endpoint": original,
-        "effective_endpoint": config["endpoint"],
+        "previous_endpoint": original, "effective_endpoint": config["endpoint"],
     }
     return replace(loaded, config=Document.parse("config", config)), binding
 

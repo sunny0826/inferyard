@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 
 from inferyard.application.types import CommandRequest
 from inferyard.cli.arguments import ArgumentError
-from inferyard.contracts.comparison_types import JSONValue
+from inferyard.contracts.json_digest import JSONValue
 from inferyard.contracts.endpoint import validate_endpoint
 from inferyard.errors import ContractError
 
@@ -20,31 +20,14 @@ _COMMUNITY_COMMANDS = frozenset(
 )
 _PRESERVE_LINK_COMMANDS = _COMMUNITY_COMMANDS | frozenset(
     {
-        "model acquire",
-        "model acquire-polystrata",
-        "engine acquire",
-        "engine prepare",
-        "engine prepare-polystrata",
-        "engine prepare-strata",
-        "engine prepare-venv",
-        "engine check",
-        "engine detect",
-        "engine init-installation",
-        "assets scan",
-        "serve prepare",
+        "model acquire", "model acquire-polystrata", "engine acquire", "engine prepare",
+        "engine prepare-polystrata", "engine prepare-strata", "engine prepare-venv", "engine check",
+        "engine detect", "engine init-installation", "assets scan", "serve prepare",
     }
 )
 _PATH_LIST_KEYS = (
-    "report_runs",
-    "models_roots",
-    "engine_roots",
-    "extra_paths",
-    "runtime_roots",
-    "left_runs",
-    "right_runs",
-    "left_configs",
-    "right_configs",
-    "out_paths",
+    "report_runs", "models_roots", "engine_roots", "extra_paths", "runtime_roots", "left_runs",
+    "right_runs", "left_configs", "right_configs", "out_paths",
 )
 
 
@@ -107,9 +90,7 @@ def _validate_config_create(values: dict[str, JSONValue]) -> None:
                 "local installations do not accept --profile, --preflight or --model-source"
             )
         context, tokens, timeout = (
-            values.get("context_size"),
-            values.get("max_tokens"),
-            values.get("timeout_seconds"),
+            values.get("context_size"), values.get("max_tokens"), values.get("timeout_seconds"),
         )
         if context is not None and not 1 <= context <= 524288:
             raise ArgumentError("--context-size must be in 1..524288")
@@ -188,8 +169,7 @@ def build_request(
     fit_execution = cmd == "engine-fit run"
     rerun_execution = cmd == "run" and values.get("from_run") is not None
     experiment_execution = values.get("frozen_plan") is not None or cmd in (
-        "resume",
-        "prepare-length",
+        "resume", "prepare-length",
     )
     if (
         values.get("frozen_plan")

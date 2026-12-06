@@ -11,13 +11,12 @@ import struct
 import tempfile
 
 from inferyard.platforms.platform_io import sync_directory
-from inferyard.provisioning.acquire_errors import failure_details
+from inferyard.provisioning.preparation_io import (
+    failure_details, NewDirectory, PreparationError, linked,
+)
 from inferyard.provisioning.polystrata_archive import resolve_polystrata_source, stage_archive_file
-from inferyard.provisioning.preparation_io import NewDirectory, PreparationError, linked
 from inferyard.provisioning.runtime_archive import (
-    extract_safe_tar,
-    extract_safe_zip,
-    strip_single_root,
+    extract_safe_tar, extract_safe_zip, strip_single_root,
 )
 from inferyard.provisioning.transfer_progress import ProgressEmitter
 
@@ -231,9 +230,8 @@ def install_prebuilt_binary(
         archive_path, _, _ = stage_archive_file(
             staging, remote_source=remote_src, local_archive=local_archive,
             expected_sha256=expected_sha256, timeout_seconds=timeout_seconds,
-            proxy_origin=proxy_origin, client=client, emitter=emitter,
-            stage="setup_engine", step=3, step_total=4,
-            download_detail="downloading prebuilt strata-poly",
+            proxy_origin=proxy_origin, client=client, emitter=emitter, stage="setup_engine", step=3,
+            step_total=4, download_detail="downloading prebuilt strata-poly",
             local_detail="extracting prebuilt strata-poly",
         )
         output = _extract_prebuilt(archive_path, staging / "extracted", kind=kind, system=system)

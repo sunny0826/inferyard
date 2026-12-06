@@ -11,13 +11,10 @@ def distribution(values, excluded=0):
     values = sorted(values)
     count = len(values)
     return {
-        "sample_count": count,
-        "excluded": excluded,
-        "min": values[0] if count else None,
+        "sample_count": count, "excluded": excluded, "min": values[0] if count else None,
         "p50": values[math.ceil(count * 0.5) - 1] if count else None,
         "p95": values[math.ceil(count * 0.95) - 1] if count >= 20 else None,
-        "max": values[-1] if count else None,
-        "quantile_method": "nearest_rank.phase2.v1",
+        "max": values[-1] if count else None, "quantile_method": "nearest_rank.phase2.v1",
         "p95_reason": "insufficient_samples" if count < 20 else None,
         "p95_exploratory": 20 <= count < 100,
     }
@@ -35,19 +32,16 @@ def request_timing(row):
         obs = row.get(key)
         ok = valid and type(obs) is int and start <= obs <= end
         result[code] = {
-            "value": (obs - start) / 1e6 if ok else None,
-            "unit": "ms",
+            "value": (obs - start) / 1e6 if ok else None, "unit": "ms",
             "reason": None if ok else missing if valid and obs is None else "invalid_timing",
         }
     tokens = row.get("completion_tokens")
     usage = row.get("token_source") == "endpoint.usage" and row.get("token_scope") == "completion_tokens"
     ok = valid and end > start and is_nonneg_int(tokens) and usage
     result["L04"] = {
-        "value": tokens * 1e9 / (end - start) if ok else None,
-        "unit": "token/s",
+        "value": tokens * 1e9 / (end - start) if ok else None, "unit": "token/s",
         "reason": None if ok else "usage_or_positive_duration_missing",
-        "source": row.get("token_source"),
-        "scope": row.get("token_scope"),
+        "source": row.get("token_source"), "scope": row.get("token_scope"),
     }
     capture, arrivals = row.get("arrival_capture"), row.get("block_arrivals", [])
     reason = (
@@ -62,11 +56,8 @@ def request_timing(row):
         else []
     )
     result["L05"] = {
-        "unit": "ms",
-        "reason": reason,
-        "intervals": intervals,
-        "distribution": distribution(intervals),
-        "source": "decoded_delta" if capture else None,
+        "unit": "ms", "reason": reason, "intervals": intervals,
+        "distribution": distribution(intervals), "source": "decoded_delta" if capture else None,
     }
     result.update(engine_rates(row))
     return result

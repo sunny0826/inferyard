@@ -1,7 +1,7 @@
 package pages
 
 import (
-	"context"
+	"cmp"
 	"encoding/json"
 	"strings"
 	"time"
@@ -43,30 +43,23 @@ func eventsMayRecoverCLI(events []core.Event, reset bool) bool {
 }
 
 func (s *viewState) captureCLIRecoverySnapshot() cliRecoverySnapshot {
-	if s == nil || s.preview != nil || s.service == nil {
+	if s == nil || s.preview != nil || s.service == nil || (s.ctx != nil && s.ctx.Err() != nil) {
 		return cliRecoverySnapshot{}
 	}
-	if s.ctx != nil && s.ctx.Err() != nil {
-		return cliRecoverySnapshot{}
-	}
-	epoch := s.settingsSequence()
-	cliGen := s.service.CLIGeneration()
-	ready := s.service.Readiness()
+	epoch, cliGen, ready := s.settingsSequence(), s.service.CLIGeneration(), s.service.Readiness()
 	if ready.CLI.Status != "ok" {
 		return cliRecoverySnapshot{}
 	}
-	ctx := s.ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	return cliRecoverySnapshot{
-		valid:          true,
-		epoch:          epoch,
-		cliGen:         cliGen,
-		ready:          ready,
-		cliUpgrade:     s.service.CLIUpgradeStatus(),
-		checks:         s.service.EngineChecks(),
-		serveSupported: s.service.ServeSupported(ctx),
+		valid: true, epoch: epoch, cliGen: cliGen, ready: ready,
+		cliUpgrade: s.service.CLIUpgradeStatus(), checks: s.service.EngineChecks(),
+		serveSupported: s.service.ServeSupported(s.nodeContext()),
+	}
+}
+
+func clearOutdatedErr(err **core.ApiError) {
+	if *err != nil && (*err).Code == "cli_outdated" {
+		*err = nil
 	}
 }
 
@@ -74,31 +67,21 @@ func (s *viewState) applyCLIRecoverySnapshot(snap cliRecoverySnapshot) {
 	if !snap.valid || (s.ctx != nil && s.ctx.Err() != nil) {
 		return
 	}
-	if snap.cliGen > s.appliedCLIGen {
-		s.appliedCLIGen = snap.cliGen
-	}
+	s.appliedCLIGen = max(s.appliedCLIGen, snap.cliGen)
 	wasNotOK := s.ready.CLI.Status != "ok"
 	if s.refreshBatchCurrent(snap.epoch) {
 		s.ready = snap.ready
 	} else {
 		s.ready.CLI = snap.ready.CLI
 	}
-	if s.device.LastError != nil && s.device.LastError.Code == "cli_outdated" {
-		s.device.LastError = nil
-	}
-	if s.registry.ModelError != nil && s.registry.ModelError.Code == "cli_outdated" {
-		s.registry.ModelError = nil
-	}
+	clearOutdatedErr(&s.device.LastError)
+	clearOutdatedErr(&s.registry.ModelError)
 	for i := range s.nodes.snapshots {
 		if s.nodes.snapshots[i].Record.NodeID != core.LocalNodeID {
 			continue
 		}
-		if s.nodes.snapshots[i].DeviceSnapshot.LastError != nil && s.nodes.snapshots[i].DeviceSnapshot.LastError.Code == "cli_outdated" {
-			s.nodes.snapshots[i].DeviceSnapshot.LastError = nil
-		}
-		if s.nodes.snapshots[i].AssetsSnapshot.AssetsError != nil && s.nodes.snapshots[i].AssetsSnapshot.AssetsError.Code == "cli_outdated" {
-			s.nodes.snapshots[i].AssetsSnapshot.AssetsError = nil
-		}
+		clearOutdatedErr(&s.nodes.snapshots[i].DeviceSnapshot.LastError)
+		clearOutdatedErr(&s.nodes.snapshots[i].AssetsSnapshot.AssetsError)
 		if ver := strings.TrimPrefix(strings.TrimSpace(emptyText(snap.ready.CLI.Version)), "v"); ver != "" {
 			s.nodes.snapshots[i].Record.CLIVersion = ver
 		}
@@ -108,13 +91,11 @@ func (s *viewState) applyCLIRecoverySnapshot(snap cliRecoverySnapshot) {
 	if wasNotOK || !s.checks.Supported {
 		s.checks = snap.checks
 	}
-	s.serveSupported = snap.serveSupported
-	s.serveProbing = false
+	s.serveSupported, s.serveProbing = snap.serveSupported, false
 	s.applyCLIUpgradeState(snap.cliUpgrade)
 	if wasNotOK {
 		if s.failure != nil && s.failure.Code == "cli_outdated" {
-			s.failure = nil
-			s.failurePage = ""
+			s.failure, s.failurePage = nil, ""
 		}
 		if s.win != nil && s.progress == nil && s.benchFlowOpen {
 			s.hydrating = true
@@ -143,14 +124,10 @@ func cliOutdatedSummary(version *string) string {
 }
 
 func (s *viewState) upgradeCLI() {
-	if s.simulate(previewPrepareEnvironment) {
+	if s.simulate(previewPrepareEnvironment) || s.service == nil || s.cliAutoUpgradeActive() {
 		return
 	}
-	if s.service == nil || s.cliAutoUpgradeActive() {
-		return
-	}
-	s.cliInstallStatus = ""
-	s.cliUpgradeDismissedSeq = 0
+	s.cliInstallStatus, s.cliUpgradeDismissedSeq = "", 0
 	s.workAs("upgrade-cli", func() (string, *core.ApiError) {
 		defer s.updateView(func() { s.cliInstallStatus = "" })
 		_, e := s.service.UpgradeCLI(s.ctx, func(message string) {
@@ -168,13 +145,27 @@ func (s *viewState) upgradeCLI() {
 }
 
 func (s *viewState) effectiveCLIUpgradeMessage(c *ui.Context) string {
-	if msg := strings.TrimSpace(s.cliUpgrade.Message); msg != "" {
-		return msg
-	}
-	if msg := strings.TrimSpace(s.cliInstallStatus); msg != "" {
-		return msg
-	}
-	return tr(c, "onboarding.cli.upgrading_status")
+	return cmp.Or(strings.TrimSpace(s.cliUpgrade.Message), strings.TrimSpace(s.cliInstallStatus), tr(c, "onboarding.cli.upgrading_status"))
+}
+
+func (s *viewState) renderSetupProgressStatus(c *ui.Context, key, labelKey string, showProgress bool, elapsed time.Duration) {
+	t := tokens(c)
+	ui.Column(c.Key(key)).FillWidth().MinHeight(44).Gap(t.Density.Tight).Transition(sizeHeightTransition(c)).Children(func() {
+		if showProgress {
+			progressBar(c, -1, tr(c, labelKey))
+			if elapsed >= loadingSlowThreshold {
+				ui.Text(c, tr(c, "onboarding.setup.slow_notice")).TextColor(c.Theme().TextMuted)
+			}
+		}
+		if s.cliInstallStatus != "" {
+			hRow(c, t.Density.Row, func() {
+				if showProgress {
+					dotLoader(c, dots.PatternOrbit, 14, t.Color.Active.Solid, "")
+				}
+				ui.Text(c, s.cliInstallStatus)
+			})
+		}
+	})
 }
 
 func (s *viewState) setupGuide(c *ui.Context) {
@@ -187,7 +178,7 @@ func (s *viewState) setupGuide(c *ui.Context) {
 				host := ui.Column(c.Key("auto-upgrade-cli")).FillWidth().Gap(t.Density.Row)
 				_, elapsed := delayedElapsed(c, host, "auto-upgrade-cli", true)
 				host.Children(func() {
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+					hRow(c, t.Density.Row, func() {
 						dotLoader(c, dots.PatternOrbit, 14, t.Color.Active.Solid, "")
 						ui.Text(c, s.effectiveCLIUpgradeMessage(c)).TextColor(c.Theme().TextMuted)
 					})
@@ -213,29 +204,11 @@ func (s *viewState) setupGuide(c *ui.Context) {
 				row := ui.Row(c.Key("upgrade-cli-actions")).Wrap().AlignItems(ui.Center).Gap(t.Density.Row)
 				showProgress, elapsed = delayedElapsed(c, row, "upgrade-cli", upgrading)
 				row.Children(func() {
-					if primaryActionButton(c, tr(c, "onboarding.cli.upgrade_button"), upgrading).Disabled(s.busy).Clicked() {
-						s.upgradeCLI()
-					}
-					button(c, tr(c, "common.action.go_settings")).Disabled(s.busy).OnClick(func() { s.openGeneralSettings() })
+					primaryActionButton(c, tr(c, "onboarding.cli.upgrade_button"), upgrading).Disabled(s.busy).OnClick(s.upgradeCLI)
+					button(c, tr(c, "common.action.go_settings")).Disabled(s.busy).OnClick(s.openGeneralSettings)
 				})
 			}
-			ui.Column(c.Key("upgrade-cli-status")).FillWidth().MinHeight(44).Gap(t.Density.Tight).
-				Transition(sizeHeightTransition(c)).Children(func() {
-				if showProgress {
-					progressBar(c, -1, tr(c, "onboarding.cli.upgrade_progress"))
-					if elapsed >= loadingSlowThreshold {
-						ui.Text(c, tr(c, "onboarding.setup.slow_notice")).TextColor(c.Theme().TextMuted)
-					}
-				}
-				if s.cliInstallStatus != "" {
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-						if showProgress {
-							dotLoader(c, dots.PatternOrbit, 14, t.Color.Active.Solid, "")
-						}
-						ui.Text(c, s.cliInstallStatus)
-					})
-				}
-			})
+			s.renderSetupProgressStatus(c, "upgrade-cli-status", "onboarding.cli.upgrade_progress", showProgress, elapsed)
 		})
 		return
 	}
@@ -246,27 +219,9 @@ func (s *viewState) setupGuide(c *ui.Context) {
 		row := ui.Row(c.Key("setup-actions")).Wrap().AlignItems(ui.Center).Gap(t.Density.Row)
 		showProgress, elapsed := delayedElapsed(c, row, "prepare-env", preparing)
 		row.Children(func() {
-			if primaryActionButton(c, tr(c, "onboarding.setup.prepare_button"), preparing).Disabled(s.busy).Clicked() {
-				s.prepareEnvironment()
-			}
-			button(c, tr(c, "common.action.go_settings")).Disabled(s.busy).OnClick(func() { s.openGeneralSettings() })
+			primaryActionButton(c, tr(c, "onboarding.setup.prepare_button"), preparing).Disabled(s.busy).OnClick(s.prepareEnvironment)
+			button(c, tr(c, "common.action.go_settings")).Disabled(s.busy).OnClick(s.openGeneralSettings)
 		})
-		ui.Column(c.Key("setup-progress-status")).FillWidth().MinHeight(44).Gap(t.Density.Tight).
-			Transition(sizeHeightTransition(c)).Children(func() {
-			if showProgress {
-				progressBar(c, -1, tr(c, "onboarding.setup.progress_label"))
-				if elapsed >= loadingSlowThreshold {
-					ui.Text(c, tr(c, "onboarding.setup.slow_notice")).TextColor(c.Theme().TextMuted)
-				}
-			}
-			if s.cliInstallStatus != "" {
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-					if showProgress {
-						dotLoader(c, dots.PatternOrbit, 14, t.Color.Active.Solid, "")
-					}
-					ui.Text(c, s.cliInstallStatus)
-				})
-			}
-		})
+		s.renderSetupProgressStatus(c, "setup-progress-status", "onboarding.setup.progress_label", showProgress, elapsed)
 	})
 }

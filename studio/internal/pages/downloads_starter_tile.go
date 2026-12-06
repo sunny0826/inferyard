@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"cmp"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -16,9 +17,7 @@ func starterAnyBenchmark(opts []starterOption) (hasScore, hasSpeed bool, speedKe
 		}
 		if k, v := starterBenchmarkSpeedText(opt.Benchmark); v != "" {
 			hasSpeed = true
-			if speedKey == "" {
-				speedKey = k
-			}
+			speedKey = cmp.Or(speedKey, k)
 		}
 	}
 	return hasScore, hasSpeed, speedKey
@@ -32,17 +31,8 @@ func starterRowCompact(c *ui.Context, onCanvas, showScoreCol, showSpeedCol bool)
 	if width <= 0 {
 		return false
 	}
-	metricsW := float32(223)
-	if showScoreCol {
-		metricsW += 114
-	}
-	if showSpeedCol {
-		metricsW += 104
-	}
-	chromeW := float32(379)
-	if !onCanvas {
-		chromeW += 36
-	}
+	metricsW := float32(223) + pick(showScoreCol, float32(114), 0) + pick(showSpeedCol, float32(104), 0)
+	chromeW := float32(379) + pick(!onCanvas, float32(36), 0)
 	return width-chromeW-metricsW < 250
 }
 
@@ -51,36 +41,21 @@ func (s *viewState) starterOptionRow(c *ui.Context, key string, opt starterOptio
 	selected := selectedIdx != nil && *selectedIdx == idx
 	compact := starterRowCompact(c, onCanvas, showScoreCol, showSpeedCol)
 	rad := t.Radius.Surface
-	padY, padX := float32(13), t.Card.PaddingX
-	if !onCanvas {
-		padY, padX = 11, 14
-	}
+	padY, padX := pick(onCanvas, float32(13), float32(11)), pick(onCanvas, t.Card.PaddingX, float32(14))
 	rowCard := ui.RadioBase(c.Key(key), selectedIdx, idx).Column().FillWidth().MinWidth(0).Gap(t.Density.Row).
 		Padding(padY, padX).Radius(rad).
 		Label(trf(c, "downloads.starter.select_option_label", "id", opt.ModelID))
 
-	bg := t.Color.Sunken
-	border := t.Color.BorderSubtle
-	if onCanvas {
-		bg = t.Color.Surface
-		border = t.Color.BorderDefault
-	}
-	if c.Preferences().HighContrast {
-		border = t.Color.BorderDefault
-	}
-	if selected {
-		bg = t.Color.Surface
-		if c.Theme().Dark {
-			bg = t.Color.Elevated
-		}
-		border = t.Color.Accent
+	bg := pick(onCanvas, t.Color.Surface, t.Color.Sunken)
+	border := pick(onCanvas || c.Preferences().HighContrast, t.Color.BorderDefault, t.Color.BorderSubtle)
+	switch {
+	case selected:
+		bg, border = pick(c.Theme().Dark, t.Color.Elevated, t.Color.Surface), t.Color.Accent
 		applyAccentBorderOverlay(rowCard, t.Color.Accent, rad)
-	} else if rowCard.Pressed() {
-		bg = t.Color.SurfacePressed
-		border = t.Color.BorderStrong
-	} else if rowCard.Hovered() {
-		bg = t.Color.SurfaceHover
-		border = t.Color.BorderStrong
+	case rowCard.Pressed():
+		bg, border = t.Color.SurfacePressed, t.Color.BorderStrong
+	case rowCard.Hovered():
+		bg, border = t.Color.SurfaceHover, t.Color.BorderStrong
 	}
 	rowCard.Background(bg)
 	if !selected {
@@ -93,7 +68,7 @@ func (s *viewState) starterOptionRow(c *ui.Context, key string, opt starterOptio
 	}
 
 	summary := ""
-	if entry, ok := core.CatalogEntryByID(opt.ModelID); ok && strings.TrimSpace(entry.Summary) != "" {
+	if entry, ok := core.CatalogEntryByID(opt.ModelID); ok {
 		summary = strings.TrimSpace(entry.Summary)
 	}
 	engineMeta := starterEngineDisplayLabel(opt.Engine, opt.Backend)
@@ -101,12 +76,11 @@ func (s *viewState) starterOptionRow(c *ui.Context, key string, opt starterOptio
 		engineMeta += " · " + deviceLabel(opt.Backend)
 	}
 
-	title := starterOptionTitle(opt)
+	title, displayedSummary := starterOptionTitle(opt), "· "+summary
 	var titleEl, engineEl, summaryEl ui.Element
-	displayedSummary := "· " + summary
 
 	rowCard.Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Section).Children(func() {
+		hCenter(c, t.Density.Section, func() {
 			ui.Row(c).Grow(1).MinWidth(220).AlignItems(ui.Center).Gap(t.Density.Stack).Children(func() {
 				checkCircle := ui.Box(c).Size(18, 18).Radius(t.Radius.Full).AlignItems(ui.Center).Justify(ui.Center).Shrink(0)
 				if selected {
@@ -116,7 +90,6 @@ func (s *viewState) starterOptionRow(c *ui.Context, key string, opt starterOptio
 				} else {
 					checkCircle.Border(1.5, t.Color.BorderStrong)
 				}
-
 				modelIconBox(c, opt.ModelTitle+" "+emptyText(opt.Family)+" "+opt.ModelID, 36, t.Radius.Control)
 
 				hasFit := opt.FitLevel != "" && opt.FitLevel != "fits"
@@ -139,21 +112,20 @@ func (s *viewState) starterOptionRow(c *ui.Context, key string, opt starterOptio
 					})
 					ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(5).Children(func() {
 						renderBrandEngineIcon(c, opt.Engine, 12, t.Color.FgSecondary)
-						engineEl = ui.Text(c, engineMeta).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
+						engineEl = secondaryCaption(c, engineMeta).MinWidth(0).SingleLine()
 						if hasFit {
 							starterInlineStatus(c, deviceLabel(opt.FitLevel), starterFitState(opt.FitLevel))
 						}
 						if showSummary {
-							summaryEl = ui.Text(c, displayedSummary).FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary).Grow(1).Basis(0).MinWidth(0).SingleLine()
+							summaryEl = tertiaryCaption(c, displayedSummary).Grow(1).Basis(0).MinWidth(0).SingleLine()
 						}
 					})
 				})
 			})
-
 			if !compact {
 				renderStarterRowMetricColumns(c, opt, showScoreCol, showSpeedCol, defaultSpeedKey)
 			}
-		})
+		}).FillWidth()
 
 		if compact {
 			cardDivider(c)
@@ -176,8 +148,7 @@ func (s *viewState) starterOptionRow(c *ui.Context, key string, opt starterOptio
 }
 
 func starterInlineStatus(c *ui.Context, label string, kind stateKind) {
-	t := tokens(c)
-	scale := stateScale(c, kind)
+	t, scale := tokens(c), stateScale(c, kind)
 	ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(4).Padding(0, 0, 0, 3).Label(label).Children(func() {
 		ui.Box(c).Size(5, 5).Shrink(0).Radius(t.Radius.Full).Background(scale.Solid)
 		ui.Text(c, label).FontSize(t.Type.Caption).FontWeight(500).TextColor(scale.Fg).SingleLine()
@@ -186,48 +157,27 @@ func starterInlineStatus(c *ui.Context, label string, kind stateKind) {
 
 func renderStarterRowMetricColumns(c *ui.Context, opt starterOption, showScoreCol, showSpeedCol bool, defaultSpeedKey string) {
 	t := tokens(c)
-	cell := func(w float32, label, val string, valColor ui.Color, bold bool) {
+	cellOrDash := func(w float32, label, val string, valColor ui.Color) {
 		ui.Column(c).Width(w).Shrink(0).AlignItems(ui.End).Gap(2).Children(func() {
 			ui.Text(c, label).FontSize(t.Type.ShellDetail).TextColor(t.Color.FgTertiary).SingleLine()
-			el := ui.Text(c, val).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(valColor).SingleLine()
-			if bold {
+			el := ui.Text(c, cmp.Or(val, "—")).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(pick(val != "", valColor, t.Color.FgTertiary)).SingleLine()
+			if val != "" {
 				el.FontWeight(600)
 			}
 		})
 	}
-
 	ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(12).Children(func() {
 		ui.Box(c).Width(1).Height(28).Shrink(0).Background(t.Color.BorderDefault)
-		cellOrDash := func(w float32, label, val string, valColor ui.Color) {
-			if val != "" {
-				cell(w, label, val, valColor, true)
-			} else {
-				cell(w, label, "—", t.Color.FgTertiary, false)
-			}
-		}
 		if showScoreCol {
 			cellOrDash(102, tr(c, "downloads.starter.metric.zh_core"), starterBenchmarkScoreText(opt.Benchmark), t.Color.FgPrimary)
 		}
 		if showSpeedCol {
 			sk, sv := starterBenchmarkSpeedText(opt.Benchmark)
-			if sk == "" {
-				sk = defaultSpeedKey
-			}
-			cellOrDash(92, tr(c, sk), sv, stateColor(c, stateSuccess))
+			cellOrDash(92, tr(c, cmp.Or(sk, defaultSpeedKey)), sv, stateColor(c, stateSuccess))
 		}
-		dlVal, ramVal, ctxVal := "", "", ""
-		if opt.EstimatedDownloadBytes > 0 {
-			dlVal = formatDownloadBytes(opt.EstimatedDownloadBytes)
-		}
-		if opt.EstimatedRAMBytes > 0 {
-			ramVal = formatDownloadBytes(opt.EstimatedRAMBytes)
-		}
-		if opt.RecommendedContext > 0 {
-			ctxVal = starterContextShort(opt.RecommendedContext)
-		}
-		cellOrDash(76, tr(c, "downloads.starter.metric.download"), dlVal, t.Color.FgPrimary)
-		cellOrDash(66, tr(c, "downloads.starter.metric.ram"), ramVal, t.Color.FgPrimary)
-		cellOrDash(44, tr(c, "common.context"), ctxVal, t.Color.FgPrimary)
+		cellOrDash(76, tr(c, "downloads.starter.metric.download"), pick(opt.EstimatedDownloadBytes > 0, formatDownloadBytes(opt.EstimatedDownloadBytes), ""), t.Color.FgPrimary)
+		cellOrDash(66, tr(c, "downloads.starter.metric.ram"), pick(opt.EstimatedRAMBytes > 0, formatDownloadBytes(opt.EstimatedRAMBytes), ""), t.Color.FgPrimary)
+		cellOrDash(44, tr(c, "common.context"), pick(opt.RecommendedContext > 0, starterContextShort(opt.RecommendedContext), ""), t.Color.FgPrimary)
 	})
 }
 
@@ -237,37 +187,35 @@ func (s *viewState) starterOptionTile(c *ui.Context, st *downloadsUIState, idx i
 
 func renderStarterTileMetrics(c *ui.Context, opt starterOption) {
 	t := tokens(c)
-	ui.Row(c).FillWidth().Wrap().Gap(t.Density.Stack).Children(func() {
-		if score := starterBenchmarkScoreText(opt.Benchmark); score != "" {
-			starterTileMetric(c, tr(c, "downloads.starter.metric.zh_core"), score)
+	metric := func(label, value string) {
+		if value == "" {
+			return
 		}
+		ui.Column(c).Gap(t.Density.Hairline).Children(func() {
+			ui.Text(c, label).FontSize(t.Type.ShellDetail).TextColor(t.Color.FgTertiary).SingleLine()
+			ui.Text(c, value).FontSize(t.Type.Caption).Bold().FontFeatures("tnum").TextColor(t.Color.FgPrimary).SingleLine()
+		})
+	}
+	hWrap(c, t.Density.Stack, func() {
+		metric(tr(c, "downloads.starter.metric.zh_core"), starterBenchmarkScoreText(opt.Benchmark))
 		if speedKey, speedVal := starterBenchmarkSpeedText(opt.Benchmark); speedVal != "" {
-			starterTileMetric(c, tr(c, speedKey), speedVal)
+			metric(tr(c, speedKey), speedVal)
 		}
 		if opt.EstimatedDownloadBytes > 0 {
-			starterTileMetric(c, tr(c, "downloads.starter.metric.download"), formatDownloadBytes(opt.EstimatedDownloadBytes))
+			metric(tr(c, "downloads.starter.metric.download"), formatDownloadBytes(opt.EstimatedDownloadBytes))
 		}
 		if opt.EstimatedRAMBytes > 0 {
-			starterTileMetric(c, tr(c, "downloads.starter.metric.ram"), formatDownloadBytes(opt.EstimatedRAMBytes))
+			metric(tr(c, "downloads.starter.metric.ram"), formatDownloadBytes(opt.EstimatedRAMBytes))
 		}
 		if opt.RecommendedContext > 0 {
-			starterTileMetric(c, tr(c, "common.context"), starterContextShort(opt.RecommendedContext))
+			metric(tr(c, "common.context"), starterContextShort(opt.RecommendedContext))
 		}
-	})
-}
-
-func starterTileMetric(c *ui.Context, label, value string) {
-	t := tokens(c)
-	ui.Column(c).Gap(t.Density.Hairline).Children(func() {
-		ui.Text(c, label).FontSize(t.Type.ShellDetail).TextColor(t.Color.FgTertiary).SingleLine()
-		ui.Text(c, value).FontSize(t.Type.Caption).Bold().FontFeatures("tnum").TextColor(t.Color.FgPrimary).SingleLine()
 	})
 }
 
 func (s *viewState) renderStarterRecommendedArgsStrip(c *ui.Context, key string, chosen starterOption) {
 	collapseReveal(c, key+"-reveal", len(chosen.RecommendedArgs) > 0, 0, func() {
-		t := tokens(c)
-		argsText := strings.Join(chosen.RecommendedArgs, " ")
+		t, argsText := tokens(c), strings.Join(chosen.RecommendedArgs, " ")
 		applyMaterial(c, ui.Row(c.Key(key)).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Padding(t.Density.Inset), materialInset).Children(func() {
 			inlineBadge(c, tr(c, "downloads.starter.recommended_args"), stateInfo, badgeOptions{Style: badgeSoft, Size: sizeSM})
 			ui.Text(c, argsText).Selectable().FontSize(t.Type.Caption).FontFeatures("tnum").Grow(1).MinWidth(160)
@@ -281,30 +229,25 @@ func (s *viewState) renderStarterRecommendedArgsStrip(c *ui.Context, key string,
 func (s *viewState) renderStarterInstalledCTAs(c *ui.Context, chosen starterOption) {
 	if svc, running := s.findRunningStarterService(chosen); running {
 		if usageURL, ok := serviceLocalURL(svc); ok {
-			if outlineButton(c, tr(c, "common.usage_examples")).Clicked() {
+			outlineButton(c, tr(c, "common.usage_examples")).OnClick(func() {
 				s.openServiceUsageDrawer(usageURL, s.serviceModelTitle(c, svc), serviceEngineTitle(svc))
-			}
+			})
 		}
-		if morphingLabelButton(c, "starter-primary-cta", components.ButtonPrimary, sizeMD, tr(c, "overview.rec.action.view_service")).Clicked() {
+		morphingLabelButton(c, "starter-primary-cta", components.ButtonPrimary, sizeMD, tr(c, "overview.rec.action.view_service")).OnClick(func() {
 			s.navigateTo("services", "")
-		}
+		})
 		return
 	}
 	canStart := !s.busy && (!s.remoteView() || s.activeNodeOnline())
-	if outlineButton(c, tr(c, "overview.rec.action.configure_run")).Disabled(!canStart).Clicked() {
-		s.launchStarterOption(chosen, true)
-	}
-	if morphingLabelButton(c, "starter-primary-cta", components.ButtonPrimary, sizeMD, tr(c, "overview.rec.action.run_now")).Disabled(!canStart).Clicked() {
-		s.launchStarterOption(chosen, false)
-	}
+	outlineButton(c, tr(c, "overview.rec.action.configure_run")).Disabled(!canStart).OnClick(func() { s.launchStarterOption(chosen, true) })
+	morphingLabelButton(c, "starter-primary-cta", components.ButtonPrimary, sizeMD, tr(c, "overview.rec.action.run_now")).Disabled(!canStart).OnClick(func() { s.launchStarterOption(chosen, false) })
 }
 
 func (s *viewState) starterPrimaryCTA(c *ui.Context, st *downloadsUIState, chosen starterOption, navigateToDownloads bool) {
-	variant := components.ButtonPrimary
-	label := ""
-	disabled := s.busy
+	variant, label, disabled := components.ButtonPrimary, "", s.busy
 	var onClick func()
 	var fallbackModelURL string
+	startOpt := func() { s.startStarterOption(chosen, navigateToDownloads) }
 
 	switch chosen.Engine {
 	case "polystrata":
@@ -314,15 +257,11 @@ func (s *viewState) starterPrimaryCTA(c *ui.Context, st *downloadsUIState, chose
 			s.renderStarterInstalledCTAs(c, chosen)
 			return
 		} else {
-			label = tr(c, "downloads.starter.cta.install_polystrata")
-			if s.isEngineFamilyInstalled("polystrata") {
-				label = tr(c, "downloads.starter.cta.install_polystrata_model")
-			}
-			onClick = func() { s.startStarterOption(chosen, navigateToDownloads) }
+			label = tr(c, pick(s.isEngineFamilyInstalled("polystrata"), "downloads.starter.cta.install_polystrata_model", "downloads.starter.cta.install_polystrata"))
+			onClick = startOpt
 		}
 	case "mlx-lm", "vllm":
-		engineInstalled := s.isStarterEngineInstalled(chosen)
-		modelInstalled := s.isStarterModelInstalled(chosen)
+		engineInstalled, modelInstalled := s.isStarterEngineInstalled(chosen), s.isStarterModelInstalled(chosen)
 		if engineInstalled && modelInstalled {
 			s.renderStarterInstalledCTAs(c, chosen)
 			return
@@ -331,38 +270,26 @@ func (s *viewState) starterPrimaryCTA(c *ui.Context, st *downloadsUIState, chose
 		} else if entry, ok := core.CatalogEntryByID(chosen.ModelID); ok && s.isModelEntryDownloading(entry) {
 			variant, label, disabled = components.ButtonSecondary, tr(c, "downloads.action.downloading"), true
 		} else {
-			label = tr(c, "downloads.starter.cta.download_bundle")
-			switch {
-			case engineInstalled:
-				label = tr(c, "downloads.starter.cta.download_model")
-			case modelInstalled:
-				label = tr(c, "downloads.starter.cta.download_engine")
-			}
-			onClick = func() { s.startStarterOption(chosen, navigateToDownloads) }
+			label = tr(c, pick(engineInstalled, "downloads.starter.cta.download_model", pick(modelInstalled, "downloads.starter.cta.download_engine", "downloads.starter.cta.download_bundle")))
+			onClick = startOpt
 		}
 	default:
-		engineInstalled := s.isStarterEngineInstalled(chosen)
-		modelInstalled := s.isStarterModelInstalled(chosen)
+		engineInstalled, modelInstalled := s.isStarterEngineInstalled(chosen), s.isStarterModelInstalled(chosen)
 		if engineInstalled && modelInstalled {
 			s.renderStarterInstalledCTAs(c, chosen)
 			return
 		}
 		hostPlatform := s.downloadsHostPlatform()
-		engineURL := starterDirectEngineURL(s.starterRecommendation(), hostPlatform, chosen)
-		modelURL := starterModelURLForOption(chosen, st.modelSource)
+		engineURL, modelURL := starterDirectEngineURL(s.starterRecommendation(), hostPlatform, chosen), starterModelURLForOption(chosen, st.modelSource)
 		switch {
 		case engineInstalled && modelURL != "":
-			label = tr(c, "downloads.starter.cta.download_model")
-			onClick = func() { s.startStarterOption(chosen, navigateToDownloads) }
+			label, onClick = tr(c, "downloads.starter.cta.download_model"), startOpt
 		case modelInstalled && engineURL != "":
-			label = tr(c, "downloads.starter.cta.download_engine")
-			onClick = func() { s.startStarterOption(chosen, navigateToDownloads) }
+			label, onClick = tr(c, "downloads.starter.cta.download_engine"), startOpt
 		case !engineInstalled && !modelInstalled && engineURL != "" && modelURL != "":
-			label = tr(c, "downloads.starter.cta.download_bundle")
-			onClick = func() { s.startStarterOption(chosen, navigateToDownloads) }
+			label, onClick = tr(c, "downloads.starter.cta.download_bundle"), startOpt
 		default:
-			label = tr(c, "downloads.starter.cta.view_engine_install")
-			disabled = false
+			label, disabled = tr(c, "downloads.starter.cta.view_engine_install"), false
 			onClick = func() {
 				if navigateToDownloads {
 					s.navigateTo("engines", "")

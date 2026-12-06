@@ -11,8 +11,7 @@ from inferyard.analysis.scoring import ScoringContext
 from inferyard.contracts.json_digest import digest
 from inferyard.contracts.validation import validate_document
 from inferyard.errors import EvidenceError
-from inferyard.evidence.journal import trial_for
-from inferyard.evidence.run_records import RunRecords
+from inferyard.evidence.journal import trial_for, RunRecords
 from inferyard.evidence.storage import read_json, sha256_file
 from inferyard.extensions.extension_evidence import ExtensionJournal
 from inferyard.extensions.total_observer_control import run_total
@@ -20,8 +19,7 @@ from inferyard.platforms.external_cpu import read_boot_id
 from inferyard.platforms.identity import environment_snapshot
 from inferyard.platforms.resources import ResourceSampler
 from inferyard.runtime.overhead_runner import ResourceOffSampler, request_projection
-from inferyard.runtime.safety import SafetyGuard
-from inferyard.runtime.safety_trace import SafetyTrace
+from inferyard.runtime.safety import SafetyGuard, SafetyTrace
 from inferyard.runtime.trial_runner import TrialDependencies, run_trial
 
 
@@ -71,7 +69,7 @@ class BaselineJournal(RunRecords):
         self.snapshot(name, row["payload"])
 
     def _publish_prepared(self, row):
-        from inferyard.evidence.request_snapshots import snapshot_filename
+        from inferyard.evidence.reference import snapshot_filename
 
         self.snapshot(snapshot_filename(self.run_id, row["phase"], row["ordinal"]), row["body"])
 
@@ -98,13 +96,9 @@ class BaselineJournal(RunRecords):
 
     def buffer(self):
         return {
-            "definition": "trial_control_baseline.v1",
-            "run_id": self.run_id,
-            "clock_id": self.clock_id,
-            "snapshots": self.snapshots,
-            "events": self.events,
-            "observations": self.observations,
-            "requests": self.data()["requests"],
+            "definition": "trial_control_baseline.v1", "run_id": self.run_id,
+            "clock_id": self.clock_id, "snapshots": self.snapshots, "events": self.events,
+            "observations": self.observations, "requests": self.data()["requests"],
             "preservation": "memory_during_arm_file_after_measured_close",
         }
 

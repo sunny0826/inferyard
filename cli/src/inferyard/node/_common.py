@@ -3,42 +3,21 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import os
-from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
 
+from inferyard._io import atomic_write_json, now_iso as now_iso, read_json_dict as read_json_dict
 from inferyard.provisioning.preparation_io import linked
 
 SAFE_ID_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")
 
 
-def now_iso() -> str:
-    return datetime.now(UTC).isoformat()
-
-
 def set_status(record: dict, status: str) -> None:
-    record["state"] = status
-    record["status"] = status
+    record["state"] = record["status"] = status
 
 
 def write_atomic_json(path: Path, value: dict, *, ensure_ascii: bool = True) -> None:
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(
-        json.dumps(value, ensure_ascii=ensure_ascii, indent=2) + "\n", encoding="utf-8"
-    )
-    os.replace(tmp, path)
-
-
-def read_json_dict(path: Path, *, allow_symlink: bool = True) -> dict[str, Any] | None:
-    if not path.is_file() or (not allow_symlink and path.is_symlink()):
-        return None
-    try:
-        doc = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    return doc if isinstance(doc, dict) else None
+    atomic_write_json(path, value, ensure_ascii=ensure_ascii, allow_nan=True, mode=None, sync_parent=False)
 
 
 def check_no_symlink_ancestors(target: Path, root: Path, error_msg: str) -> None:
@@ -55,39 +34,25 @@ def check_no_symlink_ancestors(target: Path, root: Path, error_msg: str) -> None
 
 def build_initial_job_record(job_id: str, kind: str, *, queued: bool, extra: dict) -> dict:
     return {
-        "job_id": job_id,
-        "task_id": job_id,
-        "kind": kind,
-        "status": "starting",
-        "state": "starting",
-        "queued": queued,
-        "preparation_stage": "preparing",
-        **extra,
-        "code": None,
-        "created_at": now_iso(),
-        "started_at": None,
-        "finished_at": None,
-        "evidence_dir": None,
-        "run_path": None,
+        "job_id": job_id, "task_id": job_id, "kind": kind, "status": "starting",
+        "state": "starting", "queued": queued, "preparation_stage": "preparing", **extra,
+        "code": None, "created_at": now_iso(), "started_at": None, "finished_at": None,
+        "evidence_dir": None, "run_path": None,
     }
 
 
 def build_temp_service_plan(
-    candidate_toml: Path,
-    *,
-    default_family: str | None = None,
+    candidate_toml: Path, *, default_family: str | None = None,
     default_adapter: str = "local_openai_v1",
 ) -> dict:
     from inferyard.application.types import CommandRequest
-    from inferyard.config.local_engines.inspection import describe as describe_candidate
+    from inferyard.config.local_engines.binding import describe as describe_candidate
 
     desc = describe_candidate(CommandRequest("config describe", candidate=candidate_toml))
     launch = desc["launch"]
     return {
-        "argv": list(launch["argv"]),
-        "working_directory": launch.get("working_directory"),
-        "environment": dict(launch.get("environment") or {}),
-        "endpoint": desc["endpoint"]["url"],
+        "argv": list(launch["argv"]), "working_directory": launch.get("working_directory"),
+        "environment": dict(launch.get("environment") or {}), "endpoint": desc["endpoint"]["url"],
         "family": desc.get("family") or default_family if default_family else desc["family"],
         "adapter": desc.get("adapter") or default_adapter,
         "model_path": desc["assets"]["model"]["path"],
@@ -111,9 +76,7 @@ async def start_temp_service(
 
     started = await supervisor.start(
         {
-            "plan": plan,
-            "port": port,
-            "model_name": spec["model_name"],
+            "plan": plan, "port": port, "model_name": spec["model_name"],
             "engine_name": spec["engine_name"],
         }
     )
@@ -152,22 +115,14 @@ async def run_polling_task(stop_ev: asyncio.Event, interval: float, tick_fn) -> 
 
 
 def bind_candidate_sync(
-    candidate_toml: Path,
-    server_pid: int,
-    endpoint_url: str,
-    bound_dir: Path,
-    *,
-    execute_fn,
+    candidate_toml: Path, server_pid: int, endpoint_url: str, bound_dir: Path, *, execute_fn,
 ) -> Path:
     from inferyard.application.types import CommandRequest
 
     code, res = execute_fn(
         CommandRequest(
-            "config bind",
-            candidate=candidate_toml,
-            server_pid=server_pid,
-            endpoint_url=endpoint_url,
-            out=bound_dir,
+            "config bind", candidate=candidate_toml, server_pid=server_pid,
+            endpoint_url=endpoint_url, out=bound_dir,
         )
     )
     if code != 0:

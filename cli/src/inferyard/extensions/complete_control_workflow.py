@@ -4,8 +4,8 @@ import asyncio
 
 from inferyard.errors import EvidenceError, PreflightError
 from inferyard.extensions.extension_evidence import ExtensionJournal
-from inferyard.extensions.independent_guard import IndependentGuard
 from inferyard.extensions.total_control_runtime import execute_complete, read_trial_plan
+from inferyard.extensions.workflow import IndependentGuard
 from inferyard.platforms.identity import static_preflight
 from inferyard.provenance import tool_source_hash
 from inferyard.registry import adapter_factory
@@ -16,11 +16,7 @@ from inferyard.runtime.trial_runner import TrialDependencies
 
 async def live_complete(plan, loaded, out, *, source_identity=None):
     from inferyard.extensions.workflow import (
-        cancel_task,
-        digest,
-        finalize_live_packet,
-        prepare_live_redactor,
-        write_live_snapshots,
+        cancel_task, digest, finalize_live_packet, prepare_live_redactor, write_live_snapshots,
         write_stop_snapshot,
     )
 

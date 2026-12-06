@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -20,8 +21,6 @@ import (
 
 func newUpdateTestService(t *testing.T, opts UpdateOptions) *Service {
 	t.Helper()
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
 	if opts.StagingRoot == "" {
 		opts.StagingRoot = filepath.Join(t.TempDir(), "staging")
 	}
@@ -32,15 +31,21 @@ func newUpdateTestService(t *testing.T, opts UpdateOptions) *Service {
 		opts.CheckTimeout = 5 * time.Second
 	}
 	opts.AllowInsecureHTTP = true
-	s, err := New(ctx, Options{
-		SettingsPath:  filepath.Join(t.TempDir(), "settings.json"),
-		HostStatePath: filepath.Join(t.TempDir(), "host.json"),
-		Update:        opts,
-	})
-	if err != nil {
-		t.Fatal(err)
+	return newTestService(t, Options{Update: opts})
+}
+
+func newLinuxUpdateSvc(t *testing.T, apiURL string, mutate ...func(*UpdateOptions)) *Service {
+	t.Helper()
+	opts := UpdateOptions{
+		APIURL: apiURL, CurrentVersion: "0.9.9", GOOS: "linux", GOARCH: "amd64",
+		InspectTarget: func() updateInstallTarget {
+			return updateInstallTarget{CanSelfUpdate: true, ExePath: "/opt/inferyard/inferyard-studio"}
+		},
 	}
-	return s
+	for _, fn := range mutate {
+		fn(&opts)
+	}
+	return newUpdateTestService(t, opts)
 }
 
 func sha256Hex(raw []byte) string {
@@ -58,34 +63,86 @@ func buildTestTarGz(t *testing.T, files map[string][]byte, symlinks map[string]s
 		if strings.HasSuffix(name, "inferyard-studio") {
 			mode = 0o755
 		}
-		if err := tw.WriteHeader(&tar.Header{
-			Name:     name,
-			Mode:     mode,
-			Size:     int64(len(content)),
-			Typeflag: tar.TypeReg,
-		}); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := tw.Write(content); err != nil {
-			t.Fatal(err)
-		}
+		must(t, tw.WriteHeader(&tar.Header{Name: name, Mode: mode, Size: int64(len(content)), Typeflag: tar.TypeReg}))
+		_, err := tw.Write(content)
+		must(t, err)
 	}
 	for name, target := range symlinks {
-		if err := tw.WriteHeader(&tar.Header{
-			Name:     name,
-			Typeflag: tar.TypeSymlink,
-			Linkname: target,
-		}); err != nil {
-			t.Fatal(err)
-		}
+		must(t, tw.WriteHeader(&tar.Header{Name: name, Typeflag: tar.TypeSymlink, Linkname: target}))
 	}
-	if err := tw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := gz.Close(); err != nil {
-		t.Fatal(err)
-	}
+	must(t, tw.Close())
+	must(t, gz.Close())
 	return buf.Bytes()
+}
+
+type mockUpdateServer struct {
+	srv               *httptest.Server
+	tag               atomic.Value
+	payload           []byte
+	badPayload        []byte
+	checksumHex       string
+	contentLength     string
+	serveCorrupted    atomic.Bool
+	slowDownload      atomic.Bool
+	failChecks        atomic.Bool
+	failFirstCheck    bool
+	failFirstAsset    bool
+	checkHits         atomic.Int32
+	assetHits         atomic.Int32
+	firstAssetStarted chan struct{}
+	firstAssetOnce    sync.Once
+}
+
+func newMockUpdateServer(t *testing.T, payload []byte) *mockUpdateServer {
+	t.Helper()
+	m := &mockUpdateServer{payload: payload, checksumHex: sha256Hex(payload), firstAssetStarted: make(chan struct{})}
+	m.tag.Store("v0.10.0")
+	m.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tag, _ := m.tag.Load().(string)
+		assetName := "inferyard-studio-" + tag + "-linux-amd64.tar.gz"
+		switch r.URL.Path {
+		case "/latest":
+			hits := m.checkHits.Add(1)
+			if m.failChecks.Load() || (m.failFirstCheck && hits == 1) {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(githubReleasePayload{
+				TagName: tag, HTMLURL: m.srv.URL + "/releases/" + tag,
+				Assets: []githubReleaseAsset{
+					{Name: assetName, BrowserDownloadURL: m.srv.URL + "/asset", Size: int64(len(m.payload))},
+					{Name: "SHA256SUMS", BrowserDownloadURL: m.srv.URL + "/SHA256SUMS", Size: 128},
+				},
+			})
+		case "/asset":
+			hits := m.assetHits.Add(1)
+			m.firstAssetOnce.Do(func() { close(m.firstAssetStarted) })
+			if m.failFirstAsset && hits == 1 {
+				w.WriteHeader(http.StatusBadGateway)
+				return
+			}
+			body := m.payload
+			if m.serveCorrupted.Load() && len(m.badPayload) > 0 {
+				body = m.badPayload
+			}
+			if m.contentLength != "" {
+				w.Header().Set("Content-Length", m.contentLength)
+			}
+			if m.slowDownload.Load() {
+				_, _ = w.Write(body[:1024])
+				if f, ok := w.(http.Flusher); ok {
+					f.Flush()
+				}
+				<-r.Context().Done()
+				return
+			}
+			_, _ = w.Write(body)
+		case "/SHA256SUMS":
+			_, _ = w.Write([]byte(m.checksumHex + "  " + assetName + "\n"))
+		}
+	}))
+	t.Cleanup(m.srv.Close)
+	return m
 }
 
 func TestUpdateDownloadVerifyChecksumRejectionCancelAndRetry(t *testing.T) {
@@ -93,59 +150,17 @@ func TestUpdateDownloadVerifyChecksumRejectionCancelAndRetry(t *testing.T) {
 	badPayload := append([]byte(nil), goodPayload...)
 	badPayload[42] ^= 0xff
 
-	var serveCorrupted atomic.Bool
-	var slowDownload atomic.Bool
-	serveCorrupted.Store(true)
-
-	var srv *httptest.Server
-	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/latest":
-			_ = json.NewEncoder(w).Encode(githubReleasePayload{
-				TagName: "v0.10.0",
-				HTMLURL: srv.URL + "/releases/v0.10.0",
-				Assets: []githubReleaseAsset{
-					{Name: "inferyard-studio-v0.10.0-linux-amd64.tar.gz", BrowserDownloadURL: srv.URL + "/asset", Size: int64(len(goodPayload))},
-					{Name: "SHA256SUMS", BrowserDownloadURL: srv.URL + "/SHA256SUMS", Size: 120},
-				},
-			})
-		case "/asset":
-			payload := goodPayload
-			if serveCorrupted.Load() {
-				payload = badPayload
-			}
-			w.Header().Set("Content-Length", "102400")
-			if slowDownload.Load() {
-				_, _ = w.Write(payload[:1024])
-				if f, ok := w.(http.Flusher); ok {
-					f.Flush()
-				}
-				<-r.Context().Done()
-				return
-			}
-			_, _ = w.Write(payload)
-		case "/SHA256SUMS":
-			_, _ = w.Write([]byte(sha256Hex(goodPayload) + "  inferyard-studio-v0.10.0-linux-amd64.tar.gz\n"))
-		}
-	}))
-	defer srv.Close()
+	m := newMockUpdateServer(t, goodPayload)
+	m.badPayload, m.contentLength = badPayload, "102400"
+	m.serveCorrupted.Store(true)
 
 	stagingRoot := filepath.Join(t.TempDir(), "staging")
-	s := newUpdateTestService(t, UpdateOptions{
-		APIURL:              srv.URL + "/latest",
-		CurrentVersion:      "0.9.9",
-		GOOS:                "linux",
-		GOARCH:              "amd64",
-		StagingRoot:         stagingRoot,
-		DisableAutoDownload: true,
-		InspectTarget: func() updateInstallTarget {
-			return updateInstallTarget{CanSelfUpdate: true, ExePath: "/opt/inferyard/inferyard-studio"}
-		},
+	s := newLinuxUpdateSvc(t, m.srv.URL+"/latest", func(o *UpdateOptions) {
+		o.StagingRoot, o.DisableAutoDownload = stagingRoot, true
 	})
 
-	if _, err := s.CheckForUpdate(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	_, err := s.CheckForUpdate(context.Background())
+	must(t, err)
 
 	st, err := s.DownloadUpdate(context.Background())
 	if err == nil || st.State != UpdateError || st.ErrorCode != "update_checksum_mismatch" || st.FallbackPath != "" {
@@ -155,13 +170,10 @@ func TestUpdateDownloadVerifyChecksumRejectionCancelAndRetry(t *testing.T) {
 		t.Fatalf("corrupted staging files were not deleted: %v", entries)
 	}
 
-	serveCorrupted.Store(false)
-	slowDownload.Store(true)
+	m.serveCorrupted.Store(false)
+	m.slowDownload.Store(true)
 	dlDone := make(chan struct{})
-	go func() {
-		_, _ = s.DownloadUpdate(context.Background())
-		close(dlDone)
-	}()
+	go func() { _, _ = s.DownloadUpdate(context.Background()); close(dlDone) }()
 	wait(t, func() bool { return s.UpdateStatus().State == UpdateDownloading })
 	cancelled := s.CancelUpdate()
 	<-dlDone
@@ -172,7 +184,7 @@ func TestUpdateDownloadVerifyChecksumRejectionCancelAndRetry(t *testing.T) {
 		t.Fatalf("cancelled staging files were not deleted: %v", entries)
 	}
 
-	slowDownload.Store(false)
+	m.slowDownload.Store(false)
 	st, err = s.DownloadUpdate(context.Background())
 	if err != nil || st.State != UpdateReadyToApply || st.DownloadedBytes != int64(len(goodPayload)) {
 		t.Fatalf("retry download failed: state=%+v err=%v", st, err)
@@ -180,81 +192,61 @@ func TestUpdateDownloadVerifyChecksumRejectionCancelAndRetry(t *testing.T) {
 }
 
 func TestUpdateCheckPrimaryAndFallback(t *testing.T) {
-	var primaryStatus atomic.Int32
+	var primaryStatus, fallbackHits atomic.Int32
 	primaryStatus.Store(http.StatusOK)
-	var fallbackHits atomic.Int32
 	var lastPrimaryAccept atomic.Value
 
 	var srv *httptest.Server
+	encodeRelease := func(w http.ResponseWriter, tag, assetPath string, size int64) {
+		_ = json.NewEncoder(w).Encode(githubReleasePayload{
+			TagName: tag, HTMLURL: srv.URL + "/releases/" + tag,
+			Assets: []githubReleaseAsset{
+				{Name: "inferyard-studio-" + tag + "-linux-amd64.tar.gz", BrowserDownloadURL: srv.URL + assetPath, Size: size},
+				{Name: "SHA256SUMS", BrowserDownloadURL: srv.URL + "/SHA256SUMS", Size: 64},
+			},
+		})
+	}
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/latest.json":
 			lastPrimaryAccept.Store(r.Header.Get("Accept"))
-			status := int(primaryStatus.Load())
-			if status != http.StatusOK {
-				w.WriteHeader(status)
+			if st := int(primaryStatus.Load()); st != http.StatusOK {
+				w.WriteHeader(st)
 				return
 			}
-			_ = json.NewEncoder(w).Encode(githubReleasePayload{
-				TagName: "v0.10.0",
-				HTMLURL: srv.URL + "/releases/v0.10.0",
-				Assets: []githubReleaseAsset{
-					{Name: "inferyard-studio-v0.10.0-linux-amd64.tar.gz", BrowserDownloadURL: srv.URL + "/asset", Size: 100},
-					{Name: "SHA256SUMS", BrowserDownloadURL: srv.URL + "/SHA256SUMS", Size: 64},
-				},
-			})
+			encodeRelease(w, "v0.10.0", "/asset", 100)
 		case "/fallback":
 			fallbackHits.Add(1)
-			_ = json.NewEncoder(w).Encode(githubReleasePayload{
-				TagName: "v0.10.1",
-				HTMLURL: srv.URL + "/releases/v0.10.1",
-				Assets: []githubReleaseAsset{
-					{Name: "inferyard-studio-v0.10.1-linux-amd64.tar.gz", BrowserDownloadURL: srv.URL + "/asset-fb", Size: 120},
-					{Name: "SHA256SUMS", BrowserDownloadURL: srv.URL + "/SHA256SUMS", Size: 64},
-				},
-			})
+			encodeRelease(w, "v0.10.1", "/asset-fb", 120)
 		}
 	}))
 	defer srv.Close()
 
-	s := newUpdateTestService(t, UpdateOptions{
-		APIURL:              srv.URL + "/latest.json",
-		FallbackAPIURL:      srv.URL + "/fallback",
-		CurrentVersion:      "0.9.9",
-		GOOS:                "linux",
-		GOARCH:              "amd64",
-		DisableAutoDownload: true,
-		InspectTarget: func() updateInstallTarget {
-			return updateInstallTarget{CanSelfUpdate: true, ExePath: "/opt/inferyard/inferyard-studio"}
-		},
+	s := newLinuxUpdateSvc(t, srv.URL+"/latest.json", func(o *UpdateOptions) {
+		o.FallbackAPIURL, o.DisableAutoDownload = srv.URL+"/fallback", true
 	})
 
-	st, err := s.CheckForUpdate(context.Background())
-	if err != nil || st.State != UpdateAvailable || st.Release == nil || st.Release.Version != "0.10.0" {
-		t.Fatalf("primary check failed: state=%+v err=%v", st, err)
-	}
-	if fallbackHits.Load() != 0 {
-		t.Fatalf("expected 0 fallback hits on primary success, got %d", fallbackHits.Load())
-	}
-	if got, _ := lastPrimaryAccept.Load().(string); got != "application/json" {
-		t.Fatalf("expected Accept=application/json for static manifest, got %q", got)
-	}
-
-	primaryStatus.Store(http.StatusNotFound)
-	st, err = s.CheckForUpdate(context.Background())
-	if err != nil || st.State != UpdateAvailable || st.Release == nil || st.Release.Version != "0.10.1" {
-		t.Fatalf("fallback on 404 failed: state=%+v err=%v", st, err)
-	}
-	if fallbackHits.Load() != 1 {
-		t.Fatalf("expected 1 fallback hit after 404, got %d", fallbackHits.Load())
-	}
-
-	primaryStatus.Store(http.StatusServiceUnavailable)
-	st, err = s.CheckForUpdate(context.Background())
-	if err != nil || st.State != UpdateAvailable || st.Release == nil || st.Release.Version != "0.10.1" {
-		t.Fatalf("fallback on 503 failed: state=%+v err=%v", st, err)
-	}
-	if fallbackHits.Load() != 2 {
-		t.Fatalf("expected 2 fallback hits after 503, got %d", fallbackHits.Load())
+	for _, tc := range []struct {
+		status  int32
+		wantVer string
+		wantFB  int32
+	}{
+		{http.StatusOK, "0.10.0", 0},
+		{http.StatusNotFound, "0.10.1", 1},
+		{http.StatusServiceUnavailable, "0.10.1", 2},
+	} {
+		primaryStatus.Store(tc.status)
+		st, err := s.CheckForUpdate(context.Background())
+		if err != nil || st.State != UpdateAvailable || st.Release == nil || st.Release.Version != tc.wantVer {
+			t.Fatalf("status=%d check failed: state=%+v err=%v", tc.status, st, err)
+		}
+		if fallbackHits.Load() != tc.wantFB {
+			t.Fatalf("status=%d fallback hits=%d, want %d", tc.status, fallbackHits.Load(), tc.wantFB)
+		}
+		if tc.status == http.StatusOK {
+			if got, _ := lastPrimaryAccept.Load().(string); got != "application/json" {
+				t.Fatalf("expected Accept=application/json for static manifest, got %q", got)
+			}
+		}
 	}
 }

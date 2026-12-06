@@ -11,10 +11,7 @@ from inferyard.contracts.engine_profiles import STRATA_SERVER_FAMILIES
 from inferyard.errors import PreflightError
 from inferyard.platforms import engine_fit_macos as native
 from inferyard.platforms.identity import (
-    FileIdentity,
-    cached_hash_file,
-    process_start_ticks,
-    service_origin,
+    FileIdentity, cached_hash_file, process_start_ticks, service_origin,
 )
 from inferyard.platforms.local_engines.assets import JsonObject, assets, bound_json
 from inferyard.platforms.local_engines.installation import check_family_platform, darwin
@@ -88,7 +85,7 @@ def _cached(config: JsonObject) -> CachedAssets | None:
 
 
 def validate_binding(binding: JsonObject, config: JsonObject) -> JsonObject:
-    from inferyard.platforms.local_engines.binding_schema import validate
+    from inferyard.platforms.local_engines.installation import validate_binding as validate
 
     return validate(binding, config)
 

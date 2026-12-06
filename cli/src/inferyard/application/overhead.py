@@ -31,10 +31,7 @@ def execute(request):
             restore_signal = install_termination_handler()
             try:
                 return await run_overhead(
-                    plan,
-                    request.trial_id,
-                    loaded[trial["workload_id"]],
-                    request.output_root,
+                    plan, request.trial_id, loaded[trial["workload_id"]], request.output_root,
                     tolerance_ratio=request.tolerance_ratio,
                     max_wall_seconds=request.max_wall_seconds,
                     common_observer=request.common_observer,
@@ -59,10 +56,7 @@ def execute(request):
     ):
         code = 3
     return code, CommandResult(
-        request.command,
-        "passed" if code == 0 else "not_passed",
-        "complete" if result["status"] == "evaluated" else "incomplete",
-        evidence_dir=str(root),
-        limitations=tuple(result["limitations"]),
-        details=result,
+        request.command, "passed" if code == 0 else "not_passed",
+        "complete" if result["status"] == "evaluated" else "incomplete", evidence_dir=str(root),
+        limitations=tuple(result["limitations"]), details=result,
     )

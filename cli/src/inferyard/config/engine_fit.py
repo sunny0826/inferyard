@@ -57,8 +57,8 @@ def validate_cases(cases):
 
 def validate_plan(plan):
     _keys(plan, "schema_version definition plan_id model host engines cases parameters request_count max_request_wall_seconds", "plan")
-    from inferyard.contracts.format_versions import require_version
-    from inferyard.evidence.formats import require_core
+    from inferyard.contracts.json_digest import require_version
+    from inferyard.evidence.storage import require_core
     from inferyard.platforms.model_assets import DEFINITION as MODEL_ASSETS_DEFINITION
 
     _require(_sha(plan["plan_id"]) and plan["plan_id"] == digest({k: v for k, v in plan.items() if k != "plan_id"}), "plan_id")
@@ -188,3 +188,21 @@ def prepare(request):
     request.out.mkdir(parents=True, mode=0o700)
     atomic_bytes(request.out / "plan.json", json_bytes(plan))
     return plan
+
+
+def capabilities():
+    from importlib.resources import files
+    from pathlib import Path
+
+    mlx_script = Path(str(files("inferyard").joinpath("data/engine_fit/mlx_server.py")))
+    return {
+        "schema_version": 3, "definition": "engine_fit_capabilities.v1",
+        "diagnostic": True, "performance_comparison_qualified": False,
+        "engines": [
+            {"id": "vllm", "platforms": ["Linux", "Darwin"], "model_kind": "directory", "execution": "available", "idle_source": "/metrics"},
+            {"id": "llama-cpp", "platforms": ["Linux", "Darwin", "Windows"], "model_kind": "gguf", "execution": "available", "idle_source": "/metrics", "requirement": "externally_started_single_model_llama_server_with_metrics"},
+            {"id": "mlx-lm", "platforms": ["Darwin"], "model_kind": "directory", "execution": "controlled_service_required", "idle_source": "/metrics", "server_script": str(mlx_script), "requirement": "operator_starts_installed_script_in_separate_mlx_environment"},
+            {"id": "lmstudio", "platforms": ["Darwin"], "model_kind": "gguf", "execution": "local_cli_observer_required", "idle_source": "lms:ps", "requirement": "explicit_lms_path_models_root_one_local_instance_link_disabled"},
+            {"id": "ollama", "platforms": [], "model_kind": "gguf", "execution": "blocked", "idle_source": None, "reason": "ollama_service_idle_observation_unavailable", "scope": "tool_observation_gap_not_hardware_or_model_incompatibility"},
+        ],
+    }

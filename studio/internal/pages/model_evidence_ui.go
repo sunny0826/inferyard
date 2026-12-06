@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"cmp"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -20,30 +21,15 @@ func (s *viewState) modelEvidenceFor(modelName string) (core.ModelEvidenceSummar
 		return core.ModelEvidenceSummary{}, false
 	}
 	summary, ok := s.modelEvidence[key]
-	if !ok || summary.Best == nil {
-		return core.ModelEvidenceSummary{}, false
-	}
-	return summary, true
+	return summary, ok && summary.Best != nil
 }
 
 func (s *viewState) bestSpeedForService(svc core.EngineState) (*core.EngineSpeedRecord, bool) {
-	candidates := make([]string, 0, 2)
-	if m := strings.TrimSpace(svc.ModelName); m != "" {
-		candidates = append(candidates, m)
-	}
-	if m := strings.TrimSpace(svc.Model); m != "" {
-		candidates = append(candidates, m)
-	}
+	candidates := appendNonEmpty(nil, strings.TrimSpace(svc.ModelName), strings.TrimSpace(svc.Model))
 	if len(candidates) == 0 {
 		return nil, false
 	}
-	engine := strings.TrimSpace(svc.Family)
-	if engine == "" {
-		engine = strings.TrimSpace(svc.EngineName)
-	}
-	if engine == "" {
-		engine = strings.TrimSpace(svc.Adapter)
-	}
+	engine := cmp.Or(strings.TrimSpace(svc.Family), strings.TrimSpace(svc.EngineName), strings.TrimSpace(svc.Adapter))
 	wantEngine := core.NormalizeEvidenceEngineKey(engine)
 	for _, model := range candidates {
 		if summary, ok := s.modelEvidenceFor(model); ok {
@@ -79,27 +65,16 @@ func (s *viewState) renderModelEvidenceInline(c *ui.Context, m core.ModelAsset) 
 		return false
 	}
 	best := summary.Best
-	label := trf(c, "models.evidence.best",
-		"engine", best.Engine,
-		"tps", fmt.Sprintf("%.1f", best.TokensPerSecond),
-	)
+	label := trf(c, "models.evidence.best", "engine", best.Engine, "tps", fmt.Sprintf("%.1f", best.TokensPerSecond))
 	if len(summary.ByEngine) > 1 {
 		second := summary.ByEngine[1]
 		label = trf(c, "models.evidence.best_compare",
-			"engine", best.Engine,
-			"tps", fmt.Sprintf("%.1f", best.TokensPerSecond),
-			"otherEngine", second.Engine,
-			"otherTps", fmt.Sprintf("%.1f", second.TokensPerSecond),
-		)
+			"engine", best.Engine, "tps", fmt.Sprintf("%.1f", best.TokensPerSecond),
+			"otherEngine", second.Engine, "otherTps", fmt.Sprintf("%.1f", second.TokensPerSecond))
 	}
 	scale := stateScale(c, stateSuccess)
-	btn := components.Button(c, label, components.ButtonGhost).
-		MinHeight(22).
-		Padding(2, t.Density.Row).
-		Radius(t.Radius.Full).
-		FontSize(max(11, t.Type.ShellLabel)).
-		FontFeatures("tnum").
-		AlignSelf(ui.Center).
+	btn := components.Button(c, label, components.ButtonGhost).MinHeight(22).Padding(2, t.Density.Row).Radius(t.Radius.Full).
+		FontSize(max(11, t.Type.ShellLabel)).FontFeatures("tnum").AlignSelf(ui.Center).
 		Label(trf(c, "models.evidence.open_report_label", "model", modelLabel(m)))
 	bg := scale.SubtleBg
 	if best.ReportRef != "" && !btn.IsDisabled() {
@@ -114,10 +89,8 @@ func (s *viewState) renderModelEvidenceInline(c *ui.Context, m core.ModelAsset) 
 	if c.Preferences().HighContrast {
 		btn.Border(1, scale.Border)
 	}
-	if best.ReportRef != "" {
-		if btn.Clicked() {
-			s.openReport(best.ReportRef)
-		}
+	if best.ReportRef != "" && btn.Clicked() {
+		s.openReport(best.ReportRef)
 	}
 	return true
 }
@@ -127,10 +100,7 @@ func serviceMemoryDisplay(c *ui.Context, state core.EngineState) string {
 	if !known {
 		return "—"
 	}
-	if measured {
-		return trf(c, "services.card.metric.memory_measured", "gb", fmt.Sprintf("%.1f", gb))
-	}
-	return trf(c, "services.card.metric.memory_estimated", "gb", fmt.Sprintf("%.1f", gb))
+	return trf(c, pick(measured, "services.card.metric.memory_measured", "services.card.metric.memory_estimated"), "gb", fmt.Sprintf("%.1f", gb))
 }
 
 func exclusivityBadge(c *ui.Context, status string) {
@@ -160,26 +130,19 @@ func (s *viewState) reportExclusivity(ref string) string {
 	if ref == "" {
 		return core.ExclusivityUnknown
 	}
-	base := filepath.Base(ref)
-	if s.reportExclusivities != nil {
-		if status, ok := s.reportExclusivities[ref]; ok && strings.TrimSpace(status) != "" {
+	keys := []string{ref}
+	if base := filepath.Base(ref); base != "" && base != "." && base != "/" {
+		keys = append(keys, base)
+	}
+	for _, k := range keys {
+		if status := strings.TrimSpace(s.reportExclusivities[k]); status != "" {
 			return status
 		}
-		if base != "" && base != "." && base != "/" {
-			if status, ok := s.reportExclusivities[base]; ok && strings.TrimSpace(status) != "" {
-				return status
-			}
-		}
 	}
-	if s.preview != nil {
-		if pm, ok := s.preview.(previewExclusivityMode); ok {
-			if status := pm.reportExclusivity(ref); strings.TrimSpace(status) != "" {
+	if pm, ok := s.preview.(previewExclusivityMode); ok {
+		for _, k := range keys {
+			if status := strings.TrimSpace(pm.reportExclusivity(k)); status != "" {
 				return status
-			}
-			if base != "" && base != "." && base != "/" {
-				if status := pm.reportExclusivity(base); strings.TrimSpace(status) != "" {
-					return status
-				}
 			}
 		}
 	}
@@ -211,30 +174,21 @@ func (s *viewState) renderEngineUpdateAction(c *ui.Context, eng core.EngineAsset
 	if s.activeEngineUpdateTaskActive(eng, upd) {
 		ui.Box(c).Label(tr(c, "models.engine.action.updating")).Children(func() {
 			outlineIconButton(c, remixicon.CircleArrowUp, tr(c, "models.engine.action.updating")).
-				Label(updateLabel).
-				Description(targetLabel).
-				Disabled(true)
+				Label(updateLabel).Description(targetLabel).Disabled(true)
 		})
 		return
 	}
 	if upd.CanOneClickUpdate() {
 		ui.Box(c).Label(tr(c, "models.engine.action.one_click_update")).Children(func() {
-			btn := primaryIconButton(c, remixicon.CircleArrowUp, tr(c, "models.engine.action.one_click_update")).
-				Label(updateLabel).
-				Description(targetLabel).
-				Disabled(s.busy || !s.activeNodeOnline())
-			if btn.Clicked() {
-				s.updateActiveEngine(eng, upd)
-			}
+			primaryIconButton(c, remixicon.CircleArrowUp, tr(c, "models.engine.action.one_click_update")).
+				Label(updateLabel).Description(targetLabel).Disabled(s.busy || !s.activeNodeOnline()).
+				OnClick(func() { s.updateActiveEngine(eng, upd) })
 		})
 		return
 	}
 	ui.Box(c).Label(tr(c, "models.engine.action.update")).Children(func() {
-		btn := outlineIconButton(c, remixicon.ExternalLink, tr(c, "models.engine.action.update")).
-			Label(updateLabel).
-			Description(targetLabel).
-			Disabled(s.busy || !s.activeNodeOnline())
-		if btn.Clicked() {
+		outlineIconButton(c, remixicon.ExternalLink, tr(c, "models.engine.action.update")).
+			Label(updateLabel).Description(targetLabel).Disabled(s.busy || !s.activeNodeOnline()).OnClick(func() {
 			if strings.TrimSpace(upd.HintCommand) != "" {
 				s.copyDownloadText(c, tr(c, "downloads.copy_subject.install_cmd"), upd.HintCommand)
 				return
@@ -250,25 +204,18 @@ func (s *viewState) renderEngineUpdateAction(c *ui.Context, eng core.EngineAsset
 				}
 				delete(st.selectedBuild, upd.Family)
 				s.nodes.remoteEngineUpgradeExplicit = true
-				if eng.Deletable {
-					s.nodes.remoteEngineUpgradePath = eng.Path
-				} else {
-					s.nodes.remoteEngineUpgradePath = ""
-				}
+				s.nodes.remoteEngineUpgradePath = pick(eng.Deletable, eng.Path, "")
 				s.nodes.remoteEngineDetails = upd.Family
 				return
 			}
 			s.triggerEngineUpdate(eng, upd)
-		}
+		})
 	})
 }
 
 func pickUpdateCatalogRelease(upd core.EngineUpdateInfo, preferred, all []core.EngineRelease) (core.EngineRelease, bool) {
 	wantID := strings.TrimSpace(upd.ReleaseID)
-	wantVer := strings.TrimSpace(upd.ReleaseVersion)
-	if wantVer == "" {
-		wantVer = strings.TrimSpace(upd.LatestVersion)
-	}
+	wantVer := cmp.Or(strings.TrimSpace(upd.ReleaseVersion), strings.TrimSpace(upd.LatestVersion))
 	for _, list := range [][]core.EngineRelease{preferred, all} {
 		if wantID != "" {
 			for _, rel := range list {
@@ -292,17 +239,11 @@ func (s *viewState) triggerEngineUpdate(eng core.EngineAsset, upd core.EngineUpd
 	familyID := strings.TrimSpace(eng.Family)
 	if familyID == "" {
 		lower := strings.ToLower(eng.Name)
-		switch {
-		case strings.Contains(lower, "polystrata"):
-			familyID = "polystrata"
-		case strings.Contains(lower, "llama"):
-			familyID = "llama-cpp"
-		case strings.Contains(lower, "mlx"):
-			familyID = "mlx-lm"
-		case strings.Contains(lower, "vllm"):
-			familyID = "vllm"
-		case strings.Contains(lower, "lmstudio"):
-			familyID = "lmstudio"
+		for _, pair := range [][2]string{{"polystrata", "polystrata"}, {"llama", "llama-cpp"}, {"mlx", "mlx-lm"}, {"vllm", "vllm"}, {"lmstudio", "lmstudio"}} {
+			if strings.Contains(lower, pair[0]) {
+				familyID = pair[1]
+				break
+			}
 		}
 	}
 	fam, ok := s.engineCatalogRegistry().FamilyByID(familyID)
@@ -310,8 +251,7 @@ func (s *viewState) triggerEngineUpdate(eng core.EngineAsset, upd core.EngineUpd
 		s.openLocalEngineWizard(familyID)
 		return
 	}
-	st := s.ensureDownloadsUI()
-	hostPlatform := s.downloadsHostPlatform()
+	st, hostPlatform := s.ensureDownloadsUI(), s.downloadsHostPlatform()
 	hostReleases := fam.ReleasesForPlatform(hostPlatform, false)
 	if len(hostReleases) == 0 {
 		hostReleases = fam.Releases
@@ -327,8 +267,7 @@ func (s *viewState) triggerEngineUpdate(eng core.EngineAsset, upd core.EngineUpd
 	if rel.Channel != core.ReleaseStable && rel.Channel != core.ReleaseLatest {
 		st.drawerStableOnly = false
 	}
-	st.selectedRelease[fam.ID] = rel.ID
-	st.selectedBuild[fam.ID] = ""
+	st.selectedRelease[fam.ID], st.selectedBuild[fam.ID] = rel.ID, ""
 	build := pickEngineBuildForPlatform(st, fam.ID, rel, hostPlatform)
 	st.openEngineDrawer(fam.ID, rel.ID, build.Platform, build.ID)
 }

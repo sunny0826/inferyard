@@ -11,7 +11,7 @@ import math
 import shutil
 import subprocess
 import time
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor
 
 from inferyard.errors import PreflightError
 from inferyard.platforms.device_gpu import _no_window_flags
@@ -99,9 +99,8 @@ class NvidiaGpuMemory:
         try:
             pids = attributed_pids(pid, ticks, workers)
             proc = self.run(
-                [self.executable, *QUERY_ARGS],
-                capture_output=True, text=True, timeout=QUERY_TIMEOUT_S,
-                check=False, creationflags=_no_window_flags(),
+                [self.executable, *QUERY_ARGS], capture_output=True, text=True,
+                timeout=QUERY_TIMEOUT_S, check=False, creationflags=_no_window_flags(),
             )
             if proc.returncode != 0:
                 reason = "source_unavailable"
@@ -116,16 +115,8 @@ class NvidiaGpuMemory:
         except OSError, psutil.Error, subprocess.SubprocessError:
             reason = "source_unavailable"
         return {
-            "phase": phase,
-            "request_id": request_id,
-            "metric_name": METRIC,
-            "value": None if reason else value,
-            "unit": "bytes",
-            "source": SOURCE,
-            "read_started_ns": started,
-            "read_finished_ns": self.clock(),
-            "server_pid": pid,
-            "process_start_ticks": ticks,
-            "missing_reason": reason,
-            "collector": COLLECTOR,
+            "phase": phase, "request_id": request_id, "metric_name": METRIC,
+            "value": None if reason else value, "unit": "bytes", "source": SOURCE,
+            "read_started_ns": started, "read_finished_ns": self.clock(), "server_pid": pid,
+            "process_start_ticks": ticks, "missing_reason": reason, "collector": COLLECTOR,
         }

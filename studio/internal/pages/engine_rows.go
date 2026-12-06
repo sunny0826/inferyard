@@ -16,11 +16,7 @@ import (
 )
 
 func engineTrackKey(family, name, version, distribution, backend string) string {
-	familyID := strings.ToLower(strings.TrimSpace(family))
-	if familyID == "" {
-		familyID = strings.ToLower(strings.TrimSpace(name))
-	}
-	key := familyID
+	key := cmp.Or(strings.ToLower(strings.TrimSpace(family)), strings.ToLower(strings.TrimSpace(name)))
 	if core.IsPrismLlamaEngine(name, version, distribution) {
 		key += ":prism"
 	}
@@ -37,11 +33,10 @@ var (
 )
 
 type engineVersionKey struct {
-	class int
-	nums  [3]int
-	pre   []string
-	post  int
-	raw   string
+	class, post int
+	nums        [3]int
+	pre         []string
+	raw         string
 }
 
 func parseSemverTriplet(m []string) ([3]int, bool) {
@@ -65,15 +60,15 @@ func parseEngineVersionKey(version string) engineVersionKey {
 	if trimmed == "" {
 		return key
 	}
-	if plus := strings.Index(trimmed, "+"); plus >= 0 {
-		trimmed = strings.TrimSpace(trimmed[:plus])
+	if before, _, ok := strings.Cut(trimmed, "+"); ok {
+		trimmed = strings.TrimSpace(before)
 		key.raw = trimmed
 	}
 	if m := pep440CandidatePattern.FindStringSubmatch(trimmed); m != nil {
-		nums, ok := parseSemverTriplet(m)
-		n, err := strconv.Atoi(m[5])
-		if ok && err == nil {
-			key.class, key.nums, key.pre = 0, nums, []string{strings.ToLower(m[4]), strconv.Itoa(n)}
+		if nums, ok := parseSemverTriplet(m); ok {
+			if n, err := strconv.Atoi(m[5]); err == nil {
+				key.class, key.nums, key.pre = 0, nums, []string{strings.ToLower(m[4]), strconv.Itoa(n)}
+			}
 		}
 		return key
 	}
@@ -112,13 +107,8 @@ func compareEngineVersionKeys(a, b engineVersionKey) int {
 			return d
 		}
 	}
-	if len(a.pre) == 0 || len(b.pre) == 0 {
-		if len(a.pre) != len(b.pre) {
-			if len(a.pre) == 0 {
-				return 1
-			}
-			return -1
-		}
+	if (len(a.pre) == 0) != (len(b.pre) == 0) {
+		return pick(len(a.pre) == 0, 1, -1)
 	}
 	for i := 0; i < len(a.pre) && i < len(b.pre); i++ {
 		if d := comparePrereleaseSegment(a.pre[i], b.pre[i]); d != 0 {
@@ -152,9 +142,8 @@ func orderedEngineRows(engines []core.EngineAsset) []core.EngineAsset {
 	rows := make([]row, len(engines))
 	for i, eng := range engines {
 		rows[i] = row{
-			eng:   eng,
-			track: engineTrackKey(eng.Family, eng.Name, eng.Version, eng.Distribution, eng.Backend),
-			key:   parseEngineVersionKey(eng.Version),
+			eng: eng, track: engineTrackKey(eng.Family, eng.Name, eng.Version, eng.Distribution, eng.Backend),
+			key: parseEngineVersionKey(eng.Version),
 		}
 	}
 	sort.SliceStable(rows, func(i, j int) bool {
@@ -162,8 +151,8 @@ func orderedEngineRows(engines []core.EngineAsset) []core.EngineAsset {
 		if a.track != b.track {
 			return a.track < b.track
 		}
-		if cmp := compareEngineVersionKeys(a.key, b.key); cmp != 0 {
-			return cmp > 0
+		if d := compareEngineVersionKeys(a.key, b.key); d != 0 {
+			return d > 0
 		}
 		return a.eng.Name < b.eng.Name
 	})
@@ -175,14 +164,10 @@ func orderedEngineRows(engines []core.EngineAsset) []core.EngineAsset {
 }
 
 func (s *viewState) engineHomepageButton(c *ui.Context, eng core.EngineAsset) {
-	homepage := core.EngineFamilyHomepageURL(eng.Family, eng.Name, eng.Version, eng.Distribution)
-	if homepage == "" {
-		return
+	if homepage := core.EngineFamilyHomepageURL(eng.Family, eng.Name, eng.Version, eng.Distribution); homepage != "" {
+		label := trf(c, "models.engine.action.homepage_label", "name", eng.Name)
+		outlineIconButton(c, remixicon.ExternalLink, label).Label(label).OnClick(func() { s.openDownloadURL(c, eng.Name, homepage) })
 	}
-	label := trf(c, "models.engine.action.homepage_label", "name", eng.Name)
-	outlineIconButton(c, remixicon.ExternalLink, label).Label(label).OnClick(func() {
-		s.openDownloadURL(c, eng.Name, homepage)
-	})
 }
 
 type previewEngineUpdateMode interface {
@@ -207,21 +192,16 @@ func (s *viewState) applyEngineUpdatesStatus(status core.EngineUpdatesStatus, ma
 		return
 	}
 	s.pushNotification(studioNotification{
-		Key:   "engine-updates:" + sig,
-		Title: l10n.TR("notif.engine_updates.available.title"),
-		Body:  l10n.TRf("notif.engine_updates.available.body", "count", status.UpdatableCount, "engines", strings.Join(labels, ", ")),
-		Kind:  stateInfo,
-		Primary: &notificationAction{
-			Label:   l10n.TR("notif.action.view_engines"),
-			OnClick: func() { s.navigateTo("engines", "") },
-		},
+		Key: "engine-updates:" + sig, Title: l10n.TR("notif.engine_updates.available.title"),
+		Body:    l10n.TRf("notif.engine_updates.available.body", "count", status.UpdatableCount, "engines", strings.Join(labels, ", ")),
+		Kind:    stateInfo,
+		Primary: &notificationAction{Label: l10n.TR("notif.action.view_engines"), OnClick: func() { s.navigateTo("engines", "") }},
 	})
 }
 
 func engineUpdatesNotificationSummary(updates map[string]core.EngineUpdateInfo) (string, []string) {
 	type groupItem struct{ key, label, latest string }
-	groups := map[string]groupItem{}
-	covered := map[string]bool{}
+	groups, covered := map[string]groupItem{}, map[string]bool{}
 	for _, info := range updates {
 		gKey := cmp.Or(info.Family, info.Engine)
 		if info.Distribution != "" {
@@ -248,8 +228,7 @@ func engineUpdatesNotificationSummary(updates map[string]core.EngineUpdateInfo) 
 	sort.Strings(keys)
 	for _, k := range keys {
 		item := groups[k]
-		sigParts = append(sigParts, item.key+"="+item.latest)
-		labels = append(labels, item.label)
+		sigParts, labels = append(sigParts, item.key+"="+item.latest), append(labels, item.label)
 	}
 	return strings.Join(sigParts, "|"), labels
 }
@@ -263,19 +242,10 @@ func (s *viewState) engineUpdateTaskActive(eng core.EngineAsset, upd core.Engine
 		if task.State != "downloading" {
 			continue
 		}
-		switch task.Kind {
-		case "engine_update":
-			if task.OutName == eng.Name {
-				return true
-			}
-		case "engine":
-			if upd.DownloadURL != "" && task.SourceUrl == upd.DownloadURL {
-				return true
-			}
-		case "polystrata":
-			if upd.Family == "polystrata" {
-				return true
-			}
+		if (task.Kind == "engine_update" && task.OutName == eng.Name) ||
+			(task.Kind == "engine" && upd.DownloadURL != "" && task.SourceUrl == upd.DownloadURL) ||
+			(task.Kind == "polystrata" && upd.Family == "polystrata") {
+			return true
 		}
 	}
 	return false
@@ -337,6 +307,108 @@ func (s *viewState) startOneClickEngineUpdate(eng core.EngineAsset, upd core.Eng
 func (s *viewState) renderEngineUpdateCheckButton(c *ui.Context) {
 	checking := s.activeEngineUpdateChecking()
 	refreshIconButton(c, tr(c, "models.engine.action.check_updates"), checking).
-		Disabled(s.busy || checking || !s.activeNodeOnline()).
-		OnClick(s.checkActiveEngineUpdates)
+		Disabled(s.busy || checking || !s.activeNodeOnline()).OnClick(s.checkActiveEngineUpdates)
+}
+
+func (s *viewState) openEngineWebUI(c *ui.Context, rawURL string) {
+	u, ok := validLoopbackURL(rawURL)
+	if !ok {
+		return
+	}
+	if s.preview != nil {
+		s.enqueueStatusToast(tr(c, "engine.toast.webui_opened_preview"))
+		return
+	}
+	c.OpenURLThen(u, func(err error) {
+		if err != nil {
+			s.enqueueErrorToast(l10n.TR("engine.toast.webui_open_failed"))
+			return
+		}
+		s.enqueueStatusToast(l10n.TR("engine.toast.webui_opened"))
+	})
+}
+
+func (s *viewState) copyEngineEndpoint(c *ui.Context, rawURL string) {
+	if u, ok := validLoopbackURL(rawURL); ok {
+		s.copyToClipboardKeys(c, u, "engine.toast.endpoint_copied_preview", "engine.toast.endpoint_copied", "engine.toast.endpoint_copy_failed")
+	}
+}
+
+func (s *viewState) openEngineCardLog(logPath string) {
+	if s.preview != nil {
+		s.enqueueStatusToast(l10n.TR("engine.toast.no_log_preview"))
+		return
+	}
+	s.openEngineLogFile(logPath)
+}
+
+func (s *viewState) managedEngineCandidate() string {
+	return cmp.Or(s.task.start.candidate, s.candidate)
+}
+
+func (s *viewState) canStartManagedEngine() bool {
+	state := s.engineState.State
+	return (state == "" || state == "stopped" || state == "failed") &&
+		!s.busy && !s.newTaskPending && !s.queueActivity().active() && s.managedEngineCandidate() != ""
+}
+
+func (s *viewState) startManagedEngine() {
+	if !s.canStartManagedEngine() {
+		return
+	}
+	candidate := s.managedEngineCandidate()
+	if s.simulate(previewManagedEngine{candidate: candidate}) {
+		return
+	}
+	const toastID = "start-managed-engine"
+	s.engineStartToastID = toastID
+	s.enqueueProgressToast(toastID, l10n.TR("engine.toast.starting"))
+	s.guideWorkAs("start-engine", func() (string, *core.ApiError) {
+		state, e := s.service.StartEngine(candidate)
+		if e != nil {
+			s.engineStartToastID = ""
+			s.failProgressToast(toastID, l10n.TR("engine.toast.start_failed"))
+			return "", e
+		}
+		if state.State == "running" {
+			s.engineStartToastID = ""
+			s.resolveProgressToast(toastID, l10n.TR("common.engine_ready"), "", nil)
+		}
+		return "", nil
+	})
+}
+
+func (s *viewState) stopOrphanButton(c *ui.Context) {
+	disabled := s.busy || s.running() != nil
+	if s.destructiveDialog(c, destructiveOption{
+		kind: destructiveStopOrphan, label: tr(c, "engine.orphan.stop"), confirmLabel: tr(c, "engine.orphan.stop_confirm"),
+		prompt: tr(c, "engine.orphan.stop_prompt"), disabled: disabled,
+	}) && !s.simulate(previewStopEngine) {
+		s.work(func() (string, *core.ApiError) {
+			state, e := s.service.StopOrphanEngine()
+			return l10n.TR(pick(state.State == "stopped", "engine.orphan.stopped_cleared", "engine.orphan.stop_requested")), e
+		})
+	}
+	collapseReveal(c, "engine-orphan-discard", orphanRecordRecoverable(s.engineState), tokens(c).Density.Tight, func() {
+		if s.destructiveDialog(c, destructiveOption{
+			kind: destructiveDiscardOrphan, label: tr(c, "engine.orphan.discard"), confirmLabel: tr(c, "engine.orphan.discard_confirm"),
+			prompt: tr(c, "engine.orphan.discard_prompt"), disabled: disabled,
+		}) && !s.simulate(previewStopEngine) {
+			s.work(func() (string, *core.ApiError) {
+				_, e := s.service.DiscardOrphanRecord()
+				return l10n.TR("engine.orphan.discarded"), e
+			})
+		}
+	})
+}
+
+func orphanRecordRecoverable(state core.EngineState) bool {
+	if state.State != "orphaned" || state.Error == nil {
+		return false
+	}
+	switch state.Error.Code {
+	case "engine_owner_invalid", "service_identity_unreadable", "engine_owner_remove_failed":
+		return true
+	}
+	return false
 }

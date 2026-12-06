@@ -1,52 +1,15 @@
 package e2e
 
 import (
-	"bytes"
 	"context"
-	"encoding/binary"
-	"encoding/json"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
 
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/remote"
 )
-
-func fakeGGUFNamed(displayName string, ctxLen uint32) []byte {
-	var buf bytes.Buffer
-	buf.WriteString("GGUF")
-	_ = binary.Write(&buf, binary.LittleEndian, uint32(3))
-	_ = binary.Write(&buf, binary.LittleEndian, uint64(1))
-	kvs := []struct {
-		key  string
-		kind uint32
-		str  string
-		num  uint32
-	}{
-		{"general.name", 8, displayName, 0},
-		{"general.architecture", 8, "llama", 0},
-		{"general.file_type", 4, "", 0},
-		{"llama.context_length", 4, "", ctxLen},
-		{"tokenizer.chat_template", 8, "{{ messages }}", 0},
-	}
-	_ = binary.Write(&buf, binary.LittleEndian, uint64(len(kvs)))
-	for _, kv := range kvs {
-		_ = binary.Write(&buf, binary.LittleEndian, uint64(len(kv.key)))
-		buf.WriteString(kv.key)
-		_ = binary.Write(&buf, binary.LittleEndian, kv.kind)
-		if kv.kind == 8 {
-			_ = binary.Write(&buf, binary.LittleEndian, uint64(len(kv.str)))
-			buf.WriteString(kv.str)
-		} else {
-			_ = binary.Write(&buf, binary.LittleEndian, kv.num)
-		}
-	}
-	return buf.Bytes()
-}
 
 func setupLocalNodeFakeWorkspace(t *testing.T, modelFiles []string) (*Env, *core.Service, string, []string) {
 	t.Helper()
@@ -66,37 +29,13 @@ func setupLocalNodeFakeWorkspace(t *testing.T, modelFiles []string) (*Env, *core
 			t.Fatal(err)
 		}
 	}
-
-	exeName := "llama-server"
-	if runtime.GOOS == "windows" {
-		exeName = "llama-server.exe"
-	}
-	engBin := filepath.Join(env.Workspace, "engines", "fake-llama", exeName)
+	engBin := filepath.Join(env.Workspace, "engines", "fake-llama", llamaServerBinaryName())
 	stageFakeEngineBinary(t, engBin, "node")
 
-	svc, err := core.New(ctx, env.Options)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		shutCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
-		_ = svc.ShutdownWithOptions(shutCtx, true)
-	})
-
-	mustJSON := func(v any) json.RawMessage {
-		raw, _ := json.Marshal(v)
-		return raw
-	}
-	if _, apiErr := svc.UpdateSettings(map[string]json.RawMessage{
-		"inferyard_path": mustJSON(cli),
-		"workspace_root": mustJSON(env.Workspace),
-	}); apiErr != nil {
-		t.Fatalf("UpdateSettings: %+v", apiErr)
-	}
+	svc := newTestService(t, env, 20*time.Second, true)
+	updateSettings(t, svc, map[string]any{"inferyard_path": cli, "workspace_root": env.Workspace})
 	if _, apiErr := svc.InitAndRegisterLocalEngine(ctx, core.InitLocalEngineRequest{
-		Family:     "llama-cpp",
-		Executable: engBin,
+		Family: "llama-cpp", Executable: engBin,
 	}); apiErr != nil {
 		t.Fatalf("InitAndRegisterLocalEngine: %+v", apiErr)
 	}
@@ -104,65 +43,60 @@ func setupLocalNodeFakeWorkspace(t *testing.T, modelFiles []string) (*Env, *core
 
 	var engineName string
 	discovered := make([]string, len(modelFiles))
-	deadline := time.Now().Add(30 * time.Second)
-	for time.Now().Before(deadline) {
+	waitUntil(t, 30*time.Second, 100*time.Millisecond, "assets not discovered in time", func() bool {
 		reg := svc.Registry()
-		if !reg.Refreshing {
-			for _, eng := range reg.Engines {
-				if eng.Kind == "local_installation" {
-					engineName = eng.Name
+		if reg.Refreshing {
+			return false
+		}
+		for _, eng := range reg.Engines {
+			if eng.Kind == "local_installation" {
+				engineName = eng.Name
+				break
+			}
+		}
+		if engineName == "" && len(reg.Engines) > 0 {
+			engineName = reg.Engines[0].Name
+		}
+		matched := 0
+		for i, fname := range modelFiles {
+			for _, m := range reg.Models {
+				if m.Available && (m.Name == fname || filepath.Base(m.Path) == fname) {
+					discovered[i] = m.Name
+					matched++
 					break
 				}
 			}
-			if engineName == "" && len(reg.Engines) > 0 {
-				engineName = reg.Engines[0].Name
+		}
+		if engineName == "" || matched != len(modelFiles) {
+			return false
+		}
+		for i, eng := range reg.Engines {
+			if eng.Kind != "local_installation" {
+				continue
 			}
-			matched := 0
-			for i, fname := range modelFiles {
-				for _, m := range reg.Models {
-					if m.Available && (m.Name == fname || filepath.Base(m.Path) == fname) {
-						discovered[i] = m.Name
-						matched++
-						break
-					}
+			for j := 0; j < i; j++ {
+				if reg.Engines[j].Kind == "legacy_binary" {
+					t.Fatalf("bare binary %q sorted ahead of local_installation %q: %+v", reg.Engines[j].Name, eng.Name, reg.Engines)
 				}
-			}
-			if engineName != "" && matched == len(modelFiles) {
-				for i, eng := range reg.Engines {
-					if eng.Kind != "local_installation" {
-						continue
-					}
-					for j := 0; j < i; j++ {
-						if reg.Engines[j].Kind == "legacy_binary" {
-							t.Fatalf("bare binary %q sorted ahead of local_installation %q: %+v", reg.Engines[j].Name, eng.Name, reg.Engines)
-						}
-					}
-				}
-				return env, svc, engineName, discovered
 			}
 		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	t.Fatalf("assets not discovered in time: reg=%+v", svc.Registry())
-	return nil, nil, "", nil
+		return true
+	})
+	return env, svc, engineName, discovered
 }
 
 func waitSweepTerminal(t *testing.T, svc *core.Service, sweepID string, timeout time.Duration) core.SweepRecord {
 	t.Helper()
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		rec, apiErr := svc.LoadSweep(sweepID)
+	var rec core.SweepRecord
+	waitUntil(t, timeout, 150*time.Millisecond, "sweep "+sweepID+" terminal", func() bool {
+		var apiErr *core.ApiError
+		rec, apiErr = svc.LoadSweep(sweepID)
 		if apiErr != nil {
 			t.Fatalf("LoadSweep(%s): %+v", sweepID, apiErr)
 		}
-		if rec.State != core.SweepStateRunning {
-			return rec
-		}
-		time.Sleep(150 * time.Millisecond)
-	}
-	rec, _ := svc.LoadSweep(sweepID)
-	t.Fatalf("sweep %s timed out in state=%s items=%+v", sweepID, rec.State, rec.Items)
-	return core.SweepRecord{}
+		return rec.State != core.SweepStateRunning
+	})
+	return rec
 }
 
 func TestSweepRealLifecycleComboAndCrashResume(t *testing.T) {
@@ -182,11 +116,7 @@ func runSweepGridAndCrashResume(t *testing.T) {
 	ctx := context.Background()
 
 	gridReq := core.SweepStartRequest{
-		Base: core.StandaloneStartRequest{
-			Model:       models[0],
-			Engine:      engineName,
-			ContextSize: 4096,
-		},
+		Base: core.StandaloneStartRequest{Model: models[0], Engine: engineName, ContextSize: 4096},
 		Axes: []core.SweepAxis{
 			{Field: core.RunParamFlashAttn, Values: []string{"on", "off"}},
 			{Field: core.RunParamKVCacheType, Values: []string{"f16", "q8_0"}},
@@ -195,13 +125,9 @@ func runSweepGridAndCrashResume(t *testing.T) {
 		SpeedFloorTPS: 10,
 	}
 	plan, apiErr := svc.PlanSweep(core.SweepPlanRequest{Base: gridReq.Base, Axes: gridReq.Axes})
-	if apiErr != nil {
-		t.Fatalf("PlanSweep: %+v", apiErr)
+	if apiErr != nil || len(plan.Items) != 4 {
+		t.Fatalf("PlanSweep: items=%d err=%+v", len(plan.Items), apiErr)
 	}
-	if len(plan.Items) != 4 {
-		t.Fatalf("expected 4 planned items, got %d", len(plan.Items))
-	}
-
 	started, apiErr := svc.StartSweep(ctx, gridReq)
 	if apiErr != nil {
 		t.Fatalf("StartSweep grid: %+v", apiErr)
@@ -236,11 +162,8 @@ func runSweepGridAndCrashResume(t *testing.T) {
 
 	winner := final.Items[*final.Recommendation.Index]
 	preset := core.ServicePreset{
-		PresetName:  "sweep-winner",
-		Model:       winner.Request.Model,
-		Engine:      winner.Request.Engine,
-		ContextSize: winner.Request.ContextSize,
-		ExtraArgs:   winner.Request.ExtraArgs,
+		PresetName: "sweep-winner", Model: winner.Request.Model, Engine: winner.Request.Engine,
+		ContextSize: winner.Request.ContextSize, ExtraArgs: winner.Request.ExtraArgs,
 	}
 	if err := svc.SaveNodeServicePresetChecked(core.LocalNodeID, preset, false); err != nil {
 		t.Fatalf("SaveNodeServicePresetChecked initial: %v", err)
@@ -250,18 +173,12 @@ func runSweepGridAndCrashResume(t *testing.T) {
 	}
 
 	resumed := final
-	resumed.ID = "sweep-crash-resume-e2e"
-	resumed.State = core.SweepStateInterrupted
-	resumed.Recommendation = nil
+	resumed.ID, resumed.State, resumed.Recommendation = "sweep-crash-resume-e2e", core.SweepStateInterrupted, nil
 	origItem0RunID := resumed.Items[0].RunID
-	resumed.Items[1].Status = core.SweepItemPending
-	resumed.Items[1].RunID = ""
-	resumed.Items[1].RunPath = ""
-	resumed.Items[1].ReportPath = ""
-	resumed.Items[1].Metrics = nil
-	resumed.Items[1].TaskID = ""
-	resumed.Items[1].StartedAt = ""
-	resumed.Items[1].FinishedAt = ""
+	resumed.Items[1] = core.SweepItem{
+		Index: resumed.Items[1].Index, Values: resumed.Items[1].Values,
+		Request: resumed.Items[1].Request, Status: core.SweepItemPending,
+	}
 	resumeDir := filepath.Join(env.Workspace, "sweeps", resumed.ID)
 	if err := os.MkdirAll(resumeDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -272,17 +189,12 @@ func runSweepGridAndCrashResume(t *testing.T) {
 	_ = svc.Shutdown(shut1)
 	cancel1()
 
-	svc2, err := core.New(ctx, env.Options)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		shutCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
-		_ = svc2.ShutdownWithOptions(shutCtx, true)
-	}()
+	svc2 := newTestService(t, env, 20*time.Second, true)
 	_ = svc2.RefreshAssets()
-	waitAssetsReady(t, svc2)
+	waitUntil(t, 20*time.Second, 100*time.Millisecond, "registry did not populate", func() bool {
+		reg := svc2.Registry()
+		return !reg.Refreshing && len(reg.Engines) > 0 && len(reg.Models) > 0
+	})
 
 	if _, apiErr := svc2.ContinueSweep(ctx, resumed.ID, false); apiErr != nil {
 		t.Fatalf("ContinueSweep: %+v", apiErr)
@@ -305,16 +217,11 @@ func runSweepComboFunnel(t *testing.T) {
 
 	comboStart, apiErr := svc.StartSweep(ctx, core.SweepStartRequest{
 		Combo: &core.SweepComboRequest{
-			Engines:     []string{engineName},
-			Models:      models,
-			ContextSize: 4096,
-			PromoteK:    1,
-			Round2Axes: []core.SweepFamilyAxes{
-				{
-					Family: "llama-cpp",
-					Axes:   []core.SweepAxis{{Field: core.RunParamFlashAttn, Values: []string{"on", "off"}}},
-				},
-			},
+			Engines: []string{engineName}, Models: models, ContextSize: 4096, PromoteK: 1,
+			Round2Axes: []core.SweepFamilyAxes{{
+				Family: "llama-cpp",
+				Axes:   []core.SweepAxis{{Field: core.RunParamFlashAttn, Values: []string{"on", "off"}}},
+			}},
 		},
 		ReasoningMode: core.ReasoningModeOff,
 		SpeedFloorTPS: 10,
@@ -323,11 +230,8 @@ func runSweepComboFunnel(t *testing.T) {
 		t.Fatalf("StartSweep combo: %+v", apiErr)
 	}
 	comboFinal := waitSweepTerminal(t, svc, comboStart.ID, 3*time.Minute)
-	if comboFinal.State != core.SweepStateCompleted {
-		t.Fatalf("combo sweep state = %s, want completed; items=%+v", comboFinal.State, comboFinal.Items)
-	}
-	if comboFinal.Combo == nil || len(comboFinal.Combo.Promoted) != 1 {
-		t.Fatalf("expected top-1 promotion in combo sweep, got %+v", comboFinal.Combo)
+	if comboFinal.State != core.SweepStateCompleted || comboFinal.Combo == nil || len(comboFinal.Combo.Promoted) != 1 {
+		t.Fatalf("unexpected combo sweep result: state=%s combo=%+v items=%+v", comboFinal.State, comboFinal.Combo, comboFinal.Items)
 	}
 	r1Done, r2Done := 0, 0
 	for _, it := range comboFinal.Items {
@@ -348,121 +252,23 @@ func runSweepComboFunnel(t *testing.T) {
 	}
 }
 
-func waitAssetsReady(t *testing.T, svc *core.Service) {
-	t.Helper()
-	deadline := time.Now().Add(20 * time.Second)
-	for time.Now().Before(deadline) {
-		reg := svc.Registry()
-		if !reg.Refreshing && len(reg.Engines) > 0 && len(reg.Models) > 0 {
-			return
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	t.Fatalf("registry did not populate: %+v", svc.Registry())
-}
-
 func TestRemoteNodeSweepLifecycle(t *testing.T) {
 	allowParallel(t)
-	cliPath := ResolveCLI(t)
-	env := NewEnv(t, cliPath)
 	ctx := context.Background()
+	re := startPairedLoopbackNode(t, "Unified-UX-Node")
+	svc, nodeID, agentOut := re.svc, re.nodeID, re.agentOut
 
-	root := t.TempDir()
-	if resolved, err := filepath.EvalSymlinks(root); err == nil {
-		root = resolved
-	}
-	hubDir := filepath.Join(root, "hub")
-	stateDir := filepath.Join(root, "agent-state")
-	agentHostDir := filepath.Join(root, "agent-host")
-	if err := os.MkdirAll(agentHostDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(agentHostDir, "sitecustomize.py"), cliBootstrap, 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	hub, err := remote.NewHub(remote.HubConfig{
-		DataDir:        hubDir,
-		ListenAddr:     "127.0.0.1:0",
-		UDPJoinAddr:    "127.0.0.1:0",
-		CandidateHosts: []string{"127.0.0.1"},
-		CLIVersion:     core.Version,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := hub.Start(ctx); err != nil {
-		t.Fatal(err)
-	}
-	env.Options.RemoteHub = hub
-	svc, err := core.New(ctx, env.Options)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		shutCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-		_ = svc.Shutdown(shutCtx)
-	}()
-
-	mustJSON := func(v any) json.RawMessage {
-		raw, _ := json.Marshal(v)
-		return raw
-	}
-	if _, apiErr := svc.UpdateSettings(map[string]json.RawMessage{
-		"inferyard_path": mustJSON(cliPath),
-		"workspace_root": mustJSON(env.Workspace),
-	}); apiErr != nil {
-		t.Fatalf("UpdateSettings: %+v", apiErr)
-	}
-
-	nodeID := pairLoopbackNode(t, env, svc, hub, cliPath, stateDir)
-	agentCmd, cancelAgent, agentOut := startLoopbackNodeAgent(t, cliPath, stateDir, hub.Addr(), agentHostDir)
-	defer func() {
-		cancelAgent()
-		_ = agentCmd.Wait()
-	}()
-	waitNodeOnline(t, svc, nodeID, agentOut)
-
-	exeName := "llama-server"
-	if runtime.GOOS == "windows" {
-		exeName = "llama-server.exe"
-	}
-	testBin, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	wsDir := filepath.Join(stateDir, "workspace")
-	modelPath := filepath.Join(wsDir, "models", "Remote-Sweep.gguf")
-	if err := os.MkdirAll(filepath.Dir(modelPath), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(modelPath, fakeGGUFNamed(DisplayName, 65536), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	engDir := filepath.Join(wsDir, "engines", "llama-cpp-b9000")
-	engExe := filepath.Join(engDir, exeName)
-	copyExecutableFile(t, testBin, engExe)
-	writeJSONFile(t, filepath.Join(engDir, "engine-prepare.json"), map[string]any{
-		"family":         "llama-cpp",
-		"engine_release": "b9000",
-		"engine":         engExe,
-		"source_url":     "https://github.com/ggml-org/llama.cpp/releases/download/b9000/llama.tar.gz",
-	})
+	stageRemoteFakeModel(t, re.stateDir, "Remote-Sweep.gguf", DisplayName, 65536)
+	stageRemoteFakeEngine(t, re.stateDir, "llama-cpp-b9000", "b9000",
+		"https://github.com/ggml-org/llama.cpp/releases/download/b9000/llama.tar.gz")
 	if _, apiErr := svc.RefreshNodeAssets(ctx, nodeID); apiErr != nil {
 		t.Fatalf("RefreshNodeAssets: %+v\nagent:\n%s", apiErr, agentOut.String())
 	}
 
 	started, apiErr := svc.StartSweep(ctx, core.SweepStartRequest{
-		NodeID: nodeID,
-		Base: core.StandaloneStartRequest{
-			Model:       DisplayName,
-			Engine:      "llama-cpp · b9000",
-			ContextSize: 4096,
-		},
-		Axes: []core.SweepAxis{
-			{Field: core.RunParamFlashAttn, Values: []string{"on"}},
-		},
+		NodeID:        nodeID,
+		Base:          core.StandaloneStartRequest{Model: DisplayName, Engine: "llama-cpp · b9000", ContextSize: 4096},
+		Axes:          []core.SweepAxis{{Field: core.RunParamFlashAttn, Values: []string{"on"}}},
 		ReasoningMode: core.ReasoningModeOff,
 		SpeedFloorTPS: 10,
 	})

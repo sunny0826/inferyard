@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"cmp"
 	"encoding/json"
 	"path/filepath"
 
@@ -25,10 +26,7 @@ func (s *viewState) loadWorkspaceSettings(v core.SettingsResponse) {
 }
 
 func savedWorkspaceField(v core.SettingsResponse) string {
-	if ws := emptyText(v.Settings.WorkspaceRoot); ws != "" {
-		return ws
-	}
-	return emptyText(v.Effective.WorkspaceRoot)
+	return cmp.Or(emptyText(v.Settings.WorkspaceRoot), emptyText(v.Effective.WorkspaceRoot))
 }
 
 type settingDraft struct {
@@ -36,15 +34,10 @@ type settingDraft struct {
 }
 
 func (s *viewState) settingsDraft() settingDraft {
-	return settingDraft{
-		workspace:     s.workspace,
-		downloadProxy: s.downloadProxy,
-	}
+	return settingDraft{workspace: s.workspace, downloadProxy: s.downloadProxy}
 }
 
-func (s *viewState) refreshBatchCurrent(epoch uint64) bool {
-	return epoch == s.settingsSequence()
-}
+func (s *viewState) refreshBatchCurrent(epoch uint64) bool { return epoch == s.settingsSequence() }
 
 func (s *viewState) syncSavedGroups(patch map[string]json.RawMessage, submitted settingDraft, value core.SettingsResponse) {
 	previousWorkspace := emptyText(s.settings.Effective.WorkspaceRoot)
@@ -118,41 +111,42 @@ func (s *viewState) generalSettingsView(c *ui.Context) {
 	groupedSection(c, tr(c, "settings.group.storage"), nil, func() {
 		if s.service != nil && s.service.BoundPaths() != nil {
 			p := s.service.BoundPaths()
-			ui.Column(c).FillWidth().Gap(t.Density.Row).Children(func() {
+			vStack(c, t.Density.Row, func() {
 				ui.Text(c, tr(c, "settings.dev_paths.title")).FontWeight(600).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary)
-				pathKeyValueRow(c, tr(c, "common.source"), p.Source)
-				pathKeyValueRow(c, "CLI", p.CLI)
-				pathKeyValueRow(c, tr(c, "settings.dev_paths.workspace"), p.Workspace)
-				pathKeyValueRow(c, tr(c, "settings.dev_paths.results"), p.Results)
-				pathKeyValueRow(c, tr(c, "nav.models"), p.Models)
-				pathKeyValueRow(c, tr(c, "nav.engines"), p.Engines)
+				for _, row := range [][2]string{
+					{tr(c, "common.source"), p.Source},
+					{"CLI", p.CLI},
+					{tr(c, "settings.dev_paths.workspace"), p.Workspace},
+					{tr(c, "settings.dev_paths.results"), p.Results},
+					{tr(c, "nav.models"), p.Models},
+					{tr(c, "nav.engines"), p.Engines},
+				} {
+					pathKeyValueRow(c, row[0], row[1])
+				}
 			})
 		} else {
-			loc := contextLocale(c)
-			dirState := directoryStateFor(loc, s.workspace, s.ready.Workspace, emptyText(s.settings.Effective.WorkspaceRoot))
-			errMsg := s.browseError(browseWorkspace.key, settingsPathError(s.workspace, emptyText(s.settings.Effective.WorkspaceRoot)))
+			effRoot := emptyText(s.settings.Effective.WorkspaceRoot)
+			dirState := directoryStateFor(contextLocale(c), s.workspace, s.ready.Workspace, effRoot)
+			errMsg := s.browseError(browseWorkspace.key, settingsPathError(s.workspace, effRoot))
 			wsLabel := tr(c, "settings.workspace.label")
-			ui.Column(c).FillWidth().Gap(t.Density.Row).Children(func() {
-				ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).MinHeight(badgeRowMinHeight(c)).Children(func() {
-					ui.Text(c, tr(c, "settings.workspace.label")).FontWeight(600).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
+			vStack(c, t.Density.Row, func() {
+				hWrap(c, t.Density.Row, func() {
+					ui.Text(c, wsLabel).FontWeight(600).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
 					if s.workspaceEdited() {
-						badge(c, tr(c, "common.unsaved_changes"), stateWarning, badgeOptions{Style: badgeSoft, Size: sizeSM})
+						smBadge(c, tr(c, "common.unsaved_changes"), stateWarning, badgeSoft)
 					} else if dirState != "" {
-						ui.Text(c, dirState).FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary).SingleLine()
+						tertiaryCaption(c, dirState).SingleLine()
 					}
-				})
-				ui.Text(c, tr(c, "settings.workspace.description")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-				ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-					el := studioTextBox(c, &s.workspace).Grow(1).MinWidth(220).Label(wsLabel)
-					if el.Submitted() {
+				}).MinHeight(badgeRowMinHeight(c))
+				secondaryCaption(c, tr(c, "settings.workspace.description"))
+				hWrap(c, t.Density.Row, func() {
+					if studioTextBox(c, &s.workspace).Grow(1).MinWidth(220).Label(wsLabel).Submitted() {
 						s.saveWorkspaceSettings(c)
 					}
-					button(c, tr(c, "browse.button")).Shrink(0).Label(trf(c, "browse.button_label", "label", wsLabel)).Disabled(s.busy || !s.canBrowse()).OnClick(func() {
-						s.browsePath(&s.workspace, browseWorkspace)
-					})
-					if primaryActionButton(c, tr(c, "common.save"), s.actionBusy("save-workspace")).Shrink(0).Disabled(!s.canSaveWorkspace()).Clicked() {
-						s.saveWorkspaceSettings(c)
-					}
+					button(c, tr(c, "browse.button")).Shrink(0).Label(trf(c, "browse.button_label", "label", wsLabel)).
+						Disabled(s.busy || !s.canBrowse()).OnClick(func() { s.browsePath(&s.workspace, browseWorkspace) })
+					primaryActionButton(c, tr(c, "common.save"), s.actionBusy("save-workspace")).Shrink(0).
+						Disabled(!s.canSaveWorkspace()).OnClick(func() { s.saveWorkspaceSettings(c) })
 				})
 				stableFieldMessageSlot(c, "", errMsg)
 			})
@@ -192,9 +186,7 @@ func (s *viewState) workspaceValid() bool {
 	return settingsPathError(s.workspace, emptyText(s.settings.Effective.WorkspaceRoot)) == ""
 }
 
-func (s *viewState) settingsEdited() bool {
-	return s.workspaceEdited() || s.proxyEdited()
-}
+func (s *viewState) settingsEdited() bool { return s.workspaceEdited() || s.proxyEdited() }
 
 func (s *viewState) settingsUnsaved() bool {
 	if !s.settingsLoaded {
@@ -208,8 +200,7 @@ func (s *viewState) settingsUnsaved() bool {
 
 func (s *viewState) settingsDiscardDialog(c *ui.Context) {
 	c.Key("settings-discard-dialog")
-	result := confirmAlertDialog(c, &s.settingsLeaveConfirm, tr(c, "settings.discard.label"), tr(c, "settings.discard.title"), tr(c, "settings.discard.message"), tr(c, "settings.discard.confirm"), tr(c, "settings.discard.cancel"), false)
-	switch result {
+	switch confirmAlertDialog(c, &s.settingsLeaveConfirm, tr(c, "settings.discard.label"), tr(c, "settings.discard.title"), tr(c, "settings.discard.message"), tr(c, "settings.discard.confirm"), tr(c, "settings.discard.cancel"), false) {
 	case components.DialogConfirmed:
 		s.loadSettings(s.settings)
 		action := s.pendingNavAction
@@ -231,12 +222,12 @@ func (s *viewState) applySettings(value core.SettingsResponse) {
 	if updateForm {
 		s.loadSettings(value)
 		s.settingsLoaded = true
-	} else {
-		s.loadThemeSettings(value)
-		s.loadLanguageSettings(value)
-		s.loadTraySettings(value)
-		s.loadDownloadSourceSettings(value)
+		return
 	}
+	s.loadThemeSettings(value)
+	s.loadLanguageSettings(value)
+	s.loadTraySettings(value)
+	s.loadDownloadSourceSettings(value)
 }
 
 func directoryStateFor(locale, value string, readiness core.DirectoryReadiness, previous string) string {
@@ -245,21 +236,17 @@ func directoryStateFor(locale, value string, readiness core.DirectoryReadiness, 
 		return l10n.T(locale, "settings.dir.unconfigured")
 	case value == "":
 		return l10n.T(locale, "settings.dir.empty_configured")
+	case !samePath(value, previous):
+		return l10n.T(locale, "settings.workspace.modified_pending_save")
+	case readiness.Path == nil || !samePath(value, *readiness.Path):
+		return l10n.T(locale, "settings.workspace.pending_check")
+	case !readiness.Exists:
+		return l10n.T(locale, "settings.dir.not_exists")
+	case readiness.Initialized:
+		return l10n.T(locale, "settings.dir.initialized")
+	default:
+		return l10n.T(locale, "settings.dir.exists")
 	}
-	state := l10n.T(locale, "settings.workspace.modified_pending_save")
-	if samePath(value, previous) {
-		if readiness.Path == nil || !samePath(value, *readiness.Path) {
-			return l10n.T(locale, "settings.workspace.pending_check")
-		}
-		state = l10n.T(locale, "settings.dir.not_exists")
-		if readiness.Exists {
-			state = l10n.T(locale, "settings.dir.exists")
-			if readiness.Initialized {
-				state = l10n.T(locale, "settings.dir.initialized")
-			}
-		}
-	}
-	return state
 }
 
 func samePath(value, previous string) bool {

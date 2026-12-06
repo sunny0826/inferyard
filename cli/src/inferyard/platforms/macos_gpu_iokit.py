@@ -5,10 +5,7 @@ from __future__ import annotations
 from copy import deepcopy
 
 from inferyard.platforms.macos_native import (
-    apple_display_device,
-    cf_cstr,
-    infer_gpu_vendor,
-    load_cf_iokit,
+    apple_display_device, cf_cstr, infer_gpu_vendor, load_cf_iokit,
 )
 
 _GPU_CACHE: dict[bool, dict] = {}
@@ -23,10 +20,8 @@ def _load_frameworks():
             "CFStringGetCString": ([c.c_void_p, c.c_char_p, c.c_long, c.c_uint32], c.c_bool),
             "CFDataGetLength": ([c.c_void_p], c.c_long),
             "CFDataGetBytePtr": ([c.c_void_p], c.c_void_p),
-            "CFGetTypeID": ([c.c_void_p], c.c_ulong),
-            "CFStringGetTypeID": ([], c.c_ulong),
-            "CFDataGetTypeID": ([], c.c_ulong),
-            "CFNumberGetTypeID": ([], c.c_ulong),
+            "CFGetTypeID": ([c.c_void_p], c.c_ulong), "CFStringGetTypeID": ([], c.c_ulong),
+            "CFDataGetTypeID": ([], c.c_ulong), "CFNumberGetTypeID": ([], c.c_ulong),
             "CFNumberGetValue": ([c.c_void_p, c.c_int, c.c_void_p], c.c_bool),
             "CFRelease": ([c.c_void_p], None),
         },
@@ -36,8 +31,7 @@ def _load_frameworks():
             "IOIteratorNext": ([c.c_uint32], c.c_uint32),
             "IOObjectRelease": ([c.c_uint32], c.c_int),
             "IORegistryEntrySearchCFProperty": (
-                [c.c_uint32, c.c_char_p, c.c_void_p, c.c_void_p, c.c_uint32],
-                c.c_void_p,
+                [c.c_uint32, c.c_char_p, c.c_void_p, c.c_void_p, c.c_uint32], c.c_void_p,
             ),
         },
     )

@@ -2,19 +2,39 @@
 
 from __future__ import annotations
 
-import hashlib
+from dataclasses import dataclass
+from datetime import UTC, datetime
 import os
 import time
 import uuid
-from datetime import UTC, datetime
 from pathlib import Path, PureWindowsPath
 
 from inferyard import SCHEMA_VERSION
-from inferyard.contracts.json_digest import is_nonneg_int
+from inferyard._io import now_iso, sha256_bytes, sha256_file as _sha256_file, sync_directory as fsync_directory
+from inferyard.contracts.json_digest import is_nonneg_int, require_current
 from inferyard.contracts.redaction import Redactor
 from inferyard.contracts.validation import json_bytes, strict_json_loads, validate_document
 from inferyard.errors import ContractError, EvidenceError, UnsupportedFormat
-from inferyard.platforms.platform_io import filesystem_path, open_nofollow, publish, resolved_within, sync_directory
+from inferyard.platforms.platform_io import filesystem_path, open_nofollow, publish, resolved_within
+
+_PRESENTATION_SEAL_DEF = "presentation-seal.v1"
+_PRESENTATION_SEAL = "artifact-manifest.json"
+
+
+@dataclass(frozen=True, slots=True)
+class VerificationOptions:
+    source_roots: tuple[tuple[Path, Path], ...] = ()
+
+
+def require_core(value, artifact) -> None:
+    require_current(value, artifact)
+
+
+def require_input(value, artifact) -> None:
+    try:
+        require_core(value, artifact)
+    except EvidenceError as exc:
+        raise ContractError(artifact, "invalid schema version") from exc
 
 _CORE_OBS_LOGS = frozenset({"environment.jsonl", "schedule.jsonl"})
 _LAZY_OBS_LOGS = frozenset({"external-cpu.jsonl", "request-environment.jsonl", "safety-checks.jsonl"})
@@ -22,12 +42,7 @@ _OBS_DECLARATIONS = {"collector": "collector.json", "observer": "observer.json",
 
 
 def sha256_file(path: Path) -> str:
-    with filesystem_path(path).open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
-
-
-def fsync_directory(path: Path) -> None:
-    sync_directory(path)
+    return _sha256_file(filesystem_path(path))
 
 
 def atomic_bytes(path: Path, content: bytes, *, overwrite=False) -> None:
@@ -180,7 +195,7 @@ class EvidenceStore:
         value = {
             **sample, "schema_version": SCHEMA_VERSION, "run_id": self.run_id,
             "experiment_id": experiment_id, "trial_id": trial_id,
-            "seq": seq, "clock_id": self.clock_id, "utc": datetime.now(UTC).isoformat(),
+            "seq": seq, "clock_id": self.clock_id, "utc": now_iso(),
         }
         validate_document("sample", value)
         self._append("memory.jsonl", value)
@@ -262,8 +277,6 @@ def verify_manifest(root: Path, *, _manifest=None, _observed=None) -> list[str]:
         return ["manifest_missing_unsealed_run"]
     manifest = read_json(manifest_path) if _manifest is None else _manifest
     limitations = verify_manifest_files(root, manifest, observed=_observed)
-    from inferyard.evidence.formats import require_core
-
     require_core(manifest, "manifest")
     try:
         validate_document("manifest", manifest)
@@ -272,3 +285,82 @@ def verify_manifest(root: Path, *, _manifest=None, _observed=None) -> list[str]:
     if "requests.jsonl" in manifest["files"]:
         raise UnsupportedFormat("run.source", "requests.jsonl", ("events.jsonl",))
     return limitations
+
+
+def relative_source(path, out):
+    try:
+        return Path(os.path.relpath(path, out)).as_posix()
+    except ValueError:
+        return str(Path(path).resolve())
+
+
+def resolve_source(root, value, source_roots=()):
+    if type(value) is not str or not value or "\0" in value:
+        raise EvidenceError("invalid_source_locator")
+    path = Path(value)
+    path = (root / path).resolve() if not path.is_absolute() else path.resolve()
+    matches = [(old, new) for old, new in source_roots if path.is_relative_to(old)]
+    if len(matches) > 1:
+        raise EvidenceError("ambiguous_source_root")
+    if matches:
+        old, new = matches[0]
+        path = new / path.relative_to(old)
+    return path
+
+
+def comparison_locations(value):
+    yield from value.get("source_runs", [])
+    for proof in value.get("performance_evidence", []):
+        yield proof["source"]
+
+
+def relative_comparison(value, out):
+    for ref in comparison_locations(value):
+        ref["path"] = relative_source(ref["path"], out)
+
+
+def retain_comparison_locations(expected, saved):
+    refs, original = list(comparison_locations(expected)), list(comparison_locations(saved))
+    if len(refs) != len(original):
+        raise EvidenceError("comparison_sources_mismatch")
+    for ref, stored in zip(refs, original, strict=True):
+        ref["path"] = stored["path"]
+
+
+def sealed_members(root: Path) -> tuple[str, ...]:
+    names = ["index.json", "report.html"]
+    if local_file(root, "comparison.json").exists():
+        names.append("comparison.json")
+    return tuple(names)
+
+
+def _check_presentation_seal(root: Path, names: tuple[str, ...]) -> dict[str, bytes]:
+    saved = read_json(local_file(root, _PRESENTATION_SEAL))
+    if (
+        type(saved) is not dict or set(saved) != {"definition", "files"}
+        or saved["definition"] != _PRESENTATION_SEAL_DEF
+        or type(saved["files"]) is not dict or set(saved["files"]) != set(names)
+    ):
+        raise EvidenceError("presentation_seal_invalid")
+    hashes, blobs = {}, {}
+    for name in names:
+        path = local_file(root, name)
+        if name == "index.json":
+            blobs[name] = raw = path.read_bytes()
+            hashes[name] = sha256_bytes(raw)
+        else:
+            hashes[name] = sha256_file(path)
+    if saved["files"] != hashes:
+        raise EvidenceError("presentation_bytes_changed")
+    return blobs
+
+
+def legacy_index_bytes(root: Path) -> bytes | None:
+    if not local_file(root, _PRESENTATION_SEAL).exists():
+        return None
+    return _check_presentation_seal(root, sealed_members(root))["index.json"]
+
+
+def check_seal(root: Path, names: tuple[str, ...]) -> None:
+    if local_file(root, _PRESENTATION_SEAL).exists():
+        _check_presentation_seal(root, tuple(names))

@@ -12,8 +12,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from inferyard.adapters.engine_fit import FitClient, FitTransportError
-from inferyard.analysis.engine_fit_checkpoint import request_counts, write_checkpoint
-from inferyard.analysis.engine_fit_seal import seal_run
+from inferyard.analysis.engine_fit_artifacts import request_counts, write_checkpoint, seal_run
 from inferyard.config.engine_fit import load_plan, request_rows
 from inferyard.contracts.redaction import Redactor
 from inferyard.contracts.validation import json_bytes
@@ -32,10 +31,8 @@ LIMITATIONS = [
     "engine_version_is_server_reported_not_full_dependency_identity",
     "model_binding_is_startup_directory_not_observed_gpu_residency",
     "client_latency_without_observer_overhead_qualification",
-    "resource_boundary_samples_not_request_peaks",
-    "process_tree_rss_may_double_count_shared_pages",
-    "gpu_memory_and_energy_not_collected",
-    "no_winner_or_speedup_claim",
+    "resource_boundary_samples_not_request_peaks", "process_tree_rss_may_double_count_shared_pages",
+    "gpu_memory_and_energy_not_collected", "no_winner_or_speedup_claim",
 ]
 
 
@@ -68,7 +65,7 @@ class Guard:
 
             self.sensors = MacSensors()
         elif system == "Windows":
-            from inferyard.platforms.engine_fit_windows_temperature import WindowsTemperature
+            from inferyard.platforms.engine_fit_windows import WindowsTemperature
 
             self.sensors = WindowsTemperature()
         else:
@@ -192,7 +189,7 @@ async def _run(request, plan, key, lock):
             run["platform"] = system
             run["service"].setdefault("version_missing_reason", None)
         if system == "Windows":
-            from inferyard.contracts.engine_fit_native_sources import WINDOWS_LIMITATIONS
+            from inferyard.contracts.json_digest import WINDOWS_LIMITATIONS
 
             run["definition"] = "engine_fit_run.v6"
             run["limitations"].remove("model_binding_is_startup_directory_not_observed_gpu_residency")

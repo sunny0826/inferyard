@@ -95,13 +95,7 @@ def clean_observed(lock, adapter, store, *, run_id=None, key=None, recovery=None
             stage="client_complete",
             key=key,
         )
-        lock.write(
-            {
-                **lock.state,
-                "dirty": False,
-                "completion_scope": "client_http",
-            }
-        )
+        lock.write({**lock.state, "dirty": False, "completion_scope": "client_http"})
         return
     raise PreflightError("native_dirty_requires_bound_recovery")
 

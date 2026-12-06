@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import codecs
+from dataclasses import dataclass, field
 import math
 import ssl
 import time
@@ -25,12 +26,8 @@ def shared_ssl_context() -> ssl.SSLContext:
 
 
 def loopback_client(
-    origin: str,
-    *,
-    secret: str | None = None,
-    transport=None,
-    extra_headers: dict[str, str] | None = None,
-    use_ssl_context: bool = False,
+    origin: str, *, secret: str | None = None, transport=None,
+    extra_headers: dict[str, str] | None = None, use_ssl_context: bool = False,
     resolve: bool = True,
 ) -> tuple[str, httpx.AsyncClient]:
     resolved = resolve_loopback_origin(origin)[0] if resolve else origin
@@ -66,15 +63,10 @@ class SSEDecoder:
     """Incremental strict-UTF-8 SSE data frame decoder with configurable limits."""
 
     def __init__(
-        self,
-        *,
-        max_buffer_bytes: int = 8 * 1024**2,
-        error_cls: type[Exception] = RuntimeError,
+        self, *, max_buffer_bytes: int = 8 * 1024**2, error_cls: type[Exception] = RuntimeError,
         too_large_reason: str = "sse_event_too_large",
-        incomplete_reason: str = "incomplete_sse_event",
-        invalid_field_reason: str | None = None,
-        allowed_prefixes: tuple[str, ...] = (),
-        utf8_reason: str | None = None,
+        incomplete_reason: str = "incomplete_sse_event", invalid_field_reason: str | None = None,
+        allowed_prefixes: tuple[str, ...] = (), utf8_reason: str | None = None,
     ):
         self.decoder = codecs.getincrementaldecoder("utf-8")("strict")
         self.buffer, self.data = "", []
@@ -141,3 +133,32 @@ def verify_numeric_params(observed_params: dict, requested_generation: dict, key
             raise PreflightError(error_reason)
         effective[key] = obs
     return effective
+
+
+@dataclass
+class ResponseState:
+    t_send_ns: int
+    t_first_content_ns: int | None = None
+    t_first_answer_ns: int | None = None
+    finish_reason: str | None = None
+    completion_tokens: int | None = None
+    prompt_tokens: int | None = None
+    content: list[str] = field(default_factory=list)
+    reasoning: list[str] = field(default_factory=list)
+    done: bool = False
+    redacted: bool = False
+
+    def terminal(self, now: int, error: str | None = None, state: str | None = None) -> dict:
+        success = self.done and self.finish_reason in ("stop", "length") and error is None
+        return {
+            "execution_state": state or ("completed" if success else "failed"),
+            "raw_finish_reason": self.finish_reason,
+            "budget_exhausted": self.finish_reason == "length",
+            "error_category": error if not success else None, "protocol_complete": self.done,
+            "t_send_ns": self.t_send_ns, "t_first_content_ns": self.t_first_content_ns,
+            "t_first_answer_ns": self.t_first_answer_ns, "t_terminal_ns": now,
+            "content": "".join(self.content), "reasoning": "".join(self.reasoning),
+            "completion_tokens": self.completion_tokens,
+            "token_source": "endpoint.usage" if self.completion_tokens is not None else None,
+            "token_scope": "completion_tokens" if self.completion_tokens is not None else None,
+        }

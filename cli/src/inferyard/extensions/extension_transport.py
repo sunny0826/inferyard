@@ -6,8 +6,7 @@ import time
 import httpx
 
 from inferyard.adapters.http_stream import GENERATION_NUMERIC_KEYS, verify_numeric_params
-from inferyard.adapters.llama_cpp import BUILD
-from inferyard.adapters.prism import PrismAdapter, SSEDecoder, request_body
+from inferyard.adapters.prism import LLAMA_CPP_BUILD as BUILD, PrismAdapter, SSEDecoder, request_body
 from inferyard.analysis.scoring import score_case
 from inferyard.contracts.json_digest import is_nonneg_int
 from inferyard.contracts.validation import strict_json_loads

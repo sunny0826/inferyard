@@ -2,11 +2,11 @@ package core
 
 import (
 	"context"
-	"encoding/json"
-	"net/http"
-	"net/http/httptest"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync/atomic"
 	"testing"
 
 	"inferyard/studio/internal/inferyard"
@@ -16,50 +16,20 @@ func TestUpdateAdmissionFreezeCancelGuardPreApplyVerifyAndWindowsRecovery(t *tes
 	payload := buildTestTarGz(t, map[string][]byte{
 		"inferyard-studio-v0.10.0-linux-amd64/inferyard-studio": []byte("new-bin"),
 	}, nil)
-	var srv *httptest.Server
-	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/latest":
-			_ = json.NewEncoder(w).Encode(githubReleasePayload{
-				TagName: "v0.10.0",
-				HTMLURL: srv.URL + "/releases/v0.10.0",
-				Assets: []githubReleaseAsset{
-					{Name: "inferyard-studio-v0.10.0-linux-amd64.tar.gz", BrowserDownloadURL: srv.URL + "/asset", Size: int64(len(payload))},
-					{Name: "SHA256SUMS", BrowserDownloadURL: srv.URL + "/SHA256SUMS", Size: 120},
-				},
-			})
-		case "/asset":
-			_, _ = w.Write(payload)
-		case "/SHA256SUMS":
-			_, _ = w.Write([]byte(sha256Hex(payload) + "  inferyard-studio-v0.10.0-linux-amd64.tar.gz\n"))
-		}
-	}))
-	defer srv.Close()
+	m := newMockUpdateServer(t, payload)
 
 	stagingRoot := filepath.Join(t.TempDir(), "staging")
-	tamperSvc := newUpdateTestService(t, UpdateOptions{
-		APIURL:              srv.URL + "/latest",
-		CurrentVersion:      "0.9.9",
-		GOOS:                "linux",
-		GOARCH:              "amd64",
-		StagingRoot:         stagingRoot,
-		DisableAutoDownload: true,
-		InspectTarget: func() updateInstallTarget {
-			return updateInstallTarget{CanSelfUpdate: true, ExePath: "/opt/inferyard-studio"}
-		},
+	tamperSvc := newLinuxUpdateSvc(t, m.srv.URL+"/latest", func(o *UpdateOptions) {
+		o.StagingRoot, o.DisableAutoDownload = stagingRoot, true
 	})
-	if _, err := tamperSvc.CheckForUpdate(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tamperSvc.DownloadUpdate(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	_, err := tamperSvc.CheckForUpdate(context.Background())
+	must(t, err)
+	_, err = tamperSvc.DownloadUpdate(context.Background())
+	must(t, err)
 	tamperSvc.updater.mu.Lock()
 	artifactPath := tamperSvc.updater.stagedArtifact
 	tamperSvc.updater.mu.Unlock()
-	if err := os.WriteFile(artifactPath, []byte("tampered"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	mustWriteFile(t, artifactPath, []byte("tampered"), 0o600)
 	st, err := tamperSvc.ApplyUpdate(context.Background(), false)
 	if err == nil || st.State != UpdateError || st.ErrorCode != "update_checksum_mismatch" || st.FallbackPath != "" {
 		t.Fatalf("tampered pre-apply file was not rejected: state=%+v err=%v", st, err)
@@ -68,46 +38,31 @@ func TestUpdateAdmissionFreezeCancelGuardPreApplyVerifyAndWindowsRecovery(t *tes
 		t.Fatalf("tampered staging dir not deleted: %v", entries)
 	}
 
-	enteredApply := make(chan struct{})
-	releaseApply := make(chan struct{})
-	applySvc := newUpdateTestService(t, UpdateOptions{
-		APIURL:              srv.URL + "/latest",
-		CurrentVersion:      "0.9.9",
-		GOOS:                "linux",
-		GOARCH:              "amd64",
-		StagingRoot:         filepath.Join(t.TempDir(), "staging2"),
-		DisableAutoDownload: true,
-		InspectTarget: func() updateInstallTarget {
-			return updateInstallTarget{CanSelfUpdate: true, ExePath: "/opt/inferyard-studio"}
-		},
-		ApplyFunc: func(_ context.Context, plan platformApplyPlan) error {
+	enteredApply, releaseApply := make(chan struct{}), make(chan struct{})
+	applySvc := newLinuxUpdateSvc(t, m.srv.URL+"/latest", func(o *UpdateOptions) {
+		o.StagingRoot, o.DisableAutoDownload = filepath.Join(t.TempDir(), "staging2"), true
+		o.ApplyFunc = func(_ context.Context, plan platformApplyPlan) error {
 			close(enteredApply)
 			<-releaseApply
 			if _, statErr := os.Stat(plan.ArtifactPath); statErr != nil {
 				return statErr
 			}
 			return &updateCheckError{code: "update_apply_failed", message: "simulated fail"}
-		},
-	})
-	applySvc.settings.WorkspaceRoot = ptr(t.TempDir())
-	applySvc.settings.InferyardPath = ptr(os.Args[0])
-	applySvc.exec = func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
-		if len(args) > 0 && args[0] == "--version" {
-			return inferyard.Execution{ExitCode: 0, Stdout: []byte("inferyard 1.0 source=release\n")}, nil
 		}
-		return inferyard.Execution{ExitCode: 0}, nil
+	})
+	configureTestService(applySvc, t.TempDir(), os.Args[0])
+	applySvc.exec = func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
+		if out, ok := version(args); ok {
+			return out, nil
+		}
+		return inferyard.Execution{}, nil
 	}
-	if _, err := applySvc.CheckForUpdate(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := applySvc.DownloadUpdate(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	_, err = applySvc.CheckForUpdate(context.Background())
+	must(t, err)
+	_, err = applySvc.DownloadUpdate(context.Background())
+	must(t, err)
 	applyDone := make(chan error, 1)
-	go func() {
-		_, applyErr := applySvc.ApplyUpdate(context.Background(), false)
-		applyDone <- applyErr
-	}()
+	go func() { _, applyErr := applySvc.ApplyUpdate(context.Background(), false); applyDone <- applyErr }()
 	<-enteredApply
 
 	if cancelled := applySvc.CancelUpdate(); cancelled.State != UpdateApplying {
@@ -130,30 +85,109 @@ func TestUpdateAdmissionFreezeCancelGuardPreApplyVerifyAndWindowsRecovery(t *tes
 	applySvc.mu.Lock()
 	restoredErr := applySvc.admitRunLocked()
 	applySvc.mu.Unlock()
-	if restoredErr != nil {
-		t.Fatalf("admission not restored after failed apply: %+v", restoredErr)
-	}
+	mustAPI(t, restoredErr)
 
 	winStaging := filepath.Join(t.TempDir(), "win-staging")
-	if err := os.MkdirAll(winStaging, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	errPayload := append([]byte("\xEF\xBB\xBF"), []byte(`{"version":"0.10.0","release_url":"`+srv.URL+`/releases/v0.10.0","exit_code":1}`)...)
 	errFile := filepath.Join(winStaging, updateErrorRecordFile)
-	if err := os.WriteFile(errFile, errPayload, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	winSvc := newUpdateTestService(t, UpdateOptions{
-		APIURL:         srv.URL + "/latest",
-		CurrentVersion: "0.9.9",
-		StagingRoot:    winStaging,
-	})
+	errPayload := append([]byte("\xEF\xBB\xBF"), []byte(`{"version":"0.10.0","release_url":"`+m.srv.URL+`/releases/v0.10.0","exit_code":1}`)...)
+	mustWriteFile(t, errFile, errPayload, 0o600)
+	winSvc := newUpdateTestService(t, UpdateOptions{APIURL: m.srv.URL + "/latest", CurrentVersion: "0.9.9", StagingRoot: winStaging})
 	winSvc.StartBackgroundUpdateCheck()
-	got := winSvc.UpdateStatus()
-	if got.State != UpdateError || got.ErrorCode != "update_windows_install_failed" || got.Release == nil || got.Release.ReleaseURL == "" {
+	if got := winSvc.UpdateStatus(); got.State != UpdateError || got.ErrorCode != "update_windows_install_failed" || got.Release == nil || got.Release.ReleaseURL == "" {
 		t.Fatalf("expected pending Windows apply error surfaced, got %+v", got)
 	}
-	if _, statErr := os.Stat(errFile); !os.IsNotExist(statErr) {
-		t.Fatalf("error record file was not deleted after consumption: %v", statErr)
+	mustNotExist(t, errFile)
+}
+
+func TestUpdateActiveWorkloadGuardAndUnwritableFallback(t *testing.T) {
+	payload := buildTestTarGz(t, map[string][]byte{
+		"inferyard-studio-v0.10.0-linux-amd64/inferyard-studio": []byte("new-binary"),
+	}, nil)
+	m := newMockUpdateServer(t, payload)
+
+	var allowWrite, applied atomic.Bool
+	s := newLinuxUpdateSvc(t, m.srv.URL+"/latest", func(o *UpdateOptions) {
+		o.DisableAutoDownload = true
+		o.InspectTarget = func() updateInstallTarget {
+			if !allowWrite.Load() {
+				return updateInstallTarget{ExePath: "/readonly/inferyard-studio", InstallDir: "/readonly", BlockCode: "update_path_unwritable", BlockMessage: "安装目录不可写"}
+			}
+			return updateInstallTarget{ExePath: "/writable/inferyard-studio", InstallDir: "/writable", CanSelfUpdate: true}
+		}
+		o.ApplyFunc = func(_ context.Context, _ platformApplyPlan) error { applied.Store(true); return nil }
+	})
+
+	_, err := s.CheckForUpdate(context.Background())
+	must(t, err)
+	_, err = s.DownloadUpdate(context.Background())
+	must(t, err)
+
+	s.mu.Lock()
+	s.runs = append(s.runs, &runEntry{Task: RunTask{TaskId: "r1", State: "running"}})
+	s.downloads = append(s.downloads, &downloadEntry{Task: DownloadTask{TaskId: "d1", State: "downloading"}})
+	s.mu.Unlock()
+
+	st, err := s.ApplyUpdate(context.Background(), false)
+	if !errors.Is(err, ErrUpdateWorkloadActive) || st.State != UpdateReadyToApply || !st.Workloads.Any() || applied.Load() {
+		t.Fatalf("expected active workload guard, got state=%+v err=%v applied=%v", st, err, applied.Load())
+	}
+
+	st, err = s.ApplyUpdate(context.Background(), true)
+	if err == nil || st.State != UpdateError || st.ErrorCode != "update_path_unwritable" || st.FallbackPath == "" || applied.Load() {
+		t.Fatalf("expected unwritable fallback error, got state=%+v err=%v applied=%v", st, err, applied.Load())
+	}
+	mustExist(t, st.FallbackPath)
+
+	allowWrite.Store(true)
+	_, err = s.DownloadUpdate(context.Background())
+	must(t, err)
+	st, err = s.ApplyUpdate(context.Background(), true)
+	if err != nil || st.State != UpdateApplying || !applied.Load() {
+		t.Fatalf("confirmed writable apply failed: state=%+v err=%v applied=%v", st, err, applied.Load())
+	}
+}
+
+func TestUpdatePlatformHelpersAndSecurityGuards(t *testing.T) {
+	tmp := t.TempDir()
+	exePath := filepath.Join(tmp, "InferYard Studio.app", "Contents", "MacOS", "inferyard-studio")
+	mustWriteFile(t, exePath, []byte("exe"), 0o755)
+	if gotApp, code, _ := resolveDarwinAppBundle(exePath); code != "" || filepath.Base(gotApp) != "InferYard Studio.app" {
+		t.Fatalf("resolveDarwinAppBundle failed: app=%q code=%q", gotApp, code)
+	}
+	for _, tc := range []struct{ path, want string }{
+		{"/private/var/folders/x/AppTranslocation/ABC/d/InferYard Studio.app/Contents/MacOS/inferyard-studio", "update_app_translocated"},
+		{filepath.Join(tmp, "plain-binary"), "update_not_app_bundle"},
+	} {
+		if _, code, _ := resolveDarwinAppBundle(tc.path); code != tc.want {
+			t.Fatalf("resolveDarwinAppBundle(%q) code = %q, want %q", tc.path, code, tc.want)
+		}
+	}
+
+	goodArchive := filepath.Join(tmp, "good.tar.gz")
+	mustWriteFile(t, goodArchive, buildTestTarGz(t, map[string][]byte{
+		"inferyard-studio-v0.10.0-linux-amd64/inferyard-studio": []byte("v2-binary"),
+		"inferyard-studio-v0.10.0-linux-amd64/LICENSE":          []byte("MIT"),
+	}, nil), 0o600)
+	extracted, err := extractUpdateTarGz(goodArchive, filepath.Join(tmp, "extract"))
+	must(t, err)
+	linuxExe := filepath.Join(tmp, "linux-install", "inferyard-studio")
+	mustWriteFile(t, linuxExe, []byte("v1-binary"), 0o755)
+	must(t, applyLinuxExtracted(extracted, linuxExe))
+	if raw, _ := os.ReadFile(linuxExe); string(raw) != "v2-binary" {
+		t.Fatalf("linux binary not replaced: %q", string(raw))
+	}
+
+	for name, data := range map[string][]byte{
+		"evil.tar.gz":    buildTestTarGz(t, map[string][]byte{"../escape": []byte("bad")}, nil),
+		"symlink.tar.gz": buildTestTarGz(t, nil, map[string]string{"link": "/etc/passwd"}),
+	} {
+		p := filepath.Join(tmp, name)
+		mustWriteFile(t, p, data, 0o600)
+		if _, err := extractUpdateTarGz(p, filepath.Join(tmp, "extract-"+name)); err == nil {
+			t.Fatalf("expected %s to fail", name)
+		}
+	}
+	if script := windowsUpdateScriptContent(); !strings.Contains(script, "[string]$InstallDir") || !strings.Contains(script, "/VERYSILENT") {
+		t.Fatalf("unexpected Windows helper script: %s", script)
 	}
 }

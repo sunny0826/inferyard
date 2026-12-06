@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"cmp"
 	"context"
 	"strings"
 	"sync"
@@ -19,48 +20,30 @@ func New(ctx context.Context, service *core.Service, page string, hooks ...Windo
 	if paths := service.BoundPaths(); paths != nil {
 		title = paths.WindowTitle
 	}
-	initialTheme := service.Theme()
-	initialAccent := service.Accent()
-	initialFontSize := service.FontSize()
-	initialLanguage := service.Language()
-	initialReasoningMode := service.ReasoningMode()
-	initialDownloadSource := service.DownloadSource()
-	initialMinimizeToTray := service.MinimizeToTray()
-	initialKeepServices := service.EffectiveKeepServicesOnQuit()
-	syncNativeTheme(initialTheme)
-	setActiveAccent(initialAccent)
-	setActiveFontSize(initialFontSize)
-	syncStartupNativeLocale(initialLanguage)
+	initTheme, initAccent, initFont, initLang := service.Theme(), service.Accent(), service.FontSize(), service.Language()
+	initReason, initSource, initTray, initKeep := service.ReasoningMode(), service.DownloadSource(), service.MinimizeToTray(), service.EffectiveKeepServicesOnQuit()
+	syncNativeTheme(initTheme)
+	setActiveAccent(initAccent)
+	setActiveFontSize(initFont)
+	syncStartupNativeLocale(initLang)
 	s := &viewState{
-		ctx:         ctx,
-		service:     service,
-		selected:    firstOpen(page, service.FirstRun()),
-		windowTitle: title,
-		denied:      map[string]bool{},
-		speed:       &speedWorkspace{context: inferyard.ContextSpeed64K},
+		ctx: ctx, service: service, selected: firstOpen(page, service.FirstRun()), windowTitle: title,
+		denied: map[string]bool{}, speed: &speedWorkspace{context: inferyard.ContextSpeed64K},
 		settingsViewState: settingsViewState{
-			downloadSource:        initialDownloadSource,
-			themeMode:             initialTheme,
-			appliedThemeMode:      initialTheme,
-			accentMode:            initialAccent,
-			fontSizeMode:          initialFontSize,
-			languageMode:          initialLanguage,
-			appliedLanguageMode:   initialLanguage,
-			reasoningMode:         initialReasoningMode,
-			minimizeToTray:        initialMinimizeToTray,
-			appliedMinimizeToTray: false,
+			downloadSource: initSource, themeMode: initTheme, appliedThemeMode: initTheme,
+			accentMode: initAccent, fontSizeMode: initFont, languageMode: initLang, appliedLanguageMode: initLang,
+			reasoningMode: initReason, minimizeToTray: initTray,
 		},
-		keepServicesOnQuit: initialKeepServices,
+		keepServicesOnQuit: initKeep,
 		settings: core.SettingsResponse{
-			Settings:  core.UserSettings{DownloadSource: initialDownloadSource, Theme: initialTheme, Accent: initialAccent, FontSize: initialFontSize, Language: initialLanguage, ReasoningMode: initialReasoningMode, MinimizeToTray: initialMinimizeToTray},
-			Effective: core.EffectiveSettings{DownloadSource: initialDownloadSource, Theme: initialTheme, Accent: initialAccent, FontSize: initialFontSize, Language: initialLanguage, ReasoningMode: initialReasoningMode, MinimizeToTray: initialMinimizeToTray, KeepServicesOnQuit: initialKeepServices},
+			Settings:  core.UserSettings{DownloadSource: initSource, Theme: initTheme, Accent: initAccent, FontSize: initFont, Language: initLang, ReasoningMode: initReason, MinimizeToTray: initTray},
+			Effective: core.EffectiveSettings{DownloadSource: initSource, Theme: initTheme, Accent: initAccent, FontSize: initFont, Language: initLang, ReasoningMode: initReason, MinimizeToTray: initTray, KeepServicesOnQuit: initKeep},
 		},
 	}
 	shell := sidebar.NewShell(s.shellOptions(title))
 	w := shell.Window()
-	s.shell = shell
-	s.win = w
-	offLocale := s.bindWindowHooks(w, hooks, initialMinimizeToTray)
+	s.shell, s.win = shell, w
+	offLocale := s.bindWindowHooks(w, hooks, initTray)
 	offHide := w.OnHide(func() {
 		if s.openedReport != nil {
 			s.openedReport.releaseSVGStage()
@@ -71,12 +54,8 @@ func New(ctx context.Context, service *core.Service, page string, hooks ...Windo
 			w.Invalidate()
 		}
 	})
-	offBeforeQuit := mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
-		s.quitDialog.appQuitting = true
-	})
-	offQuitCanceled := mygo.App.OnQuitCanceled(func() {
-		s.quitDialog.appQuitting = false
-	})
+	offBeforeQuit := mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { s.quitDialog.appQuitting = true })
+	offQuitCanceled := mygo.App.OnQuitCanceled(func() { s.quitDialog.appQuitting = false })
 	offClose := w.OnClose(s.handleWindowClose)
 	w.OnClosed(func() {
 		offBeforeQuit()
@@ -107,8 +86,7 @@ func New(ctx context.Context, service *core.Service, page string, hooks ...Windo
 					cliSnap = s.captureCLIRecoverySnapshot()
 				}
 				if len(events) > 0 || cliSnap.valid {
-					batch := events
-					snap := cliSnap
+					batch, snap := events, cliSnap
 					s.win.Update(func() {
 						if snap.valid {
 							s.applyCLIRecoverySnapshot(snap)
@@ -127,32 +105,25 @@ func New(ctx context.Context, service *core.Service, page string, hooks ...Windo
 	}()
 	return s.shouldSuppressOSNotification
 }
+
 func firstOpen(page string, _ bool) string {
-	if strings.TrimPrefix(page, "/") != "" {
-		return pageID(page)
-	}
-	return "overview"
+	return pick(strings.TrimPrefix(page, "/") != "", pageID(page), "overview")
 }
 
 func canonicalPageID(page string) string {
-	page = strings.TrimPrefix(strings.TrimSpace(page), "/")
-	switch page {
+	switch page = strings.TrimPrefix(strings.TrimSpace(page), "/"); page {
 	case "overview", "services", "models", "engines", "benchmarks", "reports", "settings":
 		return page
 	case "dashboard":
 		return "benchmarks"
 	case "library", "downloads":
 		return "models"
-	case "device":
-		return "overview"
 	default:
 		return "overview"
 	}
 }
 
-func pageID(page string) string {
-	return canonicalPageID(page)
-}
+func pageID(page string) string { return canonicalPageID(page) }
 
 type viewState struct {
 	settingsViewState
@@ -320,18 +291,13 @@ type viewState struct {
 }
 
 func (s *viewState) work(fn func() (string, *core.ApiError)) { s.startWork("", "", false, fn) }
-
 func (s *viewState) workAs(action string, fn func() (string, *core.ApiError)) {
 	s.startWork(action, "", false, fn)
 }
-
 func (s *viewState) workAsForNode(action, targetNode string, fn func() (string, *core.ApiError)) {
 	s.startWork(action, targetNode, false, fn)
 }
-
-func (s *viewState) workDownload(fn func() (string, *core.ApiError)) {
-	s.startWork("", "", true, fn)
-}
+func (s *viewState) workDownload(fn func() (string, *core.ApiError)) { s.startWork("", "", true, fn) }
 
 func (s *viewState) startWork(action, targetNode string, syncDownloads bool, fn func() (string, *core.ApiError)) {
 	if s.previewAction() || s.busy {
@@ -369,29 +335,19 @@ func (s *viewState) actionBusy(action string) bool {
 }
 
 func (s *viewState) finishWorkOnTarget(originPage, targetNode, message string, e *core.ApiError) {
-	s.busy = false
-	s.busyAction = ""
-	s.pendingToast = ""
+	s.busy, s.busyAction, s.pendingToast = false, "", ""
 	if targetNode != "" && s.activeNodeID() != targetNode {
 		return
 	}
 	s.failure = e
-	if e != nil {
-		if originPage == "" {
-			originPage = s.selected
-		}
-		s.failurePage = originPage
-	} else {
-		s.failurePage = ""
-	}
+	s.failurePage = pick(e != nil, cmp.Or(originPage, s.selected), "")
 	if e == nil && message != "" {
 		s.enqueueStatusToast(message)
 	}
 }
+
 func (s *viewState) resetDetailViewState() {
-	s.casesTablePage = 0
-	s.resourceTablePage = 0
-	s.detailCaseID = ""
+	s.casesTablePage, s.resourceTablePage, s.detailCaseID = 0, 0, ""
 	if s.casesTable.Selected != nil {
 		*s.casesTable.Selected = -1
 	}
@@ -414,20 +370,15 @@ func (s *viewState) selectTask(id string) {
 	}
 	s.syncViewedDetailTask(id)
 	if active := s.running(); active != nil && active.TaskId == id {
-		s.selected = "benchmarks"
-		s.benchFlowOpen = true
-		s.detailID = ""
+		s.selected, s.benchFlowOpen, s.detailID = "benchmarks", true, ""
 		if s.task.stage == "done" {
 			s.task.stage = ""
 		}
 		if s.preview != nil {
 			s.activeRunDetail = s.preview.detail(id)
-			return
-		}
-		if s.service != nil {
+		} else if s.service != nil {
 			if d, e := s.service.RunDetail(id); e == nil {
-				s.activeRunDetail = &d
-				s.runProgress = d.Progress
+				s.activeRunDetail, s.runProgress = &d, d.Progress
 			}
 		}
 		return
@@ -440,16 +391,15 @@ func (s *viewState) selectTask(id string) {
 	s.detailMu.Lock()
 	s.requestedDetail = id
 	s.detailMu.Unlock()
-	if s.service != nil {
-		d, e := s.service.RunDetail(id)
-		if e == nil {
-			s.detail, s.detailError = &d, nil
-		} else {
-			s.detail, s.detailError = nil, e
-		}
+	if s.service == nil {
+		s.detail, s.detailError = nil, nil
 		return
 	}
-	s.detail, s.detailError = nil, nil
+	if d, e := s.service.RunDetail(id); e == nil {
+		s.detail, s.detailError = &d, nil
+	} else {
+		s.detail, s.detailError = nil, e
+	}
 }
 
 func (s *viewState) shellOptions(title string) sidebar.ShellOptions {
@@ -473,9 +423,7 @@ func (s *viewState) view(c *ui.Context) {
 		ui.Box(c).Grow(1).MinWidth(0).FillHeight().Children(func() {
 			s.contentView(c)
 			ui.Row(c).Absolute().Top(0).Left(0).Right(0).Height(sidebar.HeaderHeight(c)).
-				AlignItems(ui.Center).Padding(6, 16, 6, 16).Children(func() {
-				s.shellContentTitle(c, nil)
-			})
+				AlignItems(ui.Center).Padding(6, 16, 6, 16).Children(func() { s.shellContentTitle(c, nil) })
 		})
 	})
 }

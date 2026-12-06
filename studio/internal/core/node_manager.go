@@ -1,9 +1,14 @@
 package core
 
 import (
+	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/remote"
+	"math"
 	"os"
 	"path/filepath"
 	goruntime "runtime"
@@ -30,13 +35,96 @@ type NodeManager struct {
 	closeOnce        sync.Once
 }
 
+type nodeStoreFile struct {
+	Version          int          `json:"version"`
+	Nodes            []NodeRecord `json:"nodes"`
+	LocalDisplayName string       `json:"local_display_name,omitempty"`
+}
+
+func loadNodeStore(path string) (map[string]NodeRecord, string, error) {
+	out := map[string]NodeRecord{}
+	raw, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return out, "", nil
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	var stored nodeStoreFile
+	if json.Unmarshal(raw, &stored) != nil {
+		var records []NodeRecord
+		if json.Unmarshal(raw, &records) != nil {
+			return out, "", nil
+		}
+		stored.Nodes = records
+	}
+	for _, r := range stored.Nodes {
+		if !validNodeID(r.NodeID) || (r.Transport != NodeTransportMTLS && r.Transport != NodeTransportSSH) {
+			continue
+		}
+		r.DisplayName = cmp.Or(r.DisplayName, r.Hostname)
+		out[r.NodeID] = r
+	}
+	return out, stored.LocalDisplayName, nil
+}
+
+func restoreNodeRuntime(record NodeRecord) *RemoteNodeRuntime {
+	rt := &RemoteNodeRuntime{
+		NodeID:         record.NodeID,
+		CLIUpgrade:     CLIUpgradeState{State: CLIUpgradeIdle},
+		DeviceSnapshot: DeviceResponse{Snapshot: record.CachedDeviceSnapshot, CapturedAt: record.CachedDeviceCapturedAt},
+		AssetsSnapshot: AssetsState{Snapshot: record.CachedAssetsSnapshot, CapturedAt: record.CachedAssetsCapturedAt},
+	}
+	if len(record.CachedAssetsSnapshot) != 0 {
+		if parsed, err := inferyard.ParseAssetScan(record.CachedAssetsSnapshot); err == nil {
+			rt.AssetsSnapshot.Parsed = &parsed
+		}
+	}
+	return rt
+}
+
+func (m *NodeManager) persistLocked() error {
+	records := make([]NodeRecord, 0, len(m.records))
+	for _, r := range m.records {
+		records = append(records, r)
+	}
+	sort.Slice(records, func(i, j int) bool { return records[i].NodeID < records[j].NodeID })
+	raw, err := json.MarshalIndent(nodeStoreFile{Version: 1, Nodes: records, LocalDisplayName: m.localDisplayName}, "", "  ")
+	if err != nil {
+		return err
+	}
+	dir := filepath.Dir(m.storePath)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		return err
+	}
+	return writeFileAtomic(dir, m.storePath, append(raw, '\n'), 0o600)
+}
+
+func (m *NodeManager) updateRecord(nodeID string, mutate func(*NodeRecord)) (NodeRecord, *ApiError) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	prev, ok := m.records[nodeID]
+	if !ok || prev.Revoked {
+		return NodeRecord{}, Err("not_found")
+	}
+	rec := prev
+	mutate(&rec)
+	m.records[nodeID] = rec
+	if m.persistLocked() != nil {
+		m.records[nodeID] = prev
+		return NodeRecord{}, Err("internal_error")
+	}
+	return rec, nil
+}
+
 func defaultNodeHubConfig(s *Service, configDir string) remote.HubConfig {
 	u := s.userSettings()
 	return remote.HubConfig{
-		DataDir: configDir, ListenAddr: "", HTTPJoinAddr: "",
-		TunnelPortMin: remote.DefaultTunnelMin, TunnelPortMax: remote.DefaultTunnelMax,
-		CLIVersion: Version, DownloadSource: NormalizeDownloadSource(u.DownloadSource),
-		DownloadProxy: str(u.DownloadProxy),
+		DataDir: configDir, TunnelPortMin: remote.DefaultTunnelMin, TunnelPortMax: remote.DefaultTunnelMax,
+		CLIVersion: Version, DownloadSource: NormalizeDownloadSource(u.DownloadSource), DownloadProxy: str(u.DownloadProxy),
 	}
 }
 
@@ -46,8 +134,7 @@ func newNodeManager(s *Service, hub remote.Hub) (*NodeManager, error) {
 	defaultHub := hub == nil
 	if defaultHub {
 		var err error
-		hub, err = remote.NewHub(hubConfig)
-		if err != nil {
+		if hub, err = remote.NewHub(hubConfig); err != nil {
 			return nil, err
 		}
 	}
@@ -58,8 +145,7 @@ func newNodeManager(s *Service, hub remote.Hub) (*NodeManager, error) {
 	}
 	m := &NodeManager{
 		service: s, hub: hub, storePath: storePath, localDisplayName: localDisplayName,
-		records: records, runtimes: map[string]*RemoteNodeRuntime{}, activeViewNode: LocalNodeID,
-		done: make(chan struct{}),
+		records: records, runtimes: map[string]*RemoteNodeRuntime{}, activeViewNode: LocalNodeID, done: make(chan struct{}),
 	}
 	for nodeID, record := range m.records {
 		if !record.Revoked {
@@ -70,8 +156,7 @@ func newNodeManager(s *Service, hub remote.Hub) (*NodeManager, error) {
 	if defaultHub && errors.Is(err, syscall.EADDRINUSE) {
 		_ = m.hub.Close()
 		hubConfig.ListenAddr = ":0"
-		m.hub, err = remote.NewHub(hubConfig)
-		if err == nil {
+		if m.hub, err = remote.NewHub(hubConfig); err == nil {
 			err = m.hub.Start(s.ctx)
 		}
 	}
@@ -100,8 +185,8 @@ func (m *NodeManager) nodes() []NodeSnapshot {
 	out := []NodeSnapshot{m.service.localNodeSnapshot()}
 	m.mu.RLock()
 	ids := make([]string, 0, len(m.runtimes))
-	for nodeID, runtime := range m.runtimes {
-		if !m.records[nodeID].Revoked && runtime != nil {
+	for nodeID, rt := range m.runtimes {
+		if !m.records[nodeID].Revoked && rt != nil {
 			ids = append(ids, nodeID)
 		}
 	}
@@ -131,8 +216,7 @@ func (s *Service) localNodeRecord() NodeRecord {
 	hostname, _ := os.Hostname()
 	return NodeRecord{
 		NodeID: LocalNodeID, DisplayName: s.localNodeName(), Hostname: hostname,
-		OS: goruntime.GOOS, Arch: goruntime.GOARCH,
-		Platform:   goruntime.GOOS + "/" + goruntime.GOARCH,
+		OS: goruntime.GOOS, Arch: goruntime.GOARCH, Platform: goruntime.GOOS + "/" + goruntime.GOARCH,
 		CLIVersion: s.lastKnownCLIVersion(), Transport: NodeTransportLocal, PairedAt: time.Now().UTC(),
 	}
 }
@@ -143,14 +227,11 @@ func (s *Service) localNodeSnapshot() NodeSnapshot {
 	for i, task := range tasks {
 		jobs[i] = RemoteNodeJob{Task: task}
 	}
-	device := s.Device()
-	assets := s.Assets()
+	device, assets := s.Device(), s.Assets()
 	return NodeSnapshot{
-		Record: s.localNodeRecord(),
-		Online: true, Refreshing: device.Refreshing || assets.AssetsRefreshing,
+		Record: s.localNodeRecord(), Online: true, Refreshing: device.Refreshing || assets.AssetsRefreshing,
 		DeviceSnapshot: device, AssetsSnapshot: assets, Services: s.ManagedServices(),
-		ExitNotices: s.ExitedServiceNotices(), Jobs: jobs, Tunnels: []remote.TunnelInfo{},
-		CLIUpgrade: s.CLIUpgradeStatus(),
+		ExitNotices: s.ExitedServiceNotices(), Jobs: jobs, Tunnels: []remote.TunnelInfo{}, CLIUpgrade: s.CLIUpgradeStatus(),
 	}
 }
 
@@ -162,15 +243,12 @@ func (s *Service) Node(nodeID string) (NodeSnapshot, *ApiError) {
 		return NodeSnapshot{}, Err("not_found")
 	}
 	s.nodes.mu.RLock()
-	runtime, record, ok := s.nodes.runtimes[nodeID], s.nodes.records[nodeID], false
-	if runtime != nil && !record.Revoked {
-		ok = true
-	}
+	rt, record := s.nodes.runtimes[nodeID], s.nodes.records[nodeID]
 	s.nodes.mu.RUnlock()
-	if !ok {
+	if rt == nil || record.Revoked {
 		return NodeSnapshot{}, Err("not_found")
 	}
-	snapshot := snapshotRemoteRuntime(runtime)
+	snapshot := snapshotRemoteRuntime(rt)
 	snapshot.Record = record
 	return snapshot, nil
 }
@@ -266,4 +344,124 @@ func (m *NodeManager) close() {
 		_ = m.hub.Close()
 		m.bg.Wait()
 	})
+}
+
+func FormatNodeHardwareSummary(raw string, snapshot json.RawMessage) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed != "" && !strings.HasPrefix(trimmed, "{") {
+		return trimmed
+	}
+	var parsed map[string]any
+	if strings.HasPrefix(trimmed, "{") {
+		_ = json.Unmarshal([]byte(trimmed), &parsed)
+	}
+	if len(parsed) == 0 && len(snapshot) > 0 {
+		_ = json.Unmarshal(snapshot, &parsed)
+	}
+	if len(parsed) == 0 {
+		return ""
+	}
+	strField := func(m map[string]any, k string) string { s, _ := m[k].(string); return strings.TrimSpace(s) }
+	var parts []string
+	if gpu, ok := parsed["gpu"].(map[string]any); ok {
+		if devices, ok := gpu["devices"].([]any); ok && len(devices) > 0 {
+			if first, ok := devices[0].(map[string]any); ok {
+				if name := cmp.Or(strField(first, "name"), strField(first, "model")); name != "" {
+					if mib, ok := remoteNumberFloat64(first["memory_total_mib"]); ok && mib >= 1024 {
+						parts = append(parts, fmt.Sprintf("%s %.0fGB", name, math.Round(mib/1024)))
+					} else if b, ok := remoteNumberFloat64(first["memory_total_bytes"]); ok && b >= float64(1<<30) {
+						parts = append(parts, fmt.Sprintf("%s %.0fGB", name, math.Round(b/float64(1<<30))))
+					} else {
+						parts = append(parts, name)
+					}
+				}
+			}
+		} else if model := strField(gpu, "model"); model != "" {
+			parts = append(parts, model)
+		}
+	}
+	if len(parts) == 0 {
+		if cpu := strField(parsed, "cpu_model"); cpu != "" {
+			parts = append(parts, cpu)
+		} else if cores, ok := remoteNumberFloat64(parsed["logical_cpus"]); ok && cores > 0 {
+			parts = append(parts, fmt.Sprintf("%.0f CPU", cores))
+		}
+	}
+	if memBytes, ok := remoteNumberFloat64(parsed["memory_total_bytes"]); ok && memBytes >= float64(1<<30) {
+		parts = append(parts, fmt.Sprintf("%.0fGB RAM", math.Round(memBytes/float64(1<<30))))
+	}
+	return strings.Join(parts, " · ")
+}
+
+func (s *Service) StartNodePairing(ctx context.Context, opts remote.PairingSessionOptions) (remote.PairingSession, *ApiError) {
+	if s.nodes == nil {
+		return remote.PairingSession{}, Err("not_found")
+	}
+	u := s.userSettings()
+	opts.DownloadSource = cmp.Or(strings.TrimSpace(opts.DownloadSource), NormalizeDownloadSource(u.DownloadSource))
+	opts.DownloadProxy = cmp.Or(strings.TrimSpace(opts.DownloadProxy), str(u.DownloadProxy))
+	session, err := s.nodes.hub.StartPairingSession(ctx, opts)
+	return session, nodeEventError(err)
+}
+
+func (s *Service) ActiveNodePairing() (remote.PairingSession, bool) {
+	if s.nodes == nil {
+		return remote.PairingSession{}, false
+	}
+	return s.nodes.hub.ActivePairingSession()
+}
+
+func (s *Service) PendingPairingRequests() []remote.PairingRequest {
+	if s.nodes == nil {
+		return nil
+	}
+	return s.nodes.hub.PendingPairingRequests()
+}
+
+func (s *Service) DecideNodePairing(decision remote.PairingDecision) (NodeRecord, *ApiError) {
+	if s.nodes == nil {
+		return NodeRecord{}, Err("not_found")
+	}
+	credentials, err := s.nodes.hub.DecidePairing(decision)
+	if err != nil {
+		return NodeRecord{}, nodeEventError(err)
+	}
+	record, apiErr := s.nodes.registerCredentials(credentials)
+	if apiErr == nil {
+		s.Bus.Publish("node.updated", map[string]any{"node_id": record.NodeID, "record": record})
+	}
+	return record, apiErr
+}
+
+func (m *NodeManager) registerCredentials(c remote.PairedNodeCredentials) (NodeRecord, *ApiError) {
+	if !validNodeID(c.NodeID) {
+		return NodeRecord{}, Err("invalid_request")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	pairedAt := c.PairedAt
+	if pairedAt.IsZero() {
+		pairedAt = time.Now().UTC()
+	}
+	record := NodeRecord{
+		NodeID: c.NodeID, DisplayName: cmp.Or(strings.TrimSpace(c.DisplayName), c.Hostname), Hostname: c.Hostname,
+		OS: c.OS, Arch: c.Arch, Platform: c.Platform, CLIVersion: c.CLIVersion,
+		HardwareSummary: FormatNodeHardwareSummary(c.HardwareSummary, c.DeviceSnapshot),
+		Transport:       NodeTransportMTLS, PairedAt: pairedAt,
+	}
+	m.records[c.NodeID] = record
+	if err := m.persistLocked(); err != nil {
+		return NodeRecord{}, Err("internal_error")
+	}
+	rt := m.runtimes[c.NodeID]
+	if rt == nil {
+		rt = &RemoteNodeRuntime{NodeID: c.NodeID, CLIUpgrade: CLIUpgradeState{State: CLIUpgradeIdle}}
+		m.runtimes[c.NodeID] = rt
+	}
+	peer, connected := m.hub.Peer(c.NodeID)
+	rt.mu.Lock()
+	rt.Online = connected && peer != nil && peer.Connected()
+	rt.DeviceSnapshot.Snapshot = append([]byte(nil), c.DeviceSnapshot...)
+	rt.mu.Unlock()
+	return record, nil
 }

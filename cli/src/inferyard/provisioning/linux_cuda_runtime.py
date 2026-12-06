@@ -9,15 +9,10 @@ import shutil
 import tarfile
 import zipfile
 
-from inferyard.provisioning.engine_source import EngineSource, parse_engine_source
-from inferyard.provisioning.engine_source_download import validate_sha256
+from inferyard.provisioning.engine_source import EngineSource, parse_engine_source, validate_sha256
 from inferyard.provisioning.preparation_io import NewDirectory, PreparationError
 from inferyard.provisioning.runtime_archive import (
-    TAR_ERRORS,
-    normalize_tar_name,
-    resolve_virtual_symlinks,
-    validate_tar_link,
-    zip_entries,
+    TAR_ERRORS, normalize_tar_name, resolve_virtual_symlinks, validate_tar_link, zip_entries,
 )
 
 PRISM_LINUX_CUDA_12_8_URL = (
@@ -35,9 +30,7 @@ LINUX_CUDA_12_8_CUDART_URL = (
     "a997b638fcd068ad6e4d53b8551a7d30fe8b404d6f1804abf1df69838932/"
     "nvidia_cuda_runtime_cu12-12.8.90-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"
 )
-LINUX_CUDA_12_8_CUDART_SHA256 = (
-    "adade8dcbd0edf427b7204d480d6066d33902cab2a4707dcfc48a2d0fd44ab90"
-)
+LINUX_CUDA_12_8_CUDART_SHA256 = ("adade8dcbd0edf427b7204d480d6066d33902cab2a4707dcfc48a2d0fd44ab90")
 LINUX_CUDA_12_8_CUDART_BYTES = 954765
 
 LINUX_CUDA_12_8_CUBLAS_URL = (
@@ -45,9 +38,7 @@ LINUX_CUDA_12_8_CUBLAS_URL = (
     "343560086301700f0009f8155413771e775e6e2af5bb8d73e2b895c08159/"
     "nvidia_cublas_cu12-12.8.5.5-py3-none-manylinux_2_27_x86_64.whl"
 )
-LINUX_CUDA_12_8_CUBLAS_SHA256 = (
-    "9dfc0b26e565683cb15b7e273a0757ea4237948291036710a41e42207eba3e0b"
-)
+LINUX_CUDA_12_8_CUBLAS_SHA256 = ("9dfc0b26e565683cb15b7e273a0757ea4237948291036710a41e42207eba3e0b")
 LINUX_CUDA_12_8_CUBLAS_BYTES = 594346061
 
 _KNOWN_ARCHIVE_BYTES: dict[str, int] = {
@@ -86,9 +77,7 @@ def default_linux_cuda_runtime_specs(engine_url: str) -> list[RuntimeArchiveSpec
     if engine_url not in _LINUX_CUDA_12_8_ENGINE_URLS:
         return []
     return [
-        RuntimeArchiveSpec(
-            parse_engine_source(url), sha, size
-        )
+        RuntimeArchiveSpec(parse_engine_source(url), sha, size)
         for url, sha, size in (
             (LINUX_CUDA_12_8_CUDART_URL, LINUX_CUDA_12_8_CUDART_SHA256, LINUX_CUDA_12_8_CUDART_BYTES),
             (LINUX_CUDA_12_8_CUBLAS_URL, LINUX_CUDA_12_8_CUBLAS_SHA256, LINUX_CUDA_12_8_CUBLAS_BYTES),
@@ -103,12 +92,8 @@ def _make_spec(url, sha=None, raw_bytes=None) -> RuntimeArchiveSpec:
 
 
 def normalize_runtime_specs(
-    engine_url: str,
-    *,
-    runtime_profile: str | None = None,
-    runtime_url=None,
-    runtime_expected_sha256=None,
-    runtime_sources=None,
+    engine_url: str, *, runtime_profile: str | None = None, runtime_url=None,
+    runtime_expected_sha256=None, runtime_sources=None,
 ) -> list[RuntimeArchiveSpec]:
     """Normalize explicit runtime archives or attach default Linux CUDA 12.8 runtime wheels."""
     specs: list[RuntimeArchiveSpec] = []
@@ -122,8 +107,7 @@ def normalize_runtime_specs(
                 specs.append(
                     _make_spec(
                         item.get("source_url") or item.get("url"),
-                        item.get("expected_sha256") or item.get("sha256"),
-                        item.get("bytes"),
+                        item.get("expected_sha256") or item.get("sha256"), item.get("bytes"),
                     )
                 )
             else:
@@ -164,8 +148,7 @@ def engine_part_names_from_params(params: dict) -> set[str]:
     try:
         source = parse_engine_source(params.get("source_url"))
         specs = normalize_runtime_specs(
-            source.url,
-            runtime_profile=params.get("runtime_profile"),
+            source.url, runtime_profile=params.get("runtime_profile"),
             runtime_url=params.get("runtime_source_url"),
             runtime_expected_sha256=params.get("runtime_expected_sha256"),
             runtime_sources=params.get("runtime_sources"),

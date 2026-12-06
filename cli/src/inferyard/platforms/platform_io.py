@@ -5,6 +5,9 @@ import stat
 from pathlib import Path
 
 
+from inferyard._io import sync_directory as sync_directory
+
+
 def filesystem_path(path):
     """Use extended Windows paths for long files without changing stored names."""
     path = Path(path)
@@ -43,16 +46,6 @@ def is_reparse(info):
     return bool(getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
 
 
-def sync_directory(path):
-    if os.name == "nt":
-        return
-    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-
-
 def publish(temporary, path, overwrite):
     if os.name == "nt":
         from inferyard.platforms.windows_api import move_file
@@ -73,3 +66,17 @@ def durability():
         else "link_or_replace",
         "directory_fsync": os.name != "nt",
     }
+
+
+def common_data_root():
+    """System-wide Windows lock location, independent of user environment variables."""
+    import ctypes
+    from ctypes import wintypes
+
+    query = ctypes.WinDLL("shell32", use_last_error=True).SHGetFolderPathW
+    query.argtypes = [wintypes.HWND, ctypes.c_int, wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR]
+    query.restype = ctypes.c_long
+    result = ctypes.create_unicode_buffer(260)
+    if query(None, 0x0023, None, 0, result) != 0 or not result.value:
+        raise OSError("windows_common_data_unavailable")
+    return Path(result.value)

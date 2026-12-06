@@ -17,9 +17,7 @@ _SPECS = (
     ("devices/system/cpu/cpufreq/policy*/scaling_cur_freq", "frequency", "Hz", 1000, "requested_or_driver_reported", ("scaling_driver", "related_cpus")),
 )
 _LIMITATIONS = [
-    "no_throttling_inference",
-    "no_cross_sensor_aggregation",
-    "hwmon_driver_units_not_verified",
+    "no_throttling_inference", "no_cross_sensor_aggregation", "hwmon_driver_units_not_verified",
 ]
 
 
@@ -40,13 +38,9 @@ class LinuxSensors:
                     self.issues.append({"reason": "discovery_limit_reached", "pattern": pattern})
                     break
                 source = {
-                    "source": str(path.relative_to(self.root)),
-                    "metric_name": metric,
-                    "unit": unit,
-                    "scale": scale,
-                    "semantics": semantics,
-                    "identity_fields": list(identity_fields),
-                    "identity": None,
+                    "source": str(path.relative_to(self.root)), "metric_name": metric, "unit": unit,
+                    "scale": scale, "semantics": semantics,
+                    "identity_fields": list(identity_fields), "identity": None,
                     "missing_reason": None,
                 }
                 try:
@@ -73,9 +67,7 @@ class LinuxSensors:
         resolved = self.safe_path(path)
         st = resolved.stat()
         return {
-            "path": str(resolved.relative_to(self.root)),
-            "inode": st.st_ino,
-            "device": st.st_dev,
+            "path": str(resolved.relative_to(self.root)), "inode": st.st_ino, "device": st.st_dev,
             "attributes": {field: self.read(path.parent / field) for field in fields},
         }
 

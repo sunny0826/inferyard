@@ -12,12 +12,7 @@ import (
 
 func heading(c *ui.Context, title string, level int) ui.Element {
 	scale := tokens(c).Type
-	size := scale.Section
-	if level == 1 {
-		size = scale.PageTitle
-	} else if level == 2 {
-		size = scale.CardTitle
-	}
+	size := pick(level == 1, scale.PageTitle, pick(level == 2, scale.CardTitle, scale.Section))
 	return ui.Text(c, title).Bold().FontSize(size).Role(ui.RoleHeading).Level(level).Balance()
 }
 
@@ -51,11 +46,7 @@ func sizedIconLabelButton(c *ui.Context, variant components.ButtonVariant, size 
 		b := styleButtonSize(c, ui.ButtonBase(c).Role(ui.RoleButton).Cursor(ui.CursorPointer), size).
 			Padding(0, m.ArrowNudgeX+2*m.U, 0, 2*m.U).Label(label)
 		labelColor, underlineColor, hovered, pressed := applyTactileButtonMaterial(c, b, vt, m)
-		var lead func() *ui.SVG
-		if side == buttonIconLeading {
-			lead = icon
-		}
-		renderTactileTextButtonContent(c, b, m, label, lead, labelColor, underlineColor, hovered, pressed)
+		renderTactileTextButtonContent(c, b, m, label, pick(side == buttonIconLeading, icon, nil), labelColor, underlineColor, hovered, pressed)
 		return b
 	}
 	b := applyButtonVariantStyle(c, styleButtonSize(c, components.Button(c, "", variant), size), variant, size).Label(label)
@@ -66,7 +57,7 @@ func sizedIconLabelButton(c *ui.Context, variant components.ButtonVariant, size 
 		})
 	}
 	b.Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(m.IconGap).Children(func() {
+		hCenter(c, m.IconGap, func() {
 			if side == buttonIconLeading {
 				iconSlot()
 			}
@@ -82,23 +73,22 @@ func sizedIconLabelButton(c *ui.Context, variant components.ButtonVariant, size 
 func iconLabelButton(c *ui.Context, variant components.ButtonVariant, side buttonIconSide, icon func() *ui.SVG, label string) ui.Element {
 	return sizedIconLabelButton(c, variant, sizeMD, side, icon, label)
 }
-
 func leadingIconButton(c *ui.Context, variant components.ButtonVariant, icon func() *ui.SVG, label string) ui.Element {
 	return iconLabelButton(c, variant, buttonIconLeading, icon, label)
 }
-
 func trailingIconButton(c *ui.Context, variant components.ButtonVariant, label string, icon func() *ui.SVG) ui.Element {
 	return iconLabelButton(c, variant, buttonIconTrailing, icon, label)
 }
-
-func button(c *ui.Context, label string) ui.Element        { return sizedButton(c, components.ButtonSecondary, sizeMD, label) }
-func primaryButton(c *ui.Context, label string) ui.Element { return sizedButton(c, components.ButtonPrimary, sizeMD, label) }
-func dangerButton(c *ui.Context, label string) ui.Element  { return dangerButtonSized(c, sizeMD, label) }
+func button(c *ui.Context, label string) ui.Element {
+	return sizedButton(c, components.ButtonSecondary, sizeMD, label)
+}
+func primaryButton(c *ui.Context, label string) ui.Element {
+	return sizedButton(c, components.ButtonPrimary, sizeMD, label)
+}
+func dangerButton(c *ui.Context, label string) ui.Element { return dangerButtonSized(c, sizeMD, label) }
 
 func dangerButtonSized(c *ui.Context, size controlSize, label string) ui.Element {
-	theme := c.Theme()
-	danger := tokens(c).State.Danger
-	bp := paletteFor(theme.Dark).buttons
+	theme, danger, bp := c.Theme(), tokens(c).State.Danger, paletteFor(c.Theme().Dark).buttons
 	b := styleButtonSize(c, components.Button(c, label, components.ButtonOutline), size)
 	restBg, hovBg, prsBg := theme.Surface.Mix(danger, .10), theme.Surface.Mix(danger, .18), theme.Surface.Mix(danger, .28)
 	bdr, fg := danger.Alpha(.7), danger.Mix(theme.Text, .2)
@@ -110,29 +100,22 @@ func dangerButtonSized(c *ui.Context, size controlSize, label string) ui.Element
 }
 
 func solidDangerButton(c *ui.Context, label string) ui.Element {
-	t := tokens(c)
-	dark := c.Theme().Dark
+	t, dark := tokens(c), c.Theme().Dark
 	bp := paletteFor(dark).buttons
 	b := styleButtonSize(c, components.Button(c, label, components.ButtonPrimary), sizeMD)
 	bg := firstColor(bp.dangerSolid, t.Color.Danger.Solid)
-	hov := firstColor(bp.dangerSolidHover, bg)
-	prs := firstColor(bp.dangerSolidPressed, bg)
-	applyTactileButtonMaterial(c, b, tactileSolidVariantTokens(bg, hov, prs, ui.Hex("#ffffff"), dark), tactileButtonMetricsFor(c, sizeMD))
+	applyTactileButtonMaterial(c, b, tactileSolidVariantTokens(bg, firstColor(bp.dangerSolidHover, bg), firstColor(bp.dangerSolidPressed, bg), ui.Hex("#ffffff"), dark), tactileButtonMetricsFor(c, sizeMD))
 	return b
 }
 
 func quietDangerButtonTokens(c *ui.Context, hovMix, prsMix, hovBdrA, prsBdrA float32) tactileVariantTokens {
-	theme := c.Theme()
-	danger := tokens(c).State.Danger
-	bp := paletteFor(theme.Dark).buttons
-	baseSec := tactileSecondaryTokens(theme.Dark)
+	theme, danger := c.Theme(), tokens(c).State.Danger
+	bp, baseSec := paletteFor(theme.Dark).buttons, tactileSecondaryTokens(theme.Dark)
 	fg := danger.Mix(theme.Text, .18)
 	hovBg, prsBg := theme.Surface.Mix(danger, hovMix), theme.Surface.Mix(danger, prsMix)
 	hovBorder, prsBorder := danger.Alpha(hovBdrA), danger.Alpha(prsBdrA)
 	if !c.Preferences().HighContrast {
-		if bp.dangerFg.A > 0 {
-			fg = bp.dangerFg
-		}
+		fg = firstColor(bp.dangerFg, fg)
 		if bp.dangerBg.A > 0 {
 			hovBg, hovBorder = bp.dangerBg, bp.dangerBorder
 		}
@@ -154,12 +137,7 @@ func quietDangerButton(c *ui.Context, label string) ui.Element {
 	return b
 }
 
-func firstColor(primary, fallback ui.Color) ui.Color {
-	if primary.A > 0 {
-		return primary
-	}
-	return fallback
-}
+func firstColor(primary, fallback ui.Color) ui.Color { return pick(primary.A > 0, primary, fallback) }
 
 func activitySpinner(c *ui.Context, label string) ui.Element {
 	return dotLoader(c, dots.PatternOrbit, 16, tokens(c).Color.Active.Solid, label)
@@ -181,12 +159,9 @@ func progressBar(c *ui.Context, value float64, label string) ui.Element {
 	if math.IsNaN(value) || math.IsInf(value, 0) || value > 1 {
 		value = -1
 	}
-	t := tokens(c)
-	reduced := c.Preferences().ReduceMotion
-	borderColor, trackColor, fillColor := t.Color.BorderSubtle, t.Color.Sunken, t.Color.Active.Solid
-	if value >= 1 {
-		fillColor = t.Color.Success.Solid
-	}
+	t, reduced := tokens(c), c.Preferences().ReduceMotion
+	borderColor, trackColor := t.Color.BorderSubtle, t.Color.Sunken
+	fillColor := pick(value >= 1, t.Color.Success.Solid, t.Color.Active.Solid)
 	sheenColor := fillColor.Mix(ui.RGB(255, 255, 255), .24)
 	e := ui.Box(c).Height(c.Theme().Space(2)).FillWidth().Role(ui.RoleProgress).Range(0, 1, value).Label(label)
 	e.Draw(func(p *ui.Painter, r ui.Rect) {
@@ -235,8 +210,7 @@ func errorAnnouncement(e *core.ApiError) string { return resolveErrorHeadlineTex
 func (s *viewState) submissionFailed(e *core.ApiError) { s.submissionFailedOnPage(s.selected, e) }
 
 func (s *viewState) submissionFailedOnPage(originPage string, e *core.ApiError) {
-	s.failure = e
-	s.failurePage = originPage
+	s.failure, s.failurePage = e, originPage
 	delete(s.announcedErrors, errorAnnouncement(e))
 }
 
@@ -247,10 +221,7 @@ func (s *viewState) consumeFeedback(c *ui.Context) {
 
 func (s *viewState) announceChanges(c *ui.Context) {
 	cur := canonicalPageID(s.selected)
-	page := cur
-	if page == "benchmarks" && s.detailID != "" {
-		page += "/" + s.detailID
-	}
+	page := pick(cur == "benchmarks" && s.detailID != "", cur+"/"+s.detailID, cur)
 	if page != s.announcedPage {
 		title := tr(c, "shell.page.run_detail")
 		if s.detailID == "" || cur != "benchmarks" {

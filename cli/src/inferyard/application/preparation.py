@@ -10,14 +10,8 @@ from inferyard.provisioning.preparation_io import PreparationError
 
 
 def _run_prepared(
-    request,
-    label: str,
-    fn,
-    *,
-    success_status: str = "prepared",
-    include_cause: bool = True,
-    dedupe_cause: bool = False,
-    catch_oserror: bool = False,
+    request, label: str, fn, *, success_status: str = "prepared", include_cause: bool = True,
+    dedupe_cause: bool = False, catch_oserror: bool = False,
 ) -> tuple[int, CommandResult]:
     try:
         details = fn()
@@ -30,9 +24,7 @@ def _run_prepared(
         print(f"{label}: {exc.reason}{suffix}", file=sys.stderr)
         status = "interrupted" if exc.code == 130 else "blocked" if exc.code == 2 else "error"
         return exc.code, CommandResult(
-            request.command,
-            status,
-            limitations=(exc.reason,),
+            request.command, status, limitations=(exc.reason,),
             details=exc.details if exc.details is not None else None,
         )
     except OSError:
@@ -77,14 +69,12 @@ def execute_engine_prepare(request) -> tuple[int, CommandResult]:
         request,
         "engine preparation failed",
         lambda: prepare(
-            request.engine_source_url,
-            request.out,
+            request.engine_source_url, request.out,
             expected_sha256=getattr(request, "expected_sha256", None),
             runtime_profile=getattr(request, "runtime_profile", None),
             runtime_url=getattr(request, "runtime_source_url", None),
             runtime_expected_sha256=getattr(request, "runtime_expected_sha256", None),
-            runtime_sources=getattr(request, "runtime_sources", None),
-            **_transfer_kw(request),
+            runtime_sources=getattr(request, "runtime_sources", None), **_transfer_kw(request),
         ),
     )
 
@@ -96,8 +86,7 @@ def execute_engine_prepare_venv(request) -> tuple[int, CommandResult]:
         request,
         "engine venv preparation failed",
         lambda: prepare_managed_venv(
-            request.out,
-            family=request.family or "",
+            request.out, family=request.family or "",
             packages=getattr(request, "venv_packages", None) or (),
             wheel_urls=getattr(request, "venv_wheel_urls", None) or (),
             python=getattr(request, "venv_python", None),
@@ -112,11 +101,10 @@ def execute_engine_prepare_venv(request) -> tuple[int, CommandResult]:
 
 
 def execute_engine_source(request) -> tuple[int, CommandResult]:
-    from inferyard.provisioning.engine_source_download import acquire
+    from inferyard.provisioning.engine_source import acquire
 
     return _run_prepared(
-        request,
-        "engine acquisition failed",
+        request, "engine acquisition failed",
         lambda: acquire(request.engine_source_url, request.out, **_transfer_kw(request)),
     )
 
@@ -128,9 +116,7 @@ def execute_model_source(request) -> tuple[int, CommandResult]:
         request,
         "model acquisition failed",
         lambda: acquire(
-            request.model_source_url,
-            request.out,
-            request.model_token_env,
+            request.model_source_url, request.out, request.model_token_env,
             kind=getattr(request, "model_kind", "auto"),
             **_transfer_kw(request, timeout_attr="model_timeout_seconds"),
         ),
@@ -163,8 +149,7 @@ def execute_polystrata_model(request) -> tuple[int, CommandResult]:
         request,
         "PolyStrata model acquisition failed",
         lambda: acquire_polystrata_model(
-            request.installation,
-            **ps,
+            request.installation, **ps,
             **_transfer_kw(request, timeout_attr="model_timeout_seconds", resume=False),
         ),
         success_status="acquired",
@@ -179,8 +164,7 @@ def execute_polystrata_prepare(request) -> tuple[int, CommandResult]:
             "backend": getattr(request, "polystrata_backend", None),
             "source": getattr(request, "engine_source_url", None),
             "expected_sha256": getattr(request, "expected_sha256", None),
-            "venv_python": getattr(request, "polystrata_python", None),
-            **_transfer_kw(request),
+            "venv_python": getattr(request, "polystrata_python", None), **_transfer_kw(request),
         }
         if getattr(request, "polystrata_engine_only", False):
             from inferyard.provisioning.polystrata_engine_only import prepare_polystrata_engine_only
@@ -205,14 +189,12 @@ def execute_strata_prepare(request) -> tuple[int, CommandResult]:
         request,
         "Strata preparation failed",
         lambda: prepare_strata(
-            request.out,
-            data_dir=getattr(request, "data_dir", None),
+            request.out, data_dir=getattr(request, "data_dir", None),
             terminal=getattr(request, "engine_source_url", None),
             expected_sha256=getattr(request, "expected_sha256", None),
             feed=getattr(request, "strata_feed", None),
             release_version=getattr(request, "strata_release_version", None),
-            engine=not getattr(request, "strata_skip_engine", False),
-            **_transfer_kw(request),
+            engine=not getattr(request, "strata_skip_engine", False), **_transfer_kw(request),
         ),
         dedupe_cause=True,
     )
@@ -237,15 +219,15 @@ def execute_community(request) -> tuple[int, CommandResult]:
 
             return initialize(request)
         if cmd == "runtime prepare":
-            from inferyard.provisioning.windows_runtime_prepare import prepare
+            from inferyard.provisioning.engine_prepare import prepare_windows_runtime as prepare
 
             return prepare(request)
         if cmd == "config assets":
-            from inferyard.config.community_assets import prepare
+            from inferyard.config.community_workspace import prepare_assets as prepare
 
             return prepare(request)
         if cmd == "config describe":
-            from inferyard.config.local_engines.inspection import describe
+            from inferyard.config.local_engines.binding import describe
 
             return describe(request)
         if cmd == "config create":

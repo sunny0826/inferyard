@@ -3,6 +3,10 @@ package pages
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strings"
+	"time"
+
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
@@ -10,8 +14,6 @@ import (
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 	"inferyard/studio/internal/remote"
-	"strings"
-	"time"
 )
 
 type nodeViewState struct {
@@ -125,10 +127,11 @@ type nodeViewState struct {
 }
 
 func remoteReportReferenceParts(reference string) (string, string, bool) {
-	if !strings.HasPrefix(reference, "remote://") {
+	rest, ok := strings.CutPrefix(reference, "remote://")
+	if !ok {
 		return "", "", false
 	}
-	parts := strings.Split(strings.TrimPrefix(reference, "remote://"), "/")
+	parts := strings.Split(rest, "/")
 	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
 		return "", "", false
 	}
@@ -184,9 +187,7 @@ func (s *viewState) findNode(nodeID string) (core.NodeSnapshot, bool) {
 	return core.NodeSnapshot{}, false
 }
 
-func (s *viewState) remoteView() bool {
-	return s.activeNode().Record.NodeID != core.LocalNodeID
-}
+func (s *viewState) remoteView() bool { return s.activeNode().Record.NodeID != core.LocalNodeID }
 
 func nodeTargetPlatform(node core.NodeSnapshot) string {
 	if platform := strings.TrimSpace(node.Record.Platform); platform != "" {
@@ -198,23 +199,57 @@ func nodeTargetPlatform(node core.NodeSnapshot) string {
 	return ""
 }
 
+func nodeAssetScan(node core.NodeSnapshot) inferyard.AssetScan {
+	if parsed := node.AssetsSnapshot.Parsed; parsed != nil {
+		return *parsed
+	}
+	scan, _ := inferyard.ParseAssetScan(node.AssetsSnapshot.Snapshot)
+	return scan
+}
+
+func nodeModelRoot(node core.NodeSnapshot, scan inferyard.AssetScan) string {
+	if node.Record.ModelsRoot != "" {
+		return node.Record.ModelsRoot
+	}
+	for _, root := range scan.Roots {
+		if root.Kind == "models" {
+			return root.Path
+		}
+	}
+	return ""
+}
+
+func activeNodeServiceCount(node core.NodeSnapshot) int {
+	count := 0
+	for _, service := range node.Services {
+		if engineLocked(service.State) {
+			count++
+		}
+	}
+	return count
+}
+
+func activeNodeDownloadCount(node core.NodeSnapshot) int {
+	count := 0
+	for _, task := range node.Downloads {
+		if !terminal(task.State) {
+			count++
+		}
+	}
+	return count
+}
+
 func (s *viewState) tunnelForService(nodeID, serviceID string) *remote.TunnelInfo {
 	for i := range s.nodes.tunnels {
-		tunnel := &s.nodes.tunnels[i]
-		if tunnel.NodeID == nodeID && tunnel.ServiceID == serviceID {
-			return tunnel
+		if t := &s.nodes.tunnels[i]; t.NodeID == nodeID && t.ServiceID == serviceID {
+			return t
 		}
 	}
 	return nil
 }
 
 func (s *viewState) hasCachedRemoteReports() bool {
-	for _, report := range s.nodes.unifiedReports {
-		if report.IsRemote {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(s.nodes.unifiedReports, func(r core.UnifiedReportSummary) bool { return r.IsRemote })
 }
 
 func (s *viewState) resetReportCompare() {
@@ -234,7 +269,7 @@ func (s *viewState) dropLocalUnifiedReports() {
 }
 
 func (s *viewState) syncCachedRemoteReportStates() {
-	online := map[string]bool{}
+	online := make(map[string]bool, len(s.nodes.snapshots))
 	for _, node := range s.nodes.snapshots {
 		online[node.Record.NodeID] = node.Online
 	}
@@ -251,10 +286,7 @@ func (s *viewState) syncCachedRemoteReportStates() {
 }
 
 func nodeWorkspacePlaceholder(node core.NodeSnapshot) string {
-	if nodeUsesWindowsPaths(node) {
-		return `D:\InferYard`
-	}
-	return "/data/inferyard"
+	return pick(nodeUsesWindowsPaths(node), `D:\InferYard`, "/data/inferyard")
 }
 
 func (s *viewState) renderNodeWorkspaceField(c *ui.Context, node core.NodeSnapshot) {
@@ -262,10 +294,7 @@ func (s *viewState) renderNodeWorkspaceField(c *ui.Context, node core.NodeSnapsh
 	current := strings.TrimSpace(node.Record.WorkspaceRoot)
 	trimmed := strings.TrimSpace(s.nodes.configWorkspaceDraft)
 	valid := nodeModelDirAbsolute(node, trimmed)
-	validation := ""
-	if trimmed != "" && !valid {
-		validation = tr(c, "nodes.lib.path_absolute")
-	}
+	validation := pick(trimmed != "" && !valid, tr(c, "nodes.lib.path_absolute"), "")
 	canSave := node.Online && !s.busy && valid && trimmed != current
 	save := func() {
 		if canSave {
@@ -275,10 +304,8 @@ func (s *viewState) renderNodeWorkspaceField(c *ui.Context, node core.NodeSnapsh
 	ui.Column(c.Key("node-workspace-field")).FillWidth().Gap(t.Density.Tight).Children(func() {
 		monoFieldWithSubmit(c, tr(c, "nodes.config.workspace_label"), tr(c, "nodes.config.workspace_desc"),
 			nodeWorkspacePlaceholder(node), validation, &s.nodes.configWorkspaceDraft, save)
-		ui.Row(c).FillWidth().Justify(ui.End).Children(func() {
-			if outlineButton(c, tr(c, "nodes.config.workspace_save")).Disabled(!canSave).Clicked() {
-				save()
-			}
+		dialogActionsRow(c, func() {
+			outlineButton(c, tr(c, "nodes.config.workspace_save")).Disabled(!canSave).OnClick(save)
 		})
 	})
 }
@@ -300,10 +327,8 @@ func (s *viewState) saveNodeWorkspace(node core.NodeSnapshot, dir string) {
 		s.updateView(func() {
 			s.syncNodeState()
 			for i := range s.nodes.snapshots {
-				record := &s.nodes.snapshots[i].Record
-				if record.NodeID == nodeID {
-					record.ModelsRoot, record.ExtraModelsRoots = roots.PrimaryRoot, roots.ExtraRoots
-					record.WorkspaceRoot = roots.WorkspaceRoot
+				if rec := &s.nodes.snapshots[i].Record; rec.NodeID == nodeID {
+					rec.ModelsRoot, rec.ExtraModelsRoots, rec.WorkspaceRoot = roots.PrimaryRoot, roots.ExtraRoots, roots.WorkspaceRoot
 				}
 			}
 			if s.nodes.configNodeID == nodeID {
@@ -328,7 +353,7 @@ func (s *viewState) sidebarTunnelRow(c *ui.Context) {
 		},
 		open: &s.nodes.tunnelsOpen,
 		pop: func(close func()) {
-			ui.Column(c).FillWidth().Gap(tokens(c).Density.Row).Children(func() {
+			vStack(c, tokens(c).Density.Row, func() {
 				heading(c, tr(c, "nodes.tunnels.title"), 3)
 				for _, tunnel := range tunnels {
 					s.tunnelRow(c, tunnel)
@@ -342,21 +367,16 @@ func (s *viewState) tunnelRow(c *ui.Context, tunnel remote.TunnelInfo) {
 	t := tokens(c)
 	applyMaterial(c, ui.Row(c.Key("tunnel-"+tunnel.TunnelID)).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
 		Padding(t.Density.Row, t.Density.Stack).Radius(t.Radius.Control), materialSunken).Children(func() {
-		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+		vGrow(c, 2, func() {
 			ui.Text(c, tunnel.NodeName+" · "+tunnel.ModelName).Bold().FontSize(t.Type.Caption).SingleLine()
 			line := fmt.Sprintf(":%d → %s", tunnel.RemotePort, tunnel.LocalURL)
-			urlEl := ui.Text(c, line).
-				FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).
-				SingleLine().TruncateMiddle().Selectable()
-			studioTooltipIfTruncated(c, urlEl, line, line, t.Type.Caption, false)
+			truncText(c, line, t.Type.Caption, 400, t.Color.FgSecondary, true).TruncateMiddle().Selectable()
 		})
 		studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Tight), func() {
-			if outlineIconButton(c, remixicon.Copy, tr(c, "nodes.tunnels.copy")).Label(tr(c, "nodes.tunnels.copy") + " · " + tunnel.ModelName).Clicked() {
-				s.copyTunnelEndpoint(c, tunnel.LocalURL)
-			}
-			if outlineIconButton(c, remixicon.Unlink, tr(c, "nodes.tunnels.close")).Label(tr(c, "nodes.tunnels.close") + " · " + tunnel.ModelName).Clicked() {
-				s.closeTunnel(tunnel.TunnelID)
-			}
+			outlineIconButton(c, remixicon.Copy, tr(c, "nodes.tunnels.copy")).Label(tr(c, "nodes.tunnels.copy") + " · " + tunnel.ModelName).
+				OnClick(func() { s.copyTunnelEndpoint(c, tunnel.LocalURL) })
+			outlineIconButton(c, remixicon.Unlink, tr(c, "nodes.tunnels.close")).Label(tr(c, "nodes.tunnels.close") + " · " + tunnel.ModelName).
+				OnClick(func() { s.closeTunnel(tunnel.TunnelID) })
 		})
 	})
 }
@@ -365,7 +385,7 @@ func (s *viewState) copyTunnelEndpoint(c *ui.Context, endpoint string) {
 	s.copyToClipboardKeys(c, endpoint, "nodes.tunnels.copied_preview", "nodes.tunnels.copied", "nodes.tunnels.copy_failed")
 }
 
-func (s *viewState) remoteTunnelBar(c *ui.Context, nodeID string, serviceID string, port int) {
+func (s *viewState) remoteTunnelBar(c *ui.Context, nodeID, serviceID string, port int) {
 	t := tokens(c)
 	tunnel := s.tunnelForService(nodeID, serviceID)
 	enabled := tunnel != nil
@@ -374,23 +394,15 @@ func (s *viewState) remoteTunnelBar(c *ui.Context, nodeID string, serviceID stri
 	if node, ok := s.findNode(nodeID); ok {
 		nodeOnline = node.Online
 	}
-	disabled := !nodeOnline || s.busy
-	disabledReason := ""
-	if !nodeOnline {
-		disabledReason = tr(c, "nodes.remote.offline")
-	}
+	disabledReason := pick(!nodeOnline, tr(c, "nodes.remote.offline"), "")
 	applyMaterial(c, ui.Column(c).FillWidth().Gap(t.Density.Row).Padding(t.Density.Row, t.Density.Stack).
 		Radius(t.Radius.Inset), materialSunken).Children(func() {
-		labeledSwitchRowDisabled(c, tr(c, "nodes.tunnels.map_action"), tr(c, "nodes.tunnels.disabled_desc"), tr(c, "nodes.tunnels.map_action"), disabledReason, &enabled, disabled)
+		labeledSwitchRowDisabled(c, tr(c, "nodes.tunnels.map_action"), tr(c, "nodes.tunnels.disabled_desc"), tr(c, "nodes.tunnels.map_action"), disabledReason, &enabled, !nodeOnline || s.busy)
 		collapseReveal(c, "remote-tunnel-url-"+nodeID+"-"+serviceID, tunnel != nil, 0, func() {
 			applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
 				Padding(t.Density.Tight, t.Density.Row).Radius(t.Radius.Control), materialControl).Children(func() {
-				urlEl := ui.Text(c, tunnel.LocalURL).FontSize(t.Type.Caption).FontFeatures("tnum").
-					TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle().Selectable()
-				studioTooltipIfTruncated(c, urlEl, tunnel.LocalURL, tunnel.LocalURL, t.Type.Caption, false)
-				if outlineIconButton(c, remixicon.Copy, tr(c, "nodes.tunnels.copy")).Clicked() {
-					s.copyTunnelEndpoint(c, tunnel.LocalURL)
-				}
+				truncText(c, tunnel.LocalURL, t.Type.Caption, 400, t.Color.FgPrimary, true).Grow(1).TruncateMiddle().Selectable()
+				outlineIconButton(c, remixicon.Copy, tr(c, "nodes.tunnels.copy")).OnClick(func() { s.copyTunnelEndpoint(c, tunnel.LocalURL) })
 			})
 		})
 	})

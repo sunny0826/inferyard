@@ -34,14 +34,9 @@ def add_dry_run_or_out(parser) -> None:
 
 
 def add_transfer_options(
-    parser,
-    *,
-    timeout_dest: str | None = None,
-    timeout_default: float = 1800,
-    timeout_help: str | None = None,
-    resume: bool = False,
-    resume_help: str = "resume an incomplete .part download when present",
-    progress: bool = False,
+    parser, *, timeout_dest: str | None = None, timeout_default: float = 1800,
+    timeout_help: str | None = None, resume: bool = False,
+    resume_help: str = "resume an incomplete .part download when present", progress: bool = False,
     progress_help: str = "emit single-line JSON transfer progress events on stderr",
 ) -> None:
     parser.add_argument(

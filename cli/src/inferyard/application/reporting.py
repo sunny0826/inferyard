@@ -7,18 +7,14 @@ from inferyard.application.types import CommandResult
 _SIMPLE_VERIFIERS = {
     "rescore-check": ("inferyard.reporting.rescore", "verify_rescore"),
     "export-check": ("inferyard.reporting.export", "verify_export"),
-    "repeat-check": ("inferyard.reporting.repetition_report", "verify_repetition_summary"),
+    "repeat-check": ("inferyard.reporting.comparison_report", "verify_repetition_summary"),
 }
 
 
 def _written(request, status, result):
     return 0, CommandResult(
-        request.command,
-        status,
-        "complete",
-        evidence_dir=str(request.out),
-        limitations=tuple(result["limitations"]),
-        details=result,
+        request.command, status, "complete", evidence_dir=str(request.out),
+        limitations=tuple(result["limitations"]), details=result,
     )
 
 
@@ -31,14 +27,11 @@ def _public_plan(request):
         result = check_config(request.run, request.config)
         passed = result["declared_configuration_matches"]
         return (0 if passed else 3), CommandResult(
-            request.command,
-            "matched" if passed else "mismatch",
-            "incomplete",
-            details=result,
+            request.command, "matched" if passed else "mismatch", "incomplete", details=result,
             limitations=tuple(result["limitations"]),
         )
     from inferyard.config.public_plan import build_reproduction, read_candidate, require_declared_config
-    from inferyard.contracts.scoring_version import SCORER_VERSION
+    from inferyard.contracts.json_digest import SCORER_VERSION
     from inferyard.errors import EvidenceError
 
     verify_public(request.run)
@@ -88,7 +81,7 @@ def execute(request, *, options=None):
 
         return _written(request, "exported", write_export(request.out, run=request.run, analysis_path=request.analysis_path))
     if cmd == "repeat-summary":
-        from inferyard.reporting.repetition_report import write_repetition_summary
+        from inferyard.reporting.comparison_report import write_repetition_summary
 
         return _written(request, "derived", write_repetition_summary(request.run, request.out))
     if cmd in ("public-check", "public-package"):

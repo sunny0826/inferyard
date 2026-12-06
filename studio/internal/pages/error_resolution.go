@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"cmp"
 	"encoding/json"
 	"slices"
 	"strconv"
@@ -18,14 +19,10 @@ func l10nHasKey(key string) bool {
 }
 
 func l10nLookupPrefix(locale, prefix, code string) (string, bool) {
-	if code == "" || strings.ContainsAny(code, ". ") {
+	if code == "" || strings.ContainsAny(code, ". ") || !l10nHasKey(prefix+code) {
 		return "", false
 	}
-	key := prefix + code
-	if !l10nHasKey(key) {
-		return "", false
-	}
-	return l10n.T(locale, key), true
+	return l10n.T(locale, prefix+code), true
 }
 
 var knownErrorKeyAliases = map[string]string{
@@ -95,22 +92,12 @@ func humanKnownFor(locale, code string) (string, bool) {
 }
 
 func stringDetail(details map[string]any, key string) string {
-	if len(details) == 0 {
-		return ""
-	}
 	v, _ := details[key].(string)
 	return v
 }
 
 func detailInt64(details map[string]any, key string) (int64, bool) {
-	if len(details) == 0 {
-		return 0, false
-	}
-	raw, ok := details[key]
-	if !ok || raw == nil {
-		return 0, false
-	}
-	switch v := raw.(type) {
+	switch v := details[key].(type) {
 	case int:
 		return int64(v), true
 	case int32:
@@ -135,10 +122,7 @@ func detailInt64(details map[string]any, key string) (int64, bool) {
 }
 
 func contextLimitLine(e *core.ApiError) string {
-	if e == nil {
-		return ""
-	}
-	if e.Code != "model_context_unsupported" && !slices.Contains(e.Limitations, "model_context_unsupported") {
+	if e == nil || (e.Code != "model_context_unsupported" && !slices.Contains(e.Limitations, "model_context_unsupported")) {
 		return ""
 	}
 	reqCtx, okReq := detailInt64(e.Details, "requested_context_size")
@@ -146,11 +130,7 @@ func contextLimitLine(e *core.ApiError) string {
 	if !okReq || !okMax || reqCtx <= 0 || maxCtx <= 0 {
 		return ""
 	}
-	return l10n.TRf(
-		"err.model_context_unsupported_detail",
-		"requested", strconv.FormatInt(reqCtx, 10),
-		"max", strconv.FormatInt(maxCtx, 10),
-	)
+	return l10n.TRf("err.model_context_unsupported_detail", "requested", strconv.FormatInt(reqCtx, 10), "max", strconv.FormatInt(maxCtx, 10))
 }
 
 func isBoilerplateErrorMessage(code, rawMsg string, details map[string]any) bool {
@@ -158,17 +138,13 @@ func isBoilerplateErrorMessage(code, rawMsg string, details map[string]any) bool
 	if msg == "" || msg == code {
 		return true
 	}
-	reason := strings.TrimSpace(stringDetail(details, "reason"))
-	scope := strings.TrimSpace(stringDetail(details, internalErrorScopeKey))
-	ver := strings.TrimPrefix(core.Version, "v")
+	reason, scope, ver := strings.TrimSpace(stringDetail(details, "reason")), strings.TrimSpace(stringDetail(details, internalErrorScopeKey)), strings.TrimPrefix(core.Version, "v")
 	for _, loc := range []string{"", l10n.LanguageEn, l10n.LanguageZhHans} {
 		if known, ok := humanKnownFor(loc, code); ok && msg == strings.TrimSpace(known) {
 			return true
 		}
-		if code != "" {
-			if coreMsg := strings.TrimSpace(l10n.T(loc, "core.err."+code)); coreMsg != "" && msg == coreMsg {
-				return true
-			}
+		if code != "" && msg == strings.TrimSpace(l10n.T(loc, "core.err."+code)) {
+			return true
 		}
 		if code == "conflict" && reason != "" {
 			if lbl := strings.TrimSpace(conflictReasonLabelFor(loc, reason)); lbl != "" && msg == lbl {
@@ -184,11 +160,8 @@ func isBoilerplateErrorMessage(code, rawMsg string, details map[string]any) bool
 				if msg == base {
 					return true
 				}
-				if d := strings.TrimSpace(stringDetail(details, "detail")); d != "" {
-					combined := strings.TrimSpace(l10n.Tf(loc, "nodes.lib.dl_error_detail", "reason", base, "detail", d))
-					if msg == combined {
-						return true
-					}
+				if d := strings.TrimSpace(stringDetail(details, "detail")); d != "" && msg == strings.TrimSpace(l10n.Tf(loc, "nodes.lib.dl_error_detail", "reason", base, "detail", d)) {
+					return true
 				}
 			}
 		}
@@ -234,23 +207,19 @@ func resolveErrorBannerParts(e *core.ApiError) (headline string, extraLines []st
 	headline, matchedKnown = resolveErrorHeadline(e)
 	seen := map[string]bool{headline: true}
 	if ctxLine := contextLimitLine(e); ctxLine != "" && !seen[ctxLine] {
-		seen[ctxLine] = true
-		extraLines = append(extraLines, ctxLine)
+		seen[ctxLine], extraLines = true, append(extraLines, ctxLine)
 	}
 	for _, v := range e.Limitations {
 		if v == e.Code {
 			continue
 		}
 		if msg, ok := humanKnown(v); ok && !seen[msg] {
-			seen[msg] = true
-			extraLines = append(extraLines, msg)
+			seen[msg], extraLines = true, append(extraLines, msg)
 		}
 	}
-	detailText = strings.TrimSpace(stringDetail(e.Details, "detail"))
-	logTailText = strings.TrimSpace(stringDetail(e.Details, "log_tail"))
+	detailText, logTailText = strings.TrimSpace(stringDetail(e.Details, "detail")), strings.TrimSpace(stringDetail(e.Details, "log_tail"))
 	if matchedKnown && detailText == "" && !isBoilerplateErrorMessage(e.Code, e.Message, e.Details) {
-		distinct := strings.TrimSpace(e.Message)
-		if distinct != "" && !seen[distinct] {
+		if distinct := strings.TrimSpace(e.Message); distinct != "" && !seen[distinct] {
 			detailText = distinct
 		}
 	}
@@ -262,16 +231,12 @@ func formatSpeedErrorText(e *core.ApiError) string {
 		return ""
 	}
 	headline, extraLines, detailText, _ := resolveErrorBannerParts(e)
-	sep := l10n.TR("common.list_separator")
-	parts := make([]string, 0, 2+len(extraLines))
-	if headline != "" {
-		parts = append(parts, headline)
-	}
+	parts := appendNonEmpty(make([]string, 0, 2+len(extraLines)), headline)
 	parts = append(parts, extraLines...)
 	if detailText != "" && detailText != headline {
 		parts = append(parts, detailText)
 	}
-	return strings.Join(parts, sep)
+	return strings.Join(parts, l10n.TR("common.list_separator"))
 }
 
 func formatErrorDiagnostics(e *core.ApiError, customHeadline string) string {
@@ -279,13 +244,8 @@ func formatErrorDiagnostics(e *core.ApiError, customHeadline string) string {
 		return ""
 	}
 	headline, extraLines, detailText, logTailText := resolveErrorBannerParts(e)
-	if strings.TrimSpace(customHeadline) != "" {
-		headline = strings.TrimSpace(customHeadline)
-	}
-	var lines []string
-	if headline != "" {
-		lines = append(lines, headline)
-	}
+	headline = cmp.Or(strings.TrimSpace(customHeadline), headline)
+	lines := appendNonEmpty(nil, headline)
 	if e.Code != "" {
 		lines = append(lines, "code: "+e.Code)
 	}

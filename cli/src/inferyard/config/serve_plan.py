@@ -7,32 +7,22 @@ import platform
 from pathlib import Path
 
 from inferyard import SCHEMA_VERSION
+from inferyard._io import atomic_write_json
 from inferyard.config.local_engines.candidate_batch import default_llama_cpp_backend, validate_port
 from inferyard.config.local_engines.launch import startup
 from inferyard.config.local_engines.polystrata import (
-    inspect_polystrata_payload,
-    resolve_polystrata_model,
+    inspect_polystrata_payload, resolve_polystrata_model,
 )
-from inferyard.config.local_engines.polystrata_config import (
-    polystrata_bases,
-    select_polystrata_config,
-)
+from inferyard.config.local_engines.polystrata_assets import polystrata_bases, select_polystrata_config
 from inferyard.contracts.engine_profiles import (
-    DIRECTORY_FAMILIES,
-    LOCAL_ADAPTER,
-    STRATA_SERVER_FAMILIES,
+    DIRECTORY_FAMILIES, LOCAL_ADAPTER, STRATA_SERVER_FAMILIES,
 )
 from inferyard.contracts.validation import json_bytes, strict_json_loads, validate_document
 from inferyard.errors import PreflightError
 from inferyard.platforms.gguf_metadata import read_metadata
 from inferyard.platforms.local_engines.installation import read_installation
 from inferyard.platforms.ninfer_metadata import inspect_ninfer_file
-from inferyard.provisioning.preparation_io import (
-    PreparationError,
-    atomic_write_bytes,
-    json_bytes as prep_json_bytes,
-    read_json,
-)
+from inferyard.provisioning.preparation_io import PreparationError, read_json
 from inferyard.provisioning.runtime_archive import NINFER_BINARIES
 from inferyard.provisioning.runtime_profiles import output_files
 from inferyard.provisioning.runtime_verification import inside_file, validate_receipt_document
@@ -41,7 +31,7 @@ _UNSUPPORTED_SERVE_FAMILIES = ("lmstudio",)
 
 
 def _write_atomic_json(path: Path, payload: dict) -> None:
-    atomic_write_bytes(path, prep_json_bytes(payload), prefix=f".{path.name}.", sync_parent=False)
+    atomic_write_json(path, payload, prefix=f".{path.name}.", sync_parent=False)
 
 
 def _context_unsupported(requested: int, maximum: int | None) -> PreparationError:
@@ -115,17 +105,10 @@ def _serve_plan_doc(
     model: Path, model_kind: str, context_size: int, family: str, adapter: str, local: bool,
 ) -> dict:
     return {
-        "schema_version": SCHEMA_VERSION,
-        "argv": argv,
-        "environment": environment,
-        "working_directory": working_directory,
-        "endpoint": f"http://127.0.0.1:{port}",
-        "model_path": str(model),
-        "model_kind": model_kind,
-        "context_size": context_size,
-        "family": family,
-        "adapter": adapter,
-        "local": local,
+        "schema_version": SCHEMA_VERSION, "argv": argv, "environment": environment,
+        "working_directory": working_directory, "endpoint": f"http://127.0.0.1:{port}",
+        "model_path": str(model), "model_kind": model_kind, "context_size": context_size,
+        "family": family, "adapter": adapter, "local": local,
     }
 
 

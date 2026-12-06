@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"cmp"
 	"fmt"
 	"strings"
 
@@ -74,31 +75,21 @@ func (s *viewState) caseDetailDrawer(c *ui.Context, modalKey string, open *bool,
 		winH = 800
 	}
 
-	hasPrompt := strings.TrimSpace(item.Prompt) != ""
-	hasResponse := strings.TrimSpace(item.Response) != ""
+	hasPrompt, hasResponse := strings.TrimSpace(item.Prompt) != "", strings.TrimSpace(item.Response) != ""
 	showExpected := item.ShowExpected && strings.TrimSpace(item.ExpectedAnswer) != ""
 	split := hasPrompt && (hasResponse || showExpected) && winW >= 860
 
-	modalW := min(float32(640), max(float32(360), winW-80))
-	if winW >= 860 {
-		modalW = min(float32(940), max(float32(720), winW-80))
-	}
+	modalW := pick(winW >= 860, min(float32(940), max(float32(720), winW-80)), min(float32(640), max(float32(360), winW-80)))
 	maxModalH := min(float32(680), max(float32(340), winH-96))
 	bodyMaxH := max(float32(200), maxModalH-92)
 
 	ariaTitle := tr(c, "detail.case_drawer.title")
-	headerTitle := item.CaseID
-	if headerTitle == "" {
-		headerTitle = ariaTitle
-	}
-	scrim := t.Color.Backdrop
+	headerTitle := cmp.Or(item.CaseID, ariaTitle)
 	requestRecede()
 
 	ui.Overlay(c, func() {
-		ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Background(scrim).
-			Transition(scrimTransition(motionPreview))
-		back := ui.Row(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).
-			AlignItems(ui.Center).Justify(ui.Center).Padding(t.Density.Page).Modal()
+		ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Background(t.Color.Backdrop).Transition(scrimTransition(motionPreview))
+		back := ui.Row(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).AlignItems(ui.Center).Justify(ui.Center).Padding(t.Density.Page).Modal()
 		if back.Clicked() || back.OverlayShortcut(0, ui.KeyEscape) {
 			*open = false
 		}
@@ -108,23 +99,17 @@ func (s *viewState) caseDetailDrawer(c *ui.Context, modalKey string, open *bool,
 		if item.OnNext != nil && back.OverlayShortcut(0, ui.KeyRight) {
 			item.OnNext()
 		}
-
 		back.Children(func() {
 			panel := applyShadow(
 				ui.Column(c).Lang(uiLang(c)).Role(ui.RoleDialog).Label(ariaTitle).
-					Width(modalW).MaxWidthPercent(94).Height(maxModalH).
-					Padding(0).Gap(0).
-					Background(t.Color.Elevated).
-					Border(1, t.Color.BorderDefault).
-					Radius(t.Radius.Modal).Clip().
-					TextColor(t.Color.FgPrimary),
+					Width(modalW).MaxWidthPercent(94).Height(maxModalH).Padding(0).Gap(0).
+					Background(t.Color.Elevated).Border(1, t.Color.BorderDefault).Radius(t.Radius.Modal).Clip().TextColor(t.Color.FgPrimary),
 				t.Elevation.LG,
 			)
 			panel.Clicked()
 			panel.Children(func() {
 				s.caseModalHeader(c, headerTitle, item, func() { *open = false })
 				cardDivider(c)
-
 				s.caseModalBody(c, item, hasPrompt, hasResponse, showExpected, split, bodyMaxH)
 			})
 			previewEntrance(c, panel)
@@ -134,56 +119,50 @@ func (s *viewState) caseDetailDrawer(c *ui.Context, modalKey string, open *bool,
 
 func (s *viewState) caseModalHeader(c *ui.Context, headerTitle string, item caseDetailItem, onClose func()) {
 	t := tokens(c)
-	hasCat := item.Category != "" && item.Category != "—"
-	hasDur := item.DurationText != "" && item.DurationText != "—"
-	hasErr := item.ErrorCategory != ""
 	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Stack).
 		Padding(t.Density.Section, t.Density.Page, t.Density.Section-2, t.Density.Page).
 		Background(t.Color.Elevated).Children(func() {
-		ui.Column(c).Grow(1).MinWidth(0).Gap(t.Density.Tight + 2).Children(func() {
+		vGrow(c, t.Density.Tight+2, func() {
 			rowMinH := badgeRowMinHeight(c)
-			ui.Row(c).FillWidth().MinHeight(rowMinH).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-				titleEl := ui.Text(c, headerTitle).Bold().FontSize(c.Theme().Rem(1.25)).FontFeatures("tnum").
-					TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine().Selectable()
-				studioTooltipIfTruncated(c, titleEl, headerTitle, headerTitle, c.Theme().Rem(1.25), true)
+			hWrap(c, t.Density.Row, func() {
+				truncText(c, headerTitle, c.Theme().Rem(1.25), 700, t.Color.FgPrimary, true).Selectable()
 				if item.StateLabel != "" {
-					inlineBadge(c, item.StateLabel, item.StateKind, badgeOptions{Size: sizeSM, Style: badgeDot})
+					smBadge(c, item.StateLabel, item.StateKind, badgeDot)
 				}
 				if item.HasQualityBadge && item.QualityText != "" {
-					inlineBadge(c, item.QualityText, item.QualityKind, badgeOptions{Size: sizeSM, Style: badgeSoft})
+					smBadge(c, item.QualityText, item.QualityKind, badgeSoft)
 				} else if item.QualityText != "" && item.QualityText != "—" {
-					inlineBadge(c, item.QualityText, stateNeutral, badgeOptions{Size: sizeSM, Style: badgeSoft})
+					smBadge(c, item.QualityText, stateNeutral, badgeSoft)
 				}
-			})
-			ui.Row(c).FillWidth().MinHeight(rowMinH).Wrap().AlignItems(ui.Center).Gap(t.Density.Stack).Children(func() {
-				if hasCat {
-					ui.Row(c).AlignItems(ui.Center).Gap(5).Children(func() {
+			}).MinHeight(rowMinH)
+			hWrap(c, t.Density.Stack, func() {
+				if item.Category != "" && item.Category != "—" {
+					hCenter(c, 5, func() {
 						components.Icon(c, remixicon.Layers).Size(12, 12).TextColor(t.Color.FgTertiary).Role(ui.RoleNone)
-						ui.Text(c, item.Category).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).SingleLine()
+						secondaryCaption(c, item.Category).SingleLine()
 					})
 				}
-				if hasDur {
-					ui.Row(c).AlignItems(ui.Center).Gap(5).Children(func() {
+				if item.DurationText != "" && item.DurationText != "—" {
+					hCenter(c, 5, func() {
 						components.Icon(c, remixicon.Clock).Size(12, 12).TextColor(t.Color.FgTertiary).Role(ui.RoleNone)
-						ui.Text(c, item.DurationText).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
+						captionNum(c, item.DurationText).SingleLine()
 					})
 				}
-				if hasErr {
-					inlineBadge(c, item.ErrorCategory, stateDanger, badgeOptions{Size: sizeSM, Style: badgeSoft})
+				if item.ErrorCategory != "" {
+					smBadge(c, item.ErrorCategory, stateDanger, badgeSoft)
 				}
-			})
+			}).MinHeight(rowMinH)
 		})
 
 		studioTooltipGroup(c, previewControlsEntrance(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row)), func() {
 			if item.Total > 1 {
 				counterW := tabularSampleWidth(c, fmt.Sprintf("%d / %d", item.Total, item.Total), t.Type.Caption, 400)
-				ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight + 2).Children(func() {
+				hCenter(c, t.Density.Tight+2, func() {
 					if caseModalIconButton(c, components.ButtonOutline, remixicon.ArrowLeft, 13, tr(c, "detail.case_drawer.prev_case"), item.OnPrev == nil).Clicked() && item.OnPrev != nil {
 						item.OnPrev()
 					}
 					ui.Box(c).MinWidth(counterW).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-						ui.Text(c, fmt.Sprintf("%d / %d", item.Index+1, item.Total)).
-							FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
+						captionNum(c, fmt.Sprintf("%d / %d", item.Index+1, item.Total)).SingleLine()
 					})
 					if caseModalIconButton(c, components.ButtonOutline, remixicon.ArrowRight, 13, tr(c, "detail.case_drawer.next_case"), item.OnNext == nil).Clicked() && item.OnNext != nil {
 						item.OnNext()
@@ -191,18 +170,13 @@ func (s *viewState) caseModalHeader(c *ui.Context, headerTitle string, item case
 				})
 				ui.Box(c).Width(1).Height(18).Shrink(0).Background(t.Color.BorderSubtle)
 			}
-			if caseModalIconButton(c, components.ButtonGhost, remixicon.X, 15, tr(c, "common.close"), false).Clicked() {
-				onClose()
-			}
+			caseModalIconButton(c, components.ButtonGhost, remixicon.X, 15, tr(c, "common.close"), false).OnClick(onClose)
 		})
 	})
 }
 
 func casePromptMissingKey(isReport bool) string {
-	if isReport {
-		return "detail.case_drawer.prompt_unavailable"
-	}
-	return "detail.case_drawer.prompt_missing"
+	return pick(isReport, "detail.case_drawer.prompt_unavailable", "detail.case_drawer.prompt_missing")
 }
 
 func (s *viewState) caseModalBody(c *ui.Context, item caseDetailItem, hasPrompt, hasResponse, showExpected, split bool, bodyMaxH float32) {
@@ -214,8 +188,7 @@ func (s *viewState) caseModalBody(c *ui.Context, item caseDetailItem, hasPrompt,
 		return
 	}
 
-	accentKind := stateActive
-	responseIcon := remixicon.CircleCheck
+	accentKind, responseIcon := stateActive, remixicon.CircleCheck
 	if item.HasQualityBadge {
 		accentKind = item.QualityKind
 		if item.QualityKind == stateDanger {
@@ -223,6 +196,7 @@ func (s *viewState) caseModalBody(c *ui.Context, item caseDetailItem, hasPrompt,
 		}
 	}
 	expectedColor := semanticAccentColor(c, stateScale(c, stateSuccess))
+	responseColor := semanticAccentColor(c, stateScale(c, accentKind))
 
 	renderBody := func(icon func() *ui.SVG, color ui.Color, titleKey, copyKey, body, scrollKey string, padL, padR, padB float32) {
 		s.casePaneHeader(c, icon, color, tr(c, titleKey), tr(c, copyKey), body, padL, padR)
@@ -237,7 +211,6 @@ func (s *viewState) caseModalBody(c *ui.Context, item caseDetailItem, hasPrompt,
 			content()
 		}
 	}
-	responseColor := semanticAccentColor(c, stateScale(c, accentKind))
 
 	if split {
 		ui.Row(c).FillWidth().Grow(1).MinHeight(0).AlignItems(ui.Stretch).Gap(0).Children(func() {
@@ -245,7 +218,7 @@ func (s *viewState) caseModalBody(c *ui.Context, item caseDetailItem, hasPrompt,
 				renderBody(remixicon.FileText, t.Color.FgTertiary, "detail.case_drawer.prompt_title", "detail.case_drawer.copy_prompt",
 					item.Prompt, "case-prompt-scroll-"+item.Key, t.Density.Page, t.Density.Section, t.Density.Section)
 			})
-			ui.Box(c).Width(1).FillHeight().Shrink(0).Background(t.Color.BorderSubtle)
+			cardVerticalDivider(c)
 			ui.Column(c).Grow(58).MinWidth(0).FillHeight().Background(t.Color.Surface).Children(func() {
 				if hasResponse {
 					ui.Column(c).FillWidth().Grow(1).MinHeight(0).Children(func() {
@@ -254,7 +227,7 @@ func (s *viewState) caseModalBody(c *ui.Context, item caseDetailItem, hasPrompt,
 					})
 				}
 				if hasResponse && showExpected {
-					ui.Box(c).FillWidth().Height(1).Shrink(0).Background(t.Color.BorderSubtle)
+					cardDivider(c).Shrink(0)
 				}
 				if showExpected {
 					expectedBox := ui.Column(c).FillWidth().MinHeight(0).Background(t.Color.Sunken)
@@ -274,7 +247,7 @@ func (s *viewState) caseModalBody(c *ui.Context, item caseDetailItem, hasPrompt,
 	}
 
 	ui.Scroll(c.Key("case-single-scroll-" + item.Key)).FillWidth().Grow(1).MinHeight(0).Children(func() {
-		ui.Column(c).FillWidth().Gap(0).Children(func() {
+		vStack(c, 0, func() {
 			if hasPrompt {
 				ui.Column(c).FillWidth().MinHeight(124).Background(t.Color.Sunken).Children(func() {
 					renderBody(remixicon.FileText, t.Color.FgTertiary, "detail.case_drawer.prompt_title", "detail.case_drawer.copy_prompt",
@@ -309,15 +282,11 @@ func (s *viewState) caseModalBody(c *ui.Context, item caseDetailItem, hasPrompt,
 
 func (s *viewState) casePaneHeader(c *ui.Context, icon func() *ui.SVG, iconColor ui.Color, label, copyLabel, body string, padLeft, padRight float32) {
 	t := tokens(c)
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight+2).
-		Padding(t.Density.Stack+2, padRight, t.Density.Stack, padLeft).Children(func() {
+	hRow(c, t.Density.Tight+2, func() {
 		components.Icon(c, icon).Size(13, 13).TextColor(iconColor).Shrink(0).Role(ui.RoleNone)
-		titleEl := ui.Text(c, label).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0).SingleLine()
-		studioTooltipIfTruncated(c, titleEl, label, label, t.Type.Caption, true)
-		if caseModalIconButton(c, components.ButtonGhost, remixicon.Copy, 14, copyLabel, false).Clicked() {
-			s.copyCaseText(c, body)
-		}
-	})
+		truncText(c, label, t.Type.Caption, 700, t.Color.FgSecondary, false).Grow(1)
+		caseModalIconButton(c, components.ButtonGhost, remixicon.Copy, 14, copyLabel, false).OnClick(func() { s.copyCaseText(c, body) })
+	}).Padding(t.Density.Stack+2, padRight, t.Density.Stack, padLeft)
 }
 
 func isFailedQuality(quality *string) bool {
@@ -339,11 +308,10 @@ func bindCaseItemNavigation(item *caseDetailItem, idx, total int, selectIdx func
 
 func detailCaseItem(c *ui.Context, item core.CaseProgress) caseDetailItem {
 	qKind, hasQBadge := reportQualityBadgeKind(item.QualityState)
-	cat := ""
+	cat, dur := "", ""
 	if item.Category != nil && *item.Category != "" {
 		cat = categoryLabelFor(c, *item.Category)
 	}
-	dur := ""
 	if item.DurationMs != nil {
 		dur = formatDurationMs(item.DurationMs)
 	}
@@ -365,7 +333,7 @@ func reportCaseItem(c *ui.Context, runID string, idx int, req core.ReportRequest
 	}
 	return caseDetailItem{
 		Key: fmt.Sprintf("report-%s-%d-%s", runID, idx, req.CaseID), CaseID: reportText(req.CaseID),
-		Category: reportText(categoryLabelFor(c, req.CategoryLabel)),
+		Category:   reportText(categoryLabelFor(c, req.CategoryLabel)),
 		StateLabel: reportText(stateLabel(req.State)), StateKind: caseStateKind(req.State),
 		QualityText: reportQualityFor(c, req.Quality), QualityKind: qKind, HasQualityBadge: hasQBadge,
 		DurationText: dur, Prompt: emptyText(req.Prompt), Response: emptyText(req.Response),
@@ -391,9 +359,7 @@ func (s *viewState) detailCaseDrawer(c *ui.Context, d *core.RunTaskDetail) {
 			s.casesTable.selectedKey = cases[idx].CaseId
 			item = detailCaseItem(c, cases[idx])
 			bindCaseItemNavigation(&item, idx, len(cases), func(next int) {
-				s.detailCaseID = cases[next].CaseId
-				s.casesTable.selectedKey = cases[next].CaseId
-				s.casesTablePage = next / 50
+				s.detailCaseID, s.casesTable.selectedKey, s.casesTablePage = cases[next].CaseId, cases[next].CaseId, next/50
 			})
 		}
 	}
@@ -411,9 +377,7 @@ func (s *viewState) reportCaseDrawer(c *ui.Context, report *reportViewState, run
 		report.requests.selectedKey = idx
 		item = reportCaseItem(c, run.Source.RunID, idx, run.Requests[idx])
 		bindCaseItemNavigation(&item, idx, len(run.Requests), func(next int) {
-			report.detailCaseIndex = next
-			report.requests.selectedKey = next
-			report.requestsPage = next / reportRequestPageSize
+			report.detailCaseIndex, report.requests.selectedKey, report.requestsPage = next, next, next/reportRequestPageSize
 		})
 	}
 	s.caseDetailDrawer(c, "report-case-drawer", &open, item)

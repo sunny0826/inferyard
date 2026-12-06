@@ -10,20 +10,11 @@ from pathlib import Path
 import httpx
 
 from inferyard.adapters.http_stream import (
-    GENERATION_NUMERIC_KEYS,
-    SSEDecoder as _BaseSSEDecoder,
-    loopback_client,
-    safe_emitter,
-    usage_payload,
-    verify_numeric_params,
+    GENERATION_NUMERIC_KEYS, ResponseState, SSEDecoder as _BaseSSEDecoder, loopback_client,
+    safe_emitter, usage_payload, verify_numeric_params,
 )
-from inferyard.adapters.response_state import ResponseState
-from inferyard.contracts.cache_policy import disabled_startup
 from inferyard.contracts.engine_profiles import (
-    PRISM_BUILD,
-    PRISM_TEMPLATE_PROFILE,
-    matches_prism_build,
-    matches_template,
+    disabled_startup, PRISM_BUILD, PRISM_TEMPLATE_PROFILE, matches_prism_build, matches_template,
 )
 from inferyard.contracts.engine_timing import capture_timings
 from inferyard.contracts.json_digest import is_nonneg_int
@@ -233,7 +224,7 @@ class PrismAdapter:
         return False
 
     async def token_budget(self, config: dict, prompt: str) -> dict:
-        from inferyard.runtime.template_tokens import count_template
+        from inferyard.runtime.length_prepare import count_template
 
         record = await count_template(self, config, prompt)
         if record["input_tokens"] + config["generation"]["max_tokens"] > config["conditions"]["context_size"]:
@@ -363,3 +354,35 @@ class PrismAdapter:
         now = terminal_time if terminal_time is not None and error is None else time.monotonic_ns()
         protocol.flush(now)
         return state.terminal(now, error)
+
+
+LLAMA_CPP_BUILD = "b11146-7fe450e19"
+LLAMA_CPP_COMPONENT = "llama_cpp_b11146_v1"
+
+
+class LlamaCppAdapter(PrismAdapter):
+    build_info = LLAMA_CPP_BUILD
+
+    async def verify_properties(self, config):
+        if config["engine"]["adapter"] != LLAMA_CPP_COMPONENT or config["engine"]["release"] != LLAMA_CPP_BUILD:
+            raise PreflightError("unsupported_engine_release")
+        if config["engine"]["backend"] != "cpu":
+            raise PreflightError("unsupported_engine_backend")
+        if config["engine"].get("slots_debug") is not True:
+            raise PreflightError("upstream_slots_debug_not_frozen")
+        if getattr(self, "cache_protocol", None) is not None:
+            raise PreflightError("upstream_cache_protocol_not_implemented")
+        props = await super().verify_properties(config)
+        if props.get("endpoint_slots") is not True:
+            raise PreflightError("upstream_slots_endpoint_unverified")
+        return props
+
+    async def verify_effective(self, config, expected_input_tokens, state):
+        result = await super().verify_effective(config, expected_input_tokens, state)
+        params = result["slots"][0].get("params", {})
+        if params.get("n_predict") != config["generation"]["max_tokens"]:
+            raise PreflightError("generation_parameter_unverified")
+        if params.get("stop") != config["generation"]["stop"]:
+            raise PreflightError("stop_parameter_unverified")
+        result["stop"] = {"value": config["generation"]["stop"], "source": "slots.params.stop"}
+        return result

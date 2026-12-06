@@ -6,11 +6,6 @@ from .offline import validate_frozen_identity
 from .service import bind_service, verify_bound_service
 
 __all__ = [
-    "bind_service",
-    "freeze_installation",
-    "preflight_assets",
-    "read_installation",
-    "verify_bound_service",
-    "verify_installation",
-    "validate_frozen_identity",
+    "bind_service", "freeze_installation", "preflight_assets", "read_installation",
+    "verify_bound_service", "verify_installation", "validate_frozen_identity",
 ]

@@ -55,10 +55,8 @@ def _linux():
         "mem_available_bytes": memory.get("MemAvailable:"),
         "ac_online": any(power) if power else None,
         "sources": {
-            "cpu_model": "/proc/cpuinfo",
-            "logical_cpus": "os.cpu_count",
-            "physical_cpus": "psutil.cpu_count",
-            "memory_total_bytes": "/proc/meminfo:MemTotal",
+            "cpu_model": "/proc/cpuinfo", "logical_cpus": "os.cpu_count",
+            "physical_cpus": "psutil.cpu_count", "memory_total_bytes": "/proc/meminfo:MemTotal",
             "memory_available_bytes": "/proc/meminfo:MemAvailable",
             "ac_online": "/sys/class/power_supply",
         },
@@ -98,13 +96,10 @@ def _windows():
     return {
         **values,
         "sources": {
-            "cpu_model": "Windows_registry:ProcessorNameString",
-            "logical_cpus": "os.cpu_count",
-            "physical_cpus": "psutil.cpu_count",
-            "memory_total_bytes": "psutil.virtual_memory",
+            "cpu_model": "Windows_registry:ProcessorNameString", "logical_cpus": "os.cpu_count",
+            "physical_cpus": "psutil.cpu_count", "memory_total_bytes": "psutil.virtual_memory",
             "memory_available_bytes": "psutil.virtual_memory",
-            "page_file_total_bytes": "psutil.swap_memory",
-            "ac_online": "psutil.sensors_battery",
+            "page_file_total_bytes": "psutil.swap_memory", "ac_online": "psutil.sensors_battery",
         },
         "missing": missing,
     }

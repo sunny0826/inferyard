@@ -1,31 +1,29 @@
 package core
 
 import (
+	"cmp"
+	"context"
 	"fmt"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 	"strings"
+	"time"
 )
 
 func remotePathBase(raw string) string {
 	trimmed := strings.TrimRight(strings.TrimSpace(raw), `/\`)
-	if trimmed == "" {
-		return ""
+	if idx := strings.LastIndexAny(trimmed, `/\`); idx >= 0 {
+		return trimmed[idx+1:]
 	}
-	idx := strings.LastIndexAny(trimmed, `/\`)
-	if idx < 0 {
-		return trimmed
-	}
-	return trimmed[idx+1:]
+	return trimmed
 }
 
 func remotePathParent(raw string) string {
 	trimmed := strings.TrimRight(strings.TrimSpace(raw), `/\`)
-	idx := strings.LastIndexAny(trimmed, `/\`)
-	if idx <= 0 {
-		return ""
+	if idx := strings.LastIndexAny(trimmed, `/\`); idx > 0 {
+		return trimmed[:idx]
 	}
-	return trimmed[:idx]
+	return ""
 }
 
 func remotePathInsideRoot(target, root string) bool {
@@ -33,22 +31,15 @@ func remotePathInsideRoot(target, root string) bool {
 	t := strings.TrimRight(strings.ReplaceAll(strings.TrimSpace(target), `\`, "/"), "/")
 	r := strings.TrimRight(strings.ReplaceAll(strings.TrimSpace(root), `\`, "/"), "/")
 	if isWin {
-		t = strings.ToLower(t)
-		r = strings.ToLower(r)
+		t, r = strings.ToLower(t), strings.ToLower(r)
 	}
-	if t == "" || r == "" || t == r {
-		return false
-	}
-	return strings.HasPrefix(t, r+"/")
+	return t != "" && r != "" && t != r && strings.HasPrefix(t, r+"/")
 }
 
 func remoteEngineDisplayName(eng inferyard.ScannedEngine, seen map[string]int) string {
 	family := strings.TrimSpace(eng.Family)
-	version := strings.TrimSpace(eng.Distribution)
-	if version == "" {
-		version = strings.TrimSpace(eng.Version)
-	}
-	base := ""
+	version := cmp.Or(strings.TrimSpace(eng.Distribution), strings.TrimSpace(eng.Version))
+	var base string
 	switch {
 	case family != "" && version != "":
 		base = family + " · " + version
@@ -62,9 +53,7 @@ func remoteEngineDisplayName(eng inferyard.ScannedEngine, seen map[string]int) s
 			base = remotePathBase(eng.Path)
 		}
 	}
-	if base == "" {
-		base = eng.Path
-	}
+	base = cmp.Or(base, eng.Path)
 	seen[base]++
 	if seen[base] > 1 {
 		return fmt.Sprintf("%s #%d", base, seen[base])
@@ -92,11 +81,8 @@ func projectNodeRegistry(snap NodeSnapshot) (Registry, []registryEntry, map[stri
 			reg.ModelRoots = append(reg.ModelRoots, trimmed)
 		}
 	}
-
-	var scanned *inferyard.AssetScan
-	if snap.AssetsSnapshot.Parsed != nil {
-		scanned = snap.AssetsSnapshot.Parsed
-	} else if len(snap.AssetsSnapshot.Snapshot) > 0 {
+	scanned := snap.AssetsSnapshot.Parsed
+	if scanned == nil && len(snap.AssetsSnapshot.Snapshot) > 0 {
 		if parsed, err := inferyard.ParseAssetScan(snap.AssetsSnapshot.Snapshot); err == nil {
 			scanned = &parsed
 		}
@@ -105,95 +91,62 @@ func projectNodeRegistry(snap NodeSnapshot) (Registry, []registryEntry, map[stri
 	if scanned == nil {
 		return reg, nil, nil
 	}
-
 	if scanned.TotalModelBytes != nil {
 		reg.TotalModelBytes = *scanned.TotalModelBytes
 	}
 	for _, r := range scanned.Roots {
 		if r.Kind == "models" && r.DiskFreeBytes != nil {
-			v := *r.DiskFreeBytes
-			reg.DiskFreeBytes = &v
+			reg.DiskFreeBytes = ptr(*r.DiskFreeBytes)
 			break
 		}
 	}
-
 	primaryRoot := strings.TrimSpace(snap.Record.ModelsRoot)
 	for _, m := range scanned.Models {
-		name := strings.TrimSpace(m.Name)
-		if name == "" {
-			name = remotePathBase(m.Path)
-		}
+		name := cmp.Or(strings.TrimSpace(m.Name), remotePathBase(m.Path))
 		if m.SizeBytes != nil && scanned.TotalModelBytes == nil {
 			reg.TotalModelBytes += *m.SizeBytes
 		}
 		reg.Models = append(reg.Models, ModelAsset{
-			Name:          name,
-			Format:        m.Format,
-			SizeBytes:     m.SizeBytes,
-			Architecture:  str(m.Architecture),
-			ContextLength: m.ContextLength,
-			Available:     m.Available,
-			Reason:        str(m.Reason),
-			Path:          m.Path,
-			DeletePath:    strings.TrimSpace(m.DeletePath),
-			Deletable:     remoteModelDeletable(m, primaryRoot),
+			Name: name, Format: m.Format, SizeBytes: m.SizeBytes, Architecture: str(m.Architecture),
+			ContextLength: m.ContextLength, Available: m.Available, Reason: str(m.Reason),
+			Path: m.Path, DeletePath: strings.TrimSpace(m.DeletePath), Deletable: remoteModelDeletable(m, primaryRoot),
 		})
 	}
-
 	entries := make([]registryEntry, 0, len(scanned.Engines))
 	versionByName := make(map[string]string, len(scanned.Engines))
 	seenNames := map[string]int{}
 	for _, e := range scanned.Engines {
 		name := remoteEngineDisplayName(e, seenNames)
-		family := normalizeCatalogFamilyID(e.Family, name, e.Path)
-		if family == "" {
-			family = strings.TrimSpace(e.Family)
-		}
+		family := cmp.Or(normalizeCatalogFamilyID(e.Family, name, e.Path), strings.TrimSpace(e.Family))
+		isInstallJSON := strings.EqualFold(remotePathBase(e.Path), "installation.json")
 		installMode := strings.TrimSpace(e.InstallMode)
 		if installMode == "" {
-			if strings.EqualFold(remotePathBase(e.Path), "installation.json") {
+			if isInstallJSON {
 				installMode = "managed_venv"
 			} else {
 				installMode = "binary"
 			}
 		}
 		kind := "binary"
-		if installMode == "managed_venv" || strings.EqualFold(remotePathBase(e.Path), "installation.json") {
+		if installMode == "managed_venv" || isInstallJSON {
 			kind = "local_installation"
 		}
-		managed := e.Managed != nil && *e.Managed
-		deletable := e.Deletable != nil && *e.Deletable
+		managed, deletable := e.Managed != nil && *e.Managed, e.Deletable != nil && *e.Deletable
 		source := l10n.TR("core.registry.source.local_engine")
 		if managed {
 			source = l10n.TR("core.registry.source.managed")
 		}
 		asset := EngineAsset{
-			Name:         name,
-			Family:       family,
-			Kind:         kind,
-			Source:       source,
-			Managed:      managed,
-			InstallMode:  installMode,
-			Python:       strings.TrimSpace(e.Python),
-			Version:      strings.TrimSpace(e.Version),
-			Distribution: strings.TrimSpace(e.Distribution),
-			Backend:      DetectEngineBackend(family, e.Path, name, strings.TrimSpace(e.Distribution), "", strings.TrimSpace(snap.Record.Platform), false),
-			Path:         e.Path,
-			DeletePath:   strings.TrimSpace(e.DeletePath),
-			Deletable:    deletable,
+			Name: name, Family: family, Kind: kind, Source: source, Managed: managed, InstallMode: installMode,
+			Python: strings.TrimSpace(e.Python), Version: strings.TrimSpace(e.Version), Distribution: strings.TrimSpace(e.Distribution),
+			Backend:    DetectEngineBackend(family, e.Path, name, strings.TrimSpace(e.Distribution), "", strings.TrimSpace(snap.Record.Platform), false),
+			Path:       e.Path, DeletePath: strings.TrimSpace(e.DeletePath), Deletable: deletable,
 		}
 		reg.Engines = append(reg.Engines, asset)
 		if asset.Version != "" {
 			versionByName[name] = asset.Version
 		}
-		entry := registryEntry{
-			path:        e.Path,
-			rawPath:     e.Path,
-			family:      family,
-			receipt:     str(e.Receipt),
-			displayName: name,
-			engine:      asset,
-		}
+		entry := registryEntry{path: e.Path, rawPath: e.Path, family: family, receipt: str(e.Receipt), displayName: name, engine: asset}
 		if kind == "local_installation" {
 			entry.installation = e.Path
 		}
@@ -211,7 +164,7 @@ func ProjectNodeRegistry(snap NodeSnapshot) Registry {
 }
 
 func (s *Service) NodeRegistry(nodeID string) (Registry, *ApiError) {
-	if nodeID == "" || nodeID == LocalNodeID {
+	if isLocalNode(nodeID) {
 		return s.Registry(), nil
 	}
 	snap, apiErr := s.Node(nodeID)
@@ -220,4 +173,198 @@ func (s *Service) NodeRegistry(nodeID string) (Registry, *ApiError) {
 	}
 	reg, _, _ := projectNodeRegistry(snap)
 	return reg, nil
+}
+
+func collectNodeUpstreamTargets(entries []registryEntry, versionByName map[string]string, platform string) []engineCheckUpstreamTarget {
+	seen := map[string]engineCheckUpstreamTarget{}
+	for _, entry := range entries {
+		fam := normalizeCatalogFamilyID(entry.engine.Family, entry.family, entry.engine.Name, entry.path)
+		dist, pyMinor := "", ""
+		switch fam {
+		case "llama-cpp":
+			dist = remoteLlamaDistribution(entry, cmp.Or(strings.TrimSpace(versionByName[entry.engine.Name]), strings.TrimSpace(entry.engine.Version)))
+		case "vllm":
+			pyMinor = cmp.Or(parsePythonMinor(entry.engine.Python), "12")
+		}
+		addEngineUpstreamTarget(seen, fam, dist, platform, pyMinor)
+	}
+	targets := make([]engineCheckUpstreamTarget, 0, len(seen))
+	for _, t := range seen {
+		targets = append(targets, t)
+	}
+	return targets
+}
+
+func (s *Service) NodeEngineUpdates(nodeID string) EngineUpdatesStatus {
+	if isLocalNode(nodeID) {
+		return s.EngineUpdateStatus()
+	}
+	snap, apiErr := s.Node(nodeID)
+	if apiErr != nil {
+		return EngineUpdatesStatus{State: EngineUpdateCheckIdle, Updates: map[string]EngineUpdateInfo{}}
+	}
+	_, entries, versionByName := projectNodeRegistry(snap)
+	var remoteReleases map[string]remoteEngineRelease
+	if s.engineUpdater != nil {
+		s.engineUpdater.loadCacheOnce()
+		remoteReleases = s.engineUpdater.remoteSnapshot()
+	}
+	platform := cmp.Or(nodeRecordPlatform(snap.Record), CurrentPlatform())
+	updates := evaluateEngineUpdates(entries, versionByName, EngineCheckOverview{}, remoteReleases, platform, true, "12")
+	return EngineUpdatesStatus{
+		State: cmp.Or(snap.EngineUpdateState, EngineUpdateCheckIdle), CheckedAt: clone(snap.EngineUpdateCheckedAt),
+		UpdatableCount: countUpdatableEngineTargets(updates), Error: clone(snap.EngineUpdateErr), Updates: updates,
+	}
+}
+
+func (s *Service) CheckNodeEngineUpdates(ctx context.Context, nodeID string) (EngineUpdatesStatus, *ApiError) {
+	if isLocalNode(nodeID) {
+		return s.CheckEngineUpdates(ctx)
+	}
+	if ctx == nil {
+		ctx = s.ctx
+	}
+	snap, apiErr := s.Node(nodeID)
+	if apiErr != nil {
+		return EngineUpdatesStatus{}, apiErr
+	}
+	platform := cmp.Or(nodeRecordPlatform(snap.Record), CurrentPlatform())
+	_, entries, versionByName := projectNodeRegistry(snap)
+	targets := collectNodeUpstreamTargets(entries, versionByName, platform)
+	var fetchErr *ApiError
+	nowTime := time.Now().UTC()
+	if s.engineUpdater != nil {
+		nowTime = s.engineUpdater.opts.Now().UTC()
+	}
+	if len(targets) > 0 && s.engineUpdater != nil {
+		s.engineUpdater.loadCacheOnce()
+		succeeded, firstErr, apiErr := s.engineUpdater.fetchAndMergeTargets(ctx, targets, nowTime)
+		if apiErr != nil {
+			fetchErr = apiErr
+		} else if succeeded == 0 && firstErr != nil {
+			fetchErr = &ApiError{Code: "engine_update_check_failed", Message: l10n.TR("core.engine_update.err.check_failed")}
+		}
+	}
+	if rt := s.nodes.runtime(nodeID); rt != nil {
+		rt.mu.Lock()
+		if fetchErr != nil {
+			rt.EngineUpdateState, rt.EngineUpdateErr = EngineUpdateCheckError, clone(fetchErr)
+		} else {
+			nowStr := nowTime.Format(time.RFC3339)
+			rt.EngineUpdateState, rt.EngineUpdateCheckedAt, rt.EngineUpdateErr = EngineUpdateCheckReady, &nowStr, nil
+		}
+		rt.mu.Unlock()
+	}
+	status := s.NodeEngineUpdates(nodeID)
+	s.Bus.Publish("node.engine_updates", map[string]any{"node_id": nodeID, "status": status})
+	return status, fetchErr
+}
+
+func sanitizeNodeReleaseID(raw string) string {
+	var b strings.Builder
+	for _, r := range strings.TrimSpace(raw) {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '.' || r == '_' || r == '-' {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('-')
+		}
+	}
+	return cmp.Or(strings.Trim(b.String(), "-"), "latest")
+}
+
+func matchCatalogBuildForUpdate(familyID, releaseID, platform, downloadURL string, wantCUDA bool) (string, string) {
+	family, ok := DefaultEngineCatalog().FamilyByID(familyID)
+	if !ok {
+		return "", ""
+	}
+	releases := family.ReleasesForPlatform(platform, false)
+	if downloadURL != "" {
+		for _, rel := range releases {
+			for _, build := range rel.Builds {
+				for _, art := range build.Artifacts {
+					if art.URL == downloadURL {
+						return rel.ID, build.ID
+					}
+				}
+			}
+		}
+	}
+	if releaseID == "" {
+		return "", ""
+	}
+	for _, rel := range releases {
+		if rel.ID != releaseID {
+			continue
+		}
+		for _, build := range rel.Builds {
+			isCUDA := strings.Contains(strings.ToLower(build.Variant), "cuda") || strings.Contains(strings.ToLower(build.Profile), "cuda")
+			if wantCUDA == isCUDA && (build.CanDirectDownloadOn(platform) || build.CanManagedVenvInstallOn(platform)) {
+				return rel.ID, build.ID
+			}
+		}
+	}
+	return "", ""
+}
+
+func (s *Service) BuildNodeEngineUpdateRequest(nodeID, engineName string) (NodeDownloadStartRequest, *ApiError) {
+	if !validNodeID(nodeID) || strings.TrimSpace(engineName) == "" {
+		return NodeDownloadStartRequest{}, Err("invalid_request")
+	}
+	snap, apiErr := s.Node(nodeID)
+	if apiErr != nil {
+		return NodeDownloadStartRequest{}, apiErr
+	}
+	reg, _, _ := projectNodeRegistry(snap)
+	var target *EngineAsset
+	for i := range reg.Engines {
+		if reg.Engines[i].Name == engineName {
+			target = &reg.Engines[i]
+			break
+		}
+	}
+	if target == nil {
+		return NodeDownloadStartRequest{}, Err("not_found")
+	}
+	info, ok := s.NodeEngineUpdates(nodeID).Updates[engineName]
+	if !ok || !info.CanOneClickUpdate() {
+		return NodeDownloadStartRequest{}, Conflict("engine_update_not_available")
+	}
+	platform := nodeRecordPlatform(snap.Record)
+	req := NodeDownloadStartRequest{
+		Kind: "engine", Title: strings.TrimSpace(info.Family + " " + info.LatestVersion),
+		Family: info.Family, ReleaseID: info.ReleaseID, TargetPlatform: platform, Upgrade: true,
+	}
+	if target.Deletable {
+		req.ReplacePath = target.Path
+	}
+	switch info.Action {
+	case EngineUpdateActionVenv:
+		if !target.Deletable {
+			return NodeDownloadStartRequest{}, Conflict("engine_update_not_available")
+		}
+		req.InstallMode, req.ReleaseID = "managed_venv", sanitizeNodeReleaseID(info.LatestVersion)
+		if platform == "darwin/arm64" && len(info.WheelURLs) > 0 {
+			req.WheelURLs = append([]string(nil), info.WheelURLs...)
+		} else {
+			req.Packages = []string{info.Family}
+		}
+	case EngineUpdateActionDownload:
+		req.InstallMode, req.Source, req.SourceURL, req.TotalBytes = "binary", "github", info.DownloadURL, info.AssetBytes
+		wantCUDA := strings.Contains(strings.ToLower(target.Distribution), "cuda")
+		if relID, buildID := matchCatalogBuildForUpdate(info.Family, info.ReleaseID, platform, info.DownloadURL, wantCUDA); buildID != "" {
+			req.ReleaseID, req.BuildID = relID, buildID
+		} else if req.ReleaseID == "" {
+			req.ReleaseID = sanitizeNodeReleaseID(info.LatestVersion)
+		}
+		if info.Family == "llama-cpp" {
+			if wantCUDA {
+				req.OutName = sanitizeNodeReleaseID(req.Family + "-" + req.ReleaseID + "-cuda")
+			} else if platform == "windows/amd64" || platform == "linux/amd64" {
+				req.OutName = sanitizeNodeReleaseID(req.Family + "-" + req.ReleaseID + "-cpu")
+			}
+		}
+	default:
+		return NodeDownloadStartRequest{}, Conflict("engine_update_not_available")
+	}
+	return req, nil
 }

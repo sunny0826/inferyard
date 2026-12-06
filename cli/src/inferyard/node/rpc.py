@@ -18,25 +18,15 @@ from inferyard.contracts import node_protocol as protocol
 from inferyard.node._common import SAFE_ID_CHARS, check_no_symlink_ancestors, read_json_dict
 from inferyard.node.diagnostics import sanitize_text
 from inferyard.node.engine_ops import (
-    delete_managed_engine_dir,
-    find_uv,
-    is_engine_dir_in_use,
-    managed_delete_unit,
+    delete_managed_engine_dir, find_uv, is_engine_dir_in_use, managed_delete_unit,
 )
 from inferyard.node.engine_venv import install_managed_venv
 from inferyard.node.model_roots import ModelRoots
 from inferyard.node.report_export import (
-    export_report,
-    iter_job_run_dirs,
-    list_reports,
-    valid_report_id,
+    export_report, iter_job_run_dirs, list_reports, valid_report_id,
 )
 from inferyard.node.workspace_root import (
-    MANAGED_SUBDIRS,
-    default_workspace,
-    load_workspaces,
-    owning_workspace,
-    save_workspace,
+    MANAGED_SUBDIRS, default_workspace, load_workspaces, owning_workspace, save_workspace,
 )
 
 if TYPE_CHECKING:
@@ -88,13 +78,9 @@ def _uses_managed_venv(params: dict) -> bool:
 
 OWNED_UPGRADE: ContextVar[asyncio.Future | None] = ContextVar("owned_upgrade", default=None)
 _BLOCKED_DURING_UPGRADE = frozenset({
-    protocol.METHOD_NODE_CLI_UPGRADE,
-    protocol.METHOD_NODE_DOWNLOAD_START,
-    protocol.METHOD_JOB_START,
-    protocol.METHOD_SERVICE_START,
-    protocol.METHOD_NODE_ASSET_DELETE,
-    protocol.METHOD_WORKSPACE_CLEAN,
-    protocol.METHOD_NODE_WORKSPACE_SET,
+    protocol.METHOD_NODE_CLI_UPGRADE, protocol.METHOD_NODE_DOWNLOAD_START,
+    protocol.METHOD_JOB_START, protocol.METHOD_SERVICE_START, protocol.METHOD_NODE_ASSET_DELETE,
+    protocol.METHOD_WORKSPACE_CLEAN, protocol.METHOD_NODE_WORKSPACE_SET,
 })
 
 
@@ -186,8 +172,7 @@ class NodeRPC:
             raise RPCError("upgrade_in_progress", "CLI upgrade is in progress on this node")
         handlers = {
             protocol.METHOD_NODE_PING: lambda p: {
-                "ok": True,
-                "cli_version": __version__,
+                "ok": True, "cli_version": __version__,
                 "autostart_installed": (self.state_dir / "autostart.json").exists(),
                 "ts": time.time(),
             },
@@ -205,15 +190,13 @@ class NodeRPC:
             protocol.METHOD_SERVICE_START: self._service_start,
             protocol.METHOD_SERVICE_STOP: self._service_stop,
             protocol.METHOD_SERVICE_LOGS: lambda p: self.supervisor.logs(
-                p["service_id"],
-                limit=int(p.get("limit_bytes", 65536)),
+                p["service_id"], limit=int(p.get("limit_bytes", 65536)),
                 max_lines=int(p["max_lines"]) if p.get("max_lines") else None,
             ),
             protocol.METHOD_JOB_LIST: lambda p: {"jobs": self.jobs.list()},
             protocol.METHOD_JOB_START: lambda p: self.jobs.start_request(p),
             protocol.METHOD_JOB_CANCEL: lambda p: self.jobs.cancel(
-                p["job_id"],
-                force=p.get("force") is True,
+                p["job_id"], force=p.get("force") is True,
                 drain_timeout=float(p.get("drain_timeout_seconds", 30)),
             ),
             protocol.METHOD_JOB_PROGRESS: lambda p: self.jobs.progress(p["job_id"]),
@@ -243,12 +226,8 @@ class NodeRPC:
             else:
                 report_path = str(candidate_report)
         exported = await asyncio.to_thread(
-            export_report,
-            state_dir=self.state_dir,
-            run_path=run_path,
-            run_paths=run_paths,
-            report_path=report_path,
-            out=params.get("out"),
+            export_report, state_dir=self.state_dir, run_path=run_path, run_paths=run_paths,
+            report_path=report_path, out=params.get("out"),
             allowed_input_roots=None if from_job_records else (self.state_dir, self.workspace),
             allowed_output_roots=(self.state_dir / "reports", self.workspace / "reports"),
         )
@@ -270,7 +249,7 @@ class NodeRPC:
 
     async def _assets_scan(self, params: dict) -> dict:
         from inferyard.platforms.asset_scan import scan_assets
-        from inferyard.platforms.engine_scan_installations import merge_managed_engine_installations
+        from inferyard.platforms.engine_scan_meta import merge_managed_engine_installations
 
         default_roots = self._engine_roots()
         engine_roots = [Path(item) for item in params.get("engine_roots", default_roots)]
@@ -342,8 +321,7 @@ class NodeRPC:
         if (managed_result := delete_managed_engine_dir(target, workspace)) is not None:
             return managed_result
         result = delete_asset_safely(
-            target,
-            allowed_roots=[workspace / name for name in MANAGED_SUBDIRS],
+            target, allowed_roots=[workspace / name for name in MANAGED_SUBDIRS],
             protected_roots=[(self.state_dir / name).absolute() for name in ("jobs", "services")],
         )
         return {"deleted": True, "removed": result["deleted"]}
@@ -385,17 +363,14 @@ class NodeRPC:
             raise ValueError("engine source URL is required")
         destination.parent.mkdir(parents=True, exist_ok=True)
         code, result = execute(CommandRequest(
-            "engine prepare",
-            engine_source_url=source,
-            out=destination,
+            "engine prepare", engine_source_url=source, out=destination,
             expected_sha256=params.get("expected_sha256"),
             runtime_profile=params.get("runtime_profile"),
             runtime_source_url=params.get("runtime_source_url"),
             runtime_expected_sha256=params.get("runtime_expected_sha256"),
             runtime_sources=params.get("runtime_sources"),
             engine_timeout_seconds=float(params.get("timeout_seconds", 1800)),
-            progress_stream=progress_stream,
-            resume_transfer=params.get("resume") is True,
+            progress_stream=progress_stream, resume_transfer=params.get("resume") is True,
             proxy_origin=params.get("proxy_origin"),
         ))
         if code != 0:

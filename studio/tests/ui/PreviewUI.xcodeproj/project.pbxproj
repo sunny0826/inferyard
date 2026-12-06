@@ -62,7 +62,7 @@
 		A0000000000000000000001E = { isa = PBXBuildFile; fileRef = A0000000000000000000001D; };
 		A0000000000000000000001F = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingExpiryRealUITests.swift; sourceTree = "<group>"; };
 		A00000000000000000000025 = { isa = PBXBuildFile; fileRef = A0000000000000000000001F; };
-		A00000000000000000000026 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EnginesRealUIHelpers.swift; sourceTree = "<group>"; };
+		A00000000000000000000026 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioUITestCase.swift; sourceTree = "<group>"; };
 		A00000000000000000000027 = { isa = PBXBuildFile; fileRef = A00000000000000000000026; };
 		A00000000000000000000028 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreviewUIExtendedWorkflows.swift; sourceTree = "<group>"; };
 		A00000000000000000000029 = { isa = PBXBuildFile; fileRef = A00000000000000000000028; };

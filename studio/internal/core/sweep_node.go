@@ -3,13 +3,30 @@ package core
 import (
 	"cmp"
 	"context"
+	"path/filepath"
 	goruntime "runtime"
 	"slices"
 	"strings"
 	"time"
 )
 
-type sweepCallerKey struct{}
+const sweepRecentDeviceMaxAge = 10 * time.Second
+
+type (
+	sweepCallerKey struct{}
+	sweepClaim     struct {
+		id     string
+		ctx    context.Context
+		cancel context.CancelFunc
+		done   chan struct{}
+	}
+	sweepPlanSource struct {
+		platform string
+		engines  []EngineAsset
+		models   []ModelAsset
+		budget   func(StandaloneStartRequest) ServiceMemoryBudget
+	}
+)
 
 func withSweepCaller(ctx context.Context, sweepID string) context.Context {
 	return context.WithValue(ctx, sweepCallerKey{}, sweepID)
@@ -26,6 +43,133 @@ func (s *Service) nodeSweepGuard(ctx context.Context, nodeID string) *ApiError {
 }
 
 func isLocalNode(nodeID string) bool { return nodeID == "" || nodeID == LocalNodeID }
+
+func serviceLabel(st EngineState) string {
+	if st.ServiceID != "" {
+		return st.ServiceID
+	}
+	return ServiceIDFor(cmp.Or(st.ModelName, filepath.Base(st.Model)), cmp.Or(st.EngineName, st.Executable, st.Family, st.Candidate))
+}
+
+func (s *Service) sweepBusyServicesLocked() []string {
+	var busy []string
+	for id, e := range s.services {
+		if e != nil && isActiveServiceState(e.state.State) {
+			busy = append(busy, id)
+		}
+	}
+	if s.engine != nil && isActiveServiceState(s.engine.state.State) {
+		busy = append(busy, serviceLabel(s.engine.state))
+	}
+	for id := range s.preparingServices {
+		busy = append(busy, id)
+	}
+	slices.Sort(busy)
+	return slices.Compact(busy)
+}
+
+func hasUnconfirmedBusyServices(busy, confirmed []string) bool {
+	return slices.ContainsFunc(busy, func(id string) bool { return !slices.Contains(confirmed, id) })
+}
+
+func sweepServicesRunningErr(busy []string) *ApiError {
+	e := Conflict("sweep_services_running")
+	e.Details["services"] = busy
+	return e
+}
+
+func (s *Service) claimSweepOn(id, nodeID string, stopRunning bool, confirmedStop ...string) (*sweepClaim, *ApiError) {
+	local := isLocalNode(nodeID)
+	var remoteBusy []string
+	var remoteRuns bool
+	if !local {
+		snap, apiErr := s.onlineNode(nodeID)
+		if apiErr != nil {
+			return nil, apiErr
+		}
+		remoteBusy, remoteRuns = remoteSweepBusy(snap)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch {
+	case s.closing:
+		return nil, Err("service_closing")
+	case s.activeSweep != "":
+		return nil, Conflict("sweep_active")
+	case local && s.runsActiveLocked(), remoteRuns:
+		return nil, Err("run_active")
+	case local && (s.orphan != nil || len(s.orphanedServices) > 0):
+		return nil, Err("engine_orphaned")
+	}
+	busy := remoteBusy
+	if local {
+		busy = s.sweepBusyServicesLocked()
+	}
+	if len(busy) > 0 && (!stopRunning || hasUnconfirmedBusyServices(busy, confirmedStop)) {
+		return nil, sweepServicesRunningErr(busy)
+	}
+	ctx, cancel := context.WithCancel(s.ctx)
+	c := &sweepClaim{id: id, ctx: ctx, cancel: cancel, done: make(chan struct{})}
+	s.activeSweep, s.activeSweepNode, s.sweepCancel, s.sweepDone, s.sweepUserCancelled = id, cmp.Or(nodeID, LocalNodeID), cancel, c.done, false
+	return c, nil
+}
+
+func (s *Service) releaseSweep(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.activeSweep == id {
+		s.activeSweep, s.activeSweepNode, s.sweepCancel, s.sweepUserCancelled = "", "", nil, false
+	}
+}
+
+func (s *Service) abortClaim(c *sweepClaim) {
+	s.releaseSweep(c.id)
+	c.cancel()
+	close(c.done)
+}
+
+func (c *sweepClaim) prepareContext(caller context.Context) (context.Context, func()) {
+	ctx, cancel := context.WithCancel(c.ctx)
+	unregister := context.AfterFunc(caller, cancel)
+	return ctx, func() { unregister(); cancel() }
+}
+
+func (s *Service) clearNodeForSweepOn(ctx context.Context, nodeID, sweepID string, stopRunning bool, confirmedStop []string) *ApiError {
+	_, err := s.clearNodeForSweepChangedOn(ctx, nodeID, sweepID, stopRunning, confirmedStop)
+	return err
+}
+
+func (s *Service) clearNodeForSweepChangedOn(ctx context.Context, nodeID, sweepID string, stopRunning bool, confirmedStop []string) (bool, *ApiError) {
+	stoppedAny := false
+	if stopRunning {
+		busy, apiErr := s.sweepNodeBusy(nodeID)
+		if apiErr != nil {
+			return false, apiErr
+		}
+		if hasUnconfirmedBusyServices(busy, confirmedStop) {
+			return false, sweepServicesRunningErr(busy)
+		}
+		if len(busy) > 0 {
+			if isLocalNode(nodeID) {
+				apiErr = s.stopActiveServicesAndWait(ctx, sweepID)
+			} else {
+				apiErr = s.stopRemoteServicesForSweep(ctx, nodeID, sweepID)
+			}
+			if apiErr != nil {
+				return false, apiErr
+			}
+			stoppedAny = true
+		}
+	}
+	busy, apiErr := s.sweepNodeBusy(nodeID)
+	if apiErr != nil {
+		return false, apiErr
+	}
+	if len(busy) > 0 {
+		return false, sweepServicesRunningErr(busy)
+	}
+	return stoppedAny, nil
+}
 
 func sweepEngineRunnable(family, platform string) bool {
 	switch cmp.Or(family, "llama-cpp") {
@@ -78,13 +222,6 @@ func (s *Service) onlineNode(nodeID string) (NodeSnapshot, *ApiError) {
 		return snap, Err("node_offline")
 	}
 	return snap, nil
-}
-
-type sweepPlanSource struct {
-	platform string
-	engines  []EngineAsset
-	models   []ModelAsset
-	budget   func(StandaloneStartRequest) ServiceMemoryBudget
 }
 
 func (src sweepPlanSource) engine(name string) (EngineAsset, bool) {
@@ -167,8 +304,6 @@ func nodeSweepBudget(device []byte, services []EngineState, src sweepPlanSource,
 	return out
 }
 
-const sweepRecentDeviceMaxAge = 10 * time.Second
-
 func buildSweepHardware(hw []byte, capturedAt, osName, arch string, engineNames []string, versions map[string]string) SweepHardware {
 	out := SweepHardware{Hardware: hw, CapturedAt: capturedAt, OS: osName, Arch: arch}
 	if len(engineNames) == 1 {
@@ -179,43 +314,44 @@ func buildSweepHardware(hw []byte, capturedAt, osName, arch string, engineNames 
 	return out
 }
 
-func sweepLocalEngineVersions(reg registryData, engineNames []string) (map[string]string, bool) {
+func collectSweepEngineVersions(engineNames []string, lookup func(string) (string, bool)) (map[string]string, bool) {
 	if len(engineNames) == 0 {
 		return nil, false
 	}
 	versions := make(map[string]string, len(engineNames))
 	for _, name := range engineNames {
-		engine, ok := findRegistryEntry(reg.engines, name)
+		v, ok := lookup(name)
 		if !ok {
 			return nil, false
 		}
-		versions[name] = engine.engine.Version
+		versions[name] = v
 	}
 	return versions, true
 }
 
+func sweepLocalEngineVersions(reg registryData, engineNames []string) (map[string]string, bool) {
+	return collectSweepEngineVersions(engineNames, func(name string) (string, bool) {
+		e, ok := findRegistryEntry(reg.engines, name)
+		return e.engine.Version, ok
+	})
+}
+
 func sweepRemoteEngineVersions(snap NodeSnapshot, engineNames []string) (map[string]string, bool) {
-	if len(engineNames) == 0 {
-		return nil, false
-	}
 	reg, _, _ := projectNodeRegistry(snap)
-	versions := make(map[string]string, len(engineNames))
-	for _, name := range engineNames {
+	return collectSweepEngineVersions(engineNames, func(name string) (string, bool) {
 		i := slices.IndexFunc(reg.Engines, func(e EngineAsset) bool { return e.Name == name })
 		if i < 0 {
-			return nil, false
+			return "", false
 		}
-		versions[name] = reg.Engines[i].Version
-	}
-	return versions, true
+		return reg.Engines[i].Version, true
+	})
 }
 
 func recentDeviceSweepHardware(dev DeviceResponse, osName, arch string, engineNames []string, versions map[string]string) (SweepHardware, bool) {
 	if dev.Refreshing || dev.LastError != nil || dev.CapturedAt == nil {
 		return SweepHardware{}, false
 	}
-	at, err := time.Parse(time.RFC3339Nano, *dev.CapturedAt)
-	if err != nil || time.Since(at) > sweepRecentDeviceMaxAge {
+	if at, err := time.Parse(time.RFC3339Nano, *dev.CapturedAt); err != nil || time.Since(at) > sweepRecentDeviceMaxAge {
 		return SweepHardware{}, false
 	}
 	hw := extractHardware(dev.Snapshot)

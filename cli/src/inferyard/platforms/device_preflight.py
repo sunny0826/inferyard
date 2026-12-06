@@ -3,14 +3,12 @@
 import os
 import platform
 import shutil
-from datetime import UTC, datetime
 from pathlib import Path
 
+from inferyard._io import now_iso
+
 from inferyard.platforms.device_gpu import (
-    _NVIDIA_BASE_QUERY as GPU_QUERY,
-    cpu_features_snapshot,
-    detect_gpus,
-    nvidia_snapshot,
+    _NVIDIA_BASE_QUERY as GPU_QUERY, cpu_features_snapshot, detect_gpus, nvidia_snapshot,
 )
 from inferyard.platforms.device_host import snapshot as host_snapshot
 from inferyard.platforms.gguf_metadata import read_metadata
@@ -59,22 +57,16 @@ def hardware_snapshot(disk_path, environment=None, *, gpu_observation=None):
         else detect_gpus(system)
     ) or {"status": "unavailable", "reason": "not_measured", "devices": []}
     result = {
-        "observed_at": datetime.now(UTC).isoformat(),
-        "platform": system,
-        "os_version": os_version,
-        "architecture": platform.machine(),
-        "cpu_model": env.get("cpu_model"),
-        "cpu_features": cpu_features,
-        "logical_cpus": env.get("logical_cpus") or os.cpu_count(),
+        "observed_at": now_iso(), "platform": system, "os_version": os_version,
+        "architecture": platform.machine(), "cpu_model": env.get("cpu_model"),
+        "cpu_features": cpu_features, "logical_cpus": env.get("logical_cpus") or os.cpu_count(),
         "physical_cpus": env.get("physical_cpus"),
         "memory_total_bytes": env.get("memory_total_bytes"),
         "memory_available_bytes": env.get("mem_available_bytes"),
         "memory_available_is_estimate": env.get("memory_available_is_estimate", False),
         "page_file_total_bytes": env.get("page_file_total_bytes") if system == "Windows" else None,
-        "ac_online": env.get("ac_online"),
-        "disk_free_bytes": disk_free,
-        "disk_path": str(disk_path),
-        "gpu": gpu,
+        "ac_online": env.get("ac_online"), "disk_free_bytes": disk_free,
+        "disk_path": str(disk_path), "gpu": gpu,
     }
     if system == "Darwin":
         result["apple_silicon"], result["xcode_clt_installed"] = env.get("apple_silicon"), env.get("xcode_clt_installed")
@@ -211,8 +203,7 @@ def platform_capabilities(system):
     return {
         "device_inspection": system in ("Darwin", "Linux", "Windows"),
         "live_single_run": system in ("Linux", "Windows", "Darwin"),
-        "live_experiments": system in ("Linux", "Darwin"),
-        "metal_backend_verified": False,
+        "live_experiments": system in ("Linux", "Darwin"), "metal_backend_verified": False,
     }
 
 
@@ -274,11 +265,8 @@ def inspect_device(roots, *, model_path=None, disk_path=None):
         selected_model_path=(recommendation.get("selected") or {}).get("model_path"),
     )
     report = {
-        "kind": "device_preflight.v1",
-        "hardware": hardware,
-        "models": models,
-        "recommendation": recommendation,
-        "starter_recommendation": recommend_starter(hardware),
+        "kind": "device_preflight.v1", "hardware": hardware, "models": models,
+        "recommendation": recommendation, "starter_recommendation": recommend_starter(hardware),
         "model_requests_sent": 0,
         "platform_capabilities": platform_capabilities(hardware.get("platform", platform.system())),
         "ready_to_run": False,

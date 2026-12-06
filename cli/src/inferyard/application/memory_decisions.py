@@ -58,8 +58,7 @@ def _verify_protect_pids(rows, protect_pids, protected, *, require_no_missing=Fa
             and (not require_no_missing or not row["missing_reason"])
         )
         requests.append({
-            "pid": pid,
-            "start_identity": row["start_identity"] if verified else None,
+            "pid": pid, "start_identity": row["start_identity"] if verified else None,
             "status": "verified" if verified else "unavailable",
             "reason": None if verified else "protection_identity_unavailable",
         })
@@ -79,18 +78,11 @@ def _propagate_descendants(rows, protected, excluded, *, require_monotonic=False
 def _public_process(pid, row, identity_source, display_name, gid, selected, **extra):
     name = "".join(c for c in display_name if c.isprintable())[:128] or "unavailable"
     return {
-        "pid": pid,
-        "start_identity": row["start_identity"],
-        "identity_source": identity_source,
-        "parent_pid": row["parent_pid"],
-        "parent_start_identity": row["parent_start_identity"],
+        "pid": pid, "start_identity": row["start_identity"], "identity_source": identity_source,
+        "parent_pid": row["parent_pid"], "parent_start_identity": row["parent_start_identity"],
         "parent_identity_missing_reason": row.get("parent_identity_missing_reason"),
-        "display_name": name,
-        "rss": row["rss"],
-        **extra,
-        "missing_reason": row["missing_reason"],
-        "group_id": gid,
-        "decision": selected,
+        "display_name": name, "rss": row["rss"], **extra, "missing_reason": row["missing_reason"],
+        "group_id": gid, "decision": selected,
     }
 
 
@@ -103,8 +95,7 @@ def _metric_summary(members, field):
     known = sum(v for v in values if v is not None)
     complete = all(v is not None for v in values)
     return {
-        f"{field}_known_bytes": known,
-        f"{field}_total_bytes": known if complete else None,
+        f"{field}_known_bytes": known, f"{field}_total_bytes": known if complete else None,
         f"{field}_complete": complete,
     }
 
@@ -137,7 +128,7 @@ def _macos_protected_reason(row, uid):
 
 
 def project(snapshot, protect_pids, uid):
-    from inferyard.platforms.memory_macos import IDENTITY_SOURCE
+    from inferyard.platforms.memory_worker import MACOS_IDENTITY_SOURCE as IDENTITY_SOURCE
 
     rows = {row["pid"]: row for row in snapshot["rows"]}
     protected = {pid: "collector_or_caller_ancestor" for pid in _ancestors(snapshot["caller_pid"], rows)}
@@ -240,7 +231,7 @@ def windows_missing(row):
 
 def project_windows(snapshot, protect_pids):
     from inferyard.contracts.memory_check import windows_parent_verified
-    from inferyard.platforms.memory_windows import IDENTITY_SOURCE
+    from inferyard.platforms.memory_worker import WINDOWS_IDENTITY_SOURCE as IDENTITY_SOURCE
 
     rows = {row["pid"]: row.copy() for row in snapshot["rows"]}
     for row in rows.values():

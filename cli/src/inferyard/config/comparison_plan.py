@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -10,26 +9,16 @@ from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING
 
 from inferyard import SCHEMA_VERSION
+from inferyard._io import sha256_bytes
 from inferyard.bundles.registry import bundle_bytes, bundle_names, default_bundles
-from inferyard.config.comparison_plan_safety import (
-    comparison_budget,
-    comparison_overhead,
-    comparison_safety,
-    require_bundle_content,
-)
 from inferyard.config.loader import load_config, read_document
 from inferyard.config.plan_inputs import read_frozen_plan
-from inferyard.config.planning import (
-    DEFAULT_DEFINITION_VERSIONS,
-    FIXED_SERIAL_EXECUTION,
-    write_plan,
-)
-from inferyard.contracts.comparison_types import JSONRecord, JSONValue
-from inferyard.contracts.engine_comparison import config_pair_blockers
-from inferyard.contracts.engine_profiles import is_local
+from inferyard.config.planning import DEFAULT_DEFINITION_VERSIONS, FIXED_SERIAL_EXECUTION, write_plan
+from inferyard.contracts.json_digest import JSONRecord, JSONValue
+from inferyard.contracts.engine_profiles import config_pair_blockers, is_local
 from inferyard.contracts.validation import json_bytes, strict_json_loads, validate_document
 from inferyard.errors import ContractError
-from inferyard.evidence.formats import require_input
+from inferyard.evidence.storage import require_input
 
 if TYPE_CHECKING:
     from inferyard.config.loader import LoadedConfig
@@ -212,6 +201,50 @@ def _experiment_id(left: str | None, right: str | None, override: str | None) ->
     return ("engine-compare-" + "-vs-".join(parts))[:128]
 
 
+def comparison_overhead(config: JSONRecord, count: int) -> float:
+    execution, telemetry = config["execution"], config["telemetry"]
+    auxiliary = 2 + execution["warmup_count"]
+    return (
+        auxiliary * execution["timeout_seconds"]
+        + (count + auxiliary + 1) * execution["idle_wait_seconds"]
+        + telemetry["baseline_seconds"]
+    )
+
+
+def comparison_safety(configs: list[JSONRecord]) -> JSONRecord | None:
+    if not all("safety" in c for c in configs):
+        if any("safety" in c for c in configs):
+            raise ContractError("compare_plan.profile", "mixed local and external engine profiles are not comparable")
+        return None
+    policies = [c["safety"] for c in configs]
+    return {
+        "interval_seconds": min(p["interval_seconds"] for p in policies),
+        "check_environment": any(p["check_environment"] for p in policies),
+        "max_external_cpu_percent": None,
+    }
+
+
+def comparison_budget(configs: list[JSONRecord], limits: list[tuple[int, float]]) -> JSONRecord:
+    return {
+        "max_requests": sum(limit for limit, _ in limits),
+        "max_wall_seconds": sum(total for _, total in limits),
+        "min_disk_bytes": max(c["output"]["min_disk_bytes"] for c in configs),
+        "min_available_memory_bytes": max(c["output"]["min_available_memory_bytes"] for c in configs),
+    }
+
+
+def require_bundle_content(
+    left: dict[str, tuple[LoadedConfig, bytes, JSONRecord]],
+    right: dict[str, tuple[LoadedConfig, bytes, JSONRecord]],
+    expected: dict[str, tuple[bytes, JSONRecord]],
+) -> None:
+    for key, (raw, _) in expected.items():
+        want = sha256_bytes(raw)
+        for label, side in (("left", left), ("right", right)):
+            if sha256_bytes(side[key][1]) != want:
+                raise ContractError("compare_plan.bundle", f"{label} config bundle content differs for {key}")
+
+
 def _side_workloads(
     side: str, configs: dict[str, tuple[LoadedConfig, bytes, JSONRecord]], files: dict[str, bytes]
 ) -> list[JSONRecord]:
@@ -222,7 +255,7 @@ def _side_workloads(
         config_path, payload = f"{side}-{key}-config.json", json_bytes(config)
         files[config_path], files[f"bundle-{key}.json"] = payload, raw
         cases = [case["case_id"] for case in bundle["cases"]]
-        config_sha, bundle_sha = hashlib.sha256(payload).hexdigest(), hashlib.sha256(raw).hexdigest()
+        config_sha, bundle_sha = sha256_bytes(payload), sha256_bytes(raw)
         workloads.extend(
             {
                 "block": block, "side": side, "key": key, "config": config,
@@ -254,8 +287,7 @@ def _definition(item: JSONRecord) -> tuple[JSONRecord, int, float]:
 def _experiment(
     left: dict[str, tuple[LoadedConfig, bytes, JSONRecord]],
     right: dict[str, tuple[LoadedConfig, bytes, JSONRecord]],
-    bundles: dict[str, tuple[bytes, JSONRecord]],
-    experiment_id: str,
+    bundles: dict[str, tuple[bytes, JSONRecord]], experiment_id: str,
 ) -> tuple[JSONRecord, dict[str, bytes]]:
     files: dict[str, bytes] = {}
     bundle_order = list(bundles)

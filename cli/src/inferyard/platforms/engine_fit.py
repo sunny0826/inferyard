@@ -11,16 +11,11 @@ from pathlib import Path
 from inferyard.contracts.validation import json_bytes
 from inferyard.errors import ContractError, PreflightError
 from inferyard.platforms.engine_fit_observer_io import (
-    build_resource_snapshot,
-    format_service_binding,
+    build_resource_snapshot, format_service_binding,
 )
 from inferyard.platforms.identity import (
-    _linux_listener_inodes,
-    _linux_owned_socket_inodes,
-    memory_available,
-    process_start_ticks,
-    service_origin,
-    verify_listener,
+    _linux_listener_inodes, _linux_owned_socket_inodes, memory_available, process_start_ticks,
+    service_origin, verify_listener,
 )
 
 _SAMPLED_HASH_THRESHOLD = 4 * 1024 * 1024
@@ -61,7 +56,7 @@ def bounded_stream_sha256(stream, size: int) -> str:
 
 def stable_file_digest(path):
     if os.name == "nt":
-        from inferyard.platforms.engine_fit_windows_files import file_hash
+        from inferyard.platforms.engine_fit_windows import file_hash
 
         return file_hash(path)
     before, link = path.stat(), path.lstat()
@@ -345,8 +340,7 @@ def resource_snapshot(binding, *, proc_root=Path("/proc")) -> dict:
             raise PreflightError("engine_fit_counter_scale_unavailable")
         return (
             sum(r["rss"] for r in rows.values()) * page_size,
-            sum(r["user"] + r["system"] for r in rows.values()) / tick_rate,
-            len(rows),
+            sum(r["user"] + r["system"] for r in rows.values()) / tick_rate, len(rows),
             {"clock_ticks_per_second": tick_rate, "page_size_bytes": page_size},
         )
 

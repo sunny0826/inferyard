@@ -18,12 +18,8 @@ from contextlib import suppress
 import psutil
 
 from inferyard.contracts.node_protocol import (
-    DEFAULT_HUB_PORT,
-    DISCOVERY_MAGIC,
-    DISCOVERY_MULTICAST_ADDR,
-    discovery_offer_mac,
-    discovery_probe_mac,
-    normalize_pair_code,
+    DEFAULT_HUB_PORT, DISCOVERY_MAGIC, DISCOVERY_MULTICAST_ADDR, discovery_offer_mac,
+    discovery_probe_mac, normalize_pair_code,
 )
 from inferyard.node.tls import normalize_fingerprint
 
@@ -146,10 +142,7 @@ def _open_discovery_socket(bind_ip: str) -> socket.socket | None:
 
 
 def discover_hub_lan(
-    code: str,
-    *,
-    port: int = DEFAULT_HUB_PORT,
-    timeout: float = 1.8,
+    code: str, *, port: int = DEFAULT_HUB_PORT, timeout: float = 1.8,
     targets: Sequence[tuple[str, int]] | None = None,
 ) -> tuple[list[str], str] | None:
     """Broadcast an HMAC-authenticated UDP probe and return ``(hub_addrs, ca_sha256)``."""

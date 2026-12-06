@@ -13,28 +13,17 @@ from inferyard.errors import ContractError
 from inferyard.platforms.model_assets import DEFINITION as MODEL_ASSETS_DEFINITION, is_asset
 from inferyard.platforms.output_tree import anchored
 from inferyard.platforms.platform_io import sync_directory
-from inferyard.provisioning.acquire_errors import classify_http_status, failure_details
+from inferyard.provisioning.preparation_io import (
+    classify_http_status, failure_details, PreparationError, new_path, utc_now_iso,
+)
 from inferyard.provisioning.http_client import origin_of, run_with_http_client, validate_proxy_origin
 from inferyard.provisioning.model_source import (
-    DEFINITION_V3,
-    PARSER,
-    SHA256,
-    ModelDirectorySource,
-    ModelSource,
-    build_file_download_url,
-    build_tree_api_url,
-    extract_modelscope_files,
-    extract_tree_item_size,
-    parse_directory_source,
+    DEFINITION_V3, PARSER, SHA256, ModelDirectorySource, ModelSource, build_file_download_url,
+    build_tree_api_url, extract_modelscope_files, extract_tree_item_size, parse_directory_source,
     parse_gguf_shard_filename,
 )
-from inferyard.provisioning.preparation_io import PreparationError, new_path, utc_now_iso
 from inferyard.provisioning.transfer_progress import (
-    ProgressEmitter,
-    ResumeDirectory,
-    cleanup_parts,
-    download_resumable_part,
-    open_output_directory,
+    ProgressEmitter, ResumeDirectory, cleanup_parts, download_resumable_part, open_output_directory,
     parse_content_length,
 )
 

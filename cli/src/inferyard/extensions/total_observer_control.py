@@ -6,8 +6,9 @@ import time
 from statistics import median
 
 from inferyard.contracts.json_digest import digest
-from inferyard.contracts.schemas_extensions import TOTAL_OBSERVER_CONTROL as SPEC
-from inferyard.contracts.schemas_extensions import TOTAL_TRIAL_CONTROL
+from inferyard.contracts.schemas_extensions import (
+    TOTAL_OBSERVER_CONTROL as SPEC, TOTAL_TRIAL_CONTROL,
+)
 from inferyard.contracts.validation import validate_value
 from inferyard.errors import EvidenceError
 
@@ -58,7 +59,7 @@ def assess_total(spec, arms, guard, *, evidence_kind="fixture"):
         reasons.add("independent_guard_environment_changed")
     if evidence_kind == "live":
         from inferyard.analysis.environment import MACOS_FIELDS
-        from inferyard.contracts.power_policy import valid_power_policy
+        from inferyard.contracts.json_digest import valid_power_policy
 
         req = {"platform", "kernel", "cpu_model", "ac_online", "governor", "epp"}
         if any(
@@ -123,8 +124,7 @@ def assess_total(spec, arms, guard, *, evidence_kind="fixture"):
         "tolerance_ratio": spec["tolerance_ratio"],
         "limitations": [
             "shared_independent_guard_cost_is_common_not_estimated",
-            "declared_cases_and_machine_only",
-            "not_population_confidence",
+            "declared_cases_and_machine_only", "not_population_confidence",
             "direct_method_fraction_is_not_causal_slowdown",
         ],
     }

@@ -195,3 +195,25 @@ def test_workload_handoff_cold_policy_requires_binding_and_new_process(
     assert code == 0 and len(scenario[2]) == 6
     binding = TrialEvidence(Path(final.details["runs"][-1])).observation("service_binding")
     assert binding["effective_endpoint"]["server_pid"] == new_pid
+
+
+def test_capacity_stop_preserves_failure_and_forbids_resume_or_next_repeat(tmp_path, scenario):
+    from inferyard.reporting.studio_report import write_studio_report
+
+    request, deps = batch(tmp_path, scenario, BatchOptions(capacity=True))
+    scenario[3]["fail_index"] = 1
+    code, result = asyncio.run(execute_async(request, deps))
+    assert code == 3 and result.details["last_stop_reason"] == "capacity_scan_failed_request"
+    assert len(result.details["runs"]) == 1 and len(scenario[2]) == 2
+    root = Path(result.details["runs"][0])
+    data = read_trial(root)
+    assert [r["execution_state"] for r in data["requests"]] == ["completed", "failed", "not_executed"]
+    assert data["requests"][1]["http_response"] == {"status_code": 500}
+    before = {p.name: sha256_file(p) for p in root.iterdir() if p.is_file()}
+    for command in (request, replace(request, command="resume", from_run=root)):
+        code, retried = asyncio.run(execute_async(command, deps))
+        assert code == 3 and retried.status == "capacity_scan_stopped" and len(scenario[2]) == 2
+    run = write_studio_report([root], tmp_path / "outcome-report")["runs"][0]
+    assert [row["state"] for row in run["requests"]] == ["completed", "failed", "not_executed"]
+    assert run["summary"]["completion_rate"] == {"numerator": 1, "denominator": 2, "excluded": 1}
+    assert before == {p.name: sha256_file(p) for p in root.iterdir() if p.is_file()}

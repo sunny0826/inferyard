@@ -1,6 +1,8 @@
 package core
 
 import (
+	"cmp"
+	"context"
 	"net"
 	"net/http"
 	"net/url"
@@ -9,13 +11,111 @@ import (
 	"time"
 )
 
-var envProxyKeys = [...]string{
-	"HTTPS_PROXY",
-	"https_proxy",
-	"HTTP_PROXY",
-	"http_proxy",
-	"ALL_PROXY",
-	"all_proxy",
+type osDownloadProxyConfig struct {
+	Origin string
+	Bypass []string
+}
+
+type installProxyCtxKey struct{}
+
+var (
+	envProxyKeys           = [...]string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"}
+	osDownloadProxyReader  = readOSDownloadProxy
+	proxyReachabilityProbe = func(origin string) bool { return isLoopbackProxyReachable(origin, 150*time.Millisecond) }
+)
+
+func withInstallProxy(ctx context.Context, proxy string) context.Context {
+	if trimmed := strings.TrimSpace(proxy); trimmed != "" && ValidateDownloadProxy(trimmed) {
+		return context.WithValue(ctx, installProxyCtxKey{}, trimmed)
+	}
+	return ctx
+}
+
+func installProxyFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	proxy, _ := ctx.Value(installProxyCtxKey{}).(string)
+	return proxy
+}
+
+func filterEnvKeys(environ []string, drop ...string) []string {
+	dropSet := make(map[string]bool, len(drop))
+	for _, k := range drop {
+		dropSet[strings.ToUpper(k)] = true
+	}
+	filtered := make([]string, 0, len(environ)+6)
+	for _, entry := range environ {
+		if k, _, ok := strings.Cut(entry, "="); ok && dropSet[strings.ToUpper(k)] {
+			continue
+		}
+		filtered = append(filtered, entry)
+	}
+	return filtered
+}
+
+func applyInstallProxyEnv(environ []string, proxy string) []string {
+	trimmed := strings.TrimSpace(proxy)
+	filtered := filterEnvKeys(environ, "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY")
+	if trimmed == "" {
+		return filtered
+	}
+	return append(filtered,
+		"HTTP_PROXY="+trimmed, "HTTPS_PROXY="+trimmed, "ALL_PROXY="+trimmed,
+		"http_proxy="+trimmed, "https_proxy="+trimmed, "all_proxy="+trimmed,
+	)
+}
+
+func applyInstallProxyConfigEnv(environ []string, cfg osDownloadProxyConfig) []string {
+	env := applyInstallProxyEnv(environ, cfg.Origin)
+	extra := sanitizeSubprocessNoProxy(cfg.Bypass)
+	if strings.TrimSpace(cfg.Origin) == "" || len(extra) == 0 {
+		return env
+	}
+	var merged []string
+	seen := map[string]bool{}
+	addRule := func(raw string) {
+		if rule := strings.TrimSpace(raw); rule != "" {
+			if key := strings.ToLower(rule); !seen[key] {
+				seen[key] = true
+				merged = append(merged, rule)
+			}
+		}
+	}
+	filtered := make([]string, 0, len(env)+2)
+	for _, entry := range env {
+		if k, v, ok := strings.Cut(entry, "="); ok && strings.EqualFold(k, "NO_PROXY") {
+			for part := range strings.SplitSeq(v, ",") {
+				addRule(part)
+			}
+			continue
+		}
+		filtered = append(filtered, entry)
+	}
+	for _, rule := range extra {
+		addRule(rule)
+	}
+	if len(merged) == 0 {
+		return filtered
+	}
+	joined := strings.Join(merged, ",")
+	return append(filtered, "NO_PROXY="+joined, "no_proxy="+joined)
+}
+
+func stripInstallColorEnv(environ []string) []string {
+	return append(filterEnvKeys(environ, "FORCE_COLOR", "CLICOLOR_FORCE", "CLICOLOR", "UV_COLOR", "NO_COLOR"), "NO_COLOR=1")
+}
+
+func defaultInstallHTTPDo(req *http.Request) (*http.Response, error) {
+	proxyFn := systemFallbackProxyFunc
+	if proxy := installProxyFromContext(req.Context()); proxy != "" {
+		if proxyURL, err := url.Parse(proxy); err == nil {
+			proxyFn = http.ProxyURL(proxyURL)
+		}
+	}
+	tr := &http.Transport{Proxy: proxyFn}
+	defer tr.CloseIdleConnections()
+	return (&http.Client{Transport: tr}).Do(req)
 }
 
 func normalizeCandidateProxyOrigin(raw string) string {
@@ -34,8 +134,7 @@ func normalizeCandidateProxyOrigin(raw string) string {
 	if err != nil {
 		return ""
 	}
-	scheme := strings.ToLower(u.Scheme)
-	host := strings.ToLower(u.Hostname())
+	scheme, host := strings.ToLower(u.Scheme), strings.ToLower(u.Hostname())
 	if host == "" {
 		return ""
 	}
@@ -49,22 +148,19 @@ func normalizeCandidateProxyOrigin(raw string) string {
 }
 
 func parseWindowsProxyServer(raw string) string {
-	text := strings.TrimSpace(raw)
-	if text == "" {
+	txt := strings.TrimSpace(raw)
+	if txt == "" {
 		return ""
 	}
-	byProto := map[string]string{}
-	bare := ""
-	for _, part := range strings.Split(text, ";") {
+	byProto, bare := map[string]string{}, ""
+	for part := range strings.SplitSeq(txt, ";") {
 		entry := strings.TrimSpace(part)
 		if entry == "" {
 			continue
 		}
-		eqPos := strings.IndexByte(entry, '=')
-		schemePos := strings.Index(entry, "://")
+		eqPos, schemePos := strings.IndexByte(entry, '='), strings.Index(entry, "://")
 		if eqPos > 0 && (schemePos == -1 || eqPos < schemePos) {
-			proto := strings.ToLower(strings.TrimSpace(entry[:eqPos]))
-			val := strings.TrimSpace(entry[eqPos+1:])
+			proto, val := strings.ToLower(strings.TrimSpace(entry[:eqPos])), strings.TrimSpace(entry[eqPos+1:])
 			if proto != "" && val != "" {
 				if _, exists := byProto[proto]; !exists {
 					byProto[proto] = val
@@ -74,24 +170,11 @@ func parseWindowsProxyServer(raw string) string {
 			bare = entry
 		}
 	}
-	chosen := byProto["https"]
-	if chosen == "" {
-		chosen = byProto["http"]
-	}
-	if chosen == "" {
-		chosen = bare
-	}
-	return normalizeCandidateProxyOrigin(chosen)
-}
-
-type osDownloadProxyConfig struct {
-	Origin string
-	Bypass []string
+	return normalizeCandidateProxyOrigin(cmp.Or(byProto["https"], byProto["http"], bare))
 }
 
 func formatProxyHostPort(host, port string) string {
-	h := strings.TrimSpace(host)
-	p := strings.TrimSpace(port)
+	h, p := strings.TrimSpace(host), strings.TrimSpace(port)
 	if h == "" {
 		return ""
 	}
@@ -110,10 +193,8 @@ func formatProxyHostPort(host, port string) string {
 func parseDarwinScutilProxy(raw string) osDownloadProxyConfig {
 	fields := map[string]string{}
 	var bypass []string
-	depth := 0
-	inExceptions := false
-	exceptionsDepth := 0
-	for _, line := range strings.Split(raw, "\n") {
+	depth, exceptionsDepth, inExceptions := 0, 0, false
+	for line := range strings.SplitSeq(raw, "\n") {
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" {
 			continue
@@ -128,26 +209,15 @@ func parseDarwinScutilProxy(raw string) osDownloadProxyConfig {
 			continue
 		}
 		opens := strings.HasSuffix(trimmed, "{")
-		if depth == 1 && opens {
-			if idx := strings.IndexByte(trimmed, ':'); idx > 0 {
-				if strings.TrimSpace(trimmed[:idx]) == "ExceptionsList" {
-					inExceptions = true
-					exceptionsDepth = depth + 1
-				}
-			}
-		} else if depth == 1 && !opens {
-			if idx := strings.IndexByte(trimmed, ':'); idx > 0 {
-				key := strings.TrimSpace(trimmed[:idx])
-				val := strings.TrimSpace(trimmed[idx+1:])
-				if key != "" && val != "" {
-					fields[key] = val
-				}
-			}
-		} else if inExceptions && depth == exceptionsDepth && !opens {
-			if idx := strings.IndexByte(trimmed, ':'); idx > 0 {
-				if val := strings.TrimSpace(trimmed[idx+1:]); val != "" {
-					bypass = append(bypass, val)
-				}
+		if key, val, ok := strings.Cut(trimmed, ":"); ok && key != "" {
+			k, v := strings.TrimSpace(key), strings.TrimSpace(val)
+			switch {
+			case depth == 1 && opens && k == "ExceptionsList":
+				inExceptions, exceptionsDepth = true, depth+1
+			case depth == 1 && !opens && k != "" && v != "":
+				fields[k] = v
+			case inExceptions && depth == exceptionsDepth && !opens && v != "":
+				bypass = append(bypass, v)
 			}
 		}
 		if opens {
@@ -169,12 +239,10 @@ func parseDarwinScutilProxy(raw string) osDownloadProxyConfig {
 
 func detectEnvDownloadProxy(getenv func(string) string) string {
 	for _, key := range envProxyKeys {
-		raw := getenv(key)
-		if raw == "" {
-			continue
-		}
-		if normalized := normalizeCandidateProxyOrigin(raw); normalized != "" {
-			return normalized
+		if raw := getenv(key); raw != "" {
+			if normalized := normalizeCandidateProxyOrigin(raw); normalized != "" {
+				return normalized
+			}
 		}
 	}
 	return ""
@@ -215,27 +283,11 @@ func shouldBypassAutoProxy(target *url.URL) bool {
 		return true
 	}
 	host := strings.ToLower(target.Hostname())
-	if host == "" || isLoopbackHost(host) {
-		return true
-	}
-	return strings.HasSuffix(host, ".test") ||
-		strings.HasSuffix(host, ".localhost") ||
-		strings.HasSuffix(host, ".invalid")
+	return host == "" || isLoopbackHost(host) || strings.HasSuffix(host, ".test") || strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".invalid")
 }
 
-var (
-	osDownloadProxyReader  = readOSDownloadProxy
-	proxyReachabilityProbe = func(origin string) bool {
-		return isLoopbackProxyReachable(origin, 150*time.Millisecond)
-	}
-)
-
 func hasWildcardNoProxy(getenv func(string) string) bool {
-	raw := strings.TrimSpace(getenv("NO_PROXY"))
-	if raw == "" {
-		raw = strings.TrimSpace(getenv("no_proxy"))
-	}
-	for _, token := range strings.Split(raw, ",") {
+	for token := range strings.SplitSeq(cmp.Or(strings.TrimSpace(getenv("NO_PROXY")), strings.TrimSpace(getenv("no_proxy"))), ",") {
 		if strings.TrimSpace(token) == "*" {
 			return true
 		}
@@ -261,8 +313,7 @@ func detectSystemDownloadProxyConfig() osDownloadProxyConfig {
 }
 
 func effectiveSubprocessProxyConfig(explicit string) osDownloadProxyConfig {
-	trimmed := strings.TrimSpace(explicit)
-	if trimmed != "" && ValidateDownloadProxy(trimmed) {
+	if trimmed := strings.TrimSpace(explicit); trimmed != "" && ValidateDownloadProxy(trimmed) {
 		return osDownloadProxyConfig{Origin: trimmed}
 	}
 	return detectSystemDownloadProxyConfig()
@@ -282,12 +333,10 @@ func sanitizeSubprocessNoProxy(rules []string) []string {
 		if rule == "" || rule == "." || strings.ContainsAny(rule, ",\r\n") {
 			continue
 		}
-		key := strings.ToLower(rule)
-		if seen[key] {
-			continue
+		if key := strings.ToLower(rule); !seen[key] {
+			seen[key] = true
+			out = append(out, rule)
 		}
-		seen[key] = true
-		out = append(out, rule)
 	}
 	return out
 }
@@ -296,14 +345,8 @@ func matchesNoProxy(target *url.URL, getenv func(string) string) bool {
 	if target == nil {
 		return true
 	}
-	raw := strings.TrimSpace(getenv("NO_PROXY"))
-	if raw == "" {
-		raw = strings.TrimSpace(getenv("no_proxy"))
-	}
-	if raw == "" {
-		return false
-	}
-	return matchesNoProxyList(target, strings.Split(raw, ","), false)
+	raw := cmp.Or(strings.TrimSpace(getenv("NO_PROXY")), strings.TrimSpace(getenv("no_proxy")))
+	return raw != "" && matchesNoProxyList(target, strings.Split(raw, ","), false)
 }
 
 func matchesNoProxyList(target *url.URL, rules []string, exactBareHost bool) bool {
@@ -313,8 +356,7 @@ func matchesNoProxyList(target *url.URL, rules []string, exactBareHost bool) boo
 	if len(rules) == 0 {
 		return false
 	}
-	host := strings.ToLower(target.Hostname())
-	port := target.Port()
+	host, port := strings.ToLower(target.Hostname()), target.Port()
 	if port == "" {
 		if strings.EqualFold(target.Scheme, "https") {
 			port = "443"
@@ -325,21 +367,18 @@ func matchesNoProxyList(target *url.URL, rules []string, exactBareHost bool) boo
 	targetIP := net.ParseIP(host)
 	for _, token := range rules {
 		rule := strings.ToLower(strings.TrimSpace(token))
-		if rule == "" {
+		switch {
+		case rule == "":
 			continue
-		}
-		if rule == "*" {
+		case rule == "*":
 			return true
-		}
-		if rule == "<local>" {
+		case rule == "<local>":
 			if host != "" && !strings.Contains(host, ".") && targetIP == nil {
 				return true
 			}
 			continue
-		}
-		if strings.HasSuffix(rule, ".*") {
-			prefix := strings.TrimSuffix(rule, "*")
-			if prefix != "" && strings.HasPrefix(host, prefix) {
+		case strings.HasSuffix(rule, ".*"):
+			if prefix := strings.TrimSuffix(rule, "*"); prefix != "" && strings.HasPrefix(host, prefix) {
 				return true
 			}
 			continue
@@ -350,26 +389,21 @@ func matchesNoProxyList(target *url.URL, rules []string, exactBareHost bool) boo
 			}
 			continue
 		}
-		ruleHost, rulePort := rule, ""
+		ruleHost, rulePort := strings.Trim(rule, "[]"), ""
 		if h, p, err := net.SplitHostPort(rule); err == nil {
 			ruleHost, rulePort = strings.Trim(h, "[]"), p
-		} else {
-			ruleHost = strings.Trim(ruleHost, "[]")
 		}
 		if rulePort != "" && port != rulePort {
 			continue
 		}
 		if strings.HasPrefix(ruleHost, "*.") || strings.HasPrefix(ruleHost, ".") {
-			sub := strings.TrimPrefix(strings.TrimPrefix(ruleHost, "*"), ".")
-			if sub != "" && strings.HasSuffix(host, "."+sub) {
+			if sub := strings.TrimPrefix(strings.TrimPrefix(ruleHost, "*"), "."); sub != "" && strings.HasSuffix(host, "."+sub) {
 				return true
 			}
 			continue
 		}
-		if ruleHost != "" {
-			if host == ruleHost || (!exactBareHost && strings.HasSuffix(host, "."+ruleHost)) {
-				return true
-			}
+		if ruleHost != "" && (host == ruleHost || (!exactBareHost && strings.HasSuffix(host, "."+ruleHost))) {
+			return true
 		}
 	}
 	return false

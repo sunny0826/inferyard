@@ -10,17 +10,11 @@ from inferyard.errors import PreflightError
 from inferyard.platforms.identity import process_start_ticks
 from inferyard.platforms.platform_io import open_nofollow
 from inferyard.runtime.host_files import (
-    decode,
-    identity,
-    publish_state,
-    read_bytes,
-    root_identity,
-    safe_file,
-    validate_state,
+    decode, identity, publish_state, read_bytes, root_identity, safe_file, validate_state,
 )
 
 if os.name == "nt":
-    from inferyard.platforms.windows_host_paths import common_data_root
+    from inferyard.platforms.platform_io import common_data_root
 
     _HOST_ROOT = common_data_root()
 else:

@@ -7,13 +7,7 @@ from inferyard.contracts.json_digest import is_finite
 from inferyard.errors import EvidenceError
 
 SELECTOR_KEYS = (
-    "metric_id",
-    "statistic",
-    "category",
-    "error_category",
-    "source",
-    "unit",
-    "definition_version",
+    "metric_id", "statistic", "category", "error_category", "source", "unit", "definition_version",
 )
 CONSTRAINT = {
     "type": "object",
@@ -21,10 +15,8 @@ CONSTRAINT = {
     "required": [*SELECTOR_KEYS, "operator", "threshold"],
     "properties": {
         **{k: {"type": "string", "minLength": 1} for k in SELECTOR_KEYS},
-        "category": {"type": ["string", "null"]},
-        "error_category": {"type": ["string", "null"]},
-        "operator": {"enum": ["<=", ">="]},
-        "threshold": {"type": "number"},
+        "category": {"type": ["string", "null"]}, "error_category": {"type": ["string", "null"]},
+        "operator": {"enum": ["<=", ">="]}, "threshold": {"type": "number"},
         "aggregation": {"enum": ["all_requests"]},
     },
 }
@@ -101,10 +93,8 @@ def _evaluate_all_requests(data, comparison, constraint):
             else None
         )
         outcomes.append({
-            "request_id": req.get("request_id"),
-            "case_id": req["case_id"],
-            "category": req["category"],
-            "execution_state": req["execution_state"],
+            "request_id": req.get("request_id"), "case_id": req["case_id"],
+            "category": req["category"], "execution_state": req["execution_state"],
             "value": value if is_finite(value) else None,
             "status": "unknown" if reason else "pass" if _meets(value, constraint) else "fail",
             "reason": reason,
@@ -113,22 +103,15 @@ def _evaluate_all_requests(data, comparison, constraint):
     known = bool(outcomes) and counts["unknown"] == 0
     is_le = constraint["operator"] == "<="
     return {
-        "constraint": constraint,
-        "value": (max if is_le else min)(r["value"] for r in outcomes) if known else None,
+        "constraint": constraint, "value": (max if is_le else min)(r["value"] for r in outcomes) if known else None,
         "status": "fail" if counts["fail"] else "unknown" if not known else "pass",
         "reason": "no_planned_requests_in_scope" if not outcomes else "one_or_more_requests_unknown" if counts["unknown"] else None,
         "aggregation": {
             "definition": "resource_all_requests.v1",
             "operation": "max_of_request_observations" if is_le else "min_of_request_observations",
-            "planned_requests": len(requests),
-            "counts": counts,
-            "requests": outcomes,
+            "planned_requests": len(requests), "counts": counts, "requests": outcomes,
             "scope": "selected_category_or_all_categories_qualified_observed_windows_only",
-            "limitations": [
-                "no_sum_of_partial_cpu_or_host_swap_windows",
-                "not_continuous_resource_bound",
-                "no_missing_request_exclusion",
-            ],
+            "limitations": ["no_sum_of_partial_cpu_or_host_swap_windows", "not_continuous_resource_bound", "no_missing_request_exclusion"],
         },
     }
 
@@ -160,8 +143,7 @@ def evaluate_candidate(data, comparison, constraints):
             else None
         )
         rows.append({
-            "constraint": c,
-            "value": value,
+            "constraint": c, "value": value,
             "status": "unknown" if reason else "pass" if _meets(value, c) else "fail",
             "reason": reason,
         })
@@ -178,20 +160,12 @@ def candidate_document(spec, reference_ref, candidates):
     """Assemble the filtered result from already verified candidate data."""
     resource_scope = any(c.get("aggregation") == "all_requests" for c in spec["constraints"])
     return {
-        "schema_version": SCHEMA_VERSION,
-        "format_version": 1,
-        "spec": spec,
-        "reference": reference_ref,
-        "candidates": candidates,
+        "schema_version": SCHEMA_VERSION, "format_version": 1, "spec": spec,
+        "reference": reference_ref, "candidates": candidates,
         "matched_run_ids": [r["source"]["run_id"] for r in candidates if r["matched"]],
         "limitations": [
-            "measured_candidates_only",
-            "no_automatic_ranking_or_recommendation",
+            "measured_candidates_only", "no_automatic_ranking_or_recommendation",
             "thresholds_are_user_criteria_not_pre_registered_acceptance",
-            *(
-                ["all_request_resource_constraints_apply_only_to_qualified_observed_windows_not_continuous_limits"]
-                if resource_scope
-                else []
-            ),
+            *(["all_request_resource_constraints_apply_only_to_qualified_observed_windows_not_continuous_limits"] if resource_scope else []),
         ],
     }

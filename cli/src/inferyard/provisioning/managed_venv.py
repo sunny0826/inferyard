@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 import shutil
 import subprocess
@@ -10,14 +9,12 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from inferyard._io import atomic_write_json, read_json_dict
 from inferyard.platforms.engine_scan_meta import has_venv_package, read_venv_package_version
 from inferyard.platforms.platform_io import sync_directory
 from inferyard.provisioning.managed_engine_receipt import (
-    MANAGED_VENV_INSTALL_MODE,
-    infer_managed_version,
-    read_managed_engine_receipt,
-    sanitize_receipt_source_url,
-    write_managed_engine_receipt,
+    MANAGED_VENV_INSTALL_MODE, infer_managed_version, read_managed_engine_receipt,
+    sanitize_receipt_source_url, write_managed_engine_receipt,
 )
 from inferyard.provisioning.preparation_io import PreparationError, linked, new_path
 
@@ -48,20 +45,12 @@ def _refresh_installation_version(
     inst_path = destination / "installation.json"
     if not inst_path.is_file() or linked(inst_path):
         return None
-    resolved = read_venv_package_version(destination / "venv", family) or (
-        fallback_version.strip() or None
-    )
+    resolved = read_venv_package_version(destination / "venv", family) or (fallback_version.strip() or None)
     if not resolved:
         return None
-    try:
-        doc = json.loads(inst_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return resolved
-    if isinstance(doc, dict):
+    if (doc := read_json_dict(inst_path)) is not None:
         doc["version"] = resolved
-        tmp = inst_path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
-        os.replace(tmp, inst_path)
+        atomic_write_json(inst_path, doc, ensure_ascii=True, allow_nan=True, mode=None, sync_parent=False)
     return resolved
 
 
@@ -70,20 +59,11 @@ def _fallback_receipt_field(value: str | None, receipt: dict[str, Any] | None, k
 
 
 def prepare_managed_venv(
-    destination: Path,
-    *,
-    family: str,
-    packages: list[str] | tuple[str, ...] = (),
-    wheel_urls: list[str] | tuple[str, ...] = (),
-    python: str | None = None,
-    version: str | None = None,
-    release_id: str | None = None,
-    build_id: str | None = None,
-    source_url: str | None = None,
-    proxy_origin: str | None = None,
-    progress_stream: bool = False,
-    upgrade: bool = False,
-    uv_finder: Callable[[], str | None] | None = None,
+    destination: Path, *, family: str, packages: list[str] | tuple[str, ...] = (),
+    wheel_urls: list[str] | tuple[str, ...] = (), python: str | None = None,
+    version: str | None = None, release_id: str | None = None, build_id: str | None = None,
+    source_url: str | None = None, proxy_origin: str | None = None, progress_stream: bool = False,
+    upgrade: bool = False, uv_finder: Callable[[], str | None] | None = None,
     runner: Callable[..., Any] | None = None,
 ) -> dict[str, Any]:
     """Create or upgrade a managed engine venv, installation.json, and managed receipt."""
@@ -92,8 +72,7 @@ def prepare_managed_venv(
     from inferyard.node.diagnostics import extract_subprocess_error
     from inferyard.node.engine_ops import find_uv, validate_managed_venv_target
     from inferyard.provisioning.http_client import (
-        resolve_effective_proxy_origin,
-        validate_proxy_origin,
+        resolve_effective_proxy_origin, validate_proxy_origin,
     )
     from inferyard.provisioning.system_proxy import apply_subprocess_proxy_env
     from inferyard.provisioning.transfer_progress import ProgressEmitter
@@ -125,8 +104,7 @@ def prepare_managed_venv(
     def run_uv(cmd: list[str]) -> None:
         try:
             exec_run(
-                cmd, check=True, env=env,
-                stdout=subprocess.DEVNULL if progress_stream else None,
+                cmd, check=True, env=env, stdout=subprocess.DEVNULL if progress_stream else None,
                 stderr=subprocess.PIPE, text=True,
             )
         except subprocess.CalledProcessError as exc:
@@ -223,11 +201,7 @@ def prepare_managed_venv(
         raise
 
     return {
-        "out": str(target),
-        "family": family_clean,
-        "installation_path": str(inst_path),
-        "managed_receipt": str(receipt_path),
-        "install_mode": MANAGED_VENV_INSTALL_MODE,
-        "version": resolved_ver,
-        "status": "done",
+        "out": str(target), "family": family_clean, "installation_path": str(inst_path),
+        "managed_receipt": str(receipt_path), "install_mode": MANAGED_VENV_INSTALL_MODE,
+        "version": resolved_ver, "status": "done",
     }

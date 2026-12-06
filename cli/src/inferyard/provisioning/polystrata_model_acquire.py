@@ -14,38 +14,24 @@ from inferyard.contracts.validation import strict_json_loads
 from inferyard.errors import PreflightError
 from inferyard.platforms.local_engines.detect import build_installation
 from inferyard.platforms.local_engines.detect_polystrata import (
-    find_polystrata_engine_binaries,
-    pick_venv_python,
-    resolve_polystrata_setup_script,
+    find_polystrata_engine_binaries, pick_venv_python, resolve_polystrata_setup_script,
 )
 from inferyard.platforms.local_engines.installation import description as installation_description
-from inferyard.provisioning.acquire_errors import failure_details
+from inferyard.provisioning.preparation_io import (
+    failure_details, PreparationError, atomic_write_bytes, linked, validate_positive_timeout,
+    write_installation_file,
+)
 from inferyard.provisioning.http_client import validate_proxy_origin
 from inferyard.provisioning.polystrata_preflight import (
-    _VALID_BACKENDS,
-    _VALID_MODEL_SOURCES,
-    _default_xcode_clt_check,
+    _VALID_BACKENDS, _VALID_MODEL_SOURCES, _default_xcode_clt_check,
 )
 from inferyard.provisioning.polystrata_preflight_checks import (
-    GIB,
-    _check_credentialed_env_urls,
-    _detect_sibling_migration_risk,
-    _disk_free_bytes,
-    _estimate_model_disk_bytes,
-    _matching_catalog_models,
-    disk_blocker,
-    make_blocker,
+    GIB, _check_credentialed_env_urls, _detect_sibling_migration_risk, _disk_free_bytes,
+    _estimate_model_disk_bytes, _matching_catalog_models, disk_blocker, make_blocker,
     raise_preflight_blockers,
 )
 from inferyard.provisioning.polystrata_prepare import _valid_model_configs
 from inferyard.provisioning.polystrata_runner import run_jsonl_setup
-from inferyard.provisioning.preparation_io import (
-    PreparationError,
-    atomic_write_bytes,
-    linked,
-    validate_positive_timeout,
-    write_installation_file,
-)
 from inferyard.provisioning.transfer_progress import ProgressEmitter
 
 __all__ = ["acquire_polystrata_model"]
@@ -285,11 +271,9 @@ def acquire_polystrata_model(
                 merged_roots.append(existing_root)
         refreshed = installation_description(
             {
-                **doc,
-                "executable": refreshed["executable"],
+                **doc, "executable": refreshed["executable"],
                 "working_directory": refreshed["working_directory"],
-                "data_dir": refreshed["data_dir"],
-                "runtime_roots": merged_roots,
+                "data_dir": refreshed["data_dir"], "runtime_roots": merged_roots,
             }
         )
     except PreflightError as exc:
@@ -300,13 +284,7 @@ def acquire_polystrata_model(
         detail="PolyStrata model verified", force=True,
     )
     return {
-        "installation_path": refreshed_path,
-        "data_dir": str(data_path),
-        "model_config_path": primary_config,
-        "model_configs": configs,
-        "log_path": str(log_path),
-        "family": fam,
-        "model": mod,
-        "ready_to_run": True,
-        "model_requests_sent": 0,
+        "installation_path": refreshed_path, "data_dir": str(data_path),
+        "model_config_path": primary_config, "model_configs": configs, "log_path": str(log_path),
+        "family": fam, "model": mod, "ready_to_run": True, "model_requests_sent": 0,
     }

@@ -24,9 +24,8 @@ def _source_key(src: dict) -> tuple[str, ...]:
 
 def _new_case_row(cid: str, *, state: str = "pending", started_at: str | None = None, prompt: str | None = None, ref: str | None = None) -> dict:
     row: dict = {
-        "case_id": cid, "plan_index": None, "state": state, "category": None,
-        "quality_state": None, "started_at": started_at, "finished_at": None,
-        "duration_ms": None, "error_category": None,
+        "case_id": cid, "plan_index": None, "state": state, "category": None, "quality_state": None,
+        "started_at": started_at, "finished_at": None, "duration_ms": None, "error_category": None,
     }
     if prompt is not None:
         row["prompt"] = prompt
@@ -204,8 +203,7 @@ class LiveRunTailer:
                 item = cases[idx]
                 err_cat = data.get("error_category")
                 item.update(
-                    state=str(data.get("execution_state") or ""),
-                    finished_at=utc,
+                    state=str(data.get("execution_state") or ""), finished_at=utc,
                     error_category=err_cat if isinstance(err_cat, str) and err_cat else None,
                 )
                 content = data.get("content")

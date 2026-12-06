@@ -203,8 +203,7 @@ def is_proxy_reachable(proxy_origin: str, *, timeout: float = 0.15) -> bool:
 
 
 def detect_system_proxy_origin(
-    validator: Callable[[str | None], str | None], *,
-    environ: Mapping[str, str] | None = None,
+    validator: Callable[[str | None], str | None], *, environ: Mapping[str, str] | None = None,
     windows_reader: Callable[[Callable[[str | None], str | None]], str | None] | None = None,
     reachability_probe: Callable[[str], bool] = is_proxy_reachable,
 ) -> str | None:

@@ -17,6 +17,7 @@ import (
 var Version = "dev"
 
 type Executor func(context.Context, string, ...string) (inferyard.Execution, error)
+
 type Options struct {
 	Paths              *BoundPaths
 	ProcessStartTicks  func(int64) (int64, error)
@@ -38,104 +39,86 @@ type preparingService struct {
 }
 
 type Service struct {
-	paths             *BoundPaths
-	orphan            *orphanEngine
-	identityReader    func(int64) (int64, error)
-	processSignal     func(int64, os.Signal) error
-	orphanStopTimeout time.Duration
-	registryRoots     func(string) []string
-	ctx               context.Context
-	cancel            context.CancelFunc
-	closing           bool
-	updateApplying    bool
-	shutdownOnce      sync.Once
-	shutdownDone      chan struct{}
-	queueDone         chan struct{}
-	speedPreparing    sync.WaitGroup
-	activeSweep        string
-	activeSweepNode    string
-	sweepCancel        context.CancelFunc
-	sweepUserCancelled bool
-	sweepDone          chan struct{}
-	sweepTarget        sweepTarget
-	mu                     sync.Mutex
-	settingsMu             sync.Mutex
-	reportMu               sync.Mutex
-	presetsMu              sync.Mutex
-	exclusivityMu          sync.Mutex
-	sweepIOMu              sync.RWMutex
-	settings               UserSettings
-	keepServicesOnShutdown *bool
-	exitNotices            []ServiceExitNotice
-	exitNoticesLoaded      bool
-	adoptPollInterval      time.Duration
-	runtimeMemInterval     time.Duration
-	settingsPath      string
-	exec              Executor
-	execStream        func(context.Context, func(string), string, ...string) (inferyard.Execution, error)
-	Bus               *EventBus
-	device            DeviceResponse
-	deviceGeneration  uint64
-	assets            AssetsState
-	assetsGen         uint64
-	history           RunHistoryResponse
-	rebuilding        bool
-	runs              []*runEntry
-	downloads         []*downloadEntry
-	deletingAssets    int
-	engine            *engineEntry
-	services          map[string]*engineEntry
-	orphanedServices  map[string]*orphanEngine
-	reservedPorts     map[int]bool
-	preparingServices map[string]preparingService
-	engineTimeout     time.Duration
-	wake              chan struct{}
-	hostStatePath     string
-	checkMu           sync.Mutex
-	checks            map[string]engineCheckEntry
-	checkInflight     map[string]bool
-	checkNames        []engineCheckTarget
-	checkCLI          string
-	checkGeneration   uint64
-	checkSupported    bool
-	checkSem          chan struct{}
-	checkRetry        time.Duration
-	probeMu           sync.Mutex
-	probeExecMu       sync.Mutex
-	serveProbeExecMu  sync.Mutex
-	probeCacheDiskMu  sync.Mutex
-	progressExecMu    sync.Mutex
-	workerPool        *inferyard.WorkerPool
-	probeCachePath    string
-	probeGen          uint64
-	probePath         string
-	probeVersion      string
-	probeSize         int64
-	probeModTime      int64
-	probeCheckedAt    time.Time
-	probeResult       InferyardProbe
-	lastProbeVersion  string
-	serveProbePath    string
-	serveProbeVersion string
-	serveProbeSize    int64
-	serveProbeModTime int64
-	serveProbeChecked time.Time
-	serveSupported    bool
-	updater           *updateManager
-	engineUpdater     *engineUpdateManager
-	cliInstallMu      sync.Mutex
-	cliUpgradeMu      sync.Mutex
-	cliUpgrade        CLIUpgradeState
-	cliUpgradeCancel  context.CancelFunc
-	cliUpgradeOnce    sync.Once
-	caches            serviceCaches
-	nodes             *NodeManager
+	paths                                                                   *BoundPaths
+	orphan                                                                  *orphanEngine
+	identityReader                                                          func(int64) (int64, error)
+	processSignal                                                           func(int64, os.Signal) error
+	orphanStopTimeout                                                       time.Duration
+	registryRoots                                                           func(string) []string
+	ctx                                                                     context.Context
+	cancel                                                                  context.CancelFunc
+	closing, updateApplying                                                 bool
+	shutdownOnce                                                            sync.Once
+	shutdownDone, queueDone                                                 chan struct{}
+	speedPreparing                                                          sync.WaitGroup
+	activeSweep, activeSweepNode                                            string
+	sweepCancel                                                             context.CancelFunc
+	sweepUserCancelled                                                      bool
+	sweepDone                                                               chan struct{}
+	sweepTarget                                                             sweepTarget
+	mu, settingsMu, reportMu, presetsMu, exclusivityMu                      sync.Mutex
+	sweepIOMu                                                               sync.RWMutex
+	settings                                                                UserSettings
+	keepServicesOnShutdown                                                  *bool
+	exitNotices                                                             []ServiceExitNotice
+	exitNoticesLoaded                                                       bool
+	adoptPollInterval, runtimeMemInterval                                   time.Duration
+	settingsPath                                                            string
+	exec                                                                    Executor
+	execStream                                                              func(context.Context, func(string), string, ...string) (inferyard.Execution, error)
+	Bus                                                                     *EventBus
+	device                                                                  DeviceResponse
+	deviceGeneration                                                        uint64
+	assets                                                                  AssetsState
+	assetsGen                                                               uint64
+	history                                                                 RunHistoryResponse
+	rebuilding                                                              bool
+	runs                                                                    []*runEntry
+	downloads                                                               []*downloadEntry
+	deletingAssets                                                          int
+	engine                                                                  *engineEntry
+	services                                                                map[string]*engineEntry
+	orphanedServices                                                        map[string]*orphanEngine
+	reservedPorts                                                           map[int]bool
+	preparingServices                                                       map[string]preparingService
+	engineTimeout                                                           time.Duration
+	wake                                                                    chan struct{}
+	hostStatePath                                                           string
+	checkMu                                                                 sync.Mutex
+	checks                                                                  map[string]engineCheckEntry
+	checkInflight                                                           map[string]bool
+	checkNames                                                              []engineCheckTarget
+	checkCLI                                                                string
+	checkGeneration                                                         uint64
+	checkSupported                                                          bool
+	checkSem                                                                chan struct{}
+	checkRetry                                                              time.Duration
+	probeMu, probeExecMu, serveProbeExecMu, probeCacheDiskMu, progressExecMu sync.Mutex
+	workerPool                                                              *inferyard.WorkerPool
+	probeCachePath                                                          string
+	probeGen                                                                uint64
+	probePath, probeVersion, lastProbeVersion                               string
+	probeSize, probeModTime                                                 int64
+	probeCheckedAt                                                          time.Time
+	probeResult                                                             InferyardProbe
+	serveProbePath, serveProbeVersion                                       string
+	serveProbeSize, serveProbeModTime                                       int64
+	serveProbeChecked                                                       time.Time
+	serveSupported                                                          bool
+	updater                                                                 *updateManager
+	engineUpdater                                                           *engineUpdateManager
+	cliInstallMu, cliUpgradeMu                                              sync.Mutex
+	cliUpgrade                                                              CLIUpgradeState
+	cliUpgradeCancel                                                        context.CancelFunc
+	cliUpgradeOnce                                                          sync.Once
+	caches                                                                  serviceCaches
+	nodes                                                                   *NodeManager
 }
 
 func New(ctx context.Context, o Options) (*Service, error) {
 	if o.Paths != nil {
-		copy := *o.Paths
-		o.Paths = &copy
+		cp := *o.Paths
+		o.Paths = &cp
 		if err := o.Paths.validate(); err != nil {
 			return nil, err
 		}
@@ -175,12 +158,18 @@ func New(ctx context.Context, o Options) (*Service, error) {
 		}
 	}
 	serviceCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	s := &Service{ctx: serviceCtx, cancel: cancel, shutdownDone: make(chan struct{}), queueDone: make(chan struct{}), settingsPath: o.SettingsPath, exec: o.Execute, execStream: o.ExecStream, workerPool: workerPool, probeCachePath: probeCachePath, Bus: NewEventBus(), wake: make(chan struct{}, 1), hostStatePath: o.HostStatePath, engineTimeout: o.EngineStartTimeout, services: map[string]*engineEntry{}, orphanedServices: map[string]*orphanEngine{}, reservedPorts: map[int]bool{}, preparingServices: map[string]preparingService{}, checks: map[string]engineCheckEntry{}, checkInflight: map[string]bool{}, checkSupported: true, checkSem: make(chan struct{}, 2), checkRetry: time.Minute}
-	s.updater = newUpdateManager(s, o.Update)
-	s.engineUpdater = newEngineUpdateManager(s, o.EngineUpdate)
-	raw, err := os.ReadFile(o.SettingsPath)
-	if err == nil {
-		if err = json.Unmarshal(raw, &s.settings); err != nil {
+	s := &Service{
+		ctx: serviceCtx, cancel: cancel, shutdownDone: make(chan struct{}), queueDone: make(chan struct{}),
+		settingsPath: o.SettingsPath, exec: o.Execute, execStream: o.ExecStream, workerPool: workerPool,
+		probeCachePath: probeCachePath, Bus: NewEventBus(), wake: make(chan struct{}, 1), hostStatePath: o.HostStatePath,
+		engineTimeout: o.EngineStartTimeout, services: map[string]*engineEntry{}, orphanedServices: map[string]*orphanEngine{},
+		reservedPorts: map[int]bool{}, preparingServices: map[string]preparingService{},
+		checks: map[string]engineCheckEntry{}, checkInflight: map[string]bool{}, checkSupported: true,
+		checkSem: make(chan struct{}, 2), checkRetry: time.Minute,
+	}
+	s.updater, s.engineUpdater = newUpdateManager(s, o.Update), newEngineUpdateManager(s, o.EngineUpdate)
+	if raw, err := os.ReadFile(o.SettingsPath); err == nil {
+		if json.Unmarshal(raw, &s.settings) != nil {
 			s.settings = UserSettings{}
 			log.Print("settings: invalid JSON or field types; using defaults")
 		}
@@ -222,34 +211,22 @@ func New(ctx context.Context, o Options) (*Service, error) {
 	}
 	return s, nil
 }
-func (s *Service) userSettings() UserSettings {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return clone(s.settings)
-}
+
+func (s *Service) userSettings() UserSettings { s.mu.Lock(); defer s.mu.Unlock(); return clone(s.settings) }
+
 func (s *Service) Settings() SettingsResponse {
 	u := s.userSettings()
 	p := s.probe(u)
 	return SettingsResponse{u, EffectiveSettings{
-		WorkspaceRoot:      workspaceRoot(u),
-		InferyardPath:      p.Path,
-		InferyardVersion:   p.Version,
-		InferyardStatus:    p.Status,
-		ResultsRoot:        s.resultsRoot(u),
-		ModelsRoot:         s.modelsRoot(u),
-		ExtraModelsRoots:   append([]string(nil), u.ExtraModelsRoots...),
-		DownloadSource:     NormalizeDownloadSource(u.DownloadSource),
-		DownloadProxy:      u.DownloadProxy,
-		Theme:              NormalizeTheme(u.Theme),
-		Accent:             NormalizeAccent(u.Accent),
-		FontSize:           NormalizeFontSize(u.FontSize),
-		Language:           NormalizeLanguage(u.Language),
-		ReasoningMode:      NormalizeReasoningMode(u.ReasoningMode),
-		MinimizeToTray:     u.MinimizeToTray,
-		KeepServicesOnQuit: EffectiveKeepServicesOnQuitValue(u),
-		ReportsRoot:        s.reportsRoot(u),
+		WorkspaceRoot: workspaceRoot(u), InferyardPath: p.Path, InferyardVersion: p.Version, InferyardStatus: p.Status,
+		ResultsRoot: s.resultsRoot(u), ModelsRoot: s.modelsRoot(u), ExtraModelsRoots: append([]string(nil), u.ExtraModelsRoots...),
+		DownloadSource: NormalizeDownloadSource(u.DownloadSource), DownloadProxy: u.DownloadProxy,
+		Theme: NormalizeTheme(u.Theme), Accent: NormalizeAccent(u.Accent), FontSize: NormalizeFontSize(u.FontSize),
+		Language: NormalizeLanguage(u.Language), ReasoningMode: NormalizeReasoningMode(u.ReasoningMode),
+		MinimizeToTray: u.MinimizeToTray, KeepServicesOnQuit: EffectiveKeepServicesOnQuitValue(u), ReportsRoot: s.reportsRoot(u),
 	}}
 }
+
 func (s *Service) UpdateSettings(patch map[string]json.RawMessage) (SettingsResponse, *ApiError) {
 	s.settingsMu.Lock()
 	defer s.settingsMu.Unlock()
@@ -257,12 +234,8 @@ func (s *Service) UpdateSettings(patch map[string]json.RawMessage) (SettingsResp
 		if !isAllowedSettingKey(k, false) {
 			return SettingsResponse{}, Err("invalid_request")
 		}
-	}
-	if s.paths != nil {
-		for k := range patch {
-			if !isAllowedSettingKey(k, true) {
-				return SettingsResponse{}, Conflict("paths_bound")
-			}
+		if s.paths != nil && !isAllowedSettingKey(k, true) {
+			return SettingsResponse{}, Conflict("paths_bound")
 		}
 	}
 	u := s.userSettings()
@@ -282,16 +255,15 @@ func (s *Service) UpdateSettings(patch map[string]json.RawMessage) (SettingsResp
 		}
 	}
 	for _, k := range []string{"extra_models_roots", "download_source", "download_proxy", "theme", "accent", "font_size", "language", "reasoning_mode", "minimize_to_tray", "keep_services_on_quit"} {
-		v, ok := patch[k]
-		if !ok {
-			continue
-		}
-		if _, apiErr := s.applySettingsPatchExtra(&u, k, v); apiErr != nil {
-			return SettingsResponse{}, apiErr
+		if v, ok := patch[k]; ok {
+			if _, apiErr := s.applySettingsPatchExtra(&u, k, v); apiErr != nil {
+				return SettingsResponse{}, apiErr
+			}
 		}
 	}
 	return s.saveSettings(u)
 }
+
 func (s *Service) saveSettings(u UserSettings) (SettingsResponse, *ApiError) {
 	return s.persistSettings(u, false)
 }
@@ -302,19 +274,20 @@ func (s *Service) persistSettings(u UserSettings, forceCLIRefresh bool) (Setting
 	}
 	s.mu.Lock()
 	workspaceChanged := str(workspaceRoot(u)) != str(workspaceRoot(s.settings))
-	if workspaceChanged && (s.orphan != nil || len(s.orphanedServices) > 0 || len(s.preparingServices) > 0 || s.runsActiveLocked() || s.hasActiveManagedServicesLocked() || (s.engine != nil && (s.engine.state.State == "starting" || s.engine.state.State == "running" || s.engine.state.State == "stopping"))) {
+	if workspaceChanged && (s.orphan != nil || len(s.orphanedServices) > 0 || len(s.preparingServices) > 0 || s.runsActiveLocked() || s.hasActiveManagedServicesLocked() || (s.engine != nil && isActiveServiceState(s.engine.state.State))) {
 		s.mu.Unlock()
 		return SettingsResponse{}, Err("workspace_busy")
 	}
 	s.mu.Unlock()
-	if err := os.MkdirAll(filepath.Dir(s.settingsPath), 0700); err != nil {
+	settingsDir := filepath.Dir(s.settingsPath)
+	if err := os.MkdirAll(settingsDir, 0o700); err != nil {
 		return SettingsResponse{}, Err("internal_error")
 	}
-	if err := os.Chmod(filepath.Dir(s.settingsPath), 0700); err != nil {
+	if err := os.Chmod(settingsDir, 0o700); err != nil {
 		return SettingsResponse{}, Err("internal_error")
 	}
 	data, _ := json.Marshal(u)
-	if err := writeFileAtomic(filepath.Dir(s.settingsPath), s.settingsPath, data, 0); err != nil {
+	if err := writeFileAtomic(settingsDir, s.settingsPath, data, 0); err != nil {
 		return SettingsResponse{}, Err("internal_error")
 	}
 	s.mu.Lock()
@@ -323,19 +296,13 @@ func (s *Service) persistSettings(u UserSettings, forceCLIRefresh bool) (Setting
 	modelsChanged := str(s.modelsRoot(u)) != str(s.modelsRoot(s.settings)) || !slices.Equal(u.ExtraModelsRoots, s.settings.ExtraModelsRoots)
 	if modelsChanged || cliChanged {
 		s.deviceGeneration++
-		s.device.Snapshot = nil
-		s.device.CapturedAt = nil
-		s.device.LastError = nil
-		s.device.Refreshing = false
+		s.device = DeviceResponse{}
 		s.assetsGen++
 		s.assets = AssetsState{}
 	}
 	if workspaceChanged {
-		s.engine = nil
-		s.services = map[string]*engineEntry{}
-		s.orphanedServices = map[string]*orphanEngine{}
-		s.exitNotices = nil
-		s.exitNoticesLoaded = false
+		s.engine, s.services, s.orphanedServices = nil, map[string]*engineEntry{}, map[string]*orphanEngine{}
+		s.exitNotices, s.exitNoticesLoaded = nil, false
 	}
 	s.settings = u
 	if changed {

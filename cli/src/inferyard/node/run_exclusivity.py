@@ -118,11 +118,7 @@ def probe(server_pid: int, port: int) -> str:
 
 
 async def watch(
-    record: dict,
-    *,
-    server_pid: int,
-    port: int,
-    stop: asyncio.Event,
+    record: dict, *, server_pid: int, port: int, stop: asyncio.Event,
     publish: Callable[[], Awaitable[None]],
 ) -> None:
     """Merge probes into record["exclusivity"] until stop is set; publish only on change."""

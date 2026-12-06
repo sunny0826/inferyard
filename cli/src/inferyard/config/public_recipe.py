@@ -1,9 +1,10 @@
 """Bounded public reproduction conditions; unknown text remains locally required."""
 
-import hashlib
+import ipaddress
 from collections.abc import Callable
+from pathlib import Path
 
-from inferyard.config.startup_portability import portable_startup
+from inferyard._io import sha256_bytes
 from inferyard.contracts.validation import json_bytes
 from inferyard.errors import EvidenceError
 
@@ -11,10 +12,55 @@ type JsonScalar = str | int | float | bool | None
 type JsonNode = JsonScalar | list[JsonNode] | dict[str, JsonNode]
 type JsonObject = dict[str, JsonNode]
 type Number = Callable[[int | float | None], int | float | None]
+BINDINGS = {"-m": "model", "--model": "model", "--chat-template-file": "template", "--host": "host", "--port": "port"}
 
 
 def fingerprint(value):
-    return hashlib.sha256(json_bytes(value)).hexdigest()
+    return sha256_bytes(json_bytes(value))
+
+
+def portable_startup(config):
+    args, normalized, seen, index = config["engine"]["startup_args"], [], set(), 0
+    while index < len(args):
+        argument = args[index]
+        flag, separator, inline = argument.partition("=")
+        binding = BINDINGS.get(flag)
+        if binding is None:
+            normalized.append(argument)
+            index += 1
+            continue
+        if binding in seen:
+            raise EvidenceError("duplicate_startup_binding")
+        seen.add(binding)
+        if separator:
+            value = inline
+        else:
+            index += 1
+            if index >= len(args):
+                raise EvidenceError("missing_startup_binding")
+            value = args[index]
+        if not value or value.startswith("-"):
+            raise EvidenceError("invalid_startup_binding")
+        if binding in ("model", "template"):
+            key = "local_path" if binding == "model" else "template_path"
+            if Path(value).resolve() != Path(config["model"][key]).resolve():
+                raise EvidenceError("startup_artifact_binding_mismatch")
+        if binding == "host":
+            try:
+                if value != "localhost" and not ipaddress.ip_address(value).is_loopback:
+                    raise ValueError
+            except ValueError as exc:
+                raise EvidenceError("startup_host_not_loopback") from exc
+        if binding == "port" and (not value.isascii() or not value.isdigit() or not 0 < int(value) < 65536):
+            raise EvidenceError("invalid_startup_port")
+        normalized.extend(["binding:" + binding, "<local>"])
+        index += 1
+    if "model" not in seen:
+        raise EvidenceError("missing_startup_model_binding")
+    return {
+        "normalization": "local-bindings.v1", "sha256": fingerprint(normalized),
+        "replaceable_bindings": sorted(seen), "artifact_bytes_verified": False,
+    }
 
 
 def reproduction_recipe(data, numeric):
@@ -89,8 +135,7 @@ def reproduction_recipe(data, numeric):
         },
         "locally_required_sha256": required,
         "limitations": [
-            "local_artifacts_required",
-            "hashes_do_not_reveal_redacted_values",
+            "local_artifacts_required", "hashes_do_not_reveal_redacted_values",
             "device_and_environment_equivalence_not_proven",
         ],
         "startup": portable_startup(config),

@@ -112,10 +112,7 @@ def bind_observer(lms_path, models_root, served_model, model_path, address, port
         if not root.is_dir() or not model.is_file():
             raise PreflightError("engine_fit_lms_model_path_unverified")
         observer = {
-            "kind": "lms",
-            "path": str(path),
-            "sha256": _cli_hash(path),
-            "models_root": str(root),
+            "kind": "lms", "path": str(path), "sha256": _cli_hash(path), "models_root": str(root),
             "instance_id": served_model,
         }
         observe(observer, address, port, model, deadline=deadline)
@@ -144,8 +141,7 @@ class LMStudioObserver:
     async def inspect(self):
         await self._state()
         return {
-            "engine": "lmstudio",
-            "version": None,
+            "engine": "lmstudio", "version": None,
             "served_model": self.binding["observer"]["instance_id"],
             "version_source": "not_exposed",
             "version_missing_reason": "lmstudio_service_version_not_exposed",

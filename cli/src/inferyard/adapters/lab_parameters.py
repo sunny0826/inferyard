@@ -3,12 +3,7 @@
 import time
 
 from inferyard.contracts.lab_observation_json import (
-    PROTOCOL,
-    LabProtocolError,
-    load_strict,
-    require_exact_keys,
-    require_int,
-    require_object,
+    PROTOCOL, LabProtocolError, load_strict, require_exact_keys, require_int, require_object,
     require_sha256,
 )
 from inferyard.contracts.schemas_config import CONFIG
@@ -74,9 +69,7 @@ class LabParameters:
             "input_tokens": val["input_tokens"],
             "output_budget": config["generation"]["max_tokens"],
             "template_prompt_sha256": val["template_prompt_sha256"],
-            "source": "/lab/v1/token-budget",
-            "verification": "verified",
-            "lab_token_budget": val,
+            "source": "/lab/v1/token-budget", "verification": "verified", "lab_token_budget": val,
         }
 
     async def token_budget(self, config, prompt):

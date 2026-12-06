@@ -98,8 +98,7 @@ def build_reproduction(package, loaded, candidate, out):
         "scope": "all repeats of the selected workload; not other workloads from source experiment",
         "generation_requests": 0,
         "limitations": [
-            "runtime_preflight_required",
-            "artifact_bytes_not_verified",
+            "runtime_preflight_required", "artifact_bytes_not_verified",
             "not_independent_operator_acceptance",
         ],
     }

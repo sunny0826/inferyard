@@ -11,18 +11,12 @@ import uuid
 from pathlib import Path
 
 from inferyard import __version__
+from inferyard._io import read_json_dict
 from inferyard.contracts.schemas import export_schema
 from inferyard.matrix.plan import check_plan, expand, load_plan
-from inferyard.matrix.runner import (
-    MATRIX_LOG,
-    MAX_REPORT_TRIALS,
-    START_TOKEN_ENV,
-    STARTED_MARKER,
-    output_running,
-)
+from inferyard.matrix.runner import MATRIX_LOG, MAX_REPORT_TRIALS, START_TOKEN_ENV, STARTED_MARKER, output_running
 
-LOG_TAIL_LINES = 20
-START_TIMEOUT = 20.0
+LOG_TAIL_LINES, START_TIMEOUT = 20, 20.0
 TRIAL_STATES = ("done", "failed", "smoke_blocked", "running", "pending")
 
 
@@ -31,74 +25,52 @@ class ToolError(Exception):
 
 
 def _path(arguments: dict, key: str) -> Path:
-    value = arguments.get(key)
-    if not isinstance(value, str) or not value:
+    if not isinstance(value := arguments.get(key), str) or not value:
         raise ToolError(f"{key} is required")
     return Path(value).expanduser().resolve()
 
 
 def _schema(arguments: dict) -> dict:
-    name = arguments.get("name")
-    if name not in ("matrix_plan", "matrix_summary"):
+    if (name := arguments.get("name")) not in ("matrix_plan", "matrix_summary"):
         raise ToolError("name must be matrix_plan or matrix_summary")
     return export_schema(name)
 
 
 def _checked(arguments: dict) -> tuple[dict, list]:
-    if "plan" in arguments:
-        plan = check_plan(arguments["plan"])
-    else:
-        plan = load_plan(_path(arguments, "plan_path"))
+    plan = check_plan(arguments["plan"]) if "plan" in arguments else load_plan(_path(arguments, "plan_path"))
     return plan, expand(plan)
 
 
 def _validate(arguments: dict) -> dict:
     plan, trials = _checked(arguments)
-    expected = plan.get("expected_version")
-    problems = []
-    if expected is not None and expected != __version__:
-        problems.append("version_mismatch")
-    if len(trials) > MAX_REPORT_TRIALS:
-        problems.append("too_many_trials")
+    problems = [
+        *(["version_mismatch"] if (exp := plan.get("expected_version")) is not None and exp != __version__ else []),
+        *(["too_many_trials"] if len(trials) > MAX_REPORT_TRIALS else []),
+    ]
     return {
-        "valid": not problems,
-        "problems": problems,
-        "inferyard_version": __version__,
-        "trial_count": len(trials),
-        "trials": [trial.trial_id for trial in trials],
+        "valid": not problems, "problems": problems, "inferyard_version": __version__,
+        "trial_count": len(trials), "trials": [t.trial_id for t in trials],
     }
 
 
 def _spawn(argv: list[str], log, token: str) -> subprocess.Popen:
     """Detach so the run outlives this server; the output lock still prevents duplicates."""
-    if os.name == "nt":
-        flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
-        options = {"creationflags": flags}
-    else:
-        options = {"start_new_session": True}
+    options = {"creationflags": subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
     return subprocess.Popen(
-        argv,
-        stdin=subprocess.DEVNULL,
-        stdout=log,
-        stderr=log,
-        close_fds=True,
-        env={**os.environ, START_TOKEN_ENV: token, "INFERYARD_NO_DAEMON": "1"},
-        **options,
+        argv, stdin=subprocess.DEVNULL, stdout=log, stderr=log, close_fds=True,
+        env={**os.environ, START_TOKEN_ENV: token, "INFERYARD_NO_DAEMON": "1"}, **options,
     )
 
 
 def _await_start(process: subprocess.Popen, log_path: Path, offset: int, token: str) -> None:
     """Return once this child confirms it holds the output lock; surface why it exited."""
-    marker = f"{STARTED_MARKER} token={token} "
-    deadline = time.monotonic() + START_TIMEOUT
+    marker, deadline = f"{STARTED_MARKER} token={token} ", time.monotonic() + START_TIMEOUT
     while time.monotonic() < deadline:
-        exited = process.poll() is not None
-        lines = _log_lines(log_path, offset)
+        exited, lines = process.poll() is not None, _log_lines(log_path, offset)
         if exited:
             if process.returncode in (0, 3):
                 return
-            result = _last_result(lines) or {}
-            raise ToolError(", ".join(result.get("limitations") or ()) or "matrix_start_failed")
+            raise ToolError(", ".join((_last_result(lines) or {}).get("limitations") or ()) or "matrix_start_failed")
         if any(line.startswith(marker) for line in lines):
             return
         time.sleep(0.2)
@@ -107,33 +79,18 @@ def _await_start(process: subprocess.Popen, log_path: Path, offset: int, token: 
 
 def _start(arguments: dict) -> dict:
     plan_path, out = _path(arguments, "plan_path"), _path(arguments, "out")
-    report = _validate({"plan_path": str(plan_path)})
-    if not report["valid"]:
+    if not (report := _validate({"plan_path": str(plan_path)}))["valid"]:
         raise ToolError(", ".join(report["problems"]))
     if output_running(out):
         raise ToolError("matrix_already_running")
     out.mkdir(parents=True, exist_ok=True)
-    argv = [sys.executable, "-m", "inferyard", "matrix", "run"]
-    argv += ["--plan", str(plan_path), "--out", str(out)]
+    argv = [sys.executable, "-m", "inferyard", "matrix", "run", "--plan", str(plan_path), "--out", str(out)]
     log_path = out / MATRIX_LOG
     with log_path.open("ab") as log:
         offset, token = log.tell(), uuid.uuid4().hex
         process = _spawn(argv, log, token)
     _await_start(process, log_path, offset, token)
-    return {
-        "started": True,
-        "pid": process.pid,
-        "out": str(out),
-        "log": str(log_path),
-        "trial_count": report["trial_count"],
-    }
-
-
-def _read_json(path: Path):
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
+    return {"started": True, "pid": process.pid, "out": str(out), "log": str(log_path), "trial_count": report["trial_count"]}
 
 
 def _log_lines(path: Path, offset: int = 0) -> list[str]:
@@ -153,11 +110,8 @@ def _last_result(lines: list[str]) -> dict | None:
                 value = json.loads(line)
             except ValueError:
                 continue
-            if not isinstance(value, dict) or value.get("command") != "matrix run":
-                continue
-            if value.get("limitations") == ["matrix_already_running"]:
-                continue
-            return value
+            if isinstance(value, dict) and value.get("command") == "matrix run" and value.get("limitations") != ["matrix_already_running"]:
+                return value
     return None
 
 
@@ -171,29 +125,20 @@ def _current_attempt(lines: list[str]) -> list[str] | None:
 
 def _status(arguments: dict) -> dict:
     out = _path(arguments, "out")
-    running = output_running(out)
-    state = _read_json(out / "state.json")
-    progress = None
-    if isinstance(state, dict):
-        statuses = [trial.get("status") for trial in state.get("trials", {}).values()]
-        progress = {name: statuses.count(name) for name in TRIAL_STATES}
+    running, state = output_running(out), read_json_dict(out / "state.json")
+    progress = (
+        {name: statuses.count(name) for name in TRIAL_STATES}
+        if state is not None and (statuses := [t.get("status") for t in state.get("trials", {}).values()]) is not None
+        else None
+    )
     lines = _log_lines(out / MATRIX_LOG)
     attempt = _current_attempt(lines)
     result = None if running or attempt is None else _last_result(attempt)
-    if running:
-        outcome = "running"
-    elif result is not None:
-        outcome = result.get("status")
-    else:
-        outcome = None if attempt is None else "stopped_without_result"
+    outcome = "running" if running else (result.get("status") if result is not None else (None if attempt is None else "stopped_without_result"))
     has_summary = bool(((result or {}).get("details") or {}).get("summary"))
     return {
-        "out": str(out),
-        "running": running,
-        "outcome": outcome,
-        "progress": progress,
-        "result": result,
-        "summary": _read_json(out / "matrix-summary.json") if has_summary else None,
+        "out": str(out), "running": running, "outcome": outcome, "progress": progress,
+        "result": result, "summary": read_json_dict(out / "matrix-summary.json") if has_summary else None,
         "log_tail": lines[-LOG_TAIL_LINES:],
     }
 
@@ -206,34 +151,21 @@ _OUT = {"type": "string", "description": "matrix output directory"}
 
 TOOLS = {
     "schema": (
-        _schema,
-        "Return the JSON Schema of matrix_plan or matrix_summary.",
-        {
-            "type": "object",
-            "properties": {"name": {"type": "string", "enum": ["matrix_plan", "matrix_summary"]}},
-            "required": ["name"],
-        },
+        _schema, "Return the JSON Schema of matrix_plan or matrix_summary.",
+        {"type": "object", "properties": {"name": {"type": "string", "enum": ["matrix_plan", "matrix_summary"]}}, "required": ["name"]},
     ),
     "matrix_validate": (
-        _validate,
-        "Validate a matrix plan and list its trial ids without touching any service.",
+        _validate, "Validate a matrix plan and list its trial ids without touching any service.",
         {"type": "object", "properties": _PLAN_INPUT},
     ),
     "matrix_start": (
         _start,
-        "Start `inferyard matrix run` in the background and return immediately. "
-        "Reuse the same plan_path and out to resume. Poll with matrix_status.",
-        {
-            "type": "object",
-            "properties": {"plan_path": _PLAN_INPUT["plan_path"], "out": _OUT},
-            "required": ["plan_path", "out"],
-        },
+        "Start `inferyard matrix run` in the background and return immediately. Reuse the same plan_path and out to resume. Poll with matrix_status.",
+        {"type": "object", "properties": {"plan_path": _PLAN_INPUT["plan_path"], "out": _OUT}, "required": ["plan_path", "out"]},
     ),
     "matrix_status": (
         _status,
-        "Report whether a matrix run is active in out (outcome: running, complete, partial, "
-        "blocked, or stopped_without_result), trial progress, and the latest attempt's "
-        "result and matrix-summary.json.",
+        "Report whether a matrix run is active in out (outcome: running, complete, partial, blocked, or stopped_without_result), trial progress, and the latest attempt's result and matrix-summary.json.",
         {"type": "object", "properties": {"out": _OUT}, "required": ["out"]},
     ),
 }

@@ -10,15 +10,13 @@ from inferyard.analysis.scoring import ScoringContext, resolve, score_case, scor
 from inferyard.contracts.json_digest import digest, is_hex
 from inferyard.contracts.validation import json_bytes, validate_document
 from inferyard.errors import ContractError, EvidenceError
-from inferyard.evidence.formats import require_core
-from inferyard.evidence.storage import local_file, read_json
+from inferyard.evidence.storage import require_core, local_file, read_json
 from inferyard.provenance import tool_source_hash
 from inferyard.reporting.export import trial_analysis, write_files
 
 
 def rescore_rows(
-    cases, requests, policy, *,
-    scorer=score_case, identity=scorer_hash, missing=unscorable,
+    cases, requests, policy, *, scorer=score_case, identity=scorer_hash, missing=unscorable,
     context=None, version="phase2.v1", recorded_identity=None,
 ):
     context = context or ScoringContext()
@@ -147,8 +145,7 @@ def build_rescore(
         "definition_versions": run["definition_versions"], "scorer_id": scorer_id, "scorer_sha256": scorer_digest,
         "metrics": observations.items,
         "limitations": [
-            "quality_only_revision_execution_unchanged",
-            "same_frozen_tasks_and_answer_policy",
+            "quality_only_revision_execution_unchanged", "same_frozen_tasks_and_answer_policy",
             *(["duration_scores_are_repeated_probes_not_whole_bundle"] if repeated else []),
         ],
     }

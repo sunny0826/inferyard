@@ -1,12 +1,12 @@
 """Execute a bounded ABBA preflight through the normal trial lifecycle."""
 
 import asyncio
-import hashlib
 import time
 from dataclasses import replace
-from importlib import import_module
 
 from inferyard import SCHEMA_VERSION
+from inferyard._io import sha256_bytes
+from inferyard.analysis.engine_overhead import OVERHEAD_HANDLERS
 from inferyard.contracts.validation import json_bytes
 from inferyard.errors import EvidenceError
 from inferyard.evidence.journal import trial_for
@@ -18,12 +18,7 @@ from inferyard.platforms.telemetry import Sampler
 from inferyard.provenance import tool_source_hash
 from inferyard.registry import adapter_factory
 from inferyard.runtime.overhead_binding import (
-    ORDER,
-    assess_overhead,
-    bind_target,
-    freeze_protocol,
-    sealed_observation,
-    validate_protocol,
+    ORDER, assess_overhead, bind_target, freeze_protocol, sealed_observation, validate_protocol,
     workload_identity,
 )
 from inferyard.runtime.trial_runner import TrialDependencies, run_trial
@@ -58,10 +53,9 @@ def request_projection(row, *, first_events=False, engine_rates=False, block_gap
         and bool(row.get("token_scope"))
     )
     result = {
-        "case_id": row["case_id"],
-        "execution_state": row["execution_state"],
+        "case_id": row["case_id"], "execution_state": row["execution_state"],
         "duration_ns": right - left if left is not None and right is not None else None,
-        "output_identity": hashlib.sha256(json_bytes(payload)).hexdigest() if known else None,
+        "output_identity": sha256_bytes(json_bytes(payload)) if known else None,
     }
     for enabled, field, mod_name in (
         (first_events, "first_event_ns", "first_event_overhead"),
@@ -69,15 +63,14 @@ def request_projection(row, *, first_events=False, engine_rates=False, block_gap
         (block_gaps, "block_gaps", "block_overhead"),
     ):
         if enabled:
-            result[field] = import_module(f"inferyard.analysis.{mod_name}").projection(row)
+            result[field] = OVERHEAD_HANDLERS[mod_name].projection(row)
     return result
 
 
 def _project_requests(rows, protocol):
     return [
         request_projection(
-            r,
-            first_events="first_event_contract" in protocol,
+            r, first_events="first_event_contract" in protocol,
             engine_rates="engine_rate_contract" in protocol,
             block_gaps="block_gap_contract" in protocol,
         )
@@ -103,8 +96,8 @@ async def run_overhead(
     protocol = freeze_protocol(
         case_ids=trial["case_order"], interval_ms=config["telemetry"]["interval_ms"],
         tolerance_ratio=tolerance_ratio, max_wall_seconds=max_wall_seconds,
-        config_sha256=hashlib.sha256(json_bytes(config)).hexdigest(),
-        bundle_sha256=hashlib.sha256(json_bytes(bundle)).hexdigest(),
+        config_sha256=sha256_bytes(json_bytes(config)),
+        bundle_sha256=sha256_bytes(json_bytes(bundle)),
         tool_source_sha256=source_identity, common_observer=common_observer,
         boundary_observer=boundary_observer, first_event_tolerance_ratio=first_event_tolerance_ratio,
         engine_rate_tolerance_ratio=engine_rate_tolerance_ratio,
@@ -123,10 +116,9 @@ async def run_overhead(
                     break
                 local_deps = replace(deps, sampler=ResourceSampler if mode == "on" else off_sampler)
                 code, data, path = await run_trial(
-                    plan, trial_id, loaded, output_root / f"{index + 1:02}-{mode}",
-                    diagnostic=True, dependencies=local_deps, host_lock=lock,
-                    wall_budget_seconds=remaining, source_identity=source_identity,
-                    scoring_context=scoring_context,
+                    plan, trial_id, loaded, output_root / f"{index + 1:02}-{mode}", diagnostic=True,
+                    dependencies=local_deps, host_lock=lock, wall_budget_seconds=remaining,
+                    source_identity=source_identity, scoring_context=scoring_context,
                 )
                 trials.append({
                     "mode": mode, "protocol_sha256": protocol["protocol_sha256"],
@@ -149,7 +141,7 @@ async def run_overhead(
 def read_overhead(root, *, target=None, target_data=None, legacy_source_binding=False):
     """Recompute from sealed trials; do not trust cached request projections/results."""
     from inferyard.analysis.ledger import read_trial
-    from inferyard.analysis.overhead_environment import assess_environments, environment_record
+    from inferyard.analysis.engine_overhead import assess_environments, environment_record
     from inferyard.evidence.storage import local_file, read_json
     from inferyard.evidence.trial_evidence import TrialEvidence, verify_reference
 
@@ -201,8 +193,7 @@ def read_overhead(root, *, target=None, target_data=None, legacy_source_binding=
         if (mode == "off" and data["samples"]) or (mode == "on" and not data["samples"]):
             raise EvidenceError("overhead_off_arm_has_samples" if mode == "off" else "overhead_on_arm_missing_samples")
         trials.append({
-            **entry,
-            "completed": data["summary"]["stop_reason"] == "plan_finished",
+            **entry, "completed": data["summary"]["stop_reason"] == "plan_finished",
             "requests": _project_requests(data["requests"], protocol),
         })
     result = assess_overhead(protocol, trials)

@@ -2,7 +2,6 @@ package e2e
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -19,25 +18,8 @@ func TestChainBindRunReport(t *testing.T) {
 	cli := ResolveCLI(t)
 	env := NewEnv(t, cli)
 	ctx := context.Background()
-	service, err := core.New(ctx, env.Options)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		shutdownCtx, stop := context.WithTimeout(context.Background(), 30*time.Second)
-		defer stop()
-		_ = service.Shutdown(shutdownCtx)
-	}()
-
-	mustJSON := func(v any) json.RawMessage {
-		data, _ := json.Marshal(v)
-		return data
-	}
-	if _, e := service.UpdateSettings(map[string]json.RawMessage{
-		"inferyard_path": mustJSON(cli),
-	}); e != nil {
-		t.Fatal(e)
-	}
+	service := newTestService(t, env, 30*time.Second, false)
+	updateSettings(t, service, map[string]any{"inferyard_path": cli})
 
 	runWizard(t, service, ctx, "inferyard init --out "+quote(env.Workspace), env.Recorder)
 	eff := service.Settings().Effective
@@ -72,7 +54,7 @@ func TestChainBindRunReport(t *testing.T) {
 		}
 		t.Logf("step %d: next_action=%s", step, progress.NextAction)
 		switch progress.NextAction {
-		case "device_check":
+		case "device_check", "report":
 			runWizard(t, service, ctx, *progress.NextCommand, env.Recorder)
 		case "prepare_candidate":
 			for _, b := range progress.Bundles {
@@ -98,8 +80,6 @@ func TestChainBindRunReport(t *testing.T) {
 		case "run":
 			runWizard(t, service, ctx, *progress.NextCommand, env.Recorder)
 			waitTasksTerminal(t, service, 10*time.Minute, env.Recorder)
-		case "report":
-			runWizard(t, service, ctx, *progress.NextCommand, env.Recorder)
 		default:
 			t.Fatalf("unexpected next_action %q", progress.NextAction)
 		}
@@ -198,44 +178,35 @@ func setArg(args []string, flag, value string) []string {
 
 func waitEngineRunning(t *testing.T, service *core.Service, timeout time.Duration) {
 	t.Helper()
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		state := service.Engine()
-		switch state.State {
+	waitUntil(t, timeout, 100*time.Millisecond, "engine did not reach running", func() bool {
+		switch state := service.Engine().State; state {
 		case "running":
-			return
+			return true
 		case "failed", "orphaned":
-			t.Fatalf("engine state %s", state.State)
+			t.Fatalf("engine state %s", state)
 		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	t.Fatal("engine did not reach running")
+		return false
+	})
 }
 
 func waitTasksTerminal(t *testing.T, service *core.Service, timeout time.Duration, recorder *Recorder) {
 	t.Helper()
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
+	waitUntil(t, timeout, 500*time.Millisecond, "run tasks terminal ["+analyzeFailure(recorder).String()+"]", func() bool {
 		tasks := service.RunTasks()
-		if len(tasks) > 0 {
-			terminalCount := 0
-			for _, task := range tasks {
-				switch task.State {
-				case "done", "failed", "cancelled":
-					terminalCount++
-				}
-			}
-			if terminalCount == len(tasks) {
-				last := tasks[len(tasks)-1]
-				if last.State != "done" || last.Exit == nil || last.Exit.ExitCode != 0 {
-					t.Fatalf("run task state %s exit %+v [%s]", last.State, last.Exit, analyzeFailure(recorder))
-				}
-				return
+		if len(tasks) == 0 {
+			return false
+		}
+		for _, task := range tasks {
+			if task.State != "done" && task.State != "failed" && task.State != "cancelled" {
+				return false
 			}
 		}
-		time.Sleep(500 * time.Millisecond)
-	}
-	t.Fatalf("run tasks did not reach terminal state [%s]", analyzeFailure(recorder))
+		last := tasks[len(tasks)-1]
+		if last.State != "done" || last.Exit == nil || last.Exit.ExitCode != 0 {
+			t.Fatalf("run task state %s exit %+v [%s]", last.State, last.Exit, analyzeFailure(recorder))
+		}
+		return true
+	})
 }
 
 func assertReportExists(t *testing.T, workspace string) {

@@ -1,6 +1,6 @@
 """Frozen environment requirements; opt-outs do not suppress observations."""
 
-from inferyard.contracts.power_policy import valid_power_policy
+from inferyard.contracts.json_digest import valid_power_policy
 
 
 def requires_match(conditions, field):
@@ -38,11 +38,8 @@ def admission(conditions, environment, *, diagnostic=False, policy=None):
         f for f in required if environment.get(f) is None or environment.get(f) != conditions.get(f)
     ]
     return {
-        "definition": "environment-admission.v2",
-        "diagnostic": diagnostic,
-        "policy_source": source if policy is not None else "legacy",
-        "policy": policy,
-        "differences": diffs,
-        "required_fields": list(required),
+        "definition": "environment-admission.v2", "diagnostic": diagnostic,
+        "policy_source": source if policy is not None else "legacy", "policy": policy,
+        "differences": diffs, "required_fields": list(required),
         "blockers": [] if diagnostic else blockers,
     }

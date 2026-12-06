@@ -3,9 +3,9 @@
 import asyncio
 
 from inferyard.contracts.json_digest import digest, is_nonneg_int
-from inferyard.contracts.schemas_extensions import NATIVE_ARGS as ARGS
-from inferyard.contracts.schemas_extensions import NATIVE_LOOKUP as LOOKUP
-from inferyard.contracts.schemas_extensions import NATIVE_TOOLS as SPEC
+from inferyard.contracts.schemas_extensions import (
+    NATIVE_ARGS as ARGS, NATIVE_LOOKUP as LOOKUP, NATIVE_TOOLS as SPEC,
+)
 from inferyard.contracts.validation import json_bytes, strict_json_loads, validate_value
 from inferyard.errors import ContractError, EvidenceError
 

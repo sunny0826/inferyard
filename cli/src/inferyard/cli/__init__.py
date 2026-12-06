@@ -15,17 +15,8 @@ if TYPE_CHECKING:
     from inferyard.config.loader import LoadedConfig
 
 __all__ = [
-    "ArgumentError",
-    "CommandRequest",
-    "CommandResult",
-    "Handler",
-    "LoadedConfig",
-    "Parser",
-    "default_backend",
-    "load_config",
-    "main",
-    "parser",
-    "versions",
+    "ArgumentError", "CommandRequest", "CommandResult", "Handler", "LoadedConfig", "Parser",
+    "default_backend", "load_config", "main", "parser", "versions",
 ]
 
 
@@ -74,10 +65,7 @@ def _inprocess_main(
     from inferyard.cli.entrypoint import run
 
     return run(
-        argv,
-        handlers=handlers,
-        parser_factory=parser,
-        request_factory=_request,
+        argv, handlers=handlers, parser_factory=parser, request_factory=_request,
         backend=default_backend,
     )
 

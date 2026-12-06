@@ -64,9 +64,7 @@ def _lsof_unique_listener(pid, address, port, *, timeout=2):
     try:
         result = subprocess.run(
             ["/usr/sbin/lsof", "-nP", "-a", f"-iTCP:{port}", "-sTCP:LISTEN", "-F0pftPnT"],
-            capture_output=True,
-            text=True,
-            timeout=timeout,
+            capture_output=True, text=True, timeout=timeout,
         )
         if (
             result.returncode not in (0, 1)

@@ -50,19 +50,13 @@ var (
 		{"--kv-cache-dtype", []string{"--kv-cache-dtype"}, false, func(p *RunParams) *string { return &p.KVCacheDtype }},
 		{"--max-num-seqs", []string{"--max-num-seqs"}, false, func(p *RunParams) *string { return &p.MaxNumSeqs }},
 	}
-	mlxSpecs = []runParamSpec{{"--max-tokens", []string{"--max-tokens"}, false, func(p *RunParams) *string { return &p.MaxTokens }}}
+	mlxSpecs             = []runParamSpec{{"--max-tokens", []string{"--max-tokens"}, false, func(p *RunParams) *string { return &p.MaxTokens }}}
+	drawerRunParamValues = map[string][]string{
+		"-np": {"2", "4"}, "--gpu-memory-utilization": {"0.85", "0.90", "0.95"}, "--tensor-parallel-size": {"2", "4"},
+		"--kv-cache-dtype": {"fp8"}, "--max-num-seqs": {"16", "64", "256"}, "--max-tokens": {"4096", "8192", "16384"},
+		"-ctk": {"f16", "q8_0", "q4_0"}, "-fa": {"on"},
+	}
 )
-
-var drawerRunParamValues = map[string][]string{
-	"-np":                      {"2", "4"},
-	"--gpu-memory-utilization": {"0.85", "0.90", "0.95"},
-	"--tensor-parallel-size":   {"2", "4"},
-	"--kv-cache-dtype":         {"fp8"},
-	"--max-num-seqs":           {"16", "64", "256"},
-	"--max-tokens":             {"4096", "8192", "16384"},
-	"-ctk":                     {"f16", "q8_0", "q4_0"},
-	"-fa":                      {"on"},
-}
 
 func isLlamaFamily(family string) bool { return family == "" || family == "llama-cpp" }
 
@@ -83,9 +77,7 @@ func ParseRunParams(family string, req StandaloneStartRequest) RunParams {
 }
 
 func ParseDrawerRunParams(family string, req StandaloneStartRequest) RunParams {
-	return parseRunParams(family, req, true, func(flag, value string) bool {
-		return slices.Contains(drawerRunParamValues[flag], value)
-	})
+	return parseRunParams(family, req, true, func(flag, value string) bool { return slices.Contains(drawerRunParamValues[flag], value) })
 }
 
 type runParamSpan struct {
@@ -108,8 +100,7 @@ func collectRunParamSpans(extra []string, specs []runParamSpec) map[string][]run
 func collectRunParamSpansMode(extra []string, specs []runParamSpec, normalizeLong bool) map[string][]runParamSpan {
 	out := map[string][]runParamSpan{}
 	for i := 0; i < len(extra); i++ {
-		tok := strings.TrimSpace(extra[i])
-		rawFlag, val, hasEq := strings.Cut(tok, "=")
+		rawFlag, val, hasEq := strings.Cut(strings.TrimSpace(extra[i]), "=")
 		flagName := rawFlag
 		if normalizeLong {
 			flagName = canonicalParamFlag(rawFlag)
@@ -218,8 +209,7 @@ func dropFlags(args, names []string) []string {
 	for i := 0; i < len(args); i++ {
 		tok := strings.TrimSpace(args[i])
 		rawFlag, _, _ := strings.Cut(tok, "=")
-		flagName := canonicalParamFlag(rawFlag)
-		if !slices.Contains(names, flagName) {
+		if !slices.Contains(names, canonicalParamFlag(rawFlag)) {
 			out = append(out, args[i])
 			continue
 		}
@@ -327,10 +317,7 @@ func (p RunParams) ComposeExtraArgs(family string) []string {
 }
 
 func (p RunParams) Apply(family string, base StandaloneStartRequest) StandaloneStartRequest {
-	base.ContextSize = p.ContextSize
-	base.GPULayers = cloneValPtr(p.GPULayers)
-	base.Threads = cloneValPtr(p.Threads)
-	base.ExtraArgs = p.ComposeExtraArgs(family)
+	base.ContextSize, base.GPULayers, base.Threads, base.ExtraArgs = p.ContextSize, cloneValPtr(p.GPULayers), cloneValPtr(p.Threads), p.ComposeExtraArgs(family)
 	return base
 }
 
@@ -373,10 +360,7 @@ func RunParamsTierMinContext(tier string) int64 {
 }
 
 func InferRunParamsTier(family string, p RunParams) string {
-	if len(p.ExtraArgs) > 0 {
-		return RunParamsTierCustom
-	}
-	if family == "vllm" && p.TensorParallel != "" {
+	if len(p.ExtraArgs) > 0 || (family == "vllm" && p.TensorParallel != "") {
 		return RunParamsTierCustom
 	}
 	tuning := func(r RunParams) [8]string {

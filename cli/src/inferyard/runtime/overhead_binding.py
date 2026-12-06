@@ -1,11 +1,11 @@
 """ABBA overhead protocol freezing/assessment and exact observed-workload applicability binding."""
 
-import hashlib
 import math
-from importlib import import_module
 from statistics import median
 
 from inferyard import SCHEMA_VERSION
+from inferyard._io import sha256_bytes
+from inferyard.analysis.engine_overhead import OVERHEAD_HANDLERS
 from inferyard.contracts.validation import json_bytes
 from inferyard.errors import EvidenceError
 from inferyard.evidence.journal import trial_for
@@ -28,11 +28,10 @@ _PROTOCOL_KEYS = (
 
 
 def freeze_protocol(
-    *, case_ids, interval_ms, tolerance_ratio, max_wall_seconds,
-    config_sha256, bundle_sha256, tool_source_sha256,
-    common_observer=False, boundary_observer=False,
-    first_event_tolerance_ratio=None, engine_rate_tolerance_ratio=None,
-    block_gap_tolerance_ms=None, resource_collector="linux-resource.v2",
+    *, case_ids, interval_ms, tolerance_ratio, max_wall_seconds, config_sha256, bundle_sha256,
+    tool_source_sha256, common_observer=False, boundary_observer=False,
+    first_event_tolerance_ratio=None, engine_rate_tolerance_ratio=None, block_gap_tolerance_ms=None,
+    resource_collector="linux-resource.v2",
 ):
     if resource_collector not in ("linux-resource.v2", "macos-resource.v1"):
         raise EvidenceError("unsupported_overhead_collector")
@@ -77,8 +76,8 @@ def freeze_protocol(
         if val is not None:
             if not boundary_observer:
                 raise EvidenceError(err_reason)
-            protocol[contract_key] = import_module(f"inferyard.analysis.{mod_name}").contract(val)
-    return {**protocol, "protocol_sha256": hashlib.sha256(json_bytes(protocol)).hexdigest()}
+            protocol[contract_key] = OVERHEAD_HANDLERS[mod_name].contract(val)
+    return {**protocol, "protocol_sha256": sha256_bytes(json_bytes(protocol))}
 
 
 def validate_protocol(protocol):
@@ -104,8 +103,7 @@ def assess_overhead(protocol, trials):
         "protocol_sha256": protocol["protocol_sha256"], "status": "incomplete", "passed": False,
         "pairs": [], "reasons": [], "tolerance_ratio": protocol["tolerance_ratio"],
         "limitations": [
-            "four_runs_not_population_confidence",
-            "declared_workload_and_interval_only",
+            "four_runs_not_population_confidence", "declared_workload_and_interval_only",
             "environment_comparability_is_a_separate_gate",
         ],
     }
@@ -155,7 +153,7 @@ def assess_overhead(protocol, trials):
         result["reasons"].append("collector_perturbation_exceeds_frozen_tolerance")
     for contract_key, assess_key, mod_name, _ in _EXTRA_CONTRACTS:
         if contract_key in protocol:
-            result[assess_key] = import_module(f"inferyard.analysis.{mod_name}").assess(protocol, trials)
+            result[assess_key] = OVERHEAD_HANDLERS[mod_name].assess(protocol, trials)
     return result
 
 

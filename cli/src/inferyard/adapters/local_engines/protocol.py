@@ -5,11 +5,7 @@ import re
 from importlib.resources import files
 
 from inferyard.adapters.engine_fit import (
-    FitTransportError,
-    _idle_metrics,
-    common_service,
-    observer_idle,
-    observer_service,
+    FitTransportError, _idle_metrics, common_service, observer_idle, observer_service,
     parse_json_body,
 )
 from inferyard.contracts.engine_profiles import LOCAL_FAMILIES, STRATA_SERVER_FAMILIES

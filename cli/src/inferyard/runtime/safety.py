@@ -1,12 +1,14 @@
 """Opt-in frozen runtime safety checks; stopping is not a model failure."""
 
 import asyncio
+import time
 from pathlib import Path
 
+from inferyard._io import now_iso
 from inferyard.contracts.environment_admission import admission
 from inferyard.errors import PreflightError
-from inferyard.platforms.external_cpu import native_macos
-from inferyard.platforms.resources_linux import read_cpu
+from inferyard.platforms.external_cpu import MacExternalCpu, native_macos
+from inferyard.platforms.resources import read_cpu
 from inferyard.platforms.sensors_linux import LinuxSensors
 
 
@@ -24,9 +26,7 @@ class ExternalCpu:
             raise PreflightError("external_cpu_source_unavailable")
         process = read_cpu(self.pid, self.ticks, self.root)
         current = (
-            sum(values),
-            values[3] + values[4],
-            process["user_ticks"] + process["system_ticks"],
+            sum(values), values[3] + values[4], process["user_ticks"] + process["system_ticks"],
         )
         previous, self.previous = self.previous, current
         if previous is None:
@@ -39,13 +39,7 @@ class ExternalCpu:
 
 class SafetyGuard:
     def __init__(
-        self,
-        policy,
-        config,
-        environment,
-        *,
-        sensors=None,
-        sys_root=Path("/sys"),
+        self, policy, config, environment, *, sensors=None, sys_root=Path("/sys"),
         environment_admission=None,
     ):
         self.policy, self.config, self.environment = policy, config, environment
@@ -53,11 +47,9 @@ class SafetyGuard:
         self.environment_admission = environment_admission
         external_type = ExternalCpu
         if native_macos():
-            from inferyard.platforms.external_cpu_macos import ExternalCpu as MacExternalCpu
             from inferyard.platforms.sensors_macos import MacSensors
 
-            external_type = MacExternalCpu
-            default_sensors = MacSensors
+            external_type, default_sensors = MacExternalCpu, MacSensors
         else:
             default_sensors = LinuxSensors
         self._skip_boundary_smc = sensors is None and native_macos()
@@ -76,8 +68,7 @@ class SafetyGuard:
 
     def metadata(self):
         return {
-            "policy": self.policy,
-            "sensors": self.sensors.metadata(),
+            "policy": self.policy, "sensors": self.sensors.metadata(),
             "scope": "temperature_environment_and_host_busy_cpu_minus_service_cpu",
         }
 
@@ -87,11 +78,7 @@ class SafetyGuard:
             if (self._skip_boundary_smc and not periodic and not include_thermal)
             else self.sensors.collect("safety", None)
         )
-        self.last = {
-            "temperature_samples": rows,
-            "environment": None,
-            "external_cpu_percent": None,
-        }
+        self.last = {"temperature_samples": rows, "environment": None, "external_cpu_percent": None}
         environment = self.environment() if self.policy["check_environment"] else {}
         self.last["environment"] = environment
         external = None
@@ -120,9 +107,7 @@ class SafetyGuard:
             raise PreflightError("external_cpu_safety_threshold_reached")
         if self.policy["check_environment"]:
             if admission(
-                self.config["conditions"],
-                environment,
-                policy=self.environment_admission,
+                self.config["conditions"], environment, policy=self.environment_admission,
             )["blockers"]:
                 raise PreflightError("environment_safety_condition_changed")
 
@@ -139,3 +124,35 @@ async def monitor(interval, check, stop):
         except Exception:
             stop("runtime_safety_check_failed")
             return
+
+
+class SafetyTrace:
+    def __init__(self, store, interval_seconds, *, clock=time.monotonic_ns):
+        self.store, self.clock = store, clock
+        self.interval_ns = round(interval_seconds * 1e9)
+        self.sequence, self.previous_periodic_start = 0, None
+
+    def check(self, guard, safety, *, periodic=False):
+        started, utc, gap = self.clock(), now_iso(), None
+        if periodic:
+            if self.previous_periodic_start is not None:
+                gap = started - self.previous_periodic_start
+            self.previous_periodic_start = started
+        self.sequence += 1
+        safety.last, error = None, None
+        try:
+            return guard()
+        except BaseException as exc:
+            error = {"type": type(exc).__name__, "reason": str(exc) if isinstance(exc, PreflightError) else None}
+            raise
+        finally:
+            self.store.observation(
+                "safety-checks.jsonl",
+                {
+                    "definition": "safety_check_trace.v1", "run_id": self.store.run_id, "clock_id": self.store.clock_id,
+                    "sequence": self.sequence, "utc": utc, "check_started_ns": started, "check_finished_ns": self.clock(),
+                    "trigger": "periodic" if periodic else "boundary", "configured_interval_ns": self.interval_ns,
+                    "periodic_start_gap_ns": gap, "outcome": "error" if error else "passed",
+                    "error": error, "observation": safety.last,
+                },
+            )

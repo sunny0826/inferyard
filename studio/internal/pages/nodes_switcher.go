@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"cmp"
 	"encoding/json"
 	"strings"
 	"time"
@@ -13,13 +14,7 @@ import (
 )
 
 func nodeDisplayName(node core.NodeSnapshot) string {
-	if name := strings.TrimSpace(node.Record.DisplayName); name != "" {
-		return name
-	}
-	if name := strings.TrimSpace(node.Record.Hostname); name != "" {
-		return name
-	}
-	return node.Record.NodeID
+	return cmp.Or(strings.TrimSpace(node.Record.DisplayName), strings.TrimSpace(node.Record.Hostname), node.Record.NodeID)
 }
 
 func nodeHardware(snapshot deviceObject) deviceObject {
@@ -60,6 +55,13 @@ func (s *viewState) nodeHardwareLabel(c *ui.Context, node core.NodeSnapshot) str
 func (s *viewState) nodeChecking(nodeID string) bool {
 	return s.nodes.checkAllBusy || s.nodes.checking[nodeID] ||
 		(nodeID == core.LocalNodeID && (s.device.Refreshing || s.actionBusy("refresh-device")))
+}
+
+func nodeDotKind(checking, online bool) stateKind {
+	if checking {
+		return stateActive
+	}
+	return pick(online, stateSuccess, stateNeutral)
 }
 
 func (s *viewState) nodeTransportBadge(c *ui.Context, node core.NodeSnapshot) string {
@@ -127,6 +129,36 @@ func (s *viewState) formatNodeAgo(c *ui.Context, ts time.Time) string {
 	}
 }
 
+func renderHardwareCaptionLine(c *ui.Context, gpuHint, text string, withTooltip bool) {
+	t := tokens(c)
+	renderText := func(grow bool) {
+		el := ui.Text(c, text).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
+		if grow {
+			el.Grow(1)
+		}
+		if withTooltip {
+			studioTooltipIfTruncated(c, el, text, text, t.Type.Caption, false)
+		}
+	}
+	if svg, _ := resolveBrandHardwareIcon(gpuHint); gpuHint != "" && svg != nil {
+		hRow(c, t.Density.Tight, func() {
+			renderBrandHardwareIcon(c, gpuHint, 12, remixicon.Cpu, t.Color.FgSecondary)
+			renderText(true)
+		}).MinWidth(0)
+		return
+	}
+	renderText(false)
+}
+
+func nodeSwitcherGhostBtn(c *ui.Context, tip, name string, disabled bool, content func()) ui.Element {
+	t := tokens(c)
+	b := components.Button(c, "", components.ButtonGhost).Size(28, 28).Padding(0).Radius(t.Radius.Control).
+		Label(tip + " · " + name).Disabled(disabled)
+	b.Children(content)
+	studioTooltip(c, b, tip)
+	return b
+}
+
 func (s *viewState) nodeSwitcher(c *ui.Context) {
 	t := tokens(c)
 	active := s.activeNode()
@@ -135,26 +167,15 @@ func (s *viewState) nodeSwitcher(c *ui.Context) {
 		nodes = []core.NodeSnapshot{active}
 	}
 	activeChecking := s.nodeChecking(active.Record.NodeID)
-	dotKind := stateSuccess
-	if activeChecking {
-		dotKind = stateActive
-	} else if !active.Online {
-		dotKind = stateNeutral
-	}
+	dotKind := nodeDotKind(activeChecking, active.Online)
 
-	ui.Column(c).FillWidth().MinWidth(0).Gap(t.Density.Hairline).Children(func() {
+	vStack(c, t.Density.Hairline, func() {
 		studioTooltipGroup(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Padding(0, t.Density.Tight).Gap(t.Density.Tight), func() {
 			ui.Text(c, tr(c, "nodes.switcher.label")).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).Grow(1).MinWidth(0).SingleLine()
-			cfgBtn := iconButton(c, remixicon.Eye, tr(c, "nodes.action.config_current"), components.IconButtonCompact).Size(24, 24).Padding(0)
-			if cfgBtn.Clicked() {
-				s.nodes.switcherOpen = false
-				s.openNodeConfig(active.Record.NodeID)
-			}
-			addBtn := iconButton(c, remixicon.Plus, tr(c, "nodes.dialog.title"), components.IconButtonCompact).Size(24, 24).Padding(0)
-			if addBtn.Clicked() {
-				s.nodes.switcherOpen = false
-				s.openAddNodeDialog()
-			}
+			iconButton(c, remixicon.Eye, tr(c, "nodes.action.config_current"), components.IconButtonCompact).Size(24, 24).Padding(0).
+				OnClick(func() { s.nodes.switcherOpen = false; s.openNodeConfig(active.Record.NodeID) })
+			iconButton(c, remixicon.Plus, tr(c, "nodes.dialog.title"), components.IconButtonCompact).Size(24, 24).Padding(0).
+				OnClick(func() { s.nodes.switcherOpen = false; s.openAddNodeDialog() })
 		})
 
 		trigger := ui.Row(c.Key("node-switcher-trigger")).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Tight).
@@ -172,10 +193,9 @@ func (s *viewState) nodeSwitcher(c *ui.Context) {
 			s.closeSidebarPopoversExcept(nil)
 			s.nodes.switcherOpen = next
 		}
-		hwLineH := captionLineHeight(c)
 		trigger.Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+			vGrow(c, 2, func() {
+				hRow(c, t.Density.Tight, func() {
 					ui.Box(c).Size(12, 12).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 						if activeChecking {
 							dotLoader(c, dots.PatternRadar, 12, stateColor(c, stateActive), "")
@@ -188,37 +208,23 @@ func (s *viewState) nodeSwitcher(c *ui.Context) {
 					})
 					ui.Text(c, s.nodeName(c, active)).Bold().FontSize(t.Type.Body).Grow(1).MinWidth(0).SingleLine()
 				})
-				ui.Box(c).FillWidth().MinHeight(hwLineH).Children(func() {
+				ui.Box(c).FillWidth().MinHeight(captionLineHeight(c)).Children(func() {
 					if hw := s.nodeHardwareLabel(c, active); hw != "" {
-						if gpuHint := distinctNodeGPUHint(active, hw); gpuHint != "" {
-							ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-								renderBrandHardwareIcon(c, gpuHint, 12, remixicon.Cpu, t.Color.FgSecondary)
-								ui.Text(c, hw).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0).SingleLine()
-							})
-						} else {
-							ui.Text(c, hw).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
-						}
+						renderHardwareCaptionLine(c, distinctNodeGPUHint(active, hw), hw, false)
 					}
 				})
 			})
-			chev := remixicon.ChevronDown
-			if s.nodes.switcherOpen {
-				chev = remixicon.ChevronUp
-			}
-			components.Icon(c, chev).Size(14, 14).Shrink(0).TextColor(t.Color.FgSecondary).Role(ui.RoleNone)
+			components.Icon(c, pick(s.nodes.switcherOpen, remixicon.ChevronUp, remixicon.ChevronDown)).Size(14, 14).Shrink(0).TextColor(t.Color.FgSecondary).Role(ui.RoleNone)
 		})
 
 		popWidth := c.Theme().Space(112)
 		studioPopover(c, trigger, &s.nodes.switcherOpen, popoverMotion{kind: motionMenu, width: popWidth}, func(panel ui.Element) {
 			panel.AttachTo(trigger, ui.AnchorBottomLeft, ui.AnchorTopLeft).
-				Margin(t.Density.Tight, 0, 0, 0).
-				Width(popWidth).MaxWidthPercent(96).
+				Margin(t.Density.Tight, 0, 0, 0).Width(popWidth).MaxWidthPercent(96).
 				Label(tr(c, "nodes.switcher.list_aria"))
-			popoverBody(c, panel, func() {
-				s.renderNodeSwitcherPopoverBody(c, nodes, active.Record.NodeID)
-			})
+			popoverBody(c, panel, func() { s.renderNodeSwitcherPopoverBody(c, nodes, active.Record.NodeID) })
 		})
-	})
+	}).MinWidth(0)
 }
 
 type switcherRowSlots struct {
@@ -247,9 +253,7 @@ func (s *viewState) renderNodeSwitcherPopoverBody(c *ui.Context, nodes []core.No
 		studioTooltipGroup(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight), func() {
 			ui.Text(c, tr(c, "nodes.popover.title")).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Shrink(0).SingleLine()
 			popSummary := trf(c, "nodes.popover.summary", "online", online, "total", len(nodes))
-			sumEl := ui.Text(c, popSummary).
-				FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0).SingleLine()
-			studioTooltipIfTruncated(c, sumEl, popSummary, popSummary, t.Type.Caption, false)
+			truncText(c, popSummary, t.Type.Caption, 400, t.Color.FgSecondary, true).Grow(1)
 			refreshIconButton(c, tr(c, "nodes.popover.check_all"), s.nodes.checkAllBusy).
 				Size(28, 28).Disabled(s.busy || s.nodes.checkAllBusy || len(s.nodes.checking) > 0).OnClick(s.checkAllNodes)
 		})
@@ -264,13 +268,12 @@ func (s *viewState) renderNodeSwitcherPopoverBody(c *ui.Context, nodes []core.No
 
 		matched := 0
 		components.ScrollView(c, components.ScrollViewOptions{}).MaxHeight(310).Children(func() {
-			ui.Column(c).FillWidth().Gap(t.Density.Hairline).Children(func() {
+			vStack(c, t.Density.Hairline, func() {
 				for _, node := range nodes {
-					if !selectQueryMatches(searchSt.query, s.nodeName(c, node), s.nodeHardwareLabel(c, node)) {
-						continue
+					if selectQueryMatches(searchSt.query, s.nodeName(c, node), s.nodeHardwareLabel(c, node)) {
+						matched++
+						s.renderNodeSwitcherRow(c, node, node.Record.NodeID == activeID, slots)
 					}
-					matched++
-					s.renderNodeSwitcherRow(c, node, node.Record.NodeID == activeID, slots)
 				}
 			})
 		})
@@ -282,10 +285,7 @@ func (s *viewState) renderNodeSwitcherPopoverBody(c *ui.Context, nodes []core.No
 		addRow := ui.Row(c.Key("popover-add-node")).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
 			Padding(t.Density.Inset, t.Density.Row).Radius(t.Radius.Control).Role(ui.RoleButton).Focusable()
 		applyHoverPressBg(addRow, ui.Color{}, t.Color.SurfaceHover, t.Color.SurfacePressed, false)
-		if addRow.Clicked() {
-			s.nodes.switcherOpen = false
-			s.openAddNodeDialog()
-		}
+		addRow.OnClick(func() { s.nodes.switcherOpen = false; s.openAddNodeDialog() })
 		addRow.Children(func() {
 			ui.Box(c).Size(34, 20).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 				components.Icon(c, remixicon.Plus).Size(14, 14).TextColor(t.Color.Accent).Role(ui.RoleNone)
@@ -299,12 +299,8 @@ func (s *viewState) renderNodeSwitcherPopoverBody(c *ui.Context, nodes []core.No
 
 func (s *viewState) renderNodeSwitcherAvatar(c *ui.Context, node core.NodeSnapshot, selected bool, dotKind stateKind) {
 	t := tokens(c)
-	tileBg := t.Color.Sunken
-	iconTint := t.Color.FgSecondary
-	if selected {
-		tileBg = t.Color.Elevated
-		iconTint = t.Color.FgPrimary
-	}
+	tileBg := pick(selected, t.Color.Elevated, t.Color.Sunken)
+	iconTint := pick(selected, t.Color.FgPrimary, t.Color.FgSecondary)
 	ui.Box(c).Size(34, 34).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 		ui.Box(c).Size(32, 32).Radius(t.Radius.Control).Background(tileBg).Border(1, t.Color.BorderSubtle).
 			AlignItems(ui.Center).Justify(ui.Center).Children(func() {
@@ -323,19 +319,12 @@ func (s *viewState) renderNodeSwitcherRow(c *ui.Context, node core.NodeSnapshot,
 	name := s.nodeName(c, node)
 	isLocal := nodeID == core.LocalNodeID
 	checking := s.nodeChecking(nodeID)
-	dotKind := stateSuccess
-	if checking {
-		dotKind = stateActive
-	} else if !node.Online {
-		dotKind = stateNeutral
-	}
+	dotKind := nodeDotKind(checking, node.Online)
 
-	statusText := ""
-	statusColor := t.Color.FgTertiary
+	statusText, statusColor := "", t.Color.FgTertiary
 	switch {
 	case checking:
-		statusText = tr(c, "nodes.status.checking")
-		statusColor = stateColor(c, stateActive)
+		statusText, statusColor = tr(c, "nodes.status.checking"), stateColor(c, stateActive)
 	case isLocal:
 		if name != tr(c, "nodes.role.local") {
 			statusText = tr(c, "nodes.role.local")
@@ -346,10 +335,7 @@ func (s *viewState) renderNodeSwitcherRow(c *ui.Context, node core.NodeSnapshot,
 		statusText = trf(c, "nodes.status.latency_short", "ms", *node.LatencyMS)
 	}
 
-	subParts := []string{}
-	if hw := s.nodeHardwareLabel(c, node); hw != "" {
-		subParts = append(subParts, hw)
-	}
+	subParts := appendNonEmpty(nil, s.nodeHardwareLabel(c, node))
 	if !node.Online {
 		lastSeen := tr(c, "nodes.last_seen_unknown")
 		if seen := node.Record.LastSeenAt; seen != nil && !seen.IsZero() {
@@ -377,21 +363,18 @@ func (s *viewState) renderNodeSwitcherRow(c *ui.Context, node core.NodeSnapshot,
 		} else if selectBtn.Hovered() {
 			row.Background(t.Color.SurfaceHover)
 		}
-		if selectBtn.Clicked() {
-			s.nodes.switcherOpen = false
-			s.selectViewNode(nodeID)
-		}
+		selectBtn.OnClick(func() { s.nodes.switcherOpen = false; s.selectViewNode(nodeID) })
 		selectBtn.Children(func() {
 			s.renderNodeSwitcherAvatar(c, node, selected, dotKind)
-			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Row(c).FillWidth().MinWidth(0).MinHeight(badgeRowMinHeight(c)).AlignItems(ui.Center).Gap(t.Density.Tight + 2).Children(func() {
+			vGrow(c, 2, func() {
+				hRow(c, t.Density.Tight+2, func() {
 					txt := ui.Text(c, name).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Shrink(1).MinWidth(0).SingleLine()
 					if selected {
 						txt.Bold()
 						components.Icon(c, remixicon.Check).Size(14, 14).Shrink(0).TextColor(t.Color.Accent).Role(ui.RoleNone)
 					}
 					if ver := s.nodeCLIVersion(node); s.nodeCLIOutdated(node) && ver != "" {
-						inlineBadge(c, "v"+ver, stateWarning, badgeOptions{Size: sizeSM})
+						smBadge(c, "v"+ver, stateWarning, badgeSoft)
 					}
 					if statusText != "" {
 						statusMinW := tabularSampleWidth(c, tr(c, "nodes.status.checking"), t.Type.ShellLabel, 400)
@@ -399,18 +382,13 @@ func (s *viewState) renderNodeSwitcherRow(c *ui.Context, node core.NodeSnapshot,
 							ui.Text(c, statusText).FontSize(t.Type.ShellLabel).FontFeatures("tnum").TextColor(statusColor).SingleLine()
 						})
 					}
-				})
-				ui.Row(c).FillWidth().MinWidth(0).MinHeight(captionLineHeight(c)).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+				}).MinWidth(0).MinHeight(badgeRowMinHeight(c))
+				hRow(c, t.Density.Tight, func() {
 					if len(subParts) > 0 {
 						hwText := strings.Join(subParts, " · ")
-						if gpuHint := distinctNodeGPUHint(node, hwText); gpuHint != "" {
-							renderBrandHardwareIcon(c, gpuHint, 12, remixicon.Cpu, t.Color.FgSecondary)
-							ui.Text(c, hwText).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0).SingleLine()
-						} else {
-							ui.Text(c, hwText).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
-						}
+						renderHardwareCaptionLine(c, distinctNodeGPUHint(node, hwText), hwText, false)
 					}
-				})
+				}).MinWidth(0).MinHeight(captionLineHeight(c))
 			})
 		})
 
@@ -423,37 +401,21 @@ func (s *viewState) renderNodeSwitcherRow(c *ui.Context, node core.NodeSnapshot,
 					}
 				})
 			}
-
-			switcherGhostBtn := func(tip string, disabled bool, content func()) ui.Element {
-				b := components.Button(c, "", components.ButtonGhost).Size(28, 28).Padding(0).Radius(t.Radius.Control).
-					Label(tip + " · " + name).Disabled(disabled)
-				b.Children(content)
-				studioTooltip(c, b, tip)
-				return b
-			}
-			if switcherGhostBtn(tr(c, "nodes.action.check"), checking || s.busy, func() {
+			nodeSwitcherGhostBtn(c, tr(c, "nodes.action.check"), name, checking || s.busy, func() {
 				if checking {
 					dotLoader(c, dots.PatternRadar, 14, stateColor(c, stateActive), "")
 				} else {
 					components.Icon(c, remixicon.RefreshCw).Size(14, 14).TextColor(t.Color.FgSecondary).Role(ui.RoleNone)
 				}
-			}).Clicked() {
-				s.checkNode(nodeID)
-			}
-			if switcherGhostBtn(tr(c, "nodes.action.config"), false, func() {
+			}).OnClick(func() { s.checkNode(nodeID) })
+			nodeSwitcherGhostBtn(c, tr(c, "nodes.action.config"), name, false, func() {
 				components.Icon(c, remixicon.Eye).Size(14, 14).TextColor(t.Color.FgSecondary).Role(ui.RoleNone)
-			}).Clicked() {
-				s.nodes.switcherOpen = false
-				s.openNodeConfig(nodeID)
-			}
+			}).OnClick(func() { s.nodes.switcherOpen = false; s.openNodeConfig(nodeID) })
 			if slots.hasRemove {
 				if !isLocal {
-					if switcherGhostBtn(tr(c, "nodes.action.remove"), false, func() {
+					nodeSwitcherGhostBtn(c, tr(c, "nodes.action.remove"), name, false, func() {
 						components.Icon(c, remixicon.Trash).Size(14, 14).TextColor(stateColor(c, stateDanger)).Role(ui.RoleNone)
-					}).Clicked() {
-						s.nodes.switcherOpen = false
-						s.requestRemoveNode(nodeID)
-					}
+					}).OnClick(func() { s.nodes.switcherOpen = false; s.requestRemoveNode(nodeID) })
 				} else {
 					ui.Box(c).Size(28, 28).Shrink(0)
 				}

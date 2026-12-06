@@ -23,9 +23,7 @@ def loopback_host(address):
 
 def _process(pid, name, ticks, listeners):
     return {
-        "pid": pid,
-        "process_name": name,
-        "process_start_ticks": ticks,
+        "pid": pid, "process_name": name, "process_start_ticks": ticks,
         "listeners": sorted(set(listeners)),
     }
 

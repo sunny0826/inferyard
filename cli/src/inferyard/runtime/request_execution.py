@@ -5,11 +5,11 @@ import time
 from contextlib import suppress
 
 from inferyard.adapters.requests import request_body
-from inferyard.adapters.response_state import ResponseState
+from inferyard.adapters.http_stream import ResponseState
 from inferyard.analysis.scoring import ScoringContext, score_case
 from inferyard.contracts.validation import validate_document
 from inferyard.errors import EvidenceError, PreflightError
-from inferyard.evidence.request_snapshots import messages_sha256
+from inferyard.evidence.reference import messages_sha256
 from inferyard.runtime.service_observation import clean_observed, native, observe_service
 
 
@@ -70,7 +70,7 @@ class TrialRequests:
         key = f"{self.store.run_id}-{phase}-{self.ordinal}"
         body = request_body(self.config, prompt, stream=stream)
         if getattr(self.store, "cache_protocol", None):
-            from inferyard.contracts.cache_execution import request_value
+            from inferyard.contracts.engine_profiles import request_value
 
             body["cache_prompt"], body["n_cache_reuse"] = request_value(self.config, phase, self.ordinal), 0
         if getattr(self.store, "strict_output", False):

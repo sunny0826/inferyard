@@ -1,12 +1,11 @@
 """Offline proofs for frozen fixed-output and prefix-reuse request sequences."""
 
 from inferyard.adapters.requests import request_body
-from inferyard.contracts.cache_execution import request_value, validate_inputs
-from inferyard.contracts.fixed_output import enabled
+from inferyard.contracts.engine_profiles import request_value, validate_cache_inputs as validate_inputs
+from inferyard.contracts.local_engines import fixed_output_enabled as enabled
 from inferyard.errors import EvidenceError, PreflightError
-from inferyard.evidence.engine_capabilities import bound_capabilities, observation_sealed
+from inferyard.evidence.trial_evidence import bound_capabilities, observation_sealed, TrialEvidence
 from inferyard.evidence.native import expected_prompt, verify_sealed_request
-from inferyard.evidence.trial_evidence import TrialEvidence
 
 
 def verify_probe(effective, response, target):
@@ -30,9 +29,7 @@ def verify_probe(effective, response, target):
     if not known:
         raise PreflightError("strict_output_probe_not_verified")
     return {
-        "definition": "strict_fixed_output.v1",
-        "target_tokens": target,
-        "ignore_eos": True,
+        "definition": "strict_fixed_output.v1", "target_tokens": target, "ignore_eos": True,
         "source": "slots.params+probe.usage",
         "stop_scope": "empty_request_stop_not_exposed_by_slots",
     }
@@ -95,10 +92,7 @@ def verify_execution(
     if not strict or not any(e["phase"] == "formal" for e in starts):
         return
     _require_prism_engine(
-        root,
-        manifest,
-        reads,
-        capabilities,
+        root, manifest, reads, capabilities,
         unsealed_reason="strict_output_engine_evidence_unsealed",
         unverified_reason="strict_output_engine_unverified",
     )
@@ -117,8 +111,7 @@ def verify_execution(
         try:
             verify_probe(
                 reads.observation("effective_parameters", stage=stage),
-                ends.get(matching[0]["request_id"], {}),
-                workload["output_budget_tokens"],
+                ends.get(matching[0]["request_id"], {}), workload["output_budget_tokens"],
             )
         except PreflightError as exc:
             raise EvidenceError("strict_output_probe_evidence_invalid") from exc
@@ -139,11 +132,7 @@ def verify_cache_execution(
     memo = {} if expected_bodies is None else expected_bodies
     cases = {c["case_id"]: c for c in bundle["cases"]}
     _require_prism_engine(
-        root,
-        manifest,
-        reads,
-        capabilities,
-        unsealed_reason="cache_protocol_engine_unsealed",
+        root, manifest, reads, capabilities, unsealed_reason="cache_protocol_engine_unsealed",
         unverified_reason="cache_protocol_engine_unverified",
     )
     first = starts[0]

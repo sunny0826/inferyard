@@ -11,15 +11,8 @@ from pathlib import Path
 
 from inferyard import __version__
 from inferyard.contracts.node_protocol import (
-    DEFAULT_HUB_PORT,
-    EVENT_HELLO,
-    EVENT_PING,
-    EVENT_PONG,
-    HANDSHAKE_CONTROL_LINE,
-    HANDSHAKE_PAIR_LINE,
-    MAX_CONTROL_LINE_BYTES,
-    PAIRING_OPTION_REJECT,
-    encode_ndjson_frame,
+    DEFAULT_HUB_PORT, EVENT_HELLO, EVENT_PING, EVENT_PONG, HANDSHAKE_CONTROL_LINE,
+    HANDSHAKE_PAIR_LINE, MAX_CONTROL_LINE_BYTES, PAIRING_OPTION_REJECT, encode_ndjson_frame,
     normalize_pair_code,
 )
 from inferyard.node.autostart import AutostartManager, installation_marker
@@ -87,10 +80,7 @@ def _device_fields(snapshot: dict) -> dict:
     hardware = {k: v for k in ("cpu_model", "logical_cpus", "memory_total_bytes", "gpu") if (v := snapshot.get(k)) is not None}
     os_name, arch, plat = normalized_os_arch()
     return {
-        "hostname": socket.gethostname(),
-        "os": os_name,
-        "arch": arch,
-        "platform": plat,
+        "hostname": socket.gethostname(), "os": os_name, "arch": arch, "platform": plat,
         "cli_version": __version__,
         "hardware_summary": json.dumps(hardware, ensure_ascii=False, separators=(",", ":")),
         "device_snapshot": snapshot,
@@ -99,8 +89,7 @@ def _device_fields(snapshot: dict) -> dict:
 
 def pair_hello(code: str, *, autostart: bool, source_hint: str | None) -> dict:
     return {
-        "code": normalize_pair_code(code),
-        **_device_fields(device_snapshot()),
+        "code": normalize_pair_code(code), **_device_fields(device_snapshot()),
         "autostart_mode": "none" if not autostart else normalized_os_arch()[0],
         "source_hint": source_hint or "",
     }
@@ -108,8 +97,7 @@ def pair_hello(code: str, *, autostart: bool, source_hint: str | None) -> dict:
 
 def node_hello(config: dict, state_dir: Path) -> dict:
     return {
-        "node_id": config["node_id"],
-        **_device_fields(device_snapshot()),
+        "node_id": config["node_id"], **_device_fields(device_snapshot()),
         "autostart_installed": (state_dir / "autostart.json").exists(),
     }
 
@@ -171,15 +159,9 @@ def verify_paired_hub(state_dir: Path, hub: str, *, timeout: float = 15, config:
 
 
 def join(
-    *,
-    hubs: list[str] | tuple[str, ...] | str | None = None,
-    code: str,
-    ca_sha256: str | None = None,
-    state_dir: Path,
-    no_autostart: bool = False,
-    source_hint: str | None = None,
-    timeout: float = 120,
-    discover_port: int | None = None,
+    *, hubs: list[str] | tuple[str, ...] | str | None = None, code: str,
+    ca_sha256: str | None = None, state_dir: Path, no_autostart: bool = False,
+    source_hint: str | None = None, timeout: float = 120, discover_port: int | None = None,
     autostart_manager=None,
 ) -> dict:
     normalized_code = normalize_pair_code(code)
@@ -231,9 +213,7 @@ def join(
         raise
 
     result = {
-        "node_id": config["node_id"],
-        "state_dir": str(state_dir),
-        "hub_addrs": config["hub_addrs"],
+        "node_id": config["node_id"], "state_dir": str(state_dir), "hub_addrs": config["hub_addrs"],
         "autostart": {"mode": "none"},
     }
     if not no_autostart:

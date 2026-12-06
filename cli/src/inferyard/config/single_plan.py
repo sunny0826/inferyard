@@ -1,15 +1,11 @@
 """Compile single-service execution into the same frozen trial contract."""
 
-import hashlib
 import uuid
 
 from inferyard import SCHEMA_VERSION
-from inferyard.config.comparison_plan_safety import comparison_overhead
-from inferyard.config.planning import (
-    DEFAULT_DEFINITION_VERSIONS,
-    FIXED_SERIAL_EXECUTION,
-    compile_plan,
-)
+from inferyard._io import sha256_bytes
+from inferyard.config.comparison_plan import comparison_overhead
+from inferyard.config.planning import DEFAULT_DEFINITION_VERSIONS, FIXED_SERIAL_EXECUTION, compile_plan
 from inferyard.contracts.validation import Document, json_bytes, validated_dict
 
 
@@ -20,7 +16,7 @@ def local_safety(safety):
 def _doc_and_sha(kind: str, value):
     sha = value.sha256() if type(value) is Document and value.kind == kind else None
     parsed = validated_dict(kind, value)
-    return parsed, sha or hashlib.sha256(json_bytes(parsed)).hexdigest()
+    return parsed, sha or sha256_bytes(json_bytes(parsed))
 
 
 def compile_single_plan(config, bundle, *, experiment_id=None):
@@ -35,11 +31,8 @@ def compile_single_plan(config, bundle, *, experiment_id=None):
         "config": {"path": "config.frozen.json", "sha256": config_sha},
         "bundle": {"path": "bundle.json", "sha256": bundle_sha},
         "protocol": {"kind": "fixed", "case_ids": [c["case_id"] for c in bundle["cases"]]},
-        "repeats": 1,
-        "timeout_seconds": timeout,
-        "overhead_budget_seconds": overhead,
-        "input_target_tokens": None,
-        "output_budget_tokens": config["generation"]["max_tokens"],
+        "repeats": 1, "timeout_seconds": timeout, "overhead_budget_seconds": overhead,
+        "input_target_tokens": None, "output_budget_tokens": config["generation"]["max_tokens"],
     }
     return compile_plan(
         {
@@ -56,8 +49,7 @@ def compile_single_plan(config, bundle, *, experiment_id=None):
                 else {}
             ),
             "budget": {
-                "max_requests": count,
-                "max_wall_seconds": count * timeout + overhead,
+                "max_requests": count, "max_wall_seconds": count * timeout + overhead,
                 "min_disk_bytes": config["output"]["min_disk_bytes"],
                 "min_available_memory_bytes": config["output"]["min_available_memory_bytes"],
             },

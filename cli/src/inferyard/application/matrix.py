@@ -49,10 +49,7 @@ async def _run(request: CommandRequest):
 
 def execute(request: CommandRequest) -> tuple[int, CommandResult]:
     from inferyard.matrix.runner import (
-        START_TOKEN_ENV,
-        STARTED_MARKER,
-        MatrixBlocked,
-        acquire_output_lock,
+        START_TOKEN_ENV, STARTED_MARKER, MatrixBlocked, acquire_output_lock,
     )
 
     if request.command != "matrix run":
@@ -71,9 +68,7 @@ def execute(request: CommandRequest) -> tuple[int, CommandResult]:
     finally:
         if lock_fd is not None:
             os.close(lock_fd)
-    limitations = tuple(
-        reason for reason in (summary["blocked_reason"],) if reason is not None
-    )
+    limitations = tuple(reason for reason in (summary["blocked_reason"],) if reason is not None)
     return code, CommandResult(
         request.command,
         summary["status"],

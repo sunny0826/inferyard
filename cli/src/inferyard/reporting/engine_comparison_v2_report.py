@@ -5,18 +5,14 @@ from __future__ import annotations
 from pathlib import Path
 
 from inferyard.analysis.engine_comparison_v2 import DEFINITION, bundle_comparisons
-from inferyard.contracts.comparison_types import JSONRecord, JSONValue
-from inferyard.contracts.format_versions import require_version
-from inferyard.contracts.json_digest import is_hex
+from inferyard.contracts.json_digest import JSONRecord, JSONValue, require_version, is_hex
 from inferyard.contracts.validation import json_bytes, strict_json_loads
 from inferyard.errors import ContractError, EvidenceError, UnsupportedFormat
-from inferyard.evidence.formats import require_core
-from inferyard.evidence.legacy_presentation_seal import check_seal
-from inferyard.evidence.source_locations import relative_source, resolve_source
-from inferyard.evidence.storage import local_file
-from inferyard.evidence.verification_options import VerificationOptions
+from inferyard.evidence.storage import (
+    require_core, check_seal, relative_source, resolve_source, local_file, VerificationOptions,
+)
 from inferyard.reporting.export import require_only_files, write_files
-from inferyard.runtime.comparison_v2_read import derive_comparison_v2
+from inferyard.runtime.history_read import derive_comparison_v2
 
 RESULT = "engine-comparison.json"
 HTML = "report.html"
@@ -85,8 +81,7 @@ def build(
         "format_version": FORMAT_VERSION,
         "plan": {"path": relative_source(plan_path, out), "sha256": document["plan"]["sha256"]},
         "batch": {
-            "path": relative_source(batch_root, out),
-            "plan_sha256": document["plan"]["sha256"],
+            "path": relative_source(batch_root, out), "plan_sha256": document["plan"]["sha256"],
         },
         "run_set": document["run_set"],
         "handoff": document["handoff"],
@@ -201,9 +196,7 @@ def verify(root: Path, *, options: VerificationOptions) -> JSONRecord:
     if json_bytes(expected) != json_bytes(saved):
         raise EvidenceError("engine_comparison_recomputation_mismatch")
     return {
-        "verified": True,
-        "source_runs": len(saved["source_runs"]),
-        "sources_verified": True,
+        "verified": True, "source_runs": len(saved["source_runs"]), "sources_verified": True,
         "semantic_verified": True,
     }
 

@@ -225,7 +225,9 @@ func headerPlainIconButtonBase(c *ui.Context, label string) (ui.Element, float32
 
 func headerPlainIconButton(c *ui.Context, icon func() *ui.SVG, label string) ui.Element {
 	b, glyph := headerPlainIconButtonBase(c, label)
-	b.Children(func() { components.Icon(c, icon).Size(glyph, glyph).TextColor(tokens(c).Color.FgSecondary).Role(ui.RoleNone) })
+	b.Children(func() {
+		components.Icon(c, icon).Size(glyph, glyph).TextColor(tokens(c).Color.FgSecondary).Role(ui.RoleNone)
+	})
 	return b
 }
 

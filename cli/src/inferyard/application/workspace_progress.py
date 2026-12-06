@@ -5,7 +5,7 @@ import shlex
 from pathlib import Path
 
 from inferyard.bundles.registry import effective_metadata, is_context_speed_bundle
-from inferyard.config.workspace_inputs import latest, latest_preflight, preflight_files
+from inferyard.config.community_workspace import latest, latest_preflight, preflight_files
 from inferyard.provisioning.preparation_io import PreparationError, read_json
 
 _VALID_BUNDLE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
@@ -106,7 +106,7 @@ def run_records(workspace, results_root=None):
 
 
 def report_state(workspace, completed, reports_root=None):
-    from inferyard.evidence.source_locations import resolve_source
+    from inferyard.evidence.storage import resolve_source
     from inferyard.reporting.studio_report import read_studio_report
 
     root = reports_root if reports_root is not None else workspace / "reports"
@@ -219,14 +219,10 @@ def bundle_state(
     ]
     report_runs = None
     result = {
-        "bundle": name,
-        "phase": "preflight_missing",
+        "bundle": name, "phase": "preflight_missing",
         "candidate_path": str(candidate_path) if candidate_path else None,
-        "bound_path": str(bound_path) if bound_path else None,
-        "runs": [s for _, _, s in matching],
-        "next_action": "device_check",
-        "next_command": None,
-        "blocked_reason": None,
+        "bound_path": str(bound_path) if bound_path else None, "runs": [s for _, _, s in matching],
+        "next_action": "device_check", "next_command": None, "blocked_reason": None,
     }
     if preflight is None:
         result["next_command"] = device_command(workspace)
@@ -281,9 +277,7 @@ def bundle_state(
         if meta.get(field) is not None:
             result[field] = meta[field]
     if is_context_speed_bundle(bundle, name):
-        from inferyard.application.context_speed_progress import update
-
-        return update(workspace, result, bundle, bound, results_root=results_root)
+        return _update_context_speed(workspace, result, bundle, bound, results_root=results_root)
     return result, report_runs
 
 
@@ -349,3 +343,53 @@ def inspect_workspace(path, *, results_root=None, reports_root=None):
         "next_command": next_command,
         "default_scope_complete": bool(bundles) and action == "done",
     }
+
+
+def _update_context_speed(workspace, result, bundle, bound, *, results_root=None):
+    from inferyard.application.context_speed import read_inputs
+    from inferyard.config.context_speed_profile import classify_verified_inputs
+    from inferyard.config.plan_inputs import read_frozen_plan
+    from inferyard.contracts.json_digest import validate_batch_envelope
+    from inferyard.evidence.storage import read_json
+
+    batches, results = [], (results_root if results_root is not None else workspace / "results")
+    external_results = results_root is not None and results_root != workspace / "results"
+    if results.is_dir():
+        for path in results.iterdir():
+            if not path.is_dir() or not (path / "batch.json").exists():
+                continue
+            plan, loaded = read_frozen_plan(path / "frozen-plan/plan.json")
+            if external_results and not plan_belongs_to_workspace(workspace, plan):
+                continue
+            if not any(classify_verified_inputs(plan, i.config.to_dict(), i.bundle.to_dict()) for i in loaded.values()):
+                continue
+            runs_dir = path / "runs"
+            if runs_dir.is_dir() and any(
+                r.is_dir() and ((r / "inputs.json").exists() or (r / "run.json").exists()) and not (r / "manifest.json").exists()
+                for r in runs_dir.iterdir()
+            ):
+                validate_batch_envelope(read_json(path / "batch.json"), plan["plan_sha256"])
+                continue
+            _, loaded, _ = read_inputs(path)
+            if any(i.bundle.to_dict() == bundle for i in loaded.values()):
+                batches.append(path)
+    if (batch := latest(batches)) is not None:
+        result.update(phase="results_available", next_action="speed_results", next_command=command("speed-results", "--batch", batch), blocked_reason=None)
+    elif bound:
+        plans = []
+        if results.is_dir():
+            for path in results.iterdir():
+                if not path.is_dir() or not (path / "plan.json").exists():
+                    continue
+                plan, loaded = read_frozen_plan(path / "plan.json")
+                if external_results and not plan_belongs_to_workspace(workspace, plan):
+                    continue
+                if all(classify_verified_inputs(plan, i.config.to_dict(), i.bundle.to_dict()) and i.bundle.to_dict() == bundle for i in loaded.values()):
+                    plans.append(path / "plan.json")
+        if (frozen := latest(plans)):
+            result.update(phase="run_missing", next_action="run", blocked_reason=None, next_command=command("run", "--plan", frozen, "--output-root", new_output(results, "speed-batch")))
+            return result, None
+        result.update(phase="plan_missing", next_action="freeze_plan", blocked_reason=None, next_command=command("plan", "--preset", "context-speed", "--config", bound["config"], "--out", new_output(results, "speed-plan")))
+    elif result["next_action"] == "prepare_candidate":
+        result["next_command"] += ' --profile context-speed --context-size "${INFERYARD_CONTEXT_SIZE:?Choose 65536, 131072 or 262144}"'
+    return result, None

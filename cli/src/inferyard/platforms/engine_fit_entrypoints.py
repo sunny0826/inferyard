@@ -3,7 +3,7 @@
 import os
 from pathlib import Path
 
-from inferyard.contracts.local_environment import has_embedded_url_credentials
+from inferyard.contracts.local_engines import has_embedded_url_credentials
 from inferyard.errors import PreflightError
 
 PYTHON_INTERPRETER_FLAGS = ("-u", "-B", "-E", "-I", "-s", "-S", "-P", "-O", "-OO")

@@ -25,11 +25,7 @@ from inferyard.evidence.journal import TrialJournal, trial_inputs
 from inferyard.evidence.storage import sha256_file, verify_manifest
 from inferyard.evidence.trial_evidence import TrialEvidence
 from inferyard.platforms.identity import (
-    environment_snapshot,
-    process_start_ticks,
-    service_origin,
-    static_preflight,
-    verify_process,
+    environment_snapshot, process_start_ticks, service_origin, static_preflight, verify_process,
 )
 from inferyard.platforms.startup_arguments import replace_arguments
 from inferyard.platforms.telemetry import Sampler
@@ -173,17 +169,15 @@ async def execute_async(request, dependencies: Dependencies | None = None):
     validate_workload_inputs(workload, config, bundle, experiment_profile=plan["experiment"].get("profile"))
     out_root = Path(config["output"]["root"])
     store = TrialJournal(
-        out_root, plan, trial_id, config, bundle,
-        redactor=Redactor([secret] if secret else []), rerun_parent=parent,
-        diagnostic=request.diagnostic, kind=request.command, execution_mode="single",
-        scoring_context=scoring_context, source_identity=source_identity,
-        configuration_source=configuration_source,
-        pre_encoded_config=loaded.config.to_bytes(), pre_encoded_bundle=loaded.bundle.to_bytes(),
+        out_root, plan, trial_id, config, bundle, redactor=Redactor([secret] if secret else []),
+        rerun_parent=parent, diagnostic=request.diagnostic, kind=request.command,
+        execution_mode="single", scoring_context=scoring_context, source_identity=source_identity,
+        configuration_source=configuration_source, pre_encoded_config=loaded.config.to_bytes(),
+        pre_encoded_bundle=loaded.bundle.to_bytes(),
     )
     if parent:
         store.observe("parent", {
-            "run_id": parent["run"]["run_id"],
-            "path": str(request.from_run),
+            "run_id": parent["run"]["run_id"], "path": str(request.from_run),
             "manifest_sha256": sha256_file(request.from_run / "manifest.json"),
             "events_sha256": parent["events_sha256"],
         }, stage="prepare")

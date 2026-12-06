@@ -2,13 +2,15 @@ package pages
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
+	"strings"
+
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/icons/remixicon"
 	"inferyard/studio/internal/l10n"
-	"strings"
 )
 
 type deviceObject map[string]any
@@ -34,9 +36,7 @@ func (v deviceObject) valueWithMissing(key, missing string) string {
 func (v deviceObject) label(key string) string { return deviceLabel(v.value(key)) }
 func deviceItem(value any) deviceObject        { item, _ := value.(map[string]any); return deviceObject(item) }
 
-func deviceBytes(value any) string {
-	return deviceBytesWithMissing(value, l10n.TR("common.unknown"))
-}
+func deviceBytes(value any) string { return deviceBytesWithMissing(value, l10n.TR("common.unknown")) }
 func deviceBytesFor(c *ui.Context, value any) string {
 	return deviceBytesWithMissing(value, tr(c, "common.unknown"))
 }
@@ -59,13 +59,12 @@ func deviceBytesWithMissing(value any, missing string) string {
 	}
 	return fmt.Sprintf("%d B", v)
 }
+
 func deviceMeasurement(v deviceObject, key string, capacity bool) string {
 	return deviceMeasurementWith(v, key, capacity, l10n.TR("common.unknown"), deviceLabel)
 }
 func deviceMeasurementFor(c *ui.Context, v deviceObject, key string, capacity bool) string {
-	return deviceMeasurementWith(v, key, capacity, tr(c, "common.unknown"), func(code string) string {
-		return deviceLabelFor(c, code)
-	})
+	return deviceMeasurementWith(v, key, capacity, tr(c, "common.unknown"), func(code string) string { return deviceLabelFor(c, code) })
 }
 func deviceMeasurementWith(v deviceObject, key string, capacity bool, missing string, label func(string) string) string {
 	value := v.valueWithMissing(key, missing)
@@ -81,15 +80,15 @@ func deviceMeasurementWith(v deviceObject, key string, capacity bool, missing st
 	}
 	return value
 }
+
 func deviceGPUVRAMFor(c *ui.Context, v deviceObject) string {
 	if v["memory_total_bytes"] == nil && strings.TrimSpace(v.valueWithMissing("memory_kind", "")) == "shared_host" {
 		return tr(c, "device.label.shared_host_memory")
 	}
 	return deviceMeasurementFor(c, v, "memory_total_bytes", true)
 }
-func deviceRow(c *ui.Context, label, value string) {
-	deviceRowWithIcon(c, label, value, nil)
-}
+
+func deviceRow(c *ui.Context, label, value string) { deviceRowWithIcon(c, label, value, nil) }
 
 func deviceRowWithIcon(c *ui.Context, label, value string, icon func()) {
 	t := tokens(c)
@@ -99,25 +98,24 @@ func deviceRowWithIcon(c *ui.Context, label, value string, icon func()) {
 			ui.Text(c, value).Grow(1).MinWidth(0).FontFeatures("tnum").Selectable().Label(ariaLabel)
 			return
 		}
-		ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Tight + 2).Children(func() {
+		hCenter(c, t.Density.Tight+2, func() {
 			ui.Box(c).Size(15, 15).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(icon)
 			ui.Text(c, value).Grow(1).MinWidth(0).FontFeatures("tnum").Selectable().Label(ariaLabel)
-		})
+		}).Grow(1).MinWidth(0)
 	}
 	if compactLayout(c) {
-		ui.Column(c).Gap(t.Density.Tight).Children(func() {
-			ui.Text(c, label).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+		vStack(c, t.Density.Tight, func() {
+			secondaryCaption(c, label)
 			renderValue()
 		})
 		return
 	}
 	ui.Row(c).AlignItems(ui.Start).Gap(t.Density.Section).Padding(t.Density.Hairline, 0).Children(func() {
-		ui.Box(c).Width(c.Theme().Rem(10)).Shrink(0).Padding(2, 0, 0, 0).Children(func() {
-			ui.Text(c, label).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-		})
+		ui.Box(c).Width(c.Theme().Rem(10)).Shrink(0).Padding(2, 0, 0, 0).Children(func() { secondaryCaption(c, label) })
 		renderValue()
 	})
 }
+
 func (s *viewState) refreshDevice() {
 	if s.simulate(previewRefreshDevice) {
 		return
@@ -128,33 +126,30 @@ func (s *viewState) refreshDevice() {
 func (s *viewState) deviceCollectionBlocked() bool { return s.busy || s.device.Refreshing }
 
 func parseDeviceSnapshot(raw json.RawMessage) (deviceObject, error) {
-	var snapshot deviceObject
 	raw = bytes.TrimSpace(raw)
-	var parseError error
-	if len(raw) > 0 && string(raw) != "null" {
-		if !json.Valid(raw) {
-			parseError = fmt.Errorf("invalid snapshot")
-		} else {
-			decoder := json.NewDecoder(bytes.NewReader(raw))
-			decoder.UseNumber()
-			parseError = decoder.Decode(&snapshot)
-		}
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil, nil
 	}
-	return snapshot, parseError
+	if !json.Valid(raw) {
+		return nil, fmt.Errorf("invalid snapshot")
+	}
+	var snapshot deviceObject
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	return snapshot, decoder.Decode(&snapshot)
 }
 
 func deviceHardwareRows(c *ui.Context, hw deviceObject) {
 	t := tokens(c)
+	brandIcon := func(hint string) func() {
+		if svg, _ := resolveBrandHardwareIcon(hint); svg != nil {
+			return func() { renderBrandHardwareIcon(c, hint, 14, remixicon.Cpu, t.Color.FgPrimary) }
+		}
+		return nil
+	}
 	cpuModel := deviceMeasurementFor(c, hw, "cpu_model", false)
-	cpuHint := cpuModel
-	if hw.flag("apple_silicon") {
-		cpuHint = "apple " + cpuHint
-	}
-	var cpuIcon func()
-	if svg, _ := resolveBrandHardwareIcon(cpuHint); svg != nil {
-		cpuIcon = func() { renderBrandHardwareIcon(c, cpuHint, 14, remixicon.Cpu, t.Color.FgPrimary) }
-	}
-	deviceRowWithIcon(c, tr(c, "device.hardware.cpu"), trf(c, "device.hardware.cpu_value", "model", cpuModel, "cores", deviceMeasurementFor(c, hw, "logical_cpus", false)), cpuIcon)
+	cpuHint := pick(hw.flag("apple_silicon"), "apple "+cpuModel, cpuModel)
+	deviceRowWithIcon(c, tr(c, "device.hardware.cpu"), trf(c, "device.hardware.cpu_value", "model", cpuModel, "cores", deviceMeasurementFor(c, hw, "logical_cpus", false)), brandIcon(cpuHint))
 	if hw["physical_cpus"] != nil {
 		deviceRow(c, tr(c, "device.hardware.physical_cores"), deviceMeasurementFor(c, hw, "physical_cpus", false))
 	}
@@ -165,59 +160,35 @@ func deviceHardwareRows(c *ui.Context, hw deviceObject) {
 	for i, item := range devices {
 		v := deviceItem(item)
 		name := v.valueFor(c, "name")
-		gpuHint := name
+		parts, gpuHint := []string{name}, name
 		if arch := strings.TrimSpace(fmt.Sprint(v["arch_family"])); v["arch_family"] != nil && arch != "" {
-			name += " · " + arch
-			gpuHint += " " + arch
+			parts, gpuHint = append(parts, arch), gpuHint+" "+arch
 		}
 		if v["cores"] != nil {
-			name += " · " + trf(c, "common.gpu_cores", "cores", v.valueFor(c, "cores"))
+			parts = append(parts, trf(c, "common.gpu_cores", "cores", v.valueFor(c, "cores")))
 		}
 		if v.flag("metal_supported") {
-			name += " · " + tr(c, "device.hardware.metal_supported")
-			gpuHint += " apple metal"
+			parts, gpuHint = append(parts, tr(c, "device.hardware.metal_supported")), gpuHint+" apple metal"
 		}
 		if drv := strings.TrimSpace(fmt.Sprint(v["driver_version"])); v["driver_version"] != nil && drv != "" {
-			name += " · " + trf(c, "device.hardware.driver_version", "version", drv)
+			parts = append(parts, trf(c, "device.hardware.driver_version", "version", drv))
 		}
-		label := "GPU"
-		if len(devices) > 1 {
-			label = fmt.Sprintf("GPU %d", i+1)
-		}
-		var gpuIcon func()
-		if svg, _ := resolveBrandHardwareIcon(gpuHint); svg != nil {
-			hintCopy := gpuHint
-			gpuIcon = func() { renderBrandHardwareIcon(c, hintCopy, 14, remixicon.Cpu, t.Color.FgPrimary) }
-		}
-		deviceRowWithIcon(c, label, name, gpuIcon)
+		label := pick(len(devices) > 1, fmt.Sprintf("GPU %d", i+1), "GPU")
+		deviceRowWithIcon(c, label, joinParts(parts), brandIcon(gpuHint))
 		deviceRow(c, trf(c, "device.hardware.gpu_vram", "label", label), deviceGPUVRAMFor(c, v))
 	}
 	if len(devices) == 0 {
-		value := emptyGPUReasonLabel(c, gpu)
-		if value == "" {
-			value = "—"
-		}
-		deviceRow(c, "GPU", value)
+		deviceRow(c, "GPU", cmp.Or(emptyGPUReasonLabel(c, gpu), "—"))
 	}
 	if feats := hw.object("cpu_features"); len(feats) > 0 {
-		var flags []string
-		if feats.flag("avx2") {
-			flags = append(flags, "AVX2")
-		}
-		if feats.flag("avx512f") || feats.flag("avx512") {
-			flags = append(flags, "AVX-512")
-		}
+		flags := appendNonEmpty(nil, pick(feats.flag("avx2"), "AVX2", ""), pick(feats.flag("avx512f") || feats.flag("avx512"), "AVX-512", ""))
 		if len(flags) > 0 {
-			deviceRow(c, tr(c, "device.hardware.instruction_set"), strings.Join(flags, " · "))
+			deviceRow(c, tr(c, "device.hardware.instruction_set"), joinParts(flags))
 		}
 	}
 	deviceRow(c, tr(c, "device.hardware.disk_free"), deviceMeasurementFor(c, hw, "disk_free_bytes", true))
 	if online, ok := hw["ac_online"].(bool); ok {
-		power := tr(c, "device.hardware.power_battery")
-		if online {
-			power = tr(c, "device.hardware.power_ac")
-		}
-		deviceRow(c, tr(c, "device.hardware.power"), power)
+		deviceRow(c, tr(c, "device.hardware.power"), pick(online, tr(c, "device.hardware.power_ac"), tr(c, "device.hardware.power_battery")))
 	}
 	architecture := hw.valueFor(c, "architecture")
 	var archIcon func()
@@ -264,14 +235,10 @@ func deviceLabelForLocale(locale, value string) string {
 	return value
 }
 
-func deviceLabel(value string) string {
-	return deviceLabelForLocale("", value)
-}
-
+func deviceLabel(value string) string { return deviceLabelForLocale("", value) }
 func deviceLabelFor(c *ui.Context, value string) string {
 	return deviceLabelForLocale(contextLocale(c), value)
 }
-
 func localizedDeviceNotes(notes []string) []string {
 	return localizedDeviceNotesWith(notes, deviceLabel)
 }
@@ -280,16 +247,14 @@ func localizedDeviceNotesWith(notes []string, lookup func(string) string) []stri
 	if len(notes) == 0 {
 		return nil
 	}
-	seen := make(map[string]bool, len(notes))
-	out := make([]string, 0, len(notes))
+	seen, out := make(map[string]bool, len(notes)), make([]string, 0, len(notes))
 	for _, note := range notes {
 		key := strings.TrimSpace(note)
 		if key == "" || seen[key] {
 			continue
 		}
 		seen[key] = true
-		label := strings.TrimSpace(lookup(key))
-		if label != "" {
+		if label := strings.TrimSpace(lookup(key)); label != "" {
 			out = append(out, label)
 		}
 	}

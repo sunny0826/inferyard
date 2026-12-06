@@ -8,40 +8,22 @@ from importlib import import_module
 
 from inferyard.contracts.schema_names import SCHEMA_NAMES
 
-_ALL_MODULES: tuple[str, ...] = ("analysis", "provisioning", "execution", "daemons")
+_ALL_MODULES: tuple[str, ...] = ("analysis", "provisioning", "execution")
 
 _COMMAND_MODULE_MAP: dict[str, str] = {
     **dict.fromkeys(
         (
-            "bundles",
-            "progress",
-            "memory-check",
-            "device-check",
-            "catalogue",
-            "plan",
-            "verify",
-            "speed-results",
-            "repeat-summary",
-            "report",
-            "rescore",
-            "export",
-            "public",
-            "compare",
-            "compare-engines",
-            "compare-plan",
-            "filter-candidates",
+            "bundles", "progress", "memory-check", "device-check", "catalogue", "plan", "verify",
+            "speed-results", "repeat-summary", "report", "rescore", "export", "public",
+            "compare", "compare-engines", "compare-plan", "filter-candidates",
         ),
         "analysis",
     ),
+    **dict.fromkeys(("assets", "init", "runtime", "config", "engine", "model", "serve"), "provisioning"),
     **dict.fromkeys(
-        ("assets", "init", "runtime", "config", "engine", "model", "serve"),
-        "provisioning",
-    ),
-    **dict.fromkeys(
-        ("probe", "run", "resume", "overhead", "prepare-length", "extension", "engine-fit", "matrix", "service"),
+        ("probe", "run", "resume", "overhead", "prepare-length", "extension", "engine-fit", "matrix", "service", "join", "agent", "worker", "mcp"),
         "execution",
     ),
-    **dict.fromkeys(("join", "agent", "worker", "mcp"), "daemons"),
 }
 
 

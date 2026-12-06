@@ -22,8 +22,7 @@ _NON_DOWNLOAD_SIZE_LABELS = ("memory", "ram", "vram", "disk", "free", "available
 _CMAKE_PCT_RE = re.compile(r"^\[\s*(\d{1,3})%\]\s*(.*)$")
 _NINJA_STEP_RE = re.compile(r"^\[(\d+)/(\d+)\]\s*(.*)$")
 _UNIT_MULTIPLIERS = {
-    "kb": 1_000, "kib": 1024, "mb": 1_000_000, "mib": 1024**2,
-    "gb": 1_000_000_000, "gib": 1024**3,
+    "kb": 1_000, "kib": 1024, "mb": 1_000_000, "mib": 1024**2, "gb": 1_000_000_000, "gib": 1024**3,
 }
 
 

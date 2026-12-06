@@ -2,10 +2,8 @@
 
 import statistics
 
-from inferyard.contracts.comparison_types import JSONRecord
-from inferyard.contracts.engine_comparison import CROSS_FORMAT, PENDING
-from inferyard.contracts.engine_profiles import TUNING_KEYS
-from inferyard.contracts.engine_tuning import observe
+from inferyard.contracts.json_digest import JSONRecord
+from inferyard.contracts.engine_profiles import CROSS_FORMAT, PENDING, TUNING_KEYS, observe
 from inferyard.errors import EvidenceError
 
 DEFINITION = "engine-comparison.v1"

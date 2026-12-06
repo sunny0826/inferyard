@@ -14,10 +14,7 @@ from urllib.parse import urlsplit
 
 from inferyard.application.types import CommandRequest
 from inferyard.contracts.node_protocol import (
-    CANCEL_MARKER_FILENAME,
-    EVENT_JOB_UPDATED,
-    JOB_ACTION_CANDIDATE_RUN,
-    JOB_ACTION_CONTEXT_SPEED,
+    CANCEL_MARKER_FILENAME, EVENT_JOB_UPDATED, JOB_ACTION_CANDIDATE_RUN, JOB_ACTION_CONTEXT_SPEED,
 )
 from inferyard.contracts.validation import Document
 from inferyard.node._common import SAFE_ID_CHARS, now_iso, set_status, write_atomic_json
@@ -181,12 +178,10 @@ class JobRunner:
                 if binding_path is None:
                     binding_path = _prepare_rerun_binding(self.root / job_id, from_run, endpoint_override)
             return CommandRequest(
-                "resume" if action == "resume" else "run",
-                from_run=from_run,
+                "resume" if action == "resume" else "run", from_run=from_run,
                 endpoint_url=endpoint_override["url"] if endpoint_override else None,
                 server_pid=endpoint_override.get("server_pid") if endpoint_override else None,
-                service_binding_path=binding_path,
-                output_root=output_root,
+                service_binding_path=binding_path, output_root=output_root,
             )
 
         from inferyard.config.loader import load_config
@@ -261,9 +256,7 @@ class JobRunner:
 
     async def _start_candidate_run(self, params: dict) -> dict:
         from inferyard.node.job_orchestrator import (
-            build_initial_candidate_record,
-            run_candidate_job,
-            validate_candidate_run_params,
+            build_initial_candidate_record, run_candidate_job, validate_candidate_run_params,
         )
 
         spec = validate_candidate_run_params(params)
@@ -281,9 +274,7 @@ class JobRunner:
 
     async def _start_context_speed(self, params: dict) -> dict:
         from inferyard.node.job_context_speed import (
-            build_initial_speed_record,
-            run_context_speed_job,
-            validate_context_speed_params,
+            build_initial_speed_record, run_context_speed_job, validate_context_speed_params,
         )
 
         spec = validate_context_speed_params(params)

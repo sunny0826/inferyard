@@ -7,15 +7,17 @@ import math
 import os
 import platform
 import stat
-import tempfile
 from contextlib import contextmanager
-from datetime import UTC, datetime
 from pathlib import Path
 
+from inferyard._io import (
+    atomic_write_bytes as _atomic_write_bytes, now_iso as _now_iso, sha256_bytes as sha256,
+    sha256_file as sha256_file,
+)
 from inferyard.contracts.validation import strict_json_loads
 from inferyard.errors import ContractError, PreflightError
 from inferyard.platforms.output_tree import anchored
-from inferyard.platforms.platform_io import is_reparse, sync_directory
+from inferyard.platforms.platform_io import is_reparse
 
 
 class PreparationError(RuntimeError):
@@ -24,6 +26,34 @@ class PreparationError(RuntimeError):
         self.code = code
         self.details = details
         super().__init__(reason)
+
+
+def failure_details(stage: str, cause: str) -> dict[str, str]:
+    return {"failure_stage": stage, "failure_cause": cause}
+
+
+def classify_http_status(status_code: int) -> str:
+    if status_code in (401, 403):
+        return "auth_required"
+    return {404: "not_found", 429: "rate_limited"}.get(status_code, "upstream_http_error")
+
+
+def classify_httpx_error(exc: Exception) -> str:
+    import httpx
+
+    if isinstance(exc, httpx.TimeoutException):
+        return "network_timeout"
+    if isinstance(exc, (httpx.ConnectError, httpx.ProxyError, httpx.NetworkError, httpx.RemoteProtocolError)):
+        return "connection_error"
+    return "transfer_error"
+
+
+def classify_os_error(exc: OSError) -> str:
+    if exc.errno == errno.ENOSPC:
+        return "disk_full"
+    if isinstance(exc, PermissionError) or exc.errno in (errno.EACCES, errno.EPERM):
+        return "permission_denied"
+    return "io_error"
 
 
 def native_platform():
@@ -56,20 +86,8 @@ def read_json(path, reason="invalid_input"):
         raise PreparationError(reason) from None
 
 
-def sha256(raw):
-    return hashlib.sha256(raw).hexdigest()
-
-
-def sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with Path(path).open("rb") as stream:
-        while chunk := stream.read(1024 * 1024):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
 def utc_now_iso() -> str:
-    return datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
+    return _now_iso(z_suffix=True, timespec="seconds")
 
 
 def validate_positive_timeout(seconds, *, reason: str = "invalid_input") -> float:
@@ -83,17 +101,9 @@ def validate_positive_timeout(seconds, *, reason: str = "invalid_input") -> floa
 
 
 def resolve_output_path(
-    out,
-    *,
-    resume: bool,
-    inputs=(),
-    stage: str = "preflight",
-    mkdir_parent: bool = False,
-    require_dir_on_resume: bool = False,
-    classify_cause: bool = True,
+    out, *, resume: bool, inputs=(), stage: str = "preflight",
+    mkdir_parent: bool = False, require_dir_on_resume: bool = False, classify_cause: bool = True,
 ) -> Path:
-    from inferyard.provisioning.acquire_errors import classify_os_error, failure_details
-
     try:
         if mkdir_parent:
             Path(out).absolute().parent.mkdir(parents=True, exist_ok=True)
@@ -103,9 +113,7 @@ def resolve_output_path(
             if not parent.is_dir():
                 raise NotADirectoryError(parent)
             out_path = parent / candidate.name
-            if require_dir_on_resume and os.path.lexists(out_path) and (
-                linked(out_path) or not out_path.is_dir()
-            ):
+            if require_dir_on_resume and os.path.lexists(out_path) and (linked(out_path) or not out_path.is_dir()):
                 raise PreparationError("output_exists")
             return out_path
         return new_path(out, inputs=inputs)
@@ -115,30 +123,11 @@ def resolve_output_path(
 
 
 def atomic_write_bytes(
-    target: Path,
-    data: bytes,
-    *,
-    prefix: str = ".tmp-",
-    mode: int = 0o600,
-    sync_parent: bool = True,
+    target: Path, data: bytes, *, prefix: str = ".tmp-", mode: int = 0o600, sync_parent: bool = True
 ) -> Path:
-    fd, tmp_name = tempfile.mkstemp(dir=target.parent, prefix=prefix, suffix=".tmp")
-    tmp_path = Path(tmp_name)
-    try:
-        with os.fdopen(fd, "wb") as stream:
-            stream.write(data)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.chmod(tmp_path, mode)
-        os.replace(tmp_path, target)
-        if sync_parent:
-            sync_directory(target.parent)
-    finally:
-        try:
-            tmp_path.unlink(missing_ok=True)
-        except OSError:
-            pass
-    return target.resolve(strict=True)
+    return _atomic_write_bytes(
+        target, data, prefix=prefix, mode=mode, sync_parent=sync_parent, resolve_result=True
+    )
 
 
 def write_installation_file(target: Path, payload: dict, *, resume: bool) -> str:

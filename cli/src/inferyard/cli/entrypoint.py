@@ -24,20 +24,15 @@ def _internal_error(exc: Exception, argv: Sequence[str], command: str) -> Comman
     detail = _internal_error_detail(exc, argv)
     print(f"internal tool error: {detail}" if detail else "internal tool error", file=sys.stderr)
     return CommandResult(
-        command,
-        "error",
-        limitations=("tool_internal_error",),
+        command, "error", limitations=("tool_internal_error",),
         details={"detail": detail} if detail else None,
     )
 
 
 def run(
-    argv: Sequence[str] | None,
-    *,
-    handlers: Mapping[str, Handler] | None,
+    argv: Sequence[str] | None, *, handlers: Mapping[str, Handler] | None,
     parser_factory: Callable[[], Parser],
-    request_factory: Callable[[argparse.Namespace], CommandRequest],
-    backend: Handler,
+    request_factory: Callable[[argparse.Namespace], CommandRequest], backend: Handler,
 ) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     command, output_format = presentation_context(argv)
@@ -99,8 +94,7 @@ def run(
                 "blocked",
                 limitations=("unsupported_format",),
                 details={
-                    "artifact": exc.artifact,
-                    "saved_version": exc.saved,
+                    "artifact": exc.artifact, "saved_version": exc.saved,
                     "supported_versions": exc.supported,
                 },
             ),
@@ -110,9 +104,7 @@ def run(
         code, result = (
             2,
             CommandResult(
-                command,
-                "blocked",
-                limitations=("invalid_input",),
+                command, "blocked", limitations=("invalid_input",),
                 details={"field": exc.path, "reason": redact_sensitive_text(exc.reason)},
             ),
         )
@@ -122,9 +114,7 @@ def run(
         code, result = (
             2,
             CommandResult(
-                command,
-                "blocked",
-                limitations=("invalid_input",),
+                command, "blocked", limitations=("invalid_input",),
                 details={"reason": redact_argv_secrets(raw_reason, argv)},
             ),
         )
@@ -142,8 +132,7 @@ def run(
     except EvidenceError as exc:
         print("evidence integrity or storage error", file=sys.stderr)
         code, result = (
-            4,
-            CommandResult(command, "error", limitations=(safe_reason(exc, "evidence_error"),)),
+            4, CommandResult(command, "error", limitations=(safe_reason(exc, "evidence_error"),)),
         )
     except OSError:
         print("local input/output error; check file accessibility", file=sys.stderr)

@@ -8,29 +8,17 @@ import uuid
 import httpx
 
 from inferyard.adapters.http_stream import (
-    loopback_client,
-    read_bounded_bytes,
-    safe_emitter,
-    usage_payload,
+    ResponseState, loopback_client, read_bounded_bytes, safe_emitter, usage_payload,
 )
 from inferyard.adapters.lab_generation import GenerationDecoder
 from inferyard.adapters.lab_parameters import LabParameters
 from inferyard.adapters.native_observation import NativeObservation, OpenAIGenerationDecoder
-from inferyard.adapters.response_state import ResponseState
 from inferyard.contracts.engine_timing import capture_timings
 from inferyard.contracts.lab_observation import (
-    ObservationTracker,
-    is_idle,
-    parse_cancel,
-    parse_identity,
-    parse_lifecycle,
-    parse_request,
+    ObservationTracker, is_idle, parse_cancel, parse_identity, parse_lifecycle, parse_request,
 )
 from inferyard.contracts.lab_observation_json import (
-    MAX_GENERATION_WIRE_BYTES,
-    MAX_RESPONSE_BYTES,
-    LabProtocolError,
-    load_strict,
+    MAX_GENERATION_WIRE_BYTES, MAX_RESPONSE_BYTES, LabProtocolError, load_strict,
 )
 from inferyard.contracts.redaction import Redactor
 from inferyard.errors import PreflightError
@@ -289,3 +277,11 @@ class LabAdapter(LabParameters, NativeObservation):
             except PreflightError:
                 error += "_cancel_unconfirmed"
         return state.terminal(terminal_ns if error is None else time.monotonic_ns(), error)
+
+
+class KVMemAdapter(LabAdapter):
+    engine_id = "kvmem"
+
+
+class NInferAdapter(LabAdapter):
+    engine_id = "ninfer"

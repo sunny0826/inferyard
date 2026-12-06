@@ -10,32 +10,23 @@ from pathlib import Path
 
 from inferyard import SCHEMA_VERSION
 from inferyard.config.loader import (
-    bundle_document_for_sha,
-    load_config,
-    read_document,
-    validate_runtime_config,
+    bundle_document_for_sha, load_config, read_document, validate_runtime_config,
 )
 from inferyard.config.plan_inputs import runtime_snapshot, source_bytes, validate_workload_inputs
 from inferyard.contracts.plan_math import plan_hash, workload_budget
-from inferyard.contracts.position_cases import register_position_families
-from inferyard.contracts.scoring_version import SCORER_VERSION
+from inferyard.contracts.local_engines import register_position_families
+from inferyard.contracts.json_digest import SCORER_VERSION
 from inferyard.contracts.validation import json_bytes, strict_json_loads, validate_document
 from inferyard.contracts.validation_cache import command_validation
 from inferyard.errors import ContractError, EvidenceError
-from inferyard.evidence.formats import require_core, require_input
-from inferyard.evidence.storage import atomic_bytes
+from inferyard.evidence.storage import require_core, require_input, atomic_bytes
 
 FIXED_SERIAL_EXECUTION = {
-    "concurrency": 1,
-    "automatic_retries": 0,
-    "order": "fixed",
-    "seed": None,
+    "concurrency": 1, "automatic_retries": 0, "order": "fixed", "seed": None,
     "service_transition": "operator_verified",
 }
 DEFAULT_DEFINITION_VERSIONS = {
-    "measurement": "phase2.v1",
-    "scoring": SCORER_VERSION,
-    "comparison": "phase2.v1",
+    "measurement": "phase2.v1", "scoring": SCORER_VERSION, "comparison": "phase2.v1",
 }
 
 
@@ -73,13 +64,9 @@ def compile_plan(experiment):
                 random.Random(seed).shuffle(order)
             trials.append({
                 "trial_id": "trial-" + hashlib.sha256(key.encode()).hexdigest()[:32],
-                "workload_id": workload["workload_id"],
-                "repeat_index": repetition,
-                "case_order": order,
-                "request_limit": limit,
-                "request_budget_seconds": seconds,
-                "total_budget_seconds": total,
-                "requires_service_handoff": True,
+                "workload_id": workload["workload_id"], "repeat_index": repetition,
+                "case_order": order, "request_limit": limit, "request_budget_seconds": seconds,
+                "total_budget_seconds": total, "requires_service_handoff": True,
             })
     plan = {
         "schema_version": SCHEMA_VERSION,

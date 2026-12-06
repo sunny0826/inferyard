@@ -91,11 +91,8 @@ class NativeObservation:
 
     def native_budget(self, config):
         return {
-            "input_tokens": None,
-            "output_budget": config["generation"]["max_tokens"],
-            "template_prompt_sha256": None,
-            "source": None,
-            "verification": "not_observed",
+            "input_tokens": None, "output_budget": config["generation"]["max_tokens"],
+            "template_prompt_sha256": None, "source": None, "verification": "not_observed",
             "missing_reason": "exact_template_budget_unavailable",
         }
 

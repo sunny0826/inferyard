@@ -1,7 +1,6 @@
 package core
 
 import (
-	"os"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -9,103 +8,86 @@ import (
 
 func createManagedPython(t *testing.T, venvDir string) {
 	t.Helper()
-	python := managedEnginePython(venvDir)
-	mustWriteFile(t, python, []byte("python"), 0o755)
+	mustWriteFile(t, managedEnginePython(venvDir), []byte("python"), 0o755)
+}
+
+func writeManagedReceiptFixture(t *testing.T, dir, family, version, mode, sourceURL string) {
+	t.Helper()
+	mustWriteJSON(t, filepath.Join(dir, managedEngineReceiptName), managedEngineReceipt{
+		Definition: managedEngineDefinition, Family: family, Version: version, InstallMode: mode, SourceURL: sourceURL, InstalledAt: "2026-12-03T04:00:00Z",
+	}, 0o600)
 }
 
 func TestManagedVenvRegistryInspectAndDelete(t *testing.T) {
 	_, workspace := isolatedHomeAndBase(t)
 	s := testService(t, assetTestExec)
-	s.settings.WorkspaceRoot = &workspace
 	installDir := filepath.Join(workspace, "engines", "mlx-lm-0.32.2")
-	installationPath := filepath.Join(installDir, "installation.json")
 	createManagedPython(t, filepath.Join(installDir, "venv"))
-	declaration := []byte(`{"schema_version":3,"definition":"local-engine-installation.v1","family":"mlx-lm","executable":"python","environment":{}}`)
-	mustWriteFile(t, installationPath, declaration, 0o600)
-	if failure := writeManagedEngineReceipt(installDir, managedEngineReceipt{
-		Definition: managedEngineDefinition, Family: "mlx-lm", Version: "0.32.2", InstallMode: managedEngineVenvInstallMode,
-	}); failure != nil {
-		t.Fatal(failure)
-	}
-	externalPath := filepath.Join(workspace, "external", "installation.json")
-	mustWriteFile(t, externalPath, declaration, 0o600)
+	installationPath := writeTestInstallation(t, installDir, "mlx-lm", map[string]any{"executable": "python", "environment": map[string]string{}})
+	writeManagedReceiptFixture(t, installDir, "mlx-lm", "0.32.2", managedEngineVenvInstallMode, "")
+
+	externalPath := writeTestInstallation(t, filepath.Join(workspace, "external"), "mlx-lm", map[string]any{"executable": "python", "environment": map[string]string{}})
 	discoveredDir := filepath.Join(workspace, "engines", "mlx-lm-discovered")
-	discoveredPath := filepath.Join(discoveredDir, "installation.json")
-	mustWriteFile(t, discoveredPath, declaration, 0o600)
-	if failure := writeManagedEngineReceipt(discoveredDir, managedEngineReceipt{
-		Definition: managedEngineDefinition, Family: "mlx-lm", Version: "0.32.2", InstallMode: managedEngineVenvInstallMode,
-	}); failure != nil {
-		t.Fatal(failure)
-	}
-	s.settings.EngineInstallations = []string{installationPath, externalPath}
+	discoveredPath := writeTestInstallation(t, discoveredDir, "mlx-lm", map[string]any{"executable": "python", "environment": map[string]string{}})
+	writeManagedReceiptFixture(t, discoveredDir, "mlx-lm", "0.32.2", managedEngineVenvInstallMode, "")
+	configureTestService(s, workspace, "", installationPath, externalPath)
 
 	var managed *EngineAsset
 	discovered := false
 	for _, eng := range s.Registry().Engines {
-		if eng.Path == discoveredPath && eng.Managed && eng.Deletable {
-			discovered = true
+		switch eng.Path {
+		case discoveredPath:
+			discovered = eng.Managed && eng.Deletable
+		case installationPath:
+			cp := eng
+			managed = &cp
+		case externalPath:
+			if eng.Managed || eng.Deletable || eng.InstallMode != "external" {
+				t.Fatalf("external engine marked managed: %+v", eng)
+			}
 		}
-		if eng.Path == installationPath {
-			managed = &eng
-		}
-		if eng.Path == externalPath && (eng.Managed || eng.Deletable || eng.InstallMode != "external") {
-			t.Fatalf("external engine marked managed: %+v", eng)
-		}
 	}
-	if !discovered {
-		t.Fatal("unregistered managed installation was not discovered")
+	if !discovered || managed == nil || !managed.Managed || !managed.Deletable || managed.InstallMode != managedEngineVenvInstallMode || managed.Version != "0.32.2" {
+		t.Fatalf("unexpected managed/discovered registry: discovered=%v managed=%+v", discovered, managed)
 	}
-	if managed == nil || !managed.Managed || !managed.Deletable || managed.InstallMode != managedEngineVenvInstallMode || managed.Version != "0.32.2" {
-		t.Fatalf("managed registry entry = %+v", managed)
+	info, apiErr := s.InspectDeleteAsset("engine", managed.Name)
+	if apiErr != nil || info.Scope != "managed_venv_engine" || info.TargetPath != installDir || info.ReclaimableBytes == nil {
+		t.Fatalf("inspect = %+v, %+v", info, apiErr)
 	}
-	info, failure := s.InspectDeleteAsset("engine", managed.Name)
-	if failure != nil || info.Scope != "managed_venv_engine" || info.TargetPath != installDir || info.ReclaimableBytes == nil {
-		t.Fatalf("inspect = %+v, %+v", info, failure)
-	}
-	if failure := s.DeleteManagedAssetVerified("engine", managed.Name, info.TargetPath, info.Fingerprint); failure != nil {
-		t.Fatalf("delete: %+v", failure)
-	}
-	if _, err := os.Stat(installDir); !os.IsNotExist(err) {
-		t.Fatalf("managed install still exists: %v", err)
-	}
-	remaining := s.userSettings().EngineInstallations
-	if slices.Contains(remaining, installationPath) || !slices.Contains(remaining, externalPath) {
-		t.Fatalf("unexpected registrations after delete: %+v", remaining)
+	mustAPI(t, s.DeleteManagedAssetVerified("engine", managed.Name, info.TargetPath, info.Fingerprint))
+	mustNotExist(t, installDir)
+	if rem := s.userSettings().EngineInstallations; slices.Contains(rem, installationPath) || !slices.Contains(rem, externalPath) {
+		t.Fatalf("unexpected registrations after delete: %+v", rem)
 	}
 }
 
 func TestManagedVenvDeleteBlockedByExternalWizardDependent(t *testing.T) {
 	_, workspace := isolatedHomeAndBase(t)
 	s := testService(t, assetTestExec)
-	s.settings.WorkspaceRoot = &workspace
 	installDir := filepath.Join(workspace, "engines", "mlx-lm-0.32.2")
 	venvDir := filepath.Join(installDir, "venv")
 	createManagedPython(t, venvDir)
-	py := managedEnginePython(venvDir)
-	instPath := filepath.Join(installDir, "installation.json")
-	decl := []byte(`{"schema_version":3,"definition":"local-engine-installation.v1","family":"mlx-lm","executable":"` + filepath.ToSlash(py) + `","working_directory":"` + filepath.ToSlash(installDir) + `","runtime_roots":["` + filepath.ToSlash(venvDir) + `"],"environment":{}}`)
-	mustWriteFile(t, instPath, decl, 0o600)
-	if failure := writeManagedEngineReceipt(installDir, managedEngineReceipt{
-		Definition: managedEngineDefinition, Family: "mlx-lm", Version: "0.32.2", InstallMode: managedEngineVenvInstallMode,
-	}); failure != nil {
-		t.Fatal(failure)
-	}
+	extra := map[string]any{"executable": filepath.ToSlash(managedEnginePython(venvDir)), "runtime_roots": []string{filepath.ToSlash(venvDir)}, "environment": map[string]string{}}
+	instPath := writeTestInstallation(t, installDir, "mlx-lm", extra)
+	writeManagedReceiptFixture(t, installDir, "mlx-lm", "0.32.2", managedEngineVenvInstallMode, "")
 	wizardInst := filepath.Join(workspace, "engine-installations", "mlx-lm-venv.json")
-	mustWriteFile(t, wizardInst, decl, 0o600)
-	s.settings.EngineInstallations = []string{instPath, wizardInst}
+	mustWriteJSON(t, wizardInst, map[string]any{
+		"schema_version": 3, "definition": "local-engine-installation.v1", "family": "mlx-lm",
+		"executable": extra["executable"], "working_directory": filepath.ToSlash(installDir),
+		"runtime_roots": extra["runtime_roots"], "environment": map[string]string{},
+	}, 0o600)
+	configureTestService(s, workspace, "", instPath, wizardInst)
 
 	var managed *EngineAsset
 	for _, eng := range s.Registry().Engines {
 		if eng.Path == instPath {
-			managed = &eng
+			cp := eng
+			managed = &cp
 			break
 		}
 	}
-	if managed == nil {
-		t.Fatal("expected managed installation in registry")
-	}
-	if managed.Deletable {
-		t.Fatalf("expected managed venv with external wizard dependent to be non-deletable: %+v", managed)
+	if managed == nil || managed.Deletable {
+		t.Fatalf("expected non-deletable managed venv, got %+v", managed)
 	}
 	if _, err := s.InspectDeleteAsset("engine", managed.Name); err == nil || err.Code != "asset_not_deletable" {
 		t.Fatalf("expected asset_not_deletable, got %+v", err)
@@ -115,76 +97,59 @@ func TestManagedVenvDeleteBlockedByExternalWizardDependent(t *testing.T) {
 func TestManualWorkspaceInstallationWithoutReceiptIsNotManaged(t *testing.T) {
 	_, workspace := isolatedHomeAndBase(t)
 	s := testService(t, assetTestExec)
-	s.settings.WorkspaceRoot = &workspace
-	manualPath := filepath.Join(workspace, "engines", "custom-mlx", "installation.json")
-	decl := []byte(`{"schema_version":3,"definition":"local-engine-installation.v1","family":"mlx-lm","executable":"python","environment":{}}`)
-	mustWriteFile(t, manualPath, decl, 0o600)
-	s.settings.EngineInstallations = []string{manualPath}
-
-	var found *EngineAsset
+	manualPath := writeTestInstallation(t, filepath.Join(workspace, "engines", "custom-mlx"), "mlx-lm", map[string]any{"executable": "python", "environment": map[string]string{}})
+	configureTestService(s, workspace, "", manualPath)
 	for _, eng := range s.Registry().Engines {
 		if eng.Path == manualPath {
-			found = &eng
-			break
+			if eng.Managed || eng.Deletable || eng.InstallMode != "external" {
+				t.Fatalf("manual installation without receipt should remain external: %+v", eng)
+			}
+			return
 		}
 	}
-	if found == nil {
-		t.Fatal("expected manual installation in registry")
-	}
-	if found.Managed || found.Deletable || found.InstallMode != "external" {
-		t.Fatalf("manual installation without receipt should remain external/linked: %+v", found)
-	}
+	t.Fatal("expected manual installation in registry")
 }
 
 func TestCLIManagedEngineReceiptsAreAutoDiscoveredAndDeletable(t *testing.T) {
 	_, workspace := isolatedHomeAndBase(t)
 	s := testService(t, assetTestExec)
-	s.settings.WorkspaceRoot = &workspace
-	s.settings.EngineInstallations = nil
+	configureTestService(s, workspace, "")
 
 	vllmDir := filepath.Join(workspace, "engines", "vllm-0.31.0")
 	vllmVenv := filepath.Join(vllmDir, "venv")
 	createManagedPython(t, vllmVenv)
-	vllmPy := managedEnginePython(vllmVenv)
-	vllmInst := filepath.Join(vllmDir, "installation.json")
-	mustWriteFile(t, vllmInst, []byte(`{"schema_version":3,"definition":"local-engine-installation.v1","family":"vllm","version":"0.31.0+cpu","executable":"`+filepath.ToSlash(vllmPy)+`","working_directory":"`+filepath.ToSlash(vllmDir)+`","runtime_roots":["`+filepath.ToSlash(vllmVenv)+`"],"environment":{}}`), 0o600)
-	mustWriteFile(t, filepath.Join(vllmDir, managedEngineReceiptName), []byte(`{"definition":"inferyard-managed-engine.v1","family":"vllm","version":"0.31.0+cpu","release_id":"","build_id":"","install_mode":"managed_venv","source_url":"","installed_at":"2026-12-03T04:00:00Z"}`), 0o600)
+	vllmInst := writeTestInstallation(t, vllmDir, "vllm", map[string]any{"version": "0.31.0+cpu", "executable": filepath.ToSlash(managedEnginePython(vllmVenv)), "runtime_roots": []string{filepath.ToSlash(vllmVenv)}, "environment": map[string]string{}})
+	writeManagedReceiptFixture(t, vllmDir, "vllm", "0.31.0+cpu", managedEngineVenvInstallMode, "")
 
 	ninferDir := filepath.Join(workspace, "engines", "ninfer-0.4.2")
 	ninferBin := filepath.Join(ninferDir, "ninfer-serve")
 	mustWriteFile(t, ninferBin, []byte("bin"), 0o755)
-	ninferInst := filepath.Join(ninferDir, "installation.json")
-	mustWriteFile(t, ninferInst, []byte(`{"schema_version":3,"definition":"local-engine-installation.v1","family":"ninfer","executable":"`+filepath.ToSlash(ninferBin)+`","working_directory":"`+filepath.ToSlash(ninferDir)+`","runtime_roots":["`+filepath.ToSlash(ninferDir)+`"],"environment":{}}`), 0o600)
-	mustWriteFile(t, filepath.Join(ninferDir, managedEngineReceiptName), []byte(`{"definition":"inferyard-managed-engine.v1","family":"ninfer","version":"v0.4.2","release_id":"","build_id":"","install_mode":"binary","source_url":"https://github.com/kvmem/kvmem/releases/download/v0.4.2/ninfer.tar.gz","installed_at":"2026-12-03T04:00:00Z"}`), 0o600)
+	ninferInst := writeTestInstallation(t, ninferDir, "ninfer", map[string]any{"executable": filepath.ToSlash(ninferBin), "runtime_roots": []string{filepath.ToSlash(ninferDir)}, "environment": map[string]string{}})
+	writeManagedReceiptFixture(t, ninferDir, "ninfer", "v0.4.2", "binary", "https://github.com/kvmem/kvmem/releases/download/v0.4.2/ninfer.tar.gz")
 
 	ninferUnverDir := filepath.Join(workspace, "engines", "ninfer")
 	ninferUnverBin := filepath.Join(ninferUnverDir, "ninfer-serve")
 	mustWriteFile(t, ninferUnverBin, []byte("bin"), 0o755)
-	ninferUnverInst := filepath.Join(ninferUnverDir, "installation.json")
-	mustWriteFile(t, ninferUnverInst, []byte(`{"schema_version":3,"definition":"local-engine-installation.v1","family":"ninfer","executable":"`+filepath.ToSlash(ninferUnverBin)+`","working_directory":"`+filepath.ToSlash(ninferUnverDir)+`","runtime_roots":["`+filepath.ToSlash(ninferUnverDir)+`"],"environment":{}}`), 0o600)
-	mustWriteFile(t, filepath.Join(ninferUnverDir, managedEngineReceiptName), []byte(`{"definition":"inferyard-managed-engine.v1","family":"ninfer","version":"","release_id":"","build_id":"","install_mode":"binary","source_url":"https://example.invalid/ninfer.tar.gz","installed_at":"2026-12-03T04:00:00Z"}`), 0o600)
+	ninferUnverInst := writeTestInstallation(t, ninferUnverDir, "ninfer", map[string]any{"executable": filepath.ToSlash(ninferUnverBin), "runtime_roots": []string{filepath.ToSlash(ninferUnverDir)}, "environment": map[string]string{}})
+	writeManagedReceiptFixture(t, ninferUnverDir, "ninfer", "", "binary", "https://example.invalid/ninfer.tar.gz")
 
-	extWrapDir := filepath.Join(workspace, "engines", "llama-cpp-upstream-1.1.0")
-	extWrapInst := filepath.Join(extWrapDir, "installation.json")
-	mustWriteFile(t, extWrapInst, []byte(`{"schema_version":3,"definition":"local-engine-installation.v1","family":"llama-cpp","executable":"/opt/homebrew/bin/llama-server","environment":{}}`), 0o600)
+	extWrapInst := writeTestInstallation(t, filepath.Join(workspace, "engines", "llama-cpp-upstream-1.1.0"), "llama-cpp", map[string]any{"executable": "/opt/homebrew/bin/llama-server", "environment": map[string]string{}})
 
 	byPath := map[string]EngineAsset{}
 	for _, eng := range s.Registry().Engines {
 		byPath[eng.Path] = eng
 	}
-	vllmEng, ok := byPath[vllmInst]
-	if !ok || !vllmEng.Managed || !vllmEng.Deletable || vllmEng.Family != "vllm" || vllmEng.InstallMode != managedEngineVenvInstallMode || vllmEng.Version != "0.31.0+cpu" {
-		t.Fatalf("vllm CLI-prepared engine not properly managed: ok=%v eng=%+v", ok, vllmEng)
-	}
-	ninferEng, ok := byPath[ninferInst]
-	if !ok || !ninferEng.Managed || !ninferEng.Deletable || ninferEng.Family != "ninfer" || ninferEng.InstallMode != "binary" || ninferEng.Version != "v0.4.2" {
-		t.Fatalf("ninfer CLI-prepared engine not properly managed: ok=%v eng=%+v", ok, ninferEng)
-	}
-	ninferUnverEng, ok := byPath[ninferUnverInst]
-	if !ok || !ninferUnverEng.Managed || !ninferUnverEng.Deletable || ninferUnverEng.Family != "ninfer" || ninferUnverEng.InstallMode != "binary" {
-		t.Fatalf("versionless ninfer CLI-prepared engine must remain managed and deletable: ok=%v eng=%+v", ok, ninferUnverEng)
+	for _, tc := range []struct{ path, fam, mode, ver string }{
+		{vllmInst, "vllm", managedEngineVenvInstallMode, "0.31.0+cpu"},
+		{ninferInst, "ninfer", "binary", "v0.4.2"},
+		{ninferUnverInst, "ninfer", "binary", ""},
+	} {
+		eng, ok := byPath[tc.path]
+		if !ok || !eng.Managed || !eng.Deletable || eng.Family != tc.fam || eng.InstallMode != tc.mode || (tc.ver != "" && eng.Version != tc.ver) {
+			t.Fatalf("%s mismatch: ok=%v eng=%+v", tc.path, ok, eng)
+		}
 	}
 	if _, found := byPath[extWrapInst]; found {
-		t.Fatalf("unreceipted external wrapper in engines/ should not be auto-discovered")
+		t.Fatal("unreceipted external wrapper in engines/ should not be auto-discovered")
 	}
 }

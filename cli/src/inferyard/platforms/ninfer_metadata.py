@@ -8,9 +8,7 @@ import struct
 from pathlib import Path
 
 from inferyard.platforms.model_assets import (
-    extract_config_summary,
-    model_asset_from_info,
-    safe_resolve_text,
+    extract_config_summary, model_asset_from_info, safe_resolve_text,
 )
 
 MAX_NINFER_DIRECTORY_BYTES = 16 * 1024**2
@@ -80,14 +78,9 @@ def inspect_ninfer_file(path: Path | str, *, fallback_name: str | None = None) -
                 ):
                     chat_ok = True
         return {
-            "path": resolved,
-            "name": name,
-            "version": version,
-            "size_bytes": int(file_stat.st_size),
-            "architecture": architecture,
-            "context_length": context_length,
-            "has_mtp": has_mtp,
-            "status": "available",
+            "path": resolved, "name": name, "version": version,
+            "size_bytes": int(file_stat.st_size), "architecture": architecture,
+            "context_length": context_length, "has_mtp": has_mtp, "status": "available",
             "chat_template_available": chat_ok,
         }
     except (OSError, ValueError, UnicodeError, struct.error):

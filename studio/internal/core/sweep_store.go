@@ -15,22 +15,18 @@ import (
 )
 
 const (
-	sweepSchemaVersion = 1
-	SweepBundle        = "zh-core"
-
+	sweepSchemaVersion    = 1
+	SweepBundle           = "zh-core"
 	SweepStateRunning     = "running"
 	SweepStateInterrupted = "interrupted"
 	SweepStateCompleted   = "completed"
 	SweepStateCancelled   = "cancelled"
-
-	SweepItemRunning = "running"
-	SweepItemDone    = "done"
-	SweepItemFailed  = "failed"
-	SweepItemSkipped = "skipped"
-
-	SweepModeCombo = "combo"
-
-	sweepComboRound = 1
+	SweepItemRunning      = "running"
+	SweepItemDone         = "done"
+	SweepItemFailed       = "failed"
+	SweepItemSkipped      = "skipped"
+	SweepModeCombo        = "combo"
+	sweepComboRound       = 1
 )
 
 type SweepHardware struct {
@@ -111,12 +107,75 @@ func (c *SweepCombo) round2Axes(family string) []SweepAxis {
 	return nil
 }
 
-func (s *Service) sweepsWorkspace() (string, *ApiError) {
-	root := workspaceRoot(s.userSettings())
-	if root == nil || *root == "" {
-		return "", Conflict("settings_incomplete")
+func retryWindows(fn func() (stop bool, err error)) error {
+	attempts := 1
+	if runtime.GOOS == "windows" {
+		attempts = 6
 	}
-	return *root, nil
+	var err error
+	for i := range attempts {
+		var stop bool
+		if stop, err = fn(); stop || err == nil {
+			return err
+		}
+		if i+1 < attempts {
+			time.Sleep(time.Duration(i+1) * 5 * time.Millisecond)
+		}
+	}
+	return err
+}
+
+func renameRetryWindows(oldPath, newPath string) error {
+	return retryWindows(func() (bool, error) {
+		err := os.Rename(oldPath, newPath)
+		return err == nil, err
+	})
+}
+
+func readFileRetryWindows(path string) ([]byte, error) {
+	var raw []byte
+	err := retryWindows(func() (bool, error) {
+		var e error
+		raw, e = os.ReadFile(path)
+		return e == nil || errors.Is(e, os.ErrNotExist), e
+	})
+	return raw, err
+}
+
+func (s *Service) writeSweepFile(dir, path string, raw []byte) *ApiError {
+	s.sweepIOMu.Lock()
+	defer s.sweepIOMu.Unlock()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return Err("io_error")
+	}
+	if err := writeFileAtomic(dir, path, raw, 0o644); err != nil {
+		return Err("io_error")
+	}
+	return nil
+}
+
+func (s *Service) readSweepRecord(path, id string) (SweepRecord, *ApiError) {
+	s.sweepIOMu.RLock()
+	raw, err := readFileRetryWindows(path)
+	s.sweepIOMu.RUnlock()
+	if errors.Is(err, os.ErrNotExist) {
+		return SweepRecord{}, Err("not_found")
+	}
+	if err != nil {
+		return SweepRecord{}, Err("io_error")
+	}
+	var rec SweepRecord
+	if json.Unmarshal(raw, &rec) != nil || !validSweepRecord(rec, id) {
+		return SweepRecord{}, Err("sweep_corrupt")
+	}
+	return rec, nil
+}
+
+func (s *Service) sweepsWorkspace() (string, *ApiError) {
+	if root := workspaceRoot(s.userSettings()); root != nil && *root != "" {
+		return *root, nil
+	}
+	return "", Conflict("settings_incomplete")
 }
 
 func validSweepID(id string) bool {
@@ -176,10 +235,8 @@ func validSweepItem(it SweepItem) bool {
 		return false
 	}
 	r := it.Request
-	if r.LANAccess || r.Port != 0 || r.PresetName != "" {
-		return false
-	}
-	return validateStoredSweepRequest(r) == nil && validateEngineArgsCredentials(it.Params.ExtraArgs) == nil &&
+	return !r.LANAccess && r.Port == 0 && r.PresetName == "" &&
+		validateStoredSweepRequest(r) == nil && validateEngineArgsCredentials(it.Params.ExtraArgs) == nil &&
 		validateEngineArgsCredentials(it.Command) == nil
 }
 
@@ -192,8 +249,7 @@ func validSweepRecord(rec SweepRecord, id string) bool {
 	_, createdErr := time.Parse(time.RFC3339Nano, rec.CreatedAt)
 	hw := bytes.TrimSpace(rec.Hardware.Hardware)
 	if rec.SchemaVersion != sweepSchemaVersion || rec.ID != id || createdErr != nil || len(rec.Items) == 0 ||
-		validateStoredSweepRequest(rec.Base) != nil ||
-		len(hw) == 0 || hw[0] != '{' || !json.Valid(hw) {
+		validateStoredSweepRequest(rec.Base) != nil || len(hw) == 0 || hw[0] != '{' || !json.Valid(hw) {
 		return false
 	}
 	switch rec.Mode {
@@ -232,8 +288,7 @@ func (s *Service) saveSweep(rec *SweepRecord) *ApiError {
 		return Err("invalid_input")
 	}
 	next := *rec
-	next.SchemaVersion = sweepSchemaVersion
-	next.UpdatedAt = now()
+	next.SchemaVersion, next.UpdatedAt = sweepSchemaVersion, now()
 	if !validSweepRecord(next, next.ID) {
 		return Err("invalid_input")
 	}
@@ -245,17 +300,14 @@ func (s *Service) saveSweep(rec *SweepRecord) *ApiError {
 	if err != nil {
 		return Err("internal_error")
 	}
-	dir := filepath.Dir(path)
-	if apiErr := s.writeSweepFile(dir, path, raw); apiErr != nil {
+	if apiErr := s.writeSweepFile(filepath.Dir(path), path, raw); apiErr != nil {
 		return apiErr
 	}
 	*rec = next
 	return nil
 }
 
-func (s *Service) LoadSweep(id string) (SweepRecord, *ApiError) {
-	return s.loadSweep(id, true)
-}
+func (s *Service) LoadSweep(id string) (SweepRecord, *ApiError) { return s.loadSweep(id, true) }
 
 func (s *Service) loadSweep(id string, backfillMetrics bool) (SweepRecord, *ApiError) {
 	return s.loadSweepInterleaved(id, backfillMetrics, nil)
@@ -319,8 +371,7 @@ func (s *Service) backfillSweepQualityComplete(rec *SweepRecord) {
 		if !complete {
 			it.Metrics.Rate = nil
 		} else if it.Metrics.Rate == nil && it.Metrics.Passed != nil && it.Metrics.Valid != nil && *it.Metrics.Valid > 0 {
-			rate := float64(*it.Metrics.Passed) / float64(*it.Metrics.Valid)
-			it.Metrics.Rate = &rate
+			it.Metrics.Rate = ptr(float64(*it.Metrics.Passed) / float64(*it.Metrics.Valid))
 		}
 	}
 }
@@ -342,8 +393,7 @@ func (s *Service) ListSweepsStatus() ([]SweepRecord, int, *ApiError) {
 	if err != nil {
 		return nil, 0, Err("io_error")
 	}
-	out := []SweepRecord{}
-	skipped := 0
+	out, skipped := []SweepRecord{}, 0
 	for _, e := range entries {
 		if !e.IsDir() || !validSweepID(e.Name()) {
 			continue
@@ -382,6 +432,14 @@ func isRefreshInProgress(apiErr *ApiError) bool {
 	return apiErr != nil && apiErr.Code == "conflict" && apiErr.Details["reason"] == "refresh_in_progress"
 }
 
+func (s *Service) subscribeBusWake() (<-chan struct{}, func()) {
+	if s != nil && s.Bus != nil {
+		wake, unsub, _ := s.Bus.Subscribe()
+		return wake, unsub
+	}
+	return nil, func() {}
+}
+
 func (s *Service) captureSweepHardware(ctx context.Context, engineNames []string, after time.Time) (SweepHardware, *ApiError) {
 	if ctx.Err() != nil {
 		return SweepHardware{}, sweepContextError(ctx)
@@ -417,12 +475,8 @@ func (s *Service) captureSweepHardware(ctx context.Context, engineNames []string
 }
 
 func (s *Service) awaitDeviceRefresh(ctx context.Context) (DeviceResponse, *ApiError) {
-	var wake <-chan struct{}
-	if s.Bus != nil {
-		var unsub func()
-		wake, unsub, _ = s.Bus.Subscribe()
-		defer unsub()
-	}
+	wake, unsub := s.subscribeBusWake()
+	defer unsub()
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
 	for {

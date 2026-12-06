@@ -23,9 +23,7 @@ def experiment_for(config, bundle):
     experiment.update(profile=PROFILE, name="Context speed measurement")
     workload = experiment["workloads"][0]
     workload.update(
-        workload_id="context-speed",
-        repeats=5,
-        output_mode="strict_fixed_length",
+        workload_id="context-speed", repeats=5, output_mode="strict_fixed_length",
         protocol={"kind": "fixed", "case_ids": [CASES[context]]},
     )
     timeout = config["execution"]["timeout_seconds"]
