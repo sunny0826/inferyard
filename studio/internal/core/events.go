@@ -72,3 +72,19 @@ func (b *EventBus) since(id uint64, strict bool) ([]Event, bool, uint64) {
 	}
 	return out, false, b.next
 }
+
+// Recent returns up to limit most recent buffered events along with the latest sequence ID.
+func (b *EventBus) Recent(limit int) ([]Event, uint64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if limit <= 0 || len(b.ring) == 0 {
+		return []Event{}, b.next
+	}
+	start := 0
+	if len(b.ring) > limit {
+		start = len(b.ring) - limit
+	}
+	out := make([]Event, len(b.ring)-start)
+	copy(out, b.ring[start:])
+	return out, b.next
+}
