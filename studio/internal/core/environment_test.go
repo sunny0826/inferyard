@@ -312,8 +312,8 @@ func TestUpdateSettingsRestartsFailedEnvironmentSetup(t *testing.T) {
 func TestApplyInstallMirrorEnv(t *testing.T) {
 	base := []string{"PATH=/usr/bin"}
 	got := applyInstallMirrorEnv(base, DownloadSourceModelScope, "")
-	if !slices.Contains(got, "UV_DEFAULT_INDEX="+cnPyPIDefaultIndex) || !slices.Contains(got, "UV_EXTRA_INDEX_URL="+officialPyPIIndex) {
-		t.Fatalf("expected CN mirror + official fallback for modelscope, got %v", got)
+	if !slices.Contains(got, "UV_EXTRA_INDEX_URL="+cnPyPIDefaultIndex) || slices.Contains(got, "UV_DEFAULT_INDEX="+cnPyPIDefaultIndex) {
+		t.Fatalf("expected UV_EXTRA_INDEX_URL CN mirror prioritizing over PyPI default, got %v", got)
 	}
 	if withProxy := applyInstallMirrorEnv(base, DownloadSourceModelScope, "http://127.0.0.1:7890"); len(withProxy) != len(base) {
 		t.Fatalf("expected no mirror override when explicit proxy set, got %v", withProxy)
@@ -321,8 +321,133 @@ func TestApplyInstallMirrorEnv(t *testing.T) {
 	if hf := applyInstallMirrorEnv(base, DownloadSourceHuggingFace, ""); len(hf) != len(base) {
 		t.Fatalf("expected no mirror override for huggingface, got %v", hf)
 	}
-	custom := append(slices.Clone(base), "UV_DEFAULT_INDEX=https://custom.invalid/simple")
-	if preserved := applyInstallMirrorEnv(custom, DownloadSourceModelScope, ""); len(preserved) != len(custom) {
-		t.Fatalf("expected custom UV_DEFAULT_INDEX preserved, got %v", preserved)
+	for _, existing := range []string{"UV_DEFAULT_INDEX=https://custom.invalid/simple", "UV_EXTRA_INDEX_URL=https://extra.invalid/simple"} {
+		custom := append(slices.Clone(base), existing)
+		if preserved := applyInstallMirrorEnv(custom, DownloadSourceModelScope, ""); len(preserved) != len(custom) {
+			t.Fatalf("expected %s preserved, got %v", existing, preserved)
+		}
+	}
+}
+
+func TestEnvSetupRefusesNonEmptyDirWithoutCreatingSubdirs(t *testing.T) {
+	svc, _, _, _ := setupEnvTestService(t, "0.20.0", false)
+	dirtyDir := filepath.Join(t.TempDir(), "existing-project")
+	mustWriteFile(t, filepath.Join(dirtyDir, "README.md"), []byte("user project"), 0o644)
+
+	rawWS, _ := json.Marshal(dirtyDir)
+	_, apiErr := svc.UpdateSettings(map[string]json.RawMessage{"workspace_root": rawWS})
+	mustAPI(t, apiErr)
+
+	st, err := svc.EnsureEnvironment(context.Background())
+	if err == nil || err.Code != "conflict" || err.Details["reason"] != "output_exists" || st.Phase != EnvPhaseFailed {
+		t.Fatalf("expected conflict/output_exists failure, got st=%+v err=%+v", st, err)
+	}
+	for _, sub := range []string{"results", "models", "engines"} {
+		if _, statErr := os.Stat(filepath.Join(dirtyDir, sub)); !os.IsNotExist(statErr) {
+			t.Fatalf("unexpected subdir %q created inside non-empty user dir", sub)
+		}
+	}
+}
+
+func TestEnvSetupSwitchBetweenReadyWorkspacesUpdatesSummary(t *testing.T) {
+	svc, _, wsA, _ := setupEnvTestService(t, "0.20.0", true)
+	origExec := svc.exec
+	blockDevice := make(chan struct{})
+	t.Cleanup(func() { close(blockDevice) })
+	svc.exec = func(ctx context.Context, path string, args ...string) (inferyard.Execution, error) {
+		if len(args) > 0 && args[0] == "device-check" {
+			select {
+			case <-blockDevice:
+			case <-ctx.Done():
+				return inferyard.Execution{}, ctx.Err()
+			}
+		}
+		return origExec(ctx, path, args...)
+	}
+	wsB := filepath.Join(t.TempDir(), "workspace-b")
+	for _, ws := range []string{wsA, wsB} {
+		for _, sub := range []string{"results", "models", "engines", "reports"} {
+			if err := os.MkdirAll(filepath.Join(ws, sub), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		mustWriteFile(t, filepath.Join(ws, "preparation.json"), []byte(`{"kind":"community_init.v1","schema_version":3}`), 0o644)
+	}
+
+	svc.StartAutoEnvironmentSetup()
+	stA := waitEnvPhase(t, svc, EnvPhaseReady)
+	if stA.Steps[0].Summary != wsA {
+		t.Fatalf("expected summary %q, got %+v", wsA, stA.Steps[0])
+	}
+
+	_, unsub, cursor := svc.Bus.Subscribe()
+	defer unsub()
+
+	rawB, _ := json.Marshal(wsB)
+	_, apiErr := svc.UpdateSettings(map[string]json.RawMessage{"workspace_root": rawB})
+	mustAPI(t, apiErr)
+
+	stB := svc.EnvironmentStatus()
+	if stB.Phase != EnvPhaseReady || stB.Steps[0].Summary != wsB {
+		t.Fatalf("expected updated ready summary %q, got %+v", wsB, stB)
+	}
+	if stB.Steps[3].Status == StepDone {
+		t.Fatalf("expected device_scan not falsely marked done before device snapshot exists, got %+v", stB.Steps[3])
+	}
+	events, _, _ := svc.Bus.After(cursor)
+	var sawEnv bool
+	for _, ev := range events {
+		if ev.Type == "env.state" {
+			sawEnv = true
+			break
+		}
+	}
+	if !sawEnv {
+		t.Fatalf("expected env.state event when switching ready workspaces")
+	}
+}
+
+func TestEnsureEnvironmentWaitsWithoutCancellingAutoSetup(t *testing.T) {
+	svc, binDir, _, currentVer := setupEnvTestService(t, "", true)
+	cliPath := filepath.Join(binDir, cliBinaryName())
+	started := make(chan struct{})
+	release := make(chan struct{})
+	calls := stubUVEnvCmd(binDir, func(ctx context.Context) ([]byte, error) {
+		close(started)
+		select {
+		case <-release:
+			mustWriteFile(t, cliPath, []byte("fake-cli"), 0o755)
+			currentVer.Store("0.20.0")
+			return []byte("installed"), nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	})
+
+	svc.StartAutoEnvironmentSetup()
+	<-started
+
+	shortCtx, cancelShort := context.WithCancel(context.Background())
+	cancelShort()
+	if _, err := svc.EnsureEnvironment(shortCtx); err == nil || err.Code != "cancelled" {
+		t.Fatalf("expected caller cancel to return cancelled, got %+v", err)
+	}
+	if st := svc.EnvironmentStatus(); st.Phase != EnvPhaseRunning {
+		t.Fatalf("caller cancel must not abort background auto setup, got %+v", st)
+	}
+
+	doneCh := make(chan EnvironmentState, 1)
+	go func() {
+		st, err := svc.EnsureEnvironment(context.Background())
+		if err != nil {
+			t.Errorf("EnsureEnvironment wait failed: %+v", err)
+		}
+		doneCh <- st
+	}()
+	close(release)
+
+	got := <-doneCh
+	if got.Phase != EnvPhaseReady || calls.Load() != 1 {
+		t.Fatalf("expected shared single uv install to finish ready, phase=%s calls=%d", got.Phase, calls.Load())
 	}
 }

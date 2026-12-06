@@ -177,18 +177,7 @@ func (s *viewState) localBenchFlowTitle(c *ui.Context) string {
 }
 
 func (s *viewState) headerNewBenchmarkCTA(c *ui.Context, label string, onLocal, onRemote func()) {
-	var tip string
-	onClick := onLocal
-	if s.remoteView() {
-		onClick = onRemote
-		if !s.activeNode().Online {
-			tip = tr(c, "nodes.remote.offline")
-		} else if s.busy {
-			tip = tr(c, "models.action.blocked.busy")
-		}
-	} else {
-		tip = s.newTaskEntryHintFor(contextLocale(c))
-	}
+	tip, onClick := s.benchmarkCreateAction(contextLocale(c), onLocal, onRemote)
 	if tip == "" {
 		headerPrimaryCTAButton(c, remixicon.Plus, label, "").OnClick(onClick)
 		return

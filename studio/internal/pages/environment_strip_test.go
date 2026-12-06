@@ -62,7 +62,8 @@ func TestEnvironmentStripNonBlockingAndInlineConfig(t *testing.T) {
 	tt.Frame()
 	requireNoTexts(t, tt, l10n.TR("env.action.hide_config"))
 
-	// Switching to a remote machine hides local environment strip completely.
+	// Switching to a remote machine hides local environment strip completely
+	// and keeps remote benchmark creation available.
 	s.selected = "overview"
 	s.nodes.snapshots = []core.NodeSnapshot{
 		{Record: core.NodeRecord{NodeID: core.LocalNodeID, DisplayName: "Local"}, Online: true},
@@ -72,6 +73,12 @@ func TestEnvironmentStripNonBlockingAndInlineConfig(t *testing.T) {
 	tt.Frame()
 	if s.envStripVisible() {
 		t.Fatal("expected local environment strip hidden when viewing remote machine")
+	}
+	if hint, _ := s.benchmarkCreateAction("zh-Hans", nil, nil); hint != "" {
+		t.Fatalf("expected remote benchmark entry enabled while local env missing, got hint=%q", hint)
+	}
+	if mask := refreshMaskFor([]core.Event{{Type: "env.state"}}, false); mask != refreshNone {
+		t.Fatalf("expected env.state to be consumed directly without extra refresh, got mask=%v", mask)
 	}
 }
 

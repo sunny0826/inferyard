@@ -20,14 +20,34 @@ func (s *Service) runEnvironmentSetup(ctx context.Context, trigger string, retry
 	s.envMu.Lock()
 	prevCancel := s.envCancel
 	if !cancelExisting && s.envState.Phase == EnvPhaseRunning {
-		st := cloneEnvState(s.envState)
+		done := s.envDone
 		s.envMu.Unlock()
-		return st, nil
+		if done != nil {
+			select {
+			case <-done:
+			case <-ctx.Done():
+				return s.EnvironmentStatus(), Err("cancelled")
+			}
+		}
+		st := s.EnvironmentStatus()
+		switch st.Phase {
+		case EnvPhaseReady:
+			return st, nil
+		case EnvPhaseCancelled:
+			return st, Err("cancelled")
+		default:
+			if st.Error != nil {
+				return st, st.Error
+			}
+			return st, Err("internal_error")
+		}
 	}
 	runCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
 	s.envRunID++
 	runID := s.envRunID
 	s.envCancel = cancel
+	s.envDone = done
 	r := s.Readiness()
 	s.envState = EnvironmentState{
 		Seq:           s.envState.Seq,
@@ -39,6 +59,15 @@ func (s *Service) runEnvironmentSetup(ctx context.Context, trigger string, retry
 	}
 	s.publishEnvironmentLocked()
 	s.envMu.Unlock()
+
+	defer func() {
+		s.envMu.Lock()
+		if s.envDone == done {
+			s.envDone = nil
+		}
+		s.envMu.Unlock()
+		close(done)
+	}()
 
 	if prevCancel != nil {
 		prevCancel()
@@ -144,6 +173,9 @@ func (s *Service) envStepDirectories(runID uint64, ctx context.Context) *ApiErro
 	})
 	if ws != "" && !filepath.IsAbs(ws) {
 		return Err("invalid_request")
+	}
+	if !r.Workspace.Initialized && ws != "" && !canInitWorkspaceDir(ws) {
+		return Conflict("output_exists")
 	}
 	resp, apiErr := s.Provision()
 	if apiErr != nil {
@@ -320,7 +352,7 @@ func (s *Service) envStepDeviceScan(runID uint64, ctx context.Context) {
 			return
 		case <-deadline.C:
 			s.updateEnvironmentStep(runID, StepDeviceScan, func(st *SetupStep) {
-				st.Status, st.Detail, st.Error = StepDone, "", nil
+				st.Status, st.Detail, st.Error = StepSkipped, "", nil
 			})
 			return
 		case <-ticker.C:

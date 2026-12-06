@@ -12,11 +12,10 @@ import (
 )
 
 const (
-	installPython       = "3.15.2"
-	uvRelease           = "0.13.6"
-	maxFetchBytes       = 64 << 20
-	cnPyPIDefaultIndex  = "https://mirrors.aliyun.com/pypi/simple/"
-	officialPyPIIndex   = "https://pypi.org/simple/"
+	installPython      = "3.15.2"
+	uvRelease          = "0.13.6"
+	maxFetchBytes      = 64 << 20
+	cnPyPIDefaultIndex = "https://mirrors.aliyun.com/pypi/simple/"
 )
 
 type installProgress struct {
@@ -45,15 +44,12 @@ func applyInstallMirrorEnv(environ []string, source, explicitProxy string) []str
 	for _, entry := range environ {
 		if k, v, ok := strings.Cut(entry, "="); ok && strings.TrimSpace(v) != "" {
 			switch strings.ToUpper(k) {
-			case "UV_DEFAULT_INDEX", "UV_INDEX_URL", "UV_INDEX":
+			case "UV_DEFAULT_INDEX", "UV_INDEX_URL", "UV_INDEX", "UV_EXTRA_INDEX_URL":
 				return environ
 			}
 		}
 	}
-	return append(environ,
-		"UV_DEFAULT_INDEX="+cnPyPIDefaultIndex,
-		"UV_EXTRA_INDEX_URL="+officialPyPIIndex,
-	)
+	return append(environ, "UV_EXTRA_INDEX_URL="+cnPyPIDefaultIndex)
 }
 
 var (

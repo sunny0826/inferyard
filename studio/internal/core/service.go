@@ -110,6 +110,7 @@ type Service struct {
 	cliInstallMu, envMu                                                     sync.Mutex
 	envState                                                                EnvironmentState
 	envCancel                                                               context.CancelFunc
+	envDone                                                                 chan struct{}
 	envRunID                                                                uint64
 	envAutoOnce                                                             sync.Once
 	envAutoEnabled                                                          bool

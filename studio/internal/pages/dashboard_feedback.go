@@ -306,7 +306,7 @@ func refreshMaskFor(events []core.Event, reset bool) refreshMask {
 		switch event.Type {
 		case "sync.reset":
 			return refreshAll
-		case "update.state", "cli.upgrade", "services.memory", "engine.updates", "run.progress", "run.resources", "download.progress", "engine.check":
+		case "update.state", "env.state", "services.memory", "engine.updates", "run.progress", "run.resources", "download.progress", "engine.check":
 		case "settings.updated", "services.state", "engine.state", "service.exited", "service.exit_notice_cleared":
 			mask |= refreshCore
 		case "device.updated", "assets.updated":

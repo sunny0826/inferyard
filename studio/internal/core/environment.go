@@ -274,6 +274,9 @@ func (s *Service) StartAutoEnvironmentSetup() {
 }
 
 func (s *Service) markReadyFromReadiness(r Readiness) {
+	s.mu.Lock()
+	hasDevice := s.device.CapturedAt != nil && s.device.LastError == nil
+	s.mu.Unlock()
 	s.envMu.Lock()
 	if s.envState.Phase == EnvPhaseRunning {
 		s.envMu.Unlock()
@@ -284,7 +287,7 @@ func (s *Service) markReadyFromReadiness(r Readiness) {
 		Seq:           s.envState.Seq,
 		Phase:         EnvPhaseReady,
 		TargetVersion: envTargetVersion(),
-		Steps:         defaultSetupSteps(r, true),
+		Steps:         defaultSetupSteps(r, hasDevice),
 		Cancelable:    false,
 	}
 	s.publishEnvironmentLocked()
@@ -313,7 +316,7 @@ func (s *Service) EnsureEnvironment(ctx context.Context) (EnvironmentState, *Api
 	if ctx == nil {
 		ctx = cmp.Or[context.Context](s.ctx, context.Background())
 	}
-	return s.runEnvironmentSetup(ctx, "manual", nil, true)
+	return s.runEnvironmentSetup(ctx, "manual", nil, false)
 }
 
 func (s *Service) CancelEnvironmentSetup() EnvironmentState {
@@ -361,6 +364,8 @@ func (s *Service) onEnvironmentSettingsChanged(workspaceChanged, cliChanged, net
 	if isReadinessComplete(r) {
 		if phase != EnvPhaseReady {
 			s.CancelEnvironmentSetup()
+			s.markReadyFromReadiness(r)
+		} else if workspaceChanged || cliChanged {
 			s.markReadyFromReadiness(r)
 		}
 		return
