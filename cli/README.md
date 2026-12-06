@@ -64,7 +64,7 @@ The desktop workflow starts on the [Studio Services page](../studio/README.md#pa
 ## Read more
 
 [InferYard Studio](../README.md) · [Studio guide](../studio/README.md) ·
-[Task sets](bundles/README.md) ·
+[Task sets](../benchmarks/README.md) ·
 [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
 
 Run CLI development commands from `cli/` in this monorepo; root `mise` tasks

@@ -61,7 +61,7 @@ uv tool upgrade inferyard
 ## 继续阅读
 
 [InferYard Studio](../README.zh-CN.md) · [Studio 说明](../studio/README.md) ·
-[测评题集说明](bundles/README.md) ·
+[测评题集说明](../benchmarks/README.md) ·
 [贡献指南](CONTRIBUTING.md) · [变更记录](CHANGELOG.md)
 
 CLI 开发命令在本仓库的 `cli/` 目录内执行；根级 `mise` tasks 已内置切换目录。项目采用 [MIT 许可证](LICENSE)。
