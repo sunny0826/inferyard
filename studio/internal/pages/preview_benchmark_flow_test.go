@@ -32,10 +32,15 @@ func TestPreviewBenchmarkRunningFailedSpeedAndResources(t *testing.T) {
 	click(t, tt, l10n.TR("common.confirm.cancel_run.label"))
 	tt.Frame()
 	settleMotion(tt)
-	p.advance(12 * time.Second)
+	pausedTask := s.running()
+	if pausedTask == nil || s.runProgress == nil {
+		t.Fatalf("expected active run when cancel confirmation opened: task=%+v progress=%+v", pausedTask, s.runProgress)
+	}
+	pausedTaskID, pausedDone := pausedTask.TaskId, s.runProgress.Done
+	p.advance(20 * time.Second)
 	tt.Frame()
-	if s.running() == nil {
-		t.Fatal("preview benchmark completed while cancel confirmation dialog was open")
+	if active := s.running(); active == nil || active.TaskId != pausedTaskID || s.runProgress == nil || s.runProgress.Done != pausedDone {
+		t.Fatalf("preview benchmark advanced or completed while cancel confirmation dialog was open: active=%+v wantTask=%q progress=%+v wantDone=%d", active, pausedTaskID, s.runProgress, pausedDone)
 	}
 	click(t, tt, l10n.TR("common.confirm.cancel_run.confirm"))
 	p.advance(time.Second)
