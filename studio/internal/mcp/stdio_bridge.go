@@ -117,10 +117,24 @@ func (b *StdioBridge) Serve(ctx context.Context, stdin io.Reader, stdout, stderr
 	}()
 
 	sem := make(chan struct{}, maxConcurrentRequests)
-	var (
-		wg       sync.WaitGroup
-		writeErr error
-	)
+	writeErrCh := make(chan error, 1)
+	reportWriteErr := func(err error) {
+		select {
+		case writeErrCh <- err:
+		default:
+		}
+		reqCancel()
+	}
+	drainWriteErr := func() error {
+		select {
+		case err := <-writeErrCh:
+			return err
+		default:
+			return nil
+		}
+	}
+
+	var wg sync.WaitGroup
 	dispatchLine := func(payload []byte) {
 		select {
 		case sem <- struct{}{}:
@@ -136,13 +150,14 @@ func (b *StdioBridge) Serve(ctx context.Context, stdin io.Reader, stdout, stderr
 				return
 			}
 			b.writeMu.Lock()
-			if writeErr == nil {
-				if _, err := stdout.Write(append(reply, '\n')); err != nil {
-					writeErr = err
-					reqCancel()
-				}
+			var err error
+			if reqCtx.Err() == nil {
+				_, err = stdout.Write(append(reply, '\n'))
 			}
 			b.writeMu.Unlock()
+			if err != nil {
+				reportWriteErr(err)
+			}
 		}()
 	}
 
@@ -166,13 +181,14 @@ func (b *StdioBridge) Serve(ctx context.Context, stdin io.Reader, stdout, stderr
 			reqCancel()
 			waitDone(cancelWaitTimeout)
 			return nil
+		case wErr := <-writeErrCh:
+			reqCancel()
+			waitDone(cancelWaitTimeout)
+			return wErr
 		case chunk, ok := <-lines:
 			if !ok {
 				b.drainAndCancel(&wg, reqCancel)
-				b.writeMu.Lock()
-				err := writeErr
-				b.writeMu.Unlock()
-				return err
+				return drainWriteErr()
 			}
 			if len(chunk.payload) > 0 {
 				dispatchLine(chunk.payload)
@@ -180,10 +196,7 @@ func (b *StdioBridge) Serve(ctx context.Context, stdin io.Reader, stdout, stderr
 			if chunk.err != nil {
 				if errors.Is(chunk.err, io.EOF) {
 					b.drainAndCancel(&wg, reqCancel)
-					b.writeMu.Lock()
-					err := writeErr
-					b.writeMu.Unlock()
-					return err
+					return drainWriteErr()
 				}
 				reqCancel()
 				waitDone(cancelWaitTimeout)
