@@ -349,3 +349,40 @@ func TestServerCertificateSANs(t *testing.T) {
 		t.Fatal("server chain does not include root CA")
 	}
 }
+
+func TestControlVerifyOnlyRespondsPongWithoutRegisteringPeer(t *testing.T) {
+	h := startTestHub(t)
+	response, certificate := approvePairing(t, h)
+
+	conn, reader := h.dialTLS(t, &certificate)
+	t.Cleanup(func() { _ = conn.Close() })
+	_, err := io.WriteString(conn, HandshakeControlPrefix+"\n")
+	must(t, err)
+	must(t, writeJSONLine(conn, wireFrame{
+		Event: EventHello,
+		Data:  json.RawMessage(`{"node_id":"` + response.NodeID + `","verify_only":true}`),
+	}))
+	must(t, writeJSONLine(conn, wireFrame{Event: EventPing, Data: json.RawMessage(`{"probe":"join"}`)}))
+
+	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	pong, err := decodeWireLine(reader)
+	must(t, err)
+	if pong.Event != EventPong {
+		t.Fatalf("expected %q, got %+v", EventPong, pong)
+	}
+	if _, ok := h.hub.Peer(response.NodeID); ok {
+		t.Fatal("verify_only probe must not register peer as online")
+	}
+	timer := time.NewTimer(150 * time.Millisecond)
+	defer timer.Stop()
+	for {
+		select {
+		case ev := <-h.events:
+			if ev.Type == HubEventPeerConnected || ev.Type == HubEventPeerDisconnected {
+				t.Fatalf("verify_only probe must not emit peer lifecycle event: %+v", ev)
+			}
+		case <-timer.C:
+			return
+		}
+	}
+}

@@ -6,6 +6,28 @@ import (
 	"strings"
 )
 
+func (s *Service) beginExec() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closing {
+		return false
+	}
+	s.execWG.Add(1)
+	return true
+}
+
+func (s *Service) bindServiceContext(ctx context.Context) (context.Context, func()) {
+	if ctx == nil || ctx == s.ctx {
+		return s.ctx, func() {}
+	}
+	bound, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(s.ctx, cancel)
+	return bound, func() {
+		stop()
+		cancel()
+	}
+}
+
 func (s *Service) Closing() bool {
 	if s == nil {
 		return false
@@ -59,6 +81,7 @@ func (s *Service) beginShutdown() {
 			s.speedPreparing.Wait()
 			<-s.queueDone
 			s.waitSweepDone()
+			s.execWG.Wait()
 			if s.workerPool != nil {
 				s.workerPool.Close()
 			}

@@ -39,83 +39,83 @@ type preparingService struct {
 }
 
 type Service struct {
-	paths                                                                   *BoundPaths
-	orphan                                                                  *orphanEngine
-	identityReader                                                          func(int64) (int64, error)
-	processSignal                                                           func(int64, os.Signal) error
-	orphanStopTimeout                                                       time.Duration
-	registryRoots                                                           func(string) []string
-	ctx                                                                     context.Context
-	cancel                                                                  context.CancelFunc
-	closing, updateApplying                                                 bool
-	shutdownOnce                                                            sync.Once
-	shutdownDone, queueDone                                                 chan struct{}
-	speedPreparing                                                          sync.WaitGroup
-	activeSweep, activeSweepNode                                            string
-	sweepCancel                                                             context.CancelFunc
-	sweepUserCancelled                                                      bool
-	sweepDone                                                               chan struct{}
-	sweepTarget                                                             sweepTarget
-	mu, settingsMu, reportMu, presetsMu, exclusivityMu                      sync.Mutex
-	sweepIOMu                                                               sync.RWMutex
-	settings                                                                UserSettings
-	keepServicesOnShutdown                                                  *bool
-	exitNotices                                                             []ServiceExitNotice
-	exitNoticesLoaded                                                       bool
-	adoptPollInterval, runtimeMemInterval                                   time.Duration
-	settingsPath                                                            string
-	exec                                                                    Executor
-	execStream                                                              func(context.Context, func(string), string, ...string) (inferyard.Execution, error)
-	Bus                                                                     *EventBus
-	device                                                                  DeviceResponse
-	deviceGeneration                                                        uint64
-	assets                                                                  AssetsState
-	assetsGen                                                               uint64
-	history                                                                 RunHistoryResponse
-	rebuilding                                                              bool
-	runs                                                                    []*runEntry
-	downloads                                                               []*downloadEntry
-	deletingAssets                                                          int
-	engine                                                                  *engineEntry
-	services                                                                map[string]*engineEntry
-	orphanedServices                                                        map[string]*orphanEngine
-	reservedPorts                                                           map[int]bool
-	preparingServices                                                       map[string]preparingService
-	engineTimeout                                                           time.Duration
-	wake                                                                    chan struct{}
-	hostStatePath                                                           string
-	checkMu                                                                 sync.Mutex
-	checks                                                                  map[string]engineCheckEntry
-	checkInflight                                                           map[string]bool
-	checkNames                                                              []engineCheckTarget
-	checkCLI                                                                string
-	checkGeneration                                                         uint64
-	checkSupported                                                          bool
-	checkSem                                                                chan struct{}
-	checkRetry                                                              time.Duration
+	paths                                                                    *BoundPaths
+	orphan                                                                   *orphanEngine
+	identityReader                                                           func(int64) (int64, error)
+	processSignal                                                            func(int64, os.Signal) error
+	orphanStopTimeout                                                        time.Duration
+	registryRoots                                                            func(string) []string
+	ctx                                                                      context.Context
+	cancel                                                                   context.CancelFunc
+	closing, updateApplying                                                  bool
+	shutdownOnce                                                             sync.Once
+	shutdownDone, queueDone                                                  chan struct{}
+	speedPreparing, execWG                                                   sync.WaitGroup
+	activeSweep, activeSweepNode                                             string
+	sweepCancel                                                              context.CancelFunc
+	sweepUserCancelled                                                       bool
+	sweepDone                                                                chan struct{}
+	sweepTarget                                                              sweepTarget
+	mu, settingsMu, reportMu, presetsMu, exclusivityMu                       sync.Mutex
+	sweepIOMu                                                                sync.RWMutex
+	settings                                                                 UserSettings
+	keepServicesOnShutdown                                                   *bool
+	exitNotices                                                              []ServiceExitNotice
+	exitNoticesLoaded                                                        bool
+	adoptPollInterval, runtimeMemInterval                                    time.Duration
+	settingsPath                                                             string
+	exec                                                                     Executor
+	execStream                                                               func(context.Context, func(string), string, ...string) (inferyard.Execution, error)
+	Bus                                                                      *EventBus
+	device                                                                   DeviceResponse
+	deviceGeneration                                                         uint64
+	assets                                                                   AssetsState
+	assetsGen                                                                uint64
+	history                                                                  RunHistoryResponse
+	rebuilding                                                               bool
+	runs                                                                     []*runEntry
+	downloads                                                                []*downloadEntry
+	deletingAssets                                                           int
+	engine                                                                   *engineEntry
+	services                                                                 map[string]*engineEntry
+	orphanedServices                                                         map[string]*orphanEngine
+	reservedPorts                                                            map[int]bool
+	preparingServices                                                        map[string]preparingService
+	engineTimeout                                                            time.Duration
+	wake                                                                     chan struct{}
+	hostStatePath                                                            string
+	checkMu                                                                  sync.Mutex
+	checks                                                                   map[string]engineCheckEntry
+	checkInflight                                                            map[string]bool
+	checkNames                                                               []engineCheckTarget
+	checkCLI                                                                 string
+	checkGeneration                                                          uint64
+	checkSupported                                                           bool
+	checkSem                                                                 chan struct{}
+	checkRetry                                                               time.Duration
 	probeMu, probeExecMu, serveProbeExecMu, probeCacheDiskMu, progressExecMu sync.Mutex
-	workerPool                                                              *inferyard.WorkerPool
-	probeCachePath                                                          string
-	probeGen                                                                uint64
-	probePath, probeVersion, lastProbeVersion                               string
-	probeSize, probeModTime                                                 int64
-	probeCheckedAt                                                          time.Time
-	probeResult                                                             InferyardProbe
-	serveProbePath, serveProbeVersion                                       string
-	serveProbeSize, serveProbeModTime                                       int64
-	serveProbeChecked                                                       time.Time
-	serveSupported                                                          bool
-	updater                                                                 *updateManager
-	engineUpdater                                                           *engineUpdateManager
-	cliInstallMu, envMu                                                     sync.Mutex
-	envState                                                                EnvironmentState
-	envCancel                                                               context.CancelFunc
-	envDone                                                                 chan struct{}
-	envRunID                                                                uint64
-	envAutoOnce                                                             sync.Once
-	envAutoEnabled                                                          bool
-	caches                                                                  serviceCaches
-	nodes                                                                   *NodeManager
+	workerPool                                                               *inferyard.WorkerPool
+	probeCachePath                                                           string
+	probeGen                                                                 uint64
+	probePath, probeVersion, lastProbeVersion                                string
+	probeSize, probeModTime                                                  int64
+	probeCheckedAt                                                           time.Time
+	probeResult                                                              InferyardProbe
+	serveProbePath, serveProbeVersion                                        string
+	serveProbeSize, serveProbeModTime                                        int64
+	serveProbeChecked                                                        time.Time
+	serveSupported                                                           bool
+	updater                                                                  *updateManager
+	engineUpdater                                                            *engineUpdateManager
+	cliInstallMu, envMu                                                      sync.Mutex
+	envState                                                                 EnvironmentState
+	envCancel                                                                context.CancelFunc
+	envDone                                                                  chan struct{}
+	envRunID                                                                 uint64
+	envAutoOnce                                                              sync.Once
+	envAutoEnabled                                                           bool
+	caches                                                                   serviceCaches
+	nodes                                                                    *NodeManager
 }
 
 func New(ctx context.Context, o Options) (*Service, error) {
@@ -160,15 +160,34 @@ func New(ctx context.Context, o Options) (*Service, error) {
 			return out, err
 		}
 	}
+	execBase, execStreamBase := o.Execute, o.ExecStream
 	serviceCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	s := &Service{
 		ctx: serviceCtx, cancel: cancel, shutdownDone: make(chan struct{}), queueDone: make(chan struct{}),
-		settingsPath: o.SettingsPath, exec: o.Execute, execStream: o.ExecStream, workerPool: workerPool,
+		settingsPath: o.SettingsPath, workerPool: workerPool,
 		probeCachePath: probeCachePath, Bus: NewEventBus(), wake: make(chan struct{}, 1), hostStatePath: o.HostStatePath,
 		engineTimeout: o.EngineStartTimeout, services: map[string]*engineEntry{}, orphanedServices: map[string]*orphanEngine{},
 		reservedPorts: map[int]bool{}, preparingServices: map[string]preparingService{},
 		checks: map[string]engineCheckEntry{}, checkInflight: map[string]bool{}, checkSupported: true,
 		checkSem: make(chan struct{}, 2), checkRetry: time.Minute,
+	}
+	s.exec = func(execCtx context.Context, path string, args ...string) (inferyard.Execution, error) {
+		if !s.beginExec() {
+			return inferyard.Execution{}, context.Canceled
+		}
+		defer s.execWG.Done()
+		boundCtx, stop := s.bindServiceContext(execCtx)
+		defer stop()
+		return execBase(boundCtx, path, args...)
+	}
+	s.execStream = func(execCtx context.Context, onLine func(string), path string, args ...string) (inferyard.Execution, error) {
+		if !s.beginExec() {
+			return inferyard.Execution{}, context.Canceled
+		}
+		defer s.execWG.Done()
+		boundCtx, stop := s.bindServiceContext(execCtx)
+		defer stop()
+		return execStreamBase(boundCtx, onLine, path, args...)
 	}
 	s.updater, s.engineUpdater = newUpdateManager(s, o.Update), newEngineUpdateManager(s, o.EngineUpdate)
 	if raw, err := os.ReadFile(o.SettingsPath); err == nil {
@@ -215,7 +234,11 @@ func New(ctx context.Context, o Options) (*Service, error) {
 	return s, nil
 }
 
-func (s *Service) userSettings() UserSettings { s.mu.Lock(); defer s.mu.Unlock(); return clone(s.settings) }
+func (s *Service) userSettings() UserSettings {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return clone(s.settings)
+}
 
 func (s *Service) Settings() SettingsResponse {
 	u := s.userSettings()

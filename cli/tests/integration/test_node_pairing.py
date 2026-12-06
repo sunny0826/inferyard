@@ -115,6 +115,7 @@ def test_pairing_approval_persists_restricted_credentials(tmp_path, monkeypatch)
                             hello = json.loads(stream.readline())
                             assert hello["event"] == "hello"
                             assert hello["data"]["hardware_summary"]
+                            assert hello["data"]["verify_only"] is True
                             assert json.loads(stream.readline())["event"] == "ping"
                             tls.sendall(b'{"event":"pong","data":{}}\n')
                         try:

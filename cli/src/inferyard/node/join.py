@@ -141,7 +141,7 @@ def _pair_at(
 
 def verify_paired_hub(state_dir: Path, hub: str, *, timeout: float = 15, config: dict | None = None) -> None:
     host, port = parse_hub(hub)
-    hello = node_hello(config or load_config(state_dir), state_dir)
+    hello = {**node_hello(config or load_config(state_dir), state_dir), "verify_only": True}
     try:
         with socket.create_connection((host, port), timeout=timeout) as raw:
             raw.settimeout(timeout)

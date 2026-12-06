@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"inferyard/studio/internal/inferyard"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -171,5 +173,56 @@ func TestStartValidationRejectsBeforeLaunch(t *testing.T) {
 func ignoreHelperTermination() {
 	if os.Getenv("ENGINE_IGNORE_TERM") == "1" {
 		signal.Ignore(syscall.SIGTERM)
+	}
+}
+
+func TestShutdownWaitsForInFlightExecBeforeReturning(t *testing.T) {
+	dir := t.TempDir()
+	transcriptDir := filepath.Join(dir, "transcript")
+	must(t, os.MkdirAll(transcriptDir, 0o700))
+
+	entered := make(chan struct{}, 1)
+	var finished atomic.Bool
+	var lateCalls atomic.Int32
+	s, err := New(context.Background(), Options{
+		SettingsPath: filepath.Join(dir, "settings.json"),
+		Execute: func(ctx context.Context, _ string, _ ...string) (inferyard.Execution, error) {
+			if finished.Load() {
+				lateCalls.Add(1)
+				return inferyard.Execution{}, nil
+			}
+			select {
+			case entered <- struct{}{}:
+			default:
+			}
+			<-ctx.Done()
+			time.Sleep(40 * time.Millisecond)
+			mustWriteFile(t, filepath.Join(transcriptDir, "0001.stdout"), []byte("ok"), 0o600)
+			finished.Store(true)
+			return inferyard.Execution{}, ctx.Err()
+		},
+	})
+	must(t, err)
+
+	go func() { _, _ = s.exec(context.Background(), "inferyard", "--version") }()
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("in-flight exec did not start")
+	}
+
+	shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	must(t, s.Shutdown(shutCtx))
+
+	if !finished.Load() {
+		t.Fatal("Shutdown returned while in-flight Execute was still writing transcript files")
+	}
+	must(t, os.RemoveAll(transcriptDir))
+	if _, execErr := s.exec(context.Background(), "inferyard", "--version"); !errors.Is(execErr, context.Canceled) {
+		t.Fatalf("expected context.Canceled after shutdown, got %v", execErr)
+	}
+	if lateCalls.Load() != 0 {
+		t.Fatalf("Execute must not be invoked after shutdown, got %d calls", lateCalls.Load())
 	}
 }

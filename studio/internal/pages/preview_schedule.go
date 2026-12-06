@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/egoist/mygo"
 )
 
 const maxPreviewClockScale = 20.0
@@ -37,11 +39,12 @@ func (p *previewSession) cancelEvents(group string) {
 	p.jobs = slices.DeleteFunc(p.jobs, func(e previewEvent) bool { return e.group == group })
 }
 
-func (p *previewSession) advance(delta time.Duration) {
+func (p *previewSession) advance(delta time.Duration) bool {
 	if p.ctx.Err() != nil || delta < 0 {
-		return
+		return false
 	}
 	target := p.clock + delta
+	fired := false
 	for p.ctx.Err() == nil {
 		next := -1
 		for i, event := range p.jobs {
@@ -57,9 +60,11 @@ func (p *previewSession) advance(delta time.Duration) {
 		p.clock = event.at
 		if event.generation == p.generation {
 			event.apply()
+			fired = true
 		}
 	}
 	p.clock = target
+	prevDetail, prevActive := p.state.detail, p.state.activeRunDetail
 	if p.state.detailID != "" {
 		p.state.detail = p.detail(p.state.detailID)
 	}
@@ -71,6 +76,7 @@ func (p *previewSession) advance(delta time.Duration) {
 			p.state.syncViewedDetailTask("")
 		}
 	}
+	return fired || p.state.detail != prevDetail || p.state.activeRunDetail != prevActive
 }
 
 func (p *previewSession) runClock() {
@@ -85,7 +91,7 @@ func (p *previewSession) runClock() {
 		case <-p.ctx.Done():
 			return
 		case now := <-ticker.C:
-			p.win.Update(func() {
+			mygo.RunOnMain(func() {
 				if p.ctx.Err() != nil || !now.After(p.lastTick) {
 					return
 				}
@@ -93,8 +99,11 @@ func (p *previewSession) runClock() {
 				if scale > 1.0 {
 					elapsed = time.Duration(float64(elapsed) * scale)
 				}
-				p.advance(elapsed)
+				changed := p.advance(elapsed)
 				p.lastTick = now
+				if changed && p.win != nil {
+					p.win.Invalidate()
+				}
 			})
 		}
 	}
