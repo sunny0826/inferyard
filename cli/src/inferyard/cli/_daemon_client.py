@@ -16,19 +16,10 @@ import sys
 import zlib
 
 _BYPASS_COMMANDS = frozenset(
-    {
-        "mcp",
-        "worker",
-        "join",
-        "agent",
-        "matrix",
-        "-h",
-        "--help",
-        "-V",
-        "--version",
-        "--versions",
-        "--schema",
-    }
+    {"mcp", "worker", "join", "agent", "matrix", "-h", "--help", "-V", "--version", "--versions", "--schema"}
+)
+_CLEAN_ENV_KEYS = frozenset(
+    {"PATH", "HOME", "TMPDIR", "USER", "LANG", "LC_ALL", "PYTHONPATH", "PYTHONNOUSERSITE", "PYTHONSAFEPATH", "VIRTUAL_ENV"}
 )
 _STDERR_EVENT_PREFIX = "\x1eINFERYARD_EVENT:"
 
@@ -61,9 +52,8 @@ def _pythonpath_signature() -> str:
             parts.append(f"d:{entry_abs}:missing")
             continue
         for hook in ("sitecustomize.py", "usercustomize.py"):
-            hook_path = os.path.join(entry_abs, hook)
             try:
-                hst = os.stat(hook_path)
+                hst = os.stat(os.path.join(entry_abs, hook))
                 parts.append(f"h:{hook}:{hst.st_ino}:{hst.st_size}:{hst.st_mtime_ns}")
             except OSError:
                 continue
@@ -81,10 +71,7 @@ def compute_source_fingerprint(pkg_root: str | None = None) -> str:
     except OSError:
         exe_sig = (0, 0, 0)
 
-    count = 0
-    max_mtime = 0
-    total_size = 0
-    order_independent_mix = 0
+    count = max_mtime = total_size = order_independent_mix = 0
     stack = [root]
     while stack:
         current = stack.pop()
@@ -102,21 +89,16 @@ def compute_source_fingerprint(pkg_root: str | None = None) -> str:
                         total_size += st.st_size
                         if st.st_mtime_ns > max_mtime:
                             max_mtime = st.st_mtime_ns
-                        item_h = (
-                            ((st.st_ino ^ st.st_mtime_ns ^ (st.st_size << 17)) * 0x100000001B3)
-                            & 0xFFFFFFFFFFFFFFFF
-                        )
+                        item_h = ((st.st_ino ^ st.st_mtime_ns ^ (st.st_size << 17)) * 0x100000001B3) & 0xFFFFFFFFFFFFFFFF
                         order_independent_mix = (order_independent_mix + item_h) & 0xFFFFFFFFFFFFFFFF
         except OSError:
             continue
 
-    env_sig = _pythonpath_signature()
     summary = (
         f"{sys.executable}|{root}|{exe_sig[0]}:{exe_sig[1]}:{exe_sig[2]}:"
-        f"{count}:{max_mtime}:{total_size}:{order_independent_mix}|{env_sig}"
+        f"{count}:{max_mtime}:{total_size}:{order_independent_mix}|{_pythonpath_signature()}"
     ).encode("utf-8")
-    hi = zlib.crc32(summary)
-    lo = zlib.crc32(summary, 0x9E3779B9)
+    hi, lo = zlib.crc32(summary), zlib.crc32(summary, 0x9E3779B9)
     return f"{((hi << 32) | lo) ^ order_independent_mix:016x}"
 
 
@@ -146,12 +128,12 @@ def _spawn_daemon_background(sock_path: str) -> None:
     import fcntl
     import subprocess
 
-    daemon_dir = os.path.dirname(sock_path)
-    active_name = os.path.basename(sock_path)
-    lock_path = f"{sock_path}.spawn.lock"
+    daemon_dir, active_name = os.path.dirname(sock_path), os.path.basename(sock_path)
     lock_fd = -1
     try:
-        lock_fd = os.open(lock_path, os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
+        lock_fd = os.open(
+            f"{sock_path}.spawn.lock", os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600
+        )
         fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
         if lock_fd >= 0:
@@ -161,49 +143,22 @@ def _spawn_daemon_background(sock_path: str) -> None:
         try:
             with os.scandir(daemon_dir) as it:
                 for entry in it:
-                    if (
-                        entry.name.startswith("w-")
-                        and entry.name.endswith(".sock")
-                        and entry.name != active_name
-                    ):
+                    if entry.name.startswith("w-") and entry.name.endswith(".sock") and entry.name != active_name:
                         try:
                             os.unlink(entry.path)
                         except OSError:
                             pass
         except OSError:
             pass
-        idle = os.environ.get("INFERYARD_DAEMON_IDLE_SECONDS", "180")
-        clean_env = {
-            k: v
-            for k, v in os.environ.items()
-            if k
-            in (
-                "PATH",
-                "HOME",
-                "TMPDIR",
-                "USER",
-                "LANG",
-                "LC_ALL",
-                "PYTHONPATH",
-                "PYTHONNOUSERSITE",
-                "PYTHONSAFEPATH",
-                "VIRTUAL_ENV",
-            )
-        }
         subprocess.Popen(
             [
-                sys.executable,
-                "-c",
+                sys.executable, "-c",
                 "import sys; from inferyard.cli.worker_server import serve_daemon_main; sys.exit(serve_daemon_main())",
-                sock_path,
-                str(idle),
+                sock_path, os.environ.get("INFERYARD_DAEMON_IDLE_SECONDS", "180"),
             ],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            env=clean_env,
-            start_new_session=True,
-            close_fds=True,
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            env={k: v for k, v in os.environ.items() if k in _CLEAN_ENV_KEYS},
+            start_new_session=True, close_fds=True,
         )
     except OSError:
         pass
@@ -230,91 +185,73 @@ def _readline_sock(sock: socket.socket, buf: bytearray) -> bytes | None:
     return line
 
 
-def try_daemon_exec(argv: list[str] | None = None) -> int | None:
-    """Execute via warm local daemon if idle; otherwise trigger background warmup & return None."""
-    args = sys.argv[1:] if argv is None else list(argv)
-    if not should_use_daemon(args):
-        return None
-    fp = compute_source_fingerprint()
-    sock_path = _resolve_socket_path(fp)
-    if sock_path is None:
-        return None
-
+def _connect_and_handshake(sock_path: str, buf: bytearray) -> socket.socket | None:
     client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    buf = bytearray()
     try:
         client.settimeout(0.025)
         try:
             client.connect(sock_path)
         except OSError as exc:
-            client.close()
             if exc.errno in (errno.ENOENT, errno.ECONNREFUSED, errno.ENOTSOCK):
                 _spawn_daemon_background(sock_path)
-            return None
-
-        try:
-            hello_raw = _readline_sock(client, buf)
-        except TimeoutError, OSError:
-            client.close()
-            return None
+            raise
+        hello_raw = _readline_sock(client, buf)
         if not hello_raw:
-            client.close()
-            return None
-        try:
-            hello = json.loads(hello_raw.decode("utf-8"))
-        except ValueError:
-            client.close()
-            return None
+            raise ValueError("empty hello")
+        hello = json.loads(hello_raw.decode("utf-8"))
         if not isinstance(hello, dict) or hello.get("inferyard_worker") != 1:
-            client.close()
-            return None
-
+            raise ValueError("invalid hello")
         client.settimeout(None)
-    except (OSError, ValueError):
+        return client
+    except (OSError, ValueError, TimeoutError):
         try:
             client.close()
         except OSError:
             pass
         return None
 
-    def _silence_broken_stream(stream) -> None:
+
+def _safe_write(stream, text: str) -> None:
+    if not text:
+        return
+    try:
+        stream.write(text)
+        stream.flush()
+    except OSError as exc:
+        if not isinstance(exc, BrokenPipeError) and exc.errno != errno.EPIPE:
+            raise
         try:
             devnull = os.open(os.devnull, os.O_WRONLY)
             try:
                 os.dup2(devnull, stream.fileno())
             finally:
                 os.close(devnull)
-        except OSError, AttributeError, ValueError:
+        except (OSError, AttributeError, ValueError):
             pass
 
-    def _safe_write(stream, text: str) -> None:
-        if not text:
-            return
-        try:
-            stream.write(text)
-            stream.flush()
-        except BrokenPipeError:
-            _silence_broken_stream(stream)
-        except OSError as exc:
-            if exc.errno != errno.EPIPE:
-                raise
-            _silence_broken_stream(stream)
+
+def try_daemon_exec(argv: list[str] | None = None) -> int | None:
+    """Execute via warm local daemon if idle; otherwise trigger background warmup & return None."""
+    args = sys.argv[1:] if argv is None else list(argv)
+    if not should_use_daemon(args):
+        return None
+    sock_path = _resolve_socket_path(compute_source_fingerprint())
+    if sock_path is None:
+        return None
+    buf = bytearray()
+    client = _connect_and_handshake(sock_path, buf)
+    if client is None:
+        return None
 
     stream_events = os.environ.get("INFERYARD_STDERR_EVENTS") == "1"
     req_payload = (
         json.dumps(
             {
-                "id": 1,
-                "op": "exec",
-                "argv": args,
-                "cwd": os.getcwd(),
-                "env": dict(os.environ),
-                "stream_events": stream_events,
+                "id": 1, "op": "exec", "argv": args,
+                "cwd": os.getcwd(), "env": dict(os.environ), "stream_events": stream_events,
             },
-            ensure_ascii=False,
-            separators=(",", ":"),
-        )
-        + "\n"
+            ensure_ascii=False, separators=(",", ":"),
+        ) + "\n"
     ).encode("utf-8")
 
     intercept_sigs = [signal.SIGINT, signal.SIGTERM]
@@ -344,8 +281,7 @@ def try_daemon_exec(argv: list[str] | None = None) -> int | None:
             client.sendall(req_payload)
             submitted = True
         except OSError:
-            return cancel_exit_code if cancel_exit_code is not None else None
-
+            return cancel_exit_code
         while True:
             line = _readline_sock(client, buf)
             if line is None:
@@ -358,20 +294,14 @@ def try_daemon_exec(argv: list[str] | None = None) -> int | None:
             if kind == "stderr":
                 _safe_write(sys.stderr, frame.get("line", "") + "\n")
             elif kind == "event" and stream_events:
-                ev_json = json.dumps(
-                    frame.get("event"), ensure_ascii=False, separators=(",", ":")
-                )
+                ev_json = json.dumps(frame.get("event"), ensure_ascii=False, separators=(",", ":"))
                 _safe_write(sys.stderr, f"{_STDERR_EVENT_PREFIX}{ev_json}\n")
             elif kind == "done":
                 _safe_write(sys.stdout, frame.get("stdout", ""))
                 code = int(frame.get("exit_code", 0))
-                if cancel_exit_code is not None and code == 130:
-                    return cancel_exit_code
-                return code
+                return cancel_exit_code if (cancel_exit_code is not None and code == 130) else code
     except (OSError, ValueError):
-        if not submitted:
-            return cancel_exit_code if cancel_exit_code is not None else None
-        if cancel_exit_code is not None:
+        if not submitted or cancel_exit_code is not None:
             return cancel_exit_code
         _safe_write(sys.stderr, "daemon communication error after submission\n")
         return 4

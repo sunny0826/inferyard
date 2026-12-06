@@ -99,11 +99,7 @@ def _serve_line(raw, stdout) -> None:
     try:
         message = json.loads(line)
         if isinstance(message, list) and message:
-            response = [
-                reply
-                for item in message
-                if (reply := _dispatch(item)) is not None
-            ] or None
+            response = [reply for item in message if (reply := _dispatch(item)) is not None] or None
         else:
             response = _dispatch(message)
     except ValueError:

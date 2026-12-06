@@ -109,3 +109,22 @@ def test_zh_smoke_all_40_reference_answers_pass_and_blank_answers_fail():
     assert metrics_pass["Q01"]["extraction"]["rate"]["value"] == 1.0
     failed = [scored(task, "") for task in cases]
     assert all(row["score"]["quality_state"] == "fail" for row in failed)
+
+
+def test_rescoring_changes_only_scores_and_keeps_failed_attempts():
+    from copy import deepcopy
+
+    from inferyard.reporting.rescore import rescore_rows
+
+    task = BUNDLE["cases"][0]
+    base = {
+        "case_id": task["case_id"], "category": task["category"], "request_id": "request-1",
+        "execution_state": "completed", "content": task["reference_answer"], "score": None,
+    }
+    source = [base, *({**base, "request_id": st, "execution_state": st} for st in ("failed", "invalid", "cancelled", "not_executed"))]
+    before = deepcopy(source)
+    updated, changes = rescore_rows([task], source, POLICY)
+    assert source == before and updated[0]["score"]["quality_state"] == "pass"
+    assert all(row["score"] is None for row in updated[1:])
+    assert [r["execution_state"] for r in updated] == [r["execution_state"] for r in before]
+    assert len(changes) == len(source)

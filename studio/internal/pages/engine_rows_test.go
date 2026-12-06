@@ -14,12 +14,7 @@ func TestOrderedEngineRowsGroupsTracksAndNewestFirst(t *testing.T) {
 		{Name: "llama.cpp · PrismML · b12232", Family: "llama-cpp", Version: "prism-b12232-f702476", Distribution: "PrismML", Backend: "cpu"},
 	}
 	got := orderedEngineRows(engines)
-	want := []string{
-		"llama.cpp · b12973",
-		"llama.cpp · b11146",
-		"llama.cpp · PrismML · b12232",
-		"mlx-lm · 0.32.2",
-	}
+	want := []string{"llama.cpp · b12973", "llama.cpp · b11146", "llama.cpp · PrismML · b12232", "mlx-lm · 0.32.2"}
 	if len(got) != len(want) {
 		t.Fatalf("orderedEngineRows returned %d rows, want %d: %+v", len(got), len(want), got)
 	}
@@ -29,15 +24,16 @@ func TestOrderedEngineRowsGroupsTracksAndNewestFirst(t *testing.T) {
 		}
 	}
 	if engines[0].Name != "llama.cpp · b11146" {
-		t.Fatalf("orderedEngineRows mutated the input slice: %+v", engines)
+		t.Fatalf("orderedEngineRows mutated input slice: %+v", engines)
 	}
 }
 
 func TestEngineTrackKeySeparatesSideBySideLlamaBuilds(t *testing.T) {
-	upstream := engineTrackKey("llama-cpp", "llama.cpp · b12973", "b12973", "ggml-org", "cpu")
-	prismCPU := engineTrackKey("llama-cpp", "llama.cpp · PrismML · b12232", "prism-b12232-f702476", "PrismML", "cpu")
-	prismCUDA := engineTrackKey("llama-cpp", "llama.cpp · PrismML · b12232 · CUDA", "prism-b12232-f702476", "PrismML", "cuda")
-	keys := map[string]string{"upstream": upstream, "prismCPU": prismCPU, "prismCUDA": prismCUDA}
+	keys := map[string]string{
+		"upstream":  engineTrackKey("llama-cpp", "llama.cpp · b12973", "b12973", "ggml-org", "cpu"),
+		"prismCPU":  engineTrackKey("llama-cpp", "llama.cpp · PrismML · b12232", "prism-b12232-f702476", "PrismML", "cpu"),
+		"prismCUDA": engineTrackKey("llama-cpp", "llama.cpp · PrismML · b12232 · CUDA", "prism-b12232-f702476", "PrismML", "cuda"),
+	}
 	seen := map[string]string{}
 	for label, key := range keys {
 		if other, dup := seen[key]; dup {
@@ -47,127 +43,55 @@ func TestEngineTrackKeySeparatesSideBySideLlamaBuilds(t *testing.T) {
 	}
 }
 
-func assertOrderIsInputIndependent(t *testing.T, label string, engines []core.EngineAsset, want []string) {
-	t.Helper()
-	for _, perm := range permutations(len(engines)) {
-		input := make([]core.EngineAsset, len(perm))
-		for i, idx := range perm {
-			input[i] = engines[idx]
-		}
-		got := orderedEngineRows(input)
-		for i, name := range want {
-			if got[i].Name != name {
-				t.Fatalf("%s: input order %v: row[%d] = %q, want %q (all: %+v)", label, perm, i, got[i].Name, name, got)
-			}
-		}
+func TestOrderedEngineRowsVersionSortingIsInputIndependent(t *testing.T) {
+	llama := func(name, ver string) core.EngineAsset {
+		return core.EngineAsset{Name: name, Family: "llama-cpp", Version: ver, Distribution: "ggml-org", Backend: "cpu"}
 	}
-}
-
-func TestOrderedEngineRowsKeepsUnparseableVersionsLast(t *testing.T) {
-	engines := []core.EngineAsset{
-		{Name: "A", Family: "llama-cpp", Version: "b1000", Distribution: "ggml-org", Backend: "cpu"},
-		{Name: "B", Family: "llama-cpp", Version: "custom-build", Distribution: "ggml-org", Backend: "cpu"},
-		{Name: "C", Family: "llama-cpp", Version: "b2000", Distribution: "ggml-org", Backend: "cpu"},
-	}
-	assertOrderIsInputIndependent(t, "unparseable last", engines, []string{"C", "A", "B"})
-}
-
-func TestOrderedEngineRowsOrdersMixedVersionSchemes(t *testing.T) {
-	engines := []core.EngineAsset{
-		{Name: "A", Family: "llama-cpp", Version: "b1000", Distribution: "ggml-org", Backend: "cpu"},
-		{Name: "B", Family: "llama-cpp", Version: "v1.0.0", Distribution: "ggml-org", Backend: "cpu"},
-		{Name: "C", Family: "llama-cpp", Version: "b2000", Distribution: "ggml-org", Backend: "cpu"},
-	}
-	assertOrderIsInputIndependent(t, "mixed schemes", engines, []string{"B", "C", "A"})
-}
-
-func TestOrderedEngineRowsOrdersPrereleaseLabels(t *testing.T) {
-	engines := []core.EngineAsset{
-		{Name: "A", Family: "llama-cpp", Version: "v1.0.0-alpha.1", Distribution: "ggml-org", Backend: "cpu"},
-		{Name: "B", Family: "llama-cpp", Version: "v1.0.0-beta.1", Distribution: "ggml-org", Backend: "cpu"},
-		{Name: "C", Family: "llama-cpp", Version: "v1.0.0-alpha.2", Distribution: "ggml-org", Backend: "cpu"},
-	}
-	assertOrderIsInputIndependent(t, "prerelease labels", engines, []string{"B", "C", "A"})
-}
-
-func TestOrderedEngineRowsOrdersPrereleaseSegmentsOfDifferentLength(t *testing.T) {
-	engines := []core.EngineAsset{
-		{Name: "A", Family: "llama-cpp", Version: "v1.0.0-rc", Distribution: "ggml-org", Backend: "cpu"},
-		{Name: "B", Family: "llama-cpp", Version: "v1.0.0-rc-hotfix", Distribution: "ggml-org", Backend: "cpu"},
-		{Name: "C", Family: "llama-cpp", Version: "v1.0.0-rc.1", Distribution: "ggml-org", Backend: "cpu"},
-	}
-	assertOrderIsInputIndependent(t, "prerelease segment lengths", engines, []string{"B", "C", "A"})
-}
-
-func TestOrderedEngineRowsPutsNewerCoreAboveOlderPrerelease(t *testing.T) {
-	engines := []core.EngineAsset{
-		{Name: "A", Family: "llama-cpp", Version: "v1.0.0", Distribution: "ggml-org", Backend: "cpu"},
-		{Name: "B", Family: "llama-cpp", Version: "v2.0.0-rc.1", Distribution: "ggml-org", Backend: "cpu"},
-	}
-	assertOrderIsInputIndependent(t, "newer core above older prerelease", engines, []string{"B", "A"})
-}
-
-func TestOrderedEngineRowsHandlesUppercasePrefixAndShorterPrerelease(t *testing.T) {
-	cases := []struct {
+	for _, tc := range []struct {
 		name    string
 		engines []core.EngineAsset
 		want    []string
 	}{
-		{
-			name: "uppercase V prefix",
-			engines: []core.EngineAsset{
-				{Name: "A", Family: "llama-cpp", Version: "v1.0.0", Distribution: "ggml-org", Backend: "cpu"},
-				{Name: "B", Family: "llama-cpp", Version: "V2.0.0", Distribution: "ggml-org", Backend: "cpu"},
-			},
-			want: []string{"B", "A"},
-		},
-		{
-			name: "shorter prerelease label",
-			engines: []core.EngineAsset{
-				{Name: "A", Family: "llama-cpp", Version: "v1.0.0-rc", Distribution: "ggml-org", Backend: "cpu"},
-				{Name: "B", Family: "llama-cpp", Version: "v1.0.0-rc.1", Distribution: "ggml-org", Backend: "cpu"},
-			},
-			want: []string{"B", "A"},
-		},
-	}
-	for _, tc := range cases {
-		assertOrderIsInputIndependent(t, tc.name, tc.engines, tc.want)
+		{"unparseable last", []core.EngineAsset{llama("A", "b1000"), llama("B", "custom-build"), llama("C", "b2000")}, []string{"C", "A", "B"}},
+		{"mixed schemes", []core.EngineAsset{llama("A", "b1000"), llama("B", "v1.0.0"), llama("C", "b2000")}, []string{"B", "C", "A"}},
+		{"prerelease labels", []core.EngineAsset{llama("A", "v1.0.0-alpha.1"), llama("B", "v1.0.0-beta.1"), llama("C", "v1.0.0-alpha.2")}, []string{"B", "C", "A"}},
+		{"prerelease segment lengths", []core.EngineAsset{llama("A", "v1.0.0-rc"), llama("B", "v1.0.0-rc-hotfix"), llama("C", "v1.0.0-rc.1")}, []string{"B", "C", "A"}},
+		{"newer core above older prerelease", []core.EngineAsset{llama("A", "v1.0.0"), llama("B", "v2.0.0-rc.1")}, []string{"B", "A"}},
+		{"uppercase V prefix", []core.EngineAsset{llama("A", "v1.0.0"), llama("B", "V2.0.0")}, []string{"B", "A"}},
+		{"shorter prerelease label", []core.EngineAsset{llama("A", "v1.0.0-rc"), llama("B", "v1.0.0-rc.1")}, []string{"B", "A"}},
+		{"release above its prerelease", []core.EngineAsset{llama("A", "v1.0.0-rc.1"), llama("B", "v1.0.0")}, []string{"B", "A"}},
+		{"pep440 candidates", []core.EngineAsset{
+			{Name: "A", Family: "mlx-lm", Version: "0.32.2rc1", Backend: "metal"},
+			{Name: "B", Family: "mlx-lm", Version: "0.32.2rc2", Backend: "metal"},
+		}, []string{"B", "A"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, perm := range permutations(len(tc.engines)) {
+				input := make([]core.EngineAsset, len(perm))
+				for i, idx := range perm {
+					input[i] = tc.engines[idx]
+				}
+				got := orderedEngineRows(input)
+				for i, name := range tc.want {
+					if got[i].Name != name {
+						t.Fatalf("perm %v: row[%d]=%q want %q (all: %+v)", perm, i, got[i].Name, name, got)
+					}
+				}
+			}
+		})
 	}
 }
 
-func TestEngineVersionKeyIgnoresBuildMetadata(t *testing.T) {
-	plain := parseEngineVersionKey("v1.0.0")
-	withMeta := parseEngineVersionKey("v1.0.0+ci-linux")
-	if cmp := compareEngineVersionKeys(plain, withMeta); cmp != 0 {
+func TestEngineVersionKeySemantics(t *testing.T) {
+	if cmp := compareEngineVersionKeys(parseEngineVersionKey("v1.0.0"), parseEngineVersionKey("v1.0.0+ci-linux")); cmp != 0 {
 		t.Fatalf("build metadata changed ordering: cmp=%d", cmp)
 	}
-}
-
-func TestEngineVersionKeyComparesNumerically(t *testing.T) {
-	low := parseEngineVersionKey("v9.0.0")
-	high := parseEngineVersionKey("v10.0.0")
-	if cmp := compareEngineVersionKeys(low, high); cmp >= 0 {
-		t.Fatalf("compareEngineVersionKeys(v9.0.0, v10.0.0) = %d, want > 0 means newer first; got older first", cmp)
+	if cmp := compareEngineVersionKeys(parseEngineVersionKey("v9.0.0"), parseEngineVersionKey("v10.0.0")); cmp >= 0 {
+		t.Fatalf("compareEngineVersionKeys(v9.0.0, v10.0.0) = %d, want < 0", cmp)
 	}
 	if got := parseEngineVersionKey("b12973"); got.class != 1 {
 		t.Fatalf("parseEngineVersionKey(b12973).class = %d, want 1", got.class)
 	}
-}
-
-func TestOrderedEngineRowsRanksReleaseAboveItsPrerelease(t *testing.T) {
-	engines := []core.EngineAsset{
-		{Name: "A", Family: "llama-cpp", Version: "v1.0.0-rc.1", Distribution: "ggml-org", Backend: "cpu"},
-		{Name: "B", Family: "llama-cpp", Version: "v1.0.0", Distribution: "ggml-org", Backend: "cpu"},
-	}
-	assertOrderIsInputIndependent(t, "release above its prerelease", engines, []string{"B", "A"})
-}
-
-func TestOrderedEngineRowsOrdersPep440Candidates(t *testing.T) {
-	engines := []core.EngineAsset{
-		{Name: "A", Family: "mlx-lm", Version: "0.32.2rc1", Backend: "metal"},
-		{Name: "B", Family: "mlx-lm", Version: "0.32.2rc2", Backend: "metal"},
-	}
-	assertOrderIsInputIndependent(t, "pep440 candidates", engines, []string{"B", "A"})
 }
 
 func permutations(n int) [][]int {
@@ -176,18 +100,18 @@ func permutations(n int) [][]int {
 	for i := range idx {
 		idx[i] = i
 	}
-	var recurse func(start int)
-	recurse = func(start int) {
+	var rec func(int)
+	rec = func(start int) {
 		if start == n-1 {
 			out = append(out, append([]int(nil), idx...))
 			return
 		}
 		for i := start; i < n; i++ {
 			idx[start], idx[i] = idx[i], idx[start]
-			recurse(start + 1)
+			rec(start + 1)
 			idx[start], idx[i] = idx[i], idx[start]
 		}
 	}
-	recurse(0)
+	rec(0)
 	return out
 }

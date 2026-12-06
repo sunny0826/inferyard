@@ -1,16 +1,15 @@
 """Command result for candidate filtering, including its written evidence."""
 
 from inferyard.analysis.candidate_filter import (
-    candidate_document,
-    evaluate_candidate,
-    validate_spec,
+    candidate_document, evaluate_candidate, validate_spec,
 )
 from inferyard.analysis.comparison import compare_trials
 from inferyard.application.types import CommandResult
 from inferyard.contracts.validation import json_bytes
 from inferyard.errors import EvidenceError
-from inferyard.evidence.source_locations import comparison_locations, resolve_source
-from inferyard.evidence.storage import atomic_bytes, new_output, read_json
+from inferyard.evidence.storage import (
+    comparison_locations, resolve_source, atomic_bytes, new_output, read_json,
+)
 from inferyard.analysis.comparison_input import comparison_input
 from inferyard.reporting.comparison_report import read_verified_comparison
 
@@ -53,10 +52,6 @@ def execute(request):
     new_output(request.out, protected)
     atomic_bytes(request.out / "candidates.json", json_bytes(result))
     return 0, CommandResult(
-        request.command,
-        "filtered",
-        "complete",
-        evidence_dir=str(request.out),
-        limitations=tuple(result["limitations"]),
-        details=result,
+        request.command, "filtered", "complete", evidence_dir=str(request.out),
+        limitations=tuple(result["limitations"]), details=result,
     )

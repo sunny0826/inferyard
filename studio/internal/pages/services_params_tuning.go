@@ -1,11 +1,15 @@
 package pages
 
 import (
+	"cmp"
 	"strconv"
 	"strings"
 
+	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/icons/remixicon"
+	"inferyard/studio/internal/inferyard"
 )
 
 const (
@@ -27,10 +31,7 @@ func (s *viewState) serviceParamsEngineFamily(engineName string) string {
 	}
 	for _, eng := range s.activeRegistry().Engines {
 		if eng.Name == target {
-			if fam := strings.TrimSpace(eng.Family); fam != "" {
-				return fam
-			}
-			return "llama-cpp"
+			return cmp.Or(strings.TrimSpace(eng.Family), "llama-cpp")
 		}
 	}
 	lower := strings.ToLower(target)
@@ -67,38 +68,26 @@ func (s *viewState) isStandaloneEngineUsable(eng core.EngineAsset) bool {
 	if eng.Family == "lmstudio" {
 		return false
 	}
-	if s.remoteView() {
-		return true
-	}
-	return s.eligibility(eng.Name).State == core.EngineCheckEligible
+	return s.remoteView() || s.eligibility(eng.Name).State == core.EngineCheckEligible
 }
 
 func (s *viewState) availableStandaloneEngineOptions() []components.NativeSelectOption[string] {
 	var opts []components.NativeSelectOption[string]
 	for _, eng := range s.activeRegistry().Engines {
-		if !s.isStandaloneEngineUsable(eng) {
-			continue
+		if s.isStandaloneEngineUsable(eng) {
+			opts = append(opts, components.NativeSelectOption[string]{Value: eng.Name, Label: eng.Name})
 		}
-		opts = append(opts, components.NativeSelectOption[string]{
-			Value: eng.Name,
-			Label: eng.Name,
-		})
 	}
 	return opts
 }
 
 func (s *viewState) compatibleModelsForStandaloneEngine(engineName string) []core.ModelAsset {
-	reg := s.activeRegistry()
 	eng, hasEng := s.findEngineAsset(engineName)
 	var out []core.ModelAsset
-	for _, m := range reg.Models {
-		if !m.Available {
-			continue
+	for _, m := range s.activeRegistry().Models {
+		if m.Available && (!hasEng || s.compatibleStandaloneEngine(m, eng)) {
+			out = append(out, m)
 		}
-		if hasEng && !s.compatibleStandaloneEngine(m, eng) {
-			continue
-		}
-		out = append(out, m)
 	}
 	return out
 }
@@ -107,10 +96,7 @@ func (s *viewState) compatibleModelSelectOptions(engineName string) []components
 	models := s.compatibleModelsForStandaloneEngine(engineName)
 	opts := make([]components.NativeSelectOption[string], 0, len(models))
 	for _, m := range models {
-		opts = append(opts, components.NativeSelectOption[string]{
-			Value: m.Name,
-			Label: modelLabel(m),
-		})
+		opts = append(opts, components.NativeSelectOption[string]{Value: m.Name, Label: modelLabel(m)})
 	}
 	return opts
 }
@@ -120,10 +106,8 @@ func (s *viewState) defaultServiceEngineChoice() string {
 	if len(opts) == 0 {
 		return ""
 	}
-	if s.engine != "" && hasSelectOption(opts, s.engine) {
-		if len(s.compatibleModelsForStandaloneEngine(s.engine)) > 0 {
-			return s.engine
-		}
+	if s.engine != "" && hasSelectOption(opts, s.engine) && len(s.compatibleModelsForStandaloneEngine(s.engine)) > 0 {
+		return s.engine
 	}
 	for _, opt := range opts {
 		if len(s.compatibleModelsForStandaloneEngine(opt.Value)) > 0 {
@@ -165,25 +149,16 @@ func gpuOffloadPresetFromText(raw string) string {
 }
 
 func drawerRunParams(st *serviceParamsDrawerState, userExtra []string) core.RunParams {
-	fa := ""
-	if st.flashAttn {
-		fa = "on"
-	}
 	return core.RunParams{
-		FlashAttn: fa, KVCacheType: st.kvCacheType, ParallelSlots: st.parallelSlots,
+		FlashAttn: pick(st.flashAttn, "on", ""), KVCacheType: st.kvCacheType, ParallelSlots: st.parallelSlots,
 		GPUMemoryUtil: st.vllmMemUtil, TensorParallel: st.vllmTP, KVCacheDtype: st.vllmKVDtype, MaxNumSeqs: st.vllmMaxSeqs,
 		MaxTokens: st.mlxMaxTokens, ExtraArgs: userExtra,
 	}
 }
 
 func setDrawerTuning(st *serviceParamsDrawerState, p core.RunParams) {
-	st.flashAttn = p.FlashAttn == "on"
-	st.kvCacheType = p.KVCacheType
-	st.parallelSlots = p.ParallelSlots
-	st.vllmMemUtil = p.GPUMemoryUtil
-	st.vllmTP = p.TensorParallel
-	st.vllmKVDtype = p.KVCacheDtype
-	st.vllmMaxSeqs = p.MaxNumSeqs
+	st.flashAttn, st.kvCacheType, st.parallelSlots = p.FlashAttn == "on", p.KVCacheType, p.ParallelSlots
+	st.vllmMemUtil, st.vllmTP, st.vllmKVDtype, st.vllmMaxSeqs = p.GPUMemoryUtil, p.TensorParallel, p.KVCacheDtype, p.MaxNumSeqs
 	st.mlxMaxTokens = p.MaxTokens
 }
 
@@ -201,10 +176,7 @@ func (s *viewState) clampTierContext(model core.ModelAsset, hasModel bool, targe
 	if hasModel && model.ContextLength != nil && *model.ContextLength > 0 && target > *model.ContextLength {
 		target = *model.ContextLength
 	}
-	if target <= 0 {
-		return 8192
-	}
-	return target
+	return defaultServiceContextSize(target)
 }
 
 func (s *viewState) setServiceContextValue(model core.ModelAsset, hasModel bool, ctxVal int64) {
@@ -235,27 +207,19 @@ func (s *viewState) applyServiceParamsTier(tier string) {
 	family := s.serviceParamsEngineFamily(st.engine)
 	st.extraArgsText = stripTierManagedExtraArgs(family, tier, st.extraArgsText)
 	model, hasModel := s.findModelAsset(st.model)
-
 	rec := int64(8192)
 	if hasModel {
 		rec = s.recommendedStandaloneContext(model)
 	}
-	ctx := s.clampTierContext(model, hasModel, max(rec, core.RunParamsTierMinContext(tier)))
-	s.setServiceContextValue(model, hasModel, ctx)
+	s.setServiceContextValue(model, hasModel, s.clampTierContext(model, hasModel, max(rec, core.RunParamsTierMinContext(tier))))
 	setDrawerTuning(st, drawerRunParams(st, nil).WithTier(family, tier))
 }
 
 func (s *viewState) resetServiceParamsToDefault() {
 	st := &s.serviceParams
-	st.portText = ""
-	st.lanAccess = false
-	st.gpuLayersText = ""
-	st.gpuOffloadMode = gpuOffloadDefault
-	st.threadsText = ""
-	st.extraArgsText = ""
-	st.savingNamedPreset = false
-	st.namedPresetDraft = ""
-	st.saveError = ""
+	st.portText, st.lanAccess = "", false
+	st.gpuLayersText, st.gpuOffloadMode, st.threadsText, st.extraArgsText = "", gpuOffloadDefault, "", ""
+	st.savingNamedPreset, st.namedPresetDraft, st.saveError = false, "", ""
 	if st.mode != serviceParamsModePreset {
 		st.presetChoice = ""
 	}
@@ -267,4 +231,114 @@ func (s *viewState) serviceParamsKVFactor() float64 {
 	family := s.serviceParamsEngineFamily(st.engine)
 	userExtra, _ := splitExtraArgs(st.extraArgsText)
 	return core.ExtraArgsKVFactor(family, composeStructuredExtraArgs(st, family, userExtra))
+}
+
+func (s *viewState) renderServiceEngineTuningSection(c *ui.Context) {
+	t, st := tokens(c), &s.serviceParams
+	family := s.serviceParamsEngineFamily(st.engine)
+	collapseReveal(c, "service-engine-tuning", !inferyard.IsStrataServerFamily(family), t.Density.Row, func() {
+		sectionTitleKey := pick(family == "vllm", "services.params.tuning.vllm_title",
+			pick(family == "mlx-lm", "services.params.tuning.mlx_title", "services.params.tuning.llama_title"))
+		ui.Column(c.Key("service-engine-tuning-card")).FillWidth().
+			Padding(t.Density.Stack).Radius(t.Radius.Inset).Gap(t.Density.Row).
+			Border(1, t.Color.BorderSubtle).Transition(sizeHeightTransition(c)).Children(func() {
+			balancedText(c, tr(c, sectionTitleKey)).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary)
+			defOpt := tr(c, "services.params.opt.engine_default")
+			switch family {
+			case "vllm":
+				vStack(c, t.Density.Row, func() {
+					prevMem, prevTP, prevKV, prevSeq := st.vllmMemUtil, st.vllmTP, st.vllmKVDtype, st.vllmMaxSeqs
+					segmentedField(c, tr(c, "services.params.vllm_mem_label"), "", &st.vllmMemUtil, []components.NativeSelectOption[string]{
+						{Value: "", Label: defOpt}, {Value: "0.85", Label: "85%"}, {Value: "0.90", Label: "90%"}, {Value: "0.95", Label: "95%"},
+					})
+					segmentedField(c, tr(c, "services.params.vllm_tp_label"), "", &st.vllmTP, []components.NativeSelectOption[string]{
+						{Value: "", Label: tr(c, "services.params.vllm_tp_1")}, {Value: "2", Label: tr(c, "services.params.vllm_tp_2")}, {Value: "4", Label: tr(c, "services.params.vllm_tp_4")},
+					})
+					segmentedField(c, tr(c, "services.params.kv_cache_label"), "", &st.vllmKVDtype, []components.NativeSelectOption[string]{
+						{Value: "", Label: defOpt}, {Value: "fp8", Label: tr(c, "services.params.kv_fp8")},
+					})
+					segmentedField(c, tr(c, "common.max_concurrency"), "", &st.vllmMaxSeqs, []components.NativeSelectOption[string]{
+						{Value: "", Label: defOpt}, {Value: "16", Label: "16"}, {Value: "64", Label: "64"}, {Value: "256", Label: "256"},
+					})
+					if st.vllmMemUtil != prevMem || st.vllmTP != prevTP || st.vllmKVDtype != prevKV || st.vllmMaxSeqs != prevSeq {
+						st.tier = serviceParamsTierCustom
+					}
+				})
+			case "mlx-lm":
+				prevTok := st.mlxMaxTokens
+				segmentedField(c, tr(c, "services.params.mlx_max_tokens_label"), "", &st.mlxMaxTokens, []components.NativeSelectOption[string]{
+					{Value: "", Label: defOpt}, {Value: "4096", Label: "4K"}, {Value: "8192", Label: "8K"}, {Value: "16384", Label: "16K"},
+				})
+				if st.mlxMaxTokens != prevTok {
+					st.tier = serviceParamsTierCustom
+				}
+			default:
+				prevOffload := gpuOffloadPresetFromText(st.gpuLayersText)
+				if st.gpuOffloadMode == gpuOffloadCustom && prevOffload == gpuOffloadDefault {
+					prevOffload = gpuOffloadCustom
+				}
+				offloadMode := prevOffload
+				prevKV, prevPar, prevFA := st.kvCacheType, st.parallelSlots, st.flashAttn
+				ui.Grid(c).Columns(pick(compactLayout(c), 1, 2)).Gap(t.Density.Row).Children(func() {
+					selectField(c, tr(c, "services.params.kv_cache_label"), "", &st.kvCacheType, []components.NativeSelectOption[string]{
+						{Value: pick(st.kvCacheType == "f16", "f16", ""), Label: tr(c, "services.params.kv_f16")},
+						{Value: "q8_0", Label: tr(c, "services.params.kv_q8")},
+						{Value: "q4_0", Label: tr(c, "services.params.kv_q4")},
+					})
+					selectField(c, tr(c, "services.params.gpu_layers_label"), "", &offloadMode, []components.NativeSelectOption[string]{
+						{Value: gpuOffloadDefault, Label: defOpt},
+						{Value: gpuOffloadAll, Label: tr(c, "services.params.gpu_all")},
+						{Value: gpuOffloadCPU, Label: tr(c, "services.params.gpu_cpu")},
+						{Value: gpuOffloadCustom, Label: tr(c, "services.params.gpu_custom")},
+					})
+					selectField(c, tr(c, "common.max_concurrency"), "", &st.parallelSlots, []components.NativeSelectOption[string]{
+						{Value: "", Label: tr(c, "services.params.parallel_1")},
+						{Value: "2", Label: "2"},
+						{Value: "4", Label: tr(c, "services.params.parallel_4")},
+					})
+				})
+				labeledCheckboxRow(c, tr(c, "common.flash_attn"), tr(c, "services.params.flash_attn_desc"), &st.flashAttn)
+				if st.kvCacheType != prevKV || st.parallelSlots != prevPar || st.flashAttn != prevFA {
+					st.tier = serviceParamsTierCustom
+				}
+				if offloadMode != prevOffload {
+					st.tier, st.gpuOffloadMode = serviceParamsTierCustom, offloadMode
+					switch offloadMode {
+					case gpuOffloadDefault:
+						st.gpuLayersText = ""
+					case gpuOffloadAll:
+						st.gpuLayersText = "-1"
+					case gpuOffloadCPU:
+						st.gpuLayersText = "0"
+					case gpuOffloadCustom:
+						if st.gpuLayersText == "" || st.gpuLayersText == "-1" || st.gpuLayersText == "0" {
+							st.gpuLayersText = "32"
+						}
+					}
+				}
+				collapseReveal(c, "service-params-gpu-custom", offloadMode == gpuOffloadCustom, t.Density.Tight, func() {
+					field(c, tr(c, "services.params.gpu_custom_layers_label"), &st.gpuLayersText).Description(tr(c, "services.params.gpu_layers_desc"))
+				})
+			}
+		})
+	})
+}
+
+func (s *viewState) renderServiceCommandPreviewBox(c *ui.Context, modelAsset core.ModelAsset, hasModel bool, req core.StandaloneStartRequest) {
+	t := tokens(c)
+	cmdLine := s.buildServiceParamsCommandPreview(modelAsset, hasModel, req)
+	sunkenColumn(c.Key("service-params-cmd-preview"), t.Density.Row, t.Density.Row, t.Density.Tight, func() {
+		hRow(c, t.Density.Row, func() {
+			balancedText(c, tr(c, "services.params.cmd_preview_label")).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0)
+			iconButton(c, remixicon.Copy, tr(c, "services.params.cmd_copy"), components.IconButtonCompact).
+				OnClick(func() { s.copyUsageText(c, cmdLine) })
+		})
+		ui.Scroll(c.Key("service-params-cmd-scroll")).FillWidth().MinHeight(64).MaxHeight(104).
+			Transition(sizeHeightTransition(c)).Children(func() {
+			ui.Column(c).FillWidth().Children(func() {
+				cmdEl := ui.Text(c, cmdLine).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary).Selectable()
+				studioTooltipIfTruncated(c, cmdEl, cmdLine, cmdLine, t.Type.Caption, false)
+			})
+		})
+	})
 }

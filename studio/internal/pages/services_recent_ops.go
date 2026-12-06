@@ -55,8 +55,8 @@ func (s *viewState) resolvedRunningPresetName(st core.EngineState, model, engine
 		return name
 	}
 	for _, p := range s.lookupServicePresets(model, engine) {
-		if strings.TrimSpace(p.PresetName) != "" && presetMatchesServiceState(p, st, st.RequestedPort) {
-			return strings.TrimSpace(p.PresetName)
+		if name := strings.TrimSpace(p.PresetName); name != "" && presetMatchesServiceState(p, st, st.RequestedPort) {
+			return name
 		}
 	}
 	return ""
@@ -67,12 +67,8 @@ func (s *viewState) presetRunningStatus(preset core.ServicePreset) (exactRunning
 	if !ok {
 		return false, false, core.EngineState{}
 	}
-	wantName := strings.TrimSpace(preset.PresetName)
-	runningName := s.resolvedRunningPresetName(st, preset.Model, preset.Engine)
-	if runningName == wantName {
-		return true, false, st
-	}
-	return false, true, st
+	exact := s.resolvedRunningPresetName(st, preset.Model, preset.Engine) == strings.TrimSpace(preset.PresetName)
+	return exact, !exact, st
 }
 
 func (s *viewState) isPresetRunning(preset core.ServicePreset) bool {
@@ -93,29 +89,18 @@ func (s *viewState) visibleRecentServiceEntries() (entries []recentServiceEntry,
 		}
 		modelAsset, foundModel := s.findModelAsset(preset.Model)
 		modelAvailable := foundModel && modelAsset.Available
-		ctxSize := preset.ContextSize
-		if ctxSize <= 0 {
-			ctxSize = 8192
-		}
-		family := s.serviceParamsEngineFamily(preset.Engine)
+		ctxSize, family := defaultServiceContextSize(preset.ContextSize), s.serviceParamsEngineFamily(preset.Engine)
 		var budget core.ServiceMemoryBudget
 		var memBlocked bool
 		if modelAvailable {
-			kvFactor := core.ExtraArgsKVFactor(family, preset.ExtraArgs)
-			budget, _, _ = s.estimateLocalMemoryBudgetWithFactor(preset.Model, preset.Engine, ctxSize, preset.GPULayers, kvFactor)
+			budget, _, _ = s.estimateLocalMemoryBudgetWithFactor(preset.Model, preset.Engine, ctxSize, preset.GPULayers, core.ExtraArgsKVFactor(family, preset.ExtraArgs))
 			memBlocked = budget.Known && !budget.Enough
 		} else {
 			unavailableKeys = append(unavailableKeys, recentPresetKey(preset))
 		}
 		entries = append(entries, recentServiceEntry{
-			preset:         preset,
-			modelAvailable: modelAvailable,
-			siblingRunning: sibling,
-			runningSvc:     runningSvc,
-			budget:         budget,
-			memBlocked:     memBlocked,
-			family:         family,
-			ctxSize:        ctxSize,
+			preset: preset, modelAvailable: modelAvailable, siblingRunning: sibling,
+			runningSvc: runningSvc, budget: budget, memBlocked: memBlocked, family: family, ctxSize: ctxSize,
 		})
 	}
 	return entries, unavailableKeys
@@ -131,17 +116,11 @@ func (s *viewState) hasVisibleRecentServices() bool {
 }
 
 func (s *viewState) recentServicesExpandedForActiveNode() bool {
-	if s.recentServicesExpanded == nil {
-		return false
-	}
 	return s.recentServicesExpanded[s.activeNodeID()]
 }
 
 func (s *viewState) setRecentServicesExpandedForActiveNode(expanded bool) {
-	if s.recentServicesExpanded == nil {
-		s.recentServicesExpanded = map[string]bool{}
-	}
-	s.recentServicesExpanded[s.activeNodeID()] = expanded
+	setMap(&s.recentServicesExpanded, s.activeNodeID(), expanded)
 }
 
 func (s *viewState) isRecentPresetSelected(preset core.ServicePreset) bool {
@@ -155,7 +134,7 @@ func (s *viewState) isRecentPresetSelected(preset core.ServicePreset) bool {
 func (s *viewState) recentPresetTuningChips(c *ui.Context, family string, preset core.ServicePreset) []string {
 	p := core.ParseDrawerRunParams(family, core.StandaloneStartRequest{ExtraArgs: preset.ExtraArgs})
 	var chips []string
-	appendChip := func(v string) {
+	add := func(v string) {
 		if v != "" && len(chips) < 2 {
 			chips = append(chips, v)
 		}
@@ -163,34 +142,30 @@ func (s *viewState) recentPresetTuningChips(c *ui.Context, family string, preset
 	switch strings.TrimSpace(family) {
 	case "vllm":
 		if p.KVCacheDtype != "" {
-			appendChip(trf(c, "services.recent.chip.kv", "value", p.KVCacheDtype))
+			add(trf(c, "services.recent.chip.kv", "value", p.KVCacheDtype))
 		}
 		if p.TensorParallel != "" && p.TensorParallel != "1" {
-			appendChip(trf(c, "services.recent.chip.tp", "count", p.TensorParallel))
+			add(trf(c, "services.recent.chip.tp", "count", p.TensorParallel))
 		}
 		if p.MaxNumSeqs != "" {
-			appendChip(trf(c, "services.recent.chip.parallel", "count", p.MaxNumSeqs))
+			add(trf(c, "services.recent.chip.parallel", "count", p.MaxNumSeqs))
 		}
 	case "mlx-lm":
 		if p.MaxTokens != "" {
-			appendChip(trf(c, "services.recent.chip.max_tokens", "count", p.MaxTokens))
+			add(trf(c, "services.recent.chip.max_tokens", "count", p.MaxTokens))
 		}
 	default:
 		if p.KVCacheType != "" && p.KVCacheType != "f16" {
-			appendChip(trf(c, "services.recent.chip.kv", "value", p.KVCacheType))
+			add(trf(c, "services.recent.chip.kv", "value", p.KVCacheType))
 		}
 		if p.ParallelSlots != "" && p.ParallelSlots != "1" {
-			appendChip(trf(c, "services.recent.chip.parallel", "count", p.ParallelSlots))
+			add(trf(c, "services.recent.chip.parallel", "count", p.ParallelSlots))
 		}
 		if preset.GPULayers != nil && *preset.GPULayers >= 0 {
-			if *preset.GPULayers == 0 {
-				appendChip(tr(c, "services.recent.chip.cpu_only"))
-			} else {
-				appendChip(trf(c, "services.recent.chip.gpu_layers", "count", fmt.Sprintf("%d", *preset.GPULayers)))
-			}
+			add(pick(*preset.GPULayers == 0, tr(c, "services.recent.chip.cpu_only"), trf(c, "services.recent.chip.gpu_layers", "count", fmt.Sprintf("%d", *preset.GPULayers))))
 		}
 		if p.FlashAttn == "on" {
-			appendChip(tr(c, "services.recent.chip.flash_attn"))
+			add(tr(c, "common.flash_attn"))
 		}
 	}
 	return chips
@@ -201,44 +176,25 @@ func (s *viewState) formatRecentStartedAgo(c *ui.Context, raw string, compact bo
 	if !ok {
 		return "", ""
 	}
-	full := formatTimestampShort(raw)
-	now := s.currentTime()
-	diff := now.Sub(ts)
-	if diff < 0 {
-		diff = 0
-	}
+	full, now := formatTimestampShort(raw), s.currentTime()
+	diff := max(0, now.Sub(ts))
 	switch {
 	case diff < time.Minute:
 		return tr(c, "nodes.time.just_now"), full
 	case diff < time.Hour:
 		mins := max(1, int(diff.Minutes()))
-		if compact {
-			return fmt.Sprintf("%dm", mins), full
-		}
-		return trf(c, "nodes.time.minutes_ago", "count", mins), full
+		return pick(compact, fmt.Sprintf("%dm", mins), trf(c, "common.time.minutes_ago", "count", mins)), full
 	case diff < 24*time.Hour:
 		hours := max(1, int(diff.Hours()))
-		if compact {
-			return fmt.Sprintf("%dh", hours), full
-		}
-		return trf(c, "nodes.time.hours_ago", "count", hours), full
+		return pick(compact, fmt.Sprintf("%dh", hours), trf(c, "common.time.hours_ago", "count", hours)), full
 	case diff < 48*time.Hour:
-		if compact {
-			return "1d", full
-		}
-		return tr(c, "services.recent.time.yesterday"), full
+		return pick(compact, "1d", tr(c, "services.recent.time.yesterday")), full
 	case diff < 30*24*time.Hour:
 		days := max(2, int(diff.Hours()/24))
-		if compact {
-			return fmt.Sprintf("%dd", days), full
-		}
-		return trf(c, "nodes.time.days_ago", "count", days), full
+		return pick(compact, fmt.Sprintf("%dd", days), trf(c, "nodes.time.days_ago", "count", days)), full
 	default:
 		localTS := ts.In(now.Location())
-		if localTS.Year() == now.Year() {
-			return localTS.Format("01/02"), full
-		}
-		return localTS.Format("2006/01/02"), full
+		return localTS.Format(pick(localTS.Year() == now.Year(), "01/02", "2006/01/02")), full
 	}
 }
 
@@ -249,8 +205,7 @@ func (s *viewState) recentLaunchDisabledReason(c *ui.Context, entry recentServic
 	case entry.memBlocked:
 		return trf(c, "services.recent.disabled.memory_insufficient",
 			"est", fmt.Sprintf("%.1f", entry.budget.EstimatedGB),
-			"remaining", fmt.Sprintf("%.1f", entry.budget.RemainingGB),
-		)
+			"remaining", fmt.Sprintf("%.1f", entry.budget.RemainingGB))
 	case s.remoteView() && !s.activeNodeOnline():
 		return tr(c, "services.recent.disabled.node_offline")
 	case !canLaunchBase:
@@ -260,25 +215,12 @@ func (s *viewState) recentLaunchDisabledReason(c *ui.Context, entry recentServic
 	}
 }
 
-func (s *viewState) startFromPreset(preset core.ServicePreset) {
-	s.startFromPresetWithRestart(preset, "")
-}
-
 func (s *viewState) startFromPresetWithRestart(preset core.ServicePreset, restartServiceID string) {
-	ctxSize := preset.ContextSize
-	if ctxSize <= 0 {
-		ctxSize = 8192
-	}
 	s.launchOrRestartService(core.StandaloneStartRequest{
-		PresetName:  strings.TrimSpace(preset.PresetName),
-		Model:       preset.Model,
-		Engine:      preset.Engine,
-		ContextSize: ctxSize,
-		Port:        preset.Port,
-		LANAccess:   preset.LANAccess,
-		GPULayers:   cloneIntPtrUI(preset.GPULayers),
-		Threads:     cloneIntPtrUI(preset.Threads),
-		ExtraArgs:   append([]string(nil), preset.ExtraArgs...),
+		PresetName: strings.TrimSpace(preset.PresetName), Model: preset.Model, Engine: preset.Engine,
+		ContextSize: defaultServiceContextSize(preset.ContextSize), Port: preset.Port, LANAccess: preset.LANAccess,
+		GPULayers: cloneIntPtrUI(preset.GPULayers), Threads: cloneIntPtrUI(preset.Threads),
+		ExtraArgs: append([]string(nil), preset.ExtraArgs...),
 	}, restartServiceID)
 }
 
@@ -289,73 +231,63 @@ func (s *viewState) requestDeleteRecentPreset(preset core.ServicePreset) {
 	}
 	cp := preset
 	s.pendingDeletePreset = &cp
-	s.pendingDestructive = destructiveRequest{
-		kind: string(destructiveDeletePreset),
-		id:   recentPresetUniqueID(preset),
-	}
+	s.pendingDestructive = destructiveRequest{kind: string(destructiveDeletePreset), id: recentPresetUniqueID(preset)}
 }
 
 func (s *viewState) deletePresetDialog(c *ui.Context) {
 	if destructiveKind(s.pendingDestructive.kind) != destructiveDeletePreset || s.pendingDeletePreset == nil {
-		if s.pendingDeletePreset != nil && destructiveKind(s.pendingDestructive.kind) != destructiveDeletePreset {
+		if destructiveKind(s.pendingDestructive.kind) != destructiveDeletePreset {
 			s.pendingDeletePreset = nil
 		}
 		return
 	}
 	preset := *s.pendingDeletePreset
 	confirmed := s.destructiveDialogModal(c, destructiveOption{
-		kind:         destructiveDeletePreset,
-		id:           recentPresetUniqueID(preset),
-		label:        tr(c, "services.recent.delete_preset.title"),
-		confirmLabel: tr(c, "services.recent.delete_preset.confirm"),
-		prompt: trf(c, "services.recent.delete_preset.prompt",
-			"name", strings.TrimSpace(preset.PresetName),
-			"model", recentPresetDisplayTitle(preset.Model),
-		),
+		kind: destructiveDeletePreset, id: recentPresetUniqueID(preset),
+		label: tr(c, "services.recent.delete_preset.title"), confirmLabel: tr(c, "services.recent.delete_preset.confirm"),
+		prompt: trf(c, "services.recent.delete_preset.prompt", "name", strings.TrimSpace(preset.PresetName), "model", recentPresetDisplayTitle(preset.Model)),
 	})
 	if confirmed {
 		s.pendingDeletePreset = nil
 		s.deleteRecentPresetNow(preset)
-		return
-	}
-	if destructiveKind(s.pendingDestructive.kind) != destructiveDeletePreset {
+	} else if destructiveKind(s.pendingDestructive.kind) != destructiveDeletePreset {
 		s.pendingDeletePreset = nil
 	}
 }
 
-func (s *viewState) deleteRecentPresetNow(preset core.ServicePreset) {
-	nodeID := s.activeNodeID()
-	key := recentPresetKey(preset)
-	named := key.PresetName != ""
-	toastKey := "services.recent.toast.removed"
-	if named {
-		toastKey = "services.recent.toast.preset_deleted"
+func (s *viewState) finishDeletedPresets(keys []core.ServicePresetKey, toast string) {
+	for _, k := range keys {
+		s.clearDrawerIfMatchingDeletedPreset(k)
 	}
+	if toast != "" {
+		s.enqueueStatusToast(toast)
+	}
+}
 
+func (s *viewState) deleteRecentPresetNow(preset core.ServicePreset) {
+	nodeID, key := s.activeNodeID(), recentPresetKey(preset)
+	toast := l10n.TR(pick(key.PresetName != "", "services.recent.toast.preset_deleted", "services.recent.toast.removed"))
+	keys := []core.ServicePresetKey{key}
 	if s.simulate(previewDeleteServicePreset{nodeID: nodeID, key: key}) {
-		s.clearDrawerIfMatchingDeletedPreset(key)
-		s.enqueueStatusToast(l10n.TR(toastKey))
+		s.finishDeletedPresets(keys, toast)
 		return
 	}
 	if s.service == nil || s.preview != nil {
-		s.removeActiveRecentPresetsLocal([]core.ServicePresetKey{key})
-		s.clearDrawerIfMatchingDeletedPreset(key)
-		s.enqueueStatusToast(l10n.TR(toastKey))
+		s.removeActiveRecentPresetsLocal(keys)
+		s.finishDeletedPresets(keys, toast)
 		return
 	}
 	if err := s.service.DeleteNodeServicePreset(nodeID, key.Model, key.Engine, key.PresetName); err != nil {
 		var apiErr *core.ApiError
 		if errors.As(err, &apiErr) && apiErr != nil {
-			s.failure = apiErr
-			s.failurePage = s.selected
+			s.failure, s.failurePage = apiErr, s.selected
 		}
 		s.enqueueErrorToast(l10n.TR("services.recent.toast.remove_failed"))
 		return
 	}
 	s.refreshActiveRecentServicesCache()
 	s.bumpServiceSnapshotSeq()
-	s.clearDrawerIfMatchingDeletedPreset(key)
-	s.enqueueStatusToast(l10n.TR(toastKey))
+	s.finishDeletedPresets(keys, toast)
 }
 
 func (s *viewState) pruneUnavailableRecentPresets(keys []core.ServicePresetKey) {
@@ -363,21 +295,15 @@ func (s *viewState) pruneUnavailableRecentPresets(keys []core.ServicePresetKey) 
 		return
 	}
 	nodeID := s.activeNodeID()
+	pruneToast := func(n int) string {
+		return pick(n > 0, l10n.TRf("services.recent.toast.pruned_unavailable", "count", n), "")
+	}
 	if s.simulate(previewPruneServicePresets{nodeID: nodeID, keys: keys}) {
-		for _, k := range keys {
-			s.clearDrawerIfMatchingDeletedPreset(k)
-		}
-		s.enqueueStatusToast(l10n.TRf("services.recent.toast.pruned_unavailable", "count", len(keys)))
+		s.finishDeletedPresets(keys, pruneToast(len(keys)))
 		return
 	}
 	if s.service == nil || s.preview != nil {
-		removed := s.removeActiveRecentPresetsLocal(keys)
-		for _, k := range keys {
-			s.clearDrawerIfMatchingDeletedPreset(k)
-		}
-		if removed > 0 {
-			s.enqueueStatusToast(l10n.TRf("services.recent.toast.pruned_unavailable", "count", removed))
-		}
+		s.finishDeletedPresets(keys, pruneToast(s.removeActiveRecentPresetsLocal(keys)))
 		return
 	}
 	removed, err := s.service.DeleteNodeServicePresets(nodeID, keys)
@@ -387,19 +313,12 @@ func (s *viewState) pruneUnavailableRecentPresets(keys []core.ServicePresetKey) 
 	}
 	s.refreshActiveRecentServicesCache()
 	s.bumpServiceSnapshotSeq()
-	for _, k := range keys {
-		s.clearDrawerIfMatchingDeletedPreset(k)
-	}
-	if removed > 0 {
-		s.enqueueStatusToast(l10n.TRf("services.recent.toast.pruned_unavailable", "count", removed))
-	}
+	s.finishDeletedPresets(keys, pruneToast(removed))
 }
 
 func (s *viewState) clearDrawerIfMatchingDeletedPreset(key core.ServicePresetKey) {
-	if !s.serviceParams.open || s.serviceParams.mode != serviceParamsModePreset {
-		return
-	}
-	if strings.TrimSpace(s.serviceParams.model) == key.Model &&
+	if s.serviceParams.open && s.serviceParams.mode == serviceParamsModePreset &&
+		strings.TrimSpace(s.serviceParams.model) == key.Model &&
 		strings.TrimSpace(s.serviceParams.engine) == key.Engine &&
 		strings.TrimSpace(s.serviceParams.presetChoice) == key.PresetName {
 		s.serviceParams.open = false

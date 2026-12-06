@@ -3,8 +3,8 @@ package core
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
+	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 	"io/fs"
 	"os"
@@ -31,54 +31,34 @@ func deleteTargetChangedError() *ApiError {
 	return err
 }
 
+func dirDiskUsageNoSymlinks(root string) int64 {
+	var total int64
+	_ = filepath.WalkDir(root, func(_ string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil || d.Type()&os.ModeSymlink != 0 {
+			if d != nil && d.Type()&os.ModeSymlink != 0 && d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.Type().IsRegular() {
+			if info, err := d.Info(); err == nil {
+				total += info.Size()
+			}
+		}
+		return nil
+	})
+	return total
+}
+
 func reclaimableDiskBytes(dirs, files []string) int64 {
 	var uniqueDirs []string
 	for _, d := range dirs {
-		if strings.TrimSpace(d) == "" {
+		if strings.TrimSpace(d) == "" || slices.ContainsFunc(uniqueDirs, func(prev string) bool { return touchesSameOrWithin(prev, d) }) {
 			continue
 		}
-		covered := false
-		for _, prev := range uniqueDirs {
-			if sameFileOrPath(prev, d) || pathWithinDirSameFS(prev, d) {
-				covered = true
-				break
-			}
-		}
-		if covered {
-			continue
-		}
-		kept := uniqueDirs[:0]
-		for _, prev := range uniqueDirs {
-			if !pathWithinDirSameFS(d, prev) {
-				kept = append(kept, prev)
-			}
-		}
-		uniqueDirs = append(kept, d)
+		uniqueDirs = append(slices.DeleteFunc(uniqueDirs, func(prev string) bool { return pathWithinDirSameFS(d, prev) }), d)
 	}
-
-	type inodeAcc struct {
-		size  int64
-		nlink uint64
-		count uint64
-	}
-	inodes := map[fileInodeKey]*inodeAcc{}
-	var total int64
-	recordInfo := func(path string, info os.FileInfo) {
-		if info == nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-			return
-		}
-		if key, nlink, ok := fileInodeLinks(path, info); ok {
-			acc, exists := inodes[key]
-			if !exists {
-				acc = &inodeAcc{size: info.Size(), nlink: nlink}
-				inodes[key] = acc
-			}
-			acc.count++
-			return
-		}
-		total += info.Size()
-	}
-
+	counter := newInodeByteCounter()
 	for _, d := range uniqueDirs {
 		_ = filepath.WalkDir(d, func(path string, entry fs.DirEntry, walkErr error) error {
 			if walkErr != nil || entry == nil || entry.Type()&os.ModeSymlink != 0 {
@@ -89,36 +69,23 @@ func reclaimableDiskBytes(dirs, files []string) int64 {
 			}
 			if entry.Type().IsRegular() {
 				if info, err := entry.Info(); err == nil {
-					recordInfo(path, info)
+					counter.add(path, info)
 				}
 			}
 			return nil
 		})
 	}
-
 	var seenFiles []string
 	for _, f := range files {
-		if strings.TrimSpace(f) == "" {
-			continue
-		}
-		if slices.ContainsFunc(uniqueDirs, func(d string) bool { return pathWithinDirSameFS(d, f) }) {
-			continue
-		}
-		if containsSameDirEntry(seenFiles, f) {
+		if strings.TrimSpace(f) == "" || slices.ContainsFunc(uniqueDirs, func(d string) bool { return pathWithinDirSameFS(d, f) }) || containsSameDirEntry(seenFiles, f) {
 			continue
 		}
 		seenFiles = append(seenFiles, f)
 		if info, err := os.Lstat(f); err == nil {
-			recordInfo(f, info)
+			counter.add(f, info)
 		}
 	}
-
-	for _, acc := range inodes {
-		if acc.count >= acc.nlink {
-			total += acc.size
-		}
-	}
-	return total
+	return counter.total()
 }
 
 func fileStatToken(path string) string {
@@ -129,9 +96,11 @@ func fileStatToken(path string) string {
 	return fmt.Sprintf("%t|%d|%d", info.Mode()&os.ModeSymlink != 0, info.Size(), info.ModTime().UnixNano())
 }
 
-func dirTreeManifestHash(root string) string {
-	_, manifestHash, _ := inspectDirTree(root)
-	return manifestHash
+func dirTreeManifestHash(root string) string { _, h, _ := inspectDirTree(root); return h }
+
+func sha256HexString(raw string) string {
+	sum := sha256.Sum256([]byte(raw))
+	return hex.EncodeToString(sum[:])
 }
 
 func standardAssetDeleteSummary(kind, canonTarget string) (string, *int64) {
@@ -143,8 +112,7 @@ func standardAssetDeleteSummary(kind, canonTarget string) (string, *int64) {
 	var sizePtr *int64
 	if info.IsDir() {
 		reclaimable, manifestHash, _ := inspectDirTree(canonTarget)
-		contentSig = fmt.Sprintf("%d|%s", reclaimable, manifestHash)
-		sizePtr = ptr(reclaimable)
+		contentSig, sizePtr = fmt.Sprintf("%d|%s", reclaimable, manifestHash), ptr(reclaimable)
 	} else {
 		reclaimable := reclaimableDiskBytes(nil, []string{canonTarget})
 		contentSig = fmt.Sprintf("%d|%d|%d", reclaimable, info.Size(), info.ModTime().UnixNano())
@@ -152,9 +120,7 @@ func standardAssetDeleteSummary(kind, canonTarget string) (string, *int64) {
 			sizePtr = ptr(reclaimable)
 		}
 	}
-	raw := fmt.Sprintf("%s|%s|%t|%s", kind, canonTarget, info.IsDir(), contentSig)
-	sum := sha256.Sum256([]byte(raw))
-	return hex.EncodeToString(sum[:]), sizePtr
+	return sha256HexString(fmt.Sprintf("%s|%s|%t|%s", kind, canonTarget, info.IsDir(), contentSig)), sizePtr
 }
 
 func standardAssetDeleteFingerprint(kind, canonTarget string) string {
@@ -162,64 +128,40 @@ func standardAssetDeleteFingerprint(kind, canonTarget string) string {
 	return fp
 }
 
-func polystrataEngineDeleteSummary(installDir, canonInstPath string, migPlans []migratedPolystrataConfig) (string, int64) {
+func polystrataEngineDeleteSummary(installDir, canonInstPath string) (string, int64) {
 	reclaimable, manifestHash, _ := inspectDirTree(installDir)
 	info, err := os.Lstat(canonInstPath)
 	if err != nil {
 		return "", reclaimable
 	}
-	raw := fmt.Sprintf(
-		"%s|%s|%d|%d|%s|%s",
-		installDir,
-		canonInstPath,
-		reclaimable,
-		info.ModTime().UnixNano(),
-		manifestHash,
-		polystrataMigPlansDigest(migPlans),
-	)
-	sum := sha256.Sum256([]byte(raw))
-	return hex.EncodeToString(sum[:]), reclaimable
+	return sha256HexString(fmt.Sprintf("%s|%s|%d|%d|%s", installDir, canonInstPath, reclaimable, info.ModTime().UnixNano(), manifestHash)), reclaimable
 }
 
-func polystrataEngineDeleteFingerprint(installDir, canonInstPath string, migPlans []migratedPolystrataConfig) string {
-	fp, _ := polystrataEngineDeleteSummary(installDir, canonInstPath, migPlans)
+func polystrataEngineDeleteFingerprint(installDir, canonInstPath string) string {
+	fp, _ := polystrataEngineDeleteSummary(installDir, canonInstPath)
 	return fp
 }
 
 func polystrataModelDeleteFingerprint(plan polystrataModelDeletePlan) string {
-	dirEntries := slices.Clone(plan.dirs)
+	dirEntries, fileEntries := slices.Clone(plan.dirs), slices.Clone(plan.files)
 	slices.Sort(dirEntries)
 	for i, d := range dirEntries {
 		dirEntries[i] = d + ":" + dirTreeManifestHash(d)
 	}
-	fileEntries := slices.Clone(plan.files)
 	slices.Sort(fileEntries)
 	for i, f := range fileEntries {
 		fileEntries[i] = f + ":" + fileStatToken(f)
 	}
-	raw := fmt.Sprintf(
-		"%s:%s|%d|%s|%s|%t|%t",
-		plan.configPath,
-		fileStatToken(plan.configPath),
-		plan.reclaimableBytes,
-		strings.Join(dirEntries, ","),
-		strings.Join(fileEntries, ","),
-		plan.preservedShared,
-		plan.preservedExternal,
-	)
-	sum := sha256.Sum256([]byte(raw))
-	return hex.EncodeToString(sum[:])
+	raw := fmt.Sprintf("%s:%s|%d|%s|%s|%t|%t",
+		plan.configPath, fileStatToken(plan.configPath), plan.reclaimableBytes,
+		strings.Join(dirEntries, ","), strings.Join(fileEntries, ","), plan.preservedShared, plan.preservedExternal)
+	return sha256HexString(raw)
 }
 
 func polystrataInstallKeepsExternalData(u UserSettings, paths *BoundPaths, wsEnginesRoot, canonInstPath, installDir string) bool {
 	dd := ""
-	if rawBytes, err := installationBytes(canonInstPath); err == nil {
-		var decl struct {
-			DataDir string `json:"data_dir"`
-		}
-		if json.Unmarshal(rawBytes, &decl) == nil {
-			dd = strings.TrimSpace(decl.DataDir)
-		}
+	if decl, ok := readInstallationDecl(canonInstPath); ok {
+		dd = strings.TrimSpace(decl.DataDir)
 	}
 	if dd == "" {
 		dd = existingPolystrataDataDir(installDir)
@@ -231,44 +173,18 @@ func polystrataInstallKeepsExternalData(u UserSettings, paths *BoundPaths, wsEng
 	if err != nil || pathWithinDirSameFS(installDir, canonDD) {
 		return false
 	}
-	for _, managedDD := range defaultManagedPolystrataDataDirs(u, paths, wsEnginesRoot) {
-		if sameFileOrPath(canonDD, managedDD) && dirDiskUsageNoSymlinks(canonDD) > 0 {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(defaultManagedPolystrataDataDirs(u, paths, wsEnginesRoot), func(managedDD string) bool {
+		return sameFileOrPath(canonDD, managedDD) && dirDiskUsageNoSymlinks(canonDD) > 0
+	})
 }
 
 func protectedPolystrataDataDirs(u UserSettings, paths *BoundPaths, wsEnginesRoot string) []string {
 	out := defaultManagedPolystrataDataDirs(u, paths, wsEnginesRoot)
-	addDir := func(raw string) {
-		trimmed := strings.TrimSpace(raw)
-		if trimmed == "" || isSymlinkPath(trimmed) {
-			return
-		}
-		info, err := os.Lstat(trimmed)
-		if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
-			return
-		}
-		canonDir, err := canonical(trimmed)
-		if err != nil || !filepath.IsAbs(canonDir) {
-			return
-		}
-		if !slices.ContainsFunc(out, func(prev string) bool { return sameFileOrPath(prev, canonDir) }) {
-			out = append(out, canonDir)
-		}
-	}
 	for _, rawInst := range u.EngineInstallations {
-		rawBytes, err := installationBytes(rawInst)
-		if err != nil {
-			continue
-		}
-		var decl struct {
-			Family  string `json:"family"`
-			DataDir string `json:"data_dir"`
-		}
-		if json.Unmarshal(rawBytes, &decl) == nil && decl.Family == "polystrata" {
-			addDir(decl.DataDir)
+		if decl, ok := readInstallationDecl(rawInst); ok && decl.Family == "polystrata" {
+			if canonDir, ok := canonicalNonSymlinkDir(decl.DataDir); ok {
+				appendUniqueSamePath(&out, canonDir)
+			}
 		}
 	}
 	return out
@@ -279,16 +195,10 @@ func resolveStandardModelDeleteTarget(canonAsset, matchedRoot string, assetIsDir
 		return canonAsset
 	}
 	parent := filepath.Dir(canonAsset)
-	if !canRemoveSingleGGUFDir(parent, matchedRoot, filepath.Base(canonAsset)) {
+	if !canRemoveSingleGGUFDir(parent, matchedRoot, filepath.Base(canonAsset)) ||
+		isProtectedPolystrataContainer(parent, protectedDataDirs) ||
+		slices.ContainsFunc(protectedDataDirs, func(dd string) bool { return touchesSameOrWithin(parent, dd) }) {
 		return canonAsset
-	}
-	if isProtectedPolystrataContainer(parent, protectedDataDirs) {
-		return canonAsset
-	}
-	for _, dd := range protectedDataDirs {
-		if sameFileOrPath(parent, dd) || pathWithinDirSameFS(parent, dd) {
-			return canonAsset
-		}
 	}
 	return parent
 }
@@ -297,15 +207,102 @@ func isStandardModelProtectedByPolystrata(canonAsset, canonTarget string, target
 	if isProtectedPolystrataContainer(canonAsset, protectedDataDirs) || isProtectedPolystrataContainer(canonTarget, protectedDataDirs) {
 		return true
 	}
-	for _, dd := range protectedDataDirs {
-		if sameFileOrPath(canonAsset, dd) || sameFileOrPath(canonTarget, dd) {
-			return true
-		}
-		if targetIsDir && pathWithinDirSameFS(canonTarget, dd) {
-			return true
-		}
+	if slices.ContainsFunc(protectedDataDirs, func(dd string) bool {
+		return sameFileOrPath(canonAsset, dd) || sameFileOrPath(canonTarget, dd) || (targetIsDir && pathWithinDirSameFS(canonTarget, dd))
+	}) {
+		return true
 	}
 	return prot.touchesFile(canonAsset) || prot.touchesFile(canonTarget) || (targetIsDir && prot.touchesDir(canonTarget))
+}
+
+func resolveModelDeleteTargetProtected(modelPath, format string, modelRoots, protectedDataDirs []string, prot protectedPolystrataRefs) (string, bool) {
+	target, targetIsDir := modelPath, format == "directory"
+	if info, err := os.Lstat(modelPath); err == nil {
+		targetIsDir = info.IsDir()
+		if matchedRoot, ok := strictlyInsideAnyRoot(modelPath, modelRoots); ok {
+			target = resolveStandardModelDeleteTarget(modelPath, matchedRoot, targetIsDir, protectedDataDirs)
+		}
+		if tInfo, tErr := os.Lstat(target); tErr == nil {
+			targetIsDir = tInfo.IsDir()
+		}
+	}
+	return target, isStandardModelProtectedByPolystrata(modelPath, target, targetIsDir, protectedDataDirs, prot)
+}
+
+func registryStorageMetrics(u UserSettings, paths *BoundPaths, modelRoots []string, models []registryEntry, scanned *inferyard.AssetScan) (int64, *int64) {
+	var total int64
+	countedFiles := map[string]bool{}
+	for _, entry := range models {
+		if entry.model.Format == "strata_pack" {
+			continue
+		}
+		if entry.path != "" {
+			countedFiles[entry.path] = true
+			if entry.model.Format == "gguf" {
+				if shards, ok := expandSplitGGUFShards(entry.path); ok {
+					for _, sh := range shards {
+						countedFiles[sh.path] = true
+					}
+				}
+			}
+		}
+		if entry.model.SizeBytes != nil && *entry.model.SizeBytes > 0 {
+			total += *entry.model.SizeBytes
+		}
+	}
+	for _, entry := range models {
+		if entry.model.Format != "strata_pack" {
+			continue
+		}
+		if len(entry.assetFiles) > 0 {
+			for _, f := range entry.assetFiles {
+				if f.size > 0 && !countedFiles[f.path] {
+					countedFiles[f.path] = true
+					total += f.size
+				}
+			}
+		} else if entry.model.SizeBytes != nil && *entry.model.SizeBytes > 0 {
+			total += *entry.model.SizeBytes
+		}
+	}
+	if total == 0 && scanned != nil && scanned.TotalModelBytes != nil {
+		total = *scanned.TotalModelBytes
+	}
+	primaryModels := derivedModelsRoot(u, paths)
+	diskCandidates := make([]string, 0, len(modelRoots)+1)
+	if primaryModels != nil && strings.TrimSpace(*primaryModels) != "" {
+		diskCandidates = append(diskCandidates, *primaryModels)
+	}
+	for _, root := range append(diskCandidates, modelRoots...) {
+		if free := DiskFreeBytesForPath(root); free != nil {
+			return total, free
+		}
+	}
+	if scanned != nil {
+		var fallback *int64
+		primaryCanon := ""
+		if primaryModels != nil && strings.TrimSpace(*primaryModels) != "" {
+			if c, err := canonical(*primaryModels); err == nil {
+				primaryCanon = c
+			}
+		}
+		for _, r := range scanned.Roots {
+			if r.Kind != "models" || r.DiskFreeBytes == nil {
+				continue
+			}
+			v := *r.DiskFreeBytes
+			if primaryCanon != "" {
+				if c, err := canonical(r.Path); err == nil && c == primaryCanon {
+					return total, &v
+				}
+			}
+			if fallback == nil {
+				fallback = &v
+			}
+		}
+		return total, fallback
+	}
+	return total, nil
 }
 
 func (s *Service) InspectDeleteAsset(kind, name string) (AssetDeleteInfo, *ApiError) {
@@ -313,15 +310,12 @@ func (s *Service) InspectDeleteAsset(kind, name string) (AssetDeleteInfo, *ApiEr
 		return AssetDeleteInfo{}, Err("invalid_request")
 	}
 	s.mu.Lock()
-	u := clone(s.settings)
-	paths := s.paths
+	u, paths := clone(s.settings), s.paths
 	s.mu.Unlock()
-
-	reg := s.Registry()
 	if kind == "engine" {
-		return s.inspectDeleteEngineAsset(u, paths, reg, name)
+		return s.inspectDeleteEngineAsset(u, paths, s.Registry(), name)
 	}
-	return s.inspectDeleteModelAsset(u, paths, reg, name)
+	return s.inspectDeleteModelAsset(u, paths, s.Registry(), name)
 }
 
 func (s *Service) inspectDeleteEngineAsset(u UserSettings, paths *BoundPaths, reg Registry, name string) (AssetDeleteInfo, *ApiError) {
@@ -332,48 +326,24 @@ func (s *Service) inspectDeleteEngineAsset(u UserSettings, paths *BoundPaths, re
 		if !eng.Deletable {
 			return AssetDeleteInfo{}, errAssetNotDeletable()
 		}
-		if eng.Kind == "local_installation" && eng.InstallMode == ManagedStrataInstallMode {
-			return s.inspectManagedDirEngineDelete(u, paths, eng, managedStrataScope, managedStrataInstallDirResolver)
-		}
-		if eng.Kind == "local_installation" && (eng.InstallMode == managedEngineVenvInstallMode || (eng.InstallMode == "binary" && eng.Family == "ninfer")) {
-			return s.inspectManagedVenvEngineDelete(u, paths, eng)
-		}
-		if eng.Kind == "local_installation" && eng.Family == "polystrata" {
-			rawPath := s.findAssetRawPath("engine", name, eng.Path)
-			wsEngines := workspaceEnginesRoot(u, paths)
-			resultsRoot := derivedResultsRoot(u, paths)
-			installDir, ok := managedPolystrataInstallDir(rawPath, eng.Path, wsEngines, resultsRoot)
-			if !ok {
-				return AssetDeleteInfo{}, errAssetNotDeletable()
-			}
-			data := s.registry()
-			if polystrataInstallHasExternalDependents(u, paths, wsEngines, eng.Path, installDir, data.engines) {
-				return AssetDeleteInfo{}, errAssetNotDeletable()
-			}
-			if verifyPolystrataRuntimeTreeSafe(installDir, resultsRoot) != nil {
-				return AssetDeleteInfo{}, errAssetNotDeletable()
-			}
-			declWorkDir, declDataDir := readPolystrataInstallDirs(eng.Path)
-			surviving := survivingInstallsExcluding(u, wsEngines, eng.Path, installDir)
-			migPlans, migErr := snapshotPolystrataRootConfigs(installDir, declWorkDir, declDataDir, defaultManagedPolystrataDataDirs(u, paths, wsEngines), surviving, false)
-			if migErr != nil {
-				if apiErr, ok := polystrataCredentialApiError(migErr); ok {
-					return AssetDeleteInfo{}, apiErr
+		if eng.Kind == "local_installation" {
+			switch {
+			case eng.InstallMode == ManagedStrataInstallMode:
+				return s.inspectManagedDirEngineDelete(u, paths, eng, managedStrataScope, managedStrataInstallDirResolver)
+			case eng.InstallMode == managedEngineVenvInstallMode || (eng.InstallMode == "binary" && eng.Family == "ninfer"):
+				return s.inspectManagedVenvEngineDelete(u, paths, eng)
+			case eng.Family == "polystrata":
+				installDir, verifyErr := s.verifyPolystrataEngineDeleteTarget(u, paths, s.findAssetRawPath("engine", name, eng.Path), eng.Path)
+				if verifyErr != nil {
+					return AssetDeleteInfo{}, verifyErr
 				}
-				apiErr := Err("internal_error")
-				apiErr.Message = l10n.TRf("core.asset.err.migration_config_read_failed", "err", migErr.Error())
-				return AssetDeleteInfo{}, apiErr
+				fp, reclaimable := polystrataEngineDeleteSummary(installDir, eng.Path)
+				return AssetDeleteInfo{
+					Kind: "engine", Name: name, TargetPath: installDir, Fingerprint: fp,
+					ReclaimableBytes: ptr(reclaimable), Scope: "polystrata_engine",
+					KeepsModelData: polystrataInstallKeepsExternalData(u, paths, workspaceEnginesRoot(u, paths), eng.Path, installDir),
+				}, nil
 			}
-			fp, reclaimable := polystrataEngineDeleteSummary(installDir, eng.Path, migPlans)
-			return AssetDeleteInfo{
-				Kind:             "engine",
-				Name:             name,
-				TargetPath:       installDir,
-				Fingerprint:      fp,
-				ReclaimableBytes: ptr(reclaimable),
-				Scope:            "polystrata_engine",
-				KeepsModelData:   polystrataInstallKeepsExternalData(u, paths, wsEngines, eng.Path, installDir),
-			}, nil
 		}
 		target := eng.Path
 		if wsEngines := workspaceEnginesRoot(u, paths); wsEngines != "" {
@@ -382,14 +352,7 @@ func (s *Service) inspectDeleteEngineAsset(u UserSettings, paths *BoundPaths, re
 			}
 		}
 		fp, sizePtr := standardAssetDeleteSummary("engine", target)
-		return AssetDeleteInfo{
-			Kind:             "engine",
-			Name:             name,
-			TargetPath:       target,
-			Fingerprint:      fp,
-			ReclaimableBytes: sizePtr,
-			Scope:            "standard",
-		}, nil
+		return AssetDeleteInfo{Kind: "engine", Name: name, TargetPath: target, Fingerprint: fp, ReclaimableBytes: sizePtr, Scope: "standard"}, nil
 	}
 	return AssetDeleteInfo{}, Err("not_found")
 }
@@ -403,8 +366,7 @@ func (s *Service) inspectDeleteModelAsset(u UserSettings, paths *BoundPaths, reg
 			return AssetDeleteInfo{}, errAssetNotDeletable()
 		}
 		if m.Format == "strata_pack" {
-			rawPath := s.findAssetRawPath("model", name, m.Path)
-			plan, err := planPolystrataModelDelete(u, paths, workspaceEnginesRoot(u, paths), rawPath, m.Path)
+			plan, err := planPolystrataModelDelete(u, paths, workspaceEnginesRoot(u, paths), s.findAssetRawPath("model", name, m.Path), m.Path)
 			if err != nil {
 				return AssetDeleteInfo{}, err
 			}
@@ -413,46 +375,23 @@ func (s *Service) inspectDeleteModelAsset(u UserSettings, paths *BoundPaths, reg
 				scope = "polystrata_model"
 			}
 			return AssetDeleteInfo{
-				Kind:              "model",
-				Name:              name,
-				TargetPath:        plan.configPath,
-				Fingerprint:       polystrataModelDeleteFingerprint(plan),
-				ReclaimableBytes:  ptr(plan.reclaimableBytes),
-				Scope:             scope,
-				PreservedShared:   plan.preservedShared,
-				PreservedExternal: plan.preservedExternal,
+				Kind: "model", Name: name, TargetPath: plan.configPath,
+				Fingerprint: polystrataModelDeleteFingerprint(plan), ReclaimableBytes: ptr(plan.reclaimableBytes),
+				Scope: scope, PreservedShared: plan.preservedShared, PreservedExternal: plan.preservedExternal,
 			}, nil
 		}
-		target := m.Path
-		sizePtr := clone(m.SizeBytes)
 		wsEngines := workspaceEnginesRoot(u, paths)
-		protectedDataDirs := protectedPolystrataDataDirs(u, paths, wsEngines)
-		prot := collectOtherPolystrataProtectedRefs(u, paths, wsEngines, "")
-		targetIsDir := m.Format == "directory"
-		if info, err := os.Lstat(m.Path); err == nil {
-			targetIsDir = info.IsDir()
-			if matchedRoot, ok := strictlyInsideAnyRoot(m.Path, activeModelRoots(u, paths)); ok {
-				target = resolveStandardModelDeleteTarget(m.Path, matchedRoot, targetIsDir, protectedDataDirs)
-			}
-			if tInfo, tErr := os.Lstat(target); tErr == nil {
-				targetIsDir = tInfo.IsDir()
-			}
-		}
-		if isStandardModelProtectedByPolystrata(m.Path, target, targetIsDir, protectedDataDirs, prot) {
+		target, protected := resolveModelDeleteTargetProtected(m.Path, m.Format, activeModelRoots(u, paths),
+			protectedPolystrataDataDirs(u, paths, wsEngines), collectOtherPolystrataProtectedRefs(u, paths, wsEngines, ""))
+		if protected {
 			return AssetDeleteInfo{}, errAssetNotDeletable()
 		}
 		fp, computedSize := standardAssetDeleteSummary("model", target)
+		sizePtr := clone(m.SizeBytes)
 		if computedSize != nil {
 			sizePtr = computedSize
 		}
-		return AssetDeleteInfo{
-			Kind:             "model",
-			Name:             name,
-			TargetPath:       target,
-			Fingerprint:      fp,
-			ReclaimableBytes: sizePtr,
-			Scope:            "standard",
-		}, nil
+		return AssetDeleteInfo{Kind: "model", Name: name, TargetPath: target, Fingerprint: fp, ReclaimableBytes: sizePtr, Scope: "standard"}, nil
 	}
 	return AssetDeleteInfo{}, Err("not_found")
 }

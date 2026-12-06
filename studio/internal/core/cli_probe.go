@@ -1,7 +1,9 @@
 package core
 
 import (
+	"cmp"
 	"context"
+	"encoding/json"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 	"os"
@@ -12,6 +14,16 @@ import (
 )
 
 const probeTTL = 10 * time.Second
+
+type persistedCLIProbeCache struct {
+	StudioVersion  string `json:"studio_version"`
+	Path           string `json:"path"`
+	Size           int64  `json:"size"`
+	ModTime        int64  `json:"mod_time"`
+	CLIVersion     string `json:"cli_version"`
+	Source         string `json:"source,omitempty"`
+	ServeSupported bool   `json:"serve_supported,omitempty"`
+}
 
 func parseCLISemver(raw string) (ver semver, prerelease bool, ok bool) {
 	trimmed := strings.TrimPrefix(strings.TrimSpace(raw), "v")
@@ -28,17 +40,14 @@ func parseCLISemver(raw string) (ver semver, prerelease bool, ok bool) {
 		if pre == "" {
 			return semver{}, false, false
 		}
-		prerelease = true
-		trimmed = base
+		prerelease, trimmed = true, base
 	} else {
 		parts := strings.Split(trimmed, ".")
 		if len(parts) == 4 && strings.HasPrefix(parts[3], "dev") && allDigits(parts[3][3:]) {
-			prerelease = true
-			trimmed = strings.Join(parts[:3], ".")
+			prerelease, trimmed = true, strings.Join(parts[:3], ".")
 		} else if len(parts) == 3 {
 			if corePatch, okSuffix := splitPEP440Prerelease(parts[2]); okSuffix {
-				prerelease = true
-				parts[2] = corePatch
+				prerelease, parts[2] = true, corePatch
 				trimmed = strings.Join(parts, ".")
 			}
 		}
@@ -51,11 +60,11 @@ func validBuildMetadata(s string) bool {
 	if s == "" {
 		return false
 	}
-	for _, seg := range strings.Split(s, ".") {
+	for seg := range strings.SplitSeq(s, ".") {
 		if seg == "" {
 			return false
 		}
-		for i := 0; i < len(seg); i++ {
+		for i := range len(seg) {
 			c := seg[i]
 			if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '-') {
 				return false
@@ -69,7 +78,7 @@ func allDigits(s string) bool {
 	if s == "" {
 		return false
 	}
-	for i := 0; i < len(s); i++ {
+	for i := range len(s) {
 		if s[i] < '0' || s[i] > '9' {
 			return false
 		}
@@ -112,16 +121,10 @@ func cliOutdatedError(cliVersion *string) *ApiError {
 	} else if cur != "" {
 		msg = l10n.TRf("core.cli.err.outdated_with_current", "current", cur)
 	}
-	var outDetails map[string]any
-	if len(details) > 0 {
-		outDetails = details
+	if len(details) == 0 {
+		details = nil
 	}
-	return &ApiError{
-		Code:        "cli_outdated",
-		Message:     msg,
-		Limitations: []string{},
-		Details:     outDetails,
-	}
+	return &ApiError{Code: "cli_outdated", Message: msg, Limitations: []string{}, Details: details}
 }
 
 func cliProbeError(p InferyardProbe) *ApiError {
@@ -136,9 +139,7 @@ func (s *Service) probe(u UserSettings) InferyardProbe {
 	if s.paths != nil {
 		path = s.paths.CLI
 	}
-	if path == "" {
-		path = "inferyard"
-	}
+	path = cmp.Or(path, "inferyard")
 	s.probeMu.Lock()
 	gen := s.probeGen
 	s.probeMu.Unlock()
@@ -155,7 +156,7 @@ func (s *Service) probeCLI(path string) InferyardProbe {
 	p, e := exec.LookPath(path)
 	if e != nil {
 		status := "not_found"
-		if _, e := os.Stat(path); e == nil {
+		if _, err := os.Stat(path); err == nil {
 			status = "not_executable"
 		}
 		return InferyardProbe{Status: status}
@@ -191,7 +192,7 @@ func (s *Service) probeCLI(path string) InferyardProbe {
 		if !ok {
 			return InferyardProbe{Path: &p, Version: &v, Source: source, Status: "version_failed"}
 		}
-		if cmp := compareSemver(cliVer, studioVer); cmp < 0 || (cmp == 0 && pre) {
+		if c := compareSemver(cliVer, studioVer); c < 0 || (c == 0 && pre) {
 			return InferyardProbe{Path: &p, Version: &v, Source: source, Status: "outdated"}
 		}
 	}
@@ -210,7 +211,7 @@ func (s *Service) cachedProbe(p string, st os.FileInfo, statErr error) (Inferyar
 	if s.probeResult.Status != "ok" || s.probePath != p || s.probeVersion != Version || s.probeSize != st.Size() || s.probeModTime != st.ModTime().UnixNano() {
 		return InferyardProbe{}, false
 	}
-	return copyProbe(s.probeResult), true
+	return clone(s.probeResult), true
 }
 
 func (s *Service) rememberProbe(gen uint64, p string, st os.FileInfo, statErr error, result InferyardProbe) {
@@ -222,12 +223,8 @@ func (s *Service) rememberProbe(gen uint64, p string, st os.FileInfo, statErr er
 		s.probeMu.Unlock()
 		return
 	}
-	s.probePath = p
-	s.probeVersion = Version
-	s.probeSize = st.Size()
-	s.probeModTime = st.ModTime().UnixNano()
-	s.probeCheckedAt = time.Now()
-	s.probeResult = copyProbe(result)
+	s.probePath, s.probeVersion, s.probeSize, s.probeModTime, s.probeCheckedAt, s.probeResult =
+		p, Version, st.Size(), st.ModTime().UnixNano(), time.Now(), clone(result)
 	s.probeMu.Unlock()
 	s.savePersistedProbeCache()
 }
@@ -267,19 +264,10 @@ func (s *Service) clearProbeCache() {
 	}
 	s.probeMu.Lock()
 	s.probeGen++
-	s.probePath = ""
-	s.probeVersion = ""
-	s.probeSize = 0
-	s.probeModTime = 0
-	s.probeCheckedAt = time.Time{}
-	s.probeResult = InferyardProbe{}
-	s.lastProbeVersion = ""
-	s.serveProbePath = ""
-	s.serveProbeVersion = ""
-	s.serveProbeSize = 0
-	s.serveProbeModTime = 0
-	s.serveProbeChecked = time.Time{}
-	s.serveSupported = false
+	s.probePath, s.probeVersion, s.probeSize, s.probeModTime, s.probeCheckedAt = "", "", 0, 0, time.Time{}
+	s.probeResult, s.lastProbeVersion = InferyardProbe{}, ""
+	s.serveProbePath, s.serveProbeVersion, s.serveProbeSize, s.serveProbeModTime, s.serveProbeChecked, s.serveSupported =
+		"", "", 0, 0, time.Time{}, false
 	s.probeMu.Unlock()
 	s.removePersistedProbeCache()
 	if s.workerPool != nil {
@@ -288,13 +276,80 @@ func (s *Service) clearProbeCache() {
 	s.resetEngineChecks()
 }
 
-func copyProbe(v InferyardProbe) InferyardProbe {
-	c := InferyardProbe{Source: v.Source, Status: v.Status}
-	if v.Path != nil {
-		c.Path = ptr(*v.Path)
+func (s *Service) prewarmCLI(cliPath string) {
+	if s == nil || s.workerPool == nil || cliPath == "" {
+		return
 	}
-	if v.Version != nil {
-		c.Version = ptr(*v.Version)
+	s.mu.Lock()
+	closing := s.closing
+	s.mu.Unlock()
+	if !closing {
+		s.workerPool.Prewarm(cliPath)
 	}
-	return c
+}
+
+func (s *Service) loadPersistedProbeCache() {
+	if s == nil || s.probeCachePath == "" {
+		return
+	}
+	raw, err := os.ReadFile(s.probeCachePath)
+	if err != nil {
+		return
+	}
+	var entry persistedCLIProbeCache
+	if json.Unmarshal(raw, &entry) != nil || entry.Path == "" || entry.CLIVersion == "" || entry.StudioVersion != Version {
+		return
+	}
+	st, err := os.Stat(entry.Path)
+	if err != nil || st.IsDir() || st.Size() != entry.Size || st.ModTime().UnixNano() != entry.ModTime {
+		return
+	}
+	nowTime := time.Now()
+	s.probeMu.Lock()
+	s.probePath, s.probeVersion, s.probeSize, s.probeModTime, s.probeCheckedAt =
+		entry.Path, Version, entry.Size, entry.ModTime, nowTime
+	s.probeResult = InferyardProbe{Path: ptr(entry.Path), Version: ptr(entry.CLIVersion), Source: entry.Source, Status: "ok"}
+	s.lastProbeVersion = entry.CLIVersion
+	if entry.ServeSupported {
+		s.serveProbePath, s.serveProbeVersion, s.serveProbeSize, s.serveProbeModTime, s.serveProbeChecked, s.serveSupported =
+			entry.Path, Version, entry.Size, entry.ModTime, nowTime, true
+	}
+	s.probeMu.Unlock()
+}
+
+func (s *Service) savePersistedProbeCache() {
+	if s == nil || s.probeCachePath == "" {
+		return
+	}
+	s.probeMu.Lock()
+	if s.probeResult.Status != "ok" || s.probePath == "" || s.probeResult.Version == nil || *s.probeResult.Version == "" {
+		s.probeMu.Unlock()
+		return
+	}
+	serveOK := s.serveSupported && s.serveProbePath == s.probePath && s.serveProbeVersion == s.probeVersion &&
+		s.serveProbeSize == s.probeSize && s.serveProbeModTime == s.probeModTime
+	entry := persistedCLIProbeCache{
+		StudioVersion: s.probeVersion, Path: s.probePath, Size: s.probeSize, ModTime: s.probeModTime,
+		CLIVersion: *s.probeResult.Version, Source: s.probeResult.Source, ServeSupported: serveOK,
+	}
+	s.probeMu.Unlock()
+	raw, err := json.Marshal(entry)
+	if err != nil {
+		return
+	}
+	s.probeCacheDiskMu.Lock()
+	defer s.probeCacheDiskMu.Unlock()
+	dir := filepath.Dir(s.probeCachePath)
+	if os.MkdirAll(dir, 0o700) == nil {
+		_ = writeFileAtomic(dir, s.probeCachePath, raw, 0o600)
+	}
+}
+
+func (s *Service) removePersistedProbeCache() {
+	if s == nil || s.probeCachePath == "" {
+		return
+	}
+	s.probeCacheDiskMu.Lock()
+	defer s.probeCacheDiskMu.Unlock()
+	_ = os.Remove(s.probeCachePath)
 }

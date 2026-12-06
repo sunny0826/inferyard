@@ -1,184 +1,80 @@
 package pages
 
 import (
+	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 )
 
 func TestBenchmarksListRemoteSweepFoldingAndWindowsTitles(t *testing.T) {
 	s := sweepLauncherState()
-	nodeID := "node-win-4060"
-	bundle := core.SweepBundle
+	nodeID, bundle := "node-win-4060", core.SweepBundle
 	winRunPath := `C:\Users\tester\.inferyard\node\jobs\aa4a86d93fe1497f963224805af820d4\results\20261201-215627-zh-core`
 	winStandalonePath := `C:\Users\tester\.inferyard\node\jobs\1111222233334444\results\20261201-214000-zh-core`
-	started := "2026-12-01T13:56:27Z"
-	finished := "2026-12-01T13:57:10Z"
-	total := int64(120)
-	curCase := "case-7"
+	started, finished := ptr("2026-12-01T13:56:27Z"), ptr("2026-12-01T13:57:10Z")
 
 	sweepRec := core.SweepRecord{
-		SchemaVersion: 1,
-		ID:            "sweepwincombo01",
-		NodeID:        nodeID,
-		State:         core.SweepStateRunning,
-		CreatedAt:     "2026-12-01T13:48:00Z",
-		UpdatedAt:     "2026-12-01T13:56:27Z",
-		Bundle:        core.SweepBundle,
-		Mode:          core.SweepModeCombo,
-		Combo: &core.SweepCombo{
-			Engines: []string{"polystrata-cuda", "llama-cuda"},
-			Models:  []string{"Qwen3-8B-Q4_K_M.gguf", "Qwen3-4B-Q4_K_M.gguf", "Gemma3-4B-Q4_K_M.gguf"},
-		},
+		SchemaVersion: 1, ID: "sweepwincombo01", NodeID: nodeID, State: core.SweepStateRunning,
+		CreatedAt: "2026-12-01T13:48:00Z", UpdatedAt: "2026-12-01T13:56:27Z", Bundle: core.SweepBundle, Mode: core.SweepModeCombo,
+		Combo: &core.SweepCombo{Engines: []string{"polystrata-cuda", "llama-cuda"}, Models: []string{"Qwen3-8B-Q4_K_M.gguf", "Qwen3-4B-Q4_K_M.gguf", "Gemma3-4B-Q4_K_M.gguf"}},
 		Items: []core.SweepItem{
 			{
-				SweepPlanItem: core.SweepPlanItem{
-					Index:   0,
-					Family:  "llama-cpp",
-					Request: core.StandaloneStartRequest{Model: "Qwen3-4B-Q4_K_M.gguf", Engine: "llama-cuda"},
-					Status:  core.SweepItemDone,
-				},
-				TaskID:     "job-sweep-done-1",
-				RunID:      "20261201-215627-zh-core",
-				RunPath:    winRunPath,
-				ReportPath: core.RemoteReportReference(nodeID, "report-job-sweep-done-1"),
+				SweepPlanItem: core.SweepPlanItem{Index: 0, Family: "llama-cpp", Request: core.StandaloneStartRequest{Model: "Qwen3-4B-Q4_K_M.gguf", Engine: "llama-cuda"}, Status: core.SweepItemDone},
+				TaskID:        "job-sweep-done-1", RunID: "20261201-215627-zh-core", RunPath: winRunPath, ReportPath: core.RemoteReportReference(nodeID, "report-job-sweep-done-1"),
 			},
 			{
-				SweepPlanItem: core.SweepPlanItem{
-					Index:   1,
-					Family:  "llama-cpp",
-					Request: core.StandaloneStartRequest{Model: "Qwen3-8B-Q4_K_M.gguf", Engine: "llama-cuda"},
-					Status:  core.SweepItemRunning,
-				},
-				TaskID: "job-sweep-live-2",
+				SweepPlanItem: core.SweepPlanItem{Index: 1, Family: "llama-cpp", Request: core.StandaloneStartRequest{Model: "Qwen3-8B-Q4_K_M.gguf", Engine: "llama-cuda"}, Status: core.SweepItemRunning},
+				TaskID:        "job-sweep-live-2",
 			},
 		},
 	}
 
 	s.sweeps = []core.SweepRecord{sweepRec}
-	s.nodes.activeID = nodeID
+	s.nodes.activeID, s.nodes.reportsLoaded = nodeID, true
 	s.nodes.snapshots = []core.NodeSnapshot{
 		{Record: core.NodeRecord{NodeID: core.LocalNodeID, DisplayName: "Local"}},
 		{
-			Record: core.NodeRecord{NodeID: nodeID, DisplayName: "win-node", Platform: "windows/amd64"},
-			Online: true,
+			Record: core.NodeRecord{NodeID: nodeID, DisplayName: "win-node", Platform: "windows/amd64"}, Online: true,
 			Jobs: []core.RemoteNodeJob{
 				{
-					Task: core.RunTask{
-						TaskId:       "job-sweep-live-2",
-						Kind:         "run",
-						State:        "starting",
-						Bundle:       &bundle,
-						ModelName:    "Qwen3-8B-Q4_K_M.gguf",
-						EngineName:   "llama-cuda",
-						EngineFamily: "llama-cpp",
-						Backend:      "cuda",
-						Exclusivity:  core.ExclusivityExclusive,
-						StartedAt:    &started,
-					},
-					Progress: &core.RunProgress{Done: 6, Total: &total, CurrentCaseId: &curCase},
+					Task:     core.RunTask{TaskId: "job-sweep-live-2", Kind: "run", State: "starting", Bundle: &bundle, ModelName: "Qwen3-8B-Q4_K_M.gguf", EngineName: "llama-cuda", EngineFamily: "llama-cpp", Backend: "cuda", Exclusivity: core.ExclusivityExclusive, StartedAt: started},
+					Progress: &core.RunProgress{Done: 6, Total: ptr(int64(120)), CurrentCaseId: ptr("case-7")},
 				},
 				{
-					Task: core.RunTask{
-						TaskId:       "job-sweep-done-1",
-						Kind:         "run",
-						State:        "done",
-						Bundle:       &bundle,
-						ModelName:    "Qwen3-4B-Q4_K_M.gguf",
-						EngineName:   "llama-cuda",
-						EngineFamily: "llama-cpp",
-						Backend:      "cuda",
-						Exclusivity:  core.ExclusivityExclusive,
-						RunPath:      &winRunPath,
-						StartedAt:    &started,
-						FinishedAt:   &finished,
-					},
+					Task:           core.RunTask{TaskId: "job-sweep-done-1", Kind: "run", State: "done", Bundle: &bundle, ModelName: "Qwen3-4B-Q4_K_M.gguf", EngineName: "llama-cuda", EngineFamily: "llama-cpp", Backend: "cuda", Exclusivity: core.ExclusivityExclusive, RunPath: &winRunPath, StartedAt: started, FinishedAt: finished},
 					RemoteReportID: "report-job-sweep-done-1",
 				},
 				{
-					Task: core.RunTask{
-						TaskId:       "job-standalone-win",
-						Kind:         "run",
-						State:        "done",
-						Bundle:       &bundle,
-						ModelName:    "Gemma3-4B-Q4_K_M.gguf",
-						EngineName:   "llama-cuda",
-						EngineFamily: "llama-cpp",
-						Backend:      "cuda",
-						RunPath:      &winStandalonePath,
-						StartedAt:    &started,
-						FinishedAt:   &finished,
-					},
+					Task:           core.RunTask{TaskId: "job-standalone-win", Kind: "run", State: "done", Bundle: &bundle, ModelName: "Gemma3-4B-Q4_K_M.gguf", EngineName: "llama-cuda", EngineFamily: "llama-cpp", Backend: "cuda", RunPath: &winStandalonePath, StartedAt: started, FinishedAt: finished},
 					RemoteReportID: "report-job-standalone-win",
 				},
 			},
 		},
 	}
-	s.nodes.reportsLoaded = true
 	s.nodes.unifiedReports = []core.UnifiedReportSummary{
-		{
-			NodeID:         nodeID,
-			RemoteReportID: "report-job-sweep-done-1",
-			ReportRef:      core.RemoteReportReference(nodeID, "report-job-sweep-done-1"),
-			ReportSummary:  core.ReportSummary{ReportId: "report-job-sweep-done-1"},
-		},
-		{
-			NodeID:         nodeID,
-			RemoteReportID: "report-job-standalone-win",
-			ReportRef:      core.RemoteReportReference(nodeID, "report-job-standalone-win"),
-			ReportSummary:  core.ReportSummary{ReportId: "report-job-standalone-win"},
-		},
+		{NodeID: nodeID, RemoteReportID: "report-job-sweep-done-1", ReportRef: core.RemoteReportReference(nodeID, "report-job-sweep-done-1"), ReportSummary: core.ReportSummary{ReportId: "report-job-sweep-done-1"}},
+		{NodeID: nodeID, RemoteReportID: "report-job-standalone-win", ReportRef: core.RemoteReportReference(nodeID, "report-job-standalone-win"), ReportSummary: core.ReportSummary{ReportId: "report-job-standalone-win"}},
 	}
 
 	tt := testUI(func(c *ui.Context) { s.benchmarksListView(c) }, 1200, 900)
 	tt.Frame()
+	requireTexts(t, tt, "Qwen3-8B-Q4_K_M.gguf", "llama-cuda", "Gemma3-4B-Q4_K_M.gguf · zh-core")
+	requireNoTexts(t, tt, l10n.TR("common.state.starting"), l10n.TR("sweep.history.badge"), l10n.TR("benchmarks.group.queued_empty"), `C:\Users\tester`, "Qwen3-4B-Q4_K_M.gguf", l10n.TR("common.report"))
 
-	if !tt.HasText("Qwen3-8B-Q4_K_M.gguf") || !tt.HasText("llama-cuda") {
-		t.Fatal("active sweep card missing nested trial model or engine name")
-	}
-	if tt.HasText(l10n.TR("common.state.starting")) {
-		t.Fatal("active trial with case progress should display running, not starting")
-	}
-	if tt.HasText(l10n.TR("sweep.history.badge")) {
-		t.Fatal("sweep child tasks should not render as separate sibling rows with Sweep badges on the tasks overview")
-	}
-
-	if tt.HasText(l10n.TR("benchmarks.group.queued_empty")) {
-		t.Fatal("empty queued section should be hidden when no tasks are queued")
-	}
-
-	if tt.HasText(`C:\Users\tester`) {
-		t.Fatal("raw Windows file path leaked into benchmarks list")
-	}
-	if tt.HasText("Qwen3-4B-Q4_K_M.gguf") {
-		t.Fatal("completed sweep child trial should not flood Recently Completed")
-	}
-
-	if !tt.HasText("Gemma3-4B-Q4_K_M.gguf · zh-core") {
-		t.Fatal("standalone remote completed task missing readable model · bundle title")
-	}
-	if tt.HasText(l10n.TR("benchmarks.badge.report")) {
-		t.Fatal("synced report already represented by standalone remote task or sweep should not be duplicated in Recently Completed")
-	}
-
-	trialLabel := l10n.TRf("sweep.list.current_trial", "item", "Qwen3-8B-Q4_K_M.gguf · llama-cuda")
-	trialInfo, ok := tt.AccessByRole(ui.RoleButton, trialLabel)
-	if !ok {
-		t.Fatalf("missing accessible button for nested active trial %q", trialLabel)
-	}
+	trialInfo := requireRole(t, tt, ui.RoleButton, l10n.TRf("sweep.list.current_trial", "item", "Qwen3-8B-Q4_K_M.gguf · llama-cuda"))
 	tt.ClickAt(trialInfo.Bounds.X+16, trialInfo.Bounds.Y+16)
 	if s.detailID != "job-sweep-live-2" {
 		t.Fatalf("clicking nested trial set detailID=%q, want job-sweep-live-2", s.detailID)
 	}
 	s.detailID = ""
-	sweepTitle := sweepRecordTitle(sweepRec)
-	sweepInfo, ok := tt.AccessByRole(ui.RoleButton, sweepTitle)
-	if !ok {
-		t.Fatalf("missing accessible button for sweep header %q", sweepTitle)
-	}
+	sweepInfo := requireRole(t, tt, ui.RoleButton, sweepRecordTitle(sweepRec))
 	tt.ClickAt(sweepInfo.Bounds.X+16, sweepInfo.Bounds.Y+16)
 	if s.openedSweepID() != sweepRec.ID {
 		t.Fatalf("clicking sweep header opened %q, want %q", s.openedSweepID(), sweepRec.ID)
@@ -189,26 +85,116 @@ func TestBenchmarkTaskTitleNeverShowsRawWindowsPath(t *testing.T) {
 	winPath := `C:\Users\tester\.inferyard\node\jobs\aa4a86d9\results\20261201-215627-zh-core`
 	bundle := core.SweepBundle
 	var gotWithModel, gotWithEngine, gotPathOnly string
-	tt := testUI(func(c *ui.Context) {
-		gotWithModel = benchmarkTaskTitle(c, core.RunTask{
-			Kind: "run", ModelName: "Qwen3-8B.gguf", EngineName: "llama-cuda", Bundle: &bundle, RunPath: &winPath,
-		})
-		gotWithEngine = benchmarkTaskTitle(c, core.RunTask{
-			Kind: "run", EngineName: "llama-cuda", Bundle: &bundle, RunPath: &winPath,
-		})
-		gotPathOnly = benchmarkTaskTitle(c, core.RunTask{
-			Kind: "run", RunPath: &winPath,
-		})
-	}, 600, 200)
-	tt.Frame()
+	testUI(func(c *ui.Context) {
+		gotWithModel = benchmarkTaskTitle(c, core.RunTask{Kind: "run", ModelName: "Qwen3-8B.gguf", EngineName: "llama-cuda", Bundle: &bundle, RunPath: &winPath})
+		gotWithEngine = benchmarkTaskTitle(c, core.RunTask{Kind: "run", EngineName: "llama-cuda", Bundle: &bundle, RunPath: &winPath})
+		gotPathOnly = benchmarkTaskTitle(c, core.RunTask{Kind: "run", RunPath: &winPath})
+	}, 600, 200).Frame()
+	if gotWithModel != "Qwen3-8B.gguf · zh-core" || gotWithEngine != "llama-cuda · zh-core" || strings.Contains(gotPathOnly, `\`) || gotPathOnly != "20261201-215627-zh-core" {
+		t.Fatalf("unexpected task titles: %q / %q / %q", gotWithModel, gotWithEngine, gotPathOnly)
+	}
+}
 
-	if gotWithModel != "Qwen3-8B.gguf · zh-core" {
-		t.Fatalf("gotWithModel = %q, want Qwen3-8B.gguf · zh-core", gotWithModel)
+type taskBackendFixture struct {
+	p        *inferyard.WorkspaceProgress
+	requests []core.WizardRequest
+	candReq  core.CandidateRunsRequest
+	prepared []core.CandidateRun
+	tasks    []core.RunTask
+}
+
+func (f *taskBackendFixture) StartEngine(string) (core.EngineState, *core.ApiError) {
+	return f.Engine(), nil
+}
+func (f *taskBackendFixture) Engine() core.EngineState {
+	return core.EngineState{State: "running", Pid: 71, Endpoint: "http://127.0.0.1:8080"}
+}
+func (f *taskBackendFixture) Progress(context.Context) (core.ProgressResponse, *core.ApiError) {
+	return core.ProgressResponse{Progress: f.p}, nil
+}
+func (f *taskBackendFixture) PrepareLocalCandidates(context.Context, core.LocalCandidateRequest) ([]core.CandidateRun, *core.ApiError) {
+	return f.prepared, nil
+}
+func (f *taskBackendFixture) StartCandidateRuns(q core.CandidateRunsRequest) ([]core.RunTask, *core.ApiError) {
+	f.candReq = q
+	return f.tasks, nil
+}
+func (f *taskBackendFixture) WizardExecute(_ context.Context, q core.WizardRequest) (core.WizardResult, *core.ApiError) {
+	f.requests = append(f.requests, q)
+	return core.WizardResult{}, nil
+}
+func (f *taskBackendFixture) StartRuns(core.StartRunsRequest) ([]core.RunTask, *core.ApiError) {
+	return f.tasks, nil
+}
+func (f *taskBackendFixture) RunTasks() []core.RunTask { return f.tasks }
+
+func TestDashboardSelectedRunReportIgnoresUnfinishedPelican(t *testing.T) {
+	root := t.TempDir()
+	run := filepath.Join(root, "results", "new-run")
+	manifest := filepath.Join(run, "manifest.json")
+	writeTestFile(t, manifest, []byte("{}\n"))
+	candPath := filepath.Join(root, "candidates", "zh-core-1", "candidate.toml")
+	f := &taskBackendFixture{
+		p: &inferyard.WorkspaceProgress{
+			Workspace: root, NextAction: "prepare_candidate", Report: inferyard.ProgressReport{Status: "missing"},
+			Bundles: []inferyard.BundleProgress{
+				{Bundle: "zh-core", Phase: "run_complete", CandidatePath: &candPath, Runs: []inferyard.ProgressRun{{Path: run, Sealed: true}}},
+				{Bundle: "zh-svg-pelican", Phase: "candidate_missing"},
+			},
+		},
+		tasks: []core.RunTask{{TaskId: "new", State: "done", Bundle: ptr("zh-core"), RunPath: &run, Exit: &core.RunExit{ExitCode: 0, Completeness: ptr("complete")}}},
 	}
-	if gotWithEngine != "llama-cuda · zh-core" {
-		t.Fatalf("gotWithEngine = %q, want llama-cuda · zh-core", gotWithEngine)
+	s := testState()
+	s.task.stage = "bind"
+	res := startChainResult{workspace: root, candidate: candPath, localCandidates: []core.CandidateRun{{CandidatePath: candPath, Bundle: "zh-core", Family: "llama-cpp"}}}
+	e := runBenchmarkFlow(context.Background(), f, res, []string{"zh-core"}, &benchmarkBindings{}, func(stage string) { s.task.stage = stage }, func([]string) {}, func(paths []string, out string) { s.task.runs = paths; s.task.report = out; s.task.stage = "done" })
+	if e != nil || len(f.requests) != 1 || len(f.candReq.Candidates) != 1 || !f.candReq.AllowSingleBundle {
+		t.Fatal(e, f.requests, f.candReq)
 	}
-	if strings.Contains(gotPathOnly, `\`) || gotPathOnly != "20261201-215627-zh-core" {
-		t.Fatalf("gotPathOnly = %q, want 20261201-215627-zh-core without backslashes", gotPathOnly)
+	if args, err := inferyard.SplitCommand(f.requests[0].Command); err != nil || args[0] != "report" || args[1] != "--runs" || args[2] != run || strings.Contains(f.requests[0].Command, "pelican") {
+		t.Fatal(f.requests[0])
 	}
+	tt := testUI(s.workflowView, 1120, 1000)
+	requireTexts(t, tt, "查看报告")
+	requireNoTexts(t, tt, s.task.report, "已核验", "missing")
+
+	if err := os.Remove(manifest); err != nil {
+		t.Fatal(err)
+	}
+	f.requests = nil
+	e = runBenchmarkFlow(context.Background(), f, res, []string{"zh-core"}, &benchmarkBindings{}, func(string) {}, func([]string) {}, func([]string, string) { t.Fatal("unsealed report") })
+	if e == nil || e.Code != "run_incomplete" || len(f.requests) != 0 {
+		t.Fatal(e, f.requests)
+	}
+}
+
+func TestCompletionKeepsUnscorableCasesInDenominatorAndRoundScope(t *testing.T) {
+	s := testState()
+	s.task.stage, s.task.runs = "done", []string{"/results/round-1"}
+	s.history.StandaloneRuns = []core.RunSummary{{
+		RunId: "round-1", Path: "/results/round-1", Bundle: ptr("zh-core"), Status: "complete",
+		Score: &core.RunScore{Passed: 3, Valid: 4, Unscorable: 1},
+	}}
+	tt := testUI(s.completionView, 1120, 1600)
+	requireTexts(t, tt, "3 / 4（1 题不可评分）")
+	for _, label := range tt.Texts() {
+		if strings.Contains(label, "100.0%") || strings.Contains(label, "3 / 3") {
+			t.Fatalf("scoring failure produced %q", label)
+		}
+	}
+	s.selected = "benchmarks"
+	history := testUI(s.view, 1120, 1600)
+	click(t, history, "运行历史")
+	requireTexts(t, history, "3/4 · 1 题不可评分")
+
+	s2 := testState()
+	s2.task.stage, s2.task.report, s2.task.runs = "done", "/reports/round-2", []string{"/results/round-2"}
+	s2.progress.Report = inferyard.ProgressReport{Status: "present", Path: ptr("/reports/round-1"), Runs: []string{"round-1", "round-2"}}
+	s2.history.StandaloneRuns = []core.RunSummary{
+		{RunId: "round-1", Path: "/results/round-1", Bundle: ptr("zh-core"), Status: "complete"},
+		{RunId: "round-2", Path: "/results/round-2", Bundle: ptr("zh-svg-pelican"), Status: "complete"},
+	}
+	tt2 := testUI(s2.completionView, 1120, 1600)
+	requireTexts(t, tt2, "zh-svg-pelican", "查看报告")
+	requireNoTexts(t, tt2, "zh-core")
 }

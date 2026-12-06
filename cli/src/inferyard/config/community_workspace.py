@@ -1,25 +1,114 @@
-"""Export a reviewed corpus and deliberately unbound platform examples."""
+"""Export a reviewed corpus, workspace defaults, and local model/engine asset hashing."""
 
+from dataclasses import replace
+import errno
 import os
 import stat
 from pathlib import Path
 
 from inferyard.bundles.registry import default_bundles, resolve_bundle_spec
 from inferyard.config.bundle import require_review
-from inferyard.platforms.output_tree import anchored
-from inferyard.provisioning.community_resources import resource_bytes
-from inferyard.provisioning.preparation_io import (
-    NewDirectory,
-    PreparationError,
-    base_details,
-    finish,
-    linked,
-    require_platform,
-    sha256,
-)
 from inferyard.errors import ContractError
+from inferyard.platforms.gguf_metadata import read_metadata
+from inferyard.platforms.output_tree import anchored
+from inferyard.provisioning.preparation_io import (
+    NewDirectory, PreparationError, base_details, file_record, finish, linked,
+    new_path, read_json, require_platform, sha256, stat_record,
+)
+from inferyard.provisioning.runtime_profiles import resource_bytes
 
 _MANAGED_WORKSPACE_SUBDIRS = frozenset({"models", "engines", "results", "reports"})
+
+
+def latest(paths):
+    return max(paths, key=lambda p: (p.stat().st_mtime_ns, str(p)), default=None)
+
+
+def preflight_files(workspace):
+    root = workspace / "preflight"
+    if not root.exists():
+        return []
+    if not root.is_dir():
+        raise PreparationError("workspace_artifact_unreadable")
+    direct = root / "device-preflight.json"
+    return [*([direct] if direct.exists() else []), *sorted(root.glob("*/device-preflight.json"))]
+
+
+def latest_preflight(workspace):
+    return latest(preflight_files(workspace))
+
+
+def resolve_candidate_inputs(request):
+    if request.workspace is None:
+        if request.preflight is None or request.output_root is None:
+            raise PreparationError("invalid_input")
+        return request
+    try:
+        workspace = request.workspace.resolve(strict=True)
+        if not workspace.is_dir():
+            raise PreparationError("invalid_workspace")
+        bundle = request.bundle_path
+        if bundle is not None and not bundle.is_absolute() and bundle.parent == Path(".") and not bundle.suffix:
+            bundle = workspace / "bundles" / (bundle.name + ".json")
+        preflight = request.preflight or latest_preflight(workspace)
+        if preflight is None:
+            raise PreparationError("device_preflight_missing")
+        read_json(preflight)
+        read_json(bundle)
+        return replace(request, preflight=preflight, bundle_path=bundle, output_root=request.output_root or workspace / "results")
+    except OSError, TypeError:
+        raise PreparationError("workspace_artifact_unreadable") from None
+
+
+def model_template(model):
+    try:
+        metadata = read_metadata(model)
+    except ValueError, UnicodeError:
+        raise PreparationError("invalid_input") from None
+    template = metadata.get("tokenizer.chat_template") or metadata.get("tokenizer.chat_template.default")
+    if not isinstance(template, str) or not template.strip():
+        raise PreparationError("model_chat_template_required")
+    try:
+        return metadata, template.encode("utf-8")
+    except UnicodeError:
+        raise PreparationError("model_chat_template_required") from None
+
+
+def libraries(engine, patterns):
+    engine = Path(engine).resolve(strict=True)
+    result, names = {engine.name: file_record(engine)["sha256"]}, {engine.name.casefold()}
+    for path in sorted({p for pattern in patterns for p in engine.parent.glob(pattern)}):
+        try:
+            resolved = path.resolve(strict=True)
+            regular = stat.S_ISREG(resolved.stat().st_mode)
+        except OSError as exc:
+            if isinstance(exc, FileNotFoundError) or exc.errno == errno.ELOOP:
+                raise PreparationError("invalid_library_manifest") from None
+            raise
+        if not resolved.is_relative_to(engine.parent) or not regular or path.name.casefold() in names:
+            raise PreparationError("invalid_library_manifest")
+        names.add(path.name.casefold())
+        result[path.name] = file_record(path)["sha256"]
+    return result
+
+
+def prepare_assets(request):
+    require_platform(("Linux", "x64"))
+    new_path(request.out, (request.model_path, request.engine_path))
+    model, engine = stat_record(request.model_path), file_record(request.engine_path)
+    _, template = model_template(model["path"])
+    manifest = libraries(engine["path"], ("*.so", "*.so.*"))
+    output = NewDirectory(request.out, (request.model_path, request.engine_path))
+    template_record = file_record(output.write("chat-template.jinja", template))
+    if template_record["sha256"] != sha256(template):
+        raise PreparationError("serialization_mismatch", 4)
+    output.json("engine-sha256.json", manifest)
+    details = {
+        **base_details(output.path), "model": model, "engine": engine, "template": template_record,
+        "runtime_library_manifest": str(output.path / "engine-sha256.json"),
+        "libraries": manifest, "assets": str(output.path / "assets.json"),
+    }
+    return finish(output, "assets.json", "config_assets.v1", details)
 
 
 def _prepare_workspace_output(raw_out):
@@ -29,11 +118,7 @@ def _prepare_workspace_output(raw_out):
     if linked(out) or not stat.S_ISDIR(out.lstat().st_mode):
         raise PreparationError("output_exists")
     for entry in os.scandir(out):
-        if (
-            entry.name not in _MANAGED_WORKSPACE_SUBDIRS
-            or linked(Path(entry.path))
-            or not entry.is_dir(follow_symlinks=False)
-        ):
+        if entry.name not in _MANAGED_WORKSPACE_SUBDIRS or linked(Path(entry.path)) or not entry.is_dir(follow_symlinks=False):
             raise PreparationError("output_exists")
     parent = out.parent.resolve(strict=True)
     if not parent.is_dir():
@@ -55,10 +140,7 @@ def _load_bundles(specs):
         try:
             require_review(doc)
         except ContractError as error:
-            if (
-                error.path == "bundle.review_records"
-                and error.reason == "human_corpus_review_required"
-            ):
+            if error.path == "bundle.review_records" and error.reason == "human_corpus_review_required":
                 raise PreparationError("human_corpus_review_required", 4) from None
             raise PreparationError("package_resource_invalid", 4) from None
         except ValueError:
@@ -69,38 +151,23 @@ def _load_bundles(specs):
 
 def initialize(request):
     require_platform(("Linux", "x64"), ("Windows", "x64"), ("Darwin", "arm64"))
-    multi = getattr(request, "community_bundles", None)
-    single = getattr(request, "community_bundle", None)
-    if multi:
-        specs = tuple(multi)
-    elif single:
-        specs = (single,)
-    else:
-        specs = default_bundles()
+    multi, single = getattr(request, "community_bundles", None), getattr(request, "community_bundle", None)
+    specs = tuple(multi) if multi else ((single,) if single else default_bundles())
     bundles = _load_bundles(specs)
-    templates = {
-        p: resource_bytes(f"configs/{p}.example.toml") for p in ("linux", "macos", "windows")
-    }
+    templates = {p: resource_bytes(f"configs/{p}.example.toml") for p in ("linux", "macos", "windows")}
     output = _prepare_workspace_output(request.out)
-    roadmap = resource_bytes("README.md").decode().replace("{{WORKSPACE}}", str(output.path))
-    output.write("README.md", roadmap.encode())
+    output.write("README.md", resource_bytes("README.md").decode().replace("{{WORKSPACE}}", str(output.path)).encode())
     for name, raw in bundles.items():
         output.write(f"bundles/{name}.json", raw)
     for system, raw in templates.items():
         output.write(f"configs/{system}.example.toml", raw)
-    output.directory("assets")
-    output.directory("results")
-    for name in ("preflight", "candidates", "bound", "reports"):
+    for name in ("assets", "results", "preflight", "candidates", "bound", "reports"):
         output.directory(name)
     selected = next(iter(bundles))
     details = {
         **base_details(output.path),
         "bundles": [
-            {
-                "bundle": name,
-                "bundle_path": str(output.path / f"bundles/{name}.json"),
-                "bundle_sha256": sha256(raw),
-            }
+            {"bundle": name, "bundle_path": str(output.path / f"bundles/{name}.json"), "bundle_sha256": sha256(raw)}
             for name, raw in bundles.items()
         ],
         "bundle": selected,

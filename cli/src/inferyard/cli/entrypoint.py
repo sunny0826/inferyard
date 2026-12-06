@@ -17,18 +17,22 @@ def _internal_error_detail(exc: Exception, argv: Sequence[str]) -> str:
     raw = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
     redacted = redact_argv_secrets(raw, argv)
     cleaned = " ".join(redacted.splitlines()).strip()
-    if len(cleaned) > 300:
-        return cleaned[:297].rstrip() + "..."
-    return cleaned
+    return cleaned[:297].rstrip() + "..." if len(cleaned) > 300 else cleaned
+
+
+def _internal_error(exc: Exception, argv: Sequence[str], command: str) -> CommandResult:
+    detail = _internal_error_detail(exc, argv)
+    print(f"internal tool error: {detail}" if detail else "internal tool error", file=sys.stderr)
+    return CommandResult(
+        command, "error", limitations=("tool_internal_error",),
+        details={"detail": detail} if detail else None,
+    )
 
 
 def run(
-    argv: Sequence[str] | None,
-    *,
-    handlers: Mapping[str, Handler] | None,
+    argv: Sequence[str] | None, *, handlers: Mapping[str, Handler] | None,
     parser_factory: Callable[[], Parser],
-    request_factory: Callable[[argparse.Namespace], CommandRequest],
-    backend: Handler,
+    request_factory: Callable[[argparse.Namespace], CommandRequest], backend: Handler,
 ) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     command, output_format = presentation_context(argv)
@@ -90,8 +94,7 @@ def run(
                 "blocked",
                 limitations=("unsupported_format",),
                 details={
-                    "artifact": exc.artifact,
-                    "saved_version": exc.saved,
+                    "artifact": exc.artifact, "saved_version": exc.saved,
                     "supported_versions": exc.supported,
                 },
             ),
@@ -101,9 +104,7 @@ def run(
         code, result = (
             2,
             CommandResult(
-                command,
-                "blocked",
-                limitations=("invalid_input",),
+                command, "blocked", limitations=("invalid_input",),
                 details={"field": exc.path, "reason": redact_sensitive_text(exc.reason)},
             ),
         )
@@ -113,9 +114,7 @@ def run(
         code, result = (
             2,
             CommandResult(
-                command,
-                "blocked",
-                limitations=("invalid_input",),
+                command, "blocked", limitations=("invalid_input",),
                 details={"reason": redact_argv_secrets(raw_reason, argv)},
             ),
         )
@@ -133,8 +132,7 @@ def run(
     except EvidenceError as exc:
         print("evidence integrity or storage error", file=sys.stderr)
         code, result = (
-            4,
-            CommandResult(command, "error", limitations=(safe_reason(exc, "evidence_error"),)),
+            4, CommandResult(command, "error", limitations=(safe_reason(exc, "evidence_error"),)),
         )
     except OSError:
         print("local input/output error; check file accessibility", file=sys.stderr)
@@ -143,33 +141,13 @@ def run(
         print("cancelled", file=sys.stderr)
         code, result = 130, CommandResult(command, "interrupted", limitations=("cancelled",))
     except Exception as exc:
-        detail = _internal_error_detail(exc, argv)
-        print(f"internal tool error: {detail}" if detail else "internal tool error", file=sys.stderr)
-        code, result = (
-            4,
-            CommandResult(
-                command,
-                "error",
-                limitations=("tool_internal_error",),
-                details={"detail": detail} if detail else None,
-            ),
-        )
+        code, result = 4, _internal_error(exc, argv, command)
     if command == "progress" and code not in (0, 130):
         code = 2
     try:
         output = format_result(result, output_format)
     except Exception as exc:
-        detail = _internal_error_detail(exc, argv)
-        print(f"internal tool error: {detail}" if detail else "internal tool error", file=sys.stderr)
         code = 2 if command == "progress" else 4
-        output = format_result(
-            CommandResult(
-                command,
-                "error",
-                limitations=("tool_internal_error",),
-                details={"detail": detail} if detail else None,
-            ),
-            output_format,
-        )
+        output = format_result(_internal_error(exc, argv, command), output_format)
     print(output)
     return code

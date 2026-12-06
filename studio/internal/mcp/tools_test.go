@@ -217,31 +217,12 @@ func TestReadOnlyDomainsAndExplicitOptionContracts(t *testing.T) {
 		}
 	}
 
-	// SSH command parsing works read-only.
-	parsed, isErr := callTool(t, h, "node_ssh_connect", map[string]any{
-		"action":  "parse",
-		"command": "ssh -p 2222 alice@10.0.0.5",
-	})
-	if isErr {
-		t.Fatalf("node_ssh_connect parse failed: %v", parsed)
-	}
-	if parsed["user"] != "alice" || parsed["host"] != "10.0.0.5" || int(parsed["port"].(float64)) != 2222 {
-		t.Fatalf("unexpected parsed SSH command: %v", parsed)
-	}
-
-	// Pairing & HostKey decisions enforce explicit option enums.
+	// Pairing decisions enforce explicit option enums.
 	if res, isErr := callTool(t, h, "node_pairing", map[string]any{
 		"action":     "decide",
 		"request_id": "req-1",
 		"option":     "yes",
 	}); !isErr || res["code"] != "invalid_request" {
 		t.Fatalf("expected invalid_request for non-enum pairing option, got isErr=%v res=%v", isErr, res)
-	}
-	if res, isErr := callTool(t, h, "node_ssh_connect", map[string]any{
-		"action":     "decide_hostkey",
-		"request_id": "hk-1",
-		"option":     "true",
-	}); !isErr || res["code"] != "invalid_request" {
-		t.Fatalf("expected invalid_request for non-enum hostkey option, got isErr=%v res=%v", isErr, res)
 	}
 }

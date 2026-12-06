@@ -8,15 +8,26 @@ import (
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 )
+
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
 
 type testHub struct {
 	hub    *hub
@@ -29,13 +40,9 @@ func startTestHub(t *testing.T) *testHub {
 		DataDir: t.TempDir(), ListenAddr: "127.0.0.1:0", HTTPJoinAddr: "127.0.0.1:0",
 		CandidateHosts: []string{"127.0.0.1", "localhost"}, CLIVersion: "1.2.3",
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must(t, err)
 	h := value.(*hub)
-	if err := h.Start(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	must(t, h.Start(context.Background()))
 	events, unsubscribe := h.SubscribeEvents()
 	t.Cleanup(func() { unsubscribe(); _ = h.Close() })
 	return &testHub{hub: h, events: events}
@@ -59,14 +66,12 @@ func (h *testHub) waitEvent(t *testing.T, eventType HubEventType) HubEvent {
 
 func (h *testHub) dialTLS(t *testing.T, certificate *tls.Certificate) (*tls.Conn, *bufio.Reader) {
 	t.Helper()
-	config := &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: h.hub.ca.pool, ServerName: "localhost"}
+	cfg := &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: h.hub.ca.pool, ServerName: "localhost"}
 	if certificate != nil {
-		config.Certificates = []tls.Certificate{*certificate}
+		cfg.Certificates = []tls.Certificate{*certificate}
 	}
-	conn, err := tls.Dial("tcp", h.hub.Addr(), config)
-	if err != nil {
-		t.Fatal(err)
-	}
+	conn, err := tls.Dial("tcp", h.hub.Addr(), cfg)
+	must(t, err)
 	t.Cleanup(func() { _ = conn.Close() })
 	return conn, bufio.NewReader(conn)
 }
@@ -92,13 +97,9 @@ type pairingResponse struct {
 func decodePairingResponse(t *testing.T, reader *bufio.Reader) pairingResponse {
 	t.Helper()
 	line, err := readWireLine(reader, MaxControlLineBytes)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must(t, err)
 	var response pairingResponse
-	if err := json.Unmarshal(line, &response); err != nil {
-		t.Fatal(err)
-	}
+	must(t, json.Unmarshal(line, &response))
 	return response
 }
 
@@ -108,75 +109,72 @@ func approvePairing(t *testing.T, h *testHub) (pairingResponse, tls.Certificate)
 	credentials, err := h.hub.DecidePairing(PairingDecision{
 		RequestID: request.RequestID, Option: PairingApprove, DisplayName: "Cloud GPU",
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must(t, err)
 	response := decodePairingResponse(t, reader)
 	if !response.OK || response.NodeID != credentials.NodeID || response.CertSerial != credentials.CertSerial {
 		t.Fatalf("unexpected pairing response: %+v", response)
 	}
 	certificate, err := tls.X509KeyPair([]byte(response.ClientCertPEM), []byte(response.ClientKeyPEM))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must(t, err)
 	return response, certificate
 }
 
 func (h *testHub) dialControl(t *testing.T, certificate tls.Certificate, nodeID string) (*tls.Conn, *bufio.Reader) {
 	t.Helper()
 	conn, reader := h.dialTLS(t, &certificate)
-	if _, err := io.WriteString(conn, HandshakeControlPrefix+"\n"); err != nil {
-		t.Fatal(err)
-	}
+	_, err := io.WriteString(conn, HandshakeControlPrefix+"\n")
+	must(t, err)
 	data, _ := json.Marshal(NodePeerInfo{NodeID: nodeID, Hostname: "gpu-node", Platform: "linux/amd64"})
-	if err := writeJSONLine(conn, wireFrame{Event: EventHello, Data: data}); err != nil {
-		t.Fatal(err)
-	}
-	event := h.waitEvent(t, HubEventPeerConnected)
-	if event.NodeID != nodeID {
+	must(t, writeJSONLine(conn, wireFrame{Event: EventHello, Data: data}))
+	if event := h.waitEvent(t, HubEventPeerConnected); event.NodeID != nodeID {
 		t.Fatalf("connected node = %q, want %q", event.NodeID, nodeID)
 	}
 	return conn, reader
+}
+
+func (h *testHub) assertControlRejected(t *testing.T, cert *tls.Certificate, msg string) {
+	t.Helper()
+	conn, reader := h.dialTLS(t, cert)
+	_, _ = io.WriteString(conn, HandshakeControlPrefix+"\n")
+	_ = writeJSONLine(conn, wireFrame{Event: EventHello, Data: json.RawMessage(`{}`)})
+	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if _, err := readWireLine(reader, 128); err == nil {
+		t.Fatal(msg)
+	}
 }
 
 func TestPairingApproveControlRPCAndRevoke(t *testing.T) {
 	h := startTestHub(t)
 	session, conn, reader, request := h.beginPairing(t)
 	if session.Code != request.Code || session.FormattedCode != request.FormattedCode {
-		t.Fatalf("pairing code mismatch")
+		t.Fatal("pairing code mismatch")
 	}
 	if len(session.CandidateAddrs) == 0 || !strings.Contains(session.JoinScriptUnix, "inferyard join") ||
 		!strings.Contains(session.JoinScriptUnix, "0.13.6") || !strings.Contains(session.JoinScriptWin, "$Hubs") ||
 		!strings.Contains(session.JoinScriptWin, "0.13.6") ||
 		!strings.Contains(session.JoinScriptUnix, `export INFERYARD_UV="$UV"`) || !strings.Contains(session.JoinScriptWin, "$env:INFERYARD_UV = $Uv") {
-		t.Fatalf("incomplete join scripts")
+		t.Fatal("incomplete join scripts")
 	}
-	response, err := http.Get(fmt.Sprintf("http://%s/join/%s", h.hub.HTTPJoinAddr(), session.Code))
-	if err != nil {
-		t.Fatal(err)
-	}
-	body, _ := io.ReadAll(response.Body)
-	_ = response.Body.Close()
-	if response.StatusCode != http.StatusOK || !strings.Contains(string(body), session.Code) {
-		t.Fatalf("join HTTP status=%d body=%s", response.StatusCode, body)
+	resp, err := http.Get(fmt.Sprintf("http://%s/join/%s", h.hub.HTTPJoinAddr(), session.Code))
+	must(t, err)
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), session.Code) {
+		t.Fatalf("join HTTP status=%d body=%s", resp.StatusCode, body)
 	}
 	if _, err := h.hub.DecidePairing(PairingDecision{RequestID: request.RequestID, Option: "yes"}); !errors.Is(err, ErrInvalidOption) {
 		t.Fatalf("invalid option error = %v", err)
 	}
 	credentials, err := h.hub.DecidePairing(PairingDecision{RequestID: request.RequestID, Option: PairingApprove})
-	if err != nil {
-		t.Fatal(err)
-	}
-	pairResponse := decodePairingResponse(t, reader)
-	certificate, err := tls.X509KeyPair([]byte(pairResponse.ClientCertPEM), []byte(pairResponse.ClientKeyPEM))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if pairResponse.NodeID != credentials.NodeID || pairResponse.CACertPEM == "" || len(pairResponse.HubAddrs) == 0 {
-		t.Fatalf("bad credentials: %+v", pairResponse)
+	must(t, err)
+	pairResp := decodePairingResponse(t, reader)
+	cert, err := tls.X509KeyPair([]byte(pairResp.ClientCertPEM), []byte(pairResp.ClientKeyPEM))
+	must(t, err)
+	if pairResp.NodeID != credentials.NodeID || pairResp.CACertPEM == "" || len(pairResp.HubAddrs) == 0 {
+		t.Fatalf("bad credentials: %+v", pairResp)
 	}
 	_ = conn.Close()
-	control, controlReader := h.dialControl(t, certificate, credentials.NodeID)
+	control, controlReader := h.dialControl(t, cert, credentials.NodeID)
 	peer, ok := h.hub.Peer(credentials.NodeID)
 	if !ok {
 		t.Fatal("peer not registered")
@@ -189,24 +187,24 @@ func TestPairingApproveControlRPCAndRevoke(t *testing.T) {
 			if err != nil {
 				return
 			}
-			if frame.Method == "echo" {
+			switch frame.Method {
+			case "echo":
 				_ = writeJSONLine(control, wireFrame{ID: frame.ID, Result: frame.Params})
-			} else if frame.Method == "fail" {
+			case "fail":
 				_ = writeJSONLine(control, wireFrame{ID: frame.ID, Error: &RPCError{Code: "bad_request", Message: "failed"}})
 			}
 		}
 	}()
 	var wg sync.WaitGroup
-	for index := 0; index < 24; index++ {
+	for i := range 24 {
 		wg.Add(1)
 		go func(index int) {
 			defer wg.Done()
-			var result map[string]int
-			err := peer.Call(context.Background(), "echo", map[string]int{"value": index}, &result)
-			if err != nil || result["value"] != index {
-				t.Errorf("RPC %d: result=%v err=%v", index, result, err)
+			var res map[string]int
+			if err := peer.Call(context.Background(), "echo", map[string]int{"value": index}, &res); err != nil || res["value"] != index {
+				t.Errorf("RPC %d: result=%v err=%v", index, res, err)
 			}
-		}(index)
+		}(i)
 	}
 	wg.Wait()
 	var rpcErr *RPCError
@@ -218,21 +216,13 @@ func TestPairingApproveControlRPCAndRevoke(t *testing.T) {
 	if err := peer.Call(cancelCtx, "echo", nil, nil); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled RPC error = %v", err)
 	}
-	if err := h.hub.RevokeNode(credentials.NodeID); err != nil {
-		t.Fatal(err)
-	}
+	must(t, h.hub.RevokeNode(credentials.NodeID))
 	h.waitEvent(t, HubEventPeerDisconnected)
 	<-agentDone
 	if peer.Connected() {
 		t.Fatal("revoked peer remains connected")
 	}
-	rejected, rejectedReader := h.dialTLS(t, &certificate)
-	_, _ = io.WriteString(rejected, HandshakeControlPrefix+"\n")
-	_ = writeJSONLine(rejected, wireFrame{Event: EventHello, Data: json.RawMessage(`{}`)})
-	_ = rejected.SetReadDeadline(time.Now().Add(2 * time.Second))
-	if _, err := readWireLine(rejectedReader, 128); err == nil {
-		t.Fatal("revoked certificate was accepted")
-	}
+	h.assertControlRejected(t, &cert, "revoked certificate was accepted")
 	if _, ok := h.hub.ActivePairingSession(); ok {
 		t.Fatal("approved pairing code was not consumed")
 	}
@@ -244,25 +234,20 @@ func TestPairingRejectAndExpiry(t *testing.T) {
 	if _, err := h.hub.DecidePairing(PairingDecision{RequestID: request.RequestID, Option: PairingReject}); !errors.Is(err, ErrPairingRejected) {
 		t.Fatal(err)
 	}
-	response := decodePairingResponse(t, reader)
-	if response.OK || response.Decision != string(PairingReject) || response.Error != "pair_rejected" {
-		t.Fatalf("reject response = %+v", response)
+	if resp := decodePairingResponse(t, reader); resp.OK || resp.Decision != string(PairingReject) || resp.Error != "pair_rejected" {
+		t.Fatalf("reject response = %+v", resp)
 	}
 	session, err := h.hub.StartPairingSession(context.Background(), PairingSessionOptions{TTL: 20 * time.Millisecond})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must(t, err)
 	time.Sleep(30 * time.Millisecond)
 	if _, ok := h.hub.ActivePairingSession(); ok {
 		t.Fatal("expired session remained active")
 	}
-	responseHTTP, err := http.Get(fmt.Sprintf("http://%s/join/%s", h.hub.HTTPJoinAddr(), session.Code))
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = responseHTTP.Body.Close()
-	if responseHTTP.StatusCode != http.StatusNotFound {
-		t.Fatalf("expired join status = %d", responseHTTP.StatusCode)
+	respHTTP, err := http.Get(fmt.Sprintf("http://%s/join/%s", h.hub.HTTPJoinAddr(), session.Code))
+	must(t, err)
+	_ = respHTTP.Body.Close()
+	if respHTTP.StatusCode != http.StatusNotFound {
+		t.Fatalf("expired join status = %d", respHTTP.StatusCode)
 	}
 }
 
@@ -278,26 +263,89 @@ func TestServerChainMatchesSPKIFingerprint(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			digest := sha256.Sum256(root.RawSubjectPublicKeyInfo)
-			if hex.EncodeToString(digest[:]) != h.hub.CASha256() {
+			if digest := sha256.Sum256(root.RawSubjectPublicKeyInfo); hex.EncodeToString(digest[:]) != h.hub.CASha256() {
 				return fmt.Errorf("CA fingerprint mismatch")
 			}
 			return nil
 		},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must(t, err)
 	_ = conn.Close()
 }
 
 func TestControlRequiresClientCertificate(t *testing.T) {
-	h := startTestHub(t)
-	conn, reader := h.dialTLS(t, nil)
-	_, _ = io.WriteString(conn, HandshakeControlPrefix+"\n")
-	_ = writeJSONLine(conn, wireFrame{Event: EventHello, Data: json.RawMessage(`{}`)})
-	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
-	if _, err := readWireLine(reader, 128); err == nil {
-		t.Fatal("unauthenticated control connection accepted")
+	startTestHub(t).assertControlRejected(t, nil, "unauthenticated control connection accepted")
+}
+
+func issueAndParseNodeCert(t *testing.T, ca *certificateAuthority, nodeID string) *x509.Certificate {
+	t.Helper()
+	issued, err := ca.issueNode(nodeID)
+	must(t, err)
+	block, _ := pem.Decode(issued.CertPEM)
+	cert, err := x509.ParseCertificate(block.Bytes)
+	must(t, err)
+	return cert
+}
+
+func TestCAPersistsKeyAndRevocations(t *testing.T) {
+	dataDir := t.TempDir()
+	first, err := loadCertificateAuthority(dataDir)
+	must(t, err)
+	fingerprint := first.sha256()
+	cert := issueAndParseNodeCert(t, first, "node-test")
+	_, err = first.verifyPeer([]*x509.Certificate{cert})
+	must(t, err)
+	must(t, first.revoke("node-test"))
+	if _, err := first.verifyPeer([]*x509.Certificate{cert}); err == nil {
+		t.Fatal("revoked certificate verified")
+	}
+
+	second, err := loadCertificateAuthority(dataDir)
+	must(t, err)
+	if second.sha256() != fingerprint {
+		t.Fatal("CA changed after reload")
+	}
+	if _, err := second.verifyPeer([]*x509.Certificate{cert}); err == nil {
+		t.Fatal("revocation was not persisted")
+	}
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(filepath.Join(dataDir, "ca", "root-key.pem"))
+		must(t, err)
+		if info.Mode().Perm() != 0o600 {
+			t.Fatalf("key mode = %o", info.Mode().Perm())
+		}
+	}
+
+	reCert := issueAndParseNodeCert(t, second, "node-test")
+	_, err = second.verifyPeer([]*x509.Certificate{reCert})
+	must(t, err)
+	if _, err := second.verifyPeer([]*x509.Certificate{cert}); err == nil {
+		t.Fatal("old revoked cert verified after re-issue")
+	}
+
+	third, err := loadCertificateAuthority(dataDir)
+	must(t, err)
+	_, err = third.verifyPeer([]*x509.Certificate{reCert})
+	must(t, err)
+	if _, err := third.verifyPeer([]*x509.Certificate{cert}); err == nil {
+		t.Fatal("old revoked cert verified after reload")
+	}
+	must(t, third.revoke("node-test"))
+	if _, err := third.verifyPeer([]*x509.Certificate{reCert}); err == nil {
+		t.Fatal("re-revoked cert still verified")
+	}
+}
+
+func TestServerCertificateSANs(t *testing.T) {
+	ca, err := loadCertificateAuthority(t.TempDir())
+	must(t, err)
+	cert, err := ca.serverCertificate([]string{"gpu.local", "100.100.1.2"})
+	must(t, err)
+	leaf, err := x509.ParseCertificate(cert.Certificate[0])
+	must(t, err)
+	must(t, leaf.VerifyHostname("gpu.local"))
+	must(t, leaf.VerifyHostname("100.100.1.2"))
+	if len(cert.Certificate) != 2 {
+		t.Fatal("server chain does not include root CA")
 	}
 }

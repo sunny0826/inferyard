@@ -311,7 +311,11 @@ func handleEngineUpdate(ctx context.Context, svc *core.Service, raw json.RawMess
 		}
 		return task, nil
 	}
-	task, apiE := svc.UpdateNodeEngine(ctx, args.NodeID, args.EngineName)
+	req, apiE := svc.BuildNodeEngineUpdateRequest(args.NodeID, args.EngineName)
+	if apiE != nil {
+		return nil, apiErr(apiE)
+	}
+	task, apiE := svc.StartNodeDownload(ctx, args.NodeID, req)
 	if apiE != nil {
 		return nil, apiErr(apiE)
 	}

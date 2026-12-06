@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"slices"
 	"time"
 
 	"inferyard/studio/internal/core"
@@ -21,28 +22,22 @@ func refreshRootsKey(eff core.EffectiveSettings) string {
 }
 
 func hasUnverifiedLocalEngine(reg core.Registry, checks core.EngineCheckOverview) bool {
-	for _, e := range reg.Engines {
+	return slices.ContainsFunc(reg.Engines, func(e core.EngineAsset) bool {
 		if e.Kind != "local_installation" {
-			continue
+			return false
 		}
 		chk, ok := checks.Engines[e.Name]
-		if !ok || (chk.State != core.EngineCheckEligible && chk.State != core.EngineCheckIneligible) {
-			return true
-		}
-	}
-	return false
+		return !ok || (chk.State != core.EngineCheckEligible && chk.State != core.EngineCheckIneligible)
+	})
 }
 
-func (s *viewState) runRefreshUI(fn func()) {
-	if s.win != nil {
-		s.win.Update(fn)
-		return
+func (s *viewState) applyEngineUpdateStatus(updates map[string]core.EngineUpdateInfo, status core.EngineUpdatesStatus) {
+	if updates != nil {
+		s.engineUpdates = updates
 	}
-	if s.updateWindow != nil {
-		s.updateWindow(fn)
-		return
+	if status.State != "" || status.Updates != nil {
+		s.engineUpdateStatus = status
 	}
-	fn()
 }
 
 func (s *viewState) bootstrap() {
@@ -54,67 +49,42 @@ func (s *viewState) bootstrap() {
 	if s.ctx == nil || s.ctx.Err() != nil {
 		return
 	}
-	settingsEpoch := s.settingsSequence()
-	cliGen := s.service.CLIGeneration()
-	cliUpgrade := s.service.CLIUpgradeStatus()
-	ready := s.service.Readiness()
-	settings := s.service.Settings()
+	settingsEpoch, cliGen, cliUpgrade := s.settingsSequence(), s.service.CLIGeneration(), s.service.CLIUpgradeStatus()
+	ready, settings := s.service.Readiness(), s.service.Settings()
 	device, tasks, downloads := s.service.Device(), s.service.RunTasks(), s.service.Downloads()
 	sweeps, sweepsSkipped, sweepsErr := s.service.ListSweepsStatus()
-	updateState := s.service.UpdateStatus()
-	engineUpdateStatus := s.service.EngineUpdateStatus()
-	registry := s.service.Registry()
-	checks := s.service.EngineChecks()
-	svcSnap := s.captureServiceStateSnapshot()
+	updateState, engineUpdateStatus := s.service.UpdateStatus(), s.service.EngineUpdateStatus()
+	registry, checks, svcSnap := s.service.Registry(), s.service.EngineChecks(), s.captureServiceStateSnapshot()
 	if s.ctx.Err() != nil {
 		return
 	}
 	probingServe := ready.CLI.Status == "ok"
 	eagerVerify := probingServe && s.win != nil && hasUnverifiedLocalEngine(registry, checks)
 	svc, ctx := s.service, s.ctx
-	s.runRefreshUI(func() {
-		if s.ctx != nil && s.ctx.Err() != nil {
+	s.updateView(func() {
+		if (s.ctx != nil && s.ctx.Err() != nil) || !s.refreshBatchCurrent(settingsEpoch) || s.loaded {
 			return
 		}
-		if !s.refreshBatchCurrent(settingsEpoch) || s.loaded {
-			return
-		}
-		if cliGen > s.appliedCLIGen {
-			s.appliedCLIGen = cliGen
-		}
+		s.appliedCLIGen = max(s.appliedCLIGen, cliGen)
 		s.ready = ready
 		s.syncNodeState()
 		s.applySettings(settings)
 		s.device, s.tasks, s.downloads = device, tasks, downloads
-		s.sweepsError = sweepsErr
-		s.sweepsPartial = sweepsErr == nil && sweepsSkipped > 0
-		if sweepsErr == nil {
-			s.sweeps = sweeps
-		} else {
-			s.sweeps = nil
-		}
+		s.sweepsError, s.sweepsPartial = sweepsErr, sweepsErr == nil && sweepsSkipped > 0
+		s.sweeps = pick[[]core.SweepRecord](sweepsErr == nil, sweeps, nil)
 		s.reconcileLocalPIDs(tasks)
-		s.registry = registry
-		s.checks = checks
+		s.registry, s.checks = registry, checks
 		s.applyServiceStateSnapshot(svcSnap)
 		s.applyUpdateState(updateState)
 		s.applyCLIUpgradeState(cliUpgrade)
-		if engineUpdateStatus.Updates != nil {
-			s.engineUpdates = engineUpdateStatus.Updates
-		}
-		if engineUpdateStatus.State != "" || engineUpdateStatus.Updates != nil {
-			s.engineUpdateStatus = engineUpdateStatus
-		}
+		s.applyEngineUpdateStatus(engineUpdateStatus.Updates, engineUpdateStatus)
 		if s.initDir == "" {
 			s.initDir = emptyText(ready.Workspace.Path)
 		}
 		if eagerVerify {
 			s.lastEngineVerification = time.Now()
 		}
-		s.serveProbing = probingServe
-		s.hydrating = true
-		s.refreshing = true
-		s.loaded = true
+		s.serveProbing, s.hydrating, s.refreshing, s.loaded = probingServe, true, true, true
 	})
 	if probingServe && s.win != nil {
 		if eagerVerify {
@@ -128,23 +98,17 @@ func (s *viewState) bootstrap() {
 			if ctx.Err() != nil {
 				return
 			}
-			s.runRefreshUI(func() {
-				if !s.refreshBatchCurrent(settingsEpoch) {
-					return
+			s.updateView(func() {
+				if s.refreshBatchCurrent(settingsEpoch) {
+					s.serveSupported, s.serveProbing = supported, false
 				}
-				s.serveSupported = supported
-				s.serveProbing = false
 			})
 		}()
 	}
 }
 
 func (s *viewState) refresh(full bool) {
-	if full {
-		s.refreshMask(refreshAll)
-		return
-	}
-	s.refreshMask(refreshCore | refreshProgress)
+	s.refreshMask(pick(full, refreshAll, refreshCore|refreshProgress))
 }
 
 func (s *viewState) refreshMask(mask refreshMask) {
@@ -156,9 +120,8 @@ func (s *viewState) refreshMask(mask refreshMask) {
 	if s.ctx == nil || s.ctx.Err() != nil {
 		return
 	}
-	settingsEpoch := s.settingsSequence()
-	cliGen := s.service.CLIGeneration()
-	s.runRefreshUI(func() { s.refreshing = true })
+	settingsEpoch, cliGen := s.settingsSequence(), s.service.CLIGeneration()
+	s.updateView(func() { s.refreshing = true })
 
 	device, tasks, downloads := s.service.Device(), s.service.RunTasks(), s.service.Downloads()
 	sweeps, sweepsSkipped, sweepsErr := s.service.ListSweepsStatus()
@@ -168,48 +131,37 @@ func (s *viewState) refreshMask(mask refreshMask) {
 	var detail *core.RunTaskDetail
 	var de *core.ApiError
 	if id != "" {
-		d, e := s.service.RunDetail(id)
-		de = e
-		if e == nil {
+		if d, e := s.service.RunDetail(id); e == nil {
 			detail = &d
+		} else {
+			de = e
 		}
 	}
 	var runProgress *core.RunProgress
 	var activeRunDetail *core.RunTaskDetail
 	if active := activeRunTask(tasks); active != nil {
 		if active.TaskId == id && detail != nil {
-			activeRunDetail = detail
-			runProgress = detail.Progress
+			activeRunDetail, runProgress = detail, detail.Progress
 		} else if d, e := s.service.RunDetail(active.TaskId); e == nil {
-			activeRunDetail = &d
-			runProgress = d.Progress
+			activeRunDetail, runProgress = &d, d.Progress
 		}
 	}
 
 	settings := s.service.Settings()
-	rootsKey := refreshRootsKey(settings.Effective)
-	cleanSeq := s.cleanArtifactsSeq.Load()
+	rootsKey, cleanSeq := refreshRootsKey(settings.Effective), s.cleanArtifactsSeq.Load()
 	if !s.bgRefresh.initialized || s.bgRefresh.rootsKey != rootsKey || s.bgRefresh.cleanSeq != cleanSeq {
 		s.bgRefresh = bgRefreshCache{rootsKey: rootsKey, cleanSeq: cleanSeq, initialized: true}
 	}
-	updateState := s.service.UpdateStatus()
-	cliUpgrade := s.service.CLIUpgradeStatus()
-	engineUpdateStatus := s.service.EngineUpdateStatus()
-	engineUpdates := engineUpdateStatus.Updates
-	ready := s.service.Readiness()
+	updateState, cliUpgrade := s.service.UpdateStatus(), s.service.CLIUpgradeStatus()
+	engineUpdateStatus, ready := s.service.EngineUpdateStatus(), s.service.Readiness()
 
 	var speedTasks []core.RunTask
-	var speedHistoryError *core.ApiError
+	var speedHistoryError, he *core.ApiError
 	var history core.RunHistoryResponse
-	var he *core.ApiError
 	if mask&refreshHistory != 0 {
 		speedTasks, speedHistoryError = s.service.ContextSpeedHistory()
 		history, he = s.service.History()
-		if he == nil {
-			s.bgRefresh.history = history
-		} else {
-			s.bgRefresh.history = core.RunHistoryResponse{}
-		}
+		s.bgRefresh.history = pick(he == nil, history, core.RunHistoryResponse{})
 	}
 
 	var reports []core.ReportSummary
@@ -227,9 +179,7 @@ func (s *viewState) refreshMask(mask refreshMask) {
 		}
 	}
 
-	effHistory := s.bgRefresh.history
-	effReports := s.bgRefresh.reports
-
+	effHistory, effReports := s.bgRefresh.history, s.bgRefresh.reports
 	var registry core.Registry
 	var modelEvidence map[string]core.ModelEvidenceSummary
 	hasEvidence := false
@@ -237,36 +187,27 @@ func (s *viewState) refreshMask(mask refreshMask) {
 		registry, modelEvidence = s.service.RegistryAndEvidence(effReports, effHistory)
 		hasEvidence = true
 	} else if (mask&refreshReports != 0 && re == nil) || (mask&refreshHistory != 0 && he == nil) {
-		modelEvidence = s.service.ModelBenchmarkEvidenceWith(effReports, effHistory)
-		hasEvidence = true
+		modelEvidence, hasEvidence = s.service.ModelBenchmarkEvidenceWith(effReports, effHistory), true
 	}
 
 	var progress core.ProgressResponse
 	var pe *core.ApiError
-	var dashboard dashboardSnapshot
-	runActive := activeRunTask(tasks) != nil
-	if mask&refreshProgress != 0 && (!runActive || s.bgRefresh.progress == nil) {
+	if mask&refreshProgress != 0 && (activeRunTask(tasks) == nil || s.bgRefresh.progress == nil) {
 		if ready.CLI.Status == "ok" && ready.Workspace.Initialized {
 			progress, pe = s.service.ProgressCached(s.ctx)
 		}
-		if pe == nil {
-			s.bgRefresh.progress = progress.Progress
-		} else {
-			s.bgRefresh.progress = nil
-		}
-		dashboard = s.readDashboard(progress.Progress)
+		s.bgRefresh.progress = pick[*inferyard.WorkspaceProgress](pe == nil, progress.Progress, nil)
 	} else {
 		progress.Progress = s.bgRefresh.progress
-		dashboard = s.readDashboard(s.bgRefresh.progress)
 	}
+	dashboard := s.readDashboard(progress.Progress)
 
-	serveSupported := s.service.ServeSupported(s.ctx)
-	svcSnap := s.captureServiceStateSnapshot()
+	serveSupported, svcSnap := s.service.ServeSupported(s.ctx), s.captureServiceStateSnapshot()
 	if s.ctx.Err() != nil {
 		return
 	}
 	svc := s.service
-	s.runRefreshUI(func() {
+	s.updateView(func() {
 		if s.ctx != nil && s.ctx.Err() != nil {
 			return
 		}
@@ -279,14 +220,10 @@ func (s *viewState) refreshMask(mask refreshMask) {
 			history: history, reports: reports, unifiedReports: unifiedReports, historyError: he, reportsError: re,
 			ready: ready, progress: progress, progressError: pe, dashboard: dashboard, registry: registry,
 			updateState: updateState, cliUpgrade: cliUpgrade, serveSupported: serveSupported,
-			serviceSnap: svcSnap, hasEvidence: hasEvidence,
-			modelEvidence: modelEvidence, reportExclusivities: reportExclusivities,
-			engineUpdates: engineUpdates, engineUpdateStatus: engineUpdateStatus,
+			serviceSnap: svcSnap, hasEvidence: hasEvidence, modelEvidence: modelEvidence,
+			reportExclusivities: reportExclusivities, engineUpdates: engineUpdateStatus.Updates, engineUpdateStatus: engineUpdateStatus,
 		}
-		if !s.applyRefreshBatch(batch) {
-			return
-		}
-		if mask&refreshEngineVfy == 0 || svc == nil {
+		if !s.applyRefreshBatch(batch) || mask&refreshEngineVfy == 0 || svc == nil {
 			return
 		}
 		curPage := canonicalPageID(s.selected)
@@ -349,48 +286,49 @@ type refreshBatch struct {
 	engineUpdateStatus         core.EngineUpdatesStatus
 }
 
+func (s *viewState) reconcileOpenedSweeps(sweeps []core.SweepRecord) {
+	prevOpened, hadPrevOpened := core.SweepRecord{}, false
+	prevLoadErr := s.sweepResult != nil && s.sweepResult.loadError != nil
+	oid := s.openedSweepID()
+	if oid != "" {
+		prevOpened, hadPrevOpened = s.findSweepRecord(oid)
+	}
+	s.sweeps = sweeps
+	if oid == "" || s.service == nil || s.preview != nil {
+		return
+	}
+	rec, found := s.findSweepRecord(oid)
+	if !found {
+		if loaded, loadErr := s.service.LoadSweep(oid); loadErr != nil {
+			s.sweepResultUI().loadError = loadErr
+		} else {
+			s.sweepResultUI().loadError = nil
+			s.upsertSweepRecord(loaded)
+		}
+		return
+	}
+	s.sweepResultUI().loadError = nil
+	if hadPrevOpened {
+		preserveSweepQualityBackfill(&rec, prevOpened)
+		s.upsertSweepRecord(rec)
+	}
+	if (prevLoadErr || !hadPrevOpened) && sweepNeedsQualityBackfill(rec) {
+		if loaded, loadErr := s.service.LoadSweep(oid); loadErr == nil {
+			s.upsertSweepRecord(loaded)
+		}
+	}
+}
+
 func (s *viewState) applyRefreshBatch(b refreshBatch) bool {
 	if !s.refreshBatchCurrent(b.epoch) || b.cliGen < s.appliedCLIGen || (s.service != nil && b.cliGen < s.service.CLIGeneration()) {
 		return false
 	}
-	if b.cliGen > s.appliedCLIGen {
-		s.appliedCLIGen = b.cliGen
-	}
-	mask := b.mask
-	if b.full && mask == refreshNone {
-		mask = refreshAll
-	}
+	s.appliedCLIGen = max(s.appliedCLIGen, b.cliGen)
+	mask := pick(b.full && b.mask == refreshNone, refreshAll, b.mask)
 	s.device, s.tasks, s.downloads = b.device, b.tasks, b.downloads
-	s.sweepsError = b.sweepsError
-	s.sweepsPartial = b.sweepsPartial
+	s.sweepsError, s.sweepsPartial = b.sweepsError, b.sweepsPartial
 	if b.sweepsError == nil {
-		prevOpened, hadPrevOpened := core.SweepRecord{}, false
-		prevLoadErr := s.sweepResult != nil && s.sweepResult.loadError != nil
-		if oid := s.openedSweepID(); oid != "" {
-			prevOpened, hadPrevOpened = s.findSweepRecord(oid)
-		}
-		s.sweeps = b.sweeps
-		if oid := s.openedSweepID(); oid != "" && s.service != nil && s.preview == nil {
-			if rec, found := s.findSweepRecord(oid); !found {
-				if loaded, loadErr := s.service.LoadSweep(oid); loadErr != nil {
-					s.sweepResultUI().loadError = loadErr
-				} else {
-					s.sweepResultUI().loadError = nil
-					s.upsertSweepRecord(loaded)
-				}
-			} else {
-				s.sweepResultUI().loadError = nil
-				if hadPrevOpened {
-					preserveSweepQualityBackfill(&rec, prevOpened)
-					s.upsertSweepRecord(rec)
-				}
-				if (prevLoadErr || !hadPrevOpened) && sweepNeedsQualityBackfill(rec) {
-					if loaded, loadErr := s.service.LoadSweep(oid); loadErr == nil {
-						s.upsertSweepRecord(loaded)
-					}
-				}
-			}
-		}
+		s.reconcileOpenedSweeps(b.sweeps)
 	} else {
 		s.sweeps = nil
 	}
@@ -399,15 +337,15 @@ func (s *viewState) applyRefreshBatch(b refreshBatch) bool {
 	if s.activeRunDetail != nil {
 		prevActiveID = s.activeRunDetail.Task.TaskId
 	}
-	s.runProgress = b.runProgress
-	s.activeRunDetail = b.activeRunDetail
+	s.runProgress, s.activeRunDetail = b.runProgress, b.activeRunDetail
 	if s.detailID == "" {
-		if b.activeRunDetail != nil && b.activeRunDetail.Task.TaskId != prevActiveID {
+		nextActiveID := ""
+		if b.activeRunDetail != nil {
+			nextActiveID = b.activeRunDetail.Task.TaskId
+		}
+		if nextActiveID != prevActiveID {
 			s.resetDetailViewState()
-			s.viewedDetailTaskID = b.activeRunDetail.Task.TaskId
-		} else if b.activeRunDetail == nil && prevActiveID != "" {
-			s.resetDetailViewState()
-			s.viewedDetailTaskID = ""
+			s.viewedDetailTaskID = nextActiveID
 		}
 	}
 	if s.detailID == b.id {
@@ -430,9 +368,7 @@ func (s *viewState) applyRefreshBatch(b refreshBatch) bool {
 	}
 	if mask&refreshReports != 0 {
 		if b.reportsError == nil {
-			s.reports = b.reports
-			s.nodes.unifiedReports = b.unifiedReports
-			s.nodes.reportsLoaded = true
+			s.reports, s.nodes.unifiedReports, s.nodes.reportsLoaded = b.reports, b.unifiedReports, true
 		}
 		s.reportsError = b.reportsError
 		if b.reportExclusivities != nil {
@@ -444,8 +380,7 @@ func (s *viewState) applyRefreshBatch(b refreshBatch) bool {
 	}
 	if mask&refreshRegistry != 0 {
 		prevEngineName, prevModelName := s.engine, s.model
-		prevEnginePath := s.selectedEnginePath()
-		prevModelPath := s.selectedModelPath()
+		prevEnginePath, prevModelPath := s.selectedEnginePath(), s.selectedModelPath()
 		s.registry = b.registry
 		if !s.applyPendingPolystrataSelection(prevEngineName, prevModelName) {
 			s.reconcileSelectedEngine(prevEnginePath)
@@ -455,12 +390,7 @@ func (s *viewState) applyRefreshBatch(b refreshBatch) bool {
 			}
 		}
 	}
-	if b.engineUpdates != nil {
-		s.engineUpdates = b.engineUpdates
-	}
-	if b.engineUpdateStatus.State != "" || b.engineUpdateStatus.Updates != nil {
-		s.engineUpdateStatus = b.engineUpdateStatus
-	}
+	s.applyEngineUpdateStatus(b.engineUpdates, b.engineUpdateStatus)
 	s.ready = b.ready
 	s.syncNodeState()
 	if mask&refreshProgress != 0 {
@@ -472,8 +402,7 @@ func (s *viewState) applyRefreshBatch(b refreshBatch) bool {
 	if s.service != nil {
 		s.checks = s.service.EngineChecks()
 	}
-	s.serveSupported = b.serveSupported
-	s.serveProbing = false
+	s.serveSupported, s.serveProbing = b.serveSupported, false
 	s.applyServiceStateSnapshot(b.serviceSnap)
 	s.applyUpdateState(b.updateState)
 	s.applyCLIUpgradeState(b.cliUpgrade)
@@ -481,8 +410,7 @@ func (s *viewState) applyRefreshBatch(b refreshBatch) bool {
 		s.hydrating = false
 	}
 	s.loaded = true
-	cliKey := emptyText(b.ready.CLI.Path) + "|" + emptyText(b.ready.CLI.Version) + "|" + b.ready.CLI.Status
-	if cliKey != s.discoveryCLI {
+	if cliKey := emptyText(b.ready.CLI.Path) + "|" + emptyText(b.ready.CLI.Version) + "|" + b.ready.CLI.Status; cliKey != s.discoveryCLI {
 		s.discoveryCLI, s.discoveryLoaded = cliKey, false
 	}
 	if s.service != nil && !s.discoveryLoaded && !s.discovering {

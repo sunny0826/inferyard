@@ -3,25 +3,22 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-import math
 from urllib.parse import urlsplit
 
 import httpx
 
-from inferyard.provisioning.acquire_errors import failure_details
-from inferyard.provisioning.preparation_io import PreparationError
-from inferyard.provisioning.system_proxy import (
-    detect_system_proxy_origin,
-    parse_no_proxy_mounts,
+from inferyard.provisioning.preparation_io import (
+    classify_httpx_error, classify_os_error, failure_details, PreparationError,
+    validate_positive_timeout,
 )
+from inferyard.provisioning.system_proxy import detect_system_proxy_origin, parse_no_proxy_mounts
 
 Origin = tuple[str, str, int | None]
 
 
 def _invalid_proxy() -> PreparationError:
     return PreparationError(
-        "invalid_proxy_origin",
-        details=failure_details("proxy", "invalid_proxy_origin"),
+        "invalid_proxy_origin", details=failure_details("proxy", "invalid_proxy_origin"),
     )
 
 
@@ -96,16 +93,25 @@ def _strip_cross_origin_auth(allowed_origin: Origin) -> Callable[[httpx.Request]
     return _hook
 
 
-def _default_timeout(seconds: int | float | httpx.Timeout) -> httpx.Timeout:
+def build_http_timeout(
+    seconds: int | float | httpx.Timeout, *, error_reason: str = "invalid_input"
+) -> httpx.Timeout:
     if isinstance(seconds, httpx.Timeout):
         return seconds
-    try:
-        valid = type(seconds) in (int, float) and math.isfinite(seconds) and seconds > 0
-    except OverflowError:
-        valid = False
-    if not valid:
-        raise PreparationError("invalid_input")
-    return httpx.Timeout(seconds)
+    return httpx.Timeout(validate_positive_timeout(seconds, reason=error_reason))
+
+
+def _default_timeout(seconds: int | float | httpx.Timeout) -> httpx.Timeout:
+    return build_http_timeout(seconds, error_reason="invalid_input")
+
+
+def proxy_env_dict(proxy_origin: str | None) -> dict[str, str]:
+    """Build HTTP(S) proxy env vars for a child process from an explicit validated proxy origin."""
+    if not proxy_origin:
+        return {}
+    validated = validate_proxy_origin(proxy_origin)
+    assert validated is not None
+    return {key: validated for key in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy")}
 
 
 def resolve_effective_proxy_origin(proxy_origin: str | None) -> str | None:
@@ -115,10 +121,38 @@ def resolve_effective_proxy_origin(proxy_origin: str | None) -> str | None:
     return detect_system_proxy_origin(validate_proxy_origin)
 
 
+def run_with_http_client(
+    timeout_seconds, client, action, *, proxy_origin: str | None = None,
+    auth_origin: Origin | str | httpx.URL | None = None,
+    timeout_factory: Callable[[int | float], httpx.Timeout] | None = None,
+    http_error_reason: str = "engine_acquire_incomplete", http_error_stage: str = "download_body",
+    handle_os_error: bool = True,
+):
+    validate_proxy_origin(proxy_origin)
+    try:
+        if client is not None:
+            return action(client)
+        with open_http_client(
+            timeout_seconds, proxy_origin=proxy_origin, auth_origin=auth_origin,
+            timeout_factory=timeout_factory,
+        ) as owned:
+            return action(owned)
+    except PreparationError:
+        raise
+    except httpx.HTTPError as exc:
+        raise PreparationError(
+            http_error_reason, details=failure_details(http_error_stage, classify_httpx_error(exc)),
+        ) from None
+    except OSError as exc:
+        if not handle_os_error:
+            raise
+        raise PreparationError(
+            "io_error", 4, details=failure_details("disk_write", classify_os_error(exc)),
+        ) from None
+
+
 def open_http_client(
-    timeout_seconds: int | float | httpx.Timeout,
-    *,
-    proxy_origin: str | None = None,
+    timeout_seconds: int | float | httpx.Timeout, *, proxy_origin: str | None = None,
     auth_origin: Origin | str | httpx.URL | None = None,
     timeout_factory: Callable[[int | float], httpx.Timeout] | None = None,
     transport: httpx.BaseTransport | None = None,
@@ -135,11 +169,7 @@ def open_http_client(
         if timeout_factory is not None
         else _default_timeout(timeout_seconds)
     )
-    kwargs: dict[str, object] = {
-        "trust_env": False,
-        "follow_redirects": True,
-        "timeout": timeout,
-    }
+    kwargs: dict[str, object] = {"trust_env": False, "follow_redirects": True, "timeout": timeout}
     if validated_proxy is not None:
         kwargs["proxy"] = validated_proxy
         if no_proxy_mounts:

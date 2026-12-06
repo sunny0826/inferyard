@@ -1,51 +1,23 @@
 package pages
 
 import (
+	"fmt"
 	"net/url"
 	"path"
-	"strconv"
+	"slices"
 	"strings"
 
+	"github.com/egoist/mygo/ui"
+	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/dots"
+	"inferyard/studio/internal/icons/remixicon"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 )
 
-func parseRemoteServiceRequest(model, engine, contextRaw, portRaw string) (core.NodeServiceStartRequest, bool) {
-	req := core.NodeServiceStartRequest{Model: strings.TrimSpace(model), Engine: strings.TrimSpace(engine)}
-	contextSize, err := strconv.ParseInt(strings.TrimSpace(contextRaw), 10, 64)
-	if req.Model == "" || req.Engine == "" || err != nil || contextSize <= 0 {
-		return core.NodeServiceStartRequest{}, false
-	}
-	req.ContextSize = contextSize
-	if strings.TrimSpace(portRaw) != "" {
-		port, err := strconv.Atoi(strings.TrimSpace(portRaw))
-		if err != nil || port < 0 || port > 65535 {
-			return core.NodeServiceStartRequest{}, false
-		}
-		req.Port = port
-	}
-	return req, true
-}
-
-func splitRemoteConfigPaths(raw string) []string {
-	parts := strings.FieldsFunc(raw, func(r rune) bool { return r == ',' || r == '\n' || r == '\r' })
-	out := make([]string, 0, len(parts))
-	for _, part := range parts {
-		if path := strings.TrimSpace(part); path != "" {
-			out = append(out, path)
-		}
-	}
-	return out
-}
-
 func (s *viewState) performRemoteAction(action string, fn func() (string, *core.ApiError)) {
-	if s.preview != nil {
-		message, err := fn()
-		s.finishWork(message, err)
-		return
-	}
-	s.workAs(action, fn)
+	s.performRemoteActionForNode(action, "", fn)
 }
 
 func (s *viewState) performRemoteActionForNode(action, nodeID string, fn func() (string, *core.ApiError)) {
@@ -57,108 +29,19 @@ func (s *viewState) performRemoteActionForNode(action, nodeID string, fn func() 
 	s.workAsForNode(action, nodeID, fn)
 }
 
-func (s *viewState) startRemoteService(node core.NodeSnapshot) {
-	req, ok := parseRemoteServiceRequest(s.nodes.serviceModel, s.nodes.serviceEngine, s.nodes.serviceContext, s.nodes.servicePort)
-	if !ok || !node.Online || s.busy {
-		return
-	}
-	s.performRemoteAction("start-remote-service", func() (string, *core.ApiError) {
-		start := s.nodes.startServiceFn
-		if start == nil && s.service != nil {
-			start = s.service.StartNodeService
-		}
-		if start == nil {
-			return "", core.Err("not_found")
-		}
-		if _, err := start(s.nodeContext(), node.Record.NodeID, req); err != nil {
-			return "", err
-		}
-		s.updateView(func() {
-			s.nodes.serviceFormOpen = false
-			s.syncNodeState()
-		})
-		return l10n.TR("nodes.remote.service_started"), nil
-	})
-}
-
-func (s *viewState) startRemoteBenchmark(node core.NodeSnapshot) {
-	paths := splitRemoteConfigPaths(s.nodes.benchmarkConfigs)
-	if len(paths) == 0 || !node.Online || s.busy {
-		return
-	}
-	req := core.NodeBenchmarkStartRequest{ConfigPaths: paths}
-	s.performRemoteAction("start-remote-benchmark", func() (string, *core.ApiError) {
-		start := s.nodes.startBenchmarkFn
-		if start == nil && s.service != nil {
-			start = s.service.StartNodeBenchmark
-		}
-		if start == nil {
-			return "", core.Err("not_found")
-		}
-		if _, err := start(s.nodeContext(), node.Record.NodeID, req); err != nil {
-			return "", err
-		}
-		s.updateView(func() {
-			s.nodes.benchmarkFormOpen = false
-			s.nodes.benchmarkConfigs = ""
-			s.syncNodeState()
-		})
-		return l10n.TR("nodes.remote.benchmark_started"), nil
-	})
-}
-
-func (s *viewState) syncRemoteReport() {
-	nodeID, reportID := s.nodes.reportSyncNodeID, strings.TrimSpace(s.nodes.reportSyncID)
-	if nodeID == "" || reportID == "" || s.busy {
-		return
-	}
-	online := false
-	for _, node := range s.onlineRemoteNodes() {
-		online = online || node.Record.NodeID == nodeID
-	}
-	if !online {
-		return
-	}
-	s.performRemoteAction("sync-remote-report", func() (string, *core.ApiError) {
-		sync := s.nodes.syncReportFn
-		if sync == nil && s.service != nil {
-			sync = s.service.SyncNodeReport
-		}
-		if sync == nil {
-			return "", core.Err("not_found")
-		}
-		if _, err := sync(s.nodeContext(), nodeID, reportID); err != nil {
-			return "", err
-		}
-		s.updateView(func() {
-			s.nodes.reportSyncOpen = false
-			s.nodes.reportSyncID = ""
-			s.refreshUnifiedReports()
-		})
-		return l10n.TR("nodes.reports.synced"), nil
-	})
-}
-
 func (s *viewState) changeNodeModelRoot(node core.NodeSnapshot, dir string, remove bool) {
 	dir = strings.TrimSpace(dir)
 	if !node.Online || s.busy || !nodeModelDirAbsolute(node, dir) {
 		return
 	}
-	change := s.nodes.addModelRootFn
-	toast := "nodes.lib.toast.dir_added"
-	if remove {
-		change = s.nodes.removeModelRootFn
-		toast = "nodes.lib.toast.dir_removed"
-	}
+	change := pick(remove, s.nodes.removeModelRootFn, s.nodes.addModelRootFn)
 	if change == nil && s.service != nil {
-		change = s.service.AddNodeModelRoot
-		if remove {
-			change = s.service.RemoveNodeModelRoot
-		}
+		change = pick(remove, s.service.RemoveNodeModelRoot, s.service.AddNodeModelRoot)
 	}
 	if change == nil {
 		return
 	}
+	toast := pick(remove, "nodes.lib.toast.dir_removed", "nodes.lib.toast.dir_added")
 	nodeID := node.Record.NodeID
 	s.performRemoteAction("change-remote-model-root", func() (string, *core.ApiError) {
 		roots, err := change(s.nodeContext(), nodeID, dir)
@@ -168,14 +51,12 @@ func (s *viewState) changeNodeModelRoot(node core.NodeSnapshot, dir string, remo
 		s.updateView(func() {
 			s.syncNodeState()
 			for i := range s.nodes.snapshots {
-				record := &s.nodes.snapshots[i].Record
-				if record.NodeID == nodeID {
-					record.ModelsRoot, record.ExtraModelsRoots = roots.PrimaryRoot, roots.ExtraRoots
+				if rec := &s.nodes.snapshots[i].Record; rec.NodeID == nodeID {
+					rec.ModelsRoot, rec.ExtraModelsRoots = roots.PrimaryRoot, roots.ExtraRoots
 				}
 			}
 			if !remove && s.nodes.addDirNodeID == nodeID {
-				s.nodes.addDirOpen = false
-				s.nodes.addDirDraft = ""
+				s.nodes.addDirOpen, s.nodes.addDirDraft = false, ""
 			}
 		})
 		return l10n.TRf(toast, "node", nodeDisplayName(node), "path", dir), nil
@@ -184,6 +65,16 @@ func (s *viewState) changeNodeModelRoot(node core.NodeSnapshot, dir string, remo
 
 func (s *viewState) requestNodeDownload(node core.NodeSnapshot, req core.NodeDownloadStartRequest, done func()) {
 	s.requestNodeDownloadWithTarget(node, req, "", done)
+}
+
+func setNestedMap[K1, K2 comparable, V any](m *map[K1]map[K2]V, k1 K1, k2 K2, v V) {
+	if *m == nil {
+		*m = map[K1]map[K2]V{}
+	}
+	if (*m)[k1] == nil {
+		(*m)[k1] = map[K2]V{}
+	}
+	(*m)[k1][k2] = v
 }
 
 func (s *viewState) requestNodeDownloadWithTarget(node core.NodeSnapshot, req core.NodeDownloadStartRequest, updateEngineName string, done func()) {
@@ -205,21 +96,9 @@ func (s *viewState) requestNodeDownloadWithTarget(node core.NodeSnapshot, req co
 		}
 		s.updateView(func() {
 			if task.TaskID != "" {
-				if s.nodes.downloadRequests == nil {
-					s.nodes.downloadRequests = make(map[string]map[string]core.NodeDownloadStartRequest)
-				}
-				if s.nodes.downloadRequests[nodeID] == nil {
-					s.nodes.downloadRequests[nodeID] = make(map[string]core.NodeDownloadStartRequest)
-				}
-				s.nodes.downloadRequests[nodeID][task.TaskID] = req
+				setNestedMap(&s.nodes.downloadRequests, nodeID, task.TaskID, req)
 				if strings.TrimSpace(updateEngineName) != "" {
-					if s.nodes.engineUpdateTargets == nil {
-						s.nodes.engineUpdateTargets = map[string]map[string]string{}
-					}
-					if s.nodes.engineUpdateTargets[nodeID] == nil {
-						s.nodes.engineUpdateTargets[nodeID] = map[string]string{}
-					}
-					s.nodes.engineUpdateTargets[nodeID][task.TaskID] = updateEngineName
+					setNestedMap(&s.nodes.engineUpdateTargets, nodeID, task.TaskID, updateEngineName)
 				}
 			}
 			if done != nil && task.State != "failed" {
@@ -253,7 +132,6 @@ func (s *viewState) nodeDownloadRetryRequest(node core.NodeSnapshot, task core.R
 			SourceURL: task.SourceURL, TotalBytes: task.TotalBytes, Resume: true,
 		}, true
 	}
-
 	platform := nodeTargetPlatform(node)
 	for _, family := range s.remoteEngineFamilies(node) {
 		for _, release := range family.ReleasesForPlatform(platform, false) {
@@ -351,8 +229,7 @@ func remoteCustomModelRequest(raw, source string) (core.NodeDownloadStartRequest
 	if err != nil || parsed.Scheme != "https" || parsed.Host == "" || parsed.User != nil || parsed.Fragment != "" {
 		return core.NodeDownloadStartRequest{}, false
 	}
-	kind := "gguf"
-	title := path.Base(parsed.Path)
+	kind, title := "gguf", path.Base(parsed.Path)
 	lowerTitle := strings.ToLower(title)
 	if strings.HasSuffix(lowerTitle, ".ninfer") {
 		kind = "ninfer"
@@ -370,8 +247,7 @@ func remoteCustomModelRequest(raw, source string) (core.NodeDownloadStartRequest
 			return core.NodeDownloadStartRequest{}, false
 		}
 		if len(parts) == 2 {
-			parsed.Path = "/" + strings.Join(parts, "/") + "/tree/" + ref
-			parsed.RawPath = ""
+			parsed.Path, parsed.RawPath = "/"+strings.Join(parts, "/")+"/tree/"+ref, ""
 			raw = parsed.String()
 		}
 		if !core.IsSupportedModelURL(raw) || len(parts) < 2 {
@@ -385,6 +261,13 @@ func remoteCustomModelRequest(raw, source string) (core.NodeDownloadStartRequest
 	}, true
 }
 
+var remoteStarterGGUFRepos = map[string][2]string{
+	"qwen36": {"Qwen3.6-35B-A3B-MTP-GGUF", "Qwen3.6-35B-A3B"},
+	"lfm25":  {"LFM2.5-24B-A2B-GGUF", "LFM2.5-24B-A2B"},
+	"gemma4": {"gemma-4-26B-A4B-it-GGUF", "gemma-4-26B-A4B-it"},
+	"flint":  {"flint-GGUF", "flint"},
+}
+
 func remoteStarterRequest(opt starterOption, source, platform string) core.NodeDownloadStartRequest {
 	if entry, ok := core.CatalogEntryByID(opt.ModelID); ok && entry.Downloadable() &&
 		(entry.Platform == "any" || entry.Platform == platform) {
@@ -396,27 +279,14 @@ func remoteStarterRequest(opt starterOption, source, platform string) core.NodeD
 		Kind: "model", Title: starterOptionTitle(opt), Format: opt.ModelFormat,
 		Source: source, TotalBytes: opt.EstimatedDownloadBytes,
 	}
-	if opt.ModelFormat != "gguf" || opt.Engine != "polystrata" || opt.Size == "" {
+	size := emptyText(opt.Size)
+	spec, ok := remoteStarterGGUFRepos[emptyText(opt.Family)]
+	if !ok || opt.ModelFormat != "gguf" || opt.Engine != "polystrata" || size == "" {
 		return req
 	}
-	var repo, filename string
-	switch opt.Family {
-	case "qwen36":
-		repo, filename = "Qwen3.6-35B-A3B-MTP-GGUF", "Qwen3.6-35B-A3B"
-	case "lfm25":
-		repo, filename = "LFM2.5-24B-A2B-GGUF", "LFM2.5-24B-A2B"
-	case "gemma4":
-		repo, filename = "gemma-4-26B-A4B-it-GGUF", "gemma-4-26B-A4B-it"
-	case "flint":
-		repo, filename = "flint-GGUF", "flint"
-	default:
-		return req
-	}
-	host, ref := "huggingface.co", "main"
-	if source == core.DownloadSourceModelScope {
-		host, ref = "modelscope.cn", "master"
-	}
-	req.SourceURL = "https://" + host + "/unsloth/" + repo + "/resolve/" + ref + "/" + filename + "-" + url.PathEscape(opt.Size) + ".gguf"
+	host := pick(source == core.DownloadSourceModelScope, "modelscope.cn", "huggingface.co")
+	ref := pick(source == core.DownloadSourceModelScope, "master", "main")
+	req.SourceURL = "https://" + host + "/unsloth/" + spec[0] + "/resolve/" + ref + "/" + spec[1] + "-" + url.PathEscape(size) + ".gguf"
 	return req
 }
 
@@ -437,4 +307,170 @@ func remoteEngineRequest(node core.NodeSnapshot, family core.EngineFamilyCatalog
 		}
 	}
 	return req
+}
+
+func sidebarQueueLeading(c *ui.Context, running bool) {
+	col := stateColor(c, stateActive)
+	if running {
+		dotMatrix(c, dotMatrixOptions{
+			Key: "sidebar-queue-equalizer", Pattern: dots.PatternEqualizer, Lattice: dots.LatticeRounded,
+			Size: 15, Grid: 5, Color: col, Decorative: true,
+		})
+		return
+	}
+	components.Icon(c, remixicon.Activity).Size(15, 15).TextColor(col).Role(ui.RoleNone)
+}
+
+func queueTaskIndicator(c *ui.Context, running bool) {
+	ui.Box(c).Size(12, 12).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+		if running {
+			dotLoader(c, dots.PatternOrbit, 12, stateColor(c, stateActive), "")
+			return
+		}
+		staticStatusDot(c, stateColor(c, stateNeutral))
+	})
+}
+
+func (s *viewState) sidebarRemoteServiceRow(c *ui.Context) {
+	running := 0
+	for _, service := range s.activeNode().Services {
+		if service.State == "running" || service.State == "starting" {
+			running++
+		}
+	}
+	label, kind, badgeText, dot := tr(c, "sidebar.status.service_idle"), stateNeutral, "", false
+	if running > 0 {
+		label, kind, dot = trf(c, "sidebar.status.services_running_count", "count", running), stateSuccess, running == 1
+		if running > 1 {
+			badgeText = fmt.Sprintf("%d", running)
+		}
+	}
+	s.sidebarStatusRow(c, sidebarStatusSpec{
+		key: "sidebar-remote-engine-status", label: label, ariaLabel: label,
+		badgeText: badgeText, dot: dot, kind: kind, progress: -1,
+		onClick: func() { s.navigateTo("services", "") },
+		leading: func() {
+			components.Icon(c, remixicon.Server).Size(15, 15).TextColor(stateColor(c, kind)).Role(ui.RoleNone)
+		},
+	})
+}
+
+func (s *viewState) sidebarRemoteQueueRow(c *ui.Context) { s.sidebarQueueRowFor(c, true) }
+
+func (s *viewState) remoteModelDrawer(c *ui.Context, node core.NodeSnapshot, assets inferyard.AssetScan) {
+	entry, ok := core.CatalogEntryByID(s.nodes.remoteModelDetails)
+	open := ok && entry.Kind == core.CatalogModel
+	title := modelCatalogTitle(entry)
+	s.renderCatalogModelDrawer(c, &open, catalogModelDrawerOpts{
+		drawerKey: "remote-model-detail-drawer", scrollKey: "remote-model-drawer-scroll",
+		entry: entry, source: &s.nodes.remoteModelSource, hostPlatform: nodeTargetPlatform(node), isRemote: true,
+		copyURL: func(u string) { s.copyNodeText(c, u) }, copySHA: func(sha string) { s.copyNodeText(c, sha) },
+		renderCTA: func(activeURL string) {
+			if entry.Platform == "any" || entry.Platform == nodeTargetPlatform(node) {
+				primaryButton(c, tr(c, "nodes.lib.download_to_node")).
+					Disabled(!node.Online || s.busy || remoteCatalogModelInstalled(assets, entry) || remoteDownloadInFlight(node, title, activeURL)).
+					OnClick(func() { s.requestNodeDownload(node, remoteCatalogModelRequest(entry, s.nodes.remoteModelSource), nil) })
+			}
+		},
+	})
+	if !open {
+		s.nodes.remoteModelDetails = ""
+	}
+}
+
+func (s *viewState) remoteEngineDrawer(c *ui.Context, node core.NodeSnapshot) {
+	var family core.EngineFamilyCatalog
+	if s.nodes.remoteEngineDetails != "" {
+		for _, cand := range s.remoteEngineFamilies(node) {
+			if cand.ID == s.nodes.remoteEngineDetails {
+				family = cand
+				break
+			}
+		}
+	}
+	open := family.ID != ""
+	drawer(c.Key("remote-engine-detail-drawer"), &open, drawerOptions{
+		Label: tr(c, "downloads.engine_drawer.title"), Title: family.Name, Width: c.Theme().Space(145),
+	}, func(ui.Element) {
+		t, st, platform := tokens(c), s.remoteEngineUI(), nodeTargetPlatform(node)
+		hasStable, hasNonStable := engineChannelMix(family.Releases)
+		releases := filterEngineReleases(family.Releases, st.drawerStableOnly)
+		release := resolveEngineReleaseForInstall(st.selectedRelease[family.ID], releases, platform)
+		build := pickEngineBuildForPlatformPref(st, family.ID, release, platform, nodePrefersCUDA(node))
+		drawerScrollScaffold(c, "remote-engine-drawer-scroll", func() {
+			if family.Description != "" {
+				ui.Text(c, family.Description).FontSize(t.Type.Body).TextColor(t.Color.FgSecondary)
+			}
+			s.engineDrawerConfigSection(c, st, family, releases, release, []string{platform},
+				platform, release.BuildsForPlatform(platform), build, platform, hasStable && hasNonStable)
+			s.engineDrawerArtifactsSection(c, build)
+			s.engineDrawerInstructionsBlock(c, strings.TrimSpace(build.Note), remoteEngineInstallCommand(node, build, platform))
+		}, func() {
+			button(c, tr(c, "common.close")).OnClick(func() { open = false })
+			ui.Box(c).Grow(1)
+			if remoteEngineBuildInstallable(build, platform) {
+				req, targetName, isUpgrade := remoteEngineRequestForTarget(node, family, release, build, s.nodes.remoteEngineUpgradeExplicit, s.nodes.remoteEngineUpgradePath)
+				exactInstalled := remoteEngineExactBuildInstalled(node, family, release, build)
+				primaryButton(c, remoteEngineActionLabel(c, isUpgrade)).
+					Disabled(!node.Online || s.busy || exactInstalled || remoteDownloadInFlight(node, req.Title, req.SourceURL)).
+					OnClick(func() { s.requestNodeDownloadWithTarget(node, req, targetName, nil) })
+			}
+		})
+	})
+	if !open {
+		s.nodes.remoteEngineDetails, s.nodes.remoteEngineUpgradeExplicit, s.nodes.remoteEngineUpgradePath = "", false, ""
+	}
+}
+
+func remoteModelSourceControl(c *ui.Context, label string, source *string) {
+	modelSourceSegmented(c, label, source, remoteDownloadSourceLabel(core.DownloadSourceModelScope), nil)
+}
+
+func (s *viewState) remoteEngineUI() *downloadsUIState {
+	st := &s.nodes.remoteEngineSelection
+	if st.selectedRelease == nil {
+		st.selectedRelease, st.selectedBuild, st.selectedPlatform = map[string]string{}, map[string]string{}, map[string]string{}
+	}
+	return st
+}
+
+func remoteNodeHasActiveJob(node core.NodeSnapshot) bool {
+	return slices.ContainsFunc(node.Jobs, func(j core.RemoteNodeJob) bool { return !terminal(j.Task.State) })
+}
+
+func (s *viewState) openRemoteServiceLog(nodeID string, service core.EngineState) {
+	s.nodes.logReqSeq++
+	seq := s.nodes.logReqSeq
+	s.nodes.logTitle = s.serviceModelTitle(nil, service)
+	s.nodes.logText = tr(nil, "reports.list.loading")
+	s.nodes.logOpen = true
+	fetch := s.nodes.fetchRemoteServiceLogs
+	if fetch == nil && s.service != nil {
+		fetch = func(nodeID, serviceID string) (string, *core.ApiError) {
+			return s.service.TargetServiceLogs(s.nodeContext(), nodeID, serviceID, 200)
+		}
+	}
+	if fetch == nil {
+		s.nodes.logText = core.Err("not_found").Message
+		return
+	}
+	apply := func(logs string, err *core.ApiError) {
+		if err != nil {
+			s.nodes.logText = err.Message
+			return
+		}
+		s.nodes.logText = logs
+	}
+	if s.preview != nil {
+		apply(fetch(nodeID, service.ServiceID))
+		return
+	}
+	go func() {
+		logs, err := fetch(nodeID, service.ServiceID)
+		s.updateView(func() {
+			if s.nodes.logOpen && s.nodes.logReqSeq == seq && s.activeNodeID() == nodeID {
+				apply(logs, err)
+			}
+		})
+	}()
 }

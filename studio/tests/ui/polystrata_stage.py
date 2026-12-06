@@ -5,12 +5,33 @@ from __future__ import annotations
 import json
 import os
 import shutil
-import subprocess
-import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+from ui_runner_common import (
+    clone_tree_cow,
+    load_json_dict,
+    rewrite_prefixes,
+    run_stage_cli,
+    snapshot_dir_state,
+    studio_settings_path,
+    verify_dir_unchanged,
+)
+
 WEIGHT_FLAGS = frozenset({"--pack", "--native", "--ple-gguf", "--model", "--mtp"})
+
+__all__ = [
+    "WEIGHT_FLAGS",
+    "StagedPolystrata",
+    "clone_tree_cow",
+    "estimate_strata_disk_bytes",
+    "polystrata_config_display_name",
+    "resolve_local_installation",
+    "rewrite_prefixes",
+    "snapshot_dir_state",
+    "stage_local_polystrata",
+    "verify_dir_unchanged",
+]
 
 
 @dataclass(frozen=True)
@@ -23,28 +44,12 @@ class StagedPolystrata:
     src_data_dir: Path
     work_snapshot: dict[str, str]
     data_snapshot: dict[str, str]
-
-
-def _studio_settings_path(home: Path) -> Path:
-    if sys.platform == "darwin":
-        return home / "Library/Application Support/InferYard Studio/settings.json"
-    if sys.platform == "win32":
-        appdata = os.environ.get("APPDATA", "").strip()
-        base = Path(appdata) if appdata else home / "AppData/Roaming"
-        return base / "InferYard Studio/settings.json"
-    xdg = os.environ.get("XDG_CONFIG_HOME", "").strip()
-    base = Path(xdg) if xdg else home / ".config"
-    return base / "InferYard Studio/settings.json"
+    chosen_path: Path | None = None
 
 
 def _usable_polystrata_installation(path: Path) -> bool:
-    if not path.is_file():
-        return False
-    try:
-        decl = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return False
-    if not isinstance(decl, dict) or decl.get("family") != "polystrata":
+    decl = load_json_dict(path)
+    if decl.get("family") != "polystrata":
         return False
     work_dir = Path(str(decl.get("working_directory") or path.parent)).expanduser()
     raw_data = str(decl.get("data_dir") or "").strip()
@@ -61,19 +66,14 @@ def _scan_polystrata_engine_dirs(engines_root: Path) -> list[Path]:
         return []
     for child in children:
         lower = child.name.lower()
-        if not child.is_dir() or child.is_symlink():
-            continue
-        if lower != "polystrata" and not lower.startswith("polystrata-"):
-            continue
-        inst = child / "installation.json"
-        try:
-            st = inst.stat()
-        except OSError:
-            continue
-        if inst.is_file():
-            hits.append((st.st_mtime_ns, str(inst), inst))
-    hits.sort(reverse=True)
-    return [item[2] for item in hits]
+        if child.is_dir() and not child.is_symlink() and (lower == "polystrata" or lower.startswith("polystrata-")):
+            inst = child / "installation.json"
+            if inst.is_file():
+                try:
+                    hits.append((inst.stat().st_mtime_ns, str(inst), inst))
+                except OSError:
+                    pass
+    return [item[2] for item in sorted(hits, reverse=True)]
 
 
 def resolve_local_installation(override: Path | None, *, home: Path | None = None) -> Path:
@@ -82,54 +82,29 @@ def resolve_local_installation(override: Path | None, *, home: Path | None = Non
         if not resolved.is_file():
             raise FileNotFoundError(f"PolyStrata installation.json is missing: {resolved}")
         return resolved
-    env_override = os.environ.get("INFERYARD_POLYSTRATA_INSTALLATION", "").strip()
-    if env_override:
+    if env_override := os.environ.get("INFERYARD_POLYSTRATA_INSTALLATION", "").strip():
         resolved = Path(env_override).expanduser().resolve()
         if not resolved.is_file():
-            raise FileNotFoundError(
-                f"INFERYARD_POLYSTRATA_INSTALLATION is missing: {resolved}"
-            )
+            raise FileNotFoundError(f"INFERYARD_POLYSTRATA_INSTALLATION is missing: {resolved}")
         return resolved
 
     user_home = home if home is not None else Path.home()
-    workspaces: list[Path] = []
-    registered: list[Path] = []
-    settings_path = _studio_settings_path(user_home)
-    if settings_path.is_file():
-        try:
-            settings_doc = json.loads(settings_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            settings_doc = {}
-        if isinstance(settings_doc, dict):
-            ws_raw = str(settings_doc.get("workspace_root") or "").strip()
-            if ws_raw:
-                workspaces.append(Path(ws_raw).expanduser())
-            raw_insts = settings_doc.get("engine_installations")
-            if isinstance(raw_insts, list):
-                for item in reversed(raw_insts):
-                    if isinstance(item, str) and item.strip():
-                        registered.append(Path(item.strip()).expanduser())
+    settings_path = studio_settings_path(user_home)
+    settings_doc = load_json_dict(settings_path)
+    workspaces = [Path(ws).expanduser()] if (ws := str(settings_doc.get("workspace_root") or "").strip()) else []
     workspaces.append(user_home / ".inferyard")
-
+    registered = [
+        Path(x.strip()).expanduser()
+        for x in reversed(settings_doc.get("engine_installations") or [])
+        if isinstance(x, str) and x.strip()
+    ]
     candidates: list[Path] = []
-    seen: set[str] = set()
-
-    def add_candidate(path: Path) -> None:
-        key = str(path)
-        if key not in seen:
-            seen.add(key)
-            candidates.append(path)
-
     for ws in workspaces:
-        for inst in _scan_polystrata_engine_dirs(ws / "engines"):
-            add_candidate(inst)
-        add_candidate(ws / "engines/polystrata/installation.json")
-    for inst in registered:
-        add_candidate(inst)
-    add_candidate(user_home / "PolyStrata/installation.json")
-    add_candidate(user_home / "polystrata/installation.json")
+        candidates.extend(_scan_polystrata_engine_dirs(ws / "engines"))
+        candidates.append(ws / "engines/polystrata/installation.json")
+    candidates.extend((*registered, user_home / "PolyStrata/installation.json", user_home / "polystrata/installation.json"))
 
-    for candidate in candidates:
+    for candidate in dict.fromkeys(candidates):
         if _usable_polystrata_installation(candidate):
             return candidate.resolve()
     searched = [
@@ -144,67 +119,8 @@ def resolve_local_installation(override: Path | None, *, home: Path | None = Non
     )
 
 
-def snapshot_dir_state(root: Path) -> dict[str, str]:
-    snap: dict[str, str] = {}
-    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
-        current = Path(dirpath)
-        rel_dir = current.relative_to(root)
-        kept_dirs: list[str] = []
-        for dirname in sorted(dirnames):
-            child = current / dirname
-            rel = str(rel_dir / dirname) if rel_dir != Path(".") else dirname
-            if child.is_symlink():
-                snap[rel] = f"sym:{os.readlink(child)}"
-            elif dirname == ".venv":
-                snap[rel] = "dir:.venv"
-            else:
-                snap[rel] = "dir"
-                kept_dirs.append(dirname)
-        dirnames[:] = kept_dirs
-        for filename in sorted(filenames):
-            child = current / filename
-            rel = str(rel_dir / filename) if rel_dir != Path(".") else filename
-            if child.is_symlink():
-                snap[rel] = f"sym:{os.readlink(child)}"
-            else:
-                st = child.lstat()
-                snap[rel] = f"file:{st.st_size}:{st.st_mtime_ns}"
-    return snap
-
-
-def verify_dir_unchanged(label: str, root: Path, expected: dict[str, str]) -> None:
-    actual = snapshot_dir_state(root)
-    if actual != expected:
-        raise RuntimeError(f"{label} was mutated during UI E2E: {root}")
-
-
-def clone_tree_cow(src: Path, dst: Path) -> None:
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    if sys.platform == "darwin":
-        cp_cow = subprocess.run(
-            ["/bin/cp", "-cR", str(src), str(dst)], capture_output=True, check=False
-        )
-        if cp_cow.returncode == 0:
-            return
-    subprocess.run(["cp", "-R", str(src), str(dst)], check=True)
-
-
-def rewrite_prefixes(path: Path, replacements: list[tuple[str, str]]) -> None:
-    raw = path.read_text(encoding="utf-8")
-    updated = raw
-    for old, new in replacements:
-        if old and old != new:
-            updated = updated.replace(old, new)
-    if updated != raw:
-        path.write_text(updated, encoding="utf-8")
-
-
 def estimate_strata_disk_bytes(cfg_path: Path) -> int:
-    try:
-        doc = json.loads(cfg_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return 1 << 60
-    args = doc.get("args")
+    args = load_json_dict(cfg_path).get("args")
     if not isinstance(args, list):
         return 1 << 60
     total = 0
@@ -214,23 +130,18 @@ def estimate_strata_disk_bytes(cfg_path: Path) -> int:
             if target.is_file():
                 total += target.stat().st_size
             elif target.is_dir():
-                for root, _, files in os.walk(target):
-                    for name in files:
-                        fp = Path(root) / name
-                        if fp.is_file() and not fp.is_symlink():
-                            total += fp.stat().st_size
+                total += sum(
+                    (Path(r) / n).stat().st_size
+                    for r, _, files in os.walk(target)
+                    for n in files
+                    if (Path(r) / n).is_file() and not (Path(r) / n).is_symlink()
+                )
     return total if total > 0 else (1 << 60)
 
 
 def _strata_config_usable(cfg_path: Path, dst_work: Path) -> bool:
-    try:
-        doc = json.loads(cfg_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return False
-    if not isinstance(doc, dict):
-        return False
-    exe = str(doc.get("exe") or "").strip()
-    if not exe:
+    doc = load_json_dict(cfg_path)
+    if not (exe := str(doc.get("exe") or "").strip()):
         return False
     exe_path = Path(exe)
     if exe_path.is_absolute():
@@ -243,28 +154,11 @@ def _strata_config_usable(cfg_path: Path, dst_work: Path) -> bool:
     return exe_ok and estimate_strata_disk_bytes(cfg_path) < (1 << 60)
 
 
-def _polystrata_config_search_dirs(dst_work: Path, dst_data: Path) -> list[Path]:
-    dirs = [dst_work, dst_work / "terminal", dst_data, dst_data / "models"]
-    models_dir = dst_data / "models"
-    if models_dir.is_dir() and not models_dir.is_symlink():
-        for sub in sorted(models_dir.iterdir()):
-            if sub.is_dir() and not sub.is_symlink():
-                dirs.append(sub)
-    return dirs
-
-
 def polystrata_config_display_name(cfg_path: Path) -> str:
-    try:
-        doc = json.loads(cfg_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        doc = {}
-    if isinstance(doc, dict):
-        for key in ("display_name", "model_name"):
-            raw = doc.get(key)
-            if isinstance(raw, str):
-                cleaned = " ".join(raw.split())
-                if cleaned:
-                    return cleaned
+    doc = load_json_dict(cfg_path)
+    for key in ("display_name", "model_name"):
+        if isinstance(raw := doc.get(key), str) and (cleaned := " ".join(raw.split())):
+            return cleaned
     return cfg_path.stem or cfg_path.name
 
 
@@ -273,16 +167,12 @@ def stage_local_polystrata(src_inst_path: Path, workspace: Path) -> StagedPolyst
     if decl.get("family") != "polystrata":
         raise ValueError(f"expected family=polystrata in {src_inst_path}")
     src_work = Path(str(decl.get("working_directory") or src_inst_path.parent)).expanduser()
-    raw_data = str(decl.get("data_dir") or "").strip()
-    if not raw_data:
+    if not (raw_data := str(decl.get("data_dir") or "").strip()):
         raise ValueError(f"missing data_dir in {src_inst_path}")
     src_data = Path(raw_data).expanduser()
 
-    work_snap = snapshot_dir_state(src_work)
-    data_snap = snapshot_dir_state(src_data)
-
-    dst_work = workspace / "engines/polystrata"
-    dst_data = workspace / "models/polystrata-data"
+    work_snap, data_snap = snapshot_dir_state(src_work), snapshot_dir_state(src_data)
+    dst_work, dst_data = workspace / "engines/polystrata", workspace / "models/polystrata-data"
     clone_tree_cow(src_work, dst_work)
     clone_tree_cow(src_data, dst_data)
 
@@ -294,49 +184,60 @@ def stage_local_polystrata(src_inst_path: Path, workspace: Path) -> StagedPolyst
     ]
     dst_inst = dst_work / "installation.json"
     rewrite_prefixes(dst_inst, replacements)
-    for rel_cfg in (
-        Path(".inferyard-config/polystrata/settings.json"),
-        Path(".inferyard-config/PolyStrata/settings.json"),
-    ):
-        cfg_file = dst_work / rel_cfg
-        if cfg_file.is_file() and not cfg_file.is_symlink():
+    for rel_cfg in (".inferyard-config/polystrata/settings.json", ".inferyard-config/PolyStrata/settings.json"):
+        if (cfg_file := dst_work / rel_cfg).is_file() and not cfg_file.is_symlink():
             rewrite_prefixes(cfg_file, replacements)
+
+    search_dirs = [dst_work, dst_work / "terminal", dst_data, dst_data / "models"]
+    if (models_dir := dst_data / "models").is_dir() and not models_dir.is_symlink():
+        search_dirs.extend(s for s in sorted(models_dir.iterdir()) if s.is_dir() and not s.is_symlink())
 
     configs: list[tuple[tuple[int, int, int, str], Path]] = []
     seen_files: set[Path] = set()
-    for search_dir in _polystrata_config_search_dirs(dst_work, dst_data):
+    for search_dir in search_dirs:
         if not search_dir.is_dir() or search_dir.is_symlink():
             continue
         for entry in sorted(search_dir.iterdir()):
-            if not entry.is_file() or entry.is_symlink():
+            if not entry.is_file() or entry.is_symlink() or (resolved := entry.resolve()) in seen_files:
                 continue
-            resolved_entry = entry.resolve()
-            if resolved_entry in seen_files:
-                continue
-            seen_files.add(resolved_entry)
+            seen_files.add(resolved)
             if entry.suffix == ".log":
                 entry.unlink(missing_ok=True)
-                continue
-            if entry.name.startswith("strata-") and entry.name.endswith(".json"):
+            elif entry.name.startswith("strata-") and entry.name.endswith(".json"):
                 rewrite_prefixes(entry, replacements)
-                usable_rank = 0 if _strata_config_usable(entry, dst_work) else 1
-                local_rank = 0 if entry.is_relative_to(dst_work) else 1
-                disk_bytes = estimate_strata_disk_bytes(entry)
-                configs.append(((usable_rank, local_rank, disk_bytes, str(entry)), entry))
+                key = (
+                    0 if _strata_config_usable(entry, dst_work) else 1,
+                    0 if entry.is_relative_to(dst_work) else 1,
+                    estimate_strata_disk_bytes(entry),
+                    str(entry),
+                )
+                configs.append((key, entry))
     if not configs:
         raise RuntimeError(f"no strata-*.json found in staged PolyStrata ({dst_work}, {dst_data})")
     configs.sort(key=lambda item: item[0])
     chosen = configs[0][1]
     for _, extra in configs[1:]:
         extra.unlink(missing_ok=True)
-    model_name = polystrata_config_display_name(chosen)
     return StagedPolystrata(
-        installation_path=dst_inst,
-        work_dir=dst_work,
-        data_dir=dst_data,
-        model_name=model_name,
-        src_work_dir=src_work,
-        src_data_dir=src_data,
-        work_snapshot=work_snap,
-        data_snapshot=data_snap,
+        dst_inst, dst_work, dst_data, polystrata_config_display_name(chosen),
+        src_work, src_data, work_snap, data_snap, chosen,
     )
+
+
+def _stage_for_cli(workspace: Path, home: Path | None):
+    staged = stage_local_polystrata(resolve_local_installation(None, home=home), workspace)
+    dirs = [
+        ("host polystrata working_directory", staged.src_work_dir, staged.work_snapshot),
+        ("host polystrata data_dir", staged.src_data_dir, staged.data_snapshot),
+    ]
+    payload = {
+        "inst_path": str(staged.installation_path),
+        "work_dir": str(staged.work_dir),
+        "data_dir": str(staged.data_dir),
+        "chosen_path": str(staged.chosen_path or ""),
+    }
+    return payload, dirs, []
+
+
+if __name__ == "__main__":
+    raise SystemExit(run_stage_cli(__doc__ or "", _stage_for_cli))

@@ -18,20 +18,15 @@ func TestTunnelBidirectionalLargeStream(t *testing.T) {
 	h := startTestHub(t)
 	paired, certificate := approvePairing(t, h)
 	echoListener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must(t, err)
 	t.Cleanup(func() { _ = echoListener.Close() })
 	go func() {
 		for {
-			conn, err := echoListener.Accept()
+			c, err := echoListener.Accept()
 			if err != nil {
 				return
 			}
-			go func() {
-				defer conn.Close()
-				_, _ = io.Copy(conn, conn)
-			}()
+			go func() { defer c.Close(); _, _ = io.Copy(c, c) }()
 		}
 	}()
 	_, controlReader := h.dialControl(t, certificate, paired.NodeID)
@@ -46,16 +41,14 @@ func TestTunnelBidirectionalLargeStream(t *testing.T) {
 			if frame.Event != EventOpenTunnel {
 				continue
 			}
-			var request struct {
-				StreamID   string `json:"stream_id"`
-				TargetPort int    `json:"target_port"`
-				ServiceID  string `json:"service_id"`
+			var req struct {
+				StreamID string `json:"stream_id"`
 			}
-			if err := json.Unmarshal(frame.Data, &request); err != nil {
+			if json.Unmarshal(frame.Data, &req) != nil {
 				return
 			}
 			go func() {
-				remoteService, err := net.Dial("tcp", echoListener.Addr().String())
+				remoteSvc, err := net.Dial("tcp", echoListener.Addr().String())
 				if err != nil {
 					return
 				}
@@ -64,49 +57,39 @@ func TestTunnelBidirectionalLargeStream(t *testing.T) {
 					Certificates: []tls.Certificate{certificate},
 				})
 				if err != nil {
-					_ = remoteService.Close()
+					_ = remoteSvc.Close()
 					return
 				}
-				_, _ = io.WriteString(stream, HandshakeTunnelPrefix+request.StreamID+"\n")
+				_, _ = io.WriteString(stream, HandshakeTunnelPrefix+req.StreamID+"\n")
 				var wg sync.WaitGroup
 				wg.Add(2)
-				go func() { defer wg.Done(); _, _ = io.Copy(stream, remoteService) }()
-				go func() { defer wg.Done(); _, _ = io.Copy(remoteService, stream) }()
+				go func() { defer wg.Done(); _, _ = io.Copy(stream, remoteSvc) }()
+				go func() { defer wg.Done(); _, _ = io.Copy(remoteSvc, stream) }()
 				wg.Wait()
 				_ = stream.Close()
-				_ = remoteService.Close()
+				_ = remoteSvc.Close()
 			}()
 		}
 	}()
 	info, err := h.hub.OpenTunnel(context.Background(), OpenTunnelRequest{
 		NodeID: paired.NodeID, ServiceID: "svc-test", RemotePort: echoListener.Addr().(*net.TCPAddr).Port,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must(t, err)
 	if info.LocalPort < DefaultTunnelMin || info.LocalPort > DefaultTunnelMax {
 		t.Fatalf("allocated port = %d", info.LocalPort)
 	}
 	conn, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", info.LocalPort))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must(t, err)
 	payload := make([]byte, 2*1024*1024+137)
-	for index := range payload {
-		payload[index] = byte(index*31 + 7)
+	for i := range payload {
+		payload[i] = byte(i*31 + 7)
 	}
 	writeDone := make(chan error, 1)
-	go func() {
-		_, err := conn.Write(payload)
-		writeDone <- err
-	}()
+	go func() { _, err := conn.Write(payload); writeDone <- err }()
 	received := make([]byte, len(payload))
-	if _, err := io.ReadFull(conn, received); err != nil {
-		t.Fatal(err)
-	}
-	if err := <-writeDone; err != nil {
-		t.Fatal(err)
-	}
+	_, err = io.ReadFull(conn, received)
+	must(t, err)
+	must(t, <-writeDone)
 	if sha256.Sum256(received) != sha256.Sum256(payload) {
 		t.Fatal("large tunnel payload was corrupted")
 	}
@@ -117,9 +100,7 @@ func TestTunnelBidirectionalLargeStream(t *testing.T) {
 	if got := h.hub.Tunnels()[0].ActiveConns; got != 1 {
 		t.Fatalf("active connections = %d", got)
 	}
-	if err := h.hub.CloseTunnel(info.TunnelID); err != nil {
-		t.Fatal(err)
-	}
+	must(t, h.hub.CloseTunnel(info.TunnelID))
 	_ = conn.Close()
 	h.waitEvent(t, HubEventTunnelClosed)
 	if err := h.hub.CloseTunnel(info.TunnelID); !errors.Is(err, ErrTunnelNotFound) {
@@ -140,9 +121,7 @@ func TestTunnelRejectsUnknownStreamAndPortExhaustion(t *testing.T) {
 		t.Fatal("unknown tunnel stream accepted")
 	}
 	occupied, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", DefaultTunnelMin))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must(t, err)
 	defer occupied.Close()
 	h.hub.cfg.TunnelPortMax = DefaultTunnelMin
 	if _, err := h.hub.OpenTunnel(context.Background(), OpenTunnelRequest{
@@ -181,9 +160,7 @@ func TestHubCloseDoesNotDeadlockOnStalledUnauthenticatedPairConnOrDuplicateRPC(t
 	go func() { closed <- h.hub.Close() }()
 	select {
 	case err := <-closed:
-		if err != nil {
-			t.Fatalf("hub.Close error = %v", err)
-		}
+		must(t, err)
 	case <-time.After(3 * time.Second):
 		t.Fatal("hub.Close deadlocked on stalled connection or duplicate RPC frame")
 	}
@@ -191,8 +168,7 @@ func TestHubCloseDoesNotDeadlockOnStalledUnauthenticatedPairConnOrDuplicateRPC(t
 
 func TestPendingTunnelStreamDeliverAfterCloseClosesLateConn(t *testing.T) {
 	p := &pendingTunnelStream{
-		id: "s1", nodeID: "n1",
-		ready: make(chan tunnelAttachment, 1), done: make(chan struct{}),
+		id: "s1", nodeID: "n1", ready: make(chan tunnelAttachment, 1), done: make(chan struct{}),
 	}
 	p.close()
 	c1, c2 := net.Pipe()
@@ -200,8 +176,7 @@ func TestPendingTunnelStreamDeliverAfterCloseClosesLateConn(t *testing.T) {
 	if p.deliver(c1) {
 		t.Fatal("deliver succeeded after close")
 	}
-	buf := make([]byte, 1)
-	if _, err := c2.Read(buf); err == nil {
+	if _, err := c2.Read(make([]byte, 1)); err == nil {
 		t.Fatal("expected late delivered conn to be closed immediately")
 	}
 }

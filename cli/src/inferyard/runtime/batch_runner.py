@@ -2,32 +2,24 @@
 
 import os
 import sys
-from pathlib import Path
 from dataclasses import dataclass, replace
+from pathlib import Path
 
-from inferyard.contracts.comparison_types import JSONRecord
+from inferyard.analysis.ledger import resume_selection
 from inferyard.analysis.scoring import ScoringContext
+from inferyard.contracts.json_digest import JSONRecord
 from inferyard.contracts.validation import Document
 from inferyard.errors import EvidenceError, PreflightError
-from inferyard.analysis.ledger import resume_selection
 from inferyard.evidence.storage import read_json
 from inferyard.provenance import tool_source_hash
 from inferyard.registry import (
-    WINDOWS_BATCH_ADAPTERS,
-    adapter_collector_id,
-    adapter_factory,
-    collector_factory,
-    registered_score,
-    require_execution_support,
+    WINDOWS_BATCH_ADAPTERS, adapter_collector_id, adapter_factory, collector_factory,
+    registered_score, require_execution_support,
 )
-from inferyard.runtime.batch_history import HistoryLoadOptions, load_plan_history
 from inferyard.runtime.batch_state import (
-    bind_service,
-    history,
-    open_batch,
-    remaining_budget,
-    require_replaced_service,
+    bind_service, history, open_batch, remaining_budget, require_replaced_service,
 )
+from inferyard.runtime.history_read import HistoryLoadOptions, load_plan_history
 from inferyard.runtime.live_events import emit_live_event
 from inferyard.runtime.trial_runner import TrialDependencies, run_trial
 
@@ -47,73 +39,30 @@ class BatchOutcome:
     comparison_stop: JSONRecord | None = None
 
 
-def _outcome(
-    root: Path,
-    plan: JSONRecord,
-    runs: list[JSONRecord],
-    state: str,
-    code: int = 0,
-    next_trial: JSONRecord | None = None,
-    comparison_stop: JSONRecord | None = None,
-) -> BatchOutcome:
-    return BatchOutcome(code, root, plan, runs, state, next_trial, comparison_stop)
-
-
 def _next(plan, runs):
     for trial in plan["trials"]:
         attempts = [d for d in runs if d["run"]["trial_id"] == trial["trial_id"]]
         if not attempts:
             return trial, None
         latest = attempts[-1]
-        if (
-            "duration" in latest["summary"]
-            and not latest["summary"]["duration"]["window_completed"]
+        if ("duration" in latest["summary"] and not latest["summary"]["duration"]["window_completed"]) or any(
+            r["execution_state"] == "not_executed" for r in latest["requests"]
         ):
-            return trial, latest
-        if any(r["execution_state"] == "not_executed" for r in latest["requests"]):
             return trial, latest
     return None, None
 
 
 def _capacity_scan_stopped(plan: JSONRecord, runs: list[JSONRecord]) -> bool:
-    if plan["experiment"].get("capacity_stop") != "first_failed_request":
-        return False
-    return (
-        next(
-            (
-                d
-                for d in runs
-                if d["summary"]["stop_reason"] != "plan_finished"
-                or any(r["execution_state"] != "completed" for r in d["requests"])
-            ),
-            None,
-        )
-        is not None
+    return plan["experiment"].get("capacity_stop") == "first_failed_request" and any(
+        d["summary"]["stop_reason"] != "plan_finished"
+        or any(r["execution_state"] != "completed" for r in d["requests"])
+        for d in runs
     )
 
 
-def _comparison_stopped(
-    root: Path,
-    plan: JSONRecord,
-    runs: list[JSONRecord],
-    stop: JSONRecord,
-) -> BatchOutcome:
-    return _outcome(
-        root,
-        plan,
-        runs,
-        "comparison_history_stopped",
-        3,
-        comparison_stop=stop,
-    )
-
-
-async def execute_async(
-    request, dependencies: TrialDependencies | None = None
-) -> BatchOutcome:
+async def execute_async(request, dependencies: TrialDependencies | None = None) -> BatchOutcome:
     deps = dependencies or TrialDependencies(scorer=registered_score)
-    scoring_context = ScoringContext()
-    source_identity = tool_source_hash()
+    scoring_context, source_identity = ScoringContext(), tool_source_hash()
     resume = request.command == "resume"
     root = request.from_run.parent.parent if resume else request.output_root
     if root is None:
@@ -122,179 +71,110 @@ async def execute_async(
     with deps.lock() as lock:
         diagnostic = read_json(root / "batch.json")["diagnostic"] if resume else request.diagnostic
         plan, loaded = open_batch(
-            root,
-            None if resume else request.frozen_plan,
-            diagnostic,
-            source_identity=source_identity,
+            root, None if resume else request.frozen_plan, diagnostic, source_identity=source_identity
         )
         require_execution_support(plan, loaded)
-        if (
-            os.name == "nt"
-            and dependencies is None
-            and any(
-                item.config.to_dict()["engine"]["adapter"] not in WINDOWS_BATCH_ADAPTERS
-                for item in loaded.values()
-            )
+        if os.name == "nt" and dependencies is None and any(
+            item.config.to_dict()["engine"]["adapter"] not in WINDOWS_BATCH_ADAPTERS for item in loaded.values()
         ):
             raise PreflightError("windows_phase2_live_not_supported")
         runs, comparison_stop = load_plan_history(
-            root,
-            plan,
-            loaded,
-            options=HistoryLoadOptions(
-                source_identity,
-                history,
-            ),
+            root, plan, loaded, options=HistoryLoadOptions(source_identity, history)
         )
         if comparison_stop is not None:
-            return _comparison_stopped(root, plan, runs, comparison_stop)
+            return BatchOutcome(3, root, plan, runs, "comparison_history_stopped", comparison_stop=comparison_stop)
         if _capacity_scan_stopped(plan, runs):
-            return _outcome(root, plan, runs, "capacity_scan_stopped", 3)
+            return BatchOutcome(3, root, plan, runs, "capacity_scan_stopped")
         pending, interrupted = _next(plan, runs)
         if interrupted and "duration" in interrupted["summary"]:
-            return _outcome(root, plan, runs, "duration_requires_new_window", 3, pending)
+            return BatchOutcome(3, root, plan, runs, "duration_requires_new_window", pending)
         if resume:
-            source = next(
-                (d for d in runs if d["path"].resolve() == request.from_run.resolve()), None
-            )
+            source = next((d for d in runs if d["path"].resolve() == request.from_run.resolve()), None)
             if source is None or request.from_run.parent.resolve() != (root / "runs").resolve():
                 raise EvidenceError("resume_source_not_in_batch")
-            if (
-                pending is None
-                or interrupted is None
-                or source["run"]["run_id"] != interrupted["run"]["run_id"]
-            ):
+            if pending is None or interrupted is None or source["run"]["run_id"] != interrupted["run"]["run_id"]:
                 raise PreflightError("resume_requires_latest_unfinished_run")
             selection = resume_selection(source)
         else:
             source, selection = None, ()
             if pending is None:
-                return _outcome(root, plan, runs, "finished")
+                return BatchOutcome(0, root, plan, runs, "finished")
             if interrupted is not None:
-                return _outcome(
-                    root,
-                    plan,
-                    runs,
-                    "resume_required",
-                    3,
+                return BatchOutcome(
+                    3, root, plan, runs, "resume_required",
                     {"trial_id": pending["trial_id"], "from_run": str(interrupted["path"])},
                 )
         workload_id = pending["workload_id"]
         if request.workload_id is not None and request.workload_id != workload_id:
             raise PreflightError("workload_is_not_next_in_frozen_plan")
-        base = loaded[workload_id]
-        previous = runs[-1] if runs else None
+        base, previous = loaded[workload_id], runs[-1] if runs else None
         same_workload = previous is not None and any(
             t["trial_id"] == previous["run"]["trial_id"] and t["workload_id"] == workload_id
             for t in plan["trials"]
         )
         if source is not None or same_workload:
-            prior = source or previous
-            config = prior["config"].copy()
+            config = (source or previous)["config"].copy()
             config["bundle"] = base.config.to_dict()["bundle"]
             base = replace(base, config=Document.parse("config", config))
         bound, binding = bind_service(
-            base,
-            request.endpoint_url,
-            request.server_pid,
-            request.api_key_env,
-            request.service_binding_path,
+            base, request.endpoint_url, request.server_pid, request.api_key_env, request.service_binding_path
         )
-        fresh_process = bound.config.to_dict()["execution"].get("require_fresh_process", False)
+        bound_cfg = bound.config.to_dict()
+        fresh_process = bound_cfg["execution"].get("require_fresh_process", False)
         if previous is not None and (not same_workload or fresh_process):
             if not request.workload_id or not request.handoff_note or request.server_pid is None:
-                return _outcome(
-                    root,
-                    plan,
-                    runs,
-                    "awaiting_handoff",
-                    3,
+                return BatchOutcome(
+                    3, root, plan, runs, "awaiting_handoff",
                     {
                         "trial_id": pending["trial_id"],
                         "workload_id": workload_id,
-                        "required": [
-                            "--workload",
-                            "--endpoint-url",
-                            "--server-pid",
-                            "--handoff-note",
-                        ],
+                        "required": ["--workload", "--endpoint-url", "--server-pid", "--handoff-note"],
                     },
                 )
         if previous is not None:
-            binding["transition"] = require_replaced_service(
-                previous, bound.config.to_dict(), serial_continuation=same_workload
+            binding.update(
+                transition=require_replaced_service(previous, bound_cfg, serial_continuation=same_workload),
+                cache_state="unknown",
+                warmup_count=bound_cfg["execution"]["warmup_count"],
+                previous_drain=previous.get("service_drain"),
             )
-            binding["cache_state"] = "unknown"
-            binding["warmup_count"] = bound.config.to_dict()["execution"]["warmup_count"]
-            binding["previous_drain"] = previous.get("service_drain")
         binding.update(
-            workload_id=workload_id,
-            note=request.handoff_note,
+            workload_id=workload_id, note=request.handoff_note,
             previous_run_id=previous["run"]["run_id"] if previous else None,
         )
         if dependencies is None:
-            deps.adapter = adapter_factory(bound.config.to_dict()["engine"]["adapter"])
-            deps.sampler = collector_factory(
-                adapter_collector_id(bound.config.to_dict()["engine"]["adapter"], batch=True)
-            )
+            adapter_name = bound_cfg["engine"]["adapter"]
+            deps.adapter = adapter_factory(adapter_name)
+            deps.sampler = collector_factory(adapter_collector_id(adapter_name, batch=True))
         selected_trials = (
-            [pending]
-            if resume
-            else [
-                t
-                for t in plan["trials"]
+            [pending] if resume else [
+                t for t in plan["trials"]
                 if t["workload_id"] == workload_id and t["repeat_index"] >= pending["repeat_index"]
             ]
         )
         if fresh_process:
             selected_trials = selected_trials[:1]
         for trial in selected_trials:
-            wall = remaining_budget(plan, runs)
-            if wall <= 0:
-                return _outcome(root, plan, runs, "budget_exhausted", 3, trial)
-            parent = (
-                source
-                if resume
-                else next(
-                    (
-                        d
-                        for d in reversed(runs)
-                        if any(
-                            t["trial_id"] == d["run"]["trial_id"]
-                            and t["workload_id"] == workload_id
-                            for t in plan["trials"]
-                        )
-                    ),
-                    None,
-                )
+            if (wall := remaining_budget(plan, runs)) <= 0:
+                return BatchOutcome(3, root, plan, runs, "budget_exhausted", trial)
+            parent = source if resume else next(
+                (
+                    d for d in reversed(runs)
+                    if any(t["trial_id"] == d["run"]["trial_id"] and t["workload_id"] == workload_id for t in plan["trials"])
+                ),
+                None,
             )
             print(f"trial {trial['repeat_index'] + 1}: {trial['trial_id']}", file=sys.stderr)
             code, data, path = await run_trial(
-                plan,
-                trial["trial_id"],
-                bound,
-                root / "runs",
-                parent=parent,
-                resume_case_ids=selection,
-                diagnostic=diagnostic,
-                recovery_confirm=request.recovery_confirm,
-                recovery_note=request.recovery_note,
-                dependencies=deps,
-                host_lock=lock,
-                service_binding=binding,
-                wall_budget_seconds=wall,
-                scoring_context=scoring_context,
-                source_identity=source_identity,
+                plan, trial["trial_id"], bound, root / "runs", parent=parent,
+                resume_case_ids=selection, diagnostic=diagnostic,
+                recovery_confirm=request.recovery_confirm, recovery_note=request.recovery_note,
+                dependencies=deps, host_lock=lock, service_binding=binding,
+                wall_budget_seconds=wall, scoring_context=scoring_context, source_identity=source_identity,
             )
             data["path"] = path
             runs.append(data)
-            emit_live_event(
-                {
-                    "kind": "batch_trial_sealed",
-                    "trial_id": trial["trial_id"],
-                    "completed": len(runs),
-                }
-            )
+            emit_live_event({"kind": "batch_trial_sealed", "trial_id": trial["trial_id"], "completed": len(runs)})
             scoring_partial = (
                 code == 3
                 and data["summary"]["scope_complete"]
@@ -302,21 +182,9 @@ async def execute_async(
                 and any(r.get("quality_state") == "unscorable" for r in data["requests"])
             )
             if code and not scoring_partial:
-                return _outcome(
-                    root,
-                    plan,
-                    runs,
-                    "interrupted" if code == 130 else "blocked" if code == 2 else "error",
-                    code,
-                )
+                state = "interrupted" if code == 130 else "blocked" if code == 2 else "error"
+                return BatchOutcome(code, root, plan, runs, state)
             request = replace(request, recovery_confirm=None, recovery_note=None)
-        pending, interrupted = _next(plan, runs)
-        if pending is None:
-            status = "finished"
-        elif resume:
-            status = "resumed_subset"
-        else:
-            status = "awaiting_handoff"
-        return _outcome(
-            root, plan, runs, status, 0 if pending is None or resume else 3, pending
-        )
+        pending, _ = _next(plan, runs)
+        status = "finished" if pending is None else "resumed_subset" if resume else "awaiting_handoff"
+        return BatchOutcome(0 if pending is None or resume else 3, root, plan, runs, status, pending)

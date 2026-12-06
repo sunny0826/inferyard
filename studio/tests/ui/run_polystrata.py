@@ -5,13 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import plistlib
 import shutil
-import signal
-import subprocess
-import sys
-import tempfile
-import time
 from pathlib import Path
 
 from polystrata_stage import (
@@ -26,182 +20,76 @@ from polystrata_stage import (
     stage_local_polystrata,
     verify_dir_unchanged,
 )
-from run import require_unlocked_desktop, resolve_derived_data
-
-PASS_MARKER = (
-    "Test Case '-[PreviewUITests.PolystrataRealUITests testRealPolystrataStudioLifecycle]' passed"
+from ui_runner_common import (
+    add_real_ui_args,
+    bootstrap_cli_workspace,
+    build_local_studio_app,
+    default_cli_path,
+    execute_xcode_suite,
+    prepare_real_ui_session,
+    terminate_workspace_processes,
+    write_studio_settings,
+    xcode_command,
 )
 
+PASS_MARKER = "Test Case '-[PreviewUITests.PolystrataRealUITests testRealPolystrataStudioLifecycle]' passed"
 __all__ = [
-    "PASS_MARKER",
-    "WEIGHT_FLAGS",
-    "StagedPolystrata",
-    "clone_tree_cow",
-    "estimate_strata_disk_bytes",
-    "main",
-    "polystrata_config_display_name",
-    "resolve_local_installation",
-    "rewrite_prefixes",
-    "snapshot_dir_state",
-    "stage_local_polystrata",
-    "verify_dir_unchanged",
+    "PASS_MARKER", "WEIGHT_FLAGS", "StagedPolystrata", "build_local_studio_app", "clone_tree_cow",
+    "default_cli_path", "estimate_strata_disk_bytes", "main", "polystrata_config_display_name",
+    "resolve_local_installation", "rewrite_prefixes", "snapshot_dir_state", "stage_local_polystrata",
+    "terminate_workspace_processes", "verify_dir_unchanged",
 ]
 
 
-def default_cli_path() -> Path:
-    repo_root = Path(__file__).resolve().parents[3]
-    return repo_root / "cli/.venv/bin/inferyard"
-
-
-def build_local_studio_app(studio_dir: Path, output: Path) -> Path:
-    app = output / "app/InferYard Studio.app"
-    macos_dir = app / "Contents/MacOS"
-    macos_dir.mkdir(parents=True, exist_ok=True)
-    binary = macos_dir / "InferYard Studio"
-    env = dict(
-        os.environ,
-        GOTOOLCHAIN="go1.27.3",
-        GOPROXY=os.environ.get("GOPROXY", "https://goproxy.cn,direct"),
-        CGO_ENABLED="0",
-    )
-    subprocess.run(["go", "build", "-o", str(binary), "."], cwd=studio_dir, env=env, check=True)
-    info = {
-        "CFBundleDevelopmentRegion": "en",
-        "CFBundleDisplayName": "InferYard Studio",
-        "CFBundleExecutable": "InferYard Studio",
-        "CFBundleIdentifier": "local.inferyard.studio-polystrata-ui",
-        "CFBundleInfoDictionaryVersion": "6.0",
-        "CFBundleLocalizations": ["en", "zh-Hans"],
-        "CFBundleName": "InferYard Studio",
-        "CFBundlePackageType": "APPL",
-        "CFBundleShortVersionString": "0.0.0-local",
-        "CFBundleVersion": "1",
-        "LSMinimumSystemVersion": "14.0",
-        "NSHighResolutionCapable": True,
-        "NSPrincipalClass": "NSApplication",
-    }
-    (app / "Contents/Info.plist").write_bytes(plistlib.dumps(info))
-    return app
-
-
-def prepare_environment(
-    output: Path, cli: Path, installation_path: Path
-) -> tuple[Path, Path, Path, StagedPolystrata]:
-    host_dir = output / "host"
-    host_dir.mkdir(parents=True, exist_ok=True)
-    bootstrap = Path(__file__).resolve().parents[1] / "e2e/cli_bootstrap.py"
-    shutil.copyfile(bootstrap, host_dir / "sitecustomize.py")
-    existing_py = os.environ.get("PYTHONPATH", "").strip()
-    python_path = f"{host_dir}{os.pathsep}{existing_py}" if existing_py else str(host_dir)
-
-    workspace = output / "workspace"
-    cli_env = dict(os.environ, PYTHONPATH=python_path)
-    subprocess.run([str(cli), "init", "--out", str(workspace)], env=cli_env, check=True)
+def prepare_environment(output: Path, cli: Path, installation_path: Path) -> tuple[Path, Path, Path, StagedPolystrata]:
+    workspace, python_path = bootstrap_cli_workspace(output, cli)
     staged = stage_local_polystrata(installation_path, workspace)
-
     home = output / "home"
-    settings_dir = home / "Library/Application Support/InferYard Studio"
-    settings_dir.mkdir(parents=True, exist_ok=True)
-    settings_dir.chmod(0o700)
-    settings = {
-        "inferyard_path": str(cli),
-        "workspace_root": str(workspace),
-        "keep_services_on_quit": False,
-        "engine_installations": [str(staged.installation_path)],
-    }
-    settings_path = settings_dir / "settings.json"
-    settings_path.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
-    settings_path.chmod(0o600)
-    return home, workspace, Path(python_path), staged
+    write_studio_settings(home, cli, workspace, keep_services_on_quit=False, engine_installations=[str(staged.installation_path)])
+    return home, workspace, python_path, staged
 
 
-def xcode_command(output: Path, derived_data: Path) -> list[str]:
-    return [
-        "xcodebuild",
-        "test",
-        "-project",
-        str(Path(__file__).parent / "PreviewUI.xcodeproj"),
-        "-scheme",
-        "PreviewUI",
-        "-destination",
-        "platform=macOS",
-        "-derivedDataPath",
-        str(derived_data),
-        "-resultBundlePath",
-        str(output / "Results.xcresult"),
-        "-parallel-testing-enabled",
-        "NO",
-        "-only-testing:PreviewUITests/PolystrataRealUITests",
-        "-test-timeouts-enabled",
-        "YES",
-        "-default-test-execution-time-allowance",
-        "1800",
-        "-maximum-test-execution-time-allowance",
-        "1800",
-    ]
-
-
-def terminate_workspace_processes(workspace: Path) -> None:
-    needle = str(workspace)
-    proc = subprocess.run(
-        ["ps", "-ax", "-o", "pid=,command="], capture_output=True, text=True, check=False
-    )
-    for line in proc.stdout.splitlines():
-        parts = line.strip().split(None, 1)
-        if len(parts) == 2 and needle in parts[1]:
-            try:
-                pid = int(parts[0])
-                if pid != os.getpid():
-                    os.kill(pid, signal.SIGTERM)
-            except (ValueError, ProcessLookupError, PermissionError):
-                pass
+def _collect_run_summaries(workspace: Path) -> list[dict[str, object]]:
+    summaries: list[dict[str, object]] = []
+    for mf in sorted(workspace.glob("results/*/manifest.json")):
+        try:
+            mdoc = json.loads(mf.read_text(encoding="utf-8"))
+            ev_path = mf.parent / "events.jsonl"
+            last_events = [
+                {"kind": ev.get("kind"), "phase": ev.get("phase"), "data": ev.get("data")}
+                for line in (ev_path.read_text(encoding="utf-8", errors="replace").splitlines()[-8:] if ev_path.is_file() else [])
+                for ev in (json.loads(line),)
+            ]
+            summaries.append({
+                "run_dir": mf.parent.name, "manifest_keys": sorted(mdoc.keys()),
+                "stop_reason": mdoc.get("stop_reason"), "tail_events": last_events,
+            })
+        except (OSError, json.JSONDecodeError):
+            pass
+    return summaries
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--app", type=Path, default=None, help="prebuilt InferYard Studio.app")
-    parser.add_argument("--cli", type=Path, default=None, help="inferyard CLI executable")
+    add_real_ui_args(parser, Path("build/polystrata-ui-e2e"))
     parser.add_argument("--installation", type=Path, default=None, help="local PolyStrata installation.json")
-    parser.add_argument("--output-root", type=Path, default=Path("build/polystrata-ui-e2e"))
-    parser.add_argument("--derived-data", type=Path, default=None)
-    parser.add_argument("--keep-workspace", action="store_true")
     args = parser.parse_args()
+    installation_box: list[Path] = []
 
-    if sys.platform != "darwin":
-        parser.error("local PolyStrata native UI E2E requires macOS, an unlocked desktop, and Xcode")
-    cli = (args.cli or default_cli_path()).expanduser().resolve()
-    if not cli.is_file():
-        parser.error(f"CLI executable is missing: {cli} (run `mise run cli:sync` first)")
-    try:
-        installation = resolve_local_installation(args.installation)
-    except FileNotFoundError as exc:
-        parser.error(str(exc))
-    try:
-        require_unlocked_desktop()
-    except (
-        OSError,
-        TypeError,
-        ValueError,
-        plistlib.InvalidFileException,
-        subprocess.SubprocessError,
-    ) as exc:
-        parser.error(f"desktop preflight failed: {exc}")
+    def _resolve_inst() -> None:
+        try:
+            installation_box.append(resolve_local_installation(args.installation))
+        except FileNotFoundError as exc:
+            parser.error(str(exc))
 
-    args.output_root.mkdir(parents=True, exist_ok=True)
-    output = Path(tempfile.mkdtemp(prefix="run-", dir=args.output_root.resolve()))
-    derived_data = resolve_derived_data(args.output_root, args.derived_data)
-    derived_data.mkdir(parents=True, exist_ok=True)
-    studio_dir = Path(__file__).resolve().parents[2]
-    app = args.app.expanduser().resolve() if args.app else build_local_studio_app(studio_dir, output)
-    if not app.is_dir():
-        parser.error(f"Studio .app bundle is missing: {app}")
-
-    home, workspace, python_path, staged = prepare_environment(output, cli, installation)
-    log = output / "xcodebuild.log"
-    exit_code = 1
+    cli, output, derived_data, app = prepare_real_ui_session(
+        parser, args,
+        darwin_error="local PolyStrata native UI E2E requires macOS, an unlocked desktop, and Xcode",
+        precheck=_resolve_inst,
+    )
+    home, workspace, python_path, staged = prepare_environment(output, cli, installation_box[0])
     try:
-        print(f"PolyStrata real UI E2E artifacts: {output}", flush=True)
-        print(f"Staged smallest local model: {staged.model_name}", flush=True)
+        print(f"PolyStrata real UI E2E artifacts: {output}\nStaged smallest local model: {staged.model_name}", flush=True)
         env = dict(
             os.environ,
             TEST_RUNNER_INFERYARD_POLYSTRATA_UI_APP=str(app),
@@ -209,95 +97,34 @@ def main() -> int:
             TEST_RUNNER_INFERYARD_POLYSTRATA_UI_PYTHONPATH=str(python_path),
             TEST_RUNNER_INFERYARD_POLYSTRATA_UI_MODEL=staged.model_name,
         )
-        with log.open("w", encoding="utf-8") as stream:
-            started = time.perf_counter()
-            result = subprocess.run(
-                xcode_command(output, derived_data),
-                stdout=stream,
-                stderr=subprocess.STDOUT,
-                check=False,
-                env=env,
-            )
-            elapsed = time.perf_counter() - started
-        log_text = log.read_text(encoding="utf-8", errors="replace")
-        exit_code = result.returncode
-        if exit_code == 0 and PASS_MARKER not in log_text:
-            exit_code = 65
-            print("PolystrataRealUITests did not report a passing result", flush=True)
-        reports = sorted(workspace.glob("reports/*/studio.json"))
-        run_summaries: list[dict[str, object]] = []
-        for mf in sorted(workspace.glob("results/*/manifest.json")):
-            try:
-                mdoc = json.loads(mf.read_text(encoding="utf-8"))
-                stop_reason = mdoc.get("stop_reason")
-                ev_path = mf.parent / "events.jsonl"
-                last_events: list[object] = []
-                if ev_path.is_file():
-                    for line in ev_path.read_text(encoding="utf-8", errors="replace").splitlines()[-8:]:
-                        ev = json.loads(line)
-                        last_events.append({
-                            "kind": ev.get("kind"),
-                            "phase": ev.get("phase"),
-                            "data": ev.get("data"),
-                        })
-                run_summaries.append(
-                    {
-                        "run_dir": mf.parent.name,
-                        "manifest_keys": sorted(mdoc.keys()),
-                        "stop_reason": stop_reason,
-                        "tail_events": last_events,
-                    }
-                )
-            except (OSError, json.JSONDecodeError):
-                pass
-        copied_report = ""
-        if exit_code == 0:
-            if not reports:
-                exit_code = 66
-                print("PolystrataRealUITests produced no studio.json report", flush=True)
-            else:
-                report_doc = json.loads(reports[-1].read_text(encoding="utf-8"))
-                if report_doc.get("schema_version") != 3:
-                    exit_code = 66
-                    print("Generated studio.json did not match schema_version=3", flush=True)
-                else:
-                    dst_report = output / "studio.json"
-                    shutil.copyfile(reports[-1], dst_report)
-                    copied_report = str(dst_report)
-        manifest = {
-            "suite": "polystrata-real",
-            "model": staged.model_name,
-            "elapsed_seconds": elapsed,
-            "exit_code": exit_code,
-            "app": str(app),
-            "report": copied_report,
-            "runs": run_summaries,
-        }
-        (output / "run.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-        status = "passed" if exit_code == 0 else "failed"
-        print(f"PolyStrata real UI E2E {status}; build and test: {elapsed:.1f}s", flush=True)
-        if run_summaries:
-            print(f"Run manifests: {json.dumps(run_summaries, ensure_ascii=False)}", flush=True)
-        if exit_code:
+
+        def _post_check(code: int, _log: str) -> tuple[int, dict[str, object]]:
+            runs = _collect_run_summaries(workspace)
+            if runs:
+                print(f"Run manifests: {json.dumps(runs, ensure_ascii=False)}", flush=True)
+            return code, {"runs": runs}
+
+        def _on_failure(log_text: str) -> None:
             if "Timed out while enabling automation mode" in log_text:
                 print(
                     "macOS UI Automation authorization timed out: approve the desktop password "
-                    "prompt or run `sudo automationmodetool "
-                    "enable-automationmode-without-authentication`.",
+                    "prompt or run `sudo automationmodetool enable-automationmode-without-authentication`.",
                     flush=True,
                 )
-            lines = log_text.splitlines()
-            failures = [line for line in lines[:-200] if ": error:" in line]
-            print("\n".join([*failures, *lines[-200:]]))
+
+        return execute_xcode_suite(
+            xcode_command(derived_data, output=output, only_testing="PreviewUITests/PolystrataRealUITests", timeout=1800),
+            env, output, suite="polystrata-real", label="PolyStrata real UI E2E",
+            pass_marker=PASS_MARKER, test_name="PolystrataRealUITests",
+            extra_manifest={"model": staged.model_name, "app": str(app)},
+            workspace_for_report=workspace, post_check=_post_check, on_failure=_on_failure,
+        )
     finally:
         terminate_workspace_processes(workspace)
         if not args.keep_workspace:
             shutil.rmtree(workspace, ignore_errors=True)
-        verify_dir_unchanged(
-            "host PolyStrata working_directory", staged.src_work_dir, staged.work_snapshot
-        )
+        verify_dir_unchanged("host PolyStrata working_directory", staged.src_work_dir, staged.work_snapshot)
         verify_dir_unchanged("host PolyStrata data_dir", staged.src_data_dir, staged.data_snapshot)
-    return exit_code
 
 
 if __name__ == "__main__":

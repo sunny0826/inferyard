@@ -21,17 +21,6 @@ func listenerPort(addr string) int {
 	return port
 }
 
-func firstCandidateHost(addrs []string) string {
-	if len(addrs) == 0 {
-		return "127.0.0.1"
-	}
-	host, _, err := net.SplitHostPort(addrs[0])
-	if err == nil {
-		return host
-	}
-	return "127.0.0.1"
-}
-
 func firstNonEmpty(values ...string) string {
 	for _, value := range values {
 		if value != "" {

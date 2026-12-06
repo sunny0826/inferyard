@@ -1,29 +1,24 @@
 package core
 
 import (
+	"cmp"
 	"encoding/json"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
 
 const maxBuildJSONBytes = 64 << 10
 
-var polystrataLegacyModelKeys = []string{
-	"gguf",
-	"gguf_path",
-	"model_path",
-	"weights_path",
-	"model_dir",
-	"pack_dir",
-	"weights_dir",
-}
-
-var splitGGUFPattern = regexp.MustCompile(`(?i)^(.+)-(\d{5})-of-(\d{5})(\.gguf)$`)
+var (
+	polystrataLegacyModelKeys = []string{"gguf", "gguf_path", "model_path", "weights_path", "model_dir", "pack_dir", "weights_dir"}
+	splitGGUFPattern          = regexp.MustCompile(`(?i)^(.+)-(\d{5})-of-(\d{5})(\.gguf)$`)
+)
 
 func isSecondaryGGUFShard(name string) bool {
 	m := splitGGUFPattern.FindStringSubmatch(name)
@@ -50,8 +45,7 @@ func (s polystrataDedupeScope) covers(canonPath string) bool {
 	if canonPath == "" || len(s.dataDirs) == 0 {
 		return false
 	}
-	if strings.EqualFold(filepath.Base(filepath.Dir(canonPath)), "mtp") &&
-		strings.HasPrefix(strings.ToLower(filepath.Base(canonPath)), "mtp-") {
+	if strings.EqualFold(filepath.Base(filepath.Dir(canonPath)), "mtp") && strings.HasPrefix(strings.ToLower(filepath.Base(canonPath)), "mtp-") {
 		return true
 	}
 	inDataDir := false
@@ -78,28 +72,7 @@ func (s polystrataDedupeScope) covers(canonPath string) bool {
 			return true
 		}
 	}
-	for _, dir := range s.coveredDirs {
-		if pathWithinDirSameFS(dir, canonPath) {
-			return true
-		}
-	}
-	return false
-}
-
-func pathWithinDir(path, dir string) bool {
-	if path == "" || dir == "" {
-		return false
-	}
-	rel, err := filepath.Rel(dir, path)
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
-}
-
-func pathStrictlyInsideDir(path, dir string) bool {
-	if path == "" || dir == "" {
-		return false
-	}
-	rel, err := filepath.Rel(dir, path)
-	return err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	return slices.ContainsFunc(s.coveredDirs, func(dir string) bool { return pathWithinDirSameFS(dir, canonPath) })
 }
 
 func deduplicatePolystrataModels(entries []registryEntry, scope polystrataDedupeScope) []registryEntry {
@@ -108,10 +81,9 @@ func deduplicatePolystrataModels(entries []registryEntry, scope polystrataDedupe
 	}
 	filtered := make([]registryEntry, 0, len(entries))
 	for _, entry := range entries {
-		if entry.model.Format == "gguf" && scope.covers(entry.path) {
-			continue
+		if entry.model.Format != "gguf" || !scope.covers(entry.path) {
+			filtered = append(filtered, entry)
 		}
-		filtered = append(filtered, entry)
 	}
 	return filtered
 }
@@ -123,19 +95,14 @@ func polystrataInstallationDisplayName(instPath, workingDir string) string {
 			return "PolyStrata · " + ver
 		}
 	}
-	subpaths := polystrataBuildJSONSubpaths()
 	for _, root := range roots {
-		for _, sub := range subpaths {
+		for _, sub := range polystrataBuildJSONSubpaths() {
 			if ver := readBuildJSONVersion(filepath.Join(root, sub)); ver != "" {
 				return "PolyStrata · " + ver
 			}
 		}
 	}
-	dir := strings.TrimSpace(workingDir)
-	if dir == "" {
-		dir = filepath.Dir(instPath)
-	}
-	slug := filepath.Base(filepath.Clean(dir))
+	slug := filepath.Base(filepath.Clean(cmp.Or(strings.TrimSpace(workingDir), filepath.Dir(instPath))))
 	if slug != "" && slug != "." && slug != string(filepath.Separator) && !strings.EqualFold(slug, "polystrata") {
 		return "PolyStrata · " + slug
 	}
@@ -144,7 +111,7 @@ func polystrataInstallationDisplayName(instPath, workingDir string) string {
 
 func readBuildJSONVersion(path string) string {
 	info, err := os.Lstat(path)
-	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Size() > maxBuildJSONBytes {
+	if err != nil || !info.Mode().IsRegular() || info.Size() > maxBuildJSONBytes {
 		return ""
 	}
 	raw, err := os.ReadFile(path)
@@ -160,51 +127,36 @@ func readBuildJSONVersion(path string) string {
 		if !ok {
 			continue
 		}
-		trimmed := strings.Join(strings.Fields(val), " ")
-		if trimmed == "" {
-			continue
+		if trimmed := strings.Join(strings.Fields(val), " "); trimmed != "" {
+			if key == "commit" && len(trimmed) > 12 {
+				return trimmed[:8]
+			}
+			return trimmed
 		}
-		if key == "commit" && len(trimmed) > 12 {
-			trimmed = trimmed[:8]
-		}
-		return trimmed
 	}
 	return ""
 }
 
 func uniqueCleanPaths(raw []string) []string {
-	out := make([]string, 0, len(raw))
-	seen := map[string]bool{}
+	out, seen := make([]string, 0, len(raw)), map[string]bool{}
 	for _, item := range raw {
-		trimmed := strings.TrimSpace(item)
-		if trimmed == "" {
-			continue
-		}
-		cleaned := filepath.Clean(trimmed)
-		if !seen[cleaned] {
-			seen[cleaned] = true
-			out = append(out, cleaned)
+		if trimmed := strings.TrimSpace(item); trimmed != "" {
+			if cleaned := filepath.Clean(trimmed); !seen[cleaned] {
+				seen[cleaned] = true
+				out = append(out, cleaned)
+			}
 		}
 	}
 	return out
 }
 
 func scanPolystrataModelConfigs(installPaths, extraDataDirs []string) ([]registryEntry, polystrataDedupeScope) {
-	entries := []registryEntry{}
+	entries, scope := []registryEntry{}, polystrataDedupeScope{coveredFiles: map[string]bool{}}
 	var seen []string
-	scope := polystrataDedupeScope{coveredFiles: map[string]bool{}}
 
 	addDataDir := func(dd string) string {
-		dd = strings.TrimSpace(dd)
-		if dd == "" {
-			return ""
-		}
-		info, err := os.Lstat(dd)
-		if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
-			return ""
-		}
-		canonDD, err := canonical(dd)
-		if err != nil {
+		canonDD, ok := canonicalNonSymlinkDir(dd)
+		if !ok {
 			return ""
 		}
 		for _, prev := range scope.dataDirs {
@@ -228,7 +180,7 @@ func scanPolystrataModelConfigs(installPaths, extraDataDirs []string) ([]registr
 			}
 			full := filepath.Join(dir, name)
 			info, err := os.Lstat(full)
-			if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Size() > maxStrataConfigBytes {
+			if err != nil || !info.Mode().IsRegular() || info.Size() > maxStrataConfigBytes {
 				continue
 			}
 			cfgRaw, err := os.ReadFile(full)
@@ -255,25 +207,20 @@ func scanPolystrataModelConfigs(installPaths, extraDataDirs []string) ([]registr
 			seen = append(seen, resolved)
 
 			bases := polystrataConfigBases(cfg.Cwd, declWorkDir, filepath.Dir(full), declDataDir)
-			refs := extractPolystrataAssetRefs(cfg.Args, rawMap)
-			assetFiles, resolvedDirs, assetOK := validatePolystrataAssets(refs, filepath.Dir(full), bases)
+			assetFiles, resolvedDirs, assetOK := validatePolystrataAssets(extractPolystrataAssetRefs(cfg.Args, rawMap), filepath.Dir(full), bases)
 
-			available := false
-			reason := "polystrata_config_model_missing"
+			available, reason := false, "polystrata_config_model_missing"
 			var sizeBytes, residentBytes *int64
 			var coveredPaths []string
 			if assetOK {
-				available = true
-				reason = ""
+				available, reason = true, ""
 				var totalSize int64
 				for _, f := range assetFiles {
 					totalSize += f.size
 					scope.coveredFiles[f.path] = true
 					coveredPaths = append(coveredPaths, f.path)
 				}
-				for _, d := range resolvedDirs {
-					scope.coveredDirs = append(scope.coveredDirs, d)
-				}
+				scope.coveredDirs = append(scope.coveredDirs, resolvedDirs...)
 				if totalSize > 0 {
 					sizeBytes = ptr(totalSize)
 					if res := estimatePolystrataResidentBytes(cfg.Args, bases, assetFiles, totalSize); res > 0 && res < totalSize {
@@ -283,40 +230,22 @@ func scanPolystrataModelConfigs(installPaths, extraDataDirs []string) ([]registr
 			} else {
 				assetFiles = nil
 			}
-
-			ctxLen := parsePolystrataContextLength(cfg.Args, cfg.Context)
 			displayName := polystrataConfigDisplayName(cfg.DisplayName, cfg.ModelName, resolved)
 			entries = append(entries, registryEntry{
-				path:        resolved,
-				rawPath:     full,
-				source:      l10n.TR("core.registry.source.polystrata_config"),
-				displayName: displayName,
-				assetFiles:  assetFiles,
+				path: resolved, rawPath: full, source: l10n.TR("core.registry.source.polystrata_config"),
+				displayName: displayName, assetFiles: assetFiles,
 				model: ModelAsset{
-					Name:          displayName,
-					Format:        "strata_pack",
-					SizeBytes:     sizeBytes,
-					ResidentBytes: residentBytes,
-					ContextLength: ctxLen,
-					Available:     available,
-					Reason:        reason,
-					CoveredPaths:  coveredPaths,
+					Name: displayName, Format: "strata_pack", SizeBytes: sizeBytes, ResidentBytes: residentBytes,
+					ContextLength: parsePolystrataContextLength(cfg.Args, cfg.Context),
+					Available: available, Reason: reason, CoveredPaths: coveredPaths,
 				},
 			})
 		}
 	}
 
 	for _, instPath := range installPaths {
-		raw, err := installationBytes(instPath)
-		if err != nil {
-			continue
-		}
-		var decl struct {
-			Family           string `json:"family"`
-			WorkingDirectory string `json:"working_directory"`
-			DataDir          string `json:"data_dir"`
-		}
-		if json.Unmarshal(raw, &decl) != nil || !inferyard.IsStrataServerFamily(decl.Family) {
+		decl, ok := readInstallationDecl(instPath)
+		if !ok || !inferyard.IsStrataServerFamily(decl.Family) {
 			continue
 		}
 		addDataDir(decl.DataDir)
@@ -325,23 +254,20 @@ func scanPolystrataModelConfigs(installPaths, extraDataDirs []string) ([]registr
 		}
 	}
 	for _, dd := range extraDataDirs {
-		canonDD := addDataDir(dd)
-		if canonDD == "" {
-			continue
-		}
-		for _, dir := range polystrataConfigSearchDirs("", canonDD) {
-			scanConfigDir(dir, "", canonDD)
+		if canonDD := addDataDir(dd); canonDD != "" {
+			for _, dir := range polystrataConfigSearchDirs("", canonDD) {
+				scanConfigDir(dir, "", canonDD)
+			}
 		}
 	}
 	return entries, scope
 }
 
 func polystrataConfigSearchDirs(workingDir, dataDir string) []string {
-	dirs := []string{}
+	var dirs []string
 	if workingDir != "" {
 		dirs = append(dirs, workingDir, filepath.Join(workingDir, "install"))
-		termDir := filepath.Join(workingDir, "terminal")
-		if info, err := os.Lstat(termDir); err == nil && info.Mode()&os.ModeSymlink == 0 && info.IsDir() {
+		if termDir := filepath.Join(workingDir, "terminal"); isNonSymlinkDir(termDir) {
 			dirs = append(dirs, termDir)
 		}
 	}
@@ -373,15 +299,10 @@ func parsePolystrataContextLength(args []string, cfgContext *int64) *int64 {
 
 func polystrataConfigDisplayName(displayName, modelName, resolvedPath string) string {
 	for _, raw := range []string{displayName, modelName} {
-		cleaned := strings.Join(strings.Fields(raw), " ")
-		if cleaned != "" {
+		if cleaned := strings.Join(strings.Fields(raw), " "); cleaned != "" {
 			return cleaned
 		}
 	}
 	base := filepath.Base(resolvedPath)
-	stem := strings.TrimSuffix(base, filepath.Ext(base))
-	if stem != "" {
-		return stem
-	}
-	return base
+	return cmp.Or(strings.TrimSuffix(base, filepath.Ext(base)), base)
 }

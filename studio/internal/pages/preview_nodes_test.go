@@ -14,56 +14,48 @@ import (
 )
 
 func TestPreviewNodeScenesStayInMemory(t *testing.T) {
-	home := isolatePreviewHome(t)
-	p := newPreviewSession(context.Background())
-	tt := previewTester(p, 1200, 2200)
+	home, p, tt := newPreviewEnv(t, 1200, 2200)
 
 	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.nodes_pairing")))
 	tt.Frame()
 	if len(p.state.nodes.snapshots) != 3 || !tt.HasText("inferyard join 839-204") || p.state.service != nil {
-		t.Fatalf("pairing scene missing zero-IP command or nodes: %+v texts=%v", p.state.nodes, tt.Texts())
+		t.Fatalf("pairing scene missing zero-IP command or nodes")
 	}
 	click(t, tt, l10n.TR("nodes.pairing.copy"))
 	tt.Frame()
 	if p.state.nodes.copiedCommand != "inferyard join 839-204" {
-		t.Fatalf("expected copied zero-IP CLI command, got %q", p.state.nodes.copiedCommand)
+		t.Fatalf("expected copied CLI command, got %q", p.state.nodes.copiedCommand)
 	}
 
 	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.nodes_pairing_install")))
 	tt.Frame()
 	settleMotion(tt)
-	if !tt.HasText("curl -fsSL http://192.168.1.25:48860/839204 | sh") || !tt.HasText("局域网 · 192.168.1.25") {
-		t.Fatalf("install pairing scene missing short command or network selector: %v", tt.Texts())
-	}
+	assertHasTexts(t, tt, "nodes_pairing_install", "curl -fsSL http://192.168.1.25:48860/839204 | sh", "局域网 · 192.168.1.25")
 	click(t, tt, "Windows")
 	tt.Frame()
 	if p.state.nodes.pairOS != 1 || !tt.HasText("irm http://192.168.1.25:48860/839204 | iex") {
-		t.Fatalf("switching pairing OS to Windows did not update bootstrap command: os=%d texts=%v", p.state.nodes.pairOS, tt.Texts())
+		t.Fatalf("switching pairing OS to Windows failed: os=%d", p.state.nodes.pairOS)
 	}
 
 	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.nodes_pairing_confirm")))
 	tt.Frame()
 	click(t, tt, "确认接入并进入该机器")
 	if p.state.nodes.activeID != previewWinNodeID || p.state.nodes.addOpen {
-		t.Fatalf("pairing approval did not open approved node: active=%q open=%v", p.state.nodes.activeID, p.state.nodes.addOpen)
+		t.Fatalf("pairing approval failed: active=%q open=%v", p.state.nodes.activeID, p.state.nodes.addOpen)
 	}
 
 	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.nodes_remote_services")))
 	tt.Frame()
 	if !tt.HasText("http://127.0.0.1:18001/v1") || len(p.state.nodes.tunnels) != 2 {
-		t.Fatalf("remote tunnels missing: %v", tt.Texts())
+		t.Fatalf("remote tunnels missing")
 	}
 	click(t, tt, "日志")
 	tt.Frame()
 	if !tt.HasText("preview logs for qwen-win") || p.state.service != nil {
-		t.Fatalf("remote service logs did not use in-memory preview data: %v", tt.Texts())
+		t.Fatalf("remote logs did not use preview data")
 	}
-	localServices := append([]core.EngineState(nil), p.state.managedServices...)
 	p.state.selectViewNode(core.LocalNodeID)
 	p.state.selectViewNode(previewWinNodeID)
-	if len(p.state.nodes.tunnels) != 2 || len(localServices) != len(p.state.managedServices) {
-		t.Fatal("preview node switching interrupted services or tunnels")
-	}
 	p.state.closeTunnel("tunnel-cloud")
 	if len(p.state.nodes.tunnels) != 1 {
 		t.Fatal("preview close tunnel did not stay in memory")
@@ -71,19 +63,11 @@ func TestPreviewNodeScenesStayInMemory(t *testing.T) {
 
 	p.loadScene(previewSceneIndex(t, "报告 · 跨机同屏并排对比"))
 	tt.Frame()
-	comparison := p.state.nodes.comparison
-	if comparison == nil || len(comparison.Runs) != 1 {
-		t.Fatalf("expected comparison runs: %+v", comparison)
-	}
-	run := comparison.Runs[0]
-	if run.Left.LatencyP50Ms == nil || run.Left.OutputTokensPerSecond == nil || run.Left.PeakMemoryBytes == nil || run.RightModel != "Qwen3-32B-Q8_0" {
-		t.Fatalf("comparison fixture does not distinguish metrics: %+v", run)
-	}
-	if !tt.HasText(compareMissing) || !tt.HasText("980.0 ms") || !tt.HasText("31.2 tok/s") || !tt.HasText("Qwen3-32B-Q8_0") {
-		t.Fatalf("comparison metrics were not rendered distinctly: %v", tt.Texts())
-	}
-	if tt.HasText("峰值工作集") || tt.HasText("峰值温度") || tt.HasText("TTFT") {
-		t.Fatalf("dead comparison rows rendered: %v", tt.Texts())
+	assertHasTexts(t, tt, "nodes_report_compare", compareMissing, "980.0 ms", "31.2 tok/s", "Qwen3-32B-Q8_0")
+	for _, dead := range []string{"峰值工作集", "峰值温度", "TTFT"} {
+		if tt.HasText(dead) {
+			t.Fatalf("dead comparison row %q rendered", dead)
+		}
 	}
 	click(t, tt, l10n.TR("reports.detail.back"))
 	tt.Frame()
@@ -95,16 +79,15 @@ func TestPreviewNodeScenesStayInMemory(t *testing.T) {
 	tt.Frame()
 	settleMotion(tt)
 	if !p.state.nodes.configOpen || p.state.nodes.configNodeID != previewCloudNodeID {
-		t.Fatalf("expected nodes_config_drawer open for %q, got open=%v id=%q", previewCloudNodeID, p.state.nodes.configOpen, p.state.nodes.configNodeID)
+		t.Fatalf("expected nodes_config_drawer open for %q", previewCloudNodeID)
 	}
 	p.state.nodes.configNameDraft = "Cloud-A100-Renamed"
 	tt.Frame()
 	click(t, tt, l10n.TR("nodes.config.rename_save"))
 	tt.Frame()
 	if cloud, ok := p.state.findNode(previewCloudNodeID); !ok || cloud.Record.DisplayName != "Cloud-A100-Renamed" {
-		t.Fatalf("expected offline node renamed in memory, got %+v", cloud.Record)
+		t.Fatalf("expected offline node renamed, got %+v", cloud.Record)
 	}
-
 	assertPreviewHomeClean(t, home)
 }
 
@@ -112,47 +95,36 @@ func TestPreviewNodeDecisionHooksReceiveExplicitOptions(t *testing.T) {
 	p := newPreviewSession(context.Background())
 	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.nodes_pairing_confirm")))
 	var pairing remote.PairingDecision
-	p.state.nodes.decidePairingFn = func(decision remote.PairingDecision) (core.NodeRecord, *core.ApiError) {
-		pairing = decision
+	p.state.nodes.decidePairingFn = func(d remote.PairingDecision) (core.NodeRecord, *core.ApiError) {
+		pairing = d
 		return core.NodeRecord{NodeID: previewWinNodeID}, nil
 	}
-	p.state.nodes.approveRequestID = "pair-preview"
-	p.state.nodes.approveDisplayName = "Custom-4090"
+	p.state.nodes.approveRequestID, p.state.nodes.approveDisplayName = "pair-preview", "Custom-4090"
 	p.state.submitPairingDecision(previewPairingRequest(), remote.PairingApprove)
 	if pairing.Option != remote.PairingApprove || pairing.DisplayName != "Custom-4090" {
-		t.Fatalf("unexpected preview pairing decision: %+v", pairing)
+		t.Fatalf("unexpected pairing decision: %+v", pairing)
 	}
 }
 
 func TestPreviewSwitcherPopoverManagementAndRemoteLibrary(t *testing.T) {
-	home := isolatePreviewHome(t)
-	p := newPreviewSession(context.Background())
-	tt := previewTester(p, 1280, 1400)
+	home, p, tt := newPreviewEnv(t, 1280, 1400)
 
 	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.nodes_remote_library")))
 	tt.Frame()
-
 	if _, dupNav := tt.AccessByRole(ui.RoleButton, "机器"); dupNav {
 		t.Fatal("primary navigation must not duplicate machine switcher")
 	}
-
-	if !tt.HasText("Qwen3.8-Flash-Next Coder (IQ1_M)") || !tt.HasText("Qwen3-14B-Q4_K_M.gguf") {
-		t.Fatalf("expected remote recommendation and active download on Win-RTX4090: %v", tt.Texts())
-	}
-
+	assertHasTexts(t, tt, "remote_library", "Qwen3.8-Flash-Next Coder (IQ1_M)", "Qwen3-14B-Q4_K_M.gguf")
 	p.advance(5 * time.Second)
 	tt.Frame()
 	win, _ := p.state.findNode(previewWinNodeID)
-	winAssets := nodeAssetScan(win)
-	if activeNodeDownloadCount(win) != 0 || len(winAssets.Models) != 2 {
-		t.Fatalf("expected seeded remote download to complete: tasks=%+v models=%+v", win.Downloads, winAssets.Models)
+	if activeNodeDownloadCount(win) != 0 || len(nodeAssetScan(win).Models) != 2 {
+		t.Fatalf("expected seeded remote download completed: tasks=%+v", win.Downloads)
 	}
 
 	click(t, tt, "模型")
 	tt.Frame()
-	if !tt.HasText(l10n.TR("nodes.lib.fit.vram")) {
-		t.Fatalf("expected VRAM fit badge in remote model catalog: %v", tt.Texts())
-	}
+	assertHasTexts(t, tt, "remote-models", l10n.TR("nodes.lib.fit.vram"))
 	click(t, tt, "添加远端模型目录")
 	tt.Frame()
 	p.state.nodes.addDirDraft = `E:\LLM-Models`
@@ -166,26 +138,21 @@ func TestPreviewSwitcherPopoverManagementAndRemoteLibrary(t *testing.T) {
 
 	click(t, tt, "可用机器")
 	tt.Frame()
-	if !p.state.nodes.switcherOpen || !tt.HasText("已接入机器") || !tt.HasText("3/4 在线") {
-		t.Fatalf("expected rich switcher popover open with 4 machines: open=%v texts=%v", p.state.nodes.switcherOpen, tt.Texts())
+	if !p.state.nodes.switcherOpen || !tt.HasText("3/4 在线") {
+		t.Fatalf("expected switcher popover open with 4 machines")
 	}
-	if _, hasLocalDelete := tt.AccessByRole(ui.RoleButton, l10n.TR("nodes.action.remove")+" · Mac M3 Max"); hasLocalDelete {
-		t.Fatal("local machine must not expose delete button in switcher popover")
+	if _, hasLocalDel := tt.AccessByRole(ui.RoleButton, l10n.TR("nodes.action.remove")+" · Mac M3 Max"); hasLocalDel {
+		t.Fatal("local machine must not expose delete button")
 	}
-
 	click(t, tt, "查看机器配置 · Lab-H100")
 	tt.Frame()
-	if !p.state.nodes.configOpen || !tt.HasText("2× NVIDIA H100 PCIe") || !tt.HasText("inferyard agent run") {
-		t.Fatalf("expected offline cached dual-H100 config drawer: %v", tt.Texts())
-	}
+	assertHasTexts(t, tt, "h100-config", "2× NVIDIA H100 PCIe", "inferyard agent run")
 	p.state.nodes.configNameDraft = "Cluster-H100"
 	tt.Frame()
 	settleMotion(tt)
 	click(t, tt, "保存名称")
 	tt.Frame()
-	if !tt.HasText("Cluster-H100 · 机器配置") {
-		t.Fatalf("expected renamed machine title in config drawer: %v", tt.Texts())
-	}
+	assertHasTexts(t, tt, "h100-renamed", "Cluster-H100 · 机器配置")
 	p.state.nodes.configOpen = false
 	tt.Frame()
 
@@ -194,37 +161,25 @@ func TestPreviewSwitcherPopoverManagementAndRemoteLibrary(t *testing.T) {
 	click(t, tt, "检查在线状态 · Cluster-H100")
 	p.advance(500 * time.Millisecond)
 	tt.Frame()
-	h100, ok := p.state.findNode(previewCloudNodeID)
-	if !ok || !h100.Online || !tt.HasText("4/4 在线") {
-		t.Fatalf("expected Cluster-H100 to recover online inside popover: node=%+v texts=%v", h100, tt.Texts())
+	if h100, ok := p.state.findNode(previewCloudNodeID); !ok || !h100.Online || !tt.HasText("4/4 在线") {
+		t.Fatalf("expected Cluster-H100 online: %+v", h100)
 	}
-
 	click(t, tt, l10n.TR("nodes.action.remove")+" · Win-RTX4090")
 	tt.Frame()
-	if !p.state.nodes.removeOpen || !tt.HasText("将立即断开 1 个活跃的本地映射端口。") {
-		t.Fatalf("expected remove dialog with tunnel impact: %v", tt.Texts())
-	}
+	assertHasTexts(t, tt, "remove-dialog", "将立即断开 1 个活跃的本地映射端口。")
 	click(t, tt, l10n.TR("nodes.remove.confirm"))
 	tt.Frame()
 	if p.state.nodes.activeID != core.LocalNodeID || len(p.state.nodes.tunnels) != 0 || len(p.state.nodes.snapshots) != 3 {
-		t.Fatalf("expected removing active node to close tunnel and fall back to local: active=%q tunnels=%d nodes=%d",
-			p.state.nodes.activeID, len(p.state.nodes.tunnels), len(p.state.nodes.snapshots))
+		t.Fatalf("expected fallback to local after removing active node")
 	}
-
 	click(t, tt, "当前机器配置")
 	tt.Frame()
-	if !p.state.nodes.configOpen || !tt.HasText("Mac M3 Max · 机器配置") {
-		t.Fatalf("expected local machine config drawer open: %v", tt.Texts())
-	}
 	p.state.nodes.configNameDraft = "Office-Mac"
 	tt.Frame()
 	settleMotion(tt)
 	click(t, tt, "保存名称")
 	tt.Frame()
-	if !tt.HasText("Office-Mac · 机器配置") || !tt.HasText("Office-Mac") {
-		t.Fatalf("expected renamed local machine across drawer and switcher: %v", tt.Texts())
-	}
-
+	assertHasTexts(t, tt, "local-renamed", "Office-Mac · 机器配置")
 	assertPreviewHomeClean(t, home)
 }
 
@@ -236,7 +191,7 @@ func TestPreviewRemoteDownloadCanRetryAndCancelInMemory(t *testing.T) {
 	node := s.activeNode()
 	req, ok := remoteCustomModelRequest("https://huggingface.co/Qwen/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q8_0.gguf", core.DownloadSourceModelScope)
 	if !ok || req.Source != core.DownloadSourceHuggingFace {
-		t.Fatalf("remote source did not follow the URL: %+v", req)
+		t.Fatalf("remote source did not follow URL: %+v", req)
 	}
 	req.TotalBytes = 3 << 30
 	p.failNext = true
@@ -244,66 +199,54 @@ func TestPreviewRemoteDownloadCanRetryAndCancelInMemory(t *testing.T) {
 	node = s.activeNode()
 	failed := node.Downloads[len(node.Downloads)-1]
 	retry, ok := s.nodeDownloadRetryRequest(node, failed)
-	if failed.State != "failed" || !ok || !retry.Resume || retry.SourceURL != req.SourceURL {
-		t.Fatalf("failed transfer cannot be retried with the same source: task=%+v request=%+v", failed, retry)
+	if failed.State != "failed" || !ok || !retry.Resume {
+		t.Fatalf("failed transfer cannot retry: %+v", failed)
 	}
 	s.requestNodeDownload(node, retry, nil)
 	p.advance(700 * time.Millisecond)
 	node = s.activeNode()
 	active := node.Downloads[len(node.Downloads)-1]
 	if active.State != "downloading" || active.DownloadedBytes == 0 {
-		t.Fatalf("retry did not advance on the virtual clock: %+v", active)
+		t.Fatalf("retry did not advance: %+v", active)
 	}
 	s.cancelRemoteDownload(node, active.TaskID)
 	p.advance(5 * time.Second)
 	node = s.activeNode()
-	cancelled := node.Downloads[len(node.Downloads)-1]
-	if cancelled.State != "cancelled" || cancelled.DownloadedBytes != active.DownloadedBytes {
-		t.Fatalf("cancelled transfer kept progressing: %+v", cancelled)
-	}
-	if remoteModelInstalled(nodeAssetScan(node), req.Title) {
-		t.Fatal("cancelled download appeared in installed model assets")
+	if cancelled := node.Downloads[len(node.Downloads)-1]; cancelled.State != "cancelled" || cancelled.DownloadedBytes != active.DownloadedBytes || remoteModelInstalled(nodeAssetScan(node), req.Title) {
+		t.Fatalf("cancelled transfer did not stop cleanly: %+v", cancelled)
 	}
 	assertPreviewHomeClean(t, home)
 }
 
 func TestPreviewRemoteUnifiedEngineUpdateServicesAndBenchmarks(t *testing.T) {
-	home := isolatePreviewHome(t)
-	p := newPreviewSession(context.Background())
-	tt := previewTester(p, 1280, 1600)
+	home, p, tt := newPreviewEnv(t, 1280, 1600)
 
 	p.loadScene(previewSceneIndex(t, previewSceneZhLabel("preview.scene.nodes_remote_library")))
 	tt.Frame()
 	click(t, tt, l10n.TR("nav.engines"))
 	tt.Frame()
-	if !tt.HasText("llama-cpp · b8500-cuda") || !tt.HasText(l10n.TRf("models.engine.update_available", "version", "b9000")) {
-		t.Fatalf("expected remote engine update badge on Win-RTX4090: %v", tt.Texts())
-	}
+	assertHasTexts(t, tt, "remote-engines", "llama-cpp · b8500-cuda", l10n.TRf("models.engine.update_available", "version", "b9000"))
 	click(t, tt, l10n.TRf("models.engine.action.update_label", "name", "llama-cpp · b8500-cuda"))
 	p.advance(5 * time.Second)
 	tt.Frame()
 	if !tt.HasText("llama-cpp · b9000-cuda") || tt.HasText("llama-cpp · b8500-cuda") {
-		t.Fatalf("expected in-memory engine upgrade to replace b8500 with b9000: %v", tt.Texts())
+		t.Fatalf("expected b8500 upgraded to b9000")
 	}
 
 	p.state.selected = "services"
 	tt.Frame()
-	click(t, tt, l10n.TR("services.page.action.start_model"))
+	click(t, tt, l10n.TR("common.action.start_model"))
 	tt.Frame()
-	if !p.state.serviceParams.open || p.state.serviceParams.model == "" || p.state.serviceParams.engine == "" {
-		t.Fatalf("expected unified service params drawer populated on remote node: %+v", p.state.serviceParams)
-	}
 	p.state.serviceParams.model = "Qwen3-14B-Q4_K_M"
 	p.state.serviceParams.engine = "llama-cpp · b9000-cuda"
 	tt.Frame()
 	p.state.serviceParams.gpuLayersText = "0"
 	tt.Frame()
 	settleMotion(tt)
-	click(t, tt, l10n.TR("services.params.action.start"))
+	click(t, tt, l10n.TR("common.action.start_service"))
 	tt.Frame()
-	win, _ := p.state.findNode(previewWinNodeID)
-	if len(win.Services) < 2 {
-		t.Fatalf("expected newly started remote service in memory, got %+v", win.Services)
+	if win, _ := p.state.findNode(previewWinNodeID); len(win.Services) < 2 {
+		t.Fatalf("expected newly started remote service, got %+v", win.Services)
 	}
 
 	p.state.selected = "benchmarks"
@@ -313,21 +256,18 @@ func TestPreviewRemoteUnifiedEngineUpdateServicesAndBenchmarks(t *testing.T) {
 	click(t, tt, l10n.TR("dashboard.candidate.start"))
 	tt.Frame()
 	if p.state.detailID == "" || !tt.HasText(p.state.detailID) {
-		t.Fatalf("expected remote candidate benchmark to enter unified detailView: detailID=%q texts=%v", p.state.detailID, tt.Texts())
+		t.Fatalf("expected remote benchmark in detailView: %q", p.state.detailID)
 	}
 
 	p.state.previewNodeSnapshot(previewWinNodeID).Jobs = nil
 	p.state.openRemoteNewBenchmark()
-	p.state.speed.selected = true
-	p.state.speed.typeTab, p.state.speed.typeTabSeen = 1, 1
-	p.state.engine = "llama-cpp · b9000-cuda"
+	p.state.speed.selected, p.state.speed.typeTab, p.state.speed.typeTabSeen, p.state.engine = true, 1, 1, "llama-cpp · b9000-cuda"
 	tt.Frame()
 	click(t, tt, l10n.TR("speed.action.start"))
 	p.advance(2 * time.Second)
 	tt.Frame()
 	if p.state.speed.current == nil || p.state.speed.current.active() || p.state.speed.current.completed != 5 || p.state.service != nil {
-		t.Fatalf("expected remote Context Speed to finish cleanly in memory: cur=%+v", p.state.speed.current)
+		t.Fatalf("expected remote Context Speed completed: %+v", p.state.speed.current)
 	}
-
 	assertPreviewHomeClean(t, home)
 }

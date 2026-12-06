@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 from inferyard.node.credentials import _write_private
-from inferyard.platforms.engine_scan_installations import merge_managed_engine_installations
+from inferyard.platforms.engine_scan_meta import merge_managed_engine_installations
 
 __all__ = ["ModelRoots", "merge_managed_engine_installations"]
 
@@ -64,7 +64,6 @@ class ModelRoots:
 
     def _response(self, extra: list[Path]) -> dict:
         return {
-            "primary_root": str(self.primary),
-            "extra_roots": [str(path) for path in extra],
+            "primary_root": str(self.primary), "extra_roots": [str(path) for path in extra],
             "workspace_root": str(self.primary.parent),
         }

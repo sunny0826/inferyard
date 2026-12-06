@@ -31,10 +31,7 @@ def execute(request):
             restore_signal = install_termination_handler()
             try:
                 return await run_overhead(
-                    plan,
-                    request.trial_id,
-                    loaded[trial["workload_id"]],
-                    request.output_root,
+                    plan, request.trial_id, loaded[trial["workload_id"]], request.output_root,
                     tolerance_ratio=request.tolerance_ratio,
                     max_wall_seconds=request.max_wall_seconds,
                     common_observer=request.common_observer,
@@ -46,24 +43,20 @@ def execute(request):
             finally:
                 restore_signal()
 
-        result = asyncio.run(dispatch())
-        root = request.output_root
+        result, root = asyncio.run(dispatch()), request.output_root
     code = result.get("execution_exit_code") or (0 if result["passed"] else 3)
-    if "target_binding" in result and not result["target_binding"]["applicable"]:
-        code = 3
-    if "environment_binding" in result and not result["environment_binding"]["eligible"]:
-        code = 3
-    if any(not r["passed"] for r in result.get("first_event_assessments", {}).values()):
-        code = 3
-    if any(not r["passed"] for r in result.get("engine_rate_assessments", {}).values()):
-        code = 3
-    if any(not r["passed"] for r in result.get("block_gap_assessments", {}).values()):
+    if (
+        ("target_binding" in result and not result["target_binding"]["applicable"])
+        or ("environment_binding" in result and not result["environment_binding"]["eligible"])
+        or any(
+            not r["passed"]
+            for key in ("first_event_assessments", "engine_rate_assessments", "block_gap_assessments")
+            for r in result.get(key, {}).values()
+        )
+    ):
         code = 3
     return code, CommandResult(
-        request.command,
-        "passed" if code == 0 else "not_passed",
-        "complete" if result["status"] == "evaluated" else "incomplete",
-        evidence_dir=str(root),
-        limitations=tuple(result["limitations"]),
-        details=result,
+        request.command, "passed" if code == 0 else "not_passed",
+        "complete" if result["status"] == "evaluated" else "incomplete", evidence_dir=str(root),
+        limitations=tuple(result["limitations"]), details=result,
     )

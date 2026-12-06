@@ -1,16 +1,18 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"inferyard/studio/internal/l10n"
-	"io"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -19,20 +21,15 @@ func (m *engineUpdateManager) cachePath() string {
 		return m.opts.CachePath
 	}
 	if m.service != nil && m.service.settingsPath != "" {
-		if cfgDir, err := os.UserConfigDir(); err == nil {
-			defaultSettings := filepath.Join(cfgDir, "InferYard Studio", "settings.json")
-			if filepath.Clean(m.service.settingsPath) != filepath.Clean(defaultSettings) {
-				return filepath.Join(filepath.Dir(m.service.settingsPath), engineUpdateCacheFileName)
-			}
-		} else {
+		cfgDir, err := os.UserConfigDir()
+		if err != nil || filepath.Clean(m.service.settingsPath) != filepath.Clean(filepath.Join(cfgDir, "InferYard Studio", "settings.json")) {
 			return filepath.Join(filepath.Dir(m.service.settingsPath), engineUpdateCacheFileName)
 		}
 	}
-	cacheDir, err := os.UserCacheDir()
-	if err != nil {
-		return ""
+	if cacheDir, err := os.UserCacheDir(); err == nil {
+		return filepath.Join(cacheDir, "InferYard Studio", engineUpdateCacheFileName)
 	}
-	return filepath.Join(cacheDir, "InferYard Studio", engineUpdateCacheFileName)
+	return ""
 }
 
 func (m *engineUpdateManager) loadCacheOnce() {
@@ -44,7 +41,6 @@ func (m *engineUpdateManager) loadCacheOnce() {
 	m.cacheLoaded = true
 	path := m.cachePath()
 	m.mu.Unlock()
-
 	if path == "" {
 		return
 	}
@@ -73,54 +69,173 @@ func (m *engineUpdateManager) saveCacheLocked() {
 	if path == "" {
 		return
 	}
-	doc := engineUpdateDiskCache{
-		Version: 1,
-		Entries: make(map[string]remoteEngineRelease, len(m.remote)),
-	}
+	doc := engineUpdateDiskCache{Version: 1, Entries: make(map[string]remoteEngineRelease, len(m.remote))}
 	for k, v := range m.remote {
 		doc.Entries[k] = v
 	}
-	data, err := json.MarshalIndent(doc, "", "  ")
-	if err != nil {
-		return
+	if data, err := json.MarshalIndent(doc, "", "  "); err == nil {
+		_ = writeFileAtomicPath(path, data, 0o700, 0o600)
 	}
-	_ = os.MkdirAll(filepath.Dir(path), 0o700)
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return
-	}
-	_ = os.Rename(tmp, path)
 }
 
 func (m *engineUpdateManager) httpClient() (*http.Client, *ApiError) {
 	if m.opts.HTTPClient != nil {
 		return m.opts.HTTPClient, nil
 	}
-	tr := &http.Transport{Proxy: systemFallbackProxyFunc}
-	if proxyRaw := strings.TrimSpace(m.service.downloadProxy()); proxyRaw != "" {
-		if !ValidateDownloadProxy(proxyRaw) {
-			return nil, &ApiError{Code: "invalid_proxy", Message: l10n.TR("core.update.err.invalid_proxy")}
-		}
-		proxyURL, err := url.Parse(proxyRaw)
-		if err != nil {
-			return nil, &ApiError{Code: "invalid_proxy", Message: l10n.TR("core.update.err.invalid_proxy")}
-		}
-		tr.Proxy = http.ProxyURL(proxyURL)
+	client, err := newProxyHTTPClient(m.service.downloadProxy(), defaultEngineUpdateHTTPTimeout)
+	if err != nil {
+		return nil, &ApiError{Code: "invalid_proxy", Message: l10n.TR("core.update.err.invalid_proxy")}
 	}
-	return &http.Client{
-		Transport: tr,
-		Timeout:   defaultEngineUpdateHTTPTimeout,
-	}, nil
+	return client, nil
+}
+
+func (m *engineUpdateManager) isDefaultGitHubAPI() bool {
+	base := strings.TrimRight(strings.TrimSpace(m.opts.GitHubAPIBase), "/")
+	return base == "" || strings.EqualFold(base, defaultGitHubAPIBase)
+}
+
+func isGitHubRateLimitStatus(status int) bool {
+	return status == http.StatusForbidden || status == http.StatusTooManyRequests
+}
+
+func isReleaseArchiveName(lower string) bool {
+	return strings.HasSuffix(lower, ".tar.gz") || strings.HasSuffix(lower, ".tgz") || strings.HasSuffix(lower, ".zip")
+}
+
+func hasArchiveReleaseAsset(assets []remoteReleaseAsset) bool {
+	for _, a := range assets {
+		if isReleaseArchiveName(strings.ToLower(a.Name)) {
+			return true
+		}
+	}
+	return false
+}
+
+func doGitHubHEAD(ctx context.Context, baseClient *http.Client, rawURL string, checkRedirect func(*http.Request, []*http.Request) error) (*http.Response, error) {
+	c := *baseClient
+	c.CheckRedirect = checkRedirect
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, rawURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "InferYard-Studio/"+Version)
+	return c.Do(req)
+}
+
+func (m *engineUpdateManager) resolveGitHubLatestTagViaWeb(ctx context.Context, baseClient *http.Client, repo string) (string, string, error) {
+	var resolvedTag, resolvedHTML string
+	errTagFound := errors.New("tag_found")
+	resp, err := doGitHubHEAD(ctx, baseClient, "https://github.com/"+repo+"/releases/latest", func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 5 {
+			return errors.New("too many redirects")
+		}
+		if !strings.EqualFold(req.URL.Hostname(), "github.com") {
+			return errors.New("unexpected redirect host")
+		}
+		const marker = "/releases/tag/"
+		if idx := strings.Index(req.URL.Path, marker); idx >= 0 {
+			if tag := strings.Trim(req.URL.Path[idx+len(marker):], "/"); tag != "" && !strings.Contains(tag, "/") {
+				resolvedTag, resolvedHTML = tag, "https://github.com/"+repo+"/releases/tag/"+tag
+				return errTagFound
+			}
+		}
+		return nil
+	})
+	if resp != nil && resp.Body != nil {
+		_ = resp.Body.Close()
+	}
+	if resolvedTag != "" {
+		return resolvedTag, resolvedHTML, nil
+	}
+	if err != nil && !errors.Is(err, errTagFound) {
+		return "", "", err
+	}
+	return "", "", fmt.Errorf("github latest tag redirect unavailable for %s", repo)
+}
+
+func probeGitHubReleaseAssetHEAD(ctx context.Context, baseClient *http.Client, assetURL string) (int64, bool) {
+	resp, err := doGitHubHEAD(ctx, baseClient, assetURL, func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 5 {
+			return errors.New("too many redirects")
+		}
+		host := strings.ToLower(req.URL.Hostname())
+		if host == "github.com" || strings.HasSuffix(host, ".githubusercontent.com") {
+			return nil
+		}
+		return errors.New("disallowed redirect host")
+	})
+	if err != nil {
+		return 0, false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return 0, false
+	}
+	size, _ := strconv.ParseInt(resp.Header.Get("Content-Length"), 10, 64)
+	return size, true
+}
+
+func candidateGitHubAssetNames(repo, tag, platform, pyMinor string) []string {
+	ver := strings.TrimPrefix(tag, "v")
+	minorStr, _ := defaultPyMinor(pyMinor)
+	switch repo {
+	case "PrismML-Eng/llama.cpp", "ggml-org/llama.cpp":
+		switch platform {
+		case "darwin/arm64":
+			return []string{"llama-" + tag + "-bin-macos-arm64.tar.gz"}
+		case "darwin/amd64":
+			return []string{"llama-" + tag + "-bin-macos-x64.tar.gz"}
+		case "windows/amd64":
+			return []string{"llama-" + tag + "-bin-win-cpu-x64.zip", "llama-" + tag + "-bin-win-cuda-12.4-x64.zip"}
+		case "linux/amd64":
+			return []string{"llama-" + tag + "-bin-ubuntu-x64.tar.gz", "llama-" + tag + "-bin-ubuntu-x64-cuda.tar.gz"}
+		case "linux/arm64":
+			return []string{"llama-" + tag + "-bin-ubuntu-arm64.tar.gz"}
+		}
+	case "vllm-project/vllm":
+		if platform == "darwin/arm64" {
+			return []string{
+				fmt.Sprintf("vllm-%s+cpu-cp3%s-cp3%s-macosx_11_0_arm64.whl", ver, minorStr, minorStr),
+				fmt.Sprintf("vllm-%s+cpu-cp38-abi3-macosx_11_0_arm64.whl", ver),
+			}
+		}
+	case "vllm-project/vllm-metal":
+		if platform == "darwin/arm64" {
+			return []string{
+				fmt.Sprintf("vllm_metal-%s-cp3%s-cp3%s-macosx_15_0_arm64.whl", ver, minorStr, minorStr),
+				fmt.Sprintf("vllm_metal-%s-cp38-abi3-macosx_15_0_arm64.whl", ver),
+			}
+		}
+	}
+	return nil
+}
+
+func (m *engineUpdateManager) fallbackGitHubReleaseViaWeb(ctx context.Context, client *http.Client, key, family, dist, repo, platform, pyMinor string) (remoteEngineRelease, error) {
+	tag, htmlURL, err := m.resolveGitHubLatestTagViaWeb(ctx, client, repo)
+	if err != nil {
+		return remoteEngineRelease{}, err
+	}
+	minorStr, _ := defaultPyMinor(pyMinor)
+	platform = cmp.Or(strings.TrimSpace(platform), strings.TrimSpace(m.opts.Platform), CurrentPlatform())
+	var assets []remoteReleaseAsset
+	for _, name := range candidateGitHubAssetNames(repo, tag, platform, minorStr) {
+		dlURL := "https://github.com/" + repo + "/releases/download/" + tag + "/" + (&url.URL{Path: name}).EscapedPath()
+		if size, ok := probeGitHubReleaseAssetHEAD(ctx, client, dlURL); ok {
+			assets = append(assets, remoteReleaseAsset{Name: name, URL: dlURL, Bytes: size})
+			if strings.HasPrefix(repo, "vllm-project/") {
+				break
+			}
+		}
+	}
+	return remoteEngineRelease{Key: key, Family: family, Distribution: dist, Version: tag, ReleaseURL: htmlURL, Assets: assets}, nil
 }
 
 func (m *engineUpdateManager) fetchUpstreamRelease(ctx context.Context, client *http.Client, target engineCheckUpstreamTarget) (remoteEngineRelease, error) {
 	switch target.family {
 	case "llama-cpp":
-		repo := "ggml-org/llama.cpp"
-		dist := "ggml-org"
+		repo, dist := "ggml-org/llama.cpp", "ggml-org"
 		if strings.EqualFold(target.distribution, "PrismML") {
-			repo = "PrismML-Eng/llama.cpp"
-			dist = "PrismML"
+			repo, dist = "PrismML-Eng/llama.cpp", "PrismML"
 		}
 		return m.fetchGitHubRelease(ctx, client, target.key, target.family, dist, repo, false, target.platform, target.pyMinor)
 	case "strata":
@@ -130,20 +245,12 @@ func (m *engineUpdateManager) fetchUpstreamRelease(ctx context.Context, client *
 		if err != nil {
 			return remoteEngineRelease{}, err
 		}
-		tag := strings.TrimSpace(rel.Version)
-		if tag != "" && !strings.ContainsAny(tag, "/\\ \t\r\n?#") && tag != "." && tag != ".." {
+		if tag := strings.TrimSpace(rel.Version); tag != "" && !strings.ContainsAny(tag, "/\\ \t\r\n?#") && tag != "." && tag != ".." {
 			rel.DownloadURL = "https://github.com/simplexai-labs/PolyStrata/archive/refs/tags/" + tag + ".tar.gz"
 		}
 		return rel, nil
 	case "vllm":
-		platform := strings.TrimSpace(target.platform)
-		if platform == "" {
-			platform = strings.TrimSpace(m.opts.Platform)
-		}
-		if platform == "" {
-			platform = CurrentPlatform()
-		}
-		if platform == "darwin/arm64" {
+		if cmp.Or(strings.TrimSpace(target.platform), strings.TrimSpace(m.opts.Platform), CurrentPlatform()) == "darwin/arm64" {
 			return m.fetchDarwinVLLMRelease(ctx, client, target.key, target.pyMinor)
 		}
 		return m.fetchPyPIRelease(ctx, client, target.key, target.family, venvPackageInstallName(target.family))
@@ -156,10 +263,9 @@ func (m *engineUpdateManager) fetchUpstreamRelease(ctx context.Context, client *
 
 func (m *engineUpdateManager) fetchGitHubRelease(ctx context.Context, client *http.Client, key, family, dist, repo string, allowPrereleaseFallback bool, platform, pyMinor string) (remoteEngineRelease, error) {
 	base := strings.TrimRight(m.opts.GitHubAPIBase, "/")
-	latestURL := base + "/repos/" + repo + "/releases/latest"
-	payload, status, err := m.getGitHubReleasePayload(ctx, client, latestURL)
+	listURL := base + "/repos/" + repo + "/releases?per_page=5"
+	payload, status, err := m.getGitHubReleasePayload(ctx, client, base+"/repos/"+repo+"/releases/latest")
 	if err != nil && status == http.StatusNotFound && allowPrereleaseFallback {
-		listURL := base + "/repos/" + repo + "/releases?per_page=5"
 		payload, err = m.getFirstNonDraftGitHubRelease(ctx, client, listURL, false)
 	}
 	if err != nil && isGitHubRateLimitStatus(status) && m.isDefaultGitHubAPI() {
@@ -175,25 +281,12 @@ func (m *engineUpdateManager) fetchGitHubRelease(ctx context.Context, client *ht
 			if dl == "" || (!validEngineSource(dl) && !m.opts.AllowInsecureHTTP) {
 				continue
 			}
-			assets = append(assets, remoteReleaseAsset{
-				Name:   strings.TrimSpace(a.Name),
-				URL:    dl,
-				Bytes:  a.Size,
-				SHA256: parseGitHubAssetSHA256(a.Digest),
-			})
+			assets = append(assets, remoteReleaseAsset{Name: strings.TrimSpace(a.Name), URL: dl, Bytes: a.Size, SHA256: parseGitHubAssetSHA256(a.Digest)})
 		}
-		return remoteEngineRelease{
-			Key:          key,
-			Family:       family,
-			Distribution: dist,
-			Version:      strings.TrimSpace(p.TagName),
-			ReleaseURL:   strings.TrimSpace(p.HTMLURL),
-			Assets:       assets,
-		}
+		return remoteEngineRelease{Key: key, Family: family, Distribution: dist, Version: strings.TrimSpace(p.TagName), ReleaseURL: strings.TrimSpace(p.HTMLURL), Assets: assets}
 	}
 	rel := buildRelease(payload)
 	if family == "llama-cpp" && !hasArchiveReleaseAsset(rel.Assets) {
-		listURL := base + "/repos/" + repo + "/releases?per_page=5"
 		if alt, altErr := m.getFirstNonDraftGitHubRelease(ctx, client, listURL, true); altErr == nil {
 			if altRel := buildRelease(alt); altRel.Version != "" && hasArchiveReleaseAsset(altRel.Assets) {
 				rel = altRel
@@ -207,55 +300,20 @@ func (m *engineUpdateManager) fetchGitHubRelease(ctx context.Context, client *ht
 }
 
 func (m *engineUpdateManager) getGitHubReleasePayload(ctx context.Context, client *http.Client, rawURL string) (githubReleasePayload, int, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
-	if err != nil {
-		return githubReleasePayload{}, 0, err
-	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("User-Agent", "InferYard-Studio/"+Version)
-	resp, err := client.Do(req)
-	if err != nil {
-		return githubReleasePayload{}, 0, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return githubReleasePayload{}, resp.StatusCode, fmt.Errorf("github status %d", resp.StatusCode)
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxEngineUpdateResponseBytes))
-	if err != nil {
-		return githubReleasePayload{}, resp.StatusCode, err
-	}
 	var payload githubReleasePayload
-	if err := json.Unmarshal(body, &payload); err != nil {
-		return githubReleasePayload{}, resp.StatusCode, err
+	status, err := httpGetJSON(ctx, client, rawURL, "application/vnd.github+json", "InferYard-Studio/"+Version, maxEngineUpdateResponseBytes, &payload)
+	if err != nil {
+		return githubReleasePayload{}, status, err
 	}
 	if payload.Draft {
-		return githubReleasePayload{}, resp.StatusCode, fmt.Errorf("draft release")
+		return githubReleasePayload{}, status, fmt.Errorf("draft release")
 	}
-	return payload, resp.StatusCode, nil
+	return payload, status, nil
 }
 
 func (m *engineUpdateManager) getFirstNonDraftGitHubRelease(ctx context.Context, client *http.Client, rawURL string, requireArchiveAsset bool) (githubReleasePayload, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
-	if err != nil {
-		return githubReleasePayload{}, err
-	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("User-Agent", "InferYard-Studio/"+Version)
-	resp, err := client.Do(req)
-	if err != nil {
-		return githubReleasePayload{}, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return githubReleasePayload{}, fmt.Errorf("github list status %d", resp.StatusCode)
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxEngineUpdateResponseBytes))
-	if err != nil {
-		return githubReleasePayload{}, err
-	}
 	var releases []githubReleasePayload
-	if err := json.Unmarshal(body, &releases); err != nil {
+	if _, err := httpGetJSON(ctx, client, rawURL, "application/vnd.github+json", "InferYard-Studio/"+Version, maxEngineUpdateResponseBytes, &releases); err != nil {
 		return githubReleasePayload{}, err
 	}
 	for _, rel := range releases {
@@ -265,8 +323,7 @@ func (m *engineUpdateManager) getFirstNonDraftGitHubRelease(ctx context.Context,
 		if requireArchiveAsset {
 			hasArchive := false
 			for _, a := range rel.Assets {
-				lower := strings.ToLower(strings.TrimSpace(a.Name))
-				if strings.HasSuffix(lower, ".tar.gz") || strings.HasSuffix(lower, ".tgz") || strings.HasSuffix(lower, ".zip") {
+				if isEngineArchive(strings.ToLower(strings.TrimSpace(a.Name))) {
 					hasArchive = true
 					break
 				}
@@ -281,32 +338,13 @@ func (m *engineUpdateManager) getFirstNonDraftGitHubRelease(ctx context.Context,
 }
 
 func (m *engineUpdateManager) fetchPyPIRelease(ctx context.Context, client *http.Client, key, family, pkg string) (remoteEngineRelease, error) {
-	base := strings.TrimRight(m.opts.PyPIAPIBase, "/")
-	rawURL := base + "/pypi/" + pkg + "/json"
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
-	if err != nil {
-		return remoteEngineRelease{}, err
-	}
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "InferYard-Studio/"+Version)
-	resp, err := client.Do(req)
-	if err != nil {
-		return remoteEngineRelease{}, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return remoteEngineRelease{}, fmt.Errorf("pypi status %d", resp.StatusCode)
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxEngineUpdateResponseBytes))
-	if err != nil {
-		return remoteEngineRelease{}, err
-	}
+	rawURL := strings.TrimRight(m.opts.PyPIAPIBase, "/") + "/pypi/" + pkg + "/json"
 	var doc struct {
 		Info struct {
 			Version string `json:"version"`
 		} `json:"info"`
 	}
-	if err := json.Unmarshal(body, &doc); err != nil {
+	if _, err := httpGetJSON(ctx, client, rawURL, "application/json", "InferYard-Studio/"+Version, maxEngineUpdateResponseBytes, &doc); err != nil {
 		return remoteEngineRelease{}, err
 	}
 	ver := strings.TrimSpace(doc.Info.Version)
@@ -314,25 +352,31 @@ func (m *engineUpdateManager) fetchPyPIRelease(ctx context.Context, client *http
 		return remoteEngineRelease{}, fmt.Errorf("empty pypi version for %s", pkg)
 	}
 	return remoteEngineRelease{
-		Key:          key,
-		Family:       family,
-		Distribution: "PyPI",
-		Version:      ver,
-		ReleaseURL:   fmt.Sprintf("https://pypi.org/project/%s/%s/", pkg, ver),
+		Key: key, Family: family, Distribution: "PyPI", Version: ver,
+		ReleaseURL: fmt.Sprintf("https://pypi.org/project/%s/%s/", pkg, ver),
 	}, nil
+}
+
+func containsAnySub(s string, subs ...string) bool {
+	for _, sub := range subs {
+		if strings.Contains(s, sub) {
+			return true
+		}
+	}
+	return false
 }
 
 func matchLlamaReleaseAsset(assets []remoteReleaseAsset, platform string, wantCUDA bool) (remoteReleaseAsset, bool) {
 	var candidates []remoteReleaseAsset
 	for _, a := range assets {
 		lower := strings.ToLower(a.Name)
-		if !(strings.HasSuffix(lower, ".tar.gz") || strings.HasSuffix(lower, ".tgz") || strings.HasSuffix(lower, ".zip")) {
-			continue
+		if isReleaseArchiveName(lower) && !containsAnySub(lower, "cudart", "xcframework", "source") {
+			candidates = append(candidates, a)
 		}
-		if strings.Contains(lower, "cudart") || strings.Contains(lower, "xcframework") || strings.Contains(lower, "source") {
-			continue
-		}
-		candidates = append(candidates, a)
+	}
+	isTar := func(name string) bool {
+		l := strings.ToLower(name)
+		return strings.HasSuffix(l, ".tar.gz") || strings.HasSuffix(l, ".tgz")
 	}
 	pick := func(matchers ...func(string) bool) (remoteReleaseAsset, bool) {
 		for _, fn := range matchers {
@@ -343,25 +387,20 @@ func matchLlamaReleaseAsset(assets []remoteReleaseAsset, platform string, wantCU
 				}
 			}
 			if len(matched) > 0 {
-				sort.SliceStable(matched, func(i, j int) bool {
-					ti := strings.HasSuffix(strings.ToLower(matched[i].Name), ".tar.gz") || strings.HasSuffix(strings.ToLower(matched[i].Name), ".tgz")
-					tj := strings.HasSuffix(strings.ToLower(matched[j].Name), ".tar.gz") || strings.HasSuffix(strings.ToLower(matched[j].Name), ".tgz")
-					return ti && !tj
-				})
+				sort.SliceStable(matched, func(i, j int) bool { return isTar(matched[i].Name) && !isTar(matched[j].Name) })
 				return matched[0], true
 			}
 		}
 		return remoteReleaseAsset{}, false
 	}
+	has := func(sub string) func(string) bool { return func(n string) bool { return strings.Contains(n, sub) } }
+	isLinuxX64 := func(n string) bool { return containsAnySub(n, "ubuntu-x64", "linux-x64") }
 
 	switch platform {
 	case "darwin/arm64":
-		return pick(
-			func(n string) bool { return strings.Contains(n, "macos-arm64") && !strings.Contains(n, "kleidiai") },
-			func(n string) bool { return strings.Contains(n, "macos-arm64") },
-		)
+		return pick(func(n string) bool { return strings.Contains(n, "macos-arm64") && !strings.Contains(n, "kleidiai") }, has("macos-arm64"))
 	case "darwin/amd64":
-		return pick(func(n string) bool { return strings.Contains(n, "macos-x64") || strings.Contains(n, "macos-amd64") })
+		return pick(func(n string) bool { return containsAnySub(n, "macos-x64", "macos-amd64") })
 	case "windows/amd64":
 		if wantCUDA {
 			return pick(
@@ -370,37 +409,21 @@ func matchLlamaReleaseAsset(assets []remoteReleaseAsset, platform string, wantCU
 				func(n string) bool { return strings.Contains(n, "win-cuda") && strings.Contains(n, "x64") },
 			)
 		}
-		return pick(
-			func(n string) bool { return strings.Contains(n, "win-cpu-x64") },
-			func(n string) bool { return strings.Contains(n, "win-avx2-x64") },
-			func(n string) bool { return strings.Contains(n, "win-vulkan-x64") },
-		)
+		return pick(has("win-cpu-x64"), has("win-avx2-x64"), has("win-vulkan-x64"))
 	case "linux/amd64":
 		if wantCUDA {
 			return pick(
-				func(n string) bool {
-					return (strings.Contains(n, "ubuntu-x64") || strings.Contains(n, "linux-x64")) && strings.Contains(n, "cuda-12.4")
-				},
-				func(n string) bool {
-					return (strings.Contains(n, "ubuntu-x64") || strings.Contains(n, "linux-x64")) && strings.Contains(n, "cuda-12")
-				},
-				func(n string) bool {
-					return (strings.Contains(n, "ubuntu-x64") || strings.Contains(n, "linux-x64")) && strings.Contains(n, "cuda")
-				},
+				func(n string) bool { return isLinuxX64(n) && strings.Contains(n, "cuda-12.4") },
+				func(n string) bool { return isLinuxX64(n) && strings.Contains(n, "cuda-12") },
+				func(n string) bool { return isLinuxX64(n) && strings.Contains(n, "cuda") },
 			)
 		}
 		return pick(
-			func(n string) bool {
-				return (strings.Contains(n, "ubuntu-x64") || strings.Contains(n, "linux-x64")) &&
-					!strings.Contains(n, "rocm") && !strings.Contains(n, "sycl") && !strings.Contains(n, "vulkan") && !strings.Contains(n, "cuda")
-			},
-			func(n string) bool {
-				return (strings.Contains(n, "ubuntu-x64") || strings.Contains(n, "linux-x64")) &&
-					!strings.Contains(n, "cuda") && !strings.Contains(n, "rocm") && !strings.Contains(n, "sycl")
-			},
+			func(n string) bool { return isLinuxX64(n) && !containsAnySub(n, "rocm", "sycl", "vulkan", "cuda") },
+			func(n string) bool { return isLinuxX64(n) && !containsAnySub(n, "cuda", "rocm", "sycl") },
 		)
 	case "linux/arm64":
-		return pick(func(n string) bool { return strings.Contains(n, "ubuntu-arm64") || strings.Contains(n, "linux-arm64") })
+		return pick(func(n string) bool { return containsAnySub(n, "ubuntu-arm64", "linux-arm64") })
 	default:
 		return remoteReleaseAsset{}, false
 	}

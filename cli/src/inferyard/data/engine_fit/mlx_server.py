@@ -33,11 +33,8 @@ def _json(value):
 
 
 def _object(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError("duplicate_json_key")
-        result[key] = value
+    if len(result := dict(pairs)) != len(pairs):
+        raise ValueError("duplicate_json_key")
     return result
 
 
@@ -49,27 +46,19 @@ def validate_request(body, model):
     expected = {"model", "messages", "max_tokens", "temperature", "stream", "stream_options"}
     if type(body) is not dict or set(body) != expected or body["model"] != model:
         raise ValueError("invalid_request")
-    messages = body["messages"]
+    msgs = body["messages"]
     if (
-        type(messages) is not list
-        or len(messages) != 1
-        or type(messages[0]) is not dict
-        or set(messages[0]) != {"role", "content"}
-        or messages[0]["role"] != "user"
-        or type(messages[0]["content"]) is not str
-        or not messages[0]["content"].strip()
-        or len(messages[0]["content"].encode()) > 65536
-        or type(body["max_tokens"]) is not int
-        or not 1 <= body["max_tokens"] <= MAX_TOKENS
-        or type(body["temperature"]) not in (int, float)
-        or body["temperature"] != 0
-        or body["stream"] is not True
-        or type(body["stream_options"]) is not dict
-        or set(body["stream_options"]) != {"include_usage"}
-        or body["stream_options"]["include_usage"] is not True
+        type(msgs) is not list or len(msgs) != 1 or type(msgs[0]) is not dict
+        or set(msgs[0]) != {"role", "content"} or msgs[0]["role"] != "user"
+        or type(msgs[0]["content"]) is not str or not msgs[0]["content"].strip()
+        or len(msgs[0]["content"].encode()) > 65536
+        or type(body["max_tokens"]) is not int or not 1 <= body["max_tokens"] <= MAX_TOKENS
+        or type(body["temperature"]) not in (int, float) or body["temperature"] != 0
+        or body["stream"] is not True or type(body["stream_options"]) is not dict
+        or set(body["stream_options"]) != {"include_usage"} or body["stream_options"]["include_usage"] is not True
     ):
         raise ValueError("invalid_request")
-    return messages[0]["content"], body["max_tokens"]
+    return msgs[0]["content"], body["max_tokens"]
 
 
 class MLXBackend:
@@ -78,9 +67,7 @@ class MLXBackend:
     synthetic = False
 
     def __init__(self, model_path, max_model_len=None):
-        if max_model_len is not None and (
-            type(max_model_len) is not int or not 1 <= max_model_len <= 32768
-        ):
+        if max_model_len is not None and (type(max_model_len) is not int or not 1 <= max_model_len <= 32768):
             raise ValueError("invalid_max_model_len")
         self.max_model_len = max_model_len
         root = Path(model_path)
@@ -92,30 +79,16 @@ class MLXBackend:
         from mlx_lm import load, stream_generate
         from mlx_lm.sample_utils import make_sampler
 
-        self.mx, self.generate = mx, stream_generate
-        self.version = version("mlx-lm")
+        self.mx, self.generate, self.version = mx, stream_generate, version("mlx-lm")
         self.stream = getattr(mx, "new_thread_unsafe_stream", mx.new_thread_local_stream)(mx.gpu)
         tok_cfg = {"trust_remote_code": False, **({"local_files_only": True} if offline else {})}
         with mx.stream(self.stream):
-            self.model, self.tokenizer = load(
-                str(root),
-                tokenizer_config=tok_cfg,
-                trust_remote_code=False,
-                lazy=False,
-            )
+            self.model, self.tokenizer = load(str(root), tokenizer_config=tok_cfg, trust_remote_code=False, lazy=False)
         self.sampler = make_sampler(temp=0)
         self.synchronize()
 
     def prepare_prompt(self, prompt, max_tokens):
-        tokens = (
-            prompt
-            if type(prompt) is list
-            else self.tokenizer.apply_chat_template(
-                [{"role": "user", "content": prompt}],
-                tokenize=True,
-                add_generation_prompt=True,
-            )
-        )
+        tokens = prompt if type(prompt) is list else self.tokenizer.apply_chat_template([{"role": "user", "content": prompt}], tokenize=True, add_generation_prompt=True)
         if type(tokens) is not list or not 1 <= len(tokens) <= 32768:
             raise ValueError("prompt_tokens_out_of_bounds")
         if self.max_model_len is not None and len(tokens) + max_tokens > self.max_model_len:
@@ -123,14 +96,7 @@ class MLXBackend:
         return tokens
 
     def responses(self, prompt, max_tokens):
-        return self.generate(
-            self.model,
-            self.tokenizer,
-            prompt=self.prepare_prompt(prompt, max_tokens),
-            max_tokens=max_tokens,
-            sampler=self.sampler,
-            stream=self.stream,
-        )
+        return self.generate(self.model, self.tokenizer, prompt=self.prepare_prompt(prompt, max_tokens), max_tokens=max_tokens, sampler=self.sampler, stream=self.stream)
 
     def synchronize(self):
         self.mx.synchronize(self.stream)
@@ -139,8 +105,7 @@ class MLXBackend:
 class Job:
     def __init__(self, prompt, max_tokens):
         self.prompt, self.max_tokens = prompt, max_tokens
-        self.output = queue.Queue(maxsize=16)
-        self.cancelled = threading.Event()
+        self.output, self.cancelled = queue.Queue(maxsize=16), threading.Event()
 
     def publish(self, value):
         while not self.cancelled.is_set():
@@ -158,9 +123,7 @@ class GenerationQueue:
     def __init__(self, backend):
         if not re.fullmatch(r"[0-9][A-Za-z0-9.+_-]{0,127}", backend.version):
             raise ValueError("invalid_backend_version")
-        self.backend = backend
-        self.lock = threading.Lock()
-        self.preparation_lock = threading.Lock()
+        self.backend, self.lock, self.preparation_lock = backend, threading.Lock(), threading.Lock()
         self.jobs = queue.Queue(maxsize=QUEUE_CAPACITY)
         self.running = self.waiting = 0
         self.poisoned = self.closing = False
@@ -186,12 +149,8 @@ class GenerationQueue:
                     with self.lock:
                         if self.poisoned or self.closing:
                             raise RuntimeError("service_poisoned")
-                    if enable_thinking is not None:
-                        prompt = self.backend.prepare_prompt(
-                            prompt, max_tokens, enable_thinking=enable_thinking
-                        )
-                    else:
-                        prompt = self.backend.prepare_prompt(prompt, max_tokens)
+                    kw = {"enable_thinking": enable_thinking} if enable_thinking is not None else {}
+                    prompt = self.backend.prepare_prompt(prompt, max_tokens, **kw)
             job = Job(prompt, max_tokens)
             with self.lock:
                 if self.poisoned or self.closing:
@@ -231,32 +190,29 @@ class GenerationQueue:
             self._generate(job)
 
     def _generate(self, job):
-        iterator, terminal, failed, synchronized, closed = None, None, False, False, False
-        output_bytes, prior_tokens = 0, 0
+        iterator = terminal = None
+        failed = synchronized = closed = False
+        output_bytes = prior_tokens = 0
         try:
             iterator = self.backend.responses(job.prompt, job.max_tokens)
-            for response in iterator:
+            for resp in iterator:
                 if job.cancelled.is_set():
                     raise RuntimeError("client_disconnected")
-                count, prompt = response.generation_tokens, response.prompt_tokens
+                count, prompt = resp.generation_tokens, resp.prompt_tokens
                 if (
-                    terminal is not None
-                    or type(response.text) is not str
-                    or type(count) is not int
-                    or not prior_tokens < count <= job.max_tokens
-                    or type(prompt) is not int
-                    or not 1 <= prompt <= 32768
-                    or response.finish_reason not in (None, "stop", "length")
+                    terminal is not None or type(resp.text) is not str or type(count) is not int
+                    or not prior_tokens < count <= job.max_tokens or type(prompt) is not int
+                    or not 1 <= prompt <= 32768 or resp.finish_reason not in (None, "stop", "length")
                 ):
                     raise ValueError("invalid_backend_response")
                 prior_tokens = count
-                output_bytes += len(_json(response.text))
+                output_bytes += len(_json(resp.text))
                 if output_bytes > MAX_OUTPUT_BYTES:
                     raise ValueError("response_too_large")
-                if response.text:
-                    job.publish(("text", response.text))
-                if response.finish_reason is not None:
-                    terminal = (response.finish_reason, prompt, count)
+                if resp.text:
+                    job.publish(("text", resp.text))
+                if resp.finish_reason is not None:
+                    terminal = (resp.finish_reason, prompt, count)
             if terminal is None:
                 raise ValueError("missing_backend_finish")
         except Exception:
@@ -334,12 +290,8 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def _authorized(self):
-        key = self.server.api_key
-        headers = self.headers.get_all("Authorization", [])
-        return key is None or (
-            len(headers) == 1
-            and hmac.compare_digest(headers[0].encode(), ("Bearer " + key).encode())
-        )
+        key, headers = self.server.api_key, self.headers.get_all("Authorization", [])
+        return key is None or (len(headers) == 1 and hmac.compare_digest(headers[0].encode(), ("Bearer " + key).encode()))
 
     def _reply(self, status, body, content_type="application/json"):
         raw = _json(body) if content_type == "application/json" else body.encode()
@@ -356,47 +308,31 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path == "/v1/models":
             self._reply(200, {"object": "list", "data": [{"id": self.server.served_model}]})
         elif self.path == "/version":
-            self._reply(
-                200,
-                {
-                    "version": self.server.generations.backend.version,
-                    "engine_fit_protocol": PROTOCOL,
-                    "engine_fit_source_sha256": self.server.source_hash,
-                    "synthetic": self.server.generations.backend.synthetic,
-                    "max_model_len": getattr(
-                        self.server.generations.backend, "max_model_len", None
-                    ),
-                },
-            )
+            backend = self.server.generations.backend
+            self._reply(200, {
+                "version": backend.version, "engine_fit_protocol": PROTOCOL,
+                "engine_fit_source_sha256": self.server.source_hash, "synthetic": backend.synthetic,
+                "max_model_len": getattr(backend, "max_model_len", None),
+            })
         elif self.path == "/metrics":
-            values = self.server.generations.metrics()
             names = ("num_requests_running", "num_requests_waiting", "poisoned")
-            self._reply(
-                200,
-                "".join(
-                    f"engine_fit:{name} {value}\n"
-                    for name, value in zip(names, values, strict=True)
-                ),
-                "text/plain; version=0.0.4",
-            )
+            body = "".join(f"engine_fit:{n} {v}\n" for n, v in zip(names, self.server.generations.metrics(), strict=True))
+            self._reply(200, body, "text/plain; version=0.0.4")
         else:
             self._reply(404, {"error": "unknown_endpoint"})
 
     def _body(self):
         lengths = self.headers.get_all("Content-Length", [])
         if (
-            self.headers.get("Transfer-Encoding") is not None
-            or len(lengths) != 1
-            or not lengths[0].isdigit()
-            or not 1 <= int(lengths[0]) <= MAX_BODY_BYTES
+            self.headers.get("Transfer-Encoding") is not None or len(lengths) != 1
+            or not lengths[0].isdigit() or not 1 <= int(lengths[0]) <= MAX_BODY_BYTES
             or self.headers.get_content_type() != "application/json"
         ):
             raise ValueError("invalid_request_body")
         raw = self.rfile.read(int(lengths[0]))
         if len(raw) != int(lengths[0]):
             raise ValueError("incomplete_request_body")
-        body = json.loads(raw.decode(), object_pairs_hook=_object, parse_constant=_constant)
-        return validate_request(body, self.server.served_model)
+        return validate_request(json.loads(raw.decode(), object_pairs_hook=_object, parse_constant=_constant), self.server.served_model)
 
     def do_POST(self):
         if not self._authorized():
@@ -431,20 +367,14 @@ class Handler(BaseHTTPRequestHandler):
                     break
                 chunk = {"id": request_id, "model": self.server.served_model, "choices": []}
                 if kind == "text":
-                    chunk["choices"] = [
-                        {"index": 0, "delta": {"content": value}, "finish_reason": None}
-                    ]
+                    chunk["choices"] = [{"index": 0, "delta": {"content": value}, "finish_reason": None}]
                     self._event(chunk)
                     continue
                 reason, prompt_tokens, completion_tokens = value
                 chunk["choices"] = [{"index": 0, "delta": {}, "finish_reason": reason}]
                 self._event(chunk)
                 chunk["choices"] = []
-                chunk["usage"] = {
-                    "prompt_tokens": prompt_tokens,
-                    "completion_tokens": completion_tokens,
-                    "total_tokens": prompt_tokens + completion_tokens,
-                }
+                chunk["usage"] = {"prompt_tokens": prompt_tokens, "completion_tokens": completion_tokens, "total_tokens": prompt_tokens + completion_tokens}
                 self._event(chunk)
                 self.wfile.write(b"data: [DONE]\n\n")
                 self.wfile.flush()
@@ -482,10 +412,7 @@ def main():
             key = os.environ.get(args.api_key_env)
             if not key or len(key) > 512 or any(not 33 <= ord(c) <= 126 for c in key):
                 raise ValueError("invalid_api_key_environment")
-        backend = MLXBackend(args.model, max_model_len=args.max_model_len)
-        with DiagnosticServer(
-            (args.host, args.port), backend, args.served_model_name, key
-        ) as server:
+        with DiagnosticServer((args.host, args.port), MLXBackend(args.model, max_model_len=args.max_model_len), args.served_model_name, key) as server:
             server.serve_forever()
     except KeyboardInterrupt:
         return 130

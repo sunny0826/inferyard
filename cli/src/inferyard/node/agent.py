@@ -19,10 +19,13 @@ from inferyard.node.tls import control_context
 from inferyard.node.tunnel import open_tunnel
 from inferyard.node.workspace_root import load_workspaces
 
-
 UPGRADE_REPLY_TIMEOUT = 10.0
 CONNECT_TIMEOUT = 15.0
 READ_TIMEOUT = 90.0
+
+
+def _err_response(request_id, code: str, message: str) -> dict:
+    return {"id": request_id, "ok": False, "error": {"code": code, "message": message}}
 
 
 class NodeAgent:
@@ -37,17 +40,11 @@ class NodeAgent:
         self.connect_timeout = CONNECT_TIMEOUT
         self.read_timeout = READ_TIMEOUT
         self.supervisor = ServiceSupervisor(
-            state_dir,
-            allowed_ports=self.config.get("allowed_tunnel_ports", ()),
-            event_sink=self.queue_event,
+            state_dir, allowed_ports=self.config.get("allowed_tunnel_ports", ()), event_sink=self.queue_event
         )
         self.jobs = JobRunner(state_dir, self.supervisor, event_sink=self.queue_event)
         self.downloads = NodeDownloadManager(
-            state_dir,
-            load_workspaces(state_dir)[0],
-            self.queue_event,
-            supervisor=self.supervisor,
-            jobs=self.jobs,
+            state_dir, load_workspaces(state_dir)[0], self.queue_event, supervisor=self.supervisor, jobs=self.jobs
         )
         self.rpc = NodeRPC(state_dir, self.supervisor, self.jobs, downloads=self.downloads)
         self.tasks: set[asyncio.Task] = set()
@@ -65,38 +62,29 @@ class NodeAgent:
     async def queue_event(self, event: str, data: dict) -> None:
         frame = {"event": event, "data": data}
         if self.writer is not None:
-            try:
+            with suppress(ConnectionError, OSError):
                 await self._send(frame)
                 return
-            except (ConnectionError, OSError):
-                pass
         if self.pending_events.full():
             self.pending_events.get_nowait()
         self.pending_events.put_nowait(frame)
 
     async def _send(self, frame: dict) -> None:
         async with self.write_lock:
-            writer = self.writer
-            if writer is None:
+            if self.writer is None:
                 raise ConnectionError("control connection is not active")
-            writer.write(protocol.encode_ndjson_frame(frame))
-            await writer.drain()
+            self.writer.write(protocol.encode_ndjson_frame(frame))
+            await self.writer.drain()
 
     def _hello(self) -> dict:
-        return {
-            "event": protocol.EVENT_HELLO,
-            "data": node_hello(self.config, self.state_dir),
-        }
+        return {"event": protocol.EVENT_HELLO, "data": node_hello(self.config, self.state_dir)}
 
     async def run_once(self, hub: str) -> None:
         host, port = parse_hub(hub)
         reader, writer = await asyncio.wait_for(
             asyncio.open_connection(
-                host,
-                port,
-                ssl=control_context(self.state_dir),
-                server_hostname=host,
-                limit=protocol.MAX_CONTROL_LINE_BYTES + 1,
+                host, port, ssl=control_context(self.state_dir),
+                server_hostname=host, limit=protocol.MAX_CONTROL_LINE_BYTES + 1,
             ),
             timeout=self.connect_timeout,
         )
@@ -107,20 +95,13 @@ class NodeAgent:
                 writer.write(protocol.encode_ndjson_frame(self._hello()))
                 await writer.drain()
                 while self._unsent_event is not None or not self.pending_events.empty():
-                    frame = (
-                        self._unsent_event
-                        if self._unsent_event is not None
-                        else self.pending_events.get_nowait()
-                    )
+                    frame = self._unsent_event if self._unsent_event is not None else self.pending_events.get_nowait()
                     self._unsent_event = frame
                     writer.write(protocol.encode_ndjson_frame(frame))
                     await writer.drain()
                     self._unsent_event = None
                 self.writer = writer
-            while not self.stopping:
-                line = await self._read_line(reader)
-                if not line:
-                    break
+            while not self.stopping and (line := await self._read_line(reader)):
                 frame = protocol.decode_ndjson_frame(line)
                 if "method" in frame:
                     self._track(self._answer(frame))
@@ -138,11 +119,8 @@ class NodeAgent:
                 await asyncio.wait_for(writer.wait_closed(), 2)
 
     async def _read_line(self, reader: asyncio.StreamReader) -> bytes:
-        read = asyncio.ensure_future(reader.readline())
-        wake = asyncio.ensure_future(self.wake.wait())
-        await asyncio.wait(
-            {read, wake}, timeout=self.read_timeout, return_when=asyncio.FIRST_COMPLETED
-        )
+        read, wake = asyncio.ensure_future(reader.readline()), asyncio.ensure_future(self.wake.wait())
+        await asyncio.wait({read, wake}, timeout=self.read_timeout, return_when=asyncio.FIRST_COMPLETED)
         wake.cancel()
         if read.done():
             return read.result()
@@ -154,12 +132,8 @@ class NodeAgent:
         try:
             await self._reply(frame)
         finally:
-            upgrade = OWNED_UPGRADE.get()
-            if upgrade is not None:
-                if not upgrade.done():
-                    upgrade.add_done_callback(self._restart_if_upgraded)
-                else:
-                    self._restart_if_upgraded(upgrade)
+            if (upgrade := OWNED_UPGRADE.get()) is not None:
+                upgrade.add_done_callback(self._restart_if_upgraded) if not upgrade.done() else self._restart_if_upgraded(upgrade)
 
     async def _reply(self, frame: dict) -> None:
         request_id = frame.get("id")
@@ -169,34 +143,18 @@ class NodeAgent:
             params = frame.get("params", {})
             if not isinstance(params, dict):
                 raise RPCError("invalid_params", "RPC params must be an object")
-            result = await self.rpc.call(frame["method"], params)
-            response = {"id": request_id, "ok": True, "result": result}
+            response = {"id": request_id, "ok": True, "result": await self.rpc.call(frame["method"], params)}
         except RPCError as exc:
             response = {"id": request_id, "ok": False, "error": exc.as_dict()}
         except Exception as exc:
-            response = {
-                "id": request_id,
-                "ok": False,
-                "error": {"code": "internal_error", "message": type(exc).__name__},
-            }
+            response = _err_response(request_id, "internal_error", type(exc).__name__)
         try:
-            if frame.get("method") == protocol.METHOD_NODE_CLI_UPGRADE:
-                await asyncio.wait_for(self._send(response), UPGRADE_REPLY_TIMEOUT)
-            else:
-                await self._send(response)
-        except TimeoutError:
-            return
+            coro = self._send(response)
+            await (asyncio.wait_for(coro, UPGRADE_REPLY_TIMEOUT) if frame.get("method") == protocol.METHOD_NODE_CLI_UPGRADE else coro)
         except ValueError as exc:
-            fallback = {
-                "id": request_id,
-                "ok": False,
-                "error": {"code": "response_too_large", "message": str(exc)},
-            }
-            try:
-                await self._send(fallback)
-            except (ConnectionError, OSError):
-                return
-        except (ConnectionError, OSError):
+            with suppress(ConnectionError, OSError):
+                await self._send(_err_response(request_id, "response_too_large", str(exc)))
+        except (TimeoutError, ConnectionError, OSError):
             return
 
     def _restart_if_upgraded(self, upgrade: asyncio.Future) -> None:
@@ -209,59 +167,45 @@ class NodeAgent:
 
     def _open_tunnel(self, hub: str, data: dict) -> None:
         try:
-            stream_id = data["stream_id"]
-            target_port = data["target_port"]
-            service_id = data.get("service_id")
+            stream_id, target_port, service_id = data["stream_id"], data["target_port"], data.get("service_id")
             if not self.supervisor.allows_port(target_port, service_id):
                 raise PermissionError("unmanaged tunnel port")
         except (KeyError, TypeError, PermissionError):
             return
         self._track(
             open_tunnel(
-                state_dir=self.state_dir,
-                hub=hub,
-                stream_id=stream_id,
-                target_port=target_port,
-                service_id=service_id,
-                supervisor=self.supervisor,
+                state_dir=self.state_dir, hub=hub, stream_id=stream_id,
+                target_port=target_port, service_id=service_id, supervisor=self.supervisor,
             ),
             tunnel=True,
         )
 
     async def run(self) -> None:
-        attempt = 0
-        last_warning: tuple[str, str] | None = None
+        attempt, last_warning = 0, None
         while not self.stopping:
             connected_any = False
             for hub in self.hubs:
-                upgrade = self.rpc.upgrade_task
-                if upgrade is not None and not upgrade.done():
+                if (upgrade := self.rpc.upgrade_task) is not None and not upgrade.done():
                     await asyncio.wait([upgrade])
                 if self.stopping:
                     break
                 try:
                     await self.run_once(hub)
-                    connected_any = True
-                    attempt = 0
-                    last_warning = None
+                    connected_any, attempt, last_warning = True, 0, None
                 except (ConnectionError, OSError, TimeoutError, ValueError) as exc:
                     if not self.stopping:
                         reason = format_connect_failure(exc)
                         if (hub, reason) != last_warning:
                             last_warning = (hub, reason)
-                            print(
-                                f"node agent: connection to {hub} failed ({reason}); retrying",
-                                file=sys.stderr,
-                            )
+                            print(f"node agent: connection to {hub} failed ({reason}); retrying", file=sys.stderr)
                 if self.stopping:
                     break
             if self.stopping:
                 break
             if not connected_any:
                 attempt += 1
-            delay = min(60.0, 0.25 * (2 ** min(attempt, 8)))
             with suppress(TimeoutError):
-                await asyncio.wait_for(self.wake.wait(), delay)
+                await asyncio.wait_for(self.wake.wait(), min(60.0, 0.25 * (2 ** min(attempt, 8))))
 
     async def close(self, *, stop_services: bool = False) -> None:
         self.stopping = True

@@ -3,7 +3,6 @@ package mcp
 import (
 	"context"
 	"encoding/json"
-	"os"
 	"strings"
 	"time"
 
@@ -80,25 +79,6 @@ func nodeTools() []Tool {
 				Annotations: writeAnnotations("Manage Node Pairing", false, true),
 			},
 			Handler: handleNodePairing,
-		},
-		{
-			Meta: ToolMeta{
-				Name:        "node_ssh_connect",
-				Description: "Parse an SSH command, connect a remote node over SSH (password only via password_env), inspect pending SSH host key requests, or decide a host key with explicit option ('trust_once', 'trust_and_save', 'reject').",
-				InputSchema: objSchema(map[string]any{
-					"action":          enumProp("SSH action.", "parse", "connect", "pending_hostkeys", "decide_hostkey"),
-					"command":         strProp("SSH command string (for parse/connect)."),
-					"display_name":    strProp("Optional display name (for connect)."),
-					"password_env":    strProp("Optional environment variable name holding SSH password (never pass raw passwords)."),
-					"cli_version":     strProp("Optional CLI version (for connect)."),
-					"download_source": strProp("Optional download source (for connect)."),
-					"download_proxy":  strProp("Optional download proxy (for connect)."),
-					"request_id":      strProp("Pending host key request_id (for decide_hostkey)."),
-					"option":          enumProp("Explicit host key decision (for decide_hostkey).", "trust_once", "trust_and_save", "reject"),
-				}, "action"),
-				Annotations: writeAnnotations("SSH Remote Node", false, true),
-			},
-			Handler: handleNodeSSHConnect,
 		},
 		{
 			Meta: ToolMeta{
@@ -326,70 +306,6 @@ func handleNodePairing(ctx context.Context, svc *core.Service, raw json.RawMessa
 		return rec, nil
 	default:
 		return nil, newToolError("invalid_request", "action must be start, status, cancel, or decide")
-	}
-}
-
-func handleNodeSSHConnect(ctx context.Context, svc *core.Service, raw json.RawMessage) (any, error) {
-	args, err := decodeArgs[struct {
-		Action         string `json:"action"`
-		Command        string `json:"command"`
-		DisplayName    string `json:"display_name"`
-		PasswordEnv    string `json:"password_env"`
-		CLIVersion     string `json:"cli_version"`
-		DownloadSource string `json:"download_source"`
-		DownloadProxy  string `json:"download_proxy"`
-		RequestID      string `json:"request_id"`
-		Option         string `json:"option"`
-	}](raw)
-	if err != nil {
-		return nil, err
-	}
-	switch args.Action {
-	case "parse":
-		if err := requireNonEmpty(args.Command, "command"); err != nil {
-			return nil, err
-		}
-		parsed, apiE := svc.ParseSSHCommand(args.Command)
-		if apiE != nil {
-			return nil, apiErr(apiE)
-		}
-		return parsed, nil
-	case "connect":
-		if err := requireNonEmpty(args.Command, "command"); err != nil {
-			return nil, err
-		}
-		var password string
-		if envName := strings.TrimSpace(args.PasswordEnv); envName != "" {
-			password = os.Getenv(envName)
-		}
-		rec, apiE := svc.ConnectSSHNode(ctx, remote.SSHConnectRequest{
-			Command:        args.Command,
-			DisplayName:    args.DisplayName,
-			Password:       password,
-			CLIVersion:     args.CLIVersion,
-			DownloadSource: args.DownloadSource,
-			DownloadProxy:  args.DownloadProxy,
-		})
-		if apiE != nil {
-			return nil, apiErr(apiE)
-		}
-		return rec, nil
-	case "pending_hostkeys":
-		return map[string]any{"pending_requests": svc.PendingHostKeyRequests()}, nil
-	case "decide_hostkey":
-		if err := requireNonEmpty(args.RequestID, "request_id"); err != nil {
-			return nil, err
-		}
-		opt := remote.HostKeyOption(args.Option)
-		if opt != remote.HostKeyTrustOnce && opt != remote.HostKeyTrustAndSave && opt != remote.HostKeyReject {
-			return nil, newToolError("invalid_request", "option must be trust_once, trust_and_save, or reject")
-		}
-		if apiE := svc.DecideHostKey(remote.HostKeyDecision{RequestID: args.RequestID, Option: opt}); apiE != nil {
-			return nil, apiErr(apiE)
-		}
-		return map[string]any{"decided": true, "request_id": args.RequestID, "option": args.Option}, nil
-	default:
-		return nil, newToolError("invalid_request", "action must be parse, connect, pending_hostkeys, or decide_hostkey")
 	}
 }
 

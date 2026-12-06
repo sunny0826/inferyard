@@ -5,10 +5,10 @@ from __future__ import annotations
 import json
 import os
 import subprocess
-import tempfile
 from pathlib import Path
 
-from inferyard.node.tls import normalize_fingerprint, spki_sha256, der_from_pem
+from inferyard._io import atomic_write_bytes
+from inferyard.node.tls import der_from_pem, normalize_fingerprint, spki_sha256
 
 CONFIG_NAME = "agent_config.json"
 _SECRET_NAMES = ("ca.pem", "client.pem", "client.key", CONFIG_NAME)
@@ -24,24 +24,13 @@ def windows_acl_command(path: Path, sid: str, *, is_dir: bool | None = None) -> 
         raise ValueError("invalid Windows user SID")
     directory = path.is_dir() if is_dir is None else is_dir
     grant = f"*{sid}:(OI)(CI)F" if directory else f"*{sid}:F"
-    return [
-        "icacls",
-        str(path),
-        "/inheritance:r",
-        "/grant:r",
-        grant,
-    ]
+    return ["icacls", str(path), "/inheritance:r", "/grant:r", grant]
 
 
 def current_windows_sid(*, runner=subprocess.run) -> str:
     completed = runner(
-        ["whoami", "/user", "/fo", "csv", "/nh"],
-        check=True,
-        capture_output=True,
-        text=True,
-        encoding="mbcs" if os.name == "nt" else "utf-8",
-        errors="replace",
-        timeout=10,
+        ["whoami", "/user", "/fo", "csv", "/nh"], check=True, capture_output=True, text=True,
+        encoding="mbcs" if os.name == "nt" else "utf-8", errors="replace", timeout=10,
     )
     first = completed.stdout.splitlines()[0]
     fields = [part.strip().strip('"') for part in first.split(",")]
@@ -61,20 +50,7 @@ def secure_directory(path: Path) -> Path:
 
 
 def _write_private(path: Path, content: bytes) -> None:
-    fd, temporary = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
-    temporary_path = Path(temporary)
-    try:
-        with os.fdopen(fd, "wb") as stream:
-            stream.write(content)
-            stream.flush()
-            os.fsync(stream.fileno())
-        if os.name != "nt":
-            os.chmod(temporary_path, 0o600)
-        os.replace(temporary_path, path)
-        if os.name != "nt":
-            os.chmod(path, 0o600)
-    finally:
-        temporary_path.unlink(missing_ok=True)
+    atomic_write_bytes(path, content, prefix=f".{path.name}.", suffix="", mode=0o600, sync_parent=False)
 
 
 def _restrict_windows(paths: list[Path], *, runner=subprocess.run, sid: str | None = None) -> None:
@@ -84,12 +60,7 @@ def _restrict_windows(paths: list[Path], *, runner=subprocess.run, sid: str | No
 
 
 def save_pairing(
-    state_dir: Path,
-    response: dict,
-    *,
-    ca_sha256: str,
-    autostart_mode: str,
-    runner=subprocess.run,
+    state_dir: Path, response: dict, *, ca_sha256: str, autostart_mode: str, runner=subprocess.run,
 ) -> dict:
     required = ("node_id", "ca_cert_pem", "client_cert_pem", "client_key_pem")
     if any(not isinstance(response.get(key), str) or not response[key] for key in required):
@@ -105,16 +76,10 @@ def save_pairing(
     if any(path.exists() or path.is_symlink() for path in paths):
         raise FileExistsError("node credentials already exist")
     config = {
-        "schema_version": 1,
-        "node_id": response["node_id"],
-        "display_name": response.get("display_name"),
-        "hub_addrs": hubs,
-        "ca_sha256": pinned,
-        "ca_file": "ca.pem",
-        "client_cert_file": "client.pem",
-        "client_key_file": "client.key",
-        "autostart_mode": autostart_mode,
-        "allowed_tunnel_ports": [],
+        "schema_version": 1, "node_id": response["node_id"],
+        "display_name": response.get("display_name"), "hub_addrs": hubs, "ca_sha256": pinned,
+        "ca_file": "ca.pem", "client_cert_file": "client.pem", "client_key_file": "client.key",
+        "autostart_mode": autostart_mode, "allowed_tunnel_ports": [],
     }
     uv_path = os.environ.get("INFERYARD_UV", "")
     if os.path.isabs(uv_path):

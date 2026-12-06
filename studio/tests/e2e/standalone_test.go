@@ -2,7 +2,6 @@ package e2e
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"io"
@@ -100,9 +99,7 @@ func setupWindowsCommunityFake(t *testing.T, workspace string) {
 	if err != nil {
 		t.Fatalf("read Windows community profile: %v", err)
 	}
-	sum := sha256.Sum256(rawProfile)
-	profileDigest := hex.EncodeToString(sum[:])
-
+	profileDigest := hex.EncodeToString(sha256Of(rawProfile))
 	var profile struct {
 		Profile                string            `json:"profile"`
 		Platform               string            `json:"platform"`
@@ -122,11 +119,7 @@ func setupWindowsCommunityFake(t *testing.T, workspace string) {
 	if err := json.Unmarshal(rawProfile, &profile); err != nil {
 		t.Fatalf("parse Windows community profile: %v", err)
 	}
-
 	root := filepath.Join(workspace, "engines", "fake-llama")
-	if err := os.MkdirAll(root, 0o755); err != nil {
-		t.Fatal(err)
-	}
 	manifestPath := filepath.Join(root, filepath.FromSlash(profile.RuntimeLibraryManifest))
 	if err := os.MkdirAll(filepath.Dir(manifestPath), 0o755); err != nil {
 		t.Fatal(err)
@@ -167,38 +160,28 @@ func setupWindowsCommunityFake(t *testing.T, workspace string) {
 		t.Fatal(err)
 	}
 	exePath := filepath.Join(root, filepath.FromSlash(profile.EngineBinary))
-	out, err := exec.Command(csc, "/nologo", "/optimize+", "/target:exe", "/out:"+exePath, srcPath).CombinedOutput()
-	if err != nil {
+	if out, err := exec.Command(csc, "/nologo", "/optimize+", "/target:exe", "/out:"+exePath, srcPath).CombinedOutput(); err != nil {
 		t.Fatalf("compile Windows fake server with csc.exe failed: %v\n%s", err, string(out))
 	}
 	info, err := os.Stat(exePath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if exeBytes <= 0 || info.Size() > exeBytes {
-		t.Fatalf("compiled fake llama-server.exe size=%d exceeds profile member size=%d", info.Size(), exeBytes)
+	if err != nil || info.Size() > exeBytes {
+		t.Fatalf("compiled fake llama-server.exe stat/size mismatch: err=%v info=%v max=%d", err, info, exeBytes)
 	}
 	if err := os.Truncate(exePath, exeBytes); err != nil {
 		t.Fatalf("pad fake llama-server.exe to %d bytes: %v", exeBytes, err)
 	}
 
 	writeJSONFile(t, filepath.Join(root, "runtime-receipt.json"), map[string]any{
-		"kind":                     "community_runtime_receipt.v1",
-		"schema_version":           3,
-		"profile":                  profile.Profile,
-		"profile_sha256":           profileDigest,
-		"platform":                 profile.Platform,
-		"architecture":             profile.Architecture,
-		"mode":                     profile.Mode,
-		"engine_release":           profile.EngineRelease,
-		"archives":                 profile.Archives,
-		"engine_binary":            profile.EngineBinary,
+		"kind": "community_runtime_receipt.v1", "schema_version": 3,
+		"profile": profile.Profile, "profile_sha256": profileDigest,
+		"platform": profile.Platform, "architecture": profile.Architecture,
+		"mode": profile.Mode, "engine_release": profile.EngineRelease,
+		"archives": profile.Archives, "engine_binary": profile.EngineBinary,
 		"runtime_library_manifest": profile.RuntimeLibraryManifest,
 		"engine_sha256":            profile.Libraries["llama-server.exe"],
 		"libraries":                profile.Libraries,
 		"version":                  map[string]any{"argv": []string{"--version"}, "returncode": 0, "stdout": "ok", "stderr": ""},
-		"model_requests_sent":      0,
-		"ready_to_run":             false,
+		"model_requests_sent":      0, "ready_to_run": false,
 	})
 }
 
@@ -210,10 +193,7 @@ func TestStandaloneServeLifecycle(t *testing.T) {
 
 	assets := writeFakeAssets(t)
 	placeFakeModel(t, env.Models, assets.Model)
-	wantModelPath := filepath.Join(env.Models, filepath.Base(assets.Model))
-	if eval, err := filepath.EvalSymlinks(wantModelPath); err == nil {
-		wantModelPath = eval
-	}
+	wantModelPath := evalPath(filepath.Join(env.Models, filepath.Base(assets.Model)))
 
 	if runtime.GOOS == "windows" {
 		setupWindowsCommunityFake(t, env.Workspace)
@@ -221,60 +201,19 @@ func TestStandaloneServeLifecycle(t *testing.T) {
 		stageFakeEngineBinary(t, filepath.Join(env.Workspace, "engines", "fake-llama", "llama-server"), "standalone")
 	}
 
-	service, err := core.New(ctx, env.Options)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		shutdownCtx, stop := context.WithTimeout(context.Background(), 30*time.Second)
-		defer stop()
-		_ = service.Shutdown(shutdownCtx)
-	}()
-
-	mustJSON := func(v any) json.RawMessage {
-		data, _ := json.Marshal(v)
-		return data
-	}
-	if _, e := service.UpdateSettings(map[string]json.RawMessage{
-		"inferyard_path": mustJSON(cli),
-		"workspace_root": mustJSON(env.Workspace),
-	}); e != nil {
-		t.Fatal(e)
-	}
+	service := newTestService(t, env, 30*time.Second, false)
+	updateSettings(t, service, map[string]any{"inferyard_path": cli, "workspace_root": env.Workspace})
 	_ = service.RefreshAssets()
-
 	if !service.ServeSupported(ctx) {
 		t.Fatalf("expected synced CLI to support standalone serve")
 	}
-
-	var modelName, engineName string
-	deadline := time.Now().Add(30 * time.Second)
-	for time.Now().Before(deadline) {
-		reg := service.Registry()
-		for _, m := range reg.Models {
-			if m.Available && strings.HasSuffix(m.Name, ".gguf") {
-				modelName = m.Name
-			}
-		}
-		for _, e := range reg.Engines {
-			if strings.Contains(e.Path, "fake-llama") || strings.Contains(e.Name, "fake-llama") {
-				engineName = e.Name
-			}
-		}
-		if modelName != "" && engineName != "" {
-			break
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	if modelName == "" || engineName == "" {
-		t.Fatalf("failed to discover fake assets in registry: model=%q engine=%q", modelName, engineName)
-	}
+	modelName, engineName := discoverFakeAssets(t, service, func(m core.ModelAsset) bool {
+		return strings.HasSuffix(m.Name, ".gguf")
+	})
 
 	const wantCtx int64 = 2048
 	state, apiErr := service.StartStandalone(ctx, core.StandaloneStartRequest{
-		Model:       modelName,
-		Engine:      engineName,
-		ContextSize: wantCtx,
+		Model: modelName, Engine: engineName, ContextSize: wantCtx,
 	})
 	if apiErr != nil {
 		t.Fatalf("StartStandalone failed: %+v", apiErr)
@@ -285,95 +224,57 @@ func TestStandaloneServeLifecycle(t *testing.T) {
 	waitEngineRunning(t, service, 30*time.Second)
 	running := service.Engine()
 
-	resp, err := http.Get(running.Endpoint + "/v1/models")
-	if err != nil {
-		t.Fatalf("GET /v1/models failed: %v", err)
-	}
-	body, _ := io.ReadAll(resp.Body)
-	_ = resp.Body.Close()
+	status, body := httpGetBody(t, running.Endpoint+"/v1/models")
 	var modelsResp struct {
 		Data []struct {
 			ID string `json:"id"`
 		} `json:"data"`
 	}
-	if resp.StatusCode != http.StatusOK || json.Unmarshal(body, &modelsResp) != nil ||
+	if status != http.StatusOK || json.Unmarshal(body, &modelsResp) != nil ||
 		len(modelsResp.Data) != 1 || modelsResp.Data[0].ID != DisplayName {
-		t.Fatalf("unexpected /v1/models response: status=%d body=%s (want exact id %q)", resp.StatusCode, string(body), DisplayName)
+		t.Fatalf("unexpected /v1/models response: status=%d body=%s (want exact id %q)", status, string(body), DisplayName)
 	}
 
-	propsResp, err := http.Get(running.Endpoint + "/props")
-	if err != nil {
-		t.Fatalf("GET /props failed: %v", err)
-	}
-	propsBody, _ := io.ReadAll(propsResp.Body)
-	_ = propsResp.Body.Close()
+	propsStatus, propsBody := httpGetBody(t, running.Endpoint+"/props")
 	var props struct {
 		ModelPath string `json:"model_path"`
 		Settings  struct {
 			NCtx int64 `json:"n_ctx"`
 		} `json:"default_generation_settings"`
 	}
-	if propsResp.StatusCode != http.StatusOK || json.Unmarshal(propsBody, &props) != nil {
-		t.Fatalf("unexpected /props response: status=%d body=%s", propsResp.StatusCode, string(propsBody))
+	if propsStatus != http.StatusOK || json.Unmarshal(propsBody, &props) != nil {
+		t.Fatalf("unexpected /props response: status=%d body=%s", propsStatus, string(propsBody))
 	}
-	gotModelPath := props.ModelPath
-	if eval, err := filepath.EvalSymlinks(gotModelPath); err == nil {
-		gotModelPath = eval
-	}
-	if props.Settings.NCtx != wantCtx || filepath.Clean(gotModelPath) != filepath.Clean(wantModelPath) {
-		t.Fatalf("fake engine received wrong args: n_ctx=%d (want %d), model=%q (want %q)", props.Settings.NCtx, wantCtx, gotModelPath, wantModelPath)
+	if props.Settings.NCtx != wantCtx || filepath.Clean(evalPath(props.ModelPath)) != filepath.Clean(wantModelPath) {
+		t.Fatalf("fake engine received wrong args: n_ctx=%d (want %d), model=%q (want %q)", props.Settings.NCtx, wantCtx, props.ModelPath, wantModelPath)
 	}
 
 	ownerFile := filepath.Join(env.Workspace, "engine-owners", core.ServiceIDFor(modelName, engineName)+".json")
 	rawOwner, err := os.ReadFile(ownerFile)
-	if err != nil {
-		t.Fatalf("expected per-service owner file while running: %v", err)
-	}
-	if !strings.Contains(string(rawOwner), `"origin":"standalone"`) {
-		t.Fatalf("owner file missing standalone origin: %s", string(rawOwner))
+	if err != nil || !strings.Contains(string(rawOwner), `"origin":"standalone"`) {
+		t.Fatalf("expected standalone owner file: err=%v raw=%s", err, string(rawOwner))
 	}
 
 	if _, stopErr := service.StopEngine(); stopErr != nil {
 		t.Fatalf("StopEngine failed: %+v", stopErr)
 	}
-	stopDeadline := time.Now().Add(15 * time.Second)
-	for time.Now().Before(stopDeadline) {
-		if service.Engine().State == "stopped" {
-			break
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	if service.Engine().State != "stopped" {
-		t.Fatalf("engine did not stop, state=%+v", service.Engine())
-	}
+	waitEngineStopped(t, service, 15*time.Second)
 	if _, err := os.Stat(ownerFile); !os.IsNotExist(err) {
 		t.Fatalf("expected owner file removed after stop, err=%v", err)
 	}
 
-	countServePrepare := func() int {
-		n := 0
-		for _, rec := range env.Recorder.Records() {
-			if len(rec.Argv) >= 3 && rec.Argv[1] == "serve" && rec.Argv[2] == "prepare" {
-				n++
-			}
-		}
-		return n
-	}
-	if got := countServePrepare(); got != 1 {
+	if got := countServePrepare(env.Recorder); got != 1 {
 		t.Fatalf("expected 1 serve prepare call after first start, got %d", got)
 	}
 	if _, apiErr := service.StartStandalone(ctx, core.StandaloneStartRequest{
-		Model:       modelName,
-		Engine:      engineName,
-		ContextSize: wantCtx,
+		Model: modelName, Engine: engineName, ContextSize: wantCtx,
 	}); apiErr != nil {
 		t.Fatalf("2nd StartStandalone failed: %+v", apiErr)
 	}
 	waitEngineRunning(t, service, 30*time.Second)
-	if got := countServePrepare(); got != 1 {
+	if got := countServePrepare(env.Recorder); got != 1 {
 		t.Fatalf("expected reuse to skip serve prepare, calls=%d", got)
 	}
-
 	if _, stopErr := service.StopEngine(); stopErr != nil {
 		t.Fatalf("2nd StopEngine failed: %+v", stopErr)
 	}

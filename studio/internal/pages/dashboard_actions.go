@@ -2,23 +2,22 @@ package pages
 
 import (
 	"context"
-	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/inferyard"
-	"inferyard/studio/internal/l10n"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+
+	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/inferyard"
+	"inferyard/studio/internal/l10n"
 )
 
 func (w *viewState) active() *inferyard.BundleProgress {
 	if w.progress != nil {
 		for i := range w.progress.Bundles {
-			if len(w.task.bundles) > 0 && !slices.Contains(w.task.bundles, w.progress.Bundles[i].Bundle) {
-				continue
-			}
-			if w.progress.Bundles[i].Phase != "run_complete" {
-				return &w.progress.Bundles[i]
+			b := &w.progress.Bundles[i]
+			if (len(w.task.bundles) == 0 || slices.Contains(w.task.bundles, b.Bundle)) && b.Phase != "run_complete" {
+				return b
 			}
 		}
 	}
@@ -31,10 +30,7 @@ func (w *viewState) bindTarget() *inferyard.BundleProgress {
 	}
 	for i := range w.progress.Bundles {
 		b := &w.progress.Bundles[i]
-		if len(w.task.bundles) > 0 && !slices.Contains(w.task.bundles, b.Bundle) {
-			continue
-		}
-		if b.Phase == "run_complete" {
+		if (len(w.task.bundles) > 0 && !slices.Contains(w.task.bundles, b.Bundle)) || b.Phase == "run_complete" {
 			continue
 		}
 		if b.NextAction == "bind" || b.BoundPath == nil {
@@ -43,6 +39,7 @@ func (w *viewState) bindTarget() *inferyard.BundleProgress {
 	}
 	return w.active()
 }
+
 func activeRunTask(tasks []core.RunTask) *core.RunTask {
 	var fallback *core.RunTask
 	for i := range tasks {
@@ -57,23 +54,14 @@ func activeRunTask(tasks []core.RunTask) *core.RunTask {
 	return fallback
 }
 
-func (w *viewState) running() *core.RunTask {
-	return activeRunTask(w.tasks)
-}
+func (w *viewState) running() *core.RunTask { return activeRunTask(w.tasks) }
 
-func executeMessage(r core.WizardResult) string {
-	if len(r.Tasks) > 0 {
-		return l10n.TR("dashboard.toast.run_started")
-	}
-	return l10n.TR("dashboard.toast.action_done")
-}
 func (w *viewState) baseCommand() []string {
 	if w.progress == nil {
 		return nil
 	}
-	b := w.active()
 	command := emptyText(w.progress.NextCommand)
-	if b != nil && b.NextAction == "resume" {
+	if b := w.active(); b != nil && b.NextAction == "resume" {
 		command = emptyText(b.NextCommand)
 	}
 	args, e := inferyard.SplitCommand(command)
@@ -88,6 +76,7 @@ func (w *viewState) baseCommand() []string {
 	}
 	return args
 }
+
 func (w *viewState) nextCommand() string {
 	args := w.baseCommand()
 	if args == nil {
@@ -95,8 +84,7 @@ func (w *viewState) nextCommand() string {
 	}
 	if w.progress.NextAction == "bind" {
 		pid, _, _ := strings.Cut(w.process, " · ")
-		args = setArg(args, "--pid", pid)
-		args = setArg(args, "--endpoint", w.bindEndpoint)
+		args = setArg(setArg(args, "--pid", pid), "--endpoint", w.bindEndpoint)
 	}
 	return commandOf(args)
 }
@@ -145,6 +133,17 @@ func (w *viewState) bindCommand(pid, endpoint string) (string, *core.ApiError) {
 	return commandOf(args), nil
 }
 
+func runWizardCommand(ctx context.Context, execute func(context.Context, core.WizardRequest) (core.WizardResult, *core.ApiError), command string) *core.ApiError {
+	r, e := execute(ctx, core.WizardRequest{Command: command})
+	if e != nil {
+		return e
+	}
+	if r.ExitCode != 0 {
+		return wizardFailure(r)
+	}
+	return nil
+}
+
 func (w *viewState) startEngine() {
 	if w.simulate(previewStartEngine) {
 		return
@@ -156,9 +155,7 @@ func (w *viewState) startEngine() {
 	if !w.beginStart() {
 		return
 	}
-	b := w.active()
-	candidate := w.candidate
-	bundle, workspace := *b, w.progress.Workspace
+	candidate, bundle, workspace := w.candidate, *w.active(), w.progress.Workspace
 	ctx, cancel := context.WithCancel(w.ctx)
 	w.taskCancel = cancel
 	w.guideWork(func() (string, *core.ApiError) {
@@ -189,16 +186,13 @@ func (w *viewState) startEngine() {
 		if e != nil {
 			return "", e
 		}
-		r, e := w.service.WizardExecute(ctx, core.WizardRequest{Command: command})
-		if e != nil {
+		if e := runWizardCommand(ctx, w.service.WizardExecute, command); e != nil {
 			return "", e
-		}
-		if r.ExitCode != 0 {
-			return "", wizardFailure(r)
 		}
 		return l10n.TR("dashboard.toast.service_started_bound"), nil
 	})
 }
+
 func (w *viewState) stopEngine() {
 	if w.simulate(previewStopEngine) {
 		return
@@ -208,6 +202,7 @@ func (w *viewState) stopEngine() {
 		return l10n.TR("dashboard.toast.stop_requested"), e
 	})
 }
+
 func setArg(args []string, flag, value string) []string {
 	for i, a := range args {
 		if a == flag && i+1 < len(args) {
@@ -217,6 +212,7 @@ func setArg(args []string, flag, value string) []string {
 	}
 	return append(args, flag, value)
 }
+
 func commandOf(args []string) string {
 	out := make([]string, len(args))
 	for i, a := range args {
@@ -255,13 +251,7 @@ func (w *viewState) executeBindingFor(target, command string, e *core.ApiError) 
 	w.taskCancel = cancel
 	w.guideWork(func() (string, *core.ApiError) {
 		defer cancel()
-		r, e := w.service.WizardExecute(ctx, core.WizardRequest{Command: command})
-		if e != nil {
-			w.updateView(func() { w.failBindingFor(target, e) })
-			return "", e
-		}
-		if r.ExitCode != 0 {
-			e := wizardFailure(r)
+		if e := runWizardCommand(ctx, w.service.WizardExecute, command); e != nil {
 			w.updateView(func() { w.failBindingFor(target, e) })
 			return "", e
 		}
@@ -282,9 +272,7 @@ func (w *viewState) updateView(fn func()) {
 	w.win.Update(fn)
 }
 
-func (w *viewState) stepConnection() {
-	w.bindFailure, w.failedBundle = nil, ""
-}
+func (w *viewState) stepConnection() { w.bindFailure, w.failedBundle = nil, "" }
 
 func (w *viewState) beginStart() bool {
 	if w.busy || w.running() != nil || w.candidate == "" || w.active() == nil {
@@ -302,11 +290,9 @@ func (w *viewState) beginAttempt() {
 }
 
 func (w *viewState) failBinding(e *core.ApiError) {
-	if e == nil {
-		return
+	if e != nil {
+		w.bindFailure, w.failure = e, e
 	}
-	w.bindFailure = e
-	w.failure = e
 }
 
 func (w *viewState) failBindingFor(bundle string, e *core.ApiError) {
@@ -321,19 +307,14 @@ func (w *viewState) failBindingFor(bundle string, e *core.ApiError) {
 
 func (w *viewState) clearRecoveredBinding() {
 	w.engineFailureCleared = w.engineFailureKey()
-	w.bindFailure = nil
+	w.bindFailure, w.task.failure, w.failure = nil, nil, nil
 	if w.task.stage == "bind" {
 		w.task.stage = ""
 	}
-	w.task.failure = nil
-	w.failure = nil
 }
 
 func managedOwnsBundle(b inferyard.BundleProgress, state core.EngineState) bool {
-	if state.State != "running" || state.Candidate == "" || b.CandidatePath == nil {
-		return false
-	}
-	return state.Candidate == *b.CandidatePath
+	return state.State == "running" && state.Candidate != "" && b.CandidatePath != nil && state.Candidate == *b.CandidatePath
 }
 
 func executeExistingBundle(ctx context.Context, b inferyard.BundleProgress, workspace string, state core.EngineState, execute func(context.Context, core.WizardRequest) (core.WizardResult, *core.ApiError)) *core.ApiError {
@@ -349,19 +330,14 @@ func executeExistingBundle(ctx context.Context, b inferyard.BundleProgress, work
 		if state.State != "running" {
 			return core.Err("invalid_request")
 		}
-		args = setArg(args, "--endpoint-url", state.Endpoint)
-		args = setArg(args, "--server-pid", strconv.FormatInt(state.Pid, 10))
+		args = setArg(setArg(args, "--endpoint-url", state.Endpoint), "--server-pid", strconv.FormatInt(state.Pid, 10))
 	case managedOwnsBundle(b, state):
 		command, out, e := benchmarkBindCommand(workspace, b, state)
 		if e != nil {
 			return e
 		}
-		r, e := execute(ctx, core.WizardRequest{Command: command})
-		if e != nil {
+		if e := runWizardCommand(ctx, execute, command); e != nil {
 			return e
-		}
-		if r.ExitCode != 0 {
-			return wizardFailure(r)
 		}
 		args = []string{"run", "--config", filepath.Join(out, "config.toml")}
 	case b.NextAction == "run" && b.BoundPath != nil:
@@ -371,14 +347,7 @@ func executeExistingBundle(ctx context.Context, b inferyard.BundleProgress, work
 	if ctx.Err() != nil {
 		return core.Err("cancelled")
 	}
-	r, e := execute(ctx, core.WizardRequest{Command: commandOf(args)})
-	if e != nil {
-		return e
-	}
-	if r.ExitCode != 0 {
-		return wizardFailure(r)
-	}
-	return nil
+	return runWizardCommand(ctx, execute, commandOf(args))
 }
 
 func prepareEnvironmentSteps(ctx context.Context, readiness func() core.Readiness, install func(context.Context) (string, *core.ApiError), provision func() *core.ApiError, execute func(context.Context, core.WizardRequest) (core.WizardResult, *core.ApiError)) *core.ApiError {
@@ -400,12 +369,8 @@ func prepareEnvironmentSteps(ctx context.Context, readiness func() core.Readines
 		if pathError(out) != "" {
 			return core.Err("invalid_request")
 		}
-		result, e := execute(ctx, core.WizardRequest{Command: commandOf([]string{"init", "--out", out})})
-		if e != nil {
+		if e := runWizardCommand(ctx, execute, commandOf([]string{"init", "--out", out})); e != nil {
 			return e
-		}
-		if result.ExitCode != 0 {
-			return wizardFailure(result)
 		}
 		r = readiness()
 	}
@@ -420,6 +385,7 @@ func prepareEnvironmentSteps(ctx context.Context, readiness func() core.Readines
 	}
 	return nil
 }
+
 func (s *viewState) prepareEnvironment() {
 	if !s.ready.Workspace.Initialized && s.ready.Workspace.Path != nil && pathError(*s.ready.Workspace.Path) != "" {
 		s.submissionFailed(core.Err("invalid_request"))
@@ -432,23 +398,20 @@ func (s *viewState) prepareEnvironment() {
 	s.guideWorkAs("prepare-env", func() (string, *core.ApiError) {
 		defer s.updateView(func() { s.cliInstallStatus = "" })
 		if paths := s.service.BoundPaths(); paths != nil && !s.service.Readiness().Workspace.Initialized {
-			result, e := s.service.WizardExecute(s.ctx, core.WizardRequest{Command: commandOf([]string{"init", "--out", paths.Workspace})})
-			if e != nil {
+			if e := runWizardCommand(s.ctx, s.service.WizardExecute, commandOf([]string{"init", "--out", paths.Workspace})); e != nil {
 				return "", e
-			}
-			if result.ExitCode != 0 {
-				return "", wizardFailure(result)
 			}
 		}
 		upgradedOutdated := false
 		e := prepareEnvironmentSteps(s.ctx, s.service.Readiness, func(ctx context.Context) (string, *core.ApiError) {
+			onMsg := func(message string) { s.updateView(func() { s.cliInstallStatus = message }) }
 			var path string
 			var installErr *core.ApiError
 			if s.service.Readiness().CLI.Status == "outdated" {
 				upgradedOutdated = true
-				path, installErr = s.service.UpgradeCLI(ctx, func(message string) { s.updateView(func() { s.cliInstallStatus = message }) })
+				path, installErr = s.service.UpgradeCLI(ctx, onMsg)
 			} else {
-				path, installErr = s.service.InstallCLI(ctx, func(message string) { s.updateView(func() { s.cliInstallStatus = message }) })
+				path, installErr = s.service.InstallCLI(ctx, onMsg)
 			}
 			if installErr == nil {
 				snap := s.captureCLIRecoverySnapshot()

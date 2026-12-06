@@ -1,8 +1,6 @@
 package e2e
 
 import (
-	"context"
-	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -48,7 +46,8 @@ func TestContextSpeedPublicCLI(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Studio rejected real CLI: %v", err)
 	}
-	if len(result.Samples) != 5 || result.Summary == nil || result.Measurement.ValidCount != 5 || result.Summary.Columns.Time.Median != 0.4 || result.Summary.Columns.Prefill.Median != 250 || result.Summary.Columns.Decode.Median != 510 {
+	if len(result.Samples) != 5 || result.Summary == nil || result.Measurement.ValidCount != 5 ||
+		result.Summary.Columns.Time.Median != 0.4 || result.Summary.Columns.Prefill.Median != 250 || result.Summary.Columns.Decode.Median != 510 {
 		t.Fatalf("wrong production projection: %+v", result)
 	}
 	t.Logf("Synthetic CLI result and original hash evidence: %s", output)
@@ -61,7 +60,6 @@ func TestStartContextSpeed64KFreshWorkspace(t *testing.T) {
 	}
 	cli := ResolveCLI(t)
 	env := NewEnv(t, cli)
-	ctx := context.Background()
 
 	if err := os.MkdirAll(env.Models, 0o700); err != nil {
 		t.Fatal(err)
@@ -80,73 +78,27 @@ func TestStartContextSpeed64KFreshWorkspace(t *testing.T) {
 		}
 	}
 
-	service, err := core.New(ctx, env.Options)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		shutdownCtx, stop := context.WithTimeout(context.Background(), 30*time.Second)
-		defer stop()
-		_ = service.Shutdown(shutdownCtx)
-	}()
-
-	mustJSON := func(v any) json.RawMessage {
-		data, _ := json.Marshal(v)
-		return data
-	}
-	if _, e := service.UpdateSettings(map[string]json.RawMessage{
-		"inferyard_path": mustJSON(cli),
-		"workspace_root": mustJSON(env.Workspace),
-	}); e != nil {
-		t.Fatal(e)
-	}
+	service := newTestService(t, env, 30*time.Second, false)
+	updateSettings(t, service, map[string]any{"inferyard_path": cli, "workspace_root": env.Workspace})
 	_ = service.RefreshAssets()
-
-	var modelName, engineName string
-	deadline := time.Now().Add(30 * time.Second)
-	for time.Now().Before(deadline) {
-		reg := service.Registry()
-		for _, m := range reg.Models {
-			if m.Available && m.Name == "fake-speed-262k.gguf" {
-				modelName = m.Name
-			}
-		}
-		for _, e := range reg.Engines {
-			if strings.Contains(e.Path, "fake-llama") || strings.Contains(e.Name, "fake-llama") {
-				engineName = e.Name
-			}
-		}
-		if modelName != "" && engineName != "" {
-			break
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	if modelName == "" || engineName == "" {
-		t.Fatalf("failed to discover fake speed assets: model=%q engine=%q", modelName, engineName)
-	}
-
-	for time.Now().Before(deadline) {
-		if !service.Device().Refreshing && !service.Registry().Refreshing {
-			break
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
+	modelName, engineName := discoverFakeAssets(t, service, func(m core.ModelAsset) bool {
+		return m.Name == "fake-speed-262k.gguf"
+	})
+	waitUntil(t, 30*time.Second, 25*time.Millisecond, "device and registry idle", func() bool {
+		return !service.Device().Refreshing && !service.Registry().Refreshing
+	})
 	_ = service.Settings()
 	beforeSeq := len(env.Recorder.Records())
 
 	started, apiErr := service.StartContextSpeed(core.StartContextSpeedRequest{
-		Model:   modelName,
-		Engine:  engineName,
-		Context: 65536,
+		Model: modelName, Engine: engineName, Context: 65536,
 	})
 	if apiErr != nil {
 		t.Fatalf("StartContextSpeed failed: %+v", apiErr)
 	}
 
-	var reachedRunningOrQueued bool
 	var opsDir string
-	waitDeadline := time.Now().Add(45 * time.Second)
-	for time.Now().Before(waitDeadline) {
+	waitUntil(t, 45*time.Second, 50*time.Millisecond, "context-speed queued/running; stderr="+lastStderr(env.Recorder), func() bool {
 		for _, task := range service.RunTasks() {
 			if task.TaskId != started.TaskId {
 				continue
@@ -158,25 +110,16 @@ func TestStartContextSpeed64KFreshWorkspace(t *testing.T) {
 				opsDir = task.ContextSpeed.Operations
 				stage := task.ContextSpeed.Stage
 				if stage == "queued" || stage == "running" || task.State == "running" || task.ContextSpeed.Plan != nil {
-					reachedRunningOrQueued = true
-					break
+					return true
 				}
 			}
 		}
-		if reachedRunningOrQueued {
-			break
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	if !reachedRunningOrQueued {
-		t.Fatalf("context-speed task did not reach queued/running within timeout; stderr=%s", lastStderr(env.Recorder))
-	}
-
+		return false
+	})
 	_, _ = service.CancelRun(started.TaskId)
 
-	records := env.Recorder.Records()[beforeSeq:]
 	var preBindCLICmds []string
-	for _, rec := range records {
+	for _, rec := range env.Recorder.Records()[beforeSeq:] {
 		if len(rec.Argv) < 2 {
 			continue
 		}
@@ -192,10 +135,9 @@ func TestStartContextSpeed64KFreshWorkspace(t *testing.T) {
 	if len(preBindCLICmds) != 1 || preBindCLICmds[0] != "config create" {
 		t.Fatalf("expected strictly 1 pre-engine CLI call ('config create'), got %v", preBindCLICmds)
 	}
-	if _, err := os.Stat(filepath.Join(opsDir, "bound", "selected", "config.toml")); err != nil {
-		t.Fatalf("expected bound config.toml to exist: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(opsDir, "plans", "selected", "plan.json")); err != nil {
-		t.Fatalf("expected frozen plan.json to exist: %v", err)
+	for _, rel := range []string{filepath.Join("bound", "selected", "config.toml"), filepath.Join("plans", "selected", "plan.json")} {
+		if _, err := os.Stat(filepath.Join(opsDir, rel)); err != nil {
+			t.Fatalf("expected %s to exist: %v", rel, err)
+		}
 	}
 }

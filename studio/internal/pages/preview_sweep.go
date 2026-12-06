@@ -4,12 +4,17 @@ package pages
 
 import (
 	"encoding/json"
-	"os"
+	"fmt"
 	"strconv"
-	"time"
 
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/inferyard"
+)
+
+const (
+	previewComboLlama = "preview-engine · llama-server"
+	previewComboMLX   = "preview-mlx · mlx_lm.server"
+	previewComboDir   = "Qwen3-4B-MLX-4bit"
 )
 
 func previewSweepHardware() core.SweepHardware {
@@ -22,56 +27,25 @@ func previewSweepHardware() core.SweepHardware {
 	}
 }
 
-func previewSweepBase(s *viewState) core.StandaloneStartRequest {
-	model := s.model
-	if model == "" {
-		model = "Qwen3-8B-Q4_K_M.gguf"
-	}
-	engine := s.engine
-	if engine == "" {
-		engine = "llama.cpp"
-	}
-	gpuAll := -1
-	threads := 8
-	return core.StandaloneStartRequest{
-		Model:       model,
-		Engine:      engine,
-		ContextSize: 16384,
-		GPULayers:   &gpuAll,
-		Threads:     &threads,
-	}
-}
-
 func previewSweepCommand(req core.StandaloneStartRequest) []string {
-	cmd := []string{
-		"/preview/engines/llama-server",
-		"-m", "/preview/models/" + req.Model,
-		"-c", strconv.FormatInt(req.ContextSize, 10),
-	}
+	cmd := []string{"/preview/engines/llama-server", "-m", "/preview/models/" + req.Model, "-c", strconv.FormatInt(req.ContextSize, 10)}
 	if req.GPULayers != nil {
 		cmd = append(cmd, "--n-gpu-layers", strconv.Itoa(*req.GPULayers))
 	}
 	if req.Threads != nil {
 		cmd = append(cmd, "--threads", strconv.Itoa(*req.Threads))
 	}
-	cmd = append(cmd, req.ExtraArgs...)
-	return cmd
+	return append(cmd, req.ExtraArgs...)
 }
 
 func previewSweepMetrics(passed, valid int64, complete bool, tps, peakGiB float64) *core.ReportCompareMetrics {
-	p, v, c, speed := passed, valid, complete, tps
-	peak := peakGiB * (1 << 30)
 	m := &core.ReportCompareMetrics{
-		Passed:                &p,
-		Valid:                 &v,
-		QualityComplete:       &c,
-		OutputTokensPerSecond: &speed,
-		DecodeTokensPerSecond: &speed,
-		PeakMemoryBytes:       &peak,
+		Passed: previewValue(passed), Valid: previewValue(valid), QualityComplete: previewValue(complete),
+		OutputTokensPerSecond: previewValue(tps), DecodeTokensPerSecond: previewValue(tps),
+		PeakMemoryBytes: previewValue(peakGiB * (1 << 30)),
 	}
 	if complete && valid > 0 {
-		rate := float64(passed) / float64(valid)
-		m.Rate = &rate
+		m.Rate = previewValue(float64(passed) / float64(valid))
 	}
 	return m
 }
@@ -89,13 +63,9 @@ func previewSweepRegisterReport(s *viewState, item core.SweepItem, model string)
 		return
 	}
 	run := &idx.Runs[0]
-	run.Source.RunID = item.RunID
-	run.Source.Path = item.RunPath
-	run.Model = model
-	run.Profile.Title = previewValue(model)
+	run.Source.RunID, run.Source.Path, run.Model, run.Profile.Title = item.RunID, item.RunPath, model, previewValue(model)
 	run.Facets.BundleLabel = core.SweepBundle
-	run.Dashboard.Quality.Numerator = item.Metrics.Passed
-	run.Dashboard.Quality.Denominator = item.Metrics.Valid
+	run.Dashboard.Quality.Numerator, run.Dashboard.Quality.Denominator = item.Metrics.Passed, item.Metrics.Valid
 	if item.Metrics.QualityComplete != nil {
 		run.Dashboard.Quality.Complete = *item.Metrics.QualityComplete
 		if *item.Metrics.QualityComplete {
@@ -108,13 +78,10 @@ func previewSweepRegisterReport(s *viewState, item core.SweepItem, model string)
 		if run.Dashboard.Throughput == nil {
 			run.Dashboard.Throughput = &core.ReportThroughput{}
 		}
-		tps := *item.Metrics.OutputTokensPerSecond
-		run.Dashboard.Throughput.OutputTokensPerSecond = &tps
+		run.Dashboard.Throughput.OutputTokensPerSecond = previewValue(*item.Metrics.OutputTokensPerSecond)
 	}
 	if item.Metrics.PeakMemoryBytes != nil {
-		peak := *item.Metrics.PeakMemoryBytes
-		run.Dashboard.SampledPeakRSSBytes = &peak
-		run.Dashboard.SampledPeakRSSReason = nil
+		run.Dashboard.SampledPeakRSSBytes, run.Dashboard.SampledPeakRSSReason = previewValue(*item.Metrics.PeakMemoryBytes), nil
 	}
 	ps.indexes[item.ReportPath] = &idx
 	modified := item.FinishedAt
@@ -123,342 +90,125 @@ func previewSweepRegisterReport(s *viewState, item core.SweepItem, model string)
 	}
 	var runPaths []*string
 	if item.RunPath != "" {
-		rp := item.RunPath
-		runPaths = []*string{&rp}
+		runPaths = []*string{previewValue(item.RunPath)}
 	}
 	summary := core.ReportSummary{
-		ReportId:     item.ReportPath,
-		Path:         item.ReportPath,
-		ModifiedAt:   previewValue(modified),
-		RunIds:       []string{item.RunID},
-		RunPaths:     runPaths,
-		RunSummaries: []core.ReportListRun{core.ReportListRunFromStudioRun(*run)},
+		ReportId: item.ReportPath, Path: item.ReportPath, ModifiedAt: previewValue(modified),
+		RunIds: []string{item.RunID}, RunPaths: runPaths, RunSummaries: []core.ReportListRun{core.ReportListRunFromStudioRun(*run)},
 	}
-	replaced := false
 	for i := range s.reports {
 		if s.reports[i].ReportId == summary.ReportId {
 			s.reports[i] = summary
-			replaced = true
-			break
+			return
 		}
 	}
-	if !replaced {
-		s.reports = append([]core.ReportSummary{summary}, s.reports...)
-	}
-}
-
-func previewSweepSeedHistoryRun(s *viewState, runID, runPath, status, startedAt, finishedAt string) {
-	model, engine, bundle := s.model, s.engine, core.SweepBundle
-	started, finished := startedAt, finishedAt
-	s.history.StandaloneRuns = append([]core.RunSummary{{
-		RunId:      runID,
-		Path:       runPath,
-		ModelName:  &model,
-		Engine:     &engine,
-		Bundle:     &bundle,
-		Status:     status,
-		Sealed:     status == "complete",
-		StartedAt:  &started,
-		FinishedAt: &finished,
-	}}, s.history.StandaloneRuns...)
+	s.reports = append([]core.ReportSummary{summary}, s.reports...)
 }
 
 func previewSweepConfigScene(s *viewState) {
-	s.downloads = nil
-	s.selected = "benchmarks"
-	s.benchFlowOpen = true
-	s.benchmarksTab = benchmarksTabTasks
+	s.downloads, s.selected, s.benchFlowOpen, s.benchmarksTab = nil, "benchmarks", true, benchmarksTabTasks
 	s.closeSweep()
 	w := s.ensureSpeedWorkspace()
-	w.selected = false
-	w.sweep = true
-	w.typeTab = 2
-	w.typeTabSeen = 2
+	w.selected, w.sweep, w.typeTab, w.typeTabSeen = false, true, 2, 2
 	l := s.sweepState()
-	l.mode = sweepModeParams
-	l.speedFloor = "20"
+	l.mode, l.speedFloor, l.plan, l.planKey = sweepModeParams, "20", nil, ""
 	l.values[core.RunParamFlashAttn] = map[string]bool{"on": true, "off": true}
 	l.values[core.RunParamKVCacheType] = map[string]bool{"f16": true, "q8_0": true}
-	l.plan = nil
-	l.planKey = ""
 }
 
-func previewSweepRunningScene(s *viewState) {
-	s.downloads = nil
-	base := previewSweepBase(s)
-	req0 := base
-	req0.ExtraArgs = []string{"-fa", "on", "-ctk", "f16", "-ctv", "f16"}
-	req1 := base
-	req1.ExtraArgs = []string{"-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0"}
-	req2 := base
-	req2.ExtraArgs = []string{"-fa", "off", "-ctk", "f16", "-ctv", "f16"}
-	req3 := base
-	req3.ExtraArgs = []string{"-fa", "off", "-ctk", "q8_0", "-ctv", "q8_0"}
-
-	now := time.Now().UTC()
-	rec := core.SweepRecord{
-		SchemaVersion: 1,
-		ID:            "previewrun000001",
-		NodeID:        core.LocalNodeID,
-		State:         core.SweepStateRunning,
-		CreatedAt:     now.Add(-2*time.Minute - 15*time.Second).Format(time.RFC3339),
-		UpdatedAt:     now.Format(time.RFC3339),
-		Family:        "llama-cpp",
-		Bundle:        core.SweepBundle,
-		ReasoningMode: core.ReasoningModeOff,
-		SpeedFloorTPS: 20,
-		Base:          base,
-		Axes: []core.SweepAxis{
-			{Field: core.RunParamFlashAttn, Values: []string{"on", "off"}},
-			{Field: core.RunParamKVCacheType, Values: []string{"f16", "q8_0"}},
-		},
-		Hardware: previewSweepHardware(),
-		Items: []core.SweepItem{
-			{
-				SweepPlanItem: core.SweepPlanItem{
-					Index:   0,
-					Values:  map[core.RunParamField]string{core.RunParamFlashAttn: "on", core.RunParamKVCacheType: "f16"},
-					Request: req0,
-					Status:  core.SweepItemDone,
-				},
-				RunID:      "preview-sweep-run-0",
-				RunPath:    "/preview/results/preview-sweep-run-0",
-				ReportPath: "preview-sweep-report-run-0",
-				Command:    previewSweepCommand(req0),
-				StartedAt:  "2026-11-30T10:00:10Z",
-				FinishedAt: "2026-11-30T10:01:40Z",
-				Metrics:    previewSweepMetrics(106, 120, true, 39.4, 7.25),
-			},
-			{
-				SweepPlanItem: core.SweepPlanItem{
-					Index:   1,
-					Values:  map[core.RunParamField]string{core.RunParamFlashAttn: "on", core.RunParamKVCacheType: "q8_0"},
-					Request: req1,
-					Status:  core.SweepItemRunning,
-				},
-				Command: previewSweepCommand(req1),
-			},
-			{
-				SweepPlanItem: core.SweepPlanItem{
-					Index:   2,
-					Values:  map[core.RunParamField]string{core.RunParamFlashAttn: "off", core.RunParamKVCacheType: "f16"},
-					Request: req2,
-					Status:  core.SweepItemPending,
-				},
-			},
-			{
-				SweepPlanItem: core.SweepPlanItem{
-					Index:   3,
-					Values:  map[core.RunParamField]string{core.RunParamFlashAttn: "off", core.RunParamKVCacheType: "q8_0"},
-					Request: req3,
-					Status:  core.SweepItemExcluded,
-					Reason:  core.SweepExcludeInvalidCombo,
-				},
-			},
-		},
-	}
-	previewSweepRegisterReport(s, rec.Items[0], base.Model)
-	s.sweeps = []core.SweepRecord{rec}
-	previewSweepSeedHistoryRun(s, rec.Items[0].RunID, rec.Items[0].RunPath, "complete", rec.Items[0].StartedAt, rec.Items[0].FinishedAt)
-	s.openSweep(rec.ID)
+func previewComboAssets(s *viewState) {
+	s.registry.Engines = append(s.registry.Engines, core.EngineAsset{Name: previewComboMLX, Family: "mlx-lm", Kind: "local_installation", Version: "0.26.3"})
+	s.checks.Engines[previewComboMLX] = core.EngineEligibility{State: core.EngineCheckEligible, Family: "mlx-lm", VerificationScope: "installation"}
+	s.registry.Models = append(s.registry.Models, core.ModelAsset{Name: previewComboDir, Format: "directory", Available: true})
 }
 
-func previewSweepPartialFailedScene(s *viewState) {
-	s.downloads = nil
-	base := previewSweepBase(s)
-	est, avail := 42.6, 36.0
-	req0 := base
-	req0.ContextSize = 8192
-	req1 := base
-	req1.ContextSize = 16384
-	req2 := base
-	req2.ContextSize = 32768
-	req3 := base
-	req3.ContextSize = 65536
-
-	rec := core.SweepRecord{
-		SchemaVersion: 1,
-		ID:            "previewfail00002",
-		NodeID:        core.LocalNodeID,
-		State:         core.SweepStateInterrupted,
-		CreatedAt:     "2026-11-30T10:10:00Z",
-		UpdatedAt:     "2026-11-30T10:14:20Z",
-		Family:        "llama-cpp",
-		Bundle:        core.SweepBundle,
-		ReasoningMode: core.ReasoningModeOff,
-		SpeedFloorTPS: 20,
-		Base:          base,
-		Axes:          []core.SweepAxis{{Field: core.SweepAxisContextSize, Values: []string{"8192", "16384", "32768", "65536"}}},
-		Hardware:      previewSweepHardware(),
-		Items: []core.SweepItem{
-			{
-				SweepPlanItem: core.SweepPlanItem{Index: 0, Values: map[core.RunParamField]string{core.SweepAxisContextSize: "8192"}, Request: req0, Status: core.SweepItemDone},
-				RunID:         "preview-sweep-partial-0",
-				RunPath:       "/preview/results/preview-sweep-partial-0",
-				ReportPath:    "preview-sweep-report-partial-0",
-				Exclusivity:   core.ExclusivityExternal,
-				Command:       previewSweepCommand(req0),
-				StartedAt:     "2026-11-30T10:10:15Z",
-				FinishedAt:    "2026-11-30T10:12:10Z",
-				Metrics:       previewSweepMetrics(104, 120, true, 41.2, 6.10),
-			},
-			{
-				SweepPlanItem: core.SweepPlanItem{Index: 1, Values: map[core.RunParamField]string{core.SweepAxisContextSize: "16384"}, Request: req1, Status: core.SweepItemFailed},
-				Error:         &core.ApiError{Code: "engine_start_failed", Message: "CUDA/Metal buffer allocation failed"},
-				LogTail:       []string{"ggml_metal_buffer_init: failed to allocate 14.2 GiB", "llama_init_from_model: failed to initialize KV cache", "exit status 1"},
-				StartedAt:     "2026-11-30T10:12:20Z",
-				FinishedAt:    "2026-11-30T10:13:05Z",
-			},
-			{
-				SweepPlanItem: core.SweepPlanItem{Index: 2, Values: map[core.RunParamField]string{core.SweepAxisContextSize: "32768"}, Request: req2, Status: core.SweepItemPending},
-			},
-			{
-				SweepPlanItem: core.SweepPlanItem{
-					Index: 3, Values: map[core.RunParamField]string{core.SweepAxisContextSize: "65536"}, Request: req3,
-					Status: core.SweepItemExcluded, Reason: core.SweepExcludeMemoryExceeded, EstimatedGB: &est, AvailableGB: &avail,
-				},
-			},
-		},
+func previewSweepComboConfigScene(s *viewState) {
+	previewSweepConfigScene(s)
+	previewComboAssets(s)
+	l := s.sweepState()
+	l.mode = sweepModeCombo
+	cl := &l.combo
+	cl.init()
+	for _, e := range s.sweepComboEngineAssets() {
+		cl.engines[e.Name] = true
 	}
-	previewSweepRegisterReport(s, rec.Items[0], base.Model)
-	s.sweeps = []core.SweepRecord{rec}
-	previewSweepSeedHistoryRun(s, rec.Items[0].RunID, rec.Items[0].RunPath, "complete", rec.Items[0].StartedAt, rec.Items[0].FinishedAt)
-	s.openSweep(rec.ID)
-	r := s.sweepResultUI()
-	r.table.selectedKey = 1
-	r.expandedLog[1] = true
+	for _, m := range s.sweepComboModelAssets() {
+		cl.models[m.Name] = true
+	}
+	values, _ := cl.familyState("llama-cpp")
+	values[core.RunParamFlashAttn] = map[string]bool{"on": true, "off": true}
+	values[core.RunParamKVCacheType] = map[string]bool{"f16": true, "q8_0": true}
 }
 
-func previewSweepCompletedScene(s *viewState) {
-	s.downloads = nil
-	base := previewSweepBase(s)
-	req0 := base
-	req0.ExtraArgs = []string{"-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0"}
-	req1 := base
-	req1.ExtraArgs = []string{"-fa", "on", "-ctk", "f16", "-ctv", "f16"}
-	req2 := base
-	req2.ExtraArgs = []string{"-fa", "off", "-ctk", "f16", "-ctv", "f16"}
-	req3 := base
-	req3.ExtraArgs = []string{"-fa", "off", "-ctk", "q8_0", "-ctv", "q8_0"}
-
-	rec := core.SweepRecord{
-		SchemaVersion: 1,
-		ID:            "previewdone00003",
-		NodeID:        core.LocalNodeID,
-		State:         core.SweepStateCompleted,
-		CreatedAt:     "2026-11-30T10:20:00Z",
-		UpdatedAt:     "2026-11-30T10:28:45Z",
-		Family:        "llama-cpp",
-		Bundle:        core.SweepBundle,
-		ReasoningMode: core.ReasoningModeOff,
-		SpeedFloorTPS: 20,
-		Base:          base,
-		Axes: []core.SweepAxis{
-			{Field: core.RunParamFlashAttn, Values: []string{"on", "off"}},
-			{Field: core.RunParamKVCacheType, Values: []string{"q8_0", "f16"}},
-		},
-		Hardware: previewSweepHardware(),
-		Items: []core.SweepItem{
-			{
-				SweepPlanItem: core.SweepPlanItem{Index: 0, Values: map[core.RunParamField]string{core.RunParamFlashAttn: "on", core.RunParamKVCacheType: "q8_0"}, Request: req0, Status: core.SweepItemDone},
-				RunID:         "preview-sweep-done-0",
-				RunPath:       "/preview/results/preview-sweep-done-0",
-				ReportPath:    "preview-sweep-report-done-0",
-				Command:       previewSweepCommand(req0),
-				StartedAt:     "2026-11-30T10:20:10Z",
-				FinishedAt:    "2026-11-30T10:22:30Z",
-				Metrics:       previewSweepMetrics(112, 120, true, 46.8, 5.85),
-			},
-			{
-				SweepPlanItem: core.SweepPlanItem{Index: 1, Values: map[core.RunParamField]string{core.RunParamFlashAttn: "on", core.RunParamKVCacheType: "f16"}, Request: req1, Status: core.SweepItemDone},
-				RunID:         "preview-sweep-done-1",
-				RunPath:       "/preview/results/preview-sweep-done-1",
-				ReportPath:    "preview-sweep-report-done-1",
-				Exclusivity:   core.ExclusivityExternal,
-				Command:       previewSweepCommand(req1),
-				StartedAt:     "2026-11-30T10:22:45Z",
-				FinishedAt:    "2026-11-30T10:25:15Z",
-				Metrics:       previewSweepMetrics(110, 120, true, 38.4, 7.10),
-			},
-			{
-				SweepPlanItem: core.SweepPlanItem{Index: 2, Values: map[core.RunParamField]string{core.RunParamFlashAttn: "off", core.RunParamKVCacheType: "f16"}, Request: req2, Status: core.SweepItemDone},
-				RunID:         "preview-sweep-done-2",
-				RunPath:       "/preview/results/preview-sweep-done-2",
-				ReportPath:    "preview-sweep-report-done-2",
-				Command:       previewSweepCommand(req2),
-				StartedAt:     "2026-11-30T10:25:30Z",
-				FinishedAt:    "2026-11-30T10:28:10Z",
-				Metrics:       previewSweepMetrics(102, 120, false, 31.2, 7.35),
-			},
-			{
-				SweepPlanItem: core.SweepPlanItem{Index: 3, Values: map[core.RunParamField]string{core.RunParamFlashAttn: "off", core.RunParamKVCacheType: "q8_0"}, Request: req3, Status: core.SweepItemExcluded, Reason: core.SweepExcludeInvalidCombo},
-			},
-		},
+func previewSweepComboRecommendedScene(s *viewState) {
+	previewComboAssets(s)
+	small, q4, ll, mlx := "Preview-Small.gguf", "Preview-Model-Q4.gguf", previewComboLlama, previewComboMLX
+	done, excl := core.SweepItemDone, core.SweepItemExcluded
+	type rowSpec struct {
+		engine, family, model string
+		parent                *int
+		fa, kv, status        string
+		reason                string
+		passed                int64
+		tps, peak             float64
 	}
-	reco := core.RecommendSweep(rec.Items, rec.SpeedFloorTPS)
-	rec.Recommendation = &reco
-	s.sweeps = []core.SweepRecord{rec}
-	for i := 2; i >= 0; i-- {
-		it := rec.Items[i]
-		previewSweepRegisterReport(s, it, base.Model)
-		status := "complete"
-		if it.Metrics != nil && it.Metrics.QualityComplete != nil && !*it.Metrics.QualityComplete {
-			status = "partial"
+	rows := []rowSpec{
+		{engine: ll, family: "llama-cpp", model: q4, status: done, passed: 106, tps: 38.4, peak: 7.2},
+		{engine: ll, family: "llama-cpp", model: small, status: done, passed: 98, tps: 61.2, peak: 3.1},
+		{engine: ll, family: "llama-cpp", model: previewComboDir, status: excl, reason: core.SweepExcludeIncompatible},
+		{engine: mlx, family: "mlx-lm", model: q4, status: excl, reason: core.SweepExcludeIncompatible},
+		{engine: mlx, family: "mlx-lm", model: small, status: excl, reason: core.SweepExcludeIncompatible},
+		{engine: mlx, family: "mlx-lm", model: previewComboDir, status: done, passed: 104, tps: 14.2, peak: 3.4},
+		{engine: ll, family: "llama-cpp", model: q4, parent: previewValue(0), fa: "on", kv: "f16", status: done, passed: 107, tps: 41.9, peak: 6.8},
+		{engine: ll, family: "llama-cpp", model: q4, parent: previewValue(0), fa: "on", kv: "q8_0", status: done, passed: 105, tps: 47.3, peak: 6.8},
+		{engine: ll, family: "llama-cpp", model: q4, parent: previewValue(0), fa: "off", kv: "f16", status: done, passed: 104, tps: 33.0, peak: 6.8},
+		{engine: ll, family: "llama-cpp", model: q4, parent: previewValue(0), fa: "off", kv: "q8_0", status: excl, reason: core.SweepExcludeInvalidCombo},
+		{engine: ll, family: "llama-cpp", model: small, parent: previewValue(1), fa: "on", kv: "f16", status: done, passed: 99, tps: 66.8, peak: 2.7},
+		{engine: ll, family: "llama-cpp", model: small, parent: previewValue(1), fa: "on", kv: "q8_0", status: done, passed: 97, tps: 72.5, peak: 2.7},
+		{engine: ll, family: "llama-cpp", model: small, parent: previewValue(1), fa: "off", kv: "f16", status: done, passed: 96, tps: 55.1, peak: 2.7},
+		{engine: ll, family: "llama-cpp", model: small, parent: previewValue(1), fa: "off", kv: "q8_0", status: excl, reason: core.SweepExcludeInvalidCombo},
+	}
+	items := make([]core.SweepItem, len(rows))
+	for i, r := range rows {
+		req := core.StandaloneStartRequest{Model: r.model, Engine: r.engine, ContextSize: 8192}
+		var values map[core.RunParamField]string
+		if r.fa != "" {
+			values = map[core.RunParamField]string{core.RunParamFlashAttn: r.fa, core.RunParamKVCacheType: r.kv}
+			req.ExtraArgs = []string{"-fa", r.fa, "-ctk", r.kv, "-ctv", r.kv}
 		}
-		previewSweepSeedHistoryRun(s, it.RunID, it.RunPath, status, it.StartedAt, it.FinishedAt)
-	}
-	s.openSweep(rec.ID)
-	r := s.sweepResultUI()
-	r.table.selectedKey = 0
-	r.expandedCmd[0] = true
-}
-
-func previewReportsBatchesScene(s *viewState) {
-	previewSweepCompletedScene(s)
-	compare := previewReportSummary("compare-report")
-	s.reports = append(s.reports, compare)
-
-	seedPreviewNodes(s)
-	s.nodes.activeID = core.LocalNodeID
-	var unified []core.UnifiedReportSummary
-	for _, rep := range s.reports {
-		excl := core.ExclusivityExclusive
-		if rep.ReportId == "preview-sweep-report-done-1" {
-			excl = core.ExclusivityExternal
+		round := 1
+		if r.parent != nil {
+			round = 2
 		}
-		unified = append(unified, core.UnifiedReportSummary{
-			ReportSummary: rep,
-			ReportRef:     rep.ReportId,
-			NodeID:        core.LocalNodeID,
-			NodeName:      core.LocalNodeID,
-			Exclusivity:   excl,
-			SourceOnline:  true,
-		})
+		it := core.SweepItem{SweepPlanItem: core.SweepPlanItem{Index: i, Family: r.family, Values: values, Request: req, Status: r.status, Reason: r.reason}, Round: round, Parent: r.parent}
+		if r.status == done {
+			it.RunID = fmt.Sprintf("preview-combo-run-%d", i)
+			it.RunPath = "/preview/results/" + it.RunID
+			it.ReportPath = fmt.Sprintf("preview-combo-report-%d", i)
+			it.Command = previewSweepCommand(req)
+			it.StartedAt, it.FinishedAt = "2026-11-30T11:00:00Z", "2026-11-30T11:01:30Z"
+			it.Metrics = previewSweepMetrics(r.passed, 120, true, r.tps, r.peak)
+			previewSweepRegisterReport(s, it, r.model)
+		}
+		items[i] = it
 	}
-	remoteSweepID := "previewrem00004"
-	remoteSweep := s.sweeps[0]
-	remoteSweep.ID = remoteSweepID
-	remoteSweep.NodeID = previewWinNodeID
-	remoteSweep.Items = []core.SweepItem{s.sweeps[0].Items[0]}
-	remoteSweep.Items[0].RunID = "win-lfm2-run-1"
-	remoteSweep.Items[0].RunPath = `D:\inferyard\results\win-lfm2-run-1`
-	remoteSweep.Items[0].ReportPath = core.RemoteReportReference(previewWinNodeID, "rep-win-lfm2-1")
-	s.sweeps = append(s.sweeps, remoteSweep)
-
-	unified = append(unified, previewRemoteOfflineCUDAReport(
-		s, previewWinNodeID, "Win-RTX4090", "rep-win-lfm2-1",
-		"win-lfm2-run-1", `D:\inferyard\results\win-lfm2-run-1`,
-	))
-	s.nodes.unifiedReports = unified
-	s.nodes.reportsLoaded = true
-	if os.Getenv("INFERYARD_DEBUG_EXPAND_REPORTS") == "1" {
-		s.expandedReportCards = map[string]bool{"unified-report-compare-report": true}
+	hw := previewSweepHardware()
+	hw.EngineVersion, hw.EngineVersions = "", map[string]string{ll: "b5123", mlx: "0.26.3"}
+	reco := core.RecommendSweep(items, 20)
+	rec := core.SweepRecord{
+		SchemaVersion: 1, ID: "previewcomboreco", NodeID: core.LocalNodeID, State: core.SweepStateCompleted,
+		CreatedAt: "2026-11-30T11:00:00Z", UpdatedAt: "2026-11-30T11:24:00Z", Bundle: core.SweepBundle,
+		ReasoningMode: core.ReasoningModeOff, SpeedFloorTPS: 20, Base: items[0].Request, Hardware: hw,
+		Items: items, Mode: core.SweepModeCombo, Recommendation: &reco,
+		Combo: &core.SweepCombo{
+			Engines: []string{ll, mlx}, Models: []string{q4, small, previewComboDir}, ContextSize: 8192,
+			PromoteK: 3, TieQuestions: core.SweepTieQuestions, Promoted: []int{0, 1, 5}, PromotedAt: "2026-11-30T11:10:00Z",
+			Round2Axes: []core.SweepFamilyAxes{{Family: "llama-cpp", Axes: []core.SweepAxis{
+				{Field: core.RunParamFlashAttn, Values: []string{"on", "off"}},
+				{Field: core.RunParamKVCacheType, Values: []string{"f16", "q8_0"}},
+			}}},
+		},
 	}
-
-	if s.sweepResult != nil {
-		s.sweepResult.openedID = ""
-	}
-	s.closeOpenedReport()
-	s.selected = "reports"
-	s.reportsTab = reportsTabList
+	s.downloads, s.sweeps = nil, []core.SweepRecord{rec}
+	s.openSweep(rec.ID)
 }

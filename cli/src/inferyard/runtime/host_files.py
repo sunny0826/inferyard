@@ -79,12 +79,7 @@ def validate_state(value):
     require(type(value.get("schema_version")) is int and value["schema_version"] == 1)
     require(type(value.get("dirty")) is bool)
     fields = {
-        "dirty_token",
-        "run_id",
-        "kind",
-        "endpoint",
-        "server_pid",
-        "process_start_ticks",
+        "dirty_token", "run_id", "kind", "endpoint", "server_pid", "process_start_ticks",
         "request_id",
     }
     if value["dirty"] or fields & value.keys():

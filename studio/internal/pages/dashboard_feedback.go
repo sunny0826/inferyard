@@ -1,215 +1,20 @@
 package pages
 
 import (
+	"encoding/json"
+	"fmt"
+	"net"
+	"path/filepath"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/icons/remixicon"
+	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 )
-
-var knownErrorKeys = map[string]string{
-	"sweep_too_large":                                      "sweep.err.too_large",
-	"sweep_engine_unsupported":                             "sweep.err.engine_unsupported",
-	"sweep_nothing_to_run":                                 "sweep.err.nothing_to_run",
-	"sweep_corrupt":                                        "sweep.err.corrupt",
-	"device_check_timeout":                                 "sweep.err.device_check_timeout",
-	"device_check_unavailable":                             "sweep.err.device_check_unavailable",
-	"run_stop_timeout":                                     "sweep.err.run_stop_timeout",
-	"run_unreadable":                                       "sweep.err.run_unreadable",
-	"candidate_description_invalid":                        "err.candidate_description_invalid",
-	"candidate_endpoint_mismatch":                          "err.candidate_endpoint_mismatch",
-	"service_identity_unavailable":                         "err.service_identity_unavailable",
-	"previous_scope_incomplete":                            "err.previous_scope_incomplete",
-	"candidate_binding_invalid":                            "err.candidate_binding_invalid",
-	"engine_working_directory_invalid":                     "err.engine_isolation_invalid",
-	"engine_environment_invalid":                           "err.engine_isolation_invalid",
-	"engine_process_isolation_failed":                      "err.engine_isolation_invalid",
-	"engine_candidate_mismatch":                            "err.engine_candidate_mismatch",
-	"model_discovery_limit":                                "err.model_discovery_limit",
-	"model_discovery_unreadable":                           "err.model_discovery_unreadable",
-	"service_closing":                                      "err.service_closing",
-	"run_active":                                           "err.run_active",
-	"engine_orphaned":                                      "err.engine_orphaned",
-	"engine_owner_invalid":                                 "err.engine_owner_invalid",
-	"engine_owner_write_failed":                            "err.engine_owner_write_failed",
-	"engine_owner_remove_failed":                           "err.engine_owner_remove_failed",
-	"engine_stop_failed":                                   "err.engine_stop_failed",
-	"engine_stopping":                                      "err.engine_stopping",
-	"workspace_artifact_unreadable":                        "err.workspace_artifact_unreadable",
-	"workspace_busy":                                       "err.workspace_busy",
-	"engine_host_not_loopback":                             "err.engine_host_not_loopback",
-	"engine_credentials_forbidden":                         "err.engine_credentials_forbidden",
-	"engine_not_executable":                                "err.engine_not_executable",
-	"service_identity_unreadable":                          "err.service_identity_unreadable",
-	"unsupported_platform":                                 "err.unsupported_platform",
-	"device_preflight_blocked":                             "err.device_preflight_blocked",
-	"dirty_service_requires_bound_recovery":                "err.dirty_service_recovery_required",
-	"native_dirty_requires_bound_recovery":                 "err.dirty_service_recovery_required",
-	"old_service_still_alive":                              "err.old_service_still_alive",
-	"previous_local_process_still_alive":                   "err.old_service_still_alive",
-	"recovery_requires_new_process":                        "err.recovery_requires_new_process",
-	"no_local_model":                                       "err.no_local_model",
-	"blocked":                                              "err.blocked",
-	"preflight_missing":                                    "err.blocked",
-	"incomplete":                                           "err.incomplete",
-	"run_incomplete":                                       "err.incomplete",
-	"single_run_resume_not_supported":                      "err.single_run_resume_not_supported",
-	"not_resumable":                                        "err.not_resumable",
-	"duration_resume_requires_new_window":                  "err.duration_resume_requires_new_window",
-	"batch_plan_not_finished":                              "err.batch_plan_not_finished",
-	"cancelled":                                            "err.cancelled",
-	"output_name_exhausted":                                "err.output_name_exhausted",
-	"cli_blocked":                                          "err.cli_blocked",
-	"output_exists":                                        "err.output_exists",
-	"settings_incomplete":                                  "err.settings_incomplete",
-	"cli_unavailable":                                      "err.cli_unavailable",
-	"install_unsupported":                                  "err.install_unsupported",
-	"download_failed":                                      "err.download_failed",
-	"engine_install_failed":                                "err.engine_install_failed",
-	"install_checksum_failed":                              "err.install_checksum_failed",
-	"install_unpack_failed":                                "err.install_unpack_failed",
-	"install_failed":                                       "err.install_failed",
-	"cli_upgrade_failed":                                   "err.cli_upgrade_failed",
-	"install_version_unknown":                              "err.install_version_unknown",
-	"ac_power_required":                                    "err.ac_power_required",
-	"chat_template_unavailable":                            "err.chat_template_unavailable",
-	"model_acquire_incomplete":                             "err.model_acquire_incomplete",
-	"engine_acquire_incomplete":                            "err.engine_acquire_incomplete",
-	"engine_checksum_mismatch":                             "err.engine_checksum_mismatch",
-	"token_env_missing":                                    "err.token_env_missing",
-	"auth_required":                                        "err.auth_required",
-	"rate_limited":                                         "err.rate_limited",
-	"upstream_http_error":                                  "err.upstream_http_error",
-	"unexpected_content_encoding":                          "err.unexpected_content_encoding",
-	"network_timeout":                                      "err.network_timeout",
-	"connection_error":                                     "err.connection_error",
-	"transfer_error":                                       "err.transfer_error",
-	"disk_full":                                            "err.disk_full",
-	"disk_safety_budget_reached":                           "err.disk_safety_budget_reached",
-	"memory_safety_budget_reached":                         "err.memory_safety_budget_reached",
-	"permission_denied":                                    "err.permission_denied",
-	"engine_unpack_failed":                                 "err.engine_unpack_failed",
-	"engine_binary_missing":                                "err.engine_binary_missing",
-	"cli_outdated":                                         "err.cli_outdated",
-	"engine_check_error":                                   "err.engine_check_error",
-	"engine_check_invalid_response":                        "err.engine_check_invalid_response",
-	"invalid_library_manifest":                             "err.invalid_library_manifest",
-	"unsupported_engine_build":                             "err.unsupported_engine_build",
-	"unsupported_engine_build_requires_adapter_validation": "err.unsupported_engine_build",
-	"unsupported_runtime_profile":                          "err.unsupported_runtime_profile",
-	"runtime_receipt_invalid":                              "err.runtime_receipt_invalid",
-	"runtime_profile_mismatch":                             "err.runtime_profile_mismatch",
-	"runtime_asset_mismatch":                               "err.runtime_asset_mismatch",
-	"runtime_receipt_missing":                              "err.runtime_receipt_missing",
-	"engine_version_query_failed":                          "err.engine_version_query_failed",
-	"package_resource_invalid":                             "err.package_resource_invalid",
-	"io_error":                                             "err.io_error",
-	"invalid_input":                                        "err.invalid_input",
-	"invalid_params":                                       "err.invalid_params",
-	"candidate_mismatch":                                   "err.candidate_mismatch",
-	"engine_exited":                                        "err.engine_exited",
-	"engine_start_timeout":                                 "err.engine_start_timeout",
-	"startup_timeout":                                      "err.engine_start_timeout",
-	"engine_start_failed":                                  "err.engine_start_failed",
-	"engine_port_in_use":                                   "err.engine_port_in_use",
-	"service_discovery_invalid_response":                   "err.service_discovery_invalid_response",
-	"service_discovery_error":                              "err.service_discovery_error",
-	"service_discovery_unsupported_platform":               "err.service_discovery_unsupported_platform",
-	"listener_enumeration_failed":                          "err.listener_enumeration_failed",
-	"listener_table_incomplete":                            "err.listener_table_incomplete",
-	"listener_ownership_incomplete":                        "err.listener_ownership_incomplete",
-	"process_identity_unavailable":                         "err.process_identity_unavailable",
-	"models_timeout":                                       "err.models_timeout",
-	"models_unreachable":                                   "err.models_unreachable",
-	"models_http_1xx":                                      "err.models_http_1xx",
-	"models_http_3xx":                                      "err.models_http_3xx",
-	"models_http_4xx":                                      "err.models_http_4xx",
-	"models_http_5xx":                                      "err.models_http_5xx",
-	"models_invalid_response":                              "err.models_invalid_response",
-	"models_empty":                                         "err.models_empty",
-	"models_response_too_large":                            "err.models_response_too_large",
-	"health_timeout":                                       "err.health_timeout",
-	"health_unreachable":                                   "err.health_unreachable",
-	"startup_arguments_mismatch":                           "err.startup_arguments_mismatch",
-	"service_properties_mismatch":                          "err.service_properties_mismatch",
-	"service_process_unavailable":                          "err.service_process_unavailable",
-	"binding_progress_changed":                             "err.binding_progress_changed",
-	"report_unreadable":                                    "err.report_unreadable",
-	"report_export_failed":                                 "err.report_export_failed",
-	"unsupported_report_format":                            "err.unsupported_report_format",
-	"model_context_unsupported":                            "err.model_context_unsupported",
-	"initial_service_not_idle":                             "err.initial_service_not_idle",
-	"service_not_idle":                                     "err.service_not_idle",
-	"protocol_probe_failed":                                "err.protocol_probe_failed",
-	"warmup_failed":                                        "err.warmup_failed",
-	"service_stop_unconfirmed":                             "err.service_stop_unconfirmed",
-	"preflight_blocked":                                    "err.preflight_blocked",
-	"evidence_error":                                       "err.evidence_error",
-	"tool_internal_error":                                  "err.tool_internal_error",
-	"sampler_failed":                                       "err.sampler_failed",
-	"adapter_cleanup_failed":                               "err.adapter_cleanup_failed",
-	"verify_requires_artifact_directory":                   "err.verify_requires_artifact_directory",
-	"invalid_verify_artifact":                              "err.invalid_verify_artifact",
-	"unreadable_verify_artifact":                           "err.unreadable_verify_artifact",
-	"conflicting_verify_artifacts":                         "err.conflicting_verify_artifacts",
-	"context_budget_exceeded":                              "err.context_budget_exceeded",
-	"experiment_wall_budget_exhausted":                     "err.experiment_wall_budget_exhausted",
-	"operation_failed":                                     "err.operation_failed",
-	"unauthorized":                                         "err.unauthorized",
-	"host_key_changed":                                     "err.host_key_changed",
-	"tunnel_port_exhausted":                                "err.tunnel_port_exhausted",
-	"task_record_write_failed":                             "err.task_record_write_failed",
-	"output_root_outside_workspace":                        "err.output_root_outside_workspace",
-	"run_identity_mismatch":                                "err.run_identity_mismatch",
-	"cli_forced_or_unfinished_exit":                        "err.cli_forced_or_unfinished_exit",
-	"batch_not_created":                                    "err.batch_not_created",
-	"context_speed_invalid_response":                       "err.context_speed_invalid_response",
-	"batch_identity_mismatch":                              "err.batch_identity_mismatch",
-	"plan_identity_mismatch":                               "err.plan_identity_mismatch",
-	"trial_identity_mismatch":                              "err.trial_identity_mismatch",
-	"context_speed_unreadable":                             "err.context_speed_unreadable",
-	"model_unavailable":                                    "err.model_unavailable",
-	"engine_init_invalid_response":                         "err.engine_init_invalid_response",
-	"context_speed_report_forbidden":                       "err.context_speed_report_forbidden",
-	"node_upgrade_timeout":                                 "err.node_upgrade_timeout",
-	"node_upgrade_version_mismatch":                        "err.node_upgrade_version_mismatch",
-	"plan_invalid":                                         "err.plan_invalid",
-	"plan_unreadable":                                      "err.plan_unreadable",
-	"task_history_unreadable":                              "err.task_history_unreadable",
-	"task_interrupted":                                     "err.task_interrupted",
-	"task_record_invalid":                                  "err.task_record_invalid",
-	"invalid_or_unreadable_gguf":                           "err.invalid_or_unreadable_gguf",
-	"invalid_or_unreadable_ninfer":                         "err.invalid_or_unreadable_ninfer",
-	"serve_family_unsupported":                             "err.serve_family_unsupported",
-	"service_identity_changed":                             "err.service_identity_changed",
-	"serialization_mismatch":                               "err.serialization_mismatch",
-	"method_not_found":                                     "err.method_not_found",
-	"upgrade_in_progress":                                  "err.upgrade_in_progress",
-	"matrix_already_running":                               "err.matrix_already_running",
-	"matrix_plan_mismatch":                                 "err.matrix_plan_mismatch",
-	"output_not_empty":                                     "err.output_not_empty",
-	"too_many_trials":                                      "err.too_many_trials",
-	"version_mismatch":                                     "err.version_mismatch",
-	"host_lock_unavailable":                                "err.host_lock_unavailable",
-	"host_lock_dirty":                                      "err.host_lock_dirty",
-	"residual_process":                                     "err.residual_process",
-	"available_ram_below_threshold":                        "err.available_ram_below_threshold",
-	"vram_unobservable":                                    "err.vram_unobservable",
-	"free_vram_below_threshold":                            "err.free_vram_below_threshold",
-	"unsupported_format":                                   "err.unsupported_report_format",
-	"node_offline":                                         "core.err.node_offline",
-	"node_platform_unknown":                                "core.err.node_platform_unknown",
-	"remote_rpc_failed":                                    "core.err.remote_rpc_failed",
-	"cli_error":                                            "err.cli_error",
-	"invalid_request":                                      "err.invalid_request",
-	"not_found":                                            "err.not_found",
-	"conflict":                                             "err.conflict",
-	"internal_error":                                       "err.internal_error",
-	"error":                                                "err.error",
-	"unknown":                                              "err.unknown",
-}
 
 func human(code string) string {
 	if msg, ok := humanKnown(code); ok {
@@ -218,13 +23,9 @@ func human(code string) string {
 	return l10n.TRf("err.unknown_code", "code", code)
 }
 
-func humanKnown(code string) (string, bool) {
-	return humanKnownFor("", code)
-}
+func humanKnown(code string) (string, bool) { return humanKnownFor("", code) }
 
-func (s *viewState) guideWork(fn func() (string, *core.ApiError)) {
-	s.guideWorkAs("", fn)
-}
+func (s *viewState) guideWork(fn func() (string, *core.ApiError)) { s.guideWorkAs("", fn) }
 
 func (s *viewState) guideWorkAs(action string, fn func() (string, *core.ApiError)) {
 	if s.busy {
@@ -236,10 +37,7 @@ func (s *viewState) guideWorkAs(action string, fn func() (string, *core.ApiError
 			mapped := *e
 			headline, matched := resolveErrorHeadline(e)
 			if matched && strings.TrimSpace(stringDetail(e.Details, "detail")) == "" && !isBoilerplateErrorMessage(e.Code, e.Message, e.Details) {
-				details := make(map[string]any, len(e.Details)+1)
-				for k, v := range e.Details {
-					details[k] = v
-				}
+				details := cloneErrorDetails(e.Details)
 				details["detail"] = strings.TrimSpace(e.Message)
 				mapped.Details = details
 			}
@@ -253,8 +51,7 @@ func (s *viewState) guideWorkAs(action string, fn func() (string, *core.ApiError
 func (s *viewState) feedback(c *ui.Context) {
 	t := tokens(c)
 	if s.failure != nil && s.failurePage != "" && s.failurePage != s.selected {
-		s.failure = nil
-		s.failurePage = ""
+		s.failure, s.failurePage = nil, ""
 	}
 	showFailure := s.failure != nil && !s.stepOwnsError(s.failure)
 	collapseReveal(c, "feedback-failure-banner", showFailure, t.Density.Tight, func() {
@@ -262,26 +59,22 @@ func (s *viewState) feedback(c *ui.Context) {
 			if s.failure.Code == "workspace_artifact_unreadable" {
 				s.cleanWorkspaceArtifactsButton(c)
 			}
-			if outlineIconButton(c, remixicon.X, tr(c, "dashboard.feedback.close")).Clicked() {
-				s.failure = nil
-				s.failurePage = ""
-			}
+			outlineIconButton(c, remixicon.X, tr(c, "dashboard.feedback.close")).OnClick(func() {
+				s.failure, s.failurePage = nil, ""
+			})
 		})
 	})
 	collapseReveal(c, "feedback-refresh-failure", s.failure == nil && s.refreshFailure != "", t.Density.Tight, func() {
 		noticeBanner(c, noticeBannerOptions{
-			Kind:    stateDanger,
-			Size:    bannerCompact,
-			Message: s.refreshFailure,
+			Kind: stateDanger, Size: bannerCompact, Message: s.refreshFailure,
 			Actions: func() {
 				if s.refreshFailureCode == "workspace_artifact_unreadable" {
 					s.cleanWorkspaceArtifactsButton(c)
 				}
-				refreshIconButton(c, tr(c, "dashboard.feedback.retry"), s.refreshing).OnClick(s.refreshAction)
-				if outlineIconButton(c, remixicon.X, tr(c, "dashboard.feedback.close")).Clicked() {
-					s.refreshFailure = ""
-					s.refreshFailureCode = ""
-				}
+				refreshIconButton(c, tr(c, "common.retry"), s.refreshing).OnClick(s.refreshAction)
+				outlineIconButton(c, remixicon.X, tr(c, "dashboard.feedback.close")).OnClick(func() {
+					s.refreshFailure, s.refreshFailureCode = "", ""
+				})
 			},
 		})
 	})
@@ -312,13 +105,8 @@ func (s *viewState) cliUpgradeErrorVisible() bool {
 	if s.cliUpgrade.State != core.CLIUpgradeFailed || s.cliUpgrade.Error == nil {
 		return false
 	}
-	if s.cliUpgrade.Seq != 0 && s.cliUpgradeDismissedSeq == s.cliUpgrade.Seq {
-		return false
-	}
-	if s.cliUpgrade.Seq == 0 && s.cliUpgradeDismissedSeq != 0 {
-		return false
-	}
-	return true
+	return !(s.cliUpgrade.Seq != 0 && s.cliUpgradeDismissedSeq == s.cliUpgrade.Seq) &&
+		!(s.cliUpgrade.Seq == 0 && s.cliUpgradeDismissedSeq != 0)
 }
 
 func (s *viewState) cliUpgradeErrorMessage(c *ui.Context, e *core.ApiError) string {
@@ -326,10 +114,9 @@ func (s *viewState) cliUpgradeErrorMessage(c *ui.Context, e *core.ApiError) stri
 		return ""
 	}
 	if e.Code == "cli_upgrade_failed" {
-		return tr(c, "err.cli_upgrade_failed")
+		return tr(c, "core.install.err.auto_upgrade_failed")
 	}
-	detail := resolveErrorHeadlineText(e)
-	return trf(c, "onboarding.cli.auto_upgrade_failed", "error", detail)
+	return trf(c, "onboarding.cli.auto_upgrade_failed", "error", resolveErrorHeadlineText(e))
 }
 
 func (s *viewState) cliUpgradeBanner(c *ui.Context) {
@@ -339,31 +126,352 @@ func (s *viewState) cliUpgradeBanner(c *ui.Context) {
 		headline := s.cliUpgradeErrorMessage(c, s.cliUpgrade.Error)
 		errorRecoveryBannerWithHeadline(c, "", headline, s.cliUpgrade.Error, func() {
 			upgrading := s.actionBusy("upgrade-cli") || s.cliAutoUpgradeActive()
-			if primaryActionButton(c, tr(c, "dashboard.feedback.retry"), upgrading).Disabled(s.busy || upgrading).Clicked() {
-				s.upgradeCLI()
-			}
+			primaryActionButton(c, tr(c, "common.retry"), upgrading).Disabled(s.busy || upgrading).OnClick(s.upgradeCLI)
 			if s.selected != "settings" {
-				if button(c, tr(c, "onboarding.setup.open_settings")).Disabled(s.busy).Clicked() {
-					s.openGeneralSettings()
-				}
+				button(c, tr(c, "common.action.go_settings")).Disabled(s.busy).OnClick(s.openGeneralSettings)
 			}
-			if ghostButton(c, tr(c, "dashboard.feedback.close")).Clicked() {
-				if s.cliUpgrade.Seq != 0 {
-					s.cliUpgradeDismissedSeq = s.cliUpgrade.Seq
-				} else {
-					s.cliUpgradeDismissedSeq = 1
-				}
-			}
+			ghostButton(c, tr(c, "dashboard.feedback.close")).OnClick(func() {
+				s.cliUpgradeDismissedSeq = pick(s.cliUpgrade.Seq != 0, s.cliUpgrade.Seq, uint64(1))
+			})
 		})
 	})
 	bound := s.service != nil && s.service.BoundPaths() != nil
 	curPage := canonicalPageID(s.selected)
 	showOutdated := !showErr && bound && s.loaded && s.ready.CLI.Status == "outdated" && !((curPage == "benchmarks" && s.detailID == "") || curPage == "services")
-	collapseReveal(c, "cli-outdated-banner", showOutdated, t.Density.Tight, func() {
-		noticeBanner(c, noticeBannerOptions{
-			Kind:    stateWarning,
-			Size:    bannerCompact,
-			Message: cliOutdatedSummary(s.ready.CLI.Version),
+	compactNoticeReveal(c, "cli-outdated-banner", showOutdated, t.Density.Tight, stateWarning, cliOutdatedSummary(s.ready.CLI.Version))
+}
+
+func (s *viewState) engineFailureKey() string {
+	if s.engineState.State != "failed" {
+		return ""
+	}
+	code := ""
+	if s.engineState.Error != nil {
+		code = s.engineState.Error.Code
+	}
+	return fmt.Sprintf("%s|%d|%s|%s", s.engineState.State, s.engineState.Pid, s.engineState.Endpoint, code)
+}
+
+func (s *viewState) engineFailureBlocks() bool {
+	key := s.engineFailureKey()
+	return key != "" && key != s.engineFailureCleared
+}
+
+func (s *viewState) stepDiagnosis() (cause *core.ApiError, failed bool) {
+	step := s.step()
+	if step < 2 || step > 4 || s.awaitingLocalService() {
+		return nil, false
+	}
+	if s.bindFailure != nil {
+		return s.bindFailure, true
+	}
+	if s.task.failure != nil {
+		return s.task.failure, true
+	}
+	if step >= 3 && s.engineFailureBlocks() {
+		return s.engineState.Error, true
+	}
+	return nil, false
+}
+
+func (s *viewState) awaitingLocalService() bool {
+	return slices.ContainsFunc(s.tasks, func(task core.RunTask) bool { return task.AwaitingService && !terminal(task.State) })
+}
+
+func (s *viewState) stepFailed() bool                  { _, failed := s.stepDiagnosis(); return failed }
+func (s *viewState) activeTaskFailure() *core.ApiError { cause, _ := s.stepDiagnosis(); return cause }
+
+func (s *viewState) stepOwnsError(e *core.ApiError) bool {
+	if e == nil || canonicalPageID(s.selected) != "benchmarks" || s.detailID != "" {
+		return false
+	}
+	if s.awaitingLocalService() {
+		return s.handoffFailure == e
+	}
+	cause, _ := s.stepDiagnosis()
+	return cause != nil && cause.Code == e.Code && (cause.Message == e.Message || cause.Message == "" || e.Message == "")
+}
+
+func (s *viewState) handoffOwnsError(task core.RunTask) bool {
+	return task.Error != nil && s.handoffFailure != nil && task.Error.Code == s.handoffFailure.Code
+}
+
+func (s *viewState) stepOwnsTaskError(task core.RunTask) bool {
+	if task.Error == nil || canonicalPageID(s.selected) != "benchmarks" || s.detailID != "" {
+		return false
+	}
+	if s.handoffOwnsError(task) {
+		return true
+	}
+	cause, failed := s.stepDiagnosis()
+	return failed && cause != nil && cause.Code == task.Error.Code && terminal(task.State)
+}
+
+func (s *viewState) dashboardTaskNotices() []core.RunTask {
+	active := s.running() != nil || s.isPreparingBenchmark()
+	var notices []core.RunTask
+	for _, task := range s.tasks {
+		if task.Kind == "context_speed" || emptyText(task.RunPath) != "" || (task.Queued && task.Bundle != nil && task.Error == nil) {
+			continue
+		}
+		if (task.State == "failed" || (terminal(task.State) && task.Error != nil)) && (active || s.supersededTask(task)) {
+			continue
+		}
+		if !s.stepOwnsTaskError(task) {
+			notices = append(notices, task)
+		}
+	}
+	return notices
+}
+
+func (s *viewState) supersededTask(task core.RunTask) bool {
+	bundle := emptyText(task.Bundle)
+	if !s.busy && s.task.stage != "" && bundle != "" {
+		if current := s.currentRoundTask(bundle); current != nil && current.TaskId != task.TaskId {
+			return true
+		}
+	}
+	created, err := time.Parse(time.RFC3339Nano, task.CreatedAt)
+	if bundle == "" || err != nil {
+		return false
+	}
+	for _, other := range s.tasks {
+		if other.Kind != "context_speed" && emptyText(other.Bundle) == bundle {
+			if stamp, err := time.Parse(time.RFC3339Nano, other.CreatedAt); err == nil && stamp.After(created) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+type dashboardSnapshot struct {
+	candidate string
+	stale     bool
+	unknown   bool
+	startup   core.Startup
+	failure   *core.ApiError
+}
+
+func (s *viewState) readDashboard(p *inferyard.WorkspaceProgress) dashboardSnapshot {
+	var result dashboardSnapshot
+	if p == nil {
+		return result
+	}
+	for _, b := range p.Bundles {
+		if b.Phase == "run_complete" {
+			continue
+		}
+		result.candidate = emptyText(b.CandidatePath)
+		if result.candidate == "" && b.BoundPath != nil {
+			result.candidate = filepath.Join(*b.BoundPath, "config.toml")
+		}
+		if result.candidate == "" {
+			break
+		}
+		result.startup, result.failure = s.service.StartupCached(result.candidate)
+		if b.BoundPath != nil && result.failure == nil {
+			alive, e := s.service.BindingAlive(*b.BoundPath)
+			result.stale, result.unknown, result.failure = !alive && e == nil, e != nil, e
+		}
+		break
+	}
+	return result
+}
+
+func (s *viewState) ensureManualProcesses() {
+	if s.preview != nil || s.service == nil || s.processesLoading || (!s.processesLoadedAt.IsZero() && time.Since(s.processesLoadedAt) < 3*time.Second) {
+		return
+	}
+	if s.win == nil && s.updateWindow == nil {
+		if procs, err := s.service.Processes(s.ctx); err == nil {
+			s.processes, s.processesLoadedAt = procs, time.Now()
+		}
+		return
+	}
+	s.processesLoading = true
+	svc, ctx := s.service, s.ctx
+	go func() {
+		procs, err := svc.Processes(ctx)
+		s.updateView(func() {
+			s.processesLoading, s.processesLoadedAt = false, time.Now()
+			if err == nil {
+				s.processes = procs
+			}
 		})
+	}()
+}
+
+func (s *viewState) applyDashboard(v dashboardSnapshot, e *core.ApiError) {
+	s.refreshFailure, s.refreshFailureCode = "", ""
+	if e == nil {
+		e = v.failure
+	}
+	if e != nil {
+		s.refreshFailure, s.refreshFailureCode = human(e.Code), e.Code
+	}
+	if s.initDir == "" {
+		s.initDir = emptyText(s.ready.Workspace.Path)
+	}
+	if v.candidate != s.candidate {
+		s.process, s.processesLoadedAt, s.candidate, s.bindEndpoint = "", time.Time{}, v.candidate, ""
+		host, port := "", ""
+		for i := 0; i+1 < len(v.startup.Args); i++ {
+			switch v.startup.Args[i] {
+			case "--host":
+				host = v.startup.Args[i+1]
+			case "--port":
+				port = v.startup.Args[i+1]
+			}
+		}
+		if host != "" && port != "" {
+			s.bindEndpoint = "http://" + net.JoinHostPort(host, port)
+		}
+	}
+	s.startup, s.bindingStale = v.startup, v.stale
+}
+
+type refreshMask uint16
+
+const (
+	refreshNone refreshMask = 0
+	refreshCore refreshMask = 1 << iota
+	refreshProgress
+	refreshHistory
+	refreshReports
+	refreshRegistry
+	refreshEngineVfy
+
+	refreshAll = refreshCore | refreshProgress | refreshHistory | refreshReports | refreshRegistry | refreshEngineVfy
+)
+
+func eventTaskState(data json.RawMessage) (string, bool) {
+	var payload struct {
+		Task struct {
+			State string `json:"state"`
+		} `json:"task"`
+	}
+	if json.Unmarshal(data, &payload) != nil {
+		return "", false
+	}
+	return payload.Task.State, true
+}
+
+func refreshMaskFor(events []core.Event, reset bool) refreshMask {
+	if reset {
+		return refreshAll
+	}
+	var mask refreshMask
+	for _, event := range events {
+		switch event.Type {
+		case "sync.reset":
+			return refreshAll
+		case "update.state", "cli.upgrade", "services.memory", "engine.updates", "run.progress", "run.resources", "download.progress", "engine.check":
+		case "settings.updated", "services.state", "engine.state", "service.exited", "service.exit_notice_cleared":
+			mask |= refreshCore
+		case "device.updated", "assets.updated":
+			mask |= refreshCore | refreshRegistry | refreshEngineVfy
+		case "download.state":
+			if state, ok := eventTaskState(event.Data); ok && state == "done" {
+				mask |= refreshCore | refreshRegistry | refreshEngineVfy
+			}
+		case "report.created":
+			mask |= refreshCore | refreshReports | refreshProgress
+		case "sweep.updated":
+			mask |= refreshCore | refreshHistory | refreshReports
+		case "run.state":
+			if state, ok := eventTaskState(event.Data); ok && state != "" && !terminal(state) {
+				mask |= refreshCore
+			} else {
+				mask |= refreshCore | refreshHistory | refreshProgress
+			}
+		default:
+			mask |= refreshCore | refreshProgress
+		}
+	}
+	return mask
+}
+
+func reasoningModeFromSettings(v core.SettingsResponse) string {
+	return effectiveSettingValue(v.Effective.ReasoningMode, v.Settings.ReasoningMode, core.NormalizeReasoningMode)
+}
+
+func (s *viewState) effectiveReasoningMode() string {
+	if strings.TrimSpace(s.reasoningMode) != "" {
+		return core.NormalizeReasoningMode(s.reasoningMode)
+	}
+	return reasoningModeFromSettings(s.settings)
+}
+
+func (s *viewState) loadReasoningSettings(v core.SettingsResponse) {
+	if !s.reasoningModePersist.saving {
+		s.reasoningMode = reasoningModeFromSettings(v)
+	}
+}
+
+func reasoningModeSummaryLabelFor(c *ui.Context, mode string) string {
+	return tr(c, pick(core.NormalizeReasoningMode(mode) == core.ReasoningModeOn, "dashboard.exec.thinking_on", "dashboard.exec.thinking_none"))
+}
+
+func reasoningModeSummaryLabel(mode string) string { return reasoningModeSummaryLabelFor(nil, mode) }
+
+func taskThinkingBadge(c *ui.Context, task core.RunTask) (string, stateKind, bool) {
+	if strings.TrimSpace(task.ReasoningMode) == "" {
+		return "", stateNeutral, false
+	}
+	mode := core.NormalizeReasoningMode(task.ReasoningMode)
+	kind := pick(mode == core.ReasoningModeOn, stateInfo, stateNeutral)
+	return trf(c, "dashboard.exec.thinking_badge", "state", reasoningModeSummaryLabelFor(c, mode)), kind, true
+}
+
+func (s *viewState) benchmarkReasoningView(c *ui.Context) {
+	collapseReveal(c, "benchmark-reasoning-mode", s.engine != "", tokens(c).Density.Tight, func() {
+		s.reasoningModeView(c)
+	})
+}
+
+func (s *viewState) reasoningModeView(c *ui.Context) {
+	prev := s.effectiveReasoningMode()
+	enabled := prev == core.ReasoningModeOn
+	labeledCheckboxRow(c, tr(c, "dashboard.candidate.reasoning_mode_switch"), tr(c, "dashboard.candidate.reasoning_mode_hint"), &enabled)
+	if next := pick(enabled, core.ReasoningModeOn, core.ReasoningModeOff); next != prev {
+		s.reasoningMode = next
+	}
+}
+
+func (s *viewState) reasoningModeSettingRow(c *ui.Context) {
+	prev := reasoningModeFromSettings(s.settings)
+	enabled := prev == core.ReasoningModeOn
+	labeledSwitchRow(c, tr(c, "dashboard.candidate.reasoning_mode"), tr(c, "dashboard.candidate.reasoning_mode_hint"), tr(c, "dashboard.candidate.reasoning_mode_switch"), &enabled)
+	if next := pick(enabled, core.ReasoningModeOn, core.ReasoningModeOff); next != prev {
+		s.changeReasoningMode(next)
+	}
+}
+
+func (s *viewState) changeReasoningMode(mode string) {
+	prev, next := s.effectiveReasoningMode(), core.NormalizeReasoningMode(mode)
+	if next == prev {
+		return
+	}
+	applyMode := func(settingsVal, effectiveVal string) {
+		s.reasoningMode = effectiveVal
+		s.settings.Settings.ReasoningMode = settingsVal
+		s.settings.Effective.ReasoningMode = effectiveVal
+	}
+	applyMode(next, next)
+	s.reasoningModePersist.persist(s, settingPersistSpec[string]{
+		key: "reasoning_mode", value: next, fallback: prev,
+		apply: func(resp core.SettingsResponse) {
+			applyMode(resp.Settings.ReasoningMode, reasoningModeFromSettings(resp))
+			s.bumpSettingsEpoch()
+		},
+		rollback: func(lastSaved *core.SettingsResponse, fallback string) {
+			confirmed := fallback
+			if lastSaved != nil {
+				confirmed = reasoningModeFromSettings(*lastSaved)
+			}
+			applyMode(confirmed, confirmed)
+			s.bumpSettingsEpoch()
+		},
 	})
 }

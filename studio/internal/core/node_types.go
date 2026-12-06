@@ -179,21 +179,17 @@ type NodeSnapshot struct {
 
 type NodeServiceStartRequest = StandaloneStartRequest
 type NodeBenchmarkStartRequest = StartRunsRequest
-type NodeBenchmarkResumeRequest = ResumeRunRequest
 
-func validNodeID(nodeID string) bool {
-	return validRemoteCacheID(nodeID) && nodeID != LocalNodeID
-}
+func validNodeID(nodeID string) bool { return validRemoteCacheID(nodeID) && nodeID != LocalNodeID }
 
 func validRemoteCacheID(value string) bool {
 	if value == "" || value == "." || value == ".." || len(value) > 128 {
 		return false
 	}
 	for i, r := range value {
-		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '-' || i > 0 && r == '.' {
-			continue
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '-' || i > 0 && r == '.') {
+			return false
 		}
-		return false
 	}
 	return true
 }
@@ -202,40 +198,18 @@ func validOpaqueRemotePath(value string) bool {
 	return strings.TrimSpace(value) != "" && !strings.ContainsRune(value, 0)
 }
 
-func cloneRemoteJob(job RemoteNodeJob) RemoteNodeJob {
-	return RemoteNodeJob{
-		Task:           cloneRunTask(job.Task),
-		Progress:       cloneRunProgress(job.Progress),
-		Resources:      cloneResourceSamples(job.Resources),
-		RemoteReportID: job.RemoteReportID,
-		Completeness:   job.Completeness,
-	}
-}
+func cloneRemoteJob(job RemoteNodeJob) RemoteNodeJob { return clone(job) }
 
 func snapshotRemoteRuntime(runtime *RemoteNodeRuntime) NodeSnapshot {
 	runtime.mu.RLock()
 	defer runtime.mu.RUnlock()
-	jobs := make([]RemoteNodeJob, len(runtime.Jobs))
-	for i, job := range runtime.Jobs {
-		jobs[i] = cloneRemoteJob(job)
-	}
 	return NodeSnapshot{
-		Online:                runtime.Online,
-		Refreshing:            runtime.Refreshing,
-		LatencyMS:             clone(runtime.LatencyMS),
-		LastChecked:           clone(runtime.LastChecked),
-		LastProbeErr:          clone(runtime.LastProbeErr),
-		DeviceSnapshot:        clone(runtime.DeviceSnapshot),
-		AssetsSnapshot:        cloneAssetsState(runtime.AssetsSnapshot),
-		Services:              clone(runtime.Services),
-		ExitNotices:           clone(runtime.ExitNotices),
-		Jobs:                  jobs,
-		Downloads:             clone(runtime.Downloads),
-		Tunnels:               clone(runtime.Tunnels),
-		CLIUpgrade:            clone(runtime.CLIUpgrade),
-		EngineUpdateState:     runtime.EngineUpdateState,
-		EngineUpdateCheckedAt: clone(runtime.EngineUpdateCheckedAt),
-		EngineUpdateErr:       clone(runtime.EngineUpdateErr),
+		Online: runtime.Online, Refreshing: runtime.Refreshing,
+		LatencyMS: clone(runtime.LatencyMS), LastChecked: clone(runtime.LastChecked), LastProbeErr: clone(runtime.LastProbeErr),
+		DeviceSnapshot: clone(runtime.DeviceSnapshot), AssetsSnapshot: clone(runtime.AssetsSnapshot),
+		Services: clone(runtime.Services), ExitNotices: clone(runtime.ExitNotices), Jobs: clone(runtime.Jobs),
+		Downloads: clone(runtime.Downloads), Tunnels: clone(runtime.Tunnels), CLIUpgrade: clone(runtime.CLIUpgrade),
+		EngineUpdateState: runtime.EngineUpdateState, EngineUpdateCheckedAt: clone(runtime.EngineUpdateCheckedAt), EngineUpdateErr: clone(runtime.EngineUpdateErr),
 	}
 }
 
@@ -293,7 +267,7 @@ func isCleanSnakeCaseCode(s string) bool {
 	if s == "" || len(s) > 128 {
 		return false
 	}
-	for i := 0; i < len(s); i++ {
+	for i := range len(s) {
 		c := s[i]
 		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '_' {
 			return false
@@ -353,28 +327,15 @@ func nodeEventError(err error) *ApiError {
 			}
 		}
 		return e
-	case errors.Is(err, remote.ErrHostKeyChanged):
-		e := Err("host_key_changed")
-		if strings.TrimSpace(err.Error()) != remote.ErrHostKeyChanged.Error() {
-			if detail := summarizeStderr([]byte(err.Error())); detail != "" {
-				e.Details = map[string]any{"detail": detail}
-			}
-		}
-		return e
 	case errors.Is(err, remote.ErrCLIOutdated):
 		return Err("cli_outdated")
 	case errors.Is(err, remote.ErrPlatformUnknown):
 		return Err("node_platform_unknown")
 	case errors.Is(err, remote.ErrTunnelPortExhaust):
 		return Err("tunnel_port_exhausted")
-	case errors.Is(err, remote.ErrInvalidOption),
-		errors.Is(err, remote.ErrInvalidSSHCommand),
-		errors.Is(err, remote.ErrInvalidNodeEndpoint),
-		errors.Is(err, remote.ErrInvalidWorkspace):
+	case errors.Is(err, remote.ErrInvalidOption), errors.Is(err, remote.ErrInvalidNodeEndpoint), errors.Is(err, remote.ErrInvalidWorkspace):
 		return apiErrorWithDetail("invalid_request", err.Error())
-	case errors.Is(err, remote.ErrPairingExpired),
-		errors.Is(err, remote.ErrPairingRejected),
-		errors.Is(err, remote.ErrHostKeyRejected):
+	case errors.Is(err, remote.ErrPairingExpired), errors.Is(err, remote.ErrPairingRejected):
 		return Conflict("request_rejected")
 	}
 	var rpc *remote.RPCError
@@ -383,12 +344,7 @@ func nodeEventError(err error) *ApiError {
 		if code == "" {
 			code = "remote_rpc_failed"
 		}
-		return &ApiError{
-			Code:        code,
-			Message:     sanitizeErrorDetail(rpc.Message),
-			Details:     sanitizeRemoteDetails(rpc.Details),
-			Limitations: []string{},
-		}
+		return &ApiError{Code: code, Message: sanitizeErrorDetail(rpc.Message), Details: sanitizeRemoteDetails(rpc.Details), Limitations: []string{}}
 	}
 	e := Err("remote_rpc_failed")
 	if detail := summarizeStderr([]byte(err.Error())); detail != "" {

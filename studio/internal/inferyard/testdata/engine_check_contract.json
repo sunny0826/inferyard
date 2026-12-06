@@ -15,10 +15,7 @@
         "reason": null,
         "reported_version": "prism-b10743-adfffbe",
         "expected_release": "prism-b10743-adfffbe",
-        "modes": {
-          "cpu": true,
-          "metal": true
-        },
+        "modes": {"cpu": true, "metal": true},
         "mode": null
       }
     }
@@ -27,226 +24,76 @@
     "name": "macos_false_boolean",
     "valid": true,
     "exit_code": 0,
-    "response": {
-      "command": "engine check",
-      "status": "checked",
-      "completeness": "complete",
-      "run_id": null,
-      "evidence_dir": null,
-      "limitations": [],
-      "details": {
-        "eligible": true,
-        "reason": null,
-        "reported_version": "prism-b10743-adfffbe",
-        "expected_release": "prism-b10743-adfffbe",
-        "modes": {
-          "cpu": true,
-          "metal": false
-        },
-        "mode": null
-      }
-    }
+    "base": "macos_dual",
+    "ops": [{"op": "set", "path": "/details/modes/metal", "value": false}]
   },
   {
     "name": "windows_single",
     "valid": true,
     "exit_code": 0,
-    "response": {
-      "command": "engine check",
-      "status": "checked",
-      "completeness": "complete",
-      "run_id": null,
-      "evidence_dir": null,
-      "limitations": [],
-      "details": {
-        "eligible": true,
-        "reason": null,
-        "reported_version": "prism-b10743-adfffbe",
-        "expected_release": "prism-b10743-adfffbe",
-        "modes": null,
-        "mode": "cuda"
-      }
-    }
+    "base": "macos_dual",
+    "ops": [{"op": "set", "path": "/details/modes", "value": null}, {"op": "set", "path": "/details/mode", "value": "cuda"}]
   },
   {
     "name": "ineligible_null_measurements",
     "valid": true,
     "exit_code": 0,
-    "response": {
-      "command": "engine check",
-      "status": "checked",
-      "completeness": "complete",
-      "run_id": null,
-      "evidence_dir": null,
-      "limitations": [],
-      "details": {
-        "eligible": false,
-        "reason": "invalid_library_manifest",
-        "reported_version": null,
-        "expected_release": "prism-b10743-adfffbe",
-        "modes": null,
-        "mode": null
-      }
-    }
+    "base": "macos_dual",
+    "ops": [
+      {"op": "set", "path": "/details/eligible", "value": false},
+      {"op": "set", "path": "/details/reason", "value": "invalid_library_manifest"},
+      {"op": "set", "path": "/details/reported_version", "value": null},
+      {"op": "set", "path": "/details/modes", "value": null}
+    ]
   },
   {
     "name": "empty_modes",
     "valid": false,
     "exit_code": 0,
-    "response": {
-      "command": "engine check",
-      "status": "checked",
-      "completeness": "complete",
-      "run_id": null,
-      "evidence_dir": null,
-      "limitations": [],
-      "details": {
-        "eligible": true,
-        "reason": null,
-        "reported_version": "prism-b10743-adfffbe",
-        "expected_release": "prism-b10743-adfffbe",
-        "modes": {},
-        "mode": null
-      }
-    }
+    "base": "macos_dual",
+    "ops": [{"op": "set", "path": "/details/modes", "value": {}}]
   },
   {
     "name": "null_cpu",
     "valid": false,
     "exit_code": 0,
-    "response": {
-      "command": "engine check",
-      "status": "checked",
-      "completeness": "complete",
-      "run_id": null,
-      "evidence_dir": null,
-      "limitations": [],
-      "details": {
-        "eligible": true,
-        "reason": null,
-        "reported_version": "prism-b10743-adfffbe",
-        "expected_release": "prism-b10743-adfffbe",
-        "modes": {
-          "cpu": null,
-          "metal": true
-        },
-        "mode": null
-      }
-    }
+    "base": "macos_dual",
+    "ops": [{"op": "set", "path": "/details/modes/cpu", "value": null}]
   },
   {
     "name": "null_metal",
     "valid": false,
     "exit_code": 0,
-    "response": {
-      "command": "engine check",
-      "status": "checked",
-      "completeness": "complete",
-      "run_id": null,
-      "evidence_dir": null,
-      "limitations": [],
-      "details": {
-        "eligible": true,
-        "reason": null,
-        "reported_version": "prism-b10743-adfffbe",
-        "expected_release": "prism-b10743-adfffbe",
-        "modes": {
-          "cpu": true,
-          "metal": null
-        },
-        "mode": null
-      }
-    }
+    "base": "macos_dual",
+    "ops": [{"op": "set", "path": "/details/modes/metal", "value": null}]
   },
   {
     "name": "missing_cpu",
     "valid": false,
     "exit_code": 0,
-    "response": {
-      "command": "engine check",
-      "status": "checked",
-      "completeness": "complete",
-      "run_id": null,
-      "evidence_dir": null,
-      "limitations": [],
-      "details": {
-        "eligible": true,
-        "reason": null,
-        "reported_version": "prism-b10743-adfffbe",
-        "expected_release": "prism-b10743-adfffbe",
-        "modes": {
-          "metal": true
-        },
-        "mode": null
-      }
-    }
+    "base": "macos_dual",
+    "ops": [{"op": "del", "path": "/details/modes/cpu"}]
   },
   {
     "name": "missing_metal",
     "valid": false,
     "exit_code": 0,
-    "response": {
-      "command": "engine check",
-      "status": "checked",
-      "completeness": "complete",
-      "run_id": null,
-      "evidence_dir": null,
-      "limitations": [],
-      "details": {
-        "eligible": true,
-        "reason": null,
-        "reported_version": "prism-b10743-adfffbe",
-        "expected_release": "prism-b10743-adfffbe",
-        "modes": {
-          "cpu": true
-        },
-        "mode": null
-      }
-    }
+    "base": "macos_dual",
+    "ops": [{"op": "del", "path": "/details/modes/metal"}]
   },
   {
     "name": "missing_modes",
     "valid": false,
     "exit_code": 0,
-    "response": {
-      "command": "engine check",
-      "status": "checked",
-      "completeness": "complete",
-      "run_id": null,
-      "evidence_dir": null,
-      "limitations": [],
-      "details": {
-        "eligible": true,
-        "reason": null,
-        "reported_version": "prism-b10743-adfffbe",
-        "expected_release": "prism-b10743-adfffbe",
-        "mode": null
-      }
-    }
+    "base": "macos_dual",
+    "ops": [{"op": "del", "path": "/details/modes"}]
   },
   {
     "name": "string_boolean",
     "valid": false,
     "exit_code": 0,
-    "response": {
-      "command": "engine check",
-      "status": "checked",
-      "completeness": "complete",
-      "run_id": null,
-      "evidence_dir": null,
-      "limitations": [],
-      "details": {
-        "eligible": true,
-        "reason": null,
-        "reported_version": "prism-b10743-adfffbe",
-        "expected_release": "prism-b10743-adfffbe",
-        "modes": {
-          "cpu": "true",
-          "metal": true
-        },
-        "mode": null
-      }
-    }
+    "base": "macos_dual",
+    "ops": [{"op": "set", "path": "/details/modes/cpu", "value": "true"}]
   },
   {
     "name": "error_with_stderr_tail",
@@ -258,33 +105,19 @@
       "completeness": "incomplete",
       "run_id": null,
       "evidence_dir": null,
-      "limitations": [
-        "engine_version_query_failed"
-      ],
-      "details": {
-        "exit_code": 127,
-        "stderr_tail": "dyld: Library not loaded: @rpath/libllama.dylib"
-      }
+      "limitations": ["engine_version_query_failed"],
+      "details": {"exit_code": 127, "stderr_tail": "dyld: Library not loaded: @rpath/libllama.dylib"}
     }
   },
   {
     "name": "error_timeout_null_exit_code",
     "valid": true,
     "exit_code": 4,
-    "response": {
-      "command": "engine check",
-      "status": "error",
-      "completeness": "incomplete",
-      "run_id": null,
-      "evidence_dir": null,
-      "limitations": [
-        "engine_version_query_failed"
-      ],
-      "details": {
-        "exit_code": null,
-        "timed_out": true,
-        "stderr_tail": "hung in init"
-      }
-    }
+    "base": "error_with_stderr_tail",
+    "ops": [
+      {"op": "set", "path": "/details/exit_code", "value": null},
+      {"op": "set", "path": "/details/timed_out", "value": true},
+      {"op": "set", "path": "/details/stderr_tail", "value": "hung in init"}
+    ]
   }
 ]

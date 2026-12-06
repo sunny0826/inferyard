@@ -2,186 +2,13 @@ package core
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"inferyard/studio/internal/inferyard"
 	"os"
 	"path/filepath"
-	"strconv"
 	"testing"
 	"time"
 )
-
-func setupMultiServiceTestEnv(t *testing.T, modelSizes map[string]int64, hwSnapshot json.RawMessage) (*Service, string, string) {
-	t.Helper()
-	t.Setenv("ENGINE_HELPER", "1")
-	workspace := t.TempDir()
-	modelsDir := filepath.Join(workspace, "models")
-	enginesDir := filepath.Join(workspace, "engines")
-	if err := os.MkdirAll(modelsDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(enginesDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-
-	engineDir := filepath.Join(enginesDir, "llama-multi")
-	engineBin := writeFakeEngineHelper(t, engineDir)
-	fakeCLI := writeDummyCLI(t)
-	rawSettings, _ := json.Marshal(UserSettings{
-		WorkspaceRoot: &workspace,
-		InferyardPath: &fakeCLI,
-	})
-	settingsPath := filepath.Join(t.TempDir(), "settings.json")
-	if err := os.WriteFile(settingsPath, rawSettings, 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	schemaPath := filepath.Join("..", "..", "..", "cli", "schemas", "serve_plan.schema.json")
-	schemaBytes, err := os.ReadFile(schemaPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	ctxLen := int64(32768)
-	arch := "llama"
-	scannedModels := make([]inferyard.ScannedModel, 0, len(modelSizes))
-	for name, sz := range modelSizes {
-		modelFile := filepath.Join(modelsDir, name)
-		if err := os.WriteFile(modelFile, []byte("GGUF"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		sizeCopy := sz
-		scannedModels = append(scannedModels, inferyard.ScannedModel{
-			Path:          modelFile,
-			Name:          name,
-			Format:        "gguf",
-			SizeBytes:     &sizeCopy,
-			Architecture:  &arch,
-			ContextLength: &ctxLen,
-			Available:     true,
-		})
-	}
-	scanPayload := inferyard.AssetScan{
-		Definition: inferyard.AssetScanDefinition,
-		Models:     scannedModels,
-		Engines: []inferyard.ScannedEngine{
-			{Path: engineBin, ModifiedNs: time.Now().UnixNano()},
-		},
-	}
-	scanDetails, _ := json.Marshal(scanPayload)
-	scanResult, _ := json.Marshal(map[string]any{
-		"command":      "assets scan",
-		"status":       "scanned",
-		"completeness": "complete",
-		"limitations":  []string{},
-		"details":      json.RawMessage(scanDetails),
-	})
-
-	s, err := New(context.Background(), Options{
-		SettingsPath:       settingsPath,
-		EngineStartTimeout: 5 * time.Second,
-		Execute: func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
-			if out, ok := version(args); ok {
-				return out, nil
-			}
-			if len(args) >= 2 && args[0] == "assets" && args[1] == "scan" {
-				return inferyard.Execution{ExitCode: 0, Stdout: scanResult}, nil
-			}
-			if len(args) == 2 && args[0] == "--schema" && args[1] == "serve_plan" {
-				return inferyard.Execution{ExitCode: 0, Stdout: schemaBytes}, nil
-			}
-			if len(args) >= 2 && args[0] == "serve" && args[1] == "prepare" {
-				var modelArg, portArg, outArg string
-				ctxSize := int64(8192)
-				for i := 2; i+1 < len(args); i++ {
-					switch args[i] {
-					case "--model":
-						modelArg = args[i+1]
-					case "--port":
-						portArg = args[i+1]
-					case "--out":
-						outArg = args[i+1]
-					case "--context-size":
-						if v, parseErr := strconv.ParseInt(args[i+1], 10, 64); parseErr == nil {
-							ctxSize = v
-						}
-					}
-				}
-				if err := os.MkdirAll(outArg, 0o700); err != nil {
-					t.Fatal(err)
-				}
-				plan := inferyard.ServePlan{
-					SchemaVersion:    3,
-					Argv:             []string{engineBin, "--host", "127.0.0.1", "--port", portArg},
-					Environment:      map[string]string{},
-					WorkingDirectory: filepath.Dir(engineBin),
-					Endpoint:         "http://127.0.0.1:" + portArg,
-					ModelPath:        modelArg,
-					ModelKind:        "gguf",
-					ContextSize:      ctxSize,
-					Family:           "llama-cpp",
-					Adapter:          "prism_llama_server_v1",
-					Local:            false,
-				}
-				rawPlan, _ := json.Marshal(plan)
-				if err := os.WriteFile(filepath.Join(outArg, "serve-plan.json"), rawPlan, 0o600); err != nil {
-					t.Fatal(err)
-				}
-				res, _ := json.Marshal(map[string]any{
-					"command":      "serve prepare",
-					"status":       "prepared",
-					"completeness": "complete",
-					"limitations":  []string{},
-					"details":      json.RawMessage(rawPlan),
-				})
-				return inferyard.Execution{ExitCode: 0, Stdout: res}, nil
-			}
-			if len(args) > 0 && args[0] == "device-check" && len(hwSnapshot) > 0 {
-				var doc map[string]json.RawMessage
-				_ = json.Unmarshal(hwSnapshot, &doc)
-				details, _ := json.Marshal(map[string]any{"kind": "device_preflight.v1", "hardware": doc["hardware"], "models": []any{}, "recommendation": map[string]any{}, "platform_capabilities": map[string]any{}})
-				res, _ := json.Marshal(map[string]any{"command": "device-check", "status": "inspected", "completeness": "complete", "limitations": []string{}, "details": json.RawMessage(details)})
-				return inferyard.Execution{ExitCode: 0, Stdout: res}, nil
-			}
-			return inferyard.Execution{ExitCode: 1}, nil
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = s.ShutdownWithOptions(ctx, true)
-	})
-	wait(t, func() bool {
-		reg := s.Registry()
-		return !reg.Refreshing && len(reg.Models) == len(modelSizes) && len(reg.Engines) == 1
-	})
-	if len(hwSnapshot) > 0 {
-		s.mu.Lock()
-		s.device.Snapshot = hwSnapshot
-		s.mu.Unlock()
-	}
-	engineName := s.Registry().Engines[0].Name
-	return s, workspace, engineName
-}
-
-func waitManagedServiceState(t *testing.T, s *Service, serviceID, want string) EngineState {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		st, ok := s.ManagedService(serviceID)
-		if ok && st.State == want {
-			return st
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("service %s did not reach state %q; last=%+v ok=%v", serviceID, want, st, ok)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-}
 
 func TestMultiServiceParallelStartIndependentOwnersAndStop(t *testing.T) {
 	s, workspace, engine := setupMultiServiceTestEnv(t, map[string]int64{
@@ -304,10 +131,7 @@ func TestMultiServiceShutdownKeepAndReopenMixedAdoptAndExitedWhileAway(t *testin
 	}
 
 	settingsPath := filepath.Join(t.TempDir(), "settings.json")
-	rawSettings, _ := json.Marshal(UserSettings{WorkspaceRoot: &workspace})
-	if writeErr := os.WriteFile(settingsPath, rawSettings, 0o600); writeErr != nil {
-		t.Fatal(writeErr)
-	}
+	mustWriteJSON(t, settingsPath, UserSettings{WorkspaceRoot: &workspace}, 0o600)
 	s2, newErr := New(context.Background(), Options{
 		SettingsPath: settingsPath,
 		Execute: func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
@@ -317,9 +141,7 @@ func TestMultiServiceShutdownKeepAndReopenMixedAdoptAndExitedWhileAway(t *testin
 			return inferyard.Execution{}, errors.New("unexpected CLI call")
 		},
 	})
-	if newErr != nil {
-		t.Fatal(newErr)
-	}
+	must(t, newErr)
 	t.Cleanup(func() {
 		c, cancel2 := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel2()
@@ -348,4 +170,24 @@ func TestMultiServiceShutdownKeepAndReopenMixedAdoptAndExitedWhileAway(t *testin
 		t.Fatalf("s2.ShutdownWithOptions(stopServices=true) failed: %v", shutErr)
 	}
 	assertOwnerGone(t, serviceOwnerPath(workspace, stAlive.ServiceID))
+}
+
+func TestOrphanServiceByIDRejectsEmptyID(t *testing.T) {
+	svc := newTestService(t, Options{})
+	svc.mu.Lock()
+	svc.orphan = &orphanEngine{state: EngineState{State: "orphaned", Pid: 99999}}
+	svc.mu.Unlock()
+	for _, raw := range []string{"", "   "} {
+		if _, err := svc.StopOrphanService(raw); err == nil || err.Code != "invalid_request" {
+			t.Fatalf("StopOrphanService(%q): got %+v, want invalid_request", raw, err)
+		}
+		if _, err := svc.DiscardOrphanService(raw); err == nil || err.Code != "invalid_request" {
+			t.Fatalf("DiscardOrphanService(%q): got %+v, want invalid_request", raw, err)
+		}
+	}
+	svc.mu.Lock()
+	defer svc.mu.Unlock()
+	if svc.orphan == nil {
+		t.Fatal("default orphan record must remain untouched on empty-ID calls")
+	}
 }

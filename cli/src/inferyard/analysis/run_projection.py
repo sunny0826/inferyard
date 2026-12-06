@@ -1,20 +1,156 @@
-"""Command-local batch state, not an offline integrity or measurement verification."""
+"""Command-local batch state, duration-window cohorts, and shared trial count/rate summaries."""
+
+from __future__ import annotations
 
 import hashlib
 import os
+from collections import Counter
+from statistics import median
 
+from inferyard.contracts.schemas_common import EXECUTION_STATES
 from inferyard.contracts.validation import strict_json_loads, validate_document
 from inferyard.errors import ContractError, EvidenceError, UnsupportedFormat
-from inferyard.evidence.capacity_stop import validate_capacity_stop
-from inferyard.analysis.duration_ledger import duration_summary
-from inferyard.evidence.event_ledger import PROJECTION_EVENTS, reduce_events
-from inferyard.evidence.formats import require_core
+from inferyard.evidence.event_ledger import (
+    PROJECTION_EVENTS, reduce_events, service_drain, validate_capacity_stop,
+)
+from inferyard.evidence.storage import require_core, local_file
 from inferyard.evidence.lab import verify_lab
-from inferyard.evidence.request_snapshots import require_current_sources
-from inferyard.evidence.service_drain import service_drain
-from inferyard.evidence.storage import local_file
+from inferyard.evidence.reference import require_current_sources
 from inferyard.evidence.trial_evidence import TrialEvidence, cached_projection_evidence
-from inferyard.analysis.trial_summary import trial_summary
+
+STATES = EXECUTION_STATES
+_FIELDS = ("case_id", "execution_state", "category", "quality_state", "score", "t_send_ns", "t_terminal_ns")
+
+
+def rate(numerator, denominator, excluded=0, reason=None):
+    reason = reason or ("zero_denominator" if denominator == 0 else None)
+    return {"numerator": numerator, "denominator": denominator, "excluded": excluded, "value": numerator / denominator if reason is None else None, "reason": reason}
+
+
+def trial_summary(run, requests, stopped, limits, window, duration):
+    raw = Counter(r["execution_state"] for r in requests)
+    counts = {s: raw[s] for s in STATES}
+    valid_states = ("completed", "failed")
+    counts.update(
+        planned=len(requests), executed=len(requests) - counts["not_executed"],
+        valid_executed=counts["completed"] + counts["failed"],
+        budget_exhausted=sum(bool(r.get("budget_exhausted")) for r in requests if r["execution_state"] in valid_states),
+        budget_exhausted_completed=sum(bool(r.get("budget_exhausted")) for r in requests if r["execution_state"] == "completed"),
+        budget_exhausted_other_diagnostic=sum(bool(r.get("budget_exhausted")) for r in requests if r["execution_state"] not in valid_states),
+    )
+    scope_complete = stopped == "plan_finished" and counts["valid_executed"] == len(requests) and not any("truncated" in item for item in limits)
+    if window is not None:
+        scope_complete &= window["window_completed"] and window.get("probe_coverage_complete", False)
+        counts["planned"], counts["request_limit"] = None, duration["max_requests"]
+    quality_ready = all(r["quality_state"] in ("pass", "fail", "not_applicable") for r in requests)
+    evidence_complete = not any("truncated" in item or "manifest_missing" in item for item in limits)
+    complete = scope_complete and quality_ready and evidence_complete and run["relation"] != "resume" and not run["diagnostic"] and run["kind"] == "run"
+    return {
+        "stop_reason": stopped or "run_stop_record_missing", "counts": counts,
+        "completeness": "complete" if complete else "incomplete",
+        "scope_complete": scope_complete, "evidence_complete": evidence_complete,
+        **({"duration": window} if window is not None else {}),
+    }
+
+
+def summarize_windows(protocol, case_order, start_ns, requests):
+    width, duration = int(protocol["window_seconds"] * 1e9), int(protocol["duration_seconds"] * 1e9)
+    for bad, code in (
+        (width <= 0 or duration <= 0 or not case_order, "invalid_duration_window"),
+        (len(set(case_order)) != len(case_order), "duplicate_duration_probe"),
+        (len({r["request_id"] for r in requests}) != len(requests), "duplicate_duration_attempt"),
+        (any(r["case_id"] not in case_order for r in requests), "unknown_duration_probe"),
+    ):
+        if bad:
+            raise EvidenceError(code)
+    windows, baseline = [], {}
+    for index, left in enumerate(range(start_ns, start_ns + duration, width)):
+        right, groups = min(left + width, start_ns + duration), []
+        for case in case_order:
+            cands = [r for r in requests if r["case_id"] == case and r.get("t_send_ns") is not None and left <= r["t_send_ns"] < right]
+            rows = [r for r in cands if r.get("t_terminal_ns") is not None and r["t_send_ns"] <= r["t_terminal_ns"]]
+            completed = [r for r in rows if r["execution_state"] == "completed"]
+            enough = len(completed) >= protocol["min_completed_per_case_per_window"]
+            latency = median(r["t_terminal_ns"] - r["t_send_ns"] for r in completed) if enough else None
+            if index == 0:
+                baseline[case] = latency
+            ref = baseline.get(case)
+            groups.append({
+                "case_id": case, "started": len(cands), "completed_in_send_cohort": len(completed),
+                "unfinished_or_invalid_timing": len(cands) - len(rows),
+                "cross_boundary_completed": sum(r["t_terminal_ns"] > right for r in completed),
+                "failed": sum(r["execution_state"] == "failed" for r in cands),
+                "valid_executed": sum(r["execution_state"] in ("completed", "failed") for r in cands),
+                "execution_states": dict(Counter(r["execution_state"] for r in cands)),
+                "median_latency_ns": latency, "baseline_latency_ns": ref,
+                "latency_drift_ratio": latency / ref - 1 if latency is not None and ref else None,
+                "latency_difference_ns": latency - ref if latency is not None and ref is not None else None,
+                "missing_reason": "insufficient_completed_per_case" if not enough else "initial_window_baseline_unavailable" if not ref else None,
+            })
+        windows.append({"index": index, "start_ns": left, "end_ns": right, "full_width": right - left == width, "cases": groups})
+    return {
+        "windows": windows, "independent_cases": len(case_order),
+        "limitations": [
+            "repeated_probes_are_not_independent_cases",
+            "send_time_cohorts_include_full_cross_window_latency",
+            "observed_latency_drift_is_not_causal_throttling_evidence",
+        ],
+    }
+
+
+def duration_summary(protocol, order, events, requests):
+    starts = [e for e in events if e["event_type"] == "duration_started"]
+    ends = [e for e in events if e["event_type"] == "duration_closed"]
+    admissions = [e for e in events if e["event_type"] == "request_started" and e["phase"] == "formal"]
+    if len(starts) > 1 or len(ends) > 1 or (ends and not starts) or (admissions and not starts):
+        raise EvidenceError("invalid_duration_window_sequence")
+    if not starts:
+        return {"window_completed": False, "reason": "window_not_started", "windows": []}
+    start = starts[0]["data"]
+    left = start["start_ns"]
+    deadline = left + int(protocol["duration_seconds"] * 1e9)
+    drain = deadline + int(protocol["drain_timeout_seconds"] * 1e9)
+    for bad, code in (
+        (
+            starts[0]["monotonic_ns"] != left or start["admission_deadline_ns"] != deadline
+            or start["drain_deadline_ns"] != drain or start["request_limit"] != protocol["max_requests"],
+            "duration_window_differs_from_protocol",
+        ),
+        (len(admissions) > protocol["max_requests"], "duration_request_limit_exceeded"),
+        (any(e["seq"] <= starts[0]["seq"] or not left <= e["monotonic_ns"] < deadline for e in admissions), "duration_admission_outside_window"),
+    ):
+        if bad:
+            raise EvidenceError(code)
+    result = {
+        **start, "admitted_requests": len(admissions), "window_completed": False,
+        "reason": "window_close_missing", **summarize_windows(protocol, order, left, requests),
+    }
+    result["probe_coverage_complete"] = bool(result["windows"]) and all(
+        c["median_latency_ns"] is not None for w in result["windows"] for c in w["cases"]
+    )
+    if not ends:
+        return result
+    end, data = ends[0], ends[0]["data"]
+    if (
+        end["seq"] <= starts[0]["seq"] or data["closed_ns"] != end["monotonic_ns"]
+        or any(e["seq"] >= end["seq"] for e in admissions)
+        or data["returned_requests"] > len(admissions)
+        or data["completed_requests"] > data["returned_requests"]
+    ):
+        raise EvidenceError("invalid_duration_close")
+    result.update(reason=data["reason"], closed_ns=data["closed_ns"])
+    if data["reason"] == "duration_elapsed":
+        keys = {e["request_id"] for e in admissions}
+        if any(e["request_id"] in keys and e["seq"] >= end["seq"] for e in events):
+            raise EvidenceError("duration_response_after_close")
+        if (
+            not deadline <= data["closed_ns"] <= drain or data["returned_requests"] != len(admissions)
+            or data["completed_requests"] != sum(r["execution_state"] == "completed" for r in requests)
+            or any(r["execution_state"] not in ("completed", "failed") for r in requests)
+        ):
+            raise EvidenceError("duration_success_without_complete_window")
+        result["window_completed"] = True
+    return result
 
 
 def _manifest(root, reads):
@@ -22,27 +158,21 @@ def _manifest(root, reads):
         return ["manifest_missing_unsealed_run"]
     if "manifest.json" in reads.errors:
         raise reads.errors["manifest.json"]
-    manifest = reads.manifest
-    if (
-        type(manifest) is not dict
-        or manifest.get("sealed") is not True
-        or type(manifest.get("files")) is not dict
-    ):
+    m = reads.manifest
+    if type(m) is not dict or m.get("sealed") is not True or type(m.get("files")) is not dict:
         raise EvidenceError("invalid_manifest")
-    for name, info in manifest["files"].items():
+    for name, info in m["files"].items():
         if name == "manifest.json" or type(info) is not dict:
             raise EvidenceError("invalid_manifest_entry")
         path = local_file(root, name)
-        if name not in ("summary.json", "report.html") and (
-            not path.is_file() or path.stat().st_size != info.get("bytes")
-        ):
+        if name not in ("summary.json", "report.html") and (not path.is_file() or path.stat().st_size != info.get("bytes")):
             raise EvidenceError("original_evidence_hash_mismatch")
-    require_core(manifest, "manifest")
+    require_core(m, "manifest")
     try:
-        validate_document("manifest", manifest)
+        validate_document("manifest", m)
     except ContractError as exc:
         raise EvidenceError("invalid_manifest") from exc
-    if "requests.jsonl" in manifest["files"]:
+    if "requests.jsonl" in m["files"]:
         raise UnsupportedFormat("run.source", "requests.jsonl", ("events.jsonl",))
     return []
 
@@ -64,17 +194,13 @@ def _events(root, reads, retained, tails):
                         corrupt = True
                     else:
                         if not corrupt:
-                            if (
-                                type(record.get("event_type")) is str
-                                and record["event_type"] in PROJECTION_EVENTS
-                            ):
+                            if type(record.get("event_type")) is str and record["event_type"] in PROJECTION_EVENTS:
                                 retained.append(record)
                             yield record
                 size += len(line)
     except OSError as exc:
         raise EvidenceError("corrupt_jsonl_evidence") from exc
-    reads.hashes["events.jsonl"] = digest.hexdigest()
-    reads.sizes["events.jsonl"] = size
+    reads.hashes["events.jsonl"], reads.sizes["events.jsonl"] = digest.hexdigest(), size
     if corrupt:
         info = (reads.manifest or {}).get("files", {}).get("events.jsonl")
         if info and (info["sha256"] != digest.hexdigest() or info["bytes"] != size):
@@ -85,8 +211,7 @@ def _events(root, reads, retained, tails):
 def _memory_tail(root):
     try:
         with local_file(root, "memory.jsonl").open("rb") as stream:
-            size = stream.seek(0, os.SEEK_END)
-            if size:
+            if stream.seek(0, os.SEEK_END):
                 stream.seek(-1, os.SEEK_END)
                 if stream.read(1) != b"\n":
                     return ["memory_truncated_tail"]
@@ -95,8 +220,12 @@ def _memory_tail(root):
     return []
 
 
+def _project_rows(requests):
+    return [{k: row[k] for k in _FIELDS if k in row} for row in requests]
+
+
 def read_run_projection(root):
-    from inferyard.analysis.ledger import _inputs, preload_inputs
+    from inferyard.analysis.ledger import _inputs, preload_inputs, read_trial
 
     root = root.resolve()
     reads = cached_projection_evidence(root)
@@ -104,66 +233,34 @@ def read_run_projection(root):
     limits = _manifest(root, reads)
     files = reads.manifest["files"] if reads.manifest is not None else {}
     require_current_sources(root, files)
-    documents, limits, trial, workload = _inputs(root, reads, limits)
+    documents, limits, _, workload = _inputs(root, reads, limits)
     if documents["config"].get("definition") == "local-engine-config.v1":
-        from inferyard.analysis.ledger import read_trial
-
-        metadata = {}
-        data = read_trial(root, metadata=metadata, _reads=reads._reads)
-        return {
-            **data,
-            "identity": metadata["identity"],
-            "manifest_sealed": metadata["manifest"] is not None,
-            "service_drain": metadata.get("service_drain"),
-        }
+        meta = {}
+        data = read_trial(root, metadata=meta, _reads=reads._reads)
+        return {**data, "identity": meta["identity"], "manifest_sealed": meta["manifest"] is not None, "service_drain": meta.get("service_drain")}
     if reads.errors:
         raise next(iter(reads.errors.values()))
     run, selection = documents["run"], documents["selection"]
     duration = workload["protocol"] if workload["protocol"]["kind"] == "duration" else None
     retained, tails = [], []
     requests, _, stopped = reduce_events(
-        _events(root, reads, retained, tails),
-        run,
-        selection,
-        {c["case_id"]: c for c in documents["bundle"]["cases"]},
-        duration=duration,
-        _projection=True,
+        _events(root, reads, retained, tails), run, selection,
+        {c["case_id"]: c for c in documents["bundle"]["cases"]}, duration=duration, _projection=True,
     )
     validate_capacity_stop(documents["plan"]["experiment"], requests, stopped)
-    window = (
-        duration_summary(duration, selection["case_ids"], retained, requests) if duration else None
-    )
-    summary = trial_summary(
-        run, requests, stopped, limits + tails + _memory_tail(root), window, duration
-    )
-    _, observation = verify_lab(
-        root, documents["config"], documents["bundle"], retained, reads=reads, _projection=True
-    )
-    fields = (
-        "case_id",
-        "execution_state",
-        "category",
-        "quality_state",
-        "score",
-        "t_send_ns",
-        "t_terminal_ns",
-    )
+    window = duration_summary(duration, selection["case_ids"], retained, requests) if duration else None
+    summary = trial_summary(run, requests, stopped, limits + tails + _memory_tail(root), window, duration)
+    _, obs = verify_lab(root, documents["config"], documents["bundle"], retained, reads=reads, _projection=True)
     return {
-        **documents,
-        "requests": [{k: row[k] for k in fields if k in row} for row in requests],
-        "summary": summary,
-        "events_sha256": reads.hashes["events.jsonl"],
-        "manifest_sealed": reads.manifest is not None,
-        "service_drain": service_drain(
-            retained, sealed="events.jsonl" in files, truncated=bool(tails), observation=observation
-        ),
+        **documents, "requests": _project_rows(requests), "summary": summary,
+        "events_sha256": reads.hashes["events.jsonl"], "manifest_sealed": reads.manifest is not None,
+        "service_drain": service_drain(retained, sealed="events.jsonl" in files, truncated=bool(tails), observation=obs),
     }
 
 
 def read_unsealed_trial(root):
     """Project an unsealed or actively running trial without finalized seal observations."""
-    from inferyard import SCHEMA_VERSION
-    from inferyard.analysis.ledger import _inputs, preload_inputs
+    from inferyard.analysis.ledger import _inputs, preload_inputs, validate_samples
 
     root = root.resolve()
     reads = TrialEvidence(root, projection=True)
@@ -181,50 +278,16 @@ def read_unsealed_trial(root):
     retained, tails = [], []
     events = _events(root, reads, retained, tails) if reads.exists("events.jsonl") else ()
     requests, clock, stopped = reduce_events(
-        events,
-        run,
-        selection,
-        {c["case_id"]: c for c in documents["bundle"]["cases"]},
-        duration=duration,
-        _projection=True,
+        events, run, selection, {c["case_id"]: c for c in documents["bundle"]["cases"]}, duration=duration, _projection=True,
     )
     validate_capacity_stop(documents["plan"]["experiment"], requests, stopped)
-    window = (
-        duration_summary(duration, selection["case_ids"], retained, requests) if duration else None
-    )
+    window = duration_summary(duration, selection["case_ids"], retained, requests) if duration else None
     mem_tails = []
     if reads.exists("memory.jsonl"):
         samples, mem_tails = reads.checked_jsonl("memory.jsonl")
-        for i, sample in enumerate(samples, 1):
-            try:
-                require_core(sample, "sample")
-                validate_document("sample", sample)
-            except ContractError as exc:
-                raise EvidenceError("invalid_sample") from exc
-            if (
-                sample["schema_version"] != SCHEMA_VERSION
-                or sample["seq"] != i
-                or any(sample[k] != run[k] for k in ("run_id", "trial_id", "experiment_id"))
-                or (clock is not None and sample["clock_id"] != clock)
-            ):
-                raise EvidenceError("sample_trial_identity_mismatch")
-    container_tails = [
-        f"{name}:{tail}" for name, items in reads.container_tails.items() for tail in items
-    ]
-    summary = trial_summary(
-        run, requests, stopped, limits + tails + mem_tails + container_tails, window, duration
-    )
-    fields = (
-        "case_id",
-        "execution_state",
-        "category",
-        "quality_state",
-        "score",
-        "t_send_ns",
-        "t_terminal_ns",
-    )
+        validate_samples(samples, run, clock)
+    container_tails = [f"{name}:{tail}" for name, items in reads.container_tails.items() for tail in items]
     return {
-        **documents,
-        "requests": [{k: row[k] for k in fields if k in row} for row in requests],
-        "summary": summary,
+        **documents, "requests": _project_rows(requests),
+        "summary": trial_summary(run, requests, stopped, limits + tails + mem_tails + container_tails, window, duration),
     }

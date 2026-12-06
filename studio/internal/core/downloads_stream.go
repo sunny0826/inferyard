@@ -1,7 +1,6 @@
 package core
 
 import (
-	"context"
 	"encoding/json"
 	"math"
 	"os"
@@ -28,13 +27,7 @@ func parseTransferProgress(line string) (transferProgressLine, bool) {
 		return transferProgressLine{}, false
 	}
 	var ev transferProgressLine
-	if err := json.Unmarshal([]byte(trimmed), &ev); err != nil {
-		return transferProgressLine{}, false
-	}
-	if ev.Event != "transfer.progress" {
-		return transferProgressLine{}, false
-	}
-	if ev.DownloadedBytes != nil && *ev.DownloadedBytes < 0 {
+	if err := json.Unmarshal([]byte(trimmed), &ev); err != nil || ev.Event != "transfer.progress" || (ev.DownloadedBytes != nil && *ev.DownloadedBytes < 0) {
 		return transferProgressLine{}, false
 	}
 	if ev.TotalBytes != nil && *ev.TotalBytes <= 0 {
@@ -50,11 +43,12 @@ func parseTransferProgress(line string) (transferProgressLine, bool) {
 		ev.StepTotal = nil
 	}
 	if ev.Percent != nil {
-		if math.IsNaN(*ev.Percent) || math.IsInf(*ev.Percent, 0) {
+		switch {
+		case math.IsNaN(*ev.Percent) || math.IsInf(*ev.Percent, 0):
 			ev.Percent = nil
-		} else if *ev.Percent < 0 {
+		case *ev.Percent < 0:
 			ev.Percent = ptr(0.0)
-		} else if *ev.Percent > 100 {
+		case *ev.Percent > 100:
 			ev.Percent = ptr(100.0)
 		}
 	}
@@ -63,20 +57,19 @@ func parseTransferProgress(line string) (transferProgressLine, bool) {
 
 func (s *Service) newStderrProgressHandler(d *downloadEntry, streamSeen *atomic.Bool) func(string) {
 	return func(line string) {
-		ev, ok := parseTransferProgress(line)
-		if !ok {
-			return
+		if ev, ok := parseTransferProgress(line); ok {
+			streamSeen.Store(true)
+			s.applyTransferProgress(d, ev)
 		}
-		streamSeen.Store(true)
-		s.applyTransferProgress(d, ev)
 	}
 }
 
 func (s *Service) applyTransferProgress(d *downloadEntry, ev transferProgressLine) {
 	s.mu.Lock()
-	stageChanged := ev.Stage != "" && ev.Stage != d.Task.Stage
-	stepChanged := ev.Step != nil && (d.Task.Step == nil || *ev.Step != *d.Task.Step)
+	defer s.mu.Unlock()
 	if d.Task.Kind == "polystrata" || d.Task.Kind == ManagedStrataInstallMode {
+		stageChanged := ev.Stage != "" && ev.Stage != d.Task.Stage
+		stepChanged := ev.Step != nil && (d.Task.Step == nil || *ev.Step != *d.Task.Step)
 		if stageChanged || stepChanged {
 			if ev.Percent == nil {
 				d.Task.Percent = nil
@@ -97,8 +90,7 @@ func (s *Service) applyTransferProgress(d *downloadEntry, ev transferProgressLin
 					d.Task.BytesPerSecond = nil
 				}
 			}
-			if ev.Percent == nil && ((ev.Detail != nil && strings.HasPrefix(strings.TrimSpace(*ev.Detail), "Step ")) ||
-				(ev.Stage == "downloading_model" && ev.TotalBytes == nil)) {
+			if ev.Percent == nil && ((ev.Detail != nil && strings.HasPrefix(strings.TrimSpace(*ev.Detail), "Step ")) || (ev.Stage == "downloading_model" && ev.TotalBytes == nil)) {
 				d.Task.Percent = nil
 			}
 		}
@@ -127,8 +119,7 @@ func (s *Service) applyTransferProgress(d *downloadEntry, ev transferProgressLin
 		d.Task.Percent = ptr(*ev.Percent)
 	}
 	if ev.Detail != nil {
-		detail := strings.TrimSpace(*ev.Detail)
-		if detail != "" {
+		if detail := strings.TrimSpace(*ev.Detail); detail != "" {
 			d.Task.Detail = ptr(detail)
 		}
 	}
@@ -141,12 +132,8 @@ func (s *Service) applyTransferProgress(d *downloadEntry, ev transferProgressLin
 		}
 	}
 	payload := map[string]any{
-		"task_id":          d.Task.TaskId,
-		"stage":            d.Task.Stage,
-		"downloaded_bytes": d.Task.DownloadedBytes,
-		"total_bytes":      d.Task.TotalBytes,
-		"bytes_per_second": d.Task.BytesPerSecond,
-		"utc":              now(),
+		"task_id": d.Task.TaskId, "stage": d.Task.Stage, "downloaded_bytes": d.Task.DownloadedBytes,
+		"total_bytes": d.Task.TotalBytes, "bytes_per_second": d.Task.BytesPerSecond, "utc": now(),
 	}
 	if d.Task.Step != nil {
 		payload["step"] = *d.Task.Step
@@ -161,7 +148,6 @@ func (s *Service) applyTransferProgress(d *downloadEntry, ev transferProgressLin
 		payload["detail"] = *d.Task.Detail
 	}
 	s.Bus.Publish("download.progress", payload)
-	s.mu.Unlock()
 }
 
 func detectPartFileName(dir string) string {
@@ -170,8 +156,7 @@ func detectPartFileName(dir string) string {
 		return ""
 	}
 	for _, entry := range entries {
-		name := entry.Name()
-		if strings.HasSuffix(name, ".part") && !strings.HasSuffix(name, ".json.part") {
+		if name := entry.Name(); strings.HasSuffix(name, ".part") && !strings.HasSuffix(name, ".json.part") {
 			return name
 		}
 	}
@@ -210,8 +195,7 @@ func inspectResumeDirectory(dir string) (bool, int64) {
 		if !strings.HasSuffix(name, ".part") {
 			return false, 0
 		}
-		p := filepath.Join(dir, name)
-		st, err := os.Lstat(p)
+		st, err := os.Lstat(filepath.Join(dir, name))
 		if err != nil || st.Mode()&os.ModeSymlink != 0 || !st.Mode().IsRegular() {
 			return false, 0
 		}
@@ -253,6 +237,108 @@ func (s *Service) downloadRoot(kind string, u UserSettings) (string, *ApiError) 
 	return *models, nil
 }
 
+func (s *Service) prepareDownloadEnv(kind string) (UserSettings, string, string, *ApiError) {
+	u := s.userSettings()
+	root, apiErr := s.downloadRoot(kind, u)
+	if apiErr != nil {
+		return u, "", "", apiErr
+	}
+	if p := s.probe(u); p.Status != "ok" {
+		return u, "", "", cliProbeError(p)
+	} else {
+		return u, root, *p.Path, nil
+	}
+}
+
+func (s *Service) registerDownloadLocked(d *downloadEntry) DownloadTask {
+	s.downloads = append(s.downloads, d)
+	snap := clone(d.Task)
+	s.Bus.Publish("download.state", map[string]any{"task": snap})
+	return snap
+}
+
+func (s *Service) resolveManagedDataDir(u UserSettings, explicit, outDir, modelsSubdir, fallbackSubdir string) string {
+	if trimmed := strings.TrimSpace(explicit); trimmed != "" {
+		return trimmed
+	}
+	if models := s.modelsRoot(u); models != nil && strings.TrimSpace(*models) != "" {
+		return filepath.Join(*models, modelsSubdir)
+	}
+	return filepath.Join(filepath.Dir(outDir), fallbackSubdir)
+}
+
+func (s *Service) activeDownloadLocked(kind, root, sourceURL, requestedSource string) (DownloadTask, bool) {
+	return s.activeDownloadMatchLocked("", kind, root, sourceURL, requestedSource)
+}
+
+func (s *Service) activeDownloadMatchLocked(retryOf, kind, root, sourceURL, requestedSource string) (DownloadTask, bool) {
+	inRoot := func(d *downloadEntry) bool {
+		if root == "" {
+			return true
+		}
+		if !filepath.IsAbs(d.Task.OutDir) {
+			return false
+		}
+		_, err := Resolve(root, d.Task.OutDir)
+		return err == nil
+	}
+	if retryOf != "" {
+		for _, d := range s.downloads {
+			if d.Task.State == "downloading" && d.retryOf == retryOf && inRoot(d) {
+				return clone(d.Task), true
+			}
+		}
+	}
+	for _, d := range s.downloads {
+		if d.Task.Kind != kind || d.Task.State != "downloading" || !inRoot(d) {
+			continue
+		}
+		for _, want := range []string{sourceURL, requestedSource} {
+			if want != "" && (d.Task.SourceUrl == want || (d.Task.RequestedSourceUrl != "" && d.Task.RequestedSourceUrl == want)) {
+				return clone(d.Task), true
+			}
+		}
+	}
+	return DownloadTask{}, false
+}
+
+func (s *Service) resolveOutputWithRetryLocked(root, kind string, u UserSettings, sourceURL, reqOutName, base string, retry *downloadRetrySpec) (outName, outDir string, resume bool, partBytes int64, failure *ApiError) {
+	if retry != nil && retry.prevOutDir != "" {
+		if resolvedPrev, err := Resolve(root, retry.prevOutDir); err == nil {
+			activeWriter, hasDone := false, false
+			for _, other := range s.downloads {
+				if other.Task.OutDir != resolvedPrev {
+					continue
+				}
+				if other.Task.State == "downloading" {
+					activeWriter = true
+					break
+				}
+				if other.Task.State == "done" {
+					hasDone = true
+				}
+			}
+			canReuse := false
+			if !activeWriter {
+				if kind == "polystrata" {
+					if hasDone {
+						canReuse = isManagedPolystrataDir(root, u, resolvedPrev, sourceURL)
+					} else if info, statErr := os.Lstat(resolvedPrev); os.IsNotExist(statErr) || (statErr == nil && info.Mode()&os.ModeSymlink == 0 && info.IsDir()) {
+						canReuse = true
+					}
+				} else if !hasDone {
+					canReuse, partBytes = inspectResumeDirectory(resolvedPrev)
+				}
+			}
+			if canReuse && ValidDownloadName(retry.prevOutName) {
+				return retry.prevOutName, resolvedPrev, true, partBytes, nil
+			}
+		}
+	}
+	outName, outDir, failure = s.downloadOutputLocked(root, reqOutName, base)
+	return outName, outDir, false, 0, failure
+}
+
 func (s *Service) RetryDownload(taskID string) (DownloadTask, *ApiError) {
 	s.mu.Lock()
 	var orig *downloadEntry
@@ -274,189 +360,45 @@ func (s *Service) RetryDownload(taskID string) (DownloadTask, *ApiError) {
 		s.mu.Unlock()
 		return DownloadTask{}, apiErr
 	}
-	kind := orig.Task.Kind
-	if kind == ManagedStrataInstallMode {
-		var req StrataSetupRequest
-		if orig.strata != nil {
-			req = *orig.strata
-		}
-		replaced, resumeDir := orig.replacedEngine, orig.Task.OutDir
-		s.mu.Unlock()
-		return s.createStrataSetup(req, replaced, resumeDir)
-	}
-	sourceURL := orig.Task.SourceUrl
-	requestedSourceURL := orig.Task.RequestedSourceUrl
-	var polystrataCopy *PolystrataSetupRequest
-	if orig.polystrata != nil {
-		copied := *orig.polystrata
-		polystrataCopy = &copied
-	}
-	var polystrataModelCopy *PolystrataModelRequest
-	if orig.polystrataModel != nil {
-		copied := *orig.polystrataModel
-		polystrataModelCopy = &copied
-	}
-	var followUpCopy *PolystrataModelRequest
-	if orig.followUpModel != nil {
-		copied := *orig.followUpModel
-		followUpCopy = &copied
-	}
-	tokenEnv := orig.tokenEnv
-	prevOutName := orig.Task.OutName
-	prevOutDir := orig.Task.OutDir
-	displayName := orig.Task.DisplayName
-	totalBytes := orig.Task.TotalBytes
-	prevDataDir := orig.dataDir
-	prevReplacedEngine := orig.replacedEngine
-	prevModelSource := strings.TrimSpace(orig.Task.ModelSource)
-	if prevModelSource == "" && polystrataCopy != nil {
-		prevModelSource = strings.TrimSpace(polystrataCopy.ModelSource)
-	}
+	taskCopy, strataCopy, polystrataCopy := clone(orig.Task), clone(orig.strata), clone(orig.polystrata)
+	polystrataModelCopy, followUpCopy := clone(orig.polystrataModel), clone(orig.followUpModel)
+	tokenEnv, dataDir, replaced := orig.tokenEnv, orig.dataDir, orig.replacedEngine
 	s.mu.Unlock()
 
-	if kind == "polystrata_model" && polystrataModelCopy != nil {
-		return s.CreatePolystrataModelAcquire(*polystrataModelCopy)
+	retry := &downloadRetrySpec{
+		retryOf: taskID, prevOutName: taskCopy.OutName, prevOutDir: taskCopy.OutDir,
+		displayName: taskCopy.DisplayName, totalBytes: taskCopy.TotalBytes, dataDir: dataDir,
+		modelSource: strings.TrimSpace(taskCopy.ModelSource),
 	}
-
-	u := s.userSettings()
-	root, apiErr := s.downloadRoot(kind, u)
-	if apiErr != nil {
-		return DownloadTask{}, apiErr
-	}
-	p := s.probe(u)
-	if p.Status != "ok" {
-		return DownloadTask{}, cliProbeError(p)
-	}
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if apiErr := s.admitDownloadLocked(); apiErr != nil {
-		return DownloadTask{}, apiErr
-	}
-	if kind == "polystrata" {
-		if active, found := s.activePolystrataSetupLocked(); found {
-			if active.Task.Kind == "polystrata" &&
-				(active.retryOf == taskID || samePolystrataRequest(active.polystrata, polystrataCopy)) &&
-				(followUpCopy == nil || samePolystrataModelRequest(active.followUpModel, followUpCopy)) &&
-				filepath.IsAbs(active.Task.OutDir) {
-				if _, err := Resolve(root, active.Task.OutDir); err == nil {
-					return clone(active.Task), nil
-				}
-			}
-			return DownloadTask{}, Conflict("polystrata_setup_active")
+	switch taskCopy.Kind {
+	case ManagedStrataInstallMode:
+		var req StrataSetupRequest
+		if strataCopy != nil {
+			req = *strataCopy
 		}
-	} else if existing, found := s.activeRetryOrDownloadLocked(taskID, kind, root, sourceURL); found {
-		return existing, nil
-	}
-	resolvedPrev, resolveErr := Resolve(root, prevOutDir)
-	activeWriter := false
-	hasDone := false
-	for _, other := range s.downloads {
-		if other.Task.OutDir != resolvedPrev {
-			continue
+		return s.createStrataSetup(req, replaced, taskCopy.OutDir)
+	case "polystrata_model":
+		if polystrataModelCopy != nil {
+			return s.CreatePolystrataModelAcquire(*polystrataModelCopy)
 		}
-		if other.Task.State == "downloading" {
-			activeWriter = true
-			break
-		}
-		if other.Task.State == "done" {
-			hasDone = true
-		}
-	}
-	canReuse, partBytes := false, int64(0)
-	if resolveErr == nil && !activeWriter {
-		if kind == "polystrata" {
-			if hasDone {
-				canReuse = isManagedPolystrataDir(root, u, resolvedPrev, sourceURL)
-			} else {
-				info, statErr := os.Lstat(resolvedPrev)
-				canReuse = os.IsNotExist(statErr) || (statErr == nil && info.Mode()&os.ModeSymlink == 0 && info.IsDir())
-			}
-		} else if !hasDone {
-			canReuse, partBytes = inspectResumeDirectory(resolvedPrev)
-		}
-	}
-	var outName, outDir string
-	var resume bool
-	if canReuse && ValidDownloadName(prevOutName) {
-		outName, outDir, resume = prevOutName, resolvedPrev, true
-		if kind == "polystrata" && strings.TrimSpace(prevDataDir) == "" {
-			if saved := existingPolystrataDataDir(outDir); saved != "" {
-				prevDataDir = saved
-			}
-		}
-	} else {
-		base := "polystrata"
-		if kind != "polystrata" {
-			base = resolveAutoDownloadName(kind, sourceURL)
-		}
-		var failure *ApiError
-		outName, outDir, failure = s.downloadOutputLocked(root, "", base)
-		if failure != nil {
-			return DownloadTask{}, failure
-		}
-		if kind == "polystrata" && (polystrataCopy == nil || strings.TrimSpace(polystrataCopy.DataDir) == "") {
-			if models := s.modelsRoot(u); models != nil && strings.TrimSpace(*models) != "" {
-				prevDataDir = filepath.Join(*models, "polystrata-data")
-			} else {
-				prevDataDir = filepath.Join(filepath.Dir(outDir), "PolyStrata-data")
-			}
-		}
-	}
-	if displayName == "" {
-		if kind == "polystrata" && polystrataCopy != nil {
-			displayName = polystrataDisplayName(*polystrataCopy)
-		} else {
-			displayName = ResolveDownloadDisplayName(kind, sourceURL)
-		}
-	}
-	if totalBytes == nil {
-		totalBytes = catalogTotalBytes(sourceURL)
-	} else {
-		totalBytes = ptr(*totalBytes)
-	}
-	ctx, cancel := context.WithCancel(s.ctx)
-	task := DownloadTask{
-		Kind:               kind,
-		DisplayName:        displayName,
-		TaskId:             uuid(),
-		State:              "downloading",
-		SourceUrl:          sourceURL,
-		RequestedSourceUrl: requestedSourceURL,
-		OutName:            outName,
-		OutDir:             outDir,
-		DownloadedBytes:    partBytes,
-		TotalBytes:         totalBytes,
-		StartedAt:          now(),
-	}
-	if kind == "engine" && partBytes == 0 {
-		task.ProgressReason = ptr("engine_transfer_progress_unavailable")
-	}
-	if kind == "polystrata" {
-		task.Stage = "preflight"
-		task.ModelSource = prevModelSource
-		task.LogPath = ptr(filepath.Join(outDir, ".inferyard-setup.log"))
-	}
-	entry := &downloadEntry{
-		Task:           task,
-		cancel:         cancel,
-		tokenEnv:       tokenEnv,
-		resume:         resume,
-		retryOf:        taskID,
-		polystrata:     polystrataCopy,
-		followUpModel:  followUpCopy,
-		dataDir:        prevDataDir,
-		replacedEngine: prevReplacedEngine,
-	}
-	s.downloads = append(s.downloads, entry)
-	s.Bus.Publish("download.state", map[string]any{"task": clone(entry.Task)})
-	switch kind {
+		return DownloadTask{}, Err("invalid_request")
 	case "polystrata":
-		go s.runPolystrataSetup(ctx, *p.Path, entry)
+		var req PolystrataSetupRequest
+		if polystrataCopy != nil {
+			req = *polystrataCopy
+			if retry.modelSource == "" {
+				retry.modelSource = strings.TrimSpace(req.ModelSource)
+			}
+		} else {
+			req.Source = taskCopy.SourceUrl
+		}
+		return s.createPolystrataSetupWithRetry(req, "", replaced, followUpCopy, retry)
 	case "engine":
-		go s.downloadEngine(ctx, *p.Path, entry)
+		if managedReq, ok := managedEngineRequestFromTask(taskCopy); ok {
+			return s.createManagedEngineInstallWithRetry(s.ctx, managedReq, retry)
+		}
+		return s.createEngineDownloadTaskWithRetry(taskCopy.SourceUrl, "", "", taskCopy.DisplayName, 0, replaced, retry)
 	default:
-		go s.download(ctx, *p.Path, entry)
+		return s.createModelDownloadWithRetry(CreateDownloadRequest{SourceUrl: taskCopy.SourceUrl}, taskCopy.RequestedSourceUrl, tokenEnv, retry)
 	}
-	return clone(entry.Task), nil
 }

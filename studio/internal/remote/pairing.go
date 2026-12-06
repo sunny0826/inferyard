@@ -280,19 +280,7 @@ func (h *hub) recordDiscoveryFailure(target *activePairing, probeKey string) {
 }
 
 func (h *hub) recordPairingFailure(target *activePairing) {
-	if target == nil {
-		return
-	}
-	h.mu.Lock()
-	if h.pairing != target {
-		h.mu.Unlock()
-		return
-	}
-	pending := h.incrementPairingFailureLocked(target)
-	h.mu.Unlock()
-	for _, req := range pending {
-		h.resolvePairingError(req, ErrPairingExpired, "pairing_locked")
-	}
+	h.recordDiscoveryFailure(target, "")
 }
 
 func (h *hub) incrementPairingFailureLocked(target *activePairing) []*pendingPairing {

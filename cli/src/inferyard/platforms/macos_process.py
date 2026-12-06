@@ -19,6 +19,45 @@ def _format_lsof_host(ip: str) -> str:
     return ip
 
 
+def socket_record(pid: int, fd_val: int, family_code: int, ip: str, port: int, status: str) -> dict:
+    return {
+        "p": int(pid), "f": str(fd_val),
+        "t": "IPv6" if family_code == int(socket.AF_INET6) else "IPv4", "P": "TCP",
+        "n": f"{_format_lsof_host(ip)}:{port}", "T": f"ST={status}",
+    }
+
+
+def parse_lsof_records(output: str, *, strict_pid_fd: bool = False) -> list[dict]:
+    records, current, owner = [], None, None
+    for field in output.split("\0"):
+        field = field.lstrip("\n")
+        if not field:
+            continue
+        key, value = field[0], field[1:]
+        if key in ("p", "f") and current is not None:
+            records.append(current)
+            current = None
+        if key == "p":
+            owner = int(value)
+            if strict_pid_fd and owner < 1:
+                raise ValueError
+        elif key == "f":
+            if owner is None or (strict_pid_fd and not value):
+                raise ValueError
+            current = {"p": owner, "f": value}
+        elif current is not None:
+            if key == "T" and not value.startswith("ST="):
+                continue
+            if key in current:
+                raise ValueError
+            current[key] = value
+        elif strict_pid_fd:
+            raise ValueError
+    if current is not None:
+        records.append(current)
+    return records
+
+
 def tcp_listener_records(pid: int) -> list[dict]:
     """Read listening/TCP sockets of one PID via psutil (~0.02 ms), falling back to lsof."""
     if subprocess.run is not _DEFAULT_SUBPROCESS_RUN:
@@ -37,20 +76,13 @@ def tcp_listener_records(pid: int) -> list[dict]:
         laddr = getattr(conn, "laddr", None)
         if not laddr:
             continue
-        ip = laddr[0] if isinstance(laddr, tuple) else laddr.ip
-        port = laddr[1] if isinstance(laddr, tuple) else laddr.port
-        status = getattr(conn, "status", "")
-        family = "IPv6" if getattr(conn, "family", None) == socket.AF_INET6 else "IPv4"
+        ip, port = (laddr[0], laddr[1]) if isinstance(laddr, tuple) else (laddr.ip, laddr.port)
         fd_val = getattr(conn, "fd", -1)
         rows.append(
-            {
-                "p": pid,
-                "f": str(fd_val if fd_val is not None and fd_val >= 0 else len(rows)),
-                "t": family,
-                "P": "TCP",
-                "n": f"{_format_lsof_host(ip)}:{port}",
-                "T": f"ST={status}",
-            }
+            socket_record(
+                pid, fd_val if fd_val is not None and fd_val >= 0 else len(rows),
+                getattr(conn, "family", socket.AF_INET), ip, port, getattr(conn, "status", ""),
+            )
         )
     return rows
 
@@ -59,38 +91,15 @@ def _lsof_subprocess_records(pid, selectors):
     try:
         result = subprocess.run(
             ["/usr/sbin/lsof", "-nP", "-a", "-p", str(pid), *selectors, "-F0pftPDinT"],
-            capture_output=True,
-            text=True,
-            timeout=2,
+            capture_output=True, text=True, timeout=2,
         )
-        if result.returncode not in (0, 1) or result.stderr.strip():
+        if (
+            result.returncode not in (0, 1)
+            or result.stderr.strip()
+            or (result.returncode == 1 and result.stdout.strip())
+        ):
             raise PreflightError("listener_identity_unavailable")
-        if result.returncode == 1 and result.stdout.strip():
-            raise PreflightError("listener_identity_unavailable")
-        records, current, owner = [], None, None
-        for field in result.stdout.split("\0"):
-            field = field.lstrip("\n")
-            if not field:
-                continue
-            key, value = field[0], field[1:]
-            if key in ("p", "f") and current is not None:
-                records.append(current)
-                current = None
-            if key == "p":
-                owner = int(value)
-            elif key == "f":
-                if owner is None:
-                    raise ValueError
-                current = {"p": owner, "f": value}
-            elif current is not None:
-                if key == "T" and not value.startswith("ST="):
-                    continue
-                if key in current:
-                    raise ValueError
-                current[key] = value
-        if current is not None:
-            records.append(current)
-        return records
+        return parse_lsof_records(result.stdout)
     except (OSError, UnicodeError, ValueError, subprocess.TimeoutExpired) as exc:
         raise PreflightError("listener_identity_unavailable") from exc
 

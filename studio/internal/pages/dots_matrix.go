@@ -60,9 +60,6 @@ type dotMatrixState struct {
 	lastIn   float64
 }
 
-func dotFloatPtr(v float64) *float64 { return &v }
-func dotBoolPtr(v bool) *bool        { return &v }
-
 func dotLoaderGrid(size float32) int {
 	switch {
 	case size >= 26:

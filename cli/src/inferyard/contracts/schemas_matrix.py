@@ -1,7 +1,7 @@
 """Unattended multi-trial matrix plan and node summary contracts."""
 
 from inferyard.contracts.schemas_common import BOOL, LABEL, NAT, POS, array, enum, nullable, obj
-from inferyard.contracts.schemas_serve_plan import SERVE_FAMILIES
+from inferyard.contracts.schemas_services import SERVE_FAMILIES
 
 SLUG = {"type": "string", "pattern": r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"}
 BUNDLE_ID = {"type": "string", "pattern": r"^[A-Za-z0-9._-]{1,128}$"}

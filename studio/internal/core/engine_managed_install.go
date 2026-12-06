@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -44,10 +45,7 @@ var (
 )
 
 func managedEngineTargetPlatform(req ManagedEngineInstallRequest) string {
-	if platform := strings.TrimSpace(req.TargetPlatform); platform != "" {
-		return platform
-	}
-	return runtime.GOOS + "/" + runtime.GOARCH
+	return cmp.Or(strings.TrimSpace(req.TargetPlatform), runtime.GOOS+"/"+runtime.GOARCH)
 }
 
 func managedEngineBuild(req ManagedEngineInstallRequest) (EngineFamilyCatalog, EngineRelease, EnginePlatformBuild, *ApiError) {
@@ -70,20 +68,18 @@ func managedEngineBuild(req ManagedEngineInstallRequest) (EngineFamilyCatalog, E
 }
 
 func managedEngineOutputName(family EngineFamilyCatalog, release EngineRelease) string {
-	raw := family.ID + "-" + strings.TrimPrefix(release.Version, "v")
 	var b strings.Builder
-	for _, r := range raw {
+	for _, r := range family.ID + "-" + strings.TrimPrefix(release.Version, "v") {
 		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '.' || r == '_' || r == '-' {
 			b.WriteRune(r)
 		} else {
 			b.WriteByte('-')
 		}
 	}
-	name := strings.Trim(b.String(), ".-")
-	if !ValidDownloadName(name) {
-		return family.ID
+	if name := strings.Trim(b.String(), ".-"); ValidDownloadName(name) {
+		return name
 	}
-	return name
+	return family.ID
 }
 
 func managedEngineRequestFromTask(task DownloadTask) (ManagedEngineInstallRequest, bool) {
@@ -98,13 +94,14 @@ func managedEngineSourceURL(release EngineRelease, build EnginePlatformBuild) st
 	if build.ManagedSpec != nil && len(build.ManagedSpec.WheelURLs) > 0 {
 		return build.ManagedSpec.WheelURLs[0]
 	}
-	if primary := build.PrimaryURL(); primary != "" {
-		return primary
-	}
-	return release.ReleaseURL
+	return cmp.Or(build.PrimaryURL(), release.ReleaseURL)
 }
 
 func (s *Service) CreateManagedEngineInstall(ctx context.Context, req ManagedEngineInstallRequest) (DownloadTask, *ApiError) {
+	return s.createManagedEngineInstallWithRetry(ctx, req, nil)
+}
+
+func (s *Service) createManagedEngineInstallWithRetry(ctx context.Context, req ManagedEngineInstallRequest, retry *downloadRetrySpec) (DownloadTask, *ApiError) {
 	if managedEngineTargetPlatform(req) != runtime.GOOS+"/"+runtime.GOARCH {
 		return DownloadTask{}, Err("invalid_request")
 	}
@@ -112,43 +109,36 @@ func (s *Service) CreateManagedEngineInstall(ctx context.Context, req ManagedEng
 	if failure != nil {
 		return DownloadTask{}, failure
 	}
-	u := s.userSettings()
-	root, failure := s.downloadRoot("engine", u)
+	u, root, cliPath, failure := s.prepareDownloadEnv("engine")
 	if failure != nil {
 		return DownloadTask{}, failure
 	}
-	probe := s.probe(u)
-	if probe.Status != "ok" {
-		return DownloadTask{}, cliProbeError(probe)
-	}
-	sourceURL := managedEngineSourceURL(release, build)
-	identity := family.ID + ":" + release.ID + ":" + build.ID
+	sourceURL, identity := managedEngineSourceURL(release, build), family.ID+":"+release.ID+":"+build.ID
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if failure := s.admitDownloadLocked(); failure != nil {
 		return DownloadTask{}, failure
 	}
-	if existing, found := s.activeDownloadLocked("engine", root, sourceURL, identity); found {
+	retryOf := ""
+	if retry != nil {
+		retryOf = retry.retryOf
+	}
+	if existing, found := s.activeDownloadMatchLocked(retryOf, "engine", root, sourceURL, identity); found {
 		return existing, nil
 	}
-	outName, outDir, failure := s.downloadOutputLocked(root, "", managedEngineOutputName(family, release))
+	outName, outDir, _, _, failure := s.resolveOutputWithRetryLocked(root, "engine", u, sourceURL, "", managedEngineOutputName(family, release), retry)
 	if failure != nil {
 		return DownloadTask{}, failure
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	taskCtx, cancel := context.WithCancel(ctx)
+	taskCtx, cancel := context.WithCancel(cmp.Or[context.Context](ctx, context.Background()))
 	d := &downloadEntry{Task: DownloadTask{
-		Kind: "engine", DisplayName: family.Name + " · " + release.Version,
-		TaskId: uuid(), State: "downloading", Stage: "preparing_uv",
-		SourceUrl: sourceURL, RequestedSourceUrl: identity, OutName: outName, OutDir: outDir,
-		Step: ptr(1), StepTotal: ptr(4), Percent: ptr(5.0), StartedAt: now(),
-	}, cancel: cancel}
-	s.downloads = append(s.downloads, d)
-	s.Bus.Publish("download.state", map[string]any{"task": clone(d.Task)})
-	go s.runManagedEngineInstall(taskCtx, *probe.Path, d, family, release, build)
-	return clone(d.Task), nil
+		Kind: "engine", DisplayName: family.Name + " · " + release.Version, TaskId: uuid(),
+		State: "downloading", Stage: "preparing_uv", SourceUrl: sourceURL, RequestedSourceUrl: identity,
+		OutName: outName, OutDir: outDir, Step: ptr(1), StepTotal: ptr(4), Percent: ptr(5.0), StartedAt: now(),
+	}, cancel: cancel, retryOf: retryOf}
+	snap := s.registerDownloadLocked(d)
+	go s.runManagedEngineInstall(taskCtx, cliPath, d, family, release, build)
+	return snap, nil
 }
 
 func (s *Service) setManagedEngineStage(d *downloadEntry, stage string, step int, percent float64) {
@@ -185,14 +175,10 @@ func runManagedEngineCommand(ctx context.Context, path string, args ...string) *
 
 func (s *Service) initManagedEngineInstallation(ctx context.Context, cliPath, family, installDir, venvDir string) (string, *ApiError) {
 	installationPath := filepath.Join(installDir, "installation.json")
-	args := []string{
-		"engine", "init-installation", "--family", family,
-		"--executable", managedEnginePython(venvDir), "--working-directory", installDir,
-		"--runtime-root", venvDir, "--out", installationPath,
-	}
 	initCtx, cancel := context.WithTimeout(ctx, installationCheckTimeout)
 	defer cancel()
-	out, err := s.exec(initCtx, cliPath, args...)
+	out, err := s.exec(initCtx, cliPath, "engine", "init-installation", "--family", family,
+		"--executable", managedEnginePython(venvDir), "--working-directory", installDir, "--runtime-root", venvDir, "--out", installationPath)
 	if err != nil {
 		if initCtx.Err() != nil {
 			return "", Err("cancelled")
@@ -203,13 +189,9 @@ func (s *Service) initManagedEngineInstallation(ctx context.Context, cliPath, fa
 		if out.ExitCode == inferyard.ExitCancelled {
 			return "", Err("cancelled")
 		}
-		if apiErr := exitError(out, nil); apiErr != nil {
-			return "", apiErr
-		}
-		return "", Err("cli_error")
+		return "", cmp.Or(exitError(out, nil), Err("cli_error"))
 	}
-	parsed, err := inferyard.ParseInitInstallation(out.Stdout)
-	if err != nil || parsed.Out != installationPath {
+	if parsed, err := inferyard.ParseInitInstallation(out.Stdout); err != nil || parsed.Out != installationPath {
 		return "", Err("engine_init_invalid_response")
 	}
 	if _, failure := s.RegisterEngineInstallation(ctx, installationPath); failure != nil {
@@ -225,8 +207,7 @@ func (s *Service) runManagedEngineInstall(ctx context.Context, cliPath string, d
 	uvPath, _ := managedEngineFindUV(ctx, toolsDir)
 	if uvPath == "" {
 		var failure *ApiError
-		uvPath, failure = managedEngineDownloadUV(ctx, toolsDir)
-		if failure != nil {
+		if uvPath, failure = managedEngineDownloadUV(ctx, toolsDir); failure != nil {
 			s.finishManagedEngineInstall(ctx, d, "", failure)
 			return
 		}
@@ -248,18 +229,13 @@ func (s *Service) runManagedEngineInstall(ctx context.Context, cliPath string, d
 	}
 	s.setManagedEngineStage(d, "creating_venv", 2, 25)
 	venvDir := filepath.Join(d.Task.OutDir, "venv")
-	python := build.ManagedSpec.Python
-	if strings.TrimSpace(python) == "" {
-		python = "3.12"
-	}
-	if failure := runManagedEngineCommand(ctx, uvPath, "venv", "--python", python, venvDir); failure != nil {
+	if failure := runManagedEngineCommand(ctx, uvPath, "venv", "--python", cmp.Or(strings.TrimSpace(build.ManagedSpec.Python), "3.12"), venvDir); failure != nil {
 		cleanupPartial()
 		s.finishManagedEngineInstall(ctx, d, "", failure)
 		return
 	}
 	s.setManagedEngineStage(d, "installing_packages", 3, 50)
-	args := []string{"pip", "install", "--python", managedEnginePython(venvDir)}
-	args = append(args, build.ManagedSpec.WheelURLs...)
+	args := append([]string{"pip", "install", "--python", managedEnginePython(venvDir)}, build.ManagedSpec.WheelURLs...)
 	args = append(args, build.ManagedSpec.Packages...)
 	installCtx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 	failure := runManagedEngineCommand(installCtx, uvPath, args...)
@@ -269,11 +245,9 @@ func (s *Service) runManagedEngineInstall(ctx context.Context, cliPath string, d
 		s.finishManagedEngineInstall(ctx, d, "", failure)
 		return
 	}
-	sourceURL := managedEngineSourceURL(release, build)
 	receipt := managedEngineReceipt{
-		Definition: managedEngineDefinition, Family: family.ID, Version: release.Version,
-		ReleaseID: release.ID, BuildID: build.ID, InstallMode: managedEngineVenvInstallMode,
-		SourceURL: sourceURL, InstalledAt: now(),
+		Definition: managedEngineDefinition, Family: family.ID, Version: release.Version, ReleaseID: release.ID,
+		BuildID: build.ID, InstallMode: managedEngineVenvInstallMode, SourceURL: managedEngineSourceURL(release, build), InstalledAt: now(),
 	}
 	if failure := writeManagedEngineReceipt(d.Task.OutDir, receipt); failure != nil {
 		cleanupPartial()
@@ -296,17 +270,14 @@ func (s *Service) runManagedEngineInstall(ctx context.Context, cliPath string, d
 func (s *Service) finishManagedEngineInstall(ctx context.Context, d *downloadEntry, installationPath string, failure *ApiError) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	d.Task.FinishedAt = ptr(now())
-	d.Task.Stage = ""
+	d.Task.FinishedAt, d.Task.Stage = ptr(now()), ""
 	switch {
-	case ctx.Err() != nil || failure != nil && failure.Code == "cancelled":
+	case ctx.Err() != nil || (failure != nil && failure.Code == "cancelled"):
 		d.Task.State = "cancelled"
 	case failure != nil:
 		d.Task.State, d.Task.Error = "failed", failure
 	default:
-		d.Task.State, d.Task.Percent = "done", ptr(100.0)
-		d.Task.InstallationPath = ptr(installationPath)
-		d.Task.EnginePath = ptr(installationPath)
+		d.Task.State, d.Task.Percent, d.Task.InstallationPath, d.Task.EnginePath = "done", ptr(100.0), ptr(installationPath), ptr(installationPath)
 	}
 	s.Bus.Publish("download.state", map[string]any{"task": clone(d.Task)})
 }
@@ -316,17 +287,7 @@ func writeManagedEngineReceipt(installDir string, receipt managedEngineReceipt) 
 	if err != nil {
 		return Err("internal_error")
 	}
-	raw = append(raw, '\n')
-	if err := os.MkdirAll(installDir, 0o700); err != nil {
-		return Err("internal_error")
-	}
-	target := filepath.Join(installDir, managedEngineReceiptName)
-	tmp := target + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
-		return Err("internal_error")
-	}
-	if err := os.Rename(tmp, target); err != nil {
-		_ = os.Remove(tmp)
+	if writeFileAtomicPath(filepath.Join(installDir, managedEngineReceiptName), append(raw, '\n'), 0o700, 0o600) != nil {
 		return Err("internal_error")
 	}
 	return nil
@@ -365,12 +326,11 @@ func discoverManagedEngineInstallations(root string) []string {
 		}
 		dir := filepath.Join(root, entry.Name())
 		path := filepath.Join(dir, "installation.json")
-		info, err := os.Lstat(path)
-		if err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+		if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
 			continue
 		}
 		receipt, managed := readManagedEngineReceipt(dir)
-		if managed && (receipt.InstallMode == managedEngineVenvInstallMode || receipt.Family == "ninfer") || hasPolystrataRuntimeReceipt(dir) || hasStrataRuntimeReceipt(dir) {
+		if (managed && (receipt.InstallMode == managedEngineVenvInstallMode || receipt.Family == "ninfer")) || hasPolystrataRuntimeReceipt(dir) || hasStrataRuntimeReceipt(dir) {
 			out = append(out, path)
 		}
 	}
@@ -379,15 +339,13 @@ func discoverManagedEngineInstallations(root string) []string {
 
 func managedBinaryReceipt(sourceURL string) managedEngineReceipt {
 	receipt := managedEngineReceipt{
-		Definition: managedEngineDefinition, Family: "llama-cpp", InstallMode: "binary",
-		SourceURL: sourceURL, InstalledAt: now(),
+		Definition: managedEngineDefinition, Family: "llama-cpp", InstallMode: "binary", SourceURL: sourceURL, InstalledAt: now(),
 	}
 	for _, family := range DefaultEngineCatalog().Families() {
 		for _, release := range family.Releases {
 			for _, build := range release.Builds {
 				if build.AcquireMode == EngineAcquireDirect && build.PrimaryURL() == sourceURL {
-					receipt.Family, receipt.Version = family.ID, release.Version
-					receipt.ReleaseID, receipt.BuildID = release.ID, build.ID
+					receipt.Family, receipt.Version, receipt.ReleaseID, receipt.BuildID = family.ID, release.Version, release.ID, build.ID
 					return receipt
 				}
 			}

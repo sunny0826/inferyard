@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"os"
@@ -51,31 +52,27 @@ func (u EngineUpdateInfo) CanOneClickUpdate() bool {
 
 func latestComparableCatalogVersion(family EngineFamilyCatalog, installed, dist, platform string) (latest, releaseID string, hasUpdate, comparable bool) {
 	releases := catalogReleasesForUpdate(family, dist, platform)
-	var bestComparable, bestReleaseID string
+	var bestVer, bestID string
 	for _, rel := range releases {
 		ver := strings.TrimSpace(rel.Version)
-		if ver == "" {
+		if ver == "" || installed == "" {
 			continue
 		}
-		if installed != "" {
-			if _, ok := compareEngineVersions(installed, ver); ok {
-				if bestComparable == "" {
-					bestComparable = ver
-					bestReleaseID = rel.ID
-				} else if cmp, ok2 := compareEngineVersions(bestComparable, ver); ok2 && cmp < 0 {
-					bestComparable = ver
-					bestReleaseID = rel.ID
-				}
-			}
+		if _, ok := compareEngineVersions(installed, ver); !ok {
+			continue
+		}
+		if bestVer == "" {
+			bestVer, bestID = ver, rel.ID
+		} else if c, ok2 := compareEngineVersions(bestVer, ver); ok2 && c < 0 {
+			bestVer, bestID = ver, rel.ID
 		}
 	}
-	if bestComparable != "" {
-		cmp, ok := compareEngineVersions(installed, bestComparable)
-		return bestComparable, bestReleaseID, ok && cmp < 0, true
+	if bestVer != "" {
+		c, ok := compareEngineVersions(installed, bestVer)
+		return bestVer, bestID, ok && c < 0, true
 	}
 	for _, rel := range releases {
-		ver := strings.TrimSpace(rel.Version)
-		if ver != "" {
+		if ver := strings.TrimSpace(rel.Version); ver != "" {
 			return ver, rel.ID, false, false
 		}
 	}
@@ -106,14 +103,7 @@ func installedVersionFromRegistryEntry(entry registryEntry) string {
 	}
 	for _, candidate := range []string{entry.displayName, entry.engine.Name} {
 		for _, part := range strings.Split(candidate, "·") {
-			seg := strings.TrimSpace(part)
-			if seg == "" {
-				continue
-			}
-			if _, ok := parseSemverVersion(seg); ok {
-				return seg
-			}
-			if _, ok := parseBuildVersion(seg); ok {
+			if seg := strings.TrimSpace(part); isKnownEngineVersion(seg) {
 				return seg
 			}
 		}
@@ -122,16 +112,8 @@ func installedVersionFromRegistryEntry(entry registryEntry) string {
 }
 
 func readInstallationVersion(instPath string) string {
-	raw, err := installationBytes(instPath)
-	if err != nil {
-		return ""
-	}
-	var decl struct {
-		Family           string `json:"family"`
-		Version          string `json:"version"`
-		WorkingDirectory string `json:"working_directory"`
-	}
-	if json.Unmarshal(raw, &decl) != nil {
+	decl, ok := readInstallationDecl(instPath)
+	if !ok {
 		return ""
 	}
 	if v := strings.TrimSpace(decl.Version); v != "" {
@@ -148,9 +130,8 @@ func readInstallationVersion(instPath string) string {
 	if decl.Family == "strata" {
 		return strataInstalledVersion(roots)
 	}
-	subpaths := polystrataBuildJSONSubpaths()
 	for _, root := range roots {
-		for _, sub := range subpaths {
+		for _, sub := range polystrataBuildJSONSubpaths() {
 			if ver := readBuildJSONVersion(filepath.Join(root, sub)); ver != "" {
 				return ver
 			}
@@ -160,14 +141,7 @@ func readInstallationVersion(instPath string) string {
 }
 
 func venvUpgradeSupported(familyID, platform string) bool {
-	switch familyID {
-	case "mlx-lm":
-		return true
-	case "vllm":
-		return platform != "darwin/arm64" && platform != "darwin/amd64"
-	default:
-		return false
-	}
+	return familyID == "mlx-lm" || (familyID == "vllm" && platform != "darwin/arm64" && platform != "darwin/amd64")
 }
 
 func catalogDirectArtifactFor(family EngineFamilyCatalog, releaseID, platform string, wantCUDA bool) (string, string, int64, string) {
@@ -177,10 +151,7 @@ func catalogDirectArtifactFor(family EngineFamilyCatalog, releaseID, platform st
 		}
 		for i := range rel.Builds {
 			b := &rel.Builds[i]
-			if !b.CanDirectDownloadOn(platform) && b.AcquireMode != EngineAcquireManagedSetup {
-				continue
-			}
-			if b.Platform != platform && b.Platform != "any" {
+			if (!b.CanDirectDownloadOn(platform) && b.AcquireMode != EngineAcquireManagedSetup) || (b.Platform != platform && b.Platform != "any") {
 				continue
 			}
 			isCUDA := strings.Contains(strings.ToLower(b.Variant), "cuda") || strings.Contains(strings.ToLower(b.Profile), "cuda")
@@ -198,9 +169,7 @@ func catalogDirectArtifactFor(family EngineFamilyCatalog, releaseID, platform st
 }
 
 func (s *Service) EngineUpdates() map[string]EngineUpdateInfo {
-	checks := s.EngineChecks()
-	reg := s.registry()
-
+	checks, reg := s.EngineChecks(), s.registry()
 	versionByName := make(map[string]string, len(reg.engines))
 	for _, entry := range reg.engines {
 		fam := normalizeCatalogFamilyID(entry.engine.Family, entry.family, entry.engine.Name, entry.path)
@@ -208,16 +177,29 @@ func (s *Service) EngineUpdates() map[string]EngineUpdateInfo {
 			versionByName[entry.engine.Name] = ver
 		}
 	}
-
 	var remote map[string]remoteEngineRelease
 	platform := CurrentPlatform()
 	if s != nil && s.engineUpdater != nil {
 		remote = s.engineUpdater.remoteSnapshot()
-		if strings.TrimSpace(s.engineUpdater.opts.Platform) != "" {
-			platform = s.engineUpdater.opts.Platform
-		}
+		platform = cmp.Or(strings.TrimSpace(s.engineUpdater.opts.Platform), platform)
 	}
 	return evaluateEngineUpdates(reg.engines, versionByName, checks, remote, platform, false, s.detectInstalledVenvPythonMinor("vllm"))
+}
+
+func resolveVLLMRemoteRelease(remote map[string]remoteEngineRelease, platform, pyMinor string) (remoteEngineRelease, bool) {
+	canonRem, hasCanon := remote[vllmCacheKey(platform, pyMinor)]
+	legacyRem, hasLegacy := remote["vllm"]
+	legacyOK := hasLegacy && ((platform == "darwin/arm64" && len(legacyRem.WheelURLs) > 0 && wheelsMatchPythonMinor(legacyRem.WheelURLs, pyMinor)) || (platform != "darwin/arm64" && len(legacyRem.WheelURLs) == 0))
+	switch {
+	case hasCanon && legacyOK && legacyRem.FetchedAt.After(canonRem.FetchedAt):
+		return legacyRem, true
+	case hasCanon:
+		return canonRem, true
+	case legacyOK:
+		return legacyRem, true
+	default:
+		return remoteEngineRelease{}, false
+	}
 }
 
 func evaluateEngineUpdates(
@@ -248,10 +230,7 @@ func evaluateEngineUpdates(
 		candidates := []string{strings.TrimSpace(elig.Version), strings.TrimSpace(versionByName[name]), strings.TrimSpace(entry.engine.Version), verifiedRelease}
 		dist, remoteKey := "", familyID
 		if familyID == "llama-cpp" {
-			instHint := strings.TrimSpace(versionByName[name])
-			if instHint == "" {
-				instHint = strings.TrimSpace(entry.engine.Version)
-			}
+			instHint := cmp.Or(strings.TrimSpace(versionByName[name]), strings.TrimSpace(entry.engine.Version))
 			if remoteNode {
 				dist = remoteLlamaDistribution(entry, instHint)
 			} else {
@@ -269,8 +248,7 @@ func evaluateEngineUpdates(
 			if installed == "" {
 				installed = cand
 			}
-			l, rID, upd, comparable := latestComparableCatalogVersion(family, cand, dist, platform)
-			if comparable {
+			if l, rID, upd, comparable := latestComparableCatalogVersion(family, cand, dist, platform); comparable {
 				installed, latest, releaseID, hasUpdate, matched = cand, l, rID, upd, true
 				break
 			}
@@ -293,30 +271,18 @@ func evaluateEngineUpdates(
 				variant = "cuda"
 			}
 		}
-		pyMinor := parsePythonMinor(entry.engine.Python)
-		if pyMinor == "" {
-			pyMinor = strings.TrimSpace(defaultVLLMPyMinor)
-		}
-		if pyMinor == "" {
-			pyMinor = "12"
-		}
+		pyMinor := cmp.Or(parsePythonMinor(entry.engine.Python), strings.TrimSpace(defaultVLLMPyMinor), "12")
 		downloadURL, assetName, assetBytes, releaseURL := catalogDirectArtifactFor(family, releaseID, platform, wantCUDA)
-		archiveSHA256 := ""
+		archiveSHA256, prebuiltURL, prebuiltSHA256, installedBackend := "", "", "", ""
 		if familyID == "strata" {
 			if art, ok := strataTerminalArtifact(platform); ok {
 				archiveSHA256 = art.SHA256
 			}
 		}
-		prebuiltURL, prebuiltSHA256 := "", ""
-		installedBackend := ""
 		if familyID == "polystrata" {
 			if !remoteNode && hasEntry && entry.installation != "" {
 				declWorkDir, _ := readPolystrataInstallDirs(entry.installation)
-				instDir := strings.TrimSpace(declWorkDir)
-				if instDir == "" {
-					instDir = filepath.Dir(entry.installation)
-				}
-				installedBackend = readPolystrataBackend(instDir)
+				installedBackend = readPolystrataBackend(cmp.Or(strings.TrimSpace(declWorkDir), filepath.Dir(entry.installation)))
 			}
 			if spec, hasSpec := defaultPolystrataPrebuilt(platform); hasSpec && installedBackend != "hip" {
 				prebuiltURL, prebuiltSHA256 = spec.URL, spec.SHA256
@@ -327,24 +293,11 @@ func evaluateEngineUpdates(
 			wheelURLs = catalogManagedWheelURLs(family, releaseID, platform)
 		}
 
-		rem, ok := remote[remoteKey]
+		rem, hasRem := remote[remoteKey]
 		if familyID == "vllm" {
-			canonKey := vllmCacheKey(platform, pyMinor)
-			canonRem, hasCanon := remote[canonKey]
-			legacyRem, hasLegacy := remote["vllm"]
-			legacyCompatible := hasLegacy && ((platform == "darwin/arm64" && len(legacyRem.WheelURLs) > 0 && wheelsMatchPythonMinor(legacyRem.WheelURLs, pyMinor)) || (platform != "darwin/arm64" && len(legacyRem.WheelURLs) == 0))
-			switch {
-			case hasCanon && legacyCompatible && legacyRem.FetchedAt.After(canonRem.FetchedAt):
-				rem, ok = legacyRem, true
-			case hasCanon:
-				rem, ok = canonRem, true
-			case legacyCompatible:
-				rem, ok = legacyRem, true
-			default:
-				rem, ok = remoteEngineRelease{}, false
-			}
+			rem, hasRem = resolveVLLMRemoteRelease(remote, platform, pyMinor)
 		}
-		if ok && strings.TrimSpace(rem.Version) != "" && !(familyID == "vllm" && platform == "darwin/arm64" && len(rem.WheelURLs) == 0) {
+		if hasRem && strings.TrimSpace(rem.Version) != "" && !(familyID == "vllm" && platform == "darwin/arm64" && len(rem.WheelURLs) == 0) {
 			llamaAsset, hasLlamaAsset := remoteReleaseAsset{}, false
 			if familyID == "llama-cpp" {
 				llamaAsset, hasLlamaAsset = matchLlamaReleaseAsset(rem.Assets, platform, wantCUDA)
@@ -356,7 +309,7 @@ func evaluateEngineUpdates(
 					if cand == "" {
 						continue
 					}
-					cmp, comparable := compareEngineVersions(cand, remVer)
+					c, comparable := compareEngineVersions(cand, remVer)
 					if !comparable {
 						continue
 					}
@@ -367,31 +320,28 @@ func evaluateEngineUpdates(
 						}
 					}
 					if preferRemote {
-						installed, latest, hasUpdate, source = cand, remVer, cmp < 0, "remote"
+						installed, latest, hasUpdate, source = cand, remVer, c < 0, "remote"
 						releaseID = matchingCatalogReleaseID(family, remVer, platform)
-						if strings.TrimSpace(rem.ReleaseURL) != "" {
-							releaseURL = strings.TrimSpace(rem.ReleaseURL)
-						}
-						if strings.TrimSpace(rem.Distribution) != "" {
-							dist = strings.TrimSpace(rem.Distribution)
-						}
+						releaseURL = cmp.Or(strings.TrimSpace(rem.ReleaseURL), releaseURL)
+						dist = cmp.Or(strings.TrimSpace(rem.Distribution), dist)
 						if len(rem.WheelURLs) > 0 && platform == "darwin/arm64" {
 							wheelURLs = append([]string(nil), rem.WheelURLs...)
 						}
-						if familyID == "llama-cpp" {
+						switch familyID {
+						case "llama-cpp":
+							downloadURL, assetName, assetBytes = "", "", 0
 							if hasLlamaAsset {
 								downloadURL, assetName, assetBytes = llamaAsset.URL, llamaAsset.Name, llamaAsset.Bytes
-							} else {
-								downloadURL, assetName, assetBytes = "", "", 0
 							}
-						} else if familyID == "polystrata" && releaseID == "" && strings.TrimSpace(rem.DownloadURL) != "" {
-							downloadURL, assetName, assetBytes = strings.TrimSpace(rem.DownloadURL), filepath.Base(strings.TrimSpace(rem.DownloadURL)), 0
-							if pb, hasPB := matchPolystrataPrebuiltAsset(rem.Assets, platform, installedBackend); hasPB {
-								prebuiltURL, prebuiltSHA256, assetName, assetBytes = pb.URL, pb.SHA256, pb.Name, pb.Bytes
-							} else {
+						case "polystrata":
+							if releaseID == "" && strings.TrimSpace(rem.DownloadURL) != "" {
+								downloadURL, assetName, assetBytes = strings.TrimSpace(rem.DownloadURL), filepath.Base(strings.TrimSpace(rem.DownloadURL)), 0
 								prebuiltURL, prebuiltSHA256 = "", ""
+								if pb, hasPB := matchPolystrataPrebuiltAsset(rem.Assets, platform, installedBackend); hasPB {
+									prebuiltURL, prebuiltSHA256, assetName, assetBytes = pb.URL, pb.SHA256, pb.Name, pb.Bytes
+								}
 							}
-						} else if familyID == "strata" {
+						case "strata":
 							archiveSHA256 = ""
 							if asset, hasAsset := matchStrataTerminalAsset(rem.Assets, platform); hasAsset {
 								downloadURL, assetName, assetBytes, archiveSHA256 = asset.URL, asset.Name, asset.Bytes, asset.SHA256
@@ -406,10 +356,8 @@ func evaluateEngineUpdates(
 		info := EngineUpdateInfo{
 			Engine: name, Family: familyID, InstalledVersion: installed, LatestVersion: latest,
 			ReleaseID: releaseID, ReleaseVersion: latest, ReleaseURL: releaseURL,
-			DownloadURL: downloadURL, PrebuiltURL: prebuiltURL, PrebuiltSHA256: prebuiltSHA256,
-			ArchiveSHA256: archiveSHA256,
-			WheelURLs:     wheelURLs, AssetName: assetName,
-			AssetBytes: assetBytes, Distribution: dist, Variant: variant, Source: source, HasUpdate: hasUpdate,
+			DownloadURL: downloadURL, PrebuiltURL: prebuiltURL, PrebuiltSHA256: prebuiltSHA256, ArchiveSHA256: archiveSHA256,
+			WheelURLs: wheelURLs, AssetName: assetName, AssetBytes: assetBytes, Distribution: dist, Variant: variant, Source: source, HasUpdate: hasUpdate,
 		}
 		info.Action, info.HintCommand = resolveEngineUpdateAction(info, entry, hasEntry, platform, remoteNode)
 		out[name] = info
@@ -463,26 +411,21 @@ func resolveEngineUpdateAction(info EngineUpdateInfo, entry registryEntry, hasEn
 			}
 			return EngineUpdateActionDownload, ""
 		}
-		return EngineUpdateActionDrawer, ""
 	case "polystrata":
 		if !remoteNode && strings.TrimSpace(info.DownloadURL) != "" && strings.TrimSpace(info.PrebuiltURL) != "" && isHex64(info.PrebuiltSHA256) {
 			return EngineUpdateActionManaged, ""
 		}
-		return EngineUpdateActionDrawer, ""
 	case "mlx-lm", "vllm":
 		venvReady := hasEntry && ((!remoteNode && venvPythonPath(entry) != "") || (remoteNode && entry.engine.InstallMode == "managed_venv" && entry.engine.Deletable))
 		if venvReady && (venvUpgradeSupported(info.Family, platform) || (info.Family == "vllm" && platform == "darwin/arm64" && len(info.WheelURLs) > 0)) {
 			return EngineUpdateActionVenv, ""
 		}
-		return EngineUpdateActionDrawer, ""
 	case "strata":
 		if !remoteNode && strings.TrimSpace(info.DownloadURL) != "" && isHex64(info.ArchiveSHA256) {
 			return EngineUpdateActionManaged, ""
 		}
-		return EngineUpdateActionDrawer, ""
 	case "lmstudio":
 		return EngineUpdateActionExternal, ""
-	default:
-		return EngineUpdateActionDrawer, ""
 	}
+	return EngineUpdateActionDrawer, ""
 }

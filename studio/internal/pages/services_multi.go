@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"cmp"
 	"net"
 	"net/url"
 	"strconv"
@@ -24,9 +25,8 @@ type serviceStateSnapshot struct {
 func (s *viewState) captureServiceStateSnapshot() serviceStateSnapshot {
 	s.snapshotMu.Lock()
 	defer s.snapshotMu.Unlock()
-	seq := atomic.AddUint64(&s.snapshotSeq, 1)
 	return serviceStateSnapshot{
-		seq:     seq,
+		seq:     atomic.AddUint64(&s.snapshotSeq, 1),
 		presets: s.service.RecentServices(),
 		notices: s.service.ExitedServiceNotices(),
 		managed: s.service.ManagedServices(),
@@ -51,10 +51,7 @@ func (s *viewState) bumpServiceSnapshotSeq() {
 	s.appliedSnapshotSeq = atomic.AddUint64(&s.snapshotSeq, 1)
 }
 
-func (s *viewState) effectiveManagedServices() []core.EngineState {
-	if s.remoteView() {
-		return s.remoteEffectiveManagedServices()
-	}
+func (s *viewState) localManagedServices() []core.EngineState {
 	if len(s.managedServices) > 0 {
 		return s.managedServices
 	}
@@ -66,32 +63,38 @@ func (s *viewState) effectiveManagedServices() []core.EngineState {
 	}
 }
 
-func (s *viewState) activeManagedServices() []core.EngineState {
-	all := s.effectiveManagedServices()
+func (s *viewState) effectiveManagedServices() []core.EngineState {
+	if s.remoteView() {
+		return s.remoteEffectiveManagedServices()
+	}
+	return s.localManagedServices()
+}
+
+func filterServices(all []core.EngineState, match func(core.EngineState) bool) []core.EngineState {
 	if len(all) == 0 {
 		return nil
 	}
 	out := make([]core.EngineState, 0, len(all))
 	for _, st := range all {
-		if engineLocked(st.State) {
+		if match(st) {
 			out = append(out, st)
 		}
 	}
 	return out
 }
 
+func filterStandaloneServices(all []core.EngineState) []core.EngineState {
+	return filterServices(all, func(st core.EngineState) bool {
+		return st.Origin == core.EngineOriginStandalone && (st.State == "running" || st.State == "starting")
+	})
+}
+
+func (s *viewState) activeManagedServices() []core.EngineState {
+	return filterServices(s.effectiveManagedServices(), func(st core.EngineState) bool { return engineLocked(st.State) })
+}
+
 func (s *viewState) activeStandaloneServices() []core.EngineState {
-	all := s.effectiveManagedServices()
-	if len(all) == 0 {
-		return nil
-	}
-	out := make([]core.EngineState, 0, len(all))
-	for _, st := range all {
-		if st.Origin == core.EngineOriginStandalone && (st.State == "running" || st.State == "starting") {
-			out = append(out, st)
-		}
-	}
-	return out
+	return filterStandaloneServices(s.effectiveManagedServices())
 }
 
 func (s *viewState) effectiveExitedNotices() []core.ServiceExitNotice {
@@ -116,10 +119,9 @@ func (s *viewState) effectiveExitedNotices() []core.ServiceExitNotice {
 func (s *viewState) syncExitedNotices(notices []core.ServiceExitNotice) {
 	cleaned := make([]core.ServiceExitNotice, 0, len(notices))
 	for _, n := range notices {
-		if n.Dismissed || s.dismissingAllNotices || (n.ID != "" && s.dismissingNoticeIDs[n.ID]) {
-			continue
+		if !n.Dismissed && !s.dismissingAllNotices && (n.ID == "" || !s.dismissingNoticeIDs[n.ID]) {
+			cleaned = append(cleaned, n)
 		}
-		cleaned = append(cleaned, n)
 	}
 	s.exitedNotices = cleaned
 	if len(cleaned) > 0 {
@@ -137,10 +139,7 @@ func (s *viewState) appendExitedNotice(notice core.ServiceExitNotice) {
 	updated := make([]core.ServiceExitNotice, 0, len(s.exitedNotices)+1)
 	updated = append(updated, notice)
 	for _, existing := range s.exitedNotices {
-		if existing.ID != "" && existing.ID == notice.ID {
-			continue
-		}
-		if !existing.Dismissed {
+		if (existing.ID == "" || existing.ID != notice.ID) && !existing.Dismissed {
 			updated = append(updated, existing)
 		}
 	}
@@ -154,10 +153,9 @@ func (s *viewState) removeExitedNotice(id string) {
 	}
 	remaining := make([]core.ServiceExitNotice, 0, len(s.exitedNotices))
 	for _, n := range s.exitedNotices {
-		if n.ID == id {
-			continue
+		if n.ID != id {
+			remaining = append(remaining, n)
 		}
-		remaining = append(remaining, n)
 	}
 	s.syncExitedNotices(remaining)
 }
@@ -175,17 +173,11 @@ func (s *viewState) applyServicesStateEvent(services []core.EngineState) {
 }
 
 func serviceKey(st core.EngineState) string {
-	if strings.TrimSpace(st.ServiceID) != "" {
-		return strings.TrimSpace(st.ServiceID)
+	if id := strings.TrimSpace(st.ServiceID); id != "" {
+		return id
 	}
-	model := strings.TrimSpace(st.ModelName)
-	if model == "" {
-		model = displayName(st.Model)
-	}
-	engine := strings.TrimSpace(st.EngineName)
-	if engine == "" {
-		engine = st.Family
-	}
+	model := cmp.Or(strings.TrimSpace(st.ModelName), displayName(st.Model))
+	engine := cmp.Or(strings.TrimSpace(st.EngineName), st.Family)
 	if model != "" || engine != "" {
 		return core.ServiceIDFor(model, engine)
 	}
@@ -193,31 +185,17 @@ func serviceKey(st core.EngineState) string {
 }
 
 func (s *viewState) serviceModelTitle(c *ui.Context, st core.EngineState) string {
-	modelName := strings.TrimSpace(st.ModelName)
-	if modelName == "" {
-		modelName = displayName(st.Model)
-	}
-	if modelName == "" && s.startup.ModelPath != "" {
-		modelName = displayName(s.startup.ModelPath)
-	}
-	if modelName == "" {
-		modelName = displayName(st.Candidate)
-	}
-	if modelName == "" {
-		return tr(c, "engine.card.title")
-	}
-	return modelName
+	return cmp.Or(
+		strings.TrimSpace(st.ModelName),
+		displayName(st.Model),
+		displayName(s.startup.ModelPath),
+		displayName(st.Candidate),
+		tr(c, "engine.card.title"),
+	)
 }
 
 func serviceEngineTitle(st core.EngineState) string {
-	engineTitle := strings.TrimSpace(st.EngineName)
-	if engineTitle == "" {
-		engineTitle = engineFamilyTitle(st.Family, st.Adapter)
-	}
-	if engineTitle == "" {
-		engineTitle = displayName(st.Executable)
-	}
-	return engineTitle
+	return cmp.Or(strings.TrimSpace(st.EngineName), engineFamilyTitle(st.Family, st.Adapter), displayName(st.Executable))
 }
 
 func isLocalOrWildcardURL(raw string) bool {
@@ -225,8 +203,7 @@ func isLocalOrWildcardURL(raw string) bool {
 		return true
 	}
 	if u, err := url.Parse(raw); err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.User == nil && u.RawQuery == "" && u.Fragment == "" {
-		ip := net.ParseIP(u.Hostname())
-		if ip != nil && ip.IsUnspecified() {
+		if ip := net.ParseIP(u.Hostname()); ip != nil && ip.IsUnspecified() {
 			return true
 		}
 	}
@@ -264,74 +241,37 @@ func serviceEndpointDisplay(st core.EngineState) (string, bool) {
 		return raw, true
 	}
 	if st.Port > 0 {
-		host := "127.0.0.1"
-		if st.LANAccess {
-			host = "0.0.0.0"
-		}
-		return "http://" + net.JoinHostPort(host, strconv.Itoa(st.Port)), true
+		return "http://" + net.JoinHostPort(pick(st.LANAccess, "0.0.0.0", "127.0.0.1"), strconv.Itoa(st.Port)), true
 	}
 	return "", false
 }
 
 func serviceWebUIInfo(st core.EngineState) (string, bool, string) {
-	localURL, ok := serviceLocalURL(st)
-	if !ok {
-		return "", false, ""
-	}
-	if st.WebUIDisabled {
-		return localURL, false, l10n.TR("engine.webui.disabled")
-	}
-	if st.Family == "mlx-lm" {
-		return localURL, false, l10n.TR("engine.webui.api_only")
-	}
-	if st.State != "running" {
-		return localURL, false, ""
-	}
-	return localURL, true, ""
+	u, ok := serviceLocalURL(st)
+	return webUIInfoForURL(st, u, ok)
 }
 
 func (s *viewState) copyServiceEndpoint(c *ui.Context, st core.EngineState) {
-	target, ok := serviceEndpointDisplay(st)
-	if !ok {
-		return
+	if target, ok := serviceEndpointDisplay(st); ok {
+		s.copyToClipboardKeys(c, target, "engine.toast.endpoint_copied_preview", "engine.toast.endpoint_copied", "engine.toast.endpoint_copy_failed")
 	}
-	if s.preview != nil {
-		s.enqueueStatusToast(tr(c, "engine.toast.endpoint_copied_preview"))
-		return
-	}
-	c.WriteClipboardThen(target, func(err error) {
-		if err != nil {
-			s.enqueueErrorToast(l10n.TR("engine.toast.endpoint_copy_failed"))
-			return
-		}
-		s.enqueueStatusToast(l10n.TR("engine.toast.endpoint_copied"))
-	})
 }
 
 func (s *viewState) isServiceExpanded(key string, idx int) bool {
-	if s.expandedServices != nil {
-		if expanded, ok := s.expandedServices[key]; ok {
-			return expanded
-		}
+	if expanded, ok := s.expandedServices[key]; ok {
+		return expanded
 	}
 	return idx == 0
 }
 
 func (s *viewState) toggleServiceExpanded(key string, idx int) {
-	if s.expandedServices == nil {
-		s.expandedServices = map[string]bool{}
-	}
-	s.expandedServices[key] = !s.isServiceExpanded(key, idx)
+	setMap(&s.expandedServices, key, !s.isServiceExpanded(key, idx))
 }
 
 func (s *viewState) markServiceExpanded(key string) {
-	if key == "" {
-		return
+	if key != "" {
+		setMap(&s.expandedServices, key, true)
 	}
-	if s.expandedServices == nil {
-		s.expandedServices = map[string]bool{}
-	}
-	s.expandedServices[key] = true
 }
 
 func (s *viewState) findManagedServiceByID(id string) (core.EngineState, bool) {
@@ -345,9 +285,8 @@ func (s *viewState) findManagedServiceByID(id string) (core.EngineState, bool) {
 
 func (s *viewState) findRunningServiceByModelEngine(model, engine string) (core.EngineState, bool) {
 	for _, st := range s.activeManagedServices() {
-		modelMatch := (st.ModelName != "" && st.ModelName == model) || displayName(st.Model) == model
-		engineMatch := engine == "" || st.EngineName == "" || st.EngineName == engine
-		if modelMatch && engineMatch {
+		if ((st.ModelName != "" && st.ModelName == model) || displayName(st.Model) == model) &&
+			(engine == "" || st.EngineName == "" || st.EngineName == engine) {
 			return st, true
 		}
 	}
@@ -355,13 +294,18 @@ func (s *viewState) findRunningServiceByModelEngine(model, engine string) (core.
 }
 
 func (s *viewState) serviceStopEnabled(st core.EngineState, runActive bool) bool {
-	if s.remoteView() && !s.activeNodeOnline() {
-		return false
-	}
-	if runActive || s.busy || s.newTaskPending {
+	if (s.remoteView() && !s.activeNodeOnline()) || runActive || s.busy || s.newTaskPending {
 		return false
 	}
 	return st.State == "starting" || st.State == "running"
+}
+
+func (s *viewState) runManagedServiceStop(serviceID string, fn func(id string) (string, *core.ApiError)) {
+	if s.simulate(previewStopManagedService{serviceID: serviceID}) || s.service == nil {
+		return
+	}
+	trimmed := strings.TrimSpace(serviceID)
+	s.work(func() (string, *core.ApiError) { return fn(trimmed) })
 }
 
 func (s *viewState) stopManagedServiceByID(serviceID string) {
@@ -369,63 +313,39 @@ func (s *viewState) stopManagedServiceByID(serviceID string) {
 		s.stopRemoteManagedServiceByID(serviceID)
 		return
 	}
-	if s.simulate(previewStopManagedService{serviceID: serviceID}) {
-		return
-	}
-	if s.service == nil {
-		return
-	}
-	s.work(func() (string, *core.ApiError) {
-		var apiErr *core.ApiError
-		if strings.TrimSpace(serviceID) != "" {
-			_, apiErr = s.service.StopManagedService(serviceID)
+	s.runManagedServiceStop(serviceID, func(id string) (string, *core.ApiError) {
+		var err *core.ApiError
+		if id != "" {
+			_, err = s.service.StopManagedService(id)
 		} else {
-			_, apiErr = s.stopEngineCall()
+			_, err = s.stopEngineCall()
 		}
-		if apiErr != nil {
-			return "", apiErr
-		}
-		return l10n.TR("models.serve.toast.stopping"), nil
+		return pick(err != nil, "", l10n.TR("models.serve.toast.stopping")), err
 	})
 }
 
 func (s *viewState) stopOrphanServiceByID(serviceID string) {
-	if s.simulate(previewStopManagedService{serviceID: serviceID}) {
-		return
-	}
-	if s.service == nil {
-		return
-	}
-	s.work(func() (string, *core.ApiError) {
+	s.runManagedServiceStop(serviceID, func(id string) (string, *core.ApiError) {
 		var state core.EngineState
-		var e *core.ApiError
-		if strings.TrimSpace(serviceID) != "" {
-			state, e = s.service.StopOrphanService(serviceID)
+		var err *core.ApiError
+		if id != "" {
+			state, err = s.service.StopOrphanService(id)
 		} else {
-			state, e = s.service.StopOrphanEngine()
+			state, err = s.service.StopOrphanEngine()
 		}
-		if state.State == "stopped" {
-			return l10n.TR("engine.orphan.stopped_cleared"), e
-		}
-		return l10n.TR("engine.orphan.stop_requested"), e
+		return l10n.TR(pick(state.State == "stopped", "engine.orphan.stopped_cleared", "engine.orphan.stop_requested")), err
 	})
 }
 
 func (s *viewState) discardOrphanServiceByID(serviceID string) {
-	if s.simulate(previewStopManagedService{serviceID: serviceID}) {
-		return
-	}
-	if s.service == nil {
-		return
-	}
-	s.work(func() (string, *core.ApiError) {
-		var e *core.ApiError
-		if strings.TrimSpace(serviceID) != "" {
-			_, e = s.service.DiscardOrphanService(serviceID)
+	s.runManagedServiceStop(serviceID, func(id string) (string, *core.ApiError) {
+		var err *core.ApiError
+		if id != "" {
+			_, err = s.service.DiscardOrphanService(id)
 		} else {
-			_, e = s.service.DiscardOrphanRecord()
+			_, err = s.service.DiscardOrphanRecord()
 		}
-		return l10n.TR("engine.orphan.discarded"), e
+		return l10n.TR("engine.orphan.discarded"), err
 	})
 }
 
@@ -441,8 +361,7 @@ func (s *viewState) openServiceLog(svc core.EngineState) {
 			logPath = strings.TrimSpace(latest.LogPath)
 		}
 	}
-	if logPath == "" {
-		return
+	if logPath != "" {
+		s.openEngineCardLog(logPath)
 	}
-	s.openEngineCardLog(logPath)
 }

@@ -36,15 +36,7 @@
             "minLength": 1
           },
           "threads": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "minimum": 0
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "$ref": "#/$defs/nullable_non_negative_integer"
           },
           "diagnostic": {
             "type": "boolean"
@@ -66,29 +58,13 @@
             "type": "object",
             "properties": {
               "title": {
-                "anyOf": [
-                  {
-                    "type": "string",
-                    "minLength": 1
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
+                "$ref": "#/$defs/nullable_non_empty_string"
               },
               "engine": {
                 "type": "object",
                 "properties": {
                   "binary_path": {
-                    "anyOf": [
-                      {
-                        "type": "string",
-                        "minLength": 1
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
+                    "$ref": "#/$defs/nullable_non_empty_string"
                   },
                   "adapter": {
                     "type": "string",
@@ -104,15 +80,7 @@
                     ]
                   },
                   "family": {
-                    "anyOf": [
-                      {
-                        "type": "string",
-                        "minLength": 1
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
+                    "$ref": "#/$defs/nullable_non_empty_string"
                   }
                 },
                 "required": [
@@ -126,37 +94,13 @@
                 "type": "object",
                 "properties": {
                   "cpu": {
-                    "anyOf": [
-                      {
-                        "type": "string",
-                        "minLength": 1
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
+                    "$ref": "#/$defs/nullable_non_empty_string"
                   },
                   "logical_cpus": {
-                    "anyOf": [
-                      {
-                        "type": "integer",
-                        "minimum": 0
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
+                    "$ref": "#/$defs/nullable_non_negative_integer"
                   },
                   "memory_total_bytes": {
-                    "anyOf": [
-                      {
-                        "type": "integer",
-                        "minimum": 0
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
+                    "$ref": "#/$defs/nullable_non_negative_integer"
                   }
                 },
                 "required": [
@@ -178,27 +122,7 @@
             "type": "object",
             "properties": {
               "completion_rate": {
-                "type": "object",
-                "properties": {
-                  "numerator": {
-                    "type": "integer",
-                    "minimum": 0
-                  },
-                  "denominator": {
-                    "type": "integer",
-                    "minimum": 0
-                  },
-                  "excluded": {
-                    "type": "integer",
-                    "minimum": 0
-                  }
-                },
-                "required": [
-                  "numerator",
-                  "denominator",
-                  "excluded"
-                ],
-                "additionalProperties": false
+                "$ref": "#/$defs/count_ratio"
               },
               "stop_reason": {
                 "type": "string",
@@ -233,15 +157,7 @@
                     "type": "boolean"
                   },
                   "reason": {
-                    "anyOf": [
-                      {
-                        "type": "string",
-                        "minLength": 1
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
+                    "$ref": "#/$defs/nullable_non_empty_string"
                   }
                 },
                 "required": [
@@ -274,27 +190,7 @@
                       "minLength": 1
                     },
                     "rate": {
-                      "type": "object",
-                      "properties": {
-                        "numerator": {
-                          "type": "integer",
-                          "minimum": 0
-                        },
-                        "denominator": {
-                          "type": "integer",
-                          "minimum": 0
-                        },
-                        "excluded": {
-                          "type": "integer",
-                          "minimum": 0
-                        }
-                      },
-                      "required": [
-                        "numerator",
-                        "denominator",
-                        "excluded"
-                      ],
-                      "additionalProperties": false
+                      "$ref": "#/$defs/count_ratio"
                     }
                   },
                   "required": [
@@ -319,48 +215,16 @@
                     "minimum": 0
                   },
                   "min": {
-                    "anyOf": [
-                      {
-                        "type": "number",
-                        "minimum": 0
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
+                    "$ref": "#/$defs/nullable_non_negative_number"
                   },
                   "p50": {
-                    "anyOf": [
-                      {
-                        "type": "number",
-                        "minimum": 0
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
+                    "$ref": "#/$defs/nullable_non_negative_number"
                   },
                   "p95": {
-                    "anyOf": [
-                      {
-                        "type": "number",
-                        "minimum": 0
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
+                    "$ref": "#/$defs/nullable_non_negative_number"
                   },
                   "max": {
-                    "anyOf": [
-                      {
-                        "type": "number",
-                        "minimum": 0
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
+                    "$ref": "#/$defs/nullable_non_negative_number"
                   }
                 },
                 "required": [
@@ -374,139 +238,43 @@
                 "additionalProperties": false
               },
               "sampled_peak_rss_bytes": {
-                "anyOf": [
-                  {
-                    "type": "number",
-                    "minimum": 0
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
+                "$ref": "#/$defs/nullable_non_negative_number"
               },
               "sampled_peak_rss_reason": {
-                "anyOf": [
-                  {
-                    "type": "string",
-                    "minLength": 1
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
+                "$ref": "#/$defs/nullable_non_empty_string"
               },
               "sampled_minimum_available_bytes": {
-                "anyOf": [
-                  {
-                    "type": "number",
-                    "minimum": 0
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
+                "$ref": "#/$defs/nullable_non_negative_number"
               },
               "minimum_available_reason": {
-                "anyOf": [
-                  {
-                    "type": "string",
-                    "minLength": 1
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
+                "$ref": "#/$defs/nullable_non_empty_string"
               },
               "throughput": {
                 "type": "object",
                 "properties": {
                   "requests_per_second": {
-                    "anyOf": [
-                      {
-                        "type": "number",
-                        "minimum": 0
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
+                    "$ref": "#/$defs/nullable_non_negative_number"
                   },
                   "requests_per_second_reason": {
-                    "anyOf": [
-                      {
-                        "type": "string",
-                        "minLength": 1
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
+                    "$ref": "#/$defs/nullable_non_empty_string"
                   },
                   "output_tokens_per_second": {
-                    "anyOf": [
-                      {
-                        "type": "number",
-                        "minimum": 0
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
+                    "$ref": "#/$defs/nullable_non_negative_number"
                   },
                   "output_tokens_per_second_reason": {
-                    "anyOf": [
-                      {
-                        "type": "string",
-                        "minLength": 1
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
+                    "$ref": "#/$defs/nullable_non_empty_string"
                   },
                   "goodput_per_second": {
-                    "anyOf": [
-                      {
-                        "type": "number",
-                        "minimum": 0
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
+                    "$ref": "#/$defs/nullable_non_negative_number"
                   },
                   "goodput_per_second_reason": {
-                    "anyOf": [
-                      {
-                        "type": "string",
-                        "minLength": 1
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
+                    "$ref": "#/$defs/nullable_non_empty_string"
                   },
                   "decode_tokens_per_second": {
-                    "anyOf": [
-                      {
-                        "type": "number",
-                        "minimum": 0
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
+                    "$ref": "#/$defs/nullable_non_negative_number"
                   },
                   "decode_tokens_per_second_reason": {
-                    "anyOf": [
-                      {
-                        "type": "string",
-                        "minLength": 1
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
+                    "$ref": "#/$defs/nullable_non_empty_string"
                   }
                 },
                 "required": [
@@ -539,70 +307,22 @@
                     "minimum": 0
                   },
                   "min": {
-                    "anyOf": [
-                      {
-                        "type": "number",
-                        "minimum": 0
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
+                    "$ref": "#/$defs/nullable_non_negative_number"
                   },
                   "p50": {
-                    "anyOf": [
-                      {
-                        "type": "number",
-                        "minimum": 0
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
+                    "$ref": "#/$defs/nullable_non_negative_number"
                   },
                   "p95": {
-                    "anyOf": [
-                      {
-                        "type": "number",
-                        "minimum": 0
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
+                    "$ref": "#/$defs/nullable_non_negative_number"
                   },
                   "p95_reason": {
-                    "anyOf": [
-                      {
-                        "type": "string",
-                        "minLength": 1
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
+                    "$ref": "#/$defs/nullable_non_empty_string"
                   },
                   "max": {
-                    "anyOf": [
-                      {
-                        "type": "number",
-                        "minimum": 0
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
+                    "$ref": "#/$defs/nullable_non_negative_number"
                   },
                   "reason": {
-                    "anyOf": [
-                      {
-                        "type": "string",
-                        "minLength": 1
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
+                    "$ref": "#/$defs/nullable_non_empty_string"
                   }
                 },
                 "required": [
@@ -670,38 +390,16 @@
                   ]
                 },
                 "latency_ms": {
-                  "anyOf": [
-                    {
-                      "type": "number",
-                      "minimum": 0
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
+                  "$ref": "#/$defs/nullable_non_negative_number"
                 },
                 "prompt": {
                   "type": "string"
                 },
                 "response": {
-                  "anyOf": [
-                    {
-                      "type": "string"
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
+                  "$ref": "#/$defs/nullable_string"
                 },
                 "reference_answer": {
-                  "anyOf": [
-                    {
-                      "type": "string"
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
+                  "$ref": "#/$defs/nullable_string"
                 }
               },
               "required": [
@@ -891,5 +589,73 @@
     "kind",
     "runs"
   ],
-  "additionalProperties": false
+  "additionalProperties": false,
+  "$defs": {
+    "count_ratio": {
+      "type": "object",
+      "properties": {
+        "numerator": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "denominator": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "excluded": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "numerator",
+        "denominator",
+        "excluded"
+      ],
+      "additionalProperties": false
+    },
+    "nullable_non_empty_string": {
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "nullable_non_negative_integer": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "nullable_non_negative_number": {
+      "anyOf": [
+        {
+          "type": "number",
+          "minimum": 0
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "nullable_string": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  }
 }

@@ -1,9 +1,11 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"inferyard/studio/internal/l10n"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -23,9 +25,7 @@ const (
 	UpdateReadyToApply = "ready_to_apply"
 	UpdateApplying     = "applying"
 	UpdateError        = "error"
-)
 
-const (
 	defaultUpdateAPIURL           = "https://updates.guoxudong.io/latest.json"
 	defaultFallbackUpdateAPIURL   = "https://api.github.com/repos/sunny0826/inferyard/releases/latest"
 	DefaultReleasesURL            = "https://github.com/sunny0826/inferyard/releases"
@@ -37,7 +37,10 @@ const (
 	defaultAutoDownloadMaxRetries = 2
 )
 
-var ErrUpdateWorkloadActive = errors.New("active workloads must be confirmed before applying update")
+var (
+	ErrUpdateWorkloadActive = errors.New("active workloads must be confirmed before applying update")
+	errUpdateUnavailable    = errors.New("update service unavailable")
+)
 
 type UpdateRelease struct {
 	Version      string `json:"version"`
@@ -57,9 +60,7 @@ type UpdateActiveWorkloads struct {
 	ActiveDownloads int `json:"active_downloads"`
 }
 
-func (w UpdateActiveWorkloads) Any() bool {
-	return w.ActiveRuns > 0 || w.ActiveDownloads > 0
-}
+func (w UpdateActiveWorkloads) Any() bool { return w.ActiveRuns > 0 || w.ActiveDownloads > 0 }
 
 type UpdateState struct {
 	Seq             uint64                `json:"seq,omitempty"`
@@ -80,183 +81,145 @@ type UpdateState struct {
 }
 
 type updateInstallTarget struct {
-	ExePath       string
-	AppPath       string
-	InstallDir    string
-	CanSelfUpdate bool
-	BlockCode     string
-	BlockMessage  string
+	ExePath, AppPath, InstallDir string
+	CanSelfUpdate                bool
+	BlockCode, BlockMessage      string
 }
 
 type platformApplyPlan struct {
-	ArtifactPath    string
-	StagingDir      string
-	ExePath         string
-	AppPath         string
-	InstallDir      string
-	TargetVersion   string
-	ReleaseURL      string
-	ErrorRecordPath string
-	SkipRelaunch    bool
-	Shutdown        func() error
-	RequestQuit     func()
-	PreserveDir     func()
-	RunCmd          func(context.Context, string, ...string) ([]byte, error)
+	ArtifactPath, StagingDir, ExePath, AppPath, InstallDir string
+	TargetVersion, ReleaseURL, ErrorRecordPath             string
+	SkipRelaunch                                           bool
+	Shutdown                                               func() error
+	RequestQuit                                            func()
+	PreserveDir                                            func()
+	RunCmd                                                 func(context.Context, string, ...string) ([]byte, error)
 }
 
 type UpdateOptions struct {
-	APIURL                 string
-	FallbackAPIURL         string
-	CurrentVersion         string
-	GOOS                   string
-	GOARCH                 string
-	StartupDelay           time.Duration
-	CheckTimeout           time.Duration
-	StagingRoot            string
-	AllowInsecureHTTP      bool
-	HTTPClient             *http.Client
-	ExecutablePath         func() (string, error)
-	InspectTarget          func() updateInstallTarget
-	ApplyFunc              func(context.Context, platformApplyPlan) error
-	CommandRunner          func(context.Context, string, ...string) ([]byte, error)
-	RequestQuit            func()
-	SkipRelaunch           bool
-	DisableAutoDownload    bool
-	CheckInterval          time.Duration
-	CheckRetryDelay        time.Duration
-	AutoDownloadRetryDelay time.Duration
-	AutoDownloadMaxRetries int
+	APIURL, FallbackAPIURL, CurrentVersion, GOOS, GOARCH, StagingRoot string
+	StartupDelay, CheckTimeout, CheckInterval, CheckRetryDelay        time.Duration
+	AutoDownloadRetryDelay                                            time.Duration
+	AutoDownloadMaxRetries                                            int
+	AllowInsecureHTTP, SkipRelaunch, DisableAutoDownload              bool
+	HTTPClient                                                        *http.Client
+	ExecutablePath                                                    func() (string, error)
+	InspectTarget                                                     func() updateInstallTarget
+	ApplyFunc                                                         func(context.Context, platformApplyPlan) error
+	CommandRunner                                                     func(context.Context, string, ...string) ([]byte, error)
+	RequestQuit                                                       func()
 }
 
 type updateManager struct {
-	service               *Service
-	opts                  UpdateOptions
-	mu                    sync.Mutex
-	state                 UpdateState
-	opSeq                 uint64
-	checkSeq              uint64
-	cancel                context.CancelFunc
-	startupOnce           sync.Once
-	stagedDir             string
-	stagedArtifact        string
-	stagedSHA256          string
-	applyInFlight         bool
-	preserveStagingOnExit bool
-	userCancelledVersion  string
-	requestQuit           func()
+	service                                           *Service
+	opts                                              UpdateOptions
+	mu                                                sync.Mutex
+	state                                             UpdateState
+	opSeq, checkSeq                                   uint64
+	cancel                                            context.CancelFunc
+	startupOnce                                       sync.Once
+	stagedDir, stagedArtifact, stagedSHA256           string
+	applyInFlight, preserveStagingOnExit              bool
+	userCancelledVersion                              string
+	requestQuit                                       func()
+}
+
+func newUpdateErr(code, l10nKey string, cause ...error) *updateCheckError {
+	var err error
+	if len(cause) > 0 {
+		err = cause[0]
+	}
+	return &updateCheckError{code: code, message: l10n.TR(l10nKey), cause: err}
+}
+
+func optPositiveInt64(v int64) *int64 {
+	if v > 0 {
+		return ptr(v)
+	}
+	return nil
 }
 
 func newUpdateManager(s *Service, opts UpdateOptions) *updateManager {
 	if opts.APIURL == "" {
 		opts.APIURL = defaultUpdateAPIURL
-		if opts.FallbackAPIURL == "" {
-			opts.FallbackAPIURL = defaultFallbackUpdateAPIURL
-		}
+		opts.FallbackAPIURL = cmp.Or(opts.FallbackAPIURL, defaultFallbackUpdateAPIURL)
 	}
-	if opts.GOOS == "" {
-		opts.GOOS = runtime.GOOS
-	}
-	if opts.GOARCH == "" {
-		opts.GOARCH = runtime.GOARCH
-	}
-	if opts.StartupDelay == 0 {
-		opts.StartupDelay = defaultUpdateStartupDelay
-	}
-	if opts.CheckTimeout == 0 {
-		opts.CheckTimeout = defaultUpdateCheckTimeout
-	}
-	if opts.CheckInterval == 0 {
-		opts.CheckInterval = defaultUpdateCheckInterval
-	}
-	if opts.CheckRetryDelay == 0 {
-		opts.CheckRetryDelay = defaultUpdateCheckRetryDelay
-	}
-	if opts.AutoDownloadRetryDelay == 0 {
-		opts.AutoDownloadRetryDelay = defaultAutoDownloadRetryDelay
-	}
-	if opts.AutoDownloadMaxRetries == 0 {
-		opts.AutoDownloadMaxRetries = defaultAutoDownloadMaxRetries
-	}
+	opts.GOOS = cmp.Or(opts.GOOS, runtime.GOOS)
+	opts.GOARCH = cmp.Or(opts.GOARCH, runtime.GOARCH)
+	opts.StartupDelay = cmp.Or(opts.StartupDelay, defaultUpdateStartupDelay)
+	opts.CheckTimeout = cmp.Or(opts.CheckTimeout, defaultUpdateCheckTimeout)
+	opts.CheckInterval = cmp.Or(opts.CheckInterval, defaultUpdateCheckInterval)
+	opts.CheckRetryDelay = cmp.Or(opts.CheckRetryDelay, defaultUpdateCheckRetryDelay)
+	opts.AutoDownloadRetryDelay = cmp.Or(opts.AutoDownloadRetryDelay, defaultAutoDownloadRetryDelay)
+	opts.AutoDownloadMaxRetries = cmp.Or(opts.AutoDownloadMaxRetries, defaultAutoDownloadMaxRetries)
 	if opts.ExecutablePath == nil {
 		opts.ExecutablePath = os.Executable
 	}
-	m := &updateManager{
-		service:     s,
-		opts:        opts,
-		requestQuit: opts.RequestQuit,
-		state: UpdateState{
-			State:          UpdateIdle,
-			CurrentVersion: opts.CurrentVersion,
-			CanSelfUpdate:  true,
-		},
+	return &updateManager{
+		service: s, opts: opts, requestQuit: opts.RequestQuit,
+		state: UpdateState{State: UpdateIdle, CurrentVersion: cmp.Or(opts.CurrentVersion, Version), CanSelfUpdate: true},
 	}
-	if m.state.CurrentVersion == "" {
-		m.state.CurrentVersion = Version
-	}
-	return m
 }
 
-func (m *updateManager) currentVersionLocked() string {
-	if m.opts.CurrentVersion != "" {
-		return m.opts.CurrentVersion
+func (m *updateManager) defaultCtx(ctx context.Context) context.Context {
+	if ctx != nil {
+		return ctx
 	}
-	return Version
+	if m.service != nil && m.service.ctx != nil {
+		return m.service.ctx
+	}
+	return context.Background()
 }
+
+func (m *updateManager) proxy() string {
+	if m.service != nil {
+		return m.service.downloadProxy()
+	}
+	return ""
+}
+
+func (m *updateManager) currentVersionLocked() string { return cmp.Or(m.opts.CurrentVersion, Version) }
 
 func (m *updateManager) publishLocked() {
 	m.state.Seq++
-	if m.service == nil || m.service.Bus == nil {
-		return
+	if m.service != nil && m.service.Bus != nil {
+		_ = m.service.Bus.Publish("update.state", map[string]any{"update": m.cloneStateLocked()})
 	}
-	snap := m.cloneStateLocked()
-	_ = m.service.Bus.Publish("update.state", map[string]any{"update": snap})
 }
 
 func (m *updateManager) cloneStateLocked() UpdateState {
-	out := m.state
+	out := clone(m.state)
 	out.CurrentVersion = m.currentVersionLocked()
-	if m.state.Release != nil {
-		rel := *m.state.Release
-		out.Release = &rel
-	}
-	if m.state.TotalBytes != nil {
-		v := *m.state.TotalBytes
-		out.TotalBytes = &v
-	}
-	if m.state.BytesPerSecond != nil {
-		v := *m.state.BytesPerSecond
-		out.BytesPerSecond = &v
-	}
 	return out
 }
 
-func (m *updateManager) stagingBaseDir() (string, error) {
+func (m *updateManager) setErrorLocked(code, msg string) (UpdateState, error) {
+	m.state.State, m.state.ErrorCode, m.state.ErrorMessage = UpdateError, code, msg
+	m.publishLocked()
+	return m.cloneStateLocked(), &updateCheckError{code: code, message: msg}
+}
+
+func (m *updateManager) stagingRootDir() string {
 	if m.opts.StagingRoot != "" {
-		if err := os.MkdirAll(m.opts.StagingRoot, 0o700); err != nil {
-			return "", err
-		}
-		return m.opts.StagingRoot, nil
+		return m.opts.StagingRoot
 	}
 	cacheDir, err := os.UserCacheDir()
 	if err != nil || strings.TrimSpace(cacheDir) == "" {
 		cacheDir = os.TempDir()
 	}
-	root := filepath.Join(cacheDir, "InferYard Studio", "updates")
-	if err := os.MkdirAll(root, 0o700); err != nil {
-		return "", err
-	}
-	return root, nil
+	return filepath.Join(cacheDir, "InferYard Studio", "updates")
+}
+
+func (m *updateManager) stagingBaseDir() (string, error) {
+	root := m.stagingRootDir()
+	return root, os.MkdirAll(root, 0o700)
 }
 
 func (m *updateManager) removeStagedLocked() {
 	if m.stagedDir != "" {
 		_ = os.RemoveAll(m.stagedDir)
 	}
-	m.stagedDir = ""
-	m.stagedArtifact = ""
-	m.stagedSHA256 = ""
-	m.preserveStagingOnExit = false
-	m.state.FallbackPath = ""
+	m.stagedDir, m.stagedArtifact, m.stagedSHA256, m.preserveStagingOnExit, m.state.FallbackPath = "", "", "", false, ""
 }
 
 func (m *updateManager) cleanupOnShutdown() {
@@ -276,19 +239,11 @@ func (m *updateManager) inspectTarget() updateInstallTarget {
 		return m.opts.InspectTarget()
 	}
 	if m.service != nil && m.service.paths != nil {
-		return updateInstallTarget{
-			CanSelfUpdate: false,
-			BlockCode:     "update_dev_mode",
-			BlockMessage:  l10n.TR("core.update.err.dev_mode"),
-		}
+		return updateInstallTarget{BlockCode: "update_dev_mode", BlockMessage: l10n.TR("core.update.err.dev_mode")}
 	}
 	exePath, err := m.opts.ExecutablePath()
 	if err != nil || strings.TrimSpace(exePath) == "" {
-		return updateInstallTarget{
-			CanSelfUpdate: false,
-			BlockCode:     "update_executable_unknown",
-			BlockMessage:  l10n.TR("core.update.err.executable_unknown"),
-		}
+		return updateInstallTarget{BlockCode: "update_executable_unknown", BlockMessage: l10n.TR("core.update.err.executable_unknown")}
 	}
 	return inspectPlatformInstallTarget(exePath)
 }
@@ -364,7 +319,8 @@ func (s *Service) UpdateStatus() UpdateState {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	snap := m.cloneStateLocked()
-	if snap.State == UpdateAvailable || snap.State == UpdateReadyToApply || snap.State == UpdateDownloading || snap.State == UpdateVerifying {
+	switch snap.State {
+	case UpdateAvailable, UpdateReadyToApply, UpdateDownloading, UpdateVerifying:
 		snap.Workloads = workloads
 	}
 	return snap
@@ -383,7 +339,7 @@ func (s *Service) StartBackgroundUpdateCheck() {
 
 func (s *Service) CheckForUpdate(ctx context.Context) (UpdateState, error) {
 	if s == nil || s.updater == nil {
-		return UpdateState{State: UpdateIdle, CurrentVersion: Version}, errors.New("update service unavailable")
+		return UpdateState{State: UpdateIdle, CurrentVersion: Version}, errUpdateUnavailable
 	}
 	st, err := s.updater.checkForUpdate(ctx, true)
 	if err == nil {
@@ -394,7 +350,7 @@ func (s *Service) CheckForUpdate(ctx context.Context) (UpdateState, error) {
 
 func (s *Service) DownloadUpdate(ctx context.Context) (UpdateState, error) {
 	if s == nil || s.updater == nil {
-		return UpdateState{State: UpdateIdle, CurrentVersion: Version}, errors.New("update service unavailable")
+		return UpdateState{State: UpdateIdle, CurrentVersion: Version}, errUpdateUnavailable
 	}
 	return s.updater.downloadUpdate(ctx, true)
 }
@@ -408,7 +364,7 @@ func (s *Service) CancelUpdate() UpdateState {
 
 func (s *Service) ApplyUpdate(ctx context.Context, confirmStopWorkloads bool) (UpdateState, error) {
 	if s == nil || s.updater == nil {
-		return UpdateState{State: UpdateIdle, CurrentVersion: Version}, errors.New("update service unavailable")
+		return UpdateState{State: UpdateIdle, CurrentVersion: Version}, errUpdateUnavailable
 	}
 	return s.updater.applyUpdate(ctx, confirmStopWorkloads)
 }
@@ -419,17 +375,120 @@ func (s *Service) StartOneClickUpdate() {
 	}
 	m := s.updater
 	go func() {
-		state, err := m.downloadUpdate(s.ctx, true)
-		if err != nil || state.State != UpdateReadyToApply {
-			return
+		if state, err := m.downloadUpdate(s.ctx, true); err == nil && state.State == UpdateReadyToApply {
+			_, _ = m.applyUpdate(s.ctx, false)
 		}
-		_, _ = m.applyUpdate(s.ctx, false)
 	}()
 }
 
 func (s *Service) cleanupUpdateStagingOnShutdown() {
-	if s == nil || s.updater == nil {
+	if s != nil && s.updater != nil {
+		s.updater.cleanupOnShutdown()
+	}
+}
+
+func (m *updateManager) nextBackgroundCheckDelay(checkErr error) time.Duration {
+	if m.opts.CheckInterval < 0 {
+		return 0
+	}
+	if checkErr != nil && !errors.Is(checkErr, context.Canceled) {
+		if retry := m.opts.CheckRetryDelay; retry > 0 && (m.opts.CheckInterval == 0 || retry < m.opts.CheckInterval) {
+			return retry
+		}
+	}
+	return m.opts.CheckInterval
+}
+
+func (m *updateManager) runBackgroundLoop(ctx context.Context) {
+	if !sleepContext(ctx, m.opts.StartupDelay) {
 		return
 	}
-	s.updater.cleanupOnShutdown()
+	for ctx.Err() == nil {
+		st, err := m.checkForUpdate(ctx, false)
+		if err != nil {
+			if !errors.Is(err, context.Canceled) && ctx.Err() == nil {
+				log.Printf("update: background check failed: %v", err)
+			}
+		} else {
+			m.maybeAutoDownload(ctx, st, false)
+		}
+		nextDelay := m.nextBackgroundCheckDelay(err)
+		if nextDelay <= 0 || !sleepContext(ctx, nextDelay) {
+			return
+		}
+	}
+}
+
+func (m *updateManager) shouldAutoDownload(st UpdateState) bool {
+	if m.opts.DisableAutoDownload || st.State != UpdateAvailable || !st.CanSelfUpdate ||
+		st.Release == nil || st.Release.AssetURL == "" || st.Release.ChecksumsURL == "" {
+		return false
+	}
+	m.mu.Lock()
+	cancelledVer := m.userCancelledVersion
+	m.mu.Unlock()
+	return cancelledVer == "" || cancelledVer != st.Release.Version
+}
+
+func (m *updateManager) maybeAutoDownload(ctx context.Context, st UpdateState, async bool) {
+	if !m.shouldAutoDownload(st) {
+		return
+	}
+	run := func() { m.runAutoDownloadWithRetry(ctx, st.Seq, st.Release.Version) }
+	if async {
+		go run()
+		return
+	}
+	run()
+}
+
+func (m *updateManager) runAutoDownloadWithRetry(ctx context.Context, expectedSeq uint64, targetVersion string) {
+	maxRetries := max(m.opts.AutoDownloadMaxRetries, 0)
+	seq := expectedSeq
+	for attempt := 0; attempt <= maxRetries && ctx.Err() == nil; attempt++ {
+		st, err := m.downloadUpdateWithSeq(ctx, false, seq)
+		if err == nil || errors.Is(err, context.Canceled) || ctx.Err() != nil {
+			return
+		}
+		log.Printf("update: background auto-download attempt %d/%d failed: %v", attempt+1, maxRetries+1, err)
+		if attempt >= maxRetries || !isRetryableAutoDownloadError(err) || !m.canContinueAutoDownloadRetry(targetVersion, st.Seq) {
+			return
+		}
+		if !sleepContext(ctx, m.autoDownloadRetryDelay(attempt)) || !m.canContinueAutoDownloadRetry(targetVersion, st.Seq) {
+			return
+		}
+		seq = st.Seq
+	}
+}
+
+func (m *updateManager) canContinueAutoDownloadRetry(targetVersion string, expectedSeq uint64) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.opts.DisableAutoDownload || m.applyInFlight || m.state.State != UpdateAvailable ||
+		m.state.Seq != expectedSeq || !m.state.CanSelfUpdate || m.state.Release == nil {
+		return false
+	}
+	if (targetVersion != "" && m.state.Release.Version != targetVersion) ||
+		(m.userCancelledVersion != "" && m.userCancelledVersion == m.state.Release.Version) {
+		return false
+	}
+	return m.state.Release.AssetURL != "" && m.state.Release.ChecksumsURL != ""
+}
+
+func (m *updateManager) autoDownloadRetryDelay(attempt int) time.Duration {
+	if m.opts.AutoDownloadRetryDelay <= 0 {
+		return 0
+	}
+	return m.opts.AutoDownloadRetryDelay << min(attempt, 6)
+}
+
+func isRetryableAutoDownloadError(err error) bool {
+	if err == nil || errors.Is(err, context.Canceled) {
+		return false
+	}
+	var ce *updateCheckError
+	if errors.As(err, &ce) {
+		return ce.code == "update_download_failed" || ce.code == "update_verify_failed"
+	}
+	return true
 }

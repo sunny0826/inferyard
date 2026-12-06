@@ -25,8 +25,7 @@ def _detect(request) -> tuple[int, CommandResult]:
 def _init_installation(request) -> tuple[int, CommandResult]:
     from inferyard.platforms.local_engines.detect import build_installation, write_installation
     from inferyard.platforms.local_engines.installation import (
-        check_family_platform,
-        freeze_installation,
+        check_family_platform, freeze_installation,
     )
 
     family = getattr(request, "family", None)
@@ -38,9 +37,7 @@ def _init_installation(request) -> tuple[int, CommandResult]:
         if os.path.lexists(Path(out).absolute()):
             raise FileExistsError("output_exists")
         declaration = build_installation(
-            family,
-            executable,
-            working_directory=getattr(request, "working_directory", None),
+            family, executable, working_directory=getattr(request, "working_directory", None),
             runtime_roots=getattr(request, "runtime_roots", None),
             models_root=getattr(request, "models_root", None),
             data_dir=getattr(request, "data_dir", None),
@@ -71,12 +68,8 @@ def _init_installation(request) -> tuple[int, CommandResult]:
         "prepared",
         "complete",
         details={
-            "definition": "local-engine-init.v1",
-            "out": written,
-            "family": declaration["family"],
-            "installation": declaration,
-            "verified": verified,
-            "model_requests_sent": 0,
+            "definition": "local-engine-init.v1", "out": written, "family": declaration["family"],
+            "installation": declaration, "verified": verified, "model_requests_sent": 0,
         },
     )
 

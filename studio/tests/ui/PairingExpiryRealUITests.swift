@@ -1,39 +1,20 @@
 import XCTest
 
 @MainActor
-final class PairingExpiryRealUITests: XCTestCase {
-    var app: XCUIApplication!
+final class PairingExpiryRealUITests: StudioUITestCase {
+    override var screenshotWindow: XCUIElement { app.windows["InferYard Studio"] }
+    override var failureScreenshotName: String { "Failed pairing expiry window" }
 
     override func setUpWithError() throws {
-        continueAfterFailure = false
-        let env = ProcessInfo.processInfo.environment
-        guard let appPath = env["INFERYARD_PAIRING_UI_APP"],
-              let home = env["INFERYARD_PAIRING_UI_HOME"],
-              !appPath.isEmpty, !home.isEmpty else {
-            throw XCTSkip("Real pairing expiry UI E2E requires run_pairing_expiry.py")
-        }
-        app = XCUIApplication(url: URL(fileURLWithPath: appPath))
-        app.launchEnvironment["HOME"] = home
-        app.launchEnvironment["MYGO_LOCALE"] = "zh-Hans"
-        if let pythonPath = env["INFERYARD_PAIRING_UI_PYTHONPATH"], !pythonPath.isEmpty {
-            app.launchEnvironment["PYTHONPATH"] = pythonPath
-        }
-        app.launch()
-        expectExists(app.windows["InferYard Studio"], timeout: 20)
-        XCTAssertFalse(app.windows["InferYard Studio · UI 调试"].exists)
-    }
-
-    override func tearDownWithError() throws {
-        if let app, app.state != .notRunning {
-            if let testRun, testRun.totalFailureCount > 0 {
-                keepScreenshot("Failed pairing expiry window")
-                let tree = XCTAttachment(string: app.debugDescription)
-                tree.name = "Accessibility tree"
-                tree.lifetime = .keepAlways
-                add(tree)
-            }
-            app.terminate()
-        }
+        try launchStudioApp(
+            appEnvKey: "INFERYARD_PAIRING_UI_APP",
+            homeEnvKey: "INFERYARD_PAIRING_UI_HOME",
+            skipReason: "Real pairing expiry UI E2E requires run_pairing_expiry.py",
+            pythonPathEnvKey: "INFERYARD_PAIRING_UI_PYTHONPATH",
+            activate: false,
+            windowTimeout: 20,
+            exactWindowTitle: "InferYard Studio"
+        )
     }
 
     func testRealPairingDialogIdleAcrossFiveMinuteExpiry() {
@@ -74,9 +55,7 @@ final class PairingExpiryRealUITests: XCTestCase {
         }
         keepScreenshot("02-pairing-countdown-ticking")
 
-        let expiredText = app.descendants(matching: .any).matching(
-            NSPredicate(format: "label == %@ OR value == %@", "配对码已过期，请刷新后重试。", "配对码已过期，请刷新后重试。")
-        ).firstMatch
+        let expiredText = text("配对码已过期，请刷新后重试。")
         wait(
             "Pairing dialog must transition to expired state automatically without user interaction",
             timeout: expiryTimeout,
@@ -118,37 +97,6 @@ final class PairingExpiryRealUITests: XCTestCase {
         keepScreenshot("05-pairing-install-mode")
 
         let closeButton = app.buttons["关闭"].firstMatch
-        if closeButton.exists {
-            closeButton.click()
-        }
-    }
-
-    private func expectExists(_ element: XCUIElement, timeout: TimeInterval) {
-        wait("Element must exist: \(element)", timeout: timeout) { element.exists }
-    }
-
-    private func wait(
-        _ description: String,
-        timeout: TimeInterval,
-        pollInterval: TimeInterval = 0.2,
-        condition: @escaping () -> Bool
-    ) {
-        let deadline = ProcessInfo.processInfo.systemUptime + timeout
-        while true {
-            if condition() { return }
-            let remaining = deadline - ProcessInfo.processInfo.systemUptime
-            if remaining <= 0 {
-                XCTFail(description)
-                return
-            }
-            RunLoop.current.run(until: Date().addingTimeInterval(min(pollInterval, remaining)))
-        }
-    }
-
-    private func keepScreenshot(_ name: String) {
-        let attachment = XCTAttachment(screenshot: app.windows["InferYard Studio"].screenshot())
-        attachment.name = name
-        attachment.lifetime = .keepAlways
-        add(attachment)
+        if closeButton.exists { closeButton.click() }
     }
 }

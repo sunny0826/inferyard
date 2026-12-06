@@ -11,8 +11,7 @@ def execute(request):
     from inferyard.platforms.device_preflight import existing_ancestor, inspect_device
 
     report = inspect_device(
-        request.models_roots or [Path("artifacts")],
-        model_path=request.model_path,
+        request.models_roots or [Path("artifacts")], model_path=request.model_path,
         disk_path=existing_ancestor(request.out or Path.cwd()),
     )
     if request.out:
@@ -22,10 +21,7 @@ def execute(request):
     inspected = not report["models"] and not request.models_roots and request.model_path is None
     status = "recommended" if accepted else "inspected" if inspected else "blocked"
     return (0 if accepted or inspected else 2), CommandResult(
-        request.command,
-        status,
-        "complete",
-        evidence_dir=str(request.out) if request.out else None,
+        request.command, status, "complete", evidence_dir=str(request.out) if request.out else None,
         details=report,
         limitations=(report["recommendation"]["reason"],) if status == "blocked" else (),
     )

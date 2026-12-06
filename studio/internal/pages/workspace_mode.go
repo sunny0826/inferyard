@@ -1,14 +1,17 @@
 package pages
 
 import (
+	"context"
 	"fmt"
 	"math"
+	"slices"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/icons/remixicon"
+	"inferyard/studio/internal/inferyard"
 )
 
 const (
@@ -21,26 +24,18 @@ type navItem struct {
 	icon         func() *ui.SVG
 }
 
-var inferenceNavigation = []navItem{
-	{"overview", "nav.overview", remixicon.Star},
-	{"services", "nav.services", remixicon.Server},
-	{"models", "nav.models", remixicon.Box},
-	{"engines", "nav.engines", remixicon.Cpu},
-}
-
-var benchmarkNavigation = []navItem{
-	{"benchmarks", "nav.benchmarks", remixicon.Play},
-	{"reports", "nav.reports", remixicon.FileText},
-}
-
-var navigation = []navItem{
-	{"overview", "nav.overview", remixicon.Star},
-	{"services", "nav.services", remixicon.Server},
-	{"models", "nav.models", remixicon.Box},
-	{"engines", "nav.engines", remixicon.Cpu},
-	{"benchmarks", "nav.benchmarks", remixicon.Play},
-	{"reports", "nav.reports", remixicon.FileText},
-}
+var (
+	navigation = []navItem{
+		{"overview", "nav.overview", remixicon.Star},
+		{"services", "nav.services", remixicon.Server},
+		{"models", "nav.models", remixicon.Box},
+		{"engines", "nav.engines", remixicon.Cpu},
+		{"benchmarks", "nav.benchmarks", remixicon.Play},
+		{"reports", "nav.reports", remixicon.FileText},
+	}
+	inferenceNavigation = navigation[:4]
+	benchmarkNavigation = navigation[4:]
+)
 
 func workspaceForPage(page string) string {
 	switch canonicalPageID(page) {
@@ -52,21 +47,14 @@ func workspaceForPage(page string) string {
 }
 
 func navigationForWorkspace(ws string) []navItem {
-	if ws == workspaceBenchmark {
-		return benchmarkNavigation
-	}
-	return inferenceNavigation
+	return pick(ws == workspaceBenchmark, benchmarkNavigation, inferenceNavigation)
 }
 
 func (s *viewState) activeWorkspace() string {
-	page := canonicalPageID(s.selected)
-	if page == "settings" {
-		if s.uiWorkspace == workspaceBenchmark {
-			return workspaceBenchmark
-		}
-		return workspaceInference
+	if page := canonicalPageID(s.selected); page != "settings" {
+		return workspaceForPage(page)
 	}
-	return workspaceForPage(page)
+	return pick(s.uiWorkspace == workspaceBenchmark, workspaceBenchmark, workspaceInference)
 }
 
 func (s *viewState) rememberPageForWorkspace(page string) {
@@ -74,9 +62,8 @@ func (s *viewState) rememberPageForWorkspace(page string) {
 	if resolved == "settings" {
 		return
 	}
-	ws := workspaceForPage(resolved)
-	s.uiWorkspace = ws
-	if ws == workspaceBenchmark {
+	s.uiWorkspace = workspaceForPage(resolved)
+	if s.uiWorkspace == workspaceBenchmark {
 		s.lastBenchmarkPage = resolved
 	} else {
 		s.lastInferencePage = resolved
@@ -85,25 +72,21 @@ func (s *viewState) rememberPageForWorkspace(page string) {
 
 func (s *viewState) defaultPageForWorkspace(ws string) string {
 	if ws == workspaceBenchmark {
-		switch canonicalPageID(s.lastBenchmarkPage) {
-		case "benchmarks", "reports":
-			return canonicalPageID(s.lastBenchmarkPage)
-		default:
-			return "benchmarks"
+		if p := canonicalPageID(s.lastBenchmarkPage); p == "benchmarks" || p == "reports" {
+			return p
 		}
+		return "benchmarks"
 	}
-	switch canonicalPageID(s.lastInferencePage) {
+	switch p := canonicalPageID(s.lastInferencePage); p {
 	case "overview", "services", "models", "engines":
-		return canonicalPageID(s.lastInferencePage)
+		return p
 	default:
 		return "overview"
 	}
 }
 
 func (s *viewState) switchWorkspace(ws string) {
-	if ws != workspaceBenchmark {
-		ws = workspaceInference
-	}
+	ws = pick(ws == workspaceBenchmark, workspaceBenchmark, workspaceInference)
 	target := s.defaultPageForWorkspace(ws)
 	if canonicalPageID(s.selected) != "settings" && s.activeWorkspace() == ws {
 		s.resetActivePage(canonicalPageID(s.selected))
@@ -114,10 +97,7 @@ func (s *viewState) switchWorkspace(ws string) {
 }
 
 func (s *viewState) inferenceWorkspaceActive() bool {
-	if len(s.activeManagedServices()) > 0 || len(s.pendingStandalonePreparations()) > 0 {
-		return true
-	}
-	return s.activeDownloadCount() > 0
+	return len(s.activeManagedServices()) > 0 || len(s.pendingStandalonePreparations()) > 0 || s.activeDownloadCount() > 0
 }
 
 func (s *viewState) benchmarkWorkspaceActive() bool {
@@ -131,85 +111,51 @@ func (s *viewState) benchmarkWorkspaceActive() bool {
 }
 
 func (s *viewState) sidebarNavCount(id string) (text string, live bool) {
+	n := 0
 	switch id {
 	case "services":
-		if n := len(s.activeManagedServices()); n > 0 {
-			return fmt.Sprintf("%d", n), true
-		}
+		n, live = len(s.activeManagedServices()), true
 	case "models":
-		if n := len(s.activeRegistry().Models); n > 0 {
-			return fmt.Sprintf("%d", n), false
-		}
+		n = len(s.activeRegistry().Models)
 	case "engines":
-		if n := len(s.activeRegistry().Engines); n > 0 {
-			return fmt.Sprintf("%d", n), false
-		}
+		n = len(s.activeRegistry().Engines)
 	case "reports":
-		if n := len(s.reportSummaries()); n > 0 {
-			return fmt.Sprintf("%d", n), false
-		}
+		n = len(s.reportSummaries())
 	}
-	return "", false
+	if n <= 0 {
+		return "", false
+	}
+	return fmt.Sprintf("%d", n), live
 }
 
 func (s *viewState) workspaceModeSwitcher(c *ui.Context) {
 	t := tokens(c)
 	activeWS := s.activeWorkspace()
 	inSettings := canonicalPageID(s.selected) == "settings"
-	initialWS := activeWS
-	if inSettings {
-		initialWS = ""
-	}
+	initialWS := pick(inSettings, "", activeWS)
 	chosenWS := initialWS
-
 	modes := []struct {
-		id       string
-		label    string
-		aria     string
-		icon     func() *ui.SVG
-		showDot  bool
-		dotKind  stateKind
-		dotPulse bool
+		id, label, aria string
+		icon            func() *ui.SVG
+		showDot         bool
+		dotKind         stateKind
+		dotPulse        bool
 	}{
-		{
-			id:      workspaceInference,
-			label:   tr(c, "workspace.inference"),
-			aria:    tr(c, "workspace.inference.aria"),
-			icon:    remixicon.Layers,
-			showDot: (activeWS != workspaceInference || inSettings) && s.inferenceWorkspaceActive(),
-			dotKind: stateSuccess,
-		},
-		{
-			id:       workspaceBenchmark,
-			label:    tr(c, "workspace.benchmark"),
-			aria:     tr(c, "workspace.benchmark.aria"),
-			icon:     remixicon.Gauge,
-			showDot:  (activeWS != workspaceBenchmark || inSettings) && s.benchmarkWorkspaceActive(),
-			dotKind:  stateActive,
-			dotPulse: true,
-		},
+		{workspaceInference, tr(c, "workspace.inference"), tr(c, "workspace.inference.aria"), remixicon.Layers, (activeWS != workspaceInference || inSettings) && s.inferenceWorkspaceActive(), stateSuccess, false},
+		{workspaceBenchmark, tr(c, "workspace.benchmark"), tr(c, "workspace.benchmark.aria"), remixicon.Gauge, (activeWS != workspaceBenchmark || inSettings) && s.benchmarkWorkspaceActive(), stateActive, true},
 	}
 
-	trackR := t.Radius.Control + 1
-	trackPad := float32(3)
+	trackR, trackPad := t.Radius.Control+1, float32(3)
 	itemR := concentricRadius(trackR, trackPad)
 	switched := false
 	ui.RadioGroup(c.Key("workspace-mode-switcher"), func() {
 		for _, mode := range modes {
 			selected := !inSettings && chosenWS == mode.id
-			fg := t.Color.FgSecondary
-			if selected {
-				fg = t.Color.FgPrimary
-			}
+			fg := pick(selected, t.Color.FgPrimary, t.Color.FgSecondary)
 			item := ui.RadioBase(c, &chosenWS, mode.id).Grow(1).Basis(0).MinWidth(0).Height(28).
-				AlignItems(ui.Center).Justify(ui.Center).
-				Padding(0, t.Density.Row).Radius(itemR).
-				Label(mode.aria)
+				AlignItems(ui.Center).Justify(ui.Center).Padding(0, t.Density.Row).Radius(itemR).Label(mode.aria)
 			if selected {
-				activeBorder := t.Color.BorderSubtle
-				if c.Preferences().HighContrast {
-					activeBorder = t.Color.Accent
-				}
+				activeBorder := pick(c.Preferences().HighContrast, t.Color.Accent, t.Color.BorderSubtle)
 				applyShadow(item.Background(t.Color.Surface).Border(1, activeBorder), t.Elevation.XS)
 			} else {
 				item.Border(1, ui.Transparent)
@@ -222,19 +168,15 @@ func (s *viewState) workspaceModeSwitcher(c *ui.Context) {
 				}
 			}
 			item.Children(func() {
-				ui.Row(c).AlignItems(ui.Center).Justify(ui.Center).Gap(5).Children(func() {
-					iconColor := fg
-					if selected {
-						iconColor = t.Color.Accent
-					}
-					components.Icon(c, mode.icon).Size(13, 13).Shrink(0).TextColor(iconColor).Role(ui.RoleNone)
+				hCenter(c, 5, func() {
+					components.Icon(c, mode.icon).Size(13, 13).Shrink(0).TextColor(pick(selected, t.Color.Accent, fg)).Role(ui.RoleNone)
 					ui.Box(c).MinWidth(boldStableWidth(c, mode.label, t.Type.Caption)).AlignItems(ui.Center).Children(func() {
 						txt := ui.Text(c, mode.label).FontSize(t.Type.Caption).TextColor(fg).SingleLine()
 						if selected {
 							txt.Bold()
 						}
 					})
-				})
+				}).Justify(ui.Center)
 				if mode.showDot {
 					dot := ui.Box(c).Absolute().Top(4).Right(5).Size(6, 6).Radius(t.Radius.Full).Background(stateColor(c, mode.dotKind)).PassThrough()
 					if mode.dotPulse && !c.Preferences().ReduceMotion {
@@ -249,10 +191,8 @@ func (s *viewState) workspaceModeSwitcher(c *ui.Context) {
 				s.switchWorkspace(mode.id)
 			}
 		}
-	}).Row().FillWidth().AlignItems(ui.Center).Gap(3).
-		Padding(trackPad).Radius(trackR).
-		Background(t.Color.Canvas).Border(1, t.Color.BorderDefault).
-		Label(tr(c, "workspace.switcher.aria"))
+	}).Row().FillWidth().AlignItems(ui.Center).Gap(3).Padding(trackPad).Radius(trackR).
+		Background(t.Color.Canvas).Border(1, t.Color.BorderDefault).Label(tr(c, "workspace.switcher.aria"))
 	if !switched && chosenWS != initialWS && chosenWS != "" {
 		s.closeSidebarPopoversExcept(nil)
 		s.switchWorkspace(chosenWS)
@@ -260,13 +200,9 @@ func (s *viewState) workspaceModeSwitcher(c *ui.Context) {
 }
 
 func (s *viewState) isStarterRecommendedEngineFamily(familyID string) bool {
-	rec := s.activeStarterRecommendation()
-	for _, opt := range starterOptions(rec) {
-		if opt.Engine == familyID {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(starterOptions(s.activeStarterRecommendation()), func(opt starterOption) bool {
+		return opt.Engine == familyID
+	})
 }
 
 func (s *viewState) openServiceParamsFromSweepItem(rec core.SweepRecord, it core.SweepItem) {
@@ -286,4 +222,226 @@ func (s *viewState) openServiceParamsFromSweepItem(rec core.SweepRecord, it core
 	}
 	s.navigateTo("services", "")
 	s.openServiceParamsDrawerForPreset(preset)
+}
+
+func (s *viewState) resetWorkspace() {
+	s.clearBenchmark()
+	s.speed = &speedWorkspace{context: inferyard.ContextSpeed64K}
+	s.sweeps, s.sweepResult, s.deviceChecked = nil, nil, ""
+	s.model, s.registry = "", core.Registry{}
+	s.initDir, s.engine, s.process, s.bindEndpoint, s.candidate = "", "", "", "", ""
+	s.bindingStale, s.cleanArtifactsConfirm = false, false
+	s.engineState, s.startup, s.processes = core.EngineState{}, core.Startup{}, nil
+	s.cliInstallStatus, s.refreshFailure, s.refreshFailureCode = "", "", ""
+	s.runProgress, s.progress, s.resumeSource, s.detail = nil, nil, nil, nil
+	s.endpoint, s.pid, s.detailID = "", "", ""
+	s.detailMu.Lock()
+	s.requestedDetail = ""
+	s.detailMu.Unlock()
+	s.reportChoices.Clear()
+	s.reportDialogOpen, s.reportDiscardConfirm, s.resumeDiscardConfirm = false, false, false
+	s.settingsLeaveConfirm, s.pendingNavAction = false, nil
+	s.benchmarksTab, s.reportsTab, s.settingsTab = benchmarksTabTasks, reportsTabList, settingsTabGeneral
+	s.historyQuery, s.historyStatusFilter, s.historyDetailPath = "", "", ""
+	s.reportsUI, s.reports, s.reportsError = reportsListUIState{}, nil, nil
+	s.nodes.unifiedReports, s.nodes.reportsLoaded = nil, false
+	s.resetReportCompare()
+	s.closeOpenedReport()
+	s.denied = map[string]bool{}
+}
+
+type benchmarkTask struct {
+	lastVerify time.Time
+	stage      string
+	bindings   *benchmarkBindings
+	start      startChainResult
+	bundles    []string
+	runs       []string
+	report     string
+	failure    *core.ApiError
+}
+
+func (s *viewState) clearBenchmark() {
+	if s.taskCancel != nil {
+		s.taskCancel()
+		s.taskCancel = nil
+	}
+	s.task = benchmarkTask{}
+	s.skipAutoModelAdopt, s.newTaskPending = false, false
+	s.lastCandidateEngine, s.lastCandidateInit = "", false
+	s.selectedBundles, s.focusedRun = nil, ""
+	s.bindFailure, s.failedBundle, s.handoffFailure = nil, "", nil
+	s.localUsedPIDs, s.localPendingPIDs = nil, nil
+	s.localBindingTask, s.localPID = "", ""
+}
+
+func (s *viewState) checkedBundles() []string {
+	var names []string
+	if s.progress == nil {
+		return names
+	}
+	if s.selectedBundles == nil {
+		s.selectedBundles = map[string]bool{}
+		selectedCount := 0
+		for _, b := range s.progress.Bundles {
+			pickDefault := b.Bundle != "" && selectedCount < 2
+			s.selectedBundles[b.Bundle] = pickDefault
+			if pickDefault {
+				selectedCount++
+			}
+		}
+	}
+	for _, b := range s.progress.Bundles {
+		if s.selectedBundles[b.Bundle] {
+			names = append(names, b.Bundle)
+		}
+	}
+	return names
+}
+
+func (s *viewState) newBenchmark() { s.newBenchmarkWithSelection("", "") }
+
+func (s *viewState) newBenchmarkWithSelection(engine, model string) {
+	s.pendingDestructive = destructiveRequest{}
+	if s.sweepResult != nil {
+		s.sweepResult.returnToReports, s.sweepResult.returnReportRef, s.sweepResult.returnReportRun = false, "", 0
+	}
+	s.closeSweep()
+	s.benchmarksTab, s.historyDetailPath = benchmarksTabTasks, ""
+	if s.speed != nil {
+		s.speed.selected, s.speed.sweep = false, false
+	}
+	if s.preview != nil {
+		s.preview.resetTask(model, engine)
+		return
+	}
+	if s.newTaskPending {
+		return
+	}
+	if s.taskCancel != nil {
+		s.taskCancel()
+	}
+	s.newTaskPending = true
+	finish := func() {
+		s.clearBenchmark()
+		s.engine, s.model = engine, model
+		if s.speed != nil {
+			s.speed.current, s.speed.opened = nil, nil
+		}
+		s.task.stage = "prepare_candidate"
+		s.detailID, s.focusedRun, s.resumeSource, s.failure = "", "", nil, nil
+		s.detailMu.Lock()
+		s.requestedDetail = ""
+		s.detailMu.Unlock()
+		if s.openedReport != nil {
+			s.openedReport.releaseSVGStage()
+		}
+		s.selected, s.benchFlowOpen = "benchmarks", true
+	}
+	if s.service == nil && s.cancelRound == nil {
+		finish()
+		return
+	}
+	tasks := func() []core.RunTask { return s.runTasksAll() }
+	go awaitBenchmarkReset(s.ctx, tasks, s.cancelRoundTask, s.updateView, func(e *core.ApiError) bool {
+		if e != nil {
+			s.newTaskPending, s.failure = false, e
+			return true
+		}
+		if benchmarkResetReady(s.busy, tasks()) {
+			finish()
+			return true
+		}
+		return false
+	})
+}
+
+func (s *viewState) runTasksAll() []core.RunTask {
+	if s.runTasks != nil {
+		return s.runTasks()
+	}
+	if s.cancelRound != nil {
+		return slices.Clone(s.tasks)
+	}
+	if s.service == nil {
+		return nil
+	}
+	return s.service.RunTasks()
+}
+
+func (s *viewState) cancelRoundTask(id string) (core.RunTask, *core.ApiError) {
+	if s.cancelRound != nil {
+		return s.cancelRound(id)
+	}
+	if s.service == nil {
+		return core.RunTask{}, core.Err("internal_error")
+	}
+	return s.service.CancelRun(id)
+}
+
+func cancelBenchmarkRuns(ctx context.Context, tasks func() []core.RunTask, cancel func(string) (core.RunTask, *core.ApiError)) *core.ApiError {
+	cancelled := map[string]bool{}
+	for {
+		pending := false
+		for _, task := range tasks() {
+			if terminal(task.State) {
+				continue
+			}
+			pending = true
+			if !cancelled[task.TaskId] {
+				if _, e := cancel(task.TaskId); e != nil {
+					ended := slices.ContainsFunc(tasks(), func(latest core.RunTask) bool {
+						return latest.TaskId == task.TaskId && terminal(latest.State)
+					})
+					if !ended {
+						return e
+					}
+				}
+				cancelled[task.TaskId] = true
+			}
+		}
+		if !pending {
+			return nil
+		}
+		if !taskWait(ctx) {
+			return core.Err("cancelled")
+		}
+	}
+}
+
+func taskWait(ctx context.Context) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After(100 * time.Millisecond):
+		return true
+	}
+}
+
+func benchmarkResetReady(busy bool, tasks []core.RunTask) bool {
+	return !busy && !slices.ContainsFunc(tasks, func(t core.RunTask) bool { return !terminal(t.State) })
+}
+
+func awaitBenchmarkReset(ctx context.Context, tasks func() []core.RunTask, cancel func(string) (core.RunTask, *core.ApiError), update func(func()), finish func(*core.ApiError) bool) {
+	for {
+		e := cancelBenchmarkRuns(ctx, tasks, cancel)
+		if ctx.Err() != nil {
+			return
+		}
+		completed := make(chan bool, 1)
+		update(func() {
+			completed <- (ctx.Err() != nil || finish(e))
+		})
+		select {
+		case done := <-completed:
+			if done {
+				return
+			}
+		case <-ctx.Done():
+			return
+		}
+		if !taskWait(ctx) {
+			return
+		}
+	}
 }

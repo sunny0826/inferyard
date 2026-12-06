@@ -47,27 +47,7 @@
       "additionalProperties": false
     },
     "preflight": {
-      "type": "object",
-      "properties": {
-        "min_available_ram_gib": {
-          "type": "number",
-          "minimum": 0
-        },
-        "min_free_vram_gib": {
-          "type": "number",
-          "minimum": 0
-        },
-        "forbid_processes": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "minLength": 1
-          },
-          "minItems": 0
-        }
-      },
-      "required": [],
-      "additionalProperties": false
+      "$ref": "#/$defs/preflight"
     },
     "groups": {
       "type": "array",
@@ -176,27 +156,7 @@
             "exclusiveMinimum": 0
           },
           "preflight": {
-            "type": "object",
-            "properties": {
-              "min_available_ram_gib": {
-                "type": "number",
-                "minimum": 0
-              },
-              "min_free_vram_gib": {
-                "type": "number",
-                "minimum": 0
-              },
-              "forbid_processes": {
-                "type": "array",
-                "items": {
-                  "type": "string",
-                  "minLength": 1
-                },
-                "minItems": 0
-              }
-            },
-            "required": [],
-            "additionalProperties": false
+            "$ref": "#/$defs/preflight"
           }
         },
         "required": [
@@ -221,5 +181,30 @@
     "suite",
     "groups"
   ],
-  "additionalProperties": false
+  "additionalProperties": false,
+  "$defs": {
+    "preflight": {
+      "type": "object",
+      "properties": {
+        "min_available_ram_gib": {
+          "type": "number",
+          "minimum": 0
+        },
+        "min_free_vram_gib": {
+          "type": "number",
+          "minimum": 0
+        },
+        "forbid_processes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 0
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  }
 }

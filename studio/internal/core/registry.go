@@ -1,16 +1,95 @@
 package core
 
 import (
+	"cmp"
 	"encoding/json"
+	"errors"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
 	"time"
 )
+
+type AssetsState struct {
+	Snapshot         json.RawMessage      `json:"snapshot"`
+	Parsed           *inferyard.AssetScan `json:"-"`
+	CapturedAt       *string              `json:"captured_at"`
+	AssetsRefreshing bool                 `json:"refreshing"`
+	AssetsError      *ApiError            `json:"last_error"`
+}
+
+func (s *Service) Assets() AssetsState { s.mu.Lock(); defer s.mu.Unlock(); return clone(s.assets) }
+
+func (s *Service) RefreshAssets() *ApiError {
+	s.mu.Lock()
+	if s.assets.AssetsRefreshing {
+		s.mu.Unlock()
+		return Conflict("refresh_in_progress")
+	}
+	u := clone(s.settings)
+	roots := s.allModelsRoots(u)
+	if len(roots) == 0 {
+		s.mu.Unlock()
+		return Conflict("settings_incomplete")
+	}
+	s.assets.AssetsRefreshing = true
+	gen := s.assetsGen
+	s.mu.Unlock()
+	go func() {
+		p := s.probe(u)
+		var failure *ApiError
+		var snapshot json.RawMessage
+		var parsed *inferyard.AssetScan
+		outdated := false
+		switch p.Status {
+		case "outdated":
+			outdated = true
+		case "ok":
+			out, e := s.exec(s.ctx, *p.Path, append([]string{"assets", "scan"}, modelsRootCLIArgs(roots)...)...)
+			if e != nil {
+				if errors.Is(e, os.ErrNotExist) || errors.Is(e, exec.ErrNotFound) {
+					outdated = true
+				} else {
+					failure = Err("internal_error")
+				}
+			} else if out.ExitCode != 0 && out.ExitCode != inferyard.ExitBlocked {
+				failure = cmp.Or(exitError(out, nil), Err("cli_error"))
+			} else if r, parseErr := inferyard.Parse(out.Stdout); parseErr != nil || r.Command != "assets scan" {
+				outdated = true
+			} else if scan, scanErr := inferyard.ParseAssetScan(r.Details); scanErr != nil {
+				if out.ExitCode == inferyard.ExitBlocked {
+					outdated = true
+				} else {
+					failure = Err("internal_error")
+				}
+			} else {
+				snapshot, parsed = r.Details, &scan
+			}
+		default:
+			failure = Err("cli_unavailable")
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if gen != s.assetsGen {
+			return
+		}
+		s.assets.AssetsRefreshing = false
+		if outdated {
+			s.assets.Snapshot, s.assets.Parsed, s.assets.CapturedAt, s.assets.AssetsError = nil, nil, nil, Err("cli_outdated")
+		} else if failure == nil {
+			s.assets.Snapshot, s.assets.Parsed, s.assets.CapturedAt, s.assets.AssetsError = snapshot, parsed, ptr(now()), nil
+		} else {
+			s.assets.AssetsError = failure
+		}
+		s.Bus.Publish("assets.updated", map[string]any{"snapshot": s.assets.Snapshot, "captured_at": s.assets.CapturedAt, "error": s.assets.AssetsError})
+	}()
+	return nil
+}
 
 type Registry struct {
 	ModelError      *ApiError
@@ -23,46 +102,31 @@ type Registry struct {
 	DiskFreeBytes   *int64
 	ModelRoots      []string
 }
+
 type ModelAsset struct {
-	Name          string
-	Format        string
-	SizeBytes     *int64
-	ResidentBytes *int64
-	Architecture  string
-	ContextLength *int64
-	SourceURL     string `json:"source_url,omitempty"`
-	Available     bool
-	Reason        string
-	Path          string
-	DeletePath    string `json:"delete_path,omitempty"`
-	Deletable     bool
-	CoveredPaths  []string `json:"-"`
+	Name, Format, Architecture, Reason, Path string
+	SizeBytes, ResidentBytes, ContextLength  *int64
+	SourceURL                                string `json:"source_url,omitempty"`
+	DeletePath                               string `json:"delete_path,omitempty"`
+	Available, Deletable                     bool
+	CoveredPaths                             []string `json:"-"`
 }
+
 type EngineAsset struct {
-	Name           string
-	Family         string
-	Kind           string
-	Source         string
-	Managed        bool
-	InstallMode    string
-	Python         string
-	Version        string
-	Distribution   string
-	Backend        string `json:"backend,omitempty"`
-	LatestDownload bool
-	Path           string
-	DeletePath     string `json:"delete_path,omitempty"`
-	Deletable      bool
+	Name, Family, Kind, Source, InstallMode, Python, Version, Distribution, Path string
+	Backend                                                                      string `json:"backend,omitempty"`
+	DeletePath                                                                   string `json:"delete_path,omitempty"`
+	Managed, LatestDownload, Deletable                                           bool
 }
+
 type registryEntry struct {
-	path, rawPath, source string
-	installation, family  string
-	receipt, displayName  string
-	assetFiles            []assetFileSize
-	model                 ModelAsset
-	engine                EngineAsset
-	modified, downloaded  time.Time
+	path, rawPath, source, installation, family, receipt, displayName string
+	assetFiles                                                        []assetFileSize
+	model                                                             ModelAsset
+	engine                                                            EngineAsset
+	modified, downloaded                                              time.Time
 }
+
 type registryData struct {
 	settings        UserSettings
 	modelError      *ApiError
@@ -79,7 +143,7 @@ type registryData struct {
 
 func (s *Service) registry() registryData {
 	s.mu.Lock()
-	u, device, assets := clone(s.settings), s.device, cloneAssetsState(s.assets)
+	u, device, assets := clone(s.settings), s.device, clone(s.assets)
 	device.Snapshot = append(json.RawMessage(nil), device.Snapshot...)
 	device.LastError = clone(device.LastError)
 	tasks := make([]DownloadTask, len(s.downloads))
@@ -88,11 +152,8 @@ func (s *Service) registry() registryData {
 	}
 	s.mu.Unlock()
 	data := registryData{
-		settings:    u,
-		refreshing:  assets.AssetsRefreshing || device.Refreshing,
-		modelRoots:  activeModelRoots(u, s.paths),
-		resultsRoot: s.resultsRoot(u),
-		wsEngines:   workspaceEnginesRoot(u, s.paths),
+		settings: u, refreshing: assets.AssetsRefreshing || device.Refreshing,
+		modelRoots: activeModelRoots(u, s.paths), resultsRoot: s.resultsRoot(u), wsEngines: workspaceEnginesRoot(u, s.paths),
 	}
 	data.psScope = polystrataManagedScopeFor(u, s.paths, data.wsEngines)
 	models := map[string]int{}
@@ -107,8 +168,7 @@ func (s *Service) registry() registryData {
 		}
 	}
 	if scanned != nil {
-		data.modelError = assets.AssetsError
-		data.scanIncomplete = assets.AssetsError != nil
+		data.modelError, data.scanIncomplete = assets.AssetsError, assets.AssetsError != nil
 		for _, model := range scanned.Models {
 			path, err := canonical(model.Path)
 			if err != nil || !filepath.IsAbs(path) {
@@ -123,17 +183,10 @@ func (s *Service) registry() registryData {
 			}
 			models[path] = len(data.models)
 			data.models = append(data.models, registryEntry{
-				path:    path,
-				rawPath: model.Path,
-				source:  source,
+				path: path, rawPath: model.Path, source: source,
 				model: ModelAsset{
-					Name:          filepath.Base(path),
-					Format:        model.Format,
-					SizeBytes:     model.SizeBytes,
-					Architecture:  str(model.Architecture),
-					ContextLength: model.ContextLength,
-					Available:     model.Available,
-					Reason:        str(model.Reason),
+					Name: filepath.Base(path), Format: model.Format, SizeBytes: model.SizeBytes,
+					Architecture: str(model.Architecture), ContextLength: model.ContextLength, Available: model.Available, Reason: str(model.Reason),
 				},
 			})
 		}
@@ -166,17 +219,18 @@ func (s *Service) registry() registryData {
 				if _, found := models[path]; found {
 					continue
 				}
-				available := model.Status == "available"
-				reason := model.Reason
+				available, reason := model.Status == "available", model.Reason
 				if available && model.ChatTemplateAvailable != nil && !*model.ChatTemplateAvailable {
-					available = false
-					reason = "chat_template_unavailable"
+					available, reason = false, "chat_template_unavailable"
 				}
 				models[path] = len(data.models)
-				data.models = append(data.models, registryEntry{path: path, rawPath: model.Path, source: l10n.TR("core.registry.source.device_snapshot"), model: ModelAsset{
-					Name: filepath.Base(path), Format: "gguf", SizeBytes: model.SizeBytes, Architecture: model.Architecture,
-					ContextLength: model.ContextLength, Available: available, Reason: reason,
-				}})
+				data.models = append(data.models, registryEntry{
+					path: path, rawPath: model.Path, source: l10n.TR("core.registry.source.device_snapshot"),
+					model: ModelAsset{
+						Name: filepath.Base(path), Format: "gguf", SizeBytes: model.SizeBytes,
+						Architecture: model.Architecture, ContextLength: model.ContextLength, Available: available, Reason: reason,
+					},
+				})
 			}
 		}
 		for i, root := range data.modelRoots {
@@ -204,8 +258,7 @@ func (s *Service) registry() registryData {
 		if resolved, err := canonical(e.path); err == nil {
 			identity = resolved
 		}
-		data.engines[i].path = identity
-		engines[identity] = i
+		data.engines[i].path, engines[identity] = identity, i
 		source := l10n.TR("core.registry.source.user_engines_dir")
 		if len(roots) > 0 && e.source == roots[0] && str(u.WorkspaceRoot) != "" {
 			source = l10n.TR("core.registry.source.workspace_engines_dir")
@@ -235,11 +288,17 @@ func (s *Service) registry() registryData {
 				continue
 			}
 			info, err := os.Stat(path)
-			if err != nil || !info.Mode().IsRegular() || (runtime.GOOS != "windows" && info.Mode()&0111 == 0) {
+			if err != nil || !info.Mode().IsRegular() || (runtime.GOOS != "windows" && info.Mode()&0o111 == 0) {
 				continue
 			}
 			completed, _ := time.Parse(time.RFC3339Nano, str(task.FinishedAt))
-			entry := registryEntry{path: path, rawPath: str(task.EnginePath), source: l10n.TRf("core.registry.source.engine_download", "dir", filepath.Base(task.OutDir)), receipt: engineReceipt(path), displayName: engineReadableName(path, filepath.Base(task.OutDir), task.SourceUrl), modified: info.ModTime(), downloaded: completed}
+			entry := registryEntry{
+				path: path, rawPath: str(task.EnginePath),
+				source:      l10n.TRf("core.registry.source.engine_download", "dir", filepath.Base(task.OutDir)),
+				receipt:     engineReceipt(path),
+				displayName: engineReadableName(path, filepath.Base(task.OutDir), task.SourceUrl),
+				modified:    info.ModTime(), downloaded: completed,
+			}
 			if i, found := engines[path]; found {
 				data.engines[i] = entry
 			} else {
@@ -260,8 +319,7 @@ func (s *Service) registry() registryData {
 	}
 	data.models = deduplicatePolystrataModels(data.models, psScope)
 	applyModelSourceReceipts(data.models)
-	data.engines = append(data.engines, installationEntries(installations)...)
-	data.engines = dropInstalledBareBinaries(data.engines, installations)
+	data.engines = dropInstalledBareBinaries(append(data.engines, installationEntries(installations)...), installations)
 	sort.SliceStable(data.engines, func(i, j int) bool {
 		a, b := data.engines[i], data.engines[j]
 		if !a.downloaded.Equal(b.downloaded) {
@@ -282,10 +340,9 @@ func (s *Service) registry() registryData {
 
 func applyModelSourceReceipts(entries []registryEntry) {
 	for i := range entries {
-		if entries[i].model.SourceURL != "" {
-			continue
+		if entries[i].model.SourceURL == "" {
+			entries[i].model.SourceURL = readModelSourceReceiptURL(entries[i].path, entries[i].model.Format)
 		}
-		entries[i].model.SourceURL = readModelSourceReceiptURL(entries[i].path, entries[i].model.Format)
 	}
 }
 
@@ -303,10 +360,9 @@ func readModelSourceReceiptURL(assetPath, format string) string {
 		return ""
 	}
 	var doc struct {
-		Platform   string `json:"platform"`
-		Repository string `json:"repository"`
+		Platform, Repository string
 	}
-	if err := json.Unmarshal(raw, &doc); err != nil {
+	if json.Unmarshal(raw, &doc) != nil {
 		return ""
 	}
 	repo := strings.Trim(strings.TrimSpace(doc.Repository), "/")
@@ -325,14 +381,8 @@ func readModelSourceReceiptURL(assetPath, format string) string {
 
 func applyManagedEngineMetadata(entries []registryEntry, wsEnginesRoot string) {
 	insideWorkspace := func(path string) bool {
-		if wsEnginesRoot == "" {
-			return false
-		}
 		root, err := canonical(wsEnginesRoot)
-		if err != nil {
-			return false
-		}
-		return withinCanonicalDir(root, path)
+		return wsEnginesRoot != "" && err == nil && withinCanonicalDir(root, path)
 	}
 	for i := range entries {
 		entry := &entries[i]
@@ -350,48 +400,36 @@ func applyManagedEngineMetadata(entries []registryEntry, wsEnginesRoot string) {
 			}
 		}
 		if found {
-			entry.engine.Managed = true
-			entry.engine.InstallMode = receipt.InstallMode
+			entry.engine.Managed, entry.engine.InstallMode = true, receipt.InstallMode
 			if receipt.InstallMode == managedEngineVenvInstallMode {
 				if liveVer := readVenvPackageVersion(*entry, receipt.Family); liveVer != "" {
 					entry.engine.Version = liveVer
 					continue
 				}
 			}
-			if receipt.Version != "" {
-				entry.engine.Version = receipt.Version
-			}
+			entry.engine.Version = cmp.Or(receipt.Version, entry.engine.Version)
 			continue
 		}
 		if entry.installation != "" && hasPolystrataRuntimeReceipt(filepath.Dir(entry.path)) {
-			entry.engine.Managed = true
-			entry.engine.InstallMode = "polystrata"
+			entry.engine.Managed, entry.engine.InstallMode = true, "polystrata"
 			continue
 		}
 		if entry.installation != "" && hasStrataRuntimeReceipt(filepath.Dir(entry.path)) {
-			entry.engine.Managed = true
-			entry.engine.InstallMode = ManagedStrataInstallMode
-			if receipt, ok := readStrataRuntimeReceipt(filepath.Dir(entry.path)); ok && strings.TrimSpace(receipt.ReleaseVersion) != "" {
-				entry.engine.Version = strings.TrimSpace(receipt.ReleaseVersion)
+			entry.engine.Managed, entry.engine.InstallMode = true, ManagedStrataInstallMode
+			if r, ok := readStrataRuntimeReceipt(filepath.Dir(entry.path)); ok && strings.TrimSpace(r.ReleaseVersion) != "" {
+				entry.engine.Version = strings.TrimSpace(r.ReleaseVersion)
 			}
 			continue
 		}
 		if entry.engine.Kind != "local_installation" && insideWorkspace(entry.path) {
-			entry.engine.Managed = true
-			entry.engine.InstallMode = "binary"
+			entry.engine.Managed, entry.engine.InstallMode = true, "binary"
 		}
 	}
 }
 
-func (s *Service) Registry() Registry {
-	return s.buildRegistryFromData(s.registry())
-}
+func (s *Service) Registry() Registry { return s.buildRegistryFromData(s.registry()) }
 
-func (e registryEntry) publicModel() ModelAsset {
-	m := e.model
-	m.Path = e.path
-	return m
-}
+func (e registryEntry) publicModel() ModelAsset { m := e.model; m.Path = e.path; return m }
 
 func (e registryEntry) publicEngine() EngineAsset {
 	eng := e.engine
@@ -400,8 +438,8 @@ func (e registryEntry) publicEngine() EngineAsset {
 		eng.Distribution = detectLlamaDistribution(e, eng.Version, "")
 	}
 	if eng.Backend == "" && inferyard.IsStrataServerFamily(eng.Family) {
-		if instDir := filepath.Dir(e.installation); e.installation != "" && instDir != "" {
-			eng.Backend = NormalizeComputeBackend(readPolystrataBackend(instDir))
+		if e.installation != "" {
+			eng.Backend = NormalizeComputeBackend(readPolystrataBackend(filepath.Dir(e.installation)))
 		}
 		if eng.Backend == "" && eng.Path != "" {
 			eng.Backend = NormalizeComputeBackend(readPolystrataBackend(filepath.Dir(eng.Path)))
@@ -415,14 +453,9 @@ func (e registryEntry) publicEngine() EngineAsset {
 
 func (s *Service) buildRegistryFromData(data registryData) Registry {
 	result := Registry{
-		Models:          []ModelAsset{},
-		Engines:         []EngineAsset{},
-		ModelError:      data.modelError,
-		Refreshing:      data.refreshing,
-		ScanIncomplete:  data.scanIncomplete,
-		TotalModelBytes: data.totalModelBytes,
-		DiskFreeBytes:   data.diskFreeBytes,
-		ModelRoots:      data.modelRoots,
+		Models: []ModelAsset{}, Engines: []EngineAsset{}, ModelError: data.modelError,
+		Refreshing: data.refreshing, ScanIncomplete: data.scanIncomplete,
+		TotalModelBytes: data.totalModelBytes, DiskFreeBytes: data.diskFreeBytes, ModelRoots: data.modelRoots,
 	}
 	protectedDataDirs := protectedPolystrataDataDirs(data.settings, s.paths, data.wsEngines)
 	prot := collectOtherPolystrataProtectedRefs(data.settings, s.paths, data.wsEngines, "")
@@ -433,18 +466,7 @@ func (s *Service) buildRegistryFromData(data registryData) Registry {
 		} else {
 			m.Deletable = isModelDeletable(e.rawPath, e.path, data.modelRoots, data.resultsRoot)
 			if m.Deletable {
-				target := e.path
-				targetIsDir := m.Format == "directory"
-				if info, statErr := os.Lstat(e.path); statErr == nil {
-					targetIsDir = info.IsDir()
-					if matchedRoot, ok := strictlyInsideAnyRoot(e.path, data.modelRoots); ok {
-						target = resolveStandardModelDeleteTarget(e.path, matchedRoot, targetIsDir, protectedDataDirs)
-						if tInfo, tErr := os.Lstat(target); tErr == nil {
-							targetIsDir = tInfo.IsDir()
-						}
-					}
-				}
-				if isStandardModelProtectedByPolystrata(e.path, target, targetIsDir, protectedDataDirs, prot) {
+				if _, protected := resolveModelDeleteTargetProtected(e.path, m.Format, data.modelRoots, protectedDataDirs, prot); protected {
 					m.Deletable = false
 				}
 			}
@@ -469,7 +491,7 @@ func (s *Service) resourcePath(name string, engine bool) (string, *ApiError) {
 		entries = data.engines
 	}
 	for _, entry := range entries {
-		if engine && entry.engine.Name == name || !engine && entry.model.Name == name && entry.model.Available {
+		if (engine && entry.engine.Name == name) || (!engine && entry.model.Name == name && entry.model.Available) {
 			return entry.path, nil
 		}
 	}

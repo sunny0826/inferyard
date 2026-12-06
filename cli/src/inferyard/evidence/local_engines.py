@@ -9,17 +9,22 @@ from inferyard.evidence.trial_evidence import TrialEvidence
 from inferyard.platforms.local_engines import validate_frozen_identity
 from inferyard.platforms.local_engines.service import validate_binding
 
-_KEYS = {
-    "definition",
-    "family",
-    "served_model",
-    "binding",
-    "source",
-    "raw_metrics",
-    "observation",
-    "client_uncertain",
-    "missing_reason",
-}
+_KEYS = frozenset(
+    {
+        "definition", "family", "served_model", "binding", "source", "raw_metrics", "observation",
+        "client_uncertain", "missing_reason",
+    }
+)
+
+
+def _check_endpoint(endpoint, raw_metrics=None, *, match_body=False):
+    if (
+        endpoint["available"] is not True
+        or endpoint["status_code"] != 200
+        or endpoint["missing_reason"] is not None
+        or (match_body and endpoint["body"] != raw_metrics)
+    ):
+        raise EvidenceError("local_engine_queue_source_mismatch")
 
 
 def _bound(reads, config):
@@ -29,31 +34,27 @@ def _bound(reads, config):
     binding = local["binding"]
     validate_binding(binding, config)
     capability = reads.observation("engine_capabilities")
+    family, served = config["engine"]["family"], config["engine"]["served_model"]
     if (
         capability["definition"] != "local-engine-observation.v1"
-        or capability["family"] != config["engine"]["family"]
+        or capability["family"] != family
         or capability["mode"] != "native"
     ):
         raise EvidenceError("local_engine_capability_binding_mismatch")
     endpoints = capability["endpoints"]
-    family = config["engine"]["family"]
-    models(endpoints["/v1/models"]["body"], config["engine"]["served_model"], family=family)
+    models(endpoints["/v1/models"]["body"], served, family=family)
     props = reads.observation("service_properties")
     if family == "lmstudio":
-        queue(family, config["engine"]["served_model"], None, parse_json_body(endpoints["lms:ps"]["body"]))
+        queue(family, served, None, parse_json_body(endpoints["lms:ps"]["body"]))
     payload = (
         props["service"]
         if family == "lmstudio"
         else parse_json_body(endpoints[VERSION_PATHS[family]]["body"])
     )
-    health = parse_json_body(endpoints["/health"]["body"]) if family in STRATA_SERVER_FAMILIES else None
-    verified = service(
-        family,
-        payload,
-        config,
-        sources=None,
-        health=health,
+    health = (
+        parse_json_body(endpoints["/health"]["body"]) if family in STRATA_SERVER_FAMILIES else None
     )
+    verified = service(family, payload, config, sources=None, health=health)
     if not values_equal(props, {"service": verified, "observation": capability}):
         raise EvidenceError("local_engine_service_evidence_mismatch")
     return binding["service"]
@@ -97,15 +98,10 @@ def _snapshot(data, config, binding):
     source = snapshot["source"]
     if family in STRATA_SERVER_FAMILIES:
         endpoint = data["signals"][source]
-        if (
-            endpoint["available"] is not True
-            or endpoint["status_code"] != 200
-            or endpoint["missing_reason"] is not None
-        ):
-            raise EvidenceError("local_engine_queue_source_mismatch")
+        _check_endpoint(
+            endpoint, snapshot["raw_metrics"], match_body=(source == "/metrics/prometheus")
+        )
         if source == "/metrics/prometheus":
-            if endpoint["body"] != snapshot["raw_metrics"]:
-                raise EvidenceError("local_engine_queue_source_mismatch")
             parsed = queue(family, snapshot["served_model"], snapshot["raw_metrics"], None)
         else:
             prom = data["signals"].get("/metrics/prometheus")
@@ -124,14 +120,7 @@ def _snapshot(data, config, binding):
     else:
         parsed = queue(family, snapshot["served_model"], snapshot["raw_metrics"], observed)
         if family != "lmstudio":
-            endpoint = data["signals"]["/metrics"]
-            if (
-                endpoint["available"] is not True
-                or endpoint["status_code"] != 200
-                or endpoint["missing_reason"] is not None
-                or endpoint["body"] != snapshot["raw_metrics"]
-            ):
-                raise EvidenceError("local_engine_queue_source_mismatch")
+            _check_endpoint(data["signals"]["/metrics"], snapshot["raw_metrics"], match_body=True)
     if not values_equal(parsed, observed):
         raise EvidenceError("local_engine_queue_reconstruction_mismatch")
     uncertain = snapshot["client_uncertain"]
@@ -145,9 +134,9 @@ def verify_queue_events(root, config, events, reads=None):
     try:
         binding = _bound(reads, config)
         receipts = set(reads.observation_keys("native_clean_receipt", stage="client_complete"))
-        ready, poisoned, active, last = False, False, None, None
+        ready = poisoned = finished = False
+        active = last = None
         completed, post_ready = set(), set()
-        finished = False
         for event in events:
             kind, key, data = event["event_type"], event["request_id"], event["data"]
             if kind == "native_observed":
@@ -177,7 +166,7 @@ def verify_queue_events(root, config, events, reads=None):
                     completed.add(key)
                 else:
                     poisoned = True
-            elif kind == "idle_observed" or kind == "lab_wire":
+            elif kind in ("idle_observed", "lab_wire"):
                 raise EvidenceError("native_evidence_cannot_prove_engine_drain")
             elif kind == "run_stopped" and data["reason"] == "plan_finished":
                 finished = True

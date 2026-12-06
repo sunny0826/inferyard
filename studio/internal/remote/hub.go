@@ -36,8 +36,6 @@ type hub struct {
 	peers          map[string]*nodePeer
 	tunnels        map[string]*nodeTunnel
 	pendingStreams map[string]*pendingTunnelStream
-	hostRequests   map[string]*pendingHostKey
-	sshSessions    map[string]*sshBridgeSession
 
 	certMu       sync.Mutex
 	certHostsKey string
@@ -120,19 +118,12 @@ func (h *hub) Start(ctx context.Context) error {
 	h.httpSrv = &http.Server{Handler: h.joinHTTPHandler(), ReadHeaderTimeout: 10 * time.Second}
 	h.udpConn = listenDiscoveryUDP(h.cfg.UDPJoinAddr, baseListener.Addr().String())
 	h.started = true
-	h.wg.Add(2)
+	h.wg.Add(1)
 	go h.acceptRawLoop(baseListener, tlsConfig, h.muxHTTP)
-	go func() {
-		defer h.wg.Done()
-		_ = h.httpSrv.Serve(h.muxHTTP)
-	}()
+	h.wg.Go(func() { _ = h.httpSrv.Serve(h.muxHTTP) })
 	if h.httpLn != nil {
 		httpLn := h.httpLn
-		h.wg.Add(1)
-		go func() {
-			defer h.wg.Done()
-			_ = h.httpSrv.Serve(httpLn)
-		}()
+		h.wg.Go(func() { _ = h.httpSrv.Serve(httpLn) })
 	}
 	if h.udpConn != nil {
 		udpConn := h.udpConn
@@ -186,14 +177,6 @@ func (h *hub) Close() error {
 	for _, request := range h.pairRequests {
 		pairings = append(pairings, request)
 	}
-	hostKeys := make([]*pendingHostKey, 0, len(h.hostRequests))
-	for _, request := range h.hostRequests {
-		hostKeys = append(hostKeys, request)
-	}
-	sshSessions := make([]*sshBridgeSession, 0, len(h.sshSessions))
-	for _, session := range h.sshSessions {
-		sshSessions = append(sshSessions, session)
-	}
 	pendingConns := make([]net.Conn, 0, len(h.pendingConns))
 	for conn := range h.pendingConns {
 		pendingConns = append(pendingConns, conn)
@@ -225,17 +208,11 @@ func (h *hub) Close() error {
 	for _, request := range pairings {
 		request.finish(pairingResult{err: ErrPairingExpired})
 	}
-	for _, request := range hostKeys {
-		request.finish(ErrHostKeyRejected)
-	}
 	for _, peer := range peers {
 		_ = peer.Close()
 	}
 	for _, tunnel := range tunnels {
 		_ = tunnel.close()
-	}
-	for _, session := range sshSessions {
-		_ = session.close()
 	}
 	h.events.close()
 	h.wg.Wait()

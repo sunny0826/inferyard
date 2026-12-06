@@ -10,6 +10,10 @@ func fakeGGUF() []byte {
 }
 
 func fakeGGUFWithContext(ctxLen uint32) []byte {
+	return fakeGGUFNamed(DisplayName, ctxLen)
+}
+
+func fakeGGUFNamed(displayName string, ctxLen uint32) []byte {
 	var buf bytes.Buffer
 	buf.WriteString("GGUF")
 	_ = binary.Write(&buf, binary.LittleEndian, uint32(3))
@@ -20,7 +24,7 @@ func fakeGGUFWithContext(ctxLen uint32) []byte {
 		str  string
 		num  uint32
 	}{
-		{"general.name", 8, DisplayName, 0},
+		{"general.name", 8, displayName, 0},
 		{"general.architecture", 8, "llama", 0},
 		{"general.file_type", 4, "", 0},
 		{"llama.context_length", 4, "", ctxLen},

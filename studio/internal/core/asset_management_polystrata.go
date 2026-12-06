@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"encoding/json"
 	"inferyard/studio/internal/l10n"
 	"os"
@@ -22,6 +23,34 @@ type polystrataManagedScope struct {
 	dataDirs    []string
 }
 
+func isNonSymlinkDir(path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && info.Mode()&os.ModeSymlink == 0 && info.IsDir()
+}
+
+func canonicalNonSymlinkDir(raw string) (string, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || !isNonSymlinkDir(trimmed) {
+		return "", false
+	}
+	canon, err := canonical(trimmed)
+	if err != nil || !filepath.IsAbs(canon) {
+		return "", false
+	}
+	return canon, true
+}
+
+func cleanOrCanonical(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	if c, err := canonical(trimmed); err == nil {
+		return c
+	}
+	return filepath.Clean(trimmed)
+}
+
 func sameFileOrPath(a, b string) bool {
 	if strings.TrimSpace(a) == "" || strings.TrimSpace(b) == "" {
 		return false
@@ -35,6 +64,14 @@ func sameFileOrPath(a, b string) bool {
 	return errA == nil && errB == nil && os.SameFile(ia, ib)
 }
 
+func appendUniqueSamePath(list *[]string, cand string) bool {
+	if slices.ContainsFunc(*list, func(prev string) bool { return sameFileOrPath(prev, cand) }) {
+		return false
+	}
+	*list = append(*list, cand)
+	return true
+}
+
 func pathWithinDirSameFS(dir, target string) bool {
 	if strings.TrimSpace(dir) == "" || strings.TrimSpace(target) == "" {
 		return false
@@ -46,18 +83,20 @@ func pathWithinDirSameFS(dir, target string) bool {
 	if err != nil || !dirInfo.IsDir() {
 		return false
 	}
-	cur := filepath.Clean(target)
-	for {
+	for cur := filepath.Clean(target); ; {
 		if info, lerr := os.Lstat(cur); lerr == nil && os.SameFile(dirInfo, info) {
 			return true
 		}
 		parent := filepath.Dir(cur)
 		if parent == cur {
-			break
+			return false
 		}
 		cur = parent
 	}
-	return false
+}
+
+func touchesSameOrWithin(dir, target string) bool {
+	return sameFileOrPath(dir, target) || pathWithinDirSameFS(dir, target)
 }
 
 func pathStrictlyInsideDirSameFS(path, dir string) bool {
@@ -65,18 +104,13 @@ func pathStrictlyInsideDirSameFS(path, dir string) bool {
 }
 
 func pathStrictlyInsideAnySameFS(path string, dirs []string) bool {
-	for _, dir := range dirs {
-		if pathStrictlyInsideDirSameFS(path, dir) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(dirs, func(dir string) bool { return pathStrictlyInsideDirSameFS(path, dir) })
 }
 
 func readPolystrataRuntimeReceiptSHA256(dir string) (string, bool) {
 	receiptPath := filepath.Join(dir, ".inferyard-runtime.json")
 	info, err := os.Lstat(receiptPath)
-	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Size() > maxInstallationBytes {
+	if err != nil || !info.Mode().IsRegular() || info.Size() > maxInstallationBytes {
 		return "", false
 	}
 	raw, err := os.ReadFile(receiptPath)
@@ -106,13 +140,11 @@ func managedPolystrataInstallDir(rawInstPath, canonInstPath, wsEnginesRoot strin
 }
 
 func managedEngineInstallDir(rawInstPath, canonInstPath, wsEnginesRoot string, resultsRoot *string) (string, bool) {
-	if strings.TrimSpace(wsEnginesRoot) == "" || canonInstPath == "" || !filepath.IsAbs(canonInstPath) {
+	if strings.TrimSpace(wsEnginesRoot) == "" || canonInstPath == "" || !filepath.IsAbs(canonInstPath) ||
+		isSymlinkPath(rawInstPath) || isSymlinkPath(canonInstPath) {
 		return "", false
 	}
-	if isSymlinkPath(rawInstPath) || isSymlinkPath(canonInstPath) {
-		return "", false
-	}
-	if rawDir := filepath.Dir(strings.TrimSpace(rawInstPath)); rawDir != "" && isSymlinkPath(rawDir) {
+	if strings.TrimSpace(rawInstPath) != "" && isSymlinkPath(filepath.Dir(strings.TrimSpace(rawInstPath))) {
 		return "", false
 	}
 	canonWS, err := canonical(wsEnginesRoot)
@@ -120,14 +152,8 @@ func managedEngineInstallDir(rawInstPath, canonInstPath, wsEnginesRoot string, r
 		return "", false
 	}
 	installDir := filepath.Dir(canonInstPath)
-	if sameFileOrPath(installDir, canonWS) || !sameFileOrPath(filepath.Dir(installDir), canonWS) {
-		return "", false
-	}
-	dirInfo, err := os.Lstat(installDir)
-	if err != nil || dirInfo.Mode()&os.ModeSymlink != 0 || !dirInfo.IsDir() {
-		return "", false
-	}
-	if overlapsResultsRoot(installDir, resultsRoot) || overlapsResultsRoot(canonInstPath, resultsRoot) {
+	if sameFileOrPath(installDir, canonWS) || !sameFileOrPath(filepath.Dir(installDir), canonWS) ||
+		!isNonSymlinkDir(installDir) || overlapsResultsRoot(installDir, resultsRoot) || overlapsResultsRoot(canonInstPath, resultsRoot) {
 		return "", false
 	}
 	return installDir, true
@@ -144,21 +170,10 @@ func defaultManagedPolystrataDataDirs(u UserSettings, paths *BoundPaths, wsEngin
 		if err != nil || !filepath.IsAbs(canonParent) {
 			return
 		}
-		cand := filepath.Join(canonParent, name)
-		info, err := os.Lstat(cand)
-		if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
-			return
+		if canonCand, ok := canonicalNonSymlinkDir(filepath.Join(canonParent, name)); ok &&
+			pathStrictlyInsideDirSameFS(canonCand, canonParent) && !overlapsResultsRoot(canonCand, resultsRoot) {
+			appendUniqueSamePath(&out, canonCand)
 		}
-		canonCand, err := canonical(cand)
-		if err != nil || !pathStrictlyInsideDirSameFS(canonCand, canonParent) || overlapsResultsRoot(canonCand, resultsRoot) {
-			return
-		}
-		for _, prev := range out {
-			if sameFileOrPath(prev, canonCand) {
-				return
-			}
-		}
-		out = append(out, canonCand)
 	}
 	if models := derivedModelsRoot(u, paths); models != nil {
 		tryAdd(*models, "polystrata-data")
@@ -170,30 +185,13 @@ func defaultManagedPolystrataDataDirs(u UserSettings, paths *BoundPaths, wsEngin
 
 func polystrataManagedScopeFor(u UserSettings, paths *BoundPaths, wsEnginesRoot string) polystrataManagedScope {
 	resultsRoot := derivedResultsRoot(u, paths)
-	scope := polystrataManagedScope{
-		dataDirs: defaultManagedPolystrataDataDirs(u, paths, wsEnginesRoot),
-	}
-	appendUnique := func(list *[]string, cand string) {
-		for _, prev := range *list {
-			if sameFileOrPath(prev, cand) {
-				return
-			}
-		}
-		*list = append(*list, cand)
-	}
+	scope := polystrataManagedScope{dataDirs: defaultManagedPolystrataDataDirs(u, paths, wsEnginesRoot)}
 	for _, rawInst := range u.EngineInstallations {
 		if !filepath.IsAbs(rawInst) || strings.ContainsRune(rawInst, 0) {
 			continue
 		}
-		rawBytes, err := installationBytes(rawInst)
-		if err != nil {
-			continue
-		}
-		var decl struct {
-			Family  string `json:"family"`
-			DataDir string `json:"data_dir"`
-		}
-		if json.Unmarshal(rawBytes, &decl) != nil || decl.Family != "polystrata" {
+		decl, ok := readInstallationDecl(rawInst)
+		if !ok || decl.Family != "polystrata" {
 			continue
 		}
 		canonInst, err := canonical(rawInst)
@@ -204,21 +202,9 @@ func polystrataManagedScopeFor(u UserSettings, paths *BoundPaths, wsEnginesRoot 
 		if !ok {
 			continue
 		}
-		appendUnique(&scope.installDirs, installDir)
-		dd := strings.TrimSpace(decl.DataDir)
-		if dd == "" || isSymlinkPath(dd) {
-			continue
-		}
-		ddInfo, err := os.Lstat(dd)
-		if err != nil || ddInfo.Mode()&os.ModeSymlink != 0 || !ddInfo.IsDir() {
-			continue
-		}
-		canonDD, err := canonical(dd)
-		if err != nil || !filepath.IsAbs(canonDD) || overlapsResultsRoot(canonDD, resultsRoot) {
-			continue
-		}
-		if pathStrictlyInsideDirSameFS(canonDD, installDir) {
-			appendUnique(&scope.dataDirs, canonDD)
+		appendUniqueSamePath(&scope.installDirs, installDir)
+		if canonDD, ok := canonicalNonSymlinkDir(decl.DataDir); ok && !overlapsResultsRoot(canonDD, resultsRoot) && pathStrictlyInsideDirSameFS(canonDD, installDir) {
+			appendUniqueSamePath(&scope.dataDirs, canonDD)
 		}
 	}
 	return scope
@@ -235,31 +221,27 @@ func isEngineAssetDeletable(u UserSettings, paths *BoundPaths, rawPath, canonPat
 	if kind != "local_installation" {
 		return isEngineDeletable(rawPath, canonPath, kind, wsEnginesRoot, resultsRoot)
 	}
-	if family == "strata" {
+	switch family {
+	case "strata":
 		installDir, ok := managedStrataInstallDir(rawPath, canonPath, wsEnginesRoot, resultsRoot)
 		return ok && !managedVenvHasExternalDependents(installDir, canonPath, engines)
-	}
-	if family != "polystrata" {
+	case "polystrata":
+		installDir, ok := managedPolystrataInstallDir(rawPath, canonPath, wsEnginesRoot, resultsRoot)
+		return ok && !polystrataInstallHasExternalDependents(u, paths, wsEnginesRoot, canonPath, installDir, engines)
+	default:
 		installDir, _, ok := managedVenvInstallDir(rawPath, canonPath, wsEnginesRoot, resultsRoot)
 		return ok && !managedVenvHasExternalDependents(installDir, canonPath, engines)
 	}
-	installDir, ok := managedPolystrataInstallDir(rawPath, canonPath, wsEnginesRoot, resultsRoot)
-	if !ok {
-		return false
-	}
-	return !polystrataInstallHasExternalDependents(u, paths, wsEnginesRoot, canonPath, installDir, engines)
 }
 
 func otherEngineSharesInstallDir(installDir, selfCanonPath string, engines []registryEntry) bool {
-	for _, other := range engines {
+	return slices.ContainsFunc(engines, func(other registryEntry) bool {
 		if other.path == "" || sameDirectoryEntry(other.path, selfCanonPath) {
-			continue
+			return false
 		}
-		if otherCanon, err := canonical(other.path); err == nil && pathWithinDirSameFS(installDir, otherCanon) {
-			return true
-		}
-	}
-	return false
+		otherCanon, err := canonical(other.path)
+		return err == nil && pathWithinDirSameFS(installDir, otherCanon)
+	})
 }
 
 func (s *Service) findAssetRawPath(kind, name, canonPath string) string {
@@ -270,10 +252,7 @@ func (s *Service) findAssetRawPath(kind, name, canonPath string) string {
 	}
 	for _, e := range entries {
 		if (kind == "engine" && e.engine.Name == name) || (kind == "model" && e.model.Name == name) {
-			if e.rawPath != "" {
-				return e.rawPath
-			}
-			return e.path
+			return cmp.Or(e.rawPath, e.path)
 		}
 	}
 	return canonPath
@@ -285,10 +264,18 @@ func workspaceBusyError() *ApiError {
 	return err
 }
 
-var removeStagedPolystrataDir = os.RemoveAll
+func (s *Service) verifyPolystrataEngineDeleteTarget(u UserSettings, paths *BoundPaths, rawPath, engPath string) (string, *ApiError) {
+	wsEngines, resultsRoot := workspaceEnginesRoot(u, paths), derivedResultsRoot(u, paths)
+	installDir, ok := managedPolystrataInstallDir(rawPath, engPath, wsEngines, resultsRoot)
+	if !ok || polystrataInstallHasExternalDependents(u, paths, wsEngines, engPath, installDir, s.registry().engines) ||
+		verifyPolystrataRuntimeTreeSafe(installDir, resultsRoot) != nil {
+		return "", errAssetNotDeletable()
+	}
+	return installDir, nil
+}
 
 func (s *Service) deleteManagedPolystrataEngine(name string, eng EngineAsset, expectedTarget, expectedFP string) *ApiError {
-	unregistered, err := s.runDeleteManagedPolystrataEngine(name, eng, expectedTarget, expectedFP)
+	unregistered, err := s.deleteManagedPolystrataInstall(name, eng.Path, "", expectedTarget, expectedFP, nil)
 	if unregistered || err == nil {
 		s.VerifyEngines()
 		_ = s.RefreshAssets()
@@ -296,33 +283,22 @@ func (s *Service) deleteManagedPolystrataEngine(name string, eng EngineAsset, ex
 	return err
 }
 
-func (s *Service) runDeleteManagedPolystrataEngine(name string, eng EngineAsset, expectedTarget, expectedFP string) (bool, *ApiError) {
-	return s.deleteManagedPolystrataInstall(name, eng.Path, "", expectedTarget, expectedFP, nil)
-}
-
 func (s *Service) deleteManagedPolystrataInstall(name, engPath, rawFallback, expectedTarget, expectedFP string, replaced *replacedEngineTarget) (bool, *ApiError) {
 	s.settingsMu.Lock()
 	defer s.settingsMu.Unlock()
 
-	s.mu.Lock()
+	var busyFn func() bool
 	if replaced != nil {
-		if s.orphan != nil || len(s.orphanedServices) > 0 || len(s.preparingServices) > 0 || s.deletingAssets > 0 || s.isEngineActiveLocked(replaced.name, replaced.entry) || s.isEngineDirInUseLocked(replaced.dir) {
-			s.mu.Unlock()
-			return false, workspaceBusyError()
+		busyFn = func() bool {
+			return s.orphan != nil || len(s.orphanedServices) > 0 || len(s.preparingServices) > 0 ||
+				s.deletingAssets > 0 || s.isEngineActiveLocked(replaced.name, replaced.entry) || s.isEngineDirInUseLocked(replaced.dir)
 		}
-	} else if s.assetWorkspaceBusyLocked() {
-		s.mu.Unlock()
-		return false, workspaceBusyError()
 	}
-	s.deletingAssets++
-	u := clone(s.settings)
-	paths := s.paths
-	s.mu.Unlock()
-	defer func() {
-		s.mu.Lock()
-		s.deletingAssets--
-		s.mu.Unlock()
-	}()
+	u, paths, done, busyErr := s.beginAssetDelete(busyFn)
+	if busyErr != nil {
+		return false, busyErr
+	}
+	defer done()
 
 	rawPath := ""
 	for _, rawInst := range u.EngineInstallations {
@@ -331,44 +307,17 @@ func (s *Service) deleteManagedPolystrataInstall(name, engPath, rawFallback, exp
 			break
 		}
 	}
-	if rawPath == "" {
-		rawPath = rawFallback
-	}
-	if rawPath == "" {
-		rawPath = s.findAssetRawPath("engine", name, engPath)
-	}
+	rawPath = cmp.Or(rawPath, rawFallback, s.findAssetRawPath("engine", name, engPath))
 	if rawPath == "" {
 		return false, Err("not_found")
 	}
-	wsEngines := workspaceEnginesRoot(u, paths)
-	resultsRoot := derivedResultsRoot(u, paths)
-	installDir, ok := managedPolystrataInstallDir(rawPath, engPath, wsEngines, resultsRoot)
-	if !ok {
-		return false, errAssetNotDeletable()
+
+	installDir, verifyErr := s.verifyPolystrataEngineDeleteTarget(u, paths, rawPath, engPath)
+	if verifyErr != nil {
+		return false, verifyErr
 	}
-	data := s.registry()
-	if polystrataInstallHasExternalDependents(u, paths, wsEngines, engPath, installDir, data.engines) {
-		return false, errAssetNotDeletable()
-	}
-	if err := verifyPolystrataRuntimeTreeSafe(installDir, resultsRoot); err != nil {
-		return false, errAssetNotDeletable()
-	}
-	declWorkDir, declDataDir := readPolystrataInstallDirs(engPath)
-	surviving := survivingInstallsExcluding(u, wsEngines, engPath, installDir)
-	migPlans, migErr := snapshotPolystrataRootConfigs(installDir, declWorkDir, declDataDir, defaultManagedPolystrataDataDirs(u, paths, wsEngines), surviving, replaced != nil)
-	if migErr != nil {
-		if apiErr, ok := polystrataCredentialApiError(migErr); ok {
-			return false, apiErr
-		}
-		return false, Err("internal_error")
-	}
-	if expectedTarget != "" {
-		if !sameFileOrPath(installDir, expectedTarget) {
-			return false, deleteTargetChangedError()
-		}
-		if expectedFP != "" && polystrataEngineDeleteFingerprint(installDir, engPath, migPlans) != expectedFP {
-			return false, deleteTargetChangedError()
-		}
+	if expectedTarget != "" && (!sameFileOrPath(installDir, expectedTarget) || (expectedFP != "" && polystrataEngineDeleteFingerprint(installDir, engPath) != expectedFP)) {
+		return false, deleteTargetChangedError()
 	}
 
 	removeRaw := map[string]bool{}
@@ -381,63 +330,5 @@ func (s *Service) deleteManagedPolystrataInstall(name, engPath, rawFallback, exp
 			removeRaw[rawInst] = true
 		}
 	}
-
-	stagedDir := filepath.Join(filepath.Dir(installDir), ".inferyard-uninstall-"+filepath.Base(installDir)+"-"+uuid())
-	if err := os.Rename(installDir, stagedDir); err != nil {
-		return false, Err("internal_error")
-	}
-	if err := checkDirTreeWritable(stagedDir); err != nil {
-		_ = os.Rename(stagedDir, installDir)
-		return false, Err("internal_error")
-	}
-
-	migratedPaths, migErr := writeMigratedPolystrataConfigs(migPlans)
-	if migErr != nil {
-		_ = os.Rename(stagedDir, installDir)
-		return false, Err("internal_error")
-	}
-
-	if len(removeRaw) > 0 {
-		nextU := clone(u)
-		nextU.EngineInstallations = slices.DeleteFunc(slices.Clone(nextU.EngineInstallations), func(rawInst string) bool {
-			return removeRaw[rawInst]
-		})
-		if _, saveErr := s.saveSettings(nextU); saveErr != nil {
-			for i := len(migratedPaths) - 1; i >= 0; i-- {
-				_ = os.Remove(migratedPaths[i])
-			}
-			_ = os.Rename(stagedDir, installDir)
-			return false, saveErr
-		}
-	}
-
-	rmErr := removeStagedPolystrataDir(stagedDir)
-
-	s.mu.Lock()
-	s.pruneAssetSnapshotLocked("engine", installDir)
-	s.pruneAssetSnapshotLocked("model", installDir)
-	s.mu.Unlock()
-
-	s.checkMu.Lock()
-	for path := range s.checks {
-		if sameDirectoryEntry(path, engPath) || pathWithinDirSameFS(installDir, path) {
-			delete(s.checks, path)
-		}
-	}
-	for path := range s.checkInflight {
-		if sameDirectoryEntry(path, engPath) || pathWithinDirSameFS(installDir, path) {
-			delete(s.checkInflight, path)
-		}
-	}
-	s.checkNames = slices.DeleteFunc(s.checkNames, func(t engineCheckTarget) bool {
-		return sameDirectoryEntry(t.path, engPath) || pathWithinDirSameFS(installDir, t.path)
-	})
-	s.checkMu.Unlock()
-
-	if rmErr != nil && !os.IsNotExist(rmErr) {
-		apiErr := Err("internal_error")
-		apiErr.Message = l10n.TR("core.asset.err.polystrata_staged_cleanup_failed")
-		return true, apiErr
-	}
-	return true, nil
+	return s.stageUninstallManagedDir(u, installDir, engPath, removeRaw, true, true)
 }

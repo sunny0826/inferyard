@@ -1,13 +1,17 @@
 package core
 
 import (
+	"archive/tar"
 	"bytes"
+	"cmp"
+	"compress/gzip"
 	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"inferyard/studio/internal/l10n"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,7 +19,11 @@ import (
 	"time"
 )
 
-const updateErrorRecordFile = "last-apply-error.json"
+const (
+	updateErrorRecordFile = "last-apply-error.json"
+	maxUpdateTarEntries   = 500
+	maxUpdateTarBytes     = 512 << 20
+)
 
 type pendingApplyErrorRecord struct {
 	Version    string `json:"version"`
@@ -24,38 +32,26 @@ type pendingApplyErrorRecord struct {
 }
 
 func (m *updateManager) applyUpdate(ctx context.Context, confirmStopWorkloads bool) (UpdateState, error) {
-	if ctx == nil {
-		if m.service != nil && m.service.ctx != nil {
-			ctx = m.service.ctx
-		} else {
-			ctx = context.Background()
-		}
-	}
+	ctx = m.defaultCtx(ctx)
 
 	m.mu.Lock()
 	if m.state.State == UpdateApplying || m.applyInFlight {
 		snap := m.cloneStateLocked()
 		m.mu.Unlock()
-		return snap, &updateCheckError{code: "update_busy", message: l10n.TR("core.update.err.applying_busy")}
+		return snap, newUpdateErr("update_busy", "core.update.err.applying_busy")
 	}
 	if m.state.State != UpdateReadyToApply || m.stagedArtifact == "" {
 		snap := m.cloneStateLocked()
 		m.mu.Unlock()
-		return snap, &updateCheckError{code: "update_not_ready", message: l10n.TR("core.update.err.not_ready")}
+		return snap, newUpdateErr("update_not_ready", "core.update.err.not_ready")
 	}
 	m.applyInFlight = true
-	artifact := m.stagedArtifact
-	stagingDir := m.stagedDir
-	expectedSHA := m.stagedSHA256
+	artifact, stagingDir, expectedSHA := m.stagedArtifact, m.stagedDir, m.stagedSHA256
 	var targetVer, releaseURL string
 	if m.state.Release != nil {
-		targetVer = m.state.Release.Version
-		releaseURL = m.state.Release.ReleaseURL
+		targetVer, releaseURL = m.state.Release.Version, m.state.Release.ReleaseURL
 	}
-	quitFn := m.requestQuit
-	runCmd := m.opts.CommandRunner
-	applyFn := m.opts.ApplyFunc
-	skipRelaunch := m.opts.SkipRelaunch
+	quitFn, runCmd, applyFn, skipRelaunch := m.requestQuit, m.opts.CommandRunner, m.opts.ApplyFunc, m.opts.SkipRelaunch
 	m.mu.Unlock()
 	defer func() {
 		m.mu.Lock()
@@ -63,47 +59,33 @@ func (m *updateManager) applyUpdate(ctx context.Context, confirmStopWorkloads bo
 		m.mu.Unlock()
 	}()
 
-	if st, err := os.Stat(artifact); err != nil || !st.Mode().IsRegular() {
+	failAndRemove := func(code, l10nKey string) (UpdateState, error) {
 		m.mu.Lock()
+		defer m.mu.Unlock()
 		m.removeStagedLocked()
-		m.state.State = UpdateError
-		m.state.ErrorCode = "update_artifact_missing"
-		m.state.ErrorMessage = l10n.TR("core.update.err.artifact_missing")
-		m.publishLocked()
-		snap := m.cloneStateLocked()
-		m.mu.Unlock()
-		return snap, &updateCheckError{code: snap.ErrorCode, message: snap.ErrorMessage}
+		return m.setErrorLocked(code, l10n.TR(l10nKey))
 	}
-
-	actualSHA, hashErr := sha256File(artifact)
-	if expectedSHA == "" || hashErr != nil || subtle.ConstantTimeCompare([]byte(actualSHA), []byte(expectedSHA)) != 1 {
-		m.mu.Lock()
-		m.removeStagedLocked()
-		m.state.State = UpdateError
-		m.state.ErrorCode = "update_checksum_mismatch"
-		m.state.ErrorMessage = l10n.TR("core.update.err.apply_checksum_mismatch")
-		m.publishLocked()
-		snap := m.cloneStateLocked()
-		m.mu.Unlock()
-		return snap, &updateCheckError{code: snap.ErrorCode, message: snap.ErrorMessage}
+	if st, err := os.Stat(artifact); err != nil || !st.Mode().IsRegular() {
+		return failAndRemove("update_artifact_missing", "core.update.err.artifact_missing")
+	}
+	if actualSHA, hashErr := sha256File(artifact); expectedSHA == "" || hashErr != nil || subtle.ConstantTimeCompare([]byte(actualSHA), []byte(expectedSHA)) != 1 {
+		return failAndRemove("update_checksum_mismatch", "core.update.err.apply_checksum_mismatch")
 	}
 
 	workloads, apiErr, admitted := m.service.beginUpdateApplyAdmission(confirmStopWorkloads)
 	if apiErr != nil {
 		m.mu.Lock()
-		snap := m.cloneStateLocked()
-		m.mu.Unlock()
-		return snap, apiErr
+		defer m.mu.Unlock()
+		return m.cloneStateLocked(), apiErr
 	}
 	if !admitted {
 		m.mu.Lock()
+		defer m.mu.Unlock()
 		if m.state.State == UpdateReadyToApply {
 			m.state.Workloads = workloads
 			m.publishLocked()
 		}
-		snap := m.cloneStateLocked()
-		m.mu.Unlock()
-		return snap, ErrUpdateWorkloadActive
+		return m.cloneStateLocked(), ErrUpdateWorkloadActive
 	}
 
 	keepAdmissionFrozen := false
@@ -115,41 +97,23 @@ func (m *updateManager) applyUpdate(ctx context.Context, confirmStopWorkloads bo
 
 	target := m.inspectTarget()
 	if !target.CanSelfUpdate || target.BlockCode != "" {
-		msg := target.BlockMessage
-		if msg == "" {
-			msg = l10n.TR("core.update.err.path_unwritable_generic")
-		}
-		code := target.BlockCode
-		if code == "" {
-			code = "update_path_unwritable"
-		}
+		msg := cmp.Or(target.BlockMessage, l10n.TR("core.update.err.path_unwritable_generic"))
+		code := cmp.Or(target.BlockCode, "update_path_unwritable")
 		m.mu.Lock()
-		m.state.State = UpdateError
-		m.state.CanSelfUpdate = false
-		m.state.SelfUpdateBlock = msg
-		m.state.ErrorCode = code
-		m.state.ErrorMessage = msg
-		m.state.Workloads = workloads
-		m.state.FallbackPath = artifact
-		m.publishLocked()
-		snap := m.cloneStateLocked()
-		m.mu.Unlock()
-		return snap, &updateCheckError{code: code, message: msg}
+		defer m.mu.Unlock()
+		m.state.CanSelfUpdate, m.state.SelfUpdateBlock, m.state.Workloads, m.state.FallbackPath = false, msg, workloads, artifact
+		return m.setErrorLocked(code, msg)
 	}
 
 	m.mu.Lock()
 	if m.state.State != UpdateReadyToApply || m.stagedArtifact != artifact {
 		snap := m.cloneStateLocked()
 		m.mu.Unlock()
-		return snap, &updateCheckError{code: "update_busy", message: l10n.TR("core.update.err.state_changed")}
+		return snap, newUpdateErr("update_busy", "core.update.err.state_changed")
 	}
 	m.opSeq++
-	m.state.State = UpdateApplying
-	m.state.ErrorCode = ""
-	m.state.ErrorMessage = ""
-	m.state.Workloads = UpdateActiveWorkloads{}
-	m.state.CanSelfUpdate = true
-	m.state.SelfUpdateBlock = ""
+	m.state.State, m.state.ErrorCode, m.state.ErrorMessage = UpdateApplying, "", ""
+	m.state.Workloads, m.state.CanSelfUpdate, m.state.SelfUpdateBlock = UpdateActiveWorkloads{}, true, ""
 	m.publishLocked()
 	m.mu.Unlock()
 
@@ -158,22 +122,15 @@ func (m *updateManager) applyUpdate(ctx context.Context, confirmStopWorkloads bo
 			return exec.CommandContext(cmdCtx, name, args...).CombinedOutput()
 		}
 	}
-
 	errRecordPath := m.pendingErrorRecordPath()
 	if stagingDir != "" {
 		errRecordPath = filepath.Join(filepath.Dir(stagingDir), updateErrorRecordFile)
 	}
 
 	plan := platformApplyPlan{
-		ArtifactPath:    artifact,
-		StagingDir:      stagingDir,
-		ExePath:         target.ExePath,
-		AppPath:         target.AppPath,
-		InstallDir:      target.InstallDir,
-		TargetVersion:   targetVer,
-		ReleaseURL:      releaseURL,
-		ErrorRecordPath: errRecordPath,
-		SkipRelaunch:    skipRelaunch,
+		ArtifactPath: artifact, StagingDir: stagingDir, ExePath: target.ExePath, AppPath: target.AppPath,
+		InstallDir: target.InstallDir, TargetVersion: targetVer, ReleaseURL: releaseURL,
+		ErrorRecordPath: errRecordPath, SkipRelaunch: skipRelaunch, RunCmd: runCmd,
 		Shutdown: func() error {
 			if m.service == nil {
 				return nil
@@ -192,7 +149,6 @@ func (m *updateManager) applyUpdate(ctx context.Context, confirmStopWorkloads bo
 			m.preserveStagingOnExit = true
 			m.mu.Unlock()
 		},
-		RunCmd: runCmd,
 	}
 
 	var applyErr error
@@ -216,9 +172,7 @@ func (m *updateManager) applyUpdate(ctx context.Context, confirmStopWorkloads bo
 		} else {
 			m.removeStagedLocked()
 		}
-		m.state.State = UpdateError
-		m.state.ErrorCode = code
-		m.state.ErrorMessage = msg
+		m.state.State, m.state.ErrorCode, m.state.ErrorMessage = UpdateError, code, msg
 		m.publishLocked()
 		return m.cloneStateLocked(), applyErr
 	}
@@ -227,14 +181,7 @@ func (m *updateManager) applyUpdate(ctx context.Context, confirmStopWorkloads bo
 }
 
 func (m *updateManager) pendingErrorRecordPath() string {
-	if m.opts.StagingRoot != "" {
-		return filepath.Join(m.opts.StagingRoot, updateErrorRecordFile)
-	}
-	cacheDir, err := os.UserCacheDir()
-	if err != nil || strings.TrimSpace(cacheDir) == "" {
-		cacheDir = os.TempDir()
-	}
-	return filepath.Join(cacheDir, "InferYard Studio", "updates", updateErrorRecordFile)
+	return filepath.Join(m.stagingRootDir(), updateErrorRecordFile)
 }
 
 func (m *updateManager) consumePendingApplyError() bool {
@@ -244,9 +191,8 @@ func (m *updateManager) consumePendingApplyError() bool {
 		return false
 	}
 	_ = os.Remove(path)
-	raw = bytes.TrimPrefix(raw, []byte("\xEF\xBB\xBF"))
 	var rec pendingApplyErrorRecord
-	if json.Unmarshal(raw, &rec) != nil {
+	if json.Unmarshal(bytes.TrimPrefix(raw, []byte("\xEF\xBB\xBF")), &rec) != nil {
 		return false
 	}
 	m.mu.Lock()
@@ -255,18 +201,14 @@ func (m *updateManager) consumePendingApplyError() bool {
 		return false
 	}
 	ver := strings.TrimPrefix(strings.TrimSpace(rec.Version), "v")
-	if ver != "" || validateUpdateURL(rec.ReleaseURL, m.opts.AllowInsecureHTTP) {
-		rel := UpdateRelease{
-			Version: ver,
-			TagName: "v" + ver,
-			Name:    "v" + ver,
+	urlOK := validateUpdateURL(rec.ReleaseURL, m.opts.AllowInsecureHTTP)
+	if ver != "" || urlOK {
+		rel := UpdateRelease{Version: ver}
+		if ver != "" {
+			rel.TagName, rel.Name = "v"+ver, "v"+ver
 		}
-		if validateUpdateURL(rec.ReleaseURL, m.opts.AllowInsecureHTTP) {
+		if urlOK {
 			rel.ReleaseURL = rec.ReleaseURL
-		}
-		if ver == "" {
-			rel.TagName = ""
-			rel.Name = ""
 		}
 		m.state.Release = &rel
 	}
@@ -307,15 +249,31 @@ func checkDirWritable(dir string) error {
 	return nil
 }
 
-func resolveDarwinAppBundle(exePath string) (appBundlePath, blockCode, blockMsg string) {
-	if strings.Contains(exePath, "/AppTranslocation/") {
-		return "", "update_app_translocated", l10n.TR("core.update.err.darwin_translocated")
+func inspectWritableDirInstallTarget(exePath string) updateInstallTarget {
+	installDir := filepath.Dir(exePath)
+	if err := checkDirWritable(installDir); err != nil {
+		return updateInstallTarget{
+			ExePath: exePath, InstallDir: installDir,
+			BlockCode: "update_path_unwritable", BlockMessage: l10n.TR("core.update.err.install_dir_unwritable"),
+		}
 	}
+	return updateInstallTarget{ExePath: exePath, InstallDir: installDir, CanSelfUpdate: true}
+}
+
+func requireWritableInstallDir(plan platformApplyPlan) (string, error) {
+	installDir := cmp.Or(plan.InstallDir, filepath.Dir(plan.ExePath))
+	if err := checkDirWritable(installDir); err != nil {
+		return "", newUpdateErr("update_path_unwritable", "core.update.err.install_dir_unwritable", err)
+	}
+	return installDir, nil
+}
+
+func resolveDarwinAppBundle(exePath string) (appBundlePath, blockCode, blockMsg string) {
 	resolved := exePath
 	if eval, err := filepath.EvalSymlinks(exePath); err == nil {
 		resolved = eval
 	}
-	if strings.Contains(resolved, "/AppTranslocation/") {
+	if strings.Contains(exePath, "/AppTranslocation/") || strings.Contains(resolved, "/AppTranslocation/") {
 		return "", "update_app_translocated", l10n.TR("core.update.err.darwin_translocated")
 	}
 	macosDir := filepath.Dir(resolved)
@@ -333,14 +291,151 @@ func resolveDarwinAppBundle(exePath string) (appBundlePath, blockCode, blockMsg 
 	return appDir, "", ""
 }
 
-func windowsInstallerArgs(installDir string) []string {
-	return []string{
-		"/SP-",
-		"/VERYSILENT",
-		"/SUPPRESSMSGBOXES",
-		"/NORESTART",
-		"/DIR=" + installDir,
+func extractUpdateTarGz(archivePath, destDir string) (string, error) {
+	if err := os.MkdirAll(destDir, 0o700); err != nil {
+		return "", err
 	}
+	f, err := os.Open(archivePath)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	gz, err := gzip.NewReader(f)
+	if err != nil {
+		return "", err
+	}
+	defer gz.Close()
+
+	tr, cleanDest := tar.NewReader(gz), filepath.Clean(destDir)
+	var entries int
+	var totalBytes int64
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return "", err
+		}
+		entries++
+		if entries > maxUpdateTarEntries {
+			return "", errors.New("archive contains too many entries")
+		}
+		cleanName := filepath.Clean(strings.TrimPrefix(hdr.Name, "./"))
+		if cleanName == "." || cleanName == "" {
+			continue
+		}
+		if filepath.IsAbs(cleanName) || cleanName == ".." || strings.HasPrefix(cleanName, ".."+string(filepath.Separator)) || strings.ContainsRune(cleanName, 0) {
+			return "", fmt.Errorf("unsafe archive entry path: %s", hdr.Name)
+		}
+		target := filepath.Join(cleanDest, cleanName)
+		if rel, err := filepath.Rel(cleanDest, target); err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return "", fmt.Errorf("archive path escapes destination: %s", hdr.Name)
+		}
+		switch hdr.Typeflag {
+		case tar.TypeDir:
+			if err := os.MkdirAll(target, 0o755); err != nil {
+				return "", err
+			}
+		case tar.TypeReg:
+			if hdr.Size < 0 || totalBytes+hdr.Size > maxUpdateTarBytes {
+				return "", errors.New("archive exceeds maximum allowed size")
+			}
+			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+				return "", err
+			}
+			mode := cmp.Or(os.FileMode(hdr.Mode)&0o777, os.FileMode(0o644))
+			out, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
+			if err != nil {
+				return "", err
+			}
+			written, copyErr := io.Copy(out, io.LimitReader(tr, hdr.Size+1))
+			closeErr := out.Close()
+			if copyErr != nil {
+				return "", copyErr
+			}
+			if closeErr != nil {
+				return "", closeErr
+			}
+			if written != hdr.Size {
+				return "", fmt.Errorf("truncated archive entry: %s", hdr.Name)
+			}
+			totalBytes += written
+		default:
+			return "", fmt.Errorf("unsupported archive entry type for %s", hdr.Name)
+		}
+	}
+
+	if info, err := os.Stat(filepath.Join(cleanDest, "inferyard-studio")); err == nil && info.Mode().IsRegular() {
+		return cleanDest, nil
+	}
+	dirEntries, err := os.ReadDir(cleanDest)
+	if err != nil {
+		return "", err
+	}
+	for _, entry := range dirEntries {
+		if entry.IsDir() {
+			candidate := filepath.Join(cleanDest, entry.Name())
+			if info, err := os.Stat(filepath.Join(candidate, "inferyard-studio")); err == nil && info.Mode().IsRegular() {
+				return candidate, nil
+			}
+		}
+	}
+	return "", errors.New("extracted archive does not contain inferyard-studio executable")
+}
+
+func applyLinuxExtracted(extractedRoot, exePath string) error {
+	targetDir := filepath.Dir(exePath)
+	if err := checkDirWritable(targetDir); err != nil {
+		return newUpdateErr("update_path_unwritable", "core.update.err.linux_dir_unwritable", err)
+	}
+	if err := atomicCopyFile(filepath.Join(extractedRoot, "inferyard-studio"), exePath, 0o755); err != nil {
+		return newUpdateErr("update_apply_failed", "core.update.err.linux_replace_binary_failed", err)
+	}
+	for _, companion := range []string{"LICENSE", "README.txt", "icon.png"} {
+		src := filepath.Join(extractedRoot, companion)
+		if info, err := os.Stat(src); err == nil && info.Mode().IsRegular() {
+			_ = atomicCopyFile(src, filepath.Join(targetDir, companion), 0o644)
+		}
+	}
+	return nil
+}
+
+func atomicCopyFile(srcPath, dstPath string, mode os.FileMode) error {
+	src, err := os.Open(srcPath)
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	tmp, err := os.CreateTemp(filepath.Dir(dstPath), "."+filepath.Base(dstPath)+".update-*")
+	if err != nil {
+		return err
+	}
+	tmpPath, cleanup := tmp.Name(), true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if _, err := io.Copy(tmp, src); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmpPath, mode); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, dstPath); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
 }
 
 func windowsUpdateScriptContent() string {

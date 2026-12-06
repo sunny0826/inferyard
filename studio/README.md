@@ -50,7 +50,7 @@ Two connection modes share the same running `core.Service` instance so changes s
 
 - **Local Streamable HTTP:** Read `url` and `token` from `mcp-endpoint.json` and send JSON-RPC 2.0 `POST` requests to `/mcp` with `Authorization: Bearer <token>`.
 
-Exposed tool groups cover Studio status/settings/events, local and remote assets/engines/downloads, model services/logs/presets, standard/long-context/Best Config sweeps, reports and comparisons, and remote node pairing/SSH/tunnels. Destructive tools (`asset_delete`, `workspace_cleanup`, `node_remove`, `services_stop_all`) require explicit `confirm: true`, and credentials are referenced only by environment variable name (`token_env` / `password_env`).
+Exposed tool groups cover Studio status/settings/events, local and remote assets/engines/downloads, model services/logs/presets, standard/long-context/Best Config sweeps, reports and comparisons, and remote node pairing/tunnels. Destructive tools (`asset_delete`, `workspace_cleanup`, `node_remove`, `services_stop_all`) require explicit `confirm: true`, and credentials are referenced only by environment variable name (`token_env`).
 
 ## Internationalization (i18n)
 
@@ -92,13 +92,7 @@ Open simulated native pages without touching `core.Service`, user settings, or m
 mise exec -- go run -tags ui_debug . --debug-ui
 ```
 
-Use the sidebar scenario selector to jump to a starting state (including **Design System · Color Audit**, ten **Best Config** scenes covering parameter-grid configuration, running, partial failure, and completed results, pick-combo configuration, round 1, round 2, recommended, and no-qualified results, and a remote batch paused by a machine disconnect with changed hardware, and seven in-memory multi-machine scenarios covering zero-IP pairing, first-time & cross-subnet pairing, pairing confirmation, remote services with active port mappings, remote library recommendations/downloads, machine specs & offline snapshots, and side-by-side report comparison—sharing the production UI with zero network listeners or disk writes), switch accent color themes and UI languages live, or drive workflows end-to-end through normal page controls.
-
-To tune entrance motion live, start the debug build with `INFERYARD_MOTION_TUNER=1`. A **Motion** button appears in the bottom-right corner; its panel adjusts each motion family (menus, side panels, dialogs, previews, tooltips, sections, lists, toasts, pages, drawers) with sliders, replays at 1x or 0.25x, and **Copy Tokens** copies the values in the format of `internal/pages/motion_tokens.go`:
-
-```sh
-INFERYARD_MOTION_TUNER=1 mise exec -- go run -tags ui_debug . --debug-ui
-```
+Use the sidebar scenario selector to jump to a starting state (including **Design System · Color Audit**, **Best Config** scenes covering parameter-grid configuration, pick-combo configuration, and recommended results, and seven in-memory multi-machine scenarios covering zero-IP pairing, first-time & cross-subnet pairing, pairing confirmation, remote services with active port mappings, remote library recommendations/downloads, machine specs & offline snapshots, and side-by-side report comparison—sharing the production UI with zero network listeners or disk writes), switch accent color themes and UI languages live, or drive workflows end-to-end through normal page controls.
 
 ## Verification
 

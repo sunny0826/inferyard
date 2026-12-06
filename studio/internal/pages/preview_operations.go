@@ -3,6 +3,7 @@
 package pages
 
 import (
+	"encoding/json"
 	"strings"
 	"time"
 
@@ -22,17 +23,17 @@ func (p *previewSession) dispatch(intent previewIntent) {
 	case previewSaveServicePreset:
 		p.savePreviewServicePreset(op.preset)
 	case previewDeleteServicePreset:
-		p.deletePreviewServicePreset(op.nodeID, op.key)
+		s.removeRecentPresetsForNodeLocal(op.nodeID, []core.ServicePresetKey{op.key})
 	case previewPruneServicePresets:
-		p.prunePreviewServicePresets(op.nodeID, op.keys)
+		s.removeRecentPresetsForNodeLocal(op.nodeID, op.keys)
 	case previewDismissExitNotice:
-		p.dismissPreviewExitNotice(op.id)
+		s.removeExitedNotice(op.id)
 	case previewStopManagedService:
-		p.stopPreviewManagedService(op.serviceID, op.after)
+		p.stopPreviewServices(op.serviceID, false, op.after)
 	case previewTestServiceEndpoint:
 		p.testPreviewServiceEndpoint(op)
 	case previewStopEngineThen:
-		p.stopAllPreviewServices(op.after)
+		p.stopPreviewServices("", true, op.after)
 	case previewSpeedStart:
 		p.startSpeed(op)
 	case previewSpeedCancel:
@@ -58,7 +59,8 @@ func (p *previewSession) dispatch(intent previewIntent) {
 	case previewSettings:
 		p.saveSettings(op.patch)
 	case previewCleanWorkspaceArtifacts:
-		p.cleanWorkspaceArtifacts()
+		s.clearCleanedWorkspaceState()
+		s.enqueueStatusToast(l10n.TR("settings.workspace.cleanup.done"))
 	case previewInstallation:
 		p.installation(op)
 	case previewLocalBinding:
@@ -89,48 +91,45 @@ func (p *previewSession) dispatch(intent previewIntent) {
 
 func (p *previewSession) retryDownload(id string) {
 	for _, task := range p.state.downloads {
-		if task.TaskId == id && (task.State == "failed" || task.State == "cancelled") {
-			if p.state.downloadRetryActive(task) {
-				return
-			}
-			if task.Kind == "polystrata" {
-				if saved, ok := p.polystrataReqs[task.TaskId]; ok {
-					p.startPolystrataSetup(saved)
-					return
-				}
-				fallback := core.PolystrataSetupRequest{ModelSource: p.state.ensureDownloadsUI().polystrataModelSource}
-				p.startPolystrataSetup(previewPolystrataRequestFromTask(task, fallback))
-				return
-			}
-			if task.Kind == "polystrata_model" {
-				if saved, ok := p.polystrataModelReqs[task.TaskId]; ok {
-					p.startPolystrataModel(saved)
-					return
-				}
-				p.startPolystrataModel(previewPolystrataModelRequestFromTask(task, p.state.ensureDownloadsUI().modelSource))
-				return
-			}
-			op := previewDownload{kind: task.Kind, source: task.SourceUrl, name: task.OutName}
-			if task.RequestedSourceUrl != "" {
-				op.kind = "engine_install"
-				parts := strings.Split(task.DisplayName, " · ")
-				if len(parts) >= 2 {
-					op.family, op.version = parts[0], parts[1]
-				}
-				ids := strings.Split(task.RequestedSourceUrl, ":")
-				if len(ids) == 3 {
-					op.releaseID, op.buildID = ids[1], ids[2]
-				}
-			}
-			p.startDownload(op)
+		if task.TaskId != id || (task.State != "failed" && task.State != "cancelled") {
+			continue
+		}
+		if p.state.downloadRetryActive(task) {
 			return
 		}
+		if task.Kind == "polystrata" {
+			if saved, ok := p.polystrataReqs[task.TaskId]; ok {
+				p.startPolystrataSetup(saved)
+			} else {
+				p.startPolystrataSetup(previewPolystrataRequestFromTask(task, core.PolystrataSetupRequest{ModelSource: p.state.ensureDownloadsUI().polystrataModelSource}))
+			}
+			return
+		}
+		if task.Kind == "polystrata_model" {
+			if saved, ok := p.polystrataModelReqs[task.TaskId]; ok {
+				p.startPolystrataModel(saved)
+			} else {
+				p.startPolystrataModel(previewPolystrataModelRequestFromTask(task, p.state.ensureDownloadsUI().modelSource))
+			}
+			return
+		}
+		op := previewDownload{kind: task.Kind, source: task.SourceUrl, name: task.OutName}
+		if task.RequestedSourceUrl != "" {
+			op.kind = "engine_install"
+			if fam, ver, ok := strings.Cut(task.DisplayName, " · "); ok {
+				op.family, op.version = fam, ver
+			}
+			if ids := strings.Split(task.RequestedSourceUrl, ":"); len(ids) == 3 {
+				op.releaseID, op.buildID = ids[1], ids[2]
+			}
+		}
+		p.startDownload(op)
+		return
 	}
 }
 
 func (p *previewSession) createReportLater(paths []string) {
-	s := p.state
-	fail := p.takeFailure()
+	s, fail := p.state, p.takeFailure()
 	s.busy = true
 	p.after("report", 600*time.Millisecond, func() {
 		s.busy = false
@@ -167,7 +166,7 @@ func (p *previewSession) dispatchStep(op previewStep) {
 	case previewBind:
 		p.startService(true, s.candidate)
 	case previewStopEngine:
-		p.stopPreviewEngine(nil)
+		p.stopPreviewServices("", false, nil)
 	case previewRefreshDevice:
 		fail := p.takeFailure()
 		s.device.Refreshing, s.device.LastError = true, nil
@@ -177,8 +176,7 @@ func (p *previewSession) dispatchStep(op previewStep) {
 				s.device.LastError = core.Err("device_preflight_blocked")
 				return
 			}
-			s.device.Snapshot = previewBase(p.ctx).device.Snapshot
-			s.device.CapturedAt = previewValue(p.timestamp())
+			s.device.Snapshot, s.device.CapturedAt = previewSnapshotMac48, previewValue(p.timestamp())
 			if s.progress != nil && s.progress.DevicePreflight.Status == "blocked" {
 				s.progress.DevicePreflight.Status, s.progress.NextAction = "ok", "prepare_candidate"
 			}
@@ -188,8 +186,7 @@ func (p *previewSession) dispatchStep(op previewStep) {
 		fail := p.takeFailure()
 		s.discovering = true
 		p.after("discovery", 500*time.Millisecond, func() {
-			s.discovering, s.discoveryLoaded = false, true
-			s.discoveryError = nil
+			s.discovering, s.discoveryLoaded, s.discoveryError = false, true, nil
 			if fail {
 				s.discoveryError = core.Err("service_discovery_error")
 			}
@@ -203,8 +200,7 @@ func (p *previewSession) dispatchStep(op previewStep) {
 				s.refreshFailure = l10n.TR("preview.error.refresh_failed")
 				return
 			}
-			s.historyError, s.reportsError = nil, nil
-			p.noticeKey = "preview.notice.page_refreshed"
+			s.historyError, s.reportsError, p.noticeKey = nil, nil, "preview.notice.page_refreshed"
 		})
 	default:
 		p.showNotice()
@@ -219,13 +215,11 @@ func (p *previewSession) activateScene() {
 	if task := s.running(); task != nil {
 		task.Kind, task.RunId = "run", previewValue(task.TaskId)
 		detail := previewDetailFixture(task.TaskId)
-		detail.Task = *task
-		detail.Progress = s.runProgress
+		detail.Task, detail.Progress = *task, s.runProgress
 		for i := int64(0); i < detail.Progress.Done; i++ {
 			detail.Progress.Cases = append(detail.Progress.Cases, previewSimulatedCase(emptyText(task.Bundle), i+1))
 		}
-		p.details[task.TaskId] = detail
-		s.activeRunDetail = detail
+		p.details[task.TaskId], s.activeRunDetail = detail, detail
 		if s.detailID == task.TaskId {
 			s.detail = detail
 		}
@@ -233,25 +227,136 @@ func (p *previewSession) activateScene() {
 			run.Status, run.Sealed, run.Completeness = "partial", false, nil
 			p.scoreHistoryRun(task.TaskId)
 		}
-		s.task.bundles = []string{emptyText(task.Bundle)}
-		s.busy = true
+		s.task.bundles, s.busy = []string{emptyText(task.Bundle)}, true
 		p.tickRun(task.TaskId, 0, previewBenchmark{model: s.model, engine: s.engine, bundles: s.task.bundles}, []string{task.TaskId})
 	}
 	for _, task := range s.downloads {
-		if task.State == "downloading" {
-			if task.TaskId == "preview-polystrata-model-live" {
-				p.tickPolystrataModelPreview(task.TaskId)
-			} else if task.Kind == "polystrata_model" {
-				p.tickPolystrataModel(task.TaskId, false, 1)
-			} else if task.Kind == "polystrata" {
-				p.tickPolystrataSetup(task.TaskId, false, 1)
-			} else {
-				p.tickDownload(task.TaskId, false, 0)
+		if task.State != "downloading" {
+			continue
+		}
+		switch task.Kind {
+		case "polystrata_model":
+			p.tickPolystrataModel(task.TaskId, false, 1)
+		case "polystrata":
+			p.tickPolystrataSetup(task.TaskId, false, 1)
+		default:
+			p.tickDownload(task.TaskId, false, 0)
+		}
+	}
+}
+
+func (p *previewSession) recordPreviewEvent(eventType string, payload any) {
+	if p == nil || p.state == nil {
+		return
+	}
+	if raw, err := json.Marshal(payload); err == nil {
+		p.state.ingestCoreEvent(core.Event{Type: eventType, Data: raw})
+		if nc := p.state.notifs; nc != nil && len(nc.items) > 0 {
+			nc.items[0].VisibleOnScreen = false
+		}
+	}
+}
+
+func previewMatchKey(val string, keys []string) string {
+	for _, k := range keys {
+		if val == l10n.T(l10n.LanguageZhHans, k) || val == l10n.T(l10n.LanguageEn, k) {
+			return k
+		}
+	}
+	return ""
+}
+
+func (p *previewSession) reapplyPreviewLocale(locale string) {
+	if p == nil || p.state == nil || locale == "" {
+		return
+	}
+	s := p.state
+	s.windowTitle = l10n.T(locale, "app.title.preview")
+	srcKeys := []string{"preview.source.engine_dir", "preview.source.local_manifest", "preview.source.guided_install", "preview.source.download"}
+	stageKeys := []string{"preview.polystrata.stage.preflight", "preview.polystrata.stage.build_metal", "preview.polystrata.stage.download_model"}
+	renames := map[string]string{}
+	for i := range s.registry.Engines {
+		eng := &s.registry.Engines[i]
+		if k := previewMatchKey(eng.Source, srcKeys); k != "" {
+			eng.Source = l10n.T(locale, k)
+		}
+		if eng.Family != "" && (eng.Name == l10n.Tf(l10n.LanguageZhHans, "preview.engine.local_name", "family", eng.Family) || eng.Name == l10n.Tf(l10n.LanguageEn, "preview.engine.local_name", "family", eng.Family)) {
+			if next := l10n.Tf(locale, "preview.engine.local_name", "family", eng.Family); next != eng.Name {
+				renames[eng.Name], eng.Name = next, next
 			}
 		}
 	}
-	if s.updateState.State == core.UpdateDownloading {
-		p.tickUpdateDownload(false, 2, false)
+	if next, ok := renames[s.engine]; ok {
+		s.engine = next
+	}
+	if next, ok := renames[s.registry.DefaultEngine]; ok {
+		s.registry.DefaultEngine = next
+	}
+	for oldName, nextName := range renames {
+		if elig, ok := s.checks.Engines[oldName]; ok {
+			delete(s.checks.Engines, oldName)
+			s.checks.Engines[nextName] = elig
+		}
+	}
+	for i := range s.downloads {
+		if dl := &s.downloads[i]; dl.Detail != nil {
+			if k := previewMatchKey(*dl.Detail, stageKeys); k != "" {
+				*dl.Detail = l10n.T(locale, k)
+			}
+		}
+	}
+	if s.updateState.State == core.UpdateError {
+		errMap := map[string]string{"update_path_unwritable": "preview.update.error.install_dir_unwritable", "update_checksum_mismatch": "preview.update.error.checksum_mismatch", "update_network_error": "preview.update.error.network"}
+		if k, ok := errMap[s.updateState.ErrorCode]; ok {
+			s.updateState.ErrorMessage = l10n.T(locale, k)
+		}
+	}
+	if s.engineState.State == "orphaned" && s.engineState.Error != nil {
+		msg := l10n.T(locale, "engine.notice.orphan_unconfirmed")
+		s.engineState.Error.Message = msg
+		for i := range s.managedServices {
+			if s.managedServices[i].State == "orphaned" && s.managedServices[i].Error != nil {
+				s.managedServices[i].Error.Message = msg
+			}
+		}
+	}
+	if s.speed != nil {
+		for _, item := range s.speed.history {
+			if item.stage == speedCancelled {
+				item.reason = l10n.T(locale, "speed.result.cancelled_notice")
+			}
+			for j := range item.samples {
+				if item.samples[j].reason != "" {
+					item.samples[j].reason = l10n.T(locale, "preview.speed.missing_timing_reason")
+				}
+			}
+		}
+	}
+	if s.openedReport != nil && s.openedReport.index != nil {
+		for i := range s.openedReport.index.Runs {
+			localizePreviewReportRun(&s.openedReport.index.Runs[i], locale)
+		}
+	}
+	for _, idx := range p.indexes {
+		if idx != nil {
+			for i := range idx.Runs {
+				localizePreviewReportRun(&idx.Runs[i], locale)
+			}
+		}
+	}
+	for _, detail := range p.details {
+		if detail != nil && detail.Progress != nil {
+			for i := range detail.Progress.Cases {
+				if c := &detail.Progress.Cases[i]; c.Category != nil && previewMatchKey(*c.Category, []string{"preview.fixture.category"}) != "" {
+					*c.Category = l10n.T(locale, "preview.fixture.category")
+				}
+			}
+		}
+	}
+	if p.scene >= 0 && p.scene < len(previewScenes) && strings.HasSuffix(previewScenes[p.scene].labelKey, "notifications_center") && s.notifs != nil {
+		wasOpen := s.notifs.bellOpen
+		previewNotificationsScene(s)
+		s.notifs.bellOpen = wasOpen
 	}
 }
 

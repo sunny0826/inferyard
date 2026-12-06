@@ -28,8 +28,7 @@ func TestWorkerPoolHelperProcess(t *testing.T) {
 		}
 	}
 	if countFile := os.Getenv("HELPER_SPAWN_FILE"); countFile != "" {
-		f, err := os.OpenFile(countFile, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
-		if err == nil {
+		if f, err := os.OpenFile(countFile, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600); err == nil {
 			fmt.Fprintf(f, "%s\n", strings.Join(args, " "))
 			_ = f.Close()
 		}
@@ -59,7 +58,6 @@ func TestWorkerPoolHelperProcess(t *testing.T) {
 		ID           uint64            `json:"id"`
 		Op           string            `json:"op"`
 		Argv         []string          `json:"argv"`
-		Cwd          string            `json:"cwd"`
 		Env          map[string]string `json:"env"`
 		StreamEvents bool              `json:"stream_events"`
 	}
@@ -80,12 +78,7 @@ func TestWorkerPoolHelperProcess(t *testing.T) {
 		if req.Op != "exec" {
 			continue
 		}
-		cmdName := ""
-		if len(req.Argv) > 0 {
-			cmdName = req.Argv[0]
-		}
-		switch cmdName {
-		case "sleep-cancel":
+		if len(req.Argv) > 0 && req.Argv[0] == "sleep-cancel" {
 			if startedFile := req.Env["HELPER_STARTED_FILE"]; startedFile != "" {
 				_ = os.WriteFile(startedFile, []byte("1"), 0o600)
 			}
@@ -102,56 +95,31 @@ func TestWorkerPoolHelperProcess(t *testing.T) {
 			if mode == "hang-cancel" {
 				time.Sleep(10 * time.Second)
 			}
-			_ = enc.Encode(map[string]any{
-				"id":        req.ID,
-				"type":      "done",
-				"exit_code": ExitCancelled,
-				"stdout":    "",
-				"stderr":    "interrupted\n",
-			})
-		default:
-			_ = enc.Encode(map[string]any{"id": req.ID, "type": "stderr", "line": "progress line 1"})
-			_ = enc.Encode(map[string]any{"id": req.ID, "type": "stderr", "line": StderrEventPrefix + `{"kind":"run_created","run_id":"ctrl-strip"}`})
-			if req.StreamEvents {
-				_ = enc.Encode(map[string]any{
-					"id":    req.ID,
-					"type":  "event",
-					"event": map[string]any{"kind": LiveEventRunCreated, "run_id": "r-1", "run_path": "/tmp/r-1"},
-				})
-				_ = enc.Encode(map[string]any{
-					"id":    req.ID,
-					"type":  "event",
-					"event": map[string]any{"kind": LiveEventTrialEvent, "run_id": "r-1", "row": map[string]any{"seq": 1, "event_type": "request_started"}},
-				})
-				_ = enc.Encode(map[string]any{
-					"id":    req.ID,
-					"type":  "event",
-					"event": map[string]any{"kind": LiveEventMemorySample, "run_id": "r-1", "row": map[string]any{"seq": 1, "phase": "formal"}},
-				})
-				_ = enc.Encode(map[string]any{
-					"id":    req.ID,
-					"type":  "event",
-					"event": map[string]any{"kind": LiveEventBatchTrialSealed, "trial_id": "t-1", "completed": 3},
-				})
-			}
-			stdoutObj, _ := json.Marshal(map[string]any{
-				"worker_pid": os.Getpid(),
-				"argv":       req.Argv,
-				"custom_env": req.Env["CUSTOM_TEST_VAR"],
-			})
-			_ = enc.Encode(map[string]any{
-				"id":        req.ID,
-				"type":      "done",
-				"exit_code": 0,
-				"stdout":    string(stdoutObj),
-				"stderr":    "progress line 1\n" + StderrEventPrefix + "{\"kind\":\"run_created\",\"run_id\":\"leak\"}\n",
-			})
+			_ = enc.Encode(map[string]any{"id": req.ID, "type": "done", "exit_code": ExitCancelled, "stdout": "", "stderr": "interrupted\n"})
+			continue
 		}
+		_ = enc.Encode(map[string]any{"id": req.ID, "type": "stderr", "line": "progress line 1"})
+		_ = enc.Encode(map[string]any{"id": req.ID, "type": "stderr", "line": StderrEventPrefix + `{"kind":"run_created","run_id":"ctrl-strip"}`})
+		if req.StreamEvents {
+			for _, ev := range []map[string]any{
+				{"kind": LiveEventRunCreated, "run_id": "r-1", "run_path": "/tmp/r-1"},
+				{"kind": LiveEventTrialEvent, "run_id": "r-1", "row": map[string]any{"seq": 1, "event_type": "request_started"}},
+				{"kind": LiveEventMemorySample, "run_id": "r-1", "row": map[string]any{"seq": 1, "phase": "formal"}},
+				{"kind": LiveEventBatchTrialSealed, "trial_id": "t-1", "completed": 3},
+			} {
+				_ = enc.Encode(map[string]any{"id": req.ID, "type": "event", "event": ev})
+			}
+		}
+		stdoutObj, _ := json.Marshal(map[string]any{"worker_pid": os.Getpid(), "argv": req.Argv, "custom_env": req.Env["CUSTOM_TEST_VAR"]})
+		_ = enc.Encode(map[string]any{
+			"id": req.ID, "type": "done", "exit_code": 0, "stdout": string(stdoutObj),
+			"stderr": "progress line 1\n" + StderrEventPrefix + "{\"kind\":\"run_created\",\"run_id\":\"leak\"}\n",
+		})
 	}
 	os.Exit(0)
 }
 
-func writeHelperCLIWrapper(t *testing.T, mode, spawnLog string) string {
+func newHelperPool(t *testing.T, mode string) (pool *WorkerPool, cli, spawnLog string) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("shell wrapper helper requires unix")
@@ -160,17 +128,17 @@ func writeHelperCLIWrapper(t *testing.T, mode, spawnLog string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wrapper := filepath.Join(t.TempDir(), "inferyard-helper")
-	script := fmt.Sprintf(
-		"#!/bin/sh\nexport GO_INFERYARD_WORKER_HELPER=%s\nexport HELPER_SPAWN_FILE=%s\nexec %s -test.run=^TestWorkerPoolHelperProcess$ -- \"$@\"\n",
-		strconv.Quote(mode),
-		strconv.Quote(spawnLog),
-		strconv.Quote(testBin),
-	)
-	if err := os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
+	dir := t.TempDir()
+	spawnLog = filepath.Join(dir, "spawns.log")
+	cli = filepath.Join(dir, "inferyard-helper")
+	script := fmt.Sprintf("#!/bin/sh\nexport GO_INFERYARD_WORKER_HELPER=%s\nexport HELPER_SPAWN_FILE=%s\nexec %s -test.run=^TestWorkerPoolHelperProcess$ -- \"$@\"\n",
+		strconv.Quote(mode), strconv.Quote(spawnLog), strconv.Quote(testBin))
+	if err := os.WriteFile(cli, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	return wrapper
+	pool = NewWorkerPool()
+	t.Cleanup(pool.Close)
+	return pool, cli, spawnLog
 }
 
 func countLinesInFile(path string) int {
@@ -181,36 +149,32 @@ func countLinesInFile(path string) int {
 	return len(strings.Split(strings.TrimSpace(string(raw)), "\n"))
 }
 
-func TestWorkerPoolHandshakeReuseAndLiveEvents(t *testing.T) {
-	spawnLog := filepath.Join(t.TempDir(), "spawns.log")
-	cli := writeHelperCLIWrapper(t, "warm", spawnLog)
-	pool := NewWorkerPool()
-	defer pool.Close()
+func waitFileExists(path string) {
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(path); err == nil {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
 
+func TestWorkerPoolHandshakeReuseAndLiveEvents(t *testing.T) {
+	pool, cli, spawnLog := newHelperPool(t, "warm")
 	t.Setenv("CUSTOM_TEST_VAR", "hello-warm")
 
 	var mu sync.Mutex
 	var events []LiveEvent
 	var stderrLines []string
-	ctx := WithEventHandler(context.Background(), func(ev LiveEvent) {
-		mu.Lock()
-		events = append(events, ev)
-		mu.Unlock()
-	})
+	ctx := WithEventHandler(context.Background(), func(ev LiveEvent) { mu.Lock(); events = append(events, ev); mu.Unlock() })
 
-	out1, err := pool.ExecStream(ctx, func(line string) {
-		mu.Lock()
-		stderrLines = append(stderrLines, line)
-		mu.Unlock()
-	}, cli, "run", "--config", "/tmp/c.toml")
+	out1, err := pool.ExecStream(ctx, func(line string) { mu.Lock(); stderrLines = append(stderrLines, line); mu.Unlock() }, cli, "run", "--config", "/tmp/c.toml")
 	if err != nil || out1.ExitCode != 0 {
 		t.Fatalf("first ExecStream failed: err=%v out=%+v", err, out1)
 	}
-
-	var resp1 struct {
-		WorkerPID int      `json:"worker_pid"`
-		CustomEnv string   `json:"custom_env"`
-		Argv      []string `json:"argv"`
+	var resp1, resp2 struct {
+		WorkerPID int    `json:"worker_pid"`
+		CustomEnv string `json:"custom_env"`
 	}
 	if err := json.Unmarshal(out1.Stdout, &resp1); err != nil || resp1.WorkerPID <= 0 || resp1.CustomEnv != "hello-warm" {
 		t.Fatalf("unexpected stdout1: %s err=%v", string(out1.Stdout), err)
@@ -221,18 +185,8 @@ func TestWorkerPoolHandshakeReuseAndLiveEvents(t *testing.T) {
 
 	t.Setenv("CUSTOM_TEST_VAR", "second-call")
 	out2, err := pool.Exec(context.Background(), cli, "--version")
-	if err != nil || out2.ExitCode != 0 {
-		t.Fatalf("second Exec failed: err=%v out=%+v", err, out2)
-	}
-	var resp2 struct {
-		WorkerPID int    `json:"worker_pid"`
-		CustomEnv string `json:"custom_env"`
-	}
-	if err := json.Unmarshal(out2.Stdout, &resp2); err != nil {
-		t.Fatal(err)
-	}
-	if resp2.WorkerPID != resp1.WorkerPID || resp2.CustomEnv != "second-call" {
-		t.Fatalf("expected warm worker reuse pid=%d, got pid=%d env=%q", resp1.WorkerPID, resp2.WorkerPID, resp2.CustomEnv)
+	if err != nil || out2.ExitCode != 0 || json.Unmarshal(out2.Stdout, &resp2) != nil || resp2.WorkerPID != resp1.WorkerPID || resp2.CustomEnv != "second-call" {
+		t.Fatalf("expected warm worker reuse pid=%d, got resp=%+v out=%+v err=%v", resp1.WorkerPID, resp2, out2, err)
 	}
 	if spawns := countLinesInFile(spawnLog); spawns != 1 {
 		t.Fatalf("expected 1 worker spawn across 2 calls, got %d", spawns)
@@ -250,19 +204,11 @@ func TestWorkerPoolHandshakeReuseAndLiveEvents(t *testing.T) {
 }
 
 func TestWorkerPoolFallbackOnUnsupportedScriptAndStripControlStderr(t *testing.T) {
-	spawnLog := filepath.Join(t.TempDir(), "spawns.log")
-	cli := writeHelperCLIWrapper(t, "unsupported", spawnLog)
-	pool := NewWorkerPool()
-	defer pool.Close()
-
+	pool, cli, spawnLog := newHelperPool(t, "unsupported")
 	var events []LiveEvent
 	var stderrLines []string
-	ctx := WithEventHandler(context.Background(), func(ev LiveEvent) {
-		events = append(events, ev)
-	})
-	out1, err := pool.ExecStream(ctx, func(line string) {
-		stderrLines = append(stderrLines, line)
-	}, cli, "run", "--config", "x.toml")
+	ctx := WithEventHandler(context.Background(), func(ev LiveEvent) { events = append(events, ev) })
+	out1, err := pool.ExecStream(ctx, func(line string) { stderrLines = append(stderrLines, line) }, cli, "run", "--config", "x.toml")
 	if err != nil || out1.ExitCode != 0 {
 		t.Fatalf("fallback ExecStream failed: err=%v out=%+v", err, out1)
 	}
@@ -277,47 +223,29 @@ func TestWorkerPoolFallbackOnUnsupportedScriptAndStripControlStderr(t *testing.T
 	}
 
 	before := countLinesInFile(spawnLog)
-	out2, err := pool.Exec(context.Background(), cli, "status")
-	if err != nil || out2.ExitCode != 0 {
+	if out2, err := pool.Exec(context.Background(), cli, "status"); err != nil || out2.ExitCode != 0 {
 		t.Fatalf("second fallback Exec failed: err=%v out=%+v", err, out2)
 	}
-	after := countLinesInFile(spawnLog)
-	if after-before != 1 {
-		t.Fatalf("expected unsupported binary to skip worker --stdio on subsequent call, delta=%d", after-before)
+	if delta := countLinesInFile(spawnLog) - before; delta != 1 {
+		t.Fatalf("expected unsupported binary to skip worker --stdio on subsequent call, delta=%d", delta)
 	}
 }
 
 func TestWorkerPoolCancelIsolationAndHungKill(t *testing.T) {
 	t.Run("graceful cancel keeps worker reusable", func(t *testing.T) {
-		spawnLog := filepath.Join(t.TempDir(), "spawns.log")
-		cli := writeHelperCLIWrapper(t, "warm", spawnLog)
-		pool := NewWorkerPool()
-		defer pool.Close()
-
-		startedFile := filepath.Join(t.TempDir(), "started")
-		t.Setenv("HELPER_STARTED_FILE", startedFile)
+		pool, cli, spawnLog := newHelperPool(t, "warm")
+		started := filepath.Join(t.TempDir(), "started")
+		t.Setenv("HELPER_STARTED_FILE", started)
 
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan Execution, 1)
-		go func() {
-			out, _ := pool.Exec(ctx, cli, "sleep-cancel")
-			done <- out
-		}()
-		deadline := time.Now().Add(3 * time.Second)
-		for time.Now().Before(deadline) {
-			if _, err := os.Stat(startedFile); err == nil {
-				break
-			}
-			time.Sleep(5 * time.Millisecond)
-		}
+		go func() { out, _ := pool.Exec(ctx, cli, "sleep-cancel"); done <- out }()
+		waitFileExists(started)
 		cancel()
-		out := <-done
-		if out.Status != Cancelled || out.ExitCode != ExitCancelled {
+		if out := <-done; out.Status != Cancelled || out.ExitCode != ExitCancelled {
 			t.Fatalf("expected graceful cancelled exit 130, got %+v", out)
 		}
-
-		out2, err := pool.Exec(context.Background(), cli, "ping")
-		if err != nil || out2.ExitCode != 0 {
+		if out2, err := pool.Exec(context.Background(), cli, "ping"); err != nil || out2.ExitCode != 0 {
 			t.Fatalf("post-cancel Exec failed: err=%v out=%+v", err, out2)
 		}
 		if spawns := countLinesInFile(spawnLog); spawns != 1 {
@@ -326,37 +254,21 @@ func TestWorkerPoolCancelIsolationAndHungKill(t *testing.T) {
 	})
 
 	t.Run("hung worker on cancel is killed after drain grace", func(t *testing.T) {
-		spawnLog := filepath.Join(t.TempDir(), "spawns.log")
-		cli := writeHelperCLIWrapper(t, "hang-cancel", spawnLog)
-		pool := NewWorkerPool()
+		pool, cli, spawnLog := newHelperPool(t, "hang-cancel")
 		pool.GracePeriod = 50 * time.Millisecond
-		defer pool.Close()
-
-		startedFile := filepath.Join(t.TempDir(), "started-hang")
-		t.Setenv("HELPER_STARTED_FILE", startedFile)
+		started := filepath.Join(t.TempDir(), "started-hang")
+		t.Setenv("HELPER_STARTED_FILE", started)
 
 		ctx, cancel := context.WithCancel(WithDrainGrace(context.Background(), 60*time.Millisecond))
 		done := make(chan Execution, 1)
-		go func() {
-			out, _ := pool.Exec(ctx, cli, "sleep-cancel")
-			done <- out
-		}()
-		deadline := time.Now().Add(3 * time.Second)
-		for time.Now().Before(deadline) {
-			if _, err := os.Stat(startedFile); err == nil {
-				break
-			}
-			time.Sleep(5 * time.Millisecond)
-		}
+		go func() { out, _ := pool.Exec(ctx, cli, "sleep-cancel"); done <- out }()
+		waitFileExists(started)
 		cancelAt := time.Now()
 		cancel()
-		out := <-done
-		if time.Since(cancelAt) > 2*time.Second || out.Status != Cancelled {
+		if out := <-done; time.Since(cancelAt) > 2*time.Second || out.Status != Cancelled {
 			t.Fatalf("hung worker was not killed promptly: elapsed=%v out=%+v", time.Since(cancelAt), out)
 		}
-
-		out2, err := pool.Exec(context.Background(), cli, "ping")
-		if err != nil || out2.ExitCode != 0 {
+		if out2, err := pool.Exec(context.Background(), cli, "ping"); err != nil || out2.ExitCode != 0 {
 			t.Fatalf("recovery Exec failed: err=%v out=%+v", err, out2)
 		}
 		if spawns := countLinesInFile(spawnLog); spawns != 2 {
@@ -365,11 +277,7 @@ func TestWorkerPoolCancelIsolationAndHungKill(t *testing.T) {
 	})
 
 	t.Run("idle worker unexpected exit does not block checkout or close", func(t *testing.T) {
-		spawnLog := filepath.Join(t.TempDir(), "spawns-exit.log")
-		cli := writeHelperCLIWrapper(t, "exit-idle", spawnLog)
-		pool := NewWorkerPool()
-		defer pool.Close()
-
+		pool, cli, spawnLog := newHelperPool(t, "exit-idle")
 		if out, err := pool.Exec(context.Background(), cli, "ping"); err != nil || out.ExitCode != 0 {
 			t.Fatalf("initial Exec failed: err=%v out=%+v", err, out)
 		}
@@ -386,9 +294,7 @@ func TestWorkerPoolCancelIsolationAndHungKill(t *testing.T) {
 		}
 		_ = idle.cmd.Process.Kill()
 		<-idle.doneCh
-
-		out2, err := pool.Exec(context.Background(), cli, "ping")
-		if err != nil || out2.ExitCode != 0 {
+		if out2, err := pool.Exec(context.Background(), cli, "ping"); err != nil || out2.ExitCode != 0 {
 			t.Fatalf("Exec after idle worker death failed: err=%v out=%+v", err, out2)
 		}
 		if spawns := countLinesInFile(spawnLog); spawns != 2 {

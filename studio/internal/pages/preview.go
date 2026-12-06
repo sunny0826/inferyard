@@ -53,10 +53,7 @@ func NewPreview(ctx context.Context) {
 	ctx, cancel := context.WithCancel(ctx)
 	p := newPreviewSession(ctx)
 	shell := sidebar.NewShell(p.shellOptions())
-	p.shell = shell
-	p.win = shell.Window()
-	p.state.shell = shell
-	p.state.win = p.win
+	p.shell, p.win, p.state.shell, p.state.win = shell, shell.Window(), shell, shell.Window()
 	offHide := p.win.OnHide(func() {
 		if p.state != nil && p.state.openedReport != nil {
 			p.state.openedReport.releaseSVGStage()
@@ -87,18 +84,10 @@ func NewPreview(ctx context.Context) {
 }
 
 func newPreviewSession(ctx context.Context) *previewSession {
-	p := &previewSession{
-		ctx:          ctx,
-		accentMode:   core.AccentCobalt,
-		fontSizeMode: core.FontSizeDefault,
-		dsInput:      "http://127.0.0.1:48857",
-		dsSwitch:     true,
-		dsCheck:      true,
-	}
+	p := &previewSession{ctx: ctx, accentMode: core.AccentCobalt, fontSizeMode: core.FontSizeDefault, dsInput: "http://127.0.0.1:48857", dsSwitch: true, dsCheck: true}
 	if want := os.Getenv("INFERYARD_DEBUG_SCENE"); want != "" {
-		wantKey := "preview.scene." + want
 		for i, scene := range previewScenes {
-			if scene.labelKey == want || scene.labelKey == wantKey {
+			if scene.labelKey == want || scene.labelKey == "preview.scene."+want {
 				p.loadScene(i)
 				return p
 			}
@@ -108,15 +97,16 @@ func newPreviewSession(ctx context.Context) *previewSession {
 	return p
 }
 
+var (
+	previewThemes    = [3]string{core.ThemeSystem, core.ThemeLight, core.ThemeDark}
+	previewLanguages = [3]string{core.LanguageSystem, core.LanguageEn, core.LanguageZhHans}
+)
+
 func previewThemeModeString(mode int) string {
-	switch mode {
-	case 1:
-		return core.ThemeLight
-	case 2:
-		return core.ThemeDark
-	default:
-		return core.ThemeSystem
+	if mode == 1 || mode == 2 {
+		return previewThemes[mode]
 	}
+	return core.ThemeSystem
 }
 
 func previewThemeModeIndex(mode string) int {
@@ -130,34 +120,11 @@ func previewThemeModeIndex(mode string) int {
 	}
 }
 
-func (p *previewSession) syncStateTheme() {
-	if p.state == nil {
-		return
-	}
-	mode := previewThemeModeString(p.themeMode)
-	p.state.themeMode = mode
-	p.state.appliedThemeMode = mode
-	p.state.settings.Settings.Theme = mode
-	p.state.settings.Effective.Theme = mode
-}
-
-func (p *previewSession) syncNativeTheme() {
-	if p.win == nil || p.appliedThemeMode == p.themeMode {
-		return
-	}
-	p.appliedThemeMode = p.themeMode
-	syncNativeTheme(previewThemeModeString(p.themeMode))
-}
-
 func previewLanguageModeString(mode int) string {
-	switch mode {
-	case 1:
-		return core.LanguageEn
-	case 2:
-		return core.LanguageZhHans
-	default:
-		return core.LanguageSystem
+	if mode == 1 || mode == 2 {
+		return previewLanguages[mode]
 	}
+	return core.LanguageSystem
 }
 
 func previewLanguageModeIndex(mode string) int {
@@ -171,35 +138,51 @@ func previewLanguageModeIndex(mode string) int {
 	}
 }
 
+func previewThemeOptions(c *ui.Context) []components.NativeSelectOption[int] {
+	return []components.NativeSelectOption[int]{
+		{Label: tr(c, "preview.theme.system"), Value: 0},
+		{Label: tr(c, "common.theme.light"), Value: 1},
+		{Label: tr(c, "common.theme.dark"), Value: 2},
+	}
+}
+
+func (p *previewSession) syncStateTheme() {
+	if p.state == nil {
+		return
+	}
+	mode := previewThemeModeString(p.themeMode)
+	p.state.themeMode, p.state.appliedThemeMode, p.state.settings.Settings.Theme, p.state.settings.Effective.Theme = mode, mode, mode, mode
+}
+
+func (p *previewSession) syncNativeTheme() {
+	if p.win != nil && p.appliedThemeMode != p.themeMode {
+		p.appliedThemeMode = p.themeMode
+		syncNativeTheme(previewThemeModeString(p.themeMode))
+	}
+}
+
 func (p *previewSession) syncStateLanguage() {
 	if p.state == nil {
 		return
 	}
 	mode := previewLanguageModeString(p.languageMode)
-	p.state.languageMode = mode
-	p.state.appliedLanguageMode = mode
-	p.state.settings.Settings.Language = mode
-	p.state.settings.Effective.Language = mode
+	p.state.languageMode, p.state.appliedLanguageMode, p.state.settings.Settings.Language, p.state.settings.Effective.Language = mode, mode, mode, mode
 }
 
 func (p *previewSession) syncNativeLanguage() {
-	if p.win == nil || p.appliedLanguageMode == p.languageMode {
-		return
+	if p.win != nil && p.appliedLanguageMode != p.languageMode {
+		p.appliedLanguageMode = p.languageMode
+		syncNativeLocale(previewLanguageModeString(p.languageMode))
 	}
-	p.appliedLanguageMode = p.languageMode
-	syncNativeLocale(previewLanguageModeString(p.languageMode))
 }
 
 func (p *previewSession) syncStateAccent() {
 	accent := core.NormalizeAccent(p.accentMode)
 	p.accentMode = accent
 	setActiveAccent(accent)
-	if p.state == nil {
-		return
+	if p.state != nil {
+		p.state.accentMode, p.state.settings.Settings.Accent, p.state.settings.Effective.Accent = accent, accent, accent
 	}
-	p.state.accentMode = accent
-	p.state.settings.Settings.Accent = accent
-	p.state.settings.Effective.Accent = accent
 }
 
 func (p *previewSession) selectAccent(accent string) {
@@ -211,12 +194,9 @@ func (p *previewSession) syncStateFontSize() {
 	size := core.NormalizeFontSize(p.fontSizeMode)
 	p.fontSizeMode = size
 	setActiveFontSize(size)
-	if p.state == nil {
-		return
+	if p.state != nil {
+		p.state.fontSizeMode, p.state.settings.Settings.FontSize, p.state.settings.Effective.FontSize = size, size, size
 	}
-	p.state.fontSizeMode = size
-	p.state.settings.Settings.FontSize = size
-	p.state.settings.Effective.FontSize = size
 }
 
 func (p *previewSession) themeFor(c *ui.Context) *ui.Theme {
@@ -257,16 +237,12 @@ func (p *previewSession) loadScene(index int) {
 	p.scene, p.noticeKey, p.lastLocale = index, "", ""
 	p.generation++
 	p.jobs, p.clock, p.lastTick = nil, 0, time.Now()
-	p.failNext, p.reportReadFailed, p.serial = false, false, 0
-	p.speedMissingTiming = false
-	p.speedFailureStage, p.speedFailure = "", nil
+	p.failNext, p.reportReadFailed, p.serial, p.speedMissingTiming = false, false, 0, false
+	p.speedFailureStage, p.speedFailure, p.local = "", nil, nil
 	p.details, p.indexes = map[string]*core.RunTaskDetail{}, map[string]*core.ReportIndex{}
-	p.local = nil
-	p.polystrataReqs = nil
-	p.polystrataModelReqs = nil
+	p.polystrataReqs, p.polystrataModelReqs = nil, nil
 	s := previewBase(p.ctx)
-	s.preview, s.shell, s.win = p, p.shell, p.win
-	s.shareCardSink = previewNoopShareCardSink{}
+	s.preview, s.shell, s.win, s.shareCardSink = p, p.shell, p.win, previewNoopShareCardSink{}
 	p.state = s
 	previewScenes[index].apply(s)
 	p.seedNodeActions()
@@ -277,35 +253,45 @@ func (p *previewSession) loadScene(index int) {
 	p.activateScene()
 }
 
+func previewSelectField[T comparable](c *ui.Context, fieldLabel, listAria string, maxH float32, selected *T, currentLabel string, items []components.NativeSelectOption[T]) bool {
+	changed := false
+	ui.Field(c, fieldLabel, func() {
+		choice := studioSelect(c, selected)
+		choice.Trigger.FillWidth().MinWidth(0).Label(fieldLabel).Value(currentLabel).Children(func() { ui.Text(c, currentLabel).MinWidth(0).SingleLine() })
+		choice.Popup(func(ui.Element) {
+			render := func() {
+				for _, item := range items {
+					choice.Item(item.Value).Label(item.Label).Children(func() { ui.Text(c, item.Label).SingleLine() })
+				}
+			}
+			if listAria != "" {
+				components.ScrollView(c, components.ScrollViewOptions{}).Label(listAria).MaxHeight(maxH).Children(render)
+			} else {
+				render()
+			}
+		})
+		changed = choice.Trigger.Changed()
+	})
+	return changed
+}
+
 func (p *previewSession) left(c *ui.Context) {
 	t := tokens(c)
 	ui.Column(c.Key(p.generation)).Lang(uiLang(c)).Fill().MinWidth(0).Children(func() {
-		ui.Column(c).FillWidth().Shrink(0).Children(func() {
-			p.state.renderLeftNav(c, false)
-		})
+		ui.Column(c).FillWidth().Shrink(0).Children(func() { p.state.renderLeftNav(c, false) })
 		ui.Box(c).FillWidth().Height(1).Shrink(0).Background(t.Color.BorderSubtle)
 		ui.Column(c).FillWidth().Shrink(0).Padding(t.Density.Row, t.Density.Stack, t.Density.Tight, t.Density.Stack).Gap(t.Density.Tight).Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 				heading(c, tr(c, "preview.sidebar.heading"), 2).Grow(1)
 				inlineButton(c, components.ButtonSecondary, tr(c, "preview.scene.reset")).OnClick(func() { p.loadScene(p.scene) })
 			})
-			sceneFieldLabel := tr(c, "preview.scene.label")
-			ui.Field(c, sceneFieldLabel, func() {
-				choice := studioSelect(c, &p.scene)
-				currentSceneLabel := tr(c, previewScenes[p.scene].labelKey)
-				choice.Trigger.FillWidth().MinWidth(0).Label(sceneFieldLabel).Value(currentSceneLabel).Children(func() { ui.Text(c, currentSceneLabel).MinWidth(0).SingleLine() })
-				choice.Popup(func(ui.Element) {
-					components.ScrollView(c, components.ScrollViewOptions{}).Label(tr(c, "preview.scene.list_aria")).MaxHeight(280).Children(func() {
-						for i, scene := range previewScenes {
-							label := tr(c, scene.labelKey)
-							choice.Item(i).Label(label).Children(func() { ui.Text(c, label).SingleLine() })
-						}
-					})
-				})
-				if choice.Trigger.Changed() {
-					p.loadScene(p.scene)
-				}
-			})
+			sceneOpts := make([]components.NativeSelectOption[int], len(previewScenes))
+			for i, sc := range previewScenes {
+				sceneOpts[i] = components.NativeSelectOption[int]{Value: i, Label: tr(c, sc.labelKey)}
+			}
+			if previewSelectField(c, tr(c, "preview.scene.label"), tr(c, "preview.scene.list_aria"), 280, &p.scene, tr(c, previewScenes[p.scene].labelKey), sceneOpts) {
+				p.loadScene(p.scene)
+			}
 		})
 		ui.Scroll(c).Grow(1).MinHeight(0).FillWidth().Children(func() {
 			ui.Column(c).FillWidth().Padding(t.Density.Tight, t.Density.Stack, t.Density.Stack, t.Density.Stack).Gap(t.Density.Row).Children(func() {
@@ -313,66 +299,41 @@ func (p *previewSession) left(c *ui.Context) {
 				if p.state.speed != nil && (p.state.speed.selected || p.state.speed.current != nil) {
 					components.Checkbox(c, &p.speedMissingTiming, tr(c, "preview.toggle.speed_missing_timing"))
 				}
-				paletteFieldLabel := tr(c, "preview.palette.label")
 				accentIdx := 0
+				accentOpts := make([]components.NativeSelectOption[int], len(studioAccentSpecs))
 				for i, spec := range studioAccentSpecs {
+					accentOpts[i] = components.NativeSelectOption[int]{Value: i, Label: tr(c, spec.labelKey)}
 					if spec.id == core.NormalizeAccent(p.accentMode) {
 						accentIdx = i
-						break
 					}
 				}
-				ui.Field(c, paletteFieldLabel, func() {
-					choice := studioSelect(c, &accentIdx)
-					currentPaletteLabel := tr(c, studioAccentSpecs[accentIdx].labelKey)
-					choice.Trigger.FillWidth().MinWidth(0).Label(paletteFieldLabel).Value(currentPaletteLabel).Children(func() { ui.Text(c, currentPaletteLabel).MinWidth(0).SingleLine() })
-					choice.Popup(func(ui.Element) {
-						components.ScrollView(c, components.ScrollViewOptions{}).Label(tr(c, "preview.palette.list_aria")).MaxHeight(220).Children(func() {
-							for i, spec := range studioAccentSpecs {
-								label := tr(c, spec.labelKey)
-								choice.Item(i).Label(label).Children(func() { ui.Text(c, label).SingleLine() })
-							}
-						})
-					})
-					if choice.Trigger.Changed() && accentIdx >= 0 && accentIdx < len(studioAccentSpecs) {
-						p.selectAccent(studioAccentSpecs[accentIdx].id)
-					}
-				})
+				if previewSelectField(c, tr(c, "settings.appearance.accent_label"), tr(c, "preview.palette.list_aria"), 220, &accentIdx, accentOpts[accentIdx].Label, accentOpts) && accentIdx >= 0 && accentIdx < len(studioAccentSpecs) {
+					p.selectAccent(studioAccentSpecs[accentIdx].id)
+				}
 				if button(c, tr(c, "preview.ds.open_button")).Clicked() {
 					p.openDesignSystemScene()
 				}
 				prevTheme := p.themeMode
-				previewCompactSegmentedField(c, tr(c, "preview.theme.label"), &p.themeMode, []components.NativeSelectOption[int]{
-					{Label: tr(c, "preview.theme.system"), Value: 0},
-					{Label: tr(c, "preview.theme.light"), Value: 1},
-					{Label: tr(c, "preview.theme.dark"), Value: 2},
-				})
+				previewCompactSegmentedField(c, tr(c, "preview.theme.label"), &p.themeMode, previewThemeOptions(c))
 				if p.themeMode != prevTheme {
 					p.syncStateTheme()
 					p.syncNativeTheme()
 				}
-				fontFieldLabel := tr(c, "settings.appearance.font_size_label")
 				chosenFont := core.NormalizeFontSize(p.fontSizeMode)
-				currentFontLabel := tr(c, studioFontSizeSpecFor(chosenFont).labelKey)
-				ui.Field(c, fontFieldLabel, func() {
-					choice := studioSelect(c, &chosenFont)
-					choice.Trigger.FillWidth().MinWidth(0).Label(fontFieldLabel).Value(currentFontLabel).Children(func() { ui.Text(c, currentFontLabel).MinWidth(0).SingleLine() })
-					choice.Popup(func(ui.Element) {
-						for _, spec := range studioFontSizeSpecs {
-							label := tr(c, spec.labelKey)
-							choice.Item(spec.id).Label(label).Children(func() { ui.Text(c, label).SingleLine() })
-						}
-					})
-					if choice.Trigger.Changed() && chosenFont != p.fontSizeMode {
-						p.fontSizeMode = chosenFont
-						p.syncStateFontSize()
-						if p.win != nil {
-							p.win.Invalidate()
-						}
+				fontOpts := make([]components.NativeSelectOption[string], len(studioFontSizeSpecs))
+				for i, spec := range studioFontSizeSpecs {
+					fontOpts[i] = components.NativeSelectOption[string]{Value: spec.id, Label: tr(c, spec.labelKey)}
+				}
+				if previewSelectField(c, tr(c, "settings.appearance.font_size_label"), "", 0, &chosenFont, tr(c, studioFontSizeSpecFor(chosenFont).labelKey), fontOpts) && chosenFont != p.fontSizeMode {
+					p.fontSizeMode = chosenFont
+					p.syncStateFontSize()
+					if p.win != nil {
+						p.win.Invalidate()
 					}
-				})
+				}
 				prevLang := p.languageMode
 				previewCompactSegmentedField(c, tr(c, "preview.language.label"), &p.languageMode, []components.NativeSelectOption[int]{
-					{Label: tr(c, "preview.language.system"), Value: 0},
+					{Label: tr(c, "preview.theme.system"), Value: 0},
 					{Label: tr(c, "settings.language.en"), Value: 1},
 					{Label: tr(c, "settings.language.zh_hans"), Value: 2},
 				})
@@ -397,6 +358,7 @@ func (p *previewSession) content(c *ui.Context) {
 	}
 	ui.Column(c.Key(p.generation)).Lang(uiLang(c)).Fill().Children(func() { p.state.contentView(c) })
 }
+
 func (p *previewSession) showNotice() {
 	p.noticeKey = "preview.notice.unsupported"
 	p.state.failure = &core.ApiError{Code: "preview_unsupported", Message: l10n.TR("preview.notice.unsupported")}
@@ -406,8 +368,7 @@ func previewCompactSegmentedField[T comparable](c *ui.Context, name string, sele
 	if len(options) == 0 {
 		return
 	}
-	t := tokens(c)
-	idx := 0
+	t, idx := tokens(c), 0
 	for i, option := range options {
 		if option.Value == *selected {
 			idx = i
@@ -416,38 +377,31 @@ func previewCompactSegmentedField[T comparable](c *ui.Context, name string, sele
 	}
 	ui.Field(c, name, func() {
 		seg := ui.SegmentedBase(c, &idx, len(options))
-		trackR := t.Radius.Floating
-		trackPad := t.Density.Tight
+		trackR, trackPad := t.Radius.Floating, t.Density.Tight
 		itemR := concentricRadius(trackR, trackPad)
-		seg.Track.FillWidth().AlignItems(ui.Center).Gap(2).
-			Padding(trackPad).Radius(trackR).
-			Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).Label(name).
-			Children(func() {
-				for i, option := range options {
-					active := i == idx
-					item := seg.Segment(i).Grow(1).MinWidth(0).
-						AlignItems(ui.Center).Justify(ui.Center).
-						Padding(t.Density.Tight, t.Density.Tight).
-						Radius(itemR).Label(option.Label).Disabled(option.Disabled)
-					if active {
-						activeBorder := t.Color.BorderSubtle
-						if c.Preferences().HighContrast {
-							activeBorder = t.Color.Accent
-						}
-						applyShadow(item.Background(t.Color.Surface).Border(1, activeBorder), t.Elevation.XS)
-					} else if item.Hovered() && !option.Disabled {
-						item.Background(t.Color.Surface.Alpha(.6))
+		seg.Track.FillWidth().AlignItems(ui.Center).Gap(2).Padding(trackPad).Radius(trackR).Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).Label(name).Children(func() {
+			for i, option := range options {
+				active := i == idx
+				item := seg.Segment(i).Grow(1).MinWidth(0).AlignItems(ui.Center).Justify(ui.Center).Padding(t.Density.Tight, t.Density.Tight).Radius(itemR).Label(option.Label).Disabled(option.Disabled)
+				if active {
+					border := t.Color.BorderSubtle
+					if c.Preferences().HighContrast {
+						border = t.Color.Accent
 					}
-					item.Children(func() {
-						label := ui.Text(c, option.Label).FontSize(t.Type.Caption).SingleLine()
-						if active {
-							label.Bold().TextColor(t.Color.FgPrimary)
-						} else {
-							label.TextColor(t.Color.FgSecondary)
-						}
-					})
+					applyShadow(item.Background(t.Color.Surface).Border(1, border), t.Elevation.XS)
+				} else if item.Hovered() && !option.Disabled {
+					item.Background(t.Color.Surface.Alpha(.6))
 				}
-			})
+				item.Children(func() {
+					label := ui.Text(c, option.Label).FontSize(t.Type.Caption).SingleLine()
+					if active {
+						label.Bold().TextColor(t.Color.FgPrimary)
+					} else {
+						label.TextColor(t.Color.FgSecondary)
+					}
+				})
+			}
+		})
 		if seg.Track.Changed() && idx >= 0 && idx < len(options) && !options[idx].Disabled {
 			*selected = options[idx].Value
 		}

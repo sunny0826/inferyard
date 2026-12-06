@@ -1,10 +1,29 @@
 import XCTest
 
 @MainActor
-final class PreviewUITests: XCTestCase {
-    var app: XCUIApplication!
+final class PreviewUITests: StudioUITestCase {
     var currentScene = "测评 · 环境未就绪"
     private var suite = "full"
+
+    override var screenshotWindow: XCUIElement { app.windows["InferYard Studio · UI 调试"] }
+    override var failureScreenshotName: String { "Failed preview window" }
+    override var defaultPollInterval: TimeInterval { 0.1 }
+    override var defaultClickTimeout: TimeInterval { 5 }
+
+    override func revealBeforeClick(_ element: XCUIElement) {
+        revealInContent(element)
+    }
+
+    override func click(_ label: String, timeout: TimeInterval? = nil) {
+        let content = contentScrollView
+        let contentButton = content.buttons[label].firstMatch
+        let button = contentButton.exists ? contentButton : app.buttons[label].firstMatch
+        wait("button \(label) is enabled", timeout: timeout ?? defaultClickTimeout) {
+            button.exists && button.isEnabled && (contentButton.exists || button.isHittable)
+        }
+        if contentButton.exists { revealInContent(button) }
+        button.click()
+    }
 
     override func setUpWithError() throws {
         continueAfterFailure = false
@@ -18,25 +37,10 @@ final class PreviewUITests: XCTestCase {
         app.launchEnvironment["MYGO_LOCALE"] = "zh-Hans"
         app.launchEnvironment["INFERYARD_DEBUG_CLOCK_SCALE"] = "2"
         app.launch()
-        expectExists(app.windows["InferYard Studio · UI 调试"], timeout: 10)
-        positionPreviewWindowForCapture(app.windows["InferYard Studio · UI 调试"])
+        expectExists(screenshotWindow, timeout: 10)
+        positionPreviewWindowForCapture(screenshotWindow)
         expectText("模拟数据模式")
         dismissSystemNotificationIfNeeded()
-    }
-
-    override func tearDownWithError() throws {
-        if let app, app.state != .notRunning {
-            if let testRun, testRun.totalFailureCount > 0 {
-                if app.windows["InferYard Studio · UI 调试"].exists {
-                    keepScreenshot("Failed preview window")
-                }
-                let tree = XCTAttachment(string: app.debugDescription)
-                tree.name = "Accessibility tree"
-                tree.lifetime = .keepAlways
-                add(tree)
-            }
-            app.terminate()
-        }
     }
 
     func testPreviewWorkflowsInOneWindow() {

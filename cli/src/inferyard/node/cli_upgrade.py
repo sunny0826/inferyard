@@ -10,10 +10,7 @@ from pathlib import Path
 
 from inferyard.node.diagnostics import extract_subprocess_error
 from inferyard.node.engine_ops import find_uv
-from inferyard.provisioning.http_client import (
-    resolve_effective_proxy_origin,
-    validate_proxy_origin,
-)
+from inferyard.provisioning.http_client import resolve_effective_proxy_origin, validate_proxy_origin
 from inferyard.provisioning.preparation_io import PreparationError
 from inferyard.provisioning.system_proxy import apply_subprocess_proxy_env
 

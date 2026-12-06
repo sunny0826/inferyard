@@ -47,125 +47,73 @@ def _starter_benchmark_segment(bench):
     if not isinstance(bench, dict):
         return ""
     parts = []
-    passed = bench.get("passed")
-    total = bench.get("total")
-    pass_rate = bench.get("pass_rate")
+    passed, total, pass_rate = bench.get("passed"), bench.get("total"), bench.get("pass_rate")
     if type(passed) is int and type(total) is int and total > 0:
-        if isinstance(pass_rate, (int, float)) and not isinstance(pass_rate, bool):
-            parts.append(f"zh-core 得分 {passed}/{total}（{pass_rate * 100:.1f}%）")
-        else:
-            parts.append(f"zh-core 得分 {passed}/{total}")
+        pct = f"（{pass_rate * 100:.1f}%）" if isinstance(pass_rate, (int, float)) and not isinstance(pass_rate, bool) else ""
+        parts.append(f"zh-core 得分 {passed}/{total}{pct}")
     speed = bench.get("speed_tps")
     if isinstance(speed, (int, float)) and not isinstance(speed, bool) and speed > 0:
-        speed_label = "解码速度" if bench.get("speed_metric") == "decode_tps" else "输出吞吐"
-        parts.append(f"{speed_label} {speed:.1f} tok/s")
+        parts.append(f"{'解码速度' if bench.get('speed_metric') == 'decode_tps' else '输出吞吐'} {speed:.1f} tok/s")
     return ("；" + "，".join(parts)) if parts else ""
 
 
 def _display(line):
-    return "".join(
-        char.encode("unicode_escape").decode("ascii")
-        if unicodedata.category(char) in ("Cc", "Cf", "Cs")
-        else char
-        for char in line
-    )
+    return "".join(c.encode("unicode_escape").decode("ascii") if unicodedata.category(c) in ("Cc", "Cf", "Cs") else c for c in line)
 
 
-from inferyard.contracts.compute_backend import compute_backend_label
+from inferyard.contracts.engine_profiles import compute_backend_label
+
+_STATUS_ZH = {"inspected": "完成", "recommended": "完成", "blocked": "阻断", "error": "错误", "interrupted": "已取消"}
+_ENGINE_NAMES = {"polystrata": "PolyStrata", "mlx-lm": "mlx-lm", "vllm": "vLLM", "ninfer": "NInfer", "llama-cpp": "llama.cpp"}
 
 
 def _human(result):
-    status = {
-        "inspected": "完成",
-        "recommended": "完成",
-        "blocked": "阻断",
-        "error": "错误",
-        "interrupted": "已取消",
-    }.get(result.status, result.status)
-    lines = [f"设备检测：{status}"]
+    lines = [f"设备检测：{_STATUS_ZH.get(result.status, result.status)}"]
     report = result.details or {}
-    hardware = report.get("hardware")
-    if not hardware:
-        lines.extend(_reason(reason) for reason in result.limitations)
+    if not (hardware := report.get("hardware")):
+        lines.extend(_reason(r) for r in result.limitations)
         return "\n".join(_display(line) for line in lines)
     system = {"Darwin": "macOS"}.get(hardware.get("platform"), hardware.get("platform", "未知"))
-    lines.append(f"系统：{system} / {hardware.get('architecture', '未知')}")
-    lines.append(
-        f"CPU：{hardware.get('cpu_model') or '缺测'}；"
-        f"逻辑核 {hardware.get('logical_cpus') or '缺测'}"
-    )
     estimate = "（可用量为估算）" if hardware.get("memory_available_is_estimate") else ""
-    lines.append(
-        f"内存：总量 {_capacity(hardware.get('memory_total_bytes'))}，"
-        f"可用 {_capacity(hardware.get('memory_available_bytes'))}{estimate}"
-    )
+    lines.extend([
+        f"系统：{system} / {hardware.get('architecture', '未知')}",
+        f"CPU：{hardware.get('cpu_model') or '缺测'}；逻辑核 {hardware.get('logical_cpus') or '缺测'}",
+        f"内存：总量 {_capacity(hardware.get('memory_total_bytes'))}，可用 {_capacity(hardware.get('memory_available_bytes'))}{estimate}",
+    ])
     if hardware.get("memory_available_bytes") is None:
-        lines.append(
-            "  原因：" + _reason(hardware.get("missing", {}).get("memory_available_bytes"))
-        )
-    lines.append(
-        f"磁盘：可用 {_capacity(hardware.get('disk_free_bytes'))}；"
-        f"{hardware.get('disk_path', '当前目录')}"
-    )
+        lines.append("  原因：" + _reason(hardware.get("missing", {}).get("memory_available_bytes")))
+    lines.append(f"磁盘：可用 {_capacity(hardware.get('disk_free_bytes'))}；{hardware.get('disk_path', '当前目录')}")
     gpu = hardware.get("gpu", {})
     for device in gpu.get("devices", []):
         if device.get("memory_kind") == "shared_host":
-            memory = (
-                "统一内存"
-                if hardware.get("platform") == "Darwin" and hardware.get("architecture") == "arm64"
-                else "共享系统内存"
-            )
+            memory = "统一内存" if hardware.get("platform") == "Darwin" and hardware.get("architecture") == "arm64" else "共享系统内存"
         else:
-            memory = (
-                f"显存 {_capacity(device.get('memory_total_bytes'))}，"
-                f"可用 {_capacity(device.get('memory_free_bytes'))}"
-            )
+            memory = f"显存 {_capacity(device.get('memory_total_bytes'))}，可用 {_capacity(device.get('memory_free_bytes'))}"
         metal = "；支持 Metal（运行时尚未验证）" if device.get("metal_supported") is True else ""
         lines.append(f"GPU：{device.get('name', '未知')}；{memory}{metal}")
     if not gpu.get("devices"):
         lines.append("GPU：" + _reason(gpu.get("reason")))
     recommendation = report.get("recommendation", {})
-    selected = recommendation.get("selected")
     lines.append(f"本地模型：发现 {len(report.get('models', []))} 个")
-    if selected:
+    if selected := recommendation.get("selected"):
         mode = compute_backend_label(selected.get("mode")) or "CPU"
-        lines.append(
-            f"容量建议：{mode}；{selected['model_name']}；"
-            f"上下文长度 {selected['context_size']}；线程数 {selected['threads']}"
-        )
+        lines.append(f"容量建议：{mode}；{selected['model_name']}；上下文长度 {selected['context_size']}；线程数 {selected['threads']}")
         lines.append(f"模型：{selected['model_path']}")
         if report.get("platform_capabilities", {}).get("live_single_run"):
             lines.append("下一步：创建测评配置并连接模型服务后开始运行（容量建议以实际加载为准）")
     else:
         lines.append("模型建议：" + _reason(recommendation.get("reason")))
-    starter = report.get("starter_recommendation")
-    if isinstance(starter, dict):
+    if isinstance(starter := report.get("starter_recommendation"), dict):
         if starter.get("status") == "recommended":
             raw_engine = starter.get("engine")
-            if raw_engine == "vllm" and starter.get("backend") == "metal":
-                engine_name = "vllm-metal"
-            else:
-                engine_name = {
-                    "polystrata": "PolyStrata",
-                    "mlx-lm": "mlx-lm",
-                    "vllm": "vLLM",
-                    "ninfer": "NInfer",
-                    "llama-cpp": "llama.cpp",
-                }.get(raw_engine, raw_engine or "未知引擎")
+            engine_name = "vllm-metal" if raw_engine == "vllm" and starter.get("backend") == "metal" else _ENGINE_NAMES.get(raw_engine, raw_engine or "未知引擎")
             backend_name = compute_backend_label(starter.get("backend")) or "未知后端"
-            bench_segment = _starter_benchmark_segment(starter.get("benchmark"))
             rec_args = starter.get("recommended_args")
-            args_segment = (
-                f"；推荐启动参数 {' '.join(str(a) for a in rec_args)}"
-                if isinstance(rec_args, list) and rec_args
-                else ""
-            )
+            args_seg = f"；推荐启动参数 {' '.join(str(a) for a in rec_args)}" if isinstance(rec_args, list) and rec_args else ""
             lines.append(
                 f"默认推荐：{engine_name}（{backend_name}）· {starter.get('model_title') or '未知模型'}；"
                 f"预计下载 {_capacity(starter.get('estimated_download_bytes'))}"
-                f"{bench_segment}"
-                f"{args_segment}；"
-                f"{_reason(starter.get('reason'))}"
+                f"{_starter_benchmark_segment(starter.get('benchmark'))}{args_seg}；{_reason(starter.get('reason'))}"
             )
         elif starter.get("status") == "blocked":
             lines.append("默认推荐：阻断 — " + _reason(starter.get("reason")))
@@ -173,10 +121,7 @@ def _human(result):
     if not capabilities.get("live_single_run", False):
         lines.append(f"平台限制：{system} 实时测评未支持；可使用离线报告流程")
     elif not capabilities.get("live_experiments", False):
-        lines.append(
-            "平台限制：批量实时测试仅支持指定引擎"
-            "（KVMem、NInfer、llama.cpp（PrismML 分支））；以实际配置检查为准"
-        )
+        lines.append("平台限制：批量实时测试仅支持指定引擎（KVMem、NInfer、llama.cpp（PrismML 分支））；以实际配置检查为准")
     if result.evidence_dir:
         lines.append(f"保存：{result.evidence_dir}/device-preflight.json")
     lines.append("本次未发送模型请求；检测结果不表示服务已就绪。")

@@ -1,4 +1,4 @@
-"""Consistent local analysis exports; source evidence is never overwritten."""
+"""Consistent local analysis exports and shared report-output I/O helpers."""
 
 import csv
 import hashlib
@@ -9,11 +9,25 @@ import re
 from pathlib import Path
 
 from inferyard import SCHEMA_VERSION
-from inferyard.contracts.validation import validate_document, json_bytes
-from inferyard.errors import EvidenceError
-from inferyard.evidence.storage import atomic_bytes, local_file, new_output, read_json, sha256_file
-from inferyard.provenance import tool_source_hash
 from inferyard.analysis.comparison_input import comparison_input, verify_metric_references
+from inferyard.contracts.json_digest import digest
+from inferyard.contracts.validation import json_bytes, validate_document
+from inferyard.errors import EvidenceError
+from inferyard.evidence.storage import (
+    require_core, atomic_bytes, local_file, new_output, read_json, sha256_file,
+)
+from inferyard.provenance import tool_source_hash
+
+
+def write_files(out: Path, inputs: list[Path], files: dict[str, bytes]) -> None:
+    new_output(out, inputs)
+    for name, content in files.items():
+        atomic_bytes(out / name, content)
+
+
+def require_only_files(root: Path, expected: set[str], reason: str) -> None:
+    if {entry.name for entry in root.iterdir()} != expected:
+        raise EvidenceError(reason)
 
 
 def trial_analysis(root, *, producer=None, loaded=None):
@@ -21,7 +35,7 @@ def trial_analysis(root, *, producer=None, loaded=None):
     if source["manifest_sha256"] is None:
         raise EvidenceError("analysis_requires_sealed_source")
     producer = producer or tool_source_hash()
-    identity = hashlib.sha256(json_bytes({"source": source, "producer": producer})).hexdigest()
+    identity = digest({"source": source, "producer": producer})
     analysis = {
         "schema_version": SCHEMA_VERSION,
         "analysis_id": "trial-" + identity[:32],
@@ -31,17 +45,12 @@ def trial_analysis(root, *, producer=None, loaded=None):
         "definition_versions": data["run"]["definition_versions"],
         "scorer_id": data["run"]["definition_versions"]["scoring"],
         "scorer_sha256": data["selection"]["scorer_sha256"],
-        "answer_policy_sha256": hashlib.sha256(
-            json_bytes(data["bundle"]["answer_policy"])
-        ).hexdigest(),
+        "answer_policy_sha256": digest(data["bundle"]["answer_policy"]),
         "metrics": data["summary"]["metric_observations"],
         "limitations": [
-            "local_export_not_public_redacted_package",
-            "original_scoring_not_rescored",
+            "local_export_not_public_redacted_package", "original_scoring_not_rescored",
         ],
     }
-    from inferyard.evidence.formats import require_core
-
     require_core(analysis, "analysis")
     validate_document("analysis", analysis)
     return analysis, {"kind": "trial", "path": str(root.resolve()), "producer": producer}
@@ -49,8 +58,6 @@ def trial_analysis(root, *, producer=None, loaded=None):
 
 def existing_analysis(path):
     analysis = read_json(path)
-    from inferyard.evidence.formats import require_core
-
     require_core(analysis, "analysis")
     validate_document("analysis", analysis)
     verify_metric_references(path.parent, analysis["metrics"])
@@ -86,8 +93,7 @@ def csv_cell(value):
 
 
 def markdown_cell(value):
-    text = html.escape(scalar(value), quote=True)
-    text = re.sub(r"([\\`*_|\[\]()!])", r"\\\1", text)
+    text = re.sub(r"([\\`*_|\[\]()!])", r"\\\1", html.escape(scalar(value), quote=True))
     return text.replace("\r", "&#13;").replace("\n", "<br>")
 
 
@@ -99,20 +105,14 @@ def formatted_files(analysis):
     writer.writerow(columns)
     writer.writerows([csv_cell(row.get(key)) for key in columns] for row in rows)
     md = [
-        "# Analysis " + markdown_cell(analysis["analysis_id"]),
-        "",
+        "# Analysis " + markdown_cell(analysis["analysis_id"]), "",
         "Missing values are empty; status and missing_reason retain their meaning.",
-        "CSV formula-like text is prefixed with an apostrophe. Numeric values are unchanged.",
-        "",
-        "| " + " | ".join(columns) + " |",
-        "| " + " | ".join("---" for _ in columns) + " |",
+        "CSV formula-like text is prefixed with an apostrophe. Numeric values are unchanged.", "",
+        "| " + " | ".join(columns) + " |", "| " + " | ".join("---" for _ in columns) + " |",
+        *("| " + " | ".join(markdown_cell(row.get(key)) for key in columns) + " |" for row in rows),
     ]
-    md.extend(
-        "| " + " | ".join(markdown_cell(row.get(key)) for key in columns) + " |" for row in rows
-    )
     return {
-        "analysis.json": json_bytes(analysis),
-        "metrics.csv": stream.getvalue().encode(),
+        "analysis.json": json_bytes(analysis), "metrics.csv": stream.getvalue().encode(),
         "metrics.md": ("\n".join(md) + "\n").encode(),
     }
 
@@ -120,21 +120,20 @@ def formatted_files(analysis):
 def write_export(out, *, run=None, analysis_path=None):
     analysis, source = trial_analysis(run) if run is not None else existing_analysis(analysis_path)
     files = formatted_files(analysis)
-    new_output(out, [run if run is not None else analysis_path.parent])
-    for name, content in files.items():
-        atomic_bytes(out / name, content)
     manifest = {
         "format_version": 1,
         "analysis_id": analysis["analysis_id"],
         "source": source,
         "files": {name: hashlib.sha256(content).hexdigest() for name, content in files.items()},
         "limitations": [
-            "local_private_export",
-            "no_source_authentication_or_public_redaction",
+            "local_private_export", "no_source_authentication_or_public_redaction",
             "evidence_references_resolve_against_original_source",
         ],
     }
-    atomic_bytes(out / "export.json", json_bytes(manifest))
+    write_files(
+        out, [run if run is not None else analysis_path.parent],
+        {**files, "export.json": json_bytes(manifest)},
+    )
     return manifest
 
 
@@ -156,11 +155,9 @@ def verify_export(out):
         or saved["files"] != hashes
     ):
         raise EvidenceError("export_source_or_inventory_mismatch")
-    for name, content in files.items():
-        if local_file(out, name).read_bytes() != content:
-            raise EvidenceError("export_recomputation_mismatch")
+    if any(local_file(out, name).read_bytes() != content for name, content in files.items()):
+        raise EvidenceError("export_recomputation_mismatch")
     return {
-        "verified": True,
-        "analysis_id": analysis["analysis_id"],
+        "verified": True, "analysis_id": analysis["analysis_id"],
         "metric_rows": len(analysis["metrics"]),
     }

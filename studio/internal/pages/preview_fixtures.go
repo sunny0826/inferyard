@@ -5,7 +5,6 @@ package pages
 import (
 	"context"
 	_ "embed"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"time"
@@ -24,38 +23,17 @@ var previewScenes = []struct {
 }{
 	{"preview.scene.task_preparation", previewPreparation},
 	{"preview.scene.cli_outdated", previewCLIOutdatedScene},
-	{"preview.scene.task_ready", func(s *viewState) {
-		s.history, s.downloads, s.reports = core.RunHistoryResponse{}, nil, nil
-	}},
-	{"preview.scene.task_running", previewRunning},
-	{"preview.scene.speed_running", previewSpeedRunning},
+	{"preview.scene.task_ready", func(s *viewState) { s.history, s.downloads, s.reports = core.RunHistoryResponse{}, nil, nil }},
 	{"preview.scene.task_completed", previewCompleted},
-	{"preview.scene.task_failed", func(s *viewState) {
-		s.task = benchmarkTask{stage: "bind", start: startChainResult{candidate: "/preview/candidate"}, failure: core.Err("engine_start_failed")}
-		s.engineState = core.EngineState{
-			State:       "failed",
-			Family:      "llama-cpp",
-			Executable:  "llama-server",
-			Model:       s.model,
-			ModelKind:   "gguf",
-			ContextSize: 32768,
-			Candidate:   "/preview/candidate",
-			Error:       core.Err("engine_start_failed"),
-		}
-	}},
 	{"preview.scene.first_use_empty", func(s *viewState) {
 		previewPreparation(s)
-		s.registry = core.Registry{}
-		s.model, s.engine = "", ""
-		s.checks = core.EngineCheckOverview{Supported: true}
+		s.registry, s.model, s.engine, s.checks = core.Registry{}, "", "", core.EngineCheckOverview{Supported: true}
 	}},
-	{"preview.scene.engines_local_and_dir", previewLocalEngines},
 	{"preview.scene.engines_lmstudio_bind", func(s *viewState) {
 		previewLocalEngines(s)
 		s.selected = "benchmarks"
 		s.engine, s.model = l10n.TRf("preview.engine.local_name", "family", "lmstudio"), "local.gguf"
-		s.localPID, s.localEndpoint = "4001", "http://127.0.0.1:48857"
-		s.discoveryLoaded = true
+		s.localPID, s.localEndpoint, s.discoveryLoaded = "4001", "http://127.0.0.1:48857", true
 		s.discovery = inferyard.ServiceDiscovery{Status: "complete", Services: []inferyard.DiscoveredService{
 			{PID: 4001, ProcessName: "LM Studio", Endpoints: []inferyard.DiscoveredEndpoint{{URL: "http://127.0.0.1:48857", Models: []string{"local.gguf", "local-weights"}}}},
 		}}
@@ -69,29 +47,14 @@ var previewScenes = []struct {
 		s.openReport("compare-report")
 	}},
 	{"preview.scene.share_card", previewShareCardScene},
-	{"preview.scene.reports_batches", previewReportsBatchesScene},
 	{"preview.scene.report_long_missing", func(s *viewState) { s.openReport("long-report") }},
 	{"preview.scene.report_svg_pelican", func(s *viewState) { s.openReport("pelican-report") }},
-	{"preview.scene.report_read_failed", func(s *viewState) { s.openReport("broken-report") }},
-	{"preview.scene.speed_history_results", previewSpeedHistoryScene},
-	{"preview.scene.downloads_active_failed", previewDownloadsActiveAndFailed},
-	{"preview.scene.downloads_polystrata_setup", previewDownloadsPolystrata},
-	{"preview.scene.downloads_polystrata_model", previewDownloadsPolystrataModel},
-	{"preview.scene.rec_mac48_first_use", previewRecMac48FirstUse},
-	{"preview.scene.rec_rtx5090_tiers", previewRecRTX5090FirstUse},
-	{"preview.scene.rec_rtx4070_tight", previewRecRTX4070Tight},
-	{"preview.scene.rec_existing_collapsed", previewRecExistingAssetsCollapsed},
-	{"preview.scene.rec_cpu_fallback", previewRecCPUFallback},
-	{"preview.scene.rec_blocked_disk", previewRecBlockedDisk},
 	{"preview.scene.service_exited", previewServiceExitedScene},
 	{"preview.scene.services_multi", previewMultiServicesScene},
 	{"preview.scene.service_params_drawer", previewServiceParamsDrawerScene},
 	{"preview.scene.service_orphaned", previewOrphanedServiceScene},
 	{"preview.scene.notifications_center", previewNotificationsScene},
 	{"preview.scene.update_available", previewUpdateAvailable},
-	{"preview.scene.update_downloading", previewUpdateDownloading},
-	{"preview.scene.update_ready", previewUpdateReadyToApply},
-	{"preview.scene.update_error", previewUpdateError},
 	{"preview.scene.design_system", previewDesignSystemScene},
 	{"preview.scene.nodes_pairing", previewNodePairingScene},
 	{"preview.scene.nodes_pairing_install", previewNodePairingInstallScene},
@@ -101,40 +64,25 @@ var previewScenes = []struct {
 	{"preview.scene.nodes_config_drawer", previewNodeConfigDrawerScene},
 	{"preview.scene.nodes_report_compare", previewNodeReportsScene},
 	{"preview.scene.sweep_config", previewSweepConfigScene},
-	{"preview.scene.sweep_running", previewSweepRunningScene},
-	{"preview.scene.sweep_partial_failed", previewSweepPartialFailedScene},
-	{"preview.scene.sweep_completed", previewSweepCompletedScene},
 	{"preview.scene.sweep_combo_config", previewSweepComboConfigScene},
-	{"preview.scene.sweep_combo_round1", previewSweepComboRound1Scene},
-	{"preview.scene.sweep_combo_round2", previewSweepComboRound2Scene},
 	{"preview.scene.sweep_combo_recommended", previewSweepComboRecommendedScene},
-	{"preview.scene.sweep_combo_no_qualified", previewSweepComboNoQualifiedScene},
-	{"preview.scene.sweep_remote_paused", previewSweepRemotePausedScene},
-}
-
-func previewDenseResources(s *viewState) {
-	s.detailID = "dense-resources"
-	s.detail = previewDetailFixture(s.detailID)
-	s.detail.Task.State = "done"
-	s.detail.Resources = nil
-	for i := range 158 {
-		utc := time.Date(2026, 10, 20, 9, 21, i, 570000000, time.UTC).Format(time.RFC3339Nano)
-		rows := previewResourceSamples(int64(i*5+1), utc, int64(3<<30)+int64(i%18)*(1<<24), 1<<28, 0)
-		s.detail.Resources = append(s.detail.Resources, rows[:2]...)
-	}
-	s.downloads = nil
-}
-
-func previewPreparation(s *viewState) {
-	s.progress = nil
-	s.history, s.downloads, s.reports = core.RunHistoryResponse{}, nil, nil
-	s.ready.CLI.Status = "not_found"
-	s.serveSupported = false
-	s.ready.Workspace.Initialized, s.ready.Results.Exists, s.ready.Models.Exists = false, false, false
-	s.model, s.engine = "", ""
 }
 
 func previewValue[T any](value T) *T { return &value }
+
+func previewPreparation(s *viewState) {
+	s.progress, s.history, s.downloads, s.reports = nil, core.RunHistoryResponse{}, nil, nil
+	s.ready.CLI.Status, s.serveSupported, s.model, s.engine = "not_found", false, "", ""
+	s.ready.Workspace.Initialized, s.ready.Results.Exists, s.ready.Models.Exists = false, false, false
+}
+
+func previewCLIOutdatedScene(s *viewState) {
+	s.selected, s.benchFlowOpen, s.serveSupported = "benchmarks", true, false
+	s.ready.CLI = core.InferyardProbe{Status: "outdated", Version: previewValue("0.0.12"), Source: "path"}
+	s.ready.Workspace.Exists, s.ready.Workspace.Initialized = true, true
+	s.ready.Results.Exists, s.ready.Models.Exists = true, true
+	s.cliUpgrade = core.CLIUpgradeState{State: core.CLIUpgradeIdle}
+}
 
 func previewBase(ctx context.Context) *viewState {
 	root := filepath.Join(os.TempDir(), "inferyard-ui-preview")
@@ -149,11 +97,7 @@ func previewBase(ctx context.Context) *viewState {
 		settingsViewState: settingsViewState{
 			downloadSource: core.DownloadSourceModelScope,
 			buildInfo: func() core.BuildInfo {
-				return core.BuildInfo{
-					Version:   previewAppVersion,
-					BuildTime: "2026-11-26T08:00:00Z",
-					GitCommit: "0123456789abcdef0123456789abcdef01234567",
-				}
+				return core.BuildInfo{Version: previewAppVersion, BuildTime: "2026-11-26T08:00:00Z", GitCommit: "0123456789abcdef0123456789abcdef01234567"}
 			},
 		},
 		ctx: ctx, selected: "benchmarks", benchFlowOpen: true, loaded: true, settingsLoaded: true, serveSupported: true,
@@ -173,19 +117,10 @@ func previewBase(ctx context.Context) *viewState {
 		recentServices:     seedPreviewRecentServices(model, engine),
 		registry: core.Registry{
 			Models: []core.ModelAsset{
-				{
-					Name: model, Format: "gguf", Available: true, Architecture: "llama",
-					SizeBytes: previewValue(int64(4 << 30)), Path: filepath.Join(root, "models", model), Deletable: true,
-				},
-				{
-					Name: "Preview-Small.gguf", Format: "gguf", Available: true, Architecture: "qwen3",
-					SizeBytes: previewValue(int64(2 << 30)), Path: filepath.Join(root, "models", "Preview-Small.gguf"), Deletable: true,
-				},
+				{Name: model, Format: "gguf", Available: true, Architecture: "llama", SizeBytes: previewValue(int64(4 << 30)), Path: filepath.Join(root, "models", model), Deletable: true},
+				{Name: "Preview-Small.gguf", Format: "gguf", Available: true, Architecture: "qwen3", SizeBytes: previewValue(int64(2 << 30)), Path: filepath.Join(root, "models", "Preview-Small.gguf"), Deletable: true},
 			},
-			Engines: []core.EngineAsset{{
-				Name: engine, Family: "llama-cpp", Source: l10n.TR("preview.source.engine_dir"),
-				Path: filepath.Join(root, "engines", "llama-server"), Deletable: true,
-			}},
+			Engines:         []core.EngineAsset{{Name: engine, Family: "llama-cpp", Source: l10n.TR("preview.source.engine_dir"), Path: filepath.Join(root, "engines", "llama-server"), Deletable: true}},
 			DefaultEngine:   engine,
 			TotalModelBytes: 6 << 30,
 			DiskFreeBytes:   previewValue(int64(160 << 30)),
@@ -206,76 +141,28 @@ func previewBase(ctx context.Context) *viewState {
 		reportExclusivities: seedPreviewReportExclusivities(),
 	}
 	s.loadSettings(s.settings)
-	seeded := core.RunSummary{
-		RunId: "preview-run", Path: "/preview/results/preview-run",
-		ModelName: previewValue(model), Engine: previewValue(engine),
-		Bundle: previewValue(inferyard.DefaultBundleCore), Status: "complete",
-		Sealed: true, Completeness: previewValue("complete"),
-		StartedAt: previewValue("2026-10-16T23:55:00Z"), FinishedAt: previewValue("2026-10-16T23:58:12Z"),
-	}
-	seeded.Score = &core.RunScore{Passed: 7, Valid: 13, Rate: previewValue(7.0 / 13)}
-	s.history = core.RunHistoryResponse{
-		ResultsRoot:    resultsRoot,
-		ScannedAt:      "2026-10-16T23:59:00Z",
-		StandaloneRuns: []core.RunSummary{seeded},
-	}
-	s.device.Snapshot = json.RawMessage(previewSnapshotMac48)
+	seeded := previewHistoryRun("preview-run", "", model, engine, inferyard.DefaultBundleCore, "complete", "complete", "", false, "2026-10-16T23:55:00Z", "2026-10-16T23:58:12Z", &core.RunScore{Passed: 7, Valid: 13, Rate: previewValue(7.0 / 13)})
+	s.history = core.RunHistoryResponse{ResultsRoot: resultsRoot, ScannedAt: "2026-10-16T23:59:00Z", StandaloneRuns: []core.RunSummary{seeded}}
+	s.device.Snapshot = previewSnapshotMac48
 	return s
 }
 
-func previewRunning(s *viewState) {
-	s.task.stage = "run"
-	s.progress.NextAction = "run"
-	s.progress.Bundles[0].Phase, s.progress.Bundles[0].NextAction = "run_incomplete", "run"
-	s.progress.Bundles[0].BlockedReason = previewValue("single_run_resume_not_supported")
-	s.engineState = core.EngineState{
-		State:       "running",
-		Family:      "llama-cpp",
-		Executable:  "llama-server",
-		Model:       s.model,
-		ModelKind:   "gguf",
-		ContextSize: 32768,
-		Pid:         42,
-		Endpoint:    "http://127.0.0.1:48857",
-		Candidate:   "/preview/candidate",
+func previewHistoryRun(id, batchID, model, engine, bundle, status, completeness, stopReason string, resumable bool, started, finished string, score *core.RunScore) core.RunSummary {
+	r := core.RunSummary{
+		RunId: id, Path: "/preview/results/" + id, ModelName: previewValue(model), Engine: previewValue(engine),
+		Bundle: previewValue(bundle), Status: status, Sealed: status == "complete", Completeness: previewValue(completeness),
+		Resumable: resumable, StartedAt: previewValue(started), Score: score,
 	}
-	s.tasks = []core.RunTask{{TaskId: "preview-run", State: "running", Bundle: previewValue(inferyard.DefaultBundleCore), RunPath: previewValue("/preview/results/preview-run"), StartedAt: previewValue("2026-10-16T23:59:08Z")}}
-	s.runProgress = &core.RunProgress{Done: 42, Total: previewValue(int64(120)), CurrentCaseId: previewValue("preview-case-043")}
-}
-
-func previewSpeedRunning(s *viewState) {
-	s.selected = "benchmarks"
-	s.benchFlowOpen = true
-	if s.speed == nil {
-		s.speed = &speedWorkspace{context: inferyard.ContextSpeed64K}
+	if batchID != "" {
+		r.BatchId = previewValue(batchID)
 	}
-	s.speed.selected = true
-	s.engineState = core.EngineState{
-		State:       "running",
-		Family:      "llama-cpp",
-		Executable:  "llama-server",
-		Model:       s.model,
-		ModelKind:   "gguf",
-		ContextSize: inferyard.ContextSpeed64K,
-		Pid:         42,
-		Endpoint:    "http://127.0.0.1:48857",
+	if stopReason != "" {
+		r.StopReason = previewValue(stopReason)
 	}
-	task := &speedTask{
-		id:              "preview-speed-live",
-		model:           s.model,
-		engine:          s.engine,
-		context:         inferyard.ContextSpeed64K,
-		stage:           speedMeasuring,
-		completed:       2,
-		budget:          300,
-		startedAt:       "2026-10-16T23:59:12Z",
-		selectionModel:  s.model,
-		selectionEngine: s.engine,
+	if finished != "" {
+		r.FinishedAt = previewValue(finished)
 	}
-	for i := range 2 {
-		task.samples = append(task.samples, previewSpeedSample(inferyard.ContextSpeed64K, i))
-	}
-	s.speed.current = task
+	return r
 }
 
 func previewCompleted(s *viewState) {
@@ -286,90 +173,20 @@ func previewCompleted(s *viewState) {
 	for i := range s.progress.Bundles {
 		s.progress.Bundles[i].Phase, s.progress.Bundles[i].NextAction = "run_complete", "none"
 	}
-	batchID := "preview-batch-01"
-	partialRun := core.RunSummary{
-		RunId:        "preview-batch-run",
-		Path:         "/preview/results/preview-batch-run",
-		BatchId:      previewValue(batchID),
-		ModelName:    previewValue("Preview-Small.gguf"),
-		Engine:       previewValue(s.engine),
-		Bundle:       previewValue(inferyard.DefaultBundlePelican),
-		Status:       "partial",
-		Sealed:       false,
-		Completeness: previewValue("partial"),
-		StopReason:   previewValue("interrupted_checkpoint"),
-		Resumable:    true,
-		StartedAt:    previewValue("2026-10-17T00:12:00Z"),
-		Score:        &core.RunScore{Passed: 2, Valid: 5, Rate: previewValue(0.4)},
-	}
-	batchFailedRun := core.RunSummary{
-		RunId:        "preview-batch-failed",
-		Path:         "/preview/results/preview-batch-failed",
-		BatchId:      previewValue(batchID),
-		ModelName:    previewValue("Preview-Small.gguf"),
-		Engine:       previewValue(s.engine),
-		Bundle:       previewValue(inferyard.DefaultBundleCore),
-		Status:       "failed",
-		Sealed:       false,
-		Completeness: previewValue("incomplete"),
-		StopReason:   previewValue("engine_connection_lost"),
-		Resumable:    true,
-		StartedAt:    previewValue("2026-10-17T00:08:00Z"),
-		FinishedAt:   previewValue("2026-10-17T00:09:45Z"),
-		Score:        &core.RunScore{Passed: 4, Valid: 6, Failed: 2},
-	}
+	const batchID = "preview-batch-01"
 	s.history.Batches = []core.BatchSummary{{
-		BatchId: batchID,
-		Path:    "/preview/results/" + batchID,
-		Runs:    []core.RunSummary{partialRun, batchFailedRun},
+		BatchId: batchID, Path: "/preview/results/" + batchID,
+		Runs: []core.RunSummary{
+			previewHistoryRun("preview-batch-run", batchID, "Preview-Small.gguf", s.engine, inferyard.DefaultBundlePelican, "partial", "partial", "interrupted_checkpoint", true, "2026-10-17T00:12:00Z", "", &core.RunScore{Passed: 2, Valid: 5, Rate: previewValue(0.4)}),
+			previewHistoryRun("preview-batch-failed", batchID, "Preview-Small.gguf", s.engine, inferyard.DefaultBundleCore, "failed", "incomplete", "engine_connection_lost", true, "2026-10-17T00:08:00Z", "2026-10-17T00:09:45Z", &core.RunScore{Passed: 4, Valid: 6, Failed: 2}),
+		},
 	}}
-
-	smallComplete := core.RunSummary{
-		RunId:        "preview-run-small",
-		Path:         "/preview/results/preview-run-small",
-		ModelName:    previewValue("Preview-Small.gguf"),
-		Engine:       previewValue("mlx-lm · 0.32.2"),
-		Bundle:       previewValue(inferyard.DefaultBundleCore),
-		Status:       "complete",
-		Sealed:       true,
-		Completeness: previewValue("complete"),
-		StartedAt:    previewValue("2026-10-16T23:30:00Z"),
-		FinishedAt:   previewValue("2026-10-16T23:32:18Z"),
-		Score:        &core.RunScore{Passed: 10, Valid: 13, Rate: previewValue(10.0 / 13)},
-	}
-	failedStandalone := core.RunSummary{
-		RunId:        "preview-failed-run",
-		Path:         "/preview/results/preview-failed-run",
-		ModelName:    previewValue(s.model),
-		Engine:       previewValue(s.engine),
-		Bundle:       previewValue(inferyard.DefaultBundleCore),
-		Status:       "failed",
-		Sealed:       false,
-		Completeness: previewValue("incomplete"),
-		StopReason:   previewValue("engine_connection_lost"),
-		Resumable:    false,
-		StartedAt:    previewValue("2026-10-16T22:15:00Z"),
-		FinishedAt:   previewValue("2026-10-16T22:16:04Z"),
-	}
-	cancelledStandalone := core.RunSummary{
-		RunId:        "preview-cancelled-run",
-		Path:         "/preview/results/preview-cancelled-run",
-		ModelName:    previewValue("Preview-Small.gguf"),
-		Engine:       previewValue(s.engine),
-		Bundle:       previewValue(inferyard.DefaultBundlePelican),
-		Status:       "cancelled",
-		Sealed:       false,
-		Completeness: previewValue("incomplete"),
-		StopReason:   previewValue("user_cancelled"),
-		Resumable:    false,
-		StartedAt:    previewValue("2026-10-16T21:40:00Z"),
-		FinishedAt:   previewValue("2026-10-16T21:40:28Z"),
-	}
-	s.history.StandaloneRuns = append(s.history.StandaloneRuns[:1], smallComplete, failedStandalone, cancelledStandalone)
-	s.reports = []core.ReportSummary{
-		previewReportSummary("preview-report"),
-		previewReportSummary("compare-report"),
-	}
+	s.history.StandaloneRuns = append(s.history.StandaloneRuns[:1],
+		previewHistoryRun("preview-run-small", "", "Preview-Small.gguf", "mlx-lm · 0.32.2", inferyard.DefaultBundleCore, "complete", "complete", "", false, "2026-10-16T23:30:00Z", "2026-10-16T23:32:18Z", &core.RunScore{Passed: 10, Valid: 13, Rate: previewValue(10.0 / 13)}),
+		previewHistoryRun("preview-failed-run", "", s.model, s.engine, inferyard.DefaultBundleCore, "failed", "incomplete", "engine_connection_lost", false, "2026-10-16T22:15:00Z", "2026-10-16T22:16:04Z", nil),
+		previewHistoryRun("preview-cancelled-run", "", "Preview-Small.gguf", s.engine, inferyard.DefaultBundlePelican, "cancelled", "incomplete", "user_cancelled", false, "2026-10-16T21:40:00Z", "2026-10-16T21:40:28Z", nil),
+	)
+	s.reports = []core.ReportSummary{previewReportSummary("preview-report"), previewReportSummary("compare-report")}
 	seedPreviewSpeedHistory(s)
 }
 
@@ -377,26 +194,133 @@ func previewDetailFixture(id string) *core.RunTaskDetail {
 	return &core.RunTaskDetail{
 		Task: core.RunTask{TaskId: id, Kind: "run", State: "running", Bundle: previewValue(inferyard.DefaultBundleCore), RunId: previewValue("preview-run"), RunPath: previewValue("/preview/results/preview-run"), StartedAt: previewValue("2026-10-16T23:59:08Z")},
 		Progress: &core.RunProgress{Done: 42, Total: previewValue(int64(120)), Phase: previewValue("formal"), CurrentCaseId: previewValue("preview-case-043"), Cases: []core.CaseProgress{
-			{
-				CaseId:       "preview-case-001",
-				State:        "completed",
-				Category:     previewValue(l10n.TR("preview.fixture.category")),
-				QualityState: previewValue("pass"),
-				DurationMs:   previewValue(1240.0),
-				Prompt:       previewValue("Compute 24 * 17 and output only the final integer."),
-				Response:     previewValue("408"),
-			},
-			{
-				CaseId:        "preview-case-002",
-				State:         "failed",
-				Category:      previewValue(l10n.TR("preview.fixture.category")),
-				ErrorCategory: previewValue("preview_failure"),
-				Prompt:        previewValue("Summarize the key trade-offs between KV cache quantization and attention throughput in two sentences."),
-			},
+			{CaseId: "preview-case-001", State: "completed", Category: previewValue(l10n.TR("preview.fixture.category")), QualityState: previewValue("pass"), DurationMs: previewValue(1240.0), Prompt: previewValue("Compute 24 * 17 and output only the final integer."), Response: previewValue("408")},
+			{CaseId: "preview-case-002", State: "failed", Category: previewValue(l10n.TR("preview.fixture.category")), ErrorCategory: previewValue("preview_failure"), Prompt: previewValue("Summarize the key trade-offs between KV cache quantization and attention throughput in two sentences.")},
 		}},
 		Resources: append(append(
 			previewResourceSamples(1, "2026-10-17T00:00:00Z", 10<<30, 2<<30, 120),
 			previewResourceSamples(6, "2026-10-17T00:00:01Z", 9<<30, 3<<30, 240)...),
 			previewResourceSamples(11, "2026-10-17T00:00:02Z", 10<<30, 2<<30, 180)...),
+	}
+}
+
+func previewResourceSamples(seq int64, utc string, available, rss int64, cpu float64) []core.ResourceSample {
+	stamp, _ := time.Parse(time.RFC3339Nano, utc)
+	rows := make([]core.ResourceSample, 0, 5)
+	for i, item := range []struct {
+		metric, name, unit string
+		value              float64
+	}{
+		{"system_mem_available", "preview:available", "bytes", float64(available)},
+		{"service_rss", "preview:rss", "bytes", float64(rss)},
+		{"service_cpu_percent", "preview:cpu", "%", cpu},
+		{"temperature", "AppleSMC:Tg0C", "celsius", 40 + cpu/20},
+		{"temperature", "AppleSMC:Tp0C", "celsius", 50 + cpu/20},
+	} {
+		start := stamp.UnixNano() + int64(i)*1_000_000
+		rows = append(rows, core.ResourceSample{
+			Source: core.ResourceSource{Metric: item.metric, Name: item.name, Unit: item.unit, Collector: "preview", ClockID: "preview-clock"},
+			Seq:    seq + int64(i), Utc: utc, ReadStartedNs: start, ReadFinishedNs: start + 100_000,
+			Phase: "formal", Value: previewValue(item.value),
+		})
+	}
+	return rows
+}
+
+func previewDenseResources(s *viewState) {
+	s.detailID = "dense-resources"
+	s.detail = previewDetailFixture(s.detailID)
+	s.detail.Task.State, s.detail.Resources, s.downloads = "done", nil, nil
+	for i := range 158 {
+		utc := time.Date(2026, 10, 20, 9, 21, i, 570000000, time.UTC).Format(time.RFC3339Nano)
+		s.detail.Resources = append(s.detail.Resources, previewResourceSamples(int64(i*5+1), utc, int64(3<<30)+int64(i%18)*(1<<24), 1<<28, 0)[:2]...)
+	}
+}
+
+func previewMultiSensorResources(s *viewState) {
+	s.detailID = "multi-sensor-resources"
+	s.detail = previewDetailFixture(s.detailID)
+	s.detail.Task.State, s.detail.Resources, s.downloads = "done", nil, nil
+	for i := range 32 {
+		utc := time.Date(2026, 10, 20, 9, 21, i, 0, time.UTC).Format(time.RFC3339Nano)
+		rows := previewResourceSamples(int64(i*5+1), utc, 3<<30, 1<<28, 120+float64(i%12)*10)
+		if i == 16 {
+			rows[4].Value, rows[4].MissingReason = nil, previewValue("smc_source_unavailable")
+		}
+		s.detail.Resources = append(s.detail.Resources, rows...)
+	}
+}
+
+func previewLibraryEdgeStatesScene(s *viewState) {
+	s.selected, s.downloads = "models", nil
+	extraRoot := "/preview/extra-models"
+	s.registry.ModelRoots = append(s.registry.ModelRoots, extraRoot)
+	s.settings.Settings.ExtraModelsRoots, s.settings.Effective.ExtraModelsRoots = []string{extraRoot}, []string{extraRoot}
+	s.registry.Models = append(s.registry.Models, core.ModelAsset{
+		Name: "DeepSeek-R1-Distill-32B-Q4_K_M.gguf", Format: "gguf", Architecture: "qwen2", Available: false,
+		SizeBytes: previewValue(int64(19 << 30)), Path: "/Volumes/ExternalSSD/models/DeepSeek-R1-Distill-32B-Q4_K_M.gguf",
+	})
+	brokenName := l10n.TRf("preview.engine.local_name", "family", "vllm")
+	s.registry.Engines = append(s.registry.Engines, core.EngineAsset{Name: brokenName, Family: "vllm", Kind: "local_installation", Source: l10n.TR("preview.source.local_manifest"), Path: "/preview/vllm.json"})
+	s.settings.Settings.EngineInstallations = append(s.settings.Settings.EngineInstallations, "/preview/vllm.json")
+	if s.checks.Engines == nil {
+		s.checks.Engines = map[string]core.EngineEligibility{}
+	}
+	s.checks.Engines[brokenName] = core.EngineEligibility{State: core.EngineCheckIneligible, Family: "vllm", VerificationScope: "installation", Reason: "local_engine_python_venv_required"}
+}
+
+func previewLibraryModelCardsScene(s *viewState) {
+	s.selected = "models"
+	modelsRoot := emptyText(s.settings.Effective.ModelsRoot)
+	if modelsRoot == "" {
+		modelsRoot = "/preview/models"
+	}
+	qwen4bDir := modelsRoot + "/qwen3-4b-q4km"
+	s.registry.Models = []core.ModelAsset{
+		{Name: "Qwen3-4B-Q4_K_M.gguf", Format: "gguf", Architecture: "qwen3", ContextLength: previewValue(int64(40960)), SizeBytes: previewValue(int64(2497280256)), Available: true, Path: qwen4bDir + "/Qwen3-4B-Q4_K_M.gguf", Deletable: true},
+		{Name: "Ternary-Bonsai-2.5-27B-PTQ1_0.gguf", Format: "gguf", Architecture: "bonsai", ContextLength: previewValue(int64(32768)), SizeBytes: previewValue(int64(5993834848)), Available: true, Path: modelsRoot + "/Ternary-Bonsai-2.5-27B-PTQ1_0.gguf", Deletable: true},
+		{Name: "Qwen3-0.6B-4bit", Format: "directory", Architecture: "qwen3", ContextLength: previewValue(int64(40960)), SizeBytes: previewValue(int64(420000000)), Available: true, Path: modelsRoot + "/Qwen3-0.6B-4bit", Deletable: true},
+		{Name: "Custom-Local-Llama-8B-Q5_K_M.gguf", Format: "gguf", Architecture: "llama", ContextLength: previewValue(int64(8192)), SizeBytes: previewValue(int64(6150000000)), Available: true, Path: modelsRoot + "/Custom-Local-Llama-8B-Q5_K_M.gguf", Deletable: true},
+		{Name: "Qwen3-0.6B-Q8_0.gguf", Format: "gguf", Architecture: "qwen3", ContextLength: previewValue(int64(40960)), SizeBytes: previewValue(int64(639446688)), Available: true, Path: modelsRoot + "/Qwen3-0.6B-Q8_0.gguf", Deletable: true},
+		{Name: "DeepSeek-R1-Distill-32B-Q4_K_M.gguf", Format: "gguf", Architecture: "qwen2", ContextLength: previewValue(int64(32768)), SizeBytes: previewValue(int64(19 << 30)), Available: false, Reason: "path_missing", Path: "/Volumes/ExternalSSD/models/DeepSeek-R1-Distill-32B-Q4_K_M.gguf"},
+	}
+	s.registry.TotalModelBytes = 2497280256 + 5993834848 + 420000000 + 6150000000 + 639446688 + (19 << 30)
+	s.model = "Qwen3-4B-Q4_K_M.gguf"
+	if s.modelEvidence == nil {
+		s.modelEvidence = map[string]core.ModelEvidenceSummary{}
+	}
+	s.modelEvidence[core.NormalizeModelEvidenceKey("Qwen3-4B-Q4_K_M.gguf")] = core.ModelEvidenceSummary{
+		Best:     &core.EngineSpeedRecord{Engine: "llama-cpp", TokensPerSecond: 68.4, ReportRef: "preview-report"},
+		ByEngine: []core.EngineSpeedRecord{{Engine: "llama-cpp", TokensPerSecond: 68.4, ReportRef: "preview-report"}, {Engine: "lmstudio", TokensPerSecond: 61.2, ReportRef: "preview-report"}},
+	}
+	s.modelEvidence[core.NormalizeModelEvidenceKey("Ternary-Bonsai-2.5-27B-PTQ1_0.gguf")] = core.ModelEvidenceSummary{
+		Best:     &core.EngineSpeedRecord{Engine: "llama-cpp", TokensPerSecond: 34.8, ReportRef: "preview-report"},
+		ByEngine: []core.EngineSpeedRecord{{Engine: "llama-cpp", TokensPerSecond: 34.8, ReportRef: "preview-report"}},
+	}
+	qwenEntry, _ := core.CatalogEntryByID("model-qwen3-4b-q4km")
+	smolEntry, _ := core.CatalogEntryByID("model-smollm2-135m")
+	s.downloads = []core.DownloadTask{
+		{TaskId: "preview-dl-qwen4b-done", Kind: "model", State: "done", SourceUrl: qwenEntry.MirrorURL, OutName: "qwen3-4b-q4km", OutDir: qwen4bDir, FileName: previewValue("Qwen3-4B-Q4_K_M.gguf"), DownloadedBytes: qwenEntry.Bytes, TotalBytes: previewValue(qwenEntry.Bytes)},
+		{TaskId: "preview-dl-smollm2-active", Kind: "model", State: "downloading", SourceUrl: smolEntry.MirrorURL, OutName: "smollm2-135m", OutDir: modelsRoot + "/smollm2-135m", FileName: previewValue("SmolLM2-135M-Instruct-Q4_K_M.gguf"), DownloadedBytes: smolEntry.Bytes / 2, TotalBytes: previewValue(smolEntry.Bytes), BytesPerSecond: previewValue(float64(18 << 20))},
+	}
+}
+
+func previewNotificationsScene(s *viewState) {
+	previewCompleted(s)
+	s.selected = "benchmarks"
+	nc := s.notifications()
+	nc.items, nc.nextID = nil, 0
+	baseTime, hold := time.Date(2026, 10, 17, 0, 0, 0, 0, time.UTC), 10*time.Minute
+	for _, n := range []studioNotification{
+		{Key: "dl:preview-polystrata-blocked:failed", Title: l10n.TR("desktop.notif.download.polystrata.failed.title"), Body: l10n.TRf("notif.download.polystrata.failed.body", "label", "PolyStrata · coder · IQ1_M"), Kind: stateDanger, CreatedAt: baseTime.Add(-4 * time.Minute), AutoDismissAfter: hold, NeedsDecision: true, Primary: &notificationAction{Label: l10n.TR("notif.action.view_and_retry"), OnClick: func() { s.navigateTo("engines", "") }}},
+		{Key: "engine-updates:preview", Title: l10n.TR("notif.engine_updates.available.title"), Body: l10n.TRf("notif.engine_updates.available.body", "count", 1, "engines", "llama.cpp (b11146)"), Kind: stateInfo, CreatedAt: baseTime.Add(-2 * time.Minute), AutoDismissAfter: hold, Primary: &notificationAction{Label: l10n.TR("notif.action.view_engines"), OnClick: func() { s.navigateTo("engines", "") }}},
+		{Key: "report:preview-report", Title: l10n.TR("common.report_ready"), Body: l10n.TRf("notif.report_created.body_id", "id", "preview-report"), Kind: stateSuccess, CreatedAt: baseTime.Add(-30 * time.Second), AutoDismissAfter: hold, Primary: &notificationAction{Label: l10n.TR("common.action.view_report"), OnClick: func() { s.openReport("preview-report") }}},
+		{Key: "run:preview-run:done", Title: l10n.TRf("desktop.notif.run.done.title", "name", l10n.TRf("desktop.notif.run.name_bundle", "bundle", inferyard.DefaultBundleCore)), Body: l10n.TR("notif.run.done.body"), Kind: stateSuccess, CreatedAt: baseTime.Add(-8 * time.Minute), Primary: &notificationAction{Label: l10n.TR("notif.action.view_details"), OnClick: func() { s.navigateTo("benchmarks", ""); s.selectTask("preview-run") }}},
+	} {
+		s.pushNotification(n)
+	}
+	if len(nc.items) > 0 {
+		nc.items[0].VisibleOnScreen = false
+		nc.items = append(nc.items[1:], nc.items[0])
 	}
 }

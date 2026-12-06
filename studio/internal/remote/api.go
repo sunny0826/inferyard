@@ -74,46 +74,32 @@ const (
 	PairingReject  PairingOption = "reject_pair"
 )
 
-type HostKeyOption string
-
-const (
-	HostKeyTrustOnce    HostKeyOption = "trust_once"
-	HostKeyTrustAndSave HostKeyOption = "trust_and_save"
-	HostKeyReject       HostKeyOption = "reject"
-)
-
 var (
-	ErrNotImplemented      = errors.New("remote hub not implemented")
 	ErrPeerOffline         = errors.New("remote node peer offline")
 	ErrNodeOffline         = errors.New("remote node offline")
 	ErrUnauthorized        = errors.New("remote node unauthorized")
-	ErrHostKeyChanged      = errors.New("ssh host key changed")
 	ErrCLIOutdated         = errors.New("remote node CLI outdated")
 	ErrPlatformUnknown     = errors.New("remote node platform unknown")
 	ErrPairingExpired      = errors.New("pairing session expired or unknown")
 	ErrPairingRejected     = errors.New("pairing request rejected")
 	ErrInvalidOption       = errors.New("invalid explicit decision option")
-	ErrInvalidSSHCommand   = errors.New("invalid or unsafe ssh command")
 	ErrInvalidNodeEndpoint = errors.New("invalid remote node endpoint")
 	ErrInvalidWorkspace    = errors.New("invalid remote workspace")
-	ErrHostKeyRejected     = errors.New("ssh host key rejected")
 	ErrTunnelNotFound      = errors.New("tunnel not found")
 	ErrTunnelPortExhaust   = errors.New("no available local tunnel ports")
 )
 
 type HubConfig struct {
-	DataDir          string
-	ListenAddr       string
-	HTTPJoinAddr     string
-	UDPJoinAddr      string
-	TunnelPortMin    int
-	TunnelPortMax    int
-	CLIVersion       string
-	DownloadSource   string
-	DownloadProxy    string
-	CandidateHosts   []string
-	KnownHostsPath   string
-	DisableAutoStart bool
+	DataDir        string
+	ListenAddr     string
+	HTTPJoinAddr   string
+	UDPJoinAddr    string
+	TunnelPortMin  int
+	TunnelPortMax  int
+	CLIVersion     string
+	DownloadSource string
+	DownloadProxy  string
+	CandidateHosts []string
 }
 
 type PairingSessionOptions struct {
@@ -225,49 +211,6 @@ type TunnelInfo struct {
 	CreatedAt   time.Time `json:"created_at"`
 }
 
-type ParsedSSHCommand struct {
-	User         string `json:"user"`
-	Host         string `json:"host"`
-	Port         int    `json:"port"`
-	IdentityFile string `json:"identity_file,omitempty"`
-	ProxyJump    string `json:"proxy_jump,omitempty"`
-	RawTarget    string `json:"raw_target"`
-}
-
-type SSHConnectRequest struct {
-	Command        string `json:"command"`
-	DisplayName    string `json:"display_name,omitempty"`
-	Password       string `json:"-"`
-	CLIVersion     string `json:"cli_version,omitempty"`
-	DownloadSource string `json:"download_source,omitempty"`
-	DownloadProxy  string `json:"download_proxy,omitempty"`
-}
-
-type HostKeyRequest struct {
-	RequestID         string          `json:"request_id"`
-	Host              string          `json:"host"`
-	Port              int             `json:"port"`
-	KeyType           string          `json:"key_type"`
-	FingerprintSHA256 string          `json:"fingerprint_sha256"`
-	KnownHostsPath    string          `json:"known_hosts_path,omitempty"`
-	RequestedAt       time.Time       `json:"requested_at"`
-	Options           []HostKeyOption `json:"options"`
-}
-
-type HostKeyDecision struct {
-	RequestID string        `json:"request_id"`
-	Option    HostKeyOption `json:"option"`
-}
-
-type SSHSession struct {
-	NodeID           string    `json:"node_id"`
-	Host             string    `json:"host"`
-	Port             int       `json:"port"`
-	User             string    `json:"user"`
-	RemoteTunnelPort int       `json:"remote_tunnel_port"`
-	ConnectedAt      time.Time `json:"connected_at"`
-}
-
 type RPCError struct {
 	Code    string         `json:"code"`
 	Message string         `json:"message"`
@@ -289,8 +232,6 @@ type HubEventType string
 const (
 	HubEventPairingRequested HubEventType = "pairing.requested"
 	HubEventPairingResolved  HubEventType = "pairing.resolved"
-	HubEventHostKeyRequested HubEventType = "ssh.hostkey_requested"
-	HubEventHostKeyResolved  HubEventType = "ssh.hostkey_resolved"
 	HubEventPeerConnected    HubEventType = "peer.connected"
 	HubEventPeerDisconnected HubEventType = "peer.disconnected"
 	HubEventPeerEvent        HubEventType = "peer.event"
@@ -304,7 +245,6 @@ type HubEvent struct {
 	EventName string          `json:"event_name,omitempty"`
 	Peer      *NodePeerInfo   `json:"peer,omitempty"`
 	Pairing   *PairingRequest `json:"pairing,omitempty"`
-	HostKey   *HostKeyRequest `json:"host_key,omitempty"`
 	Tunnel    *TunnelInfo     `json:"tunnel,omitempty"`
 	Payload   json.RawMessage `json:"payload,omitempty"`
 	Reason    string          `json:"reason,omitempty"`
@@ -339,12 +279,6 @@ type Hub interface {
 	OpenTunnel(ctx context.Context, req OpenTunnelRequest) (TunnelInfo, error)
 	CloseTunnel(tunnelID string) error
 	Tunnels() []TunnelInfo
-
-	ParseSSHCommand(raw string) (ParsedSSHCommand, error)
-	ConnectSSH(ctx context.Context, req SSHConnectRequest) (SSHSession, error)
-	PendingHostKeyRequests() []HostKeyRequest
-	DecideHostKey(decision HostKeyDecision) error
-	DisconnectSSH(nodeID string) error
 
 	SubscribeEvents() (<-chan HubEvent, func())
 }

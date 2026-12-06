@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/remote"
 )
 
@@ -37,15 +36,12 @@ func requireLANE2E(t *testing.T) {
 }
 
 func parseEnvDuration(name string, fallback time.Duration) time.Duration {
-	raw := strings.TrimSpace(os.Getenv(name))
-	if raw == "" {
-		return fallback
+	if raw := strings.TrimSpace(os.Getenv(name)); raw != "" {
+		if parsed, err := time.ParseDuration(raw); err == nil && parsed > 0 {
+			return parsed
+		}
 	}
-	parsed, err := time.ParseDuration(raw)
-	if err != nil || parsed <= 0 {
-		return fallback
-	}
-	return parsed
+	return fallback
 }
 
 func isFakeIPv4(ip net.IP) bool {
@@ -68,11 +64,8 @@ func isIgnoredWindowsVEthernet(name string) bool {
 
 func TestRemoteNodeHostInterfacesAndHyperVFilter(t *testing.T) {
 	requireLANE2E(t)
-
 	hub, err := remote.NewHub(remote.HubConfig{
-		DataDir:    filepath.Join(t.TempDir(), "hub-ifaces"),
-		ListenAddr: ":0",
-		CLIVersion: "0.0.25",
+		DataDir: filepath.Join(t.TempDir(), "hub-ifaces"), ListenAddr: ":0", CLIVersion: "0.0.25",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -86,7 +79,6 @@ func TestRemoteNodeHostInterfacesAndHyperVFilter(t *testing.T) {
 	if err != nil {
 		t.Fatalf("StartPairingSession: %v", err)
 	}
-
 	candidateSet := make(map[string]bool, len(session.Candidates))
 	for _, cand := range session.Candidates {
 		candidateSet[cand.Host] = true
@@ -113,13 +105,10 @@ func TestRemoteNodeHostInterfacesAndHyperVFilter(t *testing.T) {
 		var ipv4s []string
 		for _, addr := range addrs {
 			ip, _, parseErr := net.ParseCIDR(addr.String())
-			if parseErr != nil {
+			if parseErr != nil || ip.To4() == nil {
 				continue
 			}
 			ip4 := ip.To4()
-			if ip4 == nil {
-				continue
-			}
 			ipv4s = append(ipv4s, ip4.String())
 			if runtime.GOOS == "windows" && strings.HasPrefix(strings.ToLower(iface.Name), "vethernet") {
 				if isIgnoredWindowsVEthernet(iface.Name) {
@@ -139,23 +128,15 @@ func TestRemoteNodeHostInterfacesAndHyperVFilter(t *testing.T) {
 
 func TestRemoteNodeLANRealBroadcast(t *testing.T) {
 	requireLANE2E(t)
-
 	cliPath := ResolveCLI(t)
 	env := NewEnv(t, cliPath)
-	hubDir := filepath.Join(t.TempDir(), "hub-lan")
 
-	listenAddr := ""
-	udpAddr := ""
+	listenAddr, udpAddr := "", ""
 	if rawPort := strings.TrimSpace(os.Getenv("INFERYARD_LAN_HUB_PORT")); rawPort != "" {
-		listenAddr = ":" + rawPort
-		udpAddr = ":" + rawPort
+		listenAddr, udpAddr = ":"+rawPort, ":"+rawPort
 	}
-
 	hub, err := remote.NewHub(remote.HubConfig{
-		DataDir:     hubDir,
-		ListenAddr:  listenAddr,
-		UDPJoinAddr: udpAddr,
-		CLIVersion:  "0.0.25",
+		DataDir: filepath.Join(t.TempDir(), "hub-lan"), ListenAddr: listenAddr, UDPJoinAddr: udpAddr, CLIVersion: "0.0.25",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -164,21 +145,12 @@ func TestRemoteNodeLANRealBroadcast(t *testing.T) {
 		t.Fatal(err)
 	}
 	env.Options.RemoteHub = hub
-	svc, err := core.New(context.Background(), env.Options)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		_ = svc.Shutdown(ctx)
-	}()
+	svc := newTestService(t, env, 10*time.Second, false)
 
 	session, apiErr := svc.StartNodePairing(context.Background(), remote.PairingSessionOptions{})
 	if apiErr != nil {
 		t.Fatalf("StartNodePairing: %+v", apiErr)
 	}
-
 	var lanHosts []string
 	for _, cand := range session.Candidates {
 		if ip := net.ParseIP(cand.Host); ip != nil && !ip.IsLoopback() {
@@ -202,29 +174,19 @@ func TestRemoteNodeLANRealBroadcast(t *testing.T) {
 		t.Fatalf("parse udp addr %q: %v", udpProvider.UDPAddr(), err)
 	}
 	if listenAddr == "" && udpPort == fmt.Sprint(remote.DefaultHubPort) {
-		expectedZeroIP := "inferyard join " + session.FormattedCode
-		if session.CLICommand != expectedZeroIP {
+		if expectedZeroIP := "inferyard join " + session.FormattedCode; session.CLICommand != expectedZeroIP {
 			t.Fatalf("expected zero-IP CLI command %q on default port %d, got %q", expectedZeroIP, remote.DefaultHubPort, session.CLICommand)
 		}
 	}
+	verifyJoinScripts(t, net.JoinHostPort(lanHosts[0], hubPort), session.Code)
 
-	primaryLAN := lanHosts[0]
-	verifyJoinScripts(t, net.JoinHostPort(primaryLAN, hubPort), session.Code)
-
-	ready := lanReadyPayload{
-		Code:           session.Code,
-		FormattedCode:  session.FormattedCode,
-		HubAddr:        hub.Addr(),
-		HTTPJoinAddr:   hub.HTTPJoinAddr(),
-		UDPAddr:        udpProvider.UDPAddr(),
-		LANHosts:       lanHosts,
-		CLICommand:     session.CLICommand,
-		UnixCommand:    session.UnixCommand,
-		WindowsCommand: session.WindowsCommand,
-		ExpiresAt:      session.ExpiresAt.Format(time.RFC3339),
-	}
 	if readyPath := strings.TrimSpace(os.Getenv("INFERYARD_LAN_READY_FILE")); readyPath != "" {
-		raw, err := json.MarshalIndent(ready, "", "  ")
+		raw, err := json.MarshalIndent(lanReadyPayload{
+			Code: session.Code, FormattedCode: session.FormattedCode, HubAddr: hub.Addr(),
+			HTTPJoinAddr: hub.HTTPJoinAddr(), UDPAddr: udpProvider.UDPAddr(), LANHosts: lanHosts,
+			CLICommand: session.CLICommand, UnixCommand: session.UnixCommand, WindowsCommand: session.WindowsCommand,
+			ExpiresAt: session.ExpiresAt.Format(time.RFC3339),
+		}, "", "  ")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -241,50 +203,28 @@ func TestRemoteNodeLANRealBroadcast(t *testing.T) {
 	if strings.TrimSpace(os.Getenv("INFERYARD_LAN_SKIP_AGENT")) == "1" {
 		agentStep = ""
 	}
-	t.Logf("\n=== LAN REAL E2E HUB READY ===\n"+
-		"Code:       %s\n"+
-		"Hub Addr:   %s (UDP: %s)\n"+
-		"LAN Hosts:  %v\n"+
-		"Run on another physical/LAN machine (zero-IP UDP broadcast):\n"+
-		"  1) %s\n"+
-		"%s"+
-		"===============================",
-		session.FormattedCode,
-		hub.Addr(),
-		udpProvider.UDPAddr(),
-		lanHosts,
-		joinStep,
-		agentStep,
-	)
+	t.Logf("\n=== LAN REAL E2E HUB READY ===\nCode:       %s\nHub Addr:   %s (UDP: %s)\nLAN Hosts:  %v\nRun on another physical/LAN machine (zero-IP UDP broadcast):\n  1) %s\n%s===============================",
+		session.FormattedCode, hub.Addr(), udpProvider.UDPAddr(), lanHosts, joinStep, agentStep)
 
 	waitTimeout := parseEnvDuration("INFERYARD_LAN_WAIT_TIMEOUT", 3*time.Minute)
-	deadline := time.Now().Add(waitTimeout)
 	var pairReq remote.PairingRequest
-	for time.Now().Before(deadline) {
+	waitUntil(t, waitTimeout, 100*time.Millisecond, "remote LAN peer to join code "+session.FormattedCode, func() bool {
 		if pending := svc.PendingPairingRequests(); len(pending) > 0 {
 			pairReq = pending[0]
-			break
+			return true
 		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	if pairReq.RequestID == "" {
-		t.Fatalf("timed out after %s waiting for remote LAN peer to join code %s", waitTimeout, session.FormattedCode)
-	}
-
+		return false
+	})
 	t.Logf("Received LAN pairing request: hostname=%q os=%s arch=%s source_ip=%s source_hint=%q hardware=%q",
 		pairReq.Hostname, pairReq.OS, pairReq.Arch, pairReq.SourceIP, pairReq.SourceHint, pairReq.HardwareSummary)
 
 	if strings.TrimSpace(os.Getenv("INFERYARD_LAN_ALLOW_LOOPBACK")) != "1" {
-		srcIP := net.ParseIP(strings.TrimSpace(pairReq.SourceIP))
-		if srcIP == nil || srcIP.IsLoopback() {
+		if srcIP := net.ParseIP(strings.TrimSpace(pairReq.SourceIP)); srcIP == nil || srcIP.IsLoopback() {
 			t.Fatalf("expected non-loopback cross-host LAN SourceIP, got %q", pairReq.SourceIP)
 		}
 	}
-
 	creds, apiErr := svc.DecideNodePairing(remote.PairingDecision{
-		RequestID:   pairReq.RequestID,
-		Option:      remote.PairingApprove,
-		DisplayName: "LAN-Real-E2E-Peer",
+		RequestID: pairReq.RequestID, Option: remote.PairingApprove, DisplayName: "LAN-Real-E2E-Peer",
 	})
 	if apiErr != nil {
 		t.Fatalf("DecideNodePairing: %+v", apiErr)
@@ -293,19 +233,10 @@ func TestRemoteNodeLANRealBroadcast(t *testing.T) {
 
 	if strings.TrimSpace(os.Getenv("INFERYARD_LAN_SKIP_AGENT")) != "1" {
 		agentTimeout := parseEnvDuration("INFERYARD_LAN_AGENT_TIMEOUT", 60*time.Second)
-		onlineDeadline := time.Now().Add(agentTimeout)
-		online := false
-		for time.Now().Before(onlineDeadline) {
-			if snap, err := svc.Node(creds.NodeID); err == nil && snap.Online {
-				online = true
-				break
-			}
-			time.Sleep(150 * time.Millisecond)
-		}
-		if !online {
-			t.Fatalf("LAN peer %s did not come online via `inferyard agent run` within %s", creds.NodeID, agentTimeout)
-		}
-
+		waitUntil(t, agentTimeout, 150*time.Millisecond, "LAN peer "+creds.NodeID+" online via `inferyard agent run`", func() bool {
+			snap, err := svc.Node(creds.NodeID)
+			return err == nil && snap.Online
+		})
 		snap, _ := svc.Node(creds.NodeID)
 		if !strings.Contains(snap.Record.Platform, "/") {
 			t.Fatalf("expected normalized os/arch platform, got %q", snap.Record.Platform)

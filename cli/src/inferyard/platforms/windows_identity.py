@@ -9,9 +9,8 @@ from pathlib import Path
 
 import psutil
 
-from inferyard.platforms.startup_arguments import model_argument
 from inferyard.errors import PreflightError
-from inferyard.platforms.identity import sanitized_arguments
+from inferyard.platforms.startup_arguments import verify_process_pipeline
 from inferyard.platforms.platform_io import durability
 from inferyard.platforms.windows_api import process_start
 
@@ -60,63 +59,44 @@ def verify_listener(pid, address, port):
     raise PreflightError("endpoint_pid_mismatch")
 
 
-def verify_process(config, model, engine, address, port):
-    endpoint = config["endpoint"]
-    pid, expected = endpoint["server_pid"], endpoint["process_start_ticks"]
-    if process_start_ticks(pid) != expected:
-        raise PreflightError("service_process_identity_changed")
-    try:
-        process = psutil.Process(pid)
-        if not os.path.samefile(process.exe(), engine.path):
-            raise PreflightError("service_binary_mismatch")
-        args = process_arguments(pid)[1:]
-        if sanitized_arguments(args) != config["engine"]["startup_args"]:
-            raise PreflightError("service_startup_arguments_mismatch")
-        if config["engine"].get("slots_debug") is True:
-            if process.environ().get("LLAMA_SERVER_SLOTS_DEBUG") != "1":
-                raise PreflightError("service_slots_debug_environment_mismatch")
-        model_path = model_argument(args)
-        if model_path is None:
-            raise PreflightError("service_model_mapping_unverified")
-        candidate = Path(model_path)
-        if not candidate.is_absolute():
-            candidate = Path(process.cwd()) / candidate
-        observed = candidate.stat()
-        if (observed.st_dev, observed.st_ino) != (model.device, model.inode):
-            raise PreflightError("service_model_argument_mismatch")
-        listener = verify_listener(pid, address, port)
-        if process_start_ticks(pid) != expected:
-            raise PreflightError("service_process_identity_changed")
-        gpu_backend = None
-        if config["engine"].get("backend") == "cuda":
-            cuda = Path(engine.path).parent / "ggml-cuda.dll"
-            if not cuda.is_file() or not any(
-                Path(mapping.path).name.lower() == "ggml-cuda.dll"
-                and os.path.samefile(mapping.path, cuda)
-                for mapping in process.memory_maps(grouped=True)
-            ):
-                raise PreflightError("cuda_backend_library_not_loaded")
-            gpu_backend = {
-                "backend": "cuda",
-                "loaded_library": str(cuda),
-                "source": "process_memory_maps",
-            }
-        return {
-            "pid": pid,
-            "start_ticks": expected,
-            "process_start_source": "GetProcessTimes:creation_FILETIME_100ns_since_1601",
-            "listener_inode": None,
-            "listener_identity": listener,
-            "listener_source": "GetExtendedTcpTable:owner_pid",
-            "binary": "verified",
-            "model_mapping": "not_observed",
-            "model_binding": "verified_startup_file_identity",
-            "endpoint": "verified",
-            "startup_args": sanitized_arguments(args),
-            **({"gpu_backend": gpu_backend} if gpu_backend else {}),
+def _cuda_backend(process, engine):
+    cuda = Path(engine.path).parent / "ggml-cuda.dll"
+    if not cuda.is_file() or not any(
+        Path(mapping.path).name.lower() == "ggml-cuda.dll" and os.path.samefile(mapping.path, cuda)
+        for mapping in process.memory_maps(grouped=True)
+    ):
+        raise PreflightError("cuda_backend_library_not_loaded")
+    return {
+        "gpu_backend": {
+            "backend": "cuda", "loaded_library": str(cuda), "source": "process_memory_maps",
         }
-    except (OSError, psutil.Error) as exc:
-        raise PreflightError("service_identity_unreadable") from exc
+    }
+
+
+def verify_process(config, model, engine, address, port):
+    return verify_process_pipeline(
+        config,
+        model,
+        engine,
+        get_start_ticks=process_start_ticks,
+        open_process=psutil.Process,
+        match_exe=lambda proc, eng: os.path.samefile(proc.exe(), eng.path),
+        read_args=lambda _proc, pid: process_arguments(pid)[1:],
+        has_slots_debug=lambda proc: proc.environ().get("LLAMA_SERVER_SLOTS_DEBUG") == "1",
+        read_cwd=lambda proc: Path(proc.cwd()),
+        check_listener=lambda _proc, pid, _pre: {
+            "process_start_source": "GetProcessTimes:creation_FILETIME_100ns_since_1601",
+            "listener_inode": None, "listener_identity": verify_listener(pid, address, port),
+            "listener_source": "GetExtendedTcpTable:owner_pid",
+        },
+        after_recheck=(
+            (lambda proc, _pid: _cuda_backend(proc, engine))
+            if config["engine"].get("backend") == "cuda"
+            else None
+        ),
+        model_binding="verified_startup_file_identity",
+        error_types=(OSError, psutil.Error),
+    )
 
 
 def _cpu_model():
@@ -130,37 +110,21 @@ def _cpu_model():
 
 
 def environment_snapshot(constants=None):
-    from inferyard.platforms.environment_constants import apply_constants, constant_value
+    from inferyard.platforms.environment_constants import base_environment_snapshot, constant_value
 
-    captured = constants or {}
     memory = psutil.virtual_memory()
     battery = psutil.sensors_battery()
-    return apply_constants(
-        {
-            "platform": "Windows",
-            "architecture": constant_value(constants, "architecture", platform.machine),
-            "kernel": constant_value(constants, "kernel", platform.release),
-            "os_release": constant_value(
-                constants, "os_release", lambda: {"ID": "Windows", "VERSION_ID": platform.version()}
-            ),
-            "cpu_flags": None,
-            "scaling_driver": None,
-            "cpu_policies": {"policies": [], "status": "unavailable"},
-            "cpu_model": captured.get("cpu_model") if constants is not None else _cpu_model(),
-            "memory_total_bytes": memory.total,
-            "logical_cpus": constant_value(constants, "logical_cpus", os.cpu_count),
-            "mem_available_bytes": memory.available,
-            "memory_source": "GlobalMemoryStatusEx:ullAvailPhys",
-            "ac_sources": {},
-            "ac_online": battery.power_plugged if battery is not None else None,
-            "profile": None,
-            "governor": None,
-            "epp": None,
-            "swap_pages": {},
-            "page_size_bytes": None,
-            "gpu": {"backend": "not_observed", "reason": "backend_requires_service_binding"},
-            "evidence_durability": constant_value(constants, "evidence_durability", durability),
-            "limitations": ["windows_thermal_power_policy_and_swap_counters_unavailable"],
-        },
+    return base_environment_snapshot(
         constants,
+        platform_value="Windows",
+        os_release=constant_value(
+            constants, "os_release", lambda: {"ID": "Windows", "VERSION_ID": platform.version()}
+        ),
+        cpu_model=constant_value(constants, "cpu_model", _cpu_model),
+        memory_total_bytes=memory.total,
+        mem_available_bytes=memory.available,
+        memory_source="GlobalMemoryStatusEx:ullAvailPhys",
+        ac_online=battery.power_plugged if battery is not None else None,
+        evidence_durability=constant_value(constants, "evidence_durability", durability),
+        limitations=["windows_thermal_power_policy_and_swap_counters_unavailable"],
     )

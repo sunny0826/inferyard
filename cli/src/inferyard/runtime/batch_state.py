@@ -7,53 +7,37 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from inferyard import SCHEMA_VERSION
-from inferyard.contracts.comparison_types import JSONRecord
 from inferyard.config.loader import LoadedConfig, validate_runtime_config
-from inferyard.config.plan_inputs import (
-    read_frozen_plan,
-    read_frozen_plan_with_artifacts,
-    source_bytes,
-)
-from inferyard.platforms.startup_arguments import replace_arguments
+from inferyard.config.plan_inputs import read_frozen_plan, read_frozen_plan_with_artifacts, source_bytes
+from inferyard.contracts.json_digest import validate_batch_envelope, JSONRecord
 from inferyard.contracts.engine_profiles import is_local
 from inferyard.contracts.validation import Document, json_bytes
 from inferyard.errors import ContractError, EvidenceError, PreflightError, UnsupportedFormat
 from inferyard.evidence.storage import atomic_bytes, read_json
 from inferyard.evidence.trial_evidence import cached_projection_evidence, verify_reference
-from inferyard.provenance import tool_source_hash
 from inferyard.platforms.identity import hash_file, process_start_ticks
+from inferyard.platforms.startup_arguments import replace_arguments
+from inferyard.provenance import tool_source_hash
+from inferyard.runtime.history_read import HistoryOptions, history, history_diagnostics
 
-from inferyard.contracts.batch_envelope import validate_batch_envelope
-from inferyard.runtime.history_state import HistoryOptions, history, history_diagnostics
+__all__ = [
+    "HistoryOptions", "apply_local_binding", "bind_service", "history",
+    "history_diagnostics", "open_batch", "remaining_budget", "require_replaced_service",
+]
 
-def _open_existing_batch(
-    root: Path,
-    source: Path | None,
-    diagnostic: bool,
-) -> tuple[JSONRecord, dict[str, LoadedConfig]]:
+
+def _open_existing_batch(root: Path, source: Path | None, diagnostic: bool) -> tuple[JSONRecord, dict[str, LoadedConfig]]:
     meta = read_json(root / "batch.json")
     try:
         validate_batch_envelope(meta)
-    except (
-        EvidenceError,
-        ContractError,
-        UnsupportedFormat,
-        KeyError,
-        TypeError,
-        ValueError,
-        IndexError,
-    ) as exc:
+    except (EvidenceError, ContractError, UnsupportedFormat, KeyError, TypeError, ValueError, IndexError) as exc:
         raise EvidenceError("batch_identity_or_tool_changed") from exc
     plan, loaded = read_frozen_plan(root / "frozen-plan/plan.json")
-    from inferyard.runtime.context_speed import is_speed
+    from inferyard.config.context_speed_profile import classify_verified_inputs
 
-    if is_speed(plan, loaded):
+    if any(classify_verified_inputs(plan, item.config.to_dict(), item.bundle.to_dict()) is not None for item in loaded.values()):
         raise PreflightError("context_speed_requires_new_plan_and_batch")
-    if (
-        meta.get("schema_version") != SCHEMA_VERSION
-        or meta.get("plan_sha256") != plan["plan_sha256"]
-        or meta.get("diagnostic") != diagnostic
-    ):
+    if meta.get("schema_version") != SCHEMA_VERSION or meta.get("plan_sha256") != plan["plan_sha256"] or meta.get("diagnostic") != diagnostic:
         raise EvidenceError("batch_identity_or_tool_changed")
     if source and read_frozen_plan(source)[0]["plan_sha256"] != plan["plan_sha256"]:
         raise EvidenceError("batch_plan_mismatch")
@@ -61,10 +45,7 @@ def _open_existing_batch(
 
 
 def _create_batch(
-    root: Path,
-    source: Path | None,
-    diagnostic: bool,
-    source_identity: str,
+    root: Path, source: Path | None, diagnostic: bool, source_identity: str
 ) -> tuple[JSONRecord, dict[str, LoadedConfig]]:
     if source is None:
         raise EvidenceError("batch_source_plan_required")
@@ -78,8 +59,7 @@ def _create_batch(
     references += [b["config"] for b in plan["runtime_bindings"]]
     for ref in references:
         if ref["path"] not in artifacts:
-            _, raw = source_bytes(source.parent, ref)
-            artifacts[ref["path"]] = raw
+            _, artifacts[ref["path"]] = source_bytes(source.parent, ref)
     for name, raw in artifacts.items():
         path = frozen / name
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -88,67 +68,41 @@ def _create_batch(
     (root / "runs").mkdir()
     atomic_bytes(
         root / "batch.json",
-        json_bytes(
-            dict(
-                schema_version=SCHEMA_VERSION,
-                plan_sha256=plan["plan_sha256"],
-                diagnostic=diagnostic,
-                tool_source_sha256=source_identity,
-            )
-        ),
+        json_bytes({"schema_version": SCHEMA_VERSION, "plan_sha256": plan["plan_sha256"], "diagnostic": diagnostic, "tool_source_sha256": source_identity}),
     )
     workloads = {w["workload_id"]: w for w in plan["experiment"]["workloads"]}
     rebound_loaded: dict[str, LoadedConfig] = {}
     for binding in plan["runtime_bindings"]:
         wid = binding["workload_id"]
-        workload = workloads[wid]
         src_item = source_loaded[wid]
         cfg = src_item.config.to_dict()
-        cfg["bundle"]["path"] = str(frozen / workload["bundle"]["path"])
+        cfg["bundle"]["path"] = str(frozen / workloads[wid]["bundle"]["path"])
         rebound_loaded[wid] = LoadedConfig(
-            frozen / binding["config"]["path"],
-            Document.parse("config", cfg),
-            src_item.bundle,
-            source_data=src_item.source_data,
-            source_media_type=src_item.source_media_type,
+            frozen / binding["config"]["path"], Document.parse("config", cfg), src_item.bundle,
+            source_data=src_item.source_data, source_media_type=src_item.source_media_type,
         )
     return plan, rebound_loaded
 
 
 def open_batch(
-    root: Path,
-    source: Path | None,
-    diagnostic: bool,
-    *,
-    source_identity: str | None = None,
+    root: Path, source: Path | None, diagnostic: bool, *, source_identity: str | None = None
 ) -> tuple[JSONRecord, dict[str, LoadedConfig]]:
-    source_identity = source_identity or tool_source_hash()
     if (root / "batch.json").exists():
         return _open_existing_batch(root, source, diagnostic)
-    return _create_batch(root, source, diagnostic, source_identity)
+    return _create_batch(root, source, diagnostic, source_identity or tool_source_hash())
 
 
-def bind_service(
-    loaded, endpoint_url=None, server_pid=None, api_key_env=None, service_binding_path=None
-):
+def bind_service(loaded, endpoint_url=None, server_pid=None, api_key_env=None, service_binding_path=None):
     config = loaded.config.to_dict()
     original = deepcopy(config["endpoint"])
     if (endpoint_url is None) != (server_pid is None):
         raise PreflightError("service_binding_requires_endpoint_and_pid")
     if endpoint_url is not None:
-        config["endpoint"].update(
-            url=endpoint_url,
-            server_pid=server_pid,
-            process_start_ticks=process_start_ticks(server_pid),
-        )
+        config["endpoint"].update(url=endpoint_url, server_pid=server_pid, process_start_ticks=process_start_ticks(server_pid))
         parsed = urlsplit(endpoint_url)
-        replacements = {
-            "--host": parsed.hostname,
-            "--port": str(parsed.port or (443 if parsed.scheme == "https" else 80)),
-            "-p": str(parsed.port or 80),
-        }
         config["engine"]["startup_args"] = replace_arguments(
-            config["engine"]["startup_args"], replacements
+            config["engine"]["startup_args"],
+            {"--host": parsed.hostname, "--port": str(parsed.port or (443 if parsed.scheme == "https" else 80)), "-p": str(parsed.port or 80)},
         )
     if api_key_env is not None:
         config["endpoint"]["api_key_env"] = api_key_env
@@ -160,8 +114,7 @@ def bind_service(
     binding = {
         "schema_version": SCHEMA_VERSION,
         "source": "operator_binding" if endpoint_url else "frozen_configuration",
-        "previous_endpoint": original,
-        "effective_endpoint": config["endpoint"],
+        "previous_endpoint": original, "effective_endpoint": config["endpoint"],
     }
     return replace(loaded, config=Document.parse("config", config)), binding
 
@@ -179,14 +132,11 @@ def apply_local_binding(config, path):
 
 
 def require_replaced_service(previous, config, *, serial_continuation=False):
-    from inferyard.runtime.service_reuse import require_transition
+    from inferyard.runtime.local_host import require_transition
 
     return require_transition(
-        previous,
-        config,
-        process_start_ticks,
-        reason="handoff_requires_new_service_process",
-        serial_continuation=serial_continuation,
+        previous, config, process_start_ticks,
+        reason="handoff_requires_new_service_process", serial_continuation=serial_continuation,
     )
 
 
@@ -195,20 +145,12 @@ def remaining_budget(plan, runs):
     for data in runs:
         evidence = cached_projection_evidence(data["path"])
         trial = next(t for t in plan["trials"] if t["trial_id"] == data["run"]["trial_id"])
-        if evidence.manifest is None:
-            spent += trial["total_budget_seconds"]
-            continue
-        value = evidence.observation("execution_budget", stage="finalizing")
+        value = evidence.observation("execution_budget", stage="finalizing") if evidence.manifest is not None else None
         if value is None:
             spent += trial["total_budget_seconds"]
             continue
         seconds = value.get("elapsed_seconds")
-        if (
-            value.get("run_id") != data["run"]["run_id"]
-            or type(seconds) not in (int, float)
-            or not math.isfinite(seconds)
-            or seconds < 0
-        ):
+        if value.get("run_id") != data["run"]["run_id"] or type(seconds) not in (int, float) or not math.isfinite(seconds) or seconds < 0:
             raise EvidenceError("invalid_execution_budget_evidence")
         ref = evidence.observation_reference("execution_budget", stage="finalizing")
         if ref["path"] not in evidence.manifest["files"]:

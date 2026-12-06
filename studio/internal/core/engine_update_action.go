@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -23,10 +24,9 @@ func sanitizeEngineUpdateOutName(prefix, version string) string {
 	if trimmed != "" {
 		b.WriteByte('-')
 		for _, r := range trimmed {
-			switch {
-			case (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '.' || r == '_' || r == '-':
+			if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '.' || r == '_' || r == '-' {
 				b.WriteRune(r)
-			default:
+			} else {
 				b.WriteByte('-')
 			}
 		}
@@ -39,23 +39,16 @@ func sanitizeEngineUpdateOutName(prefix, version string) string {
 }
 
 func engineUpdateDisplayTitle(familyID, engineName string) string {
-	switch familyID {
-	case "llama-cpp":
-		return "llama.cpp"
-	case "polystrata":
-		return "PolyStrata"
-	case "strata":
-		return "Strata"
-	case "mlx-lm":
-		return "mlx-lm"
-	case "vllm":
-		return "vLLM"
-	default:
-		if strings.TrimSpace(engineName) != "" {
-			return engineName
-		}
-		return familyID
+	if title, ok := map[string]string{
+		"llama-cpp": "llama.cpp", "polystrata": "PolyStrata", "strata": "Strata", "mlx-lm": "mlx-lm", "vllm": "vLLM",
+	}[familyID]; ok {
+		return title
 	}
+	return cmp.Or(strings.TrimSpace(engineName), familyID)
+}
+
+func engineUpdateManualRequiredErr() *ApiError {
+	return &ApiError{Code: "engine_update_manual_required", Message: l10n.TR("core.engine_update.err.manual_required")}
 }
 
 func readPolystrataBackend(dir string) string {
@@ -68,13 +61,20 @@ func readPolystrataBackend(dir string) string {
 			Backend string `json:"backend"`
 		}
 		if json.Unmarshal(raw, &doc) == nil {
-			switch strings.ToLower(strings.TrimSpace(doc.Backend)) {
-			case "cuda", "hip", "metal":
-				return strings.ToLower(strings.TrimSpace(doc.Backend))
+			if b := strings.ToLower(strings.TrimSpace(doc.Backend)); b == "cuda" || b == "hip" || b == "metal" {
+				return b
 			}
 		}
 	}
 	return "auto"
+}
+
+func pathWithinRel(base, target string) bool {
+	if base == "" || base == "." || !filepath.IsAbs(target) {
+		return false
+	}
+	rel, err := filepath.Rel(base, target)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 func (s *Service) isEngineActiveLocked(engineName string, entry registryEntry) bool {
@@ -90,27 +90,10 @@ func (s *Service) isEngineActiveLocked(engineName string, entry registryEntry) b
 		if (entryExe != "" && cand == entryExe) || (entryPath != "" && cand == entryPath) || (entryInst != "" && cand == entryInst) {
 			return true
 		}
-		if entryVenv != "" && entryVenv != "." && filepath.IsAbs(cand) {
-			if rel, err := filepath.Rel(entryVenv, cand); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-				return true
-			}
-		}
-		return false
+		return pathWithinRel(entryVenv, cand)
 	}
 	matchesEntry := func(e *engineEntry) bool {
-		if e == nil || !isActiveServiceState(e.state.State) {
-			return false
-		}
-		if strings.TrimSpace(e.state.EngineName) == engineName {
-			return true
-		}
-		if matchesPath(e.state.Executable) {
-			return true
-		}
-		if e.cmd != nil && matchesPath(e.cmd.Path) {
-			return true
-		}
-		return false
+		return e != nil && isActiveServiceState(e.state.State) && (strings.TrimSpace(e.state.EngineName) == engineName || matchesPath(e.state.Executable) || (e.cmd != nil && matchesPath(e.cmd.Path)))
 	}
 	if matchesEntry(s.engine) {
 		return true
@@ -122,16 +105,17 @@ func (s *Service) isEngineActiveLocked(engineName string, entry registryEntry) b
 	}
 	if s.runsActiveLocked() {
 		for _, r := range s.runs {
-			if r != nil && !terminal(r.Task.State) {
-				if r.Task.CandidatePath != nil {
-					cand := filepath.Clean(strings.TrimSpace(*r.Task.CandidatePath))
-					if (entryPath != "" && cand == entryPath) || (entryInst != "" && cand == entryInst) {
-						return true
-					}
-				}
-				if strings.TrimSpace(r.Task.EngineFamily) != "" && strings.EqualFold(r.Task.EngineFamily, entry.engine.Family) {
+			if r == nil || terminal(r.Task.State) {
+				continue
+			}
+			if r.Task.CandidatePath != nil {
+				cand := filepath.Clean(strings.TrimSpace(*r.Task.CandidatePath))
+				if (entryPath != "" && cand == entryPath) || (entryInst != "" && cand == entryInst) {
 					return true
 				}
+			}
+			if strings.TrimSpace(r.Task.EngineFamily) != "" && strings.EqualFold(r.Task.EngineFamily, entry.engine.Family) {
+				return true
 			}
 		}
 	}
@@ -153,23 +137,15 @@ func (s *Service) isEngineUpgradingLocked(engineName, exePath string) bool {
 		if d == nil || d.Task.Kind != "engine_update" || d.Task.State != "downloading" {
 			continue
 		}
-		if engineName != "" && d.Task.OutName == engineName {
+		if (engineName != "" && d.Task.OutName == engineName) || (cleanExe != "" && d.Task.OutDir != "" && pathWithinRel(filepath.Clean(d.Task.OutDir), cleanExe)) {
 			return true
-		}
-		if cleanExe != "" && d.Task.OutDir != "" {
-			if rel, err := filepath.Rel(filepath.Clean(d.Task.OutDir), cleanExe); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-				return true
-			}
 		}
 	}
 	return false
 }
 
 func engineUpdatingError() *ApiError {
-	return &ApiError{
-		Code:    "engine_updating",
-		Message: l10n.TR("core.engine_update.err.engine_updating"),
-	}
+	return &ApiError{Code: "engine_updating", Message: l10n.TR("core.engine_update.err.engine_updating")}
 }
 
 func (s *Service) UpdateEngine(engineName string) (DownloadTask, *ApiError) {
@@ -177,16 +153,12 @@ func (s *Service) UpdateEngine(engineName string) (DownloadTask, *ApiError) {
 	if name == "" {
 		return DownloadTask{}, Err("invalid_request")
 	}
-	updates := s.EngineUpdates()
-	info, ok := updates[name]
+	info, ok := s.EngineUpdates()[name]
 	if !ok {
 		return DownloadTask{}, Err("not_found")
 	}
 	if !info.HasUpdate || info.LatestInstalled {
-		return DownloadTask{}, &ApiError{
-			Code:    "engine_up_to_date",
-			Message: l10n.TR("core.engine_update.err.up_to_date"),
-		}
+		return DownloadTask{}, &ApiError{Code: "engine_up_to_date", Message: l10n.TR("core.engine_update.err.up_to_date")}
 	}
 
 	reg := s.registry()
@@ -194,8 +166,7 @@ func (s *Service) UpdateEngine(engineName string) (DownloadTask, *ApiError) {
 	var hasEntry bool
 	for _, e := range reg.engines {
 		if e.engine.Name == name {
-			entry = e
-			hasEntry = true
+			entry, hasEntry = e, true
 			break
 		}
 	}
@@ -203,10 +174,7 @@ func (s *Service) UpdateEngine(engineName string) (DownloadTask, *ApiError) {
 	switch info.Action {
 	case EngineUpdateActionDownload:
 		if strings.TrimSpace(info.DownloadURL) == "" {
-			return DownloadTask{}, &ApiError{
-				Code:    "engine_update_manual_required",
-				Message: l10n.TR("core.engine_update.err.manual_required"),
-			}
+			return DownloadTask{}, engineUpdateManualRequiredErr()
 		}
 		if existing, found := s.activeEngineDownloadForURL(info.DownloadURL); found {
 			return existing, nil
@@ -219,17 +187,13 @@ func (s *Service) UpdateEngine(engineName string) (DownloadTask, *ApiError) {
 		if hasEntry && entry.installation == "" {
 			replaced = s.resolveReplacedManagedBinaryTarget(name, entry, reg.engines)
 		}
-		preferredBase := sanitizeEngineUpdateOutName(prefix, info.LatestVersion)
 		displayName := fmt.Sprintf("%s · %s", engineUpdateDisplayTitle(info.Family, name), info.LatestVersion)
-		return s.createEngineDownloadTask(info.DownloadURL, "", preferredBase, displayName, info.AssetBytes, replaced)
+		return s.createEngineDownloadTask(info.DownloadURL, "", sanitizeEngineUpdateOutName(prefix, info.LatestVersion), displayName, info.AssetBytes, replaced)
 
 	case EngineUpdateActionManaged:
 		if info.Family == "strata" {
 			if strings.TrimSpace(info.DownloadURL) == "" || !isHex64(info.ArchiveSHA256) {
-				return DownloadTask{}, &ApiError{
-					Code:    "engine_update_manual_required",
-					Message: l10n.TR("core.engine_update.err.manual_required"),
-				}
+				return DownloadTask{}, engineUpdateManualRequiredErr()
 			}
 			var dataDir string
 			var replaced *replacedEngineTarget
@@ -239,27 +203,18 @@ func (s *Service) UpdateEngine(engineName string) (DownloadTask, *ApiError) {
 				replaced = s.resolveReplacedManagedStrataTarget(name, entry)
 			}
 			return s.createStrataSetup(StrataSetupRequest{
-				DisplayVersion: info.LatestVersion,
-				TerminalURL:    info.DownloadURL,
-				TerminalSHA256: info.ArchiveSHA256,
-				FeedURL:        strataFeedURL(info.DownloadURL),
-				DataDir:        dataDir,
+				DisplayVersion: info.LatestVersion, TerminalURL: info.DownloadURL, TerminalSHA256: info.ArchiveSHA256,
+				FeedURL: strataFeedURL(info.DownloadURL), DataDir: dataDir,
 			}, replaced, "")
 		}
 		if strings.TrimSpace(info.DownloadURL) == "" || strings.TrimSpace(info.PrebuiltURL) == "" {
-			return DownloadTask{}, &ApiError{
-				Code:    "engine_update_manual_required",
-				Message: l10n.TR("core.engine_update.err.manual_required"),
-			}
+			return DownloadTask{}, engineUpdateManualRequiredErr()
 		}
 		var dataDir, backend string
 		var replaced *replacedEngineTarget
 		if hasEntry && entry.installation != "" {
 			declWorkDir, declDataDir := readPolystrataInstallDirs(entry.installation)
-			instDir := strings.TrimSpace(declWorkDir)
-			if instDir == "" {
-				instDir = filepath.Dir(entry.installation)
-			}
+			instDir := cmp.Or(strings.TrimSpace(declWorkDir), filepath.Dir(entry.installation))
 			dataDir = strings.TrimSpace(declDataDir)
 			if dataDir == "" || !filepath.IsAbs(dataDir) {
 				dataDir = existingPolystrataDataDir(instDir)
@@ -267,36 +222,23 @@ func (s *Service) UpdateEngine(engineName string) (DownloadTask, *ApiError) {
 			backend = readPolystrataBackend(instDir)
 			replaced = s.resolveReplacedManagedPolystrataTarget(name, entry)
 		}
-		preferredBase := sanitizeEngineUpdateOutName("polystrata", info.LatestVersion)
 		return s.createPolystrataSetup(PolystrataSetupRequest{
-			EngineOnly:     true,
-			DisplayVersion: info.LatestVersion,
-			Source:         info.DownloadURL,
-			PrebuiltSource: info.PrebuiltURL,
-			PrebuiltSHA256: info.PrebuiltSHA256,
-			DataDir:        dataDir,
-			Backend:        backend,
-		}, preferredBase, replaced, nil)
+			EngineOnly: true, DisplayVersion: info.LatestVersion, Source: info.DownloadURL,
+			PrebuiltSource: info.PrebuiltURL, PrebuiltSHA256: info.PrebuiltSHA256, DataDir: dataDir, Backend: backend,
+		}, sanitizeEngineUpdateOutName("polystrata", info.LatestVersion), replaced, nil)
 
 	case EngineUpdateActionVenv:
 		if !hasEntry {
 			return DownloadTask{}, Err("not_found")
 		}
-		venvPython := venvPythonPath(entry)
-		pkg := venvPackageInstallName(info.Family)
+		venvPython, pkg := venvPythonPath(entry), venvPackageInstallName(info.Family)
 		if venvPython == "" || (pkg == "" && len(info.WheelURLs) == 0) {
-			return DownloadTask{}, &ApiError{
-				Code:    "engine_update_manual_required",
-				Message: l10n.TR("core.engine_update.err.manual_required"),
-			}
+			return DownloadTask{}, engineUpdateManualRequiredErr()
 		}
 		return s.startVenvEngineUpgrade(name, entry, info, venvPython, pkg)
 
 	default:
-		return DownloadTask{}, &ApiError{
-			Code:    "engine_update_manual_required",
-			Message: l10n.TR("core.engine_update.err.manual_required"),
-		}
+		return DownloadTask{}, engineUpdateManualRequiredErr()
 	}
 }
 
@@ -318,10 +260,7 @@ func (s *Service) startVenvEngineUpgrade(engineName string, entry registryEntry,
 		return DownloadTask{}, apiErr
 	}
 	if s.isEngineActiveLocked(engineName, entry) {
-		return DownloadTask{}, &ApiError{
-			Code:    "engine_in_use",
-			Message: l10n.TR("core.engine_update.err.engine_in_use"),
-		}
+		return DownloadTask{}, &ApiError{Code: "engine_in_use", Message: l10n.TR("core.engine_update.err.engine_in_use")}
 	}
 	for _, existing := range s.downloads {
 		if existing.Task.Kind == "engine_update" && existing.Task.State == "downloading" && existing.Task.OutName == engineName {
@@ -329,23 +268,17 @@ func (s *Service) startVenvEngineUpgrade(engineName string, entry registryEntry,
 		}
 	}
 
-	displayName := fmt.Sprintf("%s · %s", engineUpdateDisplayTitle(info.Family, engineName), info.LatestVersion)
+	title := engineUpdateDisplayTitle(info.Family, engineName)
+	displayName := fmt.Sprintf("%s · %s", title, info.LatestVersion)
 	if info.InstalledVersion != "" && info.LatestVersion != "" {
-		displayName = fmt.Sprintf("%s · %s -> %s", engineUpdateDisplayTitle(info.Family, engineName), info.InstalledVersion, info.LatestVersion)
+		displayName = fmt.Sprintf("%s · %s -> %s", title, info.InstalledVersion, info.LatestVersion)
 	}
 	ctx, cancel := context.WithCancel(s.ctx)
 	d := &downloadEntry{
 		Task: DownloadTask{
-			Kind:           "engine_update",
-			DisplayName:    displayName,
-			TaskId:         uuid(),
-			State:          "downloading",
-			Stage:          "upgrading",
-			SourceUrl:      info.ReleaseURL,
-			OutName:        engineName,
-			OutDir:         venvRootFromEntry(entry),
-			StartedAt:      now(),
-			ProgressReason: ptr("engine_upgrade_in_progress"),
+			Kind: "engine_update", DisplayName: displayName, TaskId: uuid(), State: "downloading", Stage: "upgrading",
+			SourceUrl: info.ReleaseURL, OutName: engineName, OutDir: venvRootFromEntry(entry),
+			StartedAt: now(), ProgressReason: ptr("engine_upgrade_in_progress"),
 		},
 		cancel: cancel,
 	}
@@ -374,13 +307,12 @@ func (s *Service) runVenvEngineUpgrade(ctx context.Context, d *downloadEntry, en
 
 	s.mu.Lock()
 	d.Task.FinishedAt = ptr(now())
+	d.Task.Stage = ""
 	switch {
 	case ctx.Err() != nil || out.ExitCode == inferyard.ExitCancelled:
 		d.Task.State = "cancelled"
-		d.Task.Stage = ""
 	case execErr != nil || out.ExitCode != 0:
 		d.Task.State = "failed"
-		d.Task.Stage = ""
 		rawOut := string(out.Stderr)
 		if strings.TrimSpace(rawOut) == "" {
 			rawOut = string(out.Stdout)
@@ -393,27 +325,19 @@ func (s *Service) runVenvEngineUpgrade(ctx context.Context, d *downloadEntry, en
 				details = map[string]any{"detail": detail}
 			}
 		}
-		d.Task.Error = &ApiError{
-			Code:    "engine_upgrade_failed",
-			Message: l10n.TR("core.engine_update.err.upgrade_failed"),
-			Details: details,
-		}
+		d.Task.Error = &ApiError{Code: "engine_upgrade_failed", Message: l10n.TR("core.engine_update.err.upgrade_failed"), Details: details}
 	default:
 		d.Task.State = "done"
-		d.Task.Stage = ""
 	}
-	doneOK := d.Task.State == "done"
-	taskSnap := clone(d.Task)
+	doneOK, taskSnap := d.Task.State == "done", clone(d.Task)
 	s.mu.Unlock()
 
 	if doneOK {
 		if entry.installation != "" {
 			installDir := filepath.Dir(entry.installation)
 			if receipt, ok := readManagedEngineReceipt(installDir); ok && receipt.InstallMode == managedEngineVenvInstallMode {
-				if liveVer := readVenvPackageVersion(entry, info.Family); liveVer != "" {
-					receipt.Version = liveVer
-				} else if strings.TrimSpace(info.LatestVersion) != "" {
-					receipt.Version = strings.TrimSpace(info.LatestVersion)
+				if ver := cmp.Or(readVenvPackageVersion(entry, info.Family), strings.TrimSpace(info.LatestVersion)); ver != "" {
+					receipt.Version = ver
 				}
 				_ = writeManagedEngineReceipt(installDir, receipt)
 			}
@@ -431,8 +355,7 @@ func (s *Service) runVenvEngineUpgrade(ctx context.Context, d *downloadEntry, en
 func venvHasPip(ctx context.Context, venvPython string) bool {
 	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(probeCtx, venvPython, "-m", "pip", "--version")
-	return cmd.Run() == nil
+	return exec.CommandContext(probeCtx, venvPython, "-m", "pip", "--version").Run() == nil
 }
 
 func (s *Service) executeVenvUpgrade(ctx context.Context, venvPython string, targetSpecs ...string) (inferyard.Execution, error) {
@@ -447,14 +370,9 @@ func (s *Service) executeVenvUpgrade(ctx context.Context, venvPython string, tar
 			uvPath = dlUV
 		}
 	}
-	var cmdName string
-	var args []string
+	cmdName, args := venvPython, append([]string{"-m", "pip", "install", "--upgrade"}, targetSpecs...)
 	if uvPath != "" {
-		cmdName = uvPath
-		args = append([]string{"pip", "install", "--python", venvPython, "--upgrade"}, targetSpecs...)
-	} else {
-		cmdName = venvPython
-		args = append([]string{"-m", "pip", "install", "--upgrade"}, targetSpecs...)
+		cmdName, args = uvPath, append([]string{"pip", "install", "--python", venvPython, "--upgrade"}, targetSpecs...)
 	}
 	if hasMockExec {
 		return s.engineUpdater.opts.ExecUpgrade(ctx, cmdName, args...)
@@ -462,21 +380,15 @@ func (s *Service) executeVenvUpgrade(ctx context.Context, venvPython string, tar
 	cmd := exec.CommandContext(ctx, cmdName, args...)
 	cmd.Env = applyInstallProxyConfigEnv(os.Environ(), effectiveSubprocessProxyConfig(s.downloadProxy()))
 	var stdout, stderr strings.Builder
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()
 	exitCode := 0
 	if err != nil {
 		if exitErr, ok := err.(*exec.ExitError); ok {
-			exitCode = exitErr.ExitCode()
-			err = nil
+			exitCode, err = exitErr.ExitCode(), nil
 		} else {
 			exitCode = 1
 		}
 	}
-	return inferyard.Execution{
-		Stdout:   []byte(stdout.String()),
-		Stderr:   []byte(stderr.String()),
-		ExitCode: exitCode,
-	}, err
+	return inferyard.Execution{Stdout: []byte(stdout.String()), Stderr: []byte(stderr.String()), ExitCode: exitCode}, err
 }

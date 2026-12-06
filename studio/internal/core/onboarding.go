@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"inferyard/studio/internal/inferyard"
@@ -13,12 +14,15 @@ import (
 	"strings"
 )
 
+const StarterRecommendationDefinition = "starter-recommendation.v1"
+
 type WizardRequest struct {
 	PreflightPath string `json:"preflight_path,omitempty"`
 	ModelName     string `json:"model_name,omitempty"`
 	EngineName    string `json:"engine_name,omitempty"`
 	Command       string `json:"command"`
 }
+
 type WizardResult struct {
 	Limitations []string             `json:"limitations,omitempty"`
 	Status      inferyard.ExitStatus `json:"status"`
@@ -26,21 +30,88 @@ type WizardResult struct {
 	Tasks       []RunTask            `json:"tasks"`
 }
 
-var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+type StarterBenchmark struct {
+	Suite         string  `json:"suite,omitempty"`
+	Passed        int     `json:"passed,omitempty"`
+	Total         int     `json:"total,omitempty"`
+	PassRate      float64 `json:"pass_rate,omitempty"`
+	SpeedTPS      float64 `json:"speed_tps,omitempty"`
+	SpeedMetric   string  `json:"speed_metric,omitempty"`
+	PeakMemBytes  *int64  `json:"peak_mem_bytes,omitempty"`
+	HardwareLabel string  `json:"hardware_label,omitempty"`
+}
+
+type StarterAlternative struct {
+	Engine                 string            `json:"engine"`
+	Backend                string            `json:"backend"`
+	ModelID                string            `json:"model_id"`
+	ModelTitle             string            `json:"model_title"`
+	Family                 *string           `json:"family,omitempty"`
+	Size                   *string           `json:"size,omitempty"`
+	EngineCore             *string           `json:"engine_core,omitempty"`
+	ModelFormat            string            `json:"model_format"`
+	FitLevel               string            `json:"fit_level"`
+	Tier                   string            `json:"tier,omitempty"`
+	RecommendedContext     int64             `json:"recommended_context"`
+	EstimatedDownloadBytes int64             `json:"estimated_download_bytes"`
+	EstimatedRAMBytes      int64             `json:"estimated_ram_bytes"`
+	Benchmark              *StarterBenchmark `json:"benchmark,omitempty"`
+	RecommendedArgs        []string          `json:"recommended_args,omitempty"`
+}
+
+type StarterRecommendationGPU struct {
+	Name               string `json:"name"`
+	Vendor             string `json:"vendor"`
+	ArchFamily         string `json:"arch_family,omitempty"`
+	VRAMBytes          *int64 `json:"vram_bytes,omitempty"`
+	UnifiedMemoryBytes *int64 `json:"unified_memory_bytes,omitempty"`
+	Driver             string `json:"driver_version,omitempty"`
+	ComputeCap         string `json:"compute_capability,omitempty"`
+}
+
+type StarterRecommendation struct {
+	Definition             string                    `json:"definition"`
+	Status                 string                    `json:"status"`
+	Engine                 string                    `json:"engine,omitempty"`
+	Backend                string                    `json:"backend,omitempty"`
+	ModelID                string                    `json:"model_id,omitempty"`
+	ModelTitle             string                    `json:"model_title,omitempty"`
+	Family                 *string                   `json:"family,omitempty"`
+	Size                   *string                   `json:"size,omitempty"`
+	EngineCore             *string                   `json:"engine_core,omitempty"`
+	ModelFormat            string                    `json:"model_format,omitempty"`
+	FitLevel               string                    `json:"fit_level,omitempty"`
+	Tier                   string                    `json:"tier,omitempty"`
+	RecommendedContext     int64                     `json:"recommended_context,omitempty"`
+	EstimatedDownloadBytes int64                     `json:"estimated_download_bytes,omitempty"`
+	EstimatedRAMBytes      int64                     `json:"estimated_ram_bytes,omitempty"`
+	Benchmark              *StarterBenchmark         `json:"benchmark,omitempty"`
+	RecommendedArgs        []string                  `json:"recommended_args,omitempty"`
+	DiskFreeBytes          *int64                    `json:"disk_free_bytes,omitempty"`
+	Reason                 string                    `json:"reason,omitempty"`
+	GPU                    *StarterRecommendationGPU `json:"gpu,omitempty"`
+	Notes                  []string                  `json:"notes,omitempty"`
+	Alternatives           []StarterAlternative      `json:"alternatives,omitempty"`
+	PolystrataModels       []StarterAlternative      `json:"polystrata_models,omitempty"`
+	FromSnapshot           bool                      `json:"from_snapshot"`
+}
+
+var (
+	envName     = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	fixedReason = regexp.MustCompile(`^[a-z][a-z0-9_]{0,127}$`)
+)
 
 func wizardArgs(command string) ([]string, map[string][]string, *ApiError) {
 	args, err := inferyard.SplitCommand(command)
 	if err != nil {
 		return nil, nil, Err("invalid_request")
 	}
-	key := args[0]
-	start := 1
+	key, start := args[0], 1
 	if key == "config" || key == "model" || key == "engine" {
 		if len(args) < 2 {
 			return nil, nil, Err("invalid_request")
 		}
-		key += " " + args[1]
-		start = 2
+		key, start = key+" "+args[1], 2
 	}
 	allowed := map[string]string{
 		"init": "--out", "model acquire": "--source --out --token-env --timeout-seconds", "engine acquire": "--source --out --timeout-seconds",
@@ -89,8 +160,7 @@ func wizardArgs(command string) ([]string, map[string][]string, *ApiError) {
 	}
 	for _, flag := range []string{"--source", "--endpoint", "--endpoint-url"} {
 		if v := values[flag]; len(v) > 0 {
-			u, e := url.Parse(v[0])
-			if e != nil || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Host == "" {
+			if u, e := url.Parse(v[0]); e != nil || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Host == "" {
 				return nil, nil, Err("invalid_request")
 			}
 		}
@@ -100,12 +170,14 @@ func wizardArgs(command string) ([]string, map[string][]string, *ApiError) {
 	}
 	return args, values, nil
 }
+
 func value(flags map[string][]string, name string) string {
 	if len(flags[name]) == 1 {
 		return flags[name][0]
 	}
 	return ""
 }
+
 func (s *Service) WizardExecute(ctx context.Context, q WizardRequest) (WizardResult, *ApiError) {
 	result := WizardResult{Tasks: []RunTask{}}
 	s.mu.Lock()
@@ -126,14 +198,12 @@ func (s *Service) WizardExecute(ctx context.Context, q WizardRequest) (WizardRes
 		if err != nil {
 			return result, err
 		}
-		args = resourceArg(args, "--model", path)
-		flags["--model"] = []string{path}
+		args, flags["--model"] = resourceArg(args, "--model", path), []string{path}
 	}
 	if len(args) > 1 && args[0] == "config" && args[1] == "create" {
 		if q.EngineName != "" {
 			var err *ApiError
-			args, err = s.candidateEngineArgs(args, q.EngineName, runtime.GOOS)
-			if err != nil {
+			if args, err = s.candidateEngineArgs(args, q.EngineName, runtime.GOOS); err != nil {
 				return result, err
 			}
 		}
@@ -149,12 +219,10 @@ func (s *Service) WizardExecute(ctx context.Context, q WizardRequest) (WizardRes
 			args = resourceArg(args, "--reasoning-mode", ReasoningModeOn)
 		}
 	}
-
 	if args[0] == "run" {
-		tasks, e := s.StartRuns(StartRunsRequest{ConfigPaths: []string{value(flags, "--config")}, AllowSingleBundle: ptr(true)})
-		result.Tasks = tasks
-		result.Status = inferyard.Complete
-		return result, e
+		tasks, err := s.StartRuns(StartRunsRequest{ConfigPaths: []string{value(flags, "--config")}, AllowSingleBundle: ptr(true)})
+		result.Tasks, result.Status = tasks, inferyard.Complete
+		return result, err
 	}
 	if args[0] == "resume" {
 		req := ResumeRunRequest{FromRun: value(flags, "--from-run")}
@@ -163,15 +231,14 @@ func (s *Service) WizardExecute(ctx context.Context, q WizardRequest) (WizardRes
 			if err != nil {
 				return result, Err("invalid_request")
 			}
-			req.EndpointUrl = &endpoint
-			req.ServerPid = &pid
+			req.EndpointUrl, req.ServerPid = &endpoint, &pid
 		}
-		task, e := s.Resume(req)
-		if e == nil {
+		task, err := s.Resume(req)
+		if err == nil {
 			result.Tasks = append(result.Tasks, task)
 		}
 		result.Status = inferyard.Complete
-		return result, e
+		return result, err
 	}
 	u := s.userSettings()
 	p := s.probe(u)
@@ -189,7 +256,7 @@ func (s *Service) WizardExecute(ctx context.Context, q WizardRequest) (WizardRes
 		} else if _, err := os.Lstat(out); !os.IsNotExist(err) {
 			return result, Conflict("output_exists")
 		}
-		if err := os.MkdirAll(filepath.Dir(out), 0700); err != nil {
+		if os.MkdirAll(filepath.Dir(out), 0700) != nil {
 			return result, Err("internal_error")
 		}
 	}
@@ -209,8 +276,7 @@ func (s *Service) WizardExecute(ctx context.Context, q WizardRequest) (WizardRes
 	if err != nil {
 		return result, Err("internal_error")
 	}
-	result.Status = inferyard.MapExitCode(out.ExitCode)
-	result.ExitCode = out.ExitCode
+	result.Status, result.ExitCode = inferyard.MapExitCode(out.ExitCode), out.ExitCode
 	if out.ExitCode != 0 {
 		if parsed, err := inferyard.Parse(out.Stdout); err == nil {
 			for _, reason := range parsed.Limitations {
@@ -227,14 +293,12 @@ func (s *Service) WizardExecute(ctx context.Context, q WizardRequest) (WizardRes
 			return result, Err("invalid_request")
 		}
 		workspace, _ := json.Marshal(root)
-		patch := map[string]json.RawMessage{"workspace_root": workspace}
-		if _, e := s.UpdateSettings(patch); e != nil {
-			return result, e
+		if _, err := s.UpdateSettings(map[string]json.RawMessage{"workspace_root": workspace}); err != nil {
+			return result, err
 		}
 	}
 	if args[0] == "report" {
-		path := value(flags, "--out")
-		report, err := s.reportSummary(path)
+		report, err := s.reportSummary(value(flags, "--out"))
 		if err != nil {
 			return result, Err("internal_error")
 		}
@@ -243,8 +307,6 @@ func (s *Service) WizardExecute(ctx context.Context, q WizardRequest) (WizardRes
 	s.Bus.Publish("sync.reset", map[string]string{"reason": "workspace_changed"})
 	return result, nil
 }
-
-var fixedReason = regexp.MustCompile(`^[a-z][a-z0-9_]{0,127}$`)
 
 func canInitWorkspaceDir(out string) bool {
 	info, err := os.Lstat(out)
@@ -271,12 +333,74 @@ func canInitWorkspaceDir(out string) bool {
 	return true
 }
 
-func resourceArg(args []string, flag, value string) []string {
+func resourceArg(args []string, flag, val string) []string {
 	for i, a := range args {
 		if a == flag && i+1 < len(args) {
-			args[i+1] = value
+			args[i+1] = val
 			return args
 		}
 	}
-	return append(args, flag, value)
+	return append(args, flag, val)
+}
+
+func ParseStarterRecommendation(snapshot json.RawMessage) (StarterRecommendation, bool) {
+	trimmed := bytes.TrimSpace(snapshot)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return StarterRecommendation{}, false
+	}
+	var wrapper struct {
+		StarterRecommendation json.RawMessage `json:"starter_recommendation"`
+	}
+	if json.Unmarshal(trimmed, &wrapper) != nil {
+		return StarterRecommendation{}, false
+	}
+	rawRec := bytes.TrimSpace(wrapper.StarterRecommendation)
+	if len(rawRec) == 0 || bytes.Equal(rawRec, []byte("null")) || rawRec[0] != '{' {
+		return StarterRecommendation{}, false
+	}
+	var rec StarterRecommendation
+	if json.Unmarshal(rawRec, &rec) != nil || rec.Definition != StarterRecommendationDefinition ||
+		(rec.Status != "recommended" && rec.Status != "blocked") ||
+		(rec.Status == "recommended" && (strings.TrimSpace(rec.Engine) == "" || strings.TrimSpace(rec.ModelID) == "")) {
+		return StarterRecommendation{}, false
+	}
+	rec.FromSnapshot = true
+	return rec, true
+}
+
+func StaticFallbackStarterRecommendation() StarterRecommendation {
+	primaryTitle, primaryBytes := "Qwen3-0.6B-Q8_0 (GGUF)", int64(639446688)
+	if entry, ok := CatalogEntryByID("model-qwen3-0.6b-q8"); ok {
+		primaryTitle, primaryBytes = entry.Title, entry.Bytes
+	}
+	alternatives := []StarterAlternative{}
+	for _, spec := range []struct {
+		id, tier string
+		ctx, ram int64
+	}{
+		{"model-qwen3-4b-q4km", "balanced", 8192, 6442450944},
+		{"model-smollm2-135m", "lightweight", 4096, 1073741824},
+	} {
+		if entry, ok := CatalogEntryByID(spec.id); ok {
+			alternatives = append(alternatives, StarterAlternative{
+				Engine: "llama-cpp", Backend: "cpu", ModelID: entry.ID, ModelTitle: entry.Title, ModelFormat: "gguf",
+				FitLevel: "fits", Tier: spec.tier, RecommendedContext: spec.ctx, EstimatedDownloadBytes: entry.Bytes, EstimatedRAMBytes: spec.ram,
+			})
+		}
+	}
+	return StarterRecommendation{
+		Definition: StarterRecommendationDefinition, Status: "fallback_static", Engine: "llama-cpp", Backend: "cpu",
+		ModelID: "model-qwen3-0.6b-q8", ModelTitle: primaryTitle, ModelFormat: "gguf", FitLevel: "fits", Tier: "best",
+		RecommendedContext: 8192, EstimatedDownloadBytes: primaryBytes, EstimatedRAMBytes: 2147483648,
+		Benchmark:    &StarterBenchmark{Suite: "zh-core", Passed: 56, Total: 120, PassRate: 0.467, SpeedTPS: 33.2, SpeedMetric: "decode_tps"},
+		Reason:       "device_snapshot_unavailable",
+		Alternatives: alternatives,
+	}
+}
+
+func (s *Service) RecommendedStarter() StarterRecommendation {
+	if rec, ok := ParseStarterRecommendation(s.Device().Snapshot); ok {
+		return rec
+	}
+	return StaticFallbackStarterRecommendation()
 }

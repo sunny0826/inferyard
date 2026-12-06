@@ -5,21 +5,16 @@ from __future__ import annotations
 _REPLACEABLE_SPECS: dict[str, tuple[tuple[tuple[str, ...], str], ...]] = {
     "llama-cpp": (
         (("--n-gpu-layers", "-ngl", "--gpu-layers"), "--n-gpu-layers"),
-        (("--threads", "-t"), "--threads"),
-        (("--flash-attn", "-fa"), "-fa"),
-        (("--cache-type-k", "-ctk"), "-ctk"),
-        (("--cache-type-v", "-ctv"), "-ctv"),
+        (("--threads", "-t"), "--threads"), (("--flash-attn", "-fa"), "-fa"),
+        (("--cache-type-k", "-ctk"), "-ctk"), (("--cache-type-v", "-ctv"), "-ctv"),
         (("--parallel", "-np"), "-np"),
     ),
     "vllm": (
         (("--gpu-memory-utilization",), "--gpu-memory-utilization"),
         (("--tensor-parallel-size", "-tp"), "--tensor-parallel-size"),
-        (("--kv-cache-dtype",), "--kv-cache-dtype"),
-        (("--max-num-seqs",), "--max-num-seqs"),
+        (("--kv-cache-dtype",), "--kv-cache-dtype"), (("--max-num-seqs",), "--max-num-seqs"),
     ),
-    "mlx-lm": (
-        (("--max-tokens",), "--max-tokens"),
-    ),
+    "mlx-lm": ((("--max-tokens",), "--max-tokens"),),
 }
 
 

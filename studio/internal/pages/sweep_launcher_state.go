@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -46,10 +47,8 @@ func (s *viewState) sweepState() *sweepLauncher {
 
 func (s *viewState) syncSweepSelection() {
 	l := s.sweepState()
-	key := s.engine + "\x00" + s.model
-	if l.selectionKey != key {
-		l.selectionKey = key
-		l.confirmServices = nil
+	if key := s.engine + "\x00" + s.model; l.selectionKey != key {
+		l.selectionKey, l.confirmServices = key, nil
 	}
 	if l.presetChoice == "" {
 		return
@@ -82,18 +81,10 @@ func (s *viewState) sweepBaseRequest() core.StandaloneStartRequest {
 	req := core.StandaloneStartRequest{Model: s.model, Engine: s.engine, ContextSize: rec}
 	for _, p := range s.lookupServicePresets(s.model, s.engine) {
 		if strings.TrimSpace(p.PresetName) == l.presetChoice {
-			ctxSize := p.ContextSize
-			if ctxSize <= 0 {
-				ctxSize = rec
-			}
 			req = core.StandaloneStartRequest{
-				PresetName:  p.PresetName,
-				Model:       p.Model,
-				Engine:      p.Engine,
-				ContextSize: ctxSize,
-				GPULayers:   p.GPULayers,
-				Threads:     p.Threads,
-				ExtraArgs:   append([]string(nil), p.ExtraArgs...),
+				PresetName: p.PresetName, Model: p.Model, Engine: p.Engine,
+				ContextSize: cmp.Or(p.ContextSize, rec), GPULayers: p.GPULayers, Threads: p.Threads,
+				ExtraArgs: append([]string(nil), p.ExtraArgs...),
 			}
 			break
 		}
@@ -114,8 +105,7 @@ func (s *viewState) sweepBaseRequest() core.StandaloneStartRequest {
 	if cleaned, ok := core.SanitizeExtraArgs(req.ExtraArgs); ok {
 		req.ExtraArgs = cleaned
 	}
-	req = core.ParseRunParams(family, req).Apply(family, req)
-	return req
+	return core.ParseRunParams(family, req).Apply(family, req)
 }
 
 func (s *viewState) sweepAxesAndError() ([]core.SweepAxis, string) {
@@ -130,8 +120,7 @@ func collectSweepAxes(family string, values map[core.RunParamField]map[string]bo
 		seen := map[string]bool{}
 		var picked []string
 		add := func(v string) {
-			k := core.SweepValueKey(field, v)
-			if !seen[k] {
+			if k := core.SweepValueKey(field, v); !seen[k] {
 				seen[k] = true
 				picked = append(picked, v)
 			}
@@ -159,31 +148,16 @@ func collectSweepAxes(family string, values map[core.RunParamField]map[string]bo
 	return axes, ""
 }
 
-func (s *viewState) sweepAxes() []core.SweepAxis {
-	axes, _ := s.sweepAxesAndError()
-	return axes
-}
+func (s *viewState) sweepAxes() []core.SweepAxis { axes, _ := s.sweepAxesAndError(); return axes }
 
 func (s *viewState) sweepHasOrphanedService() bool {
-	if s.engineState.State == "orphaned" {
-		return true
-	}
-	for _, svc := range s.managedServices {
-		if svc.State == "orphaned" {
+	hasOrphan := func(eng core.EngineState, svcs []core.EngineState) bool {
+		if eng.State == "orphaned" {
 			return true
 		}
+		return slices.ContainsFunc(svcs, func(svc core.EngineState) bool { return svc.State == "orphaned" })
 	}
-	if s.service != nil {
-		if s.service.Engine().State == "orphaned" {
-			return true
-		}
-		for _, svc := range s.service.ManagedServices() {
-			if svc.State == "orphaned" {
-				return true
-			}
-		}
-	}
-	return false
+	return hasOrphan(s.engineState, s.managedServices) || (s.service != nil && hasOrphan(s.service.Engine(), s.service.ManagedServices()))
 }
 
 func (s *viewState) sweepEnvKey() (capturedAt, snapshot string, services []string) {
@@ -226,15 +200,7 @@ func (s *viewState) sweepPlanCacheKey(req core.SweepPlanRequest) string {
 		Services   []string              `json:"services"`
 		CtxLimit   int64                 `json:"ctx_limit"`
 		MemBytes   int64                 `json:"mem_bytes"`
-	}{
-		Node:       s.activeNodeID(),
-		Req:        req,
-		CapturedAt: capturedAt,
-		Snapshot:   snapshot,
-		Services:   svcStates,
-		CtxLimit:   ctxLimit,
-		MemBytes:   memBytes,
-	})
+	}{s.activeNodeID(), req, capturedAt, snapshot, svcStates, ctxLimit, memBytes})
 	return string(raw)
 }
 
@@ -259,8 +225,7 @@ func (s *viewState) refreshSweepPlan() {
 		return
 	}
 	base := s.sweepBaseRequest()
-	if (s.remoteView() && core.HasForbiddenRemoteExtraArgs(base.ExtraArgs)) ||
-		(!s.remoteView() && core.HasForbiddenStandaloneExtraArgs(base.ExtraArgs)) {
+	if (s.remoteView() && core.HasForbiddenRemoteExtraArgs(base.ExtraArgs)) || (!s.remoteView() && core.HasForbiddenStandaloneExtraArgs(base.ExtraArgs)) {
 		clearPlan()
 		return
 	}
@@ -367,10 +332,9 @@ func (s *viewState) sweepStartBlockReason() string {
 		return l10n.TR("sweep.block.forbidden_extra_args")
 	}
 	axes, axisErr := s.sweepAxesAndError()
-	if axisErr != "" {
-		return axisErr
-	}
 	switch {
+	case axisErr != "":
+		return axisErr
 	case len(axes) == 0:
 		return l10n.TR("sweep.block.no_axis")
 	case l.planErr != nil:
@@ -382,4 +346,94 @@ func (s *viewState) sweepStartBlockReason() string {
 		return l10n.TR("sweep.block.speed_floor")
 	}
 	return ""
+}
+
+type sweepAxisOption struct{ value, label string }
+
+var sweepContextPresets = []int64{1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072}
+
+func isNumericSweepAxis(field core.RunParamField) bool {
+	return field == core.SweepAxisContextSize || field == core.RunParamGPULayers || field == core.RunParamThreads || field == core.RunParamGPUMemoryUtil
+}
+
+func parseSweepCustomValues(field core.RunParamField, raw string) ([]string, bool) {
+	parts := strings.FieldsFunc(raw, func(r rune) bool {
+		return r == ',' || r == '\uff0c' || r == ' ' || r == '\t' || r == '\n' || r == '\r'
+	})
+	for _, tok := range parts {
+		if !core.ValidSweepValue(field, tok) {
+			return nil, false
+		}
+	}
+	return parts, true
+}
+
+func sweepCustomPlaceholder(field core.RunParamField) string {
+	switch field {
+	case core.SweepAxisContextSize:
+		return "2048, 6144"
+	case core.RunParamGPULayers:
+		return "24, 48"
+	case core.RunParamThreads:
+		return "1, 2"
+	case core.RunParamGPUMemoryUtil:
+		return "0.75, 0.80"
+	}
+	return ""
+}
+
+func sweepAxisOptions(field core.RunParamField, model core.ModelAsset, hasModel bool) []sweepAxisOption {
+	return sweepAxisOptionsFor(l10n.CurrentLocale(), field, model, hasModel)
+}
+
+func sweepAxisOptionsFor(loc string, field core.RunParamField, model core.ModelAsset, hasModel bool) []sweepAxisOption {
+	switch field {
+	case core.SweepAxisContextSize:
+		return sweepContextOptions(model, hasModel)
+	case core.RunParamGPULayers:
+		return []sweepAxisOption{{"-1", l10n.T(loc, "services.params.gpu_all")}, {"0", l10n.T(loc, "services.params.gpu_cpu")}, {"16", "16"}, {"32", "32"}, {"64", "64"}}
+	case core.RunParamThreads:
+		if n := runtime.NumCPU(); n <= 1 {
+			return []sweepAxisOption{{"1", "1"}}
+		} else {
+			half := strconv.Itoa(max(1, n/2))
+			return []sweepAxisOption{{half, half}, {strconv.Itoa(n), strconv.Itoa(n)}}
+		}
+	case core.RunParamFlashAttn:
+		return []sweepAxisOption{{"on", l10n.T(loc, "sweep.value.on")}, {"off", l10n.T(loc, "sweep.value.off")}}
+	case core.RunParamKVCacheType:
+		return []sweepAxisOption{{"f16", "f16"}, {"q8_0", "q8_0"}, {"q4_0", "q4_0"}}
+	case core.RunParamGPUMemoryUtil:
+		return []sweepAxisOption{{"0.85", "85%"}, {"0.90", "90%"}, {"0.95", "95%"}}
+	case core.RunParamKVCacheDtype:
+		return []sweepAxisOption{{"auto", "auto"}, {"fp8", "fp8"}, {"fp8_e4m3", "fp8_e4m3"}, {"fp8_e5m2", "fp8_e5m2"}}
+	}
+	return nil
+}
+
+func sweepContextOptions(model core.ModelAsset, hasModel bool) []sweepAxisOption {
+	var limit int64
+	if hasModel && model.ContextLength != nil && *model.ContextLength > 0 {
+		limit = *model.ContextLength
+	}
+	var vals []int64
+	for _, v := range sweepContextPresets {
+		if limit == 0 || v <= limit {
+			vals = append(vals, v)
+		}
+	}
+	if limit > 0 {
+		if !slices.Contains(vals, limit) {
+			vals = append(vals, limit)
+		}
+		if len(vals) < 2 && limit/2 >= 256 && !slices.Contains(vals, limit/2) {
+			vals = append(vals, limit/2)
+		}
+		slices.Sort(vals)
+	}
+	out := make([]sweepAxisOption, 0, len(vals))
+	for _, v := range vals {
+		out = append(out, sweepAxisOption{strconv.FormatInt(v, 10), formatContextTokens(v)})
+	}
+	return out
 }

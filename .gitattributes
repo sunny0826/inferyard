@@ -6,6 +6,5 @@ validation/** -text -whitespace
 benchmarks/bundles/zh-context-speed.json linguist-generated=true
 # Exported from runtime definitions by cli/scripts/export_schemas.py.
 cli/schemas/*.schema.json linguist-generated=true
-# Exported from method and metric definitions by cli/scripts/export_catalogue.py.
 cli/src/inferyard/data/methods.json linguist-generated=true
 cli/src/inferyard/data/metrics.json linguist-generated=true

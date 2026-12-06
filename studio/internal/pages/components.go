@@ -236,6 +236,45 @@ func disabledSelectField(c *ui.Context, name, description, placeholder string) {
 	}
 }
 
+func applySegmentedItemBg(c *ui.Context, item ui.Element, active, disabled bool) {
+	t := tokens(c)
+	if active {
+		border := t.Color.BorderSubtle
+		if c.Preferences().HighContrast {
+			border = stateColor(c, stateActive)
+		}
+		applyShadow(item.Background(t.Color.Surface).Border(1, border), t.Elevation.XS)
+		return
+	}
+	applyHoverPressBg(item, ui.Color{}, t.Color.Surface.Alpha(.6), t.Color.SurfacePressed, disabled).Border(1, ui.Color{})
+}
+
+func styleSegmentedItem(c *ui.Context, item ui.Element, label string, active, disabled bool, segHeight, itemRadius float32) {
+	t := tokens(c)
+	numOpt := hasDigit(label)
+	span := ui.Span{Text: label, Size: t.Type.Body, Weight: 600}
+	if numOpt {
+		span.Features = "tnum"
+	}
+	boldW, _ := c.MeasureText(0, span)
+	item.Shrink(0).AlignItems(ui.Center).Justify(ui.Center).
+		MinWidth(float32(math.Ceil(float64(boldW)))+t.Density.Stack*2+2).
+		MinHeight(segHeight).Padding(0, t.Density.Stack).Radius(itemRadius).
+		Label(label).Disabled(disabled)
+	applySegmentedItemBg(c, item, active, disabled)
+	item.Children(func() {
+		txt := ui.Text(c, label).SingleLine()
+		if numOpt {
+			txt.FontFeatures("tnum")
+		}
+		if active {
+			txt.FontWeight(600).TextColor(t.Color.FgPrimary)
+		} else {
+			txt.FontWeight(500).TextColor(t.Color.FgSecondary)
+		}
+	})
+}
+
 func segmentedControl[T comparable](c *ui.Context, name string, selected *T, options []components.NativeSelectOption[T]) ui.Element {
 	if len(options) == 0 {
 		return ui.Element{}
@@ -249,55 +288,15 @@ func segmentedControl[T comparable](c *ui.Context, name string, selected *T, opt
 		}
 	}
 	seg := ui.SegmentedBase(c, &idx, len(options))
-	trackRadius := t.Radius.Floating
-	trackPad := c.Theme().Space(0.75)
+	trackRadius, trackPad := t.Radius.Floating, c.Theme().Space(0.75)
 	itemRadius := concentricRadius(trackRadius, trackPad)
 	segHeight := max(float32(20), t.Control.MD-trackPad*2-2)
 	track := seg.Track.Shrink(0).AlignItems(ui.Center).Gap(t.Density.Tight).
-		MinHeight(t.Control.MD).
-		Padding(trackPad).Radius(trackRadius).
+		MinHeight(t.Control.MD).Padding(trackPad).Radius(trackRadius).
 		Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).Label(name).
 		Children(func() {
 			for i, option := range options {
-				active := i == idx
-				numOpt := hasDigit(option.Label)
-				span := ui.Span{Text: option.Label, Size: t.Type.Body, Weight: 600}
-				if numOpt {
-					span.Features = "tnum"
-				}
-				boldW, _ := c.MeasureText(0, span)
-				item := seg.Segment(i).
-					Shrink(0).AlignItems(ui.Center).Justify(ui.Center).
-					MinWidth(float32(math.Ceil(float64(boldW)))+t.Density.Stack*2+2).
-					MinHeight(segHeight).
-					Padding(0, t.Density.Stack).
-					Radius(itemRadius).
-					Label(option.Label).
-					Disabled(option.Disabled)
-				if active {
-					border := t.Color.BorderSubtle
-					if c.Preferences().HighContrast {
-						border = stateColor(c, stateActive)
-					}
-					applyShadow(item.Background(t.Color.Surface).Border(1, border), t.Elevation.XS)
-				} else if !option.Disabled && item.Pressed() {
-					item.Background(t.Color.SurfacePressed).Border(1, ui.Color{})
-				} else if !option.Disabled && item.Hovered() {
-					item.Background(t.Color.Surface.Alpha(.6)).Border(1, ui.Color{})
-				} else {
-					item.Border(1, ui.Color{})
-				}
-				item.Children(func() {
-					label := ui.Text(c, option.Label).SingleLine()
-					if numOpt {
-						label.FontFeatures("tnum")
-					}
-					if active {
-						label.FontWeight(600).TextColor(t.Color.FgPrimary)
-					} else {
-						label.FontWeight(500).TextColor(t.Color.FgSecondary)
-					}
-				})
+				styleSegmentedItem(c, seg.Segment(i), option.Label, i == idx, option.Disabled, segHeight, itemRadius)
 			}
 		})
 	if seg.Track.Changed() && idx >= 0 && idx < len(options) && !options[idx].Disabled {

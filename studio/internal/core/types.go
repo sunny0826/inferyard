@@ -2,8 +2,108 @@ package core
 
 import (
 	"encoding/json"
+	"errors"
 	"inferyard/studio/internal/l10n"
+	"net/url"
+	"path/filepath"
+	"runtime/debug"
+	"strings"
 )
+
+var (
+	BuildTime     = ""
+	GitCommit     = ""
+	readBuildInfo = debug.ReadBuildInfo
+)
+
+type BuildInfo struct {
+	Version   string
+	BuildTime string
+	GitCommit string
+	Dirty     bool
+}
+
+func CurrentBuildInfo() BuildInfo {
+	info := BuildInfo{Version: strings.TrimSpace(Version), BuildTime: strings.TrimSpace(BuildTime), GitCommit: strings.TrimSpace(GitCommit)}
+	if info.GitCommit != "" {
+		return info
+	}
+	bi, ok := readBuildInfo()
+	if !ok || bi == nil {
+		return info
+	}
+	var modified bool
+	for _, s := range bi.Settings {
+		switch s.Key {
+		case "vcs.revision":
+			info.GitCommit = strings.TrimSpace(s.Value)
+		case "vcs.modified":
+			modified = strings.EqualFold(strings.TrimSpace(s.Value), "true")
+		}
+	}
+	if info.GitCommit != "" && modified {
+		info.Dirty = true
+	}
+	return info
+}
+
+type BoundPaths struct {
+	CLI, Workspace, Results, Models, Engines, Settings string
+	Source, WindowTitle, SourceLabel                   string
+}
+
+func (p *BoundPaths) validate() error {
+	for _, path := range []string{p.CLI, p.Workspace, p.Results, p.Models, p.Engines, p.Settings} {
+		if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+			return errors.New("bound paths must be absolute and clean")
+		}
+		if resolved, err := canonical(path); err != nil || resolved != path {
+			return errors.New("bound paths must be canonical")
+		}
+	}
+	return nil
+}
+
+func (p *BoundPaths) bind(u UserSettings) UserSettings {
+	u.InferyardPath, u.WorkspaceRoot = ptr(p.CLI), ptr(p.Workspace)
+	return u
+}
+
+func (p *BoundPaths) matches(u UserSettings) bool {
+	return str(u.InferyardPath) == p.CLI && str(u.WorkspaceRoot) == p.Workspace
+}
+
+func (s *Service) BoundPaths() *BoundPaths {
+	if s.paths == nil {
+		return nil
+	}
+	p := *s.paths
+	return &p
+}
+
+func validEngineSource(source string) bool {
+	u, err := url.Parse(source)
+	if err != nil || u.Scheme != "https" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Host == "" {
+		return false
+	}
+	for _, c := range source {
+		if c < 33 || c >= 127 {
+			return false
+		}
+	}
+	return !strings.Contains(u.Path, "..")
+}
+
+func isEngineArchive(base string) bool {
+	return strings.HasSuffix(base, ".tar.gz") || strings.HasSuffix(base, ".tgz") || strings.HasSuffix(base, ".zip")
+}
+
+func EngineRoots(workspace string) []string {
+	if workspace == "" {
+		return []string{}
+	}
+	return []string{filepath.Join(workspace, "engines")}
+}
 
 type ApiError struct {
 	Code        string         `json:"code"`

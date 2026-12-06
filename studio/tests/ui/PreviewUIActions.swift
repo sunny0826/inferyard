@@ -10,9 +10,7 @@ extension PreviewUITests {
         }
         let list = app.scrollViews["模拟场景列表"]
         for attempt in 0..<3 {
-            if !list.exists {
-                trigger.click()
-            }
+            if !list.exists { trigger.click() }
             expectExists(list, timeout: 5)
             RunLoop.current.run(until: Date().addingTimeInterval(0.4))
             let option = list.staticTexts[label].firstMatch
@@ -36,16 +34,12 @@ extension PreviewUITests {
                 let refFrame = option.frame
                 list.scroll(byDeltaX: 0, deltaY: refFrame.midY < refViewport.midY ? refViewport.height / 2 : -refViewport.height / 2)
             }
-            if clicked {
-                let deadline = ProcessInfo.processInfo.systemUptime + 2
-                while ProcessInfo.processInfo.systemUptime < deadline {
-                    if (app.dialogs.firstMatch.exists && !trigger.exists)
-                        || (trigger.exists && String(describing: trigger.value ?? "") == label) {
-                        currentScene = label
-                        return
-                    }
-                    RunLoop.current.run(until: Date().addingTimeInterval(0.05))
-                }
+            if clicked && poll(timeout: 2.0, pollInterval: 0.05, condition: {
+                (app.dialogs.firstMatch.exists && !trigger.exists)
+                    || (trigger.exists && String(describing: trigger.value ?? "") == label)
+            }) {
+                currentScene = label
+                return
             }
             if attempt == 2 {
                 let currentVal = trigger.exists ? String(describing: trigger.value) : "<modal-obscured>"
@@ -55,7 +49,7 @@ extension PreviewUITests {
     }
 
     var contentScrollView: XCUIElement {
-        let scrollViews = app.windows["InferYard Studio · UI 调试"].children(matching: .scrollView)
+        let scrollViews = screenshotWindow.children(matching: .scrollView)
         let candidates = scrollViews.allElementsBoundByIndex.filter { $0.exists && !$0.frame.isEmpty }
         return candidates.max(by: { $0.frame.width < $1.frame.width }) ?? scrollViews.firstMatch
     }
@@ -80,13 +74,6 @@ extension PreviewUITests {
             return
         }
         click(label)
-    }
-
-    func keepScreenshot(_ name: String) {
-        let attachment = XCTAttachment(screenshot: app.windows["InferYard Studio · UI 调试"].screenshot())
-        attachment.name = name
-        attachment.lifetime = .keepAlways
-        add(attachment)
     }
 
     func expectBundleLabels() {
@@ -122,56 +109,21 @@ extension PreviewUITests {
     }
 
     private func chooseRichSelectOption(fieldLabel: String, optionLabel: String, closeDescription: String) {
-        let trigger = app.popUpButtons[fieldLabel].firstMatch
-        expectExists(trigger, timeout: 10)
-        revealInContent(trigger)
-        let list = app.scrollViews[fieldLabel].firstMatch
-        if !list.exists {
-            trigger.click()
-        }
-        expectExists(list, timeout: 5)
-        RunLoop.current.run(until: Date().addingTimeInterval(0.35))
         let displayLabel: String = {
             guard optionLabel.hasPrefix("["), let closeRange = optionLabel.range(of: "] ") else {
                 return optionLabel
             }
             return String(optionLabel[closeRange.upperBound...])
         }()
-        let rowItem = list.tableRows.matching(
-            NSPredicate(format: "label == %@ OR title == %@", optionLabel, optionLabel)
-        ).firstMatch
-        let textItem = list.staticTexts.matching(
-            NSPredicate(format: "label == %@ OR value == %@", displayLabel, displayLabel)
-        ).firstMatch
-        var item = rowItem
-        wait("rich select option \(optionLabel) exists", timeout: 5) {
-            if rowItem.exists {
-                item = rowItem
-                return true
-            }
-            if textItem.exists {
-                item = textItem
-                return true
-            }
-            return false
-        }
-        for _ in 0..<12 {
-            let viewport = list.frame
-            let frame = item.frame
-            if !frame.isEmpty && !viewport.isEmpty && frame.minY >= viewport.minY - 1 && frame.maxY <= viewport.maxY + 1 {
-                item.hover()
-                RunLoop.current.run(until: Date().addingTimeInterval(0.05))
-                let settledViewport = list.frame
-                let settledFrame = item.frame
-                if !settledFrame.isEmpty && settledFrame.minY >= settledViewport.minY - 1 && settledFrame.maxY <= settledViewport.maxY + 1 {
-                    break
-                }
-            }
-            if frame.isEmpty || viewport.isEmpty { break }
-            list.scroll(byDeltaX: 0, deltaY: frame.midY < viewport.midY ? viewport.height / 2 : -viewport.height / 2)
-        }
-        item.click()
-        wait(closeDescription, timeout: 5) { !list.exists }
+        _ = selectPopUpMatchingOption(
+            menuLabel: fieldLabel,
+            predicate: NSPredicate(format: "label == %@ OR title == %@", optionLabel, optionLabel),
+            textPredicate: NSPredicate(format: "label == %@ OR value == %@", displayLabel, displayLabel),
+            timeout: 10,
+            closeDescription: closeDescription,
+            assertNonEmptyLabel: false
+        )
+        let trigger = app.popUpButtons[fieldLabel].firstMatch
         wait("\(fieldLabel) reflects selected value \(optionLabel)", timeout: 5) {
             trigger.exists && String(describing: trigger.value ?? "") == optionLabel
         }
@@ -189,17 +141,6 @@ extension PreviewUITests {
         let button = app.popUpButtons[label].firstMatch
         wait("popup button \(label) is enabled", timeout: 5) { button.exists && button.isEnabled }
         button.click()
-    }
-
-    @discardableResult
-    func poll(timeout: TimeInterval, condition: () -> Bool) -> Bool {
-        let deadline = ProcessInfo.processInfo.systemUptime + timeout
-        while true {
-            if condition() { return true }
-            let remaining = deadline - ProcessInfo.processInfo.systemUptime
-            if remaining <= 0 { return false }
-            RunLoop.current.run(until: Date().addingTimeInterval(min(0.1, remaining)))
-        }
     }
 
     @discardableResult
@@ -237,123 +178,5 @@ extension PreviewUITests {
         }
         app.activate()
         return true
-    }
-
-    func click(_ label: String, timeout: TimeInterval = 5) {
-        let content = contentScrollView
-        let contentButton = content.buttons[label].firstMatch
-        let button = contentButton.exists ? contentButton : app.buttons[label].firstMatch
-        wait("button \(label) is enabled", timeout: timeout) {
-            button.exists && button.isEnabled && (contentButton.exists || button.isHittable)
-        }
-        if contentButton.exists {
-            revealInContent(button)
-        }
-        button.click()
-    }
-
-    func selectTab(_ name: String, timeout: TimeInterval = 5) {
-        let tab = waitForTab(name, timeout: timeout)
-        if !tab.isHittable {
-            revealInContent(tab)
-        }
-        wait("Tab \(name) is hittable", timeout: timeout) { tab.exists && tab.isHittable }
-        tab.click()
-    }
-
-    func expectTab(_ name: String, timeout: TimeInterval = 5) {
-        _ = waitForTab(name, timeout: timeout)
-    }
-
-    @discardableResult
-    func waitForTab(_ name: String, timeout: TimeInterval) -> XCUIElement {
-        let predicate = NSPredicate(format: "title == %@ OR label == %@", name, name)
-        let tabElement = app.tabs.matching(predicate).firstMatch
-        let radioElement = app.radioButtons.matching(predicate).firstMatch
-        var found = tabElement
-        wait("Missing tab: \(name)", timeout: timeout) {
-            if tabElement.exists {
-                found = tabElement
-                return true
-            }
-            if radioElement.exists {
-                found = radioElement
-                return true
-            }
-            return false
-        }
-        return found
-    }
-
-    func expectText(_ text: String, timeout: TimeInterval = 10) {
-        let element = self.text(text)
-        wait("Missing text: \(text)", timeout: timeout) { element.exists }
-    }
-
-    func textContaining(_ substring: String) -> XCUIElement {
-        app.descendants(matching: .any).matching(
-            NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", substring, substring)
-        ).firstMatch
-    }
-
-    func expectTextContaining(_ substring: String, timeout: TimeInterval = 10) {
-        let element = textContaining(substring)
-        wait("Missing text containing: \(substring)", timeout: timeout) { element.exists }
-    }
-
-    @discardableResult
-    func selectSegment(_ name: String, in scope: XCUIElement? = nil, reveal: Bool = false, timeout: TimeInterval = 5) -> XCUIElement {
-        let root = scope ?? app!
-        let predicate = NSPredicate(format: "title == %@ OR label == %@", name, name)
-        let radio = root.radioButtons.matching(predicate).firstMatch
-        let tab = root.tabs.matching(predicate).firstMatch
-        let btn = root.buttons.matching(predicate).firstMatch
-        var found = radio
-        wait("Missing segment: \(name)", timeout: timeout) {
-            if radio.exists { found = radio; return true }
-            if tab.exists { found = tab; return true }
-            if btn.exists { found = btn; return true }
-            return false
-        }
-        if reveal && !found.isHittable {
-            revealInContent(found)
-        }
-        wait("Segment \(name) is hittable", timeout: timeout) { found.exists && found.isHittable }
-        found.click()
-        return found
-    }
-
-    func switchWorkspace(_ name: String, timeout: TimeInterval = 5) {
-        _ = selectSegment(name, timeout: timeout)
-    }
-
-    func expectInstalledModelCard(title: String, format: String, timeout: TimeInterval = 10) {
-        let card = app.groups.matching(NSPredicate(format: "label == %@ OR title == %@", title, title)).firstMatch
-        let titleEl = card.staticTexts.matching(NSPredicate(format: "label == %@ OR value == %@", title, title)).firstMatch
-        let formatEl = card.staticTexts.matching(NSPredicate(format: "label == %@ OR value == %@", format, format)).firstMatch
-        wait("Missing installed model card: \(title) (\(format))", timeout: timeout) {
-            card.exists && titleEl.exists && formatEl.exists
-        }
-    }
-
-    func expectExists(_ element: XCUIElement, timeout: TimeInterval) {
-        wait("Element must exist", timeout: timeout) { element.exists }
-    }
-
-    func text(_ value: String) -> XCUIElement {
-        app.descendants(matching: .any).matching(NSPredicate(format: "label == %@ OR value == %@", value, value)).firstMatch
-    }
-
-    func wait(_ description: String, timeout: TimeInterval, condition: @escaping () -> Bool) {
-        let deadline = ProcessInfo.processInfo.systemUptime + timeout
-        while true {
-            if condition() { return }
-            let remaining = deadline - ProcessInfo.processInfo.systemUptime
-            if remaining <= 0 {
-                XCTFail(description)
-                return
-            }
-            RunLoop.current.run(until: Date().addingTimeInterval(min(0.1, remaining)))
-        }
     }
 }

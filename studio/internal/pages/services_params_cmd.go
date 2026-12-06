@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"cmp"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -34,24 +35,10 @@ func intPtrEqualUI(a, b *int) bool {
 }
 
 func presetMatchesServiceState(p core.ServicePreset, st core.EngineState, requestedPort int) bool {
-	ctx := st.ContextSize
-	if ctx <= 0 {
-		ctx = 8192
-	}
-	pCtx := p.ContextSize
-	if pCtx <= 0 {
-		pCtx = 8192
-	}
-	return pCtx == ctx &&
-		p.Port == requestedPort &&
-		p.LANAccess == st.LANAccess &&
-		intPtrEqualUI(p.GPULayers, st.GPULayers) &&
-		intPtrEqualUI(p.Threads, st.Threads) &&
+	return defaultServiceContextSize(p.ContextSize) == defaultServiceContextSize(st.ContextSize) &&
+		p.Port == requestedPort && p.LANAccess == st.LANAccess &&
+		intPtrEqualUI(p.GPULayers, st.GPULayers) && intPtrEqualUI(p.Threads, st.Threads) &&
 		slices.Equal(p.ExtraArgs, st.ExtraArgs)
-}
-
-func hasForbiddenExtraPrimaryFlags(rawExtra string) bool {
-	return hasForbiddenExtraPrimaryFlagsForTarget(rawExtra, false)
 }
 
 func hasForbiddenExtraPrimaryFlagsForTarget(rawExtra string, remote bool) bool {
@@ -79,10 +66,7 @@ func stripTierManagedExtraArgs(family, tier, rawExtra string) string {
 		return rawExtra
 	}
 	kept := core.StripTierManagedArgs(family, tier, cleaned)
-	if slices.Equal(kept, cleaned) {
-		return rawExtra
-	}
-	return joinExtraArgs(kept)
+	return pick(slices.Equal(kept, cleaned), rawExtra, joinExtraArgs(kept))
 }
 
 const (
@@ -95,12 +79,11 @@ func (s *viewState) resolvePreviewPortToken(req core.StandaloneStartRequest) str
 	if req.Port > 0 {
 		return strconv.Itoa(req.Port)
 	}
-	st := &s.serviceParams
-	if rawP := strings.TrimSpace(st.portText); rawP != "" && rawP != "0" {
+	if rawP := strings.TrimSpace(s.serviceParams.portText); rawP != "" && rawP != "0" {
 		return rawP
 	}
-	if st.mode == serviceParamsModeRunning {
-		if svc, ok := s.findManagedServiceByID(st.serviceID); ok && svc.Port > 0 {
+	if s.serviceParams.mode == serviceParamsModeRunning {
+		if svc, ok := s.findManagedServiceByID(s.serviceParams.serviceID); ok && svc.Port > 0 {
 			return strconv.Itoa(svc.Port)
 		}
 	}
@@ -118,10 +101,8 @@ func (s *viewState) resolvePreviewServedModelName(modelArg, family string) strin
 		return "model"
 	}
 	base := remotePathBase(modelArg)
-	if family == "" || family == "llama-cpp" || strings.EqualFold(filepath.Ext(base), ".gguf") {
-		if strings.EqualFold(filepath.Ext(base), ".gguf") {
-			base = base[:len(base)-len(".gguf")]
-		}
+	if strings.EqualFold(filepath.Ext(base), ".gguf") {
+		base = base[:len(base)-len(".gguf")]
 	}
 	if base == "" || base == "." || base == "/" || base == string(filepath.Separator) {
 		return "model"
@@ -133,46 +114,24 @@ func (s *viewState) buildServiceParamsCommandPreview(model core.ModelAsset, hasM
 	st := &s.serviceParams
 	family := s.serviceParamsEngineFamily(st.engine)
 	engAsset, hasEng := s.findEngineAsset(st.engine)
-	modelArg := st.model
-	if hasModel && strings.TrimSpace(model.Path) != "" {
-		modelArg = model.Path
-	}
-	if modelArg == "" {
-		modelArg = previewModelSentinel
-	}
+	modelArg := cmp.Or(pick(hasModel, strings.TrimSpace(model.Path), ""), st.model, previewModelSentinel)
 	servedName := s.resolvePreviewServedModelName(modelArg, family)
-	host := "127.0.0.1"
-	if st.lanAccess {
-		host = "0.0.0.0"
-	}
-	portStr := s.resolvePreviewPortToken(req)
-	ctxVal := req.ContextSize
-	if ctxVal <= 0 {
-		ctxVal = 8192
-	}
+	host, portStr := pick(st.lanAccess, "0.0.0.0", "127.0.0.1"), s.resolvePreviewPortToken(req)
+	ctxVal := strconv.FormatInt(defaultServiceContextSize(req.ContextSize), 10)
 
 	var tokens []string
 	switch family {
 	case "vllm":
-		tokens = []string{"python", "-m", "vllm.entrypoints.openai.api_server", "--model", modelArg, "--max-model-len", strconv.FormatInt(ctxVal, 10), "--gpu-memory-utilization", "0.40", "--served-model-name", servedName, "--host", host, "--port", portStr}
+		tokens = []string{"python", "-m", "vllm.entrypoints.openai.api_server", "--model", modelArg, "--max-model-len", ctxVal, "--gpu-memory-utilization", "0.40", "--served-model-name", servedName, "--host", host, "--port", portStr}
 	case "mlx-lm":
 		tokens = []string{"python", "-m", "mlx_lm.server", "--model", modelArg, "--host", host, "--port", portStr}
 	case "polystrata":
 		tokens = []string{"python", "serve/server.py", "--engine", "strata", "--config", previewStrataConfigSentinel, "--host", host, "--port", portStr}
 	default:
-		exe := "llama-server"
-		localInst := false
-		if hasEng {
-			localInst = engAsset.Kind == "local_installation"
-			if !localInst && strings.TrimSpace(engAsset.Path) != "" {
-				exe = engAsset.Path
-			}
-		}
-		ngl := "99"
-		if req.GPULayers != nil {
-			ngl = strconv.Itoa(*req.GPULayers)
-		}
-		tokens = []string{exe, "-m", modelArg, "--n-gpu-layers", ngl, "-c", strconv.FormatInt(ctxVal, 10), "--metrics"}
+		localInst := hasEng && engAsset.Kind == "local_installation"
+		exe := pick(hasEng && !localInst && strings.TrimSpace(engAsset.Path) != "", engAsset.Path, "llama-server")
+		ngl := pick(req.GPULayers != nil, formatOptInt(req.GPULayers), "99")
+		tokens = []string{exe, "-m", modelArg, "--n-gpu-layers", ngl, "-c", ctxVal, "--metrics"}
 		if !localInst {
 			tokens = append(tokens, "--jinja")
 		}
@@ -183,8 +142,7 @@ func (s *viewState) buildServiceParamsCommandPreview(model core.ModelAsset, hasM
 		tokens = append(tokens, "--host", host, "--port", portStr)
 	}
 	userExtra, _ := splitExtraArgs(st.extraArgsText)
-	effectiveExtra := composeStructuredExtraArgs(st, family, userExtra)
-	if len(effectiveExtra) > 0 && len(tokens) > 0 {
+	if effectiveExtra := composeStructuredExtraArgs(st, family, userExtra); len(effectiveExtra) > 0 && len(tokens) > 0 {
 		tokens = append([]string{tokens[0]}, core.MergeExtraFlags(family, tokens[1:], effectiveExtra)...)
 	}
 	return formatPreviewCommand(tokens, strings.HasPrefix(strings.ToLower(nodeTargetPlatform(s.activeNode())), "windows"))
@@ -213,7 +171,6 @@ func isPOSIXShellSafeToken(arg string) bool {
 		}
 		switch ch {
 		case '_', '@', '%', '+', '=', ':', ',', '.', '/', '-':
-			continue
 		default:
 			return false
 		}
@@ -231,15 +188,7 @@ func quoteWindowsArgvToken(arg string) string {
 			for i+n < len(runes) && runes[i+n] == '\\' {
 				n++
 			}
-			if i+n == len(runes) || runes[i+n] == '"' {
-				for range 2 * n {
-					b.WriteByte('\\')
-				}
-			} else {
-				for range n {
-					b.WriteByte('\\')
-				}
-			}
+			b.WriteString(strings.Repeat(`\`, pick(i+n == len(runes) || runes[i+n] == '"', 2*n, n)))
 			i += n
 			continue
 		}
@@ -257,8 +206,7 @@ func quoteWindowsArgvToken(arg string) string {
 func escapeCmdMeta(s string) string {
 	var b strings.Builder
 	for _, r := range s {
-		switch r {
-		case '"', '&', '|', '<', '>', '(', ')', '^', '%', '!':
+		if strings.ContainsRune(`"&|<>()^%!`, r) {
 			b.WriteByte('^')
 		}
 		b.WriteRune(r)
@@ -267,17 +215,14 @@ func escapeCmdMeta(s string) string {
 }
 
 func quoteWindowsShellArg(arg string) string {
-	if arg != "" && !strings.ContainsAny(arg, " \t\n\r\"'&|<>()^%!;,") && !strings.HasSuffix(arg, `\`) {
-		return arg
-	}
 	if arg == "" {
 		return `""`
 	}
-	argv := quoteWindowsArgvToken(arg)
-	if strings.ContainsAny(arg, `"%`) {
-		return escapeCmdMeta(argv)
+	if !strings.ContainsAny(arg, " \t\n\r\"'&|<>()^%!;,") && !strings.HasSuffix(arg, `\`) {
+		return arg
 	}
-	return argv
+	argv := quoteWindowsArgvToken(arg)
+	return pick(strings.ContainsAny(arg, `"%`), escapeCmdMeta(argv), argv)
 }
 
 func formatCommand(args []string, isWindows, allowPlaceholders bool) string {
@@ -292,11 +237,12 @@ func formatCommand(args []string, isWindows, allowPlaceholders bool) string {
 				continue
 			}
 		}
-		if isWindows {
+		switch {
+		case isWindows:
 			parts = append(parts, quoteWindowsShellArg(arg))
-		} else if !isPOSIXShellSafeToken(arg) {
+		case !isPOSIXShellSafeToken(arg):
 			parts = append(parts, "'"+strings.ReplaceAll(arg, "'", `'\''`)+"'")
-		} else {
+		default:
 			parts = append(parts, arg)
 		}
 	}
@@ -306,9 +252,22 @@ func formatCommand(args []string, isWindows, allowPlaceholders bool) string {
 func formatPreviewCommand(args []string, isWindows bool) string {
 	return formatCommand(args, isWindows, true)
 }
-
 func formatShellCommand(args []string, isWindows bool) string {
 	return formatCommand(args, isWindows, false)
+}
+
+var serviceExtraArgConflictRules = []struct {
+	flags    []string
+	labelKey string
+}{
+	{[]string{"-ngl", "--gpu-layers", "--n-gpu-layers"}, "services.params.gpu_layers_label"},
+	{[]string{"-t", "--threads"}, "services.params.threads_label"},
+	{[]string{"-fa", "--flash-attn"}, "common.flash_attn"},
+	{[]string{"-ctk", "-ctv", "--cache-type-k", "--cache-type-v", "--kv-cache-dtype"}, "services.params.kv_cache_label"},
+	{[]string{"-np", "--parallel", "--max-num-seqs"}, "common.max_concurrency"},
+	{[]string{"--gpu-memory-utilization"}, "services.params.vllm_mem_label"},
+	{[]string{"-tp", "--tensor-parallel-size"}, "services.params.vllm_tp_label"},
+	{[]string{"--max-tokens"}, "services.params.mlx_max_tokens_label"},
 }
 
 func (s *viewState) detectServiceExtraArgsConflicts(rawExtra string) []string {
@@ -316,30 +275,14 @@ func (s *viewState) detectServiceExtraArgsConflicts(rawExtra string) []string {
 	if !ok || len(tokens) == 0 {
 		return nil
 	}
-	type rule struct {
-		flags    []string
-		labelKey string
-	}
-	rules := []rule{
-		{flags: []string{"-ngl", "--gpu-layers", "--n-gpu-layers"}, labelKey: "services.params.gpu_layers_label"},
-		{flags: []string{"-t", "--threads"}, labelKey: "services.params.threads_label"},
-		{flags: []string{"-fa", "--flash-attn"}, labelKey: "services.params.flash_attn_label"},
-		{flags: []string{"-ctk", "-ctv", "--cache-type-k", "--cache-type-v", "--kv-cache-dtype"}, labelKey: "services.params.kv_cache_label"},
-		{flags: []string{"-np", "--parallel", "--max-num-seqs"}, labelKey: "services.params.parallel_label"},
-		{flags: []string{"--gpu-memory-utilization"}, labelKey: "services.params.vllm_mem_label"},
-		{flags: []string{"-tp", "--tensor-parallel-size"}, labelKey: "services.params.vllm_tp_label"},
-		{flags: []string{"--max-tokens"}, labelKey: "services.params.mlx_max_tokens_label"},
-	}
 	seen := map[string]bool{}
 	var hits []string
 	for _, tok := range tokens {
 		flagName, _, _ := strings.Cut(tok, "=")
-		for _, r := range rules {
-			for _, f := range r.flags {
-				if flagName == f && !seen[r.labelKey] {
-					seen[r.labelKey] = true
-					hits = append(hits, l10n.TR(r.labelKey))
-				}
+		for _, r := range serviceExtraArgConflictRules {
+			if !seen[r.labelKey] && slices.Contains(r.flags, flagName) {
+				seen[r.labelKey] = true
+				hits = append(hits, l10n.TR(r.labelKey))
 			}
 		}
 	}
@@ -373,9 +316,7 @@ func splitExtraArgs(raw string) ([]string, bool) {
 					n++
 				}
 				if i+n < len(runes) && runes[i+n] == '"' {
-					for range n / 2 {
-						cur.WriteRune('\\')
-					}
+					cur.WriteString(strings.Repeat(`\`, n/2))
 					if n%2 == 1 {
 						cur.WriteRune('"')
 					} else {
@@ -383,9 +324,7 @@ func splitExtraArgs(raw string) ([]string, bool) {
 					}
 					i += n
 				} else {
-					for range n {
-						cur.WriteRune('\\')
-					}
+					cur.WriteString(strings.Repeat(`\`, n))
 					i += n - 1
 				}
 				continue
@@ -399,8 +338,7 @@ func splitExtraArgs(raw string) ([]string, bool) {
 		}
 		switch r {
 		case '\'', '"':
-			quote = r
-			inToken = true
+			quote, inToken = r, true
 		case ' ', '\t', '\n', '\r':
 			if inToken {
 				out = append(out, cur.String())
@@ -428,36 +366,7 @@ func joinExtraArgs(args []string) string {
 	parts := make([]string, 0, len(args))
 	for _, arg := range args {
 		if arg == "" || strings.ContainsAny(arg, " \t\n\r\"'") || strings.HasSuffix(arg, `\`) {
-			var b strings.Builder
-			b.WriteByte('"')
-			runes := []rune(arg)
-			for i := 0; i < len(runes); {
-				if runes[i] == '\\' {
-					n := 0
-					for i+n < len(runes) && runes[i+n] == '\\' {
-						n++
-					}
-					if i+n == len(runes) || runes[i+n] == '"' {
-						for range 2 * n {
-							b.WriteByte('\\')
-						}
-					} else {
-						for range n {
-							b.WriteByte('\\')
-						}
-					}
-					i += n
-					continue
-				}
-				if runes[i] == '"' {
-					b.WriteString(`\"`)
-				} else {
-					b.WriteRune(runes[i])
-				}
-				i++
-			}
-			b.WriteByte('"')
-			parts = append(parts, b.String())
+			parts = append(parts, quoteWindowsArgvToken(arg))
 		} else {
 			parts = append(parts, arg)
 		}

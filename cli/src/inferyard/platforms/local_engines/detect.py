@@ -1,120 +1,202 @@
-"""Read-only local engine detection and validated installation scaffolding."""
+"""Read-only local engine detection and validated installation declarations/writes."""
 
 from __future__ import annotations
 
+import errno
+import json
 import os
 import shutil
+import tempfile
+from contextlib import suppress
 from pathlib import Path
 
-from inferyard.contracts.engine_profiles import DIRECTORY_FAMILIES
+from inferyard import SCHEMA_VERSION
+from inferyard.contracts.engine_profiles import (
+    DIRECTORY_FAMILIES, LOCAL_FAMILIES, STRATA_SERVER_FAMILIES,
+)
 from inferyard.errors import PreflightError
 from inferyard.platforms.local_engines.detect_polystrata import (
-    collect_polystrata_targets,
-    probe_polystrata_root,
+    collect_polystrata_targets, infer_polystrata_root, normalize_polystrata_root,
+    polystrata_runtime_roots, probe_polystrata_root,
 )
-from inferyard.platforms.local_engines.installation_scaffold import (
-    _binary_runtime_roots,
-    _safe_resolve,
-    build_installation,
-    write_installation,
+from inferyard.platforms.local_engines.installation import description
+from inferyard.platforms.local_engines.strata_layout import (
+    child_dirs, is_python_binary_name, pick_venv_python, read_pyvenv_cfg, safe_resolve,
 )
+
+__all__ = ["DETECT_DEFINITION", "build_installation", "detect_local_engines", "write_installation"]
 
 DETECT_DEFINITION = "local-engine-detect.v1"
-_STANDARD_LLAMA_PATHS = (
-    Path("/opt/homebrew/bin/llama-server"),
-    Path("/usr/local/bin/llama-server"),
-)
+_STANDARD_LLAMA_PATHS = (Path("/opt/homebrew/bin/llama-server"), Path("/usr/local/bin/llama-server"))
 _PYTHON_PACKAGE_FAMILIES = ("mlx-lm", "vllm")
+_TOOL_VENV_ROOTS = (
+    (".local", "share", "uv", "tools"), (".local", "pipx", "venvs"),
+    ("Library", "Application Support", "pipx", "venvs"), (".venvs",), ("venvs",),
+    ("miniconda3", "envs"), ("anaconda3", "envs"), ("miniforge3", "envs"), ("mambaforge", "envs"),
+)
 
+
+def _binary_runtime_roots(executable: Path, resolved: Path) -> list[str]:
+    roots = [str(resolved.parent)]
+    if executable.is_symlink() and resolved.parent.name == "bin":
+        sibling_lib = resolved.parent.parent / "lib"
+        if sibling_lib.is_dir() and not sibling_lib.is_symlink():
+            if (lib_resolved := safe_resolve(sibling_lib)) is not None and str(lib_resolved) not in roots:
+                roots.append(str(lib_resolved))
+    return roots
+
+
+def _require_path(raw: str | Path, *, dir_error: str | None = None) -> Path:
+    path = Path(raw)
+    if not path.is_absolute():
+        raise PreflightError("local_engine_absolute_path_required")
+    if not path.exists():
+        raise PreflightError("local_engine_locator_missing")
+    if dir_error is not None and not path.is_dir():
+        raise PreflightError(dir_error)
+    return path
+
+
+def _write_fd_fsync(fd: int, data: bytes) -> None:
+    with os.fdopen(fd, "wb") as stream:
+        stream.write(data)
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
+def build_installation(
+    family: str, executable: str | Path, *, working_directory: str | Path | None = None,
+    runtime_roots: list[str | Path] | tuple[str | Path, ...] | None = None,
+    models_root: str | Path | None = None, data_dir: str | Path | None = None,
+) -> dict:
+    """Build and validate a local-engine-installation.v1 declaration dict."""
+    if family not in LOCAL_FAMILIES:
+        raise PreflightError("local_engine_direct_family_invalid")
+    if not executable:
+        raise PreflightError("local_engine_locator_missing")
+    exe_path = _require_path(executable)
+    if not exe_path.is_file():
+        raise PreflightError("local_engine_executable_invalid")
+
+    if family in DIRECTORY_FAMILIES or family in STRATA_SERVER_FAMILIES:
+        if (parent_resolved := safe_resolve(exe_path.parent)) is None:
+            raise PreflightError("local_engine_locator_missing")
+        declared_executable = os.path.normpath(str(parent_resolved / exe_path.name))
+    else:
+        declared_executable = os.path.normpath(str(exe_path))
+
+    if working_directory is None:
+        inferred = infer_polystrata_root(exe_path) if family in STRATA_SERVER_FAMILIES else None
+        cwd_resolved = inferred if inferred is not None else safe_resolve(exe_path.parent)
+        if cwd_resolved is None or not cwd_resolved.is_dir():
+            raise PreflightError("local_engine_cwd_invalid")
+        declared_cwd = str(cwd_resolved)
+    else:
+        cwd_path = _require_path(working_directory, dir_error="local_engine_cwd_invalid")
+        if family in STRATA_SERVER_FAMILIES:
+            cwd_path = safe_resolve(normalize_polystrata_root(cwd_path)) or cwd_path
+        declared_cwd = os.path.normpath(str(cwd_path))
+
+    if runtime_roots is not None:
+        declared_roots = [os.path.normpath(str(item)) for item in runtime_roots]
+    elif family in DIRECTORY_FAMILIES:
+        is_venv = (exe_path.parent.parent / "pyvenv.cfg").is_file() or exe_path.parent.name in ("bin", "Scripts")
+        root_resolved = safe_resolve(exe_path.parent.parent if is_venv else exe_path.parent)
+        if root_resolved is None or not root_resolved.is_dir():
+            raise PreflightError("local_engine_runtime_root_invalid")
+        declared_roots = [str(root_resolved)]
+    elif family in STRATA_SERVER_FAMILIES:
+        declared_roots = polystrata_runtime_roots(Path(declared_cwd), exe_path)
+    else:
+        if (resolved_exe := safe_resolve(exe_path)) is None:
+            raise PreflightError("local_engine_locator_missing")
+        declared_roots = _binary_runtime_roots(exe_path, resolved_exe)
+
+    if (family == "lmstudio") != (models_root is not None):
+        raise PreflightError("local_engine_models_root_required_for_lmstudio_only")
+    if data_dir is not None and family not in STRATA_SERVER_FAMILIES:
+        raise PreflightError("local_engine_data_dir_polystrata_only")
+
+    payload: dict = {
+        "schema_version": SCHEMA_VERSION, "definition": "local-engine-installation.v1",
+        "family": family, "executable": declared_executable,
+        "working_directory": declared_cwd, "runtime_roots": declared_roots, "environment": {},
+    }
+    if models_root is not None:
+        payload["models_root"] = os.path.normpath(str(_require_path(models_root, dir_error="local_engine_runtime_root_invalid")))
+    if data_dir is not None:
+        payload["data_dir"] = os.path.normpath(str(_require_path(data_dir, dir_error="local_engine_data_dir_invalid")))
+    return description(payload)
+
+
+def write_installation(out_path: str | Path, payload: dict) -> str:
+    """Atomically write a validated installation declaration to a new path (no overwrite)."""
+    validated = description(payload)
+    target = Path(out_path).absolute()
+    if os.path.lexists(target):
+        raise FileExistsError("output_exists")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    parent = target.parent.resolve(strict=True)
+    if not parent.is_dir():
+        raise NotADirectoryError(parent)
+    final_target = parent / target.name
+    if os.path.lexists(final_target):
+        raise FileExistsError("output_exists")
+    encoded = (json.dumps(validated, ensure_ascii=False, indent=2, allow_nan=False) + "\n").encode("utf-8")
+    fd, tmp_name = tempfile.mkstemp(dir=parent, prefix=".installation-", suffix=".tmp")
+    tmp_path = Path(tmp_name)
+    try:
+        _write_fd_fsync(fd, encoded)
+        os.chmod(tmp_path, 0o600)
+        try:
+            os.link(tmp_path, final_target)
+        except OSError as exc:
+            if exc.errno == errno.EEXIST:
+                raise FileExistsError("output_exists") from exc
+            if exc.errno not in (errno.EXDEV, errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP):
+                raise
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+            _write_fd_fsync(os.open(final_target, flags, 0o600), encoded)
+    finally:
+        with suppress(OSError):
+            tmp_path.unlink(missing_ok=True)
+    return str(final_target)
 
 
 def _is_standalone_executable(path: Path) -> Path | None:
-    resolved = _safe_resolve(path)
-    if resolved is None or not resolved.is_file():
-        return None
-    return resolved
-
-
-
-def _read_pyvenv_cfg(cfg_path: Path) -> dict[str, str] | None:
-    try:
-        if not cfg_path.is_file():
-            return None
-        values: dict[str, str] = {}
-        for line in cfg_path.read_text(encoding="utf-8").splitlines():
-            key, sep, value = line.partition("=")
-            if sep:
-                norm_key = key.strip().lower()
-                if norm_key in values:
-                    return None
-                values[norm_key] = value.strip()
-        return values
-    except (OSError, UnicodeError):
-        return None
+    return resolved if (resolved := safe_resolve(path)) is not None and resolved.is_file() else None
 
 
 def _venv_python_dir_name(venv_dir: Path, cfg: dict[str, str] | None) -> str | None:
     if cfg:
         for key in ("version", "version_info"):
-            raw_ver = cfg.get(key, "").strip()
-            parts = raw_ver.split(".")
+            parts = cfg.get(key, "").strip().split(".")
             if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
                 return f"python{parts[0]}.{parts[1]}"
-    names: set[str] = set()
-    for lib_name in ("lib", "lib64"):
-        lib_dir = venv_dir / lib_name
-        if not lib_dir.is_dir():
-            continue
-        try:
-            with os.scandir(lib_dir) as entries:
-                for entry in entries:
-                    if entry.name.startswith("python") and entry.is_dir():
-                        names.add(entry.name)
-        except OSError:
-            continue
+    names = {c.name for lib in ("lib", "lib64") for c in child_dirs(venv_dir / lib, prefix="python")}
     return next(iter(names)) if len(names) == 1 else None
 
 
 def _env_site_dirs(env_dir: Path, *, python_dir_name: str | None = None) -> list[Path]:
-    found: list[Path] = []
-    win_site = env_dir / "Lib" / "site-packages"
-    if win_site.is_dir():
-        found.append(win_site)
-    for lib_name in ("lib", "lib64"):
-        lib_dir = env_dir / lib_name
-        if not lib_dir.is_dir():
-            continue
-        try:
-            with os.scandir(lib_dir) as entries:
-                for entry in entries:
-                    if not entry.name.startswith("python") or not entry.is_dir():
-                        continue
-                    if python_dir_name is not None and entry.name != python_dir_name:
-                        continue
-                    site = Path(entry.path) / "site-packages"
-                    if site.is_dir():
-                        found.append(site)
-        except OSError:
-            continue
+    found = [p for p in (env_dir / "Lib" / "site-packages",) if p.is_dir()]
+    for lib in ("lib", "lib64"):
+        for child in child_dirs(env_dir / lib, prefix="python"):
+            if (python_dir_name is None or child.name == python_dir_name) and (site := child / "site-packages").is_dir():
+                found.append(site)
     return sorted(found)
 
 
 def _site_packages_dirs(venv_dir: Path) -> list[Path]:
     found = _env_site_dirs(venv_dir)
-    cfg = _read_pyvenv_cfg(venv_dir / "pyvenv.cfg")
+    cfg = read_pyvenv_cfg(venv_dir / "pyvenv.cfg", reject_duplicates=True)
     if cfg and cfg.get("include-system-site-packages", "").lower() == "true":
-        home_raw = cfg.get("home", "")
-        if home_raw:
-            home_path = Path(home_raw)
-            if home_path.is_absolute():
-                py_dir_name = _venv_python_dir_name(venv_dir, cfg)
-                roots = [home_path]
-                if home_path.name.lower() in ("bin", "scripts"):
-                    roots.insert(0, home_path.parent)
-                for base_root in roots:
-                    for extra in _env_site_dirs(base_root, python_dir_name=py_dir_name):
-                        if extra not in found:
-                            found.append(extra)
+        if (home_raw := cfg.get("home", "")) and (home_path := Path(home_raw)).is_absolute():
+            py_dir_name = _venv_python_dir_name(venv_dir, cfg)
+            roots = [home_path.parent, home_path] if home_path.name.lower() in ("bin", "scripts") else [home_path]
+            for base_root in roots:
+                for extra in _env_site_dirs(base_root, python_dir_name=py_dir_name):
+                    if extra not in found:
+                        found.append(extra)
     return found
 
 
@@ -122,88 +204,50 @@ def _has_package_in_site(site: Path, family: str) -> bool:
     if family == "mlx-lm":
         return (site / "mlx_lm" / "__init__.py").is_file() or (site / "mlx_lm.py").is_file()
     if family == "vllm":
-        return (
-            (site / "vllm" / "entrypoints" / "openai" / "api_server.py").is_file()
-            or (site / "vllm" / "entrypoints" / "openai" / "api_server" / "__init__.py").is_file()
-            or (site / "vllm" / "__init__.py").is_file()
+        return any(
+            p.is_file() for p in (
+                site / "vllm" / "entrypoints" / "openai" / "api_server.py",
+                site / "vllm" / "entrypoints" / "openai" / "api_server" / "__init__.py",
+                site / "vllm" / "__init__.py",
+            )
         )
     return False
 
 
-def _is_python_binary_name(name: str) -> bool:
-    low = name.lower()
-    return low.startswith("python") and "config" not in low
-
-
 def _pick_venv_python(venv_dir: Path, preferred: Path | None = None) -> Path | None:
-    candidates: list[Path] = []
-    allowed_dirs = {venv_dir / "bin", venv_dir / "Scripts", venv_dir}
-    if (
-        preferred is not None
-        and preferred.parent in allowed_dirs
-        and _is_python_binary_name(preferred.name)
-    ):
-        candidates.append(preferred)
-    for candidate in (
-        venv_dir / "bin" / "python",
-        venv_dir / "bin" / "python3",
-        venv_dir / "Scripts" / "python.exe",
-        venv_dir / "Scripts" / "python",
-        venv_dir / "python.exe",
-    ):
-        if candidate not in candidates:
-            candidates.append(candidate)
-    existing = [p for p in candidates if p.is_file()]
-    if not existing:
-        return None
-    for p in existing:
-        if os.access(p, os.X_OK):
-            return p
-    return existing[0]
+    return pick_venv_python(venv_dir, preferred=preferred, cross_platform=True, require_executable=False)
 
 
 def _is_python_env_dir(directory: Path) -> bool:
     return (
         (directory / "pyvenv.cfg").is_file()
         or (directory / "conda-meta").is_dir()
-        or ((directory / "bin" / "python").is_file() and bool(_site_packages_dirs(directory)))
-        or ((directory / "Scripts" / "python.exe").is_file() and bool(_site_packages_dirs(directory)))
+        or (((directory / "bin" / "python").is_file() or (directory / "Scripts" / "python.exe").is_file()) and bool(_site_packages_dirs(directory)))
     )
 
 
+def _env_root_for_python(path: Path) -> Path:
+    return path.parent.parent if path.parent.name in ("bin", "Scripts") else path.parent
+
+
 def _probe_python_venv(
-    venv_dir: Path,
-    seen: set[tuple[str, str]],
-    out: list[dict],
-    *,
-    preferred_python: Path | None = None,
+    venv_dir: Path, seen: set[tuple[str, str]], out: list[dict], *, preferred_python: Path | None = None
 ) -> None:
-    resolved_venv = _safe_resolve(venv_dir)
-    if resolved_venv is None or not resolved_venv.is_dir():
+    resolved = safe_resolve(venv_dir)
+    if resolved is None or not resolved.is_dir():
         return
-    python_exec = _pick_venv_python(resolved_venv, preferred=preferred_python)
-    if python_exec is None:
-        return
-    sites = _site_packages_dirs(resolved_venv)
-    if not sites:
+    python_exec = _pick_venv_python(resolved, preferred=preferred_python)
+    sites = _site_packages_dirs(resolved) if python_exec is not None else []
+    if python_exec is None or not sites:
         return
     for family in _PYTHON_PACKAGE_FAMILIES:
-        if not any(_has_package_in_site(site, family) for site in sites):
+        if not any(_has_package_in_site(site, family) for site in sites) or (key := (family, str(resolved))) in seen:
             continue
-        dedupe_key = (family, str(resolved_venv))
-        if dedupe_key in seen:
-            continue
-        seen.add(dedupe_key)
-        out.append(
-            {
-                "family": family,
-                "executable": str(python_exec),
-                "working_directory": str(resolved_venv),
-                "runtime_roots": [str(resolved_venv)],
-                "models_root": None,
-                "label": f"{family} · {resolved_venv.name} ({resolved_venv})",
-            }
-        )
+        seen.add(key)
+        out.append({
+            "family": family, "executable": str(python_exec), "working_directory": str(resolved),
+            "runtime_roots": [str(resolved)], "models_root": None, "label": f"{family} · {resolved.name} ({resolved})",
+        })
 
 
 def _shebang_venv(script_path: Path) -> Path | None:
@@ -214,60 +258,16 @@ def _shebang_venv(script_path: Path) -> Path | None:
             first_line = stream.readline(256)
         if not first_line.startswith(b"#!"):
             return None
-        interp = first_line[2:].decode("utf-8", errors="ignore").strip().split()[0]
-        interp_path = Path(interp)
-        if interp_path.is_absolute():
-            if _is_python_env_dir(interp_path.parent.parent):
-                return interp_path.parent.parent
-            if _is_python_env_dir(interp_path.parent):
-                return interp_path.parent
+        interp = Path(first_line[2:].decode("utf-8", errors="ignore").strip().split()[0])
+        if interp.is_absolute():
+            return next((c for c in (interp.parent.parent, interp.parent) if _is_python_env_dir(c)), None)
     except (OSError, IndexError):
         return None
     return None
 
 
-def _collect_extra_targets(
-    extra_paths: tuple | list,
-) -> tuple[list[Path], list[Path], list[tuple[Path, Path | None]]]:
-    llama_paths: list[Path] = []
-    lms_paths: list[Path] = []
-    venv_targets: list[tuple[Path, Path | None]] = []
-
-    def inspect_dir(directory: Path, recurse_children: bool) -> None:
-        if _is_python_env_dir(directory):
-            venv_targets.append((directory, None))
-            return
-        for bin_candidate in (directory / "llama-server", directory / "bin" / "llama-server"):
-            if bin_candidate.is_file():
-                llama_paths.append(bin_candidate)
-        for lms_candidate in (directory / "lms", directory / "bin" / "lms"):
-            if lms_candidate.is_file():
-                lms_paths.append(lms_candidate)
-        for py_candidate in (
-            directory / "python",
-            directory / "bin" / "python",
-            directory / "Scripts" / "python.exe",
-            directory / "python.exe",
-        ):
-            if py_candidate.is_file():
-                env_root = (
-                    py_candidate.parent.parent
-                    if py_candidate.parent.name in ("bin", "Scripts")
-                    else py_candidate.parent
-                )
-                if _is_python_env_dir(env_root):
-                    venv_targets.append((env_root, py_candidate))
-        if recurse_children:
-            try:
-                with os.scandir(directory) as entries:
-                    for entry in sorted(entries, key=lambda item: item.name):
-                        if entry.is_dir():
-                            child = Path(entry.path)
-                            if _is_python_env_dir(child):
-                                venv_targets.append((child, None))
-            except OSError:
-                pass
-
+def _collect_extra_targets(extra_paths: tuple | list) -> tuple[list[Path], list[Path], list[tuple[Path, Path | None]]]:
+    llama_paths, lms_paths, venv_targets = [], [], []
     for raw in extra_paths:
         if not raw:
             continue
@@ -278,111 +278,60 @@ def _collect_extra_targets(
                 llama_paths.append(path)
             elif name == "lms":
                 lms_paths.append(path)
-            elif _is_python_binary_name(name):
-                env_root = (
-                    path.parent.parent
-                    if path.parent.name in ("bin", "Scripts")
-                    else path.parent
-                )
-                venv_targets.append((env_root, path))
+            elif is_python_binary_name(name):
+                venv_targets.append((_env_root_for_python(path), path))
             elif _is_python_env_dir(path.parent.parent):
                 venv_targets.append((path.parent.parent, None))
             elif _is_python_env_dir(path.parent):
                 venv_targets.append((path.parent, None))
         elif path.is_dir():
-            inspect_dir(path, recurse_children=True)
+            if _is_python_env_dir(path):
+                venv_targets.append((path, None))
+                continue
+            for rel, dest in (("llama-server", llama_paths), ("lms", lms_paths)):
+                dest.extend(p for p in (path / rel, path / "bin" / rel) if p.is_file())
+            for py_cand in (path / "python", path / "bin" / "python", path / "Scripts" / "python.exe", path / "python.exe"):
+                if py_cand.is_file() and _is_python_env_dir(env_root := _env_root_for_python(py_cand)):
+                    venv_targets.append((env_root, py_cand))
+            venv_targets.extend((child, None) for child in child_dirs(path) if _is_python_env_dir(child))
     return llama_paths, lms_paths, venv_targets
 
 
-def _child_dirs(parent: Path) -> list[Path]:
-    if not parent.is_dir():
-        return []
-    try:
-        with os.scandir(parent) as entries:
-            return [Path(entry.path) for entry in sorted(entries, key=lambda item: item.name) if entry.is_dir()]
-    except OSError:
-        return []
+def _scan_standalone_family(
+    family: str, paths: list[Path], which_name: str, seen: set[tuple[str, str]], out: list[dict], *,
+    models_root: str | None = None,
+) -> None:
+    if which_path := shutil.which(which_name):
+        paths = [*paths, Path(which_path)]
+    for path in paths:
+        if (resolved := _is_standalone_executable(path)) is None or (key := (family, str(resolved))) in seen:
+            continue
+        seen.add(key)
+        out.append({
+            "family": family, "executable": str(resolved), "working_directory": str(resolved.parent),
+            "runtime_roots": _binary_runtime_roots(path, resolved), "models_root": models_root,
+            "label": f"{family} · {resolved}",
+        })
 
 
 def detect_local_engines(extra_paths=()) -> dict:
     """Probe common macOS/Unix local engine installations read-only."""
-    home = Path.home()
-    extra_llama, extra_lms, extra_venvs = _collect_extra_targets(tuple(extra_paths or ()))
-
+    home, cwd, extra_tuple = Path.home(), Path.cwd(), tuple(extra_paths or ())
+    extra_llama, extra_lms, extra_venvs = _collect_extra_targets(extra_tuple)
     candidates: list[dict] = []
     seen_binaries: set[tuple[str, str]] = set()
-
-    llama_candidates = [
-        *_STANDARD_LLAMA_PATHS,
-        *extra_llama,
-    ]
-    if which_llama := shutil.which("llama-server"):
-        llama_candidates.append(Path(which_llama))
-    for path in llama_candidates:
-        resolved = _is_standalone_executable(path)
-        if resolved is None:
-            continue
-        key = ("llama-cpp", str(resolved))
-        if key in seen_binaries:
-            continue
-        seen_binaries.add(key)
-        candidates.append(
-            {
-                "family": "llama-cpp",
-                "executable": str(resolved),
-                "working_directory": str(resolved.parent),
-                "runtime_roots": _binary_runtime_roots(path, resolved),
-                "models_root": None,
-                "label": f"llama-cpp · {resolved}",
-            }
-        )
-
+    _scan_standalone_family("llama-cpp", [*_STANDARD_LLAMA_PATHS, *extra_llama], "llama-server", seen_binaries, candidates)
     lmstudio_models_dir = home / ".lmstudio" / "models"
-    lmstudio_models = (
-        str(lmstudio_models_dir.resolve()) if lmstudio_models_dir.is_dir() else None
+    _scan_standalone_family(
+        "lmstudio", [home / ".lmstudio" / "bin" / "lms", *extra_lms], "lms", seen_binaries, candidates,
+        models_root=str(lmstudio_models_dir.resolve()) if lmstudio_models_dir.is_dir() else None,
     )
-    lms_candidates = [home / ".lmstudio" / "bin" / "lms", *extra_lms]
-    if which_lms := shutil.which("lms"):
-        lms_candidates.append(Path(which_lms))
-    for path in lms_candidates:
-        resolved = _is_standalone_executable(path)
-        if resolved is None:
-            continue
-        key = ("lmstudio", str(resolved))
-        if key in seen_binaries:
-            continue
-        seen_binaries.add(key)
-        candidates.append(
-            {
-                "family": "lmstudio",
-                "executable": str(resolved),
-                "working_directory": str(resolved.parent),
-                "runtime_roots": _binary_runtime_roots(path, resolved),
-                "models_root": lmstudio_models,
-                "label": f"lmstudio · {resolved}",
-            }
-        )
-
-    venv_targets: list[tuple[Path, Path | None]] = [*extra_venvs]
-    if active_venv := os.environ.get("VIRTUAL_ENV"):
-        venv_targets.append((Path(active_venv), None))
-    if conda_prefix := os.environ.get("CONDA_PREFIX"):
-        venv_targets.append((Path(conda_prefix), None))
-    cwd = Path.cwd()
-    venv_targets.extend([(cwd / ".venv", None), (cwd / "venv", None)])
-    for tool_root in (
-        home / ".local" / "share" / "uv" / "tools",
-        home / ".local" / "pipx" / "venvs",
-        home / "Library" / "Application Support" / "pipx" / "venvs",
-        home / ".venvs",
-        home / "venvs",
-        home / "miniconda3" / "envs",
-        home / "anaconda3" / "envs",
-        home / "miniforge3" / "envs",
-        home / "mambaforge" / "envs",
-    ):
-        for child in _child_dirs(tool_root):
-            venv_targets.append((child, None))
+    venv_targets: list[tuple[Path, Path | None]] = [
+        *extra_venvs,
+        *((Path(v), None) for k in ("VIRTUAL_ENV", "CONDA_PREFIX") if (v := os.environ.get(k))),
+        (cwd / ".venv", None), (cwd / "venv", None),
+        *((child, None) for parts in _TOOL_VENV_ROOTS for child in child_dirs(home.joinpath(*parts))),
+    ]
     for tool_cmd in ("mlx_lm.server", "vllm"):
         if cmd_path := shutil.which(tool_cmd):
             cmd = Path(cmd_path)
@@ -390,18 +339,11 @@ def detect_local_engines(extra_paths=()) -> dict:
                 venv_targets.append((cmd.parent.parent, None))
             elif shebang_root := _shebang_venv(cmd):
                 venv_targets.append((shebang_root, None))
-
     seen_venvs: set[tuple[str, str]] = set()
     for venv_dir, preferred in venv_targets:
         _probe_python_venv(venv_dir, seen_venvs, candidates, preferred_python=preferred)
-
     seen_polystrata: set[tuple[str, str]] = set()
-    for ps_root, preferred in collect_polystrata_targets(tuple(extra_paths or ()), home, cwd):
+    for ps_root, preferred in collect_polystrata_targets(extra_tuple, home, cwd):
         probe_polystrata_root(ps_root, seen_polystrata, candidates, preferred_python=preferred)
-
     candidates.sort(key=lambda item: (item["family"], item["executable"]))
-    return {
-        "definition": DETECT_DEFINITION,
-        "candidates": candidates,
-        "model_requests_sent": 0,
-    }
+    return {"definition": DETECT_DEFINITION, "candidates": candidates, "model_requests_sent": 0}

@@ -1,188 +1,125 @@
-"""Command results for offline reporting, rescoring, export and comparison."""
+"""Command results for offline reporting, rescoring, export, public plans and comparison."""
+
+from importlib import import_module
 
 from inferyard.application.types import CommandResult
 
+_SIMPLE_VERIFIERS = {
+    "rescore-check": ("inferyard.reporting.rescore", "verify_rescore"),
+    "export-check": ("inferyard.reporting.export", "verify_export"),
+    "repeat-check": ("inferyard.reporting.comparison_report", "verify_repetition_summary"),
+}
 
-def _report(request):
-    from inferyard.reporting.studio_report import write_studio_report
 
-    roots = request.report_runs or [request.run]
-    document = write_studio_report(roots, request.out)
+def _written(request, status, result):
     return 0, CommandResult(
-        request.command,
-        "generated",
-        "complete",
-        evidence_dir=str(request.out),
-        limitations=("runs_are_not_pooled", "local_private_report_not_public_export"),
-        details={"runs": len(document["runs"]), "report": str(request.out / "studio.json")},
+        request.command, status, "complete", evidence_dir=str(request.out),
+        limitations=tuple(result["limitations"]), details=result,
     )
 
 
-def _rescore_check(request):
-    from inferyard.reporting.rescore import verify_rescore
+def _public_plan(request):
+    from inferyard.reporting.public_package import verify_public
 
+    if request.command == "public-config-check":
+        from inferyard.config.public_config_check import check_config
+
+        result = check_config(request.run, request.config)
+        passed = result["declared_configuration_matches"]
+        return (0 if passed else 3), CommandResult(
+            request.command, "matched" if passed else "mismatch", "incomplete", details=result,
+            limitations=tuple(result["limitations"]),
+        )
+    from inferyard.config.public_plan import build_reproduction, read_candidate, require_declared_config
+    from inferyard.contracts.json_digest import SCORER_VERSION
+    from inferyard.errors import EvidenceError
+
+    verify_public(request.run)
+    require_declared_config(request.run, request.config)
+    candidate = read_candidate(request.run)
+    if candidate.get("reproduction", {}).get("definitions", {}).get("scoring") != SCORER_VERSION:
+        raise EvidenceError("public_plan_scorer_source_mismatch")
+    result = build_reproduction(request.run, request.config, candidate, request.out)
     return 0, CommandResult(
-        request.command, "verified", "complete", details=verify_rescore(request.run)
-    )
-
-
-def _rescore(request):
-    from inferyard.reporting.rescore import write_rescore
-
-    analysis = write_rescore(
-        request.run,
-        request.out,
-        scorer_id=request.scorer_id,
-        reason=request.revision_reason,
-        parent_path=request.analysis_path,
-    )
-    return 0, CommandResult(
-        request.command,
-        "rescored",
-        "complete",
-        evidence_dir=str(request.out),
-        limitations=tuple(analysis["limitations"]),
-        details={
-            "analysis_id": analysis["analysis_id"],
-            "parent_analysis_id": analysis["parent_analysis_id"],
-        },
-    )
-
-
-def _export_check(request):
-    from inferyard.reporting.export import verify_export
-
-    return 0, CommandResult(
-        request.command, "verified", "complete", details=verify_export(request.run)
-    )
-
-
-def _export(request):
-    from inferyard.reporting.export import write_export
-
-    result = write_export(request.out, run=request.run, analysis_path=request.analysis_path)
-    return 0, CommandResult(
-        request.command,
-        "exported",
-        "complete",
-        evidence_dir=str(request.out),
-        limitations=tuple(result["limitations"]),
-        details=result,
-    )
-
-
-def _repeat_check(request):
-    from inferyard.reporting.repetition_report import verify_repetition_summary
-
-    return 0, CommandResult(
-        request.command, "verified", "complete", details=verify_repetition_summary(request.run)
-    )
-
-
-def _repeat(request):
-    from inferyard.reporting.repetition_report import write_repetition_summary
-
-    result = write_repetition_summary(request.run, request.out)
-    return 0, CommandResult(
-        request.command,
-        "derived",
-        "complete",
-        evidence_dir=str(request.out),
-        limitations=tuple(result["limitations"]),
-        details=result,
-    )
-
-
-def _public(request):
-    from inferyard.reporting.public_package import LIMITS, verify_public, write_public
-
-    result = (
-        verify_public(request.run, request.from_run)
-        if request.command == "public-check"
-        else write_public(request.run, request.out)
-    )
-    return 0, CommandResult(
-        request.command,
-        "verified" if request.command == "public-check" else "exported",
-        "complete",
-        details=result,
-        limitations=tuple(LIMITS),
-    )
-
-
-def _compare_check(request, options):
-    from inferyard.reporting.comparison_report import verify_comparison
-
-    result = verify_comparison(request.run, source_roots=options.source_roots)
-    return 0, CommandResult(request.command, "verified", "complete", details=result)
-
-
-def _compare(request):
-    from inferyard.reporting.comparison_report import write_comparison
-
-    result = write_comparison(request)
-    return 0, CommandResult(
-        request.command,
-        "compared",
-        "complete",
-        evidence_dir=str(request.out),
-        limitations=tuple(result["limitations"]),
-        details=result,
-    )
-
-
-def _engine_compare_check(request, options):
-    from inferyard.reporting.engine_comparison_v2_report import verify
-
-    return 0, CommandResult(
-        request.command, "verified", "complete", details=verify(request.run, options=options)
-    )
-
-
-def _engine_comparison(request):
-    from inferyard.reporting.engine_comparison_v2_report import write
-
-    result = write(request)
-    return 0, CommandResult(
-        request.command,
-        "derived",
-        "complete",
-        evidence_dir=str(request.out),
-        limitations=tuple(result["limitations"]),
-        details=result,
+        request.command, "planned", "incomplete", evidence_dir=str(request.out),
+        details=result, limitations=tuple(result["limitations"]),
     )
 
 
 def execute(request, *, options=None):
-    if request.command in ("compare-check", "engine-compare-check"):
-        if options is None:
-            from inferyard.application.verification import verification_options
+    cmd = request.command
+    if cmd in _SIMPLE_VERIFIERS:
+        mod, fn = _SIMPLE_VERIFIERS[cmd]
+        return 0, CommandResult(cmd, "verified", "complete", details=getattr(import_module(mod), fn)(request.run))
+    if cmd in ("compare-check", "engine-compare-check") and options is None:
+        from inferyard.application.verification import verification_options
 
-            options = verification_options(request)
-    if request.command == "report":
-        return _report(request)
-    if request.command == "rescore-check":
-        return _rescore_check(request)
-    if request.command == "rescore":
-        return _rescore(request)
-    if request.command == "export-check":
-        return _export_check(request)
-    if request.command == "export":
-        return _export(request)
-    if request.command == "repeat-check":
-        return _repeat_check(request)
-    if request.command == "repeat-summary":
-        return _repeat(request)
-    if request.command in ("public-check", "public-package"):
-        return _public(request)
-    if request.command == "compare-check":
-        return _compare_check(request, options)
-    if request.command == "compare":
-        return _compare(request)
-    if request.command == "engine-compare-check":
-        return _engine_compare_check(request, options)
-    if request.command == "compare-engines":
-        return _engine_comparison(request)
+        options = verification_options(request)
+    if cmd == "report":
+        from inferyard.reporting.studio_report import write_studio_report
+
+        document = write_studio_report(request.report_runs or [request.run], request.out)
+        return 0, CommandResult(
+            cmd, "generated", "complete", evidence_dir=str(request.out),
+            limitations=("runs_are_not_pooled", "local_private_report_not_public_export"),
+            details={"runs": len(document["runs"]), "report": str(request.out / "studio.json")},
+        )
+    if cmd == "rescore":
+        from inferyard.reporting.rescore import write_rescore
+
+        analysis = write_rescore(
+            request.run, request.out,
+            scorer_id=request.scorer_id, reason=request.revision_reason, parent_path=request.analysis_path,
+        )
+        return 0, CommandResult(
+            cmd, "rescored", "complete", evidence_dir=str(request.out),
+            limitations=tuple(analysis["limitations"]),
+            details={"analysis_id": analysis["analysis_id"], "parent_analysis_id": analysis["parent_analysis_id"]},
+        )
+    if cmd == "export":
+        from inferyard.reporting.export import write_export
+
+        return _written(request, "exported", write_export(request.out, run=request.run, analysis_path=request.analysis_path))
+    if cmd == "repeat-summary":
+        from inferyard.reporting.comparison_report import write_repetition_summary
+
+        return _written(request, "derived", write_repetition_summary(request.run, request.out))
+    if cmd in ("public-check", "public-package"):
+        from inferyard.reporting.public_package import LIMITS, verify_public, write_public
+
+        is_check = cmd == "public-check"
+        res = verify_public(request.run, request.from_run) if is_check else write_public(request.run, request.out)
+        return 0, CommandResult(cmd, "verified" if is_check else "exported", "complete", details=res, limitations=tuple(LIMITS))
+    if cmd in ("public-plan", "public-config-check"):
+        return _public_plan(request)
+    if cmd == "compare-plan":
+        from inferyard.config.comparison_plan import freeze
+
+        plan = freeze(
+            request.left_configs or (), request.right_configs or (), request.bundles or (),
+            experiment_id=request.comparison_experiment_id, destination=None if request.dry_run else request.out,
+        )
+        return 0, CommandResult(
+            "compare-plan", "previewed" if request.dry_run else "frozen", "complete",
+            evidence_dir=None if request.dry_run else str(request.out),
+            limitations=tuple(plan["limitations"]), details=plan,
+        )
+    if cmd == "compare-check":
+        from inferyard.reporting.comparison_report import verify_comparison
+
+        return 0, CommandResult(cmd, "verified", "complete", details=verify_comparison(request.run, source_roots=options.source_roots))
+    if cmd == "compare":
+        from inferyard.reporting.comparison_report import write_comparison
+
+        return _written(request, "compared", write_comparison(request))
+    if cmd == "engine-compare-check":
+        from inferyard.reporting.engine_comparison_v2_report import verify
+
+        return 0, CommandResult(cmd, "verified", "complete", details=verify(request.run, options=options))
+    if cmd == "compare-engines":
+        from inferyard.reporting.engine_comparison_v2_report import write
+
+        return _written(request, "derived", write(request))
     from inferyard.errors import ContractError
 
     raise ContractError("command", "unsupported command")

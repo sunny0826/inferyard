@@ -23,13 +23,9 @@ def execute(request: CommandRequest) -> tuple[int, CommandResult]:
 
         try:
             details = join(
-                hubs=request.hubs or (),
-                code=request.code or "",
-                ca_sha256=request.ca_sha256 or "",
-                state_dir=_state_dir(request),
-                no_autostart=request.no_autostart,
-                source_hint=request.source_hint,
-                discover_port=request.discover_port,
+                hubs=request.hubs or (), code=request.code or "", ca_sha256=request.ca_sha256 or "",
+                state_dir=_state_dir(request), no_autostart=request.no_autostart,
+                source_hint=request.source_hint, discover_port=request.discover_port,
             )
         except PairingError as exc:
             return 2, CommandResult(request.command, "blocked", limitations=(exc.reason,))

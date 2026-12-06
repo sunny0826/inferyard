@@ -3,6 +3,7 @@ import json
 import os
 import sys
 from dataclasses import replace
+from types import SimpleNamespace
 
 import psutil
 import pytest
@@ -13,11 +14,11 @@ from inferyard.contracts.validation import Document
 from inferyard.node.job_runner import JobRunner
 from inferyard.node.service_probe import _await_exit, terminate_tree
 from inferyard.platforms.identity import process_start_ticks
+from tests.factories import FakeSupervisor, write_json
 
 
-class Supervisor:
-    def endpoint(self, service_id):
-        raise AssertionError("not used")
+def _unused_supervisor():
+    return SimpleNamespace(endpoint=lambda _sid: (_ for _ in ()).throw(AssertionError("not used")))
 
 
 def test_cooperative_cancel_writes_marker_and_seals(tmp_path, config_path):
@@ -33,17 +34,14 @@ def test_cooperative_cancel_writes_marker_and_seals(tmp_path, config_path):
         raise AssertionError("unreachable")
 
     async def scenario():
-        runner = JobRunner(tmp_path, Supervisor(), executor=executor)
+        runner = JobRunner(tmp_path, _unused_supervisor(), executor=executor)
         record = await runner.start({"job_id": "job-1", "config": str(config_path)})
         await asyncio.sleep(0)
         assert record["status"] == "running"
         result = await runner.cancel("job-1", drain_timeout=1)
-        assert result["status"] == "cancelled"
-        assert result["code"] == 130
-        assert sealed.exists()
+        assert result["status"] == "cancelled" and result["code"] == 130 and sealed.exists()
         marker = json.loads((tmp_path / "jobs" / "job-1" / "cancel.json").read_text())
-        assert marker["reason"] == "user_cancelled"
-        assert runner.progress("job-1")["cancel_requested"] is True
+        assert marker["reason"] == "user_cancelled" and runner.progress("job-1")["cancel_requested"] is True
         await runner.close()
 
     asyncio.run(scenario())
@@ -65,36 +63,21 @@ def test_cancel_timeout_never_terminates_model_service(tmp_path, config_path, mo
     )
 
     async def scenario():
-        runner = JobRunner(tmp_path, Supervisor(), executor=executor)
+        runner = JobRunner(tmp_path, _unused_supervisor(), executor=executor)
         record = await runner.start({"job_id": "job-2", "config": str(config_path)})
         await asyncio.sleep(0)
         result = await runner.cancel("job-2", drain_timeout=0.001)
         assert result["state"] == result["status"] == "cancelled"
         assert result["forced_termination_reason"] == "cooperative_drain_timeout"
-        assert record["task_id"] == record["job_id"]
-        assert record["worker_pid"] is None
-        assert killed == []
+        assert record["task_id"] == record["job_id"] and record["worker_pid"] is None and killed == []
         await runner.close()
 
     asyncio.run(scenario())
 
 
-class BoundSupervisor:
-    def endpoint(self, service_id):
-        assert service_id == "service-1"
-        return {
-            "url": "http://127.0.0.1:48857",
-            "server_pid": 321,
-            "process_start_ticks": 777,
-        }
-
-
 @pytest.mark.parametrize(
     ("url", "service_id", "message"),
-    [
-        ("http://192.168.1.20:48857", None, "loopback"),
-        ("http://127.0.0.1:49999", "service-1", "binding"),
-    ],
+    [("http://192.168.1.20:48857", None, "loopback"), ("http://127.0.0.1:49999", "service-1", "binding")],
 )
 def test_frozen_plan_requires_loopback_and_expected_service(
     tmp_path, config_path, monkeypatch, url, service_id, message
@@ -103,19 +86,17 @@ def test_frozen_plan_requires_loopback_and_expected_service(
     config = loaded.config.to_dict()
     config["endpoint"].update(url=url, server_pid=999, process_start_ticks=888)
     frozen_loaded = replace(loaded, config=Document.parse("config", config))
-    monkeypatch.setattr(
-        "inferyard.config.plan_inputs.read_frozen_plan",
-        lambda path: ({}, {"workload-1": frozen_loaded}),
-    )
+    monkeypatch.setattr("inferyard.config.plan_inputs.read_frozen_plan", lambda _p: ({}, {"workload-1": frozen_loaded}))
 
-    async def executor(request):
+    sup = FakeSupervisor()
+    sup.services["service-1"] = {"service_id": "service-1", "status": "running", "port": 48857, "pid": 321, "start_ticks": 777}
+
+    async def executor(_req):
         return 0, CommandResult("run", "finished")
 
     async def scenario():
-        runner = JobRunner(tmp_path, BoundSupervisor(), executor=executor)
-        params = {"config": str(config_path), "frozen_plan": "plan.json"}
-        if service_id:
-            params["service_id"] = service_id
+        runner = JobRunner(tmp_path, sup, executor=executor)
+        params = {"config": str(config_path), "frozen_plan": "plan.json", **({"service_id": service_id} if service_id else {})}
         try:
             with pytest.raises(ValueError, match=message):
                 await runner.start(params)
@@ -133,30 +114,21 @@ def test_multi_config_validation_failure_starts_zero_jobs(tmp_path, config_path)
         return 0, CommandResult("run", "finished")
 
     async def scenario():
-        runner = JobRunner(tmp_path, Supervisor(), executor=executor)
+        runner = JobRunner(tmp_path, _unused_supervisor(), executor=executor)
         with pytest.raises((OSError, ValueError)):
             await runner.start_request(
                 {"action": "start", "config_paths": [str(config_path), str(tmp_path / "missing.toml")]}
             )
-        assert runner.list() == []
-        assert started == []
-        assert list((tmp_path / "jobs").iterdir()) == []
+        assert runner.list() == [] and started == [] and list((tmp_path / "jobs").iterdir()) == []
         await runner.close()
 
     asyncio.run(scenario())
 
 
 def test_restarted_runner_reconciles_interrupted_running_job(tmp_path):
-    job_dir = tmp_path / "jobs" / "orphan-run"
-    job_dir.mkdir(parents=True)
-    (job_dir / "job.json").write_text(
-        json.dumps({"job_id": "orphan-run", "status": "running", "state": "running"}) + "\n",
-        encoding="utf-8",
-    )
-    runner = JobRunner(tmp_path, Supervisor())
-    loaded = runner.progress("orphan-run")
-    assert loaded["state"] == loaded["status"] == "failed"
-    assert loaded["error"]["code"] == "agent_restarted"
+    write_json(tmp_path / "jobs" / "orphan-run" / "job.json", {"job_id": "orphan-run", "status": "running", "state": "running"})
+    loaded = JobRunner(tmp_path, _unused_supervisor()).progress("orphan-run")
+    assert loaded["state"] == loaded["status"] == "failed" and loaded["error"]["code"] == "agent_restarted"
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX child watcher reap ownership")
@@ -175,44 +147,35 @@ def test_await_exit_drops_child_reaped_between_running_and_status():
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX child watcher reap ownership")
-def test_terminate_tree_leaves_asyncio_child_exit_status_readable():
+@pytest.mark.parametrize(
+    ("code", "wait_ready", "graceful_timeout", "want_reason", "want_rc"),
+    [
+        ("import time; time.sleep(60)", False, 5, None, -15),
+        (
+            "import signal, sys, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+            "print('ready', flush=True); time.sleep(60)",
+            True, 0.3, "graceful_stop_timeout", -9,
+        ),
+    ],
+    ids=["sigterm-clean", "sigkill-escalation"],
+)
+def test_terminate_tree_leaves_asyncio_child_exit_status_readable(
+    code, wait_ready, graceful_timeout, want_reason, want_rc
+):
     """A background terminate_tree must not reap the service process before asyncio does."""
 
     async def scenario():
         proc = await asyncio.create_subprocess_exec(
-            sys.executable,
-            "-c",
-            "import time; time.sleep(60)",
+            sys.executable, "-c", code,
             stdin=asyncio.subprocess.DEVNULL,
-            stdout=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE if wait_ready else asyncio.subprocess.DEVNULL,
             stderr=asyncio.subprocess.DEVNULL,
         )
+        if wait_ready:
+            await proc.stdout.readline()
         ticks = process_start_ticks(proc.pid)
-        reason = await asyncio.to_thread(terminate_tree, proc.pid, ticks, graceful_timeout=5)
-        assert reason is None
-        assert await asyncio.wait_for(proc.wait(), timeout=10) == -15
-
-    asyncio.run(scenario())
-
-
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX child watcher reap ownership")
-def test_terminate_tree_escalates_to_sigkill_without_stealing_exit_status():
-    async def scenario():
-        proc = await asyncio.create_subprocess_exec(
-            sys.executable,
-            "-c",
-            "import signal, sys, time\n"
-            "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
-            "print('ready', flush=True)\n"
-            "time.sleep(60)\n",
-            stdin=asyncio.subprocess.DEVNULL,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.DEVNULL,
-        )
-        await proc.stdout.readline()
-        ticks = process_start_ticks(proc.pid)
-        reason = await asyncio.to_thread(terminate_tree, proc.pid, ticks, graceful_timeout=0.3)
-        assert reason == "graceful_stop_timeout"
-        assert await asyncio.wait_for(proc.wait(), timeout=10) == -9
+        reason = await asyncio.to_thread(terminate_tree, proc.pid, ticks, graceful_timeout=graceful_timeout)
+        assert reason == want_reason
+        assert await asyncio.wait_for(proc.wait(), timeout=10) == want_rc
 
     asyncio.run(scenario())

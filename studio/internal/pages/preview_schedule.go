@@ -15,18 +15,11 @@ import (
 const maxPreviewClockScale = 20.0
 
 func previewClockScale() float64 {
-	raw := strings.TrimSpace(os.Getenv("INFERYARD_DEBUG_CLOCK_SCALE"))
-	if raw == "" {
-		return 1.0
-	}
-	v, err := strconv.ParseFloat(raw, 64)
+	v, err := strconv.ParseFloat(strings.TrimSpace(os.Getenv("INFERYARD_DEBUG_CLOCK_SCALE")), 64)
 	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v <= 1.0 {
 		return 1.0
 	}
-	if v > maxPreviewClockScale {
-		return maxPreviewClockScale
-	}
-	return v
+	return min(v, maxPreviewClockScale)
 }
 
 type previewEvent struct {
@@ -41,7 +34,7 @@ func (p *previewSession) after(group string, delay time.Duration, apply func()) 
 }
 
 func (p *previewSession) cancelEvents(group string) {
-	p.jobs = slices.DeleteFunc(p.jobs, func(event previewEvent) bool { return event.group == group })
+	p.jobs = slices.DeleteFunc(p.jobs, func(e previewEvent) bool { return e.group == group })
 }
 
 func (p *previewSession) advance(delta time.Duration) {
@@ -49,10 +42,7 @@ func (p *previewSession) advance(delta time.Duration) {
 		return
 	}
 	target := p.clock + delta
-	for {
-		if p.ctx.Err() != nil {
-			return
-		}
+	for p.ctx.Err() == nil {
 		next := -1
 		for i, event := range p.jobs {
 			if event.at <= target && (next == -1 || event.at < p.jobs[next].at) {
@@ -84,8 +74,7 @@ func (p *previewSession) advance(delta time.Duration) {
 }
 
 func (p *previewSession) runClock() {
-	scale := previewClockScale()
-	interval := 100 * time.Millisecond
+	scale, interval := previewClockScale(), 100*time.Millisecond
 	if scale > 1.0 {
 		interval = 25 * time.Millisecond
 	}
@@ -120,9 +109,7 @@ func (p *previewSession) now() time.Time {
 	return time.Date(2026, 10, 17, 0, 0, 0, 0, time.UTC).Add(p.clock)
 }
 
-func (p *previewSession) timestamp() string {
-	return p.now().Format(time.RFC3339Nano)
-}
+func (p *previewSession) timestamp() string { return p.now().Format(time.RFC3339Nano) }
 
 func (p *previewSession) takeFailure() bool {
 	fail := p.failNext

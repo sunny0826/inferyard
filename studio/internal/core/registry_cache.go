@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -15,21 +16,14 @@ import (
 	"strings"
 )
 
+var llamaCppBuildPattern = regexp.MustCompile(`^(?:llama-cpp-|llama-)?(?:upstream-)?(prism-)?(b\d+|v\d+(?:\.\d+)*)(?:-[0-9a-f]{7,40})?(?:-\d+)?$`)
+
 func skipEngineBinaryScanDir(name string) bool {
-	if strings.HasPrefix(name, ".") {
-		return true
-	}
-	switch strings.ToLower(name) {
-	case "venv", "site-packages", "__pycache__", "node_modules", "cmakefiles", "docs":
-		return true
-	default:
-		return false
-	}
+	return strings.HasPrefix(name, ".") || slices.Contains([]string{"venv", "site-packages", "__pycache__", "node_modules", "cmakefiles", "docs"}, strings.ToLower(name))
 }
 
 func scanEngineBinaries(roots ...string) []registryEntry {
-	entries := []registryEntry{}
-	seen := map[string]bool{}
+	entries, seen := []registryEntry{}, map[string]bool{}
 	for _, root := range roots {
 		if root == "" {
 			continue
@@ -51,12 +45,11 @@ func scanEngineBinaries(roots ...string) []registryEntry {
 				}
 				return nil
 			}
-			name := strings.ToLower(d.Name())
-			if d.IsDir() || (name != "llama-server" && name != "llama-server.exe") {
+			if d.IsDir() || !isLlamaServerBinary(d.Name()) {
 				return nil
 			}
 			info, err := d.Info()
-			if err != nil || !info.Mode().IsRegular() || (runtime.GOOS != "windows" && info.Mode()&0111 == 0) {
+			if err != nil || !info.Mode().IsRegular() || (runtime.GOOS != "windows" && info.Mode()&0o111 == 0) {
 				return nil
 			}
 			identity, err := canonical(path)
@@ -65,11 +58,8 @@ func scanEngineBinaries(roots ...string) []registryEntry {
 			}
 			seen[identity] = true
 			entries = append(entries, registryEntry{
-				path:        identity,
-				source:      root,
-				receipt:     engineReceipt(identity),
-				displayName: engineReadableName(identity, "", ""),
-				modified:    info.ModTime(),
+				path: identity, source: root, receipt: engineReceipt(identity),
+				displayName: engineReadableName(identity, "", ""), modified: info.ModTime(),
 			})
 			return nil
 		})
@@ -89,9 +79,7 @@ func engineReadableName(enginePath, folder, sourceURL string) string {
 			}
 			if json.Unmarshal(raw, &doc) == nil && (doc.Mode != "" || doc.EngineRelease != "") {
 				mode, release = doc.Mode, doc.EngineRelease
-				if folder == "" {
-					folder = filepath.Base(root)
-				}
+				folder = cmp.Or(folder, filepath.Base(root))
 			}
 		}
 		if raw, err := os.ReadFile(filepath.Join(root, "engine-prepare.json")); err == nil {
@@ -111,9 +99,7 @@ func engineReadableName(enginePath, folder, sourceURL string) string {
 			}
 		}
 	}
-	if sourceURL == "" {
-		sourceURL = prepareURL
-	}
+	sourceURL = cmp.Or(sourceURL, prepareURL)
 	if folder == "" && sourceURL == "" {
 		return ""
 	}
@@ -136,8 +122,7 @@ func engineReadableName(enginePath, folder, sourceURL string) string {
 	cuda := strings.EqualFold(mode, "cuda") || (inCatalog && len(entry.AllRuntimeArchives()) > 0)
 	if isLlamaServerBinary(bin) {
 		if label, ok := llamaCppReadableLabel(prefix); ok {
-			prefix = label
-			bin = ""
+			prefix, bin = label, ""
 		}
 	}
 	parts := []string{prefix}
@@ -154,8 +139,6 @@ func isLlamaServerBinary(bin string) bool {
 	return strings.EqualFold(strings.TrimSuffix(strings.ToLower(bin), ".exe"), "llama-server")
 }
 
-var llamaCppBuildPattern = regexp.MustCompile(`^(?:llama-cpp-|llama-)?(?:upstream-)?(prism-)?(b\d+|v\d+(?:\.\d+)*)(?:-[0-9a-f]{7,40})?(?:-\d+)?$`)
-
 func llamaCppReadableLabel(folder string) (string, bool) {
 	m := llamaCppBuildPattern.FindStringSubmatch(strings.ToLower(strings.TrimSpace(folder)))
 	if m == nil {
@@ -167,27 +150,26 @@ func llamaCppReadableLabel(folder string) (string, bool) {
 	return "llama.cpp · " + m[2], true
 }
 
+func llamaCppVersionDisplay(ver string) string {
+	if label, ok := llamaCppReadableLabel(ver); ok {
+		return label
+	}
+	return "llama.cpp · " + ver
+}
+
 func llamaCppInstallationDisplayName(instPath, declVersion, executable, workingDir string) string {
 	if exe := strings.TrimSpace(executable); exe != "" {
 		if label := engineReadableName(exe, "", ""); label != "" {
 			return label
 		}
 	}
-	roots := uniqueCleanPaths([]string{filepath.Dir(instPath), strings.TrimSpace(workingDir)})
-	for _, root := range roots {
+	for _, root := range uniqueCleanPaths([]string{filepath.Dir(instPath), strings.TrimSpace(workingDir)}) {
 		if receipt, ok := readManagedEngineReceipt(root); ok && strings.TrimSpace(receipt.Version) != "" {
-			ver := strings.TrimSpace(receipt.Version)
-			if label, ok := llamaCppReadableLabel(ver); ok {
-				return label
-			}
-			return "llama.cpp · " + ver
+			return llamaCppVersionDisplay(strings.TrimSpace(receipt.Version))
 		}
 	}
 	if ver := strings.TrimSpace(declVersion); ver != "" {
-		if label, ok := llamaCppReadableLabel(ver); ok {
-			return label
-		}
-		return "llama.cpp · " + ver
+		return llamaCppVersionDisplay(ver)
 	}
 	dirs := []string{strings.TrimSpace(workingDir)}
 	if exe := strings.TrimSpace(executable); exe != "" {
@@ -224,12 +206,10 @@ func engineReceipt(enginePath string) string {
 	dir := filepath.Dir(enginePath)
 	for _, root := range []string{dir, filepath.Dir(dir)} {
 		receipt := filepath.Join(root, "runtime-receipt.json")
-		info, err := os.Stat(receipt)
-		if err != nil || !info.Mode().IsRegular() {
-			continue
-		}
-		if resolved, err := canonical(receipt); err == nil {
-			return resolved
+		if info, err := os.Stat(receipt); err == nil && info.Mode().IsRegular() {
+			if resolved, err := canonical(receipt); err == nil {
+				return resolved
+			}
 		}
 	}
 	return ""
@@ -239,10 +219,7 @@ func nameEntries(entries []registryEntry, engine bool) {
 	counts := map[string]int{}
 	for i := range entries {
 		e := &entries[i]
-		name := filepath.Base(e.path)
-		if e.displayName != "" {
-			name = e.displayName
-		}
+		name := cmp.Or(e.displayName, filepath.Base(e.path))
 		if engine {
 			dirName, binName := filepath.Base(filepath.Dir(e.path)), filepath.Base(e.path)
 			name = dirName + " · " + binName
@@ -257,9 +234,7 @@ func nameEntries(entries []registryEntry, engine bool) {
 					}
 				}
 			}
-			if e.displayName != "" {
-				name = e.displayName
-			}
+			name = cmp.Or(e.displayName, name)
 		}
 		counts[name]++
 		if engine {
@@ -272,8 +247,7 @@ func nameEntries(entries []registryEntry, engine bool) {
 			e.model.Name = name
 		}
 	}
-	labels := make([]string, len(entries))
-	duplicates := map[string]int{}
+	labels, duplicates := make([]string, len(entries)), map[string]int{}
 	for i, e := range entries {
 		name := e.model.Name
 		if engine {
@@ -317,10 +291,7 @@ func appendDownloadedModelEntries(outDir string, modelsRoot *string, models map[
 	}
 	for _, file := range entries {
 		ext := strings.ToLower(filepath.Ext(file.Name()))
-		if ext != ".gguf" && ext != ".ninfer" {
-			continue
-		}
-		if ext == ".gguf" && isSecondaryGGUFShard(file.Name()) {
+		if (ext != ".gguf" && ext != ".ninfer") || (ext == ".gguf" && isSecondaryGGUFShard(file.Name())) {
 			continue
 		}
 		path, err := Resolve(outDir, filepath.Join(outDir, file.Name()))
@@ -337,18 +308,16 @@ func appendDownloadedModelEntries(outDir string, modelsRoot *string, models map[
 		size := info.Size()
 		if ext == ".gguf" {
 			if shards := expandSplitGGUFShardsLenient(path); len(shards) > 1 {
-				var total int64
+				size = 0
 				for _, shard := range shards {
-					total += shard.size
+					size += shard.size
 				}
-				size = total
 			}
 		}
 		models[path] = len(*dest)
 		*dest = append(*dest, registryEntry{
-			path:   path,
-			source: l10n.TR("core.registry.source.model_download"),
-			model:  ModelAsset{Name: filepath.Base(path), Format: strings.TrimPrefix(ext, "."), SizeBytes: ptr(size), Available: true},
+			path: path, source: l10n.TR("core.registry.source.model_download"),
+			model: ModelAsset{Name: filepath.Base(path), Format: strings.TrimPrefix(ext, "."), SizeBytes: ptr(size), Available: true},
 		})
 	}
 }
@@ -361,4 +330,40 @@ func (s *Service) applyVerifiedEngineChecks(entries []registryEntry) {
 			entries[i].engine = EngineWithVerifiedVersion(entries[i].engine, entry.result)
 		}
 	}
+}
+
+func installationExecutables(paths []string) []string {
+	var out []string
+	for _, raw := range paths {
+		decl, ok := readInstallationDecl(raw)
+		if !ok || strings.TrimSpace(decl.Executable) == "" {
+			continue
+		}
+		exe := strings.TrimSpace(decl.Executable)
+		if !filepath.IsAbs(exe) {
+			exe = filepath.Join(filepath.Dir(raw), exe)
+		}
+		if resolved, err := canonical(exe); err == nil && !containsSameDirEntry(out, resolved) {
+			out = append(out, resolved)
+		}
+	}
+	return out
+}
+
+func dropInstalledBareBinaries(entries []registryEntry, installations []string) []registryEntry {
+	if len(installations) == 0 {
+		return entries
+	}
+	executables := installationExecutables(installations)
+	if len(executables) == 0 {
+		return entries
+	}
+	out := make([]registryEntry, 0, len(entries))
+	for _, entry := range entries {
+		if entry.installation == "" && entry.receipt == "" && containsSameDirEntry(executables, entry.path) {
+			continue
+		}
+		out = append(out, entry)
+	}
+	return out
 }

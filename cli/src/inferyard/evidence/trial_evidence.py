@@ -1,38 +1,29 @@
 """Domain view of physical run originals, with a private read-only layout 1 adapter."""
 
 import base64
+from dataclasses import dataclass
 from pathlib import Path
 
 from inferyard.contracts.engine_profiles import observes_before_idle
 from inferyard.contracts.schemas_layout import INPUT_KINDS, OBSERVATION_STAGES
 from inferyard.contracts.validation import validate_document
 from inferyard.errors import ContractError, EvidenceError, UnsupportedFormat
-from inferyard.evidence.formats import require_core
-from inferyard.evidence.layout import INPUT_FILES, OBSERVATION_FILES, identify
-from inferyard.evidence.observations import Observations, validate_query
-from inferyard.evidence.prepared import PreparedRequests
+from inferyard.evidence.observations import Observations, PreparedRequests, validate_query
 from inferyard.evidence.reference import verify_reference as verify_reference
-from inferyard.evidence.storage import verify_manifest_files
-from inferyard.evidence.trial_reads import TrialReads
+from inferyard.evidence.storage import require_core, verify_manifest_files
+from inferyard.evidence.trial_reads import INPUT_FILES, OBSERVATION_FILES, TrialReads, identify
 
 
 class TrialEvidence:
     def __init__(self, root, projection=False, *, _reads=None):
-        self.root = Path(root).resolve()
-        self.projection = projection
-        self._reads = _reads if _reads is not None else TrialReads(self.root)
+        self.root, self.projection = Path(root).resolve(), projection
+        self._reads = TrialReads(self.root) if _reads is None else _reads
         self.manifest = self._reads.manifest
         if "manifest.json" in self._reads.errors:
             raise self._reads.errors["manifest.json"]
-        if self.manifest is not None and (
-            type(self.manifest) is not dict or type(self.manifest.get("files")) is not dict
-        ):
+        if self.manifest is not None and (type(self.manifest) is not dict or type(self.manifest.get("files")) is not dict):
             raise EvidenceError("invalid_manifest")
-        self.hashes, self.sizes, self.errors = (
-            self._reads.hashes,
-            self._reads.sizes,
-            self._reads.errors,
-        )
+        self.hashes, self.sizes, self.errors = self._reads.hashes, self._reads.sizes, self._reads.errors
         try:
             self.layout_version = identify(self._reads)
             if self.manifest is not None:
@@ -57,93 +48,70 @@ class TrialEvidence:
                 require_core(member["payload"], "run.input")
             self._check_sealed("inputs.json")
         self._container_tails = {}
-        self._observations = Observations(self)
-        self._prepared = PreparedRequests(self)
+        self._observations, self._prepared = Observations(self), PreparedRequests(self)
 
     @property
     def container_tails(self):
-        return {name: list(tails) for name, tails in self._container_tails.items()}
+        return {n: list(ts) for n, ts in self._container_tails.items()}
 
     def exists(self, name):
-        """Physical inventory query; logical members use has_observation/input."""
         return self._reads.exists(name)
 
     def input(self, kind):
         if kind not in INPUT_KINDS:
             raise EvidenceError("invalid_input_kind")
-        if self.layout_version == 2:
-            return self._inputs["documents"][kind]["payload"]
-        return self._reads.checked_json(INPUT_FILES[kind])
+        return self._inputs["documents"][kind]["payload"] if self.layout_version == 2 else self._reads.checked_json(INPUT_FILES[kind])
 
     def input_digest(self, kind):
         self.input(kind)
-        if self.layout_version == 2:
-            return self._inputs["documents"][kind]["sha256"]
-        return self.hashes[INPUT_FILES[kind]]
+        return self._inputs["documents"][kind]["sha256"] if self.layout_version == 2 else self.hashes[INPUT_FILES[kind]]
 
     def input_reference(self, kind):
         if self.layout_version == 2:
-            return self._reference(
-                "inputs.json",
-                {
-                    "kind": "input",
-                    "name": kind,
-                    "sha256": self.input_digest(kind),
-                },
-            )
+            return self._reference("inputs.json", {"kind": "input", "name": kind, "sha256": self.input_digest(kind)})
         self.input(kind)
         return self._reference(INPUT_FILES[kind])
 
     def configuration_source(self):
         if self.layout_version == 2:
-            source = self._inputs["configuration_source"]
+            src = self._inputs["configuration_source"]
             return {
-                "media_type": source["media_type"] if source else None,
-                "data": base64.b64decode(source["content"]) if source else None,
+                "media_type": src["media_type"] if src else None,
+                "data": base64.b64decode(src["content"]) if src else None,
                 "missing_reason": self._inputs["configuration_source_missing_reason"],
             }
-        names = [name for name in ("config.input.json", "config.input.toml") if self.exists(name)]
+        names = [n for n in ("config.input.json", "config.input.toml") if self.exists(n)]
         if len(names) > 1:
             raise EvidenceError("configuration_source_conflict")
         if not names:
             return {"media_type": None, "data": None, "missing_reason": "not_persisted"}
-        name = names[0]
-        raw = self._reads.bytes(name)
-        self._check_sealed(name)
-        return {
-            "media_type": "application/toml" if name.endswith(".toml") else "application/json",
-            "data": raw,
-            "missing_reason": None,
-        }
+        raw = self._reads.bytes(names[0])
+        self._check_sealed(names[0])
+        return {"media_type": "application/toml" if names[0].endswith(".toml") else "application/json", "data": raw, "missing_reason": None}
 
     def _legacy_observation_name(self, kind, stage, key):
         validate_query(kind, stage, key)
         if kind == "native_clean_receipt":
-            from inferyard.evidence.native_receipts import clean_receipt_name
+            from inferyard.evidence.native import clean_receipt_name
 
             return clean_receipt_name(key)
         if stage is None and len(OBSERVATION_STAGES[kind]) == 1:
             stage = OBSERVATION_STAGES[kind][0]
         if kind == "service_properties":
-            actual = (
-                "pre_idle"
-                if observes_before_idle(self.input("config")["engine"]["adapter"])
-                else "post_idle"
-            )
+            actual = "pre_idle" if observes_before_idle(self.input("config")["engine"]["adapter"]) else "post_idle"
             if stage is not None and stage != actual:
                 return None
             stage = None
         elif kind == "identity":
             stage = None
-        name = OBSERVATION_FILES.get((kind, stage))
-        if name is None:
+        if (name := OBSERVATION_FILES.get((kind, stage))) is None:
             raise EvidenceError("ambiguous_observation_query")
         return name
 
     def observation(self, kind, stage=None, key=None):
         if self.layout_version == 2:
-            record = self._observations.get(kind, stage, key)
-            return record["payload"] if record else None
+            rec = self._observations.get(kind, stage, key)
+            return rec["payload"] if rec else None
         name = self._legacy_observation_name(kind, stage, key)
         if name is None or not self.exists(name):
             return None
@@ -158,32 +126,20 @@ class TrialEvidence:
         validate_query(kind, stage, "query" if kind == "native_clean_receipt" else None)
         if self.layout_version == 2:
             self._observations.scan()
-            return [
-                row["key"]
-                for row in self._observations.records
-                if row["kind"] == kind and (stage is None or row["stage"] == stage)
-            ]
+            return [r["key"] for r in self._observations.records if r["kind"] == kind and (stage is None or r["stage"] == stage)]
         if kind != "native_clean_receipt":
-            stages = (stage,) if stage is not None else OBSERVATION_STAGES[kind]
-            if kind in ("identity", "service_properties"):
-                stages = (stage,)
-            return [None for candidate in stages if self.has_observation(kind, candidate)]
-        from inferyard.evidence.native_receipts import clean_receipt_name
+            stages = (stage,) if stage is not None or kind in ("identity", "service_properties") else OBSERVATION_STAGES[kind]
+            return [None for c in stages if self.has_observation(kind, c)]
+        from inferyard.evidence.native import clean_receipt_name
 
-        names = {path.name for path in self.root.glob("client-http-clean-*.json")}
-        if self.manifest is not None:
-            sealed = {
-                name for name in self.manifest["files"] if name.startswith("client-http-clean-")
-            }
-            if sealed != names:
-                raise EvidenceError("native_clean_receipt_inventory_mismatch")
+        names = {p.name for p in self.root.glob("client-http-clean-*.json")}
+        if self.manifest is not None and {n for n in self.manifest["files"] if n.startswith("client-http-clean-")} != names:
+            raise EvidenceError("native_clean_receipt_inventory_mismatch")
         keys = []
         for name in sorted(names):
             receipt = self._reads.checked_json(name)
             key = receipt.get("request_id") if type(receipt) is dict else None
-            if not isinstance(key, str) or not key or clean_receipt_name(key) != name:
-                raise EvidenceError("native_clean_receipt_binding_mismatch")
-            if receipt.get("run_id") != self.input("run")["run_id"]:
+            if not isinstance(key, str) or not key or clean_receipt_name(key) != name or receipt.get("run_id") != self.input("run")["run_id"]:
                 raise EvidenceError("native_clean_receipt_binding_mismatch")
             self._check_sealed(name)
             keys.append(key)
@@ -192,22 +148,11 @@ class TrialEvidence:
     def observation_reference(self, kind, stage=None, key=None):
         if self.layout_version == 2:
             row = self._observations.get(kind, stage, key)
-            if row is None:
-                return None
-            return self._reference(
-                "observations.jsonl",
-                {
-                    "kind": "observation",
-                    "seq": row["seq"],
-                    "sha256": row["payload_sha256"],
-                },
-            )
-        if self.observation(kind, stage, key) is None:
-            return None
-        return self._reference(self._legacy_observation_name(kind, stage, key))
+            return None if row is None else self._reference("observations.jsonl", {"kind": "observation", "seq": row["seq"], "sha256": row["payload_sha256"]})
+        return None if self.observation(kind, stage, key) is None else self._reference(self._legacy_observation_name(kind, stage, key))
 
     def _legacy_request_name(self, event):
-        from inferyard.evidence.request_snapshots import snapshot_name_for_event
+        from inferyard.evidence.reference import snapshot_name_for_event
 
         name = snapshot_name_for_event(self.root, event)
         if not self.exists(name):
@@ -228,31 +173,18 @@ class TrialEvidence:
     def request_reference(self, event):
         if self.layout_version == 2:
             row = self._prepared.row(event)
-            return self._reference(
-                "request-bodies.jsonl",
-                {
-                    "kind": "request",
-                    "request_id": row["request_id"],
-                    "sha256": row["body_sha256"],
-                },
-            )
+            return self._reference("request-bodies.jsonl", {"kind": "request", "request_id": row["request_id"], "sha256": row["body_sha256"]})
         self.request_body(event)
         return self._reference(self._legacy_request_name(event))
 
     def log_reference(self, name):
         if not name.endswith(".jsonl"):
             raise EvidenceError("invalid_log_reference")
-        if name == "request-bodies.jsonl" and self.layout_version == 2:
-            self._prepared.scan()
-        else:
-            self.checked_jsonl(name)
+        self._prepared.scan() if name == "request-bodies.jsonl" and self.layout_version == 2 else self.checked_jsonl(name)
         return self._reference(name)
 
     def _reference(self, name, member=None):
-        ref = {"path": name, "sha256": self.hashes[name]}
-        if member is not None:
-            ref["member"] = member
-        return ref
+        return {"path": name, "sha256": self.hashes[name], **({"member": member} if member is not None else {})}
 
     def _check_identity(self, row):
         run = self.input("run")
@@ -302,15 +234,8 @@ class TrialEvidence:
 
 _PROJECTION_CACHE: dict[tuple, TrialEvidence] = {}
 _PROJECTION_STAMP_FILES = (
-    "manifest.json",
-    "inputs.json",
-    "observations.jsonl",
-    "events.jsonl",
-    "memory.jsonl",
-    "environment.jsonl",
-    "schedule.jsonl",
-    "external-cpu.jsonl",
-    "request-bodies.jsonl",
+    "manifest.json", "inputs.json", "observations.jsonl", "events.jsonl",
+    "memory.jsonl", "environment.jsonl", "schedule.jsonl", "external-cpu.jsonl", "request-bodies.jsonl",
 )
 
 
@@ -339,15 +264,59 @@ def cached_projection_evidence(root) -> TrialEvidence:
         return cached
     ev = TrialEvidence(resolved, projection=True)
     if (
-        cache_key is not None
-        and ev.layout_version == 2
-        and isinstance(ev.manifest, dict)
-        and ev.manifest.get("sealed") is True
-        and not ev.errors
-        and _projection_stamps(resolved) == stamps
+        cache_key is not None and ev.layout_version == 2
+        and isinstance(ev.manifest, dict) and ev.manifest.get("sealed") is True
+        and not ev.errors and _projection_stamps(resolved) == stamps
     ):
         _PROJECTION_CACHE.pop(cache_key, None)
         _PROJECTION_CACHE[cache_key] = ev
         while len(_PROJECTION_CACHE) > 32:
             _PROJECTION_CACHE.pop(next(iter(_PROJECTION_CACHE)))
     return ev
+
+
+@dataclass(frozen=True, slots=True)
+class EngineCapabilities:
+    prism_definition: bool
+    sealed: bool
+
+    @property
+    def verified(self):
+        return self.prism_definition and self.sealed
+
+
+def observation_sealed(reads, kind, manifest, *, stage=None, key=None):
+    """A real logical member must exist in a sealed physical original."""
+    if manifest is None:
+        return False
+    try:
+        reference = reads.observation_reference(kind, stage=stage, key=key)
+    except EvidenceError as exc:
+        if str(exc) == "original_evidence_unsealed":
+            return False
+        raise
+    return reference is not None and reference["path"] in manifest
+
+
+def bound_capabilities(root, manifest, *, reads=None):
+    from inferyard.adapters.prism import BUILD
+    from inferyard.contracts.engine_profiles import matches_prism_build
+
+    own_reads = reads is None
+    reads = reads if reads is not None else TrialEvidence(root)
+    try:
+        props = reads.observation("service_properties") or {}
+    except EvidenceError as exc:
+        if str(exc) == "original_evidence_unsealed" or (own_reads and str(exc) == "original_evidence_hash_mismatch"):
+            return EngineCapabilities(False, False)
+        raise
+    build_info = props.get("build_info") if type(props) is dict else None
+    prism_ok = build_info == BUILD
+    if not prism_ok and isinstance(build_info, str):
+        try:
+            cfg = reads.input("config")
+        except EvidenceError:
+            cfg = None
+        if isinstance(cfg, dict) and isinstance((eng := cfg.get("engine")), dict) and eng.get("adapter") == "prism_llama_server_v1":
+            prism_ok = matches_prism_build(eng.get("release"), build_info)
+    return EngineCapabilities(prism_ok, observation_sealed(reads, "service_properties", manifest))

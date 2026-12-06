@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"cmp"
 	"context"
 	"strings"
 	"time"
@@ -17,11 +18,10 @@ func (s *viewState) activeQueueActivity() queueActivity {
 	}
 	q := queueActivity{}
 	for _, job := range s.activeNode().Jobs {
-		task := job.Task
-		if terminal(task.State) {
+		if terminal(job.Task.State) {
 			continue
 		}
-		if task.Queued || task.State == "queued" {
+		if job.Task.Queued || job.Task.State == "queued" {
 			q.waiting++
 		} else {
 			q.running++
@@ -34,10 +34,7 @@ func (s *viewState) activeCanLaunchService() bool {
 	if s.busy {
 		return false
 	}
-	if s.remoteView() {
-		return s.activeNodeOnline()
-	}
-	return s.serveSupported || s.preview != nil
+	return pick(s.remoteView(), s.activeNodeOnline(), s.serveSupported || s.preview != nil)
 }
 
 func (s *viewState) activeLauncherStatus() (canOpen bool, blockedTipKey string) {
@@ -56,17 +53,12 @@ func (s *viewState) activeRecentServices() []core.ServicePreset {
 		return s.recentServices
 	}
 	nodeID := s.activeNodeID()
-	if s.nodes.recentServices != nil {
-		if cached, ok := s.nodes.recentServices[nodeID]; ok {
-			return cached
-		}
+	if cached, ok := s.nodes.recentServices[nodeID]; ok {
+		return cached
 	}
 	if s.service != nil && s.preview == nil {
 		loaded := s.service.RecentNodeServices(nodeID)
-		if s.nodes.recentServices == nil {
-			s.nodes.recentServices = map[string][]core.ServicePreset{}
-		}
-		s.nodes.recentServices[nodeID] = loaded
+		setMap(&s.nodes.recentServices, nodeID, loaded)
 		return loaded
 	}
 	return nil
@@ -81,10 +73,7 @@ func (s *viewState) refreshActiveRecentServicesCache() {
 		return
 	}
 	nodeID := s.activeNodeID()
-	if s.nodes.recentServices == nil {
-		s.nodes.recentServices = map[string][]core.ServicePreset{}
-	}
-	s.nodes.recentServices[nodeID] = s.service.RecentNodeServices(nodeID)
+	setMap(&s.nodes.recentServices, nodeID, s.service.RecentNodeServices(nodeID))
 }
 
 func removeMatchingServicePresets(existing []core.ServicePreset, keys []core.ServicePresetKey) ([]core.ServicePreset, int) {
@@ -94,9 +83,7 @@ func removeMatchingServicePresets(existing []core.ServicePreset, keys []core.Ser
 	targets := make(map[core.ServicePresetKey]bool, len(keys))
 	for _, k := range keys {
 		targets[core.ServicePresetKey{
-			Model:      strings.TrimSpace(k.Model),
-			Engine:     strings.TrimSpace(k.Engine),
-			PresetName: strings.TrimSpace(k.PresetName),
+			Model: strings.TrimSpace(k.Model), Engine: strings.TrimSpace(k.Engine), PresetName: strings.TrimSpace(k.PresetName),
 		}] = true
 	}
 	kept := make([]core.ServicePreset, 0, len(existing))
@@ -129,18 +116,8 @@ func (s *viewState) removeActiveRecentPresetsLocal(keys []core.ServicePresetKey)
 	return s.removeRecentPresetsForNodeLocal(s.activeNodeID(), keys)
 }
 
-func (s *viewState) upsertActiveRecentServiceLocal(preset core.ServicePreset) {
-	if !s.remoteView() {
-		s.upsertRecentServiceLocal(preset)
-		return
-	}
-	nodeID := s.activeNodeID()
-	preset.NodeID = nodeID
+func upsertServicePresetSlice(existing []core.ServicePreset, preset core.ServicePreset) []core.ServicePreset {
 	preset.PresetName = strings.TrimSpace(preset.PresetName)
-	if s.nodes.recentServices == nil {
-		s.nodes.recentServices = map[string][]core.ServicePreset{}
-	}
-	existing := s.nodes.recentServices[nodeID]
 	out := make([]core.ServicePreset, 0, len(existing)+1)
 	out = append(out, preset)
 	for _, item := range existing {
@@ -149,23 +126,27 @@ func (s *viewState) upsertActiveRecentServiceLocal(preset core.ServicePreset) {
 		}
 		out = append(out, item)
 	}
-	s.nodes.recentServices[nodeID] = out
+	return out
+}
+
+func (s *viewState) upsertActiveRecentServiceLocal(preset core.ServicePreset) {
+	if !s.remoteView() {
+		s.upsertRecentServiceLocal(preset)
+		return
+	}
+	nodeID := s.activeNodeID()
+	preset.NodeID = nodeID
+	setMap(&s.nodes.recentServices, nodeID, upsertServicePresetSlice(s.nodes.recentServices[nodeID], preset))
 }
 
 func (s *viewState) openServiceParamsDrawerForModel(model core.ModelAsset) {
 	if !s.remoteView() {
 		s.verifyTaskEngines()
 	}
-	modelName := model.Name
-	if modelName == "" {
-		modelName = remotePathBase(model.Path)
-	}
+	modelName := cmp.Or(model.Name, remotePathBase(model.Path))
 	engineName := s.defaultServiceEngineForModel(modelName)
 	s.serviceParams = serviceParamsDrawerState{
-		open:   true,
-		mode:   serviceParamsModeNew,
-		engine: engineName,
-		model:  modelName,
+		open: true, mode: serviceParamsModeNew, engine: engineName, model: modelName,
 	}
 	s.applyPresetForSelection(modelName, engineName)
 }
@@ -221,23 +202,16 @@ func (s *viewState) launchRemoteStandaloneRequestOnPage(originPage, nodeID strin
 		s.standalone.setPreparing(req.Model, false)
 		if apiErr != nil {
 			s.standalone.setLastError(req.Model, apiErr)
-			s.finishWorkOnPage(originPage, "", apiErr)
+			s.finishWorkOnTarget(originPage, "", "", apiErr)
 			return
 		}
 		s.upsertActiveRecentServiceLocal(core.ServicePreset{
-			NodeID:      nodeID,
-			PresetName:  strings.TrimSpace(req.PresetName),
-			Model:       req.Model,
-			Engine:      req.Engine,
-			Port:        req.Port,
-			LANAccess:   req.LANAccess,
-			ContextSize: req.ContextSize,
-			GPULayers:   cloneIntPtrUI(req.GPULayers),
-			Threads:     cloneIntPtrUI(req.Threads),
-			ExtraArgs:   append([]string(nil), req.ExtraArgs...),
+			NodeID: nodeID, PresetName: strings.TrimSpace(req.PresetName), Model: req.Model, Engine: req.Engine,
+			Port: req.Port, LANAccess: req.LANAccess, ContextSize: req.ContextSize,
+			GPULayers: cloneIntPtrUI(req.GPULayers), Threads: cloneIntPtrUI(req.Threads), ExtraArgs: append([]string(nil), req.ExtraArgs...),
 		})
 		s.markServiceExpanded(serviceKey(state))
-		s.finishWorkOnPage(originPage, l10n.TR("models.serve.toast.started"), nil)
+		s.finishWorkOnTarget(originPage, "", l10n.TR("models.serve.toast.started"), nil)
 		return
 	}
 	go func() {
@@ -247,8 +221,7 @@ func (s *viewState) launchRemoteStandaloneRequestOnPage(originPage, nodeID strin
 			s.syncNodeState()
 			if apiErr != nil {
 				s.standalone.setLastError(req.Model, apiErr)
-				s.failure = apiErr
-				s.failurePage = originPage
+				s.failure, s.failurePage = apiErr, originPage
 				return
 			}
 			s.standalone.setLastError(req.Model, nil)
@@ -291,10 +264,9 @@ func (s *viewState) stopRemoteServiceOnPageThen(originPage, nodeID, serviceID st
 		return
 	}
 	if s.preview != nil {
-		_, apiErr := stopFn(s.nodeContext(), nodeID, serviceID)
-		if apiErr != nil {
+		if _, apiErr := stopFn(s.nodeContext(), nodeID, serviceID); apiErr != nil {
 			s.standalone.preparing = nil
-			s.finishWorkOnPage(originPage, "", apiErr)
+			s.finishWorkOnTarget(originPage, "", "", apiErr)
 			return
 		}
 		if after != nil {
@@ -310,8 +282,7 @@ func (s *viewState) stopRemoteServiceOnPageThen(originPage, nodeID, serviceID st
 			s.syncNodeState()
 			if apiErr != nil {
 				s.standalone.preparing = nil
-				s.failure = apiErr
-				s.failurePage = originPage
+				s.failure, s.failurePage = apiErr, originPage
 				return
 			}
 			if after != nil {
@@ -350,21 +321,16 @@ func (s *viewState) dismissRemoteExitNotice(nodeID, noticeID string) {
 
 func (s *viewState) renderServiceCardActionsAndTunnel(c *ui.Context, state core.EngineState, modelName, engineTitle string, multi bool) {
 	t := tokens(c)
-	isRemote := s.remoteView()
-	node := s.activeNode()
-	nodeID := node.Record.NodeID
-	q := s.activeQueueActivity()
+	isRemote, node := s.remoteView(), s.activeNode()
+	nodeID, q := node.Record.NodeID, s.activeQueueActivity()
 	tunnel := s.tunnelForService(nodeID, state.ServiceID)
 
 	uiURL, canOpen, webDisabledReason := serviceWebUIInfo(state)
 	localURL, hasLocal := serviceLocalURL(state)
 	if isRemote {
-		hasLocal = tunnel != nil
-		canOpen = false
-		webDisabledReason = ""
+		hasLocal, canOpen, webDisabledReason = tunnel != nil, false, ""
 		if tunnel != nil {
-			localURL = tunnel.LocalURL
-			uiURL = strings.TrimSuffix(tunnel.LocalURL, "/v1")
+			localURL, uiURL = tunnel.LocalURL, strings.TrimSuffix(tunnel.LocalURL, "/v1")
 			canOpen = !state.WebUIDisabled && state.Family != "mlx-lm" && state.State == "running"
 			if !canOpen && state.State == "running" {
 				if state.WebUIDisabled {
@@ -379,55 +345,30 @@ func (s *viewState) renderServiceCardActionsAndTunnel(c *ui.Context, state core.
 	}
 
 	studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
-		actionAria := func(base string) string {
-			if multi {
-				return base + " · " + modelName
-			}
-			return base
-		}
-		if tactileLabeledButton(c, labeledActionPrimary, remixicon.Gauge, tr(c, "services.card.action.benchmark_short")).
+		actionAria := func(base string) string { return pick(multi, base+" · "+modelName, base) }
+		tactileLabeledButton(c, labeledActionPrimary, remixicon.Gauge, tr(c, "workspace.benchmark")).
 			Label(actionAria(tr(c, "services.card.action.benchmark"))).
-			Disabled((isRemote && !node.Online) || s.probingReuse || s.busy).Clicked() {
-			s.startBenchmarkForManagedService(state)
-		}
-		webLabel := tr(c, "services.card.action.open_web")
-		renderWeb := func() ui.Element {
-			return tactileLabeledButton(c, labeledActionSecondary, remixicon.ExternalLink, tr(c, "services.card.action.open_web_short")).
-				Label(actionAria(webLabel)).Disabled(!canOpen)
-		}
-		var webBtn ui.Element
-		if !canOpen && webDisabledReason != "" {
-			webBtn = iconButtonWithTooltip(c, webDisabledReason, renderWeb)
-		} else {
-			webBtn = renderWeb()
-		}
+			Disabled((isRemote && !node.Online) || s.probingReuse || s.busy).
+			OnClick(func() { s.startBenchmarkForManagedService(state) })
+		webBtn := iconButtonWithTooltip(c, webDisabledReason, func() ui.Element {
+			return tactileLabeledButton(c, labeledActionSecondary, remixicon.ExternalLink, tr(c, "common.web_ui")).
+				Label(actionAria(tr(c, "common.action.open_web_ui"))).Disabled(!canOpen)
+		})
 		if canOpen && webBtn.Clicked() {
 			s.openEngineWebUI(c, uiURL)
 		}
-		usageLabel := tr(c, "services.card.action.usage")
-		usageShort := tr(c, "services.card.action.usage_short")
-		if isRemote && tunnel == nil {
-			iconButtonWithTooltip(c, tr(c, "nodes.remote.usage_requires_tunnel"), func() ui.Element {
-				return tactileLabeledButton(c, labeledActionSecondary, remixicon.Code, usageShort).
-					Label(actionAria(usageLabel)).Disabled(true)
-			})
-		} else {
-			usageBtn := tactileLabeledButton(c, labeledActionSecondary, remixicon.Code, usageShort).
-				Label(actionAria(usageLabel)).Disabled(!hasLocal)
-			if hasLocal && usageBtn.Clicked() {
-				apiModel := strings.TrimSpace(state.ServedModel)
-				if apiModel == "" {
-					apiModel = modelName
-				}
-				s.openServiceUsageDrawer(localURL, apiModel, engineTitle)
-			}
+		usageTip := pick(isRemote && tunnel == nil, tr(c, "nodes.remote.usage_requires_tunnel"), "")
+		usageBtn := iconButtonWithTooltip(c, usageTip, func() ui.Element {
+			return tactileLabeledButton(c, labeledActionSecondary, remixicon.Code, tr(c, "services.card.action.usage_short")).
+				Label(actionAria(tr(c, "common.usage_examples"))).Disabled(!hasLocal)
+		})
+		if hasLocal && usageBtn.Clicked() {
+			s.openServiceUsageDrawer(localURL, cmp.Or(strings.TrimSpace(state.ServedModel), modelName), engineTitle)
 		}
 		if isRemote || state.Origin == core.EngineOriginStandalone || s.serveSupported || s.preview != nil {
-			paramsLabel := tr(c, "services.card.action.params")
-			if tactileLabeledButton(c, labeledActionSecondary, remixicon.SlidersHorizontal, tr(c, "services.card.action.params_short")).
-				Label(actionAria(paramsLabel)).Disabled(isRemote && !node.Online).Clicked() {
-				s.openServiceParamsDrawerForService(state)
-			}
+			tactileLabeledButton(c, labeledActionSecondary, remixicon.SlidersHorizontal, tr(c, "common.params")).
+				Label(actionAria(tr(c, "services.card.action.params"))).Disabled(isRemote && !node.Online).
+				OnClick(func() { s.openServiceParamsDrawerForService(state) })
 		}
 		canShowLogs := (!isRemote && state.LogPath != "") || (isRemote && node.Online && state.ServiceID != "")
 		logLabel := tr(c, "services.card.action.log")
@@ -437,28 +378,18 @@ func (s *viewState) renderServiceCardActionsAndTunnel(c *ui.Context, state core.
 		}
 		ui.Box(c).Grow(1)
 		stopDisabled := !s.serviceStopEnabled(state, q.active())
-		stopLabel := tr(c, "services.card.action.stop")
-		stopReason := ""
-		if stopDisabled && q.active() {
-			stopReason = tr(c, "engine.tooltip.stop_busy_run")
-		}
-		renderStop := func() ui.Element {
+		stopLabel := tr(c, "common.stop")
+		stopReason := pick(stopDisabled && q.active(), tr(c, "engine.tooltip.stop_busy_run"), "")
+		iconButtonWithTooltip(c, stopReason, func() ui.Element {
 			return tactileLabeledButton(c, labeledActionQuietDanger, remixicon.Square, stopLabel).
 				Label(actionAria(stopLabel)).Disabled(stopDisabled)
-		}
-		var stopBtn ui.Element
-		if stopReason != "" {
-			stopBtn = iconButtonWithTooltip(c, stopReason, renderStop)
-		} else {
-			stopBtn = renderStop()
-		}
-		if stopBtn.Clicked() {
+		}).OnClick(func() {
 			if state.ServiceID != "" {
 				s.pendingDestructive = s.destructiveRequestFor(destructiveOption{kind: destructiveStopService, id: state.ServiceID})
 			} else {
 				s.pendingDestructive = s.destructiveRequestFor(destructiveOption{kind: destructiveStopEngine, id: "header"})
 			}
-		}
+		})
 	})
 
 	collapseReveal(c, "remote-tunnel-bar-"+state.ServiceID, isRemote && state.Port > 0, t.Density.Tight, func() {

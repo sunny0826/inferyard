@@ -2,6 +2,7 @@ package core
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,16 @@ import (
 	"time"
 )
 
+func remarshalInto[T any](v any) (T, error) {
+	var out T
+	encoded, err := json.Marshal(v)
+	if err != nil {
+		return out, err
+	}
+	err = json.Unmarshal(encoded, &out)
+	return out, err
+}
+
 func decodeRemoteRecord(raw json.RawMessage, keys []string) (map[string]any, error) {
 	var record map[string]any
 	dec := json.NewDecoder(bytes.NewReader(raw))
@@ -22,18 +33,11 @@ func decodeRemoteRecord(raw json.RawMessage, keys []string) (map[string]any, err
 	}
 	for _, key := range keys {
 		if payload, ok := record[key]; ok {
-			encoded, err := json.Marshal(payload)
-			if err != nil {
-				return nil, err
+			inner, ok := payload.(map[string]any)
+			if !ok {
+				return nil, errors.New("nested record must be object")
 			}
-			var inner map[string]any
-			innerDec := json.NewDecoder(bytes.NewReader(encoded))
-			innerDec.UseNumber()
-			if err := innerDec.Decode(&inner); err != nil {
-				return nil, err
-			}
-			record = inner
-			break
+			return inner, nil
 		}
 	}
 	return record, nil
@@ -92,23 +96,13 @@ func decodeRemoteService(raw json.RawMessage) (EngineState, error) {
 	normalizeRemoteTimestampField(record, "started_at")
 	normalizeRemoteErrorField(record)
 	memBytes, hasMemBytes := remoteNumberFloat64(record["memory_bytes"])
-	encoded, err := json.Marshal(record)
+	service, err := remarshalInto[EngineState](record)
 	if err != nil {
 		return EngineState{}, err
 	}
-	var service EngineState
-	if err := json.Unmarshal(encoded, &service); err != nil {
-		return EngineState{}, err
-	}
-	if service.Origin == "" {
-		service.Origin = EngineOriginStandalone
-	}
+	service.Origin = cmp.Or(service.Origin, EngineOriginStandalone)
 	if service.RuntimeMemoryGB == nil && hasMemBytes && memBytes > 0 {
-		gb := math.Round((memBytes/(1024.0*1024.0*1024.0))*100) / 100
-		if gb <= 0 {
-			gb = 0.01
-		}
-		service.RuntimeMemoryGB = &gb
+		service.RuntimeMemoryGB = ptr(max(math.Round((memBytes/(1024.0*1024.0*1024.0))*100)/100, 0.01))
 	}
 	return service, nil
 }
@@ -130,17 +124,11 @@ func decodeRemoteTask(raw json.RawMessage) (RunTask, error) {
 	case "error", "blocked", "interrupted":
 		record["state"] = "failed"
 	}
-	normalizeRemoteTimestampField(record, "created_at")
-	normalizeRemoteTimestampField(record, "started_at")
-	normalizeRemoteTimestampField(record, "finished_at")
-	normalizeRemoteErrorField(record)
-	encoded, err := json.Marshal(record)
-	if err != nil {
-		return RunTask{}, err
+	for _, k := range []string{"created_at", "started_at", "finished_at"} {
+		normalizeRemoteTimestampField(record, k)
 	}
-	var task RunTask
-	err = json.Unmarshal(encoded, &task)
-	return task, err
+	normalizeRemoteErrorField(record)
+	return remarshalInto[RunTask](record)
 }
 
 func decodeRemoteExitNotice(raw json.RawMessage) (ServiceExitNotice, error) {
@@ -165,12 +153,8 @@ func decodeRemoteExitNotice(raw json.RawMessage) (ServiceExitNotice, error) {
 	if logTail, ok := record["log_tail"].(string); ok {
 		record["log_tail"] = strings.Split(logTail, "\n")
 	}
-	encoded, err := json.Marshal(record)
+	notice, err := remarshalInto[ServiceExitNotice](record)
 	if err != nil {
-		return ServiceExitNotice{}, err
-	}
-	var notice ServiceExitNotice
-	if err := json.Unmarshal(encoded, &notice); err != nil {
 		return ServiceExitNotice{}, err
 	}
 	if notice.Hint == "" && len(notice.LogTail) > 0 {
@@ -180,36 +164,18 @@ func decodeRemoteExitNotice(raw json.RawMessage) (ServiceExitNotice, error) {
 }
 
 func decodeRemoteServices(raw json.RawMessage) ([]EngineState, error) {
-	var records []json.RawMessage
-	if json.Unmarshal(raw, &records) != nil {
-		var envelope struct {
-			Services []json.RawMessage `json:"services"`
-		}
-		if err := json.Unmarshal(raw, &envelope); err != nil || envelope.Services == nil {
-			return nil, errors.New("invalid remote service list")
-		}
-		records = envelope.Services
-	}
-	services := make([]EngineState, 0, len(records))
-	for _, rawRecord := range records {
-		service, err := decodeRemoteService(rawRecord)
-		if err != nil {
-			return nil, err
-		}
-		services = append(services, service)
-	}
-	return services, nil
+	return decodeRemoteList(raw, []string{"services"}, decodeRemoteService)
 }
 
-func (m *NodeManager) syncPeerRuntimeWithHandle(nodeID string, runtime *RemoteNodeRuntime) {
+func (m *NodeManager) syncPeerRuntimeWithHandle(nodeID string, rt *RemoteNodeRuntime) {
 	var assetsErr *ApiError
 	defer func() {
-		runtime.mu.Lock()
-		runtime.librarySyncPending--
-		needFollowUp := runtime.librarySyncPending == 0 && assetsErr == nil && len(runtime.completingDownloads) > 0
-		runtime.mu.Unlock()
+		rt.mu.Lock()
+		rt.librarySyncPending--
+		needFollowUp := rt.librarySyncPending == 0 && assetsErr == nil && len(rt.completingDownloads) > 0
+		rt.mu.Unlock()
 		if needFollowUp {
-			m.ensureDownloadAssetRefresh(nodeID, runtime)
+			m.ensureDownloadAssetRefresh(nodeID, rt)
 		}
 	}()
 	assetsErr = m.syncPeerRuntime(nodeID)
@@ -217,15 +183,15 @@ func (m *NodeManager) syncPeerRuntimeWithHandle(nodeID string, runtime *RemoteNo
 
 func (m *NodeManager) syncPeerRuntime(nodeID string) *ApiError {
 	var raw json.RawMessage
-	if err := m.call(m.service.ctx, nodeID, remote.MethodServiceList, map[string]any{}, &raw); err == nil {
-		if services, decodeErr := decodeRemoteServices(raw); decodeErr == nil {
-			if runtime := m.runtime(nodeID); runtime != nil {
-				runtime.mu.Lock()
-				online := runtime.Online
+	if m.call(m.service.ctx, nodeID, remote.MethodServiceList, map[string]any{}, &raw) == nil {
+		if services, err := decodeRemoteServices(raw); err == nil {
+			if rt := m.runtime(nodeID); rt != nil {
+				rt.mu.Lock()
+				online := rt.Online
 				if online {
-					runtime.Services = services
+					rt.Services = services
 				}
-				runtime.mu.Unlock()
+				rt.mu.Unlock()
 				if online {
 					m.service.Bus.Publish("node.updated", map[string]any{"node_id": nodeID, "services": services})
 				}
@@ -233,16 +199,15 @@ func (m *NodeManager) syncPeerRuntime(nodeID string) *ApiError {
 		}
 	}
 	raw = nil
-	if err := m.call(m.service.ctx, nodeID, remote.MethodJobList, map[string]any{}, &raw); err == nil {
-		if listed, decodeErr := decodeRemoteJobs(raw); decodeErr == nil {
-			if runtime := m.runtime(nodeID); runtime != nil {
-				var activeIDs []string
-				var reportsToSync []string
-				runtime.mu.Lock()
-				online := runtime.Online
+	if m.call(m.service.ctx, nodeID, remote.MethodJobList, map[string]any{}, &raw) == nil {
+		if listed, err := decodeRemoteJobs(raw); err == nil {
+			if rt := m.runtime(nodeID); rt != nil {
+				var activeIDs, reportsToSync []string
+				rt.mu.Lock()
+				online := rt.Online
 				if online {
-					existingByID := make(map[string]RemoteNodeJob, len(runtime.Jobs))
-					for _, prev := range runtime.Jobs {
+					existingByID := make(map[string]RemoteNodeJob, len(rt.Jobs))
+					for _, prev := range rt.Jobs {
 						existingByID[prev.Task.TaskId] = prev
 					}
 					merged := make([]RemoteNodeJob, 0, len(listed))
@@ -254,9 +219,7 @@ func (m *NodeManager) syncPeerRuntime(nodeID string) *ApiError {
 							if len(job.Resources) == 0 {
 								job.Resources = prev.Resources
 							}
-							if job.RemoteReportID == "" {
-								job.RemoteReportID = prev.RemoteReportID
-							}
+							job.RemoteReportID = cmp.Or(job.RemoteReportID, prev.RemoteReportID)
 						}
 						normalizeRemoteLiveJobState(&job)
 						if !terminal(job.Task.State) {
@@ -266,17 +229,17 @@ func (m *NodeManager) syncPeerRuntime(nodeID string) *ApiError {
 						}
 						merged = append(merged, job)
 					}
-					runtime.Jobs = merged
+					rt.Jobs = merged
 				}
-				runtime.mu.Unlock()
+				rt.mu.Unlock()
 				if online {
 					for _, activeID := range activeIDs {
 						var progRaw json.RawMessage
 						if m.call(m.service.ctx, nodeID, remote.MethodJobProgress, map[string]any{"job_id": activeID}, &progRaw) == nil {
 							if fullJob, err := decodeRemoteJob(progRaw); err == nil && fullJob.Task.TaskId != "" {
-								runtime.mu.Lock()
-								upsertRemoteJob(runtime, fullJob)
-								runtime.mu.Unlock()
+								rt.mu.Lock()
+								upsertRemoteJob(rt, fullJob)
+								rt.mu.Unlock()
 							}
 						}
 					}
@@ -299,14 +262,12 @@ func (m *NodeManager) refreshNodeLibraryAssets(ctx context.Context, nodeID strin
 }
 
 func (m *NodeManager) syncNodeLibrary(ctx context.Context, nodeID string) *ApiError {
-	var rootsWG sync.WaitGroup
-	rootsWG.Go(func() { _, _ = m.getNodeModelRoots(ctx, nodeID) })
+	var wg sync.WaitGroup
+	wg.Go(func() { _, _ = m.getNodeModelRoots(ctx, nodeID) })
 	m.syncNodeDownloadsWithRefresh(ctx, nodeID, false)
-	var devWG sync.WaitGroup
-	devWG.Go(func() { _, _ = m.refreshNodeDevice(ctx, nodeID, false) })
+	wg.Go(func() { _, _ = m.refreshNodeDevice(ctx, nodeID, false) })
 	_, assetsErr := m.refreshNodeAssets(ctx, nodeID, false)
-	devWG.Wait()
-	rootsWG.Wait()
+	wg.Wait()
 	return assetsErr
 }
 
@@ -322,19 +283,11 @@ func (m *NodeManager) cacheNodeModelRoots(nodeID string, roots NodeModelRoots) *
 	if !validOpaqueRemotePath(roots.PrimaryRoot) || (roots.WorkspaceRoot != "" && !validOpaqueRemotePath(roots.WorkspaceRoot)) {
 		return Err("remote_rpc_failed")
 	}
-	m.mu.Lock()
-	record, ok := m.records[nodeID]
-	if !ok || record.Revoked {
-		m.mu.Unlock()
-		return Err("not_found")
-	}
-	record.ModelsRoot, record.ExtraModelsRoots = roots.PrimaryRoot, slices.Clone(roots.ExtraRoots)
-	record.WorkspaceRoot = roots.WorkspaceRoot
-	m.records[nodeID] = record
-	err := m.persistLocked()
-	m.mu.Unlock()
-	if err != nil {
-		return Err("internal_error")
+	record, apiErr := m.updateRecord(nodeID, func(r *NodeRecord) {
+		r.ModelsRoot, r.ExtraModelsRoots, r.WorkspaceRoot = roots.PrimaryRoot, slices.Clone(roots.ExtraRoots), roots.WorkspaceRoot
+	})
+	if apiErr != nil {
+		return apiErr
 	}
 	m.service.Bus.Publish("node.updated", map[string]any{"node_id": nodeID, "record": record})
 	return nil
@@ -353,32 +306,20 @@ func decodeNodeDownload(raw json.RawMessage) (RemoteDownloadTask, error) {
 
 func (m *NodeManager) fetchNodeDownloads(ctx context.Context, nodeID string) ([]RemoteDownloadTask, bool) {
 	var raw json.RawMessage
-	if m.call(ctx, nodeID, remote.MethodNodeDownloadList, struct{}{}, &raw) != nil {
-		return nil, false
-	}
 	var tasks []RemoteDownloadTask
-	if decodeNodePayload(raw, []string{"downloads"}, &tasks) != nil {
+	if m.call(ctx, nodeID, remote.MethodNodeDownloadList, struct{}{}, &raw) != nil || decodeNodePayload(raw, []string{"downloads"}, &tasks) != nil {
 		return nil, false
 	}
 	return tasks, true
 }
 
-func (m *NodeManager) currentDownloadTouchSeq(nodeID string) uint64 {
-	runtime := m.runtime(nodeID)
-	if runtime == nil {
-		return 0
-	}
-	runtime.mu.RLock()
-	defer runtime.mu.RUnlock()
-	return runtime.downloadTouchSeq
-}
-
-func (m *NodeManager) syncNodeDownloads(ctx context.Context, nodeID string) {
-	m.syncNodeDownloadsWithRefresh(ctx, nodeID, true)
-}
-
 func (m *NodeManager) syncNodeDownloadsWithRefresh(ctx context.Context, nodeID string, triggerRefresh bool) {
-	beforeFetchSeq := m.currentDownloadTouchSeq(nodeID)
+	var beforeFetchSeq uint64
+	if rt := m.runtime(nodeID); rt != nil {
+		rt.mu.RLock()
+		beforeFetchSeq = rt.downloadTouchSeq
+		rt.mu.RUnlock()
+	}
 	if tasks, ok := m.fetchNodeDownloads(ctx, nodeID); ok {
 		m.applyNodeDownloadList(nodeID, tasks, beforeFetchSeq, triggerRefresh)
 	}
@@ -391,45 +332,45 @@ func (m *NodeManager) applyNodeDownloadList(nodeID string, tasks []RemoteDownloa
 			seen[task.TaskID] = true
 		}
 	}
-	runtime := m.runtime(nodeID)
-	if runtime == nil {
+	rt := m.runtime(nodeID)
+	if rt == nil {
 		return
 	}
-	runtime.mu.Lock()
-	minSeq := runtime.assetsScanSeq + 1
+	rt.mu.Lock()
+	minSeq := rt.assetsScanSeq + 1
 	for _, task := range tasks {
 		if task.TaskID == "" {
 			continue
 		}
 		if task.State == "done" {
-			if hasTerminalRemoteDownloadLocked(runtime, task.TaskID) {
-				delete(runtime.completingDownloads, task.TaskID)
-				upsertNodeDownload(runtime, task)
+			if hasTerminalRemoteDownloadLocked(rt, task.TaskID) {
+				delete(rt.completingDownloads, task.TaskID)
+				upsertNodeDownload(rt, task)
 			} else {
-				enqueueRemoteDownloadDoneAtSeqLocked(runtime, task, minSeq)
+				enqueueRemoteDownloadDoneAtSeqLocked(rt, task, minSeq)
 			}
 			continue
 		}
 		if isTerminalRemoteDownload(task.State) {
-			delete(runtime.completingDownloads, task.TaskID)
+			delete(rt.completingDownloads, task.TaskID)
 		}
-		upsertNodeDownload(runtime, task)
+		upsertNodeDownload(rt, task)
 	}
-	kept := runtime.Downloads[:0]
-	for _, existing := range runtime.Downloads {
-		_, completing := runtime.completingDownloads[existing.TaskID]
-		if seen[existing.TaskID] || completing || isTerminalRemoteDownload(existing.State) || runtime.downloadTouched[existing.TaskID] > beforeFetchSeq {
+	kept := rt.Downloads[:0]
+	for _, existing := range rt.Downloads {
+		_, completing := rt.completingDownloads[existing.TaskID]
+		if seen[existing.TaskID] || completing || isTerminalRemoteDownload(existing.State) || rt.downloadTouched[existing.TaskID] > beforeFetchSeq {
 			kept = append(kept, existing)
 		} else {
-			delete(runtime.downloadTouched, existing.TaskID)
+			delete(rt.downloadTouched, existing.TaskID)
 		}
 	}
-	runtime.Downloads = kept
-	needsRefresh := triggerRefresh && len(runtime.completingDownloads) > 0
-	runtime.mu.Unlock()
+	rt.Downloads = kept
+	needsRefresh := triggerRefresh && len(rt.completingDownloads) > 0
+	rt.mu.Unlock()
 	m.service.Bus.Publish("node.updated", map[string]any{"node_id": nodeID})
 	if needsRefresh {
-		m.ensureDownloadAssetRefresh(nodeID, runtime)
+		m.ensureDownloadAssetRefresh(nodeID, rt)
 	}
 }
 
@@ -438,49 +379,45 @@ func isTerminalRemoteDownload(state string) bool {
 }
 
 func (m *NodeManager) updateNodeDownload(nodeID string, task RemoteDownloadTask) {
-	runtime := m.runtime(nodeID)
-	if runtime == nil {
+	rt := m.runtime(nodeID)
+	if rt == nil {
 		return
 	}
-	runtime.mu.Lock()
+	rt.mu.Lock()
 	if isTerminalRemoteDownload(task.State) {
-		delete(runtime.completingDownloads, task.TaskID)
+		delete(rt.completingDownloads, task.TaskID)
 	}
-	updated, completed := upsertNodeDownload(runtime, task)
+	updated, completed := upsertNodeDownload(rt, task)
 	if updated {
 		m.service.Bus.Publish("node.download.updated", map[string]any{"node_id": nodeID, "download": task})
 	}
-	runtime.mu.Unlock()
+	rt.mu.Unlock()
 	if completed {
 		m.goBackground(func() { m.refreshNodeLibraryAssets(m.service.ctx, nodeID) })
 	}
 }
 
-func upsertNodeDownload(runtime *RemoteNodeRuntime, task RemoteDownloadTask) (updated, completed bool) {
+func upsertNodeDownload(rt *RemoteNodeRuntime, task RemoteDownloadTask) (updated, completed bool) {
 	touch := func() {
-		if runtime.downloadTouched == nil {
-			runtime.downloadTouched = make(map[string]uint64)
+		if rt.downloadTouched == nil {
+			rt.downloadTouched = make(map[string]uint64)
 		}
-		runtime.downloadTouchSeq++
-		runtime.downloadTouched[task.TaskID] = runtime.downloadTouchSeq
+		rt.downloadTouchSeq++
+		rt.downloadTouched[task.TaskID] = rt.downloadTouchSeq
 	}
-	_, completing := runtime.completingDownloads[task.TaskID]
-	for i, previous := range runtime.Downloads {
-		if previous.TaskID != task.TaskID {
+	_, completing := rt.completingDownloads[task.TaskID]
+	for i, prev := range rt.Downloads {
+		if prev.TaskID != task.TaskID {
 			continue
 		}
-		if completing && !isTerminalRemoteDownload(task.State) {
+		if (completing && !isTerminalRemoteDownload(task.State)) || (prev.State != task.State && (isTerminalRemoteDownload(prev.State) || task.State == "queued")) {
 			return false, false
 		}
-		if previous.State != task.State &&
-			(previous.State == "done" || previous.State == "failed" || previous.State == "cancelled" || task.State == "queued") {
-			return false, false
-		}
-		runtime.Downloads[i] = task
+		rt.Downloads[i] = task
 		touch()
-		return true, task.State == "done" && previous.State != "done"
+		return true, task.State == "done" && prev.State != "done"
 	}
-	runtime.Downloads = append(runtime.Downloads, task)
+	rt.Downloads = append(rt.Downloads, task)
 	touch()
 	return true, task.State == "done"
 }

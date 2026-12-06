@@ -2,6 +2,7 @@ package core
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"inferyard/studio/internal/l10n"
@@ -25,16 +26,14 @@ type engineProcessIdentity struct {
 
 type engineProcessRow struct{ pid, parent, group int64 }
 
-var blockedEngineLoaderEnv = map[string]bool{
-	"DYLD_INSERT_LIBRARIES": true,
-	"DYLD_LIBRARY_PATH":     true,
-	"DYLD_FRAMEWORK_PATH":   true,
-	"LD_PRELOAD":            true,
-	"PYTHONINSPECT":         true,
-	"PYTHONSTARTUP":         true,
-}
-
 var (
+	engineProcessTableFunc    = engineProcessTable
+	engineProcessParentReader = readEngineProcessParent
+	engineProcessGroupReader  = readEngineProcessGroup
+	blockedEngineLoaderEnv    = map[string]bool{
+		"DYLD_INSERT_LIBRARIES": true, "DYLD_LIBRARY_PATH": true, "DYLD_FRAMEWORK_PATH": true,
+		"LD_PRELOAD": true, "PYTHONINSPECT": true, "PYTHONSTARTUP": true,
+	}
 	secretEngineEnvPattern = regexp.MustCompile(`(?:PASSWORD|PASSWD|SECRET|API_?KEY|ACCESS_KEY|PRIVATE_KEY|AUTH_KEY|BEARER|MYSQL_PWD)|(?:^|_)TOKEN(?:$|_)`)
 	urlAuthorityPattern    = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://([^\s/?#"]+)`)
 )
@@ -50,13 +49,7 @@ func hasEmbeddedURLCredentials(value string) bool {
 
 func isBlockedEngineEnv(key, value string) bool {
 	upper := strings.ToUpper(key)
-	if blockedEngineLoaderEnv[upper] {
-		return true
-	}
-	if secretEngineEnvPattern.MatchString(upper) && strings.TrimSpace(value) != "" {
-		return true
-	}
-	return hasEmbeddedURLCredentials(value)
+	return blockedEngineLoaderEnv[upper] || (secretEngineEnvPattern.MatchString(upper) && strings.TrimSpace(value) != "") || hasEmbeddedURLCredentials(value)
 }
 
 func configureEngineProcess(cmd *exec.Cmd, startup Startup) error {
@@ -69,11 +62,9 @@ func configureEngineProcess(cmd *exec.Cmd, startup Startup) error {
 	cmd.Dir = startup.WorkingDirectory
 	environment := map[string]string{}
 	for _, pair := range os.Environ() {
-		key, value, ok := strings.Cut(pair, "=")
-		if !ok || key == "" || isBlockedEngineEnv(key, value) {
-			continue
+		if key, value, ok := strings.Cut(pair, "="); ok && key != "" && !isBlockedEngineEnv(key, value) {
+			environment[key] = value
 		}
-		environment[key] = value
 	}
 	if runtime.GOOS != "windows" && len(environment["TMPDIR"]) > 60 {
 		if info, err := os.Stat("/tmp"); err == nil && info.IsDir() {
@@ -81,10 +72,9 @@ func configureEngineProcess(cmd *exec.Cmd, startup Startup) error {
 		}
 	}
 	for key, value := range startup.Environment {
-		if isBlockedEngineEnv(key, value) {
-			continue
+		if !isBlockedEngineEnv(key, value) {
+			environment[key] = value
 		}
-		environment[key] = value
 	}
 	if startup.Family == "vllm" && !startup.LANAccess {
 		if strings.TrimSpace(environment["VLLM_HOST_IP"]) == "" {
@@ -120,14 +110,32 @@ func (b *boundedProcessOutput) Write(p []byte) (int, error) {
 	return b.Buffer.Write(p)
 }
 
-var engineProcessGroupReader = readEngineProcessGroup
-
-func (s *Service) confirmEngineGroupMember(p engineProcessIdentity, group int64) error {
-	actual, err := engineProcessGroupReader(p.PID)
-	if err != nil || actual != group {
+func (s *Service) confirmEngineParentMember(child, parent engineProcessIdentity) error {
+	actualParent, err := engineProcessParentReader(child.PID)
+	if err != nil {
+		return err
+	}
+	if actualParent != parent.PID {
+		return os.ErrInvalid
+	}
+	for _, p := range []engineProcessIdentity{parent, child} {
+		same, err := s.sameEngineProcess(p)
 		if err != nil {
 			return err
 		}
+		if !same {
+			return os.ErrInvalid
+		}
+	}
+	return nil
+}
+
+func (s *Service) confirmEngineGroupMember(p engineProcessIdentity, group int64) error {
+	actual, err := engineProcessGroupReader(p.PID)
+	if err != nil {
+		return err
+	}
+	if actual != group {
 		return os.ErrInvalid
 	}
 	same, err := s.sameEngineProcess(p)
@@ -146,10 +154,7 @@ func (s *Service) sameEngineProcess(p engineProcessIdentity) (bool, error) {
 		return false, nil
 	}
 	if err != nil || ticks <= 0 {
-		if err == nil {
-			err = os.ErrInvalid
-		}
-		return false, err
+		return false, cmp.Or(err, os.ErrInvalid)
 	}
 	return ticks == p.StartTicks, nil
 }
@@ -185,14 +190,11 @@ func (s *Service) refreshEngineTreeMode(owner *engineOwner, path string, allowEx
 		(allowExitedRootGroup && owner.ProcessGroup > 0 && errors.Is(rootErr, os.ErrNotExist))
 	if !anchored {
 		for _, row := range rows {
-			expected, knownMember := known[row.pid]
-			if !knownMember {
-				continue
-			}
-			ticks, err := s.processTicks(row.pid)
-			if err == nil && ticks == expected {
-				anchored = true
-				break
+			if expected, ok := known[row.pid]; ok {
+				if ticks, err := s.processTicks(row.pid); err == nil && ticks == expected {
+					anchored = true
+					break
+				}
 			}
 		}
 	}
@@ -210,8 +212,7 @@ func (s *Service) refreshEngineTreeMode(owner *engineOwner, path string, allowEx
 		}
 		if same {
 			liveWorkers = append(liveWorkers, w)
-			liveKnown[w.PID] = w.StartTicks
-			liveParents[w.PID] = w.StartTicks
+			liveKnown[w.PID], liveParents[w.PID] = w.StartTicks, w.StartTicks
 		}
 	}
 	next.Workers = liveWorkers
@@ -260,21 +261,18 @@ func (s *Service) refreshEngineTreeMode(owner *engineOwner, path string, allowEx
 				confirmErr = s.confirmEngineParentMember(identity, engineProcessIdentity{row.parent, parentTicks})
 			}
 			if confirmErr != nil {
-				same, checkErr := s.sameEngineProcess(identity)
-				if checkErr == nil && !same {
+				if same, checkErr := s.sameEngineProcess(identity); checkErr == nil && !same {
 					continue
 				}
 				if !sameGroup {
-					parentSame, pErr := s.sameEngineProcess(engineProcessIdentity{row.parent, parentTicks})
-					if pErr == nil && !parentSame {
+					if parentSame, pErr := s.sameEngineProcess(engineProcessIdentity{row.parent, parentTicks}); pErr == nil && !parentSame {
 						continue
 					}
 				}
 				return confirmErr
 			}
 			next.Workers = append(next.Workers, identity)
-			liveKnown[identity.PID] = identity.StartTicks
-			liveParents[identity.PID] = identity.StartTicks
+			liveKnown[identity.PID], liveParents[identity.PID] = identity.StartTicks, identity.StartTicks
 			progress = true
 		}
 	}
@@ -308,23 +306,7 @@ func replaceEngineOwner(path string, expected, next engineOwner) error {
 	if err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(filepath.Dir(path), "engine-owner-*.json")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	if _, err = f.Write(raw); err != nil {
-		f.Close()
-		return err
-	}
-	if err = f.Sync(); err != nil {
-		f.Close()
-		return err
-	}
-	if err = f.Close(); err != nil {
-		return err
-	}
-	return os.Rename(f.Name(), path)
+	return writeFileAtomic(filepath.Dir(path), path, raw, 0)
 }
 
 func (s *Service) ownedTreeAlive(owner *engineOwner, path string) (bool, error) {
@@ -346,10 +328,6 @@ func (s *Service) ownedTreeAliveMode(owner *engineOwner, path string, allowExite
 	return alive, nil
 }
 
-func (s *Service) signalEngineTree(owner *engineOwner, path string, sig os.Signal) error {
-	return s.signalEngineTreeMode(owner, path, sig, false)
-}
-
 func (s *Service) signalEngineTreeMode(owner *engineOwner, path string, sig os.Signal, allowExitedRootGroup bool) error {
 	if err := s.refreshEngineTreeMode(owner, path, allowExitedRootGroup); err != nil {
 		return err
@@ -368,8 +346,7 @@ func (s *Service) signalEngineTreeMode(owner *engineOwner, path string, sig os.S
 			continue
 		}
 		if err = s.signalOwnedPID(p.PID, sig); err != nil {
-			same, checkErr := s.sameEngineProcess(p)
-			if checkErr != nil || same {
+			if same, checkErr := s.sameEngineProcess(p); checkErr != nil || same {
 				return err
 			}
 		}
@@ -382,10 +359,7 @@ func (s *Service) terminateOwnedTree(owner *engineOwner, path string) *ApiError 
 }
 
 func (s *Service) terminateOwnedTreeMode(owner *engineOwner, path string, liveSession bool) *ApiError {
-	timeout := 10 * time.Second
-	if s.orphanStopTimeout > 0 {
-		timeout = s.orphanStopTimeout
-	}
+	timeout := cmp.Or(s.orphanStopTimeout, 10*time.Second)
 	groupVerified := liveSession
 	for _, sig := range []os.Signal{syscall.SIGTERM, os.Kill} {
 		if err := s.signalEngineTreeMode(owner, path, sig, groupVerified); err != nil {

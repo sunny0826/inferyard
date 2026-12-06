@@ -2,213 +2,88 @@
 
 import os
 from dataclasses import replace
+from importlib import import_module
 
 from inferyard.application.types import CommandRequest, CommandResult
 from inferyard.errors import ContractError, PreflightError
 
+_ALIASES = {
+    "probe": "check", "public package": "public-package", "public plan": "public-plan",
+    "extension freeze": "extension-freeze", "extension run": "extension-run",
+    "extension replay": "extension-replay",
+}
+
+_ROUTES = {
+    "speed-results": "context_speed:execute",
+    "service discover": "service_discovery:execute",
+    "serve prepare": "serve:execute",
+    "matrix run": "matrix:execute",
+    "progress": "preparation:execute_progress",
+    "memory-check": "memory_check:execute",
+    "model acquire": "preparation:execute_model_source",
+    "model acquire-polystrata": "preparation:execute_polystrata_model",
+    "model resolve": "preparation:execute_model_resolve",
+    "engine acquire": "preparation:execute_engine_source",
+    "engine prepare": "engine_prepare:execute",
+    "engine prepare-polystrata": "polystrata_prepare:execute",
+    "engine prepare-strata": "preparation:execute_strata_prepare",
+    "engine prepare-venv": "engine_prepare_venv:execute",
+    "assets scan": "asset_scan:execute",
+    "engine check": "engine_check:execute",
+    "engine detect": "engine_detect:execute",
+    "engine init-installation": "engine_detect:execute",
+    **dict.fromkeys(("init", "runtime prepare", "config assets", "config create", "config bind", "config describe"), "community:execute"),
+    **dict.fromkeys(("engine-fit engines", "engine-fit plan", "engine-fit run", "engine-fit compare", "engine-fit verify"), "engine_fit:execute"),
+    "verify": "verification:execute",
+    "device-check": "device:execute",
+    **dict.fromkeys(("extension-freeze", "extension-run", "extension-replay", "extension-check"), "extensions:execute"),
+    **dict.fromkeys(
+        ("public-plan", "public-config-check", "public-package", "public-check", "rescore", "rescore-check",
+         "export", "export-check", "report", "compare-engines", "compare-plan", "compare", "compare-check",
+         "repeat-summary", "repeat-check"),
+        "reporting:execute",
+    ),
+    "filter-candidates": "candidates:execute",
+    "overhead": "overhead:execute",
+    "overhead-check": "overhead:execute",
+    "check": "execution:execute",
+    "run": "execution:execute",
+    "resume": "execution:execute",
+}
+
 
 def default_backend(request: CommandRequest) -> tuple[int, CommandResult]:
-    if request.command in ("bundles list", "bundles verify"):
-        from inferyard.application.bundles import execute
+    cmd = request.command
+    if cmd in _ALIASES:
+        code, result = default_backend(replace(request, command=_ALIASES[cmd]))
+        return code, replace(result, command=cmd)
+    if cmd == "plan" and request.preset:
+        return import_module("inferyard.application.context_speed").execute(request)
+    if cmd in ("bundles list", "bundles verify"):
+        from inferyard.bundles.registry import list_bundles, verify_bundles
 
-        return execute(request)
-    if request.command == "speed-results" or (request.command == "plan" and request.preset):
-        from inferyard.application.context_speed import execute
-
-        return execute(request)
-    if request.command == "service discover":
-        from inferyard.application.service_discovery import execute
-
-        return execute(request)
-    if request.command == "serve prepare":
-        from inferyard.application.serve import execute
-
-        return execute(request)
-    if request.command == "matrix run":
-        from inferyard.application.matrix import execute
-
-        return execute(request)
-    if request.command == "progress":
-        from inferyard.application.progress import execute
-
-        return execute(request)
-    if request.command == "memory-check":
-        from inferyard.application.memory_check import execute
-
-        return execute(request)
-    if request.command == "model acquire":
-        from inferyard.application.model_source import execute
-
-        return execute(request)
-    if request.command == "model acquire-polystrata":
-        from inferyard.application.polystrata_model import execute
-
-        return execute(request)
-    if request.command == "model resolve":
-        from inferyard.application.model_resolve import execute
-
-        return execute(request)
-    if request.command == "engine acquire":
-        from inferyard.application.engine_source import execute
-
-        return execute(request)
-    if request.command == "engine prepare":
-        from inferyard.application.engine_prepare import execute
-
-        return execute(request)
-    if request.command == "engine prepare-polystrata":
-        from inferyard.application.polystrata_prepare import execute
-
-        return execute(request)
-    if request.command == "engine prepare-strata":
-        from inferyard.application.strata_prepare import execute
-
-        return execute(request)
-    if request.command == "engine prepare-venv":
-        from inferyard.application.engine_prepare_venv import execute
-
-        return execute(request)
-    if request.command == "assets scan":
-        from inferyard.application.asset_scan import execute
-
-        return execute(request)
-    if request.command == "engine check":
-        from inferyard.application.engine_check import execute
-
-        return execute(request)
-    if request.command in ("engine detect", "engine init-installation"):
-        from inferyard.application.engine_detect import execute
-
-        return execute(request)
-    if request.command in (
-        "init",
-        "runtime prepare",
-        "config assets",
-        "config create",
-        "config bind",
-        "config describe",
-    ):
-        from inferyard.application.community import execute
-
-        return execute(request)
-    if request.command in (
-        "engine-fit engines",
-        "engine-fit plan",
-        "engine-fit run",
-        "engine-fit compare",
-        "engine-fit verify",
-    ):
-        from inferyard.application.engine_fit import execute
-
-        return execute(request)
-    if request.command == "verify":
-        from inferyard.application.verification import execute
-
-        return execute(request)
-    aliases = {
-        "probe": "check",
-        "public package": "public-package",
-        "public plan": "public-plan",
-        "extension freeze": "extension-freeze",
-        "extension run": "extension-run",
-        "extension replay": "extension-replay",
-    }
-    if request.command in aliases:
-        code, result = default_backend(replace(request, command=aliases[request.command]))
-        return code, replace(result, command=request.command)
-    if request.command == "device-check":
-        from inferyard.application.device import execute
-
-        return execute(request)
-    if request.command in (
-        "extension-freeze",
-        "extension-run",
-        "extension-replay",
-        "extension-check",
-    ):
-        from inferyard.application.extensions import execute
-
-        return execute(request)
-    if request.command == "public-plan":
-        from inferyard.application.public_plan import execute
-
-        return execute(request)
-    if request.command == "public-config-check":
-        from inferyard.application.public_plan import execute
-
-        return execute(request)
-    if request.command in ("public-package", "public-check"):
-        from inferyard.application.reporting import execute
-
-        return execute(request)
-    if request.command == "prepare-length":
+        if cmd == "bundles list":
+            return 0, CommandResult(cmd, "listed", "complete", details=list_bundles())
+        return 0, CommandResult(cmd, "verified", "complete", details=verify_bundles(request.bundle_target))
+    if cmd == "prepare-length":
         if os.name == "nt":
             raise PreflightError("windows_phase2_live_not_supported")
-        from inferyard.application.execution import execute
-
-        return execute(request)
-    if request.command in ("rescore", "rescore-check"):
-        from inferyard.application.reporting import execute
-
-        return execute(request)
-    if request.command in ("export", "export-check"):
-        from inferyard.application.reporting import execute
-
-        return execute(request)
-    if request.command == "report":
-        from inferyard.application.reporting import execute
-
-        return execute(request)
-    if request.command == "filter-candidates":
-        from inferyard.application.candidates import execute
-
-        return execute(request)
-    if request.command == "compare-engines":
-        from inferyard.application.reporting import execute
-
-        return execute(request)
-    if request.command in ("compare-plan", "compare", "compare-check"):
-        from inferyard.application.comparison import execute
-
-        return execute(request)
-    if request.command in ("repeat-summary", "repeat-check"):
-        from inferyard.application.reporting import execute
-
-        return execute(request)
-    if request.command in ("overhead", "overhead-check"):
-        from inferyard.application.overhead import execute
-
-        return execute(request)
-    if request.command == "resume" or (
-        request.command == "run" and request.frozen_plan is not None
-    ):
-        from inferyard.application.execution import execute
-
-        return execute(request)
-    if request.command == "catalogue":
+        return import_module("inferyard.application.execution").execute(request)
+    if cmd == "catalogue":
         from inferyard.registry import catalogue
 
-        return 0, CommandResult(
-            "catalogue", "listed", "complete", details=catalogue(request.catalogue_kind)
-        )
-    if request.command == "plan":
+        return 0, CommandResult("catalogue", "listed", "complete", details=catalogue(request.catalogue_kind))
+    if cmd == "plan":
         from inferyard.config.planning import prepare_plan, write_plan
 
-        plan = (
-            prepare_plan(request.experiment)[0]
-            if request.dry_run
-            else write_plan(request.experiment, request.out)
-        )
+        plan = prepare_plan(request.experiment)[0] if request.dry_run else write_plan(request.experiment, request.out)
         return 0, CommandResult(
-            "plan",
-            "previewed" if request.dry_run else "frozen",
-            "complete",
+            "plan", "previewed" if request.dry_run else "frozen", "complete",
             evidence_dir=None if request.dry_run else str(request.out),
-            limitations=tuple(plan["limitations"]),
-            details=plan,
+            limitations=tuple(plan["limitations"]), details=plan,
         )
-    if request.command in ("check", "run"):
-        from inferyard.application.execution import execute
-
-        return execute(request)
-    raise ContractError("command", "unsupported command")
+    target = _ROUTES.get(cmd)
+    if target is None:
+        raise ContractError("command", "unsupported command")
+    module_name, attr = target.split(":")
+    return getattr(import_module(f"inferyard.application.{module_name}"), attr)(request)

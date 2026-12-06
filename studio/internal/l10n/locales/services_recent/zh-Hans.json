@@ -1,17 +1,12 @@
 {
-  "services.recent.running_badge": "运行中",
   "services.recent.port_auto": "自动端口",
   "services.recent.port_fixed": "端口 {port}",
-  "services.recent.memory_insufficient": "内存不足（需 {est} GiB，剩余 {remaining} GiB）",
-  "services.recent.action.params": "参数",
-  "services.recent.action.start": "启动",
   "services.recent.action.switch_restart": "切换到此预设并重启",
   "services.recent.action.remove": "移除记录",
   "services.recent.action.delete_preset": "删除预设",
   "services.recent.action.prune_unavailable": "清理不可用 ({count})",
   "services.recent.action.expand_more": "展开其余 {count} 条历史",
   "services.recent.action.collapse": "收起历史列表",
-  "services.recent.badge.lan_short": "局域网",
   "services.recent.badge.model_missing": "模型已移除",
   "services.recent.chip.parallel": "{count} 并发",
   "services.recent.chip.cpu_only": "纯 CPU",
@@ -33,6 +28,5 @@
   "services.recent.toast.pruned_unavailable": "已清理 {count} 条不可用记录",
   "services.recent.chip.kv": "KV 缓存 {value}",
   "services.recent.chip.tp": "{count} 卡并行",
-  "services.recent.chip.max_tokens": "上限 {count}",
-  "services.recent.chip.flash_attn": "Flash Attention"
+  "services.recent.chip.max_tokens": "上限 {count}"
 }

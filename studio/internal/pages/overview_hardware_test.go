@@ -67,7 +67,7 @@ func TestOverviewHardwareStripExpandsInlineWithoutSidebarPopover(t *testing.T) {
 		t.Fatal("expected detailed hardware grid hidden while collapsed")
 	}
 
-	click(t, tt, l10n.TR("library.hw.expand"))
+	click(t, tt, l10n.TR("downloads.starter.device_details"))
 	tt.Frame()
 
 	if !s.overviewHwExpanded {
@@ -78,7 +78,7 @@ func TestOverviewHardwareStripExpandsInlineWithoutSidebarPopover(t *testing.T) {
 	}
 	for _, want := range []string{
 		l10n.TR("device.hardware.cpu"),
-		l10n.TR("device.hardware.memory"),
+		l10n.TR("common.memory"),
 		l10n.TR("device.hardware.disk_free"),
 		l10n.TR("device.hardware.architecture"),
 		l10n.TR("device.hardware.power_ac"),
@@ -89,7 +89,7 @@ func TestOverviewHardwareStripExpandsInlineWithoutSidebarPopover(t *testing.T) {
 		}
 	}
 
-	click(t, tt, l10n.TR("library.hw.expand"))
+	click(t, tt, l10n.TR("downloads.starter.device_details"))
 	tt.Frame()
 	if s.overviewHwExpanded {
 		t.Fatal("expected clicking Hardware Details a second time to collapse inline card")
@@ -105,7 +105,7 @@ func TestOverviewHardwareReadyBadgeStaysAdjacentToTitleAndOpticallyAligned(t *te
 	if !ok {
 		t.Fatal("expected ready status badge on overview hardware strip")
 	}
-	btnNode, ok := tt.Access(l10n.TR("library.hw.expand"))
+	btnNode, ok := tt.Access(l10n.TR("downloads.starter.device_details"))
 	if !ok {
 		t.Fatal("expected hardware details toggle button on overview hardware strip")
 	}
@@ -125,7 +125,7 @@ func TestOverviewHardwareReadyBadgeStaysAdjacentToTitleAndOpticallyAligned(t *te
 	if !ok {
 		t.Fatal("expected ready badge visible at 860px width")
 	}
-	nBtn, ok := narrow.Access(l10n.TR("library.hw.expand"))
+	nBtn, ok := narrow.Access(l10n.TR("downloads.starter.device_details"))
 	if !ok {
 		t.Fatal("expected hardware details button visible at 860px width")
 	}
@@ -134,9 +134,9 @@ func TestOverviewHardwareReadyBadgeStaysAdjacentToTitleAndOpticallyAligned(t *te
 	}
 	// Toggle button width must remain stable between collapsed and expanded states.
 	collapsedW := btnNode.Bounds.W
-	click(t, tt, l10n.TR("library.hw.expand"))
+	click(t, tt, l10n.TR("downloads.starter.device_details"))
 	tt.Frame()
-	expandedBtn, ok := tt.Access(l10n.TR("library.hw.expand"))
+	expandedBtn, ok := tt.Access(l10n.TR("downloads.starter.device_details"))
 	if !ok {
 		t.Fatal("expected hardware details button visible after expand")
 	}
@@ -156,7 +156,7 @@ func TestOverviewHardwareDetailsSupportsRemoteNodeAndResetsOnSwitch(t *testing.T
 	if _, ok := tt.Access(l10n.TR("nodes.action.config")); !ok {
 		t.Fatal("expected remote node config action visible on overview hardware strip")
 	}
-	click(t, tt, l10n.TR("library.hw.expand"))
+	click(t, tt, l10n.TR("downloads.starter.device_details"))
 	tt.Frame()
 	if !s.overviewHwExpanded {
 		t.Fatal("expected remote overview hardware card to expand inline")

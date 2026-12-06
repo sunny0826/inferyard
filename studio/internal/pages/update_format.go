@@ -1,47 +1,39 @@
 package pages
 
 import (
+	"cmp"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/icons/remixicon"
 	"inferyard/studio/internal/l10n"
 )
 
-func updateBadgePresentation(st core.UpdateState) (label string, kind stateKind, icon func() *ui.SVG, animated bool) {
-	return updateBadgePresentationFor("", st)
-}
-
 func updateBadgePresentationFor(locale string, st core.UpdateState) (label string, kind stateKind, icon func() *ui.SVG, animated bool) {
+	ver := ""
+	if st.Release != nil {
+		ver = st.Release.Version
+	}
 	switch st.State {
 	case core.UpdateAvailable:
-		ver := ""
-		if st.Release != nil {
-			ver = st.Release.Version
-		}
 		if ver == "" {
 			return l10n.T(locale, "update.badge.available"), stateActive, remixicon.ArrowUp, false
 		}
 		return l10n.Tf(locale, "update.badge.available_version", "version", ver), stateActive, remixicon.ArrowUp, false
 	case core.UpdateDownloading:
 		if st.TotalBytes != nil && *st.TotalBytes > 0 && st.DownloadedBytes >= 0 {
-			pct := float64(st.DownloadedBytes) * 100 / float64(*st.TotalBytes)
-			if pct > 100 {
-				pct = 100
-			}
+			pct := min(100.0, float64(st.DownloadedBytes)*100/float64(*st.TotalBytes))
 			return l10n.Tf(locale, "update.badge.downloading_pct", "pct", fmt.Sprintf("%.0f", pct)), stateActive, remixicon.Download, true
 		}
 		return l10n.T(locale, "update.badge.downloading"), stateActive, remixicon.Download, true
 	case core.UpdateVerifying:
 		return l10n.T(locale, "update.badge.verifying"), stateActive, remixicon.RefreshCw, true
 	case core.UpdateReadyToApply:
-		ver := ""
-		if st.Release != nil {
-			ver = st.Release.Version
-		}
 		if ver == "" {
 			return l10n.T(locale, "update.badge.ready"), stateSuccess, remixicon.Download, false
 		}
@@ -52,14 +44,8 @@ func updateBadgePresentationFor(locale string, st core.UpdateState) (label strin
 		if st.Release != nil {
 			return l10n.T(locale, "update.badge.error"), stateDanger, remixicon.CircleAlert, false
 		}
-		return "", stateNeutral, remixicon.Info, false
-	default:
-		return "", stateNeutral, remixicon.Info, false
 	}
-}
-
-func updateSettingsStatus(st core.UpdateState) (string, stateKind) {
-	return updateSettingsStatusFor("", st)
+	return "", stateNeutral, remixicon.Info, false
 }
 
 func updateSettingsStatusFor(locale string, st core.UpdateState) (string, stateKind) {
@@ -68,7 +54,6 @@ func updateSettingsStatusFor(locale string, st core.UpdateState) (string, stateK
 		if st.ManualCheck {
 			return l10n.T(locale, "update.status.checking"), stateActive
 		}
-		return "", stateNeutral
 	case core.UpdateUpToDate:
 		return l10n.T(locale, "update.status.up_to_date"), stateSuccess
 	case core.UpdateAvailable:
@@ -88,29 +73,18 @@ func updateSettingsStatusFor(locale string, st core.UpdateState) (string, stateK
 	case core.UpdateApplying:
 		return l10n.T(locale, "update.status.applying"), stateActive
 	case core.UpdateError:
-		if st.ErrorMessage != "" {
-			return st.ErrorMessage, stateDanger
-		}
-		return l10n.T(locale, "update.status.check_failed"), stateDanger
-	default:
-		return "", stateNeutral
+		return cmp.Or(st.ErrorMessage, l10n.T(locale, "update.status.check_failed")), stateDanger
 	}
+	return "", stateNeutral
 }
 
 func isUpdateCheckError(code string) bool {
 	switch code {
-	case "update_check_failed",
-		"update_network_error",
-		"update_timeout",
-		"update_rate_limited",
-		"update_parse_failed",
-		"update_invalid_proxy",
-		"update_invalid_url",
-		"update_version_invalid":
+	case "update_check_failed", "update_network_error", "update_timeout", "update_rate_limited",
+		"update_parse_failed", "update_invalid_proxy", "update_invalid_url", "update_version_invalid":
 		return true
-	default:
-		return false
 	}
+	return false
 }
 
 func formatUpdateProgress(st core.UpdateState) string {
@@ -123,10 +97,6 @@ func formatUpdateProgress(st core.UpdateState) string {
 		done += " · " + formatBytes(&bps) + "/s"
 	}
 	return done
-}
-
-func formatUpdateWorkloadWarning(w core.UpdateActiveWorkloads) string {
-	return formatUpdateWorkloadWarningFor("", w)
 }
 
 func formatUpdateWorkloadWarningFor(locale string, w core.UpdateActiveWorkloads) string {
@@ -143,31 +113,225 @@ func formatUpdateWorkloadWarningFor(locale string, w core.UpdateActiveWorkloads)
 }
 
 func updateReleaseURL(rel *core.UpdateRelease) string {
-	if rel == nil {
-		return ""
-	}
-	raw := strings.TrimSpace(rel.ReleaseURL)
-	if strings.HasPrefix(raw, "https://") {
-		return raw
+	if rel != nil {
+		if raw := strings.TrimSpace(rel.ReleaseURL); strings.HasPrefix(raw, "https://") {
+			return raw
+		}
 	}
 	return ""
 }
 
 func updateChangelogURL(st core.UpdateState) string {
-	if releaseURL := updateReleaseURL(st.Release); releaseURL != "" {
-		return releaseURL
-	}
-	return core.DefaultReleasesURL
+	return cmp.Or(updateReleaseURL(st.Release), core.DefaultReleasesURL)
 }
 
 func formatReleasePublishedDate(raw string) string {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		return ""
+	if parsed, err := time.Parse(time.RFC3339, strings.TrimSpace(raw)); err == nil {
+		return parsed.UTC().Format("2006-01-02")
 	}
-	parsed, err := time.Parse(time.RFC3339, trimmed)
-	if err != nil {
-		return ""
+	return ""
+}
+
+func (s *viewState) updateReadyPrompt(c *ui.Context) {
+	st, ver := s.currentUpdateState(), ""
+	if st.Release != nil {
+		ver = strings.TrimPrefix(st.Release.Version, "v")
 	}
-	return parsed.UTC().Format("2006-01-02")
+	if st.State != core.UpdateReadyToApply || st.Release == nil || s.updateDialogOpen ||
+		ver == "" || s.updateReadyPromptDismissedVersion == ver {
+		ui.Overlay(c, func() {
+			ui.Box(c.Key("update-ready-prompt-overlay")).Absolute().Left(0).Top(0).Right(0).Bottom(0).PassThrough()
+		})
+		return
+	}
+	t := tokens(c)
+	promptPad := t.Density.Section
+	promptBtnRadius := concentricRadius(t.Radius.Modal, promptPad)
+	ui.Overlay(c, func() {
+		ui.Box(c.Key("update-ready-prompt-overlay")).Absolute().Left(0).Top(0).Right(0).Bottom(0).PassThrough().
+			AlignItems(ui.End).Justify(ui.End).Padding(promptPad).Children(func() {
+			card := applyShadow(
+				ui.Column(c.Key("update-ready-prompt")).Lang(uiLang(c)).
+					Width(340).MaxWidthPercent(90).Padding(promptPad).Gap(t.Density.Stack).
+					Radius(t.Radius.Modal).Background(t.Color.Elevated).Border(1, t.Color.BorderDefault),
+				t.Elevation.LG,
+			)
+			card.TransformOrigin(1, 1).Transition(exitTransition(motionToast, ui.Motion{Y: 8, Scale: .96, Opacity: 0}))
+			edgeEntrance(c, card, 1)
+			if card.OverlayShortcut(0, ui.KeyEscape) {
+				s.dismissUpdateReadyPrompt(st)
+			}
+			card.Children(func() {
+				balancedText(c, tr(c, "update.badge.available")).Bold().FontSize(t.Type.CardTitle).TextColor(t.Color.FgPrimary)
+				prettyText(c, trf(c, "update.prompt.ready_body", "version", ver)).FontSize(t.Type.Body).TextColor(t.Color.FgSecondary)
+				if releaseURL := updateReleaseURL(st.Release); releaseURL != "" {
+					notesLabel := tr(c, "update.prompt.view_changelog")
+					notesBtn := components.Button(c, "", components.ButtonGhost).
+						Shrink(0).MinHeight(24).Padding(t.Density.Hairline, t.Density.Tight).
+						Radius(promptBtnRadius).AlignSelf(ui.Start).Cursor(ui.CursorPointer).Label(notesLabel)
+					notesBtn.Children(func() {
+						hCenter(c, t.Density.Hairline, func() {
+							ui.Text(c, notesLabel).FontSize(t.Type.Body).TextColor(t.Color.Info.Fg).Underline().UnderlineOffset(2).SingleLine()
+							components.Icon(c, remixicon.ArrowUpRight).Size(13, 13).Shrink(0).TextColor(t.Color.Info.Fg).Role(ui.RoleNone)
+						})
+					})
+					notesBtn.OnClick(func() { s.openUpdateURL(c, releaseURL) })
+				}
+				ui.Row(c).FillWidth().Justify(ui.End).AlignItems(ui.Center).Gap(t.Density.Stack).Padding(t.Density.Row, 0, 0, 0).Children(func() {
+					laterLabel := tr(c, "update.action.later")
+					laterBtn := styleButtonSize(c, components.Button(c, "", components.ButtonGhost), sizeMD).Radius(promptBtnRadius).Label(laterLabel)
+					laterBtn.Children(func() { ui.Text(c, laterLabel).SingleLine().TextColor(t.Color.FgSecondary) })
+					laterBtn.OnClick(func() { s.dismissUpdateReadyPrompt(st) })
+					styleButtonSize(c, components.Button(c, tr(c, "update.action.update_and_restart"), components.ButtonPrimary), sizeMD).
+						Radius(promptBtnRadius).Disabled(s.updateRPCBusy).OnClick(func() {
+						if s.effectiveUpdateWorkloads().Any() {
+							s.updateDialogOpen = true
+						} else {
+							s.triggerUpdateApply(false)
+						}
+					})
+				})
+			})
+		})
+	})
+}
+
+func (s *viewState) dismissUpdateReadyPrompt(st core.UpdateState) {
+	if st.Release != nil {
+		if ver := strings.TrimPrefix(st.Release.Version, "v"); ver != "" {
+			s.updateReadyPromptDismissedVersion = ver
+		}
+	}
+	s.updateDialogOpen = false
+}
+
+var openUpdatePathFunc = core.OpenPathInOS
+
+func (s *viewState) applyUpdateState(next core.UpdateState) {
+	if next.State != "" && (s.updateState.State == "" || next.Seq >= s.updateState.Seq) {
+		s.updateState = next
+	}
+}
+
+func (s *viewState) triggerUpdateCheck() {
+	if s.updateRPCBusy {
+		return
+	}
+	s.updateReadyPromptDismissedVersion = ""
+	if s.simulate(previewUpdateCheck{}) {
+		return
+	}
+	checkFn := s.updateCheckFn
+	if checkFn == nil && s.service != nil {
+		checkFn = s.service.CheckForUpdate
+	}
+	if checkFn == nil {
+		return
+	}
+	ctx := s.nodeContext()
+	s.updateRPCBusy = true
+	go func() {
+		st, _ := checkFn(ctx)
+		s.runOnUI(func() {
+			s.updateRPCBusy = false
+			s.applyUpdateState(st)
+		})
+	}()
+}
+
+func (s *viewState) triggerUpdateStart() {
+	s.updateReadyPromptDismissedVersion = ""
+	if s.simulate(previewUpdateStart{}) {
+		return
+	}
+	startFn := s.updateStartFn
+	if startFn == nil && s.service != nil {
+		startFn = s.service.StartOneClickUpdate
+	}
+	if startFn != nil {
+		startFn()
+	}
+}
+
+func (s *viewState) triggerUpdateCancel() {
+	if s.simulate(previewUpdateCancel{}) {
+		return
+	}
+	cancelFn := s.updateCancelFn
+	if cancelFn == nil && s.service != nil {
+		cancelFn = s.service.CancelUpdate
+	}
+	if cancelFn != nil {
+		s.applyUpdateState(cancelFn())
+	}
+}
+
+func (s *viewState) triggerUpdateApply(confirmStop bool) {
+	if s.updateRPCBusy || s.simulate(previewUpdateApply{confirmStopWorkloads: confirmStop}) {
+		return
+	}
+	applyFn := s.updateApplyFn
+	if applyFn == nil && s.service != nil {
+		applyFn = s.service.ApplyUpdate
+	}
+	if applyFn == nil {
+		return
+	}
+	ctx := s.nodeContext()
+	s.updateRPCBusy = true
+	go func() {
+		st, err := applyFn(ctx, confirmStop)
+		s.runOnUI(func() {
+			s.updateRPCBusy = false
+			s.applyUpdateState(st)
+			if errors.Is(err, core.ErrUpdateWorkloadActive) || st.State == core.UpdateError {
+				s.updateDialogOpen = true
+			}
+		})
+	}()
+}
+
+func (s *viewState) triggerUpdateRetry() {
+	if s.updateRPCBusy || s.simulate(previewUpdateRetry{}) {
+		return
+	}
+	st := s.currentUpdateState()
+	if st.Release != nil && st.Release.AssetURL != "" && st.Release.ChecksumsURL != "" && !isUpdateCheckError(st.ErrorCode) {
+		s.triggerUpdateStart()
+		return
+	}
+	s.triggerUpdateCheck()
+}
+
+func (s *viewState) openUpdateURL(c *ui.Context, rawURL string) {
+	rawURL = strings.TrimSpace(rawURL)
+	if !strings.HasPrefix(rawURL, "https://") {
+		return
+	}
+	if s.preview != nil {
+		s.enqueueStatusToast(tr(c, "update.toast.release_opened_preview"))
+		return
+	}
+	c.OpenURLThen(rawURL, func(err error) {
+		if err != nil {
+			s.enqueueErrorToast(l10n.TR("update.toast.release_open_failed"))
+			return
+		}
+		s.enqueueStatusToast(l10n.TR("update.toast.release_opened"))
+	})
+}
+
+func (s *viewState) openUpdatePath(path string) {
+	if strings.TrimSpace(path) == "" {
+		return
+	}
+	if s.preview != nil {
+		s.enqueueStatusToast(l10n.TR("update.toast.package_opened_preview"))
+		return
+	}
+	if err := openUpdatePathFunc(path); err != nil {
+		s.enqueueErrorToast(l10n.TR("update.toast.package_open_failed"))
+		return
+	}
+	s.enqueueStatusToast(l10n.TR("update.toast.package_opened"))
 }

@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"encoding/json"
 	"inferyard/studio/internal/remote"
 	"net"
@@ -30,8 +31,6 @@ func (m *NodeManager) handleEvent(event remote.HubEvent) {
 		m.service.Bus.Publish("node.pairing_requested", map[string]any{"node_id": event.NodeID, "request": event.Pairing})
 	case remote.HubEventPairingResolved:
 		m.service.Bus.Publish("node.pairing_resolved", map[string]any{"node_id": event.NodeID, "request": event.Pairing, "reason": event.Reason})
-	case remote.HubEventHostKeyRequested:
-		m.service.Bus.Publish("node.hostkey_requested", map[string]any{"node_id": event.NodeID, "request": event.HostKey})
 	case remote.HubEventPeerConnected:
 		if event.Peer != nil {
 			m.peerConnected(*event.Peer)
@@ -49,7 +48,7 @@ func (m *NodeManager) peerConnected(info remote.NodePeerInfo) {
 	if !validNodeID(info.NodeID) {
 		return
 	}
-	now := time.Now().UTC()
+	nowTime := time.Now().UTC()
 	m.mu.Lock()
 	record := m.records[info.NodeID]
 	if record.Revoked {
@@ -57,40 +56,31 @@ func (m *NodeManager) peerConnected(info remote.NodePeerInfo) {
 		return
 	}
 	record.NodeID, record.Hostname = info.NodeID, info.Hostname
-	if record.DisplayName == "" {
-		record.DisplayName = info.Hostname
-	}
-	record.OS, record.Arch, record.Platform = info.OS, info.Arch, info.Platform
-	record.CLIVersion = info.CLIVersion
+	record.DisplayName = cmp.Or(record.DisplayName, info.Hostname)
+	record.OS, record.Arch, record.Platform, record.CLIVersion = info.OS, info.Arch, info.Platform, info.CLIVersion
 	if summary := FormatNodeHardwareSummary(info.HardwareSummary, info.DeviceSnapshot); summary != "" {
 		record.HardwareSummary = summary
 	}
-	record.Transport, record.LastSeenAt = info.Transport, &now
-	record.LastRemoteAddr = info.RemoteAddr
-	record.NetworkHint = nodeNetworkHint(info.RemoteAddr)
-	record.AutostartInstalled = &info.AutostartInstalled
-	if record.Transport == "" {
-		record.Transport = NodeTransportMTLS
-	}
+	record.Transport, record.LastSeenAt = cmp.Or(info.Transport, NodeTransportMTLS), &nowTime
+	record.LastRemoteAddr, record.NetworkHint, record.AutostartInstalled = info.RemoteAddr, nodeNetworkHint(info.RemoteAddr), &info.AutostartInstalled
 	if record.PairedAt.IsZero() {
-		record.PairedAt = now
+		record.PairedAt = nowTime
 	}
-	runtime := m.runtimes[info.NodeID]
-	if runtime == nil {
-		runtime = restoreNodeRuntime(record)
-		m.runtimes[info.NodeID] = runtime
+	rt := m.runtimes[info.NodeID]
+	if rt == nil {
+		rt = restoreNodeRuntime(record)
+		m.runtimes[info.NodeID] = rt
 	}
 	startSync := !m.closed
-	runtime.mu.Lock()
-	runtime.Online = true
-	runtime.LastProbeErr = nil
+	rt.mu.Lock()
+	rt.Online, rt.LastProbeErr = true, nil
 	if startSync {
-		runtime.librarySyncPending++
+		rt.librarySyncPending++
 	}
 	if isDeviceSnapshot(info.DeviceSnapshot) {
-		setNodeDeviceSnapshot(&record, runtime, info.DeviceSnapshot, now.Format(time.RFC3339Nano))
+		setNodeDeviceSnapshot(&record, rt, info.DeviceSnapshot, nowTime.Format(time.RFC3339Nano))
 	}
-	runtime.mu.Unlock()
+	rt.mu.Unlock()
 	m.records[info.NodeID] = record
 	err := m.persistLocked()
 	if startSync {
@@ -103,7 +93,7 @@ func (m *NodeManager) peerConnected(info remote.NodePeerInfo) {
 	if startSync {
 		go func() {
 			defer m.bg.Done()
-			m.syncPeerRuntimeWithHandle(info.NodeID, runtime)
+			m.syncPeerRuntimeWithHandle(info.NodeID, rt)
 		}()
 	}
 }
@@ -130,30 +120,28 @@ func nodeNetworkHint(remoteAddr string) string {
 	}
 }
 
-func setNodeDeviceSnapshot(record *NodeRecord, runtime *RemoteNodeRuntime, snapshot json.RawMessage, captured string) {
+func setNodeDeviceSnapshot(record *NodeRecord, rt *RemoteNodeRuntime, snapshot json.RawMessage, captured string) {
 	raw := append(json.RawMessage(nil), snapshot...)
 	record.CachedDeviceSnapshot, record.CachedDeviceCapturedAt = raw, &captured
-	runtime.DeviceSnapshot = DeviceResponse{Snapshot: raw, CapturedAt: &captured}
+	rt.DeviceSnapshot = DeviceResponse{Snapshot: raw, CapturedAt: &captured}
 }
 
 func (m *NodeManager) cacheNodeDevice(nodeID string, snapshot json.RawMessage, startedAt time.Time, refreshSeq uint64) *ApiError {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	runtime := m.runtimes[nodeID]
-	if runtime == nil {
+	rt := m.runtimes[nodeID]
+	if rt == nil {
 		return Err("not_found")
 	}
 	record := m.records[nodeID]
-	runtime.mu.Lock()
-	if (refreshSeq > 0 && refreshSeq < runtime.appliedDeviceSeq) || newerNodeSnapshot(runtime.DeviceSnapshot.CapturedAt, startedAt) {
-		runtime.mu.Unlock()
+	rt.mu.Lock()
+	if (refreshSeq > 0 && refreshSeq < rt.appliedDeviceSeq) || newerNodeSnapshot(rt.DeviceSnapshot.CapturedAt, startedAt) {
+		rt.mu.Unlock()
 		return nil
 	}
-	if refreshSeq > runtime.appliedDeviceSeq {
-		runtime.appliedDeviceSeq = refreshSeq
-	}
-	setNodeDeviceSnapshot(&record, runtime, snapshot, startedAt.Format(time.RFC3339Nano))
-	runtime.mu.Unlock()
+	rt.appliedDeviceSeq = max(rt.appliedDeviceSeq, refreshSeq)
+	setNodeDeviceSnapshot(&record, rt, snapshot, startedAt.Format(time.RFC3339Nano))
+	rt.mu.Unlock()
 	m.records[nodeID] = record
 	if m.persistLocked() != nil {
 		return Err("internal_error")
@@ -162,15 +150,13 @@ func (m *NodeManager) cacheNodeDevice(nodeID string, snapshot json.RawMessage, s
 }
 
 func (m *NodeManager) peerDisconnected(nodeID string) {
-	m.mu.RLock()
-	runtime := m.runtimes[nodeID]
-	m.mu.RUnlock()
-	if runtime == nil {
+	rt := m.runtime(nodeID)
+	if rt == nil {
 		return
 	}
-	runtime.mu.Lock()
-	runtime.Online, runtime.Refreshing = false, false
-	runtime.mu.Unlock()
+	rt.mu.Lock()
+	rt.Online, rt.Refreshing = false, false
+	rt.mu.Unlock()
 	m.service.Bus.Publish("node.updated", map[string]any{"node_id": nodeID, "online": false})
 }
 
@@ -193,28 +179,20 @@ func (m *NodeManager) runtime(nodeID string) *RemoteNodeRuntime {
 }
 
 func (m *NodeManager) handlePeerEvent(event remote.HubEvent) {
-	runtime := m.runtime(event.NodeID)
-	if runtime == nil {
+	rt := m.runtime(event.NodeID)
+	if rt == nil {
 		return
 	}
 	switch event.EventName {
 	case remote.EventServiceUpdated:
-		service, err := decodeRemoteService(event.Payload)
-		if err != nil {
-			return
+		if service, err := decodeRemoteService(event.Payload); err == nil {
+			m.publishServiceUpdate(event.NodeID, service, "", "")
 		}
-		runtime.mu.Lock()
-		upsertRemoteService(runtime, service)
-		runtime.mu.Unlock()
-		m.service.Bus.Publish("node.service.updated", map[string]any{"node_id": event.NodeID, "service": service})
 	case remote.EventServiceExited:
 		if record, err := decodeRemoteRecord(event.Payload, []string{"notice", "exit", "service"}); err == nil {
 			if crashed, hasCrashed := record["crashed"].(bool); (hasCrashed && !crashed) || record["status"] == "stopped" || record["state"] == "stopped" {
 				if service, svcErr := decodeRemoteService(event.Payload); svcErr == nil {
-					runtime.mu.Lock()
-					upsertRemoteService(runtime, service)
-					runtime.mu.Unlock()
-					m.service.Bus.Publish("node.service.updated", map[string]any{"node_id": event.NodeID, "service": service})
+					m.publishServiceUpdate(event.NodeID, service, "", "")
 				}
 				return
 			}
@@ -223,99 +201,119 @@ func (m *NodeManager) handlePeerEvent(event remote.HubEvent) {
 		if err != nil {
 			notice = ServiceExitNotice{LogTail: []string{string(event.Payload)}}
 		}
-		if notice.ID == "" {
-			notice.ID = uuid()
-		}
-		runtime.mu.Lock()
-		for i := range runtime.Services {
-			if runtime.Services[i].ServiceID == notice.ServiceID {
-				if notice.PresetName == "" {
-					notice.PresetName = runtime.Services[i].PresetName
+		notice.ID = cmp.Or(notice.ID, uuid())
+		rt.mu.Lock()
+		for i := range rt.Services {
+			if rt.Services[i].ServiceID == notice.ServiceID {
+				notice.PresetName = cmp.Or(notice.PresetName, rt.Services[i].PresetName)
+				if notice.RequestedPort == 0 && rt.Services[i].RequestedPort > 0 {
+					notice.RequestedPort = rt.Services[i].RequestedPort
 				}
-				if notice.RequestedPort == 0 && runtime.Services[i].RequestedPort > 0 {
-					notice.RequestedPort = runtime.Services[i].RequestedPort
-				}
-				runtime.Services[i].State = "exited"
+				rt.Services[i].State = "exited"
 			}
 		}
-		runtime.ExitNotices = append([]ServiceExitNotice{notice}, runtime.ExitNotices...)
-		runtime.mu.Unlock()
+		rt.ExitNotices = append([]ServiceExitNotice{notice}, rt.ExitNotices...)
+		rt.mu.Unlock()
 		m.service.Bus.Publish("node.service.exited", map[string]any{"node_id": event.NodeID, "notice": notice})
 	case remote.EventJobUpdated:
 		job, err := decodeRemoteJob(event.Payload)
 		if err != nil || job.Task.TaskId == "" {
 			return
 		}
-		runtime.mu.Lock()
-		prevState, reportID := upsertRemoteJob(runtime, job)
-		runtime.mu.Unlock()
+		rt.mu.Lock()
+		prevState, reportID := upsertRemoteJob(rt, job)
+		rt.mu.Unlock()
 		m.service.Bus.Publish("node.job.updated", map[string]any{"node_id": event.NodeID, "job": job.Task})
 		if job.Task.State == "done" && reportID != "" && prevState != "done" {
 			go m.autoSyncJobReport(event.NodeID, reportID)
 		}
 	case remote.EventJobProgress:
-		m.updateRemoteJobProgress(runtime, event)
+		m.updateRemoteJobProgress(rt, event)
 	case remote.EventDeviceUpdated:
 		var snapshot json.RawMessage
-		if decodeNodePayload(event.Payload, []string{"snapshot", "device"}, &snapshot) != nil || !isDeviceSnapshot(snapshot) {
-			return
-		}
-		if m.cacheNodeDevice(event.NodeID, snapshot, time.Now().UTC(), 0) == nil {
+		if decodeNodePayload(event.Payload, []string{"snapshot", "device"}, &snapshot) == nil && isDeviceSnapshot(snapshot) &&
+			m.cacheNodeDevice(event.NodeID, snapshot, time.Now().UTC(), 0) == nil {
 			m.service.Bus.Publish("node.updated", map[string]any{"node_id": event.NodeID, "device": snapshot})
 		}
 	case remote.EventDownloadUpdated:
-		task, err := decodeNodeDownload(event.Payload)
-		if err == nil {
+		if task, err := decodeNodeDownload(event.Payload); err == nil {
 			m.ingestRemoteDownload(event.NodeID, task)
 		}
 	}
 }
 
-func upsertRemoteService(runtime *RemoteNodeRuntime, service EngineState) {
-	for i := range runtime.Services {
-		if runtime.Services[i].ServiceID == service.ServiceID {
-			if service.PresetName == "" && runtime.Services[i].PresetName != "" && runtime.Services[i].ContextSize == service.ContextSize {
-				service.PresetName = runtime.Services[i].PresetName
+func (m *NodeManager) publishServiceUpdate(nodeID string, service EngineState, clearExitModel, clearExitEngine string) {
+	if rt := m.runtime(nodeID); rt != nil {
+		rt.mu.Lock()
+		upsertRemoteService(rt, service)
+		if clearExitModel != "" || clearExitEngine != "" {
+			kept := rt.ExitNotices[:0]
+			for _, n := range rt.ExitNotices {
+				if n.ServiceID != service.ServiceID && !(n.Model == clearExitModel && n.Engine == clearExitEngine) {
+					kept = append(kept, n)
+				}
 			}
-			if service.RequestedPort == 0 && runtime.Services[i].RequestedPort > 0 && (service.Port == 0 || runtime.Services[i].RequestedPort == service.Port) {
-				service.RequestedPort = runtime.Services[i].RequestedPort
+			rt.ExitNotices = kept
+		}
+		rt.mu.Unlock()
+	}
+	m.service.Bus.Publish("node.service.updated", map[string]any{"node_id": nodeID, "service": service})
+}
+
+func (m *NodeManager) publishJobUpdates(nodeID string, jobs ...RemoteNodeJob) {
+	if rt := m.runtime(nodeID); rt != nil {
+		rt.mu.Lock()
+		for _, job := range jobs {
+			upsertRemoteJob(rt, job)
+		}
+		rt.mu.Unlock()
+	}
+	for _, job := range jobs {
+		m.service.Bus.Publish("node.job.updated", map[string]any{"node_id": nodeID, "job": job.Task})
+	}
+}
+
+func upsertRemoteService(rt *RemoteNodeRuntime, service EngineState) {
+	for i := range rt.Services {
+		if rt.Services[i].ServiceID == service.ServiceID {
+			if service.PresetName == "" && rt.Services[i].PresetName != "" && rt.Services[i].ContextSize == service.ContextSize {
+				service.PresetName = rt.Services[i].PresetName
 			}
-			runtime.Services[i] = service
+			if service.RequestedPort == 0 && rt.Services[i].RequestedPort > 0 && (service.Port == 0 || rt.Services[i].RequestedPort == service.Port) {
+				service.RequestedPort = rt.Services[i].RequestedPort
+			}
+			rt.Services[i] = service
 			return
 		}
 	}
-	runtime.Services = append(runtime.Services, service)
+	rt.Services = append(rt.Services, service)
 }
 
-func upsertRemoteJob(runtime *RemoteNodeRuntime, job RemoteNodeJob) (prevState string, reportID string) {
-	for i := range runtime.Jobs {
-		if runtime.Jobs[i].Task.TaskId == job.Task.TaskId {
-			prevState = runtime.Jobs[i].Task.State
+func upsertRemoteJob(rt *RemoteNodeRuntime, job RemoteNodeJob) (prevState string, reportID string) {
+	for i := range rt.Jobs {
+		if rt.Jobs[i].Task.TaskId == job.Task.TaskId {
+			prevState = rt.Jobs[i].Task.State
 			if job.Progress != nil {
-				runtime.Jobs[i].Progress = cloneRunProgress(job.Progress)
+				rt.Jobs[i].Progress = clone(job.Progress)
 			}
 			if len(job.Resources) > 0 {
-				runtime.Jobs[i].Resources = appendResources(nil, job.Resources)
+				rt.Jobs[i].Resources = appendResources(nil, job.Resources)
 			}
-			if job.RemoteReportID != "" {
-				runtime.Jobs[i].RemoteReportID = job.RemoteReportID
-			}
-			if job.Completeness != "" {
-				runtime.Jobs[i].Completeness = job.Completeness
-			}
-			runtime.Jobs[i].Task = job.Task
-			normalizeRemoteLiveJobState(&runtime.Jobs[i])
-			return prevState, runtime.Jobs[i].RemoteReportID
+			rt.Jobs[i].RemoteReportID = cmp.Or(job.RemoteReportID, rt.Jobs[i].RemoteReportID)
+			rt.Jobs[i].Completeness = cmp.Or(job.Completeness, rt.Jobs[i].Completeness)
+			rt.Jobs[i].Task = job.Task
+			normalizeRemoteLiveJobState(&rt.Jobs[i])
+			return prevState, rt.Jobs[i].RemoteReportID
 		}
 	}
 	if len(job.Resources) > 0 {
 		job.Resources = appendResources(nil, job.Resources)
 	}
-	runtime.Jobs = append([]RemoteNodeJob{job}, runtime.Jobs...)
+	rt.Jobs = append([]RemoteNodeJob{job}, rt.Jobs...)
 	return "", job.RemoteReportID
 }
 
-func (m *NodeManager) updateRemoteJobProgress(runtime *RemoteNodeRuntime, event remote.HubEvent) {
+func (m *NodeManager) updateRemoteJobProgress(rt *RemoteNodeRuntime, event remote.HubEvent) {
 	var payload struct {
 		JobID     string           `json:"job_id"`
 		TaskID    string           `json:"task_id"`
@@ -326,42 +324,37 @@ func (m *NodeManager) updateRemoteJobProgress(runtime *RemoteNodeRuntime, event 
 	if json.Unmarshal(event.Payload, &payload) != nil || (payload.Progress == nil && len(payload.Resources) == 0) {
 		return
 	}
-	jobID := payload.JobID
-	if jobID == "" {
-		jobID = payload.TaskID
-	}
-	runtime.mu.Lock()
-	for i := range runtime.Jobs {
-		if runtime.Jobs[i].Task.TaskId == jobID {
+	jobID := cmp.Or(payload.JobID, payload.TaskID)
+	rt.mu.Lock()
+	for i := range rt.Jobs {
+		if rt.Jobs[i].Task.TaskId == jobID {
 			if payload.Progress != nil {
-				runtime.Jobs[i].Progress = cloneRunProgress(payload.Progress)
-				normalizeRemoteLiveJobState(&runtime.Jobs[i])
+				rt.Jobs[i].Progress = clone(payload.Progress)
+				normalizeRemoteLiveJobState(&rt.Jobs[i])
 			}
 			if len(payload.Resources) > 0 {
-				runtime.Jobs[i].Resources = appendResources(runtime.Jobs[i].Resources, payload.Resources)
+				rt.Jobs[i].Resources = appendResources(rt.Jobs[i].Resources, payload.Resources)
 			}
 			if payload.RunID != "" {
-				runID := payload.RunID
-				runtime.Jobs[i].Task.RunId = &runID
+				rt.Jobs[i].Task.RunId = ptr(payload.RunID)
 			}
 		}
 	}
-	runtime.mu.Unlock()
+	rt.mu.Unlock()
 	m.service.Bus.Publish("node.job.updated", map[string]any{"node_id": event.NodeID, "job_id": jobID, "progress": payload.Progress})
 }
 
 func (m *NodeManager) autoSyncJobReport(nodeID, remoteReportID string) {
-	if m.service == nil || remoteReportID == "" {
-		return
+	if m.service != nil && remoteReportID != "" {
+		_, _ = m.service.SyncNodeReport(m.service.ctx, nodeID, remoteReportID)
 	}
-	_, _ = m.service.SyncNodeReport(m.service.ctx, nodeID, remoteReportID)
 }
 
 func (m *NodeManager) refreshTunnels(nodeID string, tunnel *remote.TunnelInfo) {
 	if nodeID == "" && tunnel != nil {
 		nodeID = tunnel.NodeID
 	}
-	if runtime := m.runtime(nodeID); runtime != nil {
+	if rt := m.runtime(nodeID); rt != nil {
 		all := m.hub.Tunnels()
 		filtered := make([]remote.TunnelInfo, 0, len(all))
 		for _, item := range all {
@@ -369,9 +362,9 @@ func (m *NodeManager) refreshTunnels(nodeID string, tunnel *remote.TunnelInfo) {
 				filtered = append(filtered, item)
 			}
 		}
-		runtime.mu.Lock()
-		runtime.Tunnels = filtered
-		runtime.mu.Unlock()
+		rt.mu.Lock()
+		rt.Tunnels = filtered
+		rt.mu.Unlock()
 	}
 	m.service.Bus.Publish("node.tunnel.updated", map[string]any{"node_id": nodeID, "tunnel": tunnel})
 }

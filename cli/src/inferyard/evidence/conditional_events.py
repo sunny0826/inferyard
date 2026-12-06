@@ -34,10 +34,8 @@ def token_intervals(row, clock_id):
     gaps = [(b - a) / 1e6 for a, b in zip(stamps, stamps[1:], strict=False)]
     return {
         "value": median(gaps) if gaps else None,
-        "reason": None if gaps else "fewer_than_two_token_events",
-        "intervals_ms": gaps,
-        "statistic": "median_true_token_interval",
-        "unit": "ms",
+        "reason": None if gaps else "fewer_than_two_token_events", "intervals_ms": gaps,
+        "statistic": "median_true_token_interval", "unit": "ms",
     }
 
 
@@ -59,15 +57,12 @@ def queue_delay(row, clock_id):
 def startup(row, clock_id):
     if row.get("source_semantics") != "verified_process_lifecycle_events":
         return {
-            "ready_seconds": None,
-            "first_valid_answer_seconds": None,
+            "ready_seconds": None, "first_valid_answer_seconds": None,
             "reason": "startup_events_unavailable",
         }
     events = row.get("events", [])
     if len(events) != 3 or [e.get("event") for e in events] != [
-        "process_started",
-        "ready",
-        "first_valid_answer",
+        "process_started", "ready", "first_valid_answer",
     ]:
         raise EvidenceError("imported_lifecycle_events_incomplete")
     if row.get("start_kind") not in ("cold_process", "warm_process") or row.get(
@@ -90,10 +85,8 @@ def startup(row, clock_id):
     stamps = times(events, clock_id)
     return {
         "ready_seconds": (stamps[1] - stamps[0]) / 1e9,
-        "first_valid_answer_seconds": (stamps[2] - stamps[0]) / 1e9,
-        "reason": None,
-        "start_kind": row["start_kind"],
-        "os_cache_state": row["os_cache_state"],
+        "first_valid_answer_seconds": (stamps[2] - stamps[0]) / 1e9, "reason": None,
+        "start_kind": row["start_kind"], "os_cache_state": row["os_cache_state"],
     }
 
 
@@ -123,8 +116,7 @@ def reduce_import(spec, rows, *, evidence_kind="fixture"):
         "observations": values,
         "hardware_qualified": False,
         "limitations": [
-            "import_replay_does_not_authenticate_capture_origin",
-            "no_chunk_to_token_conversion",
+            "import_replay_does_not_authenticate_capture_origin", "no_chunk_to_token_conversion",
             "startup_is_not_check_duration",
         ],
     }

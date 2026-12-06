@@ -5,6 +5,7 @@ import (
 	"context"
 	"log"
 	"math"
+	"slices"
 	"strings"
 	"time"
 )
@@ -47,11 +48,10 @@ func (s *Service) resolveSweepReasoning(raw string) (string, *ApiError) {
 	if raw = strings.TrimSpace(raw); raw == "" {
 		return s.ReasoningMode(), nil
 	}
-	mode, ok := ParseReasoningMode(raw)
-	if !ok {
-		return "", Err("invalid_input")
+	if mode, ok := ParseReasoningMode(raw); ok {
+		return mode, nil
 	}
-	return mode, nil
+	return "", Err("invalid_input")
 }
 
 func sweepItemsFromPlan(plan SweepPlan) ([]SweepItem, *ApiError) {
@@ -66,6 +66,17 @@ func sweepItemsFromPlan(plan SweepPlan) ([]SweepItem, *ApiError) {
 		return nil, Err("sweep_nothing_to_run")
 	}
 	return items, nil
+}
+
+func skipOpenSweepItems(rec *SweepRecord, from int, includeRunning, setFinished bool) {
+	for j := from; j < len(rec.Items); j++ {
+		if it := &rec.Items[j]; it.Status == SweepItemPending || (includeRunning && it.Status == SweepItemRunning) {
+			it.Status = SweepItemSkipped
+			if setFinished {
+				it.FinishedAt = now()
+			}
+		}
+	}
 }
 
 func (s *Service) StartSweep(ctx context.Context, req SweepStartRequest) (SweepRecord, *ApiError) {
@@ -110,11 +121,7 @@ func (s *Service) StartSweep(ctx context.Context, req SweepStartRequest) (SweepR
 		return SweepRecord{}, apiErr
 	}
 	if prepCtx.Err() != nil {
-		for i := range rec.Items {
-			if rec.Items[i].Status == SweepItemPending {
-				rec.Items[i].Status = SweepItemSkipped
-			}
-		}
+		skipOpenSweepItems(&rec, 0, false, false)
 		s.dropPreparedSweep(claim, &rec, SweepStateCancelled)
 		return SweepRecord{}, Err("cancelled")
 	}
@@ -263,11 +270,7 @@ func (s *Service) ContinueSweep(ctx context.Context, id string, stopRunning bool
 
 func (s *Service) cancelPreparedContinue(claim *sweepClaim, rec *SweepRecord, callerCancelled, savedRunning bool) {
 	if s.sweepCancelledByUser() || (callerCancelled && s.ctx.Err() == nil) {
-		for i := range rec.Items {
-			if it := &rec.Items[i]; it.Status == SweepItemPending || it.Status == SweepItemRunning {
-				it.Status, it.FinishedAt = SweepItemSkipped, now()
-			}
-		}
+		skipOpenSweepItems(rec, 0, true, true)
 		s.dropPreparedSweep(claim, rec, SweepStateCancelled)
 		return
 	}
@@ -332,9 +335,7 @@ func (s *Service) runSweep(ctx context.Context, rec *SweepRecord) {
 		if i == len(rec.Items) && !s.promoteSweep(target, rec) {
 			break
 		}
-		switch rec.Items[i].Status {
-		case SweepItemPending, SweepItemRunning:
-		default:
+		if rec.Items[i].Status != SweepItemPending && rec.Items[i].Status != SweepItemRunning {
 			continue
 		}
 		outcome := s.runSweepItem(ctx, target, rec, i)
@@ -390,11 +391,87 @@ func (s *Service) finishCancelledSweep(rec *SweepRecord, from int) {
 		s.persistSweep(rec)
 		return
 	}
-	for j := from; j < len(rec.Items); j++ {
-		if it := &rec.Items[j]; it.Status == SweepItemPending || it.Status == SweepItemRunning {
-			it.Status, it.FinishedAt = SweepItemSkipped, now()
-		}
-	}
+	skipOpenSweepItems(rec, from, true, true)
 	rec.State = SweepStateCancelled
 	s.persistSweep(rec)
+}
+
+func sameStartRequest(a, b StandaloneStartRequest) bool {
+	eqInt := func(x, y *int) bool { return (x == nil) == (y == nil) && (x == nil || *x == *y) }
+	return a.Model == b.Model && a.Engine == b.Engine && a.ContextSize == b.ContextSize &&
+		eqInt(a.GPULayers, b.GPULayers) && eqInt(a.Threads, b.Threads) && slices.Equal(a.ExtraArgs, b.ExtraArgs)
+}
+
+func (s *Service) promoteSweep(t sweepTarget, rec *SweepRecord) bool {
+	if !rec.IsCombo() || rec.Combo.PromotedAt != "" {
+		return false
+	}
+	c := rec.Combo
+	c.PromotedSpeedMetric = SweepSpeedMetricFor(rec.Items)
+	ranking := RankSweepItemsBy(rec.Items, rec.SpeedFloorTPS, c.PromotedSpeedMetric, func(it SweepItem) bool { return it.Round == sweepComboRound })
+	c.Promoted, c.PromotedAt = SweepPromotion(ranking, c.PromoteK), now()
+	next, added := 0, false
+	for _, it := range rec.Items {
+		next = max(next, it.Index+1)
+	}
+	for _, idx := range c.Promoted {
+		parent, ok := rec.ItemByIndex(idx)
+		axes := c.round2Axes(parent.Family)
+		if !ok || len(axes) == 0 {
+			continue
+		}
+		items, apiErr := t.PlanItems(parent.Request, axes)
+		if apiErr != nil {
+			log.Printf("sweep %s: round 2 plan for item %d failed: %s", rec.ID, idx, apiErr.Code)
+			continue
+		}
+		for _, pi := range items {
+			if sameStartRequest(pi.Request, parent.Request) {
+				continue
+			}
+			pi.Index, pi.Family = next, parent.Family
+			next++
+			rec.Items = append(rec.Items, SweepItem{SweepPlanItem: pi, Round: sweepParamRound, Parent: ptr(idx)})
+			added = true
+		}
+	}
+	s.persistSweep(rec)
+	return added
+}
+
+type sweepPrep struct {
+	engines []string
+	plan    func() (family string, items []SweepItem, apiErr *ApiError)
+}
+
+func (s *Service) sweepPrepFor(req SweepStartRequest, rec *SweepRecord) (sweepPrep, *ApiError) {
+	if req.Combo == nil {
+		planReq := SweepPlanRequest{Base: req.Base, Axes: req.Axes}
+		return sweepPrep{engines: []string{req.Base.Engine}, plan: func() (string, []SweepItem, *ApiError) {
+			plan, apiErr := s.PlanSweepOn(rec.NodeID, planReq)
+			if apiErr != nil {
+				return "", nil, apiErr
+			}
+			items, apiErr := sweepItemsFromPlan(plan)
+			return plan.Family, items, apiErr
+		}}, nil
+	}
+	combo, apiErr := NormalizeSweepComboRequest(*req.Combo)
+	if apiErr != nil {
+		return sweepPrep{}, apiErr
+	}
+	rec.Mode, rec.Axes = SweepModeCombo, nil
+	rec.Combo = &SweepCombo{Engines: combo.Engines, Models: combo.Models, ContextSize: combo.ContextSize,
+		PromoteK: combo.PromoteK, TieQuestions: SweepTieQuestions, Round2Axes: combo.Round2Axes}
+	return sweepPrep{engines: combo.Engines, plan: func() (string, []SweepItem, *ApiError) {
+		plan, apiErr := s.PlanSweepCombosOn(rec.NodeID, combo)
+		if apiErr != nil {
+			return "", nil, apiErr
+		}
+		items := make([]SweepItem, 0, len(plan.Items))
+		for _, it := range plan.Items {
+			items = append(items, SweepItem{SweepPlanItem: it, Round: sweepComboRound})
+		}
+		return "", items, nil
+	}}, nil
 }

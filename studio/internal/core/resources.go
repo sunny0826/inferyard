@@ -2,9 +2,20 @@ package core
 
 import (
 	"inferyard/studio/internal/evidence"
+	"inferyard/studio/internal/l10n"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
 )
 
-const resourceWindow = 600
+const (
+	resourceWindow        = 600
+	modelDiscoveryEntries = 4096
+	modelDiscoveryDepth   = 4
+)
 
 func (a *aggregate) resources(records []evidence.Record) []ResourceSample {
 	points := []ResourceSample{}
@@ -54,10 +65,7 @@ func cpuPercent(current, previous object, maximumGap int64) (*float64, *string) 
 	if reason := text(current["missing_reason"]); reason != nil {
 		return nil, reason
 	}
-	if previous == nil {
-		return missing("baseline_required")
-	}
-	if previous["missing_reason"] != nil || previous["value"] == nil {
+	if previous == nil || previous["missing_reason"] != nil || previous["value"] == nil {
 		return missing("baseline_required")
 	}
 	for _, k := range []string{"collector", "clock_id", "source", "server_pid", "process_start_ticks", "boot_id", "clock_ticks_per_second"} {
@@ -78,11 +86,11 @@ func cpuPercent(current, previous object, maximumGap int64) (*float64, *string) 
 		return missing("counter_reset")
 	}
 	for _, k := range []string{"user_ticks", "system_ticks"} {
-		value, last := number(obj(current["raw_cpu"])[k]), number(obj(previous["raw_cpu"])[k])
-		if value == nil || last == nil {
+		val, last := number(obj(current["raw_cpu"])[k]), number(obj(previous["raw_cpu"])[k])
+		if val == nil || last == nil {
 			return missing("invalid_counter")
 		}
-		if *value < *last {
+		if *val < *last {
 			return missing("counter_reset")
 		}
 	}
@@ -95,12 +103,10 @@ func cpuPercent(current, previous object, maximumGap int64) (*float64, *string) 
 
 func appendResources(dst, points []ResourceSample) []ResourceSample {
 	all := append(dst, points...)
-	counts := map[ResourceSource]int{}
-	keep := make([]bool, len(all))
+	counts, keep := map[ResourceSource]int{}, make([]bool, len(all))
 	for i := len(all) - 1; i >= 0; i-- {
-		key := all[i].Source
-		counts[key]++
-		keep[i] = counts[key] <= resourceWindow
+		counts[all[i].Source]++
+		keep[i] = counts[all[i].Source] <= resourceWindow
 	}
 	retained := all[:0]
 	for i, point := range all {
@@ -109,4 +115,147 @@ func appendResources(dst, points []ResourceSample) []ResourceSample {
 		}
 	}
 	return retained
+}
+
+func scanDirectoryModels(root string) ([]registryEntry, *ApiError) {
+	root, err := canonical(root)
+	if err != nil || !filepath.IsAbs(root) {
+		return nil, Err("model_discovery_unreadable")
+	}
+	hubRoots := hfHubCacheRoots()
+	type directory struct {
+		path  string
+		depth int
+	}
+	pending, remaining, result := []directory{{root, 0}}, modelDiscoveryEntries, []registryEntry{}
+	var failure *ApiError
+	for len(pending) > 0 {
+		next := pending[0]
+		pending = pending[1:]
+		f, err := os.Open(next.path)
+		if err != nil {
+			if !os.IsNotExist(err) {
+				failure = Err("model_discovery_unreadable")
+			}
+			continue
+		}
+		entries, err := f.ReadDir(remaining + 1)
+		f.Close()
+		if err != nil && err != io.EOF {
+			failure = Err("model_discovery_unreadable")
+			continue
+		}
+		if len(entries) > remaining {
+			return result, Err("model_discovery_limit")
+		}
+		remaining -= len(entries)
+		sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
+		allowed := allowedModelAncestors(root, next.path, hubRoots)
+		config, tokenizer, weights, safe := false, false, false, true
+		for _, entry := range entries {
+			path := filepath.Join(next.path, entry.Name())
+			if entry.Type()&os.ModeSymlink != 0 {
+				if _, ok := resolveAllowedModelSymlink(path, allowed); !ok {
+					safe = false
+					continue
+				}
+				config, tokenizer, weights = markModelEntry(entry.Name(), config, tokenizer, weights)
+				continue
+			}
+			resolved, err := Resolve(root, path)
+			if err != nil {
+				safe = false
+				continue
+			}
+			if entry.IsDir() {
+				if next.depth < modelDiscoveryDepth && !skipModelDirectory(entry.Name()) {
+					pending = append(pending, directory{resolved, next.depth + 1})
+				}
+				continue
+			}
+			if info, err := os.Stat(resolved); err == nil && info.Mode().IsRegular() {
+				config, tokenizer, weights = markModelEntry(entry.Name(), config, tokenizer, weights)
+			}
+		}
+		if config && tokenizer && weights && safe {
+			result = append(result, registryEntry{path: next.path, source: l10n.TR("core.registry.source.model_directory"), model: ModelAsset{Format: "directory", Available: true}})
+		}
+	}
+	return result, failure
+}
+
+func markModelEntry(entryName string, config, tokenizer, weights bool) (bool, bool, bool) {
+	name := strings.ToLower(entryName)
+	return config || name == "config.json",
+		tokenizer || name == "tokenizer.json" || name == "tokenizer.model" || name == "tokenizer_config.json",
+		weights || strings.HasSuffix(name, ".safetensors") || (strings.HasPrefix(name, "pytorch_model") && strings.HasSuffix(name, ".bin"))
+}
+
+func resolveAllowedModelSymlink(path string, allowed []string) (string, bool) {
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return "", false
+	}
+	info, err := os.Stat(resolved)
+	if err != nil || !info.Mode().IsRegular() {
+		return "", false
+	}
+	if slices.ContainsFunc(allowed, func(ancestor string) bool { return withinCanonicalDir(ancestor, resolved) }) {
+		return resolved, true
+	}
+	return "", false
+}
+
+func withinCanonicalDir(root, target string) bool {
+	rel, err := filepath.Rel(root, target)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+func hfHubCacheRoots() []string {
+	var candidates []string
+	if hub := os.Getenv("HF_HUB_CACHE"); hub != "" {
+		candidates = append(candidates, hub)
+	}
+	if hfHome := os.Getenv("HF_HOME"); hfHome != "" {
+		candidates = append(candidates, filepath.Join(hfHome, "hub"))
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		candidates = append(candidates, filepath.Join(home, ".cache", "huggingface", "hub"))
+	}
+	seen, roots := map[string]bool{}, make([]string, 0, len(candidates))
+	for _, c := range candidates {
+		resolved, err := filepath.EvalSymlinks(c)
+		if err != nil {
+			continue
+		}
+		if info, err := os.Stat(resolved); err == nil && info.IsDir() && !seen[resolved] {
+			seen[resolved] = true
+			roots = append(roots, resolved)
+		}
+	}
+	return roots
+}
+
+func allowedModelAncestors(root, dir string, hubRoots []string) []string {
+	allowed := append([]string{root, dir}, hubRoots...)
+	for cur := dir; ; {
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			break
+		}
+		if strings.HasPrefix(filepath.Base(cur), "models--") && withinCanonicalDir(filepath.Join(cur, "snapshots"), dir) {
+			if resolved, err := filepath.EvalSymlinks(filepath.Join(cur, "blobs")); err == nil {
+				if info, err := os.Stat(resolved); err == nil && info.IsDir() {
+					allowed = append(allowed, resolved)
+				}
+			}
+			return append(allowed, cur)
+		}
+		cur = parent
+	}
+	return allowed
+}
+
+func skipModelDirectory(name string) bool {
+	return strings.HasPrefix(name, ".") || name == "venv" || name == "env" || name == "node_modules" || name == "site-packages" || name == "__pycache__"
 }

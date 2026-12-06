@@ -1,9 +1,8 @@
 """Versioned, explicit token-budget inventory; current inventory only."""
 
 from inferyard.errors import EvidenceError
-from inferyard.evidence.engine_capabilities import observation_sealed
-from inferyard.contracts.format_versions import require_version
-from inferyard.evidence.trial_evidence import TrialEvidence
+from inferyard.evidence.trial_evidence import observation_sealed, TrialEvidence
+from inferyard.contracts.json_digest import require_version
 
 V1 = "token-budgets.json"
 V2 = "token-budgets.v2.json"

@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"encoding/json"
 	"math"
 	"os"
@@ -24,6 +25,46 @@ type ModelEvidenceSummary struct {
 	ByEngine []EngineSpeedRecord `json:"by_engine,omitempty"`
 }
 
+type modelEvidenceBucket struct {
+	displayName string
+	byEngine    map[string]EngineSpeedRecord
+}
+
+func recordModelEvidence(buckets map[string]*modelEvidenceBucket, modelKey, displayName, engineKey string, rec EngineSpeedRecord) {
+	bucket, ok := buckets[modelKey]
+	if !ok {
+		bucket = &modelEvidenceBucket{displayName: displayName, byEngine: map[string]EngineSpeedRecord{}}
+		buckets[modelKey] = bucket
+	}
+	existing, exists := bucket.byEngine[engineKey]
+	if !exists || rec.TokensPerSecond > existing.TokensPerSecond ||
+		(rec.TokensPerSecond == existing.TokensPerSecond && rec.CreatedAt > existing.CreatedAt) {
+		bucket.byEngine[engineKey] = rec
+	}
+}
+
+func finalizeModelEvidenceBuckets(buckets map[string]*modelEvidenceBucket) map[string]ModelEvidenceSummary {
+	out := make(map[string]ModelEvidenceSummary, len(buckets))
+	for modelKey, bucket := range buckets {
+		if len(bucket.byEngine) == 0 {
+			continue
+		}
+		records := make([]EngineSpeedRecord, 0, len(bucket.byEngine))
+		for _, rec := range bucket.byEngine {
+			records = append(records, rec)
+		}
+		sort.SliceStable(records, func(i, j int) bool {
+			if records[i].TokensPerSecond != records[j].TokensPerSecond {
+				return records[i].TokensPerSecond > records[j].TokensPerSecond
+			}
+			return records[i].Engine < records[j].Engine
+		})
+		best := records[0]
+		out[modelKey] = ModelEvidenceSummary{Model: bucket.displayName, Best: &best, ByEngine: records}
+	}
+	return out
+}
+
 func NormalizeModelEvidenceKey(model string) string {
 	s := strings.TrimSpace(model)
 	if s == "" {
@@ -32,46 +73,48 @@ func NormalizeModelEvidenceKey(model string) string {
 	if filepath.IsAbs(s) || strings.HasPrefix(s, "~/") {
 		s = filepath.Base(s)
 	}
-	lower := strings.ToLower(s)
-	lower = strings.TrimSuffix(lower, ".gguf")
-	return strings.TrimSpace(lower)
+	return strings.TrimSpace(strings.TrimSuffix(strings.ToLower(s), ".gguf"))
 }
 
-func NormalizeEvidenceEngineKey(raw string) string {
-	key, _ := normalizeEvidenceEngine(raw)
-	return key
+func NormalizeEvidenceEngineKey(raw string) string { key, _ := normalizeEvidenceEngine(raw); return key }
+
+var evidenceEngineRules = []struct {
+	key, display                 string
+	tokens, binaryOnly, textOnly []string
+}{
+	{"polystrata", "PolyStrata", []string{"polystrata", "strata-poly"}, nil, nil},
+	{"strata", "Strata", []string{"strata-q4-lite", "strata-v"}, []string{"/strata/"}, nil},
+	{"ninfer", "NInfer", []string{"ninfer"}, nil, nil},
+	{"kvmem", "KVMem", []string{"kvmem"}, nil, nil},
+	{"llama.cpp", "llama.cpp", []string{"llama-server", "llama.cpp", "llama-cpp"}, nil, []string{"llama_cpp", "prism_llama_server_v1", "llama_cpp_b11146_v1", "llama"}},
+	{"mlx-lm", "mlx-lm", []string{"mlx_lm", "mlx-lm"}, nil, []string{"mlx"}},
+	{"vllm", "vLLM", []string{"vllm"}, nil, nil},
+	{"lmstudio", "LM Studio", []string{"lmstudio", "lm-studio"}, nil, []string{"lm studio"}},
+	{"ollama", "Ollama", []string{"ollama"}, nil, nil},
+}
+
+func matchEvidenceEngine(lower string, binaryPath bool) (string, string, bool) {
+	if !binaryPath && lower == "strata" {
+		return "strata", "Strata", true
+	}
+	for _, r := range evidenceEngineRules {
+		if containsAnySub(lower, r.tokens...) || (binaryPath && containsAnySub(lower, r.binaryOnly...)) || (!binaryPath && containsAnySub(lower, r.textOnly...)) {
+			return r.key, r.display, true
+		}
+	}
+	return "", "", false
 }
 
 func normalizeEvidenceEngine(raw string) (key, display string) {
 	s := strings.TrimSpace(raw)
-	if s == "" {
-		return "", ""
-	}
 	lower := strings.ToLower(s)
-	switch {
-	case lower == "local_openai_v1":
+	if s == "" || lower == "local_openai_v1" {
 		return "", ""
-	case lower == "polystrata" || strings.Contains(lower, "polystrata") || strings.Contains(lower, "strata-poly"):
-		return "polystrata", "PolyStrata"
-	case lower == "strata" || strings.Contains(lower, "strata-q4-lite") || strings.Contains(lower, "strata-v"):
-		return "strata", "Strata"
-	case lower == "ninfer" || strings.Contains(lower, "ninfer"):
-		return "ninfer", "NInfer"
-	case lower == "kvmem" || strings.Contains(lower, "kvmem"):
-		return "kvmem", "KVMem"
-	case lower == "llama-cpp" || lower == "llama.cpp" || lower == "llama_cpp" || lower == "prism_llama_server_v1" || lower == "llama_cpp_b11146_v1" || strings.Contains(lower, "llama-server") || strings.Contains(lower, "llama"):
-		return "llama.cpp", "llama.cpp"
-	case lower == "mlx-lm" || lower == "mlx_lm" || lower == "mlx" || strings.Contains(lower, "mlx"):
-		return "mlx-lm", "mlx-lm"
-	case lower == "vllm" || strings.Contains(lower, "vllm"):
-		return "vllm", "vLLM"
-	case lower == "lmstudio" || lower == "lm studio" || lower == "lm-studio" || strings.Contains(lower, "lmstudio") || strings.Contains(lower, "lm-studio") || strings.Contains(lower, "lm studio"):
-		return "lmstudio", "LM Studio"
-	case lower == "ollama" || strings.Contains(lower, "ollama"):
-		return "ollama", "Ollama"
-	default:
-		return lower, s
 	}
+	if k, d, ok := matchEvidenceEngine(lower, false); ok {
+		return k, d
+	}
+	return lower, s
 }
 
 func engineFromReportProfile(eng ReportEngine) (key, display string) {
@@ -81,39 +124,18 @@ func engineFromReportProfile(eng ReportEngine) (key, display string) {
 		}
 	}
 	if eng.BinaryPath != nil && strings.TrimSpace(*eng.BinaryPath) != "" {
-		bin := strings.ToLower(strings.TrimSpace(*eng.BinaryPath))
-		switch {
-		case strings.Contains(bin, "polystrata") || strings.Contains(bin, "strata-poly"):
-			return "polystrata", "PolyStrata"
-		case strings.Contains(bin, "strata-q4-lite") || strings.Contains(bin, "strata-v") || strings.Contains(bin, "/strata/"):
-			return "strata", "Strata"
-		case strings.Contains(bin, "ninfer"):
-			return "ninfer", "NInfer"
-		case strings.Contains(bin, "kvmem"):
-			return "kvmem", "KVMem"
-		case strings.Contains(bin, "llama-server") || strings.Contains(bin, "llama.cpp") || strings.Contains(bin, "llama-cpp"):
-			return "llama.cpp", "llama.cpp"
-		case strings.Contains(bin, "mlx_lm") || strings.Contains(bin, "mlx-lm"):
-			return "mlx-lm", "mlx-lm"
-		case strings.Contains(bin, "vllm"):
-			return "vllm", "vLLM"
-		case strings.Contains(bin, "ollama"):
-			return "ollama", "Ollama"
-		case strings.Contains(bin, "lmstudio") || strings.Contains(bin, "lm-studio"):
-			return "lmstudio", "LM Studio"
+		trimmed := strings.TrimSpace(*eng.BinaryPath)
+		if k, d, ok := matchEvidenceEngine(strings.ToLower(trimmed), true); ok {
+			return k, d
 		}
-		base := filepath.Base(strings.ReplaceAll(strings.TrimSpace(*eng.BinaryPath), "\\", "/"))
-		if base != "" && base != "." && base != "/" {
+		if base := filepath.Base(strings.ReplaceAll(trimmed, "\\", "/")); base != "" && base != "." && base != "/" {
 			return strings.ToLower(base), base
 		}
 	}
 	return normalizeEvidenceEngine(eng.Adapter)
 }
 
-func ReportEngineDisplay(eng ReportEngine) string {
-	_, display := engineFromReportProfile(eng)
-	return display
-}
+func ReportEngineDisplay(eng ReportEngine) string { _, d := engineFromReportProfile(eng); return d }
 
 func (s *Service) ModelBenchmarkEvidence() map[string]ModelEvidenceSummary {
 	_, summaries, apiErr := s.Reports()
@@ -132,24 +154,16 @@ func (s *Service) ModelBenchmarkEvidenceWith(summaries []ReportSummary, history 
 }
 
 func (s *Service) modelBenchmarkEvidenceFromData(summaries []ReportSummary, history RunHistoryResponse, reg registryData) map[string]ModelEvidenceSummary {
-	out := map[string]ModelEvidenceSummary{}
 	if len(summaries) == 0 {
-		return out
+		return map[string]ModelEvidenceSummary{}
 	}
-
-	runAliases := buildRunModelKeyAliasesFromHistory(history)
-	regAliases := buildRegistryModelKeyAliases(reg)
+	runAliases, regAliases := buildRunModelKeyAliasesFromHistory(history), buildRegistryModelKeyAliases(reg)
 	exclPath := s.exclusivityFilePath()
 	s.exclusivityMu.Lock()
 	exclStore := readExclusivityStore(exclPath)
 	s.exclusivityMu.Unlock()
 
-	type modelBucket struct {
-		displayName string
-		byEngine    map[string]EngineSpeedRecord
-	}
-	buckets := map[string]*modelBucket{}
-
+	buckets := map[string]*modelEvidenceBucket{}
 	for _, summary := range summaries {
 		if summary.Unreadable || summary.ReportId == "" {
 			continue
@@ -167,7 +181,6 @@ func (s *Service) modelBenchmarkEvidenceFromData(summaries []ReportSummary, hist
 			if tps <= 0 || math.IsNaN(tps) || math.IsInf(tps, 0) {
 				continue
 			}
-			modelDisplay := strings.TrimSpace(run.Model)
 			inputsEngineFamily, inputsModelPath, _ := s.readRunInputsConfigCached(run.Source.Path, summary.Path)
 			modelKeys := collectRunModelKeys(run, inputsModelPath, runAliases, regAliases)
 			if len(modelKeys) == 0 {
@@ -183,59 +196,17 @@ func (s *Service) modelBenchmarkEvidenceFromData(summaries []ReportSummary, hist
 			if engineKey == "" {
 				continue
 			}
-
 			rec := EngineSpeedRecord{
-				Engine:          engineDisplay,
-				TokensPerSecond: tps,
-				TTFTMs:          nil,
-				ReportRef:       summary.ReportId,
-				Exclusivity:     exclusivityFromStore(exclStore, run.Source.RunID, summary.ReportId),
-				CreatedAt:       createdAt,
+				Engine: engineDisplay, TokensPerSecond: tps, ReportRef: summary.ReportId,
+				Exclusivity: exclusivityFromStore(exclStore, run.Source.RunID, summary.ReportId), CreatedAt: createdAt,
 			}
-
+			modelDisplay := strings.TrimSpace(run.Model)
 			for _, modelKey := range modelKeys {
-				bucket, ok := buckets[modelKey]
-				if !ok {
-					bucket = &modelBucket{
-						displayName: modelDisplay,
-						byEngine:    map[string]EngineSpeedRecord{},
-					}
-					buckets[modelKey] = bucket
-				}
-				existing, exists := bucket.byEngine[engineKey]
-				if !exists {
-					bucket.byEngine[engineKey] = rec
-					continue
-				}
-				if rec.TokensPerSecond > existing.TokensPerSecond || (rec.TokensPerSecond == existing.TokensPerSecond && rec.CreatedAt > existing.CreatedAt) {
-					bucket.byEngine[engineKey] = rec
-				}
+				recordModelEvidence(buckets, modelKey, modelDisplay, engineKey, rec)
 			}
 		}
 	}
-
-	for modelKey, bucket := range buckets {
-		if len(bucket.byEngine) == 0 {
-			continue
-		}
-		records := make([]EngineSpeedRecord, 0, len(bucket.byEngine))
-		for _, rec := range bucket.byEngine {
-			records = append(records, rec)
-		}
-		sort.SliceStable(records, func(i, j int) bool {
-			if records[i].TokensPerSecond != records[j].TokensPerSecond {
-				return records[i].TokensPerSecond > records[j].TokensPerSecond
-			}
-			return records[i].Engine < records[j].Engine
-		})
-		best := records[0]
-		out[modelKey] = ModelEvidenceSummary{
-			Model:    bucket.displayName,
-			Best:     &best,
-			ByEngine: records,
-		}
-	}
-	return out
+	return finalizeModelEvidenceBuckets(buckets)
 }
 
 func exclusivityFromStore(store exclusivityStore, runID, reportRef string) string {
@@ -289,8 +260,7 @@ func buildRegistryModelKeyAliases(reg registryData) map[string][]string {
 		if entry.rawPath != "" {
 			rawNames = append(rawNames, filepath.Base(entry.rawPath))
 		}
-		seen := map[string]bool{}
-		var group []string
+		seen, group := map[string]bool{}, []string{}
 		for _, raw := range rawNames {
 			if k := NormalizeModelEvidenceKey(raw); k != "" && !seen[k] {
 				seen[k] = true
@@ -308,14 +278,12 @@ func buildRegistryModelKeyAliases(reg registryData) map[string][]string {
 }
 
 func collectRunModelKeys(run ReportRun, inputsModelPath string, runAliases, regAliases map[string][]string) []string {
-	seen := map[string]bool{}
-	var out []string
+	seen, out := map[string]bool{}, []string{}
 	add := func(k string) {
-		if k == "" || seen[k] {
-			return
+		if k != "" && !seen[k] {
+			seen[k] = true
+			out = append(out, k)
 		}
-		seen[k] = true
-		out = append(out, k)
 	}
 	add(NormalizeModelEvidenceKey(run.Model))
 	if run.Source.RunID != "" {
@@ -352,11 +320,8 @@ func readRunInputsConfig(sourcePath, reportDir string) (engineFamily, modelPath 
 		if ctx := integer(obj(cfg["conditions"])["context_size"]); ctx != nil && *ctx > 0 {
 			contextSize = *ctx
 		}
-		if lp := strings.TrimSpace(str(text(obj(cfg["model"])["local_path"]))); lp != "" {
-			modelPath = lp
-		} else if dn := strings.TrimSpace(str(text(obj(cfg["model"])["display_name"]))); dn != "" {
-			modelPath = dn
-		}
+		modelDoc := obj(cfg["model"])
+		modelPath = cmp.Or(strings.TrimSpace(str(text(modelDoc["local_path"]))), strings.TrimSpace(str(text(modelDoc["display_name"]))))
 	}
 	if modelPath != "" {
 		return engineFamily, modelPath, contextSize
@@ -380,8 +345,8 @@ func readRunInputsConfig(sourcePath, reportDir string) (engineFamily, modelPath 
 	return engineFamily, doc.Model.Name, contextSize
 }
 
-func bestSpeedFromEvidence(evidence map[string]ModelEvidenceSummary, modelKey, engine string) (*EngineSpeedRecord, bool) {
-	summary, ok := evidence[modelKey]
+func bestSpeedFromEvidence(ev map[string]ModelEvidenceSummary, modelKey, engine string) (*EngineSpeedRecord, bool) {
+	summary, ok := ev[modelKey]
 	if !ok || summary.Best == nil {
 		return nil, false
 	}
@@ -391,8 +356,7 @@ func bestSpeedFromEvidence(evidence map[string]ModelEvidenceSummary, modelKey, e
 		return &best, true
 	}
 	for _, rec := range summary.ByEngine {
-		recKey, _ := normalizeEvidenceEngine(rec.Engine)
-		if recKey == engineKey {
+		if recKey, _ := normalizeEvidenceEngine(rec.Engine); recKey == engineKey {
 			copied := rec
 			return &copied, true
 		}
@@ -401,30 +365,18 @@ func bestSpeedFromEvidence(evidence map[string]ModelEvidenceSummary, modelKey, e
 }
 
 func (s *Service) BestSpeedFor(model, engine string) (*EngineSpeedRecord, bool) {
-	modelKey := NormalizeModelEvidenceKey(model)
-	if modelKey == "" {
-		return nil, false
+	if modelKey := NormalizeModelEvidenceKey(model); modelKey != "" {
+		return bestSpeedFromEvidence(s.ModelBenchmarkEvidence(), modelKey, engine)
 	}
-	return bestSpeedFromEvidence(s.ModelBenchmarkEvidence(), modelKey, engine)
-}
-
-func (s *Service) ModelBenchmarkEvidenceForNode(nodeID string) map[string]ModelEvidenceSummary {
-	if nodeID == "" || nodeID == LocalNodeID {
-		return s.ModelBenchmarkEvidence()
-	}
-	if !validNodeID(nodeID) {
-		return map[string]ModelEvidenceSummary{}
-	}
-	return s.remoteModelBenchmarkEvidence(nodeID)
+	return nil, false
 }
 
 func (s *Service) BestSpeedForNode(nodeID, model, engine string) (*EngineSpeedRecord, bool) {
 	if nodeID == "" || nodeID == LocalNodeID {
 		return s.BestSpeedFor(model, engine)
 	}
-	modelKey := normalizeRemoteModelEvidenceKey(model)
-	if !validNodeID(nodeID) || modelKey == "" {
-		return nil, false
+	if modelKey := normalizeRemoteModelEvidenceKey(model); validNodeID(nodeID) && modelKey != "" {
+		return bestSpeedFromEvidence(s.remoteModelBenchmarkEvidence(nodeID), modelKey, engine)
 	}
-	return bestSpeedFromEvidence(s.remoteModelBenchmarkEvidence(nodeID), modelKey, engine)
+	return nil, false
 }

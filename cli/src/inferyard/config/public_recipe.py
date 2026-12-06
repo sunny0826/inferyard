@@ -1,46 +1,79 @@
 """Bounded public reproduction conditions; unknown text remains locally required."""
 
-import hashlib
+import ipaddress
 from collections.abc import Callable
+from pathlib import Path
 
-from inferyard.config.startup_portability import portable_startup
-from inferyard.errors import EvidenceError
+from inferyard._io import sha256_bytes
 from inferyard.contracts.validation import json_bytes
+from inferyard.errors import EvidenceError
 
 type JsonScalar = str | int | float | bool | None
 type JsonNode = JsonScalar | list[JsonNode] | dict[str, JsonNode]
 type JsonObject = dict[str, JsonNode]
 type Number = Callable[[int | float | None], int | float | None]
+BINDINGS = {"-m": "model", "--model": "model", "--chat-template-file": "template", "--host": "host", "--port": "port"}
 
 
 def fingerprint(value):
-    return hashlib.sha256(json_bytes(value)).hexdigest()
+    return sha256_bytes(json_bytes(value))
 
 
-def _definitions(run: JsonObject) -> JsonObject:
+def portable_startup(config):
+    args, normalized, seen, index = config["engine"]["startup_args"], [], set(), 0
+    while index < len(args):
+        argument = args[index]
+        flag, separator, inline = argument.partition("=")
+        binding = BINDINGS.get(flag)
+        if binding is None:
+            normalized.append(argument)
+            index += 1
+            continue
+        if binding in seen:
+            raise EvidenceError("duplicate_startup_binding")
+        seen.add(binding)
+        if separator:
+            value = inline
+        else:
+            index += 1
+            if index >= len(args):
+                raise EvidenceError("missing_startup_binding")
+            value = args[index]
+        if not value or value.startswith("-"):
+            raise EvidenceError("invalid_startup_binding")
+        if binding in ("model", "template"):
+            key = "local_path" if binding == "model" else "template_path"
+            if Path(value).resolve() != Path(config["model"][key]).resolve():
+                raise EvidenceError("startup_artifact_binding_mismatch")
+        if binding == "host":
+            try:
+                if value != "localhost" and not ipaddress.ip_address(value).is_loopback:
+                    raise ValueError
+            except ValueError as exc:
+                raise EvidenceError("startup_host_not_loopback") from exc
+        if binding == "port" and (not value.isascii() or not value.isdigit() or not 0 < int(value) < 65536):
+            raise EvidenceError("invalid_startup_port")
+        normalized.extend(["binding:" + binding, "<local>"])
+        index += 1
+    if "model" not in seen:
+        raise EvidenceError("missing_startup_model_binding")
     return {
-        key: value
-        for key, value in run["definition_versions"].items()
-        if value in ("phase2.v1", "phase2.v2")
-    }
-
-
-def _goodput_thresholds(experiment: JsonObject, numeric: Number) -> JsonObject | None:
-    thresholds = experiment.get("goodput_thresholds")
-    if thresholds is None:
-        return None
-    return {
-        "quality_state": thresholds["quality_state"],
-        "e2e_latency_ms_max": numeric(thresholds["e2e_latency_ms_max"]),
+        "normalization": "local-bindings.v1", "sha256": fingerprint(normalized),
+        "replaceable_bindings": sorted(seen), "artifact_bytes_verified": False,
     }
 
 
 def reproduction_recipe(data, numeric):
-    config = data["config"]
-    experiment = data["plan"]["experiment"]
+    config, experiment = data["config"], data["plan"]["experiment"]
     trial = next(t for t in data["plan"]["trials"] if t["trial_id"] == data["run"]["trial_id"])
     workload = next(w for w in experiment["workloads"] if w["workload_id"] == trial["workload_id"])
-    required = {}
+    required = {
+        f"{section}.{key}": fingerprint(config[section][key])
+        for section, key in (
+            ("generation", "stop"), ("execution", "probe_prompt"),
+            ("execution", "warmup_prompt"), ("conditions", "background_load"),
+        )
+    }
 
     def choice(section, key, choices):
         value = config[section][key]
@@ -57,124 +90,74 @@ def reproduction_recipe(data, numeric):
     def numeric_fields(record, fields):
         return {k: numeric(record[k]) for k in fields if k in record}
 
-    for section, key in (
-        ("generation", "stop"),
-        ("execution", "probe_prompt"),
-        ("execution", "warmup_prompt"),
-        ("conditions", "background_load"),
-        ("engine", "startup_args"),
-    ):
-        required[f"{section}.{key}"] = fingerprint(config[section][key])
     cases = {c["case_id"]: (i, fingerprint(c)) for i, c in enumerate(data["bundle"]["cases"])}
     protocol = workload["protocol"]
     result = {
         "generation": {
             "reasoning_mode": choice("generation", "reasoning_mode", ("off", "on")),
-            "seed_support": choice(
-                "generation", "seed_support", ("supported", "unsupported", "unknown")
-            ),
+            "seed_support": choice("generation", "seed_support", ("supported", "unsupported", "unknown")),
             "stop_sequences_empty": config["generation"]["stop"] == [],
         },
         "conditions": {
-            "cache_policy": choice(
-                "conditions", "cache_policy", ("disabled", "enabled", "unknown")
-            ),
+            "cache_policy": choice("conditions", "cache_policy", ("disabled", "enabled", "unknown")),
             "profile": choice("conditions", "profile", ("balanced", "performance", "power-saver")),
-            "governor": choice(
-                "conditions",
-                "governor",
-                ("powersave", "performance", "schedutil", "ondemand", "conservative", "userspace"),
-            ),
-            "epp": choice(
-                "conditions",
-                "epp",
-                ("performance", "balance_performance", "balance_power", "power", "default"),
-            ),
+            "governor": choice("conditions", "governor", ("powersave", "performance", "schedutil", "ondemand", "conservative", "userspace")),
+            "epp": choice("conditions", "epp", ("performance", "balance_performance", "balance_power", "power", "default")),
             "ac_online": boolean(config["conditions"]["ac_online"]),
             "model_loaded": boolean(config["conditions"]["model_loaded"]),
         },
-        "execution": numeric_fields(
-            config["execution"],
-            ("concurrency", "repeats", "timeout_seconds", "warmup_count", "idle_wait_seconds"),
-        ),
+        "execution": numeric_fields(config["execution"], ("concurrency", "repeats", "timeout_seconds", "warmup_count", "idle_wait_seconds")),
         "telemetry": numeric_fields(config["telemetry"], ("interval_ms", "baseline_seconds")),
         "plan_execution": {
             **numeric_fields(experiment["execution"], ("concurrency", "automatic_retries", "seed")),
             "order": experiment["execution"]["order"],
         },
-        "budget": numeric_fields(
-            experiment["budget"],
-            ("max_requests", "max_wall_seconds", "min_disk_bytes", "min_available_memory_bytes"),
-        ),
+        "budget": numeric_fields(experiment["budget"], ("max_requests", "max_wall_seconds", "min_disk_bytes", "min_available_memory_bytes")),
         "workload": {
-            **numeric_fields(
-                workload,
-                (
-                    "repeats",
-                    "timeout_seconds",
-                    "overhead_budget_seconds",
-                    "input_target_tokens",
-                    "input_tolerance_tokens",
-                    "output_budget_tokens",
-                ),
-            ),
+            **numeric_fields(workload, ("repeats", "timeout_seconds", "overhead_budget_seconds", "input_target_tokens", "input_tolerance_tokens", "output_budget_tokens")),
             "protocol_kind": protocol["kind"],
             "purpose": workload["purpose"],
             "repeat_index": numeric(trial["repeat_index"]),
-            "case_order": [
-                {"bundle_index": cases[c][0], "case_sha256": cases[c][1]}
-                for c in trial["case_order"]
+            "case_order": [{"bundle_index": cases[c][0], "case_sha256": cases[c][1]} for c in trial["case_order"]],
+            **numeric_fields(protocol, ("duration_seconds", "max_requests", "window_seconds", "min_completed_per_case_per_window", "drain_timeout_seconds")),
+            "repeat_case_orders": [
+                [{"bundle_index": cases[c][0], "case_sha256": cases[c][1]} for c in t["case_order"]]
+                for t in data["plan"]["trials"] if t["workload_id"] == trial["workload_id"]
             ],
-            **numeric_fields(
-                protocol,
-                (
-                    "duration_seconds",
-                    "max_requests",
-                    "window_seconds",
-                    "min_completed_per_case_per_window",
-                    "drain_timeout_seconds",
-                ),
-            ),
+            "position_cases": [
+                {
+                    **{k: v for k, v in r.items() if k not in ("case_id", "family_id")},
+                    "bundle_index": cases[r["case_id"]][0],
+                    "family_id": "family-" + fingerprint(r["family_id"])[:32],
+                }
+                for r in workload.get("position_cases", [])
+            ],
         },
         "locally_required_sha256": required,
         "limitations": [
-            "local_artifacts_required",
-            "hashes_do_not_reveal_redacted_values",
+            "local_artifacts_required", "hashes_do_not_reveal_redacted_values",
             "device_and_environment_equivalence_not_proven",
         ],
+        "startup": portable_startup(config),
+        "definitions": {k: v for k, v in data["run"]["definition_versions"].items() if v in ("phase2.v1", "phase2.v2")},
+        "safety": (
+            {
+                **numeric_fields(experiment["safety"], ("interval_seconds", "max_external_cpu_percent")),
+                "check_environment": boolean(experiment["safety"]["check_environment"]),
+            }
+            if "safety" in experiment
+            else None
+        ),
     }
     if "performance_environment" in experiment:
         result["performance_environment"] = numeric_fields(
-            experiment["performance_environment"],
-            ("max_external_cpu_percent", "max_external_interval_seconds"),
+            experiment["performance_environment"], ("max_external_cpu_percent", "max_external_interval_seconds")
         )
     if "capacity_stop" in experiment:
         result["capacity_stop"] = experiment["capacity_stop"]
-    thresholds = _goodput_thresholds(experiment, numeric)
-    if thresholds is not None:
-        result["goodput_thresholds"] = thresholds
-    if "safety" in experiment:
-        safety = experiment["safety"]
-        result["safety"] = {
-            **numeric_fields(safety, ("interval_seconds", "max_external_cpu_percent")),
-            "check_environment": boolean(safety["check_environment"]),
+    if (thresholds := experiment.get("goodput_thresholds")) is not None:
+        result["goodput_thresholds"] = {
+            "quality_state": thresholds["quality_state"],
+            "e2e_latency_ms_max": numeric(thresholds["e2e_latency_ms_max"]),
         }
-    else:
-        result["safety"] = None
-    required.pop("engine.startup_args")
-    result["startup"] = portable_startup(config)
-    result["workload"]["repeat_case_orders"] = [
-        [{"bundle_index": cases[c][0], "case_sha256": cases[c][1]} for c in t["case_order"]]
-        for t in data["plan"]["trials"]
-        if t["workload_id"] == trial["workload_id"]
-    ]
-    result["definitions"] = _definitions(data["run"])
-    result["workload"]["position_cases"] = [
-        {
-            **{k: v for k, v in r.items() if k not in ("case_id", "family_id")},
-            "bundle_index": cases[r["case_id"]][0],
-            "family_id": "family-" + fingerprint(r["family_id"])[:32],
-        }
-        for r in workload.get("position_cases", [])
-    ]
     return result

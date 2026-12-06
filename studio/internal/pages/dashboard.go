@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"cmp"
 	"fmt"
 
 	"github.com/egoist/mygo/ui"
@@ -39,10 +40,7 @@ func (w *viewState) step() int {
 	}
 	switch w.progress.NextAction {
 	case "device_check":
-		if w.skipsLegacyDevicePreflight() {
-			return 2
-		}
-		return 1
+		return pick(w.skipsLegacyDevicePreflight(), 2, 1)
 	case "prepare_candidate":
 		return 2
 	case "bind":
@@ -87,8 +85,7 @@ func (s *viewState) dashboardView(c *ui.Context) {
 	s.awaitingLocalServiceView(c)
 	collapseReveal(c, "dashboard-retry-banner", len(s.task.start.localCandidates) > 0 && s.task.failure != nil && !s.busy, t.Density.Tight, func() {
 		noticeBanner(c, noticeBannerOptions{
-			Kind:    stateWarning,
-			Message: tr(c, "dashboard.retry.completed_kept"),
+			Kind: stateWarning, Message: tr(c, "dashboard.retry.completed_kept"),
 			Actions: func() {
 				primaryIconButton(c, remixicon.RotateCw, tr(c, "dashboard.retry.button")).OnClick(s.retryBenchmark)
 			},
@@ -108,51 +105,34 @@ func (s *viewState) environmentMissing() bool {
 	return s.ready.CLI.Status != "ok" || !s.ready.Workspace.Initialized || !s.ready.Results.Exists || !s.ready.Models.Exists
 }
 
+func workflowStepMeta(current, total int, failed bool) (string, stateKind) {
+	if current >= total {
+		return fmt.Sprintf("%d / %d", total, total), stateSuccess
+	}
+	return fmt.Sprintf("%d / %d", min(total, max(1, current+1)), total), pick(failed, stateDanger, stateActive)
+}
+
 func (s *viewState) benchmarkWorkflowSteps(c *ui.Context) ([]workflowStepItem, int, bool, string, stateKind) {
-	step := s.step()
-	failed := s.stepFailed()
-	stepText := fmt.Sprintf("%d / 6", min(6, max(1, step+1)))
-	stepKind := stateActive
-	switch {
-	case step >= 6:
-		stepText = "6 / 6"
-		stepKind = stateSuccess
-	case failed:
-		stepKind = stateDanger
-	}
-	configSummary := s.model
-	if s.model != "" && s.engine != "" {
-		configSummary = s.model + " · " + s.engine
-	} else if s.engine != "" {
-		configSummary = s.engine
-	}
-	bindSummary := ""
+	step, failed := s.step(), s.stepFailed()
+	stepText, stepKind := workflowStepMeta(step, 6, failed)
+	configSummary := joinParts(appendNonEmpty(nil, s.model, s.engine))
+	bindSummary := s.engineState.Endpoint
 	if s.engineState.Pid > 0 && s.engineState.Endpoint != "" {
 		bindSummary = fmt.Sprintf("PID %d · %s", s.engineState.Pid, s.engineState.Endpoint)
-	} else if s.engineState.Endpoint != "" {
-		bindSummary = s.engineState.Endpoint
 	}
 	items := []workflowStepItem{
-		{Label: tr(c, "dashboard.stage.prepare")},
+		{Label: tr(c, "common.stage.prepare")},
 		{Label: tr(c, "dashboard.stage.device_check")},
 		{Label: tr(c, "dashboard.stage.configure"), Summary: configSummary},
-		{Label: tr(c, "dashboard.stage.bind"), Summary: bindSummary},
-		{Label: tr(c, "dashboard.stage.run")},
-		{Label: tr(c, "dashboard.stage.report")},
+		{Label: tr(c, "common.stage.bind"), Summary: bindSummary},
+		{Label: tr(c, "common.stage.run")},
+		{Label: tr(c, "common.report")},
 	}
 	return items, step, failed, stepText, stepKind
 }
 
 func speedWorkflowSteps(c *ui.Context, current int, failed bool, r *speedTask) ([]workflowStepItem, string, stateKind) {
-	stepText := fmt.Sprintf("%d / 5", min(5, max(1, current+1)))
-	stepKind := stateActive
-	switch {
-	case current >= 5:
-		stepText = "5 / 5"
-		stepKind = stateSuccess
-	case failed:
-		stepKind = stateDanger
-	}
+	stepText, stepKind := workflowStepMeta(current, 5, failed)
 	var configSummary, measureSummary string
 	if r != nil {
 		configSummary = fmt.Sprintf("%s · %s", r.model, speedContext(r.context))
@@ -161,8 +141,8 @@ func speedWorkflowSteps(c *ui.Context, current int, failed bool, r *speedTask) (
 		}
 	}
 	items := []workflowStepItem{
-		{Label: tr(c, "speed.step.prepare"), Summary: configSummary},
-		{Label: tr(c, "speed.step.bind")},
+		{Label: tr(c, "common.stage.prepare"), Summary: configSummary},
+		{Label: tr(c, "common.stage.bind")},
 		{Label: tr(c, "speed.step.plan")},
 		{Label: tr(c, "speed.step.measure"), Summary: measureSummary},
 		{Label: tr(c, "speed.step.read")},
@@ -172,35 +152,21 @@ func speedWorkflowSteps(c *ui.Context, current int, failed bool, r *speedTask) (
 
 func (s *viewState) currentStageProgress(c *ui.Context, action string) workflowProgressInfo {
 	if s.isPreparingBenchmark() {
-		return workflowProgressInfo{
-			Active:    true,
-			Value:     -1,
-			AriaLabel: tr(c, "sidebar.status.queue_preparing"),
-		}
+		return workflowProgressInfo{Active: true, Value: -1, AriaLabel: tr(c, "sidebar.status.queue_preparing")}
 	}
 	if action == "bind" && s.engineState.State == "starting" {
-		return workflowProgressInfo{
-			Active:    true,
-			Value:     -1,
-			AriaLabel: tr(c, "dashboard.service.starting_progress"),
-		}
+		return workflowProgressInfo{Active: true, Value: -1, AriaLabel: tr(c, "dashboard.service.starting_progress")}
 	}
 	if task := s.running(); task != nil && (action == "run" || action == "resume") {
-		val := -1.0
-		pct := ""
-		p := s.runProgress
+		val, pct, p := -1.0, "", s.runProgress
 		if p != nil && p.Total != nil && *p.Total > 0 && (p.Done > 0 || p.CurrentCaseId != nil) {
-			val = progressValue(p.Done, p.Total)
-			if val >= 0 {
+			if val = progressValue(p.Done, p.Total); val >= 0 {
 				pct = fmt.Sprintf("%.0f%%", val*100)
 			}
 		}
 		return workflowProgressInfo{
-			Active:       true,
-			Static:       task.State == "cancelling",
-			Value:        val,
-			PercentLabel: pct,
-			AriaLabel:    tr(c, "dashboard.run.progress_bar_label"),
+			Active: true, Static: task.State == "cancelling", Value: val,
+			PercentLabel: pct, AriaLabel: tr(c, "dashboard.run.progress_bar_label"),
 		}
 	}
 	return workflowProgressInfo{}
@@ -209,10 +175,7 @@ func (s *viewState) currentStageProgress(c *ui.Context, action string) workflowP
 func (s *viewState) stageAction() string {
 	action := ""
 	if s.progress != nil {
-		action = s.progress.NextAction
-		if s.progress.DefaultScopeComplete {
-			action = "done"
-		}
+		action = pick(s.progress.DefaultScopeComplete, "done", s.progress.NextAction)
 	}
 	if s.running() != nil {
 		action = "run"
@@ -245,6 +208,17 @@ func (s *viewState) stageHandlesFailure(action string) bool {
 	}
 }
 
+func bundlePhaseKind(phase string) stateKind {
+	switch phase {
+	case "run_complete":
+		return stateSuccess
+	case "run_incomplete":
+		return stateWarning
+	default:
+		return stateNeutral
+	}
+}
+
 func (s *viewState) renderBundleStatusRow(c *ui.Context) {
 	bundles := s.taskBundles()
 	if len(bundles) == 0 {
@@ -254,10 +228,7 @@ func (s *viewState) renderBundleStatusRow(c *ui.Context) {
 	for _, b := range bundles {
 		minW := bundleStatusBadgeMinWidth(c, b.Bundle)
 		if task := s.liveBundleTask(b.Bundle); task != nil {
-			kind := stateActive
-			if task.Queued && task.State == "starting" {
-				kind = stateNeutral
-			}
+			kind := pick(task.Queued && task.State == "starting", stateNeutral, stateActive)
 			badge(c, b.Bundle+" · "+taskLabel(*task), kind, badgeOptions{Style: badgeDot}).MinWidth(minW)
 			continue
 		}
@@ -265,38 +236,20 @@ func (s *viewState) renderBundleStatusRow(c *ui.Context) {
 			badge(c, trf(c, "dashboard.bundle.failed_badge", "bundle", b.Bundle), stateDanger, badgeOptions{Style: badgeDot}).MinWidth(minW)
 			continue
 		}
-		kind := stateNeutral
-		switch b.Phase {
-		case "run_complete":
-			kind = stateSuccess
-		case "run_incomplete":
-			kind = stateWarning
-		}
-		badge(c, b.Bundle+" · "+stateLabel(b.Phase), kind, badgeOptions{Style: badgeDot}).MinWidth(minW)
+		badge(c, b.Bundle+" · "+stateLabel(b.Phase), bundlePhaseKind(b.Phase), badgeOptions{Style: badgeDot}).MinWidth(minW)
 	}
 }
 
 func (s *viewState) renderStageAlerts(c *ui.Context, action string) {
-	bundles := s.taskBundles()
 	failed := s.failedBundles()
-	for _, b := range bundles {
-		if s.liveBundleTask(b.Bundle) != nil || failed[b.Bundle] {
+	for _, b := range s.taskBundles() {
+		if s.liveBundleTask(b.Bundle) != nil || failed[b.Bundle] || b.BlockedReason == nil {
 			continue
 		}
-		if b.BlockedReason != nil {
-			if *b.BlockedReason == "no_local_model" && s.availableTaskAssets().model && s.preparingTask() {
-				continue
-			}
-			bannerKind := stateDanger
-			if b.Phase == "run_incomplete" {
-				bannerKind = stateWarning
-			}
-			noticeBanner(c, noticeBannerOptions{
-				Kind:    bannerKind,
-				Size:    bannerCompact,
-				Message: human(*b.BlockedReason),
-			})
+		if *b.BlockedReason == "no_local_model" && s.availableTaskAssets().model && s.preparingTask() {
+			continue
 		}
+		compactNotice(c, pick(b.Phase == "run_incomplete", stateWarning, stateDanger), human(*b.BlockedReason))
 	}
 	if (s.task.failure != nil || s.bindFailure != nil) && !s.stageHandlesFailure(action) {
 		cause, _ := s.stepDiagnosis()
@@ -304,11 +257,7 @@ func (s *viewState) renderStageAlerts(c *ui.Context, action string) {
 		if cause != nil {
 			code = cause.Code
 		}
-		noticeBanner(c, noticeBannerOptions{
-			Kind:    stateDanger,
-			Size:    bannerCompact,
-			Message: trf(c, "dashboard.task.aborted", "reason", human(code)),
-		})
+		compactNotice(c, stateDanger, trf(c, "dashboard.task.aborted", "reason", human(code)))
 	}
 }
 
@@ -349,16 +298,13 @@ func (s *viewState) isPreparingBenchmark() bool {
 	if s.task.failure != nil {
 		return false
 	}
-	if s.probingReuse {
-		return true
-	}
-	return s.busy && s.busyAction == "prepare-benchmark" && s.task.stage == "prepare_candidate"
+	return s.probingReuse || (s.busy && s.busyAction == "prepare-benchmark" && s.task.stage == "prepare_candidate")
 }
 
 func (s *viewState) renderPreparingBenchmarkView(c *ui.Context, embedBar bool) {
 	t := tokens(c)
 	ui.Column(c.Key("preparing-benchmark-card")).FillWidth().Gap(t.Density.Row).Children(func() {
-		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+		hWrap(c, t.Density.Row, func() {
 			if s.model != "" {
 				modelIconBox(c, s.modelIconHint(s.model), 26, t.Radius.SM)
 				ui.Text(c, s.model).Bold().FontSize(t.Type.Section).SingleLine()
@@ -367,9 +313,9 @@ func (s *viewState) renderPreparingBenchmarkView(c *ui.Context, embedBar bool) {
 				s.enginePill(c, s.engine)
 			}
 			for _, bundle := range s.task.bundles {
-				inlineBadge(c, bundle, stateNeutral, badgeOptions{Size: sizeSM, Style: badgeOutline})
+				smBadge(c, bundle, stateNeutral, badgeOutline)
 			}
-			inlineBadge(c, tr(c, "benchmarks.badge.active_flow"), stateActive, badgeOptions{Size: sizeSM, Style: badgeDot})
+			smBadge(c, tr(c, "benchmarks.badge.active_flow"), stateActive, badgeDot)
 		})
 		if embedBar {
 			progressBar(c, -1, tr(c, "sidebar.status.queue_preparing"))
@@ -390,47 +336,34 @@ func (s *viewState) workflowView(c *ui.Context) {
 	var stepCount string
 	var stepKind stateKind
 	rowLabel := tr(c, "dashboard.progress.row_label")
-	if speedTabSelected {
+	switch {
+	case speedTabSelected:
 		steps, stepCount, stepKind = speedWorkflowSteps(c, 0, false, nil)
 		rowLabel = tr(c, "speed.task.progress_card")
-	} else if sweepTabSelected {
+	case sweepTabSelected:
 		rowLabel = tr(c, "sweep.tab")
-	} else if s.progress != nil {
+	case s.progress != nil:
 		steps, current, failed, stepCount, stepKind = s.benchmarkWorkflowSteps(c)
 	}
 
-	var modeSwitch func()
+	var modeSwitch, subHeader func()
 	if configuring && s.speed != nil {
-		modeSwitch = func() {
-			s.speedTypeSwitch(c)
-		}
+		modeSwitch = func() { s.speedTypeSwitch(c) }
 	}
-
-	var subHeader func()
 	if !altModeSelected && !configuring && s.progress != nil {
 		bundles := s.taskBundles()
-		showBundles := len(bundles) > 1 || (len(bundles) == 1 && (s.running() == nil || action != "run"))
-		if showBundles {
+		if len(bundles) > 1 || (len(bundles) == 1 && (s.running() == nil || action != "run")) {
 			subHeader = func() { s.renderBundleStatusRow(c) }
 		}
 	}
-
 	var prog workflowProgressInfo
 	if !altModeSelected {
 		prog = s.currentStageProgress(c, action)
 	}
 
 	pipelineCard(c, pipelineCardOptions{
-		Key:        "workspace-progress-card",
-		ModeSwitch: modeSwitch,
-		Steps:      steps,
-		Current:    current,
-		Failed:     failed,
-		RowLabel:   rowLabel,
-		StepCount:  stepCount,
-		StepKind:   stepKind,
-		Progress:   prog,
-		SubHeader:  subHeader,
+		Key: "workspace-progress-card", ModeSwitch: modeSwitch, Steps: steps, Current: current, Failed: failed,
+		RowLabel: rowLabel, StepCount: stepCount, StepKind: stepKind, Progress: prog, SubHeader: subHeader,
 		Body: func(embedBar bool) {
 			if !altModeSelected && s.progress != nil {
 				s.renderStageAlerts(c, action)
@@ -441,10 +374,11 @@ func (s *viewState) workflowView(c *ui.Context) {
 }
 
 func (s *viewState) renderStageBody(c *ui.Context, action string, embedBar bool) {
+	t := tokens(c)
 	switch action {
 	case "device_check":
 		s.checkWorkspaceDevice()
-		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(tokens(c).Density.Row).Children(func() {
+		hWrap(c, t.Density.Row, func() {
 			ui.Text(c, tr(c, "dashboard.device_check.running")).Grow(1).MinWidth(0)
 			outlineIconButton(c, remixicon.Cpu, tr(c, "dashboard.device_check.open_device")).OnClick(func() {
 				s.openOverviewHardwareDetails()
@@ -456,34 +390,30 @@ func (s *viewState) renderStageBody(c *ui.Context, action string, embedBar bool)
 			s.renderPreparingBenchmarkView(c, embedBar)
 			return
 		}
-		collapseReveal(c, "dashboard-configure-failure", s.task.failure != nil && (s.speed == nil || (!s.speed.selected && !s.speed.sweep)), tokens(c).Density.Tight, func() {
+		collapseReveal(c, "dashboard-configure-failure", s.task.failure != nil && (s.speed == nil || (!s.speed.selected && !s.speed.sweep)), t.Density.Tight, func() {
 			failureView(c, tr(c, "dashboard.stage.configure_failed"), s.task.failure, tr(c, "dashboard.retry.completed_kept"))
 		})
 		s.candidateFields(c)
 	case "bind":
 		s.serviceViewWithBar(c, embedBar)
 	case "run", "resume":
-		collapseReveal(c, "dashboard-run-service-view", s.serviceCardVisible(), tokens(c).Density.CardGap, func() {
+		collapseReveal(c, "dashboard-run-service-view", s.serviceCardVisible(), t.Density.CardGap, func() {
 			s.serviceViewWithBar(c, embedBar)
-			ui.Box(c).FillWidth().Height(1).Background(tokens(c).Color.BorderSubtle)
+			cardDivider(c)
 		})
 		s.runViewWithBar(c, embedBar)
 	case "report":
 		if s.task.stage != "" {
 			ui.Text(c, tr(c, "dashboard.report.generating"))
 		} else {
-			ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(tokens(c).Density.Row).Children(func() {
+			hWrap(c, t.Density.Row, func() {
 				ui.Text(c, tr(c, "dashboard.report.open_hint")).Grow(1).MinWidth(0)
-				primaryIconButton(c, remixicon.Eye, tr(c, "dashboard.completion.view_report")).OnClick(func() { s.selected = "reports" })
+				primaryIconButton(c, remixicon.Eye, tr(c, "common.action.view_report")).OnClick(func() { s.selected = "reports" })
 			})
 		}
 	case "done":
 		s.completionView(c)
 	default:
-		if s.progress == nil {
-			ui.Text(c, tr(c, "dashboard.progress.unreadable"))
-		} else {
-			ui.Text(c, trf(c, "dashboard.progress.unknown_stage", "stage", action))
-		}
+		ui.Text(c, cmp.Or(pick(s.progress == nil, tr(c, "dashboard.progress.unreadable"), ""), trf(c, "dashboard.progress.unknown_stage", "stage", action)))
 	}
 }

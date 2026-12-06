@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -14,38 +15,23 @@ import (
 )
 
 type polystrataSelectionTarget struct {
-	installationPath string
-	modelConfigPath  string
-	initialEngine    string
-	initialModel     string
+	installationPath, modelConfigPath, initialEngine, initialModel string
 }
 
 func cleanMatchPath(p string) string {
-	trimmed := strings.TrimSpace(p)
-	if trimmed == "" {
-		return ""
+	if trimmed := strings.TrimSpace(p); trimmed != "" {
+		return filepath.Clean(trimmed)
 	}
-	return filepath.Clean(trimmed)
+	return ""
 }
 
-var polystrataPhaseLabelKeys = []string{
-	"downloads.polystrata.phase.preflight",
-	"downloads.polystrata.phase.runtime",
-	"downloads.polystrata.phase.setup",
-	"downloads.polystrata.phase.model_verify",
-}
-
-var polystrataModelPhaseLabelKeys = []string{
-	"downloads.polystrata.phase.preflight",
-	"downloads.polystrata.phase.download_model",
-	"downloads.polystrata.phase.verify",
-}
+var (
+	polystrataPhaseLabelKeys      = []string{"downloads.polystrata.phase.preflight", "downloads.polystrata.phase.runtime", "downloads.polystrata.phase.setup", "downloads.polystrata.phase.verify"}
+	polystrataModelPhaseLabelKeys = []string{"downloads.polystrata.phase.preflight", "common.action.download_model", "downloads.polystrata.phase.verify"}
+)
 
 func polystrataTaskPhaseKeys(task core.DownloadTask) []string {
-	if task.Kind == "polystrata_model" {
-		return polystrataModelPhaseLabelKeys
-	}
-	return polystrataPhaseLabelKeys
+	return pick(task.Kind == "polystrata_model", polystrataModelPhaseLabelKeys, polystrataPhaseLabelKeys)
 }
 
 func polystrataPhaseLabels(c *ui.Context, task core.DownloadTask) []string {
@@ -62,8 +48,7 @@ func polystrataPhaseIndex(task core.DownloadTask) int {
 	if task.State == "done" {
 		return n
 	}
-	if task.Step != nil && (task.StepTotal == nil || *task.StepTotal == n) &&
-		*task.Step >= 1 && *task.Step <= n {
+	if task.Step != nil && (task.StepTotal == nil || *task.StepTotal == n) && *task.Step >= 1 && *task.Step <= n {
 		return *task.Step - 1
 	}
 	if task.Kind == "polystrata_model" {
@@ -74,28 +59,23 @@ func polystrataPhaseIndex(task core.DownloadTask) int {
 			return 1
 		case "verifying", "verifying_installation":
 			return 2
-		default:
-			if task.Step != nil && *task.Step > 0 {
-				return min(max(*task.Step-1, 0), n-1)
-			}
+		}
+	} else {
+		switch task.Stage {
+		case "preflight":
 			return 0
+		case "downloading_runtime", "extracting":
+			return 1
+		case "setup_engine":
+			return 2
+		case "downloading_model", "verifying", "verifying_installation":
+			return 3
 		}
 	}
-	switch task.Stage {
-	case "preflight":
-		return 0
-	case "downloading_runtime", "extracting":
-		return 1
-	case "setup_engine":
-		return 2
-	case "downloading_model", "verifying", "verifying_installation":
-		return 3
-	default:
-		if task.Step != nil && *task.Step > 0 {
-			return min(max(*task.Step-1, 0), n-1)
-		}
-		return 0
+	if task.Step != nil && *task.Step > 0 {
+		return min(max(*task.Step-1, 0), n-1)
 	}
+	return 0
 }
 
 func polystrataStateLabel(state string) string {
@@ -105,33 +85,114 @@ func polystrataStateLabel(state string) string {
 	return stateLabel(state)
 }
 
-func blockerBytesPtr(v any) *int64 {
-	switch n := v.(type) {
-	case int64:
-		if n >= 0 {
-			val := n
-			return &val
+var downloadFailureStageKeys = map[string]string{
+	"token": "downloads.failure_stage.token", "download_open": "downloads.failure_stage.download_open",
+	"download_body": "downloads.failure_stage.download_body", "disk_write": "downloads.failure_stage.disk_write",
+	"checksum": "downloads.failure_stage.checksum", "verify": "downloads.failure_stage.checksum",
+}
+
+func downloadFailureStageLabel(stage string) string {
+	if key, ok := downloadFailureStageKeys[stage]; ok {
+		return l10n.TR(key)
+	}
+	return cmp.Or(downloadStageLabel(stage), stage)
+}
+
+func remainingDownloadErrorDetails(details map[string]any) map[string]any {
+	if len(details) == 0 {
+		return nil
+	}
+	failureStage, _ := details["failure_stage"].(string)
+	extra := map[string]any{}
+	for k, v := range details {
+		switch k {
+		case "failure_cause", "failure_stage", "blockers", "detail", "log_tail", "output_tail", "output", internalErrorScopeKey:
+			continue
 		}
-	case int:
-		if n >= 0 {
-			val := int64(n)
-			return &val
+		if k == "stage" && failureStage != "" {
+			if stage, ok := v.(string); ok && stage == failureStage {
+				continue
+			}
 		}
-	case float64:
-		if !math.IsNaN(n) && !math.IsInf(n, 0) && n >= 0 && n <= math.MaxInt64 {
-			val := int64(n)
-			return &val
+		if k == "reason" {
+			if reason, ok := v.(string); ok && reason != "" {
+				extra[l10n.TR("downloads.error.reason_key")] = cmp.Or(conflictReasonLabel(reason), human(reason))
+				continue
+			}
 		}
-	case json.Number:
-		if val, err := n.Int64(); err == nil && val >= 0 {
-			return &val
+		extra[k] = v
+	}
+	return extra
+}
+
+type preflightBlockerItem struct {
+	code, message, fixCommand string
+	requiredBytes, freeBytes  *int64
+}
+
+func extractPreflightBlockers(details map[string]any) []preflightBlockerItem {
+	raw := details["blockers"]
+	if raw == nil {
+		return nil
+	}
+	var out []preflightBlockerItem
+	appendMap := func(m map[string]any) {
+		msg, _ := m["message"].(string)
+		code, _ := m["code"].(string)
+		fix, _ := m["fix_command"].(string)
+		if strings.TrimSpace(msg) == "" && strings.TrimSpace(code) == "" {
+			return
 		}
-		if f, err := n.Float64(); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) && f >= 0 && f <= math.MaxInt64 {
-			val := int64(f)
-			return &val
+		out = append(out, preflightBlockerItem{
+			code: strings.TrimSpace(code), message: strings.TrimSpace(msg), fixCommand: strings.TrimSpace(fix),
+			requiredBytes: blockerBytesPtr(m["required_bytes"]), freeBytes: blockerBytesPtr(m["free_bytes"]),
+		})
+	}
+	switch list := raw.(type) {
+	case []map[string]any:
+		for _, m := range list {
+			appendMap(m)
+		}
+	case []any:
+		for _, item := range list {
+			if m, ok := item.(map[string]any); ok {
+				appendMap(m)
+			}
 		}
 	}
-	return nil
+	return out
+}
+
+func blockerBytesPtr(v any) *int64 {
+	var val int64
+	switch n := v.(type) {
+	case int64:
+		if n < 0 {
+			return nil
+		}
+		val = n
+	case int:
+		if n < 0 {
+			return nil
+		}
+		val = int64(n)
+	case float64:
+		if math.IsNaN(n) || math.IsInf(n, 0) || n < 0 || n > math.MaxInt64 {
+			return nil
+		}
+		val = int64(n)
+	case json.Number:
+		if parsed, err := n.Int64(); err == nil && parsed >= 0 {
+			val = parsed
+		} else if f, err := n.Float64(); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) && f >= 0 && f <= math.MaxInt64 {
+			val = int64(f)
+		} else {
+			return nil
+		}
+	default:
+		return nil
+	}
+	return &val
 }
 
 func preflightBlockerBaseText(item preflightBlockerItem) string {
@@ -143,10 +204,7 @@ func preflightBlockerBaseText(item preflightBlockerItem) string {
 			return label
 		}
 	}
-	if item.message != "" {
-		return item.message
-	}
-	return item.code
+	return cmp.Or(item.message, item.code)
 }
 
 func formatPreflightBlockerText(item preflightBlockerItem) string {
@@ -154,8 +212,7 @@ func formatPreflightBlockerText(item preflightBlockerItem) string {
 	if item.requiredBytes == nil && item.freeBytes == nil {
 		return base
 	}
-	prefix := strings.TrimSuffix(base, ".")
-	prefix = strings.TrimSuffix(prefix, l10n.T(l10n.LanguageZhHans, "downloads.punctuation.period"))
+	prefix := strings.TrimSuffix(strings.TrimSuffix(base, "."), l10n.T(l10n.LanguageZhHans, "downloads.punctuation.period"))
 	switch {
 	case item.freeBytes != nil && item.requiredBytes != nil:
 		return l10n.TRf("downloads.blocker.disk_free_and_required", "prefix", prefix, "free", formatDownloadBytes(*item.freeBytes), "required", formatDownloadBytes(*item.requiredBytes))
@@ -168,25 +225,18 @@ func formatPreflightBlockerText(item preflightBlockerItem) string {
 
 func (s *viewState) polystrataDownloadTaskCard(c *ui.Context, task core.DownloadTask) {
 	t := tokens(c)
-	stageText := downloadStageLabel(task.Stage)
-	if stageText == "" {
-		stageText = polystrataStateLabel(task.State)
-	}
+	stageText := cmp.Or(downloadStageLabel(task.Stage), polystrataStateLabel(task.State))
 	stepVal, stepSub := stageText, ""
 	if task.Step != nil && task.StepTotal != nil && *task.StepTotal > 0 {
-		stepVal = fmt.Sprintf("%d / %d", *task.Step, *task.StepTotal)
-		stepSub = stageText
+		stepVal, stepSub = fmt.Sprintf("%d / %d", *task.Step, *task.StepTotal), stageText
 	}
-	hasByteProgress := task.TotalBytes != nil && *task.TotalBytes > 0
-	hasPercent := task.Percent != nil
+	hasByteProgress, hasPercent := task.TotalBytes != nil && *task.TotalBytes > 0, task.Percent != nil
 	progressVal, progressSub := stageText, ""
 	switch {
 	case hasByteProgress:
-		pct := progressValue(task.DownloadedBytes, task.TotalBytes) * 100
+		pct := max(0, progressValue(task.DownloadedBytes, task.TotalBytes)*100)
 		if hasPercent {
 			pct = math.Max(0, math.Min(100, *task.Percent))
-		} else if pct < 0 {
-			pct = 0
 		}
 		progressVal = fmt.Sprintf("%s / %s", formatDownloadBytes(task.DownloadedBytes), formatDownloadBytes(*task.TotalBytes))
 		progressSub = fmt.Sprintf("%.1f%%", pct)
@@ -223,44 +273,34 @@ func (s *viewState) polystrataDownloadTaskCard(c *ui.Context, task core.Download
 	if task.State == "done" || task.State == "failed" || task.State == "cancelled" {
 		actions = func() { s.polystrataDownloadActions(c, task) }
 	}
-	detailText := strings.TrimSpace(emptyText(task.Detail))
-	logPath := strings.TrimSpace(emptyText(task.LogPath))
+	detailText, logPath := strings.TrimSpace(emptyText(task.Detail)), strings.TrimSpace(emptyText(task.LogPath))
 	taskKindLabel := tr(c, "downloads.polystrata.task_kind")
 	if task.Kind == core.ManagedStrataInstallMode {
 		taskKindLabel = tr(c, "downloads.strata.task_kind")
-	}
-	if task.Kind == "polystrata_model" {
-		taskKindLabel = tr(c, "downloads.kind.model")
+	} else if task.Kind == "polystrata_model" {
+		taskKindLabel = tr(c, "common.model")
 	}
 	ui.Column(c.Key(task.TaskId)).Children(func() {
 		taskCard(c, taskCardOptions{
 			kind: taskKindLabel, name: downloadDisplayName(task), state: polystrataStateLabel(task.State), color: color,
-			active:      false,
-			metrics:     metrics,
-			headerRight: headerRight,
+			metrics: metrics, headerRight: headerRight, actions: actions,
 			notice: func() {
 				collapseReveal(c, "polystrata-live-progress-"+task.TaskId, task.State == "downloading", t.Density.Stack, func() {
 					phaseProgress(c, phaseProgressOptions{
-						Labels:   polystrataPhaseLabels(c, task),
-						Current:  polystrataPhaseIndex(task),
+						Labels: polystrataPhaseLabels(c, task), Current: polystrataPhaseIndex(task),
 						RowLabel: tr(c, "downloads.polystrata.phase_row_label"),
 					})
-					ratio := float64(-1)
-					barLabel := tr(c, "common.task.download_activity")
+					ratio, barLabel := float64(-1), tr(c, "common.task.download_activity")
 					if hasPercent {
 						ratio = math.Max(0, math.Min(1, *task.Percent/100))
-						barLabel = tr(c, "downloads.progress.install_label")
-						if hasByteProgress {
-							barLabel = tr(c, "downloads.progress.download_label")
-						}
+						barLabel = tr(c, pick(hasByteProgress, "downloads.progress.download_label", "downloads.progress.install_label"))
 					} else if hasByteProgress {
-						ratio = progressValue(task.DownloadedBytes, task.TotalBytes)
-						barLabel = tr(c, "downloads.progress.download_label")
+						ratio, barLabel = progressValue(task.DownloadedBytes, task.TotalBytes), tr(c, "downloads.progress.download_label")
 					}
 					progressBar(c, ratio, barLabel).Height(t.Density.Tight)
 				})
 				collapseReveal(c, "polystrata-detail-"+task.TaskId, detailText != "", 0, func() {
-					ui.Text(c, detailText).SingleLine().FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+					secondaryCaption(c, detailText).SingleLine()
 				})
 				collapseReveal(c, "polystrata-log-wrap-"+task.TaskId, logPath != "", 0, func() {
 					s.polystrataInstallLogSection(c, task.TaskId, logPath)
@@ -272,7 +312,6 @@ func (s *viewState) polystrataDownloadTaskCard(c *ui.Context, task core.Download
 					s.polystrataRuntimeProxyGuidance(c, task)
 				}
 			},
-			actions: actions,
 		})
 	})
 }
@@ -280,23 +319,19 @@ func (s *viewState) polystrataDownloadTaskCard(c *ui.Context, task core.Download
 func (s *viewState) polystrataDownloadActions(c *ui.Context, task core.DownloadTask) {
 	t := tokens(c)
 	if task.State == "done" {
-		if primaryButton(c, tr(c, "downloads.polystrata.go_benchmark")).Disabled(s.busy).Clicked() {
+		primaryButton(c, tr(c, "downloads.polystrata.go_benchmark")).Disabled(s.busy).OnClick(func() {
 			s.startBenchmarkFromPolystrataTask(task)
-		}
+		})
 		return
 	}
 	if task.State != "failed" && task.State != "cancelled" {
 		return
 	}
-	retryDisabled := s.busy || s.downloadRetryActive(task)
-	retryLabel := tr(c, "downloads.polystrata.retry_install")
-	retryDoneKey := "downloads.polystrata.toast.retried"
-	if task.State == "cancelled" {
-		retryLabel = tr(c, "downloads.polystrata.resume_install")
-		retryDoneKey = "downloads.polystrata.toast.resumed"
-	}
-	ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-		if primaryButton(c, retryLabel).Disabled(retryDisabled).Clicked() {
+	cancelled := task.State == "cancelled"
+	retryLabel := tr(c, pick(cancelled, "downloads.polystrata.resume_install", "downloads.polystrata.retry_install"))
+	retryDoneKey := pick(cancelled, "downloads.polystrata.toast.resumed", "downloads.polystrata.toast.retried")
+	hWrapCenter(c, t.Density.Tight, func() {
+		primaryButton(c, retryLabel).Disabled(s.busy || s.downloadRetryActive(task)).OnClick(func() {
 			if s.simulate(previewRetryDownload{id: task.TaskId}) {
 				return
 			}
@@ -304,7 +339,7 @@ func (s *viewState) polystrataDownloadActions(c *ui.Context, task core.DownloadT
 				_, e := s.service.RetryDownload(task.TaskId)
 				return l10n.TR(retryDoneKey), e
 			})
-		}
+		})
 		dismissLabel := tr(c, "downloads.action.dismiss")
 		outlineIconButton(c, remixicon.X, dismissLabel).
 			Label(dismissLabel + " · " + downloadDisplayName(task)).
@@ -314,18 +349,13 @@ func (s *viewState) polystrataDownloadActions(c *ui.Context, task core.DownloadT
 
 func (s *viewState) startBenchmarkFromPolystrataTask(task core.DownloadTask) {
 	run := func() {
-		wantInst := cleanMatchPath(emptyText(task.InstallationPath))
-		if wantInst == "" {
-			wantInst = cleanMatchPath(emptyText(task.EnginePath))
-		}
+		wantInst := cmp.Or(cleanMatchPath(emptyText(task.InstallationPath)), cleanMatchPath(emptyText(task.EnginePath)))
 		wantModel := cleanMatchPath(emptyText(task.ModelConfigPath))
 		engineMatched, modelMatched := s.applyPolystrataSelection(wantInst, wantModel)
 		if (!engineMatched || !modelMatched) && s.service != nil && s.preview == nil {
 			s.pendingPolystrataSelection = &polystrataSelectionTarget{
-				installationPath: wantInst,
-				modelConfigPath:  wantModel,
-				initialEngine:    s.engine,
-				initialModel:     s.model,
+				installationPath: wantInst, modelConfigPath: wantModel,
+				initialEngine: s.engine, initialModel: s.model,
 			}
 			go s.refresh(true)
 		} else {
@@ -334,24 +364,19 @@ func (s *viewState) startBenchmarkFromPolystrataTask(task core.DownloadTask) {
 		if !s.roundWorkActive() && s.running() == nil {
 			s.clearBenchmark()
 			if s.speed != nil {
-				s.speed.current, s.speed.opened = nil, nil
-				s.speed.selected, s.speed.sweep = false, false
+				s.speed.current, s.speed.opened, s.speed.selected, s.speed.sweep = nil, nil, false, false
 			}
-			s.task.stage = "prepare_candidate"
-			s.focusedRun = ""
-			s.resumeSource = nil
+			s.task.stage, s.focusedRun, s.resumeSource, s.failure = "prepare_candidate", "", nil, nil
 			s.detailMu.Lock()
 			s.requestedDetail = ""
 			s.detailMu.Unlock()
-			s.failure = nil
 		}
 		s.benchFlowOpen = true
 		s.navigateToNow("benchmarks", "")
 	}
-	if s.guardLeaveSettings("benchmarks", run) {
-		return
+	if !s.guardLeaveSettings("benchmarks", run) {
+		run()
 	}
-	run()
 }
 
 func (s *viewState) applyPendingPolystrataSelection(prevEngineName, prevModelName string) bool {
@@ -363,84 +388,62 @@ func (s *viewState) applyPendingPolystrataSelection(prevEngineName, prevModelNam
 		s.pendingPolystrataSelection = nil
 		return false
 	}
-	engineMatched, modelMatched := s.applyPolystrataSelection(pending.installationPath, pending.modelConfigPath)
-	if engineMatched && modelMatched {
+	if engineMatched, modelMatched := s.applyPolystrataSelection(pending.installationPath, pending.modelConfigPath); engineMatched && modelMatched {
 		s.pendingPolystrataSelection = nil
 	} else {
-		pending.initialEngine = s.engine
-		pending.initialModel = s.model
+		pending.initialEngine, pending.initialModel = s.engine, s.model
 	}
 	return true
 }
 
 func (s *viewState) applyPolystrataSelection(wantInst, wantModel string) (bool, bool) {
-	engineMatched := wantInst == ""
-	modelMatched := wantModel == ""
-
-	selectedEngine := ""
-	fallbackEligible := ""
-	fallbackPoly := ""
-	var selectedAssetEng, fallbackEligibleEng, fallbackPolyEng core.EngineAsset
-	for _, eng := range s.registry.Engines {
+	engineMatched, modelMatched := wantInst == "", wantModel == ""
+	var selectedEng, fallbackEligible, fallbackPoly *core.EngineAsset
+	for i := range s.registry.Engines {
+		eng := &s.registry.Engines[i]
 		if s.eligibility(eng.Name).State == core.EngineCheckIneligible {
 			continue
 		}
 		if wantInst != "" && cleanMatchPath(eng.Path) == wantInst {
-			selectedEngine = eng.Name
-			selectedAssetEng = eng
-			engineMatched = true
+			selectedEng, engineMatched = eng, true
 			break
 		}
 		if eng.Family == "polystrata" {
-			if s.eligibility(eng.Name).State == core.EngineCheckEligible && fallbackEligible == "" {
-				fallbackEligible = eng.Name
-				fallbackEligibleEng = eng
-			} else if fallbackPoly == "" {
-				fallbackPoly = eng.Name
-				fallbackPolyEng = eng
+			if s.eligibility(eng.Name).State == core.EngineCheckEligible && fallbackEligible == nil {
+				fallbackEligible = eng
+			} else if fallbackPoly == nil {
+				fallbackPoly = eng
 			}
 		}
 	}
-	if selectedEngine == "" {
-		if fallbackEligible != "" {
-			selectedEngine = fallbackEligible
-			selectedAssetEng = fallbackEligibleEng
-		} else if fallbackPoly != "" {
-			selectedEngine = fallbackPoly
-			selectedAssetEng = fallbackPolyEng
-		}
+	if selectedEng == nil {
+		selectedEng = pick(fallbackEligible != nil, fallbackEligible, fallbackPoly)
 	}
-	if selectedEngine == "" {
+	if selectedEng == nil {
 		s.engine, s.model = "", ""
 		return engineMatched, modelMatched
 	}
-	s.engine = selectedEngine
+	s.engine = selectedEng.Name
 
-	selectedModel := ""
-	fallbackPack := ""
-	var selectedAsset, fallbackAsset core.ModelAsset
-	for _, m := range s.registry.Models {
+	var selectedModel, fallbackPack *core.ModelAsset
+	for i := range s.registry.Models {
+		m := &s.registry.Models[i]
 		if !m.Available {
 			continue
 		}
 		if wantModel != "" && cleanMatchPath(m.Path) == wantModel {
-			selectedModel = m.Name
-			selectedAsset = m
-			modelMatched = true
+			selectedModel, modelMatched = m, true
 			break
 		}
-		if m.Format == "strata_pack" && fallbackPack == "" {
-			fallbackPack = m.Name
-			fallbackAsset = m
+		if m.Format == "strata_pack" && fallbackPack == nil {
+			fallbackPack = m
 		}
 	}
-	if selectedModel == "" && wantModel == "" && fallbackPack != "" {
-		selectedModel = fallbackPack
-		selectedAsset = fallbackAsset
-		modelMatched = true
+	if selectedModel == nil && wantModel == "" && fallbackPack != nil {
+		selectedModel, modelMatched = fallbackPack, true
 	}
-	if selectedModel != "" && s.compatibleBenchmarkEngineForView(selectedAsset, selectedAssetEng) {
-		s.model = selectedModel
+	if selectedModel != nil && s.compatibleBenchmarkEngineForView(*selectedModel, *selectedEng) {
+		s.model = selectedModel.Name
 	} else {
 		s.model = ""
 	}

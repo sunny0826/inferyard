@@ -2,6 +2,7 @@ package pages
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
@@ -28,48 +29,42 @@ const (
 )
 
 type speedSample struct {
-	context                  *int
-	prompt                   *int
+	context, prompt          *int
 	seconds, prefill, decode *float64
-	reason                   string
-	missing                  string
+	reason, missing          string
 }
 
 type speedTask struct {
-	nodeID                          string
-	selectionModel, selectionEngine string
-	result                          *inferyard.ContextSpeedResult
-	completed                       int
-	budget                          float64
-	id, model, engine               string
-	backend                         string
-	startedAt                       string
-	context                         int
-	stage                           speedStage
-	samples                         []speedSample
-	summary                         *speedSample
-	reason                          string
+	nodeID, selectionModel, selectionEngine string
+	result                                  *inferyard.ContextSpeedResult
+	completed, context                      int
+	budget                                  float64
+	id, model, engine, backend, startedAt   string
+	stage                                   speedStage
+	samples                                 []speedSample
+	summary                                 *speedSample
+	reason                                  string
 }
 
 func (r *speedTask) active() bool {
 	return r.stage <= speedReading || r.stage == speedCancelling || r.stage == speedQueued
 }
 
-var speedStageKeys = [...]string{
-	"speed.stage.preparing", "speed.stage.binding", "speed.stage.planning",
-	"speed.stage.measuring", "speed.stage.reading", "speed.stage.done",
-	"speed.stage.cancelling", "speed.stage.cancelled", "speed.stage.failed",
-	"speed.stage.partial", "speed.stage.queued",
-}
-
-var speedStageWireNames = [...]string{
-	"preparing", "binding", "planning", "measuring", "reading", "done",
-	"cancelling", "cancelled", "failed", "partial", "queued",
-}
+var (
+	speedStageKeys = [...]string{
+		"speed.stage.preparing", "common.stage.bind", "speed.stage.planning",
+		"speed.stage.measuring", "speed.stage.reading", "speed.stage.done",
+		"speed.stage.cancelling", "common.state.cancelled", "common.state.incomplete",
+		"speed.stage.partial", "speed.stage.queued",
+	}
+	speedStageWireNames = [...]string{
+		"preparing", "binding", "planning", "measuring", "reading", "done",
+		"cancelling", "cancelled", "failed", "partial", "queued",
+	}
+)
 
 func (r *speedTask) toRunTask() core.RunTask {
-	state := "running"
-	queued := false
+	state, queued := "running", false
 	switch r.stage {
 	case speedPreparing, speedBinding, speedPlanning:
 		state = "starting"
@@ -94,25 +89,12 @@ func (r *speedTask) toRunTask() core.RunTask {
 		stageName = speedStageWireNames[r.stage]
 	}
 	return core.RunTask{
-		TaskId:    r.id,
-		Kind:      "context_speed",
-		State:     state,
-		Queued:    queued,
-		Backend:   r.backend,
-		StartedAt: startedAt,
-		ContextSpeed: &core.ContextSpeedTask{
-			Model:     r.model,
-			Engine:    r.engine,
-			Context:   r.context,
-			Stage:     stageName,
-			Completed: r.completed,
-		},
+		TaskId: r.id, Kind: "context_speed", State: state, Queued: queued, Backend: r.backend, StartedAt: startedAt,
+		ContextSpeed: &core.ContextSpeedTask{Model: r.model, Engine: r.engine, Context: r.context, Stage: stageName, Completed: r.completed},
 	}
 }
 
-func (r *speedTask) label() string {
-	return l10n.TR(speedStageKeys[r.stage])
-}
+func (r *speedTask) label() string { return l10n.TR(speedStageKeys[r.stage]) }
 
 func (r *speedTask) validCount() int {
 	if r.result != nil {
@@ -145,43 +127,40 @@ func (s *viewState) speedTypeSwitch(c *ui.Context) bool {
 		return false
 	}
 	w := s.speed
-	want := 0
-	if w.sweep {
-		want = 2
-	} else if w.selected {
-		want = 1
-	}
+	want := pick(w.sweep, 2, pick(w.selected, 1, 0))
 	if w.typeTabSeen != want {
 		w.typeTab, w.typeTabSeen = want, want
 	}
-	tabs := studioUnderlineTabs(c, &w.typeTab, tr(c, "speed.tab.standard"), tr(c, "speed.tab.context_speed"), tr(c, "sweep.tab"))
-	if tabs.List.Changed() {
+	if studioUnderlineTabs(c, &w.typeTab, tr(c, "speed.tab.standard"), tr(c, "common.context_speed"), tr(c, "sweep.tab")).List.Changed() {
 		w.selected, w.sweep, w.typeTabSeen = w.typeTab == 1, w.typeTab == 2, w.typeTab
 	}
 	return w.selected
 }
 
+func (s *viewState) renderSpeedConfigPanel(c *ui.Context, noticeKey string, maxCtx *int64, reason string, stopAction func(), busy bool, onStart func()) {
+	t, w := tokens(c), s.ensureSpeedWorkspace()
+	contextSpeedTierField(c, &w.context, maxCtx)
+	applyMaterial(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
+		components.Icon(c, remixicon.Gauge).Size(14, 14).TextColor(t.Color.FgSecondary)
+		prettyText(c, trf(c, "speed.select.spec_summary", "bundle", inferyard.ContextSpeedBundleID, "samples", inferyard.ContextSpeedSamples)).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary)
+	})
+	collapseReveal(c, noticeKey, reason != "" || stopAction != nil, 0, func() {
+		noticeBanner(c, noticeBannerOptions{Kind: stateWarning, Size: bannerCompact, Message: reason, Actions: stopAction})
+	})
+	cardDivider(c)
+	ui.Row(c).FillWidth().Justify(ui.End).AlignItems(ui.Center).Children(func() {
+		primaryActionButton(c, tr(c, "speed.action.start"), busy).Disabled(reason != "").OnClick(onStart)
+	})
+}
+
 func (s *viewState) speedSelection(c *ui.Context) bool {
-	if s.speed == nil {
+	if s.speed == nil || !s.speed.selected {
 		return false
 	}
-	w := s.speed
-	if !w.selected {
-		return false
-	}
-	t := tokens(c)
 	var maxCtx *int64
 	if model, ok := s.findModelAsset(s.model); ok {
 		maxCtx = model.ContextLength
 	}
-	contextSpeedTierField(c, &w.context, maxCtx)
-	applyMaterial(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
-		Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
-		components.Icon(c, remixicon.Gauge).Size(14, 14).TextColor(t.Color.FgSecondary)
-		prettyText(c, trf(c, "speed.select.spec_summary", "bundle", inferyard.ContextSpeedBundleID, "samples", inferyard.ContextSpeedSamples)).
-			FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary)
-	})
-	reason := s.speedStartBlockReason()
 	var stopAction func()
 	if engineLocked(s.engineState.State) {
 		stopAction = func() {
@@ -193,23 +172,14 @@ func (s *viewState) speedSelection(c *ui.Context) bool {
 			}
 		}
 	}
-	collapseReveal(c, "speed-select-notice", reason != "" || stopAction != nil, 0, func() {
-		noticeBanner(c, noticeBannerOptions{Kind: stateWarning, Size: bannerCompact, Message: reason, Actions: stopAction})
-	})
-	ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
-	ui.Row(c).FillWidth().Justify(ui.End).AlignItems(ui.Center).Children(func() {
-		if primaryButton(c, tr(c, "speed.action.start")).Disabled(reason != "").Clicked() {
-			s.startSpeed()
-		}
-	})
+	s.renderSpeedConfigPanel(c, "speed-select-notice", maxCtx, s.speedStartBlockReason(), stopAction, false, s.startSpeed)
 	return true
 }
 
 func (s *viewState) speedStartBlockReason() string {
-	if s.localEngine() != nil {
-		return l10n.TR("speed.block.local_engine")
-	}
 	switch {
+	case s.localEngine() != nil:
+		return l10n.TR("speed.block.local_engine")
 	case s.environmentMissing():
 		return l10n.TR("speed.block.env_missing")
 	case !s.preflightReady():
@@ -249,10 +219,7 @@ func (s *viewState) speedStartBlockReason() string {
 	case core.EngineCheckIneligible:
 		return l10n.TRf("speed.block.ineligible", "reason", human(e.Reason))
 	default:
-		if e.Reason == "cli_outdated" {
-			return l10n.TR("speed.block.cli_outdated")
-		}
-		return l10n.TR("speed.block.unverified")
+		return l10n.TR(pick(e.Reason == "cli_outdated", "speed.block.cli_outdated", "speed.block.unverified"))
 	}
 }
 
@@ -264,8 +231,6 @@ func speedPhaseCurrent(stage speedStage) int {
 		return 1
 	case speedPlanning:
 		return 2
-	case speedMeasuring, speedCancelling:
-		return 3
 	case speedReading:
 		return 4
 	case speedDone, speedPartial:
@@ -291,90 +256,63 @@ func speedStageStateKind(stage speedStage) stateKind {
 }
 
 func speedStageBadgeMinWidth(c *ui.Context) float32 {
-	fontSize := c.Theme().Rem(.86)
-	var maxW float32
-	for _, key := range speedStageKeys {
-		if w := tabularSampleWidth(c, tr(c, key), fontSize, 400); w > maxW {
-			maxW = w
-		}
+	labels := make([]string, len(speedStageKeys))
+	for i, key := range speedStageKeys {
+		labels[i] = tr(c, key)
 	}
-	return maxW + 12 + tokens(c).Density.Tight
+	return dotBadgeMinWidth(c, c.Theme().Rem(.86), 12+tokens(c).Density.Tight, labels...)
 }
 
 func (s *viewState) speedTaskView(c *ui.Context) {
-	t := tokens(c)
-	r := s.speed.current
-
+	t, r := tokens(c), s.speed.current
 	current := speedPhaseCurrent(r.stage)
 	steps, stepCount, stepKind := speedWorkflowSteps(c, current, r.stage == speedFailed, r)
 	if r.stage == speedCancelled || r.stage == speedPartial {
 		stepKind = stateWarning
 	}
-	pct := min(100, max(0, r.completed*20))
-	barValue := float64(r.completed) / 5
+	pct, barValue := min(100, max(0, r.completed*20)), float64(r.completed)/5
 	switch r.stage {
 	case speedPreparing, speedBinding, speedPlanning, speedQueued, speedReading, speedCancelling:
 		barValue = -1
 	}
-	pctLabel := ""
-	if r.stage == speedMeasuring || r.stage == speedDone || r.stage == speedPartial {
-		pctLabel = fmt.Sprintf("%d%%", pct)
-	}
+	pctLabel := pick(r.stage == speedMeasuring || r.stage == speedDone || r.stage == speedPartial, fmt.Sprintf("%d%%", pct), "")
 	prog := workflowProgressInfo{
-		Active:       r.stage != speedDone,
-		Static:       !r.active() || r.stage == speedCancelling,
-		Value:        barValue,
-		PercentLabel: pctLabel,
-		AriaLabel:    tr(c, "speed.task.progress_bar_label"),
-	}
-	if r.stage == speedDone {
-		prog.Active = true
-		prog.Value = 1
+		Active: true, Static: !r.active() || r.stage == speedCancelling,
+		Value: pick(r.stage == speedDone, 1.0, barValue), PercentLabel: pctLabel, AriaLabel: tr(c, "speed.task.progress_bar_label"),
 	}
 
 	pipelineCard(c, pipelineCardOptions{
-		Key: "speed-task-card",
+		Key: "speed-task-card", Steps: steps, Current: current, Failed: r.stage == speedFailed,
+		RowLabel: tr(c, "speed.task.progress_card"), StepCount: stepCount, StepKind: stepKind, Progress: prog,
 		Header: func() {
 			ui.Row(c.Key("speed-target-card")).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Stack).Children(func() {
 				modelIconBox(c, s.modelIconHint(r.model), 36, t.Radius.Control)
-				ui.Column(c).Grow(1).MinWidth(0).Gap(t.Density.Tight).Children(func() {
-					ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+				vGrow(c, t.Density.Tight, func() {
+					hWrapCenter(c, t.Density.Row, func() {
 						balancedText(c, fmt.Sprintf("%s · %s · %s", r.model, r.engine, speedContext(r.context))).Bold().FontSize(t.Type.Body).FontFeatures("tnum").TextColor(t.Color.FgPrimary).MinWidth(0)
 						computeBackendBadge(c, s.speedTaskBackend(r))
-						inlineBadge(c, tr(c, speedStageKeys[r.stage]), speedStageStateKind(r.stage), badgeOptions{Size: sizeSM, Style: badgeDot}).
-							MinWidth(speedStageBadgeMinWidth(c))
+						smBadge(c, tr(c, speedStageKeys[r.stage]), speedStageStateKind(r.stage), badgeDot).MinWidth(speedStageBadgeMinWidth(c))
 					})
-					ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-						if s.preview != nil {
-							ui.Text(c, trf(c, "speed.task.meta_preview", "bundle", inferyard.ContextSpeedBundleID, "id", r.id)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
-						} else {
-							ui.Text(c, inferyard.ContextSpeedBundleID+" · "+r.id).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
-						}
+					hWrapCenter(c, t.Density.Row, func() {
+						meta := pick(s.preview != nil, trf(c, "speed.task.meta_preview", "bundle", inferyard.ContextSpeedBundleID, "id", r.id), inferyard.ContextSpeedBundleID+" · "+r.id)
+						captionNum(c, meta)
 						if r.budget > 0 {
-							ui.Text(c, "·").FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary).Shrink(0).SingleLine()
-							ui.Text(c, trf(c, "speed.task.time_budget", "seconds", fmt.Sprintf("%.0f", r.budget))).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).Shrink(0).SingleLine()
+							tertiaryCaption(c, "·").Shrink(0).SingleLine()
+							captionNum(c, trf(c, "speed.task.time_budget", "seconds", fmt.Sprintf("%.0f", r.budget))).Shrink(0).SingleLine()
 						}
 					})
 				})
-				ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+				hShrink(c, t.Density.Row, func() {
 					inlineBadge(c, stepCount, stepKind, badgeOptions{Size: sizeSM})
 					if s.dangerIconDestructiveAction(c, remixicon.Square, destructiveOption{
 						kind: destructiveCancelRun, id: r.id, label: tr(c, "speed.cancel.label"), confirmLabel: tr(c, "speed.cancel.confirm"),
-						prompt:   tr(c, "speed.cancel.prompt"),
-						disabled: !r.active() || r.stage == speedCancelling,
+						prompt: tr(c, "speed.cancel.prompt"), disabled: !r.active() || r.stage == speedCancelling,
 					}) {
 						s.cancelSpeed()
 					}
 				})
 			})
 		},
-		Steps:     steps,
-		Current:   current,
-		Failed:    r.stage == speedFailed,
-		RowLabel:  tr(c, "speed.task.progress_card"),
-		StepCount: stepCount,
-		StepKind:  stepKind,
-		Progress:  prog,
 		Body: func(embedBar bool) {
 			elapsed := ""
 			if r.stage == speedMeasuring {
@@ -385,20 +323,17 @@ func (s *viewState) speedTaskView(c *ui.Context) {
 				progressBar(c, barValue, tr(c, "speed.task.progress_bar_label"))
 			}
 			speedSampleSlots(c, r)
-
 			collapseReveal(c, "speed-reason-"+r.id, r.reason != "", 0, func() {
 				noticeBanner(c, noticeBannerOptions{Kind: stateWarning, Size: bannerCompact, Message: r.reason})
 			})
-			collapseReveal(c, "speed-actions-"+r.id, !r.active(), t.Density.CardGap, func() {
-				s.speedTaskActions(c, r)
-			})
+			collapseReveal(c, "speed-actions-"+r.id, !r.active(), t.Density.CardGap, func() { s.speedTaskActions(c, r) })
 		},
 	})
 }
 
 func (s *viewState) speedTaskActions(c *ui.Context, r *speedTask) {
 	t := tokens(c)
-	ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
+	cardDivider(c)
 	studioTooltipGroup(c, ui.Row(c).FillWidth().Justify(ui.End).Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
 		outlineIconButton(c, remixicon.RotateCw, tr(c, "speed.action.new_with_combo")).Disabled(s.busy).OnClick(func() { s.newSpeedTask(r) })
 		primaryIconButton(c, remixicon.Eye, tr(c, "speed.action.view_result")).OnClick(func() { s.openSpeed(r.id) })
@@ -408,9 +343,7 @@ func (s *viewState) speedTaskActions(c *ui.Context, r *speedTask) {
 func (s *viewState) newSpeedTask(r *speedTask) {
 	eng, engOK := s.findEngineAsset(r.selectionEngine)
 	model, modelOK := s.findModelAsset(r.selectionModel)
-	if r.selectionModel == "" || r.selectionEngine == "" ||
-		!engOK || !s.isBenchmarkEngineUsable(eng.Name) ||
-		!modelOK || !model.Available || !s.compatibleBenchmarkEngineForView(model, eng) {
+	if r.selectionModel == "" || r.selectionEngine == "" || !engOK || !s.isBenchmarkEngineUsable(eng.Name) || !modelOK || !model.Available || !s.compatibleBenchmarkEngineForView(model, eng) {
 		s.failure = &core.ApiError{Code: "context_speed_assets_unavailable", Message: l10n.TR("speed.error.assets_unavailable")}
 		return
 	}
@@ -439,46 +372,81 @@ func (s *viewState) openSpeed(id string) {
 	var selected *speedTask
 	for _, r := range s.speed.history {
 		if r.id == id {
-			copy := *r
-			selected = &copy
+			selected = r
 			break
 		}
 	}
-	if selected == nil {
+	if selected == nil || s.service == nil {
 		return
 	}
-	selected.samples, selected.summary, selected.result = nil, nil, nil
-	if s.service == nil {
-		return
+	ctx, svc, taskID := s.ctx, s.service, selected.id
+	s.loadSpeedTaskAsync(selected, false, func() (inferyard.ContextSpeedResult, *core.ApiError) {
+		return svc.ReadContextSpeed(ctx, taskID)
+	})
+}
+
+func humanSpeedReason(loc, code string) string {
+	key := "speed.reason." + code
+	if text := l10n.T(loc, key); text != key {
+		return text
 	}
-	apply := func(result *speedTask, e *core.ApiError) {
-		s.speed.reading = false
-		if e != nil {
-			cp := *e
-			s.speed.readErr = &cp
-			s.speed.readError = formatSpeedErrorText(e)
-			return
+	return code
+}
+
+func speedReasonsLabel(loc string, codes []string) string {
+	reasons := make([]string, len(codes))
+	for i, code := range codes {
+		reasons[i] = humanSpeedReason(loc, code)
+	}
+	return strings.Join(reasons, l10n.T(loc, "common.list_separator"))
+}
+
+func speedMissingLabels(loc string, c inferyard.SpeedColumns) string {
+	var missing []string
+	for _, item := range []struct {
+		metric string
+		reason *string
+	}{
+		{"common.context", c.Context.MissingReason}, {"speed.metric.prompt_length", c.PromptLength.MissingReason},
+		{"common.metric.input_time", c.Time.MissingReason}, {"speed.metric.prefill", c.Prefill.MissingReason},
+		{"speed.metric.decode", c.Decode.MissingReason},
+	} {
+		if item.reason != nil {
+			missing = append(missing, l10n.Tf(loc, "speed.result.missing_item", "metric", l10n.T(loc, item.metric), "reason", humanSpeedReason(loc, *item.reason)))
 		}
-		s.speed.readErr = nil
-		s.speed.opened = result
 	}
-	if s.win == nil && s.updateWindow == nil {
-		s.speed.opened, s.speed.readError, s.speed.readErr, s.speed.reading = selected, "", nil, false
-		result, e := readSpeedFlow(s.ctx, s.service, selected)
-		apply(result, e)
-		return
+	return strings.Join(missing, l10n.T(loc, "common.semicolon_separator"))
+}
+
+func speedStageKind(stage speedStage) stateKind {
+	switch stage {
+	case speedDone:
+		return stateSuccess
+	case speedFailed:
+		return stateDanger
+	case speedCancelled, speedPartial:
+		return stateWarning
+	case speedPreparing, speedBinding, speedPlanning, speedMeasuring, speedReading, speedCancelling:
+		return stateActive
+	default:
+		return stateNeutral
 	}
-	s.speed.readSeq++
-	seq := s.speed.readSeq
-	s.speed.opened, s.speed.readError, s.speed.readErr, s.speed.reading = selected, "", nil, true
-	ctx, svc := s.ctx, s.service
-	go func() {
-		result, e := readSpeedFlow(ctx, svc, selected)
-		s.updateView(func() {
-			if s.speed.opened == nil || s.speed.opened.id != id || s.speed.readSeq != seq {
-				return
-			}
-			apply(result, e)
-		})
-	}()
+}
+
+func speedContext(tokens int) string {
+	return pick(tokens > 0, fmt.Sprintf("%gK", float64(tokens)/1024), "—")
+}
+
+func speedNumber(v *float64) string {
+	if v == nil {
+		return "—"
+	}
+	return fmt.Sprintf("%.2f", *v)
+}
+
+func speedIdentity(c *ui.Context, task *speedTask) {
+	ui.Column(c).MinWidth(0).Gap(2).Children(func() {
+		ui.Text(c, task.model).Bold().SingleLine()
+		secondaryCaption(c, task.engine).SingleLine()
+	})
 }

@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -14,9 +15,8 @@ import (
 
 func (s *viewState) selectedEngineAsset() *core.EngineAsset {
 	for i := range s.registry.Engines {
-		e := &s.registry.Engines[i]
-		if e.Name == s.engine {
-			return e
+		if s.registry.Engines[i].Name == s.engine {
+			return &s.registry.Engines[i]
 		}
 	}
 	return nil
@@ -30,25 +30,15 @@ func (s *viewState) localEngine() *core.EngineAsset {
 }
 
 func (s *viewState) selectedEnginePath() string {
-	if s.engine == "" {
-		return ""
-	}
-	for _, eng := range s.registry.Engines {
-		if eng.Name == s.engine {
-			return cleanMatchPath(eng.Path)
-		}
+	if e := s.selectedEngineAsset(); e != nil {
+		return cleanMatchPath(e.Path)
 	}
 	return ""
 }
 
 func (s *viewState) reconcileSelectedEngine(prevEnginePath string) bool {
-	if s.engine == "" {
+	if s.engine == "" || s.selectedEngineAsset() != nil {
 		return false
-	}
-	for _, eng := range s.registry.Engines {
-		if eng.Name == s.engine {
-			return false
-		}
 	}
 	if prevEnginePath != "" {
 		for _, eng := range s.registry.Engines {
@@ -58,18 +48,12 @@ func (s *viewState) reconcileSelectedEngine(prevEnginePath string) bool {
 			}
 		}
 	}
-	s.engine = ""
-	s.model = ""
+	s.engine, s.model = "", ""
 	return true
 }
 
 func (s *viewState) hasLocalEngine() bool {
-	for _, e := range s.registry.Engines {
-		if e.Kind == "local_installation" {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(s.registry.Engines, func(e core.EngineAsset) bool { return e.Kind == "local_installation" })
 }
 
 func (s *viewState) skipsLegacyDevicePreflight() bool {
@@ -86,8 +70,7 @@ func (s *viewState) localCandidateRequest(bundles []string, reused *core.EngineS
 		request.ServicePID, _ = strconv.ParseInt(s.localPID, 10, 64)
 		request.Endpoint = s.localEndpoint
 	} else if reused != nil && reused.Pid > 0 && reused.Endpoint != "" {
-		request.ServicePID = reused.Pid
-		request.Endpoint = reused.Endpoint
+		request.ServicePID, request.Endpoint = reused.Pid, reused.Endpoint
 	}
 	return request
 }
@@ -107,8 +90,9 @@ func modelLabel(model core.ModelAsset) string {
 		return model.Name + " · GGUF"
 	case "strata_pack":
 		return model.Name + " · PolyStrata"
+	default:
+		return model.Name
 	}
-	return model.Name
 }
 
 func (s *viewState) hasUncheckedRegistryEngine() bool {
@@ -125,8 +109,7 @@ func (s *viewState) hasUncheckedRegistryEngine() bool {
 
 func (s *viewState) firstIneligibleEngine() (string, core.EngineEligibility, bool) {
 	for _, e := range s.registry.Engines {
-		el := s.eligibility(e.Name)
-		if el.State == core.EngineCheckIneligible {
+		if el := s.eligibility(e.Name); el.State == core.EngineCheckIneligible {
 			return e.Name, el, true
 		}
 	}
@@ -170,8 +153,7 @@ func (s *viewState) localExpectedEndpoint() string {
 }
 
 func (s *viewState) localServiceChoices() []localServiceChoice {
-	choices := []localServiceChoice{}
-	expected := ""
+	choices, expected := []localServiceChoice{}, ""
 	if s.awaitingLocalService() {
 		expected = s.localExpectedEndpoint()
 	}
@@ -180,10 +162,7 @@ func (s *viewState) localServiceChoices() []localServiceChoice {
 			continue
 		}
 		for _, endpoint := range service.Endpoints {
-			if endpoint.Models == nil || endpoint.AmbiguousListener || endpoint.URL == "" {
-				continue
-			}
-			if expected != "" && endpoint.URL != expected {
+			if endpoint.Models == nil || endpoint.AmbiguousListener || endpoint.URL == "" || (expected != "" && endpoint.URL != expected) {
 				continue
 			}
 			choices = append(choices, localServiceChoice{pid: service.PID, name: service.ProcessName, endpoint: endpoint.URL, models: len(endpoint.Models)})
@@ -217,10 +196,7 @@ func (s *viewState) initialPIDHeld(pid int64) bool {
 	if task == nil || task.AwaitingService {
 		return false
 	}
-	if task.ConfigPath != nil && *task.ConfigPath != "" {
-		return true
-	}
-	return task.State != "failed" && task.State != "cancelled"
+	return (task.ConfigPath != nil && *task.ConfigPath != "") || (task.State != "failed" && task.State != "cancelled")
 }
 
 func (s *viewState) currentRoundTask(bundle string) *core.RunTask {
@@ -253,23 +229,23 @@ func (s *viewState) handoffDisabledReason(c *ui.Context, pid int64, reused bool)
 		return trf(c, "dashboard.handoff.match_endpoint", "endpoint", s.localExpectedEndpoint())
 	case s.localEndpoint == "" || urlError(s.localEndpoint) != "":
 		return tr(c, "common.validation.http_url")
+	default:
+		return ""
 	}
-	return ""
 }
 
 func (s *viewState) localServicePicker(c *ui.Context, pidLabel, endpointLabel string) {
-	t := tokens(c)
-	choices := s.localServiceChoices()
+	t, choices := tokens(c), s.localServiceChoices()
 	studioTooltipGroup(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row), func() {
 		if len(choices) > 0 {
-			ui.Text(c, tr(c, "engine.local.discovered_hint")).Grow(1).MinWidth(0).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+			secondaryCaption(c, tr(c, "engine.local.discovered_hint")).Grow(1).MinWidth(0)
 		} else {
 			ui.Box(c).Grow(1)
 		}
 		refreshIconButton(c, tr(c, "engine.discovery.refresh"), s.discovering).Disabled(s.discovering).OnClick(s.refreshDiscovery)
 	})
 	collapseReveal(c, "local-service-choices", len(choices) > 0, t.Density.Row, func() {
-		ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+		hWrapCenter(c, t.Density.Row, func() {
 			for _, choice := range choices {
 				pidStr := strconv.FormatInt(choice.pid, 10)
 				label := trf(c, "engine.local.service_choice", "pid", pidStr, "endpoint", choice.endpoint, "count", choice.models)
@@ -277,19 +253,11 @@ func (s *viewState) localServicePicker(c *ui.Context, pidLabel, endpointLabel st
 					label += " · " + name
 				}
 				matched := strings.TrimSpace(s.localPID) == pidStr && strings.TrimSpace(s.localEndpoint) == strings.TrimSpace(choice.endpoint)
-				btnFn := outlineButton
-				if matched {
-					btnFn = primaryButton
-				}
-				btnFn(c, label).AccessSelected(matched).OnClick(func() { s.useDiscoveredService(choice) })
+				pick(matched, primaryButton, outlineButton)(c, label).AccessSelected(matched).OnClick(func() { s.useDiscoveredService(choice) })
 			}
 		})
 	})
-	cols := 2
-	if compactLayout(c) {
-		cols = 1
-	}
-	ui.Grid(c).FillWidth().Columns(cols).Gap(t.Density.Stack).Children(func() {
+	ui.Grid(c).FillWidth().Columns(pick(compactLayout(c), 1, 2)).Gap(t.Density.Stack).Children(func() {
 		field(c, pidLabel, &s.localPID)
 		field(c, endpointLabel, &s.localEndpoint).Description(tr(c, "engine.local.endpoint_example"))
 	})
@@ -304,23 +272,19 @@ func (s *viewState) localSelectionView(c *ui.Context) {
 		s.localServicePicker(c, tr(c, "engine.local.lmstudio_pid"), tr(c, "engine.local.lmstudio_endpoint"))
 	})
 	reason := s.localSelectionError()
-	collapseReveal(c, "local-selection-error", reason != "", t.Density.Tight, func() {
-		noticeBanner(c, noticeBannerOptions{Kind: stateWarning, Size: bannerCompact, Message: reason})
-	})
+	compactNoticeReveal(c, "local-selection-error", reason != "", t.Density.Tight, stateWarning, reason)
 }
 
 func (s *viewState) localEngineRegistrationView(c *ui.Context) {
 	t := tokens(c)
 	s.localEngineWizardView(c)
 	componentFold(c, tr(c, "engine.local.import_fold"), func() {
-		componentFold(c, tr(c, "engine.local.schema_fold"), func() {
-			ui.Text(c, tr(c, "engine.local.schema_desc"))
-		})
+		componentFold(c, tr(c, "engine.local.schema_fold"), func() { ui.Text(c, tr(c, "engine.local.schema_desc")) })
 		validatedPathField(c, s, tr(c, "engine.local.json_path_label"), "", s.browseError(browseInstallation.key, pathError(s.installationPath)), &s.installationPath, browseInstallation, nil)
-		ui.Row(c).FillWidth().Justify(ui.End).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-			if primaryActionButton(c, tr(c, "engine.local.import_register"), s.actionBusy("install-register")).Disabled(s.busy || s.installationPath == "" || pathError(s.installationPath) != "").Clicked() {
-				s.changeInstallation("register", s.installationPath)
-			}
+		dialogActionsRow(c, func() {
+			primaryActionButton(c, tr(c, "engine.local.import_register"), s.actionBusy("install-register")).
+				Disabled(s.busy || s.installationPath == "" || pathError(s.installationPath) != "").
+				OnClick(func() { s.changeInstallation("register", s.installationPath) })
 		})
 	})
 	collapseReveal(c, "engine-installations-list", len(s.settings.Settings.EngineInstallations) > 0, t.Density.Tight, func() {
@@ -328,18 +292,17 @@ func (s *viewState) localEngineRegistrationView(c *ui.Context) {
 		items := beginStaggerList(c, list, t.Density.Tight)
 		list.Children(func() {
 			for i, path := range s.settings.Settings.EngineInstallations {
-				i, path := i, path
 				items.item("inst-"+path, func() {
 					if i > 0 {
-						ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
+						cardDivider(c)
 					}
 					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Padding(t.Density.Tight).Children(func() {
 						components.Icon(c, remixicon.FileText).Size(15, 15).TextColor(t.Color.FgSecondary).Shrink(0)
 						pathText := ui.Text(c, path).Grow(1).MinWidth(0).SingleLine().TruncateMiddle().Selectable()
 						studioTooltipIfTruncated(c, pathText, path, path, c.Theme().FontSize, false)
-						if outlineIconButton(c, remixicon.Unlink, tr(c, "engine.local.remove_registration")).AlignSelf(ui.Center).Shrink(0).Disabled(s.busy).Clicked() {
+						outlineIconButton(c, remixicon.Unlink, tr(c, "engine.local.remove_registration")).AlignSelf(ui.Center).Shrink(0).Disabled(s.busy).OnClick(func() {
 							s.removeInstallationWithUndo(path)
-						}
+						})
 					})
 				})
 			}
@@ -349,12 +312,14 @@ func (s *viewState) localEngineRegistrationView(c *ui.Context) {
 }
 
 func (s *viewState) removeInstallationWithUndo(path string) {
+	notifyUndo := func() {
+		s.enqueueActionToast("undo-remove-installation", l10n.TR("engine.local.toast.removed"), l10n.TR("engine.local.toast.undo"), l10n.TR("engine.local.toast.restored"), 6*time.Second, func() {
+			s.changeInstallation("register", path)
+		})
+	}
 	if s.simulate(previewInstallation{action: "remove", path: path}) {
 		if s.failure == nil {
-			removedPath := path
-			s.enqueueActionToast("undo-remove-installation", l10n.TR("engine.local.toast.removed"), l10n.TR("engine.local.toast.undo"), l10n.TR("engine.local.toast.restored"), 6*time.Second, func() {
-				s.changeInstallation("register", removedPath)
-			})
+			notifyUndo()
 		}
 		return
 	}
@@ -364,10 +329,7 @@ func (s *viewState) removeInstallationWithUndo(path string) {
 	s.workAs("install-remove-"+path, func() (string, *core.ApiError) {
 		_, err := s.service.RemoveEngineInstallation(path)
 		if err == nil {
-			removedPath := path
-			s.enqueueActionToast("undo-remove-installation", l10n.TR("engine.local.toast.removed"), l10n.TR("engine.local.toast.undo"), l10n.TR("engine.local.toast.restored"), 6*time.Second, func() {
-				s.changeInstallation("register", removedPath)
-			})
+			notifyUndo()
 		}
 		return "", err
 	})
@@ -377,10 +339,7 @@ func (s *viewState) changeInstallation(action, path string) {
 	if s.simulate(previewInstallation{action: action, path: path}) {
 		return
 	}
-	key := "install-" + action
-	if action == "remove" {
-		key = "install-remove-" + path
-	}
+	key := pick(action == "remove", "install-remove-"+path, "install-"+action)
 	s.workAs(key, func() (string, *core.ApiError) {
 		var err *core.ApiError
 		message := l10n.TR("engine.local.toast.updated")
@@ -426,15 +385,14 @@ func (s *viewState) awaitingLocalServiceView(c *ui.Context) {
 				}
 				reused := pid > 0 && s.localPIDUsed(pid)
 				reason := s.handoffDisabledReason(c, pid, reused)
-				ui.Column(c.Key("handoff-status-" + task.TaskId)).FillWidth().MinHeight(38).
-					Justify(ui.Center).Transition(sizeHeightTransition(c)).Children(func() {
+				ui.Column(c.Key("handoff-status-" + task.TaskId)).FillWidth().MinHeight(38).Justify(ui.Center).Transition(sizeHeightTransition(c)).Children(func() {
 					if reused {
-						noticeBanner(c, noticeBannerOptions{Kind: stateWarning, Size: bannerCompact, Message: reason})
+						compactNotice(c, stateWarning, reason)
 					} else if reason != "" {
-						ui.Text(c, reason).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+						secondaryCaption(c, reason)
 					}
 				})
-				ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle)
+				cardDivider(c)
 				ui.Row(c).FillWidth().Justify(ui.End).AlignItems(ui.Center).Children(func() {
 					withDisabledTooltip(c, reason, func() ui.Element {
 						return primaryButton(c, tr(c, "engine.local.handoff.connect_continue")).Disabled(reason != "").OnClick(func() {
@@ -453,38 +411,29 @@ func (s *viewState) connectHandoffService(taskID string, pid int64) {
 		return
 	}
 	if e := s.service.BindCandidateService(taskID, pid, s.localEndpoint); e != nil {
-		s.handoffFailure = e
-		s.failure = e
+		s.handoffFailure, s.failure = e, e
 		return
 	}
-	s.handoffFailure = nil
-	s.failure = nil
+	s.handoffFailure, s.failure = nil, nil
 	s.reserveLocalPID(taskID, pid)
 }
 
 func (s *viewState) reserveLocalPID(taskID string, pid int64) {
-	if taskID == "" || pid <= 0 {
-		return
+	if taskID != "" && pid > 0 {
+		setMap(&s.localPendingPIDs, taskID, pid)
 	}
-	if s.localPendingPIDs == nil {
-		s.localPendingPIDs = map[string]int64{}
-	}
-	s.localPendingPIDs[taskID] = pid
 }
 
 func (s *viewState) reconcileLocalPIDs(tasks []core.RunTask) {
 	for taskID, pid := range s.localPendingPIDs {
 		task := localPendingTask(tasks, taskID)
-		if task == nil {
+		switch {
+		case task == nil:
 			delete(s.localPendingPIDs, taskID)
-			continue
-		}
-		if task.ConfigPath != nil && *task.ConfigPath != "" {
+		case task.ConfigPath != nil && *task.ConfigPath != "":
 			s.markServiceUsed(pid)
 			delete(s.localPendingPIDs, taskID)
-			continue
-		}
-		if task.Error != nil || (!task.AwaitingService && task.PreparationStage == "") {
+		case task.Error != nil || (!task.AwaitingService && task.PreparationStage == ""):
 			delete(s.localPendingPIDs, taskID)
 		}
 	}

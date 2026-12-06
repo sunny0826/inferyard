@@ -17,43 +17,13 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
-	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/remote"
 )
 
 func TestRemoteNodeGoHubPythonAgentLoopback(t *testing.T) {
 	allowParallel(t)
-	cliPath := ResolveCLI(t)
-	env := NewEnv(t, cliPath)
-	hubDir := filepath.Join(t.TempDir(), "hub")
-	stateDir := filepath.Join(t.TempDir(), "agent-state")
-
-	hub, err := remote.NewHub(remote.HubConfig{
-		DataDir:        hubDir,
-		ListenAddr:     "127.0.0.1:0",
-		HTTPJoinAddr:   "",
-		UDPJoinAddr:    "127.0.0.1:0",
-		CandidateHosts: []string{"127.0.0.1"},
-		CLIVersion:     "0.0.24",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := hub.Start(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	env.Options.RemoteHub = hub
-	svc, err := core.New(context.Background(), env.Options)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		_ = svc.Shutdown(ctx)
-	}()
+	env, svc, hub, stateDir, agentHostDir := setupLoopbackHub(t, "0.0.24")
 
 	session, apiErr := svc.StartNodePairing(context.Background(), remote.PairingSessionOptions{})
 	if apiErr != nil {
@@ -69,47 +39,22 @@ func TestRemoteNodeGoHubPythonAgentLoopback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	nodeID := runJoinAndApprove(
+		t, env, env.CLIPath,
+		[]string{"join", session.FormattedCode, "--discover-port", udpPort, "--state-dir", stateDir, "--no-autostart"},
+		svc.PendingPairingRequests,
+		func(reqID string) (string, error) {
+			creds, decErr := svc.DecideNodePairing(remote.PairingDecision{
+				RequestID: reqID, Option: remote.PairingApprove, DisplayName: "Loopback-Py-Node",
+			})
+			if decErr != nil {
+				return "", fmt.Errorf("%+v", decErr)
+			}
+			return creds.NodeID, nil
+		},
+	)
 
-	joinDone := make(chan error, 1)
-	var joinOut []byte
-	go func() {
-		cmd := env.Command(cliPath, "join",
-			session.FormattedCode,
-			"--discover-port", udpPort,
-			"--state-dir", stateDir,
-			"--no-autostart",
-		)
-		var runErr error
-		joinOut, runErr = cmd.CombinedOutput()
-		joinDone <- runErr
-	}()
-
-	var pairReq remote.PairingRequest
-	deadline := time.Now().Add(15 * time.Second)
-	for time.Now().Before(deadline) {
-		pending := svc.PendingPairingRequests()
-		if len(pending) > 0 {
-			pairReq = pending[0]
-			break
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	if pairReq.RequestID == "" {
-		t.Fatalf("did not receive pairing request from python inferyard join; out=%s", string(joinOut))
-	}
-	creds, apiErr := svc.DecideNodePairing(remote.PairingDecision{
-		RequestID:   pairReq.RequestID,
-		Option:      remote.PairingApprove,
-		DisplayName: "Loopback-Py-Node",
-	})
-	if apiErr != nil {
-		t.Fatalf("DecideNodePairing: %+v", apiErr)
-	}
-	if joinErr := <-joinDone; joinErr != nil {
-		t.Fatalf("inferyard join failed: %v\noutput: %s", joinErr, string(joinOut))
-	}
-
-	sseServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	sseServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		flusher, _ := w.(http.Flusher)
 		for _, chunk := range []string{"data: hello\n\n", "data: world\n\n"} {
@@ -124,48 +69,24 @@ func TestRemoteNodeGoHubPythonAgentLoopback(t *testing.T) {
 	ssePort, _ := strconv.Atoi(parsedSSE.Port())
 	allowAgentTunnelPort(t, stateDir, ssePort)
 
-	agentCtx, cancelAgent := context.WithCancel(context.Background())
-	agentCmd := env.CommandContext(agentCtx, cliPath, "agent", "run",
-		"--state-dir", stateDir,
-		"--hub", hub.Addr(),
-	)
-	var agentBuf strings.Builder
-	agentCmd.Stdout = &agentBuf
-	agentCmd.Stderr = &agentBuf
-	if err := agentCmd.Start(); err != nil {
-		t.Fatalf("start inferyard agent run: %v", err)
-	}
+	agentCmd, cancelAgent, agentOut := startLoopbackNodeAgent(t, env.CLIPath, stateDir, hub.Addr(), agentHostDir)
 	defer func() {
 		cancelAgent()
 		_ = agentCmd.Wait()
 	}()
+	waitNodeOnline(t, svc, nodeID, agentOut)
 
-	onlineDeadline := time.Now().Add(15 * time.Second)
-	var online bool
-	for time.Now().Before(onlineDeadline) {
-		if snap, apiErr := svc.Node(creds.NodeID); apiErr == nil && snap.Online {
-			online = true
-			break
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	if !online {
-		t.Fatalf("python agent did not come online on Go Hub; agent output:\n%s", agentBuf.String())
-	}
-
-	snap, _ := svc.Node(creds.NodeID)
+	snap, _ := svc.Node(nodeID)
 	if !strings.Contains(snap.Record.Platform, "/") {
 		t.Fatalf("expected normalized goos/goarch platform, got %q", snap.Record.Platform)
 	}
-	devResp, apiErr := svc.RefreshNodeDevice(context.Background(), creds.NodeID)
+	devResp, apiErr := svc.RefreshNodeDevice(context.Background(), nodeID)
 	if apiErr != nil || len(devResp.Snapshot) == 0 {
-		t.Fatalf("RefreshNodeDevice failed: resp=%+v err=%#v\nagent output:\n%s", devResp, apiErr, agentBuf.String())
+		t.Fatalf("RefreshNodeDevice failed: resp=%+v err=%#v\nagent output:\n%s", devResp, apiErr, agentOut.String())
 	}
 
 	tunnel, apiErr := svc.OpenNodeTunnel(context.Background(), remote.OpenTunnelRequest{
-		NodeID:     creds.NodeID,
-		ServiceID:  "sse-test-svc",
-		RemotePort: ssePort,
+		NodeID: nodeID, ServiceID: "sse-test-svc", RemotePort: ssePort,
 	})
 	if apiErr != nil {
 		t.Fatalf("OpenNodeTunnel: %+v", apiErr)
@@ -187,12 +108,8 @@ func TestRemoteNodeGoHubPythonAgentLoopback(t *testing.T) {
 	}
 
 	fallbackHub, err := remote.NewHub(remote.HubConfig{
-		DataDir:        filepath.Join(t.TempDir(), "hub-no-udp"),
-		ListenAddr:     "127.0.0.1:0",
-		HTTPJoinAddr:   "",
-		UDPJoinAddr:    "127.0.0.1:99999",
-		CandidateHosts: []string{"127.0.0.1"},
-		CLIVersion:     "0.0.24",
+		DataDir: filepath.Join(t.TempDir(), "hub-no-udp"), ListenAddr: "127.0.0.1:0",
+		UDPJoinAddr: "127.0.0.1:99999", CandidateHosts: []string{"127.0.0.1"}, CLIVersion: "0.0.24",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -209,54 +126,27 @@ func TestRemoteNodeGoHubPythonAgentLoopback(t *testing.T) {
 		t.Fatalf("expected fallback CLICommand to include --hub %s, got %q", fallbackHub.Addr(), fbSession.CLICommand)
 	}
 	fbStateDir := filepath.Join(t.TempDir(), "fb-agent-state")
-	fbDone := make(chan error, 1)
-	var fbOut []byte
-	go func() {
-		cmd := env.Command(cliPath, "join",
-			fbSession.FormattedCode,
-			"--hub", fallbackHub.Addr(),
-			"--state-dir", fbStateDir,
-			"--no-autostart",
-		)
-		var runErr error
-		fbOut, runErr = cmd.CombinedOutput()
-		fbDone <- runErr
-	}()
-	var fbReq remote.PairingRequest
-	fbDeadline := time.Now().Add(15 * time.Second)
-	for time.Now().Before(fbDeadline) {
-		if pending := fallbackHub.PendingPairingRequests(); len(pending) > 0 {
-			fbReq = pending[0]
-			break
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	if fbReq.RequestID == "" {
-		t.Fatalf("HTTP /pair-info fallback join did not reach Hub; out=%s", string(fbOut))
-	}
-	if _, err := fallbackHub.DecidePairing(remote.PairingDecision{
-		RequestID: fbReq.RequestID, Option: remote.PairingApprove, DisplayName: "Fallback-Node",
-	}); err != nil {
-		t.Fatalf("fallback DecidePairing: %v", err)
-	}
-	if fbErr := <-fbDone; fbErr != nil {
-		t.Fatalf("fallback inferyard join --hub failed: %v\noutput: %s", fbErr, string(fbOut))
-	}
+	runJoinAndApprove(
+		t, env, env.CLIPath,
+		[]string{"join", fbSession.FormattedCode, "--hub", fallbackHub.Addr(), "--state-dir", fbStateDir, "--no-autostart"},
+		fallbackHub.PendingPairingRequests,
+		func(reqID string) (string, error) {
+			creds, decErr := fallbackHub.DecidePairing(remote.PairingDecision{
+				RequestID: reqID, Option: remote.PairingApprove, DisplayName: "Fallback-Node",
+			})
+			return creds.NodeID, decErr
+		},
+	)
 }
 
 func verifyJoinScripts(t *testing.T, httpJoinAddr, code string) {
 	t.Helper()
-	unixResp, err := http.Get(fmt.Sprintf("http://%s/%s", httpJoinAddr, code))
-	if err != nil || unixResp.StatusCode != http.StatusOK {
-		t.Fatalf("GET /%s failed: resp=%v err=%v", code, unixResp, err)
+	joinURL := fmt.Sprintf("http://%s/%s", httpJoinAddr, code)
+	status, unixScript := httpGetBody(t, joinURL)
+	if status != http.StatusOK || !strings.Contains(string(unixScript), code) {
+		t.Fatalf("unexpected unix join script: status=%d body=%s", status, string(unixScript))
 	}
-	unixScript, err := io.ReadAll(unixResp.Body)
-	_ = unixResp.Body.Close()
-	if err != nil || !strings.Contains(string(unixScript), code) {
-		t.Fatalf("unexpected unix join script: err=%v body=%s", err, string(unixScript))
-	}
-
-	psReq, _ := http.NewRequest(http.MethodGet, fmt.Sprintf("http://%s/%s", httpJoinAddr, code), nil)
+	psReq, _ := http.NewRequest(http.MethodGet, joinURL, nil)
 	psReq.Header.Set("User-Agent", "WindowsPowerShell/5.1")
 	winResp, err := http.DefaultClient.Do(psReq)
 	if err != nil || winResp.StatusCode != http.StatusOK {
@@ -267,7 +157,6 @@ func verifyJoinScripts(t *testing.T, httpJoinAddr, code string) {
 	if err != nil || !strings.Contains(string(winScript), code) {
 		t.Fatalf("unexpected windows join script: err=%v body=%s", err, string(winScript))
 	}
-
 	if runtime.GOOS == "windows" {
 		cmd := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
 			"[void][scriptblock]::Create([Console]::In.ReadToEnd())")
@@ -296,11 +185,5 @@ func allowAgentTunnelPort(t *testing.T, stateDir string, port int) {
 		t.Fatalf("parse agent_config.json: %v", err)
 	}
 	cfg["allowed_tunnel_ports"] = []int{port}
-	updated, err := json.MarshalIndent(cfg, "", "  ")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(cfgPath, append(updated, '\n'), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	writeJSONFile(t, cfgPath, cfg)
 }

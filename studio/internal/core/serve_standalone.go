@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -31,8 +32,7 @@ func sanitizeSlugPart(raw string, limit int) string {
 	var b strings.Builder
 	prevDash := false
 	for _, r := range raw {
-		isAlphaNum := (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9')
-		if isAlphaNum || r == '_' {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' {
 			b.WriteRune(r)
 			prevDash = false
 		} else if !prevDash && b.Len() > 0 {
@@ -43,21 +43,16 @@ func sanitizeSlugPart(raw string, limit int) string {
 			break
 		}
 	}
-	out := strings.Trim(b.String(), "-")
-	if out == "" {
-		return "item"
-	}
-	return out
+	return cmp.Or(strings.Trim(b.String(), "-"), "item")
 }
 
 func standaloneSlug(model, engine string, contextSize int64) string {
 	sum := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%s\x00%d", model, engine, contextSize)))
-	tag := hex.EncodeToString(sum[:4])
-	return fmt.Sprintf("%s-%s-%d-%s", sanitizeSlugPart(model, 32), sanitizeSlugPart(engine, 24), contextSize, tag)
+	return fmt.Sprintf("%s-%s-%d-%s", sanitizeSlugPart(model, 32), sanitizeSlugPart(engine, 24), contextSize, hex.EncodeToString(sum[:4]))
 }
 
 func servePlanToStartup(plan inferyard.ServePlan) Startup {
-	args := []string{}
+	var args []string
 	if len(plan.Argv) > 1 {
 		args = append(args, plan.Argv[1:]...)
 	}
@@ -66,19 +61,10 @@ func servePlanToStartup(plan inferyard.ServePlan) Startup {
 		servedModel = "default_model"
 	}
 	result := Startup{
-		Kind:             "direct_process",
-		Path:             plan.Argv[0],
-		Args:             args,
-		Family:           plan.Family,
-		Adapter:          plan.Adapter,
-		Local:            plan.Local,
-		WorkingDirectory: plan.WorkingDirectory,
-		Environment:      plan.Environment,
-		Endpoint:         plan.Endpoint,
-		ModelPath:        plan.ModelPath,
-		ModelKind:        plan.ModelKind,
-		ServedModel:      servedModel,
-		ContextSize:      plan.ContextSize,
+		Kind: "direct_process", Path: plan.Argv[0], Args: args, Family: plan.Family, Adapter: plan.Adapter,
+		Local: plan.Local, WorkingDirectory: plan.WorkingDirectory, Environment: plan.Environment,
+		Endpoint: plan.Endpoint, ModelPath: plan.ModelPath, ModelKind: plan.ModelKind,
+		ServedModel: servedModel, ContextSize: plan.ContextSize,
 	}
 	for _, arg := range result.Args {
 		if arg == "--no-webui" || strings.HasPrefix(arg, "--no-webui=") {
@@ -101,17 +87,10 @@ func normalizedPath(p string) string {
 
 func expectedEngineExecutable(eng registryEntry) (string, bool) {
 	if eng.installation != "" {
-		raw, err := os.ReadFile(eng.installation)
-		if err != nil {
-			return "", false
+		if decl, ok := readInstallationDecl(eng.installation); ok && decl.Executable != "" {
+			return decl.Executable, true
 		}
-		var decl struct {
-			Executable string `json:"executable"`
-		}
-		if json.Unmarshal(raw, &decl) != nil || decl.Executable == "" {
-			return "", false
-		}
-		return decl.Executable, true
+		return "", false
 	}
 	if runtime.GOOS == "windows" {
 		if eng.receipt == "" {
@@ -129,39 +108,25 @@ func expectedEngineExecutable(eng registryEntry) (string, bool) {
 		}
 		return filepath.Join(filepath.Dir(eng.receipt), rec.EngineBinary), true
 	}
-	if eng.path == "" {
-		return "", false
-	}
-	return eng.path, true
+	return eng.path, eng.path != ""
 }
 
 func safeServeDir(workspace, slug string) (string, *ApiError) {
 	serveRoot := filepath.Join(workspace, "serve")
-	if info, err := os.Lstat(serveRoot); err == nil {
-		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+	for _, p := range []string{serveRoot, filepath.Join(serveRoot, slug)} {
+		if info, err := os.Lstat(p); err == nil {
+			if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+				return "", Err("invalid_input")
+			}
+		} else if !os.IsNotExist(err) {
 			return "", Err("invalid_input")
 		}
-	} else if !os.IsNotExist(err) {
-		return "", Err("invalid_input")
-	}
-	rawTarget := filepath.Join(serveRoot, slug)
-	if info, err := os.Lstat(rawTarget); err == nil {
-		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
-			return "", Err("invalid_input")
-		}
-	} else if !os.IsNotExist(err) {
-		return "", Err("invalid_input")
 	}
 	resolved, err := Resolve(workspace, filepath.Join("serve", slug))
 	if err != nil {
 		return "", Err("invalid_input")
 	}
 	return resolved, nil
-}
-
-func isRegularNonSymlinkFile(path string) bool {
-	info, err := os.Lstat(path)
-	return err == nil && info.Mode().IsRegular()
 }
 
 func (s *Service) StartStandalone(ctx context.Context, req StandaloneStartRequest) (EngineState, *ApiError) {
@@ -176,23 +141,16 @@ func (s *Service) startStandalone(ctx context.Context, req StandaloneStartReques
 		return state, startup, apiErr
 	}
 	_ = s.SaveServicePreset(ServicePreset{
-		PresetName:    strings.TrimSpace(req.PresetName),
-		Model:         req.Model,
-		Engine:        req.Engine,
-		Port:          req.Port,
-		LANAccess:     req.LANAccess,
-		ContextSize:   req.ContextSize,
-		GPULayers:     cloneIntPtr(req.GPULayers),
-		Threads:       cloneIntPtr(req.Threads),
-		ExtraArgs:     append([]string(nil), startup.ExtraArgs...),
-		LastStartedAt: now(),
+		PresetName: strings.TrimSpace(req.PresetName), Model: req.Model, Engine: req.Engine,
+		Port: req.Port, LANAccess: req.LANAccess, ContextSize: req.ContextSize,
+		GPULayers: cloneValPtr(req.GPULayers), Threads: cloneValPtr(req.Threads),
+		ExtraArgs: append([]string(nil), startup.ExtraArgs...), LastStartedAt: now(),
 	})
 	return state, startup, nil
 }
 
 func (s *Service) launchStandalone(ctx context.Context, req StandaloneStartRequest, sweepID string) (EngineState, Startup, *ApiError) {
-	req.Model = strings.TrimSpace(req.Model)
-	req.Engine = strings.TrimSpace(req.Engine)
+	req.Model, req.Engine = strings.TrimSpace(req.Model), strings.TrimSpace(req.Engine)
 	if apiErr := validateStandaloneStartRequest(req); apiErr != nil {
 		return EngineState{}, Startup{}, apiErr
 	}
@@ -200,16 +158,13 @@ func (s *Service) launchStandalone(ctx context.Context, req StandaloneStartReque
 		return EngineState{}, Startup{}, Err("cancelled")
 	}
 
-	slug := standaloneSlug(req.Model, req.Engine, req.ContextSize)
-	serviceID := ServiceIDFor(req.Model, req.Engine)
-
+	slug, serviceID := standaloneSlug(req.Model, req.Engine, req.ContextSize), ServiceIDFor(req.Model, req.Engine)
 	var (
-		u          UserSettings
-		workspace  string
-		modelEntry registryEntry
-		engEntry   registryEntry
-		budget     ServiceMemoryBudget
-		occupied   map[int]bool
+		u                     UserSettings
+		workspace             string
+		modelEntry, engEntry  registryEntry
+		budget                ServiceMemoryBudget
+		occupied              map[int]bool
 	)
 	earlyState, earlyErr, shouldReturn := func() (EngineState, *ApiError, bool) {
 		s.settingsMu.Lock()
@@ -227,8 +182,7 @@ func (s *Service) launchStandalone(ctx context.Context, req StandaloneStartReque
 		var mFound, eFound bool
 		for i := range reg.models {
 			if reg.models[i].model.Name == req.Model {
-				modelEntry = reg.models[i]
-				mFound = true
+				modelEntry, mFound = reg.models[i], true
 				break
 			}
 		}
@@ -240,8 +194,7 @@ func (s *Service) launchStandalone(ctx context.Context, req StandaloneStartReque
 		}
 		for i := range reg.engines {
 			if reg.engines[i].engine.Name == req.Engine {
-				engEntry = reg.engines[i]
-				eFound = true
+				engEntry, eFound = reg.engines[i], true
 				break
 			}
 		}
@@ -251,31 +204,24 @@ func (s *Service) launchStandalone(ctx context.Context, req StandaloneStartReque
 
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		if s.closing {
+		switch {
+		case s.closing:
 			return EngineState{}, Err("service_closing"), true
-		}
-		if s.deletingAssets > 0 {
+		case s.deletingAssets > 0:
 			return EngineState{}, workspaceBusyError(), true
-		}
-		if s.localSweepBlocksLocked(sweepID) {
+		case s.localSweepBlocksLocked(sweepID):
 			return EngineState{}, Conflict("sweep_active"), true
-		}
-		if s.runsActiveLocked() {
+		case s.runsActiveLocked():
 			return EngineState{}, Err("run_active"), true
-		}
-		if s.orphan != nil {
+		case s.orphan != nil:
 			return clone(s.orphan.state), Err("engine_orphaned"), true
+		case s.orphanedServices[serviceID] != nil:
+			return clone(s.orphanedServices[serviceID].state), Err("engine_orphaned"), true
 		}
-		if orphan, exists := s.orphanedServices[serviceID]; exists && orphan != nil {
-			return clone(orphan.state), Err("engine_orphaned"), true
-		}
-		if existing, exists := s.services[serviceID]; exists && existing != nil && isActiveServiceState(existing.state.State) {
+		if existing := s.services[serviceID]; existing != nil && isActiveServiceState(existing.state.State) {
 			state := clone(existing.state)
 			if state.Candidate == slug && state.LANAccess == req.LANAccess {
-				runningPort := state.Port
-				if runningPort <= 0 {
-					runningPort = portFromEndpoint(state.Endpoint)
-				}
+				runningPort := cmp.Or(state.Port, portFromEndpoint(state.Endpoint))
 				if req.Port == 0 || req.Port == runningPort {
 					return state, nil, true
 				}
@@ -293,21 +239,11 @@ func (s *Service) launchStandalone(ctx context.Context, req StandaloneStartReque
 			return EngineState{}, &ApiError{
 				Code: "insufficient_memory",
 				Message: l10n.TRf("core.engine.err.insufficient_memory",
-					"required", fmt.Sprintf("%.1f", budget.EstimatedGB),
-					"remaining", fmt.Sprintf("%.1f", budget.RemainingGB),
-				),
-				Details: map[string]any{
-					"required_gb":  budget.EstimatedGB,
-					"remaining_gb": budget.RemainingGB,
-					"available_gb": budget.AvailableGB,
-					"used_gb":      budget.UsedGB,
-				},
+					"required", fmt.Sprintf("%.1f", budget.EstimatedGB), "remaining", fmt.Sprintf("%.1f", budget.RemainingGB)),
+				Details: map[string]any{"required_gb": budget.EstimatedGB, "remaining_gb": budget.RemainingGB, "available_gb": budget.AvailableGB, "used_gb": budget.UsedGB},
 			}, true
 		}
-		s.preparingServices[serviceID] = preparingService{
-			estimatedMemoryGB: budget.EstimatedGB,
-			gpuLayers:         cloneIntPtr(req.GPULayers),
-		}
+		s.preparingServices[serviceID] = preparingService{estimatedMemoryGB: budget.EstimatedGB, gpuLayers: cloneValPtr(req.GPULayers)}
 		occupied = s.occupiedPortsLocked()
 		return EngineState{}, nil, false
 	}()
@@ -324,18 +260,14 @@ func (s *Service) launchStandalone(ctx context.Context, req StandaloneStartReque
 	if req.LANAccess {
 		bindHost = "0.0.0.0"
 	}
-	if req.Port > 0 {
-		if occupied[req.Port] || checkBindPortAvailable(bindHost, req.Port) != nil {
-			return EngineState{}, Startup{}, portInUseError(req.Port)
-		}
+	if req.Port > 0 && (occupied[req.Port] || checkBindPortAvailable(bindHost, req.Port) != nil) {
+		return EngineState{}, Startup{}, portInUseError(req.Port)
 	}
-
 	serveDir, dirErr := safeServeDir(workspace, slug)
 	if dirErr != nil {
 		return EngineState{}, Startup{}, dirErr
 	}
-	planPath := filepath.Join(serveDir, "serve-plan.json")
-	reservedPort := 0
+	planPath, reservedPort := filepath.Join(serveDir, "serve-plan.json"), 0
 	defer func() {
 		if reservedPort > 0 {
 			s.releaseReservedPort(reservedPort)
@@ -346,9 +278,7 @@ func (s *Service) launchStandalone(ctx context.Context, req StandaloneStartReque
 	reused := false
 	if cached, _, cachedPort, ok := loadCachedStandalonePlan(planPath, modelEntry.path, engEntry, req.ContextSize); ok {
 		if (req.Port == 0 || req.Port == cachedPort) && s.tryReservePort(bindHost, cachedPort) {
-			reservedPort = cachedPort
-			startup = cached
-			reused = true
+			reservedPort, startup, reused = cachedPort, cached, true
 		} else {
 			targetPort, portErr := s.reserveStandalonePort(bindHost, req.Port)
 			if portErr != nil {
@@ -356,8 +286,7 @@ func (s *Service) launchStandalone(ctx context.Context, req StandaloneStartReque
 			}
 			reservedPort = targetPort
 			if rewritten, ok := rewriteStartupPort(cached, targetPort); ok {
-				startup = rewritten
-				reused = true
+				startup, reused = rewritten, true
 			}
 		}
 	}
@@ -372,28 +301,21 @@ func (s *Service) launchStandalone(ctx context.Context, req StandaloneStartReque
 		port := reservedPort
 		if port == 0 {
 			var portErr *ApiError
-			port, portErr = s.reserveStandalonePort(bindHost, req.Port)
-			if portErr != nil {
+			if port, portErr = s.reserveStandalonePort(bindHost, req.Port); portErr != nil {
 				return EngineState{}, Startup{}, portErr
 			}
 			reservedPort = port
 		}
-		args := []string{
-			"serve", "prepare",
-			"--model", modelEntry.path,
-			"--context-size", strconv.FormatInt(req.ContextSize, 10),
-			"--port", strconv.Itoa(port),
-			"--out", serveDir,
-			"--json",
-		}
-		if engEntry.installation != "" {
+		args := []string{"serve", "prepare", "--model", modelEntry.path, "--context-size", strconv.FormatInt(req.ContextSize, 10), "--port", strconv.Itoa(port), "--out", serveDir, "--json"}
+		switch {
+		case engEntry.installation != "":
 			args = append(args, "--installation", engEntry.installation)
-		} else if runtime.GOOS == "windows" {
+		case runtime.GOOS == "windows":
 			if engEntry.receipt == "" {
 				return EngineState{}, Startup{}, Err("runtime_receipt_missing")
 			}
 			args = append(args, "--runtime-receipt", engEntry.receipt)
-		} else {
+		default:
 			args = append(args, "--engine", engEntry.path)
 		}
 		out, execErr := s.exec(ctx, cliPath, args...)
@@ -416,7 +338,7 @@ func (s *Service) launchStandalone(ctx context.Context, req StandaloneStartReque
 			}
 			return EngineState{}, Startup{}, apiErrorWithDetail("cli_error", detail)
 		}
-		if !isRegularNonSymlinkFile(planPath) {
+		if !isRegularNonSymlink(planPath) {
 			return EngineState{}, Startup{}, Err("cli_error")
 		}
 		raw, readErr := os.ReadFile(planPath)
@@ -438,8 +360,7 @@ func (s *Service) launchStandalone(ctx context.Context, req StandaloneStartReque
 	if lanErr != nil {
 		return EngineState{}, Startup{}, lanErr
 	}
-	startup.ServiceID = serviceID
-	startup.EstimatedMemoryGB = budget.EstimatedGB
+	startup.ServiceID, startup.EstimatedMemoryGB = serviceID, budget.EstimatedGB
 	state, apiErr := s.startManagedServiceLocked(startup, slug, serviceID, reservedPort, workspace)
 	if apiErr != nil {
 		return state, Startup{}, apiErr
@@ -453,19 +374,16 @@ func (s *Service) launchStandalone(ctx context.Context, req StandaloneStartReque
 		}
 		reservedPort = 0
 	}
-
 	s.mu.Lock()
 	s.clearExitNoticesForServiceLocked(serviceID, req.Model, req.Engine)
 	s.mu.Unlock()
-
 	return state, startup, nil
 }
 
 func portInUseError(port int) *ApiError {
 	if port > 0 {
 		return &ApiError{
-			Code:    "engine_port_in_use",
-			Message: l10n.TRf("core.engine.err.port_in_use_numbered", "port", strconv.Itoa(port)),
+			Code: "engine_port_in_use", Message: l10n.TRf("core.engine.err.port_in_use_numbered", "port", strconv.Itoa(port)),
 			Details: map[string]any{"port": port},
 		}
 	}

@@ -19,10 +19,6 @@ type TrayTunnelSummary struct {
 	OnClose   func()
 }
 
-func ProjectTrayTunnels(tunnels []remote.TunnelInfo, closeTunnel func(string) *core.ApiError) []TrayTunnelSummary {
-	return projectTrayTunnelsWithClipboard(tunnels, closeTunnel, mygo.Clipboard.WriteText)
-}
-
 func projectTrayTunnelsWithClipboard(
 	tunnels []remote.TunnelInfo,
 	closeTunnel func(string) *core.ApiError,

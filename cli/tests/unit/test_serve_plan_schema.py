@@ -4,9 +4,14 @@ import jsonschema
 import pytest
 
 from inferyard import SCHEMA_VERSION
-from inferyard.contracts.schemas import export_schema
+from inferyard.contracts.schemas import export_schema, schemas_for
 from inferyard.contracts.validation import validate_document
 from inferyard.errors import ContractError
+
+
+def test_all_published_schemas_are_valid():
+    for kind in schemas_for():
+        jsonschema.Draft202012Validator.check_schema(export_schema(kind))
 
 
 def _valid_plan():

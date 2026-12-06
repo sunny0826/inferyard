@@ -27,8 +27,7 @@ def metrics_from_report(document: dict) -> dict:
     throughput = dashboard.get("throughput") or {}
     denominator = quality.get("denominator")
     return {
-        "passed": quality.get("numerator") if denominator else None,
-        "total": denominator or None,
+        "passed": quality.get("numerator") if denominator else None, "total": denominator or None,
         "decode_tokens_per_second": throughput.get("decode_tokens_per_second"),
         "output_tokens_per_second": throughput.get("output_tokens_per_second"),
         "peak_rss_bytes": dashboard.get("sampled_peak_rss_bytes"),
@@ -63,8 +62,7 @@ class NodeTrialExecutor:
 
     async def _stop(self, service_id: str) -> None:
         if (self.supervisor.services.get(service_id) or {}).get("status") not in (
-            "starting",
-            "running",
+            "starting", "running",
         ):
             return
         try:
@@ -106,9 +104,7 @@ class NodeTrialExecutor:
     async def __call__(self, job_dir: Path, params: dict) -> TrialOutcome:
         from inferyard.application.execution import execute_async
         from inferyard.node.job_orchestrator import (
-            build_initial_candidate_record,
-            run_candidate_job,
-            validate_candidate_run_params,
+            build_initial_candidate_record, run_candidate_job, validate_candidate_run_params,
         )
 
         job_dir.mkdir(parents=True, exist_ok=False)
@@ -129,15 +125,9 @@ class NodeTrialExecutor:
                 return None
 
             await run_candidate_job(
-                state_dir=self.state_dir,
-                job_dir=job_dir,
-                spec=spec,
-                record=record,
-                supervisor=self.supervisor,
-                executor=execute_async,
-                exec_lock=self.lock,
-                save_fn=save,
-                event_fn=event,
+                state_dir=self.state_dir, job_dir=job_dir, spec=spec, record=record,
+                supervisor=self.supervisor, executor=execute_async, exec_lock=self.lock,
+                save_fn=save, event_fn=event,
             )
         finally:
             await self._stop(service_id)

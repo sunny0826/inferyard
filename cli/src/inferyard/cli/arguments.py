@@ -8,73 +8,22 @@ from importlib import import_module
 
 from inferyard.contracts.schema_names import SCHEMA_NAMES
 
-_ALL_MODULES: tuple[str, ...] = (
-    "bundles",
-    "community",
-    "context_speed",
-    "discovery",
-    "verification",
-    "overhead",
-    "execution",
-    "repetition",
-    "length",
-    "scoring",
-    "exports",
-    "public",
-    "reporting",
-    "comparison",
-    "candidates",
-    "extensions",
-    "engine_fit",
-    "model",
-    "engine",
-    "assets",
-    "serve",
-    "matrix",
-    "mcp",
-    "service",
-    "node",
-    "worker",
-)
+_ALL_MODULES: tuple[str, ...] = ("analysis", "provisioning", "execution")
 
 _COMMAND_MODULE_MAP: dict[str, str] = {
-    "assets": "assets",
-    "bundles": "bundles",
-    "filter-candidates": "candidates",
-    "init": "community",
-    "runtime": "community",
-    "config": "community",
-    "compare": "comparison",
-    "compare-engines": "comparison",
-    "compare-plan": "comparison",
-    "speed-results": "context_speed",
-    "progress": "discovery",
-    "memory-check": "discovery",
-    "device-check": "discovery",
-    "catalogue": "discovery",
-    "plan": "discovery",
-    "engine": "engine",
-    "engine-fit": "engine_fit",
-    "probe": "execution",
-    "run": "execution",
-    "resume": "execution",
-    "export": "exports",
-    "extension": "extensions",
-    "prepare-length": "length",
-    "matrix": "matrix",
-    "mcp": "mcp",
-    "model": "model",
-    "join": "node",
-    "agent": "node",
-    "overhead": "overhead",
-    "public": "public",
-    "repeat-summary": "repetition",
-    "report": "reporting",
-    "rescore": "scoring",
-    "serve": "serve",
-    "service": "service",
-    "verify": "verification",
-    "worker": "worker",
+    **dict.fromkeys(
+        (
+            "bundles", "progress", "memory-check", "device-check", "catalogue", "plan", "verify",
+            "speed-results", "repeat-summary", "report", "rescore", "export", "public",
+            "compare", "compare-engines", "compare-plan", "filter-candidates",
+        ),
+        "analysis",
+    ),
+    **dict.fromkeys(("assets", "init", "runtime", "config", "engine", "model", "serve"), "provisioning"),
+    **dict.fromkeys(
+        ("probe", "run", "resume", "overhead", "prepare-length", "extension", "engine-fit", "matrix", "service", "join", "agent", "worker", "mcp"),
+        "execution",
+    ),
 }
 
 
@@ -120,26 +69,18 @@ def _select_modules(argv: Sequence[str] | None) -> tuple[str, ...]:
                 return (_COMMAND_MODULE_MAP[token],)
         return _ALL_MODULES if ("-h" in argv or "--help" in argv) else ()
     target = _COMMAND_MODULE_MAP.get(first)
-    if target is not None:
-        return (target,)
-    return _ALL_MODULES
+    return (target,) if target is not None else _ALL_MODULES
 
 
 def parser(argv: Sequence[str] | None = None) -> Parser:
-    result = Parser(
-        prog="inferyard",
-        description="Cross-platform local LLM benchmark CLI",
-    )
+    result = Parser(prog="inferyard", description="Cross-platform local LLM benchmark CLI")
     metadata = result.add_mutually_exclusive_group()
-    metadata.add_argument("--version", action=_LazyVersionAction, help="show program's version number and exit")
-    metadata.add_argument("--versions", action="store_true", help="export runtime/dependency JSON")
     metadata.add_argument(
-        "--schema",
-        choices=SCHEMA_NAMES,
-        help="export the active JSON Schema",
+        "--version", action=_LazyVersionAction, help="show program's version number and exit"
     )
+    metadata.add_argument("--versions", action="store_true", help="export runtime/dependency JSON")
+    metadata.add_argument("--schema", choices=SCHEMA_NAMES, help="export the active JSON Schema")
     commands = result.add_subparsers(dest="command", title="commands")
     for mod_name in _select_modules(argv):
-        mod = import_module(f"inferyard.cli.commands.{mod_name}")
-        mod.add_commands(commands)
+        import_module(f"inferyard.cli.commands.{mod_name}").add_commands(commands)
     return result

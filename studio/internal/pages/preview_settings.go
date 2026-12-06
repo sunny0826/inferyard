@@ -17,38 +17,27 @@ func (p *previewSession) prepareEnvironment() {
 	if s.busy {
 		return
 	}
-	fail := p.takeFailure()
-	wasOutdated := s.ready.CLI.Status == "outdated"
-	s.busy, s.cliInstallStatus = true, l10n.TR("preview.status.preparing_env")
+	fail, wasOutdated := p.takeFailure(), s.ready.CLI.Status == "outdated"
+	s.busy, s.cliInstallStatus, s.busyAction = true, l10n.TR("preview.status.preparing_env"), "prepare-env"
 	if wasOutdated {
 		s.busyAction = "upgrade-cli"
-	} else {
-		s.busyAction = "prepare-env"
 	}
 	p.after("environment", 600*time.Millisecond, func() {
 		s.busy, s.busyAction, s.cliInstallStatus = false, "", ""
 		if fail {
 			s.failure = core.Err("install_failed")
 			if wasOutdated {
-				s.cliUpgrade = core.CLIUpgradeState{
-					Seq:           s.cliUpgrade.Seq + 1,
-					State:         core.CLIUpgradeFailed,
-					TargetVersion: previewAppVersion,
-					Error:         s.failure,
-				}
+				s.cliUpgrade = core.CLIUpgradeState{Seq: s.cliUpgrade.Seq + 1, State: core.CLIUpgradeFailed, TargetVersion: previewAppVersion, Error: s.failure}
 			}
 			return
 		}
-		s.ready.CLI.Status = "ok"
-		s.ready.CLI.Version = previewValue(previewAppVersion)
-		s.serveSupported = true
+		s.ready.CLI.Status, s.ready.CLI.Version, s.serveSupported = "ok", previewValue(previewAppVersion), true
 		s.cliUpgrade = core.CLIUpgradeState{State: core.CLIUpgradeIdle}
 		s.ready.Workspace.Exists, s.ready.Workspace.Initialized = true, true
 		s.ready.Results.Exists, s.ready.Models.Exists = true, true
 		s.progress = previewBase(p.ctx).progress
 		s.progress.Workspace = s.workspace
-		s.progress.NextAction, s.progress.DevicePreflight.Status = "device_check", "missing"
-		s.task.stage = "prepare_candidate"
+		s.progress.NextAction, s.progress.DevicePreflight.Status, s.task.stage = "device_check", "missing", "prepare_candidate"
 		p.checkDevice()
 	})
 }
@@ -63,14 +52,22 @@ func (p *previewSession) checkDevice() {
 	p.after("environment", 600*time.Millisecond, func() {
 		s.busy = false
 		if fail {
-			s.failure = core.Err("device_preflight_blocked")
-			s.progress.DevicePreflight.Status = "blocked"
+			s.failure, s.progress.DevicePreflight.Status = core.Err("device_preflight_blocked"), "blocked"
 			return
 		}
 		s.progress.NextAction, s.progress.DevicePreflight.Status = "prepare_candidate", "ok"
-		s.progress.DevicePreflight.Path = previewValue(filepath.Join(s.workspace, "preflight"))
-		p.noticeKey = "preview.notice.env_device_checked"
+		s.progress.DevicePreflight.Path, p.noticeKey = previewValue(filepath.Join(s.workspace, "preflight")), "preview.notice.env_device_checked"
 	})
+}
+
+func browseChoice(root, key, current string) string {
+	if current != "" {
+		return filepath.Join(filepath.Dir(current), "selected", filepath.Base(current))
+	}
+	if key == "installation" {
+		return filepath.Join(root, "engines", "installation.json")
+	}
+	return filepath.Join(root, key)
 }
 
 func (p *previewSession) browse(key string) {
@@ -79,17 +76,14 @@ func (p *previewSession) browse(key string) {
 	if root == "" {
 		root = emptyText(s.settings.Settings.WorkspaceRoot)
 	}
-	var current *string
 	switch key {
 	case browseInstallation.key:
-		current = &s.installationPath
+		s.installationPath = browseChoice(root, key, s.installationPath)
 	case browseWorkspace.key:
-		current = &s.workspace
+		s.workspace = browseChoice(root, key, s.workspace)
 	default:
 		s.failure = &core.ApiError{Code: "preview_unsupported", Message: l10n.TR("preview.notice.unsupported")}
-		return
 	}
-	*current = browseChoice(root, key, *current)
 }
 
 func (p *previewSession) saveSettings(patch map[string]json.RawMessage) {
@@ -97,8 +91,8 @@ func (p *previewSession) saveSettings(patch map[string]json.RawMessage) {
 	data, _ := json.Marshal(s.settings.Settings)
 	var fields map[string]json.RawMessage
 	_ = json.Unmarshal(data, &fields)
-	for key, value := range patch {
-		fields[key] = value
+	for k, v := range patch {
+		fields[k] = v
 	}
 	data, _ = json.Marshal(fields)
 	var value core.UserSettings
@@ -108,149 +102,111 @@ func (p *previewSession) saveSettings(patch map[string]json.RawMessage) {
 		s.failure = core.Err("workspace_busy")
 		return
 	}
+	has := func(k string) bool { _, ok := patch[k]; return ok }
 	if p.takeFailure() {
-		if _, hasTheme := patch["theme"]; hasTheme {
+		if has("theme") {
 			s.themeMode = previewThemeModeString(p.themeMode)
 			s.syncNativeThemeIfNeeded()
-			s.failurePage = s.selected
 		}
-		if _, hasAccent := patch["accent"]; hasAccent {
+		if has("accent") {
 			s.accentMode = core.NormalizeAccent(p.accentMode)
 			setActiveAccent(s.accentMode)
-			s.failurePage = s.selected
 		}
-		if _, hasFontSize := patch["font_size"]; hasFontSize {
+		if has("font_size") {
 			s.fontSizeMode = core.NormalizeFontSize(p.fontSizeMode)
 			setActiveFontSize(s.fontSizeMode)
-			s.failurePage = s.selected
 		}
-		if _, hasLang := patch["language"]; hasLang {
+		if has("language") {
 			s.languageMode = previewLanguageModeString(p.languageMode)
 			s.syncNativeLocaleIfNeeded()
-			s.failurePage = s.selected
 		}
-		if _, hasTray := patch["minimize_to_tray"]; hasTray {
+		if has("minimize_to_tray") {
 			s.minimizeToTray = s.settings.Settings.MinimizeToTray
 			_ = s.syncMinimizeToTrayIfNeeded()
-			s.failurePage = s.selected
 		}
-		if _, hasKeep := patch["keep_services_on_quit"]; hasKeep {
+		if has("keep_services_on_quit") {
 			s.keepServicesOnQuit = s.settings.Effective.KeepServicesOnQuit
-			s.failurePage = s.selected
 		}
-		if _, hasSource := patch["download_source"]; hasSource {
+		if has("download_source") {
 			s.downloadSource = downloadSourceFromSettings(s.settings)
 			if s.downloadsUI != nil && !s.downloadsUI.sourceCustomized {
 				s.downloadsUI.applyDefaultModelSource(s.downloadSource)
 			}
-			s.failurePage = s.selected
+		}
+		for _, k := range []string{"theme", "accent", "font_size", "language", "minimize_to_tray", "keep_services_on_quit", "download_source"} {
+			if has(k) {
+				s.failurePage = s.selected
+				break
+			}
 		}
 		s.failure = &core.ApiError{Code: "preview_save_failed", Message: l10n.TR("preview.error.save_failed")}
 		return
 	}
-	value.DownloadSource = core.NormalizeDownloadSource(value.DownloadSource)
-	value.Theme = core.NormalizeTheme(value.Theme)
-	value.Accent = core.NormalizeAccent(value.Accent)
-	value.FontSize = core.NormalizeFontSize(value.FontSize)
-	value.Language = core.NormalizeLanguage(value.Language)
-	value.ReasoningMode = core.NormalizeReasoningMode(value.ReasoningMode)
+	value.DownloadSource, value.Theme = core.NormalizeDownloadSource(value.DownloadSource), core.NormalizeTheme(value.Theme)
+	value.Accent, value.FontSize = core.NormalizeAccent(value.Accent), core.NormalizeFontSize(value.FontSize)
+	value.Language, value.ReasoningMode = core.NormalizeLanguage(value.Language), core.NormalizeReasoningMode(value.ReasoningMode)
 	var resultsRoot, modelsRoot, reportsRoot *string
 	if ws := emptyText(value.WorkspaceRoot); ws != "" {
-		resultsRoot = previewValue(filepath.Join(ws, "results"))
-		modelsRoot = previewValue(filepath.Join(ws, "models"))
-		reportsRoot = previewValue(filepath.Join(ws, "reports"))
+		resultsRoot, modelsRoot, reportsRoot = previewValue(filepath.Join(ws, "results")), previewValue(filepath.Join(ws, "models")), previewValue(filepath.Join(ws, "reports"))
 	}
 	s.settings.Settings = value
 	s.settings.Effective = core.EffectiveSettings{
-		WorkspaceRoot:      value.WorkspaceRoot,
-		ResultsRoot:        resultsRoot,
-		ModelsRoot:         modelsRoot,
-		ReportsRoot:        reportsRoot,
-		InferyardPath:      value.InferyardPath,
-		ExtraModelsRoots:   slices.Clone(value.ExtraModelsRoots),
-		DownloadSource:     value.DownloadSource,
-		DownloadProxy:      value.DownloadProxy,
-		Theme:              value.Theme,
-		Accent:             value.Accent,
-		FontSize:           value.FontSize,
-		Language:           value.Language,
-		ReasoningMode:      value.ReasoningMode,
-		MinimizeToTray:     value.MinimizeToTray,
-		KeepServicesOnQuit: core.EffectiveKeepServicesOnQuitValue(value),
+		WorkspaceRoot: value.WorkspaceRoot, ResultsRoot: resultsRoot, ModelsRoot: modelsRoot, ReportsRoot: reportsRoot,
+		InferyardPath: value.InferyardPath, ExtraModelsRoots: slices.Clone(value.ExtraModelsRoots),
+		DownloadSource: value.DownloadSource, DownloadProxy: value.DownloadProxy, Theme: value.Theme,
+		Accent: value.Accent, FontSize: value.FontSize, Language: value.Language, ReasoningMode: value.ReasoningMode,
+		MinimizeToTray: value.MinimizeToTray, KeepServicesOnQuit: core.EffectiveKeepServicesOnQuitValue(value),
 	}
 	s.syncSavedGroups(patch, s.settingsDraft(), s.settings)
-	if _, hasSource := patch["download_source"]; hasSource {
+	if has("download_source") {
 		s.downloadSource = value.DownloadSource
 		if s.downloadsUI != nil {
 			s.downloadsUI.applyDefaultModelSource(value.DownloadSource)
 		}
 	}
-	if _, hasReasoningMode := patch["reasoning_mode"]; hasReasoningMode {
+	if has("reasoning_mode") {
 		s.reasoningMode = value.ReasoningMode
 	}
-	if _, hasTheme := patch["theme"]; hasTheme {
-		p.themeMode = previewThemeModeIndex(value.Theme)
-		s.themeMode = value.Theme
-		s.appliedThemeMode = value.Theme
+	if has("theme") {
+		p.themeMode, s.themeMode, s.appliedThemeMode = previewThemeModeIndex(value.Theme), value.Theme, value.Theme
 		p.syncNativeTheme()
 	}
-	if _, hasAccent := patch["accent"]; hasAccent {
-		p.accentMode = value.Accent
-		s.accentMode = value.Accent
+	if has("accent") {
+		p.accentMode, s.accentMode = value.Accent, value.Accent
 		setActiveAccent(value.Accent)
 	}
-	if _, hasFontSize := patch["font_size"]; hasFontSize {
-		p.fontSizeMode = value.FontSize
-		s.fontSizeMode = value.FontSize
+	if has("font_size") {
+		p.fontSizeMode, s.fontSizeMode = value.FontSize, value.FontSize
 		setActiveFontSize(value.FontSize)
 	}
-	if _, hasLang := patch["language"]; hasLang {
-		p.languageMode = previewLanguageModeIndex(value.Language)
-		s.languageMode = value.Language
-		s.appliedLanguageMode = value.Language
+	if has("language") {
+		p.languageMode, s.languageMode, s.appliedLanguageMode = previewLanguageModeIndex(value.Language), value.Language, value.Language
 		p.syncNativeLanguage()
 		p.reapplyPreviewLocale(l10n.LocaleForSetting(value.Language))
 	}
-	if _, hasTray := patch["minimize_to_tray"]; hasTray {
+	if has("minimize_to_tray") {
 		s.minimizeToTray = value.MinimizeToTray
 		_ = s.syncMinimizeToTrayIfNeeded()
 	}
-	if _, hasKeep := patch["keep_services_on_quit"]; hasKeep {
+	if has("keep_services_on_quit") {
 		s.keepServicesOnQuit = s.settings.Effective.KeepServicesOnQuit
 	}
 	s.ready.Workspace.Path, s.ready.Results.Path, s.ready.Models.Path = value.WorkspaceRoot, resultsRoot, modelsRoot
 	if workspaceChanged {
 		p.cancelEvents("environment")
 		p.resetTask("", "")
-		s.progress, s.task.stage = nil, ""
-		s.ready.Workspace.Initialized = false
+		s.progress, s.task.stage, s.ready.Workspace.Initialized = nil, "", false
 		var roots []string
 		if modelsRoot != nil {
 			roots = append(roots, *modelsRoot)
 		}
-		roots = append(roots, value.ExtraModelsRoots...)
-		s.registry.ModelRoots = roots
-		s.registry.Models = nil
-		s.registry.Engines = nil
-		s.registry.DefaultEngine = ""
-		s.registry.TotalModelBytes = 0
+		s.registry.ModelRoots = append(roots, value.ExtraModelsRoots...)
+		s.registry.Models, s.registry.Engines, s.registry.DefaultEngine, s.registry.TotalModelBytes = nil, nil, "", 0
 		s.checks.Engines = nil
-		s.history = core.RunHistoryResponse{
-			ResultsRoot:    resultsRoot,
-			Batches:        []core.BatchSummary{},
-			StandaloneRuns: []core.RunSummary{},
-		}
-		s.reports = nil
-		s.nodes.unifiedReports, s.nodes.reportsLoaded = nil, false
+		s.history = core.RunHistoryResponse{ResultsRoot: resultsRoot, Batches: []core.BatchSummary{}, StandaloneRuns: []core.RunSummary{}}
+		s.reports, s.nodes.unifiedReports, s.nodes.reportsLoaded, s.reportsTab = nil, nil, false, reportsTabList
 		s.resetReportCompare()
-		s.reportsTab = reportsTabList
 		s.closeOpenedReport()
 	}
 	p.noticeKey = "preview.notice.settings_saved"
-}
-
-func (p *previewSession) cleanWorkspaceArtifacts() {
-	s := p.state
-	s.clearCleanedWorkspaceState()
-	s.enqueueStatusToast(l10n.TR("settings.workspace.cleanup.done"))
 }

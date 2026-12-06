@@ -84,7 +84,7 @@ type readChunk struct {
 }
 
 // Serve reads lines from stdin and dispatches requests concurrently so long-running calls
-// (such as SSH connect awaiting decide_hostkey) never block follow-up requests on the same stdio stream.
+// (such as remote node actions or pairing) never block follow-up requests on the same stdio stream.
 // On ctx cancellation (SIGTERM/SIGINT), Serve cancels in-flight calls without waiting on blocked stdin reads.
 // On stdin EOF, Serve briefly drains normal in-flight responses before cancelling any still-blocked calls.
 func (b *StdioBridge) Serve(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer) error {

@@ -3,12 +3,7 @@
 import time
 
 from inferyard.contracts.lab_observation_json import (
-    PROTOCOL,
-    LabProtocolError,
-    load_strict,
-    require_exact_keys,
-    require_int,
-    require_object,
+    PROTOCOL, LabProtocolError, load_strict, require_exact_keys, require_int, require_object,
     require_sha256,
 )
 from inferyard.contracts.schemas_config import CONFIG
@@ -45,16 +40,14 @@ class LabParameters:
             await self.discover(config)
         if self.observation_mode == "native" and self.binding is None:
             return {"observation": self.capability_evidence}
-        value = await self.identity(deadline=time.monotonic() + 5)
+        val = await self.identity(deadline=time.monotonic() + 5)
         if (
-            value["build_id"] != config["engine"]["release"]
-            or value["model"]["kind"] != config["model"]["kind"]
-            or value["model"]["sha256"] != config["model"]["sha256"]
-            or value["model"]["bytes"] != config["model"]["bytes"]
-            or value["template_sha256"] != config["model"]["template_sha256"]
+            val["build_id"] != config["engine"]["release"]
+            or any(val["model"][k] != config["model"][k] for k in ("kind", "sha256", "bytes"))
+            or val["template_sha256"] != config["model"]["template_sha256"]
         ):
             raise PreflightError("lab_service_properties_mismatch")
-        return value
+        return val
 
     async def count_template(self, config, prompt):
         deadline = time.monotonic() + 5
@@ -65,57 +58,43 @@ class LabParameters:
         if self.binding is None:
             await self.verify_properties(config)
         await self.identity(deadline=deadline)
-        body = self.request_body(config, prompt, stream=False)
-        value = response(
-            await self.read(
-                "/lab/v1/token-budget", body, deadline=deadline, headers=self.headers()
-            ),
+        val = response(
+            await self.read("/lab/v1/token-budget", self.request_body(config, prompt, stream=False), deadline=deadline, headers=self.headers()),
             self.binding,
             {"input_tokens", "context_size", "template_sha256", "template_prompt_sha256"},
         )
-        validate_budget(value, config)
+        validate_budget(val, config)
         await self.identity(deadline=deadline)
         return {
-            "input_tokens": value["input_tokens"],
+            "input_tokens": val["input_tokens"],
             "output_budget": config["generation"]["max_tokens"],
-            "template_prompt_sha256": value["template_prompt_sha256"],
-            "source": "/lab/v1/token-budget",
-            "verification": "verified",
-            "lab_token_budget": value,
+            "template_prompt_sha256": val["template_prompt_sha256"],
+            "source": "/lab/v1/token-budget", "verification": "verified", "lab_token_budget": val,
         }
 
     async def token_budget(self, config, prompt):
-        value = await self.count_template(config, prompt)
-        if value["input_tokens"] is not None and (
-            value["input_tokens"] + value["output_budget"] > config["conditions"]["context_size"]
-        ):
+        val = await self.count_template(config, prompt)
+        if val["input_tokens"] is not None and val["input_tokens"] + val["output_budget"] > config["conditions"]["context_size"]:
             raise PreflightError("context_budget_exceeded")
-        return value
+        return val
 
     async def verify_effective(self, config, expected_input_tokens, state):
-        if (
-            self.observation_mode == "native"
-            or not self.binding["capabilities"]["effective_parameters"]
-        ):
+        if self.observation_mode == "native" or not self.binding["capabilities"]["effective_parameters"]:
             return self.native_parameters(config)
         deadline = time.monotonic() + 5
         await self.identity(deadline=deadline)
-        value = response(
-            await self.read(
-                f"/lab/v1/requests/{state.request_id}/parameters",
-                deadline=deadline,
-                headers=self.headers(),
-            ),
+        val = response(
+            await self.read(f"/lab/v1/requests/{state.request_id}/parameters", deadline=deadline, headers=self.headers()),
             self.binding,
             {"request_id", "generation", "conditions", "auxiliary_routes"},
             request_id=state.request_id,
         )
-        validate_parameters(value, config)
+        validate_parameters(val, config)
         if state.prompt_tokens != expected_input_tokens:
             raise PreflightError("template_token_count_mismatch")
         await self.identity(deadline=deadline)
-        state.parameter_evidence = value
-        return effective_evidence(value, config)
+        state.parameter_evidence = val
+        return effective_evidence(val, config)
 
 
 def validate_budget(value, config):
@@ -125,10 +104,7 @@ def validate_budget(value, config):
         require_sha256(value["template_prompt_sha256"], "lab_token_budget_invalid")
     except LabProtocolError as exc:
         raise PreflightError(str(exc)) from exc
-    if (
-        value["context_size"] != config["conditions"]["context_size"]
-        or value["template_sha256"] != config["model"]["template_sha256"]
-    ):
+    if value["context_size"] != config["conditions"]["context_size"] or value["template_sha256"] != config["model"]["template_sha256"]:
         raise PreflightError("lab_token_budget_binding_mismatch")
     if value["input_tokens"] + config["generation"]["max_tokens"] > value["context_size"]:
         raise PreflightError("context_budget_exceeded")
@@ -141,9 +117,7 @@ def validate_parameters(value, config):
             value["conditions"],
             {
                 "type": "object",
-                "properties": {
-                    key: CONFIG["properties"]["conditions"]["properties"][key] for key in CONDITIONS
-                },
+                "properties": {k: CONFIG["properties"]["conditions"]["properties"][k] for k in CONDITIONS},
                 "required": list(CONDITIONS),
                 "additionalProperties": False,
             },
@@ -153,12 +127,11 @@ def validate_parameters(value, config):
         raise PreflightError("lab_effective_parameter_invalid") from exc
     expected = {
         "generation": config["generation"],
-        "conditions": {key: config["conditions"][key] for key in CONDITIONS},
+        "conditions": {k: config["conditions"][k] for k in CONDITIONS},
         "auxiliary_routes": {"vision": False, "speculative": False, "ngram": False},
     }
-    for key, requested in expected.items():
-        if not values_equal(value[key], requested):
-            raise PreflightError("lab_effective_parameter_mismatch")
+    if any(not values_equal(value[k], req) for k, req in expected.items()):
+        raise PreflightError("lab_effective_parameter_mismatch")
 
 
 def values_equal(actual, expected):
@@ -167,33 +140,21 @@ def values_equal(actual, expected):
     if type(actual) is not type(expected):
         return False
     if isinstance(expected, dict):
-        return actual.keys() == expected.keys() and all(
-            values_equal(actual[key], value) for key, value in expected.items()
-        )
+        return actual.keys() == expected.keys() and all(values_equal(actual[k], v) for k, v in expected.items())
     if isinstance(expected, list):
-        return len(actual) == len(expected) and all(
-            values_equal(a, b) for a, b in zip(actual, expected, strict=True)
-        )
+        return len(actual) == len(expected) and all(values_equal(a, b) for a, b in zip(actual, expected, strict=True))
     return actual == expected
 
 
 def effective_evidence(value, config):
     return {
         "parameters": {
-            key: {
-                "requested": setting,
-                "effective": value["generation"][key],
-                "source": "/lab/v1/requests/ID/parameters",
-                "verification": "verified",
-            }
-            for key, setting in config["generation"].items()
+            k: {"requested": s, "effective": value["generation"][k], "source": "/lab/v1/requests/ID/parameters", "verification": "verified"}
+            for k, s in config["generation"].items()
         },
         "template_count_matches_usage": True,
         "lab_parameters": value,
         "stop": {"value": config["generation"]["stop"], "source": "lab_parameters"},
-        "reasoning": {
-            "value": config["generation"]["reasoning_mode"],
-            "source": "lab_parameters",
-        },
+        "reasoning": {"value": config["generation"]["reasoning_mode"], "source": "lab_parameters"},
         "cache": {"value": "disabled", "source": "lab_parameters"},
     }

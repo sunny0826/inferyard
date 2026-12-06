@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"cmp"
 	"net/url"
 	"path"
 	"regexp"
@@ -11,35 +12,23 @@ import (
 	"inferyard/studio/internal/l10n"
 )
 
-var modelParamSizeRe = regexp.MustCompile(`(?i)(?:^|[-_.\s])(\d+(?:\.\d+)?[BM])(?:$|[-_.\s])`)
+var (
+	modelParamSizeRe = regexp.MustCompile(`(?i)(?:^|[-_.\s])(\d+(?:\.\d+)?[BM])(?:$|[-_.\s])`)
+	modelBrandCanon  = map[string]string{
+		"qwen": "Qwen", "qwen2": "Qwen2", "qwen2.5": "Qwen2.5", "qwen3": "Qwen3",
+		"llama": "Llama", "llama3": "Llama 3", "bonsai": "Bonsai", "ternary-bonsai": "Ternary-Bonsai",
+		"smollm2": "SmolLM2", "deepseek": "DeepSeek", "deepseek2": "DeepSeek2",
+		"gemma": "Gemma", "gemma2": "Gemma 2", "gemma3": "Gemma 3",
+		"mistral": "Mistral", "phi": "Phi", "phi3": "Phi-3", "phi4": "Phi-4", "lfm2": "LFM2",
+	}
+)
 
 func formatModelBrandArch(arch string) string {
 	trimmed := strings.TrimSpace(arch)
 	if trimmed == "" {
 		return ""
 	}
-	canon := map[string]string{
-		"qwen":           "Qwen",
-		"qwen2":          "Qwen2",
-		"qwen2.5":        "Qwen2.5",
-		"qwen3":          "Qwen3",
-		"llama":          "Llama",
-		"llama3":         "Llama 3",
-		"bonsai":         "Bonsai",
-		"ternary-bonsai": "Ternary-Bonsai",
-		"smollm2":        "SmolLM2",
-		"deepseek":       "DeepSeek",
-		"deepseek2":      "DeepSeek2",
-		"gemma":          "Gemma",
-		"gemma2":         "Gemma 2",
-		"gemma3":         "Gemma 3",
-		"mistral":        "Mistral",
-		"phi":            "Phi",
-		"phi3":           "Phi-3",
-		"phi4":           "Phi-4",
-		"lfm2":           "LFM2",
-	}
-	if pretty, ok := canon[strings.ToLower(trimmed)]; ok {
+	if pretty, ok := modelBrandCanon[strings.ToLower(trimmed)]; ok {
 		return pretty
 	}
 	return trimmed
@@ -65,8 +54,7 @@ func modelSourceHostLabel(rawURL string) string {
 	if err != nil || u.Host == "" {
 		return ""
 	}
-	host := strings.ToLower(u.Host)
-	switch {
+	switch host := strings.ToLower(u.Host); {
 	case strings.Contains(host, "huggingface.co"):
 		return "Hugging Face"
 	case strings.Contains(host, "modelscope.cn"):
@@ -86,8 +74,7 @@ func modelHomepageSourceKey(rawURL string) string {
 	if err != nil || u.Host == "" {
 		return ""
 	}
-	host := strings.ToLower(u.Host)
-	switch {
+	switch host := strings.ToLower(u.Host); {
 	case strings.Contains(host, "huggingface.co"):
 		return core.DownloadSourceHuggingFace
 	case strings.Contains(host, "modelscope.cn"):
@@ -102,16 +89,10 @@ func appendModelHomepageLink(links []modelHomepageLink, rawURL, sourceLabel stri
 	if cleanURL == "" {
 		return links
 	}
-	if sourceLabel == "" {
-		sourceLabel = modelSourceHostLabel(cleanURL)
-	}
-	normURL := strings.TrimRight(strings.ToLower(cleanURL), "/")
-	sourceKey := modelHomepageSourceKey(cleanURL)
+	sourceLabel = cmp.Or(sourceLabel, modelSourceHostLabel(cleanURL))
+	normURL, sourceKey := strings.TrimRight(strings.ToLower(cleanURL), "/"), modelHomepageSourceKey(cleanURL)
 	for _, existing := range links {
-		if strings.TrimRight(strings.ToLower(existing.URL), "/") == normURL {
-			return links
-		}
-		if sourceKey != "" && modelHomepageSourceKey(existing.URL) == sourceKey {
+		if strings.TrimRight(strings.ToLower(existing.URL), "/") == normURL || (sourceKey != "" && modelHomepageSourceKey(existing.URL) == sourceKey) {
 			return links
 		}
 	}
@@ -125,11 +106,7 @@ func modelCatalogHomepages(entry core.CatalogEntry, preferredSource string) []mo
 		links = appendModelHomepageLink(links, repo, activeLabel)
 	}
 	if repo := modelCatalogRepoURL(entry.URL); repo != "" {
-		label := modelSourceHostLabel(repo)
-		if label == "" {
-			label = "Hugging Face"
-		}
-		links = appendModelHomepageLink(links, repo, label)
+		links = appendModelHomepageLink(links, repo, cmp.Or(modelSourceHostLabel(repo), "Hugging Face"))
 	}
 	if entry.MirrorURL != "" {
 		if repo := modelCatalogRepoURL(entry.MirrorURL); repo != "" {
@@ -145,15 +122,12 @@ func modelCatalogHomepages(entry core.CatalogEntry, preferredSource string) []mo
 func (s *viewState) matchCatalogEntryForModel(m core.ModelAsset) (core.CatalogEntry, bool) {
 	normalize := func(v string) string {
 		for _, key := range []string{"downloads.model.title_suffix.gguf", "downloads.model.title_suffix.directory", "downloads.model.title_suffix.ninfer"} {
-			v = strings.TrimSuffix(v, l10n.TR(key))
-			v = strings.TrimSuffix(v, l10n.T(l10n.LanguageZhHans, key))
-			v = strings.TrimSuffix(v, l10n.T(l10n.LanguageEn, key))
+			v = strings.TrimSuffix(strings.TrimSuffix(strings.TrimSuffix(v, l10n.TR(key)), l10n.T(l10n.LanguageZhHans, key)), l10n.T(l10n.LanguageEn, key))
 		}
 		v = strings.ToLower(strings.TrimSpace(v))
-		v = strings.TrimSuffix(v, ".gguf")
-		v = strings.TrimSuffix(v, ".ninfer")
-		v = strings.TrimSuffix(v, " (directory model)")
-		v = strings.TrimSuffix(v, " (ninfer container)")
+		for _, suf := range []string{".gguf", ".ninfer", " (directory model)", " (ninfer container)"} {
+			v = strings.TrimSuffix(v, suf)
+		}
 		return strings.TrimSpace(v)
 	}
 	candidates := []string{normalize(m.Name), normalize(remotePathBase(m.Path))}
@@ -161,16 +135,12 @@ func (s *viewState) matchCatalogEntryForModel(m core.ModelAsset) (core.CatalogEn
 		if entry.Kind != core.CatalogModel {
 			continue
 		}
-		entryTitle := normalize(modelCatalogTitle(entry))
-		entryFile := ""
+		entryTitle, entryFile := normalize(modelCatalogTitle(entry)), ""
 		if u, err := url.Parse(entry.URL); err == nil {
 			entryFile = normalize(path.Base(u.Path))
 		}
 		for _, cand := range candidates {
-			if cand == "" {
-				continue
-			}
-			if cand == entryTitle || (entryFile != "" && cand == entryFile) {
+			if cand != "" && (cand == entryTitle || (entryFile != "" && cand == entryFile)) {
 				return entry, true
 			}
 		}
@@ -178,95 +148,72 @@ func (s *viewState) matchCatalogEntryForModel(m core.ModelAsset) (core.CatalogEn
 	return core.CatalogEntry{}, false
 }
 
-func (s *viewState) installedModelHomepages(m core.ModelAsset, preferredSource string) (links []modelHomepageLink, matched *core.CatalogEntry) {
-	if m.SourceURL != "" {
-		if repo := modelCatalogRepoURL(m.SourceURL); repo != "" {
-			links = appendModelHomepageLink(links, repo, modelSourceHostLabel(repo))
+func appendModelSourceLink(links []modelHomepageLink, matched **core.CatalogEntry, rawURL string) []modelHomepageLink {
+	if repo := modelCatalogRepoURL(rawURL); repo != "" {
+		links = appendModelHomepageLink(links, repo, modelSourceHostLabel(repo))
+	}
+	if *matched == nil {
+		if entry, ok := core.CatalogEntryByURL(rawURL); ok {
+			e := entry
+			*matched = &e
 		}
-		if entry, ok := core.CatalogEntryByURL(m.SourceURL); ok {
+	}
+	return links
+}
+
+func (s *viewState) finalizeModelHomepages(m core.ModelAsset, preferredSource string, links []modelHomepageLink, matched *core.CatalogEntry) ([]modelHomepageLink, *core.CatalogEntry) {
+	if matched == nil {
+		if entry, ok := s.matchCatalogEntryForModel(m); ok {
 			e := entry
 			matched = &e
 		}
+	}
+	if matched != nil {
+		for _, link := range modelCatalogHomepages(*matched, preferredSource) {
+			links = appendModelHomepageLink(links, link.URL, link.SourceLabel)
+		}
+	}
+	return links, matched
+}
+
+func (s *viewState) installedModelHomepages(m core.ModelAsset, preferredSource string) (links []modelHomepageLink, matched *core.CatalogEntry) {
+	if m.SourceURL != "" {
+		links = appendModelSourceLink(links, &matched, m.SourceURL)
 	}
 	for _, task := range s.downloads {
 		if task.Kind != "model" || !modelAssetMatchesOutDir(m.Path, task.OutDir) {
 			continue
 		}
 		for _, src := range []string{task.SourceUrl, task.RequestedSourceUrl} {
-			if repo := modelCatalogRepoURL(src); repo != "" {
-				links = appendModelHomepageLink(links, repo, modelSourceHostLabel(repo))
-				if matched == nil {
-					if entry, ok := core.CatalogEntryByURL(src); ok {
-						e := entry
-						matched = &e
-					}
-				}
+			if modelCatalogRepoURL(src) != "" {
+				links = appendModelSourceLink(links, &matched, src)
 			}
 		}
 	}
-	if matched == nil {
-		if entry, ok := s.matchCatalogEntryForModel(m); ok {
-			e := entry
-			matched = &e
-		}
-	}
-	if matched != nil {
-		for _, link := range modelCatalogHomepages(*matched, preferredSource) {
-			links = appendModelHomepageLink(links, link.URL, link.SourceLabel)
-		}
-	}
-	return links, matched
+	return s.finalizeModelHomepages(m, preferredSource, links, matched)
 }
 
 func (s *viewState) remoteInstalledModelHomepages(node core.NodeSnapshot, m core.ModelAsset, preferredSource string) (links []modelHomepageLink, matched *core.CatalogEntry) {
 	if m.SourceURL != "" {
-		if repo := modelCatalogRepoURL(m.SourceURL); repo != "" {
-			links = appendModelHomepageLink(links, repo, modelSourceHostLabel(repo))
-		}
-		if entry, ok := core.CatalogEntryByURL(m.SourceURL); ok {
-			e := entry
-			matched = &e
-		}
+		links = appendModelSourceLink(links, &matched, m.SourceURL)
 	}
 	if len(links) == 0 {
 		for i := len(node.Downloads) - 1; i >= 0; i-- {
 			task := node.Downloads[i]
-			if task.Kind != "model" || task.State != "done" || !remoteModelAssetMatchesOutPath(m.Path, task.OutPath) {
-				continue
-			}
-			if repo := modelCatalogRepoURL(task.SourceURL); repo != "" {
-				links = appendModelHomepageLink(links, repo, modelSourceHostLabel(repo))
-				if matched == nil {
-					if entry, ok := core.CatalogEntryByURL(task.SourceURL); ok {
-						e := entry
-						matched = &e
-					}
-				}
+			if task.Kind == "model" && task.State == "done" && remoteModelAssetMatchesOutPath(m.Path, task.OutPath) && modelCatalogRepoURL(task.SourceURL) != "" {
+				links = appendModelSourceLink(links, &matched, task.SourceURL)
 				break
 			}
 		}
 	}
-	if matched == nil {
-		if entry, ok := s.matchCatalogEntryForModel(m); ok {
-			e := entry
-			matched = &e
-		}
-	}
-	if matched != nil {
-		for _, link := range modelCatalogHomepages(*matched, preferredSource) {
-			links = appendModelHomepageLink(links, link.URL, link.SourceLabel)
-		}
-	}
-	return links, matched
+	return s.finalizeModelHomepages(m, preferredSource, links, matched)
 }
 
 func remoteModelAssetMatchesOutPath(assetPath, outPath string) bool {
 	norm := func(raw string) string {
-		clean := strings.TrimRight(strings.ReplaceAll(strings.TrimSpace(raw), `\`, "/"), "/")
-		return clean
+		return strings.TrimRight(strings.ReplaceAll(strings.TrimSpace(raw), `\`, "/"), "/")
 	}
-	a := norm(assetPath)
-	o := norm(outPath)
+	a, o := norm(assetPath), norm(outPath)
 	if a == "" || o == "" {
 		return false
 	}
@@ -280,11 +227,10 @@ func remoteModelAssetMatchesOutPath(assetPath, outPath string) bool {
 }
 
 func inferModelParamBadge(name string) string {
-	m := modelParamSizeRe.FindStringSubmatch(name)
-	if len(m) < 2 {
-		return ""
+	if m := modelParamSizeRe.FindStringSubmatch(name); len(m) >= 2 {
+		return strings.ToUpper(m[1])
 	}
-	return strings.ToUpper(m[1])
+	return ""
 }
 
 func inferModelQuantBadge(name string) string {
@@ -319,14 +265,7 @@ func localModelCompatEngineLabel(format string) string {
 }
 
 func localModelSummaryText(c *ui.Context, m core.ModelAsset) string {
-	formatLabel := core.ModelFormatLabel(m.Format)
-	if formatLabel == "" {
-		formatLabel = "GGUF"
-	}
-	return trf(c, "models.card.local_summary",
-		"format", formatLabel,
-		"engines", localModelCompatEngineLabel(m.Format),
-	)
+	return trf(c, "models.card.local_summary", "format", cmp.Or(core.ModelFormatLabel(m.Format), "GGUF"), "engines", localModelCompatEngineLabel(m.Format))
 }
 
 func localModelParentDirName(p string) string {
@@ -334,13 +273,10 @@ func localModelParentDirName(p string) string {
 	if cleaned == "" {
 		return ""
 	}
-	dir := path.Dir(cleaned)
-	if dir == "" || dir == "." || dir == "/" {
-		return ""
+	if dir := path.Dir(cleaned); dir != "" && dir != "." && dir != "/" {
+		if base := path.Base(dir); base != "" && base != "." && base != "/" {
+			return base
+		}
 	}
-	base := path.Base(dir)
-	if base == "" || base == "." || base == "/" {
-		return ""
-	}
-	return base
+	return ""
 }

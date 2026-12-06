@@ -31,21 +31,8 @@ def version_line() -> str:
 def versions() -> dict:
     dependencies = {}
     for name in (
-        "inferyard",
-        "httpx",
-        "pytest",
-        "jsonschema",
-        "ruff",
-        "psutil",
-        "anyio",
-        "certifi",
-        "h11",
-        "httpcore",
-        "idna",
-        "attrs",
-        "jsonschema-specifications",
-        "referencing",
-        "rpds-py",
+        "inferyard", "httpx", "pytest", "jsonschema", "ruff", "psutil", "anyio", "certifi", "h11",
+        "httpcore", "idna", "attrs", "jsonschema-specifications", "referencing", "rpds-py",
         "typing-extensions",
     ):
         try:
@@ -53,11 +40,7 @@ def versions() -> dict:
         except importlib.metadata.PackageNotFoundError:
             dependencies[name] = None
     return {
-        "tool_version": __version__,
-        "source": install_source(),
-        "schema_version": SCHEMA_VERSION,
-        "supported_schema_versions": [SCHEMA_VERSION],
-        "python": platform.python_version(),
-        "implementation": platform.python_implementation(),
-        "dependencies": dependencies,
+        "tool_version": __version__, "source": install_source(), "schema_version": SCHEMA_VERSION,
+        "supported_schema_versions": [SCHEMA_VERSION], "python": platform.python_version(),
+        "implementation": platform.python_implementation(), "dependencies": dependencies,
     }

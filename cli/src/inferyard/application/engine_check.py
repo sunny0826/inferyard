@@ -29,12 +29,10 @@ def _input_file(path, *, resolve):
 
 
 def _verify(request):
-    from inferyard.config.community_assets import libraries
+    from inferyard.config.community_workspace import libraries
     from inferyard.provisioning import runtime_verification
     from inferyard.provisioning.runtime_profiles import (
-        LLAMA_SERVER_VERSION_PATTERN,
-        VERSION_PATTERN,
-        resolve_llama_server_release,
+        LLAMA_SERVER_VERSION_PATTERN, VERSION_PATTERN, resolve_llama_server_release,
     )
 
     system, _ = require_platform(("Darwin", "arm64"), ("Windows", "x64"))
@@ -61,56 +59,34 @@ def _verify(request):
         version = runtime_verification.query_version(engine_path, VERSION_PATTERN)
         expected_release = profile["engine_release"]
     return {
-        "eligible": True,
-        "reason": None,
-        "reported_version": _reported(version),
-        "expected_release": expected_release,
-        "modes": modes,
-        "mode": mode,
+        "eligible": True, "reason": None, "reported_version": _reported(version),
+        "expected_release": expected_release, "modes": modes, "mode": mode,
     }
 
 
 def execute(request):
     if request.installation is not None:
         from inferyard.platforms.local_engines import (
-            freeze_installation,
-            read_installation,
-            verify_installation,
+            freeze_installation, read_installation, verify_installation,
         )
 
         installation = None
+        eligible, reason, digest = True, None, None
         try:
             installation = read_installation(request.installation)
-            snapshot = freeze_installation(installation)
-            verify_installation(snapshot)
+            verify_installation(freeze_installation(installation))
+            digest = sha256(json_bytes(installation))
         except PreflightError as exc:
-            return 0, CommandResult(
-                request.command,
-                "checked",
-                "complete",
-                details={
-                    "definition": "local-engine-check.v2",
-                    "eligible": False,
-                    "reason": str(exc),
-                    "family": installation["family"] if installation else None,
-                    "declaration_sha256": None,
-                    "verification_scope": "installation_runtime_closure_only",
-                    "model_requests_sent": 0,
-                    "ready_to_run": False,
-                },
-            )
+            eligible, reason = False, str(exc)
         return 0, CommandResult(
             request.command,
             "checked",
             "complete",
             details={
-                "definition": "local-engine-check.v2",
-                "eligible": True,
-                "reason": None,
-                "family": installation["family"],
-                "declaration_sha256": sha256(json_bytes(installation)),
-                "verification_scope": "installation_runtime_closure_only",
-                "model_requests_sent": 0,
+                "definition": "local-engine-check.v2", "eligible": eligible, "reason": reason,
+                "family": installation["family"] if installation else None,
+                "declaration_sha256": digest,
+                "verification_scope": "installation_runtime_closure_only", "model_requests_sent": 0,
                 "ready_to_run": False,
             },
         )
@@ -124,19 +100,13 @@ def execute(request):
                 "checked",
                 "complete",
                 details={
-                    "eligible": False,
-                    "reason": exc.reason,
-                    "reported_version": None,
-                    "expected_release": RELEASE,
-                    "modes": None,
-                    "mode": None,
+                    "eligible": False, "reason": exc.reason, "reported_version": None,
+                    "expected_release": RELEASE, "modes": None, "mode": None,
                 },
             )
         print(f"engine check failed: {exc.reason}", file=sys.stderr)
         return exc.code, CommandResult(
-            request.command,
-            "blocked" if exc.code == 2 else "error",
-            limitations=(exc.reason,),
+            request.command, "blocked" if exc.code == 2 else "error", limitations=(exc.reason,),
             details=exc.details,
         )
     return 0, CommandResult(request.command, "checked", "complete", details=details)

@@ -8,29 +8,27 @@ import (
 	"inferyard/studio/internal/l10n"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 )
 
 type (
-	ReportIndex     = inferyard.StudioReport
-	ReportRun       = inferyard.StudioRun
-	ReportSource    = inferyard.StudioSource
-	ReportFacets    = inferyard.StudioFacets
-	ReportProfile   = inferyard.StudioProfile
-	ReportEngine    = inferyard.StudioEngine
-	ReportMachine   = inferyard.StudioMachine
-	ReportCounts    = inferyard.StudioCounts
-	ReportQuality   = inferyard.StudioQuality
-	ReportCategory  = inferyard.StudioCategory
-	ReportLatency   = inferyard.StudioLatency
-	ReportDashboard = inferyard.StudioDashboard
-	ReportRequest   = inferyard.StudioRequest
-	ReportSVGOutput = inferyard.StudioSVGOutput
-)
-
-type (
+	ReportIndex                = inferyard.StudioReport
+	ReportRun                  = inferyard.StudioRun
+	ReportSource               = inferyard.StudioSource
+	ReportFacets               = inferyard.StudioFacets
+	ReportProfile              = inferyard.StudioProfile
+	ReportEngine               = inferyard.StudioEngine
+	ReportMachine              = inferyard.StudioMachine
+	ReportCounts               = inferyard.StudioCounts
+	ReportQuality              = inferyard.StudioQuality
+	ReportCategory             = inferyard.StudioCategory
+	ReportLatency              = inferyard.StudioLatency
+	ReportDashboard            = inferyard.StudioDashboard
+	ReportRequest              = inferyard.StudioRequest
+	ReportSVGOutput            = inferyard.StudioSVGOutput
 	ReportThroughput           = inferyard.StudioThroughput
 	ReportOutputBlockIntervals = inferyard.StudioOutputBlockIntervals
 )
@@ -38,22 +36,14 @@ type (
 func ReportListRunFromStudioRun(run ReportRun) ReportListRun {
 	var outputTPS, decodeTPS *float64
 	if tp := run.Dashboard.Throughput; tp != nil {
-		outputTPS = cloneValPtr(tp.OutputTokensPerSecond)
-		decodeTPS = cloneValPtr(tp.DecodeTokensPerSecond)
+		outputTPS, decodeTPS = cloneValPtr(tp.OutputTokensPerSecond), cloneValPtr(tp.DecodeTokensPerSecond)
 	}
 	return ReportListRun{
-		RunID:        run.Source.RunID,
-		Model:        run.Model,
-		Engine:       ReportEngineDisplay(run.Profile.Engine),
-		BundleLabel:  run.Facets.BundleLabel,
-		Backend:      run.Profile.Engine.Backend,
-		ContextSize:  cloneValPtr(run.ContextSize),
-		Title:        cloneValPtr(run.Profile.Title),
-		Quality:      run.Dashboard.Quality,
-		DecodeTPS:    decodeTPS,
-		OutputTPS:    outputTPS,
-		LatencyP50MS: cloneValPtr(run.Dashboard.Latency.P50),
-		PeakRSSBytes: cloneValPtr(run.Dashboard.SampledPeakRSSBytes),
+		RunID: run.Source.RunID, Model: run.Model, Engine: ReportEngineDisplay(run.Profile.Engine),
+		BundleLabel: run.Facets.BundleLabel, Backend: run.Profile.Engine.Backend,
+		ContextSize: cloneValPtr(run.ContextSize), Title: cloneValPtr(run.Profile.Title),
+		Quality: run.Dashboard.Quality, DecodeTPS: decodeTPS, OutputTPS: outputTPS,
+		LatencyP50MS: cloneValPtr(run.Dashboard.Latency.P50), PeakRSSBytes: cloneValPtr(run.Dashboard.SampledPeakRSSBytes),
 	}
 }
 
@@ -84,7 +74,7 @@ func (s *Service) reportSummary(path string) (ReportSummary, error) {
 			if !filepath.IsAbs(v) {
 				v = filepath.Join(path, v)
 			}
-			if st, e := os.Stat(filepath.Join(v, "inputs.json")); e == nil && st.Mode().IsRegular() {
+			if st, err := os.Stat(filepath.Join(v, "inputs.json")); err == nil && st.Mode().IsRegular() {
 				v, _ = filepath.Abs(v)
 				p = &v
 			}
@@ -93,6 +83,7 @@ func (s *Service) reportSummary(path string) (ReportSummary, error) {
 	}
 	return r, nil
 }
+
 func (s *Service) Reports() (*string, []ReportSummary, *ApiError) {
 	root := s.reportsRoot(s.userSettings())
 	out := []ReportSummary{}
@@ -111,15 +102,15 @@ func (s *Service) Reports() (*string, []ReportSummary, *ApiError) {
 			continue
 		}
 		path := filepath.Join(*root, entry.Name())
-		if _, e := os.Stat(filepath.Join(path, "studio.json")); e != nil {
-			continue
+		if _, err := os.Stat(filepath.Join(path, "studio.json")); err == nil {
+			r, _ := s.reportSummary(path)
+			out = append(out, r)
 		}
-		r, _ := s.reportSummary(path)
-		out = append(out, r)
 	}
 	sort.Slice(out, func(i, j int) bool { return str(out[i].ModifiedAt) > str(out[j].ModifiedAt) })
 	return root, out, nil
 }
+
 func (s *Service) CreateReport(req CreateReportRequest) (ReportSummary, *ApiError) {
 	return s.createReport(s.ctx, req)
 }
@@ -133,18 +124,16 @@ func (s *Service) createReport(ctx context.Context, req CreateReportRequest) (Re
 	if results == nil {
 		return ReportSummary{}, Conflict("settings_incomplete")
 	}
-	paths := []string{}
-	seen := map[string]bool{}
-	for _, p := range req.RunPaths {
-		if !filepath.IsAbs(p) {
+	paths, seen := []string{}, map[string]bool{}
+	for _, rawPath := range req.RunPaths {
+		if !filepath.IsAbs(rawPath) {
 			return ReportSummary{}, Err("invalid_request")
 		}
-		p, e := Resolve(*results, p)
+		p, e := Resolve(*results, rawPath)
 		if e != nil || seen[p] {
 			return ReportSummary{}, Err("invalid_request")
 		}
-		raw, readErr := os.ReadFile(filepath.Join(p, "inputs.json"))
-		if readErr == nil && evidence.IsContextSpeedRun(raw) {
+		if raw, readErr := os.ReadFile(filepath.Join(p, "inputs.json")); readErr == nil && evidence.IsContextSpeedRun(raw) {
 			return ReportSummary{}, Err("context_speed_report_forbidden")
 		}
 		seen[p] = true
@@ -163,10 +152,8 @@ func (s *Service) createReport(ctx context.Context, req CreateReportRequest) (Re
 			known[r.Path] = true
 		}
 	}
-	for _, p := range paths {
-		if !known[p] {
-			return ReportSummary{}, Err("not_found")
-		}
+	if slices.ContainsFunc(paths, func(p string) bool { return !known[p] }) {
+		return ReportSummary{}, Err("not_found")
 	}
 	p := s.probe(u)
 	if p.Status != "ok" {
@@ -177,23 +164,20 @@ func (s *Service) createReport(ctx context.Context, req CreateReportRequest) (Re
 	}
 	defer s.reportMu.Unlock()
 	root := *s.reportsRoot(u)
-	if e := os.MkdirAll(root, 0700); e != nil {
+	if os.MkdirAll(root, 0700) != nil {
 		return ReportSummary{}, Err("internal_error")
 	}
 	base := "report-" + time.Now().UTC().Format("20060102T150405Z")
 	path := filepath.Join(root, base)
 	for n := 2; ; n++ {
-		_, e := os.Lstat(path)
-		if os.IsNotExist(e) {
+		if _, err := os.Lstat(path); os.IsNotExist(err) {
 			break
-		}
-		if e != nil {
+		} else if err != nil {
 			return ReportSummary{}, Err("internal_error")
 		}
 		path = filepath.Join(root, fmt.Sprintf("%s-%d", base, n))
 	}
-	args := append([]string{"report", "--runs"}, paths...)
-	args = append(args, "--out", path)
+	args := append(append([]string{"report", "--runs"}, paths...), "--out", path)
 	out, err := s.exec(ctx, *p.Path, args...)
 	if ctx.Err() != nil {
 		return ReportSummary{}, Err("cancelled")
@@ -236,13 +220,8 @@ func (s *Service) ReportFile(relative string) (string, *ApiError) {
 		return "", Err("invalid_request")
 	}
 	parts := strings.Split(relative, "/")
-	if len(parts) < 2 {
+	if len(parts) < 2 || slices.ContainsFunc(parts, func(p string) bool { return p == "" || p == "." || p == ".." }) {
 		return "", Err("invalid_request")
-	}
-	for _, p := range parts {
-		if p == "" || p == "." || p == ".." {
-			return "", Err("invalid_request")
-		}
 	}
 	path, e := Resolve(filepath.Join(*root, parts[0]), filepath.Join(*root, relative))
 	if e != nil {
@@ -251,8 +230,7 @@ func (s *Service) ReportFile(relative string) (string, *ApiError) {
 	if _, e = Resolve(*root, path); e != nil {
 		return "", Err("invalid_request")
 	}
-	st, e := os.Stat(path)
-	if e != nil || !st.Mode().IsRegular() {
+	if st, err := os.Stat(path); err != nil || !st.Mode().IsRegular() {
 		return "", Err("not_found")
 	}
 	return path, nil

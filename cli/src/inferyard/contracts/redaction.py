@@ -3,81 +3,70 @@
 from collections.abc import Sequence
 import re
 
-_URL_USERINFO = re.compile(r"([A-Za-z][A-Za-z0-9+.-]*://)([^/\s@'\"]+@)")
-_AUTH_HEADER = re.compile(
-    r"(?i)\b(Authorization\s*:\s*(?:(?:Bearer|Basic)\s+)?)([^\s,'\";]+)"
+_REDACT_SUBS = (
+    (
+        re.compile(
+            r"(?i)(?<![\w-])(--[A-Za-z0-9_-]*(?:token|key|secret|password|passwd|auth|credential)"
+            r"[A-Za-z0-9_-]*|-hft|-k)(=|\s+)(?:\"[^\"\n]*\"|'[^'\n]*'|[^\s'\"]+)"
+        ),
+        r"\1\2***",
+    ),
+    (re.compile(r"([A-Za-z][A-Za-z0-9+.-]*://)([^/\s@'\"]+@)"), r"\1***@"),
+    (re.compile(r"(?i)\b(Authorization\s*:\s*(?:(?:Bearer|Basic)\s+)?)([^\s,'\";]+)"), r"\1***"),
+    (re.compile(r"(?i)\b(Bearer|Basic)(\s+)([^\s,'\";]+)"), r"\1\2***"),
+    (re.compile(r"\b(?:sk-[A-Za-z0-9_-]{8,}|hf_[A-Za-z0-9]{8,}|gh[pousr]_[A-Za-z0-9]{8,})\b"), "***"),
 )
-_BEARER_BASIC = re.compile(r"(?i)\b(Bearer|Basic)(\s+)([^\s,'\";]+)")
 _SECRET_FLAG_NAME = re.compile(
-    r"(?i)^(?:--[A-Za-z0-9_-]*(?:token|key|secret|password|passwd|auth|credential)"
-    r"[A-Za-z0-9_-]*|-hft|-k)$"
-)
-_SECRET_FLAG = re.compile(
-    r"(?i)(?<![\w-])(--[A-Za-z0-9_-]*(?:token|key|secret|password|passwd|auth|credential)"
-    r"[A-Za-z0-9_-]*|-hft|-k)"
-    r"(=|\s+)"
-    r"(?:\"[^\"\n]*\"|'[^'\n]*'|[^\s'\"]+)"
-)
-_TOKEN_PREFIX = re.compile(
-    r"\b(?:sk-[A-Za-z0-9_-]{8,}|hf_[A-Za-z0-9]{8,}|gh[pousr]_[A-Za-z0-9]{8,})\b"
+    r"(?i)^(?:--[A-Za-z0-9_-]*(?:token|key|secret|password|passwd|auth|credential)[A-Za-z0-9_-]*|-hft|-k)$"
 )
 
 
 def redact_sensitive_text(text: str) -> str:
     if not text:
         return ""
-    redacted = _SECRET_FLAG.sub(r"\1\2***", text)
-    redacted = _URL_USERINFO.sub(r"\1***@", redacted)
-    redacted = _AUTH_HEADER.sub(r"\1***", redacted)
-    redacted = _BEARER_BASIC.sub(r"\1\2***", redacted)
-    return _TOKEN_PREFIX.sub("***", redacted)
+    for pat, repl in _REDACT_SUBS:
+        text = pat.sub(repl, text)
+    return text
 
 
 def redact_argv_secrets(text: str, argv: Sequence[str] = ()) -> str:
     if not text:
         return ""
     secrets: set[str] = set()
-    attached_tokens: dict[str, str] = {}
-    for idx, token in enumerate(argv):
-        if token.startswith("-hft") and len(token) > 4 and token[4] != "=":
-            attached_tokens[token] = "-hft***"
-        elif (
-            token.startswith("-k")
-            and not token.startswith("--")
-            and len(token) > 2
-            and token[2] != "="
-        ):
-            attached_tokens[token] = "-k***"
-        elif "=" in token:
-            flag, val = token.split("=", 1)
+    attached: dict[str, str] = {}
+    for idx, tok in enumerate(argv):
+        if tok.startswith("-hft") and len(tok) > 4 and tok[4] != "=":
+            attached[tok] = "-hft***"
+        elif tok.startswith("-k") and not tok.startswith("--") and len(tok) > 2 and tok[2] != "=":
+            attached[tok] = "-k***"
+        elif "=" in tok:
+            flag, val = tok.split("=", 1)
             if _SECRET_FLAG_NAME.match(flag) and val:
                 secrets.add(val)
-        elif _SECRET_FLAG_NAME.match(token) and idx + 1 < len(argv):
+        elif _SECRET_FLAG_NAME.match(tok) and idx + 1 < len(argv):
             val = argv[idx + 1]
             if val and not val.startswith("-"):
                 secrets.add(val)
-    redacted = text
-    for raw_tok in sorted(attached_tokens, key=len, reverse=True):
-        redacted = redacted.replace(raw_tok, attached_tokens[raw_tok])
+    for raw_tok in sorted(attached, key=len, reverse=True):
+        text = text.replace(raw_tok, attached[raw_tok])
     for secret in sorted(secrets, key=len, reverse=True):
-        redacted = redacted.replace(secret, "***")
-    return redact_sensitive_text(redacted)
+        text = text.replace(secret, "***")
+    return redact_sensitive_text(text)
 
 
-def _copy_clean_containers(value):
-    """Detach containers even without credentials; tuples still become JSON arrays."""
+def _walk_clean(value, transform=None):
     if isinstance(value, str):
-        return value
+        return transform(value) if transform else value
     if isinstance(value, (list, tuple)):
-        return [_copy_clean_containers(item) for item in value]
+        return [_walk_clean(item, transform) for item in value]
     if isinstance(value, dict):
-        return {key: _copy_clean_containers(item) for key, item in value.items()}
+        return {(transform(k) if transform else k): _walk_clean(v, transform) for k, v in value.items()}
     return value
 
 
 class Redactor:
     def __init__(self, secrets=()):
-        self.secrets = tuple(sorted({value for value in secrets if value}, key=len, reverse=True))
+        self.secrets = tuple(sorted({v for v in secrets if v}, key=len, reverse=True))
         self.changed = False
 
     def text(self, value: str) -> str:
@@ -88,25 +77,10 @@ class Redactor:
         return value
 
     def clean(self, value):
-        if not self.secrets:
-            return _copy_clean_containers(value)
-        return self._clean_with_secrets(value)
+        return _walk_clean(value, self.text if self.secrets else None)
 
     def contains_secret(self, value) -> bool:
-        if not self.secrets:
-            return False
-        return self._clean_with_secrets(value) != value
-
-    def _clean_with_secrets(self, value):
-        if isinstance(value, str):
-            return self.text(value)
-        if isinstance(value, list):
-            return [self._clean_with_secrets(item) for item in value]
-        if isinstance(value, tuple):
-            return [self._clean_with_secrets(item) for item in value]
-        if isinstance(value, dict):
-            return {self.text(key): self._clean_with_secrets(item) for key, item in value.items()}
-        return value
+        return bool(self.secrets) and _walk_clean(value, self.text) != value
 
     def stream(self):
         return StreamRedactor(self)
@@ -116,40 +90,32 @@ class StreamRedactor:
     """Hold a possible secret prefix until a later chunk disambiguates it."""
 
     def __init__(self, redactor: Redactor):
-        self.redactor = redactor
-        self.pending = ""
-        self.changed = False
+        self.redactor, self.pending, self.changed = redactor, "", False
         self.max_secret_length = max(map(len, redactor.secrets), default=0)
-        alternatives = "|".join(map(re.escape, redactor.secrets))
-        self._complete = re.compile(f"(?P<secret>{alternatives})") if alternatives else None
+        alts = "|".join(map(re.escape, redactor.secrets))
+        self._complete = re.compile(f"(?P<secret>{alts})") if alts else None
         self._partial = self._complete
         if self.max_secret_length > 1:
-            starts = re.escape("".join(sorted({secret[0] for secret in redactor.secrets})))
+            starts = re.escape("".join(sorted({s[0] for s in redactor.secrets})))
             self._partial = re.compile(
-                f"(?P<secret>{alternatives})|[{starts}]"
-                rf"(?=[\s\S]{{0,{self.max_secret_length - 2}}}\Z)"
+                f"(?P<secret>{alts})|[{starts}](?=[\\s\\S]{{0,{self.max_secret_length - 2}}}\\Z)"
             )
 
     def feed(self, chunk: str, *, final=False) -> str:
         if not self.redactor.secrets:
             return chunk
-        text = self.pending + chunk
-        self.pending = ""
-        result = []
-        index = 0
-        pattern = self._complete if final else self._partial
-        for match in pattern.finditer(text):
+        text, self.pending, result, index = self.pending + chunk, "", [], 0
+        for match in (self._complete if final else self._partial).finditer(text):
             start, end = match.span()
             if match.lastgroup == "secret":
-                result.append(text[index:start])
-                result.append("[REDACTED]")
+                result.extend((text[index:start], "[REDACTED]"))
                 self.changed = self.redactor.changed = True
                 index = end
             else:
                 suffix = text[start:]
-                if any(secret.startswith(suffix) for secret in self.redactor.secrets):
+                if any(s.startswith(suffix) for s in self.redactor.secrets):
                     result.append(text[index:start])
                     self.pending = suffix
                     return "".join(result)
-        result.append(text[index : len(text)])
+        result.append(text[index:])
         return "".join(result)
