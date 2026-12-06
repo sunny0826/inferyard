@@ -373,3 +373,128 @@ func TestStdioBridgeConcurrentDispatchDoesNotDeadlock(t *testing.T) {
 		t.Fatalf("missing expected concurrent results: %s", stdout.String())
 	}
 }
+
+func TestStdioBridgeEOFCancelsBlockedInFlightRequest(t *testing.T) {
+	svc := newTestCoreService(t)
+	endpointPath := filepath.Join(t.TempDir(), "mcp-endpoint.json")
+	srv, err := StartLocalServer(svc, ServerOptions{EndpointPath: endpointPath})
+	if err != nil {
+		t.Fatalf("StartLocalServer: %v", err)
+	}
+	defer func() { _ = srv.Close(context.Background()) }()
+
+	started := make(chan struct{})
+	cancelled := make(chan struct{})
+	srv.handler.index["test_block_until_cancel"] = Tool{
+		Meta: ToolMeta{Name: "test_block_until_cancel", Description: "blocks until ctx cancelled", InputSchema: objSchema(nil)},
+		Handler: func(ctx context.Context, _ *core.Service, _ json.RawMessage) (any, error) {
+			close(started)
+			<-ctx.Done()
+			close(cancelled)
+			return nil, ctx.Err()
+		},
+	}
+
+	bridge, err := NewStdioBridge(BridgeOptions{EndpointPath: endpointPath})
+	if err != nil {
+		t.Fatalf("NewStdioBridge: %v", err)
+	}
+	bridge.eofDrainTimeout = 80 * time.Millisecond
+
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("os.Pipe: %v", err)
+	}
+	defer pr.Close()
+	var stdout, stderr bytes.Buffer
+	done := make(chan error, 1)
+	go func() {
+		done <- bridge.Serve(context.Background(), pr, &stdout, &stderr)
+	}()
+
+	_, _ = pw.WriteString("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"test_block_until_cancel\"}}\n")
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("blocked tool never started")
+	}
+	// Close stdin before sending any confirmation -> bridge must cancel in-flight call and exit promptly.
+	_ = pw.Close()
+
+	select {
+	case <-cancelled:
+	case <-time.After(3 * time.Second):
+		t.Fatal("in-flight HTTP request was not cancelled after stdin EOF")
+	}
+	select {
+	case serveErr := <-done:
+		if serveErr != nil {
+			t.Fatalf("Serve returned error: %v", serveErr)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("Serve hung after stdin EOF")
+	}
+}
+
+func TestStdioBridgeContextCancelExitsWithOpenStdin(t *testing.T) {
+	svc := newTestCoreService(t)
+	endpointPath := filepath.Join(t.TempDir(), "mcp-endpoint.json")
+	srv, err := StartLocalServer(svc, ServerOptions{EndpointPath: endpointPath})
+	if err != nil {
+		t.Fatalf("StartLocalServer: %v", err)
+	}
+	defer func() { _ = srv.Close(context.Background()) }()
+
+	started := make(chan struct{})
+	cancelled := make(chan struct{})
+	srv.handler.index["test_block_for_sigterm"] = Tool{
+		Meta: ToolMeta{Name: "test_block_for_sigterm", Description: "blocks until ctx cancelled", InputSchema: objSchema(nil)},
+		Handler: func(ctx context.Context, _ *core.Service, _ json.RawMessage) (any, error) {
+			close(started)
+			<-ctx.Done()
+			close(cancelled)
+			return nil, ctx.Err()
+		},
+	}
+
+	bridge, err := NewStdioBridge(BridgeOptions{EndpointPath: endpointPath})
+	if err != nil {
+		t.Fatalf("NewStdioBridge: %v", err)
+	}
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("os.Pipe: %v", err)
+	}
+	defer pr.Close()
+	defer pw.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	var stdout, stderr bytes.Buffer
+	done := make(chan error, 1)
+	go func() {
+		done <- bridge.Serve(ctx, pr, &stdout, &stderr)
+	}()
+
+	_, _ = pw.WriteString("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"test_block_for_sigterm\"}}\n")
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("blocked tool never started")
+	}
+	// Keep pw OPEN while cancelling ctx (simulating SIGTERM with open stdin).
+	cancel()
+
+	select {
+	case <-cancelled:
+	case <-time.After(3 * time.Second):
+		t.Fatal("in-flight HTTP request was not cancelled on ctx cancel")
+	}
+	select {
+	case serveErr := <-done:
+		if serveErr != nil {
+			t.Fatalf("Serve returned error: %v", serveErr)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("Serve hung on open stdin after ctx cancel")
+	}
+}

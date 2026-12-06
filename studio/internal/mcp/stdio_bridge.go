@@ -18,6 +18,8 @@ import (
 const (
 	maxBridgeResponseBytes = 32 << 20 // 32 MiB
 	maxConcurrentRequests  = 32
+	defaultEOFDrainTimeout = 2 * time.Second
+	cancelWaitTimeout      = 2 * time.Second
 )
 
 // BridgeOptions configures the stdio MCP bridge (`inferyard-studio mcp`).
@@ -27,13 +29,14 @@ type BridgeOptions struct {
 
 // StdioBridge forwards newline-delimited JSON-RPC 2.0 over stdio to the running Studio MCP HTTP server.
 type StdioBridge struct {
-	endpointPath string
-	client       *http.Client
-	maxRespBytes int64
-	mu           sync.Mutex
-	writeMu      sync.Mutex
-	cached       *EndpointRecord
-	protocolVer  string
+	endpointPath    string
+	client          *http.Client
+	maxRespBytes    int64
+	eofDrainTimeout time.Duration
+	mu              sync.Mutex
+	writeMu         sync.Mutex
+	cached          *EndpointRecord
+	protocolVer     string
 }
 
 type onlineHTTPError struct {
@@ -59,9 +62,10 @@ func NewStdioBridge(opts BridgeOptions) (*StdioBridge, error) {
 		IdleConnTimeout: 60 * time.Second,
 	}
 	return &StdioBridge{
-		endpointPath: path,
-		client:       &http.Client{Transport: transport},
-		maxRespBytes: maxBridgeResponseBytes,
+		endpointPath:    path,
+		client:          &http.Client{Transport: transport},
+		maxRespBytes:    maxBridgeResponseBytes,
+		eofDrainTimeout: defaultEOFDrainTimeout,
 	}, nil
 }
 
@@ -74,51 +78,142 @@ func RunStdioBridge(ctx context.Context, opts BridgeOptions, stdin io.Reader, st
 	return bridge.Serve(ctx, stdin, stdout, stderr)
 }
 
+type readChunk struct {
+	payload []byte
+	err     error
+}
+
 // Serve reads lines from stdin and dispatches requests concurrently so long-running calls
 // (such as SSH connect awaiting decide_hostkey) never block follow-up requests on the same stdio stream.
+// On ctx cancellation (SIGTERM/SIGINT), Serve cancels in-flight calls without waiting on blocked stdin reads.
+// On stdin EOF, Serve briefly drains normal in-flight responses before cancelling any still-blocked calls.
 func (b *StdioBridge) Serve(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer) error {
-	reader := bufio.NewReaderSize(stdin, 1<<20)
+	reqCtx, reqCancel := context.WithCancel(ctx)
+	defer reqCancel()
+
+	lines := make(chan readChunk, 1)
+	go func() {
+		defer close(lines)
+		reader := bufio.NewReaderSize(stdin, 1<<20)
+		for {
+			line, err := reader.ReadBytes('\n')
+			var payload []byte
+			if len(line) > 0 {
+				if trimmed := bytes.TrimSpace(line); len(trimmed) > 0 {
+					payload = append([]byte(nil), trimmed...)
+				}
+			}
+			if len(payload) > 0 || err != nil {
+				select {
+				case lines <- readChunk{payload: payload, err: err}:
+				case <-reqCtx.Done():
+					return
+				}
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+
 	sem := make(chan struct{}, maxConcurrentRequests)
 	var (
 		wg       sync.WaitGroup
 		writeErr error
 	)
+	dispatchLine := func(payload []byte) {
+		select {
+		case sem <- struct{}{}:
+		case <-reqCtx.Done():
+			return
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() { <-sem }()
+			reply := b.Dispatch(reqCtx, payload)
+			if len(reply) == 0 {
+				return
+			}
+			b.writeMu.Lock()
+			if writeErr == nil {
+				if _, err := stdout.Write(append(reply, '\n')); err != nil {
+					writeErr = err
+					reqCancel()
+				}
+			}
+			b.writeMu.Unlock()
+		}()
+	}
+
+	waitDone := func(timeout time.Duration) bool {
+		done := make(chan struct{})
+		go func() {
+			wg.Wait()
+			close(done)
+		}()
+		select {
+		case <-done:
+			return true
+		case <-time.After(timeout):
+			return false
+		}
+	}
+
 	for {
-		if ctx.Err() != nil {
-			wg.Wait()
+		select {
+		case <-ctx.Done():
+			reqCancel()
+			waitDone(cancelWaitTimeout)
 			return nil
-		}
-		line, err := reader.ReadBytes('\n')
-		if len(line) > 0 {
-			trimmed := bytes.TrimSpace(line)
-			if len(trimmed) > 0 {
-				payload := append([]byte(nil), trimmed...)
-				sem <- struct{}{}
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
-					defer func() { <-sem }()
-					reply := b.Dispatch(ctx, payload)
-					if len(reply) == 0 {
-						return
-					}
+		case chunk, ok := <-lines:
+			if !ok {
+				b.drainAndCancel(&wg, reqCancel)
+				b.writeMu.Lock()
+				err := writeErr
+				b.writeMu.Unlock()
+				return err
+			}
+			if len(chunk.payload) > 0 {
+				dispatchLine(chunk.payload)
+			}
+			if chunk.err != nil {
+				if errors.Is(chunk.err, io.EOF) {
+					b.drainAndCancel(&wg, reqCancel)
 					b.writeMu.Lock()
-					if writeErr == nil {
-						_, writeErr = stdout.Write(append(reply, '\n'))
-					}
+					err := writeErr
 					b.writeMu.Unlock()
-				}()
+					return err
+				}
+				reqCancel()
+				waitDone(cancelWaitTimeout)
+				if stderr != nil {
+					_, _ = fmt.Fprintf(stderr, "inferyard-studio mcp: read stdin: %v\n", chunk.err)
+				}
+				return chunk.err
 			}
 		}
-		if err != nil {
-			wg.Wait()
-			if errors.Is(err, io.EOF) {
-				return writeErr
-			}
-			if stderr != nil {
-				_, _ = fmt.Fprintf(stderr, "inferyard-studio mcp: read stdin: %v\n", err)
-			}
-			return err
+	}
+}
+
+func (b *StdioBridge) drainAndCancel(wg *sync.WaitGroup, cancel context.CancelFunc) {
+	drain := b.eofDrainTimeout
+	if drain <= 0 {
+		drain = defaultEOFDrainTimeout
+	}
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return
+	case <-time.After(drain):
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(cancelWaitTimeout):
 		}
 	}
 }
