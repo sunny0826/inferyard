@@ -25,9 +25,7 @@ extension PreviewUITests {
         selectScene("报告 · 鹈鹕 SVG 动图")
         expectText("SVG 生成展示")
         expectText("svg-pelican-01")
-        let svgSource = app.descendants(matching: .any).matching(
-            NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", "<svg", "<svg")
-        ).firstMatch
+        let svgSource = textContaining("<svg")
         XCTAssertFalse(svgSource.exists, "Raw <svg source must start collapsed")
         expandFold("查看 SVG 源码")
         expectExists(svgSource, timeout: 5)

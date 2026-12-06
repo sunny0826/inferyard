@@ -53,8 +53,8 @@ final class PolystrataRealUITests: StudioUITestCase {
 
         openBenchmarkSetup(engineReadyTimeout: 60, expectModelInitiallyDisabled: true)
         let polyPred = NSPredicate(
-            format: "label CONTAINS[c] %@ OR title CONTAINS[c] %@ OR value CONTAINS[c] %@",
-            "PolyStrata", "PolyStrata", "PolyStrata"
+            format: "label CONTAINS[c] %@ OR title CONTAINS[c] %@",
+            "PolyStrata", "PolyStrata"
         )
         let picked = selectPopUpMatchingOption(menuLabel: "引擎", predicate: polyPred, timeout: 60)
         let expectedPolyValue = picked.matchedRow ? picked.label : "[GPU · Metal] \(picked.label)"
